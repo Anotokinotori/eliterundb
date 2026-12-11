@@ -1,0 +1,12 @@
+{
+  "name": "eliterundb",
+  "private": true,
+  "type": "module",
+  "license": "SEE LICENSE IN LICENSING.md",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "check:traceability": "node tools/traceability/check.mjs"
+  }
+}

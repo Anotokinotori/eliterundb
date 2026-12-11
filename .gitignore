@@ -1,0 +1,28 @@
+# 入れた部品と、作ったもの
+node_modules/
+dist/
+target/
+.wrangler/
+.cloudflare/
+*.tsbuildinfo
+
+# 秘密（コードに鍵を書かない。手元の設定もGitに入れない）
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# 手元だけの作業用（Knowledge の言い換えを含むものは、公開のリポジトリに入れない）
+.local/
+
+# 確かめの結果
+playwright-report/
+test-results/
+coverage/
+
+# OS・エディタ
+.DS_Store
+Thumbs.db
+*.log
