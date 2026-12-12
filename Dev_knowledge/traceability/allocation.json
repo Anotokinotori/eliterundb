@@ -1,5 +1,5 @@
 {
- "knowledgeCommit": "03432a6",
+ "knowledgeCommit": "a4cc6be",
  "decisions": {
   "GOAL-DEC-0001": {"units": ["RD04", "AI01", "AI02", "ALL"], "role": "判断軸", "layers": ["画面", "連携"]},
   "GOAL-DEC-0002@r2": {"units": ["PB02", "PB03", "PB05", "MH07", "RD01", "RD02", "RD03", "RD04", "RD05", "AI01", "AI02", "WN01", "WN02", "WN04", "RL02", "PC01"], "role": "実装", "layers": ["画面", "Windows", "連携"]},
@@ -126,7 +126,7 @@
   "UI-DEC-0029@r3": {"units": ["BS04", "PB05", "MH01", "MH02", "MH03", "MH04", "MH05", "MH06", "MH07", "MH08", "RD05"], "role": "実装", "layers": ["画面", "端末のデータ", "連携"]},
   "UI-DEC-0030@r4": {"units": ["BS01", "BS02", "MH02", "MH03", "MH05", "MH07", "MH08"], "role": "実装", "layers": ["画面"]},
   "UI-DEC-0031": {"units": ["BS01", "BS02", "PB03", "MH02", "MH05", "RD01", "RD02", "RD03", "RD04", "AI02", "AC01", "ALL-UI"], "role": "判断軸", "layers": ["画面"]},
-  "UI-DEC-0032@r2": {"units": ["BS02", "BS04", "PB05", "MH02", "MH03", "MH04", "MH05", "MH06", "MH07", "WN03"], "role": "実装", "layers": ["画面", "端末のデータ", "連携"]},
+  "UI-DEC-0032@r3": {"units": ["BS02", "BS04", "PB05", "MH02", "MH03", "MH04", "MH05", "MH06", "MH07", "WN03", "RT03"], "role": "実装", "layers": ["画面", "端末のデータ", "連携"]},
   "UI-DEC-0033": {"units": ["BS04", "RT01", "RT03"], "role": "実装", "layers": ["画面", "端末のデータ"]},
   "UI-DEC-0034@r2": {"units": ["BS01", "BS05", "MH01", "MH03", "RD02", "RD03", "WN04", "WN05", "ALL-UI"], "role": "実装", "layers": ["画面", "Windows"]},
   "UI-DEC-0035": {"units": ["BS02", "ALL-UI"], "role": "実装", "layers": ["画面"]},
@@ -175,7 +175,7 @@
   "UI-DEC-0078": {"units": ["BS01", "MH02", "ALL-UI"], "role": "判断軸", "layers": ["画面"]},
   "UI-DEC-0079@r2": {"units": ["BS01", "MH02", "RT01"], "role": "実装", "layers": ["画面"]},
   "UI-DEC-0080@r2": {"units": ["BS02", "MH02", "MH05", "MH06", "RT03"], "role": "実装", "layers": ["画面"]},
-  "UI-DEC-0081": {"units": ["BS02", "MH02", "ALL-UI"], "role": "判断軸", "layers": ["画面", "連携"]},
+  "UI-DEC-0081@r2": {"units": ["BS02", "MH02", "ALL-UI", "RT03"], "role": "判断軸", "layers": ["画面", "連携"]},
   "UI-DEC-0082": {"units": ["BS02", "BS07"], "role": "実装", "layers": ["画面"]},
   "UI-DEC-0083": {"units": ["BS01", "BS09", "RT03", "ALL-UI"], "role": "判断軸", "layers": ["画面"]},
   "UI-DEC-0084": {"units": ["BS04", "RT03", "AI01"], "role": "実装", "layers": ["画面", "端末のデータ", "連携"]},
@@ -343,6 +343,7 @@
   "DATA-DEC-0034": {"units": ["BS03", "BS04", "BS09", "ALL"], "role": "判断軸", "layers": ["端末のデータ", "サーバー", "連携"]},
   "DATA-DEC-0035": {"units": ["BS03", "BS04", "PB05", "PB06", "MH05", "AC01"], "role": "実装", "layers": ["画面", "端末のデータ", "サーバー"]},
   "DATA-DEC-0036": {"units": ["BS03", "BS04", "BS06", "BS12", "AC01", "WN01"], "role": "実装", "layers": ["端末のデータ", "サーバー", "画面"]},
+  "DATA-DEC-0037": {"units": ["BS03", "BS04", "RD01", "RD02", "RD03"], "role": "実装", "layers": ["端末のデータ"]},
   "AUTH-DEC-0001": {"units": ["BS04", "BS05", "AI01", "AC01", "WN01"], "role": "実装", "layers": ["画面", "サーバー", "Windows", "連携"]},
   "AUTH-DEC-0002": {"units": ["BS04", "BS05", "PB02", "PB03", "PB06", "AD01", "RL01"], "role": "実装", "layers": ["画面", "サーバー"]},
   "AUTH-DEC-0004": {"units": ["BS02", "BS03", "AC01"], "role": "実装", "layers": ["画面", "端末のデータ"]},
