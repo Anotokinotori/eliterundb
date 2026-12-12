@@ -1,5 +1,5 @@
 {
- "knowledgeCommit": "68e5d30",
+ "knowledgeCommit": "03432a6",
  "decisions": {
   "GOAL-DEC-0001": {"units": ["RD04", "AI01", "AI02", "ALL"], "role": "判断軸", "layers": ["画面", "連携"]},
   "GOAL-DEC-0002@r2": {"units": ["PB02", "PB03", "PB05", "MH07", "RD01", "RD02", "RD03", "RD04", "RD05", "AI01", "AI02", "WN01", "WN02", "WN04", "RL02", "PC01"], "role": "実装", "layers": ["画面", "Windows", "連携"]},
@@ -369,6 +369,7 @@
   "SEC-DEC-0017": {"units": ["BS06", "MH01", "WN01", "WN04", "WN05", "RL02", "RL03"], "role": "実装", "layers": ["Windows", "サーバー", "画面"]},
   "SEC-DEC-0018": {"units": ["BS03", "BS05", "BS06", "BS07", "BS08", "BS09", "BS11", "RT01", "AI01", "AI02", "AC01", "AD01", "WN01", "WN03", "WN04"], "role": "制約", "layers": ["サーバー", "画面", "Windows", "連携", "運用"]},
   "SEC-DEC-0019": {"units": ["BS03", "BS05", "BS08", "PB05", "MH01", "MH02", "MH03", "RT01", "RD02", "RD03", "WN01", "WN04", "WN05"], "role": "実装", "layers": ["Windows", "画面", "端末のデータ", "連携"]},
+  "SEC-DEC-0020": {"units": ["MH01", "MH03", "MH04", "RD02", "WN01", "WN03", "WN04"], "role": "実装", "layers": ["Windows", "画面"]},
   "GOV-DEC-0001": {"units": ["BS04", "PC01", "ALL-AI"], "role": "判断軸", "layers": ["端末のデータ", "サーバー", "連携", "Windows"]},
   "DEV-DEC-0002": {"units": ["BS09", "PC01"], "role": "工程", "layers": ["なし"]},
   "DEV-DEC-0003@r2": {"units": ["BS03", "BS04", "BS05", "BS09", "AI01", "PC01", "ALL-AI"], "role": "工程", "layers": ["なし"]},

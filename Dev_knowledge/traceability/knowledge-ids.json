@@ -1,5 +1,5 @@
 {
- "knowledgeCommit": "68e5d30",
+ "knowledgeCommit": "03432a6",
  "ids": [
   "GOAL-DEC-0001",
   "GOAL-DEC-0002@r2",
@@ -369,6 +369,7 @@
   "SEC-DEC-0017",
   "SEC-DEC-0018",
   "SEC-DEC-0019",
+  "SEC-DEC-0020",
   "GOV-DEC-0001",
   "DEV-DEC-0002",
   "DEV-DEC-0003@r2",
