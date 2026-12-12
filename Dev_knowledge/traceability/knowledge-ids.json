@@ -1,5 +1,5 @@
 {
- "knowledgeCommit": "a4cc6be",
+ "knowledgeCommit": "66100c2",
  "ids": [
   "GOAL-DEC-0001",
   "GOAL-DEC-0002@r2",
@@ -317,7 +317,7 @@
   "DATA-DEC-0008@r2",
   "DATA-DEC-0009",
   "DATA-DEC-0010@r2",
-  "DATA-DEC-0011@r2",
+  "DATA-DEC-0011@r3",
   "DATA-DEC-0012@r2",
   "DATA-DEC-0013",
   "DATA-DEC-0014",
@@ -344,6 +344,7 @@
   "DATA-DEC-0035",
   "DATA-DEC-0036",
   "DATA-DEC-0037",
+  "DATA-DEC-0038",
   "AUTH-DEC-0001",
   "AUTH-DEC-0002",
   "AUTH-DEC-0004",
@@ -443,6 +444,9 @@
   "DEV-DEC-0072",
   "DEV-DEC-0073",
   "DEV-DEC-0074",
+  "DEV-DEC-0075",
+  "DEV-DEC-0076",
+  "DEV-DEC-0077",
   "P0-DEC-0001",
   "P0-DEC-0002",
   "P0-DEC-0003",
