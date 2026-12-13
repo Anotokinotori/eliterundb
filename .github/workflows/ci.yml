@@ -1,16 +1,18 @@
 name: CI
 
+# どのブランチ・タグへ送ったときも走らせる（PR を作らないブランチやタグも、公開されるため）。
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: ['**']
+    tags: ['**']
 
 permissions:
   contents: read
 
 jobs:
-  traceability:
-    name: 決定の追跡に漏れが無いか
+  records:
+    name: 記録の整合（決定の追跡・Dev_knowledge）
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -22,3 +24,20 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: node tools/traceability/check.mjs
+      - run: node tools/dev-knowledge/check.mjs
+
+  guard:
+    name: 公開できない情報が入っていないか
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # 履歴の全部を取り、途中のコミットも確かめ直す。止める役は push の前のフックで、ここは出たあとの見張り（DK-0021）。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: node tools/guard/scan.mjs --all
+      - run: node --test "tools/**/*.test.mjs"

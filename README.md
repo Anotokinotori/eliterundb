@@ -20,5 +20,6 @@ Node.js 24 以上が要ります。
 
 ```sh
 git submodule update --init   # Knowledge を読める人だけ
-npm run check:traceability    # Knowledge の決定と、作業の単位の対応に、漏れが無いかを確かめる
+npm install                   # push の前の確かめ（フック）を有効にする
+npm run check                 # 決定の追跡・開発の記録の整合・公開できない情報が入っていないか
 ```
