@@ -1,7 +1,8 @@
 //! ロード画面の判定の芯。
 //!
-//! 受け取るのは、決まった大きさ（64×36）に縮めた画面の明るさと、そのコマの時刻だけです。
-//! 画面を取り込む・動画を読む・縮める所は、呼ぶ側（ブラウザと PC のアプリ）が持ちます。
+//! 判定が受け取るのは、決まった大きさ（64×36）に縮めた画面の明るさと、そのコマの時刻だけです。
+//! 画面を取り込む・動画を読む所は、呼ぶ側（ブラウザと PC のアプリ）が持ちます。
+//! 読んだコマを縮める決まりは、[`shrink`] にあります（ブラウザと PC のアプリで、同じ値にするため。使うかは呼ぶ側が決める）。
 //! PC のライブ計測でも、録画の解析でも、同じこの芯を通します（MEAS-DEC-0014・DK-0013）。
 //!
 //! 計算は整数だけで行います（色から明るさを作る1か所を除く）。時刻は整数のマイクロ秒です。
@@ -10,8 +11,9 @@
 //!
 //! 流れ：
 //! 1. [`AreaFinder`]：キーフレームから、ゲームの画面の範囲を探す（録画の解析だけ）。
-//! 2. [`frame_stats`] と [`classify`]：1コマが、ロード画面か（夜・昼）を見る。
-//! 3. [`Segmenter`] か [`segment_all`]：コマの並びから、ロードの区間を組み立てる。
+//! 2. [`shrink`]：読んだコマのゲームの画面を、升目の明るさに縮める（録画の解析。PC のライブ計測は、呼ぶ側の縮め方でもよい）。
+//! 3. [`frame_stats`] と [`classify`]：1コマが、ロード画面か（夜・昼）を見る。
+//! 4. [`Segmenter`] か [`segment_all`]：コマの並びから、ロードの区間を組み立てる。
 
 #![forbid(unsafe_code)]
 
@@ -19,6 +21,7 @@ mod area;
 mod grid;
 mod judge;
 mod segment;
+mod shrink;
 
 pub use area::{Area, AreaFinder};
 pub use grid::{
@@ -27,6 +30,7 @@ pub use grid::{
 };
 pub use judge::{Config, Kind, classify, judge_frame};
 pub use segment::{Segment, Segmenter, segment_all};
+pub use shrink::{Orientation, Plane, Sample, ShrinkError, shrink};
 
 /// 入口で断るときの理由。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

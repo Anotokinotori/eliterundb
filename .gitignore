@@ -2,6 +2,8 @@
 node_modules/
 dist/
 target/
+# 判定の芯を WebAssembly に組み立てて、画面のフォルダへ写したもの（apps/web/scripts/build-wasm.mjs。正本は crates/）
+/apps/web/src/load-detect/generated/
 .wrangler/
 .cloudflare/
 *.tsbuildinfo

@@ -76,7 +76,7 @@ jobs:
   js:
     name: JavaScript（型・lint・試験・組み立て）
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,6 +84,16 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
+      # 画面の試験と組み立ては、判定の芯を WebAssembly に組み立ててから行う（apps/web/scripts/build-wasm.mjs）。
+      # Rust の道具の入れ方は、上の rust のジョブと同じ（DK-0026）。
+      - name: Rust の道具を入れる（rust-toolchain.toml の版）
+        shell: bash
+        run: |
+          rustup toolchain install --no-self-update
+          want="$(sed -nE 's/^channel *= *"([^"]+)".*$/\1/p' rust-toolchain.toml)"
+          have="$(rustc --version)"
+          echo "rust-toolchain.toml: ${want} / ${have}"
+          [[ -n "$want" && "$have" == "rustc ${want} "* ]]
       # 入れる前に、ロックファイルを確かめる（登録所のその部品の場所とハッシュか・入れるときのスクリプト・欠けた部品・版の書き方。DK-0018）。
       - name: 部品の確かめ（入れる前に）
         run: node tools/deps/check.mjs
