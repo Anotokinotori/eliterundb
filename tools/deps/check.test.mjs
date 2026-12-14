@@ -137,6 +137,21 @@ test('通した一覧は、確かめた部品だけ。名前が似ているだ�
   }
 });
 
+test('通した一覧は、本当の名前で見る（通した名前の場所に、別の部品を別名で置いても、通さない）', () => {
+  // esbuild という場所に、別の部品（react）を別名で置く。頼る側も、その別名で指している。
+  const s = sample();
+  s.lock.packages['node_modules/esbuild'] = pkg('react', '19.3.1', { name: 'react', hasInstallScript: true });
+  s.lock.packages['node_modules/@types/react'].dependencies = { esbuild: 'npm:react@^19.0.0' };
+  assert.match(problemsOf(s).join('\n'), /「node_modules\/esbuild」（react@19\.3\.1）：入れるときに動くスクリプト/);
+  // 逆：別名の場所に置いた、通した部品（本当の名前が esbuild）は、通る。
+  const ok = sample();
+  ok.lock.packages['node_modules/bundler'] = pkg('esbuild', '0.28.2', { name: 'esbuild', hasInstallScript: true });
+  ok.lock.packages['node_modules/@types/react'].dependencies = { bundler: 'npm:esbuild@^0.28.0' };
+  const r = checkLock(ok.lock, ok.manifests);
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.stats.installScripts, ['esbuild']);
+});
+
 test('親の中に入って届く印（inBundle）の付いた部品は止める（場所とハッシュを確かめられないため）', () => {
   // 入れ子の部品でも、根の部品でも。場所とハッシュが正しく書いてあっても。
   for (const key of ['node_modules/react/node_modules/inner', 'node_modules/react']) {

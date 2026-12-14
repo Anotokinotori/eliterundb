@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkCi, checkOtherWorkflow, compareRequired, GATE_NAME, gateJob, gateScript, GITHUB_ACTIONS_APP, readLines, REQUIRED_NAMES } from './workflow.mjs';
+import { checkCi, checkOtherWorkflow, compareRequired, GATE_NAME, gateJob, gateScript, GITHUB_ACTIONS_APP, readLines, REQUIRED_NAMES, SECRET_ENVIRONMENTS } from './workflow.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
@@ -273,6 +273,40 @@ test('ほかのワークフロー：書けるきっかけは、手で動かす�
   // まとめのジョブと同じ名前
   assert.equal(checkOtherWorkflow('x.yml', `on:\n  workflow_dispatch:\njobs:\n  a:\n    name: ${GATE_NAME}\n`).length, 1);
   assert.match(checkOtherWorkflow('x.yml', 'on: push\n')[0], /^x\.yml：/);
+});
+
+test('ci.yml では、秘密も、環境も、使わない', () => {
+  stops(edit('      - run: node tools/guard/scan.mjs --all\n', "      - run: node tools/guard/scan.mjs --all\n        env:\n          TOKEN: ${{ secrets.TOKEN }}\n"), '秘密（secrets）を使いません');
+  stops(edit('      - run: node tools/guard/scan.mjs --all\n', '      - run: |\n          echo "${{ SECRETS.TOKEN }}"\n          node tools/guard/scan.mjs --all\n'), '秘密（secrets）を使いません');
+  stops(edit('  rust:\n', '  rust:\n    environment: production\n'), '環境（environment）を付けません');
+});
+
+test('ほかのワークフロー：秘密を使えるのは、決めた環境を付けたジョブの中だけ', () => {
+  const head = 'on:\n  push:\n    branches: [main]\njobs:\n';
+  const step = "      - run: deploy\n        env:\n          TOKEN: ${{ secrets.TOKEN }}\n";
+  // 環境を付けたジョブ。秘密を使わないジョブは、環境が無くてよい。
+  assert.deepEqual(checkOtherWorkflow('x.yml', `${head}  build:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: build\n  a:\n    runs-on: ubuntu-24.04\n    environment: verification\n    steps:\n${step}  b:\n    environment: production # 承認つき\n    steps:\n${step}`), []);
+  const bad = [
+    // 環境が無い
+    `${head}  a:\n    runs-on: ubuntu-24.04\n    steps:\n${step}`,
+    // 環境が、前のジョブにだけある
+    `${head}  a:\n    environment: production\n    steps:\n      - run: x\n  b:\n    steps:\n${step}`,
+    // 文の中（run の塊）で使う・大文字で書く・全部を渡す
+    `${head}  a:\n    steps:\n      - run: |\n          echo "\${{ secrets.TOKEN }}"\n`,
+    `${head}  a:\n    steps:\n      - run: x\n        env:\n          T: \${{ SECRETS.TOKEN }}\n`,
+    `${head}  a:\n    steps:\n      - run: x\n        env:\n          T: \${{ toJSON(secrets) }}\n`,
+    // 環境の名前が、決めたものでない・式・入れ子の書き方
+    `${head}  a:\n    environment: staging\n    steps:\n${step}`,
+    `${head}  a:\n    environment: \${{ inputs.where }}\n    steps:\n${step}`,
+    `${head}  a:\n    environment:\n      name: production\n    steps:\n${step}`,
+    // 字下げが違って、ジョブの欄として読めない環境
+    `${head}  a:\n    steps:\n${step}      environment: production\n`,
+    // 呼ぶワークフローへ渡す・ジョブの外で使う
+    `${head}  a:\n    uses: ./.github/workflows/other.yml\n    secrets: inherit\n`,
+    `on:\n  push:\n    branches: [main]\nenv:\n  T: \${{ secrets.TOKEN }}\njobs:\n  a:\n    environment: production\n    steps:\n      - run: x\n`,
+  ];
+  for (const text of bad) assert.ok(checkOtherWorkflow('x.yml', text).length >= 1, text);
+  assert.deepEqual(SECRET_ENVIRONMENTS, ['verification', 'production']);
 });
 
 test('main の保護との比べ（名前と、出どころ）', () => {

@@ -44,7 +44,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: node tools/guard/scan.mjs --all
-      - run: node --test "tools/**/*.test.mjs"
+      - run: node --test "tools/**/*.test.mjs" "apps/*/scripts/*.test.mjs"
 
   rust:
     name: Rust（整形・lint・試験・WebAssembly）とライセンスの境目

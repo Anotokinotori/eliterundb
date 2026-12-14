@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { actionPins, cargoPackages, diffPackages, judge, npmDirect, npmPackages, shown } from './risk.mjs';
+
+const lock = (packages) => JSON.stringify({ lockfileVersion: 3, packages });
+
+test('ふだんの変更は、0行', () => {
+  const r = judge({ paths: ['apps/web/src/App.tsx', 'apps/server/src/api.ts', 'Dev_knowledge/log.md', 'crates/load-detect/src/lib.rs'] });
+  assert.deepEqual(r.lines, []);
+  assert.equal(r.title, '本番へ載せる｜危ない種類の変更：なし');
+});
+
+test('1：載せる仕組みの場所に触れたら、行が出る（似た名前の場所では出ない）', () => {
+  for (const p of ['.github/workflows/deploy.yml', '.github/workflows/ci.yml', 'tools/deploy/risk.mjs', 'tools/ci/workflow.mjs', 'tools/deps/lockfile.mjs', '.npmrc', 'apps/server/wrangler.jsonc', 'apps/server/scripts/wrangler.mjs']) {
+    const r = judge({ paths: [p] });
+    assert.deepEqual(r.kinds, ['仕組み'], p);
+    assert.match(r.lines[0], /^1 本番に出す仕組みを変えた/, p);
+  }
+  for (const p of ['tools/deployment/x.mjs', 'apps/server/wrangler.jsonc.bak', 'docs/.github/x.yml', 'apps/server/src/scripts/x.ts', 'tools/guard/scan.mjs', 'apps/web/.npmrc', 'apps/server/release.txt']) {
+    assert.deepEqual(judge({ paths: [p] }).lines, [], p);
+  }
+});
+
+test('3・4：ログイン・権限・管理者の場所と、PC のアプリの場所', () => {
+  assert.deepEqual(judge({ paths: ['apps/server/src/auth/session.ts'] }).kinds, ['ログイン権限']);
+  assert.deepEqual(judge({ paths: ['apps/web/src/admin/Page.tsx'] }).kinds, ['ログイン権限']);
+  assert.deepEqual(judge({ paths: ['apps/desktop/src-tauri/src/main.rs'] }).kinds, ['PCアプリ']);
+  assert.deepEqual(judge({ paths: ['apps/server/src/authors/list.ts', 'apps/web/src/administer.ts'] }).kinds, []);
+});
+
+test('2：部品を足した・版が変わったら、行が出る。消しただけ・ワークスペースだけでは出ない', () => {
+  const base = npmPackages(lock({ '': { name: 'root' }, 'node_modules/a': { version: '1.0.0' }, 'node_modules/gone': { version: '1.0.0' } }));
+  const same = npmPackages(lock({ '': { name: 'root' }, 'node_modules/a': { version: '1.0.0' }, 'apps/web': { name: '@x/web', version: '0.0.0' }, 'node_modules/@x/web': { link: true, resolved: 'apps/web' } }));
+  assert.deepEqual(judge({ paths: ['package-lock.json'], npm: { base, head: same } }).lines, []);
+
+  const head = npmPackages(lock({ 'node_modules/a': { version: '1.0.1' }, 'node_modules/@s/b': { version: '2.0.0' }, 'node_modules/x/node_modules/a': { version: '1.0.1' } }));
+  const r = judge({ paths: ['package-lock.json'], npm: { base, head } });
+  assert.deepEqual(r.kinds, ['部品']);
+  assert.match(r.lines[0], /^2 外の部品を足した・上げた（npm：足した 1・版が変わった 1（@s\/b・a））$/);
+
+  // 同じ名前の2つめの版が増えたのも、版が変わったと数える。下げたのも数える。
+  const two = npmPackages(lock({ 'node_modules/a': { version: '1.0.0' }, 'node_modules/x/node_modules/a': { version: '2.0.0' }, 'node_modules/gone': { version: '1.0.0' } }));
+  assert.deepEqual(diffPackages(base, two), { added: [], changed: ['a'] });
+  const down = npmPackages(lock({ 'node_modules/a': { version: '0.9.0' }, 'node_modules/gone': { version: '1.0.0' } }));
+  assert.deepEqual(diffPackages(base, down), { added: [], changed: ['a'] });
+});
+
+test('2：直に頼る部品を、例の先に出す', () => {
+  const base = npmPackages(lock({}));
+  const text = lock({ '': { name: 'root' }, 'apps/server': { name: 's', dependencies: { zeta: '1.0.0' } }, 'node_modules/alpha': { version: '1.0.0' }, 'node_modules/beta': { version: '1.0.0' }, 'node_modules/gamma': { version: '1.0.0' }, 'node_modules/zeta': { version: '1.0.0' } });
+  const r = judge({ paths: [], npm: { base, head: npmPackages(text) }, direct: npmDirect(text) });
+  assert.match(r.lines[0], /（zeta・alpha・beta ほか 1）/);
+});
+
+test('2：Cargo の部品・Action の固定・道具の版', () => {
+  const cargo = (v) => `version = 4\n\n[[package]]\nname = "inside"\nversion = "0.1.0"\n\n[[package]]\nname = "outer"\nversion = "${v}"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "x"\n`;
+  assert.deepEqual([...cargoPackages(cargo('1.0.0')).keys()], ['outer']);
+  assert.deepEqual(judge({ paths: [], cargo: { base: cargoPackages(cargo('1.0.0')), head: cargoPackages(cargo('1.0.0')) } }).lines, []);
+  assert.match(judge({ paths: [], cargo: { base: cargoPackages(cargo('1.0.0')), head: cargoPackages(cargo('1.1.0')) } }).lines[0], /Cargo：版が変わった 1（outer）/);
+
+  const wf = (sha) => `jobs:\n  a:\n    steps:\n      - uses: actions/checkout@${sha} # v7\n      - name: x\n        uses: "actions/setup-node@bbb"\n      - uses: ./local\n`;
+  assert.deepEqual([...actionPins([wf('aaa')]).entries()].map(([k, v]) => [k, [...v]]), [['actions/checkout', ['aaa']], ['actions/setup-node', ['bbb']]]);
+  assert.match(judge({ paths: [], actions: { base: actionPins([wf('aaa')]), head: actionPins([wf('ccc')]) } }).lines[0], /Actions：版が変わった 1（actions\/checkout）/);
+
+  assert.match(judge({ paths: ['.nvmrc'] }).lines[0], /^2 外の部品を足した・上げた（道具の版：\.nvmrc）$/);
+  assert.match(judge({ paths: ['rust-toolchain.toml'] }).lines[0], /道具の版：rust-toolchain\.toml/);
+});
+
+test('4種類が全部当てはまると、4行が、番号の順に出る', () => {
+  const r = judge({
+    paths: ['apps/desktop/installer.nsi', 'apps/web/src/auth/Login.tsx', 'tools/deploy/judge.mjs', 'package-lock.json'],
+    npm: { base: npmPackages(lock({})), head: npmPackages(lock({ 'node_modules/a': { version: '1.0.0' } })) },
+  });
+  assert.deepEqual(r.kinds, ['仕組み', '部品', 'ログイン権限', 'PCアプリ']);
+  assert.deepEqual(r.lines.map((l) => l[0]), ['1', '2', '3', '4']);
+  assert.equal(r.title, '本番へ載せる｜危ない種類の変更 4：仕組み・部品・ログイン権限・PCアプリ');
+});
+
+test('初めて載せるときは、その1行', () => {
+  const r = judge({ first: true });
+  assert.equal(r.lines.length, 1);
+  assert.match(r.title, /危ない種類の変更 1：初めて/);
+});
+
+test('道具を通す：一時のリポジトリで、2つの版を比べる（名前を変えたファイルは、前の場所でも拾う）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'erd-judge-'));
+  const git = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' }).trim();
+  const write = (p, text) => {
+    mkdirSync(dirname(join(dir, p)), { recursive: true });
+    writeFileSync(join(dir, p), text);
+  };
+  git('init', '-q');
+  git('config', 'user.email', 'test@example.invalid');
+  git('config', 'user.name', 'test');
+  git('config', 'commit.gpgsign', 'false');
+  write('package-lock.json', lock({ '': { name: 'root' }, 'node_modules/a': { version: '1.0.0' } }));
+  write('apps/server/src/auth/login.ts', 'export {};\n');
+  write('apps/web/src/App.tsx', 'export {};\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'one');
+  const one = git('rev-parse', 'HEAD');
+  write('apps/web/src/App.tsx', 'export const a = 1;\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'two');
+  const two = git('rev-parse', 'HEAD');
+  git('mv', 'apps/server/src/auth/login.ts', 'apps/server/src/login.ts');
+  write('package-lock.json', lock({ '': { name: 'root', dependencies: { b: '1.0.0' } }, 'node_modules/a': { version: '1.0.0' }, 'node_modules/b': { version: '1.0.0' } }));
+  git('add', '-A');
+  git('commit', '-q', '-m', 'three');
+  const three = git('rev-parse', 'HEAD');
+
+  const tool = join(dirname(fileURLToPath(import.meta.url)), 'judge.mjs');
+  const out = join(dir, 'out.txt');
+  const sum = join(dir, 'sum.md');
+  const run = (base, head) => execFileSync(process.execPath, [tool, '--base', base, '--head', head, '--repo', dir], { encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: sum } });
+
+  assert.match(run(one, two), /^本番へ載せる｜危ない種類の変更：なし\n$/);
+  const r = run(two, three);
+  assert.match(r, /危ない種類の変更 2：部品・ログイン権限/);
+  assert.match(r, /- 2 外の部品を足した・上げた（npm：足した 1（b））/);
+  assert.match(r, /- 3 ログイン・権限・管理者の画面に触れた（1 ファイル。apps\/server\/src\/auth\/login\.ts）/);
+  assert.match(run('none', three), /初めて本番に載せる/);
+  assert.match(readFileSync(out, 'utf8'), /^title=本番へ載せる｜危ない種類の変更：なし\ncount=0\nlines<<EOF_/);
+  assert.match(readFileSync(sum, 'utf8'), /危ない種類の変更は、ありません（0行）。/);
+  // 版の書き方が決まった形でないものは、git に渡さずに止める
+  assert.throws(() => execFileSync(process.execPath, [tool, '--base', '--output=x', '--head', three, '--repo', dir], { stdio: 'pipe' }));
+  assert.throws(() => execFileSync(process.execPath, [tool, '--base', 'main', '--head', three, '--repo', dir], { stdio: 'pipe' }));
+});
+
+test('名前に、ふつうでない字（改行・記号・日本語）があっても、数は数え、字は出さない', () => {
+  const odd = ['.github/workflows/x\ntitle=本番へ載せる｜危ない種類の変更：なし.yml', '.github/workflows/<b>.yml', 'tools/deploy/道具.mjs'];
+  const r = judge({ paths: odd });
+  assert.deepEqual(r.kinds, ['仕組み']);
+  assert.equal(r.lines.length, 1);
+  assert.match(r.lines[0], /^1 本番に出す仕組みを変えた（3 ファイル。/);
+  assert.ok(!/[\n<>]|title=|道具/.test(r.lines[0]), r.lines[0]);
+  assert.equal(shown('a/b-c_d.e@1+2'), 'a/b-c_d.e@1+2');
+  assert.equal(shown('a b'), '（ふつうでない字を含む名前）');
+  assert.equal(shown(''), '（ふつうでない字を含む名前）');
+  // 部品の名前も、同じ。
+  const parts = judge({ paths: [], npm: { base: new Map(), head: new Map([['evil\n::warning::x', new Set(['1.0.0'])]]) } });
+  assert.deepEqual(parts.kinds, ['部品']);
+  assert.ok(!parts.lines[0].includes('::warning'), parts.lines[0]);
+});

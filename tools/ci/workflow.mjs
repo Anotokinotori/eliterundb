@@ -30,6 +30,8 @@ const PERMISSIONS_BLOCK = ['permissions:', '  contents: read'];
 
 /** ほかのワークフローに書けるきっかけ。PR の確かめとして数えられるもの（全部の枝への push・PR の系・載せる系）は、ここに無い。 */
 const OTHER_TRIGGERS = ['workflow_dispatch', 'schedule', 'workflow_call', 'release', 'push'];
+/** 秘密（鍵）を使うジョブに付ける、GitHub の環境の名前（DK-0017・DK-0032）。環境の側で、出せる枝と承認を決める。 */
+export const SECRET_ENVIRONMENTS = ['verification', 'production'];
 
 /** まとめのジョブの、決まった形。needs は、ほかの全部のジョブを、書いた順に並べる。 */
 export function gateJob(ids) {
@@ -156,6 +158,12 @@ export function checkCi(text) {
   sameBlock('on', blocks.get('on'), ON_BLOCK, problems);
   sameBlock('permissions', blocks.get('permissions'), PERMISSIONS_BLOCK, problems);
 
+  // ci.yml は、全部の枝と PR で動く。秘密も、環境も、使わない（秘密を使うのは、ほかのワークフローの、環境を付けたジョブだけ）。
+  for (const l of lines) {
+    if (/secrets/i.test(l.deep ? l.body : stripComment(l.body))) problems.push(`${l.n} 行め：ci.yml では、秘密（secrets）を使いません：${l.body}`);
+    if (!l.deep && /^environment\s*:/.test(l.body)) problems.push(`${l.n} 行め：ci.yml のジョブに、環境（environment）を付けません：${l.body}`);
+  }
+
   const jobsBlock = blocks.get('jobs');
   if (!jobsBlock) {
     problems.push('「jobs」がありません。');
@@ -260,6 +268,7 @@ export function checkCi(text) {
 /**
  * ci.yml のほかのワークフローを確かめる。PR の確かめとして数えられるきっかけのものは、ci.yml に置く（ほかに置くと、まとめのジョブに入らない）。
  * 書けるきっかけは、手で動かす・時刻・呼ばれる・リリースと、main だけ・タグだけへの push。
+ * 秘密（secrets）を使えるのは、決めた環境（SECRET_ENVIRONMENTS）を付けたジョブの中だけ。
  */
 export function checkOtherWorkflow(file, text) {
   const { lines, problems: readProblems } = readLines(text);
@@ -310,7 +319,49 @@ export function checkOtherWorkflow(file, text) {
       if (p.branches === null && !p.tags) problems.push(`${p.n} 行め：ほかのワークフローの push は、main だけか、タグだけに絞ります（全部の枝への push は、PR の確かめとして数えられる）。`);
     }
   }
+  problems.push(...secretProblems(blocks));
   return problems.map((p) => `${file}：${p}`);
+}
+
+/**
+ * 秘密を使う所を確かめる。「secrets」の字が出てよいのは、決めた環境を付けたジョブの中だけ
+ * （環境を付けないジョブは、どの枝から動いても秘密を読めてしまう。環境の側の決まりが効かない）。
+ * 字で探すので、秘密と関わりのない文に「secrets」と書いても止まる（書かない）。
+ */
+function secretProblems(blocks) {
+  const problems = [];
+  const uses = (l) => /secrets/i.test(l.deep ? l.body : stripComment(l.body));
+  for (const [name, lines] of blocks) {
+    if (name === 'jobs') continue;
+    for (const l of lines) if (uses(l)) problems.push(`${l.n} 行め：秘密（secrets）は、ジョブの中でだけ使います：${l.body}`);
+  }
+  const jobs = [];
+  let job = null;
+  for (const l of (blocks.get('jobs') ?? []).slice(1)) {
+    if (!l.deep && l.indent <= 2) {
+      const m = l.indent === 2 ? stripComment(l.body).match(KEY) : null;
+      job = { n: l.n, id: m && !m[1] ? m[2] : null, environment: null, secrets: [] };
+      jobs.push(job);
+      if (!job.id) problems.push(`${l.n} 行め：ジョブの行が読めません（2つの空白で字下げした「名前:」の形で書きます）：${l.body}`);
+      continue;
+    }
+    if (!job) continue;
+    if (uses(l)) job.secrets.push(l.n);
+    if (!l.deep && l.indent === 4) {
+      const m = stripComment(l.body).match(KEY);
+      if (m && !m[1] && m[2] === 'environment') job.environment = { n: l.n, value: stripComment(m[3] ?? '') };
+      if (m && !m[1] && m[2] === 'secrets') problems.push(`${l.n} 行め：呼ぶワークフローへ、秘密を渡しません：${l.body}`);
+    }
+  }
+  for (const j of jobs) {
+    if (j.environment && !SECRET_ENVIRONMENTS.includes(j.environment.value)) {
+      problems.push(`${j.environment.n} 行め：環境は、名前を同じ行にそのまま書きます（書けるのは ${SECRET_ENVIRONMENTS.join('・')}）。`);
+    }
+    if (j.secrets.length && !j.environment) {
+      problems.push(`${j.secrets[0]} 行め：秘密（secrets）を使うジョブ「${j.id ?? '?'}」に、環境（environment）が付いていません。`);
+    }
+  }
+  return problems;
 }
 
 /**

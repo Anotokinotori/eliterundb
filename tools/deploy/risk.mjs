@@ -1,0 +1,151 @@
+// 本番へ載せる前に、危ない種類の変更（SEC-DEC-0016 の4種類）を判定する、読むだけの関数（DK-0032）。
+//
+// 何のためか：オーナーは、コードを読まずに承認する。承認の画面に、AI の説明ではなく、この道具の答えを1行ずつ出す。
+// 何を見るか：前に本番へ載せた版と、これから載せる版の、変わったファイルの場所と、部品の一覧（ロックファイル）。中身の良し悪しは見ない。
+// 限り：場所で決めるので、決めた場所の外に書かれたものは拾わない（場所の決まりは、下の一覧と DK-0032）。
+//       この道具と、載せるワークフローを書き換える変更は、1 の行として出る。行を出さなくする書き換えは、道具では止まらない（レビューで見る）。
+
+/** 1：本番に出す仕組み。鍵を持つジョブで動くものと、判定と承認の形を決めるもの。終わりが / のものは、その下の全部。 */
+export const MECHANISM_PATHS = ['.github/', 'tools/deploy/', 'tools/ci/', 'tools/deps/', '.npmrc', 'apps/server/wrangler.jsonc', 'apps/server/scripts/'];
+
+/** 3：ログイン・権限・管理者の画面。これらの機能は、この場所にだけ書く（足すときは、ここと DK-0032 を一緒に直す）。 */
+export const AUTH_PATHS = ['apps/server/src/auth/', 'apps/server/src/admin/', 'apps/web/src/auth/', 'apps/web/src/admin/'];
+
+/** 4：PC のアプリの、管理者権限で動く部分と、インストーラー（場所は、PC のアプリを作るときに決めて足す。それまでは、アプリの全部）。 */
+export const DESKTOP_ADMIN_PATHS = ['apps/desktop/'];
+
+/** 道具そのものの版を決めるファイル（変わったら、部品を上げたのと同じに扱う）。 */
+export const TOOLCHAIN_FILES = ['.nvmrc', 'rust-toolchain.toml'];
+
+const under = (path, list) => list.some((p) => (p.endsWith('/') ? path.startsWith(p) : path === p));
+
+/** package-lock.json の中身から、部品の名前 → 版の集まり。ワークスペース（リンクと、リポジトリの中の場所）は数えない。 */
+export function npmPackages(text) {
+  const out = new Map();
+  if (!text) return out;
+  const lock = JSON.parse(text);
+  for (const [key, e] of Object.entries(lock.packages ?? {})) {
+    const at = key.lastIndexOf('node_modules/');
+    if (at < 0 || e.link) continue;
+    add(out, e.name ?? key.slice(at + 'node_modules/'.length), String(e.version));
+  }
+  return out;
+}
+
+/** package-lock.json の中身から、リポジトリの package.json が直に頼る部品の名前（承認の画面の例に、先に出す）。 */
+export function npmDirect(text) {
+  const out = new Set();
+  if (!text) return out;
+  for (const [key, e] of Object.entries(JSON.parse(text).packages ?? {})) {
+    if (key.includes('node_modules/')) continue;
+    for (const field of ['dependencies', 'devDependencies', 'optionalDependencies']) for (const name of Object.keys(e[field] ?? {})) out.add(name);
+  }
+  return out;
+}
+
+/** Cargo.lock の中身から、部品の名前 → 版の集まり。出どころ（source）の無いもの（リポジトリの中のクレート）は数えない。 */
+export function cargoPackages(text) {
+  const out = new Map();
+  if (!text) return out;
+  for (const block of text.split(/^\[\[package\]\]\s*$/m).slice(1)) {
+    const name = block.match(/^name = "([^"]+)"/m)?.[1];
+    const version = block.match(/^version = "([^"]+)"/m)?.[1];
+    if (name && version && /^source = /m.test(block)) add(out, name, version);
+  }
+  return out;
+}
+
+/** ワークフローの中身（ファイルごと）から、外の Action の「名前 → 固定した版」。リポジトリの中のもの（./）は、場所の判定が拾う。 */
+export function actionPins(texts) {
+  const out = new Map();
+  for (const text of texts) {
+    for (const m of (text ?? '').matchAll(/^\s*(?:-\s*)?uses:\s*["']?([^\s"'#@]+)@([^\s"'#]+)/gm)) {
+      if (!m[1].startsWith('.')) add(out, m[1], m[2]);
+    }
+  }
+  return out;
+}
+
+function add(map, name, version) {
+  if (!map.has(name)) map.set(name, new Set());
+  map.get(name).add(version);
+}
+
+/** 部品の一覧の違い：足した名前と、版の集まりが変わった名前（消しただけの名前は数えない）。 */
+export function diffPackages(base, head) {
+  const added = [];
+  const changed = [];
+  for (const [name, versions] of head) {
+    const before = base.get(name);
+    if (!before) added.push(name);
+    else if ([...versions].some((v) => !before.has(v)) || [...before].some((v) => !versions.has(v))) changed.push(name);
+  }
+  return { added: added.sort(), changed: changed.sort() };
+}
+
+/**
+ * 判定する。
+ * input.first：前に載せた版が無い（初めて）。
+ * input.paths：変わったファイルの場所（名前を変えたものは、前の場所と後の場所の両方）。
+ * input.npm・cargo・actions：{ base, head }（上の関数で作った、名前 → 版の集まり）。
+ * input.direct：直に頼る部品の名前（例に、先に出す。無くてもよい）。
+ * 返すもの：{ kinds: 当てはまった種類の短い名前, lines: 承認の画面に出す行, title: ジョブの名前に出す1行 }。
+ */
+export function judge(input) {
+  if (input.first) {
+    const lines = ['初めて本番に載せる（前に載せた版が無いので、比べていない）'];
+    return { kinds: ['初めて'], lines, title: title(['初めて']) };
+  }
+  const kinds = [];
+  const lines = [];
+  const paths = [...new Set(input.paths)].sort();
+
+  const mechanism = paths.filter((p) => under(p, MECHANISM_PATHS));
+  if (mechanism.length) {
+    kinds.push('仕組み');
+    lines.push(`1 本番に出す仕組みを変えた（${count(mechanism)}）`);
+  }
+
+  const parts = [];
+  for (const [label, key] of [['npm', 'npm'], ['Cargo', 'cargo'], ['Actions', 'actions']]) {
+    const d = diffPackages(input[key]?.base ?? new Map(), input[key]?.head ?? new Map());
+    if (d.added.length || d.changed.length) {
+      const bits = [];
+      if (d.added.length) bits.push(`足した ${d.added.length}`);
+      if (d.changed.length) bits.push(`版が変わった ${d.changed.length}`);
+      const direct = input.direct ?? new Set();
+      const names = [...d.added, ...d.changed];
+      parts.push(`${label}：${bits.join('・')}（${sample([...names.filter((n) => direct.has(n)), ...names.filter((n) => !direct.has(n))])}）`);
+    }
+  }
+  const toolchains = paths.filter((p) => TOOLCHAIN_FILES.includes(p));
+  if (toolchains.length) parts.push(`道具の版：${toolchains.map(shown).join('・')}`);
+  if (parts.length) {
+    kinds.push('部品');
+    lines.push(`2 外の部品を足した・上げた（${parts.join('｜')}）`);
+  }
+
+  const auth = paths.filter((p) => under(p, AUTH_PATHS));
+  if (auth.length) {
+    kinds.push('ログイン権限');
+    lines.push(`3 ログイン・権限・管理者の画面に触れた（${count(auth)}）`);
+  }
+
+  const desktop = paths.filter((p) => under(p, DESKTOP_ADMIN_PATHS));
+  if (desktop.length) {
+    kinds.push('PCアプリ');
+    lines.push(`4 計測アプリの管理者権限の部分か、インストーラーに触れた（${count(desktop)}）`);
+  }
+  return { kinds, lines, title: title(kinds) };
+}
+
+/**
+ * 承認の画面に出す名前。ファイルの場所と部品の名前は、変更を書いた側が決められる字なので、ふつうの字だけの名前のほかは、字を出さない
+ * （改行や記号で、行を足したり、出力の形を壊したりさせない）。数は、名前がどうでも数える。
+ */
+const PLAIN = /^[A-Za-z0-9._/@+-]{1,200}$/;
+export const shown = (name) => (PLAIN.test(name) ? name : '（ふつうでない字を含む名前）');
+
+const count = (list) => `${list.length} ファイル。${sample(list)}`;
+const sample = (list) => (list.length <= 3 ? list.map(shown).join('・') : `${list.slice(0, 3).map(shown).join('・')} ほか ${list.length - 3}`);
+const title = (kinds) => (kinds.length ? `本番へ載せる｜危ない種類の変更 ${kinds.length}：${kinds.join('・')}` : '本番へ載せる｜危ない種類の変更：なし');

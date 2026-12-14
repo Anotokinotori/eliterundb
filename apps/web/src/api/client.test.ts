@@ -8,7 +8,7 @@ test('窓口は、出どころを書かずに /api/ の下を呼ぶ（画面と�
     fetch: (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       seen.push(`${init?.method ?? 'GET'} ${url}`);
-      return Response.json({ status: 'ok' });
+      return Response.json({ status: 'ok', commit: null });
     },
   });
   await client.api.health.$get();
@@ -21,6 +21,6 @@ test('窓口の道と返る形は、サーバーの API の定義と合う', asy
   const res = await client.api.health.$get();
   expect(res.status).toBe(200);
   const body = await res.json();
-  expectTypeOf(body).toEqualTypeOf<{ readonly status: 'ok' }>();
-  expect(body).toEqual({ status: 'ok' });
+  expectTypeOf(body).toEqualTypeOf<{ readonly status: 'ok'; readonly commit: string | null }>();
+  expect(body).toEqual({ status: 'ok', commit: null });
 });

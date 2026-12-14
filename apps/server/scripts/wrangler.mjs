@@ -7,20 +7,31 @@
 // - 設定のファイルを、いつも名指しする。名指しが無いと、wrangler は deploy の前に枠組みを探す処理を走らせ、その処理は、
 //   設定の send_metrics を見ずに、使い方の情報を Cloudflare へ送る（wrangler 4.169.1 で確かめた）。
 // - 使い方の情報を送らない（WRANGLER_SEND_METRICS）。設定の send_metrics と同じ向きで、設定を見ない処理の分も止める。
+// - wrangler が落ちたときの、出力とエラーの中身を、Cloudflare へ送らない（WRANGLER_SEND_ERROR_REPORTS）。
+// - 手元で動かすときに、調べる口（/cdn-cgi/local/explorer/ の下）を開かない（X_LOCAL_EXPLORER・X_LOCAL_OBSERVABILITY）。
 // - 手元で動かすときに、要求の場所の情報（request.cf）を Cloudflare から取ってこない（CLOUDFLARE_CF_FETCH_ENABLED）。
 //   Worker は、決まった仮の値を受け取る。
 // - dev は、設定のポートが塞がっていたら、始めずに止める。wrangler は、塞がっていても「Ready」と出し、
 //   実行環境が落ちては立ち上がるのを繰り返す（wrangler 4.169.1 で確かめた）。
 // Cloudflare のアカウントに触る命令（deploy・login など）も、そのまま通る。止める役は、ここには持たせていない。
+// 引数と環境変数を決めるのは、同じフォルダの invocation.mjs（試験が、上の約束を守る）。
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { invocation } from './invocation.mjs';
 
 const server = join(dirname(fileURLToPath(import.meta.url)), '..');
 const config = join(server, 'wrangler.jsonc');
 const args = process.argv.slice(2);
+let run;
+try {
+  run = invocation(args, process.env, config);
+} catch (e) {
+  console.error(e instanceof Error ? e.message : String(e));
+  process.exit(2);
+}
 
 if (args[0] === 'dev') {
   const { unstable_readConfig } = await import('wrangler');
@@ -40,10 +51,10 @@ if (args[0] === 'dev') {
 }
 
 const bin = join(dirname(createRequire(import.meta.url).resolve('wrangler/package.json')), 'bin', 'wrangler.js');
-const r = spawnSync(process.execPath, [bin, ...args, '--config', config], {
+const r = spawnSync(process.execPath, [bin, ...run.args], {
   cwd: server,
   stdio: 'inherit',
-  env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CLOUDFLARE_CF_FETCH_ENABLED: 'false' },
+  env: run.env,
 });
 if (r.error) {
   console.error(`wrangler を走らせられませんでした（${r.error.message}）。`);

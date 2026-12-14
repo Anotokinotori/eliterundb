@@ -29,7 +29,7 @@
     "dev:server": "npm run dev --workspace=@eliterundb/server",
     "guard:install": "node tools/guard/scan.mjs --install",
     "guard:doctor": "node tools/guard/scan.mjs --doctor",
-    "test:tools": "node --test \"tools/**/*.test.mjs\""
+    "test:tools": "node --test \"tools/**/*.test.mjs\" \"apps/*/scripts/*.test.mjs\""
   },
   "devDependencies": {
     "oxlint": "1.95.0",

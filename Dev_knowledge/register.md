@@ -37,3 +37,4 @@
 | DK-0029 | 今の決め事 | 2026-12-14 | 2026-12-15 | JavaScript の確かめは、ワークスペースごとに書き、根の1つの命令で全部に走らせる | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0036@r4 DEV-DEC-0042 |
 | DK-0030 | 今の決め事 | 2026-12-15 |  | 録画の解析は、読んだコマの面を芯へ写して縮め、時刻はデコーダに渡したマイクロ秒をそのまま使う | [architecture/load-detect.md](architecture/load-detect.md) | DATA-DEC-0011@r3 DEV-DEC-0048 DEV-DEC-0080 DEV-DEC-0081 MEAS-DEC-0013 MEAS-DEC-0014 MEAS-DEC-0020 MEAS-DEC-0021 SEC-DEC-0014 |
 | DK-0031 | 今の決め事 | 2026-12-15 |  | 本体の Worker の形：Worker が先に受けるのは /api だけ。wrangler は、設定を名指しし、使い方の情報を送らずに走らせる | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0050@r2 OPS-DEC-0009 OPS-DEC-0010@r2 OPS-DEC-0022 OPS-DEC-0025 SEC-DEC-0014 SEC-DEC-0018 |
+| DK-0032 | 今の決め事 | 2026-12-15 |  | 載せる道：main に入ったものを検証用の環境へ載せる。本番は、合図のファイルと、オーナーの承認で出す | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0050@r2 DEV-DEC-0053@r2 DEV-DEC-0081 OPS-DEC-0022 OPS-DEC-0025 SEC-DEC-0009 SEC-DEC-0014 SEC-DEC-0015 SEC-DEC-0016 |

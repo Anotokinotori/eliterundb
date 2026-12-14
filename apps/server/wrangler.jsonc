@@ -1,10 +1,10 @@
 // 本体の Worker の設定（DK-0008・DK-0031）。手元で動かす・試験・組み立ては、Cloudflare のアカウントに触らずに動く。
 // wrangler は、scripts/wrangler.mjs を通して走らせる（この設定を名指しし、使い方の情報を送らない形にする）。
-// 載せる道（ワークフロー・鍵・検証用のアカウントへの書き分け）は、まだ書いていない。
+// 載せるのは、GitHub Actions から（.github/workflows/deploy.yml。DK-0032）。検証用の環境と本番は、同じ設定・同じ名前で、
+// 載せる先のアカウントだけが違う（鍵で決まる）。設定の大事な所は、試験が守る（tools/deploy/config.test.mjs）。
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
-  // 本番の Worker の名前（OPS-DEC-0022）。名前を書くのは、ここ1か所だけ。
-  // 検証用のアカウントへ載せるときの名前の書き分けは、載せる道を作るときに決める（DEV-DEC-0050@r2）。
+  // 本番の Worker の名前（OPS-DEC-0022）。名前を書くのは、ここ1か所だけ。検証用のアカウント（DEV-DEC-0050@r2）でも、同じ名前。
   "name": "www",
   "main": "src/index.ts",
   // 手元の実行環境（wrangler に入っている workerd）が対応する、いちばん新しい日付。
@@ -24,6 +24,11 @@
   "send_metrics": false,
   // 載せるときに、package.json の部品の一覧を Cloudflare へ送らない（wrangler の既定は、送る）。
   "dependencies_instrumentation": { "enabled": false },
+  // Cloudflare の側の、要求ごとの記録（Workers Logs）と、記録の送り出しは、使わない（OPS-DEC-0025）。
+  "observability": { "enabled": false },
+  "logpush": false,
+  // 載せるときに、ソースマップを送らない（wrangler の既定は、送る）。
+  "upload_source_maps": false,
   // 手元で動かすポート（DK-0031。塞がっていたら、scripts/wrangler.mjs が止める）。待ち受けるのは、この PC の中だけ。
   "dev": { "ip": "localhost", "port": 8280 }
 }

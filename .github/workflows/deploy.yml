@@ -1,0 +1,239 @@
+name: 載せる
+
+# main に入ったものを、検証用の環境へ載せる。本番へ出すのは、合図のファイル（apps/server/release.txt）を書き換えた
+# コミットが main に入ったときだけで、オーナーの承認を待つ（DK-0017・DK-0032）。
+# - 組み立ては、鍵の無いジョブで1回だけ行い、同じ物を、検証用の環境と本番へ載せる（中身をまとめた値で、同じことを確かめる）。
+# - 鍵を持つジョブでは、組み立てを動かさない（動くのは、ロックファイルのとおりに入れた wrangler と、このリポジトリの道具）。
+# - 鍵を使うジョブには、GitHub の環境を付ける（出せる枝と承認は、環境の側で決まる。形の確かめは tools/ci）。
+# - 本番のジョブの名前に、危ない種類の変更（SEC-DEC-0016 の4種類）の判定を出す。判定するのは、前に本番へ載せた版の道具。
+# - 載せた先の場所は、記録に出さない（この記録は、だれでも読める）。
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  deployments: read
+  actions: read
+
+jobs:
+  build:
+    name: 組み立てる（鍵なし）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      release: ${{ steps.release.outputs.release }}
+      verification: ${{ steps.environment.outputs.ready }}
+      digest: ${{ steps.digest.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      # 本番へ出す合図：この push で、合図のファイルが変わったか。
+      - name: 本番へ出す合図があるか
+        id: release
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          release=false
+          # 合図になるのは、前からあるファイルを書き換えたときだけ（ファイルを初めて置いたコミットは、合図にしない）。
+          if [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "${BEFORE}:apps/server/release.txt" 2>/dev/null; then
+            if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- apps/server/release.txt; then release=true; fi
+          fi
+          echo "release=${release}" >> "$GITHUB_OUTPUT"
+          echo "本番へ出す合図：${release}"
+      # 検証用の環境（verification）は、オーナーが GitHub に作る（出せる枝を main だけにして、鍵を入れる）。
+      # 無いあいだは、載せるジョブを動かさない（ジョブが動くと、GitHub が、決まりの無い環境を作ってしまう）。
+      - name: 検証用の環境が、GitHub に作ってあるか
+        id: environment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/deploy/environment.mjs --environment verification
+      # ここから下は、CI の JavaScript のジョブと同じ入れ方（DK-0018・DK-0026・DK-0029）。
+      - name: Rust の道具を入れる（rust-toolchain.toml の版）
+        shell: bash
+        run: |
+          rustup toolchain install --no-self-update
+          want="$(sed -nE 's/^channel *= *"([^"]+)".*$/\1/p' rust-toolchain.toml)"
+          have="$(rustc --version)"
+          echo "rust-toolchain.toml: ${want} / ${have}"
+          [[ -n "$want" && "$have" == "rustc ${want} "* ]]
+      - name: 部品の確かめ（入れる前に）
+        run: node tools/deps/check.mjs
+      - name: 部品を入れる（ロックファイルのとおり）
+        run: npm ci --ignore-scripts
+      - name: 画面と、Worker の束を組み立てる
+        run: npm run build --workspace=@eliterundb/server
+      - name: 組み立てたものの中身を、1つの値にまとめる
+        id: digest
+        run: node tools/deploy/digest.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: |
+            apps/web/dist
+            apps/server/dist
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+  judge:
+    name: 危ない種類の変更を判定する（鍵なし）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      title: ${{ steps.judge.outputs.title }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      # いま本番にある版：GitHub の記録（環境 production の、成功した最後の1つ）から読む。読めなければ、ここで止まる。
+      - name: いま本番にある版を読む
+        id: deployed
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/deploy/deployed.mjs --environment production
+      # 判定するのは、いま本番にある版の道具（承認を通った版の道具が、次の変更を判定する）。
+      # その版に道具が無いとき・その版が今の版の先祖でないとき・初めてのときは、今の道具で、初めてとして判定する（行が出る側に倒す）。
+      - name: 判定する
+        id: judge
+        shell: bash
+        env:
+          DEPLOYED: ${{ steps.deployed.outputs.sha }}
+        run: |
+          base="$DEPLOYED"
+          if [[ "$base" != none ]] && ! git merge-base --is-ancestor "$base" "$GITHUB_SHA"; then
+            echo "::warning::いま本番にある版が、今の版の先祖でない。初めてとして扱う。"
+            base=none
+          fi
+          if [[ "$base" != none ]] && git cat-file -e "${base}:tools/deploy/judge.mjs" 2>/dev/null; then
+            mkdir -p "$RUNNER_TEMP/approved"
+            git archive "$base" tools/deploy | tar -x -C "$RUNNER_TEMP/approved"
+            node "$RUNNER_TEMP/approved/tools/deploy/judge.mjs" --base "$base" --head "$GITHUB_SHA" --repo "$GITHUB_WORKSPACE"
+          else
+            node tools/deploy/judge.mjs --base none --head "$GITHUB_SHA" --repo "$GITHUB_WORKSPACE"
+          fi
+
+  verification:
+    name: 検証用の環境へ載せる
+    needs: [build]
+    if: needs.build.outputs.verification == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: verification
+    concurrency:
+      group: deploy-verification
+      cancel-in-progress: false
+    outputs:
+      deployed: ${{ steps.key.outputs.has }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # 鍵がまだ入っていないあいだは、載せずに知らせる（本番のジョブは、ここで載せたときだけ進む）。
+      - name: 鍵があるか
+        id: key
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [[ -n "$TOKEN" && -n "$ACCOUNT" ]]; then has=true; else has=false; fi
+          echo "has=${has}" >> "$GITHUB_OUTPUT"
+          if [[ "$has" == false ]]; then
+            echo "::warning::検証用の環境の鍵が入っていないので、載せていない。"
+            echo "検証用の環境の鍵が入っていないので、載せていません。" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.key.outputs.has == 'true'
+        with:
+          node-version-file: .nvmrc
+      - name: 部品の確かめ（入れる前に）
+        if: steps.key.outputs.has == 'true'
+        run: node tools/deps/check.mjs
+      - name: 部品を入れる（ロックファイルのとおり）
+        if: steps.key.outputs.has == 'true'
+        run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.key.outputs.has == 'true'
+        with:
+          name: site
+          path: apps
+      - name: 受け取ったものが、組み立てたものと同じか
+        if: steps.key.outputs.has == 'true'
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: node tools/deploy/digest.mjs --expect "$DIGEST"
+      - name: 載せる（組み立て直さない）
+        if: steps.key.outputs.has == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/deploy.ndjson
+        run: node tools/deploy/publish.mjs --commit "$GITHUB_SHA"
+      - name: 載せた先が、この版で答えるか
+        if: steps.key.outputs.has == 'true'
+        run: node tools/deploy/smoke.mjs --commit "$GITHUB_SHA" --output "$RUNNER_TEMP/deploy.ndjson"
+
+  production:
+    name: ${{ needs.judge.outputs.title }}
+    needs: [build, judge, verification]
+    if: needs.build.outputs.release == 'true' && needs.verification.outputs.deployed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      # 承認を待つあいだに、もっと新しい版が本番に載っていたら、古い版で上書きしない。
+      - name: いま本番にある版を読む
+        id: deployed
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/deploy/deployed.mjs --environment production
+      - name: いま本番にある版より、古い版でないか
+        shell: bash
+        env:
+          DEPLOYED: ${{ steps.deployed.outputs.sha }}
+        run: |
+          if [[ "$DEPLOYED" != none ]] && ! git merge-base --is-ancestor "$DEPLOYED" "$GITHUB_SHA"; then
+            echo "::error::いま本番にある版は、この版より新しいか、別の枝の版。載せない。"
+            exit 1
+          fi
+      - name: 部品の確かめ（入れる前に）
+        run: node tools/deps/check.mjs
+      - name: 部品を入れる（ロックファイルのとおり）
+        run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: apps
+      - name: 受け取ったものが、組み立てたものと同じか（検証用の環境へ載せたものと、同じ物）
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: node tools/deploy/digest.mjs --expect "$DIGEST"
+      - name: 載せる（組み立て直さない）
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/deploy.ndjson
+        run: node tools/deploy/publish.mjs --commit "$GITHUB_SHA"
+      - name: 載せた先が、この版で答えるか
+        run: node tools/deploy/smoke.mjs --commit "$GITHUB_SHA" --output "$RUNNER_TEMP/deploy.ndjson"
