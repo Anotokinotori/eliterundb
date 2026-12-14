@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,6 +36,21 @@ test('MIT の場所：packages/ の下は、MIT の LICENSE を置いたフォ�
   assert.equal(problems.length, 2); // MIT でない LICENSE と、packages/ の頭の LICENSE
 });
 
+test('MIT の場所：packages/ の下の、名前が決まりと違うライセンスの文は止める', () => {
+  const files = {
+    'packages/ui/license': MIT,
+    'packages/hud/LICENCE': MIT,
+    'packages/ov/LICENSE.MIT': MIT,
+    'packages/gpl/COPYING': 'GNU GENERAL PUBLIC LICENSE',
+    'packages/types/license.ts': 'export {};', // コード。ライセンスの文ではない
+    'packages/ok/LICENSE-MIT': MIT,
+  };
+  const { areas, problems } = mitAreas(Object.keys(files), (f) => files[f]);
+  assert.deepEqual(areas, ['apps/desktop/', 'crates/', 'packages/ok/']);
+  assert.equal(problems.length, 4, problems.join('\n'));
+  assert.ok(!problems.some((p) => p.includes('license.ts')));
+});
+
 test('ファイルの種類：読めない種類は unknown', () => {
   assert.equal(kindOf('crates/a/src/lib.rs'), 'rust');
   assert.equal(kindOf('crates/a/Cargo.toml'), 'manifest');
@@ -64,6 +79,15 @@ test('Rust の字句：注釈を外し、文字列を取り出す', () => {
   );
 });
 
+test('Rust の字句：前が名前の字でも、" は文字列を開く（2018 までの版の書き方）', () => {
+  const { strings, error } = lexRust('eat!(x" "); include!("../a.rs"); eat!(abr"q\\""); let r = r#"raw"#;');
+  assert.equal(error, null);
+  assert.deepEqual(
+    strings.map((s) => s.value),
+    [' ', '../a.rs', 'q"', 'raw'],
+  );
+});
+
 const rust = (src, file = 'crates/a/src/lib.rs') => checkRustSource(file, src, 'crates/a', AREAS);
 
 test('Rust：MIT の場所の中を取り込むのは通す', () => {
@@ -86,6 +110,8 @@ test('Rust：MIT の場所の外を取り込むのを止める', () => {
     '#[cfg_attr(windows, path = "../../../packages/shared/x.rs")] mod y;',
     '#[derive(Embed)] #[folder = "../../../apps/web/dist"] struct Assets;',
     'include!("/abs/x.rs");',
+    // 2018 までの版の書き方で、字句の読みをずらそうとする形
+    'macro_rules! eat { ($($t:tt)*) => {} }\neat!(x" ");\ninclude!("../../../apps/server/secret.rs");\neat!(x" ");\nconst _Q: char = \'"\';',
   ];
   for (const src of cases) assert.ok(rust(src).length > 0, src);
 });
@@ -96,6 +122,31 @@ test('Rust：読めない形の場所は止める', () => {
   }
 });
 
+test('Rust：取り込みの形でない include の名前と、変数らしい書き方の場所を止める', () => {
+  const cases = [
+    'use std::include_str as grab;\nconst S: &str = grab!("a.txt");',
+    'macro_rules! call { ($m:ident, $($t:tt)*) => { $m!($($t)*) } }\nconst S: &str = call!(include_str, concat!(env!("CARGO_MANIFEST_DIR"), "/.", "./.", "./apps/server/secret.txt"));',
+    'const B: &[u8] = pick!(include_bytes);',
+    'const S: &str = embed::embed!("$CARGO_MANIFEST_DIR/../../apps/server/secret.txt");',
+    '#[derive(Embed)] #[folder = "${DIR}/../x"] struct Assets;',
+    'let p = "%ROOT%\\\\..\\\\x";',
+    'let p = "~/../x";',
+  ];
+  for (const src of cases) assert.ok(rust(src).length > 0, src);
+  // 似た名前・場所でない文字列・.. の無い場所は止めない
+  assert.deepEqual(rust('let include_dir = 1; let s = format!("{}..{}", a, b); let home = "~/x"; let v = "$X/y";'), []);
+});
+
+test('Rust：コードとして取り込む先は、この道具が読んだ .rs だけ', () => {
+  for (const src of ['include!("notes.md");', '#[path = "inner.txt"] mod inner;', '#[cfg_attr(unix, path = "unix")] mod os;']) assert.ok(rust(src).length > 0, src);
+  // データとして取り込む（include_str!・include_bytes!）のは、.rs でなくてよい
+  assert.deepEqual(rust('const D: &str = include_str!("notes.md"); const B: &[u8] = include_bytes!("a.bin");'), []);
+  // 読んだファイルの一覧を渡すと、一覧に無い取り込み先を止める
+  const withKnown = (src, known) => checkRustSource('crates/a/src/lib.rs', src, 'crates/a', AREAS, new Set(known));
+  assert.deepEqual(withKnown('#[path = "win.rs"] mod w; include!("gen.rs");', ['crates/a/src/win.rs', 'crates/a/src/gen.rs']), []);
+  assert.equal(withKnown('#[path = "win.rs"] mod w; include!("gen.rs");', ['crates/a/src/lib.rs']).length, 2);
+});
+
 // ---- Cargo.toml -----------------------------------------------------------
 
 test('Cargo.toml：.. で MIT の場所の外を指す値を止める（readme などは通す）', () => {
@@ -103,6 +154,8 @@ test('Cargo.toml：.. で MIT の場所の外を指す値を止める（readme �
   assert.deepEqual(checkManifest('crates/a/Cargo.toml', ok, AREAS), []);
   const ng = ['[dependencies]', 'b = { path = "../../apps/server/b" } # 注釈', '[package.metadata.x]', 'files = [', '  "assets/a.png",', '  "../../packages/shared/b.png",', ']'].join('\n');
   assert.equal(checkManifest('crates/a/Cargo.toml', ng, AREAS).length, 2);
+  // 変数らしい書き方と .. が一緒に出る値は、どこから見た場所か分からないので止める
+  assert.equal(checkManifest('crates/a/Cargo.toml', '[package.metadata.x]\nroot = "${CARGO_MANIFEST_DIR}/../x"', AREAS).length, 1);
 });
 
 // ---- 部品のつながり（cargo metadata の形を作って渡す） --------------------
@@ -201,6 +254,65 @@ test('命令：MIT の場所の Rust が、外を取り込めば止める（carg
   assert.match(r.stderr, /include_str! が、MIT の場所の外/);
 });
 
+test('命令：MIT の場所の、サブモジュール・リンク・MIT でないライセンスの文を止める', () => {
+  const noCargo = { CARGO: join(tmpdir(), 'no-such-cargo') };
+
+  // サブモジュール（作業フォルダに中身が無くても、Git の一覧にある）
+  const sub = repo({ 'crates/a/src/lib.rs': '//! a\n' });
+  execFileSync('git', ['update-index', '--add', '--cacheinfo', `160000,${'a'.repeat(40)},crates/vendor`], { cwd: sub, env: env() });
+  let r = run(sub, [], noCargo);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /crates\/vendor：サブモジュール/);
+
+  // フォルダへのリンク（Windows ではジャンクション、ほかではシンボリックリンク）。中身は、ライセンスの無い場所にある。
+  const dirLink = repo({ 'crates/a/src/lib.rs': '//! a\nmod srv;\n', 'apps/server/src/mod.rs': 'pub const S: u8 = 1;\n' });
+  symlinkSync(join(dirLink, 'apps/server/src'), join(dirLink, 'crates/a/src/srv'), 'junction');
+  r = run(dirLink, [], noCargo);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /crates\/a\/src\/srv.*リンク/);
+
+  // MIT の場所を含むフォルダ（apps/）そのものがリンク
+  const parentLink = repo({ 'elsewhere/desktop/src/main.rs': 'fn main() {}\n' });
+  symlinkSync(join(parentLink, 'elsewhere'), join(parentLink, 'apps'), 'junction');
+  r = run(parentLink, [], noCargo);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /リンク/);
+
+  // ファイルへのリンク（作る権限が無い所では、ここだけ飛ばす）
+  const fileLink = repo({ 'crates/a/src/lib.rs': '//! a\nmod server;\n', 'apps/server/secret.rs': 'pub const S: u8 = 1;\n' });
+  let made = true;
+  try {
+    symlinkSync('../../../apps/server/secret.rs', join(fileLink, 'crates/a/src/server.rs'), 'file');
+  } catch {
+    made = false;
+  }
+  if (made) {
+    r = run(fileLink, [], noCargo);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /crates\/a\/src\/server\.rs：リンク/);
+  }
+
+  // MIT の場所に置いた、MIT でないライセンスの文
+  r = run(repo({ 'crates/a/src/lib.rs': '//! a\n', 'crates/a/LICENSE-GPL': 'GNU GENERAL PUBLIC LICENSE\n' }), [], noCargo);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /LICENSE-GPL：.*MIT の文ではありません/);
+  r = run(repo({ 'crates/a/src/lib.rs': '//! a\n', 'crates/a/LICENSE-MIT': MIT }), [], noCargo);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+});
+
+test('命令：.rs でないファイルを、コードとして取り込めば止める', () => {
+  const r = run(repo({ 'crates/a/src/lib.rs': '//! a\n#[path = "inner.txt"]\nmod inner;\n', 'crates/a/src/inner.txt': 'include!("../../../apps/server/secret.rs");\n', 'apps/server/secret.rs': 'pub const S: u8 = 1;\n' }), [], {
+    CARGO: join(tmpdir(), 'no-such-cargo'),
+  });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /#\[path\] が、\.rs でないファイル/);
+
+  // Git から外したファイル（この道具は読まない）を、コードとして取り込む形も止める
+  const ignored = run(repo({ '.gitignore': 'gen.rs\n', 'crates/a/src/lib.rs': '//! a\ninclude!("gen.rs");\n', 'crates/a/src/gen.rs': 'pub const G: u8 = 1;\n' }), [], { CARGO: join(tmpdir(), 'no-such-cargo') });
+  assert.equal(ignored.status, 1, ignored.stdout + ignored.stderr);
+  assert.match(ignored.stderr, /この道具の読んだファイルにありません/);
+});
+
 test('命令：cargo が無いとき、--require-cargo なら止め、無ければ書いて通す', () => {
   const dir = repo({ ...workspace(['crates/a']), ...crate('crates/a', 'a') });
   const missing = { CARGO: join(tmpdir(), 'no-such-cargo') };
@@ -225,6 +337,18 @@ test('命令（cargo）：つながりを確かめ、ライセンスの無い場
   const ng = run(bad, ['--require-cargo']);
   assert.equal(ng.status, 1, ng.stdout + ng.stderr);
   assert.match(ng.stderr, /a → b：MIT の場所の crate が、ライセンスの無い場所（apps\/server\/b）/);
+
+  // 既定で無効な機能（feature）の裏にある依存も、たどる（--all-features）。
+  // 場所は根の Cargo.toml に書いてあり、crate の Cargo.toml には .. が出ないので、cargo の結果でしか見えない。
+  const hidden = repo({
+    'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["crates/a", "apps/server/b"]\n\n[workspace.dependencies]\nb = { path = "apps/server/b" }\n',
+    ...crate('crates/a', 'a', 'b = { workspace = true, optional = true }\n\n[features]\nsrv = ["dep:b"]\n'),
+    ...crate('apps/server/b', 'b'),
+  });
+  lock(hidden);
+  const h = run(hidden, ['--require-cargo']);
+  assert.equal(h.status, 1, h.stdout + h.stderr);
+  assert.match(h.stderr, /a → b：MIT の場所の crate が、ライセンスの無い場所（apps\/server\/b）/);
 
   // ロックファイルが合わないときは、書き換えずに止める（--locked）
   const stale = repo({ ...workspace(['crates/a']), ...crate('crates/a', 'a') });

@@ -8,6 +8,10 @@ import { dirname, posix, relative, resolve, sep } from 'node:path';
 export const FIXED_MIT_AREAS = ['apps/desktop/', 'crates/'];
 const LICENSE_NAME = /^(LICENSE|LICENSE\.md|LICENSE\.txt|LICENSE-MIT)$/;
 const MIT_TEXT = 'Permission is hereby granted, free of charge, to any person obtaining a copy';
+/** ライセンスの文らしい名前（大文字と小文字・つづり・後ろに付けた名前の違いも拾う。license.ts のようなコードは拾わない）。 */
+const LICENSE_LIKE = /^((un)?licen[cs]e|copying)(\.(md|txt|rst|mit))?$|^(licen[cs]e|copying)-[A-Za-z0-9.+-]+$/i;
+export const looksLikeLicense = (path) => LICENSE_LIKE.test(posix.basename(path));
+export const isMitText = (text) => text.replace(/\s+/g, ' ').includes(MIT_TEXT);
 
 /**
  * MIT の場所を決める。
@@ -18,13 +22,18 @@ export function mitAreas(files, read) {
   const areas = new Set(FIXED_MIT_AREAS);
   const problems = [];
   for (const f of files) {
-    if (!f.startsWith('packages/') || !LICENSE_NAME.test(posix.basename(f))) continue;
+    if (!f.startsWith('packages/')) continue;
+    if (!LICENSE_NAME.test(posix.basename(f))) {
+      // 名前が決まりと違うと、MIT の場所として見ないまま通ってしまうので、止める。
+      if (looksLikeLicense(f)) problems.push(`${f}：ライセンスの文らしいファイルですが、名前が決まり（LICENSE・LICENSE.md・LICENSE.txt・LICENSE-MIT）と違います。MIT の場所かどうかを決められないので止めます（DK-0027）。`);
+      continue;
+    }
     const dir = posix.dirname(f);
     if (dir === 'packages') {
       problems.push(`${f}：packages/ の頭には LICENSE を置きません。MIT にするフォルダの中に置きます（DK-0019）。`);
       continue;
     }
-    if (!read(f).replace(/\s+/g, ' ').includes(MIT_TEXT)) {
+    if (!isMitText(read(f))) {
       problems.push(`${f}：packages/ の下の LICENSE が、MIT の文ではありません。MIT の場所を決められないので止めます（DK-0019）。`);
       continue;
     }
@@ -60,6 +69,8 @@ export function kindOf(path) {
 
 const UP = /(^|[\\/])\.\.([\\/]|$)/;
 const ABSOLUTE = /^([\\/]|[A-Za-z]:)/;
+/** 変数らしい書き方（読む側が、別の場所に置き換えうる）。.. と一緒に出たら、どこから見た場所か分からない。 */
+const VARIABLE = /[$%{}]|^~/;
 
 /** base（リポジトリの根からのフォルダ）から見た value の場所。絶対の場所は null。 */
 function join(base, value) {
@@ -111,7 +122,9 @@ export function lexRust(src) {
       continue;
     }
     // 文字列（b"" r"" r#""# br"" c"" cr""）
-    if ((c === '"' || 'bcr'.includes(c)) && !ident(src[i - 1])) {
+    // " は、前が名前の字でも文字列を開く（2018 までの版では、x"…" は「名前 x と文字列」。2021 からは誤りで、通らない）。
+    // b・c・r は、前が名前の字なら、名前の一部なので、前置きとして読まない。
+    if (c === '"' || ('bcr'.includes(c) && !ident(src[i - 1]))) {
       STR.lastIndex = i;
       const m = STR.exec(src);
       const raw = m && (m[1] ?? '').includes('r');
@@ -246,9 +259,10 @@ function includeArgument(code, byStart, pos) {
 /**
  * Rust のソース1つを確かめる。
  * file：根からの場所。crateDir：その crate の Cargo.toml のフォルダ（無ければ null）。
+ * known：この道具が読んだファイルの一覧（Set。渡さなければ、取り込み先が一覧にあるかは見ない）。
  * 返すもの：[文]
  */
-export function checkRustSource(file, src, crateDir, areas) {
+export function checkRustSource(file, src, crateDir, areas, known = null) {
   const problems = [];
   const { code, strings, error } = lexRust(src);
   if (error) return [`${file}：${error}読めないので止めます。`];
@@ -258,6 +272,14 @@ export function checkRustSource(file, src, crateDir, areas) {
   const outside = (base, value) => {
     const p = join(base, value);
     return p === null || !areaOf(p, areas);
+  };
+
+  // コードとして取り込む先は、この道具が Rust として読んだファイルに限る。
+  // （.txt や .md は中身を読まないので、そこにコードを書いて取り込む形を通さない。Git から外したファイルも読んでいない。）
+  const codeTarget = (where, what, target) => {
+    if (kindOf(target) !== 'rust') return [`${where}：${what} が、.rs でないファイル（${target}）を、コードとして取り込んでいます。中身を確かめられないので止めます。`];
+    if (known && !known.has(target)) return [`${where}：${what} の取り込み先（${target}）が、この道具の読んだファイルにありません（無いか、Git から外したファイル）。中身を確かめられないので止めます。`];
+    return [];
   };
 
   const checked = new Set(); // 場所として読んだ文字列（下の、ほかの文字列の確かめでは見ない）
@@ -274,6 +296,12 @@ export function checkRustSource(file, src, crateDir, areas) {
     const base = arg.base === 'file' ? fileDir : crateDir;
     if (base === null) problems.push(`${where}：Cargo.toml の無い所で CARGO_MANIFEST_DIR を使っています。`);
     else if (outside(base, arg.value)) problems.push(`${where}：${m[1]}! が、MIT の場所の外（${arg.value}）を取り込んでいます。`);
+    else if (m[1] === 'include') problems.push(...codeTarget(where, 'include!', join(base, arg.value)));
+  }
+
+  // include の仲間の名前が、取り込みの形でない所に出るもの（別名を付ける・マクロに名前を渡す）。どこを取り込むか読めないので止める。
+  for (const m of code.matchAll(/(?<![A-Za-z0-9_])include(?:_str|_bytes)?(?![A-Za-z0-9_])(?!\s*!\s*[([{])/g)) {
+    problems.push(`${file}:${lineAt(m.index)}：${m[0]} の名前が、${m[0]}!(…) の形でない所に出ています。別名やマクロを通した取り込みは読めないので止めます（変数などの名前なら、替えます）。`);
   }
 
   // #[path = "…"]（#[cfg_attr(…, path = "…")] も）。属性の中だけを見る。
@@ -293,6 +321,7 @@ export function checkRustSource(file, src, crateDir, areas) {
       else {
         checked.add(s.start);
         if (outside(fileDir, s.value)) problems.push(`${where}：#[path] が、MIT の場所の外（${s.value}）を指しています。`);
+        else problems.push(...codeTarget(where, '#[path]', join(fileDir, s.value)));
       }
     }
   }
@@ -301,6 +330,10 @@ export function checkRustSource(file, src, crateDir, areas) {
   // 何から見た場所か分からないので、そのファイルのフォルダからと、crate のフォルダからの、どちらで読んでも外に出ないこと。
   for (const s of strings) {
     if (checked.has(s.start) || !UP.test(s.value)) continue;
+    if (VARIABLE.test(s.value)) {
+      problems.push(`${file}:${s.line}：文字列（${s.value}）が、.. で上へ出る場所で、変数らしい書き方（$・%・{}・頭の ~）を含みます。どこから見た場所か読めないので止めます。`);
+      continue;
+    }
     const bases = [fileDir, crateDir].filter((b) => b !== null);
     if (bases.some((b) => outside(b, s.value))) {
       problems.push(`${file}:${s.line}：文字列（${s.value}）が、MIT の場所の外を指しています。取り込んでいないなら、この形の文字列を書かずに済ませます。`);
@@ -339,7 +372,7 @@ export function checkManifest(file, src, areas) {
         }
         const key = (masked.match(/([A-Za-z0-9_-]+)"?\s*=\s*[[{]?[^=]*$/) ?? [])[1] ?? pending;
         if (UP.test(value) && !MANIFEST_OUTSIDE_OK.has(key)) {
-          const p = join(dir === '.' ? '' : dir, value);
+          const p = VARIABLE.test(value) ? null : join(dir === '.' ? '' : dir, value);
           if (p === null || !areaOf(p, areas)) problems.push(`${file}:${n + 1}：${key ?? '（鍵の分からない値）'} が、MIT の場所の外（${value}）を指しています。`);
         }
         masked += '""';

@@ -30,6 +30,6 @@
 | DK-0022 | 今の決め事 | 2026-12-13 | 2026-12-14 | 作る順番は、共通の部分 → 機能 → 機能をまたぐ確かめ。最初の確かめは、結果を使う作業の前に済ませる | [process/work-order.md](process/work-order.md) | DEV-DEC-0025@r3 DEV-DEC-0035@r3 DEV-DEC-0051@r3 DEV-DEC-0055 DEV-DEC-0057@r2 DEV-DEC-0062 DEV-DEC-0082 |
 | DK-0023 | 今の決め事 | 2026-12-13 | 2026-12-14 | Issue には、目的・効く決定の番号・接点・書く役を書く。下書きは道具で出す | [process/work-order.md](process/work-order.md) | DEV-DEC-0043 DEV-DEC-0051@r3 DEV-DEC-0054 DEV-DEC-0081 |
 | DK-0024 | 今の決め事 | 2026-12-14 |  | 任せる作業は、リポジトリに置いた定義から始め、戻った結果を主担当のAIが確かめてから入れる | [process/work-order.md](process/work-order.md) | DEV-DEC-0042 DEV-DEC-0051@r3 DEV-DEC-0052 DEV-DEC-0054 DEV-DEC-0055 DEV-DEC-0062 SEC-DEC-0016 SEC-DEC-0022 |
-| DK-0025 | 今の決め事 | 2026-12-14 |  | 判定の芯は、縮めた画面の明るさと整数の時刻を受け、整数で計算する | [architecture/load-detect.md](architecture/load-detect.md) | DEV-DEC-0048 DEV-DEC-0056@r2 DEV-DEC-0080 MEAS-DEC-0012 MEAS-DEC-0013 MEAS-DEC-0014 MEAS-DEC-0023 |
+| DK-0025 | 今の決め事 | 2026-12-14 |  | 判定の芯は、縮めた画面の明るさと整数の時刻を受け、整数で計算する | [architecture/load-detect.md](architecture/load-detect.md) | DEV-DEC-0048 DEV-DEC-0056@r2 DEV-DEC-0080 MEAS-DEC-0009 MEAS-DEC-0012 MEAS-DEC-0013 MEAS-DEC-0014 MEAS-DEC-0023 |
 | DK-0026 | 今の決め事 | 2026-12-14 |  | CI は、変わった場所で絞らずに毎回全部を走らせる。Rust は rust-toolchain.toml の版で確かめる | [architecture/stack.md](architecture/stack.md) | SEC-DEC-0001 SEC-DEC-0014 |
 | DK-0027 | 今の決め事 | 2026-12-14 |  | ライセンスの境目は、道具で確かめる。道具が読めない種類のファイルは通さない | [architecture/repo-layout.md](architecture/repo-layout.md) | DEV-DEC-0056@r2 MEAS-DEC-0014 SEC-DEC-0011 |
