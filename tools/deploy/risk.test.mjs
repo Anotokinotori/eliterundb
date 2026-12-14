@@ -117,7 +117,10 @@ test('道具を通す：一時のリポジトリで、2つの版を比べる（�
   const tool = join(dirname(fileURLToPath(import.meta.url)), 'judge.mjs');
   const out = join(dir, 'out.txt');
   const sum = join(dir, 'sum.md');
-  const run = (base, head) => execFileSync(process.execPath, [tool, '--base', base, '--head', head, '--repo', dir], { encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: sum } });
+  // この試験が GitHub Actions の中で走っても、外で走っても、同じに動くように、関わる環境変数を決めて渡す。
+  const { GITHUB_ACTIONS: _a, GITHUB_OUTPUT: _o, GITHUB_STEP_SUMMARY: _s, ...plain } = process.env;
+  const exec = (base, head, env) => execFileSync(process.execPath, [tool, '--base', base, '--head', head, '--repo', dir], { encoding: 'utf8', env });
+  const run = (base, head) => exec(base, head, { ...plain, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: sum });
 
   assert.match(run(one, two), /^本番へ載せる｜危ない種類の変更：なし\n$/);
   const r = run(two, three);
@@ -127,6 +130,15 @@ test('道具を通す：一時のリポジトリで、2つの版を比べる（�
   assert.match(run('none', three), /初めて本番に載せる/);
   assert.match(readFileSync(out, 'utf8'), /^title=本番へ載せる｜危ない種類の変更：なし\ncount=0\nlines<<EOF_/);
   assert.match(readFileSync(sum, 'utf8'), /危ない種類の変更は、ありません（0行）。/);
+  // GitHub Actions の中では、実行の画面の知らせも出す（行ごとに1つ。0行のときは、無いことの知らせ）。外では、出さない。
+  const inActions = (base, head) => exec(base, head, { ...plain, GITHUB_ACTIONS: 'true', GITHUB_OUTPUT: join(dir, 'out2.txt'), GITHUB_STEP_SUMMARY: join(dir, 'sum2.md') });
+  assert.match(inActions(one, two), /^本番へ載せる｜危ない種類の変更：なし\n::notice title=本番へ載せる前の判定::危ない種類の変更は、ありません（0行）。\n$/);
+  const noted = inActions(two, three).split('\n').filter((l) => l.startsWith('::'));
+  assert.equal(noted.length, 2);
+  assert.ok(noted.every((l) => l.startsWith('::warning title=本番へ載せる前の判定::')), noted.join('\n'));
+  assert.ok(!run(two, three).includes('::'));
+  // 出力も、まとめも渡されないときは、書かずに終わる。
+  assert.match(exec(one, two, plain), /^本番へ載せる｜危ない種類の変更：なし\n$/);
   // 版の書き方が決まった形でないものは、git に渡さずに止める
   assert.throws(() => execFileSync(process.execPath, [tool, '--base', '--output=x', '--head', three, '--repo', dir], { stdio: 'pipe' }));
   assert.throws(() => execFileSync(process.execPath, [tool, '--base', 'main', '--head', three, '--repo', dir], { stdio: 'pipe' }));
