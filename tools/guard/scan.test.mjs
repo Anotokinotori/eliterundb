@@ -332,6 +332,7 @@ test('Issue・PR の本文：公開しない作業用のフォルダの中の場
   stops('b5.md', 1, '.local/メモ.md を見る');
   stops('b6.md', 1, './.LOCAL/x');
   stops('b9.md', 1, '.local/.hidden');
+  stops('b10.md', 1, '.local/./x');
   // Windows の PowerShell が書く形（UTF-16。先頭に印がある形と、上位バイトが先の形）
   stops('b7.md', 2, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('一行目\r\n.local/issues/x.md', 'utf16le')]));
   stops('b8.md', 1, Buffer.from('.local/issues/x.md', 'utf16le').swap16());
