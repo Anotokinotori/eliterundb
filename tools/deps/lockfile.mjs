@@ -22,6 +22,10 @@ export const INSTALL_SCRIPTS_OK = new Map([
 /** 依存の版の書き方：版をそのまま（範囲・タグ・URL・Git の書き方は使わない）。 */
 const EXACT = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const SHA512 = /^sha512-[A-Za-z0-9+/]+={0,2}$/;
+/** 部品の名前（範囲つきも）。場所の組み立てに使うので、道の区切りや「..」になる形を通さない。 */
+const PACKAGE_NAME = /^(?:@[A-Za-z0-9][A-Za-z0-9._~-]*\/)?[A-Za-z0-9][A-Za-z0-9._~-]*$/;
+/** 根の .npmrc に書いてよい設定（どちらも、入れる場所を変えない）。 */
+export const NPMRC_OK = ['save-exact', 'engine-strict'];
 /** ワークスペースの場所（根の package.json の workspaces で読める形）。 */
 const WORKSPACE_PATH = /^(?:apps|packages)\/(?!\.+$)[A-Za-z0-9._-]+$/;
 const DEP_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies'];
@@ -85,6 +89,10 @@ export function checkLock(lock, manifests) {
     }
     stats.packages++;
     const name = e.name ?? placed;
+    if (!PACKAGE_NAME.test(placed) || typeof name !== 'string' || !PACKAGE_NAME.test(name)) {
+      problems.push(`「${key}」：部品の名前（${name}）が読めません。`);
+      continue;
+    }
     if (name !== placed) aliases.set(key, name);
     if (e.optional && e.peer) {
       problems.push(
@@ -97,7 +105,11 @@ export function checkLock(lock, manifests) {
         problems.push(`「${key}」（${name}@${e.version}）：入れるときに動くスクリプトを持っています。要るかを確かめ、要るなら tools/deps/lockfile.mjs の INSTALL_SCRIPTS_OK に理由と一緒に足します（DK-0018）。`);
       }
     }
-    if (e.inBundle) continue; // 親の部品の中に入って届くもの（親の場所とハッシュで確かめられる）
+    if (e.inBundle !== undefined) {
+      // 「親の部品の中に入って届く」という印。印が付くと、取ってくる場所とハッシュを、親のものと照らせない。
+      problems.push(`「${key}」：親の部品の中に入って届く印（inBundle）が付いています。この道具は、その部品の場所とハッシュを確かめられません。要る部品なら、確かめ方を決めてから、この道具に足します（DK-0018）。`);
+      continue;
+    }
     if (typeof e.version !== 'string' || !EXACT.test(e.version)) {
       problems.push(`「${key}」：版（${e.version}）が読めません。`);
       continue;
@@ -146,6 +158,24 @@ export function checkLock(lock, manifests) {
     }
   }
   return { problems, stats };
+}
+
+/**
+ * .npmrc の中身を確かめる。書いてよい設定（NPMRC_OK）のほかは止める。
+ * 登録所や、取ってくる場所の読み替えを書くと、ロックファイルに書いた場所とは別の所から入るため。
+ */
+export function checkNpmrc(path, text) {
+  const problems = [];
+  text.split(/\r?\n/).forEach((raw, i) => {
+    const line = raw.trim();
+    if (line === '' || line.startsWith('#') || line.startsWith(';')) return;
+    const eq = line.indexOf('=');
+    const key = (eq === -1 ? line : line.slice(0, eq)).trim();
+    if (!NPMRC_OK.includes(key)) {
+      problems.push(`${path} の ${i + 1} 行め：この設定（${key}）は、書けるものの一覧にありません（書けるのは ${NPMRC_OK.join('・')}）。入れる場所を変えない設定だと確かめてから、tools/deps/lockfile.mjs の NPMRC_OK に足します（DK-0018）。`);
+    }
+  });
+  return problems;
 }
 
 /**

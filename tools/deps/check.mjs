@@ -6,15 +6,17 @@
 //
 // 確かめること：
 //   - ロックファイルの全部の部品が、登録所（registry.npmjs.org）のその名前・その版の場所から、sha512 のハッシュつきで来ること。
+//     親の部品の中に入って届く印（inBundle）の付いた部品と、頼る側が指していない別名の部品は、止める。
 //   - リンクは、リポジトリの中のワークスペースだけを指すこと。
 //   - 入れるときに動くスクリプトを持つ部品が、確かめて通した一覧のものだけであること。
 //   - 頼る部品（任意の、各 OS の形を含む）が、ロックファイルに欠けていないこと。npm が次の npm install で消す印（optional と peer）が無いこと。
 //   - package.json の依存の版が、範囲ではなく、そのまま書いてあること。
+//   - 根の .npmrc に、書いてよい設定のほかが無いこと。ワークスペースに .npmrc が無いこと。
 // 終了コード：0＝問題なし／1＝問題あり／2＝読めない（ファイルが無い・JSON でない）。
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkLock, expandWorkspaces, INSTALL_SCRIPTS_OK } from './lockfile.mjs';
+import { checkLock, checkNpmrc, expandWorkspaces, INSTALL_SCRIPTS_OK } from './lockfile.mjs';
 
 const args = process.argv.slice(2);
 const rootArg = args.indexOf('--root');
@@ -46,6 +48,10 @@ const lock = readJson('package-lock.json');
 
 const { problems, stats } = checkLock(lock, manifests);
 problems.unshift(...ws.problems);
+if (existsSync(join(root, '.npmrc'))) problems.push(...checkNpmrc('.npmrc', readFileSync(join(root, '.npmrc'), 'utf8')));
+for (const d of ws.dirs) {
+  if (existsSync(join(root, d, '.npmrc'))) problems.push(`${d}/.npmrc：.npmrc は、根にだけ置きます（DK-0018）。`);
+}
 
 if (problems.length) {
   console.error(`部品の確かめ：問題が ${problems.length} 件あります。`);

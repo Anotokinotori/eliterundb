@@ -6,9 +6,10 @@ import { defineConfig } from 'vite';
 // - Vite の既定（5173・4173）は、モックv3が使うので避ける（並べて見比べるため。DK-0016）。
 // - ブラウザと Node が断る番号（4045・4190・5060・6000・6665〜6669・10080 など）は使わない（DK-0015）。
 // - 待ち受けるのは、この PC の中だけ（host は既定の localhost のまま）。
+// - 手元のサーバーがファイルとして返すのは、この画面のフォルダと、根の node_modules だけにする（既定は、リポジトリの全部）。
 export default defineConfig({
   plugins: [react()],
-  server: { port: 5280, strictPort: true },
+  server: { port: 5280, strictPort: true, fs: { strict: true, allow: ['.', '../../node_modules'] } },
   preview: { port: 4280, strictPort: true },
   // 組み立てた束には、部品のライセンスの表示が残らない。束に入った部品の一覧とライセンスの文を、dist/.vite/license.md に書き出す。
   // 利用者にどう見せるかは、載せる道を作るときに決める（DK-0029）。

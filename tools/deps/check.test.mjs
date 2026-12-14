@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkLock, expandWorkspaces, nameFromKey, resolveFrom, tarballUrl } from './lockfile.mjs';
+import { checkLock, checkNpmrc, expandWorkspaces, nameFromKey, resolveFrom, tarballUrl } from './lockfile.mjs';
 
 const tool = join(dirname(fileURLToPath(import.meta.url)), 'check.mjs');
 const SHA = 'sha512-' + 'A'.repeat(86) + '==';
@@ -120,12 +120,46 @@ test('入れるときのスクリプトは、通した一覧のものだけ', ()
   assert.deepEqual(r.stats.installScripts, ['fsevents']);
 });
 
-test('親の中に入って届く部品（inBundle）も、スクリプトは見る', () => {
+test('親の中に入って届く印（inBundle）の付いた部品は止める（場所とハッシュを確かめられないため）', () => {
+  // 入れ子の部品でも、根の部品でも。場所とハッシュが正しく書いてあっても。
+  for (const key of ['node_modules/react/node_modules/inner', 'node_modules/react']) {
+    for (const extra of [{ inBundle: true }, { inBundle: true, resolved: 'https://evil.example.com/x.tgz', integrity: undefined }, { inBundle: false }]) {
+      const s = sample();
+      s.lock.packages[key] = { ...pkg(nameFromKey(key), '19.3.1'), ...extra };
+      assert.match(problemsOf(s).join('\n'), /inBundle/, `${key} ${JSON.stringify(extra)}`);
+    }
+  }
+  // スクリプトの印も、一緒に見る
   const s = sample();
-  s.lock.packages['node_modules/react/node_modules/inner'] = { version: '1.0.0', inBundle: true };
-  assert.deepEqual(problemsOf(s), []);
-  s.lock.packages['node_modules/react/node_modules/inner'].hasInstallScript = true;
+  s.lock.packages['node_modules/react/node_modules/inner'] = { version: '1.0.0', inBundle: true, hasInstallScript: true };
   assert.match(problemsOf(s).join('\n'), /スクリプト/);
+});
+
+test('名前が読めない部品は止める（場所の組み立てに、名前を使うため）', () => {
+  for (const name of ['scheduler/../evil', '../evil', '@s/../evil', '.hidden', '@/x', 'a b', 7]) {
+    const s = sample();
+    s.lock.packages['node_modules/alias'] = { ...pkg('react', '19.3.1'), name };
+    s.lock.packages['node_modules/@types/react'].dependencies = { alias: `npm:${name}@19.3.1` };
+    assert.match(problemsOf(s).join('\n'), /部品の名前（.*）が読めません/, String(name));
+  }
+  const t = sample();
+  t.lock.packages['node_modules/a/../b'] = pkg('b', '1.0.0');
+  assert.match(problemsOf(t).join('\n'), /部品の名前（.*）が読めません/);
+  // 置かれた名前が読めなければ、本当の名前が書いてあっても止める
+  const t2 = sample();
+  t2.lock.packages['node_modules/a/../b'] = { ...pkg('b', '1.0.0'), name: 'b' };
+  assert.match(problemsOf(t2).join('\n'), /部品の名前（.*）が読めません/);
+  // 昔の部品にある、大文字の名前は通す
+  const u = sample();
+  u.lock.packages['node_modules/JSONStream'] = pkg('JSONStream', '1.3.5');
+  assert.deepEqual(problemsOf(u), []);
+});
+
+test('.npmrc に書けるのは、入れる場所を変えない設定だけ', () => {
+  assert.deepEqual(checkNpmrc('.npmrc', '# 注釈\n; 注釈\n\nsave-exact=true\nengine-strict = true\n'), []);
+  for (const line of ['registry=http://127.0.0.1:5991/', '@s:registry=https://example.com/', 'replace-registry-host=never', 'ignore-scripts=false', '//registry.npmjs.org/:_authToken=x', 'registry']) {
+    assert.match(checkNpmrc('.npmrc', `save-exact=true\r\n${line}\n`).join('\n'), /2 行め：この設定/, line);
+  }
 });
 
 test('リンクは、リポジトリの中のワークスペースだけ', () => {
@@ -230,6 +264,25 @@ test('道具：今のリポジトリで通る。一時のリポジトリで、�
   writeFileSync(join(dir, 'package-lock.json'), JSON.stringify(s.lock));
   const ok = run();
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  // .npmrc：根のものは、書けるものだけ。ワークスペースには置かない。
+  writeFileSync(join(dir, '.npmrc'), 'save-exact=true\n');
+  assert.equal(run().status, 0);
+  const make = (files) => {
+    const d = mkdtempSync(join(tmpdir(), 'deps-'));
+    mkdirSync(join(d, 'apps', 'web'), { recursive: true });
+    writeFileSync(join(d, 'package.json'), JSON.stringify({ ...s.manifests[0].json, workspaces: ['apps/*', 'packages/*'] }));
+    writeFileSync(join(d, 'apps', 'web', 'package.json'), JSON.stringify(s.manifests[1].json));
+    writeFileSync(join(d, 'package-lock.json'), JSON.stringify(s.lock));
+    for (const [rel, text] of Object.entries(files)) writeFileSync(join(d, rel), text);
+    return spawnSync(process.execPath, [tool, '--root', d], { encoding: 'utf8' });
+  };
+  const nested = make({ 'apps/web/.npmrc': 'save-exact=true\n' });
+  assert.equal(nested.status, 1);
+  assert.match(nested.stderr, /apps\/web\/\.npmrc/);
+  const rc = make({ '.npmrc': 'registry=http://127.0.0.1:5991/\n' });
+  assert.equal(rc.status, 1);
+  assert.match(rc.stderr, /registry/);
+
   s.lock.packages['node_modules/react'].resolved = 'https://evil.example.com/react.tgz';
   writeFileSync(join(dir, 'package-lock.json'), JSON.stringify(s.lock));
   const bad = run();
