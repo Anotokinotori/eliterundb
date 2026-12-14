@@ -315,18 +315,32 @@ test('Issue・PR の本文を確かめる。渡したファイルの名前も出
   assert.ok(!(missing.stdout + missing.stderr).includes(REAL_ADDR));
 });
 
-test('Issue・PR の本文：公開しない作業用のフォルダの中の場所で止まる。フォルダの名前だけなら通る', () => {
+test('Issue・PR の本文：公開しない作業用のフォルダの中の場所で止まる。フォルダの名前だけなら通る。リポジトリの中の文書では止めない', () => {
   const r = repo();
   r.commit({ 'a.md': 'x' });
-  const bad = join(r.dir, 'body-bad.md');
-  writeFileSync(bad, '下書きは\n`.local/issues/M1-01.md` にある');
-  fails(r.run(['--text', bad]), /body-bad\.md:2 に 公開しない作業用のフォルダの中の場所/);
-  const encoded = join(r.dir, 'body-encoded.md');
-  writeFileSync(encoded, 'see .local%2Fnote.md');
-  fails(r.run(['--text', encoded]), /body-encoded\.md:1 に 公開しない作業用のフォルダの中の場所/);
-  const ok = join(r.dir, 'body-ok.md');
-  writeFileSync(ok, '公開しない作業用のフォルダ（`.local/`）には置かない。src/x.local/y は別のもの');
-  passes(r.run(['--text', ok]));
+  const body = (name, content) => {
+    const file = join(r.dir, name);
+    writeFileSync(file, content);
+    return r.run(['--text', file]);
+  };
+  const stops = (name, line, content) =>
+    fails(body(name, content), new RegExp(`${name.replace('.', '\\.')}:${line} に 公開しない作業用のフォルダの中の場所`));
+  stops('b1.md', 2, '下書きは\n`.local/issues/M1-01.md` にある');
+  stops('b2.md', 1, 'see .local%2Fnote.md');
+  stops('b3.md', 3, '一\n二\n.local\\issues\\x.md');
+  stops('b4.md', 1, '[下書き](.local/pr-drafts/body.md)');
+  stops('b5.md', 1, '.local/メモ.md を見る');
+  stops('b6.md', 1, './.LOCAL/x');
+  // Windows の PowerShell が書く形（UTF-16。先頭に印がある形と、上位バイトが先の形）
+  stops('b7.md', 2, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('一行目\r\n.local/issues/x.md', 'utf16le')]));
+  stops('b8.md', 1, Buffer.from('.local/issues/x.md', 'utf16le').swap16());
+  passes(body('ok.md', '公開しない作業用のフォルダ（`.local/`）には置かない。（.local/）と書いても通る。\nsrc/x.local/y と ~/.local/bin は別のもの。\n終わりに .local/'));
+  // リポジトリの中の文書は、対象にしない
+  writeFileSync(join(r.dir, 'doc.md'), '言い換えのメモは `.local/notes/x.md` に置く');
+  r.g(['add', 'doc.md']);
+  passes(r.run(['--staged']));
+  r.commit({});
+  passes(r.run(['--all']));
 });
 
 test('確かめられないときは、通さない。失敗の文に、渡した値を出さない', () => {

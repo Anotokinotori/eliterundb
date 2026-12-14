@@ -94,8 +94,9 @@ const ROOT_USER_DIR = /(?:^|[^A-Za-z0-9._-]|[\\/](?:mnt[\\/]+)?[A-Za-z]|\\{2,}[A
 /**
  * 公開しない作業用のフォルダの中の場所（.local/ のあとに名前が続くもの）。Issue・PR の本文でだけ見る。
  * リポジトリの中の文書は、このフォルダの名前を説明のために書くので、対象にしない。
+ * 名前は、空白と区切りの記号のほかの文字なら何でも（日本語の名前も）。利用者のフォルダの直下の .local（~/.local/bin など）は、別のものなので見ない。
  */
-const LOCAL_DIR_PATH = /(?<![A-Za-z0-9_.-])\.local[\\/]+[A-Za-z0-9_.-]/;
+const LOCAL_DIR_PATH = /(?<![A-Za-z0-9_.-])(?<!(?:~|\$HOME|\$\{HOME\})[\\/])\.local[\\/]+[^\s\\/`'"()[\]{}<>|,;:!?*#、。「」『』【】〈〉《》・]/i;
 const LOCAL_DIR_KIND = '公開しない作業用のフォルダの中の場所（.local/）';
 
 function emailAllowed(addr) {
@@ -476,6 +477,17 @@ function modeDoctor(root, privateTerms, findings) {
 
 // ---- 入口 -----------------------------------------------------------------
 
+/** 本文を文字にする。UTF-16 で保存した本文（Windows の PowerShell が書く形）は、その読み方でも読む。 */
+function bodyTexts(buf) {
+  const texts = [buf.toString('utf8')];
+  const bom = (buf[0] === 0xff && buf[1] === 0xfe) || (buf[0] === 0xfe && buf[1] === 0xff);
+  if (bom || buf.includes(0)) {
+    const even = buf.length % 2 === 0 ? buf : buf.subarray(0, buf.length - 1);
+    texts.push(buf.toString('utf16le'), Buffer.from(even).swap16().toString('utf16le'));
+  }
+  return texts;
+}
+
 function modeText(files, privateTerms, findings) {
   if (files.length === 0) throw new GuardError('確かめるファイルを渡してください');
   files.forEach((file, i) => {
@@ -487,9 +499,11 @@ function modeText(files, privateTerms, findings) {
     }
     const name = shown(basename(file), privateTerms, `${i + 1} つ目のファイル`);
     const found = scanBuffer(buf, privateTerms);
-    if (!buf.subarray(0, 8000).includes(0)) {
-      const n = normalize(buf.toString('utf8')).split('\n').findIndex((line) => LOCAL_DIR_PATH.test(line));
-      if (n !== -1) found.push({ kind: LOCAL_DIR_KIND, line: n + 1 });
+    for (const text of bodyTexts(buf)) {
+      const n = normalize(text).split('\n').findIndex((line) => LOCAL_DIR_PATH.test(line));
+      if (n === -1) continue;
+      found.push({ kind: LOCAL_DIR_KIND, line: n + 1 });
+      break;
     }
     for (const f of found) findings.push(`${name}${f.line ? `:${f.line}` : ''} に ${f.kind}`);
   });
