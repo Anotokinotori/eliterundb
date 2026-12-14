@@ -1,6 +1,7 @@
 name: CI
 
 # どのブランチ・タグへ送ったときも走らせる（PR を作らないブランチやタグも、公開されるため）。
+# 変わった場所で、走るジョブを絞らない（DK-0026）。
 on:
   pull_request:
   push:
@@ -41,3 +42,30 @@ jobs:
           node-version-file: .nvmrc
       - run: node tools/guard/scan.mjs --all
       - run: node --test "tools/**/*.test.mjs"
+
+  rust:
+    name: Rust（整形・lint・試験・WebAssembly）とライセンスの境目
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      # 外の Action を足さず、実行環境に入っている rustup で、rust-toolchain.toml に書いた版・部品・組み立て先を入れる（DK-0026）。
+      # 入った版が、書いた版と同じかを確かめてから進む。
+      - name: Rust の道具を入れる（rust-toolchain.toml の版）
+        shell: bash
+        run: |
+          rustup toolchain install --no-self-update
+          want="$(sed -nE 's/^channel *= *"([^"]+)".*$/\1/p' rust-toolchain.toml)"
+          have="$(rustc --version)"
+          echo "rust-toolchain.toml: ${want} / ${have}"
+          [[ -n "$want" && "$have" == "rustc ${want} "* ]]
+      # cargo の命令は、どれも --locked（ロックファイルのとおりにしか入れない。DK-0018）。手元でも、同じ npm run check:rust を走らせる。
+      - name: 整形・lint・試験・WebAssembly の組み立てと、外から取り込むものが0個か
+        run: npm run check:rust
+      - name: ライセンスの境目（DK-0027）
+        run: node tools/license/check.mjs --require-cargo
