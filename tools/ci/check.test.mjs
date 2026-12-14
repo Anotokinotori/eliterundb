@@ -128,6 +128,9 @@ test('確かめを飛ばす・落ちても通す書き方を止める', () => {
   stops(edit('      - run: node tools/guard/scan.mjs --all\n', '      - run: node tools/guard/scan.mjs --all\n        "if": false\n'), '読めない行');
   // 「- run: |」の形のすぐあとの、同じ深さの欄も、文の中身ではない
   stops(edit('      - run: node tools/guard/scan.mjs --all\n', '      - run: |\n          node tools/guard/scan.mjs --all\n        continue-on-error: true\n'), 'continue-on-error');
+  // 失敗で止まらない shell の書き方（ジョブの既定でも、手順でも）
+  stops(edit('        shell: bash\n        run: |\n          rustup', '        shell: bash {0}\n        run: |\n          rustup'), 'shell は bash だけ');
+  stops(edit('  rust:\n', '  rust:\n    defaults:\n      run:\n        shell: sh\n'), 'shell は bash だけ');
   // ほかのワークフローを呼ぶジョブと、リポジトリの中の Action は、中を見ないので止める
   stops(edit('  rust:\n', '  rust:\n    uses: ./.github/workflows/part.yml\n'), 'ほかのワークフローを呼びません');
   stops(edit('      - run: node tools/guard/scan.mjs --all\n', '      - uses: ./.github/actions/setup\n      - run: node tools/guard/scan.mjs --all\n'), 'リポジトリの中の Action');
@@ -229,6 +232,8 @@ test('ほかのワークフロー：書けるきっかけは、手で動かす�
     'on:\n  push:\n    branches: [main]\n',
     "on:\n  push:\n    tags: ['v*']\n",
     'on:\n  workflow_dispatch:\n  push:\n    branches: [main] # main だけ\n',
+    "on:\n  push:\n    branches: [ 'main' ]\n",
+    'on:\n  push:\n    branches: ["main"]\n',
     'name: pull_request を待たない\non:\n  workflow_dispatch:\n',
   ]) {
     assert.deepEqual(checkOtherWorkflow('x.yml', ok + body), [], ok);
@@ -252,6 +257,11 @@ test('ほかのワークフロー：書けるきっかけは、手で動かす�
     "'on':\n  workflow_dispatch:\n",
     'on:\n "pull_request":\n',
     'on:\n pull_request:\n',
+    // 4つ以上の空白で字下げしたきっかけ（GitHub は読む）
+    'on:\n    pull_request:\n',
+    "on:\n    push:\n        branches: ['**']\n",
+    'on:\n      workflow_dispatch:\n  pull_request:\n',
+    'on:\n   workflow_dispatch:\n',
     'on:\n  workflow_dispatch:\n  push:\n    branches: [main]\n  push:\n',
     'on:\n  push:\n  workflow_dispatch:\n  push:\n    branches: [main]\n',
     '',

@@ -210,6 +210,7 @@ export function checkCi(text) {
     if (key === 'permissions') problems.push(`${l.n} 行め：ジョブごとの permissions は書きません（根の「読むだけ」を使う）。要るときは、決め事と道具を一緒に直します。`);
     if (key === 'uses' && l.indent === 4) problems.push(`${l.n} 行め：ジョブから、ほかのワークフローを呼びません（呼ばれる側の中を、この道具が見ない）。要るときは、決め事と道具を一緒に直します。`);
     if (key === 'uses' && /^["']?\.\.?[\\/]/.test(value)) problems.push(`${l.n} 行め：リポジトリの中の Action（./ で始まる uses）は使いません（その中を、この道具が見ない）。要るときは、決め事と道具を一緒に直します。`);
+    if (key === 'shell' && stripComment(value) !== 'bash') problems.push(`${l.n} 行め：shell は bash だけにします（ほかの書き方は、文の途中の失敗で止まらないことがある）。`);
     if (/^[&*!]/.test(value)) problems.push(`${l.n} 行め：YAML の写しと印（&・*・!）は使いません（この道具が読めない）。`);
     if (isFlowMapping(value)) problems.push(`${l.n} 行め：{ … } の書き方は使いません（この道具が読めない）。`);
   }
@@ -278,11 +279,18 @@ export function checkOtherWorkflow(file, text) {
   } else {
     const pushes = [];
     let push = null;
+    let seen = false;
     for (const l of on.slice(1)) {
       if (l.deep) continue;
       const m = stripComment(l.body).match(KEY);
       const key = m && !m[1] ? m[2] : null;
+      // きっかけは、2つの空白の字下げで書く。それより前に、深い行が来たら、きっかけを読み落とすので止める。
+      if (l.indent !== 2 && !seen) {
+        problems.push(`${l.n} 行め：字下げが読めません（きっかけは、2つの空白で字下げして書きます）：${l.body}`);
+        continue;
+      }
       if (l.indent === 2) {
+        seen = true;
         if (!OTHER_TRIGGERS.includes(key)) {
           problems.push(`${l.n} 行め：このきっかけは、ほかのワークフローに書きません（書けるのは ${OTHER_TRIGGERS.join('・')}。PR の確かめは、ci.yml に置く）：${l.body}`);
         }
@@ -291,7 +299,7 @@ export function checkOtherWorkflow(file, text) {
       } else if (l.indent < 4) {
         problems.push(`${l.n} 行め：字下げが読めません（きっかけは2つ、その中身は4つ以上の空白）：${l.body}`);
       } else if (push && l.indent === 4) {
-        if (key === 'branches') push.branches = stripComment(m[3] ?? '');
+        if (key === 'branches') push.branches = stripComment(m[3] ?? '').replace(/[\s'"]/g, '');
         else if (key === 'tags') push.tags = true;
         else problems.push(`${l.n} 行め：push に書けるのは、branches（main だけ）と tags です：${l.body}`);
       }
