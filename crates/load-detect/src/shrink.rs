@@ -72,11 +72,15 @@ pub struct Plane<'a> {
 /// 縮められない理由。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShrinkError {
-    /// 大きさが 0、行の間隔が横の幅より短い、面のバイトが足りない、のどれか。
+    /// 大きさが 0、1辺が [`MAX_SIDE`] より長い、行の間隔が横の幅より短い、面のバイトが足りない、のどれか。
     BadShape,
     /// 画素の形か、向きが、扱えない値。
     Unsupported,
 }
+
+/// 1辺の画素の数の上限。これより長い面は、受けない。
+/// 場所を表す数が 32 ビットの所（WebAssembly）でも、下の掛け算があふれないようにするため。
+pub const MAX_SIDE: usize = 1 << 15;
 
 /// 1つの軸の、升目ごとの画素の範囲（回す前の画素の場所）。
 type Spans<const N: usize> = [(usize, usize); N];
@@ -118,7 +122,7 @@ pub fn shrink(plane: &Plane<'_>, area: Rect, out: &mut Luma) -> Result<(), Shrin
     if !matches!(o.rotation, 0 | 90 | 180 | 270) {
         return Err(ShrinkError::Unsupported);
     }
-    if w == 0 || h == 0 || plane.stride < w * bpp {
+    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE || plane.stride < w * bpp {
         return Err(ShrinkError::BadShape);
     }
     let need = (h - 1)
@@ -552,6 +556,36 @@ mod tests {
         assert_eq!(bad(Plane { stride: 63, ..ok }), Err(ShrinkError::BadShape));
         assert_eq!(bad(Plane { height: 37, ..ok }), Err(ShrinkError::BadShape));
         assert_eq!(bad(Plane { offset: 1, ..ok }), Err(ShrinkError::BadShape));
+        // 1辺が上限より長い面は、掛け算の前に断る（数が大きくても、あふれて止まらない）。
+        for side in [MAX_SIDE + 1, usize::MAX / 2, usize::MAX] {
+            let wide = Plane {
+                width: side,
+                stride: usize::MAX,
+                ..ok
+            };
+            assert_eq!(bad(wide), Err(ShrinkError::BadShape));
+            let tall = Plane { height: side, ..ok };
+            assert_eq!(bad(tall), Err(ShrinkError::BadShape));
+        }
+        // 上限ちょうどの1行は受け、1つ長い1行は（バイトが足りていても）断る。
+        let row = vec![0u8; MAX_SIDE + 1];
+        let line = |width| Plane {
+            data: &row,
+            stride: width,
+            width,
+            height: 1,
+            ..ok
+        };
+        assert!(bad(line(MAX_SIDE)).is_ok());
+        assert_eq!(bad(line(MAX_SIDE + 1)), Err(ShrinkError::BadShape));
+        // 1点が4バイトの面で、横の幅×4 があふれる大きさ。
+        let huge = Plane {
+            width: usize::MAX / 2,
+            stride: usize::MAX,
+            sample: Sample::Color(PixelOrder::Rgba),
+            ..ok
+        };
+        assert_eq!(bad(huge), Err(ShrinkError::BadShape));
         assert_eq!(
             bad(Plane {
                 offset: usize::MAX,

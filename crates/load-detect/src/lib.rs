@@ -30,7 +30,7 @@ pub use grid::{
 };
 pub use judge::{Config, Kind, classify, judge_frame};
 pub use segment::{Segment, Segmenter, segment_all};
-pub use shrink::{Orientation, Plane, Sample, ShrinkError, shrink};
+pub use shrink::{MAX_SIDE, Orientation, Plane, Sample, ShrinkError, shrink};
 
 /// 入口で断るときの理由。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
