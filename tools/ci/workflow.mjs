@@ -1,16 +1,16 @@
-// CI のワークフロー（.github/workflows/ci.yml）の形を確かめる、読むだけの関数（DK-0028）。
+// CI のワークフロー（.github/workflows/）の形を確かめる、読むだけの関数（DK-0028）。
 //
-// 何のためか：main の保護が必須にしているのは、まとめのジョブ（下の GATE_NAME）。
+// 何のためか：main の保護が必須にしているのは、まとめのジョブ（下の GATE_NAME）と、今ある3つのジョブの名前。
 // ジョブを足したのに、まとめのジョブの needs に足し忘れると、そのジョブが落ちても main に入ってしまう。それを、入れる前に止める。
 //
-// 読み方：YAML の全部は読まない。このリポジトリの ci.yml の書き方（下の「読める形」）だけを読み、それ以外の書き方は止める。
-// 限り：止めるのは、うっかり（足し忘れ・名前の書き換え・飛ばす書き方）だけ。わざと書き換える変更は、この道具ごと書き換えられるので、レビューで見る。
+// 読み方：YAML の全部は読まない。行ごとに読み、決めた形（「欄: 値」の行と、| や > で始まる複数行の文字）だけを通して、それ以外の行は止める。
+// 限り：止めるのは、うっかり（足し忘れ・名前の書き換え・飛ばす書き方）。わざと書き換える変更は、この道具ごと書き換えられるので、レビューで見る。
 
 /** まとめのジョブの id と、表示の名前（main の保護が必須にしている名前。変えると、オーナーの操作が要る）。 */
 export const GATE_ID = 'gate';
 export const GATE_NAME = 'CI の全部が通ったか';
 
-/** main の保護が、名前で必須にしている確かめ。まとめのジョブと、最初からある3つ（名前を変える・消すと、main に入れられなくなる）。 */
+/** main の保護が、名前で必須にしている確かめ。まとめのジョブと、今ある3つ（名前を変える・消すと、main に入れられなくなる）。 */
 export const REQUIRED_NAMES = [
   GATE_NAME,
   '記録の整合（決定の追跡・Dev_knowledge）',
@@ -18,9 +18,18 @@ export const REQUIRED_NAMES = [
   'Rust（整形・lint・試験・WebAssembly）とライセンスの境目',
 ];
 
+/** 必須の確かめの出どころ（GitHub Actions の番号）。main の保護は、名前と一緒に、出どころも決めている。 */
+export const GITHUB_ACTIONS_APP = 15368;
+
+/** ci.yml の根に書ける鍵。ほかの根の設定（env・defaults など）は、まとめのジョブを含む全部のジョブに効くので、足すときは決め事と道具を一緒に直す。 */
+const ROOT_KEYS = ['name', 'on', 'permissions', 'jobs'];
+
 /** 決まった形の、きっかけと権限。変わった場所で絞らない（DK-0026）。権限は、読むだけ。 */
 const ON_BLOCK = ['on:', '  pull_request:', '  push:', "    branches: ['**']", "    tags: ['**']"];
 const PERMISSIONS_BLOCK = ['permissions:', '  contents: read'];
+
+/** ほかのワークフローに書けるきっかけ。PR の確かめとして数えられるもの（全部の枝への push・PR の系・載せる系）は、ここに無い。 */
+const OTHER_TRIGGERS = ['workflow_dispatch', 'schedule', 'workflow_call', 'release', 'push'];
 
 /** まとめのジョブの、決まった形。needs は、ほかの全部のジョブを、書いた順に並べる。 */
 export function gateJob(ids) {
@@ -57,8 +66,11 @@ export function gateScript(count) {
   ];
 }
 
-const KEY = /^(- +)?(["']?)([A-Za-z_<][A-Za-z0-9_<-]*)\2\s*:(?:\s+(.*))?$/;
-const stripComment = (s) => s.replace(/\s+#.*$/, '').trimEnd();
+/** 読める行の形：「欄: 値」か「- 欄: 値」。欄の名前は、引用符・印（? ! & *）なしの、英数字と - _ だけ。 */
+const KEY = /^(- +)?([A-Za-z_][A-Za-z0-9_-]*)\s*:(?:\s+(.*))?$/;
+/** YAML が改行として読む、LF のほかの字（CR だけ・NEL・LS・PS）。行の分け方が、この道具と GitHub でずれる。 */
+const OTHER_BREAKS = new RegExp(`[${String.fromCharCode(0x0d, 0x85, 0x2028, 0x2029)}]`);
+const stripComment = (s) => s.replace(/(^|\s+)#.*$/, '').trimEnd();
 
 /**
  * 行に分ける。空の行と、注釈だけの行は落とす。複数行の文字（| や > で始まる塊）の中身は、deep=true を付けて残す。
@@ -68,8 +80,10 @@ export function readLines(text) {
   const lines = [];
   const problems = [];
   let block = null;
-  text.replace(/^﻿/, '').split(/\r?\n/).forEach((raw, i) => {
+  const body0 = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  body0.split(/\r?\n/).forEach((raw, i) => {
     const n = i + 1;
+    if (OTHER_BREAKS.test(raw)) problems.push(`${n} 行め：行の途中に、改行として読まれる字（CR だけ・U+0085・U+2028・U+2029）があります。`);
     if (raw.trim() === '') return;
     const indent = raw.match(/^ */)[0].length;
     if (block !== null) {
@@ -97,7 +111,7 @@ function topBlocks(lines, problems) {
     if (l.indent === 0 && !l.deep) {
       const m = l.body.match(/^([A-Za-z_][A-Za-z0-9_-]*):(\s.*)?$/);
       if (!m) {
-        problems.push(`${l.n} 行め：根の行が読めません（「名前:」の形で書きます）：${l.body}`);
+        problems.push(`${l.n} 行め：根の行が読めません（「名前:」の形で、引用符なしで書きます）：${l.body}`);
         current = null;
         continue;
       }
@@ -120,6 +134,12 @@ function sameBlock(name, got, want, problems) {
   }
 }
 
+/** 値が、{ … } の書き方（1行の入れ子）か。式（${{ … }}）と、文の中の { は数えない。 */
+function isFlowMapping(value) {
+  const v = stripComment(value);
+  return /^\{/.test(v) || (/^\[/.test(v) && /(^|[^${])\{(?!\{)/.test(v));
+}
+
 /**
  * ci.yml の中身を確かめる。問題の文の配列を返す（空なら問題なし）。
  */
@@ -127,6 +147,12 @@ export function checkCi(text) {
   const { lines, problems } = readLines(text);
   const blocks = topBlocks(lines, problems);
 
+  for (const [key, block] of blocks) {
+    if (!ROOT_KEYS.includes(key)) {
+      problems.push(`${block[0].n} 行め：根の「${key}」は書きません（書けるのは ${ROOT_KEYS.join('・')}。全部のジョブに効く設定は、決め事と道具を一緒に直してから足します）。`);
+    }
+  }
+  if ((blocks.get('name') ?? []).length > 1) problems.push('根の「name」は、1行で書きます。');
   sameBlock('on', blocks.get('on'), ON_BLOCK, problems);
   sameBlock('permissions', blocks.get('permissions'), PERMISSIONS_BLOCK, problems);
 
@@ -147,7 +173,7 @@ export function checkCi(text) {
     if (l.indent === 2) {
       const m = stripComment(l.body).match(/^([A-Za-z_][A-Za-z0-9_-]*):$/);
       if (!m) {
-        problems.push(`${l.n} 行め：ジョブの id が読めません（「id:」だけの行で書きます）：${l.body}`);
+        problems.push(`${l.n} 行め：ジョブの id が読めません（「id:」だけの行で、引用符なしで書きます）：${l.body}`);
         continue;
       }
       if (jobs.some((j) => j.id === m[1])) problems.push(`${l.n} 行め：ジョブ「${m[1]}」が2つあります。`);
@@ -160,25 +186,32 @@ export function checkCi(text) {
       continue;
     }
     job.lines.push(l);
+    // ジョブの中の行は、どの深さでも「欄: 値」か「- 欄: 値」の形だけ。それ以外（引用符つきの鍵・? の鍵・印つきの鍵・値だけの行）は、読み違えるので止める。
     const m = l.body.match(KEY);
+    if (!m) {
+      problems.push(`${l.n} 行め：読めない行です（「欄: 値」か「- 欄: 値」の形で、欄の名前は引用符なしで書きます）：${l.body}`);
+      continue;
+    }
+    const [, dash, key, rest] = m;
+    const value = rest ?? '';
     if (l.indent === 4) {
-      if (!m || m[1] || m[2]) {
-        problems.push(`${l.n} 行め：ジョブの欄が読めません（「欄: 値」の形で、引用符なしで書きます）：${l.body}`);
+      if (dash) {
+        problems.push(`${l.n} 行め：ジョブの欄が読めません（手順の列は、steps より深く書きます）：${l.body}`);
         continue;
       }
-      if (job.keys.has(m[3])) problems.push(`${l.n} 行め：ジョブ「${job.id}」に、「${m[3]}」が2つあります。`);
-      job.keys.set(m[3], stripComment(m[4] ?? ''));
+      if (job.keys.has(key)) problems.push(`${l.n} 行め：ジョブ「${job.id}」に、「${key}」が2つあります。`);
+      job.keys.set(key, stripComment(value));
     }
-    // どの深さでも：確かめを飛ばす・落ちても通す書き方と、読めない書き方を止める。
-    const key = m?.[3];
-    const value = m?.[4] ?? '';
+    // 確かめを飛ばす・落ちても通す書き方と、この道具が中を見ない書き方を止める。
     if (key === 'continue-on-error') problems.push(`${l.n} 行め：continue-on-error は使いません（落ちた確かめが、通ったことになる）。`);
     if (key === 'if' && !(job.id === GATE_ID && l.indent === 4)) {
       problems.push(`${l.n} 行め：if で、ジョブや手順を飛ばしません（走らずに通ったことになる。DK-0026）。`);
     }
-    if (key === 'permissions') problems.push(`${l.n} 行め：ジョブごとの permissions は書きません（根の「読むだけ」を使う）。要るときは、この道具と決め事を一緒に直します。`);
-    if (key === '<<' || /^[&*]/.test(value)) problems.push(`${l.n} 行め：YAML の写し（&・*・<<）は使いません（この道具が読めない）。`);
-    if (/(^|[\s:[,])\{(?!\{)/.test(l.body)) problems.push(`${l.n} 行め：{ … } の書き方は使いません（この道具が読めない）。`);
+    if (key === 'permissions') problems.push(`${l.n} 行め：ジョブごとの permissions は書きません（根の「読むだけ」を使う）。要るときは、決め事と道具を一緒に直します。`);
+    if (key === 'uses' && l.indent === 4) problems.push(`${l.n} 行め：ジョブから、ほかのワークフローを呼びません（呼ばれる側の中を、この道具が見ない）。要るときは、決め事と道具を一緒に直します。`);
+    if (key === 'uses' && /^["']?\.\.?[\\/]/.test(value)) problems.push(`${l.n} 行め：リポジトリの中の Action（./ で始まる uses）は使いません（その中を、この道具が見ない）。要るときは、決め事と道具を一緒に直します。`);
+    if (/^[&*!]/.test(value)) problems.push(`${l.n} 行め：YAML の写しと印（&・*・!）は使いません（この道具が読めない）。`);
+    if (isFlowMapping(value)) problems.push(`${l.n} 行め：{ … } の書き方は使いません（この道具が読めない）。`);
   }
 
   // ジョブの名前。
@@ -192,6 +225,9 @@ export function checkCi(text) {
     if (/^["']|\$\{\{/.test(name)) problems.push(`ジョブ「${job.id}」の name は、引用符と式なしで書きます：${name}`);
     if (names.has(name)) problems.push(`ジョブ「${job.id}」と「${names.get(name)}」の name が同じです：${name}`);
     names.set(name, job.id);
+    if (REQUIRED_NAMES.includes(name) && job.keys.has('strategy')) {
+      problems.push(`ジョブ「${job.id}」に、strategy は書きません（確かめの名前が変わり、必須にしてある名前と合わなくなる）。`);
+    }
   }
   for (const name of REQUIRED_NAMES) {
     if (!names.has(name)) problems.push(`必須にしてある確かめ「${name}」のジョブがありません（名前を変える・消すと、main に入れられなくなる）。`);
@@ -212,7 +248,7 @@ export function checkCi(text) {
       const firstDiff = want.findIndex((w, i) => w !== have[i]);
       const at = firstDiff === -1 ? want.length : firstDiff;
       problems.push(
-        `まとめのジョブ「${GATE_ID}」が、決まった形と違います（ジョブを足したら、needs にも足します）。\n` +
+        `まとめのジョブ「${GATE_ID}」が、決まった形と違います（ジョブを足したら、needs と、結果を数える数を直します）。\n` +
           `    あるはずの行：${want[at] ?? '（ここで終わり）'}\n    いまの行　　：${have[at] ?? '（ありません）'}`,
       );
     }
@@ -221,30 +257,66 @@ export function checkCi(text) {
 }
 
 /**
- * ci.yml のほかのワークフローを確かめる。PR で走らせる確かめは、ci.yml に置く（ほかに置くと、まとめのジョブに入らない）。
+ * ci.yml のほかのワークフローを確かめる。PR の確かめとして数えられるきっかけのものは、ci.yml に置く（ほかに置くと、まとめのジョブに入らない）。
+ * 書けるきっかけは、手で動かす・時刻・呼ばれる・リリースと、main だけ・タグだけへの push。
  */
 export function checkOtherWorkflow(file, text) {
-  const { lines } = readLines(text);
+  const { lines, problems: readProblems } = readLines(text);
   const problems = [];
+  const blocks = topBlocks(lines, problems);
+  problems.push(...readProblems);
+
   for (const l of lines) {
-    if (l.deep) continue;
-    const body = stripComment(l.body);
-    if (/(^|[^A-Za-z0-9_])pull_request(_target)?([^A-Za-z0-9_]|$)/.test(body)) {
-      problems.push(`${file}：${l.n} 行め：PR で走らせる確かめは、ci.yml に置きます（ここに置くと、まとめのジョブに入らず、落ちても main に入る）。`);
-    }
-    if (body.includes(GATE_NAME)) problems.push(`${file}：${l.n} 行め：まとめのジョブと同じ名前は、ほかのワークフローで使いません。`);
+    if (!l.deep && stripComment(l.body).includes(GATE_NAME)) problems.push(`${l.n} 行め：まとめのジョブと同じ名前は、ほかのワークフローで使いません。`);
   }
-  return problems;
+
+  const on = blocks.get('on');
+  if (!on) {
+    problems.push('根の「on」がありません（引用符なしで書きます）。');
+  } else if (stripComment(on[0].body) !== 'on:') {
+    problems.push(`${on[0].n} 行め：「on:」は、きっかけを1行ずつ下に並べる形で書きます（同じ行に続けて書くと、この道具が読めない）。`);
+  } else {
+    const pushes = [];
+    let push = null;
+    for (const l of on.slice(1)) {
+      if (l.deep) continue;
+      const m = stripComment(l.body).match(KEY);
+      const key = m && !m[1] ? m[2] : null;
+      if (l.indent === 2) {
+        if (!OTHER_TRIGGERS.includes(key)) {
+          problems.push(`${l.n} 行め：このきっかけは、ほかのワークフローに書きません（書けるのは ${OTHER_TRIGGERS.join('・')}。PR の確かめは、ci.yml に置く）：${l.body}`);
+        }
+        push = key === 'push' ? { n: l.n, branches: null, tags: false, inline: stripComment(m[3] ?? '') } : null;
+        if (push) pushes.push(push);
+      } else if (l.indent < 4) {
+        problems.push(`${l.n} 行め：字下げが読めません（きっかけは2つ、その中身は4つ以上の空白）：${l.body}`);
+      } else if (push && l.indent === 4) {
+        if (key === 'branches') push.branches = stripComment(m[3] ?? '');
+        else if (key === 'tags') push.tags = true;
+        else problems.push(`${l.n} 行め：push に書けるのは、branches（main だけ）と tags です：${l.body}`);
+      }
+    }
+    for (const p of pushes) {
+      if (p.inline) problems.push(`${p.n} 行め：push の絞り方は、下の行に書きます。`);
+      if (p.branches !== null && p.branches !== '[main]') problems.push(`${p.n} 行め：ほかのワークフローの push は、枝を main だけ（branches: [main]）にします。`);
+      if (p.branches === null && !p.tags) problems.push(`${p.n} 行め：ほかのワークフローの push は、main だけか、タグだけに絞ります（全部の枝への push は、PR の確かめとして数えられる）。`);
+    }
+  }
+  return problems.map((p) => `${file}：${p}`);
 }
 
-/** main の保護が必須にしている名前（GitHub から読んだもの）を、この道具の一覧と比べる。 */
-export function compareRequired(contexts) {
+/**
+ * main の保護が必須にしている確かめ（GitHub から読んだもの。{ context, integration_id } の配列）を、この道具の一覧と比べる。
+ */
+export function compareRequired(checks) {
   const problems = [];
+  const contexts = checks.map((c) => c.context);
   for (const name of REQUIRED_NAMES) {
     if (!contexts.includes(name)) problems.push(`main の保護の必須の確かめに、「${name}」がありません。`);
   }
-  for (const name of contexts) {
-    if (!REQUIRED_NAMES.includes(name)) problems.push(`main の保護の必須の確かめ「${name}」が、この道具の一覧（REQUIRED_NAMES）にありません。`);
+  for (const c of checks) {
+    if (!REQUIRED_NAMES.includes(c.context)) problems.push(`main の保護の必須の確かめ「${c.context}」が、この道具の一覧（REQUIRED_NAMES）にありません。`);
+    else if (c.integration_id !== GITHUB_ACTIONS_APP) problems.push(`main の保護の必須の確かめ「${c.context}」の出どころが、GitHub Actions に決められていません。`);
   }
   return problems;
 }

@@ -2,7 +2,7 @@
 // CI のワークフローの形を確かめる（DK-0028）。読み方と判定は、同じフォルダの workflow.mjs。
 //
 //   node tools/ci/check.mjs            .github/workflows/ の中身を確かめる（npm run check と、CI の記録のジョブで走る）
-//   node tools/ci/check.mjs --remote   あわせて、main の保護が必須にしている名前を GitHub から読んで（gh。読むだけ）、道具の一覧と比べる
+//   node tools/ci/check.mjs --remote   あわせて、main の保護が必須にしている確かめ（名前と、出どころ）を GitHub から読んで（gh。読むだけ）、道具の一覧と比べる
 //
 // 終了コード：0＝問題なし／1＝問題あり／2＝読めない（ファイルが無い・gh が使えない）。
 import { execFileSync } from 'node:child_process';
@@ -35,9 +35,9 @@ if (args.includes('--remote')) {
     console.error(`CI の形：main の保護を GitHub から読めません（gh が要る）：${String(e.message).split('\n')[0]}`);
     process.exit(2);
   }
-  const contexts = rules.filter((r) => r.type === 'required_status_checks').flatMap((r) => r.parameters.required_status_checks.map((c) => c.context));
-  problems.push(...compareRequired(contexts));
-  remote = `・main の保護の必須の確かめ ${contexts.length} 個`;
+  const checks = rules.filter((r) => r.type === 'required_status_checks').flatMap((r) => r.parameters.required_status_checks);
+  problems.push(...compareRequired(checks));
+  remote = `・main の保護の必須の確かめ ${checks.length} 個（名前と、出どころ）`;
 }
 
 if (problems.length) {

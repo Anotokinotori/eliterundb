@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkCi, checkOtherWorkflow, compareRequired, GATE_NAME, gateJob, gateScript, readLines, REQUIRED_NAMES } from './workflow.mjs';
+import { checkCi, checkOtherWorkflow, compareRequired, GATE_NAME, gateJob, gateScript, GITHUB_ACTIONS_APP, readLines, REQUIRED_NAMES } from './workflow.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
@@ -124,7 +124,14 @@ test('確かめを飛ばす・落ちても通す書き方を止める', () => {
   stops(edit('      - run: node tools/guard/scan.mjs --all\n', '      - continue-on-error: true\n        run: node tools/guard/scan.mjs --all\n'), 'continue-on-error');
   stops(edit('  rust:\n', "  rust:\n    if: github.event_name == 'push'\n"), 'if で');
   stops(edit('      - run: node tools/guard/scan.mjs --all\n', "      - if: github.ref == 'refs/heads/main'\n        run: node tools/guard/scan.mjs --all\n"), 'if で');
-  stops(edit('      - run: node tools/guard/scan.mjs --all\n', '      - run: node tools/guard/scan.mjs --all\n        "if": false\n'), 'if で');
+  // 引用符つきの鍵は、読めない行として止まる（中の名前を読み違えないため）
+  stops(edit('      - run: node tools/guard/scan.mjs --all\n', '      - run: node tools/guard/scan.mjs --all\n        "if": false\n'), '読めない行');
+  // 「- run: |」の形のすぐあとの、同じ深さの欄も、文の中身ではない
+  stops(edit('      - run: node tools/guard/scan.mjs --all\n', '      - run: |\n          node tools/guard/scan.mjs --all\n        continue-on-error: true\n'), 'continue-on-error');
+  // ほかのワークフローを呼ぶジョブと、リポジトリの中の Action は、中を見ないので止める
+  stops(edit('  rust:\n', '  rust:\n    uses: ./.github/workflows/part.yml\n'), 'ほかのワークフローを呼びません');
+  stops(edit('      - run: node tools/guard/scan.mjs --all\n', '      - uses: ./.github/actions/setup\n      - run: node tools/guard/scan.mjs --all\n'), 'リポジトリの中の Action');
+  stops(edit('      - run: node tools/guard/scan.mjs --all\n', "      - uses: '../actions/setup'\n      - run: node tools/guard/scan.mjs --all\n"), 'リポジトリの中の Action');
   // 複数行の文字のすぐあとの、同じ深さの欄は、文の中身ではない
   stops(edit('          [[ -n "$want" && "$have" == "rustc ${want} "* ]]\n', '          [[ -n "$want" && "$have" == "rustc ${want} "* ]]\n        continue-on-error: true\n'), 'continue-on-error');
   // 複数行の文字の中に書いた if や continue-on-error は、ただの文（今の Rust のジョブにもある [[ … ]] など）
@@ -155,47 +162,125 @@ test('必須にしてある名前と、名前の重なり', () => {
 test('読めない書き方は止める', () => {
   stops(edit('  rust:\n', '  "rust":\n'), 'ジョブの id が読めません');
   stops(edit('jobs:\n', 'jobs: {}\n'), '同じ行で続けて書きません');
-  stops(edit('    timeout-minutes: 20\n', '    "timeout-minutes": 20\n'), 'ジョブの欄が読めません');
+  stops(edit('    timeout-minutes: 20\n', '    "timeout-minutes": 20\n'), '読めない行');
+  stops(edit('    steps:\n      - run: node tools/guard/scan.mjs --all\n', '    steps:\n    - run: node tools/guard/scan.mjs --all\n'), '手順の列は、steps より深く');
   stops(edit('    timeout-minutes: 20\n', '    timeout-minutes: 20\n    timeout-minutes: 30\n'), '「timeout-minutes」が2つあります');
   stops(edit('    timeout-minutes: 20\n', '   timeout-minutes: 20\n'), '字下げが読めません');
   stops(edit('    timeout-minutes: 20\n', '    timeout-minutes: 20\n    strategy: { fail-fast: false }\n'), '{ … } の書き方');
   stops(edit('    timeout-minutes: 20\n', '    timeout-minutes: 20\n    env: &shared\n      A: b\n'), 'YAML の写し');
-  stops(edit('    timeout-minutes: 20\n', '    timeout-minutes: 20\n    <<: *shared\n'), 'YAML の写し');
-  stops(edit('    timeout-minutes: 20\n', '    timeout-minutes: 20\n    <<:\n      A: b\n'), 'YAML の写し');
+  stops(edit('    timeout-minutes: 20\n', '    timeout-minutes: 20\n    <<: *shared\n'), '読めない行');
+  stops(edit('    timeout-minutes: 20\n', '    timeout-minutes: 20\n    <<:\n      A: b\n'), '読めない行');
+  stops(edit('      - run: node tools/guard/scan.mjs --all\n', '      - &step\n        run: node tools/guard/scan.mjs --all\n'), '読めない行');
+  stops(edit('      - run: node tools/guard/scan.mjs --all\n', '      - run: node tools/guard/scan.mjs --all\n      - *step\n'), '読めない行');
+  stops(edit('      - run: node tools/guard/scan.mjs --all\n', '      - run: !!str node tools/guard/scan.mjs --all\n'), 'YAML の写しと印');
+  // GitHub の YAML なら読める、鍵の別の書き方（? の鍵・書き換えた引用符の鍵・印つきの鍵）
+  for (const hidden of ['        ? if\n        : false\n', '        "i\\x66": false\n', '        "continue\\u002Don-error": true\n', '        !!str if: false\n']) {
+    stops(edit('      - run: node tools/guard/scan.mjs --all\n', `      - run: node tools/guard/scan.mjs --all\n${hidden}`), '読めない行');
+  }
+  // 値だけの行（列を縦に並べる書き方）は読まない。1行の [a, b] で書く
+  stops(edit('    timeout-minutes: 20\n', '    timeout-minutes: 20\n    needs:\n      - records\n'), '読めない行');
   stops(edit('    timeout-minutes: 20\n', '\ttimeout-minutes: 20\n'), 'タブ');
   stops(`${SAMPLE}jobs:\n`, '根の「jobs」が2つあります');
+  // 根に書けるのは、name・on・permissions・jobs だけ（ほかは、全部のジョブに効く）
+  for (const root of ['env:\n  A: b\n', 'defaults:\n  run:\n    shell: bash\n', 'concurrency: ci\n', 'run-name: x\n']) {
+    stops(edit('jobs:\n', `${root}jobs:\n`), `根の「${root.split(':')[0]}」は書きません`);
+  }
+  stops(edit('name: CI\n', 'name: CI\n  more: x\n'), '根の「name」は、1行で');
   stops(`---\n${SAMPLE}`, '根の行が読めません');
   stops(SAMPLE.slice(0, SAMPLE.indexOf('jobs:')), '「jobs」がありません');
 });
 
-test('式（${{ … }}）と、複数行の文字の中の { は、止めない', () => {
+test('式（${{ … }}）と、文の中の { は、止めない', () => {
   const { lines, problems } = readLines(SAMPLE);
   assert.deepEqual(problems, []);
   assert.ok(lines.some((l) => l.deep && l.body.startsWith('rustup toolchain install')));
   assert.ok(lines.some((l) => !l.deep && l.body.startsWith('NEEDS: ${{')));
-});
-
-test('ほかのワークフロー：PR で走らせる確かめと、同じ名前を止める', () => {
-  const ok = "name: 載せる\non:\n  workflow_dispatch:\n  push:\n    branches: [main]\njobs:\n  deploy:\n    name: 載せる\n    runs-on: ubuntu-24.04\n    steps:\n      - run: |\n          echo pull_request\n";
-  assert.deepEqual(checkOtherWorkflow('deploy.yml', ok), []);
-  for (const bad of ['on:\n  pull_request:\n', 'on: [push, pull_request]\n', 'on: pull_request\n', 'on:\n  pull_request_target:\n    types: [opened]\n', "'on':\n  \"pull_request\":\n"]) {
-    assert.equal(checkOtherWorkflow('x.yml', `${bad}jobs:\n  a:\n    runs-on: ubuntu-24.04\n`).length, 1, bad);
+  // 1行の文の中の { と、行の終わりの注釈の中の { は、{ … } の書き方ではない
+  for (const fine of ['      - run: test -f x || { echo none; }\n', "      - run: find . -name '*.md' -exec ls {} +\n", '      - run: node --version # {メモ}\n', '      - run: echo "${{ github.sha }}"\n']) {
+    assert.deepEqual(checkCi(edit('      - run: node tools/guard/scan.mjs --all\n', fine)), [], fine);
   }
-  assert.equal(checkOtherWorkflow('x.yml', `on: push\njobs:\n  a:\n    name: ${GATE_NAME}\n`).length, 1);
+  stops(edit('      - run: node tools/guard/scan.mjs --all\n', '      - run: node tools/guard/scan.mjs --all\n        with: [{ a: b }]\n'), '{ … } の書き方');
 });
 
-test('main の保護の名前との比べ', () => {
-  assert.deepEqual(compareRequired([...REQUIRED_NAMES]), []);
-  assert.equal(compareRequired(REQUIRED_NAMES.slice(1)).length, 1);
-  assert.equal(compareRequired([...REQUIRED_NAMES, '知らない確かめ']).length, 1);
+test('改行として読まれる、LF のほかの字を止める（注釈の行・文の中身の行でも）', () => {
+  const [cr, nel, ls, ps] = [0x0d, 0x85, 0x2028, 0x2029].map((c) => String.fromCharCode(c));
+  for (const br of [cr, nel, ls, ps]) {
+    // 注釈だけの行の途中に入れると、GitHub は、後ろを次の行として読む
+    stops(edit('  # まとめのジョブ\n', `  # まとめのジョブ${br}    continue-on-error: true\n`), '改行として読まれる字');
+    stops(edit('          rustup toolchain install --no-self-update\n', `          rustup toolchain install${br}        continue-on-error: true\n`), '改行として読まれる字');
+    stops(edit('    timeout-minutes: 20\n', `    timeout-minutes: 20${br}    if: false\n`), '改行として読まれる字');
+  }
+});
+
+test('必須にしてあるジョブに、strategy は書かない（確かめの名前が変わる）', () => {
+  stops(edit('    timeout-minutes: 20\n', '    timeout-minutes: 20\n    strategy:\n      matrix:\n        os: [ubuntu-24.04]\n'), 'strategy は書きません');
+  // 必須にしていないジョブなら、書ける
+  const added = edit(GATE_TEXT, GATE_TEXT_4, edit('  gate:\n', `${NEW_JOB.replace('    runs-on', '    strategy:\n      matrix:\n        os: [ubuntu-24.04]\n    runs-on')}  gate:\n`));
+  assert.deepEqual(checkCi(added), []);
+});
+
+test('ほかのワークフロー：書けるきっかけは、手で動かす・時刻・呼ばれる・リリースと、main だけ・タグだけへの push', () => {
+  const body = 'jobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: |\n          echo pull_request\n';
+  for (const ok of [
+    'on:\n  workflow_dispatch:\n',
+    "on:\n  schedule:\n    - cron: '0 3 * * 1'\n",
+    'on:\n  workflow_call:\n    inputs:\n      x:\n        type: string\n',
+    'on:\n  release:\n    types: [published]\n',
+    'on:\n  push:\n    branches: [main]\n',
+    "on:\n  push:\n    tags: ['v*']\n",
+    'on:\n  workflow_dispatch:\n  push:\n    branches: [main] # main だけ\n',
+    'name: pull_request を待たない\non:\n  workflow_dispatch:\n',
+  ]) {
+    assert.deepEqual(checkOtherWorkflow('x.yml', ok + body), [], ok);
+  }
+  for (const bad of [
+    'on:\n  pull_request:\n',
+    'on:\n  pull_request_target:\n    types: [opened]\n',
+    'on:\n  pull_request_review:\n',
+    'on:\n  deployment:\n',
+    'on:\n  deployment_status:\n',
+    'on:\n  merge_group:\n',
+    'on:\n  push:\n',
+    "on:\n  push:\n    branches: ['**']\n",
+    'on:\n  push:\n    branches: [main, dev]\n',
+    'on:\n  push:\n    branches:\n      - main\n',
+    "on:\n  push:\n    branches: [main]\n    paths: ['x']\n",
+    'on:\n  push: {}\n',
+    'on: push\n',
+    'on: [push, pull_request]\n',
+    'on: workflow_dispatch\n',
+    "'on':\n  workflow_dispatch:\n",
+    'on:\n "pull_request":\n',
+    'on:\n pull_request:\n',
+    'on:\n  workflow_dispatch:\n  push:\n    branches: [main]\n  push:\n',
+    'on:\n  push:\n  workflow_dispatch:\n  push:\n    branches: [main]\n',
+    '',
+  ]) {
+    assert.ok(checkOtherWorkflow('x.yml', bad + body).length >= 1, bad);
+  }
+  // 改行として読まれる字で隠したきっかけ
+  assert.ok(checkOtherWorkflow('x.yml', `on:\n  workflow_dispatch:\n  # x${String.fromCharCode(0x0d)}  pull_request:\n${body}`).length >= 1);
+  // まとめのジョブと同じ名前
+  assert.equal(checkOtherWorkflow('x.yml', `on:\n  workflow_dispatch:\njobs:\n  a:\n    name: ${GATE_NAME}\n`).length, 1);
+  assert.match(checkOtherWorkflow('x.yml', 'on: push\n')[0], /^x\.yml：/);
+});
+
+test('main の保護との比べ（名前と、出どころ）', () => {
+  const all = REQUIRED_NAMES.map((context) => ({ context, integration_id: GITHUB_ACTIONS_APP }));
+  assert.deepEqual(compareRequired(all), []);
+  assert.equal(compareRequired(all.slice(1)).length, 1);
+  assert.equal(compareRequired([...all, { context: '知らない確かめ', integration_id: GITHUB_ACTIONS_APP }]).length, 1);
   assert.equal(compareRequired([]).length, REQUIRED_NAMES.length);
+  // 出どころが決められていない・別の出どころ
+  assert.equal(compareRequired([{ ...all[0], integration_id: null }, ...all.slice(1)]).length, 1);
+  assert.equal(compareRequired([{ ...all[0], integration_id: 1 }, ...all.slice(1)]).length, 1);
 });
 
-// まとめのジョブが走らせる文を、実際に bash で動かす。bash が無い・環境の値が渡らない所（Windows の一部）では飛ばす。CI（Linux）では必ず走る。
+// まとめのジョブが走らせる文を、実際に bash で動かす。bash が無い・環境の値が渡らない所（Windows の一部）では飛ばす。CI では飛ばさない（bash が無ければ落ちる）。
 const bash = (results, count = 3, cwd = undefined) =>
   spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', gateScript(count).join('\n')], { cwd, env: { ...process.env, NEEDS: '{}', RESULTS: results }, encoding: 'utf8' });
 const probe = spawnSync('bash', ['-c', 'echo "$PROBE"'], { env: { ...process.env, PROBE: 'ok' }, encoding: 'utf8' });
-const hasBash = probe.status === 0 && probe.stdout.trim() === 'ok';
+const hasBash = Boolean(process.env.CI) || (probe.status === 0 && probe.stdout.trim() === 'ok');
 
 test('まとめのジョブの文：成功だけのときに通る', { skip: hasBash ? false : 'bash が使えない' }, () => {
   for (const ok of ['success success success', ' success  success success ']) assert.equal(bash(ok).status, 0, `「${ok}」`);
