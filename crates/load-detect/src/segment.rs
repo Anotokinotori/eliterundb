@@ -360,6 +360,27 @@ mod tests {
     }
 
     #[test]
+    fn many_frames_at_the_same_time_keep_their_order() {
+        // 5 つの時刻に 40 コマずつ。時刻は行ったり来たりし、同じ時刻の中で種類が入れ替わる。
+        let c = Config { min_dur_us: 0, ..C };
+        let kinds = [Some(Night), Some(Day), None];
+        let input: Vec<(i64, Option<Kind>)> = (0..200usize)
+            .map(|i| (((i * 7) % 5) as i64 * 100_000, kinds[(i * i + i / 3) % 3]))
+            .collect();
+        // 渡した順を保ったまま、時刻ごとに集めた並び（並べ直しの道具を使わずに作る）。
+        let mut sorted = Vec::new();
+        for t in 0..5 {
+            sorted.extend(input.iter().copied().filter(|f| f.0 == t * 100_000));
+        }
+        assert!(sorted.is_sorted_by_key(|f| f.0));
+        let want = segment_all(&mut sorted.clone(), &c).unwrap();
+        assert!(want.len() > 5, "同じ時刻の中の順で、答えが変わる入力にする");
+        let mut f = input.clone();
+        assert_eq!(segment_all(&mut f, &c).unwrap(), want);
+        assert_eq!(f, sorted);
+    }
+
+    #[test]
     fn streaming_refuses_time_going_back_and_keeps_its_state() {
         let mut s = Segmenter::new(&C).unwrap();
         assert_eq!(s.push(1_000, Some(Night)), Ok(None));

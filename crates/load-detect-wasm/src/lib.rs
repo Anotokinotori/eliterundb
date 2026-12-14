@@ -324,6 +324,18 @@ mod tests {
     }
 
     #[test]
+    fn pixels_are_read_as_rgba() {
+        // [255, 160, 0] は、RGBA の順に読めば明るさ 169（昼）。BGRA の順に読むと 133 で、どちらでもない。
+        let mut c = Ctx::new();
+        for i in 0..60 {
+            fill(&mut c, [255, 160, 0]);
+            assert_eq!(c.frame_push(f64::from(i) * 20_000.0), 2);
+        }
+        assert_eq!(c.finish(), 1);
+        assert_eq!(c.out, [2.0, 0.0, 1_200_000.0]);
+    }
+
+    #[test]
     fn times_that_are_not_whole_microseconds_are_refused() {
         let mut c = Ctx::new();
         for bad in [
@@ -381,13 +393,17 @@ mod tests {
         let ctx = ld_new();
         // SAFETY: `ctx` は、上で `ld_new` が返した値。最後に1度だけ `ld_free` に渡す。
         // 色の場所は、`ld_pixels_len` バイトぶん、`ctx` が生きている間、読み書きできる。
+        // 色の場所への参照は、使うたびに取り直す（入口を呼んだあとまで、前に取った参照を持ち越さない）。
         unsafe {
-            let px = core::slice::from_raw_parts_mut(ld_pixels_ptr(ctx), ld_pixels_len() as usize);
-            px.fill(200);
+            let fill = |v: u8| {
+                core::slice::from_raw_parts_mut(ld_pixels_ptr(ctx), ld_pixels_len() as usize)
+                    .fill(v);
+            };
+            fill(200);
             assert_eq!(ld_area_push(ctx), 0);
             assert_eq!(ld_area_finish(ctx), 0);
             assert_eq!(ld_out_len(ctx), 10);
-            px.fill(0);
+            fill(0);
             for i in 0..60 {
                 assert_eq!(ld_frame_push(ctx, f64::from(i) * 20_000.0), 1);
             }

@@ -391,6 +391,25 @@ mod tests {
     }
 
     #[test]
+    fn a_row_with_exactly_half_of_its_points_is_part_of_the_game() {
+        // ロード画面（昼）の 1 行め：左の半分（32 点）だけがロード画面の明るさで、右の半分は別の明るさ。
+        // ちょうど半分の行は、ゲームの画面に入れる。
+        let mut load = filled(240);
+        paint(&mut load, r(32, 0, 64, 1), 100);
+        let mut frames: Vec<Luma> = (0..7).map(busy).collect();
+        frames.extend([load; 3]);
+        let a = find(&frames);
+        assert_eq!(a.candidates, 3);
+        assert_eq!(a.bars, Rect::FULL);
+        assert_eq!(a.game, Some(Rect::FULL));
+        // 半分に 1 点足りない行は、入れない。
+        paint(&mut load, r(31, 0, 32, 1), 100);
+        let mut frames: Vec<Luma> = (0..7).map(busy).collect();
+        frames.extend([load; 3]);
+        assert_eq!(find(&frames).game, Some(r(0, 1, 64, 36)));
+    }
+
+    #[test]
     fn a_column_with_exactly_ninety_percent_bar_points_is_trimmed() {
         // 上下の帯を外すと、残りは 20 行。左の 3 列で、20 点のうち 18 点（ちょうど 9 割）が帯なら、その列を外す。
         // 17 点なら、外さない。
