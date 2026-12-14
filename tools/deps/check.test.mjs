@@ -244,6 +244,12 @@ test('ワークスペースの名前は、決めた範囲だけ。登録所の�
   v.manifests[0].json.devDependencies['@eliterundb/core'] = 'npm:left-pad@1.3.0';
   v.lock.packages[''].devDependencies = { '@eliterundb/core': 'npm:left-pad@1.3.0' };
   assert.match(problemsOf(v).join('\n'), /@eliterundb\/ の名前は、ワークスペースのためのもの/);
+  // 本当の名前が、その範囲の部品を、別の名前の場所に置く形
+  const w = sample();
+  w.lock.packages['node_modules/core'] = { ...pkg('@eliterundb/core', '1.0.0'), name: '@eliterundb/core' };
+  w.manifests[0].json.devDependencies.core = 'npm:@eliterundb/core@1.0.0';
+  w.lock.packages[''].devDependencies = { core: 'npm:@eliterundb/core@1.0.0' };
+  assert.match(problemsOf(w).join('\n'), /「node_modules\/core」：@eliterundb\/ の名前は、ワークスペースのためのもの/);
   assert.deepEqual(problemsOf(sample()), []);
 });
 
