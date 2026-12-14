@@ -1,4 +1,4 @@
-// 録画1本から、ロードの区間を出す（MEAS-DEC-0013・DK-0013・DK-0025）。
+// 録画1本から、ロードの区間を出す（MEAS-DEC-0013・DK-0030。縮めと判定は DK-0025）。
 //
 // 流れは、検証と同じ2段階。
 // 1. キーフレームだけをデコードして、ゲームの画面の範囲を探す（黒い帯と、重ねた表示を外す）。
@@ -34,6 +34,11 @@ export interface AnalysisResult {
   /** 判定に渡したコマの、いちばん早い時刻と、いちばん遅い時刻（コマが無ければ null）。 */
   firstFrameUs: number | null;
   lastFrameUs: number | null;
+  /**
+   * 入れ物に書かれた、映像の終わりの時刻（分からなければ null）。
+   * 後ろが切れた録画は、読めた所までで結果を返す（そのとき、この値は null になることがある。DK-0030）。
+   */
+  declaredEndUs: number | null;
   video: {
     codec: string;
     /** 回す前の画素の数（最初のコマ）。 */
@@ -111,6 +116,7 @@ export async function analyzeVideo(core: Core, file: Blob, options: AnalyzeOptio
       frames,
       firstFrameUs,
       lastFrameUs,
+      declaredEndUs: video.endUs,
       video: { codec: video.codec, ...size, ...track, hardwareAcceleration: hw },
     };
   } finally {
@@ -143,6 +149,7 @@ function progressReporter(video: OpenedVideo, onProgress: AnalyzeOptions['onProg
 /**
  * パケットを順にデコードし、出てきたコマを、1つずつ順に `onFrame` へ渡す（前のコマが終わってから次）。
  * コマは、`onFrame` のあとに閉じる。デコーダのエラー・`onFrame` のエラー・止める合図のどれかで、止まって投げる。
+ * デコーダのエラーは、`RecordingError` にして投げる（設定を受けない＝unsupported、途中でデコードできない＝broken）。
  */
 async function decodeAll(
   config: VideoDecoderConfig,
@@ -175,10 +182,14 @@ async function decodeAll(
         }
       });
     },
-    error: (e) => fail(e),
+    error: (e) => fail(decodeError(e)),
   });
   try {
-    decoder.configure({ ...config, hardwareAcceleration });
+    try {
+      decoder.configure({ ...config, hardwareAcceleration });
+    } catch (e) {
+      throw decodeError(e);
+    }
     for await (const chunk of chunks) {
       if (failure || signal?.aborted) break;
       while (!failure && (decoder.decodeQueueSize > maxQueue || pending > MAX_PENDING)) {
@@ -190,9 +201,13 @@ async function decodeAll(
             }));
       }
       if (failure) break;
-      decoder.decode(chunk);
+      try {
+        decoder.decode(chunk);
+      } catch (e) {
+        fail(decodeError(e));
+      }
     }
-    if (!failure && !signal?.aborted) await decoder.flush().catch(fail);
+    if (!failure && !signal?.aborted) await decoder.flush().catch((e: unknown) => fail(decodeError(e)));
     await chain;
   } finally {
     await chunks.return(undefined);
@@ -201,6 +216,15 @@ async function decodeAll(
   }
   signal?.throwIfAborted();
   if (failure) throw (failure as { error: unknown }).error;
+}
+
+/** デコーダが投げた・知らせたものを、`RecordingError` にする。 */
+function decodeError(e: unknown): RecordingError {
+  if (e instanceof RecordingError) return e;
+  if (e instanceof Error && e.name === 'NotSupportedError') {
+    return new RecordingError('unsupported', 'この端末では、この動画の形式をデコードできません。', { cause: e });
+  }
+  return new RecordingError('broken', 'この動画は、途中でデコードできなくなりました（ファイルが壊れているかもしれません）。', { cause: e });
 }
 
 function dequeued(decoder: VideoDecoder): Promise<void> {

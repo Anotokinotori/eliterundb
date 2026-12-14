@@ -1,22 +1,38 @@
-// 録画のファイルを、デコーダに渡すパケットに分ける所（DK-0013）。動画を分けて読む部品（Mediabunny）は、ここでだけ使う
+// 録画のファイルを、デコーダに渡すパケットに分ける所（DK-0013・DK-0030）。動画を分けて読む部品（Mediabunny）は、ここでだけ使う
 // （部品を替えるときは、このファイルだけを書き換える）。
 //
 // - ファイルは、大きな塊で読む（部品の先読みを、続けて読むと大きくなる形にする。Safari と iOS のブラウザで、
 //   小さく何度も読まないように。DK-0013）。ファイルの全部をメモリに載せない。
 // - 入れ物に書かれた向き（回転と、左右の反転）は、デコーダの設定に入らないので、別に返す（縮める所で重ねる）。
 // - パケットの時刻は、部品が入れ物の時刻から作るマイクロ秒の整数（EncodedVideoChunk の timestamp）のまま。
-import { ALL_FORMATS, CustomSource, EncodedPacketSink, Input } from 'mediabunny';
+// - 部品が投げるものは、ここで `RecordingError` に包む（呼ぶ側は、部品の例外の名前を知らなくてよい）。
+import { ALL_FORMATS, CustomSource, EncodedPacketSink, Input, UnsupportedInputFormatError } from 'mediabunny';
 
-/** 読めない録画。 */
+/**
+ * 読めない録画。
+ * - no-video：動画の映像が無い。
+ * - unsupported：読めない形式（ファイルの形式が分からない・この端末では、この形式をデコードできない）。
+ * - broken：途中で読めなくなった（ファイルが壊れている・途中でデコードできなくなった・ファイルを読めなくなった）。
+ */
 export class RecordingError extends Error {
   override name = 'RecordingError';
   constructor(
-    /** no-video：動画の映像が無い。unsupported：この端末では読めない形式。 */
-    readonly code: 'no-video' | 'unsupported',
+    readonly code: 'no-video' | 'unsupported' | 'broken',
     message: string,
+    options?: { cause?: unknown },
   ) {
-    super(message);
+    super(message, options);
   }
+}
+
+/** 読んでいる途中に投げられたものを、`RecordingError` にする（止める合図と、もう包んであるものは、そのまま）。 */
+export function asRecordingError(e: unknown): unknown {
+  if (e instanceof RecordingError) return e;
+  if (e instanceof Error && e.name === 'AbortError') return e;
+  if (e instanceof UnsupportedInputFormatError) {
+    return new RecordingError('unsupported', 'このファイルは、動画として読めません（形式が分かりません）。', { cause: e });
+  }
+  return new RecordingError('broken', 'この動画は、途中で読めなくなりました（ファイルが壊れているかもしれません）。', { cause: e });
 }
 
 /** 開いた録画。使い終わったら `close()`。 */
@@ -69,17 +85,25 @@ export async function openVideo(file: Blob): Promise<OpenedVideo> {
       firstUs: first === null ? null : Math.round(first * 1e6),
       endUs: end === null ? null : Math.round(end * 1e6),
       async *keyChunks() {
-        for (let p = await sink.getFirstKeyPacket(); p; p = await sink.getNextKeyPacket(p)) {
-          yield p.toEncodedVideoChunk();
+        try {
+          for (let p = await sink.getFirstKeyPacket(); p; p = await sink.getNextKeyPacket(p)) {
+            yield p.toEncodedVideoChunk();
+          }
+        } catch (e) {
+          throw asRecordingError(e);
         }
       },
       async *chunks() {
-        for await (const p of sink.packets()) yield p.toEncodedVideoChunk();
+        try {
+          for await (const p of sink.packets()) yield p.toEncodedVideoChunk();
+        } catch (e) {
+          throw asRecordingError(e);
+        }
       },
       close: () => input.dispose(),
     };
   } catch (e) {
     input.dispose();
-    throw e;
+    throw asRecordingError(e);
   }
 }

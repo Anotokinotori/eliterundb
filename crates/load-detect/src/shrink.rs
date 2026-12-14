@@ -578,6 +578,16 @@ mod tests {
         };
         assert!(bad(line(MAX_SIDE)).is_ok());
         assert_eq!(bad(line(MAX_SIDE + 1)), Err(ShrinkError::BadShape));
+        // 縦も同じ（1列で、バイトは足りている）。
+        let column = |height| Plane {
+            data: &row,
+            stride: 1,
+            width: 1,
+            height,
+            ..ok
+        };
+        assert!(bad(column(MAX_SIDE)).is_ok());
+        assert_eq!(bad(column(MAX_SIDE + 1)), Err(ShrinkError::BadShape));
         // 1点が4バイトの面で、横の幅×4 があふれる大きさ。
         let huge = Plane {
             width: usize::MAX / 2,

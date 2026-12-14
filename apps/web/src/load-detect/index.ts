@@ -34,7 +34,7 @@ export function analyzeRecording(file: Blob, options: AnalyzeOptions = {}): Prom
       } else {
         end();
         if (msg.name === 'AbortError' && signal?.aborted) reject(signal.reason);
-        else if (msg.code) reject(new RecordingError(msg.code, msg.message));
+        else if (msg.code) reject(new RecordingError(msg.code, msg.message, msg.cause === null ? undefined : { cause: msg.cause }));
         else reject(Object.assign(new Error(msg.message), { name: msg.name }));
       }
     });

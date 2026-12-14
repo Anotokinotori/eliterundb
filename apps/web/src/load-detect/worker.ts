@@ -17,7 +17,7 @@ addEventListener('message', (e: MessageEvent<ToWorker>) => {
     return;
   }
   if (controller) {
-    send({ type: 'error', name: 'Error', message: '解析は、1つずつ行います。', code: null });
+    send({ type: 'error', name: 'Error', message: '解析は、1つずつ行います。', code: null, cause: null });
     return;
   }
   const c = new AbortController();
@@ -37,6 +37,8 @@ addEventListener('message', (e: MessageEvent<ToWorker>) => {
         name: c.signal.aborted ? 'AbortError' : error.name,
         message: error.message,
         code: error instanceof RecordingError ? error.code : null,
+        // 元の例外（部品やデコーダのもの）は、スレッドをまたげないことがあるので、名前と文だけを運ぶ。
+        cause: error.cause instanceof Error ? `${error.cause.name}: ${error.cause.message}` : null,
       });
     } finally {
       controller = null;

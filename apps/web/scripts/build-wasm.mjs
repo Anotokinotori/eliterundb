@@ -8,12 +8,14 @@
 // Rust の道具（rust-toolchain.toml の版と、wasm32-unknown-unknown）が要る。無ければ止まる（芯の無い画面を組み立てない）。
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const web = join(dirname(fileURLToPath(import.meta.url)), '..');
 const root = join(web, '..', '..');
-const built = join(root, 'target', 'wasm32-unknown-unknown', 'release', 'erd_load_detect_wasm.wasm');
+// cargo の組み立ての場所は、環境変数で替えられる（書いてあれば、cargo と同じく、走らせる場所〔根〕から読む）。
+const targetDir = process.env.CARGO_TARGET_DIR ? resolve(root, process.env.CARGO_TARGET_DIR) : join(root, 'target');
+const built = join(targetDir, 'wasm32-unknown-unknown', 'release', 'erd_load_detect_wasm.wasm');
 const dest = join(web, 'src', 'load-detect', 'generated', 'load-detect.wasm');
 
 const r = spawnSync(

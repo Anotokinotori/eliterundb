@@ -11,6 +11,9 @@ export default defineConfig({
   plugins: [react()],
   server: { port: 5280, strictPort: true, fs: { strict: true, allow: ['.', '../../node_modules'] } },
   preview: { port: 4280, strictPort: true },
+  // 手元のサーバーで、別のスレッド（Worker）が初めて読む部品を、先に束ねておく。あとから見つかると、Vite が束ね直して、
+  // 画面を読み直す（画面の状態が消える。DK-0030）。
+  optimizeDeps: { include: ['mediabunny'] },
   // 組み立てた束には、部品のライセンスの表示が残らない。束に入った部品の一覧とライセンスの文を、dist/.vite/license.md に書き出す。
   // 利用者にどう見せるかは、載せる道を作るときに決める（DK-0029）。
   build: { license: true },

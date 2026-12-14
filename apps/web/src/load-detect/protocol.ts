@@ -7,4 +7,4 @@ export type ToWorker = { type: 'start'; file: Blob } | { type: 'abort' };
 export type FromWorker =
   | { type: 'progress'; progress: Progress }
   | { type: 'done'; result: AnalysisResult }
-  | { type: 'error'; name: string; message: string; code: RecordingError['code'] | null };
+  | { type: 'error'; name: string; message: string; code: RecordingError['code'] | null; cause: string | null };

@@ -1,5 +1,5 @@
 // 判定の芯（組み立てた WebAssembly）を、窓口（core.ts）から呼ぶ試験。Node の中で動かす（ブラウザの中で動かすのは、
-// リポジトリの外の道具で確かめた。DK-0025）。芯の中身の試験は、Rust の側にある。
+// リポジトリの外の道具で確かめた。DK-0030）。芯の中身の試験は、Rust の側にある。
 import initWasm from './generated/load-detect.wasm?init';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { Core, CoreError, type CoreSession, GRID_H, GRID_W, orientCode, type PlaneShape, Sample } from './core.ts';
