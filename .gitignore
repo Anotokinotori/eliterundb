@@ -17,6 +17,10 @@ target/
 # 手元だけの作業用（Knowledge の言い換えを含むものは、公開のリポジトリに入れない）
 .local/
 
+# Claude Code：Git に入れるのは、根の、任せるときに使う定義（.claude/agents/）だけ。ほかは手元だけの設定
+**/.claude/*
+!/.claude/agents/
+
 # 確かめの結果
 playwright-report/
 test-results/

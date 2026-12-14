@@ -20,7 +20,7 @@ Knowledge とぶつかったら、Knowledge が正です。ここは Knowledge �
 | 全体の構成 | [architecture/stack.md](architecture/stack.md) | 技術の構成（選んだもの・理由・比べたもの・副作用・見直す条件） |
 | 全体の構成 | [architecture/repo-layout.md](architecture/repo-layout.md) | リポジトリの中の置き場所と、ライセンスの範囲 |
 | 進め方 | [process/public-repo-guard.md](process/public-repo-guard.md) | 公開のリポジトリへ出す前の、公開できない情報の確かめ |
-| 進め方 | [process/work-order.md](process/work-order.md) | 作る順番と、Issue の立て方 |
+| 進め方 | [process/work-order.md](process/work-order.md) | 作る順番と、Issue の立て方、作業の任せ方 |
 | 決定の追跡 | [traceability/README.md](traceability/README.md) | Knowledge の決定と、作業の単位（機能・画面・データ・連携）の対応。漏れの確かめ方 |
 
 ## 書き方の決まり

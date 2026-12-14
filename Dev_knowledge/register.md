@@ -6,7 +6,7 @@
 
 | 番号 | 状態 | 決めた日 | 改めた日・やめた日 | 題 | 文書 | 指している Knowledge の決定 |
 |---|---|---|---|---|---|---|
-| DK-0001 | 今の決め事 | 2026-12-11 | 2026-12-12 | サイトと PC のアプリを、1つのリポジトリに置く | [architecture/repo-layout.md](architecture/repo-layout.md) | DEV-DEC-0043 DEV-DEC-0047 EXP-DEC-0004 MEAS-DEC-0014 SEC-DEC-0019 |
+| DK-0001 | 今の決め事 | 2026-12-11 | 2026-12-14 | サイトと PC のアプリを、1つのリポジトリに置く | [architecture/repo-layout.md](architecture/repo-layout.md) | DEV-DEC-0043 DEV-DEC-0047 EXP-DEC-0004 MEAS-DEC-0014 SEC-DEC-0019 |
 | DK-0002 | 今の決め事 | 2026-12-11 |  | 画面は、React の SPA（サーバーで描かない） | [architecture/stack.md](architecture/stack.md) | OPS-DEC-0009 |
 | DK-0003 | 今の決め事 | 2026-12-11 |  | ルーターは TanStack Router（SPA として使う） | [architecture/stack.md](architecture/stack.md) | UI-DEC-0038@r5 UI-DEC-0052 UI-DEC-0128 UI-DEC-0129 |
 | DK-0004 | 今の決め事 | 2026-12-11 |  | 見た目の土台は Tailwind 4 と CSS。フォントと画像は自分の所から配る | [architecture/stack.md](architecture/stack.md) | DATA-DEC-0030 DEV-DEC-0036@r4 DEV-DEC-0040 |
@@ -27,5 +27,6 @@
 | DK-0019 | 今の決め事 | 2026-12-11 | 2026-12-12 | ライセンスは、署名する PC のアプリのファイルに入る部分だけ MIT | [architecture/repo-layout.md](architecture/repo-layout.md) | DEV-DEC-0056@r2 MEAS-DEC-0014 MEAS-DEC-0017 SEC-DEC-0019 |
 | DK-0020 | 今の決め事 | 2026-12-11 | 2026-12-13 | Knowledge は、サブモジュールの版を名指しして読む | [architecture/repo-layout.md](architecture/repo-layout.md) | DEV-DEC-0043 DEV-DEC-0047 |
 | DK-0021 | 今の決め事 | 2026-12-13 | 2026-12-14 | 公開のリポジトリへ出す前に、公開できない情報を自動で確かめる | [process/public-repo-guard.md](process/public-repo-guard.md) | DEV-DEC-0047 DEV-DEC-0053@r2 DEV-DEC-0081 SEC-DEC-0015 SEC-DEC-0022 |
-| DK-0022 | 今の決め事 | 2026-12-13 | 2026-12-14 | 作る順番は、最初の確かめ → 共通の部分 → 機能 → 機能をまたぐ確かめ | [process/work-order.md](process/work-order.md) | DEV-DEC-0025@r3 DEV-DEC-0035@r3 DEV-DEC-0051@r3 DEV-DEC-0055 DEV-DEC-0057@r2 DEV-DEC-0062 DEV-DEC-0082 |
+| DK-0022 | 今の決め事 | 2026-12-13 | 2026-12-14 | 作る順番は、共通の部分 → 機能 → 機能をまたぐ確かめ。最初の確かめは、結果を使う作業の前に済ませる | [process/work-order.md](process/work-order.md) | DEV-DEC-0025@r3 DEV-DEC-0035@r3 DEV-DEC-0051@r3 DEV-DEC-0055 DEV-DEC-0057@r2 DEV-DEC-0062 DEV-DEC-0082 |
 | DK-0023 | 今の決め事 | 2026-12-13 | 2026-12-14 | Issue には、目的・効く決定の番号・接点・書く役を書く。下書きは道具で出す | [process/work-order.md](process/work-order.md) | DEV-DEC-0043 DEV-DEC-0051@r3 DEV-DEC-0054 DEV-DEC-0081 |
+| DK-0024 | 今の決め事 | 2026-12-14 |  | 任せる作業は、リポジトリに置いた定義から始め、戻った結果を主担当のAIが確かめてから入れる | [process/work-order.md](process/work-order.md) | DEV-DEC-0042 DEV-DEC-0051@r3 DEV-DEC-0052 DEV-DEC-0054 DEV-DEC-0055 DEV-DEC-0062 SEC-DEC-0016 SEC-DEC-0022 |
