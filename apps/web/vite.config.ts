@@ -7,9 +7,15 @@ import { defineConfig } from 'vite';
 // - ブラウザと Node が断る番号（4045・4190・5060・6000・6665〜6669・10080 など）は使わない（DK-0015）。
 // - 待ち受けるのは、この PC の中だけ（host は既定の localhost のまま）。
 // - 手元のサーバーがファイルとして返すのは、この画面のフォルダと、根の node_modules だけにする（既定は、リポジトリの全部）。
+//   根の node_modules には、ほかのワークスペースへのリンクがあり、Vite は、リンクを辿る前の道で、返すかを決める。
+//   サーバーのワークスペースと、秘密を置くファイル（wrangler の .dev.vars と、手元の状態）は、返さない。
+//   deny を書くと、Vite の既定の一覧が置き換わるので、既定の分も書く（試験が、両方を見る。src/dev-server.test.ts）。
+const VITE_DEFAULT_DENY = ['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**'];
+const DENY = [...VITE_DEFAULT_DENY, '.dev.vars', '.dev.vars.*', '**/.wrangler/**', '**/node_modules/@eliterundb/server/**'];
+
 export default defineConfig({
   plugins: [react()],
-  server: { port: 5280, strictPort: true, fs: { strict: true, allow: ['.', '../../node_modules'] } },
+  server: { port: 5280, strictPort: true, fs: { strict: true, allow: ['.', '../../node_modules'], deny: DENY } },
   preview: { port: 4280, strictPort: true },
   // 手元のサーバーで、別のスレッド（Worker）が初めて読む部品を、先に束ねておく。あとから見つかると、Vite が束ね直して、
   // 画面を読み直す（画面の状態が消える。DK-0030）。

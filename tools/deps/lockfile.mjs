@@ -22,7 +22,7 @@ export const INSTALL_SCRIPTS_OK = new Map([
   // CI は、どのスクリプトも動かさない。手元では、各 OS の形の部品を省いて入れない（省くと、スクリプトが、自分で取りに行く）。
   [
     'esbuild',
-    'wrangler と、Cloudflare の Vitest の部品が、Worker の束を作るのに使う。スクリプト（install.js）は、OS の形の部品（@esbuild/<OS>。ロックファイルに任意の部品として載る）があるかを確かめ、無ければ npm と登録所から取ってくる（登録所からのときは、esbuild の package.json にあるハッシュで照らす）。Windows のほかでは、本体の入口を、その実行ファイルへのリンクに置き換える（速くするため）。スクリプトを動かさずに入れても、本体は、実行するときに OS の形の部品を探して使う（Windows で、Worker の束を作れることを確かめた。DK-0018）。',
+    'wrangler と、Cloudflare の Vitest の部品が、Worker の束を作るのに使う。スクリプト（install.js）は、OS の形の部品（@esbuild/<OS>。ロックファイルに任意の部品として載る）があるかを確かめ、無ければ npm か登録所から取ってくる（どちらのときも、esbuild の package.json にあるハッシュで照らす）。最後に、その実行ファイルを動かして、版を見る。Windows のほかでは、本体の入口を、その実行ファイルへのリンクに置き換える（速くするため）。環境変数 ESBUILD_BINARY_PATH があると、本体の入口を、その場所を指すように書き換える。スクリプトを動かさずに入れても、本体は、実行するときに OS の形の部品を探して使う（Windows で、Worker の束を作れることを確かめた。DK-0018）。',
   ],
   [
     'workerd',

@@ -19,7 +19,11 @@ test('API の下の無い道は、Worker が 404 を返す（画面の HTML を�
   }
 });
 
-test('動いていることが分かる口は、GET のほかの読み方を受けない', async () => {
-  const res = await worker.fetch('http://localhost/api/health', { method: 'POST' });
-  expect(res.status).toBe(404);
+test('動いていることが分かる口は、POST を受けない。HEAD には、GET と同じに答える', async () => {
+  const post = await worker.fetch('http://localhost/api/health', { method: 'POST' });
+  expect(post.status).toBe(404);
+  // Hono は、GET の道に HEAD も答える（中身は返さない）。
+  const head = await worker.fetch('http://localhost/api/health', { method: 'HEAD' });
+  expect(head.status).toBe(200);
+  expect(await head.text()).toBe('');
 });
