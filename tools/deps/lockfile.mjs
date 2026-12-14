@@ -39,6 +39,16 @@ const PACKAGE_NAME = /^(?:@[A-Za-z0-9][A-Za-z0-9._~-]*\/)?[A-Za-z0-9][A-Za-z0-9.
 export const NPMRC_OK = ['save-exact', 'engine-strict'];
 /** ワークスペースの場所（根の package.json の workspaces で読める形）。 */
 const WORKSPACE_PATH = /^(?:apps|packages)\/(?!\.+$)[A-Za-z0-9._-]+$/;
+/**
+ * ワークスペースの名前の頭。ワークスペースは、この範囲の名前だけにし、登録所の部品は、この範囲の名前にしない。
+ * 登録所の部品の名前の場所（node_modules/<名前>）に、リポジトリの中の物を置く・その逆をする、という入れ替えを、名前で止める。
+ */
+export const WORKSPACE_SCOPE = '@eliterundb/';
+/**
+ * 置かないロックファイル。npm は、根にこれがあると、package-lock.json より先に使う
+ * （この道具が確かめた package-lock.json のとおりには、入らなくなる）。
+ */
+export const SHADOW_LOCKFILES = ['npm-shrinkwrap.json'];
 const DEP_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies'];
 
 /** ロックファイルの鍵（node_modules/a/node_modules/@s/b）から、置かれた名前（@s/b）を取る。 */
@@ -80,6 +90,12 @@ export function checkLock(lock, manifests) {
   if (entries.length === 0) problems.push('package-lock.json に、部品の一覧（packages）がありません。');
 
   const workspaceNames = new Set(manifests.slice(1).map((m) => m.json?.name).filter(Boolean));
+  for (const m of manifests.slice(1)) {
+    const name = m.json?.name;
+    if (typeof name !== 'string' || !name.startsWith(WORKSPACE_SCOPE) || !PACKAGE_NAME.test(name)) {
+      problems.push(`${m.path}：ワークスペースの名前（${name}）は、${WORKSPACE_SCOPE} で始めます（登録所の部品の名前の場所に、リポジトリの中の物を置けないようにする。DK-0018）。`);
+    }
+  }
   /** 置かれた名前と、本当の名前が違う部品（別名）。鍵 → 本当の名前。 */
   const aliases = new Map();
 
@@ -105,6 +121,9 @@ export function checkLock(lock, manifests) {
       continue;
     }
     if (name !== placed) aliases.set(key, name);
+    if (name.startsWith(WORKSPACE_SCOPE) || placed.startsWith(WORKSPACE_SCOPE)) {
+      problems.push(`「${key}」：${WORKSPACE_SCOPE} の名前は、ワークスペースのためのものです。登録所の部品を、この名前では入れません（DK-0018）。`);
+    }
     if (e.optional && e.peer) {
       problems.push(
         `「${key}」：任意（optional）と peer の両方の印が付いています。npm 11.6.0 では、この印の部品が、次の npm install で、ロックファイルと node_modules から消えた（ほかの OS の形の部品が消えると、CI で組み立てが止まる）。ワークスペースに置いた部品に、根の部品が peer で頼る形をやめて、ロックファイルを作り直します（DK-0018）。`,

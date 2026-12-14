@@ -1,55 +1,110 @@
 #!/usr/bin/env node
-// GitHub の環境（検証用の環境など）が、作ってあるかを読む（DK-0032）。読むだけ。
+// GitHub の環境（検証用の環境・本番）が、作ってあり、決まりが付いているかを読む（DK-0032）。読むだけ。
 //
 //   node tools/deploy/environment.mjs --environment verification
+//   node tools/deploy/environment.mjs --environment production --reviewers --required
 //
 // 載せるワークフローは、環境が無いあいだ、その環境を付けたジョブを動かさない
 // （ジョブが動くと、GitHub が、決まりの無い環境を作ってしまう。環境を作って、出せる枝と鍵を決めるのは、オーナー）。
+// 環境があっても、出せる枝が main だけになっていなければ、止まる（決まりの無い環境に鍵が入ると、どの枝のワークフローからも、その鍵を読める）。
+// --reviewers：承認する人が付いていて、管理者が承認を飛ばせないことも確かめる（本番）。
+// --required：環境が無いときも、止まる（本番。無いままジョブが動くと、承認の無い環境が作られる）。
 // 答えは、標準出力と、GitHub Actions の出力（ready）に書く。あるとも無いとも読めないときは、止まる。
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
+/** 出してよい枝。 */
+export const BRANCH = 'main';
+
 /**
- * あるなら true、無いなら false。どちらとも読めないときは、止まる。
- * 鍵つきで読み、200 でなければ、鍵なしでも読む（公開のリポジトリの環境の一覧は、だれでも読める）。
+ * 環境の設定（GitHub の答え）から、決まりの足りない所を、文の一覧で返す（空なら、足りている）。
+ * policies：出せる枝を名前で決めているときの、その一覧（決めていないときは、渡さなくてよい）。
  */
-export async function environmentExists({ api, repository, environment, token, fetchFn = fetch }) {
-  const url = `${api}/repos/${repository}/environments/${encodeURIComponent(environment)}`;
+export function ruleProblems(env, policies, { reviewers = false } = {}) {
+  const problems = [];
+  const policy = env?.deployment_branch_policy;
+  if (policy === null || typeof policy !== 'object') {
+    problems.push('出せる枝の決まりが、付いていない（どの枝のワークフローからも、この環境の鍵を読める）');
+  } else if (policy.custom_branch_policies === true) {
+    const ok = Array.isArray(policies) && policies.length === 1 && policies[0]?.name === BRANCH && (policies[0].type ?? 'branch') === 'branch';
+    if (!ok) problems.push(`出せる枝が、${BRANCH} だけになっていない`);
+  } else if (policy.protected_branches !== true) {
+    problems.push('出せる枝の決まりが、どの枝も通す形になっている');
+  }
+  if (reviewers) {
+    const rules = Array.isArray(env?.protection_rules) ? env.protection_rules : [];
+    if (!rules.some((r) => r?.type === 'required_reviewers' && Array.isArray(r.reviewers) && r.reviewers.length > 0)) problems.push('承認する人が、付いていない');
+    if (env?.can_admins_bypass !== false) problems.push('管理者が、承認を飛ばせる設定になっている');
+  }
+  return problems;
+}
+
+/**
+ * 環境を読む。返すもの：{ exists: false } か、{ exists: true, problems: 決まりの足りない所 }。どちらとも読めないときは、止まる。
+ * 鍵つきで読み、200 でなければ、鍵なしでも読む（公開のリポジトリの環境の設定は、だれでも読める）。
+ */
+export async function readEnvironment({ api, repository, environment, token, reviewers = false, fetchFn = fetch }) {
   const base = { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' };
-  const ask = async (headers) => {
+  /** [番号, 中身]。つながらないときは [0, undefined]。 */
+  const once = async (url, headers) => {
     try {
-      return (await fetchFn(url, { headers })).status;
+      const res = await fetchFn(url, { headers });
+      return [res.status, res.status === 200 ? await res.json() : undefined];
     } catch {
-      return 0;
+      return [0, undefined];
     }
   };
-  const withToken = token ? await ask({ ...base, authorization: `Bearer ${token}` }) : 0;
-  if (withToken === 200) return true;
-  const without = await ask(base);
-  if (without === 200) return true;
-  if (withToken === 404 || without === 404) return false;
-  throw new Error(`GitHub が ${withToken}・${without} を返した（0 は、つながらなかった）`);
+  /** { found: 中身 } か、{ missing: true }。どちらとも読めないときは、止まる。 */
+  const ask = async (path) => {
+    const url = `${api}/repos/${repository}/environments/${path}`;
+    const [withToken, a] = token ? await once(url, { ...base, authorization: `Bearer ${token}` }) : [0, undefined];
+    if (withToken === 200) return { found: a };
+    const [without, b] = await once(url, base);
+    if (without === 200) return { found: b };
+    if (withToken === 404 || without === 404) return { missing: true };
+    throw new Error(`GitHub が ${withToken}・${without} を返した（0 は、つながらなかった）`);
+  };
+  const name = encodeURIComponent(environment);
+  const env = await ask(name);
+  if (env.missing) return { exists: false };
+  let policies;
+  if (env.found?.deployment_branch_policy?.custom_branch_policies === true) {
+    const list = await ask(`${name}/deployment-branch-policies?per_page=100`);
+    if (list.missing || !Array.isArray(list.found?.branch_policies)) throw new Error('出せる枝の一覧を、読めない');
+    policies = list.found.branch_policies;
+  }
+  return { exists: true, problems: ruleProblems(env.found, policies, { reviewers }) };
 }
 
 async function main() {
   const args = process.argv.slice(2);
   const at = args.indexOf('--environment');
   const environment = at >= 0 ? args[at + 1] : undefined;
+  const reviewers = args.includes('--reviewers');
+  const required = args.includes('--required');
   const repository = process.env.GITHUB_REPOSITORY;
   if (!environment || !/^[A-Za-z0-9_-]+$/.test(environment) || !repository || !/^[\w.-]+\/[\w.-]+$/.test(repository)) {
-    console.error('使い方：GITHUB_REPOSITORY=<持ち主/名前> node tools/deploy/environment.mjs --environment <環境の名前>');
+    console.error('使い方：GITHUB_REPOSITORY=<持ち主/名前> node tools/deploy/environment.mjs --environment <環境の名前> [--reviewers] [--required]');
     process.exit(2);
   }
-  let ready;
-  try {
-    ready = await environmentExists({ api: process.env.GITHUB_API_URL ?? 'https://api.github.com', repository, environment, token: process.env.GITHUB_TOKEN });
-  } catch (e) {
-    console.error(`環境（${environment}）があるかを、GitHub から読めない：${e instanceof Error ? e.message : String(e)}`);
+  const fail = (text) => {
+    console.error(text);
+    if (process.env.GITHUB_ACTIONS) console.log(`::error::${text}`);
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'ready=false\n');
     process.exit(1);
+  };
+  let state;
+  try {
+    state = await readEnvironment({ api: process.env.GITHUB_API_URL ?? 'https://api.github.com', repository, environment, token: process.env.GITHUB_TOKEN, reviewers });
+  } catch (e) {
+    fail(`環境（${environment}）を、GitHub から読めない：${e instanceof Error ? e.message : String(e)}`);
   }
-  console.log(ready ? `環境（${environment}）は、ある。` : `環境（${environment}）は、まだ作られていない。`);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `ready=${ready}\n`);
-  if (!ready) {
+  if (state.exists && state.problems.length) fail(`環境（${environment}）の決まりが足りないので、載せない：${state.problems.join('・')}。`);
+  if (!state.exists && required) fail(`環境（${environment}）が、無い。`);
+  const want = reviewers ? `出せる枝は ${BRANCH} だけ・承認する人あり` : `出せる枝は ${BRANCH} だけ`;
+  console.log(state.exists ? `環境（${environment}）は、ある（${want}）。` : `環境（${environment}）は、まだ作られていない。`);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `ready=${state.exists}\n`);
+  if (!state.exists) {
     if (process.env.GITHUB_ACTIONS) console.log(`::warning::環境（${environment}）が、まだ作られていないので、載せない。`);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `環境（${environment}）が、まだ作られていないので、載せていません。\n`);
   }

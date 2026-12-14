@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { check, targetFromOutput } from './smoke.mjs';
+import { fileURLToPath } from 'node:url';
+import { check, targetFromOutput, waitFor } from './smoke.mjs';
 
 const C = 'a'.repeat(40);
 const site = (over = {}) => async (url) => {
@@ -35,4 +40,54 @@ test('wrangler の出力の記録から、載せた先を取り出す', () => {
   assert.equal(targetFromOutput(JSON.stringify({ type: 'deploy', targets: ['schedule: * * * * *'] })), null);
   assert.equal(targetFromOutput(JSON.stringify({ type: 'deploy', targets: [] })), null);
   assert.equal(targetFromOutput(''), null);
+});
+
+test('wrangler の出力の記録：載せた記録（type が deploy）だけを読み、2つあれば、あとのものを取る', () => {
+  const line = (type, target) => JSON.stringify({ type, version: 1, targets: [target] });
+  // 載せた記録でない行に、場所の形の値があっても、読まない
+  assert.equal(targetFromOutput([line('deploy', 'https://a.example'), line('version-upload', 'https://other.example')].join('\n')), 'https://a.example');
+  assert.equal(targetFromOutput(line('pages-deploy', 'https://other.example')), null);
+  assert.equal(targetFromOutput([line('deploy', 'https://first.example'), line('deploy', 'https://last.example'), ''].join('\n')), 'https://last.example');
+});
+
+test('待って読み直す：合えば null。決めた回数まで合わなければ、最後の理由を返す', async () => {
+  const B = 'b'.repeat(40);
+  /** n 回めの /api/health から、今の版で答える（それまでは、前の版）。 */
+  const turning = (n) => {
+    const seen = { health: 0, page: 0 };
+    const fetchFn = async (url) => {
+      if (new URL(url).pathname === '/api/health') return Response.json({ status: 'ok', commit: ++seen.health >= n ? C : B });
+      seen.page++;
+      return new Response('<!doctype html><div id="root"></div>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
+    };
+    return { fetchFn, seen };
+  };
+  const lines = [];
+  const late = turning(3);
+  assert.equal(await waitFor('https://x.example', C, { waitMs: 0, tries: 5, fetchFn: late.fetchFn, log: (l) => lines.push(l) }), null);
+  // 合ったら、そこで読むのをやめる
+  assert.deepEqual(late.seen, { health: 3, page: 1 });
+  assert.equal(lines.length, 3);
+  assert.match(lines[2], /3 回め/);
+
+  const never = turning(99);
+  assert.match(await waitFor('https://x.example', C, { waitMs: 0, tries: 3, fetchFn: never.fetchFn, log: () => {} }), /版が違う/);
+  assert.deepEqual(never.seen, { health: 3, page: 0 });
+  // つながらないときも、理由を返す（null にしない）
+  const down = async () => {
+    throw new TypeError('fetch failed');
+  };
+  assert.match(await waitFor('https://x.example', C, { waitMs: 0, tries: 2, fetchFn: down, log: () => {} }), /読めなかった（TypeError）/);
+});
+
+test('道具を通す：引数が足りない・載せた先が読み取れないときは、2 で終わる（どこも読みに行かない）', () => {
+  const tool = join(dirname(fileURLToPath(import.meta.url)), 'smoke.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'erd-smoke-'));
+  const empty = join(dir, 'empty.ndjson');
+  writeFileSync(empty, `${JSON.stringify({ type: 'deploy', version: 1, worker_name: 'www' })}\n`);
+  for (const args of [[], ['--commit', C], ['--commit', 'main', '--url', 'https://x.example'], ['--commit', C, '--output', empty]]) {
+    const r = spawnSync(process.execPath, [tool, ...args], { encoding: 'utf8' });
+    assert.equal(r.status, 2, args.join(' '));
+    assert.match(r.stderr, /使い方/);
+  }
 });

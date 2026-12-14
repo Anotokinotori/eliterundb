@@ -45,6 +45,28 @@ export async function check(origin, commit, fetchFn = fetch) {
   return null;
 }
 
+/**
+ * 決めた回数まで、待って読み直す。合えば null、合わないままなら、最後の理由を返す。
+ * log：途中の様子を出す関数。waitMs：読み直すまでに待つ長さ。
+ */
+export async function waitFor(origin, commit, { tries = 12, waitMs = 5000, fetchFn = fetch, log = console.log } = {}) {
+  let problem = '';
+  for (let i = 1; i <= tries; i++) {
+    try {
+      problem = await check(origin, commit, fetchFn);
+    } catch (e) {
+      problem = `読めなかった（${e instanceof Error ? e.name : 'エラー'}）`;
+    }
+    if (!problem) {
+      log(`載せた先が、版 ${commit.slice(0, 7)} で答えた（${i} 回め）。`);
+      return null;
+    }
+    log(`${i} 回め：${problem}`);
+    if (i < tries) await new Promise((r) => setTimeout(r, waitMs));
+  }
+  return problem || '読めなかった';
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const opt = (name) => {
@@ -57,21 +79,8 @@ async function main() {
     console.error('使い方：node tools/deploy/smoke.mjs --commit <40桁の版> (--url <出どころ> | --output <wrangler の出力の記録>)');
     process.exit(2);
   }
-  const tries = 12;
-  let problem = '';
-  for (let i = 1; i <= tries; i++) {
-    try {
-      problem = await check(origin, commit);
-    } catch (e) {
-      problem = `読めなかった（${e instanceof Error ? e.name : 'エラー'}）`;
-    }
-    if (!problem) {
-      console.log(`載せた先が、版 ${commit.slice(0, 7)} で答えた（${i} 回め）。`);
-      return;
-    }
-    console.log(`${i} 回め：${problem}`);
-    if (i < tries) await new Promise((r) => setTimeout(r, 5000));
-  }
+  const problem = await waitFor(origin, commit);
+  if (problem === null) return;
   console.error(`載せた先が、版 ${commit.slice(0, 7)} で答えない：${problem}`);
   process.exit(1);
 }

@@ -3,10 +3,17 @@
 // 何のためか：オーナーは、コードを読まずに承認する。承認の画面に、AI の説明ではなく、この道具の答えを1行ずつ出す。
 // 何を見るか：前に本番へ載せた版と、これから載せる版の、変わったファイルの場所と、部品の一覧（ロックファイル）。中身の良し悪しは見ない。
 // 限り：場所で決めるので、決めた場所の外に書かれたものは拾わない（場所の決まりは、下の一覧と DK-0032）。
-//       この道具と、載せるワークフローを書き換える変更は、1 の行として出る。行を出さなくする書き換えは、道具では止まらない（レビューで見る）。
+//       この道具・載せるワークフロー・その中で動く道具を書き換える変更は、場所の決まりで 1 の行になる。
+//       ただし、行を出さなくする書き換えは、道具では止まらない（判定を動かすのは、判定される版のワークフローなので。レビューで見る。DK-0032）。
 
 /** 1：本番に出す仕組み。鍵を持つジョブで動くものと、判定と承認の形を決めるもの。終わりが / のものは、その下の全部。 */
 export const MECHANISM_PATHS = ['.github/', 'tools/deploy/', 'tools/ci/', 'tools/deps/', '.npmrc', 'apps/server/wrangler.jsonc', 'apps/server/scripts/'];
+/** 1：どのフォルダにあっても、部品の入れ方を変えるファイルの名前（部品の確かめが止めるものも、ここで行にする）。 */
+export const MECHANISM_NAMES = ['.npmrc', 'npm-shrinkwrap.json'];
+/** 1：場所の頭で決めるもの。wrangler は、動かした場所（apps/server）の .env・.env.* を、環境変数として読む。 */
+export const MECHANISM_PREFIXES = ['apps/server/.env'];
+/** 本番のジョブの名前の頭（判定の1行の頭）。deployed.mjs が、本番へ載せ終えた実行を見分けるのに使うので、変えない。 */
+export const PRODUCTION_JOB_PREFIX = '本番へ載せる｜';
 
 /** 3：ログイン・権限・管理者の画面。これらの機能は、この場所にだけ書く（足すときは、ここと DK-0032 を一緒に直す）。 */
 export const AUTH_PATHS = ['apps/server/src/auth/', 'apps/server/src/admin/', 'apps/web/src/auth/', 'apps/web/src/admin/'];
@@ -18,16 +25,28 @@ export const DESKTOP_ADMIN_PATHS = ['apps/desktop/'];
 export const TOOLCHAIN_FILES = ['.nvmrc', 'rust-toolchain.toml'];
 
 const under = (path, list) => list.some((p) => (p.endsWith('/') ? path.startsWith(p) : path === p));
+/** 1 に当たる場所か。 */
+export const isMechanism = (path) =>
+  under(path, MECHANISM_PATHS) || MECHANISM_NAMES.includes(path.slice(path.lastIndexOf('/') + 1)) || MECHANISM_PREFIXES.some((p) => path.startsWith(p));
 
-/** package-lock.json の中身から、部品の名前 → 版の集まり。ワークスペース（リンクと、リポジトリの中の場所）は数えない。 */
+/** リポジトリの中の物（ワークスペースへのリンク）を表す値の頭。登録所の版とは、重ならない。 */
+const LINK = 'link:';
+
+/**
+ * package-lock.json の中身から、部品の名前 → 版の集まり。
+ * ワークスペースへのリンクは「link:場所」として入れる（登録所の部品が、同じ名前のリポジトリの中の物に入れ替わったことを、版の変わりとして拾うため。
+ * 新しく足しただけのリンクは、diffPackages が数えない）。ワークスペースそのものの行（apps/web など）は数えない。
+ */
 export function npmPackages(text) {
   const out = new Map();
   if (!text) return out;
   const lock = JSON.parse(text);
   for (const [key, e] of Object.entries(lock.packages ?? {})) {
     const at = key.lastIndexOf('node_modules/');
-    if (at < 0 || e.link) continue;
-    add(out, e.name ?? key.slice(at + 'node_modules/'.length), String(e.version));
+    if (at < 0) continue;
+    const placed = key.slice(at + 'node_modules/'.length);
+    if (e.link) add(out, placed, `${LINK}${String(e.resolved)}`);
+    else add(out, e.name ?? placed, String(e.version));
   }
   return out;
 }
@@ -71,13 +90,19 @@ function add(map, name, version) {
   map.get(name).add(version);
 }
 
-/** 部品の一覧の違い：足した名前と、版の集まりが変わった名前（消しただけの名前は数えない）。 */
+/**
+ * 部品の一覧の違い：足した名前と、版の集まりが変わった名前（消しただけの名前は数えない）。
+ * リポジトリの中の物（リンク）だけの名前を、新しく足したのは、数えない（外の部品ではない。中身は、場所の判定が見る）。
+ * 同じ名前が、登録所の版とリンクのあいだで入れ替わったのは、版が変わったとして数える。
+ */
 export function diffPackages(base, head) {
   const added = [];
   const changed = [];
   for (const [name, versions] of head) {
     const before = base.get(name);
-    if (!before) added.push(name);
+    if (!before) {
+      if (![...versions].every((v) => v.startsWith(LINK))) added.push(name);
+    }
     else if ([...versions].some((v) => !before.has(v)) || [...before].some((v) => !versions.has(v))) changed.push(name);
   }
   return { added: added.sort(), changed: changed.sort() };
@@ -100,7 +125,7 @@ export function judge(input) {
   const lines = [];
   const paths = [...new Set(input.paths)].sort();
 
-  const mechanism = paths.filter((p) => under(p, MECHANISM_PATHS));
+  const mechanism = paths.filter(isMechanism);
   if (mechanism.length) {
     kinds.push('仕組み');
     lines.push(`1 本番に出す仕組みを変えた（${count(mechanism)}）`);
@@ -148,4 +173,4 @@ export const shown = (name) => (PLAIN.test(name) ? name : '（ふつうでない
 
 const count = (list) => `${list.length} ファイル。${sample(list)}`;
 const sample = (list) => (list.length <= 3 ? list.map(shown).join('・') : `${list.slice(0, 3).map(shown).join('・')} ほか ${list.length - 3}`);
-const title = (kinds) => (kinds.length ? `本番へ載せる｜危ない種類の変更 ${kinds.length}：${kinds.join('・')}` : '本番へ載せる｜危ない種類の変更：なし');
+const title = (kinds) => (kinds.length ? `${PRODUCTION_JOB_PREFIX}危ない種類の変更 ${kinds.length}：${kinds.join('・')}` : `${PRODUCTION_JOB_PREFIX}危ない種類の変更：なし`);

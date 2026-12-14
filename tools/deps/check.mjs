@@ -12,11 +12,13 @@
 //   - 頼る部品（任意の、各 OS の形を含む）が、ロックファイルに欠けていないこと。npm が次の npm install で消す印（optional と peer）が無いこと。
 //   - package.json の依存の版が、範囲ではなく、そのまま書いてあること。
 //   - 根の .npmrc に、書いてよい設定のほかが無いこと。ワークスペースに .npmrc が無いこと。
+//   - npm が package-lock.json より先に使うロックファイル（npm-shrinkwrap.json）が、根にもワークスペースにも無いこと。
+//   - ワークスペースの名前が、決めた範囲（@eliterundb/）であること。登録所の部品が、その範囲の名前でないこと。
 // 終了コード：0＝問題なし／1＝問題あり／2＝読めない（ファイルが無い・JSON でない）。
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkLock, checkNpmrc, expandWorkspaces, INSTALL_SCRIPTS_OK } from './lockfile.mjs';
+import { checkLock, checkNpmrc, expandWorkspaces, INSTALL_SCRIPTS_OK, SHADOW_LOCKFILES } from './lockfile.mjs';
 
 const args = process.argv.slice(2);
 const rootArg = args.indexOf('--root');
@@ -51,6 +53,14 @@ problems.unshift(...ws.problems);
 if (existsSync(join(root, '.npmrc'))) problems.push(...checkNpmrc('.npmrc', readFileSync(join(root, '.npmrc'), 'utf8')));
 for (const d of ws.dirs) {
   if (existsSync(join(root, d, '.npmrc'))) problems.push(`${d}/.npmrc：.npmrc は、根にだけ置きます（DK-0018）。`);
+}
+for (const d of ['', ...ws.dirs]) {
+  for (const name of SHADOW_LOCKFILES) {
+    const rel = d === '' ? name : `${d}/${name}`;
+    if (existsSync(join(root, rel))) {
+      problems.push(`${rel}：このファイルは置きません。npm は、これがあると package-lock.json より先に使うので、確かめたロックファイルのとおりに入らなくなります（DK-0018）。`);
+    }
+  }
 }
 
 if (problems.length) {

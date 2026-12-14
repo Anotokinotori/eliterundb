@@ -6,6 +6,8 @@ name: 載せる
 # - 鍵を持つジョブでは、組み立てを動かさない（動くのは、ロックファイルのとおりに入れた wrangler と、このリポジトリの道具）。
 # - 鍵を使うジョブには、GitHub の環境を付ける（出せる枝と承認は、環境の側で決まる。形の確かめは tools/ci）。
 # - 本番のジョブの名前に、危ない種類の変更（SEC-DEC-0016 の4種類）の判定を出す。判定するのは、前に本番へ載せた版の道具。
+#   どの版を「前に本番へ載せた版」とするかと、判定の手順そのものは、このファイルと、ここから呼ぶ道具（判定される版のもの）が決める。
+#   このファイルと tools/deploy/ を書き換える変更は、判定を変えられるので、レビューで、行ごとに見る（DK-0032）。
 # - 載せた先の場所は、記録に出さない（この記録は、だれでも読める）。
 on:
   push:
@@ -49,7 +51,8 @@ jobs:
           echo "本番へ出す合図：${release}"
       # 検証用の環境（verification）は、オーナーが GitHub に作る（出せる枝を main だけにして、鍵を入れる）。
       # 無いあいだは、載せるジョブを動かさない（ジョブが動くと、GitHub が、決まりの無い環境を作ってしまう）。
-      - name: 検証用の環境が、GitHub に作ってあるか
+      # あっても、出せる枝が main だけになっていなければ、ここで止まる（決まりの無い環境の鍵は、どの枝のワークフローからも読める）。
+      - name: 検証用の環境が、GitHub に作ってあり、出せる枝が main だけか
         id: environment
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -96,12 +99,19 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-      # いま本番にある版：GitHub の記録（環境 production の、成功した最後の1つ）から読む。読めなければ、ここで止まる。
+      # 本番の環境に、承認の決まりが付いているか（出せる枝は main だけ・承認する人がいる・管理者が飛ばせない）。
+      # 付いていなければ、ここで止まり、本番のジョブは動かない（環境が無いままジョブが動くと、承認の無い環境が作られる）。
+      - name: 本番の環境に、承認の決まりが付いているか
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/deploy/environment.mjs --environment production --reviewers --required
+      # いま本番にある版：GitHub の載せた記録のうち、このワークフローの main の実行で、本番のジョブが成功した、いちばん新しい版。
+      # 読めなければ、ここで止まる。
       - name: いま本番にある版を読む
         id: deployed
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node tools/deploy/deployed.mjs --environment production
+        run: node tools/deploy/deployed.mjs
       # 判定するのは、いま本番にある版の道具（承認を通った版の道具が、次の変更を判定する）。
       # その版に道具が無いとき・その版が今の版の先祖でないとき・初めてのときは、今の道具で、初めてとして判定する（行が出る側に倒す）。
       - name: 判定する
@@ -130,9 +140,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: verification
+    # 待つものが重なっても、取り消さずに、順に載せる（queue: max。既定では、待てるのは1つで、前に待っていたものが取り消される）。
     concurrency:
       group: deploy-verification
       cancel-in-progress: false
+      queue: max
     outputs:
       deployed: ${{ steps.key.outputs.has }}
     steps:
@@ -194,6 +206,7 @@ jobs:
     concurrency:
       group: deploy-production
       cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -203,11 +216,12 @@ jobs:
         with:
           node-version-file: .nvmrc
       # 承認を待つあいだに、もっと新しい版が本番に載っていたら、古い版で上書きしない。
+      # ここは、載せた記録のとおりに読む（--claimed。止まる向きにしか働かないので、実行と照らさない）。
       - name: いま本番にある版を読む
         id: deployed
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node tools/deploy/deployed.mjs --environment production
+        run: node tools/deploy/deployed.mjs --claimed
       - name: いま本番にある版より、古い版でないか
         shell: bash
         env:

@@ -19,8 +19,8 @@ function sample() {
       lockfileVersion: 3,
       packages: {
         '': { name: 'root', workspaces: ['apps/*'] },
-        'apps/web': { name: '@x/web' },
-        'node_modules/@x/web': { resolved: 'apps/web', link: true },
+        'apps/web': { name: '@eliterundb/web' },
+        'node_modules/@eliterundb/web': { resolved: 'apps/web', link: true },
         'node_modules/react': pkg('react', '19.3.1'),
         'node_modules/@types/react': pkg('@types/react', '19.3.3'),
         'apps/web/node_modules/react': pkg('react', '19.0.0'),
@@ -28,7 +28,7 @@ function sample() {
     },
     manifests: [
       { path: 'package.json', json: { name: 'root', devDependencies: { typescript: '7.0.2' } } },
-      { path: 'apps/web/package.json', json: { name: '@x/web', dependencies: { react: '19.3.1' } } },
+      { path: 'apps/web/package.json', json: { name: '@eliterundb/web', dependencies: { react: '19.3.1' } } },
     ],
   };
 }
@@ -215,12 +215,36 @@ test('.npmrc に書けるのは、入れる場所を変えない設定だけ', (
 test('リンクは、リポジトリの中のワークスペースだけ', () => {
   for (const resolved of ['../outside', 'apps/..', 'tools/x', 'apps/web/../../x', '/abs/path']) {
     const s = sample();
-    s.lock.packages['node_modules/@x/web'].resolved = resolved;
+    s.lock.packages['node_modules/@eliterundb/web'].resolved = resolved;
     assert.match(problemsOf(s).join('\n'), /リンクの先/, resolved);
   }
   const s = sample();
   s.lock.packages['node_modules/other'] = { resolved: 'apps/web', link: true };
   assert.match(problemsOf(s).join('\n'), /リンクの名前/);
+});
+
+test('ワークスペースの名前は、決めた範囲だけ。登録所の部品は、その範囲の名前にしない（名前の場所の入れ替えを止める）', () => {
+  // 登録所の部品（wrangler）の名前の場所に、ワークスペースを置く形
+  const s = sample();
+  s.lock.packages['packages/wrangler'] = { name: 'wrangler', version: '4.169.1' };
+  s.lock.packages['node_modules/wrangler'] = { resolved: 'packages/wrangler', link: true };
+  s.manifests.push({ path: 'packages/wrangler/package.json', json: { name: 'wrangler', version: '4.169.1' } });
+  assert.match(problemsOf(s).join('\n'), /packages\/wrangler\/package\.json：ワークスペースの名前（wrangler）は、@eliterundb\/ で始めます/);
+  for (const name of ['react', '@cloudflare/x', '@eliterundbx/web', '@eliterundb/', '@eliterundb/../x', undefined]) {
+    const t = sample();
+    t.manifests[1].json.name = name;
+    assert.match(problemsOf(t).join('\n'), /ワークスペースの名前/, String(name));
+  }
+  // ワークスペースの名前の場所に、登録所の部品を置く形（別名も）
+  const u = sample();
+  u.lock.packages['node_modules/@eliterundb/core'] = pkg('@eliterundb/core', '1.0.0');
+  assert.match(problemsOf(u).join('\n'), /「node_modules\/@eliterundb\/core」：@eliterundb\/ の名前は、ワークスペースのためのもの/);
+  const v = sample();
+  v.lock.packages['node_modules/@eliterundb/core'] = { ...pkg('left-pad', '1.3.0'), name: 'left-pad' };
+  v.manifests[0].json.devDependencies['@eliterundb/core'] = 'npm:left-pad@1.3.0';
+  v.lock.packages[''].devDependencies = { '@eliterundb/core': 'npm:left-pad@1.3.0' };
+  assert.match(problemsOf(v).join('\n'), /@eliterundb\/ の名前は、ワークスペースのためのもの/);
+  assert.deepEqual(problemsOf(sample()), []);
 });
 
 test('ワークスペースの行の場所と、取ってくる場所', () => {
@@ -239,7 +263,7 @@ test('package.json の版は、範囲で書かない（ワークスペースど�
     assert.match(problemsOf(s).join('\n'), /範囲ではなく/, spec);
   }
   const s = sample();
-  s.manifests[0].json.devDependencies['@x/web'] = '*';
+  s.manifests[0].json.devDependencies['@eliterundb/web'] = '*';
   s.manifests[1].json.devDependencies = { vite: '8.4.0-beta.2' };
   assert.deepEqual(problemsOf(s), []);
 });
@@ -332,6 +356,13 @@ test('道具：今のリポジトリで通る。一時のリポジトリで、�
   const rc = make({ '.npmrc': 'registry=http://127.0.0.1:5991/\n' });
   assert.equal(rc.status, 1);
   assert.match(rc.stderr, /registry/);
+  // npm が package-lock.json より先に使うロックファイルは、根にもワークスペースにも置かない（中身が同じでも）。
+  const shadow = make({ 'npm-shrinkwrap.json': JSON.stringify(s.lock) });
+  assert.equal(shadow.status, 1, shadow.stdout + shadow.stderr);
+  assert.match(shadow.stderr, /- npm-shrinkwrap\.json：このファイルは置きません/);
+  const shadowNested = make({ 'apps/web/npm-shrinkwrap.json': '{}' });
+  assert.equal(shadowNested.status, 1);
+  assert.match(shadowNested.stderr, /- apps\/web\/npm-shrinkwrap\.json：このファイルは置きません/);
 
   s.lock.packages['node_modules/react'].resolved = 'https://evil.example.com/react.tgz';
   writeFileSync(join(dir, 'package-lock.json'), JSON.stringify(s.lock));

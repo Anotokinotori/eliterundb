@@ -18,13 +18,28 @@ export const FIXED_ENV = {
 };
 
 /**
+ * 受けない引数（名前は、頭の - と、途中の - _ を除き、小文字にして比べる。wrangler は --env-file を --envFile とも読むため）。
+ * - config（-c）：別の設定を名指しする。
+ * - cwd：別のフォルダで動かす（そのフォルダの .env を読む）。
+ * - env-file：環境変数を、ファイルから足す（Cloudflare の API の場所なども、足せる）。
+ */
+const REFUSED_LONG = new Set(['config', 'cwd', 'envfile']);
+const REFUSED_SHORT = new Set(['c']);
+
+function refused(arg) {
+  if (arg.startsWith('--')) return REFUSED_LONG.has(arg.slice(2).split('=')[0].toLowerCase().replace(/[-_]/g, ''));
+  if (arg.startsWith('-')) return REFUSED_SHORT.has(arg.slice(1).split('=')[0]);
+  return false;
+}
+
+/**
  * args：wrangler に渡す命令と引数。env：今の環境変数。config：この Worker の設定のファイル。
- * 返すもの：{ args, env }。別の設定を名指しする引数が入っていたら、止まる（名指しするのは、この Worker の設定だけ）。
+ * 返すもの：{ args, env }。別の設定・別の場所・環境変数のファイルを名指しする引数が入っていたら、止まる（名指しするのは、この Worker の設定だけ）。
  */
 export function invocation(args, env, config) {
   for (const a of args) {
-    if (a === '--config' || a === '-c' || a.startsWith('--config=') || a.startsWith('-c=')) {
-      throw new Error('設定のファイルは、引数で渡しません（scripts/wrangler.mjs が、この Worker の wrangler.jsonc を名指しします）。');
+    if (refused(a)) {
+      throw new Error('設定のファイル・動かす場所・環境変数のファイルは、引数で渡しません（scripts/wrangler.mjs が、この Worker の wrangler.jsonc を名指しします）。');
     }
   }
   return {

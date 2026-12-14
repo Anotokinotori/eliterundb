@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { actionPins, cargoPackages, diffPackages, judge, npmDirect, npmPackages, shown } from './risk.mjs';
+import { actionPins, cargoPackages, diffPackages, isMechanism, judge, npmDirect, npmPackages, PRODUCTION_JOB_PREFIX, shown } from './risk.mjs';
 
 const lock = (packages) => JSON.stringify({ lockfileVersion: 3, packages });
 
@@ -21,7 +21,12 @@ test('1：載せる仕組みの場所に触れたら、行が出る（似た名�
     assert.deepEqual(r.kinds, ['仕組み'], p);
     assert.match(r.lines[0], /^1 本番に出す仕組みを変えた/, p);
   }
-  for (const p of ['tools/deployment/x.mjs', 'apps/server/wrangler.jsonc.bak', 'docs/.github/x.yml', 'apps/server/src/scripts/x.ts', 'tools/guard/scan.mjs', 'apps/web/.npmrc', 'apps/server/release.txt']) {
+  // 部品の入れ方を変えるファイルは、どのフォルダにあっても。wrangler が読む .env は、動かす場所のものを。
+  for (const p of ['npm-shrinkwrap.json', 'apps/web/npm-shrinkwrap.json', 'apps/web/.npmrc', 'packages/x/.npmrc', 'apps/server/.env', 'apps/server/.env.local', 'apps/server/.env.production']) {
+    assert.ok(isMechanism(p), p);
+    assert.deepEqual(judge({ paths: [p] }).kinds, ['仕組み'], p);
+  }
+  for (const p of ['tools/deployment/x.mjs', 'apps/server/wrangler.jsonc.bak', 'docs/.github/x.yml', 'apps/server/src/scripts/x.ts', 'tools/guard/scan.mjs', 'apps/server/release.txt', 'docs/npm-shrinkwrap.json.md', 'apps/web/npmrc', 'apps/server/src/.env.ts', 'apps/web/.env']) {
     assert.deepEqual(judge({ paths: [p] }).lines, [], p);
   }
 });
@@ -29,6 +34,7 @@ test('1：載せる仕組みの場所に触れたら、行が出る（似た名�
 test('3・4：ログイン・権限・管理者の場所と、PC のアプリの場所', () => {
   assert.deepEqual(judge({ paths: ['apps/server/src/auth/session.ts'] }).kinds, ['ログイン権限']);
   assert.deepEqual(judge({ paths: ['apps/web/src/admin/Page.tsx'] }).kinds, ['ログイン権限']);
+  for (const p of ['apps/server/src/auth/x.ts', 'apps/server/src/admin/x.ts', 'apps/web/src/auth/x.tsx', 'apps/web/src/admin/x.tsx']) assert.deepEqual(judge({ paths: [p] }).kinds, ['ログイン権限'], p);
   assert.deepEqual(judge({ paths: ['apps/desktop/src-tauri/src/main.rs'] }).kinds, ['PCアプリ']);
   assert.deepEqual(judge({ paths: ['apps/server/src/authors/list.ts', 'apps/web/src/administer.ts'] }).kinds, []);
 });
@@ -48,6 +54,27 @@ test('2：部品を足した・版が変わったら、行が出る。消した�
   assert.deepEqual(diffPackages(base, two), { added: [], changed: ['a'] });
   const down = npmPackages(lock({ 'node_modules/a': { version: '0.9.0' }, 'node_modules/gone': { version: '1.0.0' } }));
   assert.deepEqual(diffPackages(base, down), { added: [], changed: ['a'] });
+  // 2つあった版の片方が消えたのも、版が変わったと数える。
+  assert.deepEqual(diffPackages(two, base), { added: [], changed: ['a'] });
+  // 別名で置いた部品は、本当の名前で数える（置かれた名前が同じでも、中身が別の部品に替わったら、足したと出る）。
+  const alias = npmPackages(lock({ 'node_modules/a': { name: 'other', version: '1.0.0' }, 'node_modules/gone': { version: '1.0.0' } }));
+  assert.deepEqual([...alias.keys()].sort(), ['gone', 'other']);
+  assert.deepEqual(diffPackages(base, alias), { added: ['other'], changed: [] });
+});
+
+test('2：登録所の部品が、同じ名前のリポジトリの中の物（ワークスペース）に入れ替わったら、行が出る', () => {
+  const base = npmPackages(lock({ '': { name: 'root' }, 'node_modules/wrangler': { version: '4.169.1' }, 'apps/server': { name: '@eliterundb/server' }, 'node_modules/@eliterundb/server': { link: true, resolved: 'apps/server' } }));
+  const swapped = npmPackages(lock({ '': { name: 'root' }, 'packages/wrangler': { name: 'wrangler', version: '4.169.1' }, 'node_modules/wrangler': { link: true, resolved: 'packages/wrangler' }, 'apps/server': { name: '@eliterundb/server' }, 'node_modules/@eliterundb/server': { link: true, resolved: 'apps/server' } }));
+  assert.deepEqual(diffPackages(base, swapped), { added: [], changed: ['wrangler'] });
+  assert.match(judge({ paths: ['package-lock.json'], npm: { base, head: swapped } }).lines[0], /^2 外の部品を足した・上げた（npm：版が変わった 1（wrangler））$/);
+  // 逆（リポジトリの中の物が、同じ名前の登録所の部品に替わった）も、リンクの先が変わったのも、数える。
+  assert.deepEqual(diffPackages(swapped, base), { added: [], changed: ['wrangler'] });
+  const moved = npmPackages(lock({ 'node_modules/wrangler': { version: '4.169.1' }, 'node_modules/@eliterundb/server': { link: true, resolved: 'packages/server' } }));
+  assert.deepEqual(diffPackages(base, moved), { added: [], changed: ['@eliterundb/server'] });
+  // ワークスペースを新しく足しただけ・消しただけでは、出ない。
+  const more = npmPackages(lock({ 'node_modules/wrangler': { version: '4.169.1' }, 'node_modules/@eliterundb/server': { link: true, resolved: 'apps/server' }, 'packages/core': { name: '@eliterundb/core' }, 'node_modules/@eliterundb/core': { link: true, resolved: 'packages/core' } }));
+  assert.deepEqual(diffPackages(base, more), { added: [], changed: [] });
+  assert.deepEqual(diffPackages(more, base), { added: [], changed: [] });
 });
 
 test('2：直に頼る部品を、例の先に出す', () => {
@@ -55,6 +82,14 @@ test('2：直に頼る部品を、例の先に出す', () => {
   const text = lock({ '': { name: 'root' }, 'apps/server': { name: 's', dependencies: { zeta: '1.0.0' } }, 'node_modules/alpha': { version: '1.0.0' }, 'node_modules/beta': { version: '1.0.0' }, 'node_modules/gamma': { version: '1.0.0' }, 'node_modules/zeta': { version: '1.0.0' } });
   const r = judge({ paths: [], npm: { base, head: npmPackages(text) }, direct: npmDirect(text) });
   assert.match(r.lines[0], /（zeta・alpha・beta ほか 1）/);
+  // 直に頼る、と数えるのは、根とワークスペースの package.json が頼る部品だけ（部品が頼る部品は、数えない）。
+  const nested = lock({ '': { name: 'root', dependencies: { zeta: '1.0.0' } }, 'node_modules/zeta': { version: '1.0.0', dependencies: { deep: '1.0.0' } }, 'node_modules/deep': { version: '1.0.0' } });
+  assert.deepEqual([...npmDirect(nested)], ['zeta']);
+});
+
+test('本番のジョブの名前は、決まった頭で始まる（deployed.mjs が、本番へ載せ終えた実行を、この頭で見分ける）', () => {
+  assert.equal(PRODUCTION_JOB_PREFIX, '本番へ載せる｜');
+  for (const input of [{ paths: [] }, { paths: ['.npmrc'] }, { first: true }]) assert.ok(judge(input).title.startsWith(PRODUCTION_JOB_PREFIX));
 });
 
 test('2：Cargo の部品・Action の固定・道具の版', () => {

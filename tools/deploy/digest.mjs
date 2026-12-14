@@ -3,6 +3,7 @@
 //
 //   node tools/deploy/digest.mjs                 値を出す（GitHub Actions の出力 digest にも書く）
 //   node tools/deploy/digest.mjs --expect <値>   値が同じかを確かめる（違えば、終了コード 1）
+//   --root <フォルダ> を付けると、そのフォルダを根として読む（試験のため。付けなければ、リポジトリの根）。
 //
 // 鍵の無いジョブが組み立てたものと、鍵を持つジョブが受け取ったもの（検証用の環境へ載せるものと、本番へ載せるもの）が、
 // 1バイトまで同じことを確かめるのに使う。
@@ -41,11 +42,12 @@ function main() {
   const args = process.argv.slice(2);
   const at = args.indexOf('--expect');
   const expect = at >= 0 ? args[at + 1] : undefined;
-  if (at >= 0 && !/^[0-9a-f]{64}$/.test(expect ?? '')) {
-    console.error('使い方：node tools/deploy/digest.mjs [--expect <64桁の値>]');
+  const rootAt = args.indexOf('--root');
+  if ((at >= 0 && !/^[0-9a-f]{64}$/.test(expect ?? '')) || (rootAt >= 0 && !args[rootAt + 1])) {
+    console.error('使い方：node tools/deploy/digest.mjs [--expect <64桁の値>] [--root <フォルダ>]');
     process.exit(2);
   }
-  const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const root = rootAt >= 0 ? args[rootAt + 1] : join(dirname(fileURLToPath(import.meta.url)), '..', '..');
   let got;
   try {
     got = digest(root);

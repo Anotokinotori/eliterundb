@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { digest, listFiles } from './digest.mjs';
 
 function tree(files) {
@@ -38,4 +40,34 @@ test('組み立てたフォルダが無い・空なら、止まる', () => {
   mkdirSync(join(root, 'apps/web/dist'), { recursive: true });
   mkdirSync(join(root, 'apps/server/dist'), { recursive: true });
   assert.throws(() => digest(root), /1つも無い/);
+});
+
+test('道具を通す：値を出す。--expect は、同じなら 0、違えば 1、形が違えば 2、読めなければ 1', () => {
+  const tool = join(dirname(fileURLToPath(import.meta.url)), 'digest.mjs');
+  const root = tree(BASE);
+  const out = join(root, 'out.txt');
+  const { GITHUB_OUTPUT: _o, ...plain } = process.env;
+  const run = (args, env = plain) => spawnSync(process.execPath, [tool, '--root', root, ...args], { encoding: 'utf8', env });
+  const want = digest(root).value;
+
+  const shown = run([], { ...plain, GITHUB_OUTPUT: out });
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.equal(shown.stdout, `${want}（4 ファイル）\n`);
+  assert.equal(readFileSync(out, 'utf8'), `digest=${want}\n`);
+
+  const same = run(['--expect', want]);
+  assert.equal(same.status, 0, same.stderr);
+  assert.match(same.stdout, /組み立てたものと同じ（4 ファイル）/);
+
+  const other = run(['--expect', 'f'.repeat(64)]);
+  assert.equal(other.status, 1);
+  assert.match(other.stderr, /組み立てたものと違う/);
+  // 受け取ったものが1バイト変わると、組み立てたときの値とは合わない
+  writeFileSync(join(root, 'apps/server/dist/index.js'), 'export default {};');
+  assert.equal(run(['--expect', want]).status, 1);
+
+  for (const bad of [['--expect'], ['--expect', ''], ['--expect', 'abc'], ['--expect', want.toUpperCase()], ['--expect', `${want}0`]]) assert.equal(run(bad).status, 2, bad.join(' '));
+  const empty = spawnSync(process.execPath, [tool, '--root', tree({}), '--expect', want], { encoding: 'utf8', env: plain });
+  assert.equal(empty.status, 1);
+  assert.match(empty.stderr, /読めない/);
 });

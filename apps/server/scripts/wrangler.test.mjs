@@ -21,6 +21,16 @@ await test('別の設定を名指しする引数は、受けない', () => {
   }
 });
 
+await test('別の場所で動かす引数・環境変数をファイルから足す引数は、受けない（別の書き方でも）', () => {
+  for (const args of [['deploy', '--cwd', '/tmp'], ['deploy', '--cwd=/tmp'], ['deploy', '--env-file', 'x.env'], ['deploy', '--env-file=x.env'], ['deploy', '--envFile', 'x.env'], ['deploy', '--env_file=x.env'], ['deploy', '--Config', 'x']]) {
+    assert.throws(() => invocation(args, {}, '/x/wrangler.jsonc'), /動かす場所・環境変数のファイル/, args.join(' '));
+  }
+  // 名前が似ているだけの引数・引数の値は、通す
+  for (const args of [['deploy', '--env', 'x'], ['deploy', '-e', 'x'], ['deploy', '--var', 'cwd:1'], ['deploy', '--compatibility-date', '2026-01-01'], ['deploy', 'config'], ['dev', '--configured'], ['deploy', '-']]) {
+    assert.deepEqual(invocation(args, {}, '/x/wrangler.jsonc').args, [...args, '--config', '/x/wrangler.jsonc'], args.join(' '));
+  }
+});
+
 await test('Cloudflare へ余分なものを送らない・手元の調べる口を開かない（今の環境変数が逆を言っていても）', () => {
   const names = ['WRANGLER_SEND_METRICS', 'WRANGLER_SEND_ERROR_REPORTS', 'CLOUDFLARE_CF_FETCH_ENABLED', 'X_LOCAL_EXPLORER', 'X_LOCAL_OBSERVABILITY'];
   assert.deepEqual(Object.keys(FIXED_ENV).sort(), [...names].sort());

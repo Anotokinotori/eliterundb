@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deployArgs, mask, publicLines } from './publish.mjs';
+import { spawnSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { deployArgs, mask, outcome, publicLines } from './publish.mjs';
 
 const ESC = String.fromCharCode(27);
 
@@ -59,4 +62,29 @@ test('wrangler に渡す引数：組み立て直さず、版の番号を渡す',
   const sha = 'a'.repeat(40);
   assert.deepEqual(deployArgs(sha, false), ['deploy', 'dist/index.js', '--no-bundle', '--var', `COMMIT:${sha}`]);
   assert.deepEqual(deployArgs(sha, true), ['deploy', 'dist/index.js', '--no-bundle', '--var', `COMMIT:${sha}`, '--dry-run']);
+});
+
+test('終了コード：wrangler の終了コードを、そのまま返す。走らせられなかった・合図で止まったときは 1', () => {
+  assert.deepEqual(outcome({ status: 0 }, false), { code: 0, line: '載せ終えた。' });
+  assert.deepEqual(outcome({ status: 0 }, true), { code: 0, line: '試しに走らせた（載せていない）。' });
+  assert.deepEqual(outcome({ status: 1 }, false), { code: 1, line: '載せられなかった（終了コード 1）。' });
+  assert.equal(outcome({ status: 7 }, true).code, 7);
+  for (const r of [{ status: null, signal: 'SIGTERM' }, { status: null, error: new Error('x') }, {}, undefined]) {
+    assert.deepEqual(outcome(r, false), { code: 1, line: '載せられなかった（終了コード 1）。' });
+  }
+});
+
+test('試しに走らせるときの行（--dry-run: exiting now.）は、出す行に残る', () => {
+  const r = publicLines(['Total Upload: 62.37 KiB / gzip: 15.95 KiB', 'Your Worker has access to the following bindings:', '--dry-run: exiting now.', ''].join('\n'));
+  assert.deepEqual(r.lines, ['Total Upload: 62.37 KiB / gzip: 15.95 KiB', '--dry-run: exiting now.']);
+  assert.equal(r.hidden, 1);
+});
+
+test('道具を通す：版の書き方が決まった形でなければ、wrangler を走らせずに 2 で終わる', () => {
+  const tool = join(dirname(fileURLToPath(import.meta.url)), 'publish.mjs');
+  for (const args of [[], ['--commit'], ['--commit', 'main'], ['--commit', 'A'.repeat(40)], ['--dry-run']]) {
+    const r = spawnSync(process.execPath, [tool, ...args], { encoding: 'utf8' });
+    assert.equal(r.status, 2, args.join(' '));
+    assert.match(r.stderr, /使い方/);
+  }
 });

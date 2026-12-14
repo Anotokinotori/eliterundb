@@ -57,6 +57,15 @@ export function deployArgs(commit, dryRun) {
   return ['deploy', 'dist/index.js', '--no-bundle', '--var', `COMMIT:${commit}`, ...(dryRun ? ['--dry-run'] : [])];
 }
 
+/**
+ * wrangler を走らせた結果から、この道具の終了コードと、最後に出す行を決める。
+ * status が無い（合図で止まった・走らせられなかった）ときは、載せられなかったとして 1。
+ */
+export function outcome(result, dryRun) {
+  const code = Number.isInteger(result?.status) ? result.status : 1;
+  return { code, line: code !== 0 ? `載せられなかった（終了コード ${code}）。` : dryRun ? '試しに走らせた（載せていない）。' : '載せ終えた。' };
+}
+
 function main() {
   const args = process.argv.slice(2);
   const at = args.indexOf('--commit');
@@ -72,9 +81,9 @@ function main() {
   for (const l of lines) console.log(l);
   if (hidden) console.log(`（ほかの ${hidden} 行は、公開の記録に出していない）`);
   if (r.error) console.error(`wrangler を走らせられなかった（${r.error.name}）。`);
-  const code = r.status ?? 1;
-  console.log(code !== 0 ? `載せられなかった（終了コード ${code}）。` : dryRun ? '試しに走らせた（載せていない）。' : '載せ終えた。');
-  process.exit(code);
+  const end = outcome(r, dryRun);
+  console.log(end.line);
+  process.exit(end.code);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();
