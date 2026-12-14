@@ -91,6 +91,12 @@ const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0
 const WIN_USER_DIR = /[A-Za-z]:[\\/]+users[\\/]+([^\\/\r\n"'`|:?<>*]{1,64})/gi;
 /** /Users/<name>・/c/Users/<name>・/mnt/c/Users/<name>・\\PC\Users\<name>。Users は、この書き方のものだけ。 */
 const ROOT_USER_DIR = /(?:^|[^A-Za-z0-9._-]|[\\/](?:mnt[\\/]+)?[A-Za-z]|\\{2,}[A-Za-z0-9._$-]+)[\\/]+Users[\\/]+([^\\/\s"'`|:?<>*]{1,64})/gm;
+/**
+ * 公開しない作業用のフォルダの中の場所（.local/ のあとに名前が続くもの）。Issue・PR の本文でだけ見る。
+ * リポジトリの中の文書は、このフォルダの名前を説明のために書くので、対象にしない。
+ */
+const LOCAL_DIR_PATH = /(?<![A-Za-z0-9_.-])\.local[\\/]+[A-Za-z0-9_.-]/;
+const LOCAL_DIR_KIND = '公開しない作業用のフォルダの中の場所（.local/）';
 
 function emailAllowed(addr) {
   const lower = addr.toLowerCase().replace(/\.+$/, '');
@@ -480,7 +486,12 @@ function modeText(files, privateTerms, findings) {
       throw new GuardError(`渡されたファイル（${i + 1} つ目）を読めませんでした`);
     }
     const name = shown(basename(file), privateTerms, `${i + 1} つ目のファイル`);
-    for (const f of scanBuffer(buf, privateTerms)) findings.push(`${name}${f.line ? `:${f.line}` : ''} に ${f.kind}`);
+    const found = scanBuffer(buf, privateTerms);
+    if (!buf.subarray(0, 8000).includes(0)) {
+      const n = normalize(buf.toString('utf8')).split('\n').findIndex((line) => LOCAL_DIR_PATH.test(line));
+      if (n !== -1) found.push({ kind: LOCAL_DIR_KIND, line: n + 1 });
+    }
+    for (const f of found) findings.push(`${name}${f.line ? `:${f.line}` : ''} に ${f.kind}`);
   });
 }
 

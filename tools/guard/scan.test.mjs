@@ -315,6 +315,20 @@ test('Issue・PR の本文を確かめる。渡したファイルの名前も出
   assert.ok(!(missing.stdout + missing.stderr).includes(REAL_ADDR));
 });
 
+test('Issue・PR の本文：公開しない作業用のフォルダの中の場所で止まる。フォルダの名前だけなら通る', () => {
+  const r = repo();
+  r.commit({ 'a.md': 'x' });
+  const bad = join(r.dir, 'body-bad.md');
+  writeFileSync(bad, '下書きは\n`.local/issues/M1-01.md` にある');
+  fails(r.run(['--text', bad]), /body-bad\.md:2 に 公開しない作業用のフォルダの中の場所/);
+  const encoded = join(r.dir, 'body-encoded.md');
+  writeFileSync(encoded, 'see .local%2Fnote.md');
+  fails(r.run(['--text', encoded]), /body-encoded\.md:1 に 公開しない作業用のフォルダの中の場所/);
+  const ok = join(r.dir, 'body-ok.md');
+  writeFileSync(ok, '公開しない作業用のフォルダ（`.local/`）には置かない。src/x.local/y は別のもの');
+  passes(r.run(['--text', ok]));
+});
+
 test('確かめられないときは、通さない。失敗の文に、渡した値を出さない', () => {
   const dir = mkdtempSync(join(tmpdir(), 'guard-none-'));
   const out = spawnSync('node', [scan, '--all'], { cwd: dir, env: env({ GIT_CEILING_DIRECTORIES: dirname(dir) }), encoding: 'utf8' });
