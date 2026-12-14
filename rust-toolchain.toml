@@ -1,0 +1,5 @@
+# Rust の版は、名指しで固定する（DK-0015）。上げるときは、公開から日の経った版を選ぶ（DK-0018）。
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]

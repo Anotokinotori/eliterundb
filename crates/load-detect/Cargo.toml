@@ -1,0 +1,13 @@
+[package]
+name = "erd-load-detect"
+version = "0.1.0"
+description = "ロード画面の判定の芯。縮めた明るさと時刻から、ロードの区間を出す"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# 外の部品は使わない。PC のアプリにそのまま入り、ブラウザには WebAssembly で入る（MEAS-DEC-0014）。
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,24 @@
+# Rust の側のワークスペース（DK-0001）。ここに入る部分は、どれも MIT（DK-0019）。
+[workspace]
+resolver = "3"
+members = ["crates/load-detect", "crates/load-detect-wasm"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# 配る形。小さく、速く。止まるときは巻き戻さずに止める（WebAssembly では、巻き戻しの仕組みが大きさに響く）。
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
