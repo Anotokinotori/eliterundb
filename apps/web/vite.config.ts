@@ -1,0 +1,17 @@
+/// <reference types="vitest/config" />
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
+
+// 手元で動かすポートは、決まった番号にして、塞がっていたらずらさずに止める（DK-0029）。
+// - Vite の既定（5173・4173）は、モックv3が使うので避ける（並べて見比べるため。DK-0016）。
+// - ブラウザと Node が断る番号（4045・4190・5060・6000・6665〜6669・10080 など）は使わない（DK-0015）。
+// - 待ち受けるのは、この PC の中だけ（host は既定の localhost のまま）。
+export default defineConfig({
+  plugins: [react()],
+  server: { port: 5280, strictPort: true },
+  preview: { port: 4280, strictPort: true },
+  // 組み立てた束には、部品のライセンスの表示が残らない。束に入った部品の一覧とライセンスの文を、dist/.vite/license.md に書き出す。
+  // 利用者にどう見せるかは、載せる道を作るときに決める（DK-0029）。
+  build: { license: true },
+  test: { include: ['src/**/*.test.{ts,tsx}'] },
+});

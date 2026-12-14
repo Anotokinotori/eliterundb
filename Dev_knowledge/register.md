@@ -21,7 +21,7 @@
 | DK-0013 | 今の決め事 | 2026-12-11 | 2026-12-14 | 録画の解析は、ブラウザの WebCodecs と、Rust で書いた判定の芯 | [architecture/stack.md](architecture/stack.md) | DATA-DEC-0011@r3 DEV-DEC-0056@r2 DEV-DEC-0080 MEAS-DEC-0014 |
 | DK-0014@r2 | 今の決め事 | 2026-12-11 | 2026-12-13 | PC のアプリは Tauri 2 と Rust。画面は、サイトと同じものをサーバーから読み込む | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0056@r2 DEV-DEC-0076 DEV-DEC-0078 DEV-DEC-0080 EXP-DEC-0004 GA-DEC-0019@r2 MEAS-DEC-0007 MEAS-DEC-0009 MEAS-DEC-0015 MEAS-DEC-0016 MEAS-DEC-0017 MEAS-DEC-0020 MEAS-DEC-0024 SEC-DEC-0010@r3 SEC-DEC-0011 SEC-DEC-0017 SEC-DEC-0018 SEC-DEC-0019 SEC-DEC-0020@r2 SEC-DEC-0021 UI-DEC-0045 UI-DEC-0144 UI-DEC-0145 |
 | DK-0015 | 今の決め事 | 2026-12-11 | 2026-12-14 | 作る道具 | [architecture/stack.md](architecture/stack.md) |  |
-| DK-0016 | 今の決め事 | 2026-12-11 |  | 確かめる道具 | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0036@r4 DEV-DEC-0042 DEV-DEC-0055 |
+| DK-0016 | 今の決め事 | 2026-12-11 | 2026-12-14 | 確かめる道具 | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0036@r4 DEV-DEC-0042 DEV-DEC-0055 |
 | DK-0017 | 今の決め事 | 2026-12-11 | 2026-12-14 | 作って配る道は、GitHub Actions と、承認つきの環境 | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0081 OPS-DEC-0028 SEC-DEC-0009 SEC-DEC-0011 SEC-DEC-0015 SEC-DEC-0016 SEC-DEC-0023 |
 | DK-0018 | 今の決め事 | 2026-12-11 | 2026-12-14 | 外の部品の入れ方 | [architecture/stack.md](architecture/stack.md) | SEC-DEC-0001 SEC-DEC-0003 |
 | DK-0019 | 今の決め事 | 2026-12-11 | 2026-12-14 | ライセンスは、署名する PC のアプリのファイルに入る部分だけ MIT | [architecture/repo-layout.md](architecture/repo-layout.md) | DEV-DEC-0056@r2 MEAS-DEC-0014 MEAS-DEC-0017 SEC-DEC-0019 |
@@ -34,3 +34,4 @@
 | DK-0026 | 今の決め事 | 2026-12-14 |  | CI は、変わった場所で絞らずに毎回全部を走らせる。Rust は rust-toolchain.toml の版で確かめる | [architecture/stack.md](architecture/stack.md) | SEC-DEC-0001 SEC-DEC-0014 |
 | DK-0027 | 今の決め事 | 2026-12-14 |  | ライセンスの境目は、道具で確かめる。道具が読めない種類のファイルは通さない | [architecture/repo-layout.md](architecture/repo-layout.md) | DEV-DEC-0056@r2 MEAS-DEC-0014 SEC-DEC-0011 |
 | DK-0028 | 今の決め事 | 2026-12-14 |  | main の保護が必須にする確かめは、まとめのジョブ。ジョブを足しても、GitHub の設定は変えない | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0081 SEC-DEC-0014 SEC-DEC-0015 SEC-DEC-0023 |
+| DK-0029 | 今の決め事 | 2026-12-14 |  | JavaScript の確かめは、ワークスペースごとに書き、根の1つの命令で全部に走らせる | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0036@r4 DEV-DEC-0042 |

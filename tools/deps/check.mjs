@@ -1,0 +1,58 @@
+#!/usr/bin/env node
+// npm の部品の入れ方を確かめる（DK-0018）。読み方と判定は、同じフォルダの lockfile.mjs。
+//
+//   node tools/deps/check.mjs   package-lock.json と、根と全部のワークスペースの package.json を確かめる
+//                                （npm run check と、CI の JavaScript のジョブで、部品を入れる前に走る）
+//
+// 確かめること：
+//   - ロックファイルの全部の部品が、登録所（registry.npmjs.org）のその名前・その版の場所から、sha512 のハッシュつきで来ること。
+//   - リンクは、リポジトリの中のワークスペースだけを指すこと。
+//   - 入れるときに動くスクリプトを持つ部品が、確かめて通した一覧のものだけであること。
+//   - 頼る部品（任意の、各 OS の形を含む）が、ロックファイルに欠けていないこと。npm が次の npm install で消す印（optional と peer）が無いこと。
+//   - package.json の依存の版が、範囲ではなく、そのまま書いてあること。
+// 終了コード：0＝問題なし／1＝問題あり／2＝読めない（ファイルが無い・JSON でない）。
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { checkLock, expandWorkspaces, INSTALL_SCRIPTS_OK } from './lockfile.mjs';
+
+const args = process.argv.slice(2);
+const rootArg = args.indexOf('--root');
+const root = rootArg === -1 ? join(dirname(fileURLToPath(import.meta.url)), '..', '..') : args[rootArg + 1];
+
+function readJson(rel) {
+  const p = join(root, rel);
+  if (!existsSync(p)) {
+    console.error(`部品の確かめ：${rel} がありません。`);
+    process.exit(2);
+  }
+  try {
+    return JSON.parse(readFileSync(p, 'utf8'));
+  } catch (e) {
+    console.error(`部品の確かめ：${rel} を JSON として読めません（${e.message}）。`);
+    process.exit(2);
+  }
+}
+
+const rootJson = readJson('package.json');
+const listDirs = (rel) => {
+  const p = join(root, rel);
+  return existsSync(p) ? readdirSync(p).filter((d) => statSync(join(p, d)).isDirectory()) : [];
+};
+const hasManifest = (rel) => existsSync(join(root, rel, 'package.json'));
+const ws = expandWorkspaces(rootJson.workspaces, listDirs, hasManifest);
+const manifests = [{ path: 'package.json', json: rootJson }, ...ws.dirs.map((d) => ({ path: `${d}/package.json`, json: readJson(`${d}/package.json`) }))];
+const lock = readJson('package-lock.json');
+
+const { problems, stats } = checkLock(lock, manifests);
+problems.unshift(...ws.problems);
+
+if (problems.length) {
+  console.error(`部品の確かめ：問題が ${problems.length} 件あります。`);
+  for (const p of problems) console.error(`- ${p}`);
+  process.exit(1);
+}
+const scripts = stats.installScripts.length ? `（${stats.installScripts.filter((n) => INSTALL_SCRIPTS_OK.has(n)).join('・')}。確かめて通したもの）` : '';
+console.log(
+  `部品の確かめ：ロックファイルの部品 ${stats.packages} 個（登録所から・ハッシュつき）・入れるときのスクリプトを持つもの ${stats.installScripts.length} 個${scripts}・package.json ${manifests.length} 件の版の書き方に、問題なし`,
+);

@@ -1,0 +1,171 @@
+// npm の部品の入れ方を確かめる、読むだけの関数（DK-0018）。
+//
+// 何のためか：CI は、ロックファイル（package-lock.json）に書いてある場所とハッシュのとおりに部品を入れる（npm ci）。
+// ロックファイルの場所の書き換え（別の部品・登録所の外を指す）と、入れるときに動くスクリプトを持つ部品が、
+// 気づかれないまま入ることを、入れる前に止める。ほかの OS の形の部品がロックファイルから欠けて、CI でだけ組み立てが止まることも、手元で止める。
+// 限り：部品の中身そのものは見ない（登録所の部品が乗っ取られた場合は、公開から日の経った版だけを選ぶことで減らす。DK-0018）。
+
+/** 部品を取ってよい登録所。 */
+export const REGISTRY = 'https://registry.npmjs.org/';
+
+/**
+ * 入れるときに動くスクリプトを持つが、通してよい部品（名前 → 確かめたこと）。
+ * 足すときは、スクリプトの中身と、それが要るかを確かめ、PR に理由を書く。
+ */
+export const INSTALL_SCRIPTS_OK = new Map([
+  [
+    'fsevents',
+    'macOS でだけ入る（この PC の Windows と、CI の Linux では入らない）。Vite が、ファイルの変更を見張るのに任意で使う。スクリプトは node-gyp での組み立て直し。macOS で入れることになったら、スクリプトが要るかを、そのときに確かめる。',
+  ],
+]);
+
+/** 依存の版の書き方：版をそのまま（範囲・タグ・URL・Git の書き方は使わない）。 */
+const EXACT = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const SHA512 = /^sha512-[A-Za-z0-9+/]+={0,2}$/;
+/** ワークスペースの場所（根の package.json の workspaces で読める形）。 */
+const WORKSPACE_PATH = /^(?:apps|packages)\/(?!\.+$)[A-Za-z0-9._-]+$/;
+const DEP_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies'];
+
+/** ロックファイルの鍵（node_modules/a/node_modules/@s/b）から、置かれた名前（@s/b）を取る。 */
+export function nameFromKey(key) {
+  const i = key.lastIndexOf('node_modules/');
+  return i === -1 ? null : key.slice(i + 'node_modules/'.length);
+}
+
+/** 登録所の、その名前と版の部品の場所。 */
+export function tarballUrl(name, version) {
+  const base = name.startsWith('@') ? name.split('/')[1] : name;
+  return `${REGISTRY}${name}/-/${base}-${version}.tgz`;
+}
+
+/** 部品を探す1つ上の場所（node_modules/a/node_modules/b → node_modules/a、node_modules/a と apps/web → 根）。 */
+function parentKey(key) {
+  const i = key.lastIndexOf('/node_modules/');
+  return i === -1 ? '' : key.slice(0, i);
+}
+
+/** key に置かれた部品から name を探したときに見つかる、ロックファイルの鍵（Node と同じく、近い node_modules から上へ）。 */
+export function resolveFrom(packages, key, name) {
+  for (let base = key; ; base = parentKey(base)) {
+    const candidate = base === '' ? `node_modules/${name}` : `${base}/node_modules/${name}`;
+    if (Object.hasOwn(packages, candidate)) return candidate;
+    if (base === '') return null;
+  }
+}
+
+/**
+ * ロックファイルと package.json を確かめる。問題の文の配列を返す（空なら問題なし）。
+ * manifests は [{ path, json }]（根と、全部のワークスペースの package.json）。
+ */
+export function checkLock(lock, manifests) {
+  const problems = [];
+  const stats = { packages: 0, installScripts: [] };
+  if (lock?.lockfileVersion !== 3) problems.push(`package-lock.json の形（lockfileVersion）が 3 ではありません（${lock?.lockfileVersion}）。`);
+  const entries = Object.entries(lock?.packages ?? {});
+  if (entries.length === 0) problems.push('package-lock.json に、部品の一覧（packages）がありません。');
+
+  const workspaceNames = new Set(manifests.slice(1).map((m) => m.json?.name).filter(Boolean));
+  /** 置かれた名前と、本当の名前が違う部品（別名）。鍵 → 本当の名前。 */
+  const aliases = new Map();
+
+  for (const [key, e] of entries) {
+    if (key === '') continue; // 根
+    if (!key.startsWith('node_modules/') && !key.includes('/node_modules/')) {
+      // ワークスペースそのものの行（apps/web など）。場所だけ見る。
+      if (!WORKSPACE_PATH.test(key)) problems.push(`「${key}」：ワークスペースの場所が、apps/ か packages/ の下の1段ではありません。`);
+      if (e.resolved !== undefined) problems.push(`「${key}」：ワークスペースの行に、取ってくる場所（resolved）があります。`);
+      continue;
+    }
+    const placed = nameFromKey(key);
+    if (e.link) {
+      // ワークスペースへのリンク。リンクの先が、リポジトリの中のワークスペースであること。
+      if (!WORKSPACE_PATH.test(e.resolved ?? '')) problems.push(`「${key}」：リンクの先（${e.resolved}）が、apps/ か packages/ の下のワークスペースではありません。`);
+      else if (!workspaceNames.has(placed)) problems.push(`「${key}」：リンクの名前が、ワークスペースの package.json の名前にありません。`);
+      continue;
+    }
+    stats.packages++;
+    const name = e.name ?? placed;
+    if (name !== placed) aliases.set(key, name);
+    if (e.optional && e.peer) {
+      problems.push(
+        `「${key}」：任意（optional）と peer の両方の印が付いています。npm 11.6.0 では、この印の部品が、次の npm install で、ロックファイルと node_modules から消えた（ほかの OS の形の部品が消えると、CI で組み立てが止まる）。ワークスペースに置いた部品に、根の部品が peer で頼る形をやめて、ロックファイルを作り直します（DK-0018）。`,
+      );
+    }
+    if (e.hasInstallScript) {
+      stats.installScripts.push(name);
+      if (!INSTALL_SCRIPTS_OK.has(name)) {
+        problems.push(`「${key}」（${name}@${e.version}）：入れるときに動くスクリプトを持っています。要るかを確かめ、要るなら tools/deps/lockfile.mjs の INSTALL_SCRIPTS_OK に理由と一緒に足します（DK-0018）。`);
+      }
+    }
+    if (e.inBundle) continue; // 親の部品の中に入って届くもの（親の場所とハッシュで確かめられる）
+    if (typeof e.version !== 'string' || !EXACT.test(e.version)) {
+      problems.push(`「${key}」：版（${e.version}）が読めません。`);
+      continue;
+    }
+    const want = tarballUrl(name, e.version);
+    if (e.resolved !== want) problems.push(`「${key}」：取ってくる場所が、登録所のその部品の場所ではありません（あるはず：${want}／いま：${e.resolved}）。`);
+    if (!SHA512.test(e.integrity ?? '')) problems.push(`「${key}」：sha512 のハッシュ（integrity）がありません。`);
+  }
+
+  // 頼る部品が、ロックファイルに欠けていないこと。任意の部品（各 OS の形など）が欠けると、その OS（CI の Linux など）で動かない。
+  // 別名（置かれた名前と、本当の名前が違う部品）は、頼る側が、その本当の名前を「npm:名前@版」の形で指しているときだけ通す。
+  const packages = lock?.packages ?? {};
+  const aliasUsed = new Set();
+  for (const [key, e] of entries) {
+    const top = key === '' || !key.includes('node_modules/'); // 根とワークスペースは、devDependencies も入る
+    const fields = top ? DEP_FIELDS : ['dependencies', 'optionalDependencies'];
+    for (const field of fields) {
+      for (const [dep, spec] of Object.entries(e[field] ?? {})) {
+        const found = resolveFrom(packages, key, dep);
+        if (!found) {
+          problems.push(`「${key || '根'}」の ${field}「${dep}」が、ロックファイルにありません（欠けたまま入れると、その部品が要る OS で動かない）。ロックファイルを作り直します（DK-0018）。`);
+          continue;
+        }
+        const real = aliases.get(found);
+        const asked = typeof spec === 'string' && spec.startsWith('npm:') ? spec.slice(4, spec.lastIndexOf('@')) : null;
+        if ((real ?? null) !== asked) {
+          problems.push(`「${key || '根'}」の ${field}「${dep}」（${spec}）と、置かれた部品「${found}」の本当の名前（${real ?? dep}）が合いません（別名は、頼る側が「npm:名前@版」で指す名前と、同じであること）。`);
+        } else if (real) {
+          aliasUsed.add(found);
+        }
+      }
+    }
+  }
+  for (const [key, real] of aliases) {
+    if (!aliasUsed.has(key)) problems.push(`「${key}」：別名の部品（本当の名前は ${real}）ですが、その別名で頼っている所がありません。`);
+  }
+
+  for (const { path, json } of manifests) {
+    for (const field of DEP_FIELDS) {
+      for (const [dep, spec] of Object.entries(json?.[field] ?? {})) {
+        if (workspaceNames.has(dep)) continue; // ワークスペースどうしは、版の範囲で指してよい（中身はリポジトリの中）
+        if (typeof spec !== 'string' || !EXACT.test(spec)) {
+          problems.push(`${path} の ${field}「${dep}」：版を、範囲ではなく、そのまま書きます（いま：${spec}。DK-0018）。`);
+        }
+      }
+    }
+  }
+  return { problems, stats };
+}
+
+/**
+ * 根の package.json の workspaces を、ワークスペースの場所の一覧にする。
+ * 読める書き方は「apps/*」の形（1段の * だけ）と、場所そのもの。listDirs(dir) は、dir の中のフォルダの名前を返す（無ければ空）。
+ */
+export function expandWorkspaces(patterns, listDirs, hasManifest) {
+  const problems = [];
+  const dirs = [];
+  for (const p of patterns ?? []) {
+    const star = p.match(/^([A-Za-z0-9._-]+)\/\*$/);
+    if (star) {
+      for (const d of listDirs(star[1]).sort()) if (hasManifest(`${star[1]}/${d}`)) dirs.push(`${star[1]}/${d}`);
+    } else if (WORKSPACE_PATH.test(p)) {
+      if (hasManifest(p)) dirs.push(p);
+      else problems.push(`workspaces の「${p}」に、package.json がありません。`);
+    } else {
+      problems.push(`workspaces の「${p}」は、この道具が読めない書き方です（「apps/*」の形か、apps/ か packages/ の下の場所で書きます）。`);
+    }
+  }
+  for (const d of dirs) if (!WORKSPACE_PATH.test(d)) problems.push(`ワークスペース「${d}」は、apps/ か packages/ の下に置きます（DK-0001）。`);
+  return { dirs, problems };
+}

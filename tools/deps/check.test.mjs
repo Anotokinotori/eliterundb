@@ -1,0 +1,240 @@
+// 部品の入れ方の確かめ（tools/deps/）の試験。 node --test "tools/deps/*.test.mjs"
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { checkLock, expandWorkspaces, nameFromKey, resolveFrom, tarballUrl } from './lockfile.mjs';
+
+const tool = join(dirname(fileURLToPath(import.meta.url)), 'check.mjs');
+const SHA = 'sha512-' + 'A'.repeat(86) + '==';
+
+const pkg = (name, version, extra = {}) => ({ version, resolved: tarballUrl(name, version), integrity: SHA, ...extra });
+/** 見本：根と、ワークスペース1つ（apps/web）と、部品2つ。 */
+function sample() {
+  return {
+    lock: {
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'root', workspaces: ['apps/*'] },
+        'apps/web': { name: '@x/web' },
+        'node_modules/@x/web': { resolved: 'apps/web', link: true },
+        'node_modules/react': pkg('react', '19.3.1'),
+        'node_modules/@types/react': pkg('@types/react', '19.3.3'),
+        'apps/web/node_modules/react': pkg('react', '19.0.0'),
+      },
+    },
+    manifests: [
+      { path: 'package.json', json: { name: 'root', devDependencies: { typescript: '7.0.2' } } },
+      { path: 'apps/web/package.json', json: { name: '@x/web', dependencies: { react: '19.3.1' } } },
+    ],
+  };
+}
+const problemsOf = (s) => checkLock(s.lock, s.manifests).problems;
+
+test('見本は通る', () => {
+  assert.deepEqual(problemsOf(sample()), []);
+});
+
+test('名前と場所の読み方', () => {
+  assert.equal(nameFromKey('node_modules/a/node_modules/@s/b'), '@s/b');
+  assert.equal(tarballUrl('@s/b', '1.0.0'), 'https://registry.npmjs.org/@s/b/-/b-1.0.0.tgz');
+});
+
+test('登録所の外・別の部品・別の版を指す場所は止める', () => {
+  for (const resolved of [
+    'https://evil.example.com/react/-/react-19.3.1.tgz',
+    'https://registry.npmjs.org/evil/-/evil-1.0.0.tgz',
+    'https://registry.npmjs.org/react/-/react-19.3.0.tgz',
+    'git+https://github.com/example/react.git#abc',
+    'file:../react',
+    undefined,
+  ]) {
+    const s = sample();
+    s.lock.packages['node_modules/react'].resolved = resolved;
+    assert.match(problemsOf(s).join('\n'), /取ってくる場所/, String(resolved));
+  }
+});
+
+test('別名（npm:）で入れた部品は、頼る側がその名前で指しているときだけ通し、本当の名前の場所で見る', () => {
+  const s = sample();
+  s.lock.packages['node_modules/alias'] = pkg('react', '19.3.1', { name: 'react' });
+  // どこからも、その別名で頼られていない
+  assert.match(problemsOf(s).join('\n'), /別名で頼っている所がありません/);
+  const dependant = s.lock.packages['node_modules/@types/react'];
+  dependant.dependencies = { alias: 'npm:react@^19.0.0' };
+  assert.deepEqual(problemsOf(s), []);
+  // 頼る側が指す名前と、置かれた部品の本当の名前が違う
+  for (const spec of ['npm:other@^19.0.0', '^19.0.0', 'npm:@s/react@^19.0.0', 'npm:react']) {
+    dependant.dependencies = { alias: spec };
+    assert.match(problemsOf(s).join('\n'), /本当の名前（react）が合いません/, spec);
+  }
+  // 名前つきの範囲（@s/b）の別名
+  s.lock.packages['node_modules/alias'] = pkg('@s/b', '1.0.0', { name: '@s/b' });
+  dependant.dependencies = { alias: 'npm:@s/b@1.0.0' };
+  assert.deepEqual(problemsOf(s), []);
+  // 場所は、本当の名前で見る
+  s.lock.packages['node_modules/alias'].resolved = tarballUrl('alias', '1.0.0');
+  assert.match(problemsOf(s).join('\n'), /取ってくる場所/);
+
+  // 頼る側は別名で指しているのに、置かれた部品は別名ではない
+  const t = sample();
+  t.lock.packages['node_modules/@types/react'].dependencies = { react: 'npm:other@19.3.1' };
+  assert.match(problemsOf(t).join('\n'), /本当の名前（react）が合いません/);
+  // 根とワークスペースから頼る場合も同じ
+  const u = sample();
+  u.lock.packages['node_modules/react'] = pkg('other', '19.3.1', { name: 'other' });
+  u.lock.packages[''].dependencies = { react: '19.3.1' };
+  assert.match(problemsOf(u).join('\n'), /「根」の dependencies「react」（19\.3\.1）と、置かれた部品「node_modules\/react」の本当の名前（other）が合いません/);
+  const w = sample();
+  w.lock.packages['apps/web/node_modules/react'] = pkg('other', '19.0.0', { name: 'other' });
+  w.lock.packages['apps/web'].dependencies = { react: '19.0.0' };
+  assert.match(problemsOf(w).join('\n'), /「apps\/web」の dependencies「react」/);
+});
+
+test('版が読めない部品は止める（場所の組み立てに、版の文字列を使うため）', () => {
+  const s = sample();
+  const v = '1.0.0/../../evil/-/evil-1.0.0';
+  s.lock.packages['node_modules/react'] = { version: v, resolved: tarballUrl('react', v), integrity: SHA };
+  assert.match(problemsOf(s).join('\n'), /版（.*）が読めません/);
+});
+
+test('sha512 のハッシュが無い・別の種類のものは止める', () => {
+  for (const integrity of [undefined, 'sha1-abc=', '']) {
+    const s = sample();
+    s.lock.packages['node_modules/react'].integrity = integrity;
+    assert.match(problemsOf(s).join('\n'), /integrity/, String(integrity));
+  }
+});
+
+test('入れるときのスクリプトは、通した一覧のものだけ', () => {
+  const s = sample();
+  s.lock.packages['node_modules/react'].hasInstallScript = true;
+  assert.match(problemsOf(s).join('\n'), /スクリプト/);
+  const ok = sample();
+  ok.lock.packages['node_modules/fsevents'] = pkg('fsevents', '2.3.3', { hasInstallScript: true, optional: true });
+  const r = checkLock(ok.lock, ok.manifests);
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.stats.installScripts, ['fsevents']);
+});
+
+test('親の中に入って届く部品（inBundle）も、スクリプトは見る', () => {
+  const s = sample();
+  s.lock.packages['node_modules/react/node_modules/inner'] = { version: '1.0.0', inBundle: true };
+  assert.deepEqual(problemsOf(s), []);
+  s.lock.packages['node_modules/react/node_modules/inner'].hasInstallScript = true;
+  assert.match(problemsOf(s).join('\n'), /スクリプト/);
+});
+
+test('リンクは、リポジトリの中のワークスペースだけ', () => {
+  for (const resolved of ['../outside', 'apps/..', 'tools/x', 'apps/web/../../x', '/abs/path']) {
+    const s = sample();
+    s.lock.packages['node_modules/@x/web'].resolved = resolved;
+    assert.match(problemsOf(s).join('\n'), /リンクの先/, resolved);
+  }
+  const s = sample();
+  s.lock.packages['node_modules/other'] = { resolved: 'apps/web', link: true };
+  assert.match(problemsOf(s).join('\n'), /リンクの名前/);
+});
+
+test('ワークスペースの行の場所と、取ってくる場所', () => {
+  const s = sample();
+  s.lock.packages['tools/x'] = { name: 'x' };
+  assert.match(problemsOf(s).join('\n'), /ワークスペースの場所/);
+  const t = sample();
+  t.lock.packages['apps/web'].resolved = 'https://registry.npmjs.org/x/-/x-1.0.0.tgz';
+  assert.match(problemsOf(t).join('\n'), /ワークスペースの行/);
+});
+
+test('package.json の版は、範囲で書かない（ワークスペースどうしは除く）', () => {
+  for (const spec of ['^19.3.1', '~19.3.1', '19.x', 'latest', '*', '>=19', 'npm:react@19.3.1', 'github:x/y']) {
+    const s = sample();
+    s.manifests[1].json.dependencies.react = spec;
+    assert.match(problemsOf(s).join('\n'), /範囲ではなく/, spec);
+  }
+  const s = sample();
+  s.manifests[0].json.devDependencies['@x/web'] = '*';
+  s.manifests[1].json.devDependencies = { vite: '8.4.0-beta.2' };
+  assert.deepEqual(problemsOf(s), []);
+});
+
+test('頼る部品の探し方（近い node_modules から上へ）', () => {
+  const p = { 'node_modules/a': {}, 'node_modules/a/node_modules/b': {}, 'node_modules/b': {}, 'apps/web/node_modules/c': {} };
+  assert.equal(resolveFrom(p, 'node_modules/a', 'b'), 'node_modules/a/node_modules/b');
+  assert.equal(resolveFrom(p, 'node_modules/x/node_modules/y', 'b'), 'node_modules/b');
+  assert.equal(resolveFrom(p, 'node_modules/a/node_modules/z', 'b'), 'node_modules/a/node_modules/b');
+  assert.equal(resolveFrom(p, 'apps/web', 'c'), 'apps/web/node_modules/c');
+  assert.equal(resolveFrom(p, 'apps/web', 'a'), 'node_modules/a');
+  assert.equal(resolveFrom(p, '', 'c'), null);
+});
+
+test('頼る部品（任意の、各 OS の形を含む）がロックファイルに欠けていれば止める', () => {
+  const s = sample();
+  s.lock.packages['node_modules/react'].optionalDependencies = { 'react-linux-x64': '19.3.1' };
+  assert.match(problemsOf(s).join('\n'), /optionalDependencies「react-linux-x64」が、ロックファイルにありません/);
+  s.lock.packages['node_modules/react-linux-x64'] = pkg('react-linux-x64', '19.3.1', { optional: true, os: ['linux'] });
+  assert.deepEqual(problemsOf(s), []);
+
+  const t = sample();
+  t.lock.packages['node_modules/@types/react'].dependencies = { csstype: '3.0.0' };
+  assert.match(problemsOf(t).join('\n'), /dependencies「csstype」/);
+
+  // 根とワークスペースは、devDependencies も入るので見る。部品の devDependencies は入らないので見ない。
+  const u = sample();
+  u.lock.packages['apps/web'].devDependencies = { vite: '8.4.0' };
+  assert.match(problemsOf(u).join('\n'), /「apps\/web」の devDependencies「vite」/);
+  u.lock.packages[''].devDependencies = { typescript: '7.0.2' };
+  assert.match(problemsOf(u).join('\n'), /「根」の devDependencies「typescript」/);
+  const v = sample();
+  v.lock.packages['node_modules/react'].devDependencies = { jest: '1.0.0' };
+  assert.deepEqual(problemsOf(v), []);
+});
+
+test('任意（optional）と peer の両方の印が付いた部品は止める（npm が次の npm install で消した形）', () => {
+  const s = sample();
+  s.lock.packages['node_modules/react'].optional = true;
+  assert.deepEqual(problemsOf(s), []);
+  s.lock.packages['node_modules/react'].peer = true;
+  assert.match(problemsOf(s).join('\n'), /optional）と peer/);
+});
+
+test('ロックファイルの形が違えば止める', () => {
+  const s = sample();
+  s.lock.lockfileVersion = 2;
+  assert.match(problemsOf(s).join('\n'), /lockfileVersion/);
+  assert.match(checkLock({ lockfileVersion: 3 }, []).problems.join('\n'), /packages/);
+});
+
+test('workspaces の読み方', () => {
+  const dirs = { apps: ['web', 'server', 'empty'], packages: [] };
+  const list = (d) => dirs[d] ?? [];
+  const has = (p) => p !== 'apps/empty';
+  assert.deepEqual(expandWorkspaces(['apps/*', 'packages/*'], list, has), { dirs: ['apps/server', 'apps/web'], problems: [] });
+  assert.match(expandWorkspaces(['apps/**'], list, has).problems.join('\n'), /読めない書き方/);
+  assert.match(expandWorkspaces(['tools/*'], () => ['x'], () => true).problems.join('\n'), /apps\/ か packages\//);
+  assert.match(expandWorkspaces(['apps/empty'], list, has).problems.join('\n'), /package\.json がありません/);
+});
+
+test('道具：今のリポジトリで通る。一時のリポジトリで、悪いロックファイルを止め、無いファイルは読めないとして止める', () => {
+  assert.equal(spawnSync(process.execPath, [tool], { encoding: 'utf8' }).status, 0);
+
+  const dir = mkdtempSync(join(tmpdir(), 'deps-'));
+  const s = sample();
+  mkdirSync(join(dir, 'apps', 'web'), { recursive: true });
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ ...s.manifests[0].json, workspaces: ['apps/*', 'packages/*'] }));
+  writeFileSync(join(dir, 'apps', 'web', 'package.json'), JSON.stringify(s.manifests[1].json));
+  const run = () => spawnSync(process.execPath, [tool, '--root', dir], { encoding: 'utf8' });
+  assert.equal(run().status, 2); // ロックファイルが無い
+  writeFileSync(join(dir, 'package-lock.json'), JSON.stringify(s.lock));
+  const ok = run();
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  s.lock.packages['node_modules/react'].resolved = 'https://evil.example.com/react.tgz';
+  writeFileSync(join(dir, 'package-lock.json'), JSON.stringify(s.lock));
+  const bad = run();
+  assert.equal(bad.status, 1, bad.stdout + bad.stderr);
+  assert.match(bad.stderr, /取ってくる場所/);
+  writeFileSync(join(dir, 'package-lock.json'), '{');
+  assert.equal(run().status, 2);
+});

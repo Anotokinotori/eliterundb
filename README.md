@@ -20,7 +20,9 @@ Node.js 24 以上が要ります。
 
 ```sh
 git submodule update --init   # Knowledge を読める人だけ
-npm install                   # push の前の確かめ（フック）を有効にする
-npm run check                 # 決定の追跡・開発の記録の整合・公開できない情報・ライセンスの境目・CI の形
+npm install                   # 部品を入れ、push の前の確かめ（フック）を有効にする
+npm run check                 # 決定の追跡・開発の記録の整合・公開できない情報・ライセンスの境目・CI の形・部品の入れ方
+npm run check:js              # JavaScript の型・lint・試験・組み立て
 npm run check:rust            # Rust の整形・lint・試験・WebAssembly（rust-toolchain.toml の版の Rust が要る）
+npm run dev                   # サイトの画面を手元で開く（http://localhost:5280/）
 ```

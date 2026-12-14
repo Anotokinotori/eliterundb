@@ -73,13 +73,34 @@ jobs:
       - name: ライセンスの境目（DK-0027）
         run: node tools/license/check.mjs --require-cargo
 
+  js:
+    name: JavaScript（型・lint・試験・組み立て）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      # 入れる前に、ロックファイルを確かめる（登録所のその部品の場所とハッシュか・入れるときのスクリプト・欠けた部品・版の書き方。DK-0018）。
+      - name: 部品の確かめ（入れる前に）
+        run: node tools/deps/check.mjs
+      # ロックファイルのとおりにだけ入れ、入れるときのスクリプトは動かさない（DK-0018）。道具の控え（cache）は使わない（DK-0026）。
+      - name: 部品を入れる（ロックファイルのとおり）
+        run: npm ci --ignore-scripts
+      # 手元でも、同じ npm run check:js を走らせる（DK-0029）。
+      - name: 型・lint・試験・組み立て
+        run: npm run check:js
+
   # ほかの全部のジョブの結果を、1つにまとめる。main の保護は、このジョブの名前を必須にしている（DK-0028）。
   # if: always() が要る：外すと、ほかのジョブが落ちたときに、このジョブは飛ばされ、GitHub は飛ばされた必須の確かめを「通った」と数える。
   # この塊は、tools/ci/workflow.mjs の決まった形と、1字も違わないように書く（違うと、道具が止める）。
   gate:
     name: CI の全部が通ったか
     if: always()
-    needs: [records, guard, rust]
+    needs: [records, guard, rust, js]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -96,5 +117,5 @@ jobs:
             [[ "$r" == "success" ]] || { echo "成功でないジョブがあります（${RESULTS}）"; exit 1; }
             n=$((n + 1))
           done
-          [[ "$n" -eq 3 ]] || { echo "ジョブの結果が 3 個ではありません（${n} 個）"; exit 1; }
+          [[ "$n" -eq 4 ]] || { echo "ジョブの結果が 4 個ではありません（${n} 個）"; exit 1; }
           echo "全部のジョブが成功しました（${RESULTS}）"

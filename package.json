@@ -6,17 +6,33 @@
   "engines": {
     "node": ">=24"
   },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
     "prepare": "node tools/guard/scan.mjs --install",
-    "check": "npm run check:traceability && npm run check:dev-knowledge && npm run check:guard && npm run check:license && npm run check:ci",
+    "check": "npm run check:traceability && npm run check:dev-knowledge && npm run check:guard && npm run check:license && npm run check:ci && npm run check:deps",
     "check:traceability": "node tools/traceability/check.mjs",
     "check:dev-knowledge": "node tools/dev-knowledge/check.mjs",
     "check:guard": "node tools/guard/scan.mjs --all",
     "check:license": "node tools/license/check.mjs",
     "check:ci": "node tools/ci/check.mjs",
+    "check:deps": "node tools/deps/check.mjs",
+    "check:js": "npm run typecheck && npm run lint && npm run test && npm run build",
     "check:rust": "cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked && cargo build --release -p erd-load-detect-wasm --target wasm32-unknown-unknown --locked && node tools/wasm/check.mjs",
+    "typecheck": "npm run typecheck --workspaces",
+    "lint": "oxlint --type-aware --deny-warnings",
+    "test": "npm run test --workspaces",
+    "build": "npm run build --workspaces",
+    "dev": "npm run dev --workspace=@eliterundb/web",
     "guard:install": "node tools/guard/scan.mjs --install",
     "guard:doctor": "node tools/guard/scan.mjs --doctor",
     "test:tools": "node --test \"tools/**/*.test.mjs\""
+  },
+  "devDependencies": {
+    "oxlint": "1.95.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "typescript": "7.0.2"
   }
 }
