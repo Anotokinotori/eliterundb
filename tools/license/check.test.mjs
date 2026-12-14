@@ -127,7 +127,7 @@ test('場所：.. が名前の後ろに出てくる形を見分ける', () => {
   for (const v of ['../../a/b', './../a', '..', 'a/b', '..a/b', 'a..b/c', '']) assert.equal(upAfterName(v), false, v);
 });
 
-test('Rust：{ … } の中の #[path] と、#![path] を止める', () => {
+test('Rust：かっこの中の #[path] と、#![path] を止める', () => {
   const desk = (src) => checkRustSource('apps/desktop/src/lib.rs', src, 'apps/desktop', AREAS, new Set(['apps/desktop/src/lib.rs', 'crates/x.rs', 'apps/desktop/src/x.rs']));
   const cases = [
     // rustc は apps/desktop/src/sub/ から読むので、実際の先は apps/crates/x.rs（ライセンスの無い場所）になる
@@ -135,6 +135,9 @@ test('Rust：{ … } の中の #[path] と、#![path] を止める', () => {
     'mod sub { #[path = "x.rs"] mod x; }',
     'pub(crate) mod /* 注釈 */ sub /* 長い注釈 */ { #[cfg_attr(unix, path = "x.rs")] mod u; }',
     'macro_rules! m { () => { #[path = "x.rs"] mod x; } }',
+    // マクロで、インラインのモジュールを作る形（#[path] は、マクロを呼ぶ ( … ) や [ … ] の中にある）
+    'macro_rules! wrap { ($name:ident, $($t:tt)*) => { pub mod $name { $($t)* } } }\nwrap!(sub, #[path = "../../../crates/x.rs"] pub mod x;);',
+    'wrap![sub, #[path = "x.rs"] mod x;];',
     '#![path = "x.rs"]\nmod x;',
     'mod sub { #![path = "x.rs"] mod x; }',
   ];
@@ -157,12 +160,12 @@ test('Rust：取り込みの形でない include の名前と、変数らしい�
     'let p = "@ROOT@/../../x";',
     'const S: &str = include_str!("data/../x.txt");',
     '#[path = "os/../x.rs"] mod x;',
+    // 点の後ろに名前を渡す形（マクロの入力の中では、メソッドの呼び出しに見える形を作れる）
+    'macro_rules! call { (. $m:ident ($($t:tt)*)) => { $m!($($t)*) } }\npub const S: &str = call!(. include_str (concat!("..", "/", "..", "/", "..", "/apps/server/secret.txt")));',
   ];
   for (const src of cases) assert.ok(rust(src).length > 0, src);
   // 似た名前・場所でない文字列・.. の無い場所は止めない
   assert.deepEqual(rust('let include_dir = 1; let s = format!("{}..{}", a, b); let home = "~/x"; let v = "$X/y";'), []);
-  // メソッドや欄の include（点の後ろ）は、マクロの名前ではない
-  assert.deepEqual(rust('fn main() { cc::Build::new().include("vendor").compile("x"); cfg . include = 1; }'), []);
 });
 
 test('Rust：コードとして取り込む先は、この道具が読んだ .rs だけ', () => {

@@ -313,8 +313,9 @@ export function checkRustSource(file, src, crateDir, areas, known = null) {
   }
 
   // include の仲間の名前が、取り込みの形でない所に出るもの（別名を付ける・マクロに名前を渡す）。どこを取り込むか読めないので止める。
-  // 点の後ろ（x.include(…) のような、メソッドや欄）は、マクロの名前ではないので見ない。
-  for (const m of code.matchAll(/(?<![A-Za-z0-9_])(?<!\.\s*)include(?:_str|_bytes)?(?![A-Za-z0-9_])(?!\s*!\s*[([{])/g)) {
+  // 点の後ろ（x.include(…) のような、メソッドや欄）も見る。マクロの入力の中では、「. 名前 (…)」の形を自由に作れるので、
+  // 文の形だけでは、メソッドの呼び出しと、マクロへ渡した名前を見分けられない。
+  for (const m of code.matchAll(/(?<![A-Za-z0-9_])include(?:_str|_bytes)?(?![A-Za-z0-9_])(?!\s*!\s*[([{])/g)) {
     problems.push(`${file}:${lineAt(m.index)}：${m[0]} の名前が、${m[0]}!(…) の形でない所に出ています。別名やマクロを通した取り込みは読めないので止めます（変数などの名前なら、替えます）。`);
   }
 
@@ -327,10 +328,11 @@ export function checkRustSource(file, src, crateDir, areas, known = null) {
       else if (')]}'.includes(code[end]) && --depth === 0) break;
     }
     const attr = code.slice(m.index, end + 1);
-    // rustc は、{ … } の中（インラインのモジュール）の #[path] を、ファイルのフォルダではなく、モジュールの名前のフォルダから読む。
-    // #![path]（中に書く形）は、その中の mod の読む場所を変える。どちらも、ここで読む場所とずれるので、止める。
+    // rustc は、インラインのモジュール（mod m { … }）の中の #[path] を、ファイルのフォルダではなく、モジュールの名前のフォルダから読む。
+    // インラインのモジュールは、マクロでも作れる（マクロを呼ぶ ( … ) や [ … ] の中に書いた #[path] が、その中に入る）。
+    // そこで、どの種類のかっこの中でも止める。#![path]（中に書く形）も、その中の mod の読む場所を変えるので止める。
     const before = code.slice(0, m.index);
-    const nested = before.split('{').length - before.split('}').length > 0;
+    const nested = (before.match(/[([{]/g) ?? []).length > (before.match(/[)\]}]/g) ?? []).length;
     const inner = m[0].includes('!');
     for (const p of attr.matchAll(/(?<![A-Za-z0-9_])path\s*=\s*/g)) {
       const at = m.index + p.index + p[0].length;
@@ -338,7 +340,7 @@ export function checkRustSource(file, src, crateDir, areas, known = null) {
       const where = `${file}:${lineAt(at)}`;
       if (s) checked.add(s.start);
       if (inner || nested) {
-        problems.push(`${where}：${inner ? '#![path]（中に書く形）' : '{ … } の中の #[path]'} は、rustc が読む場所が、ファイルのフォルダからではなくなります。読む場所を確かめられないので止めます（#[path] は、ファイルのいちばん外の mod に付けます）。`);
+        problems.push(`${where}：${inner ? '#![path]（中に書く形）' : 'かっこ（{ … }・( … )・[ … ]）の中の #[path]'} は、rustc が読む場所が、ファイルのフォルダからではなくなります。読む場所を確かめられないので止めます（#[path] は、ファイルのいちばん外の mod に付けます）。`);
       } else if (!s) problems.push(`${where}：#[path] の場所が、文字列そのままではありません。読めないので止めます。`);
       else {
         if (upAfterName(s.value)) problems.push(`${where}：#[path] の場所（${s.value}）で、.. が名前の後ろに出ています。どこから見た場所か読めないので止めます。`);
