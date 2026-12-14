@@ -161,18 +161,18 @@ export function checkLock(lock, manifests) {
 }
 
 /**
- * .npmrc の中身を確かめる。書いてよい設定（NPMRC_OK）のほかは止める。
+ * .npmrc の中身を確かめる。書いてよい設定（NPMRC_OK）の「名前=true」か「名前=false」の行と、注釈と、空の行のほかは止める。
  * 登録所や、取ってくる場所の読み替えを書くと、ロックファイルに書いた場所とは別の所から入るため。
+ * 行は、npm と同じく、CR だけでも区切る（LF だけで区切ると、CR のあとに書いた設定を読み落とす）。
  */
 export function checkNpmrc(path, text) {
   const problems = [];
-  text.split(/\r?\n/).forEach((raw, i) => {
+  const allowed = new RegExp(`^(?:${NPMRC_OK.join('|')}) ?= ?(?:true|false)$`);
+  text.split(/\r\n|\r|\n/).forEach((raw, i) => {
     const line = raw.trim();
     if (line === '' || line.startsWith('#') || line.startsWith(';')) return;
-    const eq = line.indexOf('=');
-    const key = (eq === -1 ? line : line.slice(0, eq)).trim();
-    if (!NPMRC_OK.includes(key)) {
-      problems.push(`${path} の ${i + 1} 行め：この設定（${key}）は、書けるものの一覧にありません（書けるのは ${NPMRC_OK.join('・')}）。入れる場所を変えない設定だと確かめてから、tools/deps/lockfile.mjs の NPMRC_OK に足します（DK-0018）。`);
+    if (!allowed.test(line)) {
+      problems.push(`${path} の ${i + 1} 行め：この行は、書けるものの一覧にありません（書けるのは ${NPMRC_OK.map((k) => `${k}=true`).join('・')} の形）。入れる場所を変えない設定だと確かめてから、tools/deps/lockfile.mjs の NPMRC_OK に足します（DK-0018）：${line}`);
     }
   });
   return problems;

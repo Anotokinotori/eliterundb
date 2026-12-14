@@ -156,10 +156,28 @@ test('名前が読めない部品は止める（場所の組み立てに、名�
 });
 
 test('.npmrc に書けるのは、入れる場所を変えない設定だけ', () => {
-  assert.deepEqual(checkNpmrc('.npmrc', '# 注釈\n; 注釈\n\nsave-exact=true\nengine-strict = true\n'), []);
-  for (const line of ['registry=http://127.0.0.1:5991/', '@s:registry=https://example.com/', 'replace-registry-host=never', 'ignore-scripts=false', '//registry.npmjs.org/:_authToken=x', 'registry']) {
-    assert.match(checkNpmrc('.npmrc', `save-exact=true\r\n${line}\n`).join('\n'), /2 行め：この設定/, line);
+  assert.deepEqual(checkNpmrc('.npmrc', '# 注釈\n; 注釈\n\nsave-exact=true\r\nengine-strict = false\n'), []);
+  for (const line of [
+    'registry=http://127.0.0.1:5991/',
+    '@s:registry=https://example.com/',
+    'replace-registry-host=never',
+    'ignore-scripts=false',
+    '//registry.npmjs.org/:_authToken=x',
+    'registry',
+    '"registry"=http://127.0.0.1:5991/',
+    '[section]',
+    'save-exact=${X}',
+    'save-exact=true registry=http://127.0.0.1:5991/',
+    'save-exact[]=true',
+    'xsave-exact=true',
+  ]) {
+    assert.match(checkNpmrc('.npmrc', `save-exact=true\r\n${line}\n`).join('\n'), /2 行め：この行/, line);
   }
+  // npm は、CR だけでも行を区切る。CR のあとに書いた設定も、注釈の行の中の CR のあとも、見る。
+  const cr = String.fromCharCode(13);
+  assert.match(checkNpmrc('.npmrc', `save-exact=true${cr}registry=http://127.0.0.1:5991/\n`).join('\n'), /2 行め：この行.*registry/);
+  assert.match(checkNpmrc('.npmrc', `# 注釈${cr}registry=http://127.0.0.1:5991/\n`).join('\n'), /2 行め：この行.*registry/);
+  assert.deepEqual(checkNpmrc('.npmrc', `# 注釈${cr}save-exact=true${cr}`), []);
 });
 
 test('リンクは、リポジトリの中のワークスペースだけ', () => {
