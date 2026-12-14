@@ -35,6 +35,15 @@ export function asRecordingError(e: unknown): unknown {
   return new RecordingError('broken', 'この動画は、途中で読めなくなりました（ファイルが壊れているかもしれません）。', { cause: e });
 }
 
+/** 流れの途中で投げられたものを、`RecordingError` にして投げ直す。 */
+export async function* guarded<T>(source: AsyncIterable<T>): AsyncGenerator<T> {
+  try {
+    yield* source;
+  } catch (e) {
+    throw asRecordingError(e);
+  }
+}
+
 /** 開いた録画。使い終わったら `close()`。 */
 export interface OpenedVideo {
   /** 符号の文字列（avc1.640028 など）。 */
@@ -84,26 +93,22 @@ export async function openVideo(file: Blob): Promise<OpenedVideo> {
       flip,
       firstUs: first === null ? null : Math.round(first * 1e6),
       endUs: end === null ? null : Math.round(end * 1e6),
-      async *keyChunks() {
-        try {
-          for (let p = await sink.getFirstKeyPacket(); p; p = await sink.getNextKeyPacket(p)) {
-            yield p.toEncodedVideoChunk();
-          }
-        } catch (e) {
-          throw asRecordingError(e);
-        }
-      },
-      async *chunks() {
-        try {
-          for await (const p of sink.packets()) yield p.toEncodedVideoChunk();
-        } catch (e) {
-          throw asRecordingError(e);
-        }
-      },
+      keyChunks: () => guarded(keyPackets(sink)),
+      chunks: () => guarded(allPackets(sink)),
       close: () => input.dispose(),
     };
   } catch (e) {
     input.dispose();
     throw asRecordingError(e);
   }
+}
+
+async function* keyPackets(sink: EncodedPacketSink): AsyncGenerator<EncodedVideoChunk> {
+  for (let p = await sink.getFirstKeyPacket(); p; p = await sink.getNextKeyPacket(p)) {
+    yield p.toEncodedVideoChunk();
+  }
+}
+
+async function* allPackets(sink: EncodedPacketSink): AsyncGenerator<EncodedVideoChunk> {
+  for await (const p of sink.packets()) yield p.toEncodedVideoChunk();
 }

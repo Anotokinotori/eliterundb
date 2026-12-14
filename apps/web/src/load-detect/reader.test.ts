@@ -2,7 +2,7 @@
 // Node の中で動かす。動画を最後まで読む・デコードするのは、ブラウザでしか動かないので、ここでは見ない。
 import { UnsupportedInputFormatError } from 'mediabunny';
 import { describe, expect, test } from 'vitest';
-import { asRecordingError, openVideo, RecordingError } from './reader.ts';
+import { asRecordingError, guarded, openVideo, RecordingError } from './reader.ts';
 
 /** 決まった種から作る、でたらめなバイト。 */
 function noise(len: number, seed: number): Uint8Array<ArrayBuffer> {
@@ -51,6 +51,24 @@ describe('読めないファイルの断り方', () => {
       );
       expect(e).toBeInstanceOf(RecordingError);
     }
+  });
+
+  test('流れの途中で投げられたものも、包む（それまでに出たものは、届く）', async () => {
+    const cause = new TypeError('途中で読めない');
+    async function* source(): AsyncGenerator<number> {
+      yield 1;
+      yield 2;
+      throw cause;
+    }
+    const got: number[] = [];
+    const e: unknown = await (async () => {
+      for await (const v of guarded(source())) got.push(v);
+      return null;
+    })().catch((err: unknown) => err);
+    expect(got).toEqual([1, 2]);
+    expect(e).toBeInstanceOf(RecordingError);
+    expect((e as RecordingError).code).toBe('broken');
+    expect((e as RecordingError).cause).toBe(cause);
   });
 
   test('投げられたものの包み方', () => {

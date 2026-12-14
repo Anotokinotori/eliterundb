@@ -432,7 +432,7 @@
   - CI の上でも通った（25番の PR。Linux で、ロックファイルの確かめ → `npm ci --ignore-scripts` → `npm run check:js`）。
   - 手元のサーバーが返す範囲（2026-12-14）：画面のフォルダと根の `node_modules` のファイルは返り、リポジトリのほかの場所（根の `package.json`・`AGENTS.md`・`Dev_knowledge/`・`Knowledge/`・`.gitignore`）は 403 になる。画面は、絞ったあとも開く。
   - 別のAIが確かめた（確かめる役。2026-12-14・25番の PR。指摘と直しは、[変更の記録](../log.md)）。
-  - 画面の `dev`・`build`・`test` の前に芯を組み立てる段（2026-12-15。DK-0030）：手元で `npm run check:js` が通る（試験は 12 件）。CI の上でも通った（26番の PR）。
+  - 画面の `dev`・`build`・`test` の前に芯を組み立てる段（2026-12-15。DK-0030）：手元で `npm run check:js` が通る（試験は 13 件）。CI の上でも通った（26番の PR）。
   - 未確認：PC のアプリの窓の中で開くこと（DK-0014）。
 
 ## 結果を使う作業の前に確かめること
