@@ -29,8 +29,15 @@ test('手元のサーバーが返すのは、画面のフォルダと根の node
   }
 
   // 秘密を置くファイルは、返す場所の中にあっても返さない（Vite の既定の分も、残っている）
-  for (const p of ['.dev.vars', '.dev.vars.local', '.wrangler/tmp/x.js', '.env', '.env.local', '.npmrc', 'cert.pem', '.git/config']) {
+  for (const p of ['.dev.vars', '.dev.vars.local', '.wrangler/tmp/x.js', '.env', '.env.local', '.npmrc', '.yarnrc.yml', 'cert.pem', 'server.key', '.git/config']) {
     expect(served(`${web}/${p}`), p).toBe(false);
     expect(served(`${root}/node_modules/some-package/${p}`), p).toBe(false);
   }
+});
+
+test('Vite の既定の断る一覧は、全部、今の一覧に入っている（deny を書くと、既定が置き換わる。Vite を上げて既定が増えたら、ここで止まる）', async () => {
+  const ours = await resolveConfig({ root: web, configFile: `${web}/vite.config.ts`, logLevel: 'silent' }, 'serve');
+  const defaults = await resolveConfig({ root: web, configFile: false, logLevel: 'silent' }, 'serve');
+  expect(defaults.server.fs.deny.length).toBeGreaterThan(0);
+  for (const pattern of defaults.server.fs.deny) expect(ours.server.fs.deny, pattern).toContain(pattern);
 });
