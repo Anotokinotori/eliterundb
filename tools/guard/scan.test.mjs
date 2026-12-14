@@ -331,10 +331,11 @@ test('Issue・PR の本文：公開しない作業用のフォルダの中の場
   stops('b4.md', 1, '[下書き](.local/pr-drafts/body.md)');
   stops('b5.md', 1, '.local/メモ.md を見る');
   stops('b6.md', 1, './.LOCAL/x');
+  stops('b9.md', 1, '.local/.hidden');
   // Windows の PowerShell が書く形（UTF-16。先頭に印がある形と、上位バイトが先の形）
   stops('b7.md', 2, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('一行目\r\n.local/issues/x.md', 'utf16le')]));
   stops('b8.md', 1, Buffer.from('.local/issues/x.md', 'utf16le').swap16());
-  passes(body('ok.md', '公開しない作業用のフォルダ（`.local/`）には置かない。（.local/）と書いても通る。\nsrc/x.local/y と ~/.local/bin は別のもの。\n終わりに .local/'));
+  passes(body('ok.md', '公開しない作業用のフォルダ（`.local/`）には置かない。（.local/）と書いても通る。\nsrc/x.local/y と ~/.local/bin は別のもの。\nIt stays in .local/. And .local/… too.\n終わりに .local/'));
   // リポジトリの中の文書は、対象にしない
   writeFileSync(join(r.dir, 'doc.md'), '言い換えのメモは `.local/notes/x.md` に置く');
   r.g(['add', 'doc.md']);
