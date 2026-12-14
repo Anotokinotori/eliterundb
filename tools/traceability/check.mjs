@@ -66,7 +66,8 @@ function readKnowledge(rev) {
   const k = join(root, 'Knowledge');
   const opt = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 };
   // 根にある指示と入口の文書（AGENTS.md・README.md）も、決定の外の文として比べる
-  const files = execFileSync('git', ['-C', k, 'ls-tree', '-r', '--name-only', rev, 'knowledge', 'AGENTS.md', 'README.md'], opt)
+  // 日本語の名前の文書も読む（引用符つきの名前にしない）
+  const files = execFileSync('git', ['-C', k, '-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', rev, 'knowledge', 'AGENTS.md', 'README.md'], opt)
     .split('\n')
     .filter((f) => f.endsWith('.md') && !f.endsWith('decision-register.md') && !f.endsWith('governance/log.md'));
   const bodies = new Map();
@@ -109,7 +110,7 @@ const dkReferring = (base) => referring(base).dks;
 
 if (args.includes('--changed')) {
   const oldRev = args[args.indexOf('--changed') + 1];
-  if (!hasSubmodule || !oldRev) {
+  if (!hasSubmodule || !oldRev || oldRev.startsWith('-')) {
     console.error('使い方：--changed <古い版>（Knowledge のサブモジュールが要ります）');
     process.exit(2);
   }
@@ -129,14 +130,15 @@ if (args.includes('--changed')) {
   };
   const oldBases = new Map([...before.keys()].map((k) => [baseOf(k), k]));
   const groups = { 足された: [], 版が上がった: [], 本文だけ変わった: [], 消えた: [] };
+  const row = (label, id) => [label, where(id)].filter(Boolean).join('　');
   for (const [id, body] of after) {
     if (before.has(id)) {
-      if (before.get(id) !== body) groups['本文だけ変わった'].push(`${id}　${where(id)}`);
-    } else if (oldBases.has(baseOf(id))) groups['版が上がった'].push(`${oldBases.get(baseOf(id))} → ${id}　${where(id)}`);
-    else groups['足された'].push(`${id}　${where(id)}`);
+      if (before.get(id) !== body) groups['本文だけ変わった'].push(row(id, id));
+    } else if (oldBases.has(baseOf(id))) groups['版が上がった'].push(row(`${oldBases.get(baseOf(id))} → ${id}`, id));
+    else groups['足された'].push(row(id, id));
   }
   const newBases = new Set([...after.keys()].map(baseOf));
-  for (const id of before.keys()) if (!newBases.has(baseOf(id))) groups['消えた'].push(`${id}　${where(id)}`);
+  for (const id of before.keys()) if (!newBases.has(baseOf(id))) groups['消えた'].push(row(id, id));
   console.log(`Knowledge ${oldRev} → ${knowledgeCommit()}：読み直す決定（番号だけ。本文は Knowledge で読む）`);
   for (const [name, list] of Object.entries(groups)) {
     console.log(`\n${name}（${list.length}）`);
@@ -148,8 +150,8 @@ if (args.includes('--changed')) {
     if (restBefore.get(f) === restAfter.get(f)) continue;
     changedDocs.push(`${f}${!restBefore.has(f) ? '（足された）' : !restAfter.has(f) ? '（消えた）' : ''}`);
   }
-  console.log(`\n決定の外の文・具体例が変わった文書（${changedDocs.length}）`);
-  for (const f of changedDocs.sort()) console.log(`  ${f}`);
+  console.log(`\n決定の外の文・具体例が変わった文書（${changedDocs.length}。Knowledge の中の場所）`);
+  for (const f of changedDocs.sort()) console.log(`  Knowledge/${f}`);
   console.log('\n注意：この一覧は手元で読むためのものです。文書の名前を、公開の場所に写しません。');
   process.exit(0);
 }
