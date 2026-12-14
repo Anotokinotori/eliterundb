@@ -2,7 +2,7 @@
 
 <!-- 自動で作るファイルです。直すときは、元の文書を直してから `npm run check:dev-knowledge -- --write` を実行します。 -->
 
-全部の決め事（DK）の一覧です。中身は、それぞれの文書が正です。最後の列は、その決め事が根拠や前提として指している Knowledge の決定で、Knowledge が変わったときに、読み直す決め事を逆に引くために使います（Knowledge b618e49 の時点）。
+全部の決め事（DK）の一覧です。中身は、それぞれの文書が正です。最後の列は、その決め事が根拠や前提として指している Knowledge の決定で、Knowledge が変わったときに、読み直す決め事を逆に引くために使います（Knowledge 79b12d7 の時点）。
 
 | 番号 | 状態 | 決めた日 | 改めた日・やめた日 | 題 | 文書 | 指している Knowledge の決定 |
 |---|---|---|---|---|---|---|
@@ -22,10 +22,10 @@
 | DK-0014@r2 | 今の決め事 | 2026-12-11 | 2026-12-13 | PC のアプリは Tauri 2 と Rust。画面は、サイトと同じものをサーバーから読み込む | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0056@r2 DEV-DEC-0076 DEV-DEC-0078 DEV-DEC-0080 EXP-DEC-0004 GA-DEC-0019@r2 MEAS-DEC-0007 MEAS-DEC-0009 MEAS-DEC-0015 MEAS-DEC-0016 MEAS-DEC-0017 MEAS-DEC-0020 MEAS-DEC-0024 SEC-DEC-0010@r3 SEC-DEC-0011 SEC-DEC-0017 SEC-DEC-0018 SEC-DEC-0019 SEC-DEC-0020@r2 SEC-DEC-0021 UI-DEC-0045 UI-DEC-0144 UI-DEC-0145 |
 | DK-0015 | 今の決め事 | 2026-12-11 |  | 作る道具 | [architecture/stack.md](architecture/stack.md) |  |
 | DK-0016 | 今の決め事 | 2026-12-11 |  | 確かめる道具 | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0036@r4 DEV-DEC-0042 DEV-DEC-0055 |
-| DK-0017 | 今の決め事 | 2026-12-11 | 2026-12-14 | 作って配る道は、GitHub Actions と、承認つきの環境 | [architecture/stack.md](architecture/stack.md) | OPS-DEC-0028 SEC-DEC-0009 SEC-DEC-0011 SEC-DEC-0015 SEC-DEC-0016 |
+| DK-0017 | 今の決め事 | 2026-12-11 | 2026-12-14 | 作って配る道は、GitHub Actions と、承認つきの環境 | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0081 OPS-DEC-0028 SEC-DEC-0009 SEC-DEC-0011 SEC-DEC-0015 SEC-DEC-0016 |
 | DK-0018 | 今の決め事 | 2026-12-11 |  | 外の部品の入れ方 | [architecture/stack.md](architecture/stack.md) | SEC-DEC-0001 SEC-DEC-0003 |
 | DK-0019 | 今の決め事 | 2026-12-11 | 2026-12-12 | ライセンスは、署名する PC のアプリのファイルに入る部分だけ MIT | [architecture/repo-layout.md](architecture/repo-layout.md) | DEV-DEC-0056@r2 MEAS-DEC-0014 MEAS-DEC-0017 SEC-DEC-0019 |
 | DK-0020 | 今の決め事 | 2026-12-11 | 2026-12-13 | Knowledge は、サブモジュールの版を名指しして読む | [architecture/repo-layout.md](architecture/repo-layout.md) | DEV-DEC-0043 DEV-DEC-0047 |
-| DK-0021 | 今の決め事 | 2026-12-13 | 2026-12-14 | 公開のリポジトリへ出す前に、公開できない情報を自動で確かめる | [process/public-repo-guard.md](process/public-repo-guard.md) | DEV-DEC-0047 DEV-DEC-0053@r2 SEC-DEC-0015 SEC-DEC-0022 |
+| DK-0021 | 今の決め事 | 2026-12-13 | 2026-12-14 | 公開のリポジトリへ出す前に、公開できない情報を自動で確かめる | [process/public-repo-guard.md](process/public-repo-guard.md) | DEV-DEC-0047 DEV-DEC-0053@r2 DEV-DEC-0081 SEC-DEC-0015 SEC-DEC-0022 |
 | DK-0022 | 今の決め事 | 2026-12-13 |  | 作る順番は、最初の確かめ → 共通の部分 → 機能 → 機能をまたぐ確かめ | [process/work-order.md](process/work-order.md) | DEV-DEC-0035@r2 DEV-DEC-0051@r2 DEV-DEC-0055 DEV-DEC-0062 DEV-DEC-0079@r2 |
-| DK-0023 | 今の決め事 | 2026-12-13 |  | Issue には、目的・効く決定の番号・接点を書く。下書きは道具で出す | [process/work-order.md](process/work-order.md) | DEV-DEC-0043 DEV-DEC-0054 |
+| DK-0023 | 今の決め事 | 2026-12-13 |  | Issue には、目的・効く決定の番号・接点を書く。下書きは道具で出す | [process/work-order.md](process/work-order.md) | DEV-DEC-0043 DEV-DEC-0054 DEV-DEC-0081 |

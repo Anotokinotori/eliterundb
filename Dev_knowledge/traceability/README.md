@@ -31,6 +31,7 @@ node tools/traceability/check.mjs              # 両方向の漏れを確かめ�
 node tools/traceability/check.mjs --unit MH02  # 1つの単位に効く決定の番号を出す（Issue を書くときに使う）
 node tools/traceability/check.mjs --sync-ids   # Knowledge の版を進めたあと、番号の一覧を取り直す
 node tools/traceability/check.mjs --changed 66100c2  # 前の版から今の版までに変わった決定の番号を出す（読み直す一覧）
+node tools/traceability/check.mjs --changed 66100c2 --no-units  # 同じ一覧を、今の振り分けを出さずに出す（監査のとき）
 ```
 
 確かめること：
@@ -46,7 +47,7 @@ node tools/traceability/check.mjs --changed 66100c2  # 前の版から今の版�
   2. その決定の本文を読み、`allocation.json` を直す。番号は同じで本文だけ変わった決定も、単位が変わらないかを読む。
   3. 一覧に出た「指している決め事」（Dev_knowledge の DK と、決め事の外で番号を指している文書）を読み直し、食い違っていれば直す。接点の台帳（Knowledge の側）が変わっていたら、`contacts.json` も読み直す。
   4. `--sync-ids` で番号の一覧を取り直し、`npm run check` を通す。サブモジュールの版の前進（`git add Knowledge`）を、同じコミットに入れる（控えの版とずれていると、CI が止める）。
-  5. 振り分けたAIとは別の文脈のAI（Opus の xhigh。DEV-DEC-0051@r2）が、単位の側からも読んで監査する。振り分けたAIの理由は渡さない。入れたものと、採らなかった指摘は [../log.md](../log.md) に書く。
+  5. 振り分けたAIとは別の文脈のAI（Opus の xhigh。DEV-DEC-0051@r2）が、単位の側からも読んで監査する。振り分けたAIの理由は渡さない。監査するAIは、`--changed <前の版> --no-units` の一覧から先に自分で振り分け、そのあとで今の振り分けと突き合わせる。入れたものと、採らなかった指摘は [../log.md](../log.md) に書く。
 - 作っていて、表に無い決定が効くと分かった：その PR で `allocation.json` に足す。
 - Issue を立てる：`node tools/traceability/check.mjs --issue <単位>` で下書きを出す（[../process/work-order.md](../process/work-order.md)）。
 - 単位を足す・分ける：`units.json` を直し、動く決定を振り分け直す。

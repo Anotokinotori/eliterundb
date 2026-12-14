@@ -6,7 +6,8 @@
 //   node tools/traceability/check.mjs --unit RT01 1つの単位に効く決定の番号を出す（Issue を書くときに使う）
 //   node tools/traceability/check.mjs --issue RT01 1つの単位の Issue の下書き（目的・効く決定の番号・接点）を出す
 //   node tools/traceability/check.mjs --changed <古い版> Knowledge の古い版から今の版までに、足された・変わった決定の番号と、
-//                                                    決定の外の文・具体例が変わった文書を出す（読み直す一覧）
+//                                                    決定の外の文・具体例が変わった文書を出す（読み直す一覧）。
+//                                                    --no-units を付けると、今の振り分けを出さない（監査のとき）
 //
 // 決定の本文はここに写さない。番号だけを持つ（本文は非公開の Knowledge が正）。
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs';
@@ -64,7 +65,8 @@ const DECISION_START = /^\*\*([A-Z][A-Z0-9]*-DEC-\d{4}(?:@r\d+)?)（/;
 function readKnowledge(rev) {
   const k = join(root, 'Knowledge');
   const opt = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 };
-  const files = execFileSync('git', ['-C', k, 'ls-tree', '-r', '--name-only', rev, 'knowledge'], opt)
+  // 根にある指示と入口の文書（AGENTS.md・README.md）も、決定の外の文として比べる
+  const files = execFileSync('git', ['-C', k, 'ls-tree', '-r', '--name-only', rev, 'knowledge', 'AGENTS.md', 'README.md'], opt)
     .split('\n')
     .filter((f) => f.endsWith('.md') && !f.endsWith('decision-register.md') && !f.endsWith('governance/log.md'));
   const bodies = new Map();
@@ -73,7 +75,7 @@ function readKnowledge(rev) {
     const lines = execFileSync('git', ['-C', k, 'show', `${rev}:${f}`], opt).split(/\r?\n/);
     const outside = [];
     for (let i = 0; i < lines.length; i++) {
-      const m = f.includes('/examples/') ? null : lines[i].match(DECISION_START);
+      const m = f.includes('/examples/') || !f.startsWith('knowledge/') ? null : lines[i].match(DECISION_START);
       if (!m) {
         outside.push(lines[i]);
         continue;
@@ -114,10 +116,16 @@ if (args.includes('--changed')) {
   const { bodies: before, rest: restBefore } = readKnowledge(oldRev);
   const { bodies: after, rest: restAfter } = readKnowledge('HEAD');
   const alloc = readJson(join(dir, 'allocation.json')).decisions;
+  // --no-units：今の振り分けを出さない（監査するAIが、先に自分で振り分けるため）
+  const hideUnits = args.includes('--no-units');
   const where = (id) => {
     const a = alloc[id] ?? Object.entries(alloc).find(([k]) => baseOf(k) === baseOf(id))?.[1];
     const { dks, docs } = referring(baseOf(id));
-    return `単位：${a ? a.units.join(' ') : '（未振り分け）'}${dks.length ? `／指している決め事：${dks.join(' ')}` : ''}${docs.length ? `／決め事の外で指している文書：${docs.join(' ')}` : ''}`;
+    const parts = [];
+    if (!hideUnits) parts.push(`単位：${a ? a.units.join(' ') : '（未振り分け）'}`);
+    if (dks.length) parts.push(`指している決め事：${dks.join(' ')}`);
+    if (docs.length) parts.push(`決め事の外で指している文書：${docs.join(' ')}`);
+    return parts.join('／');
   };
   const oldBases = new Map([...before.keys()].map((k) => [baseOf(k), k]));
   const groups = { 足された: [], 版が上がった: [], 本文だけ変わった: [], 消えた: [] };
