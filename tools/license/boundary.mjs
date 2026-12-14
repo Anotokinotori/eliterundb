@@ -69,8 +69,20 @@ export function kindOf(path) {
 
 const UP = /(^|[\\/])\.\.([\\/]|$)/;
 const ABSOLUTE = /^([\\/]|[A-Za-z]:)/;
-/** 変数らしい書き方（読む側が、別の場所に置き換えうる）。.. と一緒に出たら、どこから見た場所か分からない。 */
-const VARIABLE = /[$%{}]|^~/;
+/**
+ * .. が、名前の後ろに出てくる場所（a/../b）かどうか。
+ * 正しい相対の場所では、.. は頭にしか来ない。名前の所を、読む側（マクロなど）が別の場所に置き換える書き方
+ * （$VAR/..・{}/..・~/..・目印の名前/..）だと、どこから見た場所か分からないので、まとめて止める。
+ */
+export function upAfterName(value) {
+  let named = false;
+  for (const seg of value.split(/[\\/]+/)) {
+    if (seg === '..') {
+      if (named) return true;
+    } else if (seg !== '' && seg !== '.') named = true;
+  }
+  return false;
+}
 
 /** base（リポジトリの根からのフォルダ）から見た value の場所。絶対の場所は null。 */
 function join(base, value) {
@@ -295,12 +307,14 @@ export function checkRustSource(file, src, crateDir, areas, known = null) {
     }
     const base = arg.base === 'file' ? fileDir : crateDir;
     if (base === null) problems.push(`${where}：Cargo.toml の無い所で CARGO_MANIFEST_DIR を使っています。`);
+    else if (upAfterName(arg.value)) problems.push(`${where}：${m[1]}! の場所（${arg.value}）で、.. が名前の後ろに出ています。どこから見た場所か読めないので止めます。`);
     else if (outside(base, arg.value)) problems.push(`${where}：${m[1]}! が、MIT の場所の外（${arg.value}）を取り込んでいます。`);
     else if (m[1] === 'include') problems.push(...codeTarget(where, 'include!', join(base, arg.value)));
   }
 
   // include の仲間の名前が、取り込みの形でない所に出るもの（別名を付ける・マクロに名前を渡す）。どこを取り込むか読めないので止める。
-  for (const m of code.matchAll(/(?<![A-Za-z0-9_])include(?:_str|_bytes)?(?![A-Za-z0-9_])(?!\s*!\s*[([{])/g)) {
+  // 点の後ろ（x.include(…) のような、メソッドや欄）は、マクロの名前ではないので見ない。
+  for (const m of code.matchAll(/(?<![A-Za-z0-9_])(?<!\.\s*)include(?:_str|_bytes)?(?![A-Za-z0-9_])(?!\s*!\s*[([{])/g)) {
     problems.push(`${file}:${lineAt(m.index)}：${m[0]} の名前が、${m[0]}!(…) の形でない所に出ています。別名やマクロを通した取り込みは読めないので止めます（変数などの名前なら、替えます）。`);
   }
 
@@ -313,14 +327,22 @@ export function checkRustSource(file, src, crateDir, areas, known = null) {
       else if (')]}'.includes(code[end]) && --depth === 0) break;
     }
     const attr = code.slice(m.index, end + 1);
+    // rustc は、{ … } の中（インラインのモジュール）の #[path] を、ファイルのフォルダではなく、モジュールの名前のフォルダから読む。
+    // #![path]（中に書く形）は、その中の mod の読む場所を変える。どちらも、ここで読む場所とずれるので、止める。
+    const before = code.slice(0, m.index);
+    const nested = before.split('{').length - before.split('}').length > 0;
+    const inner = m[0].includes('!');
     for (const p of attr.matchAll(/(?<![A-Za-z0-9_])path\s*=\s*/g)) {
       const at = m.index + p.index + p[0].length;
       const s = code[at] === '"' ? byStart.get(at) : undefined;
       const where = `${file}:${lineAt(at)}`;
-      if (!s) problems.push(`${where}：#[path] の場所が、文字列そのままではありません。読めないので止めます。`);
+      if (s) checked.add(s.start);
+      if (inner || nested) {
+        problems.push(`${where}：${inner ? '#![path]（中に書く形）' : '{ … } の中の #[path]'} は、rustc が読む場所が、ファイルのフォルダからではなくなります。読む場所を確かめられないので止めます（#[path] は、ファイルのいちばん外の mod に付けます）。`);
+      } else if (!s) problems.push(`${where}：#[path] の場所が、文字列そのままではありません。読めないので止めます。`);
       else {
-        checked.add(s.start);
-        if (outside(fileDir, s.value)) problems.push(`${where}：#[path] が、MIT の場所の外（${s.value}）を指しています。`);
+        if (upAfterName(s.value)) problems.push(`${where}：#[path] の場所（${s.value}）で、.. が名前の後ろに出ています。どこから見た場所か読めないので止めます。`);
+        else if (outside(fileDir, s.value)) problems.push(`${where}：#[path] が、MIT の場所の外（${s.value}）を指しています。`);
         else problems.push(...codeTarget(where, '#[path]', join(fileDir, s.value)));
       }
     }
@@ -330,8 +352,8 @@ export function checkRustSource(file, src, crateDir, areas, known = null) {
   // 何から見た場所か分からないので、そのファイルのフォルダからと、crate のフォルダからの、どちらで読んでも外に出ないこと。
   for (const s of strings) {
     if (checked.has(s.start) || !UP.test(s.value)) continue;
-    if (VARIABLE.test(s.value)) {
-      problems.push(`${file}:${s.line}：文字列（${s.value}）が、.. で上へ出る場所で、変数らしい書き方（$・%・{}・頭の ~）を含みます。どこから見た場所か読めないので止めます。`);
+    if (upAfterName(s.value)) {
+      problems.push(`${file}:${s.line}：文字列（${s.value}）で、.. が名前の後ろに出ています（a/../b の形）。名前の所を、読む側が別の場所に置き換えると、どこから見た場所か分からないので止めます。`);
       continue;
     }
     const bases = [fileDir, crateDir].filter((b) => b !== null);
@@ -372,7 +394,7 @@ export function checkManifest(file, src, areas) {
         }
         const key = (masked.match(/([A-Za-z0-9_-]+)"?\s*=\s*[[{]?[^=]*$/) ?? [])[1] ?? pending;
         if (UP.test(value) && !MANIFEST_OUTSIDE_OK.has(key)) {
-          const p = VARIABLE.test(value) ? null : join(dir === '.' ? '' : dir, value);
+          const p = upAfterName(value) ? null : join(dir === '.' ? '' : dir, value);
           if (p === null || !areaOf(p, areas)) problems.push(`${file}:${n + 1}：${key ?? '（鍵の分からない値）'} が、MIT の場所の外（${value}）を指しています。`);
         }
         masked += '""';

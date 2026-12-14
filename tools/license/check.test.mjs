@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkCargo, checkManifest, checkRustSource, kindOf, lexRust, licenseProblem, mitAreas } from './boundary.mjs';
+import { checkCargo, checkManifest, checkRustSource, kindOf, lexRust, licenseProblem, mitAreas, upAfterName } from './boundary.mjs';
 
 const tool = join(dirname(fileURLToPath(import.meta.url)), 'check.mjs');
 const AREAS = ['apps/desktop/', 'crates/', 'packages/ui/'];
@@ -122,6 +122,27 @@ test('Rust：読めない形の場所は止める', () => {
   }
 });
 
+test('場所：.. が名前の後ろに出てくる形を見分ける', () => {
+  for (const v of ['a/../b', '$X/../y', '{}/../share', '~/../x', '@ROOT@/../../x', 'MANIFEST\\..\\x', '../a/../b', '/abs/../x']) assert.equal(upAfterName(v), true, v);
+  for (const v of ['../../a/b', './../a', '..', 'a/b', '..a/b', 'a..b/c', '']) assert.equal(upAfterName(v), false, v);
+});
+
+test('Rust：{ … } の中の #[path] と、#![path] を止める', () => {
+  const desk = (src) => checkRustSource('apps/desktop/src/lib.rs', src, 'apps/desktop', AREAS, new Set(['apps/desktop/src/lib.rs', 'crates/x.rs', 'apps/desktop/src/x.rs']));
+  const cases = [
+    // rustc は apps/desktop/src/sub/ から読むので、実際の先は apps/crates/x.rs（ライセンスの無い場所）になる
+    'mod sub { #[path = "../../../crates/x.rs"] pub mod x; }',
+    'mod sub { #[path = "x.rs"] mod x; }',
+    'pub(crate) mod /* 注釈 */ sub /* 長い注釈 */ { #[cfg_attr(unix, path = "x.rs")] mod u; }',
+    'macro_rules! m { () => { #[path = "x.rs"] mod x; } }',
+    '#![path = "x.rs"]\nmod x;',
+    'mod sub { #![path = "x.rs"] mod x; }',
+  ];
+  for (const src of cases) assert.ok(desk(src).length > 0, src);
+  // いちばん外の mod に付けた #[path] は、今までどおり
+  assert.deepEqual(desk('#[cfg(windows)]\n#[path = "x.rs"]\nmod imp;\nfn f() { let s = S { path: 1 }; }'), []);
+});
+
 test('Rust：取り込みの形でない include の名前と、変数らしい書き方の場所を止める', () => {
   const cases = [
     'use std::include_str as grab;\nconst S: &str = grab!("a.txt");',
@@ -131,10 +152,17 @@ test('Rust：取り込みの形でない include の名前と、変数らしい�
     '#[derive(Embed)] #[folder = "${DIR}/../x"] struct Assets;',
     'let p = "%ROOT%\\\\..\\\\x";',
     'let p = "~/../x";',
+    // 変数らしい記号が無くても、名前の後ろに .. が来る形は止める（マクロが名前を置き換える目印）
+    'let p = "MANIFEST/../../apps/server/x";',
+    'let p = "@ROOT@/../../x";',
+    'const S: &str = include_str!("data/../x.txt");',
+    '#[path = "os/../x.rs"] mod x;',
   ];
   for (const src of cases) assert.ok(rust(src).length > 0, src);
   // 似た名前・場所でない文字列・.. の無い場所は止めない
   assert.deepEqual(rust('let include_dir = 1; let s = format!("{}..{}", a, b); let home = "~/x"; let v = "$X/y";'), []);
+  // メソッドや欄の include（点の後ろ）は、マクロの名前ではない
+  assert.deepEqual(rust('fn main() { cc::Build::new().include("vendor").compile("x"); cfg . include = 1; }'), []);
 });
 
 test('Rust：コードとして取り込む先は、この道具が読んだ .rs だけ', () => {
@@ -264,6 +292,18 @@ test('命令：MIT の場所の、サブモジュール・リンク・MIT でな
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stderr, /crates\/vendor：サブモジュール/);
 
+  // Git の一覧にあるシンボリックリンクの項目（リンクを作る権限が無い所でも試せる形）。MIT の場所の中と、MIT の場所を含むフォルダ。
+  for (const [path, files] of [
+    ['crates/a/src/link.rs', { 'crates/a/src/lib.rs': '//! a\n' }],
+    ['apps', { 'README.md': '# x\n' }],
+  ]) {
+    const dir = repo(files);
+    execFileSync('git', ['update-index', '--add', '--cacheinfo', `120000,${'b'.repeat(40)},${path}`], { cwd: dir, env: env() });
+    r = run(dir, [], noCargo);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, new RegExp(`${path.replace(/[/.]/g, '\\$&')}：リンク`));
+  }
+
   // フォルダへのリンク（Windows ではジャンクション、ほかではシンボリックリンク）。中身は、ライセンスの無い場所にある。
   const dirLink = repo({ 'crates/a/src/lib.rs': '//! a\nmod srv;\n', 'apps/server/src/mod.rs': 'pub const S: u8 = 1;\n' });
   symlinkSync(join(dirLink, 'apps/server/src'), join(dirLink, 'crates/a/src/srv'), 'junction');
@@ -291,6 +331,16 @@ test('命令：MIT の場所の、サブモジュール・リンク・MIT でな
     assert.equal(r.status, 1, r.stdout + r.stderr);
     assert.match(r.stderr, /crates\/a\/src\/server\.rs：リンク/);
   }
+
+  // 中に別の Git のリポジトリがあるフォルダ（Git は、中のファイルを一覧に出さない）
+  const nested = repo({ 'crates/a/src/lib.rs': '//! a\n', 'crates/vend/src/lib.rs': 'include!("../../../apps/server/x.rs");\n' });
+  const inner = { cwd: join(nested, 'crates/vend'), env: env() };
+  execFileSync('git', ['init', '-q'], inner);
+  execFileSync('git', ['add', '-A'], inner);
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'x'], inner);
+  r = run(nested, [], noCargo);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /crates\/vend\/?：中に別の Git のリポジトリ/);
 
   // MIT の場所に置いた、MIT でないライセンスの文
   r = run(repo({ 'crates/a/src/lib.rs': '//! a\n', 'crates/a/LICENSE-GPL': 'GNU GENERAL PUBLIC LICENSE\n' }), [], noCargo);
