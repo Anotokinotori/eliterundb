@@ -1,5 +1,5 @@
 {
- "knowledgeCommit": "79b12d7",
+ "knowledgeCommit": "6bc40b2",
  "decisions": {
   "GOAL-DEC-0001": {"units": ["RD04", "AI01", "AI02", "ALL"], "role": "判断軸", "layers": ["画面", "連携"]},
   "GOAL-DEC-0002@r2": {"units": ["PB02", "PB03", "PB05", "MH07", "RD01", "RD02", "RD03", "RD04", "RD05", "AI01", "AI02", "WN01", "WN02", "WN04", "RL02", "PC01"], "role": "実装", "layers": ["画面", "Windows", "連携"]},
@@ -73,6 +73,7 @@
   "TIME-DEC-0026": {"units": ["BS04", "PB03", "MH02", "RT01", "RT02", "RT03", "AI01"], "role": "実装", "layers": ["画面", "端末のデータ"]},
   "TIME-DEC-0027": {"units": ["BS04", "BS06", "BS07", "MH02", "RT01", "RT02", "RT03", "AD01", "RL03"], "role": "実装", "layers": ["画面", "サーバー", "端末のデータ", "運用"]},
   "TIME-DEC-0028": {"units": ["MH02", "RT01", "RT02", "RT03"], "role": "実装", "layers": ["画面"]},
+  "TIME-DEC-0029": {"units": ["BS04", "MH01", "MH03", "RT02", "RT03", "AI01"], "role": "実装", "layers": ["画面", "端末のデータ", "連携"]},
   "MEAS-DEC-0001@r3": {"units": ["BS08", "BS09", "WN02", "RL02"], "role": "制約", "layers": ["Windows", "画面"]},
   "MEAS-DEC-0002": {"units": ["BS03", "MH01", "MH04", "WN02"], "role": "実装", "layers": ["画面", "端末のデータ"]},
   "MEAS-DEC-0003": {"units": ["BS04", "MH03", "WN01", "WN02", "WN04"], "role": "実装", "layers": ["Windows", "画面", "端末のデータ"]},
@@ -421,7 +422,7 @@
   "DEV-DEC-0032": {"units": ["AD01", "PC01", "ALL-UI"], "role": "工程", "layers": ["画面"]},
   "DEV-DEC-0033": {"units": ["PC01"], "role": "工程", "layers": ["なし"]},
   "DEV-DEC-0034": {"units": ["PC01"], "role": "工程", "layers": ["なし"]},
-  "DEV-DEC-0035@r2": {"units": ["BS01", "BS02", "BS03", "BS04", "BS05", "BS09", "AD01", "PC01"], "role": "工程", "layers": ["なし"]},
+  "DEV-DEC-0035@r3": {"units": ["BS01", "BS02", "BS03", "BS04", "BS05", "BS09", "AD01", "PC01"], "role": "工程", "layers": ["なし"]},
   "DEV-DEC-0036@r4": {"units": ["BS08", "BS09", "PB01", "PC01"], "role": "工程", "layers": ["なし"]},
   "DEV-DEC-0037@r2": {"units": ["BS08", "BS09"], "role": "工程", "layers": ["運用"]},
   "DEV-DEC-0038": {"units": ["BS01", "BS02", "BS04", "BS06", "BS07", "BS08", "BS09", "RD01", "RD02", "RD03", "RD04", "RD05", "AI01", "AD01", "WN04", "ALL"], "role": "判断軸", "layers": ["画面", "端末のデータ", "サーバー", "連携", "Windows", "運用"]},
@@ -437,7 +438,7 @@
   "DEV-DEC-0048": {"units": ["PC01", "ALL-AI"], "role": "工程", "layers": ["なし"]},
   "DEV-DEC-0049": {"units": ["PC01"], "role": "工程", "layers": ["なし"]},
   "DEV-DEC-0050@r2": {"units": ["BS03", "BS06", "BS07", "BS08", "MH04", "RT01", "RD01", "RD02", "AI01", "WN01", "WN02", "WN03", "WN04", "PC01", "RD03"], "role": "工程", "layers": ["なし"]},
-  "DEV-DEC-0051@r2": {"units": ["BS01", "BS04", "BS09", "PC01", "ALL-AI"], "role": "工程", "layers": ["なし"]},
+  "DEV-DEC-0051@r3": {"units": ["BS01", "BS04", "BS09", "PC01", "ALL-AI"], "role": "工程", "layers": ["なし"]},
   "DEV-DEC-0052": {"units": ["BS09", "PC01", "ALL-AI"], "role": "工程", "layers": ["なし"]},
   "DEV-DEC-0053@r2": {"units": ["BS09", "ALL-AI"], "role": "工程", "layers": ["なし"]},
   "DEV-DEC-0054": {"units": ["BS08", "BS09", "RL03", "ALL-AI"], "role": "工程", "layers": ["なし"]},

@@ -68,7 +68,7 @@ Knowledge の版を進めるときは、[traceability/README.md](traceability/RE
 
 ## 独立の整理
 
-書いたAIとは別の文脈のAI（Opus の xhigh。DEV-DEC-0051@r2）が、まっさらな状態から、Dev_knowledge・Knowledge・入った PR を読んで整理します。
+書いたAIとは別の文脈のAI（Opus の xhigh。DEV-DEC-0051@r3）が、まっさらな状態から、Dev_knowledge・Knowledge・入った PR を読んで整理します。
 
 - **いつ・誰が起こすか**：Issue のまとまり（マイルストーン）が全部閉じたときと、食い違いに気づいたときに、主担当のAIが起こします。
 - **手順**：

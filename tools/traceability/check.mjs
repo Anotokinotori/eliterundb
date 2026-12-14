@@ -4,7 +4,7 @@
 //   node tools/traceability/check.mjs            確かめる（漏れがあれば終了コード 1）
 //   node tools/traceability/check.mjs --sync-ids Knowledge のサブモジュールから、決定の番号の一覧を取り直す
 //   node tools/traceability/check.mjs --unit RT01 1つの単位に効く決定の番号を出す（Issue を書くときに使う）
-//   node tools/traceability/check.mjs --issue RT01 1つの単位の Issue の下書き（目的・効く決定の番号・接点）を出す
+//   node tools/traceability/check.mjs --issue RT01 1つの単位の Issue の下書き（目的・効く決定の番号・接点・書く役の欄）を出す
 //   node tools/traceability/check.mjs --changed <古い版> Knowledge の古い版から今の版までに、足された・変わった決定の番号と、
 //                                                    決定の外の文・具体例が変わった文書を出す（読み直す一覧）。
 //                                                    --no-units を付けると、今の振り分けを出さない（監査のとき）
@@ -235,9 +235,13 @@ if (args.includes('--issue')) {
     '',
     ...(mine.length ? mine.map((c) => `- ${c.id}：${c.from.join('・')} → ${c.to.join('・')}（${c.kind}）`) : ['（台帳に、この単位の接点はありません）']),
     '',
+    '## 書く役',
+    '',
+    '（主担当のAIが決めて書く：自分で書く／任せて、主担当がレビューする／任せる。分け方は DEV-DEC-0051@r3 の4）',
+    '',
     '## 終わりの目安',
     '',
-    '- Knowledge の決定どおりに、実際に操作して動く。確かめは、書いたAIとは別のAIが行う（DEV-DEC-0051@r2・0055）。',
+    '- Knowledge の決定どおりに、実際に操作して動く。確かめは、書いたAIとは別のAIが行う（DEV-DEC-0051@r3・0055）。',
     '- 決めたことのうち、ほかの作業にも効くものと、Knowledge に根拠が無いまま決めたものを、同じ PR で Dev_knowledge に書き足した（DEV-DEC-0054）。',
     '- 利用者に見える変更は、PR に前後の画像を載せ、「見せる」のラベルを付けた（DEV-DEC-0054）。',
     '',
