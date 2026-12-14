@@ -12,8 +12,56 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
 const REAL = readFileSync(join(root, '.github', 'workflows', 'ci.yml'), 'utf8').replace(/\r\n/g, '\n');
 
-/** 本物の ci.yml の1か所を書き換える（書き換える所が、ちょうど1つあることを確かめる）。 */
-function edit(a, b, text = REAL) {
+// 試験に使う見本（本物の ci.yml にジョブを足しても、試験を書き換えなくて済むように、本物とは別に持つ）。
+const GATE_TEXT = gateJob(['records', 'guard', 'rust']).join('\n');
+const GATE_TEXT_4 = gateJob(['records', 'guard', 'rust', 'extra']).join('\n');
+const SAMPLE = `name: CI
+
+# 注釈
+on:
+  pull_request:
+  push:
+    branches: ['**']
+    tags: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  records:
+    name: ${REQUIRED_NAMES[1]}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@0000000000000000000000000000000000000000 # v0
+        with:
+          persist-credentials: false
+      - run: node tools/traceability/check.mjs
+
+  guard:
+    name: ${REQUIRED_NAMES[2]}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: node tools/guard/scan.mjs --all
+
+  rust:
+    name: ${REQUIRED_NAMES[3]}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Rust の道具を入れる
+        shell: bash
+        run: |
+          rustup toolchain install --no-self-update
+          [[ -n "$want" && "$have" == "rustc \${want} "* ]]
+
+  # まとめのジョブ
+${GATE_TEXT}
+`;
+
+/** 見本の1か所を書き換える（書き換える所が、ちょうど1つあることを確かめる）。 */
+function edit(a, b, text = SAMPLE) {
   assert.equal(text.split(a).length, 2, `書き換える所が1つではない：${a}`);
   return text.replace(a, b);
 }
@@ -21,8 +69,6 @@ const stops = (text, part) => {
   const problems = checkCi(text);
   assert.ok(problems.some((p) => p.includes(part)), `「${part}」で止まらない：${JSON.stringify(problems)}`);
 };
-const GATE_TEXT = gateJob(['records', 'guard', 'rust']).join('\n');
-const GATE_TEXT_4 = gateJob(['records', 'guard', 'rust', 'extra']).join('\n');
 const NEW_JOB = `  extra:
     name: 足したジョブ
     runs-on: ubuntu-24.04
@@ -32,9 +78,10 @@ const NEW_JOB = `  extra:
 
 `;
 
-test('今の ci.yml は通る', () => {
+test('今の ci.yml と、見本は通る', () => {
   assert.deepEqual(checkCi(REAL), []);
-  assert.deepEqual(checkCi(REAL.replace(/\n/g, '\r\n')), []);
+  assert.deepEqual(checkCi(SAMPLE), []);
+  assert.deepEqual(checkCi(SAMPLE.replace(/\n/g, '\r\n')), []);
 });
 
 test('ジョブを足して、まとめのジョブの needs に足し忘れると止まる', () => {
@@ -65,8 +112,10 @@ test('まとめのジョブを書き換えると止まる', () => {
   // いちばん最後に置く
   const moved = edit(`${GATE_TEXT}\n`, '').replace('  rust:\n', `${GATE_TEXT}\n\n  rust:\n`);
   stops(moved, 'いちばん最後に置きます');
+  // まとめのジョブしか無い形は止まる（数が0でも、文は通ってしまうので）
+  stops(`${SAMPLE.slice(0, SAMPLE.indexOf('  records:'))}${gateJob([]).join('\n')}\n`, 'まとめのジョブのほかに、ジョブがありません');
   // 無いと止まる
-  stops(REAL.slice(0, REAL.indexOf('  gate:')), 'まとめのジョブ「gate」がありません');
+  stops(SAMPLE.slice(0, SAMPLE.indexOf('  gate:')), 'まとめのジョブ「gate」がありません');
 });
 
 test('確かめを飛ばす・落ちても通す書き方を止める', () => {
@@ -76,6 +125,8 @@ test('確かめを飛ばす・落ちても通す書き方を止める', () => {
   stops(edit('  rust:\n', "  rust:\n    if: github.event_name == 'push'\n"), 'if で');
   stops(edit('      - run: node tools/guard/scan.mjs --all\n', "      - if: github.ref == 'refs/heads/main'\n        run: node tools/guard/scan.mjs --all\n"), 'if で');
   stops(edit('      - run: node tools/guard/scan.mjs --all\n', '      - run: node tools/guard/scan.mjs --all\n        "if": false\n'), 'if で');
+  // 複数行の文字のすぐあとの、同じ深さの欄は、文の中身ではない
+  stops(edit('          [[ -n "$want" && "$have" == "rustc ${want} "* ]]\n', '          [[ -n "$want" && "$have" == "rustc ${want} "* ]]\n        continue-on-error: true\n'), 'continue-on-error');
   // 複数行の文字の中に書いた if や continue-on-error は、ただの文（今の Rust のジョブにもある [[ … ]] など）
   assert.deepEqual(checkCi(edit('          rustup toolchain install --no-self-update\n', '          rustup toolchain install --no-self-update\n          if: true\n          continue-on-error: true\n')), []);
 });
@@ -96,6 +147,8 @@ test('必須にしてある名前と、名前の重なり', () => {
   const twice = edit('  gate:\n', `${NEW_JOB.replace('足したジョブ', '公開できない情報が入っていないか')}  gate:\n`);
   stops(edit(GATE_TEXT, GATE_TEXT_4, twice), 'name が同じです');
   stops(edit('    name: 公開できない情報が入っていないか\n', ''), 'name がありません');
+  stops(edit('    name: 公開できない情報が入っていないか\n', '    name: "公開できない情報が入っていないか"\n'), '引用符と式なしで書きます');
+  stops(edit('    name: 公開できない情報が入っていないか\n', '    name: 確かめ ${{ github.ref }}\n'), '引用符と式なしで書きます');
   stops(edit('  guard:\n', '  rust:\n'), 'ジョブ「rust」が2つあります');
 });
 
@@ -108,14 +161,15 @@ test('読めない書き方は止める', () => {
   stops(edit('    timeout-minutes: 20\n', '    timeout-minutes: 20\n    strategy: { fail-fast: false }\n'), '{ … } の書き方');
   stops(edit('    timeout-minutes: 20\n', '    timeout-minutes: 20\n    env: &shared\n      A: b\n'), 'YAML の写し');
   stops(edit('    timeout-minutes: 20\n', '    timeout-minutes: 20\n    <<: *shared\n'), 'YAML の写し');
+  stops(edit('    timeout-minutes: 20\n', '    timeout-minutes: 20\n    <<:\n      A: b\n'), 'YAML の写し');
   stops(edit('    timeout-minutes: 20\n', '\ttimeout-minutes: 20\n'), 'タブ');
-  stops(`${REAL}jobs:\n`, '根の「jobs」が2つあります');
-  stops(`---\n${REAL}`, '根の行が読めません');
-  stops(REAL.slice(0, REAL.indexOf('jobs:')), '「jobs」がありません');
+  stops(`${SAMPLE}jobs:\n`, '根の「jobs」が2つあります');
+  stops(`---\n${SAMPLE}`, '根の行が読めません');
+  stops(SAMPLE.slice(0, SAMPLE.indexOf('jobs:')), '「jobs」がありません');
 });
 
 test('式（${{ … }}）と、複数行の文字の中の { は、止めない', () => {
-  const { lines, problems } = readLines(REAL);
+  const { lines, problems } = readLines(SAMPLE);
   assert.deepEqual(problems, []);
   assert.ok(lines.some((l) => l.deep && l.body.startsWith('rustup toolchain install')));
   assert.ok(lines.some((l) => !l.deep && l.body.startsWith('NEEDS: ${{')));
@@ -173,7 +227,7 @@ test('命令：終了コード（0＝問題なし・1＝問題あり・2＝フ�
   try {
     assert.equal(run().status, 2);
     mkdirSync(join(dir, '.github', 'workflows'), { recursive: true });
-    writeFileSync(join(dir, '.github', 'workflows', 'ci.yml'), REAL);
+    writeFileSync(join(dir, '.github', 'workflows', 'ci.yml'), SAMPLE);
     assert.equal(run().status, 0);
     writeFileSync(join(dir, '.github', 'workflows', 'extra.yml'), 'on:\n  pull_request:\njobs:\n  a:\n    runs-on: ubuntu-24.04\n');
     const withExtra = run();
