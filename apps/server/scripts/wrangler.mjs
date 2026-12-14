@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+// wrangler を、この Worker の設定（wrangler.jsonc）で走らせる（DK-0031）。
+//
+//   node scripts/wrangler.mjs <wrangler の命令と引数>
+//
+// package.json の dev・build から使う。手で走らせるときも、これを通す。
+// - 設定のファイルを、いつも名指しする。名指しが無いと、wrangler は deploy の前に枠組みを探す処理を走らせ、その処理は、
+//   設定の send_metrics を見ずに、使い方の情報を Cloudflare へ送る（wrangler 4.169.1 で確かめた）。
+// - 使い方の情報を送らない（WRANGLER_SEND_METRICS）。設定の send_metrics と同じ向きで、設定を見ない処理の分も止める。
+// - 手元で動かすときに、要求の場所の情報（request.cf）を Cloudflare から取ってこない（CLOUDFLARE_CF_FETCH_ENABLED）。
+//   Worker は、決まった仮の値を受け取る。
+// - dev は、設定のポートが塞がっていたら、始めずに止める。wrangler は、塞がっていても「Ready」と出し、
+//   実行環境が落ちては立ち上がるのを繰り返す（wrangler 4.169.1 で確かめた）。
+// Cloudflare のアカウントに触る命令（deploy・login など）も、そのまま通る。止める役は、ここには持たせていない。
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { createServer } from 'node:net';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const server = join(dirname(fileURLToPath(import.meta.url)), '..');
+const config = join(server, 'wrangler.jsonc');
+const args = process.argv.slice(2);
+
+if (args[0] === 'dev') {
+  const { unstable_readConfig } = await import('wrangler');
+  const port = unstable_readConfig({ config }, { hideWarnings: true }).dev.port;
+  if (!port) {
+    console.error(`${config} の dev.port が書かれていません。手元で動かすポートは、決まった番号にします（DK-0029）。`);
+    process.exit(1);
+  }
+  // localhost は、この PC では IPv4 と IPv6 の両方を指し、実行環境は両方で待ち受ける。どちらかが塞がっていたら止める。
+  for (const host of ['127.0.0.1', '::1']) {
+    const problem = await tryListen(port, host);
+    if (problem) {
+      console.error(`ポート ${port}（${host}）が使えません（${problem}）。使っているものを止めてから、やり直してください。`);
+      process.exit(1);
+    }
+  }
+}
+
+const bin = join(dirname(createRequire(import.meta.url).resolve('wrangler/package.json')), 'bin', 'wrangler.js');
+const r = spawnSync(process.execPath, [bin, ...args, '--config', config], {
+  cwd: server,
+  stdio: 'inherit',
+  env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CLOUDFLARE_CF_FETCH_ENABLED: 'false' },
+});
+if (r.error) {
+  console.error(`wrangler を走らせられませんでした（${r.error.message}）。`);
+  process.exit(1);
+}
+process.exit(r.status ?? 1);
+
+/** そのアドレスとポートで待ち受けられるかを試す。使えないときは、その理由を返す（IPv6 の無い PC の ::1 は、問題にしない）。 */
+function tryListen(port, host) {
+  return new Promise((resolve) => {
+    const s = createServer();
+    s.once('error', (e) => resolve(e.code === 'EADDRNOTAVAIL' || e.code === 'EAFNOSUPPORT' ? null : (e.code ?? e.message)));
+    s.listen({ port, host, exclusive: true }, () => s.close(() => resolve(null)));
+  });
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@eliterundb/server",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    "./api": "./src/api.ts"
+  },
+  "scripts": {
+    "dev": "npm run build --workspace=@eliterundb/web && node scripts/wrangler.mjs dev",
+    "build": "npm run build --workspace=@eliterundb/web && node scripts/wrangler.mjs deploy --dry-run --outdir dist",
+    "typecheck": "tsc --project tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "hono": "4.13.23",
+    "wrangler": "4.169.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.10.1",
+    "@cloudflare/workers-types": "5.20261129.1",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}

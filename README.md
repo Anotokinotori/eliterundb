@@ -25,4 +25,5 @@ npm run check                 # 決定の追跡・開発の記録の整合・公
 npm run check:js              # JavaScript の型・lint・試験・組み立て
 npm run check:rust            # Rust の整形・lint・試験・WebAssembly（rust-toolchain.toml の版の Rust が要る）
 npm run dev                   # サイトの画面を手元で開く（http://localhost:5280/）
+npm run dev:server            # 画面を組み立て、本体の Worker（画面と API）を手元で動かす（http://localhost:8280/）
 ```

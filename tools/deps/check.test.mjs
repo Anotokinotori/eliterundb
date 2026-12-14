@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkLock, checkNpmrc, expandWorkspaces, nameFromKey, resolveFrom, tarballUrl } from './lockfile.mjs';
+import { checkLock, checkNpmrc, expandWorkspaces, INSTALL_SCRIPTS_OK, nameFromKey, resolveFrom, tarballUrl } from './lockfile.mjs';
 
 const tool = join(dirname(fileURLToPath(import.meta.url)), 'check.mjs');
 const SHA = 'sha512-' + 'A'.repeat(86) + '==';
@@ -118,6 +118,23 @@ test('入れるときのスクリプトは、通した一覧のものだけ', ()
   const r = checkLock(ok.lock, ok.manifests);
   assert.deepEqual(r.problems, []);
   assert.deepEqual(r.stats.installScripts, ['fsevents']);
+});
+
+test('通した一覧は、確かめた部品だけ。名前が似ているだけの部品は通さない', () => {
+  assert.deepEqual([...INSTALL_SCRIPTS_OK.keys()].sort(), ['esbuild', 'fsevents', 'workerd']);
+  for (const [name, version] of [['esbuild', '0.28.2'], ['workerd', '1.20261127.1']]) {
+    const s = sample();
+    s.lock.packages[`node_modules/${name}`] = pkg(name, version, { hasInstallScript: true });
+    const r = checkLock(s.lock, s.manifests);
+    assert.deepEqual(r.problems, [], name);
+    assert.deepEqual(r.stats.installScripts, [name]);
+  }
+  // 名前が似ているだけの部品・名前つきの範囲の同じ名前は、通さない
+  for (const name of ['esbuild-wasm', '@esbuild/linux-x64', '@cloudflare/workerd-linux-64', 'workerd2']) {
+    const s = sample();
+    s.lock.packages[`node_modules/${name}`] = pkg(name, '1.0.0', { hasInstallScript: true });
+    assert.match(problemsOf(s).join('\n'), /スクリプト/, name);
+  }
 });
 
 test('親の中に入って届く印（inBundle）の付いた部品は止める（場所とハッシュを確かめられないため）', () => {

@@ -20,10 +20,10 @@
 | DK-0012 | 今の決め事 | 2026-12-11 | 2026-12-12 | 地図は自作の Canvas。地図のデータは別の Worker から配る | [architecture/stack.md](architecture/stack.md) | MOD-DEC-0015 OPS-DEC-0028 SEC-DEC-0018 TIME-DEC-0025@r2 TIME-DEC-0028 |
 | DK-0013 | 今の決め事 | 2026-12-11 | 2026-12-14 | 録画の解析は、ブラウザの WebCodecs と、Rust で書いた判定の芯 | [architecture/stack.md](architecture/stack.md) | DATA-DEC-0011@r3 DEV-DEC-0056@r2 DEV-DEC-0080 MEAS-DEC-0014 |
 | DK-0014@r2 | 今の決め事 | 2026-12-11 | 2026-12-13 | PC のアプリは Tauri 2 と Rust。画面は、サイトと同じものをサーバーから読み込む | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0056@r2 DEV-DEC-0076 DEV-DEC-0078 DEV-DEC-0080 EXP-DEC-0004 GA-DEC-0019@r2 MEAS-DEC-0007 MEAS-DEC-0009 MEAS-DEC-0015 MEAS-DEC-0016 MEAS-DEC-0017 MEAS-DEC-0020 MEAS-DEC-0024 SEC-DEC-0010@r3 SEC-DEC-0011 SEC-DEC-0017 SEC-DEC-0018 SEC-DEC-0019 SEC-DEC-0020@r2 SEC-DEC-0021 UI-DEC-0045 UI-DEC-0144 UI-DEC-0145 |
-| DK-0015 | 今の決め事 | 2026-12-11 | 2026-12-14 | 作る道具 | [architecture/stack.md](architecture/stack.md) |  |
-| DK-0016 | 今の決め事 | 2026-12-11 | 2026-12-14 | 確かめる道具 | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0036@r4 DEV-DEC-0042 DEV-DEC-0055 |
+| DK-0015 | 今の決め事 | 2026-12-11 | 2026-12-15 | 作る道具 | [architecture/stack.md](architecture/stack.md) |  |
+| DK-0016 | 今の決め事 | 2026-12-11 | 2026-12-15 | 確かめる道具 | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0036@r4 DEV-DEC-0042 DEV-DEC-0055 |
 | DK-0017 | 今の決め事 | 2026-12-11 | 2026-12-14 | 作って配る道は、GitHub Actions と、承認つきの環境 | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0081 OPS-DEC-0028 SEC-DEC-0009 SEC-DEC-0011 SEC-DEC-0015 SEC-DEC-0016 SEC-DEC-0023 |
-| DK-0018 | 今の決め事 | 2026-12-11 | 2026-12-14 | 外の部品の入れ方 | [architecture/stack.md](architecture/stack.md) | SEC-DEC-0001 SEC-DEC-0003 |
+| DK-0018@r2 | 今の決め事 | 2026-12-11 | 2026-12-15 | 外の部品の入れ方 | [architecture/stack.md](architecture/stack.md) | SEC-DEC-0001 SEC-DEC-0003 |
 | DK-0019 | 今の決め事 | 2026-12-11 | 2026-12-14 | ライセンスは、署名する PC のアプリのファイルに入る部分だけ MIT | [architecture/repo-layout.md](architecture/repo-layout.md) | DEV-DEC-0056@r2 MEAS-DEC-0014 MEAS-DEC-0017 SEC-DEC-0019 |
 | DK-0020 | 今の決め事 | 2026-12-11 | 2026-12-13 | Knowledge は、サブモジュールの版を名指しして読む | [architecture/repo-layout.md](architecture/repo-layout.md) | DEV-DEC-0043 DEV-DEC-0047 |
 | DK-0021 | 今の決め事 | 2026-12-13 | 2026-12-14 | 公開のリポジトリへ出す前に、公開できない情報を自動で確かめる | [process/public-repo-guard.md](process/public-repo-guard.md) | DEV-DEC-0047 DEV-DEC-0053@r2 DEV-DEC-0081 SEC-DEC-0015 SEC-DEC-0022 |
@@ -36,3 +36,4 @@
 | DK-0028 | 今の決め事 | 2026-12-14 |  | main の保護が必須にする確かめは、まとめのジョブ。ジョブを足しても、GitHub の設定は変えない | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0081 SEC-DEC-0014 SEC-DEC-0015 SEC-DEC-0023 |
 | DK-0029 | 今の決め事 | 2026-12-14 | 2026-12-15 | JavaScript の確かめは、ワークスペースごとに書き、根の1つの命令で全部に走らせる | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0036@r4 DEV-DEC-0042 |
 | DK-0030 | 今の決め事 | 2026-12-15 |  | 録画の解析は、読んだコマの面を芯へ写して縮め、時刻はデコーダに渡したマイクロ秒をそのまま使う | [architecture/load-detect.md](architecture/load-detect.md) | DATA-DEC-0011@r3 DEV-DEC-0048 DEV-DEC-0080 DEV-DEC-0081 MEAS-DEC-0013 MEAS-DEC-0014 MEAS-DEC-0021 SEC-DEC-0014 |
+| DK-0031 | 今の決め事 | 2026-12-15 |  | 本体の Worker の形：Worker が先に受けるのは /api だけ。wrangler は、設定を名指しし、使い方の情報を送らずに走らせる | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0050@r2 OPS-DEC-0009 OPS-DEC-0010@r2 OPS-DEC-0022 OPS-DEC-0025 SEC-DEC-0014 SEC-DEC-0018 |

@@ -1,0 +1,26 @@
+import { api } from '@eliterundb/server/api';
+import { expect, expectTypeOf, test } from 'vitest';
+import { createApiClient } from './client.ts';
+
+test('窓口は、出どころを書かずに /api/ の下を呼ぶ（画面と同じ出どころ）', async () => {
+  const seen: string[] = [];
+  const client = createApiClient({
+    fetch: (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      seen.push(`${init?.method ?? 'GET'} ${url}`);
+      return Response.json({ status: 'ok' });
+    },
+  });
+  await client.api.health.$get();
+  expect(seen).toEqual(['GET /api/health']);
+});
+
+test('窓口の道と返る形は、サーバーの API の定義と合う', async () => {
+  // 要求を、ネットワークを通さずに、サーバーの API の振り分けへ直に渡す。
+  const client = createApiClient({ fetch: api.request });
+  const res = await client.api.health.$get();
+  expect(res.status).toBe(200);
+  const body = await res.json();
+  expectTypeOf(body).toEqualTypeOf<{ readonly status: 'ok' }>();
+  expect(body).toEqual({ status: 'ok' });
+});

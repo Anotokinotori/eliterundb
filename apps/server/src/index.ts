@@ -1,0 +1,6 @@
+// 本体の Worker の入口（DK-0008：Worker 1つに、画面の静的なファイルと API。形は DK-0031）。
+// 画面の静的なファイルは、Worker を動かさずに返る（wrangler.jsonc の assets）。この入口に届くのは、/api/ の下の要求だけ
+// （手元で確かめた。DK-0031）。それを、API の振り分けが答える（無い道は 404）。
+import { api } from './api.ts';
+
+export default api;
