@@ -9,4 +9,4 @@
   - Issue・PR・リリースの本文と、画面でまとめるマージのメッセージは、`node tools/guard/scan.mjs --text <ファイル>` で確かめてから出します。
   - 書いてはいけないものは、[Dev_knowledge/README.md](Dev_knowledge/README.md#書かないもの) にあります。
 - **任された範囲**：どこまでをオーナーに尋ねずに進め、どこでオーナーに確かめるかは、Knowledge の DEV-DEC-0081 と DEV-DEC-0054 が正です。
-- **確かめ**：`npm run check`（決定の追跡・Dev_knowledge の整合・公開できない情報）。
+- **確かめ**：`npm run check`（決定の追跡・Dev_knowledge の整合・公開できない情報・ライセンスの境目・CI の形）。Rust のコードを変えたら、`npm run check:rust`（整形・lint・試験・WebAssembly）も走らせます。

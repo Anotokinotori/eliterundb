@@ -33,3 +33,4 @@
 | DK-0025 | 今の決め事 | 2026-12-14 |  | 判定の芯は、縮めた画面の明るさと整数の時刻を受け、整数で計算する | [architecture/load-detect.md](architecture/load-detect.md) | DEV-DEC-0048 DEV-DEC-0056@r2 DEV-DEC-0080 MEAS-DEC-0009 MEAS-DEC-0012 MEAS-DEC-0013 MEAS-DEC-0014 MEAS-DEC-0023 |
 | DK-0026 | 今の決め事 | 2026-12-14 |  | CI は、変わった場所で絞らずに毎回全部を走らせる。Rust は rust-toolchain.toml の版で確かめる | [architecture/stack.md](architecture/stack.md) | SEC-DEC-0001 SEC-DEC-0014 |
 | DK-0027 | 今の決め事 | 2026-12-14 |  | ライセンスの境目は、道具で確かめる。道具が読めない種類のファイルは通さない | [architecture/repo-layout.md](architecture/repo-layout.md) | DEV-DEC-0056@r2 MEAS-DEC-0014 SEC-DEC-0011 |
+| DK-0028 | 今の決め事 | 2026-12-14 |  | main の保護が必須にする確かめは、まとめのジョブ。ジョブを足しても、GitHub の設定は変えない | [architecture/stack.md](architecture/stack.md) | DEV-DEC-0081 SEC-DEC-0014 SEC-DEC-0015 |

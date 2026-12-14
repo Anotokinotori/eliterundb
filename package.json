@@ -8,11 +8,12 @@
   },
   "scripts": {
     "prepare": "node tools/guard/scan.mjs --install",
-    "check": "npm run check:traceability && npm run check:dev-knowledge && npm run check:guard && npm run check:license",
+    "check": "npm run check:traceability && npm run check:dev-knowledge && npm run check:guard && npm run check:license && npm run check:ci",
     "check:traceability": "node tools/traceability/check.mjs",
     "check:dev-knowledge": "node tools/dev-knowledge/check.mjs",
     "check:guard": "node tools/guard/scan.mjs --all",
     "check:license": "node tools/license/check.mjs",
+    "check:ci": "node tools/ci/check.mjs",
     "check:rust": "cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked && cargo build --release -p erd-load-detect-wasm --target wasm32-unknown-unknown --locked && node tools/wasm/check.mjs",
     "guard:install": "node tools/guard/scan.mjs --install",
     "guard:doctor": "node tools/guard/scan.mjs --doctor",

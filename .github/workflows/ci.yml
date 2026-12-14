@@ -2,6 +2,7 @@ name: CI
 
 # どのブランチ・タグへ送ったときも走らせる（PR を作らないブランチやタグも、公開されるため）。
 # 変わった場所で、走るジョブを絞らない（DK-0026）。
+# ジョブを足すときは、いちばん下のまとめのジョブ（gate）の needs にも足す。この形は tools/ci/check.mjs が確かめる（DK-0028）。
 on:
   pull_request:
   push:
@@ -26,6 +27,8 @@ jobs:
           node-version-file: .nvmrc
       - run: node tools/traceability/check.mjs
       - run: node tools/dev-knowledge/check.mjs
+      # このファイルの形（ジョブを足したら、いちばん下のまとめのジョブの needs にも足してあるか。DK-0028）。
+      - run: node tools/ci/check.mjs
 
   guard:
     name: 公開できない情報が入っていないか
@@ -69,3 +72,29 @@ jobs:
         run: npm run check:rust
       - name: ライセンスの境目（DK-0027）
         run: node tools/license/check.mjs --require-cargo
+
+  # ほかの全部のジョブの結果を、1つにまとめる。main の保護は、このジョブの名前を必須にしている（DK-0028）。
+  # if: always() が要る：外すと、ほかのジョブが落ちたときに、このジョブは飛ばされ、GitHub は飛ばされた必須の確かめを「通った」と数える。
+  # この塊は、tools/ci/workflow.mjs の決まった形と、1字も違わないように書く（違うと、道具が止める）。
+  gate:
+    name: CI の全部が通ったか
+    if: always()
+    needs: [records, guard, rust]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: どのジョブも成功か（落ちた・飛ばされた・取り消されたものが1つでもあれば止める）
+        shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          set -f
+          echo "$NEEDS"
+          n=0
+          for r in $RESULTS; do
+            [[ "$r" == "success" ]] || { echo "成功でないジョブがあります（${RESULTS}）"; exit 1; }
+            n=$((n + 1))
+          done
+          [[ "$n" -eq 3 ]] || { echo "ジョブの結果が 3 個ではありません（${n} 個）"; exit 1; }
+          echo "全部のジョブが成功しました（${RESULTS}）"
