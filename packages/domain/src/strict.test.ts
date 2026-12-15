@@ -2,7 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { recordCategorySchema, recordRulesSchema } from './category.ts';
+import { runnerNameSchema } from './name.ts';
+import { publicRouteSchema, publicRouteVersionSchema } from './publicRoute.ts';
 import { publishChoicesSchema, recordContentSchema, submittedRecordSchema } from './record.ts';
+import { referenceSegmentSchema } from './reference.ts';
 import { artifactScanSchema, characterEquipmentSchema, enteredArtifactSchema, ownedCharacterSchema } from './roster.ts';
 import { routeDraftSchema, routeSchema, routeVersionSchema } from './route.ts';
 import { runSchema } from './run.ts';
@@ -240,6 +243,15 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
       description: null,
     },
   ],
+  ['公開ルートの見出し', publicRouteSchema, { id: ID.a, name: 'いつものルート', reuse: true }],
+  ['公開ルートの版', publicRouteVersionSchema, { id: ID.b, route: ID.a, stops: STOPS }],
+  [
+    '参考区間',
+    referenceSegmentSchema,
+    { id: ID.d, from: 'public', route: ID.a, version: ID.b, first: 1, last: 3, note: '北の崖を、先に回る。\n3区間目と入れ替える。', createdAt: CREATED },
+  ],
+  ['参考区間（メモ無し）', referenceSegmentSchema, { id: ID.d, from: 'own', route: ID.a, version: ID.b, first: 0, last: 0, note: null, createdAt: CREATED }],
+  ['走者の名前', runnerNameSchema, { ja: 'かなで', romaji: 'Kanade' }],
 ];
 
 type Path = readonly (string | number)[];

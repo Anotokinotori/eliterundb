@@ -71,7 +71,7 @@ export type SplitsSource = z.infer<typeof splitsSourceSchema>;
  * - `loadExcludedMs`：ロード除外タイム（参考の値）。出さない・出せないときは null。
  * - `video`：動画。
  * - `team`：編成。分からなければ null。「聖遺物」を出さないときは、キャラ・凸・武器と精錬だけ。
- * - `route`：使ったルートの版。出さないときは null。
+ * - `route`：使ったルートの版。公開ルートの版を、番号で指す（DK-0047）。出さないときは null。
  * - `tsurumi`：その走りが使った、鶴観の配置。出さないときと、鶴観に入っていない走りは null。
  * - `description`：本人が書く説明。無ければ null。
  */

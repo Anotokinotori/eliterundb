@@ -37,8 +37,12 @@ export type RunId = z.infer<typeof runIdSchema>;
 export const enteredArtifactIdSchema = idSchema<'EnteredArtifactId'>();
 export type EnteredArtifactId = z.infer<typeof enteredArtifactIdSchema>;
 
+/** 参考区間の ID。 */
+export const referenceSegmentIdSchema = idSchema<'ReferenceSegmentId'>();
+export type ReferenceSegmentId = z.infer<typeof referenceSegmentIdSchema>;
+
 /** 新しい ID を作る。種類は、受け取る側の型で決まる。 */
-export function newId<Id extends RouteId | RouteVersionId | RouteDraftId | RunId | EnteredArtifactId>(): Id {
+export function newId<Id extends RouteId | RouteVersionId | RouteDraftId | RunId | EnteredArtifactId | ReferenceSegmentId>(): Id {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   // v4 の印（13桁目が 4、17桁目が 8・9・a・b）を付ける。
   bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;

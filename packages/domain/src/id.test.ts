@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  enteredArtifactIdSchema,
   newId,
+  referenceSegmentIdSchema,
   routeDraftIdSchema,
   routeIdSchema,
   routeVersionIdSchema,
@@ -17,6 +19,8 @@ const schemas = [
   ['ルートの版', routeVersionIdSchema],
   ['下書き', routeDraftIdSchema],
   ['実走', runIdSchema],
+  ['手で入れた聖遺物', enteredArtifactIdSchema],
+  ['参考区間', referenceSegmentIdSchema],
 ] as const;
 
 // 4つめの組の先頭（variant）が 8・9・a・b の、どれも v4。

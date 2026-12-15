@@ -45,7 +45,8 @@ export const viaStopSchema = z.strictObject({
 export const routeStopSchema = z.discriminatedUnion('kind', [warpStopSchema, enemyGroupStopSchema, viaStopSchema]);
 export type RouteStop = z.infer<typeof routeStopSchema>;
 
-const routeStopsSchema = z.array(routeStopSchema).max(ROUTE_LIMITS.stops);
+/** 点の列。 */
+export const routeStopsSchema = z.array(routeStopSchema).max(ROUTE_LIMITS.stops);
 
 /** ルートと、その版を指す。 */
 export const routeVersionRefSchema = z.strictObject({
