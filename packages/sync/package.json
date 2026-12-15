@@ -1,0 +1,22 @@
+{
+  "name": "@eliterundb/sync",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --project tsconfig.json && tsc --project tsconfig.src.json",
+    "build": "node --eval \"\"",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@eliterundb/domain": "*",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}

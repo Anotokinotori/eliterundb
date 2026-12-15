@@ -1,0 +1,1083 @@
+import { describe, expect, it } from 'vitest';
+import { removeLocal, settle, writeLocal } from './device.ts';
+import type { MemoryDevice } from './memory.ts';
+import { edit, incoming, outgoing, serve } from './memory.ts';
+import { applyBatch, newServerMeta } from './server.ts';
+import {
+  ROOMY,
+  TEST_KINDS,
+  alive,
+  effects,
+  exchange,
+  item,
+  newWorld,
+  pass,
+  remove,
+  restore,
+  settleAll,
+  stored,
+  write,
+  type Note,
+  type Sight,
+  type Tally,
+  type World,
+} from './testing.ts';
+import { SYNC_LIMITS, syncRequestSchema } from './wire.ts';
+
+// 端末 N 台とサーバーの、筋書き（DK-0052〜DK-0055）。
+const N = (id: string, over: Partial<Note> = {}): Note => ({ id, title: 't', body: 'b', tags: [], ...over });
+const sight = (level: number, observedAt: number, origin: Sight['origin'] = 'imported'): Sight => ({
+  name: 'hu',
+  origin,
+  observedAt,
+  level,
+});
+const tally = (entries: number[], owner = 'u'): Tally => ({ pool: 'p', owner, entries });
+const device = (world: World, index: number): MemoryDevice => world.devices[index] as MemoryDevice;
+
+/** 全部の端末が、同じ `note/a` を持っている所から始める。 */
+function shared(devices = 2): World {
+  const world = newWorld(devices);
+  write(world, 0, 'note', N('a'), 'a');
+  settleAll(world);
+  return world;
+}
+
+/** やりとりするが、答えのうち、続きの行だけは、まだ届かないことにする（行は、あとのやりとりで届く）。 */
+function exchangeWithoutRows(world: World, index: number): void {
+  const out = outgoing(world.kinds, device(world, index));
+  const served = serve(world.kinds, world.server, `device-${index}`, out.request, world.now, world.quota);
+  if (served.response.status !== 'ok') throw new Error(served.response.status);
+  world.server = served.server;
+  const answer = { ...served.response, rows: [], cursor: out.request.cursor, more: true };
+  world.devices[index] = incoming(world.kinds, out.device, out.request, answer);
+}
+
+/** やりとりの、送ってから返事を受けるまでのあいだに、手元で `during` をする。 */
+function exchangeWhile(world: World, index: number, during: () => void): void {
+  const out = outgoing(world.kinds, device(world, index));
+  world.devices[index] = out.device;
+  const served = serve(world.kinds, world.server, `device-${index}`, out.request, world.now, world.quota);
+  world.server = served.server;
+  during();
+  world.devices[index] = incoming(world.kinds, device(world, index), out.request, served.response);
+}
+
+/** 返事を待っている送り（ほかの1件）を作っておく。次のやりとりでは、いま手元にある変更は、送られない。 */
+function holdOutbox(world: World, index: number): void {
+  write(world, index, 'note', N('held'), 'held');
+  exchange(world, index, 'request');
+}
+
+function sameEverywhere(world: World): void {
+  settleAll(world);
+  for (const one of world.devices) expect(alive(one)).toEqual(stored(world.server));
+}
+
+describe('作る・直す', () => {
+  it('1台で作ったものが、もう1台に届く。送った端末は、受けた番号を覚えて、送るものが無くなる', () => {
+    const world = newWorld(2);
+    write(world, 0, 'note', N('a'), 'a');
+    expect(item(world, 0, 'note', 'a')).toMatchObject({ seq: 0, dirty: ['*'], known: false });
+    exchange(world, 0);
+    expect(item(world, 0, 'note', 'a')).toMatchObject({ seq: 1, own: {}, dirty: [], known: true });
+    exchange(world, 1);
+    expect(alive(device(world, 1))).toEqual({ 'note/a': N('a') });
+    expect(stored(world.server)).toEqual({ 'note/a': N('a') });
+    expect(world.server.meta.seq).toBe(1);
+  });
+
+  it('別々の項目を、2台で変えると、両方が残る', () => {
+    const world = shared();
+    write(world, 0, 'note', N('a', { title: 'A' }), 'a');
+    write(world, 1, 'note', N('a', { body: 'B', tags: ['x'] }), 'a');
+    exchange(world, 0);
+    exchange(world, 1);
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a', { title: 'A', body: 'B', tags: ['x'] }) });
+    for (const index of [0, 1]) {
+      expect(effects(world, index, 'stash')).toEqual([]);
+      expect(effects(world, index, 'notice')).toEqual([]);
+    }
+  });
+
+  it('同じ項目を、2台で変えると、先にサーバーへ届いた方が残る。負けた値は、退避に入り、知らせが出る', () => {
+    const world = shared();
+    write(world, 0, 'note', N('a', { title: 'zero' }), 'a');
+    write(world, 1, 'note', N('a', { title: 'one', body: 'B1' }), 'a');
+    exchange(world, 0);
+    exchange(world, 1);
+    // 負けたのは、ぶつかった項目だけ。別の項目は、入っている。
+    expect(alive(device(world, 1))).toEqual({ 'note/a': N('a', { title: 'zero', body: 'B1' }) });
+    expect(effects(world, 1, 'stash')).toEqual([
+      { type: 'stash', kind: 'note', id: 'a', value: { title: 'one' }, whole: false },
+    ]);
+    expect(effects(world, 1, 'notice')).toEqual([{ type: 'notice', kind: 'note', id: 'a', what: 'conflict' }]);
+    sameEverywhere(world);
+    expect(effects(world, 0, 'stash')).toEqual([]);
+    expect(effects(world, 0, 'notice')).toEqual([]);
+  });
+
+  it('同じ値に変えたのなら、ぶつからない。その上に、続けて書ける', () => {
+    const world = shared();
+    write(world, 0, 'note', N('a', { title: 'same' }), 'a');
+    write(world, 1, 'note', N('a', { title: 'same' }), 'a');
+    exchange(world, 0);
+    const seq = world.server.meta.seq;
+    exchange(world, 1);
+    expect(world.server.meta.seq).toBe(seq);
+    expect(effects(world, 1, 'notice')).toEqual([]);
+    expect(item(world, 1, 'note', 'a')).toMatchObject({ dirty: [], seq });
+    write(world, 1, 'note', N('a', { title: 'next' }), 'a');
+    exchange(world, 1);
+    expect(effects(world, 1, 'notice')).toEqual([]);
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a', { title: 'next' }) });
+  });
+
+  it('自分が入れた項目の上には、その姿を受け取る前でも、続けて書ける。見ていない項目の上には、書けない', () => {
+    const world = shared();
+    write(world, 1, 'note', N('a', { body: 'other' }), 'a');
+    exchange(world, 1);
+    // 端末0は、body の変更を、まだ見ていない。答えだけを受け取り、続きの行は、あとで届くとする。
+    const first = outgoing(TEST_KINDS, edit(TEST_KINDS, device(world, 0), 'note', 'a', N('a', { title: 'one' })));
+    const served = serve(TEST_KINDS, world.server, 'device-0', first.request, world.now, ROOMY);
+    if (served.response.status !== 'ok') throw new Error(served.response.status);
+    world.server = served.server;
+    const answer = { ...served.response, rows: [], cursor: first.request.cursor, more: true };
+    const acked = incoming(TEST_KINDS, first.device, first.request, answer);
+    expect(acked.items.get('note/a')).toMatchObject({ seq: 1, own: { title: 3 }, dirty: [] });
+    world.devices[0] = edit(TEST_KINDS, acked, 'note', 'a', N('a', { title: 'two', body: 'mine' }));
+    exchange(world, 0);
+    // title は、自分の変更の続きなので、入る。body は、見ていない変更があったので、負ける。
+    expect(stored(world.server)).toEqual({ 'note/a': N('a', { title: 'two', body: 'other' }) });
+    expect(effects(world, 0, 'stash')).toEqual([
+      { type: 'stash', kind: 'note', id: 'a', value: { body: 'mine' }, whole: false },
+    ]);
+    sameEverywhere(world);
+  });
+
+  it('送ってから、返事を受ける前に、さらに直した分は、残っていて、次に送る', () => {
+    const world = shared(1);
+    const out = outgoing(TEST_KINDS, edit(TEST_KINDS, device(world, 0), 'note', 'a', N('a', { title: 'one' })));
+    const served = serve(TEST_KINDS, world.server, 'device-0', out.request, world.now, ROOMY);
+    world.server = served.server;
+    const edited = edit(TEST_KINDS, out.device, 'note', 'a', N('a', { title: 'two', body: 'B' }));
+    world.devices[0] = incoming(TEST_KINDS, edited, out.request, served.response);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a', { title: 'one' }) });
+    expect(alive(device(world, 0))).toEqual({ 'note/a': N('a', { title: 'two', body: 'B' }) });
+    expect(item(world, 0, 'note', 'a')?.dirty.toSorted()).toEqual(['body', 'title']);
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a', { title: 'two', body: 'B' }) });
+    expect(effects(world, 0, 'notice')).toEqual([]);
+  });
+
+  it('要求を作ったあとで、台帳が変わっていたら、その答えは使わない', () => {
+    const world = shared(1);
+    const out = outgoing(TEST_KINDS, device(world, 0));
+    const served = serve(TEST_KINDS, world.server, 'device-0', out.request, world.now, ROOMY);
+    const moved = { ...out.device, meta: { ...out.device.meta, cursor: 0 } };
+    expect(incoming(TEST_KINDS, moved, out.request, served.response).meta).toEqual(moved.meta);
+  });
+});
+
+describe('返事が届かないとき', () => {
+  it('同じ送りを送り直しても、2回は入らない。端末は、いまの姿から、入ったことを知る', () => {
+    const world = shared(1);
+    write(world, 0, 'note', N('a', { title: 'A' }), 'a');
+    write(world, 0, 'note', N('b'), 'b');
+    expect(exchange(world, 0, 'response')).toBeNull();
+    const seq = world.server.meta.seq;
+    expect(seq).toBe(3);
+    expect(device(world, 0).meta.pending?.changes.length).toBe(2);
+    exchange(world, 0);
+    expect(world.server.meta.seq).toBe(seq);
+    expect(device(world, 0).meta.pending).toBeNull();
+    expect(item(world, 0, 'note', 'a')).toMatchObject({ dirty: [], known: true });
+    expect(item(world, 0, 'note', 'b')).toMatchObject({ dirty: [], known: true });
+    expect(effects(world, 0, 'notice')).toEqual([]);
+    sameEverywhere(world);
+  });
+
+  it('要求が届かなかったときも、同じ番号で、送り直す', () => {
+    const world = shared(1);
+    write(world, 0, 'note', N('a', { title: 'A' }), 'a');
+    exchange(world, 0, 'request');
+    const batch = device(world, 0).meta.pending?.batch;
+    exchange(world, 0, 'request');
+    expect(device(world, 0).meta.pending?.batch).toBe(batch);
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a', { title: 'A' }) });
+  });
+
+  it('送り直すまでのあいだに、ほかの端末が書き換えていたら、手元の値は、退避に入る', () => {
+    const world = shared();
+    write(world, 0, 'note', N('a', { title: 'zero' }), 'a');
+    exchange(world, 0, 'response');
+    exchange(world, 1);
+    write(world, 1, 'note', N('a', { title: 'one' }), 'a');
+    exchange(world, 1);
+    exchange(world, 0);
+    expect(alive(device(world, 0))).toEqual({ 'note/a': N('a', { title: 'one' }) });
+    expect(effects(world, 0, 'stash')).toEqual([
+      { type: 'stash', kind: 'note', id: 'a', value: { title: 'zero' }, whole: false },
+    ]);
+    sameEverywhere(world);
+  });
+
+  it('上限で入らなかった送りの返事が届かなくても、送らないままには、ならない', () => {
+    const world = newWorld(1, TEST_KINDS, { totalBytes: 120, itemBytes: 10_000 });
+    write(world, 0, 'note', N('a'), 'a');
+    exchange(world, 0);
+    write(world, 0, 'note', N('b', { body: 'x'.repeat(200) }), 'b');
+    exchange(world, 0, 'response');
+    exchange(world, 0);
+    // 送り直しの答えには、入ったかどうかが無い。サーバーに無いので、送るものとして残す。
+    expect(item(world, 0, 'note', 'b')).toMatchObject({ dirty: ['*'], known: false });
+    world.quota = ROOMY;
+    sameEverywhere(world);
+    expect(Object.keys(stored(world.server))).toEqual(['note/a', 'note/b']);
+  });
+});
+
+describe('消す・戻す', () => {
+  it('消すと、ほかの端末でも消えて、どちらの端末でも、ごみ箱に入る', () => {
+    const world = shared();
+    remove(world, 0, 'note', 'a');
+    exchange(world, 0);
+    exchange(world, 1);
+    expect(alive(device(world, 1))).toEqual({});
+    expect(effects(world, 0, 'trash')).toEqual([{ type: 'trash', kind: 'note', id: 'a', value: N('a'), why: 'here' }]);
+    expect(effects(world, 1, 'trash')).toEqual([
+      { type: 'trash', kind: 'note', id: 'a', value: N('a'), why: 'elsewhere' },
+    ]);
+    expect(effects(world, 1, 'notice')).toEqual([]);
+    expect(stored(world.server)).toEqual({});
+  });
+
+  it('消そうとしたものが、知らないあいだに直されていたら、消すのを取りやめて、知らせる', () => {
+    const world = shared();
+    write(world, 1, 'note', N('a', { title: 'one' }), 'a');
+    exchange(world, 1);
+    remove(world, 0, 'note', 'a');
+    exchange(world, 0);
+    expect(alive(device(world, 0))).toEqual({ 'note/a': N('a', { title: 'one' }) });
+    expect(effects(world, 0, 'notice')).toEqual([{ type: 'notice', kind: 'note', id: 'a', what: 'kept' }]);
+    expect(item(world, 0, 'note', 'a')).toMatchObject({ dirty: [] });
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a', { title: 'one' }) });
+  });
+
+  it('消されたものを、消されたと知らない端末が直しても、戻らない。直した中身は、ごみ箱に入り、知らせが出る', () => {
+    const world = shared();
+    remove(world, 0, 'note', 'a');
+    exchange(world, 0);
+    write(world, 1, 'note', N('a', { title: 'one' }), 'a');
+    exchange(world, 1);
+    expect(alive(device(world, 1))).toEqual({});
+    expect(effects(world, 1, 'trash')).toEqual([
+      { type: 'trash', kind: 'note', id: 'a', value: N('a', { title: 'one' }), why: 'gone' },
+    ]);
+    expect(effects(world, 1, 'notice')).toEqual([{ type: 'notice', kind: 'note', id: 'a', what: 'gone' }]);
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({});
+  });
+
+  it('消されたのを見たうえで、ごみ箱から戻すと、ほかの端末にも戻る', () => {
+    const world = shared();
+    remove(world, 0, 'note', 'a');
+    settleAll(world);
+    write(world, 1, 'note', N('a', { title: 'back' }), 'a');
+    exchange(world, 1);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a', { title: 'back' }) });
+    sameEverywhere(world);
+    expect(effects(world, 0, 'notice')).toEqual([]);
+    expect(effects(world, 1, 'notice')).toEqual([]);
+  });
+
+  it('自分で消して、返事を受ける前に戻しても、戻る', () => {
+    const world = shared();
+    remove(world, 0, 'note', 'a');
+    exchange(world, 0, 'response');
+    expect(stored(world.server)).toEqual({});
+    write(world, 0, 'note', N('a', { title: 'again' }), 'a');
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a', { title: 'again' }) });
+    expect(effects(world, 0, 'notice')).toEqual([]);
+  });
+
+  it('作ってすぐ消すと、送る前なら、何も送らない。作る送りが出たあとなら、次の送りで、サーバーからも消える', () => {
+    const world = newWorld(2);
+    write(world, 0, 'note', N('a'), 'a');
+    remove(world, 0, 'note', 'a');
+    exchange(world, 0);
+    expect(world.server.meta.seq).toBe(0);
+    expect(item(world, 0, 'note', 'a')).toBeUndefined();
+
+    write(world, 0, 'note', N('b'), 'b');
+    exchange(world, 0, 'response');
+    remove(world, 0, 'note', 'b');
+    expect(stored(world.server)).toEqual({ 'note/b': N('b') });
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({});
+    expect(effects(world, 0, 'notice')).toEqual([]);
+  });
+
+  it('サーバーに無いものを消しても、消した印を作らない', () => {
+    const request = { batch: 1, changes: [{ op: 'delete', kind: 'sight', id: 'hu', base: 0, own: {} }] } as const;
+    const applied = applyBatch(TEST_KINDS, newServerMeta('e0'), new Map(), 'd', request, 0, ROOMY);
+    expect(applied.written).toEqual([]);
+    expect(applied.results).toEqual([{ kind: 'sight', id: 'hu', outcome: 'applied', fieldSeq: {} }]);
+    expect(applied.meta.seq).toBe(0);
+  });
+});
+
+describe('長く離れた端末・戻したサーバー', () => {
+  it('消した印を掃除したあとで戻ってきた端末は、全部を受け取り直して、見比べる', () => {
+    const world = shared();
+    write(world, 0, 'note', N('b'), 'b');
+    write(world, 0, 'note', N('c'), 'c');
+    settleAll(world);
+    // 端末1が、離れる。そのあいだに、端末0が、a と c を消す。
+    remove(world, 0, 'note', 'a');
+    remove(world, 0, 'note', 'c');
+    exchange(world, 0);
+    // 決めた日数が過ぎるまでは、消した印を残す。
+    pass(world, SYNC_LIMITS.tombstoneDays - 1);
+    expect(world.server.meta.purged).toBe(0);
+    expect(world.server.items.size).toBe(3);
+    pass(world, 1);
+    exchange(world, 0);
+    expect(world.server.meta.purged).toBe(world.server.meta.seq);
+    expect(world.server.items.size).toBe(1);
+    // 端末0は、サーバーが印を掃除したと知って、消した覚えを捨てる。
+    expect(device(world, 0).items.size).toBe(1);
+
+    // 端末1は、そのあいだに、c を直し、d を作っていた。
+    write(world, 1, 'note', N('c', { title: 'mine' }), 'c');
+    write(world, 1, 'note', N('d'), 'd');
+    expect(exchange(world, 1)).toMatchObject({ status: 'resync', why: 'purged' });
+    sameEverywhere(world);
+    expect(Object.keys(stored(world.server))).toEqual(['note/b', 'note/d']);
+    // 消されたものは、ごみ箱へ。直していたものは、知らせも出る。
+    expect(effects(world, 1, 'trash')).toEqual([
+      { type: 'trash', kind: 'note', id: 'a', value: N('a'), why: 'elsewhere' },
+      { type: 'trash', kind: 'note', id: 'c', value: N('c', { title: 'mine' }), why: 'gone' },
+    ]);
+    expect(effects(world, 1, 'notice')).toEqual([{ type: 'notice', kind: 'note', id: 'c', what: 'gone' }]);
+  });
+
+  it('初めてつなぐ端末は、消した印が掃除済みでも、ふつうに受け取る', () => {
+    const world = shared(1);
+    remove(world, 0, 'note', 'a');
+    write(world, 0, 'note', N('b'), 'b');
+    exchange(world, 0);
+    pass(world, SYNC_LIMITS.tombstoneDays + 1);
+    world.devices.push(device(newWorld(1), 0));
+    world.last.push(null);
+    write(world, 1, 'note', N('z'), 'z');
+    expect(exchange(world, 1)).toMatchObject({ status: 'ok' });
+    sameEverywhere(world);
+    expect(Object.keys(stored(world.server))).toEqual(['note/b', 'note/z']);
+  });
+
+  it('サーバーを前の時点に戻したら、端末が、戻る前の中身を、送り直す', () => {
+    const world = shared();
+    const snapshot = world.server;
+    write(world, 0, 'note', N('a', { title: 'new' }), 'a');
+    write(world, 0, 'note', N('b'), 'b');
+    write(world, 0, 'note', N('gone'), 'gone');
+    settleAll(world);
+    remove(world, 1, 'note', 'gone');
+    settleAll(world);
+    const before = stored(world.server);
+    expect(before).toEqual({ 'note/a': N('a', { title: 'new' }), 'note/b': N('b') });
+
+    restore(world, snapshot);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a') });
+    expect(exchange(world, 1)).toMatchObject({ status: 'resync', why: 'epoch', restoredAt: snapshot.meta.seq });
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual(before);
+    for (const index of [0, 1]) {
+      expect(effects(world, index, 'stash')).toEqual([]);
+      expect(effects(world, index, 'notice')).toEqual([]);
+    }
+  });
+
+  it('戻したあと、2台の写しが食い違っていたら、先に送り直した方が残り、あとの方は、退避に入る', () => {
+    const world = shared();
+    const snapshot = world.server;
+    write(world, 0, 'note', N('a', { title: 'older' }), 'a');
+    settleAll(world);
+    write(world, 0, 'note', N('a', { title: 'newer' }), 'a');
+    exchange(world, 0);
+    restore(world, snapshot);
+    // 古い写しを持つ端末1が、先に送り直す。
+    exchange(world, 1);
+    exchange(world, 1);
+    exchange(world, 1);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a', { title: 'older' }) });
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a', { title: 'older' }) });
+    expect(effects(world, 0, 'stash')).toEqual([
+      { type: 'stash', kind: 'note', id: 'a', value: { title: 'newer' }, whole: false },
+    ]);
+    expect(effects(world, 0, 'notice')).toEqual([{ type: 'notice', kind: 'note', id: 'a', what: 'conflict' }]);
+    expect(effects(world, 1, 'stash')).toEqual([]);
+  });
+
+  it('戻した先で、消したはずのものが生きていたら、消したことも、送り直す', () => {
+    const world = shared();
+    write(world, 0, 'note', N('b'), 'b');
+    settleAll(world);
+    const snapshot = world.server;
+    remove(world, 1, 'note', 'b');
+    settleAll(world);
+    restore(world, snapshot);
+    expect(Object.keys(stored(world.server))).toEqual(['note/a', 'note/b']);
+    sameEverywhere(world);
+    expect(Object.keys(stored(world.server))).toEqual(['note/a']);
+  });
+
+  it('知らない世代の端末は、全部を、サーバーが知らないものとして、見比べる', () => {
+    const world = shared();
+    const snapshot = world.server;
+    write(world, 0, 'note', N('a', { title: 'mine' }), 'a');
+    write(world, 0, 'note', N('b'), 'b');
+    exchange(world, 0);
+    // 世代の記録が、つながっていない写し。
+    world.server = { meta: { ...snapshot.meta, epoch: 'other', lineage: {} }, items: snapshot.items };
+    expect(exchange(world, 0)).toMatchObject({ status: 'resync', why: 'epoch', restoredAt: 0 });
+    settleAll(world);
+    // 作ったものは、戻る。ぶつかった項目は、先にあった方が残り、手元の値は、退避に入る。
+    expect(stored(world.server)).toEqual({ 'note/a': N('a'), 'note/b': N('b') });
+    expect(alive(device(world, 0))).toEqual(stored(world.server));
+    expect(effects(world, 0, 'stash')).toEqual([
+      { type: 'stash', kind: 'note', id: 'a', value: { title: 'mine' }, whole: false },
+    ]);
+  });
+});
+
+describe('取り込み直せるもの・合わせるもの・変えないもの', () => {
+  it('取り込んだものは、あとで見た状態が残る。古い取り込みは、あとから届いても、置き換えず、退避もしない', () => {
+    const world = newWorld(2);
+    write(world, 0, 'sight', sight(80, 100), 'hu');
+    write(world, 1, 'sight', sight(90, 200), 'hu');
+    exchange(world, 0);
+    exchange(world, 1);
+    expect(stored(world.server)).toEqual({ 'sight/hu': sight(90, 200) });
+    sameEverywhere(world);
+
+    write(world, 1, 'sight', sight(95, 400), 'hu');
+    exchange(world, 1);
+    // 端末0は、400 の状態を見る前に、300 の状態を取り込んだ。
+    write(world, 0, 'sight', sight(70, 300), 'hu');
+    exchange(world, 0);
+    expect(alive(device(world, 0))).toEqual({ 'sight/hu': sight(95, 400) });
+    expect(effects(world, 0, 'stash')).toEqual([]);
+    expect(effects(world, 0, 'notice')).toEqual([]);
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'sight/hu': sight(95, 400) });
+
+    // 新しい状態を見たあとで、古い状態を取り込んでも、同じ。送り続けない。
+    write(world, 1, 'sight', sight(60, 350), 'hu');
+    exchange(world, 1);
+    expect(alive(device(world, 1))).toEqual({ 'sight/hu': sight(95, 400) });
+    expect(item(world, 1, 'sight', 'hu')).toMatchObject({ dirty: [] });
+    expect(effects(world, 1, 'stash')).toEqual([]);
+    expect(effects(world, 1, 'notice')).toEqual([]);
+    const batch = device(world, 1).meta.batch;
+    exchange(world, 1);
+    expect(device(world, 1).meta.batch).toBe(batch);
+  });
+
+  it('手で入れた変更は、丸ごとを1つとして、先に届いた方が残る', () => {
+    const world = newWorld(2);
+    write(world, 0, 'sight', sight(80, 100), 'hu');
+    settleAll(world);
+    write(world, 0, 'sight', sight(85, 100, 'entered'), 'hu');
+    write(world, 1, 'sight', sight(70, 100, 'entered'), 'hu');
+    exchange(world, 0);
+    exchange(world, 1);
+    expect(alive(device(world, 1))).toEqual({ 'sight/hu': sight(85, 100, 'entered') });
+    expect(effects(world, 1, 'stash')).toEqual([
+      { type: 'stash', kind: 'sight', id: 'hu', value: sight(70, 100, 'entered'), whole: true },
+    ]);
+    expect(effects(world, 1, 'notice')).toEqual([{ type: 'notice', kind: 'sight', id: 'hu', what: 'conflict' }]);
+    sameEverywhere(world);
+  });
+
+  it('祈願は、2台の取り込みが、合わさる', () => {
+    const world = newWorld(2);
+    write(world, 0, 'tally', tally([1, 2]), 'p');
+    write(world, 1, 'tally', tally([2, 3]), 'p');
+    exchange(world, 0);
+    exchange(world, 1);
+    expect(stored(world.server)).toEqual({ 'tally/p': tally([1, 2, 3]) });
+    expect(alive(device(world, 1))).toEqual({ 'tally/p': tally([1, 2, 3]) });
+    sameEverywhere(world);
+    // もう入っている分だけを送っても、何も変わらない。
+    const seq = world.server.meta.seq;
+    write(world, 0, 'tally', tally([1, 2]), 'p');
+    sameEverywhere(world);
+    expect(world.server.meta.seq).toBe(seq);
+    expect(stored(world.server)).toEqual({ 'tally/p': tally([1, 2, 3]) });
+    for (const index of [0, 1]) expect(effects(world, index, 'notice')).toEqual([]);
+  });
+
+  it('合わせられない祈願は、先に届いた方が残り、あとの方は、退避に入る', () => {
+    const world = newWorld(2);
+    write(world, 0, 'tally', tally([1, 2]), 'p');
+    write(world, 1, 'tally', tally([9], 'someone-else'), 'p');
+    exchange(world, 0);
+    exchange(world, 1);
+    expect(alive(device(world, 1))).toEqual({ 'tally/p': tally([1, 2]) });
+    expect(effects(world, 1, 'stash')).toEqual([
+      { type: 'stash', kind: 'tally', id: 'p', value: tally([9], 'someone-else'), whole: true },
+    ]);
+    expect(effects(world, 1, 'notice')).toEqual([{ type: 'notice', kind: 'tally', id: 'p', what: 'conflict' }]);
+    sameEverywhere(world);
+
+    // 先に届いたものを見たうえで、合わせられないものに替えても、同じ（替えるなら、消してから、作り直す）。
+    write(world, 0, 'tally', tally([7], 'another'), 'p');
+    exchange(world, 0);
+    expect(alive(device(world, 0))).toEqual({ 'tally/p': tally([1, 2]) });
+    expect(effects(world, 0, 'stash')).toEqual([
+      { type: 'stash', kind: 'tally', id: 'p', value: tally([7], 'another'), whole: true },
+    ]);
+    expect(effects(world, 0, 'notice')).toEqual([{ type: 'notice', kind: 'tally', id: 'p', what: 'conflict' }]);
+    remove(world, 0, 'tally', 'p');
+    write(world, 0, 'tally', tally([7], 'another'), 'p');
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'tally/p': tally([7], 'another') });
+  });
+
+  it('変えない種類は、見たうえで変えた中身を断る。断られた1件は、本人が直すまで送らない', () => {
+    const world = newWorld(2);
+    write(world, 0, 'seal', { id: 's', text: 'x' }, 's');
+    settleAll(world);
+    const seq = world.server.meta.seq;
+    write(world, 1, 'seal', { id: 's', text: 'y' }, 's');
+    exchange(world, 1);
+    expect(world.server.meta.seq).toBe(seq);
+    expect(item(world, 1, 'seal', 's')).toMatchObject({ rejected: 'frozen', dirty: ['*'] });
+    expect(effects(world, 1, 'notice')).toEqual([{ type: 'notice', kind: 'seal', id: 's', what: 'rejected' }]);
+    const batch = device(world, 1).meta.batch;
+    exchange(world, 1);
+    expect(device(world, 1).meta.batch).toBe(batch);
+    // 直したら、また送る（同じ中身なら、通る）。
+    write(world, 1, 'seal', { id: 's', text: 'x' }, 's');
+    expect(item(world, 1, 'seal', 's')).toMatchObject({ rejected: null });
+    sameEverywhere(world);
+    expect(world.server.meta.seq).toBe(seq);
+  });
+});
+
+describe('変えないものを、2台が、同じ ID で作ったとき', () => {
+  it('先に届いた方が残り、あとの方は、退避に入る（断られた印は、付かない）', () => {
+    const world = newWorld(2);
+    write(world, 0, 'seal', { id: 's', text: 'x' }, 's');
+    write(world, 1, 'seal', { id: 's', text: 'y' }, 's');
+    exchange(world, 0);
+    exchange(world, 1);
+    expect(item(world, 1, 'seal', 's')).toMatchObject({ value: { id: 's', text: 'x' }, dirty: [], rejected: null });
+    expect(effects(world, 1, 'stash')).toEqual([
+      { type: 'stash', kind: 'seal', id: 's', value: { id: 's', text: 'y' }, whole: true },
+    ]);
+    expect(effects(world, 1, 'notice')).toEqual([{ type: 'notice', kind: 'seal', id: 's', what: 'conflict' }]);
+    sameEverywhere(world);
+  });
+
+  it('断られた1件が、あとから届いた行に負けたら、断られた印も、消える', () => {
+    const world = newWorld(2);
+    write(world, 0, 'range', { id: 'r', low: 0, high: 9 }, 'r');
+    // 端末1は、形に合わないものを作って、断られる。
+    write(world, 1, 'range', { id: 'r', low: 5, high: 1 }, 'r');
+    exchange(world, 1);
+    expect(item(world, 1, 'range', 'r')).toMatchObject({ rejected: 'shape' });
+    exchange(world, 0);
+    exchange(world, 1);
+    expect(item(world, 1, 'range', 'r')).toMatchObject({ value: { id: 'r', low: 0, high: 9 }, dirty: [], rejected: null });
+    sameEverywhere(world);
+  });
+});
+
+describe('形と上限', () => {
+  it('別々の項目の変更を合わせた1件が、形の確かめを通らなければ、あとから届いた方が、丸ごと負ける', () => {
+    const world = newWorld(2);
+    write(world, 0, 'range', { id: 'r', low: 0, high: 10 }, 'r');
+    settleAll(world);
+    write(world, 0, 'range', { id: 'r', low: 8, high: 10 }, 'r');
+    write(world, 1, 'range', { id: 'r', low: 0, high: 5 }, 'r');
+    exchange(world, 0);
+    exchange(world, 1);
+    expect(stored(world.server)).toEqual({ 'range/r': { id: 'r', low: 8, high: 10 } });
+    expect(alive(device(world, 1))).toEqual(stored(world.server));
+    expect(effects(world, 1, 'stash')).toEqual([
+      { type: 'stash', kind: 'range', id: 'r', value: { high: 5 }, whole: false },
+    ]);
+    expect(effects(world, 1, 'notice')).toEqual([{ type: 'notice', kind: 'range', id: 'r', what: 'conflict' }]);
+    sameEverywhere(world);
+  });
+
+  it('見たうえで送った中身が、形に合わなければ、断る。端末は、本人が直すまで、送らない', () => {
+    const world = newWorld(1);
+    write(world, 0, 'range', { id: 'r', low: 5, high: 1 }, 'r');
+    exchange(world, 0);
+    expect(world.server.meta.seq).toBe(0);
+    expect(item(world, 0, 'range', 'r')).toMatchObject({ rejected: 'shape', dirty: ['*'] });
+    write(world, 0, 'range', { id: 'other', low: 0, high: 1 }, 'r');
+    exchange(world, 0);
+    expect(item(world, 0, 'range', 'r')).toMatchObject({ rejected: 'shape' });
+    write(world, 0, 'range', { id: 'r', low: 0, high: 1 }, 'r');
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'range/r': { id: 'r', low: 0, high: 1 } });
+  });
+
+  it('知らない種類・一部だけの送り・大きすぎる1件は、断る', () => {
+    const head = { base: 0, own: {} };
+    const request = {
+      batch: 1,
+      changes: [
+        { op: 'put', kind: 'ghost', id: 'x', ...head, whole: true, fields: { id: 'x' } },
+        { op: 'delete', kind: 'constructor', id: 'x', ...head },
+        { op: 'put', kind: 'seal', id: 's', ...head, whole: false, fields: { text: 'x' } },
+        { op: 'put', kind: 'note', id: 'a', ...head, whole: false, fields: { title: 'x' } },
+        { op: 'put', kind: 'note', id: 'big', ...head, whole: true, fields: N('big', { body: 'x'.repeat(500) }) },
+        { op: 'put', kind: 'note', id: 'ok', ...head, whole: true, fields: N('ok') },
+      ],
+    } as const;
+    const quota = { totalBytes: 10_000, itemBytes: 400 };
+    const applied = applyBatch(TEST_KINDS, newServerMeta('e0'), new Map(), 'd', request, 0, quota);
+    expect(applied.results.map((result) => (result.outcome === 'invalid' ? result.why : result.outcome))).toEqual([
+      'kind',
+      'kind',
+      'partial',
+      'gone',
+      'size',
+      'applied',
+    ]);
+    expect(applied.written.map((written) => written.id)).toEqual(['ok']);
+  });
+
+  it('保存量の上限を越えて大きくなる変更は、入らない。消す変更は通り、空いたら、入る', () => {
+    const world = newWorld(2, TEST_KINDS, { totalBytes: 300, itemBytes: 10_000 });
+    write(world, 0, 'note', N('a', { body: 'x'.repeat(150) }), 'a');
+    write(world, 0, 'note', N('b', { body: 'y'.repeat(150) }), 'b');
+    expect(exchange(world, 0)).toMatchObject({ status: 'quota' });
+    expect(Object.keys(stored(world.server))).toEqual(['note/a']);
+    expect(item(world, 0, 'note', 'b')).toMatchObject({ dirty: ['*'], rejected: null });
+    expect(effects(world, 0, 'quota').length).toBe(1);
+    // 端末には、残っている（消さない）。
+    expect(Object.keys(alive(device(world, 0)))).toEqual(['note/a', 'note/b']);
+    remove(world, 0, 'note', 'a');
+    sameEverywhere(world);
+    expect(Object.keys(stored(world.server))).toEqual(['note/b']);
+    expect(world.server.meta.bytes).toBe(JSON.stringify(N('b', { body: 'y'.repeat(150) })).length);
+  });
+
+  it('データの形の版が違う相手とは、やりとりしない', () => {
+    const world = shared(1);
+    write(world, 0, 'note', N('a', { title: 'A' }), 'a');
+    const out = outgoing(TEST_KINDS, device(world, 0));
+    const request = { ...out.request, format: out.request.format + 1 };
+    const served = serve(TEST_KINDS, world.server, 'device-0', request, world.now, ROOMY);
+    expect(served.response).toEqual({ status: 'reload' });
+    expect(served.server).toBe(world.server);
+    const after = incoming(TEST_KINDS, out.device, out.request, served.response);
+    expect(after.effects.at(-1)).toEqual({ type: 'reload' });
+    expect(after.meta).toEqual(out.device.meta);
+  });
+
+  it('送りは、数と大きさで区切る。受け取りは、大きさで区切り、続きを取りに行く', () => {
+    const world = newWorld(2);
+    for (let index = 0; index < 60; index++) {
+      write(world, 0, 'note', N(`n${index}`, { body: 'x'.repeat(index < 30 ? 10 : 3000) }), `n${index}`);
+    }
+    const sizes: number[] = [];
+    const unsent = (): boolean => [...device(world, 0).items.values()].some((entry) => entry.dirty.length > 0);
+    for (let round = 0; round < 20 && unsent(); round++) {
+      const out = outgoing(TEST_KINDS, device(world, 0));
+      sizes.push(out.request.changes.length);
+      expect(syncRequestSchema.safeParse(out.request).success).toBe(true);
+      expect(JSON.stringify(out.request.changes).length).toBeLessThan(SYNC_LIMITS.pushBytes + 100);
+      exchange(world, 0);
+    }
+    // 小さい 30 件は、数で区切る（25 件）。大きいもの（1つ 3 KB あまり）は、大きさで区切る（10 件ずつ）。
+    expect(sizes).toEqual([SYNC_LIMITS.pushChanges, 15, 10, 10]);
+
+    const pages: number[] = [];
+    for (let round = 0; round < 20; round++) {
+      const response = exchange(world, 1);
+      if (response === null || response.status === 'reload' || response.status === 'resync') throw new Error('unexpected');
+      pages.push(response.rows.length);
+      expect(JSON.stringify(response.rows).length).toBeLessThan(SYNC_LIMITS.pullBytes + 4000);
+      if (!response.more) break;
+    }
+    expect(pages.length).toBeGreaterThan(2);
+    expect(pages.reduce((sum, size) => sum + size, 0)).toBe(60);
+    sameEverywhere(world);
+  });
+});
+
+describe('送ってから返事を受けるまでに、手元を変えたとき', () => {
+  it('作って、送ってから直した分は、項目ごとに送る', () => {
+    const world = newWorld(1);
+    write(world, 0, 'note', N('a'), 'a');
+    exchangeWhile(world, 0, () => write(world, 0, 'note', N('a', { title: 'later' }), 'a'));
+    expect(stored(world.server)).toEqual({ 'note/a': N('a') });
+    expect(item(world, 0, 'note', 'a')).toMatchObject({ dirty: ['title'], known: true });
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a', { title: 'later' }) });
+  });
+
+  it('丸ごとを1つとして扱う種類でも、送ってから直した分は、残っていて、次に送る', () => {
+    const world = newWorld(1);
+    write(world, 0, 'sight', sight(80, 100), 'hu');
+    settleAll(world);
+    write(world, 0, 'sight', sight(85, 100, 'entered'), 'hu');
+    exchangeWhile(world, 0, () => write(world, 0, 'sight', sight(86, 100, 'entered'), 'hu'));
+    expect(stored(world.server)).toEqual({ 'sight/hu': sight(85, 100, 'entered') });
+    expect(item(world, 0, 'sight', 'hu')).toMatchObject({ dirty: ['*'], value: sight(86, 100, 'entered') });
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'sight/hu': sight(86, 100, 'entered') });
+    expect(effects(world, 0, 'notice')).toEqual([]);
+  });
+
+  it('断られる送りの返事を受ける前に、本人が直していたら、断られた印を付けずに、直したものを送る', () => {
+    const world = newWorld(1);
+    write(world, 0, 'range', { id: 'r', low: 5, high: 1 }, 'r');
+    exchangeWhile(world, 0, () => write(world, 0, 'range', { id: 'r', low: 0, high: 1 }, 'r'));
+    expect(item(world, 0, 'range', 'r')).toMatchObject({ rejected: null, dirty: ['*'] });
+    expect(effects(world, 0, 'notice')).toEqual([]);
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'range/r': { id: 'r', low: 0, high: 1 } });
+  });
+});
+
+describe('行が、あとから届くとき', () => {
+  it('消したのをサーバーが受けたと知ったあとなら、消した印の行を受け取る前でも、戻せる', () => {
+    const world = shared();
+    remove(world, 0, 'note', 'a');
+    exchangeWithoutRows(world, 0);
+    expect(item(world, 0, 'note', 'a')).toMatchObject({ value: null, dirty: [], own: { '-': 2 } });
+    write(world, 0, 'note', N('a', { title: 'back' }), 'a');
+    exchange(world, 0);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a', { title: 'back' }) });
+    expect(effects(world, 0, 'notice')).toEqual([]);
+    sameEverywhere(world);
+  });
+
+  it('自分が入れた丸ごとの変更の上には、その行を受け取る前でも、続けて書ける', () => {
+    const world = newWorld(2);
+    write(world, 0, 'sight', sight(80, 100), 'hu');
+    settleAll(world);
+    write(world, 0, 'sight', sight(85, 100, 'entered'), 'hu');
+    exchangeWithoutRows(world, 0);
+    holdOutbox(world, 0);
+    write(world, 0, 'sight', sight(86, 100, 'entered'), 'hu');
+    // 自分が入れた行（85）が届く。手元の 86 は、それを見たうえの変更。
+    exchange(world, 0);
+    expect(alive(device(world, 0))['sight/hu']).toEqual(sight(86, 100, 'entered'));
+    expect(effects(world, 0, 'stash')).toEqual([]);
+    sameEverywhere(world);
+    expect(stored(world.server)['sight/hu']).toEqual(sight(86, 100, 'entered'));
+    expect(effects(world, 0, 'notice')).toEqual([]);
+  });
+
+  it('同じ値にしたのなら、丸ごとを1つとして扱う種類でも、ぶつからない', () => {
+    const world = newWorld(2);
+    write(world, 0, 'sight', sight(80, 100), 'hu');
+    settleAll(world);
+    holdOutbox(world, 1);
+    write(world, 1, 'sight', sight(85, 100, 'entered'), 'hu');
+    write(world, 0, 'sight', sight(85, 100, 'entered'), 'hu');
+    exchange(world, 0);
+    exchange(world, 1);
+    expect(item(world, 1, 'sight', 'hu')).toMatchObject({ dirty: [] });
+    expect(effects(world, 1, 'stash')).toEqual([]);
+    expect(effects(world, 1, 'notice')).toEqual([]);
+    sameEverywhere(world);
+  });
+
+  it('消そうとしているあいだに届いた行が、もう見たものなら、消すのを続ける', () => {
+    const world = shared();
+    write(world, 0, 'note', N('a', { title: 'x' }), 'a');
+    exchangeWithoutRows(world, 0);
+    holdOutbox(world, 0);
+    remove(world, 0, 'note', 'a');
+    exchange(world, 0);
+    expect(item(world, 0, 'note', 'a')).toMatchObject({ value: null, dirty: ['-'] });
+    expect(effects(world, 0, 'notice')).toEqual([]);
+    sameEverywhere(world);
+    expect(Object.keys(stored(world.server))).toEqual(['note/held']);
+  });
+
+  it('消してから作り直そうとしているあいだに届いた行が、もう見たものなら、そのまま、消すのを先に送る', () => {
+    const world = newWorld(2);
+    write(world, 0, 'tally', tally([1, 2]), 'p');
+    exchangeWithoutRows(world, 0);
+    holdOutbox(world, 0);
+    remove(world, 0, 'tally', 'p');
+    write(world, 0, 'tally', tally([6], 'another'), 'p');
+    // 作り直したものを、送る前に、さらに直しても、消すのを先に送ることは、変わらない。
+    write(world, 0, 'tally', tally([7], 'another'), 'p');
+    expect(item(world, 0, 'tally', 'p')).toMatchObject({ dirty: ['-', '*'] });
+    exchange(world, 0);
+    expect(item(world, 0, 'tally', 'p')).toMatchObject({ dirty: ['-', '*'], value: tally([7], 'another') });
+    expect(effects(world, 0, 'stash')).toEqual([]);
+    sameEverywhere(world);
+    expect(stored(world.server)['tally/p']).toEqual(tally([7], 'another'));
+    expect(effects(world, 0, 'notice')).toEqual([]);
+  });
+
+  it('消してから作り直そうとしているあいだに、ほかの端末が消していたら、作り直したものだけを送る', () => {
+    const world = newWorld(2);
+    write(world, 0, 'tally', tally([1, 2]), 'p');
+    settleAll(world);
+    remove(world, 1, 'tally', 'p');
+    exchange(world, 1);
+    holdOutbox(world, 0);
+    remove(world, 0, 'tally', 'p');
+    write(world, 0, 'tally', tally([7], 'another'), 'p');
+    exchange(world, 0);
+    expect(item(world, 0, 'tally', 'p')).toMatchObject({ dirty: ['*'], value: tally([7], 'another') });
+    sameEverywhere(world);
+    expect(stored(world.server)['tally/p']).toEqual(tally([7], 'another'));
+    expect(effects(world, 0, 'notice')).toEqual([]);
+    expect(effects(world, 0, 'trash').map((effect) => effect.why)).toEqual(['here']);
+  });
+});
+
+describe('守りの重ね', () => {
+  it('サーバーを戻したのに、世代を変えていなかったら、先の番号を持つ端末は、全部を見比べ直す', () => {
+    const world = shared();
+    const snapshot = world.server;
+    write(world, 0, 'note', N('a', { title: 'new' }), 'a');
+    write(world, 0, 'note', N('b'), 'b');
+    settleAll(world);
+    const before = stored(world.server);
+    world.server = snapshot;
+    expect(exchange(world, 0)).toMatchObject({ status: 'resync', why: 'epoch', restoredAt: snapshot.meta.seq });
+    exchange(world, 0);
+    exchange(world, 0);
+    expect(stored(world.server)).toEqual(before);
+  });
+
+  it('上限を越えているあいだも、小さくする変更と、消す変更は、通る', () => {
+    const world = newWorld(1);
+    write(world, 0, 'note', N('a', { body: 'x'.repeat(150) }), 'a');
+    write(world, 0, 'note', N('b', { body: 'y'.repeat(150) }), 'b');
+    settleAll(world);
+    // 上限が、いまの量より小さくなった（合計は 400 バイトほど）。
+    world.quota = { totalBytes: 60, itemBytes: 10_000 };
+    write(world, 0, 'note', N('a', { body: 'x' }), 'a');
+    remove(world, 0, 'note', 'b');
+    write(world, 0, 'note', N('c'), 'c');
+    expect(exchange(world, 0)).toMatchObject({ status: 'quota' });
+    expect(stored(world.server)).toEqual({ 'note/a': N('a', { body: 'x' }) });
+    expect(item(world, 0, 'note', 'c')).toMatchObject({ dirty: ['*'] });
+  });
+
+  it('全部を受け取り直すのが、何回かに分かれても、まだ届いていないものを、消されたと取り違えない', () => {
+    const world = newWorld(2);
+    for (let index = 0; index < 40; index++) write(world, 0, 'note', N(`n${index}`, { body: 'x'.repeat(3000) }), `n${index}`);
+    write(world, 0, 'note', N('old'), 'old');
+    settleAll(world);
+    remove(world, 0, 'note', 'old');
+    exchange(world, 0);
+    pass(world, SYNC_LIMITS.tombstoneDays);
+    expect(exchange(world, 1)).toMatchObject({ status: 'resync', why: 'purged' });
+    expect(exchange(world, 1)).toMatchObject({ status: 'ok', more: true });
+    expect(device(world, 1).meta.full).toBe(true);
+    sameEverywhere(world);
+    expect(Object.keys(alive(device(world, 1))).length).toBe(40);
+    expect(effects(world, 1, 'trash').map((effect) => effect.id)).toEqual(['old']);
+  });
+
+  it('消してから作り直そうとしていたものが、長く離れているあいだに消されていたら、作り直したものを、新しいものとして送る', () => {
+    const world = newWorld(2);
+    write(world, 0, 'tally', tally([1, 2]), 'p');
+    settleAll(world);
+    remove(world, 0, 'tally', 'p');
+    exchange(world, 0);
+    pass(world, SYNC_LIMITS.tombstoneDays);
+    remove(world, 1, 'tally', 'p');
+    write(world, 1, 'tally', tally([7], 'another'), 'p');
+    expect(exchange(world, 1)).toMatchObject({ status: 'resync', why: 'purged' });
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'tally/p': tally([7], 'another') });
+    expect(effects(world, 1, 'notice')).toEqual([]);
+  });
+});
+
+describe('サーバーの答えの中身', () => {
+  it('送り直しには、何も入れずに、いまの姿だけを返す', () => {
+    const world = newWorld(1);
+    write(world, 0, 'note', N('a'), 'a');
+    expect(exchange(world, 0, 'response')).toBeNull();
+    const before = world.server;
+    expect(exchange(world, 0)).toMatchObject({
+      status: 'ok',
+      results: [{ kind: 'note', id: 'a', outcome: 'duplicate', item: { seq: 1, value: N('a') } }],
+    });
+    expect(world.server).toEqual(before);
+  });
+
+  it('一部の項目だけが入ったときは、入った項目の番号と、負けた項目を返す', () => {
+    const world = shared();
+    write(world, 0, 'note', N('a', { title: 'A' }), 'a');
+    exchange(world, 0);
+    write(world, 1, 'note', N('a', { title: 'B', body: 'B' }), 'a');
+    expect(exchange(world, 1)).toMatchObject({
+      results: [{ outcome: 'conflict', lost: ['title'], fieldSeq: { body: 3 }, item: { seq: 3, value: N('a', { title: 'A', body: 'B' }) } }],
+    });
+  });
+
+  it('どの項目も負けたときは、何も入れずに、負けた項目を返す', () => {
+    const world = shared();
+    write(world, 0, 'note', N('a', { title: 'A' }), 'a');
+    exchange(world, 0);
+    write(world, 1, 'note', N('a', { title: 'B' }), 'a');
+    expect(exchange(world, 1)).toMatchObject({ results: [{ outcome: 'conflict', lost: ['title'], fieldSeq: {}, item: { seq: 2 } }] });
+    expect(world.server.meta.seq).toBe(2);
+  });
+
+  it('同じ値だった項目は、いまの番号を返す（端末は、行を受け取る前でも、送るものが無くなる）', () => {
+    const world = shared();
+    write(world, 0, 'note', N('a', { title: 'same' }), 'a');
+    exchange(world, 0);
+    write(world, 1, 'note', N('a', { title: 'same' }), 'a');
+    exchangeWithoutRows(world, 1);
+    expect(item(world, 1, 'note', 'a')).toMatchObject({ dirty: [], own: { title: 2 } });
+    expect(world.server.meta.seq).toBe(2);
+  });
+
+  it('消した印は、中身も、項目ごとの番号も、持たない', () => {
+    const world = shared(1);
+    write(world, 0, 'note', N('a', { title: 'A' }), 'a');
+    exchange(world, 0);
+    remove(world, 0, 'note', 'a');
+    exchange(world, 0);
+    expect(world.server.items.get('note/a')).toEqual({ kind: 'note', id: 'a', seq: 3, value: null, deletedAt: world.now, fieldSeq: {} });
+  });
+
+  it('見たうえで直した項目が、ほかの項目と合わなければ、断る（負けには、しない）', () => {
+    const world = newWorld(1);
+    write(world, 0, 'range', { id: 'r', low: 0, high: 9 }, 'r');
+    settleAll(world);
+    write(world, 0, 'range', { id: 'r', low: 10, high: 9 }, 'r');
+    expect(exchange(world, 0)).toMatchObject({ results: [{ outcome: 'invalid', why: 'shape' }] });
+    expect(item(world, 0, 'range', 'r')).toMatchObject({ rejected: 'shape', dirty: ['low'] });
+    expect(effects(world, 0, 'stash')).toEqual([]);
+    expect(stored(world.server)).toEqual({ 'range/r': { id: 'r', low: 0, high: 9 } });
+  });
+
+  it('丸ごとを1つとして扱う種類でも、いまある1件を、形に合わない中身では、置き換えない・合わせない', () => {
+    const world = newWorld(1);
+    write(world, 0, 'sight', sight(80, 100), 'hu');
+    write(world, 0, 'tally', tally([1]), 'p');
+    settleAll(world);
+    write(world, 0, 'sight', { ...sight(85, 200), level: 'high' }, 'hu');
+    write(world, 0, 'tally', { pool: 'p', owner: 'u', entries: ['x'] }, 'p');
+    expect(exchange(world, 0)).toMatchObject({
+      results: [
+        { kind: 'sight', outcome: 'invalid', why: 'shape' },
+        { kind: 'tally', outcome: 'invalid', why: 'shape' },
+      ],
+    });
+    expect(stored(world.server)).toEqual({ 'sight/hu': sight(80, 100), 'tally/p': tally([1]) });
+  });
+});
+
+describe('消してから作り直す・合わせる（端末の覚え）', () => {
+  it('自分の ID を持つ種類は、消して、送る前に作り直すと、消したことは送らず、丸ごとの上書きを送る', () => {
+    const world = shared(1);
+    remove(world, 0, 'note', 'a');
+    write(world, 0, 'note', N('a', { title: 'again' }), 'a');
+    expect(item(world, 0, 'note', 'a')).toMatchObject({ dirty: ['*'] });
+    exchange(world, 0);
+    expect(world.server.meta.seq).toBe(2);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a', { title: 'again' }) });
+  });
+
+  it('祈願：手元の分が、サーバーの値に、もう入っていたら、送るものは無くなる', () => {
+    const world = newWorld(2);
+    write(world, 0, 'tally', tally([1, 2]), 'p');
+    exchange(world, 0);
+    write(world, 1, 'tally', tally([1]), 'p');
+    expect(exchange(world, 1)).toMatchObject({ results: [{ outcome: 'stale' }] });
+    expect(item(world, 1, 'tally', 'p')).toMatchObject({ value: tally([1, 2]), dirty: [] });
+    expect(effects(world, 1, 'stash')).toEqual([]);
+  });
+
+  it('消してから作り直そうとしているあいだに、知らない変更が届いたら、消すのを取りやめて、ふつうの決まりで見比べる', () => {
+    const world = newWorld(2);
+    write(world, 0, 'sight', sight(80, 100), 'hu');
+    settleAll(world);
+    holdOutbox(world, 0);
+    remove(world, 0, 'sight', 'hu');
+    write(world, 0, 'sight', sight(90, 300), 'hu');
+    expect(item(world, 0, 'sight', 'hu')).toMatchObject({ dirty: ['-', '*'] });
+    write(world, 1, 'sight', sight(85, 200), 'hu');
+    exchange(world, 1);
+    exchange(world, 0);
+    // 手元の取り込みのほうが、あとで見た状態なので、手元の値が残る。消すのは、送らない。
+    expect(item(world, 0, 'sight', 'hu')).toMatchObject({ dirty: ['*'], value: sight(90, 300) });
+    const before = world.server.meta.seq;
+    sameEverywhere(world);
+    expect(stored(world.server)['sight/hu']).toEqual(sight(90, 300));
+    expect(world.server.meta.seq).toBe(before + 1);
+  });
+
+  it('消してから作り直そうとしていたものは、サーバーを戻したあとも、消すのを先に送る', () => {
+    const world = newWorld(1);
+    write(world, 0, 'tally', tally([1]), 'p');
+    settleAll(world);
+    const snapshot = world.server;
+    write(world, 0, 'tally', tally([1, 2]), 'p');
+    settleAll(world);
+    remove(world, 0, 'tally', 'p');
+    write(world, 0, 'tally', tally([7], 'another'), 'p');
+    restore(world, snapshot);
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'tally/p': tally([7], 'another') });
+    expect(effects(world, 0, 'notice')).toEqual([]);
+    expect(effects(world, 0, 'stash')).toEqual([]);
+  });
+});
+
+describe('何回も戻したサーバー', () => {
+  it('2回戻したあとに戻ってきた、最初の世代の端末にも、同じだと言える番号を返す', () => {
+    const world = shared();
+    const first = world.server;
+    write(world, 0, 'note', N('b'), 'b');
+    exchange(world, 0);
+    restore(world, first);
+    for (let round = 0; round < 4; round++) exchange(world, 0);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a'), 'note/b': N('b') });
+    const second = world.server;
+    write(world, 0, 'note', N('c'), 'c');
+    exchange(world, 0);
+    restore(world, second);
+    expect(world.server.meta.lineage).toEqual({ e0: first.meta.seq, e1: second.meta.seq });
+    // 端末1は、最初の世代のまま。最初に戻した所までは、いまのサーバーと同じものを見ている。
+    expect(exchange(world, 1)).toMatchObject({ status: 'resync', why: 'epoch', restoredAt: first.meta.seq });
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a'), 'note/b': N('b'), 'note/c': N('c') });
+    for (const index of [0, 1]) expect(effects(world, index, 'stash')).toEqual([]);
+  });
+});
+
+describe('断られた印', () => {
+  it('断られた「消す」を、本人が戻したら、断られた印は消えて、また送る', () => {
+    const kind = TEST_KINDS.note;
+    const synced = { ...writeLocal(kind, undefined, 'note', 'a', N('a')), seq: 1, dirty: [], known: true };
+    const removed = removeLocal(synced).item;
+    if (removed === null) throw new Error('removed');
+    const refused = settle(kind, removed, { op: 'delete', kind: 'note', id: 'a', base: 1, own: {} }, { kind: 'note', id: 'a', outcome: 'invalid', why: 'kind' }, 0).item;
+    if (refused === null) throw new Error('refused');
+    expect(refused).toMatchObject({ value: null, rejected: 'kind', dirty: ['-'] });
+    expect(writeLocal(kind, refused, 'note', 'a', N('a'))).toMatchObject({ value: N('a'), rejected: null, dirty: ['*'] });
+  });
+});
