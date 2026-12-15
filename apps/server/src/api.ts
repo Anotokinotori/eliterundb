@@ -7,7 +7,7 @@
 import { Hono } from 'hono';
 
 /** Worker に渡される値（載せるときに渡すもの。DK-0032）。Workers だけにある型は、ここに書かない（上のとおり）。 */
-type Bindings = {
+export type Bindings = {
   /** 載せた版の番号（Git のコミット。40桁）。載せる道具が渡す。手元と試験では、無い。 */
   COMMIT?: string;
 };

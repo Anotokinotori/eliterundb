@@ -5,6 +5,7 @@
 //   node tools/deploy/smoke.mjs --commit <載せた版> (--url <出どころ> | --output <wrangler の出力の記録>)
 //
 // 見るもの：/api/health が、その版の番号つきで答える。/ が、画面の最初の HTML を返す。
+//           どちらの応答にも、検索に載せない印が付いている。/ には、読み込む先を絞るヘッダーが付いている（DK-0034）。
 // 載せてすぐは、前の版が答えることがあるので、決めた回数まで待って読み直す。
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -38,12 +39,18 @@ export async function check(origin, commit, fetchFn = fetch) {
   }
   if (body?.status !== 'ok') return `/api/health の status が ok でない`;
   if (body.commit !== commit) return `/api/health の版が違う（${typeof body.commit === 'string' && /^[0-9a-f]{7,40}$/.test(body.commit) ? body.commit.slice(0, 7) : '版の番号でない値'}）`;
+  if (!noindex(health)) return '/api/health に、検索に載せない印（X-Robots-Tag: noindex）が無い';
   const page = await fetchFn(new URL('/', origin), { redirect: 'error', cache: 'no-store' });
   if (page.status !== 200) return `/ が ${page.status} を返した`;
   if (!/^text\/html\b/.test(page.headers.get('content-type') ?? '')) return '/ が HTML を返さなかった';
   if (!(await page.text()).includes('<div id="root">')) return '/ の HTML に、画面の根が無い';
+  if (!noindex(page)) return '/ に、検索に載せない印（X-Robots-Tag: noindex）が無い';
+  if (!/(^|;)\s*default-src 'none'/.test(page.headers.get('content-security-policy') ?? '')) return '/ に、読み込む先を絞るヘッダー（Content-Security-Policy）が無い';
   return null;
 }
+
+/** 応答に、検索に載せない印が付いているか。 */
+const noindex = (res) => (res.headers.get('x-robots-tag') ?? '').split(',').some((v) => v.trim().toLowerCase() === 'noindex');
 
 /**
  * 決めた回数まで、待って読み直す。合えば null、合わないままなら、最後の理由を返す。

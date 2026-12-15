@@ -1,6 +1,7 @@
 import { exports } from 'cloudflare:workers';
 import { expect, test } from 'vitest';
 import { api } from './api.ts';
+import { API_HEADERS, withApiHeaders } from './headers.ts';
 
 // Worker の入口（wrangler.jsonc の main）を、Workers の実行環境の中で呼ぶ。
 const worker = exports.default;
@@ -38,4 +39,36 @@ test('動いていることが分かる口は、POST を受けない。HEAD に�
   const head = await worker.fetch('http://localhost/api/health', { method: 'HEAD' });
   expect(head.status).toBe(200);
   expect(await head.text()).toBe('');
+});
+
+test('Worker が返す応答の全部に、決めたヘッダーが付く（答えた道・無い道・受けない方法）', async () => {
+  // 決めた中身（変えるときは、DK-0034 と一緒に）。
+  expect(API_HEADERS).toEqual({
+    'X-Robots-Tag': 'noindex, nofollow, noarchive',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Strict-Transport-Security': 'max-age=31536000',
+  });
+  const asks: [string, RequestInit?][] = [['/api/health'], ['/api/health', { method: 'HEAD' }], ['/api/health', { method: 'POST' }], ['/api/nope'], ['/api'], ['/api/health/extra']];
+  for (const [path, init] of asks) {
+    const res = await worker.fetch(`http://localhost${path}`, init);
+    for (const [name, value] of Object.entries(API_HEADERS)) expect(res.headers.get(name), `${init?.method ?? 'GET'} ${path} ${name}`).toBe(value);
+    // API の答えは、途中で覚えさせない。
+    expect(res.headers.get('cache-control'), path).toBe('no-store');
+  }
+});
+
+test('ヘッダーの付け方：道が決めた覚えさせ方は残す。決めたヘッダーは、道が別の値を付けていても、決めた値にする。元の応答は書き換えない', async () => {
+  const original = new Response('x', { status: 418, headers: { 'cache-control': 'private, max-age=60', 'x-frame-options': 'SAMEORIGIN', 'content-type': 'text/plain' } });
+  const out = withApiHeaders(original);
+  expect(out.status).toBe(418);
+  expect(await out.text()).toBe('x');
+  expect(out.headers.get('cache-control')).toBe('private, max-age=60');
+  expect(out.headers.get('x-frame-options')).toBe('DENY');
+  expect(out.headers.get('content-type')).toBe('text/plain');
+  expect(original.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+  expect(original.headers.get('x-robots-tag')).toBeNull();
 });

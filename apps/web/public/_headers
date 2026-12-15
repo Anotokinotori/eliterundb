@@ -1,0 +1,13 @@
+# 画面の静的なファイルに付ける、応答のヘッダー（Cloudflare の静的なファイルの設定。DK-0034）。
+# API の応答には、Worker が付ける（apps/server/src/headers.ts）。
+# 変えるときは、守る試験（tools/deploy/config.test.mjs）と、DK-0034 も一緒に直す。
+/*
+  X-Robots-Tag: noindex, nofollow, noarchive
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), midi=()
+  Strict-Transport-Security: max-age=31536000

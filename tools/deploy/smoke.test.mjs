@@ -8,10 +8,14 @@ import { fileURLToPath } from 'node:url';
 import { check, main, targetFromOutput, waitFor } from './smoke.mjs';
 
 const C = 'a'.repeat(40);
+const ROBOTS = { 'x-robots-tag': 'noindex, nofollow, noarchive' };
+const PAGE_HEADERS = { 'content-type': 'text/html; charset=utf-8', ...ROBOTS, 'content-security-policy': "default-src 'none'; script-src 'self'" };
+const HTML = '<!doctype html><div id="root"></div>';
+const healthy = (body = { status: 'ok', commit: C }, headers = ROBOTS) => Response.json(body, { headers });
 const site = (over = {}) => async (url) => {
   const path = new URL(url).pathname;
-  if (path === '/api/health') return over.health ?? Response.json({ status: 'ok', commit: C });
-  return over.page ?? new Response('<!doctype html><div id="root"></div>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
+  if (path === '/api/health') return over.health ?? healthy();
+  return over.page ?? new Response(HTML, { headers: PAGE_HEADERS });
 };
 
 test('載せた版で答えれば、通る', async () => {
@@ -19,13 +23,26 @@ test('載せた版で答えれば、通る', async () => {
 });
 
 test('前の版・違う形・画面でない答えは、理由つきで止める', async () => {
-  assert.match(await check('https://x.example', C, site({ health: Response.json({ status: 'ok', commit: 'b'.repeat(40) }) })), /版が違う/);
-  assert.match(await check('https://x.example', C, site({ health: Response.json({ status: 'ok' }) })), /版が違う/);
-  assert.match(await check('https://x.example', C, site({ health: Response.json({ status: 'ng', commit: C }) })), /ok でない/);
+  assert.match(await check('https://x.example', C, site({ health: healthy({ status: 'ok', commit: 'b'.repeat(40) }) })), /版が違う/);
+  assert.match(await check('https://x.example', C, site({ health: healthy({ status: 'ok' }) })), /版が違う/);
+  assert.match(await check('https://x.example', C, site({ health: healthy({ status: 'ng', commit: C }) })), /ok でない/);
   assert.match(await check('https://x.example', C, site({ health: new Response('x', { status: 503 }) })), /503/);
   assert.match(await check('https://x.example', C, site({ health: new Response('<html>') })), /JSON/);
   assert.match(await check('https://x.example', C, site({ page: new Response('{}', { headers: { 'content-type': 'application/json' } }) })), /HTML を返さなかった/);
   assert.match(await check('https://x.example', C, site({ page: new Response('<p>', { headers: { 'content-type': 'text/html' } }) })), /画面の根/);
+});
+
+test('検索に載せない印と、読み込む先を絞るヘッダーが付いていなければ、理由つきで止める', async () => {
+  const page = (headers) => new Response(HTML, { headers: { 'content-type': 'text/html', ...headers } });
+  assert.match(await check('https://x.example', C, site({ health: healthy(undefined, {}) })), /\/api\/health に、検索に載せない印/);
+  assert.match(await check('https://x.example', C, site({ health: healthy(undefined, { 'x-robots-tag': 'nofollow' }) })), /\/api\/health に、検索に載せない印/);
+  assert.match(await check('https://x.example', C, site({ health: healthy(undefined, { 'x-robots-tag': 'all, noindexing' }) })), /\/api\/health に、検索に載せない印/);
+  assert.match(await check('https://x.example', C, site({ page: page({ 'content-security-policy': "default-src 'none'" }) })), /\/ に、検索に載せない印/);
+  assert.match(await check('https://x.example', C, site({ page: page(ROBOTS) })), /Content-Security-Policy/);
+  assert.match(await check('https://x.example', C, site({ page: page({ ...ROBOTS, 'content-security-policy': "script-src 'self'" }) })), /Content-Security-Policy/);
+  assert.match(await check('https://x.example', C, site({ page: page({ ...ROBOTS, 'content-security-policy': "default-src 'self'" }) })), /Content-Security-Policy/);
+  // 大文字と小文字・並びが違っても、付いていれば通る
+  assert.equal(await check('https://x.example', C, site({ health: healthy(undefined, { 'X-Robots-Tag': 'NOFOLLOW, NoIndex' }), page: page({ 'x-robots-tag': 'noindex', 'content-security-policy': "base-uri 'none'; default-src 'none'" }) })), null);
 });
 
 test('wrangler の出力の記録から、載せた先を取り出す', () => {
@@ -56,9 +73,9 @@ test('待って読み直す：合えば null。決めた回数まで合わなけ
   const turning = (n) => {
     const seen = { health: 0, page: 0 };
     const fetchFn = async (url) => {
-      if (new URL(url).pathname === '/api/health') return Response.json({ status: 'ok', commit: ++seen.health >= n ? C : B });
+      if (new URL(url).pathname === '/api/health') return healthy({ status: 'ok', commit: ++seen.health >= n ? C : B });
       seen.page++;
-      return new Response('<!doctype html><div id="root"></div>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      return new Response(HTML, { headers: PAGE_HEADERS });
     };
     return { fetchFn, seen };
   };

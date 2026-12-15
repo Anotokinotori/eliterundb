@@ -107,3 +107,60 @@ test('載せるワークフロー：鍵を持つジョブは、成果物を、�
   // 載せるときの記録のファイルは、受け取るフォルダの外に置く。
   assert.equal(text.match(/WRANGLER_OUTPUT_FILE_PATH: \$\{\{ runner\.temp \}\}\/deploy\.ndjson\n/g).length, 2);
 });
+
+/** 静的なファイルの設定（_headers）を読む：道 → { ヘッダーの名前: 値 }。注釈と空の行は外す。 */
+export function parseHeadersFile(text) {
+  const out = {};
+  let current = null;
+  for (const raw of text.split(/\r?\n/)) {
+    if (raw.trim() === '' || raw.trim().startsWith('#')) continue;
+    if (!/^\s/.test(raw)) {
+      current = raw.trim();
+      assert.equal(out[current], undefined, `同じ道が2回ある：${current}`);
+      out[current] = {};
+    } else {
+      assert.ok(current, 'ヘッダーの行が、道より先にある');
+      const at = raw.indexOf(':');
+      assert.ok(at > 0, `ヘッダーの行の形でない：${raw}`);
+      const name = raw.slice(0, at).trim();
+      assert.equal(out[current][name], undefined, `同じヘッダーが2回ある：${name}`);
+      out[current][name] = raw.slice(at + 1).trim();
+    }
+  }
+  return out;
+}
+
+test('画面の静的なファイルに付ける、応答のヘッダー（DK-0034。変えるときは、決め事と一緒に）', () => {
+  const text = readFileSync(join(root, 'apps/web/public/_headers'), 'utf8');
+  assert.deepEqual(parseHeadersFile(text), {
+    '/*': {
+      'X-Robots-Tag': 'noindex, nofollow, noarchive',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+      'Content-Security-Policy':
+        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), midi=()',
+      'Strict-Transport-Security': 'max-age=31536000',
+    },
+  });
+  // Cloudflare が読む長さの限り（1行 2,000 字）に収まっている。
+  for (const line of text.split('\n')) assert.ok(line.length < 2000);
+});
+
+test('_headers の読み方（注釈・空の行・同じ名前の重なり）', () => {
+  assert.deepEqual(parseHeadersFile('# 注釈\n/*\n  A: 1\n\n  B: x: y\n/api/*\n  A: 2\n'), { '/*': { A: '1', B: 'x: y' }, '/api/*': { A: '2' } });
+  assert.throws(() => parseHeadersFile('/*\n  A: 1\n  A: 2\n'), /同じヘッダー/);
+  assert.throws(() => parseHeadersFile('/*\n  A: 1\n/*\n  B: 2\n'), /同じ道/);
+  assert.throws(() => parseHeadersFile('  A: 1\n'), /道より先/);
+});
+
+test('検索に載せない設定：robots.txt と、最初の HTML の印', () => {
+  // robots.txt と、最初の HTML は、そのまま、だれにでも返る。説明は、ここに書かず、DK-0034 に書く。
+  // 2つの検索エンジンには、ページを読ませて、応答のヘッダーの印（noindex）を見せる。ほかのクローラーには、読ませない。
+  const lines = readFileSync(join(root, 'apps/web/public/robots.txt'), 'utf8').split(/\r?\n/).filter((l) => l !== '');
+  assert.deepEqual(lines, ['User-agent: Googlebot', 'User-agent: Bingbot', 'Disallow: /api/', 'User-agent: *', 'Disallow: /']);
+  assert.match(readFileSync(join(root, 'apps/web/index.html'), 'utf8'), /<meta name="robots" content="noindex, nofollow, noarchive" \/>/);
+});
