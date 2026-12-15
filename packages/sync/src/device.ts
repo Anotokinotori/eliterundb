@@ -3,7 +3,9 @@
 // 端末は、手元の1件ごとに、次を覚える。
 // - サーバーから受け取った番号（`seq`）と、自分が入れてサーバーが受けた項目の番号（`own`）。この2つが、次の変更の土台。
 // - 手元で変えて、まだサーバーが受けていない項目（`dirty`）。返事を受けるまで、消さない。
-// サーバーの値で、まだ届いていない手元の値を書き換えるときは、手元の値を退避に残して、知らせる（DATA-DEC-0036）。
+// サーバーの値で、手元の値を書き換えるときは、前の値を、退避に残す（DATA-DEC-0012@r2）。
+// - まだ届いていない手元の値が負けたとき（`lost`）は、知らせる（DATA-DEC-0036）。
+// - ほかの端末の変更で、届いていた値が書き換わるとき（`replaced`）は、知らせない（壊れた変更が広がっても、受け取った側で戻せるように、残す）。
 // 消されたものは、ごみ箱に残す。ごみ箱・退避・知らせは、端末だけに置く（DATA-DEC-0007）。入れ物が、返った分を保存する。
 import { DATA_FORMAT_VERSION } from '@eliterundb/domain';
 import { jsonSize, sameJson, seqOf, type Json, type JsonObject } from './json.ts';
@@ -70,10 +72,13 @@ export interface DeviceMeta {
 /**
  * 入れ物が保存するもの。
  * - `trash`：ごみ箱に入れる中身。`why` は、ここで消した・ほかの端末で消された・消されていたので手元の変更ごと入れた。
- * - `stash`：負けた手元の値（退避）。`whole` が偽なら、`value` は、負けた項目だけ。
+ * - `stash`：書き換わる前の、手元の値（退避）。`whole` が偽なら、`value` は、書き換わった項目だけ。
+ *   `why` が `lost`：まだ届いていない手元の値が、負けた。`replaced`：届いていた値が、ほかの端末の変更で書き換わった。
+ *   取り込んだ値と、足すものの無い祈願は、入れない（取り込み直せる・相手の値に、もう入っている）。
  * - `notice`：本人への知らせ。`conflict`：先に変えられていた。`gone`：消されていた。`kept`：消すのを取りやめた。
  *   `rejected`：サーバーが断った。
  * - `quota`：保存量の上限で、入らなかった変更がある。`reload`：画面が古い（読み込み直す）。
+ * - `unreadable`：サーバーの答えの中身が、種類の形に合わない（何も入れていない。同期は、直るまで進まない）。
  */
 export type DeviceEffect =
   | {
@@ -83,14 +88,21 @@ export type DeviceEffect =
       readonly value: JsonObject;
       readonly why: 'here' | 'elsewhere' | 'gone';
     }
-  | { readonly type: 'stash'; readonly kind: string; readonly id: string; readonly value: JsonObject; readonly whole: boolean }
+  | {
+      readonly type: 'stash';
+      readonly kind: string;
+      readonly id: string;
+      readonly value: JsonObject;
+      readonly whole: boolean;
+      readonly why: 'lost' | 'replaced';
+    }
   | {
       readonly type: 'notice';
       readonly kind: string;
       readonly id: string;
       readonly what: 'conflict' | 'gone' | 'kept' | 'rejected';
     }
-  | { readonly type: 'quota' | 'reload' };
+  | { readonly type: 'quota' | 'reload' | 'unreadable' };
 
 /** 手元の1件への、1つの操作の結果。`item` が null なら、手元の覚えを消す。 */
 export interface Step {
@@ -185,9 +197,23 @@ function changeOf(kind: SyncKind, item: DeviceItem): Change {
 }
 
 /**
+ * 送る順。入れ物が、どの順で読んで渡しても、同じ送りになる。
+ * 1. 消す変更が、先（保存量の上限に達していても、消す変更は入る。入らない変更の後ろで待たせると、空きを作れなくなる）。
+ * 2. 種類の表の順（指される種類が、先）。
+ * 3. ID の順。
+ */
+function sendOrder(kinds: SyncKinds): (a: DeviceItem, b: DeviceItem) => number {
+  const names = Object.keys(kinds);
+  const rank = (item: DeviceItem): number => (item.value === null || item.dirty.includes(DELETED) ? 0 : 1);
+  return (a, b) =>
+    rank(a) - rank(b) || names.indexOf(a.kind) - names.indexOf(b.kind) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+/**
  * 次に送る送りを作る。`dirty` は、`dirty` が空でない1件（入れ物が選ぶ）。
  * - 返事を受けていない送りがあれば、作らない（同じ送りを、送り直す）。全部を受け取り直している途中も、作らない。
  * - サーバーが断った1件は、本人が直すまで、送らない。
+ * - 送る順は、`sendOrder`（渡された順に、よらない）。
  * - サーバーに無いものを消しても、送らない。`drop` は、その、覚えを消してよい1件。
  */
 export function buildOutbox(
@@ -199,7 +225,7 @@ export function buildOutbox(
   const changes: Change[] = [];
   const drop: DeviceItem[] = [];
   let size = 0;
-  for (const item of dirty) {
+  for (const item of [...dirty].sort(sendOrder(kinds))) {
     const kind = kindOf(kinds, item.kind);
     if (kind === undefined || item.rejected !== null || item.dirty.length === 0) continue;
     if (item.value === null && !item.known) {
@@ -275,10 +301,17 @@ function lose(item: DeviceItem, next: DeviceItem, lost: JsonObject, whole: boole
   return {
     item: next,
     effects: [
-      { type: 'stash', kind: item.kind, id: item.id, value: lost, whole },
+      { type: 'stash', kind: item.kind, id: item.id, value: lost, whole, why: 'lost' },
       { type: 'notice', kind: item.kind, id: item.id, what: 'conflict' },
     ],
   };
+}
+
+/** 届いていた値が、ほかの端末の変更で書き換わる。前の値を、退避に残す（知らせない）。 */
+function keep(item: DeviceItem, before: JsonObject, whole: boolean): DeviceEffect[] {
+  return Object.keys(before).length === 0
+    ? []
+    : [{ type: 'stash', kind: item.kind, id: item.id, value: before, whole, why: 'replaced' }];
 }
 
 /** 手元にもサーバーにも、生きた1件がある。項目ごとに見比べる種類。 */
@@ -287,11 +320,13 @@ function mergeFields(kind: SyncKind, item: DeviceItem, next: DeviceItem, mine: J
   const value: Record<string, Json> = {};
   const dirty: string[] = [];
   const lost: Record<string, Json> = {};
+  const replaced: Record<string, Json> = {};
   let conflict = false;
   for (const field of names(mine, theirs)) {
     const here = fieldOf(mine, field);
     const there = fieldOf(theirs, field);
-    const unsent = (whole || item.dirty.includes(field)) && !sameField(here, there);
+    const differs = !sameField(here, there);
+    const unsent = (whole || item.dirty.includes(field)) && differs;
     // 見たうえで変えた項目は、手元の値を残して、送る。見ていない変更があれば、サーバーの値を残す。
     if (unsent && seqOf(row.fieldSeq, field) <= knows(item, field)) {
       dirty.push(field);
@@ -301,25 +336,41 @@ function mergeFields(kind: SyncKind, item: DeviceItem, next: DeviceItem, mine: J
     if (unsent) {
       conflict = true;
       if (here !== undefined) lost[field] = here;
-    }
+    } else if (differs && here !== undefined) replaced[field] = here;
     if (there !== undefined) value[field] = there;
   }
+  const kept = keep(item, replaced, false);
   if (dirty.length > 0 && kind.idOf(value) !== item.id) {
     // 合わせた1件が、形の確かめを通らない。サーバーの1件を残し、手元の変更は、全部を退避する。
     for (const field of dirty) {
       const here = fieldOf(mine, field);
       if (here !== undefined) lost[field] = here;
     }
-    return lose(item, { ...next, value: theirs, dirty: [] }, lost, false);
+    const step = lose(item, { ...next, value: theirs, dirty: [] }, lost, false);
+    return { ...step, effects: [...step.effects, ...kept] };
   }
   const merged = { ...next, value, dirty };
-  return conflict ? lose(item, merged, lost, false) : only(merged);
+  const step = conflict ? lose(item, merged, lost, false) : only(merged);
+  return { ...step, effects: [...step.effects, ...kept] };
+}
+
+/** 届いていた、丸ごとの値が、ほかの端末の変更で書き換わるとき、前の値を残すか。 */
+function keepsWhole(kind: SyncKind, mine: JsonObject, theirs: JsonObject): boolean {
+  // 取り込んだ値は、取り込み直せる。
+  if (kind.rule === 'observed') return !kind.isImport(mine);
+  if (kind.rule === 'merged') {
+    // 手元の分が、相手の値に、もう入っていれば、残すものは無い。
+    const merged = kind.merge(theirs, mine);
+    return !(merged.has && sameJson(merged.value, theirs));
+  }
+  return true;
 }
 
 /** 手元にもサーバーにも、生きた1件がある。丸ごとを1つとして扱う種類。 */
 function mergeWhole(kind: SyncKind, item: DeviceItem, next: DeviceItem, mine: JsonObject, theirs: JsonObject, row: ServerItem): Step {
   const taken = { ...next, value: theirs, dirty: [] };
-  if (item.dirty.length === 0 || sameJson(mine, theirs)) return only(taken);
+  if (sameJson(mine, theirs)) return only(taken);
+  if (item.dirty.length === 0) return { item: taken, effects: keepsWhole(kind, mine, theirs) ? keep(item, mine, true) : [] };
   if (kind.rule === 'observed' && kind.isImport(mine)) {
     // 取り込んだものは、あとで見た状態を残す。手元のほうが新しければ、そのまま送る。
     return only(kind.replaces(mine, theirs) ? next : taken);
@@ -471,6 +522,12 @@ export function settle(kind: SyncKind, item: DeviceItem, change: Change, result:
   }
 }
 
+/** サーバーから来た1件が、知っている種類で、中身が、その種類の形に合い、ID も合っているか（消した印は、中身を持たない）。 */
+function readable(kinds: SyncKinds, row: ServerItem): boolean {
+  const kind = kindOf(kinds, row.kind);
+  return kind !== undefined && (row.value === null || kind.idOf(row.value) === row.id);
+}
+
 /**
  * サーバーの答えを、手元に合わせた結果。
  * - `items`：変わった1件（名前は `itemKey`）。null は、手元の覚えを消す。
@@ -518,6 +575,12 @@ export function applyResponse(
     };
   }
 
+  const changes = pending?.changes ?? [];
+  if (response.results.length !== changes.length) return nothing;
+  // サーバーから来た1件は、種類の形の確かめを通ったものだけを使う（DK-0035）。1つでも通らなければ、その答えは、使わない。
+  const received = [...response.rows, ...response.results.flatMap((result) => ('item' in result && result.item !== null ? [result.item] : []))];
+  if (!received.every((row) => readable(kinds, row))) return { ...nothing, effects: [{ type: 'unreadable' }] };
+
   const state = new Map<string, DeviceItem | null>();
   const effects: DeviceEffect[] = response.status === 'quota' ? [{ type: 'quota' }] : [];
   const read = (key: string): DeviceItem | undefined => (state.has(key) ? (state.get(key) ?? undefined) : items.get(key));
@@ -526,8 +589,6 @@ export function applyResponse(
     effects.push(...step.effects);
   };
 
-  const changes = pending?.changes ?? [];
-  if (response.results.length !== changes.length) return nothing;
   changes.forEach((change, index) => {
     const key = itemKey(change.kind, change.id);
     const kind = kindOf(kinds, change.kind);

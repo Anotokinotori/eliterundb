@@ -105,10 +105,13 @@ export const ARTIFACT_SCAN_ID = 'scan';
 /**
  * 本人の作業データの種類（DK-0036・0037・0041・0043・0048 の「同期の1件」）。
  * ID は、中身から決まる（自分の ID を持つものは、それ。キャラごと・祈願の種類ごとに1つのものは、その名前）。
+ *
+ * 並べた順は、端末が送る順（`buildOutbox`）。指される種類を、指す種類より先に置く
+ * （ルートの版 ← ルート・下書き・実走・参考区間。手で入れた聖遺物 ← キャラの装備）。
  */
 export const SYNC_KINDS = {
-  route: written(routeSchema, (route) => route.id, 'fields'),
   routeVersion: written(routeVersionSchema, (version) => version.id, 'frozen'),
+  route: written(routeSchema, (route) => route.id, 'fields'),
   routeDraft: written(routeDraftSchema, (draft) => draft.id, 'fields'),
   run: written(runSchema, (run) => run.id, 'fields'),
   referenceSegment: written(referenceSegmentSchema, (segment) => segment.id, 'fields'),

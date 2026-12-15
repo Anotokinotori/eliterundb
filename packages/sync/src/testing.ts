@@ -228,6 +228,24 @@ export function effects<T extends DeviceEffect['type']>(
   );
 }
 
+type Stashed = Omit<Extract<DeviceEffect, { type: 'stash' }>, 'why'>;
+
+function stashed(world: World, index: number, why: 'lost' | 'replaced'): Stashed[] {
+  return effects(world, index, 'stash')
+    .filter((effect) => effect.why === why)
+    .map(({ why: _why, ...rest }) => rest);
+}
+
+/** 退避のうち、まだ届いていない手元の値が、負けたもの。 */
+export function lost(world: World, index: number): Stashed[] {
+  return stashed(world, index, 'lost');
+}
+
+/** 退避のうち、届いていた値が、ほかの端末の変更で書き換わる前のもの。 */
+export function replaced(world: World, index: number): Stashed[] {
+  return stashed(world, index, 'replaced');
+}
+
 /** 種を決めた、小さな乱数（mulberry32）。 */
 export function random(seed: number): () => number {
   let state = seed >>> 0;

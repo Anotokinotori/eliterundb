@@ -20,7 +20,7 @@ import { describe, expect, it } from 'vitest';
 import type { JsonObject } from './json.ts';
 import { ARTIFACT_SCAN_ID, SYNC_KINDS, kindOf } from './kinds.ts';
 import type { MemoryDevice } from './memory.ts';
-import { alive, effects, exchange, item, newWorld, settleAll, stored, write, type World } from './testing.ts';
+import { alive, effects, exchange, item, lost, newWorld, settleAll, stored, write, type World } from './testing.ts';
 
 // 本物の種類の表（`SYNC_KINDS`）を、本物の形で通す（DK-0052）。決まりの細かい所は、試験の種類の表で確かめてある（`sync.test.ts`）。
 const ID = {
@@ -152,6 +152,12 @@ describe('本人の作業データの種類', () => {
       wishPool: 'merged',
     });
     expect(SAMPLES.map(([name]) => name).sort()).toEqual(Object.keys(SYNC_KINDS).sort());
+    // 並べた順は、送る順。指される種類が、指す種類より、先。
+    const at = (name: keyof typeof SYNC_KINDS): number => Object.keys(SYNC_KINDS).indexOf(name);
+    for (const referrer of ['route', 'routeDraft', 'run', 'referenceSegment'] as const) {
+      expect(at('routeVersion')).toBeLessThan(at(referrer));
+    }
+    expect(at('enteredArtifact')).toBeLessThan(at('characterEquipment'));
   });
 
   it('1件の ID は、中身から決まる。形の確かめを通らない中身には、ID が無い', () => {
@@ -187,7 +193,7 @@ describe('種類ごとの決まりが、本物の形で働く', () => {
     write(world, 1, 'run', { ...run, outcome: 'interrupted' }, ID.run);
     everywhere(world);
     expect(stored(world.server)[`run/${ID.run}`]).toEqual({ ...run, kills: 402, outcome: 'interrupted' });
-    for (const index of [0, 1]) expect(effects(world, index, 'stash')).toEqual([]);
+    for (const index of [0, 1]) expect(lost(world, index)).toEqual([]);
   });
 
   it('ルートの版：作ったあとは、変えられない', () => {
@@ -211,7 +217,7 @@ describe('種類ごとの決まりが、本物の形で働く', () => {
     expect(exchange(world, 0)).toMatchObject({ results: [{ outcome: 'stale' }] });
     everywhere(world);
     expect(stored(world.server)['ownedCharacter/char-a']).toEqual(owned(at('2026-12-04T12:00:00'), 'imported', 90));
-    expect(effects(world, 0, 'stash')).toEqual([]);
+    expect(lost(world, 0)).toEqual([]);
 
     // 手で入れた変更どうしは、見た時刻では決めない。
     write(world, 0, 'ownedCharacter', owned(at('2026-12-06T12:00:00'), 'entered', 70), 'char-a');
@@ -220,7 +226,7 @@ describe('種類ごとの決まりが、本物の形で働く', () => {
     expect(exchange(world, 0)).toMatchObject({ results: [{ outcome: 'conflict', lost: ['*'] }] });
     everywhere(world);
     expect(stored(world.server)['ownedCharacter/char-a']).toEqual(owned(at('2026-12-05T12:00:00'), 'entered', 60));
-    expect(effects(world, 0, 'stash')).toMatchObject([{ kind: 'ownedCharacter', id: 'char-a', whole: true }]);
+    expect(lost(world, 0)).toMatchObject([{ kind: 'ownedCharacter', id: 'char-a', whole: true }]);
   });
 
   it('祈願履歴：2台の取り込みが合わさる。別のアカウントのものは、合わさらずに、退避に入る', () => {
@@ -232,13 +238,13 @@ describe('種類ごとの決まりが、本物の形で働く', () => {
     everywhere(world);
     expect(stored(world.server)['wishPool/character']).toEqual(json(secondPull));
     expect(secondPull.entries.length).toBeGreaterThan(firstPull.entries.length);
-    for (const index of [0, 1]) expect(effects(world, index, 'stash')).toEqual([]);
+    for (const index of [0, 1]) expect(lost(world, index)).toEqual([]);
 
     write(world, 1, 'wishPool', json(imported(null, wishes('35', 2001), OTHER_UID)), 'character');
     expect(exchange(world, 1)).toMatchObject({ results: [{ outcome: 'conflict', lost: ['*'] }] });
     everywhere(world);
     expect(stored(world.server)['wishPool/character']).toEqual(json(secondPull));
-    expect(effects(world, 1, 'stash')).toMatchObject([{ kind: 'wishPool', id: 'character', whole: true }]);
+    expect(lost(world, 1)).toMatchObject([{ kind: 'wishPool', id: 'character', whole: true }]);
     expect(device(world, 1).items.get('wishPool/character')).toMatchObject({ dirty: [], rejected: null });
   });
 });
