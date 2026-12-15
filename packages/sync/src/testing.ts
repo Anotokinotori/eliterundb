@@ -89,6 +89,8 @@ export type Trace =
       readonly request: SyncRequest;
       readonly now: number;
       readonly quota: SyncQuota;
+      /** 1回に返す大きさの目安を、小さくしたときの値（ふだんは、無い）。 */
+      readonly pullBytes: number | undefined;
       readonly response: SyncResponse;
       readonly after: MemoryServer;
     }
@@ -185,6 +187,7 @@ export function exchange(world: World, index: number, lost: 'request' | 'respons
     request,
     now: world.now,
     quota: world.quota,
+    pullBytes: world.pullBytes,
     response: served.response,
     after: served.server,
   });
@@ -366,7 +369,8 @@ export function randomValue(rand: () => number, kind: string, id: string, now: J
 }
 
 /**
- * でたらめな操作を、世界に流す（書く・消す・やりとりする〔要求や返事が、届かないこともある〕・日が過ぎる・サーバーが戻る）。
+ * でたらめな操作を、世界に流す（書く・消す・やりとりする〔要求や返事が、届かないこともある。答えが、小さく区切られることもある〕・
+ * 日が過ぎる・サーバーが戻る）。
  * ここでは、何も確かめない。本物の入れ物の試験が、`world.trace` の操作を入れ物に流して、模型と見比べるのに使う。
  * 決まりそのものの確かめは、`model.test.ts`。
  */
@@ -389,7 +393,9 @@ export function scramble(world: World, seed: number, steps: number, restores: bo
       }
     } else if (roll < 92 || (!restores && roll >= 95)) {
       const lost = int(10);
+      world.pullBytes = int(4) === 0 ? 150 + int(500) : undefined;
       exchange(world, index, lost === 0 ? 'request' : lost === 1 ? 'response' : null);
+      world.pullBytes = undefined;
     } else if (roll < 95) pass(world, 30 + int(80));
     else if (roll < 98 || snapshots.length === 0) snapshots.push(world.server);
     else restore(world, snapshots[int(snapshots.length)] as MemoryServer);

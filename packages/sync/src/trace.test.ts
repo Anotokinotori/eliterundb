@@ -53,8 +53,9 @@ describe('操作の記録', () => {
             seen.add(entry.response.status);
             break;
           case 'serve': {
-            const served = serve(TEST_KINDS, server, entry.device, entry.request, entry.now, entry.quota);
+            const served = serve(TEST_KINDS, server, entry.device, entry.request, entry.now, entry.quota, entry.pullBytes);
             server = served.server;
+            if (entry.pullBytes !== undefined && entry.response.status === 'ok' && entry.response.more) seen.add('paged');
             expect(served.response).toEqual(entry.response);
             expect(server).toEqual(entry.after);
             break;
@@ -72,7 +73,7 @@ describe('操作の記録', () => {
     }
     // でたらめな操作が、入れ物の手順を、ひととおり通っている。
     expect([...seen].sort()).toEqual(
-      ['applied', 'conflict', 'duplicate', 'edit', 'erase', 'gone', 'incoming', 'kept', 'ok', 'outgoing', 'purge', 'restore', 'resync', 'serve', 'stale'].sort(),
+      ['applied', 'conflict', 'duplicate', 'edit', 'erase', 'gone', 'incoming', 'kept', 'ok', 'outgoing', 'paged', 'purge', 'restore', 'resync', 'serve', 'stale'].sort(),
     );
   });
 });
