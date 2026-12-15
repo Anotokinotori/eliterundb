@@ -24,6 +24,7 @@ import {
   type FetchedWish,
   type WishImport,
   type WishPool,
+  type WishPoolForAi,
 } from './wish.ts';
 
 /** 断られた所（項目の道筋）。通ったら null。 */
@@ -108,8 +109,9 @@ function brief(pool: WishPool): string {
 
 describe('ゲームのアカウント', () => {
   it('番号は、数字だけで、先頭に 0 を付けない。サーバーは、5つ', () => {
-    for (const uid of ['800000001', '1800000001', '100000']) passes(gameUidSchema, uid);
-    for (const uid of ['', '0', '080000001', '8000', '1'.repeat(13), '80000000a', 800000001, null]) fails(gameUidSchema, uid);
+    // 6桁から、12桁まで。
+    for (const uid of ['800000001', '1800000001', '100000', '1'.repeat(12)]) passes(gameUidSchema, uid);
+    for (const uid of ['', '0', '080000001', '8000', '10000', '1'.repeat(13), '80000000a', 800000001, null]) fails(gameUidSchema, uid);
     expect(GAME_SERVERS).toEqual(['america', 'europe', 'asia', 'tw-hk-mo', 'china']);
     fails(gameServerSchema, 'os_asia');
   });
@@ -146,6 +148,10 @@ describe('祈願の番号・時刻・種類', () => {
 });
 
 describe('★4・★5 の1回と、種類1つ分の形', () => {
+  it('持てる幅：あいだの回数は 1000 まで、★4・★5 は 8000 個まで', () => {
+    expect(WISH_LIMITS).toEqual({ gap: 1000, entries: 8000 });
+  });
+
   const entry = { id: '1005', time: TIME, type: 301, rarity: 5, item: { kind: 'character', character: 'char-a' }, gap: 4, gapComplete: false };
   const pool = { pool: 'character', uid: '800000001', server: 'asia', entries: [entry], end: { lastId: '1007', since: 2, complete: true }, coveredFrom: TIME, importedAt: AT };
 
@@ -600,6 +606,15 @@ describe('AIに見せる形', () => {
     expectFresh(shared, pool);
     expect(wishPoolForAi(added(null, [])).end).toBeNull();
   });
+
+  it('番号を持つ形は、そのままでは、AIに見せる形として渡せない（型で止まる）', () => {
+    const pool = added(null, wishes('334'));
+    // @ts-expect-error -- 番号（uid）を持つ形は、AIに見せる形ではない
+    const leaked: WishPoolForAi = pool;
+    expect(leaked).toBe(pool);
+    const shared: WishPoolForAi = wishPoolForAi(pool);
+    expect('uid' in shared).toBe(false);
+  });
 });
 
 describe('2つの状態を合わせる', () => {
@@ -709,8 +724,59 @@ describe('2つの状態を合わせる', () => {
     expect(mergeWishPools(withSince(4, false), a)).toEqual(refused);
     expect(brief(merged(a, withSince(3, false)))).toBe(brief(a));
     expect(brief(merged(withSince(1, false), a))).toBe(brief(a));
-    // 末尾の番号が違えば、回数は比べない。
+    // 末尾の番号が違い、相手の末尾が、こちらの見た範囲のあとなら、回数は比べない。
     expect(mergeWishPools(a, { ...a, end: { lastId: wishIdSchema.parse('1011'), since: 9, complete: false } }).has).toBe(true);
+  });
+
+  it('片方の、いちばん新しい ★3 までに続いた回数が、もう片方が「全部見た」と言うあいだに収まらなければ、合わせない', () => {
+    const at = (marks: [string, number][]) => marks.map(([mark, id], index) => fetchedWish(mark, id, index));
+    const refused = { has: false, why: 'mismatch' };
+    const both = (a: WishPool, b: WishPool) => [mergeWishPools(a, b), mergeWishPools(b, a)];
+
+    // 1099 を ★3 として見た。もう片方は、1098 と 1100 のあいだを「全部見た・0 回」と言う（1099 が抜けた取り込み）。
+    const good = added(null, at([['3', 1097], ['4', 1098], ['3', 1099]]));
+    const dropped = added(null, at([['3', 1097], ['4', 1098], ['4', 1100]]));
+    expect(brief(good)).toBe('4:1? end@1099:1!');
+    expect(brief(dropped)).toBe('4:1? 4:0! end@1100:0!');
+    expect(both(good, dropped)).toEqual([refused, refused]);
+    // 取り込みで足しても、同じく断る（同期の前でも、あとでも、同じ答え）。
+    expect(addWishes(good, incoming(at([['3', 1097], ['4', 1098], ['4', 1100]])))).toEqual(refused);
+
+    // 末尾どうし：1098 のあとの ★3 は、1101 までに1回だけ、と言うのに、もう片方は、1099 を ★3 として見た。
+    const one = added(null, at([['4', 1098], ['3', 1101]]));
+    const other = added(null, at([['4', 1098], ['3', 1099]]));
+    expect(brief(one)).toBe('4:0? end@1101:1!');
+    expect(both(one, other)).toEqual([refused, refused]);
+    // 取り込み：持っているのは、1100 までに1回だけ。読んだのは、1099 が ★3。
+    expect(addWishes(added(null, at([['4', 1098], ['3', 1100]])), incoming(at([['4', 1098], ['3', 1099]])))).toEqual(refused);
+
+    // 回数が足りていれば、食い違わない。
+    const whole = added(null, at([['3', 1097], ['4', 1098], ['3', 1099], ['4', 1100]]));
+    expect(brief(merged(whole, good))).toBe('4:1? 4:1! end@1100:0!');
+    expect(brief(merged(added(null, at([['4', 1098], ['3', 1099], ['3', 1101]])), other))).toBe('4:0? end@1101:2!');
+    // 「全部見た」と言っていないあいだなら、食い違わない。
+    const later = added(null, at([['4', 1100]]));
+    expect(brief(merged(later, good))).toBe('4:1? 4:0? end@1100:0!');
+    const tail = added(null, at([['3', 1101]]));
+    expect(brief(merged(tail, other))).toBe('4:0? end@1101:1?');
+    // 続いた回数が、あいだの回数を、1つでも越えれば、食い違う。
+    const run = added(null, wishes('333', 1001));
+    expect(brief(run)).toBe('end@1003:3?');
+    expect(merged(added(null, wishes('43334', 1000)), run).entries.map((entry) => entry.gap)).toEqual([0, 3]);
+    expect(both(added(null, at([['4', 1000], ['3', 1002], ['3', 1003], ['4', 1004]])), run)).toEqual([refused, refused]);
+  });
+
+  it('食い違う状態がまざると、断るかどうかは、合わせる順番で変わりうる（★3 の番号を持たないため）', () => {
+    // a と c は、同じ番号（1100）を、★3 と ★4 として見ている（食い違う）。b は、その先の ★3 だけを見た。
+    const a = added(null, [fetchedWish('3', 1100, 0)]);
+    const b = added(null, [fetchedWish('3', 1101, 1)]);
+    const c = added(null, [fetchedWish('4', 1100, 0)]);
+    expect(mergeWishPools(a, c)).toEqual({ has: false, why: 'mismatch' });
+    // a と b を先に合わせると、a の末尾（1100 は ★3）が、b の末尾に置き換わり、食い違いが見えなくなる。
+    expect(mergeWishPools(merged(a, b), c).has).toBe(true);
+    expect(mergeWishPools(a, merged(b, c))).toEqual({ has: false, why: 'mismatch' });
+    // 断らなかった結果も、★4・★5 を消さず、「全部見た」と言わない。
+    expect(brief(merged(merged(a, b), c))).toBe('4:0? end@1101:1?');
   });
 
   it('渡した値を、書き換えない。返した値は、渡した値の入れ物を、どの深さでも、そのまま持たない', () => {

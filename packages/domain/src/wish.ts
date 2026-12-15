@@ -5,7 +5,8 @@
 // - 並べるのも、重なりを除くのも、ゲームが祈願に付けた番号で行う。時刻では、並べない。
 // - 見ていない所を、0 回と読まない：あいだの回数には、そのあいだを全部見たか（`gapComplete`）を付ける。
 //   全部は見ていないときの回数は、「その直前に続けて出た ★3 の、見えた分」。
-// - 取り込み直しでは、前に取り込んだ分を消さない。2つの状態を合わせる計算（`mergeWishPools`）は、順番によらない。
+// - 取り込み直しでは、前に取り込んだ分を消さない。2つの状態を合わせる計算（`mergeWishPools`）は、食い違いが無ければ、
+//   順番によらない。
 import { z } from 'zod';
 import { has, hasNot, type Computed } from './basis.ts';
 import { characterKeySchema, gameServerSchema, gameUidSchema, weaponKeySchema, type GameServer, type GameUid } from './game.ts';
@@ -164,7 +165,8 @@ export interface WishImport {
  * - `different-pool`：種類が違う。
  * - `different-account`：ゲームのアカウントが違う。
  * - `mismatch`：2つの履歴が、食い違う（同じ番号の祈願の中身が違う。片方が「全部見た」と言うあいだに、もう片方の ★4・★5 がある。
- *   片方が ★3 として見た祈願が、もう片方では ★4・★5。同じあいだの回数が、合わない）。
+ *   片方が ★3 として見た祈願が、もう片方では ★4・★5。同じあいだの回数が、合わない。片方の、いちばん新しい ★3 までに
+ *   続いた ★3 の回数が、もう片方が「全部見た」と言う、そのあいだの回数に、収まらない）。
  * - `too-large`：合わせた結果が、持てる幅（`WISH_LIMITS`）を越える。
  */
 export type WishMergeRefusal = 'different-pool' | 'different-account' | 'mismatch' | 'too-large';
@@ -219,7 +221,15 @@ function contradicts(state: WishPool, other: WishPool): boolean {
       return true;
     }
   }
-  return state.end !== null && other.end !== null && state.end.lastId === other.end.lastId && countsConflict(sinceOf(state.end), sinceOf(other.end));
+  if (state.end === null || other.end === null) return false;
+  if (state.end.lastId === other.end.lastId) return countsConflict(sinceOf(state.end), sinceOf(other.end));
+  // `other` の、いちばん新しい祈願までには、★3 が `since` 回は続いている（★4・★5 なら、0 回）。
+  // `state` が、その祈願をはさむあいだを「全部見た」と言うなら、そのあいだの回数は、それより少なくない。
+  const lastId = other.end.lastId;
+  const after = state.entries.find((entry) => compareWishIds(entry.id, lastId) > 0);
+  if (after !== undefined) return after.gapComplete && after.gap < other.end.since;
+  // `state` の末尾までのあいだ。`other` の末尾よりあとに、`state` の末尾（★3）が、少なくとも1回ある。
+  return state.end.complete && compareWishIds(lastId, state.end.lastId) < 0 && state.end.since <= other.end.since;
 }
 
 /** 持てる幅に、収まっているか。 */
@@ -233,7 +243,9 @@ function fits(pool: WishPool): boolean {
 
 /**
  * 2つの状態（別々の端末で取り込んだ、同じ種類の履歴）を、1つに合わせる。どちらの ★4・★5 も、消さない。
- * 合わせる順番や回数によらず、同じ結果になる。
+ * 食い違いが無ければ（どちらも、同じ本物の履歴から作った状態なら）、合わせる順番や回数によらず、同じ結果になる。
+ * 食い違う状態がまざると、断るかどうかは、合わせる順番で変わりうる（★3 の番号を持たないので、合わせたあとでは、
+ * 見つけられなくなる食い違いがある）。
  * - ★4・★5 は、番号で1つにする。あいだの回数は、全部見た方。どちらも同じなら、大きい方。
  * - いちばん新しい祈願は、番号の大きい方。
  * - 2つの窓が重なっていても、重なりに ★4・★5 が無ければ、つなぎ目のあいだの回数は「少なくとも」のまま
@@ -422,8 +434,11 @@ export function seesWishStart(pool: WishPool): boolean {
   return first === undefined ? pool.end !== null && pool.end.complete : first.gapComplete;
 }
 
-/** AIに見せる形（種類の「祈願履歴」）。ゲームのアカウントの番号は、入れない。 */
-export type WishPoolForAi = Omit<WishPool, 'uid'>;
+/**
+ * AIに見せる形（種類の「祈願履歴」）。ゲームのアカウントの番号は、入れない。
+ * 番号を持つ形（`WishPool`）を、そのまま渡すと、型の確かめで止まる。
+ */
+export type WishPoolForAi = Omit<WishPool, 'uid'> & { readonly uid?: never };
 
 /** AIに見せる形にする。ゲームのアカウントの番号を、落とす（AIとの接続は、祈願履歴を、これを通して出す）。 */
 export function wishPoolForAi(pool: WishPool): WishPoolForAi {
