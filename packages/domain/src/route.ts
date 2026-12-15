@@ -1,11 +1,11 @@
 // ルートの形（DK-0036。TIME-DEC-0006@r2・0007・0010・0020・0026、DATA-DEC-0007・0017）。
 //
-// - ルート（名前と、今の版）・ルートの版（中身。作ったら変えない）・下書き（変えられる。採用するまで、ルートに混ぜない）を、
-//   別々の項目として持つ。実走は、版を指す。ルートを直しても、前の版と、その版で走った実走の意味は変わらない。
+// - ルート（名前と、今の版）・ルートの版（中身。作ったら変えない）・下書き（変えられる）を、別々の項目として持つ。
+//   実走は、版を指す。
 // - 中身は、進む順に並べた点の列。点は3種類：ワープ・敵群・通る所（道筋の曲がり目）。
-// - ワープだけは、地図に実在する地点の名前を持つ。場所も一緒に写しておくので、地図のデータから名前が消えても、ルートは壊れない。
-// - 敵群は、地図のどこにでも置ける。公式の敵の印は覚えない。予定敵数は、本人が入れた数。実際に倒した数とは別。
-// - 計った区間は、ワープからワープまで。ルートの区間は、点の列を、ワープの所で切ったもの（`routeSegments`）。
+// - ワープは、地図のデータが付けたワープポイントの名前（ID）と、その場所の写しを持つ。
+// - 敵群は、場所・名前・予定敵数を持つ。
+// - ルートの区間は、点の列を、ワープの所で切ったもの（`routeSegments`）。
 import { z } from 'zod';
 import { routeDraftIdSchema, routeIdSchema, routeVersionIdSchema } from './id.ts';
 import { mapPositionSchema, warpPointIdSchema } from './map.ts';
@@ -17,11 +17,15 @@ export const ROUTE_LIMITS = { stops: 2000, nameLength: 80, plannedCount: 999 } a
 
 const nameSchema = labelSchema(ROUTE_LIMITS.nameLength);
 
-/** ワープ：地図に実在するワープポイントへ飛ぶ。計測は、ここで区間が切れる。 */
+/**
+ * ワープ：`warp` は、地図のデータが付けたワープポイントの名前（ID）。ここで、区間が切れる。
+ * `name` は、ルートを作るときに付いた、出すための名前（区間の名前にも使う。MEAS-DEC-0017）。付いていなければ null。
+ */
 export const warpStopSchema = z.strictObject({
   kind: z.literal('warp'),
   warp: warpPointIdSchema,
   at: mapPositionSchema,
+  name: nameSchema.nullable(),
 });
 
 /** 敵群：`name` が null なら、名前を付けていない（出すときに、並びの番号で呼ぶ）。`plannedCount` は予定敵数。 */
@@ -73,7 +77,7 @@ export type RouteVersion = z.infer<typeof routeVersionSchema>;
 
 /**
  * 下書き。`origin` は、本人が作ったか、AIが作ったか。`base` は、直そうとしている本人のルートと版（新しいルートの案なら null）。
- * ほかの人の公開ルートをもとにしても、もとのルートは残さない。
+ * 指せるのは、本人のルートの版だけ。
  */
 export const routeDraftSchema = z.strictObject({
   id: routeDraftIdSchema,

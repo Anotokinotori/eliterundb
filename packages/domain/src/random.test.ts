@@ -90,9 +90,10 @@ function runInput(timing: object, on: RouteVersion | null) {
     startedAt: STARTED_AT,
     route: on === null ? null : { route: on.route, version: on.id },
     outcome: 'finished',
-    source: 'live',
+    source: 'timer',
     timing,
-    tsurumi: null,
+    kills: null,
+    tsurumi: { cycle: null, entered: null, fullRound: null },
   };
 }
 
@@ -135,8 +136,9 @@ describe('でたらめな区切り', () => {
       const loads = timing.splits.reduce((sum, split) => sum + (split.loadMs ?? 0), 0);
       const fits = versionWithSegments(random, timing.splits.length + 1);
       const misfit = versionWithSegments(random, timing.splits.length + random.pick([0, 2, 3]));
+      // ルート無しの実走は、区切りが1つも無ければ、出さない（ロードを計っていたかが、分からない）。
       const cases: [RouteVersion | null, boolean][] = [
-        [null, allMeasured],
+        [null, allMeasured && timing.splits.length > 0],
         [fits, allMeasured],
         [misfit, false],
       ];
@@ -147,7 +149,7 @@ describe('でたらめな区切り', () => {
         if (result.has) {
           expect(result.value, round).toBe(timing.totalMs - loads);
           expect(result.value >= 0 && result.value <= timing.totalMs, `${round}：${result.value}`).toBe(true);
-        } else if (!allMeasured) {
+        } else if (!allMeasured || on === null) {
           expect(result.why, round).toBe('load-not-measured');
         } else {
           expect(result.why, round).toBe('count-mismatch');

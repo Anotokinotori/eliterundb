@@ -70,9 +70,23 @@ describe('ロード除外タイム', () => {
     });
   });
 
-  it('ルート無しの実走は、ロードが全部取れていれば出す。ロードが無ければ、総タイムと同じ', () => {
+  it('版は、ルートの ID も合っていなければ、使った版として扱わない', () => {
+    const other = version('W', 3, 2, 'W', '.', 'W', 4);
+    expect(loadExcludedMs(run({ ...other, id: route.id }, 100_000, [[30_000, 4_000], [70_000, 5_000]]), route)).toEqual({
+      has: false,
+      why: 'other-version',
+    });
+  });
+
+  it('ルート無しの実走は、ロードが全部取れていれば出す。区切りが1つも無ければ、ロードを計っていたかが分からないので、出さない', () => {
     expect(loadExcludedMs(run(null, 100_000, [[30_000, 4_000]]), null)).toEqual({ has: true, value: 96_000 });
-    expect(loadExcludedMs(run(null, 100_000, []), null)).toEqual({ has: true, value: 100_000 });
+    expect(loadExcludedMs(run(null, 100_000, []), null)).toEqual({ has: false, why: 'load-not-measured' });
+    expect(loadExcludedMs(run(null, 100_000, [[30_000, 4_000]]), route)).toEqual({ has: false, why: 'other-version' });
+  });
+
+  it('区間が1つのルートは、区切りが無くても出す（ロードの無いルート）', () => {
+    const single = version('W', 3, 2);
+    expect(loadExcludedMs(run(single, 100_000, []), single)).toEqual({ has: true, value: 100_000 });
   });
 });
 
@@ -102,6 +116,6 @@ describe('タイムの出どころ', () => {
   it('計って取れたものは実測、手で入れたものは登録', () => {
     expect(runTimeBasis(run(null, 1_000))).toBe('measured');
     expect(runTimeBasis(run(null, 1_000, undefined, { source: 'video', startedAt: null }))).toBe('measured');
-    expect(runTimeBasis(run(null, 1_000, undefined, { source: 'manual', startedAt: null }))).toBe('registered');
+    expect(runTimeBasis(run(null, 1_000, undefined, { source: 'entered', startedAt: null }))).toBe('registered');
   });
 });

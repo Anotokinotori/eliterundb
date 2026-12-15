@@ -99,6 +99,13 @@ describe('短い名前', () => {
     expectFails(label, ['a\u2028b', 'a\u2029b', 'a\uD800', '\uDC00a', 'a\uD83Db']);
   });
 
+  it('見える文字が1つも無い名前と、見えない書式の文字（絵文字をつなぐ印のほか）を断る', () => {
+    expectFails(label, ['\u200B', '\u200D', '\u202Eab', 'a\u200Bb', 'a\u2066b', 'a\uFEFFb', 'a\u00ADb']);
+    // 字や記号の仲間に入っているが、何も見えない文字。
+    expectFails(label, ['\u3164', 'a\u3164b', '\u115F', '\u1160', '\uFFA0', '\u2800']);
+    expectPasses(label, ['a\u200Db', '!', '1', '〜', '🗡']);
+  });
+
   it('前後の空白と、制御文字を断る', () => {
     expectFails(label, [' ', ' a', 'a ', '　a', 'a　', '﻿a', '\ta', 'a\nb', 'a\r\nb', 'a\u0000b', 'a\u001Fb', 'a\u007Fb', 'a\u0085b']);
   });
@@ -138,7 +145,7 @@ describe('地図の上の場所', () => {
 });
 
 describe('ルートの点', () => {
-  const warp = { kind: 'warp', warp: 'warp-1', at: AT };
+  const warp = { kind: 'warp', warp: 'warp-1', at: AT, name: null };
   const enemy = { kind: 'enemyGroup', at: AT, name: null, plannedCount: 3 };
   const via = { kind: 'via', at: AT };
   const name = (length: number) => 'あ'.repeat(length);
@@ -167,10 +174,17 @@ describe('ルートの点', () => {
     ]);
   });
 
+  it('ワープ：出すための名前は、null か短い名前', () => {
+    expectPasses(routeStopSchema, [warp, { ...warp, name: '出発' }, { ...warp, name: 'あ'.repeat(ROUTE_LIMITS.nameLength) }]);
+    expectFails(routeStopSchema, [{ ...warp, name: 'あ'.repeat(ROUTE_LIMITS.nameLength + 1) }, { ...warp, name: ' 出発' }]);
+  });
+
   it('ワープ：ワープポイントの名前と、場所の両方が要る', () => {
     expectFails(routeStopSchema, [
-      { kind: 'warp', at: AT },
-      { kind: 'warp', warp: 'warp-1' },
+      { kind: 'warp', at: AT, name: null },
+      { kind: 'warp', warp: 'warp-1', name: null },
+      { kind: 'warp', warp: 'warp-1', at: AT },
+      { kind: 'warp', warp: 'warp-1', at: AT, name: '' },
       { ...warp, warp: 'warp 1' },
       { ...warp, warp: null },
     ]);
@@ -191,7 +205,7 @@ describe('ルートの点', () => {
 
 describe('ルート・版・下書き', () => {
   const stops = [
-    { kind: 'warp', warp: 'warp-1', at: AT },
+    { kind: 'warp', warp: 'warp-1', at: AT, name: '出発' },
     { kind: 'enemyGroup', at: AT, name: null, plannedCount: 3 },
     { kind: 'via', at: AT },
   ];
@@ -370,9 +384,10 @@ describe('実走', () => {
     startedAt: jst('2026-12-15T21:00:00'),
     route: { route: ID.b, version: ID.c },
     outcome: 'finished',
-    source: 'live',
+    source: 'timer',
     timing: timing(100_000, [30_000, 4_000], [70_000, 5_000]),
-    tsurumi: null,
+    kills: null,
+    tsurumi: { cycle: null, entered: null, fullRound: null },
   };
 
   it('ルートは null か、ルートと版の両方。完走か中断。取り方は3つ', () => {
@@ -393,12 +408,20 @@ describe('実走', () => {
     ]);
   });
 
-  it('時刻を持つのは、PC の計測だけ（動画の取り込みと、手で入れた実走は、持たない）', () => {
+  it('撃破数は、null か、0 から上限ちょうどまでの整数。鶴観の状態は、必ず持つ（確かめていなければ、中が null）', () => {
+    expectPasses(runSchema, [{ ...run, kills: 0 }, { ...run, kills: 402 }, { ...run, kills: RUN_LIMITS.kills }]);
+    for (const kills of [-1, 1.5, RUN_LIMITS.kills + 1, '400', undefined]) {
+      expect(failedAt(runSchema, { ...run, kills }), String(kills)).toEqual(['kills']);
+    }
+    expect(failedAt(runSchema, { ...run, tsurumi: null })).toEqual(['tsurumi']);
+  });
+
+  it('時刻を持つのは、タイマーで計った実走だけ（動画の取り込みと、手で入れた実走は、持たない）', () => {
     const total = { kind: 'total', totalMs: 100_000 };
-    expectPasses(runSchema, [run, { ...run, source: 'video', startedAt: null }, { ...run, source: 'manual', startedAt: null, timing: total }]);
+    expectPasses(runSchema, [run, { ...run, source: 'video', startedAt: null }, { ...run, source: 'entered', startedAt: null, timing: total }]);
     expect(failedAt(runSchema, { ...run, startedAt: null })).toEqual(['startedAt']);
     expect(failedAt(runSchema, { ...run, source: 'video' })).toEqual(['startedAt']);
-    expect(failedAt(runSchema, { ...run, source: 'manual', timing: total })).toEqual(['startedAt']);
+    expect(failedAt(runSchema, { ...run, source: 'entered', timing: total })).toEqual(['startedAt']);
   });
 
   it('幅の外の時刻は、投げずに断る', () => {
@@ -423,7 +446,7 @@ describe('実走', () => {
   });
 
   it('手で入れた実走は、総タイムだけ（区切りを持たない）', () => {
-    const manual = { ...run, source: 'manual', startedAt: null };
+    const manual = { ...run, source: 'entered', startedAt: null };
     expectPasses(runSchema, [{ ...manual, timing: { kind: 'total', totalMs: 100_000 } }]);
     expect(failedAt(runSchema, manual)).toEqual(['timing']);
     expect(failedAt(runSchema, { ...manual, timing: timing(100_000) })).toEqual(['timing']);

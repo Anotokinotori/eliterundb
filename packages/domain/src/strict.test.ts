@@ -13,11 +13,11 @@ const ID = {
 };
 const CREATED = jst('2026-12-01T12:00:00');
 const STOPS = [
-  { kind: 'warp', warp: 'mondstadt-1', at: { map: 'teyvat', floor: null, x: -1250.5, y: 330.25 } },
+  { kind: 'warp', warp: 'mondstadt-1', at: { map: 'teyvat', floor: null, x: -1250.5, y: 330.25 }, name: '出発' },
   { kind: 'enemyGroup', at: { map: 'teyvat', floor: null, x: -1200, y: 310 }, name: 'ボス前', plannedCount: 5 },
   { kind: 'via', at: { map: 'enkanomiya', floor: 'B2', x: 3, y: -4 } },
   { kind: 'enemyGroup', at: { map: 'enkanomiya', floor: 'B2', x: 10, y: -8 }, name: null, plannedCount: 0 },
-  { kind: 'warp', warp: 'enkanomiya_2', at: { map: 'enkanomiya', floor: 'B2', x: 20, y: -20 } },
+  { kind: 'warp', warp: 'enkanomiya_2', at: { map: 'enkanomiya', floor: 'B2', x: 20, y: -20 }, name: null },
 ];
 
 /** 形ごとの、全部の項目を埋めた見本（確かめを通る、外から来た形のままの値）。 */
@@ -39,7 +39,7 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
       startedAt: jst('2026-12-15T21:00:00'),
       route: { route: ID.a, version: ID.b },
       outcome: 'finished',
-      source: 'live',
+      source: 'timer',
       timing: {
         kind: 'splits',
         totalMs: 100_000,
@@ -49,6 +49,7 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
           { at: 70_000, by: 'load', loadMs: null },
         ],
       },
+      kills: 402,
       tsurumi: { cycle: '1', entered: true, fullRound: false },
     },
   ],
@@ -61,8 +62,9 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
       startedAt: null,
       route: null,
       outcome: 'interrupted',
-      source: 'manual',
+      source: 'entered',
       timing: { kind: 'total', totalMs: 90_000 },
+      kills: null,
       tsurumi: { cycle: null, entered: null, fullRound: null },
     },
   ],

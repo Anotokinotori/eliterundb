@@ -2,9 +2,8 @@
 //
 // 画面と、AIとの接続（MCP）は、ここの同じ計算を使う。
 // - 出せない値は、0 や仮の値にせず、出せない理由を返す（`Computed`）。
-// - 区間の計算は、1人の走者の、同じルートの同じ版の中だけ。ほかの走者や、ほかの版の区間とは、比べない・混ぜない。
-// - 計った区間と、ルートの区間は、順番で対応させる。区間の数が合わないときは、対応が分からないので、区間の値を出さない。
-//   数が合って行き先だけが違う走りは、見分けられないので、そのまま対応させる。
+// - 区間の計算が受けるのは、1つの版と、その版を指す実走だけ。
+// - 計った区間と、ルートの区間は、順番で対応させる。区間の数が合わないときは、区間の値を出さない。
 // - 丸めない。丸めるのは、出すときだけ。
 import { has, hasNot, type Computed } from './basis.ts';
 import { routeSegments, type RouteSegment, type RouteVersion } from './route.ts';
@@ -73,16 +72,18 @@ export function segmentPaces(
 /**
  * ロード除外タイムを出せない理由。
  * - `no-splits`：区切りを取っていない。
- * - `load-not-measured`：ロードの長さが取れていない区切りがある（手動の区切りを含む）。
- * - `other-version`：ルートを使った実走なのに、その版が渡されていない。
+ * - `load-not-measured`：ロードの長さが取れていない区切りがある（手動の区切りを含む）。ルート無しの実走で、区切りが1つも無い
+ *   （ロードを計っていたかが、分からない）。
+ * - `other-version`：渡された版が、実走が使った版ではない（ルートを使った実走に版が無い・ルート無しの実走に版がある、を含む）。
  * - `count-mismatch`：計った区間の数と、ルートの区間の数が違う（ロードの取りこぼしか、取りすぎ）。
  */
 export type LoadExcludedWhy = 'no-splits' | 'load-not-measured' | 'other-version' | 'count-mismatch';
 
 /**
- * ロード除外タイム：総タイムから、計ったロードの時間を引いた、参考の値。
+ * ロード除外タイム：総タイムから、計ったロードの時間を引いた、参考の値（MEAS-DEC-0004）。
+ * この値を製品で出すかは、計測の確かめの結果で決まる。出さないと決まったら、この計算は外す（DK-0038）。
  * 全部のロードが取れているときだけ、出す。ルートを使った実走は、使った版（`version`）を渡して、区間の数も合っているときだけ。
- * ルート無しの実走は、`version` に null を渡す。
+ * ルート無しの実走は、`version` に null を渡す。区切りが1つも無ければ、出さない。
  */
 export function loadExcludedMs(run: Run, version: RouteVersion | null): Computed<DurationMs, LoadExcludedWhy> {
   const { timing } = run;
@@ -92,7 +93,10 @@ export function loadExcludedMs(run: Run, version: RouteVersion | null): Computed
     if (split.by !== 'load' || split.loadMs === null) return hasNot('load-not-measured');
     loads += split.loadMs;
   }
-  if (run.route !== null) {
+  if (run.route === null) {
+    if (version !== null) return hasNot('other-version');
+    if (timing.splits.length === 0) return hasNot('load-not-measured');
+  } else {
     if (version === null || run.route.version !== version.id || run.route.route !== version.route) {
       return hasNot('other-version');
     }
@@ -102,7 +106,7 @@ export function loadExcludedMs(run: Run, version: RouteVersion | null): Computed
 }
 
 /**
- * 区間ごとの、いちばん短い実測。その版で完走して、区間を対応させられた実走だけから取る（中断は、集計に入れない）。
+ * 区間ごとの、いちばん短い実測。その版で完走して、区間を対応させられた実走だけから取る（中断した実走は、入れない）。
  * そういう実走が1つも無ければ、出さない。
  */
 export function bestSegments(runs: readonly Run[], version: RouteVersion): Computed<readonly DurationMs[], 'no-run'> {

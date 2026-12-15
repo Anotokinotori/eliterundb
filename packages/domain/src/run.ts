@@ -1,6 +1,6 @@
-// 実走の形（DK-0037。MEAS-DEC-0004・0005@r3・0009・0020・0021、TIME-DEC-0003・0007・0011・0022・0024）。
+// 実走の形（DK-0037。MEAS-DEC-0004・0005@r3・0009・0018・0020・0021・0024、TIME-DEC-0003・0007・0010・0011・0022・0024）。
 //
-// - 実走の結果の形は、取り方（PC の計測・動画の取り込み・手で入れる）によらず、同じ。
+// - 実走の結果の形は、取り方（タイマーで計る・動画に印を打つ・手で入れる）によらず、同じ。
 // - タイムは、タイマーを始めた時から止めた時まで。区切りは、始めた時からの長さで持つ。区間の長さは、区切りの差で出すので、
 //   区間を足すと、必ず総タイムになる。
 // - 区切りは、ロードが始まった瞬間（自動）か、本人がキーを押した瞬間（手動）。ロードの長さは、取れたときだけ持つ。
@@ -8,7 +8,7 @@
 // - 総タイムも、どの区間も、1ミリ秒以上。長さ0の区間を作る区切り（始めた時ちょうど・止めた時ちょうど・同じ時に2つ）は、
 //   断る。0 の区間は、速い記録に見えるため。そういう区切りを落とすのは、計る側の仕事。
 // - 実走は、そのとき使ったルートの版を指す。ルート無しの実走（総タイムだけ）もある。
-// - 完走か中断か・鶴観の状態は、止めたあとに本人が確かめたもの。確かめていないものは null で、日付などから決めない。
+// - 完走か中断か・鶴観の状態・撃破数は、本人が確かめて入れる値。入れていないものは null。
 import { z } from 'zod';
 import type { Basis } from './basis.ts';
 import { runIdSchema } from './id.ts';
@@ -17,7 +17,7 @@ import { labelSchema } from './text.ts';
 import { durationMsSchema, epochMsSchema, isEpochMs, runDateOf, runDateSchema } from './time.ts';
 
 /** 入れられる大きさの上限。壊れた値や、大きすぎる値を止めるための幅で、製品の決まりではない。 */
-export const RUN_LIMITS = { splits: 1000, cycleLength: 16 } as const;
+export const RUN_LIMITS = { splits: 1000, cycleLength: 16, kills: 9999 } as const;
 
 /**
  * 区切り。`at` は、タイマーを始めた時からの長さ。
@@ -82,11 +82,13 @@ export type TsurumiCheck = z.infer<typeof tsurumiCheckSchema>;
 /**
  * 実走。
  * - `date`：実走の日付（日本時間の朝5時で切り替わる）。`startedAt` があれば、そこから決まる日付と同じ。
- * - `startedAt`：タイマーを始めた時刻。PC の計測は、必ず持つ。動画の取り込みと、手で入れた実走は、日付しか分からないので null。
+ * - `startedAt`：タイマーが実際に始まった時刻。タイマーで計った実走は、必ず持つ。ほかは、日付しか分からないので null。
  * - `route`：使ったルートの版。ルート無しは null。
- * - `outcome`：完走（`finished`）か、中断（`interrupted`）。中断は、集計に入れない。
- * - `source`：タイムの取り方。`live` は PC の計測、`video` は動画に打った印のあいだ、`manual` は手で入れた総タイム。
- * - `tsurumi`：鶴観の状態。鶴観に関わらない実走は null。
+ * - `outcome`：完走（`finished`）か、中断（`interrupted`）。
+ * - `source`：タイムの取り方。`timer` は、走っているあいだに動かしたタイマー（どの画面のタイマーかは、分けない）。
+ *   `video` は、動画に打った印のあいだ。`entered` は、手で入れた総タイム。
+ * - `kills`：その実走で倒した数。本人が入れた値で、ルートの予定敵数とは別。入れていなければ null。
+ * - `tsurumi`：鶴観の状態。
  */
 export const runSchema = z
   .strictObject({
@@ -95,20 +97,21 @@ export const runSchema = z
     startedAt: epochMsSchema.nullable(),
     route: routeVersionRefSchema.nullable(),
     outcome: z.enum(['finished', 'interrupted']),
-    source: z.enum(['live', 'video', 'manual']),
+    source: z.enum(['timer', 'video', 'entered']),
     timing: runTimingSchema,
-    tsurumi: tsurumiCheckSchema.nullable(),
+    kills: z.int().min(0).max(RUN_LIMITS.kills).nullable(),
+    tsurumi: tsurumiCheckSchema,
   })
-  .refine((run) => (run.source === 'live') === (run.startedAt !== null), { path: ['startedAt'] })
+  .refine((run) => (run.source === 'timer') === (run.startedAt !== null), { path: ['startedAt'] })
   // 幅の外の時刻は、上の項目の確かめが断る。ここでは、日付を出せる時刻のときだけ比べる。
   .refine((run) => run.startedAt === null || !isEpochMs(run.startedAt) || run.date === runDateOf(run.startedAt), {
     path: ['date'],
   })
   // 手で入れた実走には、計った区切りは無い。
-  .refine((run) => run.source !== 'manual' || run.timing.kind === 'total', { path: ['timing'] });
+  .refine((run) => run.source !== 'entered' || run.timing.kind === 'total', { path: ['timing'] });
 export type Run = z.infer<typeof runSchema>;
 
 /** 実走のタイムの出どころ。計って取れたものは実測、手で入れたものは登録。 */
 export function runTimeBasis(run: Run): Extract<Basis, 'measured' | 'registered'> {
-  return run.source === 'manual' ? 'registered' : 'measured';
+  return run.source === 'entered' ? 'registered' : 'measured';
 }
