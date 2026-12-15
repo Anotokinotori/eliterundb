@@ -1,0 +1,175 @@
+// AIに見せる種類と、AIに見せる形（DK-0051。DATA-DEC-0008@r2、AI-DEC-0004@r2・0008、AUTH-DEC-0005）。
+//
+// - 本人の作業データは、本人が見せると選んだ種類だけを、AIに見せる。
+// - 外した種類は、ほかの種類の中に入っている分も、見せない（実走の中の編成、編成の中の聖遺物、聖遺物を着けているキャラ）。
+// - 見せないこと（`not-shared`）と、値が無いこと（null）は、別のものとして出す。
+// - AIとの接続は、本人の作業データを、ここの関数を通して出す。通していない形は、見せる形と型が合わない。
+// - ここに関数の無い形は、AIに見せない。形を足すときは、どの種類に入るかを決めて、ここへ足す。
+import { z } from 'zod';
+import { has, hasNot, type Computed } from './basis.ts';
+import type { ArtifactLoadout, ArtifactPiece, CharacterBuild, CharacterStats } from './build.ts';
+import type { CharacterKey } from './game.ts';
+import type { ReferenceSegment } from './reference.ts';
+import type { ArtifactScan, CharacterEquipment, EnteredArtifact, OwnedCharacter } from './roster.ts';
+import type { Route, RouteDraft, RouteVersion } from './route.ts';
+import type { Run } from './run.ts';
+import type { WishPool } from './wish.ts';
+
+/**
+ * AIに見せる種類。
+ * - `runs`：実走の履歴。
+ * - `routes`：ルート（ルート・版・下書き・参考区間）。
+ * - `characters`：キャラと武器（手持ちのキャラ）。
+ * - `artifacts`：聖遺物（キャラの装備・スキャンの結果・手で入れた聖遺物）。
+ * - `wishes`：祈願履歴。
+ * - `plans`：予定。
+ */
+export const AI_KINDS = ['runs', 'routes', 'characters', 'artifacts', 'wishes', 'plans'] as const;
+export const aiKindSchema = z.enum(AI_KINDS);
+export type AiKind = z.infer<typeof aiKindSchema>;
+
+/**
+ * 本人の選び：種類ごとに、見せるか。どの種類も、必ず持つ。
+ * 種類を足すと、前の選びは、この形を通らなくなる（足した種類を、黙って見せることも、黙って外すことも、しない）。
+ */
+export const aiSharingSchema = z.strictObject({
+  runs: z.boolean(),
+  routes: z.boolean(),
+  characters: z.boolean(),
+  artifacts: z.boolean(),
+  wishes: z.boolean(),
+  plans: z.boolean(),
+} satisfies Record<AiKind, z.ZodBoolean>);
+export type AiSharing = z.infer<typeof aiSharingSchema>;
+
+/** つなぐときの、最初の選び：全部を見せる。本人が、外したいものを外す。 */
+export const ALL_SHARED: AiSharing = { runs: true, routes: true, characters: true, artifacts: true, wishes: true, plans: true };
+
+/** AIに見せる値。本人が見せると選んでいない種類のものは、`not-shared`。 */
+export type ForAi<Value> = Computed<Value, 'not-shared'>;
+
+const NOT_SHARED = hasNot('not-shared');
+
+/**
+ * 挙げた種類を、全部見せると選んでいるときだけ、値を出す。
+ * 計算で出した値は、その計算に使った種類を、全部挙げて、これを通す。
+ */
+export function onlyShared<Value>(kinds: readonly AiKind[], sharing: AiSharing, value: Value): ForAi<Value> {
+  return kinds.every((kind) => sharing[kind]) ? has(value) : NOT_SHARED;
+}
+
+/** 中に、ほかの種類の分を持たない形。種類を見せると選んでいれば、そのまま出す。 */
+function whole<Value>(kind: AiKind): (value: Value, sharing: AiSharing) => ForAi<Value> {
+  return (value, sharing) => onlyShared([kind], sharing, value);
+}
+
+/** ルート（見出し）。 */
+export const routeForAi = whole<Route>('routes');
+/** ルートの版。 */
+export const routeVersionForAi = whole<RouteVersion>('routes');
+/** ルートの下書き。 */
+export const routeDraftForAi = whole<RouteDraft>('routes');
+/** 参考区間。 */
+export const referenceSegmentForAi = whole<ReferenceSegment>('routes');
+/** 手で入れた聖遺物（着けていないもの）。 */
+export const enteredArtifactForAi = whole<EnteredArtifact>('artifacts');
+
+/**
+ * キャラ1人の状態の、AIに見せる形。
+ * - `stats`：能力値は、聖遺物の分を含んだ値なので、「聖遺物」を外した人のものは、見せない。
+ * - `artifacts`：着けている聖遺物。「聖遺物」を外した人のものは、見せない。
+ */
+export interface CharacterBuildForAi extends Omit<CharacterBuild, 'stats' | 'artifacts'> {
+  readonly stats: ForAi<CharacterStats | null>;
+  readonly artifacts: ForAi<ArtifactLoadout | null>;
+}
+
+/** 能力値。聖遺物の分を含んだ値なので、「聖遺物」の側のものとして扱う。 */
+function statsForAi(stats: CharacterStats | null, sharing: AiSharing): ForAi<CharacterStats | null> {
+  return onlyShared(['artifacts'], sharing, stats);
+}
+
+/** キャラ1人の状態から、「聖遺物」の側の分を、選びのとおりに出す（「キャラと武器」を見せるかは、呼ぶ側が見る）。 */
+function buildForAi(build: CharacterBuild, sharing: AiSharing): CharacterBuildForAi {
+  return { ...build, stats: statsForAi(build.stats, sharing), artifacts: onlyShared(['artifacts'], sharing, build.artifacts) };
+}
+
+/** キャラ1人の、いまの状態（`buildNow` の答えなど）。「キャラと武器」を外した人のものは、丸ごと見せない。 */
+export function characterBuildForAi(build: CharacterBuild, sharing: AiSharing): ForAi<CharacterBuildForAi> {
+  return onlyShared(['characters'], sharing, buildForAi(build, sharing));
+}
+
+/** 手持ちのキャラの、AIに見せる形。能力値は、`CharacterBuildForAi` と同じ。 */
+export interface OwnedCharacterForAi extends Omit<OwnedCharacter, 'stats'> {
+  readonly stats: ForAi<CharacterStats | null>;
+}
+
+/** 手持ちのキャラ。 */
+export function ownedCharacterForAi(owned: OwnedCharacter, sharing: AiSharing): ForAi<OwnedCharacterForAi> {
+  return onlyShared(['characters'], sharing, { ...owned, stats: statsForAi(owned.stats, sharing) });
+}
+
+/** キャラの装備の、AIに見せる形。着けているキャラは、「キャラと武器」を外した人のものは、見せない。 */
+export interface CharacterEquipmentForAi extends Omit<CharacterEquipment, 'character'> {
+  readonly character: ForAi<CharacterKey>;
+}
+
+/** キャラの装備。 */
+export function characterEquipmentForAi(equipment: CharacterEquipment, sharing: AiSharing): ForAi<CharacterEquipmentForAi> {
+  return onlyShared(['artifacts'], sharing, { ...equipment, character: onlyShared(['characters'], sharing, equipment.character) });
+}
+
+/**
+ * スキャンの結果の、AIに見せる形。
+ * `equippedBy`：着けていなければ null。着けているキャラは、「キャラと武器」を外した人のものは、見せない
+ * （着けているかどうかは、聖遺物の側のことなので、出る）。
+ */
+export interface ArtifactScanForAi extends Omit<ArtifactScan, 'pieces'> {
+  readonly pieces: readonly { readonly piece: ArtifactPiece; readonly equippedBy: ForAi<CharacterKey> | null }[];
+}
+
+/** スキャンの結果。 */
+export function artifactScanForAi(scan: ArtifactScan, sharing: AiSharing): ForAi<ArtifactScanForAi> {
+  return onlyShared(['artifacts'], sharing, {
+    ...scan,
+    pieces: scan.pieces.map(({ piece, equippedBy }) => ({
+      piece,
+      equippedBy: equippedBy === null ? null : onlyShared(['characters'], sharing, equippedBy),
+    })),
+  });
+}
+
+/**
+ * 実走の、AIに見せる形。
+ * - `team`：編成。「キャラと武器」を外した人のものは、丸ごと見せない。残していない実走は、null。
+ * - `route`：使ったルートの版の ID は、そのまま出る。ルートの中身は、「ルート」を見せると選んだ人のものだけが、読める。
+ */
+export interface RunForAi extends Omit<Run, 'team'> {
+  readonly team: ForAi<readonly CharacterBuildForAi[] | null>;
+}
+
+/** 実走。 */
+export function runForAi(run: Run, sharing: AiSharing): ForAi<RunForAi> {
+  return onlyShared(['runs'], sharing, {
+    ...run,
+    team: onlyShared(['characters'], sharing, run.team === null ? null : run.team.map((member) => buildForAi(member, sharing))),
+  });
+}
+
+/**
+ * 祈願履歴の、AIに見せる形。ゲームのアカウントの番号は、どの選びでも、入れない。
+ * 番号を持つ形（`WishPool`）を、そのまま渡すと、型の確かめで止まる。
+ */
+export type WishPoolForAi = Omit<WishPool, 'uid'> & { readonly uid?: never };
+
+/** 祈願履歴。ゲームのアカウントの番号を、落とす。 */
+export function wishPoolForAi(pool: WishPool, sharing: AiSharing): ForAi<WishPoolForAi> {
+  return onlyShared(['wishes'], sharing, {
+    pool: pool.pool,
+    server: pool.server,
+    entries: pool.entries.map((entry) => ({ ...entry, item: { ...entry.item } })),
+    end: pool.end === null ? null : { ...pool.end },
+    coveredFrom: pool.coveredFrom,
+    importedAt: pool.importedAt,
+  });
+}

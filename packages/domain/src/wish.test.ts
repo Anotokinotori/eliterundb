@@ -16,7 +16,6 @@ import {
   wishEntrySchema,
   wishHoles,
   wishIdSchema,
-  wishPoolForAi,
   wishPoolSchema,
   wishTimeSchema,
   wishTypeSchema,
@@ -24,7 +23,6 @@ import {
   type FetchedWish,
   type WishImport,
   type WishPool,
-  type WishPoolForAi,
 } from './wish.ts';
 
 /** 断られた所（項目の道筋）。通ったら null。 */
@@ -592,28 +590,6 @@ describe('回数', () => {
     expect(wishHoles(added(null, []))).toBe(0);
     expect(wishHoles(added(null, wishes('333')))).toBe(0);
     expect(wishHoles(added(null, wishes('3343')))).toBe(0);
-  });
-});
-
-describe('AIに見せる形', () => {
-  it('ゲームのアカウントの番号を、落とす。ほかは、そのまま', () => {
-    const pool = added(null, wishes('3343335333'));
-    const shared = wishPoolForAi(pool);
-    expect(Object.keys(shared).sort()).toEqual(['coveredFrom', 'end', 'entries', 'importedAt', 'pool', 'server']);
-    expect(JSON.stringify(shared)).not.toContain(UID);
-    const { uid: _uid, ...rest } = pool;
-    expect(shared).toEqual(rest);
-    expectFresh(shared, pool);
-    expect(wishPoolForAi(added(null, [])).end).toBeNull();
-  });
-
-  it('番号を持つ形は、そのままでは、AIに見せる形として渡せない（型で止まる）', () => {
-    const pool = added(null, wishes('334'));
-    // @ts-expect-error -- 番号（uid）を持つ形は、AIに見せる形ではない
-    const leaked: WishPoolForAi = pool;
-    expect(leaked).toBe(pool);
-    const shared: WishPoolForAi = wishPoolForAi(pool);
-    expect('uid' in shared).toBe(false);
   });
 });
 

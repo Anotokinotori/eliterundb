@@ -1,0 +1,146 @@
+// 自己ベストと、実走どうしの比べ方（DK-0050。UI-DEC-0029@r3・0032@r4、MEAS-DEC-0003、TIME-DEC-0002・0004・0015）。
+//
+// 画面と、AIとの接続（MCP）は、ここの同じ計算を使う。
+// - 比べるのは、同じルートの、完走した実走どうし（版は、問わない）。ルート無しの実走は、ルート無しどうし。
+// - タイムは、総タイム（ロード込み）。
+// - 区間ごとの目安は、同じ版の中だけで出す（版が違うと、区間が合わない）。
+// - 丸めない。丸めるのは、出すときだけ。
+import { has, hasNot, type Computed } from './basis.ts';
+import { matchSegments } from './compute.ts';
+import type { RouteId } from './id.ts';
+import type { RouteVersion } from './route.ts';
+import type { Run } from './run.ts';
+import type { DurationMs } from './time.ts';
+
+/** 「直近」に数える実走の数。 */
+export const RECENT_RUNS = 5;
+
+/**
+ * 時の順（古い方が先）。日付、始めた時刻、の順に比べる。
+ * 同じ日で、始めた時刻が分からない実走は、分かる実走のあとに置く。それでも決まらなければ、ID の順（意味は無い。答えを、1つにするため）。
+ */
+function byTime(a: Run, b: Run): number {
+  if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+  if (a.startedAt !== b.startedAt) {
+    if (a.startedAt === null) return 1;
+    if (b.startedAt === null) return -1;
+    return a.startedAt - b.startedAt;
+  }
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** `a` が、`b` より前だと、分かっているか。同じ日で、どちらかの始めた時刻が分からなければ、分からない（偽）。 */
+function isKnownBefore(a: Run, b: Run): boolean {
+  if (a.date !== b.date) return a.date < b.date;
+  return a.startedAt !== null && b.startedAt !== null && a.startedAt < b.startedAt;
+}
+
+/** いちばん速い実走。同じタイムなら、並びの中で先のもの。 */
+function fastest(first: Run, rest: readonly Run[]): Run {
+  let best = first;
+  for (const run of rest) if (run.timing.totalMs < best.timing.totalMs) best = run;
+  return best;
+}
+
+/** 実走が使ったルート。ルート無しは null。 */
+function routeOf(run: Run): RouteId | null {
+  return run.route === null ? null : run.route.route;
+}
+
+/** 平均（丸めない）。 */
+function averageMs(runs: readonly Run[]): number {
+  return runs.reduce((sum, run) => sum + run.timing.totalMs, 0) / runs.length;
+}
+
+/**
+ * そのルートの、完走した実走を、古い順に並べる。`route` が null なら、ルート無しの実走。
+ * 比べる相手は、どれも、ここから取る（比べる範囲を、1か所で決める）。
+ */
+export function comparableRuns(runs: readonly Run[], route: RouteId | null): Run[] {
+  return runs.filter((run) => run.outcome === 'finished' && routeOf(run) === route).sort(byTime);
+}
+
+/** 自己ベスト：そのルートの、完走した実走の、いちばん速いもの。同じタイムなら、古い方。 */
+export function personalBest(runs: readonly Run[], route: RouteId | null): Computed<Run, 'no-run'> {
+  const [first, ...rest] = comparableRuns(runs, route);
+  return first === undefined ? hasNot('no-run') : has(fastest(first, rest));
+}
+
+/** 実走の数と、その平均（ミリ秒。丸めない）。 */
+export interface RunAverage {
+  readonly count: number;
+  readonly averageMs: number;
+}
+
+/**
+ * そのルートの、まとめ。
+ * - `best`：自己ベスト。
+ * - `last`：いちばん新しい、完走した実走（前回）。
+ * - `recent`：直近の実走（`RECENT_RUNS` 走まで。足りなければ、ある分）の平均。
+ * - `all`：完走した実走の、全部の平均。
+ */
+export interface RouteStanding {
+  readonly best: Run;
+  readonly last: Run;
+  readonly recent: RunAverage;
+  readonly all: RunAverage;
+}
+
+/** そのルートの、自己ベスト・前回・直近の平均・全部の平均。完走した実走が無ければ、出さない。 */
+export function routeStanding(runs: readonly Run[], route: RouteId | null): Computed<RouteStanding, 'no-run'> {
+  const ordered = comparableRuns(runs, route);
+  const [first, ...rest] = ordered;
+  if (first === undefined) return hasNot('no-run');
+  const recent = ordered.slice(-RECENT_RUNS);
+  return has({
+    best: fastest(first, rest),
+    last: rest.at(-1) ?? first,
+    recent: { count: recent.length, averageMs: averageMs(recent) },
+    all: { count: ordered.length, averageMs: averageMs(ordered) },
+  });
+}
+
+/**
+ * 当時の自己ベストとの、比べ方。
+ * - `first`：それより前に、比べる実走が無い。
+ * - `compared`：`best` は、当時の自己ベスト。`differenceMs` は、その実走のタイムから、当時の自己ベストを引いた値
+ *   （負なら、自己ベストの更新）。
+ */
+export type AgainstBest = { readonly kind: 'first' } | { readonly kind: 'compared'; readonly best: Run; readonly differenceMs: number };
+
+/**
+ * その実走を、当時の自己ベスト（それより前だと分かっている、同じルートの、完走した実走の、いちばん速いもの）と比べる。
+ * 中断した実走は、比べない（`not-finished`）。`runs` に、その実走が入っていても、いなくても、同じ答え（自分は、自分より前ではない）。
+ */
+export function againstBestAtTheTime(run: Run, runs: readonly Run[]): Computed<AgainstBest, 'not-finished'> {
+  if (run.outcome !== 'finished') return hasNot('not-finished');
+  const [first, ...rest] = comparableRuns(runs, routeOf(run)).filter((other) => isKnownBefore(other, run));
+  if (first === undefined) return has({ kind: 'first' });
+  const best = fastest(first, rest);
+  return has({ kind: 'compared', best, differenceMs: run.timing.totalMs - best.timing.totalMs });
+}
+
+/**
+ * 計測中の、区間ごとの目安：その版で完走して、区間を対応させられた実走のうち、いちばん速いもの。
+ * `at` は、区間の終わりごとの、始めた時からの長さ（最後は、総タイム）。
+ * そういう実走が無ければ、出さない（総タイムの目安は、`personalBest`）。
+ */
+export interface PaceReference {
+  readonly run: Run;
+  readonly at: readonly DurationMs[];
+}
+
+export function paceReference(runs: readonly Run[], version: RouteVersion): Computed<PaceReference, 'no-run'> {
+  let best: PaceReference | null = null;
+  for (const run of comparableRuns(runs, version.route)) {
+    const matched = matchSegments(run, version);
+    if (!matched.has || (best !== null && run.timing.totalMs >= best.run.timing.totalMs)) continue;
+    let total = 0;
+    const at = matched.value.map(({ ms }) => {
+      total += ms;
+      return total as DurationMs;
+    });
+    best = { run, at };
+  }
+  return best === null ? hasNot('no-run') : has(best);
+}

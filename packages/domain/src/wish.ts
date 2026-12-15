@@ -434,24 +434,6 @@ export function seesWishStart(pool: WishPool): boolean {
   return first === undefined ? pool.end !== null && pool.end.complete : first.gapComplete;
 }
 
-/**
- * AIに見せる形（種類の「祈願履歴」）。ゲームのアカウントの番号は、入れない。
- * 番号を持つ形（`WishPool`）を、そのまま渡すと、型の確かめで止まる。
- */
-export type WishPoolForAi = Omit<WishPool, 'uid'> & { readonly uid?: never };
-
-/** AIに見せる形にする。ゲームのアカウントの番号を、落とす（AIとの接続は、祈願履歴を、これを通して出す）。 */
-export function wishPoolForAi(pool: WishPool): WishPoolForAi {
-  return {
-    pool: pool.pool,
-    server: pool.server,
-    entries: pool.entries.map((entry) => ({ ...entry, item: { ...entry.item } })),
-    end: pool.end === null ? null : { ...pool.end },
-    coveredFrom: pool.coveredFrom,
-    importedAt: pool.importedAt,
-  };
-}
-
 /** 見ていない所（穴）の数。いちばん古い所より前は、数えない（`seesWishStart`）。 */
 export function wishHoles(pool: WishPool): number {
   const between = pool.entries.filter((entry, index) => index > 0 && !entry.gapComplete).length;
