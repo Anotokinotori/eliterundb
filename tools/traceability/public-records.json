@@ -1,5 +1,5 @@
 {
- "knowledgeCommit": "b542dd4a60e236d32edf57b02f3e5aded6769d97",
+ "knowledgeCommit": "699c48671b653d908369796747d5bb4e052e90db",
  "ids": [
   "GOAL-DEC-0001",
   "GOAL-DEC-0002@r2",
@@ -5274,7 +5274,9 @@
    },
    "DEV-DEC-0053@r3": {
     "units": [
+     "BS08",
      "BS09",
+     "PC02",
      "ALL-AI"
     ],
     "role": "工程"
