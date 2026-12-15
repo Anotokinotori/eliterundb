@@ -8,7 +8,8 @@
 import { z } from 'zod';
 import { has, hasNot, type Computed } from './basis.ts';
 import { referenceSegmentIdSchema, routeIdSchema, routeVersionIdSchema, type RouteId, type RouteVersionId } from './id.ts';
-import { ROUTE_LIMITS, type RouteStop } from './route.ts';
+import { reusableStops, type PublicRoute, type PublicRouteVersion, type ReuseRefusal } from './publicRoute.ts';
+import { ROUTE_LIMITS, routeStopsSchema, type RouteStop, type RouteVersion } from './route.ts';
 import { noteSchema } from './text.ts';
 import { epochMsSchema } from './time.ts';
 
@@ -56,4 +57,27 @@ export function referenceStops(
   if (version.id !== segment.version || version.route !== segment.route) return hasNot('other-version');
   if (segment.last >= version.stops.length) return hasNot('out-of-range');
   return has(version.stops.slice(segment.first, segment.last + 1));
+}
+
+/** 参考区間が指す先。自分のルートの版か、公開ルートと、その版。 */
+export type ReferenceSource =
+  | { readonly from: 'own'; readonly version: RouteVersion }
+  | { readonly from: 'public'; readonly route: PublicRoute; readonly version: PublicRouteVersion };
+
+/**
+ * 参考区間が指す点を、下書きへ写すために、写して返す（取り込み）。見るだけなら `referenceStops`。
+ * 自分のルートを指す参考区間は、そのまま写せる。公開ルートを指す参考区間は、複製と改造の許しを見る（`reusableStops`）。
+ * どちらの道を通すかは、参考区間の `from` で決まる。呼ぶ側は、選ばない
+ * （公開ルートは、本人のルートと同じ ID を使うので、ID だけでは、どちらの写しかを見分けられない）。
+ * - `other-source`：渡された先が、参考区間の `from` と合わない。
+ */
+export function stopsToReuse(
+  segment: ReferenceSegment,
+  source: ReferenceSource,
+): Computed<RouteStop[], 'other-source' | 'other-version' | 'out-of-range' | ReuseRefusal> {
+  if (source.from !== segment.from) return hasNot('other-source');
+  const shown = referenceStops(segment, source.version);
+  if (!shown.has) return shown;
+  if (source.from === 'public') return reusableStops(source.route, source.version, segment.first, segment.last);
+  return has(routeStopsSchema.parse(shown.value));
 }

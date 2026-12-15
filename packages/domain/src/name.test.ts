@@ -16,7 +16,7 @@ describe('走者の名前', () => {
   });
 
   it('ローマ字は、半角の英字で始まり、英数字と「. _ \' -」と空白だけ。空白は、続けず、最後に置かない', () => {
-    for (const romaji of ['Kanade', 'K', 'k', 'Tsuki 2', "O'Neil", 'a.b_c-d', 'A b c d', 'Zz9', 'A'.repeat(16), 'A b'.padEnd(16, 'c')]) {
+    for (const romaji of ['Kanade', 'K', 'k', 'Tsuki 2', "O'Neil", 'a.b_c-d', 'A b c d', 'A .B', 'A -b', "A 'b", 'A _b', 'A 9', 'Zz9', 'A'.repeat(16), 'A b'.padEnd(16, 'c')]) {
       expect(runnerNameSchema.safeParse({ ja: 'かなで', romaji }).success, romaji).toBe(true);
     }
     const refused = [

@@ -54,7 +54,7 @@ describe('実走から、記録の中身を作る', () => {
 
   it('出すと選んだ項目のうち、データがあるものだけが入る', () => {
     const full = withLayout(run(route, 600_000, [[200_000, 5_000], [400_000, 6_000]], { tsurumi: { cycle: 'C', layout: null, entered: true, fullRound: true }, team: [member] }), LAYOUT);
-    expect(publishableItems(full)).toEqual({ splits: true, route: true, tsurumi: true, artifacts: true });
+    expect(publishableItems(full, route)).toEqual({ splits: true, route: true, tsurumi: true, artifacts: true });
     const content = made(full, route, input);
     expect(content.timing.kind).toBe('splits');
     expect(content.loadExcludedMs).toBe(589_000);
@@ -66,9 +66,29 @@ describe('実走から、記録の中身を作る', () => {
     expect(content.video).toEqual({ kind: 'youtube', id: 'dQw4w9WgXcQ', startMs: 61_000 });
 
     const bare = withLayout(run(null, 600_000));
-    expect(publishableItems(bare)).toEqual({ splits: false, route: false, tsurumi: false, artifacts: false });
+    expect(publishableItems(bare, null)).toEqual({ splits: false, route: false, tsurumi: false, artifacts: false });
     const plain = made(bare, null, input);
     expect(plain).toMatchObject({ timing: { kind: 'total', totalMs: 600_000 }, measuredBy: null, loadExcludedMs: null, route: null, tsurumi: null, team: null });
+  });
+
+  it('ルートを出せるのは、実走が使った版を渡していて、その版に、点が1つはあるときだけ（公開ルートにできる版だけ）', () => {
+    const routed = run(route, 600_000);
+    expect(publishableItems(routed, route).route).toBe(true);
+    expect(made(routed, route, input).route).toEqual(routed.route);
+    // 版を渡していない・別の版を渡した。
+    const other = version('W', 3, 'W', 4, 'W', 5);
+    for (const given of [null, other, { ...route, id: other.id }, { ...route, route: other.route }]) {
+      expect(publishableItems(routed, given).route, JSON.stringify(given?.id)).toBe(false);
+      expect(made(routed, given, input).route).toBeNull();
+    }
+    // 点の無い版は、公開ルートにできない（`publicRouteOf` が断る）ので、記録にも出さない。
+    const empty = version();
+    const onEmpty = run(empty, 600_000);
+    expect(onEmpty.route).toEqual({ route: empty.route, version: empty.id });
+    expect(publishableItems(onEmpty, empty).route).toBe(false);
+    expect(made(onEmpty, empty, input).route).toBeNull();
+    const one = version('W');
+    expect(publishableItems(run(one, 600_000), one).route).toBe(true);
   });
 
   it('出さないと選んだ項目は、データがあっても入らない', () => {
@@ -88,8 +108,8 @@ describe('実走から、記録の中身を作る', () => {
   it('「聖遺物」の項目に入るのは、レベル・天賦・能力値・武器のレベル・聖遺物。凸と精錬は、いつも出す', () => {
     const plain = { ...member, level: null, talents: { normal: null, skill: null, burst: null }, weapon: { ...member.weapon, level: null } };
     const withTeam = (...team: unknown[]) => run(null, 600_000, undefined, { team });
-    expect(publishableItems(withTeam(plain)).artifacts).toBe(false);
-    expect(publishableItems(withTeam({ ...plain, weapon: null })).artifacts).toBe(false);
+    expect(publishableItems(withTeam(plain), null).artifacts).toBe(false);
+    expect(publishableItems(withTeam({ ...plain, weapon: null }), null).artifacts).toBe(false);
     const builds: unknown[] = [
       { ...plain, level: 90 },
       { ...plain, talents: { normal: 1, skill: null, burst: null } },
@@ -101,7 +121,7 @@ describe('実走から、記録の中身を作る', () => {
     ];
     for (const build of builds) {
       const made = withTeam(plain, build);
-      expect(publishableItems(made).artifacts, JSON.stringify(build)).toBe(true);
+      expect(publishableItems(made, null).artifacts, JSON.stringify(build)).toBe(true);
       // 出さないと選べば、どれも落ちて、凸と精錬だけが残る。
       const content = recordContentFromRun(made, null, { ...input, choices: { ...input.choices, artifacts: false } });
       expect(content.has && content.value.team, JSON.stringify(build)).toEqual([plain, plain]);
@@ -276,12 +296,12 @@ describe('鶴観の配置・取り方・説明', () => {
     // 入っていない実走・入ったかを確かめていない実走の配置は、その走りが使った配置ではないので、出せない。
     for (const state of [{ entered: false, fullRound: false }, { entered: false, fullRound: null }, { entered: null, fullRound: null }]) {
       const notUsed = withLayout(run(null, 600_000, undefined, { tsurumi: { cycle: 'C', layout: null, ...state } }), LAYOUT);
-      expect(publishableItems(notUsed).tsurumi, JSON.stringify(state)).toBe(false);
+      expect(publishableItems(notUsed, null).tsurumi, JSON.stringify(state)).toBe(false);
       expect(made(notUsed, null, input).tsurumi, JSON.stringify(state)).toBeNull();
     }
     // 入ったか・全部回ったかだけでは、出すものが無い。
     const checked = withLayout(run(null, 600_000, undefined, { tsurumi: { cycle: null, layout: null, entered: true, fullRound: true } }));
-    expect(publishableItems(checked).tsurumi).toBe(false);
+    expect(publishableItems(checked, null).tsurumi).toBe(false);
     expect(made(checked, null, input).tsurumi).toBeNull();
     expect(recordContentSchema.safeParse({ ...base, tsurumi: { cycle: null, layout: null } }).success).toBe(false);
     expect(recordContentSchema.safeParse({ ...base, tsurumi: { cycle: null, layout: 'CBCCCBCCC' } }).success).toBe(false);

@@ -34,6 +34,14 @@ describe('本人のルートから、公開する形を作る', () => {
     expect(DEFAULT_ROUTE_REUSE).toBe(true);
   });
 
+  it('今の版でない版を出すと、出るのは、渡した版の ID と中身（ルートの「今の版」ではない）', () => {
+    const older = routeVersionSchema.parse({ ...version('W', 1, 'W', 2), route: route.id });
+    expect(older.id).not.toBe(route.currentVersion);
+    const past = made(publicRouteOf(route, older, true));
+    expect(past.version).toEqual({ id: older.id, route: route.id, stops: older.stops });
+    expect(past.route).toEqual(published.route);
+  });
+
   it('もとにした版と、作った時刻は、形に無い', () => {
     expect(publicRouteVersionSchema.safeParse({ ...published.version, parent: null }).success).toBe(false);
     expect(publicRouteVersionSchema.safeParse({ ...published.version, createdAt: NOW }).success).toBe(false);

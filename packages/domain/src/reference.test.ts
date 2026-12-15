@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { newId, type ReferenceSegmentId, type RouteId, type RouteVersionId } from './id.ts';
 import { publicRouteOf } from './publicRoute.ts';
-import { REFERENCE_LIMITS, referenceSegmentSchema, referenceStops } from './reference.ts';
+import { REFERENCE_LIMITS, referenceSegmentSchema, referenceStops, stopsToReuse } from './reference.ts';
 import { ROUTE_LIMITS, routeSchema } from './route.ts';
 import { jst, version } from './testing.ts';
 
@@ -28,6 +28,8 @@ describe('参考区間の形', () => {
     for (const from of ['run', 'record', '', null]) expect(paths({ ...sample, from }), String(from)).toEqual(['from']);
     // 点の列は、持たない。
     expect(referenceSegmentSchema.safeParse({ ...sample, stops: [] }).success).toBe(false);
+    // 作った時刻は、時刻の形（整数のミリ秒）。
+    for (const createdAt of [1.5, '2026-12-15', null]) expect(paths({ ...sample, createdAt }), String(createdAt)).toEqual(['createdAt']);
   });
 
   it('範囲は、0 から、ルートの上限まで。始めは、終わりを越えない', () => {
@@ -85,5 +87,51 @@ describe('参考区間が指す、点の列', () => {
     const closed = publicRouteOf(route, own, false);
     if (!closed.has) throw new Error(closed.why);
     expect(referenceStops(segment, closed.value.version)).toEqual({ has: true, value: own.stops.slice(3, 5) });
+  });
+});
+
+describe('参考区間の点を、下書きへ写す', () => {
+  const route = routeSchema.parse({ id: own.route, name: '朝の周回', currentVersion: own.id, createdAt: NOW });
+  const made = (reuse: boolean) => {
+    const result = publicRouteOf(route, own, reuse);
+    if (!result.has) throw new Error(result.why);
+    return { from: 'public', ...result.value } as const;
+  };
+  const open = made(true);
+  const closed = made(false);
+  const mine = referenceSegmentSchema.parse({ ...sample, from: 'own' });
+
+  it('自分のルートを指す参考区間は、そのまま写せる（写しは、もとと、入れ物を分け合わない）', () => {
+    const got = stopsToReuse(mine, { from: 'own', version: own });
+    expect(got).toEqual({ has: true, value: own.stops.slice(3, 5) });
+    if (!got.has) throw new Error(got.why);
+    expect(got.value[0]).not.toBe(own.stops[3]);
+    expect(got.value[0]?.at).not.toBe(own.stops[3]?.at);
+  });
+
+  it('公開ルートを指す参考区間は、複製と改造を許しているルートだけ', () => {
+    const got = stopsToReuse(segment, open);
+    expect(got).toEqual({ has: true, value: own.stops.slice(3, 5) });
+    if (!got.has) throw new Error(got.why);
+    expect(got.value[0]).not.toBe(open.version.stops[3]);
+    expect(stopsToReuse(segment, closed)).toEqual({ has: false, why: 'not-allowed' });
+  });
+
+  it('参考区間の指す先（自分の・公開の）と合わないものは、断る。同じ ID でも、取り違えない', () => {
+    // 公開ルートは、本人のルートと同じ ID を使う。公開ルートを指す参考区間に、同じ ID の自分の版を渡しても、許しを飛ばせない。
+    expect(stopsToReuse(segment, { from: 'own', version: own })).toEqual({ has: false, why: 'other-source' });
+    // 自分のルートを指す参考区間は、公開の写しの許しに、左右されない。
+    expect(stopsToReuse(mine, closed)).toEqual({ has: false, why: 'other-source' });
+    expect(stopsToReuse(mine, open)).toEqual({ has: false, why: 'other-source' });
+  });
+
+  it('指している版でないとき・範囲が収まらないときは、どちらの先でも、返さない', () => {
+    const other = { ...own, id: newId<RouteVersionId>() };
+    expect(stopsToReuse(mine, { from: 'own', version: other })).toEqual({ has: false, why: 'other-version' });
+    expect(stopsToReuse(segment, { ...open, version: { ...open.version, id: other.id } })).toEqual({ has: false, why: 'other-version' });
+    expect(stopsToReuse(mine, { from: 'own', version: { ...own, stops: own.stops.slice(0, 4) } })).toEqual({ has: false, why: 'out-of-range' });
+    expect(stopsToReuse(segment, { ...open, version: { ...open.version, stops: open.version.stops.slice(0, 4) } })).toEqual({ has: false, why: 'out-of-range' });
+    // 見出しと版が、別のルートなら、許しより先に、それを返す。
+    expect(stopsToReuse(segment, { ...closed, route: { ...closed.route, id: newId<RouteId>() } })).toEqual({ has: false, why: 'other-route' });
   });
 });

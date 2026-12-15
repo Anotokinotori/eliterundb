@@ -170,15 +170,20 @@ function hasBuild(team: Team | null): boolean {
 /**
  * その実走に、項目ごとの、出せるデータがあるか。無い項目は、画面で、薄くして選べなくする。
  * - `splits`：区切りつきで計っている。
- * - `route`：ルートを使った。
+ * - `route`：ルートを使っていて、その版に、点が1つはある（`version` は、実走が使ったルートの版。点の無い版は、公開ルートにできない）。
  * - `tsurumi`：鶴観に入ったと、本人が確かめていて、その日の呼び方か、配置が、残っている
  *   （入っていない日・確かめていない日の配置は、その走りが使った配置ではないので、出せない）。
  * - `artifacts`：編成のだれかに、聖遺物か、レベル・天賦・能力値・武器のレベルが残っている。
  */
-export function publishableItems(run: Run): Record<PublishItem, boolean> {
+export function publishableItems(run: Run, version: RouteVersion | null): Record<PublishItem, boolean> {
   return {
     splits: run.timing.kind === 'splits',
-    route: run.route !== null,
+    route:
+      run.route !== null &&
+      version !== null &&
+      version.id === run.route.version &&
+      version.route === run.route.route &&
+      version.stops.length > 0,
     tsurumi: run.tsurumi.entered === true && (run.tsurumi.cycle !== null || run.tsurumi.layout !== null),
     artifacts: hasBuild(run.team),
   };
@@ -208,7 +213,7 @@ export function recordContentFromRun(
   input: RecordInput,
 ): Computed<RecordContent, 'not-finished' | 'invalid'> {
   if (run.outcome !== 'finished') return hasNot('not-finished');
-  const able = publishableItems(run);
+  const able = publishableItems(run, version);
   const withSplits = input.choices.splits && able.splits;
   const excluded = input.loadExcluded ? loadExcludedMs(run, version) : null;
   const content = submittedRecordSchema.safeParse({
@@ -220,7 +225,7 @@ export function recordContentFromRun(
     loadExcludedMs: excluded !== null && excluded.has ? excluded.value : null,
     video: { kind: 'youtube', ...input.video },
     team: run.team === null ? null : recordTeam(run.team, input.choices.artifacts),
-    route: input.choices.route ? run.route : null,
+    route: input.choices.route && able.route ? run.route : null,
     tsurumi: input.choices.tsurumi && able.tsurumi ? { cycle: run.tsurumi.cycle, layout: run.tsurumi.layout } : null,
     description: input.description,
   });
