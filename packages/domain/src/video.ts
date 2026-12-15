@@ -15,7 +15,8 @@ export const youtubeIdSchema = z.string().regex(ID).brand<'YoutubeId'>();
 export type YoutubeId = z.infer<typeof youtubeIdSchema>;
 
 // URL を、場所・道・問い合わせに分ける。空白を含むもの、https・http でないものは、合わない。
-const PARTS = /^https?:\/\/([^/?#\s]*)([^?#\s]*)(?:\?([^#\s]*))?(?:#\S*)?$/i;
+// 道は、`/` で始まる形だけにする（場所と道が、同じ文字を取り合うと、合わない長い入力で、戻ってやり直す回数が、長さの2乗になる）。
+const PARTS = /^https?:\/\/([^/?#\s]*)(\/[^?#\s]*)?(?:\?([^#\s]*))?(?:#\S*)?$/i;
 const WATCH_HOSTS: readonly string[] = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'];
 const PATH_HOSTS: readonly string[] = ['youtube.com', 'www.youtube.com', 'm.youtube.com'];
 const VIDEO_PATH = new RegExp(`^/(?:shorts|live)/(${ID_FORM})/?$`);
@@ -52,7 +53,7 @@ export function youtubeIdOf(text: string): YoutubeId | null {
   const parts = PARTS.exec(trimmed);
   if (parts === null) return null;
   const host = (parts[1] as string).toLowerCase();
-  const path = parts[2] as string;
+  const path = parts[2] ?? '';
   const params = videoParams(parts[3]);
   if (params === null) return null;
   if (path === '/watch') {

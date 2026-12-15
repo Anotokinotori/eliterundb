@@ -36,6 +36,8 @@ describe('YouTube の動画の番号', () => {
       `https://www.youtube.com/watch?av=${ID}`,
       `https://www.youtube.com/watch?v=${ID}x`,
       `https://www.youtube.com/watch?v=${ID.slice(1)}`,
+      `https://www.youtube.com/watch?v=${ID.slice(0, 9)}!Q`,
+      `https://youtu.be/${ID.slice(0, 9)}!Q`,
       `https://www.youtube.com/watch#v=${ID}`,
       `https://www.youtube.com/playlist?list=${ID}`,
       `https://www.youtube.com/channel/${ID}`,
@@ -120,6 +122,23 @@ describe('YouTube の動画の番号', () => {
     ]) {
       expect(youtubeIdOf(text), text).toBeNull();
     }
+  });
+
+  it('合わない長い入力でも、長さに比例する時間で、読まないと答える', () => {
+    // 場所と道が、同じ文字を取り合う形だと、かかる時間が、長さの2乗になり、この長さでは、試験の制限の時間（5秒）に収まらない。
+    const long = 'a'.repeat(60_000);
+    for (const text of [
+      `https://${long} x`,
+      `https://${long}?${long} x`,
+      `https://${long}/${long}?${long}#${long} x`,
+      `https://www.youtube.com/${long}`,
+      `https://www.youtube.com/watch?${long}=1`,
+      `https://www.youtube.com/watch?v=${long}`,
+    ]) {
+      expect(youtubeIdOf(text), text.slice(0, 40)).toBeNull();
+    }
+    expect(youtubeIdOf(`https://www.youtube.com/watch?v=${ID}&x=${long}`)).toBe(ID);
+    expect(youtubeIdOf(`https://youtu.be/${ID}#${long}`)).toBe(ID);
   });
 
   it('読んだ番号は、ブラウザの URL の読み方（WHATWG）で読んだ動画と、同じ', () => {
