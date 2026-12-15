@@ -51,6 +51,11 @@ describe('聖遺物1つのスコア', () => {
     expect(artifactScore10(piece('flower', 'hp', ['elementalMastery', 210]), 'elementalMastery')).toBe(53);
     expect(artifactScore10(piece('flower', 'hp', ['elementalMastery', 230]), 'elementalMastery')).toBe(58);
     expect(artifactScore10(piece('flower', 'hp', ['elementalMastery', 160]), 'elementalMastery')).toBe(40);
+    // 半端より下は、下へ。上は、上へ（18.7・18.9・19.1・19.3 の 0.25 倍は、4.675・4.725・4.775・4.825）。
+    expect(artifactScore10(piece('flower', 'hp', ['elementalMastery', 187]), 'elementalMastery')).toBe(47);
+    expect(artifactScore10(piece('flower', 'hp', ['elementalMastery', 189]), 'elementalMastery')).toBe(47);
+    expect(artifactScore10(piece('flower', 'hp', ['elementalMastery', 191]), 'elementalMastery')).toBe(48);
+    expect(artifactScore10(piece('flower', 'hp', ['elementalMastery', 193]), 'elementalMastery')).toBe(48);
     // 会心は、端数が出ない。
     expect(artifactScore10(piece('flower', 'hp', ['critRate', 39], ['critDamage', 78]), null)).toBe(156);
   });

@@ -136,11 +136,13 @@ export function artifactSetCounts(loadout: ArtifactLoadout): ArtifactSetCount[] 
 }
 
 const statTotalSchema = z.int().min(0).max(BUILD_LIMITS.statTotal10);
+const isStatTotal = (value: number) => Number.isInteger(value) && value >= 0 && value <= BUILD_LIMITS.statTotal10;
 
-/** 基礎の値と、武器・聖遺物などを合わせた値。 */
+/** 基礎の値と、武器・聖遺物などを合わせた値。合わせた値は、基礎の値より小さくない。 */
 export const baseAndTotalSchema = z
   .strictObject({ base10: statTotalSchema, total10: statTotalSchema })
-  .refine((value) => value.total10 >= value.base10, { path: ['total10'] });
+  // 幅の外の値は、上の項目の確かめが断る（同じ所を2回断らず、正しい方の値を断らない）。
+  .refine((value) => !isStatTotal(value.base10) || !isStatTotal(value.total10) || value.total10 >= value.base10, { path: ['total10'] });
 export type BaseAndTotal = z.infer<typeof baseAndTotalSchema>;
 
 /**

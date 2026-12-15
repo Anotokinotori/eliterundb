@@ -327,6 +327,11 @@ describe('キャラの能力値', () => {
     expect(failedAt(baseAndTotalSchema, { base10: -1, total10: 10 })).toEqual(['base10']);
     expect(failedAt(baseAndTotalSchema, { base10: 0, total10: BUILD_LIMITS.statTotal10 + 1 })).toEqual(['total10']);
     expect(failedAt(baseAndTotalSchema, { base10: 0.5, total10: 10 })).toEqual(['base10']);
+    // 幅の外の値は、その値だけを、1回だけ断る（正しい方の値を、断らない）。
+    expect(failedAt(baseAndTotalSchema, { base10: 0, total10: -1 })).toEqual(['total10']);
+    expect(failedAt(baseAndTotalSchema, { base10: BUILD_LIMITS.statTotal10 + 1, total10: 5 })).toEqual(['base10']);
+    expect(failedAt(baseAndTotalSchema, { base10: 5, total10: 0.5 })).toEqual(['total10']);
+    expect(new Set(failedAt(baseAndTotalSchema, { base10: 1e300, total10: 0 }))).toEqual(new Set(['base10']));
     fails(baseAndTotalSchema, { base10: 0 });
     fails(baseAndTotalSchema, { base10: 0, total10: 0, extra: 0 });
   });

@@ -5,8 +5,9 @@
 //   - キャラの装備（キャラごとに1つ）：そのキャラが着けている聖遺物。
 //   - スキャンの結果（1つ）：そのときの、残す聖遺物の全部と、装備先。
 //   - 手で入れた聖遺物（1つずつ）：着けていないもの。
-// - どの項目も、いつの状態か（`observedAt`）を持つ。いまの状態は、読むときに、新しい方を選んで出す。
-// - 聖遺物を、項目をまたいで同じ個体だと決めない。
+// - どの項目も、いつ見た状態か（`observedAt`）を持つ。いまの状態は、読むときに、あとで見た方を選んで出す。
+//   あとのスキャンが、取り込んだ装備と、読み取りの細かさの差しか無ければ、取り込んだ値を出す。
+// - 聖遺物を、項目をまたいで同じ個体だと決めない。比べるのは、値だけ。
 import { z } from 'zod';
 import {
   artifactLoadoutSchema,
@@ -16,8 +17,9 @@ import {
   type ArtifactPiece,
   type CharacterBuild,
   type CharacterStats,
+  type StatValue,
 } from './build.ts';
-import { ARTIFACT_MAX_LEVEL, characterKeySchema, type CharacterKey } from './game.ts';
+import { ARTIFACT_MAX_LEVEL, characterKeySchema, displayStep10, type CharacterKey } from './game.ts';
 import { enteredArtifactIdSchema } from './id.ts';
 import { epochMsSchema, type EpochMs } from './time.ts';
 
@@ -31,7 +33,7 @@ export type Origin = z.infer<typeof originSchema>;
 
 /**
  * 手持ちのキャラ。キャラごとに1つ（`character` で見分ける）。
- * - `observedAt`：いつの状態か（取り込んだ時刻か、本人が入れた時刻）。
+ * - `observedAt`：いつ見た状態か（取り込みで読んだ時刻か、本人が入れた時刻）。
  * - 能力値を持つのは、取り込んだままのものだけ。
  */
 export const ownedCharacterSchema = characterStateSchema
@@ -51,9 +53,15 @@ export const characterEquipmentSchema = z.strictObject({
 });
 export type CharacterEquipment = z.infer<typeof characterEquipmentSchema>;
 
-/** ★5 を、上限まで強化してあるか。 */
-function isFullyRaised(piece: ArtifactPiece): boolean {
-  return piece.rarity === 5 && piece.level === ARTIFACT_MAX_LEVEL[5];
+const maxLevelByRarity = new Map<number, number>(Object.entries(ARTIFACT_MAX_LEVEL).map(([rarity, max]) => [Number(rarity), max]));
+
+/**
+ * 残す聖遺物か：★5 を上限まで強化したものか、キャラが着けているもの。
+ * レア度か強化のレベルが、幅の外のものは、聖遺物の確かめが断っている（同じ所を、2回断らない）。
+ */
+function isKept(piece: ArtifactPiece, equipped: boolean): boolean {
+  const judged = maxLevelByRarity.has(piece.rarity) && Number.isInteger(piece.level) && piece.level >= 0 && piece.level <= ARTIFACT_MAX_LEVEL[5];
+  return !judged || equipped || (piece.rarity === 5 && piece.level === ARTIFACT_MAX_LEVEL[5]);
 }
 
 /** スキャンの結果に残す数の上限。 */
@@ -65,7 +73,7 @@ export const ARTIFACT_SCAN_LIMIT = 3000;
  */
 export const scannedArtifactSchema = z
   .strictObject({ piece: artifactPieceSchema, equippedBy: characterKeySchema.nullable() })
-  .refine((entry) => entry.equippedBy !== null || isFullyRaised(entry.piece), { path: ['piece'] });
+  .refine((entry) => isKept(entry.piece, entry.equippedBy !== null), { path: ['piece'] });
 export type ScannedArtifact = z.infer<typeof scannedArtifactSchema>;
 
 /**
@@ -92,12 +100,13 @@ export type ArtifactScan = z.infer<typeof artifactScanSchema>;
  */
 export const enteredArtifactSchema = z
   .strictObject({ id: enteredArtifactIdSchema, piece: artifactPieceSchema, observedAt: epochMsSchema })
-  .refine((entry) => isFullyRaised(entry.piece), { path: ['piece'] });
+  .refine((entry) => isKept(entry.piece, false), { path: ['piece'] });
 export type EnteredArtifact = z.infer<typeof enteredArtifactSchema>;
 
 /**
  * 取り込んだ項目が、いま持っている項目を置き換えるか。
- * 新しい状態だけが、置き換える。古い取り込みが、あとから届いても、置き換えない。同じ時刻なら、いまの項目を残す。
+ * あとで見た状態だけが、置き換える。古い取り込みが、あとから届いても、置き換えない。同じ時刻なら、いまの項目を残す。
+ * 本人が手で入れた変更には、使わない。
  */
 export function replacesObservation(
   incoming: { readonly observedAt: EpochMs },
@@ -126,65 +135,85 @@ function copyStats(stats: CharacterStats): CharacterStats {
   };
 }
 
-function samePiece(a: ArtifactPiece, b: ArtifactPiece): boolean {
+function nearValue(a: StatValue, b: StatValue): boolean {
+  return a.stat === b.stat && Math.abs(a.value10 - b.value10) <= displayStep10(a.stat);
+}
+
+/**
+ * 2つの聖遺物が、読み取りの細かさの差のほかは、同じ値か。
+ * - セット・部位・レア度・強化のレベル・効果の種類は、同じでなければならない。
+ * - 効果の値は、どれも、画面の1目盛りまでの差なら、同じと見る。サブの効果の並びの順は、問わない。
+ * 同じ個体かは、言わない。
+ */
+export function sameArtifactReading(a: ArtifactPiece, b: ArtifactPiece): boolean {
   return (
     a.set === b.set &&
     a.slot === b.slot &&
     a.rarity === b.rarity &&
     a.level === b.level &&
-    a.main.stat === b.main.stat &&
-    a.main.value10 === b.main.value10 &&
+    nearValue(a.main, b.main) &&
     a.subs.length === b.subs.length &&
-    a.subs.every((sub) => b.subs.some((other) => other.stat === sub.stat && other.value10 === sub.value10))
+    a.subs.every((sub) => b.subs.some((other) => nearValue(sub, other)))
   );
 }
 
-/** 2つの装備が、値として同じか（1つずつ分かっているものどうしだけ。並びの順は、問わない）。同じ個体かは、言わない。 */
-function sameArtifacts(a: ArtifactLoadout | null, b: ArtifactLoadout | null): boolean {
-  if (a === null || b === null || a.kind !== 'pieces' || b.kind !== 'pieces') return false;
-  return a.pieces.length === b.pieces.length && a.pieces.every((piece) => b.pieces.some((other) => samePiece(piece, other)));
+/** 2組の聖遺物（どちらも、部位ごとに1つまで）が、読み取りの細かさの差のほかは、同じ値か。並びの順は、問わない。 */
+function sameLoadoutReading(a: readonly ArtifactPiece[], b: readonly ArtifactPiece[]): boolean {
+  return a.length === b.length && a.every((piece) => b.some((other) => sameArtifactReading(piece, other)));
+}
+
+/** いま着けている聖遺物と、それが、どのキャラの装備の値か（スキャンの値か、分からなければ null）。 */
+function resolveEquipped(
+  character: CharacterKey,
+  equipment: CharacterEquipment | null,
+  scan: ArtifactScan | null,
+): { readonly artifacts: ArtifactLoadout | null; readonly from: CharacterEquipment | null } {
+  const own = equipment !== null && equipment.character === character ? equipment : null;
+  if (own !== null && (scan === null || scan.observedAt <= own.observedAt)) return { artifacts: copyLoadout(own.artifacts), from: own };
+  if (scan === null) return { artifacts: null, from: null };
+  const worn = scan.pieces.filter((entry) => entry.equippedBy === character).map((entry) => entry.piece);
+  // スキャンの方が、あと。取り込んだ装備と、読み取りの細かさの差しか無ければ、取り込んだ値を出す。
+  if (own !== null && own.origin === 'imported' && own.artifacts.kind === 'pieces' && sameLoadoutReading(own.artifacts.pieces, worn)) {
+    return { artifacts: copyLoadout(own.artifacts), from: own };
+  }
+  return { artifacts: { kind: 'pieces', pieces: worn.map(copyPiece) }, from: null };
 }
 
 /**
- * そのキャラが、いま着けている聖遺物。キャラの装備と、スキャンの結果の、新しい方。
+ * そのキャラが着けている聖遺物の、分かっている中で、いちばんあとに見た状態。キャラの装備と、スキャンの結果の、あとで見た方。
  * - スキャンは、そのときの全部のキャラの装備を言う。スキャンに、そのキャラの聖遺物が無ければ、何も着けていない。
  * - 同じ時刻なら、キャラの装備を使う。
+ * - スキャンの方があとでも、取り込んだキャラの装備（1つずつ分かっているもの）と、読み取りの細かさの差しか無ければ
+ *   （`sameArtifactReading`）、取り込んだ値を出す。手で入れた装備には、当てない。
  * - どちらも無ければ、分からない（null）。
  * - 別のキャラの装備を渡しても、使わない。
- * 返すのは、新しい値（渡した値を、そのまま返さない）。
+ * 過去のある時（実走の時など）の状態では、ない。返すのは、新しい値（渡した値を、そのまま返さない）。
  */
 export function equippedNow(
   character: CharacterKey,
   equipment: CharacterEquipment | null,
   scan: ArtifactScan | null,
 ): ArtifactLoadout | null {
-  const own = equipment !== null && equipment.character === character ? equipment : null;
-  if (own !== null && (scan === null || scan.observedAt <= own.observedAt)) return copyLoadout(own.artifacts);
-  if (scan === null) return null;
-  const worn = scan.pieces.filter((entry) => entry.equippedBy === character);
-  return { kind: 'pieces', pieces: worn.map((entry) => copyPiece(entry.piece)) };
+  return resolveEquipped(character, equipment, scan).artifacts;
 }
 
 /**
- * そのキャラの、いまの状態（聖遺物を含む）。
+ * そのキャラの、分かっている中で、いちばんあとに見た状態（聖遺物を含む）。
  * - 聖遺物は、`equippedNow` のとおり。
- * - 能力値を出すのは、手持ちのキャラと、キャラの装備が、同じ取り込みのもの（どちらも取り込んだままで、同じ時刻）で、
- *   いま着けている聖遺物が、その取り込みの聖遺物と、値として同じときだけ。それ以外は、null。
- * 返すのは、新しい値（渡した値を、そのまま返さない）。
+ * - 能力値を出すのは、出す聖遺物が、キャラの装備の値で、その装備と手持ちのキャラが、同じ取り込みのもの
+ *   （どちらも取り込んだままで、同じ時刻）のときだけ。それ以外は、null。
+ * 過去のある時（実走の時など）の状態では、ない。返すのは、新しい値（渡した値を、そのまま返さない）。
  */
 export function buildNow(owned: OwnedCharacter, equipment: CharacterEquipment | null, scan: ArtifactScan | null): CharacterBuild {
-  const own = equipment !== null && equipment.character === owned.character ? equipment : null;
-  const artifacts = equippedNow(owned.character, own, scan);
-  const sameImport =
-    own !== null && owned.origin === 'imported' && own.origin === 'imported' && own.observedAt === owned.observedAt;
-  const stats = owned.stats !== null && sameImport && sameArtifacts(artifacts, own.artifacts) ? copyStats(owned.stats) : null;
+  const { artifacts, from } = resolveEquipped(owned.character, equipment, scan);
+  const sameImport = from !== null && owned.origin === 'imported' && from.origin === 'imported' && from.observedAt === owned.observedAt;
   return {
     character: owned.character,
     level: owned.level,
     constellation: owned.constellation,
     talents: { ...owned.talents },
     weapon: owned.weapon === null ? null : { ...owned.weapon },
-    stats,
+    stats: owned.stats !== null && sameImport ? copyStats(owned.stats) : null,
     artifacts,
   };
 }

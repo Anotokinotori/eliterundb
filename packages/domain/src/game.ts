@@ -49,6 +49,14 @@ export const STAT_KEYS = [
 export const statKeySchema = z.enum(STAT_KEYS);
 export type StatKey = z.infer<typeof statKeySchema>;
 
+/** 実数の値の効果。画面には、整数で出る。ほかの効果（割合）は、小数1桁で出る。 */
+export const FLAT_STATS: readonly StatKey[] = ['hp', 'atk', 'def', 'elementalMastery'];
+
+/** その効果の値の、画面の1目盛り（`value10` で数えて）。実数は 10（画面の 1）、割合は 1（画面の 0.1）。 */
+export function displayStep10(stat: StatKey): number {
+  return FLAT_STATS.includes(stat) ? 10 : 1;
+}
+
 const PERCENT_ON_BODY = ['hpPercent', 'atkPercent', 'defPercent', 'elementalMastery'] as const;
 
 /** 部位ごとの、メインの効果になれる種類。 */
