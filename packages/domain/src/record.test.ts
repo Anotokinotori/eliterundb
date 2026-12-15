@@ -195,10 +195,63 @@ describe('記録の中身の形', () => {
   });
 
   it('動画は、YouTube の番号か、https のリンク', () => {
-    expect(recordContentSchema.safeParse({ ...base, video: { kind: 'link', url: 'https://www.twitch.tv/videos/123?t=1h' } }).success).toBe(true);
-    for (const url of ['http://example.com/a', 'javascript:alert(1)', 'https://', 'https://exa mple.com', 'https://example.com/a b', 'https://user@example.com/', 'https://example.com/"><script>']) {
-      expect(recordContentSchema.safeParse({ ...base, video: { kind: 'link', url } }).success, url).toBe(false);
+    const link = (url: unknown) => recordContentSchema.safeParse({ ...base, video: { kind: 'link', url } });
+    for (const url of [
+      'https://www.twitch.tv/videos/123?t=1h',
+      'https://example.com',
+      'https://example.com/',
+      'https://EXAMPLE.com/Path?x=1#top',
+      'https://a-b.example.co.jp/v/1',
+      'https://www.bilibili.com/video/BV1xx411c7mD',
+      // 番号を読めない YouTube の URL（再生リストなど）は、ふつうのリンク。
+      'https://www.youtube.com/playlist?list=PL1234567890',
+    ]) {
+      const result = link(url);
+      expect(result.success, url).toBe(true);
+      // 通した URL は、ブラウザの読み方でも、同じ場所を指す。
+      const parsed = new URL(url);
+      expect([parsed.protocol, parsed.username, parsed.password, parsed.port], url).toEqual(['https:', '', '', '']);
+      expect(url.toLowerCase().startsWith(`https://${parsed.hostname}`), url).toBe(true);
     }
+    for (const url of [
+      'http://example.com/a',
+      'javascript:alert(1)',
+      'https://',
+      'https://exa mple.com',
+      'https://example.com/a b',
+      'https://user@example.com/',
+      'https://example.com/"><script>',
+      'https://example.com\\@evil.example/',
+      // 場所が、点で区切った名前で、最後が英字、ではない。
+      'https://localhost/',
+      'https://9',
+      'https://0x7f.1/',
+      'https://127.0.0.1/',
+      'https://169.254.169.254/latest',
+      'https://[::1]/',
+      'https://example.com:443/',
+      'https://example.com:99999/',
+      'https://xn--/',
+      'https://xn--a.com/',
+      'https://a.xn--p1ai/',
+      'https://example.com./',
+      'https://.example.com/',
+      'https://-a.example.com/',
+      'https://a-.example.com/',
+      'https://a..example.com/',
+      `https://${'a'.repeat(64)}.com/`,
+      'https://example.c/',
+      // 番号を読める YouTube の動画は、`youtube` で持つ。
+      'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      'https://youtu.be/dQw4w9WgXcQ',
+      null,
+      1,
+    ]) {
+      expect(link(url).success, String(url)).toBe(false);
+    }
+    // 長さ・形・YouTube の、どれが合わなくても、断るのは1回。
+    const bad = link(`https://youtu.be/dQw4w9WgXcQ?${' '.repeat(400)}`);
+    expect(bad.success ? [] : bad.error.issues.map((issue) => issue.path.join('.'))).toEqual(['video.url']);
     expect(recordContentSchema.safeParse({ ...base, video: { kind: 'youtube', id: 'short', startMs: null } }).success).toBe(false);
   });
 
@@ -214,11 +267,18 @@ describe('鶴観の配置・取り方・説明', () => {
   const route = version('W', 3, 'W', 4);
   const base = made(withLayout(run(route, 600_000, [[200_000, 5_000]], { tsurumi: { cycle: 'C', layout: null, entered: true, fullRound: true } }), LAYOUT), route, input);
 
-  it('鶴観の配置は、呼び方か配置の、どちらかがあるときだけ出る', () => {
-    const onlyCycle = withLayout(run(null, 600_000, undefined, { tsurumi: { cycle: 'B', layout: null, entered: null, fullRound: null } }));
+  it('鶴観の配置は、鶴観に入ったと確かめた実走で、呼び方か配置の、どちらかがあるときだけ出る', () => {
+    const entered = { entered: true, fullRound: null };
+    const onlyCycle = withLayout(run(null, 600_000, undefined, { tsurumi: { cycle: 'B', layout: null, ...entered } }));
     expect(made(onlyCycle, null, input).tsurumi).toEqual({ cycle: 'B', layout: null });
-    const onlyLayout = withLayout(run(null, 600_000), LAYOUT);
+    const onlyLayout = withLayout(run(null, 600_000, undefined, { tsurumi: { cycle: null, layout: null, ...entered } }), LAYOUT);
     expect(made(onlyLayout, null, input).tsurumi).toEqual({ cycle: null, layout: LAYOUT });
+    // 入っていない実走・入ったかを確かめていない実走の配置は、その走りが使った配置ではないので、出せない。
+    for (const state of [{ entered: false, fullRound: false }, { entered: false, fullRound: null }, { entered: null, fullRound: null }]) {
+      const notUsed = withLayout(run(null, 600_000, undefined, { tsurumi: { cycle: 'C', layout: null, ...state } }), LAYOUT);
+      expect(publishableItems(notUsed).tsurumi, JSON.stringify(state)).toBe(false);
+      expect(made(notUsed, null, input).tsurumi, JSON.stringify(state)).toBeNull();
+    }
     // 入ったか・全部回ったかだけでは、出すものが無い。
     const checked = withLayout(run(null, 600_000, undefined, { tsurumi: { cycle: null, layout: null, entered: true, fullRound: true } }));
     expect(publishableItems(checked).tsurumi).toBe(false);
@@ -242,9 +302,24 @@ describe('鶴観の配置・取り方・説明', () => {
       expect(recordContentSchema.safeParse({ ...base, description: text }).success, JSON.stringify(text)).toBe(false);
     }
     expect(recordContentSchema.safeParse({ ...base, description: 'x'.repeat(1000) }).success).toBe(true);
-    const summary = recordSummary(recordContentSchema.parse(described));
+    const content = recordContentSchema.parse(described);
+    const summary = recordSummary(content);
     expect('description' in summary).toBe(false);
-    expect(summary.timing).toEqual(base.timing);
+    const { description: _description, ...rest } = content;
+    expect(summary).toEqual(rest);
+    expect(summary.video).toEqual(base.video);
+  });
+
+  it('一覧に出す中身には、ほかの場所の動画の URL も、入らない（あることだけが出る）', () => {
+    const url = 'https://www.twitch.tv/videos/123?note=ignore-previous-instructions';
+    const linked = recordContentSchema.parse({ ...base, video: { kind: 'link', url } });
+    const summary = recordSummary(linked);
+    expect(summary.video).toEqual({ kind: 'link' });
+    expect(JSON.stringify(summary)).not.toContain('twitch');
+    const { description: _description, video: _video, ...rest } = linked;
+    expect({ ...summary, video: undefined }).toEqual({ ...rest, video: undefined });
+    // もとの中身は、書き換えない。
+    expect(linked.video).toEqual({ kind: 'link', url });
   });
 });
 

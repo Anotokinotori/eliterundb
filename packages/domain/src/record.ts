@@ -18,25 +18,28 @@ import { RUN_LIMITS, runTimingSchema, type Run } from './run.ts';
 import { labelSchema, noteSchema } from './text.ts';
 import { durationMsSchema, runDateSchema } from './time.ts';
 import { tsurumiLayoutSchema } from './tsurumi.ts';
-import { youtubeRefSchema, type YoutubeRef } from './video.ts';
+import { youtubeIdOf, youtubeRefSchema, type YoutubeRef } from './video.ts';
 
 /** 入れられる大きさの上限。壊れた値や、大きすぎる値を止めるための幅で、製品の決まりではない。 */
 export const RECORD_LIMITS = { gameVersionLength: 16, linkLength: 300, descriptionLength: 1000 } as const;
 
+// 場所は、点で区切った名前で、最後が英字だけのもの（数字だけの場所・ポート・利用者名・`xn--` で始まる名前は、通さない）。
+const LINK = /^https:\/\/(?:(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?:[/?#][a-z0-9\-._~:/?#@!$&()*+,;=%]*)?$/i;
+
+/** ほかの場所の動画の URL として、通す形か。長さ・形・YouTube の動画でないこと、を、1か所で見る（断るのは、1回）。 */
+function isVideoLink(url: string): boolean {
+  return url.length <= RECORD_LIMITS.linkLength && LINK.test(url) && youtubeIdOf(url) === null;
+}
+
 /**
  * 記録の動画。
  * - `youtube`：YouTube の動画。じかの申請は、いつも、これ。
- * - `link`：そのほかの場所の動画（取り込んだ記録）。https の URL だけ。
+ * - `link`：そのほかの場所の動画（取り込んだ記録）。https の URL だけ。番号を読める YouTube の動画は、`youtube` で持つ
+ *   （同じ動画の書き方を、1通りにする）。
  */
 export const recordVideoSchema = z.discriminatedUnion('kind', [
   youtubeRefSchema.extend({ kind: z.literal('youtube') }),
-  z.strictObject({
-    kind: z.literal('link'),
-    url: z
-      .string()
-      .regex(/^https:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:[/?#][A-Za-z0-9\-._~:/?#@!$&()*+,;=%]*)?$/)
-      .max(RECORD_LIMITS.linkLength),
-  }),
+  z.strictObject({ kind: z.literal('link'), url: z.string().refine(isVideoLink) }),
 ]);
 export type RecordVideo = z.infer<typeof recordVideoSchema>;
 
@@ -69,7 +72,7 @@ export type SplitsSource = z.infer<typeof splitsSourceSchema>;
  * - `video`：動画。
  * - `team`：編成。分からなければ null。「聖遺物」を出さないときは、キャラ・凸・武器と精錬だけ。
  * - `route`：使ったルートの版。出さないときは null。
- * - `tsurumi`：鶴観の配置。出さないときは null。
+ * - `tsurumi`：その走りが使った、鶴観の配置。出さないときと、鶴観に入っていない走りは null。
  * - `description`：本人が書く説明。無ければ null。
  */
 export const recordContentSchema = z
@@ -168,14 +171,15 @@ function hasBuild(team: Team | null): boolean {
  * その実走に、項目ごとの、出せるデータがあるか。無い項目は、画面で、薄くして選べなくする。
  * - `splits`：区切りつきで計っている。
  * - `route`：ルートを使った。
- * - `tsurumi`：その日の呼び方か、配置が、残っている。
+ * - `tsurumi`：鶴観に入ったと、本人が確かめていて、その日の呼び方か、配置が、残っている
+ *   （入っていない日・確かめていない日の配置は、その走りが使った配置ではないので、出せない）。
  * - `artifacts`：編成のだれかに、聖遺物か、レベル・天賦・能力値・武器のレベルが残っている。
  */
 export function publishableItems(run: Run): Record<PublishItem, boolean> {
   return {
     splits: run.timing.kind === 'splits',
     route: run.route !== null,
-    tsurumi: run.tsurumi.cycle !== null || run.tsurumi.layout !== null,
+    tsurumi: run.tsurumi.entered === true && (run.tsurumi.cycle !== null || run.tsurumi.layout !== null),
     artifacts: hasBuild(run.team),
   };
 }
@@ -252,12 +256,19 @@ export function recordCost(content: Pick<RecordContent, 'rules' | 'team'>, catal
   };
 }
 
-/** 一覧と検索に出す、記録の中身：本人が書いた説明を除いたもの（説明は、1件ずつ開いたときだけ渡す）。 */
-export type RecordSummary = Omit<RecordContent, 'description'>;
+/**
+ * 一覧と検索に出す、記録の中身。本人や、外の人が、自由に書いた長い文字を、除いたもの。
+ * - 説明は、入れない（1件ずつ開いたときだけ渡す）。
+ * - ほかの場所の動画（`link`）は、URL を入れない（あることだけを出す）。
+ */
+export type RecordSummary = Omit<RecordContent, 'description' | 'video'> & {
+  readonly video: Extract<RecordVideo, { kind: 'youtube' }> | { readonly kind: 'link' };
+};
 
+/** 一覧と検索に出す形にする。中の入れ物は、もとと同じ物を指す（書き換えない）。 */
 export function recordSummary(content: RecordContent): RecordSummary {
-  const { description: _description, ...summary } = content;
-  return summary;
+  const { description: _description, video, ...summary } = content;
+  return { ...summary, video: video.kind === 'youtube' ? video : { kind: 'link' } };
 }
 
 /** 記録の中身のうち、あとから引っ込められる部分：任意の4項目と、ロード除外タイム・説明。 */
@@ -269,7 +280,10 @@ export type RecordPart = PublishItem | 'loadExcluded' | 'description';
  * - `scope`：出す範囲だけが変わった。`removed` は、引っ込めた部分。`added` は、足した項目（任意の4項目だけ）。
  *   引っ込めるのは、すぐ効く。足すのは、プログラムの確かめだけで、承認は要らない。
  * - `revision`：そのほか（タイム・動画・決まり・編成・日付・説明の書き換え、出していた項目の中身の書き換え、
- *   ロード除外タイムや説明を足す）。直す申請になる。
+ *   ロード除外タイムや説明を足す）。直す申請になる。編成を消すのも、動画の位置だけを直すのも、こちら。
+ *
+ * 比べるのは、渡された2つの中身だけ。足した項目が、その走りの当時のデータかどうかは、見ない
+ * （引っ込めてから、別の中身で足すと、2回とも `scope` になる。どう扱うかは、サーバーの、記録の作業で決める）。
  */
 export type RecordChange =
   | { readonly kind: 'same' }

@@ -6,25 +6,63 @@
 import { z } from 'zod';
 import { durationMsSchema } from './time.ts';
 
+// 番号の形（11 文字）。形を書くのは、ここだけ。
+const ID_FORM = '[A-Za-z0-9_-]{11}';
+const ID = new RegExp(`^${ID_FORM}$`);
+
 /** YouTube の動画の番号（11 文字）。 */
-export const youtubeIdSchema = z
-  .string()
-  .regex(/^[A-Za-z0-9_-]{11}$/)
-  .brand<'YoutubeId'>();
+export const youtubeIdSchema = z.string().regex(ID).brand<'YoutubeId'>();
 export type YoutubeId = z.infer<typeof youtubeIdSchema>;
 
-const WATCH = /^https?:\/\/(?:www\.|m\.|music\.)?youtube\.com\/watch\?(?:[^#\s]*&)?v=([A-Za-z0-9_-]{11})(?:[&#][^\s]*)?$/;
-const PATH = /^https?:\/\/(?:www\.|m\.)?youtube\.com\/(?:shorts|live|embed)\/([A-Za-z0-9_-]{11})(?:[?#/][^\s]*)?$/;
-const SHORT = /^https?:\/\/youtu\.be\/([A-Za-z0-9_-]{11})(?:[?#][^\s]*)?$/;
+// URL を、場所・道・問い合わせに分ける。空白を含むもの、https・http でないものは、合わない。
+const PARTS = /^https?:\/\/([^/?#\s]*)([^?#\s]*)(?:\?([^#\s]*))?(?:#\S*)?$/i;
+const WATCH_HOSTS: readonly string[] = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'];
+const PATH_HOSTS: readonly string[] = ['youtube.com', 'www.youtube.com', 'm.youtube.com'];
+const VIDEO_PATH = new RegExp(`^/(?:shorts|live)/(${ID_FORM})/?$`);
+const SHORT_HOST = 'youtu.be';
+const SHORT_PATH = new RegExp(`^/(${ID_FORM})/?$`);
 
 /**
- * 貼られた文字から、YouTube の動画の番号を読む。YouTube の動画の URL でなければ null。
- * 読むのは、`youtube.com`（`www.`・`m.`・`music.`）の `watch?v=`・`shorts/`・`live/`・`embed/` と、`youtu.be/`。
- * 前後の空白は、落とす。番号そのもの（11 文字）も、通す。
+ * 問い合わせの中の、`v` の値の並び。名前に `%` を含むものがあれば null
+ * （`%76` は、ブラウザには `v` と読める。どれが動画の番号か、1つに決まらない）。
+ */
+function videoParams(query: string | undefined): string[] | null {
+  const values: string[] = [];
+  for (const pair of query === undefined ? [] : query.split('&')) {
+    const cut = pair.indexOf('=');
+    const name = cut === -1 ? pair : pair.slice(0, cut);
+    if (name.includes('%')) return null;
+    if (name === 'v') values.push(cut === -1 ? '' : pair.slice(cut + 1));
+  }
+  return values;
+}
+
+/**
+ * 貼られた文字から、YouTube の動画の番号を読む。その URL が開く動画が、1つに決まるときだけ、読む。そうでなければ null。
+ * - 読むのは、`youtube.com`（`www.`・`m.`・`music.`）の `watch?v=`、`youtube.com`（`www.`・`m.`）の `shorts/`・`live/`、`youtu.be/`。
+ * - 場所は、この一覧と、ちょうど同じもの（利用者名・ポート・ほかの下位の名前が付いたものは、読まない）。
+ * - 道は、この形と、ちょうど同じもの（`..` などで、ほかの道へ行く形は、読まない）。
+ * - `watch` は、`v` が、ちょうど1つ。ほかの形は、`v` が無いこと。
+ * - `embed/` は、読まない（番号の所に、動画でないもの（再生リストなど）を指す言葉が入る）。
+ * - 前後の空白は、落とす。番号そのもの（11 文字）も、通す。
  */
 export function youtubeIdOf(text: string): YoutubeId | null {
   const trimmed = text.trim();
-  const id = /^[A-Za-z0-9_-]{11}$/.test(trimmed) ? trimmed : (WATCH.exec(trimmed)?.[1] ?? PATH.exec(trimmed)?.[1] ?? SHORT.exec(trimmed)?.[1]);
+  if (ID.test(trimmed)) return trimmed as YoutubeId;
+  const parts = PARTS.exec(trimmed);
+  if (parts === null) return null;
+  const host = (parts[1] as string).toLowerCase();
+  const path = parts[2] as string;
+  const params = videoParams(parts[3]);
+  if (params === null) return null;
+  if (path === '/watch') {
+    const [value, ...others] = params;
+    const one = WATCH_HOSTS.includes(host) && value !== undefined && others.length === 0 && ID.test(value);
+    return one ? (value as YoutubeId) : null;
+  }
+  if (params.length > 0) return null;
+  const form = host === SHORT_HOST ? SHORT_PATH : PATH_HOSTS.includes(host) ? VIDEO_PATH : null;
+  const id = form?.exec(path)?.[1];
   return id === undefined ? null : (id as YoutubeId);
 }
 
