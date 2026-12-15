@@ -402,10 +402,31 @@ function modePrePush(remoteName, remoteUrl, privateTerms, findings) {
   // 送り先にまだ無いコミットの全部。送り先のコミットが手元に無いときは、その分だけ広く見る。
   const commits = revList(['--ignore-missing', '--stdin'], [...tips, ...[...known].map((s) => `^${s}`)].join('\n') + '\n');
   scanCommits(commits, privateTerms, findings);
+  // After the migration, every newly published commit must exclude the old folder.
+  // Full private checks run locally, not in public CI.
+  const top = repoRoot();
+  const marker = join(top, 'tools/traceability/public-records.json');
+  if (existsSync(marker)) {
+    for (const sha of commits) {
+      if (git(['ls-tree', '--name-only', sha, 'Dev_knowledge']).trim())
+        findings.push('公開する新しいコミットに非公開記録の旧フォルダがあります');
+    }
+    const head = git(['rev-parse', 'HEAD']).trim();
+    if (tips.some(tip => tip !== head) || git(['status','--porcelain','--untracked-files=no']).trim()) {
+      findings.push('非公開記録の完全な検査は、送り出す版を取り出し、変更を確定してから行います');
+    } else {
+      for (const check of ['tools/traceability/check.mjs','tools/dev-knowledge/check.mjs']) {
+        const result = spawnSync(process.execPath,[join(top,check)],{cwd:top,encoding:'utf8',stdio:['ignore','pipe','pipe']});
+        if (result.status !== 0) findings.push('非公開記録の完全な検査が通りません（npm run check で手元の結果を確認）');
+      }
+    }
+  }
   return commits.length;
 }
 
 function modeStaged(privateTerms, findings) {
+  if (existsSync(join(repoRoot(), 'tools/traceability/public-records.json')) && git(['ls-files','--','Dev_knowledge']).trim())
+    findings.push('公開側に非公開記録の旧フォルダが入っています');
   for (const [label, v] of [['Author', 'GIT_AUTHOR_IDENT'], ['Committer', 'GIT_COMMITTER_IDENT']]) {
     const ident = git(['var', v]);
     const addr = ident.match(/<([^>]*)>/)?.[1] ?? '';

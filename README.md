@@ -8,7 +8,7 @@
 
 - 外からの Issue と PR は、受け付けていません。
 - 設計の判断の正本（Knowledge）は、非公開の別のリポジトリにあります。ここには参照（`Knowledge/` のサブモジュール）だけを置いています。外からは開けません。
-- 開発を担当するAIが作りながら決めたことは、[Dev_knowledge/](Dev_knowledge/README.md) にあります。
+- 開発を担当するAIが作りながら決めたことは、非公開の正本の `Knowledge/Dev_knowledge/` にあります。
 
 ## ライセンス
 

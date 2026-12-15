@@ -1,0 +1,6718 @@
+{
+ "knowledgeCommit": "b542dd4a60e236d32edf57b02f3e5aded6769d97",
+ "ids": [
+  "GOAL-DEC-0001",
+  "GOAL-DEC-0002@r2",
+  "GTM-DEC-0001",
+  "GTM-DEC-0002",
+  "GTM-DEC-0003",
+  "GTM-DEC-0004",
+  "GTM-DEC-0005@r2",
+  "GTM-DEC-0006",
+  "GTM-DEC-0007",
+  "GTM-DEC-0008",
+  "GTM-DEC-0009",
+  "GTM-DEC-0010",
+  "GTM-DEC-0011",
+  "GTM-DEC-0012",
+  "EXP-DEC-0001",
+  "EXP-DEC-0002",
+  "EXP-DEC-0003",
+  "EXP-DEC-0004",
+  "REC-DEC-0001",
+  "REC-DEC-0002",
+  "REC-DEC-0003@r3",
+  "REC-DEC-0004",
+  "REC-DEC-0005",
+  "REC-DEC-0006",
+  "REC-DEC-0007",
+  "REC-DEC-0008",
+  "RANK-DEC-0001",
+  "RANK-DEC-0002",
+  "RANK-DEC-0003",
+  "RANK-DEC-0004",
+  "RANK-DEC-0005",
+  "RANK-DEC-0006",
+  "RANK-DEC-0007@r2",
+  "RANK-DEC-0008",
+  "RANK-DEC-0009",
+  "RANK-DEC-0010",
+  "RANK-DEC-0011",
+  "RANK-DEC-0012",
+  "ECO-DEC-0001",
+  "ECO-DEC-0002",
+  "ECO-DEC-0003",
+  "ECO-DEC-0004",
+  "ECO-DEC-0005",
+  "ECO-DEC-0006",
+  "TIME-DEC-0001",
+  "TIME-DEC-0002",
+  "TIME-DEC-0003",
+  "TIME-DEC-0004",
+  "TIME-DEC-0005",
+  "TIME-DEC-0006@r2",
+  "TIME-DEC-0007",
+  "TIME-DEC-0008",
+  "TIME-DEC-0009",
+  "TIME-DEC-0010",
+  "TIME-DEC-0011",
+  "TIME-DEC-0012",
+  "TIME-DEC-0013",
+  "TIME-DEC-0014",
+  "TIME-DEC-0015",
+  "TIME-DEC-0016",
+  "TIME-DEC-0017@r2",
+  "TIME-DEC-0018",
+  "TIME-DEC-0019",
+  "TIME-DEC-0020",
+  "TIME-DEC-0021",
+  "TIME-DEC-0022",
+  "TIME-DEC-0023",
+  "TIME-DEC-0024",
+  "TIME-DEC-0025@r2",
+  "TIME-DEC-0026",
+  "TIME-DEC-0027",
+  "TIME-DEC-0028",
+  "TIME-DEC-0029",
+  "MEAS-DEC-0001@r3",
+  "MEAS-DEC-0002",
+  "MEAS-DEC-0003",
+  "MEAS-DEC-0004",
+  "MEAS-DEC-0005@r3",
+  "MEAS-DEC-0006@r2",
+  "MEAS-DEC-0007",
+  "MEAS-DEC-0008",
+  "MEAS-DEC-0009",
+  "MEAS-DEC-0010",
+  "MEAS-DEC-0011@r2",
+  "MEAS-DEC-0012",
+  "MEAS-DEC-0013",
+  "MEAS-DEC-0014",
+  "MEAS-DEC-0015",
+  "MEAS-DEC-0016",
+  "MEAS-DEC-0017",
+  "MEAS-DEC-0018",
+  "MEAS-DEC-0019",
+  "MEAS-DEC-0020",
+  "MEAS-DEC-0021",
+  "MEAS-DEC-0022",
+  "MEAS-DEC-0023",
+  "MEAS-DEC-0024",
+  "UI-DEC-0001",
+  "UI-DEC-0002",
+  "UI-DEC-0003",
+  "UI-DEC-0004",
+  "UI-DEC-0005",
+  "UI-DEC-0006",
+  "UI-DEC-0007@r4",
+  "UI-DEC-0008",
+  "UI-DEC-0009",
+  "UI-DEC-0010",
+  "UI-DEC-0011@r2",
+  "UI-DEC-0012",
+  "UI-DEC-0014",
+  "UI-DEC-0015",
+  "UI-DEC-0016",
+  "UI-DEC-0017",
+  "UI-DEC-0018",
+  "UI-DEC-0019",
+  "UI-DEC-0020",
+  "UI-DEC-0021",
+  "UI-DEC-0022",
+  "UI-DEC-0023",
+  "UI-DEC-0024@r2",
+  "UI-DEC-0025",
+  "UI-DEC-0026@r2",
+  "UI-DEC-0027",
+  "UI-DEC-0028@r2",
+  "UI-DEC-0029@r3",
+  "UI-DEC-0030@r4",
+  "UI-DEC-0031",
+  "UI-DEC-0032@r4",
+  "UI-DEC-0033",
+  "UI-DEC-0034@r2",
+  "UI-DEC-0035",
+  "UI-DEC-0036",
+  "UI-DEC-0037@r2",
+  "UI-DEC-0038@r5",
+  "UI-DEC-0039",
+  "UI-DEC-0040",
+  "UI-DEC-0041",
+  "UI-DEC-0042",
+  "UI-DEC-0043",
+  "UI-DEC-0044",
+  "UI-DEC-0045",
+  "UI-DEC-0046",
+  "UI-DEC-0047",
+  "UI-DEC-0048",
+  "UI-DEC-0049@r4",
+  "UI-DEC-0050",
+  "UI-DEC-0051",
+  "UI-DEC-0052",
+  "UI-DEC-0053@r2",
+  "UI-DEC-0054",
+  "UI-DEC-0055",
+  "UI-DEC-0056",
+  "UI-DEC-0057",
+  "UI-DEC-0058",
+  "UI-DEC-0059",
+  "UI-DEC-0060",
+  "UI-DEC-0061",
+  "UI-DEC-0062",
+  "UI-DEC-0063",
+  "UI-DEC-0064",
+  "UI-DEC-0065",
+  "UI-DEC-0066",
+  "UI-DEC-0067",
+  "UI-DEC-0068",
+  "UI-DEC-0069",
+  "UI-DEC-0070",
+  "UI-DEC-0071",
+  "UI-DEC-0072",
+  "UI-DEC-0073",
+  "UI-DEC-0074",
+  "UI-DEC-0075@r2",
+  "UI-DEC-0076",
+  "UI-DEC-0077@r2",
+  "UI-DEC-0078",
+  "UI-DEC-0079@r3",
+  "UI-DEC-0080@r2",
+  "UI-DEC-0081@r2",
+  "UI-DEC-0082",
+  "UI-DEC-0083",
+  "UI-DEC-0084@r3",
+  "UI-DEC-0085@r2",
+  "UI-DEC-0086",
+  "UI-DEC-0087",
+  "UI-DEC-0088",
+  "UI-DEC-0089",
+  "UI-DEC-0090",
+  "UI-DEC-0091",
+  "UI-DEC-0092",
+  "UI-DEC-0093",
+  "UI-DEC-0094@r2",
+  "UI-DEC-0095",
+  "UI-DEC-0096",
+  "UI-DEC-0097",
+  "UI-DEC-0098",
+  "UI-DEC-0099",
+  "UI-DEC-0100",
+  "UI-DEC-0101",
+  "UI-DEC-0102",
+  "UI-DEC-0103",
+  "UI-DEC-0104",
+  "UI-DEC-0105",
+  "UI-DEC-0106",
+  "UI-DEC-0107",
+  "UI-DEC-0108@r3",
+  "UI-DEC-0109",
+  "UI-DEC-0110@r2",
+  "UI-DEC-0111",
+  "UI-DEC-0112",
+  "UI-DEC-0113",
+  "UI-DEC-0114",
+  "UI-DEC-0115",
+  "UI-DEC-0116@r2",
+  "UI-DEC-0117",
+  "UI-DEC-0118",
+  "UI-DEC-0119",
+  "UI-DEC-0120",
+  "UI-DEC-0121",
+  "UI-DEC-0122",
+  "UI-DEC-0123",
+  "UI-DEC-0124",
+  "UI-DEC-0125",
+  "UI-DEC-0126",
+  "UI-DEC-0127",
+  "UI-DEC-0128",
+  "UI-DEC-0129",
+  "UI-DEC-0130@r2",
+  "UI-DEC-0131",
+  "UI-DEC-0132",
+  "UI-DEC-0133",
+  "UI-DEC-0134",
+  "UI-DEC-0135",
+  "UI-DEC-0136",
+  "UI-DEC-0137",
+  "UI-DEC-0138",
+  "UI-DEC-0139",
+  "UI-DEC-0140",
+  "UI-DEC-0141",
+  "UI-DEC-0142",
+  "UI-DEC-0143",
+  "UI-DEC-0144",
+  "UI-DEC-0145",
+  "AI-DEC-0001",
+  "AI-DEC-0002",
+  "AI-DEC-0003",
+  "AI-DEC-0004@r2",
+  "AI-DEC-0005",
+  "AI-DEC-0006",
+  "AI-DEC-0007@r2",
+  "AI-DEC-0008",
+  "AI-DEC-0009@r2",
+  "AI-DEC-0010",
+  "AI-DEC-0011",
+  "AI-DEC-0012",
+  "AI-DEC-0013@r2",
+  "AI-DEC-0014",
+  "AI-DEC-0015",
+  "AI-DEC-0016",
+  "AI-DEC-0017",
+  "AI-DEC-0018",
+  "AI-DEC-0019",
+  "MOD-DEC-0001",
+  "MOD-DEC-0002",
+  "MOD-DEC-0003",
+  "MOD-DEC-0004",
+  "MOD-DEC-0005",
+  "MOD-DEC-0006",
+  "MOD-DEC-0007",
+  "MOD-DEC-0008",
+  "MOD-DEC-0009",
+  "MOD-DEC-0010",
+  "MOD-DEC-0011",
+  "MOD-DEC-0012",
+  "MOD-DEC-0013",
+  "MOD-DEC-0014",
+  "MOD-DEC-0015",
+  "GA-DEC-0001",
+  "GA-DEC-0002",
+  "GA-DEC-0003",
+  "GA-DEC-0004",
+  "GA-DEC-0005",
+  "GA-DEC-0006",
+  "GA-DEC-0007",
+  "GA-DEC-0008",
+  "GA-DEC-0009",
+  "GA-DEC-0010",
+  "GA-DEC-0011",
+  "GA-DEC-0012",
+  "GA-DEC-0013",
+  "GA-DEC-0014",
+  "GA-DEC-0015",
+  "GA-DEC-0016",
+  "GA-DEC-0017",
+  "GA-DEC-0018",
+  "GA-DEC-0019@r2",
+  "OPS-DEC-0001",
+  "OPS-DEC-0002@r3",
+  "OPS-DEC-0003",
+  "OPS-DEC-0004",
+  "OPS-DEC-0005",
+  "OPS-DEC-0006",
+  "OPS-DEC-0007",
+  "OPS-DEC-0008",
+  "OPS-DEC-0009",
+  "OPS-DEC-0010@r2",
+  "OPS-DEC-0011",
+  "OPS-DEC-0012",
+  "OPS-DEC-0013",
+  "OPS-DEC-0014",
+  "OPS-DEC-0015@r2",
+  "OPS-DEC-0016",
+  "OPS-DEC-0017",
+  "OPS-DEC-0018",
+  "OPS-DEC-0019@r2",
+  "OPS-DEC-0020",
+  "OPS-DEC-0021",
+  "OPS-DEC-0022",
+  "OPS-DEC-0023@r2",
+  "OPS-DEC-0024",
+  "OPS-DEC-0025",
+  "OPS-DEC-0026",
+  "OPS-DEC-0027",
+  "OPS-DEC-0028",
+  "DATA-DEC-0001@r2",
+  "DATA-DEC-0002",
+  "DATA-DEC-0003@r2",
+  "DATA-DEC-0004",
+  "DATA-DEC-0005",
+  "DATA-DEC-0006",
+  "DATA-DEC-0007",
+  "DATA-DEC-0008@r2",
+  "DATA-DEC-0009",
+  "DATA-DEC-0010@r2",
+  "DATA-DEC-0011@r3",
+  "DATA-DEC-0012@r2",
+  "DATA-DEC-0013",
+  "DATA-DEC-0014",
+  "DATA-DEC-0015",
+  "DATA-DEC-0016",
+  "DATA-DEC-0017",
+  "DATA-DEC-0018@r3",
+  "DATA-DEC-0019@r2",
+  "DATA-DEC-0020",
+  "DATA-DEC-0021",
+  "DATA-DEC-0022",
+  "DATA-DEC-0023",
+  "DATA-DEC-0024",
+  "DATA-DEC-0025",
+  "DATA-DEC-0026",
+  "DATA-DEC-0027",
+  "DATA-DEC-0028@r2",
+  "DATA-DEC-0029",
+  "DATA-DEC-0030",
+  "DATA-DEC-0031",
+  "DATA-DEC-0032",
+  "DATA-DEC-0033",
+  "DATA-DEC-0034",
+  "DATA-DEC-0035",
+  "DATA-DEC-0036",
+  "DATA-DEC-0037",
+  "DATA-DEC-0038",
+  "AUTH-DEC-0001",
+  "AUTH-DEC-0002",
+  "AUTH-DEC-0004",
+  "AUTH-DEC-0005",
+  "AUTH-DEC-0006",
+  "AUTH-DEC-0007",
+  "AUTH-DEC-0008",
+  "SEC-DEC-0001",
+  "SEC-DEC-0002",
+  "SEC-DEC-0003",
+  "SEC-DEC-0004",
+  "SEC-DEC-0005@r3",
+  "SEC-DEC-0006",
+  "SEC-DEC-0007",
+  "SEC-DEC-0008",
+  "SEC-DEC-0009",
+  "SEC-DEC-0010@r3",
+  "SEC-DEC-0011",
+  "SEC-DEC-0012",
+  "SEC-DEC-0013",
+  "SEC-DEC-0014",
+  "SEC-DEC-0015",
+  "SEC-DEC-0016",
+  "SEC-DEC-0017",
+  "SEC-DEC-0018",
+  "SEC-DEC-0019",
+  "SEC-DEC-0020@r2",
+  "SEC-DEC-0021",
+  "SEC-DEC-0022",
+  "SEC-DEC-0023",
+  "GOV-DEC-0001",
+  "DEV-DEC-0002",
+  "DEV-DEC-0003@r2",
+  "DEV-DEC-0004",
+  "DEV-DEC-0005",
+  "DEV-DEC-0006",
+  "DEV-DEC-0007",
+  "DEV-DEC-0008",
+  "DEV-DEC-0009",
+  "DEV-DEC-0010",
+  "DEV-DEC-0011",
+  "DEV-DEC-0012@r2",
+  "DEV-DEC-0014@r2",
+  "DEV-DEC-0015",
+  "DEV-DEC-0016",
+  "DEV-DEC-0017",
+  "DEV-DEC-0019",
+  "DEV-DEC-0020",
+  "DEV-DEC-0021",
+  "DEV-DEC-0022",
+  "DEV-DEC-0023",
+  "DEV-DEC-0024",
+  "DEV-DEC-0025@r3",
+  "DEV-DEC-0026",
+  "DEV-DEC-0027",
+  "DEV-DEC-0028",
+  "DEV-DEC-0029@r6",
+  "DEV-DEC-0030@r2",
+  "DEV-DEC-0031",
+  "DEV-DEC-0032",
+  "DEV-DEC-0033",
+  "DEV-DEC-0034",
+  "DEV-DEC-0035@r3",
+  "DEV-DEC-0036@r4",
+  "DEV-DEC-0037@r2",
+  "DEV-DEC-0038",
+  "DEV-DEC-0039",
+  "DEV-DEC-0040",
+  "DEV-DEC-0041",
+  "DEV-DEC-0042",
+  "DEV-DEC-0043",
+  "DEV-DEC-0044",
+  "DEV-DEC-0045",
+  "DEV-DEC-0046",
+  "DEV-DEC-0047",
+  "DEV-DEC-0048",
+  "DEV-DEC-0049",
+  "DEV-DEC-0050@r2",
+  "DEV-DEC-0051@r3",
+  "DEV-DEC-0052",
+  "DEV-DEC-0053@r3",
+  "DEV-DEC-0054",
+  "DEV-DEC-0055",
+  "DEV-DEC-0056@r2",
+  "DEV-DEC-0057@r2",
+  "DEV-DEC-0058",
+  "DEV-DEC-0059",
+  "DEV-DEC-0060",
+  "DEV-DEC-0061",
+  "DEV-DEC-0062",
+  "DEV-DEC-0063",
+  "DEV-DEC-0064",
+  "DEV-DEC-0065",
+  "DEV-DEC-0066",
+  "DEV-DEC-0067@r2",
+  "DEV-DEC-0068",
+  "DEV-DEC-0069",
+  "DEV-DEC-0070",
+  "DEV-DEC-0071@r2",
+  "DEV-DEC-0072",
+  "DEV-DEC-0073",
+  "DEV-DEC-0074",
+  "DEV-DEC-0075@r2",
+  "DEV-DEC-0076",
+  "DEV-DEC-0077",
+  "DEV-DEC-0078",
+  "DEV-DEC-0079@r2",
+  "DEV-DEC-0080",
+  "DEV-DEC-0081",
+  "DEV-DEC-0082",
+  "P0-DEC-0001",
+  "P0-DEC-0002",
+  "P0-DEC-0003",
+  "P0-DEC-0004",
+  "P0-DEC-0005",
+  "P0-DEC-0006",
+  "P0-DEC-0007",
+  "KM-DEC-0001",
+  "KM-DEC-0002",
+  "KM-DEC-0003",
+  "KM-DEC-0004",
+  "KM-DEC-0005",
+  "KM-DEC-0006",
+  "KM-DEC-0007",
+  "KM-DEC-0008",
+  "KM-DEC-0009",
+  "KM-DEC-0010",
+  "KM-DEC-0011",
+  "KM-DEC-0012",
+  "KM-DEC-0013",
+  "KM-DEC-0014",
+  "KM-DEC-0016",
+  "KM-DEC-0017",
+  "KM-DEC-0018"
+ ],
+ "dkIds": [
+  "DK-0001",
+  "DK-0002",
+  "DK-0003",
+  "DK-0004",
+  "DK-0005",
+  "DK-0006",
+  "DK-0007",
+  "DK-0008",
+  "DK-0009",
+  "DK-0010",
+  "DK-0011@r2",
+  "DK-0012",
+  "DK-0013",
+  "DK-0014@r2",
+  "DK-0015",
+  "DK-0016",
+  "DK-0017",
+  "DK-0018@r2",
+  "DK-0019",
+  "DK-0020@r2",
+  "DK-0021",
+  "DK-0022",
+  "DK-0023",
+  "DK-0024",
+  "DK-0025@r2",
+  "DK-0026",
+  "DK-0027",
+  "DK-0028",
+  "DK-0029",
+  "DK-0030",
+  "DK-0031",
+  "DK-0032",
+  "DK-0033"
+ ],
+ "units": {
+  "units": [
+   {
+    "id": "BS01",
+    "ui": "site"
+   },
+   {
+    "id": "BS02",
+    "ui": "site"
+   },
+   {
+    "id": "BS03",
+    "ui": null
+   },
+   {
+    "id": "BS04",
+    "ui": null
+   },
+   {
+    "id": "BS05",
+    "ui": "site"
+   },
+   {
+    "id": "BS06",
+    "ui": null
+   },
+   {
+    "id": "BS07",
+    "ui": null
+   },
+   {
+    "id": "BS08",
+    "ui": null
+   },
+   {
+    "id": "BS09",
+    "ui": null
+   },
+   {
+    "id": "BS10",
+    "ui": null
+   },
+   {
+    "id": "BS11",
+    "ui": null
+   },
+   {
+    "id": "BS12",
+    "ui": "site"
+   },
+   {
+    "id": "PB01",
+    "ui": "site"
+   },
+   {
+    "id": "PB02",
+    "ui": "site"
+   },
+   {
+    "id": "PB03",
+    "ui": "site"
+   },
+   {
+    "id": "PB04",
+    "ui": "site"
+   },
+   {
+    "id": "PB05",
+    "ui": "site"
+   },
+   {
+    "id": "PB06",
+    "ui": null
+   },
+   {
+    "id": "MH01",
+    "ui": "site"
+   },
+   {
+    "id": "MH02",
+    "ui": "site"
+   },
+   {
+    "id": "MH03",
+    "ui": "site"
+   },
+   {
+    "id": "MH04",
+    "ui": "site"
+   },
+   {
+    "id": "MH05",
+    "ui": "site"
+   },
+   {
+    "id": "MH06",
+    "ui": "site"
+   },
+   {
+    "id": "MH07",
+    "ui": "site"
+   },
+   {
+    "id": "MH08",
+    "ui": "site"
+   },
+   {
+    "id": "RT01",
+    "ui": "site"
+   },
+   {
+    "id": "RT02",
+    "ui": "site"
+   },
+   {
+    "id": "RT03",
+    "ui": "site"
+   },
+   {
+    "id": "RD01",
+    "ui": "site"
+   },
+   {
+    "id": "RD02",
+    "ui": "site"
+   },
+   {
+    "id": "RD03",
+    "ui": "site"
+   },
+   {
+    "id": "RD04",
+    "ui": "site"
+   },
+   {
+    "id": "RD05",
+    "ui": "site"
+   },
+   {
+    "id": "AI01",
+    "ui": null
+   },
+   {
+    "id": "AI02",
+    "ui": "site"
+   },
+   {
+    "id": "AI03",
+    "ui": null
+   },
+   {
+    "id": "AC01",
+    "ui": "site"
+   },
+   {
+    "id": "AD01",
+    "ui": "admin"
+   },
+   {
+    "id": "WN01",
+    "ui": "app"
+   },
+   {
+    "id": "WN02",
+    "ui": null
+   },
+   {
+    "id": "WN03",
+    "ui": null
+   },
+   {
+    "id": "WN04",
+    "ui": null
+   },
+   {
+    "id": "WN05",
+    "ui": null
+   },
+   {
+    "id": "RL01",
+    "ui": null
+   },
+   {
+    "id": "RL02",
+    "ui": null
+   },
+   {
+    "id": "RL03",
+    "ui": null
+   },
+   {
+    "id": "PC01",
+    "ui": null
+   },
+   {
+    "id": "PC02",
+    "ui": null
+   }
+  ],
+  "wide": [
+   {
+    "id": "ALL"
+   },
+   {
+    "id": "ALL-UI"
+   },
+   {
+    "id": "ALL-AI"
+   }
+  ],
+  "roles": [
+   {
+    "id": "実装"
+   },
+   {
+    "id": "制約"
+   },
+   {
+    "id": "判断軸"
+   },
+   {
+    "id": "工程"
+   },
+   {
+    "id": "公開準備"
+   },
+   {
+    "id": "初回対象外"
+   }
+  ]
+ },
+ "allocation": {
+  "decisions": {
+   "GOAL-DEC-0001": {
+    "units": [
+     "RD04",
+     "AI01",
+     "AI02",
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "GOAL-DEC-0002@r2": {
+    "units": [
+     "PB02",
+     "PB03",
+     "PB05",
+     "MH07",
+     "RD01",
+     "RD02",
+     "RD03",
+     "RD04",
+     "RD05",
+     "AI01",
+     "AI02",
+     "WN01",
+     "WN02",
+     "WN04",
+     "RL02",
+     "PC01"
+    ],
+    "role": "実装"
+   },
+   "GTM-DEC-0001": {
+    "units": [
+     "RL02"
+    ],
+    "role": "公開準備"
+   },
+   "GTM-DEC-0002": {
+    "units": [
+     "PB01",
+     "PB04",
+     "RL02",
+     "ALL"
+    ],
+    "role": "制約"
+   },
+   "GTM-DEC-0003": {
+    "units": [
+     "RL02",
+     "PC01",
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "GTM-DEC-0004": {
+    "units": [
+     "BS01",
+     "BS04",
+     "MH02",
+     "MH07",
+     "RD05",
+     "RL01",
+     "ALL",
+     "ALL-UI"
+    ],
+    "role": "制約"
+   },
+   "GTM-DEC-0005@r2": {
+    "units": [
+     "BS05",
+     "BS06",
+     "PB02",
+     "AI01",
+     "AD01",
+     "RL02"
+    ],
+    "role": "実装"
+   },
+   "GTM-DEC-0006": {
+    "units": [
+     "BS04",
+     "BS05",
+     "BS06",
+     "AI01",
+     "AD01",
+     "RL01"
+    ],
+    "role": "実装"
+   },
+   "GTM-DEC-0007": {
+    "units": [
+     "BS05",
+     "BS06",
+     "BS08",
+     "BS09",
+     "RL02",
+     "RL03"
+    ],
+    "role": "実装"
+   },
+   "GTM-DEC-0008": {
+    "units": [
+     "BS05",
+     "AD01"
+    ],
+    "role": "実装"
+   },
+   "GTM-DEC-0009": {
+    "units": [
+     "BS02",
+     "BS05",
+     "PB01",
+     "AD01"
+    ],
+    "role": "実装"
+   },
+   "GTM-DEC-0010": {
+    "units": [
+     "BS05",
+     "BS06",
+     "BS11",
+     "AD01",
+     "WN01",
+     "WN05"
+    ],
+    "role": "実装"
+   },
+   "GTM-DEC-0011": {
+    "units": [
+     "BS08",
+     "PB01",
+     "PB04",
+     "AI03",
+     "RL02"
+    ],
+    "role": "判断軸"
+   },
+   "GTM-DEC-0012": {
+    "units": [
+     "PB01",
+     "PB04",
+     "PB05",
+     "AI01",
+     "AI03",
+     "RL01",
+     "RL02",
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "EXP-DEC-0001": {
+    "units": [
+     "BS02",
+     "BS04",
+     "PB01",
+     "PB04",
+     "PB05",
+     "MH05",
+     "MH06",
+     "AI02",
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "EXP-DEC-0002": {
+    "units": [
+     "BS03",
+     "MH02",
+     "MH07",
+     "RD05"
+    ],
+    "role": "実装"
+   },
+   "EXP-DEC-0003": {
+    "units": [
+     "BS06",
+     "MH07"
+    ],
+    "role": "制約"
+   },
+   "EXP-DEC-0004": {
+    "units": [
+     "BS02",
+     "MH01",
+     "MH02",
+     "MH03",
+     "MH04",
+     "RD02",
+     "RD03",
+     "WN01",
+     "WN05",
+     "ALL-UI",
+     "WN02",
+     "WN03",
+     "WN04"
+    ],
+    "role": "実装"
+   },
+   "REC-DEC-0001": {
+    "units": [
+     "BS04",
+     "PB02",
+     "PB03",
+     "PB05",
+     "PB06",
+     "AD01"
+    ],
+    "role": "判断軸"
+   },
+   "REC-DEC-0002": {
+    "units": [
+     "PB02",
+     "PB03",
+     "PB06",
+     "AD01"
+    ],
+    "role": "制約"
+   },
+   "REC-DEC-0003@r3": {
+    "units": [
+     "PB02",
+     "PB03",
+     "PB06",
+     "AD01"
+    ],
+    "role": "初回対象外"
+   },
+   "REC-DEC-0004": {
+    "units": [
+     "BS04",
+     "BS10",
+     "PB03",
+     "PB05",
+     "PB06",
+     "MH05",
+     "AC01"
+    ],
+    "role": "実装"
+   },
+   "REC-DEC-0005": {
+    "units": [
+     "BS04",
+     "PB05",
+     "MH05",
+     "WN01",
+     "WN03"
+    ],
+    "role": "実装"
+   },
+   "REC-DEC-0006": {
+    "units": [
+     "BS06",
+     "PB02",
+     "PB03",
+     "PB05",
+     "PB06",
+     "AD01"
+    ],
+    "role": "実装"
+   },
+   "REC-DEC-0007": {
+    "units": [
+     "BS06",
+     "PB03",
+     "PB05",
+     "PB06",
+     "AD01"
+    ],
+    "role": "実装"
+   },
+   "REC-DEC-0008": {
+    "units": [
+     "BS01",
+     "PB01",
+     "PB04",
+     "AI01",
+     "AI03",
+     "RL02"
+    ],
+    "role": "判断軸"
+   },
+   "RANK-DEC-0001": {
+    "units": [
+     "PB01",
+     "PB02",
+     "PB03",
+     "PB06",
+     "MH06"
+    ],
+    "role": "制約"
+   },
+   "RANK-DEC-0002": {
+    "units": [
+     "PB02"
+    ],
+    "role": "実装"
+   },
+   "RANK-DEC-0003": {
+    "units": [
+     "PB02"
+    ],
+    "role": "実装"
+   },
+   "RANK-DEC-0004": {
+    "units": [
+     "PB02",
+     "PB06"
+    ],
+    "role": "実装"
+   },
+   "RANK-DEC-0005": {
+    "units": [
+     "BS01",
+     "PB02",
+     "PB03",
+     "PB04",
+     "PB05",
+     "AI03",
+     "AD01"
+    ],
+    "role": "実装"
+   },
+   "RANK-DEC-0006": {
+    "units": [
+     "BS04",
+     "BS06",
+     "PB02",
+     "PB03",
+     "PB05",
+     "PB06"
+    ],
+    "role": "実装"
+   },
+   "RANK-DEC-0007@r2": {
+    "units": [
+     "BS06",
+     "PB02",
+     "PB03",
+     "PB04",
+     "PB05",
+     "PB06",
+     "AI01",
+     "AI03"
+    ],
+    "role": "実装"
+   },
+   "RANK-DEC-0008": {
+    "units": [
+     "BS06",
+     "BS07",
+     "PB02",
+     "PB04",
+     "PB05",
+     "PB06",
+     "AI01",
+     "AI03"
+    ],
+    "role": "実装"
+   },
+   "RANK-DEC-0009": {
+    "units": [
+     "BS06",
+     "BS07",
+     "PB02",
+     "PB03",
+     "PB04",
+     "PB05",
+     "PB06",
+     "AI03"
+    ],
+    "role": "実装"
+   },
+   "RANK-DEC-0010": {
+    "units": [
+     "BS06",
+     "PB02",
+     "PB04",
+     "PB06",
+     "AI03"
+    ],
+    "role": "実装"
+   },
+   "RANK-DEC-0011": {
+    "units": [
+     "PB02",
+     "PB03",
+     "PB04",
+     "PB05",
+     "PB06",
+     "AI03"
+    ],
+    "role": "実装"
+   },
+   "RANK-DEC-0012": {
+    "units": [
+     "BS06",
+     "PB02",
+     "PB03",
+     "PB04",
+     "PB05",
+     "PB06",
+     "AI01",
+     "AI03",
+     "AD01"
+    ],
+    "role": "実装"
+   },
+   "ECO-DEC-0001": {
+    "units": [
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "ECO-DEC-0002": {
+    "units": [
+     "BS03",
+     "BS04",
+     "BS05",
+     "BS07",
+     "BS10",
+     "PB02",
+     "PB03",
+     "PB04",
+     "PB05",
+     "PB06",
+     "MH01",
+     "MH03",
+     "MH04",
+     "MH05",
+     "MH06",
+     "MH07",
+     "MH08",
+     "RT01",
+     "RT02",
+     "RT03",
+     "RD01",
+     "RD02",
+     "RD03",
+     "RD04",
+     "RD05",
+     "AI01",
+     "AI02",
+     "AI03",
+     "AC01",
+     "AD01",
+     "WN01",
+     "WN03"
+    ],
+    "role": "実装"
+   },
+   "ECO-DEC-0003": {
+    "units": [
+     "BS10",
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "ECO-DEC-0004": {
+    "units": [
+     "BS06",
+     "BS10",
+     "PB02",
+     "MH08",
+     "RT01",
+     "RD05",
+     "AI01"
+    ],
+    "role": "実装"
+   },
+   "ECO-DEC-0005": {
+    "units": [
+     "BS03",
+     "BS08",
+     "WN05",
+     "RL02"
+    ],
+    "role": "判断軸"
+   },
+   "ECO-DEC-0006": {
+    "units": [
+     "ALL",
+     "BS02",
+     "BS04",
+     "MH03",
+     "MH05",
+     "RT03",
+     "AI01"
+    ],
+    "role": "判断軸"
+   },
+   "TIME-DEC-0001": {
+    "units": [
+     "BS04",
+     "MH02",
+     "MH03",
+     "MH05",
+     "MH06",
+     "MH07",
+     "RT03",
+     "WN01"
+    ],
+    "role": "判断軸"
+   },
+   "TIME-DEC-0002": {
+    "units": [
+     "BS04",
+     "MH02",
+     "MH03",
+     "MH05",
+     "MH07",
+     "MH08"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0003": {
+    "units": [
+     "BS04",
+     "MH02",
+     "MH03",
+     "MH05",
+     "MH07",
+     "RD05",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0004": {
+    "units": [
+     "BS04",
+     "MH01",
+     "MH03",
+     "MH05",
+     "MH06",
+     "RT03",
+     "AI01",
+     "AI02",
+     "WN01"
+    ],
+    "role": "判断軸"
+   },
+   "TIME-DEC-0005": {
+    "units": [
+     "BS04",
+     "MH01",
+     "MH03",
+     "MH04",
+     "MH05",
+     "MH06",
+     "RT02",
+     "RT03",
+     "AI01",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0006@r2": {
+    "units": [
+     "BS03",
+     "BS04",
+     "RT02",
+     "RT03",
+     "AI01"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0007": {
+    "units": [
+     "BS03",
+     "BS04",
+     "MH01",
+     "MH03",
+     "MH04",
+     "MH05",
+     "RT03",
+     "AI01",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0008": {
+    "units": [
+     "BS04",
+     "MH05",
+     "RT03",
+     "AI01"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0009": {
+    "units": [
+     "BS04",
+     "RT03",
+     "AI01"
+    ],
+    "role": "制約"
+   },
+   "TIME-DEC-0010": {
+    "units": [
+     "BS04",
+     "MH03",
+     "MH05",
+     "RT02",
+     "RT03",
+     "AI01",
+     "WN01"
+    ],
+    "role": "制約"
+   },
+   "TIME-DEC-0011": {
+    "units": [
+     "BS04",
+     "MH03",
+     "MH04",
+     "MH05",
+     "WN01",
+     "WN02"
+    ],
+    "role": "制約"
+   },
+   "TIME-DEC-0012": {
+    "units": [
+     "BS04",
+     "PB03",
+     "MH02",
+     "MH03",
+     "MH06",
+     "RT02",
+     "RT03",
+     "AI01",
+     "WN01"
+    ],
+    "role": "制約"
+   },
+   "TIME-DEC-0013": {
+    "units": [
+     "BS04",
+     "PB03",
+     "RT02",
+     "RT03",
+     "AI01"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0014": {
+    "units": [
+     "BS04",
+     "PB03",
+     "MH05",
+     "RT02",
+     "RT03",
+     "AI01"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0015": {
+    "units": [
+     "BS04",
+     "MH03",
+     "MH05",
+     "RT02",
+     "RT03",
+     "AI01",
+     "WN01"
+    ],
+    "role": "判断軸"
+   },
+   "TIME-DEC-0016": {
+    "units": [
+     "BS04",
+     "BS10",
+     "PB03",
+     "PB06",
+     "MH06",
+     "RT01",
+     "RT02",
+     "RT03",
+     "AI01"
+    ],
+    "role": "判断軸"
+   },
+   "TIME-DEC-0017@r2": {
+    "units": [
+     "BS04",
+     "BS06",
+     "BS10",
+     "RT01",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0018": {
+    "units": [
+     "MH02",
+     "RT01",
+     "RT02",
+     "RT03"
+    ],
+    "role": "制約"
+   },
+   "TIME-DEC-0019": {
+    "units": [
+     "BS04",
+     "BS06",
+     "BS07",
+     "RT01"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0020": {
+    "units": [
+     "BS04",
+     "BS07",
+     "RT01",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0021": {
+    "units": [
+     "BS04",
+     "MH05",
+     "RT03",
+     "AI01"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0022": {
+    "units": [
+     "BS04",
+     "MH03",
+     "RD05"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0023": {
+    "units": [
+     "BS07",
+     "RT01",
+     "RT03"
+    ],
+    "role": "制約"
+   },
+   "TIME-DEC-0024": {
+    "units": [
+     "BS04",
+     "MH02",
+     "MH03",
+     "MH04",
+     "MH05",
+     "MH07",
+     "MH08",
+     "RD05",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0025@r2": {
+    "units": [
+     "BS07",
+     "RT01",
+     "RT03",
+     "AD01",
+     "RL03"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0026": {
+    "units": [
+     "BS04",
+     "PB03",
+     "MH02",
+     "RT01",
+     "RT02",
+     "RT03",
+     "AI01"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0027": {
+    "units": [
+     "BS04",
+     "BS06",
+     "BS07",
+     "MH02",
+     "RT01",
+     "RT02",
+     "RT03",
+     "AD01",
+     "RL03"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0028": {
+    "units": [
+     "MH02",
+     "RT01",
+     "RT02",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "TIME-DEC-0029": {
+    "units": [
+     "BS04",
+     "MH01",
+     "MH03",
+     "RT02",
+     "RT03",
+     "AI01"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0001@r3": {
+    "units": [
+     "BS08",
+     "BS09",
+     "WN02",
+     "RL02"
+    ],
+    "role": "制約"
+   },
+   "MEAS-DEC-0002": {
+    "units": [
+     "BS03",
+     "MH01",
+     "MH04",
+     "WN02"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0003": {
+    "units": [
+     "BS04",
+     "MH03",
+     "WN01",
+     "WN02",
+     "WN04"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0004": {
+    "units": [
+     "BS04",
+     "PB02",
+     "PB05",
+     "MH04",
+     "MH05",
+     "AI01",
+     "WN01",
+     "WN02"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0005@r3": {
+    "units": [
+     "BS04",
+     "PB05",
+     "MH05",
+     "MH06",
+     "WN01",
+     "WN03",
+     "MH02",
+     "MH03"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0006@r2": {
+    "units": [
+     "MH03",
+     "MH05",
+     "WN01",
+     "WN03"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0007": {
+    "units": [
+     "BS03",
+     "PB05",
+     "MH03",
+     "MH05",
+     "WN01",
+     "WN03"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0008": {
+    "units": [
+     "BS03",
+     "BS04",
+     "PB05",
+     "MH04",
+     "MH05",
+     "MH06",
+     "AI01",
+     "WN01",
+     "WN02",
+     "WN03"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0009": {
+    "units": [
+     "BS04",
+     "MH03",
+     "MH04",
+     "MH05",
+     "WN01",
+     "WN02",
+     "WN05"
+    ],
+    "role": "制約"
+   },
+   "MEAS-DEC-0010": {
+    "units": [
+     "WN01",
+     "WN02",
+     "WN05"
+    ],
+    "role": "制約"
+   },
+   "MEAS-DEC-0011@r2": {
+    "units": [
+     "BS08",
+     "BS09",
+     "WN02",
+     "RL02"
+    ],
+    "role": "工程"
+   },
+   "MEAS-DEC-0012": {
+    "units": [
+     "BS09",
+     "MH04",
+     "WN02"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0013": {
+    "units": [
+     "BS09",
+     "MH04",
+     "WN01",
+     "WN02",
+     "WN03"
+    ],
+    "role": "制約"
+   },
+   "MEAS-DEC-0014": {
+    "units": [
+     "BS08",
+     "MH04",
+     "WN01",
+     "WN02"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0015": {
+    "units": [
+     "BS03",
+     "MH03",
+     "WN01",
+     "WN03",
+     "WN04"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0016": {
+    "units": [
+     "BS03",
+     "BS05",
+     "MH01",
+     "MH02",
+     "MH03",
+     "RD03",
+     "WN01",
+     "WN04",
+     "WN05"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0017": {
+    "units": [
+     "BS04",
+     "RT01",
+     "RT03",
+     "WN01",
+     "MH03"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0018": {
+    "units": [
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0019": {
+    "units": [
+     "MH03",
+     "WN01",
+     "WN02"
+    ],
+    "role": "判断軸"
+   },
+   "MEAS-DEC-0020": {
+    "units": [
+     "BS04",
+     "MH02",
+     "MH03",
+     "MH04",
+     "WN01",
+     "WN02",
+     "WN04"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0021": {
+    "units": [
+     "BS04",
+     "MH04"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0022": {
+    "units": [
+     "BS01",
+     "MH01",
+     "MH03"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0023": {
+    "units": [
+     "MH04",
+     "WN02"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0024": {
+    "units": [
+     "BS04",
+     "MH02",
+     "MH03",
+     "WN01",
+     "WN03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0001": {
+    "units": [
+     "BS01"
+    ],
+    "role": "制約"
+   },
+   "UI-DEC-0002": {
+    "units": [
+     "PB02",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0003": {
+    "units": [
+     "BS02",
+     "PB01",
+     "MH01"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0004": {
+    "units": [
+     "BS09",
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "UI-DEC-0005": {
+    "units": [
+     "BS02",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0006": {
+    "units": [
+     "BS02",
+     "BS07",
+     "RD01",
+     "RD02",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0007@r4": {
+    "units": [
+     "BS02",
+     "RT01",
+     "RT02",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0008": {
+    "units": [
+     "BS01",
+     "BS02",
+     "BS03",
+     "BS05",
+     "RT02",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0009": {
+    "units": [
+     "BS02",
+     "BS03",
+     "PB02",
+     "MH01",
+     "MH02"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0010": {
+    "units": [
+     "MH01",
+     "MH02",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0011@r2": {
+    "units": [
+     "BS01",
+     "BS02",
+     "BS03",
+     "BS05",
+     "MH01",
+     "MH02"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0012": {
+    "units": [
+     "BS04",
+     "MH01",
+     "RD01",
+     "RD02",
+     "RD03",
+     "AI02"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0014": {
+    "units": [
+     "BS02",
+     "MH02",
+     "AI02"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0015": {
+    "units": [
+     "BS04",
+     "PB05",
+     "MH02",
+     "MH03",
+     "MH05",
+     "MH08",
+     "RT02",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0016": {
+    "units": [
+     "BS02",
+     "MH02",
+     "MH03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0017": {
+    "units": [
+     "BS02",
+     "BS04",
+     "MH02",
+     "MH03",
+     "MH05",
+     "MH06",
+     "MH07",
+     "RT02",
+     "RT03",
+     "RD05",
+     "AI02"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0018": {
+    "units": [
+     "BS02",
+     "MH02"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0019": {
+    "units": [
+     "PC01",
+     "ALL-UI"
+    ],
+    "role": "工程"
+   },
+   "UI-DEC-0020": {
+    "units": [
+     "BS02",
+     "PB03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0021": {
+    "units": [
+     "BS04",
+     "PB03",
+     "MH05",
+     "MH06"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0022": {
+    "units": [
+     "MH02",
+     "MH03",
+     "MH04",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0023": {
+    "units": [
+     "BS02"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0024@r2": {
+    "units": [
+     "PB02",
+     "PB06",
+     "MH06"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0025": {
+    "units": [
+     "PB02",
+     "PB06"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0026@r2": {
+    "units": [
+     "BS01",
+     "PB01",
+     "PB02",
+     "PB03",
+     "RD05",
+     "AD01",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0027": {
+    "units": [
+     "BS04",
+     "MH01",
+     "MH02",
+     "MH03",
+     "MH05",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0028@r2": {
+    "units": [
+     "MH02",
+     "MH03",
+     "MH04",
+     "MH05",
+     "MH06",
+     "MH07",
+     "RT03"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0029@r3": {
+    "units": [
+     "BS04",
+     "PB05",
+     "MH01",
+     "MH02",
+     "MH03",
+     "MH04",
+     "MH05",
+     "MH06",
+     "MH07",
+     "MH08",
+     "RD05",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0030@r4": {
+    "units": [
+     "BS01",
+     "BS02",
+     "MH02",
+     "MH03",
+     "MH05",
+     "MH06",
+     "MH07",
+     "MH08",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0031": {
+    "units": [
+     "BS01",
+     "BS02",
+     "PB03",
+     "MH02",
+     "MH05",
+     "RD01",
+     "RD02",
+     "RD03",
+     "RD04",
+     "AI02",
+     "AC01",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0032@r4": {
+    "units": [
+     "BS02",
+     "BS04",
+     "PB05",
+     "MH02",
+     "MH03",
+     "MH04",
+     "MH05",
+     "MH06",
+     "MH07",
+     "WN03",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0033": {
+    "units": [
+     "BS04",
+     "RT01",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0034@r2": {
+    "units": [
+     "BS01",
+     "BS05",
+     "MH01",
+     "MH03",
+     "RD02",
+     "RD03",
+     "WN04",
+     "WN05",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0035": {
+    "units": [
+     "BS02",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0036": {
+    "units": [
+     "BS01"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0037@r2": {
+    "units": [
+     "BS01",
+     "MH01",
+     "MH02",
+     "MH03",
+     "MH05",
+     "MH06",
+     "MH07"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0038@r5": {
+    "units": [
+     "BS02",
+     "PB01",
+     "PB02",
+     "PB05",
+     "MH02",
+     "MH03",
+     "MH07",
+     "RD01",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0039": {
+    "units": [
+     "BS02",
+     "MH06",
+     "MH08",
+     "RT03",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0040": {
+    "units": [
+     "BS01",
+     "BS07",
+     "MH01",
+     "MH06",
+     "MH07",
+     "RD01",
+     "RD02",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0041": {
+    "units": [
+     "BS01",
+     "BS02",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0042": {
+    "units": [
+     "BS01",
+     "BS05",
+     "PB03",
+     "MH01",
+     "MH07",
+     "RD01",
+     "RD02",
+     "RD05",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0043": {
+    "units": [
+     "BS01",
+     "PB05",
+     "MH01",
+     "MH04",
+     "RD05",
+     "AI02",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0044": {
+    "units": [
+     "BS01",
+     "BS04",
+     "MH03",
+     "RT03",
+     "RD01",
+     "RD02",
+     "RD03",
+     "RD04",
+     "WN01",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0045": {
+    "units": [
+     "BS01",
+     "PB02",
+     "PB04",
+     "PB05",
+     "MH01",
+     "MH03",
+     "RD01",
+     "AI01",
+     "AI03",
+     "WN01",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0046": {
+    "units": [
+     "BS01",
+     "PB02",
+     "MH02",
+     "MH03",
+     "MH04",
+     "RD01",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0047": {
+    "units": [
+     "PB02",
+     "PB03",
+     "PB05",
+     "MH02",
+     "MH03",
+     "MH04",
+     "MH05",
+     "MH06",
+     "MH07",
+     "MH08",
+     "RT03",
+     "RD05"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0048": {
+    "units": [
+     "PB03",
+     "PB06"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0049@r4": {
+    "units": [
+     "BS01",
+     "BS02",
+     "BS05",
+     "PB01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0050": {
+    "units": [
+     "BS04",
+     "BS05",
+     "PB02",
+     "PB03",
+     "AC01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0051": {
+    "units": [
+     "BS02",
+     "AI02",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0052": {
+    "units": [
+     "BS02",
+     "PB03",
+     "MH01",
+     "RD01",
+     "RD02",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0053@r2": {
+    "units": [
+     "BS04",
+     "BS10",
+     "PB03",
+     "MH07",
+     "RT01",
+     "RD05"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0054": {
+    "units": [
+     "PB02",
+     "RD01",
+     "RD02",
+     "RD04"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0055": {
+    "units": [
+     "RD01",
+     "RD02",
+     "WN04"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0056": {
+    "units": [
+     "RD03",
+     "RD04"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0057": {
+    "units": [
+     "BS02",
+     "AD01"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0058": {
+    "units": [
+     "BS01",
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "UI-DEC-0059": {
+    "units": [
+     "BS01",
+     "PB02",
+     "RD01",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0060": {
+    "units": [
+     "BS01",
+     "AD01",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0061": {
+    "units": [
+     "BS01",
+     "RD01",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0062": {
+    "units": [
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "UI-DEC-0063": {
+    "units": [
+     "BS01",
+     "PB01",
+     "PB02",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0064": {
+    "units": [
+     "BS01",
+     "MH02",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0065": {
+    "units": [
+     "BS01",
+     "BS07",
+     "PB01",
+     "MH03",
+     "WN01",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0066": {
+    "units": [
+     "BS01",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0067": {
+    "units": [
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "UI-DEC-0068": {
+    "units": [
+     "BS01",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0069": {
+    "units": [
+     "BS02",
+     "BS07",
+     "RD01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0070": {
+    "units": [
+     "BS01",
+     "MH01",
+     "MH02",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0071": {
+    "units": [
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "UI-DEC-0072": {
+    "units": [
+     "BS01",
+     "BS07",
+     "PB02",
+     "RT02",
+     "RD01",
+     "RD02",
+     "RD03",
+     "RD04",
+     "AC01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0073": {
+    "units": [
+     "BS01",
+     "BS03",
+     "BS06",
+     "BS07",
+     "BS09",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0074": {
+    "units": [
+     "BS01",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0075@r2": {
+    "units": [
+     "BS02",
+     "PB02",
+     "PB03",
+     "PB04",
+     "PB05",
+     "MH02",
+     "MH05",
+     "MH06",
+     "RT02",
+     "RD03",
+     "RD04",
+     "RD05",
+     "AC01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0076": {
+    "units": [
+     "BS01",
+     "BS02",
+     "MH03",
+     "RT03",
+     "AC01",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0077@r2": {
+    "units": [
+     "MH02",
+     "MH03",
+     "MH07",
+     "MH08",
+     "RT01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0078": {
+    "units": [
+     "BS01",
+     "MH02",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0079@r3": {
+    "units": [
+     "BS01",
+     "MH02",
+     "RT01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0080@r2": {
+    "units": [
+     "BS02",
+     "MH02",
+     "MH05",
+     "MH06",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0081@r2": {
+    "units": [
+     "BS02",
+     "MH02",
+     "ALL-UI",
+     "RT03"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0082": {
+    "units": [
+     "BS02",
+     "BS07"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0083": {
+    "units": [
+     "BS01",
+     "BS09",
+     "RT03",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0084@r3": {
+    "units": [
+     "BS04",
+     "RT02",
+     "RT03",
+     "AI01",
+     "RT01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0085@r2": {
+    "units": [
+     "BS04",
+     "RT01",
+     "RT02",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0086": {
+    "units": [
+     "BS01",
+     "BS04",
+     "RT01",
+     "RT02",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0087": {
+    "units": [
+     "BS04",
+     "RT01",
+     "RT02",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0088": {
+    "units": [
+     "BS01",
+     "BS02",
+     "MH02",
+     "RT02",
+     "RD05"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0089": {
+    "units": [
+     "BS01",
+     "PB02",
+     "MH02",
+     "MH03",
+     "MH05",
+     "MH07",
+     "RT01",
+     "WN01",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0090": {
+    "units": [
+     "MH02",
+     "MH03",
+     "RT01",
+     "RD05"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0091": {
+    "units": [
+     "BS07",
+     "PB02"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0092": {
+    "units": [
+     "PB02",
+     "PB06"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0093": {
+    "units": [
+     "BS07",
+     "PB02"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0094@r2": {
+    "units": [
+     "BS01",
+     "PB02",
+     "MH02",
+     "RT02",
+     "RD01",
+     "RD02",
+     "RD03",
+     "AD01",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0095": {
+    "units": [
+     "AD01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0096": {
+    "units": [
+     "BS06",
+     "BS07",
+     "PB05",
+     "AD01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0097": {
+    "units": [
+     "MH02",
+     "MH07",
+     "MH08"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0098": {
+    "units": [
+     "BS02",
+     "PB02",
+     "PB05",
+     "MH02",
+     "MH03",
+     "MH05",
+     "MH06",
+     "RT01",
+     "RT02",
+     "RT03",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0099": {
+    "units": [
+     "PB03",
+     "MH05",
+     "MH06",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0100": {
+    "units": [
+     "BS01",
+     "MH02",
+     "MH05",
+     "MH06",
+     "MH07",
+     "MH08",
+     "RT03",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0101": {
+    "units": [
+     "BS01",
+     "BS02",
+     "PB05",
+     "MH02",
+     "MH03",
+     "MH04",
+     "MH07"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0102": {
+    "units": [
+     "BS01",
+     "BS02"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0103": {
+    "units": [
+     "MH02",
+     "RT01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0104": {
+    "units": [
+     "PB02"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0105": {
+    "units": [
+     "BS04",
+     "PB05"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0106": {
+    "units": [
+     "BS04",
+     "PB02",
+     "PB03",
+     "PB06",
+     "AC01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0107": {
+    "units": [
+     "BS01",
+     "BS02",
+     "PB01",
+     "PB02",
+     "PB03",
+     "PB04",
+     "PB05",
+     "AI02",
+     "AI03",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0108@r3": {
+    "units": [
+     "BS01",
+     "BS02",
+     "MH02",
+     "MH05",
+     "MH06",
+     "RT02",
+     "RT03",
+     "AI01",
+     "AI03",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0109": {
+    "units": [
+     "PB02"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0110@r2": {
+    "units": [
+     "PB02",
+     "PB04",
+     "PB05",
+     "PB06",
+     "AI03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0111": {
+    "units": [
+     "PB04",
+     "MH03",
+     "MH04",
+     "MH06",
+     "MH07",
+     "RD04",
+     "AI02",
+     "AC01",
+     "AD01",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0112": {
+    "units": [
+     "BS01",
+     "MH02",
+     "RT01",
+     "RD05",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0113": {
+    "units": [
+     "BS01",
+     "MH03",
+     "WN01",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0114": {
+    "units": [
+     "BS01",
+     "BS02",
+     "MH02",
+     "MH03",
+     "MH06",
+     "RT01",
+     "RT02",
+     "RT03",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0115": {
+    "units": [
+     "MH01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0116@r2": {
+    "units": [
+     "BS02",
+     "RT01",
+     "RT02",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0117": {
+    "units": [
+     "PB03",
+     "PB06"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0118": {
+    "units": [
+     "BS04",
+     "PB05",
+     "RD01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0119": {
+    "units": [
+     "BS01",
+     "BS07",
+     "PB02",
+     "PB05",
+     "MH03",
+     "MH05",
+     "RD01",
+     "RD04"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0120": {
+    "units": [
+     "BS04",
+     "MH07",
+     "RD05"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0121": {
+    "units": [
+     "BS02"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0122": {
+    "units": [
+     "RD05"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0123": {
+    "units": [
+     "BS01",
+     "BS09",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0124": {
+    "units": [
+     "BS01",
+     "BS06",
+     "BS07",
+     "BS09",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0125": {
+    "units": [
+     "BS01",
+     "BS07",
+     "MH01",
+     "MH03",
+     "RD02",
+     "PC01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0126": {
+    "units": [
+     "PB04",
+     "MH01"
+    ],
+    "role": "初回対象外"
+   },
+   "UI-DEC-0127": {
+    "units": [
+     "BS02",
+     "RT02",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0128": {
+    "units": [
+     "BS02",
+     "MH07",
+     "RD01",
+     "RD05",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0129": {
+    "units": [
+     "BS02",
+     "PB02",
+     "PB03",
+     "MH05",
+     "MH06",
+     "MH07",
+     "RT02",
+     "RT03",
+     "RD01",
+     "RD02",
+     "RD05",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0130@r2": {
+    "units": [
+     "BS03",
+     "MH01",
+     "MH02",
+     "MH03",
+     "MH04"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0131": {
+    "units": [
+     "BS02",
+     "BS03",
+     "PB02"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0132": {
+    "units": [
+     "RD04"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0133": {
+    "units": [
+     "ALL-UI",
+     "BS01",
+     "BS02",
+     "RT02",
+     "RT03"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0134": {
+    "units": [
+     "ALL-UI",
+     "MH02",
+     "PB05",
+     "RT03"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0135": {
+    "units": [
+     "ALL-UI",
+     "BS01",
+     "BS02",
+     "BS03",
+     "RT03"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0136": {
+    "units": [
+     "BS02",
+     "BS04",
+     "MH01",
+     "MH02",
+     "MH03",
+     "MH04",
+     "MH05",
+     "RT02",
+     "RT03",
+     "RT01"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0137": {
+    "units": [
+     "ALL-UI",
+     "MH01",
+     "MH02",
+     "MH03"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0138": {
+    "units": [
+     "ALL-UI",
+     "MH05",
+     "RT02",
+     "RT03"
+    ],
+    "role": "判断軸"
+   },
+   "UI-DEC-0139": {
+    "units": [
+     "BS02"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0140": {
+    "units": [
+     "BS01",
+     "MH02",
+     "MH05",
+     "MH06",
+     "MH07",
+     "RT02",
+     "RT03",
+     "RD01",
+     "RD02",
+     "RD03",
+     "RD04"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0141": {
+    "units": [
+     "ALL-UI",
+     "BS01",
+     "BS02",
+     "MH01",
+     "MH02",
+     "MH04",
+     "MH05",
+     "MH08"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0142": {
+    "units": [
+     "BS01",
+     "MH02",
+     "RT01",
+     "RT02",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0143": {
+    "units": [
+     "RT01",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0144": {
+    "units": [
+     "RD02",
+     "WN01",
+     "WN04"
+    ],
+    "role": "実装"
+   },
+   "UI-DEC-0145": {
+    "units": [
+     "BS01",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "AI-DEC-0001": {
+    "units": [
+     "AI01",
+     "AI02",
+     "RL02"
+    ],
+    "role": "実装"
+   },
+   "AI-DEC-0002": {
+    "units": [
+     "BS02",
+     "PB01",
+     "AI02"
+    ],
+    "role": "実装"
+   },
+   "AI-DEC-0003": {
+    "units": [
+     "AI01",
+     "AI02"
+    ],
+    "role": "判断軸"
+   },
+   "AI-DEC-0004@r2": {
+    "units": [
+     "BS10",
+     "PB06",
+     "MH05",
+     "MH08",
+     "RT03",
+     "RD01",
+     "RD02",
+     "RD04",
+     "AI01",
+     "BS04"
+    ],
+    "role": "実装"
+   },
+   "AI-DEC-0005": {
+    "units": [
+     "PB04",
+     "AI01",
+     "AI03",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "AI-DEC-0006": {
+    "units": [
+     "AI01",
+     "AI02",
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "AI-DEC-0007@r2": {
+    "units": [
+     "BS06",
+     "AI01"
+    ],
+    "role": "制約"
+   },
+   "AI-DEC-0008": {
+    "units": [
+     "AI01",
+     "AI02",
+     "RL01"
+    ],
+    "role": "実装"
+   },
+   "AI-DEC-0009@r2": {
+    "units": [
+     "AI01",
+     "AI02"
+    ],
+    "role": "実装"
+   },
+   "AI-DEC-0010": {
+    "units": [
+     "BS04",
+     "AI01"
+    ],
+    "role": "制約"
+   },
+   "AI-DEC-0011": {
+    "units": [
+     "BS03",
+     "PB02",
+     "PB03",
+     "MH06",
+     "MH07",
+     "RT03",
+     "AI01",
+     "AI02"
+    ],
+    "role": "実装"
+   },
+   "AI-DEC-0012": {
+    "units": [
+     "BS04",
+     "AI01"
+    ],
+    "role": "実装"
+   },
+   "AI-DEC-0013@r2": {
+    "units": [
+     "AI01",
+     "AI03"
+    ],
+    "role": "判断軸"
+   },
+   "AI-DEC-0014": {
+    "units": [
+     "BS09",
+     "PB06",
+     "AI01",
+     "AI02"
+    ],
+    "role": "実装"
+   },
+   "AI-DEC-0015": {
+    "units": [
+     "BS03",
+     "BS05",
+     "BS11",
+     "AI01",
+     "AI02",
+     "WN01",
+     "WN04"
+    ],
+    "role": "実装"
+   },
+   "AI-DEC-0016": {
+    "units": [
+     "BS09",
+     "AI01",
+     "AI02"
+    ],
+    "role": "工程"
+   },
+   "AI-DEC-0017": {
+    "units": [
+     "BS09",
+     "AI01",
+     "AI03",
+     "PC02"
+    ],
+    "role": "実装"
+   },
+   "AI-DEC-0018": {
+    "units": [
+     "AI01",
+     "AI03",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "AI-DEC-0019": {
+    "units": [
+     "AI02"
+    ],
+    "role": "実装"
+   },
+   "MOD-DEC-0001": {
+    "units": [
+     "BS04",
+     "PB02",
+     "PB03",
+     "PB05",
+     "PB06",
+     "AD01",
+     "RL01"
+    ],
+    "role": "判断軸"
+   },
+   "MOD-DEC-0002": {
+    "units": [
+     "BS06",
+     "PB05",
+     "PB06",
+     "AD01"
+    ],
+    "role": "実装"
+   },
+   "MOD-DEC-0003": {
+    "units": [
+     "BS05",
+     "BS06",
+     "AD01"
+    ],
+    "role": "実装"
+   },
+   "MOD-DEC-0004": {
+    "units": [
+     "BS06",
+     "BS12",
+     "AD01"
+    ],
+    "role": "実装"
+   },
+   "MOD-DEC-0005": {
+    "units": [
+     "BS06",
+     "BS07",
+     "BS11",
+     "BS12",
+     "AI01",
+     "AD01",
+     "WN01",
+     "WN04"
+    ],
+    "role": "実装"
+   },
+   "MOD-DEC-0006": {
+    "units": [
+     "BS04",
+     "BS06",
+     "BS12",
+     "PB02",
+     "PB03",
+     "PB05",
+     "PB06",
+     "AD01",
+     "RL01"
+    ],
+    "role": "実装"
+   },
+   "MOD-DEC-0007": {
+    "units": [
+     "BS05",
+     "BS06",
+     "BS08",
+     "AD01"
+    ],
+    "role": "実装"
+   },
+   "MOD-DEC-0008": {
+    "units": [
+     "BS07",
+     "BS08",
+     "AD01",
+     "RL03"
+    ],
+    "role": "実装"
+   },
+   "MOD-DEC-0009": {
+    "units": [
+     "BS06",
+     "BS11",
+     "BS12",
+     "AD01",
+     "RL03",
+     "WN01",
+     "WN05"
+    ],
+    "role": "判断軸"
+   },
+   "MOD-DEC-0010": {
+    "units": [
+     "BS06",
+     "PB05",
+     "AD01"
+    ],
+    "role": "実装"
+   },
+   "MOD-DEC-0011": {
+    "units": [
+     "BS05",
+     "BS06",
+     "PB05",
+     "AD01",
+     "RL01"
+    ],
+    "role": "実装"
+   },
+   "MOD-DEC-0012": {
+    "units": [
+     "BS06",
+     "PB03",
+     "RT02",
+     "AD01"
+    ],
+    "role": "実装"
+   },
+   "MOD-DEC-0013": {
+    "units": [
+     "BS06",
+     "BS08",
+     "BS11",
+     "AD01",
+     "RL03"
+    ],
+    "role": "実装"
+   },
+   "MOD-DEC-0014": {
+    "units": [
+     "BS02",
+     "BS05",
+     "BS12",
+     "AI01",
+     "AD01",
+     "WN01",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "MOD-DEC-0015": {
+    "units": [
+     "BS07",
+     "AD01",
+     "RL03"
+    ],
+    "role": "実装"
+   },
+   "GA-DEC-0001": {
+    "units": [
+     "RD01",
+     "RD02",
+     "RD03",
+     "RD04"
+    ],
+    "role": "判断軸"
+   },
+   "GA-DEC-0002": {
+    "units": [
+     "RD01",
+     "RD02",
+     "RD03",
+     "WN01",
+     "WN04"
+    ],
+    "role": "実装"
+   },
+   "GA-DEC-0003": {
+    "units": [
+     "RD01",
+     "RD02",
+     "RD03"
+    ],
+    "role": "判断軸"
+   },
+   "GA-DEC-0004": {
+    "units": [
+     "BS04",
+     "AI01"
+    ],
+    "role": "制約"
+   },
+   "GA-DEC-0005": {
+    "units": [
+     "RD04",
+     "AI01"
+    ],
+    "role": "実装"
+   },
+   "GA-DEC-0006": {
+    "units": [
+     "BS04",
+     "PB05",
+     "MH01",
+     "MH05",
+     "RD01",
+     "RD02",
+     "RD03"
+    ],
+    "role": "判断軸"
+   },
+   "GA-DEC-0007": {
+    "units": [
+     "BS04",
+     "RD01",
+     "RD02",
+     "RD03",
+     "RD04"
+    ],
+    "role": "判断軸"
+   },
+   "GA-DEC-0008": {
+    "units": [
+     "RD01",
+     "RD02",
+     "RD03",
+     "RD04",
+     "WN01",
+     "WN04",
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "GA-DEC-0009": {
+    "units": [
+     "RD03",
+     "RD04"
+    ],
+    "role": "実装"
+   },
+   "GA-DEC-0010": {
+    "units": [
+     "RD01",
+     "RD02",
+     "AI01"
+    ],
+    "role": "制約"
+   },
+   "GA-DEC-0011": {
+    "units": [
+     "RD03"
+    ],
+    "role": "実装"
+   },
+   "GA-DEC-0012": {
+    "units": [
+     "RD01",
+     "RD02",
+     "RD03",
+     "AC01"
+    ],
+    "role": "実装"
+   },
+   "GA-DEC-0013": {
+    "units": [
+     "AI01"
+    ],
+    "role": "制約"
+   },
+   "GA-DEC-0014": {
+    "units": [
+     "RD01",
+     "RD02",
+     "RD03"
+    ],
+    "role": "制約"
+   },
+   "GA-DEC-0015": {
+    "units": [
+     "PC01",
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "GA-DEC-0016": {
+    "units": [
+     "MH01",
+     "RD03",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "GA-DEC-0017": {
+    "units": [
+     "BS09",
+     "MH01",
+     "MH02",
+     "MH05",
+     "MH08",
+     "RD01",
+     "RD02",
+     "RD03",
+     "AI01",
+     "AC01"
+    ],
+    "role": "実装"
+   },
+   "GA-DEC-0018": {
+    "units": [
+     "BS07",
+     "RD01",
+     "AI01"
+    ],
+    "role": "初回対象外"
+   },
+   "GA-DEC-0019@r2": {
+    "units": [
+     "BS07",
+     "RD02",
+     "WN04"
+    ],
+    "role": "実装"
+   },
+   "OPS-DEC-0001": {
+    "units": [
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "OPS-DEC-0002@r3": {
+    "units": [
+     "ALL"
+    ],
+    "role": "制約"
+   },
+   "OPS-DEC-0003": {
+    "units": [
+     "BS03",
+     "BS06"
+    ],
+    "role": "判断軸"
+   },
+   "OPS-DEC-0004": {
+    "units": [
+     "BS07",
+     "BS08",
+     "RL03"
+    ],
+    "role": "判断軸"
+   },
+   "OPS-DEC-0005": {
+    "units": [
+     "BS03",
+     "BS04",
+     "BS06",
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "OPS-DEC-0006": {
+    "units": [
+     "BS06",
+     "BS07",
+     "BS08",
+     "RT01",
+     "AI01"
+    ],
+    "role": "実装"
+   },
+   "OPS-DEC-0007": {
+    "units": [
+     "BS01",
+     "BS03",
+     "BS06",
+     "BS07",
+     "BS12",
+     "PB05",
+     "RT01",
+     "AI01",
+     "WN01",
+     "RL01"
+    ],
+    "role": "制約"
+   },
+   "OPS-DEC-0008": {
+    "units": [
+     "BS06",
+     "BS10",
+     "BS11",
+     "BS12",
+     "MH08",
+     "AD01",
+     "RL03"
+    ],
+    "role": "実装"
+   },
+   "OPS-DEC-0009": {
+    "units": [
+     "BS03",
+     "BS06",
+     "BS10",
+     "RT01",
+     "AI01"
+    ],
+    "role": "判断軸"
+   },
+   "OPS-DEC-0010@r2": {
+    "units": [
+     "BS03",
+     "BS05",
+     "BS06",
+     "BS08",
+     "AD01",
+     "RL03",
+     "WN01"
+    ],
+    "role": "制約"
+   },
+   "OPS-DEC-0011": {
+    "units": [
+     "BS01",
+     "BS03",
+     "BS04",
+     "BS06",
+     "BS07",
+     "BS08",
+     "RT01",
+     "RD01"
+    ],
+    "role": "制約"
+   },
+   "OPS-DEC-0012": {
+    "units": [
+     "BS06",
+     "BS10",
+     "MH08",
+     "RL03"
+    ],
+    "role": "判断軸"
+   },
+   "OPS-DEC-0013": {
+    "units": [
+     "BS07",
+     "AD01",
+     "RL03"
+    ],
+    "role": "判断軸"
+   },
+   "OPS-DEC-0014": {
+    "units": [
+     "BS07",
+     "RD01",
+     "RD02",
+     "RD03",
+     "RD04",
+     "RD05",
+     "RL03"
+    ],
+    "role": "判断軸"
+   },
+   "OPS-DEC-0015@r2": {
+    "units": [
+     "BS07",
+     "BS08",
+     "AD01",
+     "RL03"
+    ],
+    "role": "実装"
+   },
+   "OPS-DEC-0016": {
+    "units": [
+     "RL03",
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "OPS-DEC-0017": {
+    "units": [
+     "BS02",
+     "RL01"
+    ],
+    "role": "公開準備"
+   },
+   "OPS-DEC-0018": {
+    "units": [
+     "BS03",
+     "BS05",
+     "BS06",
+     "BS07",
+     "BS12",
+     "PB02",
+     "PB03",
+     "PB05",
+     "MH03",
+     "MH05",
+     "RT01",
+     "RT02",
+     "RT03",
+     "RD01",
+     "RD02",
+     "RD03",
+     "RD04",
+     "RD05",
+     "AD01",
+     "WN01",
+     "WN02",
+     "RL03",
+     "MH04",
+     "WN04"
+    ],
+    "role": "制約"
+   },
+   "OPS-DEC-0019@r2": {
+    "units": [
+     "BS04",
+     "BS07",
+     "BS10",
+     "PB02",
+     "PB06",
+     "RT01",
+     "RT03",
+     "AD01",
+     "RL03"
+    ],
+    "role": "実装"
+   },
+   "OPS-DEC-0020": {
+    "units": [
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "OPS-DEC-0021": {
+    "units": [
+     "BS02",
+     "RL01",
+     "RL03"
+    ],
+    "role": "制約"
+   },
+   "OPS-DEC-0022": {
+    "units": [
+     "BS05",
+     "BS06",
+     "BS08",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "OPS-DEC-0023@r2": {
+    "units": [
+     "BS02",
+     "BS03",
+     "BS12",
+     "PB02",
+     "PB03",
+     "AC01",
+     "WN01",
+     "RL01",
+     "RL03"
+    ],
+    "role": "実装"
+   },
+   "OPS-DEC-0024": {
+    "units": [
+     "BS06",
+     "BS08",
+     "AD01",
+     "RL03"
+    ],
+    "role": "実装"
+   },
+   "OPS-DEC-0025": {
+    "units": [
+     "BS06",
+     "AD01",
+     "RL03"
+    ],
+    "role": "実装"
+   },
+   "OPS-DEC-0026": {
+    "units": [
+     "BS02",
+     "BS06",
+     "BS12"
+    ],
+    "role": "実装"
+   },
+   "OPS-DEC-0027": {
+    "units": [
+     "BS05",
+     "BS06",
+     "BS09",
+     "RL03"
+    ],
+    "role": "工程"
+   },
+   "OPS-DEC-0028": {
+    "units": [
+     "BS06",
+     "BS07",
+     "BS08",
+     "BS11",
+     "AD01",
+     "RL03"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0001@r2": {
+    "units": [
+     "BS03",
+     "BS04",
+     "BS05",
+     "BS10",
+     "PB02",
+     "PB03",
+     "PB05",
+     "PB06",
+     "MH03",
+     "MH04",
+     "MH05",
+     "MH06",
+     "MH07",
+     "RT01",
+     "RT02",
+     "RT03",
+     "RD01",
+     "RD02",
+     "RD03",
+     "RD04",
+     "RD05",
+     "AI01",
+     "AI02",
+     "AC01",
+     "AD01",
+     "WN01",
+     "WN02",
+     "WN03",
+     "WN04",
+     "RL01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0002": {
+    "units": [
+     "BS04",
+     "BS05",
+     "BS06",
+     "AI01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0003@r2": {
+    "units": [
+     "BS03",
+     "MH02",
+     "MH03",
+     "MH05",
+     "MH06",
+     "MH07",
+     "MH08",
+     "RT03",
+     "RD01",
+     "RD02",
+     "RD03",
+     "RD04",
+     "RD05",
+     "AI01",
+     "AI02",
+     "AC01",
+     "AD01",
+     "WN01",
+     "RL01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0004": {
+    "units": [
+     "BS03",
+     "BS05",
+     "PB05",
+     "AC01",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0005": {
+    "units": [
+     "BS03",
+     "BS05",
+     "PB02",
+     "PB03",
+     "PB05",
+     "MH01",
+     "MH02",
+     "MH03",
+     "MH04",
+     "MH05",
+     "MH06",
+     "MH07",
+     "MH08",
+     "RT02",
+     "RT03",
+     "RD01",
+     "RD02",
+     "RD03",
+     "RD04",
+     "RD05",
+     "AI02",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0006": {
+    "units": [
+     "BS03",
+     "AI01",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0007": {
+    "units": [
+     "BS03",
+     "BS04",
+     "MH03",
+     "MH05",
+     "RT02",
+     "RT03",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0008@r2": {
+    "units": [
+     "BS03",
+     "BS04",
+     "AI01",
+     "AI02",
+     "AD01",
+     "WN01",
+     "RL01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0009": {
+    "units": [
+     "BS03",
+     "MH06",
+     "MH07",
+     "RT03",
+     "AI01",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0010@r2": {
+    "units": [
+     "BS03",
+     "BS05",
+     "BS06",
+     "BS11",
+     "AI01",
+     "AD01",
+     "WN01"
+    ],
+    "role": "制約"
+   },
+   "DATA-DEC-0011@r3": {
+    "units": [
+     "BS03",
+     "PB05",
+     "MH04",
+     "MH05",
+     "RD01",
+     "RD02",
+     "RD03",
+     "AI01",
+     "WN01",
+     "WN02",
+     "WN03",
+     "WN04",
+     "BS06"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0012@r2": {
+    "units": [
+     "BS03",
+     "BS05",
+     "MH05",
+     "MH06",
+     "MH07",
+     "RT03",
+     "RD01",
+     "RD02",
+     "RD03",
+     "RD04",
+     "RD05",
+     "AC01",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0013": {
+    "units": [
+     "BS01",
+     "BS03",
+     "AI01",
+     "AI02",
+     "AC01",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0014": {
+    "units": [
+     "BS04",
+     "BS10",
+     "RD01",
+     "RD02",
+     "AI01",
+     "WN04"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0015": {
+    "units": [
+     "BS04",
+     "RD03",
+     "AI01",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0016": {
+    "units": [
+     "BS04",
+     "PB03",
+     "PB05",
+     "PB06",
+     "MH05",
+     "RD01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0017": {
+    "units": [
+     "BS04",
+     "PB03",
+     "MH06",
+     "RT02",
+     "RT03"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0018@r3": {
+    "units": [
+     "BS03",
+     "BS04",
+     "BS05",
+     "BS06",
+     "BS10",
+     "BS11",
+     "PB02",
+     "PB03",
+     "PB06",
+     "RT02",
+     "AI01",
+     "AI02",
+     "AC01",
+     "AD01",
+     "WN01",
+     "RL01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0019@r2": {
+    "units": [
+     "BS04",
+     "BS05",
+     "AD01",
+     "RL02"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0020": {
+    "units": [
+     "BS04",
+     "BS10",
+     "PB02",
+     "PB03",
+     "PB06",
+     "AI01",
+     "AD01",
+     "RL01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0021": {
+    "units": [
+     "PB05",
+     "AD01",
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "DATA-DEC-0022": {
+    "units": [
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "DATA-DEC-0023": {
+    "units": [
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "DATA-DEC-0024": {
+    "units": [
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "DATA-DEC-0025": {
+    "units": [
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "DATA-DEC-0026": {
+    "units": [
+     "BS06",
+     "AD01",
+     "WN01",
+     "WN04",
+     "WN05",
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "DATA-DEC-0027": {
+    "units": [
+     "PB02",
+     "PB03",
+     "PB05",
+     "RT01",
+     "RT02",
+     "RT03",
+     "RD01",
+     "AI01",
+     "AD01",
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "DATA-DEC-0028@r2": {
+    "units": [
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "DATA-DEC-0029": {
+    "units": [
+     "BS01",
+     "BS02",
+     "BS07",
+     "PB01",
+     "RT01",
+     "AD01",
+     "RL01",
+     "ALL"
+    ],
+    "role": "制約"
+   },
+   "DATA-DEC-0030": {
+    "units": [
+     "BS01",
+     "BS06",
+     "BS07",
+     "RT01",
+     "RD01",
+     "RD02",
+     "RD03",
+     "RD04",
+     "RD05",
+     "AD01",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0031": {
+    "units": [
+     "PB04",
+     "RD05",
+     "AI03"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0032": {
+    "units": [
+     "BS05",
+     "BS06",
+     "BS07",
+     "PB02",
+     "PB03",
+     "RT01",
+     "RT02",
+     "AI01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0033": {
+    "units": [
+     "BS03",
+     "BS06",
+     "AC01",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0034": {
+    "units": [
+     "BS03",
+     "BS04",
+     "BS09",
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "DATA-DEC-0035": {
+    "units": [
+     "BS03",
+     "BS04",
+     "PB05",
+     "PB06",
+     "MH05",
+     "AC01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0036": {
+    "units": [
+     "BS03",
+     "BS04",
+     "BS06",
+     "BS12",
+     "AC01",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0037": {
+    "units": [
+     "BS03",
+     "BS04",
+     "RD01",
+     "RD02",
+     "RD03"
+    ],
+    "role": "実装"
+   },
+   "DATA-DEC-0038": {
+    "units": [
+     "BS05",
+     "BS06",
+     "BS08",
+     "RD01",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "AUTH-DEC-0001": {
+    "units": [
+     "BS04",
+     "BS05",
+     "AI01",
+     "AC01",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "AUTH-DEC-0002": {
+    "units": [
+     "BS04",
+     "BS05",
+     "PB02",
+     "PB03",
+     "PB06",
+     "AD01",
+     "RL01"
+    ],
+    "role": "実装"
+   },
+   "AUTH-DEC-0004": {
+    "units": [
+     "BS02",
+     "BS03",
+     "AC01"
+    ],
+    "role": "実装"
+   },
+   "AUTH-DEC-0005": {
+    "units": [
+     "BS05",
+     "BS06",
+     "PB02",
+     "PB03",
+     "RT02",
+     "AI01",
+     "AI02",
+     "AI03"
+    ],
+    "role": "実装"
+   },
+   "AUTH-DEC-0006": {
+    "units": [
+     "BS03",
+     "BS04",
+     "BS05",
+     "BS11",
+     "PB06",
+     "AD01",
+     "RL03"
+    ],
+    "role": "実装"
+   },
+   "AUTH-DEC-0007": {
+    "units": [
+     "BS02",
+     "BS03",
+     "BS05",
+     "PB05",
+     "MH01",
+     "MH03",
+     "MH04",
+     "MH05",
+     "MH06",
+     "RT03",
+     "AI02",
+     "AC01",
+     "WN01",
+     "ALL-UI"
+    ],
+    "role": "実装"
+   },
+   "AUTH-DEC-0008": {
+    "units": [
+     "BS03",
+     "BS05",
+     "AC01",
+     "WN01"
+    ],
+    "role": "実装"
+   },
+   "SEC-DEC-0001": {
+    "units": [
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "SEC-DEC-0002": {
+    "units": [
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "SEC-DEC-0003": {
+    "units": [
+     "BS06",
+     "BS07",
+     "BS08",
+     "BS11",
+     "AI01",
+     "WN01",
+     "WN04",
+     "WN05",
+     "ALL"
+    ],
+    "role": "制約"
+   },
+   "SEC-DEC-0004": {
+    "units": [
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "SEC-DEC-0005@r3": {
+    "units": [
+     "WN01",
+     "WN02",
+     "WN03",
+     "WN04"
+    ],
+    "role": "実装"
+   },
+   "SEC-DEC-0006": {
+    "units": [
+     "BS02",
+     "BS12",
+     "AC01",
+     "AD01",
+     "RL01",
+     "RL03"
+    ],
+    "role": "実装"
+   },
+   "SEC-DEC-0007": {
+    "units": [
+     "BS08",
+     "PC02",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "SEC-DEC-0008": {
+    "units": [
+     "BS05",
+     "BS06",
+     "BS08",
+     "BS11",
+     "AI01",
+     "AD01",
+     "ALL"
+    ],
+    "role": "制約"
+   },
+   "SEC-DEC-0009": {
+    "units": [
+     "BS06",
+     "BS07",
+     "BS08",
+     "BS09",
+     "BS11",
+     "RL03",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "SEC-DEC-0010@r3": {
+    "units": [
+     "MH01",
+     "WN01",
+     "WN03",
+     "WN04",
+     "WN05",
+     "MH03",
+     "RD02"
+    ],
+    "role": "実装"
+   },
+   "SEC-DEC-0011": {
+    "units": [
+     "BS02",
+     "BS08",
+     "MH01",
+     "WN05",
+     "RL02"
+    ],
+    "role": "実装"
+   },
+   "SEC-DEC-0012": {
+    "units": [
+     "BS03",
+     "BS05",
+     "AC01"
+    ],
+    "role": "初回対象外"
+   },
+   "SEC-DEC-0013": {
+    "units": [
+     "BS03",
+     "BS04",
+     "BS06",
+     "BS09",
+     "BS11",
+     "PB03",
+     "PB05",
+     "PB06",
+     "AI01",
+     "AC01",
+     "AD01"
+    ],
+    "role": "制約"
+   },
+   "SEC-DEC-0014": {
+    "units": [
+     "BS01",
+     "BS03",
+     "BS05",
+     "BS06",
+     "BS07",
+     "BS08",
+     "BS09",
+     "BS11",
+     "PB01",
+     "MH06",
+     "MH07",
+     "RT03",
+     "AI01",
+     "AI02",
+     "AC01",
+     "AD01",
+     "WN01",
+     "WN04",
+     "ALL-UI"
+    ],
+    "role": "制約"
+   },
+   "SEC-DEC-0015": {
+    "units": [
+     "BS07",
+     "BS08",
+     "BS09",
+     "RL03"
+    ],
+    "role": "工程"
+   },
+   "SEC-DEC-0016": {
+    "units": [
+     "BS08",
+     "BS09",
+     "WN05"
+    ],
+    "role": "工程"
+   },
+   "SEC-DEC-0017": {
+    "units": [
+     "BS06",
+     "MH01",
+     "WN01",
+     "WN04",
+     "WN05",
+     "RL02",
+     "RL03",
+     "MH03",
+     "RD02"
+    ],
+    "role": "実装"
+   },
+   "SEC-DEC-0018": {
+    "units": [
+     "BS03",
+     "BS05",
+     "BS06",
+     "BS07",
+     "BS08",
+     "BS09",
+     "BS11",
+     "RT01",
+     "AI01",
+     "AI02",
+     "AC01",
+     "AD01",
+     "WN01",
+     "WN03",
+     "WN04"
+    ],
+    "role": "制約"
+   },
+   "SEC-DEC-0019": {
+    "units": [
+     "BS03",
+     "BS05",
+     "BS08",
+     "PB05",
+     "MH01",
+     "MH02",
+     "MH03",
+     "RT01",
+     "RD02",
+     "RD03",
+     "WN01",
+     "WN04",
+     "WN05",
+     "MH05",
+     "WN03"
+    ],
+    "role": "実装"
+   },
+   "SEC-DEC-0020@r2": {
+    "units": [
+     "MH01",
+     "MH03",
+     "MH04",
+     "RD02",
+     "WN01",
+     "WN03",
+     "WN04"
+    ],
+    "role": "実装"
+   },
+   "SEC-DEC-0021": {
+    "units": [
+     "RD02",
+     "WN01",
+     "WN03",
+     "WN04"
+    ],
+    "role": "制約"
+   },
+   "SEC-DEC-0022": {
+    "units": [
+     "BS08",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "SEC-DEC-0023": {
+    "units": [
+     "BS08",
+     "BS09",
+     "RL03",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "GOV-DEC-0001": {
+    "units": [
+     "BS04",
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "判断軸"
+   },
+   "DEV-DEC-0002": {
+    "units": [
+     "BS09",
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0003@r2": {
+    "units": [
+     "BS03",
+     "BS04",
+     "BS05",
+     "BS09",
+     "AI01",
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0004": {
+    "units": [
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0005": {
+    "units": [
+     "PB02",
+     "PC01",
+     "ALL-UI",
+     "ALL-AI"
+    ],
+    "role": "判断軸"
+   },
+   "DEV-DEC-0006": {
+    "units": [
+     "BS06",
+     "RD03",
+     "RD04",
+     "AI01",
+     "AI02",
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "判断軸"
+   },
+   "DEV-DEC-0007": {
+    "units": [
+     "BS03",
+     "BS04",
+     "BS05",
+     "BS09",
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0008": {
+    "units": [
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0009": {
+    "units": [
+     "RL02",
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0010": {
+    "units": [
+     "BS06",
+     "BS07",
+     "AD01",
+     "RL02",
+     "RL03",
+     "ALL"
+    ],
+    "role": "制約"
+   },
+   "DEV-DEC-0011": {
+    "units": [
+     "BS09",
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0012@r2": {
+    "units": [
+     "BS04",
+     "BS08",
+     "BS09",
+     "RL02",
+     "PC01",
+     "ALL",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0014@r2": {
+    "units": [
+     "BS09",
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0015": {
+    "units": [
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0016": {
+    "units": [
+     "PC01",
+     "PC02"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0017": {
+    "units": [
+     "BS09",
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0019": {
+    "units": [
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0020": {
+    "units": [
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0021": {
+    "units": [
+     "BS04",
+     "PC01",
+     "ALL",
+     "ALL-AI"
+    ],
+    "role": "判断軸"
+   },
+   "DEV-DEC-0022": {
+    "units": [
+     "PC01",
+     "PC02",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0023": {
+    "units": [
+     "BS09",
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0024": {
+    "units": [
+     "PC01",
+     "PC02",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0025@r3": {
+    "units": [
+     "BS02",
+     "BS03",
+     "BS04",
+     "BS05",
+     "BS06",
+     "PB01",
+     "MH02",
+     "RT01",
+     "RT02",
+     "RT03",
+     "AI01",
+     "AD01",
+     "WN05",
+     "PC01",
+     "ALL-UI"
+    ],
+    "role": "制約"
+   },
+   "DEV-DEC-0026": {
+    "units": [
+     "BS04",
+     "BS06",
+     "BS07",
+     "BS08",
+     "BS09",
+     "PB02",
+     "RL01",
+     "RL02",
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0027": {
+    "units": [
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0028": {
+    "units": [
+     "BS03",
+     "BS04",
+     "BS05",
+     "BS06",
+     "BS07",
+     "RT01",
+     "AI01",
+     "AD01",
+     "WN01",
+     "WN04",
+     "RL01",
+     "RL02",
+     "PC01",
+     "ALL-UI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0029@r6": {
+    "units": [
+     "BS02",
+     "PB01",
+     "PB02",
+     "MH02",
+     "RT01",
+     "RT02",
+     "RT03",
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0030@r2": {
+    "units": [
+     "PB02",
+     "MH02",
+     "RT02",
+     "RT03",
+     "RD02",
+     "RD05",
+     "AD01",
+     "WN01"
+    ],
+    "role": "制約"
+   },
+   "DEV-DEC-0031": {
+    "units": [
+     "BS01",
+     "BS03",
+     "BS06",
+     "BS07",
+     "PB01",
+     "PB05",
+     "RT01",
+     "AC01",
+     "AD01",
+     "RL01",
+     "RL02",
+     "PC01",
+     "ALL",
+     "ALL-UI",
+     "ALL-AI"
+    ],
+    "role": "判断軸"
+   },
+   "DEV-DEC-0032": {
+    "units": [
+     "AD01",
+     "PC01",
+     "ALL-UI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0033": {
+    "units": [
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0034": {
+    "units": [
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0035@r3": {
+    "units": [
+     "BS01",
+     "BS02",
+     "BS03",
+     "BS04",
+     "BS05",
+     "BS09",
+     "AD01",
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0036@r4": {
+    "units": [
+     "BS08",
+     "BS09",
+     "PB01",
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0037@r2": {
+    "units": [
+     "BS08",
+     "BS09"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0038": {
+    "units": [
+     "BS01",
+     "BS02",
+     "BS04",
+     "BS06",
+     "BS07",
+     "BS08",
+     "BS09",
+     "RD01",
+     "RD02",
+     "RD03",
+     "RD04",
+     "RD05",
+     "AI01",
+     "AD01",
+     "WN04",
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "DEV-DEC-0039": {
+    "units": [
+     "BS08",
+     "PC02"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0040": {
+    "units": [
+     "BS01",
+     "BS02",
+     "MH01",
+     "MH02",
+     "RT01",
+     "RT02",
+     "RT03",
+     "RD04",
+     "ALL-UI"
+    ],
+    "role": "制約"
+   },
+   "DEV-DEC-0041": {
+    "units": [
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0042": {
+    "units": [
+     "BS01",
+     "BS03",
+     "BS04",
+     "BS09",
+     "ALL-UI"
+    ],
+    "role": "制約"
+   },
+   "DEV-DEC-0043": {
+    "units": [
+     "BS09",
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0044": {
+    "units": [
+     "BS01",
+     "PC01",
+     "ALL-UI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0045": {
+    "units": [
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0046": {
+    "units": [
+     "WN01",
+     "WN04"
+    ],
+    "role": "制約"
+   },
+   "DEV-DEC-0047": {
+    "units": [
+     "BS08",
+     "BS09",
+     "PC02",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0048": {
+    "units": [
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0049": {
+    "units": [
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0050@r2": {
+    "units": [
+     "BS03",
+     "BS06",
+     "BS07",
+     "BS08",
+     "MH04",
+     "RT01",
+     "RD01",
+     "RD02",
+     "AI01",
+     "WN01",
+     "WN02",
+     "WN03",
+     "WN04",
+     "PC01",
+     "RD03"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0051@r3": {
+    "units": [
+     "BS01",
+     "BS04",
+     "BS09",
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0052": {
+    "units": [
+     "BS09",
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0053@r3": {
+    "units": [
+     "BS09",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0054": {
+    "units": [
+     "BS08",
+     "BS09",
+     "RL03",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0055": {
+    "units": [
+     "BS09"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0056@r2": {
+    "units": [
+     "BS04",
+     "BS08",
+     "WN01",
+     "WN02",
+     "WN03",
+     "WN04",
+     "WN05",
+     "RL01"
+    ],
+    "role": "制約"
+   },
+   "DEV-DEC-0057@r2": {
+    "units": [
+     "BS09",
+     "AD01",
+     "ALL-UI"
+    ],
+    "role": "制約"
+   },
+   "DEV-DEC-0058": {
+    "units": [
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0059": {
+    "units": [
+     "BS04",
+     "BS09",
+     "PC01",
+     "ALL-UI",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0060": {
+    "units": [
+     "BS09",
+     "PC01",
+     "PC02",
+     "ALL-AI"
+    ],
+    "role": "判断軸"
+   },
+   "DEV-DEC-0061": {
+    "units": [
+     "BS09"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0062": {
+    "units": [
+     "BS09",
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0063": {
+    "units": [
+     "ALL-AI"
+    ],
+    "role": "判断軸"
+   },
+   "DEV-DEC-0064": {
+    "units": [
+     "BS01",
+     "PB02",
+     "MH03",
+     "MH04",
+     "MH07",
+     "ALL",
+     "ALL-UI"
+    ],
+    "role": "制約"
+   },
+   "DEV-DEC-0065": {
+    "units": [
+     "BS09",
+     "ALL-AI"
+    ],
+    "role": "判断軸"
+   },
+   "DEV-DEC-0066": {
+    "units": [
+     "BS03",
+     "BS05",
+     "PB02",
+     "PB03",
+     "PB05",
+     "AI01",
+     "AD01",
+     "RL02",
+     "ALL"
+    ],
+    "role": "制約"
+   },
+   "DEV-DEC-0067@r2": {
+    "units": [
+     "RL02",
+     "ALL-UI"
+    ],
+    "role": "制約"
+   },
+   "DEV-DEC-0068": {
+    "units": [
+     "RL02",
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0069": {
+    "units": [
+     "BS09",
+     "RL02",
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0070": {
+    "units": [
+     "MH01",
+     "WN04",
+     "PC01",
+     "RD02"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0071@r2": {
+    "units": [
+     "BS09",
+     "WN01",
+     "WN02",
+     "WN03",
+     "WN04",
+     "PC01"
+    ],
+    "role": "制約"
+   },
+   "DEV-DEC-0072": {
+    "units": [
+     "BS04",
+     "BS10",
+     "PB02",
+     "PB03",
+     "PB06",
+     "MH04",
+     "MH05",
+     "RT01",
+     "RD03",
+     "WN01",
+     "WN02",
+     "WN04",
+     "WN05",
+     "RL02",
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0073": {
+    "units": [
+     "BS03",
+     "BS04",
+     "BS07",
+     "BS08",
+     "BS09",
+     "WN01",
+     "WN02",
+     "WN05",
+     "RL02",
+     "PC01",
+     "WN04"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0074": {
+    "units": [
+     "BS09",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0075@r2": {
+    "units": [
+     "BS09",
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0076": {
+    "units": [
+     "MH01",
+     "WN01",
+     "WN05"
+    ],
+    "role": "実装"
+   },
+   "DEV-DEC-0077": {
+    "units": [
+     "BS08",
+     "WN05",
+     "RL02"
+    ],
+    "role": "実装"
+   },
+   "DEV-DEC-0078": {
+    "units": [
+     "PC01",
+     "WN04",
+     "RD02"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0079@r2": {
+    "units": [
+     "BS01",
+     "BS02",
+     "PB05",
+     "MH01",
+     "MH02",
+     "MH03",
+     "MH04",
+     "MH05",
+     "MH06",
+     "MH07",
+     "RT01",
+     "RT02",
+     "RT03",
+     "AI02",
+     "PC01"
+    ],
+    "role": "制約"
+   },
+   "DEV-DEC-0080": {
+    "units": [
+     "MH03",
+     "MH04",
+     "RD02",
+     "WN01",
+     "WN02",
+     "WN03",
+     "WN04",
+     "ALL-AI"
+    ],
+    "role": "判断軸"
+   },
+   "DEV-DEC-0081": {
+    "units": [
+     "BS08",
+     "BS09",
+     "RL03",
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0082": {
+    "units": [
+     "BS09",
+     "PC01",
+     "AD01",
+     "ALL-UI"
+    ],
+    "role": "工程"
+   },
+   "P0-DEC-0001": {
+    "units": [
+     "BS01",
+     "BS02",
+     "PB02",
+     "MH02",
+     "ALL-UI"
+    ],
+    "role": "判断軸"
+   },
+   "P0-DEC-0002": {
+    "units": [
+     "BS01",
+     "BS02",
+     "BS04",
+     "BS05",
+     "PB01",
+     "PB04",
+     "PB05",
+     "MH01",
+     "MH05",
+     "RT03",
+     "RD03",
+     "RD04",
+     "AI01",
+     "AI02",
+     "ALL"
+    ],
+    "role": "判断軸"
+   },
+   "P0-DEC-0003": {
+    "units": [
+     "BS01",
+     "BS03",
+     "BS04",
+     "BS09",
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "判断軸"
+   },
+   "P0-DEC-0004": {
+    "units": [
+     "BS03",
+     "BS04",
+     "BS05",
+     "BS06",
+     "BS08",
+     "PB02",
+     "PB03",
+     "RT02",
+     "AI01",
+     "AI02",
+     "AC01",
+     "AD01",
+     "RL01",
+     "RL02",
+     "RL03"
+    ],
+    "role": "判断軸"
+   },
+   "P0-DEC-0005": {
+    "units": [
+     "RL02",
+     "PC01"
+    ],
+    "role": "工程"
+   },
+   "P0-DEC-0006": {
+    "units": [
+     "BS05",
+     "BS06",
+     "RL02",
+     "PC01",
+     "ALL"
+    ],
+    "role": "制約"
+   },
+   "P0-DEC-0007": {
+    "units": [
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "判断軸"
+   },
+   "KM-DEC-0001": {
+    "units": [
+     "PC02"
+    ],
+    "role": "工程"
+   },
+   "KM-DEC-0002": {
+    "units": [
+     "PC01",
+     "PC02",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "KM-DEC-0003": {
+    "units": [
+     "PC01",
+     "PC02"
+    ],
+    "role": "工程"
+   },
+   "KM-DEC-0004": {
+    "units": [
+     "PC02"
+    ],
+    "role": "工程"
+   },
+   "KM-DEC-0005": {
+    "units": [
+     "BS09",
+     "PC02",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "KM-DEC-0006": {
+    "units": [
+     "PC02",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "KM-DEC-0007": {
+    "units": [
+     "AI01",
+     "AI02",
+     "PC01",
+     "PC02",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "KM-DEC-0008": {
+    "units": [
+     "PC02",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "KM-DEC-0009": {
+    "units": [
+     "PC02"
+    ],
+    "role": "工程"
+   },
+   "KM-DEC-0010": {
+    "units": [
+     "BS09",
+     "PC01",
+     "PC02",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "KM-DEC-0011": {
+    "units": [
+     "PC02"
+    ],
+    "role": "工程"
+   },
+   "KM-DEC-0012": {
+    "units": [
+     "PC02"
+    ],
+    "role": "工程"
+   },
+   "KM-DEC-0013": {
+    "units": [
+     "PC02"
+    ],
+    "role": "工程"
+   },
+   "KM-DEC-0014": {
+    "units": [
+     "PC02"
+    ],
+    "role": "工程"
+   },
+   "KM-DEC-0016": {
+    "units": [
+     "PC02"
+    ],
+    "role": "工程"
+   },
+   "KM-DEC-0017": {
+    "units": [
+     "PC02"
+    ],
+    "role": "工程"
+   },
+   "KM-DEC-0018": {
+    "units": [
+     "BS04",
+     "BS09",
+     "PC02"
+    ],
+    "role": "工程"
+   }
+  }
+ },
+ "contacts": {
+  "contacts": [
+   {
+    "id": "L-002",
+    "from": [
+     "PB02"
+    ],
+    "to": [
+     "MH06"
+    ]
+   },
+   {
+    "id": "L-003",
+    "from": [
+     "PB02"
+    ],
+    "to": [
+     "MH06"
+    ]
+   },
+   {
+    "id": "L-005",
+    "from": [
+     "PB02"
+    ],
+    "to": [
+     "RD04"
+    ]
+   },
+   {
+    "id": "L-006",
+    "from": [
+     "PB03"
+    ],
+    "to": [
+     "MH06"
+    ]
+   },
+   {
+    "id": "L-007",
+    "from": [
+     "PB03"
+    ],
+    "to": [
+     "MH06"
+    ]
+   },
+   {
+    "id": "L-008",
+    "from": [
+     "PB03"
+    ],
+    "to": [
+     "RT02",
+     "RT03"
+    ]
+   },
+   {
+    "id": "L-009",
+    "from": [
+     "PB03"
+    ],
+    "to": [
+     "RD01"
+    ]
+   },
+   {
+    "id": "L-010",
+    "from": [
+     "PB03"
+    ],
+    "to": [
+     "RD02"
+    ]
+   },
+   {
+    "id": "L-011",
+    "from": [
+     "PB03"
+    ],
+    "to": [
+     "RD05"
+    ]
+   },
+   {
+    "id": "L-012",
+    "from": [
+     "PB03"
+    ],
+    "to": [
+     "RD04"
+    ]
+   },
+   {
+    "id": "L-013",
+    "from": [
+     "PB03"
+    ],
+    "to": [
+     "MH03",
+     "WN01"
+    ]
+   },
+   {
+    "id": "L-016",
+    "from": [
+     "MH06"
+    ],
+    "to": [
+     "MH06"
+    ]
+   },
+   {
+    "id": "L-017",
+    "from": [
+     "MH03",
+     "WN01",
+     "MH04",
+     "WN03"
+    ],
+    "to": [
+     "MH05"
+    ]
+   },
+   {
+    "id": "L-018",
+    "from": [
+     "MH03",
+     "WN01"
+    ],
+    "to": [
+     "PB05"
+    ]
+   },
+   {
+    "id": "L-019",
+    "from": [
+     "MH03",
+     "WN01"
+    ],
+    "to": [
+     "PB03"
+    ]
+   },
+   {
+    "id": "L-020",
+    "from": [
+     "MH03",
+     "WN01"
+    ],
+    "to": [
+     "RT03"
+    ]
+   },
+   {
+    "id": "L-021",
+    "from": [
+     "MH05"
+    ],
+    "to": [
+     "MH03",
+     "WN01"
+    ]
+   },
+   {
+    "id": "L-022",
+    "from": [
+     "MH05",
+     "RT03"
+    ],
+    "to": [
+     "MH06",
+     "RT03"
+    ]
+   },
+   {
+    "id": "L-023",
+    "from": [
+     "MH05"
+    ],
+    "to": [
+     "PB05"
+    ]
+   },
+   {
+    "id": "L-024",
+    "from": [
+     "MH05"
+    ],
+    "to": [
+     "RD01"
+    ]
+   },
+   {
+    "id": "L-025",
+    "from": [
+     "MH05"
+    ],
+    "to": [
+     "RD02"
+    ]
+   },
+   {
+    "id": "L-026",
+    "from": [
+     "MH05"
+    ],
+    "to": [
+     "RT03"
+    ]
+   },
+   {
+    "id": "L-027",
+    "from": [
+     "MH05"
+    ],
+    "to": [
+     "MH07"
+    ]
+   },
+   {
+    "id": "L-028",
+    "from": [
+     "MH05"
+    ],
+    "to": [
+     "PB02"
+    ]
+   },
+   {
+    "id": "L-029",
+    "from": [
+     "MH05"
+    ],
+    "to": [
+     "RD05"
+    ]
+   },
+   {
+    "id": "L-030",
+    "from": [
+     "PB05"
+    ],
+    "to": [
+     "MH03",
+     "WN01"
+    ]
+   },
+   {
+    "id": "L-031",
+    "from": [
+     "PB05"
+    ],
+    "to": [
+     "MH05"
+    ]
+   },
+   {
+    "id": "L-032",
+    "from": [
+     "PB05"
+    ],
+    "to": [
+     "RT03"
+    ]
+   },
+   {
+    "id": "L-033",
+    "from": [
+     "PB05"
+    ],
+    "to": [
+     "RD01"
+    ]
+   },
+   {
+    "id": "L-034",
+    "from": [
+     "PB05"
+    ],
+    "to": [
+     "RD02"
+    ]
+   },
+   {
+    "id": "L-035",
+    "from": [
+     "PB05"
+    ],
+    "to": [
+     "RD05"
+    ]
+   },
+   {
+    "id": "L-036",
+    "from": [
+     "PB05"
+    ],
+    "to": [
+     "AD01"
+    ]
+   },
+   {
+    "id": "L-038",
+    "from": [
+     "RT02",
+     "RT03"
+    ],
+    "to": [
+     "MH03",
+     "WN01"
+    ]
+   },
+   {
+    "id": "L-039",
+    "from": [
+     "RT03"
+    ],
+    "to": [
+     "MH05"
+    ]
+   },
+   {
+    "id": "L-040",
+    "from": [
+     "RT03"
+    ],
+    "to": [
+     "MH06"
+    ]
+   },
+   {
+    "id": "L-041",
+    "from": [
+     "RT03"
+    ],
+    "to": [
+     "PB05"
+    ]
+   },
+   {
+    "id": "L-042",
+    "from": [
+     "RD01"
+    ],
+    "to": [
+     "RD02"
+    ]
+   },
+   {
+    "id": "L-043",
+    "from": [
+     "RD02"
+    ],
+    "to": [
+     "RD01"
+    ]
+   },
+   {
+    "id": "L-044",
+    "from": [
+     "RD01"
+    ],
+    "to": [
+     "PB02"
+    ]
+   },
+   {
+    "id": "L-045",
+    "from": [
+     "RD01"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-046",
+    "from": [
+     "RD01"
+    ],
+    "to": [
+     "RD04"
+    ]
+   },
+   {
+    "id": "L-047",
+    "from": [
+     "RD01"
+    ],
+    "to": [
+     "MH05"
+    ]
+   },
+   {
+    "id": "L-048",
+    "from": [
+     "RD02"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-049",
+    "from": [
+     "RD05"
+    ],
+    "to": [
+     "MH07"
+    ]
+   },
+   {
+    "id": "L-050",
+    "from": [
+     "MH07"
+    ],
+    "to": [
+     "RD05"
+    ]
+   },
+   {
+    "id": "L-051",
+    "from": [
+     "MH07"
+    ],
+    "to": [
+     "MH05"
+    ]
+   },
+   {
+    "id": "L-052",
+    "from": [
+     "MH07"
+    ],
+    "to": [
+     "MH03",
+     "WN01"
+    ]
+   },
+   {
+    "id": "L-053",
+    "from": [
+     "MH06"
+    ],
+    "to": [
+     "RT03"
+    ]
+   },
+   {
+    "id": "L-054",
+    "from": [
+     "MH06"
+    ],
+    "to": [
+     "RD01"
+    ]
+   },
+   {
+    "id": "L-055",
+    "from": [
+     "MH06"
+    ],
+    "to": [
+     "MH03",
+     "WN01"
+    ]
+   },
+   {
+    "id": "L-056",
+    "from": [
+     "MH06"
+    ],
+    "to": [
+     "RD04"
+    ]
+   },
+   {
+    "id": "L-057",
+    "from": [
+     "RD03"
+    ],
+    "to": [
+     "RD04"
+    ]
+   },
+   {
+    "id": "L-058",
+    "from": [
+     "RD03"
+    ],
+    "to": [
+     "RD01"
+    ]
+   },
+   {
+    "id": "L-060",
+    "from": [
+     "RD04"
+    ],
+    "to": [
+     "RD01"
+    ]
+   },
+   {
+    "id": "L-061",
+    "from": [
+     "RD04"
+    ],
+    "to": [
+     "PB02"
+    ]
+   },
+   {
+    "id": "L-062",
+    "from": [
+     "RD04"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-063",
+    "from": [
+     "AI01"
+    ],
+    "to": [
+     "RD04"
+    ]
+   },
+   {
+    "id": "L-064",
+    "from": [
+     "AI01"
+    ],
+    "to": [
+     "PB02"
+    ]
+   },
+   {
+    "id": "L-068",
+    "from": [
+     "AD01"
+    ],
+    "to": [
+     "PB05"
+    ]
+   },
+   {
+    "id": "L-069",
+    "from": [
+     "AD01"
+    ],
+    "to": [
+     "PB03"
+    ]
+   },
+   {
+    "id": "L-070",
+    "from": [
+     "AD01"
+    ],
+    "to": [
+     "PB02"
+    ]
+   },
+   {
+    "id": "L-071",
+    "from": [
+     "AD01"
+    ],
+    "to": [
+     "MH06"
+    ]
+   },
+   {
+    "id": "L-075",
+    "from": [
+     "AC01",
+     "AI02"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-077",
+    "from": [
+     "AD01"
+    ],
+    "to": [
+     "BS04",
+     "BS07"
+    ]
+   },
+   {
+    "id": "L-078",
+    "from": [
+     "BS07",
+     "BS04"
+    ],
+    "to": [
+     "AD01"
+    ]
+   },
+   {
+    "id": "L-079",
+    "from": [
+     "BS07"
+    ],
+    "to": [
+     "PB04",
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-080",
+    "from": [
+     "PB04"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-081",
+    "from": [
+     "MH03",
+     "WN01"
+    ],
+    "to": [
+     "RD01",
+     "RD02"
+    ]
+   },
+   {
+    "id": "L-082",
+    "from": [
+     "MH05"
+    ],
+    "to": [
+     "RD01"
+    ]
+   },
+   {
+    "id": "L-083",
+    "from": [
+     "MH05"
+    ],
+    "to": [
+     "RD05"
+    ]
+   },
+   {
+    "id": "L-084",
+    "from": [
+     "PB02"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-085",
+    "from": [
+     "PB03"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-086",
+    "from": [
+     "MH06"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-087",
+    "from": [
+     "MH05"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-088",
+    "from": [
+     "RT03"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-089",
+    "from": [
+     "RD01"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-090",
+    "from": [
+     "RD02"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-091",
+    "from": [
+     "RD04"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-092",
+    "from": [
+     "RD03"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-093",
+    "from": [
+     "AI01"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-113",
+    "from": [
+     "AI01"
+    ],
+    "to": [
+     "PB02"
+    ]
+   },
+   {
+    "id": "L-117",
+    "from": [
+     "AI01"
+    ],
+    "to": [
+     "RD05"
+    ]
+   },
+   {
+    "id": "L-118",
+    "from": [
+     "AI01"
+    ],
+    "to": [
+     "RD04"
+    ]
+   },
+   {
+    "id": "L-094",
+    "from": [
+     "PB02"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-095",
+    "from": [
+     "PB03"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-096",
+    "from": [
+     "MH06"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-097",
+    "from": [
+     "MH06"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-098",
+    "from": [
+     "MH03",
+     "WN01"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-099",
+    "from": [
+     "MH05"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-100",
+    "from": [
+     "PB05"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-101",
+    "from": [
+     "RT03"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-102",
+    "from": [
+     "RD01"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-103",
+    "from": [
+     "RD02"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-104",
+    "from": [
+     "RD05"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-105",
+    "from": [
+     "MH07"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-106",
+    "from": [
+     "RD03"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-107",
+    "from": [
+     "RD04"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-108",
+    "from": [
+     "AI01"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-109",
+    "from": [
+     "PB04",
+     "MH01"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-110",
+    "from": [
+     "AC01",
+     "AI02"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-111",
+    "from": [
+     "AD01",
+     "PB05"
+    ],
+    "to": [
+     "AI01"
+    ]
+   },
+   {
+    "id": "L-112",
+    "from": [
+     "BS07"
+    ],
+    "to": [
+     "AI01"
+    ]
+   }
+  ]
+ }
+}

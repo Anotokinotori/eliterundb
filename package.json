@@ -13,6 +13,8 @@
   "scripts": {
     "prepare": "node tools/guard/scan.mjs --install",
     "check": "npm run check:traceability && npm run check:dev-knowledge && npm run check:guard && npm run check:license && npm run check:ci && npm run check:deps",
+    "check:records:public": "node tools/traceability/check.mjs --public && node tools/dev-knowledge/check.mjs --public",
+    "sync:records:public": "node tools/traceability/public-records.mjs --write",
     "check:traceability": "node tools/traceability/check.mjs",
     "check:dev-knowledge": "node tools/dev-knowledge/check.mjs",
     "check:guard": "node tools/guard/scan.mjs --all",
