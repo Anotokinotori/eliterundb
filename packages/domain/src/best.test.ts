@@ -108,6 +108,14 @@ describe('ルートの、まとめ', () => {
     expect(standing.all).toEqual({ count: 7, averageMs: 681_501 / 7 });
   });
 
+  it('自己ベストは、直近の走に入っていなくても、全部の完走から選ぶ', () => {
+    const eight = [90_000, 99_000, 98_000, 97_000, 96_000, 95_500, 95_000, 96_500].map((ms, index) => at(`2026-12-${String(index + 1).padStart(2, '0')}T21:00:00`, ms));
+    const standing = made(routeStanding(eight, v1.route));
+    expect(standing.best).toBe(eight[0]);
+    expect(standing.last).toBe(eight[7]);
+    expect(standing.recent.count).toBe(5);
+  });
+
   it('5走に足りなければ、ある分の平均', () => {
     const standing = made(routeStanding(all, v1.route));
     expect(standing).toEqual({ best: day2, last: day3, recent: { count: 3, averageMs: 292_000 / 3 }, all: { count: 3, averageMs: 292_000 / 3 } });
@@ -157,7 +165,7 @@ describe('当時の自己ベストとの差', () => {
   });
 });
 
-describe('計測中の、区間ごとの目安', () => {
+describe('計測中の目安', () => {
   const slow = at('2026-12-10T21:00:00', 100_000, v1, [[40_000, 2_000]]);
   const fast = at('2026-12-11T21:00:00', 90_000, v1, [[35_000, 2_000]]);
   const noSplits = at('2026-12-12T21:00:00', 80_000, v1);
@@ -165,24 +173,34 @@ describe('計測中の、区間ごとの目安', () => {
   const tooMany = at('2026-12-14T21:00:00', 60_000, v1, [[20_000, 1_000], [40_000, 1_000]]);
   const runs = [slow, fast, noSplits, newer, tooMany];
 
-  it('その版で完走して、区間を対応させられた実走のうち、いちばん速いもの', () => {
-    expect(paceReference(runs, v1)).toEqual({ has: true, value: { run: fast, at: [35_000, 90_000] } });
-    expect(paceReference(runs, v2)).toEqual({ has: true, value: { run: newer, at: [30_000, 50_000, 70_000] } });
-    expect(paceReference([...runs].reverse(), v1)).toEqual({ has: true, value: { run: fast, at: [35_000, 90_000] } });
-    // 総タイムの目安（自己ベスト）は、別の版の実走になることがある。
-    expect(personalBest(runs, v1.route)).toEqual({ has: true, value: tooMany });
+  it('目安は、自己ベストの実走。区間を対応させられれば、区間の終わりごとの長さも出す', () => {
+    const onV1 = { has: true, value: { run: fast, at: { has: true, value: [35_000, 90_000] } } };
+    expect(paceReference([slow, fast], v1)).toEqual(onV1);
+    expect(paceReference([fast, slow], v1)).toEqual(onV1);
+    expect(paceReference([slow, fast, newer], v2)).toEqual({ has: true, value: { run: newer, at: { has: true, value: [30_000, 50_000, 70_000] } } });
   });
 
-  it('同じタイムなら、古い方', () => {
-    const tie = at('2026-12-15T21:00:00', 90_000, v1, [[36_000, 2_000]]);
-    expect(made(paceReference([tie, ...runs], v1)).run).toBe(fast);
-    const earlierTie = at('2026-12-09T21:00:00', 90_000, v1, [[37_000, 2_000]]);
-    expect(made(paceReference([...runs, earlierTie], v1))).toEqual({ run: earlierTie, at: [37_000, 90_000] });
+  it('自己ベストの実走の区間を、その版に対応させられないなら、区間ごとの目安は出さない（その版の、ほかの実走へは、替えない）', () => {
+    // 自己ベストは、次の版の実走。
+    expect(paceReference([slow, fast, newer], v1)).toEqual({ has: true, value: { run: newer, at: { has: false, why: 'other-version' } } });
+    // 自己ベストは、区切りを取っていない実走。
+    expect(paceReference([slow, fast, noSplits], v1)).toEqual({ has: true, value: { run: noSplits, at: { has: false, why: 'no-splits' } } });
+    // 自己ベストは、区間の数が合わない実走。
+    expect(paceReference([slow, fast, tooMany], v1)).toEqual({ has: true, value: { run: tooMany, at: { has: false, why: 'count-mismatch' } } });
   });
 
-  it('区切りの無い実走・区間の数が合わない実走・中断した実走・ほかの版の実走しか無ければ、出さない', () => {
+  it('目安の実走は、いつも、自己ベストと同じ実走', () => {
+    for (const on of [v1, v2]) expect(made(paceReference(runs, on)).run).toBe(made(personalBest(runs, on.route)));
+    // 同じタイムなら、古い方。
+    const tie = at('2026-12-15T21:00:00', 60_000, v1, [[21_000, 1_000]]);
+    expect(made(paceReference([tie, ...runs], v1)).run).toBe(tooMany);
+    const earlierTie = at('2026-12-09T21:00:00', 60_000, v1, [[21_000, 1_000]]);
+    expect(made(paceReference([...runs, earlierTie], v1))).toEqual({ run: earlierTie, at: { has: true, value: [21_000, 60_000] } });
+  });
+
+  it('完走した実走が無ければ、出さない', () => {
     const stoppedWithSplits = at('2026-12-16T21:00:00', 50_000, v1, [[20_000, 1_000]], { outcome: 'interrupted' });
-    expect(paceReference([noSplits, newer, tooMany, stoppedWithSplits], v1)).toEqual({ has: false, why: 'no-run' });
+    expect(paceReference([stoppedWithSplits], v1)).toEqual({ has: false, why: 'no-run' });
     expect(paceReference([], v1)).toEqual({ has: false, why: 'no-run' });
     expect(paceReference(runs, elsewhere)).toEqual({ has: false, why: 'no-run' });
   });

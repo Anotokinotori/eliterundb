@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { has } from './basis.ts';
+import { againstBestAtTheTime, routeStanding } from './best.ts';
 import {
   AI_KINDS,
   ALL_SHARED,
+  againstBestForAi,
   aiKindSchema,
   aiSharingSchema,
   artifactScanForAi,
@@ -13,12 +16,14 @@ import {
   referenceSegmentForAi,
   routeDraftForAi,
   routeForAi,
+  routeStandingForAi,
   routeVersionForAi,
   runForAi,
   wishPoolForAi,
   type AiKind,
   type AiSharing,
   type ForAi,
+  type RouteStandingForAi,
   type RunForAi,
   type WishPoolForAi,
 } from './forAi.ts';
@@ -27,6 +32,7 @@ import { referenceSegmentSchema } from './reference.ts';
 import { artifactScanSchema, characterEquipmentSchema, enteredArtifactSchema, ownedCharacterSchema } from './roster.ts';
 import { routeDraftSchema, routeSchema } from './route.ts';
 import { jst, run, version } from './testing.ts';
+import { runDateOf } from './time.ts';
 import { wishPoolSchema } from './wish.ts';
 
 // AIに見せる種類と、AIに見せる形（DK-0051）。
@@ -305,5 +311,105 @@ describe('祈願履歴', () => {
     expect(leaked).toBe(pool);
     const view: WishPoolForAi = shown(wishPoolForAi(pool, ALL_SHARED));
     expect('uid' in view).toBe(false);
+  });
+});
+
+describe('計算の答えの中の実走', () => {
+  const startedEarlier = jst('2026-12-10T21:00:00');
+  const earlier = run(v1, 110_000, undefined, { startedAt: startedEarlier, date: runDateOf(startedEarlier), team: [bare] });
+  const startedLater = jst('2026-12-11T21:00:00');
+  const later = run(v1, 100_000, [[40_000, 2_000]], { startedAt: startedLater, date: runDateOf(startedLater), team: [full, bare] });
+  const made = <T, W extends string>(result: { readonly has: true; readonly value: T } | { readonly has: false; readonly why: W }): T => {
+    if (!result.has) throw new Error(result.why);
+    return result.value;
+  };
+  const standing = made(routeStanding([earlier, later], v1.route));
+  const against = made(againstBestAtTheTime(later, [earlier, later]));
+
+  it('ルートのまとめ・当時の自己ベストとの比べ：「実走の履歴」を外すと、丸ごと見せない。中の実走は、実走と同じ落とし方', () => {
+    expect(standing.best).toBe(later);
+    expect(against).toEqual({ kind: 'compared', best: earlier, differenceMs: -10_000 });
+    for (const sharing of everySharing) {
+      const view = routeStandingForAi(standing, sharing);
+      const compared = againstBestForAi(against, sharing);
+      expect(view.has).toBe(sharing.runs);
+      expect(compared.has).toBe(sharing.runs);
+      if (!view.has || !compared.has) {
+        expect(view).toEqual(NOT_SHARED);
+        expect(compared).toEqual(NOT_SHARED);
+        continue;
+      }
+      const laterView = shown(runForAi(later, sharing));
+      expect(view.value).toEqual({ best: laterView, last: laterView, recent: standing.recent, all: standing.all });
+      expect(compared.value).toEqual({ kind: 'compared', best: shown(runForAi(earlier, sharing)), differenceMs: -10_000 });
+    }
+  });
+
+  it('「キャラと武器」「聖遺物」を外した人の答えに、編成の中身は、出ない', () => {
+    const cases: readonly (readonly [AiSharing, readonly string[]])[] = [
+      [without('characters'), ['char-a', 'char-b', 'weapon-a', 'set-a', 'critRate']],
+      [without('artifacts'), ['set-a', 'critRate', '205113', 'pyroDamage']],
+    ];
+    for (const [sharing, hidden] of cases) {
+      const text = JSON.stringify([routeStandingForAi(standing, sharing), againstBestForAi(against, sharing)]);
+      for (const word of hidden) expect(text).not.toContain(word);
+      expect(text).toContain('100000');
+    }
+  });
+
+  it('それより前の実走が無い答え（first）は、そのまま', () => {
+    expect(againstBestForAi({ kind: 'first' }, ALL_SHARED)).toEqual({ has: true, value: { kind: 'first' } });
+    expect(againstBestForAi({ kind: 'first' }, without('runs'))).toEqual(NOT_SHARED);
+  });
+
+  it('余計な欄を持つ答えを渡しても、決まった欄だけを写す', () => {
+    const paddedStanding = { ...standing, memo: 'char-z' };
+    expect(JSON.stringify(routeStandingForAi(paddedStanding, ALL_SHARED))).not.toContain('char-z');
+    const paddedFirst = { kind: 'first' as const, memo: 'char-z' };
+    expect(JSON.stringify(againstBestForAi(paddedFirst, ALL_SHARED))).not.toContain('char-z');
+    const paddedCompared = { ...against, memo: 'char-z' };
+    expect(JSON.stringify(againstBestForAi(paddedCompared, without('characters')))).not.toContain('char-z');
+  });
+
+  it('もとの答えを、種類で絞っただけでは、見せる形として渡せない（型で止まる）', () => {
+    // @ts-expect-error -- 中の実走の編成を、選びで絞っていない
+    const leaked: ForAi<RouteStandingForAi> = onlyShared(['runs'], ALL_SHARED, standing);
+    expect(leaked.has).toBe(true);
+  });
+});
+
+describe('型と、写し方で止めること', () => {
+  it('AIに見せる値は、ここの関数を通さずには、作れない', () => {
+    // @ts-expect-error -- 選びを見ずに作った値は、AIに見せる値ではない
+    const skipped: ForAi<typeof route> = has(route);
+    expect(skipped.has).toBe(true);
+  });
+
+  it('種類を1つも挙げずには、通せない', () => {
+    // @ts-expect-error -- 種類が空だと、いつも見せることになる
+    const always = onlyShared([], without('runs', 'routes', 'characters', 'artifacts', 'wishes', 'plans'), 5);
+    expect(always.has).toBe(true);
+  });
+
+  it('余計な欄を持つ値を渡しても、決まった欄だけを写す', () => {
+    // 型の上では、手持ちのキャラとして通るが、聖遺物の欄も持っている値。
+    const padded = { ...full, observedAt: AT, origin: 'imported' as const };
+    const ownedView = ownedCharacterForAi(padded, without('artifacts'));
+    expect(JSON.stringify(ownedView)).not.toContain('set-a');
+    expect(Object.keys(shown(ownedView)).sort()).toEqual(['character', 'constellation', 'level', 'observedAt', 'origin', 'stats', 'talents', 'weapon']);
+
+    const paddedRun = { ...withTeam, memo: 'char-z' };
+    expect(JSON.stringify(runForAi(paddedRun, without('characters')))).not.toContain('char-z');
+    const paddedBuild = { ...full, memo: 'set-z' };
+    expect(JSON.stringify(characterBuildForAi(paddedBuild, without('artifacts')))).not.toContain('set-z');
+    const paddedEquipment = { ...equipment, memo: 'char-z' };
+    expect(JSON.stringify(characterEquipmentForAi(paddedEquipment, without('characters')))).not.toContain('char-z');
+    const paddedScan = { ...scan, memo: 'char-z' };
+    expect(JSON.stringify(artifactScanForAi(paddedScan, without('characters')))).not.toContain('char-z');
+  });
+
+  it('見せない答えは、書き換えられない（どの答えも、同じ1つを分け合っている）', () => {
+    const hidden = runForAi(withTeam, without('runs'));
+    expect(Object.isFrozen(hidden)).toBe(true);
   });
 });

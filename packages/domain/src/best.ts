@@ -1,12 +1,13 @@
-// 自己ベストと、実走どうしの比べ方（DK-0050。UI-DEC-0029@r3・0032@r4、MEAS-DEC-0003、TIME-DEC-0002・0004・0015）。
+// 自己ベストと、実走どうしの比べ方（DK-0050。UI-DEC-0029@r3・0032@r4・0044、MEAS-DEC-0003・0017、TIME-DEC-0002・0004・0015）。
 //
-// 画面と、AIとの接続（MCP）は、ここの同じ計算を使う。
+// 画面と、AIとの接続（MCP）は、ここの同じ計算を使う。答えの中の実走には、編成が入っているので、AIとの接続へ出すときは、
+// 答えを、`forAi.ts` の関数（`runForAi`・`routeStandingForAi`・`againstBestForAi`）に通す（DK-0051）。
 // - 比べるのは、同じルートの、完走した実走どうし（版は、問わない）。ルート無しの実走は、ルート無しどうし。
 // - タイムは、総タイム（ロード込み）。
-// - 区間ごとの目安は、同じ版の中だけで出す（版が違うと、区間が合わない）。
+// - 計測中の目安は、自己ベストの実走。区間ごとの目安は、その実走の区間を、その版に対応させられるときだけ出す。
 // - 丸めない。丸めるのは、出すときだけ。
 import { has, hasNot, type Computed } from './basis.ts';
-import { matchSegments } from './compute.ts';
+import { matchSegments, type MatchWhy } from './compute.ts';
 import type { RouteId } from './id.ts';
 import type { RouteVersion } from './route.ts';
 import type { Run } from './run.ts';
@@ -121,26 +122,27 @@ export function againstBestAtTheTime(run: Run, runs: readonly Run[]): Computed<A
 }
 
 /**
- * 計測中の、区間ごとの目安：その版で完走して、区間を対応させられた実走のうち、いちばん速いもの。
- * `at` は、区間の終わりごとの、始めた時からの長さ（最後は、総タイム）。
- * そういう実走が無ければ、出さない（総タイムの目安は、`personalBest`）。
+ * 計測中の目安：自己ベストの実走（目安は、選ばせない。UI-DEC-0044）。
+ * - `run`：自己ベストの実走。総タイムの差は、これと比べる。
+ * - `at`：区間の終わりごとの、始めた時からの長さ（最後は、総タイム）。自己ベストの実走の区間を、その版に対応させられない
+ *   とき（ほかの版で走った・区切りを取っていない・区間の数が合わない）は、その理由。そのときは、区間ごとの差を出さない
+ *   （その版の、ほかの実走へは、替えない）。
  */
 export interface PaceReference {
   readonly run: Run;
-  readonly at: readonly DurationMs[];
+  readonly at: Computed<readonly DurationMs[], MatchWhy>;
 }
 
+/** その版で計測するときの目安。完走した実走が無ければ、出さない。 */
 export function paceReference(runs: readonly Run[], version: RouteVersion): Computed<PaceReference, 'no-run'> {
-  let best: PaceReference | null = null;
-  for (const run of comparableRuns(runs, version.route)) {
-    const matched = matchSegments(run, version);
-    if (!matched.has || (best !== null && run.timing.totalMs >= best.run.timing.totalMs)) continue;
-    let total = 0;
-    const at = matched.value.map(({ ms }) => {
-      total += ms;
-      return total as DurationMs;
-    });
-    best = { run, at };
-  }
-  return best === null ? hasNot('no-run') : has(best);
+  const best = personalBest(runs, version.route);
+  if (!best.has) return best;
+  const matched = matchSegments(best.value, version);
+  if (!matched.has) return has({ run: best.value, at: matched });
+  let total = 0;
+  const at = matched.value.map(({ ms }) => {
+    total += ms;
+    return total as DurationMs;
+  });
+  return has({ run: best.value, at: has(at) });
 }
