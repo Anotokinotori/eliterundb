@@ -3,16 +3,18 @@
 // - 本人の作業データは、形ごとの関数で、種類ごとの選び（`AiSharing`）のとおりに、出すか、`not-shared` かを決める。
 // - 形の中に入っている、ほかの種類の分は、その種類の選びで落とす：実走の中の編成、編成の中の聖遺物と能力値、聖遺物を着けているキャラ。
 // - 見せないこと（`not-shared`）と、値が無いこと（null）は、別のものとして出す。
-// - AIとの接続は、本人の作業データを、ここの関数を通して出す。`ForAi` の値を作れるのは、このファイルの関数だけ（型で止める）。
+// - AIとの接続は、本人の作業データを、ここの関数を通して出す。選びを見ずに作った値（`has(…)`）は、`ForAi` の型に合わない。
+//   道具の答えは、ここの関数の返した値にする。中にほかの種類の分を持つ形（実走など）を、自分で `onlyShared` に渡さない
+//   （`ForAi<Run>` のような値は、そうすれば作れてしまい、中の、ほかの種類の分が落ちない）。
 // - ここに関数の無い形は、AIに見せない。形や欄を足すときは、どの種類に入るかを決めて、ここへ足す。
 // - 渡すのは、形の確かめを通った値（DK-0035）。返した値は、もとの値と中身を分け合うので、書き換えない。
 import { z } from 'zod';
 import { has, hasNot, type Computed } from './basis.ts';
 import type { AgainstBest, RouteStanding } from './best.ts';
-import type { ArtifactLoadout, ArtifactPiece, CharacterBuild, CharacterStats } from './build.ts';
+import type { ArtifactLoadout, CharacterBuild, CharacterStats } from './build.ts';
 import type { CharacterKey } from './game.ts';
 import type { ReferenceSegment } from './reference.ts';
-import type { ArtifactScan, CharacterEquipment, EnteredArtifact, OwnedCharacter } from './roster.ts';
+import type { ArtifactScan, CharacterEquipment, EnteredArtifact, OwnedCharacter, ScannedArtifact } from './roster.ts';
 import type { Route, RouteDraft, RouteVersion } from './route.ts';
 import type { Run } from './run.ts';
 import type { WishPool } from './wish.ts';
@@ -54,7 +56,8 @@ declare const shownToAi: unique symbol;
 
 /**
  * AIに見せる値。本人が見せると選んでいない種類のものは、`not-shared`。
- * この型の値は、このファイルの関数だけが作る（ほかの所で作った `has(…)` は、型が合わない）。
+ * この型の値は、このファイルの関数で作る。選びを見ずに作った `has(…)` は、型が合わない
+ * （すでにある値を広げて、中身を替える書き方までは、型では止まらない。しない）。
  */
 export type ForAi<Value> = Computed<Value, 'not-shared'> & { readonly [shownToAi]: true };
 
@@ -89,7 +92,8 @@ export const referenceSegmentForAi = whole<ReferenceSegment>('routes');
 /** 手で入れた聖遺物（着けていないもの）。 */
 export const enteredArtifactForAi = whole<EnteredArtifact>('artifacts');
 
-// ここから下の形は、欄を1つずつ選んで写す。もとの形に欄を足すと、ここで型が合わなくなるので、どの種類に入るかを決めてから足す。
+// ここから下の形は、欄を1つずつ選んで写す。もとの形の、いちばん上に欄を足すと、ここで型が合わなくなるので、どの種類に入るかを
+// 決めてから足す（見せる形の型を、もとの形から作ってある）。そのまま写している欄（区切り・天賦など）の中に足した分は、止まらない。
 
 /**
  * キャラ1人の状態の、AIに見せる形。
@@ -164,7 +168,7 @@ export function characterEquipmentForAi(equipment: CharacterEquipment, sharing: 
  * （着けているかどうかは、聖遺物の側のことなので、出る）。
  */
 export interface ArtifactScanForAi extends Omit<ArtifactScan, 'pieces'> {
-  readonly pieces: readonly { readonly piece: ArtifactPiece; readonly equippedBy: ForAi<CharacterKey> | null }[];
+  readonly pieces: readonly (Omit<ScannedArtifact, 'equippedBy'> & { readonly equippedBy: ForAi<CharacterKey> | null })[];
 }
 
 /** スキャンの結果。 */
@@ -227,8 +231,8 @@ export function routeStandingForAi(standing: RouteStanding, sharing: AiSharing):
 
 /** 当時の自己ベストとの比べ（`againstBestAtTheTime` の答え）の、AIに見せる形。中の実走は、`RunForAi` と同じ落とし方。 */
 export type AgainstBestForAi =
-  | { readonly kind: 'first' }
-  | { readonly kind: 'compared'; readonly best: RunForAi; readonly differenceMs: number };
+  | Extract<AgainstBest, { readonly kind: 'first' }>
+  | (Omit<Extract<AgainstBest, { readonly kind: 'compared' }>, 'best'> & { readonly best: RunForAi });
 
 /** 当時の自己ベストとの比べ。 */
 export function againstBestForAi(against: AgainstBest, sharing: AiSharing): ForAi<AgainstBestForAi> {

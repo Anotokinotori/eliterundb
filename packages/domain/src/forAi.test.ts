@@ -191,6 +191,16 @@ describe('実走', () => {
     expect(team).toHaveLength(2);
   });
 
+  it('鶴観の状態と、倒した数は、編成を見せなくても、そのまま出る', () => {
+    const tsurumi = { cycle: 'A2', layout: null, entered: true, fullRound: true };
+    const checked = run(v1, 100_000, [[40_000, 2_000]], { kills: 402, tsurumi, team: [full] });
+    for (const sharing of [ALL_SHARED, without('characters')]) {
+      const view = shown(runForAi(checked, sharing));
+      expect(view.tsurumi).toEqual(tsurumi);
+      expect(view.kills).toBe(402);
+    }
+  });
+
   it('「キャラと武器」を外すと、編成を、丸ごと見せない（「聖遺物」を見せていても）。ほかは、そのまま', () => {
     for (const sharing of [without('characters'), without('characters', 'artifacts')]) {
       const view = shown(runForAi(withTeam, sharing));
@@ -246,6 +256,15 @@ describe('キャラと、聖遺物', () => {
     expect(shown(ownedCharacterForAi(owned, ALL_SHARED))).toEqual({ ...state, stats: { has: true, value: stats } });
     expect(shown(ownedCharacterForAi(owned, without('artifacts')))).toEqual({ ...state, stats: NOT_SHARED });
     expect(JSON.stringify(ownedCharacterForAi(owned, without('artifacts')))).not.toContain('205113');
+  });
+
+  it('手で入れた値は、手で入れたものとして出る', () => {
+    const enteredOwned = ownedCharacterSchema.parse({ ...STATE, stats: null, observedAt: AT, origin: 'entered' });
+    expect(shown(ownedCharacterForAi(enteredOwned, ALL_SHARED)).origin).toBe('entered');
+    const enteredEquipment = characterEquipmentSchema.parse({ ...equipment, origin: 'entered' });
+    expect(shown(characterEquipmentForAi(enteredEquipment, ALL_SHARED)).origin).toBe('entered');
+    expect(shown(ownedCharacterForAi(owned, ALL_SHARED)).origin).toBe('imported');
+    expect(shown(characterEquipmentForAi(equipment, ALL_SHARED)).origin).toBe('imported');
   });
 
   it('キャラの、いまの状態：「聖遺物」を外すと、聖遺物と能力値だけを見せない', () => {
@@ -342,6 +361,29 @@ describe('計算の答えの中の実走', () => {
       const laterView = shown(runForAi(later, sharing));
       expect(view.value).toEqual({ best: laterView, last: laterView, recent: standing.recent, all: standing.all });
       expect(compared.value).toEqual({ kind: 'compared', best: shown(runForAi(earlier, sharing)), differenceMs: -10_000 });
+    }
+  });
+
+  it('自己ベストと前回が別の実走で、直近と全部の平均が違う答えでも、欄を取り違えない', () => {
+    const on = (day: number, totalMs: number, team: readonly unknown[]) => {
+      const startedAt = jst(`2026-12-0${day}T21:00:00`);
+      return run(v1, totalMs, undefined, { startedAt, date: runDateOf(startedAt), team });
+    };
+    // 完走 6 走。いちばん古い走が、自己ベスト。直近の平均は、新しい 5 走。
+    const oldest = on(1, 95_000, [full]);
+    const newest = on(6, 110_000, [bare]);
+    const many = [oldest, on(2, 130_000, [bare]), on(3, 120_000, [bare]), on(4, 125_000, [bare]), on(5, 115_000, [bare]), newest];
+    const wide = made(routeStanding(many, v1.route));
+    expect(wide.best).toBe(oldest);
+    expect(wide.last).toBe(newest);
+    expect(wide.recent).not.toEqual(wide.all);
+    for (const sharing of [ALL_SHARED, without('characters'), without('artifacts')]) {
+      expect(shown(routeStandingForAi(wide, sharing))).toEqual({
+        best: shown(runForAi(oldest, sharing)),
+        last: shown(runForAi(newest, sharing)),
+        recent: wide.recent,
+        all: wide.all,
+      });
     }
   });
 
