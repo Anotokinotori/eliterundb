@@ -229,6 +229,26 @@ describe('種類ごとの決まりが、本物の形で働く', () => {
     expect(lost(world, 0)).toMatchObject([{ kind: 'ownedCharacter', id: 'char-a', whole: true }]);
   });
 
+  it('キャラの装備：取り込みは、あとで見た状態なら、手で入れた値も替える（DK-0041）。古い取り込みは、置き換えない', () => {
+    const equipment = (observedAt: number, origin: 'imported' | 'entered'): JsonObject =>
+      json(characterEquipmentSchema.parse({ character: 'char-a', artifacts: { kind: 'pieces', pieces: [PIECE] }, observedAt, origin }));
+    const world = newWorld(2, SYNC_KINDS);
+    write(world, 0, 'characterEquipment', equipment(AT, 'imported'), 'char-a');
+    settleAll(world);
+    // 端末0が、手で直す。端末1は、それを見ないまま、あとで見た状態を、取り込む。
+    write(world, 0, 'characterEquipment', equipment(at('2026-12-03T12:00:00'), 'entered'), 'char-a');
+    exchange(world, 0);
+    write(world, 1, 'characterEquipment', equipment(at('2026-12-05T12:00:00'), 'imported'), 'char-a');
+    expect(exchange(world, 1)).toMatchObject({ results: [{ outcome: 'applied' }] });
+    everywhere(world);
+    expect(stored(world.server)['characterEquipment/char-a']).toEqual(equipment(at('2026-12-05T12:00:00'), 'imported'));
+
+    write(world, 0, 'characterEquipment', equipment(at('2026-12-04T12:00:00'), 'imported'), 'char-a');
+    expect(exchange(world, 0)).toMatchObject({ results: [{ outcome: 'stale' }] });
+    everywhere(world);
+    expect(stored(world.server)['characterEquipment/char-a']).toEqual(equipment(at('2026-12-05T12:00:00'), 'imported'));
+  });
+
   it('祈願履歴：2台の取り込みが合わさる。別のアカウントのものは、合わさらずに、退避に入る', () => {
     const world = newWorld(2, SYNC_KINDS);
     write(world, 0, 'wishPool', json(firstPull), 'character');

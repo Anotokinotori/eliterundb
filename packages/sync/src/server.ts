@@ -32,8 +32,8 @@ import {
  * - `lineage`：この写しが通ってきた、前の世代と、「その世代の端末が見てきたものと、いまが、そこまでは同じ」と言える番号。
  * - `seq`：最後に振った通し番号。
  * - `purged`：掃除した消した印の、いちばん大きい番号。
- * - `bytes`：生きている1件の、中身の大きさの合計。
- * - `batches`：端末ごとの、最後に受けた送りの番号。
+ * - `bytes`：保存量に数える大きさの合計（`costOf`。生きている1件の中身と、1件ごとの目安。消した印は、目安の分だけ）。
+ * - `batches`：端末ごとの、最後に受けた送り。
  */
 export interface ServerMeta {
   readonly epoch: string;
@@ -41,7 +41,29 @@ export interface ServerMeta {
   readonly seq: number;
   readonly purged: number;
   readonly bytes: number;
-  readonly batches: Readonly<Record<string, number>>;
+  readonly batches: Readonly<Record<string, Receipt>>;
+}
+
+/**
+ * 最後に受けた送りの覚え。`batch` は、その番号。
+ * `held` は、変更ごとの、受けたあとに、その1件が、サーバーにあったか（消した印も、あるうちに入る）。
+ * 返事が届かなかった端末が、送り直したときに、「作る」が入っていたのかを、これで答える
+ * （いまの姿だけでは、入らなかったのか、入ったあとで消されて、消した印も掃除されたのかを、見分けられない）。
+ */
+export interface Receipt {
+  readonly batch: number;
+  readonly held: readonly boolean[];
+}
+
+function receiptOf(meta: ServerMeta, device: string): Receipt | undefined {
+  return Object.hasOwn(meta.batches, device) ? meta.batches[device] : undefined;
+}
+
+/** 要求が、前に受けた送りの送り直しなら、その覚え（変更の数も合うとき）。そうでなければ、空。 */
+function heldBefore(meta: ServerMeta, device: string, request: Pick<SyncRequest, 'batch' | 'changes'>): readonly boolean[] {
+  const receipt = receiptOf(meta, device);
+  const same = receipt !== undefined && request.batch === receipt.batch && request.changes.length === receipt.held.length;
+  return same && request.batch > 0 ? receipt.held : [];
 }
 
 /** 保存量の上限（DATA-DEC-0033）。`totalBytes` は1人の合計、`itemBytes` は1件。 */
@@ -69,16 +91,16 @@ export function markRestored(meta: ServerMeta, epoch: string): ServerMeta {
  * - データの形の版が違う相手とは、やりとりしない（DK-0035）。
  * - 世代が違う端末と、サーバーより先の番号を持つ端末（戻したのに、世代を変えていない）は、全部を見比べ直す。
  * - 消した印を掃除した番号より前までしか受け取っていない端末は、消したことを知らないままになりうるので、全部を受け取り直す。
+ * 見比べ直すように言うときは、何も入れない。要求が、前に受けた送りの送り直しなら、その覚え（`held`）を付ける。
  */
-export function gate(meta: ServerMeta, request: SyncRequest): SyncResponse | null {
+export function gate(meta: ServerMeta, device: string, request: SyncRequest): SyncResponse | null {
   if (request.format !== DATA_FORMAT_VERSION) return { status: 'reload' };
+  const again = { status: 'resync', epoch: meta.epoch, held: heldBefore(meta, device, request) } as const;
   if (request.epoch !== null && request.epoch !== meta.epoch) {
-    return { status: 'resync', why: 'epoch', epoch: meta.epoch, restoredAt: seqOf(meta.lineage, request.epoch) };
+    return { ...again, why: 'epoch', restoredAt: seqOf(meta.lineage, request.epoch) };
   }
-  if (request.cursor > meta.seq) return { status: 'resync', why: 'epoch', epoch: meta.epoch, restoredAt: meta.seq };
-  if (!request.full && request.cursor > 0 && request.cursor < meta.purged) {
-    return { status: 'resync', why: 'purged', epoch: meta.epoch, restoredAt: 0 };
-  }
+  if (request.cursor > meta.seq) return { ...again, why: 'epoch', restoredAt: meta.seq };
+  if (!request.full && request.cursor > 0 && request.cursor < meta.purged) return { ...again, why: 'purged', restoredAt: 0 };
   return null;
 }
 
@@ -216,6 +238,14 @@ function sizeOf(value: JsonObject | null): number {
   return value === null ? 0 : jsonSize(value);
 }
 
+/**
+ * 1件が、保存量に数える大きさ。中身の大きさに、1件ごとの目安を足す。消した印は、目安の分だけ。無ければ 0。
+ * 消した印も数えるので、作って消すのを繰り返しても、保存は、上限の中に収まる。消せば、いつも減る。
+ */
+export function costOf(item: Pick<ServerItem, 'value'> | undefined): number {
+  return item === undefined ? 0 : SYNC_LIMITS.rowBytes + sizeOf(item.value);
+}
+
 /** 変更を入れた結果。`written` は、変わった1件の新しい姿（保存に、そのまま入れる）。 */
 export interface Applied {
   readonly meta: ServerMeta;
@@ -225,7 +255,7 @@ export interface Applied {
 
 /**
  * 1回の送りを入れる。`items` は、変更が触れる1件（名前は `itemKey`。サーバーに無いものは、入れない）。
- * - 前に受けた番号の送りは、何も入れず、いまの姿を返す（返事が届かずに送り直しても、2回は入らない）。
+ * - 前に受けた番号の送りは、何も入れず、いまの姿と、前に受けたときの覚え（`held`）を返す（返事が届かずに送り直しても、2回は入らない）。
  * - 保存量の上限を越えて大きくなる変更は、入れない。消す・小さくする変更は、通す（DATA-DEC-0033）。
  */
 export function applyBatch(
@@ -238,12 +268,14 @@ export function applyBatch(
   quota: SyncQuota,
 ): Applied {
   const state = new Map(items);
-  if (request.batch <= seqOf(meta.batches, device)) {
+  if (request.batch <= (receiptOf(meta, device)?.batch ?? 0)) {
+    const held = heldBefore(meta, device, request);
     const results = request.changes.map(
-      (change): SyncResult => ({
+      (change, index): SyncResult => ({
         kind: change.kind,
         id: change.id,
         outcome: 'duplicate',
+        held: held[index] ?? false,
         item: state.get(itemKey(change.kind, change.id)) ?? null,
       }),
     );
@@ -260,7 +292,7 @@ export function applyBatch(
     if (!step.write) return { ...head, ...step.outcome };
 
     const size = sizeOf(step.value);
-    const grown = size - sizeOf(current?.value ?? null);
+    const grown = costOf({ value: step.value }) - costOf(current);
     if (size > quota.itemBytes) return { ...head, outcome: 'invalid', why: 'size' };
     if (grown > 0 && bytes + grown > quota.totalBytes) return { ...head, outcome: 'quota' };
 
@@ -285,8 +317,9 @@ export function applyBatch(
       : { ...head, outcome: 'conflict', fieldSeq: mine, lost: step.lost, item };
   });
 
+  const held = request.changes.map((change) => state.has(itemKey(change.kind, change.id)));
   return {
-    meta: { ...meta, seq, bytes, batches: { ...meta.batches, [device]: request.batch } },
+    meta: { ...meta, seq, bytes, batches: { ...meta.batches, [device]: { batch: request.batch, held } } },
     written: [...written.values()],
     results,
   };
@@ -303,13 +336,20 @@ export interface Page {
  * 端末が受け取った番号より後に変わった1件から、1回に返す分を選ぶ。
  * `candidates` は、`cursor` より後の1件を、番号の小さい順に。`complete` は、それで全部か（入れ物が、数を区切って読んだなら、偽）。
  * 大きさの目安を越える手前で区切る（1件は、越えていても返す）。全部を返したら、受け取った番号を、いちばん新しい番号（`head`）まで進める。
+ * `limit` は、試験が、小さく区切るときにだけ渡す。
  */
-export function pageRows(candidates: readonly ServerItem[], complete: boolean, cursor: number, head: number): Page {
+export function pageRows(
+  candidates: readonly ServerItem[],
+  complete: boolean,
+  cursor: number,
+  head: number,
+  limit: number = SYNC_LIMITS.pullBytes,
+): Page {
   const rows: ServerItem[] = [];
   let size = 0;
   for (const row of candidates) {
     size += jsonSize(row as unknown as JsonObject);
-    if (rows.length > 0 && size > SYNC_LIMITS.pullBytes) break;
+    if (rows.length > 0 && size > limit) break;
     rows.push(row);
   }
   const more = rows.length < candidates.length || !complete;
@@ -334,7 +374,8 @@ export function isPurgeable(item: ServerItem, now: number): boolean {
   return item.deletedAt !== null && item.deletedAt <= now - SYNC_LIMITS.tombstoneDays * 86_400_000;
 }
 
-/** 消した印を掃除したあとの台帳。 */
+/** 消した印を掃除したあとの台帳。掃除した分は、保存量から引く。 */
 export function afterPurge(meta: ServerMeta, removed: readonly ServerItem[]): ServerMeta {
-  return { ...meta, purged: Math.max(meta.purged, ...removed.map((item) => item.seq)) };
+  const freed = removed.reduce((sum, item) => sum + costOf(item), 0);
+  return { ...meta, purged: Math.max(meta.purged, ...removed.map((item) => item.seq)), bytes: meta.bytes - freed };
 }

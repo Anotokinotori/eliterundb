@@ -18,6 +18,8 @@ export const DELETED = '-';
  * - `pushChanges`・`pushBytes`：端末が、1回に送る変更の数と大きさの目安（1件は、越えていても送る）。
  * - `pullBytes`：サーバーが、1回に返す大きさの目安（1件は、越えていても返す）。
  * - `tombstoneDays`：消した印を残す日数（DATA-DEC-0036）。
+ * - `rowBytes`：保存量に、1件ごとに足す目安（名前・番号の分）。消した印も、この分は数える。
+ * - `depth`：やりとりする値の、入れ子の深さ。
  */
 export const SYNC_LIMITS = {
   requestChanges: 400,
@@ -25,6 +27,8 @@ export const SYNC_LIMITS = {
   pushBytes: 32_000,
   pullBytes: 48_000,
   tombstoneDays: 90,
+  rowBytes: 100,
+  depth: 32,
 } as const;
 
 const seqSchema = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -88,6 +92,8 @@ export const changeSchema: z.ZodType<Change> = z.discriminatedUnion('op', [
  * 変更1つへの、サーバーの答え。
  * - `applied`：入った（同じ値で、何も変わらなかったときも）。
  * - `duplicate`：前に受けた送りの、送り直し。何も入れず、いまの姿を返す（端末が、送った値と見比べて読む）。
+ *   `held` は、前に受けたとき、その1件が、サーバーにあったか（消した印も、あるうちに入る）。
+ *   いまは無いのに、前はあったのなら、そのあとで消されて、消した印も掃除されている。分からなければ、偽。
  * - `conflict`：一部か全部が、先に変えられていた。`lost` は、負けた項目。
  * - `gone`：消されていた（消されたことを知らない変更では、戻さない）。
  * - `kept`：消そうとしたが、先に変えられていたので、消さなかった。
@@ -99,7 +105,7 @@ export const changeSchema: z.ZodType<Change> = z.discriminatedUnion('op', [
  */
 export type SyncResult = { readonly kind: string; readonly id: string } & (
   | { readonly outcome: 'applied'; readonly fieldSeq: Readonly<Record<string, number>> }
-  | { readonly outcome: 'duplicate'; readonly item: ServerItem | null }
+  | { readonly outcome: 'duplicate'; readonly held: boolean; readonly item: ServerItem | null }
   | {
       readonly outcome: 'conflict';
       readonly fieldSeq: Readonly<Record<string, number>>;
@@ -121,7 +127,7 @@ export type InvalidWhy = 'kind' | 'shape' | 'partial' | 'frozen' | 'size';
 const resultHead = { kind: kindNameSchema, id: itemIdSchema };
 export const syncResultSchema: z.ZodType<SyncResult> = z.discriminatedUnion('outcome', [
   z.strictObject({ ...resultHead, outcome: z.literal('applied'), fieldSeq: seqTableSchema }),
-  z.strictObject({ ...resultHead, outcome: z.literal('duplicate'), item: serverItemSchema.nullable() }),
+  z.strictObject({ ...resultHead, outcome: z.literal('duplicate'), held: z.boolean(), item: serverItemSchema.nullable() }),
   z.strictObject({
     ...resultHead,
     outcome: z.literal('conflict'),
@@ -179,6 +185,8 @@ export const syncRequestSchema: z.ZodType<SyncRequest> = z
  *   - `why` が `epoch`：写しの世代が違う（サーバーを前の時点に戻した・写しを作り直した）。
  *     `restoredAt` は、端末が見てきたものと、いまのサーバーが、そこまでは同じだと言える番号。
  *   - `why` が `purged`：長く離れていて、消した印が、もう無い（`restoredAt` は、使わない）。
+ *   - `held`：要求が、前に受けた送りの送り直しなら、変更ごとの、前に受けたとき、その1件が、サーバーにあったか。
+ *     そうでなければ、空（端末は、返事を受けていない「作る」が、入っていたのかを、これで知る）。
  * - `reload`：データの形の版が違う。何も入れていない。
  */
 export type SyncResponse =
@@ -196,6 +204,7 @@ export type SyncResponse =
       readonly why: 'epoch' | 'purged';
       readonly epoch: string;
       readonly restoredAt: number;
+      readonly held: readonly boolean[];
     }
   | { readonly status: 'reload' };
 
@@ -214,9 +223,42 @@ export const syncResponseSchema: z.ZodType<SyncResponse> = z.discriminatedUnion(
     why: z.enum(['epoch', 'purged']),
     epoch: epochSchema,
     restoredAt: seqSchema,
+    held: z.array(z.boolean()).max(SYNC_LIMITS.requestChanges),
   }),
   z.strictObject({ status: z.literal('reload') }),
 ]);
+
+/**
+ * 値の入れ子が、決めた深さまでか。
+ * 深すぎる値は、形の確かめ（入れ子をたどる）そのものを止めてしまうので、確かめの前に断る。
+ */
+export function withinDepth(value: unknown, limit: number): boolean {
+  let layer: unknown[] = [value];
+  for (let depth = 0; layer.length > 0; depth++) {
+    if (depth > limit) return false;
+    const next: unknown[] = [];
+    for (const one of layer) {
+      if (typeof one !== 'object' || one === null) continue;
+      for (const inner of Object.values(one)) next.push(inner);
+    }
+    layer = next;
+  }
+  return true;
+}
+
+/** 受け取った要求を、確かめて読む。合わなければ、null（サーバーの入れ物は、これを通してから、`gate` へ渡す）。 */
+export function readRequest(body: unknown): SyncRequest | null {
+  if (!withinDepth(body, SYNC_LIMITS.depth)) return null;
+  const parsed = syncRequestSchema.safeParse(body);
+  return parsed.success ? parsed.data : null;
+}
+
+/** 受け取った答えを、確かめて読む。合わなければ、null（端末の入れ物は、これを通してから、`applyResponse` へ渡す）。 */
+export function readResponse(body: unknown): SyncResponse | null {
+  if (!withinDepth(body, SYNC_LIMITS.depth)) return null;
+  const parsed = syncResponseSchema.safeParse(body);
+  return parsed.success ? parsed.data : null;
+}
 
 /** 1件の名前（種類と ID）。種類の名前は `/` を含まないので、1通りに戻せる。 */
 export function itemKey(kind: string, id: string): string {

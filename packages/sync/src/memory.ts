@@ -43,7 +43,11 @@ export function newMemoryServer(epoch: string): MemoryServer {
   return { meta: newServerMeta(epoch), items: new Map() };
 }
 
-/** 端末からの要求を、1つ受ける。`device` は、ログインから分かる、端末の名前（要求の中身からは、取らない）。 */
+/**
+ * 端末からの要求を、1つ受ける。`device` は、ログインから分かる、端末の名前（要求の中身からは、取らない）。
+ * `request` は、`readRequest` を通したもの（本物の入れ物は、受け取った本文を、まず `readRequest` に通す）。
+ * `pullBytes` は、試験が、返す分を小さく区切るときにだけ渡す。
+ */
 export function serve(
   kinds: SyncKinds,
   server: MemoryServer,
@@ -51,14 +55,15 @@ export function serve(
   request: SyncRequest,
   now: number,
   quota: SyncQuota,
+  pullBytes?: number,
 ): { readonly server: MemoryServer; readonly response: SyncResponse } {
-  const refused = gate(server.meta, request);
+  const refused = gate(server.meta, device, request);
   if (refused !== null) return { server, response: refused };
   const applied = applyBatch(kinds, server.meta, server.items, device, request, now, quota);
   const items = new Map(server.items);
   for (const item of applied.written) items.set(itemKey(item.kind, item.id), item);
   const after = [...items.values()].filter((item) => item.seq > request.cursor).sort((a, b) => a.seq - b.seq);
-  const page = pageRows(after, true, request.cursor, applied.meta.seq);
+  const page = pageRows(after, true, request.cursor, applied.meta.seq, pullBytes);
   return { server: { meta: applied.meta, items }, response: respond(applied, page) };
 }
 

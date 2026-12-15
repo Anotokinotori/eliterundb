@@ -33,6 +33,7 @@ import {
  *   `-` と `*` の両方は、消してから作り直した（消すのを先に送り、それが済んでから、作り直したものを送る）。
  * - `known`：サーバーに、この1件がある（あった）と分かっている。
  * - `rejected`：サーバーが断った理由。本人が直すまで、送らない。
+ * - `over`：保存量の上限で、入らなかった。空きができるまで、ほかの変更の後ろに回す（画面は、どの1件が入っていないかを言える）。
  * - `pass`：全部を受け取り直したとき、何回目で見たか。
  */
 export interface DeviceItem {
@@ -44,6 +45,7 @@ export interface DeviceItem {
   readonly dirty: readonly string[];
   readonly known: boolean;
   readonly rejected: InvalidWhy | null;
+  readonly over: boolean;
   readonly pass: number;
 }
 
@@ -153,30 +155,30 @@ export function writeLocal(
   value: JsonObject,
 ): DeviceItem {
   if (item === undefined) {
-    return { kind: name, id, value, seq: 0, own: {}, dirty: [WHOLE], known: false, rejected: null, pass: 0 };
+    return { kind: name, id, value, seq: 0, own: {}, dirty: [WHOLE], known: false, rejected: null, over: false, pass: 0 };
   }
   if (item.value === null) {
     // 名前が中身で決まる種類（取り込み直せるもの・合わせるもの）は、消してから作り直すと、別のもの。
     // 消したことをサーバーがまだ受けていなければ、消すのを先に送る（前の中身と、比べも合わせもしない）。
     // ほかの種類は、消したのを取り消した（ごみ箱から戻した）ものとして、丸ごとを送る。
     const anew = (kind.rule === 'observed' || kind.rule === 'merged') && item.known && item.dirty.includes(DELETED);
-    return { ...item, value, dirty: anew ? [DELETED, WHOLE] : [WHOLE], rejected: null };
+    return { ...item, value, dirty: anew ? [DELETED, WHOLE] : [WHOLE], rejected: null, over: false };
   }
   if (kind.rule !== 'fields' || item.dirty.includes(WHOLE)) {
     if (sameJson(item.value, value)) return item;
-    return { ...item, value, dirty: item.dirty.includes(DELETED) ? [DELETED, WHOLE] : [WHOLE], rejected: null };
+    return { ...item, value, dirty: item.dirty.includes(DELETED) ? [DELETED, WHOLE] : [WHOLE], rejected: null, over: false };
   }
   const before = item.value;
   const changed = names(before, value).filter((field) => !sameField(fieldOf(before, field), fieldOf(value, field)));
   if (changed.length === 0) return item;
-  return { ...item, value, dirty: [...new Set([...item.dirty, ...changed])], rejected: null };
+  return { ...item, value, dirty: [...new Set([...item.dirty, ...changed])], rejected: null, over: false };
 }
 
 /** 手元で、1件を消す。中身は、ごみ箱へ。 */
 export function removeLocal(item: DeviceItem): Step {
   if (item.value === null) return only(item);
   return {
-    item: { ...item, value: null, dirty: [DELETED], rejected: null },
+    item: { ...item, value: null, dirty: [DELETED], rejected: null, over: false },
     effects: [{ type: 'trash', kind: item.kind, id: item.id, value: item.value, why: 'here' }],
   };
 }
@@ -197,23 +199,32 @@ function changeOf(kind: SyncKind, item: DeviceItem): Change {
 }
 
 /**
- * 送る順。入れ物が、どの順で読んで渡しても、同じ送りになる。
+ * 送る順に並べる。入れ物が、どの順で読んで渡しても、同じ送りになる。
  * 1. 消す変更が、先（保存量の上限に達していても、消す変更は入る。入らない変更の後ろで待たせると、空きを作れなくなる）。
- * 2. 種類の表の順（指される種類が、先）。
- * 3. ID の順。
+ * 2. 上限で入らなかった1件は、後ろ（先に並べると、ほかの変更が、ずっと送られない）。その中では、小さいものが先（空きに、入りやすい）。
+ * 3. 種類の表の順（指される種類が、先）。
+ * 4. ID の順。
  */
-function sendOrder(kinds: SyncKinds): (a: DeviceItem, b: DeviceItem) => number {
+function inSendOrder(kinds: SyncKinds, dirty: readonly DeviceItem[]): DeviceItem[] {
   const names = Object.keys(kinds);
-  const rank = (item: DeviceItem): number => (item.value === null || item.dirty.includes(DELETED) ? 0 : 1);
-  return (a, b) =>
-    rank(a) - rank(b) || names.indexOf(a.kind) - names.indexOf(b.kind) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const deletes = (item: DeviceItem): boolean => item.value === null || item.dirty.includes(DELETED);
+  const rank = (item: DeviceItem): number => (deletes(item) ? 0 : item.over ? 2 : 1);
+  const sizes = new Map(dirty.map((item) => [item, item.over && item.value !== null ? jsonSize(item.value) : 0]));
+  const size = (item: DeviceItem): number => (rank(item) === 2 ? (sizes.get(item) ?? 0) : 0);
+  return [...dirty].sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      size(a) - size(b) ||
+      names.indexOf(a.kind) - names.indexOf(b.kind) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
 }
 
 /**
  * 次に送る送りを作る。`dirty` は、`dirty` が空でない1件（入れ物が選ぶ）。
  * - 返事を受けていない送りがあれば、作らない（同じ送りを、送り直す）。全部を受け取り直している途中も、作らない。
  * - サーバーが断った1件は、本人が直すまで、送らない。
- * - 送る順は、`sendOrder`（渡された順に、よらない）。
+ * - 送る順は、`inSendOrder`（渡された順に、よらない）。
  * - サーバーに無いものを消しても、送らない。`drop` は、その、覚えを消してよい1件。
  */
 export function buildOutbox(
@@ -225,7 +236,7 @@ export function buildOutbox(
   const changes: Change[] = [];
   const drop: DeviceItem[] = [];
   let size = 0;
-  for (const item of [...dirty].sort(sendOrder(kinds))) {
+  for (const item of inSendOrder(kinds, dirty)) {
     const kind = kindOf(kinds, item.kind);
     if (kind === undefined || item.rejected !== null || item.dirty.length === 0) continue;
     if (item.value === null && !item.known) {
@@ -294,7 +305,7 @@ function credit(kind: SyncKind, item: DeviceItem, change: Change, fieldSeq: Read
 }
 
 function fresh(row: ServerItem, pass: number): DeviceItem {
-  return { kind: row.kind, id: row.id, value: row.value, seq: row.seq, own: {}, dirty: [], known: true, rejected: null, pass };
+  return { kind: row.kind, id: row.id, value: row.value, seq: row.seq, own: {}, dirty: [], known: true, rejected: null, over: false, pass };
 }
 
 function lose(item: DeviceItem, next: DeviceItem, lost: JsonObject, whole: boolean): Step {
@@ -386,11 +397,11 @@ function mergeWhole(kind: SyncKind, item: DeviceItem, next: DeviceItem, mine: Js
   return seqOf(row.fieldSeq, WHOLE) <= knows(item, WHOLE) ? only(next) : lose(item, taken, mine, true);
 }
 
-/** 送るものが無くなった1件には、直すものも無い。 */
+/** 送るものが無くなった1件には、直すものも、入るのを待つものも無い。 */
 function cleared(step: Step): Step {
   const after = step.item;
-  return after !== null && after.dirty.length === 0 && after.rejected !== null
-    ? { ...step, item: { ...after, rejected: null } }
+  return after !== null && after.dirty.length === 0 && (after.rejected !== null || after.over)
+    ? { ...step, item: { ...after, rejected: null, over: false } }
     : step;
 }
 
@@ -490,6 +501,12 @@ function creditSame(kind: SyncKind, item: DeviceItem, change: Change, server: Se
 
 /** 送った変更1つへの、サーバーの答えを、手元の1件に書く。 */
 export function settle(kind: SyncKind, item: DeviceItem, change: Change, result: SyncResult, pass: number): Step {
+  // 上限で入らなかった印は、次に上限で断られるまで、付けない。
+  const step = answer(kind, item.over ? { ...item, over: false } : item, change, result, pass);
+  return cleared(step);
+}
+
+function answer(kind: SyncKind, item: DeviceItem, change: Change, result: SyncResult, pass: number): Step {
   switch (result.outcome) {
     case 'applied':
       return only(credit(kind, item, change, result.fieldSeq));
@@ -508,10 +525,14 @@ export function settle(kind: SyncKind, item: DeviceItem, change: Change, result:
         const credited = creditSame(kind, item, change, result.item);
         return credited === null ? only(null) : receive(kind, credited, result.item, pass);
       }
-      // サーバーに無い。消す変更なら、済んでいる。入れる変更なら、入っていないので、送り直す。
-      return only(change.op === 'delete' ? credit(kind, item, change, {}) : item);
+      // サーバーに無い。消す変更なら、済んでいる。
+      if (change.op === 'delete') return only(credit(kind, item, change, {}));
+      // 入れる変更。前に受けたときには、サーバーにあったのなら、そのあとで消されて、消した印も掃除されている
+      // （消されたことを知らない手元の1件では、戻さない）。無かったのなら、入っていないので、送り直す。
+      return result.held ? absent(item) : only(item);
     case 'quota':
-      return only(item);
+      // 送ったあとで、本人が直していれば、直したものを、ふつうの順で送る。
+      return only(stillAsSent(item, change) ? { ...item, over: true } : item);
     case 'invalid':
       // 送ったあとで、本人が直していれば、直したものを送る。
       if (!stillAsSent(item, change)) return only(item);
@@ -531,7 +552,7 @@ function readable(kinds: SyncKinds, row: ServerItem): boolean {
 /**
  * サーバーの答えを、手元に合わせた結果。
  * - `items`：変わった1件（名前は `itemKey`）。null は、手元の覚えを消す。
- * - `rebaseAt`：null でなければ、手元の全部の1件に `rebase` を当てる（世代が変わった）。
+ * - `rebaseAt`：null でなければ、`items` を入れたあとで、手元の全部の1件に `rebase` を当てる（世代が変わった）。
  * - `sweep`：真なら、全部を受け取り終えた。手元の全部の1件に `sweepAbsent` を当ててから、台帳を `finishFullPull` に替える。
  * 入れ物は、これらを、1回の書き込みで入れる。
  */
@@ -565,21 +586,39 @@ export function applyResponse(
     return nothing;
   }
   if (response.status === 'reload') return { ...nothing, effects: [{ type: 'reload' }] };
+  const changes = pending?.changes ?? [];
   if (response.status === 'resync') {
-    // 何も入っていない。送りは、たたむ（手元の変更は、`dirty` に残っている）。全部を受け取り直して、見比べる。
+    // 今回は、何も入っていない。送りは、たたむ（手元の変更は、`dirty` に残っている）。全部を受け取り直して、見比べる。
+    // 送り直しだったのなら、前に受けたときにサーバーにあった1件は、「サーバーにあった」と覚える
+    // （受け取り直して、無ければ、消されている。覚えないと、消されたものを、新しいものとして作り直してしまう）。
+    const known = new Map<string, DeviceItem | null>();
+    if (response.held.length === changes.length) {
+      changes.forEach((change, index) => {
+        const key = itemKey(change.kind, change.id);
+        const item = items.get(key);
+        if (response.held[index] === true && item !== undefined && !item.known) known.set(key, { ...item, known: true });
+      });
+    }
     const pass = meta.pass + 1;
     return {
       ...nothing,
       meta: { ...meta, epoch: response.epoch, cursor: 0, pending: null, full: true, pass },
+      items: known,
       rebaseAt: response.why === 'epoch' ? response.restoredAt : null,
     };
   }
 
-  const changes = pending?.changes ?? [];
   if (response.results.length !== changes.length) return nothing;
   // サーバーから来た1件は、種類の形の確かめを通ったものだけを使う（DK-0035）。1つでも通らなければ、その答えは、使わない。
   const received = [...response.rows, ...response.results.flatMap((result) => ('item' in result && result.item !== null ? [result.item] : []))];
   if (!received.every((row) => readable(kinds, row))) return { ...nothing, effects: [{ type: 'unreadable' }] };
+
+  // 全部を受け取り直している途中で、サーバーが、まだ受け取っていない番号の、消した印を掃除した。この回で、もう受け取った1件が、
+  // そのあとで消されて、印も掃除されたのかもしれない（続きには、もう出てこない）。この答えは使わず、最初から、受け取り直す。
+  // （この回の最初の答えで、掃除した番号を覚える。もう受け取った番号までの印は、掃除される前に、受け取っている。）
+  if (meta.full && request.cursor > 0 && response.purged > Math.max(meta.purged, request.cursor)) {
+    return { ...nothing, meta: { ...meta, cursor: 0, purged: response.purged, pass: meta.pass + 1 } };
+  }
 
   const state = new Map<string, DeviceItem | null>();
   const effects: DeviceEffect[] = response.status === 'quota' ? [{ type: 'quota' }] : [];
@@ -627,11 +666,15 @@ export function rebase(item: DeviceItem, restoredAt: number): DeviceItem {
   // 消してから作り直そうとしていたものは、そのまま（戻したサーバーに、前の中身が残っていても、消すのを先に送る）。
   const whole = item.dirty.includes(DELETED) ? [DELETED, WHOLE] : [WHOLE];
   if (item.seq > restoredAt) {
-    return { ...item, seq: restoredAt, own: {}, dirty: whole, known: false, rejected: null };
+    return { ...item, seq: restoredAt, own: {}, dirty: whole, known: false, rejected: null, over: false };
   }
   const known = item.seq > 0 || Object.keys(kept).length > 0;
   const fields = lost.filter((field) => field !== DELETED);
-  const dirty = !known || fields.includes(WHOLE) || item.dirty.includes(WHOLE) ? whole : [...new Set([...item.dirty, ...fields])];
+  const resent = [...new Set([...item.dirty, ...fields])];
+  // 送り直す項目が、中身の全部に及ぶなら、丸ごとを送る。消されていたものを作り直していて、戻したサーバーには、
+  // 消した印しか無いことがある（項目ごとの送りでは、1件を作れない）。
+  const all = Object.keys(item.value).every((field) => resent.includes(field));
+  const dirty = !known || all || fields.includes(WHOLE) || item.dirty.includes(WHOLE) ? whole : resent;
   return { ...item, own: kept, dirty, known };
 }
 
