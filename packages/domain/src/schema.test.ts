@@ -90,6 +90,15 @@ describe('短い名前', () => {
     expectFails(label, ['', 'abcdef', 'あいうえおか', null, undefined, 1]);
   });
 
+  it('長さは、符号位置で数える（絵文字の1つは、1文字）', () => {
+    expectPasses(label, ['abcd😀', '😀'.repeat(5), '👨\u200D👩\u200D👧']);
+    expectFails(label, ['abcde😀', '😀'.repeat(6), '👨\u200D👩\u200D👧\u200D👦']);
+  });
+
+  it('行と段落の区切り・対になっていないサロゲートを断る', () => {
+    expectFails(label, ['a\u2028b', 'a\u2029b', 'a\uD800', '\uDC00a', 'a\uD83Db']);
+  });
+
   it('前後の空白と、制御文字を断る', () => {
     expectFails(label, [' ', ' a', 'a ', '　a', 'a　', '﻿a', '\ta', 'a\nb', 'a\r\nb', 'a\u0000b', 'a\u001Fb', 'a\u007Fb', 'a\u0085b']);
   });
@@ -202,6 +211,8 @@ describe('ルート・版・下書き', () => {
     expectFails(routeVersionSchema, [
       { id: ID.a, route: ID.b, createdAt: CREATED, stops },
       { ...version, parent: 'x' },
+      // 自分を、前の版にしない。
+      { ...version, parent: ID.a },
       { ...version, route: null },
       { ...version, createdAt: 0 },
       { ...version, stops: null },
@@ -276,8 +287,9 @@ describe('区切り', () => {
 describe('タイム', () => {
   it('総タイムだけと、区切りつき（0個も）を通す', () => {
     expectPasses(runTimingSchema, [
-      { kind: 'total', totalMs: 0 },
+      { kind: 'total', totalMs: 1 },
       { kind: 'total', totalMs: DAY_MS - 1 },
+      timing(1),
       timing(100_000),
       timing(100_000, [30_000, 4_000], [70_000, 'manual'], [90_000, null]),
     ]);
@@ -286,11 +298,17 @@ describe('タイム', () => {
       { kind: 'splits', totalMs: 100_000 },
       { kind: 'lap', totalMs: 100_000 },
       { kind: 'total', totalMs: DAY_MS },
+      { kind: 'total', totalMs: 0 },
+      timing(0),
     ]);
   });
 
-  it('区切りは時の順で、始めた時から止めた時までの中（両端を含む）', () => {
-    expectPasses(runTimingSchema, [timing(100_000, [0, null], [50_000, null], [100_000, null])]);
+  it('区切りは時の順で、始めた時と止めた時のあいだ（両端と、同じ時の2つを断る。どの区間も1ミリ秒以上）', () => {
+    expectPasses(runTimingSchema, [timing(100_000, [1, null], [2, null], [50_000, null], [99_999, null])]);
+    expect(failedAt(runTimingSchema, timing(100_000, [0, null], [50_000, null]))).toEqual(['splits.0.at']);
+    expect(failedAt(runTimingSchema, timing(100_000, [50_000, null], [100_000, null]))).toEqual(['splits.1.at']);
+    expect(failedAt(runTimingSchema, timing(100_000, [50_000, null], [50_000, 'manual']))).toEqual(['splits.1.at']);
+    expect(failedAt(runTimingSchema, timing(1, [1, null]))).toEqual(['splits.0.at']);
     expect(failedAt(runTimingSchema, timing(100_000, [50_000, null], [49_999, null]))).toEqual(['splits.1.at']);
     expect(failedAt(runTimingSchema, timing(100_000, [10_000, null], [60_000, null], [20_000, null]))).toEqual(['splits.2.at']);
     expect(failedAt(runTimingSchema, timing(100_000, [50_000, null], [100_001, null]))).toEqual(['splits.1.at']);
@@ -310,8 +328,8 @@ describe('タイム', () => {
 
   it('区切りは、上限ちょうどまで', () => {
     const marks = (count: number) => Array.from({ length: count }, (_, index) => [index + 1, null] as const);
-    expectPasses(runTimingSchema, [timing(RUN_LIMITS.splits, ...marks(RUN_LIMITS.splits))]);
-    expect(failedAt(runTimingSchema, timing(RUN_LIMITS.splits + 1, ...marks(RUN_LIMITS.splits + 1)))).toEqual(['splits']);
+    expectPasses(runTimingSchema, [timing(RUN_LIMITS.splits + 1, ...marks(RUN_LIMITS.splits))]);
+    expect(failedAt(runTimingSchema, timing(RUN_LIMITS.splits + 2, ...marks(RUN_LIMITS.splits + 1)))).toEqual(['splits']);
   });
 });
 
@@ -375,14 +393,29 @@ describe('実走', () => {
     ]);
   });
 
+  it('時刻を持つのは、PC の計測だけ（動画の取り込みと、手で入れた実走は、持たない）', () => {
+    const total = { kind: 'total', totalMs: 100_000 };
+    expectPasses(runSchema, [run, { ...run, source: 'video', startedAt: null }, { ...run, source: 'manual', startedAt: null, timing: total }]);
+    expect(failedAt(runSchema, { ...run, startedAt: null })).toEqual(['startedAt']);
+    expect(failedAt(runSchema, { ...run, source: 'video' })).toEqual(['startedAt']);
+    expect(failedAt(runSchema, { ...run, source: 'manual', timing: total })).toEqual(['startedAt']);
+  });
+
+  it('幅の外の時刻は、投げずに断る', () => {
+    for (const startedAt of [Number.MAX_SAFE_INTEGER, 9e15, -9e15, 1e300, 8.64e15, -1, 0]) {
+      // 問題は、時刻の項目にだけ出る（1つの値に、2つ出ることもある）。
+      expect([...new Set(failedAt(runSchema, { ...run, startedAt }))], String(startedAt)).toEqual(['startedAt']);
+    }
+  });
+
   it('時刻があれば、日付はその時刻から決まる日付と同じ。時刻が無ければ、日付だけで通す', () => {
     const early = jst('2026-12-15T04:59:59.999');
     const morning = jst('2026-12-15T05:00:00.000');
     expectPasses(runSchema, [
       { ...run, startedAt: early, date: '2026-12-14' },
       { ...run, startedAt: morning, date: '2026-12-15' },
-      { ...run, startedAt: null, date: '2026-12-14' },
-      { ...run, startedAt: null, date: MIN_RUN_DATE },
+      { ...run, source: 'video', startedAt: null, date: '2026-12-14' },
+      { ...run, source: 'video', startedAt: null, date: MIN_RUN_DATE },
     ]);
     expect(failedAt(runSchema, { ...run, startedAt: early, date: '2026-12-15' })).toEqual(['date']);
     expect(failedAt(runSchema, { ...run, startedAt: morning, date: '2026-12-14' })).toEqual(['date']);

@@ -5,6 +5,8 @@
 //   区間を足すと、必ず総タイムになる。
 // - 区切りは、ロードが始まった瞬間（自動）か、本人がキーを押した瞬間（手動）。ロードの長さは、取れたときだけ持つ。
 //   取れなかったものを、実測の値として埋めない。
+// - 総タイムも、どの区間も、1ミリ秒以上。長さ0の区間を作る区切り（始めた時ちょうど・止めた時ちょうど・同じ時に2つ）は、
+//   断る。0 の区間は、速い記録に見えるため。そういう区切りを落とすのは、計る側の仕事。
 // - 実走は、そのとき使ったルートの版を指す。ルート無しの実走（総タイムだけ）もある。
 // - 完走か中断か・鶴観の状態は、止めたあとに本人が確かめたもの。確かめていないものは null で、日付などから決めない。
 import { z } from 'zod';
@@ -12,7 +14,7 @@ import type { Basis } from './basis.ts';
 import { runIdSchema } from './id.ts';
 import { routeVersionRefSchema } from './route.ts';
 import { labelSchema } from './text.ts';
-import { durationMsSchema, epochMsSchema, runDateOf, runDateSchema } from './time.ts';
+import { durationMsSchema, epochMsSchema, isEpochMs, runDateOf, runDateSchema } from './time.ts';
 
 /** 入れられる大きさの上限。壊れた値や、大きすぎる値を止めるための幅で、製品の決まりではない。 */
 export const RUN_LIMITS = { splits: 1000, cycleLength: 16 } as const;
@@ -31,6 +33,9 @@ export const splitSchema = z
   .refine((split) => split.by === 'load' || split.loadMs === null, { path: ['loadMs'] });
 export type Split = z.infer<typeof splitSchema>;
 
+/** 総タイム。1ミリ秒以上。 */
+const totalMsSchema = durationMsSchema.refine((ms) => ms >= 1);
+
 /**
  * タイム。
  * - `total`：総タイムだけ。区切りは取っていない。
@@ -38,20 +43,20 @@ export type Split = z.infer<typeof splitSchema>;
  */
 export const runTimingSchema = z
   .discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('total'), totalMs: durationMsSchema }),
+    z.strictObject({ kind: z.literal('total'), totalMs: totalMsSchema }),
     z.strictObject({
       kind: z.literal('splits'),
-      totalMs: durationMsSchema,
+      totalMs: totalMsSchema,
       splits: z.array(splitSchema).max(RUN_LIMITS.splits),
     }),
   ])
   .superRefine((timing, context) => {
     if (timing.kind !== 'splits') return;
     timing.splits.forEach((split, index) => {
-      // 区切りは、始めた時から止めた時までの中に、時の順に並ぶ。ロードは、次の区切り（最後は、止めた時）までに終わる。
+      // 区切りは、始めた時と止めた時のあいだに、時の順に、重ならずに並ぶ。ロードは、次の区切り（最後は、止めた時）までに終わる。
       const previous = timing.splits[index - 1]?.at ?? 0;
       const next = timing.splits[index + 1]?.at ?? timing.totalMs;
-      if (split.at < previous || split.at > timing.totalMs) {
+      if (split.at <= previous || split.at >= timing.totalMs) {
         context.addIssue({ code: 'custom', path: ['splits', index, 'at'], message: 'out of order' });
       } else if (split.loadMs !== null && split.at + split.loadMs > next) {
         context.addIssue({ code: 'custom', path: ['splits', index, 'loadMs'], message: 'overlaps the next split' });
@@ -77,7 +82,7 @@ export type TsurumiCheck = z.infer<typeof tsurumiCheckSchema>;
 /**
  * 実走。
  * - `date`：実走の日付（日本時間の朝5時で切り替わる）。`startedAt` があれば、そこから決まる日付と同じ。
- * - `startedAt`：タイマーを始めた時刻。日付しか分からない実走（動画の取り込み・手で入れたもの）は null。
+ * - `startedAt`：タイマーを始めた時刻。PC の計測は、必ず持つ。動画の取り込みと、手で入れた実走は、日付しか分からないので null。
  * - `route`：使ったルートの版。ルート無しは null。
  * - `outcome`：完走（`finished`）か、中断（`interrupted`）。中断は、集計に入れない。
  * - `source`：タイムの取り方。`live` は PC の計測、`video` は動画に打った印のあいだ、`manual` は手で入れた総タイム。
@@ -94,7 +99,11 @@ export const runSchema = z
     timing: runTimingSchema,
     tsurumi: tsurumiCheckSchema.nullable(),
   })
-  .refine((run) => run.startedAt === null || run.date === runDateOf(run.startedAt), { path: ['date'] })
+  .refine((run) => (run.source === 'live') === (run.startedAt !== null), { path: ['startedAt'] })
+  // 幅の外の時刻は、上の項目の確かめが断る。ここでは、日付を出せる時刻のときだけ比べる。
+  .refine((run) => run.startedAt === null || !isEpochMs(run.startedAt) || run.date === runDateOf(run.startedAt), {
+    path: ['date'],
+  })
   // 手で入れた実走には、計った区切りは無い。
   .refine((run) => run.source !== 'manual' || run.timing.kind === 'total', { path: ['timing'] });
 export type Run = z.infer<typeof runSchema>;

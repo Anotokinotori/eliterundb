@@ -20,6 +20,8 @@ import {
 } from './time.ts';
 
 const SEED = 0x5eed_2026;
+/** 2026-12-15 の、日本時間の21時。 */
+const STARTED_AT = Date.parse('2026-12-15T21:00:00+09:00');
 const ROUNDS = 1000;
 
 interface Random {
@@ -65,10 +67,11 @@ function randomMarks(random: Random, maxLength: number): Mark[] {
 
 /** 区切りつきのタイムの入力。区切りは、時の順で、ロードは次の区切りまでに終わる。 */
 function randomTiming(random: Random, count = random.int(0, 40)) {
-  const totalMs = random.chance(0.1) ? random.pick([0, 1, DAY_MS - 1]) : random.int(0, DAY_MS - 1);
+  // 総タイムは、区切りが全部入る長さ（区切りは、始めた時と止めた時のあいだに、重ならずに並ぶ）。
+  const drawn = random.chance(0.1) ? random.pick([1, 2, DAY_MS - 1]) : random.int(1, DAY_MS - 1);
+  const totalMs = Math.max(drawn, count + 1);
   const ats = new Set<number>();
-  const wanted = Math.min(count, totalMs + 1);
-  while (ats.size < wanted) ats.add(random.chance(0.05) ? random.pick([0, totalMs]) : random.int(0, totalMs));
+  while (ats.size < count) ats.add(random.chance(0.05) ? random.pick([1, totalMs - 1]) : random.int(1, totalMs - 1));
   const sorted = [...ats].toSorted((a, b) => a - b);
   const splits = sorted.map((at, index) => {
     const room = (sorted[index + 1] ?? totalMs) - at;
@@ -84,7 +87,7 @@ function runInput(timing: object, on: RouteVersion | null) {
   return {
     id: newId<RunId>(),
     date: '2026-12-15',
-    startedAt: null,
+    startedAt: STARTED_AT,
     route: on === null ? null : { route: on.route, version: on.id },
     outcome: 'finished',
     source: 'live',
@@ -114,13 +117,13 @@ describe('でたらめな区切り', () => {
     });
   });
 
-  it('計った区間は 0 以上の整数で、足すと必ず総タイムになる', () => {
+  it('計った区間は 1 以上の整数で、足すと必ず総タイムになる', () => {
     rounds(SEED + 1, (random, round) => {
       const run = runSchema.parse(runInput(randomTiming(random), null));
       const lengths = measuredSegments(run.timing);
       if (run.timing.kind !== 'splits' || lengths === null) throw new Error(round);
       expect(lengths.length, round).toBe(run.timing.splits.length + 1);
-      for (const ms of lengths) expect(Number.isInteger(ms) && ms >= 0, `${round}：${ms}`).toBe(true);
+      for (const ms of lengths) expect(Number.isInteger(ms) && ms >= 1, `${round}：${ms}`).toBe(true);
       expect(lengths.reduce((sum, ms) => sum + ms, 0), round).toBe(run.timing.totalMs);
     });
   });
@@ -153,7 +156,7 @@ describe('でたらめな区切り', () => {
     });
   });
 
-  it('区間を対応させられたら、秒/体は 0 以上。区間ベストの合計は、どの完走の総タイムも越えない', () => {
+  it('区間を対応させられたら、秒/体は 0 より大きい。区間ベストの合計は、どの完走の総タイムも越えない', () => {
     rounds(SEED + 3, (random, round) => {
       const count = random.int(0, 8);
       const on = versionWithSegments(random, count + 1);
@@ -164,7 +167,7 @@ describe('でたらめな区切り', () => {
       for (const run of runs) {
         const paces = segmentPaces(run, on);
         if (!paces.has) continue;
-        for (const pace of paces.value) if (pace.has) expect(pace.value >= 0, round).toBe(true);
+        for (const pace of paces.value) if (pace.has) expect(pace.value > 0, round).toBe(true);
       }
       const best = bestSegments(runs, on);
       const sum = sumOfBestSegments(runs, on);
@@ -188,11 +191,14 @@ describe('でたらめな区切り', () => {
       const next = timing.splits[index + 1]?.at ?? timing.totalMs;
       const previous = timing.splits[index - 1]?.at;
       const changes: ({ at: number } | { loadMs: number })[] = [];
-      // 手動の区切りにロードの長さ・次の区切りに重なるロード・前の区切りより前・止めた時より後。
+      // 手動の区切りにロードの長さ・次の区切りに重なるロード・前の区切り（最初は、始めた時）と同じ時・止めた時と同じ時と、その後。
       if (split.by === 'manual') changes.push({ loadMs: 0 });
       else if (next - split.at + 1 < DAY_MS) changes.push({ loadMs: next - split.at + 1 });
-      if (previous !== undefined && previous > 0) changes.push({ at: previous - 1 });
-      if (index === timing.splits.length - 1 && timing.totalMs < DAY_MS - 1) changes.push({ at: timing.totalMs + 1 });
+      changes.push({ at: previous ?? 0 });
+      if (index === timing.splits.length - 1) {
+        changes.push({ at: timing.totalMs });
+        if (timing.totalMs < DAY_MS - 1) changes.push({ at: timing.totalMs + 1 });
+      }
       expect(changes.length, round).toBeGreaterThan(0);
       for (const change of changes) {
         const splits = timing.splits.map((item, at) => (at === index ? { ...item, ...change } : item));

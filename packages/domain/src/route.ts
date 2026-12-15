@@ -60,13 +60,15 @@ export const routeSchema = z.strictObject({
 export type Route = z.infer<typeof routeSchema>;
 
 /** ルートの版。作ったら変えない。`parent` は、もとにした、同じルートの前の版（最初の版は null）。 */
-export const routeVersionSchema = z.strictObject({
-  id: routeVersionIdSchema,
-  route: routeIdSchema,
-  parent: routeVersionIdSchema.nullable(),
-  createdAt: epochMsSchema,
-  stops: routeStopsSchema,
-});
+export const routeVersionSchema = z
+  .strictObject({
+    id: routeVersionIdSchema,
+    route: routeIdSchema,
+    parent: routeVersionIdSchema.nullable(),
+    createdAt: epochMsSchema,
+    stops: routeStopsSchema,
+  })
+  .refine((version) => version.parent !== version.id, { path: ['parent'] });
 export type RouteVersion = z.infer<typeof routeVersionSchema>;
 
 /**

@@ -24,6 +24,11 @@ const MAX_EPOCH_MS = Date.UTC(3000, 0, 1) - RUN_DATE_SHIFT_MS - 1;
 export const epochMsSchema = z.int().min(MIN_EPOCH_MS).max(MAX_EPOCH_MS).brand<'EpochMs'>();
 export type EpochMs = z.infer<typeof epochMsSchema>;
 
+/** 扱う幅の中の時刻か。確かめの途中（幅の外の値が来うる所）で、下の関数を呼ぶ前に使う。 */
+export function isEpochMs(value: number): value is EpochMs {
+  return Number.isInteger(value) && value >= MIN_EPOCH_MS && value <= MAX_EPOCH_MS;
+}
+
 /** 長さ。ミリ秒。実走1回の中の長さなので、1日より短い。 */
 export const durationMsSchema = z.int().min(0).max(DAY_MS - 1).brand<'DurationMs'>();
 export type DurationMs = z.infer<typeof durationMsSchema>;

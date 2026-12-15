@@ -38,7 +38,9 @@ const notV4: readonly unknown[] = [
   // v4 の印だが、variant が違う
   '0f8fad5b-d9cb-469f-c165-70867728950e',
   '0f8fad5b-d9cb-469f-7165-70867728950e',
-  // 書き方が違う
+  // 書き方が違う（大文字は、同じ ID の別の書き方になるので、断る）
+  '0F8FAD5B-D9CB-469F-A165-70867728950E',
+  '0f8fad5b-d9cb-469f-A165-70867728950e',
   '0f8fad5bd9cb469fa16570867728950e',
   '{0f8fad5b-d9cb-469f-a165-70867728950e}',
   'urn:uuid:0f8fad5b-d9cb-469f-a165-70867728950e',
