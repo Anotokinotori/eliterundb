@@ -28,7 +28,7 @@ await test('別の設定を名指しする引数は、受けない', () => {
   // = の後ろ（値）に c があるだけなら、通す
   assert.deepEqual(invocation(['deploy', '-e=canary'], {}, '/x/wrangler.jsonc').args, ['deploy', '-e=canary', '--config', '/x/wrangler.jsonc']);
   // 1字の名前を、長い書き方で書いた形（--c は、-c と同じに読まれる）と、打ち消す書き方（--no-config）
-  for (const args of [['dev', '--c', 'other.jsonc'], ['dev', '--c=other.jsonc'], ['deploy', '--no-config'], ['deploy', '--no-cwd'], ['deploy', '--noConfig'], ['deploy', '--no-env-file']]) {
+  for (const args of [['dev', '--c', 'other.jsonc'], ['dev', '--c=other.jsonc'], ['deploy', '--no-config'], ['deploy', '--no-cwd'], ['deploy', '--noConfig'], ['deploy', '--no-env-file'], ['deploy', '--no-c'], ['dev', '--no-c']]) {
     assert.throws(() => invocation(args, {}, '/x/wrangler.jsonc'), /受けません|設定のファイル/, args.join(' '));
   }
   // ほかの1字の名前・no で始まるだけの名前は、通す

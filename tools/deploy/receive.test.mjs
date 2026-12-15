@@ -146,6 +146,23 @@ test('リンクがあれば、たどらずに止まる（決めた場所の中�
   if (!ran) t.skip('この場所では、リンクを作れない');
 });
 
+test('受け取るフォルダそのものがリンクなら、止まる', (t) => {
+  const { base, from, root } = make(GOOD);
+  const linked = join(base, 'temp', 'site-link');
+  try {
+    symlinkSync(from, linked, 'junction');
+  } catch {
+    t.skip('この場所では、リンクを作れない');
+    return;
+  }
+  const r = run(['--from', linked, '--root', root]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /受け取ったフォルダが、無いか、フォルダでない/);
+  assert.deepEqual(placed(root), []);
+  // リンクでない、もとのフォルダなら、置ける（止まったのは、リンクのため）。
+  assert.equal(run(['--from', from, '--root', root]).code, 0);
+});
+
 test('写す先が前からあれば、上書きせずに止まる', () => {
   for (const dest of ['apps/web/dist', 'apps/server/dist']) {
     const { from, root } = make(GOOD);

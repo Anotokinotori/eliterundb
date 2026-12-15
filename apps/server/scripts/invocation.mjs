@@ -39,8 +39,9 @@ function refused(arg) {
     // 1字の名前は、短い名前として読まれる（--c は、-c と同じ）。
     if (name.length === 1) return REFUSED_SHORT.includes(name);
     const plain = name.toLowerCase().replace(/[-_]/g, '');
-    // 頭に no を付けた形（--no-config）は、その引数を打ち消す書き方。これも止める。
-    return REFUSED_LONG.has(plain) || (plain.startsWith('no') && REFUSED_LONG.has(plain.slice(2)));
+    // 頭に no を付けた形（--no-config・--no-c）は、その引数を打ち消す書き方。これも止める（1字の名前を打ち消す形も）。
+    const negated = plain.startsWith('no') ? plain.slice(2) : null;
+    return REFUSED_LONG.has(plain) || (negated !== null && (REFUSED_LONG.has(negated) || REFUSED_SHORT.includes(negated)));
   }
   // 短い引数は、まとめて書ける（-ec は、-e と -c）。まとめた中に入っていても、止める。
   if (arg.startsWith('-')) return REFUSED_SHORT.some((c) => arg.slice(1).split('=')[0].includes(c));
