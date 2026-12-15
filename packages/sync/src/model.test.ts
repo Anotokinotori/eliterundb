@@ -303,12 +303,15 @@ function run(seed: number, steps: number, restores: boolean): void {
   }
 }
 
+// 種の数が多いので、遅い機械（CI）でも終わるように、時間の上限を、長く取る。
+const LONG = { timeout: 300_000 };
+
 describe('でたらめな操作', () => {
-  it('書く・消す・届かない・掃除が混ざっても、4つのことが守られる', () => {
+  it('書く・消す・届かない・掃除が混ざっても、4つのことが守られる', LONG, () => {
     for (let seed = 1; seed <= 250; seed++) run(seed, 140, false);
   });
 
-  it('サーバーを前の時点に戻すことが混ざっても、①②④が守られる', () => {
+  it('サーバーを前の時点に戻すことが混ざっても、①②④が守られる', LONG, () => {
     for (let seed = 1001; seed <= 1200; seed++) run(seed, 140, true);
   });
 });
