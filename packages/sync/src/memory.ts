@@ -125,7 +125,10 @@ export function outgoing(
   return { device: { ...device, meta: built.meta, items }, request: requestOf(built.meta) };
 }
 
-/** サーバーの答えを、手元に合わせる。 */
+/**
+ * サーバーの答えを、手元に合わせる。
+ * 全部の1件に当てる手順（世代が変わったときの土台の下げ・受け取り終えたあとの片付け・消したことの覚えの片付け）は、名前の順に回す。
+ */
 export function incoming(
   kinds: SyncKinds,
   device: MemoryDevice,
@@ -138,8 +141,8 @@ export function incoming(
   const effects = [...device.effects, ...reconciled.effects];
   for (const [key, item] of reconciled.items) put(items, key, item);
   const each = (change: (item: DeviceItem) => Step): void => {
-    // 回しているあいだに、同じ名前を書き換える・消すだけなので、写しは作らない。
-    for (const [key, item] of items) {
+    // 名前（種類・ID）の順に回す。本物の入れ物は、キーの順に読むので、ごみ箱に入る順が、同じになる。
+    for (const [key, item] of [...items].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       const step = change(item);
       put(items, key, step.item);
       effects.push(...step.effects);
