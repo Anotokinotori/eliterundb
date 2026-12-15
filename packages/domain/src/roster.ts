@@ -143,7 +143,8 @@ function nearValue(a: StatValue, b: StatValue): boolean {
  * 2つの聖遺物が、読み取りの細かさの差のほかは、同じ値か。
  * - セット・部位・レア度・強化のレベル・効果の種類は、同じでなければならない。
  * - 効果の値は、どれも、画面の1目盛りまでの差なら、同じと見る。サブの効果の並びの順は、問わない。
- * 同じ個体かは、言わない。
+ * 同じキャラが着けている、同じ部位の2つを比べるためのもの。同じ個体かは、言わない。
+ * 着けていない聖遺物や、別のキャラの聖遺物を、値が近いだけで、1つにまとめるのには、使わない。
  */
 export function sameArtifactReading(a: ArtifactPiece, b: ArtifactPiece): boolean {
   return (
