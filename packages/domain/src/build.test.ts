@@ -6,7 +6,10 @@ import {
   artifactLoadoutSchema,
   artifactPieceSchema,
   artifactSetCounts,
+  baseAndTotalSchema,
   characterBuildSchema,
+  characterStateSchema,
+  characterStatsSchema,
   statValueSchema,
   talentLevelsSchema,
   teamSchema,
@@ -15,6 +18,7 @@ import {
 import {
   ARTIFACT_MAX_LEVEL,
   ARTIFACT_SLOTS,
+  BONUS_STATS,
   MAIN_STATS,
   STAT_KEYS,
   SUB_STATS,
@@ -52,7 +56,18 @@ const unknownBuild = {
   constellation: null,
   talents: { normal: null, skill: null, burst: null },
   weapon: null,
+  stats: null,
   artifacts: null,
+};
+const stats = {
+  hp: { base10: 130_000, total10: 205_113 },
+  atk: { base10: 8_470, total10: 21_034 },
+  def: { base10: 7_630, total10: 9_021 },
+  elementalMastery10: 800,
+  critRate10: 702,
+  critDamage10: 1_884,
+  energyRecharge10: 1_130,
+  bonuses: [{ stat: 'pyroDamage', value10: 466 }],
 };
 const fullBuild = {
   character: 'char-a',
@@ -60,6 +75,7 @@ const fullBuild = {
   constellation: 2,
   talents: { normal: 6, skill: 9, burst: 10 },
   weapon: { weapon: 'weapon-a', level: 90, refinement: 1 },
+  stats,
   artifacts: { kind: 'pieces', pieces: [circlet] },
 };
 const loadout = (...pieces: unknown[]) => ({ kind: 'pieces', pieces });
@@ -84,6 +100,7 @@ describe('ゲームのデータの表が付けた名前', () => {
     });
     expect(SUB_STATS).toEqual(['hp', 'hpPercent', 'atk', 'atkPercent', 'def', 'defPercent', 'elementalMastery', 'energyRecharge', 'critRate', 'critDamage']);
     expect(ARTIFACT_MAX_LEVEL).toEqual({ 1: 4, 2: 4, 3: 12, 4: 16, 5: 20 });
+    expect(BONUS_STATS).toEqual(['healingBonus', ...damage]);
     expect(BUILD_LIMITS).toEqual({
       characterLevel: 100,
       constellation: 6,
@@ -91,6 +108,7 @@ describe('ゲームのデータの表が付けた名前', () => {
       weaponLevel: 90,
       refinement: 5,
       statValue10: 999_999,
+      statTotal10: 9_999_999,
       teamMembers: 4,
     });
   });
@@ -297,6 +315,60 @@ describe('キャラ1人の状態', () => {
     counted.reverse();
     for (const entry of counted) entry.count = 5;
     expect(sets).toEqual({ kind: 'sets', sets: [{ set: 'a', count: 2 }, { set: 'b', count: 2 }] });
+  });
+});
+
+describe('キャラの能力値', () => {
+  it('基礎の値と、合わせた値：0 から上限ちょうどまで。合わせた値は、基礎の値より小さくならない', () => {
+    for (const value of [{ base10: 0, total10: 0 }, { base10: 10, total10: 10 }, { base10: 0, total10: BUILD_LIMITS.statTotal10 }]) {
+      passes(baseAndTotalSchema, value);
+    }
+    expect(failedAt(baseAndTotalSchema, { base10: 11, total10: 10 })).toEqual(['total10']);
+    expect(failedAt(baseAndTotalSchema, { base10: -1, total10: 10 })).toEqual(['base10']);
+    expect(failedAt(baseAndTotalSchema, { base10: 0, total10: BUILD_LIMITS.statTotal10 + 1 })).toEqual(['total10']);
+    expect(failedAt(baseAndTotalSchema, { base10: 0.5, total10: 10 })).toEqual(['base10']);
+    fails(baseAndTotalSchema, { base10: 0 });
+    fails(baseAndTotalSchema, { base10: 0, total10: 0, extra: 0 });
+  });
+
+  it('全部の項目を持つ。0 でもよい', () => {
+    passes(characterStatsSchema, stats);
+    passes(characterStatsSchema, { ...stats, elementalMastery10: 0, critRate10: 0, critDamage10: 0, energyRecharge10: 0, bonuses: [] });
+    for (const key of Object.keys(stats)) {
+      const { [key as 'hp']: _dropped, ...rest } = stats;
+      fails(characterStatsSchema, rest);
+    }
+    for (const key of ['elementalMastery10', 'critRate10', 'critDamage10', 'energyRecharge10']) {
+      expect(failedAt(characterStatsSchema, { ...stats, [key]: -1 }), key).toEqual([key]);
+      expect(failedAt(characterStatsSchema, { ...stats, [key]: BUILD_LIMITS.statTotal10 + 1 }), key).toEqual([key]);
+      expect(failedAt(characterStatsSchema, { ...stats, [key]: null }), key).toEqual([key]);
+    }
+    fails(characterStatsSchema, { ...stats, extra: 0 });
+  });
+
+  it('上乗せ：治療と、元素・物理のダメージだけ。同じ種類を2つ持たず、0 を入れない', () => {
+    passes(characterStatsSchema, { ...stats, bonuses: BONUS_STATS.map((stat) => ({ stat, value10: 1 })) });
+    for (const stat of STAT_KEYS.filter((key) => !BONUS_STATS.includes(key))) {
+      expect(failedAt(characterStatsSchema, { ...stats, bonuses: [{ stat, value10: 1 }] }), stat).toEqual(['bonuses']);
+    }
+    const pyro = { stat: 'pyroDamage', value10: 466 };
+    expect(failedAt(characterStatsSchema, { ...stats, bonuses: [pyro, pyro] })).toEqual(['bonuses']);
+    expect(failedAt(characterStatsSchema, { ...stats, bonuses: [{ stat: 'pyroDamage', value10: 0 }] })).toEqual(['bonuses.0.value10']);
+    fails(characterStatsSchema, { ...stats, bonuses: [...BONUS_STATS, 'pyroDamage'].map((stat) => ({ stat, value10: 1 })) });
+    for (const value of [{ ...stats, bonuses: null }, { ...stats, bonuses: [null] }, { ...stats, hp: null }, null, []]) {
+      expect(() => characterStatsSchema.safeParse(value), JSON.stringify(value)).not.toThrow();
+      fails(characterStatsSchema, value);
+    }
+  });
+
+  it('キャラの状態は、能力値を持つか、null。聖遺物のほかの状態だけの形には、聖遺物を入れない', () => {
+    passes(characterBuildSchema, { ...fullBuild, stats: null });
+    expect(failedAt(characterBuildSchema, { ...fullBuild, stats: { ...stats, critRate10: -1 } })).toEqual(['stats.critRate10']);
+    const { artifacts: _artifacts, ...state } = fullBuild;
+    passes(characterStateSchema, state);
+    fails(characterStateSchema, fullBuild);
+    const { stats: _stats, ...withoutStats } = fullBuild;
+    fails(characterBuildSchema, withoutStats);
   });
 });
 

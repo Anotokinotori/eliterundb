@@ -1,6 +1,7 @@
 // どの段でも、知らない項目と、欠けた項目を断る。確かめは、値を書き換えない。JSON を通しても同じ（DK-0035）。
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
+import { artifactScanSchema, characterEquipmentSchema, enteredArtifactSchema, ownedCharacterSchema } from './roster.ts';
 import { routeDraftSchema, routeSchema, routeVersionSchema } from './route.ts';
 import { runSchema } from './run.ts';
 import { jst, run, version } from './testing.ts';
@@ -19,6 +20,28 @@ const STOPS = [
   { kind: 'enemyGroup', at: { map: 'enkanomiya', floor: 'B2', x: 10, y: -8 }, name: null, plannedCount: 0 },
   { kind: 'warp', warp: 'enkanomiya_2', at: { map: 'enkanomiya', floor: 'B2', x: 20, y: -20 }, name: null },
 ];
+
+const PIECE = {
+  set: 'set-a',
+  slot: 'circlet',
+  rarity: 5,
+  level: 20,
+  main: { stat: 'critRate', value10: 311 },
+  subs: [
+    { stat: 'critDamage', value10: 210 },
+    { stat: 'atk', value10: 190 },
+  ],
+};
+const STATS = {
+  hp: { base10: 130_000, total10: 205_113 },
+  atk: { base10: 8_470, total10: 21_034 },
+  def: { base10: 7_630, total10: 9_021 },
+  elementalMastery10: 800,
+  critRate10: 702,
+  critDamage10: 1_884,
+  energyRecharge10: 1_130,
+  bonuses: [{ stat: 'pyroDamage', value10: 466 }],
+};
 
 /** 形ごとの、全部の項目を埋めた見本（確かめを通る、外から来た形のままの値）。 */
 const samples: readonly (readonly [string, z.ZodType, object])[] = [
@@ -58,6 +81,7 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
           constellation: 0,
           talents: { normal: 1, skill: 9, burst: 10 },
           weapon: { weapon: 'weapon-a', level: 90, refinement: 1 },
+          stats: STATS,
           artifacts: {
             kind: 'pieces',
             pieces: [
@@ -75,7 +99,7 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
             ],
           },
         },
-        { character: 'char-b', level: null, constellation: null, talents: { normal: null, skill: null, burst: null }, weapon: null, artifacts: { kind: 'sets', sets: [{ set: 'set-a', count: 4 }] } },
+        { character: 'char-b', level: null, constellation: null, talents: { normal: null, skill: null, burst: null }, weapon: null, stats: null, artifacts: { kind: 'sets', sets: [{ set: 'set-a', count: 4 }] } },
       ],
     },
   ],
@@ -95,6 +119,37 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
       team: null,
     },
   ],
+  [
+    '手持ちのキャラ',
+    ownedCharacterSchema,
+    {
+      character: 'char-a',
+      level: 90,
+      constellation: 0,
+      talents: { normal: 1, skill: 9, burst: 10 },
+      weapon: { weapon: 'weapon-a', level: 90, refinement: 1 },
+      stats: STATS,
+      observedAt: CREATED,
+      origin: 'imported',
+    },
+  ],
+  [
+    'キャラの装備',
+    characterEquipmentSchema,
+    { character: 'char-a', artifacts: { kind: 'pieces', pieces: [PIECE] }, observedAt: CREATED, origin: 'imported' },
+  ],
+  [
+    'スキャンの結果',
+    artifactScanSchema,
+    {
+      observedAt: CREATED,
+      pieces: [
+        { piece: PIECE, equippedBy: 'char-a' },
+        { piece: { ...PIECE, slot: 'flower', main: { stat: 'hp', value10: 47_800 } }, equippedBy: null },
+      ],
+    },
+  ],
+  ['手で入れた聖遺物', enteredArtifactSchema, { id: ID.a, piece: PIECE, observedAt: CREATED }],
 ];
 
 type Path = readonly (string | number)[];

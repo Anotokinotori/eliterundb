@@ -84,5 +84,18 @@ export const SUB_STATS: readonly StatKey[] = [
   'critDamage',
 ];
 
+/** キャラの能力値のうち、割合で出る上乗せ（治療と、元素・物理のダメージ）。 */
+export const BONUS_STATS: readonly StatKey[] = [
+  'healingBonus',
+  'pyroDamage',
+  'hydroDamage',
+  'electroDamage',
+  'cryoDamage',
+  'anemoDamage',
+  'geoDamage',
+  'dendroDamage',
+  'physicalDamage',
+];
+
 /** レア度（★の数）ごとの、強化の上限。 */
 export const ARTIFACT_MAX_LEVEL: Readonly<Record<1 | 2 | 3 | 4 | 5, number>> = { 1: 4, 2: 4, 3: 12, 4: 16, 5: 20 };

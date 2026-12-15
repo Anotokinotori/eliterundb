@@ -5,10 +5,12 @@
 //   2つの持ち方がある。
 // - 効果の値は、ゲームの画面に出る数の10倍の整数で持つ（46.6% は 466、311 は 3110）。足しても、端数が出ない。
 // - 天賦のレベルは、キャラの画面に出る値（凸などで上がった分を含む）。
+// - 能力値は、ゲームから取り込んだ値だけを持つ（ここでは、計算しない）。
 import { z } from 'zod';
 import {
   ARTIFACT_MAX_LEVEL,
   ARTIFACT_SLOTS,
+  BONUS_STATS,
   MAIN_STATS,
   SUB_STATS,
   artifactSetKeySchema,
@@ -18,7 +20,7 @@ import {
   weaponKeySchema,
 } from './game.ts';
 
-/** 上限。`statValue10` は、効果の値（10倍の整数）の上限。 */
+/** 上限。`statValue10` は、効果の値（10倍の整数）の上限。`statTotal10` は、キャラの能力値（10倍の整数）の上限。 */
 export const BUILD_LIMITS = {
   characterLevel: 100,
   constellation: 6,
@@ -26,6 +28,7 @@ export const BUILD_LIMITS = {
   weaponLevel: 90,
   refinement: 5,
   statValue10: 999_999,
+  statTotal10: 9_999_999,
   teamMembers: 4,
 } as const;
 
@@ -132,18 +135,59 @@ export function artifactSetCounts(loadout: ArtifactLoadout): ArtifactSetCount[] 
   return Array.from(counts, ([set, count]) => ({ set, count }));
 }
 
+const statTotalSchema = z.int().min(0).max(BUILD_LIMITS.statTotal10);
+
+/** 基礎の値と、武器・聖遺物などを合わせた値。 */
+export const baseAndTotalSchema = z
+  .strictObject({ base10: statTotalSchema, total10: statTotalSchema })
+  .refine((value) => value.total10 >= value.base10, { path: ['total10'] });
+export type BaseAndTotal = z.infer<typeof baseAndTotalSchema>;
+
 /**
- * キャラ1人の、ある時点の状態。
+ * キャラの能力値。ゲームから取り込んだ値で、武器と聖遺物を着けた、そのときの値。どの値も、画面に出る数の10倍。
+ * - `bonuses`：治療と、元素・物理のダメージの上乗せ。0 のものは、入れない。同じ種類を2つ持たない。
+ */
+export const characterStatsSchema = z
+  .strictObject({
+    hp: baseAndTotalSchema,
+    atk: baseAndTotalSchema,
+    def: baseAndTotalSchema,
+    elementalMastery10: statTotalSchema,
+    critRate10: statTotalSchema,
+    critDamage10: statTotalSchema,
+    energyRecharge10: statTotalSchema,
+    bonuses: z.array(statValueSchema).max(BONUS_STATS.length),
+  })
+  .refine(
+    (stats) => {
+      const kinds = stats.bonuses.map((bonus) => bonus.stat);
+      return kinds.every((kind) => BONUS_STATS.includes(kind)) && new Set(kinds).size === kinds.length;
+    },
+    { path: ['bonuses'] },
+  );
+export type CharacterStats = z.infer<typeof characterStatsSchema>;
+
+/**
+ * キャラ1人の、聖遺物のほかの状態。
  * - `level`・`constellation`（凸の数）・天賦：分からなければ null。
  * - `weapon`：持っている武器。分からなければ null。
- * - `artifacts`：着けている聖遺物。分からなければ null。
+ * - `stats`：能力値。取り込んでいなければ null。手で値を変えたら、null にする（取り込んだ時の値では、なくなるため）。
  */
-export const characterBuildSchema = z.strictObject({
+export const characterStateSchema = z.strictObject({
   character: characterKeySchema,
   level: z.int().min(1).max(BUILD_LIMITS.characterLevel).nullable(),
   constellation: z.int().min(0).max(BUILD_LIMITS.constellation).nullable(),
   talents: talentLevelsSchema,
   weapon: weaponBuildSchema.nullable(),
+  stats: characterStatsSchema.nullable(),
+});
+export type CharacterState = z.infer<typeof characterStateSchema>;
+
+/**
+ * キャラ1人の、ある時点の状態。聖遺物のほかの状態に、着けている聖遺物を足したもの。
+ * - `artifacts`：着けている聖遺物。分からなければ null。
+ */
+export const characterBuildSchema = characterStateSchema.extend({
   artifacts: artifactLoadoutSchema.nullable(),
 });
 export type CharacterBuild = z.infer<typeof characterBuildSchema>;
