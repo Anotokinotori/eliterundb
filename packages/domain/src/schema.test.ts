@@ -114,6 +114,11 @@ describe('短い名前', () => {
     expectFails(wide, ['a\u{E0061}', '\u{1F3F4}\u{E0067}', '\u{1F3F4}\u{E007F}', 'a\u{E0001}', 'a\u034Fb', 'a\uFFF9b', 'a\uFFFF', 'a\u{1FFFE}']);
   });
 
+  it('前の文字に付く文字（結合する印・切る印・つなぐ印）で始まる名前を、断る', () => {
+    expectFails(label, ['\u0301a', '\u200Da', '\u200Ca', '\uFE0Fa', '\u3099か']);
+    expectPasses(label, ['e\u0301', 'か\u3099', 'a\u200Db']);
+  });
+
   it('実行環境がまだ知らない文字だけの名前も、通す（端末とサーバーで、答えが分かれないように）', () => {
     expectPasses(label, ['\u{1FAEA}', '\u{3FFF0}', '\uE000']);
   });

@@ -12,9 +12,11 @@ const NOT_IN_LABEL =
   /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}\p{Noncharacter_Code_Point}\uFFF9-\uFFFB]|(?![\u200C\u200D]|\p{Variation_Selector})\p{Default_Ignorable_Code_Point}/u;
 /** それだけでは何も見えない文字：空白・切る印とつなぐ印・結合する印（異体字を選ぶ印を含む）・点字の空白。 */
 const BLANK = /[\u200D\u200C\p{Z}\p{M}\u2800]/gu;
+/** 前の文字に付く文字（結合する印・切る印とつなぐ印）で始まる。名前の前に置かれた、ほかの文字に付いてしまう。 */
+const STARTS_ATTACHED = /^[\u200D\u200C\p{M}]/u;
 
 /**
- * 短い名前。前後に空白が無く、入れられない文字を含まず、何も見えない文字だけではない。
+ * 短い名前。前後に空白が無く、前の文字に付く文字で始まらず、入れられない文字を含まず、何も見えない文字だけではない。
  * 長さは、符号位置で数える（絵文字の1つを、2つと数えない）。
  * 「見える文字」を種類で数え上げない（実行環境がまだ知らない新しい文字で、端末とサーバーの答えが分かれないように）。
  */
@@ -24,6 +26,7 @@ export function labelSchema(maxLength: number) {
     return (
       codePointLength(text) <= maxLength &&
       text === text.trim() &&
+      !STARTS_ATTACHED.test(text) &&
       !NOT_IN_LABEL.test(plain) &&
       plain.replace(BLANK, '') !== ''
     );
