@@ -1,6 +1,7 @@
 // どの段でも、知らない項目と、欠けた項目を断る。確かめは、値を書き換えない。JSON を通しても同じ（DK-0035）。
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
+import { recordCategorySchema, recordRulesSchema } from './category.ts';
 import { artifactScanSchema, characterEquipmentSchema, enteredArtifactSchema, ownedCharacterSchema } from './roster.ts';
 import { routeDraftSchema, routeSchema, routeVersionSchema } from './route.ts';
 import { runSchema } from './run.ts';
@@ -167,6 +168,18 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
       importedAt: CREATED,
     },
   ],
+  ['記録の区分', recordCategorySchema, { mode: 'coop', pickup: 'pui', conditions: { enkanomiya: true, leyline: true, wl8: false, food: false, anything: true } }],
+  [
+    '記録の決まり（今の決まり）',
+    recordRulesSchema,
+    {
+      kind: 'current',
+      category: { mode: 'solo', pickup: 'npui', conditions: { enkanomiya: false, leyline: true, wl8: true, food: false, anything: true } },
+      tools: 'restricted',
+      blessing: false,
+    },
+  ],
+  ['記録の決まり（古い決まり）', recordRulesSchema, { kind: 'legacy', label: 'Cost 16' }],
 ];
 
 type Path = readonly (string | number)[];
