@@ -1,4 +1,4 @@
-// 実走の形（DK-0037。MEAS-DEC-0004・0005@r3・0009・0018・0020・0021・0024、TIME-DEC-0003・0007・0010・0011・0022・0024）。
+// 実走の形（DK-0037・DK-0040。MEAS-DEC-0004・0005@r3・0009・0018・0020・0021・0024、TIME-DEC-0003・0007・0010・0011・0022・0024）。
 //
 // - 実走の結果の形は、取り方（PC のアプリの計測・手動の計測・動画に打つ印・手で入れる総タイム）によらず、同じ。
 // - タイムは、タイマーを始めた時から止めた時まで。区切りは、始めた時からの長さで持つ。区間の長さは、区切りの差で出すので、
@@ -11,6 +11,7 @@
 // - 完走か中断か・鶴観の状態・撃破数は、本人が確かめて入れる値。入れていないものは null。
 import { z } from 'zod';
 import type { Basis } from './basis.ts';
+import { teamSchema } from './build.ts';
 import { runIdSchema } from './id.ts';
 import { routeVersionRefSchema } from './route.ts';
 import { labelSchema } from './text.ts';
@@ -92,6 +93,7 @@ export type TsurumiCheck = z.infer<typeof tsurumiCheckSchema>;
  *   区切りの `by: 'manual'`（その区切りを、手で打った）とは別のもの。`desktop` の実走にも、手で打った区切りは入る。
  * - `kills`：その実走で倒した数。本人が入れた値で、ルートの予定敵数とは別。入れていなければ null。
  * - `tsurumi`：鶴観の状態。
+ * - `team`：そのときの編成（DK-0040）。残していなければ null。
  */
 export const runSchema = z
   .strictObject({
@@ -104,6 +106,7 @@ export const runSchema = z
     timing: runTimingSchema,
     kills: z.int().min(0).max(RUN_LIMITS.kills).nullable(),
     tsurumi: tsurumiCheckSchema,
+    team: teamSchema.nullable(),
   })
   .refine((run) => (run.source === 'desktop' || run.source === 'manual') === (run.startedAt !== null), {
     path: ['startedAt'],

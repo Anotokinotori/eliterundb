@@ -51,6 +51,29 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
       },
       kills: 402,
       tsurumi: { cycle: '1', entered: true, fullRound: false },
+      team: [
+        {
+          character: 'char-a',
+          level: 90,
+          constellation: 0,
+          talents: { normal: 1, skill: 9, burst: 10 },
+          weapon: { weapon: 'weapon-a', level: 90, refinement: 1 },
+          artifacts: [
+            {
+              set: 'set-a',
+              slot: 'circlet',
+              rarity: 5,
+              level: 20,
+              main: { stat: 'critRate', value10: 311 },
+              subs: [
+                { stat: 'critDamage', value10: 210 },
+                { stat: 'atk', value10: 190 },
+              ],
+            },
+          ],
+        },
+        { character: 'char-b', level: null, constellation: null, talents: { normal: null, skill: null, burst: null }, weapon: null, artifacts: null },
+      ],
     },
   ],
   [
@@ -66,6 +89,7 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
       timing: { kind: 'total', totalMs: 90_000 },
       kills: null,
       tsurumi: { cycle: null, entered: null, fullRound: null },
+      team: null,
     },
   ],
 ];

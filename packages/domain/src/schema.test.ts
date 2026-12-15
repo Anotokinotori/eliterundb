@@ -405,6 +405,7 @@ describe('実走', () => {
     timing: timing(100_000, [30_000, 4_000], [70_000, 5_000]),
     kills: null,
     tsurumi: { cycle: null, entered: null, fullRound: null },
+    team: null,
   };
 
   it('ルートは null か、ルートと版の両方。完走か中断。取り方は4つ', () => {

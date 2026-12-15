@@ -62,6 +62,7 @@ export function run(
           },
     kills: null,
     tsurumi: { cycle: null, entered: null, fullRound: null },
+    team: null,
     ...more,
   });
 }

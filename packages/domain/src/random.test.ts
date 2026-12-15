@@ -94,6 +94,7 @@ function runInput(timing: object, on: RouteVersion | null) {
     timing,
     kills: null,
     tsurumi: { cycle: null, entered: null, fullRound: null },
+    team: null,
   };
 }
 
