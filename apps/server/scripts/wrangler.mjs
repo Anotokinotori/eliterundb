@@ -13,17 +13,27 @@
 //   Worker は、決まった仮の値を受け取る。
 // - dev は、設定のポートが塞がっていたら、始めずに止める。wrangler は、塞がっていても「Ready」と出し、
 //   実行環境が落ちては立ち上がるのを繰り返す（wrangler 4.169.1 で確かめた）。
+// - 走らせる wrangler は、リポジトリの根の node_modules に入れた物だけ（ロックファイルのとおりに入れた所）。
+//   名前で探さない。そこに無ければ、走らせずに止まる。
 // Cloudflare のアカウントに触る命令（deploy・login など）も、そのまま通る。止める役は、ここには持たせていない。
 // 引数と環境変数を決めるのは、同じフォルダの invocation.mjs（試験が、上の約束を守る）。
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { invocation } from './invocation.mjs';
+import { invocation, wranglerHome } from './invocation.mjs';
 
 const server = join(dirname(fileURLToPath(import.meta.url)), '..');
+const root = join(server, '..', '..');
 const config = join(server, 'wrangler.jsonc');
+const home = wranglerHome(root);
+const bin = join(home, 'bin', 'wrangler.js');
+if (!existsSync(join(home, 'package.json')) || !existsSync(bin)) {
+  console.error('wrangler が、リポジトリの根の node_modules に入っていません。部品を入れてから（npm ci）、やり直してください。');
+  process.exit(1);
+}
 const args = process.argv.slice(2);
 let run;
 try {
@@ -34,7 +44,8 @@ try {
 }
 
 if (args[0] === 'dev') {
-  const { unstable_readConfig } = await import('wrangler');
+  // 場所を名指しして読み込む（名前では探さない）。
+  const { unstable_readConfig } = createRequire(import.meta.url)(home);
   const port = unstable_readConfig({ config }, { hideWarnings: true }).dev.port;
   if (!port) {
     console.error(`${config} の dev.port が書かれていません。手元で動かすポートは、決まった番号にします（DK-0029）。`);
@@ -50,7 +61,6 @@ if (args[0] === 'dev') {
   }
 }
 
-const bin = join(dirname(createRequire(import.meta.url).resolve('wrangler/package.json')), 'bin', 'wrangler.js');
 const r = spawnSync(process.execPath, [bin, ...run.args], {
   cwd: server,
   stdio: 'inherit',

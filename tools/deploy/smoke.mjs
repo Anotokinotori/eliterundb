@@ -67,22 +67,31 @@ export async function waitFor(origin, commit, { tries = 12, waitMs = 5000, fetch
   return problem || '読めなかった';
 }
 
-async function main() {
-  const args = process.argv.slice(2);
+/**
+ * 道具としての動き。返すもの：終了コード（0＝合った／1＝合わない／2＝使い方が違う）。
+ * io：載せた先を読む関数・待ち方・出力の先（試験のために、差し替えられる）。
+ */
+export async function main(args, { fetchFn = fetch, tries, waitMs, log = console.log, error = console.error } = {}) {
   const opt = (name) => {
     const i = args.indexOf(name);
     return i >= 0 ? args[i + 1] : undefined;
   };
   const commit = opt('--commit');
-  const origin = opt('--url') ? new URL(opt('--url')).origin : opt('--output') ? targetFromOutput(readFileSync(opt('--output'), 'utf8')) : null;
-  if (!commit || !/^[0-9a-f]{40}$/.test(commit) || !origin) {
-    console.error('使い方：node tools/deploy/smoke.mjs --commit <40桁の版> (--url <出どころ> | --output <wrangler の出力の記録>)');
-    process.exit(2);
+  let origin = null;
+  try {
+    origin = opt('--url') ? new URL(opt('--url')).origin : opt('--output') ? targetFromOutput(readFileSync(opt('--output'), 'utf8')) : null;
+  } catch {
+    origin = null;
   }
-  const problem = await waitFor(origin, commit);
-  if (problem === null) return;
-  console.error(`載せた先が、版 ${commit.slice(0, 7)} で答えない：${problem}`);
-  process.exit(1);
+  if (!commit || !/^[0-9a-f]{40}$/.test(commit) || !origin) {
+    error('使い方：node tools/deploy/smoke.mjs --commit <40桁の版> (--url <出どころ> | --output <wrangler の出力の記録>)');
+    return 2;
+  }
+  const problem = await waitFor(origin, commit, { fetchFn, log, ...(tries === undefined ? {} : { tries }), ...(waitMs === undefined ? {} : { waitMs }) });
+  if (problem === null) return 0;
+  error(`載せた先が、版 ${commit.slice(0, 7)} で答えない：${problem}`);
+  return 1;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();
+// 終了コードは、決めて置くだけにする（通信のあとに、すぐ終わらせない）。
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.exitCode = await main(process.argv.slice(2));

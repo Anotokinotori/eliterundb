@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { check, targetFromOutput, waitFor } from './smoke.mjs';
+import { check, main, targetFromOutput, waitFor } from './smoke.mjs';
 
 const C = 'a'.repeat(40);
 const site = (over = {}) => async (url) => {
@@ -90,4 +90,28 @@ test('道具を通す：引数が足りない・載せた先が読み取れな�
     assert.equal(r.status, 2, args.join(' '));
     assert.match(r.stderr, /使い方/);
   }
+});
+
+test('道具：載せた版で答えれば 0。決めた回数まで合わなければ 1。使い方が違えば、読みに行かずに 2', async () => {
+  const io = (fetchFn) => {
+    const out = [];
+    const err = [];
+    return { out, err, opts: { fetchFn, tries: 2, waitMs: 0, log: (l) => out.push(l), error: (l) => err.push(l) } };
+  };
+  const ok = io(site());
+  assert.equal(await main(['--commit', C, '--url', 'https://x.example/some/path'], ok.opts), 0);
+  assert.deepEqual(ok.err, []);
+  const old = io(async (url) => (new URL(url).pathname === '/api/health' ? Response.json({ status: 'ok', commit: 'b'.repeat(40) }) : new Response('x')));
+  assert.equal(await main(['--commit', C, '--url', 'https://x.example'], old.opts), 1);
+  assert.deepEqual(old.err, [`載せた先が、版 ${C.slice(0, 7)} で答えない：/api/health の版が違う（bbbbbbb）`]);
+  assert.equal(old.out.length, 2);
+  let asked = 0;
+  const never = io(async () => {
+    asked++;
+    throw new Error('読みに行ってはいけない');
+  });
+  for (const args of [[], ['--commit', C], ['--commit', 'main', '--url', 'https://x.example'], ['--commit', C, '--url', 'not a url'], ['--commit', C, '--output', join(tmpdir(), 'erd-smoke-none', 'missing.ndjson')]]) {
+    assert.equal(await main(args, never.opts), 2, args.join(' '));
+  }
+  assert.equal(asked, 0);
 });

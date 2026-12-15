@@ -66,24 +66,27 @@ export function outcome(result, dryRun) {
   return { code, line: code !== 0 ? `載せられなかった（終了コード ${code}）。` : dryRun ? '試しに走らせた（載せていない）。' : '載せ終えた。' };
 }
 
-function main() {
-  const args = process.argv.slice(2);
+/**
+ * 道具としての動き。返すもの：終了コード（wrangler の終了コード。走らせられなければ 1。使い方が違えば 2）。
+ * io：走らせる関数・出力の先（試験のために、差し替えられる）。
+ */
+export function main(args, { spawn = spawnSync, log = console.log, error = console.error } = {}) {
   const at = args.indexOf('--commit');
   const commit = at >= 0 ? args[at + 1] : undefined;
   if (!commit || !/^[0-9a-f]{40}$/.test(commit)) {
-    console.error('使い方：node tools/deploy/publish.mjs --commit <40桁の版> [--dry-run]');
-    process.exit(2);
+    error('使い方：node tools/deploy/publish.mjs --commit <40桁の版> [--dry-run]');
+    return 2;
   }
   const wrapper = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'apps', 'server', 'scripts', 'wrangler.mjs');
   const dryRun = args.includes('--dry-run');
-  const r = spawnSync(process.execPath, [wrapper, ...deployArgs(commit, dryRun)], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const r = spawn(process.execPath, [wrapper, ...deployArgs(commit, dryRun)], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const { lines, hidden } = publicLines(`${r.stdout ?? ''}\n${r.stderr ?? ''}`);
-  for (const l of lines) console.log(l);
-  if (hidden) console.log(`（ほかの ${hidden} 行は、公開の記録に出していない）`);
-  if (r.error) console.error(`wrangler を走らせられなかった（${r.error.name}）。`);
+  for (const l of lines) log(l);
+  if (hidden) log(`（ほかの ${hidden} 行は、公開の記録に出していない）`);
+  if (r.error) error(`wrangler を走らせられなかった（${r.error.name}）。`);
   const end = outcome(r, dryRun);
-  console.log(end.line);
-  process.exit(end.code);
+  log(end.line);
+  return end.code;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.exitCode = main(process.argv.slice(2));

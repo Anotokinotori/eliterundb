@@ -7,11 +7,13 @@
 //       ただし、行を出さなくする書き換えは、道具では止まらない（判定を動かすのは、判定される版のワークフローなので。レビューで見る。DK-0032）。
 
 /** 1：本番に出す仕組み。鍵を持つジョブで動くものと、判定と承認の形を決めるもの。終わりが / のものは、その下の全部。 */
-export const MECHANISM_PATHS = ['.github/', 'tools/deploy/', 'tools/ci/', 'tools/deps/', '.npmrc', 'apps/server/wrangler.jsonc', 'apps/server/scripts/'];
+export const MECHANISM_PATHS = ['.github/', 'tools/deploy/', 'tools/ci/', 'tools/deps/', '.npmrc', 'apps/server/wrangler.jsonc', 'apps/server/scripts/', 'apps/server/.wrangler/'];
 /** 1：どのフォルダにあっても、部品の入れ方を変えるファイルの名前（部品の確かめが止めるものも、ここで行にする）。 */
 export const MECHANISM_NAMES = ['.npmrc', 'npm-shrinkwrap.json'];
 /** 1：場所の頭で決めるもの。wrangler は、動かした場所（apps/server）の .env・.env.* を、環境変数として読む。 */
 export const MECHANISM_PREFIXES = ['apps/server/.env'];
+/** 1：どのフォルダにあっても、この名前の段を持つ場所（大文字と小文字は、分けない。Git に入れた部品。部品の確かめが止めるものも、ここで行にする）。 */
+export const MECHANISM_SEGMENTS = ['node_modules'];
 /** 本番のジョブの名前の頭（判定の1行の頭）。deployed.mjs が、本番へ載せ終えた実行を見分けるのに使うので、変えない。 */
 export const PRODUCTION_JOB_PREFIX = '本番へ載せる｜';
 
@@ -27,7 +29,10 @@ export const TOOLCHAIN_FILES = ['.nvmrc', 'rust-toolchain.toml'];
 const under = (path, list) => list.some((p) => (p.endsWith('/') ? path.startsWith(p) : path === p));
 /** 1 に当たる場所か。 */
 export const isMechanism = (path) =>
-  under(path, MECHANISM_PATHS) || MECHANISM_NAMES.includes(path.slice(path.lastIndexOf('/') + 1)) || MECHANISM_PREFIXES.some((p) => path.startsWith(p));
+  under(path, MECHANISM_PATHS) ||
+  MECHANISM_NAMES.includes(path.slice(path.lastIndexOf('/') + 1)) ||
+  MECHANISM_PREFIXES.some((p) => path.startsWith(p)) ||
+  path.split('/').some((seg) => MECHANISM_SEGMENTS.includes(seg.toLowerCase()));
 
 /** リポジトリの中の物（ワークスペースへのリンク）を表す値の頭。登録所の版とは、重ならない。 */
 const LINK = 'link:';

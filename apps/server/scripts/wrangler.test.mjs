@@ -1,10 +1,12 @@
 // wrangler を通す道具の約束の試験。 node --test "apps/*/scripts/*.test.mjs"（npm run test:tools に入っている）
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { FIXED_ENV, invocation } from './invocation.mjs';
+import { FIXED_ENV, invocation, wranglerHome } from './invocation.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -19,6 +21,12 @@ await test('別の設定を名指しする引数は、受けない', () => {
   for (const args of [['deploy', '--config', 'other.jsonc'], ['deploy', '--config=other.jsonc'], ['dev', '-c', 'other.jsonc'], ['dev', '-c=other.jsonc']]) {
     assert.throws(() => invocation(args, {}, '/x/wrangler.jsonc'), /設定のファイル/, args.join(' '));
   }
+  // 短い引数をまとめた形（wrangler は、-ec を -e と -c に分けて読む）
+  for (const args of [['dev', '-ec', 'other.jsonc'], ['dev', '-ce', 'x'], ['dev', '-ec=other.jsonc'], ['deploy', '-xcy']]) {
+    assert.throws(() => invocation(args, {}, '/x/wrangler.jsonc'), /設定のファイル/, args.join(' '));
+  }
+  // = の後ろ（値）に c があるだけなら、通す
+  assert.deepEqual(invocation(['deploy', '-e=canary'], {}, '/x/wrangler.jsonc').args, ['deploy', '-e=canary', '--config', '/x/wrangler.jsonc']);
 });
 
 await test('別の場所で動かす引数・環境変数をファイルから足す引数は、受けない（別の書き方でも）', () => {
@@ -47,6 +55,42 @@ await test('通す道具は、決めた引数と環境変数で wrangler を走�
   // ほかの走らせ方（引数や環境変数を、ここで組み立て直す形）が残っていない。
   assert.equal(text.match(/spawnSync\(/g).length, 1);
   assert.ok(!/WRANGLER_SEND_METRICS:|'--config'/.test(text));
+  // wrangler を、名前で探さない（読み込むのも、走らせるのも、決めた置き場から）。
+  assert.ok(!/\.resolve\(|import\(|from 'wrangler|require\(/.test(text));
+  assert.match(text, /\bconst home = wranglerHome\(root\);/);
+});
+
+await test('wrangler の置き場は、リポジトリの根の node_modules の中', () => {
+  assert.equal(wranglerHome(join('x', 'repo')), join('x', 'repo', 'node_modules', 'wrangler'));
+  // この道具から見た根（2つ上）に、ロックファイルがある。
+  assert.ok(readFileSync(join(here, '..', '..', '..', 'package-lock.json'), 'utf8').includes('"node_modules/wrangler"'));
+});
+
+await test('通す道具は、根の node_modules の wrangler だけを走らせる（途中のフォルダの、同じ名前の物は走らせない。無ければ止まる）', () => {
+  /** 一時のリポジトリの形を作る。planted：同じ名前の物を置く場所。withRoot：根の node_modules に wrangler を置くか。 */
+  const make = (withRoot) => {
+    const dir = mkdtempSync(join(tmpdir(), 'wrap-'));
+    const scripts = join(dir, 'apps', 'server', 'scripts');
+    mkdirSync(scripts, { recursive: true });
+    for (const f of ['wrangler.mjs', 'invocation.mjs']) copyFileSync(join(here, f), join(scripts, f));
+    writeFileSync(join(dir, 'apps', 'server', 'wrangler.jsonc'), '{}');
+    const put = (base, word) => {
+      mkdirSync(join(base, 'node_modules', 'wrangler', 'bin'), { recursive: true });
+      writeFileSync(join(base, 'node_modules', 'wrangler', 'package.json'), JSON.stringify({ name: 'wrangler', version: '0.0.0', main: 'bin/wrangler.js' }));
+      writeFileSync(join(base, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), `console.log(${JSON.stringify(word)}, process.argv.slice(2).join(' '));\n`);
+    };
+    for (const base of [scripts, join(dir, 'apps', 'server'), join(dir, 'apps')]) put(base, 'PLANTED');
+    if (withRoot) put(dir, 'ROOT');
+    return spawnSync(process.execPath, [join(scripts, 'wrangler.mjs'), 'deploy', '--dry-run'], { encoding: 'utf8' });
+  };
+  const ok = make(true);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.match(ok.stdout, /^ROOT deploy --dry-run --config /);
+  assert.ok(!ok.stdout.includes('PLANTED'));
+  const missing = make(false);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /根の node_modules に入っていません/);
+  assert.ok(!(missing.stdout + missing.stderr).includes('PLANTED'));
 });
 
 await test('package.json の命令は、wrangler を、通す道具を通して走らせる', () => {

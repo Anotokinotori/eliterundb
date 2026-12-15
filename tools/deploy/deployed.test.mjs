@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { pickDeployed, ranProduction, readDeployed, WORKFLOW } from './deployed.mjs';
+import { fileURLToPath } from 'node:url';
+import { main, pickDeployed, ranProduction, readDeployed, WORKFLOW } from './deployed.mjs';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -137,4 +139,61 @@ test('GitHub から読む：200 でない答え・一覧でない答えは、non
   await assert.rejects(read(github(base)), /404.*runs/);
   await assert.rejects(read(github({ ...base, '/runs?': [run()] })), /一覧でない.*runs/);
   await assert.rejects(read(github({ ...base, '/runs?': { workflow_runs: [run()] } })), /404.*jobs/);
+});
+
+/** 道具を、にせの GitHub で動かす。返すもの：{ code, out, err, written, seen }。 */
+async function runMain(args, g, env = {}) {
+  const out = [];
+  const err = [];
+  const written = [];
+  const code = await main(args, {
+    env: { GITHUB_REPOSITORY: 'o/r', GITHUB_API_URL: 'https://api.example', GITHUB_TOKEN: 't', GITHUB_OUTPUT: 'OUT', ...env },
+    fetchFn: g.fetchFn,
+    log: (l) => out.push(l),
+    error: (l) => err.push(l),
+    append: (file, text) => written.push([file, text]),
+  });
+  return { code, out, err, written, seen: g.seen };
+}
+const real = () =>
+  github({
+    '/statuses': [{ state: 'success' }],
+    '/deployments?': [{ id: 5, sha: A }, { id: 7, sha: B }],
+    '/runs?': (url) => ({ total_count: 1, workflow_runs: url.includes(A) ? [run({ id: 70 })] : [] }),
+    '/jobs?': { total_count: 1, jobs: [job()] },
+  });
+
+test('道具：読めたら、0 で終わり、版を出して、sha に書く。照らせなかった記録があれば、知らせる', async () => {
+  const r = await runMain([], real());
+  assert.equal(r.code, 0);
+  assert.deepEqual(r.written, [['OUT', `sha=${A}\n`]]);
+  assert.equal(r.out[0], A);
+  assert.match(r.out[1], /^成功の付いた載せた記録のうち 1 件は、載せるワークフローの実行と照らせなかった/);
+  const inActions = await runMain([], real(), { GITHUB_ACTIONS: 'true' });
+  assert.match(inActions.out[1], /^::warning::成功の付いた載せた記録のうち 1 件/);
+  // 記録のとおりに読むときは、照らさない（知らせも出ない）。
+  const claimed = await runMain(['--claimed'], real());
+  assert.deepEqual([claimed.code, claimed.out, claimed.written], [0, [B], [['OUT', `sha=${B}\n`]]]);
+});
+
+test('道具：GitHub から読めなければ、1 で止まり、何も書かない（none にしない）', async () => {
+  const r = await runMain([], github({ '/deployments?': { status: 500 } }));
+  assert.equal(r.code, 1);
+  assert.deepEqual([r.out, r.written], [[], []]);
+  assert.match(r.err.join(), /GitHub から読めない/);
+});
+
+test('道具：実行と照らすのは production だけ。ほかの環境は、--claimed を付けたときだけ読む。使い方が違えば、読みに行かずに 2', async () => {
+  for (const [args, env] of [[['--environment', 'verification'], {}], [['--environment'], {}], [['--environment', 'a b', '--claimed'], {}], [[], { GITHUB_REPOSITORY: '' }]]) {
+    const r = await runMain(args, real(), env);
+    assert.equal(r.code, 2, JSON.stringify([args, env]));
+    assert.deepEqual([r.seen, r.written], [[], []]);
+  }
+  const other = await runMain(['--claimed', '--environment', 'verification'], real());
+  assert.equal(other.code, 0);
+  assert.equal(other.seen[0][0], 'deployments?environment=verification&per_page=100&page=1');
+  // 道具として走らせたときも、その終了コードで終わる。
+  const cli = spawnSync(process.execPath, [fileURLToPath(new URL('./deployed.mjs', import.meta.url)), '--environment', 'verification'], { encoding: 'utf8', env: { ...process.env, GITHUB_REPOSITORY: 'o/r' } });
+  assert.equal(cli.status, 2);
+  assert.match(cli.stderr, /使い方/);
 });

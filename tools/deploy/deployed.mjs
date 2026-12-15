@@ -63,7 +63,10 @@ export async function readDeployed({ api, repository, environment, token, claime
       const res = await fetchFn(`${api}/repos/${repository}/${path}${path.includes('?') ? '&' : '?'}per_page=${PER_PAGE}&page=${page}`, {
         headers: { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', ...(token ? { authorization: `Bearer ${token}` } : {}) },
       });
-      if (res.status !== 200) throw new Error(`GitHub が ${res.status} を返した（${path.split('?')[0]}）`);
+      if (res.status !== 200) {
+        await res.body?.cancel();
+        throw new Error(`GitHub が ${res.status} を返した（${path.split('?')[0]}）`);
+      }
       const body = await res.json();
       const items = key ? body?.[key] : body;
       if (!Array.isArray(items)) throw new Error(`GitHub の答えが、一覧でない（${path.split('?')[0]}）`);
@@ -80,30 +83,35 @@ export async function readDeployed({ api, repository, environment, token, claime
   return pickDeployed(deployments, statesOf, isGenuine);
 }
 
-async function main() {
-  const args = process.argv.slice(2);
+/**
+ * 道具としての動き。返すもの：終了コード（0＝読めた／1＝読めない／2＝使い方が違う）。
+ * io：環境変数・GitHub を読む関数・出力の先（試験のために、差し替えられる）。
+ */
+export async function main(args, { env = process.env, fetchFn = fetch, log = console.log, error = console.error, append = appendFileSync } = {}) {
   const claimed = args.includes('--claimed');
   const at = args.indexOf('--environment');
   const environment = at >= 0 ? args[at + 1] : 'production';
-  const repository = process.env.GITHUB_REPOSITORY;
+  const repository = env.GITHUB_REPOSITORY;
   // 実行と照らすのは、本番のジョブの名前で見分けるので、production だけ。
   if (!environment || !/^[A-Za-z0-9_-]+$/.test(environment) || (!claimed && environment !== 'production') || !repository || !/^[\w.-]+\/[\w.-]+$/.test(repository)) {
-    console.error('使い方：GITHUB_REPOSITORY=<持ち主/名前> node tools/deploy/deployed.mjs [--claimed] [--environment <環境の名前>]（--claimed の無いときは、production だけ）');
-    process.exit(2);
+    error('使い方：GITHUB_REPOSITORY=<持ち主/名前> node tools/deploy/deployed.mjs [--claimed] [--environment <環境の名前>]（--claimed の無いときは、production だけ）');
+    return 2;
   }
   let found;
   try {
-    found = await readDeployed({ api: process.env.GITHUB_API_URL ?? 'https://api.github.com', repository, environment, token: process.env.GITHUB_TOKEN, claimed });
+    found = await readDeployed({ api: env.GITHUB_API_URL ?? 'https://api.github.com', repository, environment, token: env.GITHUB_TOKEN, claimed, fetchFn });
   } catch (e) {
-    console.error(`いま本番にある版を、GitHub から読めない：${e instanceof Error ? e.message : String(e)}`);
-    process.exit(1);
+    error(`いま本番にある版を、GitHub から読めない：${e instanceof Error ? e.message : String(e)}`);
+    return 1;
   }
-  console.log(found.sha);
+  log(found.sha);
   if (found.skipped > 0) {
     const note = `成功の付いた載せた記録のうち ${found.skipped} 件は、載せるワークフローの実行と照らせなかったので、数えていない。`;
-    console.log(process.env.GITHUB_ACTIONS ? `::warning::${note}` : note);
+    log(env.GITHUB_ACTIONS ? `::warning::${note}` : note);
   }
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `sha=${found.sha}\n`);
+  if (env.GITHUB_OUTPUT) append(env.GITHUB_OUTPUT, `sha=${found.sha}\n`);
+  return 0;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();
+// 終了コードは、決めて置くだけにする（通信のあとに、すぐ終わらせない）。
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.exitCode = await main(process.argv.slice(2));

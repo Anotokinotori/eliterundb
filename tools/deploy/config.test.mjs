@@ -66,3 +66,16 @@ test('縛り（データベース・秘密の置き場など）と、時刻で�
   const known = ['$schema', 'name', 'main', 'compatibility_date', 'workers_dev', 'preview_urls', 'assets', 'send_metrics', 'dependencies_instrumentation', 'observability', 'logpush', 'upload_source_maps', 'dev'];
   assert.deepEqual(Object.keys(config).sort(), [...known].sort());
 });
+
+test('載せるワークフロー：鍵を持つジョブは、1つずつ動かし、待っているものも、動いているものも、取り消さない（DK-0032）', () => {
+  const text = readFileSync(join(root, '.github/workflows/deploy.yml'), 'utf8').replace(/\r\n/g, '\n');
+  for (const [environment, group] of [['verification', 'deploy-verification'], ['production', 'deploy-production']]) {
+    const at = text.indexOf(`\n    environment: ${environment}\n`);
+    assert.ok(at > 0, environment);
+    // 環境を付けた行のあと、手順が始まるまでに、組の名前と、待たせ方がある。
+    const head = text.slice(at, text.indexOf('\n    steps:\n', at) + 1);
+    assert.match(head, new RegExp(`\\n    concurrency:\\n      group: ${group}\\n      queue: max\\n`), environment);
+  }
+  assert.equal(text.match(/\n    concurrency:\n/g).length, 2);
+  assert.ok(!text.includes('cancel-in-progress:'));
+});

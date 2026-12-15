@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deployArgs, mask, outcome, publicLines } from './publish.mjs';
+import { deployArgs, main, mask, outcome, publicLines } from './publish.mjs';
 
 const ESC = String.fromCharCode(27);
 
@@ -87,4 +87,38 @@ test('道具を通す：版の書き方が決まった形でなければ、wrang
     assert.equal(r.status, 2, args.join(' '));
     assert.match(r.stderr, /使い方/);
   }
+});
+
+test('道具：通す道具を、決めた引数で走らせ、その終了コードで終わる（出力は、決めた形の行だけ）', () => {
+  const sha = 'a'.repeat(40);
+  const io = (result) => {
+    const out = [];
+    const err = [];
+    const calls = [];
+    const spawn = (...a) => {
+      calls.push(a);
+      return result;
+    };
+    return { out, err, calls, opts: { spawn, log: (l) => out.push(l), error: (l) => err.push(l) } };
+  };
+  const ok = io({ status: 0, stdout: 'Total Upload: 1.00 KiB / gzip: 0.50 KiB\nsomeone@example.com の何か\n', stderr: '' });
+  assert.equal(main(['--commit', sha], ok.opts), 0);
+  assert.deepEqual(ok.out, ['Total Upload: 1.00 KiB / gzip: 0.50 KiB', '（ほかの 1 行は、公開の記録に出していない）', '載せ終えた。']);
+  assert.equal(ok.calls.length, 1);
+  assert.equal(ok.calls[0][0], process.execPath);
+  assert.match(ok.calls[0][1][0].replaceAll('\\', '/'), /\/apps\/server\/scripts\/wrangler\.mjs$/);
+  assert.deepEqual(ok.calls[0][1].slice(1), ['deploy', 'dist/index.js', '--no-bundle', '--var', `COMMIT:${sha}`]);
+  const dry = io({ status: 0, stdout: '--dry-run: exiting now.\n', stderr: '' });
+  assert.equal(main(['--commit', sha, '--dry-run'], dry.opts), 0);
+  assert.equal(dry.calls[0][1].at(-1), '--dry-run');
+  assert.equal(dry.out.at(-1), '試しに走らせた（載せていない）。');
+  const failed = io({ status: 3, stdout: '', stderr: '✘ [ERROR] 何かが違う\n' });
+  assert.equal(main(['--commit', sha], failed.opts), 3);
+  assert.deepEqual(failed.out, ['✘ [ERROR] 何かが違う', '載せられなかった（終了コード 3）。']);
+  const broken = io({ status: null, error: new Error('x'), stdout: '', stderr: '' });
+  assert.equal(main(['--commit', sha], broken.opts), 1);
+  assert.match(broken.err.join(), /走らせられなかった/);
+  const usage = io({ status: 0 });
+  assert.equal(main(['--commit', 'main'], usage.opts), 2);
+  assert.equal(usage.calls.length, 0);
 });

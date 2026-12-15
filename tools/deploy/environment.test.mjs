@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { readEnvironment, ruleProblems } from './environment.mjs';
+import { fileURLToPath } from 'node:url';
+import { main, readEnvironment, ruleProblems } from './environment.mjs';
 
 /** 決まりの付いた環境（出せる枝を名前で決め、承認する人が1人いる）。 */
 const good = (over = {}) => ({
@@ -15,8 +17,14 @@ const MAIN = [{ name: 'main', type: 'branch' }];
 test('出せる枝：main だけ、と名前で決めてあれば、足りている', () => {
   assert.deepEqual(ruleProblems(good(), MAIN), []);
   assert.deepEqual(ruleProblems(good(), [{ name: 'main' }]), []);
-  // 守られた枝だけ、という決め方も通す
-  assert.deepEqual(ruleProblems(good({ deployment_branch_policy: { protected_branches: true, custom_branch_policies: false } })), []);
+});
+
+test('出せる枝：「守られた枝だけ」という決め方は、足りない（main だけとは限らない。一覧を渡されても、通さない）', () => {
+  const protectedOnly = good({ deployment_branch_policy: { protected_branches: true, custom_branch_policies: false } });
+  for (const list of [undefined, MAIN]) {
+    assert.match(ruleProblems(protectedOnly, list).join(), /名前で決めていない（「守られた枝だけ」になっている/);
+    assert.match(ruleProblems(protectedOnly, list, { reviewers: true }).join(), /名前で決めていない/);
+  }
 });
 
 test('出せる枝：決まりが無い・どの枝も通す・main のほかも通す・一覧が読めていない、は足りない', () => {
@@ -63,9 +71,11 @@ test('鍵つきで 200 なら、ある（鍵なしでは読まない）。出せ
   const f = fake(200, 500);
   assert.deepEqual(await ask(f), { exists: true, problems: [] });
   assert.deepEqual(f.seen, [['environments/verification', true], ['environments/verification/deployment-branch-policies?per_page=100', true]]);
-  // 名前で決めていないときは、一覧を読まない
+  // 名前で決めていないときは、一覧を読まずに、足りないと答える
   const g = fake(200, 500, good({ deployment_branch_policy: { protected_branches: true, custom_branch_policies: false } }));
-  assert.deepEqual(await ask(g), { exists: true, problems: [] });
+  const got = await ask(g);
+  assert.equal(got.exists, true);
+  assert.match(got.problems.join(), /名前で決めていない/);
   assert.equal(g.seen.length, 1);
 });
 
@@ -102,4 +112,80 @@ test('出せる枝の一覧を読めないときは、止まる（決まりが�
   await assert.rejects(ask(fake(200, 200, good(), { status: 404 })), /出せる枝の一覧/);
   await assert.rejects(ask(fake(200, 200, good(), { status: 500 })), /GitHub が/);
   await assert.rejects(ask(fake(200, 200, good(), { message: 'x' })), /出せる枝の一覧/);
+});
+
+/** 道具を、にせの GitHub で動かす。返すもの：{ code, out, err, written, seen }。 */
+async function runMain(args, f, env = {}) {
+  const out = [];
+  const err = [];
+  const written = [];
+  const code = await main(args, {
+    env: { GITHUB_REPOSITORY: 'o/r', GITHUB_API_URL: 'https://api.example', GITHUB_TOKEN: 't', GITHUB_OUTPUT: 'OUT', ...env },
+    fetchFn: f.fetchFn,
+    log: (l) => out.push(l),
+    error: (l) => err.push(l),
+    append: (file, text) => written.push([file, text]),
+  });
+  return { code, out, err, written, seen: f.seen };
+}
+
+test('道具：環境があり、決まりが足りていれば、0 で終わり、ready=true を書く', async () => {
+  const r = await runMain(['--environment', 'verification'], fake(200, 200));
+  assert.equal(r.code, 0);
+  assert.deepEqual(r.written, [['OUT', 'ready=true\n']]);
+  assert.deepEqual(r.out, ['環境（verification）は、ある（出せる枝は main だけ）。']);
+  assert.deepEqual(r.err, []);
+  const p = await runMain(['--environment', 'production', '--reviewers', '--required'], fake(200, 200));
+  assert.equal(p.code, 0);
+  assert.deepEqual(p.out, ['環境（production）は、ある（出せる枝は main だけ・承認する人あり）。']);
+});
+
+test('道具：環境が無いとき。--required が無ければ、0 で終わって ready=false（載せるジョブを動かさない）。あれば、1 で止まる', async () => {
+  const soft = await runMain(['--environment', 'verification'], fake(404, 404), { GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: 'SUM' });
+  assert.equal(soft.code, 0);
+  assert.deepEqual(soft.written, [['OUT', 'ready=false\n'], ['SUM', '環境（verification）が、まだ作られていないので、載せていません。\n']]);
+  assert.ok(soft.out.includes('::warning::環境（verification）が、まだ作られていないので、載せない。'));
+  const hard = await runMain(['--environment', 'production', '--reviewers', '--required'], fake(404, 404), { GITHUB_ACTIONS: 'true' });
+  assert.equal(hard.code, 1);
+  assert.deepEqual(hard.written, [['OUT', 'ready=false\n']]);
+  assert.deepEqual(hard.err, ['環境（production）が、無い。']);
+  assert.deepEqual(hard.out, ['::error::環境（production）が、無い。']);
+});
+
+test('道具：決まりが足りなければ、1 で止まり、ready=false を書く（--reviewers を付けたときだけ、承認の決まりも見る）', async () => {
+  const protectedOnly = good({ deployment_branch_policy: { protected_branches: true, custom_branch_policies: false } });
+  const a = await runMain(['--environment', 'verification'], fake(200, 200, protectedOnly));
+  assert.equal(a.code, 1);
+  assert.deepEqual(a.written, [['OUT', 'ready=false\n']]);
+  assert.match(a.err.join(), /環境（verification）の決まりが足りないので、載せない：出せる枝を、名前で決めていない/);
+  const noReview = good({ protection_rules: [] });
+  assert.equal((await runMain(['--environment', 'verification'], fake(200, 200, noReview))).code, 0);
+  const b = await runMain(['--environment', 'production', '--reviewers'], fake(200, 200, noReview));
+  assert.equal(b.code, 1);
+  assert.match(b.err.join(), /承認する人が、付いていない/);
+  const c = await runMain(['--environment', 'production', '--reviewers'], fake(200, 200, good({ can_admins_bypass: true })));
+  assert.equal(c.code, 1);
+  assert.match(c.err.join(), /管理者が、承認を飛ばせる/);
+});
+
+test('道具：あるとも無いとも読めなければ、1 で止まり、ready=false を書く', async () => {
+  for (const f of [fake(500, 500), fake(0, 0), fake(200, 200, good(), { status: 500 })]) {
+    const r = await runMain(['--environment', 'verification'], f);
+    assert.equal(r.code, 1);
+    assert.deepEqual(r.written, [['OUT', 'ready=false\n']]);
+    assert.match(r.err.join(), /GitHub から読めない/);
+  }
+});
+
+test('道具：使い方が違えば、どこも読みに行かずに、2 で終わる', async () => {
+  for (const [args, env] of [[[], {}], [['--environment'], {}], [['--environment', 'a b'], {}], [['--environment', 'verification'], { GITHUB_REPOSITORY: '' }], [['--environment', 'verification'], { GITHUB_REPOSITORY: 'o/r/x' }]]) {
+    const r = await runMain(args, fake(200, 200), env);
+    assert.equal(r.code, 2, JSON.stringify([args, env]));
+    assert.deepEqual([r.seen, r.written], [[], []]);
+    assert.match(r.err.join(), /使い方/);
+  }
+  // 道具として走らせたときも、その終了コードで終わる。
+  const cli = spawnSync(process.execPath, [fileURLToPath(new URL('./environment.mjs', import.meta.url))], { encoding: 'utf8', env: { ...process.env, GITHUB_REPOSITORY: 'o/r' } });
+  assert.equal(cli.status, 2);
+  assert.match(cli.stderr, /使い方/);
 });

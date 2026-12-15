@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -70,4 +70,21 @@ test('道具を通す：値を出す。--expect は、同じなら 0、違えば
   const empty = spawnSync(process.execPath, [tool, '--root', tree({}), '--expect', want], { encoding: 'utf8', env: plain });
   assert.equal(empty.status, 1);
   assert.match(empty.stderr, /読めない/);
+});
+
+test('ふつうのファイルでもフォルダでもないもの（リンク）が入っていたら、止まる（飛ばして、同じ値にしない）', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'erd-digest-link-'));
+  mkdirSync(join(dir, 'apps', 'web', 'dist'), { recursive: true });
+  mkdirSync(join(dir, 'apps', 'server', 'dist'), { recursive: true });
+  writeFileSync(join(dir, 'apps', 'web', 'dist', 'index.html'), 'x');
+  writeFileSync(join(dir, 'apps', 'server', 'dist', 'index.js'), 'y');
+  try {
+    symlinkSync(join(dir, 'apps', 'server', 'dist', 'index.js'), join(dir, 'apps', 'web', 'dist', 'link.js'));
+  } catch {
+    // Windows では、権限が無いとリンクを作れない。CI（Linux）では、ここを通る。
+    t.skip('この環境では、リンクを作れない');
+    return;
+  }
+  assert.throws(() => listFiles(dir), /ふつうのファイルでもフォルダでもないものがある：apps\/web\/dist\/link\.js/);
+  assert.throws(() => digest(dir), /ふつうのファイルでもフォルダでもないもの/);
 });

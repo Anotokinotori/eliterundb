@@ -141,9 +141,9 @@ jobs:
     timeout-minutes: 10
     environment: verification
     # 待つものが重なっても、取り消さずに、順に載せる（queue: max。既定では、待てるのは1つで、前に待っていたものが取り消される）。
+    # 動いているものを取り消す設定（cancel-in-progress）は、書かない（既定で、取り消さない）。
     concurrency:
       group: deploy-verification
-      cancel-in-progress: false
       queue: max
     outputs:
       deployed: ${{ steps.key.outputs.has }}
@@ -205,7 +205,6 @@ jobs:
     environment: production
     concurrency:
       group: deploy-production
-      cancel-in-progress: false
       queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

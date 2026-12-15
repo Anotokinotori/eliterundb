@@ -49,6 +49,19 @@ export const WORKSPACE_SCOPE = '@eliterundb/';
  * （この道具が確かめた package-lock.json のとおりには、入らなくなる）。
  */
 export const SHADOW_LOCKFILES = ['npm-shrinkwrap.json'];
+/**
+ * Git に入れない場所：この名前の段を持つ場所（大文字と小文字は、分けない）。
+ * 部品は、ロックファイルのとおりに入れた物だけを使う。Git に入れた物は、ロックファイルの確かめを通らない。
+ */
+export const UNTRACKED_SEGMENTS = ['node_modules'];
+
+/** paths：Git に入っているファイルの場所（/ 区切り）。返すもの：問題の文の一覧。 */
+export function trackedProblems(paths) {
+  const bad = paths.filter((p) => p.split('/').some((seg) => UNTRACKED_SEGMENTS.includes(seg.toLowerCase()))).sort();
+  if (!bad.length) return [];
+  const shown = bad.slice(0, 3).map((p) => (/^[A-Za-z0-9._/@+-]{1,200}$/.test(p) ? p : '（ふつうでない字を含む場所）')).join('・');
+  return [`${shown}${bad.length > 3 ? ` ほか ${bad.length - 3}` : ''}：node_modules の下の物は、Git に入れません（${bad.length} ファイル）。部品は、ロックファイルのとおりに入れた物だけを使います（DK-0018）。`];
+}
 const DEP_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies'];
 
 /** ロックファイルの鍵（node_modules/a/node_modules/@s/b）から、置かれた名前（@s/b）を取る。 */

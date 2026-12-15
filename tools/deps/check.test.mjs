@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkLock, checkNpmrc, expandWorkspaces, INSTALL_SCRIPTS_OK, nameFromKey, resolveFrom, tarballUrl } from './lockfile.mjs';
+import { checkLock, checkNpmrc, expandWorkspaces, INSTALL_SCRIPTS_OK, nameFromKey, resolveFrom, tarballUrl, trackedProblems } from './lockfile.mjs';
 
 const tool = join(dirname(fileURLToPath(import.meta.url)), 'check.mjs');
 const SHA = 'sha512-' + 'A'.repeat(86) + '==';
@@ -334,7 +334,13 @@ test('workspaces の読み方', () => {
 test('道具：今のリポジトリで通る。一時のリポジトリで、悪いロックファイルを止め、無いファイルは読めないとして止める', () => {
   assert.equal(spawnSync(process.execPath, [tool], { encoding: 'utf8' }).status, 0);
 
+  /** 一時のフォルダを、Git のリポジトリにする（道具は、Git に入っているファイルの一覧を読む）。add：Git に入れる場所。 */
+  const git = (d, ...a) => {
+    const r = spawnSync('git', ['-C', d, ...a], { encoding: 'utf8' });
+    assert.equal(r.status, 0, `git ${a.join(' ')}：${r.stderr}`);
+  };
   const dir = mkdtempSync(join(tmpdir(), 'deps-'));
+  git(dir, 'init', '-q');
   const s = sample();
   mkdirSync(join(dir, 'apps', 'web'), { recursive: true });
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ ...s.manifests[0].json, workspaces: ['apps/*', 'packages/*'] }));
@@ -347,14 +353,20 @@ test('道具：今のリポジトリで通る。一時のリポジトリで、�
   // .npmrc：根のものは、書けるものだけ。ワークスペースには置かない。
   writeFileSync(join(dir, '.npmrc'), 'save-exact=true\n');
   assert.equal(run().status, 0);
-  const make = (files) => {
+  const make = (files, { repo = true, add = [] } = {}) => {
     const d = mkdtempSync(join(tmpdir(), 'deps-'));
     mkdirSync(join(d, 'apps', 'web'), { recursive: true });
     writeFileSync(join(d, 'package.json'), JSON.stringify({ ...s.manifests[0].json, workspaces: ['apps/*', 'packages/*'] }));
     writeFileSync(join(d, 'apps', 'web', 'package.json'), JSON.stringify(s.manifests[1].json));
     writeFileSync(join(d, 'package-lock.json'), JSON.stringify(s.lock));
-    for (const [rel, text] of Object.entries(files)) writeFileSync(join(d, rel), text);
-    return spawnSync(process.execPath, [tool, '--root', d], { encoding: 'utf8' });
+    for (const [rel, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(d, rel)), { recursive: true });
+      writeFileSync(join(d, rel), text);
+    }
+    if (repo) git(d, 'init', '-q');
+    for (const rel of add) git(d, 'add', '-f', '--', rel);
+    // 一時のフォルダより上の Git のリポジトリは、探させない。
+    return spawnSync(process.execPath, [tool, '--root', d], { encoding: 'utf8', env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(d) } });
   };
   const nested = make({ 'apps/web/.npmrc': 'save-exact=true\n' });
   assert.equal(nested.status, 1);
@@ -369,6 +381,17 @@ test('道具：今のリポジトリで通る。一時のリポジトリで、�
   const shadowNested = make({ 'apps/web/npm-shrinkwrap.json': '{}' });
   assert.equal(shadowNested.status, 1);
   assert.match(shadowNested.stderr, /- apps\/web\/npm-shrinkwrap\.json：このファイルは置きません/);
+  // node_modules の下の物は、Git に入れない（ワークスペースでない途中のフォルダのものは、npm ci が消さない）。
+  const planted = { 'apps/node_modules/wrangler/package.json': '{"name":"wrangler","version":"0.0.0"}' };
+  const tracked = make(planted, { add: ['apps/node_modules/wrangler/package.json'] });
+  assert.equal(tracked.status, 1, tracked.stdout + tracked.stderr);
+  assert.match(tracked.stderr, /- apps\/node_modules\/wrangler\/package\.json：node_modules の下の物は、Git に入れません（1 ファイル）/);
+  // Git に入れていなければ（入れた部品が、手元にあるだけなら）、通る。
+  assert.equal(make(planted).status, 0);
+  // Git のリポジトリでなければ、読めないとして止まる（通さない）。
+  const noRepo = make({}, { repo: false });
+  assert.equal(noRepo.status, 2, noRepo.stdout + noRepo.stderr);
+  assert.match(noRepo.stderr, /Git に入っているファイルの一覧を読めません/);
 
   s.lock.packages['node_modules/react'].resolved = 'https://evil.example.com/react.tgz';
   writeFileSync(join(dir, 'package-lock.json'), JSON.stringify(s.lock));
@@ -377,4 +400,17 @@ test('道具：今のリポジトリで通る。一時のリポジトリで、�
   assert.match(bad.stderr, /取ってくる場所/);
   writeFileSync(join(dir, 'package-lock.json'), '{');
   assert.equal(run().status, 2);
+});
+
+test('Git に入れない場所：node_modules の段を持つ場所（どのフォルダでも・大文字と小文字を分けずに）', () => {
+  assert.deepEqual(trackedProblems(['package.json', 'apps/web/src/main.tsx', 'docs/node_modules.md', 'apps/web/src/node_modules_list.ts', 'tools/x/my_node_modules/a.js']), []);
+  for (const p of ['node_modules/a/index.js', 'apps/node_modules/wrangler/package.json', 'apps/server/src/node_modules/hono/index.js', 'tools/deploy/node_modules/x.mjs', 'apps/Node_Modules/x/y.js', 'apps/node_modules']) {
+    const got = trackedProblems(['package.json', p]);
+    assert.equal(got.length, 1, p);
+    assert.match(got[0], /node_modules の下の物は、Git に入れません（1 ファイル）/, p);
+  }
+  // 多いときは、数と、はじめの3つ。ふつうでない字の場所は、字を出さない。
+  const many = trackedProblems(['d/node_modules/4', 'a/node_modules/1', 'c/node_modules/3', 'b/node_modules/2', 'e/node_modules/5']);
+  assert.match(many[0], /^a\/node_modules\/1・b\/node_modules\/2・c\/node_modules\/3 ほか 2：.*（5 ファイル）/);
+  assert.match(trackedProblems(['apps/node_modules/x\n- y']).join(), /^（ふつうでない字を含む場所）：/);
 });

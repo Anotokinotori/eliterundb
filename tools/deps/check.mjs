@@ -14,11 +14,13 @@
 //   - 根の .npmrc に、書いてよい設定のほかが無いこと。ワークスペースに .npmrc が無いこと。
 //   - npm が package-lock.json より先に使うロックファイル（npm-shrinkwrap.json）が、根にもワークスペースにも無いこと。
 //   - ワークスペースの名前が、決めた範囲（@eliterundb/）であること。登録所の部品が、その範囲の名前でないこと。
-// 終了コード：0＝問題なし／1＝問題あり／2＝読めない（ファイルが無い・JSON でない）。
+//   - Git に、node_modules の下の物が入っていないこと（Git の一覧を読む。Git のリポジトリでなければ、読めないとして止まる）。
+// 終了コード：0＝問題なし／1＝問題あり／2＝読めない（ファイルが無い・JSON でない・Git の一覧を読めない）。
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkLock, checkNpmrc, expandWorkspaces, INSTALL_SCRIPTS_OK, SHADOW_LOCKFILES } from './lockfile.mjs';
+import { checkLock, checkNpmrc, expandWorkspaces, INSTALL_SCRIPTS_OK, SHADOW_LOCKFILES, trackedProblems } from './lockfile.mjs';
 
 const args = process.argv.slice(2);
 const rootArg = args.indexOf('--root');
@@ -62,6 +64,14 @@ for (const d of ['', ...ws.dirs]) {
     }
   }
 }
+// Git に入っているファイルの一覧（まだコミットしていない、ステージしたものも入る）。
+const tracked = spawnSync('git', ['-C', root, 'ls-files', '-z', '--full-name'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+const top = spawnSync('git', ['-C', root, 'rev-parse', '--show-prefix'], { encoding: 'utf8' });
+if (tracked.status !== 0 || top.status !== 0 || top.stdout.trim() !== '') {
+  console.error('部品の確かめ：Git に入っているファイルの一覧を読めません（Git のリポジトリの根で走らせます）。');
+  process.exit(2);
+}
+problems.push(...trackedProblems(tracked.stdout.split('\0').filter(Boolean)));
 
 if (problems.length) {
   console.error(`部品の確かめ：問題が ${problems.length} 件あります。`);
