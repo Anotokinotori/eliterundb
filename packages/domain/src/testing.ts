@@ -47,7 +47,7 @@ export function run(
     startedAt,
     route: on === null ? null : { route: on.route, version: on.id },
     outcome: 'finished',
-    source: 'timer',
+    source: 'desktop',
     timing:
       splits === undefined
         ? { kind: 'total', totalMs }

@@ -1,6 +1,6 @@
 // 実走の形（DK-0037。MEAS-DEC-0004・0005@r3・0009・0018・0020・0021・0024、TIME-DEC-0003・0007・0010・0011・0022・0024）。
 //
-// - 実走の結果の形は、取り方（タイマーで計る・動画に印を打つ・手で入れる）によらず、同じ。
+// - 実走の結果の形は、取り方（PC のアプリのタイマー・手で動かすタイマー・動画に打つ印・手で入れる総タイム）によらず、同じ。
 // - タイムは、タイマーを始めた時から止めた時まで。区切りは、始めた時からの長さで持つ。区間の長さは、区切りの差で出すので、
 //   区間を足すと、必ず総タイムになる。
 // - 区切りは、ロードが始まった瞬間（自動）か、本人がキーを押した瞬間（手動）。ロードの長さは、取れたときだけ持つ。
@@ -82,10 +82,11 @@ export type TsurumiCheck = z.infer<typeof tsurumiCheckSchema>;
 /**
  * 実走。
  * - `date`：実走の日付（日本時間の朝5時で切り替わる）。`startedAt` があれば、そこから決まる日付と同じ。
- * - `startedAt`：タイマーが実際に始まった時刻。タイマーで計った実走は、必ず持つ。ほかは、日付しか分からないので null。
+ * - `startedAt`：タイマーが実際に始まった時刻。タイマーで計った実走（`desktop`・`manual`）は、必ず持つ。
+ *   ほかは、日付しか分からないので null。
  * - `route`：使ったルートの版。ルート無しは null。
  * - `outcome`：完走（`finished`）か、中断（`interrupted`）。
- * - `source`：タイムの取り方。`timer` は、走っているあいだに動かしたタイマー（どの画面のタイマーかは、分けない）。
+ * - `source`：タイムの取り方。`desktop` は、PC のアプリのタイマー。`manual` は、アプリを使わずに、手で動かしたタイマー。
  *   `video` は、動画に打った印のあいだ。`entered` は、手で入れた総タイム。
  * - `kills`：その実走で倒した数。本人が入れた値で、ルートの予定敵数とは別。入れていなければ null。
  * - `tsurumi`：鶴観の状態。
@@ -97,12 +98,14 @@ export const runSchema = z
     startedAt: epochMsSchema.nullable(),
     route: routeVersionRefSchema.nullable(),
     outcome: z.enum(['finished', 'interrupted']),
-    source: z.enum(['timer', 'video', 'entered']),
+    source: z.enum(['desktop', 'manual', 'video', 'entered']),
     timing: runTimingSchema,
     kills: z.int().min(0).max(RUN_LIMITS.kills).nullable(),
     tsurumi: tsurumiCheckSchema,
   })
-  .refine((run) => (run.source === 'timer') === (run.startedAt !== null), { path: ['startedAt'] })
+  .refine((run) => (run.source === 'desktop' || run.source === 'manual') === (run.startedAt !== null), {
+    path: ['startedAt'],
+  })
   // 幅の外の時刻は、上の項目の確かめが断る。ここでは、日付を出せる時刻のときだけ比べる。
   .refine((run) => run.startedAt === null || !isEpochMs(run.startedAt) || run.date === runDateOf(run.startedAt), {
     path: ['date'],

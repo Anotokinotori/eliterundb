@@ -39,7 +39,7 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
       startedAt: jst('2026-12-15T21:00:00'),
       route: { route: ID.a, version: ID.b },
       outcome: 'finished',
-      source: 'timer',
+      source: 'desktop',
       timing: {
         kind: 'splits',
         totalMs: 100_000,

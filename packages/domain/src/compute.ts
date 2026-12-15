@@ -80,8 +80,7 @@ export function segmentPaces(
 export type LoadExcludedWhy = 'no-splits' | 'load-not-measured' | 'other-version' | 'count-mismatch';
 
 /**
- * ロード除外タイム：総タイムから、計ったロードの時間を引いた、参考の値（MEAS-DEC-0004）。
- * この値を製品で出すかは、計測の確かめの結果で決まる。出さないと決まったら、この計算は外す（DK-0038）。
+ * ロード除外タイム（MEAS-DEC-0004）：総タイムから、計ったロードの時間を引いた値。仮の計算（DK-0038）。
  * 全部のロードが取れているときだけ、出す。ルートを使った実走は、使った版（`version`）を渡して、区間の数も合っているときだけ。
  * ルート無しの実走は、`version` に null を渡す。区切りが1つも無ければ、出さない。
  */

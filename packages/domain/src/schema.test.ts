@@ -106,6 +106,18 @@ describe('短い名前', () => {
     expectPasses(label, ['a\u200Db', '!', '1', '〜', '🗡']);
   });
 
+  it('切る印・つなぐ印・異体字を選ぶ印・旗の絵文字のタグ文字は、通す。それだけの名前と、旗の外のタグ文字は、断る', () => {
+    const wide = labelSchema(10);
+    const england = '\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}';
+    expectPasses(wide, ['a\u200Cb', '\u2764\uFE0F', '1\uFE0F\u20E3', england, `a${england}`, 'e\u0301']);
+    expectFails(wide, ['\u200C', '\uFE0F', '\u0301', '\u200D\uFE0F \u0301']);
+    expectFails(wide, ['a\u{E0061}', '\u{1F3F4}\u{E0067}', '\u{1F3F4}\u{E007F}', 'a\u{E0001}', 'a\u034Fb', 'a\uFFF9b', 'a\uFFFF', 'a\u{1FFFE}']);
+  });
+
+  it('実行環境がまだ知らない文字だけの名前も、通す（端末とサーバーで、答えが分かれないように）', () => {
+    expectPasses(label, ['\u{1FAEA}', '\u{3FFF0}', '\uE000']);
+  });
+
   it('前後の空白と、制御文字を断る', () => {
     expectFails(label, [' ', ' a', 'a ', '　a', 'a　', '﻿a', '\ta', 'a\nb', 'a\r\nb', 'a\u0000b', 'a\u001Fb', 'a\u007Fb', 'a\u0085b']);
   });
@@ -384,17 +396,18 @@ describe('実走', () => {
     startedAt: jst('2026-12-15T21:00:00'),
     route: { route: ID.b, version: ID.c },
     outcome: 'finished',
-    source: 'timer',
+    source: 'desktop',
     timing: timing(100_000, [30_000, 4_000], [70_000, 5_000]),
     kills: null,
     tsurumi: { cycle: null, entered: null, fullRound: null },
   };
 
-  it('ルートは null か、ルートと版の両方。完走か中断。取り方は3つ', () => {
+  it('ルートは null か、ルートと版の両方。完走か中断。取り方は4つ', () => {
     expectPasses(runSchema, [
       run,
       { ...run, route: null },
       { ...run, outcome: 'interrupted' },
+      { ...run, source: 'manual' },
       { ...run, source: 'video', startedAt: null },
       { ...run, tsurumi: { cycle: '1', entered: true, fullRound: false } },
     ]);
@@ -404,6 +417,9 @@ describe('実走', () => {
       { ...run, outcome: 'abandoned' },
       { ...run, outcome: null },
       { ...run, source: 'auto' },
+      { ...run, source: 'timer' },
+      { ...run, source: 'live' },
+      { ...run, source: null },
       { ...run, tsurumi: { cycle: null, entered: false, fullRound: true } },
     ]);
   });
@@ -418,8 +434,14 @@ describe('実走', () => {
 
   it('時刻を持つのは、タイマーで計った実走だけ（動画の取り込みと、手で入れた実走は、持たない）', () => {
     const total = { kind: 'total', totalMs: 100_000 };
-    expectPasses(runSchema, [run, { ...run, source: 'video', startedAt: null }, { ...run, source: 'entered', startedAt: null, timing: total }]);
+    expectPasses(runSchema, [
+      run,
+      { ...run, source: 'manual' },
+      { ...run, source: 'video', startedAt: null },
+      { ...run, source: 'entered', startedAt: null, timing: total },
+    ]);
     expect(failedAt(runSchema, { ...run, startedAt: null })).toEqual(['startedAt']);
+    expect(failedAt(runSchema, { ...run, source: 'manual', startedAt: null })).toEqual(['startedAt']);
     expect(failedAt(runSchema, { ...run, source: 'video' })).toEqual(['startedAt']);
     expect(failedAt(runSchema, { ...run, source: 'entered', timing: total })).toEqual(['startedAt']);
   });
@@ -446,11 +468,11 @@ describe('実走', () => {
   });
 
   it('手で入れた実走は、総タイムだけ（区切りを持たない）', () => {
-    const manual = { ...run, source: 'entered', startedAt: null };
-    expectPasses(runSchema, [{ ...manual, timing: { kind: 'total', totalMs: 100_000 } }]);
-    expect(failedAt(runSchema, manual)).toEqual(['timing']);
-    expect(failedAt(runSchema, { ...manual, timing: timing(100_000) })).toEqual(['timing']);
-    expectPasses(runSchema, [{ ...run, source: 'video', startedAt: null }]);
+    const entered = { ...run, source: 'entered', startedAt: null };
+    expectPasses(runSchema, [{ ...entered, timing: { kind: 'total', totalMs: 100_000 } }]);
+    expect(failedAt(runSchema, entered)).toEqual(['timing']);
+    expect(failedAt(runSchema, { ...entered, timing: timing(100_000) })).toEqual(['timing']);
+    expectPasses(runSchema, [{ ...run, source: 'manual' }, { ...run, source: 'video', startedAt: null }]);
   });
 
   it('タイムの決まりは、実走の中でも効く', () => {

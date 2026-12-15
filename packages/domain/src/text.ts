@@ -1,23 +1,32 @@
 // 本人が付ける、短い名前（DK-0035）。
 import { z } from 'zod';
 
+/** 旗の絵文字（黒い旗に、タグ文字の並びが続くもの）。タグ文字は、この並びの中でだけ通す。 */
+const FLAG_TAGS = /\u{1F3F4}[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]+\u{E007F}/gu;
 /**
- * 名前に入れられない文字：制御文字・行と段落の区切り・対になっていないサロゲート・見えない書式の文字
- * （文字の向きを変える印・幅の無い空白など）。絵文字をつなぐ印（U+200D）だけは、通す。
- * 字や記号の仲間に入っているが、何も見えない文字（ハングルの埋め草と、点字の空白）も、入れられない。
+ * 名前に入れられない文字：制御文字・行と段落の区切り・対になっていないサロゲート・文字ではない符号位置・行間の注の印・
+ * 出すときに無いものとして扱われる文字（文字の向きを変える印・幅の無い空白・埋め草など）。
+ * 文字を切る印とつなぐ印（U+200C・U+200D）と、異体字を選ぶ印は、通す。
  */
-const NOT_IN_LABEL = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}\u115F\u1160\u3164\uFFA0\u2800]|(?!\u200D)\p{Cf}/u;
-/** 見える文字（字・数・記号・絵文字）。 */
-const VISIBLE = /[\p{L}\p{N}\p{P}\p{S}]/u;
+const NOT_IN_LABEL =
+  /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}\p{Noncharacter_Code_Point}\uFFF9-\uFFFB]|(?![\u200C\u200D]|\p{Variation_Selector})\p{Default_Ignorable_Code_Point}/u;
+/** それだけでは何も見えない文字：空白・切る印とつなぐ印・結合する印（異体字を選ぶ印を含む）・点字の空白。 */
+const BLANK = /[\u200D\u200C\p{Z}\p{M}\u2800]/gu;
 
 /**
- * 短い名前。見える文字を1つ以上含み、前後に空白が無く、入れられない文字を含まない。
+ * 短い名前。前後に空白が無く、入れられない文字を含まず、何も見えない文字だけではない。
  * 長さは、符号位置で数える（絵文字の1つを、2つと数えない）。
+ * 「見える文字」を種類で数え上げない（実行環境がまだ知らない新しい文字で、端末とサーバーの答えが分かれないように）。
  */
 export function labelSchema(maxLength: number) {
   return z.string().refine((text) => {
-    const length = codePointLength(text);
-    return length <= maxLength && VISIBLE.test(text) && text === text.trim() && !NOT_IN_LABEL.test(text);
+    const plain = text.replace(FLAG_TAGS, '\u{1F3F4}');
+    return (
+      codePointLength(text) <= maxLength &&
+      text === text.trim() &&
+      !NOT_IN_LABEL.test(plain) &&
+      plain.replace(BLANK, '') !== ''
+    );
   });
 }
 

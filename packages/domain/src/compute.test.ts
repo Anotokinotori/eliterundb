@@ -115,6 +115,7 @@ describe('区間ベストの合計', () => {
 describe('タイムの出どころ', () => {
   it('計って取れたものは実測、手で入れたものは登録', () => {
     expect(runTimeBasis(run(null, 1_000))).toBe('measured');
+    expect(runTimeBasis(run(null, 1_000, undefined, { source: 'manual' }))).toBe('measured');
     expect(runTimeBasis(run(null, 1_000, undefined, { source: 'video', startedAt: null }))).toBe('measured');
     expect(runTimeBasis(run(null, 1_000, undefined, { source: 'entered', startedAt: null }))).toBe('registered');
   });

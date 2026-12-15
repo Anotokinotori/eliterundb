@@ -19,7 +19,7 @@ const nameSchema = labelSchema(ROUTE_LIMITS.nameLength);
 
 /**
  * ワープ：`warp` は、地図のデータが付けたワープポイントの名前（ID）。ここで、区間が切れる。
- * `name` は、ルートを作るときに付いた、出すための名前（区間の名前にも使う。MEAS-DEC-0017）。付いていなければ null。
+ * `name` は、出すための名前（MEAS-DEC-0017）。付いていなければ null。
  */
 export const warpStopSchema = z.strictObject({
   kind: z.literal('warp'),

@@ -90,7 +90,7 @@ function runInput(timing: object, on: RouteVersion | null) {
     startedAt: STARTED_AT,
     route: on === null ? null : { route: on.route, version: on.id },
     outcome: 'finished',
-    source: 'timer',
+    source: 'desktop',
     timing,
     kills: null,
     tsurumi: { cycle: null, entered: null, fullRound: null },
