@@ -5,6 +5,7 @@ import { artifactScanSchema, characterEquipmentSchema, enteredArtifactSchema, ow
 import { routeDraftSchema, routeSchema, routeVersionSchema } from './route.ts';
 import { runSchema } from './run.ts';
 import { jst, run, version } from './testing.ts';
+import { wishPoolSchema } from './wish.ts';
 
 const ID = {
   a: '0f8fad5b-d9cb-469f-a165-70867728950e',
@@ -150,6 +151,22 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
     },
   ],
   ['手で入れた聖遺物', enteredArtifactSchema, { id: ID.a, piece: PIECE, observedAt: CREATED }],
+  [
+    '祈願履歴（種類1つ分）',
+    wishPoolSchema,
+    {
+      pool: 'character',
+      uid: '800000001',
+      server: 'asia',
+      entries: [
+        { id: '1700000000000000001', time: '2026-12-01T19:03:11', type: 301, rarity: 5, item: { kind: 'character', character: 'char-a' }, gap: 4, gapComplete: false },
+        { id: '1700000000000000002', time: '2026-12-01T19:03:11', type: 400, rarity: 4, item: { kind: 'weapon', weapon: 'weapon-a' }, gap: 0, gapComplete: true },
+      ],
+      end: { lastId: '1700000000000000009', since: 2, complete: true },
+      coveredFrom: '2026-11-30T08:00:00',
+      importedAt: CREATED,
+    },
+  ],
 ];
 
 type Path = readonly (string | number)[];

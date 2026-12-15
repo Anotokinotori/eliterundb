@@ -1,4 +1,4 @@
-// ゲームの中のもの（キャラ・武器・聖遺物）の指し方（DK-0039）。
+// ゲームの中のもの（キャラ・武器・聖遺物）の指し方（DK-0039）と、ゲームのアカウントの指し方（DK-0043）。
 //
 // キャラ・武器・聖遺物のセットの名前は、ゲームのデータの表が付ける。ここでは、名前の中身を読まない。
 // 聖遺物の部位と、効果の種類は、数が少ないので、ここで数え上げる。
@@ -18,6 +18,18 @@ export type WeaponKey = z.infer<typeof weaponKeySchema>;
 /** 聖遺物のセットの名前。 */
 export const artifactSetKeySchema = gameDataNameSchema.brand<'ArtifactSetKey'>();
 export type ArtifactSetKey = z.infer<typeof artifactSetKeySchema>;
+
+/** ゲームのアカウントの番号（UID）。数字だけで、先頭に 0 を付けない。 */
+export const gameUidSchema = z
+  .string()
+  .regex(/^[1-9][0-9]{5,11}$/)
+  .brand<'GameUid'>();
+export type GameUid = z.infer<typeof gameUidSchema>;
+
+/** ゲームのサーバー。 */
+export const GAME_SERVERS = ['america', 'europe', 'asia', 'tw-hk-mo', 'china'] as const;
+export const gameServerSchema = z.enum(GAME_SERVERS);
+export type GameServer = z.infer<typeof gameServerSchema>;
 
 /** 聖遺物の部位（花・羽・時計・杯・冠）。 */
 export const ARTIFACT_SLOTS = ['flower', 'plume', 'sands', 'goblet', 'circlet'] as const;
