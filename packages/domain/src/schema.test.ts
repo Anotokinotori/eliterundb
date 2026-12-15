@@ -1,0 +1,406 @@
+// スキーマごとの、通す・断るの表（DK-0035〜DK-0037）。
+import { describe, expect, it } from 'vitest';
+import type { z } from 'zod';
+import { floorIdSchema, mapIdSchema, mapPositionSchema, warpPointIdSchema } from './map.ts';
+import { ROUTE_LIMITS, routeDraftSchema, routeSchema, routeStopSchema, routeVersionSchema } from './route.ts';
+import { RUN_LIMITS, runSchema, runTimingSchema, splitSchema, tsurumiCheckSchema } from './run.ts';
+import { jst } from './testing.ts';
+import { labelSchema } from './text.ts';
+import {
+  DAY_MS,
+  durationMsSchema,
+  epochMsSchema,
+  MAX_RUN_DATE,
+  MIN_RUN_DATE,
+  runDateLast,
+  runDateSchema,
+  runDateStart,
+} from './time.ts';
+
+/** 断られたときの、問題の場所（`.` でつないだもの）の一覧。通ったら null。 */
+function failedAt(schema: z.ZodType, value: unknown): string[] | null {
+  const result = schema.safeParse(value);
+  return result.success ? null : result.error.issues.map((issue) => issue.path.join('.'));
+}
+
+function expectPasses(schema: z.ZodType, values: readonly unknown[]): void {
+  for (const value of values) expect(failedAt(schema, value), shown(value)).toBeNull();
+}
+
+function expectFails(schema: z.ZodType, values: readonly unknown[]): void {
+  for (const value of values) expect(failedAt(schema, value), shown(value)).not.toBeNull();
+}
+
+function shown(value: unknown): string {
+  if (typeof value === 'bigint') return `${value}n`;
+  if (typeof value === 'number' || value === undefined) return String(value);
+  return JSON.stringify(value);
+}
+
+const ID = {
+  a: '0f8fad5b-d9cb-469f-a165-70867728950e',
+  b: '7c9e6679-7425-40de-944b-e07fc1f90ae7',
+  c: '16fd2706-8baf-433b-82eb-8c7fada847da',
+};
+const AT = { map: 'teyvat', floor: null, x: 0, y: 0 };
+const CREATED = jst('2026-12-01T12:00:00');
+
+describe('時刻と長さ', () => {
+  const first = runDateStart(runDateSchema.parse(MIN_RUN_DATE));
+  const last = runDateLast(runDateSchema.parse(MAX_RUN_DATE));
+
+  it('時刻は、扱う幅の中の整数だけ', () => {
+    expectPasses(epochMsSchema, [first, last, jst('2026-12-15T21:00:00')]);
+    expectFails(epochMsSchema, [first - 1, last + 1, 0, -1, first + 0.5, NaN, Infinity, -Infinity, String(first), null, undefined, BigInt(first)]);
+  });
+
+  it('長さは、0 以上で1日より短い整数だけ', () => {
+    expectPasses(durationMsSchema, [0, 1, 59_999, DAY_MS - 1]);
+    expectFails(durationMsSchema, [-1, DAY_MS, DAY_MS + 1, 0.5, 1.5, -0.5, NaN, Infinity, '0', null, undefined]);
+  });
+
+  it('実走の日付は、`YYYY-MM-DD` の、暦にある日付だけ', () => {
+    expectPasses(runDateSchema, [MIN_RUN_DATE, MAX_RUN_DATE, '2000-02-29', '2400-02-29', '2026-12-31']);
+    expectFails(runDateSchema, [
+      '2100-02-29',
+      '2026-04-31',
+      '2026-00-10',
+      '2026-12-00',
+      '2026-12-32',
+      ' 2026-12-15',
+      '2026-12-15 ',
+      '2026-12-15\n',
+      '2026/12/15',
+      '20261215',
+      '2026-12-1',
+      '+02026-12-15',
+      '２０２６-12-15',
+      '',
+      20261215,
+      null,
+    ]);
+  });
+});
+
+describe('短い名前', () => {
+  const label = labelSchema(5);
+
+  it('1文字以上・上限ちょうどまでで、前後に空白の無い文字列', () => {
+    expectPasses(label, ['a', 'abcde', 'ルート', 'a b', 'a　b', 'abc😀']);
+    expectFails(label, ['', 'abcdef', 'あいうえおか', null, undefined, 1]);
+  });
+
+  it('前後の空白と、制御文字を断る', () => {
+    expectFails(label, [' ', ' a', 'a ', '　a', 'a　', '﻿a', '\ta', 'a\nb', 'a\r\nb', 'a\u0000b', 'a\u001Fb', 'a\u007Fb', 'a\u0085b']);
+  });
+});
+
+describe('地図の上の場所', () => {
+  it.each([
+    ['地図', mapIdSchema],
+    ['階', floorIdSchema],
+    ['ワープポイント', warpPointIdSchema],
+  ] as const)('%s の名前は、英数字と `_`・`-` の、64文字まで', (_, schema) => {
+    expectPasses(schema, ['a', 'teyvat', 'A-z_09', 'a'.repeat(64)]);
+    expectFails(schema, ['', 'a'.repeat(65), 'tey vat', 'テイワット', 'a.b', 'a/b', 'a\n', null, 1]);
+  });
+
+  it('階は、名前か null。座標は、幅の中の数（小数も）', () => {
+    expectPasses(mapPositionSchema, [
+      AT,
+      { ...AT, floor: 'F1' },
+      { ...AT, x: 10_000_000, y: -10_000_000 },
+      { ...AT, x: 1.25, y: -3.5 },
+    ]);
+    expectFails(mapPositionSchema, [
+      { ...AT, floor: '' },
+      { ...AT, floor: undefined },
+      { map: 'teyvat', x: 0, y: 0 },
+      { ...AT, map: null },
+      { ...AT, x: 10_000_001 },
+      { ...AT, y: -10_000_001 },
+      { ...AT, x: NaN },
+      { ...AT, x: Infinity },
+      { ...AT, x: '0' },
+      { ...AT, y: null },
+      { map: 'teyvat', floor: null, x: 0 },
+    ]);
+  });
+});
+
+describe('ルートの点', () => {
+  const warp = { kind: 'warp', warp: 'warp-1', at: AT };
+  const enemy = { kind: 'enemyGroup', at: AT, name: null, plannedCount: 3 };
+  const via = { kind: 'via', at: AT };
+  const name = (length: number) => 'あ'.repeat(length);
+
+  it('3種類の点を通す', () => {
+    expectPasses(routeStopSchema, [warp, enemy, via]);
+  });
+
+  it('敵群：名前は null か短い名前（上限ちょうどまで）。予定敵数は 0 から上限ちょうどまでの整数', () => {
+    expectPasses(routeStopSchema, [
+      { ...enemy, name: 'ボス前' },
+      { ...enemy, name: name(ROUTE_LIMITS.nameLength) },
+      { ...enemy, plannedCount: 0 },
+      { ...enemy, plannedCount: ROUTE_LIMITS.plannedCount },
+    ]);
+    expectFails(routeStopSchema, [
+      { ...enemy, name: '' },
+      { ...enemy, name: ' ボス前' },
+      { ...enemy, name: name(ROUTE_LIMITS.nameLength + 1) },
+      { kind: 'enemyGroup', at: AT, plannedCount: 3 },
+      { ...enemy, plannedCount: ROUTE_LIMITS.plannedCount + 1 },
+      { ...enemy, plannedCount: -1 },
+      { ...enemy, plannedCount: 1.5 },
+      { ...enemy, plannedCount: '3' },
+      { ...enemy, plannedCount: null },
+    ]);
+  });
+
+  it('ワープ：ワープポイントの名前と、場所の両方が要る', () => {
+    expectFails(routeStopSchema, [
+      { kind: 'warp', at: AT },
+      { kind: 'warp', warp: 'warp-1' },
+      { ...warp, warp: 'warp 1' },
+      { ...warp, warp: null },
+    ]);
+  });
+
+  it('種類の違う点の項目と、知らない種類を断る', () => {
+    expectFails(routeStopSchema, [
+      { ...via, name: null },
+      { ...via, plannedCount: 0 },
+      { ...warp, plannedCount: 0 },
+      { ...enemy, warp: 'warp-1' },
+      { ...via, kind: 'boss' },
+      { at: AT },
+      null,
+    ]);
+  });
+});
+
+describe('ルート・版・下書き', () => {
+  const stops = [
+    { kind: 'warp', warp: 'warp-1', at: AT },
+    { kind: 'enemyGroup', at: AT, name: null, plannedCount: 3 },
+    { kind: 'via', at: AT },
+  ];
+  const many = (count: number) => Array.from({ length: count }, () => ({ kind: 'via', at: AT }));
+  const version = { id: ID.a, route: ID.b, parent: null, createdAt: CREATED, stops };
+  const route = { id: ID.b, name: 'いつものルート', currentVersion: ID.a, createdAt: CREATED };
+  const draft = { id: ID.c, origin: 'own', base: { route: ID.b, version: ID.a }, name: null, createdAt: CREATED, stops };
+
+  it('版：前の版は null か ID。点は 0 個から上限ちょうどまで', () => {
+    expectPasses(routeVersionSchema, [
+      version,
+      { ...version, parent: ID.c },
+      { ...version, stops: [] },
+      { ...version, stops: many(ROUTE_LIMITS.stops) },
+    ]);
+    expect(failedAt(routeVersionSchema, { ...version, stops: many(ROUTE_LIMITS.stops + 1) })).toEqual(['stops']);
+    expectFails(routeVersionSchema, [
+      { id: ID.a, route: ID.b, createdAt: CREATED, stops },
+      { ...version, parent: 'x' },
+      { ...version, route: null },
+      { ...version, createdAt: 0 },
+      { ...version, stops: null },
+    ]);
+  });
+
+  it('ルート：名前は必ず持ち、上限ちょうどまで。今の版を指す', () => {
+    expectPasses(routeSchema, [route, { ...route, name: 'あ'.repeat(ROUTE_LIMITS.nameLength) }]);
+    expectFails(routeSchema, [
+      { ...route, name: null },
+      { ...route, name: '' },
+      { ...route, name: 'あ'.repeat(ROUTE_LIMITS.nameLength + 1) },
+      { ...route, currentVersion: null },
+      { id: ID.b, name: 'いつものルート', currentVersion: ID.a },
+    ]);
+  });
+
+  it('下書き：作り手は本人か AI。もとの版と名前は null を通す。点は上限ちょうどまで', () => {
+    expectPasses(routeDraftSchema, [
+      draft,
+      { ...draft, origin: 'ai' },
+      { ...draft, base: null },
+      { ...draft, name: '案' },
+      { ...draft, stops: [] },
+      { ...draft, stops: many(ROUTE_LIMITS.stops) },
+    ]);
+    expectFails(routeDraftSchema, [
+      { ...draft, origin: 'other' },
+      { ...draft, origin: null },
+      { ...draft, base: { route: ID.b } },
+      { ...draft, base: { route: ID.b, version: null } },
+      { ...draft, name: '' },
+      { ...draft, stops: many(ROUTE_LIMITS.stops + 1) },
+      { id: ID.c, origin: 'own', name: null, createdAt: CREATED, stops },
+    ]);
+  });
+});
+
+/** タイムの入力。区切りは `[at, ロードの長さ]`。`'manual'` は手動の区切り。 */
+function timing(totalMs: number, ...splits: (readonly [number, number | null | 'manual'])[]) {
+  return {
+    kind: 'splits',
+    totalMs,
+    splits: splits.map(([at, load]) => ({
+      at,
+      by: load === 'manual' ? 'manual' : 'load',
+      loadMs: load === 'manual' ? null : load,
+    })),
+  };
+}
+
+describe('区切り', () => {
+  it('ロードの長さは、検出の区切りだけが持つ（取れなかったときは null）', () => {
+    expectPasses(splitSchema, [
+      { at: 0, by: 'load', loadMs: 0 },
+      { at: 10, by: 'load', loadMs: null },
+      { at: DAY_MS - 1, by: 'load', loadMs: DAY_MS - 1 },
+      { at: 10, by: 'manual', loadMs: null },
+    ]);
+    expect(failedAt(splitSchema, { at: 10, by: 'manual', loadMs: 0 })).toEqual(['loadMs']);
+    expectFails(splitSchema, [
+      { at: 10, by: 'auto', loadMs: null },
+      { at: -1, by: 'load', loadMs: null },
+      { at: DAY_MS, by: 'load', loadMs: null },
+      { at: 10, by: 'load', loadMs: DAY_MS },
+      { at: 10, by: 'load', loadMs: 0.5 },
+      { at: 10, by: 'load' },
+    ]);
+  });
+});
+
+describe('タイム', () => {
+  it('総タイムだけと、区切りつき（0個も）を通す', () => {
+    expectPasses(runTimingSchema, [
+      { kind: 'total', totalMs: 0 },
+      { kind: 'total', totalMs: DAY_MS - 1 },
+      timing(100_000),
+      timing(100_000, [30_000, 4_000], [70_000, 'manual'], [90_000, null]),
+    ]);
+    expectFails(runTimingSchema, [
+      { kind: 'total', totalMs: 100_000, splits: [] },
+      { kind: 'splits', totalMs: 100_000 },
+      { kind: 'lap', totalMs: 100_000 },
+      { kind: 'total', totalMs: DAY_MS },
+    ]);
+  });
+
+  it('区切りは時の順で、始めた時から止めた時までの中（両端を含む）', () => {
+    expectPasses(runTimingSchema, [timing(100_000, [0, null], [50_000, null], [100_000, null])]);
+    expect(failedAt(runTimingSchema, timing(100_000, [50_000, null], [49_999, null]))).toEqual(['splits.1.at']);
+    expect(failedAt(runTimingSchema, timing(100_000, [10_000, null], [60_000, null], [20_000, null]))).toEqual(['splits.2.at']);
+    expect(failedAt(runTimingSchema, timing(100_000, [50_000, null], [100_001, null]))).toEqual(['splits.1.at']);
+    expect(failedAt(runTimingSchema, timing(100_000, [100_001, 'manual']))).toEqual(['splits.0.at']);
+  });
+
+  it('ロードは、次の区切り（最後は止めた時）までに終わる', () => {
+    expectPasses(runTimingSchema, [
+      timing(100_000, [30_000, 40_000], [70_000, 30_000]),
+      timing(100_000, [30_000, 0], [70_000, 0]),
+    ]);
+    expect(failedAt(runTimingSchema, timing(100_000, [30_000, 40_001], [70_000, 5_000]))).toEqual(['splits.0.loadMs']);
+    expect(failedAt(runTimingSchema, timing(100_000, [30_000, 4_000], [70_000, 30_001]))).toEqual(['splits.1.loadMs']);
+    // 次が手動の区切りでも、そこまでに終わる。
+    expect(failedAt(runTimingSchema, timing(100_000, [30_000, 40_001], [70_000, 'manual']))).toEqual(['splits.0.loadMs']);
+  });
+
+  it('区切りは、上限ちょうどまで', () => {
+    const marks = (count: number) => Array.from({ length: count }, (_, index) => [index + 1, null] as const);
+    expectPasses(runTimingSchema, [timing(RUN_LIMITS.splits, ...marks(RUN_LIMITS.splits))]);
+    expect(failedAt(runTimingSchema, timing(RUN_LIMITS.splits + 1, ...marks(RUN_LIMITS.splits + 1)))).toEqual(['splits']);
+  });
+});
+
+describe('鶴観の状態', () => {
+  const answers = [true, false, null] as const;
+
+  it.each(answers.flatMap((entered) => answers.map((fullRound) => [entered, fullRound] as const)))(
+    '入った：%s・全部回った：%s',
+    (entered, fullRound) => {
+      const check = { cycle: null, entered, fullRound };
+      if (fullRound === true && entered !== true) expect(failedAt(tsurumiCheckSchema, check)).toEqual(['fullRound']);
+      else expect(failedAt(tsurumiCheckSchema, check)).toBeNull();
+    },
+  );
+
+  it('周期の呼び方は、null か、上限ちょうどまでの短い名前', () => {
+    const check = { cycle: null, entered: true, fullRound: true };
+    expectPasses(tsurumiCheckSchema, [
+      check,
+      { ...check, cycle: '1' },
+      { ...check, cycle: 'あ'.repeat(RUN_LIMITS.cycleLength) },
+    ]);
+    expectFails(tsurumiCheckSchema, [
+      { ...check, cycle: 'あ'.repeat(RUN_LIMITS.cycleLength + 1) },
+      { ...check, cycle: '' },
+      { ...check, cycle: ' 1' },
+      { ...check, cycle: '1\n2' },
+      { ...check, entered: 'yes' },
+      { cycle: null, entered: true },
+    ]);
+  });
+});
+
+describe('実走', () => {
+  const run = {
+    id: ID.a,
+    date: '2026-12-15',
+    startedAt: jst('2026-12-15T21:00:00'),
+    route: { route: ID.b, version: ID.c },
+    outcome: 'finished',
+    source: 'live',
+    timing: timing(100_000, [30_000, 4_000], [70_000, 5_000]),
+    tsurumi: null,
+  };
+
+  it('ルートは null か、ルートと版の両方。完走か中断。取り方は3つ', () => {
+    expectPasses(runSchema, [
+      run,
+      { ...run, route: null },
+      { ...run, outcome: 'interrupted' },
+      { ...run, source: 'video', startedAt: null },
+      { ...run, tsurumi: { cycle: '1', entered: true, fullRound: false } },
+    ]);
+    expectFails(runSchema, [
+      { ...run, route: { route: ID.b } },
+      { ...run, route: { route: ID.b, version: null } },
+      { ...run, outcome: 'abandoned' },
+      { ...run, outcome: null },
+      { ...run, source: 'auto' },
+      { ...run, tsurumi: { cycle: null, entered: false, fullRound: true } },
+    ]);
+  });
+
+  it('時刻があれば、日付はその時刻から決まる日付と同じ。時刻が無ければ、日付だけで通す', () => {
+    const early = jst('2026-12-15T04:59:59.999');
+    const morning = jst('2026-12-15T05:00:00.000');
+    expectPasses(runSchema, [
+      { ...run, startedAt: early, date: '2026-12-14' },
+      { ...run, startedAt: morning, date: '2026-12-15' },
+      { ...run, startedAt: null, date: '2026-12-14' },
+      { ...run, startedAt: null, date: MIN_RUN_DATE },
+    ]);
+    expect(failedAt(runSchema, { ...run, startedAt: early, date: '2026-12-15' })).toEqual(['date']);
+    expect(failedAt(runSchema, { ...run, startedAt: morning, date: '2026-12-14' })).toEqual(['date']);
+    expect(failedAt(runSchema, { ...run, date: '2026-12-16' })).toEqual(['date']);
+  });
+
+  it('手で入れた実走は、総タイムだけ（区切りを持たない）', () => {
+    const manual = { ...run, source: 'manual', startedAt: null };
+    expectPasses(runSchema, [{ ...manual, timing: { kind: 'total', totalMs: 100_000 } }]);
+    expect(failedAt(runSchema, manual)).toEqual(['timing']);
+    expect(failedAt(runSchema, { ...manual, timing: timing(100_000) })).toEqual(['timing']);
+    expectPasses(runSchema, [{ ...run, source: 'video', startedAt: null }]);
+  });
+
+  it('タイムの決まりは、実走の中でも効く', () => {
+    expect(failedAt(runSchema, { ...run, timing: timing(100_000, [70_000, null], [30_000, null]) })).toEqual(['timing.splits.1.at']);
+    expect(failedAt(runSchema, { ...run, timing: timing(100_000, [30_000, 40_001], [70_000, null]) })).toEqual([
+      'timing.splits.0.loadMs',
+    ]);
+  });
+});

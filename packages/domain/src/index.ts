@@ -1,0 +1,12 @@
+// 共通のデータの約束事（DK-0035〜DK-0038）。画面・サーバー・AIとの接続（MCP）が、同じ形・同じ計算を使う。
+//
+// 外から来たデータ（端末からサーバーへ・サーバーから端末へ・AIの下書き・取り込んだファイル）は、ここの `…Schema` の `parse` を
+// 通してから使う。通ったものだけが、ここの型になる。
+export * from './format.ts';
+export * from './id.ts';
+export * from './time.ts';
+export * from './basis.ts';
+export * from './map.ts';
+export * from './route.ts';
+export * from './run.ts';
+export * from './compute.ts';
