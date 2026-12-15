@@ -18,7 +18,10 @@ import { fileURLToPath } from 'node:url';
 import { DK_HEADING as HEADING, dkRefs, knowledgeRefs } from './refs.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const dk = join(root, 'Dev_knowledge');
+import { dkRoot as dk, loadPublicRecords, verifyPrivateRecords, privateHead } from '../traceability/public-records.mjs';
+const publicOnly = process.argv.includes('--public');
+if (publicOnly && process.argv.slice(2).some(a=>a!=='--public')) throw new Error('公開検査で編集はできません。');
+const records = publicOnly ? loadPublicRecords() : null;
 const registerPath = join(dk, 'register.md');
 const STATES = ['今の決め事', 'やめた決め事', 'オーナー確認待ち'];
 /** 経緯を書く文書。古い番号が出てきてよい。 */
@@ -40,7 +43,7 @@ function walk(dir, depth = 0) {
   return out;
 }
 
-const files = walk(dk);
+const files = publicOnly ? [] : walk(dk);
 const docs = files.filter((f) => f.endsWith('.md'));
 const rel = (f) => posix(relative(dk, f));
 
@@ -80,6 +83,11 @@ for (const d of decisions) {
   if (byId.has(d.id)) errors.push(`${d.file}:${d.line}：${d.id} が2か所にあります（${byId.get(d.id).file}）。決め事は1か所にだけ書きます。`);
   else byId.set(d.id, d);
 }
+if (publicOnly) for (const id of records.dkIds) {
+  const [base,rev] = id.split('@');
+  if (byId.has(base)) errors.push('公開用DK番号が重複しています。');
+  byId.set(base,{id:base,rev:rev?'@'+rev:''});
+}
 const numbers = [...byId.keys()].map((id) => Number(id.slice(3))).sort((a, b) => a - b);
 for (let n = 1; n <= (numbers.at(-1) ?? 0); n++) {
   if (!numbers.includes(n)) errors.push(`DK-${String(n).padStart(4, '0')} がありません。番号は詰めて使い、やめた決め事も消さずに残します。`);
@@ -88,7 +96,7 @@ for (let n = 1; n <= (numbers.at(-1) ?? 0); n++) {
 // ---- 参照 -----------------------------------------------------------------
 
 const idsFile = join(dk, 'traceability', 'knowledge-ids.json');
-const knowledge = JSON.parse(readFileSync(idsFile, 'utf8'));
+const knowledge = publicOnly ? records : JSON.parse(readFileSync(idsFile, 'utf8'));
 const currentIds = new Set(knowledge.ids);
 const currentByBase = new Map(knowledge.ids.map((id) => [id.replace(/@r\d+$/, ''), id]));
 
@@ -144,6 +152,12 @@ for (const p of tracked) {
       else if (m[2] && m[2] !== d.rev) errors.push(`${p}:${n + 1}：${m[0]} は古い版です（今は ${d.id}${d.rev || '（版なし）'}）。読み直してください。`);
     }
   });
+}
+
+if (publicOnly) {
+  if (errors.length) { for (const e of errors) console.error('食い違い：'+e); process.exit(1); }
+  console.log('公開用DK IDとコードの参照に食い違いなし（非公開本文は対象外）');
+  process.exit(0);
 }
 
 // ---- 入口からたどれるか ---------------------------------------------------
@@ -244,7 +258,7 @@ function buildRegister() {
     '',
     '<!-- 自動で作るファイルです。直すときは、元の文書を直してから `npm run check:dev-knowledge -- --write` を実行します。 -->',
     '',
-    `全部の決め事（DK）の一覧です。中身は、それぞれの文書が正です。最後の列は、その決め事が根拠や前提として指している Knowledge の決定で、Knowledge が変わったときに、読み直す決め事を逆に引くために使います（Knowledge ${knowledge.knowledgeCommit} の時点）。`,
+    `全部の決め事（DK）の一覧です。中身は、それぞれの文書が正です。最後の列は、その決め事が根拠や前提として指している Knowledge の決定で、Knowledge が変わったときに、読み直す決め事を逆に引くために使います。`,
     '',
     '| 番号 | 状態 | 決めた日 | 改めた日・やめた日 | 題 | 文書 | 指している Knowledge の決定 |',
     '|---|---|---|---|---|---|---|',
@@ -266,5 +280,6 @@ if (errors.length) {
   console.error(`\n${new Set(errors).size} 件の食い違いがあります。`);
   process.exit(1);
 }
-if (!copyChecked) console.log('注意：Knowledge のサブモジュールが無いので、Knowledge の文を写していないかは確かめていません。');
-console.log(`Dev_knowledge：文書 ${docs.length} 件・決め事 ${byId.size} 件に、食い違いなし（Knowledge ${knowledge.knowledgeCommit}）`);
+if (!copyChecked) throw new Error('Knowledge の本文を確認できません。');
+if (!process.argv.includes('--write') && !process.argv.includes('--draft')) verifyPrivateRecords();
+console.log(`Dev_knowledge：文書 ${docs.length} 件・決め事 ${byId.size} 件に、食い違いなし（非公開版 ${privateHead().slice(0,12)}）`);

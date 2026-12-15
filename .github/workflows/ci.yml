@@ -25,8 +25,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-      - run: node tools/traceability/check.mjs
-      - run: node tools/dev-knowledge/check.mjs
+      - run: node tools/traceability/check.mjs --public
+      - run: node tools/dev-knowledge/check.mjs --public
       # このファイルの形（ジョブを足したら、いちばん下のまとめのジョブの needs にも足してあるか。DK-0028）。
       - run: node tools/ci/check.mjs
 

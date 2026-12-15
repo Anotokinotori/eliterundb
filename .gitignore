@@ -32,3 +32,6 @@ coverage/
 .DS_Store
 Thumbs.db
 *.log
+
+# 開発知識の正本は非公開サブモジュール内だけ
+/Dev_knowledge/

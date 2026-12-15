@@ -17,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { knowledgeRefs, sections } from '../dev-knowledge/refs.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const dir = join(root, 'Dev_knowledge', 'traceability');
+import { dkRoot, privateHead, loadPublicRecords, verifyPrivateRecords } from './public-records.mjs';
+const dir = join(dkRoot, 'traceability');
 const registerPath = join(root, 'Knowledge', 'knowledge', 'decision-register.md');
 const idsPath = join(dir, 'knowledge-ids.json');
 
@@ -36,14 +37,17 @@ function readRegister() {
 
 function knowledgeCommit() {
   try {
-    return execFileSync('git', ['-C', join(root, 'Knowledge'), 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
+    return privateHead();
   } catch {
     return null;
   }
 }
 
 const args = process.argv.slice(2);
-const hasSubmodule = existsSync(registerPath);
+const publicOnly = args.includes('--public');
+const hasSubmodule = !publicOnly && existsSync(registerPath);
+if (!publicOnly && !hasSubmodule) { console.error('非公開の Knowledge が必要です。'); process.exit(2); }
+if (publicOnly && args.some(a=>a!=='--public')) { console.error('公開検査に編集・調査の引数は使えません。'); process.exit(2); }
 
 if (args.includes('--sync-ids')) {
   if (!hasSubmodule) {
@@ -51,7 +55,7 @@ if (args.includes('--sync-ids')) {
     process.exit(2);
   }
   const ids = readRegister();
-  writeFileSync(idsPath, JSON.stringify({ knowledgeCommit: knowledgeCommit(), ids }, null, 1) + '\n');
+  writeFileSync(idsPath, JSON.stringify({ ids }, null, 1) + '\n');
   console.log(`決定の番号を取り直しました：${ids.length} 件（Knowledge ${knowledgeCommit()}）`);
   process.exit(0);
 }
@@ -95,7 +99,6 @@ function readKnowledge(rev) {
 function referring(base) {
   const dks = new Set();
   const docs = new Set();
-  const dkRoot = join(root, 'Dev_knowledge');
   const walk = (d) => readdirSync(d).flatMap((n) => (statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : [join(d, n)]));
   for (const f of walk(dkRoot).filter((x) => x.endsWith('.md') && !/[\\/](log|register)\.md$/.test(x))) {
     for (const sec of sections(readFileSync(f, 'utf8'))) {
@@ -156,9 +159,10 @@ if (args.includes('--changed')) {
   process.exit(0);
 }
 
-const units = readJson(join(dir, 'units.json'));
-const allocation = readJson(join(dir, 'allocation.json'));
-const pinned = readJson(idsPath);
+const publicRecords = publicOnly ? loadPublicRecords() : null;
+const units = publicRecords?.units ?? readJson(join(dir, 'units.json'));
+const allocation = publicRecords?.allocation ?? readJson(join(dir, 'allocation.json'));
+const pinned = publicRecords ?? { ...readJson(idsPath), knowledgeCommit: knowledgeCommit() };
 const unitIds = new Set(units.units.map((u) => u.id));
 const wide = new Set(units.wide.map((u) => u.id));
 const roles = new Set(units.roles.map((r) => r.id));
@@ -212,7 +216,7 @@ if (args.includes('--issue')) {
   }
   const direct = [...byRole.values()].flat();
   const dks = [...new Set(direct.flatMap((id) => dkReferring(baseOf(id))))].sort();
-  const contacts = existsSync(join(dir, 'contacts.json')) ? readJson(join(dir, 'contacts.json')).contacts : [];
+  const contacts = readJson(join(dir, 'contacts.json')).contacts;
   const mine = contacts.filter((c) => c.from.includes(u) || c.to.includes(u));
   const out = [
     `<!-- 題：[${u}] ${unit.name} -->`,
@@ -242,7 +246,7 @@ if (args.includes('--issue')) {
     '## 終わりの目安',
     '',
     '- Knowledge の決定どおりに、実際に操作して動く。確かめは、書いたAIとは別のAIが行う（DEV-DEC-0051@r3・0055）。',
-    '- 決めたことのうち、ほかの作業にも効くものと、Knowledge に根拠が無いまま決めたものを、同じ PR で Dev_knowledge に書き足した（DEV-DEC-0054）。',
+    '- 決めたことのうち、ほかの作業にも効くものと、Knowledge に根拠が無いまま決めたものを、対応する非公開コミットの Dev_knowledge に書き足した（DEV-DEC-0054）。',
     '- 利用者に見える変更は、PR に前後の画像を載せ、「見せる」のラベルを付けた（DEV-DEC-0054）。',
     '',
   ];
@@ -268,33 +272,11 @@ if (hasSubmodule) {
     );
   }
 } else {
-  warnings.push('Knowledge のサブモジュールが無いので、控えてある番号の一覧（knowledge-ids.json）で確かめました。');
+  warnings.push('公開用の番号・対応表のみを検査（非公開側の正文は検査しません）。');
 }
 
-// 1b. サブモジュールが指す版と、控えてある一覧の版が合っているか。
-//     ずれたまま入ると、どの版の Knowledge で確かめたのかが、履歴から分からなくなる。
-const gitOut = (a) => {
-  try {
-    return execFileSync('git', ['-C', root, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  } catch {
-    return null;
-  }
-};
-const same = (sha) => Boolean(sha) && Boolean(pinned.knowledgeCommit) && sha.startsWith(pinned.knowledgeCommit);
-if (hasSubmodule) {
-  const head = gitOut(['-C', 'Knowledge', 'rev-parse', 'HEAD']);
-  if (head && !same(head)) {
-    errors.push(`Knowledge のサブモジュールは ${head.slice(0, 7)} ですが、控えてある一覧は ${pinned.knowledgeCommit} の時点です。--changed ${pinned.knowledgeCommit} で読み直してから、--sync-ids を実行してください。`);
-  }
-}
-const staged = gitOut(['ls-files', '-s', '--', 'Knowledge'])?.match(/^160000 ([0-9a-f]{40})/)?.[1];
-if (staged === undefined) warnings.push('サブモジュールが指す版を読めなかったので、控えてある一覧の版との一致は確かめていません。');
-else if (!same(staged)) {
-  const msg = `コミットに入るサブモジュールの版（${staged.slice(0, 7)}）が、控えてある一覧の版（${pinned.knowledgeCommit}）と違います。`;
-  // 手元では、コミットの前に直せばよいので、知らせるだけにする。CI では止める。
-  if (hasSubmodule) warnings.push(`${msg}コミットの前に、git add Knowledge で版の前進を入れてください。`);
-  else errors.push(`${msg}サブモジュールの版の前進と、決定の追跡の直しを、同じコミットに入れてください。`);
-}
+// 正本の版と公開側の生成物を照合。公開CIは版と公開用情報のみを検査する。
+if (!publicOnly && !args.includes('--draft')) verifyPrivateRecords();
 
 // 2. 決定 → 単位：全部の決定が、どこかの単位に振り分けられているか。
 const allocated = new Map(Object.entries(allocation.decisions));
@@ -322,8 +304,8 @@ for (const [u, n] of count) if (n === 0) errors.push(`${u}：この単位に効�
 
 // 4. 連携の接点：両端の単位が実在するか。
 const contactsPath = join(dir, 'contacts.json');
-if (existsSync(contactsPath)) {
-  const contacts = readJson(contactsPath);
+if (publicRecords || existsSync(contactsPath)) {
+  const contacts = publicRecords?.contacts ?? readJson(contactsPath);
   for (const c of contacts.contacts ?? []) {
     for (const u of [...(c.from ?? []), ...(c.to ?? [])]) if (!unitIds.has(u) && !wide.has(u)) errors.push(`接点 ${c.id}：知らない単位 ${u}`);
   }
