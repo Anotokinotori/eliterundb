@@ -63,7 +63,7 @@ function receiptOf(meta: ServerMeta, device: string): Receipt | undefined {
 function heldBefore(meta: ServerMeta, device: string, request: Pick<SyncRequest, 'batch' | 'changes'>): readonly boolean[] {
   const receipt = receiptOf(meta, device);
   const same = receipt !== undefined && request.batch === receipt.batch && request.changes.length === receipt.held.length;
-  return same && request.batch > 0 ? receipt.held : [];
+  return same ? receipt.held : [];
 }
 
 /** 保存量の上限（DATA-DEC-0033）。`totalBytes` は1人の合計、`itemBytes` は1件。 */

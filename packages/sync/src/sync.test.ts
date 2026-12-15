@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildOutbox, removeLocal, settle, writeLocal } from './device.ts';
+import { applyResponse, buildOutbox, newDeviceMeta, receive, removeLocal, requestOf, settle, writeLocal, type DeviceItem } from './device.ts';
 import { jsonSize, utf8Length, type Json } from './json.ts';
 import type { MemoryDevice } from './memory.ts';
 import { edit, incoming, outgoing, serve } from './memory.ts';
@@ -25,7 +25,16 @@ import {
   type Tally,
   type World,
 } from './testing.ts';
-import { SYNC_LIMITS, readRequest, readResponse, syncRequestSchema, type Change, type SyncRequest } from './wire.ts';
+import {
+  SYNC_LIMITS,
+  readRequest,
+  readResponse,
+  syncRequestSchema,
+  type Change,
+  type ServerItem,
+  type SyncRequest,
+  type SyncResponse,
+} from './wire.ts';
 
 // 端末 N 台とサーバーの、筋書き（DK-0052〜DK-0055）。
 const N = (id: string, over: Partial<Note> = {}): Note => ({ id, title: 't', body: 'b', tags: [], ...over });
@@ -1536,6 +1545,13 @@ describe('全部を受け取り直している途中で、消した印が掃除�
     expect(Object.keys(stored(world.server))).toEqual(['note/a', 'note/b', 'note/d']);
   });
 
+  it('受け取り直しの途中でなければ、やり直さない（ふつうは、サーバーが、見比べ直すように言うので、起きない）', () => {
+    const meta = { ...newDeviceMeta(), epoch: 'e0', cursor: 5 };
+    const response: SyncResponse = { status: 'ok', epoch: 'e0', purged: 9, cursor: 12, more: false, results: [], rows: [] };
+    const got = applyResponse(TEST_KINDS, meta, new Map(), requestOf(meta), response);
+    expect(got.meta).toEqual({ ...meta, cursor: 12, purged: 9 });
+  });
+
   it('もう受け取った番号までの印が掃除されたのなら、そのまま続ける', () => {
     const world = shared();
     write(world, 0, 'note', N('b'), 'b');
@@ -1564,6 +1580,29 @@ describe('全部を受け取り直している途中で、消した印が掃除�
     expect(device(world, 1).meta).toMatchObject({ full: false, pass: 1 });
     sameEverywhere(world);
     expect(stored(world.server)).toEqual({ 'note/c': N('c'), 'note/d': N('d') });
+  });
+});
+
+describe('消した印があって断られた「作る」の、返事が届かなかったとき', () => {
+  it('印が掃除されたあとで送り直しても、作り直さない（サーバーは、印も「あった」と覚えている）', () => {
+    const world = newWorld(2);
+    write(world, 0, 'note', N('a'), 'a');
+    exchange(world, 0);
+    remove(world, 0, 'note', 'a');
+    exchange(world, 0);
+    // 端末1は、まだ、何も受け取っていない。同じ名前で作って送る。サーバーは、消されたのを見ていない変更として断るが、返事が届かない。
+    write(world, 1, 'note', N('a', { title: 'mine' }), 'a');
+    exchange(world, 1, 'response');
+    expect(world.answered?.response).toMatchObject({ status: 'ok', results: [{ outcome: 'gone' }] });
+    pass(world, SYNC_LIMITS.tombstoneDays);
+    expect(stored(world.server)).toEqual({});
+    expect(world.server.items.size).toBe(0);
+    // 送り直す。サーバーには、もう、印も無い。
+    expect(exchange(world, 1)).toMatchObject({ status: 'ok', results: [{ outcome: 'duplicate', held: true, item: null }] });
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({});
+    expect(effects(world, 1, 'trash')).toEqual([{ type: 'trash', kind: 'note', id: 'a', value: N('a', { title: 'mine' }), why: 'gone' }]);
+    expect(effects(world, 1, 'notice')).toEqual([{ type: 'notice', kind: 'note', id: 'a', what: 'gone' }]);
   });
 });
 
@@ -1622,10 +1661,14 @@ describe('送り直しへの、サーバーの覚え', () => {
       put('big', { body: 'x'.repeat(500) }),
       { op: 'delete', kind: 'note', id: 'nothing', base: 0, own: {} },
       put('huge', { body: 'x'.repeat(20_000) }),
+      put('dead'),
     ];
-    const applied = applyBatch(TEST_KINDS, newServerMeta('e0'), new Map(), 'd', request(1, changes), 0, quota);
-    expect(applied.results.map((result) => result.outcome)).toEqual(['applied', 'quota', 'applied', 'invalid']);
-    expect(applied.meta.batches).toEqual({ d: { batch: 1, held: [true, false, false, false] } });
+    // `dead` は、消した印がある（この端末は、消されたのを見ていないので、作れない）。印も、「あった」に数える。
+    const dead: ServerItem = { kind: 'note', id: 'dead', seq: 3, value: null, deletedAt: 0, fieldSeq: {} };
+    const meta = { ...newServerMeta('e0'), seq: 3, bytes: SYNC_LIMITS.rowBytes };
+    const applied = applyBatch(TEST_KINDS, meta, new Map([['note/dead', dead]]), 'd', request(1, changes), 0, quota);
+    expect(applied.results.map((result) => result.outcome)).toEqual(['applied', 'quota', 'applied', 'invalid', 'gone']);
+    expect(applied.meta.batches).toEqual({ d: { batch: 1, held: [true, false, false, false, true] } });
   });
 
   it('答えるのは、最後に受けた送りと、同じ番号・同じ数の送り直しにだけ（ほかは、分からないので、偽）', () => {
@@ -1658,6 +1701,53 @@ describe('上限で入らなかった1件', () => {
   const big = (index: number): Note => N(`a${String(index).padStart(2, '0')}`, { body: 'y'.repeat(300) });
   const mid = N('m', { body: 'y'.repeat(100) });
   const tiny = N('z');
+
+  it('上限のほかの答えを受けたら、印は消える', () => {
+    const world = newWorld(1, TEST_KINDS, { totalBytes: 200, itemBytes: 10_000 });
+    write(world, 0, 'note', big(0), 'a00');
+    expect(exchange(world, 0)).toMatchObject({ status: 'quota' });
+    expect(item(world, 0, 'note', 'a00')).toMatchObject({ over: true, rejected: null });
+    // 1件の上限のほうが、小さくなった。今度は、大きすぎるとして、断られる。
+    world.quota = { totalBytes: 10_000, itemBytes: 100 };
+    expect(exchange(world, 0)).toMatchObject({ status: 'ok', results: [{ outcome: 'invalid', why: 'size' }] });
+    expect(item(world, 0, 'note', 'a00')).toMatchObject({ over: false, rejected: 'size' });
+  });
+
+  it('本人が、項目を直したら・消したら、印は消える', () => {
+    const world = newWorld(1, TEST_KINDS, { totalBytes: cost(tiny) + 50, itemBytes: 10_000 });
+    write(world, 0, 'note', tiny, 'z');
+    settleAll(world);
+    const grown = { ...tiny, body: 'y'.repeat(300) };
+    write(world, 0, 'note', grown, 'z');
+    expect(exchange(world, 0)).toMatchObject({ status: 'quota' });
+    expect(item(world, 0, 'note', 'z')).toMatchObject({ dirty: ['body'], over: true });
+    write(world, 0, 'note', { ...grown, title: 't2' }, 'z');
+    expect(item(world, 0, 'note', 'z')).toMatchObject({ dirty: ['body', 'title'], over: false });
+    expect(exchange(world, 0)).toMatchObject({ status: 'quota' });
+    expect(item(world, 0, 'note', 'z')).toMatchObject({ over: true });
+    remove(world, 0, 'note', 'z');
+    expect(item(world, 0, 'note', 'z')).toMatchObject({ dirty: ['-'], over: false });
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({});
+  });
+
+  it('受け取った1件と同じ中身になって、送るものが無くなったら、印も消える', () => {
+    const mine: DeviceItem = {
+      kind: 'note',
+      id: 'a00',
+      value: big(0),
+      seq: 0,
+      own: {},
+      dirty: ['*'],
+      known: false,
+      rejected: null,
+      over: true,
+      pass: 0,
+    };
+    // ほかの端末が、同じ中身を、先に入れていた。
+    const row: ServerItem = { kind: 'note', id: 'a00', seq: 4, value: big(0), deletedAt: null, fieldSeq: { id: 4, title: 4, body: 4, tags: 4 } };
+    expect(receive(TEST_KINDS.note, mine, row, 0)).toEqual({ item: { ...mine, seq: 4, dirty: [], known: true, over: false }, effects: [] });
+  });
 
   it('後ろに回す（ほかの変更は、その後ろで待たない）。その中では、小さいものを先に送る。本人が直したら、ふつうの順に戻す', () => {
     const world = newWorld(1);
