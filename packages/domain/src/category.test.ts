@@ -98,6 +98,11 @@ describe('記録の決まり', () => {
     const refused = recordRulesSchema.safeParse({ kind: 'current', category: front, tools: 'restricted', blessing: null });
     expect(refused.success).toBe(false);
     expect(refused.error?.issues.map((issue) => issue.path.join('.'))).toEqual(['tools']);
+    // 「なんでもあり」でない区分は、ほかの条件がオンでも、道具の決まりを付けない。
+    for (const names of [['leyline'], ['wl8'], ['enkanomiya'], ['food'], ['leyline', 'wl8', 'food']] as const) {
+      const plain = recordRulesSchema.safeParse({ kind: 'current', category: made('solo', on(...names)), tools: 'unrestricted', blessing: null });
+      expect(plain.error?.issues.map((issue) => issue.path.join('.')), names.join('+')).toEqual(['tools']);
+    }
   });
 
   it('同じ所を、2回断らない', () => {

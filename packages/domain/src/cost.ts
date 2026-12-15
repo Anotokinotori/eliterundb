@@ -37,7 +37,7 @@ export interface TeamCost {
 
 export const LOW_CONSTELLATION = { each: 2, total: 4, refinement: 2 } as const;
 
-/** Co-op で戦う人数。何人で遊んでも、戦うキャラは、合わせて4人。 */
+/** Co-op の編成の人数。足りない編成は、全部は分かっていない編成として数える。 */
 export const COOP_TEAM_SIZE = 4;
 
 /**
