@@ -34,7 +34,14 @@ const REFUSED_LONG = new Set(['config', 'cwd', 'envfile']);
 const REFUSED_SHORT = ['c'];
 
 function refused(arg) {
-  if (arg.startsWith('--')) return REFUSED_LONG.has(arg.slice(2).split('=')[0].toLowerCase().replace(/[-_]/g, ''));
+  if (arg.startsWith('--')) {
+    const name = arg.slice(2).split('=')[0];
+    // 1字の名前は、短い名前として読まれる（--c は、-c と同じ）。
+    if (name.length === 1) return REFUSED_SHORT.includes(name);
+    const plain = name.toLowerCase().replace(/[-_]/g, '');
+    // 頭に no を付けた形（--no-config）は、その引数を打ち消す書き方。これも止める。
+    return REFUSED_LONG.has(plain) || (plain.startsWith('no') && REFUSED_LONG.has(plain.slice(2)));
+  }
   // 短い引数は、まとめて書ける（-ec は、-e と -c）。まとめた中に入っていても、止める。
   if (arg.startsWith('-')) return REFUSED_SHORT.some((c) => arg.slice(1).split('=')[0].includes(c));
   return false;

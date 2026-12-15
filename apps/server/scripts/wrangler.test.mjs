@@ -27,6 +27,14 @@ await test('別の設定を名指しする引数は、受けない', () => {
   }
   // = の後ろ（値）に c があるだけなら、通す
   assert.deepEqual(invocation(['deploy', '-e=canary'], {}, '/x/wrangler.jsonc').args, ['deploy', '-e=canary', '--config', '/x/wrangler.jsonc']);
+  // 1字の名前を、長い書き方で書いた形（--c は、-c と同じに読まれる）と、打ち消す書き方（--no-config）
+  for (const args of [['dev', '--c', 'other.jsonc'], ['dev', '--c=other.jsonc'], ['deploy', '--no-config'], ['deploy', '--no-cwd'], ['deploy', '--noConfig'], ['deploy', '--no-env-file']]) {
+    assert.throws(() => invocation(args, {}, '/x/wrangler.jsonc'), /受けません|設定のファイル/, args.join(' '));
+  }
+  // ほかの1字の名前・no で始まるだけの名前は、通す
+  for (const arg of ['--e', '--e=canary', '--no-bundle', '--node-compat', '--x']) {
+    assert.deepEqual(invocation(['deploy', arg], {}, '/x/wrangler.jsonc').args, ['deploy', arg, '--config', '/x/wrangler.jsonc'], arg);
+  }
 });
 
 await test('別の場所で動かす引数・環境変数をファイルから足す引数は、受けない（別の書き方でも）', () => {

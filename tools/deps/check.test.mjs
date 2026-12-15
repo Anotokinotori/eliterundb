@@ -1,7 +1,7 @@
 // 部品の入れ方の確かめ（tools/deps/）の試験。 node --test "tools/deps/*.test.mjs"
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -392,6 +392,25 @@ test('道具：今のリポジトリで通る。一時のリポジトリで、�
   const noRepo = make({}, { repo: false });
   assert.equal(noRepo.status, 2, noRepo.stdout + noRepo.stderr);
   assert.match(noRepo.stderr, /Git に入っているファイルの一覧を読めません/);
+  // Git のリポジトリの、根でないフォルダを根として渡しても、止まる（一覧の場所が、根からの場所とずれる）。
+  const outer = mkdtempSync(join(tmpdir(), 'deps-'));
+  git(outer, 'init', '-q');
+  const inner = join(outer, 'inner');
+  mkdirSync(join(inner, 'apps', 'web'), { recursive: true });
+  writeFileSync(join(inner, 'package.json'), JSON.stringify({ ...s.manifests[0].json, workspaces: ['apps/*', 'packages/*'] }));
+  writeFileSync(join(inner, 'apps', 'web', 'package.json'), JSON.stringify(s.manifests[1].json));
+  writeFileSync(join(inner, 'package-lock.json'), JSON.stringify(s.lock));
+  const ceiling = { ...process.env, GIT_CEILING_DIRECTORIES: dirname(outer) };
+  const sub = spawnSync(process.execPath, [tool, '--root', inner], { encoding: 'utf8', env: ceiling });
+  assert.equal(sub.status, 2, sub.stdout + sub.stderr);
+  assert.match(sub.stderr, /Git に入っているファイルの一覧を読めません（Git のリポジトリの根で走らせます）/);
+  // 同じ中身でも、根として渡せば通る（上で止まったのが、根でないことによる、と分かる）。
+  const top = mkdtempSync(join(tmpdir(), 'deps-'));
+  git(top, 'init', '-q');
+  mkdirSync(join(top, 'apps', 'web'), { recursive: true });
+  for (const f of ['package.json', 'apps/web/package.json', 'package-lock.json']) writeFileSync(join(top, f), readFileSync(join(inner, f)));
+  const whole = spawnSync(process.execPath, [tool, '--root', top], { encoding: 'utf8', env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(top) } });
+  assert.equal(whole.status, 0, whole.stdout + whole.stderr);
 
   s.lock.packages['node_modules/react'].resolved = 'https://evil.example.com/react.tgz';
   writeFileSync(join(dir, 'package-lock.json'), JSON.stringify(s.lock));

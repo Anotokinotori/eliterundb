@@ -88,3 +88,20 @@ test('ふつうのファイルでもフォルダでもないもの（リンク�
   assert.throws(() => listFiles(dir), /ふつうのファイルでもフォルダでもないものがある：apps\/web\/dist\/link\.js/);
   assert.throws(() => digest(dir), /ふつうのファイルでもフォルダでもないもの/);
 });
+
+test('フォルダを指すリンクも、たどらずに止まる（Windows でも作れる形で、どこでも走る）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'erd-digest-junction-'));
+  const outside = mkdtempSync(join(tmpdir(), 'erd-digest-outside-'));
+  mkdirSync(join(dir, 'apps', 'web', 'dist'), { recursive: true });
+  mkdirSync(join(dir, 'apps', 'server', 'dist'), { recursive: true });
+  writeFileSync(join(dir, 'apps', 'web', 'dist', 'index.html'), 'x');
+  writeFileSync(join(dir, 'apps', 'server', 'dist', 'index.js'), 'y');
+  writeFileSync(join(outside, 'extra.js'), 'z');
+  const before = digest(dir);
+  // 'junction' は、Windows では権限なしに作れるフォルダのリンク。ほかの OS では、ふつうのリンクになる。
+  symlinkSync(outside, join(dir, 'apps', 'web', 'dist', 'linked'), 'junction');
+  assert.throws(() => listFiles(dir), /ふつうのファイルでもフォルダでもないものがある：apps\/web\/dist\/linked/);
+  assert.throws(() => digest(dir), /ふつうのファイルでもフォルダでもないもの/);
+  // リンクを足す前は、2つのファイルを読めていた（止まったのは、リンクのため）。
+  assert.equal(before.count, 2);
+});

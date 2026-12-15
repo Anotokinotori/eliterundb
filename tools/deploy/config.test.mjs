@@ -77,5 +77,33 @@ test('載せるワークフロー：鍵を持つジョブは、1つずつ動か�
     assert.match(head, new RegExp(`\\n    concurrency:\\n      group: ${group}\\n      queue: max\\n`), environment);
   }
   assert.equal(text.match(/\n    concurrency:\n/g).length, 2);
+  // ワークフローの頭には、書かない（頭に書くと、実行の全部が1つの組になり、ジョブごとの待たせ方と別の動きになる）。
+  assert.equal(text.match(/^ *concurrency:/gm).length, 2);
+  assert.doesNotMatch(text, /^concurrency:/m);
   assert.ok(!text.includes('cancel-in-progress:'));
+});
+
+test('載せるワークフロー：鍵を持つジョブは、成果物を、リポジトリの外へ受け取り、道具が確かめてから置く（DK-0032）', () => {
+  const text = readFileSync(join(root, '.github/workflows/deploy.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const TEMP_SITE = '${{ runner.temp }}/site';
+  // 受け取る手順は、鍵を持つ2つのジョブに、1つずつ。
+  const downloads = [...text.matchAll(/\n      - uses: actions\/download-artifact@[0-9a-f]{40} # v[\d.]+\n((?:        [^\n]*\n| {10}[^\n]*\n)+)/g)];
+  assert.equal(downloads.length, 2);
+  assert.equal(text.match(/download-artifact/g).length, 2);
+  for (const m of downloads) {
+    assert.ok(m[1].endsWith(`        with:\n          name: site\n          path: ${TEMP_SITE}\n`), m[1]);
+    // すぐ次の手順が、形の確かめ。その次が、値の確かめ。載せるのは、そのあと。
+    const after = text.slice(m.index + m[0].length);
+    assert.match(
+      after,
+      /^      - name: [^\n]*\n(?:        if: [^\n]*\n)?        run: node tools\/deploy\/receive\.mjs --from "\$RUNNER_TEMP\/site"\n      - name: [^\n]*\n(?:        if: [^\n]*\n)?        env:\n          DIGEST: \$\{\{ needs\.build\.outputs\.digest \}\}\n        run: node tools\/deploy\/digest\.mjs --expect "\$DIGEST"\n      - name: 載せる/,
+    );
+  }
+  // 場所（path）を書く所は、渡す側の1つ（組み立てたフォルダの並び）と、受け取る側の2つだけ。受け取る先に、リポジトリの中の場所を書かない。
+  const paths = [...text.matchAll(/^ +path: ?([^\n]*)$/gm)].map((m) => m[1]);
+  assert.deepEqual(paths, ['|', TEMP_SITE, TEMP_SITE]);
+  // 渡す側は、決めた2つのフォルダだけ（受け取る道具の、決めた場所と同じ）。
+  assert.match(text, /\n          path: \|\n            apps\/web\/dist\n            apps\/server\/dist\n          include-hidden-files: true\n/);
+  // 載せるときの記録のファイルは、受け取るフォルダの外に置く。
+  assert.equal(text.match(/WRANGLER_OUTPUT_FILE_PATH: \$\{\{ runner\.temp \}\}\/deploy\.ndjson\n/g).length, 2);
 });

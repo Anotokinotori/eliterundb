@@ -175,11 +175,16 @@ jobs:
       - name: 部品を入れる（ロックファイルのとおり）
         if: steps.key.outputs.has == 'true'
         run: npm ci --ignore-scripts
+      # 受け取る先は、取り出したリポジトリの外にする。組み立てのジョブ（鍵が無い。外の部品が動く）が作ったものを、
+      # リポジトリの中へ直に広げない。決めた2つのフォルダの、ふつうのファイルだけを、道具が確かめてから置く。
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: steps.key.outputs.has == 'true'
         with:
           name: site
-          path: apps
+          path: ${{ runner.temp }}/site
+      - name: 受け取ったものが、決めた形か確かめて、置く
+        if: steps.key.outputs.has == 'true'
+        run: node tools/deploy/receive.mjs --from "$RUNNER_TEMP/site"
       - name: 受け取ったものが、組み立てたものと同じか
         if: steps.key.outputs.has == 'true'
         env:
@@ -234,10 +239,13 @@ jobs:
         run: node tools/deps/check.mjs
       - name: 部品を入れる（ロックファイルのとおり）
         run: npm ci --ignore-scripts
+      # 受け取り方は、検証用の環境のジョブと同じ（リポジトリの外へ受け取り、道具が確かめてから置く）。
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: site
-          path: apps
+          path: ${{ runner.temp }}/site
+      - name: 受け取ったものが、決めた形か確かめて、置く
+        run: node tools/deploy/receive.mjs --from "$RUNNER_TEMP/site"
       - name: 受け取ったものが、組み立てたものと同じか（検証用の環境へ載せたものと、同じ物）
         env:
           DIGEST: ${{ needs.build.outputs.digest }}
