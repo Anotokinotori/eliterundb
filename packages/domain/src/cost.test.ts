@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { teamSchema, type Team } from './build.ts';
-import { costDivisions, lightestDivision, teamCost, type CostCatalog, type CostClass } from './cost.ts';
+import { categoryOf, type RecordCondition, type RecordMode } from './category.ts';
+import { COOP_TEAM_SIZE, costDivisions, hasLowConstellationTag, lightestDivision, teamCost, teamFitsCategory, type CostCatalog, type CostClass } from './cost.ts';
 
 // 名前の頭で、分けを決める表（L：限定の★5、S：恒常の★5、F：そのほか、X：表に無い）。
 const classOf = (key: string): CostClass | null => (key.startsWith('L') ? 'limited5' : key.startsWith('S') ? 'standard5' : key.startsWith('F') ? 'other' : null);
@@ -24,7 +25,8 @@ function team(...marks: string[]): Team {
     }),
   );
 }
-const cost = (...marks: string[]) => teamCost(team(...marks), catalog);
+const cost = (...marks: string[]) => teamCost(team(...marks), 'solo', catalog);
+const coop = (...marks: string[]) => teamCost(team(...marks), 'coop', catalog);
 
 describe('金数', () => {
   it('限定の★5 のキャラは凸＋1、恒常の★5 は1、そのほかは0。武器は、限定の★5 が精錬の数、恒常の★5 が1', () => {
@@ -50,6 +52,64 @@ describe('金数', () => {
     // 分かった分だけで外れていれば、分からない所があっても、偽。
     expect(cost('L3/F1', 'L?/F1').lowConstellation).toBe(false);
     expect(cost('L2/F1', 'L?/F1').lowConstellation).toBeNull();
+  });
+});
+
+describe('編成が無い・Co-op で4人に足りない', () => {
+  it('編成が無ければ、何も分からない編成として数える（0 と決めない）', () => {
+    for (const mode of ['solo', 'coop'] as const) {
+      const none = teamCost(null, mode, catalog);
+      expect(none).toEqual({ character: 0, weapon: 0, exact: false, limitedC6: 0, lowConstellation: null });
+      expect(costDivisions(none)).toEqual(['unlimited']);
+    }
+  });
+
+  it('Co-op は、いつも4人。足りなければ、残りの人は、分からない', () => {
+    expect(COOP_TEAM_SIZE).toBe(4);
+    // ★4 の2人と、恒常の★5 の1人。Solo なら、全部分かっている。
+    const three = ['F6/F5', 'F6/F5', 'S0/F1'];
+    expect(cost(...three)).toEqual({ character: 1, weapon: 0, exact: true, limitedC6: 0, lowConstellation: true });
+    expect(costDivisions(cost(...three))).toEqual(['low', 'middle', 'high', 'unlimited']);
+    // Co-op では、4人めが分からない（限定の★5 の6凸かもしれない）。
+    expect(coop(...three)).toEqual({ character: 1, weapon: 0, exact: false, limitedC6: 0, lowConstellation: null });
+    expect(costDivisions(coop(...three))).toEqual(['unlimited']);
+    for (const size of [1, 2, 3]) expect(coop(...three.slice(0, size)).exact, String(size)).toBe(false);
+    // 4人そろっていれば、Solo と同じ数え方。
+    const four = [...three, 'L2/L1'];
+    expect(coop(...four)).toEqual(cost(...four));
+    expect(coop(...four)).toEqual({ character: 4, weapon: 1, exact: true, limitedC6: 0, lowConstellation: true });
+    // 足りなくても、分かった分だけで外れていれば、低凸は、偽。
+    expect(coop('L3/F1').lowConstellation).toBe(false);
+  });
+});
+
+describe('区分と、編成', () => {
+  const category = (mode: RecordMode, ...names: RecordCondition[]) => {
+    const conditions = { enkanomiya: false, leyline: false, wl8: false, food: false, anything: false, ...Object.fromEntries(names.map((name) => [name, true])) };
+    const made = categoryOf(mode, 'npui', conditions);
+    if (!made.has) throw new Error(made.why);
+    return made.value;
+  };
+  const low = cost('L2/L2', 'F6/F5');
+  const high = cost('L3/F1');
+  const unknown = cost('L?/F1');
+
+  it('「飯あり」の区分に入れるのは、低凸の、凸と精錬の条件を満たす編成だけ。ほかの区分は、編成を問わない', () => {
+    expect([low, high, unknown].map((team) => teamFitsCategory(category('solo', 'food'), team))).toEqual([true, false, null]);
+    expect([low, high, unknown].map((team) => teamFitsCategory(category('solo', 'food', 'wl8', 'leyline'), team))).toEqual([true, false, null]);
+    for (const other of [category('solo'), category('solo', 'leyline'), category('solo', 'anything'), category('coop'), category('solo', 'enkanomiya')]) {
+      expect([low, high, unknown].map((team) => teamFitsCategory(other, team))).toEqual([true, true, true]);
+    }
+  });
+
+  it('「低凸」の札は、「なんでもあり」でない区分で、条件を満たす編成に付く', () => {
+    for (const plain of [category('solo'), category('solo', 'food'), category('solo', 'wl8', 'leyline'), category('solo', 'enkanomiya')]) {
+      expect([low, high, unknown].map((team) => hasLowConstellationTag(plain, team))).toEqual([true, false, null]);
+    }
+    // 「なんでもあり」（Co-op を含む）には、条件を満たしていても、分からなくても、付けない。
+    for (const anything of [category('solo', 'anything'), category('coop'), category('coop', 'wl8')]) {
+      expect([low, high, unknown].map((team) => hasLowConstellationTag(anything, team))).toEqual([false, false, false]);
+    }
   });
 });
 

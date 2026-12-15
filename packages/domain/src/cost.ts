@@ -1,9 +1,11 @@
 // 編成の金数と、コストの部門（DK-0044。RANK-DEC-0008・0009・0010・0011）。
 //
-// - 金数は、その走りで戦った編成（1人から4人）から数える。Co-op も、同じ数え方。
+// - 金数は、その走りで戦った編成から数える。Solo は、残した編成（1人から4人）。Co-op は、いつも4人で、数え方は同じ。
 // - キャラと武器が、限定の★5 か、恒常の★5 か、そのほかかは、ゲームのデータの表から引く（表は、引数で受ける）。
-// - 分からない所（表に無い・凸や精錬を残していない）を、0 と数えない。分かった分は「少なくとも」として返す。
+// - 分からない所（編成が無い・Co-op で4人に足りない・表に無い・凸や精錬を残していない）を、0 と数えない。
+//   分かった分は「少なくとも」として返す。
 import type { Team } from './build.ts';
+import type { RecordCategory, RecordMode } from './category.ts';
 import type { CharacterKey, WeaponKey } from './game.ts';
 
 /** 金数の数え方での分け。`limited5`：限定の★5。`standard5`：恒常の★5。`other`：そのほか（★4 以下）。 */
@@ -21,8 +23,9 @@ export interface CostCatalog {
  * - `character`・`weapon`：キャラの金数と、武器の金数（別々に数える）。
  * - `exact`：全部分かって数えたか。偽なら、どちらの金数も、分かった分だけ（少なくとも、この数）。
  * - `limitedC6`：限定の★5 で、6凸のキャラの数（分かった分）。
- * - `lowConstellation`：低凸の条件（限定の★5 のキャラは、どれも2凸まで・合わせて4凸まで。限定の★5 の武器は、精錬2まで）を満たすか。
- *   分からない所があって決まらなければ null。分かった分だけで、もう外れていれば、偽。
+ * - `lowConstellation`：低凸の、凸と精錬の条件（限定の★5 のキャラは、どれも2凸まで・合わせて4凸まで。限定の★5 の武器は、
+ *   精錬2まで）を満たすか。全部は分かっていなければ null。ただし、分かった分だけで、もう外れていれば、偽。
+ *   見ているのは、凸と精錬だけ。「低凸」の札を付けるかは `hasLowConstellationTag`、区分に合うかは `teamFitsCategory`。
  */
 export interface TeamCost {
   readonly character: number;
@@ -34,14 +37,22 @@ export interface TeamCost {
 
 export const LOW_CONSTELLATION = { each: 2, total: 4, refinement: 2 } as const;
 
-export function teamCost(team: Team, catalog: CostCatalog): TeamCost {
+/** Co-op で戦う人数。何人で遊んでも、戦うキャラは、合わせて4人。 */
+export const COOP_TEAM_SIZE = 4;
+
+/**
+ * 編成の金数を数える。
+ * - `team`：その走りの編成。残していなければ null（何も分からない編成として数える）。
+ * - `mode`：遊び方。Co-op で、編成が4人に足りなければ、残りの人は、分からない。
+ */
+export function teamCost(team: Team | null, mode: RecordMode, catalog: CostCatalog): TeamCost {
   let character = 0;
   let weapon = 0;
-  let exact = true;
+  let exact = team !== null && (mode === 'solo' || team.length === COOP_TEAM_SIZE);
   let limitedC6 = 0;
   let constellations = 0;
   let outOfLow = false;
-  for (const member of team) {
+  for (const member of team ?? []) {
     const memberClass = catalog.character(member.character);
     if (memberClass === null) {
       exact = false;
@@ -104,4 +115,22 @@ export function costDivisions(cost: TeamCost): CostDivision[] {
 /** その編成が合う、いちばん軽い部門。 */
 export function lightestDivision(cost: TeamCost): CostDivision {
   return costDivisions(cost)[0] ?? 'unlimited';
+}
+
+/**
+ * その編成で、その区分に入れるか。
+ * `food` がオンの区分に入れるのは、低凸の、凸と精錬の条件を満たす編成だけ。ほかの区分は、編成を問わない。
+ * 全部は分かっていなくて決まらなければ null（どう扱うかは、使う側が決める）。
+ */
+export function teamFitsCategory(category: RecordCategory, cost: TeamCost): boolean | null {
+  return category.conditions.food ? cost.lowConstellation : true;
+}
+
+/**
+ * 「低凸」の札を付けるか。
+ * 付けるのは、`anything` がオフの区分で、低凸の、凸と精錬の条件を満たす編成の記録。`anything` がオンの区分（Co-op を含む）には、
+ * 付けない。全部は分かっていなくて決まらなければ null。
+ */
+export function hasLowConstellationTag(category: RecordCategory, cost: TeamCost): boolean | null {
+  return category.conditions.anything ? false : cost.lowConstellation;
 }

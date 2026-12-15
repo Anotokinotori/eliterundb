@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RECORD_CONDITIONS, RECORD_MODES, RULES_LIMITS, categoryKey, categoryOf, conditionChoices, isFrontCategory, rankingKey, recordCategorySchema, recordRulesSchema, type RecordConditions, type RecordMode } from './category.ts';
+import { PICKUP_RULES, RECORD_CONDITIONS, RECORD_MODES, RULES_LIMITS, categoryKey, categoryOf, conditionChoices, isFrontCategory, rankingKey, recordCategorySchema, recordRulesSchema, type RecordConditions, type RecordMode } from './category.ts';
 
 const none: RecordConditions = { enkanomiya: false, leyline: false, wl8: false, food: false, anything: false };
 const on = (...names: (keyof RecordConditions)[]): RecordConditions => ({ ...none, ...Object.fromEntries(names.map((name) => [name, true])) });
@@ -12,6 +12,16 @@ const made = (mode: RecordMode, chosen: RecordConditions) => {
 const all: RecordConditions[] = Array.from({ length: 32 }, (_, bits) => Object.fromEntries(RECORD_CONDITIONS.map((name, index) => [name, (bits & (1 << index)) !== 0])) as RecordConditions);
 
 describe('区分', () => {
+  it('遊び方は2つ、回収の分類は3つ、条件は5つ。ほかの値は、断る', () => {
+    expect(RECORD_MODES).toEqual(['solo', 'coop']);
+    expect(PICKUP_RULES).toEqual(['npui', 'pua', 'pui']);
+    expect(RECORD_CONDITIONS).toEqual(['enkanomiya', 'leyline', 'wl8', 'food', 'anything']);
+    const front = made('solo', none);
+    for (const mode of RECORD_MODES) for (const pickup of PICKUP_RULES) expect(recordCategorySchema.safeParse({ ...made(mode, none), pickup }).success).toBe(true);
+    for (const value of ['duo', 'multi', 'Solo', '', null]) expect(recordCategorySchema.safeParse({ ...front, mode: value }).success, String(value)).toBe(false);
+    for (const value of ['any', 'pu', 'NPuI', '', null]) expect(recordCategorySchema.safeParse({ ...front, pickup: value }).success, String(value)).toBe(false);
+  });
+
   it('Solo の前面は、条件が全部オフ。Co-op は、もともと「なんでもあり」（地脈は「あり」）', () => {
     expect(categoryKey(made('solo', none))).toBe('solo/npui');
     expect(categoryKey(made('coop', none))).toBe('coop/npui/leyline/anything');
@@ -95,6 +105,10 @@ describe('記録の決まり', () => {
     expect(badCategory.error?.issues.map((issue) => issue.path.join('.'))).toEqual(['category.conditions']);
     const badMode = recordRulesSchema.safeParse({ kind: 'current', category: { ...front, mode: 'duo' }, tools: 'restricted', blessing: null });
     expect(badMode.error?.issues.map((issue) => issue.path.join('.'))).toEqual(['category.mode']);
+    // Co-op の区分が、決まった形でない（`anything` がオフ）。道具の決まりが付いていても、断るのは、区分の1か所。
+    const coop = made('coop', none);
+    const badCoop = recordRulesSchema.safeParse({ kind: 'current', category: { ...coop, conditions: { ...coop.conditions, anything: false } }, tools: 'restricted', blessing: null });
+    expect(badCoop.error?.issues.map((issue) => issue.path.join('.'))).toEqual(['category.conditions']);
     const badCondition = recordRulesSchema.safeParse({ kind: 'current', category: { ...front, conditions: { ...none, anything: 'yes' } }, tools: 'restricted', blessing: null });
     expect(badCondition.error?.issues.map((issue) => issue.path.join('.'))).toEqual(['category.conditions.anything']);
   });

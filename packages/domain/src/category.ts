@@ -17,7 +17,7 @@ export const PICKUP_RULES = ['npui', 'pua', 'pui'] as const;
 export const pickupRuleSchema = z.enum(PICKUP_RULES);
 export type PickupRule = z.infer<typeof pickupRuleSchema>;
 
-/** 条件（オン・オフ）。全部オフが、多数派の条件。 */
+/** 条件（オン・オフ）。 */
 export const RECORD_CONDITIONS = ['enkanomiya', 'leyline', 'wl8', 'food', 'anything'] as const;
 export type RecordCondition = (typeof RECORD_CONDITIONS)[number];
 
@@ -40,9 +40,12 @@ export type ConditionChoice = 'free' | 'on' | 'off';
 
 /**
  * いま選んでいる遊び方と条件から、条件ごとの選び方を出す。
- * - Co-op は、もともと全部「なんでもあり」。
- * - 「なんでもあり」では、地脈は「あり」の扱い。料理・薬も使えるので、「飯あり」は選ばない。
- * - 淵下宮は WL9 だけなので、WL8 とは、同時に選べない。
+ * - Co-op では、`anything` がオンに決まっている。
+ * - `anything` がオンなら、`leyline` はオン、`food` はオフに決まる。
+ * - `enkanomiya` と `wl8` は、片方がオンなら、もう片方はオフに決まる。Solo の `anything` と `food` も、同じ。
+ *
+ * 渡すのは、`categoryOf` が作れる選び方（画面の操作だけなら、いつも、そうなる）。両立しない選び方（外から来た値）は、
+ * 先に `categoryOf` に通して、断られたら、選び直してもらう。そのまま渡すと、どちらも「オフに決まっている」と答える。
  */
 export function conditionChoices(mode: RecordMode, chosen: RecordConditions): Record<RecordCondition, ConditionChoice> {
   const anything = mode === 'coop' || chosen.anything;
@@ -87,7 +90,7 @@ export function categoryKey(category: RecordCategory): string {
   return [category.mode, category.pickup, ...on].join('/');
 }
 
-/** 多数派の条件（前面）か。Solo は、条件が全部オフ。Co-op は、決まっている条件のほかが、全部オフ。 */
+/** 前面の区分か：選べる条件が、全部オフ（Solo は、条件が全部オフ。Co-op は、決まっている条件のほかが、全部オフ）。 */
 export function isFrontCategory(category: RecordCategory): boolean {
   const choices = conditionChoices(category.mode, category.conditions);
   return RECORD_CONDITIONS.every((condition) => choices[condition] !== 'free' || !category.conditions[condition]);
@@ -116,7 +119,10 @@ export const recordRulesSchema = z
     }),
     z.strictObject({ kind: z.literal('legacy'), label: labelSchema(RULES_LIMITS.legacyLabelLength) }),
   ])
-  .refine((rules) => rules.kind !== 'current' || rules.tools === null || rules.category.conditions.anything, { path: ['tools'] });
+  // Co-op は、いつも「なんでもあり」（そうなっていない区分は、区分の確かめが断る。ここでは、もう1回は断らない）。
+  .refine((rules) => rules.kind !== 'current' || rules.tools === null || rules.category.mode === 'coop' || rules.category.conditions.anything, {
+    path: ['tools'],
+  });
 export type RecordRules = z.infer<typeof recordRulesSchema>;
 
 /** 順位を分ける単位。順位に入らない記録（古い決まり）は null。 */
