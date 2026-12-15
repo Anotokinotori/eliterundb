@@ -1,30 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { teamSchema, type Team } from './build.ts';
 import { categoryOf, type RecordCondition, type RecordMode } from './category.ts';
-import { COOP_TEAM_SIZE, costDivisions, hasLowConstellationTag, lightestDivision, teamCost, teamFitsCategory, type CostCatalog, type CostClass } from './cost.ts';
+import { COOP_TEAM_SIZE, costDivisions, hasLowConstellationTag, lightestDivision, teamCost, teamFitsCategory } from './cost.ts';
+import { costCatalog as catalog, teamOf as team } from './testing.ts';
 
-// 名前の頭で、分けを決める表（L：限定の★5、S：恒常の★5、F：そのほか、X：表に無い）。
-const classOf = (key: string): CostClass | null => (key.startsWith('L') ? 'limited5' : key.startsWith('S') ? 'standard5' : key.startsWith('F') ? 'other' : null);
-const catalog: CostCatalog = { character: classOf, weapon: classOf };
-
-/** `L2/L1`：限定の★5 の2凸が、限定の★5 の精錬1 を持つ。`?` は、分からない。武器の `-` は、武器を残していない。 */
-function team(...marks: string[]): Team {
-  return teamSchema.parse(
-    marks.map((mark, index) => {
-      const [character = '', weapon = ''] = mark.split('/');
-      const value = (text: string) => (text.endsWith('?') ? null : Number(text.slice(1)));
-      return {
-        character: `${character[0]}-char-${index}`,
-        level: null,
-        constellation: value(character),
-        talents: { normal: null, skill: null, burst: null },
-        weapon: weapon === '-' ? null : { weapon: `${weapon[0]}-weapon-${index}`, level: null, refinement: value(weapon) },
-        stats: null,
-        artifacts: null,
-      };
-    }),
-  );
-}
 const cost = (...marks: string[]) => teamCost(team(...marks), 'solo', catalog);
 const coop = (...marks: string[]) => teamCost(team(...marks), 'coop', catalog);
 
@@ -80,6 +58,16 @@ describe('編成が無い・Co-op で4人に足りない', () => {
     expect(coop(...four)).toEqual({ character: 4, weapon: 1, exact: true, limitedC6: 0, lowConstellation: true });
     // 足りなくても、分かった分だけで外れていれば、低凸は、偽。
     expect(coop('L3/F1').lowConstellation).toBe(false);
+  });
+
+  it('遊び方が分からなければ、Co-op かもしれない：4人そろっているときだけ、全部分かっている', () => {
+    const three = ['F6/F5', 'F6/F5', 'S0/F1'];
+    expect(teamCost(team(...three), null, catalog)).toEqual(coop(...three));
+    expect(teamCost(team(...three), null, catalog).exact).toBe(false);
+    const four = [...three, 'L2/L1'];
+    expect(teamCost(team(...four), null, catalog)).toEqual(cost(...four));
+    expect(teamCost(team(...four), null, catalog).exact).toBe(true);
+    expect(teamCost(null, null, catalog).exact).toBe(false);
   });
 });
 

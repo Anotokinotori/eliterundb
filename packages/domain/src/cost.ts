@@ -44,8 +44,9 @@ export const COOP_TEAM_SIZE = 4;
  * 編成の金数を数える。
  * - `team`：その走りの編成。残していなければ null（何も分からない編成として数える）。
  * - `mode`：遊び方。Co-op で、編成が4人に足りなければ、残りの人は、分からない。
+ *   遊び方が分からなければ null（Co-op かもしれないので、4人に足りなければ、全部は分かっていない）。
  */
-export function teamCost(team: Team | null, mode: RecordMode, catalog: CostCatalog): TeamCost {
+export function teamCost(team: Team | null, mode: RecordMode | null, catalog: CostCatalog): TeamCost {
   let character = 0;
   let weapon = 0;
   let exact = team !== null && (mode === 'solo' || team.length === COOP_TEAM_SIZE);

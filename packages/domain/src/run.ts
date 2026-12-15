@@ -1,4 +1,4 @@
-// 実走の形（DK-0037・DK-0040。MEAS-DEC-0004・0005@r3・0009・0018・0020・0021・0024、TIME-DEC-0003・0007・0010・0011・0022・0024）。
+// 実走の形（DK-0037・DK-0040・DK-0045。MEAS-DEC-0004・0005@r3・0009・0018・0020・0021・0024、TIME-DEC-0003・0007・0010・0011・0022・0024）。
 //
 // - 実走の結果の形は、取り方（PC のアプリの計測・手動の計測・動画に打つ印・手で入れる総タイム）によらず、同じ。
 // - タイムは、タイマーを始めた時から止めた時まで。区切りは、始めた時からの長さで持つ。区間の長さは、区切りの差で出すので、
@@ -16,6 +16,7 @@ import { runIdSchema } from './id.ts';
 import { routeVersionRefSchema } from './route.ts';
 import { labelSchema } from './text.ts';
 import { durationMsSchema, epochMsSchema, isEpochMs, runDateOf, runDateSchema } from './time.ts';
+import { tsurumiLayoutSchema } from './tsurumi.ts';
 
 /** 入れられる大きさの上限。壊れた値や、大きすぎる値を止めるための幅で、製品の決まりではない。 */
 export const RUN_LIMITS = { splits: 1000, cycleLength: 16, kills: 9999 } as const;
@@ -68,12 +69,14 @@ export type RunTiming = z.infer<typeof runTimingSchema>;
 
 /**
  * 鶴観の状態。その実走で、本人が確かめたもの。
- * `cycle` は、その日の周期の呼び方（本人の言葉）。`entered` は、鶴観に入ったか。`fullRound` は、全部回ったか。
- * どれも、確かめていなければ null。
+ * `cycle` は、その日の周期の呼び方（本人の言葉）。`layout` は、走ったときの、地点ごとの配置（DK-0045）。
+ * `entered` は、鶴観に入ったか。`fullRound` は、全部回ったか。
+ * どれも、確かめていなければ null。呼び方から配置を決めない。配置から呼び方を決めない。
  */
 export const tsurumiCheckSchema = z
   .strictObject({
     cycle: labelSchema(RUN_LIMITS.cycleLength).nullable(),
+    layout: tsurumiLayoutSchema.nullable(),
     entered: z.boolean().nullable(),
     fullRound: z.boolean().nullable(),
   })

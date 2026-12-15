@@ -2,10 +2,12 @@
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { recordCategorySchema, recordRulesSchema } from './category.ts';
+import { publishChoicesSchema, recordContentSchema, submittedRecordSchema } from './record.ts';
 import { artifactScanSchema, characterEquipmentSchema, enteredArtifactSchema, ownedCharacterSchema } from './roster.ts';
 import { routeDraftSchema, routeSchema, routeVersionSchema } from './route.ts';
 import { runSchema } from './run.ts';
 import { jst, run, version } from './testing.ts';
+import { youtubeRefSchema } from './video.ts';
 import { wishPoolSchema } from './wish.ts';
 
 const ID = {
@@ -75,7 +77,7 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
         ],
       },
       kills: 402,
-      tsurumi: { cycle: '1', entered: true, fullRound: false },
+      tsurumi: { cycle: '1', layout: 'CBCCCBCCCB', entered: true, fullRound: false },
       team: [
         {
           character: 'char-a',
@@ -117,7 +119,7 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
       source: 'entered',
       timing: { kind: 'total', totalMs: 90_000 },
       kills: null,
-      tsurumi: { cycle: null, entered: null, fullRound: null },
+      tsurumi: { cycle: null, layout: null, entered: null, fullRound: null },
       team: null,
     },
   ],
@@ -180,6 +182,64 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
     },
   ],
   ['記録の決まり（古い決まり）', recordRulesSchema, { kind: 'legacy', label: 'Cost 16' }],
+  ['動画への参照', youtubeRefSchema, { id: 'dQw4w9WgXcQ', startMs: 61_000 }],
+  ['出すかどうかの選び方', publishChoicesSchema, { splits: true, route: false, tsurumi: true, artifacts: false }],
+  [
+    '記録の中身（じかの申請。任意の項目を、全部出す）',
+    submittedRecordSchema,
+    {
+      rules: {
+        kind: 'current',
+        category: { mode: 'solo', pickup: 'npui', conditions: { enkanomiya: false, leyline: false, wl8: false, food: false, anything: false } },
+        tools: null,
+        blessing: false,
+      },
+      gameVersion: '6.2',
+      date: '2026-12-15',
+      timing: {
+        kind: 'splits',
+        totalMs: 100_000,
+        splits: [
+          { at: 30_000, by: 'load', loadMs: 4_000 },
+          { at: 70_000, by: 'load', loadMs: 6_000 },
+        ],
+      },
+      measuredBy: 'desktop',
+      loadExcludedMs: 90_000,
+      video: { id: 'dQw4w9WgXcQ', startMs: 61_000, kind: 'youtube' },
+      team: [
+        {
+          character: 'char-a',
+          level: 90,
+          constellation: 0,
+          talents: { normal: 1, skill: 9, burst: 10 },
+          weapon: { weapon: 'weapon-a', level: 90, refinement: 1 },
+          stats: STATS,
+          artifacts: { kind: 'pieces', pieces: [PIECE] },
+        },
+      ],
+      route: { route: ID.a, version: ID.b },
+      tsurumi: { cycle: 'C', layout: 'CBCCCBCCCB' },
+      description: '1行目\n2行目',
+    },
+  ],
+  [
+    '記録の中身（取り込んだ記録。分からない所は null）',
+    recordContentSchema,
+    {
+      rules: { kind: 'legacy', label: 'Cost 16' },
+      gameVersion: null,
+      date: null,
+      timing: { kind: 'total', totalMs: 90_000 },
+      measuredBy: null,
+      loadExcludedMs: null,
+      video: { kind: 'link', url: 'https://www.twitch.tv/videos/123?t=1h2m' },
+      team: null,
+      route: null,
+      tsurumi: null,
+      description: null,
+    },
+  ],
 ];
 
 type Path = readonly (string | number)[];

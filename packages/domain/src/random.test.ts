@@ -93,7 +93,7 @@ function runInput(timing: object, on: RouteVersion | null) {
     source: 'desktop',
     timing,
     kills: null,
-    tsurumi: { cycle: null, entered: null, fullRound: null },
+    tsurumi: { cycle: null, layout: null, entered: null, fullRound: null },
     team: null,
   };
 }

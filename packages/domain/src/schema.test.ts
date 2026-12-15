@@ -1,11 +1,11 @@
-// スキーマごとの、通す・断るの表（DK-0035〜DK-0037）。
+// スキーマごとの、通す・断るの表（DK-0035〜DK-0037。複数行の文章は DK-0046、鶴観の配置は DK-0045）。
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { floorIdSchema, mapIdSchema, mapPositionSchema, warpPointIdSchema } from './map.ts';
 import { ROUTE_LIMITS, routeDraftSchema, routeSchema, routeStopSchema, routeVersionSchema } from './route.ts';
 import { RUN_LIMITS, runSchema, runTimingSchema, splitSchema, tsurumiCheckSchema } from './run.ts';
 import { jst } from './testing.ts';
-import { labelSchema } from './text.ts';
+import { labelSchema, noteSchema } from './text.ts';
 import {
   DAY_MS,
   durationMsSchema,
@@ -364,20 +364,47 @@ describe('タイム', () => {
   });
 });
 
+describe('複数行の文章', () => {
+  const note = noteSchema(8);
+
+  it('行の区切り（LF）を通す。長さは、行の区切りも入れて、符号位置で数える', () => {
+    expectPasses(note, ['a', 'a\nb', 'a\n\nb', 'あ\nい\nう\nえお', '😀\n😀\n😀\n😀😀', 'a \n b']);
+    expectFails(note, ['', 'あ\nい\nう\nえおか', 'a\nb\nc\nd\ne', null, 1]);
+  });
+
+  it('前後の行の区切りと、LF のほかの区切り・タブを断る', () => {
+    expectFails(note, ['\n', '\na', 'a\n', ' a', 'a ', 'a\r\nb', 'a\rb', 'a\tb', 'a\u2028b', 'a\u2029b', 'a\u0085b', 'a\u000Bb', 'a\u000Cb']);
+  });
+
+  it('ほかは、短い名前と同じ決まり（どの入力でも、行の区切りを空白に替えた名前と、同じ答え）', () => {
+    const label = labelSchema(8);
+    const samples = ['a\u200Bb', '\u202Eab', '\u200D', '\u0301a', 'e\u0301', 'a\u{E0061}', '\u3164', '\uD800', 'a\uFEFFb', '👨\u200D👩\u200D👧', '1\uFE0F\u20E3', ' ', 'ok'];
+    for (const text of samples) {
+      for (const made of [text, `${text}\nx`, `x\n${text}`, `x\n${text}\nx`]) {
+        expect(note.safeParse(made).success, JSON.stringify(made)).toBe(label.safeParse(made.replaceAll('\n', ' ')).success);
+      }
+    }
+    // 行の区切りだけ・空白だけの文章は、何も見えない。
+    expectFails(note, ['\n\n', ' \n ', '\u200D\n\u200D']);
+    // 行の頭の、前の文字に付く文字は、文章の頭でなければ、通す（名前の中の、空白のあとと同じ）。
+    expectPasses(note, ['a\n\u0301b']);
+  });
+});
+
 describe('鶴観の状態', () => {
   const answers = [true, false, null] as const;
 
   it.each(answers.flatMap((entered) => answers.map((fullRound) => [entered, fullRound] as const)))(
     '入った：%s・全部回った：%s',
     (entered, fullRound) => {
-      const check = { cycle: null, entered, fullRound };
+      const check = { cycle: null, layout: null, entered, fullRound };
       if (fullRound === true && entered !== true) expect(failedAt(tsurumiCheckSchema, check)).toEqual(['fullRound']);
       else expect(failedAt(tsurumiCheckSchema, check)).toBeNull();
     },
   );
 
   it('周期の呼び方は、null か、上限ちょうどまでの短い名前', () => {
-    const check = { cycle: null, entered: true, fullRound: true };
+    const check = { cycle: null, layout: null, entered: true, fullRound: true };
     expectPasses(tsurumiCheckSchema, [
       check,
       { ...check, cycle: '1' },
@@ -392,6 +419,19 @@ describe('鶴観の状態', () => {
       { cycle: null, entered: true },
     ]);
   });
+
+  it('配置は、null か、10 地点の種類を並べた 10 文字。呼び方や、入ったかとは、別々に持つ', () => {
+    const check = { cycle: null, layout: null, entered: null, fullRound: null };
+    expectPasses(tsurumiCheckSchema, [
+      { ...check, layout: 'CBCCCBCCCB' },
+      { ...check, layout: 'AAAAAAAAAA', cycle: 'C' },
+      { ...check, layout: 'ABCABCABCA', entered: false },
+    ]);
+    expect(failedAt(tsurumiCheckSchema, { ...check, layout: 'CBCCCBCCC' })).toEqual(['layout']);
+    expect(failedAt(tsurumiCheckSchema, { ...check, layout: 'C' })).toEqual(['layout']);
+    expect(failedAt(tsurumiCheckSchema, { ...check, layout: ['C'] })).toEqual(['layout']);
+    expect(failedAt(tsurumiCheckSchema, { cycle: null, entered: null, fullRound: null })).toEqual(['layout']);
+  });
 });
 
 describe('実走', () => {
@@ -404,7 +444,7 @@ describe('実走', () => {
     source: 'desktop',
     timing: timing(100_000, [30_000, 4_000], [70_000, 5_000]),
     kills: null,
-    tsurumi: { cycle: null, entered: null, fullRound: null },
+    tsurumi: { cycle: null, layout: null, entered: null, fullRound: null },
     team: null,
   };
 
@@ -415,7 +455,7 @@ describe('実走', () => {
       { ...run, outcome: 'interrupted' },
       { ...run, source: 'manual' },
       { ...run, source: 'video', startedAt: null },
-      { ...run, tsurumi: { cycle: '1', entered: true, fullRound: false } },
+      { ...run, tsurumi: { cycle: '1', layout: 'CBCCCBCCCB', entered: true, fullRound: false } },
     ]);
     expectFails(runSchema, [
       { ...run, route: { route: ID.b } },
@@ -426,7 +466,7 @@ describe('実走', () => {
       { ...run, source: 'timer' },
       { ...run, source: 'live' },
       { ...run, source: null },
-      { ...run, tsurumi: { cycle: null, entered: false, fullRound: true } },
+      { ...run, tsurumi: { cycle: null, layout: null, entered: false, fullRound: true } },
     ]);
   });
 

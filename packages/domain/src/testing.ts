@@ -1,4 +1,6 @@
 // 試験で使う、データの作り方。どれも、本物と同じ確かめ（`parse`）を通す。
+import { teamSchema, type Team } from './build.ts';
+import type { CostCatalog, CostClass } from './cost.ts';
 import { newId, type RouteId, type RouteVersionId, type RunId } from './id.ts';
 import { routeVersionSchema, type RouteStop, type RouteVersion } from './route.ts';
 import { runSchema, type Run } from './run.ts';
@@ -28,6 +30,29 @@ export function version(...marks: readonly ('W' | '.' | number)[]): RouteVersion
     createdAt: jst('2026-12-01T12:00:00'),
     stops: stops(...marks),
   });
+}
+
+// 名前の頭で、分けを決める表（L：限定の★5、S：恒常の★5、F：そのほか、X：表に無い）。
+const classOf = (key: string): CostClass | null => (key.startsWith('L') ? 'limited5' : key.startsWith('S') ? 'standard5' : key.startsWith('F') ? 'other' : null);
+export const costCatalog: CostCatalog = { character: classOf, weapon: classOf };
+
+/** 編成を、短い書き方から作る。`L2/L1`：限定の★5 の2凸が、限定の★5 の精錬1 を持つ。`?` は、分からない。武器の `-` は、武器を残していない。 */
+export function teamOf(...marks: string[]): Team {
+  return teamSchema.parse(
+    marks.map((mark, index) => {
+      const [character = '', weapon = ''] = mark.split('/');
+      const value = (text: string) => (text.endsWith('?') ? null : Number(text.slice(1)));
+      return {
+        character: `${character[0]}-char-${index}`,
+        level: null,
+        constellation: value(character),
+        talents: { normal: null, skill: null, burst: null },
+        weapon: weapon === '-' ? null : { weapon: `${weapon[0]}-weapon-${index}`, level: null, refinement: value(weapon) },
+        stats: null,
+        artifacts: null,
+      };
+    }),
+  );
 }
 
 /** 区切りの書き方：`[始めた時からの長さ, ロードの長さ]`。ロードの長さが `'manual'` なら手動、null なら取れなかったロード。 */
@@ -61,7 +86,7 @@ export function run(
             })),
           },
     kills: null,
-    tsurumi: { cycle: null, entered: null, fullRound: null },
+    tsurumi: { cycle: null, layout: null, entered: null, fullRound: null },
     team: null,
     ...more,
   });

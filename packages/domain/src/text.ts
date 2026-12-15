@@ -1,4 +1,4 @@
-// 本人が付ける、短い名前（DK-0035）。
+// 本人が付ける、短い名前（DK-0035）と、複数行の文章（DK-0046）。
 import { z } from 'zod';
 
 /** 旗の絵文字（黒い旗に、タグ文字の並びが続くもの）。タグ文字は、この並びの中でだけ通す。 */
@@ -21,16 +21,27 @@ const STARTS_ATTACHED = /^[\u200D\u200C\p{M}]/u;
  * 「見える文字」を種類で数え上げない（実行環境がまだ知らない新しい文字で、端末とサーバーの答えが分かれないように）。
  */
 export function labelSchema(maxLength: number) {
-  return z.string().refine((text) => {
-    const plain = text.replace(FLAG_TAGS, '\u{1F3F4}');
-    return (
-      codePointLength(text) <= maxLength &&
-      text === text.trim() &&
-      !STARTS_ATTACHED.test(text) &&
-      !NOT_IN_LABEL.test(plain) &&
-      plain.replace(BLANK, '') !== ''
-    );
-  });
+  return z.string().refine((text) => isLabel(text, maxLength));
+}
+
+/**
+ * 複数行の文章。行の区切り（LF）を通すほかは、短い名前と同じ決まり：
+ * 前後に空白や行の区切りが無く、前の文字に付く文字で始まらず、入れられない文字を含まず、何も見えない文字だけではない。
+ * 行の区切りは、LF だけ（CR とタブは、通さない。入れる側が、そろえる）。長さは、行の区切りも入れて、符号位置で数える。
+ */
+export function noteSchema(maxLength: number) {
+  return z.string().refine((text) => isLabel(text.replaceAll('\n', ' '), maxLength));
+}
+
+function isLabel(text: string, maxLength: number): boolean {
+  const plain = text.replace(FLAG_TAGS, '\u{1F3F4}');
+  return (
+    codePointLength(text) <= maxLength &&
+    text === text.trim() &&
+    !STARTS_ATTACHED.test(text) &&
+    !NOT_IN_LABEL.test(plain) &&
+    plain.replace(BLANK, '') !== ''
+  );
 }
 
 /** 符号位置の数。対になったサロゲート（UTF-16 では2つ）を、1つと数える。 */
