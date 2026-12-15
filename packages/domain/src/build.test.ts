@@ -292,6 +292,11 @@ describe('キャラ1人の状態', () => {
       { set: 'a', count: 2 },
       { set: 'b', count: 2 },
     ]);
+    // 返した並びを書き換えても、もとの値は変わらない。
+    const counted = artifactSetCounts(sets);
+    counted.reverse();
+    for (const entry of counted) entry.count = 5;
+    expect(sets).toEqual({ kind: 'sets', sets: [{ set: 'a', count: 2 }, { set: 'b', count: 2 }] });
   });
 });
 

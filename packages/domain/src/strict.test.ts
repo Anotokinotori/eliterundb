@@ -61,17 +61,17 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
           artifacts: {
             kind: 'pieces',
             pieces: [
-            {
-              set: 'set-a',
-              slot: 'circlet',
-              rarity: 5,
-              level: 20,
-              main: { stat: 'critRate', value10: 311 },
-              subs: [
-                { stat: 'critDamage', value10: 210 },
-                { stat: 'atk', value10: 190 },
-              ],
-            },
+              {
+                set: 'set-a',
+                slot: 'circlet',
+                rarity: 5,
+                level: 20,
+                main: { stat: 'critRate', value10: 311 },
+                subs: [
+                  { stat: 'critDamage', value10: 210 },
+                  { stat: 'atk', value10: 190 },
+                ],
+              },
             ],
           },
         },

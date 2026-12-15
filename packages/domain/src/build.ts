@@ -100,7 +100,7 @@ export type ArtifactSetCount = z.infer<typeof artifactSetCountSchema>;
 
 /**
  * 着けている聖遺物。
- * - `pieces`：1つずつ分かっている（部位ごとに1つまで）。何も着けていなければ、空。
+ * - `pieces`：1つずつ分かっている（部位ごとに1つまで）。並びに無い部位は、着けていない。何も着けていなければ、空。
  * - `sets`：セットごとの数だけ分かっている（分かっている分だけ。同じセットを2回書かず、合わせて5つまで）。
  */
 export const artifactLoadoutSchema = z.discriminatedUnion('kind', [
@@ -124,9 +124,9 @@ export const artifactLoadoutSchema = z.discriminatedUnion('kind', [
 ]);
 export type ArtifactLoadout = z.infer<typeof artifactLoadoutSchema>;
 
-/** セットごとの数。1つずつ分かっているときは、数えて出す（出てきた順）。 */
+/** セットごとの数。1つずつ分かっているときは、数えて出す（出てきた順）。返すのは、新しい並び（入れた値を、そのまま返さない）。 */
 export function artifactSetCounts(loadout: ArtifactLoadout): ArtifactSetCount[] {
-  if (loadout.kind === 'sets') return loadout.sets;
+  if (loadout.kind === 'sets') return loadout.sets.map((entry) => ({ ...entry }));
   const counts = new Map<ArtifactSetCount['set'], number>();
   for (const piece of loadout.pieces) counts.set(piece.set, (counts.get(piece.set) ?? 0) + 1);
   return Array.from(counts, ([set, count]) => ({ set, count }));
