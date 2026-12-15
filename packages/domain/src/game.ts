@@ -1,13 +1,13 @@
 // ゲームの中のもの（キャラ・武器・聖遺物）の指し方（DK-0039）。
 //
-// キャラ・武器・聖遺物のセットの名前は、ゲームのデータの表（自前で配るもの）が付ける。ここでは、名前の中身を読まない。
+// キャラ・武器・聖遺物のセットの名前は、ゲームのデータの表が付ける。ここでは、名前の中身を読まない。
 // 聖遺物の部位と、効果の種類は、数が少ないので、ここで数え上げる。
 import { z } from 'zod';
 
 /** ゲームのデータの表が付けた名前（キャラ・武器・聖遺物のセット）。 */
 const gameDataNameSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
-/** キャラの名前。元素で中身が変わるキャラは、元素ごとに別の名前にする（表の側の決まり）。 */
+/** キャラの名前。 */
 export const characterKeySchema = gameDataNameSchema.brand<'CharacterKey'>();
 export type CharacterKey = z.infer<typeof characterKeySchema>;
 

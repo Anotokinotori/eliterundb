@@ -58,7 +58,9 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
           constellation: 0,
           talents: { normal: 1, skill: 9, burst: 10 },
           weapon: { weapon: 'weapon-a', level: 90, refinement: 1 },
-          artifacts: [
+          artifacts: {
+            kind: 'pieces',
+            pieces: [
             {
               set: 'set-a',
               slot: 'circlet',
@@ -70,9 +72,10 @@ const samples: readonly (readonly [string, z.ZodType, object])[] = [
                 { stat: 'atk', value10: 190 },
               ],
             },
-          ],
+            ],
+          },
         },
-        { character: 'char-b', level: null, constellation: null, talents: { normal: null, skill: null, burst: null }, weapon: null, artifacts: null },
+        { character: 'char-b', level: null, constellation: null, talents: { normal: null, skill: null, burst: null }, weapon: null, artifacts: { kind: 'sets', sets: [{ set: 'set-a', count: 4 }] } },
       ],
     },
   ],

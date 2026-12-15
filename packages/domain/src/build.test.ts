@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import type { ZodType } from 'zod';
 import {
   BUILD_LIMITS,
+  artifactLoadoutSchema,
   artifactPieceSchema,
+  artifactSetCounts,
   characterBuildSchema,
   statValueSchema,
   talentLevelsSchema,
@@ -58,8 +60,9 @@ const fullBuild = {
   constellation: 2,
   talents: { normal: 6, skill: 9, burst: 10 },
   weapon: { weapon: 'weapon-a', level: 90, refinement: 1 },
-  artifacts: [circlet],
+  artifacts: { kind: 'pieces', pieces: [circlet] },
 };
+const loadout = (...pieces: unknown[]) => ({ kind: 'pieces', pieces });
 
 describe('ゲームのデータの表が付けた名前', () => {
   it('英数字と - と _ で、1文字から64文字まで', () => {
@@ -67,6 +70,29 @@ describe('ゲームのデータの表が付けた名前', () => {
       for (const name of ['a', 'Char_01', '10000002', 'traveler-anemo', 'a'.repeat(64)]) passes(schema, name);
       for (const name of ['', 'a'.repeat(65), 'a b', 'あ', 'a.b', null, 1]) fails(schema, name);
     }
+  });
+
+  it('表の中身（値そのもの）', () => {
+    const body = ['hpPercent', 'atkPercent', 'defPercent', 'elementalMastery'];
+    const damage = ['pyroDamage', 'hydroDamage', 'electroDamage', 'cryoDamage', 'anemoDamage', 'geoDamage', 'dendroDamage', 'physicalDamage'];
+    expect(MAIN_STATS).toEqual({
+      flower: ['hp'],
+      plume: ['atk'],
+      sands: [...body, 'energyRecharge'],
+      goblet: [...body, ...damage],
+      circlet: [...body, 'critRate', 'critDamage', 'healingBonus'],
+    });
+    expect(SUB_STATS).toEqual(['hp', 'hpPercent', 'atk', 'atkPercent', 'def', 'defPercent', 'elementalMastery', 'energyRecharge', 'critRate', 'critDamage']);
+    expect(ARTIFACT_MAX_LEVEL).toEqual({ 1: 4, 2: 4, 3: 12, 4: 16, 5: 20 });
+    expect(BUILD_LIMITS).toEqual({
+      characterLevel: 100,
+      constellation: 6,
+      talentLevel: 15,
+      weaponLevel: 90,
+      refinement: 5,
+      statValue10: 999_999,
+      teamMembers: 4,
+    });
   });
 
   it('部位は5つ。メインになれる種類は、部位ごとに決まっている。サブになれる種類は10', () => {
@@ -105,7 +131,12 @@ describe('聖遺物の1つ', () => {
       passes(artifactPieceSchema, { ...piece, level: 0 });
       passes(artifactPieceSchema, { ...piece, level: max });
       expect(failedAt(artifactPieceSchema, { ...piece, level: max + 1 }), rarity).toEqual(['level']);
+      // 全体の上限ちょうど（+20）も、そのレア度の上限を越えていれば、断る。
+      if (max < ARTIFACT_MAX_LEVEL[5]) {
+        expect(failedAt(artifactPieceSchema, { ...piece, level: ARTIFACT_MAX_LEVEL[5] }), rarity).toEqual(['level']);
+      }
     }
+    expect(failedAt(artifactPieceSchema, { ...circlet, set: null })).toEqual(['set']);
     for (const rarity of [0, 6, 4.5, '5', null]) expect(failedAt(artifactPieceSchema, { ...circlet, rarity }), String(rarity)).toEqual(['rarity']);
     expect(failedAt(artifactPieceSchema, { ...circlet, level: -1 })).toEqual(['level']);
     expect(failedAt(artifactPieceSchema, { ...circlet, level: 1.5 })).toEqual(['level']);
@@ -178,6 +209,9 @@ describe('武器と天賦', () => {
       }
     }
     fails(talentLevelsSchema, { normal: 1, skill: 1, burst: 1, extra: 1 });
+    // 入れ物そのものは、いつも持つ（null にしない）。
+    fails(talentLevelsSchema, null);
+    expect(failedAt(characterBuildSchema, { ...unknownBuild, talents: null })).toEqual(['talents']);
   });
 });
 
@@ -185,7 +219,9 @@ describe('キャラ1人の状態', () => {
   it('分からない値は、null のまま通す', () => {
     passes(characterBuildSchema, unknownBuild);
     passes(characterBuildSchema, fullBuild);
-    passes(characterBuildSchema, { ...fullBuild, artifacts: [] });
+    passes(characterBuildSchema, { ...fullBuild, artifacts: loadout() });
+    passes(characterBuildSchema, { ...fullBuild, artifacts: { kind: 'sets', sets: [{ set: 'set-a', count: 4 }] } });
+    expect(failedAt(characterBuildSchema, { ...fullBuild, character: null })).toEqual(['character']);
   });
 
   it('レベルは 1 から上限ちょうどまで。凸は 0 から上限ちょうどまで', () => {
@@ -206,13 +242,56 @@ describe('キャラ1人の状態', () => {
     }
   });
 
-  it('聖遺物は、部位ごとに1つまで（5つまで）', () => {
+  it('聖遺物を1つずつ持つとき：部位ごとに1つまで（5つまで）', () => {
     const pieces = ARTIFACT_SLOTS.map((slot) => ({ ...circlet, slot, main: { stat: MAIN_STATS[slot][0], value10: 10 }, subs: [] }));
-    passes(characterBuildSchema, { ...fullBuild, artifacts: pieces });
-    expect(failedAt(characterBuildSchema, { ...fullBuild, artifacts: [circlet, circlet] })).toEqual(['artifacts']);
-    fails(characterBuildSchema, { ...fullBuild, artifacts: [...pieces, circlet] });
-    // 中の聖遺物の決まりも、効く。
-    expect(failedAt(characterBuildSchema, { ...fullBuild, artifacts: [{ ...circlet, level: 21 }] })).toEqual(['artifacts.0.level']);
+    passes(artifactLoadoutSchema, loadout(...pieces));
+    passes(artifactLoadoutSchema, loadout());
+    expect(failedAt(artifactLoadoutSchema, loadout(circlet, circlet))).toEqual(['pieces']);
+    expect(failedAt(artifactLoadoutSchema, loadout(...pieces, circlet))).toEqual(['pieces']);
+    // 中の聖遺物の決まりも、キャラの中で効く。
+    expect(failedAt(characterBuildSchema, { ...fullBuild, artifacts: loadout({ ...circlet, level: 21 }) })).toEqual([
+      'artifacts.pieces.0.level',
+    ]);
+  });
+
+  it('セットごとの数だけ持つとき：1つ以上。同じセットを2回書かず、合わせて5つまで', () => {
+    const sets = (...entries: [string, number][]) => ({ kind: 'sets', sets: entries.map(([set, count]) => ({ set, count })) });
+    for (const value of [sets(['a', 4]), sets(['a', 2], ['b', 2]), sets(['a', 1]), sets(['a', 5]), sets(['a', 4], ['b', 1]), sets(['a', 1], ['b', 1], ['c', 1], ['d', 1], ['e', 1])]) {
+      passes(artifactLoadoutSchema, value);
+    }
+    expect(failedAt(artifactLoadoutSchema, sets())).toEqual(['sets']);
+    expect(failedAt(artifactLoadoutSchema, sets(['a', 2], ['a', 2]))).toEqual(['sets']);
+    expect(failedAt(artifactLoadoutSchema, sets(['a', 4], ['b', 2]))).toEqual(['sets']);
+    expect(failedAt(artifactLoadoutSchema, sets(['a', 0]))).toEqual(['sets.0.count']);
+    expect(failedAt(artifactLoadoutSchema, sets(['a', 6]))).toEqual(['sets.0.count']);
+    expect(failedAt(artifactLoadoutSchema, sets(['a', 1.5]))).toEqual(['sets.0.count']);
+  });
+
+  it('持ち方は、2つのどちらか。混ぜない', () => {
+    fails(artifactLoadoutSchema, { kind: 'pieces', sets: [{ set: 'a', count: 4 }] });
+    fails(artifactLoadoutSchema, { kind: 'sets', pieces: [] });
+    fails(artifactLoadoutSchema, { kind: 'pieces', pieces: [], sets: [{ set: 'a', count: 4 }] });
+    fails(artifactLoadoutSchema, { kind: 'none' });
+    fails(artifactLoadoutSchema, [circlet]);
+    for (const value of [{ kind: 'pieces', pieces: null }, { kind: 'sets', sets: null }, { kind: 'sets', sets: [null] }, {}]) {
+      expect(() => artifactLoadoutSchema.safeParse(value), JSON.stringify(value)).not.toThrow();
+      fails(artifactLoadoutSchema, value);
+    }
+  });
+
+  it('セットごとの数：1つずつ持つときは、数えて出す。数だけ持つときは、そのまま', () => {
+    const piece = (set: string, slot: string) => ({ ...circlet, set, slot, main: { stat: MAIN_STATS[slot as 'flower'][0], value10: 10 }, subs: [] });
+    const pieces = artifactLoadoutSchema.parse(loadout(piece('b', 'flower'), piece('a', 'plume'), piece('b', 'sands'), piece('b', 'goblet'), piece('b', 'circlet')));
+    expect(artifactSetCounts(pieces)).toEqual([
+      { set: 'b', count: 4 },
+      { set: 'a', count: 1 },
+    ]);
+    expect(artifactSetCounts(artifactLoadoutSchema.parse(loadout()))).toEqual([]);
+    const sets = artifactLoadoutSchema.parse({ kind: 'sets', sets: [{ set: 'a', count: 2 }, { set: 'b', count: 2 }] });
+    expect(artifactSetCounts(sets)).toEqual([
+      { set: 'a', count: 2 },
+      { set: 'b', count: 2 },
+    ]);
   });
 });
 
