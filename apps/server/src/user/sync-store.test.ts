@@ -612,6 +612,35 @@ describe('同期の入れ物（サーバー）', () => {
     );
   });
 
+  it('掃除の1回の数は、まとまりをまたいで数える（1つめのまとまりで外した分を、引いてから、次を外す）', async () => {
+    await inStore(
+      (store, sql) => {
+        const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+        expect(store.serve(request({ batch: 1, changes: ids.map((id) => put(id)) }), 0)).toMatchObject({ status: 'ok' });
+        expect(layout(sql)).toEqual([
+          ['a', 'b', 'c'],
+          ['d', 'e', 'f'],
+        ]);
+        // 1つめのまとまりに、古い印を1つ。2つめのまとまりに、それより新しい印を2つ。
+        expect(store.serve(request({ epoch: 'e0', cursor: 6, batch: 2, changes: [gone('a', 1)] }), 1000)).toMatchObject(applied);
+        const two = request({ epoch: 'e0', cursor: 7, batch: 3, changes: [gone('d', 4), gone('e', 5)] });
+        expect(store.serve(two, 2000)).toMatchObject({ status: 'ok', results: [{ outcome: 'applied' }, { outcome: 'applied' }] });
+        const later = 2000 + (SYNC_LIMITS.tombstoneDays + 1) * 86_400_000;
+        // 1回に 2 つまで：1回めは、a と、2つめのまとまりから1つだけ。
+        expect(store.purge(later)).toBe(2);
+        expect(layout(sql)).toEqual([
+          ['b', 'c'],
+          ['e', 'f'],
+        ]);
+        expect(store.purge(later)).toBe(1);
+        expect(layout(sql)).toEqual([['b', 'c'], ['f']]);
+        expect(store.purge(later)).toBe(0);
+        expect(held(sql).meta).toMatchObject({ seq: 9, purged: 9 });
+      },
+      { groupSize: 500, purgeChunk: 2 },
+    );
+  });
+
   it('入れ物に渡した上限を、決まりに渡す（1件の上限と、合計の上限）', async () => {
     await inStore(
       (store, sql) => {
