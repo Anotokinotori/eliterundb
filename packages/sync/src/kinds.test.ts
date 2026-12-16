@@ -208,7 +208,7 @@ describe('本人の作業データの種類', () => {
     ];
     const KINDS_BY_FORMAT: Readonly<Record<number, readonly string[]>> = {
       1: BEFORE_FIRST_TIMES,
-      // 印は、いちばん先に送る（実走を残した印が、その実走より、あとに届かないように）。
+      // 印は、いちばん先に送る（送る側で、実走を残した印が、その実走より、あとの送りにならないように）。
       2: ['firstTimes', ...BEFORE_FIRST_TIMES],
     };
     expect(Object.keys(SYNC_KINDS)).toEqual(KINDS_BY_FORMAT[DATA_FORMAT_VERSION]);
@@ -462,24 +462,52 @@ describe('初めて済ませたことの印（DK-0063）が、本物の形で働
     expect(exchanges).toBeGreaterThan(60 * 10);
   });
 
-  it('実走を残した印は、その実走より、あとには届かない（1回に送れる数より多くの実走を、書いても）', () => {
+  /** 実走を、`count` 件。 */
+  const manyRuns = (count: number): JsonObject[] =>
+    Array.from({ length: count }, (_, n) =>
+      json(runSchema.parse({ ...run, id: `1b4e28ba-2fa1-41d2-883f-0016d3cc${String(n).padStart(4, '0')}`, route: null })),
+    );
+  const runsOf = (world: World, index: number): string[] => Object.keys(alive(device(world, index))).filter((key) => key.startsWith('run/'));
+
+  it('送る側では、実走を残した印は、その実走より、あとの送りにならない（1回に送れる数より多くの実走を、書いても）', () => {
     const world = newWorld(2, SYNC_KINDS);
     const count = SYNC_LIMITS.pushChanges + 5;
-    const runs = Array.from({ length: count }, (_, n) =>
-      json(runSchema.parse({ ...run, id: `1b4e28ba-2fa1-41d2-883f-0016d3cca4${String(n).padStart(2, '0')}`, route: null })),
-    );
+    const runs = manyRuns(count);
     // 読む・書く口と同じく、実走のあとに、印を書く。
     for (const each of runs) write(world, 0, 'run', each, each['id'] as string);
     mark(world, 0, RUN_SAVED_MARK);
     // 1回めの往復では、全部は、送れない。届いた分の中に、印がある。
     exchange(world, 0);
     exchange(world, 1);
-    const runsOf = (index: number): string[] => Object.keys(alive(device(world, index))).filter((key) => key.startsWith('run/'));
-    expect(runsOf(1).length).toBeGreaterThan(0);
-    expect(runsOf(1).length).toBeLessThan(count);
+    expect(runsOf(world, 1).length).toBeGreaterThan(0);
+    expect(runsOf(world, 1).length).toBeLessThan(count);
     expect(alive(device(world, 1))[KEY]).toEqual(firstTimes(RUN_SAVED_MARK));
     everywhere(world);
-    expect(runsOf(1)).toHaveLength(count);
+    expect(runsOf(world, 1)).toHaveLength(count);
+  });
+
+  // 受け取る側は、サーバーが変えた順に、区切って受け取る。印の1件は、足すたびに書き直されるので、実走より、あとに来ることがある。
+  // 画面は、「残したことがあるか」を、印だけで読まない（今、持っている実走でも見る）。今の動きを留める。
+  it('受け取る側では、実走が、印より先に届くことがある（続きを受け取ると、そろう）', () => {
+    const world = newWorld(2, SYNC_KINDS);
+    const count = 200;
+    for (const each of manyRuns(count)) write(world, 0, 'run', each, each['id'] as string);
+    mark(world, 0, RUN_SAVED_MARK);
+    for (let round = 0; round < count; round += 1) exchange(world, 0);
+    expect(Object.keys(stored(world.server))).toHaveLength(count + 1);
+    // 全部を送ったあとで、別の印を足す（印の1件が、サーバーで、実走より、あとに変わったものになる）。
+    mark(world, 0, 'tour.done');
+    exchange(world, 0);
+    expect(serverMarks(world)).toEqual([RUN_SAVED_MARK, 'tour.done']);
+    // 新しい端末の、1回めのやりとり：実走は届くが、印は、まだ。
+    exchange(world, 1);
+    expect(runsOf(world, 1).length).toBeGreaterThan(0);
+    expect(runsOf(world, 1).length).toBeLessThan(count);
+    expect(alive(device(world, 1))[KEY]).toBeUndefined();
+    everywhere(world);
+    expect(runsOf(world, 1)).toHaveLength(count);
+    expect(alive(device(world, 1))[KEY]).toEqual(firstTimes(RUN_SAVED_MARK, 'tour.done'));
+    expect(troubles(world, 1)).toEqual([]);
   });
 
   // 読む・書く口（Records）は、この種類を消すのを断るが、入れ物の口を、じかに使えば、消せる。

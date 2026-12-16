@@ -23,10 +23,14 @@ export type FirstTimes = z.infer<typeof firstTimesSchema>;
 /** まだ、何も済ませていない（どこからも、同じ1つを使うので、凍らせてある）。 */
 export const NO_FIRST_TIMES: FirstTimes = Object.freeze({ marks: Object.freeze([]) });
 
-/** 実走を、1つでも残したことがある（完走でも、中断でも。残した実走を、あとで消しても、付いたまま）。 */
+/**
+ * 実走を、1つでも残したことがある（完走でも、中断でも。残した実走を、あとで消しても、付いたまま）。
+ * 同期で受け取っている途中の端末では、実走が、この印より先に届くことがある。
+ * 「残したことがあるか」は、印だけでなく、今、持っている実走でも見る（DK-0063）。
+ */
 export const RUN_SAVED_MARK: OnceMark = 'run.saved';
 
-/** 完走した実走を、1つでも残したことがある（あとで消しても・中断に直しても、付いたまま）。 */
+/** 完走した実走を、1つでも残したことがある（あとで消しても・中断に直しても、付いたまま）。読み方は、上と同じ。 */
 export const RUN_FINISHED_MARK: OnceMark = 'run.finished';
 
 /** その印が、付いているか。 */
