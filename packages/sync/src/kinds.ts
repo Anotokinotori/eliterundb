@@ -148,10 +148,19 @@ export const SYNC_KINDS = {
 /** 本人の作業データの、種類の名前。 */
 export type SyncKindName = keyof typeof SYNC_KINDS;
 
-/** 種類の名前 → その1件の値の型（`SYNC_KINDS` から導く。手では、並べない）。 */
-export type SyncValues = {
+type Values = {
   readonly [Name in SyncKindName]: (typeof SYNC_KINDS)[Name] extends Typed<infer Value> ? Value : never;
 };
+// 値の型が決まらなかった種類の名前（作り手〔`written`・`observed`・`merged`〕を通さずに足した種類は、値の型が、never になる）。
+type Untyped = { [Name in SyncKindName]: [Values[Name]] extends [never] ? Name : never }[SyncKindName];
+// `Names` が、空でなければ、型の誤り。
+type Checked<Value, Names extends never> = Value | Names;
+
+/**
+ * 種類の名前 → その1件の値の型（`SYNC_KINDS` から導く。手では、並べない）。
+ * 値の型が決まらない種類があれば、ここが、型の誤りになる（黙って never にしない）。
+ */
+export type SyncValues = Checked<Values, Untyped>;
 
 /** 種類を、名前で引く。知らない名前（親から受け継いだ名前を含む）は、undefined。 */
 export function kindOf(kinds: SyncKinds, name: string): SyncKind | undefined {

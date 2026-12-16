@@ -224,6 +224,170 @@ describe('本人の作業データを、読む・書く口（Records）', () => 
     }
   });
 
+  describe('put：JSON が、黙って null に変える値は、断る', () => {
+    type Path = readonly (string | number)[];
+    /** `base` の写しの、`path` の所を、`leaf` にした値。 */
+    function at(base: object, path: Path, leaf: unknown): unknown {
+      const copy = structuredClone(base) as Record<string | number, unknown>;
+      let holder = copy;
+      for (const step of path.slice(0, -1)) holder = holder[step] as Record<string | number, unknown>;
+      const last = path[path.length - 1];
+      if (last === undefined) throw new Error('path が空');
+      holder[last] = leaf;
+      return copy;
+    }
+
+    /** put が、書かずに、InvalidRecordError（その種類の名前つき）で断る。保存は、何も変わらず、poke も呼ばない。 */
+    async function refused({ records, runner, db }: Bench, kind: string, value: unknown): Promise<void> {
+      const before = await contents(db);
+      const pokes = vi.mocked(runner.poke).mock.calls.length;
+      const error = await records.put(kind as SyncKindName, value as never).then(
+        () => null,
+        (thrown: unknown) => thrown,
+      );
+      expect(error).toBeInstanceOf(InvalidRecordError);
+      expect(error).toMatchObject({ name: 'InvalidRecordError', kind });
+      expect(await contents(db)).toEqual(before);
+      expect(runner.poke).toHaveBeenCalledTimes(pokes);
+    }
+
+    const SPLITS = valid('run', {
+      ...RUN,
+      source: 'video',
+      timing: { kind: 'splits', totalMs: 100_000, splits: [{ at: 50_000, by: 'load', loadMs: 5_000 }] },
+    });
+    const NON_FINITE = [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+    // null を許す数の項目（JSON が null に変えると、形の確かめを通ってしまう）。
+    const NULLABLE = [
+      { kind: 'run', base: RUN, id: ID.run, path: ['kills'] },
+      { kind: 'ownedCharacter', base: OWNED, id: 'char-a', path: ['level'] },
+      { kind: 'ownedCharacter', base: OWNED, id: 'char-a', path: ['talents', 'skill'] },
+      { kind: 'ownedCharacter', base: OWNED, id: 'char-a', path: ['weapon', 'refinement'] },
+      { kind: 'run', base: SPLITS, id: ID.run, path: ['timing', 'splits', 0, 'loadMs'] },
+    ] as const;
+    // null を許さない数の項目。
+    const REQUIRED = [
+      { kind: 'route', base: ROUTE, path: ['createdAt'] },
+      { kind: 'run', base: RUN, path: ['timing', 'totalMs'] },
+      { kind: 'artifactScan', base: SCAN, path: ['pieces', 0, 'piece', 'main', 'value10'] },
+    ] as const;
+
+    it.each(NULLABLE.flatMap((field) => NON_FINITE.map((number) => ({ ...field, number, where: field.path.join('.') }))))(
+      'null を許す数の項目（$kind の $where ）でも、$number は、断る。同じ所が null なら、通る',
+      async ({ kind, base, id, path, number }) => {
+        const bench_ = bench();
+        try {
+          await bench_.records.put('route', ROUTE);
+          vi.mocked(bench_.runner.poke).mockClear();
+          await refused(bench_, kind, at(base, path, number));
+          // 断ったのは、数が、null に化けるから（null そのものは、形に合う）。
+          const nulled = at(base, path, null);
+          expect(await bench_.records.put(kind, nulled as never)).toBe(id);
+          expect(await bench_.records.get(kind, id)).toEqual(nulled);
+        } finally {
+          bench_.close();
+        }
+      },
+    );
+
+    it.each(REQUIRED.flatMap((field) => NON_FINITE.map((number) => ({ ...field, number, where: field.path.join('.') }))))(
+      'null を許さない数の項目（$kind の $where ）の $number も、断る',
+      async ({ kind, base, path, number }) => {
+        const bench_ = bench();
+        try {
+          await refused(bench_, kind, at(base, path, number));
+        } finally {
+          bench_.close();
+        }
+      },
+    );
+
+    // 並びの中の、値にならないもの（JSON は、null に変える）。穴は、`[a, , b]` の、間の空き。
+    // 今の種類には、null を許す並びが無いので、見張りが無くても、形の確かめで断られる（見張りは、そういう並びを足したときのため）。
+    const ENTRY = SCAN.pieces[0];
+    const holed = (length: number, filled: Record<number, unknown>): unknown[] => {
+      const list: unknown[] = [];
+      list.length = length;
+      for (const [index, item] of Object.entries(filled)) list[Number(index)] = item;
+      // 埋めなかった所は、穴（undefined の入った所ではない）。
+      expect(Object.keys(list)).toEqual(Object.keys(filled));
+      return list;
+    };
+    it.each([
+      ['undefined だけ（routeVersion の stops）', 'routeVersion', at(VERSION, ['stops'], [undefined])],
+      ['穴だけ（routeVersion の stops）', 'routeVersion', at(VERSION, ['stops'], holed(1, {}))],
+      ['終わりに undefined（artifactScan の pieces）', 'artifactScan', at(SCAN, ['pieces'], [ENTRY, undefined])],
+      ['間に穴（artifactScan の pieces）', 'artifactScan', at(SCAN, ['pieces'], holed(3, { 0: ENTRY, 2: ENTRY }))],
+      ['並びの中の組の中の並びに undefined（pieces.0.piece.subs）', 'artifactScan', at(SCAN, ['pieces', 0, 'piece', 'subs'], [...PIECE.subs, undefined])],
+      ['並びの中の組の中の並びに穴（pieces.0.piece.subs）', 'artifactScan', at(SCAN, ['pieces', 0, 'piece', 'subs'], holed(2, { 1: PIECE.subs[0] }))],
+      ['関数（run の splits）', 'run', at(SPLITS, ['timing', 'splits'], [{ at: 50_000, by: 'load', loadMs: 5_000 }, () => null])],
+      ['シンボル（run の splits）', 'run', at(SPLITS, ['timing', 'splits'], [Symbol('split')])],
+    ] as const)('並びの中の、値にならないもの（%s）は、断る', async (_name, kind, value) => {
+      const bench_ = bench();
+      try {
+        await refused(bench_, kind, value);
+      } finally {
+        bench_.close();
+      }
+    });
+
+    it('名前と値の組の中の undefined は、どの深さでも、項目が落ちるだけ（断らない）', async () => {
+      const { records, db, close } = bench();
+      try {
+        const owned = { ...OWNED, talents: { ...OWNED.talents, extra: undefined }, weapon: { ...OWNED.weapon, extra: undefined } };
+        expect(await records.put('ownedCharacter', owned as unknown as SyncValues['ownedCharacter'])).toBe('char-a');
+        expect((await db.items.get(['ownedCharacter', 'char-a']))?.value).toEqual(OWNED);
+        const scan = at(SCAN, ['pieces', 0], { ...ENTRY, extra: undefined, piece: { ...PIECE, extra: undefined } });
+        expect(await records.put('artifactScan', scan as SyncValues['artifactScan'])).toBe('scan');
+        expect((await db.items.get(['artifactScan', 'scan']))?.value).toEqual(SCAN);
+      } finally {
+        close();
+      }
+    });
+
+    it.each(['nope', 'toString', 'constructor', '__proto__', 'hasOwnProperty', 'valueOf', ''])(
+      '知らない種類の名前（型を外して渡した。"%s"）も、InvalidRecordError で断る',
+      async (name) => {
+        const bench_ = bench();
+        try {
+          await bench_.records.put('route', ROUTE);
+          vi.mocked(bench_.runner.poke).mockClear();
+          await refused(bench_, name, ROUTE);
+        } finally {
+          bench_.close();
+        }
+      },
+    );
+
+    // `JSON.stringify` に通すと、null になる、ほかの値（型を外さないと、渡せない）。
+    // 包んだ数（`new Number(NaN)`）は、数に戻されてから、null になる。時刻の読めない Date は、Date の `toJSON` が、null に変える。
+    // 書く口は、JSON の値（null・真偽・文字・有限の数・並び・ふつうのオブジェクト）だけを通すので、どれも、断る。
+    it.each([
+      ['包んだ NaN（run の kills）', 'run', at(RUN, ['kills'], new Number(Number.NaN))],
+      ['包んだ、有限の数（run の kills）', 'run', at(RUN, ['kills'], new Number(3))],
+      ['時刻の読めない Date（ownedCharacter の level）', 'ownedCharacter', at(OWNED, ['level'], new Date(Number.NaN))],
+      ['`toJSON` が null を返すオブジェクト（run の kills）', 'run', at(RUN, ['kills'], new (class { toJSON(): null { return null; } })())],
+    ] as const)('JSON が null に変える、ほかの値（%s）も、断る', async (_name, kind, value) => {
+      const bench_ = bench();
+      try {
+        await refused(bench_, kind, value);
+      } finally {
+        bench_.close();
+      }
+    });
+  });
+
+  it('put：-0 は、0 にして書く（JSON にしたときと、同じ値）', async () => {
+    const { records, close } = bench();
+    try {
+      const id = await records.put('run', { ...RUN, kills: -0 });
+      const read = await records.get('run', id);
+      expect(Object.is(read?.kills, 0)).toBe(true);
+    } finally {
+      close();
+    }
+  });
+
   it('get：無い・消してある・ほかの種類の同じ ID は、undefined', async () => {
     const { records, close } = bench();
     try {
