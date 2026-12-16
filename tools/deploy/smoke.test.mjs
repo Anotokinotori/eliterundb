@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { check, main, targetFromOutput, waitFor } from './smoke.mjs';
+import { check, haltNote, main, targetFromOutput, waitFor } from './smoke.mjs';
 
 const C = 'a'.repeat(40);
 const ROBOTS = { 'x-robots-tag': 'noindex, nofollow, noarchive' };
 const PAGE_HEADERS = { 'content-type': 'text/html; charset=utf-8', ...ROBOTS, 'content-security-policy': "default-src 'none'; script-src 'self'" };
 const HTML = '<!doctype html><div id="root"></div>';
-const healthy = (body = { status: 'ok', commit: C }, headers = ROBOTS) => Response.json(body, { headers });
+const NO_HALT = { all: false, site: false, features: [], readable: true };
+const healthy = (body = { status: 'ok', commit: C, halt: NO_HALT }, headers = ROBOTS) => Response.json(body, { headers });
 const site = (over = {}) => async (url) => {
   const path = new URL(url).pathname;
   if (path === '/api/health') return over.health ?? healthy();
@@ -73,7 +74,7 @@ test('待って読み直す：合えば null。決めた回数まで合わなけ
   const turning = (n) => {
     const seen = { health: 0, page: 0 };
     const fetchFn = async (url) => {
-      if (new URL(url).pathname === '/api/health') return healthy({ status: 'ok', commit: ++seen.health >= n ? C : B });
+      if (new URL(url).pathname === '/api/health') return healthy({ status: 'ok', commit: ++seen.health >= n ? C : B, halt: NO_HALT });
       seen.page++;
       return new Response(HTML, { headers: PAGE_HEADERS });
     };
@@ -95,6 +96,103 @@ test('待って読み直す：合えば null。決めた回数まで合わなけ
     throw new TypeError('fetch failed');
   };
   assert.match(await waitFor('https://x.example', C, { waitMs: 0, tries: 2, fetchFn: down, log: () => {} }), /読めなかった（TypeError）/);
+});
+
+test('止める切り替えの今を、知らせに直す（DK-0065）：何も止めていなければ、知らせない', () => {
+  assert.equal(haltNote(NO_HALT), null);
+  // 読める値で、止めるものが入っている：notice。並びは、all・site・機能の名前
+  assert.deepEqual(haltNote({ ...NO_HALT, site: true }), { level: 'notice', text: '止める切り替えが、入っている（site）。止めたままでよいかを、確かめる（DK-0065）。' });
+  assert.deepEqual(haltNote({ ...NO_HALT, all: true }), { level: 'notice', text: '止める切り替えが、入っている（all）。止めたままでよいかを、確かめる（DK-0065）。' });
+  assert.deepEqual(haltNote({ ...NO_HALT, features: ['sync'] }), { level: 'notice', text: '止める切り替えが、入っている（sync）。止めたままでよいかを、確かめる（DK-0065）。' });
+  assert.match(haltNote({ all: true, site: true, features: ['sync', 'ai-entry'], readable: true }).text, /（all・site・sync・ai-entry）/);
+  // 読めない値：warning（止めるものの並びより、先に見る）
+  const unreadable = haltNote({ all: true, site: false, features: [], readable: false });
+  assert.equal(unreadable.level, 'warning');
+  assert.match(unreadable.text, /読めない値で、全部の道を止めている/);
+  assert.equal(haltNote({ all: false, site: false, features: [], readable: false }).level, 'warning');
+});
+
+test('止める切り替えの欄が、決めた形でなければ、warning（知らせずに通さない）', () => {
+  const odd = [undefined, null, 'site', 1, true, [], {}, { ...NO_HALT, all: undefined }, { ...NO_HALT, all: 'true' }, { ...NO_HALT, site: 0 }, { ...NO_HALT, site: null }, { ...NO_HALT, readable: 'false' }, { ...NO_HALT, readable: undefined }, { ...NO_HALT, features: 'sync' }, { ...NO_HALT, features: null }, { ...NO_HALT, features: { length: 0 } }];
+  for (const halt of odd) {
+    const note = haltNote(halt);
+    assert.equal(note?.level, 'warning', JSON.stringify(halt));
+    assert.match(note.text, /決めた形でない/, JSON.stringify(halt));
+  }
+});
+
+test('知らせの文に入れるのは、決めた形の名前と、数だけ（載せた先の答えの中の字を、そのまま出さない）', () => {
+  const planted = ['x\n::error::y', '::warning::z', 'A', 'a b', 'a--b', '-a', 'a-', 'a1', '', 'a'.repeat(65), 1, null, ['sync'], { name: 'sync' }, 'あ', '%0A'];
+  const note = haltNote({ ...NO_HALT, features: ['sync', ...planted, 'ai-entry'] });
+  assert.deepEqual(note, { level: 'notice', text: `止める切り替えが、入っている（sync・ai-entry・ほか ${planted.length} 個）。止めたままでよいかを、確かめる（DK-0065）。` });
+  // 名前でない値だけでも、数は出る（止まっていることは、知らせる）
+  assert.match(haltNote({ ...NO_HALT, features: ['::error::x'] }).text, /（ほか 1 個）/);
+  // 名前は、16 個まで。あとは、数
+  const many = Array.from({ length: 40 }, (_, i) => 'f' + 'x'.repeat(i));
+  const long = haltNote({ ...NO_HALT, features: many });
+  assert.match(long.text, new RegExp(`（${many.slice(0, 16).join('・')}・ほか 24 個）`));
+  // 長さの境目：64 字は、名前。65 字は、数
+  assert.match(haltNote({ ...NO_HALT, features: ['a'.repeat(64)] }).text, new RegExp(`（${'a'.repeat(64)}）`));
+  // どの知らせも、1行。注釈の区切り（::）・% を持たない
+  for (const halt of [undefined, NO_HALT, { ...NO_HALT, readable: false }, { all: true, site: true, features: ['sync', ...planted], readable: true }]) {
+    const text = haltNote(halt)?.text ?? '';
+    assert.doesNotMatch(text, /[\r\n%]|::/, JSON.stringify(halt));
+  }
+});
+
+test('合ったあとに、止める切り替えの知らせを出す。知らせがあっても、止めない（null を返す）', async () => {
+  const run = async (halt, actions) => {
+    const lines = [];
+    const body = halt === 'missing' ? { status: 'ok', commit: C } : { status: 'ok', commit: C, halt };
+    const result = await waitFor('https://x.example', C, { waitMs: 0, tries: 2, fetchFn: site({ health: healthy(body) }), log: (l) => lines.push(l), ...(actions === undefined ? {} : { actions }) });
+    return { result, lines };
+  };
+  // 何も止めていない：知らせない
+  assert.deepEqual(await run(NO_HALT), { result: null, lines: [`載せた先が、版 ${C.slice(0, 7)} で答えた（1 回め）。`] });
+  // 止めるものが入っている：合った行のあとに、1行
+  const stopped = await run({ ...NO_HALT, site: true });
+  assert.equal(stopped.result, null);
+  assert.deepEqual(stopped.lines, [`載せた先が、版 ${C.slice(0, 7)} で答えた（1 回め）。`, '止める切り替えが、入っている（site）。止めたままでよいかを、確かめる（DK-0065）。']);
+  // GitHub Actions の上では、注釈の形で出す（止めるものは notice、読めない値と、決めた形でない欄は warning）
+  assert.equal((await run({ ...NO_HALT, site: true }, true)).lines[1], '::notice::止める切り替えが、入っている（site）。止めたままでよいかを、確かめる（DK-0065）。');
+  const unreadable = await run({ all: true, site: false, features: [], readable: false }, true);
+  assert.equal(unreadable.result, null);
+  assert.match(unreadable.lines[1], /^::warning::止める切り替え（HALT）が、読めない値で、全部の道を止めている/);
+  const missing = await run('missing', true);
+  assert.equal(missing.result, null);
+  assert.match(missing.lines[1], /^::warning::\/api\/health の halt が、決めた形でない/);
+  assert.equal((await run('missing', false)).lines[1], '/api/health の halt が、決めた形でない（止める切り替えの今が、分からない）。');
+  // 読み直して合ったときも、出す（載せてすぐは、前の版が答える）
+  let asked = 0;
+  const late = async (url) => (new URL(url).pathname === '/api/health' ? healthy({ status: 'ok', commit: ++asked >= 2 ? C : 'b'.repeat(40), halt: { ...NO_HALT, site: true } }) : new Response(HTML, { headers: PAGE_HEADERS }));
+  const waited = [];
+  assert.equal(await waitFor('https://x.example', C, { waitMs: 0, tries: 3, fetchFn: late, log: (l) => waited.push(l) }), null);
+  assert.deepEqual(waited, ['1 回め：/api/health の版が違う（bbbbbbb）', `載せた先が、版 ${C.slice(0, 7)} で答えた（2 回め）。`, '止める切り替えが、入っている（site）。止めたままでよいかを、確かめる（DK-0065）。']);
+  // 合わないときは、切り替えの知らせを出さない（版が違う答えの halt は、読まない）
+  const lines = [];
+  const old = async () => healthy({ status: 'ok', commit: 'b'.repeat(40), halt: { ...NO_HALT, site: true } });
+  assert.match(await waitFor('https://x.example', C, { waitMs: 0, tries: 2, fetchFn: old, log: (l) => lines.push(l), actions: true }), /版が違う/);
+  assert.deepEqual(lines, ['1 回め：/api/health の版が違う（bbbbbbb）', '2 回め：/api/health の版が違う（bbbbbbb）']);
+});
+
+test('道具：止める切り替えが入っていても、0 で終わる。注釈の形にするかは、環境変数（GITHUB_ACTIONS）で決まる', async () => {
+  const run = async (env, halt) => {
+    const out = [];
+    const err = [];
+    const code = await main(['--commit', C, '--url', 'https://x.example'], { env, fetchFn: site({ health: healthy({ status: 'ok', commit: C, halt }) }), tries: 1, waitMs: 0, log: (l) => out.push(l), error: (l) => err.push(l) });
+    return { code, out, err };
+  };
+  const unreadable = { all: true, site: false, features: [], readable: false };
+  const plain = await run({}, unreadable);
+  assert.equal(plain.code, 0);
+  assert.deepEqual(plain.err, []);
+  assert.match(plain.out[1], /^止める切り替え（HALT）が、読めない値/);
+  const inActions = await run({ GITHUB_ACTIONS: 'true' }, unreadable);
+  assert.equal(inActions.code, 0);
+  assert.deepEqual(inActions.err, []);
+  assert.match(inActions.out[1], /^::warning::止める切り替え（HALT）が、読めない値/);
+  assert.deepEqual((await run({ GITHUB_ACTIONS: '' }, { ...NO_HALT, all: true })).out[1], '止める切り替えが、入っている（all）。止めたままでよいかを、確かめる（DK-0065）。');
+  assert.equal((await run({ GITHUB_ACTIONS: 'true' }, NO_HALT)).out.length, 1);
 });
 
 test('道具を通す：引数が足りない・載せた先が読み取れないときは、2 で終わる（どこも読みに行かない）', () => {

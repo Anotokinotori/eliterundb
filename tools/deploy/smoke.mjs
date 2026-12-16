@@ -6,6 +6,8 @@
 //
 // 見るもの：/api/health が、その版の番号つきで答える。/ が、画面の最初の HTML を返す。
 //           どちらの応答にも、検索に載せない印が付いている。/ には、読み込む先を絞るヘッダーが付いている（DK-0034）。
+// 知らせるもの：止める切り替え（DK-0065）が、入っている・読めない値で、全部を止めている。知らせるだけで、止めない
+//           （止めたまま、直した版を載せることがある。検証用の環境で止めると、本番へ進めなくなる）。
 // 載せてすぐは、前の版が答えることがあるので、決めた回数まで待って読み直す。
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -29,6 +31,12 @@ export function targetFromOutput(text) {
 
 /** 1回読んで、合っていなければ、その理由を返す（合っていれば null）。 */
 export async function check(origin, commit, fetchFn = fetch) {
+  const seen = await read(origin, commit, fetchFn);
+  return typeof seen === 'string' ? seen : null;
+}
+
+/** 1回読む。合っていなければ、その理由（文字）。合っていれば、/api/health の halt の欄を持つ入れ物。 */
+async function read(origin, commit, fetchFn) {
   const health = await fetchFn(new URL('/api/health', origin), { redirect: 'error', cache: 'no-store' });
   if (health.status !== 200) return `/api/health が ${health.status} を返した`;
   let body;
@@ -46,7 +54,26 @@ export async function check(origin, commit, fetchFn = fetch) {
   if (!(await page.text()).includes('<div id="root">')) return '/ の HTML に、画面の根が無い';
   if (!noindex(page)) return '/ に、検索に載せない印（X-Robots-Tag: noindex）が無い';
   if (!/(^|;)\s*default-src 'none'/.test(page.headers.get('content-security-policy') ?? '')) return '/ に、読み込む先を絞るヘッダー（Content-Security-Policy）が無い';
-  return null;
+  return { halt: body.halt };
+}
+
+/** 機能の名前の形（packages/api-contract の決まり）。 */
+const FEATURE = /^[a-z]+(?:-[a-z]+)*$/;
+
+/**
+ * 止める切り替え（DK-0065）の今を、知らせに直す。知らせることが無ければ null。
+ * level：warning（読めない値で、全部を止めている・欄が、決めた形でない）か、notice（止めるものが、入っている）。
+ * 文に入れるのは、決めた形の名前と、数だけ（載せた先の答えの中の字を、そのまま、記録に出さない）。
+ */
+export function haltNote(halt) {
+  const shaped = halt !== null && typeof halt === 'object' && typeof halt.all === 'boolean' && typeof halt.site === 'boolean' && typeof halt.readable === 'boolean' && Array.isArray(halt.features);
+  if (!shaped) return { level: 'warning', text: '/api/health の halt が、決めた形でない（止める切り替えの今が、分からない）。' };
+  if (!halt.readable) return { level: 'warning', text: '止める切り替え（HALT）が、読めない値で、全部の道を止めている。載せた先で、値を直す（DK-0065）。' };
+  const names = halt.features.filter((name) => typeof name === 'string' && name.length <= 64 && FEATURE.test(name)).slice(0, 16);
+  const others = halt.features.length - names.length;
+  const stopped = [...(halt.all ? ['all'] : []), ...(halt.site ? ['site'] : []), ...names, ...(others > 0 ? [`ほか ${others} 個`] : [])];
+  if (stopped.length === 0) return null;
+  return { level: 'notice', text: `止める切り替えが、入っている（${stopped.join('・')}）。止めたままでよいかを、確かめる（DK-0065）。` };
 }
 
 /** 応答に、検索に載せない印が付いているか。 */
@@ -54,18 +81,23 @@ const noindex = (res) => (res.headers.get('x-robots-tag') ?? '').split(',').some
 
 /**
  * 決めた回数まで、待って読み直す。合えば null、合わないままなら、最後の理由を返す。
- * log：途中の様子を出す関数。waitMs：読み直すまでに待つ長さ。
+ * 合ったときに、止める切り替えが入っていれば、知らせを出す（止めない）。
+ * log：途中の様子を出す関数。waitMs：読み直すまでに待つ長さ。actions：知らせを、GitHub Actions の注釈の形で出すか。
  */
-export async function waitFor(origin, commit, { tries = 12, waitMs = 5000, fetchFn = fetch, log = console.log } = {}) {
+export async function waitFor(origin, commit, { tries = 12, waitMs = 5000, fetchFn = fetch, log = console.log, actions = false } = {}) {
   let problem = '';
   for (let i = 1; i <= tries; i++) {
+    let seen;
     try {
-      problem = await check(origin, commit, fetchFn);
+      seen = await read(origin, commit, fetchFn);
+      problem = typeof seen === 'string' ? seen : null;
     } catch (e) {
       problem = `読めなかった（${e instanceof Error ? e.name : 'エラー'}）`;
     }
     if (!problem) {
       log(`載せた先が、版 ${commit.slice(0, 7)} で答えた（${i} 回め）。`);
+      const note = haltNote(seen.halt);
+      if (note !== null) log(actions ? `::${note.level}::${note.text}` : note.text);
       return null;
     }
     log(`${i} 回め：${problem}`);
@@ -76,9 +108,9 @@ export async function waitFor(origin, commit, { tries = 12, waitMs = 5000, fetch
 
 /**
  * 道具としての動き。返すもの：終了コード（0＝合った／1＝合わない／2＝使い方が違う）。
- * io：載せた先を読む関数・待ち方・出力の先（試験のために、差し替えられる）。
+ * io：環境変数・載せた先を読む関数・待ち方・出力の先（試験のために、差し替えられる）。
  */
-export async function main(args, { fetchFn = fetch, tries, waitMs, log = console.log, error = console.error } = {}) {
+export async function main(args, { env = process.env, fetchFn = fetch, tries, waitMs, log = console.log, error = console.error } = {}) {
   const opt = (name) => {
     const i = args.indexOf(name);
     return i >= 0 ? args[i + 1] : undefined;
@@ -94,7 +126,7 @@ export async function main(args, { fetchFn = fetch, tries, waitMs, log = console
     error('使い方：node tools/deploy/smoke.mjs --commit <40桁の版> (--url <出どころ> | --output <wrangler の出力の記録>)');
     return 2;
   }
-  const problem = await waitFor(origin, commit, { fetchFn, log, ...(tries === undefined ? {} : { tries }), ...(waitMs === undefined ? {} : { waitMs }) });
+  const problem = await waitFor(origin, commit, { fetchFn, log, actions: Boolean(env.GITHUB_ACTIONS), ...(tries === undefined ? {} : { tries }), ...(waitMs === undefined ? {} : { waitMs }) });
   if (problem === null) return 0;
   error(`載せた先が、版 ${commit.slice(0, 7)} で答えない：${problem}`);
   return 1;
