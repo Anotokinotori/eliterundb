@@ -2053,6 +2053,11 @@ describe('保存量の数え方', () => {
     expect(fingerprint('[["note","a"]]')).toBe(fingerprint('[["note","a"]]'));
     expect(fingerprint('[["note","a"]]')).not.toBe(fingerprint('[["note","b"]]'));
     expect(fingerprint('あ')).not.toBe(fingerprint('い'));
+    // 英字でない文字は、文字の符号の単位（16 ビット）を、そのまま掛け合わせる（上の 8 ビットも、捨てない）。
+    // 印は、台帳に残る。作り方を変えると、変える前に受けた送りの送り直しを、見分けられなくなるので、値を固定する。
+    expect(fingerprint('あ')).toBe(0xc7252b85);
+    expect(fingerprint('鶴観')).toBe(0x7fd4a5f0);
+    expect(fingerprint('😀')).toBe(0xcb31c4b8);
   });
 
   it('大きさは、UTF-8 のバイトで数える（文字の数では、ない）', () => {
