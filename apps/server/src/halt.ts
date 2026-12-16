@@ -5,13 +5,16 @@
 //
 // - `all`：全部の道を止める（`site` では止めない道も。`open: 'always'` と名乗った道のほか）。
 // - `site`：サイトを止める（入口で `open: 'maintenance'` と名乗った道のほか）。
+// - `later`：あとでよいものを休む（入口で `later: true` と名乗った道。無料の枠の余裕が減ったときに、先に絞る。DK-0067）。
 // - 機能の名前（`API_FEATURES`）：その機能の道を止める（`open: 'always'` と名乗った道は、機能の名前でも、止まらない）。
 // - `off`（これだけ）か、値が無い・空：何も止めない。
 // - 読めない値（知らない名前がある・`off` と、ほかの名前が一緒・文字でない）は、`all` として扱う
 //   （止めたつもりで、止まっていない、を作らない）。値そのものは、答えにも、記録にも出さない。
 //
 // 止めても答える道は、入口の名乗り（`open`）で決まる。止めたときの断りは、`maintenance`（`all`・`site`）と
-// `feature-stopped`（機能）。
+// `feature-stopped`（機能・`later`）。
+//
+// 道でない処理（裏で回すもの）は、始める前に、自分で `haltedAs` を呼んで、止まっていれば、休む。
 import { API_FEATURES, type ApiFeature } from '@eliterundb/api-contract';
 
 /** 切り替えの値を、読んだもの。 */
@@ -20,6 +23,8 @@ export type Halt = {
   readonly all: boolean;
   /** 管理の道のほかを止める。 */
   readonly site: boolean;
+  /** あとでよいものを休む。 */
+  readonly later: boolean;
   /** 止める機能（一覧の順）。 */
   readonly features: readonly ApiFeature[];
   /** 値が、決めた書き方だったか。 */
@@ -29,8 +34,8 @@ export type Halt = {
 /** 止めても答える範囲。`maintenance`：`site` では止めない（止めたまま、調べて戻すのに使う道）。`always`：どの切り替えでも止めない。 */
 export type Open = 'maintenance' | 'always';
 
-/** 切り替えの名前（機能の名前には、使えない）。順は、`all`・`site`・`off`（下で、この順に取り出す）。 */
-export const HALT_WORDS = ['all', 'site', 'off'] as const;
+/** 切り替えの名前（機能の名前には、使えない）。順は、`all`・`site`・`later`・`off`（下で、この順に取り出す）。 */
+export const HALT_WORDS = ['all', 'site', 'later', 'off'] as const;
 
 /** Worker に渡される値のうち、切り替えの分。 */
 export type HaltBindings = {
@@ -38,10 +43,10 @@ export type HaltBindings = {
   HALT?: string;
 };
 
-const [ALL, SITE, OFF] = HALT_WORDS;
+const [ALL, SITE, LATER, OFF] = HALT_WORDS;
 const NO_FEATURES: readonly ApiFeature[] = Object.freeze([]);
-const NONE: Halt = Object.freeze({ all: false, site: false, features: NO_FEATURES, readable: true });
-const UNREADABLE: Halt = Object.freeze({ all: true, site: false, features: NO_FEATURES, readable: false });
+const NONE: Halt = Object.freeze({ all: false, site: false, later: false, features: NO_FEATURES, readable: true });
+const UNREADABLE: Halt = Object.freeze({ all: true, site: false, later: false, features: NO_FEATURES, readable: false });
 
 /** Worker に渡された値から、切り替えを読む。投げない。 */
 export function haltOf(env: { readonly HALT?: unknown } | undefined): Halt {
@@ -58,13 +63,21 @@ export function readHalt(value: unknown): Halt {
   const features = API_FEATURES.filter((feature) => words.delete(feature));
   const all = words.delete(ALL);
   const site = words.delete(SITE);
-  return words.size === 0 ? { all, site, features, readable: true } : UNREADABLE;
+  const later = words.delete(LATER);
+  return words.size === 0 ? { all, site, later, features, readable: true } : UNREADABLE;
 }
 
-/** この道を、今、止めるなら、断りの名前。止めないなら、null。 */
-export function haltedAs(halt: Halt, declared: { readonly feature: ApiFeature; readonly open?: Open }): 'maintenance' | 'feature-stopped' | null {
+/**
+ * この道（か、裏で回す処理）を、今、止めるなら、断りの名前。止めないなら、null。
+ * `open` を名乗ったものは、`later` では、休まない（止めたまま、調べて戻す道・いつも答える道を、絞るときに、巻き込まない）。
+ */
+export function haltedAs(
+  halt: Halt,
+  declared: { readonly feature: ApiFeature; readonly open?: Open | undefined; readonly later?: boolean | undefined },
+): 'maintenance' | 'feature-stopped' | null {
   if (declared.open === 'always') return null;
   if (halt.all) return 'maintenance';
   if (halt.site && declared.open !== 'maintenance') return 'maintenance';
+  if (halt.later && declared.later === true && declared.open === undefined) return 'feature-stopped';
   return halt.features.includes(declared.feature) ? 'feature-stopped' : null;
 }

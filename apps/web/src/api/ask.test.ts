@@ -36,10 +36,10 @@ test('サーバーの API の振り分けに直に渡すと、ok と、サーバ
     ApiReply<{
       readonly status: 'ok';
       readonly commit: string | null;
-      readonly halt: { readonly all: boolean; readonly site: boolean; readonly features: readonly 'health'[]; readonly readable: boolean };
+      readonly halt: { readonly all: boolean; readonly site: boolean; readonly later: boolean; readonly features: readonly 'health'[]; readonly readable: boolean };
     }>
   >();
-  expect(reply).toStrictEqual({ type: 'ok', body: { status: 'ok', commit: null, halt: { all: false, site: false, features: [], readable: true } } });
+  expect(reply).toStrictEqual({ type: 'ok', body: { status: 'ok', commit: null, halt: { all: false, site: false, later: false, features: [], readable: true } } });
 });
 
 describe('サーバーや載せた先の答え', () => {

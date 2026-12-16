@@ -13,7 +13,7 @@ import { NO_ROUTE, USAGE_RESULTS } from './usage.ts';
 const worker = exports.default;
 
 /** 止める切り替えが、無いときの `halt`。 */
-const NO_HALT = { all: false, site: false, features: [], readable: true };
+const NO_HALT = { all: false, site: false, later: false, features: [], readable: true };
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -253,12 +253,14 @@ describe('止める切り替え（DK-0065）', () => {
     [undefined, NO_HALT],
     ['', NO_HALT],
     ['off', NO_HALT],
-    ['all', { all: true, site: false, features: [], readable: true }],
-    ['site', { all: false, site: true, features: [], readable: true }],
-    ['health', { all: false, site: false, features: ['health'], readable: true }],
-    ['ALL, site\nhealth', { all: true, site: true, features: ['health'], readable: true }],
-    ['nope', { all: true, site: false, features: [], readable: false }],
-    ['off all', { all: true, site: false, features: [], readable: false }],
+    ['all', { all: true, site: false, later: false, features: [], readable: true }],
+    ['site', { all: false, site: true, later: false, features: [], readable: true }],
+    ['later', { all: false, site: false, later: true, features: [], readable: true }],
+    ['Later、health', { all: false, site: false, later: true, features: ['health'], readable: true }],
+    ['health', { all: false, site: false, later: false, features: ['health'], readable: true }],
+    ['ALL, site\nhealth', { all: true, site: true, later: false, features: ['health'], readable: true }],
+    ['nope', { all: true, site: false, later: false, features: [], readable: false }],
+    ['off all', { all: true, site: false, later: false, features: [], readable: false }],
   ];
   const envOf = (halt: string | undefined, rest: Bindings = {}): Bindings => (halt === undefined ? rest : { ...rest, HALT: halt });
 
@@ -280,7 +282,7 @@ describe('止める切り替え（DK-0065）', () => {
       const text = await res.text();
       expect(text, halt).not.toContain(MARK);
       expect(text, halt).not.toContain('7c1f');
-      expect(JSON.parse(text).halt, halt).toStrictEqual({ all: true, site: false, features: [], readable: false });
+      expect(JSON.parse(text).halt, halt).toStrictEqual({ all: true, site: false, later: false, features: [], readable: false });
     }
   });
 

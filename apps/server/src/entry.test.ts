@@ -778,3 +778,96 @@ describe('入口を通った要求か（passedEntry。DK-0066）', () => {
     expect(passedEntry(copy)).toBe(false);
   });
 });
+
+describe('あとでよい道（entry の later。DK-0067）', () => {
+  type Point = { indexes: string[]; blobs: string[]; doubles: number[] };
+  const SAME = { origin: HERE, 'sec-fetch-site': 'same-origin' };
+  const ran: string[] = [];
+  const app = new Hono<{ Bindings: HaltBindings & UsageBindings }>()
+    .get('/plain', entry({ feature: 'health' }), (c) => {
+      ran.push('plain');
+      return c.json({ ran: 'plain' });
+    })
+    .get('/later', entry({ feature: 'health', later: true }), (c) => {
+      ran.push('later');
+      return c.json({ ran: 'later' });
+    })
+    .post('/later', entry({ feature: 'health', later: true }), (c) => {
+      ran.push('later-post');
+      return c.json({ ran: 'later-post' });
+    })
+    .get('/admin', entry({ feature: 'health', open: 'maintenance' }), (c) => c.json({ ran: 'admin' }))
+    .get('/always', entry({ feature: 'health', open: 'always' }), (c) => c.json({ ran: 'always' }));
+  beforeEach(() => {
+    ran.length = 0;
+  });
+  const INITS: readonly RequestInit[] = [{}, { method: 'HEAD' }, { method: 'POST', headers: SAME }];
+
+  test('later が入っていれば、あとでよい道だけが休む（503・feature-stopped。道の中身は、走らない）。ほかの道は、答える', async () => {
+    for (const halt of ['later', 'LATER', 'ｌａｔｅｒ', 'later\n']) {
+      for (const init of INITS) {
+        const res = await app.request(`${HERE}/later`, init, { HALT: halt });
+        expect(res.status, halt).toBe(503);
+        if (init.method !== 'HEAD') expect(await res.json(), halt).toStrictEqual({ error: 'feature-stopped' });
+      }
+      for (const path of ['/plain', '/admin', '/always']) expect((await app.request(`${HERE}${path}`, {}, { HALT: halt })).status, path).toBe(200);
+    }
+    expect(ran).toStrictEqual(Array.from({ length: 4 }, () => 'plain'));
+  });
+
+  test('later が無いあいだ、あとでよい道は、ふつうの道と同じ（答える・site と all では maintenance・機能の名前では feature-stopped）', async () => {
+    const rows: readonly [string | undefined, number, string | null][] = [
+      [undefined, 200, null],
+      ['off', 200, null],
+      ['site', 503, 'maintenance'],
+      ['all', 503, 'maintenance'],
+      ['health', 503, 'feature-stopped'],
+      // site が、先（later と一緒でも、maintenance）。
+      ['later site', 503, 'maintenance'],
+      // 読めない値は、全部を止める。
+      ['later nope', 503, 'maintenance'],
+    ];
+    for (const [halt, status, error] of rows) {
+      const res = await app.request(`${HERE}/later`, {}, halt === undefined ? {} : { HALT: halt });
+      expect(res.status, String(halt)).toBe(status);
+      expect(await res.json(), String(halt)).toStrictEqual(error === null ? { ran: 'later' } : { error });
+    }
+    expect(ran).toStrictEqual(['later', 'later']);
+  });
+
+  test('休んだ要求も、1点を数える（halted・503・待った時間 0）。休むかは、送り元の確かめより、先', async () => {
+    const points: Point[] = [];
+    const env = {
+      HALT: 'later',
+      USAGE: {
+        writeDataPoint(point: Point) {
+          points.push(structuredClone(point));
+        },
+      },
+    };
+    expect((await app.request(`${HERE}/later`, {}, env)).status).toBe(503);
+    // ほかのサイトからの要求にも、休んでいる、と答える（切り替えは、送り元より先に見る）。
+    expect((await app.request(`${HERE}/later`, { headers: { 'sec-fetch-site': 'cross-site' } }, env)).status).toBe(503);
+    expect((await app.request(`${HERE}/later`, { method: 'POST' }, env)).status).toBe(503);
+    expect((await app.request(`${HERE}/plain`, {}, env)).status).toBe(200);
+    expect(points).toStrictEqual([
+      { indexes: ['health'], blobs: ['halted', '503'], doubles: [0] },
+      { indexes: ['health'], blobs: ['halted', '503'], doubles: [0] },
+      { indexes: ['health'], blobs: ['halted', '503'], doubles: [0] },
+      { indexes: ['health'], blobs: ['ok', '200'], doubles: [expect.any(Number)] },
+    ]);
+    expect(ran).toStrictEqual(['plain']);
+  });
+
+  test('名乗りは、entryOf で読める。open と later は、一緒に名乗れない（型が止める）。later は、true だけ', () => {
+    expect(entryOf(entry({ feature: 'health', later: true }))).toStrictEqual({ feature: 'health', later: true });
+    expectTypeOf(entry).toBeCallableWith({ feature: 'health', later: true });
+    expectTypeOf(entry).toBeCallableWith({ feature: 'health', open: 'maintenance' });
+    // @ts-expect-error open と later は、一緒に名乗れない。
+    entry({ feature: 'health', open: 'always', later: true });
+    // @ts-expect-error open と later は、一緒に名乗れない。
+    entry({ feature: 'health', open: 'maintenance', later: true });
+    // @ts-expect-error later は、true だけ（あとでよくない道は、書かない）。
+    entry({ feature: 'health', later: false });
+  });
+});

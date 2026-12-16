@@ -12,13 +12,22 @@ import { type HaltBindings, haltedAs, haltOf, type Open } from './halt.ts';
 import { refusal } from './refuse.ts';
 import { count, resultOf, type UsageBindings, type UsageResult } from './usage.ts';
 
-/** 道が、入口で名乗るもの。 */
+/** 道が、入口で名乗るもの。`open` と `later` は、一緒に名乗れない（型が止める）。 */
 export type Entry = {
   /** この道の機能の名前。 */
   readonly feature: ApiFeature;
-  /** 止める切り替えが入っていても、答える範囲。書かなければ、`all` でも、`site` でも、止まる。 */
-  readonly open?: Open;
-};
+} & (
+  | {
+      /** 止める切り替えが入っていても、答える範囲。書かなければ、`all` でも、`site` でも、止まる。 */
+      readonly open?: Open;
+      readonly later?: never;
+    }
+  | {
+      readonly open?: never;
+      /** あとでよい道（急がない処理）。切り替えに `later` があれば、休む（無料の枠の余裕が減ったときに、先に絞る。DK-0067）。 */
+      readonly later: true;
+    }
+);
 
 const DECLARED = new WeakMap<object, Entry>();
 

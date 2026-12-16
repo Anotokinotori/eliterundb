@@ -10,14 +10,15 @@ const ch = (...codes: number[]) => String.fromCodePoint(...codes);
 /** 全角の空白。 */
 const W = ch(0x3000);
 
-const NONE: Halt = { all: false, site: false, features: [], readable: true };
-const ALL: Halt = { all: true, site: false, features: [], readable: true };
-const SITE: Halt = { all: false, site: true, features: [], readable: true };
-const HEALTH: Halt = { all: false, site: false, features: ['health'], readable: true };
-const ALL_SITE: Halt = { all: true, site: true, features: [], readable: true };
-const SITE_HEALTH: Halt = { all: false, site: true, features: ['health'], readable: true };
+const NONE: Halt = { all: false, site: false, later: false, features: [], readable: true };
+const ALL: Halt = { all: true, site: false, later: false, features: [], readable: true };
+const SITE: Halt = { all: false, site: true, later: false, features: [], readable: true };
+const LATER: Halt = { all: false, site: false, later: true, features: [], readable: true };
+const HEALTH: Halt = { all: false, site: false, later: false, features: ['health'], readable: true };
+const ALL_SITE: Halt = { all: true, site: true, later: false, features: [], readable: true };
+const SITE_HEALTH: Halt = { all: false, site: true, later: false, features: ['health'], readable: true };
 /** 読めない値（全部を止める。どこまで止めるつもりだったかは、出さない）。 */
-const UNREADABLE: Halt = { all: true, site: false, features: [], readable: false };
+const UNREADABLE: Halt = { all: true, site: false, later: false, features: [], readable: false };
 
 describe('切り替えの値を読む（readHalt）', () => {
   test('値が無い・空・区切りだけは、何も止めない', () => {
@@ -40,7 +41,7 @@ describe('切り替えの値を読む（readHalt）', () => {
 
   test('一覧の機能は、どれも、名前で止められる', () => {
     for (const feature of API_FEATURES) {
-      expect(readHalt(feature), feature).toStrictEqual({ all: false, site: false, features: [feature], readable: true });
+      expect(readHalt(feature), feature).toStrictEqual({ all: false, site: false, later: false, features: [feature], readable: true });
     }
   });
 
@@ -71,8 +72,20 @@ describe('切り替えの値を読む（readHalt）', () => {
   test('組み合わせ', () => {
     expect(readHalt('all site')).toStrictEqual(ALL_SITE);
     expect(readHalt('site health')).toStrictEqual(SITE_HEALTH);
-    expect(readHalt('all health')).toStrictEqual({ all: true, site: false, features: ['health'], readable: true });
-    expect(readHalt('health, site, all')).toStrictEqual({ all: true, site: true, features: ['health'], readable: true });
+    expect(readHalt('all health')).toStrictEqual({ all: true, site: false, later: false, features: ['health'], readable: true });
+    expect(readHalt('health, site, all')).toStrictEqual({ all: true, site: true, later: false, features: ['health'], readable: true });
+  });
+
+  test('later：あとでよいものを休む（DK-0067）。大文字・全角・重なり・ほかの名前と一緒でも、読む', () => {
+    for (const value of ['later', 'LATER', 'Later', ' later\n', 'ｌａｔｅｒ', 'ＬＡＴＥＲ', 'later later', '、later・']) expect(readHalt(value), JSON.stringify(value)).toStrictEqual(LATER);
+    expect(readHalt('later site')).toStrictEqual({ ...SITE, later: true });
+    expect(readHalt('all、later')).toStrictEqual({ ...ALL, later: true });
+    expect(readHalt('health・later')).toStrictEqual({ ...HEALTH, later: true });
+    expect(readHalt('later health site all')).toStrictEqual({ all: true, site: true, later: true, features: ['health'], readable: true });
+    // off と一緒・似た綴りは、読めない値（全部を止める。later は、立てない）。
+    for (const value of ['off later', 'later off', 'late', 'laters', 'later-', 'lat er', 'later nope']) expect(readHalt(value), value).toStrictEqual(UNREADABLE);
+    // ほかの値では、later は false。
+    for (const value of [undefined, '', 'off', 'all', 'site', 'health', 'all site health', 'nope']) expect(readHalt(value).later, String(value)).toBe(false);
   });
 
   test('機能は、一覧（API_FEATURES）の順に並ぶ（書いた順でない）', () => {
@@ -337,7 +350,7 @@ describe('この道を止めるか（haltedAs）', () => {
     ['site と機能', { ...SITE, features: ['health'] }, 'health', [M, F, null]],
     ['site と、ほかの機能', { ...SITE, features: ['health'] }, OTHER, [M, null, null]],
     ['all と site', { ...ALL, site: true }, 'health', [M, M, null]],
-    ['all と site と機能', { all: true, site: true, features: ['health'], readable: true }, 'health', [M, M, null]],
+    ['all と site と機能', { all: true, site: true, later: false, features: ['health'], readable: true }, 'health', [M, M, null]],
     ['読めない値', UNREADABLE, 'health', [M, M, null]],
     ['読めない値（ほかの道）', UNREADABLE, OTHER, [M, M, null]],
   ];
@@ -353,6 +366,46 @@ describe('この道を止めるか（haltedAs）', () => {
     }
     // 表は、3つの答えの全部を含む（片方に偏っていない）。
     expect(seen).toStrictEqual(new Set([null, M, F]));
+  });
+
+  test('later：あとでよい、と名乗ったものだけが休む（feature-stopped）。open を名乗ったものは、休まない（DK-0067）', () => {
+    const L: Halt = { ...NONE, later: true };
+    // [名前, 切り替え, 名乗り（機能は health）, 断り]。決めたことから、ここで書き起こす。
+    const rows: readonly [string, Halt, { readonly open?: Open; readonly later?: boolean }, Verdict][] = [
+      ['later / ふつうの道', L, {}, null],
+      ['later / あとでよい道', L, { later: true }, F],
+      ['later / later: false と名乗った道', L, { later: false }, null],
+      ['later / maintenance の道', L, { open: 'maintenance' }, null],
+      ['later / always の道', L, { open: 'always' }, null],
+      ['later / maintenance と later（型は止める。open が勝つ）', L, { open: 'maintenance', later: true }, null],
+      ['later / always と later（型は止める。open が勝つ）', L, { open: 'always', later: true }, null],
+      ['何も無い / あとでよい道', NONE, { later: true }, null],
+      ['all / あとでよい道', ALL, { later: true }, M],
+      ['site / あとでよい道', SITE, { later: true }, M],
+      ['site と later / あとでよい道（site が先）', { ...SITE, later: true }, { later: true }, M],
+      ['all と later / あとでよい道（all が先）', { ...ALL, later: true }, { later: true }, M],
+      ['site と later / maintenance と later（型は止める）', { ...SITE, later: true }, { open: 'maintenance', later: true }, null],
+      ['機能 / あとでよい道', HEALTH, { later: true }, F],
+      ['later と機能 / ふつうの道（機能で止まる）', { ...HEALTH, later: true }, {}, F],
+      ['later と機能 / maintenance の道（機能で止まる）', { ...HEALTH, later: true }, { open: 'maintenance' }, F],
+      ['later と、ほかの機能 / ふつうの道', { ...L, features: [OTHER] }, {}, null],
+      ['later と、ほかの機能 / あとでよい道', { ...L, features: [OTHER] }, { later: true }, F],
+      ['読めない値 / あとでよい道', UNREADABLE, { later: true }, M],
+    ];
+    for (const [name, halt, said, expected] of rows) expect(haltedAs(halt, { feature: 'health', ...said }), name).toBe(expected);
+  });
+
+  test('later が入っていないあいだ、あとでよい道は、ふつうの道と同じ（上の表の、全部の行）', () => {
+    for (const [name, halt, feature, verdicts] of TABLE) expect(haltedAs(halt, { feature, later: true }), name).toBe(verdicts[0]);
+  });
+
+  test('読んだ値から通しても、同じ（later）', () => {
+    expect(haltedAs(readHalt('later'), { feature: 'health', later: true })).toBe(F);
+    expect(haltedAs(readHalt('later'), { feature: 'health' })).toBeNull();
+    expect(haltedAs(readHalt('LATER, site'), { feature: 'health', later: true })).toBe(M);
+    expect(haltedAs(readHalt('later'), { feature: 'health', open: 'always' })).toBeNull();
+    expect(haltedAs(readHalt('site'), { feature: 'health', later: true })).toBe(M);
+    expect(haltedAs(readHalt('off'), { feature: 'health', later: true })).toBeNull();
   });
 
   test('読んだ値から通しても、同じ（読む・決めるの、つなぎ目）', () => {
@@ -380,8 +433,8 @@ describe('この道を止めるか（haltedAs）', () => {
 });
 
 describe('切り替えの名前（HALT_WORDS）', () => {
-  test('決めた3つ。順も、all・site・off（読む側は、この順で取り出す）', () => {
-    expect([...HALT_WORDS]).toStrictEqual(['all', 'site', 'off']);
+  test('決めた4つ。順も、all・site・later・off（読む側は、この順で取り出す）', () => {
+    expect([...HALT_WORDS]).toStrictEqual(['all', 'site', 'later', 'off']);
   });
 
   test('機能の名前に、使われていない（使うと、機能を止めるつもりで、全部を止める・止めない）', () => {

@@ -24,7 +24,7 @@ test('窓口の道と返る形は、サーバーの API の定義と合う', asy
   expectTypeOf(body).toEqualTypeOf<{
     readonly status: 'ok';
     readonly commit: string | null;
-    readonly halt: { readonly all: boolean; readonly site: boolean; readonly features: readonly 'health'[]; readonly readable: boolean };
+    readonly halt: { readonly all: boolean; readonly site: boolean; readonly later: boolean; readonly features: readonly 'health'[]; readonly readable: boolean };
   }>();
-  expect(body).toStrictEqual({ status: 'ok', commit: null, halt: { all: false, site: false, features: [], readable: true } });
+  expect(body).toStrictEqual({ status: 'ok', commit: null, halt: { all: false, site: false, later: false, features: [], readable: true } });
 });

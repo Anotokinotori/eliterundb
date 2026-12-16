@@ -66,12 +66,12 @@ const FEATURE = /^[a-z]+(?:-[a-z]+)*$/;
  * 文に入れるのは、決めた形の名前と、数だけ（載せた先の答えの中の字を、そのまま、記録に出さない）。
  */
 export function haltNote(halt) {
-  const shaped = halt !== null && typeof halt === 'object' && typeof halt.all === 'boolean' && typeof halt.site === 'boolean' && typeof halt.readable === 'boolean' && Array.isArray(halt.features);
+  const shaped = halt !== null && typeof halt === 'object' && typeof halt.all === 'boolean' && typeof halt.site === 'boolean' && typeof halt.later === 'boolean' && typeof halt.readable === 'boolean' && Array.isArray(halt.features);
   if (!shaped) return { level: 'warning', text: '/api/health の halt が、決めた形でない（止める切り替えの今が、分からない）。' };
   if (!halt.readable) return { level: 'warning', text: '止める切り替え（HALT）が、読めない値で、全部の道を止めている。載せた先で、値を直す（DK-0065）。' };
   const names = halt.features.filter((name) => typeof name === 'string' && name.length <= 64 && FEATURE.test(name)).slice(0, 16);
   const others = halt.features.length - names.length;
-  const stopped = [...(halt.all ? ['all'] : []), ...(halt.site ? ['site'] : []), ...names, ...(others > 0 ? [`ほか ${others} 個`] : [])];
+  const stopped = [...(halt.all ? ['all'] : []), ...(halt.site ? ['site'] : []), ...(halt.later ? ['later'] : []), ...names, ...(others > 0 ? [`ほか ${others} 個`] : [])];
   if (stopped.length === 0) return null;
   return { level: 'notice', text: `止める切り替えが、入っている（${stopped.join('・')}）。止めたままでよいかを、確かめる（DK-0065）。` };
 }
