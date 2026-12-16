@@ -1,7 +1,9 @@
 import {
   SYNC_LIMITS,
   itemKey,
+  newDeviceMeta,
   newServerMeta,
+  requestOf,
   type MemoryServer,
   type ServerItem,
   type ServerMeta,
@@ -41,6 +43,9 @@ interface Ledger {
 const GROUP_SIZE = 100_000;
 /** いま動かしている入れ物の、まとまりの大きさ（`inStore` が決める）。 */
 let groupSize = GROUP_SIZE;
+
+/** 端末が、いま送る、データの形の版（入れ物が受ける版。数を、ここに書かない）。 */
+const FORMAT = requestOf(newDeviceMeta('d')).format;
 
 const byKey = (a: ServerItem, b: ServerItem): number => (itemKey(a.kind, a.id) < itemKey(b.kind, b.id) ? -1 : 1);
 
@@ -314,7 +319,7 @@ describe('同期の入れ物（サーバー）は、模型と同じ結果にな�
 
 describe('同期の入れ物（サーバー）', () => {
   const request = (over: Partial<SyncRequest> = {}): SyncRequest => ({
-    format: 1,
+    format: FORMAT,
     device: 'd',
     epoch: null,
     cursor: 0,
@@ -1020,12 +1025,12 @@ describe('利用者ごとの入れ物（Durable Object）', () => {
       return text === null ? null : syncResponseSchema.parse(JSON.parse(text));
     };
     // 本物の種類の表で、確かめる。形に合わない中身は、断られる（入れ物は、何も入れない）。
-    const refused = await ask(first, { format: 1, device: 'device-1', epoch: null, cursor: 0, full: false, batch: 1, changes: [version] });
+    const refused = await ask(first, { format: FORMAT, device: 'device-1', epoch: null, cursor: 0, full: false, batch: 1, changes: [version] });
     expect(refused).toMatchObject({ status: 'ok', results: [{ outcome: 'invalid', why: 'shape' }], rows: [] });
     expect(await ask(first, { nope: true })).toBeNull();
     const epochs = new Set<string>();
     for (const stub of [first, second]) {
-      const answer = await ask(stub, { format: 1, device: 'device-2', epoch: null, cursor: 0, full: false, batch: 0, changes: [] });
+      const answer = await ask(stub, { format: FORMAT, device: 'device-2', epoch: null, cursor: 0, full: false, batch: 0, changes: [] });
       if (answer === null || answer.status !== 'ok') throw new Error('unexpected');
       expect(answer.rows).toEqual([]);
       epochs.add(answer.epoch);
@@ -1040,7 +1045,7 @@ describe('利用者ごとの入れ物（Durable Object）', () => {
       const text = await stub.sync(body);
       return text === null ? null : syncResponseSchema.parse(JSON.parse(text));
     };
-    const first = await ask({ format: 1, device: 'device-1', epoch: null, cursor: 0, full: false, batch: 0, changes: [] });
+    const first = await ask({ format: FORMAT, device: 'device-1', epoch: null, cursor: 0, full: false, batch: 0, changes: [] });
     if (first === null || first.status !== 'ok') throw new Error('unexpected');
     // 期限の過ぎた印を、1つ置く（本物の種類の中身を作らずに、入れ物の表に、じかに書く）。
     const old = Date.now() - (SYNC_LIMITS.tombstoneDays + 1) * 86_400_000;
@@ -1053,7 +1058,7 @@ describe('利用者ごとの入れ物（Durable Object）', () => {
       state.storage.sql.exec('UPDATE sync_ledger SET body = ?', JSON.stringify(ledger));
     });
     // 長く離れていた端末は、この答えで、印を受け取れる（先に掃除すると、受け取れない）。
-    const answer = await ask({ format: 1, device: 'device-1', epoch: first.epoch, cursor: 0, full: false, batch: 0, changes: [] });
+    const answer = await ask({ format: FORMAT, device: 'device-1', epoch: first.epoch, cursor: 0, full: false, batch: 0, changes: [] });
     expect(answer).toMatchObject({ status: 'ok', purged: 0, rows: [{ kind: 'route', id: 'x', seq: 1, value: null, deletedAt: old }] });
     // 答えたあとには、印が消えて、台帳が直っている。
     groupSize = GROUP_SIZE;

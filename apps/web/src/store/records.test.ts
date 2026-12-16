@@ -1,4 +1,6 @@
+import { FIRST_RUN_MARK, NO_FIRST_TIMES, type FirstTimes, type OnceMark } from '@eliterundb/domain';
 import {
+  FIRST_TIMES_ID,
   SYNC_KINDS,
   SYNC_LIMITS,
   costOf,
@@ -18,10 +20,12 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { LocalDb, toRow } from './db.ts';
 import {
+  AddOnlyKindError,
   InvalidRecordError,
   Records,
   type NoticeEntry,
   type PendingEntry,
+  type PutKindName,
   type RecordMark,
   type StashEntry,
   type TrashEntry,
@@ -90,6 +94,8 @@ const SCAN = valid('artifactScan', { observedAt: AT, pieces: [{ piece: PIECE, eq
 /**
  * 1つの保存と、入れ物と、読む・書く口。`runner.poke` は、入れ物の `changed`（回す仕掛けの `poke` をつなぐ所）。
  * `reads` は、`watching` が真のあいだに、1件の表を読んだ形（主キーで引いた：`key`。範囲で読んだ：索引の名前。主キーなら、空）。
+ * `writes` は、`watching` が真のあいだに、1件の表へ入れた行の名前（`種類/ID`）と、その書き込み（トランザクション）。
+ * `failKind` の種類の行を入れたら、入れたあとで、その書き込みを失敗させる（1回の書き込みが、まるごと取り消されることを見る）。
  */
 interface Bench {
   readonly db: LocalDb;
@@ -97,13 +103,21 @@ interface Bench {
   readonly records: Records;
   readonly runner: { readonly poke: () => void };
   readonly now: { value: number };
-  readonly probe: { watching: boolean; reads: string[] };
+  readonly probe: Probe;
   readonly close: () => void;
 }
 
-function bench(): Bench {
-  const db = new LocalDb('test', { indexedDB: new IDBFactory(), IDBKeyRange });
-  const probe = { watching: false, reads: [] as string[] };
+interface Probe {
+  watching: boolean;
+  reads: string[];
+  writes: { readonly keys: readonly string[]; readonly transaction: unknown }[];
+  failKind: string | null;
+}
+
+/** `device` は、この保存の名前（同じサーバーと話す、2つめの端末には、別の名前を渡す）。`factory` を渡せば、その IndexedDB を開く（同じ保存を、2つのタブで開く）。 */
+function bench(device = 'device-0', factory: InstanceType<typeof IDBFactory> = new IDBFactory()): Bench {
+  const db = new LocalDb('test', { indexedDB: factory, IDBKeyRange });
+  const probe: Probe = { watching: false, reads: [], writes: [], failKind: null };
   const note = (table: string, read: string): void => {
     if (probe.watching && table === 'items') probe.reads.push(read);
   };
@@ -137,13 +151,23 @@ function bench(): Bench {
             note(name, indexOf(req.query));
             return table.count(req);
           },
+          mutate: (req) => {
+            const rows = name === 'items' && req.type === 'put' ? (req.values as { kind: string; id: string }[]) : [];
+            if (probe.watching && rows.length > 0) probe.writes.push({ keys: rows.map((row) => `${row.kind}/${row.id}`), transaction: req.trans });
+            const fails = probe.failKind !== null && rows.some((row) => row.kind === probe.failKind);
+            return fails
+              ? table.mutate(req).then(() => {
+                  throw new Error(`${probe.failKind} の行の書き込みを止めた`);
+                })
+              : table.mutate(req);
+          },
         };
       },
     }),
   });
   const runner = { poke: vi.fn() };
   const store = new DeviceStore(db, {
-    newName: () => 'device-0',
+    newName: () => device,
     changed: () => {
       runner.poke();
     },
@@ -183,8 +207,9 @@ describe('本人の作業データを、読む・書く口（Records）', () => 
       expect(await records.get('ownedCharacter', 'char-a')).toEqual(OWNED);
       expect(await records.get('artifactScan', 'scan')).toEqual(SCAN);
       expect(await records.list('route')).toEqual([ROUTE]);
-      // 入れ物に、送るものとして入っている。
-      expect(await store.unsent()).toBe(4);
+      // 入れ物に、送るものとして入っている（実走を書いたので、実走を残した印も入る）。
+      expect(await store.unsent()).toBe(5);
+      expect(await records.firstTimes()).toEqual({ marks: [FIRST_RUN_MARK] });
     } finally {
       close();
     }
@@ -307,7 +332,7 @@ describe('本人の作業データを、読む・書く口（Records）', () => 
     async function refused({ records, runner, db }: Bench, kind: string, value: unknown): Promise<void> {
       const before = await contents(db);
       const pokes = vi.mocked(runner.poke).mock.calls.length;
-      const error = await records.put(kind as SyncKindName, value as never).then(
+      const error = await records.put(kind as PutKindName, value as never).then(
         () => null,
         (thrown: unknown) => thrown,
       );
@@ -561,7 +586,7 @@ describe('本人の作業データを、読む・書く口（Records）', () => 
       expectTypeOf(await records.list('run')).toEqualTypeOf<SyncValues['run'][]>();
       expectTypeOf(await records.list('wishPool')).toEqualTypeOf<SyncValues['wishPool'][]>();
       expectTypeOf<Parameters<typeof records.put<'run'>>[1]>().toEqualTypeOf<SyncValues['run']>();
-      expectTypeOf<Parameters<typeof records.remove>[0]>().toEqualTypeOf<SyncKindName>();
+      expectTypeOf<Parameters<typeof records.remove>[0]>().toEqualTypeOf<PutKindName>();
       const typeOnly = (): void => {
         // @ts-expect-error 知らない種類の名前。
         void records.get('nope', 'x');
@@ -678,7 +703,7 @@ describe('ごみ箱・退避・知らせを、読む・戻す・捨てる口（R
     const db = new LocalDb('test', { indexedDB: new IDBFactory(), IDBKeyRange });
     try {
       const store = {
-        edit: vi.fn(),
+        write: vi.fn(),
         erase: vi.fn(),
         restoreTrash: vi.fn(async (): Promise<Restored> => 'unreadable'),
         restoreStash: vi.fn(async (): Promise<Restored> => 'absent'),
@@ -696,7 +721,7 @@ describe('ごみ箱・退避・知らせを、読む・戻す・捨てる口（R
         ['notices', 9],
         ['trash', 10],
       ]);
-      expect(store.edit).not.toHaveBeenCalled();
+      expect(store.write).not.toHaveBeenCalled();
       expect(store.erase).not.toHaveBeenCalled();
     } finally {
       db.close();
@@ -831,7 +856,9 @@ describe('1件ごとの、同期の印を読む口（Records の mark・pending�
         ),
       );
       const entry = (kind: SyncKindName, id: string, removed = false): PendingEntry => ({ kind, id, removed, unsent: true, over: false, rejected: null });
+      // 実走を書いたので、実走を残した印の1件も、届いていない（種類の名前の順で、先頭）。
       expect(await records.pending()).toEqual([
+        entry('firstTimes', FIRST_TIMES_ID),
         entry('route', ID.route1),
         entry('route', ID.route2),
         entry('route', ID.route3, true),
@@ -905,6 +932,296 @@ describe('1件ごとの、同期の印を読む口（Records の mark・pending�
       expectTypeOf(typeOnly).toBeFunction();
     } finally {
       close();
+    }
+  });
+});
+
+describe('初めて済ませたことの印を、読む・足す口（Records の firstTimes・markOnce。DK-0063）', () => {
+  const RUN2 = valid('run', { ...RUN, id: '1b4e28ba-2fa1-41d2-883f-0016d3cca427' });
+  const KEY = `firstTimes/${FIRST_TIMES_ID}`;
+
+  /** `run` のあいだに、1件の表へ入れた行の名前（入れた順）と、使った書き込み（トランザクション）の数。 */
+  async function written({ probe }: Bench, run: () => Promise<unknown>): Promise<{ keys: string[]; transactions: number }> {
+    probe.writes = [];
+    probe.watching = true;
+    try {
+      await run();
+    } finally {
+      probe.watching = false;
+    }
+    return { keys: probe.writes.flatMap((write) => write.keys), transactions: new Set(probe.writes.map((write) => write.transaction)).size };
+  }
+
+  it('firstTimes：まだ何も足していなければ、空（1件は、無い）。markOnce で足すと、文字の順に入る（1件に、まとめて持つ）', async () => {
+    const { records, db, store, runner, close } = bench();
+    try {
+      expect(await records.firstTimes()).toEqual({ marks: [] });
+      expect(await db.items.count()).toBe(0);
+      for (const mark of ['tour.done', 'a.first', 'z9', 'a-first']) await records.markOnce(mark);
+      const all = { marks: ['a-first', 'a.first', 'tour.done', 'z9'] };
+      expect(await records.firstTimes()).toEqual(all);
+      expect(await records.get('firstTimes', FIRST_TIMES_ID)).toEqual(all);
+      expect((await db.items.toArray()).map((row) => [row.kind, row.id, row.value])).toEqual([['firstTimes', FIRST_TIMES_ID, all]]);
+      expect(runner.poke).toHaveBeenCalledTimes(4);
+      expect(await store.unsent()).toBe(1);
+      // まだ何も足していないときに返す値は、共有の空の値（凍らせてあるので、書き換えられない）。
+      expect(NO_FIRST_TIMES).toEqual({ marks: [] });
+    } finally {
+      close();
+    }
+  });
+
+  it('markOnce：もう付いている印は、何も書かない（poke も呼ばない）', async () => {
+    const bench_ = bench();
+    const { records, db, runner, close } = bench_;
+    try {
+      await records.markOnce('a');
+      await records.markOnce('b');
+      vi.mocked(runner.poke).mockClear();
+      const before = await contents(db);
+      expect(await written(bench_, () => Promise.all([records.markOnce('a'), records.markOnce('b')]))).toEqual({ keys: [], transactions: 0 });
+      expect(await contents(db)).toEqual(before);
+      expect(runner.poke).not.toHaveBeenCalled();
+    } finally {
+      close();
+    }
+  });
+
+  const BAD_MARKS: readonly (readonly [unknown, string])[] = [
+    ['', '空'],
+    ['A', '英大文字'],
+    ['a b', '空白'],
+    ['a..b', '. が続く'],
+    ['1a', '数字で始まる'],
+    ['x'.repeat(65), '65 字'],
+    [1, '数（型を外して渡した）'],
+    [null, 'null（型を外して渡した）'],
+    [undefined, 'undefined（型を外して渡した）'],
+    [['a'], '並び（型を外して渡した）'],
+  ];
+  it.each(BAD_MARKS)(
+    'markOnce：書き方に合わない名前（%s：%s）は、書かずに、InvalidRecordError（種類は firstTimes）。保存は、何も変わらず、poke も呼ばない',
+    async (mark) => {
+      const { records, db, runner, close } = bench();
+      try {
+        await records.markOnce('a');
+        vi.mocked(runner.poke).mockClear();
+        const before = await contents(db);
+        const error = await records.markOnce(mark as unknown as OnceMark).then(
+          () => null,
+          (thrown: unknown) => thrown,
+        );
+        expect(error).toBeInstanceOf(InvalidRecordError);
+        expect(error).toMatchObject({ name: 'InvalidRecordError', kind: 'firstTimes' });
+        expect(await contents(db)).toEqual(before);
+        expect(runner.poke).not.toHaveBeenCalled();
+      } finally {
+        close();
+      }
+    },
+  );
+
+  it('2つのタブ（同じ保存を、2つの入れ物で開く）が、別々の印を、同時に足しても、どちらも残る', async () => {
+    const factory = new IDBFactory();
+    const tabs = [bench('device-0', factory), bench('device-0', factory)] as const;
+    try {
+      const expected: string[] = [];
+      for (let round = 0; round < 10; round++) {
+        await Promise.all([tabs[0].records.markOnce(`one.${round}`), tabs[1].records.markOnce(`two.${round}`)]);
+        expected.push(`one.${round}`, `two.${round}`);
+      }
+      // 一度に、たくさん。同じ印を、両方のタブが足すことも、混ぜる。
+      await Promise.all(Array.from({ length: 30 }, (_, index) => (tabs[index % 2] as Bench).records.markOnce(`all.${Math.floor(index / 3)}`)));
+      expected.push(...Array.from({ length: 10 }, (_, index) => `all.${index}`));
+      const all = { marks: [...expected].sort() };
+      for (const tab of tabs) expect(await tab.records.firstTimes()).toEqual(all);
+      expect(await tabs[0].db.items.count()).toBe(1);
+    } finally {
+      for (const tab of tabs) tab.close();
+    }
+  });
+
+  it("put('run')：実走と、実走を残した印が、1回の書き込みで入る（changed は1回）。途中で止まったら、どちらも入らない", async () => {
+    const bench_ = bench();
+    const { records, db, runner, probe, close } = bench_;
+    try {
+      // 印の行で止めると、実走も入らない。
+      probe.failKind = 'firstTimes';
+      await expect(records.put('run', RUN)).rejects.toThrow('firstTimes の行の書き込みを止めた');
+      expect(await db.items.count()).toBe(0);
+      expect(runner.poke).not.toHaveBeenCalled();
+      probe.failKind = null;
+      const { keys, transactions } = await written(bench_, () => records.put('run', RUN));
+      // 入る順は、問わない（送る順は、種類の表の順で決まる）。
+      expect({ keys: [...keys].sort(), transactions }).toEqual({ keys: [KEY, `run/${ID.run}`].sort(), transactions: 1 });
+      expect(runner.poke).toHaveBeenCalledTimes(1);
+      expect(await records.get('run', ID.run)).toEqual(RUN);
+      expect(await records.firstTimes()).toEqual({ marks: [FIRST_RUN_MARK] });
+    } finally {
+      close();
+    }
+  });
+
+  it("put('run')：その実走を消しても、ごみ箱から戻しても、印は付いたまま。2つめの実走では、印の1件を書かない", async () => {
+    const bench_ = bench();
+    const { records, store, db, runner, close } = bench_;
+    const remote = newRemote();
+    try {
+      await records.markOnce('tour.done');
+      await records.put('run', RUN);
+      const marked = { marks: [FIRST_RUN_MARK, 'tour.done'] };
+      expect(await records.firstTimes()).toEqual(marked);
+      await records.remove('run', ID.run);
+      expect(await records.get('run', ID.run)).toBeUndefined();
+      expect(await records.firstTimes()).toEqual(marked);
+      const [trashed, ...more] = await records.trash();
+      if (trashed === undefined) throw new Error('ごみ箱が空');
+      expect(more).toEqual([]);
+      expect(trashed).toMatchObject({ kind: 'run', id: ID.run });
+      expect(await records.restoreTrash(trashed.n)).toBe('done');
+      expect(await records.get('run', ID.run)).toEqual(RUN);
+      expect(await records.firstTimes()).toEqual(marked);
+      // 届けてから、2つめの実走を書く。印の1件は、書き直さない（送るものにも、ならない）。
+      await talk(store, remote);
+      expect(await store.unsent()).toBe(0);
+      const row = await db.items.get(['firstTimes', FIRST_TIMES_ID]);
+      vi.mocked(runner.poke).mockClear();
+      expect(await written(bench_, () => records.put('run', RUN2))).toEqual({ keys: [`run/${RUN2.id}`], transactions: 1 });
+      expect(runner.poke).toHaveBeenCalledTimes(1);
+      expect(await db.items.get(['firstTimes', FIRST_TIMES_ID])).toEqual(row);
+      expect(await store.unsent()).toBe(1);
+      expect(await records.mark('firstTimes', FIRST_TIMES_ID)).toEqual({ unsent: false, over: false, rejected: null });
+    } finally {
+      close();
+    }
+  });
+
+  it('実走でない種類を書いても、印は付かない', async () => {
+    const bench_ = bench();
+    const { records, close } = bench_;
+    try {
+      const { keys } = await written(bench_, async () => {
+        await records.put('route', ROUTE);
+        await records.put('routeVersion', VERSION);
+        await records.put('routeDraft', DRAFT);
+        await records.put('ownedCharacter', OWNED);
+        await records.put('artifactScan', SCAN);
+      });
+      expect(keys).toEqual([`route/${ID.route1}`, `routeVersion/${ID.version}`, `routeDraft/${ID.draft}`, 'ownedCharacter/char-a', 'artifactScan/scan']);
+      expect(await records.firstTimes()).toEqual({ marks: [] });
+      expect(await records.get('firstTimes', FIRST_TIMES_ID)).toBeUndefined();
+    } finally {
+      close();
+    }
+  });
+
+  it.each([
+    ['順でない', { marks: ['b', 'a'] }],
+    ['重なる', { marks: ['a', 'a'] }],
+    ['書き方に合わない印', { marks: ['A'] }],
+    ['知らない欄', { marks: ['a'], extra: 1 }],
+    ['印の並びが無い', { other: true }],
+  ] as const)('印の1件が、読めない中身（%s）のとき：markOnce も、put(run) も、その1件に触らない（投げない）。実走は、入る', async (_name, odd) => {
+    const bench_ = bench();
+    const { records, store, db, runner, close } = bench_;
+    try {
+      // 形の確かめを通らない値を、入れ物に、じかに入れる（ここを通らない書き込み）。
+      await store.edit('firstTimes', FIRST_TIMES_ID, odd as unknown as JsonObject);
+      const row = await db.items.get(['firstTimes', FIRST_TIMES_ID]);
+      expect(row?.value).toEqual(odd);
+      vi.mocked(runner.poke).mockClear();
+      expect(await written(bench_, () => records.markOnce('c'))).toEqual({ keys: [], transactions: 0 });
+      expect(runner.poke).not.toHaveBeenCalled();
+      expect(await written(bench_, () => records.put('run', RUN))).toEqual({ keys: [`run/${ID.run}`], transactions: 1 });
+      expect(runner.poke).toHaveBeenCalledTimes(1);
+      expect(await records.get('run', ID.run)).toEqual(RUN);
+      expect(await db.items.get(['firstTimes', FIRST_TIMES_ID])).toEqual(row);
+      // 読む口は、読めない中身を、空として返す（投げない。保存の中身は、そのまま）。
+      expect(await records.firstTimes()).toBe(NO_FIRST_TIMES);
+      expect(await db.items.get(['firstTimes', FIRST_TIMES_ID])).toEqual(row);
+    } finally {
+      close();
+    }
+  });
+
+  it('印の1件は、丸ごと書けない・消せない（型を外して呼んでも、AddOnlyKindError。何も書かず、印は減らない）', async () => {
+    const bench_ = bench();
+    const { records, db, runner, close } = bench_;
+    try {
+      await records.markOnce('a');
+      await records.markOnce('b');
+      const before = await contents(db);
+      vi.mocked(runner.poke).mockClear();
+      // 型を外した呼び方（形に合う値でも、少ない印でも、同じに断る）。
+      const loose = records as unknown as { put(kind: string, value: unknown): Promise<string>; remove(kind: string, id: string): Promise<void> };
+      for (const value of [{ marks: [] }, { marks: ['a'] }, { marks: ['a', 'b', 'c'] }, { other: 1 }]) {
+        const run = written(bench_, () => loose.put('firstTimes', value));
+        await expect(run).rejects.toBeInstanceOf(AddOnlyKindError);
+      }
+      await expect(written(bench_, () => loose.remove('firstTimes', FIRST_TIMES_ID))).rejects.toBeInstanceOf(AddOnlyKindError);
+      expect(bench_.probe.writes).toEqual([]);
+      expect(runner.poke).not.toHaveBeenCalled();
+      expect(await contents(db)).toEqual(before);
+      expect(await records.firstTimes()).toEqual({ marks: ['a', 'b'] });
+      expect(await records.trash()).toEqual([]);
+      // ほかの種類は、今までどおり、消せる。
+      await records.put('run', RUN);
+      await records.remove('run', ID.run);
+      expect(await records.get('run', ID.run)).toBeUndefined();
+      const typeOnly = (): void => {
+        // @ts-expect-error 印の1件は、消す口では、消せない。
+        void records.remove('firstTimes', FIRST_TIMES_ID);
+      };
+      expectTypeOf(typeOnly).toBeFunction();
+    } finally {
+      close();
+    }
+  });
+
+  it('型：put は、印の種類を受けない（印は、markOnce で足す）。firstTimes は、印の集まりを返す', async () => {
+    const { records, close } = bench();
+    try {
+      expectTypeOf<PutKindName>().toEqualTypeOf<Exclude<SyncKindName, 'firstTimes'>>();
+      expectTypeOf<Parameters<typeof records.put>[0]>().toEqualTypeOf<PutKindName>();
+      expectTypeOf(await records.firstTimes()).toEqualTypeOf<FirstTimes>();
+      expectTypeOf<FirstTimes>().toEqualTypeOf<{ readonly marks: readonly string[] }>();
+      expectTypeOf<Parameters<typeof records.markOnce>>().toEqualTypeOf<[OnceMark]>();
+      expectTypeOf<ReturnType<typeof records.markOnce>>().toEqualTypeOf<Promise<void>>();
+      expectTypeOf(await records.get('firstTimes', FIRST_TIMES_ID)).toEqualTypeOf<FirstTimes | undefined>();
+      const typeOnly = (): void => {
+        // @ts-expect-error 印の1件は、丸ごと書く口では、書けない。
+        void records.put('firstTimes', NO_FIRST_TIMES);
+      };
+      expectTypeOf(typeOnly).toBeFunction();
+    } finally {
+      close();
+    }
+  });
+
+  it('同期まで：足した印は、模型のサーバーに届く。もう1台が、別の印を足していれば、どちらも、両方を持つ（ぶつかった扱いにならない）', async () => {
+    const one = bench('device-0');
+    const two = bench('device-1');
+    const remote = newRemote();
+    try {
+      await one.records.markOnce('tour.done');
+      expect(await talk(one.store, remote)).toBe(1);
+      expect(remote.server.items.get(KEY)?.value).toEqual({ marks: ['tour.done'] });
+      // もう1台は、まだ受け取らないうちに、実走を書く（実走を残した印が、付く）。
+      await two.records.put('run', RUN);
+      expect(await talk(two.store, remote)).toBe(2);
+      expect(await talk(one.store, remote)).toBe(0);
+      const all = { marks: [FIRST_RUN_MARK, 'tour.done'] };
+      expect(remote.server.items.get(KEY)?.value).toEqual(all);
+      for (const each of [one, two]) {
+        expect(await each.records.firstTimes()).toEqual(all);
+        expect(await each.store.unsent()).toBe(0);
+        expect(await each.records.stash()).toEqual([]);
+        expect(await each.records.notices()).toEqual([]);
+        expect(await each.records.trash()).toEqual([]);
+      }
+    } finally {
+      one.close();
+      two.close();
     }
   });
 });

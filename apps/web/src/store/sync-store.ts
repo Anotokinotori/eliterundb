@@ -92,6 +92,14 @@ export const KEEPING = { ms: 30 * 24 * 60 * 60_000, rows: 5_000 } as const;
  */
 export type Restored = 'done' | 'missing' | 'unreadable' | 'absent' | 'older' | 'frozen';
 
+/**
+ * 手元の書き込み1つ。`value` を、そのまま書く。または、今の値（無い・消してあるなら null）から、`next` で作って書く
+ * （`next` が null を返せば、その1件は、書かない）。どちらの値も、種類の形の確かめを通ったもの（確かめるのは、呼ぶ側）。
+ */
+export type LocalWrite =
+  | { readonly kind: string; readonly id: string; readonly value: JsonObject }
+  | { readonly kind: string; readonly id: string; readonly next: (current: JsonObject | null) => JsonObject | null };
+
 /** 戻す値を、書いた結果。`wrote`・`same`（今の値と同じで、書くものが無かった）は、戻せた。ほかは、戻せなかった理由。 */
 type Brought = 'wrote' | 'same' | 'unreadable' | 'older' | 'frozen';
 
@@ -243,16 +251,32 @@ export class DeviceStore {
 
   /** 手元で、1件を作る・書き換える・ごみ箱から戻す。`value` は、種類の形の確かめを通ったもの（確かめるのは、呼ぶ側）。 */
   async edit(kind: string, id: string, value: JsonObject): Promise<void> {
-    const rule = kindOf(this.#kinds, kind);
-    if (rule === undefined) return;
+    await this.write([{ kind, id, value }]);
+  }
+
+  /**
+   * 手元で、いくつかの1件を、1回の書き込みで、作る・書き換える（全部が入るか、何も入らないか）。並べた順に行う。
+   * 今の値から作る書き込み（`next`）は、読むのと書くのが、同じ書き込みの中なので、ほかのタブの変更を、落とさない。
+   * 知らない種類の書き込みは、飛ばす。`changed` は、何かを書いたときに、1回。
+   */
+  async write(writes: readonly LocalWrite[]): Promise<void> {
     const db = this.#db;
     const wrote = await db.transaction('rw', db.items, async () => {
-      const row = await db.items.get([kind, id]);
-      const before = row === undefined ? undefined : fromRow(row);
-      const after = writeLocal(rule, before, kind, id, value);
-      if (after === before) return false;
-      await this.#save([[itemKey(kind, id), after]]);
-      return true;
+      let any = false;
+      for (const write of writes) {
+        const rule = kindOf(this.#kinds, write.kind);
+        if (rule === undefined) continue;
+        const row = await db.items.get([write.kind, write.id]);
+        const before = row === undefined ? undefined : fromRow(row);
+        const value = 'value' in write ? write.value : write.next(before?.value ?? null);
+        if (value === null) continue;
+        const after = writeLocal(rule, before, write.kind, write.id, value);
+        if (after === before) continue;
+        // 次の書き込みが、同じ1件を読めるように、1つずつ入れる。
+        await this.#save([[itemKey(write.kind, write.id), after]]);
+        any = true;
+      }
+      return any;
     });
     if (wrote) this.#changed();
   }
@@ -277,6 +301,7 @@ export class DeviceStore {
    * 今の値が、生きていて、書き換わるなら、その値を、退避に残す（戻したことを、やり直せるように）。
    * サーバーが受けない書き換え（書き換えられない種類・今の値より新しくない取り込み）は、書かずに、理由を返す
    * （書くと、手元だけが変わって、次の同期で、断られたままになるか、黙って、今の値に戻る）。
+   * 合わせる種類は、今の値と合わせたものを書く（戻す値が、今の値に、もう含まれていれば、書くものは無い）。
    * 1件と、退避を書ける書き込みの中から、呼ぶ。
    */
   async #bring(kind: string, id: string, value: JsonObject, now: number): Promise<Brought> {
@@ -284,15 +309,20 @@ export class DeviceStore {
     if (rule === undefined || rule.idOf(value) !== id) return 'unreadable';
     const row = await this.#db.items.get([kind, id]);
     const before = row === undefined ? undefined : fromRow(row);
-    const after = writeLocal(rule, before, kind, id, value);
-    if (after === before) return 'same';
     const current = before?.value ?? null;
+    // 合わせる種類は、今の値と合わせてから、書く（サーバーが、届いた値に行うのと、同じ計算）。
+    // 合わせられない・合わせた値が、別の ID になるなら、そのまま書く（サーバーが、ぶつかった、と答えて、退避と知らせに入る）。
+    const both = current !== null && rule.rule === 'merged' ? rule.merge(current, value) : null;
+    const joined = both?.has === true && rule.idOf(both.value) === id ? both.value : null;
+    const after = writeLocal(rule, before, kind, id, joined ?? value);
+    if (after === before) return 'same';
     if (current !== null) {
       if (rule.rule === 'frozen') return 'frozen';
       if (rule.rule === 'observed' && rule.isImport(value) && !rule.replaces(value, current)) return 'older';
     }
     await this.#save([[itemKey(kind, id), after]]);
-    if (current !== null) {
+    // 合わせたときは、今の値は、書いた値の中に残っているので、退避に入れない（入れても、戻して、分けることは、できない）。
+    if (current !== null && joined === null) {
       await this.#db.stash.add({ kind, id, value: current, whole: true, why: 'restored', at: now });
       await trim(this.#db.stash, now);
     }

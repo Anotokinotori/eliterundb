@@ -1,3 +1,4 @@
+import { DATA_FORMAT_VERSION } from '@eliterundb/domain';
 import { describe, expect, it } from 'vitest';
 import { applyResponse, buildOutbox, newDeviceMeta, receive, removeLocal, requestOf, settle, writeLocal, type DeviceItem } from './device.ts';
 import { fingerprint, jsonSize, utf8Length, type Json } from './json.ts';
@@ -1714,14 +1715,14 @@ describe('端末の保存の名前', () => {
   });
 
   it('形は、英数字で始まり、英数字と - _ の、64 字まで。無い・合わないものは、断る', () => {
-    const asking = (device: unknown): unknown => ({ format: 1, device, epoch: null, cursor: 0, full: false, batch: 0, changes: [] });
+    const asking = (device: unknown): unknown => ({ format: DATA_FORMAT_VERSION, device, epoch: null, cursor: 0, full: false, batch: 0, changes: [] });
     for (const name of ['d', 'device-0', 'A_b-9', '0b5c4f0e-3f0a-4a52-9d6c-0d3b6a1f2c11', 'constructor', 'x'.repeat(64)]) {
       expect(readRequest(asking(name))).not.toBeNull();
     }
     for (const name of ['', 'x'.repeat(65), 'a b', 'a/b', '__proto__', '-a', 'é', 7, null, ['d']]) {
       expect(readRequest(asking(name))).toBeNull();
     }
-    expect(readRequest({ format: 1, epoch: null, cursor: 0, full: false, batch: 0, changes: [] })).toBeNull();
+    expect(readRequest({ format: DATA_FORMAT_VERSION, epoch: null, cursor: 0, full: false, batch: 0, changes: [] })).toBeNull();
   });
 
   it('親から受け継いだ名前と同じ名前でも、覚えは、その名前のものだけを引く', () => {
@@ -1786,7 +1787,7 @@ describe('覚えておく、端末の保存の名前の数', () => {
 describe('送り直しへの、サーバーの覚え', () => {
   const put = (id: string, over: Partial<Note> = {}): Change => ({ op: 'put', kind: 'note', id, base: 0, own: {}, whole: true, fields: N(id, over) });
   const request = (batch: number, changes: Change[], over: Partial<SyncRequest> = {}): SyncRequest => ({
-    format: 1,
+    format: DATA_FORMAT_VERSION,
     device: 'd',
     epoch: 'e0',
     cursor: 0,
@@ -2098,7 +2099,7 @@ describe('受け取ったものの、深さの確かめ', () => {
     return value;
   };
   const asking = (tags: Json): unknown => ({
-    format: 1,
+    format: DATA_FORMAT_VERSION,
     device: 'd',
     epoch: null,
     cursor: 0,

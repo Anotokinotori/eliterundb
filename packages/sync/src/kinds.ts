@@ -5,11 +5,13 @@
 // - `frozen`：作ったら変えないもの（ルートの版。DK-0036）。
 // - `observed`：ゲームから取り込み直せるもの。あとで見た状態が、前の状態を置き換える（DATA-DEC-0037・DK-0041）。
 //   本人が手で入れた変更は、取り込みではないので、丸ごとを1つの項目として、先に届いた方を残す。
-// - `merged`：端末どうしで、合わせるもの（祈願履歴。DK-0043）。
+// - `merged`：端末どうしで、合わせるもの（祈願履歴。DK-0043。初めて済ませたことの印。DK-0063）。
 import {
   artifactScanSchema,
   characterEquipmentSchema,
   enteredArtifactSchema,
+  firstTimesSchema,
+  mergeFirstTimes,
   mergeWishPools,
   ownedCharacterSchema,
   referenceSegmentSchema,
@@ -113,9 +115,12 @@ export function merged<Value>(
 /** スキャンの結果は、1人に1つ。その ID。 */
 export const ARTIFACT_SCAN_ID = 'scan';
 
+/** 初めて済ませたことの印は、1人に1つ。その ID。 */
+export const FIRST_TIMES_ID = 'own';
+
 /**
- * 本人の作業データの種類（DK-0036・0037・0041・0043・0048 の「同期の1件」）。
- * ID は、中身から決まる（自分の ID を持つものは、それ。キャラごと・祈願の種類ごとに1つのものは、その名前）。
+ * 本人の作業データの種類（DK-0036・0037・0041・0043・0048 の「同期の1件」と、DK-0063 の印）。
+ * ID は、中身から決まる（自分の ID を持つものは、それ。キャラごと・祈願の種類ごとに1つのものは、その名前。1人に1つのものは、決まった文字）。
  *
  * 並べた順は、端末が送る順（`buildOutbox`）。指される種類を、指す種類より先に置く
  * （ルートの版 ← ルート・下書き・実走・参考区間。手で入れた聖遺物 ← キャラの装備）。
@@ -143,6 +148,7 @@ export const SYNC_KINDS = {
     () => true,
   ),
   wishPool: merged(wishPoolSchema, (pool) => pool.pool, mergeWishPools),
+  firstTimes: merged(firstTimesSchema, () => FIRST_TIMES_ID, mergeFirstTimes),
 } as const satisfies SyncKinds;
 
 /** 本人の作業データの、種類の名前。 */

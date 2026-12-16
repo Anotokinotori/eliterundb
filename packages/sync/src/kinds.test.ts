@@ -2,9 +2,12 @@ import {
   addWishes,
   artifactScanSchema,
   characterEquipmentSchema,
+  DATA_FORMAT_VERSION,
   enteredArtifactSchema,
   epochMsSchema,
   fetchedWishSchema,
+  FIRST_RUN_MARK,
+  firstTimesSchema,
   gameUidSchema,
   mergeWishPools,
   ownedCharacterSchema,
@@ -19,6 +22,7 @@ import {
   type CharacterEquipment,
   type EnteredArtifact,
   type FetchedWish,
+  type FirstTimes,
   type OwnedCharacter,
   type ReferenceSegment,
   type Route,
@@ -31,6 +35,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { JsonObject } from './json.ts';
 import {
   ARTIFACT_SCAN_ID,
+  FIRST_TIMES_ID,
   SYNC_KINDS,
   kindOf,
   merged,
@@ -42,7 +47,7 @@ import {
   type Typed,
 } from './kinds.ts';
 import type { MemoryDevice } from './memory.ts';
-import { alive, effects, exchange, item, lost, newWorld, settleAll, stored, write, type World } from './testing.ts';
+import { alive, effects, exchange, item, lost, newWorld, random, remove, settleAll, stored, write, type World } from './testing.ts';
 
 // 本物の種類の表（`SYNC_KINDS`）を、本物の形で通す（DK-0052）。決まりの細かい所は、試験の種類の表で確かめてある（`sync.test.ts`）。
 const ID = {
@@ -140,6 +145,9 @@ const firstPull = imported(null, wishes('3353', 1001));
 // 続きを読んだ取り込み（前の分の上に、★5 が1つ増える）。
 const secondPull = imported(firstPull, wishes('335', 1005));
 
+/** 初めて済ませたことの印（形の確かめを通した値）。 */
+const firstTimes = (...marks: string[]): JsonObject => json(firstTimesSchema.parse({ marks }));
+
 const SAMPLES: readonly (readonly [keyof typeof SYNC_KINDS, string, JsonObject])[] = [
   ['route', ID.route, route],
   ['routeVersion', ID.version, routeVersion],
@@ -151,6 +159,7 @@ const SAMPLES: readonly (readonly [keyof typeof SYNC_KINDS, string, JsonObject])
   ['characterEquipment', 'char-a', characterEquipment],
   ['artifactScan', ARTIFACT_SCAN_ID, artifactScan],
   ['wishPool', 'character', json(firstPull)],
+  ['firstTimes', FIRST_TIMES_ID, firstTimes(FIRST_RUN_MARK, 'tour.done')],
 ];
 
 const device = (world: World, index: number): MemoryDevice => world.devices[index] as MemoryDevice;
@@ -172,6 +181,7 @@ describe('本人の作業データの種類', () => {
       characterEquipment: 'observed',
       artifactScan: 'observed',
       wishPool: 'merged',
+      firstTimes: 'merged',
     });
     expect(SAMPLES.map(([name]) => name).sort()).toEqual(Object.keys(SYNC_KINDS).sort());
     // 並べた順は、送る順。指される種類が、指す種類より、先。
@@ -180,6 +190,26 @@ describe('本人の作業データの種類', () => {
       expect(at('routeVersion')).toBeLessThan(at(referrer));
     }
     expect(at('enteredArtifact')).toBeLessThan(at('characterEquipment'));
+  });
+
+  it('種類の一覧は、データの形の版ごとに決まっている（種類を足したら、形の版を上げる。DK-0035）', () => {
+    const BEFORE_FIRST_TIMES = [
+      'routeVersion',
+      'route',
+      'routeDraft',
+      'run',
+      'referenceSegment',
+      'enteredArtifact',
+      'ownedCharacter',
+      'characterEquipment',
+      'artifactScan',
+      'wishPool',
+    ];
+    const KINDS_BY_FORMAT: Readonly<Record<number, readonly string[]>> = {
+      1: BEFORE_FIRST_TIMES,
+      2: [...BEFORE_FIRST_TIMES, 'firstTimes'],
+    };
+    expect(Object.keys(SYNC_KINDS)).toEqual(KINDS_BY_FORMAT[DATA_FORMAT_VERSION]);
   });
 
   it('1件の ID は、中身から決まる。形の確かめを通らない中身には、ID が無い', () => {
@@ -291,6 +321,183 @@ describe('種類ごとの決まりが、本物の形で働く', () => {
   });
 });
 
+describe('初めて済ませたことの印（DK-0063）が、本物の形で働く', () => {
+  const KEY = `firstTimes/${FIRST_TIMES_ID}`;
+  const kind = SYNC_KINDS.firstTimes;
+  /** サーバーの、印の並び（無い・消してあるなら、null）。 */
+  const serverMarks = (world: World): readonly string[] | null => {
+    const value = stored(world.server)[KEY];
+    return value === undefined ? null : (value['marks'] as string[]);
+  };
+  /** 端末 `index` が、手元の今の値に、印を1つ足す（足す口〔`withMark`〕と同じく、今の値から作る）。 */
+  const mark = (world: World, index: number, added: string): void => {
+    const now = alive(device(world, index))[KEY];
+    const marks = (now?.['marks'] as string[] | undefined) ?? [];
+    write(world, index, 'firstTimes', firstTimes(...[...new Set([...marks, added])].sort()), FIRST_TIMES_ID);
+  };
+  /** ぶつかった扱いになったもの（ごみ箱・退避・知らせ）。 */
+  const troubles = (world: World, index: number): unknown[] => [
+    ...effects(world, index, 'trash'),
+    ...effects(world, index, 'stash'),
+    ...effects(world, index, 'notice'),
+  ];
+
+  it('ID は、中身によらず、いつも同じ（1人に1つ）。保存とサーバーに残る名前なので、変えない。形に合わない値には、ID が無い', () => {
+    expect(FIRST_TIMES_ID).toBe('own');
+    for (const value of [firstTimes(), firstTimes('a'), firstTimes('a', 'b'), firstTimes(FIRST_RUN_MARK)]) expect(kind.idOf(value)).toBe(FIRST_TIMES_ID);
+    for (const value of [
+      {},
+      { marks: ['b', 'a'] },
+      { marks: ['a', 'a'] },
+      { marks: ['A'] },
+      { marks: [''] },
+      { marks: ['a b'] },
+      { marks: ['x'.repeat(65)] },
+      { marks: 'a' },
+      { marks: [1] },
+      { marks: ['a'], extra: true },
+      { id: FIRST_TIMES_ID },
+    ]) {
+      expect(kind.idOf(value as JsonObject), JSON.stringify(value)).toBeNull();
+    }
+  });
+
+  it('合わせると、両方の印を持つ（どちらが先でも、同じ）', () => {
+    expect(kind.rule).toBe('merged');
+    if (kind.rule !== 'merged') return;
+    expect(kind.merge(firstTimes('a', 'c'), firstTimes('b'))).toEqual({ has: true, value: firstTimes('a', 'b', 'c') });
+    expect(kind.merge(firstTimes('b'), firstTimes('a', 'c'))).toEqual({ has: true, value: firstTimes('a', 'b', 'c') });
+    expect(kind.merge(firstTimes(), firstTimes())).toEqual({ has: true, value: firstTimes() });
+  });
+
+  it('2台が、別々の印を足してから同期すると、どちらも、両方の印を持つ。ぶつかった扱い（退避・知らせ）にならない', () => {
+    const world = newWorld(2, SYNC_KINDS);
+    // まだ、どちらも持っていない所に、それぞれが作る。
+    write(world, 0, 'firstTimes', firstTimes('a'), FIRST_TIMES_ID);
+    write(world, 1, 'firstTimes', firstTimes('b'), FIRST_TIMES_ID);
+    expect(exchange(world, 0)).toMatchObject({ status: 'ok', results: [{ outcome: 'applied' }] });
+    expect(exchange(world, 1)).toMatchObject({ status: 'ok', results: [{ outcome: 'applied' }] });
+    everywhere(world);
+    expect(serverMarks(world)).toEqual(['a', 'b']);
+    // 届いたあとに、また、それぞれが足す。
+    mark(world, 0, FIRST_RUN_MARK);
+    mark(world, 1, 'tour.done');
+    expect(exchange(world, 1)).toMatchObject({ status: 'ok', results: [{ outcome: 'applied' }] });
+    expect(exchange(world, 0)).toMatchObject({ status: 'ok', results: [{ outcome: 'applied' }] });
+    everywhere(world);
+    expect(serverMarks(world)).toEqual(['a', 'b', FIRST_RUN_MARK, 'tour.done']);
+    for (const index of [0, 1]) {
+      expect(alive(device(world, index))[KEY], `端末 ${index}`).toEqual(firstTimes('a', 'b', FIRST_RUN_MARK, 'tour.done'));
+      expect(troubles(world, index), `端末 ${index}`).toEqual([]);
+      expect(item(world, index, 'firstTimes', FIRST_TIMES_ID), `端末 ${index}`).toMatchObject({ dirty: [], rejected: null, over: false });
+    }
+  });
+
+  it('片方が古いまま（受け取ったものを見ずに、少ない印の値を書き続けて）、何度やりとりしても、印は、減らない', () => {
+    const world = newWorld(2, SYNC_KINDS);
+    write(world, 0, 'firstTimes', firstTimes('a'), FIRST_TIMES_ID);
+    everywhere(world);
+    const seen = new Set<string>(['a']);
+    for (let round = 0; round < 6; round++) {
+      // 端末0は、印を足していく。端末1は、古い値（a と、その回の印だけ）を、丸ごと書き続ける。
+      mark(world, 0, `zero.${round}`);
+      write(world, 1, 'firstTimes', firstTimes('a', `one.${round}`), FIRST_TIMES_ID);
+      seen.add(`zero.${round}`).add(`one.${round}`);
+      for (const index of round % 2 === 0 ? [1, 0] : [0, 1]) {
+        const before = serverMarks(world) ?? [];
+        const answer = exchange(world, index);
+        expect(answer, `${round} 回め・端末 ${index}`).toMatchObject({ status: 'ok' });
+        // サーバーの印は、前の印を、全部持ったまま。
+        expect(serverMarks(world), `${round} 回め・端末 ${index}`).toEqual(expect.arrayContaining([...before]));
+      }
+    }
+    everywhere(world);
+    const all = [...seen].sort();
+    expect(serverMarks(world)).toEqual(all);
+    // 新しい印の無い、古い値だけを書いても、サーバーは、書き換えない（stale）。端末は、サーバーの値に戻る。
+    write(world, 1, 'firstTimes', firstTimes('a'), FIRST_TIMES_ID);
+    expect(exchange(world, 1)).toMatchObject({ status: 'ok', results: [{ outcome: 'stale' }] });
+    everywhere(world);
+    expect(serverMarks(world)).toEqual(all);
+    for (const index of [0, 1]) {
+      expect(alive(device(world, index))[KEY], `端末 ${index}`).toEqual(firstTimes(...all));
+      expect(troubles(world, index), `端末 ${index}`).toEqual([]);
+    }
+  });
+
+  it('でたらめに印を足して、やりとりしても（要求や返事が、届かないことも）、サーバーの印は減らず、終わりには、どの端末も、足した印の全部を持つ', () => {
+    const seed = 0x5eed_0063;
+    const rand = random(seed);
+    const int = (below: number): number => Math.floor(rand() * below);
+    const names = ['a', 'a-b', 'a.b', 'b', 'c0', FIRST_RUN_MARK, 'tour.done', 'x.y-z'];
+    let exchanges = 0;
+    for (let round = 0; round < 60; round++) {
+      const label = `種 ${seed}・${round} 回め`;
+      const world = newWorld(3, SYNC_KINDS);
+      const added = new Set<string>();
+      for (let step = 0; step < 30; step++) {
+        const index = int(3);
+        if (int(10) < 4) {
+          const name = names[int(names.length)] as string;
+          mark(world, index, name);
+          added.add(name);
+        } else {
+          const before = serverMarks(world) ?? [];
+          const lost = int(10);
+          exchange(world, index, lost === 0 ? 'request' : lost === 1 ? 'response' : null);
+          exchanges += 1;
+          expect(serverMarks(world) ?? [], `${label}・${step} 手め`).toEqual(expect.arrayContaining([...before]));
+        }
+      }
+      everywhere(world);
+      const all = [...added].sort();
+      if (all.length > 0) expect(serverMarks(world), label).toEqual(all);
+      for (const index of [0, 1, 2]) {
+        expect(alive(device(world, index))[KEY] ?? null, `${label}・端末 ${index}`).toEqual(all.length === 0 ? null : firstTimes(...all));
+        expect(troubles(world, index), `${label}・端末 ${index}`).toEqual([]);
+      }
+    }
+    expect(exchanges).toBeGreaterThan(60 * 10);
+  });
+
+  // 印の1件を、消す口（Records の remove）は、ほかの種類と同じく、この種類も受ける。
+  // 消したことと、足した印が、ぶつかったときの、今の動きを留める（どちらが先にサーバーへ届くかで、結果が分かれる）。
+  it('消した1件と、足した印がぶつかったとき（消したのが先に届く）：消した印が残る。足した側の値は、ごみ箱（gone）に入り、知らせが出る。どちらの端末も、印を持たない', () => {
+    const world = newWorld(2, SYNC_KINDS);
+    write(world, 0, 'firstTimes', firstTimes('a'), FIRST_TIMES_ID);
+    everywhere(world);
+    remove(world, 0, 'firstTimes', FIRST_TIMES_ID);
+    mark(world, 1, 'b');
+    expect(exchange(world, 0)).toMatchObject({ status: 'ok', results: [{ outcome: 'applied' }] });
+    expect(exchange(world, 1)).toMatchObject({ status: 'ok', results: [{ outcome: 'gone' }] });
+    everywhere(world);
+    expect(serverMarks(world)).toBeNull();
+    expect(world.server.items.get(KEY)).toMatchObject({ value: null });
+    for (const index of [0, 1]) expect(alive(device(world, index)), `端末 ${index}`).toEqual({});
+    expect(effects(world, 0, 'trash')).toEqual([{ type: 'trash', kind: 'firstTimes', id: FIRST_TIMES_ID, value: firstTimes('a'), why: 'here' }]);
+    expect(effects(world, 1, 'trash')).toEqual([{ type: 'trash', kind: 'firstTimes', id: FIRST_TIMES_ID, value: firstTimes('a', 'b'), why: 'gone' }]);
+    expect(effects(world, 1, 'notice')).toEqual([{ type: 'notice', kind: 'firstTimes', id: FIRST_TIMES_ID, what: 'gone' }]);
+    for (const index of [0, 1]) expect(effects(world, index, 'stash'), `端末 ${index}`).toEqual([]);
+  });
+
+  it('消した1件と、足した印がぶつかったとき（足したのが先に届く）：消すのは、取りやめになり（kept）、知らせが出る。どちらの端末も、足した印を持つ', () => {
+    const world = newWorld(2, SYNC_KINDS);
+    write(world, 0, 'firstTimes', firstTimes('a'), FIRST_TIMES_ID);
+    everywhere(world);
+    remove(world, 0, 'firstTimes', FIRST_TIMES_ID);
+    mark(world, 1, 'b');
+    expect(exchange(world, 1)).toMatchObject({ status: 'ok', results: [{ outcome: 'applied' }] });
+    expect(exchange(world, 0)).toMatchObject({ status: 'ok', results: [{ outcome: 'kept' }] });
+    everywhere(world);
+    expect(serverMarks(world)).toEqual(['a', 'b']);
+    for (const index of [0, 1]) expect(alive(device(world, index))[KEY], `端末 ${index}`).toEqual(firstTimes('a', 'b'));
+    // 消した側のごみ箱には、消したときの値が、残る。
+    expect(effects(world, 0, 'trash')).toEqual([{ type: 'trash', kind: 'firstTimes', id: FIRST_TIMES_ID, value: firstTimes('a'), why: 'here' }]);
+    expect(effects(world, 0, 'notice')).toEqual([{ type: 'notice', kind: 'firstTimes', id: FIRST_TIMES_ID, what: 'kept' }]);
+    expect(troubles(world, 1)).toEqual([]);
+  });
+});
+
 describe('種類の値の型（SyncKindName・SyncValues）', () => {
   it('種類の名前は、SYNC_KINDS の名前だけ', () => {
     expectTypeOf<SyncKindName>().toEqualTypeOf<
@@ -304,6 +511,7 @@ describe('種類の値の型（SyncKindName・SyncValues）', () => {
       | 'characterEquipment'
       | 'artifactScan'
       | 'wishPool'
+      | 'firstTimes'
     >();
     expectTypeOf<keyof SyncValues>().toEqualTypeOf<SyncKindName>();
     const names: readonly SyncKindName[] = SAMPLES.map(([name]) => name);
@@ -321,6 +529,7 @@ describe('種類の値の型（SyncKindName・SyncValues）', () => {
     expectTypeOf<SyncValues['characterEquipment']>().toEqualTypeOf<CharacterEquipment>();
     expectTypeOf<SyncValues['artifactScan']>().toEqualTypeOf<ArtifactScan>();
     expectTypeOf<SyncValues['wishPool']>().toEqualTypeOf<WishPool>();
+    expectTypeOf<SyncValues['firstTimes']>().toEqualTypeOf<FirstTimes>();
     // ほかの種類の型とは、違う（どれも any・unknown になっていない）。
     expectTypeOf<SyncValues['route']>().not.toEqualTypeOf<Run>();
     expectTypeOf<SyncValues['run']>().not.toBeAny();

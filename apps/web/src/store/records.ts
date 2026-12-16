@@ -7,8 +7,20 @@
 // - 画面が、変わるたびに読み直すには、Dexie の `liveQuery` で、ここの読む関数を包む見込み（試験の環境では、動きを確かめられていない。画面を作るときに、実機で確かめる）。
 // - ごみ箱・退避・知らせも、ここから読む（新しい順）。戻す・捨てるは、入れ物に渡す（DK-0060）。
 // - 1件ごとの、同期の印（届いていない・上限で入らなかった・断られた）も、ここから読む。
+// - 初めて済ませたことの印（DK-0063）は、足す口（`markOnce`）からだけ、書く（丸ごと書く口・消す口は、この種類を、断る。印が、減らないように）。
+//   実走を書くと、同じ書き込みで、「実走を残した」印も付く。
 // 何が残り、何が負けるか・いつ送るかは、ここでは決めない（入れ物と、回す仕掛け）。
 import {
+  FIRST_RUN_MARK,
+  firstTimesSchema,
+  NO_FIRST_TIMES,
+  onceMarkSchema,
+  withMark,
+  type FirstTimes,
+  type OnceMark,
+} from '@eliterundb/domain';
+import {
+  FIRST_TIMES_ID,
   kindOf,
   SYNC_KINDS,
   type InvalidWhy,
@@ -19,10 +31,32 @@ import {
 } from '@eliterundb/sync';
 import { Dexie } from 'dexie';
 import type { LocalDb, NoticeRow, StashRow, TrashRow } from './db.ts';
-import type { DeviceStore, Restored } from './sync-store.ts';
+import type { DeviceStore, LocalWrite, Restored } from './sync-store.ts';
+
+// 初めて済ませたことの印の、種類の名前（丸ごと書く口・消す口が、断る種類）。
+const FIRST_TIMES: string = 'firstTimes' satisfies SyncKindName;
+
+/**
+ * 印を1つ足す書き込み。読めない中身（形の版が同じなら、無い）には、触らない。
+ * もう付いている印なら、今と同じ値を返す（入れ物は、同じ値を、書かない）。
+ */
+function marking(mark: OnceMark): LocalWrite {
+  return {
+    kind: FIRST_TIMES,
+    id: FIRST_TIMES_ID,
+    next: (current) => {
+      const parsed = current === null ? null : firstTimesSchema.safeParse(current);
+      if (parsed?.success === false) return null;
+      return { marks: withMark(parsed?.data ?? NO_FIRST_TIMES, mark).marks };
+    },
+  };
+}
 
 /** 入れ物のうち、ここが使う口。 */
-type Store = Pick<DeviceStore, 'edit' | 'erase' | 'restoreTrash' | 'restoreStash' | 'discard'>;
+type Store = Pick<DeviceStore, 'write' | 'erase' | 'restoreTrash' | 'restoreStash' | 'discard'>;
+
+/** 丸ごと書ける種類（初めて済ませたことの印は、`markOnce` で足す）。 */
+export type PutKindName = Exclude<SyncKindName, 'firstTimes'>;
 
 /**
  * ごみ箱の1行（種類ごとの型つき）。`n` は、その行の番号（戻す・捨てるときに、渡す）。`at` は、入れた時刻。
@@ -78,6 +112,14 @@ export class InvalidRecordError extends Error {
   }
 }
 
+/** 足すだけの種類（初めて済ませたことの印）を、丸ごと書こうとした・消そうとした（型を外して、呼んだとき）。 */
+export class AddOnlyKindError extends Error {
+  constructor() {
+    super('This kind only takes added marks. It cannot be written whole or removed.');
+    this.name = 'AddOnlyKindError';
+  }
+}
+
 // 保存に入っている値を、その種類の型として読む（形は、入れるときに、確かめてある）。
 function read<Name extends SyncKindName>(value: JsonObject): SyncValues[Name] {
   return value as unknown as SyncValues[Name];
@@ -114,21 +156,44 @@ export class Records {
   /**
    * 1件を作る・書き換える。ID は、値から決まる（その ID を返す）。
    * 形が、種類に合わなければ（知らない種類の名前も）、書かずに、`InvalidRecordError` を投げる。
+   * 初めて済ませたことの印は、ここでは書けない（`markOnce` で足す。型を外して呼べば、書かずに、`AddOnlyKindError`）。
    * 保存するのは、JSON の値だけでできた写し（`undefined` の項目は、落ちる）。JSON の値でないもの
    * （有限でない数・並びの中の `undefined` と穴・日付や、型で包んだ数 など、ふつうでないオブジェクト・関数）があれば、合わないものとして、断る。
    */
-  async put<Name extends SyncKindName>(kind: Name, value: SyncValues[Name]): Promise<string> {
+  async put<Name extends PutKindName>(kind: Name, value: SyncValues[Name]): Promise<string> {
     // 型を外して、知らない名前を渡されても、同じ誤りにする。
     const rule = kindOf(SYNC_KINDS, kind);
     const json = rule === undefined ? null : toJson(value);
     const id = rule === undefined || json === null ? null : rule.idOf(json);
+    if (kind === FIRST_TIMES) throw new AddOnlyKindError();
     if (json === null || id === null) throw new InvalidRecordError(kind);
-    await this.#store.edit(kind, id, json);
+    const write: LocalWrite = { kind, id, value: json };
+    // 実走を残したことは、その実走を消しても、覚えておく（DK-0063）。実走と、同じ書き込みで足す。
+    await this.#store.write(kind === 'run' ? [write, marking(FIRST_RUN_MARK)] : [write]);
     return id;
   }
 
-  /** 1件を消す（中身は、ごみ箱へ）。無ければ、何もしない。 */
-  async remove(kind: SyncKindName, id: string): Promise<void> {
+  /**
+   * 初めて済ませたことの印（DK-0063）。まだ、何も足していなければ、空。
+   * どの画面も読むので、ここだけは、読んだ値を確かめる。読めない中身は、空として返す（画面を、止めない）。
+   */
+  async firstTimes(): Promise<FirstTimes> {
+    const parsed = firstTimesSchema.safeParse(await this.get('firstTimes', FIRST_TIMES_ID));
+    return parsed.success ? parsed.data : NO_FIRST_TIMES;
+  }
+
+  /**
+   * 印を足す。もう付いていれば、何も書かない。名前が、印の書き方に合わなければ、書かずに、`InvalidRecordError` を投げる。
+   * ほかのタブが、同時に、別の印を足しても、どちらも残る。
+   */
+  async markOnce(mark: OnceMark): Promise<void> {
+    if (!onceMarkSchema.safeParse(mark).success) throw new InvalidRecordError('firstTimes');
+    await this.#store.write([marking(mark)]);
+  }
+
+  /** 1件を消す（中身は、ごみ箱へ）。無ければ、何もしない。初めて済ませたことの印は、消せない（型を外して呼べば、`AddOnlyKindError`）。 */
+  async remove(kind: PutKindName, id: string): Promise<void> {
+    if (kind === FIRST_TIMES) throw new AddOnlyKindError();
     await this.#store.erase(kind, id, this.#now());
   }
 

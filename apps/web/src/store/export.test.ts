@@ -1,4 +1,4 @@
-import { DATA_FORMAT_VERSION } from '@eliterundb/domain';
+import { DATA_FORMAT_VERSION, FIRST_RUN_MARK, type FirstTimes } from '@eliterundb/domain';
 import { SYNC_KINDS, type JsonObject, type SyncKindName, type SyncValues } from '@eliterundb/sync';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { describe, expect, expectTypeOf, it } from 'vitest';
@@ -28,6 +28,18 @@ function valid<Name extends SyncKindName>(kind: Name, value: object): SyncValues
 
 const routeOf = (id: string, name = 'いつものルート'): SyncValues['route'] => valid('route', { id, name, currentVersion: ID.version, createdAt: AT });
 const VERSION = valid('routeVersion', { id: ID.version, route: ID.route1, parent: null, createdAt: AT, stops: [] });
+const RUN = valid('run', {
+  id: ID.run,
+  date: '2026-12-15',
+  startedAt: null,
+  route: { route: ID.route1, version: ID.version },
+  outcome: 'finished',
+  source: 'entered',
+  timing: { kind: 'total', totalMs: 100_000 },
+  kills: null,
+  tsurumi: { cycle: null, layout: null, entered: null, fullRound: null },
+  team: null,
+});
 const SCAN = valid('artifactScan', {
   observedAt: AT,
   pieces: [
@@ -91,6 +103,22 @@ describe('自分のデータを、1つにまとめる（exportRecords）', () =>
       expect(await db.trash.count()).toBe(1);
       expect(JSON.stringify(file)).not.toContain(ID.route2);
       expect(Object.keys(file)).toEqual(['app', 'format', 'exportedAt', 'records']);
+    } finally {
+      close();
+    }
+  });
+
+  it('初めて済ませたことの印（DK-0063）の欄も、ある（まだ無ければ、空の並び。あれば、その1件）', async () => {
+    const { db, records, close } = bench();
+    try {
+      expect((await exportRecords(db, 1)).records.firstTimes).toEqual([]);
+      await records.markOnce('tour.done');
+      await records.put('run', RUN);
+      const file = await exportRecords(db, 2);
+      expect(file.records.firstTimes).toEqual([{ marks: [FIRST_RUN_MARK, 'tour.done'] }]);
+      expect(file.records.run).toEqual([RUN]);
+      expect(JSON.parse(JSON.stringify(file))).toEqual(file);
+      expectTypeOf(file.records.firstTimes).toEqualTypeOf<readonly FirstTimes[]>();
     } finally {
       close();
     }

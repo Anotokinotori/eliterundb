@@ -5,4 +5,4 @@
 // 番号が違う相手とは、データをやりとりしない（同期の側で確かめる）。古い画面が、知らない項目を落として書き戻すのを防ぐため。
 
 /** データの形の版。形を変えたら上げる。 */
-export const DATA_FORMAT_VERSION = 1;
+export const DATA_FORMAT_VERSION = 2;
