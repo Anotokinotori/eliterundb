@@ -34,7 +34,18 @@ import {
   type SyncKinds,
   type SyncRequest,
 } from '@eliterundb/sync';
-import { LEDGER, fromRow, toRow, type ItemKey, type LocalDb, type NoticeRow, type StashRow, type TrashRow } from './db.ts';
+import {
+  LEDGER,
+  STATE,
+  fromRow,
+  toRow,
+  type ItemKey,
+  type LocalDb,
+  type NoticeRow,
+  type StashRow,
+  type StateRow,
+  type TrashRow,
+} from './db.ts';
 
 /** 保存せずに、呼んだ側に返す知らせ（保存量の上限で入らなかった・画面が古い・答えが読めない）。 */
 export type SyncSignal = Extract<DeviceEffect, { type: 'quota' | 'reload' | 'unreadable' }>['type'];
@@ -52,6 +63,15 @@ export interface Received {
   readonly used: boolean;
   readonly more: boolean;
 }
+
+/**
+ * 回す仕掛けの覚え（DK-0058）。保存に持つので、どのタブで読んでも、読み込み直しても、同じ。
+ * - `syncedAt`：最後に、1回りが済んだ時刻（まだなら null）。
+ * - `held`：決まった時刻までの待ち（サーバーが、今は受けない・1回りが、進まなかった）。無ければ null。
+ */
+export type SyncState = Omit<StateRow, 'name'>;
+
+const NO_STATE: SyncState = { syncedAt: null, held: null };
 
 /** 消す1件の名前（`itemKey`）を、主キーに戻す。種類の名前は `/` を含まないので、最初の `/` で分けられる。 */
 function keyOf(key: string): ItemKey {
@@ -203,6 +223,21 @@ export class DeviceStore {
       return step.item !== before;
     });
     if (wrote) this.#changed();
+  }
+
+  /** 回す仕掛けの覚えを、読む（まだ無ければ、どちらも null）。 */
+  async state(): Promise<SyncState> {
+    const row = await this.#db.state.get(STATE);
+    return row === undefined ? NO_STATE : { syncedAt: row.syncedAt, held: row.held };
+  }
+
+  /** 回す仕掛けの覚えを、書き換える（渡した項目だけ。読んで、合わせて、書くまでが、1回の書き込み）。呼ぶのは、回す仕掛けだけ。 */
+  async settle(change: Partial<SyncState>): Promise<void> {
+    const db = this.#db;
+    await db.transaction('rw', db.state, async () => {
+      const before = await this.state();
+      await db.state.put({ name: STATE, ...before, ...change });
+    });
   }
 
   /**

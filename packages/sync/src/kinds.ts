@@ -49,6 +49,13 @@ export type SyncKind =
       readonly merge: (existing: JsonObject, incoming: JsonObject) => Computed<JsonObject, string>;
     });
 
+/**
+ * 種類が持つ値の型（型の上だけの印。実行時には、無い）。`SyncValues` が、ここから、種類の名前 → 値の型、を導く。
+ */
+export interface Typed<Value> {
+  readonly __value?: Value;
+}
+
 /** 種類の表。名前は、通信と保存に、そのまま出る。 */
 export type SyncKinds = Readonly<Record<string, SyncKind>>;
 
@@ -65,7 +72,11 @@ function as<Value>(value: JsonObject): Value {
 }
 
 /** 本人が書く種類（`fields`）か、作ったら変えない種類（`frozen`）を作る。`id` は、確かめを通った値から、その1件の ID を読む。 */
-export function written<Value>(schema: z.ZodType<Value>, id: (value: Value) => string, rule: 'fields' | 'frozen'): SyncKind {
+export function written<Value>(
+  schema: z.ZodType<Value>,
+  id: (value: Value) => string,
+  rule: 'fields' | 'frozen',
+): SyncKind & Typed<Value> {
   return { rule, idOf: reader(schema, id) };
 }
 
@@ -74,7 +85,7 @@ export function observed<Value extends { readonly observedAt: EpochMs }>(
   schema: z.ZodType<Value>,
   id: (value: Value) => string,
   isImport: (value: Value) => boolean,
-): SyncKind {
+): SyncKind & Typed<Value> {
   return {
     rule: 'observed',
     idOf: reader(schema, id),
@@ -88,7 +99,7 @@ export function merged<Value>(
   schema: z.ZodType<Value>,
   id: (value: Value) => string,
   merge: (a: Value, b: Value) => Computed<Value, string>,
-): SyncKind {
+): SyncKind & Typed<Value> {
   return {
     rule: 'merged',
     idOf: reader(schema, id),
@@ -133,6 +144,14 @@ export const SYNC_KINDS = {
   ),
   wishPool: merged(wishPoolSchema, (pool) => pool.pool, mergeWishPools),
 } as const satisfies SyncKinds;
+
+/** 本人の作業データの、種類の名前。 */
+export type SyncKindName = keyof typeof SYNC_KINDS;
+
+/** 種類の名前 → その1件の値の型（`SYNC_KINDS` から導く。手では、並べない）。 */
+export type SyncValues = {
+  readonly [Name in SyncKindName]: (typeof SYNC_KINDS)[Name] extends Typed<infer Value> ? Value : never;
+};
 
 /** 種類を、名前で引く。知らない名前（親から受け継いだ名前を含む）は、undefined。 */
 export function kindOf(kinds: SyncKinds, name: string): SyncKind | undefined {

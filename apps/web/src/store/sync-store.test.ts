@@ -996,3 +996,149 @@ describe('同期の入れ物（端末）が、回す仕掛けに返すもの', (
     }
   });
 });
+
+describe('同期の入れ物（端末）：回す仕掛けの覚え（state・settle）', () => {
+  it('まだ書いていなければ、どちらも null。settle は、渡した項目だけを書き換える（行は1つ）', async () => {
+    const device = newDevice();
+    const busy = { why: 'busy', until: 99 } as const;
+    const stalled = { why: 'stalled', until: 100 } as const;
+    try {
+      expect(await device.store.state()).toEqual({ syncedAt: null, held: null });
+      expect(await device.db.state.count()).toBe(0);
+      await device.store.settle({ syncedAt: 5 });
+      expect(await device.store.state()).toEqual({ syncedAt: 5, held: null });
+      await device.store.settle({ held: busy });
+      expect(await device.store.state()).toEqual({ syncedAt: 5, held: busy });
+      await device.store.settle({});
+      expect(await device.store.state()).toEqual({ syncedAt: 5, held: busy });
+      await device.store.settle({ syncedAt: 7, held: null });
+      expect(await device.store.state()).toEqual({ syncedAt: 7, held: null });
+      await device.store.settle({ held: stalled });
+      await device.store.settle({ syncedAt: 8 });
+      expect(await device.store.state()).toEqual({ syncedAt: 8, held: stalled });
+      expect(await device.db.state.toArray()).toEqual([{ name: 'state', syncedAt: 8, held: stalled }]);
+    } finally {
+      device.db.close();
+    }
+  });
+
+  it('同じ保存を開いた、別の入れ物からも、読める。開き直しても、残る', async () => {
+    const device = newDevice();
+    const other = open(device.factory, device.probe);
+    try {
+      const held = { why: 'stalled', until: 42 } as const;
+      await device.store.settle({ syncedAt: 3, held });
+      const second = new DeviceStore(other, { kinds: TEST_KINDS });
+      expect(await second.state()).toEqual({ syncedAt: 3, held });
+      await second.settle({ held: null });
+      expect(await device.store.state()).toEqual({ syncedAt: 3, held: null });
+      reopen(device);
+      expect(await device.store.state()).toEqual({ syncedAt: 3, held: null });
+    } finally {
+      other.close();
+      device.db.close();
+    }
+  });
+
+  it('2つの入れ物が、同時に、別の項目を書き換えても、両方が残る（読んで・合わせて・書くまでが、1回の書き込み）', async () => {
+    const device = newDevice();
+    const other = open(device.factory, device.probe);
+    const second = new DeviceStore(other, { kinds: TEST_KINDS });
+    try {
+      for (let round = 1; round <= 10; round++) {
+        const held = { why: 'busy', until: round } as const;
+        await Promise.all([device.store.settle({ syncedAt: round }), second.settle({ held })]);
+        expect(await device.store.state()).toEqual({ syncedAt: round, held });
+        await Promise.all([second.settle({ syncedAt: -round }), device.store.settle({ held: null })]);
+        expect(await second.state()).toEqual({ syncedAt: -round, held: null });
+      }
+    } finally {
+      other.close();
+      device.db.close();
+    }
+  });
+
+  it('settle は、ほかの表（1件・台帳・ごみ箱）を変えず、changed も呼ばない', async () => {
+    const device = newDevice();
+    const remote = newRemote();
+    const changed = vi.fn();
+    const store = new DeviceStore(device.db, { kinds: TEST_KINDS, newName: () => device.name, changed });
+    try {
+      await store.edit('note', 'a', N('a'));
+      await store.edit('note', 'b', N('b'));
+      await drain(store, remote);
+      await store.erase('note', 'b', 7);
+      await store.edit('note', 'c', N('c'));
+      const before = await held(device);
+      const calls = changed.mock.calls.length;
+      await store.settle({ syncedAt: 9, held: { why: 'busy', until: 10 } });
+      await store.settle({ held: null });
+      expect(await held(device)).toEqual(before);
+      expect(changed).toHaveBeenCalledTimes(calls);
+      expect(await store.unsent()).toBe(2);
+    } finally {
+      device.db.close();
+    }
+  });
+});
+
+describe('端末の保存の版', () => {
+  it('版 1 の形で作って、中身（1件・台帳・ごみ箱）を入れた保存を、今の LocalDb で開き直しても、中身は、そのまま読めて、覚えの表（state）が使える', async () => {
+    // 今の形で、中身を作る（送った1件・消した1件・まだ送っていない1件。台帳と、ごみ箱がある）。
+    const source = newDevice();
+    const remote = newRemote();
+    const tables = ['items', 'ledger', 'trash', 'stash', 'notices'] as const;
+    const factory = new IDBFactory();
+    let old: Dexie | null = null;
+    let db: LocalDb | null = null;
+    try {
+      for (const id of ['a', 'b', 'c']) await source.store.edit('note', id, N(id));
+      await drain(source.store, remote);
+      await source.store.erase('note', 'b', 7);
+      await source.store.edit('note', 'c', N('c', { body: 'changed' }));
+      await source.store.edit('note', 'd', N('d'));
+      const dump = Object.fromEntries(await Promise.all(tables.map(async (name) => [name, await source.db.table(name).toArray()] as const)));
+      expect(dump.items).toHaveLength(4);
+      expect(dump.ledger).toHaveLength(1);
+      expect(dump.trash).toHaveLength(1);
+      const before = await held(source);
+
+      // 同じ中身を、版 1 の形（覚えの表が無い）の保存に入れる。
+      old = new Dexie('test', { indexedDB: factory, IDBKeyRange });
+      old.version(1).stores({
+        items: '[kind+id], unsent, gone',
+        ledger: 'name',
+        trash: '++n, [kind+id]',
+        stash: '++n, [kind+id]',
+        notices: '++n',
+      });
+      for (const name of tables) await old.table(name).bulkAdd(dump[name] ?? []);
+      expect(old.tables.map((table) => table.name).sort()).toEqual(['items', 'ledger', 'notices', 'stash', 'trash']);
+      old.close();
+
+      // 今の LocalDb で、開き直す。
+      db = new LocalDb('test', { indexedDB: factory, IDBKeyRange });
+      await db.open();
+      expect(db.verno).toBe(2);
+      expect(db.tables.map((table) => table.name).sort()).toEqual(['items', 'ledger', 'notices', 'stash', 'state', 'trash']);
+      expect(db.items.schema.indexes.map((index) => index.name).sort()).toEqual(['gone', 'unsent']);
+      for (const name of tables) expect(await db.table(name).toArray()).toEqual(dump[name]);
+      expect(await held({ db, name: source.name })).toEqual(before);
+      const store = new DeviceStore(db, { kinds: TEST_KINDS, newName: () => 'not-used' });
+      // 索引も、そのまま使える。送るものは、まだ送っていない2件（消した b と、書き換えた c）と、新しい d。
+      expect(await store.unsent()).toBe(await source.store.unsent());
+      expect(await store.outgoing()).toEqual(await source.store.outgoing());
+      // 覚えの表は、空で始まり、書ける。
+      expect(await store.state()).toEqual({ syncedAt: null, held: null });
+      await store.settle({ syncedAt: 11, held: { why: 'busy', until: 12 } });
+      expect(await store.state()).toEqual({ syncedAt: 11, held: { why: 'busy', until: 12 } });
+      // 続きの往復も、ふつうに済む。
+      expect((await drain(store, remote)).at(-1)).toBe(false);
+      expect(await store.unsent()).toBe(0);
+    } finally {
+      old?.close();
+      db?.close();
+      source.db.close();
+    }
+  });
+});

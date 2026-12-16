@@ -6,9 +6,11 @@
 //   画面に出ているタブに、やりとりの用ができたら、そのタブが、持ち主を引き取る（裏に回って、ブラウザに止められたタブが、順番を握ったままにしない）。
 // - 始めるのは、`start`。いつ呼んでよいかは、DATA-DEC-0004 に従う（呼ぶ側が、守る）。
 // - きっかけ：始めたとき・手元で書いたとき（`poke`）・画面に戻った、つながったとき（`wake`）・失敗のあとの待ち。時計で、定期には回さない。
+//   本人が「今すぐ試す」を選んだとき（`retry`）は、どの待ちも、待たない。
 // - 計測中は、止められる（`pause`。飛んでいる通信も、やめる）。止めていた分は、`resume` のあとで、片付ける。
 // - サーバーが「上限」と答えたら、その回りでは、もう送らない（受け取る続きは、受け取る）。
-// - 進まない1回りは、やめて、長く待つ（前の往復と、同じ要求になった・往復の数が、上限に達した。サーバーか、ここの誤りなので、待っても、すぐには直らない）。
+// - サーバーが言った待ちと、進まない1回りのあとの待ち・最後に済んだ時刻は、入れ物に覚える（どのタブでも、読み込み直しても、同じ）。
+// - 進まない1回りは、やめて、長く待つ（同じ要求が、3回続くことになった・往復の数が、上限に達した。サーバーか、ここの誤りなので、待っても、すぐには直らない）。
 // 通信・時計・タブを1つにする仕掛け・タブのあいだの知らせは、外から渡す（試験は、模型のサーバーと、にせの時計を渡す）。
 import type { SyncRequest } from '@eliterundb/sync';
 import type { DeviceStore } from '../store/sync-store.ts';
@@ -60,12 +62,15 @@ export interface Clock {
  * 画面に出すための、様子。
  * - `stopped`：回していない（同期を選んでいない・止めた）。
  * - `standby`：ほかのタブが、回している（順番を待っている）。画面に出ているタブは、用ができたときに、持ち主を引き取るので、長くは続かない。
- * - `ready`：待機。`syncedAt` は、最後に、1回りが済んだ時刻（まだなら null）。
+ * - `ready`：待機。`syncedAt` は、この回（`start` から）で、最後に、1回りが済んだ時刻（まだなら null）。
+ *   読み込み直しても・どのタブでも、変わらない時刻は、入れ物の `state()` で読む（AUTH-DEC-0008 の画面は、そちら）。
  * - `syncing`：やりとり中。
  * - `paused`：止めてある（計測中）。持ち主でなくても、止めてあれば、こう出す。
  * - `retrying`：失敗した。`at` に、やり直す。`offline`：届かなかった。`busy`：サーバーが、今は受けない。
  *   `stalled`：答えを使えなかった・1回りが進まなかった。`store`：端末の保存を、読み書きできなかった。
- *   `busy` と、進まなかった1回りは、`at` まで、どのきっかけでも試さない（止めて、戻しても）。ほかは、画面に戻った・つながった、で、すぐに試す。
+ *   `busy` と、進まなかった1回りは、`at` まで、どのきっかけでも試さない（止めて、戻しても・読み込み直しても・ほかのタブでも。入れ物に覚える）。
+ *   待たずに試すのは、本人が選んだとき（`retry`）だけ。
+ *   ほかは、画面に戻った・つながった、で、すぐに試す。
  * - `blocked`：本人か、時が、片付けるまで、進まない。`quota`：保存量の上限（消せば、空く）。`unreadable`：サーバーの中身を、この画面が読めない。
  *   `reload`：画面が古い（読み込み直す）。`signed-out`：ログインが切れた。`unlinked`：この端末は、もう、つながれていない。
  *   `quota` と `unreadable` は、次のきっかけで、もう一度試す。あとの3つは、`start` し直すまで、試さない。
@@ -85,13 +90,13 @@ type BlockWhy = Extract<SyncStatus, { state: 'blocked' }>['why'];
 /**
  * 1回りの終わり方。
  * - `rested`：終わった（済んだ・進まない理由が分かった）。様子は、もう出してある。
- * - `failed`：失敗した。待って、やり直す。`hold` は、決まった待ち時間（その時刻までは、どのきっかけでも、試さない）。
+ * - `failed`：失敗した。待って、やり直す。`until` は、決まった時刻（その時刻までは、どのきっかけでも、試さない）。
  *   null なら、間隔を伸ばしながら、やり直す。
  * - `dropped`：途中で、止められた・やめた。何もしない。
  */
 type Ending =
   | { readonly type: 'rested' | 'dropped' }
-  | { readonly type: 'failed'; readonly why: RetryWhy; readonly hold: number | null };
+  | { readonly type: 'failed'; readonly why: RetryWhy; readonly until: number | null };
 
 const RESTED: Ending = { type: 'rested' };
 const DROPPED: Ending = { type: 'dropped' };
@@ -119,7 +124,7 @@ export const RUNNER_TIMING = {
 } as const;
 
 export interface SyncRunnerOptions {
-  readonly store: Pick<DeviceStore, 'outgoing' | 'incoming'>;
+  readonly store: Pick<DeviceStore, 'outgoing' | 'incoming' | 'state' | 'settle'>;
   readonly transport: Transport;
   readonly hold: Hold;
   readonly bell: Bell;
@@ -158,9 +163,12 @@ interface Session {
   again: boolean;
   /** 続けて失敗した数。 */
   failures: number;
+  /** 本人が「今すぐ試す」を選んだ。次の1回りは、入れ物に残っている待ちを、見ない（その1回りで、消す）。 */
+  forced: boolean;
   /**
    * 決まった時刻までの待ち（サーバーが、今は受けない・1回りが、進まなかった）。その時刻までは、どのきっかけでも、回さない。
-   * 次の1回りを始めるときに、消す。
+   * 正本は、入れ物の覚え（`state()`）。これは、持ち主でいるあいだの、写し（予定と、様子を、待たずに決めるため）。
+   * 次の1回りを始めるときと、持ち主になったときに、消す（1回りの頭で、入れ物から、読み直す）。
    */
   held: { readonly why: RetryWhy; readonly until: number } | null;
   /** 最後に、1回りが済んだ時刻。 */
@@ -174,7 +182,7 @@ interface Session {
 }
 
 export class SyncRunner {
-  readonly #store: Pick<DeviceStore, 'outgoing' | 'incoming'>;
+  readonly #store: Pick<DeviceStore, 'outgoing' | 'incoming' | 'state' | 'settle'>;
   readonly #transport: Transport;
   readonly #hold: Hold;
   readonly #bell: Bell;
@@ -230,6 +238,7 @@ export class SyncRunner {
       running: null,
       again: false,
       failures: 0,
+      forced: false,
       held: null,
       syncedAt: null,
       restedAt: null,
@@ -280,6 +289,23 @@ export class SyncRunner {
   }
 
   /**
+   * 本人が「今すぐ試す」を選んだ。やり直しの待ちも、決まった時刻までの待ちも、待たずに、1回りする。
+   * 回っている最中なら、その1回りが、どう終わっても、続けて、もう1回りする。
+   * 持ち主でなければ、画面に出ているタブは、持ち主を引き取る（もう、引き取っている最中なら、その引き取りの待ちのあと。長くて `pokeDelayMs`）。
+   * 止めてあるあいだと、止まったあと（`start` し直すまで）は、何もしない。選んだあとで、1回りを始める前に、止められたら、戻したときに、その1回りをする。
+   * 本人の操作にだけ、つなぐ（時計や、画面の出入りからは、呼ばない。待ちは、要求を出し続けないためにある）。
+   */
+  retry(): void {
+    const session = this.#session;
+    if (session === null || this.#paused || session.halted !== null) return;
+    if (session.leading) {
+      session.forced = true;
+      session.held = null;
+      this.#plan(session, 0);
+    } else if (this.#claim(session, 0)) session.forced = true;
+  }
+
+  /**
    * 止める（計測中）。次の往復を始めない。飛んでいる通信も、やめる（その送りは、あとで、同じ番号で送り直す）。
    * 始める前に呼んでも、効く。`start`・`stop` をしても、`resume` するまで、止めたまま。
    */
@@ -323,6 +349,8 @@ export class SyncRunner {
         // 待っているあいだに、やめた・並び直した。すぐに、次のタブに渡す。
         if (session.turn !== turn) return;
         session.leading = true;
+        // 待っているあいだに、ほかのタブが、済ませた・待ちを決めた、かもしれない。写しは捨てて、1回りの頭で、入れ物から読む。
+        session.held = null;
         this.#show(session);
         this.#plan(session, delay);
         await released;
@@ -364,6 +392,8 @@ export class SyncRunner {
   #lost(session: Session): void {
     this.#unplan(session);
     session.flight?.abort();
+    // 「今すぐ試す」は、持ち主でいるあいだの話（戻ったときに、待ちを破らない）。
+    session.forced = false;
     this.#queue(session, false, 0);
     this.#show(session);
   }
@@ -429,14 +459,17 @@ export class SyncRunner {
     session.held = null;
     session.running = this.#cycle(session)
       // 入れ物が、読み書きできなかった。
-      .catch((): Ending => ({ type: 'failed', why: 'store', hold: null }))
+      .catch((): Ending => ({ type: 'failed', why: 'store', until: null }))
       .then((ending) => {
         session.running = null;
         const again = session.again;
         session.again = false;
         if (ending.type === 'failed') {
           // 止められていたら、待ちを予定しない（戻したときに、すぐ試す）。
-          if (this.#may(session)) this.#retry(session, ending.why, ending.hold);
+          if (!this.#may(session)) return;
+          // 回っている最中に、本人が「今すぐ試す」を選んでいた。待たずに、もう1回りする（その1回りが、待ちを見ない）。
+          if (session.forced) this.#plan(session, 0);
+          else this.#retry(session, ending.why, ending.until);
         } else if (again) {
           // 回っている最中に、きっかけが来た（手元で書いた・止めたあとで、戻した）。
           this.#plan(session, 0);
@@ -448,22 +481,37 @@ export class SyncRunner {
 
   /** 送るものも、受け取る続きも無くなるまで、往復する。最初の往復は、送るものが無くても、する（受け取りに行く）。 */
   async #cycle(session: Session): Promise<Ending> {
+    // 前の回・ほかのタブが決めた待ちが、まだ残っていれば、要求を出さずに、その時刻まで待つ。
+    const state = await this.#store.state();
+    if (!this.#may(session)) return DROPPED;
+    if (session.forced) {
+      // 本人が「今すぐ試す」を選んだ。残っている待ちは、見ない（この1回りの結果で、書き換わる）。
+      session.forced = false;
+    } else {
+      const held = state.held;
+      const ahead = held === null ? 0 : held.until - this.#clock.now();
+      // いちばん長い待ちより先の時刻は、信じない（端末の時計が、狂っていた・戻された）。待たずに、試す。
+      if (held !== null && ahead > 0 && ahead <= LONGEST_HOLD_MS) return { type: 'failed', why: held.why, until: held.until };
+    }
     let pushing = true;
     let more = false;
     let quota = false;
-    // 前の往復の要求。
+    // 前の往復の要求と、同じ要求が、続いた数。
     let asked: string | null = null;
+    let repeats = 0;
     for (let round = 0; ; round += 1) {
       if (!this.#may(session)) return DROPPED;
       const request = await this.#store.outgoing(pushing);
       if (!this.#may(session)) return DROPPED;
       if (round > 0 && !more && request.changes.length === 0) break;
       // 往復の数が、上限に達したのに、まだ、続きがある（ちょうど上限で終わった1回りは、上の行で、済んでいる）。
-      if (round >= RUNNER_TIMING.roundsMax) return stuck();
-      // 答えを使ったのに、前の往復と、同じ要求になった（進んでいない）。同じことを、聞き続けない。
+      if (round >= RUNNER_TIMING.roundsMax) return this.#held('stalled', RUNNER_TIMING.stuckWaitMs);
+      // 答えを使ったのに、同じ要求が、3回続くことになった（進んでいない）。3回めは、出さない。
+      // 1回は、出し直す（タブを1つにする仕掛けが無い環境で、ほかのタブが、台帳を、受け取り直しの最初に戻すと、正しい動きでも、同じ要求が、2回続きうる）。
       const asking = JSON.stringify(request);
-      if (asking === asked) return stuck();
+      repeats = asking === asked ? repeats + 1 : 0;
       asked = asking;
+      if (repeats >= 2) return this.#held('stalled', RUNNER_TIMING.stuckWaitMs);
       this.#set({ state: 'syncing' });
       // 様子の聞き手が、その場で、止めた・やめた。
       if (!this.#may(session)) return DROPPED;
@@ -480,14 +528,14 @@ export class SyncRunner {
       // やめた通信の結果は、使わない（止めた・やめた、のあと。様子は、もう、そちらが出している）。
       if (reply === null || !this.#may(session)) return DROPPED;
       if (reply.type === 'signed-out' || reply.type === 'unlinked') return this.#halt(session, reply.type);
-      if (reply.type === 'busy') return { type: 'failed', why: 'busy', hold: busyWait(reply.retryAfterMs) };
-      if (reply.type === 'offline') return { type: 'failed', why: 'offline', hold: null };
+      if (reply.type === 'busy') return this.#held('busy', busyWait(reply.retryAfterMs));
+      if (reply.type === 'offline') return { type: 'failed', why: 'offline', until: null };
 
       const received = await this.#store.incoming(request, reply.body, this.#clock.now());
       // ここから先は、入れ物に書き終えている。止められていても、分かったことは、覚える（戻したときに、出す）。
       if (received.signals.includes('reload')) return this.#halt(session, 'reload');
       if (received.signals.includes('unreadable')) return this.#rested(session, { state: 'blocked', why: 'unreadable' });
-      if (!received.used) return { type: 'failed', why: 'stalled', hold: null };
+      if (!received.used) return { type: 'failed', why: 'stalled', until: null };
       if (received.signals.includes('quota')) {
         quota = true;
         pushing = false;
@@ -496,7 +544,29 @@ export class SyncRunner {
     }
     session.failures = 0;
     session.syncedAt = this.#clock.now();
+    // 済んだ時刻を覚え、待ちを消す（ほかのタブが決めた待ちも。もう、済んだ）。
+    await this.#note({ syncedAt: session.syncedAt, held: null });
     return this.#rested(session, quota ? { state: 'blocked', why: 'quota' } : { state: 'ready', syncedAt: session.syncedAt });
+  }
+
+  /** 決まった時刻まで、待つ。入れ物に覚えてから（読み込み直しても・ほかのタブでも、その時刻まで、試さない）、失敗として終わる。 */
+  async #held(why: 'busy' | 'stalled', wait: number): Promise<Ending> {
+    const until = this.#clock.now() + wait;
+    await this.#note({ held: { why, until } });
+    return { type: 'failed', why, until };
+  }
+
+  /**
+   * 入れ物に、覚えを書く。書けなくても、1回りの結果は、変えない（`console.error` に出す）。
+   * 待ちを書けなかったときも、このタブは、その時刻まで待つ（保存に書けないあいだに、待たずに、出し続けない）。
+   * 済んだことを書けなかったときは、前の覚え（古い時刻・古い待ち）が、残る。
+   */
+  async #note(change: Parameters<DeviceStore['settle']>[0]): Promise<void> {
+    try {
+      await this.#store.settle(change);
+    } catch (error) {
+      console.error(error);
+    }
   }
 
   /** 1回りが、終わった（済んだ・本人が片付けるまで、進まない）。 */
@@ -518,15 +588,15 @@ export class SyncRunner {
     return RESTED;
   }
 
-  /** 失敗した。待って、やり直す。`hold` は、決まった待ち時間（null なら、間隔を伸ばしながら）。 */
-  #retry(session: Session, why: RetryWhy, hold: number | null): void {
+  /** 失敗した。待って、やり直す。`until` は、決まった時刻（null なら、間隔を伸ばしながら）。 */
+  #retry(session: Session, why: RetryWhy, until: number | null): void {
     const T = RUNNER_TIMING;
     const now = this.#clock.now();
     let wait: number;
-    if (hold !== null) {
+    if (until !== null) {
       // 続けて失敗した数には、数えない（戻しもしない）。数を戻すのは、1回りが済んだときだけ。
-      wait = hold;
-      session.held = { why, until: now + wait };
+      wait = Math.max(until - now, 0);
+      session.held = { why, until };
     } else {
       session.failures += 1;
       const base = Math.min(T.retryFirstMs * 2 ** (session.failures - 1), T.retryMaxMs);
@@ -578,10 +648,8 @@ export class SyncRunner {
   }
 }
 
-/** 進まない1回りの、終わり方（サーバーか、ここの誤り。待っても、すぐには直らないので、長く待つ）。 */
-function stuck(): Ending {
-  return { type: 'failed', why: 'stalled', hold: RUNNER_TIMING.stuckWaitMs };
-}
+/** いちばん長い、決まった時刻までの待ち。入れ物に残っていた待ちが、これより先なら、信じない。 */
+const LONGEST_HOLD_MS = Math.max(RUNNER_TIMING.busyMaxMs, RUNNER_TIMING.stuckWaitMs);
 
 /** サーバーが「今は受けない」と答えたときの、待ち。言われた時間を、`busyMinMs` から `busyMaxMs` に収める。 */
 function busyWait(said: number | null): number {

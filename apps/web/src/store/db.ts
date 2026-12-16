@@ -25,6 +25,21 @@ export interface LedgerRow {
 export const LEDGER = 'sync';
 
 /**
+ * 回す仕掛けの覚えの行（1行だけ。DK-0058）。台帳とは、別の表に置く
+ * （台帳の行は、大きくなりうるので、これを書くたびに、書き直さない）。
+ * - `syncedAt`：最後に、1回りが済んだ時刻（まだなら null）。
+ * - `held`：決まった時刻までの待ち（サーバーが、今は受けない・1回りが、進まなかった）。無ければ null。
+ */
+export interface StateRow {
+  readonly name: 'state';
+  readonly syncedAt: number | null;
+  readonly held: { readonly why: 'busy' | 'stalled'; readonly until: number } | null;
+}
+
+/** 回す仕掛けの覚えの行の名前。 */
+export const STATE = 'state';
+
+/**
  * ごみ箱・退避・知らせの行。`DeviceEffect` から `type` を外し（表で分かる）、入れた時刻 `at`（ミリ秒）を足す。
  * `n` は、入った順の番号（自動）。同じものを2回入れても、前の行を上書きしない。
  */
@@ -61,6 +76,7 @@ export const LOCAL_DB_NAME = 'eliterundb';
 export class LocalDb extends Dexie {
   declare readonly items: Table<ItemRow, ItemKey>;
   declare readonly ledger: EntityTable<LedgerRow, 'name'>;
+  declare readonly state: EntityTable<StateRow, 'name'>;
   declare readonly trash: EntityTable<TrashRow, 'n'>;
   declare readonly stash: EntityTable<StashRow, 'n'>;
   declare readonly notices: EntityTable<NoticeRow, 'n'>;
@@ -75,5 +91,7 @@ export class LocalDb extends Dexie {
       stash: '++n, [kind+id]',
       notices: '++n',
     });
+    // 版 2：回す仕掛けの覚えの表を足した（前からある表と、中身は、そのまま）。
+    this.version(2).stores({ state: 'name' });
   }
 }

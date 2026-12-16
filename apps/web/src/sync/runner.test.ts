@@ -16,7 +16,7 @@ import { ROOMY, TEST_KINDS, alive, newWorld, random, remove, settleAll, stored, 
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LEDGER, LocalDb } from '../store/db.ts';
-import { DeviceStore } from '../store/sync-store.ts';
+import { DeviceStore, type SyncState } from '../store/sync-store.ts';
 import {
   RUNNER_TIMING,
   SyncRunner,
@@ -369,6 +369,13 @@ const endless =
     type: 'answer',
     body: { status: 'ok', epoch: 'e0', purged: 0, cursor: request.cursor + step, more: true, results: [], rows: [] },
   });
+/** 位置（cursor）を `step` だけ進めて、続きがあるか（`more`）を答えるサーバー（変更の無い要求にだけ使う）。 */
+const page =
+  (step: number, more = true): Answerer =>
+  (request) => ({
+    type: 'answer',
+    body: { status: 'ok', epoch: 'e0', purged: 0, cursor: request.cursor + step, more, results: [], rows: [] },
+  });
 /** `rounds` 往復めで、「続きは無い」と答えるサーバー（それまでは、位置を1つずつ進めて、「続きがある」と答える）。 */
 const endingAt = (rounds: number): Answerer => {
   let asked = 0;
@@ -414,7 +421,14 @@ class Tab {
   /** 様子と、それを出した時刻。 */
   readonly timed: { readonly at: number; readonly status: SyncStatus }[] = [];
   /** 入れ物の読み書きの前に、1回ずつ呼ぶもの（失敗させる・止めておく）。 */
-  readonly before: { outgoing: (() => Promise<void>)[]; incoming: (() => Promise<void>)[] } = { outgoing: [], incoming: [] };
+  readonly before: {
+    outgoing: (() => Promise<void>)[];
+    incoming: (() => Promise<void>)[];
+    state: (() => Promise<void>)[];
+    settle: (() => Promise<void>)[];
+  } = { outgoing: [], incoming: [], state: [], settle: [] };
+  /** 仕掛けが、覚えを書き換えた中身（渡した順）。 */
+  readonly settles: Partial<SyncState>[] = [];
   /** 仕掛けが、入れ物に渡した `push`（渡さなかったら、undefined）。 */
   readonly pushes: (boolean | undefined)[] = [];
   /** 仕掛けが、答えを入れ物に渡した数と、入れ物が書き終えた数。 */
@@ -450,6 +464,15 @@ class Tab {
           this.received += 1;
           this.events.push(`${this.name}: 書き終えた`);
           return received;
+        },
+        state: async () => {
+          await this.before.state.shift()?.();
+          return rig.track(store.state());
+        },
+        settle: async (change) => {
+          this.settles.push(change);
+          await this.before.settle.shift()?.();
+          await rig.track(store.settle(change));
         },
       },
       transport: rig.net.transport(name),
@@ -2163,28 +2186,29 @@ function perTime(net: Net): [number, number][] {
 
 describe('同期を回す仕掛け：進まない1回り（要求の数の上限）', () => {
   it.each([false, true])(
-    '19a. 位置の進まないサーバー（いつも「続きがある」）：前の往復と同じ要求になったら、出さずに、stuckWaitMs 待つ。24 時間で、要求は 5 回（きっかけを、はさむ：%s）',
+    '19a. 位置の進まないサーバー（いつも「続きがある」）：同じ要求は、1回だけ出し直す。3回めは出さずに、stuckWaitMs 待つ。24 時間で、要求は 9 回（きっかけを、はさむ：%s）',
     (pester) =>
       scene(async (rig) => {
         const tab = rig.tab(rig.storage());
         rig.net.always = endless(0);
         tab.runner.start();
         await rig.advance(0);
-        // 1 往復めで、写しの世代を知る。2 往復めの答えを使ったあと、3 往復めの要求が、2 往復めと同じになるので、出さない。
+        // 1 往復めで、写しの世代を知る。2 往復めと同じ要求を、3 往復めで1回だけ出し直す。4 往復めも同じになるので、出さない。
         expect(rig.net.calls.map((call) => [call.request.epoch, call.request.cursor])).toEqual([
           [null, 0],
+          ['e0', 0],
           ['e0', 0],
         ]);
         expect(tab.status()).toEqual({ state: 'retrying', why: 'stalled', at: START + T.stuckWaitMs });
         await spend(rig, tab, DAY - 1, pester);
-        // そのあとは、stuckWaitMs ごとに、1 往復（回りの最初の往復は、前の回りの要求と比べない）。
+        // そのあとは、stuckWaitMs ごとに、2 往復（回りの最初の往復は、前の回りの要求と比べない。2 往復めが、1回だけの出し直し）。
         expect(perTime(rig.net)).toEqual([
-          [0, 2],
-          [6 * HOUR, 1],
-          [12 * HOUR, 1],
-          [18 * HOUR, 1],
+          [0, 3],
+          [6 * HOUR, 2],
+          [12 * HOUR, 2],
+          [18 * HOUR, 2],
         ]);
-        expect(rig.net.calls).toHaveLength(5);
+        expect(rig.net.calls).toHaveLength(9);
         expect(tab.status()).toEqual({ state: 'retrying', why: 'stalled', at: START + 4 * T.stuckWaitMs });
       }),
   );
@@ -2257,7 +2281,7 @@ describe('同期を回す仕掛け：進まない1回り（要求の数の上限
   it('19d. 進まない1回りは、続けて失敗した数に、数えない（戻しもしない）', () =>
     scene(async (rig) => {
       const tab = rig.tab(rig.storage());
-      rig.net.next.push(offline, offline, endless(0), endless(0), offline);
+      rig.net.next.push(offline, offline, endless(0), endless(0), endless(0), offline);
       tab.runner.start();
       await rig.advance(0);
       const waits: number[] = [];
@@ -2269,7 +2293,119 @@ describe('同期を回す仕掛け：進まない1回り（要求の数の上限
       expect(waits).toEqual([T.retryFirstMs, 2 * T.retryFirstMs, T.stuckWaitMs, 4 * T.retryFirstMs]);
       expect(tab.status()).toEqual(ready(rig.clock.now()));
     }));
+
+  it('19f. 同じ要求を、続けて2回出すのは、よい（2回めの答えで、続きが無くなれば、済む）', () =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      rig.net.next.push(endless(0), endless(0), page(0, false));
+      tab.runner.start();
+      await rig.advance(0);
+      expect(rig.net.calls.map((call) => [call.request.epoch, call.request.cursor])).toEqual([
+        [null, 0],
+        ['e0', 0],
+        ['e0', 0],
+      ]);
+      expect(tab.status()).toEqual(ready(START));
+    }));
+
+  it('19f. 同じ要求が、2回ずつ続く（2回に1回、位置が進む）サーバーは、同じ要求の見分けでは、やめない（roundsMax 往復で、やめる）', () =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      let answered = 0;
+      rig.net.always = (request, signal) => page(answered++ % 2)(request, signal);
+      tab.runner.start();
+      await rig.advance(0);
+      const cursors = rig.net.calls.map((call) => call.request.cursor);
+      expect(cursors.slice(0, 7)).toEqual([0, 0, 1, 1, 2, 2, 3]);
+      expect(rig.net.calls).toHaveLength(T.roundsMax);
+      expect(tab.status()).toEqual({ state: 'retrying', why: 'stalled', at: START + T.stuckWaitMs });
+    }));
+
+  it.each([
+    { name: '位置が進まない', step: 0, first: 3, later: 2 },
+    { name: '位置は進むが、終わらない', step: 1, first: T.roundsMax, later: T.roundsMax },
+  ])(
+    '19g. $name サーバー：7 分ごとに、読み込み直し（新しいタブ）・2つのタブの引き取り合い・wake・poke・pause と resume を、はさんでも、要求は、stuckWaitMs ごとの1回りだけ（24 時間）',
+    ({ step, first, later }) =>
+      scene(async (rig) => {
+        const storage = rig.storage();
+        const front = rig.tab(storage);
+        const back = rig.tab(storage, { shown: false });
+        rig.net.always = endless(step);
+        front.runner.start();
+        back.runner.start();
+        await rig.advance(0);
+        const seen = await churn(rig, storage, front, back, DAY - 1);
+        expect(perTime(rig.net)).toEqual([
+          [0, first],
+          [6 * HOUR, later],
+          [12 * HOUR, later],
+          [18 * HOUR, later],
+        ]);
+        expect(rig.net.calls).toHaveLength(first + 3 * later);
+        // 引き取り合いと、読み込み直しが、何度も起きた。
+        expect(seen.reloads).toBeGreaterThan(60);
+        expect(storage.locks.takes).toBeGreaterThan(100);
+        expect(seen.front.status()).toEqual({ state: 'retrying', why: 'stalled', at: START + 4 * T.stuckWaitMs });
+        expect(seen.back.status()).toEqual({ state: 'standby' });
+      }),
+    120_000,
+  );
 });
+
+/**
+ * `span` だけ、時刻を進める。そのあいだ、7 分ごとに、同じ保存を開いた2つのタブ（画面に出ている `front` と、裏の `back`）で、
+ * きっかけ（wake・poke・pause と resume）・読み込み直し（タブを stop して、同じ保存の、新しいタブを start）・引き取り合いを、順に、はさむ。
+ */
+async function churn(
+  rig: Rig,
+  storage: Storage,
+  front: Tab,
+  back: Tab,
+  span: number,
+): Promise<{ readonly front: Tab; readonly back: Tab; readonly reloads: number }> {
+  const end = rig.clock.now() + span;
+  const every = 7 * 60_000;
+  let reloads = 0;
+  const swap = (): void => {
+    [front, back] = [back, front];
+    front.shown = true;
+    back.shown = false;
+  };
+  for (let index = 0; rig.clock.now() + every < end; index++) {
+    const step = index % 6;
+    if (step === 0) {
+      front.runner.wake();
+      front.runner.poke();
+    } else if (step === 1) {
+      await front.runner.stop();
+      front = rig.tab(storage);
+      front.runner.start();
+      reloads += 1;
+    } else if (step === 2) {
+      swap();
+      front.runner.wake();
+    } else if (step === 3) {
+      front.runner.pause();
+      front.runner.wake();
+      front.runner.poke();
+      front.runner.resume();
+      back.runner.wake();
+      back.runner.poke();
+    } else if (step === 4) {
+      swap();
+      front.runner.poke();
+    } else {
+      await back.runner.stop();
+      back = rig.tab(storage, { shown: false });
+      back.runner.start();
+      reloads += 1;
+    }
+    await rig.advance(every);
+  }
+  await rig.advance(end - rig.clock.now());
+  return { front, back, reloads };
+}
 
 /** 決まった時刻までの待ちになる答え（サーバーが、1 時間は受けない・位置の進まないサーバー）と、その待ち。 */
 const HELD = [
@@ -2328,7 +2464,7 @@ describe('同期を回す仕掛け：決まった時刻までの待ち（busy・
   );
 
   it.each(HELD.flatMap((held) => (['wake', 'poke'] as const).map((how) => ({ ...held, how }))))(
-    '20b. $why：持ち主を引き取られて、同じ回のうちに、$how で引き取り返しても、その時刻を待つ',
+    '20b. $why：ほかのタブが、持ち主を引き取っても（$how）、時刻までは、どのタブも、要求を出さない。引き取り返しても、同じ時刻を待つ',
     ({ why, wait, answer, how }) =>
       scene(async (rig) => {
         const storage = rig.storage();
@@ -2342,46 +2478,299 @@ describe('同期を回す仕掛け：決まった時刻までの待ち（busy・
         await rig.advance(0);
         const held: SyncStatus = { state: 'retrying', why, at: START + wait };
         expect(a.status()).toEqual(held);
-        // b が、引き取る（b の回には、待ちが無いので、すぐ1回りする）。
+        const calls = rig.net.calls.length;
+        // b が、引き取る。保存に残った待ちを読んで、要求を出さずに、同じ時刻まで待つ（様子は、いったん ready を通る）。
         a.shown = false;
         b.shown = true;
-        b.runner.wake();
-        await rig.advance(0);
-        expect(b.status()).toEqual(ready(START));
+        b.runner[how]();
+        await rig.advance(T.pokeDelayMs);
+        expect(storage.locks.takes).toBe(2);
+        expect(rig.net.calls).toHaveLength(calls);
+        expect(b.status()).toEqual(held);
+        expect(b.statuses).toEqual([{ state: 'standby' }, ready(null), held]);
         expect(a.status()).toEqual({ state: 'standby' });
-        expect(rig.clock.planned()).toEqual([]);
+        expect(rig.clock.planned()).toEqual([START + wait]);
         // a が、引き取り返す。待ちは、同じ時刻のまま。
-        const calls = rig.net.from(a).length;
         await rig.advance(wait / 2);
         b.shown = false;
         a.shown = true;
         a.runner[how]();
-        await rig.advance(0);
+        await rig.advance(T.pokeDelayMs);
         expect(storage.locks.takes).toBe(3);
         expect(a.status()).toEqual(held);
         expect(b.status()).toEqual({ state: 'standby' });
-        await rig.advance(wait / 2 - 1);
-        expect(rig.net.from(a)).toHaveLength(calls);
+        await rig.advance(wait / 2 - 2 * T.pokeDelayMs - 1);
+        expect(rig.net.calls).toHaveLength(calls);
         await rig.advance(1);
-        expect(rig.net.from(a)).toHaveLength(calls + 1);
+        expect(rig.net.calls).toHaveLength(calls + 1);
+        expect(rig.net.calls.at(-1)?.from).toBe(a.name);
         expect(a.status()).toEqual(ready(START + wait));
+        expect(await a.store.state()).toEqual({ syncedAt: START + wait, held: null });
       }),
   );
 
-  it.each(HELD)('20c. $why：stop して start し直したら、待ちは消える（新しい回は、すぐ1回りする）', ({ why, wait, answer }) =>
+  it.each(HELD.flatMap((held) => (['start し直し', '読み込み直し'] as const).map((how) => ({ ...held, how }))))(
+    '20c. $why：$how のあとも、待ちは残る（時刻までは、要求を出さない。様子は、同じ時刻の retrying）。時刻が来たら、試す',
+    ({ why, wait, answer, how }) =>
+      scene(async (rig) => {
+        const storage = rig.storage();
+        const first = rig.tab(storage);
+        rig.net.always = answer;
+        first.runner.start();
+        await rig.advance(0);
+        rig.net.always = null;
+        const held: SyncStatus = { state: 'retrying', why, at: START + wait };
+        expect(first.status()).toEqual(held);
+        expect(await first.store.state()).toEqual({ syncedAt: null, held: { why, until: START + wait } });
+        const calls = rig.net.calls.length;
+        await rig.advance(wait / 2);
+        await first.runner.stop();
+        // 読み込み直しは、同じ保存を開いた、新しいタブ（新しい入れ物と、新しい仕掛け）。
+        const tab = how === '読み込み直し' ? rig.tab(storage) : first;
+        const seen = tab.statuses.length;
+        tab.runner.start();
+        await rig.advance(0);
+        expect(rig.net.calls).toHaveLength(calls);
+        expect(tab.status()).toEqual(held);
+        expect(tab.statuses.slice(seen)).toEqual([{ state: 'standby' }, ready(null), held]);
+        expect(rig.clock.planned()).toEqual([START + wait]);
+        // 止めて戻しても・wake・poke でも、時刻までは、試さない。
+        tab.runner.pause();
+        tab.runner.resume();
+        tab.runner.wake();
+        tab.runner.poke();
+        await rig.advance(wait / 2 - 1);
+        expect(rig.net.calls).toHaveLength(calls);
+        await rig.advance(1);
+        expect(rig.net.calls).toHaveLength(calls + 1);
+        expect(tab.status()).toEqual(ready(START + wait));
+        expect(await tab.store.state()).toEqual({ syncedAt: START + wait, held: null });
+      }),
+  );
+
+  it.each(HELD)('20e. $why：どれかのタブが、1回りを済ませたら、待ちは消える（待っていたタブが、持ち主に戻ると、すぐ回る）', ({ why, wait, answer }) =>
     scene(async (rig) => {
-      const tab = rig.tab(rig.storage());
+      const storage = rig.storage();
+      const a = rig.tab(storage);
+      const b = rig.tab(storage, { shown: false });
       rig.net.always = answer;
-      tab.runner.start();
+      a.runner.start();
       await rig.advance(0);
       rig.net.always = null;
-      expect(tab.status()).toEqual({ state: 'retrying', why, at: START + wait });
+      b.runner.start();
+      await rig.advance(0);
+      expect(a.status()).toEqual({ state: 'retrying', why, at: START + wait });
+      // b が、引き取って、すぐ試す（本人が「今すぐ試す」を選んだ）。済んで、待ちが消える。
+      await rig.advance(wait / 4);
+      a.shown = false;
+      b.shown = true;
+      b.runner.retry();
+      await rig.advance(0);
+      const done = START + wait / 4;
+      expect(b.status()).toEqual(ready(done));
+      expect(await b.store.state()).toEqual({ syncedAt: done, held: null });
+      // a が、引き取り返す。待ちは、もう無いので、すぐ1回りする（a が覚えていた時刻は、使わない）。
       const calls = rig.net.calls.length;
-      await tab.runner.stop();
-      tab.runner.start();
+      await rig.advance(wait / 4);
+      b.shown = false;
+      a.shown = true;
+      a.runner.wake();
       await rig.advance(0);
       expect(rig.net.calls).toHaveLength(calls + 1);
-      expect(tab.status()).toEqual(ready(START));
+      expect(a.status()).toEqual(ready(START + wait / 2));
+      expect(rig.clock.planned()).toEqual([]);
+    }));
+
+  it.each([
+    { ahead: Math.max(T.busyMaxMs, T.stuckWaitMs) + 1, waits: false },
+    { ahead: Math.max(T.busyMaxMs, T.stuckWaitMs), waits: true },
+    { ahead: 1, waits: true },
+    { ahead: 0, waits: false },
+    { ahead: -1, waits: false },
+    { ahead: -DAY, waits: false },
+  ])('20f. 保存に残っていた待ちの時刻が、$ahead ミリ秒先：待つのは、今より先で、いちばん長い待ち（6 時間）以内のときだけ（待つ：$waits）', ({ ahead, waits }) =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = rig.tab(storage);
+      await tab.store.settle({ syncedAt: START - HOUR, held: { why: 'busy', until: START + ahead } });
+      tab.runner.start();
+      await rig.advance(0);
+      if (waits) {
+        expect(rig.net.calls).toHaveLength(0);
+        expect(tab.status()).toEqual({ state: 'retrying', why: 'busy', at: START + ahead });
+        expect(rig.clock.planned()).toEqual([START + ahead]);
+        // 待ちを読んだだけでは、覚えを書き換えない。
+        expect(tab.settles).toEqual([]);
+        await rig.advance(ahead);
+      }
+      const done = START + (waits ? ahead : 0);
+      expect(rig.net.calls.map((call) => call.at)).toEqual([done]);
+      expect(tab.status()).toEqual(ready(done));
+      expect(await tab.store.state()).toEqual({ syncedAt: done, held: null });
+    }));
+
+  it('20f. 保存に残っていた待ちの理由（stalled）も、そのまま、様子に出す', () =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      await tab.store.settle({ held: { why: 'stalled', until: START + HOUR } });
+      tab.runner.start();
+      await rig.advance(0);
+      expect(rig.net.calls).toHaveLength(0);
+      expect(tab.status()).toEqual({ state: 'retrying', why: 'stalled', at: START + HOUR });
+      await rig.advance(HOUR);
+      expect(tab.status()).toEqual(ready(START + HOUR));
+    }));
+
+  it.each([
+    { end: 'ready', synced: true, held: null },
+    { end: 'quota', synced: true, held: null },
+    { end: 'unreadable', synced: false, held: null },
+    { end: 'offline', synced: false, held: null },
+    { end: 'unusable', synced: false, held: null },
+    { end: 'busy', synced: false, held: 'busy' },
+    { end: 'stuck', synced: false, held: 'stalled' },
+    { end: 'signed-out', synced: false, held: null },
+    { end: 'reload', synced: false, held: null },
+  ] as const)('20g. 済んだ時刻（syncedAt）を書くのは、1回りが済んだとき（ready・blocked: quota）だけ（$end で終わる：書く $synced）', ({ end, synced, held }) =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      tab.runner.start();
+      await rig.advance(0);
+      expect(tab.settles).toEqual([{ syncedAt: START, held: null }]);
+      // 間を空けて、もう1回り。その終わり方で、覚えが、どう変わるか。
+      await rig.advance(T.wakeGapMs);
+      const now = rig.clock.now();
+      const answers: Record<Exclude<typeof end, 'quota' | 'ready' | 'stuck'>, Answerer> = {
+        unreadable,
+        offline,
+        unusable,
+        busy: busyFor(HOUR),
+        'signed-out': () => ({ type: 'signed-out' }),
+        reload: () => ({ type: 'answer', body: { status: 'reload' } }),
+      };
+      if (end === 'quota') {
+        // 送る1件が、保存量の上限で入らない。
+        rig.net.quota = { totalBytes: rig.net.server.meta.bytes + 1, itemBytes: 10_000 };
+        await tab.store.edit('note', 'a', N('a'));
+      } else if (end === 'stuck') rig.net.always = endless(0);
+      else if (end !== 'ready') rig.net.next.push(answers[end]);
+      tab.runner.wake();
+      await rig.advance(0);
+      rig.net.always = null;
+      const until = end === 'busy' ? now + HOUR : now + T.stuckWaitMs;
+      expect(await tab.store.state()).toEqual({
+        syncedAt: synced ? now : START,
+        held: held === null ? null : { why: held, until },
+      });
+      expect(tab.settles.slice(1)).toEqual(synced ? [{ syncedAt: now, held: null }] : held === null ? [] : [{ held: { why: held, until } }]);
+      if (end === 'quota') expect(tab.status()).toEqual({ state: 'blocked', why: 'quota' });
+    }));
+
+  /** 入れ物の覚えの読み書きを、1回、失敗させる。 */
+  const failOnce = (tab: Tab, which: 'state' | 'settle'): Error => {
+    const thrown = new Error(`${which} を読み書きできない`);
+    tab.before[which].push(async () => {
+      await tick();
+      throw thrown;
+    });
+    return thrown;
+  };
+
+  it('20h. 覚えを読めなかったら（state が投げた）：retrying（store）。要求は出さない。ふつうの失敗と同じに、retryFirstMs のあとに、やり直す', () =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      failOnce(tab, 'state');
+      tab.runner.start();
+      await rig.advance(0);
+      expect(tab.status()).toEqual({ state: 'retrying', why: 'store', at: START + T.retryFirstMs });
+      expect(rig.net.calls).toHaveLength(0);
+      await rig.advance(T.retryFirstMs);
+      expect(tab.status()).toEqual(ready(START + T.retryFirstMs));
+      expect(await tab.store.state()).toEqual({ syncedAt: START + T.retryFirstMs, held: null });
+    }));
+
+  it.each(['ready', 'quota'] as const)(
+    '20h. 済んだことを、覚えに書けなかったら（settle が投げた）：1回りの結果（%s）は、そのまま。誤りは console.error に出す。保存の覚えは、前のまま',
+    (end) =>
+      scene(async (rig) => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const tab = rig.tab(rig.storage());
+        if (end === 'quota') {
+          rig.net.quota = { totalBytes: rig.net.server.meta.bytes + 1, itemBytes: 10_000 };
+          await tab.store.edit('note', 'a', N('a'));
+        }
+        const thrown = failOnce(tab, 'settle');
+        tab.runner.start();
+        await rig.advance(0);
+        expect(tab.status()).toEqual(end === 'ready' ? ready(START) : { state: 'blocked', why: 'quota' });
+        expect(tab.statuses.filter((status) => status.state === 'retrying')).toEqual([]);
+        expect(tab.settles).toEqual([{ syncedAt: START, held: null }]);
+        expect(error.mock.calls).toEqual([[thrown]]);
+        expect(await tab.store.state()).toEqual({ syncedAt: null, held: null });
+        // やり直しを、予定しない。
+        expect(rig.clock.planned()).toEqual([]);
+        const calls = rig.net.calls.length;
+        await rig.advance(T.wakeGapMs);
+        expect(rig.net.calls).toHaveLength(calls);
+      }),
+  );
+
+  it.each(HELD)(
+    '20h. $why の待ちを、覚えに書けなかったら：このタブは、その時刻まで待つ（様子は retrying・$why ・同じ at。store にしない）。誤りは console.error に出す',
+    ({ why, wait, answer }) =>
+      scene(async (rig) => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const tab = rig.tab(rig.storage());
+        const thrown = failOnce(tab, 'settle');
+        rig.net.always = answer;
+        tab.runner.start();
+        await rig.advance(0);
+        rig.net.always = null;
+        const calls = rig.net.calls.length;
+        expect(tab.status()).toEqual({ state: 'retrying', why, at: START + wait });
+        expect(error.mock.calls).toEqual([[thrown]]);
+        // 保存には、残っていない（このタブの中だけの待ち）。
+        expect(await tab.store.state()).toEqual({ syncedAt: null, held: null });
+        expect(rig.clock.planned()).toEqual([START + wait]);
+        // 止めて戻しても・wake・poke でも、時刻までは、試さない。
+        tab.runner.pause();
+        tab.runner.resume();
+        tab.runner.wake();
+        tab.runner.poke();
+        await rig.advance(wait - 1);
+        expect(rig.net.calls).toHaveLength(calls);
+        await rig.advance(1);
+        expect(rig.net.calls).toHaveLength(calls + 1);
+        expect(tab.status()).toEqual(ready(START + wait));
+        expect(await tab.store.state()).toEqual({ syncedAt: START + wait, held: null });
+      }),
+  );
+
+  it('20h. retry の1回りが済んだのに、覚えに書けなかったら：保存に残った古い待ちを、次の（retry でない）1回りは、その時刻まで守る', () =>
+    scene(async (rig) => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const tab = rig.tab(rig.storage());
+      const held = { why: 'busy', until: START + HOUR } as const;
+      await tab.store.settle({ held });
+      tab.runner.start();
+      await rig.advance(1000);
+      expect(rig.net.calls).toHaveLength(0);
+      const thrown = failOnce(tab, 'settle');
+      tab.runner.retry();
+      await rig.advance(0);
+      expect(rig.net.calls.map((call) => call.at)).toEqual([START + 1000]);
+      expect(tab.status()).toEqual(ready(START + 1000));
+      expect(error.mock.calls).toEqual([[thrown]]);
+      expect(await tab.store.state()).toEqual({ syncedAt: null, held });
+      // 手元で書いた。次の1回りは、保存に残った待ちを読んで、要求を出さずに、その時刻まで待つ。
+      await tab.store.edit('note', 'a', N('a'));
+      await rig.advance(T.pokeDelayMs);
+      expect(rig.net.calls).toHaveLength(1);
+      expect(tab.status()).toEqual({ state: 'retrying', why: 'busy', at: START + HOUR });
+      await rig.advance(HOUR - 1000 - T.pokeDelayMs);
+      expect(rig.net.calls.map((call) => call.at)).toEqual([START + 1000, START + HOUR]);
+      expect(tab.status()).toEqual(ready(START + HOUR));
+      expect(await tab.store.state()).toEqual({ syncedAt: START + HOUR, held: null });
     }));
 
   it.each((['offline', 'stalled', 'store'] as const).flatMap((why) => (['wake', 'pause → resume'] as const).map((how) => ({ why, how }))))(
@@ -2450,10 +2839,11 @@ describe('同期を回す仕掛け：回っている最中のきっかけ・引�
     }));
 
   it.each([
-    { why: 'offline', wait: T.retryFirstMs, answer: offline },
-    { why: 'stalled', wait: T.retryFirstMs, answer: unusable },
-    { why: 'stalled', wait: T.stuckWaitMs, answer: endless(0) },
-  ] as const)('21b. 失敗で終わる1回り（$why で、待ち $wait ミリ秒）の最中に poke が来ても、終わったあとで、すぐには、やり直さない', ({ why, wait, answer }) =>
+    { why: 'offline', wait: T.retryFirstMs, answer: offline, after: [] },
+    { why: 'stalled', wait: T.retryFirstMs, answer: unusable, after: [] },
+    // 位置の進まない答えのあと、同じ要求を、1回だけ出し直す（その答えも、進まない）。
+    { why: 'stalled', wait: T.stuckWaitMs, answer: endless(0), after: [endless(0)] },
+  ] as const)('21b. 失敗で終わる1回り（$why で、待ち $wait ミリ秒）の最中に poke が来ても、終わったあとで、すぐには、やり直さない', ({ why, wait, answer, after }) =>
     scene(async (rig) => {
       const tab = rig.tab(rig.storage());
       tab.runner.start();
@@ -2465,7 +2855,7 @@ describe('同期を回す仕掛け：回っている最中のきっかけ・引�
       rig.net.next.push(async (request, signal) => {
         await opened;
         return answer(request, signal);
-      });
+      }, ...after);
       await rig.advance(T.wakeGapMs);
       tab.runner.wake();
       await rig.advance(0);
@@ -2474,12 +2864,13 @@ describe('同期を回す仕掛け：回っている最中のきっかけ・引�
       open();
       await rig.advance(0);
       const now = rig.clock.now();
+      const calls = 2 + after.length;
       expect(tab.status()).toEqual({ state: 'retrying', why, at: now + wait });
-      expect(rig.net.calls).toHaveLength(2);
+      expect(rig.net.calls).toHaveLength(calls);
       await rig.advance(wait - 1);
-      expect(rig.net.calls).toHaveLength(2);
+      expect(rig.net.calls).toHaveLength(calls);
       await rig.advance(1);
-      expect(rig.net.calls).toHaveLength(3);
+      expect(rig.net.calls).toHaveLength(calls + 1);
       expect(tab.status()).toEqual(ready(now + wait));
     }));
 
@@ -2567,6 +2958,427 @@ describe('同期を回す仕掛け：回っている最中のきっかけ・引�
         expect(tab.status()).toEqual(heard[0]);
       }),
   );
+});
+
+/** retry で破る待ちの作り方。`読み込み直し` は、busy の待ちを残して、同じ保存の、新しいタブを start する。 */
+const WAITS = [
+  { name: 'offline', why: 'offline', wait: T.retryFirstMs },
+  { name: 'unusable', why: 'stalled', wait: T.retryFirstMs },
+  { name: 'store', why: 'store', wait: T.retryFirstMs },
+  { name: 'busy', why: 'busy', wait: HOUR },
+  { name: 'stuck', why: 'stalled', wait: T.stuckWaitMs },
+  { name: '読み込み直し', why: 'busy', wait: HOUR },
+] as const;
+
+/** `name` の待ちにした、画面に出ているタブ（持ち主）。 */
+async function waiting(rig: Rig, storage: Storage, name: (typeof WAITS)[number]['name']): Promise<Tab> {
+  const tab = rig.tab(storage);
+  if (name === 'offline') rig.net.next.push(offline);
+  else if (name === 'unusable') rig.net.next.push(unusable);
+  else if (name === 'stuck') rig.net.next.push(endless(0), endless(0), endless(0));
+  else if (name === 'store') {
+    tab.before.outgoing.push(async () => {
+      await tick();
+      throw new Error('読み書きできない');
+    });
+  } else rig.net.next.push(busyFor(HOUR));
+  tab.runner.start();
+  await rig.advance(0);
+  if (name !== '読み込み直し') return tab;
+  await tab.runner.stop();
+  const again = rig.tab(storage);
+  again.runner.start();
+  await rig.advance(0);
+  return again;
+}
+
+describe('同期を回す仕掛け：本人が「今すぐ試す」を選んだ（retry）', () => {
+  it.each(WAITS)('22a. $name の待ち（retrying・$why ）：retry で、待たずに、すぐ1回りする。済んだら、待ちは消える', ({ name, why, wait }) =>
+    scene(async (rig) => {
+      const tab = await waiting(rig, rig.storage(), name);
+      expect(tab.status()).toEqual({ state: 'retrying', why, at: START + wait });
+      const calls = rig.net.calls.length;
+      await rig.advance(1000);
+      expect(rig.net.calls).toHaveLength(calls);
+      tab.runner.retry();
+      await rig.advance(0);
+      expect(rig.net.calls).toHaveLength(calls + 1);
+      expect(rig.net.calls.at(-1)?.at).toBe(START + 1000);
+      expect(tab.status()).toEqual(ready(START + 1000));
+      expect(await tab.store.state()).toEqual({ syncedAt: START + 1000, held: null });
+      expect(rig.clock.planned()).toEqual([]);
+    }));
+
+  it('22a. 待っていないときの retry も、すぐ1回りする（wake と違い、前の1回りからの間を見ない）。続けて呼んでも、1回り', () =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      tab.runner.start();
+      await rig.advance(1000);
+      tab.runner.wake();
+      await rig.advance(0);
+      expect(rig.net.calls).toHaveLength(1);
+      tab.runner.retry();
+      tab.runner.retry();
+      tab.runner.retry();
+      await rig.advance(0);
+      expect(rig.net.calls.map((call) => call.at)).toEqual([START, START + 1000]);
+      expect(tab.status()).toEqual(ready(START + 1000));
+    }));
+
+  /**
+   * 回っている最中に retry して、その1回りが `answer` で終わる（`store` なら、答えを書くときに、入れ物が投げる）。
+   * そのあとで、待たずに、もう1回り（模型のサーバー）して、済む。
+   */
+  const retriedWhileRunning =
+    ({ answer, after }: { readonly answer: Answerer | 'store' | null; readonly after: readonly Answerer[] }) =>
+    () =>
+      scene(async (rig) => {
+        const tab = rig.tab(rig.storage());
+        tab.runner.start();
+        await rig.advance(T.wakeGapMs);
+        let open = (): void => {};
+        const opened = new Promise<void>((resolve) => {
+          open = resolve;
+        });
+        rig.net.next.push(async (request, signal) => {
+          await opened;
+          return answer === null || answer === 'store' ? rig.net.serve(request) : answer(request, signal);
+        }, ...after);
+        if (answer === 'store') {
+          tab.before.incoming.push(async () => {
+            await tick();
+            throw new Error('読み書きできない');
+          });
+        }
+        tab.runner.wake();
+        await rig.advance(0);
+        expect(tab.status()).toEqual({ state: 'syncing' });
+        tab.runner.retry();
+        open();
+        await rig.advance(0);
+        const now = rig.clock.now();
+        expect(rig.net.calls).toHaveLength(1 + 1 + after.length + 1);
+        expect(rig.net.calls.at(-1)?.at).toBe(now);
+        expect(tab.status()).toEqual(ready(now));
+        // あいだに、やり直しの待ち（retrying）を出さない。
+        expect(tab.statuses.filter((status) => status.state === 'retrying')).toEqual([]);
+        expect(await tab.store.state()).toEqual({ syncedAt: now, held: null });
+      });
+
+  it.each([
+    { name: '済んだ', answer: null, after: [] },
+    { name: 'busy', answer: busyFor(HOUR), after: [] },
+    { name: '進まない1回り', answer: endless(0), after: [endless(0)] },
+    { name: '届かない', answer: offline, after: [] },
+    { name: '入れ物の失敗', answer: 'store', after: [] },
+  ] as const)('22b. 回っている最中の retry：終わったあとで、待たずに、もう1回りする（その1回りも、待ちを見ない）。回っていた1回りが「$name 」で終わっても', (setup) =>
+    retriedWhileRunning(setup)());
+
+  it('22b. 回っている最中の retry のあと、その1回りが届かずに終わっても、続けて失敗した数に、数えない（次の1回りも届かなければ、1回めの待ち）', () =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      tab.runner.start();
+      await rig.advance(T.wakeGapMs);
+      let open = (): void => {};
+      const opened = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      rig.net.next.push(async () => {
+        await opened;
+        return { type: 'offline' };
+      }, offline);
+      tab.runner.wake();
+      await rig.advance(0);
+      tab.runner.retry();
+      open();
+      await rig.advance(0);
+      const now = rig.clock.now();
+      expect(rig.net.calls).toHaveLength(3);
+      expect(tab.status()).toEqual({ state: 'retrying', why: 'offline', at: now + T.retryFirstMs });
+      await rig.advance(T.retryFirstMs);
+      expect(tab.status()).toEqual(ready(now + T.retryFirstMs));
+    }));
+
+  it('22c. 持ち主でない、画面に出ているタブの retry：持ち主を引き取って、すぐ1回りする（保存に残った待ちを、見ない）', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const a = await waiting(rig, storage, 'busy');
+      const b = rig.tab(storage, { shown: false });
+      b.runner.start();
+      await rig.advance(1000);
+      const [calls, takes] = [rig.net.calls.length, storage.locks.takes];
+      a.shown = false;
+      b.shown = true;
+      b.runner.retry();
+      await rig.advance(0);
+      expect(storage.locks.takes).toBe(takes + 1);
+      expect(rig.net.calls).toHaveLength(calls + 1);
+      expect(rig.net.from(b).map((call) => call.at)).toEqual([START + 1000]);
+      expect(b.status()).toEqual(ready(START + 1000));
+      expect(a.status()).toEqual({ state: 'standby' });
+      expect(await b.store.state()).toEqual({ syncedAt: START + 1000, held: null });
+    }));
+
+  it('22d. 裏のタブ（引き取れない）の retry は、何もしない（知らせも鳴らさない）。あとで持ち主になっても、待ちを破らない', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const a = await waiting(rig, storage, 'busy');
+      const b = rig.tab(storage, { shown: false });
+      b.runner.start();
+      await rig.advance(1000);
+      const [calls, takes, rings] = [rig.net.calls.length, storage.locks.takes, storage.hall.rings];
+      b.runner.retry();
+      await rig.advance(0);
+      expect([rig.net.calls.length, storage.locks.takes, storage.hall.rings]).toEqual([calls, takes, rings]);
+      expect(b.status()).toEqual({ state: 'standby' });
+      // 持ち主が、閉じた。b が持ち主になるが、待ちは、そのまま。
+      await a.runner.stop();
+      await rig.advance(0);
+      expect(rig.net.calls).toHaveLength(calls);
+      expect(b.status()).toEqual({ state: 'retrying', why: 'busy', at: START + HOUR });
+      await rig.advance(HOUR - 1001);
+      expect(rig.net.calls).toHaveLength(calls);
+      await rig.advance(1);
+      expect(rig.net.from(b).map((call) => call.at)).toEqual([START + HOUR]);
+    }));
+
+  it.each(['pause', 'signed-out', 'start の前', 'stop のあと'] as const)('22e. %s は、retry で、何もしない', (how) =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const held: SyncStatus = { state: 'retrying', why: 'busy', at: START + HOUR };
+      if (how === 'start の前') {
+        const tab = rig.tab(storage);
+        await tab.store.settle({ held: { why: 'busy', until: START + HOUR } });
+        tab.runner.retry();
+        tab.runner.start();
+        await rig.advance(0);
+        expect(rig.net.calls).toHaveLength(0);
+        expect(tab.status()).toEqual(held);
+        return;
+      }
+      if (how === 'signed-out') {
+        const tab = rig.tab(storage);
+        rig.net.next.push(() => ({ type: 'signed-out' }));
+        tab.runner.start();
+        await rig.advance(1000);
+        const takes = storage.locks.takes;
+        tab.runner.retry();
+        await rig.advance(0);
+        expect(rig.net.calls).toHaveLength(1);
+        expect(storage.locks.takes).toBe(takes);
+        expect(tab.status()).toEqual({ state: 'blocked', why: 'signed-out' });
+        return;
+      }
+      const tab = await waiting(rig, storage, 'busy');
+      await rig.advance(1000);
+      if (how === 'pause') {
+        tab.runner.pause();
+        tab.runner.retry();
+        await rig.advance(0);
+        expect(tab.status()).toEqual({ state: 'paused' });
+        tab.runner.resume();
+        await rig.advance(0);
+        expect(rig.net.calls).toHaveLength(1);
+        expect(tab.status()).toEqual(held);
+        await rig.advance(HOUR - 1000);
+        expect(rig.net.calls.map((call) => call.at)).toEqual([START, START + HOUR]);
+      } else {
+        await tab.runner.stop();
+        tab.runner.retry();
+        await rig.advance(0);
+        expect(rig.net.calls).toHaveLength(1);
+        expect(tab.status()).toEqual({ state: 'stopped' });
+        expect(rig.clock.planned()).toEqual([]);
+      }
+    }));
+
+  it.each([
+    { name: '位置が進まない', answer: endless(0), per: 2, why: 'stalled', wait: T.stuckWaitMs },
+    { name: '位置は進むが、終わらない', answer: endless(1), per: T.roundsMax, why: 'stalled', wait: T.stuckWaitMs },
+    { name: 'busy の', answer: busyFor(HOUR), per: 1, why: 'busy', wait: HOUR },
+  ] as const)(
+    '22f. $name サーバー：retry 1回につき、要求は $per 回。待ちを見ないのは、その1回りだけ（また待ちになれば、新しい待ちを、保存に書く）',
+    ({ answer, per, why, wait }) =>
+      scene(async (rig) => {
+        const storage = rig.storage();
+        const tab = rig.tab(storage);
+        rig.net.always = answer;
+        tab.runner.start();
+        await rig.advance(0);
+        let calls = rig.net.calls.length;
+        for (let index = 0; index < 3; index++) {
+          await rig.advance(10 * 60_000);
+          const now = rig.clock.now();
+          tab.runner.retry();
+          tab.runner.retry();
+          await rig.advance(0);
+          expect(rig.net.calls.length - calls).toBe(per);
+          calls = rig.net.calls.length;
+          expect(tab.status()).toEqual({ state: 'retrying', why, at: now + wait });
+          expect(await tab.store.state()).toEqual({ syncedAt: null, held: { why, until: now + wait } });
+          // wake・poke・止めて戻す、では、試さない。
+          tab.runner.wake();
+          tab.runner.poke();
+          tab.runner.pause();
+          tab.runner.resume();
+          await rig.advance(T.pokeDelayMs);
+          expect(rig.net.calls).toHaveLength(calls);
+        }
+        // 読み込み直しても、最後の retry が書いた待ちを守る。
+        const until = rig.clock.now() - T.pokeDelayMs + wait;
+        await tab.runner.stop();
+        const again = rig.tab(storage);
+        again.runner.start();
+        await rig.advance(0);
+        expect(rig.net.calls).toHaveLength(calls);
+        expect(again.status()).toEqual({ state: 'retrying', why, at: until });
+      }),
+    60_000,
+  );
+
+  it('22g. retry のあと、1回りを始める前に、持ち主を引き取られたら、「今すぐ試す」は消える（持ち主に戻っても、待ちを破らない）', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const a = await waiting(rig, storage, 'busy');
+      const b = rig.tab(storage, { shown: false });
+      b.runner.start();
+      await rig.advance(1000);
+      const held: SyncStatus = { state: 'retrying', why: 'busy', at: START + HOUR };
+      const calls = rig.net.calls.length;
+      a.runner.retry();
+      a.shown = false;
+      b.shown = true;
+      b.runner.wake();
+      await rig.advance(0);
+      expect(rig.net.calls).toHaveLength(calls);
+      expect(b.status()).toEqual(held);
+      expect(a.status()).toEqual({ state: 'standby' });
+      // a が、引き取り返す。
+      await rig.advance(1000);
+      b.shown = false;
+      a.shown = true;
+      a.runner.wake();
+      await rig.advance(0);
+      expect(rig.net.calls).toHaveLength(calls);
+      expect(a.status()).toEqual(held);
+      await rig.advance(HOUR - 2000);
+      expect(rig.net.from(a).map((call) => call.at)).toEqual([START, START + HOUR]);
+    }));
+
+  it('22h. 待ちを見ないのは、retry の、その1回りだけ。次の1回りは、ほかの仕掛けが書いた待ちを守る（タブを1つにする仕掛けが無い環境）', async () => {
+    vi.stubGlobal('navigator', {});
+    const direct = webLocksHold('eliterundb-sync');
+    vi.unstubAllGlobals();
+    await scene(async (rig) => {
+      const storage = rig.storage();
+      const a = rig.tab(storage, { hold: direct });
+      const b = rig.tab(storage, { hold: direct });
+      a.runner.start();
+      b.runner.start();
+      await rig.advance(1000);
+      a.runner.retry();
+      await rig.advance(0);
+      expect(a.status()).toEqual(ready(START + 1000));
+      // b が、サーバーに断られて、待ちを書く。
+      rig.net.next.push(busyFor(HOUR));
+      b.runner.retry();
+      await rig.advance(0);
+      const until = START + 1000 + HOUR;
+      expect(b.status()).toEqual({ state: 'retrying', why: 'busy', at: until });
+      const calls = rig.net.calls.length;
+      // a の次の1回り（間が空いたあとの wake）は、b が書いた待ちを守る。
+      await rig.advance(T.wakeGapMs);
+      a.runner.wake();
+      await rig.advance(0);
+      expect(rig.net.calls).toHaveLength(calls);
+      expect(a.status()).toEqual({ state: 'retrying', why: 'busy', at: until });
+    });
+  });
+
+  it.each(['retry のすぐあと', '覚えを読んでいる最中'] as const)(
+    '22i. retry のあと、1回りを始める前に止めたら（%s に pause）、戻したときに、その（待ちを見ない）1回りをする',
+    (when) =>
+      scene(async (rig) => {
+        const tab = await waiting(rig, rig.storage(), 'busy');
+        await rig.advance(1000);
+        if (when === '覚えを読んでいる最中') {
+          tab.before.state.push(async () => {
+            tab.runner.pause();
+          });
+        }
+        tab.runner.retry();
+        if (when === 'retry のすぐあと') tab.runner.pause();
+        await rig.advance(1000);
+        expect(rig.net.calls).toHaveLength(1);
+        expect(tab.status()).toEqual({ state: 'paused' });
+        tab.runner.resume();
+        await rig.advance(0);
+        expect(rig.net.calls.map((call) => call.at)).toEqual([START, START + 2000]);
+        expect(tab.status()).toEqual(ready(START + 2000));
+        expect(await tab.store.state()).toEqual({ syncedAt: START + 2000, held: null });
+      }),
+  );
+
+  it('22j. poke で引き取っている最中の retry は、その引き取りの待ち（pokeDelayMs）のあとに、待ちを見ない1回りをする', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const a = await waiting(rig, storage, 'busy');
+      const b = rig.tab(storage, { shown: false });
+      b.runner.start();
+      await rig.advance(1000);
+      a.shown = false;
+      b.shown = true;
+      b.runner.poke();
+      b.runner.retry();
+      await rig.advance(T.pokeDelayMs - 1);
+      expect(rig.net.from(b)).toEqual([]);
+      await rig.advance(1);
+      expect(rig.net.from(b).map((call) => call.at)).toEqual([START + 1000 + T.pokeDelayMs]);
+      expect(b.status()).toEqual(ready(START + 1000 + T.pokeDelayMs));
+      expect(a.status()).toEqual({ state: 'standby' });
+      expect(storage.locks.takes).toBe(2);
+    }));
+});
+
+describe('同期を回す仕掛け：同じ要求を、1回は出し直す理由（タブを1つにする仕掛けが無い環境の入れ違い）', () => {
+  it('19h. 全部を受け取り直している途中で、もう1つの仕掛けが、受け取り直しを最初に戻しても（同じ要求が2回続く）、止まらずに、最後まで受け取る', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const direct = webLocksHold('eliterundb-sync', null);
+      const a = rig.tab(storage, { hold: direct });
+      // 同じ保存を開いた、もう1つのタブ（回さずに、入れ物だけを使う）。
+      const b = rig.tab(storage, { hold: direct });
+      // a の 3 往復めの要求を作る直前に、b が、同じ台帳で1往復した（掃除した番号が、受け取った番号より先、という答え）。
+      const noop = async (): Promise<void> => {};
+      a.before.outgoing.push(noop, noop, async () =>
+        rig.track(
+          (async () => {
+            const request = await b.store.outgoing(true);
+            const body = { status: 'ok', epoch: 'e1', purged: 10, cursor: 6, more: true, results: [], rows: [] };
+            expect(await b.store.incoming(request, body, rig.clock.now())).toEqual({ signals: [], used: true, more: true });
+          })(),
+        ),
+      );
+      let asked = 0;
+      rig.net.always = (request) => {
+        asked += 1;
+        if (asked === 1) return { type: 'answer', body: { status: 'resync', epoch: 'e1', why: 'epoch', restoredAt: 0, held: [] } };
+        return { type: 'answer', body: { status: 'ok', epoch: 'e1', purged: 0, cursor: request.cursor + 5, more: asked < 5, results: [], rows: [] } };
+      };
+      a.runner.start();
+      await rig.advance(0);
+      const asks = rig.net.from(a).map((call) => [call.request.epoch, call.request.cursor, call.request.full]);
+      // 2 往復めと 3 往復めが、同じ要求（b が、受け取り直しを、最初に戻した）。1回は出し直すので、続きを受け取れる。
+      expect(asks.slice(1)).toEqual([
+        ['e1', 0, true],
+        ['e1', 0, true],
+        ['e1', 5, true],
+        ['e1', 10, true],
+      ]);
+      expect(a.stuck()).toEqual([]);
+      expect(a.status()).toEqual(ready(START));
+      expect(await a.meta()).toMatchObject({ full: false, cursor: 15 });
+    }));
 });
 
 describe('同期を回す仕掛け：つなぎ方', () => {

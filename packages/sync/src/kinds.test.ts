@@ -6,6 +6,7 @@ import {
   epochMsSchema,
   fetchedWishSchema,
   gameUidSchema,
+  mergeWishPools,
   ownedCharacterSchema,
   referenceSegmentSchema,
   routeDraftSchema,
@@ -13,12 +14,33 @@ import {
   routeVersionSchema,
   runDateOf,
   runSchema,
+  wishPoolSchema,
+  type ArtifactScan,
+  type CharacterEquipment,
+  type EnteredArtifact,
   type FetchedWish,
+  type OwnedCharacter,
+  type ReferenceSegment,
+  type Route,
+  type RouteDraft,
+  type RouteVersion,
+  type Run,
   type WishPool,
 } from '@eliterundb/domain';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { JsonObject } from './json.ts';
-import { ARTIFACT_SCAN_ID, SYNC_KINDS, kindOf } from './kinds.ts';
+import {
+  ARTIFACT_SCAN_ID,
+  SYNC_KINDS,
+  kindOf,
+  merged,
+  observed,
+  written,
+  type SyncKind,
+  type SyncKindName,
+  type SyncValues,
+  type Typed,
+} from './kinds.ts';
 import type { MemoryDevice } from './memory.ts';
 import { alive, effects, exchange, item, lost, newWorld, settleAll, stored, write, type World } from './testing.ts';
 
@@ -266,5 +288,62 @@ describe('種類ごとの決まりが、本物の形で働く', () => {
     expect(stored(world.server)['wishPool/character']).toEqual(json(secondPull));
     expect(lost(world, 1)).toMatchObject([{ kind: 'wishPool', id: 'character', whole: true }]);
     expect(device(world, 1).items.get('wishPool/character')).toMatchObject({ dirty: [], rejected: null });
+  });
+});
+
+describe('種類の値の型（SyncKindName・SyncValues）', () => {
+  it('種類の名前は、SYNC_KINDS の名前だけ', () => {
+    expectTypeOf<SyncKindName>().toEqualTypeOf<
+      | 'routeVersion'
+      | 'route'
+      | 'routeDraft'
+      | 'run'
+      | 'referenceSegment'
+      | 'enteredArtifact'
+      | 'ownedCharacter'
+      | 'characterEquipment'
+      | 'artifactScan'
+      | 'wishPool'
+    >();
+    expectTypeOf<keyof SyncValues>().toEqualTypeOf<SyncKindName>();
+    const names: readonly SyncKindName[] = SAMPLES.map(([name]) => name);
+    expect([...names].sort()).toEqual(Object.keys(SYNC_KINDS).sort());
+  });
+
+  it('種類の名前 → 1件の値の型は、@eliterundb/domain の型と同じ', () => {
+    expectTypeOf<SyncValues['routeVersion']>().toEqualTypeOf<RouteVersion>();
+    expectTypeOf<SyncValues['route']>().toEqualTypeOf<Route>();
+    expectTypeOf<SyncValues['routeDraft']>().toEqualTypeOf<RouteDraft>();
+    expectTypeOf<SyncValues['run']>().toEqualTypeOf<Run>();
+    expectTypeOf<SyncValues['referenceSegment']>().toEqualTypeOf<ReferenceSegment>();
+    expectTypeOf<SyncValues['enteredArtifact']>().toEqualTypeOf<EnteredArtifact>();
+    expectTypeOf<SyncValues['ownedCharacter']>().toEqualTypeOf<OwnedCharacter>();
+    expectTypeOf<SyncValues['characterEquipment']>().toEqualTypeOf<CharacterEquipment>();
+    expectTypeOf<SyncValues['artifactScan']>().toEqualTypeOf<ArtifactScan>();
+    expectTypeOf<SyncValues['wishPool']>().toEqualTypeOf<WishPool>();
+    // ほかの種類の型とは、違う（どれも any・unknown になっていない）。
+    expectTypeOf<SyncValues['route']>().not.toEqualTypeOf<Run>();
+    expectTypeOf<SyncValues['run']>().not.toBeAny();
+    expectTypeOf<SyncValues['run']>().not.toBeUnknown();
+    expectTypeOf<SyncValues['wishPool']>().not.toBeNever();
+  });
+
+  it('作り手は、種類（SyncKind）に、値の型の印（Typed）を付けて返す。印は、型の上だけ（実行時には、無い）', () => {
+    expectTypeOf(written(routeSchema, (route) => route.id, 'fields')).toEqualTypeOf<SyncKind & Typed<Route>>();
+    expectTypeOf(observed(ownedCharacterSchema, (owned) => owned.character, () => true)).toEqualTypeOf<SyncKind & Typed<OwnedCharacter>>();
+    expectTypeOf(merged(wishPoolSchema, (pool) => pool.pool, mergeWishPools)).toEqualTypeOf<SyncKind & Typed<WishPool>>();
+    expectTypeOf(SYNC_KINDS.run).toExtend<SyncKind>();
+    expectTypeOf(SYNC_KINDS.run).toExtend<Typed<Run>>();
+    expectTypeOf(SYNC_KINDS.run).not.toExtend<Typed<Route>>();
+    const keys: Record<SyncKind['rule'], string[]> = {
+      fields: ['idOf', 'rule'],
+      frozen: ['idOf', 'rule'],
+      observed: ['idOf', 'isImport', 'replaces', 'rule'],
+      merged: ['idOf', 'merge', 'rule'],
+    };
+    for (const [name, kind] of Object.entries(SYNC_KINDS)) {
+      expect(Object.keys(kind).sort(), name).toEqual(keys[kind.rule]);
+      expect('__value' in kind, name).toBe(false);
+    }
   });
 });
