@@ -313,6 +313,24 @@ class Bench {
     expect(await held(device)).toEqual(expected(device.model));
   }
 
+  /** 端末 `from` の保存を、そのまま、端末 `to` に写す（名前も、送りの番号も、同じになる）。 */
+  async copy(from: number, to: number): Promise<void> {
+    const source = this.devices[from] as Device;
+    (this.devices[to] as Device).db.close();
+    const factory = new IDBFactory();
+    const probe: Probe = { watching: false, reads: [], failWrites: null };
+    const db = open(factory, probe);
+    await db.items.bulkPut(await source.db.items.toArray());
+    await db.ledger.bulkPut(await source.db.ledger.toArray());
+    await db.trash.bulkPut(await source.db.trash.toArray());
+    await db.stash.bulkPut(await source.db.stash.toArray());
+    await db.notices.bulkPut(await source.db.notices.toArray());
+    const store = new DeviceStore(db, { kinds: TEST_KINDS, newName: () => source.name });
+    const copied: Device = { name: source.name, factory, probe, db, store, model: source.model };
+    this.devices[to] = copied;
+    expect(await held(copied)).toEqual(expected(source.model));
+  }
+
   close(): void {
     for (const device of this.devices) device.db.close();
   }
@@ -539,6 +557,47 @@ describe('同期の入れ物（端末）', () => {
     const answers = trace.flatMap((entry) => (entry.op === 'incoming' && entry.device === 0 ? [entry.response] : []));
     expect(answers).toContainEqual(expect.objectContaining({ status: 'resync', why: 'epoch', held: [true] }));
     (await replayed(trace, 2)).close();
+  });
+
+  it('「サーバーにあった」と覚える1件を入れてから、土台を下げる（同じ保存の写しがあって、サーバーが2回戻る筋）', async () => {
+    const world = newWorld(2, TEST_KINDS, ROOMY, true);
+    const x = (): DeviceItem | undefined => (world.devices[0] as MemoryDevice).items.get(itemKey('note', 'x'));
+    write(world, 0, 'note', N('w'), 'w');
+    exchange(world, 0);
+    const first = world.server;
+    write(world, 0, 'note', N('x'), 'x');
+    exchange(world, 0);
+    // ここで、端末0の保存を、端末1に写す（名前も、送りの番号も、同じ）。
+    const copiedAt = (world.trace ?? []).length;
+    world.devices[1] = world.devices[0] as MemoryDevice;
+    // 写しが、x を直して送る（番号 3）。サーバーは、この送りを覚える。
+    write(world, 1, 'note', N('x', { title: 'q' }), 'x');
+    exchange(world, 1);
+    const second = world.server;
+    // サーバーを、x の無い時点に戻す。端末0は、x の土台を下げる（サーバーには無いものとして、送り直す）。
+    restore(world, first);
+    exchange(world, 0);
+    for (let round = 0; round < 3 && (world.devices[0] as MemoryDevice).meta.full; round++) exchange(world, 0);
+    expect(x()).toMatchObject({ seq: 1, known: false });
+    // 端末0が、x を送る（番号 3。写しの送りと、同じ番号・同じ並び）。返事は、届かない。
+    exchange(world, 0, 'response');
+    expect((world.devices[0] as MemoryDevice).meta.pending).toMatchObject({ batch: 3, changes: [{ op: 'put', kind: 'note', id: 'x' }] });
+    // サーバーを、写しの送りを覚えている時点に戻す。端末0の世代を、サーバーは知らないので、同じと言える番号は 0。
+    restore(world, second);
+    expect(exchange(world, 0)).toMatchObject({ status: 'resync', why: 'epoch', restoredAt: 0, held: [true] });
+    // 「サーバーにあった」と覚えてから、土台を下げるので、覚えは、また外れる（順が逆だと、番号 1・覚えたまま、になる）。
+    expect(x()).toMatchObject({ seq: 0, known: false });
+
+    const trace = world.trace ?? [];
+    const bench = new Bench(2);
+    try {
+      await bench.replay(trace.slice(0, copiedAt), '写す前');
+      await bench.copy(0, 1);
+      await bench.replay(trace.slice(copiedAt), '写したあと');
+      expect(bench.counts['status:resync']).toBe(2);
+    } finally {
+      bench.close();
+    }
   });
 
   it('受け取りでは、答えに出てこない1件を読まない', async () => {
