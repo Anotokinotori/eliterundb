@@ -10,7 +10,7 @@ import { type ApiFeature, REFUSALS } from '@eliterundb/api-contract';
 import { createMiddleware } from 'hono/factory';
 import { type HaltBindings, haltedAs, haltOf, type Open } from './halt.ts';
 import { refusal } from './refuse.ts';
-import { count, resultOf, type UsageBindings } from './usage.ts';
+import { count, resultOf, type UsageBindings, type UsageResult } from './usage.ts';
 
 /** 道が、入口で名乗るもの。 */
 export type Entry = {
@@ -30,26 +30,34 @@ export function entry(declared: Entry) {
   const gate = createMiddleware<{ Bindings: HaltBindings & UsageBindings }>(async (c, next) => {
     const started = Date.now();
     ENTERED.add(c.req.raw);
-    const halted = haltedAs(haltOf(c.env), declared);
-    if (halted !== null) {
-      count(c.env, declared.feature, 'halted', REFUSALS[halted], 0);
-      return refusal(halted);
-    }
-    const sent = { origin: c.req.header('origin') ?? null, site: c.req.header('sec-fetch-site') ?? null };
-    if (!fromOwnPage(c.req.method, c.req.url, sent)) {
-      count(c.env, declared.feature, 'refused', REFUSALS['cross-origin'], 0);
-      return refusal('cross-origin');
-    }
-    let answered = false;
+    // 数えるのは、ここを出る所の、1か所だけ（どこから出ても、1点。断る所を足しても、数え忘れない）。
+    // 途中で落ちたときは、初めの値（failed・500）のまま、数える。待った時間は、道へ渡したあとだけ、測る。
+    let result: UsageResult = 'failed';
+    let status: number = REFUSALS.failed;
+    let handed = false;
     try {
+      const halted = haltedAs(haltOf(c.env), declared);
+      if (halted !== null) {
+        result = 'halted';
+        status = REFUSALS[halted];
+        return refusal(halted);
+      }
+      const sent = { origin: c.req.header('origin') ?? null, site: c.req.header('sec-fetch-site') ?? null };
+      if (!fromOwnPage(c.req.method, c.req.url, sent)) {
+        result = 'refused';
+        status = REFUSALS['cross-origin'];
+        return refusal('cross-origin');
+      }
+      handed = true;
       await next();
-      answered = true;
-    } finally {
       // 道が Error を投げたときは、落ちたときの受け止めの答えが置かれて、ここへ、ふつうに戻る（`c.error` が付く）。
       // そのときの結果は、受け止めの答えの番号によらず、`failed`（番号は、受け止めの答えのもの）。
-      // Error でない値を投げたときは、投げたまま、ここを通る（答えは、Worker の入口が作る。状態 500）。
-      const status = answered && c.finalized ? c.res.status : REFUSALS.failed;
-      count(c.env, declared.feature, answered && c.error === undefined ? resultOf(status) : 'failed', status, Math.max(0, Date.now() - started));
+      // Error でない値を投げたときは、投げたまま、ここを飛ばす（答えは、Worker の入口が作る。状態 500）。
+      // 道が、答えを置かなかったときも、番号は 500（そのあと、振り分けが、落ちたときの受け止めへ回す）。
+      if (c.finalized) status = c.res.status;
+      if (c.error === undefined) result = resultOf(status);
+    } finally {
+      count(c.env, declared.feature, result, status, handed ? Math.max(0, Date.now() - started) : 0);
     }
   });
   DECLARED.set(gate, declared);

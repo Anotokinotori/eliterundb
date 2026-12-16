@@ -466,6 +466,10 @@ describe('数える（entry。DK-0066）', () => {
       await scheduler.wait(5);
       return c.json({ ran: 'sleep' });
     })
+    .get('/forgot', entry({ feature: 'health' }), async () => {
+      // 答えを返さず、次へも渡さない（道の作り間違い。振り分けが、落ちたときの受け止めへ回す）。
+      await Promise.resolve();
+    })
     .notFound(() => refusal('not-found'))
     .onError((error) => {
       reportFailure(error);
@@ -547,6 +551,7 @@ describe('数える（entry。DK-0066）', () => {
     // 落ちた。
     { name: '道が Error を投げた', path: '/throw', result: 'failed', status: 500 },
     { name: '道が、自分で failed を返した', path: '/gave-up', result: 'failed', status: 500 },
+    { name: '道が、答えを返さなかった（次へも、渡さない）', path: '/forgot', result: 'failed', status: 500 },
     // 待った時間。
     { name: '道が待った', path: '/wait', result: 'ok', status: 200, waited: 250 },
     { name: '道が待ってから断った', path: '/wait-refuse', result: 'refused', status: 400, waited: 15 },
@@ -574,6 +579,26 @@ describe('数える（entry。DK-0066）', () => {
       now = 1_800_000_000_000;
       await expect(app.request(`${HERE}/throw-value`, {}, envOf(undefined, sink, points)), sink).rejects.toBe(MARK);
       expect(points, sink).toStrictEqual(sink === 'record' ? [{ indexes: ['health'], blobs: ['failed', '500'], doubles: [30] }] : []);
+    }
+  });
+
+  test('止める切り替えを読む所で落ちても、1点（failed・500。待った時間は、時計がどう進んでも 0）。入口は、通った、と覚える', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    step = 1000;
+    // 載せた先の値は、読んでも投げない。作り物の値で、入口の、どこから出ても1点であることを見る。
+    const values: readonly unknown[] = [new Error(MARK), MARK];
+    for (const thrown of values) {
+      const points: Point[] = [];
+      const env = Object.defineProperty(envOf(undefined, 'record', points) ?? {}, 'HALT', {
+        get() {
+          throw thrown;
+        },
+      });
+      const request = new Request(`${HERE}/ok`);
+      if (thrown instanceof Error) expect((await app.request(request, undefined, env)).status).toBe(500);
+      else await expect(app.request(request, undefined, env)).rejects.toBe(MARK);
+      expect(points).toStrictEqual([{ indexes: ['health'], blobs: ['failed', '500'], doubles: [0] }]);
+      expect(passedEntry(request)).toBe(true);
     }
   });
 
