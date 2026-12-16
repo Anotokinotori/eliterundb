@@ -34,6 +34,7 @@ import {
   type SyncKinds,
   type SyncRequest,
 } from '@eliterundb/sync';
+import type { EntityTable } from 'dexie';
 import {
   LEDGER,
   STATE,
@@ -72,6 +73,38 @@ export interface Received {
 export type SyncState = Omit<StateRow, 'name'>;
 
 const NO_STATE: SyncState = { syncedAt: null, held: null };
+
+/**
+ * ごみ箱・退避・知らせを、残す期間と、行の数（表ごと。DK-0060。どちらも、根拠の無い決め）。
+ * 行を足すたびに、その表の、期間を過ぎた行と、数を超えた古い行を、消す。
+ * 数は、まとめて消したものを、戻せなくしないように、大きく取る（止まらない書き込みで、保存が膨らむのを、止めるためだけの上限）。
+ */
+export const KEEPING = { ms: 30 * 24 * 60 * 60_000, rows: 5_000 } as const;
+
+/**
+ * ごみ箱・退避から、戻した結果。
+ * - `done`：戻して、その行を消した。
+ * - `missing`：その行は、もう無い（戻した・捨てた・期間を過ぎて消えた）。
+ * - `unreadable`：中身が、今の種類の形に合わない（種類が無くなった・形が変わった）。行は、残す。
+ * - `absent`：負けた項目だけの退避で、重ねる相手の1件が、今は無い（消してある）。行は、残す。
+ */
+export type Restored = 'done' | 'missing' | 'unreadable' | 'absent';
+
+/** 表の、期間を過ぎた行と、数を超えた古い行を、消す。その表を書ける書き込みの中から、呼ぶ。 */
+async function trim<Row extends { readonly n: number; readonly at: number }>(
+  table: EntityTable<Row, 'n'>,
+  now: number,
+): Promise<void> {
+  // 期間を過ぎた行（入れた時刻の索引で引く。中身は、読まない）。
+  const old = await table
+    .where('at')
+    .below(now - KEEPING.ms)
+    .primaryKeys();
+  if (old.length > 0) await table.bulkDelete(old);
+  // 数を超えた分は、入った順（`n`）の、古い方から。
+  const over = (await table.count()) - KEEPING.rows;
+  if (over > 0) await table.bulkDelete(await table.toCollection().limit(over).primaryKeys());
+}
 
 /** 消す1件の名前（`itemKey`）を、主キーに戻す。種類の名前は `/` を含まないので、最初の `/` で分けられる。 */
 function keyOf(key: string): ItemKey {
@@ -146,7 +179,7 @@ export class DeviceStore {
     if (put.length > 0) await this.#db.items.bulkPut(put.map(toRow));
   }
 
-  /** ごみ箱・退避・知らせを、入った順に、表へ足す。保存しないもの（`SyncSignal`）は、`signals` に足す。 */
+  /** ごみ箱・退避・知らせを、入った順に、表へ足す（足した表は、古い行を片付ける）。保存しないもの（`SyncSignal`）は、`signals` に足す。 */
   async #keep(effects: readonly DeviceEffect[], at: number, signals: SyncSignal[]): Promise<void> {
     const trash: Omit<TrashRow, 'n'>[] = [];
     const stash: Omit<StashRow, 'n'>[] = [];
@@ -172,9 +205,18 @@ export class DeviceStore {
           signals.push(effect.type);
       }
     }
-    if (trash.length > 0) await this.#db.trash.bulkAdd(trash);
-    if (stash.length > 0) await this.#db.stash.bulkAdd(stash);
-    if (notices.length > 0) await this.#db.notices.bulkAdd(notices);
+    if (trash.length > 0) {
+      await this.#db.trash.bulkAdd(trash);
+      await trim(this.#db.trash, at);
+    }
+    if (stash.length > 0) {
+      await this.#db.stash.bulkAdd(stash);
+      await trim(this.#db.stash, at);
+    }
+    if (notices.length > 0) {
+      await this.#db.notices.bulkAdd(notices);
+      await trim(this.#db.notices, at);
+    }
   }
 
   /**
@@ -223,6 +265,89 @@ export class DeviceStore {
       return step.item !== before;
     });
     if (wrote) this.#changed();
+  }
+
+  /**
+   * 戻す値を、今の種類の形の確かめに通して、手元で書いたものとして、書く（`edit` と同じ決まり）。合わなければ、何もせずに null。
+   * 今の値が、生きていて、書き換わるなら、その値を、退避に残す（戻したことを、やり直せるように）。書いたかどうかを、返す。
+   * 1件と、退避を書ける書き込みの中から、呼ぶ。
+   */
+  async #bring(kind: string, id: string, value: JsonObject, now: number): Promise<boolean | null> {
+    const rule = kindOf(this.#kinds, kind);
+    if (rule === undefined || rule.idOf(value) !== id) return null;
+    const row = await this.#db.items.get([kind, id]);
+    const before = row === undefined ? undefined : fromRow(row);
+    const after = writeLocal(rule, before, kind, id, value);
+    if (after === before) return false;
+    await this.#save([[itemKey(kind, id), after]]);
+    if (before !== undefined && before.value !== null) {
+      await this.#db.stash.add({ kind, id, value: before.value, whole: true, why: 'restored', at: now });
+      await trim(this.#db.stash, now);
+    }
+    return true;
+  }
+
+  /**
+   * ごみ箱の1行を、戻す（`n` は、その行の番号。`now` は、書き換わる値を、退避に入れる時刻）。
+   * 消してある1件は、消したのを、取り消す。同じ ID の1件が、もう一度作られていたら、その値は、退避に残して、書き換える。
+   */
+  async restoreTrash(n: number, now: number): Promise<Restored> {
+    const db = this.#db;
+    let wrote = false;
+    const result = await db.transaction('rw', [db.items, db.trash, db.stash], async (): Promise<Restored> => {
+      const row = await db.trash.get(n);
+      if (row === undefined) return 'missing';
+      const brought = await this.#bring(row.kind, row.id, row.value, now);
+      if (brought === null) return 'unreadable';
+      wrote = brought;
+      await db.trash.delete(n);
+      return 'done';
+    });
+    if (wrote) this.#changed();
+    return result;
+  }
+
+  /**
+   * 退避の1行を、戻す。丸ごとの退避（`whole`）は、その値に、書き換える。負けた項目だけの退避は、今の値に、その項目を重ねる。
+   * 書き換わる前の値は、退避に残す。
+   */
+  async restoreStash(n: number, now: number): Promise<Restored> {
+    const db = this.#db;
+    let wrote = false;
+    const result = await db.transaction('rw', [db.items, db.stash], async (): Promise<Restored> => {
+      const row = await db.stash.get(n);
+      if (row === undefined) return 'missing';
+      // 種類が、もう無いなら、重ねる相手を見る前に、読めない、と返す（`absent` は、先に、ごみ箱から戻せば、戻せるときだけ）。
+      if (kindOf(this.#kinds, row.kind) === undefined) return 'unreadable';
+      let value = row.value;
+      if (!row.whole) {
+        const current = await db.items.get([row.kind, row.id]);
+        if (current === undefined || current.value === null) return 'absent';
+        value = { ...current.value, ...row.value };
+      }
+      const brought = await this.#bring(row.kind, row.id, value, now);
+      if (brought === null) return 'unreadable';
+      wrote = brought;
+      await db.stash.delete(n);
+      return 'done';
+    });
+    if (wrote) this.#changed();
+    return result;
+  }
+
+  /** ごみ箱・退避・知らせの1行を、捨てる（戻さずに、消す）。無ければ、何もしない。 */
+  async discard(from: 'trash' | 'stash' | 'notices', n: number): Promise<void> {
+    await this.#db[from].delete(n);
+  }
+
+  /** ごみ箱・退避・知らせの、古い行を消す（`KEEPING`）。行を足すたびに、その表は、片付けるので、足さないあいだの分を、片付けたいときに、呼ぶ。 */
+  async tidy(now: number): Promise<void> {
+    const db = this.#db;
+    await db.transaction('rw', [db.trash, db.stash, db.notices], async () => {
+      await trim(db.trash, now);
+      await trim(db.stash, now);
+      await trim(db.notices, now);
+    });
   }
 
   /** 回す仕掛けの覚えを、読む（まだ無ければ、どちらも null）。 */

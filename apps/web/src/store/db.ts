@@ -48,7 +48,8 @@ type EffectRow<T extends 'trash' | 'stash' | 'notice'> = Omit<Extract<DeviceEffe
   readonly at: number;
 };
 export type TrashRow = EffectRow<'trash'>;
-export type StashRow = EffectRow<'stash'>;
+/** 退避の行。`why` の `restored` は、端末の入れ物だけが入れる（戻したことで、書き換わる前の値。DK-0060）。 */
+export type StashRow = Omit<EffectRow<'stash'>, 'why'> & { readonly why: EffectRow<'stash'>['why'] | 'restored' };
 export type NoticeRow = EffectRow<'notice'>;
 
 /** 1件の行を、主キーで引く形。 */
@@ -69,6 +70,76 @@ export function fromRow(row: ItemRow): DeviceItem {
   return item;
 }
 
+/**
+ * この端末の保存は、もう、新しい版のコードが、作り替えている（このタブのコードは、古い）。読み書きしない。読み込み直せば、直る（DK-0061）。
+ * 読み書きの失敗（Dexie の `DatabaseClosedError`）の `inner` に入る。`open()` を、じかに呼べば、これが、そのまま返る。
+ * 保存には、触らない（開く前に、断る）。
+ */
+export class NewerStoreError extends Error {
+  constructor() {
+    super('The local store was upgraded by newer code. Reload to continue.');
+    this.name = 'NewerStoreError';
+  }
+}
+
+/**
+ * この保存が、このタブでは、もう使えなくなった理由（どれも、読み込み直せば、直る。DK-0061）。
+ * - `upgraded`：ほかのタブ（新しい版のコード）が、保存の版を上げる。
+ * - `deleted`：ほかのタブが、保存を、丸ごと消す（`wipe`）。
+ * - `newer`：開いてみたら、保存の版が、このコードの知っている版より、新しかった。
+ */
+export type Displaced = 'upgraded' | 'deleted' | 'newer';
+
+/** 端末の保存を作るときに、渡すもの。 */
+export interface LocalDbOptions extends Pick<DexieOptions, 'indexedDB' | 'IDBKeyRange'> {
+  /**
+   * この保存が、このタブでは、もう使えなくなったときに、1回だけ、呼ぶ（このあと、このタブの読み書きは、どれも、失敗する）。
+   * 画面は、回す仕掛けを止めて、読み込み直しを案内する。
+   */
+  readonly displaced?: (why: Displaced) => void;
+}
+
+/**
+ * 表や索引の形を、版を上げずに変えたコードが、前の形の保存を、開こうとした（作る側の誤り。版を上げて、移す手順を足す）。
+ * 保存には、触らない。読み書きの失敗（Dexie の `DatabaseClosedError`）の `inner` に入る。
+ */
+export class SchemaDriftError extends Error {
+  constructor() {
+    super('The local store schema was changed without a new version number.');
+    this.name = 'SchemaDriftError';
+  }
+}
+
+/**
+ * 保存の版が、コードの知っている版より新しいときに、開くのを断る、IndexedDB の入口。
+ *
+ * Dexie は、版を指定して開くのを断られる（保存の方が、新しい）と、版を指定せずに、開き直す。そのまま、古いコードが読み書きし、
+ * 新しい版が外した索引や表があれば、開いたその場で、作り直して、保存の版を上げてしまう。
+ * 版を決めている入れ物が、版を指定せずに開くのは、このときだけなので、その開き方を、開く前に断る（保存には、触らない）。
+ * 接続が、ブラウザに閉じられて、開き直すときも、ここを通る。
+ *
+ * Dexie が開く版は、いつも 10 の倍数（版の数字の 10 倍）。そうでない版で開くのは、保存の形が、コードの形に足りないのを、
+ * Dexie が、その場で直すとき（表や索引を、版を上げずに足した）だけ。直させると、保存の版が、端数になって、次からは、
+ * 同じコードも「新しい版の保存」として、断られる。直させずに、断る（`SchemaDriftError`。作る人の手元で、すぐ分かる）。
+ */
+function refusingNewer(factory: IDBFactory, newer: () => void): IDBFactory {
+  const open = (name: string, version?: number): IDBOpenDBRequest => {
+    if (version === undefined) {
+      newer();
+      throw new NewerStoreError();
+    }
+    if (version % 10 !== 0) throw new SchemaDriftError();
+    return factory.open(name, version);
+  };
+  return new Proxy(factory, {
+    get(target, key): unknown {
+      if (key === 'open') return open;
+      const value: unknown = Reflect.get(target, key, target);
+      return typeof value === 'function' ? (value.bind(target) as unknown) : value;
+    },
+  });
+}
+
 /** 端末の保存の名前。 */
 export const LOCAL_DB_NAME = 'eliterundb';
 
@@ -81,9 +152,24 @@ export class LocalDb extends Dexie {
   declare readonly stash: EntityTable<StashRow, 'n'>;
   declare readonly notices: EntityTable<NoticeRow, 'n'>;
 
-  /** `options` は、試験が、IndexedDB の代わり（`indexedDB`・`IDBKeyRange`）を渡すときに使う。 */
-  constructor(name: string = LOCAL_DB_NAME, options?: Pick<DexieOptions, 'indexedDB' | 'IDBKeyRange'>) {
-    super(name, options);
+  /** `options` の `indexedDB`・`IDBKeyRange` は、試験が、IndexedDB の代わりを渡すときに使う。 */
+  constructor(name: string = LOCAL_DB_NAME, options: LocalDbOptions = {}) {
+    const { displaced, indexedDB: given, ...dexie } = options;
+    let told = false;
+    const tell = (why: Displaced): void => {
+      if (told) return;
+      told = true;
+      try {
+        displaced?.(why);
+      } catch (error) {
+        console.error(error);
+      }
+    };
+    // 試験が渡す作り物も、ブラウザのものも、IndexedDB の入口の形。無ければ（保存が使えない環境）、Dexie に任せる。
+    // （Dexie は、入口に触れない環境では、既定の入口を、null にしている。）
+    const factory = (given ?? Dexie.dependencies.indexedDB) as IDBFactory | null | undefined;
+    const guarded = factory === undefined || factory === null ? {} : { indexedDB: refusingNewer(factory, () => tell('newer')) };
+    super(name, { ...dexie, ...guarded });
     this.version(1).stores({
       items: '[kind+id], unsent, gone',
       ledger: 'name',
@@ -93,5 +179,32 @@ export class LocalDb extends Dexie {
     });
     // 版 2：回す仕掛けの覚えの表を足した（前からある表と、中身は、そのまま）。
     this.version(2).stores({ state: 'name' });
+    // 版 3：ごみ箱・退避・知らせに、入れた時刻の索引を足した（期間を過ぎた行を、中身を読まずに、引く。DK-0060）。
+    this.version(3).stores({
+      trash: '++n, [kind+id], at',
+      stash: '++n, [kind+id], at',
+      notices: '++n, at',
+    });
+    // ほかのタブが、この保存の版を上げる・この保存を消す、と知らされたら、閉じて、自動では、開き直さない（DK-0061）。
+    // Dexie の既定は、閉じたあと、次の呼び出しで、開き直す（古い版のコードのまま、新しい版の保存を、読み書きする。
+    // 消されたあとなら、空の保存を、作り直す）。false を返して、その既定を止める。このあと、このタブの読み書きは、失敗する。
+    // 画面には、`displaced` で知らせる（閉じてから、知らせる）。
+    // 保存の版が、このコードより新しいときは、開く前に、断る（`refusingNewer`）。
+    this.on('versionchange', (event) => {
+      this.close({ disableAutoOpen: true });
+      tell(event.newVersion === null ? 'deleted' : 'upgraded');
+      return false;
+    });
   }
+}
+
+/**
+ * この端末の保存を、丸ごと消す（1件・台帳・ごみ箱・退避・知らせ・回す仕掛けの覚え。DK-0061）。サーバーの写しには、触らない。
+ * - 呼ぶ前に、回す仕掛けを止める（`stop`）。同期している端末は、先に、端末を外す（つないだままだと、次に開いたとき、全部を、受け取り直す）。
+ * - 同じ保存を開いている、ほかのタブは、閉じられて、読み込み直すまで、読み書きできない。
+ *   ほかのタブが、閉じないあいだ（裏で、ブラウザに止められている、など）は、終わらない（`db.on('blocked')` で分かる）。
+ * - 消したあと、渡した `db` は、閉じたまま（続けて使うなら、読み込み直す）。
+ */
+export async function wipe(db: LocalDb): Promise<void> {
+  await db.delete();
 }

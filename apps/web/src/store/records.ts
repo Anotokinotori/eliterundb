@@ -5,11 +5,67 @@
 //   ID は、値から決まる（呼ぶ側は、渡さない）。
 // - 読むときは、確かめ直さない。端末の保存に入っているのは、ここを通った値か、サーバーの答えで、形の確かめを通った値だけ。
 // - 画面が、変わるたびに読み直すには、Dexie の `liveQuery` で、ここの読む関数を包む見込み（試験の環境では、動きを確かめられていない。画面を作るときに、実機で確かめる）。
+// - ごみ箱・退避・知らせも、ここから読む（新しい順）。戻す・捨てるは、入れ物に渡す（DK-0060）。
+// - 1件ごとの、同期の印（届いていない・上限で入らなかった・断られた）も、ここから読む。
 // 何が残り、何が負けるか・いつ送るかは、ここでは決めない（入れ物と、回す仕掛け）。
-import { kindOf, SYNC_KINDS, type Json, type JsonObject, type SyncKindName, type SyncValues } from '@eliterundb/sync';
+import {
+  kindOf,
+  SYNC_KINDS,
+  type InvalidWhy,
+  type Json,
+  type JsonObject,
+  type SyncKindName,
+  type SyncValues,
+} from '@eliterundb/sync';
 import { Dexie } from 'dexie';
-import type { LocalDb } from './db.ts';
-import type { DeviceStore } from './sync-store.ts';
+import type { LocalDb, NoticeRow, StashRow, TrashRow } from './db.ts';
+import type { DeviceStore, Restored } from './sync-store.ts';
+
+/** 入れ物のうち、ここが使う口。 */
+type Store = Pick<DeviceStore, 'edit' | 'erase' | 'restoreTrash' | 'restoreStash' | 'discard'>;
+
+/**
+ * ごみ箱の1行（種類ごとの型つき）。`n` は、その行の番号（戻す・捨てるときに、渡す）。`at` は、入れた時刻。
+ * `why`：`here` ここで消した・`elsewhere` ほかの端末で消された・`gone` 消されていたので、手元の変更ごと入れた。
+ */
+export type TrashEntry = {
+  readonly [Name in SyncKindName]: Omit<TrashRow, 'kind' | 'value'> & { readonly kind: Name; readonly value: SyncValues[Name] };
+}[SyncKindName];
+
+/**
+ * 退避の1行（書き換わる前の値）。`whole` が偽なら、`value` は、書き換わった項目だけ。
+ * `why`：`lost` まだ届いていない手元の値が、負けた・`replaced` 届いていた値が、ほかの端末の変更で書き換わった・
+ * `restored` ごみ箱か退避から戻したことで、書き換わった。
+ */
+export type StashEntry = {
+  readonly [Name in SyncKindName]: Omit<StashRow, 'kind' | 'value' | 'whole'> & { readonly kind: Name } & (
+      | { readonly whole: true; readonly value: SyncValues[Name] }
+      | { readonly whole: false; readonly value: Partial<SyncValues[Name]> }
+    );
+}[SyncKindName];
+
+/** 知らせの1行。`what`：`conflict` 先に変えられていた・`gone` 消されていた・`kept` 消すのを取りやめた・`rejected` サーバーが断った。 */
+export type NoticeEntry = Omit<NoticeRow, 'kind'> & { readonly kind: SyncKindName };
+
+/**
+ * 1件の、同期の印。
+ * - `unsent`：まだ、サーバーに届いていない変更がある（同期していない端末では、書いたものは、どれも真）。
+ * - `over`：保存量の上限で、入らなかった（空きができるまで、送っても、入らない）。
+ * - `rejected`：サーバーが断った理由（本人が直すまで、届かない）。断られていなければ null。
+ */
+export interface RecordMark {
+  readonly unsent: boolean;
+  readonly over: boolean;
+  readonly rejected: InvalidWhy | null;
+}
+
+/** まだ届いていない1件。`removed` が真なら、消したことが、まだ届いていない。 */
+export type PendingEntry = RecordMark & { readonly kind: SyncKindName; readonly id: string; readonly removed: boolean };
+
+// 今の種類の表にある名前か（無くなった種類の行は、一覧に出さない。期間を過ぎれば、消える）。
+function known(row: { readonly kind: string }): boolean {
+  return kindOf(SYNC_KINDS, row.kind) !== undefined;
+}
 
 /** 書こうとした値が、種類の形に合わなかった。 */
 export class InvalidRecordError extends Error {
@@ -30,11 +86,11 @@ function read<Name extends SyncKindName>(value: JsonObject): SyncValues[Name] {
 /** 本人の作業データを、種類ごとの型で、読む・書く。 */
 export class Records {
   readonly #db: LocalDb;
-  readonly #store: Pick<DeviceStore, 'edit' | 'erase'>;
+  readonly #store: Store;
   readonly #now: () => number;
 
-  /** `now` は、消した時刻（ごみ箱に入れた時刻）を決める時計。 */
-  constructor(db: LocalDb, store: Pick<DeviceStore, 'edit' | 'erase'>, now: () => number = () => Date.now()) {
+  /** `now` は、ごみ箱・退避に入れた時刻を決める時計。 */
+  constructor(db: LocalDb, store: Store, now: () => number = () => Date.now()) {
     this.#db = db;
     this.#store = store;
     this.#now = now;
@@ -74,6 +130,61 @@ export class Records {
   /** 1件を消す（中身は、ごみ箱へ）。無ければ、何もしない。 */
   async remove(kind: SyncKindName, id: string): Promise<void> {
     await this.#store.erase(kind, id, this.#now());
+  }
+
+  /** 1件の、同期の印（消してある1件にも、消したことが届くまでは、ある）。端末が、その1件を覚えていなければ、undefined。 */
+  async mark(kind: SyncKindName, id: string): Promise<RecordMark | undefined> {
+    const row = await this.#db.items.get([kind, id]);
+    return row === undefined ? undefined : { unsent: row.dirty.length > 0, over: row.over, rejected: row.rejected };
+  }
+
+  /**
+   * まだ届いていない1件の全部（種類 → ID の順）。同期の様子を見せる画面が、使う。
+   * 届いていない行を、全部読む（同期していない端末では、書いたものの全部になるので、呼ばない。数だけなら、入れ物の `unsent()`）。
+   */
+  async pending(): Promise<PendingEntry[]> {
+    const rows = await this.#db.items.where('unsent').equals(1).toArray();
+    return rows.filter(known).map((row) => ({
+      kind: row.kind as SyncKindName,
+      id: row.id,
+      removed: row.value === null,
+      unsent: true,
+      over: row.over,
+      rejected: row.rejected,
+    }));
+  }
+
+  /** ごみ箱の中身（新しい順）。値は、入れたときの形のまま（読むときは、確かめ直さない。戻すときに、確かめる）。 */
+  async trash(): Promise<TrashEntry[]> {
+    const rows = await this.#db.trash.toCollection().reverse().toArray();
+    return rows.filter(known) as unknown as TrashEntry[];
+  }
+
+  /** 退避の中身（新しい順）。 */
+  async stash(): Promise<StashEntry[]> {
+    const rows = await this.#db.stash.toCollection().reverse().toArray();
+    return rows.filter(known) as unknown as StashEntry[];
+  }
+
+  /** 本人への知らせ（新しい順）。読んだら、`discard` で消す。 */
+  async notices(): Promise<NoticeEntry[]> {
+    const rows = await this.#db.notices.toCollection().reverse().toArray();
+    return rows.filter(known) as unknown as NoticeEntry[];
+  }
+
+  /** ごみ箱の1行を、戻す（`n` は、その行の番号）。書き換わる値があれば、退避に残る。 */
+  async restoreTrash(n: number): Promise<Restored> {
+    return this.#store.restoreTrash(n, this.#now());
+  }
+
+  /** 退避の1行を、戻す。書き換わる前の値は、退避に残る。 */
+  async restoreStash(n: number): Promise<Restored> {
+    return this.#store.restoreStash(n, this.#now());
+  }
+
+  /** ごみ箱・退避・知らせの1行を、捨てる（戻さずに、消す）。 */
+  async discard(from: 'trash' | 'stash' | 'notices', n: number): Promise<void> {
+    await this.#store.discard(from, n);
   }
 }
 

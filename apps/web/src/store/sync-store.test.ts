@@ -8,18 +8,23 @@ import {
   newDeviceMeta,
   newMemoryDevice,
   newMemoryServer,
+  purge,
   readRequest,
   serve,
   type DeviceEffect,
   type DeviceItem,
   type DeviceMeta,
+  type JsonObject,
   type MemoryDevice,
   type MemoryServer,
+  type SyncKind,
+  type SyncKinds,
   type SyncQuota,
   type SyncRequest,
   type SyncResponse,
 } from '@eliterundb/sync';
 import {
+  DAY,
   ROOMY,
   TEST_KINDS,
   exchange,
@@ -29,6 +34,7 @@ import {
   restore,
   scramble,
   settleAll,
+  stored,
   write,
   type Note,
   type Trace,
@@ -36,9 +42,9 @@ import {
 } from '@eliterundb/sync/testing';
 import { Dexie, type DBCore, type DBCoreQuery, type DBCoreTable } from 'dexie';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, type Mock } from 'vitest';
 import { LocalDb, type ItemKey, type ItemRow } from './db.ts';
-import { DeviceStore, type Received, type SyncSignal } from './sync-store.ts';
+import { DeviceStore, KEEPING, type Received, type SyncSignal } from './sync-store.ts';
 
 // 端末の同期の入れ物（IndexedDB）が、模型（`@eliterundb/sync` の `memory.ts`）と同じ結果になることを確かめる（DK-0057）。
 // 模型に行った操作の記録を、端末ごとの入れ物に流して、1手ごとに、持っている中身を見比べる。
@@ -54,8 +60,13 @@ function isDeviceTrace(entry: Trace): entry is DeviceTrace {
   return entry.op === 'edit' || entry.op === 'erase' || entry.op === 'outgoing' || entry.op === 'incoming';
 }
 
-/** 入れ物が読んだもの。`key` は、主キーで引いた。`index` は、索引（主キーなら、空）で、範囲を読んだ。 */
-type Read = { readonly table: string; readonly key: unknown } | { readonly table: string; readonly index: string };
+/**
+ * 入れ物が読んだもの。`key` は、主キーで引いた。`index` は、索引（主キーなら、空）で、範囲を読んだ。
+ * `how` は、範囲で読んだ中身（`values` 行の中身まで・`keys` キーだけ・`count` 数だけ）。
+ */
+type Read =
+  | { readonly table: string; readonly key: unknown }
+  | { readonly table: string; readonly index: string; readonly how: 'values' | 'keys' | 'count' };
 
 /** 試験が、入れ物の読み書きを見る・止める口。 */
 interface Probe {
@@ -64,6 +75,8 @@ interface Probe {
   reads: Read[];
   /** この名前の表への書き込みを、書いたあとで、失敗させる（1回の書き込みが、まるごと取り消されることを見る）。 */
   failWrites: string | null;
+  /** 真のあいだ、書いた表の名前を、書いた順に残す。 */
+  writes?: string[];
 }
 
 function watched(table: DBCoreTable, probe: Probe): DBCoreTable {
@@ -83,23 +96,25 @@ function watched(table: DBCoreTable, probe: Probe): DBCoreTable {
       return table.getMany(req);
     },
     query: (req) => {
-      note({ table: name, index: indexOf(req.query) });
+      note({ table: name, index: indexOf(req.query), how: req.values === true ? 'values' : 'keys' });
       return table.query(req);
     },
     openCursor: (req) => {
-      note({ table: name, index: indexOf(req.query) });
+      note({ table: name, index: indexOf(req.query), how: req.values === true ? 'values' : 'keys' });
       return table.openCursor(req);
     },
     count: (req) => {
-      note({ table: name, index: indexOf(req.query) });
+      note({ table: name, index: indexOf(req.query), how: 'count' });
       return table.count(req);
     },
-    mutate: (req) =>
-      probe.failWrites === name
+    mutate: (req) => {
+      if (probe.watching) probe.writes?.push(name);
+      return probe.failWrites === name
         ? table.mutate(req).then(() => {
             throw new Error(`${name} への書き込みを止めた`);
           })
-        : table.mutate(req),
+        : table.mutate(req);
+    },
   };
 }
 
@@ -124,12 +139,12 @@ interface Device {
   model: MemoryDevice;
 }
 
-function newDevice(index = 0): Device {
+function newDevice(index = 0, kinds: SyncKinds = TEST_KINDS): Device {
   const name = `device-${index}`;
   const factory = new IDBFactory();
   const probe: Probe = { watching: false, reads: [], failWrites: null };
   const db = open(factory, probe);
-  return { name, factory, probe, db, store: new DeviceStore(db, { kinds: TEST_KINDS, newName: () => name }), model: newMemoryDevice(name) };
+  return { name, factory, probe, db, store: new DeviceStore(db, { kinds, newName: () => name }), model: newMemoryDevice(name) };
 }
 
 /** 入れ物を閉じて、開き直す（中身は、IndexedDB に残っている）。 */
@@ -210,19 +225,39 @@ function answerKeys(request: SyncRequest, response: SyncResponse): Set<string> {
   return keys;
 }
 
+/** ごみ箱・退避・知らせの、表の名前。 */
+const KEPT_TABLE = { trash: 'trash', stash: 'stash', notice: 'notices' } as const;
+
+/** 模型が、その手で、ごみ箱・退避・知らせのどれに、行を足したか（表の名前）。 */
+function addedTables(before: MemoryDevice, after: MemoryDevice): Set<string> {
+  return new Set(
+    after.effects
+      .slice(before.effects.length)
+      .flatMap((effect) => (effect.type in KEPT_TABLE ? [KEPT_TABLE[effect.type as keyof typeof KEPT_TABLE]] : [])),
+  );
+}
+
 /**
  * `incoming` が読んだものが、決めた範囲か。合わないものを返す。
  * 読んでよいのは、台帳・答えに出てくる1件・消してある1件（`gone` の印）。全部の1件は、世代が変わったときと、受け取り終えたときだけ。
+ * ごみ箱・退避・知らせは、その手で行を足した表（`added`）だけを、片付けるために、索引で読んでよい
+ * （入れた時刻の範囲・数・主キーの範囲を、キーだけ）。1行を主キーで引く・中身を読む・足していない表を読む、は、だめ。
  */
-function overreads(reads: readonly Read[], answer: ReadonlySet<string>, whole: boolean): string[] {
+function overreads(reads: readonly Read[], answer: ReadonlySet<string>, whole: boolean, added: ReadonlySet<string>): string[] {
   const problems: string[] = [];
+  const kept = new Set<string>(Object.values(KEPT_TABLE));
   for (const read of reads) {
     if (read.table === 'ledger') continue;
-    if (read.table !== 'items') problems.push(`${read.table} を読んだ`);
-    else if ('key' in read) {
-      const [kind, id] = read.key as ItemKey;
-      if (!answer.has(itemKey(kind, id))) problems.push(`答えに無い ${itemKey(kind, id)} を読んだ`);
-    } else if (read.index !== 'gone' && !(read.index === '' && whole)) problems.push(`items を、索引「${read.index}」で読んだ`);
+    if (read.table === 'items') {
+      if ('key' in read) {
+        const [kind, id] = read.key as ItemKey;
+        if (!answer.has(itemKey(kind, id))) problems.push(`答えに無い ${itemKey(kind, id)} を読んだ`);
+      } else if (read.index !== 'gone' && !(read.index === '' && whole)) problems.push(`items を、索引「${read.index}」で読んだ`);
+    } else if (!kept.has(read.table)) problems.push(`${read.table} を読んだ`);
+    else if (!added.has(read.table)) problems.push(`行を足していない ${read.table} を読んだ`);
+    else if ('key' in read) problems.push(`${read.table} の1行を、主キーで引いた`);
+    else if (read.how === 'values') problems.push(`${read.table} の中身を読んだ`);
+    else if (read.index !== 'at' && read.index !== '') problems.push(`${read.table} を、索引「${read.index}」で読んだ`);
   }
   return problems;
 }
@@ -290,7 +325,9 @@ class Bench {
         const received = await device.store.incoming(entry.request, JSON.parse(JSON.stringify(response)), this.#clock);
         device.probe.watching = false;
         expect(received.signals, label).toEqual(signalsOf(before, entry.after));
-        expect(overreads(device.probe.reads, answerKeys(entry.request, response), whole), label).toEqual([]);
+        const added = addedTables(before, entry.after);
+        for (const table of added) this.count(`added:${table}`);
+        expect(overreads(device.probe.reads, answerKeys(entry.request, response), whole, added), label).toEqual([]);
         // 使ったか（模型の台帳が、新しい値に替わったか）と、受け取る続きがあるか（サーバーに続きがある・受け取り直しの途中）も、模型と合う。
         const used = entry.after.meta !== before.meta;
         const further = (response.status === 'ok' || response.status === 'quota') && response.more;
@@ -403,6 +440,10 @@ describe('同期の入れ物（端末）は、模型と同じ結果になる', (
       'outcome:duplicate': 400,
       more: 400,
       whole: 70,
+      // 受け取りで、ごみ箱・退避・知らせに、行を足して、片付けている。
+      'added:trash': 1000,
+      'added:stash': 1500,
+      'added:notices': 500,
     });
   });
 
@@ -416,6 +457,9 @@ describe('同期の入れ物（端末）は、模型と同じ結果になる', (
       'outcome:duplicate': 300,
       more: 250,
       whole: 800,
+      'added:trash': 500,
+      'added:stash': 800,
+      'added:notices': 500,
     });
   });
 
@@ -633,7 +677,7 @@ describe('同期の入れ物（端末）', () => {
       device.probe.watching = true;
       expect(await device.store.outgoing()).toEqual(last.request);
       device.probe.watching = false;
-      expect(device.probe.reads.filter((read) => read.table === 'items')).toEqual([{ table: 'items', index: 'unsent' }]);
+      expect(device.probe.reads.filter((read) => read.table === 'items')).toEqual([{ table: 'items', index: 'unsent', how: 'values' }]);
       expect(await held(device)).toEqual(expected(device.model));
 
       device.probe.reads = [];
@@ -641,10 +685,13 @@ describe('同期の入れ物（端末）', () => {
       await device.store.incoming(last.request, last.response, 5);
       device.probe.watching = false;
       const keys = device.probe.reads.flatMap((read) => ('key' in read && read.table === 'items' ? [read.key] : []));
-      const ranges = device.probe.reads.flatMap((read) => ('index' in read ? [`${read.table}:${read.index}`] : []));
-      // 送った変更（n1・n2）と、返ってきた行（n5）だけを、主キーで引く。範囲で読むのは、消してある1件の印だけ。
+      const ranges = device.probe.reads.flatMap((read) => ('index' in read ? [`${read.table}:${read.index}:${read.how}`] : []));
+      // 送った変更（n1・n2）と、返ってきた行（n5）だけを、主キーで引く。1件の範囲で読むのは、消してある1件の印だけ。
+      // この答えは、退避にだけ行を足す（n5 の、届いていた本文）。退避は、片付けるために、入れた時刻の範囲と、数を、キーだけ読む。
+      expect(last.after.effects.slice(device.model.effects.length).map((effect) => effect.type)).toEqual(['stash']);
       expect(keys.map((key) => (key as ItemKey).join('/')).sort()).toEqual(['note/n1', 'note/n2', 'note/n5']);
-      expect(ranges).toEqual(['items:gone']);
+      expect(ranges).toEqual(['stash:at:keys', 'stash::count', 'items:gone:values']);
+      expect(device.probe.reads.filter((read) => read.table !== 'items' && read.table !== 'ledger' && read.table !== 'stash')).toEqual([]);
       expect(await held(device)).toEqual(expected(last.after));
     } finally {
       bench.close();
@@ -747,17 +794,22 @@ interface Remote {
   quota: SyncQuota;
   /** 1回に返す大きさの目安を、小さくする（ふだんは、undefined）。 */
   pullBytes: number | undefined;
+  /** 種類の表。 */
+  readonly kinds: SyncKinds;
 }
 
-function newRemote(quota: SyncQuota = ROOMY): Remote {
-  return { server: newMemoryServer('e0'), quota, pullBytes: undefined };
+function newRemote(quota: SyncQuota = ROOMY, kinds: SyncKinds = TEST_KINDS): Remote {
+  return { server: newMemoryServer('e0'), quota, pullBytes: undefined, kinds };
 }
+
+/** 模型のサーバーが、答えを作る時刻（消した印の時刻になる）。 */
+const SERVED_AT = 1_800_000_000_000;
 
 /** 要求を、模型のサーバーに渡して、答えの本文を返す（通信に載せたのと同じに、文字にしてから読む）。 */
 function answerOf(remote: Remote, request: SyncRequest): unknown {
   const read = readRequest(JSON.parse(JSON.stringify(request)));
   if (read === null) throw new Error('要求が、形に合わない');
-  const served = serve(TEST_KINDS, remote.server, read, 1_800_000_000_000, remote.quota, remote.pullBytes);
+  const served = serve(remote.kinds, remote.server, read, SERVED_AT, remote.quota, remote.pullBytes);
   remote.server = served.server;
   return JSON.parse(JSON.stringify(served.response));
 }
@@ -1082,63 +1134,948 @@ describe('同期の入れ物（端末）：回す仕掛けの覚え（state・se
   });
 });
 
-describe('端末の保存の版', () => {
-  it('版 1 の形で作って、中身（1件・台帳・ごみ箱）を入れた保存を、今の LocalDb で開き直しても、中身は、そのまま読めて、覚えの表（state）が使える', async () => {
-    // 今の形で、中身を作る（送った1件・消した1件・まだ送っていない1件。台帳と、ごみ箱がある）。
-    const source = newDevice();
-    const remote = newRemote();
-    const tables = ['items', 'ledger', 'trash', 'stash', 'notices'] as const;
-    const factory = new IDBFactory();
-    let old: Dexie | null = null;
-    let db: LocalDb | null = null;
+/** 中身が形に合えば、決まった ID になる種類（ID が、中身によらず決まっている。本物の、聖遺物のスキャンと同じ形）。 */
+function fixedId(kind: SyncKind, id: string): SyncKind {
+  return { ...kind, idOf: (value: JsonObject) => (kind.idOf(value) === null ? null : id) };
+}
+
+/** 戻す試験の種類の表：試験の種類（4つの決まり）に、ID が決まっている種類を足す。 */
+const KINDS: SyncKinds = { ...TEST_KINDS, scan: fixedId(TEST_KINDS.sight, 'scan') };
+
+/** 戻す試験の、種類ごとの値。 */
+interface Case {
+  readonly rule: string;
+  readonly kind: string;
+  readonly id: string;
+  readonly value: JsonObject;
+  /** 同じ ID の、違う値。 */
+  readonly other: JsonObject;
+  /** 消したことが、まだ届かないうちに戻すと、消すのを先に送る（名前が中身で決まる種類は、消してから作り直すと、別のもの）。 */
+  readonly anew: boolean;
+}
+
+const SIGHT = { name: 'x', origin: 'entered', observedAt: 1, level: 1 };
+const SCAN = { name: 'a', origin: 'imported', observedAt: 1, level: 1 };
+const CASES: readonly Case[] = [
+  { rule: 'fields', kind: 'note', id: 'x', value: N('x'), other: N('x', { title: 'other' }), anew: false },
+  { rule: 'frozen', kind: 'seal', id: 's', value: { id: 's', text: 'x' }, other: { id: 's', text: 'y' }, anew: false },
+  { rule: 'observed', kind: 'sight', id: 'x', value: SIGHT, other: { ...SIGHT, level: 2 }, anew: true },
+  { rule: 'merged', kind: 'tally', id: 'p', value: { pool: 'p', owner: 'me', entries: [1] }, other: { pool: 'p', owner: 'me', entries: [1, 2] }, anew: true },
+  { rule: 'ID が決まっている', kind: 'scan', id: 'scan', value: SCAN, other: { ...SCAN, observedAt: 2, level: 2 }, anew: true },
+];
+
+/** 2台の端末と、模型のサーバー。端末0（戻す端末）の `changed` を、数える。 */
+interface Pair {
+  readonly a: Device;
+  readonly b: Device;
+  readonly remote: Remote;
+  readonly changed: Mock<() => void>;
+  readonly close: () => void;
+}
+
+function newPair(kinds: SyncKinds = KINDS): Pair {
+  const a = newDevice(0, kinds);
+  const b = newDevice(1, kinds);
+  const changed = vi.fn<() => void>();
+  a.store = new DeviceStore(a.db, { kinds, newName: () => a.name, changed });
+  return {
+    a,
+    b,
+    remote: newRemote(ROOMY, kinds),
+    changed,
+    close: () => {
+      a.db.close();
+      b.db.close();
+    },
+  };
+}
+
+/** 送るものも、受け取る続きも、無くなるまで往復する。送った変更の種類（put・delete）を、送った順に返す。 */
+async function settleStore(store: DeviceStore, remote: Remote): Promise<string[]> {
+  const sent: string[] = [];
+  for (let round = 0; round < 20; round++) {
+    const { request, received } = await talk(store, remote);
+    sent.push(...request.changes.map((change) => change.op));
+    if (request.changes.length === 0 && !received.more) return sent;
+  }
+  throw new Error('落ち着かない');
+}
+
+/** サーバーの、消した印を、全部掃除する（残す日数を過ぎた）。 */
+function purgeAll(remote: Remote): void {
+  remote.server = purge(remote.server, SERVED_AT + (SYNC_LIMITS.tombstoneDays + 1) * DAY);
+}
+
+/** 入れ物の、生きている1件（名前 → 中身）。 */
+async function aliveIn(db: LocalDb): Promise<Record<string, JsonObject>> {
+  const out: Record<string, JsonObject> = {};
+  for (const row of await db.items.toArray()) if (row.value !== null) out[itemKey(row.kind, row.id)] = row.value;
+  return out;
+}
+
+/** 保存の、表の中身（行のまま）。 */
+async function rowsOf(db: LocalDb): Promise<Record<string, unknown[]>> {
+  return db.transaction('r', [db.ledger, db.items, db.trash, db.stash, db.notices], async () => ({
+    ledger: await db.ledger.toArray(),
+    items: await db.items.toArray(),
+    trash: await db.trash.toArray(),
+    stash: await db.stash.toArray(),
+    notices: await db.notices.toArray(),
+  }));
+}
+
+/** `run` のあいだに、書いた表の名前（書いた順）。 */
+async function writesOf(device: Device, run: () => Promise<unknown>): Promise<string[]> {
+  device.probe.writes = [];
+  device.probe.watching = true;
+  try {
+    await run();
+  } finally {
+    device.probe.watching = false;
+  }
+  return device.probe.writes;
+}
+
+const stripN = <T extends { readonly n: number }>({ n: _n, ...rest }: T): Omit<T, 'n'> => rest;
+
+/** 端末0のごみ箱に、1行が入るまで。 */
+interface Trashing {
+  readonly why: 'here' | 'elsewhere' | 'gone';
+  readonly when: string;
+  /** 端末0のごみ箱に、1行を入れる（そこまでの往復を済ませる）。その行の中身（戻す値）を返す。 */
+  readonly setup: (pair: Pair, c: Case) => Promise<JsonObject>;
+  /** 戻すとき、端末0が、その1件を覚えているか（消した印が掃除されて、忘れていれば、偽）。 */
+  readonly remembered: boolean;
+  /** 戻したあと、最初に送るのが、消すことか（消したことが、まだ届いていない）。 */
+  readonly deletesFirst: (c: Case) => boolean;
+}
+
+const TRASHINGS: readonly Trashing[] = [
+  {
+    why: 'here',
+    when: '消したことが、まだ届いていない',
+    setup: async ({ a }, c) => {
+      await a.store.erase(c.kind, c.id, 10);
+      return c.value;
+    },
+    remembered: true,
+    deletesFirst: (c) => c.anew,
+  },
+  {
+    why: 'here',
+    when: '消したことが、届いたあと',
+    setup: async ({ a, b, remote }, c) => {
+      await a.store.erase(c.kind, c.id, 10);
+      await settleStore(a.store, remote);
+      await drain(b.store, remote);
+      expect(await aliveIn(b.db)).toEqual({});
+      return c.value;
+    },
+    remembered: true,
+    deletesFirst: () => false,
+  },
+  {
+    why: 'here',
+    when: '消した印が、掃除されたあと',
+    setup: async ({ a, b, remote }, c) => {
+      await a.store.erase(c.kind, c.id, 10);
+      await settleStore(a.store, remote);
+      await drain(b.store, remote);
+      purgeAll(remote);
+      await drain(a.store, remote);
+      await drain(b.store, remote);
+      expect(await b.db.items.count()).toBe(0);
+      return c.value;
+    },
+    remembered: false,
+    deletesFirst: () => false,
+  },
+  {
+    why: 'elsewhere',
+    when: 'ほかの端末で消されたのを、受け取ったあと',
+    setup: async ({ a, b, remote }, c) => {
+      await b.store.erase(c.kind, c.id, 10);
+      await settleStore(b.store, remote);
+      await drain(a.store, remote);
+      return c.value;
+    },
+    remembered: true,
+    deletesFirst: () => false,
+  },
+  {
+    why: 'elsewhere',
+    when: '消した印が掃除されてから、全部を受け取り直して、無いと分かった',
+    setup: async ({ a, b, remote }, c) => {
+      await b.store.erase(c.kind, c.id, 10);
+      await settleStore(b.store, remote);
+      purgeAll(remote);
+      const { body } = await talk(a.store, remote);
+      expect(body).toMatchObject({ status: 'resync', why: 'purged' });
+      await drain(a.store, remote);
+      return c.value;
+    },
+    remembered: false,
+    deletesFirst: () => false,
+  },
+  {
+    why: 'gone',
+    when: '手元の変更を送ったら、消されていた',
+    setup: async ({ a, b, remote }, c) => {
+      await b.store.erase(c.kind, c.id, 10);
+      await settleStore(b.store, remote);
+      await a.store.edit(c.kind, c.id, c.other);
+      await settleStore(a.store, remote);
+      expect((await a.db.notices.toArray()).map(stripN)).toEqual([{ kind: c.kind, id: c.id, what: 'gone', at: 5 }]);
+      return c.other;
+    },
+    remembered: true,
+    deletesFirst: () => false,
+  },
+  {
+    why: 'gone',
+    when: '消されていて、消した印も、掃除されたあと',
+    setup: async ({ a, b, remote }, c) => {
+      await b.store.erase(c.kind, c.id, 10);
+      await settleStore(b.store, remote);
+      await a.store.edit(c.kind, c.id, c.other);
+      await settleStore(a.store, remote);
+      purgeAll(remote);
+      await drain(a.store, remote);
+      await drain(b.store, remote);
+      return c.other;
+    },
+    remembered: false,
+    deletesFirst: () => false,
+  },
+];
+
+describe('同期の入れ物（端末）：ごみ箱から戻す', () => {
+  it.each(TRASHINGS.flatMap((trashing) => CASES.map((c) => ({ ...c, trashing, why: trashing.why, when: trashing.when }))))(
+    '$rule の1件を、ごみ箱（$why：$when）から戻すと、手元で書いたものとして送り、サーバーと、もう1台に、戻る',
+    async ({ trashing, ...c }) => {
+      const pair = newPair();
+      const { a, b, remote } = pair;
+      const key = itemKey(c.kind, c.id);
+      try {
+        await a.store.edit(c.kind, c.id, c.value);
+        await settleStore(a.store, remote);
+        await drain(b.store, remote);
+        expect(await aliveIn(b.db)).toEqual({ [key]: c.value });
+        const value = await trashing.setup(pair, c);
+        const [row, ...more] = await a.db.trash.toArray();
+        if (row === undefined) throw new Error('ごみ箱が空');
+        expect(more).toEqual([]);
+        expect(row).toMatchObject({ kind: c.kind, id: c.id, value, why: trashing.why });
+        expect((await a.db.items.get([c.kind, c.id])) !== undefined).toBe(trashing.remembered);
+
+        const calls = pair.changed.mock.calls.length;
+        expect(await a.store.restoreTrash(row.n, 20)).toBe('done');
+        // ごみ箱の行は、消える。書き換わる値は無いので、退避には、入らない。changed は、1回。
+        expect(await a.db.trash.count()).toBe(0);
+        expect(await a.db.stash.count()).toBe(0);
+        expect(pair.changed).toHaveBeenCalledTimes(calls + 1);
+        expect(await aliveIn(a.db)).toEqual({ [key]: value });
+        expect(await a.store.unsent()).toBe(1);
+
+        // 次に送るもの。覚えていない1件は、新しく作ったもの（番号 0）として送る。
+        const put = { op: 'put', kind: c.kind, id: c.id, whole: true, fields: value };
+        const first = trashing.deletesFirst(c)
+          ? { op: 'delete', kind: c.kind, id: c.id }
+          : trashing.remembered
+            ? put
+            : { ...put, base: 0, own: {} };
+        expect((await a.store.outgoing()).changes).toEqual([expect.objectContaining(first)]);
+        expect(await settleStore(a.store, remote)).toEqual(trashing.deletesFirst(c) ? ['delete', 'put'] : ['put']);
+        // サーバーが受けた（断っていない）。
+        expect(await a.store.unsent()).toBe(0);
+        expect(await a.db.items.get([c.kind, c.id])).toMatchObject({ value, rejected: null, over: false, known: true });
+        expect(stored(remote.server)).toEqual({ [key]: value });
+        // もう1台にも、戻る。
+        await drain(b.store, remote);
+        expect(await aliveIn(b.db)).toEqual({ [key]: value });
+        expect(await aliveIn(a.db)).toEqual({ [key]: value });
+      } finally {
+        pair.close();
+      }
+    },
+  );
+
+  it.each(CASES)(
+    '$rule：同じ ID の、生きた1件があれば、その値を、退避に残して（restored）、書き換える。同じ値なら、ごみ箱の行を消すだけ（何も書かず、changed も呼ばない）',
+    async (c) => {
+      const pair = newPair();
+      const { a } = pair;
+      try {
+        await a.store.edit(c.kind, c.id, c.value);
+        await a.store.erase(c.kind, c.id, 10);
+        await a.store.edit(c.kind, c.id, c.other);
+        const [row] = await a.db.trash.toArray();
+        if (row === undefined) throw new Error('ごみ箱が空');
+        const calls = pair.changed.mock.calls.length;
+        expect(await writesOf(a, async () => expect(await a.store.restoreTrash(row.n, 20)).toBe('done'))).toEqual(['items', 'stash', 'trash']);
+        expect(pair.changed).toHaveBeenCalledTimes(calls + 1);
+        expect(await a.db.trash.count()).toBe(0);
+        expect((await a.db.stash.toArray()).map(stripN)).toEqual([{ kind: c.kind, id: c.id, value: c.other, whole: true, why: 'restored', at: 20 }]);
+        expect(await aliveIn(a.db)).toEqual({ [itemKey(c.kind, c.id)]: c.value });
+        expect(await a.store.unsent()).toBe(1);
+
+        // 同じ値の1件がある。
+        await a.store.erase(c.kind, c.id, 30);
+        await a.store.edit(c.kind, c.id, c.value);
+        const [same] = await a.db.trash.toArray();
+        if (same === undefined) throw new Error('ごみ箱が空');
+        const before = await rowsOf(a.db);
+        const quiet = pair.changed.mock.calls.length;
+        expect(await writesOf(a, async () => expect(await a.store.restoreTrash(same.n, 40)).toBe('done'))).toEqual(['trash']);
+        expect(pair.changed).toHaveBeenCalledTimes(quiet);
+        expect(await rowsOf(a.db)).toEqual({ ...before, trash: [] });
+      } finally {
+        pair.close();
+      }
+    },
+  );
+
+  it.each(CASES)('$rule：戻したことで残った退避（restored）を戻すと、戻す前の値に返る（何度でも、やり直せる）', async (c) => {
+    const pair = newPair();
+    const { a } = pair;
+    const key = itemKey(c.kind, c.id);
+    // changed が呼ばれたときには、書き込みは、もう済んでいる。
+    const seen: { inside: boolean; value: Promise<JsonObject | null | undefined> }[] = [];
+    pair.changed.mockImplementation(() => {
+      seen.push({ inside: Boolean(Dexie.currentTransaction as unknown), value: a.db.items.get([c.kind, c.id]).then((row) => row?.value) });
+    });
     try {
-      for (const id of ['a', 'b', 'c']) await source.store.edit('note', id, N(id));
-      await drain(source.store, remote);
-      await source.store.erase('note', 'b', 7);
-      await source.store.edit('note', 'c', N('c', { body: 'changed' }));
-      await source.store.edit('note', 'd', N('d'));
-      const dump = Object.fromEntries(await Promise.all(tables.map(async (name) => [name, await source.db.table(name).toArray()] as const)));
-      expect(dump.items).toHaveLength(4);
-      expect(dump.ledger).toHaveLength(1);
-      expect(dump.trash).toHaveLength(1);
-      const before = await held(source);
-
-      // 同じ中身を、版 1 の形（覚えの表が無い）の保存に入れる。
-      old = new Dexie('test', { indexedDB: factory, IDBKeyRange });
-      old.version(1).stores({
-        items: '[kind+id], unsent, gone',
-        ledger: 'name',
-        trash: '++n, [kind+id]',
-        stash: '++n, [kind+id]',
-        notices: '++n',
-      });
-      for (const name of tables) await old.table(name).bulkAdd(dump[name] ?? []);
-      expect(old.tables.map((table) => table.name).sort()).toEqual(['items', 'ledger', 'notices', 'stash', 'trash']);
-      old.close();
-
-      // 今の LocalDb で、開き直す。
-      db = new LocalDb('test', { indexedDB: factory, IDBKeyRange });
-      await db.open();
-      expect(db.verno).toBe(2);
-      expect(db.tables.map((table) => table.name).sort()).toEqual(['items', 'ledger', 'notices', 'stash', 'state', 'trash']);
-      expect(db.items.schema.indexes.map((index) => index.name).sort()).toEqual(['gone', 'unsent']);
-      for (const name of tables) expect(await db.table(name).toArray()).toEqual(dump[name]);
-      expect(await held({ db, name: source.name })).toEqual(before);
-      const store = new DeviceStore(db, { kinds: TEST_KINDS, newName: () => 'not-used' });
-      // 索引も、そのまま使える。送るものは、まだ送っていない2件（消した b と、書き換えた c）と、新しい d。
-      expect(await store.unsent()).toBe(await source.store.unsent());
-      expect(await store.outgoing()).toEqual(await source.store.outgoing());
-      // 覚えの表は、空で始まり、書ける。
-      expect(await store.state()).toEqual({ syncedAt: null, held: null });
-      await store.settle({ syncedAt: 11, held: { why: 'busy', until: 12 } });
-      expect(await store.state()).toEqual({ syncedAt: 11, held: { why: 'busy', until: 12 } });
-      // 続きの往復も、ふつうに済む。
-      expect((await drain(store, remote)).at(-1)).toBe(false);
-      expect(await store.unsent()).toBe(0);
+      await a.store.edit(c.kind, c.id, c.value);
+      await a.store.erase(c.kind, c.id, 10);
+      await a.store.edit(c.kind, c.id, c.other);
+      seen.length = 0;
+      const [row] = await a.db.trash.toArray();
+      if (row === undefined) throw new Error('ごみ箱が空');
+      expect(await a.store.restoreTrash(row.n, 20)).toBe('done');
+      expect(await a.db.stash.count()).toBe(1);
+      let undo = (await a.db.stash.toArray())[0];
+      const steps: readonly (readonly [number, JsonObject, JsonObject])[] = [
+        [30, c.other, c.value],
+        [40, c.value, c.other],
+        [50, c.other, c.value],
+      ];
+      for (const [index, [now, back, kept]] of steps.entries()) {
+        if (undo === undefined) throw new Error('退避が空');
+        expect(await a.store.restoreStash(undo.n, now)).toBe('done');
+        expect(await aliveIn(a.db)).toEqual({ [key]: back });
+        const stash = await a.db.stash.toArray();
+        expect(stash.map(stripN)).toEqual([{ kind: c.kind, id: c.id, value: kept, whole: true, why: 'restored', at: now }]);
+        expect(seen).toHaveLength(index + 2);
+        undo = stash[0];
+      }
+      expect(await Promise.all(seen.map(async (call) => ({ inside: call.inside, value: await call.value })))).toEqual(
+        [c.value, c.other, c.value, c.other].map((value) => ({ inside: false, value })),
+      );
     } finally {
-      old?.close();
-      db?.close();
-      source.db.close();
+      pair.close();
     }
   });
+
+  it('戻す行が無ければ missing（何も書かない）。戻したあとで、同じ番号を戻しても、missing', async () => {
+    const pair = newPair();
+    const { a } = pair;
+    try {
+      await a.store.edit('note', 'x', N('x'));
+      await a.store.erase('note', 'x', 10);
+      const [row] = await a.db.trash.toArray();
+      if (row === undefined) throw new Error('ごみ箱が空');
+      const before = await rowsOf(a.db);
+      const calls = pair.changed.mock.calls.length;
+      expect(
+        await writesOf(a, async () => {
+          expect(await a.store.restoreTrash(row.n + 1, 20)).toBe('missing');
+          expect(await a.store.restoreStash(1, 20)).toBe('missing');
+        }),
+      ).toEqual([]);
+      expect(await rowsOf(a.db)).toEqual(before);
+      expect(await a.store.restoreTrash(row.n, 20)).toBe('done');
+      expect(await a.store.restoreTrash(row.n, 20)).toBe('missing');
+      expect(pair.changed).toHaveBeenCalledTimes(calls + 1);
+    } finally {
+      pair.close();
+    }
+  });
+
+  const UNREADABLE: readonly (readonly [string, string, string, JsonObject])[] = [
+    ['知らない種類', 'nope', 'x', N('x')],
+    ['種類の表の、親から受け継いだ名前', 'toString', 'x', N('x')],
+    ['形が合わない', 'note', 'x', { id: 'x', title: 1 }],
+    ['ID が違う', 'note', 'x', N('y')],
+    ['ID が決まっている種類で、ID が違う', 'scan', 'other', SCAN],
+    ['項目をまたぐ決まりに合わない', 'range', 'r', { id: 'r', low: 5, high: 1 }],
+  ];
+
+  it.each(UNREADABLE)('戻せない行（%s）は、unreadable。何も書かず、行は残る', async (_name, kind, id, value) => {
+    const pair = newPair();
+    const { a } = pair;
+    try {
+      await a.store.edit('note', 'x', N('x', { title: 'now' }));
+      await a.db.trash.add({ kind, id, value, why: 'here', at: 1 });
+      await a.db.stash.add({ kind, id, value, whole: true, why: 'lost', at: 1 });
+      const [trash] = await a.db.trash.toArray();
+      const [stash] = await a.db.stash.toArray();
+      if (trash === undefined || stash === undefined) throw new Error('行が無い');
+      const before = await rowsOf(a.db);
+      const calls = pair.changed.mock.calls.length;
+      expect(
+        await writesOf(a, async () => {
+          expect(await a.store.restoreTrash(trash.n, 20)).toBe('unreadable');
+          expect(await a.store.restoreStash(stash.n, 20)).toBe('unreadable');
+        }),
+      ).toEqual([]);
+      expect(await rowsOf(a.db)).toEqual(before);
+      expect(pair.changed).toHaveBeenCalledTimes(calls);
+    } finally {
+      pair.close();
+    }
+  });
+
+  it('種類の表から無くなった種類の行は、unreadable（行は残り、その種類が戻れば、戻せる）', async () => {
+    const pair = newPair();
+    const { a } = pair;
+    try {
+      const value = { pool: 'p', owner: 'me', entries: [1] };
+      await a.store.edit('tally', 'p', value);
+      await a.store.erase('tally', 'p', 10);
+      await a.db.stash.add({ kind: 'tally', id: 'q', value: { ...value, pool: 'q' }, whole: true, why: 'lost', at: 1 });
+      const [trash] = await a.db.trash.toArray();
+      const [stash] = await a.db.stash.toArray();
+      if (trash === undefined || stash === undefined) throw new Error('行が無い');
+      const before = await rowsOf(a.db);
+      const { tally: _tally, ...withoutTally } = KINDS;
+      const older = new DeviceStore(a.db, { kinds: withoutTally });
+      expect(await older.restoreTrash(trash.n, 20)).toBe('unreadable');
+      expect(await older.restoreStash(stash.n, 20)).toBe('unreadable');
+      expect(await rowsOf(a.db)).toEqual(before);
+      expect(await a.store.restoreTrash(trash.n, 20)).toBe('done');
+      expect(await a.store.restoreStash(stash.n, 20)).toBe('done');
+      expect(await aliveIn(a.db)).toEqual({ 'tally/p': value, 'tally/q': { ...value, pool: 'q' } });
+    } finally {
+      pair.close();
+    }
+  });
+
+  it('項目だけの退避でも、種類の表に無い種類なら、重ねる相手を見る前に unreadable（相手が無くても、absent ではない）。何も書かず、行は残る', async () => {
+    const pair = newPair();
+    const { a } = pair;
+    try {
+      await a.store.edit('note', 'x', N('x'));
+      await a.db.stash.bulkAdd([
+        { kind: 'note', id: 'x', value: { title: 'mine' }, whole: false, why: 'replaced', at: 1 },
+        { kind: 'note', id: 'none', value: { title: 'never' }, whole: false, why: 'replaced', at: 1 },
+        { kind: 'nope', id: 'none', value: { title: 'never' }, whole: false, why: 'replaced', at: 1 },
+        { kind: 'toString', id: 'none', value: { title: 'never' }, whole: false, why: 'replaced', at: 1 },
+      ]);
+      const [there, none, unknown, inherited] = await a.db.stash.toArray();
+      if (there === undefined || none === undefined || unknown === undefined || inherited === undefined) throw new Error('行が無い');
+      const before = await rowsOf(a.db);
+      const calls = pair.changed.mock.calls.length;
+      const { note: _note, ...withoutNote } = KINDS;
+      const older = new DeviceStore(a.db, { kinds: withoutNote });
+      expect(
+        await writesOf(a, async () => {
+          for (const row of [there, none, unknown, inherited]) expect(await older.restoreStash(row.n, 20)).toBe('unreadable');
+          // 種類の表に、ある種類なら、重ねる相手が無いのは、absent。
+          expect(await a.store.restoreStash(none.n, 20)).toBe('absent');
+          expect(await a.store.restoreStash(unknown.n, 20)).toBe('unreadable');
+          expect(await a.store.restoreStash(inherited.n, 20)).toBe('unreadable');
+        }),
+      ).toEqual([]);
+      expect(await rowsOf(a.db)).toEqual(before);
+      expect(pair.changed).toHaveBeenCalledTimes(calls);
+      // その種類が戻れば、戻せる。
+      expect(await a.store.restoreStash(there.n, 20)).toBe('done');
+      expect(await aliveIn(a.db)).toEqual({ 'note/x': N('x', { title: 'mine' }) });
+    } finally {
+      pair.close();
+    }
+  });
+
+  it('戻す途中で止まったら、1件も、ごみ箱も、退避も変わらず、changed も呼ばない（1件・ごみ箱・退避の、どれで止めても）', async () => {
+    const pair = newPair();
+    const { a } = pair;
+    try {
+      // 戻す先に、同じ ID の、生きた1件がある（1件・退避・ごみ箱の、どれにも書く）。
+      await a.store.edit('note', 'x', N('x'));
+      await a.store.erase('note', 'x', 10);
+      await a.store.edit('note', 'x', N('x', { title: 'now' }));
+      // 消してある1件へ戻す（1件と、ごみ箱に書く）。
+      await a.store.edit('note', 'y', N('y'));
+      await a.store.erase('note', 'y', 11);
+      // 丸ごとの退避と、項目だけの退避。
+      await a.db.stash.bulkAdd([
+        { kind: 'note', id: 'x', value: N('x', { body: 'whole' }), whole: true, why: 'lost', at: 1 },
+        { kind: 'note', id: 'x', value: { body: 'part' }, whole: false, why: 'replaced', at: 2 },
+      ]);
+      const [overX, overY] = await a.db.trash.toArray();
+      const [whole, part] = await a.db.stash.toArray();
+      if (overX === undefined || overY === undefined || whole === undefined || part === undefined) throw new Error('行が無い');
+      const before = await rowsOf(a.db);
+      const calls = pair.changed.mock.calls.length;
+      const attempts: readonly (readonly [string, () => Promise<unknown>])[] = [
+        ['items', () => a.store.restoreTrash(overX.n, 20)],
+        ['stash', () => a.store.restoreTrash(overX.n, 20)],
+        ['trash', () => a.store.restoreTrash(overX.n, 20)],
+        ['items', () => a.store.restoreTrash(overY.n, 20)],
+        ['trash', () => a.store.restoreTrash(overY.n, 20)],
+        ['items', () => a.store.restoreStash(whole.n, 20)],
+        ['stash', () => a.store.restoreStash(whole.n, 20)],
+        ['items', () => a.store.restoreStash(part.n, 20)],
+        ['stash', () => a.store.restoreStash(part.n, 20)],
+      ];
+      for (const [table, attempt] of attempts) {
+        a.probe.failWrites = table;
+        await expect(attempt(), table).rejects.toThrow(`${table} への書き込みを止めた`);
+        expect(await rowsOf(a.db), table).toEqual(before);
+      }
+      a.probe.failWrites = null;
+      expect(pair.changed).toHaveBeenCalledTimes(calls);
+      // 止めていたものを外すと、戻せる。
+      for (const restore of [() => a.store.restoreTrash(overX.n, 20), () => a.store.restoreTrash(overY.n, 20), () => a.store.restoreStash(whole.n, 20), () => a.store.restoreStash(part.n, 20)]) {
+        expect(await restore()).toBe('done');
+      }
+      expect(pair.changed).toHaveBeenCalledTimes(calls + 4);
+      expect(await aliveIn(a.db)).toEqual({ 'note/x': N('x', { body: 'part' }), 'note/y': N('y') });
+    } finally {
+      pair.close();
+    }
+  });
+});
+
+describe('同期の入れ物（端末）：退避から戻す', () => {
+  it('丸ごとの退避（届いていた値が、ほかの端末の変更で書き換わった）を戻すと、その値に書き換えて、送る。書き換わる値は、退避に残る', async () => {
+    const pair = newPair();
+    const { a, b, remote } = pair;
+    try {
+      await a.store.edit('sight', 'x', SIGHT);
+      await settleStore(a.store, remote);
+      await drain(b.store, remote);
+      await b.store.edit('sight', 'x', { ...SIGHT, level: 2 });
+      await settleStore(b.store, remote);
+      await drain(a.store, remote);
+      const [row, ...rest] = await a.db.stash.toArray();
+      if (row === undefined) throw new Error('退避が空');
+      expect(rest).toEqual([]);
+      expect(stripN(row)).toEqual({ kind: 'sight', id: 'x', value: SIGHT, whole: true, why: 'replaced', at: 5 });
+      expect(await a.store.restoreStash(row.n, 20)).toBe('done');
+      expect((await a.db.stash.toArray()).map(stripN)).toEqual([
+        { kind: 'sight', id: 'x', value: { ...SIGHT, level: 2 }, whole: true, why: 'restored', at: 20 },
+      ]);
+      expect((await a.store.outgoing()).changes).toEqual([expect.objectContaining({ op: 'put', kind: 'sight', id: 'x', whole: true, fields: SIGHT })]);
+      await settleStore(a.store, remote);
+      await drain(b.store, remote);
+      expect(stored(remote.server)).toEqual({ 'sight/x': SIGHT });
+      expect(await aliveIn(b.db)).toEqual({ 'sight/x': SIGHT });
+    } finally {
+      pair.close();
+    }
+  });
+
+  it('項目だけの退避は、今の値に、その項目を重ねる（ほかの項目の、あとの変更は、残る）。送るのも、その項目だけ', async () => {
+    const pair = newPair();
+    const { a, b, remote } = pair;
+    try {
+      await a.store.edit('note', 'x', N('x'));
+      await settleStore(a.store, remote);
+      await drain(b.store, remote);
+      await b.store.edit('note', 'x', N('x', { title: 'theirs' }));
+      await settleStore(b.store, remote);
+      await drain(a.store, remote);
+      await b.store.edit('note', 'x', N('x', { title: 'theirs', body: 'later' }));
+      await settleStore(b.store, remote);
+      await drain(a.store, remote);
+      const [title, body] = await a.db.stash.toArray();
+      if (title === undefined || body === undefined) throw new Error('退避が足りない');
+      expect([stripN(title), stripN(body)]).toEqual([
+        { kind: 'note', id: 'x', value: { title: 't' }, whole: false, why: 'replaced', at: 5 },
+        { kind: 'note', id: 'x', value: { body: 'b' }, whole: false, why: 'replaced', at: 5 },
+      ]);
+      expect(await a.store.restoreStash(title.n, 20)).toBe('done');
+      const now = N('x', { title: 't', body: 'later' });
+      expect(await aliveIn(a.db)).toEqual({ 'note/x': now });
+      // 書き換わる前の値は、丸ごと、退避に残る。もう1つの退避は、そのまま。
+      expect((await a.db.stash.toArray()).map(stripN)).toEqual([
+        stripN(body),
+        { kind: 'note', id: 'x', value: N('x', { title: 'theirs', body: 'later' }), whole: true, why: 'restored', at: 20 },
+      ]);
+      expect((await a.store.outgoing()).changes).toEqual([expect.objectContaining({ op: 'put', whole: false, fields: { title: 't' } })]);
+      await settleStore(a.store, remote);
+      await drain(b.store, remote);
+      expect(stored(remote.server)).toEqual({ 'note/x': now });
+      expect(await aliveIn(b.db)).toEqual({ 'note/x': now });
+    } finally {
+      pair.close();
+    }
+  });
+
+  it('項目だけの退避で、重ねる相手が無い・消してあるなら absent。重ねた値が形に合わなければ unreadable。どちらも、何も書かず、行は残る', async () => {
+    const pair = newPair();
+    const { a } = pair;
+    try {
+      await a.store.edit('note', 'x', N('x'));
+      await a.store.erase('note', 'x', 10);
+      await a.store.edit('range', 'r', { id: 'r', low: 0, high: 5 });
+      await a.db.stash.bulkAdd([
+        { kind: 'note', id: 'x', value: { title: 'gone' }, whole: false, why: 'replaced', at: 1 },
+        { kind: 'note', id: 'none', value: { title: 'never' }, whole: false, why: 'replaced', at: 1 },
+        { kind: 'range', id: 'r', value: { low: 9 }, whole: false, why: 'lost', at: 1 },
+        { kind: 'note', id: 'x', value: {}, whole: true, why: 'lost', at: 1 },
+      ]);
+      const [deleted, none, range, empty] = await a.db.stash.toArray();
+      if (deleted === undefined || none === undefined || range === undefined || empty === undefined) throw new Error('行が無い');
+      const before = await rowsOf(a.db);
+      const calls = pair.changed.mock.calls.length;
+      expect(
+        await writesOf(a, async () => {
+          expect(await a.store.restoreStash(deleted.n, 20)).toBe('absent');
+          expect(await a.store.restoreStash(none.n, 20)).toBe('absent');
+          expect(await a.store.restoreStash(range.n, 20)).toBe('unreadable');
+          // 丸ごとの、空の退避は、形に合わない。
+          expect(await a.store.restoreStash(empty.n, 20)).toBe('unreadable');
+        }),
+      ).toEqual([]);
+      expect(await rowsOf(a.db)).toEqual(before);
+      expect(pair.changed).toHaveBeenCalledTimes(calls);
+      // 重ねる相手が戻れば、戻せる。
+      expect(await a.store.restoreTrash((await a.db.trash.toArray())[0]?.n ?? 0, 30)).toBe('done');
+      expect(await a.store.restoreStash(deleted.n, 30)).toBe('done');
+      expect(await aliveIn(a.db)).toMatchObject({ 'note/x': N('x', { title: 'gone' }) });
+    } finally {
+      pair.close();
+    }
+  });
+
+  it('項目の無い、項目だけの退避（{}）は、重ねても変わらないので、行を消すだけ（何も書かず、changed も呼ばない）', async () => {
+    const pair = newPair();
+    const { a } = pair;
+    try {
+      await a.store.edit('note', 'x', N('x'));
+      await a.db.stash.add({ kind: 'note', id: 'x', value: {}, whole: false, why: 'lost', at: 1 });
+      const [row] = await a.db.stash.toArray();
+      if (row === undefined) throw new Error('退避が空');
+      const before = await rowsOf(a.db);
+      const calls = pair.changed.mock.calls.length;
+      expect(await writesOf(a, async () => expect(await a.store.restoreStash(row.n, 20)).toBe('done'))).toEqual(['stash']);
+      expect(await rowsOf(a.db)).toEqual({ ...before, stash: [] });
+      expect(pair.changed).toHaveBeenCalledTimes(calls);
+    } finally {
+      pair.close();
+    }
+  });
+});
+
+describe('同期の入れ物（端末）：ごみ箱・退避・知らせを、捨てる・片付ける', () => {
+  /** 片付ける時刻。 */
+  const T = 1_900_000_000_000;
+  /** 期間を、ちょうど過ぎた時刻と、ちょうど期間の時刻。 */
+  const EXPIRED = T - KEEPING.ms - 1;
+  const EDGE = T - KEEPING.ms;
+
+  /** 3つの表に、期間を過ぎた行（old）と、ちょうど期間の行（edge）を入れる。 */
+  async function plant(db: LocalDb): Promise<void> {
+    for (const [id, at] of [
+      ['old', EXPIRED],
+      ['edge', EDGE],
+    ] as const) {
+      await db.trash.add({ kind: 'note', id, value: N(id), why: 'here', at });
+      await db.stash.add({ kind: 'note', id, value: N(id), whole: true, why: 'lost', at });
+      await db.notices.add({ kind: 'note', id, what: 'conflict', at });
+    }
+  }
+
+  /** 3つの表に残っている、入れた行（old・edge）。 */
+  async function planted(db: LocalDb): Promise<Record<string, string[]>> {
+    const ids = (rows: readonly { readonly id: string }[]): string[] => rows.flatMap((row) => (row.id === 'old' || row.id === 'edge' ? [row.id] : []));
+    return { trash: ids(await db.trash.toArray()), stash: ids(await db.stash.toArray()), notices: ids(await db.notices.toArray()) };
+  }
+
+  const ALL = ['old', 'edge'];
+  const EDGE_ONLY = ['edge'];
+
+  it('残す期間は30日、行の数は、表ごとに5,000行', () => {
+    expect(KEEPING).toEqual({ ms: 30 * DAY, rows: 5_000 });
+  });
+
+  it('discard：その表の、その番号の1行だけを、捨てる。無い番号は、何もしない（changed も呼ばない）', async () => {
+    const pair = newPair();
+    const { a } = pair;
+    try {
+      await plant(a.db);
+      const rows = await rowsOf(a.db);
+      const n = async (table: 'trash' | 'stash' | 'notices', id: string): Promise<number> =>
+        (await a.db[table].toArray()).find((row) => row.id === id)?.n ?? -1;
+      const calls = pair.changed.mock.calls.length;
+      await a.store.discard('trash', await n('trash', 'old'));
+      await a.store.discard('stash', await n('stash', 'edge'));
+      await a.store.discard('notices', await n('notices', 'old'));
+      expect(await planted(a.db)).toEqual({ trash: EDGE_ONLY, stash: ['old'], notices: EDGE_ONLY });
+      const after = await rowsOf(a.db);
+      expect(after.items).toEqual(rows.items);
+      for (const table of ['trash', 'stash', 'notices'] as const) {
+        expect(await writesOf(a, () => a.store.discard(table, 999))).toEqual([table]);
+      }
+      expect(await rowsOf(a.db)).toEqual(after);
+      expect(pair.changed).toHaveBeenCalledTimes(calls);
+    } finally {
+      pair.close();
+    }
+  });
+
+
+  /** 片付けを見る手：`prepare` のあとで、3つの表に、期間を過ぎた行と、ちょうど期間の行を入れてから、`act` を、時刻 T で行う。 */
+  interface Trim {
+    readonly name: string;
+    readonly prepare: (pair: Pair) => Promise<void>;
+    readonly act: (pair: Pair) => Promise<unknown>;
+    /** `act` のあとに、残っている、入れた行。 */
+    readonly left: Record<string, readonly string[]>;
+  }
+
+  /** 端末0が、手元の変更を送って、受け取る（答えを入れる時刻は、T）。 */
+  async function receiveAt(pair: Pair): Promise<void> {
+    const request = await pair.a.store.outgoing();
+    await pair.a.store.incoming(request, answerOf(pair.remote, request), T);
+  }
+
+  /** 番号（`id` の行）。 */
+  async function numberOf(table: { toArray: () => Promise<readonly { readonly n: number; readonly id: string }[]> }, id: string): Promise<number> {
+    const row = (await table.toArray()).find((found) => found.id === id);
+    if (row === undefined) throw new Error(`${id} の行が無い`);
+    return row.n;
+  }
+
+  const TRIMS: readonly Trim[] = [
+    {
+      name: '手元で消す（ごみ箱に足す）',
+      prepare: async ({ a }) => {
+        await a.store.edit('note', 'x', N('x'));
+      },
+      act: ({ a }) => a.store.erase('note', 'x', T),
+      left: { trash: EDGE_ONLY, stash: ALL, notices: ALL },
+    },
+    {
+      name: '受け取る（先に変えられていた：退避と、知らせに足す）',
+      prepare: async ({ a, b, remote }) => {
+        await a.store.edit('note', 'x', N('x'));
+        await settleStore(a.store, remote);
+        await drain(b.store, remote);
+        await b.store.edit('note', 'x', N('x', { title: 'theirs' }));
+        await settleStore(b.store, remote);
+        await a.store.edit('note', 'x', N('x', { title: 'mine' }));
+      },
+      act: receiveAt,
+      left: { trash: ALL, stash: EDGE_ONLY, notices: EDGE_ONLY },
+    },
+    {
+      name: '受け取る（ほかの端末で消された：ごみ箱に足す）',
+      prepare: async ({ a, b, remote }) => {
+        await a.store.edit('note', 'x', N('x'));
+        await settleStore(a.store, remote);
+        await drain(b.store, remote);
+        await b.store.erase('note', 'x', 1);
+        await settleStore(b.store, remote);
+      },
+      act: receiveAt,
+      left: { trash: EDGE_ONLY, stash: ALL, notices: ALL },
+    },
+    {
+      name: 'ごみ箱から戻す（書き換わる値を、退避に足す。ごみ箱は、行を消すだけ）',
+      prepare: async ({ a }) => {
+        await a.store.edit('note', 'x', N('x'));
+        await a.store.erase('note', 'x', T);
+        await a.store.edit('note', 'x', N('x', { title: 'now' }));
+      },
+      act: async ({ a }) => a.store.restoreTrash(await numberOf(a.db.trash, 'x'), T),
+      left: { trash: ALL, stash: EDGE_ONLY, notices: ALL },
+    },
+    {
+      name: '退避から戻す（書き換わる値を、退避に足す）',
+      prepare: async ({ a }) => {
+        await a.store.edit('note', 'x', N('x'));
+        await a.db.stash.add({ kind: 'note', id: 'x', value: N('x', { title: 'kept' }), whole: true, why: 'lost', at: T });
+      },
+      act: async ({ a }) => a.store.restoreStash(await numberOf(a.db.stash, 'x'), T),
+      left: { trash: ALL, stash: EDGE_ONLY, notices: ALL },
+    },
+    {
+      name: 'ごみ箱から戻す（書き換わる値が無い：どこにも足さない）',
+      prepare: async ({ a }) => {
+        await a.store.edit('note', 'x', N('x'));
+        await a.store.erase('note', 'x', T);
+      },
+      act: async ({ a }) => a.store.restoreTrash(await numberOf(a.db.trash, 'x'), T),
+      left: { trash: ALL, stash: ALL, notices: ALL },
+    },
+    {
+      name: 'tidy（3つの表を、どれも片付ける）',
+      prepare: async () => {},
+      act: ({ a }) => a.store.tidy(T),
+      left: { trash: EDGE_ONLY, stash: EDGE_ONLY, notices: EDGE_ONLY },
+    },
+  ];
+
+  it.each(TRIMS)(
+    '$name：行を足した表だけ、期間を過ぎた行を消す（入れた時刻が、ちょうど期間の行は、残る）',
+    async ({ prepare, act, left }) => {
+      const pair = newPair();
+      try {
+        await prepare(pair);
+        await plant(pair.a.db);
+        expect(await planted(pair.a.db)).toEqual({ trash: ALL, stash: ALL, notices: ALL });
+        await act(pair);
+        expect(await planted(pair.a.db)).toEqual(left);
+      } finally {
+        pair.close();
+      }
+    },
+  );
+
+  it('tidy は、ごみ箱・退避・知らせのほか（1件・台帳）を変えず、changed も呼ばない', async () => {
+    const pair = newPair();
+    const { a, remote } = pair;
+    try {
+      await a.store.edit('note', 'x', N('x'));
+      await settleStore(a.store, remote);
+      await a.store.edit('note', 'y', N('y'));
+      await plant(a.db);
+      const before = await rowsOf(a.db);
+      const calls = pair.changed.mock.calls.length;
+      await a.store.tidy(T);
+      const after = await rowsOf(a.db);
+      expect({ ...after, trash: [], stash: [], notices: [] }).toEqual({ ...before, trash: [], stash: [], notices: [] });
+      expect(pair.changed).toHaveBeenCalledTimes(calls);
+      // 片付けるものが無ければ、何も書かない。
+      expect(await writesOf(a, () => a.store.tidy(T))).toEqual([]);
+      expect(await rowsOf(a.db)).toEqual(after);
+    } finally {
+      pair.close();
+    }
+  });
+
+  /** ごみ箱に、`count` 行を、番号を1つ飛ばしで入れる（番号は 2・4・6…。いちばん大きい番号は、行の数の2倍）。 */
+  async function fill(db: LocalDb, count: number, at: (index: number) => number): Promise<void> {
+    await db.trash.bulkAdd(
+      Array.from({ length: count }, (_, index) => ({ n: (index + 1) * 2, kind: 'note', id: `r${index}`, value: N(`r${index}`), why: 'here' as const, at: at(index) })),
+    );
+  }
+
+  it('行の数が、上限を超えたら、入った順（番号）の古い方から、超えた分だけを消す（番号が飛んでいても、数で数える）', LONG, async () => {
+    const pair = newPair();
+    const { a } = pair;
+    try {
+      await fill(a.db, KEEPING.rows, () => T);
+      // ちょうど上限なら、消さない。
+      await a.store.tidy(T);
+      expect(await a.db.trash.count()).toBe(KEEPING.rows);
+      await a.store.edit('note', 'x', N('x'));
+      await a.store.erase('note', 'x', T);
+      expect(await a.db.trash.count()).toBe(KEEPING.rows);
+      const keys = await a.db.trash.toCollection().primaryKeys();
+      expect([keys[0], keys.at(-2), keys.at(-1)]).toEqual([4, KEEPING.rows * 2, KEEPING.rows * 2 + 1]);
+    } finally {
+      pair.close();
+    }
+  });
+
+  it('期間を過ぎた行を消してから、数を数える（期間を過ぎた行で、数が収まれば、ほかは消さない）', LONG, async () => {
+    const pair = newPair();
+    const { a } = pair;
+    try {
+      // 古い方の2行だけ、期間を過ぎている。
+      await fill(a.db, KEEPING.rows, (index) => (index < 2 ? EXPIRED : T));
+      await a.store.edit('note', 'x', N('x'));
+      await a.store.erase('note', 'x', T);
+      expect(await a.db.trash.count()).toBe(KEEPING.rows - 1);
+      expect((await a.db.trash.toCollection().primaryKeys())[0]).toBe(6);
+    } finally {
+      pair.close();
+    }
+  });
+});
+
+describe('端末の保存の版', () => {
+  /** 前の版の表の形（版 1：覚えの表が無い。版 2：覚えの表を足した。どちらも、ごみ箱・退避・知らせに、入れた時刻の索引が無い）。 */
+  const OLD_STORES = {
+    1: { items: '[kind+id], unsent, gone', ledger: 'name', trash: '++n, [kind+id]', stash: '++n, [kind+id]', notices: '++n' },
+    2: { state: 'name' },
+  } as const;
+
+  it.each([1, 2] as const)(
+    '版 %i の形で作って、中身（1件・台帳・ごみ箱・退避・知らせ）を入れた保存を、今の LocalDb（版 3）で開き直しても、中身と前からある索引は、そのまま使えて、入れた時刻の索引も使える',
+    async (from) => {
+      // 今の形で、中身を作る（送った1件・消した1件・まだ送っていない1件。台帳と、ごみ箱・退避・知らせがある）。
+      const source = newDevice();
+      const remote = newRemote();
+      const tables = ['items', 'ledger', 'trash', 'stash', 'notices', ...(from >= 2 ? (['state'] as const) : [])] as const;
+      const factory = new IDBFactory();
+      let old: Dexie | null = null;
+      let db: LocalDb | null = null;
+      try {
+        for (const id of ['a', 'b', 'c']) await source.store.edit('note', id, N(id));
+        await drain(source.store, remote);
+        await source.store.erase('note', 'b', 7);
+        await source.store.edit('note', 'c', N('c', { body: 'changed' }));
+        await source.store.edit('note', 'd', N('d'));
+        await source.db.stash.add({ kind: 'note', id: 'c', value: { body: 'b' }, whole: false, why: 'replaced', at: 5 });
+        await source.db.notices.add({ kind: 'note', id: 'c', what: 'conflict', at: 6 });
+        if (from >= 2) await source.store.settle({ syncedAt: 3, held: null });
+        const dump = Object.fromEntries(await Promise.all(tables.map(async (name) => [name, await source.db.table(name).toArray()] as const)));
+        expect([dump.items, dump.ledger, dump.trash, dump.stash, dump.notices].map((rows) => rows?.length)).toEqual([4, 1, 1, 1, 1]);
+        const before = await held(source);
+
+        // 同じ中身を、前の版の形の保存に入れる。
+        old = new Dexie('test', { indexedDB: factory, IDBKeyRange });
+        old.version(1).stores(OLD_STORES[1]);
+        if (from >= 2) old.version(2).stores(OLD_STORES[2]);
+        for (const name of tables) await old.table(name).bulkAdd(dump[name] ?? []);
+        expect(old.verno).toBe(from);
+        old.close();
+
+        // 今の LocalDb で、開き直す。
+        db = new LocalDb('test', { indexedDB: factory, IDBKeyRange });
+        await db.open();
+        expect(db.verno).toBe(3);
+        expect(db.backendDB().version).toBe(30);
+        expect(db.tables.map((table) => table.name).sort()).toEqual(['items', 'ledger', 'notices', 'stash', 'state', 'trash']);
+        // 索引は、保存の側（IndexedDB）にも、できている。
+        const native = db.backendDB();
+        const indexes = (name: string): string[] => [...native.transaction(name).objectStore(name).indexNames].sort();
+        expect(indexes('items')).toEqual(['gone', 'unsent']);
+        expect(indexes('trash')).toEqual(['[kind+id]', 'at']);
+        expect(indexes('stash')).toEqual(['[kind+id]', 'at']);
+        expect(indexes('notices')).toEqual(['at']);
+        for (const name of tables) expect(await db.table(name).toArray()).toEqual(dump[name]);
+        expect(await held({ db, name: source.name })).toEqual(before);
+        // 前からある行も、入れた時刻の索引に載っている。前からある索引も、使える。
+        expect(await db.trash.where('at').equals(7).primaryKeys()).toEqual(dump.trash?.map((row) => (row as { n: number }).n));
+        expect(await db.stash.where('at').below(6).count()).toBe(1);
+        expect(await db.notices.where('at').between(6, 7).count()).toBe(1);
+        expect(await db.trash.where('[kind+id]').equals(['note', 'b']).count()).toBe(1);
+        expect(await db.stash.where('[kind+id]').equals(['note', 'c']).count()).toBe(1);
+        const store = new DeviceStore(db, { kinds: TEST_KINDS, newName: () => 'not-used' });
+        // 1件の索引も、そのまま使える。送るものは、まだ送っていない2件（消した b と、書き換えた c）と、新しい d。
+        expect(await store.unsent()).toBe(await source.store.unsent());
+        expect(await store.outgoing()).toEqual(await source.store.outgoing());
+        // 覚えの表は、版 1 からなら空で始まり、版 2 からなら、そのまま。どちらも、書ける。
+        expect(await store.state()).toEqual(from >= 2 ? { syncedAt: 3, held: null } : { syncedAt: null, held: null });
+        await store.settle({ syncedAt: 11, held: { why: 'busy', until: 12 } });
+        expect(await store.state()).toEqual({ syncedAt: 11, held: { why: 'busy', until: 12 } });
+        // 片付けも、入れた時刻の索引で、前からある行に効く（期間を過ぎたのは、退避の行だけ）。
+        await store.tidy(6 + KEEPING.ms);
+        expect([await db.trash.count(), await db.stash.count(), await db.notices.count()]).toEqual([1, 0, 1]);
+        // 続きの往復も、ふつうに済む。
+        expect((await drain(store, remote)).at(-1)).toBe(false);
+        expect(await store.unsent()).toBe(0);
+      } finally {
+        old?.close();
+        db?.close();
+        source.db.close();
+      }
+    },
+  );
 });

@@ -1,9 +1,32 @@
-import { SYNC_KINDS, type JsonObject, type SyncKindName, type SyncValues } from '@eliterundb/sync';
+import {
+  SYNC_KINDS,
+  SYNC_LIMITS,
+  costOf,
+  newMemoryServer,
+  purge,
+  readRequest,
+  serve,
+  type InvalidWhy,
+  type JsonObject,
+  type MemoryServer,
+  type SyncKindName,
+  type SyncQuota,
+  type SyncValues,
+} from '@eliterundb/sync';
+import type { DBCore, DBCoreQuery } from 'dexie';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { LocalDb } from './db.ts';
-import { InvalidRecordError, Records } from './records.ts';
-import { DeviceStore } from './sync-store.ts';
+import { LocalDb, toRow } from './db.ts';
+import {
+  InvalidRecordError,
+  Records,
+  type NoticeEntry,
+  type PendingEntry,
+  type RecordMark,
+  type StashEntry,
+  type TrashEntry,
+} from './records.ts';
+import { DeviceStore, type Restored } from './sync-store.ts';
 
 // 機能が、本人の作業データを、読む・書く口（DK-0059）の試験。
 // 入れ物は、本物（`DeviceStore`。本物の種類の表）を、IndexedDB の作り物（fake-indexeddb）に載せる。
@@ -13,6 +36,7 @@ const ID = {
   route1: '0f8fad5b-d9cb-469f-a165-70867728950e',
   route2: '6fa459ea-ee8a-4ca4-894e-db77e160355e',
   route3: 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
+  route4: '3b241101-e2bb-4255-8caf-4136c566a962',
   version: '7c9e6679-7425-40de-944b-e07fc1f90ae7',
   draft: '16fd2706-8baf-433b-82eb-8c7fada847da',
   run: '9b2e4a8c-1d3f-4b6a-8c7d-2e5f6a7b8c9d',
@@ -63,18 +87,60 @@ const OWNED = valid('ownedCharacter', {
 });
 const SCAN = valid('artifactScan', { observedAt: AT, pieces: [{ piece: PIECE, equippedBy: 'char-a' }] });
 
-/** 1つの保存と、入れ物と、読む・書く口。`pokes` は、入れ物の `changed`（回す仕掛けの `poke` をつなぐ所）が呼ばれた数。 */
+/**
+ * 1つの保存と、入れ物と、読む・書く口。`runner.poke` は、入れ物の `changed`（回す仕掛けの `poke` をつなぐ所）。
+ * `reads` は、`watching` が真のあいだに、1件の表を読んだ形（主キーで引いた：`key`。範囲で読んだ：索引の名前。主キーなら、空）。
+ */
 interface Bench {
   readonly db: LocalDb;
   readonly store: DeviceStore;
   readonly records: Records;
   readonly runner: { readonly poke: () => void };
   readonly now: { value: number };
+  readonly probe: { watching: boolean; reads: string[] };
   readonly close: () => void;
 }
 
 function bench(): Bench {
   const db = new LocalDb('test', { indexedDB: new IDBFactory(), IDBKeyRange });
+  const probe = { watching: false, reads: [] as string[] };
+  const note = (table: string, read: string): void => {
+    if (probe.watching && table === 'items') probe.reads.push(read);
+  };
+  const indexOf = (query: DBCoreQuery): string => (query.index.isPrimaryKey === true ? '' : (query.index.name ?? ''));
+  db.use({
+    stack: 'dbcore',
+    name: 'probe',
+    create: (down: DBCore): Partial<DBCore> => ({
+      ...down,
+      table: (name: string) => {
+        const table = down.table(name);
+        return {
+          ...table,
+          get: (req) => {
+            note(name, 'key');
+            return table.get(req);
+          },
+          getMany: (req) => {
+            note(name, 'key');
+            return table.getMany(req);
+          },
+          query: (req) => {
+            note(name, indexOf(req.query));
+            return table.query(req);
+          },
+          openCursor: (req) => {
+            note(name, indexOf(req.query));
+            return table.openCursor(req);
+          },
+          count: (req) => {
+            note(name, indexOf(req.query));
+            return table.count(req);
+          },
+        };
+      },
+    }),
+  });
   const runner = { poke: vi.fn() };
   const store = new DeviceStore(db, {
     newName: () => 'device-0',
@@ -83,7 +149,7 @@ function bench(): Bench {
     },
   });
   const now = { value: 1_800_000_000_000 };
-  return { db, store, records: new Records(db, store, () => now.value), runner, now, close: () => db.close() };
+  return { db, store, records: new Records(db, store, () => now.value), runner, now, probe, close: () => db.close() };
 }
 
 /** 保存の中身（全部の表）。 */
@@ -505,6 +571,321 @@ describe('本人の作業データを、読む・書く口（Records）', () => 
         void records.put('route', RUN);
         // @ts-expect-error 形に合わない値（型の上で、断る）。
         void records.put('route', { id: ID.route1 });
+      };
+      expectTypeOf(typeOnly).toBeFunction();
+    } finally {
+      close();
+    }
+  });
+});
+
+/** 模型のサーバー（本物の種類の表）。 */
+interface Remote {
+  server: MemoryServer;
+  quota: SyncQuota;
+}
+
+/** 模型のサーバーが、答えを作る時刻。 */
+const SERVED_AT = 1_800_000_000_000;
+
+function newRemote(): Remote {
+  return { server: newMemoryServer('e0'), quota: { totalBytes: 50_000_000, itemBytes: 2_000_000 } };
+}
+
+/** 入れ物が、模型のサーバーと、1往復する（通信に載せたのと同じに、文字にしてから読む）。送った変更の数を返す。 */
+async function talk(store: DeviceStore, remote: Remote): Promise<number> {
+  const request = await store.outgoing();
+  const read = readRequest(JSON.parse(JSON.stringify(request)));
+  if (read === null) throw new Error('要求が、形に合わない');
+  const served = serve(SYNC_KINDS, remote.server, read, SERVED_AT, remote.quota);
+  remote.server = served.server;
+  await store.incoming(request, JSON.parse(JSON.stringify(served.response)), SERVED_AT);
+  return request.changes.length;
+}
+
+/** 消した印を、全部掃除する（残す日数を過ぎた）。 */
+function purgeAll(remote: Remote): void {
+  remote.server = purge(remote.server, SERVED_AT + (SYNC_LIMITS.tombstoneDays + 1) * 86_400_000);
+}
+
+const SCAN_LATER = valid('artifactScan', { ...SCAN, observedAt: AT + 60_000 });
+
+describe('ごみ箱・退避・知らせを、読む・戻す・捨てる口（Records）', () => {
+  it('trash：ごみ箱の行を、新しい順（入った順の逆）に読む。値は、入れたときのまま', async () => {
+    const { records, now, close } = bench();
+    try {
+      expect(await records.trash()).toEqual([]);
+      await records.put('route', ROUTE);
+      await records.put('run', RUN);
+      now.value = 300;
+      await records.remove('route', ID.route1);
+      // 入れた時刻が、前より早くても、あとに入った行が、先。
+      now.value = 100;
+      await records.remove('run', ID.run);
+      const trash = await records.trash();
+      expect(trash.map(({ n: _n, ...rest }) => rest)).toEqual([
+        { kind: 'run', id: ID.run, value: RUN, why: 'here', at: 100 },
+        { kind: 'route', id: ID.route1, value: ROUTE, why: 'here', at: 300 },
+      ]);
+      const [first, second] = trash;
+      expect((first?.n ?? 0) > (second?.n ?? 0)).toBe(true);
+    } finally {
+      close();
+    }
+  });
+
+  it('trash・stash・notices：今の種類の表に無い種類の行は、出さない（ほかの行の順は、そのまま）', async () => {
+    const { records, db, close } = bench();
+    try {
+      for (const kind of ['route', 'gone-kind', 'run', 'toString', 'constructor']) {
+        await db.trash.add({ kind, id: 'x', value: { kind }, why: 'elsewhere', at: 1 });
+        await db.stash.add({ kind, id: 'x', value: { kind }, whole: false, why: 'replaced', at: 1 });
+        await db.notices.add({ kind, id: 'x', what: 'conflict', at: 1 });
+      }
+      expect((await records.trash()).map((entry) => entry.kind)).toEqual(['run', 'route']);
+      expect((await records.stash()).map((entry) => entry.kind)).toEqual(['run', 'route']);
+      expect((await records.notices()).map((entry) => entry.kind)).toEqual(['run', 'route']);
+      expect(await db.trash.count()).toBe(5);
+    } finally {
+      close();
+    }
+  });
+
+  it('stash・notices：新しい順に、行のまま読む（読むのは、確かめ直さない）', async () => {
+    const { records, db, close } = bench();
+    try {
+      const rows = [
+        { kind: 'route', id: ID.route1, value: { name: '前の名前' }, whole: false, why: 'replaced', at: 5 },
+        { kind: 'run', id: ID.run, value: RUN, whole: true, why: 'lost', at: 3 },
+        { kind: 'route', id: ID.route2, value: routeOf(ID.route2), whole: true, why: 'restored', at: 9 },
+      ] as const;
+      await db.stash.bulkAdd(rows);
+      expect((await records.stash()).map(({ n: _n, ...rest }) => rest)).toEqual([...rows].reverse());
+      await db.notices.bulkAdd([
+        { kind: 'route', id: ID.route1, what: 'conflict', at: 2 },
+        { kind: 'run', id: ID.run, what: 'rejected', at: 1 },
+      ]);
+      expect((await records.notices()).map(({ n: _n, ...rest }) => rest)).toEqual([
+        { kind: 'run', id: ID.run, what: 'rejected', at: 1 },
+        { kind: 'route', id: ID.route1, what: 'conflict', at: 2 },
+      ]);
+    } finally {
+      close();
+    }
+  });
+
+  it('restoreTrash・restoreStash・discard：入れ物に、そのまま渡す（戻すときの時刻は、渡した時計）。答えも、そのまま返す', async () => {
+    const db = new LocalDb('test', { indexedDB: new IDBFactory(), IDBKeyRange });
+    try {
+      const store = {
+        edit: vi.fn(),
+        erase: vi.fn(),
+        restoreTrash: vi.fn(async (): Promise<Restored> => 'unreadable'),
+        restoreStash: vi.fn(async (): Promise<Restored> => 'absent'),
+        discard: vi.fn(async () => {}),
+      };
+      let clock = 41;
+      const records = new Records(db, store, () => ++clock);
+      expect(await records.restoreTrash(7)).toBe('unreadable');
+      expect(await records.restoreStash(8)).toBe('absent');
+      await records.discard('notices', 9);
+      await records.discard('trash', 10);
+      expect(store.restoreTrash.mock.calls).toEqual([[7, 42]]);
+      expect(store.restoreStash.mock.calls).toEqual([[8, 43]]);
+      expect(store.discard.mock.calls).toEqual([
+        ['notices', 9],
+        ['trash', 10],
+      ]);
+      expect(store.edit).not.toHaveBeenCalled();
+      expect(store.erase).not.toHaveBeenCalled();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('ID が決まっている種類（聖遺物のスキャン）：ごみ箱から戻すと、今の値は、退避に残る。その退避を戻すと、前に返る。捨てれば、消える', async () => {
+    const { records, runner, now, close } = bench();
+    try {
+      await records.put('artifactScan', SCAN);
+      await records.remove('artifactScan', 'scan');
+      await records.put('artifactScan', SCAN_LATER);
+      vi.mocked(runner.poke).mockClear();
+      now.value = 2_000;
+      const [trashed] = await records.trash();
+      if (trashed === undefined) throw new Error('ごみ箱が空');
+      expect(await records.restoreTrash(trashed.n)).toBe('done');
+      expect(await records.get('artifactScan', 'scan')).toEqual(SCAN);
+      expect(await records.trash()).toEqual([]);
+      const [undo] = await records.stash();
+      expect(undo).toMatchObject({ kind: 'artifactScan', id: 'scan', value: SCAN_LATER, whole: true, why: 'restored', at: 2_000 });
+      expect(runner.poke).toHaveBeenCalledTimes(1);
+      now.value = 3_000;
+      expect(await records.restoreStash(undo?.n ?? -1)).toBe('done');
+      expect(await records.get('artifactScan', 'scan')).toEqual(SCAN_LATER);
+      const [redo, ...rest] = await records.stash();
+      expect(rest).toEqual([]);
+      expect(redo).toMatchObject({ value: SCAN, why: 'restored', at: 3_000 });
+      expect(runner.poke).toHaveBeenCalledTimes(2);
+      await records.discard('stash', redo?.n ?? -1);
+      expect(await records.stash()).toEqual([]);
+      expect(await records.restoreStash(redo?.n ?? -1)).toBe('missing');
+      expect(runner.poke).toHaveBeenCalledTimes(2);
+    } finally {
+      close();
+    }
+  });
+
+  it('型：ごみ箱・退避の値は、種類の名前で決まる。退避の項目だけの値は、その種類の一部。戻した答えは Restored', async () => {
+    const { records, close } = bench();
+    try {
+      const [trash] = await records.trash();
+      if (trash?.kind === 'route') expectTypeOf(trash.value).toEqualTypeOf<SyncValues['route']>();
+      if (trash?.kind === 'artifactScan') expectTypeOf(trash.value).toEqualTypeOf<SyncValues['artifactScan']>();
+      const [stash] = await records.stash();
+      if (stash?.kind === 'run' && stash.whole) expectTypeOf(stash.value).toEqualTypeOf<SyncValues['run']>();
+      if (stash?.kind === 'run' && !stash.whole) expectTypeOf(stash.value).toEqualTypeOf<Partial<SyncValues['run']>>();
+      expectTypeOf<StashEntry['why']>().toEqualTypeOf<'lost' | 'replaced' | 'restored'>();
+      expectTypeOf<TrashEntry['why']>().toEqualTypeOf<'here' | 'elsewhere' | 'gone'>();
+      expectTypeOf<NoticeEntry['kind']>().toEqualTypeOf<SyncKindName>();
+      expectTypeOf<NoticeEntry['what']>().toEqualTypeOf<'conflict' | 'gone' | 'kept' | 'rejected'>();
+      expectTypeOf(await records.restoreTrash(1)).toEqualTypeOf<Restored>();
+      expectTypeOf(await records.restoreStash(1)).toEqualTypeOf<Restored>();
+      expectTypeOf<Restored>().toEqualTypeOf<'done' | 'missing' | 'unreadable' | 'absent'>();
+      expectTypeOf<Parameters<typeof records.discard>[0]>().toEqualTypeOf<'trash' | 'stash' | 'notices'>();
+      const typeOnly = (): void => {
+        // @ts-expect-error 1件の表は、捨てる口では、消せない。
+        void records.discard('items', 1);
+      };
+      expectTypeOf(typeOnly).toBeFunction();
+    } finally {
+      close();
+    }
+  });
+});
+
+describe('1件ごとの、同期の印を読む口（Records の mark・pending）', () => {
+  it('mark：無い1件は undefined。書いただけ・届いたあと・サーバーが断った・上限で入らなかった・消して、まだ届いていない', async () => {
+    const { records, store, close } = bench();
+    const remote = newRemote();
+    try {
+      const fresh: RecordMark = { unsent: true, over: false, rejected: null };
+      const settled: RecordMark = { unsent: false, over: false, rejected: null };
+      expect(await records.mark('route', ID.route1)).toBeUndefined();
+      await records.put('route', ROUTE);
+      expect(await records.mark('route', ID.route1)).toEqual(fresh);
+      // ほかの種類の、同じ ID は、別。
+      expect(await records.mark('run', ID.route1)).toBeUndefined();
+      await talk(store, remote);
+      expect(await records.mark('route', ID.route1)).toEqual(settled);
+
+      // サーバーが断った（作ったら変えない種類を、変えた）。本人が直すまで、届かない。
+      await records.put('routeVersion', VERSION);
+      await talk(store, remote);
+      await records.put('routeVersion', { ...VERSION, createdAt: (AT + 1) as typeof VERSION.createdAt });
+      await talk(store, remote);
+      expect(await records.mark('routeVersion', ID.version)).toEqual({ unsent: true, over: false, rejected: 'frozen' });
+      // 直せば、断られた印は、外れて、また送る。
+      await records.put('routeVersion', VERSION);
+      expect(await records.mark('routeVersion', ID.version)).toEqual(fresh);
+      await talk(store, remote);
+      expect(await records.mark('routeVersion', ID.version)).toEqual(settled);
+
+      // 消して、まだ届いていない（読めば無いが、印はある）。届けば、送るものは無くなる。掃除されれば、覚えも無くなる。
+      await records.remove('route', ID.route1);
+      expect(await records.get('route', ID.route1)).toBeUndefined();
+      expect(await records.mark('route', ID.route1)).toEqual(fresh);
+      await talk(store, remote);
+      expect(await records.mark('route', ID.route1)).toEqual(settled);
+      purgeAll(remote);
+      await talk(store, remote);
+      expect(await records.mark('route', ID.route1)).toBeUndefined();
+
+      // 保存量の上限で、入らなかった。
+      const big = routeOf(ID.route2);
+      remote.quota = { totalBytes: remote.server.meta.bytes + costOf({ value: big }) - 1, itemBytes: 10_000 };
+      await records.put('route', big);
+      await talk(store, remote);
+      expect(await records.mark('route', ID.route2)).toEqual({ unsent: true, over: true, rejected: null });
+    } finally {
+      close();
+    }
+  });
+
+  it('pending：届いていない1件だけを、種類 → ID の順に。消したものは removed。知らない種類は、出さない。届けば、消える', async () => {
+    const { records, store, db, close } = bench();
+    const remote = newRemote();
+    try {
+      expect(await records.pending()).toEqual([]);
+      await records.put('route', routeOf(ID.route3));
+      await talk(store, remote);
+      expect(await records.pending()).toEqual([]);
+      // 書く順は、並びの順でない。
+      await records.put('run', RUN);
+      await records.put('route', routeOf(ID.route2));
+      await records.put('routeVersion', VERSION);
+      await records.put('route', ROUTE);
+      await records.remove('route', ID.route3);
+      // 知らない種類の、送るものがある行（種類の表から、無くなった種類）。
+      await db.items.bulkPut(
+        ['gone-kind', 'toString'].map((kind) =>
+          toRow({ kind, id: 'x', value: { id: 'x' }, seq: 0, own: {}, dirty: ['*'], known: false, rejected: null, over: false, pass: 0 }),
+        ),
+      );
+      const entry = (kind: SyncKindName, id: string, removed = false): PendingEntry => ({ kind, id, removed, unsent: true, over: false, rejected: null });
+      expect(await records.pending()).toEqual([
+        entry('route', ID.route1),
+        entry('route', ID.route2),
+        entry('route', ID.route3, true),
+        entry('routeVersion', ID.version),
+        entry('run', ID.run),
+      ]);
+      await talk(store, remote);
+      expect(await records.pending()).toEqual([]);
+      // サーバーが断ったものは、本人が直すまで、届いていないまま。
+      await records.put('routeVersion', { ...VERSION, createdAt: (AT + 1) as typeof VERSION.createdAt });
+      await talk(store, remote);
+      expect(await records.pending()).toEqual([{ ...entry('routeVersion', ID.version), rejected: 'frozen' }]);
+      // 保存量の上限で、入らなかったものも、届いていないまま。
+      const big = routeOf(ID.route4);
+      remote.quota = { totalBytes: remote.server.meta.bytes + costOf({ value: big }) - 1, itemBytes: 10_000 };
+      await records.put('route', big);
+      await talk(store, remote);
+      expect(await records.pending()).toEqual([
+        { ...entry('route', ID.route4), over: true },
+        { ...entry('routeVersion', ID.version), rejected: 'frozen' },
+      ]);
+    } finally {
+      close();
+    }
+  });
+
+  it('pending：読むのは、送るものの印（unsent の索引）の行だけ（全部の1件を、読まない）', async () => {
+    const { records, store, probe, close } = bench();
+    const remote = newRemote();
+    try {
+      for (const id of [ID.route1, ID.route2]) await records.put('route', routeOf(id));
+      await talk(store, remote);
+      await records.put('route', routeOf(ID.route3));
+      probe.watching = true;
+      expect((await records.pending()).map((entry) => entry.id)).toEqual([ID.route3]);
+      expect(await records.mark('route', ID.route1)).toEqual({ unsent: false, over: false, rejected: null });
+      probe.watching = false;
+      expect(probe.reads).toEqual(['unsent', 'key']);
+    } finally {
+      close();
+    }
+  });
+
+  it('型：mark・pending の形', async () => {
+    const { records, close } = bench();
+    try {
+      expectTypeOf(await records.mark('route', ID.route1)).toEqualTypeOf<RecordMark | undefined>();
+      expectTypeOf(await records.pending()).toEqualTypeOf<PendingEntry[]>();
+      expectTypeOf<RecordMark['rejected']>().toEqualTypeOf<InvalidWhy | null>();
+      expectTypeOf<PendingEntry['kind']>().toEqualTypeOf<SyncKindName>();
+      const typeOnly = (): void => {
+        // @ts-expect-error 知らない種類の名前。
+        void records.mark('nope', 'x');
       };
       expectTypeOf(typeOnly).toBeFunction();
     } finally {
