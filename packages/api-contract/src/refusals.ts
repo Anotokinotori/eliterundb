@@ -1,0 +1,35 @@
+// API が断るときの、答えの形（DK-0064）。サーバーが返し、画面が読む（reply.ts）。
+//
+// - 断りは、決まった名前を1つだけ返す。訳・値・サーバーの中の様子は、返さない（見せる言葉は、画面が、名前から決める）。
+// - 名前を足す・状態の番号を変えるのは、約束事の変更。読む側（reply.ts）と、DK-0064 も、一緒に直す。
+//   前の版の画面は、知らない名前を `unknown` として読む。
+
+/** 断りの名前と、HTTP の状態の番号。 */
+export const REFUSALS = {
+  /** 要求が、読めない・決めた形に合わない。 */
+  'bad-request': 400,
+  /** 自分の画面から送られた要求ではない（送り元の確かめ）。 */
+  'cross-origin': 403,
+  /** その道は、無い（その方法を受けない道も）。 */
+  'not-found': 404,
+  /** 本文が、その道の上限より大きい。 */
+  'too-large': 413,
+  /** サーバーの中で、失敗した。 */
+  failed: 500,
+} as const satisfies Readonly<Record<string, number>>;
+
+/** 断りの名前。 */
+export type RefusalCode = keyof typeof REFUSALS;
+
+/** 断りの本文。 */
+export type Refusal = { readonly error: RefusalCode };
+
+/** 断りの本文を作る。 */
+export function refusalBody(code: RefusalCode): Refusal {
+  return { error: code };
+}
+
+/** 断りの名前か。 */
+export function isRefusalCode(value: unknown): value is RefusalCode {
+  return typeof value === 'string' && Object.hasOwn(REFUSALS, value);
+}

@@ -4,7 +4,10 @@
 //   静的なファイル（画面）が返る（wrangler.jsonc の assets.run_worker_first。DK-0031）。
 // - 画面のワークスペースは、このファイルを型としてだけ読み込み、型の確かめで、画面の設定のまま中身を確かめる。
 //   ここから型を辿れる所には、Workers だけにある型（バインディングの型など）を出さない（画面の型の確かめが止まる）。
+// - 道は、どれも、最初に `entry` を通す（機能の名前・送り元の確かめ）。本文のある道は、次に `body`。断りは、決まった形で返す（DK-0064）。
 import { Hono } from 'hono';
+import { entry } from './entry.ts';
+import { refusal, reportFailure } from './refuse.ts';
 
 /** Worker に渡される値（載せるときに渡すもの。DK-0032）。Workers だけにある型は、ここに書かない（上のとおり）。 */
 export type Bindings = {
@@ -23,7 +26,14 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .basePath('/api')
   // 動いていることが分かる口。秘密でも個人の情報でもない、決まった値と、載せた版の番号だけを返す
   // （載せた先が、載せた版で答えているかを、載せる道具が読む。リポジトリは公開なので、番号は秘密ではない）。
-  .get('/health', (c) => c.json({ status: 'ok', commit: commitOf(c.env) } as const));
+  .get('/health', entry({ feature: 'health' }), (c) => c.json({ status: 'ok', commit: commitOf(c.env) } as const))
+  // 無い道（その方法を受けない道も）。
+  .notFound(() => refusal('not-found'))
+  // 道の中で、落ちた。中身は、答えに出さない（Error でない値が投げられたときは、ここを通らず、入口〔index.ts〕が受ける）。
+  .onError((error) => {
+    reportFailure(error);
+    return refusal('failed');
+  });
 
 /** 画面が、型つきの窓口を作るのに使う型。 */
 export type Api = typeof api;

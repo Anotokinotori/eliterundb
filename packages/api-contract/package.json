@@ -1,0 +1,18 @@
+{
+  "name": "@eliterundb/api-contract",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --project tsconfig.json && tsc --project tsconfig.src.json",
+    "build": "node --eval \"\"",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}
