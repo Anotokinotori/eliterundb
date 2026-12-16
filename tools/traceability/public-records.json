@@ -1,5 +1,5 @@
 {
- "knowledgeCommit": "9d268238beb6597702cb63080d43020202979dcd",
+ "knowledgeCommit": "2f6f57a172261956b7649d60159978fff5fafec8",
  "ids": [
   "GOAL-DEC-0001",
   "GOAL-DEC-0002@r2",
@@ -39,6 +39,7 @@
   "RANK-DEC-0010",
   "RANK-DEC-0011",
   "RANK-DEC-0012",
+  "RANK-DEC-0013",
   "ECO-DEC-0001",
   "ECO-DEC-0002",
   "ECO-DEC-0003",
@@ -74,6 +75,7 @@
   "TIME-DEC-0027",
   "TIME-DEC-0028",
   "TIME-DEC-0029",
+  "TIME-DEC-0030",
   "MEAS-DEC-0001@r3",
   "MEAS-DEC-0002",
   "MEAS-DEC-0003",
@@ -98,6 +100,7 @@
   "MEAS-DEC-0022",
   "MEAS-DEC-0023",
   "MEAS-DEC-0024",
+  "MEAS-DEC-0025",
   "UI-DEC-0001",
   "UI-DEC-0002",
   "UI-DEC-0003",
@@ -546,7 +549,7 @@
   "DK-0047",
   "DK-0048",
   "DK-0049",
-  "DK-0050",
+  "DK-0050@r2",
   "DK-0051",
   "DK-0052",
   "DK-0053",
@@ -1194,6 +1197,17 @@
     ],
     "role": "実装"
    },
+   "RANK-DEC-0013": {
+    "units": [
+     "PB02",
+     "PB03",
+     "PB04",
+     "PB05",
+     "PB06",
+     "AI03"
+    ],
+    "role": "実装"
+   },
    "ECO-DEC-0001": {
     "units": [
      "ALL"
@@ -1599,6 +1613,20 @@
     ],
     "role": "実装"
    },
+   "TIME-DEC-0030": {
+    "units": [
+     "BS04",
+     "MH02",
+     "MH03",
+     "MH05",
+     "MH07",
+     "MH08",
+     "RT03",
+     "AI01",
+     "WN01"
+    ],
+    "role": "実装"
+   },
    "MEAS-DEC-0001@r3": {
     "units": [
      "BS08",
@@ -1833,6 +1861,15 @@
      "MH03",
      "WN01",
      "WN03"
+    ],
+    "role": "実装"
+   },
+   "MEAS-DEC-0025": {
+    "units": [
+     "BS04",
+     "MH02",
+     "MH03",
+     "WN01"
     ],
     "role": "実装"
    },

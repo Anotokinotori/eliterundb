@@ -1,10 +1,10 @@
-// 自己ベストと、実走どうしの比べ方（DK-0050。UI-DEC-0029@r3・0032@r4・0044、MEAS-DEC-0003・0017、TIME-DEC-0002・0004・0015）。
+// 自己ベストと、実走どうしの比べ方（DK-0050。UI-DEC-0029@r3・0032@r4・0044、MEAS-DEC-0003・0017・0025、TIME-DEC-0002・0004・0015・0030）。
 //
 // 画面と、AIとの接続（MCP）は、ここの同じ計算を使う。答えの中の実走には、編成が入っているので、AIとの接続へ出すときは、
 // 答えを、`forAi.ts` の関数（`runForAi`・`routeStandingForAi`・`againstBestForAi`）に通す（DK-0051）。
-// - 比べるのは、同じルートの、完走した実走どうし（版は、問わない）。ルート無しの実走は、ルート無しどうし。
+// - 比べるのは、同じルートの、完走した実走どうし（版は、問わない。遊び方・条件でも、分けない）。ルート無しの実走は、ルート無しどうし。
 // - タイムは、総タイム（ロード込み）。
-// - 計測中の目安は、自己ベストの実走。区間ごとの目安は、その実走の区間を、その版に対応させられるときだけ出す。
+// - 計測中の目安は、自己ベストの実走。区間ごとの目安は、自己ベストの実走が、ほかの版で走ったものなら、その版の、いちばん速い完走。
 // - 丸めない。丸めるのは、出すときだけ。
 import { has, hasNot, type Computed } from './basis.ts';
 import { matchSegments, type MatchWhy } from './compute.ts';
@@ -121,28 +121,53 @@ export function againstBestAtTheTime(run: Run, runs: readonly Run[]): Computed<A
   return has({ kind: 'compared', best, differenceMs: run.timing.totalMs - best.timing.totalMs });
 }
 
+/** 区間ごとの目安。 */
+export interface PaceSegments {
+  /** 区間の目安にする実走。自己ベストの実走とは、限らない。 */
+  readonly run: Run;
+  /** 区間の終わりごとの、始めた時からの長さ（最後は、その実走の総タイム）。 */
+  readonly at: readonly DurationMs[];
+}
+
 /**
- * 計測中の目安：自己ベストの実走（目安は、選ばせない。UI-DEC-0044）。
- * - `run`：自己ベストの実走。総タイムの差は、これと比べる。
- * - `at`：区間の終わりごとの、始めた時からの長さ（最後は、総タイム）。自己ベストの実走の区間を、その版に対応させられない
- *   とき（ほかの版で走った・区切りを取っていない・区間の数が合わない）は、その理由。そのときは、区間ごとの差を出さない
- *   （その版の、ほかの実走へは、替えない）。
+ * 計測中の目安（目安は、選ばせない。UI-DEC-0044・MEAS-DEC-0025）。
+ * - `run`：自己ベストの実走。総タイムの差は、いつも、これと比べる。
+ * - `segments`：区間ごとの目安。どの実走にするかは、データで決まる。
+ *   - 自己ベストの実走が、その版で走ったものなら、自己ベストの実走（`segments.run` は、`run` と同じ実走）。
+ *   - ほかの版で走ったものなら、その版の、完走した実走の、いちばん速いもの（同じタイムなら、古い方）。このときの、区間ごとの差は、
+ *     自己ベストとの差ではない（画面は、`segments.run` が `run` と違うことを、示せる）。
+ *   - 区間ごとの目安を出せないときは、その理由。`other-version`：その版に、完走した実走が無い（自己ベストは、ほかの版の実走）。
+ *     `no-splits`・`count-mismatch`：目安にする実走の区間を、その版に対応させられない（区切りを取っていない・区間の数が合わない）。
+ *     そのときは、区間ごとの差を出さない（区切りのある、もっと遅い実走へは、替えない）。
  */
 export interface PaceReference {
   readonly run: Run;
-  readonly at: Computed<readonly DurationMs[], MatchWhy>;
+  readonly segments: Computed<PaceSegments, MatchWhy>;
+}
+
+/** その実走が、その版で走ったものか。 */
+function ranOn(run: Run, version: RouteVersion): boolean {
+  return run.route !== null && run.route.version === version.id;
 }
 
 /** その版で計測するときの目安。完走した実走が無ければ、出さない。 */
 export function paceReference(runs: readonly Run[], version: RouteVersion): Computed<PaceReference, 'no-run'> {
-  const best = personalBest(runs, version.route);
-  if (!best.has) return best;
-  const matched = matchSegments(best.value, version);
-  if (!matched.has) return has({ run: best.value, at: matched });
+  const candidates = comparableRuns(runs, version.route);
+  const [first, ...rest] = candidates;
+  if (first === undefined) return hasNot('no-run');
+  const best = fastest(first, rest);
+  // 区間の目安：その版の、いちばん速い完走（古い順に並んでいるので、同じタイムなら、古い方）。自己ベストが、その版の実走なら、
+  // 自己ベストと、同じ実走になる。
+  const [head, ...others] = candidates.filter((run) => ranOn(run, version));
+  // その版に、完走が無い（自己ベストは、ほかの版の実走）：区間ごとの目安は、無い。
+  if (head === undefined) return has({ run: best, segments: hasNot('other-version') });
+  const guide = fastest(head, others);
+  const matched = matchSegments(guide, version);
+  if (!matched.has) return has({ run: best, segments: matched });
   let total = 0;
   const at = matched.value.map(({ ms }) => {
     total += ms;
     return total as DurationMs;
   });
-  return has({ run: best.value, at: has(at) });
+  return has({ run: best, segments: has({ run: guide, at }) });
 }

@@ -173,29 +173,52 @@ describe('計測中の目安', () => {
   const tooMany = at('2026-12-14T21:00:00', 60_000, v1, [[20_000, 1_000], [40_000, 1_000]]);
   const runs = [slow, fast, noSplits, newer, tooMany];
 
-  it('目安は、自己ベストの実走。区間を対応させられれば、区間の終わりごとの長さも出す', () => {
-    const onV1 = { has: true, value: { run: fast, at: { has: true, value: [35_000, 90_000] } } };
+  const segments = (guide: Run, ...at: number[]): unknown => ({ has: true, value: { run: guide, at } });
+
+  it('目安は、自己ベストの実走。その版で走ったものなら、区間ごとの目安も、その実走', () => {
+    const onV1 = { has: true, value: { run: fast, segments: segments(fast, 35_000, 90_000) } };
     expect(paceReference([slow, fast], v1)).toEqual(onV1);
     expect(paceReference([fast, slow], v1)).toEqual(onV1);
-    expect(paceReference([slow, fast, newer], v2)).toEqual({ has: true, value: { run: newer, at: { has: true, value: [30_000, 50_000, 70_000] } } });
+    expect(paceReference([slow, fast, newer], v2)).toEqual({ has: true, value: { run: newer, segments: segments(newer, 30_000, 50_000, 70_000) } });
   });
 
-  it('自己ベストの実走の区間を、その版に対応させられないなら、区間ごとの目安は出さない（その版の、ほかの実走へは、替えない）', () => {
-    // 自己ベストは、次の版の実走。
-    expect(paceReference([slow, fast, newer], v1)).toEqual({ has: true, value: { run: newer, at: { has: false, why: 'other-version' } } });
-    // 自己ベストは、区切りを取っていない実走。
-    expect(paceReference([slow, fast, noSplits], v1)).toEqual({ has: true, value: { run: noSplits, at: { has: false, why: 'no-splits' } } });
-    // 自己ベストは、区間の数が合わない実走。
-    expect(paceReference([slow, fast, tooMany], v1)).toEqual({ has: true, value: { run: tooMany, at: { has: false, why: 'count-mismatch' } } });
+  it('自己ベストが、ほかの版の実走なら、区間ごとの目安は、その版の、いちばん速い完走（総タイムの目安は、自己ベストのまま）', () => {
+    // 自己ベストは、次の版の実走（70 秒）。前の版で計るときの、区間の目安は、前の版でいちばん速い実走（90 秒）。
+    expect(paceReference([slow, fast, newer], v1)).toEqual({ has: true, value: { run: newer, segments: segments(fast, 35_000, 90_000) } });
+    expect(paceReference([newer, fast, slow], v1)).toEqual({ has: true, value: { run: newer, segments: segments(fast, 35_000, 90_000) } });
+    // 逆向き：自己ベストは、前の版の実走（60 秒）。次の版で計るときの、区間の目安は、次の版の実走。
+    expect(paceReference(runs, v2)).toEqual({ has: true, value: { run: tooMany, segments: segments(newer, 30_000, 50_000, 70_000) } });
+    // その版の、同じタイムの実走は、古い方。
+    const sameAsFast = at('2026-12-10T22:00:00', 90_000, v1, [[36_000, 2_000]]);
+    expect(made(paceReference([sameAsFast, fast, newer], v1)).segments).toEqual(segments(sameAsFast, 36_000, 90_000));
+    const laterSame = at('2026-12-11T22:00:00', 90_000, v1, [[36_000, 2_000]]);
+    expect(made(paceReference([laterSame, fast, newer], v1)).segments).toEqual(segments(fast, 35_000, 90_000));
+    // その版の、途中でやめた実走は、目安にならない。
+    const stoppedFaster = at('2026-12-12T22:00:00', 50_000, v1, [[20_000, 1_000]], { outcome: 'interrupted' });
+    expect(made(paceReference([slow, fast, newer, stoppedFaster], v1)).segments).toEqual(segments(fast, 35_000, 90_000));
   });
 
-  it('目安の実走は、いつも、自己ベストと同じ実走', () => {
+  it('区間の目安にする実走の区間を、その版に対応させられないなら、区間ごとの目安は出さない（もっと遅い実走へは、替えない）', () => {
+    // 自己ベストは、ほかの版の実走で、その版には、完走が無い。
+    expect(paceReference([newer], v1)).toEqual({ has: true, value: { run: newer, segments: { has: false, why: 'other-version' } } });
+    const stoppedOnV1 = at('2026-12-12T22:00:00', 50_000, v1, [[20_000, 1_000]], { outcome: 'interrupted' });
+    expect(paceReference([newer, stoppedOnV1], v1)).toEqual({ has: true, value: { run: newer, segments: { has: false, why: 'other-version' } } });
+    // 自己ベストは、その版の実走で、区切りを取っていない・区間の数が合わない（これまでどおり、出さない）。
+    expect(paceReference([slow, fast, noSplits], v1)).toEqual({ has: true, value: { run: noSplits, segments: { has: false, why: 'no-splits' } } });
+    expect(paceReference([slow, fast, tooMany], v1)).toEqual({ has: true, value: { run: tooMany, segments: { has: false, why: 'count-mismatch' } } });
+    // 自己ベストは、ほかの版の実走で、その版の、いちばん速い完走が、区切りを取っていない・区間の数が合わない。
+    expect(paceReference([slow, fast, noSplits, newer], v1)).toEqual({ has: true, value: { run: newer, segments: { has: false, why: 'no-splits' } } });
+    const fastest2 = at('2026-12-15T21:00:00', 55_000, v2, [[25_000, 1_000], [40_000, 1_000]]);
+    expect(paceReference([slow, fast, tooMany, fastest2], v1)).toEqual({ has: true, value: { run: fastest2, segments: { has: false, why: 'count-mismatch' } } });
+  });
+
+  it('総タイムの目安の実走は、いつも、自己ベストと同じ実走', () => {
     for (const on of [v1, v2]) expect(made(paceReference(runs, on)).run).toBe(made(personalBest(runs, on.route)));
     // 同じタイムなら、古い方。
     const tie = at('2026-12-15T21:00:00', 60_000, v1, [[21_000, 1_000]]);
     expect(made(paceReference([tie, ...runs], v1)).run).toBe(tooMany);
     const earlierTie = at('2026-12-09T21:00:00', 60_000, v1, [[21_000, 1_000]]);
-    expect(made(paceReference([...runs, earlierTie], v1))).toEqual({ run: earlierTie, at: { has: true, value: [21_000, 60_000] } });
+    expect(made(paceReference([...runs, earlierTie], v1))).toEqual({ run: earlierTie, segments: segments(earlierTie, 21_000, 60_000) });
   });
 
   it('完走した実走が無ければ、出さない', () => {
