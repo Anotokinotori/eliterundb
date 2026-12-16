@@ -135,6 +135,12 @@ describe('当時の自己ベストとの差', () => {
     expect(againstBestAtTheTime(day3, all)).toEqual({ has: true, value: { kind: 'compared', best: day2, differenceMs: 2_000 } });
     const same = at('2026-12-13T21:00:00', 95_000);
     expect(againstBestAtTheTime(same, all)).toEqual({ has: true, value: { kind: 'compared', best: day2, differenceMs: 0 } });
+    // 当時の自己ベストが、同じタイムで2つあれば、古い方。
+    const tied = at('2026-12-11T22:00:00', 95_000);
+    for (const list of [[tied, ...all], [...all, tied]]) {
+      const against = made(againstBestAtTheTime(day3, list));
+      expect(against.kind === 'compared' && against.best).toBe(day2);
+    }
   });
 
   it('その実走が、渡した並びに入っていても、いなくても、同じ答え', () => {
@@ -210,6 +216,24 @@ describe('計測中の目安', () => {
     expect(paceReference([slow, fast, noSplits, newer], v1)).toEqual({ has: true, value: { run: newer, segments: { has: false, why: 'no-splits' } } });
     const fastest2 = at('2026-12-15T21:00:00', 55_000, v2, [[25_000, 1_000], [40_000, 1_000]]);
     expect(paceReference([slow, fast, tooMany, fastest2], v1)).toEqual({ has: true, value: { run: fastest2, segments: { has: false, why: 'count-mismatch' } } });
+  });
+
+  it('自己ベストと、計測する版のいちばん速い完走が、同じタイムでも、総タイムの目安は、自己ベストの実走（古い方）', () => {
+    const onV2 = [[30_000, 1_000], [60_000, 1_000]] as const;
+    // 自己ベストは、次の版の、古い実走（90 秒）。前の版のいちばん速い完走（`fast`）も 90 秒で、あとから走った。
+    const olderElsewhere = at('2026-12-09T21:00:00', 90_000, v2, onV2);
+    for (const list of [[slow, fast, olderElsewhere], [olderElsewhere, fast, slow]]) {
+      const pace = made(paceReference(list, v1));
+      expect(pace.run).toBe(olderElsewhere);
+      expect(pace.run).toBe(made(personalBest(list, v1.route)));
+      // 区間ごとの差は、自己ベストとの差ではない（目安は、別の実走）。
+      expect(pace.segments).toEqual(segments(fast, 35_000, 90_000));
+    }
+    // 逆：計測する版の実走の方が古ければ、それが自己ベストで、区間の目安も、同じ実走。
+    const newerElsewhere = at('2026-12-12T21:00:00', 90_000, v2, onV2);
+    const pace = made(paceReference([newerElsewhere, slow, fast], v1));
+    expect(pace.run).toBe(fast);
+    expect(pace.segments).toEqual(segments(fast, 35_000, 90_000));
   });
 
   it('総タイムの目安の実走は、いつも、自己ベストと同じ実走', () => {
