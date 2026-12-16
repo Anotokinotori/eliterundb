@@ -180,11 +180,11 @@ describe('落ちたとき', () => {
         throw thrown;
       },
     });
-  const FRAME = /^\s+at .*:\d+:\d+\)?$/;
+  const FRAME = /^[^\s()]+:\d+:\d+$/;
   const MESSAGE = 'user-value-9f3c';
   const call = (env: Bindings) => entrypoint.fetch(new Request('http://localhost/api/health') as Parameters<typeof entrypoint.fetch>[0], env, createExecutionContext());
 
-  test('道の中で落ちたら、500 と failed。メッセージは、答えにも記録にも出さない。記録には、種類の名前と位置の行', async () => {
+  test('道の中で落ちたら、500 と failed。メッセージは、答えにも記録にも出さない。記録には、種類の名前と位置', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const res = await api.fetch(new Request('http://localhost/api/health'), failingEnv(new TypeError(MESSAGE)));
     expect(res.status).toBe(500);

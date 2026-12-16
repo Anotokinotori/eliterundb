@@ -43,7 +43,7 @@ const post = (payload: BodyInit | null, headers: Record<string, string> = JSON_T
 
 describe('本文を読む（readJson）', () => {
   test('JSON と名乗る本文だけを読む（大文字・小文字と、; charset=… は、見ない）', async () => {
-    for (const type of ['application/json', 'APPLICATION/JSON', 'application/json; charset=utf-8', 'Application/Json;charset=UTF-8']) {
+    for (const type of ['application/json', 'APPLICATION/JSON', 'application/json; charset=utf-8', 'Application/Json;charset=UTF-8', 'application/json ; charset=utf-8']) {
       expect(await readJson(post('{"a":1}', { 'content-type': type }), 100), type).toStrictEqual({ ok: true, value: { a: 1 } });
     }
   });
@@ -175,6 +175,16 @@ describe('本文を読む（readJson）', () => {
     await expect(readJson(post(stream), 100)).resolves.toStrictEqual({ ok: false, code: 'bad-request' });
     const first = chunked([bytes('{}')], { failAt: 0 });
     await expect(readJson(post(first.stream), 100)).resolves.toStrictEqual({ ok: false, code: 'bad-request' });
+  });
+
+  test('本文が、すでに読まれていたら、投げる（道の書き方の誤りを、送った側の誤りにしない）', async () => {
+    const used = post('{"a":1}');
+    await used.text();
+    await expect(readJson(used, 100)).rejects.toThrow('body already read');
+    // JSON と名乗らない要求でも、同じ（名乗りを見る前に、確かめる）。
+    const plain = post('{"a":1}', { 'content-type': 'text/plain' });
+    await plain.text();
+    await expect(readJson(plain, 100)).rejects.toThrow('body already read');
   });
 
   test('入れ子は、決めた深さまで。越えたら、bad-request（数え方は、同期の約束事と同じ）', async () => {
@@ -337,4 +347,32 @@ describe('形の確かめが投げたとき（body）', () => {
     }
   });
 
+  test('前の部品が、本文を読んでしまっていたら（道の書き方の誤り）、failed。記録に出る。道は走らない', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let ran = false;
+    const app = new Hono()
+      .post(
+        '/x',
+        entry({ feature: 'health' }),
+        async (c, next) => {
+          await c.req.raw.text();
+          await next();
+        },
+        body(z.object({ a: z.string() }), 100),
+        (c) => {
+          ran = true;
+          return c.json({ ran });
+        },
+      )
+      .onError((thrown) => {
+        reportFailure(thrown);
+        return refusal('failed');
+      });
+    const res = await app.request(`${HERE}/x`, { method: 'POST', body: '{"a":"x"}', headers: { ...JSON_TYPE, origin: HERE } });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toStrictEqual({ error: 'failed' });
+    expect(ran).toBe(false);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0]?.slice(0, 2)).toStrictEqual(['api failed', 'Error']);
+  });
 });

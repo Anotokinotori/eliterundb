@@ -13,7 +13,7 @@ export const API_HEADERS: Readonly<Record<string, string>> = {
   'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
-  // ほかの出どころのページから、読み込ませない（同じアカウントの、別の Worker からも）。
+  // ほかの出どころのページから、読み込ませない（SEC-DEC-0018 の2）。
   'Cross-Origin-Resource-Policy': 'same-origin',
   'Strict-Transport-Security': 'max-age=31536000',
 };

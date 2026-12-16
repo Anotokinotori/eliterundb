@@ -130,7 +130,7 @@ describe('200 番台', () => {
   });
 
   test('content-type の大文字・小文字と、; charset=… は、見ない', async () => {
-    for (const type of ['application/json', 'Application/JSON', 'APPLICATION/JSON', 'application/json; charset=utf-8', 'application/json;charset=UTF-8', 'Application/Json ; charset="utf-8"']) {
+    for (const type of ['application/json', 'Application/JSON', 'APPLICATION/JSON', 'application/json; charset=utf-8', 'application/json;charset=UTF-8', 'application/json ; charset=utf-8', 'Application/Json ; charset="utf-8"']) {
       expect(await readReply(realOf('{"a":1}', { headers: { 'content-type': type } })), type).toStrictEqual({ type: 'ok', body: { a: 1 } });
     }
     // 本物のヘッダーは前後の空白を落とすので、にせの答えで。

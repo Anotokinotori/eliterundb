@@ -28,10 +28,11 @@ describe('断りの答え（refusal）', () => {
 });
 
 describe('落ちた所の記録（reportFailure）', () => {
-  const FRAME = /^\s+at .*:\d+:\d+\)?$/;
+  // 出すのは、位置（ファイル:行:桁）だけ。関数の名前も、「at」も、出さない。
+  const FRAME = /^[^\s()]+:\d+:\d+$/;
   const spy = () => vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
-  test('例外の種類の名前と、位置の行だけを出す。メッセージは出さない', () => {
+  test('例外の種類の名前と、位置だけを出す。メッセージは出さない', () => {
     const error = spy();
     reportFailure(new TypeError('利用者の値 secret-123'));
     expect(error).toHaveBeenCalledTimes(1);
@@ -43,14 +44,46 @@ describe('落ちた所の記録（reportFailure）', () => {
     expect(JSON.stringify(error.mock.calls)).not.toContain('secret-123');
   });
 
-  test('位置の行は、8行まで。位置の形でない行は、出さない', () => {
+  test('位置は、8つまで。位置の行の形でない行は、出さない', () => {
     const error = spy();
     const failure = new Error('x');
     const frames = Array.from({ length: 12 }, (_, i) => `    at f${i} (index.js:${i + 1}:${i + 2})`);
-    // 字下げの無い行・位置のあとに続きのある行は、位置の行でない（メッセージの中の行でありうる）。
-    failure.stack = ['Error: x', 'at m (index.js:1:2)', '    at m (index.js:1:2) secret', '    at new Promise (<anonymous>)', '    at native', ...frames].join('\n');
+    const positions = Array.from({ length: 12 }, (_, i) => `index.js:${i + 1}:${i + 2}`);
+    // 字下げの無い行・位置のあとに続きのある行・位置の無い行・位置の中に空白や括弧のある行は、拾わない。
+    const skipped = ['at m (index.js:1:2)', '    at m (index.js:1:2) secret', '    at new Promise (<anonymous>)', '    at native', '    at f (eval at g (index.js:1:2), <anonymous>:3:4)', '    at a b:1:2', '    at x (a b.js:1:2)', '    at f(x):1:2', '    was at index.js:1:2', 'x    at f (index.js:1:2)'];
+    failure.stack = ['Error: x', ...skipped, ...frames].join('\n');
     reportFailure(failure);
-    expect(error.mock.calls[0]).toStrictEqual(['api failed', 'Error', ...frames.slice(0, 8)]);
+    expect(error.mock.calls[0]).toStrictEqual(['api failed', 'Error', ...positions.slice(0, 8)]);
+  });
+
+  test('関数の名前は、出さない（実行中に決まる文字が、入りうる）。位置だけを取り出す', () => {
+    const error = spy();
+    const failure = new Error('x');
+    failure.stack = [
+      'Error: x',
+      '    at Object.handler [as alice_secret] (index.js:23681:11)',
+      '    at async alice_secret (file:///srv/index.js:3:4)',
+      '    at new alice_secret (index.js:5:6)',
+      '    at alice secret (index.js:7:8)',
+      '    at index.js:9:10',
+    ].join('\n');
+    reportFailure(failure);
+    expect(error.mock.calls[0]).toStrictEqual(['api failed', 'Error', 'index.js:23681:11', 'file:///srv/index.js:3:4', 'index.js:5:6', 'index.js:7:8', 'index.js:9:10']);
+    expect(JSON.stringify(error.mock.calls)).not.toContain('alice');
+    // 本物の例外でも：値から作った名前で呼んだ関数の名前が、出ない。
+    error.mockClear();
+    const table: Record<string, () => never> = {};
+    table['alice_secret'] = () => {
+      throw new Error('y');
+    };
+    try {
+      table['alice_secret']?.();
+    } catch (thrown) {
+      reportFailure(thrown);
+    }
+    expect(error.mock.calls[0]?.slice(0, 2)).toStrictEqual(['api failed', 'Error']);
+    expect((error.mock.calls[0] ?? []).length).toBeGreaterThan(2);
+    expect(JSON.stringify(error.mock.calls)).not.toContain('alice');
   });
 
   test('位置の行が無い例外・stack が文字でない例外は、名前だけ', () => {
@@ -132,13 +165,19 @@ describe('落ちた所の記録（reportFailure）', () => {
         expectNameAndFrames(error.mock.calls, failure.name, '\u0000', `${writer}・${failure.name}`);
       }
     }
+    // メッセージと同じ文字が、あとの行にもある stack でも、頭は、はじめに出てきた所で切る。
+    error.mockClear();
+    const twice = new Error('a');
+    Object.defineProperty(twice, 'stack', { value: 'Error: a\n    at key: a (x.js:1:2)', configurable: true });
+    reportFailure(twice);
+    expect(error.mock.calls).toStrictEqual([['api failed', 'Error', 'x.js:1:2']]);
     // 頭を、自分で書いて、2つの書き方を留める。
     for (const head of ['Error', 'Error: ', 'My_Error$2: ']) {
       error.mockClear();
       const written = new Error('');
       Object.defineProperty(written, 'stack', { value: `${head}\n    at f (a.js:1:2)`, configurable: true });
       reportFailure(written);
-      expect(error.mock.calls, head).toStrictEqual([['api failed', 'Error', '    at f (a.js:1:2)']]);
+      expect(error.mock.calls, head).toStrictEqual([['api failed', 'Error', 'a.js:1:2']]);
     }
   });
 

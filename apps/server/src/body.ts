@@ -18,8 +18,12 @@ export const BODY_DEPTH = 32;
 const BAD = { ok: false, code: 'bad-request' } as const;
 const LARGE = { ok: false, code: 'too-large' } as const;
 
-/** 本文を、`maxBytes` バイトまで読んで、JSON の値にする。入れ子が深すぎる値は、読めないものとして扱う。投げない。 */
+/**
+ * 本文を、`maxBytes` バイトまで読んで、JSON の値にする。入れ子が深すぎる値は、読めないものとして扱う。
+ * 送られてきたものの誤りでは、投げない。本文が、すでに読まれていたら、投げる（道の書き方の誤り。送った側のせいにしない）。
+ */
 export async function readJson(request: Request, maxBytes: number): Promise<ReadJson> {
+  if (request.bodyUsed) throw new Error('body already read');
   if (request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') return BAD;
   const declared = request.headers.get('content-length')?.trim() ?? '';
   if (/^\d+$/.test(declared) && Number(declared) > maxBytes) return LARGE;
