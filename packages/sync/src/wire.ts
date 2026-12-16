@@ -169,7 +169,8 @@ export interface SyncRequest {
   readonly changes: readonly Change[];
 }
 
-const epochSchema = z.string().min(1).max(64);
+/** 写しの世代の名前の形（1 字から、64 字まで）。サーバーの入れ物は、台帳に書く名前も、これで確かめる。 */
+export const epochSchema = z.string().min(1).max(64);
 
 /** 端末の保存の名前の形（英数字で始まり、英数字と `-`・`_`。64 字まで）。 */
 export const deviceNameSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);

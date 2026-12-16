@@ -11,6 +11,7 @@ import {
   afterPurge,
   applyBatch,
   deviceNameSchema,
+  epochSchema,
   gate,
   isPurgeable,
   itemKey,
@@ -51,8 +52,9 @@ const SCHEMA_V1 = [
 
 const seq = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
 const ledgerSchema: z.ZodType<ServerMeta> = z.strictObject({
-  epoch: z.string().min(1),
-  lineage: z.record(z.string(), seq),
+  // 世代の名前は、答えに載る。通信の形に合わない名前は、端末が、答えを読めない。
+  epoch: epochSchema,
+  lineage: z.record(epochSchema, seq),
   seq,
   purged: seq,
   bytes: seq,
@@ -141,7 +143,7 @@ export class SyncStore {
   #ledger(): ServerMeta {
     const row = this.#sql.exec<{ body: string }>(`SELECT body FROM sync_ledger WHERE id = 1`).toArray()[0];
     if (row === undefined) {
-      const fresh = newServerMeta(this.#newEpoch());
+      const fresh = newServerMeta(epochSchema.parse(this.#newEpoch()));
       this.#writeLedger(fresh);
       return fresh;
     }
@@ -226,7 +228,7 @@ export class SyncStore {
 
   /**
    * 決めた日数が過ぎた、消した印を掃除する（`memory.ts` の `purge`。1回に消す数を限る）。消した数を返す。
-   * 掃除するものが無ければ、1行も読まない（要求のたびに呼んでも、重くならない）。
+   * 掃除するものが無ければ、消した時刻の索引を1回引くだけで、何も書かない（要求のたびに呼んでも、重くならない）。
    */
   purge(now: number): number {
     return this.#atomic(() => {
@@ -251,6 +253,8 @@ export class SyncStore {
    * 呼ばないと、戻す前の番号を覚えている端末が、戻ったことに気づかない。
    */
   markRestored(epoch: string = this.#newEpoch()): void {
-    this.#atomic(() => this.#writeLedger(markRestored(this.#ledger(), epoch)));
+    // 形に合わない名前は、書く前に断る（書いてしまうと、台帳が読めなくなって、全部の要求が止まる）。
+    const name = epochSchema.parse(epoch);
+    this.#atomic(() => this.#writeLedger(markRestored(this.#ledger(), name)));
   }
 }

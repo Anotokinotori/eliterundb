@@ -269,6 +269,17 @@ describe('同期の入れ物（サーバー）', () => {
       { ...good, batches: { d: { batch: 1, held: [true], at: 0 } } },
       { ...good, batches: { 'a b': { batch: 1, held: [true], at: 0, mark: 1 } } },
       { ...good, bytes: -1 },
+      // 値が、範囲の外：印が 32 ビットを越える・覚えが、1回の送りより長い・時刻が、負か、整数でない・前の世代の番号が、負か、整数でない。
+      { ...good, batches: { d: { batch: 1, held: [true], at: 0, mark: 2 ** 32 } } },
+      { ...good, batches: { d: { batch: 1, held: Array.from({ length: SYNC_LIMITS.requestChanges + 1 }, () => true), at: 0, mark: 1 } } },
+      { ...good, batches: { d: { batch: 1, held: [true], at: -1, mark: 1 } } },
+      { ...good, batches: { d: { batch: 1, held: [true], at: 0.5, mark: 1 } } },
+      { ...good, lineage: { old: -1 } },
+      { ...good, lineage: { old: 0.5 } },
+      // 世代の名前が、通信の形に合わない（空・長すぎる）。答えに載せても、端末が読めない。
+      { ...good, epoch: '' },
+      { ...good, epoch: 'e'.repeat(65) },
+      { ...good, lineage: { ['e'.repeat(65)]: 0 } },
     ];
     for (const body of broken) {
       await inStore((store, sql) => {
@@ -300,6 +311,61 @@ describe('同期の入れ物（サーバー）', () => {
       expect(store.purge(late)).toBe(0);
       expect(held(sql).meta).toMatchObject({ seq: 10, purged: 10, bytes: 0 });
     }, 2);
+  });
+
+  it('掃除は、消した時刻の古いものから消す（番号の順でも、名前の順でもない）', async () => {
+    await inStore((store, sql) => {
+      store.serve(request({ batch: 1, changes: [put('a'), put('b')] }), 0);
+      const gone = (id: string, base: number): SyncRequest['changes'][number] => ({ op: 'delete', kind: 'note', id, base, own: {} });
+      // a を、あとの時刻に、先に消す（番号は、a が小さい）。b を、前の時刻に、あとで消す。
+      expect(store.serve(request({ epoch: 'e0', cursor: 2, batch: 2, changes: [gone('a', 1)] }), 2000)).toMatchObject({ status: 'ok' });
+      expect(store.serve(request({ epoch: 'e0', cursor: 3, batch: 3, changes: [gone('b', 2)] }), 1000)).toMatchObject({ status: 'ok' });
+      expect(held(sql).items.map((item) => [item.id, item.seq, item.deletedAt])).toEqual([
+        ['a', 3, 2000],
+        ['b', 4, 1000],
+      ]);
+      const late = 2000 + SYNC_LIMITS.tombstoneDays * 86_400_000;
+      expect([store.purge(late), held(sql).items.map((item) => item.id)]).toEqual([1, ['a']]);
+      expect([store.purge(late), held(sql).items.map((item) => item.id)]).toEqual([1, []]);
+    }, 1);
+  });
+
+  it('返す分の区切りを、大きく渡したら、その大きさまで読んで、返す', async () => {
+    await inStore((store) => {
+      const big = (id: string): SyncRequest['changes'][number] => ({
+        op: 'put',
+        kind: 'note',
+        id,
+        base: 0,
+        own: {},
+        whole: true,
+        fields: { id, title: 't', body: 'x'.repeat(25_000), tags: [] },
+      });
+      ['a', 'b', 'c', 'd'].forEach((id, index) => {
+        const epoch = index === 0 ? null : 'e0';
+        expect(store.serve(request({ epoch, batch: index + 1, changes: [big(id)] }), index)).toMatchObject({ results: [{ outcome: 'applied' }] });
+      });
+      // ふだんの区切り（48 KB）では、途中で切れる。
+      const usual = store.serve(request({ device: 'other', epoch: 'e0' }), 9);
+      if (usual === null || usual.status !== 'ok') throw new Error('unexpected');
+      expect([usual.rows.length, usual.more]).toEqual([1, true]);
+      // 大きく渡したら、全部が、1回で返る。
+      const wide = store.serve(request({ device: 'other', epoch: 'e0' }), 9, 200_000);
+      if (wide === null || wide.status !== 'ok') throw new Error('unexpected');
+      expect([wide.rows.map((row) => row.id), wide.more]).toEqual([['a', 'b', 'c', 'd'], false]);
+    });
+  });
+
+  it('世代の名前が、通信の形に合わないときは、戻したあとの手続きを、断る（台帳は、そのまま）', async () => {
+    await inStore((store, sql) => {
+      store.serve(request({ batch: 1, changes: [put('a')] }), 0);
+      const before = held(sql);
+      expect(() => store.markRestored('e'.repeat(65))).toThrow();
+      expect(() => store.markRestored('')).toThrow();
+      expect(held(sql)).toEqual(before);
+      store.markRestored('e'.repeat(64));
+      expect(held(sql).meta).toMatchObject({ epoch: 'e'.repeat(64), lineage: { e0: 1 } });
+    });
   });
 
   it('受け取るだけの要求は、台帳を書き換えない', async () => {
@@ -345,5 +411,31 @@ describe('利用者ごとの入れ物（Durable Object）', () => {
     }
     // 世代の名前は、入れ物ごとに、でたらめに作る。
     expect(epochs.size).toBe(2);
+  });
+
+  it('答えたあとで、期限の過ぎた、消した印を掃除する（その答えには、まだ、印が載る）', async () => {
+    const stub = env.USER.get(env.USER.idFromName('user-purge'));
+    const ask = async (body: unknown): Promise<SyncResponse | null> => {
+      const text = await stub.sync(body);
+      return text === null ? null : syncResponseSchema.parse(JSON.parse(text));
+    };
+    const first = await ask({ format: 1, device: 'device-1', epoch: null, cursor: 0, full: false, batch: 0, changes: [] });
+    if (first === null || first.status !== 'ok') throw new Error('unexpected');
+    // 期限の過ぎた印を、1つ置く（本物の種類の中身を作らずに、入れ物の表に、じかに書く）。
+    const old = Date.now() - (SYNC_LIMITS.tombstoneDays + 1) * 86_400_000;
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(
+        `INSERT INTO sync_items (kind, id, seq, value, deleted_at, field_seq) VALUES ('route', 'x', 1, NULL, ?, '{}')`,
+        old,
+      );
+      const ledger = { epoch: first.epoch, lineage: {}, seq: 1, purged: 0, bytes: SYNC_LIMITS.rowBytes, batches: {} };
+      state.storage.sql.exec('UPDATE sync_ledger SET body = ?', JSON.stringify(ledger));
+    });
+    // 長く離れていた端末は、この答えで、印を受け取れる（先に掃除すると、受け取れない）。
+    const answer = await ask({ format: 1, device: 'device-1', epoch: first.epoch, cursor: 0, full: false, batch: 0, changes: [] });
+    expect(answer).toMatchObject({ status: 'ok', purged: 0, rows: [{ kind: 'route', id: 'x', seq: 1, value: null, deletedAt: old }] });
+    // 答えたあとには、印が消えて、台帳が直っている。
+    const after = await runInDurableObject(stub, (_instance, state) => held(state.storage.sql));
+    expect(after).toMatchObject({ meta: { seq: 1, purged: 1, bytes: 0 }, items: [] });
   });
 });
