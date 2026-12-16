@@ -1,5 +1,5 @@
 {
- "knowledgeCommit": "21dccd06587f5580ec901bbabcb65a72948dc9e8",
+ "knowledgeCommit": "192132bcd9b351115328ac9b31cb0aba07fd0f7a",
  "ids": [
   "GOAL-DEC-0001",
   "GOAL-DEC-0002@r2",
@@ -1618,6 +1618,7 @@
      "BS04",
      "MH02",
      "MH03",
+     "MH04",
      "MH05",
      "MH07",
      "MH08",
