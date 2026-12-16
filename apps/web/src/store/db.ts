@@ -72,7 +72,8 @@ export function fromRow(row: ItemRow): DeviceItem {
 
 /**
  * この端末の保存は、もう、新しい版のコードが、作り替えている（このタブのコードは、古い）。読み書きしない。読み込み直せば、直る（DK-0061）。
- * 読み書きの失敗（Dexie の `DatabaseClosedError`）の `inner` に入る。`open()` を、じかに呼べば、これが、そのまま返る。
+ * `open()` を、じかに呼べば、これが、そのまま返る。読み書きの失敗では、Dexie の誤り（開くのを断った直後の、
+ * 書き込みのまとまりは `OpenFailedError`、そのあとは `DatabaseClosedError`）の `inner` に入る。外側の名前ではなく、`inner` で見分ける。
  * 保存には、触らない（開く前に、断る）。
  */
 export class NewerStoreError extends Error {
@@ -101,7 +102,8 @@ export interface LocalDbOptions extends Pick<DexieOptions, 'indexedDB' | 'IDBKey
 
 /**
  * 表や索引の形を、版を上げずに変えたコードが、前の形の保存を、開こうとした（作る側の誤り。版を上げて、移す手順を足す）。
- * 保存には、触らない。読み書きの失敗（Dexie の `DatabaseClosedError`）の `inner` に入る。
+ * 保存には、触らない。`NewerStoreError` と同じく、読み書きの失敗では、Dexie の誤りの `inner` に入る（画面への知らせ `displaced` は、無い）。
+ * 断る前に、Dexie が、足りない所を足す、という警告を出すが、足さない。
  */
 export class SchemaDriftError extends Error {
   constructor() {
@@ -118,12 +120,16 @@ export class SchemaDriftError extends Error {
  * 版を決めている入れ物が、版を指定せずに開くのは、このときだけなので、その開き方を、開く前に断る（保存には、触らない）。
  * 接続が、ブラウザに閉じられて、開き直すときも、ここを通る。
  *
- * Dexie が開く版は、いつも 10 の倍数（版の数字の 10 倍）。そうでない版で開くのは、保存の形が、コードの形に足りないのを、
+ * この入れ物が、保存を消した・ほかのタブに、消された、と知らされたあと（`gone`）は、どの開き方も、断る
+ * （`open()` を、じかに呼んでも、空の保存を、作り直さない）。
+ *
+ * Dexie が開く版は、いつも 10 の倍数（版の数字の 10 倍。版の数字は、整数だけを使う）。そうでない版で開くのは、保存の形が、コードの形に足りないのを、
  * Dexie が、その場で直すとき（表や索引を、版を上げずに足した）だけ。直させると、保存の版が、端数になって、次からは、
  * 同じコードも「新しい版の保存」として、断られる。直させずに、断る（`SchemaDriftError`。作る人の手元で、すぐ分かる）。
  */
-function refusingNewer(factory: IDBFactory, newer: () => void): IDBFactory {
+function refusingNewer(factory: IDBFactory, newer: () => void, gone: () => boolean): IDBFactory {
   const open = (name: string, version?: number): IDBOpenDBRequest => {
+    if (gone()) throw new Dexie.DatabaseClosedError('The local store was deleted. Reload to continue.');
     if (version === undefined) {
       newer();
       throw new NewerStoreError();
@@ -151,6 +157,8 @@ export class LocalDb extends Dexie {
   declare readonly trash: EntityTable<TrashRow, 'n'>;
   declare readonly stash: EntityTable<StashRow, 'n'>;
   declare readonly notices: EntityTable<NoticeRow, 'n'>;
+  /** この入れ物が、保存を消した・ほかのタブに、消された（真になったら、戻らない）。 */
+  readonly #gone: { yes: boolean };
 
   /** `options` の `indexedDB`・`IDBKeyRange` は、試験が、IndexedDB の代わりを渡すときに使う。 */
   constructor(name: string = LOCAL_DB_NAME, options: LocalDbOptions = {}) {
@@ -168,8 +176,13 @@ export class LocalDb extends Dexie {
     // 試験が渡す作り物も、ブラウザのものも、IndexedDB の入口の形。無ければ（保存が使えない環境）、Dexie に任せる。
     // （Dexie は、入口に触れない環境では、既定の入口を、null にしている。）
     const factory = (given ?? Dexie.dependencies.indexedDB) as IDBFactory | null | undefined;
-    const guarded = factory === undefined || factory === null ? {} : { indexedDB: refusingNewer(factory, () => tell('newer')) };
+    const gone = { yes: false };
+    const guarded =
+      factory === undefined || factory === null
+        ? {}
+        : { indexedDB: refusingNewer(factory, () => tell('newer'), () => gone.yes) };
     super(name, { ...dexie, ...guarded });
+    this.#gone = gone;
     this.version(1).stores({
       items: '[kind+id], unsent, gone',
       ledger: 'name',
@@ -190,20 +203,31 @@ export class LocalDb extends Dexie {
     // 消されたあとなら、空の保存を、作り直す）。false を返して、その既定を止める。このあと、このタブの読み書きは、失敗する。
     // 画面には、`displaced` で知らせる（閉じてから、知らせる）。
     // 保存の版が、このコードより新しいときは、開く前に、断る（`refusingNewer`）。
+    // ほかに、`versionchange` の聞き手を、足さない（あとから足した聞き手が、先に呼ばれ、false を返すと、ここが、呼ばれない）。
     this.on('versionchange', (event) => {
+      if (event.newVersion === null) gone.yes = true;
       this.close({ disableAutoOpen: true });
       tell(event.newVersion === null ? 'deleted' : 'upgraded');
       return false;
     });
   }
+
+  /** 保存を、丸ごと消す（`wipe` が呼ぶ）。このあと、この入れ物は、開かない（空の保存を、作り直さない）。 */
+  override delete(closeOptions?: { disableAutoOpen: boolean }): ReturnType<Dexie['delete']> {
+    this.#gone.yes = true;
+    // Dexie は、引数を、渡したかどうかで見るので、無いときは、渡さない。
+    return closeOptions === undefined ? super.delete() : super.delete(closeOptions);
+  }
 }
 
 /**
  * この端末の保存を、丸ごと消す（1件・台帳・ごみ箱・退避・知らせ・回す仕掛けの覚え。DK-0061）。サーバーの写しには、触らない。
- * - 呼ぶ前に、回す仕掛けを止める（`stop`）。同期している端末は、先に、端末を外す（つないだままだと、次に開いたとき、全部を、受け取り直す）。
+ * - 端末の中身は、本人の正本（消すと、まだ届いていない変更も、同期していない人のデータも、戻らない）。どの場面で呼ぶかは、
+ *   まだ決めていない（DK-0061）。同期の覚えを、初めに戻すことと、中身を消すことは、別。
+ * - 呼ぶ前に、回す仕掛けを止める（`stop`）。同期をつないだまま消すと、次に開いたとき、全部を、受け取り直す。
  * - 同じ保存を開いている、ほかのタブは、閉じられて、読み込み直すまで、読み書きできない。
  *   ほかのタブが、閉じないあいだ（裏で、ブラウザに止められている、など）は、終わらない（`db.on('blocked')` で分かる）。
- * - 消したあと、渡した `db` は、閉じたまま（続けて使うなら、読み込み直す）。
+ * - 消したあと、渡した `db` は、閉じたまま（`open()` も、断る。続けて使うなら、読み込み直す）。
  */
 export async function wipe(db: LocalDb): Promise<void> {
   await db.delete();

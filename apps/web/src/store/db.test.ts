@@ -593,6 +593,64 @@ describe('新しい版の保存は、開く前に断る（db.ts）', () => {
   });
 });
 
+describe('使えなくなった保存の、誤りと、開き直し（db.ts）', () => {
+  it('開くのを断られたあとの読み書きの誤りは、外側の名前が、呼び方で違う（OpenFailedError・DatabaseClosedError）。理由は、inner で見分ける', async () => {
+    const factory = new IDBFactory();
+    const upgraded = new Upgraded(factory);
+    const old = opened(factory);
+    try {
+      expect(await upgrade(upgraded)).toBe('opened');
+      // 入れ物（DeviceStore）の操作は、どれも、書き込みのまとまりから始まる。断られた直後のそれは、OpenFailedError。
+      const first: Error & { inner?: unknown } = await failure(() => old.transaction('rw', old.items, () => old.items.count()));
+      expect(first.name).toBe('OpenFailedError');
+      expect(first.inner).toBeInstanceOf(NewerStoreError);
+      const second: Error & { inner?: unknown } = await failure(() => old.transaction('rw', old.items, () => old.items.count()));
+      expect(second.name).toBe('DatabaseClosedError');
+      expect(second.inner).toBeInstanceOf(NewerStoreError);
+      expect((await closedFor(old)).inner).toBeInstanceOf(NewerStoreError);
+      // 入れ物を通しても、同じ理由が、取り出せる。
+      const late = opened(factory);
+      try {
+        const viaStore: Error & { inner?: unknown } = await failure(() => new DeviceStore(late).unsent());
+        expect(viaStore.inner).toBeInstanceOf(NewerStoreError);
+      } finally {
+        late.close();
+      }
+    } finally {
+      old.close();
+      upgraded.close();
+    }
+  });
+
+  it('消された保存・自分で消した保存は、open() を、じかに呼んでも、開かない（空の保存を、作り直さない）', async () => {
+    const factory = new IDBFactory();
+    const told: Displaced[] = [];
+    const mine = opened(factory);
+    const other = opened(factory, (why) => told.push(why));
+    try {
+      await fill(mine);
+      await other.items.count();
+      await wipe(mine);
+      expect(told).toEqual(['deleted']);
+      for (const db of [mine, other]) {
+        expect((await failure(() => db.open())).name).toBe('DatabaseClosedError');
+        await closedFor(db);
+      }
+      expect(await stores(factory)).toEqual([]);
+      // 読み込み直したあとの、新しい入れ物は、作れる。
+      const fresh = opened(factory);
+      try {
+        expect(await fresh.items.count()).toBe(0);
+      } finally {
+        fresh.close();
+      }
+    } finally {
+      mine.close();
+      other.close();
+    }
+  });
+});
+
 describe('表や索引の形と、版（db.ts）', () => {
   it('版 3 の形。表や索引を変えるときは、版を上げて、移す手順を足す（ここの期待だけを、書き換えない）', async () => {
     const db = opened(new IDBFactory());

@@ -87,8 +87,13 @@ export const KEEPING = { ms: 30 * 24 * 60 * 60_000, rows: 5_000 } as const;
  * - `missing`：その行は、もう無い（戻した・捨てた・期間を過ぎて消えた）。
  * - `unreadable`：中身が、今の種類の形に合わない（種類が無くなった・形が変わった）。行は、残す。
  * - `absent`：負けた項目だけの退避で、重ねる相手の1件が、今は無い（消してある）。行は、残す。
+ * - `older`：取り込んだ値で、今の値の方が、新しいか、同じ時刻（書き換えても、次の同期で、今の値に戻る）。行は、残す。
+ * - `frozen`：書き換えられない種類で、値の違う1件が、もうある。行は、残す。
  */
-export type Restored = 'done' | 'missing' | 'unreadable' | 'absent';
+export type Restored = 'done' | 'missing' | 'unreadable' | 'absent' | 'older' | 'frozen';
+
+/** 戻す値を、書いた結果。`wrote`・`same`（今の値と同じで、書くものが無かった）は、戻せた。ほかは、戻せなかった理由。 */
+type Brought = 'wrote' | 'same' | 'unreadable' | 'older' | 'frozen';
 
 /** 表の、期間を過ぎた行と、数を超えた古い行を、消す。その表を書ける書き込みの中から、呼ぶ。 */
 async function trim<Row extends { readonly n: number; readonly at: number }>(
@@ -268,23 +273,30 @@ export class DeviceStore {
   }
 
   /**
-   * 戻す値を、今の種類の形の確かめに通して、手元で書いたものとして、書く（`edit` と同じ決まり）。合わなければ、何もせずに null。
-   * 今の値が、生きていて、書き換わるなら、その値を、退避に残す（戻したことを、やり直せるように）。書いたかどうかを、返す。
+   * 戻す値を、今の種類の形の確かめに通して、手元で書いたものとして、書く（`edit` と同じ決まり）。合わなければ、何もしない。
+   * 今の値が、生きていて、書き換わるなら、その値を、退避に残す（戻したことを、やり直せるように）。
+   * サーバーが受けない書き換え（書き換えられない種類・今の値より新しくない取り込み）は、書かずに、理由を返す
+   * （書くと、手元だけが変わって、次の同期で、断られたままになるか、黙って、今の値に戻る）。
    * 1件と、退避を書ける書き込みの中から、呼ぶ。
    */
-  async #bring(kind: string, id: string, value: JsonObject, now: number): Promise<boolean | null> {
+  async #bring(kind: string, id: string, value: JsonObject, now: number): Promise<Brought> {
     const rule = kindOf(this.#kinds, kind);
-    if (rule === undefined || rule.idOf(value) !== id) return null;
+    if (rule === undefined || rule.idOf(value) !== id) return 'unreadable';
     const row = await this.#db.items.get([kind, id]);
     const before = row === undefined ? undefined : fromRow(row);
     const after = writeLocal(rule, before, kind, id, value);
-    if (after === before) return false;
+    if (after === before) return 'same';
+    const current = before?.value ?? null;
+    if (current !== null) {
+      if (rule.rule === 'frozen') return 'frozen';
+      if (rule.rule === 'observed' && rule.isImport(value) && !rule.replaces(value, current)) return 'older';
+    }
     await this.#save([[itemKey(kind, id), after]]);
-    if (before !== undefined && before.value !== null) {
-      await this.#db.stash.add({ kind, id, value: before.value, whole: true, why: 'restored', at: now });
+    if (current !== null) {
+      await this.#db.stash.add({ kind, id, value: current, whole: true, why: 'restored', at: now });
       await trim(this.#db.stash, now);
     }
-    return true;
+    return 'wrote';
   }
 
   /**
@@ -298,8 +310,8 @@ export class DeviceStore {
       const row = await db.trash.get(n);
       if (row === undefined) return 'missing';
       const brought = await this.#bring(row.kind, row.id, row.value, now);
-      if (brought === null) return 'unreadable';
-      wrote = brought;
+      if (brought !== 'wrote' && brought !== 'same') return brought;
+      wrote = brought === 'wrote';
       await db.trash.delete(n);
       return 'done';
     });
@@ -326,8 +338,8 @@ export class DeviceStore {
         value = { ...current.value, ...row.value };
       }
       const brought = await this.#bring(row.kind, row.id, value, now);
-      if (brought === null) return 'unreadable';
-      wrote = brought;
+      if (brought !== 'wrote' && brought !== 'same') return brought;
+      wrote = brought === 'wrote';
       await db.stash.delete(n);
       return 'done';
     });

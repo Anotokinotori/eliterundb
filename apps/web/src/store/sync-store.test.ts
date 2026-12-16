@@ -1152,16 +1152,18 @@ interface Case {
   readonly other: JsonObject;
   /** 消したことが、まだ届かないうちに戻すと、消すのを先に送る（名前が中身で決まる種類は、消してから作り直すと、別のもの）。 */
   readonly anew: boolean;
+  /** 生きている `other` を、`value` で書き換えるのを、サーバーが受けない種類（戻すときに、書かずに返す理由）。 */
+  readonly refused?: 'frozen' | 'older';
 }
 
 const SIGHT = { name: 'x', origin: 'entered', observedAt: 1, level: 1 };
 const SCAN = { name: 'a', origin: 'imported', observedAt: 1, level: 1 };
 const CASES: readonly Case[] = [
   { rule: 'fields', kind: 'note', id: 'x', value: N('x'), other: N('x', { title: 'other' }), anew: false },
-  { rule: 'frozen', kind: 'seal', id: 's', value: { id: 's', text: 'x' }, other: { id: 's', text: 'y' }, anew: false },
+  { rule: 'frozen', kind: 'seal', id: 's', value: { id: 's', text: 'x' }, other: { id: 's', text: 'y' }, anew: false, refused: 'frozen' },
   { rule: 'observed', kind: 'sight', id: 'x', value: SIGHT, other: { ...SIGHT, level: 2 }, anew: true },
   { rule: 'merged', kind: 'tally', id: 'p', value: { pool: 'p', owner: 'me', entries: [1] }, other: { pool: 'p', owner: 'me', entries: [1, 2] }, anew: true },
-  { rule: 'ID が決まっている', kind: 'scan', id: 'scan', value: SCAN, other: { ...SCAN, observedAt: 2, level: 2 }, anew: true },
+  { rule: 'ID が決まっている', kind: 'scan', id: 'scan', value: SCAN, other: { ...SCAN, observedAt: 2, level: 2 }, anew: true, refused: 'older' },
 ];
 
 /** 2台の端末と、模型のサーバー。端末0（戻す端末）の `changed` を、数える。 */
@@ -1401,7 +1403,7 @@ describe('同期の入れ物（端末）：ごみ箱から戻す', () => {
   );
 
   it.each(CASES)(
-    '$rule：同じ ID の、生きた1件があれば、その値を、退避に残して（restored）、書き換える。同じ値なら、ごみ箱の行を消すだけ（何も書かず、changed も呼ばない）',
+    '$rule：同じ ID の、生きた1件があれば、その値を、退避に残して（restored）、書き換える（サーバーが受けない書き換えは、書かずに、理由を返す）。同じ値なら、ごみ箱の行を消すだけ（何も書かず、changed も呼ばない）',
     async (c) => {
       const pair = newPair();
       const { a } = pair;
@@ -1412,12 +1414,21 @@ describe('同期の入れ物（端末）：ごみ箱から戻す', () => {
         const [row] = await a.db.trash.toArray();
         if (row === undefined) throw new Error('ごみ箱が空');
         const calls = pair.changed.mock.calls.length;
-        expect(await writesOf(a, async () => expect(await a.store.restoreTrash(row.n, 20)).toBe('done'))).toEqual(['items', 'stash', 'trash']);
-        expect(pair.changed).toHaveBeenCalledTimes(calls + 1);
-        expect(await a.db.trash.count()).toBe(0);
-        expect((await a.db.stash.toArray()).map(stripN)).toEqual([{ kind: c.kind, id: c.id, value: c.other, whole: true, why: 'restored', at: 20 }]);
-        expect(await aliveIn(a.db)).toEqual({ [itemKey(c.kind, c.id)]: c.value });
-        expect(await a.store.unsent()).toBe(1);
+        if (c.refused === undefined) {
+          expect(await writesOf(a, async () => expect(await a.store.restoreTrash(row.n, 20)).toBe('done'))).toEqual(['items', 'stash', 'trash']);
+          expect(pair.changed).toHaveBeenCalledTimes(calls + 1);
+          expect(await a.db.trash.count()).toBe(0);
+          expect((await a.db.stash.toArray()).map(stripN)).toEqual([{ kind: c.kind, id: c.id, value: c.other, whole: true, why: 'restored', at: 20 }]);
+          expect(await aliveIn(a.db)).toEqual({ [itemKey(c.kind, c.id)]: c.value });
+          expect(await a.store.unsent()).toBe(1);
+        } else {
+          // 書き換えられない種類・今の値より新しくない取り込み：何も書かず、行は残り、今の値も、そのまま。
+          const held = await rowsOf(a.db);
+          expect(await writesOf(a, async () => expect(await a.store.restoreTrash(row.n, 20)).toBe(c.refused))).toEqual([]);
+          expect(pair.changed).toHaveBeenCalledTimes(calls);
+          expect(await rowsOf(a.db)).toEqual(held);
+          expect(await aliveIn(a.db)).toEqual({ [itemKey(c.kind, c.id)]: c.other });
+        }
 
         // 同じ値の1件がある。
         await a.store.erase(c.kind, c.id, 30);
@@ -1428,14 +1439,14 @@ describe('同期の入れ物（端末）：ごみ箱から戻す', () => {
         const quiet = pair.changed.mock.calls.length;
         expect(await writesOf(a, async () => expect(await a.store.restoreTrash(same.n, 40)).toBe('done'))).toEqual(['trash']);
         expect(pair.changed).toHaveBeenCalledTimes(quiet);
-        expect(await rowsOf(a.db)).toEqual({ ...before, trash: [] });
+        expect(await rowsOf(a.db)).toEqual({ ...before, trash: (before.trash ?? []).filter((kept) => (kept as { n: number }).n !== same.n) });
       } finally {
         pair.close();
       }
     },
   );
 
-  it.each(CASES)('$rule：戻したことで残った退避（restored）を戻すと、戻す前の値に返る（何度でも、やり直せる）', async (c) => {
+  it.each(CASES.filter((c) => c.refused === undefined))('$rule：戻したことで残った退避（restored）を戻すと、戻す前の値に返る（何度でも、やり直せる）', async (c) => {
     const pair = newPair();
     const { a } = pair;
     const key = itemKey(c.kind, c.id);
@@ -1471,6 +1482,78 @@ describe('同期の入れ物（端末）：ごみ箱から戻す', () => {
       expect(await Promise.all(seen.map(async (call) => ({ inside: call.inside, value: await call.value })))).toEqual(
         [c.value, c.other, c.value, c.other].map((value) => ({ inside: false, value })),
       );
+    } finally {
+      pair.close();
+    }
+  });
+
+  it('取り込んだ値は、今の値より新しいときだけ、戻せる（古い・同じ時刻は older。行は残る）。新しい方を戻したあとは、古い方へ、やり直せない', async () => {
+    const pair = newPair();
+    const { a } = pair;
+    const key = itemKey('scan', 'scan');
+    const newer = { ...SCAN, observedAt: 3, level: 3 };
+    // 見た時刻が同じで、中身が違う。
+    const tied = { ...SCAN, level: 9 };
+    try {
+      await a.store.edit('scan', 'scan', newer);
+      await a.store.erase('scan', 'scan', 10);
+      await a.store.edit('scan', 'scan', tied);
+      await a.store.erase('scan', 'scan', 11);
+      await a.store.edit('scan', 'scan', SCAN);
+      const [first, second] = await a.db.trash.toArray();
+      if (first === undefined || second === undefined) throw new Error('ごみ箱が足りない');
+      const before = await rowsOf(a.db);
+      expect(await writesOf(a, async () => expect(await a.store.restoreTrash(second.n, 20)).toBe('older'))).toEqual([]);
+      expect(await rowsOf(a.db)).toEqual(before);
+      expect(await a.store.restoreTrash(first.n, 30)).toBe('done');
+      expect(await aliveIn(a.db)).toEqual({ [key]: newer });
+      const [undo] = await a.db.stash.toArray();
+      if (undo === undefined) throw new Error('退避が空');
+      expect(stripN(undo)).toEqual({ kind: 'scan', id: 'scan', value: SCAN, whole: true, why: 'restored', at: 30 });
+      expect(await a.store.restoreStash(undo.n, 40)).toBe('older');
+      expect(await aliveIn(a.db)).toEqual({ [key]: newer });
+      expect(await a.db.stash.count()).toBe(1);
+    } finally {
+      pair.close();
+    }
+  });
+
+  it('書き換えられない種類の、負けた退避は、値の違う1件が生きていれば、戻せない（frozen。行は残る）。消してあれば、戻せる', async () => {
+    const pair = newPair();
+    const { a } = pair;
+    const key = itemKey('seal', 's');
+    try {
+      await a.store.edit('seal', 's', { id: 's', text: 'y' });
+      await a.db.stash.add({ kind: 'seal', id: 's', value: { id: 's', text: 'x' }, whole: true, why: 'lost', at: 5 });
+      const [row] = await a.db.stash.toArray();
+      if (row === undefined) throw new Error('退避が空');
+      const before = await rowsOf(a.db);
+      expect(await writesOf(a, async () => expect(await a.store.restoreStash(row.n, 20)).toBe('frozen'))).toEqual([]);
+      expect(await rowsOf(a.db)).toEqual(before);
+      await a.store.erase('seal', 's', 30);
+      expect(await a.store.restoreStash(row.n, 40)).toBe('done');
+      expect(await aliveIn(a.db)).toEqual({ [key]: { id: 's', text: 'x' } });
+      // 消してあった1件に戻したので、退避に残す、今の値は、無い。
+      expect(await a.db.stash.count()).toBe(0);
+    } finally {
+      pair.close();
+    }
+  });
+
+  it('丸ごとの退避を戻すと、その値に、置き換わる（今の値にだけある項目は、残らない）', async () => {
+    const kinds: SyncKinds = { ...KINDS, memo: { rule: 'fields', idOf: (value) => (typeof value.id === 'string' ? value.id : null) } };
+    const pair = newPair(kinds);
+    const { a } = pair;
+    try {
+      await a.store.edit('memo', 'm', { id: 'm', title: 'now', extra: 'only now' });
+      await a.db.stash.add({ kind: 'memo', id: 'm', value: { id: 'm', title: 'before' }, whole: true, why: 'replaced', at: 5 });
+      const [row] = await a.db.stash.toArray();
+      if (row === undefined) throw new Error('退避が空');
+      expect(await a.store.restoreStash(row.n, 20)).toBe('done');
+      expect(await aliveIn(a.db)).toEqual({ [itemKey('memo', 'm')]: { id: 'm', title: 'before' } });
+      expect((await a.db.stash.toArray()).map(stripN)).toEqual([
+        { kind: 'memo', id: 'm', value: { id: 'm', title: 'now', extra: 'only now' }, whole: true, why: 'restored', at: 20 },
+      ]);
     } finally {
       pair.close();
     }

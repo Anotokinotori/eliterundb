@@ -703,33 +703,32 @@ describe('ごみ箱・退避・知らせを、読む・戻す・捨てる口（R
     }
   });
 
-  it('ID が決まっている種類（聖遺物のスキャン）：ごみ箱から戻すと、今の値は、退避に残る。その退避を戻すと、前に返る。捨てれば、消える', async () => {
+  it('ID が決まっている種類（聖遺物のスキャン）：新しい取り込みを、ごみ箱から戻すと、今の値は、退避に残る。古い方へは、戻せない（older）。捨てれば、消える', async () => {
     const { records, runner, now, close } = bench();
     try {
-      await records.put('artifactScan', SCAN);
-      await records.remove('artifactScan', 'scan');
       await records.put('artifactScan', SCAN_LATER);
+      await records.remove('artifactScan', 'scan');
+      await records.put('artifactScan', SCAN);
       vi.mocked(runner.poke).mockClear();
       now.value = 2_000;
       const [trashed] = await records.trash();
       if (trashed === undefined) throw new Error('ごみ箱が空');
       expect(await records.restoreTrash(trashed.n)).toBe('done');
-      expect(await records.get('artifactScan', 'scan')).toEqual(SCAN);
+      expect(await records.get('artifactScan', 'scan')).toEqual(SCAN_LATER);
       expect(await records.trash()).toEqual([]);
       const [undo] = await records.stash();
-      expect(undo).toMatchObject({ kind: 'artifactScan', id: 'scan', value: SCAN_LATER, whole: true, why: 'restored', at: 2_000 });
+      expect(undo).toMatchObject({ kind: 'artifactScan', id: 'scan', value: SCAN, whole: true, why: 'restored', at: 2_000 });
       expect(runner.poke).toHaveBeenCalledTimes(1);
+      // 古い取り込みは、新しい取り込みを、置き換えない（DK-0060）。
       now.value = 3_000;
-      expect(await records.restoreStash(undo?.n ?? -1)).toBe('done');
+      expect(await records.restoreStash(undo?.n ?? -1)).toBe('older');
       expect(await records.get('artifactScan', 'scan')).toEqual(SCAN_LATER);
-      const [redo, ...rest] = await records.stash();
-      expect(rest).toEqual([]);
-      expect(redo).toMatchObject({ value: SCAN, why: 'restored', at: 3_000 });
-      expect(runner.poke).toHaveBeenCalledTimes(2);
-      await records.discard('stash', redo?.n ?? -1);
+      expect(await records.stash()).toEqual([undo]);
+      expect(runner.poke).toHaveBeenCalledTimes(1);
+      await records.discard('stash', undo?.n ?? -1);
       expect(await records.stash()).toEqual([]);
-      expect(await records.restoreStash(redo?.n ?? -1)).toBe('missing');
-      expect(runner.poke).toHaveBeenCalledTimes(2);
+      expect(await records.restoreStash(undo?.n ?? -1)).toBe('missing');
+      expect(runner.poke).toHaveBeenCalledTimes(1);
     } finally {
       close();
     }
@@ -750,7 +749,7 @@ describe('ごみ箱・退避・知らせを、読む・戻す・捨てる口（R
       expectTypeOf<NoticeEntry['what']>().toEqualTypeOf<'conflict' | 'gone' | 'kept' | 'rejected'>();
       expectTypeOf(await records.restoreTrash(1)).toEqualTypeOf<Restored>();
       expectTypeOf(await records.restoreStash(1)).toEqualTypeOf<Restored>();
-      expectTypeOf<Restored>().toEqualTypeOf<'done' | 'missing' | 'unreadable' | 'absent'>();
+      expectTypeOf<Restored>().toEqualTypeOf<'done' | 'missing' | 'unreadable' | 'absent' | 'older' | 'frozen'>();
       expectTypeOf<Parameters<typeof records.discard>[0]>().toEqualTypeOf<'trash' | 'stash' | 'notices'>();
       const typeOnly = (): void => {
         // @ts-expect-error 1件の表は、捨てる口では、消せない。
@@ -854,6 +853,22 @@ describe('1件ごとの、同期の印を読む口（Records の mark・pending�
         { ...entry('route', ID.route4), over: true },
         { ...entry('routeVersion', ID.version), rejected: 'frozen' },
       ]);
+    } finally {
+      close();
+    }
+  });
+
+  it('pending：消したことが届く前に、作り直した1件は、removed にしない（値が、生きている）', async () => {
+    const { records, store, close } = bench();
+    const remote = newRemote();
+    try {
+      await records.put('artifactScan', SCAN);
+      await talk(store, remote);
+      await records.remove('artifactScan', 'scan');
+      expect(await records.pending()).toEqual([{ kind: 'artifactScan', id: 'scan', removed: true, unsent: true, over: false, rejected: null }]);
+      await records.put('artifactScan', SCAN_LATER);
+      expect(await records.pending()).toEqual([{ kind: 'artifactScan', id: 'scan', removed: false, unsent: true, over: false, rejected: null }]);
+      expect(await records.mark('artifactScan', 'scan')).toEqual({ unsent: true, over: false, rejected: null });
     } finally {
       close();
     }
