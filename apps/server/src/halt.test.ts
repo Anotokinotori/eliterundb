@@ -1,0 +1,391 @@
+import { API_FEATURES, type ApiFeature } from '@eliterundb/api-contract';
+import { describe, expect, test } from 'vitest';
+import type { Bindings } from './api.ts';
+import { type Halt, HALT_WORDS, haltedAs, haltOf, type Open, readHalt } from './halt.ts';
+
+// 止める切り替え（DK-0065）。期待は、決めた書き方から、ここで別に書き起こす（本体の式を写さない）。
+
+/** 字の番号から、字を作る（見えない字・紛らわしい字を、そのまま書かない）。 */
+const ch = (...codes: number[]) => String.fromCodePoint(...codes);
+/** 全角の空白。 */
+const W = ch(0x3000);
+
+const NONE: Halt = { all: false, site: false, features: [], readable: true };
+const ALL: Halt = { all: true, site: false, features: [], readable: true };
+const SITE: Halt = { all: false, site: true, features: [], readable: true };
+const HEALTH: Halt = { all: false, site: false, features: ['health'], readable: true };
+const ALL_SITE: Halt = { all: true, site: true, features: [], readable: true };
+const SITE_HEALTH: Halt = { all: false, site: true, features: ['health'], readable: true };
+/** 読めない値（全部を止める。どこまで止めるつもりだったかは、出さない）。 */
+const UNREADABLE: Halt = { all: true, site: false, features: [], readable: false };
+
+describe('切り替えの値を読む（readHalt）', () => {
+  test('値が無い・空・区切りだけは、何も止めない', () => {
+    for (const value of [undefined, '', ' ', '  ', '\t', '\n', '\r\n', W, ',', '、', '・', ',,', ` , 、・\n\t${W}`]) {
+      expect(readHalt(value), JSON.stringify(value)).toStrictEqual(NONE);
+    }
+  });
+
+  test('off だけなら、何も止めない（大文字・前後の空白・重なり・余分な区切りも）', () => {
+    for (const value of ['off', 'OFF', 'Off', ' off ', '\noff\n', 'off off', 'off,OFF', 'off、', ',off,', '・off・']) {
+      expect(readHalt(value), JSON.stringify(value)).toStrictEqual(NONE);
+    }
+  });
+
+  test('名前1つ：all・site・機能の名前', () => {
+    expect(readHalt('all')).toStrictEqual(ALL);
+    expect(readHalt('site')).toStrictEqual(SITE);
+    expect(readHalt('health')).toStrictEqual(HEALTH);
+  });
+
+  test('一覧の機能は、どれも、名前で止められる', () => {
+    for (const feature of API_FEATURES) {
+      expect(readHalt(feature), feature).toStrictEqual({ all: false, site: false, features: [feature], readable: true });
+    }
+  });
+
+  test('区切りは、空白（半角・全角・タブ・改行）・コンマ・読点・中黒。いくつ続いても、混ざっても、よい', () => {
+    for (const between of [' ', '  ', '\t', '\n', '\r\n', W, ',', '、', '・', ', ', ' , ', ',,', `、${W}`, ' ・ ', ' \t,、・\n']) {
+      expect(readHalt(`all${between}site`), JSON.stringify(between)).toStrictEqual(ALL_SITE);
+    }
+  });
+
+  test('急いで打った値：前後の改行・空白・余分な区切りは、読み飛ばす', () => {
+    for (const value of ['all\n', '\nall', '\r\nall\r\n', ' all ', `${W}all${W}`, 'all,', ',all', 'all、', 'all・', 'all,\n', '\tall\t']) {
+      expect(readHalt(value), JSON.stringify(value)).toStrictEqual(ALL);
+    }
+  });
+
+  test('大文字と小文字は、区別しない', () => {
+    for (const value of ['ALL', 'All', 'aLL']) expect(readHalt(value), value).toStrictEqual(ALL);
+    for (const value of ['SITE', 'Site']) expect(readHalt(value), value).toStrictEqual(SITE);
+    for (const value of ['HEALTH', 'Health']) expect(readHalt(value), value).toStrictEqual(HEALTH);
+  });
+
+  test('同じ名前が、何回あってもよい（機能は、1回だけ並ぶ）', () => {
+    expect(readHalt('all all ALL')).toStrictEqual(ALL);
+    expect(readHalt('site,site')).toStrictEqual(SITE);
+    expect(readHalt('health health、HEALTH')).toStrictEqual(HEALTH);
+  });
+
+  test('組み合わせ', () => {
+    expect(readHalt('all site')).toStrictEqual(ALL_SITE);
+    expect(readHalt('site health')).toStrictEqual(SITE_HEALTH);
+    expect(readHalt('all health')).toStrictEqual({ all: true, site: false, features: ['health'], readable: true });
+    expect(readHalt('health, site, all')).toStrictEqual({ all: true, site: true, features: ['health'], readable: true });
+  });
+
+  test('機能は、一覧（API_FEATURES）の順に並ぶ（書いた順でない）', () => {
+    expect(readHalt([...API_FEATURES].reverse().join(' ')).features).toStrictEqual([...API_FEATURES]);
+    expect(readHalt(`${[...API_FEATURES].reverse().join(',')},all`).features).toStrictEqual([...API_FEATURES]);
+  });
+
+  test('全角の英字は、半角として読む（大文字も）', () => {
+    expect(readHalt('ａｌｌ')).toStrictEqual(ALL);
+    expect(readHalt('ＡＬＬ')).toStrictEqual(ALL);
+    expect(readHalt('ＳＩＴＥ')).toStrictEqual(SITE);
+    expect(readHalt('ｈｅａｌｔｈ')).toStrictEqual(HEALTH);
+    expect(readHalt('ｏｆｆ')).toStrictEqual(NONE);
+    expect(readHalt('ＯＦＦ')).toStrictEqual(NONE);
+    expect(readHalt(`ａｌｌ${W}ｓｉｔｅ`)).toStrictEqual(ALL_SITE);
+  });
+
+  test('全角のコンマ・中黒・半角の中黒・全角の空白は、区切りとして読む', () => {
+    const cases: [string, number][] = [
+      ['全角のコンマ', 0xff0c],
+      ['中黒', 0x30fb],
+      ['半角の中黒', 0xff65],
+      ['全角の空白', 0x3000],
+      ['半角の読点', 0xff64],
+      ['小さいコンマ', 0xfe50],
+      ['小さい読点', 0xfe51],
+      ['縦書きのコンマ', 0xfe10],
+      ['縦書きの読点', 0xfe11],
+    ];
+    for (const [name, code] of cases) {
+      expect(readHalt(`all${ch(code)}site`), name).toStrictEqual(ALL_SITE);
+      expect(readHalt(`site${ch(code)}health`), name).toStrictEqual(SITE_HEALTH);
+      // それだけなら、区切りだけの値（何も止めない）。
+      expect(readHalt(ch(code)), name).toStrictEqual(NONE);
+    }
+  });
+
+  test('NFKC で英字になる、ほかの字（丸で囲んだ字・数学用の太字・合字・上付き・長い s）も、英字として読む', () => {
+    const cases: [string, string, Halt][] = [
+      ['丸で囲んだ小文字の all', ch(0x24d0, 0x24db, 0x24db), ALL],
+      ['丸で囲んだ大文字の SITE', ch(0x24c8, 0x24be, 0x24c9, 0x24ba), SITE],
+      ['丸で囲んだ Off', ch(0x24c4, 0x24d5, 0x24d5), NONE],
+      // 数学用の太字は、小文字にする字が無い（NFKC で整えたあとで、小文字にする）。
+      ['数学用の太字の ALL', ch(0x1d400, 0x1d40b, 0x1d40b), ALL],
+      ['数学用の太字の OFF', ch(0x1d40e, 0x1d405, 0x1d405), NONE],
+      ['合字の ff の off', `o${ch(0xfb00)}`, NONE],
+      ['上付きの all', ch(0x1d43, 0x2e1, 0x2e1), ALL],
+      ['長い s の site', `${ch(0x17f)}ite`, SITE],
+    ];
+    for (const [name, value, expected] of cases) expect(readHalt(value), name).toStrictEqual(expected);
+  });
+
+  test('NFKC で整えても、英字・区切りにならない字は、知らない名前（全部を止める）', () => {
+    const cases: [string, string][] = [
+      ['ラテン文字の中点', `site${ch(0xb7)}health`],
+      ['句点', 'all。'],
+      ['全角のピリオド', `all${ch(0xff0e)}`],
+      ['全角の引用符', `${ch(0xff02)}all${ch(0xff02)}`],
+      ['アクセント記号（空白と、結合する記号になる）', `all${ch(0xb4)}`],
+      ['濁点（空白と、結合する濁点になる）', `off${ch(0x309b)}`],
+      ['結合するアクセント', `a${ch(0x301)}ll`],
+      ['幅の無い空白', `all${ch(0x200b)}site`],
+      ['異体字セレクタ', `off${ch(0xfe0f)}`],
+      ['ひらがな', 'おふ'],
+      ['漢字', '全部'],
+    ];
+    for (const [name, value] of cases) expect(readHalt(value), name).toStrictEqual(UNREADABLE);
+  });
+
+  test('1字だけで「何も止めない」に読まれる字は、空白・決めた区切りと、NFKC でそれになる字だけ（全部の字を見る）', () => {
+    // 止めたつもりで、止まらない書き方を探す。期待は、ここで書き起こす：
+    // 空白（JavaScript の \s：タブ・改行の類・空白の類・BOM）、コンマ・読点・中黒、NFKC でコンマ・読点・中黒になる7字。
+    const expected = [
+      [0x9, 0xd],
+      [0x20, 0x20],
+      [0x2c, 0x2c],
+      [0xa0, 0xa0],
+      [0x1680, 0x1680],
+      [0x2000, 0x200a],
+      [0x2028, 0x2029],
+      [0x202f, 0x202f],
+      [0x205f, 0x205f],
+      [0x3000, 0x3001],
+      [0x30fb, 0x30fb],
+      [0xfe10, 0xfe11],
+      [0xfe50, 0xfe51],
+      [0xfeff, 0xfeff],
+      [0xff0c, 0xff0c],
+      [0xff64, 0xff65],
+    ].flatMap(([from = 0, to = 0]) => Array.from({ length: to - from + 1 }, (_, i) => from + i));
+    const found: number[] = [];
+    for (let code = 0; code <= 0x10ffff; code++) {
+      if (code >= 0xd800 && code <= 0xdfff) continue;
+      const read = readHalt(ch(code));
+      if (!read.all && !read.site && read.features.length === 0) found.push(code);
+    }
+    expect(found.map((code) => code.toString(16))).toStrictEqual(expected.map((code) => code.toString(16)));
+  });
+
+  test('知らない名前が1つでもあれば、読めない値（全部を止める）', () => {
+    const values = [
+      'nope',
+      'alll',
+      'al',
+      'all nope',
+      'site,typo',
+      'health x',
+      // 区切りでない字（セミコロン・点）でつないだもの。
+      'all;site',
+      'all.',
+      // 引用符つき。
+      '"all"',
+      "'all'",
+      '「all」',
+      '"off"',
+      // 止めない、のつもりの、ほかの書き方。
+      'false',
+      'no',
+      'none',
+      '0',
+      'on',
+      'true',
+      '1',
+      '""',
+      // もとから有る名前。
+      'constructor',
+      '__proto__',
+      'toString',
+    ];
+    for (const value of values) expect(readHalt(value), JSON.stringify(value)).toStrictEqual(UNREADABLE);
+  });
+
+  test('off と、ほかの名前が一緒なら、読めない値', () => {
+    for (const value of ['off all', 'all off', 'off site', 'off health', 'off,nope', 'OFF、site', 'off・site', `ｏｆｆ${W}ａｌｌ`]) {
+      expect(readHalt(value), value).toStrictEqual(UNREADABLE);
+    }
+  });
+
+  test('文字でない値は、読めない値', () => {
+    const values: unknown[] = [null, 0, 1, Number.NaN, true, false, 1n, [], ['all'], ['off'], {}, { HALT: 'off' }, new String('off'), Symbol('off'), () => 'off'];
+    for (const value of values) expect(readHalt(value), String(typeof value)).toStrictEqual(UNREADABLE);
+  });
+
+  test('長い値（5 KB）でも、投げずに読む', () => {
+    const KB5 = 5 * 1024;
+    const cases: [string, Halt][] = [
+      ['all '.repeat(KB5 / 4), ALL],
+      [' ,、'.repeat(KB5 / 3), NONE],
+      ['x'.repeat(KB5), UNREADABLE],
+      [`${'health,'.repeat(KB5 / 7)}site`, SITE_HEALTH],
+      [`${' '.repeat(KB5)}x${' '.repeat(KB5)}`, UNREADABLE],
+      ['ａｌｌ・'.repeat(KB5 / 4), ALL],
+    ];
+    for (const [value, expected] of cases) {
+      expect(value.length).toBeGreaterThanOrEqual(KB5 - 8);
+      expect(readHalt(value), `${value.slice(0, 12)}…`).toStrictEqual(expected);
+    }
+  });
+
+  test('読めない値のとき、もとの値の中の文字は、返した値に出てこない', () => {
+    const MARK = 'secret-7c1f';
+    const values: [string, unknown][] = [
+      ['文字', MARK],
+      ['all と', `all ${MARK}`],
+      ['site と', `${MARK},site`],
+      ['off と', `off ${MARK}`],
+      ['配列', [MARK]],
+      ['入れ物', { [MARK]: MARK }],
+      ['String の箱', new String(MARK)],
+    ];
+    for (const [name, value] of values) {
+      const read = readHalt(value);
+      expect(read.readable, name).toBe(false);
+      expect(JSON.stringify(read), name).not.toContain(MARK);
+      expect(JSON.stringify(read), name).not.toContain('7c1f');
+    }
+  });
+
+  test('読めた値は、readable が true。読めない値だけが、false', () => {
+    for (const value of [undefined, '', 'off', 'all', 'site', 'health', 'all site health']) expect(readHalt(value).readable, String(value)).toBe(true);
+    for (const value of ['nope', 'off all', null, 1]) expect(readHalt(value).readable, String(value)).toBe(false);
+  });
+
+  test('何も止めない値・読めない値で返す値は、凍っている（書き換えようとすると、投げる。次に読む値も、変わらない）', () => {
+    const cases: [string, unknown, Halt][] = [
+      ['値が無い', undefined, NONE],
+      ['空', '', NONE],
+      ['off', 'off', NONE],
+      ['知らない名前', 'nope', UNREADABLE],
+      ['文字でない', null, UNREADABLE],
+    ];
+    for (const [name, value, expected] of cases) {
+      const read = readHalt(value);
+      expect(Object.isFrozen(read), name).toBe(true);
+      expect(Object.isFrozen(read.features), name).toBe(true);
+      expect(() => {
+        (read as { all: boolean }).all = !read.all;
+      }, name).toThrow(TypeError);
+      expect(() => {
+        (read as { readable: boolean }).readable = !read.readable;
+      }, name).toThrow(TypeError);
+      expect(() => (read.features as ApiFeature[]).push('health'), name).toThrow(TypeError);
+      expect(readHalt(value), name).toStrictEqual(expected);
+    }
+  });
+
+  test('読めた値で返す値を書き換えても、次に読む値は、変わらない', () => {
+    for (const value of ['all', 'site', 'health', 'all site health']) {
+      const before = readHalt(value);
+      const expected = { ...before, features: [...before.features] };
+      const read = readHalt(value);
+      try {
+        Object.assign(read, { all: !read.all, site: !read.site, readable: false });
+        (read.features as ApiFeature[]).push('health');
+      } catch {
+        // 凍っていて、投げても、よい。
+      }
+      expect(readHalt(value), value).toStrictEqual(expected);
+    }
+  });
+});
+
+describe('Worker に渡された値から読む（haltOf）', () => {
+  test('値の入れ物が無い・切り替えが無ければ、何も止めない', () => {
+    expect(haltOf(undefined)).toStrictEqual(NONE);
+    expect(haltOf({})).toStrictEqual(NONE);
+    expect(haltOf({ HALT: undefined })).toStrictEqual(NONE);
+    // ほかの値（載せた版の番号など）は、見ない。
+    const env: Bindings = { COMMIT: 'all' };
+    expect(haltOf(env)).toStrictEqual(NONE);
+  });
+
+  test('切り替えがあれば、その値を読む', () => {
+    expect(haltOf({ HALT: 'all' })).toStrictEqual(ALL);
+    expect(haltOf({ HALT: 'site' })).toStrictEqual(SITE);
+    expect(haltOf({ HALT: 'health' })).toStrictEqual(HEALTH);
+    expect(haltOf({ HALT: 'off' })).toStrictEqual(NONE);
+    expect(haltOf({ HALT: '' })).toStrictEqual(NONE);
+    expect(haltOf({ HALT: 'nope' })).toStrictEqual(UNREADABLE);
+    expect(haltOf({ HALT: null })).toStrictEqual(UNREADABLE);
+    expect(haltOf({ HALT: 1 })).toStrictEqual(UNREADABLE);
+  });
+});
+
+describe('この道を止めるか（haltedAs）', () => {
+  /** 道の名乗り：open 無し・maintenance・always。 */
+  const OPENS: readonly (Open | undefined)[] = [undefined, 'maintenance', 'always'];
+  // 一覧に無い機能（ほかの機能の名前が書かれていて、この道の機能は書かれていない、を作る）。
+  const OTHER = 'other-feature' as ApiFeature;
+  type Verdict = 'maintenance' | 'feature-stopped' | null;
+  const M = 'maintenance';
+  const F = 'feature-stopped';
+  // 切り替えの状態 × この道の機能 → [open 無し, maintenance, always] のときの断り。決めたことから、ここで書き起こす。
+  const TABLE: readonly [string, Halt, ApiFeature, readonly [Verdict, Verdict, Verdict]][] = [
+    ['何も無い', NONE, 'health', [null, null, null]],
+    ['all', ALL, 'health', [M, M, null]],
+    ['site', SITE, 'health', [M, null, null]],
+    ['機能（この道の）', HEALTH, 'health', [F, F, null]],
+    ['機能（ほかの道の）', HEALTH, OTHER, [null, null, null]],
+    ['all と機能', { ...ALL, features: ['health'] }, 'health', [M, M, null]],
+    ['all と、ほかの機能', { ...ALL, features: ['health'] }, OTHER, [M, M, null]],
+    ['site と機能', { ...SITE, features: ['health'] }, 'health', [M, F, null]],
+    ['site と、ほかの機能', { ...SITE, features: ['health'] }, OTHER, [M, null, null]],
+    ['all と site', { ...ALL, site: true }, 'health', [M, M, null]],
+    ['all と site と機能', { all: true, site: true, features: ['health'], readable: true }, 'health', [M, M, null]],
+    ['読めない値', UNREADABLE, 'health', [M, M, null]],
+    ['読めない値（ほかの道）', UNREADABLE, OTHER, [M, M, null]],
+  ];
+
+  test('切り替えの状態 × 名乗り × 機能が書かれているか、の表', () => {
+    const seen = new Set<Verdict>();
+    for (const [name, halt, feature, verdicts] of TABLE) {
+      OPENS.forEach((open, i) => {
+        const declared = open === undefined ? { feature } : { feature, open };
+        seen.add(verdicts[i] ?? null);
+        expect(haltedAs(halt, declared), `${name} / open=${String(open)} / ${feature}`).toBe(verdicts[i]);
+      });
+    }
+    // 表は、3つの答えの全部を含む（片方に偏っていない）。
+    expect(seen).toStrictEqual(new Set([null, M, F]));
+  });
+
+  test('読んだ値から通しても、同じ（読む・決めるの、つなぎ目）', () => {
+    const cases: [string | undefined, Open | undefined, Verdict][] = [
+      [undefined, undefined, null],
+      ['off', undefined, null],
+      ['all', undefined, M],
+      ['all', 'maintenance', M],
+      ['all', 'always', null],
+      ['site', undefined, M],
+      ['site', 'maintenance', null],
+      ['health', undefined, F],
+      ['health', 'maintenance', F],
+      ['health', 'always', null],
+      ['site health', 'maintenance', F],
+      ['site health', undefined, M],
+      ['nope', 'maintenance', M],
+      ['nope', 'always', null],
+    ];
+    for (const [value, open, expected] of cases) {
+      const declared = open === undefined ? { feature: 'health' as const } : { feature: 'health' as const, open };
+      expect(haltedAs(readHalt(value), declared), `${String(value)} / ${String(open)}`).toBe(expected);
+    }
+  });
+});
+
+describe('切り替えの名前（HALT_WORDS）', () => {
+  test('決めた3つ。順も、all・site・off（読む側は、この順で取り出す）', () => {
+    expect([...HALT_WORDS]).toStrictEqual(['all', 'site', 'off']);
+  });
+
+  test('機能の名前に、使われていない（使うと、機能を止めるつもりで、全部を止める・止めない）', () => {
+    const features: readonly string[] = API_FEATURES;
+    for (const word of HALT_WORDS) expect(features, word).not.toContain(word);
+  });
+});

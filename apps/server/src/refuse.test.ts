@@ -19,10 +19,10 @@ describe('断りの答え（refusal）', () => {
     }
   });
 
-  test('画面の読み方で読むと、400 番台は、その名前の refused、500 番台は offline', async () => {
-    for (const [code, status] of Object.entries(REFUSALS)) {
+  test('画面の読み方で読むと、failed は offline、ほかは、その名前の refused（止めている、の 503 も）', async () => {
+    for (const code of Object.keys(REFUSALS)) {
       if (!isRefusalCode(code)) throw new Error(code);
-      expect(await readReply(refusal(code)), code).toStrictEqual(status < 500 ? { type: 'refused', code } : { type: 'offline' });
+      expect(await readReply(refusal(code)), code).toStrictEqual(code === 'failed' ? { type: 'offline' } : { type: 'refused', code });
     }
   });
 });

@@ -7,10 +7,11 @@
 // - 道は、どれも、最初に `entry` を通す（機能の名前・送り元の確かめ）。本文のある道は、次に `body`。断りは、決まった形で返す（DK-0064）。
 import { Hono } from 'hono';
 import { entry } from './entry.ts';
+import { type HaltBindings, haltOf } from './halt.ts';
 import { refusal, reportFailure } from './refuse.ts';
 
 /** Worker に渡される値（載せるときに渡すもの。DK-0032）。Workers だけにある型は、ここに書かない（上のとおり）。 */
-export type Bindings = {
+export type Bindings = HaltBindings & {
   /** 載せた版の番号（Git のコミット。40桁）。載せる道具が渡す。手元と試験では、無い。 */
   COMMIT?: string;
 };
@@ -24,9 +25,10 @@ function commitOf(env: Bindings | undefined): string | null {
 /** API の全部の道。 */
 export const api = new Hono<{ Bindings: Bindings }>()
   .basePath('/api')
-  // 動いていることが分かる口。秘密でも個人の情報でもない、決まった値と、載せた版の番号だけを返す
+  // 動いていることが分かる口。秘密でも個人の情報でもない、決まった値と、載せた版の番号と、止める切り替えの今だけを返す
   // （載せた先が、載せた版で答えているかを、載せる道具が読む。リポジトリは公開なので、番号は秘密ではない）。
-  .get('/health', entry({ feature: 'health' }), (c) => c.json({ status: 'ok', commit: commitOf(c.env) } as const))
+  // 止めていても、答える（止めたまま、直した版を載せて、確かめる。切り替えの値は、載せた先の画面では見えないので、ここで見る）。
+  .get('/health', entry({ feature: 'health', open: 'always' }), (c) => c.json({ status: 'ok', commit: commitOf(c.env), halt: haltOf(c.env) } as const))
   // 無い道（その方法を受けない道も）。
   .notFound(() => refusal('not-found'))
   // 道の中で、落ちた。中身は、答えに出さない（Error でない値が投げられたときは、ここを通らず、入口〔index.ts〕が受ける）。

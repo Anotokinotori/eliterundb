@@ -1,10 +1,11 @@
-import { API_FEATURES } from '@eliterundb/api-contract';
+import { API_FEATURES, type ApiFeature } from '@eliterundb/api-contract';
 import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, expectTypeOf, test } from 'vitest';
 import { entry, entryOf, fromOwnPage } from './entry.ts';
+import { refusal, reportFailure } from './refuse.ts';
 
-// 道の入口（DK-0064）。送り元の確かめ（SEC-DEC-0018 の2）と、道の名乗り。
+// 道の入口（DK-0064）。送り元の確かめ（SEC-DEC-0018 の2）と、道の名乗りと、止める切り替え（DK-0065）。
 
 const HERE = 'https://app.example';
 const URL_HERE = `${HERE}/api/health`;
@@ -183,5 +184,187 @@ describe('入口の名乗り（entryOf）', () => {
       42,
     ];
     for (const value of others) expect(entryOf(value), String(value)).toBeUndefined();
+  });
+});
+
+describe('止める切り替え（entry。DK-0065）', () => {
+  // 一覧に無い機能（機能の名前で止めたとき、ほかの機能の道が止まらないことを見る）。
+  const OTHER = 'other-feature' as ApiFeature;
+  const ran: string[] = [];
+  // open 無し・maintenance・always の3つの道と、ほかの機能の道。無い道と、落ちたときは、api.ts と同じに答える。
+  const app = new Hono()
+    .get('/plain', entry({ feature: 'health' }), (c) => {
+      ran.push('plain');
+      return c.json({ ran: 'plain' });
+    })
+    .get('/maintenance', entry({ feature: 'health', open: 'maintenance' }), (c) => {
+      ran.push('maintenance');
+      return c.json({ ran: 'maintenance' });
+    })
+    .get('/always', entry({ feature: 'health', open: 'always' }), (c) => {
+      ran.push('always');
+      return c.json({ ran: 'always' });
+    })
+    .get('/other', entry({ feature: OTHER }), (c) => {
+      ran.push('other');
+      return c.json({ ran: 'other' });
+    })
+    .post('/plain', entry({ feature: 'health' }), (c) => {
+      ran.push('POST plain');
+      return c.json({ ran: 'POST plain' });
+    })
+    .notFound(() => refusal('not-found'))
+    .onError((error) => {
+      reportFailure(error);
+      return refusal('failed');
+    });
+  const ask = (path: string, init: RequestInit = {}, halt?: string) => app.request(`${HERE}${path}`, init, halt === undefined ? {} : { HALT: halt });
+
+  const ROUTES = ['plain', 'maintenance', 'always', 'other'] as const;
+  type Outcome = 'ran' | 'maintenance' | 'feature-stopped';
+  const R = 'ran';
+  const M = 'maintenance';
+  const F = 'feature-stopped';
+  // 切り替えの値 → [open 無し, maintenance, always, ほかの機能] の道の答え。決めたことから、ここで書き起こす。
+  const TABLE: readonly [string | undefined, readonly [Outcome, Outcome, Outcome, Outcome]][] = [
+    [undefined, [R, R, R, R]],
+    ['', [R, R, R, R]],
+    ['off', [R, R, R, R]],
+    [' , 、', [R, R, R, R]],
+    ['all', [M, M, R, M]],
+    ['site', [M, R, R, M]],
+    ['health', [F, F, R, R]],
+    ['site health', [M, F, R, M]],
+    ['all health', [M, M, R, M]],
+    ['all site', [M, M, R, M]],
+    // 読めない値は、all と同じ。
+    ['nope', [M, M, R, M]],
+    ['off all', [M, M, R, M]],
+    ['"all"', [M, M, R, M]],
+  ];
+
+  /** 断りの形：状態 503・JSON・名前だけの本文。 */
+  async function expectHalted(res: Response, code: 'maintenance' | 'feature-stopped', name: string) {
+    expect(res.status, name).toBe(503);
+    expect(res.headers.get('content-type'), name).toMatch(/^application\/json/);
+    expect(await res.text(), name).toBe(`{"error":"${code}"}`);
+  }
+
+  test('切り替えごとに、どの道が、どの断りで止まるか。止まるときは、道の中身が走らない', async () => {
+    const outcomes = new Set<Outcome>();
+    for (const [halt, row] of TABLE) {
+      for (const [i, route] of ROUTES.entries()) {
+        const expected = row[i] ?? 'ran';
+        outcomes.add(expected);
+        ran.length = 0;
+        const res = await ask(`/${route}`, {}, halt);
+        const name = `HALT=${JSON.stringify(halt)} /${route}`;
+        if (expected === 'ran') {
+          expect(res.status, name).toBe(200);
+          expect(await res.json(), name).toStrictEqual({ ran: route });
+          expect(ran, name).toEqual([route]);
+        } else {
+          await expectHalted(res, expected, name);
+          expect(ran, name).toEqual([]);
+        }
+      }
+    }
+    // 表は、3つの答えの全部を含む。
+    expect(outcomes).toStrictEqual(new Set([R, M, F]));
+  });
+
+  test('HEAD も、同じに止まる（本文は、返らない）', async () => {
+    ran.length = 0;
+    const head = await ask('/plain', { method: 'HEAD' }, 'all');
+    expect(head.status).toBe(503);
+    expect(await head.text()).toBe('');
+    expect(ran).toEqual([]);
+  });
+
+  test('変える方法（POST）も、同じに止まる', async () => {
+    for (const [halt, code] of [
+      ['all', M],
+      ['site', M],
+      ['health', F],
+    ] as const) {
+      ran.length = 0;
+      const res = await ask('/plain', { method: 'POST', headers: { origin: HERE, 'sec-fetch-site': 'same-origin' } }, halt);
+      await expectHalted(res, code, `POST ${halt}`);
+      expect(ran).toEqual([]);
+    }
+    ran.length = 0;
+    const open = await ask('/plain', { method: 'POST', headers: { origin: HERE, 'sec-fetch-site': 'same-origin' } }, 'off');
+    expect(open.status).toBe(200);
+    expect(ran).toEqual(['POST plain']);
+  });
+
+  test('止めるかは、送り元の確かめより先に見る（ほかの出どころからも、止めている、と答える）。always の道は、送り元を確かめる', async () => {
+    const foreign: Record<string, string>[] = [{ 'sec-fetch-site': 'cross-site' }, { 'sec-fetch-site': 'same-site' }, { origin: 'https://evil.example' }, { origin: 'null', 'sec-fetch-site': 'cross-site' }];
+    for (const [halt, row] of TABLE) {
+      for (const headers of foreign) {
+        for (const [i, route] of ROUTES.entries()) {
+          const expected = row[i] ?? 'ran';
+          ran.length = 0;
+          const res = await ask(`/${route}`, { headers }, halt);
+          const name = `HALT=${JSON.stringify(halt)} /${route} ${JSON.stringify(headers)}`;
+          if (expected === 'ran') {
+            expect(res.status, name).toBe(403);
+            expect(await res.text(), name).toBe('{"error":"cross-origin"}');
+          } else {
+            await expectHalted(res, expected, name);
+          }
+          expect(ran, name).toEqual([]);
+        }
+      }
+    }
+    // 送り元を言わない POST も、止めているときは、止めている、と答える。
+    const post = await ask('/plain', { method: 'POST' }, 'all');
+    await expectHalted(post, M, 'POST 送り元なし');
+  });
+
+  test('Worker に渡される値が無いときは（c.env が無い）、今までどおり', async () => {
+    for (const route of ROUTES) {
+      ran.length = 0;
+      const res = await app.request(`${HERE}/${route}`);
+      expect(res.status, route).toBe(200);
+      expect(ran, route).toEqual([route]);
+    }
+    expect((await app.request(`${HERE}/plain`, { headers: { 'sec-fetch-site': 'cross-site' } })).status).toBe(403);
+    expect((await app.request(`${HERE}/plain`, {}, { OTHER: 'x' })).status).toBe(200);
+  });
+
+  test('無い道は、止めていても、not-found', async () => {
+    for (const halt of ['all', 'site', 'health', 'nope']) {
+      for (const [method, path] of [
+        ['GET', '/nope'],
+        ['GET', '/plain/extra'],
+        ['POST', '/always'],
+        ['DELETE', '/plain'],
+      ] as const) {
+        const res = await ask(path, { method }, halt);
+        const name = `${halt} ${method} ${path}`;
+        expect(res.status, name).toBe(404);
+        expect(await res.text(), name).toBe('{"error":"not-found"}');
+      }
+    }
+  });
+
+  test('入口は、Bindings の違う Hono・Bindings の無い Hono でも使える（切り替えは、どちらでも読む）', async () => {
+    const other = new Hono<{ Bindings: { OTHER: string } }>().get('/x', entry({ feature: 'health' }), (c) => {
+      expectTypeOf(c.env.OTHER).toEqualTypeOf<string>();
+      return c.json({ other: c.env.OTHER });
+    });
+    expect(await (await other.request(`${HERE}/x`, {}, { OTHER: 'o' })).json()).toStrictEqual({ other: 'o' });
+    const withHalt: { OTHER: string } = Object.assign({ OTHER: 'o' }, { HALT: 'all' });
+    expect((await other.request(`${HERE}/x`, {}, withHalt)).status).toBe(503);
+    const bare = new Hono().get('/x', entry({ feature: 'health' }), (c) => c.json({ ran: true }));
+    expect((await bare.request(`${HERE}/x`)).status).toBe(200);
+    expect((await bare.request(`${HERE}/x`, {}, { HALT: 'site' })).status).toBe(503);
+  });
+
+  test('名乗りの open は、entryOf で読める', () => {
+    expect(entryOf(entry({ feature: 'health', open: 'always' }))).toStrictEqual({ feature: 'health', open: 'always' });
+    expect(entryOf(entry({ feature: 'health', open: 'maintenance' }))).toStrictEqual({ feature: 'health', open: 'maintenance' });
+    expect(entryOf(entry({ feature: 'health' }))).toStrictEqual({ feature: 'health' });
   });
 });

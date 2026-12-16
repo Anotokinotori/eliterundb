@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { deployArgs } from './publish.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -63,12 +64,32 @@ test('手元で動かすときは、この PC の中だけで待ち受ける', (
 });
 
 test('縛りは、利用者ごとの入れ物（Durable Object）だけ。ほかの縛り（秘密の置き場など）と、時刻で動く仕掛けは、まだ無い（足すときは、ここに書き足す）', () => {
-  const known = ['$schema', 'name', 'main', 'compatibility_date', 'workers_dev', 'preview_urls', 'assets', 'durable_objects', 'migrations', 'send_metrics', 'dependencies_instrumentation', 'observability', 'logpush', 'upload_source_maps', 'dev'];
+  const known = ['$schema', 'name', 'main', 'compatibility_date', 'workers_dev', 'preview_urls', 'assets', 'durable_objects', 'migrations', 'send_metrics', 'dependencies_instrumentation', 'observability', 'logpush', 'keep_vars', 'upload_source_maps', 'dev'];
   assert.deepEqual(Object.keys(config).sort(), [...known].sort());
   // 利用者ごとの入れ物（DK-0009・DK-0056）。SQLite を持つ入れ物として作る（作ったあとでは、変えられない）。
   assert.deepEqual(config.durable_objects, { bindings: [{ name: 'USER', class_name: 'UserStore' }] });
   // クラスの記録は、済んだ行を書き換えない。足すときは、行を足す。
   assert.deepEqual(config.migrations, [{ tag: 'v1', new_sqlite_classes: ['UserStore'] }]);
+});
+
+test('Worker に渡す、ふつうの値（vars）は、設定に書かない。載せた先の画面で入れた値は、載せ直しても消さない（DK-0065）', () => {
+  // 止める切り替え（HALT）を、秘密でなく、ふつうの値として入れてしまっても、載せ直したときに、黙って解けない。
+  assert.equal(config.vars, undefined);
+  assert.equal(config.keep_vars, true);
+});
+
+test('載せる道具が渡す --var は、載せた版の番号（COMMIT）だけ（DK-0065）', () => {
+  // 止める切り替え（HALT）は、載せた先の秘密。ふつうの値として載せると、載せた先の秘密が、消えて置き換わる。
+  const sha = '0123456789abcdef0123456789abcdef01234567';
+  for (const dryRun of [false, true]) {
+    const args = deployArgs(sha, dryRun);
+    // --var のすぐ後ろの値と、--var=… の形の、全部。
+    const passed = args.flatMap((arg, i) => (arg === '--var' ? [args[i + 1]] : arg.startsWith('--var=') ? [arg.slice('--var='.length)] : []));
+    assert.deepEqual(passed, [`COMMIT:${sha}`], String(dryRun));
+    // ほかの形で値を渡す引数（--var=…・--vars・--keep-vars・--secrets-file・--define）も、無い。
+    for (const arg of args) if (arg !== '--var') assert.doesNotMatch(arg, /^--(?:var|keep-var|secret|define)/, arg);
+    assert.ok(!args.some((arg) => /HALT/i.test(arg)), String(dryRun));
+  }
 });
 
 test('載せるワークフロー：鍵を持つジョブは、1つずつ動かし、待っているものも、動いているものも、取り消さない（DK-0032）', () => {

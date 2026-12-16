@@ -32,8 +32,14 @@ describe('届かない', () => {
 test('サーバーの API の振り分けに直に渡すと、ok と、サーバーの道が返す型の本文', async () => {
   const client = createApiClient({ fetch: api.request });
   const reply = await ask(() => client.api.health.$get());
-  expectTypeOf(reply).toEqualTypeOf<ApiReply<{ readonly status: 'ok'; readonly commit: string | null }>>();
-  expect(reply).toStrictEqual({ type: 'ok', body: { status: 'ok', commit: null } });
+  expectTypeOf(reply).toEqualTypeOf<
+    ApiReply<{
+      readonly status: 'ok';
+      readonly commit: string | null;
+      readonly halt: { readonly all: boolean; readonly site: boolean; readonly features: readonly 'health'[]; readonly readable: boolean };
+    }>
+  >();
+  expect(reply).toStrictEqual({ type: 'ok', body: { status: 'ok', commit: null, halt: { all: false, site: false, features: [], readable: true } } });
 });
 
 describe('サーバーや載せた先の答え', () => {
@@ -56,6 +62,18 @@ describe('サーバーや載せた先の答え', () => {
 
   test('500 は、offline', async () => {
     const client = answering(() => Response.json(refusalBody('failed'), { status: REFUSALS.failed }));
+    expect(await ask(() => client.api.health.$get())).toStrictEqual({ type: 'offline' });
+  });
+
+  test('止めている、の 503（maintenance・feature-stopped）は、その名前の refused', async () => {
+    for (const code of ['maintenance', 'feature-stopped'] as const) {
+      const client = answering(() => Response.json(refusalBody(code), { status: REFUSALS[code] }));
+      expect(await ask(() => client.api.health.$get()), code).toStrictEqual({ type: 'refused', code });
+    }
+  });
+
+  test('載せた先の 503（HTML）は、offline', async () => {
+    const client = answering(() => new Response('<html>unavailable</html>', { status: 503, headers: { 'content-type': 'text/html' } }));
     expect(await ask(() => client.api.health.$get())).toStrictEqual({ type: 'offline' });
   });
 });

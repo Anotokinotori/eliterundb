@@ -5,20 +5,33 @@
 // だれが返した答えでも、次の4つのどれかに読む。順に見て、最初に当たったものにする。
 //
 // 1. 状態が 429 → `busy`（本文は、見ない）。
-// 2. 状態が 500 番台 → `offline`（本文は、見ない）。
-// 3. 状態が 200 番台で、本文が JSON → `ok`。うまくいった答えは、いつも JSON（中身が無いときも、空の入れ物を返す）。
-// 4. 状態が 400 番台で、本文が、断りの形（refusals.ts）→ `refused`。名前が、表にあり、状態の番号も、表のとおりのときだけ、
-//    その名前に読む。ほかは、`unknown`。
-// 5. ほか（JSON でない・断りの形でない・ほかの状態）→ `offline`。
+// 2. 状態が 200 番台で、本文が JSON → `ok`。うまくいった答えは、いつも JSON（中身が無いときも、空の入れ物を返す）。
+// 3. 本文が、断りの形（refusals.ts）で、名前が、表にあり、状態の番号も、表のとおり → `refused`（その名前）。
+//    見るのは、状態が 400 番台のときと、表の断りが使う 500 番台（止めている、の 503）のときだけ。`failed` は、ここに入れない。
+// 4. 状態が 400 番台で、断りの形 → `refused` の `unknown`。
+// 5. ほか（JSON でない・断りの形でない・ほかの状態。状態 500 は、本文を見ない）→ `offline`。
 import { isRefusalCode, REFUSALS, type RefusalCode } from './refusals.ts';
 
-/** 呼んだ側に、断りとして届く名前（状態が 400 番台のもの。500 番台の断りは、`offline` に読む）。 */
-export type RefusedCode = { [K in RefusalCode]: `${(typeof REFUSALS)[K]}` extends `4${string}` ? K : never }[RefusalCode];
+/** 呼んだ側に、断りとして届く名前（`failed` は、`offline` に読む）。 */
+export type RefusedCode = Exclude<RefusalCode, 'failed'>;
+
+/** 断りとして届く名前か。 */
+function isRefusedCode(value: string): value is RefusedCode {
+  return isRefusalCode(value) && value !== 'failed';
+}
+
+/** 本文を見る、500 番台の状態（断りとして届く名前が使うもの）。ほかの 500 番台は、見ない。 */
+const READ_5XX: ReadonlySet<number> = new Set(
+  Object.entries(REFUSALS)
+    .filter(([name, status]) => status >= 500 && isRefusedCode(name))
+    .map(([, status]) => status),
+);
 
 /**
  * 読み分けた答え。
  * - `ok`：うまくいった。`body` は、形の確かめの前の値。
- * - `refused`：サーバーのプログラムが、断った。同じ要求を、そのまま送り直しても、通らない。
+ * - `refused`：サーバーのプログラムが、断った。同じ要求を、そのまま送り直しても、通らない
+ *   （`maintenance`・`feature-stopped` は、止めているあいだ）。
  *   `unknown` は、この版の知らない名前（サーバーのほうが、新しい）か、名前と、状態の番号が、表と合わない答え。
  * - `busy`：今は、受けない（その日の枠が尽きた、など）。`retryAfterMs` は、言われた待ち時間（言われなければ null）。
  * - `offline`：届かなかった・サーバーか、載せた先の不調。あとで、やり直せる。
@@ -43,13 +56,15 @@ export async function readReply(response: ReplySource): Promise<ApiReply<unknown
   const { status } = response;
   if (status === 429) return { type: 'busy', retryAfterMs: retryAfterMs(response.headers.get('retry-after')) };
   const ok = status >= 200 && status < 300;
-  if (!ok && !(status >= 400 && status < 500)) return OFFLINE;
+  const client = status >= 400 && status < 500;
+  if (!ok && !client && !READ_5XX.has(status)) return OFFLINE;
   const json = await jsonOf(response);
   if (json === null) return OFFLINE;
   if (ok) return { type: 'ok', body: json.value };
   const code = errorOf(json.value);
   if (code === null) return OFFLINE;
-  return { type: 'refused', code: isRefusalCode(code) && REFUSALS[code] === status ? (code as RefusedCode) : 'unknown' };
+  if (isRefusedCode(code) && REFUSALS[code] === status) return { type: 'refused', code };
+  return client ? { type: 'refused', code: 'unknown' } : OFFLINE;
 }
 
 /** `Retry-After` の、秒で書いた値を、ミリ秒にする。日時で書いた値と、読めない値は、null（言われなかったものとして扱う）。 */

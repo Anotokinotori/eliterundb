@@ -1,24 +1,30 @@
 // 道の入口（DK-0064）。API の道は、どれも、最初に `entry` を通す（通していない道があると、試験が止まる。api.test.ts）。
 //
 // - 道は、機能の名前を名乗る（数える・止めるときの単位。@eliterundb/api-contract の features.ts）。
+// - 止める切り替え（halt.ts。DK-0065）が入っていれば、断る。送り元の確かめより、先に見る。
 // - 送り元を確かめる（SEC-DEC-0018 の2）。自分の画面から送られた要求だけを、通す。
 // - 読むだけの方法（GET・HEAD）の道は、何も変えない（変える道を、読むだけの方法で作らない）。
 //   読むだけの方法は、送り元を言わない要求（前のブラウザ・ブラウザでない道具・本人がアドレスを開いた）も、通すため。
 import type { ApiFeature } from '@eliterundb/api-contract';
 import { createMiddleware } from 'hono/factory';
+import { type HaltBindings, haltedAs, haltOf, type Open } from './halt.ts';
 import { refusal } from './refuse.ts';
 
 /** 道が、入口で名乗るもの。 */
 export type Entry = {
   /** この道の機能の名前。 */
   readonly feature: ApiFeature;
+  /** 止める切り替えが入っていても、答える範囲。書かなければ、`all` でも、`site` でも、止まる。 */
+  readonly open?: Open;
 };
 
 const DECLARED = new WeakMap<object, Entry>();
 
 /** 道の入口。道の、最初に置く。 */
 export function entry(declared: Entry) {
-  const gate = createMiddleware(async (c, next) => {
+  const gate = createMiddleware<{ Bindings: HaltBindings }>(async (c, next) => {
+    const halted = haltedAs(haltOf(c.env), declared);
+    if (halted !== null) return refusal(halted);
     const sent = { origin: c.req.header('origin') ?? null, site: c.req.header('sec-fetch-site') ?? null };
     if (!fromOwnPage(c.req.method, c.req.url, sent)) return refusal('cross-origin');
     await next();

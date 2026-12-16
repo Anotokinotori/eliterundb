@@ -31,6 +31,9 @@
   // Cloudflare の側の、要求ごとの記録（Workers Logs）と、記録の送り出しは、使わない（OPS-DEC-0025）。
   "observability": { "enabled": false },
   "logpush": false,
+  // 載せた先の画面で入れた値を、載せ直しても、消さない（wrangler の既定は、設定に無い値を消す）。止める切り替え（DK-0065）を、
+  // 秘密でなく、ふつうの値として入れてしまっても、載せ直したときに、黙って解けないようにする。
+  "keep_vars": true,
   // 載せるときに、ソースマップを送らない（wrangler の既定は、送る）。
   "upload_source_maps": false,
   // 手元で動かすポート（DK-0031。塞がっていたら、scripts/wrangler.mjs が止める）。待ち受けるのは、この PC の中だけ。

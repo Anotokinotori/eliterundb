@@ -10,6 +10,8 @@ test('断りの名前と、状態の番号の表は、決めたとおり（変�
     'not-found': 404,
     'too-large': 413,
     failed: 500,
+    maintenance: 503,
+    'feature-stopped': 503,
   });
 });
 

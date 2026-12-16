@@ -46,6 +46,8 @@ describe('429', () => {
   test('本文が何でも（断りの形でも・HTML でも）、busy。本文は読まない', async () => {
     for (const [headers, body] of [
       [JSON_TYPE, '{"error":"bad-request"}'],
+      [JSON_TYPE, '{"error":"maintenance"}'],
+      [JSON_TYPE, '{"error":"feature-stopped"}'],
       [JSON_TYPE, '{"status":"ok"}'],
       [HTML_TYPE, HTML],
       [{}, ''],
@@ -96,11 +98,13 @@ describe('429', () => {
 });
 
 describe('500 番台', () => {
-  test('本文が何でも、offline。本文は読まない', async () => {
-    for (const status of [500, 501, 502, 503, 504, 520, 530, 599]) {
+  test('503 のほかは、本文が何でも（止めている、の断りの形でも）、offline。本文は読まない', async () => {
+    for (const status of [500, 501, 502, 504, 520, 530, 599]) {
       for (const [headers, body] of [
         [JSON_TYPE, '{"error":"bad-request"}'],
         [JSON_TYPE, '{"error":"failed"}'],
+        [JSON_TYPE, '{"error":"maintenance"}'],
+        [JSON_TYPE, '{"error":"feature-stopped"}'],
         [JSON_TYPE, '{"status":"ok"}'],
         [HTML_TYPE, HTML],
       ] as const) {
@@ -111,6 +115,57 @@ describe('500 番台', () => {
         expect(await readReply(real), `${status} ${body}`).toStrictEqual({ type: 'offline' });
         expect(real.bodyUsed, `${status} ${body}`).toBe(false);
       }
+    }
+  });
+});
+
+describe('503（止めている）', () => {
+  test('断りの形で、maintenance・feature-stopped なら、その名前の refused（本文を読む）', async () => {
+    for (const code of ['maintenance', 'feature-stopped'] as const) {
+      const body = JSON.stringify({ error: code });
+      const fake = new Fake(503, JSON_TYPE, body);
+      expect(await readReply(fake), code).toStrictEqual({ type: 'refused', code });
+      expect(fake.reads, code).toBe(1);
+      expect(await readReply(realOf(body, { status: 503, headers: { 'content-type': 'application/json; charset=utf-8' } })), code).toStrictEqual({ type: 'refused', code });
+      // ほかの欄があっても、名前だけを読む。待ち時間を言われても、断りのまま。
+      expect(await readReply(realOf(`{"error":"${code}","until":"x"}`, { status: 503, headers: { ...JSON_TYPE, 'retry-after': '60' } })), code).toStrictEqual({ type: 'refused', code });
+    }
+  });
+
+  test('503 で、ほかの名前（failed・400 番台の名前・知らない名前）なら、offline', async () => {
+    for (const name of ['failed', 'bad-request', 'cross-origin', 'not-found', 'too-large', 'rate-limited', 'unknown', '', 'MAINTENANCE', ' maintenance', 'maintenance ', 'feature_stopped', 'toString', '__proto__']) {
+      const body = JSON.stringify({ error: name });
+      expect(await readReply(realOf(body, { status: 503, headers: JSON_TYPE })), body).toStrictEqual({ type: 'offline' });
+    }
+  });
+
+  test('503 で、JSON と名乗らなければ（載せた先の HTML など）、offline', async () => {
+    // 本文は、読めば断りの形。名乗りだけで決める。
+    const body = '{"error":"maintenance"}';
+    for (const type of ['text/html; charset=utf-8', 'text/plain', 'application/problem+json', '']) {
+      expect(await readReply(realOf(body, { status: 503, headers: { 'content-type': type } })), type).toStrictEqual({ type: 'offline' });
+    }
+    expect(await readReply(new Fake(503, {}, body))).toStrictEqual({ type: 'offline' });
+    expect(await readReply(realOf(HTML, { status: 503, headers: HTML_TYPE }))).toStrictEqual({ type: 'offline' });
+  });
+
+  test('503 で、JSON と名乗るが、読めなければ、offline', async () => {
+    for (const text of [HTML, '', '{', '{"error":"maintenance"', '{"error":"maintenance"}x']) {
+      expect(await readReply(realOf(text, { status: 503, headers: JSON_TYPE })), text).toStrictEqual({ type: 'offline' });
+    }
+  });
+
+  test('503 で、断りの形でなければ、offline', async () => {
+    for (const text of ['{}', '{"status":"ok"}', '{"error":1}', '{"error":null}', '{"error":["maintenance"]}', '{"Error":"maintenance"}', '[{"error":"maintenance"}]', 'null', '"maintenance"']) {
+      expect(await readReply(realOf(text, { status: 503, headers: JSON_TYPE })), text).toStrictEqual({ type: 'offline' });
+    }
+  });
+
+  test('503 で、本文を読めなければ、投げずに offline', async () => {
+    for (const sync of [false, true]) {
+      const fake = new Fake(503, JSON_TYPE, new Error('届かない'), { sync });
+      await expect(readReply(fake), String(sync)).resolves.toStrictEqual({ type: 'offline' });
+      expect(fake.reads).toBe(1);
     }
   });
 });
@@ -173,7 +228,7 @@ describe('400 番台', () => {
   });
 
   test('400 から 499 まで（429 のほか）は、断りとして読む。名前と状態の番号が、表のとおりのときだけ、その名前。ほかは unknown', async () => {
-    // 表のとおりの組み合わせ（ここで書き起こす）。failed は 500 なので、400 番台では、どれとも合わない。
+    // 表のとおりの組み合わせ（ここで書き起こす）。failed（500）・maintenance と feature-stopped（503）は、400 番台では、どれとも合わない。
     const MATCHING = new Set(['bad-request 400', 'cross-origin 403', 'not-found 404', 'too-large 413']);
     let named = 0;
     for (const code of [...Object.keys(REFUSALS), 'rate-limited']) {
@@ -188,8 +243,17 @@ describe('400 番台', () => {
     expect(named).toBe(MATCHING.size);
   });
 
-  test('断りとして届く名前の型（RefusedCode）は、状態が 400 番台の名前だけ（failed は入らない）', () => {
-    expectTypeOf<RefusedCode>().toEqualTypeOf<'bad-request' | 'cross-origin' | 'not-found' | 'too-large'>();
+  test('500 番台の名前（failed・maintenance・feature-stopped）は、400 番台の状態では、unknown', async () => {
+    for (const code of ['failed', 'maintenance', 'feature-stopped']) {
+      for (const status of [400, 403, 404, 413, 418, 499]) {
+        const body = JSON.stringify({ error: code });
+        expect(await readReply(realOf(body, { status, headers: JSON_TYPE })), `${status} ${code}`).toStrictEqual({ type: 'refused', code: 'unknown' });
+      }
+    }
+  });
+
+  test('断りとして届く名前の型（RefusedCode）は、failed のほかの、全部の名前', () => {
+    expectTypeOf<RefusedCode>().toEqualTypeOf<'bad-request' | 'cross-origin' | 'not-found' | 'too-large' | 'maintenance' | 'feature-stopped'>();
     expectTypeOf<Exclude<RefusalCode, RefusedCode>>().toEqualTypeOf<'failed'>();
     expectTypeOf<Extract<ApiReply<unknown>, { type: 'refused' }>['code']>().toEqualTypeOf<RefusedCode | 'unknown'>();
   });
@@ -283,12 +347,12 @@ describe('本文を読めない', () => {
   });
 });
 
-test('サーバーの断りと同じ形の答えは、400 番台なら、その名前の refused、500 番台なら offline', async () => {
+test('サーバーの断りと同じ形の答えは、failed なら offline、ほかは、その名前の refused', async () => {
   for (const [code, status] of Object.entries(REFUSALS)) {
     if (!isRefusalCode(code)) throw new Error(code);
     // サーバー（apps/server の refuse.ts）と同じ作り方。
     const response = Response.json(refusalBody(code), { status });
-    const expected = status < 500 ? { type: 'refused', code } : { type: 'offline' };
+    const expected = code === 'failed' ? { type: 'offline' } : { type: 'refused', code };
     expect(await readReply(response), code).toStrictEqual(expected);
   }
 });

@@ -2,7 +2,7 @@
 //
 // - 断りは、決まった名前を1つだけ返す。訳・値・サーバーの中の様子は、返さない（見せる言葉は、画面が、名前から決める）。
 // - 名前を足す・状態の番号を変えるのは、約束事の変更。読む側（reply.ts）と、DK-0064 も、一緒に直す。
-//   前の版の画面は、知らない名前を `unknown` として読む。
+//   前の版の画面は、知らない名前を、状態が 400 番台なら `unknown`、500 番台なら `offline` として読む。
 
 /** 断りの名前と、HTTP の状態の番号。 */
 export const REFUSALS = {
@@ -16,6 +16,10 @@ export const REFUSALS = {
   'too-large': 413,
   /** サーバーの中で、失敗した。 */
   failed: 500,
+  /** サイトを、止めている（メンテナンス）。 */
+  maintenance: 503,
+  /** その機能を、止めている。 */
+  'feature-stopped': 503,
 } as const satisfies Readonly<Record<string, number>>;
 
 /** 断りの名前。 */

@@ -21,6 +21,10 @@ test('窓口の道と返る形は、サーバーの API の定義と合う', asy
   const res = await client.api.health.$get();
   expect(res.status).toBe(200);
   const body = await res.json();
-  expectTypeOf(body).toEqualTypeOf<{ readonly status: 'ok'; readonly commit: string | null }>();
-  expect(body).toEqual({ status: 'ok', commit: null });
+  expectTypeOf(body).toEqualTypeOf<{
+    readonly status: 'ok';
+    readonly commit: string | null;
+    readonly halt: { readonly all: boolean; readonly site: boolean; readonly features: readonly 'health'[]; readonly readable: boolean };
+  }>();
+  expect(body).toStrictEqual({ status: 'ok', commit: null, halt: { all: false, site: false, features: [], readable: true } });
 });

@@ -1,0 +1,70 @@
+// 止める切り替え（DK-0065）。動かしている人が、載せた先の設定（Worker の秘密 `HALT`）に、止めるものの名前を書く
+// （MOD-DEC-0005・MOD-DEC-0013。データベースを使わない。SEC-DEC-0018 の1）。名前は、空白（か、コンマ・読点・中黒）で区切る。
+// 大文字と小文字は、区別しない。値は、NFKC で整えてから読む（全角の英字・コンマ・空白など、同じ字の、別の形を、
+// もとの字として読む。日本語の入力のまま、打たれることがある）。
+//
+// - `all`：全部の道を止める（`site` では止めない道も。`open: 'always'` と名乗った道のほか）。
+// - `site`：サイトを止める（入口で `open: 'maintenance'` と名乗った道のほか）。
+// - 機能の名前（`API_FEATURES`）：その機能の道を止める。
+// - `off`（これだけ）か、値が無い・空：何も止めない。
+// - 読めない値（知らない名前がある・`off` と、ほかの名前が一緒・文字でない）は、`all` として扱う
+//   （止めたつもりで、止まっていない、を作らない）。値そのものは、答えにも、記録にも出さない。
+//
+// 止めても答える道は、入口の名乗り（`open`）で決まる。止めたときの断りは、`maintenance`（`all`・`site`）と
+// `feature-stopped`（機能）。
+import { API_FEATURES, type ApiFeature } from '@eliterundb/api-contract';
+
+/** 切り替えの値を、読んだもの。 */
+export type Halt = {
+  /** 全部を止める（読めない値のときも）。 */
+  readonly all: boolean;
+  /** 管理の道のほかを止める。 */
+  readonly site: boolean;
+  /** 止める機能（一覧の順）。 */
+  readonly features: readonly ApiFeature[];
+  /** 値が、決めた書き方だったか。 */
+  readonly readable: boolean;
+};
+
+/** 止めても答える範囲。`maintenance`：`site` では止めない（止めたまま、調べて戻すのに使う道）。`always`：どの切り替えでも止めない。 */
+export type Open = 'maintenance' | 'always';
+
+/** 切り替えの名前（機能の名前には、使えない）。順は、`all`・`site`・`off`（下で、この順に取り出す）。 */
+export const HALT_WORDS = ['all', 'site', 'off'] as const;
+
+/** Worker に渡される値のうち、切り替えの分。 */
+export type HaltBindings = {
+  /** 止めるものの名前（上の書き方）。載せた先の秘密。ふだんは、無い。 */
+  HALT?: string;
+};
+
+const [ALL, SITE, OFF] = HALT_WORDS;
+const NO_FEATURES: readonly ApiFeature[] = Object.freeze([]);
+const NONE: Halt = Object.freeze({ all: false, site: false, features: NO_FEATURES, readable: true });
+const UNREADABLE: Halt = Object.freeze({ all: true, site: false, features: NO_FEATURES, readable: false });
+
+/** Worker に渡された値から、切り替えを読む。投げない。 */
+export function haltOf(env: { readonly HALT?: unknown } | undefined): Halt {
+  return readHalt(env?.HALT);
+}
+
+/** 切り替えの値を読む。投げない。 */
+export function readHalt(value: unknown): Halt {
+  if (value === undefined) return NONE;
+  if (typeof value !== 'string') return UNREADABLE;
+  const words = new Set(value.normalize('NFKC').toLowerCase().split(/[\s,、・]+/).filter((word) => word !== ''));
+  if (words.size === 0) return NONE;
+  if (words.has(OFF)) return words.size === 1 ? NONE : UNREADABLE;
+  const features = API_FEATURES.filter((feature) => words.delete(feature));
+  const all = words.delete(ALL);
+  const site = words.delete(SITE);
+  return words.size === 0 ? { all, site, features, readable: true } : UNREADABLE;
+}
+
+/** この道を、今、止めるなら、断りの名前。止めないなら、null。 */
+export function haltedAs(halt: Halt, declared: { readonly feature: ApiFeature; readonly open?: Open }): 'maintenance' | 'feature-stopped' | null {
+  if (declared.open === 'always') return null;
+  if (halt.all) return 'maintenance';
+  if (halt.site && declared.open !== 'maintenance') return 'maintenance';
+  return halt.features.includes(declared.feature) ? 'feature-stopped' : null;
+}
