@@ -12,6 +12,7 @@
     "test": "node scripts/build-wasm.mjs && vitest run"
   },
   "dependencies": {
+    "dexie": "4.4.7",
     "hono": "4.13.23",
     "mediabunny": "1.66.5",
     "react": "19.3.1",
@@ -22,6 +23,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
+    "fake-indexeddb": "6.2.8",
     "vite": "8.4.0",
     "vitest": "5.1.2"
   }
