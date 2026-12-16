@@ -5,6 +5,9 @@
 import { api, type Bindings } from './api.ts';
 import { withApiHeaders } from './headers.ts';
 
+// 利用者ごとの入れ物（Durable Object）。入口のファイルから、名前で出す（wrangler.jsonc の durable_objects）。
+export { UserStore } from './user/user-store.ts';
+
 export default {
   fetch: async (request, env, ctx) => withApiHeaders(await api.fetch(request, env, ctx)),
 } satisfies ExportedHandler<Bindings>;

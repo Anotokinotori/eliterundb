@@ -3,5 +3,10 @@
 declare namespace Cloudflare {
   interface GlobalProps {
     mainModule: typeof import('./index.ts');
+    durableNamespaces: 'UserStore';
+  }
+  interface Env {
+    /** 利用者ごとの入れ物（wrangler.jsonc の durable_objects）。 */
+    USER: DurableObjectNamespace<import('./user/user-store.ts').UserStore>;
   }
 }
