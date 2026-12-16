@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyResponse, buildOutbox, newDeviceMeta, receive, removeLocal, requestOf, settle, writeLocal, type DeviceItem } from './device.ts';
-import { jsonSize, utf8Length, type Json } from './json.ts';
+import { fingerprint, jsonSize, utf8Length, type Json } from './json.ts';
 import type { MemoryDevice } from './memory.ts';
 import { edit, incoming, outgoing, serve } from './memory.ts';
 import { applyBatch, gate, isPurgeable, newServerMeta } from './server.ts';
@@ -1703,7 +1703,7 @@ describe('端末の保存の名前', () => {
     exchange(world, 1);
     exchange(world, 0);
     // 送っていない端末の覚えは、作らない。
-    expect(world.server.meta.batches).toEqual({ 'device-1': { batch: 1, held: [true], at: world.now } });
+    expect(world.server.meta.batches).toEqual({ 'device-1': { batch: 1, held: [true], at: world.now, mark: expect.any(Number) } });
   });
 
   it('ほかの名前で作った要求への答えは、使わない', () => {
@@ -1810,10 +1810,11 @@ describe('送り直しへの、サーバーの覚え', () => {
     const meta = { ...newServerMeta('e0'), seq: 3, bytes: SYNC_LIMITS.rowBytes };
     const applied = applyBatch(TEST_KINDS, meta, new Map([['note/dead', dead]]), request(1, changes), 0, quota);
     expect(applied.results.map((result) => result.outcome)).toEqual(['applied', 'quota', 'applied', 'invalid', 'gone']);
-    expect(applied.meta.batches).toEqual({ d: { batch: 1, held: [true, false, false, false, true], at: 0 } });
+    const mark = fingerprint(JSON.stringify(changes.map((change) => [change.op, change.kind, change.id])));
+    expect(applied.meta.batches).toEqual({ d: { batch: 1, held: [true, false, false, false, true], at: 0, mark } });
   });
 
-  it('答えるのは、最後に受けた送りと、同じ番号・同じ数の送り直しにだけ（ほかは、分からないので、偽）', () => {
+  it('答えるのは、最後に受けた送りと、同じ番号で、変更の並び（何を・どれに）も同じ、送り直しにだけ（ほかは、分からないので、偽）', () => {
     const first = applyBatch(TEST_KINDS, newServerMeta('e0'), new Map(), request(1, [put('a')]), 0, ROOMY);
     const second = applyBatch(TEST_KINDS, first.meta, new Map(), request(2, [put('b'), put('c')]), 0, ROOMY);
     const held = (device: string, batch: number, changes: Change[]): (boolean | null)[] =>
@@ -1822,7 +1823,16 @@ describe('送り直しへの、サーバーの覚え', () => {
       );
     expect(held('d', 2, [put('b'), put('c')])).toEqual([true, true]);
     expect(held('d', 1, [put('a')])).toEqual([false]);
+    // 相手の並びが同じでも、番号が違えば、その送りの覚えではない。
+    expect(held('d', 1, [put('b'), put('c')])).toEqual([false, false]);
     expect(held('d', 2, [put('b')])).toEqual([false]);
+    // 番号と数が合っても、相手か、何をするかが違えば、別の送り（同じ保存の写しが、2か所で使われている、など）。並びの順も、見る。
+    expect(held('d', 2, [put('b'), put('x')])).toEqual([false, false]);
+    expect(held('d', 2, [put('c'), put('b')])).toEqual([false, false]);
+    expect(held('d', 2, [put('b'), { op: 'put', kind: 'sight', id: 'c', base: 0, own: {}, whole: true, fields: sight(1, 1) }])).toEqual([false, false]);
+    expect(held('d', 2, [put('b'), { op: 'delete', kind: 'note', id: 'c', base: 0, own: {} }])).toEqual([false, false]);
+    // 送る値が違っても、変更の並びが同じなら、同じ送りとして答える（見るのは、何をするか・種類・ID だけ）。
+    expect(held('d', 2, [put('b', { title: 'other' }), put('c')])).toEqual([true, true]);
     // ほかの名前の送りは、送り直しではない（覚えは、要求の名前で引く）。
     expect(held('other', 2, [put('b'), put('c')])).toEqual([null, null]);
 
@@ -1831,10 +1841,87 @@ describe('送り直しへの、サーバーの覚え', () => {
     const resync = (device: string, batch: number, changes: Change[]): unknown => gate(away, request(batch, changes, { cursor: 1, device }));
     expect(resync('d', 2, [put('b'), put('c')])).toMatchObject({ status: 'resync', why: 'purged', held: [true, true] });
     expect(resync('d', 1, [put('a')])).toMatchObject({ status: 'resync', held: [] });
+    expect(resync('d', 1, [put('b'), put('c')])).toMatchObject({ status: 'resync', held: [] });
+    expect(resync('d', 3, [put('b'), put('c')])).toMatchObject({ status: 'resync', held: [] });
     expect(resync('d', 2, [put('b')])).toMatchObject({ status: 'resync', held: [] });
+    expect(resync('d', 2, [put('b'), put('x')])).toMatchObject({ status: 'resync', held: [] });
     expect(resync('d', 3, [put('e')])).toMatchObject({ status: 'resync', held: [] });
     expect(resync('other', 2, [put('b'), put('c')])).toMatchObject({ status: 'resync', held: [] });
     expect(resync('d', 0, [])).toMatchObject({ status: 'resync', held: [] });
+  });
+});
+
+describe('同じ保存の写しが、2か所で使われたとき', () => {
+  it('片方の「作る」を、もう片方の送りの送り直しとは、読まない（入らなかったと読んで、次の番号で送る）', () => {
+    const world = newWorld(3);
+    write(world, 0, 'note', N('base'), 'base');
+    settleAll(world);
+    // 端末0の保存を、そのまま写す（名前も、送りの番号も、同じになる）。
+    world.devices[2] = device(world, 0);
+    expect(device(world, 2).meta).toMatchObject({ device: 'device-0', batch: 1 });
+    write(world, 0, 'note', N('x'), 'x');
+    exchange(world, 0);
+    write(world, 2, 'note', N('y'), 'y');
+    // 同じ番号なので、入らない。けれども、相手が違うので、「前は、サーバーにあった」とは、答えない。
+    expect(exchange(world, 2)).toMatchObject({ status: 'ok', results: [{ id: 'y', outcome: 'duplicate', held: false, item: null }] });
+    expect(effects(world, 2, 'trash')).toEqual([]);
+    expect(effects(world, 2, 'notice')).toEqual([]);
+    expect(item(world, 2, 'note', 'y')).toMatchObject({ value: N('y'), dirty: ['*'] });
+    // 次の番号で、入る。
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'note/base': N('base'), 'note/x': N('x'), 'note/y': N('y') });
+    expect(effects(world, 2, 'trash')).toEqual([]);
+  });
+
+  it('同じ1件を、両方で直したら、あとから送った側の値は、退避に入り、知らせが出る', () => {
+    const world = newWorld(3);
+    write(world, 0, 'note', N('a'), 'a');
+    settleAll(world);
+    world.devices[2] = device(world, 0);
+    write(world, 0, 'note', N('a', { title: 'from-0' }), 'a');
+    exchange(world, 0);
+    write(world, 2, 'note', N('a', { title: 'from-2' }), 'a');
+    expect(exchange(world, 2)).toMatchObject({ results: [{ outcome: 'duplicate', held: true, item: { seq: 2 } }] });
+    expect(effects(world, 2, 'stash')).toEqual([{ type: 'stash', kind: 'note', id: 'a', value: { title: 'from-2' }, whole: false, why: 'lost' }]);
+    expect(effects(world, 2, 'notice')).toEqual([{ type: 'notice', kind: 'note', id: 'a', what: 'conflict' }]);
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a', { title: 'from-0' }) });
+  });
+
+  it('片方で消したものを、もう片方で、知らずに直したら、直した値は、ごみ箱に入り、知らせが出る', () => {
+    const world = newWorld(3);
+    write(world, 0, 'note', N('a'), 'a');
+    settleAll(world);
+    world.devices[2] = device(world, 0);
+    remove(world, 0, 'note', 'a');
+    exchange(world, 0);
+    write(world, 2, 'note', N('a', { title: 'from-2' }), 'a');
+    exchange(world, 2);
+    expect(effects(world, 2, 'trash')).toEqual([{ type: 'trash', kind: 'note', id: 'a', value: N('a', { title: 'from-2' }), why: 'gone' }]);
+    expect(effects(world, 2, 'notice')).toEqual([{ type: 'notice', kind: 'note', id: 'a', what: 'gone' }]);
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({});
+  });
+
+  it('片方で消したものを、もう片方で、消されたのを見たうえで、作り直したら、入る（消す送りの送り直しとは、読まない）', () => {
+    const world = newWorld(3);
+    write(world, 0, 'note', N('a'), 'a');
+    settleAll(world);
+    world.devices[2] = device(world, 0);
+    remove(world, 0, 'note', 'a');
+    exchange(world, 0);
+    settleAll(world);
+    // 消した印が、掃除される。写しのほうは、消されたのを受け取っている。
+    pass(world, SYNC_LIMITS.tombstoneDays + 1);
+    expect(world.server.items.size).toBe(0);
+    expect(effects(world, 2, 'trash')).toEqual([{ type: 'trash', kind: 'note', id: 'a', value: N('a'), why: 'elsewhere' }]);
+    write(world, 2, 'note', N('a', { title: 'again' }), 'a');
+    // 番号は、消した送りと同じ。相手も、同じ。けれども、消す送りではないので、「前は、サーバーにあった」とは、答えない。
+    expect(exchange(world, 2)).toMatchObject({ results: [{ id: 'a', outcome: 'duplicate', held: false, item: null }] });
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a', { title: 'again' }) });
+    expect(effects(world, 2, 'trash')).toHaveLength(1);
+    expect(effects(world, 2, 'notice')).toEqual([]);
   });
 });
 
@@ -1956,6 +2043,16 @@ describe('保存量の数え方', () => {
     sameEverywhere(world);
     expect(stored(world.server)).toEqual({ 'note/n3': N('n3') });
     expect(world.server.meta.bytes).toBe(one);
+  });
+
+  it('文字の列の印は、同じ文字なら同じで、実行環境によらない', () => {
+    // FNV-1a（32 ビット）の、知られている値。
+    expect(fingerprint('')).toBe(0x811c9dc5);
+    expect(fingerprint('a')).toBe(0xe40c292c);
+    expect(fingerprint('foobar')).toBe(0xbf9cf968);
+    expect(fingerprint('[["note","a"]]')).toBe(fingerprint('[["note","a"]]'));
+    expect(fingerprint('[["note","a"]]')).not.toBe(fingerprint('[["note","b"]]'));
+    expect(fingerprint('あ')).not.toBe(fingerprint('い'));
   });
 
   it('大きさは、UTF-8 のバイトで数える（文字の数では、ない）', () => {

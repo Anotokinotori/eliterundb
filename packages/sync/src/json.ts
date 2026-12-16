@@ -53,6 +53,19 @@ function isLowSurrogate(code: number): boolean {
   return code >= 0xdc00 && code <= 0xdfff;
 }
 
+/**
+ * 文字の列の、短い印（32 ビット。FNV-1a の形を、文字の符号の単位に当てたもの）。同じ文字なら、同じ印。
+ * 違う文字が、同じ印になることは、まれ。見分けの目印に使う（守りには、使わない）。実行環境の口は、使わない。
+ */
+export function fingerprint(text: string): number {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index++) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
 /** 値を JSON の文字にしたときの、大きさ（UTF-8 のバイト）。保存量と、1回の送りの区切りは、これで数える。 */
 export function jsonSize(value: Json): number {
   return utf8Length(JSON.stringify(value));

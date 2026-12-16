@@ -9,7 +9,7 @@
 // - 消されたことを知らない変更では、戻さない。見ていない変更があるものは、消さない。
 // - 取り込み直せるものは、あとで見た状態が、前の状態を置き換える。祈願は、合わせる。
 import { DATA_FORMAT_VERSION } from '@eliterundb/domain';
-import { jsonSize, sameJson, seqOf, type Json, type JsonObject } from './json.ts';
+import { fingerprint, jsonSize, sameJson, seqOf, type Json, type JsonObject } from './json.ts';
 import { kindOf, type SyncKind, type SyncKinds } from './kinds.ts';
 import {
   DELETED,
@@ -46,6 +46,8 @@ export interface ServerMeta {
 
 /**
  * 最後に受けた送りの覚え。`batch` は、その番号。`at` は、受けた時刻（名前が増えすぎたとき、前のものから忘れるのに使う）。
+ * `mark` は、その送りの、変更（何をするか・種類・ID）の並びの印。同じ番号でも、並びが違えば、別の送り
+ * （同じ保存の写しが、2か所で使われている・保存が、前の時点に戻った）なので、`held` を答えない。
  * `held` は、変更ごとの、受けたあとに、その1件が、サーバーにあったか（消した印も、あるうちに入る）。
  * 返事が届かなかった端末が、送り直したときに、「作る」が入っていたのかを、これで答える
  * （いまの姿だけでは、入らなかったのか、入ったあとで消されて、消した印も掃除されたのかを、見分けられない）。
@@ -54,6 +56,12 @@ export interface Receipt {
   readonly batch: number;
   readonly held: readonly boolean[];
   readonly at: number;
+  readonly mark: number;
+}
+
+/** 送りの、中身の印。返事が届かずに送り直した送りは、同じ並びなので、同じ印になる。 */
+function markOf(changes: readonly Pick<Change, 'op' | 'kind' | 'id'>[]): number {
+  return fingerprint(JSON.stringify(changes.map((change) => [change.op, change.kind, change.id])));
 }
 
 function receiptOf(meta: ServerMeta, device: string): Receipt | undefined {
@@ -71,10 +79,10 @@ function remember(batches: ServerMeta['batches'], device: string, receipt: Recei
   return Object.fromEntries([...kept, [device, receipt]]);
 }
 
-/** 要求が、前に受けた送りの送り直しなら、その覚え（変更の数も合うとき）。そうでなければ、空。 */
+/** 要求が、前に受けた送りの送り直しなら、その覚え（番号も、変更の並びも、合うとき）。そうでなければ、空。 */
 function heldBefore(meta: ServerMeta, request: Pick<SyncRequest, 'device' | 'batch' | 'changes'>): readonly boolean[] {
   const receipt = receiptOf(meta, request.device);
-  const same = receipt !== undefined && request.batch === receipt.batch && request.changes.length === receipt.held.length;
+  const same = receipt !== undefined && request.batch === receipt.batch && markOf(request.changes) === receipt.mark;
   return same ? receipt.held : [];
 }
 
@@ -330,7 +338,7 @@ export function applyBatch(
 
   const held = request.changes.map((change) => state.has(itemKey(change.kind, change.id)));
   return {
-    meta: { ...meta, seq, bytes, batches: remember(meta.batches, request.device, { batch: request.batch, held, at: now }) },
+    meta: { ...meta, seq, bytes, batches: remember(meta.batches, request.device, { batch: request.batch, held, at: now, mark: markOf(request.changes) }) },
     written: [...written.values()],
     results,
   };
