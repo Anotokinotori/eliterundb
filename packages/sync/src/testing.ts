@@ -85,7 +85,6 @@ export type Trace =
     }
   | {
       readonly op: 'serve';
-      readonly device: string;
       readonly request: SyncRequest;
       readonly now: number;
       readonly quota: SyncQuota;
@@ -126,7 +125,7 @@ export function newWorld(devices: number, kinds: SyncKinds = TEST_KINDS, quota: 
     kinds,
     quota,
     server: newMemoryServer('e0'),
-    devices: Array.from({ length: devices }, () => newMemoryDevice()),
+    devices: Array.from({ length: devices }, (_, index) => newMemoryDevice(`device-${index}`)),
     now: 1_800_000_000_000,
     epochs: 0,
     history: new Map(),
@@ -176,14 +175,13 @@ export function exchange(world: World, index: number, lost: 'request' | 'respons
   world.answered = null;
   if (lost === 'request') return null;
   const request: SyncRequest = overWire(readRequest, out.request);
-  const served = serve(world.kinds, world.server, `device-${index}`, request, world.now, world.quota, world.pullBytes);
+  const served = serve(world.kinds, world.server, request, world.now, world.quota, world.pullBytes);
   for (const item of served.server.items.values()) {
     if (world.server.items.get(itemKey(item.kind, item.id)) !== item) note(world, item);
   }
   world.server = served.server;
   world.trace?.push({
     op: 'serve',
-    device: `device-${index}`,
     request,
     now: world.now,
     quota: world.quota,

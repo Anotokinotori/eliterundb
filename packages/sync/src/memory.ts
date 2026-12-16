@@ -44,22 +44,21 @@ export function newMemoryServer(epoch: string): MemoryServer {
 }
 
 /**
- * 端末からの要求を、1つ受ける。`device` は、ログインから分かる、端末の名前（要求の中身からは、取らない）。
+ * 端末からの要求を、1つ受ける。だれのデータかは、呼ぶ側が、ログインから決める（ここは、1人分）。
  * `request` は、`readRequest` を通したもの（本物の入れ物は、受け取った本文を、まず `readRequest` に通す）。
  * `pullBytes` は、試験が、返す分を小さく区切るときにだけ渡す。
  */
 export function serve(
   kinds: SyncKinds,
   server: MemoryServer,
-  device: string,
   request: SyncRequest,
   now: number,
   quota: SyncQuota,
   pullBytes?: number,
 ): { readonly server: MemoryServer; readonly response: SyncResponse } {
-  const refused = gate(server.meta, device, request);
+  const refused = gate(server.meta, request);
   if (refused !== null) return { server, response: refused };
-  const applied = applyBatch(kinds, server.meta, server.items, device, request, now, quota);
+  const applied = applyBatch(kinds, server.meta, server.items, request, now, quota);
   const items = new Map(server.items);
   for (const item of applied.written) items.set(itemKey(item.kind, item.id), item);
   const after = [...items.values()].filter((item) => item.seq > request.cursor).sort((a, b) => a.seq - b.seq);
@@ -83,8 +82,15 @@ export interface MemoryDevice {
   readonly effects: readonly DeviceEffect[];
 }
 
-export function newMemoryDevice(): MemoryDevice {
-  return { meta: newDeviceMeta(), items: new Map(), effects: [] };
+/** `device` は、この端末の保存の名前（本物の入れ物は、保存を作るときに、でたらめな名前を決める）。 */
+export function newMemoryDevice(device: string): MemoryDevice {
+  return { meta: newDeviceMeta(device), items: new Map(), effects: [] };
+}
+
+/** 種類 → ID の順（文字の符号の順）。IndexedDB の、組のキーの並びと、同じ。 */
+function byName(a: DeviceItem, b: DeviceItem): number {
+  if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
 function put(items: Map<string, DeviceItem>, key: string, item: DeviceItem | null): void {
@@ -127,7 +133,7 @@ export function outgoing(
 
 /**
  * サーバーの答えを、手元に合わせる。
- * 全部の1件に当てる手順（世代が変わったときの土台の下げ・受け取り終えたあとの片付け・消したことの覚えの片付け）は、名前の順に回す。
+ * 全部の1件に当てる手順（世代が変わったときの土台の下げ・受け取り終えたあとの片付け・消したことの覚えの片付け）は、種類 → ID の順に回す。
  */
 export function incoming(
   kinds: SyncKinds,
@@ -141,8 +147,8 @@ export function incoming(
   const effects = [...device.effects, ...reconciled.effects];
   for (const [key, item] of reconciled.items) put(items, key, item);
   const each = (change: (item: DeviceItem) => Step): void => {
-    // 名前（種類・ID）の順に回す。本物の入れ物は、キーの順に読むので、ごみ箱に入る順が、同じになる。
-    for (const [key, item] of [...items].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    // 種類 → ID の順に回す。本物の入れ物は、キー（種類と ID の組）の順に読むので、ごみ箱に入る順が、同じになる。
+    for (const [key, item] of [...items].sort(([, a], [, b]) => byName(a, b))) {
       const step = change(item);
       put(items, key, step.item);
       effects.push(...step.effects);

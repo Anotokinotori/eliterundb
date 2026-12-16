@@ -33,7 +33,7 @@ import {
  * - `seq`：最後に振った通し番号。
  * - `purged`：掃除した消した印の、いちばん大きい番号。
  * - `bytes`：保存量に数える大きさの合計（`costOf`。生きている1件の中身と、1件ごとの目安。消した印は、目安の分だけ）。
- * - `batches`：端末ごとの、最後に受けた送り。
+ * - `batches`：端末の保存の名前（要求の `device`）ごとの、最後に受けた送り。名前は、決めた数（`SYNC_LIMITS.receipts`）まで。
  */
 export interface ServerMeta {
   readonly epoch: string;
@@ -45,7 +45,7 @@ export interface ServerMeta {
 }
 
 /**
- * 最後に受けた送りの覚え。`batch` は、その番号。
+ * 最後に受けた送りの覚え。`batch` は、その番号。`at` は、受けた時刻（名前が増えすぎたとき、前のものから忘れるのに使う）。
  * `held` は、変更ごとの、受けたあとに、その1件が、サーバーにあったか（消した印も、あるうちに入る）。
  * 返事が届かなかった端末が、送り直したときに、「作る」が入っていたのかを、これで答える
  * （いまの姿だけでは、入らなかったのか、入ったあとで消されて、消した印も掃除されたのかを、見分けられない）。
@@ -53,15 +53,27 @@ export interface ServerMeta {
 export interface Receipt {
   readonly batch: number;
   readonly held: readonly boolean[];
+  readonly at: number;
 }
 
 function receiptOf(meta: ServerMeta, device: string): Receipt | undefined {
   return Object.hasOwn(meta.batches, device) ? meta.batches[device] : undefined;
 }
 
+/**
+ * 送りの覚えを、1つ足す。名前の数が、決めた数を越えるなら、いちばん前に受けたものから、忘れる（同じ時刻なら、名前の順で、後ろから）。
+ * 名前は、端末が決めて送ってくるので、数を限らないと、台帳が、いくらでも大きくなる。
+ */
+function remember(batches: ServerMeta['batches'], device: string, receipt: Receipt): ServerMeta['batches'] {
+  const others = Object.entries(batches).filter(([name]) => name !== device);
+  if (others.length < SYNC_LIMITS.receipts) return { ...batches, [device]: receipt };
+  const kept = others.sort(([a, x], [b, y]) => y.at - x.at || (a < b ? -1 : 1)).slice(0, SYNC_LIMITS.receipts - 1);
+  return Object.fromEntries([...kept, [device, receipt]]);
+}
+
 /** 要求が、前に受けた送りの送り直しなら、その覚え（変更の数も合うとき）。そうでなければ、空。 */
-function heldBefore(meta: ServerMeta, device: string, request: Pick<SyncRequest, 'batch' | 'changes'>): readonly boolean[] {
-  const receipt = receiptOf(meta, device);
+function heldBefore(meta: ServerMeta, request: Pick<SyncRequest, 'device' | 'batch' | 'changes'>): readonly boolean[] {
+  const receipt = receiptOf(meta, request.device);
   const same = receipt !== undefined && request.batch === receipt.batch && request.changes.length === receipt.held.length;
   return same ? receipt.held : [];
 }
@@ -93,9 +105,9 @@ export function markRestored(meta: ServerMeta, epoch: string): ServerMeta {
  * - 消した印を掃除した番号より前までしか受け取っていない端末は、消したことを知らないままになりうるので、全部を受け取り直す。
  * 見比べ直すように言うときは、何も入れない。要求が、前に受けた送りの送り直しなら、その覚え（`held`）を付ける。
  */
-export function gate(meta: ServerMeta, device: string, request: SyncRequest): SyncResponse | null {
+export function gate(meta: ServerMeta, request: SyncRequest): SyncResponse | null {
   if (request.format !== DATA_FORMAT_VERSION) return { status: 'reload' };
-  const again = { status: 'resync', epoch: meta.epoch, held: heldBefore(meta, device, request) } as const;
+  const again = { status: 'resync', epoch: meta.epoch, held: heldBefore(meta, request) } as const;
   if (request.epoch !== null && request.epoch !== meta.epoch) {
     return { ...again, why: 'epoch', restoredAt: seqOf(meta.lineage, request.epoch) };
   }
@@ -262,14 +274,13 @@ export function applyBatch(
   kinds: SyncKinds,
   meta: ServerMeta,
   items: ReadonlyMap<string, ServerItem>,
-  device: string,
-  request: Pick<SyncRequest, 'batch' | 'changes'>,
+  request: Pick<SyncRequest, 'device' | 'batch' | 'changes'>,
   now: number,
   quota: SyncQuota,
 ): Applied {
   const state = new Map(items);
-  if (request.batch <= (receiptOf(meta, device)?.batch ?? 0)) {
-    const held = heldBefore(meta, device, request);
+  if (request.batch <= (receiptOf(meta, request.device)?.batch ?? 0)) {
+    const held = heldBefore(meta, request);
     const results = request.changes.map(
       (change, index): SyncResult => ({
         kind: change.kind,
@@ -319,7 +330,7 @@ export function applyBatch(
 
   const held = request.changes.map((change) => state.has(itemKey(change.kind, change.id)));
   return {
-    meta: { ...meta, seq, bytes, batches: { ...meta.batches, [device]: { batch: request.batch, held } } },
+    meta: { ...meta, seq, bytes, batches: remember(meta.batches, request.device, { batch: request.batch, held, at: now }) },
     written: [...written.values()],
     results,
   };

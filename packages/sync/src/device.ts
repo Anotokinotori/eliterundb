@@ -57,11 +57,14 @@ export interface Outbox {
 
 /**
  * 端末が、1つ持つ台帳。
+ * - `device`：この端末の保存の名前（入れ物が、保存を作るときに決める。送りの番号と、同じ所に持つので、
+ *   番号だけが残って、名前が変わることは無い）。
  * - `epoch`・`cursor`・`purged`：サーバーから受け取った、写しの世代・どこまで受け取ったか・掃除した消した印の番号。
  * - `batch`：最後に使った、送りの番号。
  * - `full`：全部を受け取り直している途中か。`pass` は、その回数。
  */
 export interface DeviceMeta {
+  readonly device: string;
   readonly epoch: string | null;
   readonly cursor: number;
   readonly purged: number;
@@ -112,9 +115,9 @@ export interface Step {
   readonly effects: readonly DeviceEffect[];
 }
 
-/** まだ、どのサーバーともやりとりしていない端末の台帳。 */
-export function newDeviceMeta(): DeviceMeta {
-  return { epoch: null, cursor: 0, purged: 0, batch: 0, pending: null, full: false, pass: 0 };
+/** まだ、どのサーバーともやりとりしていない端末の台帳。`device` は、新しく作った、この保存の名前。 */
+export function newDeviceMeta(device: string): DeviceMeta {
+  return { device, epoch: null, cursor: 0, purged: 0, batch: 0, pending: null, full: false, pass: 0 };
 }
 
 function only(item: DeviceItem | null): Step {
@@ -257,6 +260,7 @@ export function buildOutbox(
 export function requestOf(meta: DeviceMeta): SyncRequest {
   return {
     format: DATA_FORMAT_VERSION,
+    device: meta.device,
     epoch: meta.epoch,
     cursor: meta.cursor,
     full: meta.full,
@@ -578,6 +582,7 @@ export function applyResponse(
   const nothing: Reconciled = { meta, items: new Map(), effects: [], rebaseAt: null, sweep: false };
   const pending = meta.pending;
   if (
+    request.device !== meta.device ||
     request.epoch !== meta.epoch ||
     request.cursor !== meta.cursor ||
     request.full !== meta.full ||

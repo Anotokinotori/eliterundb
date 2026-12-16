@@ -19,7 +19,9 @@ export const DELETED = '-';
  * - `pullBytes`：サーバーが、1回に返す大きさの目安（1件は、越えていても返す）。
  * - `tombstoneDays`：消した印を残す日数（DATA-DEC-0036）。
  * - `rowBytes`：保存量に、1件ごとに足す目安（名前・番号の分）。消した印も、この分は数える。
+ *   変えるときは、サーバーの台帳の合計（`bytes`）を、1件ずつ数え直す（足し引きだけでは、前の目安の分が、ずれて残る）。
  * - `depth`：やりとりする値の、入れ子の深さ。
+ * - `receipts`：サーバーが、送りの覚えを持つ、端末の保存の名前の数。越えたら、いちばん前に受けたものから、忘れる。
  */
 export const SYNC_LIMITS = {
   requestChanges: 400,
@@ -29,6 +31,7 @@ export const SYNC_LIMITS = {
   tombstoneDays: 90,
   rowBytes: 100,
   depth: 32,
+  receipts: 32,
 } as const;
 
 const seqSchema = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -148,6 +151,9 @@ export const syncResultSchema: z.ZodType<SyncResult> = z.discriminatedUnion('out
 /**
  * 端末からの、1回の要求（送ると、受け取るを、1回で）。
  * - `format`：データの形の版（DK-0035）。違う相手とは、やりとりしない。
+ * - `device`：端末の保存の名前。端末の保存が、作られたときに決めて、持ち続ける（ログインし直しても、変わらない。
+ *   保存が消えて、作り直されたら、新しい名前になる）。送りの番号は、この名前ごとに数える。
+ *   だれのデータかは、ここからは決めない（ログインが決める）。
  * - `epoch`：端末が知っている、写しの世代。まだなら null。
  * - `cursor`：どの番号まで、受け取ったか。
  * - `full`：全部を受け取り直している途中か（そのあいだは、消した印が掃除済みでも、続きを返す）。
@@ -155,6 +161,7 @@ export const syncResultSchema: z.ZodType<SyncResult> = z.discriminatedUnion('out
  */
 export interface SyncRequest {
   readonly format: number;
+  readonly device: string;
   readonly epoch: string | null;
   readonly cursor: number;
   readonly full: boolean;
@@ -164,9 +171,13 @@ export interface SyncRequest {
 
 const epochSchema = z.string().min(1).max(64);
 
+/** 端末の保存の名前の形（英数字で始まり、英数字と `-`・`_`。64 字まで）。 */
+export const deviceNameSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
+
 export const syncRequestSchema: z.ZodType<SyncRequest> = z
   .strictObject({
     format: z.int(),
+    device: deviceNameSchema,
     epoch: epochSchema.nullable(),
     cursor: seqSchema,
     full: z.boolean(),

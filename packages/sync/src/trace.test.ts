@@ -26,7 +26,7 @@ describe('操作の記録', () => {
       [1003, true],
     ] as const) {
       let server = newMemoryServer('e0');
-      const devices: MemoryDevice[] = Array.from({ length: DEVICES }, () => newMemoryDevice());
+      const devices: MemoryDevice[] = Array.from({ length: DEVICES }, (_, index) => newMemoryDevice(`device-${index}`));
       const at = (index: number): MemoryDevice => devices[index] as MemoryDevice;
       for (const entry of traceOf(seed, restores)) {
         seen.add(entry.op);
@@ -53,7 +53,7 @@ describe('操作の記録', () => {
             seen.add(entry.response.status);
             break;
           case 'serve': {
-            const served = serve(TEST_KINDS, server, entry.device, entry.request, entry.now, entry.quota, entry.pullBytes);
+            const served = serve(TEST_KINDS, server, entry.request, entry.now, entry.quota, entry.pullBytes);
             server = served.server;
             if (entry.pullBytes !== undefined && entry.response.status === 'ok' && entry.response.more) seen.add('paged');
             expect(served.response).toEqual(entry.response);
