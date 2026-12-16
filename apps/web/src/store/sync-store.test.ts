@@ -1,0 +1,671 @@
+import {
+  SYNC_LIMITS,
+  applyResponse,
+  deviceNameSchema,
+  itemKey,
+  newDeviceMeta,
+  newMemoryDevice,
+  type DeviceEffect,
+  type DeviceItem,
+  type DeviceMeta,
+  type MemoryDevice,
+  type SyncRequest,
+  type SyncResponse,
+} from '@eliterundb/sync';
+import {
+  ROOMY,
+  TEST_KINDS,
+  exchange,
+  newWorld,
+  pass,
+  remove,
+  restore,
+  scramble,
+  settleAll,
+  write,
+  type Note,
+  type Trace,
+  type World,
+} from '@eliterundb/sync/testing';
+import type { DBCore, DBCoreQuery, DBCoreTable } from 'dexie';
+import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
+import { describe, expect, it } from 'vitest';
+import { LocalDb, type ItemKey, type ItemRow } from './db.ts';
+import { DeviceStore, type SyncSignal } from './sync-store.ts';
+
+// 端末の同期の入れ物（IndexedDB）が、模型（`@eliterundb/sync` の `memory.ts`）と同じ結果になることを確かめる（DK-0057）。
+// 模型に行った操作の記録を、端末ごとの入れ物に流して、1手ごとに、持っている中身を見比べる。
+// 決まりそのもの（何が残り、何が負けるか）は、`packages/sync` の試験が確かめている。
+// IndexedDB は、試験のための、メモリの中の作り物（fake-indexeddb）。入れ物ごとに、新しいものを作る。
+
+const LONG = { timeout: 300_000 };
+
+/** 端末の操作の記録。 */
+type DeviceTrace = Extract<Trace, { op: 'edit' | 'erase' | 'outgoing' | 'incoming' }>;
+
+function isDeviceTrace(entry: Trace): entry is DeviceTrace {
+  return entry.op === 'edit' || entry.op === 'erase' || entry.op === 'outgoing' || entry.op === 'incoming';
+}
+
+/** 入れ物が読んだもの。`key` は、主キーで引いた。`index` は、索引（主キーなら、空）で、範囲を読んだ。 */
+type Read = { readonly table: string; readonly key: unknown } | { readonly table: string; readonly index: string };
+
+/** 試験が、入れ物の読み書きを見る・止める口。 */
+interface Probe {
+  /** 真のあいだ、読んだものを `reads` に残す。 */
+  watching: boolean;
+  reads: Read[];
+  /** この名前の表への書き込みを、書いたあとで、失敗させる（1回の書き込みが、まるごと取り消されることを見る）。 */
+  failWrites: string | null;
+}
+
+function watched(table: DBCoreTable, probe: Probe): DBCoreTable {
+  const name = table.name;
+  const note = (read: Read): void => {
+    if (probe.watching) probe.reads.push(read);
+  };
+  const indexOf = (query: DBCoreQuery): string => (query.index.isPrimaryKey === true ? '' : (query.index.name ?? ''));
+  return {
+    ...table,
+    get: (req) => {
+      note({ table: name, key: req.key });
+      return table.get(req);
+    },
+    getMany: (req) => {
+      for (const key of req.keys) note({ table: name, key });
+      return table.getMany(req);
+    },
+    query: (req) => {
+      note({ table: name, index: indexOf(req.query) });
+      return table.query(req);
+    },
+    openCursor: (req) => {
+      note({ table: name, index: indexOf(req.query) });
+      return table.openCursor(req);
+    },
+    count: (req) => {
+      note({ table: name, index: indexOf(req.query) });
+      return table.count(req);
+    },
+    mutate: (req) =>
+      probe.failWrites === name
+        ? table.mutate(req).then(() => {
+            throw new Error(`${name} への書き込みを止めた`);
+          })
+        : table.mutate(req),
+  };
+}
+
+/** 入れ物を開く。`factory` は、その端末の IndexedDB（閉じて、開き直すときは、同じものを渡す）。 */
+function open(factory: InstanceType<typeof IDBFactory>, probe: Probe): LocalDb {
+  const db = new LocalDb('test', { indexedDB: factory, IDBKeyRange });
+  db.use({
+    stack: 'dbcore',
+    name: 'probe',
+    create: (down: DBCore): Partial<DBCore> => ({ ...down, table: (name: string) => watched(down.table(name), probe) }),
+  });
+  return db;
+}
+
+/** 端末1台：入れ物と、同じ操作を流した模型。`name` は、その保存の名前（模型と、同じにする）。 */
+interface Device {
+  readonly name: string;
+  readonly factory: InstanceType<typeof IDBFactory>;
+  readonly probe: Probe;
+  db: LocalDb;
+  store: DeviceStore;
+  model: MemoryDevice;
+}
+
+function newDevice(index = 0): Device {
+  const name = `device-${index}`;
+  const factory = new IDBFactory();
+  const probe: Probe = { watching: false, reads: [], failWrites: null };
+  const db = open(factory, probe);
+  return { name, factory, probe, db, store: new DeviceStore(db, { kinds: TEST_KINDS, newName: () => name }), model: newMemoryDevice(name) };
+}
+
+/** 入れ物を閉じて、開き直す（中身は、IndexedDB に残っている）。 */
+function reopen(device: Device): void {
+  device.db.close();
+  device.db = open(device.factory, device.probe);
+  device.store = new DeviceStore(device.db, { kinds: TEST_KINDS, newName: () => device.name });
+}
+
+const byKey = (a: DeviceItem, b: DeviceItem): number => {
+  const x = itemKey(a.kind, a.id);
+  const y = itemKey(b.kind, b.id);
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+
+/** 入れ物と見比べる形。ごみ箱・退避・知らせは、入った順（`type`・番号・時刻は、外す）。 */
+interface Held {
+  readonly meta: DeviceMeta;
+  readonly items: readonly DeviceItem[];
+  readonly trash: readonly object[];
+  readonly stash: readonly object[];
+  readonly notice: readonly object[];
+}
+
+function expected(device: MemoryDevice): Held {
+  const of = (type: 'trash' | 'stash' | 'notice'): object[] =>
+    device.effects.filter((effect) => effect.type === type).map(({ type: _type, ...rest }) => rest);
+  return { meta: device.meta, items: [...device.items.values()].sort(byKey), trash: of('trash'), stash: of('stash'), notice: of('notice') };
+}
+
+/** 索引の印が、1件の中身と合っているか（行の欄と、索引で引いた結果の両方）。合わないものを返す。 */
+function markProblems(rows: readonly ItemRow[], unsent: readonly ItemKey[], gone: readonly ItemKey[]): string[] {
+  const problems: string[] = [];
+  const names = (keys: readonly ItemKey[]): string[] => keys.map(([kind, id]) => itemKey(kind, id)).sort();
+  for (const row of rows) {
+    const name = itemKey(row.kind, row.id);
+    // 印のある行は 1、無い行は、欄そのものを持たない。
+    const marked = (field: 'unsent' | 'gone', on: boolean): boolean => (on ? row[field] === 1 : !Object.hasOwn(row, field));
+    if (!marked('unsent', row.dirty.length > 0)) problems.push(`${name} の unsent`);
+    if (!marked('gone', row.value === null)) problems.push(`${name} の gone`);
+  }
+  const want = (test: (row: ItemRow) => boolean): string[] => rows.filter(test).map((row) => itemKey(row.kind, row.id)).sort();
+  if (names(unsent).join() !== want((row) => row.dirty.length > 0).join()) problems.push('unsent の索引');
+  if (names(gone).join() !== want((row) => row.value === null).join()) problems.push('gone の索引');
+  return problems;
+}
+
+/** 入れ物が持っている中身を、模型と同じ形で読む（試験が、表をじかに読む）。索引の印も、確かめる。 */
+async function held({ db, name }: Pick<Device, 'db' | 'name'>): Promise<Held> {
+  const read = await db.transaction('r', [db.ledger, db.items, db.trash, db.stash, db.notices], async () => ({
+    ledger: await db.ledger.toArray(),
+    rows: await db.items.toArray(),
+    unsent: await db.items.where('unsent').equals(1).primaryKeys(),
+    gone: await db.items.where('gone').equals(1).primaryKeys(),
+    trash: await db.trash.toArray(),
+    stash: await db.stash.toArray(),
+    notices: await db.notices.toArray(),
+  }));
+  expect(markProblems(read.rows, read.unsent, read.gone)).toEqual([]);
+  expect(read.ledger.length).toBeLessThanOrEqual(1);
+  const strip = <T extends { n: number; at: number }>({ n: _n, at: _at, ...rest }: T): object => rest;
+  return {
+    // まだ、要求を作っていない入れ物は、台帳を持たない（模型は、始めから持つ）。
+    meta: read.ledger[0]?.meta ?? newDeviceMeta(name),
+    items: read.rows.map(({ unsent: _unsent, gone: _gone, ...item }) => item).sort(byKey),
+    trash: read.trash.map(strip),
+    stash: read.stash.map(strip),
+    notice: read.notices.map(strip),
+  };
+}
+
+/** 答えのもとになった要求の、変更の相手と、返ってきた行の相手の名前。 */
+function answerKeys(request: SyncRequest, response: SyncResponse): Set<string> {
+  const keys = new Set(request.changes.map((change) => itemKey(change.kind, change.id)));
+  if (response.status === 'ok' || response.status === 'quota') {
+    for (const row of response.rows) keys.add(itemKey(row.kind, row.id));
+  }
+  return keys;
+}
+
+/**
+ * `incoming` が読んだものが、決めた範囲か。合わないものを返す。
+ * 読んでよいのは、台帳・答えに出てくる1件・消してある1件（`gone` の印）。全部の1件は、世代が変わったときと、受け取り終えたときだけ。
+ */
+function overreads(reads: readonly Read[], answer: ReadonlySet<string>, whole: boolean): string[] {
+  const problems: string[] = [];
+  for (const read of reads) {
+    if (read.table === 'ledger') continue;
+    if (read.table !== 'items') problems.push(`${read.table} を読んだ`);
+    else if ('key' in read) {
+      const [kind, id] = read.key as ItemKey;
+      if (!answer.has(itemKey(kind, id))) problems.push(`答えに無い ${itemKey(kind, id)} を読んだ`);
+    } else if (read.index !== 'gone' && !(read.index === '' && whole)) problems.push(`items を、索引「${read.index}」で読んだ`);
+  }
+  return problems;
+}
+
+const SIGNALS = new Set<DeviceEffect['type']>(['quota', 'reload', 'unreadable']);
+
+/** 模型が、その手で、入れ物に伝えたもの（保存しない知らせ）。 */
+function signalsOf(before: MemoryDevice, after: MemoryDevice): SyncSignal[] {
+  return after.effects
+    .slice(before.effects.length)
+    .flatMap((effect) => (SIGNALS.has(effect.type) ? [effect.type as SyncSignal] : []));
+}
+
+/** 端末ごとの入れ物に、記録を流して、1手ごとに、模型と見比べる台。 */
+class Bench {
+  readonly devices: Device[];
+  /** 流した操作と、答えの中身の数（でたらめな操作が、手順を、ひととおり通っているかを見る）。 */
+  readonly counts: Record<string, number> = {};
+  #clock = 1_000;
+
+  constructor(devices: number) {
+    this.devices = Array.from({ length: devices }, (_, index) => newDevice(index));
+  }
+
+  count(what: string): void {
+    this.counts[what] = (this.counts[what] ?? 0) + 1;
+  }
+
+  /** 数を、`totals` に足す。 */
+  addTo(totals: Record<string, number>): void {
+    for (const [what, count] of Object.entries(this.counts)) totals[what] = (totals[what] ?? 0) + count;
+  }
+
+  /** 記録の1手を、その端末の入れ物に流して、模型と見比べる。端末の操作でなければ、何もしない。 */
+  async play(entry: Trace, label = ''): Promise<void> {
+    if (!isDeviceTrace(entry)) return;
+    const device = this.devices[entry.device] as Device;
+    const before = device.model;
+    this.#clock += 1;
+    this.count(entry.op);
+    switch (entry.op) {
+      case 'edit':
+        await device.store.edit(entry.kind, entry.id, entry.value);
+        break;
+      case 'erase':
+        await device.store.erase(entry.kind, entry.id, this.#clock);
+        break;
+      case 'outgoing':
+        expect(await device.store.outgoing(), label).toEqual(entry.request);
+        break;
+      case 'incoming': {
+        const response = entry.response;
+        this.count(`status:${response.status}`);
+        if (response.status === 'ok' || response.status === 'quota') {
+          if (response.more) this.count('more');
+          for (const result of response.results) this.count(`outcome:${result.outcome}`);
+        }
+        // 全部の1件を回してよいか（世代が変わった・受け取り終えた）は、模型の、手の前の姿から決める。
+        const reconciled = applyResponse(TEST_KINDS, before.meta, before.items, entry.request, response);
+        const whole = reconciled.rebaseAt !== null || reconciled.sweep;
+        if (whole) this.count('whole');
+        device.probe.reads = [];
+        device.probe.watching = true;
+        // 通信に載せたのと同じに、文字にしてから渡す。
+        const signals = await device.store.incoming(entry.request, JSON.parse(JSON.stringify(response)), this.#clock);
+        device.probe.watching = false;
+        expect(signals, label).toEqual(signalsOf(before, entry.after));
+        expect(overreads(device.probe.reads, answerKeys(entry.request, response), whole), label).toEqual([]);
+        break;
+      }
+    }
+    device.model = entry.after;
+    expect(await held(device), label).toEqual(expected(entry.after));
+  }
+
+  /** 記録を、全部流す。`reopenEvery` が 0 でなければ、その手数ごとに、その端末の入れ物を閉じて、開き直す。 */
+  async replay(trace: readonly Trace[], label = '', reopenEvery = 0): Promise<void> {
+    for (const [index, entry] of trace.entries()) {
+      await this.play(entry, `${label} 手 ${index}`);
+      if (reopenEvery > 0 && isDeviceTrace(entry) && index % reopenEvery === 0) await this.reopen(entry.device);
+    }
+  }
+
+  /** 端末の入れ物を閉じて、開き直す。開き直しても、同じ中身。開き直したときの、模型の状態を数える。 */
+  async reopen(index: number): Promise<void> {
+    const device = this.devices[index] as Device;
+    const meta = device.model.meta;
+    const items = [...device.model.items.values()];
+    this.count('reopen');
+    if (meta.pending !== null) this.count('reopen-pending');
+    if (meta.full) this.count('reopen-full');
+    if (items.some((item) => item.pass > 0)) this.count('reopen-pass');
+    if (items.some((item) => item.over)) this.count('reopen-over');
+    reopen(device);
+    expect(await held(device)).toEqual(expected(device.model));
+  }
+
+  close(): void {
+    for (const device of this.devices) device.db.close();
+  }
+}
+
+function traced(run: (world: World) => void, devices = 3, quota = ROOMY): readonly Trace[] {
+  const world = newWorld(devices, TEST_KINDS, quota, true);
+  run(world);
+  return world.trace ?? [];
+}
+
+async function replayed(trace: readonly Trace[], devices: number, label = '', reopenEvery = 0): Promise<Bench> {
+  const bench = new Bench(devices);
+  try {
+    await bench.replay(trace, label, reopenEvery);
+  } catch (error) {
+    bench.close();
+    throw error;
+  }
+  return bench;
+}
+
+const N = (id: string, over: Partial<Note> = {}): Note => ({ id, title: 't', body: 'b', tags: [], ...over });
+
+/** でたらめな操作を、種ごとに流す。流した操作と、答えの中身の数を返す。 */
+async function scrambled(seeds: readonly number[], restores: boolean, reopenEvery = 0): Promise<Record<string, number>> {
+  const totals: Record<string, number> = {};
+  for (const seed of seeds) {
+    const bench = await replayed(traced((world) => scramble(world, seed, 140, restores)), 3, `種 ${seed}`, reopenEvery);
+    bench.close();
+    bench.addTo(totals);
+  }
+  return totals;
+}
+
+/** 数が、それぞれ、下限より多い。 */
+function expectAtLeast(totals: Record<string, number>, least: Record<string, number>): void {
+  for (const [what, count] of Object.entries(least)) expect(totals[what] ?? 0, what).toBeGreaterThan(count);
+}
+
+const seeds = (from: number, count: number): number[] => Array.from({ length: count }, (_, index) => from + index);
+
+// 流す種の数（1つの種は、端末3台 × 140 手）。試験の時間が、手元で1分ほどに収まる数にしてある。
+const SEEDS = 300;
+const RESTORE_SEEDS = 200;
+const REOPEN_SEEDS = 12;
+
+describe('同期の入れ物（端末）は、模型と同じ結果になる', () => {
+  it('でたらめな操作（書く・消す・届かない・小さく区切った答え・掃除）', LONG, async () => {
+    const totals = await scrambled(seeds(1, SEEDS), false);
+    // でたらめな操作が、入れ物の手順を、ひととおり通っている（全部を受け取り直す・先に変えられていた・消されていた・
+    // 消すのを取りやめた・送り直し・小さく区切った答え・全部の1件を回す片付け）。
+    expectAtLeast(totals, {
+      'status:resync': 80,
+      'outcome:conflict': 300,
+      'outcome:gone': 150,
+      'outcome:kept': 100,
+      'outcome:duplicate': 400,
+      more: 400,
+      whole: 70,
+    });
+  });
+
+  it('でたらめな操作（サーバーを、前の時点に戻すことが混ざる）', LONG, async () => {
+    const totals = await scrambled(seeds(1001, RESTORE_SEEDS), true);
+    expectAtLeast(totals, {
+      'status:resync': 400,
+      'outcome:conflict': 200,
+      'outcome:gone': 50,
+      'outcome:kept': 50,
+      'outcome:duplicate': 300,
+      more: 250,
+      whole: 800,
+    });
+  });
+
+  it('閉じて、開き直しても、続きから動く（でたらめな操作の途中で、何度も開き直す）', LONG, async () => {
+    const totals = await scrambled(seeds(2001, REOPEN_SEEDS), false, 3);
+    for (const [what, count] of Object.entries(await scrambled(seeds(2101, REOPEN_SEEDS), true, 3))) {
+      totals[what] = (totals[what] ?? 0) + count;
+    }
+    // 返事を待っている送り・全部を受け取り直している途中・受け取り直した回の印、が残っているときにも、開き直している。
+    expectAtLeast(totals, { 'reopen-pending': 100, 'reopen-full': 10, 'reopen-pass': 30 });
+  });
+
+  it('閉じて、開き直しても、上限で入らなかった印・受け取り直しの途中・返事を待っている送りが、残る', LONG, async () => {
+    const reopenAt: number[] = [];
+    const trace = traced(
+      (world) => {
+        const at = (): void => {
+          reopenAt.push((world.trace ?? []).length - 1);
+        };
+        for (let index = 0; index < 6; index++) write(world, 0, 'note', N(`n${index}`), `n${index}`);
+        settleAll(world);
+        // 端末1が離れているあいだに、消した印が掃除される。端末1は、全部を受け取り直す。
+        remove(world, 0, 'note', 'n0');
+        exchange(world, 0);
+        pass(world, SYNC_LIMITS.tombstoneDays + 1);
+        write(world, 1, 'note', N('big', { body: 'y'.repeat(1500) }), 'big');
+        expect(exchange(world, 1)).toMatchObject({ status: 'resync', why: 'purged' });
+        world.pullBytes = 150;
+        expect(exchange(world, 1)).toMatchObject({ status: 'ok', more: true });
+        world.pullBytes = undefined;
+        at(); // 受け取り直しの途中（`full`・`pass`）。
+        exchange(world, 1);
+        expect((world.devices[1] as MemoryDevice).meta.full).toBe(false);
+        // 上限で入らない。
+        expect(exchange(world, 1)).toMatchObject({ status: 'quota' });
+        at(); // 上限で入らなかった印（`over`）。
+        // 送ったが、返事が届かない。
+        write(world, 1, 'note', N('z'), 'z');
+        exchange(world, 1, 'response');
+        at(); // 返事を待っている送り。
+        exchange(world, 1);
+        settleAll(world);
+      },
+      2,
+      { totalBytes: 2000, itemBytes: 10_000 },
+    );
+    const bench = new Bench(2);
+    try {
+      for (const [index, entry] of trace.entries()) {
+        await bench.play(entry, `手 ${index}`);
+        if (reopenAt.includes(index)) await bench.reopen(1);
+      }
+      expect(bench.counts).toMatchObject({ reopen: 3, 'reopen-full': 1, 'reopen-pass': 3, 'reopen-over': 2, 'reopen-pending': 1 });
+    } finally {
+      bench.close();
+    }
+  });
+
+  it('種類が違えば、同じ ID でも、別の1件。同じものを2回消すと、ごみ箱に2行ある', async () => {
+    const note = N('x');
+    const sight = { name: 'x', origin: 'entered', observedAt: 1, level: 1 };
+    const trace = traced((world) => {
+      write(world, 0, 'note', note, 'x');
+      write(world, 0, 'sight', sight, 'x');
+      settleAll(world);
+      // 片方を直して、もう片方を消す。
+      write(world, 1, 'sight', { ...sight, level: 2 }, 'x');
+      remove(world, 0, 'note', 'x');
+      settleAll(world);
+      // 消した印が掃除されても、同じ ID の、別の種類は、残る。
+      pass(world, SYNC_LIMITS.tombstoneDays);
+      write(world, 1, 'sight', { ...sight, level: 3 }, 'x');
+      settleAll(world);
+      // 同じものを、ごみ箱から戻して、もう一度消す。
+      write(world, 1, 'sight', { ...sight, level: 4 }, 'x');
+      remove(world, 1, 'sight', 'x');
+      write(world, 1, 'sight', { ...sight, level: 5 }, 'x');
+      remove(world, 1, 'sight', 'x');
+    }, 2);
+    const bench = await replayed(trace, 2);
+    try {
+      const device = await held(bench.devices[0] as Device);
+      expect(device.items.map((item) => [item.kind, item.id, item.value])).toEqual([['sight', 'x', { ...sight, level: 3 }]]);
+      const other = bench.devices[1] as Device;
+      expect((await held(other)).items.map((item) => [item.kind, item.id, item.value])).toEqual([['sight', 'x', null]]);
+      // 2回とも、ごみ箱に残る（前の行を、上書きしない）。行は、入れた時刻を持つ。
+      const trashed = (await other.db.trash.toArray()).filter((row) => row.kind === 'sight');
+      expect(trashed.map(({ n: _n, at: _at, ...rest }) => rest)).toEqual([
+        { kind: 'sight', id: 'x', value: { ...sight, level: 4 }, why: 'here' },
+        { kind: 'sight', id: 'x', value: { ...sight, level: 5 }, why: 'here' },
+      ]);
+      const [first, second] = trashed;
+      expect(first?.at).toBeLessThan(second?.at ?? 0);
+      // 端末1は、ほかの端末で消された note の x も、ごみ箱に持つ（別の1件）。
+      expect((await other.db.trash.where('[kind+id]').equals(['note', 'x']).toArray()).map((row) => row.why)).toEqual(['elsewhere']);
+    } finally {
+      bench.close();
+    }
+  });
+});
+
+describe('同期の入れ物（端末）', () => {
+  it('1回の書き込みの途中で止まったら、台帳も、1件も、ごみ箱も、変わらない', async () => {
+    const trace = traced((world) => {
+      write(world, 0, 'note', N('a'), 'a');
+      write(world, 0, 'note', N('b'), 'b');
+      settleAll(world);
+      // 端末1が、a を消して、b の題を直す。端末0は、b の本文を直してから、受け取る。
+      remove(world, 1, 'note', 'a');
+      write(world, 1, 'note', N('b', { title: 'x' }), 'b');
+      exchange(world, 1);
+      write(world, 0, 'note', N('b', { body: 'mine' }), 'b');
+      exchange(world, 0);
+    }, 2);
+    const last = trace.at(-1);
+    if (last?.op !== 'incoming') throw new Error('最後は、端末0の受け取り');
+    const bench = await replayed(trace.slice(0, -1), 2);
+    try {
+      const device = bench.devices[0] as Device;
+      // 最後の受け取りは、1件・ごみ箱・退避・台帳の、どれにも書く。
+      expect(last.after.effects.slice(device.model.effects.length).map((effect) => effect.type)).toEqual(['trash', 'stash']);
+      const before = await held(device);
+      expect(before).toEqual(expected(device.model));
+      for (const table of ['items', 'trash', 'stash', 'ledger']) {
+        device.probe.failWrites = table;
+        await expect(device.store.incoming(last.request, last.response, 5)).rejects.toThrow(`${table} への書き込みを止めた`);
+        expect(await held(device), table).toEqual(before);
+      }
+      // 止めていたものを外すと、同じ答えが、入る。
+      device.probe.failWrites = null;
+      await bench.play(last);
+    } finally {
+      bench.close();
+    }
+  });
+
+  it('世代が変わった答えに、送り直しの覚えが付いているときも、模型と同じになる（「サーバーにあった」と覚えて、土台を下げる）', async () => {
+    const trace = traced((world) => {
+      write(world, 0, 'note', N('a'), 'a');
+      settleAll(world);
+      // 端末0の「作る」は、サーバーに入ったが、返事が届かない。そのあとで、サーバーが、その時点に戻る。
+      write(world, 0, 'note', N('x'), 'x');
+      exchange(world, 0, 'response');
+      const snapshot = world.server;
+      write(world, 1, 'note', N('b'), 'b');
+      exchange(world, 1);
+      restore(world, snapshot);
+      exchange(world, 0);
+      settleAll(world);
+    }, 2);
+    const answers = trace.flatMap((entry) => (entry.op === 'incoming' && entry.device === 0 ? [entry.response] : []));
+    expect(answers).toContainEqual(expect.objectContaining({ status: 'resync', why: 'epoch', held: [true] }));
+    (await replayed(trace, 2)).close();
+  });
+
+  it('受け取りでは、答えに出てこない1件を読まない', async () => {
+    const trace = traced((world) => {
+      for (let index = 0; index < 30; index++) write(world, 0, 'note', N(`n${index}`), `n${index}`);
+      settleAll(world);
+      // 端末0は、消したものと、送っていない変更を持つ。
+      remove(world, 0, 'note', 'n1');
+      write(world, 0, 'note', N('n2', { title: 'mine' }), 'n2');
+      write(world, 1, 'note', N('n5', { body: 'theirs' }), 'n5');
+      exchange(world, 1);
+      exchange(world, 0);
+    }, 2);
+    const last = trace.at(-1);
+    if (last?.op !== 'incoming') throw new Error('最後は、端末0の受け取り');
+    const bench = await replayed(trace.slice(0, -1), 2);
+    try {
+      const device = bench.devices[0] as Device;
+      // 送りを作るときに読むのは、台帳と、送るもののある1件の印だけ（返事を待っている送りを、もう一度出すだけでも、同じ）。
+      device.probe.reads = [];
+      device.probe.watching = true;
+      expect(await device.store.outgoing()).toEqual(last.request);
+      device.probe.watching = false;
+      expect(device.probe.reads.filter((read) => read.table === 'items')).toEqual([{ table: 'items', index: 'unsent' }]);
+      expect(await held(device)).toEqual(expected(device.model));
+
+      device.probe.reads = [];
+      device.probe.watching = true;
+      await device.store.incoming(last.request, last.response, 5);
+      device.probe.watching = false;
+      const keys = device.probe.reads.flatMap((read) => ('key' in read && read.table === 'items' ? [read.key] : []));
+      const ranges = device.probe.reads.flatMap((read) => ('index' in read ? [`${read.table}:${read.index}`] : []));
+      // 送った変更（n1・n2）と、返ってきた行（n5）だけを、主キーで引く。範囲で読むのは、消してある1件の印だけ。
+      expect(keys.map((key) => (key as ItemKey).join('/')).sort()).toEqual(['note/n1', 'note/n2', 'note/n5']);
+      expect(ranges).toEqual(['items:gone']);
+      expect(await held(device)).toEqual(expected(last.after));
+    } finally {
+      bench.close();
+    }
+  });
+
+  it('保存の名前は、台帳を作るときに、1回だけ決める。開き直しても、変わらない。別の保存は、別の名前', async () => {
+    const probe: Probe = { watching: false, reads: [], failWrites: null };
+    const factory = new IDBFactory();
+    let made = 0;
+    const options = { kinds: TEST_KINDS, newName: () => `name-${++made}` };
+    const dbs: LocalDb[] = [];
+    const opened = (from: InstanceType<typeof IDBFactory>): LocalDb => {
+      const db = open(from, probe);
+      dbs.push(db);
+      return db;
+    };
+    try {
+      const first = opened(factory);
+      const store = new DeviceStore(first, options);
+      // 手元で書くだけでは、名前を決めない。
+      await store.edit('note', 'a', N('a'));
+      expect([made, await first.ledger.count()]).toEqual([0, 0]);
+      // 初めて要求を作るときに決めて、送りの番号と、同じ行に持つ。
+      expect(await store.outgoing()).toMatchObject({ device: 'name-1', batch: 1 });
+      expect((await first.ledger.toArray()).map((row) => [row.meta.device, row.meta.batch])).toEqual([['name-1', 1]]);
+      expect(await store.outgoing()).toMatchObject({ device: 'name-1', batch: 1 });
+      // 開き直しても、同じ名前で、同じ送りを、もう一度出す。
+      first.close();
+      expect(await new DeviceStore(opened(factory), options).outgoing()).toMatchObject({ device: 'name-1', batch: 1 });
+      expect(made).toBe(1);
+      // 別の保存（消して、作り直した）は、別の名前で、番号は、始めから。
+      // 送るものが無くても、初めての要求で、台帳を作る（名前が決まっていないと、その要求への答えを、受け取れない）。
+      const fresh = opened(new IDBFactory());
+      const empty = new DeviceStore(fresh, options);
+      const ask = await empty.outgoing();
+      expect(ask).toMatchObject({ device: 'name-2', batch: 0, changes: [] });
+      expect((await fresh.ledger.toArray()).map((row) => row.meta.device)).toEqual(['name-2']);
+      const row = { kind: 'note', id: 'a', seq: 1, value: N('a'), deletedAt: null, fieldSeq: { id: 1, title: 1, body: 1, tags: 1 } };
+      const answer = { status: 'ok', epoch: 'e0', purged: 0, cursor: 1, more: false, results: [], rows: [row] };
+      expect(await empty.incoming(ask, answer, 5)).toEqual([]);
+      expect(await empty.outgoing()).toMatchObject({ device: 'name-2', epoch: 'e0', cursor: 1 });
+      expect(made).toBe(2);
+      // ふだんの名前は、でたらめで、通信の形に合う。
+      const real = await Promise.all([0, 1].map(async () => (await new DeviceStore(opened(new IDBFactory()), { kinds: TEST_KINDS }).outgoing()).device));
+      expect(real.every((name) => deviceNameSchema.safeParse(name).success)).toBe(true);
+      expect(new Set(real).size).toBe(2);
+    } finally {
+      for (const db of dbs) db.close();
+    }
+  });
+
+  it('形に合わない答えは、何も読まず・書かずに、unreadable を返す。画面が古い・上限の答えは、返り値に出る', async () => {
+    const device = newDevice();
+    try {
+      await device.store.edit('note', 'a', N('a'));
+      // 知らない種類は、何もしない。
+      await device.store.edit('nope', 'a', { id: 'a' });
+      const request = await device.store.outgoing();
+      expect(request).toMatchObject({ batch: 1, changes: [{ op: 'put', kind: 'note', id: 'a' }] });
+      const before = await held(device);
+      let deep: unknown = 'x';
+      for (let depth = 0; depth < 100; depth++) deep = { in: deep };
+      device.probe.reads = [];
+      device.probe.watching = true;
+      for (const body of [null, 'x', {}, { status: 'ok' }, { status: 'reload', extra: 1 }, deep]) {
+        expect(await device.store.incoming(request, body, 5)).toEqual(['unreadable']);
+      }
+      device.probe.watching = false;
+      expect(device.probe.reads).toEqual([]);
+      expect(await held(device)).toEqual(before);
+
+      // 形には合うが、中身が、種類の形に合わない行がある。答えを丸ごと使わない（送りは、返事を待ったまま）。
+      const applied = { kind: 'note', id: 'a', outcome: 'applied', fieldSeq: { '*': 1 } };
+      const bad = { kind: 'note', id: 'q', seq: 2, value: { id: 'other' }, deletedAt: null, fieldSeq: {} };
+      const answer = { status: 'ok', epoch: 'e0', purged: 0, cursor: 2, more: false, results: [applied], rows: [bad] };
+      expect(await device.store.incoming(request, answer, 5)).toEqual(['unreadable']);
+      expect(await held(device)).toEqual(before);
+      // 画面が古い。
+      expect(await device.store.incoming(request, { status: 'reload' }, 5)).toEqual(['reload']);
+      expect(await held(device)).toEqual(before);
+      // 上限で入らなかった。
+      const quota = { ...answer, status: 'quota', cursor: 0, results: [{ kind: 'note', id: 'a', outcome: 'quota' }], rows: [] };
+      expect(await device.store.incoming(request, quota, 5)).toEqual(['quota']);
+      const after = await held(device);
+      expect(after.items).toMatchObject([{ kind: 'note', id: 'a', over: true }]);
+      expect(after.meta).toMatchObject({ epoch: 'e0', pending: null });
+      // もとになった要求が、いまの台帳と合わない答えは、使わない。
+      expect(await device.store.incoming(request, answer, 5)).toEqual([]);
+      expect(await held(device)).toEqual(after);
+    } finally {
+      device.db.close();
+    }
+  });
+});
