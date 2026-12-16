@@ -1,4 +1,4 @@
-import { DATA_FORMAT_VERSION, FIRST_RUN_MARK, type FirstTimes } from '@eliterundb/domain';
+import { DATA_FORMAT_VERSION, RUN_FINISHED_MARK, RUN_SAVED_MARK, type FirstTimes } from '@eliterundb/domain';
 import { SYNC_KINDS, type JsonObject, type SyncKindName, type SyncValues } from '@eliterundb/sync';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { describe, expect, expectTypeOf, it } from 'vitest';
@@ -115,7 +115,7 @@ describe('自分のデータを、1つにまとめる（exportRecords）', () =>
       await records.markOnce('tour.done');
       await records.put('run', RUN);
       const file = await exportRecords(db, 2);
-      expect(file.records.firstTimes).toEqual([{ marks: [FIRST_RUN_MARK, 'tour.done'] }]);
+      expect(file.records.firstTimes).toEqual([{ marks: [RUN_FINISHED_MARK, RUN_SAVED_MARK, 'tour.done'] }]);
       expect(file.records.run).toEqual([RUN]);
       expect(JSON.parse(JSON.stringify(file))).toEqual(file);
       expectTypeOf(file.records.firstTimes).toEqualTypeOf<readonly FirstTimes[]>();

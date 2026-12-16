@@ -8,10 +8,11 @@
 // - ごみ箱・退避・知らせも、ここから読む（新しい順）。戻す・捨てるは、入れ物に渡す（DK-0060）。
 // - 1件ごとの、同期の印（届いていない・上限で入らなかった・断られた）も、ここから読む。
 // - 初めて済ませたことの印（DK-0063）は、足す口（`markOnce`）からだけ、書く（丸ごと書く口・消す口は、この種類を、断る。印が、減らないように）。
-//   実走を書くと、同じ書き込みで、「実走を残した」印も付く。
+//   実走を書くと、同じ書き込みで、「実走を残した」印も付く（完走なら、「完走した実走を残した」印も）。
 // 何が残り、何が負けるか・いつ送るかは、ここでは決めない（入れ物と、回す仕掛け）。
 import {
-  FIRST_RUN_MARK,
+  RUN_FINISHED_MARK,
+  RUN_SAVED_MARK,
   firstTimesSchema,
   NO_FIRST_TIMES,
   onceMarkSchema,
@@ -37,17 +38,17 @@ import type { DeviceStore, LocalWrite, Restored } from './sync-store.ts';
 const FIRST_TIMES: string = 'firstTimes' satisfies SyncKindName;
 
 /**
- * 印を1つ足す書き込み。読めない中身（形の版が同じなら、無い）には、触らない。
- * もう付いている印なら、今と同じ値を返す（入れ物は、同じ値を、書かない）。
+ * 印を足す書き込み。読めない中身（形の版が同じなら、無い）には、触らない。
+ * もう付いている印だけなら、今と同じ値を返す（入れ物は、同じ値を、書かない）。
  */
-function marking(mark: OnceMark): LocalWrite {
+function marking(...marks: readonly OnceMark[]): LocalWrite {
   return {
     kind: FIRST_TIMES,
     id: FIRST_TIMES_ID,
     next: (current) => {
       const parsed = current === null ? null : firstTimesSchema.safeParse(current);
       if (parsed?.success === false) return null;
-      return { marks: withMark(parsed?.data ?? NO_FIRST_TIMES, mark).marks };
+      return { marks: withMark(parsed?.data ?? NO_FIRST_TIMES, ...marks).marks };
     },
   };
 }
@@ -169,7 +170,9 @@ export class Records {
     if (json === null || id === null) throw new InvalidRecordError(kind);
     const write: LocalWrite = { kind, id, value: json };
     // 実走を残したことは、その実走を消しても、覚えておく（DK-0063）。実走と、同じ書き込みで足す。
-    await this.#store.write(kind === 'run' ? [write, marking(FIRST_RUN_MARK)] : [write]);
+    // どの実走を「残した」と数えるかは、画面が決められるように、完走は、別の印でも覚える。
+    const ran = json.outcome === 'finished' ? marking(RUN_SAVED_MARK, RUN_FINISHED_MARK) : marking(RUN_SAVED_MARK);
+    await this.#store.write(kind === 'run' ? [write, ran] : [write]);
     return id;
   }
 

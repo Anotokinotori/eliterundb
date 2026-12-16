@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  FIRST_RUN_MARK,
   NO_FIRST_TIMES,
+  RUN_FINISHED_MARK,
+  RUN_SAVED_MARK,
   firstTimesSchema,
   hasMark,
   mergeFirstTimes,
@@ -70,9 +71,11 @@ describe('印の名前', () => {
     expect(onceMarkSchema.safeParse('a'.repeat(1000)).success).toBe(false);
   });
 
-  it('実走を残した印は、書き方に合う。保存とサーバーに残る名前なので、変えない', () => {
-    expect(onceMarkSchema.safeParse(FIRST_RUN_MARK).success).toBe(true);
-    expect(FIRST_RUN_MARK).toBe('run.saved');
+  it('実走を残した印・完走した実走を残した印は、書き方に合う。保存とサーバーに残る名前なので、変えない', () => {
+    expect(onceMarkSchema.safeParse(RUN_SAVED_MARK).success).toBe(true);
+    expect(RUN_SAVED_MARK).toBe('run.saved');
+    expect(onceMarkSchema.safeParse(RUN_FINISHED_MARK).success).toBe(true);
+    expect(RUN_FINISHED_MARK).toBe('run.finished');
   });
 });
 
@@ -152,8 +155,32 @@ describe('印を見る・足す', () => {
     for (const mark of ['a', 'c', 'e', 'b-x', 'b.x', 'b0']) expect(fits(withMark(value, mark)), mark).toBe(true);
   });
 
+  it('withMark：いくつかを、1度に足せる。全部が、もう付いているときだけ、渡した値を、そのまま返す', () => {
+    const value = times('b', 'd');
+    expect(withMark(value, 'e', 'a')).toEqual({ marks: ['a', 'b', 'd', 'e'] });
+    expect(withMark(value, 'b', 'c')).toEqual({ marks: ['b', 'c', 'd'] });
+    expect(withMark(value, 'c', 'c')).toEqual({ marks: ['b', 'c', 'd'] });
+    expect(withMark(value, 'd', 'b')).toBe(value);
+    expect(withMark(value)).toBe(value);
+    expect(withMark(undefined, 'b', 'a')).toEqual({ marks: ['a', 'b'] });
+    expect(fits(withMark(value, 'e', 'a', 'c'))).toBe(true);
+    expect(value).toEqual({ marks: ['b', 'd'] });
+  });
+
+  it('withMark・mergeFirstTimes：凍らせていない値を渡しても、渡した値は、変えない', () => {
+    const loose: FirstTimes = { marks: ['b', 'd'] };
+    const other: FirstTimes = { marks: ['a'] };
+    expect(Object.isFrozen(loose.marks)).toBe(false);
+    expect(withMark(loose, 'a')).toEqual({ marks: ['a', 'b', 'd'] });
+    expect(withMark(loose, 'e', 'c')).toEqual({ marks: ['b', 'c', 'd', 'e'] });
+    expect(merged(loose, other)).toEqual({ marks: ['a', 'b', 'd'] });
+    expect(merged(other, loose)).toEqual({ marks: ['a', 'b', 'd'] });
+    expect(loose).toEqual({ marks: ['b', 'd'] });
+    expect(other).toEqual({ marks: ['a'] });
+  });
+
   it('withMark：値が無い（undefined）・空なら、その印だけ。まだ何も済ませていない値は、変えない', () => {
-    expect(withMark(undefined, FIRST_RUN_MARK)).toEqual({ marks: [FIRST_RUN_MARK] });
+    expect(withMark(undefined, RUN_SAVED_MARK)).toEqual({ marks: [RUN_SAVED_MARK] });
     expect(withMark(NO_FIRST_TIMES, 'a')).toEqual({ marks: ['a'] });
     expect(withMark(NO_FIRST_TIMES, 'a')).not.toBe(NO_FIRST_TIMES);
     expect(NO_FIRST_TIMES).toEqual({ marks: [] });

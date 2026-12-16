@@ -23,8 +23,11 @@ export type FirstTimes = z.infer<typeof firstTimesSchema>;
 /** まだ、何も済ませていない（どこからも、同じ1つを使うので、凍らせてある）。 */
 export const NO_FIRST_TIMES: FirstTimes = Object.freeze({ marks: Object.freeze([]) });
 
-/** 実走を、1つでも残したことがある（残した実走を、あとで消しても、付いたまま）。 */
-export const FIRST_RUN_MARK: OnceMark = 'run.saved';
+/** 実走を、1つでも残したことがある（完走でも、中断でも。残した実走を、あとで消しても、付いたまま）。 */
+export const RUN_SAVED_MARK: OnceMark = 'run.saved';
+
+/** 完走した実走を、1つでも残したことがある（あとで消しても・中断に直しても、付いたまま）。 */
+export const RUN_FINISHED_MARK: OnceMark = 'run.finished';
 
 /** その印が、付いているか。 */
 export function hasMark(times: FirstTimes | undefined, mark: OnceMark): boolean {
@@ -36,10 +39,10 @@ function ordered(marks: readonly OnceMark[]): readonly OnceMark[] {
   return [...new Set(marks)].sort((a, b) => (a < b ? -1 : 1));
 }
 
-/** 印を足す。もう付いていれば、渡したものを、そのまま返す（書く側が、書かずに済む）。 */
-export function withMark(times: FirstTimes | undefined, mark: OnceMark): FirstTimes {
+/** 印を足す（いくつでも）。全部が、もう付いていれば、渡したものを、そのまま返す（書く側が、書かずに済む）。 */
+export function withMark(times: FirstTimes | undefined, ...marks: readonly OnceMark[]): FirstTimes {
   const now = times ?? NO_FIRST_TIMES;
-  return now.marks.includes(mark) ? now : { marks: ordered([...now.marks, mark]) };
+  return marks.every((mark) => now.marks.includes(mark)) ? now : { marks: ordered([...now.marks, ...marks]) };
 }
 
 /** 2つの端末の印を、足し合わせる。合わせられないことは、無い。 */

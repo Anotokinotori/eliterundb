@@ -124,8 +124,10 @@ export const FIRST_TIMES_ID = 'own';
  *
  * 並べた順は、端末が送る順（`buildOutbox`）。指される種類を、指す種類より先に置く
  * （ルートの版 ← ルート・下書き・実走・参考区間。手で入れた聖遺物 ← キャラの装備）。
+ * 初めて済ませたことの印は、いちばん先（実走を残した印が、その実走より、あとに届かないように。1回に送る数には、限りがある）。
  */
 export const SYNC_KINDS = {
+  firstTimes: merged(firstTimesSchema, () => FIRST_TIMES_ID, mergeFirstTimes),
   routeVersion: written(routeVersionSchema, (version) => version.id, 'frozen'),
   route: written(routeSchema, (route) => route.id, 'fields'),
   routeDraft: written(routeDraftSchema, (draft) => draft.id, 'fields'),
@@ -148,7 +150,6 @@ export const SYNC_KINDS = {
     () => true,
   ),
   wishPool: merged(wishPoolSchema, (pool) => pool.pool, mergeWishPools),
-  firstTimes: merged(firstTimesSchema, () => FIRST_TIMES_ID, mergeFirstTimes),
 } as const satisfies SyncKinds;
 
 /** 本人の作業データの、種類の名前。 */

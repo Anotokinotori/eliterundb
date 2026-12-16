@@ -6,7 +6,7 @@ import {
   enteredArtifactSchema,
   epochMsSchema,
   fetchedWishSchema,
-  FIRST_RUN_MARK,
+  RUN_SAVED_MARK,
   firstTimesSchema,
   gameUidSchema,
   mergeWishPools,
@@ -47,6 +47,7 @@ import {
   type Typed,
 } from './kinds.ts';
 import type { MemoryDevice } from './memory.ts';
+import { SYNC_LIMITS } from './wire.ts';
 import { alive, effects, exchange, item, lost, newWorld, random, remove, settleAll, stored, write, type World } from './testing.ts';
 
 // 本物の種類の表（`SYNC_KINDS`）を、本物の形で通す（DK-0052）。決まりの細かい所は、試験の種類の表で確かめてある（`sync.test.ts`）。
@@ -159,7 +160,7 @@ const SAMPLES: readonly (readonly [keyof typeof SYNC_KINDS, string, JsonObject])
   ['characterEquipment', 'char-a', characterEquipment],
   ['artifactScan', ARTIFACT_SCAN_ID, artifactScan],
   ['wishPool', 'character', json(firstPull)],
-  ['firstTimes', FIRST_TIMES_ID, firstTimes(FIRST_RUN_MARK, 'tour.done')],
+  ['firstTimes', FIRST_TIMES_ID, firstTimes(RUN_SAVED_MARK, 'tour.done')],
 ];
 
 const device = (world: World, index: number): MemoryDevice => world.devices[index] as MemoryDevice;
@@ -207,7 +208,8 @@ describe('本人の作業データの種類', () => {
     ];
     const KINDS_BY_FORMAT: Readonly<Record<number, readonly string[]>> = {
       1: BEFORE_FIRST_TIMES,
-      2: [...BEFORE_FIRST_TIMES, 'firstTimes'],
+      // 印は、いちばん先に送る（実走を残した印が、その実走より、あとに届かないように）。
+      2: ['firstTimes', ...BEFORE_FIRST_TIMES],
     };
     expect(Object.keys(SYNC_KINDS)).toEqual(KINDS_BY_FORMAT[DATA_FORMAT_VERSION]);
   });
@@ -344,7 +346,7 @@ describe('初めて済ませたことの印（DK-0063）が、本物の形で働
 
   it('ID は、中身によらず、いつも同じ（1人に1つ）。保存とサーバーに残る名前なので、変えない。形に合わない値には、ID が無い', () => {
     expect(FIRST_TIMES_ID).toBe('own');
-    for (const value of [firstTimes(), firstTimes('a'), firstTimes('a', 'b'), firstTimes(FIRST_RUN_MARK)]) expect(kind.idOf(value)).toBe(FIRST_TIMES_ID);
+    for (const value of [firstTimes(), firstTimes('a'), firstTimes('a', 'b'), firstTimes(RUN_SAVED_MARK)]) expect(kind.idOf(value)).toBe(FIRST_TIMES_ID);
     for (const value of [
       {},
       { marks: ['b', 'a'] },
@@ -380,14 +382,14 @@ describe('初めて済ませたことの印（DK-0063）が、本物の形で働
     everywhere(world);
     expect(serverMarks(world)).toEqual(['a', 'b']);
     // 届いたあとに、また、それぞれが足す。
-    mark(world, 0, FIRST_RUN_MARK);
+    mark(world, 0, RUN_SAVED_MARK);
     mark(world, 1, 'tour.done');
     expect(exchange(world, 1)).toMatchObject({ status: 'ok', results: [{ outcome: 'applied' }] });
     expect(exchange(world, 0)).toMatchObject({ status: 'ok', results: [{ outcome: 'applied' }] });
     everywhere(world);
-    expect(serverMarks(world)).toEqual(['a', 'b', FIRST_RUN_MARK, 'tour.done']);
+    expect(serverMarks(world)).toEqual(['a', 'b', RUN_SAVED_MARK, 'tour.done']);
     for (const index of [0, 1]) {
-      expect(alive(device(world, index))[KEY], `端末 ${index}`).toEqual(firstTimes('a', 'b', FIRST_RUN_MARK, 'tour.done'));
+      expect(alive(device(world, index))[KEY], `端末 ${index}`).toEqual(firstTimes('a', 'b', RUN_SAVED_MARK, 'tour.done'));
       expect(troubles(world, index), `端末 ${index}`).toEqual([]);
       expect(item(world, index, 'firstTimes', FIRST_TIMES_ID), `端末 ${index}`).toMatchObject({ dirty: [], rejected: null, over: false });
     }
@@ -429,7 +431,7 @@ describe('初めて済ませたことの印（DK-0063）が、本物の形で働
     const seed = 0x5eed_0063;
     const rand = random(seed);
     const int = (below: number): number => Math.floor(rand() * below);
-    const names = ['a', 'a-b', 'a.b', 'b', 'c0', FIRST_RUN_MARK, 'tour.done', 'x.y-z'];
+    const names = ['a', 'a-b', 'a.b', 'b', 'c0', RUN_SAVED_MARK, 'tour.done', 'x.y-z'];
     let exchanges = 0;
     for (let round = 0; round < 60; round++) {
       const label = `種 ${seed}・${round} 回め`;
@@ -460,7 +462,27 @@ describe('初めて済ませたことの印（DK-0063）が、本物の形で働
     expect(exchanges).toBeGreaterThan(60 * 10);
   });
 
-  // 印の1件を、消す口（Records の remove）は、ほかの種類と同じく、この種類も受ける。
+  it('実走を残した印は、その実走より、あとには届かない（1回に送れる数より多くの実走を、書いても）', () => {
+    const world = newWorld(2, SYNC_KINDS);
+    const count = SYNC_LIMITS.pushChanges + 5;
+    const runs = Array.from({ length: count }, (_, n) =>
+      json(runSchema.parse({ ...run, id: `1b4e28ba-2fa1-41d2-883f-0016d3cca4${String(n).padStart(2, '0')}`, route: null })),
+    );
+    // 読む・書く口と同じく、実走のあとに、印を書く。
+    for (const each of runs) write(world, 0, 'run', each, each['id'] as string);
+    mark(world, 0, RUN_SAVED_MARK);
+    // 1回めの往復では、全部は、送れない。届いた分の中に、印がある。
+    exchange(world, 0);
+    exchange(world, 1);
+    const runsOf = (index: number): string[] => Object.keys(alive(device(world, index))).filter((key) => key.startsWith('run/'));
+    expect(runsOf(1).length).toBeGreaterThan(0);
+    expect(runsOf(1).length).toBeLessThan(count);
+    expect(alive(device(world, 1))[KEY]).toEqual(firstTimes(RUN_SAVED_MARK));
+    everywhere(world);
+    expect(runsOf(1)).toHaveLength(count);
+  });
+
+  // 読む・書く口（Records）は、この種類を消すのを断るが、入れ物の口を、じかに使えば、消せる。
   // 消したことと、足した印が、ぶつかったときの、今の動きを留める（どちらが先にサーバーへ届くかで、結果が分かれる）。
   it('消した1件と、足した印がぶつかったとき（消したのが先に届く）：消した印が残る。足した側の値は、ごみ箱（gone）に入り、知らせが出る。どちらの端末も、印を持たない', () => {
     const world = newWorld(2, SYNC_KINDS);

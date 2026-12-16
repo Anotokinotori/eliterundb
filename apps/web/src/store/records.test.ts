@@ -1,4 +1,4 @@
-import { FIRST_RUN_MARK, NO_FIRST_TIMES, type FirstTimes, type OnceMark } from '@eliterundb/domain';
+import { NO_FIRST_TIMES, RUN_FINISHED_MARK, RUN_SAVED_MARK, type FirstTimes, type OnceMark } from '@eliterundb/domain';
 import {
   FIRST_TIMES_ID,
   SYNC_KINDS,
@@ -207,9 +207,9 @@ describe('本人の作業データを、読む・書く口（Records）', () => 
       expect(await records.get('ownedCharacter', 'char-a')).toEqual(OWNED);
       expect(await records.get('artifactScan', 'scan')).toEqual(SCAN);
       expect(await records.list('route')).toEqual([ROUTE]);
-      // 入れ物に、送るものとして入っている（実走を書いたので、実走を残した印も入る）。
+      // 入れ物に、送るものとして入っている（完走した実走を書いたので、その印も入る）。
       expect(await store.unsent()).toBe(5);
-      expect(await records.firstTimes()).toEqual({ marks: [FIRST_RUN_MARK] });
+      expect(await records.firstTimes()).toEqual({ marks: [RUN_FINISHED_MARK, RUN_SAVED_MARK] });
     } finally {
       close();
     }
@@ -1056,7 +1056,34 @@ describe('初めて済ませたことの印を、読む・足す口（Records �
       expect({ keys: [...keys].sort(), transactions }).toEqual({ keys: [KEY, `run/${ID.run}`].sort(), transactions: 1 });
       expect(runner.poke).toHaveBeenCalledTimes(1);
       expect(await records.get('run', ID.run)).toEqual(RUN);
-      expect(await records.firstTimes()).toEqual({ marks: [FIRST_RUN_MARK] });
+      expect(await records.firstTimes()).toEqual({ marks: [RUN_FINISHED_MARK, RUN_SAVED_MARK] });
+    } finally {
+      close();
+    }
+  });
+
+  it("put('run')：中断した実走では、実走を残した印だけ。完走した実走で、完走の印も付く。中断に直しても、消しても、付いたまま", async () => {
+    const bench_ = bench();
+    const { records, close } = bench_;
+    try {
+      const STOPPED = valid('run', { ...RUN, outcome: 'interrupted' });
+      const STOPPED2 = valid('run', { ...RUN2, outcome: 'interrupted' });
+      await records.put('run', STOPPED);
+      expect(await records.firstTimes()).toEqual({ marks: [RUN_SAVED_MARK] });
+      // 中断した実走を、もう1つ書いても、印の1件は、書き直さない。
+      expect(await written(bench_, () => records.put('run', STOPPED2))).toEqual({ keys: [`run/${RUN2.id}`], transactions: 1 });
+      // 同じ実走を、完走に直すと、完走の印が、同じ書き込みで足される。
+      const fixed = await written(bench_, () => records.put('run', RUN));
+      expect({ keys: [...fixed.keys].sort(), transactions: fixed.transactions }).toEqual({ keys: [KEY, `run/${ID.run}`].sort(), transactions: 1 });
+      const both = { marks: [RUN_FINISHED_MARK, RUN_SAVED_MARK] };
+      expect(await records.firstTimes()).toEqual(both);
+      // 中断に直しても、消しても、付いたまま（印の1件は、書き直さない）。
+      expect(await written(bench_, () => records.put('run', STOPPED))).toEqual({ keys: [`run/${ID.run}`], transactions: 1 });
+      expect(await records.firstTimes()).toEqual(both);
+      await records.remove('run', ID.run);
+      await records.remove('run', RUN2.id);
+      expect(await records.list('run')).toEqual([]);
+      expect(await records.firstTimes()).toEqual(both);
     } finally {
       close();
     }
@@ -1069,7 +1096,7 @@ describe('初めて済ませたことの印を、読む・足す口（Records �
     try {
       await records.markOnce('tour.done');
       await records.put('run', RUN);
-      const marked = { marks: [FIRST_RUN_MARK, 'tour.done'] };
+      const marked = { marks: [RUN_FINISHED_MARK, RUN_SAVED_MARK, 'tour.done'] };
       expect(await records.firstTimes()).toEqual(marked);
       await records.remove('run', ID.run);
       expect(await records.get('run', ID.run)).toBeUndefined();
@@ -1210,7 +1237,7 @@ describe('初めて済ませたことの印を、読む・足す口（Records �
       await two.records.put('run', RUN);
       expect(await talk(two.store, remote)).toBe(2);
       expect(await talk(one.store, remote)).toBe(0);
-      const all = { marks: [FIRST_RUN_MARK, 'tour.done'] };
+      const all = { marks: [RUN_FINISHED_MARK, RUN_SAVED_MARK, 'tour.done'] };
       expect(remote.server.items.get(KEY)?.value).toEqual(all);
       for (const each of [one, two]) {
         expect(await each.records.firstTimes()).toEqual(all);
