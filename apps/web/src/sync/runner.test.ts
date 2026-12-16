@@ -2538,6 +2538,35 @@ describe('同期を回す仕掛け：回っている最中のきっかけ・引�
       expect(tab.status()).toEqual(ready(rig.clock.now()));
       expect(await tab.store.unsent()).toBe(0);
     }));
+
+  it.each(['pause', 'stop'] as const)(
+    '21e. 聞き手が、syncing を聞いた、その場で %s したら、あとの聞き手に、古い様子（syncing）を、あとから渡さない',
+    (how) =>
+      scene(async (rig) => {
+        const tab = rig.tab(rig.storage());
+        tab.runner.start();
+        await rig.advance(0);
+        let stopping = Promise.resolve();
+        const offFirst = tab.runner.subscribe((status) => {
+          if (status.state !== 'syncing') return;
+          if (how === 'pause') tab.runner.pause();
+          else stopping = tab.runner.stop();
+        });
+        // あとから聞き始めた聞き手（呼ばれる順も、あと）。
+        const heard: SyncStatus[] = [];
+        const offSecond = tab.runner.subscribe((status) => {
+          heard.push(status);
+        });
+        await tab.store.edit('note', 'a', N('a'));
+        await rig.advance(T.pokeDelayMs);
+        await stopping;
+        offFirst();
+        offSecond();
+        // 最後に聞いた様子が、今の様子と、食い違わない。
+        expect(heard).toEqual([{ state: how === 'pause' ? 'paused' : 'stopped' }]);
+        expect(tab.status()).toEqual(heard[0]);
+      }),
+  );
 });
 
 describe('同期を回す仕掛け：つなぎ方', () => {

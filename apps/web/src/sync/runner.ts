@@ -562,6 +562,8 @@ export class SyncRunner {
       } catch (error) {
         console.error(error);
       }
+      // 聞き手が、その場で、止めた・やめた、などで、様子が、また変わった。新しい様子は、もう、全員に渡してある（古い様子を、あとから渡さない）。
+      if (this.#status !== status) return;
     }
   }
 
