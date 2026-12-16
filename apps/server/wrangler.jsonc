@@ -28,6 +28,9 @@
   "send_metrics": false,
   // 載せるときに、package.json の部品の一覧を Cloudflare へ送らない（wrangler の既定は、送る）。
   "dependencies_instrumentation": { "enabled": false },
+  // 機能ごとに数える先（Workers Analytics Engine。DK-0066）。書くのは、機能の名前・結果・状態の番号・待った時間だけ。
+  // 載せる先のアカウントで、Workers Analytics Engine が、オンになっていること（なっていないと、載せられない）。
+  "analytics_engine_datasets": [{ "binding": "USAGE", "dataset": "api_usage" }],
   // Cloudflare の側の、要求ごとの記録（Workers Logs）と、記録の送り出しは、使わない（OPS-DEC-0025）。
   "observability": { "enabled": false },
   "logpush": false,

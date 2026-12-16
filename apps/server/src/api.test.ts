@@ -1,12 +1,13 @@
 import { API_FEATURES, type ApiFeature } from '@eliterundb/api-contract';
 import { createExecutionContext } from 'cloudflare:test';
-import { exports } from 'cloudflare:workers';
+import { env as workerEnv, exports } from 'cloudflare:workers';
 import { Hono } from 'hono';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { api, type Bindings } from './api.ts';
-import { entry, entryOf } from './entry.ts';
+import { entry, entryOf, passedEntry } from './entry.ts';
 import { API_HEADERS, withApiHeaders } from './headers.ts';
 import entrypoint from './index.ts';
+import { NO_ROUTE, USAGE_RESULTS } from './usage.ts';
 
 // Worker の入口（wrangler.jsonc の main）を、Workers の実行環境の中で呼ぶ。
 const worker = exports.default;
@@ -361,5 +362,273 @@ describe('止める切り替え（DK-0065）', () => {
     // 見る道が、ある（見方が、空振りしていない）。
     expect(declared.map((d) => d.route)).toContain('GET /api/health');
     expect(declared.filter((d) => d.open !== undefined).map((d) => `${d.route} ${String(d.open)}`)).toStrictEqual(['GET /api/health always']);
+  });
+});
+
+describe('数える（DK-0066）', () => {
+  /** 書かれた1点。 */
+  type Point = { indexes: string[]; blobs: string[]; doubles: number[] };
+  /** 要求に入れる目印（点に出ないことを見る）。 */
+  const MARK = 'mark-71e4';
+  /** 決まった時刻を返す時計（待った時間を、0 に決める）。 */
+  const stopClock = () => vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+  /** 渡す値に、点をためる数える先を足す（渡す値は、そのまま使う。読むと投げる値を、読まずに済ませる）。 */
+  function recording(base: Bindings = {}) {
+    const points: Point[] = [];
+    base.USAGE = {
+      writeDataPoint(point) {
+        points.push(structuredClone(point));
+      },
+    };
+    return { points, env: base };
+  }
+  /** 載せた版の番号を読むと、投げる値（道の中で落ちるようにする。道は足さない）。 */
+  const failingEnv = (thrown: unknown): Bindings =>
+    Object.defineProperty({}, 'COMMIT', {
+      get() {
+        throw thrown;
+      },
+    });
+  /** Worker の入口（index.ts）を、渡す値を決めて呼ぶ。 */
+  const call = (path: string, env: Bindings, init: RequestInit = {}) => entrypoint.fetch(new Request(`http://localhost${path}`, init) as Parameters<typeof entrypoint.fetch>[0], env, createExecutionContext());
+  const point = (feature: string, result: string, status: number): Point => ({ indexes: [feature], blobs: [result, String(status)], doubles: [0] });
+  const NOT_FOUND = point('_none', 'refused', 404);
+  const OWN = { origin: 'http://localhost', 'sec-fetch-site': 'same-origin' };
+  const FOREIGN = { 'sec-fetch-site': 'cross-site' };
+  // 結果と、状態の番号の組み合わせ（決めたことから、ここで書き起こす）。
+  const FITS: Readonly<Record<string, (status: number) => boolean>> = {
+    ok: (status) => status >= 100 && status < 400,
+    refused: (status) => status >= 400 && status < 500,
+    failed: (status) => status >= 500 && status < 600,
+    halted: (status) => status === 503,
+  };
+
+  test('無い道・受けない方法（POST /api/health など）は、_none・refused・404 で、1点（待った時間は 0）', async () => {
+    const asks: [string, string][] = [
+      ['GET', '/api/nope'],
+      ['HEAD', '/api/nope'],
+      ['GET', '/api'],
+      ['GET', '/api/'],
+      ['GET', '/api/health/extra'],
+      ['GET', '/api/Health'],
+      ['POST', '/api/health'],
+      ['PUT', '/api/health'],
+      ['PATCH', '/api/health'],
+      ['DELETE', '/api/health'],
+      ['OPTIONS', '/api/health'],
+    ];
+    for (const [method, path] of asks) {
+      const { points, env } = recording();
+      const request = new Request(`http://localhost${path}`, { method });
+      const res = await api.fetch(request, env);
+      const name = `${method} ${path}`;
+      expect(res.status, name).toBe(404);
+      expect(points, name).toStrictEqual([NOT_FOUND]);
+      expect(passedEntry(request), name).toBe(false);
+    }
+  });
+
+  test('無い道は、止めていても・ほかの出どころからでも、_none・refused・404（halted・403 にしない）', async () => {
+    for (const halt of ['all', 'site', 'health', 'nope']) {
+      for (const headers of [{}, FOREIGN, { origin: 'https://evil.example' }, OWN] as Record<string, string>[]) {
+        for (const [method, path] of [
+          ['GET', '/api/nope'],
+          ['POST', '/api/health'],
+        ] as const) {
+          const { points, env } = recording({ HALT: halt });
+          const res = await api.fetch(new Request(`http://localhost${path}`, { method, headers }), env);
+          const name = `${halt} ${method} ${path} ${JSON.stringify(headers)}`;
+          expect(res.status, name).toBe(404);
+          expect(points, name).toStrictEqual([NOT_FOUND]);
+        }
+      }
+    }
+  });
+
+  test('API の道を、全部歩いて、どの道も、要求1つで1点。名前は、その道の入口の名乗り。状態の番号は、答えの番号', async () => {
+    // 歩き方は、「全部の道が、最初に入口を通る」と同じ（方法と道でまとめ、最初の関数の名乗りを見る）。
+    const first = new Map<string, unknown>();
+    for (const route of api.routes) {
+      const key = `${route.method} ${route.path}`;
+      if (!first.has(key)) first.set(key, route.handler);
+    }
+    // 見る道が、ある（見方が、空振りしていない）。
+    expect([...first.keys()]).toContain('GET /api/health');
+    const results = new Set<string>();
+    for (const [key, handler] of first) {
+      const [method = '', path = ''] = key.split(' ');
+      const feature = entryOf(handler)?.feature;
+      expect(feature, key).toBeDefined();
+      const url = `http://localhost${path.replace(/:[^/]+/g, 'x').replace(/\*/g, 'x')}`;
+      const methods = method === 'ALL' ? ['GET', 'POST'] : method === 'GET' ? ['GET', 'HEAD'] : [method];
+      for (const m of methods) {
+        for (const halt of [undefined, 'all', 'site', 'nope', ...API_FEATURES]) {
+          for (const headers of [OWN, {}, FOREIGN] as Record<string, string>[]) {
+            const { points, env } = recording(halt === undefined ? {} : { HALT: halt });
+            const request = new Request(url, { method: m, headers });
+            const res = await api.fetch(request, env);
+            const name = `${m} ${path} HALT=${String(halt)} ${JSON.stringify(headers)}`;
+            expect(passedEntry(request), name).toBe(true);
+            expect(points, name).toHaveLength(1);
+            const [only] = points;
+            expect(only?.indexes, name).toStrictEqual([feature]);
+            expect(only?.blobs[1], name).toBe(String(res.status));
+            const result = only?.blobs[0] ?? '';
+            expect(FITS[result]?.(res.status), `${name} ${result}`).toBe(true);
+            results.add(result);
+          }
+        }
+      }
+    }
+    // 歩いた中に、答えたものと、断ったものがある。
+    expect(results).toContain('ok');
+    expect(results).toContain('refused');
+  });
+
+  test('Worker の入口（index.ts）を通しても、要求1つで1点（無い道は、無い道の受け止めの1点だけ。道の中で落ちたら、Error でない値でも、入口の1点だけ）', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    stopClock();
+    const cases: [string, string, RequestInit, () => Bindings, Point][] = [
+      ['答えた', '/api/health', {}, () => ({}), point('health', 'ok', 200)],
+      ['HEAD', '/api/health', { method: 'HEAD' }, () => ({}), point('health', 'ok', 200)],
+      ['止めても答える道', '/api/health', {}, () => ({ HALT: 'all' }), point('health', 'ok', 200)],
+      ['ほかの出どころ', '/api/health', { headers: FOREIGN }, () => ({}), point('health', 'refused', 403)],
+      ['無い道', '/api/nope', {}, () => ({}), NOT_FOUND],
+      ['受けない方法', '/api/health', { method: 'POST', headers: OWN }, () => ({}), NOT_FOUND],
+      ['道の中で、Error が投げられた', '/api/health', {}, () => failingEnv(new Error(MARK)), point('health', 'failed', 500)],
+      ['道の中で、Error でない値が投げられた（入口が受ける）', '/api/health', {}, () => failingEnv(MARK), point('health', 'failed', 500)],
+    ];
+    for (const [name, path, init, base, expected] of cases) {
+      const { points, env } = recording(base());
+      const res = await call(path, env, init);
+      expect(res.status, name).toBe(Number(expected.blobs[1]));
+      expect(points, name).toStrictEqual([expected]);
+    }
+  });
+
+  test('試験の実行環境の Worker にも、数える先（wrangler.jsonc の縛り USAGE）が渡る。Worker の入口からの要求1つで、1点', async () => {
+    expect(typeof workerEnv.USAGE.writeDataPoint).toBe('function');
+    const write = vi.spyOn(workerEnv.USAGE, 'writeDataPoint');
+    stopClock();
+    const cases: [string, RequestInit, Point][] = [
+      ['/api/health', {}, point('health', 'ok', 200)],
+      ['/api/health', { headers: FOREIGN }, point('health', 'refused', 403)],
+      ['/api/nope', {}, NOT_FOUND],
+      ['/api/health', { method: 'POST' }, NOT_FOUND],
+    ];
+    for (const [path, init, expected] of cases) {
+      write.mockClear();
+      const res = await worker.fetch(`http://localhost${path}`, init);
+      expect(res.status, path).toBe(Number(expected.blobs[1]));
+      expect(write.mock.calls, path).toStrictEqual([[expected]]);
+    }
+  });
+
+  test('振り分けが、道に入る前に投げたら（Error・Error でない値・拒否）、Worker の入口が、_none・failed・500 の1点（待った時間は、時計によらず 0）', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // 読むたびに進む時計。
+    let now = 1_800_000_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => (now += 1000));
+    const fails: [string, () => never | Promise<never>][] = [
+      ['Error を投げた', () => {
+        throw new Error(MARK);
+      }],
+      ['Error でない値を投げた', () => {
+        const thrown: unknown = MARK;
+        throw thrown;
+      }],
+      ['Error で拒んだ', () => Promise.reject(new Error(MARK))],
+      ['Error でない値で拒んだ', () => Promise.reject(MARK as unknown)],
+    ];
+    for (const [name, fail] of fails) {
+      vi.spyOn(api, 'fetch').mockImplementation(fail);
+      for (const path of ['/api/health', '/api/nope']) {
+        error.mockClear();
+        const { points, env } = recording();
+        const request = new Request(`http://localhost${path}`);
+        const res = await entrypoint.fetch(request as Parameters<typeof entrypoint.fetch>[0], env, createExecutionContext());
+        expect(res.status, name).toBe(500);
+        expect(await res.json(), name).toStrictEqual({ error: 'failed' });
+        expectApiHeaders(res, name);
+        expect(error, name).toHaveBeenCalledTimes(1);
+        expect(passedEntry(request), name).toBe(false);
+        expect(points, `${name} ${path}`).toStrictEqual([point('_none', 'failed', 500)]);
+      }
+    }
+  });
+
+  test('数える先（USAGE）を読むと投げる値でも、Worker の入口の答えは、数える先が無いときと同じ（投げない）', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    /** 数える先を読むと投げる（Error・Error でない値）。ほかの値は、そのまま。 */
+    const unreadable = (thrown: unknown, base: Bindings): Bindings =>
+      Object.defineProperty(base, 'USAGE', {
+        get() {
+          throw thrown;
+        },
+      });
+    const asks: [string, string, RequestInit, () => Bindings][] = [
+      ['答えた', '/api/health', {}, () => ({})],
+      ['止めても答える道', '/api/health', {}, () => ({ HALT: 'all', COMMIT: '0123456789abcdef0123456789abcdef01234567' })],
+      ['ほかの出どころ', '/api/health', { headers: FOREIGN }, () => ({})],
+      ['無い道', '/api/nope', {}, () => ({})],
+      ['受けない方法', '/api/health', { method: 'POST', headers: OWN }, () => ({ HALT: 'all' })],
+      ['道の中で、Error が投げられた', '/api/health', {}, () => failingEnv(new Error(MARK))],
+      ['道の中で、Error でない値が投げられた', '/api/health', {}, () => failingEnv(MARK)],
+    ];
+    const answer = async (res: Response) => JSON.stringify([res.status, [...res.headers], await res.text()]);
+    for (const [name, path, init, base] of asks) {
+      error.mockClear();
+      const expected = await answer(await call(path, base(), init));
+      const logged = error.mock.calls.length;
+      for (const thrown of [new Error(MARK), MARK]) {
+        error.mockClear();
+        expect(await answer(await call(path, unreadable(thrown, base()), init)), name).toBe(expected);
+        expect(error.mock.calls.length, name).toBe(logged);
+      }
+    }
+    // 振り分けが、道に入る前に投げたときも（Worker の入口が数えるとき）。
+    vi.spyOn(api, 'fetch').mockImplementation(() => Promise.reject(new Error(MARK)));
+    const res = await call('/api/health', unreadable(new Error(MARK), {}));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toStrictEqual({ error: 'failed' });
+  });
+
+  test('点には、要求の中の字（アドレス・問い合わせの文字・ヘッダー・本文・方法・投げた値）が入らない。点の値は、決めた集まりの中だけ', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const MARKED: Record<string, string> = { 'user-agent': MARK, cookie: `${MARK}=${MARK}`, authorization: `Bearer ${MARK}`, 'cf-connecting-ip': MARK, referer: `http://localhost/${MARK}`, 'x-mark': MARK };
+    const asks: [string, RequestInit, () => Bindings][] = [
+      [`/api/health?q=${MARK}&${MARK}=1`, { headers: MARKED }, () => ({})],
+      [`/api/health?q=${MARK}`, { headers: { ...MARKED, 'sec-fetch-site': 'cross-site' } }, () => ({})],
+      [`/api/health`, { headers: { ...MARKED, origin: `https://${MARK}.example` } }, () => ({})],
+      [`/api/${MARK}?q=${MARK}`, { headers: MARKED }, () => ({})],
+      [`/api/health/${MARK}`, { headers: { ...MARKED, ...OWN } }, () => ({ HALT: 'all' })],
+      [`/api/health?q=${MARK}`, { method: 'POST', headers: { ...MARKED, ...OWN, 'content-type': 'application/json' }, body: JSON.stringify({ [MARK]: MARK }) }, () => ({})],
+      [`/api/health?q=${MARK}`, { method: 'PROPFIND', headers: MARKED }, () => ({})],
+      [`/api/health?q=${MARK}`, { headers: MARKED }, () => ({ HALT: `all ${MARK}` })],
+      [`/api/health?q=${MARK}`, { headers: MARKED }, () => failingEnv(new TypeError(MARK))],
+      [`/api/health?q=${MARK}`, { headers: MARKED }, () => failingEnv(MARK)],
+    ];
+    const all: Point[] = [];
+    for (const [path, init, base] of asks) {
+      const { points, env } = recording(base());
+      await call(path, env, init);
+      expect(points, path).toHaveLength(1);
+      all.push(...points);
+    }
+    const text = JSON.stringify(all);
+    for (const word of [MARK, '71e4', 'localhost', 'example', 'Bearer', 'PROPFIND', 'POST', 'GET']) expect(text, word).not.toContain(word);
+    const names: readonly string[] = [...API_FEATURES, NO_ROUTE];
+    for (const one of all) {
+      const name = JSON.stringify(one);
+      expect(Object.keys(one).sort(), name).toStrictEqual(['blobs', 'doubles', 'indexes']);
+      expect(one.indexes, name).toHaveLength(1);
+      expect(names, name).toContain(one.indexes[0]);
+      expect(one.blobs, name).toHaveLength(2);
+      expect(USAGE_RESULTS, name).toContain(one.blobs[0]);
+      expect(one.blobs[1], name).toMatch(/^[1-5]\d\d$/);
+      expect(one.doubles, name).toHaveLength(1);
+      expect(Number.isInteger(one.doubles[0]), name).toBe(true);
+      expect(one.doubles[0], name).toBeGreaterThanOrEqual(0);
+    }
   });
 });

@@ -4,14 +4,17 @@
 //   静的なファイル（画面）が返る（wrangler.jsonc の assets.run_worker_first。DK-0031）。
 // - 画面のワークスペースは、このファイルを型としてだけ読み込み、型の確かめで、画面の設定のまま中身を確かめる。
 //   ここから型を辿れる所には、Workers だけにある型（バインディングの型など）を出さない（画面の型の確かめが止まる）。
-// - 道は、どれも、最初に `entry` を通す（機能の名前・送り元の確かめ）。本文のある道は、次に `body`。断りは、決まった形で返す（DK-0064）。
+// - 道は、どれも、最初に `entry` を通す（機能の名前・止める切り替え・送り元の確かめ・数える）。本文のある道は、次に `body`。断りは、決まった形で返す（DK-0064）。
+import { REFUSALS } from '@eliterundb/api-contract';
 import { Hono } from 'hono';
-import { entry } from './entry.ts';
+import { entry, passedEntry } from './entry.ts';
 import { type HaltBindings, haltOf } from './halt.ts';
 import { refusal, reportFailure } from './refuse.ts';
+import { count, NO_ROUTE, type UsageBindings } from './usage.ts';
 
 /** Worker に渡される値（載せるときに渡すもの。DK-0032）。Workers だけにある型は、ここに書かない（上のとおり）。 */
-export type Bindings = HaltBindings & {
+export type Bindings = HaltBindings &
+  UsageBindings & {
   /** 載せた版の番号（Git のコミット。40桁）。載せる道具が渡す。手元と試験では、無い。 */
   COMMIT?: string;
 };
@@ -29,8 +32,12 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // （載せた先が、載せた版で答えているかを、載せる道具が読む。リポジトリは公開なので、番号は秘密ではない）。
   // 止めていても、答える（止めたまま、直した版を載せて、確かめる。切り替えの値は、載せた先の画面では見えないので、ここで見る）。
   .get('/health', entry({ feature: 'health', open: 'always' }), (c) => c.json({ status: 'ok', commit: commitOf(c.env), halt: haltOf(c.env) } as const))
-  // 無い道（その方法を受けない道も）。
-  .notFound(() => refusal('not-found'))
+  // 無い道（その方法を受けない道も）。入口を通らないので、ここで数える（DK-0066）。入口を通った要求が、だれにも答えられずに、
+  // ここへ落ちたときは、入口が数える（重ねて数えない）。
+  .notFound((c) => {
+    if (!passedEntry(c.req.raw)) count(c.env, NO_ROUTE, 'refused', REFUSALS['not-found'], 0);
+    return refusal('not-found');
+  })
   // 道の中で、落ちた。中身は、答えに出さない（Error でない値が投げられたときは、ここを通らず、入口〔index.ts〕が受ける）。
   .onError((error) => {
     reportFailure(error);

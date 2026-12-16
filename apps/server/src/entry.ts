@@ -2,13 +2,15 @@
 //
 // - 道は、機能の名前を名乗る（数える・止めるときの単位。@eliterundb/api-contract の features.ts）。
 // - 止める切り替え（halt.ts。DK-0065）が入っていれば、断る。送り元の確かめより、先に見る。
+// - 要求1つにつき、1点を数える（usage.ts。DK-0066）。入口が断ったときも、道が落ちたときも、数える。
 // - 送り元を確かめる（SEC-DEC-0018 の2）。自分の画面から送られた要求だけを、通す。
 // - 読むだけの方法（GET・HEAD）の道は、何も変えない（変える道を、読むだけの方法で作らない）。
 //   読むだけの方法は、送り元を言わない要求（前のブラウザ・ブラウザでない道具・本人がアドレスを開いた）も、通すため。
-import type { ApiFeature } from '@eliterundb/api-contract';
+import { type ApiFeature, REFUSALS } from '@eliterundb/api-contract';
 import { createMiddleware } from 'hono/factory';
 import { type HaltBindings, haltedAs, haltOf, type Open } from './halt.ts';
 import { refusal } from './refuse.ts';
+import { count, resultOf, type UsageBindings } from './usage.ts';
 
 /** 道が、入口で名乗るもの。 */
 export type Entry = {
@@ -20,17 +22,43 @@ export type Entry = {
 
 const DECLARED = new WeakMap<object, Entry>();
 
+/** 入口を通った要求（数えるのは、入口。無い道の受け止めと、Worker の入口が、重ねて数えないために、見る）。 */
+const ENTERED = new WeakSet<Request>();
+
 /** 道の入口。道の、最初に置く。 */
 export function entry(declared: Entry) {
-  const gate = createMiddleware<{ Bindings: HaltBindings }>(async (c, next) => {
+  const gate = createMiddleware<{ Bindings: HaltBindings & UsageBindings }>(async (c, next) => {
+    const started = Date.now();
+    ENTERED.add(c.req.raw);
     const halted = haltedAs(haltOf(c.env), declared);
-    if (halted !== null) return refusal(halted);
+    if (halted !== null) {
+      count(c.env, declared.feature, 'halted', REFUSALS[halted], 0);
+      return refusal(halted);
+    }
     const sent = { origin: c.req.header('origin') ?? null, site: c.req.header('sec-fetch-site') ?? null };
-    if (!fromOwnPage(c.req.method, c.req.url, sent)) return refusal('cross-origin');
-    await next();
+    if (!fromOwnPage(c.req.method, c.req.url, sent)) {
+      count(c.env, declared.feature, 'refused', REFUSALS['cross-origin'], 0);
+      return refusal('cross-origin');
+    }
+    let answered = false;
+    try {
+      await next();
+      answered = true;
+    } finally {
+      // 道が Error を投げたときは、落ちたときの受け止めの答えが置かれて、ここへ、ふつうに戻る（`c.error` が付く）。
+      // そのときの結果は、受け止めの答えの番号によらず、`failed`（番号は、受け止めの答えのもの）。
+      // Error でない値を投げたときは、投げたまま、ここを通る（答えは、Worker の入口が作る。状態 500）。
+      const status = answered && c.finalized ? c.res.status : REFUSALS.failed;
+      count(c.env, declared.feature, answered && c.error === undefined ? resultOf(status) : 'failed', status, Math.max(0, Date.now() - started));
+    }
   });
   DECLARED.set(gate, declared);
   return gate;
+}
+
+/** その要求が、道の入口を通ったか（通った要求は、入口が、1点を数える）。 */
+export function passedEntry(request: Request): boolean {
+  return ENTERED.has(request);
 }
 
 /** その関数が、道の入口なら、名乗ったもの（試験が、全部の道を見るのに使う）。 */

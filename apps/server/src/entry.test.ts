@@ -1,11 +1,15 @@
 import { API_FEATURES, type ApiFeature } from '@eliterundb/api-contract';
 import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
-import { describe, expect, expectTypeOf, test } from 'vitest';
-import { entry, entryOf, fromOwnPage } from './entry.ts';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
+import { z } from 'zod';
+import { body } from './body.ts';
+import { entry, entryOf, fromOwnPage, passedEntry } from './entry.ts';
+import type { HaltBindings } from './halt.ts';
 import { refusal, reportFailure } from './refuse.ts';
+import { USAGE_RESULTS, type UsageBindings, type UsageResult } from './usage.ts';
 
-// 道の入口（DK-0064）。送り元の確かめ（SEC-DEC-0018 の2）と、道の名乗りと、止める切り替え（DK-0065）。
+// 道の入口（DK-0064）。送り元の確かめ（SEC-DEC-0018 の2）と、道の名乗りと、止める切り替え（DK-0065）と、数える（DK-0066）。
 
 const HERE = 'https://app.example';
 const URL_HERE = `${HERE}/api/health`;
@@ -366,5 +370,386 @@ describe('止める切り替え（entry。DK-0065）', () => {
     expect(entryOf(entry({ feature: 'health', open: 'always' }))).toStrictEqual({ feature: 'health', open: 'always' });
     expect(entryOf(entry({ feature: 'health', open: 'maintenance' }))).toStrictEqual({ feature: 'health', open: 'maintenance' });
     expect(entryOf(entry({ feature: 'health' }))).toStrictEqual({ feature: 'health' });
+  });
+
+  test('数える先があっても、表のとおり（DK-0066）。どの要求も、ちょうど1点で、止めたら halted・503、通したら ok・200、ほかの出どころは refused・403', async () => {
+    const FOREIGN = { 'sec-fetch-site': 'cross-site' };
+    for (const [halt, row] of TABLE) {
+      for (const [i, route] of ROUTES.entries()) {
+        const expected = row[i] ?? 'ran';
+        for (const headers of [{}, FOREIGN]) {
+          const points: unknown[] = [];
+          const env = { ...(halt === undefined ? {} : { HALT: halt }), USAGE: { writeDataPoint: (point: unknown) => void points.push(structuredClone(point)) } };
+          ran.length = 0;
+          const res = await app.request(`${HERE}/${route}`, { headers }, env);
+          const name = `HALT=${JSON.stringify(halt)} /${route} ${JSON.stringify(headers)}`;
+          const [result, status] = expected !== 'ran' ? ['halted', 503] : headers === FOREIGN ? ['refused', 403] : ['ok', 200];
+          expect(res.status, name).toBe(status);
+          expect(ran, name).toEqual(result === 'ok' ? [route] : []);
+          expect(points, name).toStrictEqual([{ indexes: [route === 'other' ? OTHER : 'health'], blobs: [result, String(status)], doubles: [expect.any(Number)] }]);
+        }
+      }
+    }
+  });
+});
+
+describe('数える（entry。DK-0066）', () => {
+  /** 書かれた1点。 */
+  type Point = { indexes: string[]; blobs: string[]; doubles: number[] };
+  /** 一覧に無い機能（名乗った名前が、そのまま点に入ることを見る）。 */
+  const OTHER = 'other-feature' as ApiFeature;
+  /** 要求に入れる目印（点に出ないことを見る）。 */
+  const MARK = 'mark-3b9d';
+  const SAME: Record<string, string> = { origin: HERE, 'sec-fetch-site': 'same-origin' };
+  const LIMIT = 32;
+  /** 本文のある、自分の画面からの POST。 */
+  const post = (payload: string, headers: Record<string, string> = {}): RequestInit => ({ method: 'POST', body: payload, headers: { ...SAME, 'content-type': 'application/json', ...headers } });
+
+  // 時計（Date.now の差し替え）。道の中で、進める・戻す。`step` は、読むたびに進める量
+  // （入口が断ったときは、時計がどう進んでも、待った時間が 0 であることを見る）。
+  let now = 0;
+  let step = 0;
+  beforeEach(() => {
+    now = 1_800_000_000_000;
+    step = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => {
+      const at = now;
+      now += step;
+      return at;
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const app = new Hono<{ Bindings: HaltBindings & UsageBindings }>()
+    .get('/ok', entry({ feature: 'health' }), (c) => c.json({ ran: 'ok' }))
+    .post('/created', entry({ feature: 'health' }), (c) => c.json({ ran: 'created' }, 201))
+    .delete('/empty', entry({ feature: 'health' }), (c) => c.body(null, 204))
+    .get('/moved', entry({ feature: 'health' }), (c) => c.redirect('/ok', 302))
+    .get('/other', entry({ feature: OTHER }), (c) => c.json({ ran: 'other' }))
+    .get('/maintenance', entry({ feature: 'health', open: 'maintenance' }), (c) => c.json({ ran: 'maintenance' }))
+    .get('/always', entry({ feature: 'health', open: 'always' }), (c) => c.json({ ran: 'always' }))
+    .get('/refuse', entry({ feature: 'health' }), () => refusal('bad-request'))
+    .get('/missing', entry({ feature: 'health' }), () => refusal('not-found'))
+    .get('/gave-up', entry({ feature: 'health' }), () => refusal('failed'))
+    .post('/body', entry({ feature: 'health' }), body(z.object({ name: z.string() }), LIMIT), (c) => c.json({ ran: c.req.valid('json').name.length }))
+    .get('/throw', entry({ feature: 'health' }), () => {
+      throw new TypeError(MARK);
+    })
+    .get('/throw-value', entry({ feature: 'health' }), async () => {
+      now += 30;
+      await Promise.resolve();
+      const thrown: unknown = MARK;
+      throw thrown;
+    })
+    .get('/wait', entry({ feature: 'health' }), async (c) => {
+      now += 250;
+      await Promise.resolve();
+      return c.json({ ran: 'wait' });
+    })
+    .get('/wait-refuse', entry({ feature: 'health' }), async () => {
+      now += 15;
+      await Promise.resolve();
+      return refusal('bad-request');
+    })
+    .get('/wait-throw', entry({ feature: 'health' }), async () => {
+      now += 40;
+      await Promise.resolve();
+      throw new Error(MARK);
+    })
+    .get('/back', entry({ feature: 'health' }), (c) => {
+      now -= 60_000;
+      return c.json({ ran: 'back' });
+    })
+    .get('/sleep', entry({ feature: 'health' }), async (c) => {
+      await scheduler.wait(5);
+      return c.json({ ran: 'sleep' });
+    })
+    .notFound(() => refusal('not-found'))
+    .onError((error) => {
+      reportFailure(error);
+      return refusal('failed');
+    });
+
+  /**
+   * 数える先の種類。`record`：ためる。`throw`・`throw-value`：書くと投げる。`throw-read`：縛りを読むと投げる。`none`：無い。
+   * `no-env`：Worker に渡される値が無い。
+   */
+  type Sink = 'record' | 'throw' | 'throw-value' | 'throw-read' | 'none' | 'no-env';
+  const SINKS: readonly Sink[] = ['record', 'throw', 'throw-value', 'throw-read', 'none', 'no-env'];
+  function envOf(halt: string | undefined, sink: Sink, points: Point[]): (HaltBindings & UsageBindings) | undefined {
+    if (sink === 'no-env') return undefined;
+    const base: HaltBindings = halt === undefined ? {} : { HALT: halt };
+    if (sink === 'none') return base;
+    if (sink === 'throw-read') {
+      return Object.defineProperty(base, 'USAGE', {
+        get() {
+          throw new Error(MARK);
+        },
+      });
+    }
+    return {
+      ...base,
+      USAGE: {
+        writeDataPoint(point) {
+          if (sink === 'throw') throw new Error(MARK);
+          if (sink === 'throw-value') throw MARK as unknown;
+          points.push(structuredClone(point));
+        },
+      },
+    };
+  }
+  async function ask(path: string, init: RequestInit = {}, halt?: string, sink: Sink = 'record') {
+    const points: Point[] = [];
+    const res = await app.request(`${HERE}${path}`, init, envOf(halt, sink, points));
+    return { res, points };
+  }
+
+  type Case = { readonly name: string; readonly path: string; readonly init?: RequestInit; readonly halt?: string; readonly feature?: ApiFeature; readonly result: UsageResult; readonly status: number; readonly waited?: number };
+  const FOREIGN = { headers: { 'sec-fetch-site': 'cross-site' } };
+  // 道筋 → 書く1点（期待は、決めたことから、ここで書き起こす）。待った時間は、書かなければ 0。
+  const CASES: readonly Case[] = [
+    // 道が答えた。
+    { name: '道が答えた（200）', path: '/ok', result: 'ok', status: 200 },
+    { name: 'HEAD に、GET の道が答えた', path: '/ok', init: { method: 'HEAD' }, result: 'ok', status: 200 },
+    { name: '道が答えた（201）', path: '/created', init: { method: 'POST', headers: SAME }, result: 'ok', status: 201 },
+    { name: '道が答えた（204）', path: '/empty', init: { method: 'DELETE', headers: SAME }, result: 'ok', status: 204 },
+    { name: '道が答えた（302）', path: '/moved', result: 'ok', status: 302 },
+    { name: 'ほかの機能の道が答えた', path: '/other', feature: OTHER, result: 'ok', status: 200 },
+    { name: 'ほかの機能を止めている', path: '/other', halt: 'health', feature: OTHER, result: 'ok', status: 200 },
+    { name: '止めても答える道（always）', path: '/always', halt: 'all', result: 'ok', status: 200 },
+    { name: 'site では止めない道（maintenance）', path: '/maintenance', halt: 'site', result: 'ok', status: 200 },
+    { name: '本文が、形に合った', path: '/body', init: post('{"name":"x"}'), result: 'ok', status: 200 },
+    // 道が断った。
+    { name: '道が断った（bad-request）', path: '/refuse', result: 'refused', status: 400 },
+    { name: '道が断った（not-found。無い道ではない）', path: '/missing', result: 'refused', status: 404 },
+    // 入口の次の body が断った。
+    { name: 'body：JSON と名乗らない', path: '/body', init: post('{"name":"x"}', { 'content-type': 'text/plain' }), result: 'refused', status: 400 },
+    { name: 'body：読めない', path: '/body', init: post('{'), result: 'refused', status: 400 },
+    { name: 'body：形に合わない', path: '/body', init: post('{"name":1}'), result: 'refused', status: 400 },
+    { name: 'body：上限より大きい', path: '/body', init: post(`{"name":"${'x'.repeat(LIMIT)}"}`), result: 'refused', status: 413 },
+    // 入口が、止める切り替えで断った。
+    { name: '止めた（all）', path: '/ok', halt: 'all', result: 'halted', status: 503 },
+    { name: '止めた（site）', path: '/ok', halt: 'site', result: 'halted', status: 503 },
+    { name: '止めた（機能の名前）', path: '/ok', halt: 'health', result: 'halted', status: 503 },
+    { name: '止めた（読めない値）', path: '/ok', halt: 'nope', result: 'halted', status: 503 },
+    { name: '止めた（maintenance の道を、all で）', path: '/maintenance', halt: 'all', result: 'halted', status: 503 },
+    { name: '止めた（ほかの機能の道を、all で）', path: '/other', halt: 'all', feature: OTHER, result: 'halted', status: 503 },
+    { name: '止めた（HEAD）', path: '/ok', init: { method: 'HEAD' }, halt: 'all', result: 'halted', status: 503 },
+    { name: '止めた（送り元を言わない POST にも、止めている、が先）', path: '/created', init: { method: 'POST' }, halt: 'all', result: 'halted', status: 503 },
+    { name: '止めた（本文のある道。本文は読まない）', path: '/body', init: post('{"name":"x"}'), halt: 'health', result: 'halted', status: 503 },
+    // 入口が、送り元で断った。
+    { name: '送り元で断った（ほかのサイトの GET）', path: '/ok', init: FOREIGN, result: 'refused', status: 403 },
+    { name: '送り元で断った（送り元を言わない POST）', path: '/created', init: { method: 'POST' }, result: 'refused', status: 403 },
+    { name: '送り元で断った（ほかの出どころの、本文のある POST）', path: '/body', init: post('{"name":"x"}', { origin: 'https://evil.example' }), result: 'refused', status: 403 },
+    { name: '送り元で断った（止めても答える道でも、送り元は確かめる）', path: '/always', init: FOREIGN, halt: 'all', result: 'refused', status: 403 },
+    // 落ちた。
+    { name: '道が Error を投げた', path: '/throw', result: 'failed', status: 500 },
+    { name: '道が、自分で failed を返した', path: '/gave-up', result: 'failed', status: 500 },
+    // 待った時間。
+    { name: '道が待った', path: '/wait', result: 'ok', status: 200, waited: 250 },
+    { name: '道が待ってから断った', path: '/wait-refuse', result: 'refused', status: 400, waited: 15 },
+    { name: '道が待ってから Error を投げた', path: '/wait-throw', result: 'failed', status: 500, waited: 40 },
+    { name: '道のあいだに、時計が戻った（負にしない）', path: '/back', result: 'ok', status: 200, waited: 0 },
+  ];
+  /** 入口が断った道筋（止めた・送り元）。 */
+  const atEntry = (c: Case) => c.result === 'halted' || c.status === 403;
+
+  test('どの道筋でも、ちょうど1点。機能の名前・結果・状態の番号・待った時間', async () => {
+    const results = new Set<string>();
+    for (const c of CASES) {
+      const { res, points } = await ask(c.path, c.init, c.halt);
+      expect(res.status, c.name).toBe(c.status);
+      expect(points, c.name).toStrictEqual([{ indexes: [c.feature ?? 'health'], blobs: [c.result, String(c.status)], doubles: [c.waited ?? 0] }]);
+      results.add(c.result);
+    }
+    // 表は、結果の4つの種類の、全部を含む。
+    expect(results).toStrictEqual(new Set(USAGE_RESULTS));
+  });
+
+  test('道が、Error でない値を投げた：failed・500 で、1点。投げた値は、そのまま外へ（数える先が投げても・縛りを読むと投げても・無くても、変わらない）', async () => {
+    for (const sink of SINKS) {
+      const points: Point[] = [];
+      now = 1_800_000_000_000;
+      await expect(app.request(`${HERE}/throw-value`, {}, envOf(undefined, sink, points)), sink).rejects.toBe(MARK);
+      expect(points, sink).toStrictEqual(sink === 'record' ? [{ indexes: ['health'], blobs: ['failed', '500'], doubles: [30] }] : []);
+    }
+  });
+
+  test('結果と状態の番号は、道の終わり方で決める：Error を投げたら、受け止めの答えによらず failed。Error でない値を投げたら、置いた答えによらず failed・500', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // 落ちたときの受け止めが、500 番台でない答えを返す振り分け（Error を投げたかは、状態の番号でなく、c.error で見る）。
+    const lenient = new Hono<{ Bindings: UsageBindings }>()
+      .get('/throw', entry({ feature: 'health' }), () => {
+        throw new Error(MARK);
+      })
+      .get('/set-then-throw', entry({ feature: 'health' }), (c) => {
+        // 答えを置いてから、Error でない値を投げる（置いた答えは、返らない。Worker の入口が 500 を作る）。
+        c.res = c.json({ ran: true }, 200);
+        const thrown: unknown = MARK;
+        throw thrown;
+      })
+      .onError(() => refusal('bad-request'));
+    const thrown: Point[] = [];
+    const res = await lenient.request(`${HERE}/throw`, {}, envOf(undefined, 'record', thrown));
+    expect(res.status).toBe(400);
+    expect(thrown).toStrictEqual([{ indexes: ['health'], blobs: ['failed', '400'], doubles: [0] }]);
+    const set: Point[] = [];
+    await expect(lenient.request(`${HERE}/set-then-throw`, {}, envOf(undefined, 'record', set))).rejects.toBe(MARK);
+    expect(set).toStrictEqual([{ indexes: ['health'], blobs: ['failed', '500'], doubles: [0] }]);
+  });
+
+  test('入口が断ったときの待った時間は、時計がどう進んでも 0。道のあとは、入口に入ってから、道を出るまで（0 より大きい）', async () => {
+    step = 1000;
+    for (const c of CASES) {
+      const { points } = await ask(c.path, c.init, c.halt);
+      const waited = points[0]?.doubles[0];
+      if (atEntry(c) || c.path === '/back') expect(waited, c.name).toBe(0);
+      else expect(waited, c.name).toBeGreaterThan(0);
+    }
+  });
+
+  test('本当の時計でも、待った時間は、0 以上の整数。入口が断ったときは 0', async () => {
+    vi.restoreAllMocks();
+    const cases: readonly Case[] = [...CASES, { name: '道が、本当に待った', path: '/sleep', result: 'ok', status: 200 }];
+    for (const c of cases) {
+      const { points } = await ask(c.path, c.init, c.halt);
+      const waited = points[0]?.doubles[0];
+      expect(Number.isInteger(waited), c.name).toBe(true);
+      expect(waited, c.name).toBeGreaterThanOrEqual(0);
+      if (atEntry(c)) expect(waited, c.name).toBe(0);
+    }
+  });
+
+  test('数える先が投げても・縛りを読むと投げても・無くても・Worker に渡される値が無くても、答え（状態・種類・本文）と、落ちたときの記録は、同じ', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const c of CASES) {
+      const sinks = c.halt === undefined ? SINKS : SINKS.filter((sink) => sink !== 'no-env');
+      const seen = new Set<string>();
+      for (const sink of sinks) {
+        error.mockClear();
+        const { res } = await ask(c.path, c.init, c.halt, sink);
+        expect(res.status, `${c.name} ${sink}`).toBe(c.status);
+        seen.add(JSON.stringify([res.status, res.headers.get('content-type'), await res.text(), error.mock.calls.length]));
+      }
+      expect(seen.size, c.name).toBe(1);
+    }
+  });
+
+  test('点には、要求の中の字（アドレス・問い合わせの文字・ヘッダー・本文・投げた値）が入らない。点の値は、決めた集まりの中だけ', async () => {
+    const MARKED: Record<string, string> = { 'user-agent': MARK, cookie: `${MARK}=${MARK}`, authorization: `Bearer ${MARK}`, 'cf-connecting-ip': MARK, 'x-mark': MARK };
+    const names: readonly string[] = [...API_FEATURES, OTHER];
+    const all: Point[] = [];
+    const cases: readonly Case[] = [...CASES, { name: 'ほかの出どころ（目印入り）からの POST', path: '/created', init: { method: 'POST', headers: { origin: `https://${MARK}.example` } }, result: 'refused', status: 403 }];
+    for (const c of cases) {
+      const headers = { ...Object.fromEntries(new Headers(c.init?.headers).entries()), ...MARKED };
+      const payload = typeof c.init?.body === 'string' ? c.init.body.replace('"x"', `"${MARK}"`) : c.init?.body;
+      const { res, points } = await ask(`${c.path}?q=${MARK}&${MARK}=1`, { ...c.init, headers, body: payload }, c.halt);
+      expect(res.status, c.name).toBe(c.status);
+      expect(points, c.name).toHaveLength(1);
+      all.push(...points);
+    }
+    // 道が Error でない値（目印）を投げた。
+    const thrown: Point[] = [];
+    await expect(app.request(`${HERE}/throw-value?q=${MARK}`, { headers: MARKED }, envOf(undefined, 'record', thrown))).rejects.toBe(MARK);
+    all.push(...thrown);
+    expect(all).toHaveLength(cases.length + 1);
+    expect(JSON.stringify(all)).not.toContain(MARK);
+    expect(JSON.stringify(all)).not.toContain('3b9d');
+    for (const point of all) {
+      const name = JSON.stringify(point);
+      expect(Object.keys(point).sort(), name).toStrictEqual(['blobs', 'doubles', 'indexes']);
+      expect(point.indexes, name).toHaveLength(1);
+      expect(names, name).toContain(point.indexes[0]);
+      expect(point.blobs, name).toHaveLength(2);
+      expect(USAGE_RESULTS, name).toContain(point.blobs[0]);
+      expect(point.blobs[1], name).toMatch(/^[1-5]\d\d$/);
+      expect(point.doubles, name).toHaveLength(1);
+      expect(Number.isInteger(point.doubles[0]), name).toBe(true);
+      expect(point.doubles[0], name).toBeGreaterThanOrEqual(0);
+    }
+  });
+});
+
+describe('入口を通った要求か（passedEntry。DK-0066）', () => {
+  const app = new Hono()
+    .get('/ok', entry({ feature: 'health' }), (c) => c.json({ ran: 'ok' }))
+    .post('/ok', entry({ feature: 'health' }), (c) => c.json({ ran: 'POST ok' }))
+    .get('/throw', entry({ feature: 'health' }), () => {
+      throw new Error('x');
+    })
+    .get('/throw-value', entry({ feature: 'health' }), () => {
+      const thrown: unknown = 'x';
+      throw thrown;
+    })
+    .get('/plain', (c) => c.json({ ran: 'plain' }))
+    .notFound(() => refusal('not-found'))
+    .onError(() => refusal('failed'));
+  const ask = (path: string, init: RequestInit = {}) => new Request(`${HERE}${path}`, init);
+
+  test('入口を通った要求は true（答えた・HEAD・道が落ちた）。送る前は false', async () => {
+    const cases: [Request, number][] = [
+      [ask('/ok'), 200],
+      [ask('/ok', { method: 'HEAD' }), 200],
+      [ask('/ok', { method: 'POST', headers: { origin: HERE } }), 200],
+      [ask('/throw'), 500],
+    ];
+    for (const [request, status] of cases) {
+      const name = `${request.method} ${request.url}`;
+      expect(passedEntry(request), name).toBe(false);
+      expect((await app.fetch(request)).status, name).toBe(status);
+      expect(passedEntry(request), name).toBe(true);
+    }
+    const thrown = ask('/throw-value');
+    await expect(app.fetch(thrown)).rejects.toBe('x');
+    expect(passedEntry(thrown)).toBe(true);
+  });
+
+  test('入口が断った要求（止める切り替え・送り元）も true', async () => {
+    const cases: [Request, Record<string, string>, number][] = [
+      [ask('/ok'), { HALT: 'all' }, 503],
+      [ask('/ok'), { HALT: 'health' }, 503],
+      [ask('/ok', { method: 'POST' }), { HALT: 'all' }, 503],
+      [ask('/ok', { headers: { 'sec-fetch-site': 'cross-site' } }), {}, 403],
+      [ask('/ok', { method: 'POST' }), {}, 403],
+      [ask('/ok', { method: 'POST', headers: { origin: 'https://evil.example' } }), {}, 403],
+    ];
+    for (const [request, env, status] of cases) {
+      const name = `${request.method} ${JSON.stringify(env)}`;
+      expect((await app.fetch(request, env)).status, name).toBe(status);
+      expect(passedEntry(request), name).toBe(true);
+    }
+  });
+
+  test('入口を通っていない要求（無い道・受けない方法・入口の無い道）は false', async () => {
+    const cases: [Request, number][] = [
+      [ask('/nope'), 404],
+      [ask('/ok/extra'), 404],
+      [ask('/ok', { method: 'DELETE' }), 404],
+      [ask('/plain'), 200],
+    ];
+    for (const [request, status] of cases) {
+      const name = `${request.method} ${request.url}`;
+      expect((await app.fetch(request)).status, name).toBe(status);
+      expect(passedEntry(request), name).toBe(false);
+    }
+  });
+
+  test('別の要求は、同じアドレス・同じ中身でも、写し（clone・new Request）でも false', async () => {
+    const init = { method: 'POST', headers: { origin: HERE, 'x-a': '1' }, body: '{}' };
+    const request = ask('/ok', init);
+    const copy = request.clone();
+    const wrapped = new Request(request);
+    const twin = ask('/ok', init);
+    expect((await app.fetch(request)).status).toBe(200);
+    expect(passedEntry(request)).toBe(true);
+    expect(passedEntry(copy)).toBe(false);
+    expect(passedEntry(wrapped)).toBe(false);
+    expect(passedEntry(twin)).toBe(false);
+    // 別の要求は、送れば、それで true になる（前の要求とは、かかわりなく）。
+    expect((await app.fetch(twin)).status).toBe(200);
+    expect(passedEntry(twin)).toBe(true);
+    expect(passedEntry(copy)).toBe(false);
   });
 });

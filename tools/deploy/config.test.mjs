@@ -63,13 +63,18 @@ test('手元で動かすときは、この PC の中だけで待ち受ける', (
   assert.deepEqual(config.dev, { ip: 'localhost', port: 8280 });
 });
 
-test('縛りは、利用者ごとの入れ物（Durable Object）だけ。ほかの縛り（秘密の置き場など）と、時刻で動く仕掛けは、まだ無い（足すときは、ここに書き足す）', () => {
-  const known = ['$schema', 'name', 'main', 'compatibility_date', 'workers_dev', 'preview_urls', 'assets', 'durable_objects', 'migrations', 'send_metrics', 'dependencies_instrumentation', 'observability', 'logpush', 'keep_vars', 'upload_source_maps', 'dev'];
+test('縛りは、利用者ごとの入れ物（Durable Object）と、数える先（Analytics Engine）だけ。ほかの縛り（秘密の置き場など）と、時刻で動く仕掛けは、まだ無い（足すときは、ここに書き足す）', () => {
+  const known = ['$schema', 'name', 'main', 'compatibility_date', 'workers_dev', 'preview_urls', 'assets', 'durable_objects', 'migrations', 'send_metrics', 'dependencies_instrumentation', 'observability', 'logpush', 'analytics_engine_datasets', 'keep_vars', 'upload_source_maps', 'dev'];
   assert.deepEqual(Object.keys(config).sort(), [...known].sort());
   // 利用者ごとの入れ物（DK-0009・DK-0056）。SQLite を持つ入れ物として作る（作ったあとでは、変えられない）。
   assert.deepEqual(config.durable_objects, { bindings: [{ name: 'USER', class_name: 'UserStore' }] });
   // クラスの記録は、済んだ行を書き換えない。足すときは、行を足す。
   assert.deepEqual(config.migrations, [{ tag: 'v1', new_sqlite_classes: ['UserStore'] }]);
+});
+
+test('機能ごとに数える先（Workers Analytics Engine）は、縛り USAGE・データセット api_usage の1つだけ（DK-0066）', () => {
+  // 縛りの名前は、サーバーが読む名前（apps/server/src/usage.ts の USAGE）。データセットの名前は、数えた結果を読むときの名前。
+  assert.deepEqual(config.analytics_engine_datasets, [{ binding: 'USAGE', dataset: 'api_usage' }]);
 });
 
 test('Worker に渡す、ふつうの値（vars）は、設定に書かない。載せた先の画面で入れた値は、載せ直しても消さない（DK-0065）', () => {

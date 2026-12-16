@@ -8,5 +8,7 @@ declare namespace Cloudflare {
   interface Env {
     /** 利用者ごとの入れ物（wrangler.jsonc の durable_objects）。 */
     USER: DurableObjectNamespace<import('./user/user-store.ts').UserStore>;
+    /** 機能ごとに数える先（wrangler.jsonc の analytics_engine_datasets）。 */
+    USAGE: AnalyticsEngineDataset;
   }
 }
