@@ -2077,7 +2077,9 @@ describe('消した印を残す日数', () => {
     const gone = { kind: 'note', id: 'a', seq: 2, value: null, deletedAt: 1000, fieldSeq: {} };
     expect(isPurgeable(gone, 1000 + 90 * day - 1)).toBe(false);
     expect(isPurgeable(gone, 1000 + 90 * day)).toBe(true);
-    expect(isPurgeable({ ...gone, value: N('a'), deletedAt: null }, 1000 + 900 * day)).toBe(false);
+    // 消していない1件は、いつまでも、掃除しない（見るのは、消した時刻だけ）。
+    const live = { ...gone, value: N('a'), deletedAt: null };
+    expect(isPurgeable(live, 1000 + 900 * day)).toBe(false);
 
     const world = shared();
     remove(world, 0, 'note', 'a');

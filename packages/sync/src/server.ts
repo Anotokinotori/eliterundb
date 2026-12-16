@@ -389,7 +389,7 @@ export function respond(applied: Applied, page: Page): SyncResponse {
 }
 
 /** 消した印を、掃除してよいか（消してから、決めた日数が過ぎた）。 */
-export function isPurgeable(item: ServerItem, now: number): boolean {
+export function isPurgeable(item: Pick<ServerItem, 'deletedAt'>, now: number): boolean {
   return item.deletedAt !== null && item.deletedAt <= now - SYNC_LIMITS.tombstoneDays * 86_400_000;
 }
 
