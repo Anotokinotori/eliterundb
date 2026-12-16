@@ -1,14 +1,21 @@
 import {
   SYNC_LIMITS,
   applyResponse,
+  costOf,
   deviceNameSchema,
   itemKey,
+  markRestored,
   newDeviceMeta,
   newMemoryDevice,
+  newMemoryServer,
+  readRequest,
+  serve,
   type DeviceEffect,
   type DeviceItem,
   type DeviceMeta,
   type MemoryDevice,
+  type MemoryServer,
+  type SyncQuota,
   type SyncRequest,
   type SyncResponse,
 } from '@eliterundb/sync';
@@ -27,11 +34,11 @@ import {
   type Trace,
   type World,
 } from '@eliterundb/sync/testing';
-import type { DBCore, DBCoreQuery, DBCoreTable } from 'dexie';
+import { Dexie, type DBCore, type DBCoreQuery, type DBCoreTable } from 'dexie';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { LocalDb, type ItemKey, type ItemRow } from './db.ts';
-import { DeviceStore, type SyncSignal } from './sync-store.ts';
+import { DeviceStore, type Received, type SyncSignal } from './sync-store.ts';
 
 // 端末の同期の入れ物（IndexedDB）が、模型（`@eliterundb/sync` の `memory.ts`）と同じ結果になることを確かめる（DK-0057）。
 // 模型に行った操作の記録を、端末ごとの入れ物に流して、1手ごとに、持っている中身を見比べる。
@@ -280,10 +287,15 @@ class Bench {
         device.probe.reads = [];
         device.probe.watching = true;
         // 通信に載せたのと同じに、文字にしてから渡す。
-        const signals = await device.store.incoming(entry.request, JSON.parse(JSON.stringify(response)), this.#clock);
+        const received = await device.store.incoming(entry.request, JSON.parse(JSON.stringify(response)), this.#clock);
         device.probe.watching = false;
-        expect(signals, label).toEqual(signalsOf(before, entry.after));
+        expect(received.signals, label).toEqual(signalsOf(before, entry.after));
         expect(overreads(device.probe.reads, answerKeys(entry.request, response), whole), label).toEqual([]);
+        // 使ったか（模型の台帳が、新しい値に替わったか）と、受け取る続きがあるか（サーバーに続きがある・受け取り直しの途中）も、模型と合う。
+        const used = entry.after.meta !== before.meta;
+        const further = (response.status === 'ok' || response.status === 'quota') && response.more;
+        expect({ used: received.used, more: received.more }, label).toEqual({ used, more: used && (entry.after.meta.full || further) });
+        if (received.more) this.count('received-more');
         break;
       }
     }
@@ -673,7 +685,7 @@ describe('同期の入れ物（端末）', () => {
       expect((await fresh.ledger.toArray()).map((row) => row.meta.device)).toEqual(['name-2']);
       const row = { kind: 'note', id: 'a', seq: 1, value: N('a'), deletedAt: null, fieldSeq: { id: 1, title: 1, body: 1, tags: 1 } };
       const answer = { status: 'ok', epoch: 'e0', purged: 0, cursor: 1, more: false, results: [], rows: [row] };
-      expect(await empty.incoming(ask, answer, 5)).toEqual([]);
+      expect(await empty.incoming(ask, answer, 5)).toEqual({ signals: [], used: true, more: false });
       expect(await empty.outgoing()).toMatchObject({ device: 'name-2', epoch: 'e0', cursor: 1 });
       expect(made).toBe(2);
       // ふだんの名前は、でたらめで、通信の形に合う。
@@ -699,7 +711,7 @@ describe('同期の入れ物（端末）', () => {
       device.probe.reads = [];
       device.probe.watching = true;
       for (const body of [null, 'x', {}, { status: 'ok' }, { status: 'reload', extra: 1 }, deep]) {
-        expect(await device.store.incoming(request, body, 5)).toEqual(['unreadable']);
+        expect(await device.store.incoming(request, body, 5)).toEqual({ signals: ['unreadable'], used: false, more: false });
       }
       device.probe.watching = false;
       expect(device.probe.reads).toEqual([]);
@@ -709,21 +721,277 @@ describe('同期の入れ物（端末）', () => {
       const applied = { kind: 'note', id: 'a', outcome: 'applied', fieldSeq: { '*': 1 } };
       const bad = { kind: 'note', id: 'q', seq: 2, value: { id: 'other' }, deletedAt: null, fieldSeq: {} };
       const answer = { status: 'ok', epoch: 'e0', purged: 0, cursor: 2, more: false, results: [applied], rows: [bad] };
-      expect(await device.store.incoming(request, answer, 5)).toEqual(['unreadable']);
+      expect(await device.store.incoming(request, answer, 5)).toEqual({ signals: ['unreadable'], used: false, more: false });
       expect(await held(device)).toEqual(before);
       // 画面が古い。
-      expect(await device.store.incoming(request, { status: 'reload' }, 5)).toEqual(['reload']);
+      expect(await device.store.incoming(request, { status: 'reload' }, 5)).toEqual({ signals: ['reload'], used: false, more: false });
       expect(await held(device)).toEqual(before);
       // 上限で入らなかった。
       const quota = { ...answer, status: 'quota', cursor: 0, results: [{ kind: 'note', id: 'a', outcome: 'quota' }], rows: [] };
-      expect(await device.store.incoming(request, quota, 5)).toEqual(['quota']);
+      expect(await device.store.incoming(request, quota, 5)).toEqual({ signals: ['quota'], used: true, more: false });
       const after = await held(device);
       expect(after.items).toMatchObject([{ kind: 'note', id: 'a', over: true }]);
       expect(after.meta).toMatchObject({ epoch: 'e0', pending: null });
       // もとになった要求が、いまの台帳と合わない答えは、使わない。
-      expect(await device.store.incoming(request, answer, 5)).toEqual([]);
+      expect(await device.store.incoming(request, answer, 5)).toEqual({ signals: [], used: false, more: false });
       expect(await held(device)).toEqual(after);
     } finally {
+      device.db.close();
+    }
+  });
+});
+
+/** 模型のサーバー（入れ物と、じかにやりとりする相手）。 */
+interface Remote {
+  server: MemoryServer;
+  quota: SyncQuota;
+  /** 1回に返す大きさの目安を、小さくする（ふだんは、undefined）。 */
+  pullBytes: number | undefined;
+}
+
+function newRemote(quota: SyncQuota = ROOMY): Remote {
+  return { server: newMemoryServer('e0'), quota, pullBytes: undefined };
+}
+
+/** 要求を、模型のサーバーに渡して、答えの本文を返す（通信に載せたのと同じに、文字にしてから読む）。 */
+function answerOf(remote: Remote, request: SyncRequest): unknown {
+  const read = readRequest(JSON.parse(JSON.stringify(request)));
+  if (read === null) throw new Error('要求が、形に合わない');
+  const served = serve(TEST_KINDS, remote.server, read, 1_800_000_000_000, remote.quota, remote.pullBytes);
+  remote.server = served.server;
+  return JSON.parse(JSON.stringify(served.response));
+}
+
+/** 入れ物が、模型のサーバーと、1往復する。 */
+async function talk(store: DeviceStore, remote: Remote): Promise<{ request: SyncRequest; body: unknown; received: Received }> {
+  const request = await store.outgoing();
+  const body = answerOf(remote, request);
+  return { request, body, received: await store.incoming(request, body, 5) };
+}
+
+/** 受け取る続きが無くなるまで、往復する。往復ごとの `more` を返す。 */
+async function drain(store: DeviceStore, remote: Remote): Promise<boolean[]> {
+  const mores: boolean[] = [];
+  for (let round = 0; round < 50; round++) {
+    const { received } = await talk(store, remote);
+    mores.push(received.more);
+    if (!received.more) return mores;
+  }
+  throw new Error('受け取り終わらない');
+}
+
+describe('同期の入れ物（端末）が、回す仕掛けに返すもの', () => {
+  it('答えを使ったか（used）。使わなかった答えでは、保存は、何も変わらない', async () => {
+    const device = newDevice();
+    const remote = newRemote();
+    try {
+      await device.store.edit('note', 'a', N('a'));
+      const request = await device.store.outgoing();
+      const body = answerOf(remote, request) as object;
+      const before = await held(device);
+      const unused: Received = { signals: [], used: false, more: false };
+      // 答えの数が、送った数と合わない。
+      expect(await device.store.incoming(request, { ...body, results: [] }, 5)).toEqual(unused);
+      expect(await held(device)).toEqual(before);
+      // 読めない本文・形に合わない1件。
+      const bad = { kind: 'note', id: 'q', seq: 2, value: { id: 'other' }, deletedAt: null, fieldSeq: {} };
+      for (const wrong of [undefined, { status: 'ok' }, { ...body, rows: [bad] }]) {
+        expect(await device.store.incoming(request, wrong, 5)).toEqual({ ...unused, signals: ['unreadable'] });
+        expect(await held(device)).toEqual(before);
+      }
+      // 画面が古い。
+      expect(await device.store.incoming(request, { status: 'reload' }, 5)).toEqual({ ...unused, signals: ['reload'] });
+      expect(await held(device)).toEqual(before);
+      // ふつうの答え。
+      expect(await device.store.incoming(request, body, 5)).toEqual({ signals: [], used: true, more: false });
+      const after = await held(device);
+      expect(after.meta).toMatchObject({ epoch: 'e0', batch: 1, pending: null });
+      // 要求を作ったあとで、台帳が変わっていた（同じ答えが、もう一度届いた）。
+      expect(await device.store.incoming(request, body, 5)).toEqual(unused);
+      expect(await held(device)).toEqual(after);
+      // 送るものも、新しいものも無い答えも、使う。
+      expect((await talk(device.store, remote)).received).toEqual({ signals: [], used: true, more: false });
+      // 全部を受け取り直す答え。
+      remote.server = { ...remote.server, meta: markRestored(remote.server.meta, 'e1') };
+      const again = await talk(device.store, remote);
+      expect(again.body).toMatchObject({ status: 'resync', why: 'epoch' });
+      expect(again.received).toEqual({ signals: [], used: true, more: true });
+      expect((await held(device)).meta).toMatchObject({ epoch: 'e1', cursor: 0, full: true });
+    } finally {
+      device.db.close();
+    }
+  });
+
+  it('受け取る続きがあるか（more）。サーバーに続きがある・受け取り直しの途中なら、真', async () => {
+    const remote = newRemote();
+    const other = newDevice(1);
+    const device = newDevice();
+    try {
+      for (let index = 0; index < 5; index++) await other.store.edit('note', `n${index}`, N(`n${index}`));
+      expect((await talk(other.store, remote)).received).toEqual({ signals: [], used: true, more: false });
+      // 返す分を、小さく区切る（1回に1件）。
+      remote.pullBytes = 150;
+      const first = await device.store.outgoing();
+      const firstBody = answerOf(remote, first);
+      expect(firstBody).toMatchObject({ status: 'ok', more: true });
+      expect(await device.store.incoming(first, firstBody, 5)).toEqual({ signals: [], used: true, more: true });
+      expect(await drain(device.store, remote)).toEqual([true, true, true, false]);
+      expect((await held(device)).items.map((item) => item.id)).toEqual(['n0', 'n1', 'n2', 'n3', 'n4']);
+      expect((await talk(device.store, remote)).received.more).toBe(false);
+      // 使わなかった答えでは、サーバーに続きがあっても、偽。
+      expect(await device.store.incoming(first, firstBody, 5)).toEqual({ signals: [], used: false, more: false });
+      const short = { ...(firstBody as object), results: [{ kind: 'note', id: 'n0', outcome: 'quota' }] };
+      expect(await device.store.incoming(await device.store.outgoing(), short, 5)).toEqual({ signals: [], used: false, more: false });
+      // 全部を受け取り直す答え（resync）のあと、受け取り直し終えるまで、真。
+      remote.server = { ...remote.server, meta: markRestored(remote.server.meta, 'e1') };
+      expect(await drain(device.store, remote)).toEqual([true, true, true, true, true, false]);
+      expect((await held(device)).meta).toMatchObject({ epoch: 'e1', full: false });
+      remote.pullBytes = undefined;
+      remote.server = { ...remote.server, meta: markRestored(remote.server.meta, 'e2') };
+      expect(await drain(device.store, remote)).toEqual([true, false]);
+    } finally {
+      other.db.close();
+      device.db.close();
+    }
+  });
+
+  it('outgoing(false) は、新しい送りを作らない（返事を待っている送りは、載る）', async () => {
+    const device = newDevice();
+    const remote = newRemote();
+    try {
+      await device.store.edit('note', 'a', N('a'));
+      expect(await device.store.outgoing(false)).toMatchObject({ batch: 0, changes: [] });
+      expect((await held(device)).meta).toMatchObject({ batch: 0, pending: null });
+      expect(await device.store.unsent()).toBe(1);
+      const sent = await device.store.outgoing();
+      expect(sent).toMatchObject({ batch: 1, changes: [{ op: 'put', id: 'a' }] });
+      // 返事を待っている送りは、受け取るだけの要求にも、そのまま載る。
+      await device.store.edit('note', 'b', N('b'));
+      expect(await device.store.outgoing(false)).toEqual(sent);
+      expect((await device.store.incoming(sent, answerOf(remote, sent), 5)).used).toBe(true);
+      expect(await device.store.outgoing(false)).toMatchObject({ batch: 0, changes: [] });
+      expect((await held(device)).meta).toMatchObject({ batch: 1, pending: null });
+      expect(await device.store.unsent()).toBe(1);
+      // そのあと、ふつうに作れば、送りができる。
+      expect(await device.store.outgoing()).toMatchObject({ batch: 2, changes: [{ op: 'put', id: 'b' }] });
+    } finally {
+      device.db.close();
+    }
+  });
+
+  it('unsent は、まだ届いていない1件の数（断られた1件・上限で入らなかった1件も、数える）', async () => {
+    const big = N('big', { body: 'y'.repeat(600) });
+    const remote = newRemote();
+    const device = newDevice();
+    try {
+      expect(await device.store.unsent()).toBe(0);
+      await device.store.edit('note', 'a', N('a'));
+      await device.store.edit('note', 'b', N('b'));
+      expect(await device.store.unsent()).toBe(2);
+      await device.store.edit('note', 'a', N('a', { title: 'x' }));
+      expect(await device.store.unsent()).toBe(2);
+      await talk(device.store, remote);
+      expect(await device.store.unsent()).toBe(0);
+      await device.store.erase('note', 'a', 5);
+      expect(await device.store.unsent()).toBe(1);
+      await talk(device.store, remote);
+      expect(await device.store.unsent()).toBe(0);
+      // サーバーが断った（変えない種類を、変えた）。本人が直すまで、送らないが、数える。
+      await device.store.edit('seal', 's', { id: 's', text: 'x' });
+      await talk(device.store, remote);
+      expect(await device.store.unsent()).toBe(0);
+      await device.store.edit('seal', 's', { id: 's', text: 'y' });
+      expect(await device.store.unsent()).toBe(1);
+      await talk(device.store, remote);
+      expect((await held(device)).items).toContainEqual(expect.objectContaining({ kind: 'seal', id: 's', rejected: 'frozen' }));
+      expect(await device.store.unsent()).toBe(1);
+      expect((await talk(device.store, remote)).request.changes).toEqual([]);
+      expect(await device.store.unsent()).toBe(1);
+      // 保存量の上限で、入らなかった。
+      remote.quota = { totalBytes: remote.server.meta.bytes + costOf({ value: big }) - 1, itemBytes: 10_000 };
+      await device.store.edit('note', 'big', big);
+      expect(await device.store.unsent()).toBe(2);
+      expect((await talk(device.store, remote)).received).toEqual({ signals: ['quota'], used: true, more: false });
+      expect((await held(device)).items).toContainEqual(expect.objectContaining({ kind: 'note', id: 'big', over: true }));
+      expect(await device.store.unsent()).toBe(2);
+    } finally {
+      device.db.close();
+    }
+  });
+
+  it('changed は、手元で書いて・消して、変わったときに、書き込みのあとで、1回ずつ呼ばれる（答えを入れたときは、呼ばれない）', async () => {
+    const device = newDevice();
+    const remote = newRemote();
+    const calls: { inside: boolean; unsent: Promise<number> }[] = [];
+    const store: DeviceStore = new DeviceStore(device.db, {
+      kinds: TEST_KINDS,
+      newName: () => device.name,
+      changed: () => {
+        // 呼ばれたときに、書き込みは、もう済んでいる（書き込みの外にいて、読めば、書いたものが見える）。
+        calls.push({ inside: Boolean(Dexie.currentTransaction as unknown), unsent: store.unsent() });
+      },
+    });
+    const seen = async (): Promise<{ inside: boolean; unsent: number }[]> =>
+      Promise.all(calls.map(async (call) => ({ inside: call.inside, unsent: await call.unsent })));
+    try {
+      await store.edit('note', 'a', N('a'));
+      expect(await seen()).toEqual([{ inside: false, unsent: 1 }]);
+      // 同じ値を書いた・知らない種類は、呼ばない。
+      await store.edit('note', 'a', N('a'));
+      await store.edit('nope', 'a', { id: 'a' });
+      expect(calls).toHaveLength(1);
+      await store.edit('note', 'b', N('b'));
+      await store.edit('note', 'a', N('a', { title: 'x' }));
+      expect(await seen()).toEqual([1, 2, 2].map((unsent) => ({ inside: false, unsent })));
+      // 答えを入れたとき（ふつうの答え・受け取り直し）は、呼ばない。
+      await talk(store, remote);
+      remote.server = { ...remote.server, meta: markRestored(remote.server.meta, 'e1') };
+      expect(await drain(store, remote)).toEqual([true, false]);
+      expect(calls).toHaveLength(3);
+      await store.erase('note', 'a', 5);
+      expect((await seen()).at(-1)).toEqual({ inside: false, unsent: 1 });
+      // 消してあるものを消した・無いものを消した、は呼ばない。
+      await store.erase('note', 'a', 6);
+      await store.erase('note', 'none', 6);
+      expect(calls).toHaveLength(4);
+      // 書き込みが、途中で止まったら、呼ばない。
+      device.probe.failWrites = 'items';
+      await expect(store.edit('note', 'c', N('c'))).rejects.toThrow('items への書き込みを止めた');
+      await expect(store.erase('note', 'b', 7)).rejects.toThrow('items への書き込みを止めた');
+      device.probe.failWrites = null;
+      expect(calls).toHaveLength(4);
+      expect(await store.unsent()).toBe(1);
+    } finally {
+      device.db.close();
+    }
+  });
+
+  it('changed が投げても、書いた・消したは、済んだものとして返す（誤りは、console.error に出す）', async () => {
+    const device = newDevice();
+    const boom = new Error('changed の誤り');
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const store = new DeviceStore(device.db, {
+      kinds: TEST_KINDS,
+      newName: () => device.name,
+      changed: () => {
+        throw boom;
+      },
+    });
+    try {
+      await expect(store.edit('note', 'a', N('a'))).resolves.toBeUndefined();
+      await expect(store.edit('note', 'b', N('b'))).resolves.toBeUndefined();
+      expect(error.mock.calls).toEqual([[boom], [boom]]);
+      await expect(store.erase('note', 'a', 5)).resolves.toBeUndefined();
+      expect(error).toHaveBeenCalledTimes(3);
+      // 書いた・消したは、保存に残っている。
+      const rows = await device.db.items.toArray();
+      expect(rows.map((row) => [row.id, row.value === null])).toEqual([
+        ['a', true],
+        ['b', false],
+      ]);
+      expect(await store.unsent()).toBe(2);
+    } finally {
+      error.mockRestore();
       device.db.close();
     }
   });

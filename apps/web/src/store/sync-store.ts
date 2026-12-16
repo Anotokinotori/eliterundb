@@ -10,7 +10,7 @@
 //   （答えに出てきた1件は、変わらなくても、書く）。
 // - この保存の名前は、台帳を作るときに、1回だけ決める（送りの番号と、同じ行に持つ。DK-0054）。保存が消えて、作り直されたら、新しい名前になる。
 // - ごみ箱・退避・知らせは、入った順に、表へ足す。保存量の上限・画面が古い・答えが読めない、は保存せず、呼んだ側に返す。
-// 通信・やりとりするタブを1つにする仕掛け・画面は、ここの外。
+// 通信・やりとりするタブを1つにする仕掛け（`../sync/runner.ts`。DK-0058）・画面は、ここの外。
 import {
   SYNC_KINDS,
   applyResponse,
@@ -39,6 +39,20 @@ import { LEDGER, fromRow, toRow, type ItemKey, type LocalDb, type NoticeRow, typ
 /** 保存せずに、呼んだ側に返す知らせ（保存量の上限で入らなかった・画面が古い・答えが読めない）。 */
 export type SyncSignal = Extract<DeviceEffect, { type: 'quota' | 'reload' | 'unreadable' }>['type'];
 
+/**
+ * サーバーの答えを、手元に合わせた結果（回す仕掛けが、次にどうするかを決めるのに使う）。
+ * - `signals`：保存しない知らせ（保存量の上限・画面が古い・答えが読めない）。入った順。
+ * - `used`：答えを使って、台帳が進んだか。偽なら、何も入れていない（答えが読めない・画面が古い・要求を作ったあとで、台帳が変わっていた・
+ *   答えの数が、送った数と合わない）。
+ * - `more`：すぐに、もう1回やりとりする用が、受け取る側にあるか（サーバーに、続きがある・全部を受け取り直している途中）。
+ *   送るものが残っているかは、含まない（次の `outgoing` の要求で分かる）。
+ */
+export interface Received {
+  readonly signals: readonly SyncSignal[];
+  readonly used: boolean;
+  readonly more: boolean;
+}
+
 /** 消す1件の名前（`itemKey`）を、主キーに戻す。種類の名前は `/` を含まないので、最初の `/` で分けられる。 */
 function keyOf(key: string): ItemKey {
   const at = key.indexOf('/');
@@ -53,16 +67,35 @@ export interface DeviceStoreOptions {
   readonly newName?: () => string;
 }
 
+/** 入れ物を作るときに、渡すもの。 */
+export interface DeviceStoreSetup extends DeviceStoreOptions {
+  /**
+   * 手元で書いた・消した、で、送るものが変わったあとに、呼ぶ（書き込みが済んでから）。
+   * 回す仕掛けの `poke` をつなぐ（機能の側が、知らせ忘れない）。サーバーの答えを入れたときは、呼ばない。
+   * この関数が投げても、書いた・消したは、済んだものとして返す（保存できたものを、失敗に見せない）。
+   */
+  readonly changed?: () => void;
+}
+
 /** 端末の、同期の入れ物。 */
 export class DeviceStore {
   readonly #db: LocalDb;
   readonly #kinds: SyncKinds;
   readonly #newName: () => string;
+  readonly #changed: () => void;
 
-  constructor(db: LocalDb, options: DeviceStoreOptions = {}) {
+  constructor(db: LocalDb, options: DeviceStoreSetup = {}) {
     this.#db = db;
     this.#kinds = options.kinds ?? SYNC_KINDS;
     this.#newName = options.newName ?? (() => crypto.randomUUID());
+    const changed = options.changed ?? (() => {});
+    this.#changed = () => {
+      try {
+        changed();
+      } catch (error) {
+        console.error(error);
+      }
+    };
   }
 
   /**
@@ -146,32 +179,50 @@ export class DeviceStore {
     const rule = kindOf(this.#kinds, kind);
     if (rule === undefined) return;
     const db = this.#db;
-    await db.transaction('rw', db.items, async () => {
+    const wrote = await db.transaction('rw', db.items, async () => {
       const row = await db.items.get([kind, id]);
       const before = row === undefined ? undefined : fromRow(row);
       const after = writeLocal(rule, before, kind, id, value);
-      if (after !== before) await this.#save([[itemKey(kind, id), after]]);
+      if (after === before) return false;
+      await this.#save([[itemKey(kind, id), after]]);
+      return true;
     });
+    if (wrote) this.#changed();
   }
 
   /** 手元で、1件を消す。中身は、ごみ箱へ（`now` は、入れた時刻）。 */
   async erase(kind: string, id: string, now: number): Promise<void> {
     const db = this.#db;
-    await db.transaction('rw', [db.items, db.trash, db.stash, db.notices], async () => {
+    const wrote = await db.transaction('rw', [db.items, db.trash, db.stash, db.notices], async () => {
       const row = await db.items.get([kind, id]);
-      if (row === undefined) return;
+      if (row === undefined) return false;
       const before = fromRow(row);
       const step = removeLocal(before);
       if (step.item !== before) await this.#save([[itemKey(kind, id), step.item]]);
       await this.#keep(step.effects, now, []);
+      return step.item !== before;
     });
+    if (wrote) this.#changed();
   }
 
-  /** 次の要求を作る。返事を受けていない送りがあれば、同じ送りを、もう一度出す。 */
-  async outgoing(): Promise<SyncRequest> {
+  /**
+   * まだ、サーバーに届いていない1件の数（送るものがある1件。サーバーが断ったもの・保存量の上限で入らなかったものも、数える）。
+   * 0 でなければ、「この端末には保存済み・ほかの端末にはまだ」。どのタブで呼んでも、同じ答え。
+   * 一度も送らないうちに消した1件は、次の送りを作るとき（`outgoing`）に片付くまで、数に入る。
+   */
+  async unsent(): Promise<number> {
+    return this.#db.items.where('unsent').equals(1).count();
+  }
+
+  /**
+   * 次の要求を作る。返事を受けていない送りがあれば、同じ送りを、もう一度出す。
+   * `push` が偽なら、新しい送りは、作らない（受け取るだけの要求。返事を受けていない送りは、載る）。
+   */
+  async outgoing(push = true): Promise<SyncRequest> {
     const db = this.#db;
     return db.transaction('rw', [db.ledger, db.items], async () => {
       const meta = await this.#ledger();
+      if (!push) return requestOf(meta);
       const dirty = (await db.items.where('unsent').equals(1).toArray()).map(fromRow);
       const built = buildOutbox(this.#kinds, meta, dirty);
       await this.#save(built.drop.map((item) => [itemKey(item.kind, item.id), null] as const));
@@ -183,11 +234,11 @@ export class DeviceStore {
   /**
    * サーバーの答えを、手元に合わせる。`request` は、その答えのもとになった要求（`outgoing` が返したもの）。
    * `body` は、形の確かめの前の値（合わなければ、何も読まず・書かずに、`unreadable` を返す）。`now` は、ごみ箱などに入れた時刻。
-   * 保存しない知らせ（保存量の上限・画面が古い・答えが読めない）を、入った順に返す。
+   * 返すのは、保存しない知らせと、答えを使ったか・受け取る続きがあるか（`Received`）。
    */
-  async incoming(request: SyncRequest, body: unknown, now: number): Promise<readonly SyncSignal[]> {
+  async incoming(request: SyncRequest, body: unknown, now: number): Promise<Received> {
     const response = readResponse(body);
-    if (response === null) return ['unreadable'];
+    if (response === null) return { signals: ['unreadable'], used: false, more: false };
     const db = this.#db;
     return db.transaction('rw', [db.ledger, db.items, db.trash, db.stash, db.notices], async () => {
       const meta = await this.#ledger();
@@ -228,7 +279,10 @@ export class DeviceStore {
         .map((item) => [itemKey(item.kind, item.id), null] as const);
       await this.#save(forgotten);
       if (after !== meta) await this.#writeMeta(after);
-      return signals;
+      // 使った答えは、台帳を、新しい値に替える（`applyResponse` は、使わなかった答えには、渡した台帳を、そのまま返す）。
+      const used = reconciled.meta !== meta;
+      const further = response.status === 'ok' || response.status === 'quota' ? response.more : false;
+      return { signals, used, more: used && (after.full || further) };
     });
   }
 }
