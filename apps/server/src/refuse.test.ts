@@ -50,7 +50,7 @@ describe('落ちた所の記録（reportFailure）', () => {
     const frames = Array.from({ length: 12 }, (_, i) => `    at f${i} (index.js:${i + 1}:${i + 2})`);
     const positions = Array.from({ length: 12 }, (_, i) => `index.js:${i + 1}:${i + 2}`);
     // 字下げの無い行・位置のあとに続きのある行・位置の無い行・位置の中に空白や括弧のある行は、拾わない。
-    const skipped = ['at m (index.js:1:2)', '    at m (index.js:1:2) secret', '    at new Promise (<anonymous>)', '    at native', '    at f (eval at g (index.js:1:2), <anonymous>:3:4)', '    at a b:1:2', '    at x (a b.js:1:2)', '    at f(x):1:2', '    was at index.js:1:2', 'x    at f (index.js:1:2)'];
+    const skipped = ['at m (index.js:1:2)', '    at m (index.js:1:2) secret', '    at new Promise (<anonymous>)', '    at native', '    at f (eval at g (index.js:1:2), <anonymous>:3:4)', '    at a b:1:2', '    at async a b:1:2', '    at async async index.js:1:2', '    at await index.js:1:2', '    at x (a b.js:1:2)', '    at f(x):1:2', '    was at index.js:1:2', 'x    at f (index.js:1:2)'];
     failure.stack = ['Error: x', ...skipped, ...frames].join('\n');
     reportFailure(failure);
     expect(error.mock.calls[0]).toStrictEqual(['api failed', 'Error', ...positions.slice(0, 8)]);
@@ -66,9 +66,12 @@ describe('落ちた所の記録（reportFailure）', () => {
       '    at new alice_secret (index.js:5:6)',
       '    at alice secret (index.js:7:8)',
       '    at index.js:9:10',
+      // 待っていた、名前の無い関数（道や、部品の関数は、ふつう、この形）。
+      '    at async file:///srv/index.js:11:12',
+      '    at async index.js:13:14',
     ].join('\n');
     reportFailure(failure);
-    expect(error.mock.calls[0]).toStrictEqual(['api failed', 'Error', 'index.js:23681:11', 'file:///srv/index.js:3:4', 'index.js:5:6', 'index.js:7:8', 'index.js:9:10']);
+    expect(error.mock.calls[0]).toStrictEqual(['api failed', 'Error', 'index.js:23681:11', 'file:///srv/index.js:3:4', 'index.js:5:6', 'index.js:7:8', 'index.js:9:10', 'file:///srv/index.js:11:12', 'index.js:13:14']);
     expect(JSON.stringify(error.mock.calls)).not.toContain('alice');
     // 本物の例外でも：値から作った名前で呼んだ関数の名前が、出ない。
     error.mockClear();
@@ -84,6 +87,31 @@ describe('落ちた所の記録（reportFailure）', () => {
     expect(error.mock.calls[0]?.slice(0, 2)).toStrictEqual(['api failed', 'Error']);
     expect((error.mock.calls[0] ?? []).length).toBeGreaterThan(2);
     expect(JSON.stringify(error.mock.calls)).not.toContain('alice');
+  });
+
+  test('待っていた、名前の無い関数の位置も、出る（本物の例外で。落ちた道を、辿れる）', async () => {
+    const error = spy();
+    const later = async (): Promise<never> => {
+      await Promise.resolve();
+      throw new Error('z');
+    };
+    let raw = '';
+    try {
+      await (async () => {
+        await later();
+      })();
+    } catch (thrown) {
+      raw = thrown instanceof Error && typeof thrown.stack === 'string' ? thrown.stack : '';
+      reportFailure(thrown);
+    }
+    // 実行環境が、待っていた、名前の無い関数を、「at async 位置」と書くこと（書かなくなったら、ここで分かる）。
+    const waited = raw
+      .split('\n')
+      .slice(0, 9)
+      .filter((line) => /^\s+at async [^\s()]+:\d+:\d+$/.test(line))
+      .map((line) => line.replace(/^\s+at async /, ''));
+    expect(waited.length).toBeGreaterThan(0);
+    for (const position of waited) expect(error.mock.calls[0]).toContain(position);
   });
 
   test('位置の行が無い例外・stack が文字でない例外は、名前だけ', () => {
