@@ -803,12 +803,12 @@ describe('あとでよい道（entry の later。DK-0067）', () => {
   });
   const INITS: readonly RequestInit[] = [{}, { method: 'HEAD' }, { method: 'POST', headers: SAME }];
 
-  test('later が入っていれば、あとでよい道だけが休む（503・feature-stopped。道の中身は、走らない）。ほかの道は、答える', async () => {
+  test('later が入っていれば、あとでよい道だけが休む（503・feature-resting。道の中身は、走らない）。ほかの道は、答える', async () => {
     for (const halt of ['later', 'LATER', 'ｌａｔｅｒ', 'later\n']) {
       for (const init of INITS) {
         const res = await app.request(`${HERE}/later`, init, { HALT: halt });
         expect(res.status, halt).toBe(503);
-        if (init.method !== 'HEAD') expect(await res.json(), halt).toStrictEqual({ error: 'feature-stopped' });
+        if (init.method !== 'HEAD') expect(await res.json(), halt).toStrictEqual({ error: 'feature-resting' });
       }
       for (const path of ['/plain', '/admin', '/always']) expect((await app.request(`${HERE}${path}`, {}, { HALT: halt })).status, path).toBe(200);
     }
@@ -822,6 +822,8 @@ describe('あとでよい道（entry の later。DK-0067）', () => {
       ['site', 503, 'maintenance'],
       ['all', 503, 'maintenance'],
       ['health', 503, 'feature-stopped'],
+      // 機能の名前で止めていれば、later と一緒でも、止めた、と答える（休んだ、とは、別の名前）。
+      ['later health', 503, 'feature-stopped'],
       // site が、先（later と一緒でも、maintenance）。
       ['later site', 503, 'maintenance'],
       // 読めない値は、全部を止める。
@@ -869,5 +871,12 @@ describe('あとでよい道（entry の later。DK-0067）', () => {
     entry({ feature: 'health', open: 'maintenance', later: true });
     // @ts-expect-error later は、true だけ（あとでよくない道は、書かない）。
     entry({ feature: 'health', later: false });
+    // 変数で渡しても、一緒には名乗れない（その場で書いた値だけを止める型に、なっていない）。
+    const always = { feature: 'health', open: 'always', later: true } as const;
+    const maintenance = { feature: 'health', open: 'maintenance', later: true } as const;
+    // @ts-expect-error open と later は、一緒に名乗れない。
+    entry(always);
+    // @ts-expect-error open と later は、一緒に名乗れない。
+    entry(maintenance);
   });
 });

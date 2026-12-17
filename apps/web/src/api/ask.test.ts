@@ -65,8 +65,8 @@ describe('サーバーや載せた先の答え', () => {
     expect(await ask(() => client.api.health.$get())).toStrictEqual({ type: 'offline' });
   });
 
-  test('止めている、の 503（maintenance・feature-stopped）は、その名前の refused', async () => {
-    for (const code of ['maintenance', 'feature-stopped'] as const) {
+  test('止めている、の 503（maintenance・feature-stopped・feature-resting）は、その名前の refused', async () => {
+    for (const code of ['maintenance', 'feature-stopped', 'feature-resting'] as const) {
       const client = answering(() => Response.json(refusalBody(code), { status: REFUSALS[code] }));
       expect(await ask(() => client.api.health.$get()), code).toStrictEqual({ type: 'refused', code });
     }

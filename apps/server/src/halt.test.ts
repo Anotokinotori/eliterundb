@@ -335,9 +335,10 @@ describe('この道を止めるか（haltedAs）', () => {
   const OPENS: readonly (Open | undefined)[] = [undefined, 'maintenance', 'always'];
   // 一覧に無い機能（ほかの機能の名前が書かれていて、この道の機能は書かれていない、を作る）。
   const OTHER = 'other-feature' as ApiFeature;
-  type Verdict = 'maintenance' | 'feature-stopped' | null;
+  type Verdict = 'maintenance' | 'feature-stopped' | 'feature-resting' | null;
   const M = 'maintenance';
   const F = 'feature-stopped';
+  const R = 'feature-resting';
   // 切り替えの状態 × この道の機能 → [open 無し, maintenance, always] のときの断り。決めたことから、ここで書き起こす。
   const TABLE: readonly [string, Halt, ApiFeature, readonly [Verdict, Verdict, Verdict]][] = [
     ['何も無い', NONE, 'health', [null, null, null]],
@@ -368,12 +369,12 @@ describe('この道を止めるか（haltedAs）', () => {
     expect(seen).toStrictEqual(new Set([null, M, F]));
   });
 
-  test('later：あとでよい、と名乗ったものだけが休む（feature-stopped）。open を名乗ったものは、休まない（DK-0067）', () => {
+  test('later：あとでよい、と名乗ったものだけが休む（feature-resting）。open を名乗ったものは、休まない。機能の名前で止めていれば、そちらが先（DK-0067）', () => {
     const L: Halt = { ...NONE, later: true };
     // [名前, 切り替え, 名乗り（機能は health）, 断り]。決めたことから、ここで書き起こす。
     const rows: readonly [string, Halt, { readonly open?: Open; readonly later?: boolean }, Verdict][] = [
       ['later / ふつうの道', L, {}, null],
-      ['later / あとでよい道', L, { later: true }, F],
+      ['later / あとでよい道', L, { later: true }, R],
       ['later / later: false と名乗った道', L, { later: false }, null],
       ['later / maintenance の道', L, { open: 'maintenance' }, null],
       ['later / always の道', L, { open: 'always' }, null],
@@ -387,9 +388,10 @@ describe('この道を止めるか（haltedAs）', () => {
       ['site と later / maintenance と later（型は止める）', { ...SITE, later: true }, { open: 'maintenance', later: true }, null],
       ['機能 / あとでよい道', HEALTH, { later: true }, F],
       ['later と機能 / ふつうの道（機能で止まる）', { ...HEALTH, later: true }, {}, F],
+      ['later と機能 / あとでよい道（機能の名前が先）', { ...HEALTH, later: true }, { later: true }, F],
       ['later と機能 / maintenance の道（機能で止まる）', { ...HEALTH, later: true }, { open: 'maintenance' }, F],
       ['later と、ほかの機能 / ふつうの道', { ...L, features: [OTHER] }, {}, null],
-      ['later と、ほかの機能 / あとでよい道', { ...L, features: [OTHER] }, { later: true }, F],
+      ['later と、ほかの機能 / あとでよい道', { ...L, features: [OTHER] }, { later: true }, R],
       ['読めない値 / あとでよい道', UNREADABLE, { later: true }, M],
     ];
     for (const [name, halt, said, expected] of rows) expect(haltedAs(halt, { feature: 'health', ...said }), name).toBe(expected);
@@ -400,7 +402,8 @@ describe('この道を止めるか（haltedAs）', () => {
   });
 
   test('読んだ値から通しても、同じ（later）', () => {
-    expect(haltedAs(readHalt('later'), { feature: 'health', later: true })).toBe(F);
+    expect(haltedAs(readHalt('later'), { feature: 'health', later: true })).toBe(R);
+    expect(haltedAs(readHalt('later health'), { feature: 'health', later: true })).toBe(F);
     expect(haltedAs(readHalt('later'), { feature: 'health' })).toBeNull();
     expect(haltedAs(readHalt('LATER, site'), { feature: 'health', later: true })).toBe(M);
     expect(haltedAs(readHalt('later'), { feature: 'health', open: 'always' })).toBeNull();

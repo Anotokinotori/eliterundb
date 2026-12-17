@@ -24,7 +24,7 @@ export type Entry = {
     }
   | {
       readonly open?: never;
-      /** あとでよい道（急がない処理）。切り替えに `later` があれば、休む（無料の枠の余裕が減ったときに、先に絞る。DK-0067）。 */
+      /** あとでよい道。切り替えに `later` があれば、休む（DK-0067）。 */
       readonly later: true;
     }
 );

@@ -20,6 +20,8 @@ export const REFUSALS = {
   maintenance: 503,
   /** その機能を、止めている。 */
   'feature-stopped': 503,
+  /** その機能を、今は、休んでいる（あとでよい機能。DK-0067）。 */
+  'feature-resting': 503,
 } as const satisfies Readonly<Record<string, number>>;
 
 /** 断りの名前。 */

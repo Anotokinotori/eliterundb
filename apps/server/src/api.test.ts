@@ -364,6 +364,8 @@ describe('止める切り替え（DK-0065）', () => {
     // 見る道が、ある（見方が、空振りしていない）。
     expect(declared.map((d) => d.route)).toContain('GET /api/health');
     expect(declared.filter((d) => d.open !== undefined).map((d) => `${d.route} ${String(d.open)}`)).toStrictEqual(['GET /api/health always']);
+    // あとでよい、と名乗る道（later。DK-0067）は、今は、無い（足したら、ここで見える。残す機能の道が、誤って名乗らないように）。
+    expect(api.routes.filter((route) => entryOf(route.handler)?.later === true).map((route) => `${route.method} ${route.path}`)).toStrictEqual([]);
   });
 });
 

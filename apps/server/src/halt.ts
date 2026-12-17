@@ -5,14 +5,15 @@
 //
 // - `all`：全部の道を止める（`site` では止めない道も。`open: 'always'` と名乗った道のほか）。
 // - `site`：サイトを止める（入口で `open: 'maintenance'` と名乗った道のほか）。
-// - `later`：あとでよいものを休む（入口で `later: true` と名乗った道。無料の枠の余裕が減ったときに、先に絞る。DK-0067）。
+// - `later`：あとでよい道を休む（入口で `later: true` と名乗った道。DK-0067）。
 // - 機能の名前（`API_FEATURES`）：その機能の道を止める（`open: 'always'` と名乗った道は、機能の名前でも、止まらない）。
 // - `off`（これだけ）か、値が無い・空：何も止めない。
 // - 読めない値（知らない名前がある・`off` と、ほかの名前が一緒・文字でない）は、`all` として扱う
 //   （止めたつもりで、止まっていない、を作らない）。値そのものは、答えにも、記録にも出さない。
 //
 // 止めても答える道は、入口の名乗り（`open`）で決まる。止めたときの断りは、`maintenance`（`all`・`site`）と
-// `feature-stopped`（機能・`later`）。
+// `feature-stopped`（機能）。`later` で休んだときは、`feature-resting`（止めたのとは、別の名前。呼んだ側が、見分ける）。
+// いくつかに当たるときは、この順で、先のもの。
 //
 // 道でない処理（裏で回すもの）は、始める前に、自分で `haltedAs` を呼んで、止まっていれば、休む。
 import { API_FEATURES, type ApiFeature } from '@eliterundb/api-contract';
@@ -69,15 +70,15 @@ export function readHalt(value: unknown): Halt {
 
 /**
  * この道（か、裏で回す処理）を、今、止めるなら、断りの名前。止めないなら、null。
- * `open` を名乗ったものは、`later` では、休まない（止めたまま、調べて戻す道・いつも答える道を、絞るときに、巻き込まない）。
+ * `open` を名乗ったものは、`later` では、休まない（止めたまま、調べて戻す道・いつも答える道を、巻き込まない）。
  */
 export function haltedAs(
   halt: Halt,
   declared: { readonly feature: ApiFeature; readonly open?: Open | undefined; readonly later?: boolean | undefined },
-): 'maintenance' | 'feature-stopped' | null {
+): 'maintenance' | 'feature-stopped' | 'feature-resting' | null {
   if (declared.open === 'always') return null;
   if (halt.all) return 'maintenance';
   if (halt.site && declared.open !== 'maintenance') return 'maintenance';
-  if (halt.later && declared.later === true && declared.open === undefined) return 'feature-stopped';
-  return halt.features.includes(declared.feature) ? 'feature-stopped' : null;
+  if (halt.features.includes(declared.feature)) return 'feature-stopped';
+  return halt.later && declared.later === true && declared.open === undefined ? 'feature-resting' : null;
 }

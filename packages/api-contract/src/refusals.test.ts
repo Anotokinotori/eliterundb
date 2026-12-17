@@ -12,6 +12,7 @@ test('断りの名前と、状態の番号の表は、決めたとおり（変�
     failed: 500,
     maintenance: 503,
     'feature-stopped': 503,
+    'feature-resting': 503,
   });
 });
 
