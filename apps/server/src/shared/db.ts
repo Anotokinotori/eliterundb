@@ -1,0 +1,100 @@
+// 共有のデータ（D1。DK-0009）の、つなぎ方と、表の作り方・直し方（DK-0068）。
+//
+// - 表の直しは、番号つきの一覧（MIGRATIONS）。添え字 + 1 が、表の版。済んだ行は、書き換えない。足すだけ。
+// - Worker が、実行環境ごとに、最初に使うときに、今の版を読み、足りない直しを、順に当てる（`shared`）。
+// - 1つの直しは、1つの batch（1つの取引）。先頭で、版の表に、その番号を書く（主キー）。同時に当てようとした
+//   もう片方は、そこで落ちて、丸ごと戻る。読み直して、進んでいれば、続ける。
+// - 表のほうが新しい（前の版のコードに戻した）ときは、そのまま使う。なので、直しは、前の版のコードが動く形にする。
+// - 当てられなければ、投げる（道は、落ちたときの断りを返す）。「済んだ」の印は立てず、次の要求が、もう一度、試す。
+// - 実行環境の中で、進行中の処理を、要求をまたいで持ち回らない。持つのは、「済んだ」の印だけ。
+// - ふだんの道は、版を読むだけ（書かない）。版の表が、まだ無いときにだけ、作る。
+
+/** D1 のうち、ここで使う部分（Workers だけにある型を、画面の型の確かめに出さない。api.ts の注釈）。 */
+export type SharedStatement = {
+  bind(...values: unknown[]): SharedStatement;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
+  run(): Promise<unknown>;
+};
+export type SharedDb = {
+  prepare(sql: string): SharedStatement;
+  batch(statements: SharedStatement[]): Promise<unknown[]>;
+};
+
+export type SharedBindings = {
+  /** 共有のデータ（wrangler.jsonc の d1_databases）。 */
+  DB?: SharedDb;
+};
+
+/** 表の直し、1つ分。SQL の文を、1つずつ。 */
+export type Migration = readonly string[];
+
+/** 表の直しの一覧。今は、まだ無い（表は、それを使う機能の作業で足す）。 */
+export const MIGRATIONS: readonly Migration[] = [];
+
+const CREATE_VERSIONS = `CREATE TABLE IF NOT EXISTS schema_versions (version INTEGER PRIMARY KEY) STRICT`;
+const READ_VERSION = `SELECT MAX(version) AS version FROM schema_versions`;
+const WRITE_VERSION = `INSERT INTO schema_versions (version) VALUES (?)`;
+
+async function readVersion(db: SharedDb): Promise<number> {
+  return (await db.prepare(READ_VERSION).first<{ version: number | null }>())?.version ?? 0;
+}
+
+/** 今の版。読めなければ、版の表を作ってから、読み直す（表が無いのか、ほかの不調かは、見分けない。不調なら、ここでも落ちる）。 */
+async function versionOf(db: SharedDb): Promise<number> {
+  try {
+    return await readVersion(db);
+  } catch {
+    await db.prepare(CREATE_VERSIONS).run();
+    return readVersion(db);
+  }
+}
+
+/** 足りない直しを、順に当てる。返すのは、当て終えたあとの版。 */
+export async function migrate(db: SharedDb, migrations: readonly Migration[] = MIGRATIONS): Promise<number> {
+  let at = await versionOf(db);
+  while (at < migrations.length) {
+    const next = at + 1;
+    const statements = migrations[at] ?? [];
+    try {
+      await db.batch([db.prepare(WRITE_VERSION).bind(next), ...statements.map((statement) => db.prepare(statement))]);
+      at = next;
+    } catch (error) {
+      // ほかの実行環境が、先に当てたのかもしれない。読み直して、進んでいなければ、この直しが、当てられない。
+      const now = await readVersion(db);
+      if (now < next) throw error;
+      at = now;
+    }
+  }
+  return at;
+}
+
+/** 共有のデータの入口を作る（試験は、直しの一覧を渡して、自分の入口を作る）。 */
+export function sharedData(migrations: readonly Migration[] = MIGRATIONS) {
+  let settled = false;
+  const bound = (env: SharedBindings | undefined): SharedDb => {
+    const db = env?.DB;
+    if (db === undefined) throw new Error('shared data is not bound');
+    return db;
+  };
+  return {
+    /** 表が、このコードの求める版まで来ている、共有のデータ。 */
+    async open(env: SharedBindings | undefined): Promise<SharedDb> {
+      const db = bound(env);
+      if (!settled) {
+        await migrate(db, migrations);
+        settled = true;
+      }
+      return db;
+    },
+    /** 今の版を、読みに行く（「済んだ」の印に頼らない）。足りない直しがあれば、当てる。返すのは、表の版。 */
+    async check(env: SharedBindings | undefined): Promise<number> {
+      const version = await migrate(bound(env), migrations);
+      settled = true;
+      return version;
+    },
+  };
+}
+
+/** この Worker の、共有のデータ。 */
+export const shared = sharedData();

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { check, haltNote, main, targetFromOutput, waitFor } from './smoke.mjs';
+import { check, dataNote, haltNote, main, targetFromOutput, waitFor } from './smoke.mjs';
 
 const C = 'a'.repeat(40);
 const ROBOTS = { 'x-robots-tag': 'noindex, nofollow, noarchive' };
@@ -13,9 +13,12 @@ const PAGE_HEADERS = { 'content-type': 'text/html; charset=utf-8', ...ROBOTS, 'c
 const HTML = '<!doctype html><div id="root"></div>';
 const NO_HALT = { all: false, site: false, later: false, features: [], readable: true };
 const healthy = (body = { status: 'ok', commit: C, halt: NO_HALT }, headers = ROBOTS) => Response.json(body, { headers });
+const DATA_OK = '共有のデータ（D1）が、読めた（表の版 0）。';
+const data = (body = { status: 'ok', schema: 0 }, status = 200) => Response.json(body, { status, headers: ROBOTS });
 const site = (over = {}) => async (url) => {
   const path = new URL(url).pathname;
   if (path === '/api/health') return over.health ?? healthy();
+  if (path === '/api/health/data') return over.data ?? data();
   return over.page ?? new Response(HTML, { headers: PAGE_HEADERS });
 };
 
@@ -72,9 +75,10 @@ test('待って読み直す：合えば null。決めた回数まで合わなけ
   const B = 'b'.repeat(40);
   /** n 回めの /api/health から、今の版で答える（それまでは、前の版）。 */
   const turning = (n) => {
-    const seen = { health: 0, page: 0 };
+    const seen = { health: 0, page: 0, data: 0 };
     const fetchFn = async (url) => {
       if (new URL(url).pathname === '/api/health') return healthy({ status: 'ok', commit: ++seen.health >= n ? C : B, halt: NO_HALT });
+      if (new URL(url).pathname === '/api/health/data') return ++seen.data && data();
       seen.page++;
       return new Response(HTML, { headers: PAGE_HEADERS });
     };
@@ -84,13 +88,14 @@ test('待って読み直す：合えば null。決めた回数まで合わなけ
   const late = turning(3);
   assert.equal(await waitFor('https://x.example', C, { waitMs: 0, tries: 5, fetchFn: late.fetchFn, log: (l) => lines.push(l) }), null);
   // 合ったら、そこで読むのをやめる
-  assert.deepEqual(late.seen, { health: 3, page: 1 });
-  assert.equal(lines.length, 3);
+  assert.deepEqual(late.seen, { health: 3, page: 1, data: 1 });
+  assert.equal(lines.length, 4);
   assert.match(lines[2], /3 回め/);
+  assert.equal(lines[3], DATA_OK);
 
   const never = turning(99);
   assert.match(await waitFor('https://x.example', C, { waitMs: 0, tries: 3, fetchFn: never.fetchFn, log: () => {} }), /版が違う/);
-  assert.deepEqual(never.seen, { health: 3, page: 0 });
+  assert.deepEqual(never.seen, { health: 3, page: 0, data: 0 });
   // つながらないときも、理由を返す（null にしない）
   const down = async () => {
     throw new TypeError('fetch failed');
@@ -151,11 +156,11 @@ test('合ったあとに、止める切り替えの知らせを出す。知ら�
     return { result, lines };
   };
   // 何も止めていない：知らせない
-  assert.deepEqual(await run(NO_HALT), { result: null, lines: [`載せた先が、版 ${C.slice(0, 7)} で答えた（1 回め）。`] });
+  assert.deepEqual(await run(NO_HALT), { result: null, lines: [`載せた先が、版 ${C.slice(0, 7)} で答えた（1 回め）。`, DATA_OK] });
   // 止めるものが入っている：合った行のあとに、1行
   const stopped = await run({ ...NO_HALT, site: true });
   assert.equal(stopped.result, null);
-  assert.deepEqual(stopped.lines, [`載せた先が、版 ${C.slice(0, 7)} で答えた（1 回め）。`, '止める切り替えが、入っている（site）。止めたままでよいかを、確かめる（DK-0065）。']);
+  assert.deepEqual(stopped.lines, [`載せた先が、版 ${C.slice(0, 7)} で答えた（1 回め）。`, '止める切り替えが、入っている（site）。止めたままでよいかを、確かめる（DK-0065）。', DATA_OK]);
   // GitHub Actions の上では、注釈の形で出す（止めるものは notice、読めない値と、決めた形でない欄は warning）
   assert.equal((await run({ ...NO_HALT, site: true }, true)).lines[1], '::notice::止める切り替えが、入っている（site）。止めたままでよいかを、確かめる（DK-0065）。');
   const unreadable = await run({ all: true, site: false, later: false, features: [], readable: false }, true);
@@ -167,15 +172,69 @@ test('合ったあとに、止める切り替えの知らせを出す。知ら�
   assert.equal((await run('missing', false)).lines[1], '/api/health の halt が、決めた形でない（止める切り替えの今が、分からない）。');
   // 読み直して合ったときも、出す（載せてすぐは、前の版が答える）
   let asked = 0;
-  const late = async (url) => (new URL(url).pathname === '/api/health' ? healthy({ status: 'ok', commit: ++asked >= 2 ? C : 'b'.repeat(40), halt: { ...NO_HALT, site: true } }) : new Response(HTML, { headers: PAGE_HEADERS }));
+  const late = async (url) => (new URL(url).pathname === '/api/health' ? healthy({ status: 'ok', commit: ++asked >= 2 ? C : 'b'.repeat(40), halt: { ...NO_HALT, site: true } }) : new URL(url).pathname === '/api/health/data' ? data() : new Response(HTML, { headers: PAGE_HEADERS }));
   const waited = [];
   assert.equal(await waitFor('https://x.example', C, { waitMs: 0, tries: 3, fetchFn: late, log: (l) => waited.push(l) }), null);
-  assert.deepEqual(waited, ['1 回め：/api/health の版が違う（bbbbbbb）', `載せた先が、版 ${C.slice(0, 7)} で答えた（2 回め）。`, '止める切り替えが、入っている（site）。止めたままでよいかを、確かめる（DK-0065）。']);
+  assert.deepEqual(waited, ['1 回め：/api/health の版が違う（bbbbbbb）', `載せた先が、版 ${C.slice(0, 7)} で答えた（2 回め）。`, '止める切り替えが、入っている（site）。止めたままでよいかを、確かめる（DK-0065）。', DATA_OK]);
   // 合わないときは、切り替えの知らせを出さない（版が違う答えの halt は、読まない）
   const lines = [];
   const old = async () => healthy({ status: 'ok', commit: 'b'.repeat(40), halt: { ...NO_HALT, site: true } });
   assert.match(await waitFor('https://x.example', C, { waitMs: 0, tries: 2, fetchFn: old, log: (l) => lines.push(l), actions: true }), /版が違う/);
   assert.deepEqual(lines, ['1 回め：/api/health の版が違う（bbbbbbb）', '2 回め：/api/health の版が違う（bbbbbbb）']);
+});
+
+test('共有のデータ（D1）の口：表の版つきで答えれば、通る。形や状態が違えば、理由つきで止める（DK-0068）', async () => {
+  assert.equal(await check('https://x.example', C, site({ data: data({ status: 'ok', schema: 7 }) })), null);
+  // 形が違う
+  for (const body of [{ status: 'ok' }, { status: 'ok', schema: '1' }, { status: 'ok', schema: -1 }, { status: 'ok', schema: 1.5 }, { status: 'ok', schema: null }, { status: 'ng', schema: 1 }, { schema: 1 }, [], null, 'ok']) {
+    assert.match(await check('https://x.example', C, site({ data: data(body) })), /\/api\/health\/data が、決めた形でない/, JSON.stringify(body));
+  }
+  assert.match(await check('https://x.example', C, site({ data: new Response(HTML, { headers: PAGE_HEADERS }) })), /決めた形でない/);
+  // 状態が違う（落ちた・無い道〔前の版〕・その日の枠・載せた先の不調）
+  for (const status of [500, 404, 429, 502, 201]) {
+    assert.match(await check('https://x.example', C, site({ data: data({ error: 'failed' }, status) })), new RegExp(`/api/health/data が ${status} を返した`), String(status));
+  }
+  // 503 でも、止めている、の断りでなければ、止める（落ちた・休んでいる・載せた先の画面・名前が無い）
+  for (const res of [data({ error: 'failed' }, 503), data({ error: 'feature-resting' }, 503), data({ error: ['maintenance'] }, 503), data({}, 503), new Response('<html>', { status: 503 })]) {
+    assert.match(await check('https://x.example', C, site({ data: res })), /\/api\/health\/data が 503 を返した/);
+  }
+  // 止めている、の名前でも、状態が 503 でなければ、止める
+  assert.match(await check('https://x.example', C, site({ data: data({ error: 'maintenance' }, 500) })), /500 を返した/);
+  assert.match(await check('https://x.example', C, site({ data: data({ error: 'maintenance' }, 200) })), /決めた形でない/);
+});
+
+test('共有のデータの口：止めていて断られたら、確かめていない、と知らせて、通す。読めたら、表の版を出す', async () => {
+  const run = async (res, actions) => {
+    const lines = [];
+    const result = await waitFor('https://x.example', C, { waitMs: 0, tries: 2, fetchFn: site({ data: res }), log: (l) => lines.push(l), ...(actions === undefined ? {} : { actions }) });
+    return { result, lines };
+  };
+  const answered = `載せた先が、版 ${C.slice(0, 7)} で答えた（1 回め）。`;
+  const UNCHECKED = '止めているので、共有のデータ（D1）は、確かめていない（DK-0068）。';
+  assert.deepEqual(await run(data({ status: 'ok', schema: 12 })), { result: null, lines: [answered, '共有のデータ（D1）が、読めた（表の版 12）。'] });
+  for (const name of ['maintenance', 'feature-stopped']) {
+    assert.deepEqual(await run(data({ error: name }, 503)), { result: null, lines: [answered, UNCHECKED] }, name);
+    assert.deepEqual(await run(data({ error: name }, 503), true), { result: null, lines: [answered, `::notice::${UNCHECKED}`] }, name);
+  }
+  // 読めた行は、GitHub Actions の上でも、注釈にしない
+  assert.deepEqual((await run(data(), true)).lines, [answered, DATA_OK]);
+  // 合わないままなら、理由を返す（知らせは、出さない）
+  const broken = await run(data({ error: 'failed' }, 500));
+  assert.equal(broken.result, '/api/health/data が 500 を返した');
+  assert.deepEqual(broken.lines, ['1 回め：/api/health/data が 500 を返した', '2 回め：/api/health/data が 500 を返した']);
+  // 載せてすぐは、前の版（この口が、無い）が答えることがある。読み直して、合えば、通る
+  let asked = 0;
+  const late = site();
+  const turning = async (url) => (new URL(url).pathname === '/api/health/data' && ++asked < 3 ? data({ error: 'not-found' }, 404) : late(url));
+  const waited = [];
+  assert.equal(await waitFor('https://x.example', C, { waitMs: 0, tries: 4, fetchFn: turning, log: (l) => waited.push(l) }), null);
+  assert.deepEqual(waited, ['1 回め：/api/health/data が 404 を返した', '2 回め：/api/health/data が 404 を返した', `載せた先が、版 ${C.slice(0, 7)} で答えた（3 回め）。`, DATA_OK]);
+});
+
+test('共有のデータの口の結果を、知らせに直す', () => {
+  assert.deepEqual(dataNote(null), { level: 'notice', text: '止めているので、共有のデータ（D1）は、確かめていない（DK-0068）。' });
+  assert.deepEqual(dataNote(0), { level: null, text: DATA_OK });
+  assert.deepEqual(dataNote(3), { level: null, text: '共有のデータ（D1）が、読めた（表の版 3）。' });
 });
 
 test('道具：止める切り替えが入っていても、0 で終わる。注釈の形にするかは、環境変数（GITHUB_ACTIONS）で決まる', async () => {
@@ -195,7 +254,7 @@ test('道具：止める切り替えが入っていても、0 で終わる。注
   assert.deepEqual(inActions.err, []);
   assert.match(inActions.out[1], /^::warning::止める切り替え（HALT）が、読めない値/);
   assert.deepEqual((await run({ GITHUB_ACTIONS: '' }, { ...NO_HALT, all: true })).out[1], '止める切り替えが、入っている（all）。止めたままでよいかを、確かめる（DK-0065）。');
-  assert.equal((await run({ GITHUB_ACTIONS: 'true' }, NO_HALT)).out.length, 1);
+  assert.deepEqual((await run({ GITHUB_ACTIONS: 'true' }, NO_HALT)).out.slice(1), [DATA_OK]);
 });
 
 test('道具を通す：引数が足りない・載せた先が読み取れないときは、2 で終わる（どこも読みに行かない）', () => {

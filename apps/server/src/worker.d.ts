@@ -10,5 +10,7 @@ declare namespace Cloudflare {
     USER: DurableObjectNamespace<import('./user/user-store.ts').UserStore>;
     /** 機能ごとに数える先（wrangler.jsonc の analytics_engine_datasets）。 */
     USAGE: AnalyticsEngineDataset;
+    /** 共有のデータ（wrangler.jsonc の d1_databases）。 */
+    DB: D1Database;
   }
 }

@@ -6,6 +6,8 @@
 //
 // 見るもの：/api/health が、その版の番号つきで答える。/ が、画面の最初の HTML を返す。
 //           どちらの応答にも、検索に載せない印が付いている。/ には、読み込む先を絞るヘッダーが付いている（DK-0034）。
+//           /api/health/data が、共有のデータ（D1）の表の版つきで答える（DK-0068）。止めていて、断られたときは、
+//           確かめていない、と知らせて、通す。
 // 知らせるもの：止める切り替え（DK-0065）が、入っている・読めない値で、全部を止めている。知らせるだけで、止めない
 //           （止めたまま、直した版を載せることがある。検証用の環境で止めると、本番へ進めなくなる）。
 // 載せてすぐは、前の版が答えることがあるので、決めた回数まで待って読み直す。
@@ -35,7 +37,34 @@ export async function check(origin, commit, fetchFn = fetch) {
   return typeof seen === 'string' ? seen : null;
 }
 
-/** 1回読む。合っていなければ、その理由（文字）。合っていれば、/api/health の halt の欄を持つ入れ物。 */
+/** 止めている、の断り（状態 503 と、この名前の組み合わせ）。共有のデータの口が、こう答えたら、確かめられなかった、と読む。 */
+const STOPPED = ['maintenance', 'feature-stopped'];
+
+/**
+ * 共有のデータ（D1）の口を、1回読む（DK-0068）。合っていなければ、その理由（文字）。
+ * 合っていれば、表の版（0 以上の整数）。止めていて、確かめられなければ、null。
+ */
+async function readData(origin, fetchFn) {
+  const res = await fetchFn(new URL('/api/health/data', origin), { redirect: 'error', cache: 'no-store' });
+  let body = null;
+  try {
+    body = await res.json();
+  } catch {
+    // 下で、状態の番号か、形で、答える。
+  }
+  if (res.status === 503 && STOPPED.includes(body?.error)) return null;
+  if (res.status !== 200) return `/api/health/data が ${res.status} を返した`;
+  if (body?.status !== 'ok' || !Number.isSafeInteger(body.schema) || body.schema < 0) return '/api/health/data が、決めた形でない';
+  return body.schema;
+}
+
+/** 共有のデータの口の結果を、知らせに直す。level：notice（確かめていない）か、null（ふつうの行）。 */
+export function dataNote(schema) {
+  if (schema === null) return { level: 'notice', text: '止めているので、共有のデータ（D1）は、確かめていない（DK-0068）。' };
+  return { level: null, text: `共有のデータ（D1）が、読めた（表の版 ${schema}）。` };
+}
+
+/** 1回読む。合っていなければ、その理由（文字）。合っていれば、/api/health の halt の欄と、共有のデータの表の版を持つ入れ物。 */
 async function read(origin, commit, fetchFn) {
   const health = await fetchFn(new URL('/api/health', origin), { redirect: 'error', cache: 'no-store' });
   if (health.status !== 200) return `/api/health が ${health.status} を返した`;
@@ -54,7 +83,9 @@ async function read(origin, commit, fetchFn) {
   if (!(await page.text()).includes('<div id="root">')) return '/ の HTML に、画面の根が無い';
   if (!noindex(page)) return '/ に、検索に載せない印（X-Robots-Tag: noindex）が無い';
   if (!/(^|;)\s*default-src 'none'/.test(page.headers.get('content-security-policy') ?? '')) return '/ に、読み込む先を絞るヘッダー（Content-Security-Policy）が無い';
-  return { halt: body.halt };
+  const data = await readData(origin, fetchFn);
+  if (typeof data === 'string') return data;
+  return { halt: body.halt, data };
 }
 
 /** 機能の名前の形（packages/api-contract の決まり）。 */
@@ -81,7 +112,7 @@ const noindex = (res) => (res.headers.get('x-robots-tag') ?? '').split(',').some
 
 /**
  * 決めた回数まで、待って読み直す。合えば null、合わないままなら、最後の理由を返す。
- * 合ったときに、止める切り替えが入っていれば、知らせを出す（止めない）。
+ * 合ったときに、止める切り替えが入っていれば、知らせを出す（止めない）。共有のデータの表の版（か、確かめていないこと）も、出す。
  * log：途中の様子を出す関数。waitMs：読み直すまでに待つ長さ。actions：知らせを、GitHub Actions の注釈の形で出すか。
  */
 export async function waitFor(origin, commit, { tries = 12, waitMs = 5000, fetchFn = fetch, log = console.log, actions = false } = {}) {
@@ -98,6 +129,8 @@ export async function waitFor(origin, commit, { tries = 12, waitMs = 5000, fetch
       log(`載せた先が、版 ${commit.slice(0, 7)} で答えた（${i} 回め）。`);
       const note = haltNote(seen.halt);
       if (note !== null) log(actions ? `::${note.level}::${note.text}` : note.text);
+      const data = dataNote(seen.data);
+      log(actions && data.level !== null ? `::${data.level}::${data.text}` : data.text);
       return null;
     }
     log(`${i} 回め：${problem}`);

@@ -7,6 +7,7 @@ import { api, type Bindings } from './api.ts';
 import { entry, entryOf, passedEntry } from './entry.ts';
 import { API_HEADERS, withApiHeaders } from './headers.ts';
 import entrypoint from './index.ts';
+import { MIGRATIONS, type SharedDb } from './shared/db.ts';
 import { NO_ROUTE, USAGE_RESULTS } from './usage.ts';
 
 // Worker の入口（wrangler.jsonc の main）を、Workers の実行環境の中で呼ぶ。
@@ -356,14 +357,14 @@ describe('止める切り替え（DK-0065）', () => {
     expect(await (await call('/api/plain', {})).json()).toStrictEqual({ ran: true });
   });
 
-  test('止めても答える道（open を名乗る道）は、GET /api/health の always だけ（足したら、ここで見える）', () => {
+  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、GET /api/health/data の maintenance だけ（足したら、ここで見える）', () => {
     const declared = api.routes.flatMap((route) => {
       const found = entryOf(route.handler);
       return found === undefined ? [] : [{ route: `${route.method} ${route.path}`, open: found.open }];
     });
     // 見る道が、ある（見方が、空振りしていない）。
     expect(declared.map((d) => d.route)).toContain('GET /api/health');
-    expect(declared.filter((d) => d.open !== undefined).map((d) => `${d.route} ${String(d.open)}`)).toStrictEqual(['GET /api/health always']);
+    expect(declared.filter((d) => d.open !== undefined).map((d) => `${d.route} ${String(d.open)}`)).toStrictEqual(['GET /api/health always', 'GET /api/health/data maintenance']);
     // あとでよい、と名乗る道（later。DK-0067）は、今は、無い（足したら、ここで見える。残す機能の道が、誤って名乗らないように）。
     expect(api.routes.filter((route) => entryOf(route.handler)?.later === true).map((route) => `${route.method} ${route.path}`)).toStrictEqual([]);
   });
@@ -634,5 +635,119 @@ describe('数える（DK-0066）', () => {
       expect(Number.isInteger(one.doubles[0]), name).toBe(true);
       expect(one.doubles[0], name).toBeGreaterThanOrEqual(0);
     }
+  });
+});
+
+describe('共有のデータが読めることが分かる口（/api/health/data。DK-0068）', () => {
+  const PATH = '/api/health/data';
+  const call = (env: Bindings, init: RequestInit = {}, path = PATH) => entrypoint.fetch(new Request(`http://localhost${path}`, init) as Parameters<typeof entrypoint.fetch>[0], env, createExecutionContext());
+  /** 数える先と、D1 に送った文を、書き留める。 */
+  const watching = (rest: Bindings = {}) => {
+    const points: { indexes: string[]; blobs: string[]; doubles: number[] }[] = [];
+    const sent: string[] = [];
+    const real: SharedDb = workerEnv.DB;
+    const DB: SharedDb = {
+      prepare: (sql) => {
+        sent.push(sql);
+        return real.prepare(sql);
+      },
+      batch: (statements) => real.batch(statements),
+    };
+    return { points, sent, env: { USAGE: { writeDataPoint: (point) => void points.push(point) }, DB, ...rest } satisfies Bindings };
+  };
+
+  test('Worker の入口から：200 と、表の版。返すのは、status と schema だけ。決めたヘッダーが付く', async () => {
+    const res = await worker.fetch(`http://localhost${PATH}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toMatch(/^application\/json/);
+    expect(res.headers.get('x-robots-tag')).toBe(API_HEADERS['X-Robots-Tag']);
+    expect(await res.json()).toStrictEqual({ status: 'ok', schema: MIGRATIONS.length });
+    // HEAD には、GET と同じに答える（中身は返さない）。POST は、受けない。
+    const head = await worker.fetch(`http://localhost${PATH}`, { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe('');
+    expect((await worker.fetch(`http://localhost${PATH}`, { method: 'POST' })).status).toBe(404);
+  });
+
+  test('呼ぶたびに、D1 へ、版を読みに行く。数えるのは、health・ok・200 の1点', async () => {
+    for (let i = 0; i < 2; i++) {
+      const { points, sent, env } = watching();
+      const res = await call(env);
+      expect(res.status).toBe(200);
+      expect(sent.filter((sql) => sql.startsWith('SELECT MAX(version)')).length).toBeGreaterThan(0);
+      expect(points).toHaveLength(1);
+      expect(points[0]?.indexes).toStrictEqual(['health']);
+      expect(points[0]?.blobs).toStrictEqual(['ok', '200']);
+    }
+  });
+
+  test('止める切り替え：サイトを止めていても、答える。all・機能の名前・読めない値では、断る。断るときは、D1 に、何も送らない', async () => {
+    const cases: readonly [string, number, unknown][] = [
+      ['site', 200, { status: 'ok', schema: MIGRATIONS.length }],
+      ['later', 200, { status: 'ok', schema: MIGRATIONS.length }],
+      ['all', 503, { error: 'maintenance' }],
+      ['site all', 503, { error: 'maintenance' }],
+      ['health', 503, { error: 'feature-stopped' }],
+      ['site health', 503, { error: 'feature-stopped' }],
+      ['nope', 503, { error: 'maintenance' }],
+    ];
+    for (const [halt, status, body] of cases) {
+      const { points, sent, env } = watching({ HALT: halt });
+      const res = await call(env);
+      expect(res.status, halt).toBe(status);
+      expect(await res.json(), halt).toStrictEqual(body);
+      if (status !== 200) expect(sent, halt).toStrictEqual([]);
+      expect(points.map((p) => p.blobs), halt).toStrictEqual([[status === 200 ? 'ok' : 'halted', String(status)]]);
+    }
+  });
+
+  test('ほかの出どころからの要求は、cross-origin で断る。D1 に、何も送らない', async () => {
+    const { points, sent, env } = watching();
+    const res = await call(env, { headers: { origin: 'https://other.example', 'sec-fetch-site': 'cross-site' } });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toStrictEqual({ error: 'cross-origin' });
+    expect(sent).toStrictEqual([]);
+    expect(points.map((p) => p.blobs)).toStrictEqual([['refused', '403']]);
+  });
+
+  test('共有のデータの縛りが無い・読めないときは、500 と failed（確かめられないときは、通さない）。中身は、答えに出さない', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const broken: SharedDb = {
+      prepare: () => {
+        throw new Error('secret detail: D1 is down');
+      },
+      batch: async () => [],
+    };
+    const points: { blobs: string[] }[] = [];
+    const USAGE = { writeDataPoint: (point: { blobs: string[] }) => void points.push(point) };
+    for (const env of [{ USAGE }, { USAGE, DB: broken }] as Bindings[]) {
+      points.length = 0;
+      const res = await call(env);
+      expect(res.status).toBe(500);
+      const text = await res.text();
+      expect(JSON.parse(text)).toStrictEqual({ error: 'failed' });
+      expect(text).not.toMatch(/secret|D1|bound/);
+      expect(points.map((p) => p.blobs)).toStrictEqual([['failed', '500']]);
+    }
+  });
+
+  test('/api/health は、共有のデータに、触らない（縛りが無くても・読めなくても、答える）', async () => {
+    const sent: string[] = [];
+    const DB: SharedDb = {
+      prepare: (sql) => {
+        sent.push(sql);
+        throw new Error('must not be used');
+      },
+      batch: async () => {
+        sent.push('batch');
+        throw new Error('must not be used');
+      },
+    };
+    for (const env of [{}, { DB }] as Bindings[]) {
+      const res = await call(env, {}, '/api/health');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ status: 'ok' });
+    }
+    expect(sent).toStrictEqual([]);
   });
 });

@@ -10,11 +10,13 @@ import { Hono } from 'hono';
 import { entry, passedEntry } from './entry.ts';
 import { type HaltBindings, haltOf } from './halt.ts';
 import { refusal, reportFailure } from './refuse.ts';
+import { shared, type SharedBindings } from './shared/db.ts';
 import { count, NO_ROUTE, type UsageBindings } from './usage.ts';
 
 /** Worker に渡される値（載せるときに渡すもの。DK-0032）。Workers だけにある型は、ここに書かない（上のとおり）。 */
 export type Bindings = HaltBindings &
-  UsageBindings & {
+  UsageBindings &
+  SharedBindings & {
   /** 載せた版の番号（Git のコミット。40桁）。載せる道具が渡す。手元と試験では、無い。 */
   COMMIT?: string;
 };
@@ -32,6 +34,9 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // （載せた先が、載せた版で答えているかを、載せる道具が読む。リポジトリは公開なので、番号は秘密ではない）。
   // 止めていても、答える（止めたまま、直した版を載せて、確かめる。切り替えの値は、載せた先の画面では見えないので、ここで見る）。
   .get('/health', entry({ feature: 'health', open: 'always' }), (c) => c.json({ status: 'ok', commit: commitOf(c.env), halt: haltOf(c.env) } as const))
+  // 共有のデータ（D1）が、読めて、表が、このコードの求める版まで来ていることが分かる口（DK-0068）。返すのは、表の版だけ。
+  // 載せたあとの確かめ（tools/deploy/smoke.mjs）が読む。サイトを止めていても、答える（止めたまま、直した版を載せて、確かめる）。
+  .get('/health/data', entry({ feature: 'health', open: 'maintenance' }), async (c) => c.json({ status: 'ok', schema: await shared.check(c.env) } as const))
   // 無い道（その方法を受けない道も）。入口を通らないので、ここで数える（DK-0066）。入口を通った要求が、だれにも答えられずに、
   // ここへ落ちたときは、入口が数える（重ねて数えない）。
   .notFound((c) => {
