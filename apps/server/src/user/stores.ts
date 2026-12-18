@@ -1,13 +1,17 @@
 // 利用者ごとの入れ物（Durable Object。DK-0009・DK-0056）への道（DK-0070）。
 //
 // - だれの入れ物かは、入口が、関所の中に通したアカウント（`Insider`。login/admit.ts）からだけ決める。要求の中身
-//   （本文・アドレス・ヘッダー）から、番号を取らない。もとのアカウントを作れるのは、ログインの確かめだけなので、ここを通る限り、
-//   ほかの人の入れ物には、届かない。
+//   （本文・アドレス・ヘッダー）から、番号を取らない。
+//   - 型の確かめが止めるもの：番号だけの値・番号と欄だけの値・アカウントを広げて、番号を替えた値（login/session.ts）。
+//   - 動かしたときに止めるもの：ログインの確かめが作った値そのものでない値（`as` で、型だけを名乗らせた値・写して
+//     作り直した値）。ここで見て、投げる。作られた値は、書き換えられない。
+//   - 止めないもの：入れ物の束（`USER`）を、ここを通さずに、直に引く書き方。
 // - 受けるのは、`reader`・`member` の道のアカウントだけ。`signed-in` の道のアカウント（入室の前の人も来る）は、型の確かめで
-//   止まる（入室の前の人を、入れ物に届かせない。GTM-DEC-0010・DATA-DEC-0032）。
+//   止まる（入室の前の人を、入れ物に届かせない。GTM-DEC-0010・DATA-DEC-0032）。こちらの印は、型だけ（login/admit.ts）。
 // - 入れ物の名前は、アカウントの番号（Discord の番号を付け替えても、変わらない。AUTH-DEC-0006）。
 // - 型は、入れ物のうち、ここで使う部分だけを、自分で書いた形（Workers だけにある型を、画面の型の確かめに出さない。api.ts の注釈）。
 import type { Insider } from '../login/admit.ts';
+import { isVerified } from '../login/session.ts';
 
 /** 利用者ごとの入れ物のうち、呼ぶ部分（user-store.ts の `UserStore`）。 */
 export type UserStoreStub = {
@@ -26,8 +30,12 @@ export type UserBindings = {
   USER?: UserStores;
 };
 
-/** そのアカウントの入れ物。縛りが無ければ、投げる（確かめられないときは、通さない）。 */
+/**
+ * そのアカウントの入れ物。ログインの確かめが作った値そのものでなければ、投げる。縛りが無ければ、投げる
+ * （確かめられないときは、通さない）。
+ */
 export function userStore(env: UserBindings | undefined, account: Insider): UserStoreStub {
+  if (!isVerified(account)) throw new Error('account is not verified');
   const stores = env?.USER;
   if (stores === undefined) throw new Error('user stores are not bound');
   return stores.get(stores.idFromName(account.id) as never);

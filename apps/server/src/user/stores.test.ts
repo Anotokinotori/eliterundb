@@ -132,6 +132,30 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
     }
   });
 
+  test('ログインの確かめが作った値そのものでなければ、投げて、入れ物を引かない（広げて番号を替えた値は、型でも止まる。型を通る書き方も、動かすと止まる）', async () => {
+    const insider = await insiderOf('acc-1');
+    const { asked, stub, USER } = recording();
+    // oxlint-disable-next-line typescript/no-misused-spread -- 広げて、番号を替えた値を、わざと作る。
+    const swapped = { ...insider, id: 'acc-2' };
+    // @ts-expect-error アカウントを広げて、番号を替えた値は、渡せない（ほかの人の番号に、すり替えられない）。
+    expect(() => userStore({ USER }, swapped)).toThrow('account is not verified');
+    // oxlint-disable-next-line typescript/no-misused-spread -- 広げて写した値を、わざと作る。
+    const copied = { ...insider };
+    // @ts-expect-error 広げて写しただけの値も、渡せない。
+    expect(() => userStore({ USER }, copied)).toThrow('account is not verified');
+    // ここから下は、型の確かめを通る書き方。動かしたときに、止まる。
+    expect(() => userStore({ USER }, Object.assign(structuredClone(insider), { id: 'acc-2' }))).toThrow('account is not verified');
+    expect(() => userStore({ USER }, structuredClone(insider))).toThrow('account is not verified');
+    expect(() => userStore({ USER }, { id: 'acc-2', admitted: true } as Insider)).toThrow('account is not verified');
+    expect(() => userStore({ USER }, Object.create(insider, { id: { value: 'acc-2', enumerable: true } }) as Insider)).toThrow('account is not verified');
+    // 作られた値そのものを、書き換えようとすると、そこで投げる。
+    expect(() => userStore({ USER }, Object.assign(insider, { id: 'acc-2' }))).toThrow(TypeError);
+    expect(asked).toStrictEqual([]);
+    // 作られた値そのものは、通る。番号は、もとのまま。
+    expect(userStore({ USER }, insider)).toBe(stub);
+    expect(asked).toStrictEqual(['acc-1', { made: 'acc-1' }]);
+  });
+
   test('型：受け取るのは、入口が、関所の中に通したアカウントだけ。本物の束（Worker に渡される値）を、そのまま渡せる', async () => {
     expectTypeOf(env).toExtend<UserBindings>();
     expectTypeOf(userStore).parameter(1).toEqualTypeOf<Insider>();
@@ -142,7 +166,7 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
     // ログインを確かめただけのアカウント（入口が、中に通していない）は、入室を許可されていても、渡せない。
     const verified: Account | null = await readSession(db, await signIn('acc-1'), EPOCH, Date.now());
     if (verified === null) throw new Error('unexpected');
-    expect(verified).toStrictEqual({ id: 'acc-1', admitted: true });
+    expect(verified).toEqual({ id: 'acc-1', admitted: true });
     // @ts-expect-error 関所の中に入った印が無い。
     expect(() => userStore({}, verified)).toThrow('user stores are not bound');
   });

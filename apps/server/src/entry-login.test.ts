@@ -4,7 +4,7 @@ import { Hono } from 'hono';
 import { afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 import { entry, type EntryBindings, entryFor, entryOf } from './entry.ts';
 import { type Insider, WHO, type Who } from './login/admit.ts';
-import { type Account, SESSION_COOKIE, SESSION_MS, startSession } from './login/session.ts';
+import { type Account, isVerified, SESSION_COOKIE, SESSION_MS, startSession } from './login/session.ts';
 import { failure, refusal, reportFailure } from './refuse.ts';
 import { shared, type SharedDb } from './shared/db.ts';
 
@@ -129,7 +129,9 @@ describe('通す相手（who）ごとの、入口の答え', () => {
           if (verdict === P) {
             expect(res.status, name).toBe(200);
             expect(await res.json(), name).toStrictEqual(who === 'anyone' ? { who } : { who, account });
-            expect(ran, name).toStrictEqual([[who, who === 'anyone' ? undefined : account]]);
+            expect(ran, name).toEqual([[who, who === 'anyone' ? undefined : account]]);
+            // 道に渡るのは、ログインの確かめが作った値、そのもの（写しでない）。
+            expect(isVerified(ran[0]?.[1]), name).toBe(who !== 'anyone' && account !== null);
             expect(points.map((p) => p.blobs), name).toStrictEqual([['ok', '200']]);
           } else {
             expect(res.status, name).toBe(STATUS[verdict]);
@@ -172,7 +174,7 @@ describe('通す相手（who）ごとの、入口の答え', () => {
     expect((await app.request(`${HERE}/member`, { headers: good }, env)).status).toBe(401);
     // 確かめの前提：同じクッキーで、代が合えば、通る。
     expect((await app.request(`${HERE}/member`, { headers: good }, watching().env)).status).toBe(200);
-    expect(ran).toStrictEqual([['member', ADMITTED]]);
+    expect(ran).toEqual([['member', ADMITTED]]);
   });
 
   test('今の入口（entry）は、今の関所の形（ENTRANCE）で確かめる', async () => {
@@ -232,7 +234,7 @@ describe('共有のデータを読むのは、要るときだけ', () => {
     const { app, ran } = appFor(entryFor('open'));
     expect(await (await app.request(`${HERE}/reader`, {}, watching().env)).json()).toStrictEqual({ who: 'reader', account: null });
     expect(await (await app.request(`${HERE}/reader`, { headers: cookieOf(tokens.pending) }, watching().env)).json()).toStrictEqual({ who: 'reader', account: PENDING });
-    expect(ran).toStrictEqual([
+    expect(ran).toEqual([
       ['reader', null],
       ['reader', PENDING],
     ]);
@@ -398,7 +400,7 @@ describe('名乗りと、道に渡る型', () => {
       });
   });
 
-  test('アカウントの型は、ログインの確かめのほかでは、作れない（番号と、入室の欄だけの値は、渡せない）', () => {
+  test('型：番号と、入室の欄だけの値は、アカウントとして、渡せない', () => {
     const take = (account: Account) => account.id;
     // @ts-expect-error 確かめた印が無い。
     take({ id: 'acc-x', admitted: true });

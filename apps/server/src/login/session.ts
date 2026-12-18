@@ -18,20 +18,45 @@ export const SESSION_COOKIE = '__Host-session';
 /** ログインが続く長さ（作ってから。ミリ秒）。 */
 export const SESSION_MS = 90 * 24 * 60 * 60 * 1000;
 
-declare const VERIFIED: unique symbol;
-
 /**
- * ログインを確かめた、アカウント（入室の前の人も、含む）。作れるのは、ここ（`readSession`）だけ。
+ * ログインを確かめた、アカウント（入室の前の人も、含む）。作れるのは、ここ（`readSession`）だけ：このクラスは、外に
+ * 出さない（出すのは、型だけ）。
+ * - 型の確かめが止めるもの：番号と欄だけの値・広げて写した値（`{ ...account, id }`。番号を替えても、替えなくても）・
+ *   欄への代入。クラスの中だけの印（`#verified`）が、写した値には、付かないため。
+ * - 型の確かめが止めないもの：`as` で、型だけを名乗らせた値。写し（`structuredClone`）・`Object.assign` の戻り。
+ *   動かしたときに、作られた値そのものかは、`isVerified` で見る。作られた値は、凍らせてあり、書き換えられない。
  * だれとして動くかは、この型から決める（要求の中身から、番号を取らない）。中のものに届く所は、入口が、関所の中に通した
  * アカウントの型（login/admit.ts の `Insider`）で受ける。
  */
-export type Account = {
+class VerifiedAccount {
+  /** 外から付けられない印。広げて写した値には、付かない。JSON にも、出ない。 */
+  readonly #verified = true;
   /** アカウントの番号（でたらめな値。Discord の番号では、ない）。 */
   readonly id: string;
   /** 入室を、許可されているか。 */
   readonly admitted: boolean;
-  readonly [VERIFIED]: true;
-};
+
+  constructor(id: string, admitted: boolean) {
+    this.id = id;
+    this.admitted = admitted;
+    Object.freeze(this);
+  }
+
+  /** このクラスが作った値、そのものか（この値を元にした、別の値は、違う）。 */
+  static made(value: unknown): value is VerifiedAccount {
+    return typeof value === 'object' && value !== null && #verified in value && value.#verified;
+  }
+}
+
+export type Account = VerifiedAccount;
+
+/**
+ * ログインの確かめ（`readSession`）が作った値、そのものか。型だけを名乗らせた値・写して作り直した値・作られた値を
+ * 元にした、別の値は、違う。
+ */
+export function isVerified(value: unknown): value is Account {
+  return VerifiedAccount.made(value);
+}
 
 /** Worker に渡される値のうち、ログインの分。 */
 export type SessionBindings = {
@@ -119,7 +144,7 @@ export async function startSession(db: SharedDb, accountId: string, epoch: strin
 /** 合言葉から、ログインを確かめる。無い・切れた・代が違うときは、null。 */
 export async function readSession(db: SharedDb, token: string, epoch: string, now: number): Promise<Account | null> {
   const row = await db.prepare(READ).bind(await hashOf(token), epoch, now).first<{ id: string; admitted_at: number | null }>();
-  return row === null ? null : ({ id: row.id, admitted: row.admitted_at !== null } as Account);
+  return row === null ? null : new VerifiedAccount(row.id, row.admitted_at !== null);
 }
 
 /** ログインを、1つ消す（ログアウト）。無ければ、何もしない。 */

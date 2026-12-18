@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
-import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, expectTypeOf, test } from 'vitest';
 import { migrate, type SharedDb } from '../shared/db.ts';
-import { CLEARED_COOKIE, endSession, readEpoch, readSession, SESSION_COOKIE, SESSION_MS, sessionCookie, signedIn, startSession, tokenOf } from './session.ts';
+import { type Account, CLEARED_COOKIE, endSession, isVerified, readEpoch, readSession, SESSION_COOKIE, SESSION_MS, sessionCookie, signedIn, startSession, tokenOf } from './session.ts';
 
 // ログインの確かめ（DK-0069）。共有のデータは、試験の実行環境の D1（手元の入れ物）。
 
@@ -193,13 +193,13 @@ describe('ログインを作る・確かめる・消す', () => {
     await addAccount('acc-2', NOW - 5);
     const one = await startSession(db, 'acc-1', EPOCH, NOW);
     const two = await startSession(db, 'acc-2', EPOCH, NOW);
-    expect(await readSession(db, one, EPOCH, NOW)).toStrictEqual({ id: 'acc-1', admitted: false });
-    expect(await readSession(db, two, EPOCH, NOW)).toStrictEqual({ id: 'acc-2', admitted: true });
+    expect(await readSession(db, one, EPOCH, NOW)).toEqual({ id: 'acc-1', admitted: false });
+    expect(await readSession(db, two, EPOCH, NOW)).toEqual({ id: 'acc-2', admitted: true });
     // 入室の許可は、確かめるたびに、今の値を読む（許可・取り消しが、すぐ効く）。
     await db.prepare(`UPDATE accounts SET admitted_at = ? WHERE id = ?`).bind(NOW, 'acc-1').run();
     await db.prepare(`UPDATE accounts SET admitted_at = NULL WHERE id = ?`).bind('acc-2').run();
-    expect(await readSession(db, one, EPOCH, NOW)).toStrictEqual({ id: 'acc-1', admitted: true });
-    expect(await readSession(db, two, EPOCH, NOW)).toStrictEqual({ id: 'acc-2', admitted: false });
+    expect(await readSession(db, one, EPOCH, NOW)).toEqual({ id: 'acc-1', admitted: true });
+    expect(await readSession(db, two, EPOCH, NOW)).toEqual({ id: 'acc-2', admitted: false });
   });
 
   test('確かめる：知らない合言葉・ハッシュそのものを出したときは、null', async () => {
@@ -232,7 +232,7 @@ describe('ログインを作る・確かめる・消す', () => {
     }
     // 新しい代で作ったログインは、通る。共有のデータは、代を変えただけでは、書き換わらない。
     const after = await startSession(db, 'acc-1', '2026-01-02', NOW);
-    expect(await readSession(db, after, '2026-01-02', NOW)).toStrictEqual({ id: 'acc-1', admitted: false });
+    expect(await readSession(db, after, '2026-01-02', NOW)).toEqual({ id: 'acc-1', admitted: false });
     expect(await readSession(db, after, EPOCH, NOW)).toBeNull();
     expect((await rows()).map((row) => row.epoch)).toStrictEqual([EPOCH, '2026-01-02', EPOCH]);
     for (const token of before) expect(await readSession(db, token, EPOCH, NOW)).not.toBeNull();
@@ -248,8 +248,8 @@ describe('ログインを作る・確かめる・消す', () => {
     expect(await rows()).toHaveLength(3);
     await endSession(db, mine);
     expect(await readSession(db, mine, EPOCH, NOW + 3)).toBeNull();
-    expect(await readSession(db, other, EPOCH, NOW + 3)).toStrictEqual({ id: 'acc-1', admitted: false });
-    expect(await readSession(db, theirs, EPOCH, NOW + 3)).toStrictEqual({ id: 'acc-2', admitted: false });
+    expect(await readSession(db, other, EPOCH, NOW + 3)).toEqual({ id: 'acc-1', admitted: false });
+    expect(await readSession(db, theirs, EPOCH, NOW + 3)).toEqual({ id: 'acc-2', admitted: false });
     expect((await rows()).map((row) => row.token_hash)).toStrictEqual([await hashed(other), await hashed(theirs)]);
     // もう一度消しても、何も起きない。
     await endSession(db, mine);
@@ -289,8 +289,93 @@ describe('ログインを作る・確かめる・消す', () => {
     const kept = await startSession(db, 'acc-2', EPOCH, NOW);
     await db.prepare(`DELETE FROM accounts WHERE id = ?`).bind('acc-1').run();
     expect(await readSession(db, gone, EPOCH, NOW)).toBeNull();
-    expect(await readSession(db, kept, EPOCH, NOW)).toStrictEqual({ id: 'acc-2', admitted: false });
+    expect(await readSession(db, kept, EPOCH, NOW)).toEqual({ id: 'acc-2', admitted: false });
     expect((await rows()).map((row) => row.account_id)).toStrictEqual(['acc-2']);
+  });
+});
+
+describe('確かめたアカウントの値（Account）', () => {
+  /** ログインを作って、確かめたアカウントを受け取る。 */
+  async function verifiedOf(id: string): Promise<Account> {
+    await addAccount(id, NOW);
+    const account = await readSession(db, await startSession(db, id, EPOCH, NOW), EPOCH, NOW);
+    if (account === null) throw new Error('unexpected');
+    return account;
+  }
+
+  test('ログインの確かめが作った値そのものだけが、確かめた値（isVerified）。型だけを名乗らせた値・写した値・元にした値は、違う', async () => {
+    const account = await verifiedOf('acc-1');
+    // oxlint-disable-next-line typescript/no-misused-spread -- 広げて写した値を、わざと作る。
+    const copied = { ...account };
+    // oxlint-disable-next-line typescript/no-misused-spread -- 広げて、番号を替えた値を、わざと作る。
+    const swapped = { ...account, id: 'acc-2' };
+    expect(isVerified(account)).toBe(true);
+    const token = await startSession(db, 'acc-1', EPOCH, NOW + 1);
+    expect(isVerified(await signedIn({ DB: db, SESSION_EPOCH: EPOCH }, `${SESSION_COOKIE}=${token}`, NOW + 1))).toBe(true);
+    const others: readonly (readonly [string, unknown])[] = [
+      ['null', null],
+      ['undefined', undefined],
+      ['文字', 'acc-1'],
+      ['数', 42],
+      ['真偽', true],
+      ['関数', () => account],
+      ['空の入れ物', {}],
+      ['並び', [account]],
+      ['番号と欄だけの値', { id: 'acc-1', admitted: true }],
+      ['型だけを名乗らせた値', { id: 'acc-1', admitted: true } as Account],
+      ['広げて写した値', copied],
+      ['広げて、番号を替えた値', swapped],
+      ['写し', structuredClone(account)],
+      ['JSON を通した値', JSON.parse(JSON.stringify(account))],
+      ['作られた値を、もとにした値', Object.create(account)],
+      ['作られた値を、もとにして、番号を替えた値', Object.create(account, { id: { value: 'acc-2', enumerable: true } })],
+      ['同じクラスを名乗るが、作る所を通っていない値', Object.assign(Object.create(Object.getPrototypeOf(account) as object), { id: 'acc-2', admitted: true })],
+      ['包んだ値', new Proxy(account, {})],
+    ];
+    for (const [name, other] of others) expect(isVerified(other), name).toBe(false);
+  });
+
+  test('作られた値は、書き換えられない（代入・Object.assign は、投げる）。持つのは、番号と、入室の欄だけ（印は、写しにも、JSON にも、出ない）', async () => {
+    const account = await verifiedOf('acc-1');
+    expect(Object.isFrozen(account)).toBe(true);
+    expect(() => Object.assign(account, { id: 'acc-2' })).toThrow(TypeError);
+    expect(() => Object.assign(account, { admitted: false })).toThrow(TypeError);
+    expect(() => Object.assign(account, { extra: 1 })).toThrow(TypeError);
+    expect(() => {
+      (account as { id: string }).id = 'acc-2';
+    }).toThrow(TypeError);
+    expect(account).toEqual({ id: 'acc-1', admitted: true });
+    expect(Object.keys(account)).toStrictEqual(['id', 'admitted']);
+    expect(Object.getOwnPropertySymbols(account)).toStrictEqual([]);
+    expect(structuredClone(account)).toStrictEqual({ id: 'acc-1', admitted: true });
+    expect(JSON.stringify(account)).toBe('{"id":"acc-1","admitted":true}');
+  });
+
+  test('型：番号と欄だけの値・広げて写した値（番号を替えても、替えなくても）は、アカウントとして渡せない。欄には、代入できない', async () => {
+    const account = await verifiedOf('acc-1');
+    const take = (given: Account) => given.id;
+    expect(take(account)).toBe('acc-1');
+    // @ts-expect-error 番号と欄だけの値は、渡せない。
+    expect(take({ id: 'acc-2', admitted: true })).toBe('acc-2');
+    // oxlint-disable-next-line typescript/no-misused-spread -- 広げて、番号を替えた値を、わざと作る。
+    const swapped = { ...account, id: 'acc-2' };
+    // @ts-expect-error 広げて、番号を替えた値は、渡せない（要求から取った番号に、すり替えられない）。
+    expect(take(swapped)).toBe('acc-2');
+    // oxlint-disable-next-line typescript/no-misused-spread -- 広げて写した値を、わざと作る。
+    const copied = { ...account };
+    // @ts-expect-error 広げて写しただけの値も、渡せない。
+    expect(take(copied)).toBe('acc-1');
+    expect(() => {
+      // @ts-expect-error 番号には、代入できない。
+      account.id = 'acc-2';
+    }).toThrow(TypeError);
+    expect(() => {
+      // @ts-expect-error 入室の欄には、代入できない。
+      account.admitted = false;
+    }).toThrow(TypeError);
+    expectTypeOf<Account['id']>().toEqualTypeOf<string>();
+    expectTypeOf<Account['admitted']>().toEqualTypeOf<boolean>();
+    expectTypeOf(isVerified).guards.toEqualTypeOf<Account>();
   });
 });
 
@@ -300,8 +385,8 @@ describe('要求の主（signedIn）', () => {
   test('ログインしていれば、そのアカウント', async () => {
     await addAccount('acc-1', NOW);
     const token = await startSession(db, 'acc-1', EPOCH, NOW);
-    expect(await signedIn({ DB: db, SESSION_EPOCH: EPOCH }, cookieOf(token), NOW)).toStrictEqual({ id: 'acc-1', admitted: true });
-    expect(await signedIn({ DB: db, SESSION_EPOCH: EPOCH }, `x=1; ${cookieOf(token)}`, NOW + SESSION_MS - 1)).toStrictEqual({ id: 'acc-1', admitted: true });
+    expect(await signedIn({ DB: db, SESSION_EPOCH: EPOCH }, cookieOf(token), NOW)).toEqual({ id: 'acc-1', admitted: true });
+    expect(await signedIn({ DB: db, SESSION_EPOCH: EPOCH }, `x=1; ${cookieOf(token)}`, NOW + SESSION_MS - 1)).toEqual({ id: 'acc-1', admitted: true });
     // 切れた・代が違う・知らない合言葉は、null。
     expect(await signedIn({ DB: db, SESSION_EPOCH: EPOCH }, cookieOf(token), NOW + SESSION_MS)).toBeNull();
     expect(await signedIn({ DB: db, SESSION_EPOCH: '2026-01-02' }, cookieOf(token), NOW)).toBeNull();
