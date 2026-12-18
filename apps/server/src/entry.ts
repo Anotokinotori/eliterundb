@@ -5,14 +5,20 @@
 // - 止める切り替え（halt.ts。DK-0065）が入っていれば、断る。送り元の確かめより、先に見る。
 // - 要求1つにつき、1点を数える（usage.ts。DK-0066）。入口が断ったときも、道が落ちたときも、数える。
 // - 送り元を確かめる（SEC-DEC-0018 の2）。自分の画面から送られた要求だけを、通す。
+//   ほかのサイトから、ブラウザが移ってくる道（Discord からの戻り。DK-0071）だけは、そう名乗って（`from: 'navigation'`）、
+//   ページの移動として来た要求を通す（`navigated`）。名乗れるのは、`who` が `anyone` の道だけ（型が止める）。
 // - ログインと、入室を確かめる（login/session.ts。DK-0069）。`who` が `anyone` の道では、ログインを読まない。
 //   ほかの道では、確かめたアカウントを、道に渡す（`c.var.account`）。`reader`・`member` の道には、関所の中に入った
 //   アカウントの型（`Insider`）で渡る。確かめられないとき（共有のデータが読めない）は、
 //   落ちたときの断りを返す（通さない。SEC-DEC-0014 の8）。見る順は、止める切り替え → 送り元 → ログインと入室。
 // - 読むだけの方法（GET・HEAD）の道は、何も変えない（変える道を、読むだけの方法で作らない）。
 //   読むだけの方法は、送り元を言わない要求（前のブラウザ・ブラウザでない道具・本人がアドレスを開いた）も、通すため。
-//   別なのは、共有のデータの表の直しだけ（shared/db.ts。DK-0068）。どの道が最初に使っても、当たる。
-//   当たるのは、コードが持つ直しで、だれが起こしても、結果は同じ（要求の中身は、使わない）。
+//   別なのは、2つ。
+//   - 共有のデータの表の直し（shared/db.ts。DK-0068）。どの道が最初に使っても、当たる。
+//     当たるのは、コードが持つ直しで、だれが起こしても、結果は同じ（要求の中身は、使わない）。
+//   - ほかのサイトから移ってくる道（`from: 'navigation'`）。ページの移動は、GET で来るので、GET で、変える
+//     （ログインを作る）。入口の送り元の確かめは、この道を、ほかのサイトから守らない。守るのは、道の中身
+//     （始めたブラウザだけが持つ値と、突き合わせる。login/sign-in.ts）。
 import { type ApiFeature, ENTRANCE, type EntranceMode, REFUSALS } from '@eliterundb/api-contract';
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
@@ -23,12 +29,17 @@ import { failure, failureOf, refusal, reportFailure } from './refuse.ts';
 import type { SharedBindings } from './shared/db.ts';
 import { count, resultOf, type UsageBindings, type UsageResult } from './usage.ts';
 
-/** 道が、入口で名乗るもの。`open` と `later` は、一緒に名乗れない（型が止める）。 */
-export type Entry<W extends Who = Who> = {
+/** 入口が覚える、道の名乗り（`entryOf` で読む形）。`open` と `later` は、一緒に名乗れない（型が止める）。 */
+export type Declared = {
   /** この道の機能の名前。 */
   readonly feature: ApiFeature;
   /** この道が、通す相手（login/admit.ts の表）。 */
-  readonly who: W;
+  readonly who: Who;
+  /**
+   * この道に来る要求の、送り元の形。書かなければ、自分の画面から送られた要求だけ（`fromOwnPage`）。
+   * `navigation`：ほかのサイトからも、ブラウザが移ってくる（`navigated`）。
+   */
+  readonly from?: 'navigation';
 } & (
   | {
       /** 止める切り替えが入っていても、答える範囲。書かなければ、`all` でも、`site` でも、止まる。 */
@@ -43,6 +54,16 @@ export type Entry<W extends Who = Who> = {
 );
 
 /**
+ * 道が、入口で名乗るもの（`entry` に渡す形）。
+ * `from` を名乗れるのは、`who` が `anyone` の道だけ（型が止める。通す相手が、型で `anyone` と決まらない書き方も、止める）。
+ * ほかのサイトから移ってきた要求には、ログインのクッキーが付かないので、ログインの要る道には、できない（login/session.ts）。
+ */
+export type Entry<W extends Who = Who> = Declared & {
+  readonly who: W;
+  readonly from?: [W] extends ['anyone'] ? 'navigation' : never;
+};
+
+/**
  * 入口が、道に渡すもの。`who` が `anyone` の道には、何も渡さない。
  * `reader` の道には、関所が無いとき、ログインしていない人も来る（null）。`signed-in` と `member` の道では、いつも、アカウント。
  * `reader`・`member` の道のアカウントは、関所の中に入った型（`Insider`）。`signed-in` の道のアカウントは、その型でない
@@ -55,7 +76,7 @@ export type EntryVariables<W extends Who> = W extends 'anyone'
 /** Worker に渡される値のうち、入口が使う分。 */
 export type EntryBindings = HaltBindings & UsageBindings & SharedBindings & SessionBindings;
 
-const DECLARED = new WeakMap<object, Entry>();
+const DECLARED = new WeakMap<object, Declared>();
 
 /** 入口を通った要求（数えるのは、入口。無い道の受け止めと、Worker の入口が、重ねて数えないために、見る）。 */
 const ENTERED = new WeakSet<Request>();
@@ -78,8 +99,8 @@ export function entryFor(mode: EntranceMode) {
           status = REFUSALS[halted];
           return refusal(halted);
         }
-        const sent = { origin: c.req.header('origin') ?? null, site: c.req.header('sec-fetch-site') ?? null };
-        if (!fromOwnPage(c.req.method, c.req.url, sent)) {
+        const sent = { origin: c.req.header('origin') ?? null, site: c.req.header('sec-fetch-site') ?? null, mode: c.req.header('sec-fetch-mode') ?? null, dest: c.req.header('sec-fetch-dest') ?? null };
+        if (!(declared.from === 'navigation' ? navigated(c.req.method, c.req.url, sent) : fromOwnPage(c.req.method, c.req.url, sent))) {
           result = 'refused';
           status = REFUSALS['cross-origin'];
           return refusal('cross-origin');
@@ -129,7 +150,7 @@ export function passedEntry(request: Request): boolean {
 }
 
 /** その関数が、道の入口なら、名乗ったもの（試験が、全部の道を見るのに使う）。 */
-export function entryOf(handler: unknown): Entry | undefined {
+export function entryOf(handler: unknown): Declared | undefined {
   return typeof handler === 'function' ? DECLARED.get(handler) : undefined;
 }
 
@@ -144,4 +165,19 @@ export function fromOwnPage(method: string, url: string, sent: { readonly origin
   if (sent.site !== null && sent.site !== 'same-origin' && !(reads && sent.site === 'none')) return false;
   if (sent.origin === null) return reads;
   return sent.origin === new URL(url).origin;
+}
+
+/**
+ * ブラウザが、ページの移動として送った要求か（ほかのサイトからの移動も）。`from: 'navigation'` と名乗った道で、見る。
+ * - 方法は、GET だけ（HEAD も、通さない）。
+ * - `mode`（`Sec-Fetch-Mode`）があれば、`navigate` だけを通す。`dest`（`Sec-Fetch-Dest`）があれば、`document` だけを通す
+ *   （ほかのページが、裏で送る要求・枠の中に読み込む要求を、通さない）。`Sec-Fetch-Site` は、見ない（どこから移ってきても、通す）。
+ * - `origin`（`Origin`）があれば、要求の届いたアドレスの出どころと、同じときだけ通す（ページの移動の GET には、付かない）。
+ * - どれも無い要求（前のブラウザ・ブラウザでない道具）は、通す。
+ */
+export function navigated(method: string, url: string, sent: { readonly origin: string | null; readonly mode: string | null; readonly dest: string | null }): boolean {
+  if (method !== 'GET') return false;
+  if (sent.mode !== null && sent.mode !== 'navigate') return false;
+  if (sent.dest !== null && sent.dest !== 'document') return false;
+  return sent.origin === null || sent.origin === new URL(url).origin;
 }

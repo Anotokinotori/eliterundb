@@ -112,7 +112,7 @@ export function haltNote(halt) {
 const SECRET_STATES = ['ready', 'missing', 'unreadable'];
 
 /**
- * ログインの秘密（DK-0069・DK-0070）の今を、知らせに直す。そろっていれば（知らせることが無ければ）null。
+ * ログインの秘密（DK-0069・DK-0070・DK-0071）の今を、知らせに直す。そろっていれば（知らせることが無ければ）null。
  * level：warning（決めた書き方でない値が、入っている・欄が、決めた形でない）か、notice（まだ、入っていない）。
  * 文に入れるのは、決めた名前だけ（載せた先の答えの中の字を、そのまま、記録に出さない。ログインの代の値も、出さない）。
  */
@@ -120,13 +120,15 @@ export function loginNote(login) {
   const states = [
     ['SESSION_EPOCH', login?.epoch?.state],
     ['GATE_KEY', login?.gate?.state],
+    ['DISCORD_CLIENT_ID', login?.discord?.id],
+    ['DISCORD_CLIENT_SECRET', login?.discord?.secret],
   ];
   if (states.some(([, state]) => !SECRET_STATES.includes(state))) return { level: 'warning', text: '/api/health の login が、決めた形でない（ログインの秘密の今が、分からない）。' };
   const lacking = states.filter(([, state]) => state !== 'ready');
   if (lacking.length === 0) return null;
   const level = lacking.some(([, state]) => state === 'unreadable') ? 'warning' : 'notice';
   const list = lacking.map(([name, state]) => `${name}：${state === 'missing' ? 'まだ無い' : '決めた書き方でない'}`).join('・');
-  return { level, text: `ログインの秘密が、そろっていない（${list}）。そろうまで、ログインか、入口の鍵が、効かない（DK-0069・DK-0070）。` };
+  return { level, text: `ログインの秘密が、そろっていない（${list}）。そろうまで、ログインか、入口の鍵が、効かない（DK-0069・DK-0070・DK-0071）。` };
 }
 
 /** 応答に、検索に載せない印が付いているか。 */

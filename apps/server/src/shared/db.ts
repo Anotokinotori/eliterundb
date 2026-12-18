@@ -49,6 +49,11 @@ export const MIGRATIONS: readonly Migration[] = [
     `CREATE TABLE sessions (token_hash TEXT NOT NULL PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE, epoch TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL) STRICT`,
     `CREATE INDEX sessions_account ON sessions (account_id)`,
   ],
+  // 版 2：入室の申請（DK-0071）。
+  // - applications：申請1つに、1行（1人に、1つまで）。関所の形が `approval` のあいだに、アカウントを作るとき、一緒に入る
+  //   （入口の鍵を出した人だけ）。
+  //   `discord_name` は、申請のときの、Discord のユーザー名（受け取れなかったときは、空）。アカウントを消すと、一緒に消える。
+  [`CREATE TABLE applications (account_id TEXT NOT NULL PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE, discord_name TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT`],
 ];
 
 const CREATE_VERSIONS = `CREATE TABLE IF NOT EXISTS schema_versions (version INTEGER PRIMARY KEY) STRICT`;

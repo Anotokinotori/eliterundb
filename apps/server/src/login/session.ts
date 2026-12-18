@@ -84,7 +84,8 @@ export function readEpoch(env: { readonly SESSION_EPOCH?: unknown } | undefined)
 // 合言葉：でたらめな 32 バイトを、URL に使える base64 で書いたもの（43 字）。
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
-function base64url(bytes: Uint8Array): string {
+/** バイトの並びを、URL に使える base64（`=` 無し）で書く。 */
+export function base64url(bytes: Uint8Array): string {
   let text = '';
   for (const byte of bytes) text += String.fromCharCode(byte);
   return btoa(text).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
@@ -101,18 +102,27 @@ async function hashOf(token: string): Promise<string> {
 }
 
 /**
- * 要求の `Cookie` ヘッダーから、ログインの合言葉を読む。無い・形が違うときは、null。
+ * 要求の `Cookie` ヘッダーから、その名前のクッキーの値を読む。無ければ、null。
  * 同じ名前のクッキーが、2つ以上あるときも、null（どちらが本物かを、選ばない）。
  */
-export function tokenOf(header: string | null | undefined): string | null {
+export function cookieOf(header: string | null | undefined, name: string): string | null {
   if (header === null || header === undefined) return null;
   let found: string | null = null;
   for (const part of header.split(';')) {
     const at = part.indexOf('=');
-    if (at < 0 || part.slice(0, at).trim() !== SESSION_COOKIE) continue;
+    if (at < 0 || part.slice(0, at).trim() !== name) continue;
     if (found !== null) return null;
     found = part.slice(at + 1).trim();
   }
+  return found;
+}
+
+/**
+ * 要求の `Cookie` ヘッダーから、ログインの合言葉を読む。無い・形が違うときは、null。
+ * 同じ名前のクッキーが、2つ以上あるときも、null（`cookieOf`）。
+ */
+export function tokenOf(header: string | null | undefined): string | null {
+  const found = cookieOf(header, SESSION_COOKIE);
   return found !== null && TOKEN.test(found) ? found : null;
 }
 

@@ -3,5 +3,6 @@
 // ここにあるのは、通信にも、保存にも触れない、決まった値と、純粋な関数だけ。
 export * from './entrance.ts';
 export * from './features.ts';
+export * from './login.ts';
 export * from './refusals.ts';
 export * from './reply.ts';

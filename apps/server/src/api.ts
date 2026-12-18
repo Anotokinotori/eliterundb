@@ -6,19 +6,24 @@
 //   ここから型を辿れる所には、Workers だけにある型（バインディングの型など）を出さない（画面の型の確かめが止まる）。
 // - 道は、どれも、最初に `entry` を通す（機能の名前・通す相手・止める切り替え・送り元の確かめ・ログインと入室の確かめ・数える）。
 //   本文のある道は、次に `body`。断りは、決まった形で返す（DK-0064）。
-import { REFUSALS } from '@eliterundb/api-contract';
+import { ENTRANCE, loginReturn, REFUSALS } from '@eliterundb/api-contract';
 import { Hono } from 'hono';
+import { z } from 'zod';
+import { body } from './body.ts';
 import { entry, type EntryBindings, passedEntry } from './entry.ts';
 import { haltOf } from './halt.ts';
-import { type GateBindings, gateState } from './login/gate.ts';
+import { type DiscordBindings, discordState } from './login/discord.ts';
+import { type GateBindings, gateState, opensGate } from './login/gate.ts';
 import { CLEARED_COOKIE, endSession, readEpoch, tokenOf } from './login/session.ts';
+import { beginLogin, finishLogin } from './login/sign-in.ts';
 import { failure, refusal, reportFailure } from './refuse.ts';
 import { shared } from './shared/db.ts';
 import { count, NO_ROUTE } from './usage.ts';
 
 /** Worker に渡される値（載せるときに渡すもの。DK-0032）。Workers だけにある型は、ここに書かない（上のとおり）。 */
 export type Bindings = EntryBindings &
-  GateBindings & {
+  GateBindings &
+  DiscordBindings & {
   /** 載せた版の番号（Git のコミット。40桁）。載せる道具が渡す。手元と試験では、無い。 */
   COMMIT?: string;
 };
@@ -30,13 +35,21 @@ function commitOf(env: Bindings | undefined): string | null {
 }
 
 /**
- * ログインの秘密（DK-0069・DK-0070）の、今の様子。載せた先の画面では、秘密の値が見えないので、効いたかを、ここで見る。
- * ログインの代は、決めた書き方（日付の形）のときだけ、値を出す。入口の鍵は、様子だけ（値は、出さない）。
+ * ログインの秘密（DK-0069・DK-0070・DK-0071）の、今の様子。載せた先の画面では、秘密の値が見えないので、効いたかを、ここで見る。
+ * ログインの代は、決めた書き方（日付の形）のときだけ、値を出す。入口の鍵と、Discord のアプリの番号・秘密は、様子だけ
+ * （値は、出さない）。
  */
 function loginOf(env: Bindings | undefined) {
   const { state, epoch } = readEpoch(env);
-  return { epoch: { state, value: epoch }, gate: { state: gateState(env) } } as const;
+  return { epoch: { state, value: epoch }, gate: { state: gateState(env) }, discord: discordState(env) } as const;
 }
+
+/** ログインを作る道の、本文の上限（バイト）。入るのは、入口の鍵が1つだけ。 */
+const LOGIN_BODY_BYTES = 1024;
+/** 入口の鍵として、受ける文字の長さの上限（鍵の書き方〔login/gate.ts〕より、長い値は、形の確かめで断る）。 */
+const KEY_TEXT = z.string().max(256);
+const KEY_BODY = z.object({ key: KEY_TEXT });
+const START_BODY = z.object({ key: KEY_TEXT.optional() });
 
 /** API の全部の道。 */
 export const api = new Hono<{ Bindings: Bindings }>()
@@ -73,6 +86,33 @@ export const api = new Hono<{ Bindings: Bindings }>()
       }
     }
     return c.json({});
+  })
+  // 入口の鍵を見る（DK-0070・DK-0071）。画面が、鍵を持って来た人を、Discord へ送る前に、鍵が合うかを聞く。
+  // 答えは、合うかどうかだけ（合っても・合わなくても、200）。何度、間違えても、止めない（GTM-DEC-0007）。共有のデータは、読まない。
+  // 合うと答えても、何も付かない（中を見せるかは、入口の、ログインと入室の確かめが決める）。
+  .post('/login/key', entry({ feature: 'login', who: 'anyone' }), body(KEY_BODY, LOGIN_BODY_BYTES), async (c) => c.json({ opens: await opensGate(c.env, c.req.valid('json').key) }))
+  // Discord でのログインを、始める（DK-0071）。画面は、返ってきたアドレス（Discord）へ、ブラウザを移す。
+  // 入口の鍵を持っていれば、一緒に送る（初めての人のアカウントは、鍵を出した人にしか、作らない）。`keyed` は、鍵が合ったか。
+  // 共有のデータは、読まない・書かない（途中の覚えは、クッキーで、ブラウザに持たせる）。
+  // サイトを止めていても、受ける（止めたまま、管理者がログインして入る。MOD-DEC-0014。DK-0065）。
+  .post('/login/discord', entry({ feature: 'login', who: 'anyone', open: 'maintenance' }), body(START_BODY, LOGIN_BODY_BYTES), async (c) => {
+    const begun = await beginLogin(c.env, new URL(c.req.url).origin, c.req.valid('json').key);
+    c.header('Set-Cookie', begun.cookie);
+    return c.json({ url: begun.url, keyed: begun.keyed });
+  })
+  // Discord からの戻り（DK-0071）。ほかのサイトから、ブラウザが移ってくる道（`from: 'navigation'`。入口は、ページの移動だけを通す）。
+  // ログインを作って、画面へ移す。どの結果でも、画面へ移し、結果の名前を、アドレスに付ける（JSON は、返さない）。
+  // 落ちたときも、画面へ移す（結果は `failed` か `busy`）。数えるのは、`failed`（`c.error` を置く。DK-0066）。
+  // 入口が断ったとき（全部を止めている・この機能を止めている・ページの移動でない）だけは、ほかの道と同じ、断りの JSON。
+  .get('/login/discord/callback', entry({ feature: 'login', who: 'anyone', open: 'maintenance', from: 'navigation' }), async (c) => {
+    const finished = await finishLogin(c.env, ENTRANCE, { url: c.req.url, cookie: c.req.header('cookie') }, Date.now());
+    if (finished.error !== undefined) {
+      reportFailure(finished.error);
+      c.error = finished.error;
+    }
+    const moved = new Response(null, { status: 302, headers: { Location: new URL(loginReturn(finished.result), c.req.url).href } });
+    for (const cookie of finished.cookies) moved.headers.append('Set-Cookie', cookie);
+    return moved;
   })
   // 無い道（その方法を受けない道も）。入口を通らないので、ここで数える（DK-0066）。入口を通った要求が、だれにも答えられずに、
   // ここへ落ちたときは、入口が数える（重ねて数えない）。

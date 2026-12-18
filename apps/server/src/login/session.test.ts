@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, expectTypeOf, test } from 'vitest';
 import { migrate, type SharedDb } from '../shared/db.ts';
-import { type Account, CLEARED_COOKIE, endSession, isVerified, readEpoch, readSession, SESSION_COOKIE, SESSION_MS, sessionCookie, signedIn, startSession, tokenOf } from './session.ts';
+import { type Account, base64url, CLEARED_COOKIE, cookieOf, endSession, isVerified, readEpoch, readSession, SESSION_COOKIE, SESSION_MS, sessionCookie, signedIn, startSession, tokenOf } from './session.ts';
 
 // ログインの確かめ（DK-0069）。共有のデータは、試験の実行環境の D1（手元の入れ物）。
 
@@ -42,6 +42,38 @@ beforeAll(async () => {
 beforeEach(async () => {
   // アカウントを消すと、ログインも消える（外部キー）。
   await db.prepare(`DELETE FROM accounts`).run();
+});
+
+describe('バイトの並びを、URL に使える base64 で書く（base64url）', () => {
+  test('+ と / を、- と _ にし、= を付けない', () => {
+    expect(base64url(new Uint8Array(0))).toBe('');
+    expect(base64url(Uint8Array.of(0))).toBe('AA');
+    expect(base64url(Uint8Array.of(0, 0))).toBe('AAA');
+    expect(base64url(Uint8Array.of(0, 0, 0))).toBe('AAAA');
+    expect(base64url(Uint8Array.of(251, 255, 254))).toBe('-__-');
+    expect(base64url(new TextEncoder().encode('hello world'))).toBe('aGVsbG8gd29ybGQ');
+    // 32 バイトは、3 バイトずつが 10 組（40 字）と、残りの 2 バイト（3 字）。
+    expect(base64url(new Uint8Array(32).fill(255))).toBe('_'.repeat(42) + '8');
+  });
+});
+
+describe('クッキーを、名前で読む（cookieOf）', () => {
+  test('その名前の値を、そのまま返す（前後の空白は、落とす。値の中の = は、残す。空の値は、空）', () => {
+    expect(cookieOf('a=1', 'a')).toBe('1');
+    expect(cookieOf('a=1; b=2; c=3', 'b')).toBe('2');
+    expect(cookieOf(' a = 1 ;b=2', 'a')).toBe('1');
+    expect(cookieOf('a=x=y==', 'a')).toBe('x=y==');
+    expect(cookieOf('a=; b=2', 'a')).toBe('');
+    expect(cookieOf('__Host-a=1', '__Host-a')).toBe('1');
+  });
+
+  test('無ければ、null（ヘッダーが無い・ほかの名前だけ・名前の一部が同じだけ・大文字と小文字が違う・= が無い）', () => {
+    for (const header of [null, undefined, '', ';', 'b=1', 'aa=1', 'xa=1', 'A=1', 'a', 'a;b=1', '=1']) expect(cookieOf(header, 'a'), String(header)).toBeNull();
+  });
+
+  test('同じ名前が、2つ以上あれば、null（同じ値でも・片方が空でも）', () => {
+    for (const header of ['a=1; a=1', 'a=1; a=2', 'a=1; b=2; a=3', 'a=; a=1', 'a=1;a=']) expect(cookieOf(header, 'a'), header).toBeNull();
+  });
 });
 
 describe('クッキーから、合言葉を読む（tokenOf）', () => {

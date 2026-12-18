@@ -28,8 +28,16 @@ const worker = {
 /** 止める切り替えが、無いときの `halt`。 */
 const NO_HALT = { all: false, site: false, later: false, features: [], readable: true };
 
-/** ログインの秘密（ログインの代・入口の鍵）が、無いときの `login`。 */
-const NO_LOGIN = { epoch: { state: 'missing', value: null }, gate: { state: 'missing' } };
+/** Discord のアプリの番号・秘密が、無いときの `login.discord`。 */
+const NO_DISCORD = { id: 'missing', secret: 'missing' };
+
+/** ログインの秘密（ログインの代・入口の鍵・Discord のアプリ）が、無いときの `login`。 */
+const NO_LOGIN = { epoch: { state: 'missing', value: null }, gate: { state: 'missing' }, discord: NO_DISCORD };
+
+// この試験から、外へ、要求を出さない（Discord でのログインの道も、歩く。Discord の答えを作って当てる試験は、api-login.test.ts）。
+beforeEach(() => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.reject(new Error('the tests do not reach the network')));
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -386,7 +394,7 @@ describe('止める切り替え（DK-0065）', () => {
     expect(await (await call('/api/plain', {})).json()).toStrictEqual({ ran: true });
   });
 
-  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、maintenance の3つ（共有のデータの口・ログインの今・ログアウト）だけ（足したら、ここで見える）', () => {
+  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、maintenance の5つ（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道）だけ（足したら、ここで見える）', () => {
     const declared = api.routes.flatMap((route) => {
       const found = entryOf(route.handler);
       return found === undefined ? [] : [{ route: `${route.method} ${route.path}`, open: found.open }];
@@ -398,6 +406,8 @@ describe('止める切り替え（DK-0065）', () => {
       'GET /api/health/data maintenance',
       'GET /api/session maintenance',
       'POST /api/session/sign-out maintenance',
+      'POST /api/login/discord maintenance',
+      'GET /api/login/discord/callback maintenance',
     ]);
     // あとでよい、と名乗る道（later。DK-0067）は、今は、無い（足したら、ここで見える。残す機能の道が、誤って名乗らないように）。
     expect(api.routes.filter((route) => entryOf(route.handler)?.later === true).map((route) => `${route.method} ${route.path}`)).toStrictEqual([]);
@@ -408,7 +418,23 @@ describe('止める切り替え（DK-0065）', () => {
       const found = entryOf(route.handler);
       return found === undefined ? [] : [`${route.method} ${route.path} ${found.who}`];
     });
-    expect(declared).toStrictEqual(['GET /api/health anyone', 'GET /api/health/data anyone', 'GET /api/session signed-in', 'POST /api/session/sign-out anyone']);
+    expect(declared).toStrictEqual([
+      'GET /api/health anyone',
+      'GET /api/health/data anyone',
+      'GET /api/session signed-in',
+      'POST /api/session/sign-out anyone',
+      'POST /api/login/key anyone',
+      'POST /api/login/discord anyone',
+      'GET /api/login/discord/callback anyone',
+    ]);
+  });
+
+  test('ほかのサイトから移ってくる、と名乗る道（from。DK-0071）は、Discord からの戻りの道だけ（足したら、ここで見える）', () => {
+    const declared = api.routes.flatMap((route) => {
+      const found = entryOf(route.handler);
+      return found?.from === undefined ? [] : [`${route.method} ${route.path} ${found.from}`];
+    });
+    expect(declared).toStrictEqual(['GET /api/login/discord/callback navigation']);
   });
 });
 
@@ -796,7 +822,7 @@ describe('共有のデータが読めることが分かる口（/api/health/data
   });
 });
 
-describe('ログインの秘密の今（/api/health の login。DK-0069・DK-0070）', () => {
+describe('ログインの秘密の今（/api/health の login。DK-0069・DK-0070・DK-0071）', () => {
   const KEY = 'entrance-key-for-the-tests';
   const ask = async (env: Bindings) => ((await (await api.fetch(new Request('http://localhost/api/health'), env)).json()) as { login?: unknown }).login;
 
@@ -811,7 +837,7 @@ describe('ログインの秘密の今（/api/health の login。DK-0069・DK-007
       [KEY, { state: 'unreadable', value: null }],
     ];
     for (const [epoch, expected] of cases) {
-      expect(await ask({ SESSION_EPOCH: epoch } as Bindings), String(epoch)).toStrictEqual({ epoch: expected, gate: { state: 'missing' } });
+      expect(await ask({ SESSION_EPOCH: epoch } as Bindings), String(epoch)).toStrictEqual({ epoch: expected, gate: { state: 'missing' }, discord: NO_DISCORD });
     }
   });
 
@@ -824,14 +850,35 @@ describe('ログインの秘密の今（/api/health の login。DK-0069・DK-007
     ] as const) {
       const res = await api.fetch(new Request('http://localhost/api/health'), { GATE_KEY: key, SESSION_EPOCH: '2026-12-19' } as Bindings);
       const text = await res.text();
-      expect(JSON.parse(text).login, String(key)).toStrictEqual({ epoch: { state: 'ready', value: '2026-12-19' }, gate: { state } });
+      expect(JSON.parse(text).login, String(key)).toStrictEqual({ epoch: { state: 'ready', value: '2026-12-19' }, gate: { state }, discord: NO_DISCORD });
       if (key !== undefined) expect(text, key).not.toContain(key);
       expect(text).not.toMatch(/entrance-key|71e4/);
     }
   });
 
+  test('Discord のアプリの番号と秘密：様子だけ（ready・missing・unreadable）。値は、読めても・読めなくても、答えのどこにも、出さない', async () => {
+    const ID = '100000000000071004';
+    const SECRET = 'sample-app-secret-for-tests-71e4';
+    const cases: readonly [unknown, unknown, unknown][] = [
+      [ID, SECRET, { id: 'ready', secret: 'ready' }],
+      [` ${ID}\n`, `\t${SECRET} `, { id: 'ready', secret: 'ready' }],
+      [undefined, SECRET, { id: 'missing', secret: 'ready' }],
+      [ID, undefined, { id: 'ready', secret: 'missing' }],
+      // 入れる所を、取り違えた（番号の所に、秘密）。
+      [SECRET, ID, { id: 'unreadable', secret: 'ready' }],
+      ['mark-71e4', 'short-71e4', { id: 'unreadable', secret: 'unreadable' }],
+      [71004, null, { id: 'unreadable', secret: 'unreadable' }],
+    ];
+    for (const [id, secret, discord] of cases) {
+      const res = await api.fetch(new Request('http://localhost/api/health'), { DISCORD_CLIENT_ID: id, DISCORD_CLIENT_SECRET: secret } as Bindings);
+      const text = await res.text();
+      expect(JSON.parse(text).login, `${String(id)} ${String(secret)}`).toStrictEqual({ epoch: { state: 'missing', value: null }, gate: { state: 'missing' }, discord });
+      expect(text).not.toMatch(/71004|71e4|app-secret/);
+    }
+  });
+
   test('止めていても・共有のデータが無くても、答える', async () => {
-    expect(await ask({ HALT: 'all', SESSION_EPOCH: '2026-12-19', GATE_KEY: KEY })).toStrictEqual({ epoch: { state: 'ready', value: '2026-12-19' }, gate: { state: 'ready' } });
+    expect(await ask({ HALT: 'all', SESSION_EPOCH: '2026-12-19', GATE_KEY: KEY })).toStrictEqual({ epoch: { state: 'ready', value: '2026-12-19' }, gate: { state: 'ready' }, discord: NO_DISCORD });
   });
 });
 

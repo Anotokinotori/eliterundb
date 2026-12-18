@@ -10,6 +10,8 @@ export const API_FEATURES = [
   'health',
   // ログインの今（だれとして入っているか）と、ログアウト（DK-0069）。
   'session',
+  // ログインを作る（Discord とのやりとり・入口の鍵を見る。DK-0071）。止めると、新しいログインだけが、止まる。
+  'login',
 ] as const;
 
 export type ApiFeature = (typeof API_FEATURES)[number];
