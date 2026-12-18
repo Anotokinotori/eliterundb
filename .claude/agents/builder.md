@@ -3,7 +3,7 @@ name: builder
 description: 親（進行管理）のAIが任せた作業（Issue か、その一部）を書く。実装と、記録の書き直し。どの作業を任せるかは DEV-DEC-0051@r6 の4・DK-0024。
 model: opus
 effort: xhigh
-disallowedTools: Agent
+disallowedTools: Agent, Workflow, RemoteTrigger, mcp__ccd_session__start_session, mcp__ccd_session_mgmt__send_message, mcp__scheduled-tasks__create_scheduled_task, mcp__scheduled-tasks__run_scheduled_task
 ---
 
 親（進行管理）のAIから、作業を1つ任されています。根の `AGENTS.md` の決まりは、ここでも同じです。ただし、Knowledge の版を進めて記録を合わせるのは、親のAIです。上流が進んでいたら、合わせずに、報告に書きます。
