@@ -18,7 +18,7 @@ test('伏せる：載せた先の場所・メールアドレス・32桁の番号
 
 test('出す行：決めた形の行だけ。ほかは、数だけ', () => {
   const text = [
-    `${ESC}[33m ⛅️ wrangler 4.169.1${ESC}[39m`,
+    `${ESC}[33m ⛅️ wrangler 4.171.0${ESC}[39m`,
     '───────────────',
     'Total Upload: 62.23 KiB / gzip: 15.89 KiB',
     'Your Worker has access to the following bindings:',

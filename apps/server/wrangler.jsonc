@@ -7,7 +7,8 @@
   // 本番の Worker の名前（OPS-DEC-0022）。名前を書くのは、ここ1か所だけ。検証用のアカウント（DEV-DEC-0050@r2）でも、同じ名前。
   "name": "www",
   "main": "src/index.ts",
-  // 手元の実行環境（wrangler に入っている workerd）が対応する、いちばん新しい日付。
+  // 入れたときの手元の実行環境（wrangler 4.169.1 に入っていた workerd 1.20261127.1）が対応した、いちばん新しい日付。
+  // wrangler 4.171.0（workerd 1.20261201.1）に上げたときは、変えていない（DK-0015）。
   "compatibility_date": "2026-11-27",
   // URL は workers.dev のまま（OPS-DEC-0010@r2）。本番に出す前の版に付く公開の URL は切る（SEC-DEC-0014 の3）。
   "workers_dev": true,
@@ -42,7 +43,7 @@
   // 載せた先の画面で入れた値を、載せ直しても、消さない（wrangler の既定は、設定に無い値を消す）。止める切り替え（DK-0065）を、
   // 秘密でなく、ふつうの値として入れてしまっても、載せ直したときに、黙って解けないようにする。
   "keep_vars": true,
-  // 載せるときに、ソースマップを送らない（wrangler の既定は、送る）。
+  // 載せるときに、ソースマップを送らない（wrangler 4.171.0 の既定は、observability を入れたときだけ送る。4.169.1 の既定は、送る）。
   "upload_source_maps": false,
   // 手元で動かすポート（DK-0031。塞がっていたら、scripts/wrangler.mjs が止める）。待ち受けるのは、この PC の中だけ。
   "dev": { "ip": "localhost", "port": 8280 }

@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ESC = String.fromCharCode(27);
 const ANSI = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]`, 'g');
-// 出してよい行（wrangler 4.169.1 の出力の形）。ここに無い行は、数だけ出す。
+// 出してよい行（wrangler 4.171.0 の出力の形）。ここに無い行は、数だけ出す。
 const KEEP = [/^Total Upload:/, /^Worker Startup Time:/, /^Uploaded /, /^Deployed /, /^Current Version ID:/, /^--dry-run: exiting now\.$/];
 const ALERT = /\[(ERROR|WARNING)\]/;
 

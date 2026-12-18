@@ -5,14 +5,14 @@
 //
 // package.json の dev・build から使う。手で走らせるときも、これを通す。
 // - 設定のファイルを、いつも名指しする。名指しが無いと、wrangler は deploy の前に枠組みを探す処理を走らせ、その処理は、
-//   設定の send_metrics を見ずに、使い方の情報を Cloudflare へ送る（wrangler 4.169.1 で確かめた）。
+//   設定の send_metrics を見ずに、使い方の情報を Cloudflare へ送る（wrangler 4.169.1 で確かめた。4.171.0 も、その所のコードは同じ）。
 // - 使い方の情報を送らない（WRANGLER_SEND_METRICS）。設定の send_metrics と同じ向きで、設定を見ない処理の分も止める。
 // - wrangler が落ちたときの、出力とエラーの中身を、Cloudflare へ送らない（WRANGLER_SEND_ERROR_REPORTS）。
 // - 手元で動かすときに、調べる口（/cdn-cgi/local/explorer/ の下）を開かない（X_LOCAL_EXPLORER・X_LOCAL_OBSERVABILITY）。
 // - 手元で動かすときに、要求の場所の情報（request.cf）を Cloudflare から取ってこない（CLOUDFLARE_CF_FETCH_ENABLED）。
 //   Worker は、決まった仮の値を受け取る。
-// - dev は、設定のポートが塞がっていたら、始めずに止める。wrangler は、塞がっていても「Ready」と出し、
-//   実行環境が落ちては立ち上がるのを繰り返す（wrangler 4.169.1 で確かめた）。
+// - dev は、設定のポートが塞がっていたら、始めずに止める。wrangler は、塞がっていても「Ready」と出す（4.169.1 では、
+//   実行環境が落ちては立ち上がるのを繰り返した。4.171.0 では、2つめの実行環境も、同じポートで待ち受けた）。
 // - 走らせる wrangler は、リポジトリの根の node_modules に入れた物だけ（ロックファイルのとおりに入れた所）。
 //   名前で探さない。そこに無ければ、走らせずに止まる。
 // Cloudflare のアカウントに触る命令（deploy・login など）も、そのまま通る。止める役は、ここには持たせていない。
