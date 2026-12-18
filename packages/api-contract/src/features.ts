@@ -8,6 +8,8 @@
 export const API_FEATURES = [
   // 動いていることが分かる口（載せたあとの確かめが読む）。
   'health',
+  // ログインの今（だれとして入っているか）と、ログアウト（DK-0069）。
+  'session',
 ] as const;
 
 export type ApiFeature = (typeof API_FEATURES)[number];

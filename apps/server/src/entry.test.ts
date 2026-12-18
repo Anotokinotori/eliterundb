@@ -110,11 +110,11 @@ describe('自分の画面から送られた要求か（fromOwnPage）', () => {
 describe('道の入口を通した道（entry）', () => {
   const ran: string[] = [];
   const app = new Hono()
-    .get('/r', entry({ feature: 'health' }), (c) => {
+    .get('/r', entry({ feature: 'health', who: 'anyone' }), (c) => {
       ran.push('GET');
       return c.json({ ran: true });
     })
-    .post('/r', entry({ feature: 'health' }), (c) => {
+    .post('/r', entry({ feature: 'health', who: 'anyone' }), (c) => {
       ran.push('POST');
       return c.json({ ran: true });
     });
@@ -164,16 +164,16 @@ describe('道の入口を通した道（entry）', () => {
 describe('入口の名乗り（entryOf）', () => {
   test('entry が返したものには、名乗ったもの', () => {
     for (const feature of API_FEATURES) {
-      const declared = { feature };
+      const declared = { feature, who: 'anyone' } as const;
       const gate = entry(declared);
-      expect(entryOf(gate)).toEqual({ feature });
+      expect(entryOf(gate)).toEqual({ feature, who: 'anyone' });
       // 同じ名乗りでも、別々に作った入口は、別のもの。
-      expect(entry({ feature })).not.toBe(gate);
+      expect(entry({ feature, who: 'anyone' })).not.toBe(gate);
     }
   });
 
   test('ほかの関数と、関数でない値には、undefined', () => {
-    const gate = entry({ feature: 'health' });
+    const gate = entry({ feature: 'health', who: 'anyone' });
     const others: unknown[] = [
       () => undefined,
       createMiddleware(async (_c, next) => next()),
@@ -197,23 +197,23 @@ describe('止める切り替え（entry。DK-0065）', () => {
   const ran: string[] = [];
   // open 無し・maintenance・always の3つの道と、ほかの機能の道。無い道と、落ちたときは、api.ts と同じに答える。
   const app = new Hono()
-    .get('/plain', entry({ feature: 'health' }), (c) => {
+    .get('/plain', entry({ feature: 'health', who: 'anyone' }), (c) => {
       ran.push('plain');
       return c.json({ ran: 'plain' });
     })
-    .get('/maintenance', entry({ feature: 'health', open: 'maintenance' }), (c) => {
+    .get('/maintenance', entry({ feature: 'health', who: 'anyone', open: 'maintenance' }), (c) => {
       ran.push('maintenance');
       return c.json({ ran: 'maintenance' });
     })
-    .get('/always', entry({ feature: 'health', open: 'always' }), (c) => {
+    .get('/always', entry({ feature: 'health', who: 'anyone', open: 'always' }), (c) => {
       ran.push('always');
       return c.json({ ran: 'always' });
     })
-    .get('/other', entry({ feature: OTHER }), (c) => {
+    .get('/other', entry({ feature: OTHER, who: 'anyone' }), (c) => {
       ran.push('other');
       return c.json({ ran: 'other' });
     })
-    .post('/plain', entry({ feature: 'health' }), (c) => {
+    .post('/plain', entry({ feature: 'health', who: 'anyone' }), (c) => {
       ran.push('POST plain');
       return c.json({ ran: 'POST plain' });
     })
@@ -354,22 +354,22 @@ describe('止める切り替え（entry。DK-0065）', () => {
   });
 
   test('入口は、Bindings の違う Hono・Bindings の無い Hono でも使える（切り替えは、どちらでも読む）', async () => {
-    const other = new Hono<{ Bindings: { OTHER: string } }>().get('/x', entry({ feature: 'health' }), (c) => {
+    const other = new Hono<{ Bindings: { OTHER: string } }>().get('/x', entry({ feature: 'health', who: 'anyone' }), (c) => {
       expectTypeOf(c.env.OTHER).toEqualTypeOf<string>();
       return c.json({ other: c.env.OTHER });
     });
     expect(await (await other.request(`${HERE}/x`, {}, { OTHER: 'o' })).json()).toStrictEqual({ other: 'o' });
     const withHalt: { OTHER: string } = Object.assign({ OTHER: 'o' }, { HALT: 'all' });
     expect((await other.request(`${HERE}/x`, {}, withHalt)).status).toBe(503);
-    const bare = new Hono().get('/x', entry({ feature: 'health' }), (c) => c.json({ ran: true }));
+    const bare = new Hono().get('/x', entry({ feature: 'health', who: 'anyone' }), (c) => c.json({ ran: true }));
     expect((await bare.request(`${HERE}/x`)).status).toBe(200);
     expect((await bare.request(`${HERE}/x`, {}, { HALT: 'site' })).status).toBe(503);
   });
 
   test('名乗りの open は、entryOf で読める', () => {
-    expect(entryOf(entry({ feature: 'health', open: 'always' }))).toStrictEqual({ feature: 'health', open: 'always' });
-    expect(entryOf(entry({ feature: 'health', open: 'maintenance' }))).toStrictEqual({ feature: 'health', open: 'maintenance' });
-    expect(entryOf(entry({ feature: 'health' }))).toStrictEqual({ feature: 'health' });
+    expect(entryOf(entry({ feature: 'health', who: 'anyone', open: 'always' }))).toStrictEqual({ feature: 'health', who: 'anyone', open: 'always' });
+    expect(entryOf(entry({ feature: 'health', who: 'anyone', open: 'maintenance' }))).toStrictEqual({ feature: 'health', who: 'anyone', open: 'maintenance' });
+    expect(entryOf(entry({ feature: 'health', who: 'anyone' }))).toStrictEqual({ feature: 'health', who: 'anyone' });
   });
 
   test('数える先があっても、表のとおり（DK-0066）。どの要求も、ちょうど1点で、止めたら halted・503、通したら ok・200、ほかの出どころは refused・403', async () => {
@@ -423,50 +423,50 @@ describe('数える（entry。DK-0066）', () => {
   });
 
   const app = new Hono<{ Bindings: HaltBindings & UsageBindings }>()
-    .get('/ok', entry({ feature: 'health' }), (c) => c.json({ ran: 'ok' }))
-    .post('/created', entry({ feature: 'health' }), (c) => c.json({ ran: 'created' }, 201))
-    .delete('/empty', entry({ feature: 'health' }), (c) => c.body(null, 204))
-    .get('/moved', entry({ feature: 'health' }), (c) => c.redirect('/ok', 302))
-    .get('/other', entry({ feature: OTHER }), (c) => c.json({ ran: 'other' }))
-    .get('/maintenance', entry({ feature: 'health', open: 'maintenance' }), (c) => c.json({ ran: 'maintenance' }))
-    .get('/always', entry({ feature: 'health', open: 'always' }), (c) => c.json({ ran: 'always' }))
-    .get('/refuse', entry({ feature: 'health' }), () => refusal('bad-request'))
-    .get('/missing', entry({ feature: 'health' }), () => refusal('not-found'))
-    .get('/gave-up', entry({ feature: 'health' }), () => refusal('failed'))
-    .post('/body', entry({ feature: 'health' }), body(z.object({ name: z.string() }), LIMIT), (c) => c.json({ ran: c.req.valid('json').name.length }))
-    .get('/throw', entry({ feature: 'health' }), () => {
+    .get('/ok', entry({ feature: 'health', who: 'anyone' }), (c) => c.json({ ran: 'ok' }))
+    .post('/created', entry({ feature: 'health', who: 'anyone' }), (c) => c.json({ ran: 'created' }, 201))
+    .delete('/empty', entry({ feature: 'health', who: 'anyone' }), (c) => c.body(null, 204))
+    .get('/moved', entry({ feature: 'health', who: 'anyone' }), (c) => c.redirect('/ok', 302))
+    .get('/other', entry({ feature: OTHER, who: 'anyone' }), (c) => c.json({ ran: 'other' }))
+    .get('/maintenance', entry({ feature: 'health', who: 'anyone', open: 'maintenance' }), (c) => c.json({ ran: 'maintenance' }))
+    .get('/always', entry({ feature: 'health', who: 'anyone', open: 'always' }), (c) => c.json({ ran: 'always' }))
+    .get('/refuse', entry({ feature: 'health', who: 'anyone' }), () => refusal('bad-request'))
+    .get('/missing', entry({ feature: 'health', who: 'anyone' }), () => refusal('not-found'))
+    .get('/gave-up', entry({ feature: 'health', who: 'anyone' }), () => refusal('failed'))
+    .post('/body', entry({ feature: 'health', who: 'anyone' }), body(z.object({ name: z.string() }), LIMIT), (c) => c.json({ ran: c.req.valid('json').name.length }))
+    .get('/throw', entry({ feature: 'health', who: 'anyone' }), () => {
       throw new TypeError(MARK);
     })
-    .get('/throw-value', entry({ feature: 'health' }), async () => {
+    .get('/throw-value', entry({ feature: 'health', who: 'anyone' }), async () => {
       now += 30;
       await Promise.resolve();
       const thrown: unknown = MARK;
       throw thrown;
     })
-    .get('/wait', entry({ feature: 'health' }), async (c) => {
+    .get('/wait', entry({ feature: 'health', who: 'anyone' }), async (c) => {
       now += 250;
       await Promise.resolve();
       return c.json({ ran: 'wait' });
     })
-    .get('/wait-refuse', entry({ feature: 'health' }), async () => {
+    .get('/wait-refuse', entry({ feature: 'health', who: 'anyone' }), async () => {
       now += 15;
       await Promise.resolve();
       return refusal('bad-request');
     })
-    .get('/wait-throw', entry({ feature: 'health' }), async () => {
+    .get('/wait-throw', entry({ feature: 'health', who: 'anyone' }), async () => {
       now += 40;
       await Promise.resolve();
       throw new Error(MARK);
     })
-    .get('/back', entry({ feature: 'health' }), (c) => {
+    .get('/back', entry({ feature: 'health', who: 'anyone' }), (c) => {
       now -= 60_000;
       return c.json({ ran: 'back' });
     })
-    .get('/sleep', entry({ feature: 'health' }), async (c) => {
+    .get('/sleep', entry({ feature: 'health', who: 'anyone' }), async (c) => {
       await scheduler.wait(5);
       return c.json({ ran: 'sleep' });
     })
-    .get('/forgot', entry({ feature: 'health' }), async () => {
+    .get('/forgot', entry({ feature: 'health', who: 'anyone' }), async () => {
       // 答えを返さず、次へも渡さない（道の作り間違い。振り分けが、落ちたときの受け止めへ回す）。
       await Promise.resolve();
     })
@@ -606,10 +606,10 @@ describe('数える（entry。DK-0066）', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     // 落ちたときの受け止めが、500 番台でない答えを返す振り分け（Error を投げたかは、状態の番号でなく、c.error で見る）。
     const lenient = new Hono<{ Bindings: UsageBindings }>()
-      .get('/throw', entry({ feature: 'health' }), () => {
+      .get('/throw', entry({ feature: 'health', who: 'anyone' }), () => {
         throw new Error(MARK);
       })
-      .get('/set-then-throw', entry({ feature: 'health' }), (c) => {
+      .get('/set-then-throw', entry({ feature: 'health', who: 'anyone' }), (c) => {
         // 答えを置いてから、Error でない値を投げる（置いた答えは、返らない。Worker の入口が 500 を作る）。
         c.res = c.json({ ran: true }, 200);
         const thrown: unknown = MARK;
@@ -699,12 +699,12 @@ describe('数える（entry。DK-0066）', () => {
 
 describe('入口を通った要求か（passedEntry。DK-0066）', () => {
   const app = new Hono()
-    .get('/ok', entry({ feature: 'health' }), (c) => c.json({ ran: 'ok' }))
-    .post('/ok', entry({ feature: 'health' }), (c) => c.json({ ran: 'POST ok' }))
-    .get('/throw', entry({ feature: 'health' }), () => {
+    .get('/ok', entry({ feature: 'health', who: 'anyone' }), (c) => c.json({ ran: 'ok' }))
+    .post('/ok', entry({ feature: 'health', who: 'anyone' }), (c) => c.json({ ran: 'POST ok' }))
+    .get('/throw', entry({ feature: 'health', who: 'anyone' }), () => {
       throw new Error('x');
     })
-    .get('/throw-value', entry({ feature: 'health' }), () => {
+    .get('/throw-value', entry({ feature: 'health', who: 'anyone' }), () => {
       const thrown: unknown = 'x';
       throw thrown;
     })
@@ -784,20 +784,20 @@ describe('あとでよい道（entry の later。DK-0067）', () => {
   const SAME = { origin: HERE, 'sec-fetch-site': 'same-origin' };
   const ran: string[] = [];
   const app = new Hono<{ Bindings: HaltBindings & UsageBindings }>()
-    .get('/plain', entry({ feature: 'health' }), (c) => {
+    .get('/plain', entry({ feature: 'health', who: 'anyone' }), (c) => {
       ran.push('plain');
       return c.json({ ran: 'plain' });
     })
-    .get('/later', entry({ feature: 'health', later: true }), (c) => {
+    .get('/later', entry({ feature: 'health', who: 'anyone', later: true }), (c) => {
       ran.push('later');
       return c.json({ ran: 'later' });
     })
-    .post('/later', entry({ feature: 'health', later: true }), (c) => {
+    .post('/later', entry({ feature: 'health', who: 'anyone', later: true }), (c) => {
       ran.push('later-post');
       return c.json({ ran: 'later-post' });
     })
-    .get('/admin', entry({ feature: 'health', open: 'maintenance' }), (c) => c.json({ ran: 'admin' }))
-    .get('/always', entry({ feature: 'health', open: 'always' }), (c) => c.json({ ran: 'always' }));
+    .get('/admin', entry({ feature: 'health', who: 'anyone', open: 'maintenance' }), (c) => c.json({ ran: 'admin' }))
+    .get('/always', entry({ feature: 'health', who: 'anyone', open: 'always' }), (c) => c.json({ ran: 'always' }));
   beforeEach(() => {
     ran.length = 0;
   });
@@ -862,18 +862,18 @@ describe('あとでよい道（entry の later。DK-0067）', () => {
   });
 
   test('名乗りは、entryOf で読める。open と later は、一緒に名乗れない（型が止める）。later は、true だけ', () => {
-    expect(entryOf(entry({ feature: 'health', later: true }))).toStrictEqual({ feature: 'health', later: true });
-    expectTypeOf(entry).toBeCallableWith({ feature: 'health', later: true });
-    expectTypeOf(entry).toBeCallableWith({ feature: 'health', open: 'maintenance' });
+    expect(entryOf(entry({ feature: 'health', who: 'anyone', later: true }))).toStrictEqual({ feature: 'health', who: 'anyone', later: true });
+    expectTypeOf(entry).toBeCallableWith({ feature: 'health', who: 'anyone', later: true });
+    expectTypeOf(entry).toBeCallableWith({ feature: 'health', who: 'anyone', open: 'maintenance' });
     // @ts-expect-error open と later は、一緒に名乗れない。
-    entry({ feature: 'health', open: 'always', later: true });
+    entry({ feature: 'health', who: 'anyone', open: 'always', later: true });
     // @ts-expect-error open と later は、一緒に名乗れない。
-    entry({ feature: 'health', open: 'maintenance', later: true });
+    entry({ feature: 'health', who: 'anyone', open: 'maintenance', later: true });
     // @ts-expect-error later は、true だけ（あとでよくない道は、書かない）。
-    entry({ feature: 'health', later: false });
+    entry({ feature: 'health', who: 'anyone', later: false });
     // 変数で渡しても、一緒には名乗れない（その場で書いた値だけを止める型に、なっていない）。
-    const always = { feature: 'health', open: 'always', later: true } as const;
-    const maintenance = { feature: 'health', open: 'maintenance', later: true } as const;
+    const always = { feature: 'health', who: 'anyone', open: 'always', later: true } as const;
+    const maintenance = { feature: 'health', who: 'anyone', open: 'maintenance', later: true } as const;
     // @ts-expect-error open と later は、一緒に名乗れない。
     entry(always);
     // @ts-expect-error open と later は、一緒に名乗れない。

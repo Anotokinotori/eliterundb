@@ -8,7 +8,7 @@ import { REFUSALS } from '@eliterundb/api-contract';
 import { api, type Bindings } from './api.ts';
 import { passedEntry } from './entry.ts';
 import { withApiHeaders } from './headers.ts';
-import { refusal, reportFailure } from './refuse.ts';
+import { failure, failureOf, reportFailure } from './refuse.ts';
 import { count, NO_ROUTE } from './usage.ts';
 
 // 利用者ごとの入れ物（Durable Object）。入口のファイルから、名前で出す（wrangler.jsonc の durable_objects）。
@@ -20,8 +20,8 @@ export default {
       return withApiHeaders(await api.fetch(request, env, ctx));
     } catch (error) {
       reportFailure(error);
-      if (!passedEntry(request)) count(env, NO_ROUTE, 'failed', REFUSALS.failed, 0);
-      return withApiHeaders(refusal('failed'));
+      if (!passedEntry(request)) count(env, NO_ROUTE, 'failed', REFUSALS[failureOf(error)], 0);
+      return withApiHeaders(failure(error));
     }
   },
 } satisfies ExportedHandler<Bindings>;

@@ -1,6 +1,6 @@
 import { REFUSALS, isRefusalCode, readReply } from '@eliterundb/api-contract';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { refusal, reportFailure } from './refuse.ts';
+import { failure, failureOf, refusal, reportFailure } from './refuse.ts';
 
 // 断りの答えと、落ちた所の記録（DK-0064）。
 
@@ -19,11 +19,96 @@ describe('断りの答え（refusal）', () => {
     }
   });
 
-  test('画面の読み方で読むと、failed は offline、ほかは、その名前の refused（止めている、の 503 も）', async () => {
+  test('画面の読み方で読むと、failed は offline、busy は busy（待ち時間なし）、ほかは、その名前の refused（止めている、の 503 も）', async () => {
     for (const code of Object.keys(REFUSALS)) {
       if (!isRefusalCode(code)) throw new Error(code);
-      expect(await readReply(refusal(code)), code).toStrictEqual(code === 'failed' ? { type: 'offline' } : { type: 'refused', code });
+      const expected = code === 'failed' ? { type: 'offline' } : code === 'busy' ? { type: 'busy', retryAfterMs: null } : { type: 'refused', code };
+      expect(await readReply(refusal(code)), code).toStrictEqual(expected);
     }
+  });
+});
+
+// 共有のデータ（D1）の、その日の枠が尽きたときの、誤りの文（Cloudflare の文書にある文。DK-0068）。
+const READ_LIMIT = "Your account has exceeded D1's free tier daily row read limit.";
+const WRITE_LIMIT = "Your account has exceeded D1's free tier daily row write limit.";
+
+describe('落ちたときの断り（failureOf・failure）', () => {
+  test('共有のデータの、その日の枠が尽きた誤りは、busy。前に、D1 の印が付いていても・もと（cause）に入っていても', () => {
+    const busy: readonly unknown[] = [
+      new Error(READ_LIMIT),
+      new Error(WRITE_LIMIT),
+      new Error(`D1_ERROR: ${READ_LIMIT}`),
+      new Error(`D1_ERROR: ${WRITE_LIMIT}: SQLITE_ERROR`),
+      new Error(READ_LIMIT.toUpperCase()),
+      // 語の並びが違っても、3つの語（exceeded・daily・limit）があれば、拾う。
+      new Error('D1 daily limit exceeded'),
+      new Error('D1_ERROR: failed', { cause: new Error(READ_LIMIT) }),
+      new Error('outer', { cause: new Error('middle', { cause: new Error(WRITE_LIMIT) }) }),
+      new TypeError(READ_LIMIT),
+    ];
+    for (const error of busy) expect(failureOf(error), String(error)).toBe('busy');
+  });
+
+  test('ほかの誤りは、failed（語が、1つでも欠ける・Error でない値・もとが、4 段より深い・もとが、Error でない）', () => {
+    const deep = new Error('1', { cause: new Error('2', { cause: new Error('3', { cause: new Error('4', { cause: new Error(READ_LIMIT) }) }) }) });
+    const failed: readonly unknown[] = [
+      new Error('D1_ERROR: no such table: accounts: SQLITE_ERROR'),
+      new Error('shared data is not bound'),
+      new Error(''),
+      new Error('exceeded daily'),
+      new Error('daily limit'),
+      new Error('exceeded limit'),
+      new Error('D1_ERROR: failed', { cause: READ_LIMIT }),
+      new Error('D1_ERROR: failed', { cause: { message: READ_LIMIT } }),
+      deep,
+      READ_LIMIT,
+      { message: READ_LIMIT },
+      null,
+      undefined,
+      429,
+    ];
+    for (const error of failed) expect(failureOf(error), String(error)).toBe('failed');
+    // 4 段めまでは、見る。
+    expect(failureOf(new Error('1', { cause: new Error('2', { cause: new Error('3', { cause: new Error(READ_LIMIT) }) }) }))).toBe('busy');
+  });
+
+  test('もとが、自分を指していても、止まる', () => {
+    const loop = new Error('loop');
+    loop.cause = loop;
+    expect(failureOf(loop)).toBe('failed');
+  });
+
+  test('failed の答え：状態 500・名前だけの本文。待ち時間は、付けない。中身は、出さない', async () => {
+    const res = failure(new Error('secret detail'), Date.UTC(2026, 0, 1, 12));
+    expect(res.status).toBe(500);
+    expect(res.headers.get('retry-after')).toBeNull();
+    expect(await res.text()).toBe('{"error":"failed"}');
+    expect(failure('text').status).toBe(500);
+  });
+
+  test('busy の答え：状態 429・名前だけの本文・枠が戻る時刻（UTC の 0 時）の 60 秒あとまでの待ち時間（秒）', async () => {
+    const at = (h: number, m = 0, s = 0, ms = 0) => Date.UTC(2026, 11, 19, h, m, s, ms);
+    const cases: readonly [number, string][] = [
+      [at(0), String(24 * 3600 + 60)],
+      [at(0, 0, 0, 1), String(24 * 3600 + 60)],
+      [at(0, 0, 1), String(24 * 3600 - 1 + 60)],
+      [at(12), String(12 * 3600 + 60)],
+      [at(23, 59, 59), '61'],
+      [at(23, 59, 59, 999), '61'],
+      [at(23, 59, 59, 1), '61'],
+    ];
+    for (const [now, seconds] of cases) {
+      const res = failure(new Error(READ_LIMIT), now);
+      expect(res.status, String(now)).toBe(429);
+      expect(res.headers.get('retry-after'), String(now)).toBe(seconds);
+      expect(await res.text(), String(now)).toBe('{"error":"busy"}');
+    }
+    // 画面の読み方で読むと、busy と、その待ち時間。
+    expect(await readReply(failure(new Error(WRITE_LIMIT), at(12)))).toStrictEqual({ type: 'busy', retryAfterMs: (12 * 3600 + 60) * 1000 });
+    // 時刻を渡さなければ、今の時刻から。
+    const seconds = Number(failure(new Error(READ_LIMIT)).headers.get('retry-after'));
+    expect(seconds).toBeGreaterThan(60);
+    expect(seconds).toBeLessThanOrEqual(24 * 3600 + 60);
   });
 });
 
@@ -290,6 +375,19 @@ describe('落ちた所の記録（reportFailure）', () => {
       reportFailure(named(name));
       expect(error.mock.calls[0]?.[1], name).toBe(name);
     }
+  });
+
+  test('その日の枠が尽きた誤りは、種類の名前のあとに、決まった語（daily-limit）を出す。メッセージは、出さない。ほかの誤りには、出さない', () => {
+    const error = spy();
+    reportFailure(new Error(`D1_ERROR: ${READ_LIMIT}`));
+    reportFailure(new Error('D1_ERROR: no such table: accounts'));
+    const [first = [], second = []] = error.mock.calls;
+    expect(first.slice(0, 3)).toStrictEqual(['api failed', 'Error', 'daily-limit']);
+    for (const frame of first.slice(3)) expect(frame).toMatch(FRAME);
+    expect(first.length).toBeGreaterThan(3);
+    expect(second.slice(0, 2)).toStrictEqual(['api failed', 'Error']);
+    for (const frame of second.slice(2)) expect(frame).toMatch(FRAME);
+    expect(JSON.stringify(error.mock.calls)).not.toMatch(/exceeded|account|table/);
   });
 
   test('Error でない値は、型の名前だけ（値は出さない）', () => {

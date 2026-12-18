@@ -1,13 +1,15 @@
-import { API_FEATURES, type ApiFeature } from '@eliterundb/api-contract';
+import { API_FEATURES, type ApiFeature, readReply } from '@eliterundb/api-contract';
 import { createExecutionContext } from 'cloudflare:test';
 import { env as workerEnv, exports } from 'cloudflare:workers';
 import { Hono } from 'hono';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { hc, type InferResponseType } from 'hono/client';
+import { afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 import { api, type Bindings } from './api.ts';
 import { entry, entryOf, passedEntry } from './entry.ts';
 import { API_HEADERS, withApiHeaders } from './headers.ts';
 import entrypoint from './index.ts';
-import { MIGRATIONS, type SharedDb } from './shared/db.ts';
+import { CLEARED_COOKIE, SESSION_COOKIE, startSession } from './login/session.ts';
+import { MIGRATIONS, shared, type SharedDb } from './shared/db.ts';
 import { NO_ROUTE, USAGE_RESULTS } from './usage.ts';
 
 // Worker の入口（wrangler.jsonc の main）を、Workers の実行環境の中で呼ぶ。
@@ -15,6 +17,9 @@ const worker = exports.default;
 
 /** 止める切り替えが、無いときの `halt`。 */
 const NO_HALT = { all: false, site: false, later: false, features: [], readable: true };
+
+/** ログインの秘密（ログインの代・入口の鍵）が、無いときの `login`。 */
+const NO_LOGIN = { epoch: { state: 'missing', value: null }, gate: { state: 'missing' } };
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -24,18 +29,18 @@ test('動いていることが分かる口は、決まった値を JSON で返�
   const res = await worker.fetch('http://localhost/api/health');
   expect(res.status).toBe(200);
   expect(res.headers.get('content-type')).toMatch(/^application\/json/);
-  // 手元と試験では、載せた版の番号と、止める切り替えは渡されない。
-  expect(await res.json()).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT });
+  // 手元と試験では、載せた版の番号と、止める切り替えと、ログインの秘密は渡されない。
+  expect(await res.json()).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT, login: NO_LOGIN });
 });
 
 test('載せた版の番号は、渡された 40桁の番号のときだけ返す', async () => {
   const sha = '0123456789abcdef0123456789abcdef01234567';
   const ask = async (env: { COMMIT?: string }) => (await api.fetch(new Request('http://localhost/api/health'), env)).json();
-  expect(await ask({ COMMIT: sha })).toStrictEqual({ status: 'ok', commit: sha, halt: NO_HALT });
+  expect(await ask({ COMMIT: sha })).toStrictEqual({ status: 'ok', commit: sha, halt: NO_HALT, login: NO_LOGIN });
   for (const bad of ['', 'main', sha.slice(1), `${sha}0`, sha.toUpperCase(), '<script>']) {
-    expect(await ask({ COMMIT: bad }), bad).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT });
+    expect(await ask({ COMMIT: bad }), bad).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT, login: NO_LOGIN });
   }
-  expect(await ask({})).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT });
+  expect(await ask({})).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT, login: NO_LOGIN });
 });
 
 test('API の下の無い道は、Worker が 404 を返す（画面の HTML を返さない）', async () => {
@@ -117,12 +122,12 @@ describe('全部の道が、最初に入口を通る', () => {
     const pass = async (_c: unknown, next: () => Promise<void>) => next();
     const fake = new Hono()
       .basePath('/api')
-      .get('/ok', entry({ feature: 'health' }), (c) => c.json({}))
+      .get('/ok', entry({ feature: 'health', who: 'anyone' }), (c) => c.json({}))
       .get('/plain', (c) => c.json({}))
-      .post('/late', pass, entry({ feature: 'health' }), (c) => c.json({}))
-      .get('/unlisted', entry({ feature: 'nope' as ApiFeature }), (c) => c.json({}))
+      .post('/late', pass, entry({ feature: 'health', who: 'anyone' }), (c) => c.json({}))
+      .get('/unlisted', entry({ feature: 'nope' as ApiFeature, who: 'anyone' }), (c) => c.json({}))
       .use('/admin/*', pass)
-      .all('/any', entry({ feature: 'health' }), (c) => c.json({}))
+      .all('/any', entry({ feature: 'health', who: 'anyone' }), (c) => c.json({}))
       .all('/bare', (c) => c.json({}));
     expect(routesWithoutEntry(fake)).toEqual(['GET /api/plain', 'POST /api/late', 'GET /api/unlisted', 'ALL /api/admin/*', 'ALL /api/bare']);
   });
@@ -172,7 +177,7 @@ describe('/api/health の送り元', () => {
     for (const headers of [{ 'sec-fetch-site': 'none' }, {}, { 'sec-fetch-site': 'same-origin' }, { origin: 'http://localhost', 'sec-fetch-site': 'same-origin' }] as Record<string, string>[]) {
       const res = await worker.fetch('http://localhost/api/health', { headers });
       expect(res.status, JSON.stringify(headers)).toBe(200);
-      expect(await res.json()).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT });
+      expect(await res.json()).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT, login: NO_LOGIN });
     }
   });
 });
@@ -271,7 +276,7 @@ describe('止める切り替え（DK-0065）', () => {
       const name = JSON.stringify(halt);
       expect(res.status, name).toBe(200);
       expect(res.headers.get('content-type'), name).toMatch(/^application\/json/);
-      expect(await res.json(), name).toStrictEqual({ status: 'ok', commit: null, halt: read });
+      expect(await res.json(), name).toStrictEqual({ status: 'ok', commit: null, halt: read, login: NO_LOGIN });
     }
   });
 
@@ -334,8 +339,8 @@ describe('止める切り替え（DK-0065）', () => {
     // 今の API には、止まる道が無い（/api/health は、止めても答える）。振り分けを、止まる道のある振り分けに差し替える。
     const halting = new Hono<{ Bindings: Bindings }>()
       .basePath('/api')
-      .get('/plain', entry({ feature: 'health' }), (c) => c.json({ ran: true }))
-      .get('/maintenance', entry({ feature: 'health', open: 'maintenance' }), (c) => c.json({ ran: true }));
+      .get('/plain', entry({ feature: 'health', who: 'anyone' }), (c) => c.json({ ran: true }))
+      .get('/maintenance', entry({ feature: 'health', who: 'anyone', open: 'maintenance' }), (c) => c.json({ ran: true }));
     vi.spyOn(api, 'fetch').mockImplementation((request, env) => halting.fetch(request, env));
     const cases: [string, string, Record<string, string>, string][] = [
       ['/api/plain', 'all', {}, 'maintenance'],
@@ -357,16 +362,29 @@ describe('止める切り替え（DK-0065）', () => {
     expect(await (await call('/api/plain', {})).json()).toStrictEqual({ ran: true });
   });
 
-  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、GET /api/health/data の maintenance だけ（足したら、ここで見える）', () => {
+  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、maintenance の3つ（共有のデータの口・ログインの今・ログアウト）だけ（足したら、ここで見える）', () => {
     const declared = api.routes.flatMap((route) => {
       const found = entryOf(route.handler);
       return found === undefined ? [] : [{ route: `${route.method} ${route.path}`, open: found.open }];
     });
     // 見る道が、ある（見方が、空振りしていない）。
     expect(declared.map((d) => d.route)).toContain('GET /api/health');
-    expect(declared.filter((d) => d.open !== undefined).map((d) => `${d.route} ${String(d.open)}`)).toStrictEqual(['GET /api/health always', 'GET /api/health/data maintenance']);
+    expect(declared.filter((d) => d.open !== undefined).map((d) => `${d.route} ${String(d.open)}`)).toStrictEqual([
+      'GET /api/health always',
+      'GET /api/health/data maintenance',
+      'GET /api/session maintenance',
+      'POST /api/session/sign-out maintenance',
+    ]);
     // あとでよい、と名乗る道（later。DK-0067）は、今は、無い（足したら、ここで見える。残す機能の道が、誤って名乗らないように）。
     expect(api.routes.filter((route) => entryOf(route.handler)?.later === true).map((route) => `${route.method} ${route.path}`)).toStrictEqual([]);
+  });
+
+  test('道ごとの、通す相手（who。DK-0070）は、決めたとおり（足したら・変えたら、ここで見える）', () => {
+    const declared = api.routes.flatMap((route) => {
+      const found = entryOf(route.handler);
+      return found === undefined ? [] : [`${route.method} ${route.path} ${found.who}`];
+    });
+    expect(declared).toStrictEqual(['GET /api/health anyone', 'GET /api/health/data anyone', 'GET /api/session signed-in', 'POST /api/session/sign-out anyone']);
   });
 });
 
@@ -749,5 +767,321 @@ describe('共有のデータが読めることが分かる口（/api/health/data
       expect(await res.json()).toMatchObject({ status: 'ok' });
     }
     expect(sent).toStrictEqual([]);
+  });
+});
+
+describe('ログインの秘密の今（/api/health の login。DK-0069・DK-0070）', () => {
+  const KEY = 'entrance-key-for-the-tests';
+  const ask = async (env: Bindings) => ((await (await api.fetch(new Request('http://localhost/api/health'), env)).json()) as { login?: unknown }).login;
+
+  test('ログインの代：読めれば、ready と、その値。無ければ、missing。読めなければ、unreadable（値は、出さない）', async () => {
+    const cases: readonly [unknown, unknown][] = [
+      ['2026-12-19', { state: 'ready', value: '2026-12-19' }],
+      [' 2026-12-19-2 ', { state: 'ready', value: '2026-12-19-2' }],
+      ['２０２６－１２－１９', { state: 'ready', value: '2026-12-19' }],
+      [undefined, { state: 'missing', value: null }],
+      ['', { state: 'unreadable', value: null }],
+      ['mark-71e4', { state: 'unreadable', value: null }],
+      [KEY, { state: 'unreadable', value: null }],
+    ];
+    for (const [epoch, expected] of cases) {
+      expect(await ask({ SESSION_EPOCH: epoch } as Bindings), String(epoch)).toStrictEqual({ epoch: expected, gate: { state: 'missing' } });
+    }
+  });
+
+  test('入口の鍵：様子だけ（ready・missing・unreadable）。値は、読めても・読めなくても、答えのどこにも、出さない', async () => {
+    for (const [key, state] of [
+      [KEY, 'ready'],
+      [undefined, 'missing'],
+      ['short-mark-71e4', 'unreadable'],
+      [`${KEY}!`, 'unreadable'],
+    ] as const) {
+      const res = await api.fetch(new Request('http://localhost/api/health'), { GATE_KEY: key, SESSION_EPOCH: '2026-12-19' } as Bindings);
+      const text = await res.text();
+      expect(JSON.parse(text).login, String(key)).toStrictEqual({ epoch: { state: 'ready', value: '2026-12-19' }, gate: { state } });
+      if (key !== undefined) expect(text, key).not.toContain(key);
+      expect(text).not.toMatch(/entrance-key|71e4/);
+    }
+  });
+
+  test('止めていても・共有のデータが無くても、答える', async () => {
+    expect(await ask({ HALT: 'all', SESSION_EPOCH: '2026-12-19', GATE_KEY: KEY })).toStrictEqual({ epoch: { state: 'ready', value: '2026-12-19' }, gate: { state: 'ready' } });
+  });
+});
+
+describe('ログインの今と、ログアウト（/api/session。DK-0069）', () => {
+  const EPOCH = '2026-01-01';
+  const db: SharedDb = workerEnv.DB;
+  const OWN = { origin: 'http://localhost', 'sec-fetch-site': 'same-origin' };
+  const cookieOf = (token: string) => ({ cookie: `${SESSION_COOKIE}=${token}` });
+  type Point = { indexes: string[]; blobs: string[]; doubles: number[] };
+
+  /** 共有のデータに送った文と、数えた点を、書き留める。 */
+  const watching = (rest: Bindings = {}) => {
+    const sent: string[] = [];
+    const points: Point[] = [];
+    const DB: SharedDb = {
+      prepare: (sql) => {
+        sent.push(sql);
+        return db.prepare(sql);
+      },
+      batch: (statements) => db.batch(statements),
+    };
+    return { sent, points, env: { DB, SESSION_EPOCH: EPOCH, USAGE: { writeDataPoint: (point) => void points.push(structuredClone(point)) }, ...rest } satisfies Bindings as Bindings };
+  };
+  /** Worker の入口（index.ts）を呼ぶ。 */
+  const call = (path: string, env: Bindings, init: RequestInit = {}) => entrypoint.fetch(new Request(`http://localhost${path}`, init) as Parameters<typeof entrypoint.fetch>[0], env, createExecutionContext());
+  const sessions = async () => (await db.prepare(`SELECT account_id FROM sessions ORDER BY created_at`).all<{ account_id: string }>()).results.map((row) => row.account_id);
+  const tokens = { pending: '', admitted: '', second: '' };
+
+  beforeAll(async () => {
+    await shared.check({ DB: db });
+  });
+
+  beforeEach(async () => {
+    const now = Date.now();
+    await db.prepare(`DELETE FROM accounts`).run();
+    await db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES ('acc-pending', 'd-1', ?, NULL), ('acc-admitted', 'd-2', ?, ?)`).bind(now, now, now).run();
+    tokens.pending = await startSession(db, 'acc-pending', EPOCH, now);
+    tokens.admitted = await startSession(db, 'acc-admitted', EPOCH, now + 1);
+    tokens.second = await startSession(db, 'acc-admitted', EPOCH, now + 2);
+  });
+
+  describe('GET /api/session', () => {
+    test('ログインしていれば、自分のアカウントの番号と、入室を許可されているか、だけ。決めたヘッダーが付く', async () => {
+      for (const [token, body] of [
+        [tokens.pending, { id: 'acc-pending', admitted: false }],
+        [tokens.admitted, { id: 'acc-admitted', admitted: true }],
+      ] as const) {
+        const { points, env } = watching();
+        const res = await call('/api/session', env, { headers: cookieOf(token) });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toStrictEqual(body);
+        expect(res.headers.get('set-cookie')).toBeNull();
+        expectApiHeaders(res, 'session');
+        expect(points.map((p) => [p.indexes, p.blobs])).toStrictEqual([[['session'], ['ok', '200']]]);
+      }
+    });
+
+    test('ログインしていなければ、401 と signed-out（共有のデータを、読まない）。HEAD には、GET と同じ番号。POST は、受けない', async () => {
+      const { sent, points, env } = watching();
+      const res = await call('/api/session', env);
+      expect(res.status).toBe(401);
+      expect(await res.text()).toBe('{"error":"signed-out"}');
+      expectApiHeaders(res, 'signed-out');
+      expect(sent).toStrictEqual([]);
+      expect(points).toStrictEqual([{ indexes: ['session'], blobs: ['refused', '401'], doubles: [0] }]);
+      expect((await call('/api/session', watching().env, { method: 'HEAD' })).status).toBe(401);
+      expect((await call('/api/session', watching().env, { method: 'HEAD', headers: cookieOf(tokens.admitted) })).status).toBe(200);
+      expect((await call('/api/session', watching().env, { method: 'POST', headers: { ...OWN, ...cookieOf(tokens.admitted) } })).status).toBe(404);
+    });
+
+    test('Worker の入口（試験の実行環境の縛りのまま）からは、ログインの代が無いので、だれでも signed-out', async () => {
+      const res = await worker.fetch('http://localhost/api/session', { headers: cookieOf(tokens.admitted) });
+      expect(res.status).toBe(401);
+      expect(await res.json()).toStrictEqual({ error: 'signed-out' });
+    });
+
+    test('止める切り替え：サイトを止めていても、答える。all・機能の名前（session）・読めない値では、断る。health を止めても、止まらない', async () => {
+      const cases: readonly [string, number, unknown][] = [
+        ['site', 200, { id: 'acc-admitted', admitted: true }],
+        ['later', 200, { id: 'acc-admitted', admitted: true }],
+        ['health', 200, { id: 'acc-admitted', admitted: true }],
+        ['all', 503, { error: 'maintenance' }],
+        ['session', 503, { error: 'feature-stopped' }],
+        ['site session', 503, { error: 'feature-stopped' }],
+        ['nope', 503, { error: 'maintenance' }],
+      ];
+      for (const [halt, status, body] of cases) {
+        const { sent, env } = watching({ HALT: halt });
+        const res = await call('/api/session', env, { headers: cookieOf(tokens.admitted) });
+        expect(res.status, halt).toBe(status);
+        expect(await res.json(), halt).toStrictEqual(body);
+        if (status !== 200) expect(sent, halt).toStrictEqual([]);
+      }
+    });
+
+    test('ほかの出どころからは、ログインしていても、cross-origin（共有のデータを、読まない）', async () => {
+      const { sent, env } = watching();
+      const res = await call('/api/session', env, { headers: { 'sec-fetch-site': 'cross-site', ...cookieOf(tokens.admitted) } });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toStrictEqual({ error: 'cross-origin' });
+      expect(sent).toStrictEqual([]);
+    });
+
+    test('全員分の一括の取り消し：ログインの代を変えると、だれのログインも、通らない。共有のデータは、書き換わらない', async () => {
+      for (const token of [tokens.pending, tokens.admitted, tokens.second]) {
+        expect((await call('/api/session', watching().env, { headers: cookieOf(token) })).status).toBe(200);
+        const { sent, env } = watching({ SESSION_EPOCH: '2026-01-02' });
+        expect((await call('/api/session', env, { headers: cookieOf(token) })).status).toBe(401);
+        expect(sent.every((sql) => sql.startsWith('SELECT'))).toBe(true);
+      }
+      expect(await sessions()).toStrictEqual(['acc-pending', 'acc-admitted', 'acc-admitted']);
+    });
+  });
+
+  describe('POST /api/session/sign-out', () => {
+    const signOut = (env: Bindings, headers: Record<string, string> = {}) => call('/api/session/sign-out', env, { method: 'POST', headers: { ...OWN, ...headers } });
+
+    test('そのログインを消し、クッキーを消す。答えは、空の入れ物。ほかの端末のログインは、残る', async () => {
+      const { points, env } = watching();
+      const res = await signOut(env, cookieOf(tokens.admitted));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toStrictEqual({});
+      expect(res.headers.getSetCookie()).toStrictEqual([CLEARED_COOKIE]);
+      expectApiHeaders(res, 'sign-out');
+      expect(points.map((p) => [p.indexes, p.blobs])).toStrictEqual([[['session'], ['ok', '200']]]);
+      expect(await sessions()).toStrictEqual(['acc-pending', 'acc-admitted']);
+      // 消したログインは、もう通らない。同じアカウントの、もう1つのログインと、ほかの人のログインは、通る。
+      expect((await call('/api/session', watching().env, { headers: cookieOf(tokens.admitted) })).status).toBe(401);
+      expect((await call('/api/session', watching().env, { headers: cookieOf(tokens.second) })).status).toBe(200);
+      expect((await call('/api/session', watching().env, { headers: cookieOf(tokens.pending) })).status).toBe(200);
+    });
+
+    test('クッキーが無い・形が違う・2つあるときも、200 で、クッキーを消す（共有のデータには、何も送らない）', async () => {
+      const good = `${SESSION_COOKIE}=${tokens.admitted}`;
+      for (const headers of [{}, { cookie: 'other=1' }, cookieOf('short'), { cookie: `${good}; ${good}` }] as Record<string, string>[]) {
+        const { sent, env } = watching();
+        const res = await signOut(env, headers);
+        expect(res.status, JSON.stringify(headers)).toBe(200);
+        expect(await res.json()).toStrictEqual({});
+        expect(res.headers.getSetCookie()).toStrictEqual([CLEARED_COOKIE]);
+        expect(sent, JSON.stringify(headers)).toStrictEqual([]);
+      }
+      expect(await sessions()).toHaveLength(3);
+    });
+
+    test('知らない合言葉・切れたログイン・代が違うときも、200 で、クッキーを消す（消す文を、1つ送る。ほかのログインは、消えない）', async () => {
+      const { sent, env } = watching();
+      const res = await signOut(env, cookieOf('z'.repeat(43)));
+      expect(res.status).toBe(200);
+      expect(res.headers.getSetCookie()).toStrictEqual([CLEARED_COOKIE]);
+      expect(sent).toStrictEqual(['DELETE FROM sessions WHERE token_hash = ?']);
+      expect(await sessions()).toHaveLength(3);
+      // 代が、変わったあと・無いときでも、自分のログインは、消せる。
+      for (const [token, rest] of [
+        [tokens.pending, { SESSION_EPOCH: '2026-01-02' }],
+        [tokens.second, { SESSION_EPOCH: undefined }],
+      ] as const) {
+        const res = await signOut(watching(rest as Bindings).env, cookieOf(token));
+        expect(res.status).toBe(200);
+      }
+      expect(await sessions()).toStrictEqual(['acc-admitted']);
+    });
+
+    test('ほかの出どころから・送り元を言わない POST は、cross-origin。ログインは、消えない。クッキーも、消さない', async () => {
+      for (const headers of [{ origin: 'https://evil.example' }, { 'sec-fetch-site': 'cross-site', origin: 'http://localhost' }, { 'sec-fetch-site': 'same-site', origin: 'http://localhost' }, {}] as Record<string, string>[]) {
+        const { sent, env } = watching();
+        const res = await call('/api/session/sign-out', env, { method: 'POST', headers: { ...headers, ...cookieOf(tokens.admitted) } });
+        expect(res.status, JSON.stringify(headers)).toBe(403);
+        expect(await res.json()).toStrictEqual({ error: 'cross-origin' });
+        expect(res.headers.get('set-cookie')).toBeNull();
+        expect(sent).toStrictEqual([]);
+      }
+      expect(await sessions()).toHaveLength(3);
+      // 読むだけの方法では、受けない。
+      const get = await call('/api/session/sign-out', watching().env, { headers: cookieOf(tokens.admitted) });
+      expect(get.status).toBe(404);
+      expect(get.headers.get('set-cookie')).toBeNull();
+      expect(await sessions()).toHaveLength(3);
+    });
+
+    test('止める切り替え：サイトを止めていても、受ける。all・機能の名前では、断る（ログインは、消えない）', async () => {
+      for (const [halt, code] of [
+        ['all', 'maintenance'],
+        ['session', 'feature-stopped'],
+      ] as const) {
+        const res = await signOut(watching({ HALT: halt }).env, cookieOf(tokens.admitted));
+        expect(res.status, halt).toBe(503);
+        expect(await res.json(), halt).toStrictEqual({ error: code });
+        expect(res.headers.get('set-cookie'), halt).toBeNull();
+      }
+      expect(await sessions()).toHaveLength(3);
+      expect((await signOut(watching({ HALT: 'site' }).env, cookieOf(tokens.admitted))).status).toBe(200);
+      expect(await sessions()).toStrictEqual(['acc-pending', 'acc-admitted']);
+    });
+
+    test('共有のデータから消せなかったときも、クッキーは消す。答えは、落ちたときの断り（failed・500。その日の枠が尽きていれば busy・429 と、待ち時間）。数えるのは、failed', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const LIMIT = "D1_ERROR: Your account has exceeded D1's free tier daily row write limit.";
+      for (const [message, status, code] of [
+        ['secret detail 9f3c', 500, 'failed'],
+        [LIMIT, 429, 'busy'],
+      ] as const) {
+        error.mockClear();
+        const { points, env } = watching();
+        env.DB = {
+          prepare: () => {
+            throw new Error(message);
+          },
+          batch: async () => [],
+        };
+        const res = await signOut(env, cookieOf(tokens.admitted));
+        expect(res.status, code).toBe(status);
+        expect(res.headers.getSetCookie(), code).toStrictEqual([CLEARED_COOKIE]);
+        expect(res.headers.get('retry-after') === null, code).toBe(code === 'failed');
+        expect(await res.text(), code).toBe(`{"error":"${code}"}`);
+        expectApiHeaders(res, code);
+        expect(points, code).toStrictEqual([{ indexes: ['session'], blobs: ['failed', String(status)], doubles: [expect.any(Number)] }]);
+        expect(error, code).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(error.mock.calls), code).not.toMatch(/secret|9f3c|exceeded/);
+      }
+      // 縛りが無いときも、同じ。
+      const { env } = watching();
+      delete env.DB;
+      const res = await signOut(env, cookieOf(tokens.admitted));
+      expect(res.status).toBe(500);
+      expect(res.headers.getSetCookie()).toStrictEqual([CLEARED_COOKIE]);
+      expect(await sessions()).toHaveLength(3);
+    });
+  });
+
+  test('画面の窓口に見える型：ログインの今は、番号と、入室の欄。ログアウトは、空の入れ物（落ちたときの断りは、型に出ない）', () => {
+    const client = hc<typeof api>('http://localhost');
+    expectTypeOf<InferResponseType<typeof client.api.session.$get>>().toEqualTypeOf<{ id: string; admitted: boolean }>();
+    // oxlint-disable-next-line typescript/no-empty-object-type -- 空の入れ物の型を、そのまま比べる。
+    expectTypeOf<InferResponseType<(typeof client.api.session)['sign-out']['$post']>>().toEqualTypeOf<{}>();
+  });
+});
+
+describe('その日の枠が尽きたとき（DK-0068）', () => {
+  const LIMIT = "D1_ERROR: Your account has exceeded D1's free tier daily row read limit.";
+  type Point = { indexes: string[]; blobs: string[]; doubles: number[] };
+
+  test('道の中で、共有のデータが、枠が尽きた誤りを投げたら、429 と busy と、待ち時間。画面の読み方では、busy。数えるのは、failed・429', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 19, 23));
+    const points: Point[] = [];
+    const env: Bindings = {
+      USAGE: { writeDataPoint: (point) => void points.push(structuredClone(point)) },
+      DB: {
+        prepare: () => {
+          throw new Error(LIMIT);
+        },
+        batch: async () => [],
+      },
+    };
+    const res = await entrypoint.fetch(new Request('http://localhost/api/health/data') as Parameters<typeof entrypoint.fetch>[0], env, createExecutionContext());
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBe('3660');
+    expect(await res.clone().text()).toBe('{"error":"busy"}');
+    expectApiHeaders(res, 'busy');
+    expect(await readReply(res)).toStrictEqual({ type: 'busy', retryAfterMs: 3_660_000 });
+    expect(points).toStrictEqual([{ indexes: ['health'], blobs: ['failed', '429'], doubles: [0] }]);
+    expect(error.mock.calls[0]?.slice(0, 3)).toStrictEqual(['api failed', 'Error', 'daily-limit']);
+    expect(JSON.stringify(error.mock.calls)).not.toMatch(/exceeded|account/);
+  });
+
+  test('振り分けの外へ、同じ誤りが投げられても、Worker の入口が、429 と busy。数えるのは、_none・failed・429', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 19, 23));
+    vi.spyOn(api, 'fetch').mockImplementation(() => Promise.reject(new Error(LIMIT)));
+    const points: Point[] = [];
+    const res = await entrypoint.fetch(new Request('http://localhost/api/health') as Parameters<typeof entrypoint.fetch>[0], { USAGE: { writeDataPoint: (point) => void points.push(structuredClone(point)) } }, createExecutionContext());
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBe('3660');
+    expect(await res.json()).toStrictEqual({ error: 'busy' });
+    expectApiHeaders(res, 'busy');
+    expect(points).toStrictEqual([{ indexes: ['_none'], blobs: ['failed', '429'], doubles: [0] }]);
   });
 });

@@ -17,12 +17,12 @@ type Point = { indexes: string[]; blobs: string[]; doubles: number[] };
 // 道の中で not-found を返す・入口だけの道・終わりの関数が next を呼ぶ・use で入口を置き、合う道が無い。
 api
   .basePath('/probe')
-  .get('/not-found', entry({ feature: 'health' }), (c) => c.notFound())
-  .get('/only', entry({ feature: 'health' }))
-  .get('/next', entry({ feature: 'health' }), async (_c, next) => {
+  .get('/not-found', entry({ feature: 'health', who: 'anyone' }), (c) => c.notFound())
+  .get('/only', entry({ feature: 'health', who: 'anyone' }))
+  .get('/next', entry({ feature: 'health', who: 'anyone' }), async (_c, next) => {
     await next();
   })
-  .use('/use/*', entry({ feature: 'health' }));
+  .use('/use/*', entry({ feature: 'health', who: 'anyone' }));
 
 const SHAPES = ['/api/probe/not-found', '/api/probe/only', '/api/probe/next', '/api/probe/use/x'] as const;
 const OWN = { origin: 'http://localhost', 'sec-fetch-site': 'same-origin' };

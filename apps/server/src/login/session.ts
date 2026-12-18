@@ -1,0 +1,139 @@
+// ログインの確かめ（DK-0069）。ブラウザは、クッキーで、でたらめな合言葉を持ち、サーバーは、共有のデータ（D1）に、ログインを持つ。
+//
+// - クッキーは、本体専用（SEC-DEC-0018 の2）。名前の頭の `__Host-` で、ブラウザが、この出どころが付けたものだけを受け取る
+//   （同じサイトの、ほかの Worker は、上書きも、付け足しも、できない）。ページのプログラムからは、読めない（`HttpOnly`）。
+// - 共有のデータに置くのは、合言葉そのものでなく、そのハッシュ。合言葉は、答えにも、記録にも、出さない。
+// - ログインは、作ってから `SESSION_MS` で切れる。使っても、延びない。
+// - 確かめるたびに、共有のデータを読む（実行環境の中に、覚えない。ログアウトと、取り消しが、すぐ効く）。
+//   クッキーが無い・形が違う要求では、読まない。書くのは、ログインしたときと、ログアウトしたときだけ（SEC-DEC-0018 の1）。
+// - 全員分のログインを、一括で切る（SEC-DEC-0014 の7）：Worker の秘密 `SESSION_EPOCH`（ログインの代）を、前と違う値に変える。
+//   ログインは、作ったときの代を覚えていて、今の代と違えば、通らない。共有のデータを書かずに、効く（SEC-DEC-0018 の1）。
+//   代が、無い・読めないときは、だれも、ログインしていないものとして扱い、新しいログインも、作らない（確かめられないときは、通さない）。
+// - 確かめられないとき（共有のデータが読めない）は、投げる（道は、落ちたときの断りを返す。ログインが切れた、とは答えない）。
+import { shared, type SharedBindings, type SharedDb } from '../shared/db.ts';
+
+/** ログインのクッキーの名前。 */
+export const SESSION_COOKIE = '__Host-session';
+
+/** ログインが続く長さ（作ってから。ミリ秒）。 */
+export const SESSION_MS = 90 * 24 * 60 * 60 * 1000;
+
+declare const VERIFIED: unique symbol;
+
+/**
+ * ログインを確かめた、アカウント。作れるのは、ここ（`readSession`）だけ。
+ * だれとして動くかを受け取る所は、この型で受ける（要求の中身から、番号を取らない）。
+ */
+export type Account = {
+  /** アカウントの番号（でたらめな値。Discord の番号では、ない）。 */
+  readonly id: string;
+  /** 入室を、許可されているか。 */
+  readonly admitted: boolean;
+  readonly [VERIFIED]: true;
+};
+
+/** Worker に渡される値のうち、ログインの分。 */
+export type SessionBindings = {
+  /** ログインの代。載せた先の秘密。書き方は、`readEpoch`。 */
+  SESSION_EPOCH?: string;
+};
+
+/** 載せた先の秘密の、今の様子。`ready`：読めた。`missing`：無い。`unreadable`：決めた書き方でない。 */
+export type SecretState = 'ready' | 'missing' | 'unreadable';
+
+// 代の書き方：日付（年-月-日）と、そのあとに、12 字までの英数字・`:`・`.`・`-`（同じ日の2回めに、足す）。
+// 比べるのは、文字が同じかどうかだけ（日付として、前か後かは、見ない）。日付の形に限るのは、`/api/health` に、そのまま出すため
+// （ほかの秘密を、まちがえて入れても、読めない値になり、出ない）。
+const EPOCH = /^\d{4}-\d{2}-\d{2}[0-9A-Za-z:.-]{0,12}$/;
+
+/** ログインの代を読む。値は、NFKC で整え、前後の空白を落としてから読む。無い・読めないときは、`epoch` が null。投げない。 */
+export function readEpoch(env: { readonly SESSION_EPOCH?: unknown } | undefined): { readonly state: SecretState; readonly epoch: string | null } {
+  const value = env?.SESSION_EPOCH;
+  if (value === undefined) return { state: 'missing', epoch: null };
+  if (typeof value !== 'string') return { state: 'unreadable', epoch: null };
+  const text = value.normalize('NFKC').trim();
+  return EPOCH.test(text) ? { state: 'ready', epoch: text } : { state: 'unreadable', epoch: null };
+}
+
+// 合言葉：でたらめな 32 バイトを、URL に使える base64 で書いたもの（43 字）。
+const TOKEN = /^[A-Za-z0-9_-]{43}$/;
+
+function base64url(bytes: Uint8Array): string {
+  let text = '';
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return btoa(text).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+}
+
+/** 新しい合言葉。 */
+function newToken(): string {
+  return base64url(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+/** 合言葉のハッシュ（共有のデータに置く形）。 */
+async function hashOf(token: string): Promise<string> {
+  return base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))));
+}
+
+/**
+ * 要求の `Cookie` ヘッダーから、ログインの合言葉を読む。無い・形が違うときは、null。
+ * 同じ名前のクッキーが、2つ以上あるときも、null（どちらが本物かを、選ばない）。
+ */
+export function tokenOf(header: string | null | undefined): string | null {
+  if (header === null || header === undefined) return null;
+  let found: string | null = null;
+  for (const part of header.split(';')) {
+    const at = part.indexOf('=');
+    if (at < 0 || part.slice(0, at).trim() !== SESSION_COOKIE) continue;
+    if (found !== null) return null;
+    found = part.slice(at + 1).trim();
+  }
+  return found !== null && TOKEN.test(found) ? found : null;
+}
+
+const ATTRIBUTES = 'Path=/; Secure; HttpOnly; SameSite=Strict';
+
+/** ログインのクッキーを付ける、`Set-Cookie` の値。 */
+export function sessionCookie(token: string): string {
+  return `${SESSION_COOKIE}=${token}; Max-Age=${SESSION_MS / 1000}; ${ATTRIBUTES}`;
+}
+
+/** ログインのクッキーを消す、`Set-Cookie` の値。 */
+export const CLEARED_COOKIE = `${SESSION_COOKIE}=; Max-Age=0; ${ATTRIBUTES}`;
+
+const SWEEP = `DELETE FROM sessions WHERE account_id = ? AND expires_at <= ?`;
+const START = `INSERT INTO sessions (token_hash, account_id, epoch, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`;
+const READ = `SELECT a.id AS id, a.admitted_at AS admitted_at FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id WHERE s.token_hash = ? AND s.epoch = ? AND s.expires_at > ?`;
+const END = `DELETE FROM sessions WHERE token_hash = ?`;
+
+/**
+ * ログインを、1つ作る。返すのは、クッキーに入れる合言葉（共有のデータには、ハッシュだけが残る）。
+ * `epoch` は、今の代（`readEpoch` で読めたもの。読めないときは、作らない）。同じ取引で、そのアカウントの、期限の切れたログインを消す。
+ */
+export async function startSession(db: SharedDb, accountId: string, epoch: string, now: number): Promise<string> {
+  const token = newToken();
+  await db.batch([db.prepare(SWEEP).bind(accountId, now), db.prepare(START).bind(await hashOf(token), accountId, epoch, now, now + SESSION_MS)]);
+  return token;
+}
+
+/** 合言葉から、ログインを確かめる。無い・切れた・代が違うときは、null。 */
+export async function readSession(db: SharedDb, token: string, epoch: string, now: number): Promise<Account | null> {
+  const row = await db.prepare(READ).bind(await hashOf(token), epoch, now).first<{ id: string; admitted_at: number | null }>();
+  return row === null ? null : ({ id: row.id, admitted: row.admitted_at !== null } as Account);
+}
+
+/** ログインを、1つ消す（ログアウト）。無ければ、何もしない。 */
+export async function endSession(db: SharedDb, token: string): Promise<void> {
+  await db.prepare(END).bind(await hashOf(token)).run();
+}
+
+/**
+ * 要求の主（ログインしていなければ、null）。`cookie` は、要求の `Cookie` ヘッダー。
+ * クッキーが無い・形が違う・代が読めないときは、共有のデータを読まずに、null。共有のデータが読めないときは、投げる。
+ */
+export async function signedIn(env: (SharedBindings & { readonly SESSION_EPOCH?: unknown }) | undefined, cookie: string | null | undefined, now: number): Promise<Account | null> {
+  const token = tokenOf(cookie);
+  if (token === null) return null;
+  const { epoch } = readEpoch(env);
+  if (epoch === null) return null;
+  return readSession(await shared.open(env), token, epoch, now);
+}

@@ -10,6 +10,7 @@
 //           確かめていない、と知らせて、通す。
 // 知らせるもの：止める切り替え（DK-0065）が、入っている・読めない値で、全部を止めている。知らせるだけで、止めない
 //           （止めたまま、直した版を載せることがある。検証用の環境で止めると、本番へ進めなくなる）。
+//           ログインの秘密（DK-0069・DK-0070）が、そろっていない（まだ入れていない・決めた書き方でない）。これも、知らせるだけ。
 // 載せてすぐは、前の版が答えることがあるので、決めた回数まで待って読み直す。
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -64,7 +65,7 @@ export function dataNote(schema) {
   return { level: null, text: `共有のデータ（D1）が、読めた（表の版 ${schema}）。` };
 }
 
-/** 1回読む。合っていなければ、その理由（文字）。合っていれば、/api/health の halt の欄と、共有のデータの表の版を持つ入れ物。 */
+/** 1回読む。合っていなければ、その理由（文字）。合っていれば、/api/health の halt と login の欄と、共有のデータの表の版を持つ入れ物。 */
 async function read(origin, commit, fetchFn) {
   const health = await fetchFn(new URL('/api/health', origin), { redirect: 'error', cache: 'no-store' });
   if (health.status !== 200) return `/api/health が ${health.status} を返した`;
@@ -85,7 +86,7 @@ async function read(origin, commit, fetchFn) {
   if (!/(^|;)\s*default-src 'none'/.test(page.headers.get('content-security-policy') ?? '')) return '/ に、読み込む先を絞るヘッダー（Content-Security-Policy）が無い';
   const data = await readData(origin, fetchFn);
   if (typeof data === 'string') return data;
-  return { halt: body.halt, data };
+  return { halt: body.halt, login: body.login, data };
 }
 
 /** 機能の名前の形（packages/api-contract の決まり）。 */
@@ -107,12 +108,34 @@ export function haltNote(halt) {
   return { level: 'notice', text: `止める切り替えが、入っている（${stopped.join('・')}）。止めたままでよいかを、確かめる（DK-0065）。` };
 }
 
+/** 載せた先の秘密の、様子の名前（apps/server の login/session.ts の `SecretState`）。 */
+const SECRET_STATES = ['ready', 'missing', 'unreadable'];
+
+/**
+ * ログインの秘密（DK-0069・DK-0070）の今を、知らせに直す。そろっていれば（知らせることが無ければ）null。
+ * level：warning（決めた書き方でない値が、入っている・欄が、決めた形でない）か、notice（まだ、入っていない）。
+ * 文に入れるのは、決めた名前だけ（載せた先の答えの中の字を、そのまま、記録に出さない。ログインの代の値も、出さない）。
+ */
+export function loginNote(login) {
+  const states = [
+    ['SESSION_EPOCH', login?.epoch?.state],
+    ['GATE_KEY', login?.gate?.state],
+  ];
+  if (states.some(([, state]) => !SECRET_STATES.includes(state))) return { level: 'warning', text: '/api/health の login が、決めた形でない（ログインの秘密の今が、分からない）。' };
+  const lacking = states.filter(([, state]) => state !== 'ready');
+  if (lacking.length === 0) return null;
+  const level = lacking.some(([, state]) => state === 'unreadable') ? 'warning' : 'notice';
+  const list = lacking.map(([name, state]) => `${name}：${state === 'missing' ? 'まだ無い' : '決めた書き方でない'}`).join('・');
+  return { level, text: `ログインの秘密が、そろっていない（${list}）。そろうまで、ログインか、入口の鍵が、効かない（DK-0069・DK-0070）。` };
+}
+
 /** 応答に、検索に載せない印が付いているか。 */
 const noindex = (res) => (res.headers.get('x-robots-tag') ?? '').split(',').some((v) => v.trim().toLowerCase() === 'noindex');
 
 /**
  * 決めた回数まで、待って読み直す。合えば null、合わないままなら、最後の理由を返す。
- * 合ったときに、止める切り替えが入っていれば、知らせを出す（止めない）。共有のデータの表の版（か、確かめていないこと）も、出す。
+ * 合ったときに、止める切り替えが入っていれば、知らせを出す（止めない）。ログインの秘密が、そろっていなければ、それも。
+ * 共有のデータの表の版（か、確かめていないこと）も、出す。
  * log：途中の様子を出す関数。waitMs：読み直すまでに待つ長さ。actions：知らせを、GitHub Actions の注釈の形で出すか。
  */
 export async function waitFor(origin, commit, { tries = 12, waitMs = 5000, fetchFn = fetch, log = console.log, actions = false } = {}) {
@@ -129,6 +152,8 @@ export async function waitFor(origin, commit, { tries = 12, waitMs = 5000, fetch
       log(`載せた先が、版 ${commit.slice(0, 7)} で答えた（${i} 回め）。`);
       const note = haltNote(seen.halt);
       if (note !== null) log(actions ? `::${note.level}::${note.text}` : note.text);
+      const login = loginNote(seen.login);
+      if (login !== null) log(actions ? `::${login.level}::${login.text}` : login.text);
       const data = dataNote(seen.data);
       log(actions && data.level !== null ? `::${data.level}::${data.text}` : data.text);
       return null;

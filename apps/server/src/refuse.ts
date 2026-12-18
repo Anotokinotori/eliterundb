@@ -1,9 +1,43 @@
 // 断りの答えを作る（DK-0064）。名前と、状態の番号は、約束事（@eliterundb/api-contract）のとおり。
+// 落ちたときの答えも、ここで作る（`failure`）。落ちたときの断りは、`failed`。共有のデータの、その日の枠が尽きたときだけ、`busy`。
 import { REFUSALS, refusalBody, type RefusalCode } from '@eliterundb/api-contract';
 
 /** 断りの答え。本文は、名前だけ（訳も、サーバーの中の様子も、入れない）。 */
 export function refusal(code: RefusalCode): Response {
   return Response.json(refusalBody(code), { status: REFUSALS[code] });
+}
+
+// 共有のデータ（D1）の、その日の枠（読む行・書く行）が尽きたときの、誤りの文（DK-0068）。文書にある文は、
+// 「… exceeded D1's free tier daily row read limit.」の形。語の並びが変わっても拾うように、3つの語が、全部あるかを見る。
+const DAILY_LIMIT = [/exceeded/i, /daily/i, /limit/i] as const;
+
+/** 1日の枠が変わる時刻（UTC の 0 時）を、少し過ぎるまで、待たせる（秒）。 */
+const DAILY_MARGIN_SECONDS = 60;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * 落ちたときの、断りの名前。共有のデータの、その日の枠が尽きたときは `busy`（呼んだ側は、あとで試す）。ほかは `failed`。
+ * 見るのは、投げられた値と、そのもと（`cause`）の、メッセージ。
+ */
+export function failureOf(error: unknown): 'busy' | 'failed' {
+  let at: unknown = error;
+  for (let depth = 0; depth < 4 && at instanceof Error; depth++) {
+    const { message } = at;
+    if (DAILY_LIMIT.every((word) => word.test(message))) return 'busy';
+    at = at.cause;
+  }
+  return 'failed';
+}
+
+/**
+ * 落ちたときの答え（中身は、出さない）。`busy` には、枠が戻る時刻までの待ち時間（`Retry-After`。秒）を付ける。
+ * `now` は、今の時刻（ミリ秒）。
+ */
+export function failure(error: unknown, now: number = Date.now()): Response {
+  const code = failureOf(error);
+  const response = refusal(code);
+  if (code === 'busy') response.headers.set('Retry-After', String(Math.ceil((DAY_MS - (now % DAY_MS)) / 1000) + DAILY_MARGIN_SECONDS));
+  return response;
 }
 
 /**
@@ -15,7 +49,9 @@ export function reportFailure(error: unknown): void {
     console.error('api failed', typeof error);
     return;
   }
-  console.error('api failed', NAME.test(error.name) ? error.name : 'Error', ...positionsOf(error).slice(0, 8));
+  // 共有のデータの、その日の枠が尽きたときは、決まった語で、そう書く（メッセージは、出さないので、ほかに、見分ける手がかりが無い）。
+  const busy = failureOf(error) === 'busy' ? ['daily-limit'] : [];
+  console.error('api failed', NAME.test(error.name) ? error.name : 'Error', ...busy, ...positionsOf(error).slice(0, 8));
 }
 
 const NAME = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/;

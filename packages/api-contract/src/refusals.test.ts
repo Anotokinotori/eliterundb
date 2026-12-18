@@ -6,9 +6,12 @@ import { REFUSALS, isRefusalCode, refusalBody } from './refusals.ts';
 test('断りの名前と、状態の番号の表は、決めたとおり（変えるときは、読む側と DK-0064 も一緒に）', () => {
   expect(REFUSALS).toStrictEqual({
     'bad-request': 400,
+    'signed-out': 401,
     'cross-origin': 403,
+    'not-admitted': 403,
     'not-found': 404,
     'too-large': 413,
+    busy: 429,
     failed: 500,
     maintenance: 503,
     'feature-stopped': 503,

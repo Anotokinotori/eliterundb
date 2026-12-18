@@ -4,20 +4,20 @@
 // 載せた先が、プログラムを動かさずに答える（OPS-DEC-0007）。画面のファイルが、API の道に返ることも、ありうる。
 // だれが返した答えでも、次の4つのどれかに読む。順に見て、最初に当たったものにする。
 //
-// 1. 状態が 429 → `busy`（本文は、見ない）。
+// 1. 状態が 429 → `busy`（本文は、見ない。サーバーのプログラムが返す `busy` の断りも、載せた先の 429 も、同じ）。
 // 2. 状態が 200 番台で、本文が JSON → `ok`。うまくいった答えは、いつも JSON（中身が無いときも、空の入れ物を返す）。
 // 3. 本文が、断りの形（refusals.ts）で、名前が、表にあり、状態の番号も、表のとおり → `refused`（その名前）。
-//    見るのは、状態が 400 番台のときと、表の断りが使う 500 番台（止めている、の 503）のときだけ。`failed` は、ここに入れない。
+//    見るのは、状態が 400 番台のときと、表の断りが使う 500 番台（止めている、の 503）のときだけ。`failed` と `busy` は、ここに入れない。
 // 4. 状態が 400 番台で、断りの形 → `refused` の `unknown`。
 // 5. ほか（JSON でない・断りの形でない・ほかの状態。状態 500 は、本文を見ない）→ `offline`。
 import { isRefusalCode, REFUSALS, type RefusalCode } from './refusals.ts';
 
-/** 呼んだ側に、断りとして届く名前（`failed` は、`offline` に読む）。 */
-export type RefusedCode = Exclude<RefusalCode, 'failed'>;
+/** 呼んだ側に、断りとして届く名前（`failed` は、`offline` に読む。`busy` は、状態 429 で、先に `busy` に読む）。 */
+export type RefusedCode = Exclude<RefusalCode, 'failed' | 'busy'>;
 
 /** 断りとして届く名前か。 */
 function isRefusedCode(value: string): value is RefusedCode {
-  return isRefusalCode(value) && value !== 'failed';
+  return isRefusalCode(value) && value !== 'failed' && value !== 'busy';
 }
 
 /** 本文を見る、500 番台の状態（断りとして届く名前が使うもの）。ほかの 500 番台は、見ない。 */
@@ -31,7 +31,8 @@ const READ_5XX: ReadonlySet<number> = new Set(
  * 読み分けた答え。
  * - `ok`：うまくいった。`body` は、形の確かめの前の値。
  * - `refused`：サーバーのプログラムが、断った。同じ要求を、そのまま送り直しても、通らない
- *   （`maintenance`・`feature-stopped`・`feature-resting` は、止めている・休んでいるあいだ）。
+ *   （`maintenance`・`feature-stopped`・`feature-resting` は、止めている・休んでいるあいだ。
+ *   `signed-out` は、ログインし直すまで。`not-admitted` は、入室を許可されるまで）。
  *   `unknown` は、この版の知らない名前（サーバーのほうが、新しい）か、名前と、状態の番号が、表と合わない答え。
  * - `busy`：今は、受けない（その日の枠が尽きた、など）。`retryAfterMs` は、言われた待ち時間（言われなければ null）。
  * - `offline`：届かなかった・サーバーか、載せた先の不調。あとで、やり直せる。

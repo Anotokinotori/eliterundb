@@ -5,14 +5,15 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { check, dataNote, haltNote, main, targetFromOutput, waitFor } from './smoke.mjs';
+import { check, dataNote, haltNote, loginNote, main, targetFromOutput, waitFor } from './smoke.mjs';
 
 const C = 'a'.repeat(40);
 const ROBOTS = { 'x-robots-tag': 'noindex, nofollow, noarchive' };
 const PAGE_HEADERS = { 'content-type': 'text/html; charset=utf-8', ...ROBOTS, 'content-security-policy': "default-src 'none'; script-src 'self'" };
 const HTML = '<!doctype html><div id="root"></div>';
 const NO_HALT = { all: false, site: false, later: false, features: [], readable: true };
-const healthy = (body = { status: 'ok', commit: C, halt: NO_HALT }, headers = ROBOTS) => Response.json(body, { headers });
+const LOGIN = { epoch: { state: 'ready', value: '2026-12-19' }, gate: { state: 'ready' } };
+const healthy = (body = { status: 'ok', commit: C, halt: NO_HALT, login: LOGIN }, headers = ROBOTS) => Response.json(body, { headers });
 const DATA_OK = '共有のデータ（D1）が、読めた（表の版 0）。';
 const data = (body = { status: 'ok', schema: 0 }, status = 200) => Response.json(body, { status, headers: ROBOTS });
 const site = (over = {}) => async (url) => {
@@ -89,7 +90,7 @@ test('待って読み直す：合えば null。決めた回数まで合わなけ
   const turning = (n) => {
     const seen = { health: 0, page: 0, data: 0 };
     const fetchFn = async (url) => {
-      if (new URL(url).pathname === '/api/health') return healthy({ status: 'ok', commit: ++seen.health >= n ? C : B, halt: NO_HALT });
+      if (new URL(url).pathname === '/api/health') return healthy({ status: 'ok', commit: ++seen.health >= n ? C : B, halt: NO_HALT, login: LOGIN });
       if (new URL(url).pathname === '/api/health/data') return ++seen.data && data();
       seen.page++;
       return new Response(HTML, { headers: PAGE_HEADERS });
@@ -163,7 +164,7 @@ test('知らせの文に入れるのは、決めた形の名前と、数だけ�
 test('合ったあとに、止める切り替えの知らせを出す。知らせがあっても、止めない（null を返す）', async () => {
   const run = async (halt, actions) => {
     const lines = [];
-    const body = halt === 'missing' ? { status: 'ok', commit: C } : { status: 'ok', commit: C, halt };
+    const body = halt === 'missing' ? { status: 'ok', commit: C, login: LOGIN } : { status: 'ok', commit: C, halt, login: LOGIN };
     const result = await waitFor('https://x.example', C, { waitMs: 0, tries: 2, fetchFn: site({ health: healthy(body) }), log: (l) => lines.push(l), ...(actions === undefined ? {} : { actions }) });
     return { result, lines };
   };
@@ -184,7 +185,7 @@ test('合ったあとに、止める切り替えの知らせを出す。知ら�
   assert.equal((await run('missing', false)).lines[1], '/api/health の halt が、決めた形でない（止める切り替えの今が、分からない）。');
   // 読み直して合ったときも、出す（載せてすぐは、前の版が答える）
   let asked = 0;
-  const late = async (url) => (new URL(url).pathname === '/api/health' ? healthy({ status: 'ok', commit: ++asked >= 2 ? C : 'b'.repeat(40), halt: { ...NO_HALT, site: true } }) : new URL(url).pathname === '/api/health/data' ? data() : new Response(HTML, { headers: PAGE_HEADERS }));
+  const late = async (url) => (new URL(url).pathname === '/api/health' ? healthy({ status: 'ok', commit: ++asked >= 2 ? C : 'b'.repeat(40), halt: { ...NO_HALT, site: true }, login: LOGIN }) : new URL(url).pathname === '/api/health/data' ? data() : new Response(HTML, { headers: PAGE_HEADERS }));
   const waited = [];
   assert.equal(await waitFor('https://x.example', C, { waitMs: 0, tries: 3, fetchFn: late, log: (l) => waited.push(l) }), null);
   assert.deepEqual(waited, ['1 回め：/api/health の版が違う（bbbbbbb）', `載せた先が、版 ${C.slice(0, 7)} で答えた（2 回め）。`, '止める切り替えが、入っている（site）。止めたままでよいかを、確かめる（DK-0065）。', DATA_OK]);
@@ -193,6 +194,50 @@ test('合ったあとに、止める切り替えの知らせを出す。知ら�
   const old = async () => healthy({ status: 'ok', commit: 'b'.repeat(40), halt: { ...NO_HALT, site: true } });
   assert.match(await waitFor('https://x.example', C, { waitMs: 0, tries: 2, fetchFn: old, log: (l) => lines.push(l), actions: true }), /版が違う/);
   assert.deepEqual(lines, ['1 回め：/api/health の版が違う（bbbbbbb）', '2 回め：/api/health の版が違う（bbbbbbb）']);
+});
+
+test('ログインの秘密の今を、知らせに直す：そろっていれば、知らせない。まだ無ければ notice、決めた書き方でない・欄の形が違えば warning', () => {
+  const of = (epoch, gate) => ({ epoch: { state: epoch, value: null }, gate: { state: gate } });
+  assert.equal(loginNote(LOGIN), null);
+  assert.equal(loginNote(of('ready', 'ready')), null);
+  const TAIL = '。そろうまで、ログインか、入口の鍵が、効かない（DK-0069・DK-0070）。';
+  assert.deepEqual(loginNote(of('missing', 'ready')), { level: 'notice', text: `ログインの秘密が、そろっていない（SESSION_EPOCH：まだ無い）${TAIL}` });
+  assert.deepEqual(loginNote(of('ready', 'missing')), { level: 'notice', text: `ログインの秘密が、そろっていない（GATE_KEY：まだ無い）${TAIL}` });
+  assert.deepEqual(loginNote(of('missing', 'missing')), { level: 'notice', text: `ログインの秘密が、そろっていない（SESSION_EPOCH：まだ無い・GATE_KEY：まだ無い）${TAIL}` });
+  assert.deepEqual(loginNote(of('unreadable', 'ready')), { level: 'warning', text: `ログインの秘密が、そろっていない（SESSION_EPOCH：決めた書き方でない）${TAIL}` });
+  assert.deepEqual(loginNote(of('ready', 'unreadable')), { level: 'warning', text: `ログインの秘密が、そろっていない（GATE_KEY：決めた書き方でない）${TAIL}` });
+  assert.deepEqual(loginNote(of('missing', 'unreadable')), { level: 'warning', text: `ログインの秘密が、そろっていない（SESSION_EPOCH：まだ無い・GATE_KEY：決めた書き方でない）${TAIL}` });
+  // 欄が、決めた形でない（前の版の答え・知らない様子の名前・載せた先が書いた字）
+  const SHAPELESS = { level: 'warning', text: '/api/health の login が、決めた形でない（ログインの秘密の今が、分からない）。' };
+  for (const login of [undefined, null, 'ready', [], {}, { epoch: { state: 'ready' } }, { gate: { state: 'ready' } }, of('ready', 'open'), of('::error::x', 'ready'), of(1, 'ready'), of(['ready'], 'ready'), { epoch: 'ready', gate: 'ready' }]) {
+    assert.deepEqual(loginNote(login), SHAPELESS, JSON.stringify(login));
+  }
+  // 載せた先の答えの中の字（ログインの代の値も）は、文に出ない
+  for (const login of [of('missing', 'ready'), of('::error::planted', 'ready'), { epoch: { state: 'unreadable', value: '::error::planted' }, gate: { state: 'ready', value: 'planted' } }, { epoch: { state: 'missing', value: '2026-12-19' }, gate: { state: 'ready' } }]) {
+    assert.doesNotMatch(loginNote(login).text, /planted|::|2026/);
+  }
+});
+
+test('合ったあとに、ログインの秘密の知らせを出す（止める切り替えの知らせのあと、共有のデータの行の前）。知らせがあっても、止めない', async () => {
+  const run = async (body, actions) => {
+    const lines = [];
+    const result = await waitFor('https://x.example', C, { waitMs: 0, tries: 2, fetchFn: site({ health: healthy({ status: 'ok', commit: C, halt: NO_HALT, ...body }) }), log: (l) => lines.push(l), ...(actions === undefined ? {} : { actions }) });
+    return { result, lines };
+  };
+  const answered = `載せた先が、版 ${C.slice(0, 7)} で答えた（1 回め）。`;
+  const MISSING = 'ログインの秘密が、そろっていない（SESSION_EPOCH：まだ無い・GATE_KEY：まだ無い）。そろうまで、ログインか、入口の鍵が、効かない（DK-0069・DK-0070）。';
+  const none = { epoch: { state: 'missing', value: null }, gate: { state: 'missing' } };
+  assert.deepEqual(await run({ login: LOGIN }), { result: null, lines: [answered, DATA_OK] });
+  assert.deepEqual(await run({ login: none }), { result: null, lines: [answered, MISSING, DATA_OK] });
+  assert.deepEqual(await run({ login: none }, true), { result: null, lines: [answered, `::notice::${MISSING}`, DATA_OK] });
+  assert.match((await run({ login: { ...none, gate: { state: 'unreadable' } } }, true)).lines[1], /^::warning::ログインの秘密が、そろっていない/);
+  assert.deepEqual(await run({}, true), { result: null, lines: [answered, '::warning::/api/health の login が、決めた形でない（ログインの秘密の今が、分からない）。', DATA_OK] });
+  // 止める切り替えの知らせと、両方あるときの並び
+  assert.deepEqual((await run({ halt: { ...NO_HALT, site: true }, login: none })).lines, [answered, '止める切り替えが、入っている（site）。止めたままでよいかを、確かめる（DK-0065）。', MISSING, DATA_OK]);
+  // 道具としても、0 で終わる
+  const out = [];
+  assert.equal(await main(['--commit', C, '--url', 'https://x.example'], { env: {}, fetchFn: site({ health: healthy({ status: 'ok', commit: C, halt: NO_HALT, login: none }) }), tries: 1, waitMs: 0, log: (l) => out.push(l), error: (l) => out.push(`error ${l}`) }), 0);
+  assert.deepEqual(out, [answered, MISSING, DATA_OK]);
 });
 
 test('共有のデータ（D1）の口：表の版つきで答えれば、通る。形や状態が違えば、理由つきで止める（DK-0068）', async () => {
@@ -253,7 +298,7 @@ test('道具：止める切り替えが入っていても、0 で終わる。注
   const run = async (env, halt) => {
     const out = [];
     const err = [];
-    const code = await main(['--commit', C, '--url', 'https://x.example'], { env, fetchFn: site({ health: healthy({ status: 'ok', commit: C, halt }) }), tries: 1, waitMs: 0, log: (l) => out.push(l), error: (l) => err.push(l) });
+    const code = await main(['--commit', C, '--url', 'https://x.example'], { env, fetchFn: site({ health: healthy({ status: 'ok', commit: C, halt, login: LOGIN }) }), tries: 1, waitMs: 0, log: (l) => out.push(l), error: (l) => err.push(l) });
     return { code, out, err };
   };
   const unreadable = { all: true, site: false, later: false, features: [], readable: false };

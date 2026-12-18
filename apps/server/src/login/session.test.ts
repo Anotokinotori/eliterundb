@@ -1,0 +1,334 @@
+import { env } from 'cloudflare:test';
+import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { migrate, type SharedDb } from '../shared/db.ts';
+import { CLEARED_COOKIE, endSession, readEpoch, readSession, SESSION_COOKIE, SESSION_MS, sessionCookie, signedIn, startSession, tokenOf } from './session.ts';
+
+// ログインの確かめ（DK-0069）。共有のデータは、試験の実行環境の D1（手元の入れ物）。
+
+const db: SharedDb = env.DB;
+const EPOCH = '2026-01-01';
+const NOW = 1_800_000_000_000;
+
+/** 形の合った、作り物の合言葉（1字を、43 回）。 */
+const fake = (letter: string) => letter.repeat(43);
+
+/** 試験の側で、別に計算した、合言葉のハッシュ。 */
+async function hashed(token: string): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function addAccount(id: string, admittedAt: number | null = null): Promise<void> {
+  await db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES (?, ?, ?, ?)`).bind(id, `discord-${id}`, NOW - 1000, admittedAt).run();
+}
+
+type Row = { token_hash: string; account_id: string; epoch: string; created_at: number; expires_at: number };
+const rows = async () => (await db.prepare(`SELECT token_hash, account_id, epoch, created_at, expires_at FROM sessions ORDER BY created_at, account_id`).all<Row>()).results;
+
+/** 触ると落ちる、共有のデータ（読まないことを見る）。 */
+const untouchable: SharedDb = {
+  prepare: () => {
+    throw new Error('must not be used');
+  },
+  batch: () => {
+    throw new Error('must not be used');
+  },
+};
+
+beforeAll(async () => {
+  await migrate(db);
+});
+
+beforeEach(async () => {
+  // アカウントを消すと、ログインも消える（外部キー）。
+  await db.prepare(`DELETE FROM accounts`).run();
+});
+
+describe('クッキーから、合言葉を読む（tokenOf）', () => {
+  const T = fake('a');
+
+  test('ログインのクッキーが、1つあって、形が合えば、その値', () => {
+    const headers = [`${SESSION_COOKIE}=${T}`, `other=1; ${SESSION_COOKIE}=${T}`, `${SESSION_COOKIE}=${T}; other=1`, `a=1;${SESSION_COOKIE}=${T};b=2`, `  ${SESSION_COOKIE} = ${T}  ; x=y`, `flag; ${SESSION_COOKIE}=${T}`];
+    for (const header of headers) expect(tokenOf(header), header).toBe(T);
+    // 使える字の全部（英数字・`-`・`_`）。
+    const all = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    for (let at = 0; at < all.length; at += 43) {
+      const token = all.slice(at, at + 43).padEnd(43, 'A');
+      expect(tokenOf(`${SESSION_COOKIE}=${token}`), token).toBe(token);
+    }
+  });
+
+  test('ヘッダーが無い・空・ほかのクッキーだけなら、null', () => {
+    for (const header of [null, undefined, '', ';', 'other=1', `session=${T}`, `other=${T}`]) expect(tokenOf(header), String(header)).toBeNull();
+  });
+
+  test('名前が、1字でも違えば、読まない（大文字と小文字も、見る）', () => {
+    const names = ['session', '__Secure-session', '__host-session', '__HOST-SESSION', `x${SESSION_COOKIE}`, `${SESSION_COOKIE}2`, `${SESSION_COOKIE}s`, '__Host-sessio', '__Host_session', `"${SESSION_COOKIE}"`];
+    for (const name of names) expect(tokenOf(`${name}=${T}`), name).toBeNull();
+  });
+
+  test('値の形が違えば、null（長さ・使えない字・引用符・空）', () => {
+    const values = ['', 'a', T.slice(1), `${T}a`, `${T}=`, `"${T}"`, `${T.slice(1)}+`, `${T.slice(1)}/`, `${T.slice(1)}.`, `${T.slice(1)}%`, `${T.slice(2)}=a`, `${T.slice(1)} a`, `${T.slice(1)}あ`, `${T.slice(1)}\n`];
+    for (const value of values) expect(tokenOf(`${SESSION_COOKIE}=${value}`), JSON.stringify(value)).toBeNull();
+  });
+
+  test('同じ名前のクッキーが、2つ以上あれば、null（同じ値でも・片方の形が違っても・どの順でも）', () => {
+    const U = fake('b');
+    const headers = [
+      `${SESSION_COOKIE}=${T}; ${SESSION_COOKIE}=${T}`,
+      `${SESSION_COOKIE}=${T}; ${SESSION_COOKIE}=${U}`,
+      `${SESSION_COOKIE}=${T}; x=1; ${SESSION_COOKIE}=${U}`,
+      `${SESSION_COOKIE}=bad; ${SESSION_COOKIE}=${T}`,
+      `${SESSION_COOKIE}=${T}; ${SESSION_COOKIE}=bad`,
+      `${SESSION_COOKIE}=; ${SESSION_COOKIE}=${T}`,
+      `${SESSION_COOKIE}=${T}; ${SESSION_COOKIE}=`,
+      `${SESSION_COOKIE}=${T};${SESSION_COOKIE}=${U};${SESSION_COOKIE}=${T}`,
+    ];
+    for (const header of headers) expect(tokenOf(header), header).toBeNull();
+  });
+});
+
+describe('ログインの代を読む（readEpoch）', () => {
+  test('日付の形（と、12 字までの続き）なら、読める。前後の空白は、落とす。全角は、もとの字として読む', () => {
+    const ready: readonly [string, string][] = [
+      ['2026-12-19', '2026-12-19'],
+      ['2026-12-19-2', '2026-12-19-2'],
+      ['2026-12-19T12:34', '2026-12-19T12:34'],
+      ['2026-12-19.b', '2026-12-19.b'],
+      ['2026-12-19abcdefghijkl', '2026-12-19abcdefghijkl'],
+      ['  2026-12-19\n', '2026-12-19'],
+      ['２０２６－１２－１９', '2026-12-19'],
+      ['2026-12-19\u3000', '2026-12-19'],
+      ['0000-00-00', '0000-00-00'],
+    ];
+    for (const [value, epoch] of ready) expect(readEpoch({ SESSION_EPOCH: value }), JSON.stringify(value)).toStrictEqual({ state: 'ready', epoch });
+  });
+
+  test('無ければ、missing。どちらも、代は null', () => {
+    expect(readEpoch(undefined)).toStrictEqual({ state: 'missing', epoch: null });
+    expect(readEpoch({})).toStrictEqual({ state: 'missing', epoch: null });
+    expect(readEpoch({ SESSION_EPOCH: undefined })).toStrictEqual({ state: 'missing', epoch: null });
+  });
+
+  test('決めた書き方でなければ、unreadable（空・日付でない・続きが長い・間に空白・使えない字・文字でない値）', () => {
+    const bad: readonly unknown[] = [
+      '',
+      ' ',
+      'off',
+      '1',
+      'a',
+      '2026-12-1',
+      '2026-1-19',
+      '026-12-19',
+      '2026/12/19',
+      '20261219',
+      '2026-12-19abcdefghijklm',
+      '2026-12-19 2',
+      '2026-12-19_2',
+      '2026-12-19/2',
+      '2026-12-19+2',
+      '2026-12-19あ',
+      'x2026-12-19',
+      '"2026-12-19"',
+      '2026-12-19\n2026-12-20',
+      // 長音・マイナスの記号は、NFKC でも、`-` にならない。
+      '2026ー12ー19',
+      '2026−12−19',
+      null,
+      0,
+      20261219,
+      true,
+      {},
+      ['2026-12-19'],
+    ];
+    for (const value of bad) expect(readEpoch({ SESSION_EPOCH: value }), JSON.stringify(value)).toStrictEqual({ state: 'unreadable', epoch: null });
+  });
+});
+
+describe('クッキーの書き方', () => {
+  test('付けるとき：本体専用（__Host-・Secure・Path=/・Domain 無し）・ページから読めない・同じサイトからだけ・90 日', () => {
+    expect(SESSION_COOKIE).toBe('__Host-session');
+    expect(SESSION_MS).toBe(90 * 24 * 60 * 60 * 1000);
+    expect(sessionCookie(fake('a'))).toBe(`__Host-session=${fake('a')}; Max-Age=7776000; Path=/; Secure; HttpOnly; SameSite=Strict`);
+  });
+
+  test('消すとき：同じ名前・同じ決まりで、値を空にして、すぐ切らす', () => {
+    expect(CLEARED_COOKIE).toBe('__Host-session=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict');
+  });
+
+  test('付けたクッキーを、ブラウザが送り返す形（名前=値）から、同じ合言葉が読める', () => {
+    const pair = sessionCookie(fake('c')).split(';')[0] ?? '';
+    expect(tokenOf(pair)).toBe(fake('c'));
+    expect(tokenOf(CLEARED_COOKIE.split(';')[0] ?? '')).toBeNull();
+  });
+});
+
+describe('ログインを作る・確かめる・消す', () => {
+  test('作る：合言葉は、43 字で、毎回違う。共有のデータには、ハッシュ・アカウント・代・作った時刻・切れる時刻だけ', async () => {
+    await addAccount('acc-1');
+    const first = await startSession(db, 'acc-1', EPOCH, NOW);
+    const second = await startSession(db, 'acc-1', EPOCH, NOW + 1);
+    expect(first).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(second).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(second).not.toBe(first);
+    expect(await rows()).toStrictEqual([
+      { token_hash: await hashed(first), account_id: 'acc-1', epoch: EPOCH, created_at: NOW, expires_at: NOW + SESSION_MS },
+      { token_hash: await hashed(second), account_id: 'acc-1', epoch: EPOCH, created_at: NOW + 1, expires_at: NOW + 1 + SESSION_MS },
+    ]);
+    // 合言葉そのものは、どの表にも、無い。
+    expect(JSON.stringify(await rows())).not.toContain(first);
+    expect(JSON.stringify((await db.prepare(`SELECT * FROM accounts`).all()).results)).not.toContain(first);
+  });
+
+  test('合言葉は、でたらめ（100 個作って、重ならない。同じ字ばかりでも、ない）', async () => {
+    await addAccount('acc-1');
+    const tokens = new Set<string>();
+    for (let i = 0; i < 100; i++) tokens.add(await startSession(db, 'acc-1', EPOCH, NOW + i));
+    expect(tokens.size).toBe(100);
+    for (const token of tokens) expect(new Set(token).size, token).toBeGreaterThan(8);
+  });
+
+  test('確かめる：合えば、アカウントの番号と、入室を許可されているか', async () => {
+    await addAccount('acc-1');
+    await addAccount('acc-2', NOW - 5);
+    const one = await startSession(db, 'acc-1', EPOCH, NOW);
+    const two = await startSession(db, 'acc-2', EPOCH, NOW);
+    expect(await readSession(db, one, EPOCH, NOW)).toStrictEqual({ id: 'acc-1', admitted: false });
+    expect(await readSession(db, two, EPOCH, NOW)).toStrictEqual({ id: 'acc-2', admitted: true });
+    // 入室の許可は、確かめるたびに、今の値を読む（許可・取り消しが、すぐ効く）。
+    await db.prepare(`UPDATE accounts SET admitted_at = ? WHERE id = ?`).bind(NOW, 'acc-1').run();
+    await db.prepare(`UPDATE accounts SET admitted_at = NULL WHERE id = ?`).bind('acc-2').run();
+    expect(await readSession(db, one, EPOCH, NOW)).toStrictEqual({ id: 'acc-1', admitted: true });
+    expect(await readSession(db, two, EPOCH, NOW)).toStrictEqual({ id: 'acc-2', admitted: false });
+  });
+
+  test('確かめる：知らない合言葉・ハッシュそのものを出したときは、null', async () => {
+    await addAccount('acc-1');
+    const token = await startSession(db, 'acc-1', EPOCH, NOW);
+    expect(await readSession(db, fake('z'), EPOCH, NOW)).toBeNull();
+    // 共有のデータを読めた人が、ハッシュを、合言葉として出しても、通らない。
+    expect(await readSession(db, await hashed(token), EPOCH, NOW)).toBeNull();
+    expect(await readSession(db, token, EPOCH, NOW)).not.toBeNull();
+  });
+
+  test('確かめる：切れる時刻の、手前まで通る。その時刻からは、null', async () => {
+    await addAccount('acc-1');
+    const token = await startSession(db, 'acc-1', EPOCH, NOW);
+    expect(await readSession(db, token, EPOCH, NOW + SESSION_MS - 1)).not.toBeNull();
+    expect(await readSession(db, token, EPOCH, NOW + SESSION_MS)).toBeNull();
+    expect(await readSession(db, token, EPOCH, NOW + SESSION_MS + 1)).toBeNull();
+    // 使っても、延びない。
+    expect((await rows())[0]?.expires_at).toBe(NOW + SESSION_MS);
+  });
+
+  test('確かめる：作ったときの代と、今の代が違えば、null（代を変えると、全員分が切れる。戻すと、また通る）', async () => {
+    await addAccount('acc-1');
+    await addAccount('acc-2', NOW);
+    const before = [await startSession(db, 'acc-1', EPOCH, NOW), await startSession(db, 'acc-2', EPOCH, NOW)];
+    for (const token of before) {
+      expect(await readSession(db, token, '2026-01-02', NOW)).toBeNull();
+      expect(await readSession(db, token, `${EPOCH}-2`, NOW)).toBeNull();
+      expect(await readSession(db, token, '', NOW)).toBeNull();
+    }
+    // 新しい代で作ったログインは、通る。共有のデータは、代を変えただけでは、書き換わらない。
+    const after = await startSession(db, 'acc-1', '2026-01-02', NOW);
+    expect(await readSession(db, after, '2026-01-02', NOW)).toStrictEqual({ id: 'acc-1', admitted: false });
+    expect(await readSession(db, after, EPOCH, NOW)).toBeNull();
+    expect((await rows()).map((row) => row.epoch)).toStrictEqual([EPOCH, '2026-01-02', EPOCH]);
+    for (const token of before) expect(await readSession(db, token, EPOCH, NOW)).not.toBeNull();
+  });
+
+  test('消す：そのログインだけが、消える。知らない合言葉では、何も消えない', async () => {
+    await addAccount('acc-1');
+    await addAccount('acc-2');
+    const mine = await startSession(db, 'acc-1', EPOCH, NOW);
+    const other = await startSession(db, 'acc-1', EPOCH, NOW + 1);
+    const theirs = await startSession(db, 'acc-2', EPOCH, NOW + 2);
+    await endSession(db, fake('z'));
+    expect(await rows()).toHaveLength(3);
+    await endSession(db, mine);
+    expect(await readSession(db, mine, EPOCH, NOW + 3)).toBeNull();
+    expect(await readSession(db, other, EPOCH, NOW + 3)).toStrictEqual({ id: 'acc-1', admitted: false });
+    expect(await readSession(db, theirs, EPOCH, NOW + 3)).toStrictEqual({ id: 'acc-2', admitted: false });
+    expect((await rows()).map((row) => row.token_hash)).toStrictEqual([await hashed(other), await hashed(theirs)]);
+    // もう一度消しても、何も起きない。
+    await endSession(db, mine);
+    expect(await rows()).toHaveLength(2);
+  });
+
+  test('作るときに、そのアカウントの、切れたログインだけを、掃除する（切れていないもの・ほかのアカウントのものは、残す）', async () => {
+    await addAccount('acc-1');
+    await addAccount('acc-2');
+    const old = await startSession(db, 'acc-1', EPOCH, NOW);
+    const live = await startSession(db, 'acc-1', EPOCH, NOW + 10);
+    const theirs = await startSession(db, 'acc-2', EPOCH, NOW);
+    // `old` と `theirs` が、ちょうど切れる時刻に、acc-1 が、ログインする。
+    const fresh = await startSession(db, 'acc-1', EPOCH, NOW + SESSION_MS);
+    expect((await rows()).map((row) => row.token_hash).sort()).toStrictEqual([await hashed(live), await hashed(theirs), await hashed(fresh)].sort());
+    expect(await readSession(db, old, EPOCH, NOW)).toBeNull();
+  });
+
+  test('アカウントの無い番号では、作れない（投げる）。掃除も、戻る', async () => {
+    await addAccount('acc-1');
+    await startSession(db, 'acc-1', EPOCH, NOW);
+    await expect(startSession(db, 'acc-nope', EPOCH, NOW)).rejects.toThrow();
+    expect(await rows()).toHaveLength(1);
+    // 取引は、1つ：あとの文（入れる）が落ちれば、先の文（掃除）も、戻る。
+    const twice: SharedDb = {
+      prepare: (sql) => db.prepare(sql.startsWith('INSERT INTO sessions') ? `INSERT INTO sessions (token_hash, account_id, epoch, created_at, expires_at) VALUES (NULL, ?2, ?3, ?4, ?5 + length(?1))` : sql),
+      batch: (statements) => db.batch(statements),
+    };
+    await expect(startSession(twice, 'acc-1', EPOCH, NOW + SESSION_MS)).rejects.toThrow();
+    expect(await rows()).toHaveLength(1);
+  });
+
+  test('アカウントを消すと、そのログインも消える（ほかのアカウントのものは、残る）', async () => {
+    await addAccount('acc-1');
+    await addAccount('acc-2');
+    const gone = await startSession(db, 'acc-1', EPOCH, NOW);
+    const kept = await startSession(db, 'acc-2', EPOCH, NOW);
+    await db.prepare(`DELETE FROM accounts WHERE id = ?`).bind('acc-1').run();
+    expect(await readSession(db, gone, EPOCH, NOW)).toBeNull();
+    expect(await readSession(db, kept, EPOCH, NOW)).toStrictEqual({ id: 'acc-2', admitted: false });
+    expect((await rows()).map((row) => row.account_id)).toStrictEqual(['acc-2']);
+  });
+});
+
+describe('要求の主（signedIn）', () => {
+  const cookieOf = (token: string) => `${SESSION_COOKIE}=${token}`;
+
+  test('ログインしていれば、そのアカウント', async () => {
+    await addAccount('acc-1', NOW);
+    const token = await startSession(db, 'acc-1', EPOCH, NOW);
+    expect(await signedIn({ DB: db, SESSION_EPOCH: EPOCH }, cookieOf(token), NOW)).toStrictEqual({ id: 'acc-1', admitted: true });
+    expect(await signedIn({ DB: db, SESSION_EPOCH: EPOCH }, `x=1; ${cookieOf(token)}`, NOW + SESSION_MS - 1)).toStrictEqual({ id: 'acc-1', admitted: true });
+    // 切れた・代が違う・知らない合言葉は、null。
+    expect(await signedIn({ DB: db, SESSION_EPOCH: EPOCH }, cookieOf(token), NOW + SESSION_MS)).toBeNull();
+    expect(await signedIn({ DB: db, SESSION_EPOCH: '2026-01-02' }, cookieOf(token), NOW)).toBeNull();
+    expect(await signedIn({ DB: db, SESSION_EPOCH: EPOCH }, cookieOf(fake('z')), NOW)).toBeNull();
+  });
+
+  test('クッキーが無い・形が違う・2つあるときは、共有のデータを読まずに、null', async () => {
+    const T = fake('a');
+    for (const cookie of [null, undefined, '', 'other=1', cookieOf('short'), `${cookieOf(T)}; ${cookieOf(T)}`]) {
+      expect(await signedIn({ DB: untouchable, SESSION_EPOCH: EPOCH }, cookie, NOW), String(cookie)).toBeNull();
+      expect(await signedIn({ SESSION_EPOCH: EPOCH }, cookie, NOW), String(cookie)).toBeNull();
+    }
+  });
+
+  test('代が、無い・読めないときは、形の合ったクッキーがあっても、共有のデータを読まずに、null（だれも、ログインしていない扱い）', async () => {
+    await addAccount('acc-1');
+    const token = await startSession(db, 'acc-1', EPOCH, NOW);
+    for (const epoch of [undefined, '', 'nope', '2026-12-1', 0, null]) {
+      expect(await signedIn({ DB: untouchable, SESSION_EPOCH: epoch }, cookieOf(token), NOW), String(epoch)).toBeNull();
+    }
+    expect(await signedIn({ DB: untouchable }, cookieOf(token), NOW)).toBeNull();
+    expect(await signedIn(undefined, cookieOf(token), NOW)).toBeNull();
+  });
+
+  test('確かめられないとき（共有のデータの縛りが無い・読めない）は、投げる（null にしない）', async () => {
+    const cookie = cookieOf(fake('a'));
+    await expect(signedIn({ SESSION_EPOCH: EPOCH }, cookie, NOW)).rejects.toThrow('shared data is not bound');
+    await expect(signedIn({ DB: untouchable, SESSION_EPOCH: EPOCH }, cookie, NOW)).rejects.toThrow('must not be used');
+  });
+});

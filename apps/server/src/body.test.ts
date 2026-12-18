@@ -211,7 +211,7 @@ describe('本文の形を確かめる（body）', () => {
   const schema = z.object({ name: z.string().max(8), count: z.number().int().default(1) });
   const LIMIT = 64;
   const ran: unknown[] = [];
-  const app = new Hono<{ Bindings: Bindings }>().post('/items/:id', entry({ feature: 'health' }), body(schema, LIMIT), (c) => {
+  const app = new Hono<{ Bindings: Bindings }>().post('/items/:id', entry({ feature: 'health', who: 'anyone' }), body(schema, LIMIT), (c) => {
     // 道の中の型：確かめたあとの値・Worker に渡される値・道の中の変数。
     expectTypeOf(c.req.valid('json')).toEqualTypeOf<{ name: string; count: number }>();
     expectTypeOf(c.env).toEqualTypeOf<Bindings>();
@@ -299,7 +299,7 @@ describe('形の確かめが投げたとき（body）', () => {
   function appOf(schema: z.ZodType<object>) {
     const ran: unknown[] = [];
     const app = new Hono()
-      .post('/x', entry({ feature: 'health' }), body(schema, 4_000_000), (c) => {
+      .post('/x', entry({ feature: 'health', who: 'anyone' }), body(schema, 4_000_000), (c) => {
         ran.push(c.req.valid('json'));
         return c.json({ ran: true });
       })
@@ -353,7 +353,7 @@ describe('形の確かめが投げたとき（body）', () => {
     const app = new Hono()
       .post(
         '/x',
-        entry({ feature: 'health' }),
+        entry({ feature: 'health', who: 'anyone' }),
         async (c, next) => {
           await c.req.raw.text();
           await next();

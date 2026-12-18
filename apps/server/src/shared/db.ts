@@ -31,8 +31,25 @@ export type SharedBindings = {
 /** 表の直し、1つ分。SQL の文を、1つずつ。 */
 export type Migration = readonly string[];
 
-/** 表の直しの一覧。今は、まだ無い（表は、それを使う機能の作業で足す）。 */
-export const MIGRATIONS: readonly Migration[] = [];
+/**
+ * 表の直しの一覧。表は、それを使う機能の作業で足す。
+ * - 時刻の列は、1970 年からのミリ秒（`Date.now()` の数）。
+ * - 前からある表を指す外部キーは、`REFERENCES 表 (主キーの列) ON DELETE CASCADE` の形だけ（指された行を消すと、指す行も消える。
+ *   前の版のコードが、指された行を、消せなくならない）。指される主キーの値は、書き換えない。
+ * - 共有のデータを書くコードは、`REPLACE` を使わない（重なった行を、消してから入れるので、その行を指す行が、一緒に消える。
+ *   重なったら書き換える形は、`ON CONFLICT … DO UPDATE`）。試験が、コードを読んで留める（apps/server/scripts/sql.test.mjs）。
+ */
+export const MIGRATIONS: readonly Migration[] = [
+  // 版 1：アカウントと、ログイン（DK-0069）。
+  // - accounts：1人に、1行。`id` は、でたらめな番号（Discord の番号を付け替えても、変わらない）。`admitted_at` は、入室を許可した時刻
+  //   （許可していなければ、NULL）。
+  // - sessions：ログイン1つに、1行。持つのは、合言葉そのものでなく、そのハッシュ。`epoch` は、作ったときの、ログインの代。
+  [
+    `CREATE TABLE accounts (id TEXT NOT NULL PRIMARY KEY, discord_id TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, admitted_at INTEGER) STRICT`,
+    `CREATE TABLE sessions (token_hash TEXT NOT NULL PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE, epoch TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL) STRICT`,
+    `CREATE INDEX sessions_account ON sessions (account_id)`,
+  ],
+];
 
 const CREATE_VERSIONS = `CREATE TABLE IF NOT EXISTS schema_versions (version INTEGER PRIMARY KEY) STRICT`;
 const READ_VERSION = `SELECT MAX(version) AS version FROM schema_versions`;

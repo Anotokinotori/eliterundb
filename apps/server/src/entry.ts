@@ -1,23 +1,33 @@
 // 道の入口（DK-0064）。API の道は、どれも、最初に `entry` を通す（通していない道があると、試験が止まる。api.test.ts）。
 //
 // - 道は、機能の名前を名乗る（数える・止めるときの単位。@eliterundb/api-contract の features.ts）。
+// - 道は、通す相手（`who`）を名乗る（login/admit.ts。DK-0070）。書かないと、型の確かめで止まる。
 // - 止める切り替え（halt.ts。DK-0065）が入っていれば、断る。送り元の確かめより、先に見る。
 // - 要求1つにつき、1点を数える（usage.ts。DK-0066）。入口が断ったときも、道が落ちたときも、数える。
 // - 送り元を確かめる（SEC-DEC-0018 の2）。自分の画面から送られた要求だけを、通す。
+// - ログインと、入室を確かめる（login/session.ts。DK-0069）。`who` が `anyone` の道では、ログインを読まない。
+//   ほかの道では、確かめたアカウントを、道に渡す（`c.var.account`）。確かめられないとき（共有のデータが読めない）は、
+//   落ちたときの断りを返す（通さない。SEC-DEC-0014 の8）。見る順は、止める切り替え → 送り元 → ログインと入室。
 // - 読むだけの方法（GET・HEAD）の道は、何も変えない（変える道を、読むだけの方法で作らない）。
 //   読むだけの方法は、送り元を言わない要求（前のブラウザ・ブラウザでない道具・本人がアドレスを開いた）も、通すため。
 //   別なのは、共有のデータの表の直しだけ（shared/db.ts。DK-0068）。どの道が最初に使っても、当たる。
 //   当たるのは、コードが持つ直しで、だれが起こしても、結果は同じ（要求の中身は、使わない）。
-import { type ApiFeature, REFUSALS } from '@eliterundb/api-contract';
+import { type ApiFeature, ENTRANCE, type EntranceMode, REFUSALS } from '@eliterundb/api-contract';
+import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { type HaltBindings, haltedAs, haltOf, type Open } from './halt.ts';
-import { refusal } from './refuse.ts';
+import { refusedAs, type Who } from './login/admit.ts';
+import { type Account, type SessionBindings, signedIn } from './login/session.ts';
+import { failure, failureOf, refusal, reportFailure } from './refuse.ts';
+import type { SharedBindings } from './shared/db.ts';
 import { count, resultOf, type UsageBindings, type UsageResult } from './usage.ts';
 
 /** 道が、入口で名乗るもの。`open` と `later` は、一緒に名乗れない（型が止める）。 */
-export type Entry = {
+export type Entry<W extends Who = Who> = {
   /** この道の機能の名前。 */
   readonly feature: ApiFeature;
+  /** この道が、通す相手（login/admit.ts の表）。 */
+  readonly who: W;
 } & (
   | {
       /** 止める切り替えが入っていても、答える範囲。書かなければ、`all` でも、`site` でも、止まる。 */
@@ -31,49 +41,81 @@ export type Entry = {
     }
 );
 
+/**
+ * 入口が、道に渡すもの。`who` が `anyone` の道には、何も渡さない。
+ * `reader` の道には、関所が無いとき、ログインしていない人も来る（null）。`signed-in` と `member` の道では、いつも、アカウント。
+ */
+export type EntryVariables<W extends Who> = W extends 'anyone' ? object : { account: W extends 'reader' ? Account | null : Account };
+
+/** Worker に渡される値のうち、入口が使う分。 */
+export type EntryBindings = HaltBindings & UsageBindings & SharedBindings & SessionBindings;
+
 const DECLARED = new WeakMap<object, Entry>();
 
 /** 入口を通った要求（数えるのは、入口。無い道の受け止めと、Worker の入口が、重ねて数えないために、見る）。 */
 const ENTERED = new WeakSet<Request>();
 
-/** 道の入口。道の、最初に置く。 */
-export function entry(declared: Entry) {
-  const gate = createMiddleware<{ Bindings: HaltBindings & UsageBindings }>(async (c, next) => {
-    const started = Date.now();
-    ENTERED.add(c.req.raw);
-    // 数えるのは、ここを出る所の、1か所だけ（どこから出ても、1点。断る所を足しても、数え忘れない）。
-    // 途中で落ちたときは、初めの値（failed・500）のまま、数える。待った時間は、道へ渡したあとだけ、測る。
-    let result: UsageResult = 'failed';
-    let status: number = REFUSALS.failed;
-    let handed = false;
-    try {
-      const halted = haltedAs(haltOf(c.env), declared);
-      if (halted !== null) {
-        result = 'halted';
-        status = REFUSALS[halted];
-        return refusal(halted);
+/** 道の入口を、関所の形を決めて、作る（試験は、形ごとに作る）。 */
+export function entryFor(mode: EntranceMode) {
+  return function entry<const W extends Who>(declared: Entry<W>) {
+    const gate = createMiddleware<{ Bindings: EntryBindings; Variables: EntryVariables<W> }>(async (c, next) => {
+      const started = Date.now();
+      ENTERED.add(c.req.raw);
+      // 数えるのは、ここを出る所の、1か所だけ（どこから出ても、1点。断る所を足しても、数え忘れない）。
+      // 途中で落ちたときは、初めの値（failed・500）のまま、数える。待った時間は、道へ渡したあとだけ、測る。
+      let result: UsageResult = 'failed';
+      let status: number = REFUSALS.failed;
+      let handed = false;
+      try {
+        const halted = haltedAs(haltOf(c.env), declared);
+        if (halted !== null) {
+          result = 'halted';
+          status = REFUSALS[halted];
+          return refusal(halted);
+        }
+        const sent = { origin: c.req.header('origin') ?? null, site: c.req.header('sec-fetch-site') ?? null };
+        if (!fromOwnPage(c.req.method, c.req.url, sent)) {
+          result = 'refused';
+          status = REFUSALS['cross-origin'];
+          return refusal('cross-origin');
+        }
+        if (declared.who !== 'anyone') {
+          let account: Account | null;
+          try {
+            account = await signedIn(c.env, c.req.header('cookie'), started);
+          } catch (error) {
+            // 確かめられない。通さない（ログインが切れた、とも答えない）。結果は、初めの値（failed）のまま。
+            reportFailure(error);
+            status = REFUSALS[failureOf(error)];
+            return failure(error, started);
+          }
+          const refused = refusedAs(mode, declared.who, account);
+          if (refused !== null) {
+            result = 'refused';
+            status = REFUSALS[refused];
+            return refusal(refused);
+          }
+          (c as unknown as Context<{ Variables: { account: Account | null } }>).set('account', account);
+        }
+        handed = true;
+        await next();
+        // 道が Error を投げたときは、落ちたときの受け止めの答えが置かれて、ここへ、ふつうに戻る（`c.error` が付く）。
+        // そのときの結果は、受け止めの答えの番号によらず、`failed`（番号は、受け止めの答えのもの）。
+        // Error でない値を投げたときは、投げたまま、ここを飛ばす（答えは、Worker の入口が作る。状態 500）。
+        // 道が、答えを置かなかったときも、番号は 500（そのあと、振り分けが、落ちたときの受け止めへ回す）。
+        if (c.finalized) status = c.res.status;
+        if (c.error === undefined) result = resultOf(status);
+      } finally {
+        count(c.env, declared.feature, result, status, handed ? Math.max(0, Date.now() - started) : 0);
       }
-      const sent = { origin: c.req.header('origin') ?? null, site: c.req.header('sec-fetch-site') ?? null };
-      if (!fromOwnPage(c.req.method, c.req.url, sent)) {
-        result = 'refused';
-        status = REFUSALS['cross-origin'];
-        return refusal('cross-origin');
-      }
-      handed = true;
-      await next();
-      // 道が Error を投げたときは、落ちたときの受け止めの答えが置かれて、ここへ、ふつうに戻る（`c.error` が付く）。
-      // そのときの結果は、受け止めの答えの番号によらず、`failed`（番号は、受け止めの答えのもの）。
-      // Error でない値を投げたときは、投げたまま、ここを飛ばす（答えは、Worker の入口が作る。状態 500）。
-      // 道が、答えを置かなかったときも、番号は 500（そのあと、振り分けが、落ちたときの受け止めへ回す）。
-      if (c.finalized) status = c.res.status;
-      if (c.error === undefined) result = resultOf(status);
-    } finally {
-      count(c.env, declared.feature, result, status, handed ? Math.max(0, Date.now() - started) : 0);
-    }
-  });
-  DECLARED.set(gate, declared);
-  return gate;
+    });
+    DECLARED.set(gate, declared);
+    return gate;
+  };
 }
+
+/** 道の入口。道の、最初に置く。関所の形は、今のもの（@eliterundb/api-contract の `ENTRANCE`）。 */
+export const entry = entryFor(ENTRANCE);
 
 /** その要求が、道の入口を通ったか（通った要求は、入口が、1点を数える）。 */
 export function passedEntry(request: Request): boolean {

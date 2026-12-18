@@ -9,8 +9,32 @@ const tables = async () =>
   (await db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name`).all<{ name: string }>()).results.map((row) => row.name);
 const versions = async () => (await db.prepare(`SELECT version FROM schema_versions ORDER BY version`).all<{ version: number }>()).results.map((row) => row.version);
 
+/**
+ * 表を、全部消す。指す表（外部キーを持つ表）に行があると、指された表は、先には消せない。消せるものから消して、無くなるまで回す。
+ */
+async function dropAll(): Promise<void> {
+  for (let left = await tables(); left.length > 0; left = await tables()) {
+    let dropped = 0;
+    for (const name of left) {
+      try {
+        await db.prepare(`DROP TABLE "${name}"`).run();
+        dropped++;
+      } catch {
+        // 次の回りで、もう一度。
+      }
+    }
+    if (dropped === 0) throw new Error(`cannot drop: ${left.join(', ')}`);
+  }
+}
+
+/**
+ * D1 に、何百回も送る試験の、時間切れ（ミリ秒）。手元では 1 秒かからないが、CI では、0.7〜4.9 秒とばらつき、既定の 5 秒で、
+ * 1回、時間切れになった（DK-0068）。確かめる中身は、時間によらないので、ばらつきの、いちばん遅い値の、6 倍ほどを取る。
+ */
+const D1_HEAVY_MS = 30_000;
+
 beforeEach(async () => {
-  for (const name of await tables()) await db.prepare(`DROP TABLE "${name}"`).run();
+  await dropAll();
 });
 
 const V1: Migration = [`CREATE TABLE a (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT`];
@@ -150,7 +174,7 @@ describe('表の直しを当てる（migrate）', () => {
     expect(await migrate(overtaken([V1, V2]), [V1, V2, V3])).toBe(3);
     expect(await versions()).toStrictEqual([1, 2, 3]);
     // 相手が、こちらの知らない先まで当てていても、そのまま。
-    for (const name of await tables()) await db.prepare(`DROP TABLE "${name}"`).run();
+    await dropAll();
     expect(await migrate(overtaken([V1, V2, V3]), [V1])).toBe(3);
     expect(await versions()).toStrictEqual([1, 2, 3]);
   });
@@ -297,8 +321,10 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
 
   /**
    * 直し1つ分が、足すだけの形か（前の版のコードが、直したあとの表で、読み書きできる。入っている中身によって、落ちない）。
-   * - 表を作る（`STRICT`）。外の表を指す外部キーは、書かない（前の版のコードが、指された行を、消せなくなる）。
-   *   同じ直しで作った表と、自分を指すものは、書ける。
+   * - 表を作る（`STRICT`）。同じ直しで作った表と、自分を指す外部キーは、書ける。
+   *   前からある表を指す外部キーは、`REFERENCES 表 (列) ON DELETE CASCADE` の形だけ（列の決まりの、最後に書く）。
+   *   ほかの形（消したときの動きを、書かない・`RESTRICT`・`SET NULL` など）は、前の版のコードが、指された行を、消せなくなりうる。
+   *   指す先が、その表の主キーであることは、文の形からは見えないので、下の試験が、D1 に当てて見る。
    * - 索引を作る。重なりを許さない索引（`UNIQUE`）は、同じ直しで作った表にだけ（前からある表に付けると、前の版のコードの
    *   書き込みが、断られうる。入っている中身によっては、直しそのものが、落ちる）。
    * - 列を足す。型と、その型に合う、決まった値の `DEFAULT` だけ（下の `DEFAULTS`）。`NOT NULL` は、空でない `DEFAULT` と
@@ -312,8 +338,11 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       const table = /^CREATE TABLE (?!IF )(\w+) \((.+)\) STRICT$/s.exec(statement);
       if (table !== null) {
         const [, name = '', body = ''] = table;
-        const targets = [...body.matchAll(/\breferences\b\s*(\w*)/gi)].map((found) => found[1] ?? '');
-        if (targets.some((target) => target !== name && !created.has(target))) return false;
+        for (const found of body.matchAll(/\breferences\b\s*(\w*)/gi)) {
+          const target = found[1] ?? '';
+          if (target === name || created.has(target)) continue;
+          if (!/^REFERENCES \w+ \(\w+\) ON DELETE CASCADE(?=\s*(?:,|$))/.test(body.slice(found.index))) return false;
+        }
         created.add(name);
         continue;
       }
@@ -341,6 +370,15 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
   ];
   /** `NOT NULL` なのに、空でない `DEFAULT` の無い、足す列（D1 での落ち方は、型と合わない `DEFAULT` と、同じ）。 */
   const UNFILLED: readonly string[] = [`TEXT NOT NULL`, `BLOB NOT NULL`, `INTEGER NOT NULL DEFAULT NULL`];
+  /** 前からある表 `a` を指す外部キーのうち、前の版のコードが、指された行を、消せなくなる形（列の型のあと）。 */
+  const UNSAFE_KEYS: readonly string[] = [
+    `REFERENCES a (id)`,
+    `REFERENCES a (id) ON DELETE NO ACTION`,
+    `REFERENCES a (id) ON DELETE RESTRICT`,
+    `NOT NULL REFERENCES a (id) ON DELETE SET NULL`,
+    `NOT NULL REFERENCES a (id) ON DELETE SET DEFAULT`,
+    `REFERENCES a (id) ON UPDATE CASCADE`,
+  ];
 
   test('見方が、足すだけの直しを通す', () => {
     const fine: readonly Migration[] = [
@@ -352,6 +390,11 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       // 重なりを許さない索引と、外部キーは、同じ直しで作った表になら、書ける（自分を指すものも）。
       [`CREATE TABLE p (id INTEGER PRIMARY KEY, name TEXT NOT NULL) STRICT`, `CREATE UNIQUE INDEX p_name ON p (name)`, `CREATE TABLE c (id INTEGER PRIMARY KEY, p_id INTEGER NOT NULL REFERENCES p (id), up INTEGER REFERENCES c (id)) STRICT`],
       [`CREATE INDEX a_two ON a (body, id)`],
+      // 前からある表を指す外部キーは、消したときに、一緒に消える形だけ。
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER NOT NULL REFERENCES a (id) ON DELETE CASCADE) STRICT`],
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a (id) ON DELETE CASCADE, note TEXT) STRICT`, `CREATE INDEX c_a ON c (a_id)`],
+      [`CREATE TABLE c (\n  id INTEGER PRIMARY KEY,\n  a_id INTEGER NOT NULL REFERENCES a (id) ON DELETE CASCADE,\n  b_id INTEGER NOT NULL REFERENCES b (id) ON DELETE CASCADE\n) STRICT`],
+      [`CREATE TABLE p (id INTEGER PRIMARY KEY) STRICT`, `CREATE TABLE c (id INTEGER PRIMARY KEY, p_id INTEGER REFERENCES p (id), a_id INTEGER REFERENCES a (id) ON DELETE CASCADE) STRICT`],
       [`ALTER TABLE a ADD COLUMN n INTEGER DEFAULT 0`, `ALTER TABLE a ADD COLUMN s TEXT DEFAULT ''`, `ALTER TABLE a ADD COLUMN r REAL DEFAULT -1.5`, `ALTER TABLE a ADD COLUMN z BLOB DEFAULT NULL`],
       [`ALTER TABLE a ADD COLUMN f INTEGER NOT NULL DEFAULT 0`, `ALTER TABLE a ADD COLUMN t TEXT NOT NULL DEFAULT ''`],
     ];
@@ -399,13 +442,26 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       ...MISMATCHED.map((tail): Migration => [`ALTER TABLE a ADD COLUMN m ${tail}`]),
       [`ALTER TABLE a ADD COLUMN m TEXT DEFAULT 1`],
       [`ALTER TABLE a ADD COLUMN m BLOB DEFAULT x'00'`],
-      // 前からある表を指す外部キー（前の版のコードが、指された行を、消せなくなる）。書き方を変えても、通さない。
+      // 前からある表を指す外部キーで、決めた形（`REFERENCES 表 (列) ON DELETE CASCADE`）でないもの（前の版のコードが、指された行を、
+      // 消せなくなりうる。D1 に当てた結果は、下の試験）。書き方を変えても、通さない。
       [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a (id)) STRICT`],
       [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER references a (id)) STRICT`],
       [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER, FOREIGN KEY (a_id) REFERENCES a (id)) STRICT`],
       [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES "a" (id)) STRICT`],
       [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES\n a (id)) STRICT`],
       [`CREATE TABLE c (id INTEGER PRIMARY KEY, n_id INTEGER REFERENCES n (id)) STRICT`, NEW],
+      ...UNSAFE_KEYS.map((tail): Migration => [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER ${tail}) STRICT`]),
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a (id) ON DELETE SET NULL) STRICT`],
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a (id) ON DELETE CASCADE ON UPDATE CASCADE) STRICT`],
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a (id) ON UPDATE CASCADE ON DELETE CASCADE) STRICT`],
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a (id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED) STRICT`],
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a (id) ON DELETE CASCADE NOT NULL) STRICT`],
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a ON DELETE CASCADE) STRICT`],
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a (id, body) ON DELETE CASCADE) STRICT`],
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a (id) on delete cascade) STRICT`],
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a (id)  ON DELETE CASCADE) STRICT`],
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a (id) ON DELETE CASCADE, b_id INTEGER REFERENCES b (id)) STRICT`],
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, b_id INTEGER REFERENCES b (id), a_id INTEGER REFERENCES a (id) ON DELETE CASCADE) STRICT`],
       // 通る文と並べても、1つでも合わなければ、通さない。
       [NEW, `DROP TABLE a`],
     ];
@@ -417,7 +473,7 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
    * どこで落ちたか（`alter`：直しそのもの。`insert`：当たったあとの書き込み）か、どちらも通った（`ok`）かを返す。
    */
   const tryOn = async (statement: string, filled: boolean): Promise<'ok' | 'alter' | 'insert'> => {
-    for (const name of await tables()) await db.prepare(`DROP TABLE "${name}"`).run();
+    await dropAll();
     await db.prepare(`CREATE TABLE a (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT`).run();
     if (filled) await db.prepare(`INSERT INTO a (id, body) VALUES (1, 'old')`).run();
     try {
@@ -433,7 +489,7 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
     return 'ok';
   };
 
-  test('見方が通す、列を足す形は、D1 でも、行のある表に当たり、前の版のコードの書き込みが通る（空の表でも）', async () => {
+  test('見方が通す、列を足す形は、D1 でも、行のある表に当たり、前の版のコードの書き込みが通る（空の表でも）', { timeout: D1_HEAVY_MS }, async () => {
     const samples: Readonly<Record<string, readonly string[]>> = {
       INTEGER: ['0', '-1', '999999999999999'],
       REAL: ['0', '-1.5', '999999999999999.999999999999999'],
@@ -456,12 +512,134 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
   // 型と合わない `DEFAULT` と、空でない `DEFAULT` の無い `NOT NULL` が、あぶない理由：空の表（作り物のデータの環境）では、直しが通り、
   // 行のある表（本番）で、初めて落ちる。
   // 空の表に当たったあとは、前の版のコードの書き込みが、断られる。D1 の動きが変わって、ここが落ちたら、見方と、記録（DK-0068）を読み直す。
-  test('型と合わない `DEFAULT` と、空でない `DEFAULT` の無い `NOT NULL` は、見方が通さない（D1 では、行のある表で直しが落ち、空の表では、当たったあとの書き込みが落ちる）', async () => {
+  test('型と合わない `DEFAULT` と、空でない `DEFAULT` の無い `NOT NULL` は、見方が通さない（D1 では、行のある表で直しが落ち、空の表では、当たったあとの書き込みが落ちる）', { timeout: D1_HEAVY_MS }, async () => {
     for (const tail of [...MISMATCHED, ...UNFILLED]) {
       const statement = `ALTER TABLE a ADD COLUMN m ${tail}`;
       expect(additive([statement]), statement).toBe(false);
       expect([await tryOn(statement, true), await tryOn(statement, false)], statement).toStrictEqual(['alter', 'insert']);
     }
+  });
+
+  /**
+   * 前からある表 `a`（行あり）を指す表 `c` を足して、D1 に当てて見る。`column` は、`c` の、指す列の決まり（列の型のあと）。
+   * `c` に、`a` の行を指す行を入れてから、前の版のコードの書き込み（`a` に、入れる・書き換える・消す）を試す。
+   * 返すのは、それぞれが通ったかと、消した行を指していた行・ほかの行が、残っているか。
+   */
+  const tryKey = async (column: string) => {
+    await dropAll();
+    await db.prepare(`CREATE TABLE a (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT`).run();
+    await db.prepare(`INSERT INTO a (id, body) VALUES (1, 'old'), (2, 'other')`).run();
+    await db.prepare(`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER ${column}) STRICT`).run();
+    const passes = async (sql: string): Promise<boolean> => {
+      try {
+        await db.prepare(sql).run();
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const child = await passes(`INSERT INTO c (id, a_id) VALUES (1, 1), (2, 2)`);
+    const insert = await passes(`INSERT INTO a (id, body) VALUES (3, 'new')`);
+    const update = await passes(`UPDATE a SET body = 'changed' WHERE id = 1`);
+    const remove = await passes(`DELETE FROM a WHERE id = 1`);
+    const left = (await db.prepare(`SELECT a_id FROM c ORDER BY a_id`).all<{ a_id: number | null }>()).results.map((row) => row.a_id);
+    return { child, insert, update, remove, left };
+  };
+
+  test('見方が通す、前からある表を指す外部キーは、D1 でも、前の版のコードが、指された表に、入れる・書き換える・消す、のどれも通る。消すと、指す行も消える', { timeout: D1_HEAVY_MS }, async () => {
+    for (const column of [`REFERENCES a (id) ON DELETE CASCADE`, `NOT NULL REFERENCES a (id) ON DELETE CASCADE`]) {
+      expect(additive([`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER ${column}) STRICT`]), column).toBe(true);
+      expect(await tryKey(column), column).toStrictEqual({ child: true, insert: true, update: true, remove: true, left: [2] });
+    }
+  });
+
+  // 決めた形でない外部キーが、あぶない理由：直しは通り、前の版のコードが、指された行を消すところで、初めて落ちる。
+  // D1 の動きが変わって、ここが落ちたら、見方と、記録（DK-0068）を読み直す。
+  test('見方が通さない、前からある表を指す外部キーは、D1 では、前の版のコードが、指された行を、消せない（入れる・書き換えるは、通る）', { timeout: D1_HEAVY_MS }, async () => {
+    for (const column of UNSAFE_KEYS) {
+      expect(additive([`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER ${column}) STRICT`]), column).toBe(false);
+      expect(await tryKey(column), column).toStrictEqual({ child: true, insert: true, update: true, remove: false, left: [1, 2] });
+    }
+  });
+
+  test('`REPLACE` は、重なった行を、消してから入れるので、その行を指す行が、一緒に消える（共有のデータを書くコードでは、使わない）。`ON CONFLICT … DO UPDATE` なら、残る', async () => {
+    const setUp = async () => {
+      await dropAll();
+      await db.prepare(`CREATE TABLE a (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT`).run();
+      await db.prepare(`INSERT INTO a (id, body) VALUES (1, 'old')`).run();
+      await db.prepare(`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER NOT NULL REFERENCES a (id) ON DELETE CASCADE) STRICT`).run();
+      await db.prepare(`INSERT INTO c (id, a_id) VALUES (1, 1)`).run();
+    };
+    const state = async () => ({
+      a: (await db.prepare(`SELECT body FROM a WHERE id = 1`).first<{ body: string }>())?.body,
+      c: (await db.prepare(`SELECT COUNT(*) AS n FROM c`).first<{ n: number }>())?.n,
+    });
+    for (const [sql, kept] of [
+      [`INSERT OR REPLACE INTO a (id, body) VALUES (1, 'new')`, 0],
+      [`REPLACE INTO a (id, body) VALUES (1, 'new')`, 0],
+      [`INSERT INTO a (id, body) VALUES (1, 'new') ON CONFLICT (id) DO UPDATE SET body = excluded.body`, 1],
+      [`UPDATE a SET body = 'new' WHERE id = 1`, 1],
+    ] as const) {
+      await setUp();
+      await db.prepare(sql).run();
+      expect(await state(), sql).toStrictEqual({ a: 'new', c: kept });
+    }
+  });
+
+  /**
+   * 直しの一覧を、空の入れ物に当てて、外部キーを、表の定義から読む（D1 の PRAGMA）。
+   * `keys` は、見つけた外部キー（「指す表.列 → 指される表.列 消したときの動き」）。`problems` は、そのうち、決まりに合わないもの：
+   * - 指す先が、その表の、1列だけの主キーでない（合わないと、D1 は、指された表への書き込みを、どれも断る）。
+   * - 前の直しで作った表を指すのに、消したときの動きが `CASCADE` でない（文の形の見方と、同じ決まり。両方で見る）。
+   */
+  const keysOf = async (migrations: readonly Migration[]) => {
+    await dropAll();
+    const madeAt = new Map<string, number>();
+    for (const [index, migration] of migrations.entries()) {
+      for (const statement of migration) {
+        const made = /^CREATE TABLE (\w+) /.exec(statement)?.[1];
+        if (made !== undefined) madeAt.set(made, index);
+      }
+    }
+    await migrate(db, migrations);
+    const keys: string[] = [];
+    const problems: string[] = [];
+    for (const child of (await tables()).filter((name) => name !== 'schema_versions')) {
+      const found = (await db.prepare(`PRAGMA foreign_key_list(${child})`).all<{ table: string; from: string; to: string | null; on_delete: string }>()).results;
+      for (const key of found) {
+        const text = `${child}.${key.from} → ${key.table}.${String(key.to)} ${key.on_delete}`;
+        keys.push(text);
+        const primary = (await db.prepare(`PRAGMA table_info(${key.table})`).all<{ name: string; pk: number }>()).results.filter((column) => column.pk > 0).map((column) => column.name);
+        const earlier = (madeAt.get(key.table) ?? -1) < (madeAt.get(child) ?? -1);
+        if (primary.length !== 1 || primary[0] !== key.to || (earlier && key.on_delete !== 'CASCADE')) problems.push(text);
+      }
+    }
+    return { keys: keys.sort(), problems: problems.sort() };
+  };
+
+  test('指す先が、主キーでない外部キーは、文の形の見方は通すが、D1 では、指す行を入れられず、前の版のコードが、指された列を書き換えられず、行も消せない。表の定義を読む確かめが、見つける', { timeout: D1_HEAVY_MS }, async () => {
+    const column = `REFERENCES a (body) ON DELETE CASCADE`;
+    const OLD: Migration = [`CREATE TABLE a (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT`];
+    const added: Migration = [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER ${column}) STRICT`];
+    expect(additive(added)).toBe(true);
+    expect(await tryKey(column)).toStrictEqual({ child: false, insert: true, update: false, remove: false, left: [] });
+    expect(await keysOf([OLD, added])).toStrictEqual({ keys: ['c.a_id → a.body CASCADE'], problems: ['c.a_id → a.body CASCADE'] });
+    // 同じ確かめが、決めた形は通し、ほかの合わない形（主キーが2列の表を指す・前からある表を、消したときの動きなしで指す）を、見つける。
+    expect(await keysOf([OLD, [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a (id) ON DELETE CASCADE) STRICT`]])).toStrictEqual({ keys: ['c.a_id → a.id CASCADE'], problems: [] });
+    expect((await keysOf([OLD, [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a (id))`]])).problems).toStrictEqual(['c.a_id → a.id NO ACTION']);
+    expect((await keysOf([[`CREATE TABLE p (x INTEGER, y INTEGER, PRIMARY KEY (x, y)) STRICT`, `CREATE TABLE c (id INTEGER PRIMARY KEY, x INTEGER REFERENCES p (x)) STRICT`]])).problems).toStrictEqual(['c.x → p.x NO ACTION']);
+    // 同じ直しで作る表どうし（と、自分）は、消したときの動きを、問わない。
+    expect(await keysOf([[`CREATE TABLE p (id INTEGER PRIMARY KEY) STRICT`, `CREATE TABLE c (id INTEGER PRIMARY KEY, p_id INTEGER REFERENCES p (id), up INTEGER REFERENCES c (id)) STRICT`]])).toStrictEqual({
+      keys: ['c.p_id → p.id NO ACTION', 'c.up → c.id NO ACTION'],
+      problems: [],
+    });
+  });
+
+  test('一覧の外部キーは、どれも、指す先が、その表の、1列の主キー。前の直しで作った表を指すものは、消したときに、一緒に消える（D1 に当てて、表の定義を読む）', async () => {
+    const { keys, problems } = await keysOf(MIGRATIONS);
+    expect(problems).toStrictEqual([]);
+    // 見ている外部キー（足したら、ここで見える）。
+    expect(keys).toStrictEqual(['sessions.account_id → accounts.id CASCADE']);
   });
 
   /** 足すだけの形でない直しを、入れるとき：版の番号と、理由を、ここに書く（Dev_knowledge にも書く）。 */
@@ -485,7 +663,13 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
    * 留めるのは、うっかりの書き換えまで。一覧と、ここの、前からある行を、一緒に変える差分は、試験では見分けられない
    * （レビューで止める。DK-0068）。
    */
-  const APPLIED: readonly Migration[] = [];
+  const APPLIED: readonly Migration[] = [
+    [
+      `CREATE TABLE accounts (id TEXT NOT NULL PRIMARY KEY, discord_id TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, admitted_at INTEGER) STRICT`,
+      `CREATE TABLE sessions (token_hash TEXT NOT NULL PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE, epoch TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL) STRICT`,
+      `CREATE INDEX sessions_account ON sessions (account_id)`,
+    ],
+  ];
 
   test('済んだ直しは、書き換えない（一覧が、写しと、同じ）', () => {
     expect(MIGRATIONS).toStrictEqual(APPLIED);
@@ -494,7 +678,7 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
   test('一覧の全部を、空の入れ物に当てられる。途中のどの版からでも、最後まで進める', async () => {
     expect(await migrate(db, MIGRATIONS)).toBe(MIGRATIONS.length);
     for (let from = 0; from <= MIGRATIONS.length; from++) {
-      for (const name of await tables()) await db.prepare(`DROP TABLE "${name}"`).run();
+      await dropAll();
       expect(await migrate(db, MIGRATIONS.slice(0, from)), `版 ${from} から`).toBe(from);
       expect(await migrate(db, MIGRATIONS), `版 ${from} から`).toBe(MIGRATIONS.length);
     }
