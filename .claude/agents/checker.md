@@ -1,7 +1,7 @@
 ---
 name: checker
 description: 書いたAIとは別の文脈で、変更を確かめる。コードのレビュー、実際に動かす確かめ、決定の振り分けと Dev_knowledge の監査。指摘を返すだけで、書き換えない。DEV-DEC-0051@r6 の5・DEV-DEC-0055。
-model: opus
+model: claude-opus-5-5
 effort: xhigh
 disallowedTools: Agent
 ---

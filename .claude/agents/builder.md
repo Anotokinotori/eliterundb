@@ -1,7 +1,7 @@
 ---
 name: builder
 description: 親（進行管理）のAIが任せた作業（Issue か、その一部）を書く。実装と、記録の書き直し。どの作業を任せるかは DEV-DEC-0051@r6 の4・DK-0024。
-model: opus
+model: claude-opus-5-5
 effort: xhigh
 disallowedTools: Agent
 ---
