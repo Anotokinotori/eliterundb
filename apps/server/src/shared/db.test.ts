@@ -280,13 +280,28 @@ describe('共有のデータの入口（sharedData）', () => {
 
 describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
   /**
+   * 足す列の、型ごとの、書いてよい `DEFAULT` の値の形（`NULL` のほかに）。`STRICT` の表は、型と合わない値を、断る
+   * （行のある表では、直しそのものが落ち、空の表では、当たったあと、前の版のコードの書き込みが落ちる）。
+   * 整数の部分は、15 桁まで（長い整数は、小数として読まれて、整数の列と合わなくなる）。`BLOB` は、値の `DEFAULT` を書かない。
+   */
+  const WHOLE = String.raw`-?\d{1,15}`;
+  const NUMBER = String.raw`${WHOLE}(?:\.\d+)?`;
+  const STRING = `'[^']*'`;
+  const DEFAULTS: Readonly<Record<string, string | null>> = { INTEGER: WHOLE, REAL: NUMBER, TEXT: STRING, ANY: `${NUMBER}|${STRING}`, BLOB: null };
+  const COLUMN = new RegExp(
+    `^ALTER TABLE \\w+ ADD COLUMN \\w+ (?:${Object.entries(DEFAULTS)
+      .map(([type, value]) => (value === null ? `${type}(?: DEFAULT NULL)?` : `${type}(?:(?: NOT NULL)? DEFAULT (?:${value})| DEFAULT NULL)?`))
+      .join('|')})$`,
+  );
+
+  /**
    * 直し1つ分が、足すだけの形か（前の版のコードが、直したあとの表で、読み書きできる。入っている中身によって、落ちない）。
    * - 表を作る（`STRICT`）。外の表を指す外部キーは、書かない（前の版のコードが、指された行を、消せなくなる）。
    *   同じ直しで作った表と、自分を指すものは、書ける。
    * - 索引を作る。重なりを許さない索引（`UNIQUE`）は、同じ直しで作った表にだけ（前からある表に付けると、前の版のコードの
    *   書き込みが、断られうる。入っている中身によっては、直しそのものが、落ちる）。
-   * - 列を足す。型と、決まった値の `DEFAULT` だけ。`NOT NULL` は、空でない `DEFAULT` と一緒のときだけ（前の版のコードの
-   *   書き込みには、その値が入る）。`CHECK`・`REFERENCES`・`UNIQUE` を付けない。
+   * - 列を足す。型と、その型に合う、決まった値の `DEFAULT` だけ（下の `DEFAULTS`）。`NOT NULL` は、空でない `DEFAULT` と
+   *   一緒のときだけ（前の版のコードの書き込みには、その値が入る）。`CHECK`・`REFERENCES`・`UNIQUE` を付けない。
    * - `IF NOT EXISTS` を付けない。1つの文字列に、文は1つ。名前を、引用符で囲まない。版の表に、触らない。
    */
   const additive = (migration: Migration): boolean => {
@@ -306,11 +321,23 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
         if (index[1] !== undefined && !created.has(index[2] ?? '')) return false;
         continue;
       }
-      if (/^ALTER TABLE \w+ ADD COLUMN \w+ (?:TEXT|INTEGER|REAL|BLOB|ANY)(?: NOT NULL DEFAULT (?:-?\d+(?:\.\d+)?|'[^']*')| DEFAULT (?:NULL|-?\d+(?:\.\d+)?|'[^']*'))?$/.test(statement)) continue;
+      if (COLUMN.test(statement)) continue;
       return false;
     }
     return true;
   };
+
+  /** 型と合わない `DEFAULT` の付いた、足す列（`ADD COLUMN 名前` のあと）。 */
+  const MISMATCHED: readonly string[] = [
+    `INTEGER DEFAULT 'x'`,
+    `INTEGER NOT NULL DEFAULT 'x'`,
+    `INTEGER DEFAULT 1.5`,
+    `INTEGER DEFAULT 12345678901234567890`,
+    `REAL DEFAULT 'x'`,
+    `BLOB DEFAULT 'x'`,
+    `BLOB DEFAULT 0`,
+    `BLOB NOT NULL DEFAULT ''`,
+  ];
 
   test('見方が、足すだけの直しを通す', () => {
     const fine: readonly Migration[] = [
@@ -365,6 +392,10 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       [`ALTER TABLE a ADD COLUMN u TEXT UNIQUE`],
       [`ALTER TABLE a ADD COLUMN t TEXT DEFAULT (datetime('now'))`],
       [`ALTER TABLE a ADD COLUMN t`],
+      // 型と合わない `DEFAULT`（D1 に当てた結果は、下の試験）。文字の列に、数（害は無いが、形を、型ごとに1つにする）。バイトの列に、値（書かない、と決めた）。
+      ...MISMATCHED.map((tail): Migration => [`ALTER TABLE a ADD COLUMN m ${tail}`]),
+      [`ALTER TABLE a ADD COLUMN m TEXT DEFAULT 1`],
+      [`ALTER TABLE a ADD COLUMN m BLOB DEFAULT x'00'`],
       // 前からある表を指す外部キー（前の版のコードが、指された行を、消せなくなる）。書き方を変えても、通さない。
       [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a (id)) STRICT`],
       [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER references a (id)) STRICT`],
@@ -376,6 +407,57 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       [NEW, `DROP TABLE a`],
     ];
     for (const migration of bad) expect(additive(migration), migration.join(' | ')).toBe(false);
+  });
+
+  /**
+   * 列を足す文を、D1 に当てて見る。行のある表か、空の表に当て、そのあと、前の版のコードの書き込み（足した列を書かない）を試す。
+   * どこで落ちたか（`alter`：直しそのもの。`insert`：当たったあとの書き込み）か、どちらも通った（`ok`）かを返す。
+   */
+  const tryOn = async (statement: string, filled: boolean): Promise<'ok' | 'alter' | 'insert'> => {
+    for (const name of await tables()) await db.prepare(`DROP TABLE "${name}"`).run();
+    await db.prepare(`CREATE TABLE a (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT`).run();
+    if (filled) await db.prepare(`INSERT INTO a (id, body) VALUES (1, 'old')`).run();
+    try {
+      await db.prepare(statement).run();
+    } catch {
+      return 'alter';
+    }
+    try {
+      await db.prepare(`INSERT INTO a (id, body) VALUES (2, 'new')`).run();
+    } catch {
+      return 'insert';
+    }
+    return 'ok';
+  };
+
+  test('見方が通す、列を足す形は、D1 でも、行のある表に当たり、前の版のコードの書き込みが通る（空の表でも）', async () => {
+    const samples: Readonly<Record<string, readonly string[]>> = {
+      INTEGER: ['0', '-1', '999999999999999'],
+      REAL: ['0', '-1.5', '999999999999999.999999999999999'],
+      TEXT: [`''`, `'x'`],
+      ANY: ['0', '-1.5', `'x'`],
+      BLOB: [],
+    };
+    // 型を足したら、ここにも、見本を足す。
+    expect(Object.keys(samples).sort()).toStrictEqual(Object.keys(DEFAULTS).sort());
+    for (const [type, values] of Object.entries(samples)) {
+      const tails = ['', ' DEFAULT NULL', ...values.flatMap((value) => [` DEFAULT ${value}`, ` NOT NULL DEFAULT ${value}`])];
+      for (const tail of tails) {
+        const statement = `ALTER TABLE a ADD COLUMN c ${type}${tail}`;
+        expect(additive([statement]), statement).toBe(true);
+        expect([await tryOn(statement, true), await tryOn(statement, false)], statement).toStrictEqual(['ok', 'ok']);
+      }
+    }
+  });
+
+  // 型と合わない `DEFAULT` が、あぶない理由：空の表（作り物のデータの環境）では、直しが通り、行のある表（本番）で、初めて落ちる。
+  // 空の表に当たったあとは、前の版のコードの書き込みが、断られる。D1 の動きが変わって、ここが落ちたら、見方と、記録（DK-0068）を読み直す。
+  test('型と合わない `DEFAULT` は、見方が通さない（D1 では、行のある表で直しが落ち、空の表では、当たったあとの書き込みが落ちる）', async () => {
+    for (const tail of MISMATCHED) {
+      const statement = `ALTER TABLE a ADD COLUMN m ${tail}`;
+      expect(additive([statement]), statement).toBe(false);
+      expect([await tryOn(statement, true), await tryOn(statement, false)], statement).toStrictEqual(['alter', 'insert']);
+    }
   });
 
   /** 足すだけの形でない直しを、入れるとき：版の番号と、理由を、ここに書く（Dev_knowledge にも書く）。 */
@@ -396,6 +478,8 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
   /**
    * 済んだ直しの写し。直しを足すときは、ここにも、同じ中身を、末尾に足す。
    * 済んだ直しを、書き換えたり・並べ替えたり・消したりすると、ここと合わなくなって、落ちる（載せた先の表と、ずれる）。
+   * 留めるのは、うっかりの書き換えまで。一覧と、ここの、前からある行を、一緒に変える差分は、試験では見分けられない
+   * （レビューで止める。DK-0068）。
    */
   const APPLIED: readonly Migration[] = [];
 
