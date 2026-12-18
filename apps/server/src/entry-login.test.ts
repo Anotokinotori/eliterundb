@@ -3,7 +3,7 @@ import { env as workerEnv } from 'cloudflare:test';
 import { Hono } from 'hono';
 import { afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 import { entry, type EntryBindings, entryFor, entryOf } from './entry.ts';
-import { WHO, type Who } from './login/admit.ts';
+import { type Insider, WHO, type Who } from './login/admit.ts';
 import { type Account, SESSION_COOKIE, SESSION_MS, startSession } from './login/session.ts';
 import { failure, refusal, reportFailure } from './refuse.ts';
 import { shared, type SharedDb } from './shared/db.ts';
@@ -373,19 +373,22 @@ describe('名乗りと、道に渡る型', () => {
     expect(entryOf(entryFor('open')({ feature: 'health', who: 'member', open: 'maintenance' }))).toStrictEqual({ feature: 'health', who: 'member', open: 'maintenance' });
   });
 
-  test('道の中の型：signed-in と member は、いつも、アカウント。reader は、アカウントか null。anyone には、渡らない', () => {
+  test('道の中の型：signed-in は、アカウント。member は、関所の中に入ったアカウント。reader は、それか null。anyone には、渡らない', () => {
     new Hono<{ Bindings: EntryBindings }>()
       .get('/a', entry({ feature: 'health', who: 'signed-in' }), (c) => {
         expectTypeOf(c.var.account).toEqualTypeOf<Account>();
         expectTypeOf(c.get('account')).toEqualTypeOf<Account>();
+        // 入室の前の人も来る道のアカウントは、関所の中に入った型では、ない。
+        expectTypeOf(c.var.account).not.toExtend<Insider>();
         return c.json({});
       })
       .get('/b', entry({ feature: 'health', who: 'member' }), (c) => {
-        expectTypeOf(c.var.account).toEqualTypeOf<Account>();
+        expectTypeOf(c.var.account).toEqualTypeOf<Insider>();
+        expectTypeOf(c.get('account')).toEqualTypeOf<Insider>();
         return c.json({});
       })
       .get('/c', entry({ feature: 'health', who: 'reader' }), (c) => {
-        expectTypeOf(c.var.account).toEqualTypeOf<Account | null>();
+        expectTypeOf(c.var.account).toEqualTypeOf<Insider | null>();
         return c.json({});
       })
       .get('/d', entry({ feature: 'health', who: 'anyone' }), (c) => {
@@ -401,5 +404,21 @@ describe('名乗りと、道に渡る型', () => {
     take({ id: 'acc-x', admitted: true });
     expectTypeOf<Account['id']>().toEqualTypeOf<string>();
     expectTypeOf<Account['admitted']>().toEqualTypeOf<boolean>();
+  });
+
+  test('関所の中に入った型は、アカウントでもある。確かめたアカウントを、そのまま、関所の中に入った型としては、渡せない', () => {
+    expectTypeOf<Insider>().toExtend<Account>();
+    expectTypeOf<Account>().not.toExtend<Insider>();
+    const take = (account: Insider) => account.id;
+    const verified = { id: 'acc-x', admitted: true } as Account;
+    // @ts-expect-error 入口が、中に通した印が無い（入室を許可されていても）。
+    expect(take(verified)).toBe('acc-x');
+    // 通す相手を、型で決めずに名乗った道（4つのどれか、のまま）には、関所の中に入った型では、渡らない。
+    const who = 'member' as Who;
+    new Hono<{ Bindings: EntryBindings }>().get('/e', entry({ feature: 'health', who }), (c) => {
+      // @ts-expect-error どの相手か、型で分からない道では、アカウントを、読めない。
+      const account: unknown = c.var.account;
+      return c.json({ account: account === undefined });
+    });
   });
 });

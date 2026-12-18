@@ -1,7 +1,11 @@
+import type { EntranceMode } from '@eliterundb/api-contract';
 import { newDeviceMeta, requestOf, syncResponseSchema } from '@eliterundb/sync';
 import { env } from 'cloudflare:test';
+import { Hono } from 'hono';
 import { beforeAll, beforeEach, describe, expect, expectTypeOf, test } from 'vitest';
-import { type Account, readSession, startSession } from '../login/session.ts';
+import { entry, type EntryBindings, entryFor } from '../entry.ts';
+import type { Insider } from '../login/admit.ts';
+import { type Account, readSession, SESSION_COOKIE, startSession } from '../login/session.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { type UserBindings, userStore, type UserStores } from './stores.ts';
 
@@ -9,14 +13,49 @@ import { type UserBindings, userStore, type UserStores } from './stores.ts';
 
 const db: SharedDb = env.DB;
 const EPOCH = '2026-01-01';
-const NOW = 1_800_000_000_000;
+const HERE = 'https://app.example';
+const cookieOf = (token: string) => ({ cookie: `${SESSION_COOKIE}=${token}` });
 
-/** ログインを作って、確かめたアカウントを受け取る（アカウントの型は、ログインの確かめのほかでは、作れない）。 */
-async function accountOf(id: string): Promise<Account> {
-  await db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES (?, ?, ?, ?)`).bind(id, `d-${id}`, NOW, NOW).run();
-  const account = await readSession(db, await startSession(db, id, EPOCH, NOW), EPOCH, NOW);
-  if (account === null) throw new Error('unexpected');
-  return account;
+/** アカウントと、そのログインを作る。返すのは、合言葉。 */
+async function signIn(id: string, admitted = true): Promise<string> {
+  const now = Date.now();
+  await db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES (?, ?, ?, ?)`).bind(id, `d-${id}`, now, admitted ? now : null).run();
+  return startSession(db, id, EPOCH, now);
+}
+
+/**
+ * `member` の道を通して、関所の中に入ったアカウントを受け取る（この型で渡すのは、道の入口だけ。試験でも、作らない）。
+ * 入口が断ったときは、投げる。
+ */
+async function enter(token: string, mode: EntranceMode = 'approval'): Promise<Insider> {
+  let got: Insider | undefined;
+  const app = new Hono<{ Bindings: EntryBindings }>().get('/in', entryFor(mode)({ feature: 'health', who: 'member' }), (c) => {
+    got = c.var.account;
+    return c.body(null, 204);
+  });
+  const res = await app.request(`${HERE}/in`, { headers: cookieOf(token) }, { DB: db, SESSION_EPOCH: EPOCH });
+  if (got === undefined) throw new Error(`refused: ${res.status}`);
+  return got;
+}
+
+/** 入室を許可されたアカウントを作り、関所の中に入ったアカウントとして受け取る。 */
+const insiderOf = async (id: string) => enter(await signIn(id));
+
+/** 入れ物の束の代わり。引かれた名前と、渡された番号を、書き留める。 */
+function recording() {
+  const asked: unknown[] = [];
+  const stub = { sync: async () => null };
+  const USER: UserStores = {
+    idFromName: (name) => {
+      asked.push(name);
+      return { made: name };
+    },
+    get: (id: unknown) => {
+      asked.push(id);
+      return stub;
+    },
+  };
+  return { asked, stub, USER };
 }
 
 /** 入れ物の、同期の世代の名前（入れ物ごとに、でたらめに作られる。同じ入れ物なら、同じ）。 */
@@ -37,31 +76,20 @@ beforeEach(async () => {
 
 describe('利用者ごとの入れ物への道（userStore）', () => {
   test('同じアカウントなら、同じ入れ物。違うアカウントなら、別の入れ物', async () => {
-    const one = await accountOf('acc-1');
-    const two = await accountOf('acc-2');
+    const one = await insiderOf('acc-1');
+    const two = await insiderOf('acc-2');
     const first = await epochOf(userStore(env, one));
     expect(await epochOf(userStore(env, one))).toBe(first);
     expect(await epochOf(userStore(env, two))).not.toBe(first);
     // 同じアカウントの、別のログインからでも、同じ入れ物。
-    const again = await readSession(db, await startSession(db, 'acc-1', EPOCH, NOW + 1), EPOCH, NOW + 1);
-    if (again === null) throw new Error('unexpected');
+    const again = await enter(await startSession(db, 'acc-1', EPOCH, Date.now()));
+    expect(again.id).toBe('acc-1');
     expect(await epochOf(userStore(env, again))).toBe(first);
   });
 
   test('入れ物の名前は、アカウントの番号（入室の欄・ほかの値は、使わない）', async () => {
-    const account = await accountOf('acc-1');
-    const asked: unknown[] = [];
-    const stub = { sync: async () => null };
-    const USER: UserStores = {
-      idFromName: (name) => {
-        asked.push(name);
-        return { made: name };
-      },
-      get: (id: unknown) => {
-        asked.push(id);
-        return stub;
-      },
-    };
+    const account = await insiderOf('acc-1');
+    const { asked, stub, USER } = recording();
     expect(userStore({ USER }, account)).toBe(stub);
     expect(asked).toStrictEqual(['acc-1', { made: 'acc-1' }]);
     // 本物の束でも、アカウントの番号の名前で引いた入れ物と、同じ。
@@ -69,21 +97,74 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
   });
 
   test('形に合わない本文は、null（入れ物の答えを、そのまま返す）', async () => {
-    expect(await userStore(env, await accountOf('acc-1')).sync({ nope: true })).toBeNull();
+    expect(await userStore(env, await insiderOf('acc-1')).sync({ nope: true })).toBeNull();
   });
 
   test('縛りが無ければ、投げる（確かめられないときは、通さない）', async () => {
-    const account = await accountOf('acc-1');
+    const account = await insiderOf('acc-1');
     expect(() => userStore({}, account)).toThrow('user stores are not bound');
     expect(() => userStore(undefined, account)).toThrow('user stores are not bound');
   });
 
-  test('型：受け取るのは、確かめたアカウントだけ。本物の束（Worker に渡される値）を、そのまま渡せる', () => {
+  test('入れ物を引く道（member）：関所があるあいだ、入室の前の人・ログインしていない人は、道の手前で断られ、入れ物を引かない', async () => {
+    const tokens = { pending: await signIn('acc-pending', false), admitted: await signIn('acc-admitted') };
+    const appFor = (mode: EntranceMode) =>
+      new Hono<{ Bindings: EntryBindings & UserBindings }>().get('/store', entryFor(mode)({ feature: 'health', who: 'member' }), (c) => {
+        userStore(c.env, c.var.account);
+        return c.body(null, 204);
+      });
+    const cases: readonly [EntranceMode, Record<string, string>, number, unknown[]][] = [
+      ['approval', {}, 401, []],
+      ['approval', cookieOf(tokens.pending), 403, []],
+      ['approval', cookieOf(tokens.admitted), 204, ['acc-admitted', { made: 'acc-admitted' }]],
+      ['token', cookieOf(tokens.pending), 403, []],
+      ['token', cookieOf(tokens.admitted), 204, ['acc-admitted', { made: 'acc-admitted' }]],
+      // 関所が無ければ、ログインした人は、入室の欄によらず、自分の入れ物に届く（DK-0070 の表）。
+      ['open', {}, 401, []],
+      ['open', cookieOf(tokens.pending), 204, ['acc-pending', { made: 'acc-pending' }]],
+    ];
+    for (const [mode, headers, status, expected] of cases) {
+      const { asked, USER } = recording();
+      const res = await appFor(mode).request(`${HERE}/store`, { headers }, { DB: db, SESSION_EPOCH: EPOCH, USER });
+      const name = `${mode} ${JSON.stringify(Object.keys(headers))} ${status}`;
+      expect(res.status, name).toBe(status);
+      expect(asked, name).toStrictEqual(expected);
+    }
+  });
+
+  test('型：受け取るのは、入口が、関所の中に通したアカウントだけ。本物の束（Worker に渡される値）を、そのまま渡せる', async () => {
     expectTypeOf(env).toExtend<UserBindings>();
-    expectTypeOf(userStore).parameter(1).toEqualTypeOf<Account>();
+    expectTypeOf(userStore).parameter(1).toEqualTypeOf<Insider>();
     // @ts-expect-error 番号だけ（文字）は、渡せない。
     expect(() => userStore({}, 'acc-1')).toThrow();
     // @ts-expect-error 確かめた印の無い値は、渡せない。
     expect(() => userStore({}, { id: 'acc-1', admitted: true })).toThrow();
+    // ログインを確かめただけのアカウント（入口が、中に通していない）は、入室を許可されていても、渡せない。
+    const verified: Account | null = await readSession(db, await signIn('acc-1'), EPOCH, Date.now());
+    if (verified === null) throw new Error('unexpected');
+    expect(verified).toStrictEqual({ id: 'acc-1', admitted: true });
+    // @ts-expect-error 関所の中に入った印が無い。
+    expect(() => userStore({}, verified)).toThrow('user stores are not bound');
+  });
+
+  test('型：入れ物を引けるのは、member の道と、reader の道（ログインしているとき）。signed-in の道のアカウントは、渡せない', () => {
+    // 道の中身は、動かさない（型の確かめだけ）。
+    const routes = new Hono<{ Bindings: EntryBindings & UserBindings }>()
+      .get('/member', entry({ feature: 'health', who: 'member' }), (c) => {
+        userStore(c.env, c.var.account);
+        return c.body(null);
+      })
+      .get('/reader', entry({ feature: 'health', who: 'reader' }), (c) => {
+        // @ts-expect-error ログインしていない人も来る道では、そのままは、渡せない。
+        userStore(c.env, c.var.account);
+        if (c.var.account !== null) userStore(c.env, c.var.account);
+        return c.body(null);
+      })
+      .get('/signed-in', entry({ feature: 'health', who: 'signed-in' }), (c) => {
+        // @ts-expect-error 入室の前の人も来る道のアカウントは、渡せない。
+        userStore(c.env, c.var.account);
+        return c.body(null);
+      });
+    expect(routes.routes.map((route) => route.path)).toStrictEqual(['/member', '/member', '/reader', '/reader', '/signed-in', '/signed-in']);
   });
 });

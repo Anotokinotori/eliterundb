@@ -12,8 +12,18 @@ import { CLEARED_COOKIE, SESSION_COOKIE, startSession } from './login/session.ts
 import { MIGRATIONS, shared, type SharedDb } from './shared/db.ts';
 import { NO_ROUTE, USAGE_RESULTS } from './usage.ts';
 
-// Worker の入口（wrangler.jsonc の main）を、Workers の実行環境の中で呼ぶ。
-const worker = exports.default;
+// 試験の実行環境が動かしている Worker（wrangler.jsonc の main）。受け取る縛りは、wrangler.jsonc のものと、手元の秘密の
+// ファイル（wrangler.jsonc の隣の `.dev.vars`。無ければ `.env`）のもの。手元の値で、試験の結果が変わらないように、
+// ここから呼ぶ試験は、手元の値で変わらない所だけを見る（DK-0016）。
+const running = exports.default;
+
+/** wrangler.jsonc に書いた縛りだけ（共有のデータと、数える先）。手元の秘密のファイルの値は、入れない。 */
+const BOUND: Bindings = { DB: workerEnv.DB, USAGE: workerEnv.USAGE };
+
+/** Worker の入口（index.ts）を、Workers の実行環境の中で、wrangler.jsonc に書いた縛りだけを渡して呼ぶ。 */
+const worker = {
+  fetch: (url: string, init?: RequestInit) => entrypoint.fetch(new Request(url, init) as Parameters<typeof entrypoint.fetch>[0], BOUND, createExecutionContext()),
+};
 
 /** 止める切り替えが、無いときの `halt`。 */
 const NO_HALT = { all: false, site: false, later: false, features: [], readable: true };
@@ -29,8 +39,22 @@ test('動いていることが分かる口は、決まった値を JSON で返�
   const res = await worker.fetch('http://localhost/api/health');
   expect(res.status).toBe(200);
   expect(res.headers.get('content-type')).toMatch(/^application\/json/);
-  // 手元と試験では、載せた版の番号と、止める切り替えと、ログインの秘密は渡されない。
+  // 載せた版の番号と、止める切り替えと、ログインの秘密を、渡していないとき。
   expect(await res.json()).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT, login: NO_LOGIN });
+});
+
+test('試験の実行環境が動かしている Worker（wrangler.jsonc の main）も、同じ入口に届く（手元の値で変わらない所だけを、見る）', async () => {
+  // 動いていることが分かる口は、止める切り替えが何でも、答える。答えの欄の名前と、無い道の断りは、渡された値によらない。
+  const res = await running.fetch('http://localhost/api/health');
+  expect(res.status).toBe(200);
+  expectApiHeaders(res, 'health');
+  const body: unknown = await res.json();
+  expect(body).toMatchObject({ status: 'ok' });
+  expect(Object.keys(body as object).sort()).toStrictEqual(['commit', 'halt', 'login', 'status']);
+  const none = await running.fetch('http://localhost/api/nope');
+  expect(none.status).toBe(404);
+  expect(await none.json()).toStrictEqual({ error: 'not-found' });
+  expectApiHeaders(none, 'nope');
 });
 
 test('載せた版の番号は、渡された 40桁の番号のときだけ返す', async () => {
@@ -533,6 +557,8 @@ describe('数える（DK-0066）', () => {
     expect(typeof workerEnv.USAGE.writeDataPoint).toBe('function');
     const write = vi.spyOn(workerEnv.USAGE, 'writeDataPoint');
     stopClock();
+    // 試験の実行環境が動かしている Worker を呼ぶ。見る所（状態の番号と、数えた点）は、手元の値で変わらない
+    // （動いていることが分かる口は、止める切り替えが何でも、答える。ログインを、読まない）。
     const cases: [string, RequestInit, Point][] = [
       ['/api/health', {}, point('health', 'ok', 200)],
       ['/api/health', { headers: FOREIGN }, point('health', 'refused', 403)],
@@ -541,7 +567,7 @@ describe('数える（DK-0066）', () => {
     ];
     for (const [path, init, expected] of cases) {
       write.mockClear();
-      const res = await worker.fetch(`http://localhost${path}`, init);
+      const res = await running.fetch(`http://localhost${path}`, init);
       expect(res.status, path).toBe(Number(expected.blobs[1]));
       expect(write.mock.calls, path).toStrictEqual([[expected]]);
     }
@@ -876,7 +902,7 @@ describe('ログインの今と、ログアウト（/api/session。DK-0069）', 
       expect((await call('/api/session', watching().env, { method: 'POST', headers: { ...OWN, ...cookieOf(tokens.admitted) } })).status).toBe(404);
     });
 
-    test('Worker の入口（試験の実行環境の縛りのまま）からは、ログインの代が無いので、だれでも signed-out', async () => {
+    test('wrangler.jsonc に書いた縛りだけ（ログインの代を、渡さない）では、だれでも signed-out', async () => {
       const res = await worker.fetch('http://localhost/api/session', { headers: cookieOf(tokens.admitted) });
       expect(res.status).toBe(401);
       expect(await res.json()).toStrictEqual({ error: 'signed-out' });

@@ -6,7 +6,8 @@
 // - 要求1つにつき、1点を数える（usage.ts。DK-0066）。入口が断ったときも、道が落ちたときも、数える。
 // - 送り元を確かめる（SEC-DEC-0018 の2）。自分の画面から送られた要求だけを、通す。
 // - ログインと、入室を確かめる（login/session.ts。DK-0069）。`who` が `anyone` の道では、ログインを読まない。
-//   ほかの道では、確かめたアカウントを、道に渡す（`c.var.account`）。確かめられないとき（共有のデータが読めない）は、
+//   ほかの道では、確かめたアカウントを、道に渡す（`c.var.account`）。`reader`・`member` の道には、関所の中に入った
+//   アカウントの型（`Insider`）で渡る。確かめられないとき（共有のデータが読めない）は、
 //   落ちたときの断りを返す（通さない。SEC-DEC-0014 の8）。見る順は、止める切り替え → 送り元 → ログインと入室。
 // - 読むだけの方法（GET・HEAD）の道は、何も変えない（変える道を、読むだけの方法で作らない）。
 //   読むだけの方法は、送り元を言わない要求（前のブラウザ・ブラウザでない道具・本人がアドレスを開いた）も、通すため。
@@ -16,7 +17,7 @@ import { type ApiFeature, ENTRANCE, type EntranceMode, REFUSALS } from '@eliteru
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { type HaltBindings, haltedAs, haltOf, type Open } from './halt.ts';
-import { refusedAs, type Who } from './login/admit.ts';
+import { type Insider, refusedAs, type Who } from './login/admit.ts';
 import { type Account, type SessionBindings, signedIn } from './login/session.ts';
 import { failure, failureOf, refusal, reportFailure } from './refuse.ts';
 import type { SharedBindings } from './shared/db.ts';
@@ -44,8 +45,12 @@ export type Entry<W extends Who = Who> = {
 /**
  * 入口が、道に渡すもの。`who` が `anyone` の道には、何も渡さない。
  * `reader` の道には、関所が無いとき、ログインしていない人も来る（null）。`signed-in` と `member` の道では、いつも、アカウント。
+ * `reader`・`member` の道のアカウントは、関所の中に入った型（`Insider`）。`signed-in` の道のアカウントは、その型でない
+ * （入室の前の人も来る）。
  */
-export type EntryVariables<W extends Who> = W extends 'anyone' ? object : { account: W extends 'reader' ? Account | null : Account };
+export type EntryVariables<W extends Who> = W extends 'anyone'
+  ? object
+  : { account: W extends 'reader' ? Insider | null : W extends 'member' ? Insider : Account };
 
 /** Worker に渡される値のうち、入口が使う分。 */
 export type EntryBindings = HaltBindings & UsageBindings & SharedBindings & SessionBindings;
@@ -95,6 +100,7 @@ export function entryFor(mode: EntranceMode) {
             status = REFUSALS[refused];
             return refusal(refused);
           }
+          // `reader`・`member` の道には、ここで、関所の中に入った型になる（型は、`EntryVariables`。上で、通すと決めたあと）。
           (c as unknown as Context<{ Variables: { account: Account | null } }>).set('account', account);
         }
         handed = true;
