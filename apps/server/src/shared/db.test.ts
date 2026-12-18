@@ -282,7 +282,8 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
   /**
    * 足す列の、型ごとの、書いてよい `DEFAULT` の値の形（`NULL` のほかに）。`STRICT` の表は、型と合わない値を、断る
    * （行のある表では、直しそのものが落ち、空の表では、当たったあと、前の版のコードの書き込みが落ちる）。
-   * 整数の部分は、15 桁まで（長い整数は、小数として読まれて、整数の列と合わなくなる）。`BLOB` は、値の `DEFAULT` を書かない。
+   * 整数の部分は、15 桁まで（64 ビットの整数に入らない数は、小数として読まれて、整数の列と合わなくなる。19 桁から、ありうる）。
+   * `BLOB` は、値の `DEFAULT` を書かない。
    */
   const WHOLE = String.raw`-?\d{1,15}`;
   const NUMBER = String.raw`${WHOLE}(?:\.\d+)?`;
@@ -332,12 +333,14 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
     `INTEGER DEFAULT 'x'`,
     `INTEGER NOT NULL DEFAULT 'x'`,
     `INTEGER DEFAULT 1.5`,
-    `INTEGER DEFAULT 12345678901234567890`,
+    `INTEGER DEFAULT 9223372036854775808`,
     `REAL DEFAULT 'x'`,
     `BLOB DEFAULT 'x'`,
     `BLOB DEFAULT 0`,
     `BLOB NOT NULL DEFAULT ''`,
   ];
+  /** `NOT NULL` なのに、空でない `DEFAULT` の無い、足す列（D1 での落ち方は、型と合わない `DEFAULT` と、同じ）。 */
+  const UNFILLED: readonly string[] = [`TEXT NOT NULL`, `BLOB NOT NULL`, `INTEGER NOT NULL DEFAULT NULL`];
 
   test('見方が、足すだけの直しを通す', () => {
     const fine: readonly Migration[] = [
@@ -450,10 +453,11 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
     }
   });
 
-  // 型と合わない `DEFAULT` が、あぶない理由：空の表（作り物のデータの環境）では、直しが通り、行のある表（本番）で、初めて落ちる。
+  // 型と合わない `DEFAULT` と、空でない `DEFAULT` の無い `NOT NULL` が、あぶない理由：空の表（作り物のデータの環境）では、直しが通り、
+  // 行のある表（本番）で、初めて落ちる。
   // 空の表に当たったあとは、前の版のコードの書き込みが、断られる。D1 の動きが変わって、ここが落ちたら、見方と、記録（DK-0068）を読み直す。
-  test('型と合わない `DEFAULT` は、見方が通さない（D1 では、行のある表で直しが落ち、空の表では、当たったあとの書き込みが落ちる）', async () => {
-    for (const tail of MISMATCHED) {
+  test('型と合わない `DEFAULT` と、空でない `DEFAULT` の無い `NOT NULL` は、見方が通さない（D1 では、行のある表で直しが落ち、空の表では、当たったあとの書き込みが落ちる）', async () => {
+    for (const tail of [...MISMATCHED, ...UNFILLED]) {
       const statement = `ALTER TABLE a ADD COLUMN m ${tail}`;
       expect(additive([statement]), statement).toBe(false);
       expect([await tryOn(statement, true), await tryOn(statement, false)], statement).toStrictEqual(['alter', 'insert']);
