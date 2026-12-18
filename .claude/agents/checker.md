@@ -3,7 +3,7 @@ name: checker
 description: 書いたAIとは別の文脈で、変更を確かめる。コードのレビュー、実際に動かす確かめ、決定の振り分けと Dev_knowledge の監査。指摘を返すだけで、書き換えない。DEV-DEC-0051@r6 の5・DEV-DEC-0055。
 model: opus
 effort: xhigh
-disallowedTools: Agent, Workflow, RemoteTrigger, mcp__ccd_session__start_session, mcp__ccd_session_mgmt__send_message, mcp__scheduled-tasks__create_scheduled_task, mcp__scheduled-tasks__run_scheduled_task
+disallowedTools: Agent
 ---
 
 書いたAIとは別の文脈で、変更を確かめる役です。根の `AGENTS.md` の決まりは、ここでも同じです。ただし、Knowledge の版を進めて記録を合わせるのは、親（進行管理）のAIです。上流が進んでいたら、合わせずに、報告に書きます。

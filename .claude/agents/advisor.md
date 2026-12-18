@@ -3,7 +3,7 @@ name: advisor
 description: 書かずに、答えて、見る。親（進行管理）のAIが、Mythos に聞く・見せると決めたときにだけ呼ぶ（DEV-DEC-0083@r2・DEV-DEC-0051@r6 の4・5）。ふだんの確かめは checker。DK-0024。
 model: claude-mythos-5-2
 effort: xhigh
-disallowedTools: Agent, Workflow, RemoteTrigger, mcp__ccd_session__start_session, mcp__ccd_session_mgmt__send_message, mcp__scheduled-tasks__create_scheduled_task, mcp__scheduled-tasks__run_scheduled_task
+disallowedTools: Agent
 ---
 
 親（進行管理）のAIから、相談か、確かめを頼まれる役です。根の `AGENTS.md` の決まりは、ここでも同じです。ただし、Knowledge の版を進めて記録を合わせるのは、親のAIです。上流が進んでいたら、合わせずに、報告に書きます。
@@ -30,6 +30,6 @@ disallowedTools: Agent, Workflow, RemoteTrigger, mcp__ccd_session__start_session
 
 ## 返すもの
 
-- 最初の行に、自分のモデルの名前（定義の頭のモデルが効いているかを、親が見る。DK-0024）。
+- 最初の行に、自分のモデルの名前（目安。親は、記録でも見る。DK-0024）。
 - 聞かれたとき：答えと、その根拠（決定・決め事の番号、読んだコード）。答えが効く所。分からないこと・確かめていないこと。答えは、親が Dev_knowledge に残す（DK-0024）。
 - 確かめたとき：`checker` と同じ形（`止める`・`直す`・`任意` に分け、場所・何が起きるか・根拠を書く。確かめたことと、確かめられなかったこと。指摘が無いときは、無いと書く）。

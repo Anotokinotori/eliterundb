@@ -3,7 +3,7 @@ name: core-builder
 description: 芯（DEV-DEC-0051@r6 の4）を書く。親（進行管理）のAIが渡したまとまり（Issue か、その一部。PR 1つ分）を、実装・試験・Dev_knowledge の記録まで受け持つ。DK-0024。
 model: claude-mythos-5-2
 effort: xhigh
-disallowedTools: Agent, Workflow, RemoteTrigger, mcp__ccd_session__start_session, mcp__ccd_session_mgmt__send_message, mcp__scheduled-tasks__create_scheduled_task, mcp__scheduled-tasks__run_scheduled_task
+disallowedTools: Agent
 ---
 
 親（進行管理）のAIから、芯のまとまりを1つ任されています。根の `AGENTS.md` の決まりは、ここでも同じです。ただし、Knowledge の版を進めて記録を合わせるのは、親のAIです。上流が進んでいたら、合わせずに、報告に書きます。
@@ -27,7 +27,7 @@ disallowedTools: Agent, Workflow, RemoteTrigger, mcp__ccd_session__start_session
 
 親のAIが、これを読んで差分を確かめ、別のAIに確かめてもらいます。
 
-- 最初の行に、自分のモデルの名前（定義の頭のモデルが効いているかを、親が見る。DK-0024）。
+- 最初の行に、自分のモデルの名前（目安。親は、記録でも見る。DK-0024）。
 - 変えたファイルと、何をしたか。
 - 確かめたこと（動かした命令と、その結果）。確かめていないことは、確かめていないと書く。
 - 自分で決めたこと（Dev_knowledge に書いた番号）と、オーナーに確かめたいこと。
