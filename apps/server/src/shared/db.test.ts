@@ -279,46 +279,128 @@ describe('共有のデータの入口（sharedData）', () => {
 });
 
 describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
-  /** 直しの文として、書いてよい形か。前の版のコードが、直したあとの表で動くように、足すだけにする。 */
-  const allowed = (statement: string): boolean =>
-    !statement.includes(';') &&
-    !/schema_versions/i.test(statement) &&
-    (/^CREATE TABLE (?!IF )\w+ \(.+\) STRICT$/s.test(statement) || /^CREATE (?:UNIQUE )?INDEX (?!IF )\w+ ON \w+ \(.+\)$/s.test(statement) || /^ALTER TABLE \w+ ADD COLUMN \w+ \w+(?! NOT NULL)(?: .+)?$/s.test(statement));
-
-  test('見方が、足すだけの文を通し、消す・変える・2つ並べた文・版の表に触る文を、通さない', () => {
-    for (const ok of [...V1, ...V2, ...V3, `CREATE UNIQUE INDEX a_once ON a (body, id)`, `ALTER TABLE a ADD COLUMN n INTEGER DEFAULT 0`, `CREATE TABLE t (\n  id INTEGER PRIMARY KEY\n) STRICT`]) {
-      expect(allowed(ok), ok).toBe(true);
+  /**
+   * 直し1つ分が、足すだけの形か（前の版のコードが、直したあとの表で、読み書きできる。入っている中身によって、落ちない）。
+   * - 表を作る（`STRICT`）。外の表を指す外部キーは、書かない（前の版のコードが、指された行を、消せなくなる）。
+   *   同じ直しで作った表と、自分を指すものは、書ける。
+   * - 索引を作る。重なりを許さない索引（`UNIQUE`）は、同じ直しで作った表にだけ（前からある表に付けると、前の版のコードの
+   *   書き込みが、断られうる。入っている中身によっては、直しそのものが、落ちる）。
+   * - 列を足す。型と、決まった値の `DEFAULT` だけ。`NOT NULL` は、空でない `DEFAULT` と一緒のときだけ（前の版のコードの
+   *   書き込みには、その値が入る）。`CHECK`・`REFERENCES`・`UNIQUE` を付けない。
+   * - `IF NOT EXISTS` を付けない。1つの文字列に、文は1つ。名前を、引用符で囲まない。版の表に、触らない。
+   */
+  const additive = (migration: Migration): boolean => {
+    const created = new Set<string>();
+    for (const statement of migration) {
+      if (/[;"`[\]]/.test(statement) || /schema_versions/i.test(statement)) return false;
+      const table = /^CREATE TABLE (?!IF )(\w+) \((.+)\) STRICT$/s.exec(statement);
+      if (table !== null) {
+        const [, name = '', body = ''] = table;
+        const targets = [...body.matchAll(/\breferences\b\s*(\w*)/gi)].map((found) => found[1] ?? '');
+        if (targets.some((target) => target !== name && !created.has(target))) return false;
+        created.add(name);
+        continue;
+      }
+      const index = /^CREATE (UNIQUE )?INDEX (?!IF )\w+ ON (\w+) \([\w, ]+\)$/.exec(statement);
+      if (index !== null) {
+        if (index[1] !== undefined && !created.has(index[2] ?? '')) return false;
+        continue;
+      }
+      if (/^ALTER TABLE \w+ ADD COLUMN \w+ (?:TEXT|INTEGER|REAL|BLOB|ANY)(?: NOT NULL DEFAULT (?:-?\d+(?:\.\d+)?|'[^']*')| DEFAULT (?:NULL|-?\d+(?:\.\d+)?|'[^']*'))?$/.test(statement)) continue;
+      return false;
     }
-    for (const bad of [
-      `DROP TABLE a`,
-      `DROP INDEX a_body`,
-      `ALTER TABLE a DROP COLUMN body`,
-      `ALTER TABLE a RENAME TO z`,
-      `ALTER TABLE a RENAME COLUMN body TO text`,
-      `DELETE FROM a`,
-      `UPDATE a SET body = ''`,
-      `INSERT INTO a (id, body) VALUES (1, 'x')`,
-      `CREATE TABLE a (id INTEGER PRIMARY KEY)`,
-      `CREATE TABLE IF NOT EXISTS a (id INTEGER PRIMARY KEY) STRICT`,
-      `CREATE INDEX IF NOT EXISTS a_body ON a (body)`,
-      `CREATE TABLE a (id INTEGER PRIMARY KEY) STRICT; DROP TABLE b`,
-      `CREATE TABLE a (id INTEGER PRIMARY KEY) STRICT;`,
-      `CREATE TABLE schema_versions (version INTEGER PRIMARY KEY) STRICT`,
-      `CREATE INDEX v ON schema_versions (version)`,
-      `ALTER TABLE a ADD COLUMN must TEXT NOT NULL`,
-      `create table a (id INTEGER PRIMARY KEY) STRICT`,
-      ` CREATE TABLE a (id INTEGER PRIMARY KEY) STRICT`,
-      `PRAGMA foreign_keys = OFF`,
-      ``,
-    ]) {
-      expect(allowed(bad), bad).toBe(false);
+    return true;
+  };
+
+  test('見方が、足すだけの直しを通す', () => {
+    const fine: readonly Migration[] = [
+      V1,
+      V2,
+      V3,
+      [],
+      [`CREATE TABLE t (\n  id INTEGER PRIMARY KEY,\n  body TEXT NOT NULL CHECK (length(body) < 100),\n  UNIQUE (body)\n) STRICT`],
+      // 重なりを許さない索引と、外部キーは、同じ直しで作った表になら、書ける（自分を指すものも）。
+      [`CREATE TABLE p (id INTEGER PRIMARY KEY, name TEXT NOT NULL) STRICT`, `CREATE UNIQUE INDEX p_name ON p (name)`, `CREATE TABLE c (id INTEGER PRIMARY KEY, p_id INTEGER NOT NULL REFERENCES p (id), up INTEGER REFERENCES c (id)) STRICT`],
+      [`CREATE INDEX a_two ON a (body, id)`],
+      [`ALTER TABLE a ADD COLUMN n INTEGER DEFAULT 0`, `ALTER TABLE a ADD COLUMN s TEXT DEFAULT ''`, `ALTER TABLE a ADD COLUMN r REAL DEFAULT -1.5`, `ALTER TABLE a ADD COLUMN z BLOB DEFAULT NULL`],
+      [`ALTER TABLE a ADD COLUMN f INTEGER NOT NULL DEFAULT 0`, `ALTER TABLE a ADD COLUMN t TEXT NOT NULL DEFAULT ''`],
+    ];
+    for (const migration of fine) expect(additive(migration), migration.join(' | ')).toBe(true);
+  });
+
+  test('見方が、消す・変える・縛りを足す・2つ並べた文・版の表に触る直しを、通さない', () => {
+    const NEW = `CREATE TABLE n (id INTEGER PRIMARY KEY) STRICT`;
+    const bad: readonly Migration[] = [
+      [`DROP TABLE a`],
+      [`DROP INDEX a_body`],
+      [`ALTER TABLE a DROP COLUMN body`],
+      [`ALTER TABLE a RENAME TO z`],
+      [`ALTER TABLE a RENAME COLUMN body TO text`],
+      [`DELETE FROM a`],
+      [`UPDATE a SET body = ''`],
+      [`INSERT INTO a (id, body) VALUES (1, 'x')`],
+      [`CREATE TABLE a (id INTEGER PRIMARY KEY)`],
+      [`CREATE TABLE IF NOT EXISTS a (id INTEGER PRIMARY KEY) STRICT`],
+      [`CREATE INDEX IF NOT EXISTS a_body ON a (body)`],
+      [`CREATE TABLE a (id INTEGER PRIMARY KEY) STRICT; DROP TABLE b`],
+      [`CREATE TABLE a (id INTEGER PRIMARY KEY) STRICT;`],
+      [`CREATE TABLE schema_versions (version INTEGER PRIMARY KEY) STRICT`],
+      [`CREATE INDEX v ON schema_versions (version)`],
+      [`create table a (id INTEGER PRIMARY KEY) STRICT`],
+      [` CREATE TABLE a (id INTEGER PRIMARY KEY) STRICT`],
+      [`PRAGMA foreign_keys = OFF`],
+      [``],
+      // 前からある表に、重なりを許さない索引（前の版のコードの書き込みが、断られうる）。あとで作る表でも、順が逆なら、通さない。
+      [`CREATE UNIQUE INDEX a_once ON a (body)`],
+      [`CREATE UNIQUE INDEX n_once ON n (id)`, NEW],
+      // 条件つきの索引・式の索引は、書かない（要るときは、理由と一緒に、例外に足す）。
+      [`CREATE INDEX a_some ON a (body) WHERE body <> ''`],
+      [`CREATE INDEX a_low ON a (lower(body))`],
+      // 足す列に、縛り。
+      [`ALTER TABLE a ADD COLUMN must TEXT NOT NULL`],
+      [`ALTER TABLE a ADD COLUMN must TEXT NOT NULL DEFAULT NULL`],
+      [`ALTER TABLE a ADD COLUMN must TEXT DEFAULT '' NOT NULL`],
+      [`ALTER TABLE a ADD COLUMN m TEXT CHECK (m <> '')`],
+      [`ALTER TABLE a ADD COLUMN b_id INTEGER REFERENCES b (id)`],
+      [`ALTER TABLE a ADD COLUMN u TEXT UNIQUE`],
+      [`ALTER TABLE a ADD COLUMN t TEXT DEFAULT (datetime('now'))`],
+      [`ALTER TABLE a ADD COLUMN t`],
+      // 前からある表を指す外部キー（前の版のコードが、指された行を、消せなくなる）。書き方を変えても、通さない。
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a (id)) STRICT`],
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER references a (id)) STRICT`],
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER, FOREIGN KEY (a_id) REFERENCES a (id)) STRICT`],
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES "a" (id)) STRICT`],
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES\n a (id)) STRICT`],
+      [`CREATE TABLE c (id INTEGER PRIMARY KEY, n_id INTEGER REFERENCES n (id)) STRICT`, NEW],
+      // 通る文と並べても、1つでも合わなければ、通さない。
+      [NEW, `DROP TABLE a`],
+    ];
+    for (const migration of bad) expect(additive(migration), migration.join(' | ')).toBe(false);
+  });
+
+  /** 足すだけの形でない直しを、入れるとき：版の番号と、理由を、ここに書く（Dev_knowledge にも書く）。 */
+  const EXCEPTIONS: Readonly<Record<number, string>> = {};
+
+  test('一覧の直しは、どれも、足すだけの形（ほかの形が要るときは、上の例外に、理由と一緒に書き足す）', () => {
+    for (const [index, migration] of MIGRATIONS.entries()) {
+      if (EXCEPTIONS[index + 1] !== undefined) continue;
+      expect(additive(migration), `版 ${index + 1}：${migration.join(' | ')}`).toBe(true);
+    }
+    // 例外は、ある版の番号で、理由が書いてある。
+    for (const [version, reason] of Object.entries(EXCEPTIONS)) {
+      expect(Number(version) >= 1 && Number(version) <= MIGRATIONS.length, version).toBe(true);
+      expect(reason.trim().length, version).toBeGreaterThan(0);
     }
   });
 
-  test('一覧の文は、どれも、足すだけの形（ほかの形が要るときは、ここに、理由と一緒に書き足す）', () => {
-    for (const [index, migration] of MIGRATIONS.entries()) {
-      for (const statement of migration) expect(allowed(statement), `版 ${index + 1}：${statement}`).toBe(true);
-    }
+  /**
+   * 済んだ直しの写し。直しを足すときは、ここにも、同じ中身を、末尾に足す。
+   * 済んだ直しを、書き換えたり・並べ替えたり・消したりすると、ここと合わなくなって、落ちる（載せた先の表と、ずれる）。
+   */
+  const APPLIED: readonly Migration[] = [];
+
+  test('済んだ直しは、書き換えない（一覧が、写しと、同じ）', () => {
+    expect(MIGRATIONS).toStrictEqual(APPLIED);
   });
 
   test('一覧の全部を、空の入れ物に当てられる。途中のどの版からでも、最後まで進める', async () => {

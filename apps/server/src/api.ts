@@ -36,6 +36,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .get('/health', entry({ feature: 'health', open: 'always' }), (c) => c.json({ status: 'ok', commit: commitOf(c.env), halt: haltOf(c.env) } as const))
   // 共有のデータ（D1）が、読めて、表が、このコードの求める版まで来ていることが分かる口（DK-0068）。返すのは、表の版だけ。
   // 載せたあとの確かめ（tools/deploy/smoke.mjs）が読む。サイトを止めていても、答える（止めたまま、直した版を載せて、確かめる）。
+  // 読むだけの方法だが、当てていない直しがあれば、ここで当たる（載せた直後に、確かめが、直しを当てさせる。shared/db.ts）。
   .get('/health/data', entry({ feature: 'health', open: 'maintenance' }), async (c) => c.json({ status: 'ok', schema: await shared.check(c.env) } as const))
   // 無い道（その方法を受けない道も）。入口を通らないので、ここで数える（DK-0066）。入口を通った要求が、だれにも答えられずに、
   // ここへ落ちたときは、入口が数える（重ねて数えない）。

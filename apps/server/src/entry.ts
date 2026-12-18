@@ -6,6 +6,8 @@
 // - 送り元を確かめる（SEC-DEC-0018 の2）。自分の画面から送られた要求だけを、通す。
 // - 読むだけの方法（GET・HEAD）の道は、何も変えない（変える道を、読むだけの方法で作らない）。
 //   読むだけの方法は、送り元を言わない要求（前のブラウザ・ブラウザでない道具・本人がアドレスを開いた）も、通すため。
+//   別なのは、共有のデータの表の直しだけ（shared/db.ts。DK-0068）。どの道が最初に使っても、当たる。
+//   当たるのは、コードが持つ直しで、だれが起こしても、結果は同じ（要求の中身は、使わない）。
 import { type ApiFeature, REFUSALS } from '@eliterundb/api-contract';
 import { createMiddleware } from 'hono/factory';
 import { type HaltBindings, haltedAs, haltOf, type Open } from './halt.ts';

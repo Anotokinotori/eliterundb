@@ -26,6 +26,18 @@ test('載せた版で答えれば、通る', async () => {
   assert.equal(await check('https://x.example', C, site()), null);
 });
 
+test('読むときは、行き先の付け替えに付いていかず、覚えた答えを使わない（3つの口とも）', async () => {
+  const seen = [];
+  const answer = site();
+  const recording = async (url, init) => {
+    seen.push([new URL(url).pathname, init]);
+    return answer(url);
+  };
+  assert.equal(await check('https://x.example', C, recording), null);
+  const how = { redirect: 'error', cache: 'no-store' };
+  assert.deepEqual(seen, [['/api/health', how], ['/', how], ['/api/health/data', how]]);
+});
+
 test('前の版・違う形・画面でない答えは、理由つきで止める', async () => {
   assert.match(await check('https://x.example', C, site({ health: healthy({ status: 'ok', commit: 'b'.repeat(40) }) })), /版が違う/);
   assert.match(await check('https://x.example', C, site({ health: healthy({ status: 'ok' }) })), /版が違う/);
