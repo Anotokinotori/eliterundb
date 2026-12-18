@@ -148,6 +148,9 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
     expect(() => userStore({ USER }, structuredClone(insider))).toThrow('account is not verified');
     expect(() => userStore({ USER }, { id: 'acc-2', admitted: true } as Insider)).toThrow('account is not verified');
     expect(() => userStore({ USER }, Object.create(insider, { id: { value: 'acc-2', enumerable: true } }) as Insider)).toThrow('account is not verified');
+    // 作られた値から、クラスをたどって、別の番号で、作り直した値。
+    const Remade = insider.constructor as new (id: string, admitted: boolean) => Insider;
+    expect(() => userStore({ USER }, new Remade('acc-2', true))).toThrow('account is not verified');
     // 作られた値そのものを、書き換えようとすると、そこで投げる。
     expect(() => userStore({ USER }, Object.assign(insider, { id: 'acc-2' }))).toThrow(TypeError);
     expect(asked).toStrictEqual([]);

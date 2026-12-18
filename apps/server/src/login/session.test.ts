@@ -303,7 +303,7 @@ describe('確かめたアカウントの値（Account）', () => {
     return account;
   }
 
-  test('ログインの確かめが作った値そのものだけが、確かめた値（isVerified）。型だけを名乗らせた値・写した値・元にした値は、違う', async () => {
+  test('ログインの確かめが作った値そのものだけが、確かめた値（isVerified）。型だけを名乗らせた値・写した値・元にした値・クラスをたどって作り直した値は、違う', async () => {
     const account = await verifiedOf('acc-1');
     // oxlint-disable-next-line typescript/no-misused-spread -- 広げて写した値を、わざと作る。
     const copied = { ...account };
@@ -330,6 +330,8 @@ describe('確かめたアカウントの値（Account）', () => {
       ['作られた値を、もとにした値', Object.create(account)],
       ['作られた値を、もとにして、番号を替えた値', Object.create(account, { id: { value: 'acc-2', enumerable: true } })],
       ['同じクラスを名乗るが、作る所を通っていない値', Object.assign(Object.create(Object.getPrototypeOf(account) as object), { id: 'acc-2', admitted: true })],
+      ['作られた値から、クラスをたどって、作り直した値', new (account.constructor as new (id: string, admitted: boolean) => Account)('acc-2', true)],
+      ['作られた値から、クラスをたどって、同じ番号で、作り直した値', new (account.constructor as new (id: string, admitted: boolean) => Account)('acc-1', true)],
       ['包んだ値', new Proxy(account, {})],
     ];
     for (const [name, other] of others) expect(isVerified(other), name).toBe(false);
@@ -357,6 +359,10 @@ describe('確かめたアカウントの値（Account）', () => {
     expect(take(account)).toBe('acc-1');
     // @ts-expect-error 番号と欄だけの値は、渡せない。
     expect(take({ id: 'acc-2', admitted: true })).toBe('acc-2');
+    // @ts-expect-error 型の上の印と、同じ名前の欄を足した値も、渡せない。
+    expect(take({ id: 'acc-2', admitted: true, verified: true })).toBe('acc-2');
+    // @ts-expect-error 値から、クラスをたどって作る書き方は、型を名乗らせないと、書けない。
+    expect(() => new account.constructor('acc-2', true)).not.toThrow();
     // oxlint-disable-next-line typescript/no-misused-spread -- 広げて、番号を替えた値を、わざと作る。
     const swapped = { ...account, id: 'acc-2' };
     // @ts-expect-error 広げて、番号を替えた値は、渡せない（要求から取った番号に、すり替えられない）。
