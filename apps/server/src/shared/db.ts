@@ -54,6 +54,15 @@ export const MIGRATIONS: readonly Migration[] = [
   //   （入口の鍵を出した人だけ）。
   //   `discord_name` は、申請のときの、Discord のユーザー名（受け取れなかったときは、空）。アカウントを消すと、一緒に消える。
   [`CREATE TABLE applications (account_id TEXT NOT NULL PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE, discord_name TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT`],
+  // 版 3：管理の確かめ（DK-0072）と、声をかけた人の控え（DK-0073）。
+  // - admin_checks：管理者のログイン1つに、1行まで。`session` は、ログインの行（`sessions`）の番号。ログインの行を消すと、一緒に消える。
+  //   `challenge`・`challenge_expires_at` は、パスキーの確かめの途中の、挑戦の値と、その期限（確かめたら、消す）。
+  //   `checked_until` は、パスキーの確かめが、効く期限（確かめていなければ、NULL）。
+  // - invitations：声をかけた人の、Discord の番号（SEC-DEC-0018 の5）。アカウントより先に入るので、アカウントは、指さない。
+  [
+    `CREATE TABLE admin_checks (session TEXT NOT NULL PRIMARY KEY REFERENCES sessions (token_hash) ON DELETE CASCADE, challenge TEXT, challenge_expires_at INTEGER, checked_until INTEGER) STRICT`,
+    `CREATE TABLE invitations (discord_id TEXT NOT NULL PRIMARY KEY, invited_at INTEGER NOT NULL) STRICT`,
+  ],
 ];
 
 const CREATE_VERSIONS = `CREATE TABLE IF NOT EXISTS schema_versions (version INTEGER PRIMARY KEY) STRICT`;

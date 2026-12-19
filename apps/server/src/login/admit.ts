@@ -9,12 +9,27 @@
 //
 // `reader` は、中を読むだけの道。`member` は、その人として動く道（関所が無くなっても、ログインが要る。AUTH-DEC-0005）。
 // `approval` と `token` は、ここでは、同じ（違うのは、入室の許可が、いつ付くか。GTM-DEC-0009）。
+//
+// 管理の道（DK-0072）は、関所の形も、入室の欄も、見ない（管理者が、自分の申請を通す。MOD-DEC-0007）。
+//
+// | `who` | ログインしていない | 管理者でない | 管理者（パスキーの確かめの前・切れた） | 管理者（確かめが効いている） |
+// | --- | --- | --- | --- | --- |
+// | `admin-login` | `signed-out` | `not-admin` | 通す | 通す |
+// | `admin` | `signed-out` | `not-admin` | `passkey-needed` | 通す |
+//
+// `admin-login` は、パスキーの確かめを、始める・終わらせる・やめる道。`admin` は、管理の操作の道。
 import type { EntranceMode } from '@eliterundb/api-contract';
+import type { AdminStanding } from './admin.ts';
 import type { Account } from './session.ts';
 
 /** 道が、通す相手。 */
-export const WHO = ['anyone', 'signed-in', 'reader', 'member'] as const;
+export const WHO = ['anyone', 'signed-in', 'reader', 'member', 'admin-login', 'admin'] as const;
 export type Who = (typeof WHO)[number];
+
+/** 管理の道の相手か（入口は、この道でだけ、管理者かどうかを読む）。 */
+export function forAdmin(who: Who): who is 'admin-login' | 'admin' {
+  return who === 'admin-login' || who === 'admin';
+}
 
 declare const INSIDE: unique symbol;
 
@@ -27,10 +42,23 @@ declare const INSIDE: unique symbol;
  */
 export type Insider = Account & { readonly [INSIDE]: true };
 
-/** 断るなら、断りの名前。通すなら、null。`account` は、確かめたログイン（していなければ、null）。 */
-export function refusedAs(mode: EntranceMode, who: Who, account: { readonly admitted: boolean } | null): 'signed-out' | 'not-admitted' | null {
+/**
+ * 断るなら、断りの名前。通すなら、null。`account` は、確かめたログイン（していなければ、null）。
+ * `standing` は、その人の、管理者としての立場（login/admin.ts。管理の道でだけ、読む。書かなければ、管理者でない）。
+ */
+export function refusedAs(
+  mode: EntranceMode,
+  who: Who,
+  account: { readonly admitted: boolean } | null,
+  standing: AdminStanding = 'none',
+): 'signed-out' | 'not-admitted' | 'not-admin' | 'passkey-needed' | null {
   if (who === 'anyone') return null;
   const gated = mode !== 'open';
+  if (forAdmin(who)) {
+    if (account === null) return 'signed-out';
+    if (standing === 'none') return 'not-admin';
+    return who === 'admin' && standing !== 'checked' ? 'passkey-needed' : null;
+  }
   if (account === null) return who === 'reader' && !gated ? null : 'signed-out';
   if (who === 'signed-in' || !gated) return null;
   return account.admitted ? null : 'not-admitted';

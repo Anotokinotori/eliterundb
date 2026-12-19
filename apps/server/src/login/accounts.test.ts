@@ -46,8 +46,9 @@ describe('戻ってきた人を、どうするか（arrivalOf）', () => {
   test('表のとおり（関所の形 × アカウントがあるか × 鍵を出したか × サイトを止めているか、の全部）', () => {
     const expected: Record<EntranceMode, readonly Arrival[]> = {
       // 並びは、[アカウントが無い（鍵なし・鍵あり）, ある（鍵なし・鍵あり）] を、止めていない・止めている、の順。
-      approval: ['key-needed', 'create', 'sign-in', 'sign-in', 'maintenance', 'maintenance', 'sign-in', 'sign-in'],
-      token: ['key-needed', 'create', 'sign-in', 'sign-in', 'maintenance', 'maintenance', 'sign-in', 'sign-in'],
+      // アカウントのある人が、関所があるあいだに、鍵を出して来たら、申請を入れ直す（`re-apply`。サイトを止めていなければ。DK-0073）。
+      approval: ['key-needed', 'create', 'sign-in', 're-apply', 'maintenance', 'maintenance', 'sign-in', 'sign-in'],
+      token: ['key-needed', 'create', 'sign-in', 're-apply', 'maintenance', 'maintenance', 'sign-in', 'sign-in'],
       open: ['create', 'create', 'sign-in', 'sign-in', 'maintenance', 'maintenance', 'sign-in', 'sign-in'],
     };
     for (const mode of ENTRANCE_MODES) {
@@ -160,18 +161,63 @@ describe('アカウントを作る（createAccount）', () => {
 });
 
 describe('戻ってきた人の、アカウント（arrive）', () => {
-  test('アカウントのある人：その番号を返す。何も、書かない（鍵を出していなくても・サイトを止めていても・どの形でも）', async () => {
+  test('アカウントのある人：その番号を返す。申請を入れ直すとき（下）のほかは、何も、書かない（鍵を出していなくても・サイトを止めていても・どの形でも）', async () => {
     await db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES ('acc-old', ?, ?, NULL)`).bind(ONE.discordId, NOW - 9000).run();
     const before = await accounts();
     for (const mode of ENTRANCE_MODES) {
       for (const keyed of [false, true]) {
         for (const halted of [false, true]) {
+          if (arrivalOf(mode, { exists: true, keyed, halted }) !== 'sign-in') continue;
           expect(await arrive(db, mode, ONE, { keyed, halted }, NOW), `${mode} ${keyed} ${halted}`).toStrictEqual({ accountId: 'acc-old' });
         }
       }
     }
     expect(await accounts()).toStrictEqual(before);
     expect(await applications()).toStrictEqual([]);
+  });
+
+  describe('申請を、入れ直す（re-apply。DK-0073）', () => {
+    const old = (admittedAt: number | null) => db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES ('acc-old', ?, ?, ?)`).bind(ONE.discordId, NOW - 9000, admittedAt).run();
+
+    test('申請も、入室の欄も、無い人が、関所があるあいだに、鍵を出して来たら、申請が入る（今のユーザー名と、今の時刻）。入室の欄は、付かない', async () => {
+      for (const mode of ['approval', 'token'] as const) {
+        await db.prepare(`DELETE FROM accounts`).run();
+        await old(null);
+        const before = await accounts();
+        expect(await arrive(db, mode, ONE, { keyed: true, halted: false }, NOW), mode).toStrictEqual({ accountId: 'acc-old' });
+        expect(await accounts(), mode).toStrictEqual(before);
+        expect(await applications(), mode).toStrictEqual([{ account_id: 'acc-old', discord_name: 'runner.one', applied_at: NOW }]);
+      }
+    });
+
+    test('前の申請があれば、そのまま（時刻も、ユーザー名も、変えない）', async () => {
+      await old(null);
+      await db.prepare(`INSERT INTO applications (account_id, discord_name, applied_at) VALUES ('acc-old', 'first.name', ?)`).bind(NOW - 5000).run();
+      expect(await arrive(db, 'approval', { ...ONE, name: 'second.name' }, { keyed: true, halted: false }, NOW)).toStrictEqual({ accountId: 'acc-old' });
+      expect(await applications()).toStrictEqual([{ account_id: 'acc-old', discord_name: 'first.name', applied_at: NOW - 5000 }]);
+    });
+
+    test('入室を許可されている人には、申請を入れない', async () => {
+      await old(NOW - 100);
+      for (const mode of ['approval', 'token'] as const) expect(await arrive(db, mode, ONE, { keyed: true, halted: false }, NOW), mode).toStrictEqual({ accountId: 'acc-old' });
+      expect(await applications()).toStrictEqual([]);
+      expect((await accounts())[0]?.admitted_at).toBe(NOW - 100);
+    });
+
+    test('鍵を出していない・サイトを止めている・関所が無い（open）ときは、入れない', async () => {
+      await old(null);
+      expect(await arrive(db, 'approval', ONE, { keyed: false, halted: false }, NOW)).toStrictEqual({ accountId: 'acc-old' });
+      expect(await arrive(db, 'approval', ONE, { keyed: true, halted: true }, NOW)).toStrictEqual({ accountId: 'acc-old' });
+      expect(await arrive(db, 'token', ONE, { keyed: true, halted: true }, NOW)).toStrictEqual({ accountId: 'acc-old' });
+      expect(await arrive(db, 'open', ONE, { keyed: true, halted: false }, NOW)).toStrictEqual({ accountId: 'acc-old' });
+      expect(await applications()).toStrictEqual([]);
+    });
+
+    test('同時に来ても、申請は、1つ', async () => {
+      await old(null);
+      await Promise.all(Array.from({ length: 5 }, (_, i) => arrive(db, 'approval', ONE, { keyed: true, halted: false }, NOW + i)));
+      expect(await applications()).toHaveLength(1);
+    });
   });
 
   test('初めての人が、鍵を出していなければ、key-needed。何も、書かない（関所があるあいだ）', async () => {

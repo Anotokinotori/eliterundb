@@ -1,0 +1,243 @@
+import { beforeAll, describe, expect, test } from 'vitest';
+import { derSignatureOf, type FakeAuthenticator, fakeAuthenticator } from './fake-authenticator.ts';
+import { type Assertion, bytesOf, rawSignatureOf, verifyAssertion } from './passkey.ts';
+import { base64url } from './session.ts';
+
+// パスキーの確かめ（DK-0072）。認証器は、作り物（login/fake-authenticator.ts。実行環境の WebCrypto で、本物の署名を作る）。
+
+const TO = { challenge: base64url(new Uint8Array(32).fill(7)), origin: 'https://app.example', rpId: 'app.example' };
+
+describe('URL に使える base64 を、読む（bytesOf）', () => {
+  test('書いたものを、読み戻せる（長さが、0〜40 バイト）', () => {
+    for (let length = 0; length <= 40; length++) {
+      const bytes = new Uint8Array(length).map((_, i) => (i * 37 + length) & 0xff);
+      expect(bytesOf(base64url(bytes)), String(length)).toStrictEqual(bytes);
+    }
+    expect(bytesOf('-_-_')).toStrictEqual(new Uint8Array([0xfb, 0xff, 0xbf]));
+  });
+
+  test('決めた字のほか・`=` の付いたもの・ありえない長さは、読まない', () => {
+    for (const text of ['+/+/', 'AAA=', 'AA==', 'A', 'AAAAA', 'AA A', 'AA\nA', 'あ', 'AA.A']) expect(bytesOf(text), JSON.stringify(text)).toBeNull();
+  });
+});
+
+describe('ECDSA の署名を、DER から、並べた形にする（rawSignatureOf）', () => {
+  const raw = (r: number[], s: number[]) => {
+    const out = new Uint8Array(64);
+    out.set(r, 32 - r.length);
+    out.set(s, 64 - s.length);
+    return out;
+  };
+
+  test('作り物が書いた DER を、読み戻せる（頭のビットが立った数・頭が 0 の数・短い数）', () => {
+    const cases = [raw(Array(32).fill(0x7f), Array(32).fill(0x01)), raw(Array(32).fill(0xff), Array(32).fill(0x80)), raw([0x00, 0x00, 0x05], [0x01]), raw([0x80], [0x00, 0xff, 0x00])];
+    for (const [at, one] of cases.entries()) expect(rawSignatureOf(derSignatureOf(one)), String(at)).toStrictEqual(one);
+    // 頭のビットが立った数は、DER では、0 を1つ足して、33 バイト。
+    expect(derSignatureOf(raw(Array(32).fill(0xff), Array(32).fill(0x80)))).toHaveLength(72);
+  });
+
+  test('形の違うものは、読まない', () => {
+    const good = [...derSignatureOf(raw(Array(32).fill(0x11), Array(32).fill(0x22)))];
+    expect(rawSignatureOf(new Uint8Array(good))).not.toBeNull();
+    const bad: readonly [string, number[]][] = [
+      ['空', []],
+      ['並べた形（DER でない）', Array(64).fill(0x11)],
+      ['入れ物の印が違う', [0x31, ...good.slice(1)]],
+      ['入れ物の長さが、短い', [0x30, (good[1] ?? 0) - 1, ...good.slice(2)]],
+      ['入れ物の長さが、長い', [0x30, (good[1] ?? 0) + 1, ...good.slice(2)]],
+      ['後ろに、余りがある', [...good, 0x00]],
+      ['後ろに、余りがある（長さも、合わせた）', [0x30, (good[1] ?? 0) + 1, ...good.slice(2), 0x00]],
+      ['数の印が違う', [0x30, good[1] ?? 0, 0x03, ...good.slice(3)]],
+      ['数が、1つだけ', [0x30, 0x22, 0x02, 0x20, ...Array(32).fill(0x11)]],
+      ['数の長さが、0', [0x30, 0x06, 0x02, 0x00, 0x02, 0x02, 0x11, 0x11]],
+      ['負の数', [0x30, 0x06, 0x02, 0x01, 0x80, 0x02, 0x01, 0x01]],
+      ['数の長さが、入れ物を越える', [0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x09, 0x01]],
+      ['32 バイトに収まらない数', [0x30, 0x26, 0x02, 0x21, 0x01, ...Array(32).fill(0x11), 0x02, 0x01, 0x01]],
+    ];
+    for (const [name, bytes] of bad) expect(rawSignatureOf(new Uint8Array(bytes)), name).toBeNull();
+  });
+});
+
+describe('認証器の答えを、確かめる（verifyAssertion）', () => {
+  const made: { es: FakeAuthenticator; rs: FakeAuthenticator; other: FakeAuthenticator } = {} as never;
+
+  beforeAll(async () => {
+    made.es = await fakeAuthenticator('es256');
+    made.rs = await fakeAuthenticator('rs256');
+    made.other = await fakeAuthenticator('es256');
+  });
+
+  const both = () => [made.es, made.rs] as const;
+
+  test('設定にあるパスキーで作った、この挑戦の値への答えは、合う（ES256・RS256。設定に、いくつあっても）', async () => {
+    for (const one of both()) {
+      const answer = await one.answer(TO);
+      expect(await verifyAssertion([one.passkey], answer, TO), one.passkey.alg).toBe(true);
+      expect(await verifyAssertion([made.other.passkey, made.es.passkey, made.rs.passkey], answer, TO), one.passkey.alg).toBe(true);
+    }
+  });
+
+  test('ES256 の署名は、作るたびに違う。どれも、合う（数の長さが、いろいろになる）', async () => {
+    const lengths = new Set<number>();
+    for (let i = 0; i < 24; i++) {
+      const answer = await made.es.answer(TO);
+      lengths.add(bytesOf(answer.signature)?.length ?? 0);
+      expect(await verifyAssertion([made.es.passkey], answer, TO), String(i)).toBe(true);
+    }
+    expect(Math.max(...lengths)).toBeLessThanOrEqual(72);
+  });
+
+  test('答えの覚えに、知らない欄があっても・認証器のデータが長くても（拡張）・署名の回数が何でも・控えの印が付いていても、合う', async () => {
+    for (const one of both()) {
+      const name = one.passkey.alg;
+      expect(await verifyAssertion([one.passkey], await one.answer(TO, { told: { other: 'x', topOrigin: 'https://top.example' } }), TO), name).toBe(true);
+      expect(await verifyAssertion([one.passkey], await one.answer(TO, { extra: new Uint8Array([0xa0, 1, 2, 3]), flags: 0x85 }), TO), name).toBe(true);
+      expect(await verifyAssertion([one.passkey], await one.answer(TO, { counter: 0xffff_ffff }), TO), name).toBe(true);
+      expect(await verifyAssertion([one.passkey], await one.answer(TO, { flags: 0x1d }), TO), name).toBe(true);
+      // `crossOrigin` を書かない認証器も、ある。
+      expect(await verifyAssertion([one.passkey], await one.answer(TO, { rawTold: JSON.stringify({ type: 'webauthn.get', challenge: TO.challenge, origin: TO.origin }) }), TO), name).toBe(true);
+    }
+  });
+
+  test('求めたものと違う答えは、合わない：挑戦の値・出どころ・対象・答えの種類・ほかの出どころの枠の中', async () => {
+    for (const one of both()) {
+      const answer = await one.answer(TO);
+      const name = one.passkey.alg;
+      // サーバーが求めるものの側を、変える（答えは、正しく署名されている）。
+      expect(await verifyAssertion([one.passkey], answer, { ...TO, challenge: base64url(new Uint8Array(32).fill(8)) }), name).toBe(false);
+      expect(await verifyAssertion([one.passkey], answer, { ...TO, challenge: '' }), name).toBe(false);
+      expect(await verifyAssertion([one.passkey], answer, { ...TO, origin: 'https://evil.example' }), name).toBe(false);
+      expect(await verifyAssertion([one.passkey], answer, { ...TO, origin: 'http://app.example' }), name).toBe(false);
+      expect(await verifyAssertion([one.passkey], answer, { ...TO, origin: 'https://app.example:8443' }), name).toBe(false);
+      expect(await verifyAssertion([one.passkey], answer, { ...TO, rpId: 'example' }), name).toBe(false);
+      expect(await verifyAssertion([one.passkey], answer, { ...TO, rpId: 'other.example' }), name).toBe(false);
+      // 答えの側を、変える（どれも、認証器が、正しく署名している）。
+      const twists = [
+        { told: { type: 'webauthn.create' } },
+        { told: { type: undefined } },
+        { told: { challenge: `${TO.challenge}A` } },
+        { told: { challenge: [TO.challenge] } },
+        { told: { origin: 'https://app.example.evil.example' } },
+        { told: { origin: 'https://APP.example' } },
+        { told: { crossOrigin: true } },
+        { told: { crossOrigin: 'false' } },
+        { told: { crossOrigin: null } },
+        { rpId: 'neighbor.example' },
+      ];
+      for (const twist of twists) expect(await verifyAssertion([one.passkey], await one.answer(TO, twist), TO), `${name} ${JSON.stringify(twist)}`).toBe(false);
+    }
+  });
+
+  test('本人がそこにいた印（UP）と、本人を確かめた印（UV）の、どちらかが無い答えは、合わない', async () => {
+    for (const one of both()) {
+      for (const flags of [0x00, 0x01, 0x04, 0x18, 0xfa, 0xfb, 0xfe]) expect(await verifyAssertion([one.passkey], await one.answer(TO, { flags }), TO), `${one.passkey.alg} ${flags}`).toBe(false);
+      for (const flags of [0x05, 0x07, 0xff]) expect(await verifyAssertion([one.passkey], await one.answer(TO, { flags }), TO), `${one.passkey.alg} ${flags}`).toBe(true);
+    }
+  });
+
+  test('答えの覚えが、JSON の入れ物でなければ、合わない（正しく署名されていても）', async () => {
+    for (const rawTold of ['', 'null', '[]', '"webauthn.get"', '{', `[{"type":"webauthn.get","challenge":"${TO.challenge}","origin":"${TO.origin}"}]`, '\u00ff'.repeat(3)]) {
+      expect(await verifyAssertion([made.es.passkey], await made.es.answer(TO, { rawTold }), TO), JSON.stringify(rawTold)).toBe(false);
+    }
+    // UTF-8 として読めないバイト。
+    const answer = await made.es.answer(TO);
+    expect(await verifyAssertion([made.es.passkey], { ...answer, clientDataJSON: base64url(new Uint8Array([0x7b, 0xff, 0x7d])) }, TO)).toBe(false);
+  });
+
+  test('答えの覚えに、UTF-8 として読めないバイトがあれば、合わない（ほかの欄が合っていて、正しく署名されていても）', async () => {
+    const encoder = new TextEncoder();
+    const head = encoder.encode(`{"type":"webauthn.get","challenge":"${TO.challenge}","origin":"${TO.origin}","crossOrigin":false,"other":"`);
+    const tail = encoder.encode('"}');
+    for (const one of both()) {
+      // 確かめの前提：読める字なら、合う。
+      expect(await verifyAssertion([one.passkey], await one.answer(TO, { rawTold: new Uint8Array([...head, 0x41, ...tail]) }), TO), one.passkey.alg).toBe(true);
+      for (const bad of [[0xff], [0xc3], [0xed, 0xa0, 0x80]]) expect(await verifyAssertion([one.passkey], await one.answer(TO, { rawTold: new Uint8Array([...head, ...bad, ...tail]) }), TO), `${one.passkey.alg} ${bad.join()}`).toBe(false);
+    }
+  });
+
+  test('署名のあとで、1ビットでも変えた答えは、合わない（答えの覚え・認証器のデータ・署名の、どのバイトでも）', async () => {
+    for (const one of both()) {
+      const answer = await one.answer(TO, { extra: new Uint8Array([1, 2, 3]) });
+      expect(await verifyAssertion([one.passkey], answer, TO)).toBe(true);
+      let tried = 0;
+      for (const field of ['clientDataJSON', 'authenticatorData', 'signature'] as const) {
+        const bytes = bytesOf(answer[field]);
+        if (bytes === null) throw new Error(field);
+        // 全部のバイトは、時間がかかるので、等間隔に、16 か所まで。認証器のデータは、全部のバイト。
+        const step = field === 'authenticatorData' ? 1 : Math.max(1, Math.floor(bytes.length / 16));
+        for (let at = 0; at < bytes.length; at += step) {
+          const changed = bytes.slice();
+          changed[at] = (changed[at] ?? 0) ^ 0x01;
+          // 答えの覚えの中の、意味の変わらない所（空白など）は、無い（作り物は、詰めて書く）。印のバイトは、控えの印を変えても、署名が合わなくなる。
+          expect(await verifyAssertion([one.passkey], { ...answer, [field]: base64url(changed) }, TO), `${one.passkey.alg} ${field} ${at}`).toBe(false);
+          tried++;
+        }
+      }
+      expect(tried).toBeGreaterThan(60);
+    }
+  });
+
+  test('長さを変えた答えは、合わない（認証器のデータが、短い・後ろに足した。署名が、空・後ろに足した）', async () => {
+    for (const one of both()) {
+      const answer = await one.answer(TO);
+      const authData = bytesOf(answer.authenticatorData) ?? new Uint8Array(0);
+      const signature = bytesOf(answer.signature) ?? new Uint8Array(0);
+      const changes: readonly Partial<Assertion>[] = [
+        { authenticatorData: '' },
+        { authenticatorData: base64url(authData.subarray(0, 36)) },
+        { authenticatorData: base64url(authData.subarray(0, 33)) },
+        { authenticatorData: base64url(new Uint8Array([...authData, 0])) },
+        { signature: '' },
+        { signature: base64url(new Uint8Array([...signature, 0])) },
+        { signature: base64url(signature.subarray(0, signature.length - 1)) },
+        { clientDataJSON: '' },
+      ];
+      for (const change of changes) expect(await verifyAssertion([one.passkey], { ...answer, ...change }, TO), `${one.passkey.alg} ${Object.keys(change).join()}`).toBe(false);
+    }
+  });
+
+  test('認証器のデータが、決めた長さ（対象・印・署名の回数の 37 バイト）より短ければ、合わない（切ったものに、正しく署名されていても）', async () => {
+    for (const one of both()) {
+      expect(await verifyAssertion([one.passkey], await one.answer(TO, { cut: 37 }), TO), one.passkey.alg).toBe(true);
+      for (const cut of [36, 34, 33]) expect(await verifyAssertion([one.passkey], await one.answer(TO, { cut }), TO), `${one.passkey.alg} ${cut}`).toBe(false);
+    }
+  });
+
+  test('ES256 の署名が、DER でなければ（並べた形のまま）、合わない', async () => {
+    expect(await verifyAssertion([made.es.passkey], await made.es.answer(TO, { rawSignature: true }), TO)).toBe(false);
+  });
+
+  test('設定に無いパスキー・番号だけ同じで、鍵の違うパスキーの答えは、合わない', async () => {
+    const answer = await made.other.answer(TO);
+    expect(await verifyAssertion([made.other.passkey], answer, TO)).toBe(true);
+    expect(await verifyAssertion([], answer, TO)).toBe(false);
+    expect(await verifyAssertion([made.es.passkey, made.rs.passkey], answer, TO)).toBe(false);
+    // 番号を、設定にあるものに、書き換える（署名は、別の鍵）。
+    expect(await verifyAssertion([made.es.passkey], { ...answer, id: made.es.passkey.id }, TO)).toBe(false);
+    // 設定の側の、番号だけが同じ（鍵は、別のもの）。
+    expect(await verifyAssertion([{ ...made.es.passkey, id: made.other.passkey.id }], answer, TO)).toBe(false);
+    expect(await verifyAssertion([{ ...made.rs.passkey, id: made.other.passkey.id }], answer, TO)).toBe(false);
+    // 番号の、前後・大文字と小文字が違えば、設定に無い。
+    for (const id of [`${made.other.passkey.id}A`, made.other.passkey.id.slice(1), made.other.passkey.id.toLowerCase() === made.other.passkey.id ? made.other.passkey.id.toUpperCase() : made.other.passkey.id.toLowerCase(), '']) {
+      expect(await verifyAssertion([made.other.passkey], { ...answer, id }, TO), id).toBe(false);
+    }
+  });
+
+  test('設定の公開鍵が、取り込めなければ、合わない（形が違う・鍵の種類が、書いた種類と違う・短い RSA の鍵）。投げない', async () => {
+    const es = await made.es.answer(TO);
+    const rs = await made.rs.answer(TO);
+    expect(await verifyAssertion([{ ...made.es.passkey, publicKey: 'AAAA' }], es, TO)).toBe(false);
+    expect(await verifyAssertion([{ ...made.es.passkey, publicKey: '***' }], es, TO)).toBe(false);
+    expect(await verifyAssertion([{ ...made.es.passkey, alg: 'rs256' }], es, TO)).toBe(false);
+    expect(await verifyAssertion([{ ...made.rs.passkey, alg: 'es256' }], rs, TO)).toBe(false);
+    const short = await fakeAuthenticator('rs256', { bits: 1024 });
+    expect(await verifyAssertion([short.passkey], await short.answer(TO), TO)).toBe(false);
+  });
+
+  test('読めない字の入った答えは、合わない。投げない', async () => {
+    const answer = await made.es.answer(TO);
+    for (const field of ['clientDataJSON', 'authenticatorData', 'signature'] as const) {
+      for (const text of ['***', `${answer[field]}=`, `${answer[field]}+`, 'A']) expect(await verifyAssertion([made.es.passkey], { ...answer, [field]: text }, TO), `${field} ${text.slice(-4)}`).toBe(false);
+    }
+  });
+});

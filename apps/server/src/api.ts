@@ -9,9 +9,11 @@
 import { ENTRANCE, loginReturn, REFUSALS } from '@eliterundb/api-contract';
 import { Hono } from 'hono';
 import { z } from 'zod';
+import { grant, invite, listApplications, listInvitations, listMembers, refuse, revoke, uninvite } from './admin/admission.ts';
 import { body } from './body.ts';
 import { entry, type EntryBindings, passedEntry } from './entry.ts';
 import { haltOf } from './halt.ts';
+import { ADMIN_CHALLENGE_MS, adminState, beginCheck, endCheck, finishCheck } from './login/admin.ts';
 import { type DiscordBindings, discordState } from './login/discord.ts';
 import { type GateBindings, gateState, opensGate } from './login/gate.ts';
 import { CLEARED_COOKIE, endSession, readEpoch, tokenOf } from './login/session.ts';
@@ -35,13 +37,13 @@ function commitOf(env: Bindings | undefined): string | null {
 }
 
 /**
- * ログインの秘密（DK-0069・DK-0070・DK-0071）の、今の様子。載せた先の画面では、秘密の値が見えないので、効いたかを、ここで見る。
- * ログインの代は、決めた書き方（日付の形）のときだけ、値を出す。入口の鍵と、Discord のアプリの番号・秘密は、様子だけ
- * （値は、出さない）。
+ * ログインの秘密（DK-0069・DK-0070・DK-0071・DK-0072）の、今の様子。載せた先の画面では、秘密の値が見えないので、効いたかを、ここで見る。
+ * ログインの代は、決めた書き方（日付の形）のときだけ、値を出す。入口の鍵と、Discord のアプリの番号・秘密と、管理者の
+ * Discord の番号・パスキーは、様子だけ（値は、出さない）。
  */
 function loginOf(env: Bindings | undefined) {
   const { state, epoch } = readEpoch(env);
-  return { epoch: { state, value: epoch }, gate: { state: gateState(env) }, discord: discordState(env) } as const;
+  return { epoch: { state, value: epoch }, gate: { state: gateState(env) }, discord: discordState(env), admin: adminState(env) } as const;
 }
 
 /** ログインを作る道の、本文の上限（バイト）。入るのは、入口の鍵が1つだけ。 */
@@ -50,6 +52,15 @@ const LOGIN_BODY_BYTES = 1024;
 const KEY_TEXT = z.string().max(256);
 const KEY_BODY = z.object({ key: KEY_TEXT });
 const START_BODY = z.object({ key: KEY_TEXT.optional() });
+
+/** 管理の道の、本文の上限（バイト）。いちばん大きいのは、認証器の答え。 */
+const ADMIN_BODY_BYTES = 8192;
+/** 認証器の答え（login/passkey.ts の `Assertion`）。どれも、URL に使える base64 の文字。中身は、確かめの中で読む。 */
+const ASSERTION_BODY = z.object({ id: z.string().max(1364), clientDataJSON: z.string().max(4096), authenticatorData: z.string().max(2048), signature: z.string().max(1024) });
+/** アカウントの番号を、1つ。 */
+const ACCOUNT_BODY = z.object({ accountId: z.string().min(1).max(64) });
+/** Discord の番号を、1つ（数字 15〜20 桁）。 */
+const DISCORD_ID_BODY = z.object({ discordId: z.string().regex(/^\d{15,20}$/) });
 
 /** API の全部の道。 */
 export const api = new Hono<{ Bindings: Bindings }>()
@@ -114,6 +125,52 @@ export const api = new Hono<{ Bindings: Bindings }>()
     for (const cookie of finished.cookies) moved.headers.append('Set-Cookie', cookie);
     return moved;
   })
+  // 管理の確かめ（DK-0072）。管理者として、ログインしている人だけが、呼べる（ほかの人は、入口が `not-admin` で断る）。
+  // パスキーの確かめを、始める。返すのは、認証器に渡すもの：挑戦の値・対象（要求の届いたホストの名前、そのもの）・
+  // 設定にあるパスキーの番号・待つ時間。サイトを止めていても、受ける（止めたまま、管理者が入る。MOD-DEC-0014）。
+  .post('/admin/passkey/challenge', entry({ feature: 'admin', who: 'admin-login', open: 'maintenance' }), async (c) => {
+    const challenge = await beginCheck(await shared.open(c.env), c.var.admin, Date.now());
+    return c.json({ challenge, rpId: new URL(c.req.url).hostname, credentialIds: c.var.admin.passkeys.map((passkey) => passkey.id), userVerification: 'required', timeoutMs: ADMIN_CHALLENGE_MS } as const);
+  })
+  // パスキーの確かめを、終わらせる。認証器の答えが合えば、このログインに、管理の確かめが付く（`until` まで。延びない）。
+  // 合わなければ（挑戦の値が、無い・切れた・使った。答えが、合わない）、`passkey-needed`。どこで合わなかったかは、返さない。
+  .post('/admin/passkey/verify', entry({ feature: 'admin', who: 'admin-login', open: 'maintenance' }), body(ASSERTION_BODY, ADMIN_BODY_BYTES), async (c) => {
+    const url = new URL(c.req.url);
+    const until = await finishCheck(await shared.open(c.env), c.var.admin, c.req.valid('json'), { origin: url.origin, rpId: url.hostname }, Date.now());
+    // 型は、うまくいった答えだけを、画面に見せる（断りは、どの道でも、同じ形）。
+    if (until === null) return refusal('passkey-needed') as never;
+    return c.json({ until });
+  })
+  // 管理の確かめを、やめる（管理の画面を出る）。このログインの、管理の確かめを消す（ログインは、そのまま）。
+  .post('/admin/leave', entry({ feature: 'admin', who: 'admin-login', open: 'maintenance' }), async (c) => {
+    await endCheck(await shared.open(c.env), c.var.admin);
+    return c.json({});
+  })
+  // 入室を許可する、管理の道（DK-0073）。パスキーの確かめが効いている管理者だけが、呼べる（入口が、`who: 'admin'` で確かめる）。
+  // 申請の一覧（古い順。SEC-DEC-0018 の5：Discord の番号と、申請したときのユーザー名と、声をかけた人かどうか）。
+  .get('/admin/applications', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listApplications(await shared.open(c.env), c.var.admin)))
+  // 申請を、通す（入室の欄を付けて、申請を消す）。申請が無ければ、`granted` が false。
+  .post('/admin/applications/grant', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json({ granted: await grant(await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
+  )
+  // 申請を、断る（申請を消す。アカウントは、残る。知らせは、出さない。GTM-DEC-0008）。申請が無ければ、`refused` が false。
+  .post('/admin/applications/refuse', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json({ refused: await refuse(await shared.open(c.env), c.var.admin, c.req.valid('json').accountId) }),
+  )
+  // 入室を許可された人の一覧（許可の古い順）と、その数。
+  .get('/admin/members', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listMembers(await shared.open(c.env), c.var.admin)))
+  // 入室の許可を、取り消す（入れなくなるだけ。GTM-DEC-0010）。許可されていなければ、`revoked` が false。
+  .post('/admin/members/revoke', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json({ revoked: await revoke(await shared.open(c.env), c.var.admin, c.req.valid('json').accountId) }),
+  )
+  // 声をかけた人の控え（SEC-DEC-0018 の5）：一覧・入れる・消す。
+  .get('/admin/invitations', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listInvitations(await shared.open(c.env), c.var.admin)))
+  .post('/admin/invitations/add', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(DISCORD_ID_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json({ added: await invite(await shared.open(c.env), c.var.admin, c.req.valid('json').discordId, Date.now()) }),
+  )
+  .post('/admin/invitations/remove', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(DISCORD_ID_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json({ removed: await uninvite(await shared.open(c.env), c.var.admin, c.req.valid('json').discordId) }),
+  )
   // 無い道（その方法を受けない道も）。入口を通らないので、ここで数える（DK-0066）。入口を通った要求が、だれにも答えられずに、
   // ここへ落ちたときは、入口が数える（重ねて数えない）。
   .notFound((c) => {

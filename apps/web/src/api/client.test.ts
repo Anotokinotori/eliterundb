@@ -24,8 +24,10 @@ test('窓口の道と返る形は、サーバーの API の定義と合う', asy
   expectTypeOf(body).toEqualTypeOf<{
     readonly status: 'ok';
     readonly commit: string | null;
-    readonly halt: { readonly all: boolean; readonly site: boolean; readonly later: boolean; readonly features: readonly ('health' | 'session' | 'login')[]; readonly readable: boolean };
-    readonly login: { readonly epoch: { readonly state: 'ready' | 'missing' | 'unreadable'; readonly value: string | null }; readonly gate: { readonly state: 'ready' | 'missing' | 'unreadable' }; readonly discord: { readonly id: 'ready' | 'missing' | 'unreadable'; readonly secret: 'ready' | 'missing' | 'unreadable' } };
+    readonly halt: { readonly all: boolean; readonly site: boolean; readonly later: boolean; readonly features: readonly ('health' | 'session' | 'login' | 'admin')[]; readonly readable: boolean };
+    readonly login: { readonly epoch: { readonly state: 'ready' | 'missing' | 'unreadable'; readonly value: string | null }; readonly gate: { readonly state: 'ready' | 'missing' | 'unreadable' }; readonly discord: { readonly id: 'ready' | 'missing' | 'unreadable'; readonly secret: 'ready' | 'missing' | 'unreadable' };
+      readonly admin: { readonly id: 'ready' | 'missing' | 'unreadable'; readonly passkeys: 'ready' | 'missing' | 'unreadable' };
+    };
   }>();
-  expect(body).toStrictEqual({ status: 'ok', commit: null, halt: { all: false, site: false, later: false, features: [], readable: true }, login: { epoch: { state: 'missing', value: null }, gate: { state: 'missing' }, discord: { id: 'missing', secret: 'missing' } } });
+  expect(body).toStrictEqual({ status: 'ok', commit: null, halt: { all: false, site: false, later: false, features: [], readable: true }, login: { epoch: { state: 'missing', value: null }, gate: { state: 'missing' }, discord: { id: 'missing', secret: 'missing' }, admin: { id: 'missing', passkeys: 'missing' } } });
 });

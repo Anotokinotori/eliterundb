@@ -31,8 +31,11 @@ const NO_HALT = { all: false, site: false, later: false, features: [], readable:
 /** Discord のアプリの番号・秘密が、無いときの `login.discord`。 */
 const NO_DISCORD = { id: 'missing', secret: 'missing' };
 
-/** ログインの秘密（ログインの代・入口の鍵・Discord のアプリ）が、無いときの `login`。 */
-const NO_LOGIN = { epoch: { state: 'missing', value: null }, gate: { state: 'missing' }, discord: NO_DISCORD };
+/** 管理者の設定（Discord の番号・パスキー）が、無いときの `login.admin`。 */
+const NO_ADMIN = { id: 'missing', passkeys: 'missing' };
+
+/** ログインの秘密（ログインの代・入口の鍵・Discord のアプリ・管理者の設定）が、無いときの `login`。 */
+const NO_LOGIN = { epoch: { state: 'missing', value: null }, gate: { state: 'missing' }, discord: NO_DISCORD, admin: NO_ADMIN };
 
 // この試験から、外へ、要求を出さない（Discord でのログインの道も、歩く。Discord の答えを作って当てる試験は、api-login.test.ts）。
 beforeEach(() => {
@@ -394,7 +397,7 @@ describe('止める切り替え（DK-0065）', () => {
     expect(await (await call('/api/plain', {})).json()).toStrictEqual({ ran: true });
   });
 
-  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、maintenance の5つ（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道）だけ（足したら、ここで見える）', () => {
+  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、maintenance の16（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
     const declared = api.routes.flatMap((route) => {
       const found = entryOf(route.handler);
       return found === undefined ? [] : [{ route: `${route.method} ${route.path}`, open: found.open }];
@@ -408,12 +411,24 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/session/sign-out maintenance',
       'POST /api/login/discord maintenance',
       'GET /api/login/discord/callback maintenance',
+      // 管理の道（DK-0072・DK-0073）は、どれも、サイトを止めていても、答える（MOD-DEC-0014）。
+      'POST /api/admin/passkey/challenge maintenance',
+      'POST /api/admin/passkey/verify maintenance',
+      'POST /api/admin/leave maintenance',
+      'GET /api/admin/applications maintenance',
+      'POST /api/admin/applications/grant maintenance',
+      'POST /api/admin/applications/refuse maintenance',
+      'GET /api/admin/members maintenance',
+      'POST /api/admin/members/revoke maintenance',
+      'GET /api/admin/invitations maintenance',
+      'POST /api/admin/invitations/add maintenance',
+      'POST /api/admin/invitations/remove maintenance',
     ]);
     // あとでよい、と名乗る道（later。DK-0067）は、今は、無い（足したら、ここで見える。残す機能の道が、誤って名乗らないように）。
     expect(api.routes.filter((route) => entryOf(route.handler)?.later === true).map((route) => `${route.method} ${route.path}`)).toStrictEqual([]);
   });
 
-  test('道ごとの、通す相手（who。DK-0070）は、決めたとおり（足したら・変えたら、ここで見える）', () => {
+  test('道ごとの、通す相手（who。DK-0070・DK-0072）は、決めたとおり（足したら・変えたら、ここで見える）', () => {
     const declared = api.routes.flatMap((route) => {
       const found = entryOf(route.handler);
       return found === undefined ? [] : [`${route.method} ${route.path} ${found.who}`];
@@ -426,7 +441,34 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/login/key anyone',
       'POST /api/login/discord anyone',
       'GET /api/login/discord/callback anyone',
+      // パスキーの確かめを、始める・終わらせる・やめる道は、管理者として、ログインしている人（確かめの前でも）。
+      'POST /api/admin/passkey/challenge admin-login',
+      'POST /api/admin/passkey/verify admin-login',
+      'POST /api/admin/leave admin-login',
+      // 管理の操作の道は、パスキーの確かめが効いている管理者だけ。
+      'GET /api/admin/applications admin',
+      'POST /api/admin/applications/grant admin',
+      'POST /api/admin/applications/refuse admin',
+      'GET /api/admin/members admin',
+      'POST /api/admin/members/revoke admin',
+      'GET /api/admin/invitations admin',
+      'POST /api/admin/invitations/add admin',
+      'POST /api/admin/invitations/remove admin',
     ]);
+  });
+
+  test('管理の道（/api/admin/ の下）は、どれも、機能が admin で、相手が、管理の道の相手。ほかの道は、そのどちらでもない', () => {
+    let seen = 0;
+    for (const route of api.routes) {
+      const found = entryOf(route.handler);
+      if (found === undefined) continue;
+      const name = `${route.method} ${route.path}`;
+      const under = route.path.startsWith('/api/admin/');
+      expect(found.feature === 'admin', name).toBe(under);
+      expect(found.who === 'admin' || found.who === 'admin-login', name).toBe(under);
+      if (under) seen++;
+    }
+    expect(seen).toBe(11);
   });
 
   test('ほかのサイトから移ってくる、と名乗る道（from。DK-0071）は、Discord からの戻りの道だけ（足したら、ここで見える）', () => {
@@ -822,7 +864,7 @@ describe('共有のデータが読めることが分かる口（/api/health/data
   });
 });
 
-describe('ログインの秘密の今（/api/health の login。DK-0069・DK-0070・DK-0071）', () => {
+describe('ログインの秘密の今（/api/health の login。DK-0069・DK-0070・DK-0071・DK-0072）', () => {
   const KEY = 'entrance-key-for-the-tests';
   const ask = async (env: Bindings) => ((await (await api.fetch(new Request('http://localhost/api/health'), env)).json()) as { login?: unknown }).login;
 
@@ -837,7 +879,7 @@ describe('ログインの秘密の今（/api/health の login。DK-0069・DK-007
       [KEY, { state: 'unreadable', value: null }],
     ];
     for (const [epoch, expected] of cases) {
-      expect(await ask({ SESSION_EPOCH: epoch } as Bindings), String(epoch)).toStrictEqual({ epoch: expected, gate: { state: 'missing' }, discord: NO_DISCORD });
+      expect(await ask({ SESSION_EPOCH: epoch } as Bindings), String(epoch)).toStrictEqual({ epoch: expected, gate: { state: 'missing' }, discord: NO_DISCORD, admin: NO_ADMIN });
     }
   });
 
@@ -850,7 +892,7 @@ describe('ログインの秘密の今（/api/health の login。DK-0069・DK-007
     ] as const) {
       const res = await api.fetch(new Request('http://localhost/api/health'), { GATE_KEY: key, SESSION_EPOCH: '2026-12-19' } as Bindings);
       const text = await res.text();
-      expect(JSON.parse(text).login, String(key)).toStrictEqual({ epoch: { state: 'ready', value: '2026-12-19' }, gate: { state }, discord: NO_DISCORD });
+      expect(JSON.parse(text).login, String(key)).toStrictEqual({ epoch: { state: 'ready', value: '2026-12-19' }, gate: { state }, discord: NO_DISCORD, admin: NO_ADMIN });
       if (key !== undefined) expect(text, key).not.toContain(key);
       expect(text).not.toMatch(/entrance-key|71e4/);
     }
@@ -872,13 +914,39 @@ describe('ログインの秘密の今（/api/health の login。DK-0069・DK-007
     for (const [id, secret, discord] of cases) {
       const res = await api.fetch(new Request('http://localhost/api/health'), { DISCORD_CLIENT_ID: id, DISCORD_CLIENT_SECRET: secret } as Bindings);
       const text = await res.text();
-      expect(JSON.parse(text).login, `${String(id)} ${String(secret)}`).toStrictEqual({ epoch: { state: 'missing', value: null }, gate: { state: 'missing' }, discord });
+      expect(JSON.parse(text).login, `${String(id)} ${String(secret)}`).toStrictEqual({ epoch: { state: 'missing', value: null }, gate: { state: 'missing' }, discord, admin: NO_ADMIN });
       expect(text).not.toMatch(/71004|71e4|app-secret/);
     }
   });
 
+  test('管理者の設定（Discord の番号・パスキー）：様子だけ（ready・missing・unreadable）。値は、読めても・読めなくても、答えのどこにも、出さない', async () => {
+    const ID = '100000000000072001';
+    const ONE = `es256.${'c'.repeat(22)}71e4.${'k'.repeat(122)}`;
+    const TWO = `rs256.${'d'.repeat(43)}.${'q'.repeat(392)}`;
+    const cases: readonly [unknown, unknown, unknown][] = [
+      [ID, ONE, { id: 'ready', passkeys: 'ready' }],
+      [` ${ID}\n`, `${ONE}\n${TWO}\n`, { id: 'ready', passkeys: 'ready' }],
+      [ID, `${ONE}, ${TWO}`, { id: 'ready', passkeys: 'ready' }],
+      [undefined, ONE, { id: 'missing', passkeys: 'ready' }],
+      [ID, undefined, { id: 'ready', passkeys: 'missing' }],
+      // 入れる所を、取り違えた。
+      [ONE, ID, { id: 'unreadable', passkeys: 'unreadable' }],
+      ['mark-71e4', '', { id: 'unreadable', passkeys: 'unreadable' }],
+      // 1つでも、決めた書き方でなければ、全部が、読めない。同じ番号が、2つあっても。
+      [ID, `${ONE} es512.${'c'.repeat(22)}.${'k'.repeat(122)}`, { id: 'ready', passkeys: 'unreadable' }],
+      [ID, `${ONE} ${ONE}`, { id: 'ready', passkeys: 'unreadable' }],
+      [72001, null, { id: 'unreadable', passkeys: 'unreadable' }],
+    ];
+    for (const [id, passkeys, admin] of cases) {
+      const res = await api.fetch(new Request('http://localhost/api/health'), { ADMIN_DISCORD_ID: id, ADMIN_PASSKEYS: passkeys } as Bindings);
+      const text = await res.text();
+      expect(JSON.parse(text).login, `${String(id)} ${String(passkeys)}`).toStrictEqual({ epoch: { state: 'missing', value: null }, gate: { state: 'missing' }, discord: NO_DISCORD, admin });
+      expect(text).not.toMatch(/72001|71e4|cccc|kkkk|qqqq/);
+    }
+  });
+
   test('止めていても・共有のデータが無くても、答える', async () => {
-    expect(await ask({ HALT: 'all', SESSION_EPOCH: '2026-12-19', GATE_KEY: KEY })).toStrictEqual({ epoch: { state: 'ready', value: '2026-12-19' }, gate: { state: 'ready' }, discord: NO_DISCORD });
+    expect(await ask({ HALT: 'all', SESSION_EPOCH: '2026-12-19', GATE_KEY: KEY })).toStrictEqual({ epoch: { state: 'ready', value: '2026-12-19' }, gate: { state: 'ready' }, discord: NO_DISCORD, admin: NO_ADMIN });
   });
 });
 

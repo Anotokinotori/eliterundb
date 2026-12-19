@@ -9,6 +9,11 @@ import { failure, refusal, reportFailure } from './refuse.ts';
 import { shared, type SharedDb } from './shared/db.ts';
 
 // 道の入口の、ログインと入室の確かめ（DK-0069・DK-0070）。共有のデータは、試験の実行環境の D1（手元の入れ物）。
+// 管理の道の相手（`admin-login`・`admin`。DK-0072）は、entry-admin.test.ts。
+
+/** 管理の道のほかの、通す相手。 */
+const PLAIN = ['anyone', 'signed-in', 'reader', 'member'] as const satisfies readonly Who[];
+type Plain = (typeof PLAIN)[number];
 
 const HERE = 'https://app.example';
 const EPOCH = '2026-01-01';
@@ -101,7 +106,7 @@ type Verdict = typeof P | typeof S | typeof N;
 const STATUS = { [S]: 401, [N]: 403 } as const;
 
 /** [ログインしていない, 入室を許可されていない, 入室を許可された] の順。決めたことから、ここで書き起こす。 */
-const GATED: Readonly<Record<Who, readonly [Verdict, Verdict, Verdict]>> = { anyone: [P, P, P], 'signed-in': [S, P, P], reader: [S, N, P], member: [S, N, P] };
+const GATED: Readonly<Record<Plain, readonly [Verdict, Verdict, Verdict]>> = { anyone: [P, P, P], 'signed-in': [S, P, P], reader: [S, N, P], member: [S, N, P] };
 const TABLE: Readonly<Record<EntranceMode, typeof GATED>> = {
   approval: GATED,
   token: GATED,
@@ -118,7 +123,7 @@ describe('通す相手（who）ごとの、入口の答え', () => {
     const seen = new Set<Verdict>();
     for (const mode of ENTRANCE_MODES) {
       const { app, ran } = appFor(entryFor(mode));
-      for (const who of WHO) {
+      for (const who of PLAIN) {
         for (const [at, [visitor, headers, account]] of visitors.entries()) {
           const name = `${mode} ${who} ${visitor}`;
           ran.length = 0;
@@ -362,13 +367,13 @@ describe('確かめられないときは、通さない', () => {
 });
 
 describe('名乗りと、道に渡る型', () => {
-  test('通す相手は、名乗らないと、型の確かめで止まる。決めた4つのほかは、名乗れない', () => {
+  test('通す相手は、名乗らないと、型の確かめで止まる。決めた6つのほかは、名乗れない', () => {
     // @ts-expect-error who を、書いていない。
     entry({ feature: 'health' });
     // @ts-expect-error who を、書いていない（open だけ）。
     entry({ feature: 'health', open: 'maintenance' });
     // @ts-expect-error 決めた相手でない。
-    entry({ feature: 'health', who: 'admin' });
+    entry({ feature: 'health', who: 'owner' });
     // @ts-expect-error 決めた相手でない。
     entry({ feature: 'health', who: true });
     for (const who of WHO) expect(entryOf(entry({ feature: 'session', who }))).toStrictEqual({ feature: 'session', who });
@@ -415,7 +420,7 @@ describe('名乗りと、道に渡る型', () => {
     const verified = { id: 'acc-x', admitted: true } as Account;
     // @ts-expect-error 入口が、中に通した印が無い（入室を許可されていても）。
     expect(take(verified)).toBe('acc-x');
-    // 通す相手を、型で決めずに名乗った道（4つのどれか、のまま）には、関所の中に入った型では、渡らない。
+    // 通す相手を、型で決めずに名乗った道（6つのどれか、のまま）には、関所の中に入った型では、渡らない。
     const who = 'member' as Who;
     new Hono<{ Bindings: EntryBindings }>().get('/e', entry({ feature: 'health', who }), (c) => {
       // @ts-expect-error どの相手か、型で分からない道では、アカウントを、読めない。

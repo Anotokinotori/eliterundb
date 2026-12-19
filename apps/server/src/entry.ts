@@ -11,6 +11,8 @@
 //   ほかの道では、確かめたアカウントを、道に渡す（`c.var.account`）。`reader`・`member` の道には、関所の中に入った
 //   アカウントの型（`Insider`）で渡る。確かめられないとき（共有のデータが読めない）は、
 //   落ちたときの断りを返す（通さない。SEC-DEC-0014 の8）。見る順は、止める切り替え → 送り元 → ログインと入室。
+//   管理の道（`admin-login`・`admin`。DK-0072）では、同じ1回の読みで、管理者かどうかと、パスキーの確かめも読み、
+//   管理者として通した印（`c.var.admin`）も、道に渡す。
 // - 読むだけの方法（GET・HEAD）の道は、何も変えない（変える道を、読むだけの方法で作らない）。
 //   読むだけの方法は、送り元を言わない要求（前のブラウザ・ブラウザでない道具・本人がアドレスを開いた）も、通すため。
 //   別なのは、2つ。
@@ -23,8 +25,9 @@ import { type ApiFeature, ENTRANCE, type EntranceMode, REFUSALS } from '@eliteru
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { type HaltBindings, haltedAs, haltOf, type Open } from './halt.ts';
-import { type Insider, refusedAs, type Who } from './login/admit.ts';
-import { type Account, type SessionBindings, signedIn } from './login/session.ts';
+import { type Admin, type AdminBindings, type AdminLogin, adminOf, type AdminStanding } from './login/admin.ts';
+import { forAdmin, type Insider, refusedAs, type Who } from './login/admit.ts';
+import { type Account, adminSignedIn, type SessionBindings, signedIn } from './login/session.ts';
 import { failure, failureOf, refusal, reportFailure } from './refuse.ts';
 import type { SharedBindings } from './shared/db.ts';
 import { count, resultOf, type UsageBindings, type UsageResult } from './usage.ts';
@@ -67,14 +70,19 @@ export type Entry<W extends Who = Who> = Declared & {
  * 入口が、道に渡すもの。`who` が `anyone` の道には、何も渡さない。
  * `reader` の道には、関所が無いとき、ログインしていない人も来る（null）。`signed-in` と `member` の道では、いつも、アカウント。
  * `reader`・`member` の道のアカウントは、関所の中に入った型（`Insider`）。`signed-in` の道のアカウントは、その型でない
- * （入室の前の人も来る）。
+ * （入室の前の人も来る）。管理の道のアカウントも、その型でない（管理者は、入室の前でも、通る）。管理の道には、
+ * 管理者として通した印も渡す（`admin` の道には、パスキーの確かめが効いている型。login/admin.ts）。
  */
 export type EntryVariables<W extends Who> = W extends 'anyone'
   ? object
-  : { account: W extends 'reader' ? Insider | null : W extends 'member' ? Insider : Account };
+  : W extends 'admin'
+    ? { account: Account; admin: Admin }
+    : W extends 'admin-login'
+      ? { account: Account; admin: AdminLogin }
+      : { account: W extends 'reader' ? Insider | null : W extends 'member' ? Insider : Account };
 
 /** Worker に渡される値のうち、入口が使う分。 */
-export type EntryBindings = HaltBindings & UsageBindings & SharedBindings & SessionBindings;
+export type EntryBindings = HaltBindings & UsageBindings & SharedBindings & SessionBindings & AdminBindings;
 
 const DECLARED = new WeakMap<object, Declared>();
 
@@ -107,22 +115,33 @@ export function entryFor(mode: EntranceMode) {
         }
         if (declared.who !== 'anyone') {
           let account: Account | null;
+          let standing: AdminStanding = 'none';
+          let admin: AdminLogin | null = null;
           try {
-            account = await signedIn(c.env, c.req.header('cookie'), started);
+            if (forAdmin(declared.who)) {
+              const seen = await adminSignedIn(c.env, c.req.header('cookie'), started);
+              account = seen?.account ?? null;
+              if (seen !== null) ({ standing, admin } = adminOf(c.env, seen, started));
+            } else {
+              account = await signedIn(c.env, c.req.header('cookie'), started);
+            }
           } catch (error) {
             // 確かめられない。通さない（ログインが切れた、とも答えない）。結果は、初めの値（failed）のまま。
             reportFailure(error);
             status = REFUSALS[failureOf(error)];
             return failure(error, started);
           }
-          const refused = refusedAs(mode, declared.who, account);
+          const refused = refusedAs(mode, declared.who, account, standing);
           if (refused !== null) {
             result = 'refused';
             status = REFUSALS[refused];
             return refusal(refused);
           }
           // `reader`・`member` の道には、ここで、関所の中に入った型になる（型は、`EntryVariables`。上で、通すと決めたあと）。
-          (c as unknown as Context<{ Variables: { account: Account | null } }>).set('account', account);
+          // 管理の道には、管理者として通した印も渡す（`admin` の道には、ここで、パスキーの確かめが効いている型になる）。
+          const passed = c as unknown as Context<{ Variables: { account: Account | null; admin: AdminLogin | null } }>;
+          passed.set('account', account);
+          if (forAdmin(declared.who)) passed.set('admin', admin);
         }
         handed = true;
         await next();

@@ -10,7 +10,7 @@
 //           確かめていない、と知らせて、通す。
 // 知らせるもの：止める切り替え（DK-0065）が、入っている・読めない値で、全部を止めている。知らせるだけで、止めない
 //           （止めたまま、直した版を載せることがある。検証用の環境で止めると、本番へ進めなくなる）。
-//           ログインの秘密（DK-0069・DK-0070）が、そろっていない（まだ入れていない・決めた書き方でない）。これも、知らせるだけ。
+//           ログインと、管理者の設定の秘密（DK-0069〜DK-0072）が、そろっていない（まだ入れていない・決めた書き方でない）。これも、知らせるだけ。
 // 載せてすぐは、前の版が答えることがあるので、決めた回数まで待って読み直す。
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -112,7 +112,7 @@ export function haltNote(halt) {
 const SECRET_STATES = ['ready', 'missing', 'unreadable'];
 
 /**
- * ログインの秘密（DK-0069・DK-0070・DK-0071）の今を、知らせに直す。そろっていれば（知らせることが無ければ）null。
+ * ログインの秘密（DK-0069・DK-0070・DK-0071）と、管理者の設定（DK-0072）の今を、知らせに直す。そろっていれば（知らせることが無ければ）null。
  * level：warning（決めた書き方でない値が、入っている・欄が、決めた形でない）か、notice（まだ、入っていない）。
  * 文に入れるのは、決めた名前だけ（載せた先の答えの中の字を、そのまま、記録に出さない。ログインの代の値も、出さない）。
  */
@@ -122,13 +122,15 @@ export function loginNote(login) {
     ['GATE_KEY', login?.gate?.state],
     ['DISCORD_CLIENT_ID', login?.discord?.id],
     ['DISCORD_CLIENT_SECRET', login?.discord?.secret],
+    ['ADMIN_DISCORD_ID', login?.admin?.id],
+    ['ADMIN_PASSKEYS', login?.admin?.passkeys],
   ];
   if (states.some(([, state]) => !SECRET_STATES.includes(state))) return { level: 'warning', text: '/api/health の login が、決めた形でない（ログインの秘密の今が、分からない）。' };
   const lacking = states.filter(([, state]) => state !== 'ready');
   if (lacking.length === 0) return null;
   const level = lacking.some(([, state]) => state === 'unreadable') ? 'warning' : 'notice';
   const list = lacking.map(([name, state]) => `${name}：${state === 'missing' ? 'まだ無い' : '決めた書き方でない'}`).join('・');
-  return { level, text: `ログインの秘密が、そろっていない（${list}）。そろうまで、ログインか、入口の鍵が、効かない（DK-0069・DK-0070・DK-0071）。` };
+  return { level, text: `ログインの秘密が、そろっていない（${list}）。そろうまで、ログイン・入口の鍵・管理の道の、どれかが、効かない（DK-0069・DK-0070・DK-0071・DK-0072）。` };
 }
 
 /** 応答に、検索に載せない印が付いているか。 */

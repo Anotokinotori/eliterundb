@@ -1,0 +1,157 @@
+// 管理者と、管理の確かめ（DK-0072。MOD-DEC-0007）。
+//
+// - 管理者は、サーバーの設定だけで決まる（Worker の秘密 `ADMIN_DISCORD_ID`。画面からは、増やせない）。管理者も、ほかの人と同じ、
+//   Discord でのログインで入る。ログインしたアカウントの、Discord の番号が、設定の番号と同じ人が、管理者。
+// - 管理の道（`who: 'admin'`。login/admit.ts）は、そのうえに、パスキーの確かめ（login/passkey.ts）が効いているログインだけを通す。
+//   パスキーも、サーバーの設定からだけ入れる（秘密 `ADMIN_PASSKEYS`。SEC-DEC-0018 の6。登録する道は、無い）。
+// - 2つの設定の、どちらかが、無い・決めた書き方でないときは、だれも、管理者でない（確かめられないときは、通さない）。
+// - 管理の確かめは、ログイン1つごと（表 `admin_checks`。ログインの行を消すと、一緒に消える）。
+//   - 始める（`beginCheck`）：挑戦の値を作って、置く（`ADMIN_CHALLENGE_MS` で切れる）。前の値は、上書きする。
+//   - 終わらせる（`finishCheck`）：認証器の答えを確かめ、合えば、確かめが効く期限（`ADMIN_CHECK_MS` 先）を置く。挑戦の値は、
+//     合っても・合わなくても、消す（1回で、使い切る）。消せたのが、この呼び出しのときだけ、期限を置く（同じ文で、突き合わせる）。
+//   - 確かめは、使っても、延びない。ログアウトか、`endCheck` で、消える。全員分の取り消し（ログインの代。DK-0069）でも、切れる。
+// - 共有のデータを書くのは、管理者としてログインした人の要求だけ（ほかの人の要求は、入口が、先に断る）。
+import type { SharedDb } from '../shared/db.ts';
+import { randomPart } from './flow.ts';
+import { type Assertion, type Passkey, verifyAssertion } from './passkey.ts';
+import type { AdminSession, SecretState } from './session.ts';
+
+/** Worker に渡される値のうち、管理者の分。 */
+export type AdminBindings = {
+  /** 管理者の、Discord の番号。載せた先の秘密。 */
+  ADMIN_DISCORD_ID?: string;
+  /** 管理者のパスキー（1つ以上）。載せた先の秘密。書き方は、`passkeysOf`。 */
+  ADMIN_PASSKEYS?: string;
+};
+
+type AdminEnv = { readonly ADMIN_DISCORD_ID?: unknown; readonly ADMIN_PASSKEYS?: unknown } | undefined;
+
+// Discord の番号：数字だけ（15〜20 桁。login/discord.ts の、本人の番号と同じ形）。
+const DISCORD_ID = /^\d{15,20}$/;
+// パスキー1つ：鍵の種類・資格情報の番号・公開鍵を、`.` でつないだもの。番号と公開鍵は、URL に使える base64。
+// 番号は、16〜1023 バイト。公開鍵（SubjectPublicKeyInfo）は、ES256 で 91 バイト、RS256 の 2048 ビットで 294 バイト。
+const PASSKEY = /^(es256|rs256)\.([A-Za-z0-9_-]{22,1364})\.([A-Za-z0-9_-]{120,1024})$/;
+/** 置けるパスキーの数（管理者が持つ端末の分）。 */
+const PASSKEYS_MAX = 8;
+
+function idOf(env: AdminEnv): { readonly state: SecretState; readonly id: string | null } {
+  const value = env?.ADMIN_DISCORD_ID;
+  if (value === undefined) return { state: 'missing', id: null };
+  if (typeof value !== 'string') return { state: 'unreadable', id: null };
+  const text = value.trim();
+  return DISCORD_ID.test(text) ? { state: 'ready', id: text } : { state: 'unreadable', id: null };
+}
+
+/**
+ * 管理者のパスキーを読む。空白か `,` で区切って、1〜8 個。1つでも、決めた書き方でない・番号が重なっているときは、
+ * 全部を、読めないものとして扱う（半分だけ、効かせない）。公開鍵として取り込めるかは、ここでは、見ない
+ * （取り込めない鍵は、確かめのときに、合わない）。
+ */
+function passkeysOf(env: AdminEnv): { readonly state: SecretState; readonly passkeys: readonly Passkey[] | null } {
+  const value = env?.ADMIN_PASSKEYS;
+  if (value === undefined) return { state: 'missing', passkeys: null };
+  if (typeof value !== 'string') return { state: 'unreadable', passkeys: null };
+  const parts = value.split(/[\s,]+/).filter((part) => part !== '');
+  const passkeys: Passkey[] = [];
+  for (const part of parts) {
+    const [, alg, id, publicKey] = PASSKEY.exec(part) ?? [];
+    if ((alg !== 'es256' && alg !== 'rs256') || id === undefined || publicKey === undefined) return { state: 'unreadable', passkeys: null };
+    passkeys.push({ alg, id, publicKey });
+  }
+  if (passkeys.length < 1 || passkeys.length > PASSKEYS_MAX || new Set(passkeys.map((one) => one.id)).size !== passkeys.length) return { state: 'unreadable', passkeys: null };
+  return { state: 'ready', passkeys };
+}
+
+/** 管理者の設定の、今の様子（値は、返さない）。投げない。 */
+export function adminState(env: AdminEnv): { readonly id: SecretState; readonly passkeys: SecretState } {
+  return { id: idOf(env).state, passkeys: passkeysOf(env).state };
+}
+
+/** 管理者の設定。どちらかが、無い・読めないときは、null（だれも、管理者でない）。投げない。 */
+function settingsOf(env: AdminEnv): { readonly discordId: string; readonly passkeys: readonly Passkey[] } | null {
+  const { id } = idOf(env);
+  const { passkeys } = passkeysOf(env);
+  return id !== null && passkeys !== null ? { discordId: id, passkeys } : null;
+}
+
+/** 挑戦の値が、切れるまで（ミリ秒）。パスキーの画面で、顔・指紋を見せるまでの時間。 */
+export const ADMIN_CHALLENGE_MS = 5 * 60 * 1000;
+
+/** 管理の確かめが、効く長さ（確かめてから。ミリ秒）。使っても、延びない。 */
+export const ADMIN_CHECK_MS = 30 * 60 * 1000;
+
+/**
+ * 来た人の、管理者としての立場。`none`：管理者でない。`login`：管理者として、ログインしている（パスキーの確かめは、
+ * まだ・切れた）。`checked`：パスキーの確かめが、効いている。
+ */
+export type AdminStanding = 'none' | 'login' | 'checked';
+
+declare const ADMIN: unique symbol;
+declare const CHECKED: unique symbol;
+
+/**
+ * 管理者として、ログインしている人（パスキーの確かめの前の人も、含む）。入口が、`admin-login`・`admin` の道に渡す
+ * （entry.ts）。この印は、型だけ（動かしたときには、無い。`as` で名乗らせた値は、型の確かめを通る）。
+ */
+export type AdminLogin = {
+  /** このログインの行の番号（合言葉のハッシュ。管理の確かめの行を、引く）。 */
+  readonly session: string;
+  /** 置いてある、挑戦の値（無い・切れたときは、null）。 */
+  readonly challenge: string | null;
+  /** サーバーの設定の、パスキー。 */
+  readonly passkeys: readonly Passkey[];
+  readonly [ADMIN]: true;
+};
+
+/**
+ * パスキーの確かめが、効いている管理者。入口が、`admin` の道に渡す。管理の操作（admin/admission.ts など）は、この型で受ける
+ * （`admin-login` の道の値は、この型でないので、渡すと、型の確かめで止まる）。この印も、型だけ。
+ */
+export type Admin = AdminLogin & { readonly [CHECKED]: true };
+
+/**
+ * 確かめたログインから、管理者としての立場を決める。`seen` は、ログインの確かめが読んだもの（login/session.ts の
+ * `readAdminSession`）。管理者でなければ、`admin` は、null。
+ */
+export function adminOf(env: AdminEnv, seen: AdminSession, now: number): { readonly standing: AdminStanding; readonly admin: AdminLogin | null } {
+  const settings = settingsOf(env);
+  if (settings === null || seen.discordId !== settings.discordId) return { standing: 'none', admin: null };
+  const challenge = seen.challenge !== null && seen.challengeExpiresAt !== null && seen.challengeExpiresAt > now ? seen.challenge : null;
+  const admin = Object.freeze({ session: seen.session, challenge, passkeys: settings.passkeys }) as AdminLogin;
+  return { standing: seen.checkedUntil !== null && seen.checkedUntil > now ? 'checked' : 'login', admin };
+}
+
+const BEGIN = `INSERT INTO admin_checks (session, challenge, challenge_expires_at, checked_until) VALUES (?, ?, ?, NULL) ON CONFLICT (session) DO UPDATE SET challenge = excluded.challenge, challenge_expires_at = excluded.challenge_expires_at`;
+// 挑戦の値を消す。消せるのは、置いてある値が、確かめに使った値と同じで、切れていないときだけ（同時に来た、もう片方は、消せない）。
+const PASS = `UPDATE admin_checks SET challenge = NULL, challenge_expires_at = NULL, checked_until = ? WHERE session = ? AND challenge = ? AND challenge_expires_at > ? RETURNING session`;
+const FAIL = `UPDATE admin_checks SET challenge = NULL, challenge_expires_at = NULL WHERE session = ? AND challenge = ?`;
+const END = `DELETE FROM admin_checks WHERE session = ?`;
+
+/** 管理の確かめを、始める。返すのは、認証器に渡す、挑戦の値（でたらめな 32 バイト。URL に使える base64）。 */
+export async function beginCheck(db: SharedDb, admin: AdminLogin, now: number): Promise<string> {
+  const challenge = randomPart();
+  await db.prepare(BEGIN).bind(admin.session, challenge, now + ADMIN_CHALLENGE_MS).run();
+  return challenge;
+}
+
+/**
+ * 管理の確かめを、終わらせる。認証器の答えが合えば、確かめが効く期限（ミリ秒）。合わなければ、null。
+ * `expected` は、自分の出どころと、パスキーの対象（要求の届いたアドレスから、作る）。
+ * 挑戦の値は、合っても・合わなくても、消す。置いていない・切れたときは、認証器の答えを見ずに、null。
+ */
+export async function finishCheck(db: SharedDb, admin: AdminLogin, assertion: Assertion, expected: { readonly origin: string; readonly rpId: string }, now: number): Promise<number | null> {
+  const { challenge } = admin;
+  if (challenge === null) return null;
+  if (!(await verifyAssertion(admin.passkeys, assertion, { challenge, origin: expected.origin, rpId: expected.rpId }))) {
+    await db.prepare(FAIL).bind(admin.session, challenge).run();
+    return null;
+  }
+  const until = now + ADMIN_CHECK_MS;
+  const passed = await db.prepare(PASS).bind(until, admin.session, challenge, now).first<{ session: string }>();
+  return passed === null ? null : until;
+}
+
+/** 管理の確かめを、消す（管理の画面を出る）。無ければ、何もしない。 */
+export async function endCheck(db: SharedDb, admin: AdminLogin): Promise<void> {
+  await db.prepare(END).bind(admin.session).run();
+}

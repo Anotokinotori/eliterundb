@@ -12,7 +12,7 @@ const ROBOTS = { 'x-robots-tag': 'noindex, nofollow, noarchive' };
 const PAGE_HEADERS = { 'content-type': 'text/html; charset=utf-8', ...ROBOTS, 'content-security-policy': "default-src 'none'; script-src 'self'" };
 const HTML = '<!doctype html><div id="root"></div>';
 const NO_HALT = { all: false, site: false, later: false, features: [], readable: true };
-const LOGIN = { epoch: { state: 'ready', value: '2026-12-19' }, gate: { state: 'ready' }, discord: { id: 'ready', secret: 'ready' } };
+const LOGIN = { epoch: { state: 'ready', value: '2026-12-19' }, gate: { state: 'ready' }, discord: { id: 'ready', secret: 'ready' }, admin: { id: 'ready', passkeys: 'ready' } };
 const healthy = (body = { status: 'ok', commit: C, halt: NO_HALT, login: LOGIN }, headers = ROBOTS) => Response.json(body, { headers });
 const DATA_OK = '共有のデータ（D1）が、読めた（表の版 0）。';
 const data = (body = { status: 'ok', schema: 0 }, status = 200) => Response.json(body, { status, headers: ROBOTS });
@@ -197,10 +197,10 @@ test('合ったあとに、止める切り替えの知らせを出す。知ら�
 });
 
 test('ログインの秘密の今を、知らせに直す：そろっていれば、知らせない。まだ無ければ notice、決めた書き方でない・欄の形が違えば warning', () => {
-  const of = (epoch, gate, id = 'ready', secret = 'ready') => ({ epoch: { state: epoch, value: null }, gate: { state: gate }, discord: { id, secret } });
+  const of = (epoch, gate, id = 'ready', secret = 'ready', admin = 'ready', passkeys = 'ready') => ({ epoch: { state: epoch, value: null }, gate: { state: gate }, discord: { id, secret }, admin: { id: admin, passkeys } });
   assert.equal(loginNote(LOGIN), null);
   assert.equal(loginNote(of('ready', 'ready')), null);
-  const TAIL = '。そろうまで、ログインか、入口の鍵が、効かない（DK-0069・DK-0070・DK-0071）。';
+  const TAIL = '。そろうまで、ログイン・入口の鍵・管理の道の、どれかが、効かない（DK-0069・DK-0070・DK-0071・DK-0072）。';
   assert.deepEqual(loginNote(of('missing', 'ready')), { level: 'notice', text: `ログインの秘密が、そろっていない（SESSION_EPOCH：まだ無い）${TAIL}` });
   assert.deepEqual(loginNote(of('ready', 'missing')), { level: 'notice', text: `ログインの秘密が、そろっていない（GATE_KEY：まだ無い）${TAIL}` });
   assert.deepEqual(loginNote(of('missing', 'missing')), { level: 'notice', text: `ログインの秘密が、そろっていない（SESSION_EPOCH：まだ無い・GATE_KEY：まだ無い）${TAIL}` });
@@ -212,13 +212,18 @@ test('ログインの秘密の今を、知らせに直す：そろっていれ�
   assert.deepEqual(loginNote(of('ready', 'ready', 'ready', 'missing')), { level: 'notice', text: `ログインの秘密が、そろっていない（DISCORD_CLIENT_SECRET：まだ無い）${TAIL}` });
   assert.deepEqual(loginNote(of('ready', 'ready', 'unreadable', 'ready')), { level: 'warning', text: `ログインの秘密が、そろっていない（DISCORD_CLIENT_ID：決めた書き方でない）${TAIL}` });
   assert.deepEqual(loginNote(of('missing', 'missing', 'missing', 'unreadable')), { level: 'warning', text: `ログインの秘密が、そろっていない（SESSION_EPOCH：まだ無い・GATE_KEY：まだ無い・DISCORD_CLIENT_ID：まだ無い・DISCORD_CLIENT_SECRET：決めた書き方でない）${TAIL}` });
+  // 管理者の Discord の番号と、パスキー（DK-0072）
+  assert.deepEqual(loginNote(of('ready', 'ready', 'ready', 'ready', 'missing', 'missing')), { level: 'notice', text: `ログインの秘密が、そろっていない（ADMIN_DISCORD_ID：まだ無い・ADMIN_PASSKEYS：まだ無い）${TAIL}` });
+  assert.deepEqual(loginNote(of('ready', 'ready', 'ready', 'ready', 'ready', 'missing')), { level: 'notice', text: `ログインの秘密が、そろっていない（ADMIN_PASSKEYS：まだ無い）${TAIL}` });
+  assert.deepEqual(loginNote(of('ready', 'ready', 'ready', 'ready', 'unreadable', 'ready')), { level: 'warning', text: `ログインの秘密が、そろっていない（ADMIN_DISCORD_ID：決めた書き方でない）${TAIL}` });
+  assert.deepEqual(loginNote(of('ready', 'ready', 'ready', 'ready', 'missing', 'unreadable')), { level: 'warning', text: `ログインの秘密が、そろっていない（ADMIN_DISCORD_ID：まだ無い・ADMIN_PASSKEYS：決めた書き方でない）${TAIL}` });
   // 欄が、決めた形でない（前の版の答え・知らない様子の名前・載せた先が書いた字）
   const SHAPELESS = { level: 'warning', text: '/api/health の login が、決めた形でない（ログインの秘密の今が、分からない）。' };
-  for (const login of [undefined, null, 'ready', [], {}, { epoch: { state: 'ready' } }, { gate: { state: 'ready' } }, of('ready', 'open'), of('::error::x', 'ready'), of(1, 'ready'), of(['ready'], 'ready'), { epoch: 'ready', gate: 'ready' }, { epoch: { state: 'ready' }, gate: { state: 'ready' } }, { epoch: { state: 'ready' }, gate: { state: 'ready' }, discord: 'ready' }, { epoch: { state: 'ready' }, gate: { state: 'ready' }, discord: { id: 'ready' } }, of('ready', 'ready', 'ready', 'open'), of('ready', 'ready', '::error::x', 'ready'), of('ready', 'ready', { state: 'ready' }, 'ready')]) {
+  for (const login of [undefined, null, 'ready', [], {}, { epoch: { state: 'ready' } }, { gate: { state: 'ready' } }, of('ready', 'open'), of('::error::x', 'ready'), of(1, 'ready'), of(['ready'], 'ready'), { epoch: 'ready', gate: 'ready' }, { epoch: { state: 'ready' }, gate: { state: 'ready' } }, { epoch: { state: 'ready' }, gate: { state: 'ready' }, discord: 'ready' }, { epoch: { state: 'ready' }, gate: { state: 'ready' }, discord: { id: 'ready' } }, of('ready', 'ready', 'ready', 'open'), of('ready', 'ready', '::error::x', 'ready'), of('ready', 'ready', { state: 'ready' }, 'ready'), { epoch: { state: 'ready' }, gate: { state: 'ready' }, discord: { id: 'ready', secret: 'ready' } }, { ...of('ready', 'ready'), admin: 'ready' }, { ...of('ready', 'ready'), admin: { id: 'ready' } }, of('ready', 'ready', 'ready', 'ready', 'ready', 'open'), of('ready', 'ready', 'ready', 'ready', '::error::x', 'ready'), of('ready', 'ready', 'ready', 'ready', 'ready', ['ready'])]) {
     assert.deepEqual(loginNote(login), SHAPELESS, JSON.stringify(login));
   }
   // 載せた先の答えの中の字（ログインの代の値も）は、文に出ない
-  for (const login of [of('missing', 'ready'), of('::error::planted', 'ready'), { epoch: { state: 'unreadable', value: '::error::planted' }, gate: { state: 'ready', value: 'planted' } }, { epoch: { state: 'missing', value: '2026-12-19' }, gate: { state: 'ready' }, discord: { id: 'ready', secret: 'ready' } }, of('ready', 'ready', '::error::planted', 'missing'), { ...of('ready', 'ready', 'missing', 'ready'), discord: { id: 'missing', secret: 'ready', value: 'planted' } }]) {
+  for (const login of [of('missing', 'ready'), of('::error::planted', 'ready'), { epoch: { state: 'unreadable', value: '::error::planted' }, gate: { state: 'ready', value: 'planted' } }, { epoch: { state: 'missing', value: '2026-12-19' }, gate: { state: 'ready' }, discord: { id: 'ready', secret: 'ready' }, admin: { id: 'ready', passkeys: 'ready' } }, of('ready', 'ready', '::error::planted', 'missing'), { ...of('ready', 'ready', 'missing', 'ready'), discord: { id: 'missing', secret: 'ready', value: 'planted' } }, of('ready', 'ready', 'ready', 'ready', '::error::planted', 'missing'), { ...of('ready', 'ready'), admin: { id: 'missing', passkeys: 'ready', value: 'planted' } }]) {
     assert.doesNotMatch(loginNote(login).text, /planted|::|2026/);
   }
 });
@@ -230,8 +235,8 @@ test('合ったあとに、ログインの秘密の知らせを出す（止め�
     return { result, lines };
   };
   const answered = `載せた先が、版 ${C.slice(0, 7)} で答えた（1 回め）。`;
-  const MISSING = 'ログインの秘密が、そろっていない（SESSION_EPOCH：まだ無い・GATE_KEY：まだ無い・DISCORD_CLIENT_ID：まだ無い・DISCORD_CLIENT_SECRET：まだ無い）。そろうまで、ログインか、入口の鍵が、効かない（DK-0069・DK-0070・DK-0071）。';
-  const none = { epoch: { state: 'missing', value: null }, gate: { state: 'missing' }, discord: { id: 'missing', secret: 'missing' } };
+  const MISSING = 'ログインの秘密が、そろっていない（SESSION_EPOCH：まだ無い・GATE_KEY：まだ無い・DISCORD_CLIENT_ID：まだ無い・DISCORD_CLIENT_SECRET：まだ無い・ADMIN_DISCORD_ID：まだ無い・ADMIN_PASSKEYS：まだ無い）。そろうまで、ログイン・入口の鍵・管理の道の、どれかが、効かない（DK-0069・DK-0070・DK-0071・DK-0072）。';
+  const none = { epoch: { state: 'missing', value: null }, gate: { state: 'missing' }, discord: { id: 'missing', secret: 'missing' }, admin: { id: 'missing', passkeys: 'missing' } };
   assert.deepEqual(await run({ login: LOGIN }), { result: null, lines: [answered, DATA_OK] });
   assert.deepEqual(await run({ login: none }), { result: null, lines: [answered, MISSING, DATA_OK] });
   assert.deepEqual(await run({ login: none }, true), { result: null, lines: [answered, `::notice::${MISSING}`, DATA_OK] });

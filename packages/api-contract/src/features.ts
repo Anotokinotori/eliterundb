@@ -12,6 +12,8 @@ export const API_FEATURES = [
   'session',
   // ログインを作る（Discord とのやりとり・入口の鍵を見る。DK-0071）。止めると、新しいログインだけが、止まる。
   'login',
+  // 管理の道（管理者のパスキーの確かめ・入室の許可。DK-0072・DK-0073）。
+  'admin',
 ] as const;
 
 export type ApiFeature = (typeof API_FEATURES)[number];

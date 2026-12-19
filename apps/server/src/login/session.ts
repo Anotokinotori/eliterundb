@@ -18,7 +18,7 @@ export const SESSION_COOKIE = '__Host-session';
 /** ログインが続く長さ（作ってから。ミリ秒）。 */
 export const SESSION_MS = 90 * 24 * 60 * 60 * 1000;
 
-/** ログインの確かめ（`readSession`）が作った値の、覚え。足すのは、`readSession` だけ（このファイルの外には、出さない）。 */
+/** ログインの確かめが作った値の、覚え。足すのは、`verified` だけ（このファイルの外には、出さない）。 */
 const MADE = new WeakSet<object>();
 
 /**
@@ -28,7 +28,7 @@ const MADE = new WeakSet<object>();
  *   欄への代入。型の上の印が、写した値の型には、付かないため。
  * - 型の確かめが止めないもの：`as` で、型を名乗らせた値（値から、クラスをたどって作った値も、`as` が要る）。
  *   写し（`structuredClone`）・`Object.assign` の戻り。これらは、動かしたときに、`isVerified` で見分ける
- *   （覚えに足すのは、`readSession` だけ）。作られた値は、凍らせてあり、書き換えられない。
+ *   （覚えに足すのは、ログインを読む所の `verified` だけ）。作られた値は、凍らせてあり、書き換えられない。
  * - 止めるのは、書き方の誤り。わざと、守りを越えるコードは、相手にしない。
  * だれとして動くかは、この型から決める（要求の中身から、番号を取らない）。中のものに届く所は、入口が、関所の中に通した
  * アカウントの型（login/admit.ts の `Insider`）で受ける。
@@ -51,7 +51,7 @@ class VerifiedAccount {
 export type Account = VerifiedAccount;
 
 /**
- * ログインの確かめ（`readSession`）が作って、覚えた値、そのものか。型を名乗らせた値・写して作り直した値・作られた値を
+ * ログインの確かめ（`readSession`・`readAdminSession`）が作って、覚えた値、そのものか。型を名乗らせた値・写して作り直した値・作られた値を
  * 元にした値・クラスをたどって作った値は、覚えに無いので、違う。
  */
 export function isVerified(value: unknown): value is Account {
@@ -140,6 +140,15 @@ const SWEEP = `DELETE FROM sessions WHERE account_id = ? AND expires_at <= ?`;
 const START = `INSERT INTO sessions (token_hash, account_id, epoch, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`;
 const READ = `SELECT a.id AS id, a.admitted_at AS admitted_at FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id WHERE s.token_hash = ? AND s.epoch = ? AND s.expires_at > ?`;
 const END = `DELETE FROM sessions WHERE token_hash = ?`;
+// 管理の道の確かめ（DK-0072）。同じ1回の読みで、Discord の番号と、このログインの、管理の確かめ（表 `admin_checks`）も読む。
+const READ_ADMIN = `SELECT a.id AS id, a.admitted_at AS admitted_at, a.discord_id AS discord_id, s.token_hash AS session, k.challenge AS challenge, k.challenge_expires_at AS challenge_expires_at, k.checked_until AS checked_until FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id LEFT JOIN admin_checks AS k ON k.session = s.token_hash WHERE s.token_hash = ? AND s.epoch = ? AND s.expires_at > ?`;
+
+/** 読んだ行から、確かめたアカウントを作って、覚えに足す。作る所は、ここだけ。 */
+function verified(row: { readonly id: string; readonly admitted_at: number | null }): Account {
+  const account = new VerifiedAccount(row.id, row.admitted_at !== null);
+  MADE.add(account);
+  return account;
+}
 
 /**
  * ログインを、1つ作る。返すのは、クッキーに入れる合言葉（共有のデータには、ハッシュだけが残る）。
@@ -151,16 +160,37 @@ export async function startSession(db: SharedDb, accountId: string, epoch: strin
   return token;
 }
 
-/**
- * 合言葉から、ログインを確かめる。無い・切れた・代が違うときは、null。確かめたアカウントを作って、覚えに足すのは、
- * ここだけ。
- */
+/** 合言葉から、ログインを確かめる。無い・切れた・代が違うときは、null。 */
 export async function readSession(db: SharedDb, token: string, epoch: string, now: number): Promise<Account | null> {
   const row = await db.prepare(READ).bind(await hashOf(token), epoch, now).first<{ id: string; admitted_at: number | null }>();
+  return row === null ? null : verified(row);
+}
+
+/**
+ * 管理の道のために、確かめたログイン（DK-0072）。アカウントのほかに、管理者かどうかを決めるのに要るもの
+ * （login/admin.ts の `adminOf` が読む）。Discord の番号は、ここから先（道・答え）には、出さない。
+ */
+export type AdminSession = {
+  readonly account: Account;
+  /** そのアカウントの、Discord の番号。 */
+  readonly discordId: string;
+  /** このログインの行の番号（合言葉のハッシュ）。 */
+  readonly session: string;
+  /** 置いてある、挑戦の値と、その期限（無ければ、null）。 */
+  readonly challenge: string | null;
+  readonly challengeExpiresAt: number | null;
+  /** 管理の確かめが、効く期限（確かめていなければ、null）。 */
+  readonly checkedUntil: number | null;
+};
+
+/** 合言葉から、ログインを確かめ、同じ読みで、管理の確かめも読む。無い・切れた・代が違うときは、null。 */
+export async function readAdminSession(db: SharedDb, token: string, epoch: string, now: number): Promise<AdminSession | null> {
+  const row = await db
+    .prepare(READ_ADMIN)
+    .bind(await hashOf(token), epoch, now)
+    .first<{ id: string; admitted_at: number | null; discord_id: string; session: string; challenge: string | null; challenge_expires_at: number | null; checked_until: number | null }>();
   if (row === null) return null;
-  const account = new VerifiedAccount(row.id, row.admitted_at !== null);
-  MADE.add(account);
-  return account;
+  return { account: verified(row), discordId: row.discord_id, session: row.session, challenge: row.challenge, challengeExpiresAt: row.challenge_expires_at, checkedUntil: row.checked_until };
 }
 
 /** ログインを、1つ消す（ログアウト）。無ければ、何もしない。 */
@@ -178,4 +208,13 @@ export async function signedIn(env: (SharedBindings & { readonly SESSION_EPOCH?:
   const { epoch } = readEpoch(env);
   if (epoch === null) return null;
   return readSession(await shared.open(env), token, epoch, now);
+}
+
+/** 管理の道の、要求の主（`signedIn` と同じ決まり。読むのは、`readAdminSession`）。 */
+export async function adminSignedIn(env: (SharedBindings & { readonly SESSION_EPOCH?: unknown }) | undefined, cookie: string | null | undefined, now: number): Promise<AdminSession | null> {
+  const token = tokenOf(cookie);
+  if (token === null) return null;
+  const { epoch } = readEpoch(env);
+  if (epoch === null) return null;
+  return readAdminSession(await shared.open(env), token, epoch, now);
 }
