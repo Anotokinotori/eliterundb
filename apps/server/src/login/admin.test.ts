@@ -224,7 +224,7 @@ describe('管理の確かめ（beginCheck・finishCheck・endCheck）', () => {
     }
   });
 
-  test('同じ答えは、2回、使えない（挑戦の値は、1回で、使い切る）', async () => {
+  test('同じ答えは、2回、使えない（1つの挑戦の値で、通るのは、1回まで）', async () => {
     const challenge = await beginCheck(db, await adminNow(NOW), NOW);
     const admin = await adminNow(NOW + 1);
     const answer = await made.one.answer({ challenge, ...HERE });
@@ -254,6 +254,18 @@ describe('管理の確かめ（beginCheck・finishCheck・endCheck）', () => {
     expect(await checks()).toStrictEqual([{ session: admin.session, challenge: null, challenge_expires_at: null, checked_until: null }]);
     expect(await finishCheck(db, admin, await made.one.answer({ challenge, ...HERE }), HERE, NOW + 2)).toBeNull();
     expect((await checks())[0]?.checked_until).toBeNull();
+  });
+
+  test('前の挑戦の値を読んだ要求の、合わない答えは、始め直した挑戦の値を、消さない（消すのは、確かめに使った値だけ）', async () => {
+    const old = await beginCheck(db, await adminNow(NOW), NOW);
+    // 前の値を読んだ要求（入口を通ったあとで、始め直しが、先に済んだ）。
+    const before = await adminNow(NOW + 1);
+    expect(before.challenge).toBe(old);
+    const fresh = await beginCheck(db, before, NOW + 1);
+    expect(await finishCheck(db, before, await made.one.answer({ challenge: old, ...HERE, origin: 'https://evil.example' }), HERE, NOW + 2)).toBeNull();
+    expect(await checks()).toStrictEqual([{ session: before.session, challenge: fresh, challenge_expires_at: NOW + 1 + ADMIN_CHALLENGE_MS, checked_until: null }]);
+    // 始め直した値への、正しい答えは、通る。
+    expect(await finishCheck(db, await adminNow(NOW + 3), await made.one.answer({ challenge: fresh, ...HERE }), HERE, NOW + 3)).toBe(NOW + 3 + ADMIN_CHECK_MS);
   });
 
   test('合わない答えは、前に付いた確かめを、消さない', async () => {

@@ -266,6 +266,41 @@ describe('パスキーの確かめ（/api/admin/passkey/…・/api/admin/leave�
     }
   }, D1_HEAVY_MS);
 
+  test('終わらせる：求める出どころと対象は、要求の届いたアドレスから作る（ポートは、出どころには入り、対象には入らない）', async () => {
+    const { env } = watching();
+    for (const origin of ['https://app.example:8443', 'https://admin.app.example', 'http://localhost:8787']) {
+      const { protocol, hostname, host } = new URL(origin);
+      const at = (path: string, body?: unknown) =>
+        entrypoint.fetch(new Request(`${origin}${path}`, { method: 'POST', headers: { ...OWN, origin, ...cookieOf(tokens.admin) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }) as Parameters<typeof entrypoint.fetch>[0], env, createExecutionContext());
+      const begin = async () => {
+        const res = await at('/api/admin/passkey/challenge');
+        expect(res.status, origin).toBe(200);
+        return (await res.json()) as Challenge;
+      };
+      // ほかの所のための答え（どれも、新しい挑戦の値に、正しく署名している）。
+      const elsewhere = [
+        { origin: HERE, rpId: hostname },
+        { origin: HERE, rpId: 'localhost' },
+        { origin, rpId: 'localhost' },
+        { origin, rpId: host },
+        { origin, rpId: `sub.${hostname}` },
+        { origin: `${protocol}//${hostname}`, rpId: hostname },
+        { origin: `${protocol}//${hostname}:9443`, rpId: hostname },
+      ].filter((to) => to.origin !== origin || to.rpId !== hostname);
+      expect(elsewhere.length, origin).toBeGreaterThanOrEqual(5);
+      for (const to of elsewhere) {
+        const { challenge } = await begin();
+        const res = await at('/api/admin/passkey/verify', await made.one.answer({ challenge, ...to }));
+        expect(res.status, `${origin} ${JSON.stringify(to)}`).toBe(403);
+        expect(await res.json(), `${origin} ${JSON.stringify(to)}`).toStrictEqual({ error: 'passkey-needed' });
+      }
+      // そのアドレスのための答えは、通る。
+      const { challenge, rpId } = await begin();
+      expect(rpId, origin).toBe(hostname);
+      expect((await at('/api/admin/passkey/verify', await made.one.answer({ challenge, origin, rpId: hostname }))).status, origin).toBe(200);
+    }
+  }, D1_HEAVY_MS);
+
   test('合わない答えは、どれも、passkey-needed（403）。訳は、返さない。挑戦の値は、消える。確かめは、付かない', async () => {
     const twisted: readonly [string, (to: { challenge: string; rpId: string }) => Promise<Assertion>][] = [
       ['ほかの出どころで作った答え', (to) => made.one.answer({ ...to, origin: 'https://evil.example' })],

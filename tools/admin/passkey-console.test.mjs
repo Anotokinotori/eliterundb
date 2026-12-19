@@ -107,12 +107,12 @@ test('端末が断った・やめたときは、知らせる（1行は、出さ�
   assert.deepEqual(odd.seen.errors, ['パスキーを作れませんでした：エラー']);
 });
 
-test('パスキーを作れないページ（https でない・対応していないブラウザ）では、何も待たずに、知らせる', async () => {
+test('パスキーを作れないページ（安全な文脈でない・対応していないブラウザ）では、何も待たずに、知らせる', async () => {
   for (const options of [{ secure: false }, { supported: false }]) {
     const { seen } = await run(options);
     assert.deepEqual(seen.listeners, []);
     assert.deepEqual(seen.logs, []);
-    assert.deepEqual(seen.errors, ['このページでは、パスキーを作れません（https のページで、パスキーに対応したブラウザを使います）。']);
+    assert.deepEqual(seen.errors, ['このページでは、パスキーを作れません（https のページか、手元の localhost で、パスキーに対応したブラウザを使います）。']);
   }
 });
 

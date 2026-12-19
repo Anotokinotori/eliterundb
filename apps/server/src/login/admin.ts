@@ -8,7 +8,9 @@
 // - 管理の確かめは、ログイン1つごと（表 `admin_checks`。ログインの行を消すと、一緒に消える）。
 //   - 始める（`beginCheck`）：挑戦の値を作って、置く（`ADMIN_CHALLENGE_MS` で切れる）。前の値は、上書きする。
 //   - 終わらせる（`finishCheck`）：認証器の答えを確かめ、合えば、確かめが効く期限（`ADMIN_CHECK_MS` 先）を置く。挑戦の値は、
-//     合っても・合わなくても、消す（1回で、使い切る）。消せたのが、この呼び出しのときだけ、期限を置く（同じ文で、突き合わせる）。
+//     合っても・合わなくても、消す。消せたのが、この呼び出しのときだけ、期限を置く（同じ文で、突き合わせる）。
+//     1つの挑戦の値で、通るのは、1回まで。同時に来た要求は、どれも、入口が読んだ、同じ挑戦の値で、答えを確かめる
+//     （確かめる回数は、限らない。そのうち、期限を置けるのは、1つ）。
 //   - 確かめは、使っても、延びない。ログアウトか、`endCheck` で、消える。全員分の取り消し（ログインの代。DK-0069）でも、切れる。
 // - 共有のデータを書くのは、管理者としてログインした人の要求だけ（ほかの人の要求は、入口が、先に断る）。
 import type { SharedDb } from '../shared/db.ts';
@@ -62,7 +64,10 @@ function passkeysOf(env: AdminEnv): { readonly state: SecretState; readonly pass
   return { state: 'ready', passkeys };
 }
 
-/** 管理者の設定の、今の様子（値は、返さない）。投げない。 */
+/**
+ * 管理者の設定の、今の様子（値は、返さない）。投げない。`ready` は、決めた書き方で、読めた、というだけ
+ * （パスキーの公開鍵が、取り込めるか・この環境のホストで作ったものかは、見ない。効くかは、確かめを、1回通すまで、分からない）。
+ */
 export function adminState(env: AdminEnv): { readonly id: SecretState; readonly passkeys: SecretState } {
   return { id: idOf(env).state, passkeys: passkeysOf(env).state };
 }
@@ -123,6 +128,7 @@ export function adminOf(env: AdminEnv, seen: AdminSession, now: number): { reado
 
 const BEGIN = `INSERT INTO admin_checks (session, challenge, challenge_expires_at, checked_until) VALUES (?, ?, ?, NULL) ON CONFLICT (session) DO UPDATE SET challenge = excluded.challenge, challenge_expires_at = excluded.challenge_expires_at`;
 // 挑戦の値を消す。消せるのは、置いてある値が、確かめに使った値と同じで、切れていないときだけ（同時に来た、もう片方は、消せない）。
+// 合わなかったときも、消すのは、確かめに使った値だけ（遅れて来た、前の値への答えは、始め直した値を、消さない）。
 const PASS = `UPDATE admin_checks SET challenge = NULL, challenge_expires_at = NULL, checked_until = ? WHERE session = ? AND challenge = ? AND challenge_expires_at > ? RETURNING session`;
 const FAIL = `UPDATE admin_checks SET challenge = NULL, challenge_expires_at = NULL WHERE session = ? AND challenge = ?`;
 const END = `DELETE FROM admin_checks WHERE session = ?`;
@@ -138,6 +144,7 @@ export async function beginCheck(db: SharedDb, admin: AdminLogin, now: number): 
  * 管理の確かめを、終わらせる。認証器の答えが合えば、確かめが効く期限（ミリ秒）。合わなければ、null。
  * `expected` は、自分の出どころと、パスキーの対象（要求の届いたアドレスから、作る）。
  * 挑戦の値は、合っても・合わなくても、消す。置いていない・切れたときは、認証器の答えを見ずに、null。
+ * `admin.challenge` は、入口が、この要求の頭で読んだ値（同時に来た要求は、同じ値を持つ。期限を置けるのは、そのうち、1つ）。
  */
 export async function finishCheck(db: SharedDb, admin: AdminLogin, assertion: Assertion, expected: { readonly origin: string; readonly rpId: string }, now: number): Promise<number | null> {
   const { challenge } = admin;
