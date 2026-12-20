@@ -464,6 +464,8 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/admin/suspensions/remove admin',
       'POST /api/admin/accounts/sign-out admin',
       'GET /api/admin/log admin',
+      // 同期の受け口（DK-0076）は、関所の中に入った人だけ（その人の入れ物に、届く道）。
+      'POST /api/sync member',
     ]);
   });
 

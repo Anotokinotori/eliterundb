@@ -1,6 +1,6 @@
 import { REFUSALS, isRefusalCode, readReply } from '@eliterundb/api-contract';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { failure, failureOf, refusal, reportFailure } from './refuse.ts';
+import { failure, failureOf, refusal, reportFailure, sealed } from './refuse.ts';
 
 // 断りの答えと、落ちた所の記録（DK-0064）。
 
@@ -78,6 +78,27 @@ describe('落ちたときの断り（failureOf・failure）', () => {
     expect(failureOf(loop)).toBe('failed');
   });
 
+  test('決まった文の例外に替える（sealed）：落ちた訳の読みは、もとと同じ。もとの、メッセージ・種類の名前・もと（cause）は、運ばない', () => {
+    const SECRET = 'ここの文字は、運ばない';
+    const failed: readonly unknown[] = [new Error(SECRET), new TypeError(`exceeded daily ${SECRET}`), new Error('outer', { cause: SECRET }), SECRET, { message: READ_LIMIT }, null, undefined];
+    for (const error of failed) {
+      const made = sealed(error);
+      expect(made, String(error)).toBeInstanceOf(Error);
+      expect({ name: made.name, message: made.message, cause: made.cause, own: Object.keys(made) }, String(error)).toStrictEqual({ name: 'Error', message: 'failed', cause: undefined, own: [] });
+      expect(failureOf(made), String(error)).toBe('failed');
+    }
+    const busy: readonly unknown[] = [new Error(READ_LIMIT), new TypeError(`${WRITE_LIMIT} ${SECRET}`), new Error(SECRET, { cause: new Error(WRITE_LIMIT) })];
+    for (const error of busy) {
+      const made = sealed(error);
+      expect({ name: made.name, message: made.message, cause: made.cause, own: Object.keys(made) }, String(error)).toStrictEqual({ name: 'Error', message: 'exceeded daily limit', cause: undefined, own: [] });
+      expect(failureOf(made), String(error)).toBe('busy');
+    }
+    // 替えた例外は、もとの例外そのものではない（もとを、書き換えない）。
+    const original = new Error(SECRET);
+    expect(sealed(original)).not.toBe(original);
+    expect(original.message).toBe(SECRET);
+  });
+
   test('failed の答え：状態 500・名前だけの本文。待ち時間は、付けない。中身は、出さない', async () => {
     const res = failure(new Error('secret detail'), Date.UTC(2026, 0, 1, 12));
     expect(res.status).toBe(500);
@@ -126,6 +147,19 @@ describe('落ちた所の記録（reportFailure）', () => {
     expect(name).toBe('TypeError');
     expect(frames.length).toBeGreaterThan(0);
     for (const frame of frames) expect(frame).toMatch(FRAME);
+    expect(JSON.stringify(error.mock.calls)).not.toContain('secret-123');
+  });
+
+  test('頭の語は、渡したもの（渡さなければ、api failed）。投げられた値が、例外でないときも、同じ', () => {
+    const error = spy();
+    reportFailure(new TypeError('利用者の値 secret-123'), 'user store failed');
+    reportFailure('文字', 'user store failed');
+    reportFailure('文字');
+    expect(error.mock.calls.map((call) => call.slice(0, 2))).toStrictEqual([
+      ['user store failed', 'TypeError'],
+      ['user store failed', 'string'],
+      ['api failed', 'string'],
+    ]);
     expect(JSON.stringify(error.mock.calls)).not.toContain('secret-123');
   });
 

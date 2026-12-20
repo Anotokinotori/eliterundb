@@ -4,6 +4,8 @@
 // - 受けるのは、JSON と名乗った本文だけ（ほかのサイトのページからは、確かめなしには、送れない種類。送り元の確かめに重ねる）。
 // - 入れ子は、決めた深さまで（深すぎる値は、形の確かめや、道の中身が、入れ子を辿るときに、積み重ねを使い切る）。
 // - 読めない・形に合わないときは、訳を言わずに断る（本文の中身を、答えにも、記録にも出さない）。
+// - 本文を、利用者ごとの入れ物に、そのまま渡す道（同期の受け口。DK-0076）は、`rawBody`。ここでは、バイトのまま読むだけで、
+//   値にするのも、深さと形の確かめも、道の先（入れ物）がする。
 import { withinDepth } from '@eliterundb/sync';
 import { createMiddleware } from 'hono/factory';
 import type { z } from 'zod';
@@ -23,17 +25,41 @@ const LARGE = { ok: false, code: 'too-large' } as const;
  * 送られてきたものの誤りでは、投げない。本文が、すでに読まれていたら、投げる（道の書き方の誤り。送った側のせいにしない）。
  */
 export async function readJson(request: Request, maxBytes: number): Promise<ReadJson> {
+  const read = await readRaw(request, maxBytes);
+  if (!read.ok) return read;
+  const parsed = parseJson(read.bytes);
+  return parsed !== null && withinDepth(parsed.value, BODY_DEPTH) ? { ok: true, value: parsed.value } : BAD;
+}
+
+/** バイトのまま読んだ結果。 */
+export type ReadRaw = { readonly ok: true; readonly bytes: Uint8Array } | { readonly ok: false; readonly code: 'bad-request' | 'too-large' };
+
+/**
+ * JSON と名乗った本文を、`maxBytes` バイトまで、バイトのまま読む（文字にも、値にも、しない）。
+ * 送られてきたものの誤りでは、投げない。本文が、すでに読まれていたら、投げる（道の書き方の誤り。送った側のせいにしない）。
+ */
+export async function readRaw(request: Request, maxBytes: number): Promise<ReadRaw> {
   if (request.bodyUsed) throw new Error('body already read');
   if (request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') return BAD;
   const declared = request.headers.get('content-length')?.trim() ?? '';
   if (/^\d+$/.test(declared) && Number(declared) > maxBytes) return LARGE;
   try {
     const bytes = await readBytes(request.body, maxBytes);
-    if (bytes === null) return LARGE;
-    const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes));
-    return withinDepth(value, BODY_DEPTH) ? { ok: true, value } : BAD;
+    return bytes === null ? LARGE : { ok: true, bytes };
   } catch {
     return BAD;
+  }
+}
+
+/**
+ * バイト（JSON の文字の、UTF-8）を、値にする。読めなければ（壊れた UTF-8・壊れた JSON・空）、null。投げない。
+ * 値そのものが null のこともあるので、包んで返す。入れ子の深さは、見ない（とても深い値も、そのまま返る。辿る前に、呼ぶ側が、深さを見る）。
+ */
+export function parseJson(bytes: Uint8Array): { readonly value: unknown } | null {
+  try {
+    return { value: JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes)) };
+  } catch {
+    return null;
   }
 }
 
@@ -77,6 +103,19 @@ export function body<S extends z.ZodType<object>>(schema: S, maxBytes: number) {
     const parsed = schema.safeParse(read.value);
     if (!parsed.success) return refusal('bad-request');
     c.req.addValidatedData('json', parsed.data);
+    await next();
+  });
+}
+
+/**
+ * 本文を、バイトのまま読んで、道に渡す（`c.var.body`）。値にするのも、深さと形の確かめも、しない（道の先が、する）。
+ * 画面の窓口には、送る形の型（`T`）が渡る。型だけの約束で、ここでは、何も確かめていない。
+ */
+export function rawBody<T extends object>(maxBytes: number) {
+  return createMiddleware<{ Variables: { body: Uint8Array } }, string, { in: { json: T } }>(async (c, next) => {
+    const read = await readRaw(c.req.raw, maxBytes);
+    if (!read.ok) return refusal(read.code);
+    c.set('body', read.bytes);
     await next();
   });
 }

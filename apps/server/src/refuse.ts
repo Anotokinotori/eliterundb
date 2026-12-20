@@ -40,18 +40,33 @@ export function failure(error: unknown, now: number = Date.now()): Response {
   return response;
 }
 
+/** 決まった文（`sealed`）。`busy` の文は、`DAILY_LIMIT` の語を、全部持つ（`failureOf` が、`busy` と読む）。 */
+const SEALED = { busy: 'exceeded daily limit', failed: 'failed' } as const;
+
+/**
+ * 落ちた訳（`failureOf` の読み）だけを運ぶ、決まった文の例外を、新しく作る。もとの、メッセージ・種類の名前・もと（`cause`）は、
+ * 運ばない（もとのメッセージは、利用者の値を、持ちうる）。`failureOf(sealed(e))` は、`failureOf(e)` と同じ。
+ * 利用者ごとの入れ物が、落ちたことを、外（呼んだ側）へ投げるときに使う（user/user-store.ts）。
+ */
+export function sealed(error: unknown): Error {
+  return new Error(SEALED[failureOf(error)]);
+}
+
+/** 記録の頭に付ける語。`api failed`：API の道で落ちた。`user store failed`：利用者ごとの入れ物の中で落ちた（user/user-store.ts）。 */
+export type FailureLabel = 'api failed' | 'user store failed';
+
 /**
  * 落ちた所を、動かしている人の手元の記録（console）に出す。出すのは、例外の種類の名前と、コードの位置（8 つまで）だけ
  * （OPS-DEC-0011）。メッセージは、出さない（利用者の値が、入りうる）。種類の名前も、名前らしい文字のときだけ出す。
  */
-export function reportFailure(error: unknown): void {
+export function reportFailure(error: unknown, label: FailureLabel = 'api failed'): void {
   if (!(error instanceof Error)) {
-    console.error('api failed', typeof error);
+    console.error(label, typeof error);
     return;
   }
   // 共有のデータの、その日の枠が尽きたときは、決まった語で、そう書く（メッセージは、出さないので、ほかに、見分ける手がかりが無い）。
   const busy = failureOf(error) === 'busy' ? ['daily-limit'] : [];
-  console.error('api failed', NAME.test(error.name) ? error.name : 'Error', ...busy, ...positionsOf(error).slice(0, 8));
+  console.error(label, NAME.test(error.name) ? error.name : 'Error', ...busy, ...positionsOf(error).slice(0, 8));
 }
 
 const NAME = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/;

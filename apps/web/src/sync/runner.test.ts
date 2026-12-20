@@ -391,6 +391,8 @@ const endingAt = (rounds: number): Answerer => {
 const busyFor =
   (retryAfterMs: number | null): Answerer =>
   () => ({ type: 'busy', retryAfterMs });
+/** サーバーが、要求を、受け取らずに断った（読めない・大きすぎる、など）。 */
+const rejected: Answerer = () => ({ type: 'rejected' });
 
 // ---- 端末（保存と、タブ） ----
 
@@ -1296,7 +1298,7 @@ describe('同期を回す仕掛け：1つのタブ', () => {
 });
 
 describe('同期を回す仕掛け：止まる答え', () => {
-  it.each(['reload', 'signed-out', 'unlinked'] as const)(
+  it.each(['reload', 'signed-out', 'not-admitted', 'suspended', 'unlinked'] as const)(
     '12. %s：blocked。wake・時計のどれでも、出さない。持ち主を降り、待っていたタブが試す。書いたら（poke）、持ち主に知らせる。start し直すと、始め直す',
     (why) =>
       scene(async (rig) => {
@@ -2407,15 +2409,16 @@ async function churn(
   return { front, back, reloads };
 }
 
-/** 決まった時刻までの待ちになる答え（サーバーが、1 時間は受けない・位置の進まないサーバー）と、その待ち。 */
+/** 決まった時刻までの待ちになる答え（サーバーが、1 時間は受けない・位置の進まないサーバー・要求を、受け取らずに断るサーバー）と、その待ち。 */
 const HELD = [
-  { why: 'busy', wait: HOUR, answer: busyFor(HOUR) },
-  { why: 'stalled', wait: T.stuckWaitMs, answer: endless(0) },
+  { label: 'busy', why: 'busy', wait: HOUR, answer: busyFor(HOUR) },
+  { label: 'stalled（進まない）', why: 'stalled', wait: T.stuckWaitMs, answer: endless(0) },
+  { label: 'stalled（断られた）', why: 'stalled', wait: T.stuckWaitMs, answer: rejected },
 ] as const;
 
 describe('同期を回す仕掛け：決まった時刻までの待ち（busy・進まない1回り）', () => {
   it.each(HELD)(
-    '20a. $why：pause → resume でも、すぐには試さない（様子は、同じ時刻の retrying）。止めているあいだに、時刻が過ぎていたら、resume で、すぐ試す',
+    '20a. $label：pause → resume でも、すぐには試さない（様子は、同じ時刻の retrying）。止めているあいだに、時刻が過ぎていたら、resume で、すぐ試す',
     ({ why, wait, answer }) =>
       scene(async (rig) => {
         const tab = rig.tab(rig.storage());
@@ -2464,7 +2467,7 @@ describe('同期を回す仕掛け：決まった時刻までの待ち（busy・
   );
 
   it.each(HELD.flatMap((held) => (['wake', 'poke'] as const).map((how) => ({ ...held, how }))))(
-    '20b. $why：ほかのタブが、持ち主を引き取っても（$how）、時刻までは、どのタブも、要求を出さない。引き取り返しても、同じ時刻を待つ',
+    '20b. $label：ほかのタブが、持ち主を引き取っても（$how）、時刻までは、どのタブも、要求を出さない。引き取り返しても、同じ時刻を待つ',
     ({ why, wait, answer, how }) =>
       scene(async (rig) => {
         const storage = rig.storage();
@@ -2510,7 +2513,7 @@ describe('同期を回す仕掛け：決まった時刻までの待ち（busy・
   );
 
   it.each(HELD.flatMap((held) => (['start し直し', '読み込み直し'] as const).map((how) => ({ ...held, how }))))(
-    '20c. $why：$how のあとも、待ちは残る（時刻までは、要求を出さない。様子は、同じ時刻の retrying）。時刻が来たら、試す',
+    '20c. $label：$how のあとも、待ちは残る（時刻までは、要求を出さない。様子は、同じ時刻の retrying）。時刻が来たら、試す',
     ({ why, wait, answer, how }) =>
       scene(async (rig) => {
         const storage = rig.storage();
@@ -2548,7 +2551,7 @@ describe('同期を回す仕掛け：決まった時刻までの待ち（busy・
       }),
   );
 
-  it.each(HELD)('20e. $why：どれかのタブが、1回りを済ませたら、待ちは消える（待っていたタブが、持ち主に戻ると、すぐ回る）', ({ why, wait, answer }) =>
+  it.each(HELD)('20e. $label：どれかのタブが、1回りを済ませたら、待ちは消える（待っていたタブが、持ち主に戻ると、すぐ回る）', ({ why, wait, answer }) =>
     scene(async (rig) => {
       const storage = rig.storage();
       const a = rig.tab(storage);
@@ -2629,7 +2632,11 @@ describe('同期を回す仕掛け：決まった時刻までの待ち（busy・
     { end: 'unusable', synced: false, held: null },
     { end: 'busy', synced: false, held: 'busy' },
     { end: 'stuck', synced: false, held: 'stalled' },
+    { end: 'rejected', synced: false, held: 'stalled' },
     { end: 'signed-out', synced: false, held: null },
+    { end: 'not-admitted', synced: false, held: null },
+    { end: 'suspended', synced: false, held: null },
+    { end: 'unlinked', synced: false, held: null },
     { end: 'reload', synced: false, held: null },
   ] as const)('20g. 済んだ時刻（syncedAt）を書くのは、1回りが済んだとき（ready・blocked: quota）だけ（$end で終わる：書く $synced）', ({ end, synced, held }) =>
     scene(async (rig) => {
@@ -2645,7 +2652,11 @@ describe('同期を回す仕掛け：決まった時刻までの待ち（busy・
         offline,
         unusable,
         busy: busyFor(HOUR),
+        rejected,
         'signed-out': () => ({ type: 'signed-out' }),
+        'not-admitted': () => ({ type: 'not-admitted' }),
+        suspended: () => ({ type: 'suspended' }),
+        unlinked: () => ({ type: 'unlinked' }),
         reload: () => ({ type: 'answer', body: { status: 'reload' } }),
       };
       if (end === 'quota') {
@@ -2716,7 +2727,7 @@ describe('同期を回す仕掛け：決まった時刻までの待ち（busy・
   );
 
   it.each(HELD)(
-    '20h. $why の待ちを、覚えに書けなかったら：このタブは、その時刻まで待つ（様子は retrying・$why ・同じ at。store にしない）。誤りは console.error に出す',
+    '20h. $label の待ちを、覚えに書けなかったら：このタブは、その時刻まで待つ（様子は retrying・$why ・同じ at。store にしない）。誤りは console.error に出す',
     ({ why, wait, answer }) =>
       scene(async (rig) => {
         const error = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -3393,7 +3404,7 @@ describe('同期を回す仕掛け：覚えを書く順・「今すぐ試す」�
   };
 
   it.each(HELD.flatMap((held) => (['待つ', 'stop'] as const).map((after) => ({ ...held, after }))))(
-    '23a. $why の待ちは、入れ物に書き終えてから、失敗として終わる（書いているあいだは、retrying を出さない。stop は、書き終えるのを待つ）。書いている最中に：$after',
+    '23a. $label の待ちは、入れ物に書き終えてから、失敗として終わる（書いているあいだは、retrying を出さない。stop は、書き終えるのを待つ）。書いている最中に：$after',
     ({ why, wait, answer, after }) =>
       scene(async (rig) => {
         const tab = rig.tab(rig.storage());
@@ -3548,7 +3559,7 @@ describe('同期を回す仕掛け：覚えを書く順・「今すぐ試す」�
       }),
   );
 
-  it.each(HELD)('23f. $why：止めているあいだに、待ちの時刻が過ぎたら、resume で、過ぎた待ちを、様子に出さない（すぐ試す）', ({ why, wait, answer }) =>
+  it.each(HELD)('23f. $label：止めているあいだに、待ちの時刻が過ぎたら、resume で、過ぎた待ちを、様子に出さない（すぐ試す）', ({ why, wait, answer }) =>
     scene(async (rig) => {
       const tab = rig.tab(rig.storage());
       tab.runner.start();

@@ -5,14 +5,15 @@
 // - 画面のワークスペースは、このファイルを型としてだけ読み込み、型の確かめで、画面の設定のまま中身を確かめる。
 //   ここから型を辿れる所には、Workers だけにある型（バインディングの型など）を出さない（画面の型の確かめが止まる）。
 // - 道は、どれも、最初に `entry` を通す（機能の名前・通す相手・止める切り替え・送り元の確かめ・ログインと入室の確かめ・数える）。
-//   本文のある道は、次に `body`。断りは、決まった形で返す（DK-0064）。
+//   本文のある道は、次に `body`（本文を、そのまま、利用者ごとの入れ物へ渡す道は、`rawBody`）。断りは、決まった形で返す（DK-0064）。
 import { ENTRANCE, loginReturn, REFUSALS } from '@eliterundb/api-contract';
-import { Hono } from 'hono';
+import type { SyncRequest, SyncResponse } from '@eliterundb/sync';
+import { Hono, type TypedResponse } from 'hono';
 import { z } from 'zod';
 import { grant, invite, listApplications, listInvitations, listMembers, refuse, revoke, uninvite } from './admin/admission.ts';
 import { listLog } from './admin/log.ts';
 import { lift, listSuspensions, signOut, suspend } from './admin/measures.ts';
-import { body } from './body.ts';
+import { body, rawBody } from './body.ts';
 import { entry, type EntryBindings, passedEntry } from './entry.ts';
 import { haltOf } from './halt.ts';
 import { ADMIN_CHALLENGE_MS, adminState, beginCheck, endCheck, finishCheck } from './login/admin.ts';
@@ -23,11 +24,13 @@ import { beginLogin, finishLogin } from './login/sign-in.ts';
 import { failure, refusal, reportFailure } from './refuse.ts';
 import { shared } from './shared/db.ts';
 import { count, NO_ROUTE } from './usage.ts';
+import { type UserBindings, userStore } from './user/stores.ts';
 
 /** Worker に渡される値（載せるときに渡すもの。DK-0032）。Workers だけにある型は、ここに書かない（上のとおり）。 */
 export type Bindings = EntryBindings &
   GateBindings &
-  DiscordBindings & {
+  DiscordBindings &
+  UserBindings & {
   /** 載せた版の番号（Git のコミット。40桁）。載せる道具が渡す。手元と試験では、無い。 */
   COMMIT?: string;
 };
@@ -65,6 +68,22 @@ const ACCOUNT_BODY = z.object({ accountId: z.string().min(1).max(64) });
 const DISCORD_ID_BODY = z.object({ discordId: z.string().regex(/^\d{15,20}$/) });
 /** 利用を止める本文。`until` は、期限（1970 年からのミリ秒）。期限が無いときは、null と書く（欄を省いた本文は、受けない）。 */
 const SUSPEND_BODY = z.object({ discordId: z.string().regex(/^\d{15,20}$/), until: z.number().int().min(1).max(9_999_999_999_999).nullable() });
+
+/**
+ * 同期の受け口の、本文の上限（バイト）。入れ物が受ける1件の上限（user/sync-store.ts の `SYNC_QUOTA.itemBytes`）の、2 倍（試験が、比べる）。
+ * 端末は、ふつう、32,000 バイトまでで区切って送るが、送りの最初の1件は、大きくても、そのまま送る（@eliterundb/sync の `buildOutbox`）。
+ * 1件の上限を越えた1件も、この上限までなら、入れ物に届いて、その1件として断られる（`invalid`。形に合っていれば、訳は `size`）。
+ * ここで断ると（`too-large`）、端末は、どの1件のせいかを、知らされない。
+ */
+export const SYNC_BODY_BYTES = 2_000_000;
+
+/**
+ * 入れ物が作った JSON の文字を、そのまま、答えにする（値に読み直して、書き直さない）。
+ * 型（`T`）は、画面の窓口に見せる形。ここでは、確かめていない（作った側の約束）。
+ */
+function jsonText<T>(text: string): Response & TypedResponse<T, 200, 'json'> {
+  return new Response(text, { headers: { 'Content-Type': 'application/json' } }) as Response & TypedResponse<T, 200, 'json'>;
+}
 
 /** API の全部の道。 */
 export const api = new Hono<{ Bindings: Bindings }>()
@@ -191,6 +210,17 @@ export const api = new Hono<{ Bindings: Bindings }>()
   )
   // 管理者の操作の履歴（DK-0075）。新しい順。読むだけ。
   .get('/admin/log', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listLog(await shared.open(c.env), c.var.admin)))
+  // 同期の受け口（DK-0076）。端末（apps/web の sync/transport.ts）が、同期の要求（`SyncRequest`）を、1つ送る。
+  // その人として動く道（`member`）。だれの入れ物かは、入口が通したアカウントからだけ決まる（本文の中の値は、使わない。user/stores.ts）。
+  // 本文は、バイトのまま、その人の入れ物へ渡す（値にするのも、深さと形の確かめも、入れ物。ここでは、JSON と名乗ることと、大きさだけを見る）。
+  // 入れ物が、読めない・形に合わない、と答えたら（null）、`bad-request`。入れ物の答え（JSON の文字）は、そのまま返す。
+  // 入れ物が投げたら、ほかの道と同じに、落ちたときの断り（中身は、出さない）。サイトを止めているあいだは、受けない。
+  .post('/sync', entry({ feature: 'sync', who: 'member' }), rawBody<SyncRequest>(SYNC_BODY_BYTES), async (c) => {
+    const answer = await userStore(c.env, c.var.account).sync(c.var.body);
+    // 型は、うまくいった答えだけを、画面に見せる（断りは、どの道でも、同じ形）。
+    if (answer === null) return refusal('bad-request') as never;
+    return jsonText<SyncResponse>(answer);
+  })
   // 無い道（その方法を受けない道も）。入口を通らないので、ここで数える（DK-0066）。入口を通った要求が、だれにも答えられずに、
   // ここへ落ちたときは、入口が数える（重ねて数えない）。
   .notFound((c) => {

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 import { z } from 'zod';
 import type { Bindings } from './api.ts';
 import { SYNC_LIMITS } from '@eliterundb/sync';
-import { body, BODY_DEPTH, readJson } from './body.ts';
+import { body, BODY_DEPTH, parseJson, rawBody, readJson, readRaw } from './body.ts';
 import { entry } from './entry.ts';
 import { refusal, reportFailure } from './refuse.ts';
 
@@ -374,5 +374,185 @@ describe('形の確かめが投げたとき（body）', () => {
     expect(ran).toBe(false);
     expect(error).toHaveBeenCalledTimes(1);
     expect(error.mock.calls[0]?.slice(0, 2)).toStrictEqual(['api failed', 'Error']);
+  });
+});
+
+describe('本文を、バイトのまま読む（readRaw）', () => {
+  test('読んだバイトを、そのまま返す（値にしない。JSON として読めない本文・壊れた UTF-8・頭の BOM・深い入れ子も、そのまま）', async () => {
+    const payloads: Uint8Array[] = [
+      bytes('{"a":1}'),
+      bytes('{"a":'),
+      new Uint8Array([0x22, 0xff, 0x22]),
+      new Uint8Array([0xef, 0xbb, 0xbf, ...bytes('{}')]),
+      bytes(`${'['.repeat(100)}${']'.repeat(100)}`),
+      new Uint8Array(0),
+    ];
+    for (const payload of payloads) {
+      const read = await readRaw(post(payload), 1_000);
+      expect(read, String(payload)).toStrictEqual({ ok: true, bytes: payload });
+    }
+  });
+
+  test('いくつかの塊に分かれた流れを、つないで返す。本文が無ければ、空のバイト', async () => {
+    const whole = bytes('{"name":"あいう","n":[1,2,3]}');
+    const { stream } = chunked([whole.slice(0, 10), whole.slice(10, 11), whole.slice(11)]);
+    expect(await readRaw(post(stream), 100)).toStrictEqual({ ok: true, bytes: whole });
+    expect(await readRaw(post(null), 100)).toStrictEqual({ ok: true, bytes: new Uint8Array(0) });
+  });
+
+  test('JSON と名乗らない本文は、読まずに bad-request。上限を越えたら、too-large（Content-Length でも、流れでも）。ちょうど上限なら、通る', async () => {
+    const plain = chunked([bytes('{}')]);
+    expect(await readRaw(post(plain.stream, { 'content-type': 'text/plain' }), 100)).toStrictEqual({ ok: false, code: 'bad-request' });
+    expect(plain.seen.pulls).toBe(0);
+    const declared = chunked([bytes('{}')]);
+    expect(await readRaw(post(declared.stream, { ...JSON_TYPE, 'content-length': '11' }), 10)).toStrictEqual({ ok: false, code: 'too-large' });
+    expect(declared.seen.pulls).toBe(0);
+    const flowing = chunked([new Uint8Array(6), new Uint8Array(6), new Uint8Array(6)]);
+    expect(await readRaw(post(flowing.stream), 10)).toStrictEqual({ ok: false, code: 'too-large' });
+    expect(flowing.seen.pulls).toBe(2);
+    expect(flowing.seen.cancelled).toBe(true);
+    expect(await readRaw(post(chunked([new Uint8Array(6), new Uint8Array(4)]).stream), 10)).toStrictEqual({ ok: true, bytes: new Uint8Array(10) });
+  });
+
+  test('流れが途中で失敗しても、投げずに bad-request。本文が、すでに読まれていたら、投げる', async () => {
+    const { stream } = chunked([bytes('{"a":'), bytes('1}')], { failAt: 1 });
+    await expect(readRaw(post(stream), 100)).resolves.toStrictEqual({ ok: false, code: 'bad-request' });
+    const used = post('{"a":1}');
+    await used.text();
+    await expect(readRaw(used, 100)).rejects.toThrow('body already read');
+  });
+});
+
+describe('バイトを、値にする（parseJson）', () => {
+  test('JSON の値を、包んで返す（null・文字・数も）。頭の BOM（1つ）は、読み飛ばす', () => {
+    expect(parseJson(bytes('{"a":[1,"あ"]}'))).toStrictEqual({ value: { a: [1, 'あ'] } });
+    expect(parseJson(bytes('null'))).toStrictEqual({ value: null });
+    expect(parseJson(bytes('"x"'))).toStrictEqual({ value: 'x' });
+    expect(parseJson(bytes('7'))).toStrictEqual({ value: 7 });
+    expect(parseJson(new Uint8Array([0xef, 0xbb, 0xbf, ...bytes('{"a":1}')]))).toStrictEqual({ value: { a: 1 } });
+  });
+
+  test('読めなければ（壊れた JSON・壊れた UTF-8・空・BOM が2つ）、null。投げない', () => {
+    for (const text of ['{', '{"a":1}x', "{'a':1}", 'undefined', ' ', '']) expect(parseJson(bytes(text)), text).toBeNull();
+    for (const broken of [
+      [0x22, 0xff, 0x22],
+      [0x22, 0xe3, 0x81, 0x22],
+      [0xff, 0xfe, 0x7b, 0x00, 0x7d, 0x00],
+      [0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf, 0x7b, 0x7d],
+    ]) {
+      expect(parseJson(new Uint8Array(broken)), String(broken)).toBeNull();
+    }
+  });
+
+  test('入れ子の深さは、見ない（決めた深さを越えた値も、とても深い値も、そのまま返す。落ちない。深さは、呼ぶ側が見る）', () => {
+    const arrays = (count: number) => `${'['.repeat(count)}${']'.repeat(count)}`;
+    expect(parseJson(bytes(arrays(BODY_DEPTH + 10)))).toStrictEqual({ value: JSON.parse(arrays(BODY_DEPTH + 10)) });
+    // とても深い値は、見比べない（見比べる道具が、入れ子を辿って、積み重ねを使い切る）。返ったことだけを見る。
+    const deep = parseJson(bytes(arrays(200_000)));
+    expect(deep === null).toBe(false);
+    expect(Array.isArray(deep?.value)).toBe(true);
+    // 閉じていない、深い本文は、読めない。
+    expect(parseJson(bytes('['.repeat(200_000))) === null).toBe(true);
+  });
+
+  test('バイトでない値を渡されても、投げずに、null', () => {
+    for (const value of [undefined, null, 'text', { a: 1 }, 7]) expect(parseJson(value as never), typeof value).toBeNull();
+  });
+});
+
+describe('本文を、バイトのまま、道に渡す（rawBody）', () => {
+  type Sent = { name: string; count?: number };
+  const LIMIT = 64;
+  const ran: Uint8Array[] = [];
+  const app = new Hono<{ Bindings: Bindings }>().post('/items', entry({ feature: 'health', who: 'anyone' }), rawBody<Sent>(LIMIT), (c) => {
+    expectTypeOf(c.var.body).toEqualTypeOf<Uint8Array>();
+    expectTypeOf(c.env).toEqualTypeOf<Bindings>();
+    ran.push(c.var.body);
+    return c.json({ bytes: c.var.body.byteLength });
+  });
+  const OWN = { ...JSON_TYPE, origin: HERE, 'sec-fetch-site': 'same-origin' };
+  const send = (payload: BodyInit | null, headers: Record<string, string> = OWN) => app.request(`${HERE}/items`, { method: 'POST', body: payload, headers });
+
+  test('道は、送られたままのバイトを受け取る（形に合わない・JSON として読めない本文でも。確かめるのは、道の先）', async () => {
+    for (const payload of ['{"name":"a"}', '{"nope":true}', '{"name":', '']) {
+      ran.length = 0;
+      const res = await send(payload);
+      expect(res.status, payload).toBe(200);
+      expect(await res.json(), payload).toStrictEqual({ bytes: bytes(payload).byteLength });
+      expect(ran, payload).toStrictEqual([bytes(payload)]);
+    }
+  });
+
+  test('JSON と名乗らない本文・大きすぎる本文は、決まった形で断る。道は走らない。ちょうど上限なら、通る', async () => {
+    const cases: [BodyInit | null, Record<string, string>, number, string][] = [
+      ['{"name":"a"}', { ...OWN, 'content-type': 'text/plain' }, 400, 'bad-request'],
+      ['x'.repeat(LIMIT + 1), OWN, 413, 'too-large'],
+    ];
+    for (const [payload, headers, status, code] of cases) {
+      ran.length = 0;
+      const res = await send(payload, headers);
+      expect(res.status, code).toBe(status);
+      expect(await res.text(), code).toBe(JSON.stringify({ error: code }));
+      expect(ran, code).toEqual([]);
+    }
+    ran.length = 0;
+    expect((await send('x'.repeat(LIMIT))).status).toBe(200);
+    expect(ran).toHaveLength(1);
+  });
+
+  test('送り元の確かめが先。ほかの出どころからの要求は、本文を読まずに断る', async () => {
+    ran.length = 0;
+    const { stream, seen } = chunked([bytes('{"name":"a"}')]);
+    const res = await send(stream, { ...JSON_TYPE, origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toStrictEqual({ error: 'cross-origin' });
+    expect(seen.pulls).toBe(0);
+    expect(ran).toEqual([]);
+  });
+
+  test('画面の窓口には、名乗った、送る形の型が渡る（型だけ。ここでは、確かめない）', async () => {
+    const client = hc<typeof app>(HERE, { fetch: (input: RequestInfo | URL, init?: RequestInit) => app.request(input, init) });
+    const post = client.items.$post;
+    expectTypeOf<InferRequestType<typeof post>['json']>().toEqualTypeOf<Sent>();
+    ran.length = 0;
+    const res = await post({ json: { name: 'b' } }, { headers: { origin: HERE } });
+    expect(res.status).toBe(200);
+    expect(ran).toStrictEqual([bytes('{"name":"b"}')]);
+    const typeOnly = () => {
+      // @ts-expect-error name は文字
+      void post({ json: { name: 1 } });
+      // @ts-expect-error name が無い
+      void post({ json: { count: 1 } });
+    };
+    expect(typeof typeOnly).toBe('function');
+  });
+
+  test('前の部品が、本文を読んでしまっていたら（道の書き方の誤り）、failed。道は走らない', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let reached = false;
+    const broken = new Hono()
+      .post(
+        '/x',
+        entry({ feature: 'health', who: 'anyone' }),
+        async (c, next) => {
+          await c.req.raw.text();
+          await next();
+        },
+        rawBody<Sent>(100),
+        (c) => {
+          reached = true;
+          return c.json({ reached });
+        },
+      )
+      .onError((thrown) => {
+        reportFailure(thrown);
+        return refusal('failed');
+      });
+    const res = await broken.request(`${HERE}/x`, { method: 'POST', body: '{"a":"x"}', headers: { ...JSON_TYPE, origin: HERE } });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toStrictEqual({ error: 'failed' });
+    expect(reached).toBe(false);
+    expect(error).toHaveBeenCalledTimes(1);
+    vi.restoreAllMocks();
   });
 });

@@ -1,9 +1,11 @@
 // 利用者ごとの入れ物（Durable Object。DK-0009）。1人に、1つ。いまは、同期の部分だけを持つ（DK-0056）。
 //
 // - 呼べるのは、この Worker の中のコードだけ（外から、じかには届かない）。だれの入れ物を呼ぶかは、
-//   呼ぶ側が、ログインから決める（要求の中身からは、取らない）。HTTP の受け口は、ログインの作業で足す。
+//   呼ぶ側が、ログインから決める（要求の中身からは、取らない。user/stores.ts）。呼ぶのは、同期の受け口（api.ts。DK-0076）。
 // - 表は、初めて動いたときに作る。
 import { DurableObject } from 'cloudflare:workers';
+import { parseJson } from '../body.ts';
+import { reportFailure, sealed } from '../refuse.ts';
 import { SYNC_QUOTA, SyncStore } from './sync-store.ts';
 
 export class UserStore extends DurableObject {
@@ -16,15 +18,26 @@ export class UserStore extends DurableObject {
   }
 
   /**
-   * 端末からの、同期の要求を、1つ受ける。`body` は、形の確かめの前の値。
-   * 形に合わなければ、null（何も変えない）。答え（`SyncResponse`）は、JSON の文字で返す（受け口は、そのまま返せる）。
+   * 端末からの、同期の要求を、1つ受ける。`body` は、受け口が読んだままのバイト（JSON の文字の、UTF-8）。
+   * 値にするのは、ここ（受け口の Worker は、大きい本文を、値にしない。DK-0076）。入れ子の深さと形は、`serve` が確かめる。
+   * 読めない・形に合わなければ、null（何も変えない）。答え（`SyncResponse`）は、JSON の文字で返す（受け口は、そのまま返せる）。
    * 答えたあとで、期限の過ぎた、消した印を掃除する（先に掃除すると、長く離れていた端末が、まだ残っている印を、受け取れない）。
+   * 中で落ちたら（台帳が、形に合わない、など）、種類の名前と、位置だけを、記録に出してから、決まった文の例外に替えて、投げる
+   * （受け口が、失敗として返す）。もとの例外は、外へ出さない（メッセージに、保存してある中身の一部が、入りうる。たとえば、
+   * JSON として読めない行の、読めなかった所）。受け口に届く例外は、入れ物の中の位置を、持っていないので、位置は、ここで出す。
    */
-  sync(body: unknown): string | null {
-    const now = Date.now();
-    const response = this.#sync.serve(body, now);
-    if (response === null) return null;
-    this.#sync.purge(now);
-    return JSON.stringify(response);
+  sync(body: Uint8Array): string | null {
+    try {
+      const parsed = parseJson(body);
+      if (parsed === null) return null;
+      const now = Date.now();
+      const response = this.#sync.serve(parsed.value, now);
+      if (response === null) return null;
+      this.#sync.purge(now);
+      return JSON.stringify(response);
+    } catch (error) {
+      reportFailure(error, 'user store failed');
+      throw sealed(error);
+    }
   }
 }

@@ -16,8 +16,11 @@ import { isVerified } from '../login/session.ts';
 
 /** 利用者ごとの入れ物のうち、呼ぶ部分（user-store.ts の `UserStore`）。 */
 export type UserStoreStub = {
-  /** 同期の要求を、1つ渡す。形に合わなければ、null。答えは、JSON の文字。 */
-  sync(body: unknown): Promise<string | null>;
+  /**
+   * 同期の要求を、1つ渡す。`body` は、受け口が読んだままのバイト（JSON の文字の、UTF-8。値にするのは、入れ物）。
+   * 読めない・形に合わなければ、null。答えは、JSON の文字。
+   */
+  sync(body: Uint8Array): Promise<string | null>;
 };
 
 /** 利用者ごとの入れ物の束（wrangler.jsonc の durable_objects の縛り `USER`）のうち、使う部分。 */

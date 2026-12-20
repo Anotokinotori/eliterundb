@@ -1,13 +1,13 @@
 import type { EntranceMode } from '@eliterundb/api-contract';
 import { newDeviceMeta, requestOf, syncResponseSchema } from '@eliterundb/sync';
-import { env } from 'cloudflare:test';
+import { env, runInDurableObject } from 'cloudflare:test';
 import { Hono } from 'hono';
-import { beforeAll, beforeEach, describe, expect, expectTypeOf, test } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 import { entry, type EntryBindings, entryFor } from '../entry.ts';
 import type { Insider } from '../login/admit.ts';
 import { type Account, readSession, SESSION_COOKIE, startSession } from '../login/session.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
-import { type UserBindings, userStore, type UserStores } from './stores.ts';
+import { type UserBindings, userStore, type UserStores, type UserStoreStub } from './stores.ts';
 
 // 利用者ごとの入れ物への道（DK-0070）。入れ物は、試験の実行環境の、本物の Durable Object。
 
@@ -58,12 +58,25 @@ function recording() {
   return { asked, stub, USER };
 }
 
+/** 入れ物に渡す本文（受け口が読んだままの、バイト）。 */
+const bytesOf = (value: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(value));
+
 /** 入れ物の、同期の世代の名前（入れ物ごとに、でたらめに作られる。同じ入れ物なら、同じ）。 */
-async function epochOf(stub: { sync(body: unknown): Promise<string | null> }): Promise<string> {
-  const text = await stub.sync(requestOf(newDeviceMeta('device-1')));
+async function epochOf(stub: UserStoreStub): Promise<string> {
+  const text = await stub.sync(bytesOf(requestOf(newDeviceMeta('device-1'))));
   const answer = syncResponseSchema.parse(JSON.parse(text ?? 'null'));
   if (answer.status !== 'ok') throw new Error('unexpected');
   return answer.epoch;
+}
+
+/** 受け取りに行くだけの要求を送り、投げられた値を返す（投げなければ、null）。 */
+async function thrownBy(stub: UserStoreStub): Promise<unknown> {
+  try {
+    await stub.sync(bytesOf(requestOf(newDeviceMeta('device-1'))));
+  } catch (error) {
+    return error;
+  }
+  return null;
 }
 
 beforeAll(async () => {
@@ -72,6 +85,10 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await db.prepare(`DELETE FROM accounts`).run();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe('利用者ごとの入れ物への道（userStore）', () => {
@@ -96,8 +113,45 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
     expect(await epochOf(userStore(env, account))).toBe(await epochOf(env.USER.get(env.USER.idFromName('acc-1'))));
   });
 
-  test('形に合わない本文は、null（入れ物の答えを、そのまま返す）', async () => {
-    expect(await userStore(env, await insiderOf('acc-1')).sync({ nope: true })).toBeNull();
+  test('形に合わない本文・JSON として読めない本文・壊れた UTF-8・空の本文は、null（入れ物の答えを、そのまま返す）', async () => {
+    const stub = userStore(env, await insiderOf('acc-1'));
+    expect(await stub.sync(bytesOf({ nope: true }))).toBeNull();
+    expect(await stub.sync(new TextEncoder().encode('{"format":'))).toBeNull();
+    expect(await stub.sync(new Uint8Array([0x7b, 0x22, 0xff, 0x22, 0x3a, 0x31, 0x7d]))).toBeNull();
+    expect(await stub.sync(new Uint8Array(0))).toBeNull();
+    // とても深い入れ子（JSON としては、読める）。入れ物は、落ちずに、形に合わないものとして断る。
+    expect(await stub.sync(new TextEncoder().encode(`${'['.repeat(200_000)}${']'.repeat(200_000)}`))).toBeNull();
+    expect(await stub.sync(new TextEncoder().encode(`{"format":${'['.repeat(200_000)}${']'.repeat(200_000)}}`))).toBeNull();
+    // 空振りしていない（同じ入れ物が、形に合う本文には、答える）。
+    expect(await epochOf(stub)).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  test('入れ物の中で落ちたら、届くのは、決まった文の例外だけ（もとのメッセージは、届かない）。記録には、種類の名前と、位置だけ', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const stub = userStore(env, await insiderOf('acc-1'));
+    await epochOf(stub);
+    // 台帳の行を、JSON として読めない文字にする（実行環境の誤りの文には、読めなかった文字が、入る）。
+    const SECRET = 'ここの文字は、どこにも出ない';
+    await runInDurableObject(env.USER.get(env.USER.idFromName('acc-1')), (_instance, state) => {
+      state.storage.sql.exec('UPDATE sync_ledger SET body = ?', SECRET);
+    });
+    const thrown = await thrownBy(stub);
+    if (!(thrown instanceof Error)) throw new Error('not thrown');
+    expect(thrown.message).toBe('failed');
+    expect(thrown.name).toBe('Error');
+    expect(thrown.cause).toBeUndefined();
+    for (const text of [String(thrown), String(thrown.stack), JSON.stringify(logged.mock.calls)]) {
+      expect(text).not.toContain(SECRET);
+      expect(text).not.toContain(SECRET.slice(0, 2));
+      expect(text).not.toContain('JSON');
+    }
+    // 記録は、1行。種類の名前（JSON として読めない、は SyntaxError）と、位置（落ちた所が、入れ物の中だと分かる）。
+    expect(logged.mock.calls).toHaveLength(1);
+    expect(logged.mock.calls[0]?.slice(0, 2)).toStrictEqual(['user store failed', 'SyntaxError']);
+    expect(logged.mock.calls[0]?.slice(2).some((position) => /user\/sync-store\.ts:\d+:\d+$/.test(String(position)))).toBe(true);
+    // 落ちたあとも、同じ要求は、落ち続ける（台帳を、作り直さない）。
+    expect(await thrownBy(stub)).toMatchObject({ message: 'failed' });
+    expect(logged.mock.calls).toHaveLength(2);
   });
 
   test('縛りが無ければ、投げる（確かめられないときは、通さない）', async () => {

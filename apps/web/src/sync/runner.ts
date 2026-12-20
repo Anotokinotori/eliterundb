@@ -16,19 +16,26 @@ import type { SyncRequest } from '@eliterundb/sync';
 import type { DeviceStore } from '../store/sync-store.ts';
 
 /**
- * 通信の結果。HTTP の答えを、どれに当てるかは、通信を作る側（ログインと、サーバーの受け口の作業）が決める。
+ * 通信の結果。HTTP の答えを、どれに当てるかは、通信を作る側（transport.ts。DK-0076）が決める。
  * - `answer`：サーバーの答え。`body` は、形の確かめの前の値（確かめるのは、入れ物）。
  * - `offline`：届かなかった（圏外・時間切れ・サーバーの不調）。間隔を伸ばしながら、やり直す。
  * - `busy`：サーバーが、今は受けない（その日の枠が尽きた、など）。`retryAfterMs` は、サーバーが言った待ち時間（無ければ null）。
  *   数でない値（NaN・無限）は、言われなかったものとして扱う。
+ * - `rejected`：サーバーが、この要求を、受け取らずに断った（読めない・大きすぎる、など。同じ要求を送り直しても、通らない）。
+ *   進まない1回りと同じに、長く待つ（サーバーか、ここの誤りなので、待っても、すぐには直らない）。
  * - `signed-out`：ログインが切れている。本人が、ログインし直すまで、止まる。
+ * - `not-admitted`：ログインはしているが、入室を許可されていない（取り消された）。止まる。
+ * - `suspended`：利用を、止められている。止まる。
  * - `unlinked`：この端末は、もう、つながれていない（写しを消した・外された）。止まる。
  */
 export type Reply =
   | { readonly type: 'answer'; readonly body: unknown }
   | { readonly type: 'offline' }
   | { readonly type: 'busy'; readonly retryAfterMs: number | null }
+  | { readonly type: 'rejected' }
   | { readonly type: 'signed-out' }
+  | { readonly type: 'not-admitted' }
+  | { readonly type: 'suspended' }
   | { readonly type: 'unlinked' };
 
 /**
@@ -67,13 +74,14 @@ export interface Clock {
  * - `syncing`：やりとり中。
  * - `paused`：止めてある（計測中）。持ち主でなくても、止めてあれば、こう出す。
  * - `retrying`：失敗した。`at` に、やり直す。`offline`：届かなかった。`busy`：サーバーが、今は受けない。
- *   `stalled`：答えを使えなかった・1回りが進まなかった。`store`：端末の保存を、読み書きできなかった。
- *   `busy` と、進まなかった1回りは、`at` まで、どのきっかけでも試さない（止めて、戻しても・読み込み直しても・ほかのタブでも。入れ物に覚える）。
+ *   `stalled`：答えを使えなかった・1回りが進まなかった・サーバーが、要求を、受け取らずに断った。`store`：端末の保存を、読み書きできなかった。
+ *   `busy` と、進まなかった1回り・受け取らずに断られた要求は、`at` まで、どのきっかけでも試さない（止めて、戻しても・読み込み直しても・ほかのタブでも。入れ物に覚える）。
  *   待たずに試すのは、本人が選んだとき（`retry`）だけ。
  *   ほかは、画面に戻った・つながった、で、すぐに試す。
  * - `blocked`：本人か、時が、片付けるまで、進まない。`quota`：保存量の上限（消せば、空く）。`unreadable`：サーバーの中身を、この画面が読めない。
- *   `reload`：画面が古い（読み込み直す）。`signed-out`：ログインが切れた。`unlinked`：この端末は、もう、つながれていない。
- *   `quota` と `unreadable` は、次のきっかけで、もう一度試す。あとの3つは、`start` し直すまで、試さない。
+ *   `reload`：画面が古い（読み込み直す）。`signed-out`：ログインが切れた。`not-admitted`：入室を許可されていない。
+ *   `suspended`：利用を、止められている。`unlinked`：この端末は、もう、つながれていない。
+ *   `quota` と `unreadable` は、次のきっかけで、もう一度試す。あとの5つは、`start` し直すまで、試さない。
  *
  * 手元にだけあって、まだ届いていないものがあるか（DATA-DEC-0013 の知らせ）は、ここではなく、入れ物の `unsent`（その1件の数）で見る
  * （どの様子でも、どのタブでも、同じ答えになる）。
@@ -82,7 +90,7 @@ export type SyncStatus =
   | { readonly state: 'stopped' | 'standby' | 'syncing' | 'paused' }
   | { readonly state: 'ready'; readonly syncedAt: number | null }
   | { readonly state: 'retrying'; readonly why: 'offline' | 'busy' | 'stalled' | 'store'; readonly at: number }
-  | { readonly state: 'blocked'; readonly why: 'quota' | 'unreadable' | 'reload' | 'signed-out' | 'unlinked' };
+  | { readonly state: 'blocked'; readonly why: 'quota' | 'unreadable' | 'reload' | 'signed-out' | 'not-admitted' | 'suspended' | 'unlinked' };
 
 type RetryWhy = Extract<SyncStatus, { state: 'retrying' }>['why'];
 type BlockWhy = Extract<SyncStatus, { state: 'blocked' }>['why'];
@@ -108,7 +116,7 @@ const DROPPED: Ending = { type: 'dropped' };
  * - `retryFirstMs`・`retryMaxMs`：失敗のあとの待ち。失敗が続くたびに、2倍（上限まで）。`retryJitter` の割合で、前後にずらす。
  * - `busyWaitMs`：サーバーが「今は受けない」と答えて、待ち時間を言わなかったときの待ち。言ったときは、`busyMinMs` から `busyMaxMs` に収める。
  * - `roundsMax`：1回りの、往復の数の上限。
- * - `stuckWaitMs`：進まない1回り（同じ要求が、3回続くことになった・往復の数が、上限に達した）のあとの待ち。
+ * - `stuckWaitMs`：進まない1回り（同じ要求が、3回続くことになった・往復の数が、上限に達した）と、受け取らずに断られた要求のあとの待ち。
  */
 export const RUNNER_TIMING = {
   pokeDelayMs: 2_000,
@@ -529,9 +537,12 @@ export class SyncRunner {
       session.flight = null;
       // やめた通信の結果は、使わない（止めた・やめた、のあと。様子は、もう、そちらが出している）。
       if (reply === null || !this.#may(session)) return DROPPED;
-      if (reply.type === 'signed-out' || reply.type === 'unlinked') return this.#halt(session, reply.type);
       if (reply.type === 'busy') return this.#held('busy', busyWait(reply.retryAfterMs));
       if (reply.type === 'offline') return { type: 'failed', why: 'offline', until: null };
+      // 受け取らずに断られた。同じ要求を、すぐに送り直しても、通らないので、進まない1回りと同じに、長く待つ。
+      if (reply.type === 'rejected') return this.#held('stalled', RUNNER_TIMING.stuckWaitMs);
+      // ほかは、本人か、運営が片付けるまで、通らない断り（ログインが切れた・入室を許可されていない・止められている・つながれていない）。
+      if (reply.type !== 'answer') return this.#halt(session, reply.type);
 
       const received = await this.#store.incoming(request, reply.body, this.#clock.now());
       // ここから先は、入れ物に書き終えている。止められていても、分かったことは、覚える（戻したときに、出す）。

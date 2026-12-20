@@ -14,6 +14,8 @@ export const API_FEATURES = [
   'login',
   // 管理の道（管理者のパスキーの確かめ・入室の許可。DK-0072・DK-0073）。
   'admin',
+  // 端末をまたぐ同期の受け口（DK-0076）。止めると、端末とサーバーの写しのやりとりだけが、止まる（端末の中の保存は、動く）。
+  'sync',
 ] as const;
 
 export type ApiFeature = (typeof API_FEATURES)[number];

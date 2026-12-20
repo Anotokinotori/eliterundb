@@ -1021,7 +1021,7 @@ describe('利用者ごとの入れ物（Durable Object）', () => {
     const first = env.USER.get(env.USER.idFromName('user-a'));
     const second = env.USER.get(env.USER.idFromName('user-b'));
     const ask = async (stub: typeof first, body: unknown): Promise<SyncResponse | null> => {
-      const text = await stub.sync(body);
+      const text = await stub.sync(new TextEncoder().encode(JSON.stringify(body)));
       return text === null ? null : syncResponseSchema.parse(JSON.parse(text));
     };
     // 本物の種類の表で、確かめる。形に合わない中身は、断られる（入れ物は、何も入れない）。
@@ -1042,7 +1042,7 @@ describe('利用者ごとの入れ物（Durable Object）', () => {
   it('答えたあとで、期限の過ぎた、消した印を掃除する（その答えには、まだ、印が載る）', async () => {
     const stub = env.USER.get(env.USER.idFromName('user-purge'));
     const ask = async (body: unknown): Promise<SyncResponse | null> => {
-      const text = await stub.sync(body);
+      const text = await stub.sync(new TextEncoder().encode(JSON.stringify(body)));
       return text === null ? null : syncResponseSchema.parse(JSON.parse(text));
     };
     const first = await ask({ format: FORMAT, device: 'device-1', epoch: null, cursor: 0, full: false, batch: 0, changes: [] });

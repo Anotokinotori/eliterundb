@@ -8,6 +8,8 @@
 // 見るのは、コードの中の、文の字面。見えないもの：
 // - 組み立てた文（表の名前を、変数から入れた文・`logSql` に渡す続きを、変数に入れて、別の所に書いた文）。
 // - 重なったら書き換える形（`ON CONFLICT … DO UPDATE`）が、入れる文の始まりと、`;` をはさんで、離れているとき。
+// - 文の途中に、SQL の注釈（`/* … */`・`-- …`）をはさんだ文（`UPDATE /* … */ admin_log`・`REPLACE /* … */ INTO` など。
+//   語のあいだは、空白だけを見ている。上の `REPLACE` の見方も、同じ。下の試験が、見えないことを、留めている）。
 // - 表を、じかに書き換える手作業（載せた先の画面・手元の道具）。
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -138,6 +140,26 @@ await test('見方が、操作の履歴を、書き換える・消す文を見�
     "export const logSql = (action, rest) => `INSERT INTO admin_log (at, actor, action, account_id, discord_id, ends_at) SELECT ?1, ?2, '${action}', ${rest}`;",
   ];
   for (const text of passed) assert.equal(REWRITES_LOG.test(text), false, text);
+});
+
+await test('見方に、見えないもの：文の途中に、SQL の注釈をはさんだ文（見えるように直したら、頭の注釈と、DK-0075 も直す）', () => {
+  const unseen = [
+    'UPDATE /* 注釈 */ admin_log SET at = 0',
+    'UPDATE/**/admin_log SET at = 0',
+    'DELETE /* 注釈 */ FROM admin_log',
+    'DELETE FROM /* 注釈 */ admin_log',
+    'DELETE FROM -- 注釈\n admin_log',
+    'DROP TABLE /* 注釈 */ admin_log',
+    'REPLACE /* 注釈 */ INTO admin_log (id) VALUES (1)',
+    'ALTER TABLE admin_log /* 注釈 */ DROP COLUMN actor',
+  ];
+  for (const text of unseen) assert.equal(REWRITES_LOG.test(text), false, text);
+  // 消してから入れる書き方の見方も、同じ。
+  for (const text of ['REPLACE /* 注釈 */ INTO a (id) VALUES (1)', 'UPDATE OR /* 注釈 */ REPLACE a SET id = 1', 'INSERT OR -- 注釈\n REPLACE /* 注釈 */ INTO a']) assert.equal(REPLACING.test(text), false, text);
+  // 語の組のうち、どれか1つでも、空白だけで続いていれば、見える。
+  assert.equal(REPLACING.test('INSERT OR /* 注釈 */ REPLACE INTO a (id) VALUES (1)'), true);
+  // 注釈が、文の途中でなければ（前・後ろ）、見える。
+  for (const text of ['/* 注釈 */ UPDATE admin_log SET at = 0', 'DELETE FROM admin_log /* 注釈 */', '-- 注釈\nDELETE FROM admin_log']) assert.equal(REWRITES_LOG.test(text), true, text);
 });
 
 await test('サーバーのコード（試験のほか）は、操作の履歴を、入れるだけ（書き換える文・消す文を、書いていない）', () => {
