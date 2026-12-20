@@ -96,7 +96,7 @@ test('機能の名前に、login がある。login を止めても、ログイ�
   const { env } = watching({ HALT: 'login' });
   const session = await call('/api/session', env, { headers: { cookie: `${SESSION_COOKIE}=${token}` } });
   expect(session.status).toBe(200);
-  expect(await session.json()).toStrictEqual({ id: 'acc-old', admitted: true });
+  expect(await session.json()).toStrictEqual({ id: 'acc-old', admitted: true, suspended: false });
   expect((await call('/api/session/sign-out', env, { method: 'POST', headers: { ...OWN, cookie: `${SESSION_COOKIE}=${token}` } })).status).toBe(200);
   expect((await call('/api/health', env)).status).toBe(200);
 });
@@ -328,7 +328,7 @@ describe('GET /api/login/discord/callback（Discord からの戻り）', () => {
     // 確認中を読む道は、ログインの今（入室は、まだ）。
     const session = await call('/api/session', env, { headers: { cookie: pairOf(cookies[1] ?? '') } });
     expect(session.status).toBe(200);
-    expect(await session.json()).toStrictEqual({ id: account?.id, admitted: false });
+    expect(await session.json()).toStrictEqual({ id: account?.id, admitted: false, suspended: false });
   });
 
   test('鍵を出していない、初めての人：?login=key-needed。Discord で確かめたあとでも、共有のデータを、変えない。ログインのクッキーは、付けない', async () => {
@@ -352,7 +352,7 @@ describe('GET /api/login/discord/callback（Discord からの戻り）', () => {
     const res = await comeBack(env, await returned(TWO, undefined, env));
     expect(res.headers.get('location')).toBe('http://localhost/?login=signed-in');
     const session = await call('/api/session', env, { headers: { cookie: pairOf(res.headers.getSetCookie()[1] ?? '') } });
-    expect(await session.json()).toStrictEqual({ id: 'acc-admitted', admitted: true });
+    expect(await session.json()).toStrictEqual({ id: 'acc-admitted', admitted: true, suspended: false });
     // 変えるのは、ログインの表だけ（切れたログインを消して、1行を足す。login/session.ts）。
     expect(writes(sent).map((sql) => sql.trim().split(/\s+/).slice(0, 3).join(' '))).toStrictEqual(['DELETE FROM sessions', 'INSERT INTO sessions']);
     expect(await applications()).toStrictEqual([]);
@@ -532,7 +532,7 @@ describe('GET /api/login/discord/callback（Discord からの戻り）', () => {
     expect(old.headers.get('location')).toBe('http://localhost/?login=signed-in');
     // 止めたまま、ログインの今も、読める。
     const session = await call('/api/session', env, { headers: { cookie: pairOf(old.headers.getSetCookie()[1] ?? '') } });
-    expect(await session.json()).toStrictEqual({ id: 'acc-old', admitted: true });
+    expect(await session.json()).toStrictEqual({ id: 'acc-old', admitted: true, suspended: false });
     sent.length = 0;
     const fresh = await comeBack(env, await returned(ONE, KEY, env));
     expect(fresh.status).toBe(302);

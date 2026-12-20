@@ -10,6 +10,8 @@ import { ENTRANCE, loginReturn, REFUSALS } from '@eliterundb/api-contract';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { grant, invite, listApplications, listInvitations, listMembers, refuse, revoke, uninvite } from './admin/admission.ts';
+import { listLog } from './admin/log.ts';
+import { lift, listSuspensions, signOut, suspend } from './admin/measures.ts';
 import { body } from './body.ts';
 import { entry, type EntryBindings, passedEntry } from './entry.ts';
 import { haltOf } from './halt.ts';
@@ -61,6 +63,8 @@ const ASSERTION_BODY = z.object({ id: z.string().max(1364), clientDataJSON: z.st
 const ACCOUNT_BODY = z.object({ accountId: z.string().min(1).max(64) });
 /** Discord の番号を、1つ（数字 15〜20 桁）。 */
 const DISCORD_ID_BODY = z.object({ discordId: z.string().regex(/^\d{15,20}$/) });
+/** 利用を止める本文。`until` は、期限（1970 年からのミリ秒）。期限が無いときは、null と書く（欄を省いた本文は、受けない）。 */
+const SUSPEND_BODY = z.object({ discordId: z.string().regex(/^\d{15,20}$/), until: z.number().int().min(1).max(9_999_999_999_999).nullable() });
 
 /** API の全部の道。 */
 export const api = new Hono<{ Bindings: Bindings }>()
@@ -76,8 +80,8 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // 読むだけの方法だが、当てていない直しがあれば、ここで当たる（載せた直後に、確かめが、直しを当てさせる。shared/db.ts）。
   .get('/health/data', entry({ feature: 'health', who: 'anyone', open: 'maintenance' }), async (c) => c.json({ status: 'ok', schema: await shared.check(c.env) } as const))
   // ログインの今（DK-0069）。ログインしていなければ、入口が `signed-out` で断る。返すのは、自分のアカウントの番号と、入室を
-  // 許可されているか、だけ。サイトを止めていても、答える（管理者が、止めたまま入るときに、自分がだれかを、画面が知る。DK-0065）。
-  .get('/session', entry({ feature: 'session', who: 'signed-in', open: 'maintenance' }), (c) => c.json({ id: c.var.account.id, admitted: c.var.account.admitted }))
+  // 許可されているか・利用を止められているか（DK-0074）、だけ。サイトを止めていても、答える（管理者が、止めたまま入るときに、自分がだれかを、画面が知る。DK-0065）。
+  .get('/session', entry({ feature: 'session', who: 'signed-in', open: 'maintenance' }), (c) => c.json({ id: c.var.account.id, admitted: c.var.account.admitted, suspended: c.var.account.suspended }))
   // ログアウト（DK-0069）。ログインが切れていても、受ける。この端末のクッキーは、いつも消す（共有のデータから消せなかったときも。
   // そのときは、クッキーを消したうえで、落ちたときの断りを返す）。サイトを止めていても、受ける。
   .post('/session/sign-out', entry({ feature: 'session', who: 'anyone', open: 'maintenance' }), async (c) => {
@@ -155,13 +159,13 @@ export const api = new Hono<{ Bindings: Bindings }>()
   )
   // 申請を、断る（申請を消す。アカウントは、残る。知らせは、出さない。GTM-DEC-0008）。申請が無ければ、`refused` が false。
   .post('/admin/applications/refuse', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
-    c.json({ refused: await refuse(await shared.open(c.env), c.var.admin, c.req.valid('json').accountId) }),
+    c.json({ refused: await refuse(await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
   )
   // 入室を許可された人の一覧（許可の古い順）と、その数。
   .get('/admin/members', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listMembers(await shared.open(c.env), c.var.admin)))
   // 入室の許可を、取り消す（入れなくなるだけ。GTM-DEC-0010）。許可されていなければ、`revoked` が false。
   .post('/admin/members/revoke', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
-    c.json({ revoked: await revoke(await shared.open(c.env), c.var.admin, c.req.valid('json').accountId) }),
+    c.json({ revoked: await revoke(await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
   )
   // 声をかけた人の控え（SEC-DEC-0018 の5）：一覧・入れる・消す。
   .get('/admin/invitations', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listInvitations(await shared.open(c.env), c.var.admin)))
@@ -169,8 +173,24 @@ export const api = new Hono<{ Bindings: Bindings }>()
     c.json({ added: await invite(await shared.open(c.env), c.var.admin, c.req.valid('json').discordId, Date.now()) }),
   )
   .post('/admin/invitations/remove', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(DISCORD_ID_BODY, ADMIN_BODY_BYTES), async (c) =>
-    c.json({ removed: await uninvite(await shared.open(c.env), c.var.admin, c.req.valid('json').discordId) }),
+    c.json({ removed: await uninvite(await shared.open(c.env), c.var.admin, c.req.valid('json').discordId, Date.now()) }),
   )
+  // 利用を止めた人（一時停止・BAN。DK-0074）。効いている止めの一覧・止める・外す。止める相手は、Discord の番号
+  // （アカウントの無い番号も、止められる）。`until` は、期限（ミリ秒）。null なら、期限が無い。
+  .get('/admin/suspensions', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listSuspensions(await shared.open(c.env), c.var.admin, Date.now())))
+  .post('/admin/suspensions/add', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(SUSPEND_BODY, ADMIN_BODY_BYTES), async (c) => {
+    const { discordId, until } = c.req.valid('json');
+    return c.json({ suspended: await suspend(await shared.open(c.env), c.var.admin, discordId, until, Date.now()) });
+  })
+  .post('/admin/suspensions/remove', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(DISCORD_ID_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json({ lifted: await lift(await shared.open(c.env), c.var.admin, c.req.valid('json').discordId, Date.now()) }),
+  )
+  // そのアカウントの、ログインを、全部切る（DK-0074）。アカウントは、残る（本人は、ログインし直せる）。
+  .post('/admin/accounts/sign-out', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json({ signedOut: await signOut(await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
+  )
+  // 管理者の操作の履歴（DK-0075）。新しい順。読むだけ。
+  .get('/admin/log', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listLog(await shared.open(c.env), c.var.admin)))
   // 無い道（その方法を受けない道も）。入口を通らないので、ここで数える（DK-0066）。入口を通った要求が、だれにも答えられずに、
   // ここへ落ちたときは、入口が数える（重ねて数えない）。
   .notFound((c) => {

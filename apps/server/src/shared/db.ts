@@ -63,6 +63,15 @@ export const MIGRATIONS: readonly Migration[] = [
     `CREATE TABLE admin_checks (session TEXT NOT NULL PRIMARY KEY REFERENCES sessions (token_hash) ON DELETE CASCADE, challenge TEXT, challenge_expires_at INTEGER, checked_until INTEGER) STRICT`,
     `CREATE TABLE invitations (discord_id TEXT NOT NULL PRIMARY KEY, invited_at INTEGER NOT NULL) STRICT`,
   ],
+  // 版 4：利用を止めた人（DK-0074）と、管理者の操作の履歴（DK-0075）。どちらも、アカウントを指さない（アカウントを消しても、残る）。
+  // - suspensions：止めた人の、Discord の番号に、1行。`ends_at` は、止める期限（一時停止。過ぎたら、効かない）。NULL なら、期限が無い（BAN）。
+  // - admin_log：管理の操作1つに、1行。入れるだけ（書き換えない・消さない）。`actor` は、操作した管理者の、アカウントの番号。
+  //   `action` は、操作の名前（admin/log.ts の `ADMIN_ACTIONS`）。相手は、アカウントの番号（`account_id`）か、Discord の番号
+  //   （`discord_id`）の、どちらか。`ends_at` は、止めたときの期限（ほかの操作では、NULL）。
+  [
+    `CREATE TABLE suspensions (discord_id TEXT NOT NULL PRIMARY KEY, suspended_at INTEGER NOT NULL, ends_at INTEGER) STRICT`,
+    `CREATE TABLE admin_log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, account_id TEXT, discord_id TEXT, ends_at INTEGER) STRICT`,
+  ],
 ];
 
 const CREATE_VERSIONS = `CREATE TABLE IF NOT EXISTS schema_versions (version INTEGER PRIMARY KEY) STRICT`;

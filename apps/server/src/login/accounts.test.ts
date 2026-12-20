@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { ENTRANCE_MODES, type EntranceMode } from '@eliterundb/api-contract';
 import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
-import { migrate, type SharedDb } from '../shared/db.ts';
+import { migrate, type SharedDb, type SharedStatement } from '../shared/db.ts';
 import { accountOf, type Arrival, arrivalOf, arrive, createAccount } from './accounts.ts';
 
 // アカウントを引く・作る（DK-0071）。共有のデータは、試験の実行環境の D1（手元の入れ物）。
@@ -43,7 +43,7 @@ describe('戻ってきた人を、どうするか（arrivalOf）', () => {
     expect(ENTRANCE_MODES).toStrictEqual(['approval', 'token', 'open']);
   });
 
-  test('表のとおり（関所の形 × アカウントがあるか × 鍵を出したか × サイトを止めているか、の全部）', () => {
+  test('表のとおり（関所の形 × アカウントがあるか × 鍵を出したか × サイトを止めているか、の全部。止められていない人）', () => {
     const expected: Record<EntranceMode, readonly Arrival[]> = {
       // 並びは、[アカウントが無い（鍵なし・鍵あり）, ある（鍵なし・鍵あり）] を、止めていない・止めている、の順。
       // アカウントのある人が、関所があるあいだに、鍵を出して来たら、申請を入れ直す（`re-apply`。サイトを止めていなければ。DK-0073）。
@@ -53,8 +53,18 @@ describe('戻ってきた人を、どうするか（arrivalOf）', () => {
     };
     for (const mode of ENTRANCE_MODES) {
       const got: Arrival[] = [];
-      for (const halted of [false, true]) for (const exists of [false, true]) for (const keyed of [false, true]) got.push(arrivalOf(mode, { exists, keyed, halted }));
+      for (const halted of [false, true]) for (const exists of [false, true]) for (const keyed of [false, true]) got.push(arrivalOf(mode, { exists, keyed, halted, suspended: false }));
       expect(got, mode).toStrictEqual(expected[mode]);
+    }
+  });
+
+  test('利用を止められている人（DK-0074）：アカウントが無ければ、作らない（suspended。サイトを止めていれば、maintenance）。あれば、ログインだけ（申請は、入れ直さない）。関所の形・鍵に、よらない', () => {
+    // 並びは、上の表と同じ。
+    const stopped: readonly Arrival[] = ['suspended', 'suspended', 'sign-in', 'sign-in', 'maintenance', 'maintenance', 'sign-in', 'sign-in'];
+    for (const mode of ENTRANCE_MODES) {
+      const got: Arrival[] = [];
+      for (const halted of [false, true]) for (const exists of [false, true]) for (const keyed of [false, true]) got.push(arrivalOf(mode, { exists, keyed, halted, suspended: true }));
+      expect(got, mode).toStrictEqual(stopped);
     }
   });
 });
@@ -167,7 +177,7 @@ describe('戻ってきた人の、アカウント（arrive）', () => {
     for (const mode of ENTRANCE_MODES) {
       for (const keyed of [false, true]) {
         for (const halted of [false, true]) {
-          if (arrivalOf(mode, { exists: true, keyed, halted }) !== 'sign-in') continue;
+          if (arrivalOf(mode, { exists: true, keyed, halted, suspended: false }) !== 'sign-in') continue;
           expect(await arrive(db, mode, ONE, { keyed, halted }, NOW), `${mode} ${keyed} ${halted}`).toStrictEqual({ accountId: 'acc-old' });
         }
       }
@@ -264,5 +274,134 @@ describe('戻ってきた人の、アカウント（arrive）', () => {
     expect(new Set(got.map((one) => (typeof one === 'string' ? one : one.accountId))).size).toBe(1);
     expect(await accounts()).toHaveLength(1);
     expect(await applications()).toHaveLength(1);
+  });
+});
+
+describe('利用を止められている人（DK-0074）', () => {
+  /** その番号の止めを、置く。`endsAt` が null なら、期限が無い。 */
+  const stop = (discordId: string, endsAt: number | null) => db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES (?, ?, ?)`).bind(discordId, NOW - 5, endsAt).run();
+  /**
+   * 最初の文（その人の様子の読み）だけ、決めた答えを返す、共有のデータ。見てから書くまでのあいだに、止められた、を作る
+   * （そのあとの文は、本物の D1 に送る）。
+   */
+  const stale = (answer: { id: string | null; clear: number }): SharedDb => {
+    let first = true;
+    return {
+      prepare: (sql) => {
+        if (!first) return db.prepare(sql);
+        first = false;
+        const fake: SharedStatement = {
+          bind: () => fake,
+          first: <T>() => Promise.resolve(answer as T),
+          all: () => Promise.reject(new Error('must not be used')),
+          run: () => Promise.reject(new Error('must not be used')),
+        };
+        return fake;
+      },
+      batch: (statements) => db.batch(statements),
+    };
+  };
+
+  beforeEach(async () => {
+    await db.prepare(`DELETE FROM suspensions`).run();
+  });
+
+  test('アカウントの無い人は、suspended。アカウントも、申請も、作らない（どの形でも・鍵を出していても）。サイトを止めていれば、maintenance', async () => {
+    await stop(ONE.discordId, null);
+    for (const mode of ENTRANCE_MODES) {
+      for (const keyed of [false, true]) {
+        expect(await arrive(db, mode, ONE, { keyed, halted: false }, NOW), `${mode} ${keyed}`).toBe('suspended');
+        expect(await arrive(db, mode, ONE, { keyed, halted: true }, NOW), `${mode} ${keyed}`).toBe('maintenance');
+      }
+    }
+    expect(await accounts()).toStrictEqual([]);
+    expect(await applications()).toStrictEqual([]);
+    // 止められていない人は、同じときに、作れる（確かめの前提）。
+    expect(await arrive(db, 'approval', TWO, { keyed: true, halted: false }, NOW)).toStrictEqual({ accountId: expect.stringMatching(UUID) });
+  });
+
+  test('期限が先の止めも、効く。期限が、今ちょうど・過ぎた止めは、効かない（作る）', async () => {
+    await stop(ONE.discordId, NOW + 1);
+    expect(await arrive(db, 'approval', ONE, { keyed: true, halted: false }, NOW)).toBe('suspended');
+    expect(await accounts()).toStrictEqual([]);
+    // 同じ止めが、時刻が進むと、効かなくなる。
+    expect(await arrive(db, 'approval', ONE, { keyed: true, halted: false }, NOW + 1)).toStrictEqual({ accountId: expect.stringMatching(UUID) });
+    expect(await applications()).toHaveLength(1);
+    await stop(TWO.discordId, NOW - 1);
+    expect(await arrive(db, 'token', TWO, { keyed: true, halted: false }, NOW)).toStrictEqual({ accountId: expect.stringMatching(UUID) });
+  });
+
+  test('createAccount は、止められている人には、作らない（投げる。アカウントも、申請も、入らない）。どの形でも', async () => {
+    await stop(ONE.discordId, null);
+    for (const mode of ENTRANCE_MODES) await expect(createAccount(db, mode, ONE, true, NOW), mode).rejects.toThrow('the account was not created');
+    expect(await accounts()).toStrictEqual([]);
+    expect(await applications()).toStrictEqual([]);
+    // 期限の過ぎた止めなら、作る。
+    await db.prepare(`UPDATE suspensions SET ends_at = ?`).bind(NOW).run();
+    expect(await createAccount(db, 'approval', ONE, true, NOW)).toMatch(UUID);
+  });
+
+  test('見てから作るまでのあいだに、止められた人にも、作らない（作る文の中の条件が、止める）', async () => {
+    await stop(ONE.discordId, null);
+    for (const mode of ENTRANCE_MODES) await expect(arrive(stale({ id: null, clear: 1 }), mode, ONE, { keyed: true, halted: false }, NOW), mode).rejects.toThrow('the account was not created');
+    expect(await accounts()).toStrictEqual([]);
+    expect(await applications()).toStrictEqual([]);
+  });
+
+  test('前からアカウントのある人は、止められていても、番号が返る（ログインは、できる）。申請は、入れ直さない（鍵を出していても）。入室の欄も、変えない', async () => {
+    const one = await createAccount(db, 'approval', ONE, true, NOW);
+    await db.prepare(`DELETE FROM applications`).run();
+    const two = await createAccount(db, 'token', TWO, true, NOW);
+    await stop(ONE.discordId, null);
+    await stop(TWO.discordId, NOW + 1000);
+    for (const mode of ENTRANCE_MODES) {
+      for (const keyed of [false, true]) {
+        expect(await arrive(db, mode, ONE, { keyed, halted: false }, NOW + 1), `${mode} ${keyed}`).toStrictEqual({ accountId: one });
+        expect(await arrive(db, mode, TWO, { keyed, halted: false }, NOW + 1), `${mode} ${keyed}`).toStrictEqual({ accountId: two });
+      }
+    }
+    expect(await applications()).toStrictEqual([]);
+    expect((await accounts()).map((row) => [row.id, row.admitted_at])).toStrictEqual([
+      [one, null],
+      [two, NOW],
+    ]);
+    // 止めが外れれば（期限が過ぎれば）、鍵を出して来たときに、申請が入り直る（確かめの前提）。
+    await db.prepare(`DELETE FROM suspensions`).run();
+    await arrive(db, 'approval', ONE, { keyed: true, halted: false }, NOW + 2);
+    expect((await applications()).map((row) => row.account_id)).toStrictEqual([one]);
+  });
+
+  test('見てから入れ直すまでのあいだに、止められた人の申請も、入れ直さない（入れ直す文の中の条件が、止める）。止められていない人の申請は、同じ道で、入る', async () => {
+    const one = await createAccount(db, 'approval', ONE, true, NOW);
+    const two = await createAccount(db, 'approval', TWO, true, NOW);
+    await db.prepare(`DELETE FROM applications`).run();
+    await stop(ONE.discordId, NOW + 1000);
+    expect(await arrive(stale({ id: one, clear: 1 }), 'approval', ONE, { keyed: true, halted: false }, NOW + 1)).toStrictEqual({ accountId: one });
+    expect(await applications()).toStrictEqual([]);
+    expect(await arrive(stale({ id: two, clear: 1 }), 'approval', TWO, { keyed: true, halted: false }, NOW + 1)).toStrictEqual({ accountId: two });
+    expect((await applications()).map((row) => row.account_id)).toStrictEqual([two]);
+    // 期限が過ぎたあとは、入る。
+    expect(await arrive(stale({ id: one, clear: 1 }), 'approval', ONE, { keyed: true, halted: false }, NOW + 1000)).toStrictEqual({ accountId: one });
+    expect(await applications()).toHaveLength(2);
+  });
+
+  test('その人の様子を読めなかったら（止めの欄が、1 でない）、止められている、として扱う', async () => {
+    for (const clear of [0, 2, null as never]) expect(await arrive(stale({ id: null, clear }), 'open', ONE, { keyed: true, halted: false }, NOW), String(clear)).toBe('suspended');
+    expect(await accounts()).toStrictEqual([]);
+  });
+
+  test('アカウントのある人の、様子の読みは、1回（文は、1つ。止められていて、申請を入れ直さないとき）', async () => {
+    const one = await createAccount(db, 'approval', ONE, true, NOW);
+    await stop(ONE.discordId, null);
+    const sent: string[] = [];
+    const watched: SharedDb = {
+      prepare: (sql) => {
+        sent.push(sql);
+        return db.prepare(sql);
+      },
+      batch: (statements) => db.batch(statements),
+    };
+    expect(await arrive(watched, 'approval', ONE, { keyed: true, halted: false }, NOW)).toStrictEqual({ accountId: one });
+    expect(sent).toHaveLength(1);
   });
 });

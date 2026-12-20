@@ -4,7 +4,7 @@ import { isLoginResult, LOGIN_RESULT_PARAM, LOGIN_RESULTS, LOGIN_RETURN_PATH, lo
 // Discord でのログインの、戻りの結果（DK-0071）。サーバーが付け、画面が読む。
 
 test('結果の名前は、決めたとおり（足す・変えるときは、読む側と DK-0071 も一緒に）', () => {
-  expect(LOGIN_RESULTS).toStrictEqual(['signed-in', 'key-needed', 'cancelled', 'expired', 'maintenance', 'busy', 'failed']);
+  expect(LOGIN_RESULTS).toStrictEqual(['signed-in', 'key-needed', 'cancelled', 'expired', 'maintenance', 'suspended', 'busy', 'failed']);
   expect(new Set(LOGIN_RESULTS).size).toBe(LOGIN_RESULTS.length);
 });
 

@@ -72,8 +72,8 @@ const cookieOf = (token: string) => ({ cookie: `${SESSION_COOKIE}=${token}` });
 
 /** 来る人。ログインしていない・ログインしたが、入室を許可されていない・入室を許可された。 */
 const tokens = { pending: '', admitted: '', expired: '' };
-const PENDING = { id: 'acc-pending', admitted: false };
-const ADMITTED = { id: 'acc-admitted', admitted: true };
+const PENDING = { id: 'acc-pending', admitted: false, suspended: false };
+const ADMITTED = { id: 'acc-admitted', admitted: true, suspended: false };
 
 beforeAll(async () => {
   // 表を作り、「済んだ」の印を立てておく（あとの試験で、共有のデータに送る文が、ログインの確かめの分だけになる）。
@@ -83,6 +83,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   const now = Date.now();
   await db.prepare(`DELETE FROM accounts`).run();
+  await db.prepare(`DELETE FROM suspensions`).run();
   for (const [id, admittedAt] of [
     ['acc-pending', null],
     ['acc-admitted', now],
@@ -150,6 +151,55 @@ describe('通す相手（who）ごとの、入口の答え', () => {
       }
     }
     expect([...seen].sort()).toStrictEqual([N, P, S].sort());
+  });
+
+  test('利用を止められている人（DK-0074）：関所の形によらず、中を読む道・その人として動く道は、suspended（403）。ログインだけを見る道は、通って、止めの欄が、渡る。読みは、1回のまま', async () => {
+    const now = Date.now();
+    // 期限の無い止め（入室の前の人）と、期限が先の止め（入室を許可された人）。
+    await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('d-acc-pending', ?, NULL), ('d-acc-admitted', ?, ?)`).bind(now, now, now + 60_000).run();
+    const visitors = [
+      ['pending', cookieOf(tokens.pending), { ...PENDING, suspended: true }],
+      ['admitted', cookieOf(tokens.admitted), { ...ADMITTED, suspended: true }],
+    ] as const;
+    for (const mode of ENTRANCE_MODES) {
+      const { app, ran } = appFor(entryFor(mode));
+      for (const [visitor, headers, account] of visitors) {
+        for (const who of ['reader', 'member'] as const) {
+          const name = `${mode} ${who} ${visitor}`;
+          ran.length = 0;
+          const { points, sent, env } = watching();
+          const res = await app.request(`${HERE}/${who}`, { headers }, env);
+          expect(res.status, name).toBe(403);
+          expect(await res.text(), name).toBe('{"error":"suspended"}');
+          expect(ran, name).toStrictEqual([]);
+          expect(sent, name).toHaveLength(1);
+          expect(points, name).toStrictEqual([{ indexes: ['health'], blobs: ['refused', '403'], doubles: [0] }]);
+        }
+        // その人として動く道の、POST も。
+        expect(await (await app.request(`${HERE}/member`, { method: 'POST', headers: { ...headers, origin: HERE } }, watching().env)).json(), `${mode} ${visitor}`).toStrictEqual({ error: 'suspended' });
+        for (const who of ['anyone', 'signed-in'] as const) {
+          const name = `${mode} ${who} ${visitor}`;
+          const res = await app.request(`${HERE}/${who}`, { headers }, watching().env);
+          expect(res.status, name).toBe(200);
+          expect(await res.json(), name).toStrictEqual(who === 'anyone' ? { who } : { who, account });
+        }
+      }
+      // ログインしていない人は、前と同じ（関所が無ければ、中を読む道は、通る）。
+      expect((await app.request(`${HERE}/reader`, {}, watching().env)).status, mode).toBe(mode === 'open' ? 200 : 401);
+    }
+  });
+
+  test('止めの期限が過ぎた人・ほかの人の番号の止めは、効かない（前の表のとおりに、通る・断る）', async () => {
+    const now = Date.now();
+    // 過ぎた期限（ちょうど今までの止めも、過ぎている）と、だれのアカウントでもない番号の止め。
+    await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('d-acc-admitted', ?, ?), ('d-acc-nobody', ?, NULL)`).bind(now - 10, now - 1, now).run();
+    const { app } = appFor(entryFor('approval'));
+    for (const who of ['reader', 'member', 'signed-in'] as const) {
+      const res = await app.request(`${HERE}/${who}`, { headers: cookieOf(tokens.admitted) }, watching().env);
+      expect(res.status, who).toBe(200);
+      expect(await res.json(), who).toStrictEqual({ who, account: ADMITTED });
+    }
+    expect(await (await app.request(`${HERE}/reader`, { headers: cookieOf(tokens.pending) }, watching().env)).json()).toStrictEqual({ error: 'not-admitted' });
   });
 
   test('ログインと認めないもの：切れたログイン・知らない合言葉・形の違うクッキー・2つのクッキー・代が違う・代が無い・代が読めない', async () => {
@@ -408,7 +458,7 @@ describe('名乗りと、道に渡る型', () => {
   test('型：番号と、入室の欄だけの値は、アカウントとして、渡せない', () => {
     const take = (account: Account) => account.id;
     // @ts-expect-error 確かめた印が無い。
-    take({ id: 'acc-x', admitted: true });
+    take({ id: 'acc-x', admitted: true, suspended: false });
     expectTypeOf<Account['id']>().toEqualTypeOf<string>();
     expectTypeOf<Account['admitted']>().toEqualTypeOf<boolean>();
   });
@@ -417,7 +467,7 @@ describe('名乗りと、道に渡る型', () => {
     expectTypeOf<Insider>().toExtend<Account>();
     expectTypeOf<Account>().not.toExtend<Insider>();
     const take = (account: Insider) => account.id;
-    const verified = { id: 'acc-x', admitted: true } as Account;
+    const verified = { id: 'acc-x', admitted: true, suspended: false } as Account;
     // @ts-expect-error 入口が、中に通した印が無い（入室を許可されていても）。
     expect(take(verified)).toBe('acc-x');
     // 通す相手を、型で決めずに名乗った道（6つのどれか、のまま）には、関所の中に入った型では、渡らない。

@@ -105,7 +105,7 @@ describe('管理の道のための、ログインの確かめ（readAdminSession
   test('ログインの確かめと同じアカウント（作られた値そのもの）と、Discord の番号・ログインの行の番号・管理の確かめ', async () => {
     const seen = await readAdminSession(db, tokens.admin, EPOCH, NOW + 1);
     const plain = await readSession(db, tokens.admin, EPOCH, NOW + 1);
-    expect(seen?.account).toEqual({ id: 'acc-admin', admitted: false });
+    expect(seen?.account).toEqual({ id: 'acc-admin', admitted: false, suspended: false });
     expect(seen?.account).toEqual(plain);
     expect(isVerified(seen?.account)).toBe(true);
     const [row] = (await db.prepare(`SELECT token_hash FROM sessions WHERE account_id = 'acc-admin'`).all<{ token_hash: string }>()).results;
@@ -114,7 +114,7 @@ describe('管理の道のための、ログインの確かめ（readAdminSession
     expect(JSON.stringify(seen)).not.toContain(tokens.admin);
     const other = await readAdminSession(db, tokens.other, EPOCH, NOW + 1);
     expect(other).toMatchObject({ discordId: OTHER_ID, checkedUntil: null });
-    expect(other?.account).toEqual({ id: 'acc-other', admitted: true });
+    expect(other?.account).toEqual({ id: 'acc-other', admitted: true, suspended: false });
   });
 
   test('知らない合言葉・切れたログイン・代が違うログインは、null（ログインの確かめと、同じ）', async () => {
@@ -136,7 +136,7 @@ describe('管理の道のための、ログインの確かめ（readAdminSession
 });
 
 describe('管理者としての立場（adminOf）', () => {
-  const seenAs = (rest: Partial<AdminSession>): AdminSession => ({ account: null as never, discordId: ADMIN_ID, session: 'hash', challenge: null, challengeExpiresAt: null, checkedUntil: null, ...rest });
+  const seenAs = (rest: Partial<AdminSession>): AdminSession => ({ account: { id: 'acc-admin' } as never, discordId: ADMIN_ID, session: 'hash', challenge: null, challengeExpiresAt: null, checkedUntil: null, ...rest });
 
   test('設定の番号と、同じ Discord の番号の人だけが、管理者。パスキーの確かめが効いていれば、checked。ほかは、login', () => {
     expect(adminOf(settings(), seenAs({}), NOW).standing).toBe('login');
@@ -170,7 +170,7 @@ describe('管理者としての立場（adminOf）', () => {
 
   test('道に渡すもの：ログインの行の番号・切れていない挑戦の値・設定のパスキー。凍らせてある。Discord の番号は、入れない', () => {
     const { admin } = adminOf(settings(), seenAs({ challenge: 'c'.repeat(43), challengeExpiresAt: NOW + 1 }), NOW);
-    expect(admin).toStrictEqual({ session: 'hash', challenge: 'c'.repeat(43), passkeys: [made.one.passkey, made.two.passkey] });
+    expect(admin).toStrictEqual({ account: 'acc-admin', session: 'hash', challenge: 'c'.repeat(43), passkeys: [made.one.passkey, made.two.passkey] });
     expect(Object.isFrozen(admin)).toBe(true);
     expect(JSON.stringify(admin)).not.toContain(ADMIN_ID);
     // 切れた挑戦の値・期限の無い挑戦の値は、渡さない。

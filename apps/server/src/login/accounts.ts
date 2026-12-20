@@ -11,6 +11,9 @@
 // - 申請の行が無く、入室の欄も無い人（管理者が、申請を断った・許可を取り消した。DK-0073）は、関所があるあいだに、もう1度、
 //   鍵を出してログインすると、申請が、入り直る（`re-apply`）。入室の欄は、ここでは、付かない。
 // - サイトを止めているあいだ（止める切り替えの `site`。DK-0065）は、アカウントも、申請も、作らない。
+// - 利用を止められている人（その Discord の番号に、効いている止めがある。DK-0074）には、アカウントも、申請も、作らない
+//   （退会して、アカウントが消えたあとも、作り直せない。DATA-DEC-0018@r3）。前からアカウントのある人は、ログインは、できる
+//   （ログインの今を見る道は、開けてある。中の道は、入口が断る）。申請は、入れ直さない。
 import type { EntranceMode } from '@eliterundb/api-contract';
 import type { SharedDb } from '../shared/db.ts';
 import type { DiscordPerson } from './discord.ts';
@@ -19,34 +22,41 @@ import type { DiscordPerson } from './discord.ts';
  * 戻ってきた人を、どうするか。`sign-in`：ログインを作る。`re-apply`：ログインを作る（申請も、入室の欄も、無ければ、申請を入れる）。
  * `create`：アカウントを作って、ログインを作る。ほかは、作らない訳。
  */
-export type Arrival = 'sign-in' | 're-apply' | 'create' | 'key-needed' | 'maintenance';
+export type Arrival = 'sign-in' | 're-apply' | 'create' | 'key-needed' | 'maintenance' | 'suspended';
 
 /**
  * 戻ってきた人を、どうするかを決める。`exists`：その Discord の番号のアカウントが、あるか。`keyed`：入口の鍵を出したか。
- * `halted`：サイトを止めているか。
+ * `halted`：サイトを止めているか。`suspended`：その人が、利用を止められているか（DK-0074）。
  *
- * | アカウント | サイトを止めている | 関所の形 | 鍵 | すること |
- * | --- | --- | --- | --- | --- |
- * | ある | 止めていない | `approval`・`token` | 出した | `re-apply` |
- * | ある | ほかの組み合わせ | | | `sign-in` |
- * | 無い | 止めている | どれでも | どちらでも | `maintenance` |
- * | 無い | 止めていない | `approval`・`token` | 出した | `create` |
- * | 無い | 止めていない | `approval`・`token` | 出していない | `key-needed` |
- * | 無い | 止めていない | `open` | どちらでも | `create` |
+ * | アカウント | サイトを止めている | 止められている | 関所の形 | 鍵 | すること |
+ * | --- | --- | --- | --- | --- | --- |
+ * | ある | 止めていない | いない | `approval`・`token` | 出した | `re-apply` |
+ * | ある | ほかの組み合わせ | | | | `sign-in` |
+ * | 無い | 止めている | どちらでも | どれでも | どちらでも | `maintenance` |
+ * | 無い | 止めていない | いる | どれでも | どちらでも | `suspended` |
+ * | 無い | 止めていない | いない | `approval`・`token` | 出した | `create` |
+ * | 無い | 止めていない | いない | `approval`・`token` | 出していない | `key-needed` |
+ * | 無い | 止めていない | いない | `open` | どちらでも | `create` |
  */
-export function arrivalOf(mode: EntranceMode, at: { readonly exists: boolean; readonly keyed: boolean; readonly halted: boolean }): Arrival {
-  if (at.exists) return mode !== 'open' && at.keyed && !at.halted ? 're-apply' : 'sign-in';
+export function arrivalOf(mode: EntranceMode, at: { readonly exists: boolean; readonly keyed: boolean; readonly halted: boolean; readonly suspended: boolean }): Arrival {
+  if (at.exists) return mode !== 'open' && at.keyed && !at.halted && !at.suspended ? 're-apply' : 'sign-in';
   if (at.halted) return 'maintenance';
+  if (at.suspended) return 'suspended';
   return mode === 'open' || at.keyed ? 'create' : 'key-needed';
 }
 
 const FIND = `SELECT id FROM accounts WHERE discord_id = ?`;
-// 同じ人の戻りが、2つ、同時に来ても、アカウントは、1つ（あとから来たほうは、何も入れない）。
-const CREATE = `INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES (?, ?, ?, ?) ON CONFLICT (discord_id) DO NOTHING`;
+/** その Discord の番号（`id`）に、今（`now`）、効いている止め（期限が無いか、過ぎていない）が、無い、という条件（DK-0074）。 */
+const notSuspended = (id: string, now: string) => `NOT EXISTS (SELECT 1 FROM suspensions AS u WHERE u.discord_id = ${id} AND (u.ends_at IS NULL OR u.ends_at > ${now}))`;
+// その人のアカウントの番号（無ければ、NULL）と、止められていないかを、1回で読む。
+const STANDING = `SELECT (SELECT id FROM accounts WHERE discord_id = ?1) AS id, ${notSuspended('?1', '?2')} AS clear`;
+// 同じ人の戻りが、2つ、同時に来ても、アカウントは、1つ（あとから来たほうは、何も入れない）。止められている人には、入らない。
+const CREATE = `INSERT INTO accounts (id, discord_id, created_at, admitted_at) SELECT ?1, ?2, ?3, ?4 WHERE ${notSuspended('?2', '?3')} ON CONFLICT (discord_id) DO NOTHING`;
 // 申請は、この呼び出しが、アカウントを作れたときだけ、入る（番号が、この呼び出しのもの）。
 const APPLY = `INSERT INTO applications (account_id, discord_name, applied_at) SELECT id, ?, ? FROM accounts WHERE id = ?`;
 // 申請を、入れ直す。入るのは、入室の欄が無く、申請も無いときだけ（前の申請があれば、そのまま。時刻も、ユーザー名も、変えない）。
-const REAPPLY = `INSERT INTO applications (account_id, discord_name, applied_at) SELECT id, ?, ? FROM accounts WHERE id = ? AND admitted_at IS NULL ON CONFLICT (account_id) DO NOTHING`;
+// 止められている人には、入らない（見てから入れるまでのあいだに、止められた人にも）。
+const REAPPLY = `INSERT INTO applications (account_id, discord_name, applied_at) SELECT a.id, ?1, ?2 FROM accounts AS a WHERE a.id = ?3 AND a.admitted_at IS NULL AND ${notSuspended('a.discord_id', '?2')} ON CONFLICT (account_id) DO NOTHING`;
 
 /** その Discord の番号の、アカウントの番号。無ければ、null。 */
 export async function accountOf(db: SharedDb, discordId: string): Promise<string | null> {
@@ -58,11 +68,14 @@ export async function accountOf(db: SharedDb, discordId: string): Promise<string
  * - 番号は、でたらめな値（UUID）。Discord の番号から、作らない。
  * - 関所があるあいだに、鍵を出していなければ、投げる（呼ぶ側が、`arrivalOf` で、先に見る）。
  * - 入室の欄を付けるのは、`token` の形だけ。`approval` の形では、同じ取引で、申請を作る。
+ * - 利用を止められている人（DK-0074）には、作らない（文の中の条件）。アカウントが無いままなら、投げる（呼ぶ側が、先に見る。
+ *   見てから作るまでのあいだに、止められたときだけ、ここで投げる）。前からアカウントのある人は、その番号を返す。
  */
 export async function createAccount(db: SharedDb, mode: EntranceMode, person: DiscordPerson, keyed: boolean, now: number): Promise<string> {
   if (mode !== 'open' && !keyed) throw new Error('the gate key was not presented');
   const id = crypto.randomUUID();
   const statements = [db.prepare(CREATE).bind(id, person.discordId, now, mode === 'token' ? now : null)];
+  // 申請は、上の文が、アカウントを作れたときだけ、入る（止められている人には、アカウントが無いので、入らない）。
   if (mode === 'approval') statements.push(db.prepare(APPLY).bind(person.name, now, id));
   await db.batch(statements);
   const made = await accountOf(db, person.discordId);
@@ -71,7 +84,7 @@ export async function createAccount(db: SharedDb, mode: EntranceMode, person: Di
 }
 
 /**
- * 戻ってきた人の、アカウントの番号（無ければ、作る）。作らないときは、その訳（`key-needed`・`maintenance`）。
+ * 戻ってきた人の、アカウントの番号（無ければ、作る）。作らないときは、その訳（`key-needed`・`maintenance`・`suspended`）。
  */
 export async function arrive(
   db: SharedDb,
@@ -79,10 +92,13 @@ export async function arrive(
   person: DiscordPerson,
   at: { readonly keyed: boolean; readonly halted: boolean },
   now: number,
-): Promise<{ readonly accountId: string } | 'key-needed' | 'maintenance'> {
-  const found = await accountOf(db, person.discordId);
-  const arrival = arrivalOf(mode, { exists: found !== null, keyed: at.keyed, halted: at.halted });
-  if (arrival === 'key-needed' || arrival === 'maintenance') return arrival;
+): Promise<{ readonly accountId: string } | 'key-needed' | 'maintenance' | 'suspended'> {
+  const seen = await db.prepare(STANDING).bind(person.discordId, now).first<{ id: string | null; clear: number }>();
+  if (seen === null) throw new Error('the standing was not read');
+  const found = seen.id;
+  // 止めの欄は、1 と読めたときだけ、止められていない（ほかの値は、止められている、として扱う）。
+  const arrival = arrivalOf(mode, { exists: found !== null, keyed: at.keyed, halted: at.halted, suspended: seen.clear !== 1 });
+  if (arrival === 'key-needed' || arrival === 'maintenance' || arrival === 'suspended') return arrival;
   if (found !== null && arrival !== 'create') {
     if (arrival === 're-apply') await db.prepare(REAPPLY).bind(person.name, now, found).run();
     return { accountId: found };

@@ -146,7 +146,7 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
     // ここから下は、型の確かめを通る書き方。動かしたときに、止まる。
     expect(() => userStore({ USER }, Object.assign(structuredClone(insider), { id: 'acc-2' }))).toThrow('account is not verified');
     expect(() => userStore({ USER }, structuredClone(insider))).toThrow('account is not verified');
-    expect(() => userStore({ USER }, { id: 'acc-2', admitted: true } as Insider)).toThrow('account is not verified');
+    expect(() => userStore({ USER }, { id: 'acc-2', admitted: true, suspended: false } as Insider)).toThrow('account is not verified');
     expect(() => userStore({ USER }, Object.create(insider, { id: { value: 'acc-2', enumerable: true } }) as Insider)).toThrow('account is not verified');
     // 作られた値から、クラスをたどって、別の番号で、作り直した値。
     const Remade = insider.constructor as new (id: string, admitted: boolean) => Insider;
@@ -165,11 +165,11 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
     // @ts-expect-error 番号だけ（文字）は、渡せない。
     expect(() => userStore({}, 'acc-1')).toThrow();
     // @ts-expect-error 確かめた印の無い値は、渡せない。
-    expect(() => userStore({}, { id: 'acc-1', admitted: true })).toThrow();
+    expect(() => userStore({}, { id: 'acc-1', admitted: true, suspended: false })).toThrow();
     // ログインを確かめただけのアカウント（入口が、中に通していない）は、入室を許可されていても、渡せない。
     const verified: Account | null = await readSession(db, await signIn('acc-1'), EPOCH, Date.now());
     if (verified === null) throw new Error('unexpected');
-    expect(verified).toEqual({ id: 'acc-1', admitted: true });
+    expect(verified).toEqual({ id: 'acc-1', admitted: true, suspended: false });
     // @ts-expect-error 関所の中に入った印が無い。
     expect(() => userStore({}, verified)).toThrow('user stores are not bound');
   });

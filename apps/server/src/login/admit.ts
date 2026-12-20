@@ -10,7 +10,12 @@
 // `reader` は、中を読むだけの道。`member` は、その人として動く道（関所が無くなっても、ログインが要る。AUTH-DEC-0005）。
 // `approval` と `token` は、ここでは、同じ（違うのは、入室の許可が、いつ付くか。GTM-DEC-0009）。
 //
-// 管理の道（DK-0072）は、関所の形も、入室の欄も、見ない（管理者が、自分の申請を通す。MOD-DEC-0007）。
+// 利用を止められている人（一時停止・BAN。DK-0074）は、ログインしていても、`reader`・`member` の道を、通さない
+// （`suspended`。関所の形によらない。入室の欄より、先に見る）。`anyone`・`signed-in` の道は、止められていても、上の表のとおり
+// （ログインの今・ログアウトは、開けておく）。
+//
+// 管理の道（DK-0072）は、関所の形も、入室の欄も、止めの欄も、見ない（管理者が、自分の申請を通す。MOD-DEC-0007。
+// 止めの欄を見ると、自分の番号を止めた管理者が、外せなくなる）。
 //
 // | `who` | ログインしていない | 管理者でない | 管理者（パスキーの確かめの前・切れた） | 管理者（確かめが効いている） |
 // | --- | --- | --- | --- | --- |
@@ -49,9 +54,9 @@ export type Insider = Account & { readonly [INSIDE]: true };
 export function refusedAs(
   mode: EntranceMode,
   who: Who,
-  account: { readonly admitted: boolean } | null,
+  account: { readonly admitted: boolean; readonly suspended: boolean } | null,
   standing: AdminStanding = 'none',
-): 'signed-out' | 'not-admitted' | 'not-admin' | 'passkey-needed' | null {
+): 'signed-out' | 'not-admitted' | 'suspended' | 'not-admin' | 'passkey-needed' | null {
   if (who === 'anyone') return null;
   const gated = mode !== 'open';
   if (forAdmin(who)) {
@@ -60,6 +65,8 @@ export function refusedAs(
     return who === 'admin' && standing !== 'checked' ? 'passkey-needed' : null;
   }
   if (account === null) return who === 'reader' && !gated ? null : 'signed-out';
-  if (who === 'signed-in' || !gated) return null;
+  if (who === 'signed-in') return null;
+  if (account.suspended) return 'suspended';
+  if (!gated) return null;
   return account.admitted ? null : 'not-admitted';
 }

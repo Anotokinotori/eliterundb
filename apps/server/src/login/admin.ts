@@ -99,6 +99,8 @@ declare const CHECKED: unique symbol;
  * （entry.ts）。この印は、型だけ（動かしたときには、無い。`as` で名乗らせた値は、型の確かめを通る）。
  */
 export type AdminLogin = {
+  /** その管理者の、アカウントの番号（操作の履歴の「だれが」に書く。DK-0075）。 */
+  readonly account: string;
   /** このログインの行の番号（合言葉のハッシュ。管理の確かめの行を、引く）。 */
   readonly session: string;
   /** 置いてある、挑戦の値（無い・切れたときは、null）。 */
@@ -122,7 +124,7 @@ export function adminOf(env: AdminEnv, seen: AdminSession, now: number): { reado
   const settings = settingsOf(env);
   if (settings === null || seen.discordId !== settings.discordId) return { standing: 'none', admin: null };
   const challenge = seen.challenge !== null && seen.challengeExpiresAt !== null && seen.challengeExpiresAt > now ? seen.challenge : null;
-  const admin = Object.freeze({ session: seen.session, challenge, passkeys: settings.passkeys }) as AdminLogin;
+  const admin = Object.freeze({ account: seen.account.id, session: seen.session, challenge, passkeys: settings.passkeys }) as AdminLogin;
   return { standing: seen.checkedUntil !== null && seen.checkedUntil > now ? 'checked' : 'login', admin };
 }
 

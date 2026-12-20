@@ -121,9 +121,9 @@ describe('管理の道の相手（admin-login・admin）ごとの、入口の答
       ['nobody', OWN, null],
       ['pending', as(tokens.pending), null],
       ['admitted', as(tokens.admitted), null],
-      ['login', as(tokens.login), { id: 'acc-admin', admitted: false }],
-      ['lapsed', as(tokens.lapsed), { id: 'acc-admin', admitted: false }],
-      ['checked', as(tokens.checked), { id: 'acc-admin', admitted: false }],
+      ['login', as(tokens.login), { id: 'acc-admin', admitted: false, suspended: false }],
+      ['lapsed', as(tokens.lapsed), { id: 'acc-admin', admitted: false, suspended: false }],
+      ['checked', as(tokens.checked), { id: 'acc-admin', admitted: false, suspended: false }],
     ] as const;
     const seen = new Set<Verdict>();
     for (const mode of ENTRANCE_MODES) {
@@ -146,7 +146,7 @@ describe('管理の道の相手（admin-login・admin）ごとの、入口の答
             expect(ran[0]?.account, name).toEqual(account);
             expect(isVerified(ran[0]?.account), name).toBe(true);
             // 管理者の印：ログインの行の番号・切れていない挑戦の値・設定のパスキー。
-            expect(ran[0]?.admin, name).toStrictEqual({ session: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), challenge: visitor === 'checked' ? 'c'.repeat(43) : null, passkeys: [made.key.passkey] });
+            expect(ran[0]?.admin, name).toStrictEqual({ account: 'acc-admin', session: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), challenge: visitor === 'checked' ? 'c'.repeat(43) : null, passkeys: [made.key.passkey] });
             expect(points.map((p) => p.blobs), name).toStrictEqual([['ok', '200']]);
           } else {
             expect(res.status, name).toBe(STATUS[verdict]);

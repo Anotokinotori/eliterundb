@@ -1,0 +1,70 @@
+// 管理者の操作の履歴（DK-0075。MOD-DEC-0002・DATA-DEC-0026）。道は、api.ts。
+//
+// - 管理の操作（admin/admission.ts・admin/measures.ts）は、何かを変えるときに、同じ取引（batch）の中で、ここに、1行入れる。
+//   入れる条件は、その操作が、何かを変える条件と、同じ（文の中に書く）。何も変えない操作（相手が無い、など）では、入らない。
+//   止める操作（suspend）だけは、文の中に、条件が無い（期限が、今より先でなければ、取引の前に、やめる。先なら、いつも、行を変える）。
+// - 入るのは、その2つのファイルの関数を通った操作だけ（パスキーの確かめ・載せた先の設定の変更・表を、じかに書き換える
+//   手作業は、入らない）。
+// - 今のコードは、入れるだけ（書き換える文・消す文を、書いていない。試験が、コードの中の、文の字面を見る：
+//   apps/server/scripts/sql.test.mjs）。
+// - 置くのは、いつ・だれが（管理者の、アカウントの番号）・何を（操作の名前）・だれに（アカウントの番号か、Discord の番号）と、
+//   止めたときの期限だけ。名前・訳・覚え書きは、置かない。行は、アカウントを指さない（アカウントを消しても、残る）。
+// - 読めるのは、パスキーの確かめが効いている管理者（`Admin`）だけ。新しい順に、`LIST_MAX` 件まで（それより古い行を読む道は、まだ無い）。
+import type { Admin } from '../login/admin.ts';
+import type { SharedDb } from '../shared/db.ts';
+
+/** 一覧で、1回に返す数の上限。 */
+export const LIST_MAX = 200;
+
+/** 履歴に残す、操作の名前。足すときは、ここに足す（前からある名前は、変えない。前の行が、読めなくなる）。 */
+export const ADMIN_ACTIONS = ['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out'] as const;
+export type AdminAction = (typeof ADMIN_ACTIONS)[number];
+
+/** 履歴の1行。 */
+export type LogEntry = {
+  /** 行の番号（入れた順）。 */
+  readonly id: number;
+  /** 操作した時刻（ミリ秒）。 */
+  readonly at: number;
+  /** 操作した管理者の、アカウントの番号。 */
+  readonly actor: string;
+  /** 操作の名前（`ADMIN_ACTIONS`。新しい版のコードが入れた行では、この版の知らない名前のことがある）。 */
+  readonly action: string;
+  /** 相手の、アカウントの番号（アカウントを相手にした操作）。ほかは、null。 */
+  readonly accountId: string | null;
+  /** 相手の、Discord の番号（番号を相手にした操作）。ほかは、null。 */
+  readonly discordId: string | null;
+  /** 止めたときの、期限（ミリ秒）。期限の無い止めと、ほかの操作は、null。 */
+  readonly endsAt: number | null;
+};
+
+/**
+ * 履歴に、1行入れる文。操作と同じ取引の中で、操作の文より、前に置く（条件は、操作の前の様子で見る）。
+ * `?1` は、今の時刻。`?2` は、操作した管理者の、アカウントの番号。`rest` は、相手のアカウントの番号・相手の Discord の番号・
+ * 期限の、3つの値と、入れる条件（`FROM`・`WHERE`）。
+ */
+export const logSql = (action: AdminAction, rest: string): string => `INSERT INTO admin_log (at, actor, action, account_id, discord_id, ends_at) SELECT ?1, ?2, '${action}', ${rest}`;
+
+const LOG = `SELECT id, at, actor, action, account_id, discord_id, ends_at FROM admin_log ORDER BY id DESC LIMIT ${LIST_MAX}`;
+const LOG_TOTAL = `SELECT COUNT(*) AS total FROM admin_log`;
+
+/** 取引の中の、1つの文の結果から、返ってきた行を読む。 */
+export function rowsOf<T>(result: unknown): readonly T[] {
+  const rows = (result as { readonly results?: unknown } | null | undefined)?.results;
+  if (!Array.isArray(rows)) throw new Error('the statement returned no rows');
+  return rows as readonly T[];
+}
+
+/** 一覧と、全部の数を、1つの取引で読む。`values` は、2つの文に、同じに渡す値。 */
+export async function listOf<R>(db: SharedDb, list: string, count: string, ...values: readonly unknown[]): Promise<{ readonly rows: readonly R[]; readonly total: number }> {
+  const [rows, totals] = await db.batch([db.prepare(list).bind(...values), db.prepare(count).bind(...values)]);
+  const total = rowsOf<{ total: number }>(totals)[0]?.total;
+  if (typeof total !== 'number') throw new Error('the count was not read');
+  return { rows: rowsOf<R>(rows), total };
+}
+
+/** 操作の履歴（新しい順）。 */
+export async function listLog(db: SharedDb, _by: Admin): Promise<{ readonly entries: readonly LogEntry[]; readonly total: number }> {
+  const { rows, total } = await listOf<{ id: number; at: number; actor: string; action: string; account_id: string | null; discord_id: string | null; ends_at: number | null }>(db, LOG, LOG_TOTAL);
+  return { entries: rows.map((row) => ({ id: row.id, at: row.at, actor: row.actor, action: row.action, accountId: row.account_id, discordId: row.discord_id, endsAt: row.ends_at })), total };
+}

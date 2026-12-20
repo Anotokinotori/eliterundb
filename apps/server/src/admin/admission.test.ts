@@ -10,7 +10,7 @@ import { grant, invite, LIST_MAX, listApplications, listInvitations, listMembers
 // 管理者の印（`Admin`）は、型だけなので、ここでは、名乗らせて渡す（入口が渡す所は、entry-admin.test.ts と api-admin.test.ts）。
 
 const db: SharedDb = env.DB;
-const BY = {} as Admin;
+const BY = { account: 'acc-admin' } as Admin;
 const NOW = 1_800_000_000_000;
 const EPOCH = '2026-01-01';
 const ONE = { discordId: '400000000000000001', name: 'runner.one' };
@@ -93,9 +93,9 @@ describe('申請を、通す（grant）', () => {
   test('通した人は、その場で、入室を許可された人として、確かめられる（ログインは、そのまま）', async () => {
     const one = await createAccount(db, 'approval', ONE, true, NOW);
     const token = await startSession(db, one, EPOCH, NOW);
-    expect(await readSession(db, token, EPOCH, NOW + 1)).toEqual({ id: one, admitted: false });
+    expect(await readSession(db, token, EPOCH, NOW + 1)).toEqual({ id: one, admitted: false, suspended: false });
     await grant(db, BY, one, NOW + 2);
-    expect(await readSession(db, token, EPOCH, NOW + 3)).toEqual({ id: one, admitted: true });
+    expect(await readSession(db, token, EPOCH, NOW + 3)).toEqual({ id: one, admitted: true, suspended: false });
   });
 
   test('申請の無い人には、入室の欄を、付けない（アカウントがあっても・控えがあっても・無い番号でも）。何も、変えない', async () => {
@@ -136,23 +136,23 @@ describe('申請を、断る（refuse）', () => {
     const two = await createAccount(db, 'approval', TWO, true, NOW + 1);
     const token = await startSession(db, one, EPOCH, NOW);
     await invite(db, BY, ONE.discordId, NOW);
-    expect(await refuse(db, BY, one)).toBe(true);
+    expect(await refuse(db, BY, one, NOW)).toBe(true);
     expect(await applied()).toStrictEqual([two]);
     expect((await accounts()).map((row) => [row.id, row.admitted_at])).toStrictEqual([
       [one, null],
       [two, null],
     ]);
     // 本人には、確認中のまま見える（ログインは、続いていて、入室は、まだ）。
-    expect(await readSession(db, token, EPOCH, NOW + 1)).toEqual({ id: one, admitted: false });
+    expect(await readSession(db, token, EPOCH, NOW + 1)).toEqual({ id: one, admitted: false, suspended: false });
     expect(await invited()).toStrictEqual([ONE.discordId]);
     // 2回め・無い番号は、false。
-    expect(await refuse(db, BY, one)).toBe(false);
-    expect(await refuse(db, BY, 'acc-none')).toBe(false);
+    expect(await refuse(db, BY, one, NOW)).toBe(false);
+    expect(await refuse(db, BY, 'acc-none', NOW)).toBe(false);
   });
 
   test('断った人には、あとから、入室の欄を、付けられない（申請が無い）。もう1度、鍵を出して来れば、申請が入り直り、通せる', async () => {
     const one = await createAccount(db, 'approval', ONE, true, NOW);
-    await refuse(db, BY, one);
+    await refuse(db, BY, one, NOW);
     expect(await grant(db, BY, one, NOW + 1)).toBe(false);
     // 鍵を出さずに来ても、入り直らない。
     await arrive(db, 'approval', ONE, { keyed: false, halted: false }, NOW + 2);
@@ -200,21 +200,21 @@ describe('入室を許可された人と、取り消し（listMembers・revoke�
     const one = await createAccount(db, 'token', ONE, true, NOW);
     const two = await createAccount(db, 'token', TWO, true, NOW + 1);
     const token = await startSession(db, one, EPOCH, NOW);
-    expect(await revoke(db, BY, one)).toBe(true);
+    expect(await revoke(db, BY, one, NOW)).toBe(true);
     expect(await accounts()).toStrictEqual([
       { id: one, discord_id: ONE.discordId, admitted_at: null },
       { id: two, discord_id: TWO.discordId, admitted_at: NOW + 1 },
     ]);
-    expect(await readSession(db, token, EPOCH, NOW + 1)).toEqual({ id: one, admitted: false });
+    expect(await readSession(db, token, EPOCH, NOW + 1)).toEqual({ id: one, admitted: false, suspended: false });
     expect(await listMembers(db, BY)).toMatchObject({ total: 1 });
     // 2回め・入室の前の人・無い番号は、false。
-    expect(await revoke(db, BY, one)).toBe(false);
-    expect(await revoke(db, BY, 'acc-none')).toBe(false);
+    expect(await revoke(db, BY, one, NOW)).toBe(false);
+    expect(await revoke(db, BY, 'acc-none', NOW)).toBe(false);
   });
 
   test('取り消した人は、鍵を出して来ても、入室の欄は、付かない。申請が入り直るだけ（`token` の形でも）', async () => {
     const one = await createAccount(db, 'token', ONE, true, NOW);
-    await revoke(db, BY, one);
+    await revoke(db, BY, one, NOW);
     for (const mode of ['token', 'approval'] as const) {
       await arrive(db, mode, ONE, { keyed: true, halted: false }, NOW + 5);
       expect((await accounts())[0]?.admitted_at, mode).toBeNull();
@@ -237,8 +237,8 @@ describe('声をかけた人の控え（invite・uninvite・listInvitations）',
       ],
       total: 2,
     });
-    expect(await uninvite(db, BY, TWO.discordId)).toBe(true);
-    expect(await uninvite(db, BY, TWO.discordId)).toBe(false);
+    expect(await uninvite(db, BY, TWO.discordId, NOW)).toBe(true);
+    expect(await uninvite(db, BY, TWO.discordId, NOW)).toBe(false);
     expect(await listInvitations(db, BY)).toStrictEqual({ invitations: [{ discordId: ONE.discordId, invitedAt: NOW + 2 }], total: 1 });
   });
 

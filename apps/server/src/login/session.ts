@@ -40,10 +40,13 @@ class VerifiedAccount {
   readonly id: string;
   /** 入室を、許可されているか。 */
   readonly admitted: boolean;
+  /** 利用を、止められているか（一時停止・BAN。DK-0074）。 */
+  readonly suspended: boolean;
 
-  constructor(id: string, admitted: boolean) {
+  constructor(id: string, admitted: boolean, suspended: boolean) {
     this.id = id;
     this.admitted = admitted;
+    this.suspended = suspended;
     Object.freeze(this);
   }
 }
@@ -138,14 +141,20 @@ export const CLEARED_COOKIE = `${SESSION_COOKIE}=; Max-Age=0; ${ATTRIBUTES}`;
 
 const SWEEP = `DELETE FROM sessions WHERE account_id = ? AND expires_at <= ?`;
 const START = `INSERT INTO sessions (token_hash, account_id, epoch, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`;
-const READ = `SELECT a.id AS id, a.admitted_at AS admitted_at FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id WHERE s.token_hash = ? AND s.epoch = ? AND s.expires_at > ?`;
+// 同じ1回の読みで、その人の Discord の番号に、効いている止め（表 `suspensions`。期限が無いか、過ぎていない）があるかも読む（DK-0074）。
+// `?3` は、今の時刻（ログインの期限と、止めの期限を、同じ時刻で見る）。
+const SUSPENDED = `LEFT JOIN suspensions AS u ON u.discord_id = a.discord_id AND (u.ends_at IS NULL OR u.ends_at > ?3)`;
+const READ = `SELECT a.id AS id, a.admitted_at AS admitted_at, u.discord_id IS NOT NULL AS suspended FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id ${SUSPENDED} WHERE s.token_hash = ?1 AND s.epoch = ?2 AND s.expires_at > ?3`;
 const END = `DELETE FROM sessions WHERE token_hash = ?`;
 // 管理の道の確かめ（DK-0072）。同じ1回の読みで、Discord の番号と、このログインの、管理の確かめ（表 `admin_checks`）も読む。
-const READ_ADMIN = `SELECT a.id AS id, a.admitted_at AS admitted_at, a.discord_id AS discord_id, s.token_hash AS session, k.challenge AS challenge, k.challenge_expires_at AS challenge_expires_at, k.checked_until AS checked_until FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id LEFT JOIN admin_checks AS k ON k.session = s.token_hash WHERE s.token_hash = ? AND s.epoch = ? AND s.expires_at > ?`;
+const READ_ADMIN = `SELECT a.id AS id, a.admitted_at AS admitted_at, u.discord_id IS NOT NULL AS suspended, a.discord_id AS discord_id, s.token_hash AS session, k.challenge AS challenge, k.challenge_expires_at AS challenge_expires_at, k.checked_until AS checked_until FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id ${SUSPENDED} LEFT JOIN admin_checks AS k ON k.session = s.token_hash WHERE s.token_hash = ?1 AND s.epoch = ?2 AND s.expires_at > ?3`;
 
-/** 読んだ行から、確かめたアカウントを作って、覚えに足す。作る所は、ここだけ。 */
-function verified(row: { readonly id: string; readonly admitted_at: number | null }): Account {
-  const account = new VerifiedAccount(row.id, row.admitted_at !== null);
+/**
+ * 読んだ行から、確かめたアカウントを作って、覚えに足す。作る所は、ここだけ。
+ * 止めの欄は、0 と読めたときだけ、止めていない（ほかの値は、止めている、として扱う）。
+ */
+function verified(row: { readonly id: string; readonly admitted_at: number | null; readonly suspended: number }): Account {
+  const account = new VerifiedAccount(row.id, row.admitted_at !== null, row.suspended !== 0);
   MADE.add(account);
   return account;
 }
@@ -162,7 +171,7 @@ export async function startSession(db: SharedDb, accountId: string, epoch: strin
 
 /** 合言葉から、ログインを確かめる。無い・切れた・代が違うときは、null。 */
 export async function readSession(db: SharedDb, token: string, epoch: string, now: number): Promise<Account | null> {
-  const row = await db.prepare(READ).bind(await hashOf(token), epoch, now).first<{ id: string; admitted_at: number | null }>();
+  const row = await db.prepare(READ).bind(await hashOf(token), epoch, now).first<{ id: string; admitted_at: number | null; suspended: number }>();
   return row === null ? null : verified(row);
 }
 
@@ -188,7 +197,7 @@ export async function readAdminSession(db: SharedDb, token: string, epoch: strin
   const row = await db
     .prepare(READ_ADMIN)
     .bind(await hashOf(token), epoch, now)
-    .first<{ id: string; admitted_at: number | null; discord_id: string; session: string; challenge: string | null; challenge_expires_at: number | null; checked_until: number | null }>();
+    .first<{ id: string; admitted_at: number | null; suspended: number; discord_id: string; session: string; challenge: string | null; challenge_expires_at: number | null; checked_until: number | null }>();
   if (row === null) return null;
   return { account: verified(row), discordId: row.discord_id, session: row.session, challenge: row.challenge, challengeExpiresAt: row.challenge_expires_at, checkedUntil: row.checked_until };
 }

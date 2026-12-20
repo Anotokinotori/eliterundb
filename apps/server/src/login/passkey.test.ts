@@ -288,6 +288,12 @@ describe('認証器の答えを、確かめる（verifyAssertion）', () => {
     const other = { A: 'B', Q: 'R', g: 'h', w: 'x' }[last];
     if (other === undefined) throw new Error(`unexpected last character: ${last}`);
     expect(await verifyAssertion([made.es.passkey], { ...answer, authenticatorData: `${answer.authenticatorData.slice(0, -1)}${other}` }, TO)).toBe(true);
+    // 資格情報の番号は、文字のまま比べる：同じバイトに読める、別の字（番号は 32 バイトなので、最後の字に、余りが 2 ビットある）では、合わない。
+    const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    const otherId = `${answer.id.slice(0, -1)}${LETTERS[LETTERS.indexOf(answer.id.at(-1) ?? '') + 1] ?? ''}`;
+    expect(otherId).not.toBe(answer.id);
+    expect(bytesOf(otherId)).toStrictEqual(bytesOf(answer.id));
+    expect(await verifyAssertion([made.es.passkey], { ...answer, id: otherId }, TO)).toBe(false);
   });
 
   test('設定に無いパスキー・番号だけ同じで、鍵の違うパスキーの答えは、合わない', async () => {

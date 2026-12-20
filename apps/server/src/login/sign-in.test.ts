@@ -153,7 +153,7 @@ describe('Discord から戻ってきた要求を、終わらせる（finishLogin
     expect(await sessions()).toStrictEqual([{ account_id: account?.id, epoch: EPOCH, created_at: NOW }]);
     // 付けたクッキーで、その人として、確かめられる（入室は、まだ）。
     const token = tokenOf(pairOf(finished.cookies[1] ?? ''));
-    expect(await readSession(db, token ?? '', EPOCH, NOW + 1)).toEqual({ id: account?.id, admitted: false });
+    expect(await readSession(db, token ?? '', EPOCH, NOW + 1)).toEqual({ id: account?.id, admitted: false, suspended: false });
   });
 
   test('Discord に送るのは、替える要求と、聞く要求の、2つ。戻り先は、戻りの要求の出どころ。PKCE の値は、クッキーのもの', async () => {
@@ -198,7 +198,7 @@ describe('Discord から戻ってきた要求を、終わらせる（finishLogin
       const { request } = await returned(user, undefined);
       const finished = await finishLogin(ENV, 'approval', request, NOW);
       expect(finished.result).toBe('signed-in');
-      expect(await readSession(db, tokenOf(pairOf(finished.cookies[1] ?? '')) ?? '', EPOCH, NOW + 1)).toEqual({ id, admitted });
+      expect(await readSession(db, tokenOf(pairOf(finished.cookies[1] ?? '')) ?? '', EPOCH, NOW + 1)).toEqual({ id, admitted, suspended: false });
     }
     expect((await accounts()).map((row) => [row.id, row.admitted_at])).toStrictEqual([
       ['acc-pending', null],
@@ -397,7 +397,7 @@ describe('Discord から戻ってきた要求を、終わらせる（finishLogin
   test('token：許可を取り消した人（入室の欄が、空のアカウント）は、鍵を出して、ログインし直しても、入室の欄が、付かない', async () => {
     await addAccount('acc-revoked', ONE.id, null);
     const finished = await finishLogin(ENV, 'token', (await returned(ONE, KEY)).request, NOW);
-    expect(await readSession(db, tokenOf(pairOf(finished.cookies[1] ?? '')) ?? '', EPOCH, NOW + 1)).toEqual({ id: 'acc-revoked', admitted: false });
+    expect(await readSession(db, tokenOf(pairOf(finished.cookies[1] ?? '')) ?? '', EPOCH, NOW + 1)).toEqual({ id: 'acc-revoked', admitted: false, suspended: false });
   });
 
   test('同じ人の戻りが、2つ、同時に来ても、アカウントも、申請も、1つ（ログインは、それぞれ）', async () => {
