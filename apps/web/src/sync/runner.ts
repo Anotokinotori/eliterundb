@@ -25,7 +25,7 @@ import type { DeviceStore } from '../store/sync-store.ts';
  *   進まない1回りと同じに、長く待つ（サーバーか、ここの誤りなので、待っても、すぐには直らない）。
  * - `signed-out`：ログインが切れている。本人が、ログインし直すまで、止まる。
  * - `not-admitted`：ログインはしているが、入室を許可されていない（取り消された）。止まる。
- * - `suspended`：利用を、止められている。止まる。
+ * - `suspended`：利用を、止められている。止まる（期限のある止めが、期限で解けても、`start` し直すまで、試さない）。
  * - `unlinked`：この端末は、もう、つながれていない（写しを消した・外された）。止まる。
  */
 export type Reply =
@@ -541,7 +541,9 @@ export class SyncRunner {
       if (reply.type === 'offline') return { type: 'failed', why: 'offline', until: null };
       // 受け取らずに断られた。同じ要求を、すぐに送り直しても、通らないので、進まない1回りと同じに、長く待つ。
       if (reply.type === 'rejected') return this.#held('stalled', RUNNER_TIMING.stuckWaitMs);
-      // ほかは、本人か、運営が片付けるまで、通らない断り（ログインが切れた・入室を許可されていない・止められている・つながれていない）。
+      // ほかは、いつ通るようになるかが、ここからは、分からない断り（ログインが切れた・入室を許可されていない・止められている・
+      // つながれていない）。待って試し直さずに、止まる（期限のある止めは、期限で解けるが、その時刻は、断りに載らない）。
+      // 試し直すのは、`start` し直したとき。
       if (reply.type !== 'answer') return this.#halt(session, reply.type);
 
       const received = await this.#store.incoming(request, reply.body, this.#clock.now());

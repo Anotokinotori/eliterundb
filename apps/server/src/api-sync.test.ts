@@ -407,6 +407,47 @@ describe('落ちたとき', () => {
     expect((await answerOf(await post(env, tokens.one, pull()))).status).toBe('ok');
   });
 
+  // 入れ物は、答えを作ったあとで、期限の過ぎた、消した印を掃除する。そこで落ちても、要求の分は、もう、書き終えている。
+  test('入れ物が、答えたあとの掃除で落ちても、200 と、同期の答え（変更は、入っている）。数えるのは ok。記録には、掃除の頭の語で、種類の名前と、位置だけ', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { env, points } = watching();
+    await answerOf(await post(env, tokens.one, pull()));
+    const stub = workerEnv.USER.get(workerEnv.USER.idFromName(ids.one));
+    const SECRET = 'ここの文字は、どこにも出ない';
+    // 本物の入れ物の、書き込みの口を差し替える。要求1つにつき、書き込みは、2回（要求の分・掃除）。2回めだけを、落とす。
+    await runInDurableObject(stub, (_instance, state) => {
+      const real = state.storage.transactionSync.bind(state.storage);
+      let calls = 0;
+      state.storage.transactionSync = (<T>(run: () => T): T => {
+        calls += 1;
+        // その日の枠と読める文にする（掃除の失敗は、答えを、busy にも、failed にも、変えない）。
+        if (calls % 2 === 0) throw new Error(`Exceeded the daily limit of the free tier. ${SECRET}`);
+        return real(run);
+      }) as typeof state.storage.transactionSync;
+    });
+    const sent = outgoing(SYNC_KINDS, edit(SYNC_KINDS, newMemoryDevice('device-1'), 'firstTimes', FIRST_TIMES_ID, firstTimes('tour.done')));
+    const res = await post(env, tokens.one, sent.request);
+    for (const [header, value] of Object.entries(API_HEADERS)) expect(res.headers.get(header), header).toBe(value);
+    expect(res.headers.get('retry-after')).toBeNull();
+    expect(await answerOf(res)).toMatchObject({ status: 'ok', cursor: 1, results: [{ outcome: 'applied' }] });
+    expect(points.at(-1)).toMatchObject({ indexes: ['sync'], blobs: ['ok', '200'] });
+    // 記録は、入れ物の、掃除の1行だけ（受け口は、落ちていない）。メッセージは、出ない。
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(SECRET);
+    expect(logged.mock.calls.map((call) => call.slice(0, 3))).toStrictEqual([['user store cleanup failed', 'Error', 'daily-limit']]);
+    expect(logged.mock.calls[0]?.slice(3).some((position) => /user\/user-store\.ts:\d+:\d+$/.test(String(position)))).toBe(true);
+    // 同じ要求を送り直すと、もう入っている、と答える（1回めの変更は、入っていた）。掃除は、要求のたびに、また試して、また、記録に出る。
+    expect(await answerOf(await post(env, tokens.one, sent.request))).toMatchObject({ status: 'ok', cursor: 1, results: [{ outcome: 'duplicate' }] });
+    expect(logged.mock.calls.map((call) => call[0])).toStrictEqual(['user store cleanup failed', 'user store cleanup failed']);
+    // 差し替えを外す。もう1台は、その変更を、1つだけ受け取る。記録は、増えない。
+    await runInDurableObject(stub, (_instance, state) => {
+      Reflect.deleteProperty(state.storage, 'transactionSync');
+    });
+    const other = await exchange(env, tokens.one, newMemoryDevice('device-2'));
+    expect(other.response).toMatchObject({ status: 'ok', cursor: 1 });
+    expect(marksOf(other.device)).toStrictEqual(firstTimes('tour.done'));
+    expect(logged.mock.calls).toHaveLength(2);
+  });
+
   test('入れ物の呼び出しが、共有のデータの枠の誤りと同じ語（exceeded・daily・limit）を持つ文で投げたら、429 と busy と、待ち時間', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const USER: UserStores = {

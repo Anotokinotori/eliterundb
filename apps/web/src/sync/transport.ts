@@ -27,7 +27,9 @@ const REFUSED: Readonly<Record<RefusedCode | 'unknown', Reply>> = {
   maintenance: WAIT,
   'feature-stopped': WAIT,
   'feature-resting': WAIT,
-  // 本人か、運営が片付けるまで、通らない：止まる（画面が、訳を出す）。
+  // いつ通るようになるかが、ここからは、分からない：止まる（画面が、訳を出す）。本人のログインし直し・運営の操作のほか、
+  // 期限のある止めは、期限で解ける。断りには、その期限が載らないので、待つ長さを、決められない。
+  // 止まったあと、いつ試し直すかは、回す仕掛けを `start` する側が決める。
   'signed-out': { type: 'signed-out' },
   'not-admitted': { type: 'not-admitted' },
   suspended: { type: 'suspended' },

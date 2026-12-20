@@ -52,8 +52,11 @@ export function sealed(error: unknown): Error {
   return new Error(SEALED[failureOf(error)]);
 }
 
-/** 記録の頭に付ける語。`api failed`：API の道で落ちた。`user store failed`：利用者ごとの入れ物の中で落ちた（user/user-store.ts）。 */
-export type FailureLabel = 'api failed' | 'user store failed';
+/**
+ * 記録の頭に付ける語。`api failed`：API の道で落ちた。`user store failed`：利用者ごとの入れ物の中で落ちた（user/user-store.ts）。
+ * `user store cleanup failed`：入れ物が、答えたあとの掃除で落ちた（要求には、答えている）。
+ */
+export type FailureLabel = 'api failed' | 'user store failed' | 'user store cleanup failed';
 
 /**
  * 落ちた所を、動かしている人の手元の記録（console）に出す。出すのは、例外の種類の名前と、コードの位置（8 つまで）だけ

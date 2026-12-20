@@ -1,8 +1,13 @@
 import {
+  FIRST_TIMES_ID,
+  SYNC_KINDS,
   SYNC_LIMITS,
+  edit,
   itemKey,
   newDeviceMeta,
+  newMemoryDevice,
   newServerMeta,
+  outgoing,
   requestOf,
   type MemoryServer,
   type ServerItem,
@@ -14,7 +19,7 @@ import {
 } from '@eliterundb/sync';
 import { ROOMY, TEST_KINDS, exchange, newWorld, pass, remove, scramble, settleAll, write, type Trace, type World } from '@eliterundb/sync/testing';
 import { env, runInDurableObject } from 'cloudflare:test';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SyncStore } from './sync-store.ts';
 
 // 同期の入れ物（Durable Object の SQLite）が、模型（`@eliterundb/sync` の `memory.ts`）と同じ結果になることを確かめる（DK-0056）。
@@ -1007,6 +1012,10 @@ describe('同期の入れ物（サーバー）', () => {
 });
 
 describe('利用者ごとの入れ物（Durable Object）', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('同期の要求を受ける。入れ物は、利用者ごとに分かれる', async () => {
     const versionId = '0b5c4f0e-3f0a-4a52-9d6c-0d3b6a1f2c11';
     const version = {
@@ -1064,5 +1073,57 @@ describe('利用者ごとの入れ物（Durable Object）', () => {
     groupSize = GROUP_SIZE;
     const after = await runInDurableObject(stub, (_instance, state) => held(state.storage.sql));
     expect(after).toMatchObject({ meta: { seq: 1, purged: 1, bytes: 0 }, items: [] });
+  });
+
+  it('掃除で落ちても、答えは返す（変更は、入っている）。記録には、掃除の頭の語で、種類の名前と、位置だけ。直れば、次の要求で、掃除する', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const stub = env.USER.get(env.USER.idFromName('user-purge-broken'));
+    const send = (body: unknown): Promise<string | null> => stub.sync(new TextEncoder().encode(JSON.stringify(body)));
+    const read = (text: string | null): SyncResponse | null => (text === null ? null : syncResponseSchema.parse(JSON.parse(text)));
+    const first = read(await send({ format: FORMAT, device: 'device-1', epoch: null, cursor: 0, full: false, batch: 0, changes: [] }));
+    if (first === null || first.status !== 'ok') throw new Error('unexpected');
+    // 期限の過ぎた印を持つ、古いまとまりを置く。目次は、正しい。中身は、JSON として読めない文字（保存が、壊れた、という見立て）。
+    const SECRET = 'ここの文字は、どこにも出ない';
+    const old = Date.now() - (SYNC_LIMITS.tombstoneDays + 1) * 86_400_000;
+    const tombstone: ServerItem = { kind: 'route', id: 'x', seq: 1, value: null, deletedAt: old, fieldSeq: {} };
+    const meta: ServerMeta = { epoch: first.epoch, lineage: {}, seq: 1, purged: 0, bytes: SYNC_LIMITS.rowBytes, batches: {} };
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec('INSERT INTO sync_groups (n, toc, body) VALUES (1, ?, ?)', tocOf([tombstone]), SECRET);
+      const ledger: Ledger = { meta, next: 2, groups: [listed(1, [tombstone])] };
+      state.storage.sql.exec('UPDATE sync_ledger SET body = ?', JSON.stringify(ledger));
+    });
+    const stored = (): Promise<{ ledger: Ledger; groups: { n: number; body: string }[] }> =>
+      runInDurableObject(stub, (_instance, state) => ({
+        ledger: JSON.parse(state.storage.sql.exec<{ body: string }>('SELECT body FROM sync_ledger').one().body) as Ledger,
+        groups: state.storage.sql.exec<{ n: number; body: string }>('SELECT n, body FROM sync_groups ORDER BY n').toArray(),
+      }));
+    // 印を、もう受け取った端末（番号 1 まで）が、ほかの種類の変更を、1つ送る。要求の分は、壊れたまとまりを、読まない。読むのは、掃除だけ。
+    const change = outgoing(SYNC_KINDS, edit(SYNC_KINDS, newMemoryDevice('device-1'), 'firstTimes', FIRST_TIMES_ID, { marks: ['tour.done'] })).request;
+    const request = { ...change, epoch: first.epoch, cursor: 1 };
+    const text = await send(request);
+    expect(text).not.toContain(SECRET);
+    expect(read(text)).toMatchObject({ status: 'ok', cursor: 2, purged: 0, results: [{ outcome: 'applied' }], rows: [{ kind: 'firstTimes', seq: 2 }] });
+    // 変更は、入っている。壊れたまとまりは、そのまま（掃除は、何も書いていない）。
+    const after = await stored();
+    expect(after.ledger.meta).toMatchObject({ seq: 2, purged: 0 });
+    expect(after.ledger.groups.map((group) => group.n)).toEqual([1, 2]);
+    expect(after.groups[0]).toEqual({ n: 1, body: SECRET });
+    // 記録には、掃除の頭の語と、種類の名前と、入れ物の中の位置。読めなかった文字は、出ない。
+    expect(logged.mock.calls.map((call) => call.slice(0, 2))).toEqual([['user store cleanup failed', 'SyntaxError']]);
+    expect(logged.mock.calls[0]?.slice(2).some((position) => /user\/sync-store\.ts:\d+:\d+$/.test(String(position)))).toBe(true);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(SECRET);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('JSON');
+    // 送り直しには、もう入っている、と答える。掃除は、また試して、また落ちる（要求のたびに、1行）。
+    expect(read(await send(request))).toMatchObject({ status: 'ok', cursor: 2, purged: 0, results: [{ outcome: 'duplicate' }] });
+    expect(logged.mock.calls.map((call) => call[0])).toEqual(['user store cleanup failed', 'user store cleanup failed']);
+    // まとまりを直すと、次の要求のあとで、掃除される。記録は、増えない。
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec('UPDATE sync_groups SET body = ? WHERE n = 1', JSON.stringify(tombstone));
+    });
+    expect(read(await send({ format: FORMAT, device: 'device-1', epoch: first.epoch, cursor: 2, full: false, batch: 0, changes: [] }))).toMatchObject({ status: 'ok', purged: 0, rows: [] });
+    const repaired = await stored();
+    expect(repaired.ledger.meta).toMatchObject({ seq: 2, purged: 1 });
+    expect(repaired.groups.map((group) => group.n)).toEqual([2]);
+    expect(logged.mock.calls).toHaveLength(2);
   });
 });
