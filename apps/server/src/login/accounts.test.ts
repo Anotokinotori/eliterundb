@@ -348,6 +348,21 @@ describe('利用を止められている人（DK-0074）', () => {
     expect(await applications()).toStrictEqual([]);
   });
 
+  test('期限のある止めでも、作る文の中の条件が、止める（作る時刻で、期限を見る）。どの形でも。見てから作るまでのあいだに付いた止めにも', async () => {
+    await stop(ONE.discordId, NOW + 1000);
+    for (const mode of ENTRANCE_MODES) {
+      await expect(createAccount(db, mode, ONE, true, NOW), mode).rejects.toThrow('the account was not created');
+      await expect(createAccount(db, mode, ONE, true, NOW + 999), mode).rejects.toThrow('the account was not created');
+      // 様子を読んだあとに、止めが付いた（読みは、止められていない、と答えた）。
+      await expect(arrive(stale({ id: null, clear: 1 }), mode, ONE, { keyed: true, halted: false }, NOW), mode).rejects.toThrow('the account was not created');
+    }
+    expect(await accounts()).toStrictEqual([]);
+    expect(await applications()).toStrictEqual([]);
+    // 期限が、作る時刻ちょうどなら、効かない（作る。申請も、入る）。
+    expect(await createAccount(db, 'approval', ONE, true, NOW + 1000)).toMatch(UUID);
+    expect(await applications()).toHaveLength(1);
+  });
+
   test('前からアカウントのある人は、止められていても、番号が返る（ログインは、できる）。申請は、入れ直さない（鍵を出していても）。入室の欄も、変えない', async () => {
     const one = await createAccount(db, 'approval', ONE, true, NOW);
     await db.prepare(`DELETE FROM applications`).run();

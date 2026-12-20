@@ -5,7 +5,10 @@
 // 重なったら書き換える形は、`ON CONFLICT … DO UPDATE`。
 //
 // 管理者の操作の履歴（表 `admin_log`。DK-0075）は、入れるだけ。書き換える文・消す文を、サーバーのコードに、書かない。
-// 見るのは、コードの中の、文の字面（組み立てた文・表を、じかに書き換える手作業は、見えない）。
+// 見るのは、コードの中の、文の字面。見えないもの：
+// - 組み立てた文（表の名前を、変数から入れた文・`logSql` に渡す続きを、変数に入れて、別の所に書いた文）。
+// - 重なったら書き換える形（`ON CONFLICT … DO UPDATE`）が、入れる文の始まりと、`;` をはさんで、離れているとき。
+// - 表を、じかに書き換える手作業（載せた先の画面・手元の道具）。
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
@@ -45,16 +48,96 @@ await test('サーバーのコード（試験のほか）は、消してから�
   assert.deepEqual(found, []);
 });
 
-/** 操作の履歴の表を、書き換える・消す・作り直す文（`UPDATE`・`DELETE FROM`・`DROP TABLE`・`ALTER TABLE … RENAME / DROP`）。 */
-const REWRITES_LOG = /\b(?:UPDATE\s+(?:OR\s+\w+\s+)?admin_log\b|DELETE\s+FROM\s+admin_log\b|DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?admin_log\b|ALTER\s+TABLE\s+admin_log\s+(?:RENAME|DROP)\b)/i;
+/** 表の名前を括る字（`"…"`・`'…'`・`` `…` ``・`[…]`。文字の中で、逆斜線を付けた形も）。あっても、無くても、同じ表。 */
+const QUOTE = /[\\"'`[\]]*/.source;
+/** 操作の履歴の表の名前（括った形・`main.` などを、前に付けた形も）。 */
+const LOG_TABLE = `(?:${QUOTE}\\w+${QUOTE}\\s*\\.\\s*)?${QUOTE}admin_log(?!\\w)${QUOTE}`;
+/**
+ * 操作の履歴の表を、書き換える・消す・作り直す文。
+ * - `UPDATE`・`DELETE FROM`・`REPLACE INTO`（`INSERT OR REPLACE INTO` も）・`DROP TABLE`・`ALTER TABLE … RENAME / DROP`。
+ * - 重なったら書き換える形（`INSERT INTO … ON CONFLICT … DO UPDATE`）。入れる文と同じ文（`;` まで）に書いたもの。
+ * - 履歴に入れる文を作る関数（`logSql`）に渡す続きの中の、`ON CONFLICT`（履歴に入れる文は、重なりを、扱わない）。
+ */
+const REWRITES_LOG = new RegExp(
+  [
+    `UPDATE\\s+(?:OR\\s+\\w+\\s+)?${LOG_TABLE}`,
+    `DELETE\\s+FROM\\s+${LOG_TABLE}`,
+    `REPLACE\\s+INTO\\s+${LOG_TABLE}`,
+    `INSERT\\s+(?:OR\\s+\\w+\\s+)?INTO\\s+${LOG_TABLE}[^;]*?\\bDO\\s+UPDATE\\b`,
+    `logSql\\([^;]*?\\bON\\s+CONFLICT\\b`,
+    `DROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?${LOG_TABLE}`,
+    `ALTER\\s+TABLE\\s+${LOG_TABLE}\\s+(?:RENAME|DROP)\\b`,
+  ]
+    .map((one) => `\\b(?:${one})`)
+    .join('|'),
+  'i',
+);
 
 await test('見方が、操作の履歴を、書き換える・消す文を見つけ、入れる文・読む文・ほかの表の文は、見つけない', () => {
-  for (const text of ['UPDATE admin_log SET actor = ?', 'update admin_log set at = 0', 'UPDATE OR IGNORE admin_log SET at = 0', 'DELETE FROM admin_log', 'DELETE FROM admin_log WHERE at < ?', 'delete  from\n admin_log', 'DROP TABLE admin_log', 'DROP TABLE IF EXISTS admin_log', 'ALTER TABLE admin_log RENAME TO old_log', 'ALTER TABLE admin_log DROP COLUMN actor']) {
-    assert.equal(REWRITES_LOG.test(text), true, text);
-  }
-  for (const text of ['INSERT INTO admin_log (at, actor) VALUES (?, ?)', 'SELECT id FROM admin_log ORDER BY id DESC', 'CREATE TABLE admin_log (id INTEGER PRIMARY KEY) STRICT', 'ALTER TABLE admin_log ADD COLUMN note TEXT', 'UPDATE accounts SET admitted_at = NULL', 'DELETE FROM suspensions WHERE discord_id = ?', 'DELETE FROM admin_logs', '操作の履歴（admin_log）は、書き換えない']) {
-    assert.equal(REWRITES_LOG.test(text), false, text);
-  }
+  const found = [
+    'UPDATE admin_log SET actor = ?',
+    'update admin_log set at = 0',
+    'UPDATE OR IGNORE admin_log SET at = 0',
+    'DELETE FROM admin_log',
+    'DELETE FROM admin_log WHERE at < ?',
+    'delete  from\n admin_log',
+    'DROP TABLE admin_log',
+    'DROP TABLE IF EXISTS admin_log',
+    'ALTER TABLE admin_log RENAME TO old_log',
+    'ALTER TABLE admin_log DROP COLUMN actor',
+    // 消してから入れる形。
+    'REPLACE INTO admin_log (id, at) VALUES (1, 0)',
+    'INSERT OR REPLACE INTO admin_log (id, at) VALUES (1, 0)',
+    'insert or\n replace into admin_log (id) values (1)',
+    // 重なったら書き換える形（同じ文の中）。
+    'INSERT INTO admin_log (id, at) VALUES (1, 0) ON CONFLICT (id) DO UPDATE SET at = excluded.at',
+    'INSERT INTO admin_log (id, at)\n  VALUES (1, 0)\n  ON CONFLICT (id) DO\n  UPDATE SET at = 0',
+    'INSERT OR IGNORE INTO admin_log (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET at = 0',
+    // 履歴に入れる文を作る関数に渡す続きの中の、重なりの扱い。
+    "const X = logSql('grant', `?3, NULL, NULL ON CONFLICT (id) DO UPDATE SET at = excluded.at`);",
+    "logSql('grant', `?3, NULL, NULL WHERE true ON CONFLICT DO NOTHING`)",
+    // 名前を括った形・前に、入れ物の名前を付けた形。
+    'UPDATE "admin_log" SET at = 0',
+    "UPDATE 'admin_log' SET at = 0",
+    'UPDATE `admin_log` SET at = 0',
+    'UPDATE \\`admin_log\\` SET at = 0',
+    'UPDATE [admin_log] SET at = 0',
+    'UPDATE main.admin_log SET at = 0',
+    'DELETE FROM main.admin_log',
+    'DELETE FROM "main"."admin_log" WHERE at < ?',
+    'DELETE FROM main . [admin_log]',
+    'REPLACE INTO "admin_log" (id) VALUES (1)',
+    'INSERT INTO main.admin_log (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET at = 0',
+    'DROP TABLE "admin_log"',
+    'DROP TABLE IF EXISTS main.admin_log',
+    'ALTER TABLE `admin_log` RENAME COLUMN actor TO who',
+    'ALTER TABLE main.admin_log DROP COLUMN actor',
+  ];
+  for (const text of found) assert.equal(REWRITES_LOG.test(text), true, text);
+  const passed = [
+    'INSERT INTO admin_log (at, actor) VALUES (?, ?)',
+    "INSERT INTO admin_log (at, actor, action, account_id, discord_id, ends_at) SELECT ?1, ?2, 'grant', ?3, NULL, NULL",
+    'INSERT INTO "admin_log" (at, actor) VALUES (?, ?)',
+    'INSERT INTO main.admin_log (at, actor) VALUES (?, ?)',
+    'SELECT id FROM admin_log ORDER BY id DESC',
+    'SELECT COUNT(*) AS total FROM "admin_log"',
+    'CREATE TABLE admin_log (id INTEGER PRIMARY KEY) STRICT',
+    'ALTER TABLE admin_log ADD COLUMN note TEXT',
+    'UPDATE accounts SET admitted_at = NULL',
+    'DELETE FROM suspensions WHERE discord_id = ?',
+    'DELETE FROM admin_logs',
+    'UPDATE admin_log_archive SET at = 0',
+    'UPDATE main.accounts SET admitted_at = NULL',
+    'REPLACE INTO invitations (discord_id) VALUES (?)',
+    '操作の履歴（admin_log）は、書き換えない',
+    // ほかの表の、重なったら書き換える形（履歴に入れる文とは、別の文）。
+    'INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES (?1, ?2, ?3) ON CONFLICT (discord_id) DO UPDATE SET ends_at = excluded.ends_at',
+    "const A = `INSERT INTO admin_log (at) VALUES (?)`;\nconst B = `INSERT INTO suspensions (discord_id) VALUES (?) ON CONFLICT (discord_id) DO UPDATE SET ends_at = NULL`;",
+    "const A = logSql('suspend', `NULL, ?3, ?4`);\nconst B = `INSERT INTO suspensions (discord_id) VALUES (?) ON CONFLICT (discord_id) DO UPDATE SET ends_at = NULL`;",
+    "const A = logSql('invite', `NULL, ?3, NULL WHERE NOT EXISTS (SELECT 1 FROM invitations WHERE discord_id = ?3)`);\nconst B = `INSERT INTO invitations (discord_id, invited_at) VALUES (?, ?) ON CONFLICT (discord_id) DO NOTHING RETURNING discord_id`;",
+    "export const logSql = (action, rest) => `INSERT INTO admin_log (at, actor, action, account_id, discord_id, ends_at) SELECT ?1, ?2, '${action}', ${rest}`;",
+  ];
+  for (const text of passed) assert.equal(REWRITES_LOG.test(text), false, text);
 });
 
 await test('サーバーのコード（試験のほか）は、操作の履歴を、入れるだけ（書き換える文・消す文を、書いていない）', () => {
