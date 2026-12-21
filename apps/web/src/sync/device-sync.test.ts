@@ -387,6 +387,21 @@ describe('同期を選ぶ（connect）', () => {
       expect(rig.cloud.linked('account-1')).toEqual(['phone-0']);
     }));
 
+  it('つなぐ道の答えに、写しを消す予約の欄が無い（前の版のサーバー）ときは、足されなかったのを、いっぱい、と読む（full）。覚えず、回し始めない', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = rig.tab(storage);
+      await tab.sync.open();
+      // 前の版のサーバーの、いっぱいのときの答え（欄は、`linked` だけ）。
+      rig.cloud.answer(LINK, () => Response.json({ linked: false }));
+      expect(await tab.sync.connect()).toEqual({ type: 'full' });
+      await rig.advance(DAY);
+      expect(rig.cloud.routes()).toEqual([SESSION, LINK]);
+      expect(await tab.store.link()).toBeNull();
+      expect(tab.status()).toEqual({ link: 'none', account: null, sync: STOPPED, displaced: null });
+      expect(storage.links.told).toEqual([]);
+    }));
+
   const SESSION_FAILS: readonly (readonly [string, () => Response, Trouble])[] = [
     ['ログインしていない', () => refusedWith('signed-out'), { type: 'signed-out' }],
     ['その日の枠が尽きた（待ち時間つき）', () => refusedWith('busy', { 'retry-after': '90' }), { type: 'busy', retryAfterMs: 90_000 }],

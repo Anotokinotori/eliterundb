@@ -236,7 +236,8 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // （`erasing`。無ければ、null。DK-0079）。
   // 読むだけの方法の道だが、その人の入れ物を、初めて起こしたときと、当てていない表の形の版があるときは、入れ物が、
   // 表を作って書く（entry.ts の例外。user/schema.ts）。写しを消す予約があるあいだも、入れ物が書く（目覚ましを掛け直す。
-  // 期限が来ていれば、消す。user/user-store.ts）。
+  // 期限が来ていれば、消す。入れ物が、止める切り替えを見ていれば、消さずに、消す時刻を、後ろへずらす。entry.ts の例外。
+  // user/user-store.ts）。
   .get('/sync/devices', entry({ feature: 'sync', who: 'member' }), async (c) => c.json(await userStore(c.env, c.var.account).listDevices()))
   // つなぐ：本文の名前の端末を、一覧に足す。足すのは、この道だけ（ログインしただけ・同期の要求を送っただけでは、足されない）。
   // POST なので、入口が、自分の画面から送られた要求だけを通す。`linked` は、一覧にあるか（もう、あったときも、true）。
@@ -254,6 +255,8 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // POST なので、入口が、自分の画面から送られた要求だけを通す。予約の今は、一覧の道の答え（`erasing`）で読む。
   // - 予約を置く：`erasing` は、置いてある予約（選んだ時刻と、消す時刻）。もう置いてあれば、何も変えずに、それを返す。
   // - 取り消す：`kept` は、置いてあって、取り消したか（予約が無ければ・もう消したあとなら、false）。
+  //   この道の名乗りと、入れ物が、消す前に、止める切り替えに名乗るもの（user/user-store.ts の `ERASING_AS`）は、同じにする
+  //   （入れ物に渡された値が、この道を断る値のあいだ、入れ物は、消さない）。
   .post('/sync/copy/erase', entry({ feature: 'sync', who: 'member' }), async (c) => c.json({ erasing: await userStore(c.env, c.var.account).eraseCopy() }))
   .post('/sync/copy/keep', entry({ feature: 'sync', who: 'member' }), async (c) => c.json({ kept: await userStore(c.env, c.var.account).keepCopy() }))
   // 無い道（その方法を受けない道も）。入口を通らないので、ここで数える（DK-0066）。入口を通った要求が、だれにも答えられずに、

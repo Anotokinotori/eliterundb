@@ -4,6 +4,8 @@
 //   （DATA-DEC-0018@r3）。期限の前なら、取り消せる（予約の行を消すだけ。写しも、つないだ端末の一覧も、そのまま）。
 // - 予約があるあいだ、同期の受け口は、どの端末の要求も受けず、つなぐ道は、端末を足さない。期限が来たかを見て、消すのも、
 //   入れ物の口（見る所は、user-store.ts）。ここは、予約の行と、消す文だけを持つ。
+// - 入れ物の口が、止める切り替え（DK-0065）で、取り消す道が止まっているのを見たら、消さずに、消す時刻を、後ろへずらす
+//   （`postpone`。見る所は、user-store.ts）。
 // - 消すのは、`ERASED_TABLES` の表の行の全部（1回の書き込み）。予約の行も、一緒に消える。表そのものと、表の形の版は、残す。
 //   消したあとに、つなぎ直した端末の要求には、新しい世代の台帳が出来る（端末は、見比べ直して、手元の全部を、送り直す。DK-0053）。
 // - 端末の中身には、触らない（消すのは、サーバーの写しだけ。DATA-DEC-0012@r2）。
@@ -15,8 +17,16 @@ export const ERASURE_TABLES = [
   `CREATE TABLE copy_erasure (id INTEGER PRIMARY KEY CHECK (id = 1), requested_at INTEGER NOT NULL, due_at INTEGER NOT NULL) STRICT`,
 ] as const;
 
-/** 予約してから、消すまでに、空ける間（DATA-DEC-0018@r3）。 */
+/** 予約してから、消すまでに、空ける間（DATA-DEC-0018@r3）。入れ物の口が、止める切り替えで、取り消す道が止まっているのを見たら、そこから、数え直す。 */
 export const ERASE_WAIT_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** 予約があるあいだ、目覚ましが、止める切り替えを見に来る間隔（期限のほうが近ければ、期限に来る）。 */
+export const ERASE_WATCH_MS = 60 * 60 * 1000;
+
+/** 次に、目覚ましを鳴らす時刻：期限か、今から `ERASE_WATCH_MS` あとの、早いほう。 */
+export function ringAt(erasing: Erasing, now: number): number {
+  return Math.min(erasing.dueAt, now + ERASE_WATCH_MS);
+}
 
 /**
  * 期限が来たときに、行を全部消す表（同期の台帳・まとまり・つないだ端末の一覧・予約）。
@@ -49,6 +59,15 @@ export class Erasure {
       this.#sql.exec(`INSERT INTO copy_erasure (id, requested_at, due_at) VALUES (1, ?, ?)`, made.requestedAt, made.dueAt);
       return made;
     });
+  }
+
+  /**
+   * 消す時刻を、`until` より前にならないように、後ろへずらして、予約を返す（もう、それより後ろなら、何も変えない。前へは、動かさない）。
+   * 予約が無ければ、何も変えずに、null。選んだ時刻は、変えない。
+   */
+  postpone(until: number): Erasing | null {
+    this.#sql.exec(`UPDATE copy_erasure SET due_at = ? WHERE id = 1 AND due_at < ?`, until, until);
+    return this.pending();
   }
 
   /** 予約を取り消す。置いてあって、取り消したら、true。無ければ、何も変えずに、false。 */

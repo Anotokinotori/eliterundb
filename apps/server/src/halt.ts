@@ -16,6 +16,7 @@
 // いくつかに当たるときは、この順で、先のもの。
 //
 // 道でない処理（裏で回すもの）は、始める前に、自分で `haltedAs` を呼んで、止まっていれば、休む。
+// 今あるのは、1つ：利用者ごとの入れ物が、サーバーの写しを消す所（user/user-store.ts。DK-0079）。
 import { API_FEATURES, type ApiFeature } from '@eliterundb/api-contract';
 
 /** 切り替えの値を、読んだもの。 */

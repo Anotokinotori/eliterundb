@@ -216,8 +216,13 @@ function sized(seed: number): { readonly groupSize?: number } {
   return size === undefined ? {} : { groupSize: size };
 }
 
+// でたらめな操作の試験は、種の数だけ、入れ物を作って、1手ごとに見比べる。かかる時間は、機械で大きく変わる
+// （CI の同じコミットの2つの走りで、1.6 秒と、6.8 秒）。既定の上限（5 秒）では、遅い走りで、時間切れになるので、
+// 上限を、長く取る（模型の試験・端末の入れ物の、同じ種類の試験と、同じ長さ）。確かめる中身は、時間によらない。
+const LONG = { timeout: 300_000 };
+
 describe('同期の入れ物（サーバー）は、模型と同じ結果になる', () => {
-  it('でたらめな操作（書く・消す・届かない・掃除）', async () => {
+  it('でたらめな操作（書く・消す・届かない・掃除）', LONG, async () => {
     let paged = 0;
     const most = new Map<number | undefined, number>();
     for (let seed = 1; seed <= 24; seed++) {
@@ -234,7 +239,7 @@ describe('同期の入れ物（サーバー）は、模型と同じ結果にな�
     expect(most.get(undefined)).toBeLessThanOrEqual(Object.keys(TEST_KINDS).length);
   });
 
-  it('でたらめな操作（サーバーを、前の時点に戻すことが混ざる）', async () => {
+  it('でたらめな操作（サーバーを、前の時点に戻すことが混ざる）', LONG, async () => {
     let restores = 0;
     for (let seed = 1001; seed <= 1016; seed++) {
       const counts = await inStore((store, sql) => replay(store, sql, traced((world) => scramble(world, seed, 140, true))), sized(seed));

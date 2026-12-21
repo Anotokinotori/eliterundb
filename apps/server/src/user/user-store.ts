@@ -9,14 +9,20 @@
 //   終わるのを待たずに、続ける。
 // - 写しを消す予約（DK-0079）：予約があるあいだ、同期の要求は、どの端末のものも受けず、つなぐ口は、端末を足さない。
 //   期限が来た予約は、目覚まし（`alarm`）か、そのあとに、最初に呼ばれた口が、片付ける（`#settle`）。
-//   予約があるあいだは、口が呼ばれるたびに、目覚ましを、期限に掛け直す（目覚ましが、失われていても、次の呼び出しで、戻る）。
+//   予約があるあいだは、口が呼ばれるたびに、目覚ましを、掛け直す（目覚ましが、失われていても、次の呼び出しで、戻る）。
 //   読めない同期の要求は、予約を見ない（片付けも、掛け直しも、しない）。
+// - 止める切り替え（halt.ts。DK-0065）：目覚ましは、道の入口を通らないので、消す所（`#settle`）が、自分で見る。
+//   この入れ物に渡された値（`this.env`）が、予約を取り消す道を止める値なら、期限が来ていても、消さずに、消す時刻を、
+//   そこから `ERASE_WAIT_MS` あとへ、ずらす。見るのは、`#settle` に来たとき（目覚ましが鳴ったとき・口が呼ばれたとき）だけ。
+//   そのために、予約があるあいだ、目覚ましを、`ERASE_WATCH_MS` ごとに鳴らす。見に来なかったあいだに、止めて、解いたものは、
+//   知らない（ずらさない）。秘密を変えたあと、動いている入れ物に、新しい値が、いつ渡るかは、実行環境が決める。
 import { readRequest } from '@eliterundb/sync';
 import { DurableObject } from 'cloudflare:workers';
 import { parseJson } from '../body.ts';
+import { type HaltBindings, haltedAs, haltOf } from '../halt.ts';
 import { reportFailure, sealed } from '../refuse.ts';
 import { DeviceList } from './devices.ts';
-import { Erasure } from './erasure.ts';
+import { ERASE_WAIT_MS, Erasure, ringAt } from './erasure.ts';
 import { migrate } from './schema.ts';
 import type { DeviceListing, Erasing, LinkOutcome, SyncReply } from './stores.ts';
 import { SYNC_QUOTA, SyncStore } from './sync-store.ts';
@@ -24,12 +30,22 @@ import { SYNC_QUOTA, SyncStore } from './sync-store.ts';
 const BAD_REQUEST: SyncReply = { ok: false, code: 'bad-request' };
 const UNLINKED: SyncReply = { ok: false, code: 'unlinked' };
 
-export class UserStore extends DurableObject {
+/**
+ * 写しを消す所が、止める切り替えに名乗るもの。予約を取り消す道（api.ts の `POST /sync/copy/keep`）の名乗りと、同じにする
+ * （機能 `sync`。止めていても答える範囲も、あとでよい、とも、名乗らない）。入れ物に渡された値が、その道を断る値のあいだ、消さない
+ * （試験が、道と、ここを、値ごとに比べる。api-devices.test.ts）。
+ */
+const ERASING_AS = { feature: 'sync' } as const;
+
+/** この入れ物に渡される値。止める切り替え（載せた先の秘密。ふだんは、無い）は、設定ファイルに無いので、ここで足す。 */
+type StoreEnv = Cloudflare.Env & HaltBindings;
+
+export class UserStore extends DurableObject<StoreEnv> {
   readonly #sync: SyncStore;
   readonly #devices: DeviceList;
   readonly #erasure: Erasure;
 
-  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+  constructor(ctx: DurableObjectState, env: StoreEnv) {
     super(ctx, env);
     migrate(ctx.storage);
     this.#sync = new SyncStore(ctx.storage, SYNC_QUOTA);
@@ -110,7 +126,7 @@ export class UserStore extends DurableObject {
 
   /**
    * 本人が、サーバーの写しを消す、と選んだ（DK-0079）。予約を置いて、返す。もう置いてあれば、何も変えずに、それを返す
-   * （期限を、延ばさない）。ここでは、消さない（消すのは、期限が来てから）。目覚ましを、期限に掛ける。
+   * （期限を、延ばさない）。ここでは、消さない（消すのは、期限が来てから）。目覚ましを、掛ける（`ringAt`）。
    */
   eraseCopy(): Erasing {
     return this.#guarded(() => {
@@ -118,7 +134,7 @@ export class UserStore extends DurableObject {
       // 期限の来た予約は、先に片付ける（そのあとの予約は、新しい予約）。
       this.#settle(now);
       const erasing = this.#erasure.request(now);
-      void this.ctx.storage.setAlarm(erasing.dueAt);
+      void this.ctx.storage.setAlarm(ringAt(erasing, now));
       return erasing;
     });
   }
@@ -137,8 +153,9 @@ export class UserStore extends DurableObject {
   }
 
   /**
-   * 目覚まし（掛けるのは、予約を置いたときと、予約があるあいだに、口が呼ばれたとき）。期限の来た予約を、片付ける。
-   * 期限の前に鳴ったら、消さずに、期限に掛け直す。予約が無ければ、何もしない。落ちたら、何も消さずに、投げる（鳴らし直すかは、
+   * 目覚まし（掛けるのは、予約を置いたときと、予約があるあいだに、口が呼ばれたとき・目覚ましが鳴ったとき）。
+   * 予約があるあいだ、`ERASE_WATCH_MS` ごとに（期限のほうが近ければ、期限に）鳴って、止める切り替えを見て、期限の来た予約を、片付ける。
+   * 期限の前に鳴ったら、消さずに、掛け直す。予約が無ければ、何もしない。落ちたら、何も消さずに、投げる（鳴らし直すかは、
    * 実行環境に任せる。鳴らなくても、期限のあとに、最初に呼ばれた口が、片付ける）。
    */
   override alarm(): void {
@@ -149,20 +166,32 @@ export class UserStore extends DurableObject {
 
   /**
    * 期限の来た予約があれば、写しと、つないだ端末の一覧と、予約を、1回の書き込みで消して、目覚ましを外す。
-   * 返すのは、まだ期限の来ていない予約（無ければ・いま消したなら、null）。
+   * 返すのは、まだ消していない予約（無ければ・いま消したなら、null）。消すのは、ここだけ（目覚ましも、どの口も、ここを通る）。
+   * この入れ物に渡された値が、取り消す道を止める値なら（`#halted`）、期限が来ていても、消さない。消す時刻を、今から
+   * `ERASE_WAIT_MS` あとより前にならないように、後ろへずらす（期限の前に見たときも。止めが解けてから、取り消せる間を、残すため）。
    */
   #settle(now: number): Erasing | null {
     const pending = this.#erasure.pending();
-    if (pending === null || now < pending.dueAt) return pending;
+    if (pending === null) return null;
+    if (this.#halted()) return this.#erasure.postpone(now + ERASE_WAIT_MS);
+    if (now < pending.dueAt) return pending;
     this.#erasure.erase();
     void this.ctx.storage.deleteAlarm();
     return null;
   }
 
-  /** `#settle` のあと、予約が残っていれば、目覚ましを、期限に掛け直して、予約を返す。 */
+  /**
+   * この入れ物に渡された値が、予約を取り消す道を止める値か（`all`・`site`・機能 `sync`・読めない値。`later` では、止まらない）。
+   * 入口（entry.ts）と、同じ読み方（halt.ts）で読む。
+   */
+  #halted(): boolean {
+    return haltedAs(haltOf(this.env), ERASING_AS) !== null;
+  }
+
+  /** `#settle` のあと、予約が残っていれば、目覚ましを、掛け直して（`ringAt`）、予約を返す。 */
   #erasing(now: number): Erasing | null {
     const pending = this.#settle(now);
-    if (pending !== null) void this.ctx.storage.setAlarm(pending.dueAt);
+    if (pending !== null) void this.ctx.storage.setAlarm(ringAt(pending, now));
     return pending;
   }
 

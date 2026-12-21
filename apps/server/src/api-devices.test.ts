@@ -1,6 +1,6 @@
 import { readReply, REFUSALS } from '@eliterundb/api-contract';
 import { edit, FIRST_TIMES_ID, incoming, type MemoryDevice, newDeviceMeta, newMemoryDevice, outgoing, requestOf, SYNC_KINDS, type SyncRequest, type SyncResponse, syncResponseSchema } from '@eliterundb/sync';
-import { createExecutionContext } from 'cloudflare:test';
+import { createExecutionContext, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { env as workerEnv } from 'cloudflare:workers';
 import { hc, type InferRequestType, type InferResponseType } from 'hono/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
@@ -13,11 +13,14 @@ import { shared, type SharedDb } from './shared/db.ts';
 import { DEVICE_LIMIT } from './user/devices.ts';
 import { ERASE_WAIT_MS } from './user/erasure.ts';
 import type { DeviceListing, UserStores, UserStoreStub } from './user/stores.ts';
+import type { UserStore } from './user/user-store.ts';
 
 // つないだ端末の道（GET /api/sync/devices・POST /api/sync/devices/link・POST /api/sync/devices/unlink。DK-0077）と、
 // 同期の受け口（POST /api/sync）の、つないだ端末かの確かめと、サーバーの写しを消す予約の道
 // （POST /api/sync/copy/erase・POST /api/sync/copy/keep。DK-0079）を、Worker の入口（index.ts）から呼ぶ。
 // 利用者ごとの入れ物は、試験の実行環境の、本物の Durable Object。共有のデータは、試験の実行環境の D1（手元の入れ物）。
+// 止める切り替え（DK-0065）は、道には、試験が作った縛り（`watching({ HALT })`）で渡す。入れ物には、渡された値を、試験が
+// 差し替えて渡す（`halting`。入れ物は、道の縛りを見ない。載せた先では、どちらも、同じ秘密を読む）。
 
 const db: SharedDb = workerEnv.DB;
 const EPOCH = '2026-01-01';
@@ -471,6 +474,88 @@ describe('サーバーの写しを消す予約（置く・取り消す）', () =
     // あとからつないだ端末は、何も受け取らない（消す前の写しは、無い）。
     expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-2' }))).toStrictEqual({ linked: true, erasing: false });
     expect(marksOf((await exchange(env, tokens.one, newMemoryDevice('device-2'))).device)).toBeUndefined();
+  });
+
+  /** その人の入れ物（道を通さずに、中を見る・目覚ましを鳴らす）。 */
+  const storeOf = (account: string) => workerEnv.USER.get(workerEnv.USER.idFromName(account));
+  type Store = ReturnType<typeof storeOf>;
+  /** 入れ物の表の、行の数と、予約の行。 */
+  const insideOf = (store: Store) =>
+    runInDurableObject(store, (_instance, state) => {
+      const sql = state.storage.sql;
+      const count = (table: string) => sql.exec<{ n: number }>(`SELECT count(*) AS n FROM ${table}`).one().n;
+      return { ledger: count('sync_ledger'), groups: count('sync_groups'), devices: count('sync_devices'), erasure: sql.exec('SELECT id, requested_at, due_at FROM copy_erasure').toArray() };
+    });
+  /** 入れ物に渡された値の、止める切り替えを、差し替える（undefined は、値が無い）。 */
+  const halting = (store: Store, value: unknown) =>
+    runInDurableObject<UserStore, void>(store, (instance) => {
+      const held = instance as unknown as { env: Record<string, unknown> };
+      held.env = { ...held.env, HALT: value };
+    });
+
+  test.each(['site', 'all', 'sync', 'nope'])('止める切り替え（%s）：期限が過ぎていても、止めているあいだに呼ばれた道は、入口で断られて、入れ物に届かない。目覚ましも、消さない。解けたあと、本人が、取り消せる', async (halt) => {
+    const open = watching().env;
+    const stopped = watching({ HALT: halt });
+    expect(await okOf(await post(open, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true, erasing: false });
+    const sent = await exchange(open, tokens.one, edit(SYNC_KINDS, newMemoryDevice('device-1'), 'firstTimes', FIRST_TIMES_ID, { marks: ['tour.done'] }));
+    const { erasing } = await okOf<Reserved>(await post(open, tokens.one, ERASE, {}));
+    const store = storeOf(ids.one);
+    const before = await insideOf(store);
+    expect(before).toStrictEqual({ ledger: 1, groups: 1, devices: 1, erasure: [{ id: 1, requested_at: erasing.requestedAt, due_at: erasing.dueAt }] });
+    // 期限を、過ぎた。道は、どれも、入口で断られる（入れ物を、引かない）。
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(erasing.dueAt + 1);
+    for (const route of ROUTES) expect((await ask(stopped.env, tokens.one, route)).status, route.join(' ')).toBe(503);
+    expect((await post(stopped.env, tokens.one, SYNC, pull('device-1'))).status).toBe(503);
+    expect(stopped.asked).toStrictEqual([]);
+    expect(stopped.called).toStrictEqual([]);
+    expect(await insideOf(store)).toStrictEqual(before);
+    // 目覚ましが鳴っても、消さない（入れ物に渡された値でも、止まっている）。消す時刻を、そこから7日あとへ、ずらす。
+    await halting(store, halt);
+    expect(await runDurableObjectAlarm(store)).toBe(true);
+    const postponed = { requestedAt: erasing.requestedAt, dueAt: erasing.dueAt + 1 + ERASE_WAIT_MS };
+    expect(await insideOf(store)).toStrictEqual({ ...before, erasure: [{ id: 1, requested_at: postponed.requestedAt, due_at: postponed.dueAt }] });
+    // 解けた（道にも、入れ物にも）。予約は、ずらした時刻で、残っている。本人が、取り消せる。写しは、そのまま。
+    await halting(store, undefined);
+    clock.mockReturnValue(erasing.dueAt + 2);
+    expect(await okOf(await get(open, tokens.one, LIST))).toMatchObject({ devices: [{ device: 'device-1' }], erasing: postponed });
+    expect(await okOf(await post(open, tokens.one, KEEP, {}))).toStrictEqual({ kept: true });
+    expect((await exchange(open, tokens.one, sent.device)).response).toMatchObject({ status: 'ok', cursor: 1 });
+    expect(await insideOf(store)).toStrictEqual({ ...before, erasure: [] });
+  });
+
+  test('止める切り替え：入れ物が、期限に消さない値は、予約を取り消す道が、断られる値と、同じ（道が通る値では、期限に、消す）', async () => {
+    const cases: readonly [halt: string, stops: boolean][] = [
+      ['site', true],
+      ['all', true],
+      ['sync', true],
+      ['nope', true],
+      ['off sync', true],
+      ['later sync', true],
+      ['admin sync', true],
+      ['later', false],
+      ['off', false],
+      ['', false],
+      ['admin login session health', false],
+    ];
+    const open = watching().env;
+    const store = storeOf(ids.one);
+    for (const [halt, stops] of cases) {
+      // 道：予約が無いときに呼ぶ（通っても、何も変えない）。
+      const res = await post(watching({ HALT: halt }).env, tokens.one, KEEP, {});
+      expect(res.status, halt).toBe(stops ? 503 : 200);
+      // 入れ物：同じ値を渡して、期限に、目覚ましを鳴らす。
+      expect(await okOf(await post(open, tokens.one, LINK, { device: 'device-1' })), halt).toStrictEqual({ linked: true, erasing: false });
+      const { erasing } = await okOf<Reserved>(await post(open, tokens.one, ERASE, {}));
+      await halting(store, halt);
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(erasing.dueAt);
+      expect(await runDurableObjectAlarm(store), halt).toBe(true);
+      const inside = await insideOf(store);
+      expect({ devices: inside.devices, reserved: inside.erasure.length }, halt).toStrictEqual(stops ? { devices: 1, reserved: 1 } : { devices: 0, reserved: 0 });
+      // 片付けて、次の値へ。
+      await halting(store, undefined);
+      clock.mockRestore();
+      expect(await okOf(await post(open, tokens.one, KEEP, {})), halt).toStrictEqual({ kept: stops });
+    }
   });
 });
 
