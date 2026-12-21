@@ -7,6 +7,8 @@
 // - 画面に出た（`visibilitychange`）・つながった（`online`）を、つなぎの `wake` につなぐ（DK-0058）。
 // - 保存が、このタブでは、もう使えなくなった知らせ（`displaced`。DK-0061）を、つなぎにつなぐ（回す仕掛けを止めて、様子に出す）。
 // - タブを1つにする仕掛け・タブのあいだの知らせの名前は、保存の名前から作る（保存を分けたら、名前も、分かれる）。
+// - 保存を残してもらう依頼（`navigator.storage.persist()`。DK-0005）は、ここでは、出さない。本人に尋ねる窓を出すブラウザが
+//   あるので、いつ出すかは、画面の殻が決める（DK-0078 の申し送り）。
 import { createApiClient, type ApiClient } from '../api/client.ts';
 import { LOCAL_DB_NAME, LocalDb, type LocalDbOptions } from '../store/db.ts';
 import { Records } from '../store/records.ts';

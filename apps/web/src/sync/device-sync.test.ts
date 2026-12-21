@@ -8,6 +8,7 @@ import {
   DeviceSync,
   HALT_RETRY_MS,
   channelLinkBell,
+  type DeviceSyncParts,
   type DeviceSyncStatus,
   type LinkBell,
   type LinkNews,
@@ -874,6 +875,63 @@ describe('通されなくなって、止まったあとの、始め直し', () =
       await rig.advance(T.pokeDelayMs);
       expect(rig.cloud.stored('account-1')).toEqual({ 'note/a': N('a') });
     }));
+
+  it('止まったあとで、計測で止めて、戻しても（pause・resume）、始め直しの間は、止まったときから数える。止めているあいだに、始め直したら、要求は、戻してから出て、そこから数え直す', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      rig.cloud.who = null;
+      await writeAndWait(rig, tab, 'a');
+      const halted: SyncStatus = { state: 'blocked', why: 'signed-out' };
+      expect(tab.status().sync).toEqual(halted);
+      const wake = (): Promise<string[]> =>
+        during(rig, async () => {
+          tab.sync.wake();
+          await rig.advance();
+        });
+
+      // 止めて、戻しただけ。要求は、出ない。止まってから、間が過ぎる 1 ミリ秒前までは、画面に戻っても、試さない。
+      await rig.advance(HALT_RETRY_MS - 1000);
+      expect(
+        await during(rig, async () => {
+          tab.sync.pause();
+          await rig.advance();
+          tab.sync.resume();
+          await rig.advance(999);
+          tab.sync.wake();
+          await rig.advance();
+        }),
+      ).toEqual([]);
+      expect(tab.status().sync).toEqual(halted);
+      // 止まってから（戻してから、ではない）、間が過ぎたら、試す。
+      await rig.advance(1);
+      expect(await wake()).toEqual([SYNC]);
+      expect(tab.status().sync).toEqual(halted);
+
+      // 計測で止めているあいだに、間が過ぎて、画面に戻った：始め直すが、要求は、戻すまで、出さない。
+      tab.sync.pause();
+      expect(
+        await during(rig, async () => {
+          await rig.advance(HALT_RETRY_MS);
+          tab.sync.wake();
+          await rig.advance(MINUTE);
+          tab.sync.wake();
+          await rig.advance(MINUTE);
+        }),
+      ).toEqual([]);
+      expect(tab.status().sync).toEqual({ state: 'paused' });
+      expect(
+        await during(rig, async () => {
+          tab.sync.resume();
+          await rig.advance();
+        }),
+      ).toEqual([SYNC]);
+      expect(tab.status().sync).toEqual(halted);
+      // その要求で、止まり直した。間は、そこから数える。
+      await rig.advance(HALT_RETRY_MS - 1);
+      expect(await wake()).toEqual([]);
+      await rig.advance(1);
+      expect(await wake()).toEqual([SYNC]);
+    }));
 });
 
 describe('端末の中身を消す（erase）', () => {
@@ -1313,7 +1371,7 @@ describe('順番と、使えなくなったあと', () => {
       expect(await tab.store.link()).toBeNull();
       expect(tab.runner.status()).toEqual(STOPPED);
       expect(rig.cloud.linked('account-1')).toEqual(['phone-0']);
-      // 開き直して、選び直せば、同じ名前の行に、つながる。
+      // 開き直して、選び直すと、保存の名前は、同じなので、その行に、つながる（端末の中身を消したあとなら、新しい名前になる）。
       const next = rig.tab(storage);
       expect(await next.sync.connect()).toEqual({ type: 'linked' });
       expect(rig.cloud.linked('account-1')).toEqual(['phone-0']);
@@ -1389,10 +1447,48 @@ describe('順番と、使えなくなったあと', () => {
     }));
 });
 
+/** 門：`arm()` のあと、最初に `pass()` を通る所を、`open()` まで、待たせる（待たせていないときの `pass()` は、すぐ済む）。 */
+class Latch {
+  /** 待たせている所まで、来た。 */
+  reached = false;
+  #armed = false;
+  #release: () => void = () => {};
+  #opened: Promise<void> = Promise.resolve();
+
+  arm(): void {
+    this.#armed = true;
+    this.reached = false;
+    this.#opened = new Promise<void>((resolve) => {
+      this.#release = resolve;
+    });
+  }
+
+  open(): void {
+    this.#release();
+  }
+
+  async pass(): Promise<void> {
+    if (!this.#armed) return;
+    this.#armed = false;
+    this.reached = true;
+    await this.#opened;
+  }
+
+  /** 待たせている所に、来るまで、回す。 */
+  async come(): Promise<void> {
+    for (let spin = 0; !this.reached; spin++) {
+      if (spin > 100_000) throw new Error('門まで、来ない');
+      await tick();
+    }
+  }
+}
+
 /** 呼ばれたことを覚えるだけの、回す仕掛け（様子は、試験が決める）。 */
 class StubRunner {
   state: SyncStatus = { state: 'stopped' };
   readonly calls: string[] = [];
+  /** `stop` が済むのを、待たせる門。 */
+  readonly stopping = new Latch();
   readonly #listeners = new Set<(status: SyncStatus) => void>();
 
   start(): void {
@@ -1401,7 +1497,7 @@ class StubRunner {
 
   async stop(): Promise<void> {
     this.calls.push('stop');
-    await Promise.resolve();
+    await this.stopping.pass();
   }
 
   wake(): void {
@@ -1441,21 +1537,61 @@ class StubRunner {
 describe('回す仕掛けを、にせものに替えて見る（回す仕掛けの動きに、頼らない所）', () => {
   interface Bare {
     readonly db: LocalDb;
+    /** 本物の入れ物（試験が、じかに、読み書きする）。 */
     readonly store: DeviceStore;
     readonly runner: StubRunner;
     readonly sync: DeviceSync;
+    /** つなぎが呼ぶ、入れ物の口（覚えを読む・つないだ、と覚える）が済むのを、待たせる門。 */
+    readonly gates: { readonly link: Latch; readonly linkAs: Latch };
   }
   const opened: Bare[] = [];
-  /** 保存の知らせ（displaced）を、つなぎに、つながない形で、組む。 */
+  /**
+   * 保存の知らせ（displaced）を、つなぎに、つながない形で、組む（保存は、閉じない。使えなくなった、と言われたあとの、
+   * つなぎの動きだけを見る）。つなぎに渡す入れ物は、`link`・`linkAs` が、本物の読み書きが済んでから、門を通る
+   * （読み書きは済んだが、つなぎの続きが、まだ走っていない所を、作れる）。
+   */
   function bare(cloud: Cloud, clock: FakeClock, factory: InstanceType<typeof IDBFactory>, links: FakeLinkHall): Bare {
     const db = new LocalDb('test', { indexedDB: factory, IDBKeyRange });
     const store = new DeviceStore(db, { kinds: TEST_KINDS });
+    const gates = { link: new Latch(), linkAs: new Latch() };
+    const slow: DeviceSyncParts['store'] = {
+      name: () => store.name(),
+      link: async () => {
+        const link = await store.link();
+        await gates.link.pass();
+        return link;
+      },
+      linkAs: async (account) => {
+        const kept = await store.linkAs(account);
+        await gates.linkAs.pass();
+        return kept;
+      },
+      unlinkHere: () => store.unlinkHere(),
+      cutOff: () => store.cutOff(),
+    };
     const runner = new StubRunner();
-    const sync = new DeviceSync({ db, store, runner, client: createApiClient({ fetch: cloud.fetch }), bell: links.bell(), clock });
-    const made = { db, store, runner, sync };
+    const sync = new DeviceSync({ db, store: slow, runner, client: createApiClient({ fetch: cloud.fetch }), bell: links.bell(), clock });
+    const made = { db, store, runner, sync, gates };
     opened.push(made);
     return made;
   }
+  /** 待っているあいだに、起きること：このタブを片付ける・保存が、このタブでは、使えなくなる。3つめは、そのあとの様子の `displaced`。 */
+  const ENDS: readonly (readonly [string, (sync: DeviceSync) => void, Displaced | null])[] = [
+    [
+      'このタブを、片付けたら（close）',
+      (sync) => {
+        sync.close();
+      },
+      null,
+    ],
+    [
+      '保存が、使えなくなったら（displaced）',
+      (sync) => {
+        sync.displaced('upgraded');
+      },
+      'upgraded',
+    ],
+  ];
   const wait = async (): Promise<void> => {
     for (let spin = 0; spin < 200; spin++) await tick();
   };
@@ -1536,6 +1672,207 @@ describe('回す仕掛けを、にせものに替えて見る（回す仕掛け�
     expect(b.sync.status().displaced).toBe('deleted');
     expect(b.runner.calls).toContain('stop');
     expect(await factory.databases()).toEqual([]);
+  });
+
+  // ---- 待ったあとの見直し（待っているあいだに、close・displaced が来て、回す仕掛けは、もう止めてある） ----
+
+  it.each(ENDS)('画面を開いて、覚えを読んでいるあいだに、%s、回し始めない', async (_name, end, displaced) => {
+    const clock = new FakeClock(START);
+    const { store, runner, sync, gates } = bare(new Cloud(clock), clock, new IDBFactory(), new FakeLinkHall());
+    await store.linkAs('account-1');
+    gates.link.arm();
+    const opening = sync.open();
+    await gates.link.come();
+    end(sync);
+    gates.link.open();
+    await opening;
+    await wait();
+    expect(runner.calls).toEqual(['stop']);
+    expect(sync.status()).toEqual({ link: 'none', account: null, sync: STOPPED, displaced });
+  });
+
+  it.each(ENDS)(
+    '%s、そのあとの、外す・消すは、聞き始めず、回す仕掛けにも、保存にも、触らない。open は、閉じた保存を、読みに行かない（投げない）',
+    async (_name, end, displaced) => {
+      const clock = new FakeClock(START);
+      const links = new FakeLinkHall();
+      const { db, runner, sync } = bare(new Cloud(clock), clock, new IDBFactory(), links);
+      end(sync);
+      db.close();
+      expect(await sync.disconnect()).toEqual({ type: 'failed' });
+      expect(await sync.erase()).toBe(false);
+      expect(links.listening).toBe(0);
+      await expect(sync.open()).resolves.toBeUndefined();
+      expect(runner.calls).toEqual(['stop']);
+      // 使えなくなった保存でも、open は、ほかのタブの知らせを、聞き始める（消す、と聞いたら、保存を、開き直さないように）。片付けたあとは、聞かない。
+      expect(links.listening).toBe(displaced === null ? 0 : 1);
+    },
+  );
+
+  it.each(ENDS)('ほかのタブの知らせで、覚えを読み直しているあいだに、%s、回し直さない', async (_name, end) => {
+    const clock = new FakeClock(START);
+    const links = new FakeLinkHall();
+    const { runner, sync, gates } = bare(new Cloud(clock), clock, new IDBFactory(), links);
+    expect(await sync.connect()).toEqual({ type: 'linked' });
+    gates.link.arm();
+    links.bell().tell('changed');
+    await gates.link.come();
+    end(sync);
+    gates.link.open();
+    await wait();
+    expect(runner.calls).toEqual(['start', 'stop']);
+  });
+
+  it.each(ENDS)('ログインの今を待っているあいだに、%s、保存の名前を決めず、つなぐ道も、呼ばない（failed）', async (_name, end) => {
+    const clock = new FakeClock(START);
+    const cloud = new Cloud(clock);
+    const { db, store, runner, sync } = bare(cloud, clock, new IDBFactory(), new FakeLinkHall());
+    const gate = cloud.hold(SESSION);
+    const connecting = sync.connect();
+    while (!gate.reached) await tick();
+    end(sync);
+    gate.open();
+    expect(await connecting).toEqual({ type: 'failed' });
+    await wait();
+    expect(cloud.routes()).toEqual([SESSION]);
+    expect(await db.ledger.count()).toBe(0);
+    expect(await store.link()).toBeNull();
+    expect(runner.calls).toEqual(['stop']);
+  });
+
+  it.each(ENDS)(
+    'つないだ、と覚えているあいだに、%s、回し始めず、failed（覚えは、書いてある。次に開いたタブが、回し始める）',
+    async (_name, end, displaced) => {
+      const clock = new FakeClock(START);
+      const cloud = new Cloud(clock);
+      const factory = new IDBFactory();
+      const links = new FakeLinkHall();
+      const { store, runner, sync, gates } = bare(cloud, clock, factory, links);
+      gates.linkAs.arm();
+      const connecting = sync.connect();
+      await gates.linkAs.come();
+      end(sync);
+      gates.linkAs.open();
+      expect(await connecting).toEqual({ type: 'failed' });
+      await wait();
+      expect(runner.calls).toEqual(['stop']);
+      expect(links.told).toEqual([]);
+      expect(sync.status()).toEqual({ link: 'none', account: null, sync: STOPPED, displaced });
+      expect(cloud.routes()).toEqual([SESSION, LINK]);
+      expect(await store.link()).toEqual({ account: 'account-1', phase: 'on' });
+      const next = bare(cloud, clock, factory, links);
+      await next.sync.open();
+      expect(next.runner.calls).toEqual(['start']);
+    },
+  );
+
+  it.each(ENDS)('外す前に、回す仕掛けが止まるのを待っているあいだに、%s、外す道を、呼ばない（failed。回し直さない）', async (_name, end) => {
+    const clock = new FakeClock(START);
+    const cloud = new Cloud(clock);
+    const links = new FakeLinkHall();
+    const { store, runner, sync } = bare(cloud, clock, new IDBFactory(), links);
+    expect(await sync.connect()).toEqual({ type: 'linked' });
+    runner.calls.length = 0;
+    runner.stopping.arm();
+    const leaving = sync.disconnect();
+    await runner.stopping.come();
+    end(sync);
+    runner.stopping.open();
+    expect(await leaving).toEqual({ type: 'failed' });
+    await wait();
+    expect(cloud.count(UNLINK)).toBe(0);
+    expect(runner.calls).toEqual(['stop', 'stop']);
+    expect(await store.link()).toEqual({ account: 'account-1', phase: 'on' });
+    expect(links.told).toEqual(['changed']);
+    expect(cloud.linked('account-1')).toHaveLength(1);
+  });
+
+  it('外す道を待っているあいだに、このタブを片付けても、外す道が通ったら、外した、と覚える（回し直さない。次に開いたタブも、回し始めない）', async () => {
+    const clock = new FakeClock(START);
+    const cloud = new Cloud(clock);
+    const factory = new IDBFactory();
+    const links = new FakeLinkHall();
+    const { store, runner, sync } = bare(cloud, clock, factory, links);
+    expect(await sync.connect()).toEqual({ type: 'linked' });
+    runner.calls.length = 0;
+    const gate = cloud.hold(UNLINK);
+    const leaving = sync.disconnect();
+    while (!gate.reached) await tick();
+    sync.close();
+    gate.open();
+    expect(await leaving).toEqual({ type: 'unlinked' });
+    await wait();
+    expect(cloud.linked('account-1')).toEqual([]);
+    expect(await store.link()).toEqual({ account: 'account-1', phase: 'off' });
+    expect(runner.calls).toEqual(['stop', 'stop']);
+    expect(links.told).toEqual(['changed', 'changed']);
+    const next = bare(cloud, clock, factory, links);
+    await next.sync.open();
+    expect(next.runner.calls).toEqual(['stop']);
+  });
+
+  it.each(ENDS)('ほかの端末を外す前に、覚えを読んでいるあいだに、%s、外す道を、呼ばない（failed）', async (_name, end) => {
+    const clock = new FakeClock(START);
+    const cloud = new Cloud(clock);
+    cloud.person('account-1').devices.set('tablet-9', 5);
+    const { sync, gates } = bare(cloud, clock, new IDBFactory(), new FakeLinkHall());
+    gates.link.arm();
+    const removing = sync.remove('tablet-9');
+    await gates.link.come();
+    end(sync);
+    gates.link.open();
+    expect(await removing).toEqual({ type: 'failed' });
+    await wait();
+    expect(cloud.routes()).toEqual([]);
+    expect(cloud.linked('account-1')).toEqual(['tablet-9']);
+  });
+
+  it.each(ENDS)('消す前に、回す仕掛けが止まるのを待っているあいだに、%s、消さない（偽。ほかのタブにも、知らせない）', async (_name, end) => {
+    const clock = new FakeClock(START);
+    const factory = new IDBFactory();
+    const links = new FakeLinkHall();
+    const { store, runner, sync } = bare(new Cloud(clock), clock, factory, links);
+    expect(await sync.connect()).toEqual({ type: 'linked' });
+    runner.stopping.arm();
+    const erasing = sync.erase();
+    await runner.stopping.come();
+    end(sync);
+    runner.stopping.open();
+    expect(await erasing).toBe(false);
+    await wait();
+    expect(links.told).toEqual(['changed']);
+    expect((await factory.databases()).map((found) => found.name)).toEqual(['test']);
+    expect(await store.link()).toEqual({ account: 'account-1', phase: 'on' });
+  });
+
+  // ---- 始め直しの間の、数え方 ----
+
+  it('止まったままのあいだは、回す仕掛けの様子が出直しても（計測で止めて、戻した）、始め直しの間を、数え直さない。回ってから、止まり直したら、そこから数える', async () => {
+    const clock = new FakeClock(START);
+    const { runner, sync } = bare(new Cloud(clock), clock, new IDBFactory(), new FakeLinkHall());
+    expect(await sync.connect()).toEqual({ type: 'linked' });
+    const wake = (): string[] => {
+      runner.calls.length = 0;
+      sync.wake();
+      return [...runner.calls];
+    };
+    runner.say({ state: 'blocked', why: 'signed-out' });
+    clock.set(START + HALT_RETRY_MS - 1000);
+    runner.say({ state: 'paused' });
+    // 止めているあいだは、回す仕掛けに、渡すだけ。
+    expect(wake()).toEqual(['wake']);
+    runner.say({ state: 'blocked', why: 'signed-out' });
+    clock.set(START + HALT_RETRY_MS - 1);
+    expect(wake()).toEqual([]);
+    clock.set(START + HALT_RETRY_MS);
+    expect(wake()).toEqual(['start']);
+    // 回り出してから、止まり直した。間は、そこから。
+    runner.say({ state: 'standby' });
+    runner.say({ state: 'blocked', why: 'suspended' });
+    clock.set(START + 2 * HALT_RETRY_MS - 1);
+    expect(wake()).toEqual([]);
+    clock.set(START + 2 * HALT_RETRY_MS);
+    expect(wake()).toEqual(['start']);
   });
 });
 

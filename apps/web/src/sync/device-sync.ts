@@ -187,7 +187,7 @@ export class DeviceSync {
   /** 同期を選んだことの覚えの、写し（正本は、端末の保存）。 */
   #link: Link | null = null;
   #displaced: Displaced | null = null;
-  /** 通されなくなって、止まった時刻（止まっていなければ null）。 */
+  /** 通されなくなって、止まった時刻（止まっていなければ null）。止まったままのあいだは、変えない。 */
   #haltedAt: number | null = null;
   #hearing = false;
   #closed = false;
@@ -229,6 +229,7 @@ export class DeviceSync {
    */
   async open(): Promise<void> {
     await this.#serial(async () => {
+      // 保存が、もう使えなくなっていても、聞き始める（ほかのタブが、消す、と知らせたら、保存を、開き直さないようにする）。
       this.#listen();
       await this.#settle();
     });
@@ -251,6 +252,8 @@ export class DeviceSync {
         if (account === null) return FAILED;
         // この保存の台帳と中身は、前に、つないだ人の写しに対するもの。別の人の写しに、つなぐと、2人のデータが、混ざる。
         if (before !== null && before.account !== account) return { type: 'other-account' };
+        // ログインの今を待っているあいだに、このタブが閉じた・保存が、使えなくなった。名前を決めず、つなぐ道も、呼ばない。
+        if (this.#unusable()) return FAILED;
         // 保存の名前は、ここで、初めて決まる（つなぐ道に渡すので）。
         const device = await this.#store.name();
         const reply = await ask(() => this.#client.api.sync.devices.link.$post({ json: { device } }));
@@ -258,8 +261,9 @@ export class DeviceSync {
         const linked = flagOf(reply.body, 'linked');
         if (linked === null) return FAILED;
         if (!linked) return { type: 'full' };
-        // 待っているあいだに、このタブが閉じた・保存が、使えなくなった。覚えず、回し始めない
-        // （一覧に足した行は、残る。開き直して、選び直せば、同じ行に、つながる）。
+        // つなぐ道を待っているあいだに、このタブが閉じた・保存が、使えなくなった。覚えず、回し始めない。
+        // 一覧に足した行は、残る。読み込み直して、選び直すと、保存の名前が、同じなら、その行に、つながる
+        // （ほかのタブが、端末の中身を消したあとなら、名前が、新しくなり、前の行は、本人が外すまで、一覧に残る）。
         if (this.#unusable()) return FAILED;
         if (!(await this.#store.linkAs(account))) {
           // 待っているあいだに、ほかのタブが、この保存を、別のアカウントの写しに、つないだ。今、足した行を、外す
@@ -267,6 +271,9 @@ export class DeviceSync {
           await ask(() => this.#client.api.sync.devices.unlink.$post({ json: { device } }));
           return { type: 'other-account' };
         }
+        // 覚えを書いているあいだに、このタブが閉じた・保存が、使えなくなった。回す仕掛けは、もう止めてある。回し始めない
+        // （覚えは、書いてある。読み込み直すと、つないである端末として、回し始める）。
+        if (this.#unusable()) return FAILED;
         this.#link = { account, phase: 'on' };
         this.#runner.start();
         this.#publish();
@@ -319,6 +326,8 @@ export class DeviceSync {
           const done = await this.#unlinkHere();
           return done.type === 'unlinked' ? { type: 'removed', was: true } : done;
         }
+        // 覚えを読んでいるあいだに、このタブが閉じた・保存が、使えなくなった。外す道を、呼ばない。
+        if (this.#unusable()) return FAILED;
         const reply = await ask(() => this.#client.api.sync.devices.unlink.$post({ json: { device } }));
         if (reply.type !== 'ok') return troubleOf(reply);
         const was = flagOf(reply.body, 'unlinked');
@@ -369,7 +378,8 @@ export class DeviceSync {
    * サーバーの写しにも、つないだ端末の一覧にも、触らない（この端末の行は、本人が外すまで、一覧に残る）。
    * - まだ届いていない変更・ごみ箱・退避も、消える（呼ぶ前に、画面が、本人に伝える）。
    * - 終わったら、真を返す。このあと、このタブの保存は、使えない（画面は、読み込み直す。読み込み直すと、新しい名前の、
-   *   つないでいない保存になる）。この保存が、もう使えなくなっていたら（`displaced`）、消さずに、偽を返す。
+   *   つないでいない保存になる）。この保存が、もう使えなくなっていたら（`displaced`。回す仕掛けが止まるのを、待っているあいだに、
+   *   そうなったときも）、消さずに、偽を返す。
    * - ほかのタブが、保存を閉じないあいだは、終わらない。そのとき、`blocked` を呼ぶ（ほかのタブを閉じるように、案内する）。
    * - 消せなかったら、投げる（回す仕掛けは、止めたまま。ほかのタブは、保存を閉じている。読み込み直す）。
    */
@@ -378,6 +388,8 @@ export class DeviceSync {
       if (this.#unusable()) return false;
       this.#listen();
       await this.#runner.stop();
+      // 止まるのを待っているあいだに、このタブが閉じた・保存が、使えなくなった（ほかのタブが、版を上げた・消した）。消さない。
+      if (this.#unusable()) return false;
       this.#bell.tell('wiped');
       if (blocked !== undefined) this.#db.on('blocked', blocked);
       await wipe(this.#db);
@@ -390,6 +402,7 @@ export class DeviceSync {
   /**
    * この保存が、このタブでは、もう使えなくなった（`LocalDb` の `displaced` を、ここにつなぐ。DK-0061）。
    * 回す仕掛けを止めて、様子に出す。このあと、つなぐ・外す・消すは、何もしない（読み込み直す）。
+   * 待っている途中の操作も、このあとは、回し始めず、道を呼ばず、消さない（`#unusable`）。
    */
   displaced(why: Displaced): void {
     if (this.#displaced !== null) return;
@@ -398,7 +411,10 @@ export class DeviceSync {
     this.#publish();
   }
 
-  /** 片付ける（回す仕掛けを止めて、聞くのをやめる）。聞き手には、止まった様子まで出す。このあとは、使わない。 */
+  /**
+   * 片付ける（回す仕掛けを止めて、聞くのをやめる）。聞き手には、止まった様子まで出す。このあとは、使わない
+   * （待っている途中の操作も、このあとは、回し始めない）。
+   */
   close(): void {
     this.#closed = true;
     void this.#runner.stop();
@@ -415,6 +431,10 @@ export class DeviceSync {
     return run;
   }
 
+  /**
+   * このタブでは、もう、何もしない（片付けた・保存が、使えなくなった）。操作の入口で見る。待ったあとも、次に、道を呼ぶ・
+   * 回し始める・消す前に、見直す（待っているあいだに、`close`・`displaced` が来て、回す仕掛けを、止めてあるかもしれない）。
+   */
   #unusable(): boolean {
     return this.#closed || this.#displaced !== null;
   }
@@ -443,9 +463,12 @@ export class DeviceSync {
   /** 覚えを読んで、回す仕掛けを、それに合わせる。 */
   async #settle(): Promise<void> {
     if (this.#unusable()) return;
-    this.#link = await this.#store.link();
+    const link = await this.#store.link();
+    // 読んでいるあいだに、このタブが閉じた・保存が、使えなくなった。回す仕掛けは、もう止めてある。始め直さない。
+    if (this.#unusable()) return;
+    this.#link = link;
     // 止まっていたら、始め直す（ほかのタブが、つなぎ直した）。もう回っていれば、何も起きない。
-    if (this.#link?.phase === 'on') this.#runner.start();
+    if (link?.phase === 'on') this.#runner.start();
     else await this.#runner.stop();
     this.#publish();
   }
@@ -464,9 +487,13 @@ export class DeviceSync {
       await this.#runner.stop();
       stopped = before;
       const device = await this.#store.name();
+      // 止まるのを待っているあいだに、このタブが閉じた・保存が、使えなくなった。外す道を、呼ばない（回し直しも、しない）。
+      if (this.#unusable()) return FAILED;
       const reply = await ask(() => this.#client.api.sync.devices.unlink.$post({ json: { device } }));
       if (reply.type !== 'ok') return troubleOf(reply);
       if (flagOf(reply.body, 'unlinked') === null) return FAILED;
+      // 外す道は、通った。そのあいだに、使えなくなっていても、外した、と覚えて、ほかのタブに知らせる
+      // （覚えないと、次に開いたタブが、回し始めて、つながれていない、と断られ、外された、と覚える）。
       await this.#store.unlinkHere();
       stopped = null;
       this.#link = { account: before.account, phase: 'off' };
@@ -488,7 +515,10 @@ export class DeviceSync {
 
   /** 回す仕掛けの様子が、変わった。 */
   #watch(sync: SyncStatus): void {
-    this.#haltedAt = restartable(sync) ? this.#clock.now() : null;
+    // 止まった時刻は、止まったときに、置く。止まったままのあいだは、様子が出直しても、置き直さない。
+    // 計測で止めているあいだ（`paused`）も、消さない（止めて、戻しただけで、始め直しの間を、数え直さない）。
+    if (restartable(sync)) this.#haltedAt ??= this.#clock.now();
+    else if (sync.state !== 'paused') this.#haltedAt = null;
     this.#publish();
     if (sync.state === 'blocked' && sync.why === 'unlinked') {
       void this.#serial(async () => this.#cut()).catch((error: unknown) => {
