@@ -6,7 +6,7 @@ import { LOCAL_DB_NAME, LocalDb } from '../store/db.ts';
 import { DeviceStore } from '../store/sync-store.ts';
 import { assembleDevice, type AssembleOptions, type Device } from './assemble.ts';
 import { HALT_RETRY_MS } from './device-sync.ts';
-import { Cloud, FakeClock, LINK, SESSION, SYNC, UNLINK, tick } from './fakes.ts';
+import { Cloud, ERASE, FakeClock, LINK, SESSION, SYNC, UNLINK, tick } from './fakes.ts';
 import { RUNNER_TIMING } from './runner.ts';
 
 // 本物の部品の組み立て（assemble.ts。DK-0078）の試験。部品そのものの動きは、それぞれの試験が見る。ここは、つなぎ方を見る。
@@ -304,6 +304,84 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     } finally {
       upgraded.close();
     }
+  });
+
+  it('外す道を待っているあいだに、ほかのタブが、端末の中身を消すと、外す道が通っても、外した、と覚えられない（failed）。覚えは、保存ごと消えていて、読み込み直すと、まだ、同期を選んでいない端末（要求を出さない）', async () => {
+    const { cloud, factory, tab, advance } = bench();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const a = tab();
+    const b = tab();
+    b.page.visibilityState = 'hidden';
+    await a.device.sync.open();
+    await b.device.sync.open();
+    expect(await a.device.sync.connect()).toEqual({ type: 'linked' });
+    for (let spins = 0; b.device.sync.status().link !== 'on'; spins++) {
+      if (spins > 5_000) throw new Error('届かない');
+      await advance();
+    }
+    const gate = cloud.hold(UNLINK);
+    const leaving = a.device.sync.disconnect();
+    while (!gate.reached) await tick();
+    expect(await b.device.sync.erase()).toBe(true);
+    for (let spins = 0; a.device.sync.status().displaced !== 'deleted'; spins++) {
+      if (spins > 5_000) throw new Error('届かない');
+      await advance();
+    }
+    gate.open();
+    expect(await leaving).toEqual({ type: 'failed' });
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ name: 'DatabaseClosedError' }));
+    // サーバーの行は、もう無い。端末の保存も、無い（つないだまま、という覚えは、残っていない）。
+    expect(cloud.linked('account-1')).toEqual([]);
+    expect(await factory.databases()).toEqual([]);
+    const before = cloud.calls.length;
+    const next = tab();
+    await next.device.sync.open();
+    await advance(DAY);
+    expect(next.device.sync.status()).toEqual({ link: 'none', account: null, sync: { state: 'stopped' }, displaced: null });
+    expect(cloud.routes().slice(before)).toEqual([]);
+  });
+
+  it('サーバーの写しを消す、と選ぶと、予約を置く道を呼び、外された、と覚えて、止まる。端末の中身は、残り、そのあとに書いたものは、届かない', async () => {
+    const { cloud, clock, tab, advance } = bench();
+    const { device } = tab();
+    await device.sync.open();
+    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    await device.records.markOnce('tour.done');
+    await advance(RUNNER_TIMING.pokeDelayMs);
+    expect(Object.keys(cloud.stored('account-1'))).toEqual([`firstTimes/${FIRST_TIMES_ID}`]);
+    const at = clock.now();
+    const before = cloud.calls.length;
+    expect(await device.sync.eraseCopy()).toEqual({ type: 'erasing', requestedAt: at, dueAt: at + 7 * DAY });
+    await device.records.markOnce('tour.second');
+    await advance(DAY);
+    expect(cloud.routes().slice(before)).toEqual([ERASE]);
+    expect(device.sync.status()).toEqual({ link: 'cut', account: 'account-1', sync: { state: 'stopped' }, displaced: null });
+    expect(await device.store.unsent()).toBe(1);
+    expect(await device.sync.devices()).toMatchObject({ type: 'listed', erasing: { requestedAt: at, dueAt: at + 7 * DAY } });
+  });
+
+  it('予約を置く道を待っているあいだに、片付けると（保存も、閉じる）、道が通っても、外された、と覚えられない。それでも、予約が置いてある、と答える。読み込み直すと、要求を1つ出して、外された、になる', async () => {
+    const { cloud, clock, tab, advance } = bench();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { device } = tab();
+    await device.sync.open();
+    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    await advance();
+    const at = clock.now();
+    const gate = cloud.hold(ERASE);
+    const erasing = device.sync.eraseCopy();
+    while (!gate.reached) await tick();
+    device.close();
+    gate.open();
+    expect(await erasing).toEqual({ type: 'erasing', requestedAt: at, dueAt: at + 7 * DAY });
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ name: 'DatabaseClosedError' }));
+    const before = cloud.calls.length;
+    const next = tab();
+    await next.device.sync.open();
+    expect(next.device.sync.status()).toMatchObject({ link: 'on', account: 'account-1' });
+    await advance(DAY);
+    expect(cloud.routes().slice(before)).toEqual([SYNC]);
+    expect(next.device.sync.status()).toEqual({ link: 'cut', account: 'account-1', sync: { state: 'stopped' }, displaced: null });
   });
 
   it('同じ名前で組み立てた2つ（同じ保存を開いた、2つのタブ）は、つなぎの知らせを、聞き合う。1つが、端末の中身を消すと、もう1つも、保存を閉じる', async () => {

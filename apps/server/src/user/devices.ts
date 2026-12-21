@@ -61,7 +61,7 @@ export class DeviceList {
    * 一覧（つないだ順。同じ時刻なら、名前の順）と、つないでおける数。
    * 並べるのは、ここ（保存に並べさせると、並べるために読む行も、読んだ行に数えられる。数は、つないでおける数まで）。
    */
-  list(): DeviceListing {
+  list(): Pick<DeviceListing, 'devices' | 'limit'> {
     const rows = this.#sql.exec<{ name: string; linked_at: number }>(`SELECT name, linked_at FROM sync_devices`).toArray();
     const devices: LinkedDevice[] = rows
       .map((row) => ({ device: row.name, linkedAt: row.linked_at }))

@@ -470,6 +470,9 @@ describe('止める切り替え（DK-0065）', () => {
       'GET /api/sync/devices member',
       'POST /api/sync/devices/link member',
       'POST /api/sync/devices/unlink member',
+      // サーバーの写しを消す予約を、置く・取り消す（DK-0079）も、同じ。
+      'POST /api/sync/copy/erase member',
+      'POST /api/sync/copy/keep member',
     ]);
   });
 

@@ -206,7 +206,7 @@ export class FakeHall {
 
 // ---- にせのサーバー ----
 //
-// にせの fetch（API の窓口に渡す）。ログインの今・つないだ端末の一覧・模型のサーバー（1人に、1つ）を持つ。
+// にせの fetch（API の窓口に渡す）。ログインの今・つないだ端末の一覧・写しを消す予約・模型のサーバー（1人に、1つ）を持つ。
 // 道と、断り方は、apps/server の api.ts に合わせてある（本物の受け口は、サーバーの試験が見る）。
 
 /** ログインの今（`GET /api/session` の答え）。 */
@@ -219,19 +219,30 @@ export interface Who {
 export const ONE: Who = { id: 'account-1', admitted: true, suspended: false };
 export const TWO: Who = { id: 'account-2', admitted: true, suspended: false };
 
-/** 1人分：つないだ端末（名前 → つないだ時刻）と、写し。 */
+/** 1人分：つないだ端末（名前 → つないだ時刻）と、写しと、写しを消す予約（無ければ、null）と、消した回数。 */
 interface Person {
   readonly devices: Map<string, number>;
   server: MemoryServer;
+  erasing: { readonly requestedAt: number; readonly dueAt: number } | null;
+  erased: number;
 }
 
-export type Route = 'GET /api/session' | 'GET /api/sync/devices' | 'POST /api/sync/devices/link' | 'POST /api/sync/devices/unlink' | 'POST /api/sync';
+export type Route =
+  | 'GET /api/session'
+  | 'GET /api/sync/devices'
+  | 'POST /api/sync/devices/link'
+  | 'POST /api/sync/devices/unlink'
+  | 'POST /api/sync'
+  | 'POST /api/sync/copy/erase'
+  | 'POST /api/sync/copy/keep';
 
 export const SESSION: Route = 'GET /api/session';
 export const LIST: Route = 'GET /api/sync/devices';
 export const LINK: Route = 'POST /api/sync/devices/link';
 export const UNLINK: Route = 'POST /api/sync/devices/unlink';
 export const SYNC: Route = 'POST /api/sync';
+export const ERASE: Route = 'POST /api/sync/copy/erase';
+export const KEEP: Route = 'POST /api/sync/copy/keep';
 
 export const refusedWith = (code: RefusalCode, headers: Record<string, string> = {}): Response =>
   Response.json(refusalBody(code), { status: REFUSALS[code], headers });
@@ -251,6 +262,8 @@ export class Cloud {
   who: Who | null = ONE;
   /** つないでおける数。 */
   limit = 3;
+  /** 写しを消す予約を置いてから、消すまでの間（本物は、サーバーが決める。apps/server の user/erasure.ts）。 */
+  eraseWaitMs = 7 * 24 * 60 * 60_000;
   readonly people = new Map<string, Person>();
   /** 届いた要求（道・本文・そのときのログイン）。 */
   readonly calls: { readonly route: string; readonly body: unknown; readonly as: string | null }[] = [];
@@ -271,7 +284,7 @@ export class Cloud {
   person(id: string): Person {
     let person = this.people.get(id);
     if (person === undefined) {
-      person = { devices: new Map(), server: newMemoryServer(`epoch-${id}`) };
+      person = { devices: new Map(), server: newMemoryServer(`epoch-${id}`), erasing: null, erased: 0 };
       this.people.set(id, person);
     }
     return person;
@@ -349,24 +362,54 @@ export class Cloud {
     if (!who.admitted) return refusedWith('not-admitted');
     const person = this.person(who.id);
     const device = (body as { readonly device?: unknown } | undefined)?.device;
+    const now = this.#clock.now();
+    /**
+     * 期限の来た予約があれば、写しも、つないだ端末の一覧も、予約も、消す（写しは、新しい世代の、空の写しになる）。
+     * 返すのは、まだ期限の来ていない予約。本物と同じに、読める要求を受けた口が、先に呼ぶ。
+     */
+    const erasing = (): Person['erasing'] => {
+      if (person.erasing !== null && now >= person.erasing.dueAt) {
+        person.devices.clear();
+        person.erased += 1;
+        person.server = newMemoryServer(`epoch-${who.id}-${person.erased}`);
+        person.erasing = null;
+      }
+      return person.erasing;
+    };
     switch (route) {
-      case LIST:
-        return Response.json({ devices: [...person.devices].map(([name, linkedAt]) => ({ device: name, linkedAt })), limit: this.limit });
+      case LIST: {
+        const pending = erasing();
+        return Response.json({ devices: [...person.devices].map(([name, linkedAt]) => ({ device: name, linkedAt })), limit: this.limit, erasing: pending });
+      }
       case LINK:
         if (typeof device !== 'string') return refusedWith('bad-request');
+        // 写しを消す予約があれば、足さない（もう一覧にある端末でも）。
+        if (erasing() !== null) return Response.json({ linked: false, erasing: true });
         if (!person.devices.has(device)) {
-          if (person.devices.size >= this.limit) return Response.json({ linked: false });
-          person.devices.set(device, this.#clock.now());
+          if (person.devices.size >= this.limit) return Response.json({ linked: false, erasing: false });
+          person.devices.set(device, now);
         }
-        return Response.json({ linked: true });
+        return Response.json({ linked: true, erasing: false });
       case UNLINK:
         if (typeof device !== 'string') return refusedWith('bad-request');
+        erasing();
         return Response.json({ unlinked: person.devices.delete(device) });
+      case ERASE:
+        // もう置いてあれば、何も変えない（期限を、延ばさない）。
+        person.erasing = erasing() ?? { requestedAt: now, dueAt: now + this.eraseWaitMs };
+        return Response.json({ erasing: person.erasing });
+      case KEEP: {
+        const kept = erasing() !== null;
+        person.erasing = null;
+        return Response.json({ kept });
+      }
       case SYNC: {
         const request = readRequest(body);
         if (request === null) return refusedWith('bad-request');
+        // 写しを消す予約があるあいだは、どの端末の要求も、受けない。
+        if (erasing() !== null) return refusedWith('unlinked');
         if (!person.devices.has(request.device)) return refusedWith('unlinked');
-        const served = serve(this.#kinds, person.server, request, this.#clock.now(), ROOMY);
+        const served = serve(this.#kinds, person.server, request, now, ROOMY);
         person.server = served.server;
         return Response.json(served.response);
       }

@@ -232,21 +232,30 @@ export const api = new Hono<{ Bindings: Bindings }>()
     return jsonText<SyncResponse>(answer.text);
   })
   // つないだ端末（DK-0077）。同期の受け口と同じ相手（`member`）・同じ機能（`sync`）。だれの一覧かは、入口が通したアカウントからだけ決まる。
-  // 一覧：その人の、つないだ端末（端末の保存の名前と、つないだ時刻。つないだ順）と、つないでおける数。
+  // 一覧：その人の、つないだ端末（端末の保存の名前と、つないだ時刻。つないだ順）と、つないでおける数と、写しを消す予約
+  // （`erasing`。無ければ、null。DK-0079）。
   // 読むだけの方法の道だが、その人の入れ物を、初めて起こしたときと、当てていない表の形の版があるときは、入れ物が、
-  // 表を作って書く（entry.ts の例外。user/schema.ts）。
+  // 表を作って書く（entry.ts の例外。user/schema.ts）。写しを消す予約があるあいだも、入れ物が書く（目覚ましを掛け直す。
+  // 期限が来ていれば、消す。user/user-store.ts）。
   .get('/sync/devices', entry({ feature: 'sync', who: 'member' }), async (c) => c.json(await userStore(c.env, c.var.account).listDevices()))
   // つなぐ：本文の名前の端末を、一覧に足す。足すのは、この道だけ（ログインしただけ・同期の要求を送っただけでは、足されない）。
   // POST なので、入口が、自分の画面から送られた要求だけを通す。`linked` は、一覧にあるか（もう、あったときも、true）。
-  // 一覧が、いっぱいで、足せなければ、false。
-  .post('/sync/devices/link', entry({ feature: 'sync', who: 'member' }), body(DEVICE_BODY, DEVICE_BODY_BYTES), async (c) =>
-    c.json({ linked: await userStore(c.env, c.var.account).linkDevice(c.req.valid('json').device) }),
-  )
+  // 一覧が、いっぱいで、足せなければ、false。写しを消す予約があって、足さなかったときは、`linked` が false で、`erasing` が true（DK-0079）。
+  .post('/sync/devices/link', entry({ feature: 'sync', who: 'member' }), body(DEVICE_BODY, DEVICE_BODY_BYTES), async (c) => {
+    const outcome = await userStore(c.env, c.var.account).linkDevice(c.req.valid('json').device);
+    return c.json({ linked: outcome === 'linked', erasing: outcome === 'erasing' });
+  })
   // 外す：本文の名前の端末を、一覧から外す（どの端末からでも、同じ人の、どの端末でも、外せる）。サーバーの写しには、触らない。
   // `unlinked` は、一覧にあって、外したか（無ければ、false）。
   .post('/sync/devices/unlink', entry({ feature: 'sync', who: 'member' }), body(DEVICE_BODY, DEVICE_BODY_BYTES), async (c) =>
     c.json({ unlinked: await userStore(c.env, c.var.account).unlinkDevice(c.req.valid('json').device) }),
   )
+  // サーバーの写しを消す（DK-0079）。消す予約を置く道と、取り消す道。どちらも、本文は、読まない（だれの写しかは、ログインから決まる）。
+  // POST なので、入口が、自分の画面から送られた要求だけを通す。予約の今は、一覧の道の答え（`erasing`）で読む。
+  // - 予約を置く：`erasing` は、置いてある予約（選んだ時刻と、消す時刻）。もう置いてあれば、何も変えずに、それを返す。
+  // - 取り消す：`kept` は、置いてあって、取り消したか（予約が無ければ・もう消したあとなら、false）。
+  .post('/sync/copy/erase', entry({ feature: 'sync', who: 'member' }), async (c) => c.json({ erasing: await userStore(c.env, c.var.account).eraseCopy() }))
+  .post('/sync/copy/keep', entry({ feature: 'sync', who: 'member' }), async (c) => c.json({ kept: await userStore(c.env, c.var.account).keepCopy() }))
   // 無い道（その方法を受けない道も）。入口を通らないので、ここで数える（DK-0066）。入口を通った要求が、だれにも答えられずに、
   // ここへ落ちたときは、入口が数える（重ねて数えない）。
   .notFound((c) => {

@@ -1,0 +1,65 @@
+// 利用者ごとの入れ物（Durable Object。SQLite。DK-0009）の、サーバーの写しを消す予約（DK-0079）。
+//
+// - 本人が、サーバーの写しを消す、と選んでも、その場では、消さない。予約を1行置き、`ERASE_WAIT_MS` が過ぎてから、消す
+//   （DATA-DEC-0018@r3）。期限の前なら、取り消せる（予約の行を消すだけ。写しも、つないだ端末の一覧も、そのまま）。
+// - 予約があるあいだ、同期の受け口は、どの端末の要求も受けず、つなぐ道は、端末を足さない。期限が来たかを見て、消すのも、
+//   入れ物の口（見る所は、user-store.ts）。ここは、予約の行と、消す文だけを持つ。
+// - 消すのは、`ERASED_TABLES` の表の行の全部（1回の書き込み）。予約の行も、一緒に消える。表そのものと、表の形の版は、残す。
+//   消したあとに、つなぎ直した端末の要求には、新しい世代の台帳が出来る（端末は、見比べ直して、手元の全部を、送り直す。DK-0053）。
+// - 端末の中身には、触らない（消すのは、サーバーの写しだけ。DATA-DEC-0012@r2）。
+import type { Erasing } from './stores.ts';
+
+/** 表の形（入れ物の表の形の、3つめの版。schema.ts）。 */
+export const ERASURE_TABLES = [
+  // 写しを消す予約（あっても、1行）。`requested_at` は、本人が選んだ時刻。`due_at` は、消す時刻（どちらも、1970 年からのミリ秒）。
+  `CREATE TABLE copy_erasure (id INTEGER PRIMARY KEY CHECK (id = 1), requested_at INTEGER NOT NULL, due_at INTEGER NOT NULL) STRICT`,
+] as const;
+
+/** 予約してから、消すまでに、空ける間（DATA-DEC-0018@r3）。 */
+export const ERASE_WAIT_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * 期限が来たときに、行を全部消す表（同期の台帳・まとまり・つないだ端末の一覧・予約）。
+ * 入れ物に、表を足す版は、その表を、ここに足すか、残すかを、決める（試験が、表の形の版の表と、ここを、比べる。erasure.test.ts）。
+ */
+export const ERASED_TABLES = ['sync_groups', 'sync_ledger', 'sync_devices', 'copy_erasure'] as const;
+
+/** 利用者1人分の、写しを消す予約。Durable Object の中で、1つ作って使う。 */
+export class Erasure {
+  readonly #sql: SqlStorage;
+  readonly #atomic: <T>(run: () => T) => T;
+
+  constructor(storage: DurableObjectStorage) {
+    this.#sql = storage.sql;
+    this.#atomic = (run) => storage.transactionSync(run);
+  }
+
+  /** 置いてある予約。無ければ、null。 */
+  pending(): Erasing | null {
+    const row = this.#sql.exec<{ requested_at: number; due_at: number }>(`SELECT requested_at, due_at FROM copy_erasure WHERE id = 1`).toArray()[0];
+    return row === undefined ? null : { requestedAt: row.requested_at, dueAt: row.due_at };
+  }
+
+  /** 予約を置いて、返す。もう置いてあれば、何も変えずに、それを返す（期限を、延ばさない）。 */
+  request(now: number): Erasing {
+    return this.#atomic(() => {
+      const before = this.pending();
+      if (before !== null) return before;
+      const made: Erasing = { requestedAt: now, dueAt: now + ERASE_WAIT_MS };
+      this.#sql.exec(`INSERT INTO copy_erasure (id, requested_at, due_at) VALUES (1, ?, ?)`, made.requestedAt, made.dueAt);
+      return made;
+    });
+  }
+
+  /** 予約を取り消す。置いてあって、取り消したら、true。無ければ、何も変えずに、false。 */
+  cancel(): boolean {
+    return this.#sql.exec(`DELETE FROM copy_erasure WHERE id = 1 RETURNING id`).toArray().length > 0;
+  }
+
+  /** `ERASED_TABLES` の行を、全部消す（1回の書き込み。途中で止まれば、何も消えない）。期限を見るのは、呼ぶ側。 */
+  erase(): void {
+    this.#atomic(() => {
+      for (const table of ERASED_TABLES) this.#sql.exec(`DELETE FROM ${table}`);
+    });
+  }
+}

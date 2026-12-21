@@ -1,4 +1,4 @@
-// 利用者ごとの入れ物（Durable Object。SQLite。DK-0009）の、表の形の版（DK-0056・DK-0077）。
+// 利用者ごとの入れ物（Durable Object。SQLite。DK-0009）の、表の形の版（DK-0056・DK-0077・DK-0079）。
 //
 // - 版は、入れ物に1つ（`schema_version` の1行）。入れ物が動き始めるたびに、まだ当てていない分だけを、順に当てる。
 // - 表を足すときは、`USER_SCHEMA` の後ろに、1つ足す（前の版は、書き換えない。もう当てた入れ物には、当たらない）。
@@ -19,6 +19,7 @@
 //   （入口の決まりの、分かったうえでの例外。entry.ts）。書く中身は、ここの一覧だけで決まり、要求の中身は、使わない。
 //   入れ物を起こせるのは、関所の中に入った人の要求だけで、起きるのは、その人の入れ物（stores.ts）。
 import { DEVICE_TABLES } from './devices.ts';
+import { ERASURE_TABLES } from './erasure.ts';
 import { SYNC_TABLES } from './sync-store.ts';
 
 /** 表の形の版ごとの、当てる文（前から、1・2…）。 */
@@ -27,6 +28,8 @@ export const USER_SCHEMA: readonly (readonly string[])[] = [
   SYNC_TABLES,
   // 2：つないだ端末の一覧（DK-0077）。
   DEVICE_TABLES,
+  // 3：サーバーの写しを消す予約（DK-0079）。
+  ERASURE_TABLES,
 ];
 
 /**

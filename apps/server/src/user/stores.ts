@@ -16,15 +16,25 @@ import { isVerified } from '../login/session.ts';
 
 /**
  * 同期の要求への、入れ物の答え（DK-0076・DK-0077）。`text` は、同期の答え（`SyncResponse`）の、JSON の文字。
- * 受けなかったときは、断りの名前：読めない・形に合わなければ `bad-request`、その端末が、つないだ端末の一覧に無ければ `unlinked`。
+ * 受けなかったときは、断りの名前：読めない・形に合わなければ `bad-request`、その端末が、つないだ端末の一覧に無ければ `unlinked`
+ * （写しを消す予約があるあいだは、一覧にある端末にも、`unlinked`。DK-0079）。
  */
 export type SyncReply = { readonly ok: true; readonly text: string } | { readonly ok: false; readonly code: 'bad-request' | 'unlinked' };
 
 /** つないだ端末の1つ（DK-0077）。`device` は、端末の保存の名前。`linkedAt` は、つないだ時刻（1970 年からのミリ秒）。 */
 export type LinkedDevice = { readonly device: string; readonly linkedAt: number };
 
-/** つないだ端末の一覧（つないだ順）と、つないでおける数。 */
-export type DeviceListing = { readonly devices: readonly LinkedDevice[]; readonly limit: number };
+/** サーバーの写しを消す予約（DK-0079）。`requestedAt` は、本人が選んだ時刻。`dueAt` は、消す時刻（どちらも、1970 年からのミリ秒）。 */
+export type Erasing = { readonly requestedAt: number; readonly dueAt: number };
+
+/** つないだ端末の一覧（つないだ順）と、つないでおける数と、写しを消す予約（無ければ、null。DK-0079）。 */
+export type DeviceListing = { readonly devices: readonly LinkedDevice[]; readonly limit: number; readonly erasing: Erasing | null };
+
+/**
+ * つなぐ口の答え。`linked`：一覧にある（もう、あったときも）。`full`：一覧が、いっぱいで、足せない。
+ * `erasing`：写しを消す予約があるので、足さない（もう一覧にある端末でも。DK-0079）。
+ */
+export type LinkOutcome = 'linked' | 'full' | 'erasing';
 
 /** 利用者ごとの入れ物のうち、呼ぶ部分（user-store.ts の `UserStore`）。 */
 export type UserStoreStub = {
@@ -32,12 +42,16 @@ export type UserStoreStub = {
    * 同期の要求を、1つ渡す。`body` は、受け口が読んだままのバイト（JSON の文字の、UTF-8。値にするのは、入れ物）。
    */
   sync(body: Uint8Array): Promise<SyncReply>;
-  /** 端末を、つないだ端末の一覧に足す。一覧にあれば（もう、あったときも）、true。一覧が、いっぱいで、足せなければ、false。 */
-  linkDevice(device: string): Promise<boolean>;
+  /** 端末を、つないだ端末の一覧に足す。 */
+  linkDevice(device: string): Promise<LinkOutcome>;
   /** 端末を、つないだ端末の一覧から外す。一覧にあって、外したら、true。 */
   unlinkDevice(device: string): Promise<boolean>;
-  /** つないだ端末の一覧。 */
+  /** つないだ端末の一覧と、写しを消す予約。 */
   listDevices(): Promise<DeviceListing>;
+  /** 写しを消す予約を置く。もう置いてあれば、何も変えずに、それを返す（DK-0079）。 */
+  eraseCopy(): Promise<Erasing>;
+  /** 写しを消す予約を取り消す。置いてあって、取り消したら、true。無ければ（もう消したあとも）、false（DK-0079）。 */
+  keepCopy(): Promise<boolean>;
 };
 
 /** 利用者ごとの入れ物の束（wrangler.jsonc の durable_objects の縛り `USER`）のうち、使う部分。 */

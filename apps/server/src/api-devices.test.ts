@@ -11,10 +11,12 @@ import entrypoint from './index.ts';
 import { SESSION_COOKIE, startSession } from './login/session.ts';
 import { shared, type SharedDb } from './shared/db.ts';
 import { DEVICE_LIMIT } from './user/devices.ts';
+import { ERASE_WAIT_MS } from './user/erasure.ts';
 import type { DeviceListing, UserStores, UserStoreStub } from './user/stores.ts';
 
 // つないだ端末の道（GET /api/sync/devices・POST /api/sync/devices/link・POST /api/sync/devices/unlink。DK-0077）と、
-// 同期の受け口（POST /api/sync）の、つないだ端末かの確かめを、Worker の入口（index.ts）から呼ぶ。
+// 同期の受け口（POST /api/sync）の、つないだ端末かの確かめと、サーバーの写しを消す予約の道
+// （POST /api/sync/copy/erase・POST /api/sync/copy/keep。DK-0079）を、Worker の入口（index.ts）から呼ぶ。
 // 利用者ごとの入れ物は、試験の実行環境の、本物の Durable Object。共有のデータは、試験の実行環境の D1（手元の入れ物）。
 
 const db: SharedDb = workerEnv.DB;
@@ -26,6 +28,8 @@ const LIST = '/api/sync/devices';
 const LINK = '/api/sync/devices/link';
 const UNLINK = '/api/sync/devices/unlink';
 const SYNC = '/api/sync';
+const ERASE = '/api/sync/copy/erase';
+const KEEP = '/api/sync/copy/keep';
 
 type Point = { indexes: string[]; blobs: string[]; doubles: number[] };
 
@@ -65,6 +69,14 @@ function watching(rest: Bindings = {}) {
         listDevices: () => {
           called.push('list');
           return stub.listDevices();
+        },
+        eraseCopy: () => {
+          called.push('erase');
+          return stub.eraseCopy();
+        },
+        keepCopy: () => {
+          called.push('keep');
+          return stub.keepCopy();
         },
       };
     },
@@ -142,11 +154,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** 3つの道。 */
+/** 5つの道（つないだ端末の3つと、写しを消す予約の2つ）。 */
 const ROUTES: readonly (readonly [method: 'GET' | 'POST', path: string])[] = [
   ['GET', LIST],
   ['POST', LINK],
   ['POST', UNLINK],
+  ['POST', ERASE],
+  ['POST', KEEP],
 ];
 /** 道を、決まった本文で呼ぶ。 */
 const ask = (env: Bindings, token: string | null, [method, path]: (typeof ROUTES)[number], headers?: Record<string, string>) =>
@@ -168,7 +182,7 @@ describe('つなぐ・一覧・外す', () => {
     expect(res.headers.get('content-type')).toBe('application/json');
     for (const [header, value] of Object.entries(API_HEADERS)) expect(res.headers.get(header), header).toBe(value);
     expect(res.headers.get('cache-control')).toBe('no-store');
-    expect(await okOf(res)).toStrictEqual({ devices: [], limit: DEVICE_LIMIT });
+    expect(await okOf(res)).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing: null });
     expect(asked).toStrictEqual([ids.one]);
     expect(called).toStrictEqual(['list']);
     expect(points).toHaveLength(1);
@@ -178,16 +192,16 @@ describe('つなぐ・一覧・外す', () => {
   test('つなぐと、一覧に入る（名前と、つないだ時刻）。もう一度つないでも、同じ。外すと、一覧から消える。無い端末を外すと、unlinked が false', async () => {
     const { env, asked, called, points } = watching();
     const before = Date.now();
-    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true });
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true, erasing: false });
     const after = Date.now();
     const first = await okOf<DeviceListing>(await get(env, tokens.one, LIST));
     expect(first.devices.map((d) => d.device)).toStrictEqual(['device-1']);
     expect(first.devices[0]?.linkedAt).toBeGreaterThanOrEqual(before);
     expect(first.devices[0]?.linkedAt).toBeLessThanOrEqual(after);
     expect(first.limit).toBe(DEVICE_LIMIT);
-    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true });
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true, erasing: false });
     expect(await okOf(await get(env, tokens.one, LIST))).toStrictEqual(first);
-    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-2' }))).toStrictEqual({ linked: true });
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-2' }))).toStrictEqual({ linked: true, erasing: false });
     expect(await namesOf(env, tokens.one)).toStrictEqual(['device-1', 'device-2']);
     expect(await okOf(await post(env, tokens.one, UNLINK, { device: 'device-1' }))).toStrictEqual({ unlinked: true });
     expect(await okOf(await post(env, tokens.one, UNLINK, { device: 'device-1' }))).toStrictEqual({ unlinked: false });
@@ -202,7 +216,7 @@ describe('つなぐ・一覧・外す', () => {
 
   test('一覧は、人ごと。同じ名前の端末を、ほかの人が送ってきても、その人の一覧に無ければ、同期は unlinked', async () => {
     const { env } = watching();
-    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true });
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true, erasing: false });
     expect(await namesOf(env, tokens.two)).toStrictEqual([]);
     await expectRefused(await post(env, tokens.two, SYNC, pull('device-1')), 'unlinked');
     expect((await post(env, tokens.one, SYNC, pull('device-1'))).status).toBe(200);
@@ -213,7 +227,7 @@ describe('つなぐ・一覧・外す', () => {
 
   test('本文に、ほかの人の番号らしい値があっても、入るのは、ログインしたアカウントの一覧（知らない欄は、読まない）', async () => {
     const { env, asked } = watching();
-    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1', account: ids.two, accountId: ids.two, user: ids.two }))).toStrictEqual({ linked: true });
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1', account: ids.two, accountId: ids.two, user: ids.two }))).toStrictEqual({ linked: true, erasing: false });
     expect(asked).toStrictEqual([ids.one]);
     expect(await namesOf(env, tokens.two)).toStrictEqual([]);
     expect(await namesOf(env, tokens.one)).toStrictEqual(['device-1']);
@@ -221,19 +235,19 @@ describe('つなぐ・一覧・外す', () => {
 
   test('決めた数（32）まで、つなげる。いっぱいなら、linked が false（一覧は、変わらない）。1つ外せば、つなげる', async () => {
     const { env } = watching();
-    for (let i = 0; i < DEVICE_LIMIT; i++) expect(await okOf(await post(env, tokens.one, LINK, { device: `device-${i}` })), String(i)).toStrictEqual({ linked: true });
-    expect(await okOf(await post(env, tokens.one, LINK, { device: 'one-more' }))).toStrictEqual({ linked: false });
+    for (let i = 0; i < DEVICE_LIMIT; i++) expect(await okOf(await post(env, tokens.one, LINK, { device: `device-${i}` })), String(i)).toStrictEqual({ linked: true, erasing: false });
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'one-more' }))).toStrictEqual({ linked: false, erasing: false });
     const full = await okOf<DeviceListing>(await get(env, tokens.one, LIST));
     expect(full.devices).toHaveLength(DEVICE_LIMIT);
     expect(full.devices.map((d) => d.device)).not.toContain('one-more');
     await expectRefused(await post(env, tokens.one, SYNC, pull('one-more')), 'unlinked');
     // もう一覧にある端末は、いっぱいでも、true。
-    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-7' }))).toStrictEqual({ linked: true });
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-7' }))).toStrictEqual({ linked: true, erasing: false });
     expect(await okOf(await post(env, tokens.one, UNLINK, { device: 'device-7' }))).toStrictEqual({ unlinked: true });
-    expect(await okOf(await post(env, tokens.one, LINK, { device: 'one-more' }))).toStrictEqual({ linked: true });
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'one-more' }))).toStrictEqual({ linked: true, erasing: false });
     expect((await post(env, tokens.one, SYNC, pull('one-more'))).status).toBe(200);
     // ほかの人の一覧は、いっぱいに、なっていない。
-    expect(await okOf(await post(env, tokens.two, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true });
+    expect(await okOf(await post(env, tokens.two, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true, erasing: false });
   });
 });
 
@@ -260,7 +274,7 @@ describe('同期の受け口は、つないだ端末の要求だけを受ける'
     await expectRefused(await post(env, tokens.one, SYNC, push), 'unlinked');
     expect(await namesOf(env, tokens.one)).toStrictEqual([]);
     // つなぐと、受ける。断られていた変更は、入っていない（送り直すと、入る）。
-    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true });
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true, erasing: false });
     expect(syncResponseSchema.parse(await okOf(await post(env, tokens.one, SYNC, pull('device-1'))))).toMatchObject({ status: 'ok', cursor: 0, rows: [] });
     expect(syncResponseSchema.parse(await okOf(await post(env, tokens.one, SYNC, push)))).toMatchObject({ status: 'ok', cursor: 1, results: [{ outcome: 'applied' }] });
   });
@@ -291,14 +305,18 @@ describe('同期の受け口は、つないだ端末の要求だけを受ける'
     expect(called).toContain('unlink device-9');
     expect(called.filter((name) => name.startsWith('link'))).toStrictEqual([]);
     expect(await namesOf(env, tokens.one)).toStrictEqual([]);
+    // 歩いた道には、写しを消す予約を置く道も、取り消す道も、ある。予約が残っていれば、取り消しておく（残っていると、つなげない）。
+    expect(called).toContain('erase');
+    expect(called).toContain('keep');
+    await okOf(await post(env, tokens.one, KEEP, {}));
     // つなぐ道を呼べば、つながる。
-    expect(await okOf(await post(env, tokens.one, `${LINK}?device=device-8`, { device: 'device-9' }))).toStrictEqual({ linked: true });
+    expect(await okOf(await post(env, tokens.one, `${LINK}?device=device-8`, { device: 'device-9' }))).toStrictEqual({ linked: true, erasing: false });
     expect(await namesOf(env, tokens.one)).toStrictEqual(['device-9']);
   });
 
-  test('つなぐ・外す道は、POST だけ（開いただけ〔GET・HEAD〕では、つながらない・外れない）。一覧の道は、POST を受けない', async () => {
+  test('つなぐ・外す道と、写しを消す予約の道は、POST だけ（開いただけ〔GET・HEAD〕では、つながらない・外れない・予約されない）。一覧の道は、POST を受けない', async () => {
     const { env, called } = watching();
-    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true });
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true, erasing: false });
     called.length = 0;
     for (const method of ['GET', 'HEAD']) {
       for (const path of [`${LINK}?device=device-2`, `${UNLINK}?device=device-1`, `${LINK}/device-2`, `${UNLINK}/device-1`]) {
@@ -307,6 +325,12 @@ describe('同期の受け口は、つないだ端末の要求だけを受ける'
       }
     }
     expect((await post(env, tokens.one, LIST, { device: 'device-2' })).status).toBe(404);
+    for (const method of ['GET', 'HEAD', 'PUT', 'DELETE', 'PATCH']) {
+      for (const path of [ERASE, KEEP]) {
+        const res = await call(env, path, { method, headers: { ...OWN, ...cookieOf(tokens.one) }, ...(method === 'GET' || method === 'HEAD' ? {} : { body: '{}' }) });
+        expect(res.status, `${method} ${path}`).toBe(404);
+      }
+    }
     for (const method of ['PUT', 'DELETE', 'PATCH']) {
       for (const path of [LIST, LINK, UNLINK]) {
         const res = await call(env, path, { method, headers: { ...OWN, ...cookieOf(tokens.one) }, body: JSON.stringify({ device: 'device-1' }) });
@@ -315,11 +339,12 @@ describe('同期の受け口は、つないだ端末の要求だけを受ける'
     }
     expect(called).toStrictEqual([]);
     expect(await namesOf(env, tokens.one)).toStrictEqual(['device-1']);
+    expect((await okOf<DeviceListing>(await get(env, tokens.one, LIST))).erasing).toBeNull();
   });
 
   test('外した端末の、次の要求は、unlinked。サーバーの写しは、残り、つないだままの端末・あとからつないだ端末は、受け取れる', async () => {
     const { env } = watching();
-    for (const device of ['device-a', 'device-b']) expect(await okOf(await post(env, tokens.one, LINK, { device }))).toStrictEqual({ linked: true });
+    for (const device of ['device-a', 'device-b']) expect(await okOf(await post(env, tokens.one, LINK, { device }))).toStrictEqual({ linked: true, erasing: false });
     const a = (await exchange(env, tokens.one, edit(SYNC_KINDS, newMemoryDevice('device-a'), 'firstTimes', FIRST_TIMES_ID, { marks: ['tour.done'] }))).device;
     // もう1台（別のログイン）から、外す。
     const again = await startSession(db, ids.one, EPOCH, Date.now());
@@ -331,10 +356,10 @@ describe('同期の受け口は、つないだ端末の要求だけを受ける'
     expect(await okOf(await post(env, again, UNLINK, { device: 'device-b' }))).toStrictEqual({ unlinked: true });
     expect(await namesOf(env, again)).toStrictEqual([]);
     const later = await startSession(db, ids.one, EPOCH, Date.now());
-    expect(await okOf(await post(env, later, LINK, { device: 'device-c' }))).toStrictEqual({ linked: true });
+    expect(await okOf(await post(env, later, LINK, { device: 'device-c' }))).toStrictEqual({ linked: true, erasing: false });
     expect(marksOf((await exchange(env, later, newMemoryDevice('device-c'))).device)).toStrictEqual({ marks: ['tour.done'] });
     // 外した端末を、その端末のログインで、つなぎ直すと、また、受ける。
-    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-a' }))).toStrictEqual({ linked: true });
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-a' }))).toStrictEqual({ linked: true, erasing: false });
     expect((await exchange(env, tokens.one, a)).response).toMatchObject({ status: 'ok' });
   });
 
@@ -343,8 +368,109 @@ describe('同期の受け口は、つないだ端末の要求だけを受ける'
     await expectRefused(await post(env, tokens.one, SYNC, { nope: true }), 'bad-request');
     await expectRefused(await post(env, tokens.one, SYNC, { ...pull('device-1'), device: '-bad name' }), 'bad-request');
     await expectRefused(await post(env, tokens.one, SYNC, { ...pull('device-1'), format: 0 }), 'unlinked');
-    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true });
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true, erasing: false });
     expect(await okOf(await post(env, tokens.one, SYNC, { ...pull('device-1'), format: 0 }))).toStrictEqual({ status: 'reload' });
+  });
+});
+
+describe('サーバーの写しを消す予約（置く・取り消す）', () => {
+  type Reserved = { erasing: { requestedAt: number; dueAt: number } };
+
+  test('置くと、選んだ時刻と、7日あとの、消す時刻。決めたヘッダーが付く。数えるのは、sync・ok・200 の1点。一覧の答えに載る。もう一度置いても、同じ', async () => {
+    const { env, points, asked, called } = watching();
+    const before = Date.now();
+    const res = await post(env, tokens.one, ERASE, {});
+    const after = Date.now();
+    expect(res.headers.get('content-type')).toBe('application/json');
+    for (const [header, value] of Object.entries(API_HEADERS)) expect(res.headers.get(header), header).toBe(value);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    const { erasing } = await okOf<Reserved>(res);
+    expect(Object.keys(erasing).sort()).toStrictEqual(['dueAt', 'requestedAt']);
+    expect(erasing.requestedAt).toBeGreaterThanOrEqual(before);
+    expect(erasing.requestedAt).toBeLessThanOrEqual(after);
+    expect(erasing.dueAt - erasing.requestedAt).toBe(ERASE_WAIT_MS);
+    expect(asked).toStrictEqual([ids.one]);
+    expect(called).toStrictEqual(['erase']);
+    expect(points).toHaveLength(1);
+    expect(points[0]).toMatchObject({ indexes: ['sync'], blobs: ['ok', '200'] });
+    expect(await okOf(await get(env, tokens.one, LIST))).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing });
+    expect(await okOf(await post(env, tokens.one, ERASE, {}))).toStrictEqual({ erasing });
+  });
+
+  test('予約があるあいだ：同期の要求は、つないである端末でも、403 と unlinked。つなぐ道は、linked が false で、erasing が true（足さない）。外すのは、できる。写しは、残っている', async () => {
+    const { env, points } = watching();
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true, erasing: false });
+    const sent = await exchange(env, tokens.one, edit(SYNC_KINDS, newMemoryDevice('device-1'), 'firstTimes', FIRST_TIMES_ID, { marks: ['tour.done'] }));
+    expect(sent.response).toMatchObject({ status: 'ok', cursor: 1 });
+    await okOf(await post(env, tokens.one, ERASE, {}));
+    points.length = 0;
+    await expectRefused(await post(env, tokens.one, SYNC, outgoing(SYNC_KINDS, sent.device).request), 'unlinked');
+    expect(points).toStrictEqual([{ indexes: ['sync'], blobs: ['refused', '403'], doubles: [expect.any(Number)] }]);
+    expect(await readReply(await post(env, tokens.one, SYNC, pull('device-1')))).toStrictEqual({ type: 'refused', code: 'unlinked' });
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-2' }))).toStrictEqual({ linked: false, erasing: true });
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: false, erasing: true });
+    expect(await namesOf(env, tokens.one)).toStrictEqual(['device-1']);
+    // 取り消すと、同じ端末が、続きから、同期できる（写しは、消えていない）。ほかの端末も、つなげて、受け取れる。
+    expect(await okOf(await post(env, tokens.one, KEEP, {}))).toStrictEqual({ kept: true });
+    expect((await exchange(env, tokens.one, sent.device)).response).toMatchObject({ status: 'ok', cursor: 1 });
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-2' }))).toStrictEqual({ linked: true, erasing: false });
+    expect(marksOf((await exchange(env, tokens.one, newMemoryDevice('device-2'))).device)).toStrictEqual({ marks: ['tour.done'] });
+    expect(await okOf(await post(env, tokens.one, UNLINK, { device: 'device-2' }))).toStrictEqual({ unlinked: true });
+  });
+
+  test('取り消すと、kept が true で、一覧の答えから、予約が消える。予約が無ければ、false。数えるのは、sync・ok・200', async () => {
+    const { env, points, called } = watching();
+    expect(await okOf(await post(env, tokens.one, KEEP, {}))).toStrictEqual({ kept: false });
+    await okOf(await post(env, tokens.one, ERASE, {}));
+    called.length = 0;
+    points.length = 0;
+    const res = await post(env, tokens.one, KEEP, {});
+    for (const [header, value] of Object.entries(API_HEADERS)) expect(res.headers.get(header), header).toBe(value);
+    expect(await okOf(res)).toStrictEqual({ kept: true });
+    expect(called).toStrictEqual(['keep']);
+    expect(points).toHaveLength(1);
+    expect(points[0]).toMatchObject({ indexes: ['sync'], blobs: ['ok', '200'] });
+    expect((await okOf<DeviceListing>(await get(env, tokens.one, LIST))).erasing).toBeNull();
+    expect(await okOf(await post(env, tokens.one, KEEP, {}))).toStrictEqual({ kept: false });
+  });
+
+  test('予約は、人ごと。本文に、ほかの人の番号らしい値があっても、置かれるのは、ログインしたアカウントの予約（本文は、読まない）', async () => {
+    const { env, asked } = watching();
+    expect(await okOf(await post(env, tokens.two, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true, erasing: false });
+    asked.length = 0;
+    const request = new Request(`${HERE}${ERASE}`, { method: 'POST', headers: { ...OWN, ...cookieOf(tokens.one) }, body: JSON.stringify({ account: ids.two, accountId: ids.two, user: ids.two }) });
+    const res = await entrypoint.fetch(request as Parameters<typeof entrypoint.fetch>[0], env, createExecutionContext());
+    expect(res.status).toBe(200);
+    expect(request.bodyUsed).toBe(false);
+    expect(asked).toStrictEqual([ids.one]);
+    expect((await okOf<DeviceListing>(await get(env, tokens.one, LIST))).erasing).not.toBeNull();
+    // もう1人には、効かない（予約は、無い。同期も、つなぐのも、通る）。
+    expect((await okOf<DeviceListing>(await get(env, tokens.two, LIST))).erasing).toBeNull();
+    expect((await exchange(env, tokens.two, newMemoryDevice('device-1'))).response).toMatchObject({ status: 'ok' });
+    expect(await okOf(await post(env, tokens.two, LINK, { device: 'device-2' }))).toStrictEqual({ linked: true, erasing: false });
+    // もう1人が、取り消す道を呼んでも、こちらの予約は、残る。
+    expect(await okOf(await post(env, tokens.two, KEEP, {}))).toStrictEqual({ kept: false });
+    expect((await okOf<DeviceListing>(await get(env, tokens.one, LIST))).erasing).not.toBeNull();
+  });
+
+  test('期限（7日）が過ぎたあとの、最初の呼び出しで、写しも、つないだ端末も、予約も、消えている。つなぎ直すと、見比べ直しになる', async () => {
+    const { env } = watching();
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true, erasing: false });
+    const sent = await exchange(env, tokens.one, edit(SYNC_KINDS, newMemoryDevice('device-1'), 'firstTimes', FIRST_TIMES_ID, { marks: ['tour.done'] }));
+    const { erasing } = await okOf<Reserved>(await post(env, tokens.one, ERASE, {}));
+    // 期限の1ミリ秒前：まだ、ある。
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(erasing.dueAt - 1);
+    expect(await okOf(await get(env, tokens.one, LIST))).toMatchObject({ devices: [{ device: 'device-1' }], erasing });
+    // 期限：消えている（取り消しても、戻らない）。
+    clock.mockReturnValue(erasing.dueAt);
+    expect(await okOf(await get(env, tokens.one, LIST))).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing: null });
+    expect(await okOf(await post(env, tokens.one, KEEP, {}))).toStrictEqual({ kept: false });
+    await expectRefused(await post(env, tokens.one, SYNC, outgoing(SYNC_KINDS, sent.device).request), 'unlinked');
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true, erasing: false });
+    expect((await exchange(env, tokens.one, sent.device)).response).toMatchObject({ status: 'resync', why: 'epoch' });
+    // あとからつないだ端末は、何も受け取らない（消す前の写しは、無い）。
+    expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-2' }))).toStrictEqual({ linked: true, erasing: false });
+    expect(marksOf((await exchange(env, tokens.one, newMemoryDevice('device-2'))).device)).toBeUndefined();
   });
 });
 
@@ -383,7 +509,7 @@ describe('本文の確かめ（つなぐ・外す）', () => {
   test('形に合う、いちばん長い名前（64 文字）は、つなげる。JSON と名乗らない本文は、bad-request。上限（1,024 バイト）より大きい本文は、413 と too-large', async () => {
     const { env, asked } = watching();
     const longest = 'a'.repeat(64);
-    expect(await okOf(await post(env, tokens.one, LINK, { device: longest }))).toStrictEqual({ linked: true });
+    expect(await okOf(await post(env, tokens.one, LINK, { device: longest }))).toStrictEqual({ linked: true, erasing: false });
     expect(await namesOf(env, tokens.one)).toStrictEqual([longest]);
     asked.length = 0;
     for (const path of [LINK, UNLINK]) {
@@ -397,7 +523,7 @@ describe('本文の確かめ（つなぐ・外す）', () => {
     expect(asked).toStrictEqual([]);
     // 上限ちょうどの本文は、通る（知らない欄は、読まない）。
     const fits = JSON.stringify({ device: 'device-1', pad: 'x'.repeat(1024 - JSON.stringify({ device: 'device-1', pad: '' }).length) });
-    expect(await okOf(await post(env, tokens.one, LINK, fits))).toStrictEqual({ linked: true });
+    expect(await okOf(await post(env, tokens.one, LINK, fits))).toStrictEqual({ linked: true, erasing: false });
     expect(await namesOf(env, tokens.one)).toStrictEqual([longest, 'device-1']);
   });
 });
@@ -426,10 +552,10 @@ describe('入口の確かめ（通すのは、関所の中に入った人だけ�
     }
   });
 
-  test('つなぐ・外す：ほかの出どころから・送り元を言わない POST は、cross-origin（共有のデータを、読まない。入れ物を、引かない）。一覧は、変わらない', async () => {
+  test('つなぐ・外す・写しを消す予約を置く・取り消す：ほかの出どころから・送り元を言わない POST は、cross-origin（共有のデータを、読まない。入れ物を、引かない）。一覧も、予約も、変わらない', async () => {
     const setup = watching();
-    expect(await okOf(await post(setup.env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true });
-    for (const path of [LINK, UNLINK]) {
+    expect(await okOf(await post(setup.env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true, erasing: false });
+    for (const path of [LINK, UNLINK, ERASE, KEEP]) {
       for (const headers of [FOREIGN, { 'content-type': 'application/json' }, { origin: HERE, 'sec-fetch-site': 'cross-site', 'content-type': 'application/json' }]) {
         const { env, asked, sent } = watching();
         const res = await post(env, tokens.one, path, { device: path === LINK ? 'device-2' : 'device-1' }, headers);
@@ -440,6 +566,11 @@ describe('入口の確かめ（通すのは、関所の中に入った人だけ�
       }
     }
     expect(await namesOf(setup.env, tokens.one)).toStrictEqual(['device-1']);
+    expect((await okOf<DeviceListing>(await get(setup.env, tokens.one, LIST))).erasing).toBeNull();
+    // 予約があるときの、取り消す道も、同じ（予約は、残る）。
+    const reserved = await okOf<{ erasing: unknown }>(await post(setup.env, tokens.one, ERASE, {}));
+    await expectRefused(await post(setup.env, tokens.one, KEEP, {}, FOREIGN), 'cross-origin');
+    expect((await okOf<DeviceListing>(await get(setup.env, tokens.one, LIST))).erasing).toStrictEqual(reserved.erasing);
   });
 
   test('止める切り替え：サイトを止めているあいだ・全部を止めているあいだ・sync を止めているあいだは、どの道も、断る（共有のデータも、入れ物も、使わない）。ほかの機能を止めても、止まらない', async () => {
@@ -479,6 +610,8 @@ describe('落ちたとき', () => {
       linkDevice: () => Promise.reject(error),
       unlinkDevice: () => Promise.reject(error),
       listDevices: () => Promise.reject(error),
+      eraseCopy: () => Promise.reject(error),
+      keepCopy: () => Promise.reject(error),
     };
     return { idFromName: (name) => name, get: () => stub };
   };
@@ -516,17 +649,26 @@ describe('落ちたとき', () => {
   });
 });
 
-test('画面の窓口に見える型：一覧・つなぐ・外す（断りは、型に出ない）', () => {
+test('画面の窓口に見える型：一覧・つなぐ・外す・写しを消す予約を置く・取り消す（断りは、型に出ない）', () => {
   const client = hc<Api>(HERE);
   const devices = client.api.sync.devices;
-  expectTypeOf<InferResponseType<typeof devices.$get>>().toEqualTypeOf<{ readonly devices: readonly { readonly device: string; readonly linkedAt: number }[]; readonly limit: number }>();
+  expectTypeOf<InferResponseType<typeof devices.$get>>().toEqualTypeOf<{
+    readonly devices: readonly { readonly device: string; readonly linkedAt: number }[];
+    readonly limit: number;
+    readonly erasing: { readonly requestedAt: number; readonly dueAt: number } | null;
+  }>();
   expectTypeOf<InferRequestType<typeof devices.link.$post>>().toEqualTypeOf<{ json: { device: string } }>();
-  expectTypeOf<InferResponseType<typeof devices.link.$post>>().toEqualTypeOf<{ linked: boolean }>();
+  expectTypeOf<InferResponseType<typeof devices.link.$post>>().toEqualTypeOf<{ linked: boolean; erasing: boolean }>();
   expectTypeOf<InferRequestType<typeof devices.unlink.$post>>().toEqualTypeOf<{ json: { device: string } }>();
   expectTypeOf<InferResponseType<typeof devices.unlink.$post>>().toEqualTypeOf<{ unlinked: boolean }>();
   expect(typeof devices.$get).toBe('function');
   expect(typeof devices.link.$post).toBe('function');
   expect(typeof devices.unlink.$post).toBe('function');
+  const copy = client.api.sync.copy;
+  expectTypeOf<InferResponseType<typeof copy.erase.$post>>().toEqualTypeOf<{ erasing: { readonly requestedAt: number; readonly dueAt: number } }>();
+  expectTypeOf<InferResponseType<typeof copy.keep.$post>>().toEqualTypeOf<{ kept: boolean }>();
+  expect(typeof copy.erase.$post).toBe('function');
+  expect(typeof copy.keep.$post).toBe('function');
   // 同期の受け口の窓口は、そのまま、ある。
   expect(typeof client.api.sync.$post).toBe('function');
 });

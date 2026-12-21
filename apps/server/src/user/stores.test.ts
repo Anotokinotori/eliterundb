@@ -46,9 +46,11 @@ function recording() {
   const asked: unknown[] = [];
   const stub: UserStoreStub = {
     sync: async () => ({ ok: false, code: 'bad-request' }),
-    linkDevice: async () => false,
+    linkDevice: async () => 'full' as const,
     unlinkDevice: async () => false,
-    listDevices: async () => ({ devices: [], limit: 0 }),
+    listDevices: async () => ({ devices: [], limit: 0, erasing: null }),
+    eraseCopy: async () => ({ requestedAt: 0, dueAt: 0 }),
+    keepCopy: async () => false,
   };
   const USER: UserStores = {
     idFromName: (name) => {
@@ -71,7 +73,7 @@ const bytesOf = (value: unknown): Uint8Array => new TextEncoder().encode(JSON.st
  * 入れ物は、つないだ端末の要求だけを受ける（DK-0077）ので、先に、つなぐ（もう、つないであれば、何も変わらない）。
  */
 async function epochOf(stub: UserStoreStub): Promise<string> {
-  expect(await stub.linkDevice('device-1')).toBe(true);
+  expect(await stub.linkDevice('device-1')).toBe('linked');
   const reply = await stub.sync(bytesOf(requestOf(newDeviceMeta('device-1'))));
   if (!reply.ok) throw new Error(`refused: ${reply.code}`);
   const answer = syncResponseSchema.parse(JSON.parse(reply.text));

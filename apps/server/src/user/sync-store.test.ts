@@ -1019,7 +1019,7 @@ describe('利用者ごとの入れ物（Durable Object）', () => {
     const first = env.USER.get(env.USER.idFromName('user-a'));
     const second = env.USER.get(env.USER.idFromName('user-b'));
     // 入れ物は、つないだ端末の要求だけを受ける（DK-0077。確かめは、user/devices.test.ts と api-devices.test.ts）。先に、つなぐ。
-    for (const stub of [first, second]) for (const device of ['device-1', 'device-2']) expect(await stub.linkDevice(device)).toBe(true);
+    for (const stub of [first, second]) for (const device of ['device-1', 'device-2']) expect(await stub.linkDevice(device)).toBe('linked');
     const ask = async (stub: typeof first, body: unknown): Promise<SyncResponse | null> => {
       const reply = await stub.sync(new TextEncoder().encode(JSON.stringify(body)));
       return reply.ok ? syncResponseSchema.parse(JSON.parse(reply.text)) : null;
@@ -1041,7 +1041,7 @@ describe('利用者ごとの入れ物（Durable Object）', () => {
 
   it('答えたあとで、期限の過ぎた、消した印を掃除する（その答えには、まだ、印が載る）', async () => {
     const stub = env.USER.get(env.USER.idFromName('user-purge'));
-    expect(await stub.linkDevice('device-1')).toBe(true);
+    expect(await stub.linkDevice('device-1')).toBe('linked');
     const ask = async (body: unknown): Promise<SyncResponse | null> => {
       const reply = await stub.sync(new TextEncoder().encode(JSON.stringify(body)));
       return reply.ok ? syncResponseSchema.parse(JSON.parse(reply.text)) : null;
@@ -1070,7 +1070,7 @@ describe('利用者ごとの入れ物（Durable Object）', () => {
   it('掃除で落ちても、答えは返す（変更は、入っている）。記録には、掃除の頭の語で、種類の名前と、位置だけ。直れば、次の要求で、掃除する', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const stub = env.USER.get(env.USER.idFromName('user-purge-broken'));
-    expect(await stub.linkDevice('device-1')).toBe(true);
+    expect(await stub.linkDevice('device-1')).toBe('linked');
     const send = async (body: unknown): Promise<string | null> => {
       const reply = await stub.sync(new TextEncoder().encode(JSON.stringify(body)));
       return reply.ok ? reply.text : null;

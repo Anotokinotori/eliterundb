@@ -6,12 +6,13 @@
 // - 同期を選ぶ（`connect`）：ログインの今を読む → この保存が、別のアカウントの写しに、つないだことがあれば、つながない →
 //   つなぐ道（DK-0077）を呼ぶ → 覚える → 回し始める。つなぐ道を呼ぶのは、`connect` だけ（画面は、本人の操作にだけ、つなぐ）。
 // - この端末を外す（`disconnect`）：回す仕掛けを止める → 外す道を呼ぶ → 覚える。端末の中身は、消さない。
-// - サーバーに、つながれていない、と断られたら（回す仕掛けの `unlinked`）：そう覚えて（`cut`）、止める。読み込み直しても、
+// - サーバーに、つながれていない、と断られたら（回す仕掛けの `unlinked`。外された・サーバーの写しを消す予約がある）：そう覚えて（`cut`）、止める。読み込み直しても、
 //   回し始めない。つなぎ直すのは、本人が、もう一度 `connect` を選んだときだけ（勝手には、つなぐ道を呼ばない）。
 // - 通されなくなって止まったあと（ログインが切れた・入室の欄が無い・利用を止められている）の、始め直し：
 //   画面を開いたとき（`open`）。開いたままのタブでは、画面に戻った・つながったとき（`wake`）に、止まってから `HALT_RETRY_MS` が
 //   過ぎていれば。本人が「もう一度試す」を選んだとき（`retry`）は、待たない。時計では、始め直さない。
 // - 端末の中身を消す（`erase`）のは、本人が、そう選んだときだけ。外す・外された・ログアウトした、では、消さない。
+//   サーバーの写しを消す（`eraseCopy`。DK-0079）ときも、消さない（消すのは、サーバーの側だけ。予約を置く道を呼ぶ）。
 // - ほかのタブとは、知らせ合う（`LinkBell`）。つないだ・外した・外された：覚えを読み直して、回す仕掛けを、合わせる。
 //   消す：保存を閉じて、開き直さない（DK-0061）。
 import type { ApiReply, RefusedCode } from '@eliterundb/api-contract';
@@ -53,10 +54,11 @@ export type Trouble =
  * 同期を選んだ結果。
  * - `linked`：つないで、回し始めた（もう、つないであったときも）。
  * - `full`：つないでおける数が、いっぱい（一覧を見せて、外してから、つなぐ。DK-0077）。
+ * - `erasing`：サーバーの写しを消す予約があるので、つながない（取り消してから、つなぐ。`keepCopy`。DK-0079）。
  * - `other-account`：この端末の保存は、別のアカウントの写しに、つないだことがある。つながない
  *   （つなぐには、本人が、この端末の中身を消してから。`erase`）。
  */
-export type Connected = { readonly type: 'linked' | 'full' | 'other-account' } | Trouble;
+export type Connected = { readonly type: 'linked' | 'full' | 'erasing' | 'other-account' } | Trouble;
 
 /** この端末を外した結果。`unlinked`：外した（一覧に、もう無かったときも）。端末の中身は、残る。 */
 export type Disconnected = { readonly type: 'unlinked' } | Trouble;
@@ -71,13 +73,26 @@ export interface ListedDevice {
   readonly here: boolean;
 }
 
-/** つないだ端末の一覧（つないだ順）。`limit` は、つないでおける数。 */
-export type Listed = { readonly type: 'listed'; readonly devices: readonly ListedDevice[]; readonly limit: number } | Trouble;
+/** サーバーの写しを消す予約（DK-0079）。`requestedAt` は、選んだ時刻。`dueAt` は、サーバーが消す時刻（どちらも、1970 年からのミリ秒）。 */
+export interface CopyErasing {
+  readonly requestedAt: number;
+  readonly dueAt: number;
+}
+
+/** つないだ端末の一覧（つないだ順）。`limit` は、つないでおける数。`erasing` は、写しを消す予約（無ければ、null）。 */
+export type Listed = { readonly type: 'listed'; readonly devices: readonly ListedDevice[]; readonly limit: number; readonly erasing: CopyErasing | null } | Trouble;
+
+/** サーバーの写しを消す、と選んだ結果。`erasing`：予約が、置いてある（もう、置いてあったときも。そのときは、前の時刻のまま）。 */
+export type CopyErased = ({ readonly type: 'erasing' } & CopyErasing) | Trouble;
+
+/** 写しを消す予約を、取り消した結果。`kept`：取り消す道が、答えた。`was` は、予約があって、取り消したか（無ければ・もう消えていれば、偽）。 */
+export type CopyKept = { readonly type: 'kept'; readonly was: boolean } | Trouble;
 
 /**
  * 画面に出すための、様子。
  * - `link`：`none` まだ、同期を選んでいない。`on` 選んで、つないである。`off` 本人が、この端末を外した。
- *   `cut` サーバーに、つながれていない、と断られた（ほかの端末から外された・別のアカウントでログインしている）。
+ *   `cut` サーバーに、つながれていない、と断られた（ほかの端末から外された・別のアカウントでログインしている・
+ *   サーバーの写しを消す予約がある〔この端末で、そう選んだときは、断られる前に、そう覚える〕・写しが、もう消えた）。
  * - `account`：つないだ（つないでいた）先のアカウントの番号。`none` なら null。ログインの今の番号と違えば、
  *   この端末の保存は、別のアカウントのもの（`connect` は、`other-account` を返す）。
  * - `sync`：回す仕掛けの様子（`link` が `on` でなければ、`stopped`）。
@@ -142,11 +157,20 @@ function flagOf(body: unknown, name: string): boolean | null {
   return typeof flag === 'boolean' ? flag : null;
 }
 
+/** 写しを消す予約の欄。無ければ（欄が無い・null）、null。形が違えば、undefined。 */
+function erasingOf(value: unknown): CopyErasing | null | undefined {
+  if (value === undefined || value === null) return null;
+  const requestedAt = fieldOf(value, 'requestedAt');
+  const dueAt = fieldOf(value, 'dueAt');
+  return typeof requestedAt === 'number' && typeof dueAt === 'number' ? { requestedAt, dueAt } : undefined;
+}
+
 /** 一覧の答え。 */
-function listingOf(body: unknown): { readonly devices: readonly { readonly device: string; readonly linkedAt: number }[]; readonly limit: number } | null {
+function listingOf(body: unknown): { readonly devices: readonly { readonly device: string; readonly linkedAt: number }[]; readonly limit: number; readonly erasing: CopyErasing | null } | null {
   const rows = fieldOf(body, 'devices');
   const limit = fieldOf(body, 'limit');
-  if (!Array.isArray(rows) || typeof limit !== 'number') return null;
+  const erasing = erasingOf(fieldOf(body, 'erasing'));
+  if (!Array.isArray(rows) || typeof limit !== 'number' || erasing === undefined) return null;
   const devices: { device: string; linkedAt: number }[] = [];
   for (const row of rows as readonly unknown[]) {
     const device = fieldOf(row, 'device');
@@ -154,7 +178,7 @@ function listingOf(body: unknown): { readonly devices: readonly { readonly devic
     if (typeof device !== 'string' || typeof linkedAt !== 'number') return null;
     devices.push({ device, linkedAt });
   }
-  return { devices, limit };
+  return { devices, limit, erasing };
 }
 
 /** `start` し直せば、通るかもしれない止まり方か（本人のログインし直し・運営の操作・止めの期限で、片付く）。 */
@@ -262,7 +286,8 @@ export class DeviceSync {
         if (reply.type !== 'ok') return troubleOf(reply);
         const linked = flagOf(reply.body, 'linked');
         if (linked === null) return FAILED;
-        if (!linked) return { type: 'full' };
+        // 足されなかった：写しを消す予約があるか（DK-0079）、一覧が、いっぱい。
+        if (!linked) return { type: flagOf(reply.body, 'erasing') === true ? 'erasing' : 'full' };
         // つなぐ道を待っているあいだに、このタブが閉じた・保存が、使えなくなった。覚えず、回し始めない。
         // 一覧に足した行は、残る。読み込み直して、選び直すと、保存の名前が、同じなら、その行に、つながる
         // （ほかのタブが、端末の中身を消したあとなら、名前が、新しくなり、前の行は、本人が外すまで、一覧に残る）。
@@ -309,7 +334,7 @@ export class DeviceSync {
       const listing = listingOf(reply.body);
       if (listing === null) return FAILED;
       const here = await this.#here();
-      return { type: 'listed', devices: listing.devices.map((row) => ({ ...row, here: row.device === here })), limit: listing.limit };
+      return { type: 'listed', devices: listing.devices.map((row) => ({ ...row, here: row.device === here })), limit: listing.limit, erasing: listing.erasing };
     } catch (error) {
       console.error(error);
       return FAILED;
@@ -338,6 +363,50 @@ export class DeviceSync {
         console.error(error);
         return FAILED;
       }
+    });
+  }
+
+  /**
+   * 本人が、サーバーの写しを消す、と選んだ（DK-0079）。予約を置く道を呼ぶ。本人の操作にだけ、つなぐ。投げない。
+   * - サーバーは、その場では、消さない（消すのは、`dueAt`。それまでは、`keepCopy` で、取り消せる）。予約があるあいだ、
+   *   サーバーは、どの端末の同期の要求も、受けない。
+   * - 道が通ったら、この端末が、つないであれば（`on`）、外された、と覚えて（`cut`）、回す仕掛けを止める（次の要求の断りを、
+   *   待たない）。端末の中身は、消さない。ほかの端末は、次の同期の要求が断られたときに、`cut` になる。
+   * - 同期を選んでいない端末・外した端末からも、呼べる（覚えは、変えない。保存の名前も、決めない）。
+   */
+  async eraseCopy(): Promise<CopyErased> {
+    return this.#serial(async (): Promise<CopyErased> => {
+      if (this.#unusable()) return FAILED;
+      this.#listen();
+      const reply = await ask(() => this.#client.api.sync.copy.erase.$post());
+      if (reply.type !== 'ok') return troubleOf(reply);
+      const erasing = erasingOf(fieldOf(reply.body, 'erasing'));
+      if (erasing === null || erasing === undefined) return FAILED;
+      // 道は、通った（予約は、置かれている）。ここでは、見直さずに、覚えを書きに行く（道を呼ぶ・回し始める・消す、のどれでもない）。
+      // 書けなくても（待っているあいだに、保存が閉じた）、予約が置いてある、と答える。つないだままの覚えが残っていれば、
+      // 次の同期の要求が断られたときに、`cut` になる。
+      try {
+        const changed = await this.#store.cutOff();
+        await this.#settle();
+        if (changed) this.#bell.tell('changed');
+      } catch (error) {
+        console.error(error);
+      }
+      return { type: 'erasing', ...erasing };
+    });
+  }
+
+  /**
+   * 本人が、写しを消す予約を、取り消した（DK-0079）。取り消す道を呼ぶ。本人の操作にだけ、つなぐ。投げない。
+   * この端末の覚えは、変えない（外された、と覚えた端末は、そのまま。つなぎ直すのは、本人が、`connect` を選んだとき）。
+   */
+  async keepCopy(): Promise<CopyKept> {
+    return this.#serial(async (): Promise<CopyKept> => {
+      if (this.#unusable()) return FAILED;
+      const reply = await ask(() => this.#client.api.sync.copy.keep.$post());
+      if (reply.type !== 'ok') return troubleOf(reply);
+      const kept = flagOf(reply.body, 'kept');
+      return kept === null ? FAILED : { type: 'kept', was: kept };
     });
   }
 
@@ -497,8 +566,10 @@ export class DeviceSync {
       // 外す道は、通った。ここでは、見直さずに、覚えを書きに行く（道を呼ぶ・回し始める・消す、のどれでもない）。
       // - 保存が、開いていれば、外した、と覚える。
       // - 待っているあいだに、保存が閉じていたら（組み立ての片付けは、保存も閉じる。使えなくなったときも、閉じている）、
-      //   書けずに、投げて、`failed`。覚えは、つないだままで、サーバーの行は、もう無い。ほかのタブにも、知らせない。
-      //   次に開いたタブは、要求を1つ出して、つながれていない、と断られ、外された、と覚える（DK-0078 の「止めないもの」）。
+      //   書けずに、投げて、`failed`。サーバーの行は、もう無い。ほかのタブにも、知らせない。
+      //   - 保存が残っていれば（片付けた・ほかのタブが、版を上げた）、覚えは、つないだまま。次に開いたタブは、要求を1つ出して、
+      //     つながれていない、と断られ、外された、と覚える（DK-0078 の「止めないもの」）。
+      //   - ほかのタブが、端末の中身を消したときは、覚えも、保存ごと消えている（食い違いは、残らない）。
       await this.#store.unlinkHere();
       stopped = null;
       this.#link = { account: before.account, phase: 'off' };
