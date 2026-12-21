@@ -211,6 +211,126 @@ describe('表の形の版（migrate）', () => {
     ]);
   });
 
+  /**
+   * 版ごとの文が、新しい表を作る文だけか（DK-0077）。`migrate` は、入れ物の版のほうが新しくても、止めない。なので、足す版は、
+   * 前の版のコードが、そのまま読み書きできる形にする。前の版のコードは、新しい表を、知らないので、読み書きは、前と同じ。
+   * - `CREATE TABLE 名前 (…) STRICT` か、`… STRICT, WITHOUT ROWID`。`IF NOT EXISTS` を付けない。
+   * - ほかの表を指さない（`REFERENCES` を書かない）。前までに作った表・版の表と、同じ名前にしない（大文字と小文字は、分けない）。
+   * - 1つの文字列に、文は1つ（`;` を書かない）。名前を、引用符で囲まない。文の前に、何も書かない。
+   * 列や索引を足す形が要るときは、前の版のコードで読み書きできることを確かめてから、ここを広げる。
+   */
+  const onlyNewTables = (schema: readonly (readonly string[])[]): boolean => {
+    const made = new Set<string>(['schema_version']);
+    for (const step of schema) {
+      for (const statement of step) {
+        if (/[;"`[\]]/.test(statement) || /\breferences\b/i.test(statement)) return false;
+        const name = /^CREATE TABLE (\w+) \(.+\) STRICT(?:, WITHOUT ROWID)?$/s.exec(statement)?.[1]?.toLowerCase();
+        if (name === undefined || made.has(name)) return false;
+        made.add(name);
+      }
+    }
+    return true;
+  };
+  const NEW_TABLE = 'CREATE TABLE extra_one (id INTEGER PRIMARY KEY) STRICT';
+  /** 入れ物を、初めて起こしたときに、`migrate` が、読む行・書く行（手元の実行環境〔workerd〕が数えた数）。 */
+  const FIRST_WAKE = { read: 6, written: 9 };
+
+  test('決めた一覧（USER_SCHEMA）は、新しい表を作る文だけ（前の版のコードに戻しても、そのまま読み書きできる形）', () => {
+    expect(onlyNewTables(USER_SCHEMA)).toBe(true);
+  });
+
+  test('見方が、新しい表を作る文だけを通す（列や索引を足す・変える・消す・中身を書く文は、通さない）', () => {
+    const good: readonly (readonly (readonly string[])[])[] = [
+      [],
+      [...USER_SCHEMA, [NEW_TABLE]],
+      [...USER_SCHEMA, [NEW_TABLE, 'CREATE TABLE extra_two (name TEXT PRIMARY KEY, at INTEGER NOT NULL CHECK (at >= 0)) STRICT, WITHOUT ROWID']],
+      [...USER_SCHEMA, [NEW_TABLE], ['CREATE TABLE extra_two (id INTEGER PRIMARY KEY,\n  body TEXT NOT NULL) STRICT']],
+    ];
+    for (const schema of good) expect(onlyNewTables(schema), schema.flat().join(' | ')).toBe(true);
+    const bad: readonly string[] = [
+      // 前からある表を、変える・消す。
+      'ALTER TABLE sync_devices ADD COLUMN label TEXT',
+      'ALTER TABLE sync_devices RENAME TO devices',
+      'ALTER TABLE sync_devices RENAME COLUMN name TO device',
+      'ALTER TABLE sync_devices DROP COLUMN linked_at',
+      'DROP TABLE sync_devices',
+      'CREATE INDEX sync_devices_at ON sync_devices (linked_at)',
+      'CREATE UNIQUE INDEX sync_devices_at ON sync_devices (linked_at)',
+      'CREATE TRIGGER extra_trigger AFTER INSERT ON sync_devices BEGIN DELETE FROM sync_groups WHERE n = 0 END',
+      'CREATE VIEW extra_view AS SELECT name FROM sync_devices',
+      // 中身を書く（移す）。
+      `INSERT INTO sync_devices (name, linked_at) VALUES ('x', 0)`,
+      `UPDATE sync_ledger SET body = '{}'`,
+      'DELETE FROM sync_groups',
+      'CREATE TABLE extra_one AS SELECT name FROM sync_devices',
+      // 新しい表でも、決めた形でないもの。
+      'CREATE TABLE IF NOT EXISTS extra_one (id INTEGER PRIMARY KEY) STRICT',
+      'CREATE TABLE extra_one (id INTEGER PRIMARY KEY)',
+      'CREATE TABLE extra_one (id INTEGER PRIMARY KEY) WITHOUT ROWID',
+      'CREATE TABLE "extra_one" (id INTEGER PRIMARY KEY) STRICT',
+      'CREATE TABLE extra_one (id INTEGER PRIMARY KEY, name TEXT REFERENCES sync_devices (name)) STRICT',
+      'CREATE TABLE extra_one (id INTEGER PRIMARY KEY, name TEXT references sync_devices (name) ON DELETE CASCADE) STRICT',
+      'CREATE TABLE extra_one (id INTEGER PRIMARY KEY) STRICT; DROP TABLE sync_ledger',
+      // 文を、2つ以上、1つの文字列に書く（頭と、終わりの形だけが、合う）。名前を、引用符で囲む。文の前に、注釈や、ほかの文を書く。
+      'CREATE TABLE extra_one (id INTEGER PRIMARY KEY); DROP TABLE sync_ledger; CREATE TABLE extra_two (id INTEGER PRIMARY KEY) STRICT',
+      'CREATE TABLE extra_one ("id" INTEGER PRIMARY KEY) STRICT',
+      'CREATE TABLE extra_one (`id` INTEGER PRIMARY KEY) STRICT',
+      'CREATE TABLE extra_one ([id] INTEGER PRIMARY KEY) STRICT',
+      'DROP TABLE sync_ledger -- CREATE TABLE extra_one (id INTEGER PRIMARY KEY) STRICT',
+      // 前までに作った表・版の表と、同じ名前。
+      'CREATE TABLE sync_devices (name TEXT PRIMARY KEY) STRICT',
+      'CREATE TABLE SYNC_LEDGER (id INTEGER PRIMARY KEY) STRICT',
+      'CREATE TABLE schema_version (id INTEGER PRIMARY KEY) STRICT',
+    ];
+    for (const statement of bad) {
+      expect(onlyNewTables([...USER_SCHEMA, [statement]]), statement).toBe(false);
+      // 通る文と並べても、1つでも合わなければ、通さない。
+      expect(onlyNewTables([...USER_SCHEMA, [NEW_TABLE, statement]]), statement).toBe(false);
+    }
+    // 同じ表を、2回作る（同じ版の中でも、別の版でも）。
+    expect(onlyNewTables([...USER_SCHEMA, [NEW_TABLE, NEW_TABLE]])).toBe(false);
+    expect(onlyNewTables([...USER_SCHEMA, [NEW_TABLE], [NEW_TABLE]])).toBe(false);
+  });
+
+  test('入れ物を、初めて起こしたとき（表が、まだ無い）は、表を作って、版を書く。2回めからは、読むだけ', async () => {
+    await runInDurableObject(fresh(), (_instance, state) => {
+      const sql = state.storage.sql;
+      // 何も無い入れ物に、戻す（ここに来るまでに、入れ物は、もう、起きて、表を作っている）。
+      for (const name of tablesOf(sql)) sql.exec(`DROP TABLE ${name}`);
+      expect(tablesOf(sql)).toStrictEqual([]);
+      const probe: Probe = { cursors: [] };
+      migrate(watched(state.storage, probe));
+      // 出す文は、6 つ（版の表を作る・版を読む・表を作る 3 つ・版を書く）。書く行の数は、手元の実行環境が数えたもの。
+      expect(probe.cursors).toHaveLength(6);
+      expect(rowsOf(probe)).toStrictEqual({ read: FIRST_WAKE.read, written: FIRST_WAKE.written });
+      expect(tablesOf(sql)).toStrictEqual(['schema_version', 'sync_devices', 'sync_groups', 'sync_ledger']);
+      expect(versionOf(sql)).toStrictEqual([{ version: 2 }]);
+      // 2回めからは、版の表が、あるかを見て、版を読むだけ。
+      migrate(watched(state.storage, probe));
+      expect(probe.cursors).toHaveLength(2);
+      expect(rowsOf(probe)).toStrictEqual({ read: 1, written: 0 });
+    });
+  });
+
+  test('読むだけの口（一覧）や、受けない同期の要求が、入れ物を、初めて起こしても、表と、版の行は、出来ている（同期の台帳の行は、出来ない）', async () => {
+    const wakes: readonly ((stub: ReturnType<typeof fresh>) => Promise<unknown>)[] = [
+      (stub) => stub.listDevices(),
+      (stub) => stub.sync(bytesOf(requestOf(newDeviceMeta('device-9')))),
+      (stub) => stub.sync(new TextEncoder().encode('{')),
+    ];
+    for (const wake of wakes) {
+      const stub = fresh();
+      await wake(stub);
+      await runInDurableObject(stub, (_instance, state) => {
+        const sql = state.storage.sql;
+        expect(tablesOf(sql)).toStrictEqual(['schema_version', 'sync_devices', 'sync_groups', 'sync_ledger']);
+        expect(versionOf(sql)).toStrictEqual([{ version: 2 }]);
+        expect(sql.exec('SELECT id FROM sync_ledger').toArray()).toStrictEqual([]);
+        expect(rowsIn(sql)).toStrictEqual([]);
+      });
+    }
+  });
+
   test('新しい入れ物は、動き始めたときに、いまの版（2）まで進んでいる。表は、4つ', async () => {
     await runInDurableObject(fresh(), (_instance, state) => {
       expect(versionOf(state.storage.sql)).toStrictEqual([{ version: 2 }]);
@@ -277,6 +397,45 @@ describe('表の形の版（migrate）', () => {
       // 入れ物の版のほうが、新しいとき（前の版のコードが、動いた）：何もしない（投げない・版を、戻さない）。
       migrate(state.storage);
       expect(versionOf(sql)).toStrictEqual([{ version: 4 }]);
+    });
+  });
+
+  test('入れ物の版のほうが新しい（前の版のコードに戻した）とき：前の版のコードが、そのまま読み書きできる（足した版が、新しい表を作る文だけなら）', async () => {
+    const stub = fresh();
+    const newer = [...USER_SCHEMA, [NEW_TABLE], ['CREATE TABLE extra_two (name TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT, WITHOUT ROWID']];
+    expect(onlyNewTables(newer)).toBe(true);
+    expect(await stub.linkDevice('device-1')).toBe(true);
+    await runInDurableObject(stub, (_instance, state) => {
+      const sql = state.storage.sql;
+      // 次の版のコードが、動いたことにする（表を2つ足して、中身も入れる）。
+      migrate(state.storage, newer);
+      sql.exec('INSERT INTO extra_one (id) VALUES (7)');
+      expect(versionOf(sql)).toStrictEqual([{ version: 4 }]);
+      // 前の版のコード（ここの `USER_SCHEMA` は、2つめの版まで）が、動き始める：投げない・書かない・版を、戻さない。
+      const probe: Probe = { cursors: [] };
+      migrate(watched(state.storage, probe));
+      expect(rowsOf(probe).written).toBe(0);
+      expect(versionOf(sql)).toStrictEqual([{ version: 4 }]);
+    });
+    // 前の版のコードの読み書き（入れ物の口は、2つめの版までしか知らない、今のコード）は、前と同じに通る。
+    expect((await stub.listDevices()).devices.map((row) => row.device)).toStrictEqual(['device-1']);
+    expect(await stub.linkDevice('device-2')).toBe(true);
+    const push = outgoing(SYNC_KINDS, edit(SYNC_KINDS, newMemoryDevice('device-1'), 'firstTimes', FIRST_TIMES_ID, { marks: ['tour.done'] })).request;
+    const pushed = await stub.sync(bytesOf(push));
+    expect(pushed.ok && syncResponseSchema.parse(JSON.parse(pushed.text))).toMatchObject({ status: 'ok', cursor: 1, results: [{ outcome: 'applied' }] });
+    const pulled = await stub.sync(bytesOf(requestOf(newDeviceMeta('device-2'))));
+    expect(pulled.ok && syncResponseSchema.parse(JSON.parse(pulled.text))).toMatchObject({ status: 'ok', cursor: 1 });
+    expect(await stub.unlinkDevice('device-2')).toBe(true);
+    expect(await stub.sync(bytesOf(requestOf(newDeviceMeta('device-2'))))).toStrictEqual({ ok: false, code: 'unlinked' });
+    // 次の版のコードが足した表と、その中身は、そのまま（次の版のコードに、進め直せる。そのときも、何も当て直さない）。
+    await runInDurableObject(stub, (_instance, state) => {
+      const sql = state.storage.sql;
+      expect(sql.exec('SELECT id FROM extra_one').toArray()).toStrictEqual([{ id: 7 }]);
+      const probe: Probe = { cursors: [] };
+      migrate(watched(state.storage, probe), newer);
+      expect(rowsOf(probe).written).toBe(0);
+      expect(versionOf(sql)).toStrictEqual([{ version: 4 }]);
+      expect(tablesOf(sql)).toStrictEqual(['extra_one', 'extra_two', 'schema_version', 'sync_devices', 'sync_groups', 'sync_ledger']);
     });
   });
 });
