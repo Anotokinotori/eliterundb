@@ -44,7 +44,12 @@ const insiderOf = async (id: string) => enter(await signIn(id));
 /** 入れ物の束の代わり。引かれた名前と、渡された番号を、書き留める。 */
 function recording() {
   const asked: unknown[] = [];
-  const stub = { sync: async () => null };
+  const stub: UserStoreStub = {
+    sync: async () => ({ ok: false, code: 'bad-request' }),
+    linkDevice: async () => false,
+    unlinkDevice: async () => false,
+    listDevices: async () => ({ devices: [], limit: 0 }),
+  };
   const USER: UserStores = {
     idFromName: (name) => {
       asked.push(name);
@@ -61,10 +66,15 @@ function recording() {
 /** 入れ物に渡す本文（受け口が読んだままの、バイト）。 */
 const bytesOf = (value: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(value));
 
-/** 入れ物の、同期の世代の名前（入れ物ごとに、でたらめに作られる。同じ入れ物なら、同じ）。 */
+/**
+ * 入れ物の、同期の世代の名前（入れ物ごとに、でたらめに作られる。同じ入れ物なら、同じ）。
+ * 入れ物は、つないだ端末の要求だけを受ける（DK-0077）ので、先に、つなぐ（もう、つないであれば、何も変わらない）。
+ */
 async function epochOf(stub: UserStoreStub): Promise<string> {
-  const text = await stub.sync(bytesOf(requestOf(newDeviceMeta('device-1'))));
-  const answer = syncResponseSchema.parse(JSON.parse(text ?? 'null'));
+  expect(await stub.linkDevice('device-1')).toBe(true);
+  const reply = await stub.sync(bytesOf(requestOf(newDeviceMeta('device-1'))));
+  if (!reply.ok) throw new Error(`refused: ${reply.code}`);
+  const answer = syncResponseSchema.parse(JSON.parse(reply.text));
   if (answer.status !== 'ok') throw new Error('unexpected');
   return answer.epoch;
 }
@@ -113,15 +123,16 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
     expect(await epochOf(userStore(env, account))).toBe(await epochOf(env.USER.get(env.USER.idFromName('acc-1'))));
   });
 
-  test('形に合わない本文・JSON として読めない本文・壊れた UTF-8・空の本文は、null（入れ物の答えを、そのまま返す）', async () => {
+  test('形に合わない本文・JSON として読めない本文・壊れた UTF-8・空の本文は、bad-request（入れ物の答えを、そのまま返す）', async () => {
     const stub = userStore(env, await insiderOf('acc-1'));
-    expect(await stub.sync(bytesOf({ nope: true }))).toBeNull();
-    expect(await stub.sync(new TextEncoder().encode('{"format":'))).toBeNull();
-    expect(await stub.sync(new Uint8Array([0x7b, 0x22, 0xff, 0x22, 0x3a, 0x31, 0x7d]))).toBeNull();
-    expect(await stub.sync(new Uint8Array(0))).toBeNull();
+    const BAD = { ok: false, code: 'bad-request' };
+    expect(await stub.sync(bytesOf({ nope: true }))).toStrictEqual(BAD);
+    expect(await stub.sync(new TextEncoder().encode('{"format":'))).toStrictEqual(BAD);
+    expect(await stub.sync(new Uint8Array([0x7b, 0x22, 0xff, 0x22, 0x3a, 0x31, 0x7d]))).toStrictEqual(BAD);
+    expect(await stub.sync(new Uint8Array(0))).toStrictEqual(BAD);
     // とても深い入れ子（JSON としては、読める）。入れ物は、落ちずに、形に合わないものとして断る。
-    expect(await stub.sync(new TextEncoder().encode(`${'['.repeat(200_000)}${']'.repeat(200_000)}`))).toBeNull();
-    expect(await stub.sync(new TextEncoder().encode(`{"format":${'['.repeat(200_000)}${']'.repeat(200_000)}}`))).toBeNull();
+    expect(await stub.sync(new TextEncoder().encode(`${'['.repeat(200_000)}${']'.repeat(200_000)}`))).toStrictEqual(BAD);
+    expect(await stub.sync(new TextEncoder().encode(`{"format":${'['.repeat(200_000)}${']'.repeat(200_000)}}`))).toStrictEqual(BAD);
     // 空振りしていない（同じ入れ物が、形に合う本文には、答える）。
     expect(await epochOf(stub)).toMatch(/^[0-9a-f-]{36}$/);
   });

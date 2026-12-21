@@ -1,0 +1,71 @@
+// 利用者ごとの入れ物（Durable Object。SQLite。DK-0009）の、つないだ端末の一覧（DK-0077）。
+//
+// - 持つのは、端末の保存の名前（同期の要求の `device`。端末が、自分で作る）と、つないだ時刻だけ。
+// - 一覧にある名前の要求だけを、同期の受け口が受ける（見るのは、user-store.ts の `sync`）。
+// - 足す・外すのは、呼ばれたときだけ（同期の要求では、足さない）。だれが呼べるかは、道（api.ts）と、入れ物への道（stores.ts）が決める。
+// - 外しても、同期の中身（台帳・まとまり）には、触らない。
+import { deviceNameSchema } from '@eliterundb/sync';
+import type { DeviceListing, LinkedDevice } from './stores.ts';
+
+/** 表の形（入れ物の表の形の、2つめの版。schema.ts）。 */
+export const DEVICE_TABLES = [
+  // つないだ端末。`name` は、端末の保存の名前。`linked_at` は、つないだ時刻（1970 年からのミリ秒）。
+  `CREATE TABLE sync_devices (name TEXT PRIMARY KEY, linked_at INTEGER NOT NULL) STRICT, WITHOUT ROWID`,
+] as const;
+
+/**
+ * 1人が、つないでおける端末の数（根拠の無い決め。DK-0077）。名前は、端末が決めて送ってくるので、数を限らないと、表が、いくらでも大きくなる。
+ * 同期の台帳が、最後に受けた送りを覚えておく名前の数（@eliterundb/sync の `SYNC_LIMITS.receipts`）を、越えない数にする（試験が、比べる）。
+ */
+export const DEVICE_LIMIT = 32;
+
+/** 利用者1人分の、つないだ端末の一覧。Durable Object の中で、1つ作って使う。 */
+export class DeviceList {
+  readonly #sql: SqlStorage;
+  readonly #atomic: <T>(run: () => T) => T;
+  readonly #limit: number;
+
+  /** `limit` は、試験が、小さくするときにだけ渡す。 */
+  constructor(storage: DurableObjectStorage, limit: number = DEVICE_LIMIT) {
+    this.#sql = storage.sql;
+    this.#atomic = (run) => storage.transactionSync(run);
+    this.#limit = limit;
+  }
+
+  /** その名前の端末が、一覧にあるか（名前で引く。読む行は、1行まで）。 */
+  has(name: string): boolean {
+    return this.#sql.exec(`SELECT 1 FROM sync_devices WHERE name = ?`, name).toArray().length > 0;
+  }
+
+  /**
+   * 端末を、一覧に足す。もう一覧にあれば、何も変えない（つないだ時刻も、そのまま）。どちらも、true。
+   * 一覧が、いっぱいなら、足さずに、false。名前が、決めた形（`deviceNameSchema`）でなければ、投げる（道が、先に確かめている。呼ぶ側の誤り）。
+   */
+  link(name: string, now: number): boolean {
+    const device = deviceNameSchema.parse(name);
+    return this.#atomic(() => {
+      if (this.has(device)) return true;
+      const count = this.#sql.exec<{ n: number }>(`SELECT count(*) AS n FROM sync_devices`).one().n;
+      if (count >= this.#limit) return false;
+      this.#sql.exec(`INSERT INTO sync_devices (name, linked_at) VALUES (?, ?)`, device, now);
+      return true;
+    });
+  }
+
+  /** 端末を、一覧から外す。一覧にあって、外したら、true。無ければ、何も変えずに、false。 */
+  unlink(name: string): boolean {
+    return this.#sql.exec(`DELETE FROM sync_devices WHERE name = ? RETURNING name`, name).toArray().length > 0;
+  }
+
+  /**
+   * 一覧（つないだ順。同じ時刻なら、名前の順）と、つないでおける数。
+   * 並べるのは、ここ（保存に並べさせると、並べるために読む行も、読んだ行に数えられる。数は、つないでおける数まで）。
+   */
+  list(): DeviceListing {
+    const rows = this.#sql.exec<{ name: string; linked_at: number }>(`SELECT name, linked_at FROM sync_devices`).toArray();
+    const devices: LinkedDevice[] = rows
+      .map((row) => ({ device: row.name, linkedAt: row.linked_at }))
+      .sort((a, b) => a.linkedAt - b.linkedAt || (a.device < b.device ? -1 : 1));
+    return { devices, limit: this.#limit };
+  }
+}

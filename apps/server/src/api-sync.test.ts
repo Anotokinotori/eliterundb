@@ -50,6 +50,9 @@ function watching(rest: Bindings = {}) {
           handed.push(body.byteLength);
           return stub.sync(body);
         },
+        linkDevice: (device) => stub.linkDevice(device),
+        unlinkDevice: (device) => stub.unlinkDevice(device),
+        listDevices: () => stub.listDevices(),
       };
     },
   };
@@ -63,6 +66,9 @@ const cookieOf = (token: string) => ({ cookie: `${SESSION_COOKIE}=${token}` });
 /** 同期の受け口に、本文を送る。`body` が文字でなければ、JSON にする。 */
 const post = (env: Bindings, token: string | null, body: unknown, headers: Record<string, string> = OWN) =>
   call(env, { method: 'POST', headers: token === null ? headers : { ...headers, ...cookieOf(token) }, body: typeof body === 'string' || body instanceof Uint8Array ? body : JSON.stringify(body) });
+
+/** ここの試験が使う、端末の保存の名前。 */
+const DEVICES = ['device-1', 'device-2', 'device-a', 'device-b'] as const;
 
 /** 何も送らない要求（受け取りに行くだけ）。 */
 const pull = (device = 'device-1'): SyncRequest => requestOf(newDeviceMeta(device));
@@ -111,6 +117,11 @@ beforeEach(async () => {
   tokens.two = await startSession(db, ids.two, EPOCH, now);
   tokens.pending = await startSession(db, ids.pending, EPOCH, now);
   tokens.suspended = await startSession(db, ids.suspended, EPOCH, now);
+  // 受け口は、つないだ端末の要求だけを受ける（DK-0077。確かめは、api-devices.test.ts）。ここの試験が使う端末を、先に、つないでおく。
+  for (const id of [ids.one, ids.two]) {
+    const stub = workerEnv.USER.get(workerEnv.USER.idFromName(id));
+    for (const device of DEVICES) expect(await stub.linkDevice(device)).toBe(true);
+  }
   // この試験から、外へ、要求を出さない。
   vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.reject(new Error('the tests do not reach the network')));
 });
@@ -452,7 +463,12 @@ describe('落ちたとき', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const USER: UserStores = {
       idFromName: (name) => name,
-      get: () => ({ sync: () => Promise.reject(new Error('Exceeded the daily limit of the free tier.')) }),
+      get: () => ({
+        sync: () => Promise.reject(new Error('Exceeded the daily limit of the free tier.')),
+        linkDevice: () => Promise.reject(new Error('unexpected')),
+        unlinkDevice: () => Promise.reject(new Error('unexpected')),
+        listDevices: () => Promise.reject(new Error('unexpected')),
+      }),
     };
     const { env, points } = watching({ USER });
     const res = await post(env, tokens.one, pull());

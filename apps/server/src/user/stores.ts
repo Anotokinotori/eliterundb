@@ -14,13 +14,30 @@
 import type { Insider } from '../login/admit.ts';
 import { isVerified } from '../login/session.ts';
 
+/**
+ * 同期の要求への、入れ物の答え（DK-0076・DK-0077）。`text` は、同期の答え（`SyncResponse`）の、JSON の文字。
+ * 受けなかったときは、断りの名前：読めない・形に合わなければ `bad-request`、その端末が、つないだ端末の一覧に無ければ `unlinked`。
+ */
+export type SyncReply = { readonly ok: true; readonly text: string } | { readonly ok: false; readonly code: 'bad-request' | 'unlinked' };
+
+/** つないだ端末の1つ（DK-0077）。`device` は、端末の保存の名前。`linkedAt` は、つないだ時刻（1970 年からのミリ秒）。 */
+export type LinkedDevice = { readonly device: string; readonly linkedAt: number };
+
+/** つないだ端末の一覧（つないだ順）と、つないでおける数。 */
+export type DeviceListing = { readonly devices: readonly LinkedDevice[]; readonly limit: number };
+
 /** 利用者ごとの入れ物のうち、呼ぶ部分（user-store.ts の `UserStore`）。 */
 export type UserStoreStub = {
   /**
    * 同期の要求を、1つ渡す。`body` は、受け口が読んだままのバイト（JSON の文字の、UTF-8。値にするのは、入れ物）。
-   * 読めない・形に合わなければ、null。答えは、JSON の文字。
    */
-  sync(body: Uint8Array): Promise<string | null>;
+  sync(body: Uint8Array): Promise<SyncReply>;
+  /** 端末を、つないだ端末の一覧に足す。一覧にあれば（もう、あったときも）、true。一覧が、いっぱいで、足せなければ、false。 */
+  linkDevice(device: string): Promise<boolean>;
+  /** 端末を、つないだ端末の一覧から外す。一覧にあって、外したら、true。 */
+  unlinkDevice(device: string): Promise<boolean>;
+  /** つないだ端末の一覧。 */
+  listDevices(): Promise<DeviceListing>;
 };
 
 /** 利用者ごとの入れ物の束（wrangler.jsonc の durable_objects の縛り `USER`）のうち、使う部分。 */

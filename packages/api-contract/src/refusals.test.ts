@@ -12,6 +12,7 @@ test('断りの名前と、状態の番号の表は、決めたとおり（変�
     suspended: 403,
     'not-admin': 403,
     'passkey-needed': 403,
+    unlinked: 403,
     'not-found': 404,
     'too-large': 413,
     busy: 429,

@@ -33,6 +33,8 @@ const REFUSED: Readonly<Record<RefusedCode | 'unknown', Reply>> = {
   'signed-out': { type: 'signed-out' },
   'not-admitted': { type: 'not-admitted' },
   suspended: { type: 'suspended' },
+  // この端末は、つないだ端末の一覧に無い（つないでいない・外された。DK-0077）：本人が、この端末を、つなぐまで、通らない。止まる。
+  unlinked: { type: 'unlinked' },
   // 要求を、受け取らずに断った：同じ要求を送り直しても、通らない（ここか、サーバーの誤り・画面とサーバーの版の食い違い）。長く待つ。
   'bad-request': REJECTED,
   'too-large': REJECTED,

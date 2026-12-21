@@ -466,6 +466,10 @@ describe('止める切り替え（DK-0065）', () => {
       'GET /api/admin/log admin',
       // 同期の受け口（DK-0076）は、関所の中に入った人だけ（その人の入れ物に、届く道）。
       'POST /api/sync member',
+      // つないだ端末の一覧・つなぐ・外す（DK-0077）も、同じ（その人の入れ物に、届く道）。
+      'GET /api/sync/devices member',
+      'POST /api/sync/devices/link member',
+      'POST /api/sync/devices/unlink member',
     ]);
   });
 

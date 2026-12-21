@@ -370,17 +370,6 @@ describe('同期の入れ物（サーバー）', () => {
     });
   });
 
-  it('表を作る手順は、何回呼んでも、中身を変えない', async () => {
-    await inStore((store, sql) => {
-      expect(store.serve(request({ batch: 1, changes: [put('a')] }), 5)).toMatchObject(applied);
-      const before = held(sql);
-      store.migrate();
-      store.migrate();
-      expect(held(sql)).toEqual(before);
-      expect(sql.exec('SELECT version FROM schema_version').toArray()).toEqual([{ version: 1 }]);
-    });
-  });
-
   it('1回の要求の途中で止まったら、何も書かれない', async () => {
     await inStore(
       (store, sql, probe) => {
@@ -1029,9 +1018,11 @@ describe('利用者ごとの入れ物（Durable Object）', () => {
     };
     const first = env.USER.get(env.USER.idFromName('user-a'));
     const second = env.USER.get(env.USER.idFromName('user-b'));
+    // 入れ物は、つないだ端末の要求だけを受ける（DK-0077。確かめは、user/devices.test.ts と api-devices.test.ts）。先に、つなぐ。
+    for (const stub of [first, second]) for (const device of ['device-1', 'device-2']) expect(await stub.linkDevice(device)).toBe(true);
     const ask = async (stub: typeof first, body: unknown): Promise<SyncResponse | null> => {
-      const text = await stub.sync(new TextEncoder().encode(JSON.stringify(body)));
-      return text === null ? null : syncResponseSchema.parse(JSON.parse(text));
+      const reply = await stub.sync(new TextEncoder().encode(JSON.stringify(body)));
+      return reply.ok ? syncResponseSchema.parse(JSON.parse(reply.text)) : null;
     };
     // 本物の種類の表で、確かめる。形に合わない中身は、断られる（入れ物は、何も入れない）。
     const refused = await ask(first, { format: FORMAT, device: 'device-1', epoch: null, cursor: 0, full: false, batch: 1, changes: [version] });
@@ -1050,9 +1041,10 @@ describe('利用者ごとの入れ物（Durable Object）', () => {
 
   it('答えたあとで、期限の過ぎた、消した印を掃除する（その答えには、まだ、印が載る）', async () => {
     const stub = env.USER.get(env.USER.idFromName('user-purge'));
+    expect(await stub.linkDevice('device-1')).toBe(true);
     const ask = async (body: unknown): Promise<SyncResponse | null> => {
-      const text = await stub.sync(new TextEncoder().encode(JSON.stringify(body)));
-      return text === null ? null : syncResponseSchema.parse(JSON.parse(text));
+      const reply = await stub.sync(new TextEncoder().encode(JSON.stringify(body)));
+      return reply.ok ? syncResponseSchema.parse(JSON.parse(reply.text)) : null;
     };
     const first = await ask({ format: FORMAT, device: 'device-1', epoch: null, cursor: 0, full: false, batch: 0, changes: [] });
     if (first === null || first.status !== 'ok') throw new Error('unexpected');
@@ -1078,7 +1070,11 @@ describe('利用者ごとの入れ物（Durable Object）', () => {
   it('掃除で落ちても、答えは返す（変更は、入っている）。記録には、掃除の頭の語で、種類の名前と、位置だけ。直れば、次の要求で、掃除する', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const stub = env.USER.get(env.USER.idFromName('user-purge-broken'));
-    const send = (body: unknown): Promise<string | null> => stub.sync(new TextEncoder().encode(JSON.stringify(body)));
+    expect(await stub.linkDevice('device-1')).toBe(true);
+    const send = async (body: unknown): Promise<string | null> => {
+      const reply = await stub.sync(new TextEncoder().encode(JSON.stringify(body)));
+      return reply.ok ? reply.text : null;
+    };
     const read = (text: string | null): SyncResponse | null => (text === null ? null : syncResponseSchema.parse(JSON.parse(text)));
     const first = read(await send({ format: FORMAT, device: 'device-1', epoch: null, cursor: 0, full: false, batch: 0, changes: [] }));
     if (first === null || first.status !== 'ok') throw new Error('unexpected');

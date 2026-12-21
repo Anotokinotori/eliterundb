@@ -7,7 +7,7 @@
 // - 道は、どれも、最初に `entry` を通す（機能の名前・通す相手・止める切り替え・送り元の確かめ・ログインと入室の確かめ・数える）。
 //   本文のある道は、次に `body`（本文を、そのまま、利用者ごとの入れ物へ渡す道は、`rawBody`）。断りは、決まった形で返す（DK-0064）。
 import { ENTRANCE, loginReturn, REFUSALS } from '@eliterundb/api-contract';
-import type { SyncRequest, SyncResponse } from '@eliterundb/sync';
+import { deviceNameSchema, type SyncRequest, type SyncResponse } from '@eliterundb/sync';
 import { Hono, type TypedResponse } from 'hono';
 import { z } from 'zod';
 import { grant, invite, listApplications, listInvitations, listMembers, refuse, revoke, uninvite } from './admin/admission.ts';
@@ -76,6 +76,11 @@ const SUSPEND_BODY = z.object({ discordId: z.string().regex(/^\d{15,20}$/), unti
  * ここで断ると（`too-large`）、端末は、どの1件のせいかを、知らされない。
  */
 export const SYNC_BODY_BYTES = 2_000_000;
+
+/** 端末をつなぐ・外す道の、本文の上限（バイト）。入るのは、端末の保存の名前が1つだけ。 */
+const DEVICE_BODY_BYTES = 1024;
+/** 端末の保存の名前を、1つ（形は、同期の要求の `device` と同じ）。 */
+const DEVICE_BODY = z.object({ device: deviceNameSchema });
 
 /**
  * 入れ物が作った JSON の文字を、そのまま、答えにする（値に読み直して、書き直さない）。
@@ -213,14 +218,29 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // 同期の受け口（DK-0076）。端末（apps/web の sync/transport.ts）が、同期の要求（`SyncRequest`）を、1つ送る。
   // その人として動く道（`member`）。だれの入れ物かは、入口が通したアカウントからだけ決まる（本文の中の値は、使わない。user/stores.ts）。
   // 本文は、バイトのまま、その人の入れ物へ渡す（値にするのも、深さと形の確かめも、入れ物。ここでは、JSON と名乗ることと、大きさだけを見る）。
-  // 入れ物が、読めない・形に合わない、と答えたら（null）、`bad-request`。入れ物の答え（JSON の文字）は、そのまま返す。
+  // 入れ物が、受けなかったら、入れ物の言った名前で断る：読めない・形に合わなければ `bad-request`。要求の端末が、その人の、
+  // つないだ端末の一覧に無ければ `unlinked`（DK-0077）。受けたら、入れ物の答え（JSON の文字）を、そのまま返す。
   // 入れ物が投げたら、ほかの道と同じに、落ちたときの断り（中身は、出さない）。サイトを止めているあいだは、受けない。
   .post('/sync', entry({ feature: 'sync', who: 'member' }), rawBody<SyncRequest>(SYNC_BODY_BYTES), async (c) => {
     const answer = await userStore(c.env, c.var.account).sync(c.var.body);
     // 型は、うまくいった答えだけを、画面に見せる（断りは、どの道でも、同じ形）。
-    if (answer === null) return refusal('bad-request') as never;
-    return jsonText<SyncResponse>(answer);
+    if (!answer.ok) return refusal(answer.code) as never;
+    return jsonText<SyncResponse>(answer.text);
   })
+  // つないだ端末（DK-0077）。同期の受け口と同じ相手（`member`）・同じ機能（`sync`）。だれの一覧かは、入口が通したアカウントからだけ決まる。
+  // 一覧：その人の、つないだ端末（端末の保存の名前と、つないだ時刻。つないだ順）と、つないでおける数。
+  .get('/sync/devices', entry({ feature: 'sync', who: 'member' }), async (c) => c.json(await userStore(c.env, c.var.account).listDevices()))
+  // つなぐ：本文の名前の端末を、一覧に足す。足すのは、この道だけ（ログインしただけ・同期の要求を送っただけでは、足されない）。
+  // POST なので、入口が、自分の画面から送られた要求だけを通す。`linked` は、一覧にあるか（もう、あったときも、true）。
+  // 一覧が、いっぱいで、足せなければ、false。
+  .post('/sync/devices/link', entry({ feature: 'sync', who: 'member' }), body(DEVICE_BODY, DEVICE_BODY_BYTES), async (c) =>
+    c.json({ linked: await userStore(c.env, c.var.account).linkDevice(c.req.valid('json').device) }),
+  )
+  // 外す：本文の名前の端末を、一覧から外す（どの端末からでも、同じ人の、どの端末でも、外せる）。サーバーの写しには、触らない。
+  // `unlinked` は、一覧にあって、外したか（無ければ、false）。
+  .post('/sync/devices/unlink', entry({ feature: 'sync', who: 'member' }), body(DEVICE_BODY, DEVICE_BODY_BYTES), async (c) =>
+    c.json({ unlinked: await userStore(c.env, c.var.account).unlinkDevice(c.req.valid('json').device) }),
+  )
   // 無い道（その方法を受けない道も）。入口を通らないので、ここで数える（DK-0066）。入口を通った要求が、だれにも答えられずに、
   // ここへ落ちたときは、入口が数える（重ねて数えない）。
   .notFound((c) => {

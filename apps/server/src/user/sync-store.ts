@@ -31,12 +31,13 @@ import {
   type ServerMeta,
   type SyncKinds,
   type SyncQuota,
+  type SyncRequest,
   type SyncResponse,
 } from '@eliterundb/sync';
 import { z } from 'zod';
 
-/** 表の形。変えるときは、版を上げて、移す手順を足す（`migrate`）。 */
-const SCHEMA_V1 = [
+/** 表の形（入れ物の表の形の、1つめの版。当てるのは、schema.ts の `migrate`。変えるときは、そこに、次の版を足す）。 */
+export const SYNC_TABLES = [
   // 台帳（1行）。中身は JSON（同期の台帳〔世代・系譜・通し番号・掃除した番号・保存量・端末の保存の名前ごとの、最後に受けた送りの覚え〕と、
   // まとまりの一覧・次に作るまとまりの番号）。
   `CREATE TABLE sync_ledger (id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL) STRICT`,
@@ -385,18 +386,6 @@ export class SyncStore {
     this.#groupSize = options.groupSize ?? GROUP_SIZE;
   }
 
-  /** 表を作る。何回呼んでも、同じ。 */
-  migrate(): void {
-    this.#atomic(() => {
-      this.#sql.exec(`CREATE TABLE IF NOT EXISTS schema_version (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL) STRICT`);
-      const at = this.#sql.exec<{ version: number }>(`SELECT version FROM schema_version WHERE id = 1`).toArray()[0]?.version ?? 0;
-      if (at < 1) {
-        for (const statement of SCHEMA_V1) this.#sql.exec(statement);
-        this.#sql.exec(`INSERT INTO schema_version (id, version) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET version = 1`);
-      }
-    });
-  }
-
   /** 台帳の行を読む。まだ無ければ、null。形に合わなければ、止まる。 */
   #stored(): Ledger | null {
     const row = this.#sql.exec<{ body: string }>(`SELECT body FROM sync_ledger WHERE id = 1`).toArray()[0];
@@ -417,12 +406,19 @@ export class SyncStore {
 
   /**
    * 端末からの要求を、1つ受ける（`memory.ts` の `serve` と同じ手順）。
-   * だれの入れ物かは、呼ぶ側が、ログインから決める（ここは、1人分）。送りの覚えは、要求に載っている、端末の保存の名前で引く。
    * `body` は、形の確かめの前の値（合わなければ、null を返して、何も読まない）。`pullBytes` は、試験が、返す分を小さく区切るときにだけ渡す。
+   * その端末が、つないだ端末かは、ここでは見ない（見るのは、user-store.ts の `sync`。形を確かめたあと、`answer` を呼ぶ前）。
    */
   serve(body: unknown, now: number, pullBytes: number = SYNC_LIMITS.pullBytes): SyncResponse | null {
     const request = readRequest(body);
-    if (request === null) return null;
+    return request === null ? null : this.answer(request, now, pullBytes);
+  }
+
+  /**
+   * 形を確かめた要求（`readRequest` を通したもの）を、1つ受ける。
+   * だれの入れ物かは、呼ぶ側が、ログインから決める（ここは、1人分）。送りの覚えは、要求に載っている、端末の保存の名前で引く。
+   */
+  answer(request: SyncRequest, now: number, pullBytes: number = SYNC_LIMITS.pullBytes): SyncResponse {
     return this.#atomic(() => {
       const stored = this.#stored();
       const ledger = stored ?? this.#fresh();

@@ -1,0 +1,488 @@
+import { edit, FIRST_TIMES_ID, incoming, type MemoryDevice, newDeviceMeta, newMemoryDevice, outgoing, requestOf, SYNC_KINDS, SYNC_LIMITS, type SyncResponse, syncResponseSchema } from '@eliterundb/sync';
+import { env, runInDurableObject } from 'cloudflare:test';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { DEVICE_LIMIT, DEVICE_TABLES, DeviceList } from './devices.ts';
+import { migrate, USER_SCHEMA } from './schema.ts';
+import type { SyncReply } from './stores.ts';
+import { SYNC_TABLES } from './sync-store.ts';
+
+// 利用者ごとの入れ物（本物の Durable Object）の、つないだ端末の一覧（DK-0077）と、表の形の版（schema.ts）。
+// 道（api.ts）を通した確かめは、api-devices.test.ts。
+
+let names = 0;
+/** 新しい、空の入れ物。 */
+const fresh = () => {
+  names += 1;
+  return env.USER.get(env.USER.idFromName(`devices-${names}`));
+};
+
+/** 入れ物が、保存に出した文の、読んだ行・書いた行の数（事業者が数える数）を、ためる。 */
+interface Probe {
+  readonly cursors: { readonly rowsRead: number; readonly rowsWritten: number }[];
+}
+function watched(storage: DurableObjectStorage, probe: Probe): DurableObjectStorage {
+  const exec = (query: string, ...bindings: unknown[]): unknown => {
+    const cursor = storage.sql.exec(query, ...bindings);
+    probe.cursors.push(cursor);
+    return cursor;
+  };
+  return { sql: { exec }, transactionSync: <T>(run: () => T): T => storage.transactionSync(run) } as unknown as DurableObjectStorage;
+}
+/** 前に数えてから、読んだ行と、書いた行。数えたら、0 に戻す。 */
+function rowsOf(probe: Probe): { read: number; written: number } {
+  const rows = { read: 0, written: 0 };
+  for (const cursor of probe.cursors) {
+    rows.read += cursor.rowsRead;
+    rows.written += cursor.rowsWritten;
+  }
+  probe.cursors.length = 0;
+  return rows;
+}
+
+/** 新しい、空の入れ物の中で、一覧を作って、`run` を動かす。 */
+function inList<T>(run: (list: DeviceList, sql: SqlStorage, probe: Probe) => T, limit?: number): Promise<T> {
+  return runInDurableObject(fresh(), (_instance, state) => {
+    const probe: Probe = { cursors: [] };
+    return run(new DeviceList(watched(state.storage, probe), limit), state.storage.sql, probe);
+  });
+}
+
+const rowsIn = (sql: SqlStorage) => sql.exec<{ name: string; linked_at: number }>('SELECT name, linked_at FROM sync_devices ORDER BY name').toArray();
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('つないだ端末の一覧（DeviceList）', () => {
+  test('始めは、空。つないでおける数は、決めた数（32。同期の台帳が、送りを覚えておく名前の数を、越えない）', async () => {
+    await inList((list, sql) => {
+      expect(list.list()).toStrictEqual({ devices: [], limit: DEVICE_LIMIT });
+      expect(list.has('device-1')).toBe(false);
+      expect(rowsIn(sql)).toStrictEqual([]);
+    });
+    expect(DEVICE_LIMIT).toBe(32);
+    expect(DEVICE_LIMIT).toBeLessThanOrEqual(SYNC_LIMITS.receipts);
+  });
+
+  test('つなぐと、一覧に入る（名前と、つないだ時刻）。もう一度つないでも、何も変わらない（時刻も、そのまま）', async () => {
+    await inList((list, sql) => {
+      expect(list.link('device-1', 1_000)).toBe(true);
+      expect(list.has('device-1')).toBe(true);
+      expect(list.has('device-2')).toBe(false);
+      expect(list.list()).toStrictEqual({ devices: [{ device: 'device-1', linkedAt: 1_000 }], limit: DEVICE_LIMIT });
+      expect(list.link('device-1', 9_000)).toBe(true);
+      expect(list.list().devices).toStrictEqual([{ device: 'device-1', linkedAt: 1_000 }]);
+      expect(rowsIn(sql)).toStrictEqual([{ name: 'device-1', linked_at: 1_000 }]);
+    });
+  });
+
+  test('一覧は、つないだ順。同じ時刻なら、名前の順', async () => {
+    await inList((list) => {
+      for (const [name, at] of [['b', 5], ['a', 5], ['z', 1], ['c', 9]] as const) expect(list.link(name, at)).toBe(true);
+      expect(list.list().devices).toStrictEqual([
+        { device: 'z', linkedAt: 1 },
+        { device: 'a', linkedAt: 5 },
+        { device: 'b', linkedAt: 5 },
+        { device: 'c', linkedAt: 9 },
+      ]);
+    });
+  });
+
+  test('名前は、大文字と小文字を分ける（別の端末）', async () => {
+    await inList((list) => {
+      expect(list.link('Device', 1)).toBe(true);
+      expect(list.has('device')).toBe(false);
+      expect(list.link('device', 2)).toBe(true);
+      expect(list.list().devices.map((d) => d.device)).toStrictEqual(['Device', 'device']);
+      expect(list.unlink('DEVICE')).toBe(false);
+      expect(list.unlink('Device')).toBe(true);
+      expect(list.list().devices.map((d) => d.device)).toStrictEqual(['device']);
+    });
+  });
+
+  test('外すと、一覧から消える（その端末だけ）。無い端末を外しても、何も変わらない', async () => {
+    await inList((list, sql) => {
+      list.link('device-1', 1);
+      list.link('device-2', 2);
+      expect(list.unlink('device-1')).toBe(true);
+      expect(list.has('device-1')).toBe(false);
+      expect(list.has('device-2')).toBe(true);
+      expect(list.unlink('device-1')).toBe(false);
+      expect(list.unlink('never')).toBe(false);
+      expect(rowsIn(sql)).toStrictEqual([{ name: 'device-2', linked_at: 2 }]);
+      // 外した端末を、つなぎ直せる（つないだ時刻は、つなぎ直した時刻）。
+      expect(list.link('device-1', 7)).toBe(true);
+      expect(list.list().devices).toStrictEqual([
+        { device: 'device-2', linkedAt: 2 },
+        { device: 'device-1', linkedAt: 7 },
+      ]);
+    });
+  });
+
+  test('いっぱいなら、足さずに、false。もう一覧にある端末は、いっぱいでも、true。1つ外せば、足せる', async () => {
+    await inList((list, sql) => {
+      for (const name of ['a', 'b', 'c']) expect(list.link(name, 1)).toBe(true);
+      expect(list.link('d', 2)).toBe(false);
+      expect(list.has('d')).toBe(false);
+      expect(rowsIn(sql).map((row) => row.name)).toStrictEqual(['a', 'b', 'c']);
+      expect(list.link('b', 3)).toBe(true);
+      expect(list.list()).toStrictEqual({ devices: ['a', 'b', 'c'].map((device) => ({ device, linkedAt: 1 })), limit: 3 });
+      expect(list.unlink('a')).toBe(true);
+      expect(list.link('d', 4)).toBe(true);
+      expect(list.link('e', 5)).toBe(false);
+      expect(rowsIn(sql).map((row) => row.name)).toStrictEqual(['b', 'c', 'd']);
+    }, 3);
+  });
+
+  test('決めた数（32）まで、足せる。33 個めは、足せない', async () => {
+    await inList((list) => {
+      for (let i = 0; i < DEVICE_LIMIT; i++) expect(list.link(`device-${i}`, i), String(i)).toBe(true);
+      expect(list.link('one-more', 99)).toBe(false);
+      expect(list.list().devices).toHaveLength(DEVICE_LIMIT);
+    });
+  });
+
+  test('名前が、決めた形でなければ、足さずに、投げる（道が、先に確かめる。ここは、呼ぶ側の誤りを、止める）。見る・外すは、無いものとして答える', async () => {
+    await inList((list, sql) => {
+      for (const name of ['', '-x', '_x', 'a b', 'a/b', 'あ', 'a'.repeat(65), 'a\n']) {
+        expect(() => list.link(name, 1), JSON.stringify(name)).toThrow();
+        expect(list.has(name), JSON.stringify(name)).toBe(false);
+        expect(list.unlink(name), JSON.stringify(name)).toBe(false);
+      }
+      for (const value of [null, undefined, 1, {}, ['device-1']]) expect(() => list.link(value as never, 1), JSON.stringify(value)).toThrow();
+      expect(rowsIn(sql)).toStrictEqual([]);
+      // 形に合う、いちばん長い名前（64 文字）は、足せる。
+      expect(list.link('a'.repeat(64), 1)).toBe(true);
+    });
+  });
+
+  test('読む行・書く行の数：一覧にあるかを見るのは、1行まで（表を、端から読まない）。つなぐのは、書く行が1つ。外すのも、1つ', async () => {
+    await inList((list, _sql, probe) => {
+      for (let i = 0; i < 10; i++) list.link(`device-${i}`, i);
+      rowsOf(probe);
+      expect(list.has('device-5')).toBe(true);
+      expect(rowsOf(probe)).toStrictEqual({ read: 1, written: 0 });
+      // 無い名前は、探した所によって、0 行か、1行（どちらでも、表を、端から読んではいない）。
+      for (const name of ['nope', 'device-55', 'a']) {
+        expect(list.has(name), name).toBe(false);
+        const rows = rowsOf(probe);
+        expect(rows.read, name).toBeLessThanOrEqual(1);
+        expect(rows.written, name).toBe(0);
+      }
+      // もう一覧にある端末を、つないでも、書かない。
+      expect(list.link('device-5', 99)).toBe(true);
+      expect(rowsOf(probe)).toStrictEqual({ read: 1, written: 0 });
+      // 新しい端末：あるかを見る（1行まで）・数える（10 行）・足す（書く行が、1つ。索引の行を、別に書かない）。
+      expect(list.link('device-new', 99)).toBe(true);
+      const linked = rowsOf(probe);
+      expect(linked.written).toBe(1);
+      expect(linked.read).toBeGreaterThanOrEqual(10);
+      expect(linked.read).toBeLessThanOrEqual(11);
+      expect(list.unlink('device-new')).toBe(true);
+      const unlinked = rowsOf(probe);
+      expect(unlinked.written).toBe(1);
+      expect(unlinked.read).toBeLessThanOrEqual(2);
+      expect(list.unlink('device-new')).toBe(false);
+      const missing = rowsOf(probe);
+      expect(missing.written).toBe(0);
+      expect(missing.read).toBeLessThanOrEqual(1);
+      expect(list.list().devices).toHaveLength(10);
+      expect(rowsOf(probe)).toStrictEqual({ read: 10, written: 0 });
+    });
+  });
+});
+
+describe('表の形の版（migrate）', () => {
+  const versionOf = (sql: SqlStorage) => sql.exec<{ version: number }>('SELECT version FROM schema_version').toArray();
+  const tablesOf = (sql: SqlStorage) =>
+    sql
+      .exec<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' ORDER BY name`)
+      .toArray()
+      .map((row) => row.name);
+
+  test('版ごとの文は、決めたとおり（1：同期の台帳と、まとまり。2：つないだ端末）。もう当てた版は、書き換えない（変えたら、ここで見える）', () => {
+    expect(USER_SCHEMA).toStrictEqual([SYNC_TABLES, DEVICE_TABLES]);
+    expect(USER_SCHEMA).toStrictEqual([
+      [
+        'CREATE TABLE sync_ledger (id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL) STRICT',
+        'CREATE TABLE sync_groups (n INTEGER PRIMARY KEY, toc TEXT NOT NULL, body TEXT NOT NULL) STRICT',
+      ],
+      ['CREATE TABLE sync_devices (name TEXT PRIMARY KEY, linked_at INTEGER NOT NULL) STRICT, WITHOUT ROWID'],
+    ]);
+  });
+
+  test('新しい入れ物は、動き始めたときに、いまの版（2）まで進んでいる。表は、4つ', async () => {
+    await runInDurableObject(fresh(), (_instance, state) => {
+      expect(versionOf(state.storage.sql)).toStrictEqual([{ version: 2 }]);
+      expect(tablesOf(state.storage.sql)).toStrictEqual(['schema_version', 'sync_devices', 'sync_groups', 'sync_ledger']);
+    });
+  });
+
+  test('何回呼んでも、中身を変えない（同期の中身も、つないだ端末も）。書く行は、0', async () => {
+    const stub = fresh();
+    expect(await stub.linkDevice('device-1')).toBe(true);
+    expect((await stub.sync(bytesOf(requestOf(newDeviceMeta('device-1'))))).ok).toBe(true);
+    await runInDurableObject(stub, (_instance, state) => {
+      const sql = state.storage.sql;
+      const snapshot = () => ({
+        version: versionOf(sql),
+        ledger: sql.exec('SELECT id, body FROM sync_ledger').toArray(),
+        groups: sql.exec('SELECT n, toc, body FROM sync_groups').toArray(),
+        devices: rowsIn(sql),
+      });
+      const before = snapshot();
+      expect(before.ledger).toHaveLength(1);
+      expect(before.devices).toHaveLength(1);
+      // もう、いまの版の入れ物では、何も書かない（入れ物が動き始めるたびに、呼ぶ。書く行を、使わない）。
+      const probe: Probe = { cursors: [] };
+      migrate(watched(state.storage, probe));
+      migrate(watched(state.storage, probe));
+      expect(rowsOf(probe).written).toBe(0);
+      expect(snapshot()).toStrictEqual(before);
+    });
+  });
+
+  test('1つめの版の入れ物（同期の表だけ）は、2つめの版まで進む。同期の中身は、変わらない。つないだ端末は、空', async () => {
+    const stub = fresh();
+    expect(await stub.linkDevice('device-1')).toBe(true);
+    expect((await stub.sync(bytesOf(requestOf(newDeviceMeta('device-1'))))).ok).toBe(true);
+    await runInDurableObject(stub, (_instance, state) => {
+      const sql = state.storage.sql;
+      // 1つめの版の形に、戻す（つないだ端末の表が、まだ無い）。
+      sql.exec('DROP TABLE sync_devices');
+      sql.exec('UPDATE schema_version SET version = 1');
+      const ledger = sql.exec('SELECT id, body FROM sync_ledger').toArray();
+      expect(ledger).toHaveLength(1);
+      migrate(state.storage);
+      expect(versionOf(sql)).toStrictEqual([{ version: 2 }]);
+      expect(tablesOf(sql)).toStrictEqual(['schema_version', 'sync_devices', 'sync_groups', 'sync_ledger']);
+      expect(sql.exec('SELECT id, body FROM sync_ledger').toArray()).toStrictEqual(ledger);
+      expect(rowsIn(sql)).toStrictEqual([]);
+    });
+    // 進んだあとの入れ物は、前の版のあいだに同期していた端末の要求も、つなぐまで、受けない。
+    expect(await stub.sync(bytesOf(requestOf(newDeviceMeta('device-1'))))).toStrictEqual({ ok: false, code: 'unlinked' });
+  });
+
+  test('当てる途中で止まったら、何も当たらない（版も、進まない）。直せば、次に、当たる', async () => {
+    await runInDurableObject(fresh(), (_instance, state) => {
+      const sql = state.storage.sql;
+      const broken = [...USER_SCHEMA, ['CREATE TABLE extra_one (id INTEGER PRIMARY KEY) STRICT', 'CREATE TABLE extra_one (id INTEGER PRIMARY KEY) STRICT']];
+      expect(() => migrate(state.storage, broken)).toThrow();
+      expect(versionOf(sql)).toStrictEqual([{ version: 2 }]);
+      expect(tablesOf(sql)).not.toContain('extra_one');
+      const fixed = [...USER_SCHEMA, ['CREATE TABLE extra_one (id INTEGER PRIMARY KEY) STRICT'], ['CREATE TABLE extra_two (id INTEGER PRIMARY KEY) STRICT']];
+      migrate(state.storage, fixed);
+      expect(versionOf(sql)).toStrictEqual([{ version: 4 }]);
+      expect(tablesOf(sql)).toStrictEqual(['extra_one', 'extra_two', 'schema_version', 'sync_devices', 'sync_groups', 'sync_ledger']);
+      // 入れ物の版のほうが、新しいとき（前の版のコードが、動いた）：何もしない（投げない・版を、戻さない）。
+      migrate(state.storage);
+      expect(versionOf(sql)).toStrictEqual([{ version: 4 }]);
+    });
+  });
+});
+
+/** 入れ物に渡す本文（受け口が読んだままの、バイト）。 */
+const bytesOf = (value: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(value));
+
+describe('入れ物の口（UserStore）：つなぐ・外す・一覧と、同期の要求の確かめ', () => {
+  type Stub = ReturnType<typeof fresh>;
+  const UNLINKED = { ok: false, code: 'unlinked' };
+  const answerOf = (reply: SyncReply): SyncResponse => {
+    if (!reply.ok) throw new Error(`refused: ${reply.code}`);
+    return syncResponseSchema.parse(JSON.parse(reply.text));
+  };
+  /** 模型の端末で、1往復する（要求を作る → 入れ物 → 答えを当てる）。 */
+  async function exchange(stub: Stub, device: MemoryDevice): Promise<{ device: MemoryDevice; response: SyncResponse }> {
+    const out = outgoing(SYNC_KINDS, device);
+    const response = answerOf(await stub.sync(bytesOf(out.request)));
+    return { device: incoming(SYNC_KINDS, out.device, out.request, response), response };
+  }
+  const marksOf = (device: MemoryDevice) => device.items.get(`firstTimes/${FIRST_TIMES_ID}`)?.value;
+  /** 同期の表（台帳と、まとまり）の行の数。 */
+  const syncRows = (stub: Stub) =>
+    runInDurableObject(stub, (_instance, state) => ({
+      ledger: state.storage.sql.exec<{ n: number }>('SELECT count(*) AS n FROM sync_ledger').one().n,
+      groups: state.storage.sql.exec<{ n: number }>('SELECT count(*) AS n FROM sync_groups').one().n,
+    }));
+
+  test('つなぐ・一覧・外す。つないだ時刻は、入れ物の時計', async () => {
+    const stub = fresh();
+    expect(await stub.listDevices()).toStrictEqual({ devices: [], limit: DEVICE_LIMIT });
+    const before = Date.now();
+    expect(await stub.linkDevice('device-1')).toBe(true);
+    const after = Date.now();
+    const listed = await stub.listDevices();
+    expect(listed.devices.map((d) => d.device)).toStrictEqual(['device-1']);
+    expect(listed.devices[0]?.linkedAt).toBeGreaterThanOrEqual(before);
+    expect(listed.devices[0]?.linkedAt).toBeLessThanOrEqual(after);
+    expect(await stub.unlinkDevice('device-1')).toBe(true);
+    expect(await stub.unlinkDevice('device-1')).toBe(false);
+    expect(await stub.listDevices()).toStrictEqual({ devices: [], limit: DEVICE_LIMIT });
+  });
+
+  test('一覧は、入れ物ごと（ほかの人の入れ物で、つないでも、こちらには、入らない）', async () => {
+    const [one, two] = [fresh(), fresh()];
+    expect(await one.linkDevice('device-1')).toBe(true);
+    expect((await two.listDevices()).devices).toStrictEqual([]);
+    expect(await two.sync(bytesOf(requestOf(newDeviceMeta('device-1'))))).toStrictEqual(UNLINKED);
+    expect((await one.sync(bytesOf(requestOf(newDeviceMeta('device-1'))))).ok).toBe(true);
+  });
+
+  test('つないでいない端末の要求は、unlinked。同期の表には、何も作らない・一覧にも、足さない。つなぐと、受ける', async () => {
+    const stub = fresh();
+    const request = bytesOf(requestOf(newDeviceMeta('device-1')));
+    expect(await stub.sync(request)).toStrictEqual(UNLINKED);
+    // 変更を載せた要求も、同じ（入らない）。
+    const push = outgoing(SYNC_KINDS, edit(SYNC_KINDS, newMemoryDevice('device-1'), 'firstTimes', FIRST_TIMES_ID, { marks: ['tour.done'] })).request;
+    expect(push.changes).toHaveLength(1);
+    expect(await stub.sync(bytesOf(push))).toStrictEqual(UNLINKED);
+    expect(await syncRows(stub)).toStrictEqual({ ledger: 0, groups: 0 });
+    expect((await stub.listDevices()).devices).toStrictEqual([]);
+    // ほかの端末を、つないでも、その端末は、つながらない。
+    expect(await stub.linkDevice('device-2')).toBe(true);
+    expect(await stub.sync(request)).toStrictEqual(UNLINKED);
+    expect(await syncRows(stub)).toStrictEqual({ ledger: 0, groups: 0 });
+    // つなぐと、受ける（始めの要求で、台帳の行が、できる）。
+    expect(await stub.linkDevice('device-1')).toBe(true);
+    expect(answerOf(await stub.sync(request))).toMatchObject({ status: 'ok', cursor: 0, rows: [] });
+    expect(await syncRows(stub)).toStrictEqual({ ledger: 1, groups: 0 });
+    expect(answerOf(await stub.sync(bytesOf(push)))).toMatchObject({ status: 'ok', cursor: 1, results: [{ outcome: 'applied' }] });
+  });
+
+  test('読めない・形に合わない要求は、つないでいなくても、bad-request（端末の名前を、読めない）。形に合えば、版が違っても、unlinked が先', async () => {
+    const stub = fresh();
+    const BAD = { ok: false, code: 'bad-request' };
+    expect(await stub.sync(bytesOf({ nope: true }))).toStrictEqual(BAD);
+    expect(await stub.sync(bytesOf({ ...requestOf(newDeviceMeta('device-1')), device: '-bad name' }))).toStrictEqual(BAD);
+    expect(await stub.sync(new Uint8Array(0))).toStrictEqual(BAD);
+    const old = { ...requestOf(newDeviceMeta('device-1')), format: 0 };
+    expect(await stub.sync(bytesOf(old))).toStrictEqual(UNLINKED);
+    expect(await syncRows(stub)).toStrictEqual({ ledger: 0, groups: 0 });
+    expect(await stub.linkDevice('device-1')).toBe(true);
+    expect(answerOf(await stub.sync(bytesOf(old)))).toStrictEqual({ status: 'reload' });
+  });
+
+  test('外した端末の、次の要求は、unlinked。サーバーの写しは、残る（ほかの端末は、そのまま、受け取れる）。つなぎ直すと、また、受ける', async () => {
+    const stub = fresh();
+    for (const device of ['device-a', 'device-b']) expect(await stub.linkDevice(device)).toBe(true);
+    let a = edit(SYNC_KINDS, newMemoryDevice('device-a'), 'firstTimes', FIRST_TIMES_ID, { marks: ['tour.done'] });
+    a = (await exchange(stub, a)).device;
+    const before = await syncRows(stub);
+    expect(before).toStrictEqual({ ledger: 1, groups: 1 });
+    expect(await stub.unlinkDevice('device-a')).toBe(true);
+    // 外した端末：受け取りに行くだけの要求も、変更を載せた要求も、断る。写しは、変わらない。
+    expect(await stub.sync(bytesOf(outgoing(SYNC_KINDS, a).request))).toStrictEqual(UNLINKED);
+    const more = outgoing(SYNC_KINDS, edit(SYNC_KINDS, a, 'firstTimes', FIRST_TIMES_ID, { marks: ['tour.done', 'tour.second'] }));
+    expect(await stub.sync(bytesOf(more.request))).toStrictEqual(UNLINKED);
+    expect(await syncRows(stub)).toStrictEqual(before);
+    // つないだままの端末は、外した端末が書いた1件を、受け取れる。
+    const b = (await exchange(stub, newMemoryDevice('device-b'))).device;
+    expect(marksOf(b)).toStrictEqual({ marks: ['tour.done'] });
+    // 全部の端末を外しても、写しは、残る。新しい端末を、つなげば、受け取れる。
+    expect(await stub.unlinkDevice('device-b')).toBe(true);
+    expect((await stub.listDevices()).devices).toStrictEqual([]);
+    expect(await syncRows(stub)).toStrictEqual(before);
+    expect(await stub.linkDevice('device-c')).toBe(true);
+    expect(marksOf((await exchange(stub, newMemoryDevice('device-c'))).device)).toStrictEqual({ marks: ['tour.done'] });
+    // 外した端末を、つなぎ直すと、断られていた変更が、入る。
+    expect(await stub.linkDevice('device-a')).toBe(true);
+    expect(answerOf(await stub.sync(bytesOf(more.request)))).toMatchObject({ status: 'ok', cursor: 2, results: [{ outcome: 'applied' }] });
+  });
+
+  test('つないだ端末の要求1つで、一覧を読むのは、1行（受け取るだけの要求は、何も書かない）', async () => {
+    const stub = fresh();
+    for (let i = 0; i < 5; i++) expect(await stub.linkDevice(`device-${i}`)).toBe(true);
+    const request = bytesOf(requestOf(newDeviceMeta('device-3')));
+    expect((await stub.sync(request)).ok).toBe(true);
+    // 本物の入れ物の、SQL の口を包んで、読んだ行・書いた行を数える（入れ物は、同じ口を、持ち続けている）。
+    const cursors: { rowsRead: number; rowsWritten: number; query: string }[] = [];
+    await runInDurableObject(stub, (_instance, state) => {
+      const real = state.storage.sql.exec.bind(state.storage.sql);
+      state.storage.sql.exec = ((query: string, ...bindings: unknown[]) => {
+        const cursor = real(query, ...bindings);
+        cursors.push(Object.assign(cursor, { query }));
+        return cursor;
+      }) as typeof state.storage.sql.exec;
+    });
+    expect((await stub.sync(request)).ok).toBe(true);
+    await runInDurableObject(stub, (_instance, state) => {
+      Reflect.deleteProperty(state.storage.sql, 'exec');
+    });
+    const devices = cursors.filter((cursor) => cursor.query.includes('sync_devices'));
+    expect(devices.map((cursor) => [cursor.rowsRead, cursor.rowsWritten])).toStrictEqual([[1, 0]]);
+    expect(cursors.reduce((sum, cursor) => sum + cursor.rowsWritten, 0)).toBe(0);
+    // つないでいない端末の要求は、一覧を見る文だけ（同期の表を、読まない）。
+    cursors.length = 0;
+    await runInDurableObject(stub, (_instance, state) => {
+      const real = state.storage.sql.exec.bind(state.storage.sql);
+      state.storage.sql.exec = ((query: string, ...bindings: unknown[]) => {
+        const cursor = real(query, ...bindings);
+        cursors.push(Object.assign(cursor, { query }));
+        return cursor;
+      }) as typeof state.storage.sql.exec;
+    });
+    expect(await stub.sync(bytesOf(requestOf(newDeviceMeta('stranger'))))).toStrictEqual(UNLINKED);
+    await runInDurableObject(stub, (_instance, state) => {
+      Reflect.deleteProperty(state.storage.sql, 'exec');
+    });
+    expect(cursors.map((cursor) => cursor.query)).toStrictEqual(['SELECT 1 FROM sync_devices WHERE name = ?']);
+    expect(cursors[0]?.rowsRead).toBeLessThanOrEqual(1);
+    expect(cursors[0]?.rowsWritten).toBe(0);
+  });
+
+  test('中で落ちたら、届くのは、決まった文の例外だけ。記録には、種類の名前と、位置だけ（つなぐ・外す・一覧・同期の確かめ）', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const stub = fresh();
+    expect(await stub.linkDevice('device-1')).toBe(true);
+    const SECRET = 'ここの文字は、どこにも出ない';
+    // 本物の入れ物の、SQL の口を、投げるものに差し替える。
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec = () => {
+        throw new TypeError(SECRET);
+      };
+    });
+    const thrown = async (run: () => Promise<unknown>): Promise<unknown> => {
+      try {
+        await run();
+      } catch (error) {
+        return error;
+      }
+      return null;
+    };
+    const calls: readonly (() => Promise<unknown>)[] = [
+      () => stub.linkDevice('device-2'),
+      () => stub.unlinkDevice('device-1'),
+      () => stub.listDevices(),
+      () => stub.sync(bytesOf(requestOf(newDeviceMeta('device-1')))),
+    ];
+    for (const [index, call] of calls.entries()) {
+      const error = await thrown(call);
+      if (!(error instanceof Error)) throw new Error(`not thrown: ${index}`);
+      expect(error.message, String(index)).toBe('failed');
+      expect(String(error.stack), String(index)).not.toContain(SECRET);
+    }
+    expect(logged.mock.calls.map((call) => call.slice(0, 2))).toStrictEqual(calls.map(() => ['user store failed', 'TypeError']));
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(SECRET);
+    for (const call of logged.mock.calls) expect(call.slice(2).some((position) => /user\/devices\.ts:\d+:\d+$/.test(String(position)))).toBe(true);
+    // 差し替えを外すと、同じ入れ物が、また答える。落ちた呼び出しは、何も変えていない。
+    await runInDurableObject(stub, (_instance, state) => {
+      Reflect.deleteProperty(state.storage.sql, 'exec');
+    });
+    expect((await stub.listDevices()).devices.map((d) => d.device)).toStrictEqual(['device-1']);
+  });
+
+  test('形に合わない名前で、入れ物を、じかに呼んだら（道を通さない、呼ぶ側の誤り）、足さずに、決まった文の例外', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const stub = fresh();
+    let error: unknown = null;
+    try {
+      await stub.linkDevice('-bad name');
+    } catch (thrown) {
+      error = thrown;
+    }
+    expect(error).toMatchObject({ message: 'failed' });
+    expect(logged.mock.calls.map((call) => call.slice(0, 2))).toStrictEqual([['user store failed', 'ZodError']]);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('-bad name');
+    expect((await stub.listDevices()).devices).toStrictEqual([]);
+  });
+});
