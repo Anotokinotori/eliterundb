@@ -32,10 +32,13 @@ const N = (id: string, over: Partial<Note> = {}): Note => ({ id, title: 't', bod
 
 // ---- にせの、タブのあいだの知らせ（つなぎの様子） ----
 
-/** 同じ保存を開いている、ほかのタブにだけ届く知らせ（自分には届かない。届くのは、あとで）。 */
+/**
+ * 同じ保存を開いている、ほかのタブにだけ届く知らせ（自分には届かない。届くのは、あとで）。
+ * 本物（`channelLinkBell`）と同じく、知らせられるのは、聞いているあいだだけ（聞くのを、やめたあと・聞き始める前の知らせは、出ない）。
+ */
 class FakeLinkHall {
   readonly #ears = new Set<{ readonly bell: LinkBell; readonly heard: (news: LinkNews) => void }>();
-  /** 知らせたもの（知らせた順）。 */
+  /** 知らせたもの（知らせた順。出なかった知らせは、入らない）。 */
   readonly told: LinkNews[] = [];
   /** まだ届いていない知らせの数。 */
   flying = 0;
@@ -45,8 +48,11 @@ class FakeLinkHall {
   }
 
   bell(): LinkBell {
+    /** この鈴の耳（聞いているあいだだけ、ある）。 */
+    let mine: object | null = null;
     const bell: LinkBell = {
       tell: (news) => {
+        if (mine === null) return;
         this.told.push(news);
         for (const ear of this.#ears) {
           if (ear.bell === bell) continue;
@@ -60,8 +66,10 @@ class FakeLinkHall {
       listen: (heard) => {
         const ear = { bell, heard };
         this.#ears.add(ear);
+        mine = ear;
         return () => {
           this.#ears.delete(ear);
+          if (mine === ear) mine = null;
         };
       },
     };
@@ -1541,21 +1549,26 @@ describe('回す仕掛けを、にせものに替えて見る（回す仕掛け�
     readonly store: DeviceStore;
     readonly runner: StubRunner;
     readonly sync: DeviceSync;
-    /** つなぎが呼ぶ、入れ物の口（覚えを読む・つないだ、と覚える）が済むのを、待たせる門。 */
-    readonly gates: { readonly link: Latch; readonly linkAs: Latch };
+    /** つなぎが呼ぶ、入れ物の口（覚えを読む・つないだ、と覚える・保存の名前を決める）が済むのを、待たせる門。 */
+    readonly gates: { readonly link: Latch; readonly linkAs: Latch; readonly name: Latch };
   }
   const opened: Bare[] = [];
   /**
    * 保存の知らせ（displaced）を、つなぎに、つながない形で、組む（保存は、閉じない。使えなくなった、と言われたあとの、
-   * つなぎの動きだけを見る）。つなぎに渡す入れ物は、`link`・`linkAs` が、本物の読み書きが済んでから、門を通る
+   * つなぎの動きだけを見る）。つなぎに渡す入れ物は、`link`・`linkAs`・`name` が、本物の読み書きが済んでから、門を通る
    * （読み書きは済んだが、つなぎの続きが、まだ走っていない所を、作れる）。
+   * 本物の組み立て（assemble.ts）は、片付けるときに、保存も閉じる。保存が閉じたあとの動きは、assemble.test.ts が見る。
    */
   function bare(cloud: Cloud, clock: FakeClock, factory: InstanceType<typeof IDBFactory>, links: FakeLinkHall): Bare {
     const db = new LocalDb('test', { indexedDB: factory, IDBKeyRange });
     const store = new DeviceStore(db, { kinds: TEST_KINDS });
-    const gates = { link: new Latch(), linkAs: new Latch() };
+    const gates = { link: new Latch(), linkAs: new Latch(), name: new Latch() };
     const slow: DeviceSyncParts['store'] = {
-      name: () => store.name(),
+      name: async () => {
+        const name = await store.name();
+        await gates.name.pass();
+        return name;
+      },
       link: async () => {
         const link = await store.link();
         await gates.link.pass();
@@ -1715,7 +1728,10 @@ describe('回す仕掛けを、にせものに替えて見る（回す仕掛け�
     const { runner, sync, gates } = bare(new Cloud(clock), clock, new IDBFactory(), links);
     expect(await sync.connect()).toEqual({ type: 'linked' });
     gates.link.arm();
-    links.bell().tell('changed');
+    // ほかのタブ（聞いている）が、知らせる。
+    const other = links.bell();
+    other.listen(() => {});
+    other.tell('changed');
     await gates.link.come();
     end(sync);
     gates.link.open();
@@ -1736,6 +1752,24 @@ describe('回す仕掛けを、にせものに替えて見る（回す仕掛け�
     await wait();
     expect(cloud.routes()).toEqual([SESSION]);
     expect(await db.ledger.count()).toBe(0);
+    expect(await store.link()).toBeNull();
+    expect(runner.calls).toEqual(['stop']);
+  });
+
+  it.each(ENDS)('保存の名前を決めているあいだに、%s、つなぐ道を、呼ばない（failed。決めた名前は、保存に残る）', async (_name, end) => {
+    const clock = new FakeClock(START);
+    const cloud = new Cloud(clock);
+    const { db, store, runner, sync, gates } = bare(cloud, clock, new IDBFactory(), new FakeLinkHall());
+    gates.name.arm();
+    const connecting = sync.connect();
+    await gates.name.come();
+    end(sync);
+    gates.name.open();
+    expect(await connecting).toEqual({ type: 'failed' });
+    await wait();
+    expect(cloud.routes()).toEqual([SESSION]);
+    expect(cloud.linked('account-1')).toEqual([]);
+    expect(await db.ledger.count()).toBe(1);
     expect(await store.link()).toBeNull();
     expect(runner.calls).toEqual(['stop']);
   });
@@ -1787,7 +1821,10 @@ describe('回す仕掛けを、にせものに替えて見る（回す仕掛け�
     expect(cloud.linked('account-1')).toHaveLength(1);
   });
 
-  it('外す道を待っているあいだに、このタブを片付けても、外す道が通ったら、外した、と覚える（回し直さない。次に開いたタブも、回し始めない）', async () => {
+  // 外す道が通ったあとは、見直さずに、覚えを書きに行く。ここは、つなぎだけを片付けて、保存を、開いたままにした形
+  // （本物の組み立てでは、起きない。組み立ての片付けは、保存も閉じるので、書けずに、failed になる：assemble.test.ts）。
+  // 片付けたあとの知らせは、出ない（通り道は、聞くのを、やめたときに、閉じている）。
+  it('外す道を待っているあいだに、つなぎだけを片付けて、保存が、開いたままなら、外す道が通ったあと、外した、と覚える（回し直さない。知らせは、出ない）', async () => {
     const clock = new FakeClock(START);
     const cloud = new Cloud(clock);
     const factory = new IDBFactory();
@@ -1805,7 +1842,7 @@ describe('回す仕掛けを、にせものに替えて見る（回す仕掛け�
     expect(cloud.linked('account-1')).toEqual([]);
     expect(await store.link()).toEqual({ account: 'account-1', phase: 'off' });
     expect(runner.calls).toEqual(['stop', 'stop']);
-    expect(links.told).toEqual(['changed', 'changed']);
+    expect(links.told).toEqual(['changed']);
     const next = bare(cloud, clock, factory, links);
     await next.sync.open();
     expect(next.runner.calls).toEqual(['stop']);

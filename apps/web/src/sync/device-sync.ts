@@ -256,6 +256,8 @@ export class DeviceSync {
         if (this.#unusable()) return FAILED;
         // 保存の名前は、ここで、初めて決まる（つなぐ道に渡すので）。
         const device = await this.#store.name();
+        // 名前を決めているあいだに、このタブが閉じた・保存が、使えなくなった。つなぐ道を、呼ばない（決めた名前は、保存に残る）。
+        if (this.#unusable()) return FAILED;
         const reply = await ask(() => this.#client.api.sync.devices.link.$post({ json: { device } }));
         if (reply.type !== 'ok') return troubleOf(reply);
         const linked = flagOf(reply.body, 'linked');
@@ -492,8 +494,11 @@ export class DeviceSync {
       const reply = await ask(() => this.#client.api.sync.devices.unlink.$post({ json: { device } }));
       if (reply.type !== 'ok') return troubleOf(reply);
       if (flagOf(reply.body, 'unlinked') === null) return FAILED;
-      // 外す道は、通った。そのあいだに、使えなくなっていても、外した、と覚えて、ほかのタブに知らせる
-      // （覚えないと、次に開いたタブが、回し始めて、つながれていない、と断られ、外された、と覚える）。
+      // 外す道は、通った。ここでは、見直さずに、覚えを書きに行く（道を呼ぶ・回し始める・消す、のどれでもない）。
+      // - 保存が、開いていれば、外した、と覚える。
+      // - 待っているあいだに、保存が閉じていたら（組み立ての片付けは、保存も閉じる。使えなくなったときも、閉じている）、
+      //   書けずに、投げて、`failed`。覚えは、つないだままで、サーバーの行は、もう無い。ほかのタブにも、知らせない。
+      //   次に開いたタブは、要求を1つ出して、つながれていない、と断られ、外された、と覚える（DK-0078 の「止めないもの」）。
       await this.#store.unlinkHere();
       stopped = null;
       this.#link = { account: before.account, phase: 'off' };

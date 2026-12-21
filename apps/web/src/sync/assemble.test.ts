@@ -6,7 +6,7 @@ import { LOCAL_DB_NAME, LocalDb } from '../store/db.ts';
 import { DeviceStore } from '../store/sync-store.ts';
 import { assembleDevice, type AssembleOptions, type Device } from './assemble.ts';
 import { HALT_RETRY_MS } from './device-sync.ts';
-import { Cloud, FakeClock, LINK, SESSION, SYNC, tick } from './fakes.ts';
+import { Cloud, FakeClock, LINK, SESSION, SYNC, UNLINK, tick } from './fakes.ts';
 import { RUNNER_TIMING } from './runner.ts';
 
 // 本物の部品の組み立て（assemble.ts。DK-0078）の試験。部品そのものの動きは、それぞれの試験が見る。ここは、つなぎ方を見る。
@@ -49,6 +49,17 @@ interface Bench {
 }
 
 const made: Device[] = [];
+
+/** 同じ保存を、1つ新しい版で開く、新しい版のコードの代わり（開くと、前の版のタブの保存が、使えなくなる）。 */
+function newerCode(name: string, factory: InstanceType<typeof IDBFactory>): LocalDb {
+  class Upgraded extends LocalDb {
+    constructor() {
+      super(name, { indexedDB: factory, IDBKeyRange });
+      this.version(5).stores({ extra: 'k' });
+    }
+  }
+  return new Upgraded();
+}
 
 function bench(): Bench {
   const clock = new FakeClock(START);
@@ -201,16 +212,94 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     const { device } = tab();
     expect(await device.sync.connect()).toEqual({ type: 'linked' });
     await advance();
-    class Upgraded extends LocalDb {
-      constructor() {
-        super(name, { indexedDB: factory, IDBKeyRange });
-        this.version(5).stores({ extra: 'k' });
-      }
-    }
-    const upgraded = new Upgraded();
+    const upgraded = newerCode(name, factory);
     try {
       await upgraded.open();
       await advance();
+      expect(device.sync.status()).toEqual({ link: 'on', account: 'account-1', sync: { state: 'stopped' }, displaced: 'upgraded' });
+    } finally {
+      upgraded.close();
+    }
+  });
+
+  // 外す道が通ったあと、覚えを書く前に、保存が閉じた（止めていないもの。DK-0078）。つなぎは、見直さずに、覚えを書きに行くが、
+  // 本物の組み立てでは、片付けたときも・保存が使えなくなったときも、保存が閉じているので、書けない。
+  it('外す道を待っているあいだに、片付けると（保存も、閉じる）、外す道が通っても、外した、と覚えられない（failed。覚えは、つないだまま）。読み込み直すと、要求を1つ出して、外された、になる', async () => {
+    const { cloud, tab, advance } = bench();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { device } = tab();
+    await device.sync.open();
+    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    await advance();
+    const gate = cloud.hold(UNLINK);
+    const leaving = device.sync.disconnect();
+    while (!gate.reached) await tick();
+    device.close();
+    gate.open();
+    expect(await leaving).toEqual({ type: 'failed' });
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ name: 'DatabaseClosedError' }));
+    // サーバーの行は、もう無い。
+    expect(cloud.linked('account-1')).toEqual([]);
+    // 読み込み直したタブ：覚えは、つないだまま。回し始めて、つながれていない、と断られ、外された、と覚える（勝手には、つなぎ直さない）。
+    const before = cloud.calls.length;
+    const next = tab();
+    await next.device.sync.open();
+    expect(next.device.sync.status()).toMatchObject({ link: 'on', account: 'account-1' });
+    await advance(DAY);
+    expect(cloud.routes().slice(before)).toEqual([SYNC]);
+    expect(next.device.sync.status()).toEqual({ link: 'cut', account: 'account-1', sync: { state: 'stopped' }, displaced: null });
+  });
+
+  it('そのとき、開いたままの、ほかのタブには、知らせが届かない（つないだまま）。次の同期の要求で、外された、になる', async () => {
+    const { cloud, tab, advance } = bench();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { device } = tab();
+    const other = tab();
+    await device.sync.open();
+    await other.device.sync.open();
+    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    for (let spins = 0; other.device.sync.status().link !== 'on'; spins++) {
+      if (spins > 5_000) throw new Error('届かない');
+      await advance();
+    }
+    const gate = cloud.hold(UNLINK);
+    const leaving = device.sync.disconnect();
+    while (!gate.reached) await tick();
+    device.close();
+    gate.open();
+    expect(await leaving).toEqual({ type: 'failed' });
+    expect(cloud.linked('account-1')).toEqual([]);
+    await advance();
+    expect(other.device.sync.status()).toMatchObject({ link: 'on', displaced: null });
+    await other.device.records.markOnce('tour.done');
+    await advance(RUNNER_TIMING.pokeDelayMs);
+    expect(other.device.sync.status()).toEqual({ link: 'cut', account: 'account-1', sync: { state: 'stopped' }, displaced: null });
+    // 手元には、残っている（届いていない）。
+    expect(await other.device.store.unsent()).toBe(1);
+    expect(cloud.stored('account-1')).toEqual({});
+  });
+
+  it('外す道を待っているあいだに、保存が、使えなくなると（新しい版のコードが、版を上げた）、外す道が通っても、外した、と覚えられない（failed。覚えは、つないだまま）', async () => {
+    const { cloud, factory, name, tab, advance } = bench();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { device } = tab();
+    await device.sync.open();
+    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    await advance();
+    const gate = cloud.hold(UNLINK);
+    const leaving = device.sync.disconnect();
+    while (!gate.reached) await tick();
+    const upgraded = newerCode(name, factory);
+    try {
+      await upgraded.open();
+      await advance();
+      expect(device.sync.status().displaced).toBe('upgraded');
+      gate.open();
+      expect(await leaving).toEqual({ type: 'failed' });
+      expect(error).toHaveBeenCalledWith(expect.objectContaining({ name: 'DatabaseClosedError' }));
+      expect(cloud.linked('account-1')).toEqual([]);
+      expect(await new DeviceStore(upgraded).link()).toEqual({ account: 'account-1', phase: 'on' });
+      // 回し直さない。様子の覚えも、つないだまま（読み込み直しの案内に、切り替わっている）。
       expect(device.sync.status()).toEqual({ link: 'on', account: 'account-1', sync: { state: 'stopped' }, displaced: 'upgraded' });
     } finally {
       upgraded.close();
