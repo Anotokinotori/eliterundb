@@ -9,6 +9,8 @@
 // - 変わらない台帳は、書き直さない。手元で書くときと、全部の1件を回すときは、変わらない1件を、書き直さない
 //   （答えに出てきた1件は、変わらなくても、書く）。
 // - この保存の名前は、台帳を作るときに、1回だけ決める（送りの番号と、同じ行に持つ。DK-0054）。保存が消えて、作り直されたら、新しい名前になる。
+// - 同期を選んだことの覚え（だれの写しに、つないだか・今、つないであるか。DK-0078）も、ここが、読み書きする。
+//   だれの写しかは、一度決めたら、付け替えない（書く口が、どれも、同じ書き込みの中で、今の値を見てから書く）。
 // - ごみ箱・退避・知らせは、入った順に、表へ足す。保存量の上限・画面が古い・答えが読めない、は保存せず、呼んだ側に返す。
 // 通信・やりとりするタブを1つにする仕掛け（`../sync/runner.ts`。DK-0058）・画面は、ここの外。
 import {
@@ -37,10 +39,12 @@ import {
 import type { EntityTable } from 'dexie';
 import {
   LEDGER,
+  LINK,
   STATE,
   fromRow,
   toRow,
   type ItemKey,
+  type LinkRow,
   type LocalDb,
   type NoticeRow,
   type StashRow,
@@ -73,6 +77,13 @@ export interface Received {
 export type SyncState = Omit<StateRow, 'name'>;
 
 const NO_STATE: SyncState = { syncedAt: null, held: null };
+
+/**
+ * 同期を選んだことの覚え（DK-0078）。保存に持つので、どのタブで読んでも、読み込み直しても、同じ。
+ * - `account`：だれの写しに、つないだか（アカウントの番号）。
+ * - `phase`：`on` つないである・`off` 本人が、この端末を外した・`cut` サーバーに、つながれていない、と断られた。
+ */
+export type Link = Omit<LinkRow, 'name'>;
 
 /**
  * ごみ箱・退避・知らせを、残す期間と、行の数（表ごと。DK-0060。どちらも、根拠の無い決め）。
@@ -392,6 +403,66 @@ export class DeviceStore {
     });
   }
 
+  /**
+   * この保存の名前（同期の要求の `device`。つなぐ道・外す道に渡す。DK-0077）。台帳が無ければ、名前を決めて、作ってから返す
+   * （同期を選ぶ前の保存は、名前を持たない。呼ぶのは、本人が、同期を選んだあと）。
+   */
+  async name(): Promise<string> {
+    const db = this.#db;
+    return db.transaction('rw', db.ledger, async () => (await this.#ledger()).device);
+  }
+
+  /** 同期を選んだことの覚えを、読む。まだ、一度も、つないでいなければ、null。 */
+  async link(): Promise<Link | null> {
+    const row = await this.#db.link.get(LINK);
+    return row === undefined ? null : { account: row.account, phase: row.phase };
+  }
+
+  /**
+   * つないだ、と覚える（つなぐ道が、うまくいったあとで、呼ぶ）。`account` は、つないだ先のアカウントの番号。
+   * この保存が、もう、別のアカウントの写しに、つないだことがあれば、書かずに、偽を返す（付け替えない）。
+   * 前の回の待ち（決まった時刻までの待ち）は、消す（つないだ直後の1回りを、待たせない）。
+   */
+  async linkAs(account: string): Promise<boolean> {
+    const db = this.#db;
+    return db.transaction('rw', [db.link, db.state], async () => {
+      const before = await this.link();
+      if (before !== null && before.account !== account) return false;
+      await db.link.put({ name: LINK, account, phase: 'on' });
+      const state = await this.state();
+      if (state.held !== null) await db.state.put({ name: STATE, ...state, held: null });
+      return true;
+    });
+  }
+
+  /**
+   * 本人が、この端末を外した、と覚える（つないだ先は、そのまま覚えておく）。一度も、つないでいなければ、何もしない。
+   * 回す仕掛けの覚え（最後に済んだ時刻・待ち）も、消す（外したあとに、前の時刻と待ちを、残さない）。
+   */
+  async unlinkHere(): Promise<void> {
+    const db = this.#db;
+    await db.transaction('rw', [db.link, db.state], async () => {
+      const before = await this.link();
+      if (before === null) return;
+      await db.link.put({ name: LINK, account: before.account, phase: 'off' });
+      await db.state.delete(STATE);
+    });
+  }
+
+  /**
+   * サーバーに、つながれていない、と断られた、と覚える。つないである（`on`）ときだけ、書き換えて、真を返す
+   * （本人が外したあと・もう覚えたあとは、何もしない）。
+   */
+  async cutOff(): Promise<boolean> {
+    const db = this.#db;
+    return db.transaction('rw', db.link, async () => {
+      const before = await this.link();
+      if (before === null || before.phase !== 'on') return false;
+      await db.link.put({ name: LINK, account: before.account, phase: 'cut' });
+      return true;
+    });
+  }
+
   /** 回す仕掛けの覚えを、読む（まだ無ければ、どちらも null）。 */
   async state(): Promise<SyncState> {
     const row = await this.#db.state.get(STATE);
@@ -419,15 +490,19 @@ export class DeviceStore {
   /**
    * 次の要求を作る。返事を受けていない送りがあれば、同じ送りを、もう一度出す。
    * `push` が偽なら、新しい送りは、作らない（受け取るだけの要求。返事を受けていない送りは、載る）。
+   * 大きすぎて、送らない1件（`buildOutbox` の `barred`）には、断られた印を付けて、知らせを足す（`now` は、知らせに入れる時刻。
+   * 渡さなければ、今）。その1件は、本人が直すまで、送らない（サーバーが、大きすぎる、と断ったときと、同じ）。
    */
-  async outgoing(push = true): Promise<SyncRequest> {
+  async outgoing(push = true, now: number = Date.now()): Promise<SyncRequest> {
     const db = this.#db;
-    return db.transaction('rw', [db.ledger, db.items], async () => {
+    return db.transaction('rw', [db.ledger, db.items, db.notices], async () => {
       const meta = await this.#ledger();
       if (!push) return requestOf(meta);
       const dirty = (await db.items.where('unsent').equals(1).toArray()).map(fromRow);
       const built = buildOutbox(this.#kinds, meta, dirty);
       await this.#save(built.drop.map((item) => [itemKey(item.kind, item.id), null] as const));
+      await this.#save(built.barred.map((step) => [itemKey(step.item.kind, step.item.id), step.item] as const));
+      await this.#keep(built.barred.flatMap((step) => step.effects), now, []);
       if (built.meta !== meta) await this.#writeMeta(built.meta);
       return requestOf(built.meta);
     });

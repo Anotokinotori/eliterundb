@@ -7,6 +7,7 @@ import {
   outgoing as modelOutgoing,
   readRequest,
   serve,
+  SYNC_LIMITS,
   type JsonObject,
   type MemoryServer,
   type SyncQuota,
@@ -17,14 +18,13 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LEDGER, LocalDb } from '../store/db.ts';
 import { DeviceStore, type SyncState } from '../store/sync-store.ts';
+import { FakeClock, FakeHall, FakeLocks, tick } from './fakes.ts';
 import {
   RUNNER_TIMING,
   SyncRunner,
   channelBell,
   systemClock,
   webLocksHold,
-  type Bell,
-  type Clock,
   type Hold,
   type Reply,
   type SyncStatus,
@@ -40,206 +40,8 @@ const T = RUNNER_TIMING;
 const START = 1_800_000_000_000;
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
-/** `setTimeout` が、そのまま待てる、いちばん長い待ち（これより長い・負・数でない待ちは、すぐに走る）。 */
-const TIMEOUT_MAX = 2 ** 31 - 1;
 
 const N = (id: string, over: Partial<Note> = {}): Note => ({ id, title: 't', body: 'b', tags: [], ...over });
-
-/** ほかの仕事（IndexedDB の作り物の手順・タブのあいだの知らせ）に、1回、順番を回す。 */
-const tick = async (): Promise<void> =>
-  new Promise((resolve) => {
-    setImmediate(resolve);
-  });
-
-// ---- にせの時計 ----
-
-interface Task {
-  readonly at: number;
-  readonly order: number;
-  readonly run: () => void;
-  live: boolean;
-}
-
-/** にせの時計。時刻を進めるのは、`Rig.advance` だけ。 */
-class FakeClock implements Clock {
-  #now: number;
-  #order = 0;
-  #tasks: Task[] = [];
-  /** 渡された、待てない待ち（数でない・負・長すぎる）。本物の `setTimeout` と同じに、すぐに走らせる。 */
-  readonly odd: number[] = [];
-
-  constructor(now: number) {
-    this.#now = now;
-  }
-
-  now(): number {
-    return this.#now;
-  }
-
-  after(ms: number, run: () => void): () => void {
-    const fits = ms >= 0 && ms <= TIMEOUT_MAX;
-    if (!fits) this.odd.push(ms);
-    const task: Task = { at: this.#now + (fits ? ms : 0), order: this.#order++, run, live: true };
-    this.#tasks.push(task);
-    return () => {
-      task.live = false;
-    };
-  }
-
-  /** 取り消していない予定の、時刻。 */
-  planned(): number[] {
-    return this.#tasks
-      .filter((task) => task.live)
-      .map((task) => task.at)
-      .sort((a, b) => a - b);
-  }
-
-  /** `until` までに期限の来る、いちばん早い予定を、取り出す。 */
-  due(until: number): Task | undefined {
-    this.#tasks = this.#tasks.filter((task) => task.live);
-    let next: Task | undefined;
-    for (const task of this.#tasks) {
-      if (task.at > until) continue;
-      if (next === undefined || task.at < next.at || (task.at === next.at && task.order < next.order)) next = task;
-    }
-    if (next !== undefined) next.live = false;
-    return next;
-  }
-
-  set(now: number): void {
-    this.#now = now;
-  }
-}
-
-// ---- にせの Web Locks ----
-
-interface Ask {
-  readonly work: () => Promise<void>;
-  readonly resolve: () => void;
-  readonly reject: (error: unknown) => void;
-  forget: () => void;
-}
-
-/**
- * 同じ保存を開いているタブどうしで、分け合う順番（Web Locks と同じ動き）。
- * - 待つ形：先に取った1つだけが走り、終わったら次へ。`signal` が切られたら、待つのをやめて、失敗で終わる。
- * - 取り上げる形：待たずに持つ。今の持ち主の約束は、失敗で終わる（その仕事は、走り続ける）。待っていた分は、待ったまま。
- */
-class FakeLocks {
-  #holder: Ask | null = null;
-  readonly #queue: Ask[] = [];
-  /** 取り上げる形で、求めた数。 */
-  takes = 0;
-  /** 持ち主から、取り上げた数。 */
-  stolen = 0;
-
-  get waiting(): number {
-    return this.#queue.length;
-  }
-
-  get holding(): boolean {
-    return this.#holder !== null;
-  }
-
-  readonly hold: Hold = async (work, signal, take) =>
-    new Promise<void>((resolve, reject) => {
-      const ask: Ask = { work, resolve, reject, forget: () => {} };
-      if (take) {
-        this.takes += 1;
-        if (this.#holder !== null) {
-          this.stolen += 1;
-          this.#holder.reject(new DOMException('取り上げられた', 'AbortError'));
-        }
-        this.#grant(ask);
-        return;
-      }
-      if (signal.aborted) {
-        reject(new DOMException('やめた', 'AbortError'));
-        return;
-      }
-      const quit = (): void => {
-        const at = this.#queue.indexOf(ask);
-        if (at < 0) return;
-        this.#queue.splice(at, 1);
-        reject(new DOMException('やめた', 'AbortError'));
-      };
-      signal.addEventListener('abort', quit);
-      ask.forget = () => {
-        signal.removeEventListener('abort', quit);
-      };
-      this.#queue.push(ask);
-      this.#next();
-    });
-
-  #next(): void {
-    if (this.#holder !== null) return;
-    const ask = this.#queue.shift();
-    if (ask !== undefined) this.#grant(ask);
-  }
-
-  #grant(ask: Ask): void {
-    ask.forget();
-    this.#holder = ask;
-    // Web Locks と同じに、持たせてから、あとで走らせる。
-    queueMicrotask(() => {
-      void ask.work().then(
-        () => {
-          ask.resolve();
-          this.#release(ask);
-        },
-        (error: unknown) => {
-          ask.reject(error);
-          this.#release(ask);
-        },
-      );
-    });
-  }
-
-  #release(ask: Ask): void {
-    if (this.#holder !== ask) return;
-    this.#holder = null;
-    this.#next();
-  }
-}
-
-// ---- にせの BroadcastChannel ----
-
-/** 同じ集まりの、ほかの仕掛けにだけ届く知らせ（自分には届かない。届くのは、あとで）。 */
-class FakeHall {
-  readonly #ears = new Set<{ readonly bell: Bell; readonly heard: () => void }>();
-  rings = 0;
-  /** まだ届いていない知らせの数。 */
-  flying = 0;
-
-  /** 聞いている数。 */
-  get listening(): number {
-    return this.#ears.size;
-  }
-
-  bell(): Bell {
-    const bell: Bell = {
-      ring: () => {
-        this.rings += 1;
-        for (const ear of this.#ears) {
-          if (ear.bell === bell) continue;
-          this.flying += 1;
-          setImmediate(() => {
-            this.flying -= 1;
-            if (this.#ears.has(ear)) ear.heard();
-          });
-        }
-      },
-      listen: (heard) => {
-        const ear = { bell, heard };
-        this.#ears.add(ear);
-        return () => {
-          this.#ears.delete(ear);
-        };
-      },
-    };
-    return bell;
-  }
-}
 
 // ---- 通信（模型のサーバー） ----
 
@@ -454,10 +256,10 @@ class Tab {
     const store = this.store;
     this.runner = new SyncRunner({
       store: {
-        outgoing: async (push) => {
+        outgoing: async (push, now) => {
           this.pushes.push(push);
           await this.before.outgoing.shift()?.();
-          return rig.track(store.outgoing(push));
+          return rig.track(store.outgoing(push, now));
         },
         incoming: async (request, body, now) => {
           this.incomings += 1;
@@ -1954,6 +1756,23 @@ describe('同期を回す仕掛け：止める（pause）は、回（start〜sto
 });
 
 describe('同期を回す仕掛け：そのほかの約束', () => {
+  it('要求を作るときに、時計の時刻を、入れ物に渡す（大きすぎて、送らない1件の知らせの時刻になる）。その1件のほかは、ふつうに届いて、1回りが済む', () =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      await tab.store.edit('note', 'big', N('big', { body: 'x'.repeat(SYNC_LIMITS.changeBytes) }));
+      await tab.store.edit('note', 'a', N('a'));
+      tab.runner.start();
+      await rig.advance(0);
+      expect(await tab.db.notices.toArray()).toEqual([{ n: 1, kind: 'note', id: 'big', what: 'rejected', at: START }]);
+      expect(stored(rig.net.server)).toEqual({ 'note/a': N('a') });
+      expect(tab.status()).toEqual(ready(START));
+      // 送らない1件は、まだ届いていない数に、残る。時が経っても、その1件のために、要求を出さない。
+      expect(await tab.store.unsent()).toBe(1);
+      const calls = rig.net.calls.length;
+      await rig.advance(DAY);
+      expect(rig.net.calls).toHaveLength(calls);
+    }));
+
   it('(c) busy は、続けて失敗した数に、数えない（戻しもしない）。数を戻すのは、1回りが済んだときだけ', () =>
     scene(async (rig) => {
       const tab = rig.tab(rig.storage());

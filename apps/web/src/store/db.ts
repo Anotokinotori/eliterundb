@@ -40,6 +40,23 @@ export interface StateRow {
 export const STATE = 'state';
 
 /**
+ * 同期を選んだことの覚えの行（1行だけ。DK-0078）。まだ、一度も、つないでいなければ、行が無い。
+ * - `account`：だれの写しに、つないだか（アカウントの番号）。一度つないだら、外しても、付け替えない
+ *   （この保存の台帳と、受け取った中身は、その人の写しに対するもの。別の人の写しには、つながない）。消えるのは、保存ごと消したとき。
+ * - `phase`：`on` 本人が、同期を選んで、つないである。`off` 本人が、この端末を外した。
+ *   `cut` サーバーに、つながれていない、と断られた（ほかの端末から外された・別のアカウントでログインしている）。
+ *   回し始めるのは、`on` のときだけ。
+ */
+export interface LinkRow {
+  readonly name: 'link';
+  readonly account: string;
+  readonly phase: 'on' | 'off' | 'cut';
+}
+
+/** 同期を選んだことの覚えの行の名前。 */
+export const LINK = 'link';
+
+/**
  * ごみ箱・退避・知らせの行。`DeviceEffect` から `type` を外し（表で分かる）、入れた時刻 `at`（ミリ秒）を足す。
  * `n` は、入った順の番号（自動）。同じものを2回入れても、前の行を上書きしない。
  */
@@ -154,11 +171,14 @@ export class LocalDb extends Dexie {
   declare readonly items: Table<ItemRow, ItemKey>;
   declare readonly ledger: EntityTable<LedgerRow, 'name'>;
   declare readonly state: EntityTable<StateRow, 'name'>;
+  declare readonly link: EntityTable<LinkRow, 'name'>;
   declare readonly trash: EntityTable<TrashRow, 'n'>;
   declare readonly stash: EntityTable<StashRow, 'n'>;
   declare readonly notices: EntityTable<NoticeRow, 'n'>;
   /** この入れ物が、保存を消した・ほかのタブに、消された（真になったら、戻らない）。 */
   readonly #gone: { yes: boolean };
+  /** 画面への知らせ（1回だけ）。 */
+  readonly #tell: (why: Displaced) => void;
 
   /** `options` の `indexedDB`・`IDBKeyRange` は、試験が、IndexedDB の代わりを渡すときに使う。 */
   constructor(name: string = LOCAL_DB_NAME, options: LocalDbOptions = {}) {
@@ -183,6 +203,7 @@ export class LocalDb extends Dexie {
         : { indexedDB: refusingNewer(factory, () => tell('newer'), () => gone.yes) };
     super(name, { ...dexie, ...guarded });
     this.#gone = gone;
+    this.#tell = tell;
     this.version(1).stores({
       items: '[kind+id], unsent, gone',
       ledger: 'name',
@@ -198,6 +219,8 @@ export class LocalDb extends Dexie {
       stash: '++n, [kind+id], at',
       notices: '++n, at',
     });
+    // 版 4：同期を選んだことの覚えの表を足した（前からある表と、中身は、そのまま。DK-0078）。
+    this.version(4).stores({ link: 'name' });
     // ほかのタブが、この保存の版を上げる・この保存を消す、と知らされたら、閉じて、自動では、開き直さない（DK-0061）。
     // Dexie の既定は、閉じたあと、次の呼び出しで、開き直す（古い版のコードのまま、新しい版の保存を、読み書きする。
     // 消されたあとなら、空の保存を、作り直す）。false を返して、その既定を止める。このあと、このタブの読み書きは、失敗する。
@@ -212,6 +235,17 @@ export class LocalDb extends Dexie {
     });
   }
 
+  /**
+   * ほかのタブが、この保存を消す、と、タブ同士の知らせで伝えてきた（DK-0061・DK-0078）。閉じて、このあと、開かない。
+   * 保存の知らせ（`versionchange`）は、接続を、ブラウザに閉じられていたタブには、届かない。届かなくても、
+   * このタブの次の読み書きが、空の保存を、作り直さないようにする。画面には、`displaced` の `deleted` で知らせる（まだなら）。
+   */
+  abandon(): void {
+    this.#gone.yes = true;
+    this.close({ disableAutoOpen: true });
+    this.#tell('deleted');
+  }
+
   /** 保存を、丸ごと消す（`wipe` が呼ぶ）。このあと、この入れ物は、開かない（空の保存を、作り直さない）。 */
   override delete(closeOptions?: { disableAutoOpen: boolean }): ReturnType<Dexie['delete']> {
     this.#gone.yes = true;
@@ -221,10 +255,12 @@ export class LocalDb extends Dexie {
 }
 
 /**
- * この端末の保存を、丸ごと消す（1件・台帳・ごみ箱・退避・知らせ・回す仕掛けの覚え。DK-0061）。サーバーの写しには、触らない。
- * - 端末の中身は、本人の正本（消すと、まだ届いていない変更も、同期していない人のデータも、戻らない）。どの場面で呼ぶかは、
- *   まだ決めていない（DK-0061）。同期の覚えを、初めに戻すことと、中身を消すことは、別。
- * - 呼ぶ前に、回す仕掛けを止める（`stop`）。同期をつないだまま消すと、次に開いたとき、全部を、受け取り直す。
+ * この端末の保存を、丸ごと消す（1件・台帳・ごみ箱・退避・知らせ・回す仕掛けの覚え・同期を選んだことの覚え。DK-0061）。
+ * サーバーの写しには、触らない。
+ * - 端末の中身は、本人の正本（消すと、まだ届いていない変更も、同期していない人のデータも、戻らない）。呼ぶのは、本人が、
+ *   この端末の中身を消す、と選んだときだけ（同期のつなぎの `erase`。DK-0078）。端末を外す・外された・ログアウトした、では、呼ばない。
+ *   同期の覚えを、初めに戻すことと、中身を消すことは、別。
+ * - 呼ぶ前に、回す仕掛けを止める（`stop`）。消したあとの保存は、新しい名前の、つないでいない保存になる。
  * - 同じ保存を開いている、ほかのタブは、閉じられて、読み込み直すまで、読み書きできない。
  *   ほかのタブが、閉じないあいだ（裏で、ブラウザに止められている、など）は、終わらない（`db.on('blocked')` で分かる）。
  * - 消したあと、渡した `db` は、閉じたまま（`open()` も、断る。続けて使うなら、読み込み直す）。

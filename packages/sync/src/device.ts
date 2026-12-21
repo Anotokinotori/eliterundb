@@ -115,6 +115,11 @@ export interface Step {
   readonly effects: readonly DeviceEffect[];
 }
 
+/** 大きすぎて、送らない1件（`buildOutbox`）。`item` は、断られた印を付けた姿（消すことは、無い）。 */
+export interface Barred extends Step {
+  readonly item: DeviceItem;
+}
+
 /** まだ、どのサーバーともやりとりしていない端末の台帳。`device` は、新しく作った、この保存の名前。 */
 export function newDeviceMeta(device: string): DeviceMeta {
   return { device, epoch: null, cursor: 0, purged: 0, batch: 0, pending: null, full: false, pass: 0 };
@@ -229,15 +234,20 @@ function inSendOrder(kinds: SyncKinds, dirty: readonly DeviceItem[]): DeviceItem
  * - サーバーが断った1件は、本人が直すまで、送らない。
  * - 送る順は、`inSendOrder`（渡された順に、よらない）。
  * - サーバーに無いものを消しても、送らない。`drop` は、その、覚えを消してよい1件。
+ * - 変更1つが、`SYNC_LIMITS.changeBytes` を越える1件は、送らない（送ると、通信の受け口が、要求ごと断り、その送りが、
+ *   いつまでも通らず、後ろの変更も、止まる）。`barred` は、その1件の、書き換えたあとの姿と、知らせ。サーバーが、大きすぎる、と
+ *   断ったとき（`settle` の `invalid`・`size`）と、同じ姿にする（本人が直すまで、送らない）。入れ物が、保存する。
+ *   見るのは、送りに入れようとした1件だけ（数か大きさで、区切ったあとの1件は、次に送りを作るときに見る）。
  */
 export function buildOutbox(
   kinds: SyncKinds,
   meta: DeviceMeta,
   dirty: readonly DeviceItem[],
-): { readonly meta: DeviceMeta; readonly drop: readonly DeviceItem[] } {
-  if (meta.pending !== null || meta.full) return { meta, drop: [] };
+): { readonly meta: DeviceMeta; readonly drop: readonly DeviceItem[]; readonly barred: readonly Barred[] } {
+  if (meta.pending !== null || meta.full) return { meta, drop: [], barred: [] };
   const changes: Change[] = [];
   const drop: DeviceItem[] = [];
+  const barred: Barred[] = [];
   let size = 0;
   for (const item of inSendOrder(kinds, dirty)) {
     const kind = kindOf(kinds, item.kind);
@@ -247,13 +257,21 @@ export function buildOutbox(
       continue;
     }
     const change = changeOf(kind, item);
-    size += jsonSize(change as unknown as JsonObject);
+    const bytes = jsonSize(change as unknown as JsonObject);
+    if (bytes > SYNC_LIMITS.changeBytes) {
+      barred.push({
+        item: { ...item, rejected: 'size' },
+        effects: [{ type: 'notice', kind: item.kind, id: item.id, what: 'rejected' }],
+      });
+      continue;
+    }
+    size += bytes;
     if (changes.length > 0 && (changes.length >= SYNC_LIMITS.pushChanges || size > SYNC_LIMITS.pushBytes)) break;
     changes.push(change);
   }
-  if (changes.length === 0) return { meta, drop };
+  if (changes.length === 0) return { meta, drop, barred };
   const batch = meta.batch + 1;
-  return { meta: { ...meta, batch, pending: { batch, changes } }, drop };
+  return { meta: { ...meta, batch, pending: { batch, changes } }, drop, barred };
 }
 
 /** サーバーへ送る要求。 */

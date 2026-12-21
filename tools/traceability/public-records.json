@@ -1,5 +1,5 @@
 {
- "knowledgeCommit": "70e4f83c4f38a5efa1f26b9feb8d751a11d6dc6e",
+ "knowledgeCommit": "6fc043accd95c29e86afe576424b2d4edad5f91b",
  "ids": [
   "GOAL-DEC-0001",
   "GOAL-DEC-0002@r2",
@@ -554,14 +554,14 @@
   "DK-0051",
   "DK-0052",
   "DK-0053",
-  "DK-0054",
+  "DK-0054@r2",
   "DK-0055",
   "DK-0056@r3",
-  "DK-0057@r3",
+  "DK-0057@r4",
   "DK-0058@r3",
   "DK-0059",
   "DK-0060",
-  "DK-0061",
+  "DK-0061@r2",
   "DK-0062",
   "DK-0063",
   "DK-0064@r8",
@@ -577,7 +577,8 @@
   "DK-0074",
   "DK-0075",
   "DK-0076@r2",
-  "DK-0077"
+  "DK-0077@r2",
+  "DK-0078"
  ],
  "units": {
   "units": [

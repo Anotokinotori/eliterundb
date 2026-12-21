@@ -119,7 +119,10 @@ export function erase(device: MemoryDevice, kind: string, id: string): MemoryDev
   return { ...device, items, effects: [...device.effects, ...step.effects] };
 }
 
-/** 次の要求を作る。返事を受けていない送りがあれば、同じ送りを、もう一度出す。 */
+/**
+ * 次の要求を作る。返事を受けていない送りがあれば、同じ送りを、もう一度出す。
+ * 大きすぎて、送らない1件（`barred`）は、断られた印を付けて残し、知らせを足す（送る順に）。
+ */
 export function outgoing(
   kinds: SyncKinds,
   device: MemoryDevice,
@@ -128,7 +131,9 @@ export function outgoing(
   const built = buildOutbox(kinds, device.meta, dirty);
   const items = new Map(device.items);
   for (const item of built.drop) items.delete(itemKey(item.kind, item.id));
-  return { device: { ...device, meta: built.meta, items }, request: requestOf(built.meta) };
+  for (const step of built.barred) items.set(itemKey(step.item.kind, step.item.id), step.item);
+  const effects = built.barred.length === 0 ? device.effects : [...device.effects, ...built.barred.flatMap((step) => step.effects)];
+  return { device: { ...device, meta: built.meta, items, effects }, request: requestOf(built.meta) };
 }
 
 /**

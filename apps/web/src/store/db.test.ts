@@ -14,19 +14,19 @@ function opened(factory: Factory, displaced?: LocalDbOptions['displaced']): Loca
   return new LocalDb('test', { indexedDB: factory, IDBKeyRange, ...(displaced === undefined ? {} : { displaced }) });
 }
 
-/** 新しい版のコード（版 4 で、表を1つ足した）の接続。 */
+/** 新しい版のコード（版 5 で、表を1つ足した）の接続。 */
 class Upgraded extends LocalDb {
   constructor(factory: Factory, displaced?: LocalDbOptions['displaced']) {
     super('test', { indexedDB: factory, IDBKeyRange, ...(displaced === undefined ? {} : { displaced }) });
-    this.version(4).stores({ extra: 'k' });
+    this.version(5).stores({ extra: 'k' });
   }
 }
 
-/** 新しい版のコード（版 4 で、版 3 にある索引か表を、外した）の接続。 */
+/** 新しい版のコード（版 5 で、版 4 までにある索引か表を、外した）の接続。 */
 class Narrowed extends LocalDb {
   constructor(factory: Factory, drop: Record<string, string | null>, displaced?: LocalDbOptions['displaced']) {
     super('test', { indexedDB: factory, IDBKeyRange, ...(displaced === undefined ? {} : { displaced }) });
-    this.version(4).stores(drop);
+    this.version(5).stores(drop);
   }
 }
 
@@ -96,14 +96,14 @@ async function spin(spins: number): Promise<void> {
   }
 }
 
-/** 6つの表の、行の数。 */
+/** 7つの表の、行の数。 */
 async function counts(db: LocalDb): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
   for (const table of db.tables) out[table.name] = await table.count();
   return out;
 }
 
-/** 6つの表の、どれにも、行を入れる。 */
+/** 7つの表の、どれにも、行を入れる。 */
 async function fill(db: LocalDb): Promise<void> {
   const store = new DeviceStore(db, { newName: () => 'device-0' });
   await store.edit('route', 'r', { id: 'r' });
@@ -111,6 +111,7 @@ async function fill(db: LocalDb): Promise<void> {
   await store.erase('route', 'q', 1);
   await store.outgoing();
   await store.settle({ syncedAt: 1 });
+  await store.linkAs('account-0');
   await db.stash.add({ kind: 'route', id: 'r', value: { id: 'r' }, whole: true, why: 'lost', at: 1 });
   await db.notices.add({ kind: 'route', id: 'r', what: 'conflict', at: 1 });
 }
@@ -127,7 +128,7 @@ async function upgrade(db: Upgraded): Promise<'opened' | 'blocked'> {
   ]);
 }
 
-const TABLES = ['items', 'ledger', 'notices', 'stash', 'state', 'trash'];
+const TABLES = ['items', 'ledger', 'link', 'notices', 'stash', 'state', 'trash'];
 
 describe('端末の保存を、ほかの接続と分け合う（db.ts）', () => {
   it('wipe：保存を丸ごと消す。ほかの接続には、displaced(deleted) が1回届き、閉じたまま（読み書きは失敗し、空の保存を作り直さない）', async () => {
@@ -154,11 +155,11 @@ describe('端末の保存を、ほかの接続と分け合う（db.ts）', () =>
       }
       expect(await stores(factory)).toEqual([]);
       expect(told).toEqual(['deleted']);
-      // 新しい接続で開けば、6つの表は、どれも空で、使える。
+      // 新しい接続で開けば、7つの表は、どれも空で、使える。
       const fresh = opened(factory);
       dbs.push(fresh);
       expect(await counts(fresh)).toEqual(Object.fromEntries(TABLES.map((name) => [name, 0])));
-      expect(await stores(factory)).toEqual([{ name: 'test', version: 30 }]);
+      expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
       await fill(fresh);
       expect(Object.values(await counts(fresh)).every((count) => count > 0)).toBe(true);
     } finally {
@@ -177,7 +178,7 @@ describe('端末の保存を、ほかの接続と分け合う（db.ts）', () =>
       const items = await old.items.toArray();
       expect(await upgrade(upgraded)).toBe('opened');
       expect(told).toEqual(['upgraded']);
-      expect(upgraded.backendDB().version).toBe(40);
+      expect(upgraded.backendDB().version).toBe(50);
       expect(await upgraded.items.toArray()).toEqual(items);
       expect(await counts(upgraded)).toEqual({ ...before, extra: 0 });
       // 古い接続は、閉じたまま（開き直して、新しい版の保存を、古いコードで読み書きしない）。
@@ -188,7 +189,7 @@ describe('端末の保存を、ほかの接続と分け合う（db.ts）', () =>
       // 上げた側は、ふつうに使える。
       await upgraded.table('extra').put({ k: 'a' });
       expect(await upgraded.table('extra').count()).toBe(1);
-      expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
+      expect(await stores(factory)).toEqual([{ name: 'test', version: 50 }]);
     } finally {
       old.close();
       upgraded.close();
@@ -222,7 +223,7 @@ describe('端末の保存を、ほかの接続と分け合う（db.ts）', () =>
       // 新しい方は、閉じられず、版も中身も、変わらない。
       expect(upgradedTold).toEqual([]);
       expect([upgraded.isOpen(), late.isOpen()]).toEqual([true, true]);
-      expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
+      expect(await stores(factory)).toEqual([{ name: 'test', version: 50 }]);
       expect(await upgraded.items.toArray()).toEqual(before.items);
       expect(await counts(late)).toEqual(before.counts);
     } finally {
@@ -242,7 +243,7 @@ describe('端末の保存を、ほかの接続と分け合う（db.ts）', () =>
       expect((await closedFor(old)).inner).toBeInstanceOf(NewerStoreError);
       expect((await closedFor(old)).inner).toBeInstanceOf(NewerStoreError);
       expect(told).toEqual(['newer']);
-      expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
+      expect(await stores(factory)).toEqual([{ name: 'test', version: 50 }]);
     } finally {
       old.close();
       upgraded.close();
@@ -318,7 +319,7 @@ describe('端末の保存を、ほかの接続と分け合う（db.ts）', () =>
       } else {
         const [upgraded] = others;
         expect(await upgraded?.state.toArray()).toEqual([]);
-        expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
+        expect(await stores(factory)).toEqual([{ name: 'test', version: 50 }]);
       }
     } finally {
       db.close();
@@ -335,7 +336,7 @@ describe('端末の保存を、ほかの接続と分け合う（db.ts）', () =>
       expect(db.isOpen()).toBe(false);
       await closedFor(db);
       expect(db.isOpen()).toBe(false);
-      expect(await stores(factory)).toEqual(why === 'deleted' ? [] : [{ name: 'test', version: 40 }]);
+      expect(await stores(factory)).toEqual(why === 'deleted' ? [] : [{ name: 'test', version: 50 }]);
     } finally {
       db.close();
       for (const other of others) other.close();
@@ -367,7 +368,7 @@ describe('端末の保存を、ほかの接続と分け合う（db.ts）', () =>
       await until(() => blocked.mock.calls.length > 0);
       await spin(50);
       expect(done).toBe(false);
-      expect(await stores(factory)).toEqual([{ name: 'test', version: 30 }]);
+      expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
       raw.close();
       await wiping;
       expect(done).toBe(true);
@@ -388,7 +389,7 @@ describe('新しい版の保存は、開く前に断る（db.ts）', () => {
   ];
 
   it.each(DROPS)(
-    '版 4 が、版 3 にある%sを外していても、古いコードが開いたあと、保存の版と形は、変わらない（新しいコードには、何も届かず、そのまま使える。警告も出ない）',
+    '版 5 が、版 4 までにある%sを外していても、古いコードが開いたあと、保存の版と形は、変わらない（新しいコードには、何も届かず、そのまま使える。警告も出ない）',
     async (_name, drop, table, indexes) => {
       const factory = new IDBFactory();
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -410,7 +411,7 @@ describe('新しい版の保存は、開く前に断る（db.ts）', () => {
         // 新しいコードの接続は、閉じられず、版も形も中身も、そのまま。
         expect(newTold).toEqual([]);
         expect(upgraded.isOpen()).toBe(true);
-        expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
+        expect(await stores(factory)).toEqual([{ name: 'test', version: 50 }]);
         expect(shapeOf(upgraded)).toEqual(shape);
         expect(await upgraded.items.toArray()).toEqual(items);
         await upgraded.state.put({ name: 'state', syncedAt: 2, held: null });
@@ -422,7 +423,7 @@ describe('新しい版の保存は、開く前に断る（db.ts）', () => {
         expect(shapeOf(again)).toEqual(shape);
         expect(await again.state.toArray()).toEqual([{ name: 'state', syncedAt: 2, held: null }]);
         expect(newTold).toEqual([]);
-        expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
+        expect(await stores(factory)).toEqual([{ name: 'test', version: 50 }]);
         expect(warn).not.toHaveBeenCalled();
       } finally {
         warn.mockRestore();
@@ -451,7 +452,7 @@ describe('新しい版の保存は、開く前に断る（db.ts）', () => {
       expect(told).toEqual(['newer']);
       expect(upgradedTold).toEqual([]);
       expect(upgraded.isOpen()).toBe(true);
-      expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
+      expect(await stores(factory)).toEqual([{ name: 'test', version: 50 }]);
       expect(await upgraded.items.toArray()).toEqual(before.items);
       expect(await counts(upgraded)).toEqual(before.counts);
     } finally {
@@ -459,6 +460,60 @@ describe('新しい版の保存は、開く前に断る（db.ts）', () => {
       upgraded.close();
     }
   });
+
+  it('abandon：開いていた接続を閉じて、このあと、開かない（読み書きも、open も、断る）。画面には、deleted を、1回だけ知らせる。保存は、消さない', async () => {
+    const factory = new IDBFactory();
+    const told: Displaced[] = [];
+    const db = opened(factory, (why) => told.push(why));
+    const other = opened(factory);
+    try {
+      await fill(db);
+      const before = await counts(other);
+      db.abandon();
+      expect(db.isOpen()).toBe(false);
+      await closedFor(db);
+      expect((await failure(() => db.open())).name).toBe('DatabaseClosedError');
+      db.abandon();
+      expect(told).toEqual(['deleted']);
+      // 消すのは、知らせたタブ。ここは、閉じるだけ。
+      expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
+      expect(await counts(other)).toEqual(before);
+    } finally {
+      db.close();
+      other.close();
+    }
+  });
+
+  it.each([false, true])(
+    'ブラウザに接続を閉じられていたタブには、ほかのタブが保存を消しても、保存の知らせが届かない。そのままだと、次の読み書きで、空の保存を作り直す。abandon を呼んであれば（%s）、作り直さない',
+    async (abandoned) => {
+      const factory = new IDBFactory();
+      const told: Displaced[] = [];
+      const db = opened(factory, (why) => told.push(why));
+      const wiper = opened(factory);
+      try {
+        await fill(db);
+        closeByBrowser(db);
+        await until(() => !db.isOpen());
+        if (abandoned) db.abandon();
+        await wipe(wiper);
+        expect(await stores(factory)).toEqual([]);
+        if (abandoned) {
+          await closedFor(db);
+          expect(told).toEqual(['deleted']);
+          expect(await stores(factory)).toEqual([]);
+        } else {
+          // 知らされていないタブは、開き直して、空の保存を作る（中身は、無い）。
+          expect(await db.items.count()).toBe(0);
+          expect(told).toEqual([]);
+          expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
+        }
+      } finally {
+        db.close();
+        wiper.close();
+      }
+    },
+  );
 
   it('ブラウザが接続を閉じたあと、版が上がっていなければ、次の読み書きで、ふつうに開き直す（displaced は、届かない）', async () => {
     const factory = new IDBFactory();
@@ -474,19 +529,19 @@ describe('新しい版の保存は、開く前に断る（db.ts）', () => {
       await db.state.put({ name: 'state', syncedAt: 7, held: null });
       expect(await db.state.get('state')).toEqual({ name: 'state', syncedAt: 7, held: null });
       expect(told).toEqual([]);
-      expect(await stores(factory)).toEqual([{ name: 'test', version: 30 }]);
+      expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
     } finally {
       db.close();
     }
   });
 
-  it('初めての保存を作れて（版 30）、消せる。名前の一覧のための、別の保存（__dbnames）は、作らない', async () => {
+  it('初めての保存を作れて（版 40）、消せる。名前の一覧のための、別の保存（__dbnames）は、作らない', async () => {
     const factory = new IDBFactory();
     const db = opened(factory);
     try {
       await db.open();
-      expect(db.backendDB().version).toBe(30);
-      expect(await stores(factory)).toEqual([{ name: 'test', version: 30 }]);
+      expect(db.backendDB().version).toBe(40);
+      expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
       await fill(db);
       expect(Object.values(await counts(db)).every((count) => count > 0)).toBe(true);
       await wipe(db);
@@ -525,13 +580,13 @@ describe('新しい版の保存は、開く前に断る（db.ts）', () => {
     const upgraded = new Upgraded(factory);
     try {
       await fill(db);
-      expect(await stores(factory)).toEqual([{ name: 'test', version: 30 }]);
+      expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
       await wipe(db);
       expect(await stores(factory)).toEqual([]);
       expect(await upgrade(upgraded)).toBe('opened');
       expect(await failure(() => old.open())).toBeInstanceOf(NewerStoreError);
       expect(told).toEqual(['newer']);
-      expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
+      expect(await stores(factory)).toEqual([{ name: 'test', version: 50 }]);
     } finally {
       db.close();
       old.close();
@@ -562,7 +617,7 @@ describe('新しい版の保存は、開く前に断る（db.ts）', () => {
         const first = new LocalDb('test');
         dbs.push(first);
         await fill(first);
-        expect(await stores(factory)).toEqual([{ name: 'test', version: 30 }]);
+        expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
         first.close();
         const upgraded = new Upgraded(factory);
         dbs.push(upgraded);
@@ -571,7 +626,7 @@ describe('新しい版の保存は、開く前に断る（db.ts）', () => {
         dbs.push(old);
         expect(await failure(() => old.open())).toBeInstanceOf(NewerStoreError);
         expect(told).toEqual(['newer']);
-        expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
+        expect(await stores(factory)).toEqual([{ name: 'test', version: 50 }]);
       } finally {
         for (const db of dbs) db.close();
       }
@@ -652,15 +707,16 @@ describe('使えなくなった保存の、誤りと、開き直し（db.ts）',
 });
 
 describe('表や索引の形と、版（db.ts）', () => {
-  it('版 3 の形。表や索引を変えるときは、版を上げて、移す手順を足す（ここの期待だけを、書き換えない）', async () => {
+  it('版 4 の形。表や索引を変えるときは、版を上げて、移す手順を足す（ここの期待だけを、書き換えない）', async () => {
     const db = opened(new IDBFactory());
     try {
       await db.open();
-      expect(db.verno).toBe(3);
-      expect(db.backendDB().version).toBe(30);
+      expect(db.verno).toBe(4);
+      expect(db.backendDB().version).toBe(40);
       expect(shapeOf(db)).toEqual({
         items: ['gone', 'unsent'],
         ledger: [],
+        link: [],
         notices: ['at'],
         stash: ['[kind+id]', 'at'],
         state: [],
@@ -685,8 +741,8 @@ describe('表や索引の形と、版（db.ts）', () => {
       const read = await failure(() => drifted.notices.count());
       expect(read.name).toBe('DatabaseClosedError');
       expect((read as Error & { inner?: unknown }).inner).toBeInstanceOf(SchemaDriftError);
-      // Dexie が、その場で直して、保存の版を 31 に上げていない。
-      expect(await stores(factory)).toEqual([{ name: 'test', version: 30 }]);
+      // Dexie が、その場で直して、保存の版を 41 に上げていない。
+      expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
       const again = opened(factory);
       try {
         await again.open();
@@ -707,7 +763,7 @@ describe('表や索引の形と、版（db.ts）', () => {
     const drifted = new Drifted(factory);
     try {
       await drifted.open();
-      expect(await stores(factory)).toEqual([{ name: 'test', version: 30 }]);
+      expect(await stores(factory)).toEqual([{ name: 'test', version: 40 }]);
       expect(shapeOf(drifted).notices).toEqual(['at', 'kind']);
     } finally {
       drifted.close();

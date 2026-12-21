@@ -9,6 +9,7 @@ import {
   newDeviceMeta,
   newMemoryDevice,
   newMemoryServer,
+  outgoing as modelOutgoing,
   purge,
   readRequest,
   serve,
@@ -2496,15 +2497,246 @@ describe('同期の入れ物（端末）：ごみ箱・退避・知らせを、�
   });
 });
 
+describe('同期の入れ物（端末）：大きすぎる変更は、送らない（outgoing）', () => {
+  /** 変更1つが、上限（changeBytes）を越える1件（本文だけで、上限と同じ大きさ）。 */
+  const BIG = N('big', { body: 'x'.repeat(SYNC_LIMITS.changeBytes) });
+
+  it('上限を越える1件には、断られた印を付けて、知らせを1行足す（渡した時刻）。要求には、ほかの変更だけが載る（模型と、同じ）。直すと、送る', async () => {
+    const device = newDevice();
+    const remote = newRemote();
+    try {
+      await device.store.edit('note', 'a', N('a'));
+      await device.store.edit('note', 'big', BIG);
+      const out = modelOutgoing(TEST_KINDS, edit(TEST_KINDS, edit(TEST_KINDS, device.model, 'note', 'a', N('a')), 'note', 'big', BIG));
+      expect(out.request.changes.map((change) => change.id)).toEqual(['a']);
+      const writes = await writesOf(device, async () => {
+        expect(await device.store.outgoing(true, 77)).toEqual(out.request);
+      });
+      expect([...new Set(writes)].sort()).toEqual(['items', 'ledger', 'notices']);
+      expect(await held(device)).toEqual(expected(out.device));
+      expect((await device.db.items.get(['note', 'big']))?.rejected).toBe('size');
+      expect(await device.db.notices.toArray()).toEqual([{ n: 1, kind: 'note', id: 'big', what: 'rejected', at: 77 }]);
+
+      // 往復しても、その1件は、送らない。知らせも、足さない。まだ届いていない数には、入ったまま。
+      await device.store.incoming(out.request, answerOf(remote, out.request), 80);
+      expect((await device.store.outgoing(true, 90)).changes).toEqual([]);
+      expect(await device.db.notices.count()).toBe(1);
+      expect(await device.store.unsent()).toBe(1);
+      expect(Object.keys(stored(remote.server))).toEqual(['note/a']);
+
+      // 本人が、小さく直すと、印が消えて、次の要求に載る。
+      await device.store.edit('note', 'big', N('big', { body: 'small' }));
+      expect((await device.store.outgoing(true, 91)).changes.map((change) => change.id)).toEqual(['big']);
+      expect((await device.db.items.get(['note', 'big']))?.rejected).toBeNull();
+      expect(await device.db.notices.count()).toBe(1);
+    } finally {
+      device.db.close();
+    }
+  });
+
+  it('受け取るだけの要求（push が偽）を作るときは、見ない（印も、知らせも、付けない）', async () => {
+    const device = newDevice();
+    try {
+      await device.store.edit('note', 'big', BIG);
+      expect((await device.store.outgoing(false, 5)).changes).toEqual([]);
+      expect((await device.db.items.get(['note', 'big']))?.rejected).toBeNull();
+      expect(await device.db.notices.count()).toBe(0);
+    } finally {
+      device.db.close();
+    }
+  });
+
+  it('書き込みの途中で止まったら、印も、知らせも、台帳も、変わらない（次に作るときに、また見る）', async () => {
+    const device = newDevice();
+    try {
+      await device.store.edit('note', 'a', N('a'));
+      await device.store.edit('note', 'big', BIG);
+      const before = await held(device);
+      for (const table of ['items', 'notices', 'ledger']) {
+        device.probe.failWrites = table;
+        await expect(device.store.outgoing(true, 5)).rejects.toThrow(`${table} への書き込みを止めた`);
+        expect(await held(device), table).toEqual(before);
+        expect(await device.db.ledger.count(), table).toBe(0);
+      }
+      device.probe.failWrites = null;
+      expect((await device.store.outgoing(true, 6)).changes.map((change) => change.id)).toEqual(['a']);
+      expect((await device.db.notices.toArray()).map((row) => row.at)).toEqual([6]);
+    } finally {
+      device.db.close();
+    }
+  });
+});
+
+describe('同期の入れ物（端末）：同期を選んだことの覚え（name・link・linkAs・unlinkHere・cutOff）', () => {
+  it('何も無い保存：覚えは、無い（null）。読む・外す・断られた、では、何も書かず、保存の名前も、決めない', async () => {
+    const device = newDevice();
+    const named = vi.fn(() => 'device-0');
+    const store = new DeviceStore(device.db, { kinds: TEST_KINDS, newName: named });
+    try {
+      const writes = await writesOf(device, async () => {
+        expect(await store.link()).toBeNull();
+        expect(await store.cutOff()).toBe(false);
+        await store.unlinkHere();
+        expect(await store.link()).toBeNull();
+      });
+      expect(writes).toEqual([]);
+      expect(named).not.toHaveBeenCalled();
+      expect([await device.db.ledger.count(), await device.db.link.count(), await device.db.state.count()]).toEqual([0, 0, 0]);
+    } finally {
+      device.db.close();
+    }
+  });
+
+  it('name は、台帳が無ければ、名前を決めて、台帳を作ってから返す。そのあとは、同じ名前（要求の device と同じ。開き直しても）', async () => {
+    const device = newDevice();
+    let made = 0;
+    const naming = (): DeviceStore => new DeviceStore(device.db, { kinds: TEST_KINDS, newName: () => `device-${made++}` });
+    try {
+      const store = naming();
+      expect(await store.name()).toBe('device-0');
+      expect((await device.db.ledger.toArray()).map((row) => row.meta)).toEqual([newDeviceMeta('device-0')]);
+      expect(await writesOf(device, () => store.name())).toEqual([]);
+      expect((await store.outgoing()).device).toBe('device-0');
+      device.db.close();
+      device.db = open(device.factory, device.probe);
+      expect(await naming().name()).toBe('device-0');
+      expect(made).toBe(1);
+    } finally {
+      device.db.close();
+    }
+  });
+
+  it('先に、要求を作った保存でも、name は、その名前を返す（台帳を、作り直さない）', async () => {
+    const device = newDevice();
+    try {
+      await device.store.edit('note', 'a', N('a'));
+      const request = await device.store.outgoing();
+      const before = await held(device);
+      expect(await device.store.name()).toBe(request.device);
+      expect(await held(device)).toEqual(before);
+    } finally {
+      device.db.close();
+    }
+  });
+
+  it('linkAs は、つないだ先を覚えて、on にする。同じ先なら、外したあと・断られたあとも、on に戻す。別の先には、付け替えない（偽を返して、何も書かない）', async () => {
+    const device = newDevice();
+    const { store } = device;
+    try {
+      expect(await writesOf(device, async () => expect(await store.linkAs('account-1')).toBe(true))).toEqual(['link']);
+      expect(await device.db.link.toArray()).toEqual([{ name: 'link', account: 'account-1', phase: 'on' }]);
+      expect(await store.link()).toEqual({ account: 'account-1', phase: 'on' });
+      expect(await store.linkAs('account-1')).toBe(true);
+      for (const phase of ['on', 'off', 'cut'] as const) {
+        if (phase === 'off') await store.unlinkHere();
+        if (phase === 'cut') expect(await store.cutOff()).toBe(true);
+        expect(await store.link(), phase).toEqual({ account: 'account-1', phase });
+        expect(await writesOf(device, async () => expect(await store.linkAs('account-2'), phase).toBe(false)), phase).toEqual([]);
+        expect(await store.link(), phase).toEqual({ account: 'account-1', phase });
+        expect(await store.linkAs('account-1'), phase).toBe(true);
+        expect(await store.link(), phase).toEqual({ account: 'account-1', phase: 'on' });
+      }
+      expect(await device.db.link.count()).toBe(1);
+      // つないだ、と覚えるだけでは、保存の名前は、決めない（決めるのは、name と、要求を作るとき）。
+      expect(await device.db.ledger.count()).toBe(0);
+    } finally {
+      device.db.close();
+    }
+  });
+
+  it('linkAs は、前の回の待ちを消す（最後に済んだ時刻は、残す）。別の先で、断るときは、待ちも、消さない', async () => {
+    const device = newDevice();
+    const busy = { why: 'busy', until: 99 } as const;
+    try {
+      await device.store.settle({ syncedAt: 5, held: busy });
+      expect(await device.store.linkAs('account-1')).toBe(true);
+      expect(await device.store.state()).toEqual({ syncedAt: 5, held: null });
+      await device.store.settle({ held: busy });
+      expect(await device.store.linkAs('account-2')).toBe(false);
+      expect(await device.store.state()).toEqual({ syncedAt: 5, held: busy });
+    } finally {
+      device.db.close();
+    }
+  });
+
+  it('unlinkHere は、off にして、回す仕掛けの覚え（最後に済んだ時刻・待ち）を消す。つないだ先は、残す。1件・台帳・ごみ箱・退避・知らせは、変えない', async () => {
+    const device = newDevice();
+    const remote = newRemote();
+    try {
+      for (const id of ['a', 'b']) await device.store.edit('note', id, N(id));
+      await drain(device.store, remote);
+      await device.store.erase('note', 'a', 7);
+      await device.store.edit('note', 'c', N('c'));
+      await device.store.linkAs('account-1');
+      await device.store.settle({ syncedAt: 5, held: { why: 'stalled', until: 99 } });
+      const before = await held(device);
+      expect([before.items.length, before.trash.length]).toEqual([3, 1]);
+      expect((await writesOf(device, () => device.store.unlinkHere())).sort()).toEqual(['link', 'state']);
+      expect(await device.store.link()).toEqual({ account: 'account-1', phase: 'off' });
+      expect(await device.store.state()).toEqual({ syncedAt: null, held: null });
+      expect(await device.db.state.count()).toBe(0);
+      expect(await held(device)).toEqual(before);
+      // もう一度呼んでも、同じ。
+      await device.store.unlinkHere();
+      expect(await device.store.link()).toEqual({ account: 'account-1', phase: 'off' });
+    } finally {
+      device.db.close();
+    }
+  });
+
+  it('cutOff は、つないである（on）ときだけ、cut にして、真を返す。回す仕掛けの覚えは、消さない', async () => {
+    const device = newDevice();
+    try {
+      await device.store.linkAs('account-1');
+      await device.store.settle({ syncedAt: 5 });
+      expect(await device.store.cutOff()).toBe(true);
+      expect(await device.store.link()).toEqual({ account: 'account-1', phase: 'cut' });
+      expect(await device.store.state()).toEqual({ syncedAt: 5, held: null });
+      expect(await writesOf(device, async () => expect(await device.store.cutOff()).toBe(false))).toEqual([]);
+      // 本人が外したあとは、外された、とは覚えない。
+      await device.store.linkAs('account-1');
+      await device.store.unlinkHere();
+      expect(await device.store.cutOff()).toBe(false);
+      expect(await device.store.link()).toEqual({ account: 'account-1', phase: 'off' });
+    } finally {
+      device.db.close();
+    }
+  });
+
+  it('同じ保存を開いた、別の入れ物からも、読める。開き直しても、残る。2つの入れ物が、同時に、別の先を覚えようとしても、通るのは、片方だけ', async () => {
+    const device = newDevice();
+    const other = open(device.factory, device.probe);
+    try {
+      const second = new DeviceStore(other, { kinds: TEST_KINDS });
+      const tried = await Promise.all([device.store.linkAs('account-1'), second.linkAs('account-2')]);
+      expect(tried.filter((ok) => ok)).toHaveLength(1);
+      const link = { account: tried[0] ? 'account-1' : 'account-2', phase: 'on' };
+      expect(await device.store.link()).toEqual(link);
+      expect(await second.link()).toEqual(link);
+      expect(await second.cutOff()).toBe(true);
+      expect(await device.store.link()).toEqual({ ...link, phase: 'cut' });
+      reopen(device);
+      expect(await device.store.link()).toEqual({ ...link, phase: 'cut' });
+    } finally {
+      other.close();
+      device.db.close();
+    }
+  });
+});
+
 describe('端末の保存の版', () => {
-  /** 前の版の表の形（版 1：覚えの表が無い。版 2：覚えの表を足した。どちらも、ごみ箱・退避・知らせに、入れた時刻の索引が無い）。 */
+  /**
+   * 前の版の表の形（版 1：回す仕掛けの覚えの表が無い。版 2：その表を足した。版 3：ごみ箱・退避・知らせに、入れた時刻の索引を足した）。
+   * どれも、同期を選んだことの覚えの表が無い。
+   */
   const OLD_STORES = {
     1: { items: '[kind+id], unsent, gone', ledger: 'name', trash: '++n, [kind+id]', stash: '++n, [kind+id]', notices: '++n' },
     2: { state: 'name' },
+    3: { trash: '++n, [kind+id], at', stash: '++n, [kind+id], at', notices: '++n, at' },
   } as const;
 
-  it.each([1, 2] as const)(
-    '版 %i の形で作って、中身（1件・台帳・ごみ箱・退避・知らせ）を入れた保存を、今の LocalDb（版 3）で開き直しても、中身と前からある索引は、そのまま使えて、入れた時刻の索引も使える',
+  it.each([1, 2, 3] as const)(
+    '版 %i の形で作って、中身（1件・台帳・ごみ箱・退避・知らせ）を入れた保存を、今の LocalDb（版 4）で開き直しても、中身と前からある索引は、そのまま使えて、入れた時刻の索引も使える。同期を選んだことの覚えは、無いところから始まる',
     async (from) => {
       // 今の形で、中身を作る（送った1件・消した1件・まだ送っていない1件。台帳と、ごみ箱・退避・知らせがある）。
       const source = newDevice();
@@ -2530,6 +2762,7 @@ describe('端末の保存の版', () => {
         old = new Dexie('test', { indexedDB: factory, IDBKeyRange });
         old.version(1).stores(OLD_STORES[1]);
         if (from >= 2) old.version(2).stores(OLD_STORES[2]);
+        if (from >= 3) old.version(3).stores(OLD_STORES[3]);
         for (const name of tables) await old.table(name).bulkAdd(dump[name] ?? []);
         expect(old.verno).toBe(from);
         old.close();
@@ -2537,9 +2770,9 @@ describe('端末の保存の版', () => {
         // 今の LocalDb で、開き直す。
         db = new LocalDb('test', { indexedDB: factory, IDBKeyRange });
         await db.open();
-        expect(db.verno).toBe(3);
-        expect(db.backendDB().version).toBe(30);
-        expect(db.tables.map((table) => table.name).sort()).toEqual(['items', 'ledger', 'notices', 'stash', 'state', 'trash']);
+        expect(db.verno).toBe(4);
+        expect(db.backendDB().version).toBe(40);
+        expect(db.tables.map((table) => table.name).sort()).toEqual(['items', 'ledger', 'link', 'notices', 'stash', 'state', 'trash']);
         // 索引は、保存の側（IndexedDB）にも、できている。
         const native = db.backendDB();
         const indexes = (name: string): string[] => [...native.transaction(name).objectStore(name).indexNames].sort();
@@ -2563,6 +2796,11 @@ describe('端末の保存の版', () => {
         expect(await store.state()).toEqual(from >= 2 ? { syncedAt: 3, held: null } : { syncedAt: null, held: null });
         await store.settle({ syncedAt: 11, held: { why: 'busy', until: 12 } });
         expect(await store.state()).toEqual({ syncedAt: 11, held: { why: 'busy', until: 12 } });
+        // 同期を選んだことの覚えは、どの版からでも、無い（まだ、つないでいない）ところから始まり、書ける。
+        expect(await store.link()).toBeNull();
+        expect(await store.linkAs('account-1')).toBe(true);
+        expect(await store.link()).toEqual({ account: 'account-1', phase: 'on' });
+        expect(await store.state()).toEqual({ syncedAt: 11, held: null });
         // 片付けも、入れた時刻の索引で、前からある行に効く（期間を過ぎたのは、退避の行だけ）。
         await store.tidy(6 + KEEPING.ms);
         expect([await db.trash.count(), await db.stash.count(), await db.notices.count()]).toEqual([1, 0, 1]);

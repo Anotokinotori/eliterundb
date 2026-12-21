@@ -511,7 +511,7 @@ export class SyncRunner {
     let repeats = 0;
     for (let round = 0; ; round += 1) {
       if (!this.#may(session)) return DROPPED;
-      const request = await this.#store.outgoing(pushing);
+      const request = await this.#store.outgoing(pushing, this.#clock.now());
       if (!this.#may(session)) return DROPPED;
       if (round > 0 && !more && request.changes.length === 0) break;
       // 往復の数が、上限に達したのに、まだ、続きがある（ちょうど上限で終わった1回りは、上の行で、済んでいる）。

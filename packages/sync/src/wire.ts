@@ -16,6 +16,9 @@ export const DELETED = '-';
  * 大きさの決まり。
  * - `requestChanges`：サーバーが、1回に受ける変更の数。
  * - `pushChanges`・`pushBytes`：端末が、1回に送る変更の数と大きさの目安（1件は、越えていても送る）。
+ * - `changeBytes`：端末が送る、変更1つの大きさの上限。越える変更は、送らずに、断られた1件として扱う（`buildOutbox`。DK-0054）。
+ *   通信の受け口が、要求ごと断る大きさ（apps/server の `SYNC_BODY_BYTES`）に、要求の外側の分を足しても、届かない値にする
+ *   （サーバーの試験が、比べる）。受け口の上限を下げるときは、先に、ここを下げた画面を配る。
  * - `pullBytes`：サーバーが、1回に返す大きさの目安（1件は、越えていても返す）。
  * - `tombstoneDays`：消した印を残す日数（DATA-DEC-0036）。
  * - `rowBytes`：保存量に、1件ごとに足す目安（名前・番号の分）。消した印も、この分は数える。
@@ -27,6 +30,7 @@ export const SYNC_LIMITS = {
   requestChanges: 400,
   pushChanges: 25,
   pushBytes: 32_000,
+  changeBytes: 1_990_000,
   pullBytes: 48_000,
   tombstoneDays: 90,
   rowBytes: 100,

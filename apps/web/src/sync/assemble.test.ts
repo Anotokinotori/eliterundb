@@ -1,0 +1,288 @@
+import { FIRST_TIMES_ID, SYNC_KINDS } from '@eliterundb/sync';
+import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createApiClient } from '../api/client.ts';
+import { LOCAL_DB_NAME, LocalDb } from '../store/db.ts';
+import { DeviceStore } from '../store/sync-store.ts';
+import { assembleDevice, type AssembleOptions, type Device } from './assemble.ts';
+import { HALT_RETRY_MS } from './device-sync.ts';
+import { Cloud, FakeClock, LINK, SESSION, SYNC, tick } from './fakes.ts';
+import { RUNNER_TIMING } from './runner.ts';
+
+// 本物の部品の組み立て（assemble.ts。DK-0078）の試験。部品そのものの動きは、それぞれの試験が見る。ここは、つなぎ方を見る。
+// 端末の保存は、IndexedDB の作り物。サーバーは、にせの fetch（種類の表は、本物）。時計は、にせもの。
+// タブのあいだの知らせは、本物の BroadcastChannel（同じ名前で組み立てた2つが、同じ保存を開いた2つのタブ）。
+
+const START = 1_800_000_000_000;
+const DAY = 24 * 60 * 60_000;
+
+/** 画面（`visibilityState` を、書き換えられる）。 */
+class Page extends EventTarget {
+  visibilityState: DocumentVisibilityState = 'visible';
+}
+
+/** 聞き手の数を、数える（足した数から、外した数を引く）。 */
+function counting(target: EventTarget): { readonly listeners: () => number } {
+  let listeners = 0;
+  const add = target.addEventListener.bind(target);
+  const remove = target.removeEventListener.bind(target);
+  target.addEventListener = (...args: Parameters<EventTarget['addEventListener']>): void => {
+    listeners += 1;
+    add(...args);
+  };
+  target.removeEventListener = (...args: Parameters<EventTarget['removeEventListener']>): void => {
+    listeners -= 1;
+    remove(...args);
+  };
+  return { listeners: () => listeners };
+}
+
+interface Bench {
+  readonly clock: FakeClock;
+  readonly cloud: Cloud;
+  readonly factory: InstanceType<typeof IDBFactory>;
+  readonly name: string;
+  /** 同じ保存を開く、タブを1つ、組み立てる（`over` で、渡すものを、差し替える）。 */
+  readonly tab: (over?: Partial<AssembleOptions>) => { readonly device: Device; readonly page: Page; readonly frame: EventTarget };
+  /** 入れ物の読み書き・通信・知らせが、済むまで回してから、時刻を `ms` 進めて、期限の来た予定を走らせる。 */
+  readonly advance: (ms?: number) => Promise<void>;
+}
+
+const made: Device[] = [];
+
+function bench(): Bench {
+  const clock = new FakeClock(START);
+  const cloud = new Cloud(clock, SYNC_KINDS);
+  const factory = new IDBFactory();
+  // 試験ごとに、別の名前（本物の BroadcastChannel が、ほかの試験と、混ざらない）。
+  const name = `assemble-${Math.random().toString(36).slice(2)}`;
+  const options: AssembleOptions = { name, indexedDB: factory, IDBKeyRange, client: createApiClient({ fetch: cloud.fetch }), locks: null, clock };
+  const spin = async (): Promise<void> => {
+    for (let spins = 0; spins < 60; spins++) await tick();
+  };
+  return {
+    clock,
+    cloud,
+    factory,
+    name,
+    tab: (over = {}) => {
+      const page = new Page();
+      const frame = new EventTarget();
+      const device = assembleDevice({ ...options, page, frame, ...over });
+      made.push(device);
+      return { device, page, frame };
+    },
+    advance: async (ms = 0) => {
+      const end = clock.now() + ms;
+      for (;;) {
+        await spin();
+        const task = clock.due(end);
+        if (task === undefined) break;
+        clock.set(Math.max(clock.now(), task.at));
+        task.run();
+      }
+      clock.set(end);
+    },
+  };
+}
+
+afterEach(() => {
+  for (const device of made.splice(0)) device.close();
+  vi.restoreAllMocks();
+});
+
+describe('本物の部品で、組み立てる（assembleDevice）', () => {
+  it('組み立てただけでは、保存を開かず、要求も出さない。open しても、同期を選んでいなければ、要求を出さない', async () => {
+    const { cloud, factory, tab, advance } = bench();
+    const { device } = tab();
+    await advance(DAY);
+    expect(await factory.databases()).toEqual([]);
+    await device.sync.open();
+    await device.records.markOnce('tour.done');
+    await advance(DAY);
+    expect(cloud.calls).toEqual([]);
+    expect(device.sync.status()).toEqual({ link: 'none', account: null, sync: { state: 'stopped' }, displaced: null });
+    expect(await device.store.unsent()).toBe(1);
+  });
+
+  it('同期を選ぶと、つないで、回し始める。そのあと、読み書きの口（records）で書いたものは、少し待って、届く（入れ物の changed が、回す仕掛けの poke に、つないである）', async () => {
+    const { clock, cloud, tab, advance } = bench();
+    const { device } = tab();
+    await device.sync.open();
+    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    await advance();
+    expect(cloud.routes().slice(0, 3)).toEqual([SESSION, LINK, SYNC]);
+    expect(device.sync.status()).toEqual({ link: 'on', account: 'account-1', sync: { state: 'ready', syncedAt: START }, displaced: null });
+    const before = cloud.count(SYNC);
+    await device.records.markOnce('tour.done');
+    await advance(RUNNER_TIMING.pokeDelayMs - 1);
+    expect(cloud.count(SYNC)).toBe(before);
+    await advance(1);
+    expect(cloud.stored('account-1')).toEqual({ [`firstTimes/${FIRST_TIMES_ID}`]: { marks: ['tour.done'] } });
+    expect(await device.store.unsent()).toBe(0);
+    // 画面が読む、最後に済んだ時刻（入れ物の覚え）も、渡した時計の時刻。
+    expect((await device.store.state()).syncedAt).toBe(clock.now());
+    // 読み書きの口が、入れ物に渡す時刻（ごみ箱に入れた時刻、など）も、渡した時計の時刻。
+    const erase = vi.spyOn(DeviceStore.prototype, 'erase');
+    await device.records.remove('route', 'none');
+    expect(erase.mock.calls).toEqual([['route', 'none', clock.now()]]);
+  });
+
+  it('つながった（online）・画面に出た（visibilitychange で、visible）を、つなぎの wake に、つないである。裏に回った知らせでは、呼ばない', async () => {
+    const { cloud, tab, advance } = bench();
+    const { device, page, frame } = tab();
+    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    await advance();
+    const wake = vi.spyOn(device.sync, 'wake');
+    frame.dispatchEvent(new Event('online'));
+    expect(wake).toHaveBeenCalledTimes(1);
+    page.visibilityState = 'hidden';
+    page.dispatchEvent(new Event('visibilitychange'));
+    expect(wake).toHaveBeenCalledTimes(1);
+    page.visibilityState = 'visible';
+    page.dispatchEvent(new Event('visibilitychange'));
+    expect(wake).toHaveBeenCalledTimes(2);
+    wake.mockRestore();
+
+    // ログインが切れて、止まったあと：間が過ぎてから、つながると、始め直す。
+    cloud.who = null;
+    await device.records.markOnce('tour.done');
+    await advance(RUNNER_TIMING.pokeDelayMs);
+    expect(device.sync.status().sync).toEqual({ state: 'blocked', why: 'signed-out' });
+    cloud.who = { id: 'account-1', admitted: true, suspended: false };
+    await advance(HALT_RETRY_MS);
+    expect(device.sync.status().sync).toEqual({ state: 'blocked', why: 'signed-out' });
+    frame.dispatchEvent(new Event('online'));
+    await advance();
+    expect(device.sync.status().sync).toMatchObject({ state: 'ready' });
+  });
+
+  it('タブを1つにする仕掛けと、タブのあいだの知らせは、保存の名前から作った名前で、求める。画面に出ているタブは、順番を引き取り、裏のタブは、待つ（画面に出ているかは、渡した画面で見る）', async () => {
+    const { cloud, name, tab, advance } = bench();
+    const asked: { readonly name: string; readonly steal: boolean }[] = [];
+    const locks = {
+      request: async (lock: string, options: { readonly steal?: boolean }, work: () => Promise<void>): Promise<void> => {
+        asked.push({ name: lock, steal: options.steal === true });
+        await work();
+      },
+    } as unknown as LockManager;
+    const channels: string[] = [];
+    const Real = globalThis.BroadcastChannel;
+    vi.stubGlobal(
+      'BroadcastChannel',
+      class extends Real {
+        constructor(channel: string) {
+          super(channel);
+          channels.push(channel);
+        }
+      },
+    );
+    try {
+      for (const state of ['visible', 'hidden'] as const) {
+        const { device, page } = tab({ locks });
+        page.visibilityState = state;
+        expect(await device.sync.connect()).toEqual({ type: 'linked' });
+        await advance();
+        device.close();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(asked).toEqual([
+      { name: `${name}:sync`, steal: true },
+      { name: `${name}:sync`, steal: false },
+    ]);
+    expect([...new Set(channels)].sort()).toEqual([`${name}:link`, `${name}:sync`]);
+    expect(cloud.linked('account-1')).toHaveLength(1);
+  });
+
+  it('保存が、このタブでは、もう使えなくなった知らせ（displaced）を、つなぎに、つないである（回す仕掛けが止まり、様子に出る）', async () => {
+    const { factory, name, tab, advance } = bench();
+    const { device } = tab();
+    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    await advance();
+    class Upgraded extends LocalDb {
+      constructor() {
+        super(name, { indexedDB: factory, IDBKeyRange });
+        this.version(5).stores({ extra: 'k' });
+      }
+    }
+    const upgraded = new Upgraded();
+    try {
+      await upgraded.open();
+      await advance();
+      expect(device.sync.status()).toEqual({ link: 'on', account: 'account-1', sync: { state: 'stopped' }, displaced: 'upgraded' });
+    } finally {
+      upgraded.close();
+    }
+  });
+
+  it('同じ名前で組み立てた2つ（同じ保存を開いた、2つのタブ）は、つなぎの知らせを、聞き合う。1つが、端末の中身を消すと、もう1つも、保存を閉じる', async () => {
+    const { factory, tab, advance } = bench();
+    const a = tab();
+    const b = tab();
+    b.page.visibilityState = 'hidden';
+    await a.device.sync.open();
+    await b.device.sync.open();
+    expect(await a.device.sync.connect()).toEqual({ type: 'linked' });
+    const until = async (ready: () => boolean): Promise<void> => {
+      for (let spins = 0; !ready(); spins++) {
+        if (spins > 5_000) throw new Error('届かない');
+        await advance();
+      }
+    };
+    await until(() => b.device.sync.status().link === 'on');
+    expect(await a.device.sync.erase()).toBe(true);
+    await until(() => b.device.sync.status().displaced === 'deleted');
+    await expect(b.device.records.markOnce('tour.done')).rejects.toMatchObject({ name: 'DatabaseClosedError' });
+    expect(await factory.databases()).toEqual([]);
+  });
+
+  it('close：聞くのをやめ、回す仕掛けを止めて、保存を閉じる（そのあとの、つながった・画面に出た、では、何も起きない）', async () => {
+    const { cloud, tab, advance } = bench();
+    const { device, page, frame } = tab();
+    const pageEars = counting(page);
+    const frameEars = counting(frame);
+    // 聞き手は、組み立てたときに、足してある（数え始める前）。外すと、-1 になる。
+    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    await advance();
+    const before = cloud.calls.length;
+    device.close();
+    expect([pageEars.listeners(), frameEars.listeners()]).toEqual([-1, -1]);
+    expect(device.sync.status().sync).toEqual({ state: 'stopped' });
+    frame.dispatchEvent(new Event('online'));
+    page.dispatchEvent(new Event('visibilitychange'));
+    await advance(DAY);
+    expect(cloud.calls.length).toBe(before);
+    // 保存も、閉じてある（開き直さない）。
+    let failure: unknown = null;
+    try {
+      await device.store.unsent();
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toMatchObject({ name: 'DatabaseClosedError' });
+  });
+
+  it('何も渡さなければ、決めた名前の保存・画面の窓口・ブラウザの画面と窓を使う', async () => {
+    const page = new Page();
+    const frame = new EventTarget();
+    const pageEars = counting(page);
+    const frameEars = counting(frame);
+    vi.stubGlobal('document', page);
+    vi.stubGlobal('window', frame);
+    try {
+      const factory = new IDBFactory();
+      const device = assembleDevice({ indexedDB: factory, IDBKeyRange, locks: null });
+      made.push(device);
+      expect([pageEars.listeners(), frameEars.listeners()]).toEqual([1, 1]);
+      expect(device.sync.status()).toEqual({ link: 'none', account: null, sync: { state: 'stopped' }, displaced: null });
+      expect(LOCAL_DB_NAME).toBe('eliterundb');
+      // 開くと、決めた名前の保存が出来る（同期を選んでいないので、要求は、出さない）。
+      await device.sync.open();
+      expect((await factory.databases()).map((found) => found.name)).toEqual([LOCAL_DB_NAME]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

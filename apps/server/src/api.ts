@@ -229,7 +229,8 @@ export const api = new Hono<{ Bindings: Bindings }>()
   })
   // つないだ端末（DK-0077）。同期の受け口と同じ相手（`member`）・同じ機能（`sync`）。だれの一覧かは、入口が通したアカウントからだけ決まる。
   // 一覧：その人の、つないだ端末（端末の保存の名前と、つないだ時刻。つないだ順）と、つないでおける数。
-  // 読むだけの方法の道だが、その人の入れ物を、初めて起こした要求なら、入れ物が、表を作って書く（entry.ts の例外。user/schema.ts）。
+  // 読むだけの方法の道だが、その人の入れ物を、初めて起こしたときと、当てていない表の形の版があるときは、入れ物が、
+  // 表を作って書く（entry.ts の例外。user/schema.ts）。
   .get('/sync/devices', entry({ feature: 'sync', who: 'member' }), async (c) => c.json(await userStore(c.env, c.var.account).listDevices()))
   // つなぐ：本文の名前の端末を、一覧に足す。足すのは、この道だけ（ログインしただけ・同期の要求を送っただけでは、足されない）。
   // POST なので、入口が、自分の画面から送られた要求だけを通す。`linked` は、一覧にあるか（もう、あったときも、true）。

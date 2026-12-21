@@ -1,0 +1,1604 @@
+import { TEST_KINDS, type Note } from '@eliterundb/sync/testing';
+import { forceCloseDatabase, IDBFactory, IDBKeyRange } from 'fake-indexeddb';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createApiClient } from '../api/client.ts';
+import { LocalDb, type Displaced } from '../store/db.ts';
+import { DeviceStore } from '../store/sync-store.ts';
+import {
+  DeviceSync,
+  HALT_RETRY_MS,
+  channelLinkBell,
+  type DeviceSyncStatus,
+  type LinkBell,
+  type LinkNews,
+  type Trouble,
+} from './device-sync.ts';
+import { Cloud, FakeClock, FakeHall, FakeLocks, LINK, LIST, ONE, SESSION, SYNC, TWO, UNLINK, refusedWith, tick, unreachable, type Who } from './fakes.ts';
+import { RUNNER_TIMING, SyncRunner, type SyncStatus } from './runner.ts';
+import { httpTransport } from './transport.ts';
+
+// 端末の側の、同期のつなぎ（DK-0078）の試験。
+// 端末の保存は、本物の入れ物（`DeviceStore`）を、IndexedDB の作り物（fake-indexeddb）に載せる。回す仕掛けと、通信（`httpTransport`）と、
+// API の窓口も、本物。時計・タブを1つにする仕掛け・タブのあいだの知らせは、にせもの。サーバーは、にせの fetch
+// （ログインの今・つないだ端末の一覧・模型のサーバー。道と、断り方は、apps/server の api.ts に合わせてある。本物の受け口は、サーバーの試験が見る）。
+
+const T = RUNNER_TIMING;
+const START = 1_800_000_000_000;
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+
+const N = (id: string, over: Partial<Note> = {}): Note => ({ id, title: 't', body: 'b', tags: [], ...over });
+
+// ---- にせの、タブのあいだの知らせ（つなぎの様子） ----
+
+/** 同じ保存を開いている、ほかのタブにだけ届く知らせ（自分には届かない。届くのは、あとで）。 */
+class FakeLinkHall {
+  readonly #ears = new Set<{ readonly bell: LinkBell; readonly heard: (news: LinkNews) => void }>();
+  /** 知らせたもの（知らせた順）。 */
+  readonly told: LinkNews[] = [];
+  /** まだ届いていない知らせの数。 */
+  flying = 0;
+
+  get listening(): number {
+    return this.#ears.size;
+  }
+
+  bell(): LinkBell {
+    const bell: LinkBell = {
+      tell: (news) => {
+        this.told.push(news);
+        for (const ear of this.#ears) {
+          if (ear.bell === bell) continue;
+          this.flying += 1;
+          setImmediate(() => {
+            this.flying -= 1;
+            if (this.#ears.has(ear)) ear.heard(news);
+          });
+        }
+      },
+      listen: (heard) => {
+        const ear = { bell, heard };
+        this.#ears.add(ear);
+        return () => {
+          this.#ears.delete(ear);
+        };
+      },
+    };
+    return bell;
+  }
+}
+
+// ---- 端末（保存と、タブ） ----
+
+/** 端末の保存1つ（タブが、いくつ開いても、同じ中身）。 */
+interface Storage {
+  readonly label: string;
+  readonly factory: InstanceType<typeof IDBFactory>;
+  readonly locks: FakeLocks;
+  readonly hall: FakeHall;
+  readonly links: FakeLinkHall;
+  /** 決めた名前の数（保存を消して、作り直すと、次の名前になる）。 */
+  names: number;
+}
+
+/** 呼び出しを、`track` に通す写し（済んでいない読み書きを、試験の台が数える）。 */
+function tracking<S extends object>(target: S, track: <R>(work: Promise<R>) => Promise<R>): S {
+  return new Proxy(target, {
+    get(inner, key): unknown {
+      const value: unknown = Reflect.get(inner, key, inner);
+      if (typeof value !== 'function') return value;
+      return (...args: unknown[]): unknown => {
+        const out: unknown = (value as (...given: unknown[]) => unknown).apply(inner, args);
+        return out instanceof Promise ? track(out) : out;
+      };
+    },
+  });
+}
+
+/** タブ1つ：保存を開いて、入れ物・回す仕掛け・同期のつなぎを持つ（assemble.ts と同じつなぎ方）。 */
+class Tab {
+  shown: boolean;
+  readonly db: LocalDb;
+  readonly store: DeviceStore;
+  readonly runner: SyncRunner;
+  readonly sync: DeviceSync;
+  /** つなぎが出した様子（出した順）。 */
+  readonly statuses: DeviceSyncStatus[] = [];
+  /** 保存が言った、使えなくなった訳。 */
+  readonly displaced: Displaced[] = [];
+
+  constructor(rig: Rig, storage: Storage, shown: boolean) {
+    this.shown = shown;
+    this.db = new LocalDb('test', {
+      indexedDB: storage.factory,
+      IDBKeyRange,
+      displaced: (why) => {
+        this.displaced.push(why);
+        this.sync.displaced(why);
+      },
+    });
+    this.store = tracking(
+      new DeviceStore(this.db, {
+        kinds: TEST_KINDS,
+        newName: () => `${storage.label}-${storage.names++}`,
+        changed: () => {
+          this.runner.poke();
+        },
+      }),
+      (work) => rig.track(work),
+    );
+    const client = createApiClient({ fetch: rig.cloud.fetch });
+    const http = httpTransport({ client, clock: rig.clock });
+    this.runner = new SyncRunner({
+      store: this.store,
+      transport: (request, signal) => rig.track(http(request, signal)),
+      hold: storage.locks.hold,
+      bell: storage.hall.bell(),
+      clock: rig.clock,
+      random: () => 0.5,
+      visible: () => this.shown,
+    });
+    this.sync = new DeviceSync({ db: this.db, store: this.store, runner: this.runner, client, bell: storage.links.bell(), clock: rig.clock });
+    this.sync.subscribe((status) => {
+      this.statuses.push(status);
+    });
+  }
+
+  status(): DeviceSyncStatus {
+    return this.sync.status();
+  }
+
+  /** 生きている1件の名前。 */
+  async kept(): Promise<string[]> {
+    return (await this.db.items.toArray()).filter((row) => row.value !== null).map((row) => `${row.kind}/${row.id}`);
+  }
+}
+
+/** 試験の台：にせの時計・にせのサーバー・保存とタブ。 */
+class Rig {
+  readonly clock = new FakeClock(START);
+  readonly cloud = new Cloud(this.clock);
+  readonly tabs: Tab[] = [];
+  readonly #storages: Storage[] = [];
+  /** 入れ物の読み書きと、同期の通信の、済んでいない数。 */
+  #busy = 0;
+
+  storage(label = 'phone'): Storage {
+    const storage: Storage = { label, factory: new IDBFactory(), locks: new FakeLocks(), hall: new FakeHall(), links: new FakeLinkHall(), names: 0 };
+    this.#storages.push(storage);
+    return storage;
+  }
+
+  tab(storage: Storage, shown = true): Tab {
+    const tab = new Tab(this, storage, shown);
+    this.tabs.push(tab);
+    return tab;
+  }
+
+  async track<R>(work: Promise<R>): Promise<R> {
+    this.#busy += 1;
+    try {
+      return await work;
+    } finally {
+      this.#busy -= 1;
+    }
+  }
+
+  /** 入れ物の読み書き・同期の通信・知らせが、済むまで回す（止めておいた要求は、待たない）。 */
+  async settle(): Promise<void> {
+    let quiet = 0;
+    for (let spins = 0; quiet < 5; spins++) {
+      if (spins > 2_000_000) throw new Error('落ち着かない');
+      await tick();
+      const flying = this.#storages.some((storage) => storage.hall.flying > 0 || storage.links.flying > 0);
+      quiet = this.#busy > this.cloud.stalled || flying ? 0 : quiet + 1;
+    }
+  }
+
+  /** 時刻を `ms` だけ進める。期限の来た予定を、順に走らせる（走らせるたびに、落ち着くまで回す）。 */
+  async advance(ms = 0): Promise<void> {
+    const end = this.clock.now() + ms;
+    for (let ran = 0; ; ran++) {
+      if (ran > 10_000) throw new Error('予定が尽きない');
+      await this.settle();
+      const task = this.clock.due(end);
+      if (task === undefined) break;
+      this.clock.set(Math.max(this.clock.now(), task.at));
+      task.run();
+    }
+    this.clock.set(end);
+  }
+
+  /** タブを閉じる（読み込み直しの、前の半分）。 */
+  async shut(tab: Tab): Promise<void> {
+    tab.sync.close();
+    await this.settle();
+    tab.db.close();
+  }
+
+  async close(): Promise<void> {
+    for (const tab of this.tabs) tab.sync.close();
+    await this.settle();
+    for (const tab of this.tabs) tab.db.close();
+  }
+}
+
+async function scene(run: (rig: Rig) => Promise<void>): Promise<void> {
+  const rig = new Rig();
+  try {
+    await run(rig);
+    // 時計に、待てない待ちを渡していない。
+    expect(rig.clock.odd).toEqual([]);
+  } finally {
+    await rig.close();
+  }
+}
+
+/** 同期を選んで、つないで、落ち着いた所から始める。 */
+async function linked(rig: Rig, storage = rig.storage()): Promise<Tab> {
+  const tab = rig.tab(storage);
+  await tab.sync.open();
+  expect(await tab.sync.connect()).toEqual({ type: 'linked' });
+  await rig.advance();
+  expect(tab.status()).toMatchObject({ link: 'on', sync: { state: 'ready' } });
+  return tab;
+}
+
+/** 手元で書いて、送る時刻まで進める。 */
+async function writeAndWait(rig: Rig, tab: Tab, id: string): Promise<void> {
+  await tab.store.edit('note', id, N(id));
+  await rig.advance(T.pokeDelayMs);
+}
+
+/** `run` のあいだに、届いた要求の道。 */
+async function during(rig: Rig, run: () => Promise<void>): Promise<string[]> {
+  const from = rig.cloud.calls.length;
+  await run();
+  return rig.cloud.routes().slice(from);
+}
+
+const STOPPED: SyncStatus = { state: 'stopped' };
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('画面を開いたとき（open）', () => {
+  it('何も無い保存（まだ、同期を選んでいない）：要求を1つも出さず、保存に何も書かず、保存の名前も決めない。書いても・時が経っても・画面に戻っても・試し直しても、出さない', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = rig.tab(storage);
+      expect(tab.status()).toEqual({ link: 'none', account: null, sync: STOPPED, displaced: null });
+      await tab.sync.open();
+      await rig.advance();
+      // 開いたのは、読むため。台帳も、覚えも、作っていない。
+      expect([await tab.db.ledger.count(), await tab.db.link.count(), await tab.db.state.count()]).toEqual([0, 0, 0]);
+      expect(storage.names).toBe(0);
+      await writeAndWait(rig, tab, 'a');
+      await rig.advance(DAY);
+      tab.sync.wake();
+      tab.sync.retry();
+      tab.sync.resume();
+      await rig.advance(DAY);
+      expect(rig.cloud.calls).toEqual([]);
+      expect(tab.status()).toEqual({ link: 'none', account: null, sync: STOPPED, displaced: null });
+      expect(tab.statuses).toEqual([]);
+      expect(await tab.db.ledger.count()).toBe(0);
+      expect(await tab.kept()).toEqual(['note/a']);
+    }));
+
+  it('つないである保存を、開き直す（読み込み直し）：回し始める。ログインの今も、つなぐ道も、呼ばない', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const first = await linked(rig, storage);
+      await rig.shut(first);
+      const tab = rig.tab(storage);
+      const routes = await during(rig, async () => {
+        await tab.sync.open();
+        await rig.advance();
+        await writeAndWait(rig, tab, 'a');
+      });
+      expect(routes.length).toBeGreaterThan(0);
+      expect(new Set(routes)).toEqual(new Set([SYNC]));
+      expect(tab.status()).toMatchObject({ link: 'on', account: 'account-1', sync: { state: 'ready' } });
+      expect(rig.cloud.stored('account-1')).toEqual({ 'note/a': N('a') });
+    }));
+
+  it('端末の保存を読めなければ、投げる（回し始めない）', () =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      vi.spyOn(tab.store, 'link').mockRejectedValue(new Error('読めない'));
+      await expect(tab.sync.open()).rejects.toThrow('読めない');
+      await rig.advance(DAY);
+      expect(rig.cloud.calls).toEqual([]);
+      expect(tab.status().sync).toEqual(STOPPED);
+    }));
+});
+
+describe('同期を選ぶ（connect）', () => {
+  it('何も無い保存から：ログインの今を読み、この保存の名前で、つなぐ道を呼び、覚えて、回し始める。手元にあったものが、届く', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = rig.tab(storage);
+      await tab.sync.open();
+      await tab.store.edit('note', 'a', N('a'));
+      await rig.advance(DAY);
+      expect(rig.cloud.calls).toEqual([]);
+
+      expect(await tab.sync.connect()).toEqual({ type: 'linked' });
+      // つないだ、と覚えてから、答える。
+      expect(await tab.store.link()).toEqual({ account: 'account-1', phase: 'on' });
+      expect(tab.status()).toMatchObject({ link: 'on', account: 'account-1', displaced: null });
+      await rig.advance();
+      const routes = rig.cloud.routes();
+      expect(routes.slice(0, 3)).toEqual([SESSION, LINK, SYNC]);
+      expect(new Set(routes.slice(2))).toEqual(new Set([SYNC]));
+      // つなぐ道に渡した名前は、同期の要求の名前と同じ（保存の名前）。
+      expect(rig.cloud.calls[1]?.body).toEqual({ device: 'phone-0' });
+      expect(rig.cloud.calls[2]?.body).toMatchObject({ device: 'phone-0' });
+      expect(rig.cloud.linked('account-1')).toEqual(['phone-0']);
+      expect(rig.cloud.stored('account-1')).toEqual({ 'note/a': N('a') });
+      expect(tab.status()).toEqual({ link: 'on', account: 'account-1', sync: { state: 'ready', syncedAt: START + DAY }, displaced: null });
+      expect(storage.links.told).toEqual(['changed']);
+      // そのあとに書いたものも、届く。
+      await writeAndWait(rig, tab, 'b');
+      expect(Object.keys(rig.cloud.stored('account-1'))).toEqual(['note/a', 'note/b']);
+    }));
+
+  it('open を呼んでいなくても、つなげる（ほかのタブの知らせも、聞き始める）', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = rig.tab(storage);
+      expect(storage.links.listening).toBe(0);
+      expect(await tab.sync.connect()).toEqual({ type: 'linked' });
+      expect(storage.links.listening).toBe(1);
+      await rig.advance();
+      expect(tab.status()).toMatchObject({ link: 'on', sync: { state: 'ready' } });
+    }));
+
+  it('つないでおける数が、いっぱいなら、full。覚えず、回し始めない（保存の名前は、決まっている）', () =>
+    scene(async (rig) => {
+      rig.cloud.limit = 1;
+      rig.cloud.person('account-1').devices.set('other', 1);
+      const storage = rig.storage();
+      const tab = rig.tab(storage);
+      await tab.sync.open();
+      expect(await tab.sync.connect()).toEqual({ type: 'full' });
+      await rig.advance(DAY);
+      expect(rig.cloud.routes()).toEqual([SESSION, LINK]);
+      expect(await tab.store.link()).toBeNull();
+      expect(tab.status()).toEqual({ link: 'none', account: null, sync: STOPPED, displaced: null });
+      expect(storage.links.told).toEqual([]);
+      expect(await tab.store.name()).toBe('phone-0');
+      // 一覧から、1つ外したあとで、もう一度選ぶと、同じ名前で、つながる。
+      rig.cloud.person('account-1').devices.clear();
+      expect(await tab.sync.connect()).toEqual({ type: 'linked' });
+      expect(rig.cloud.linked('account-1')).toEqual(['phone-0']);
+    }));
+
+  const SESSION_FAILS: readonly (readonly [string, () => Response, Trouble])[] = [
+    ['ログインしていない', () => refusedWith('signed-out'), { type: 'signed-out' }],
+    ['その日の枠が尽きた（待ち時間つき）', () => refusedWith('busy', { 'retry-after': '90' }), { type: 'busy', retryAfterMs: 90_000 }],
+    ['サイトを止めている', () => refusedWith('maintenance'), { type: 'busy', retryAfterMs: null }],
+    ['届かない', unreachable, { type: 'offline' }],
+    ['サーバーの不調', () => new Response('oops', { status: 500 }), { type: 'offline' }],
+    ['番号の無い答え', () => Response.json({ admitted: true, suspended: false }), { type: 'failed' }],
+    ['番号が、文字でない答え', () => Response.json({ id: 7, admitted: true, suspended: false }), { type: 'failed' }],
+    ['番号が、空の答え', () => Response.json({ id: '', admitted: true, suspended: false }), { type: 'failed' }],
+    ['入れ物でない答え', () => Response.json(null), { type: 'failed' }],
+  ];
+
+  it.each(SESSION_FAILS)('ログインの今を、読めなかった（%s）：つなぐ道を呼ばずに、訳を返す。覚えない', (_name, answer, trouble) =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      await tab.sync.open();
+      rig.cloud.answer(SESSION, answer);
+      expect(await tab.sync.connect()).toEqual(trouble);
+      await rig.advance(DAY);
+      expect(rig.cloud.routes()).toEqual([SESSION]);
+      expect(await tab.store.link()).toBeNull();
+      expect(tab.status()).toEqual({ link: 'none', account: null, sync: STOPPED, displaced: null });
+      // 保存の名前も、まだ、決めていない。
+      expect(await tab.db.ledger.count()).toBe(0);
+    }));
+
+  const LINK_FAILS: readonly (readonly [string, () => Response, Trouble])[] = [
+    ['ログインが切れた', () => refusedWith('signed-out'), { type: 'signed-out' }],
+    ['入室を許可されていない', () => refusedWith('not-admitted'), { type: 'not-admitted' }],
+    ['利用を止められている', () => refusedWith('suspended'), { type: 'suspended' }],
+    ['その日の枠が尽きた', () => refusedWith('busy'), { type: 'busy', retryAfterMs: null }],
+    ['同期を止めている', () => refusedWith('feature-stopped'), { type: 'busy', retryAfterMs: null }],
+    ['同期を休んでいる', () => refusedWith('feature-resting'), { type: 'busy', retryAfterMs: null }],
+    ['届かない', unreachable, { type: 'offline' }],
+    ['形に合わない、と断られた', () => refusedWith('bad-request'), { type: 'failed' }],
+    ['送り元を、断られた', () => refusedWith('cross-origin'), { type: 'failed' }],
+    ['知らない断り', () => Response.json({ error: 'later-name' }, { status: 400 }), { type: 'failed' }],
+    ['真偽でない答え', () => Response.json({ linked: 'yes' }), { type: 'failed' }],
+    ['欄の無い答え', () => Response.json({}), { type: 'failed' }],
+  ];
+
+  it.each(LINK_FAILS)('つなぐ道が、うまくいかなかった（%s）：訳を返す。覚えず、回し始めない', (_name, answer, trouble) =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      await tab.sync.open();
+      rig.cloud.answer(LINK, answer);
+      expect(await tab.sync.connect()).toEqual(trouble);
+      await rig.advance(DAY);
+      expect(rig.cloud.routes()).toEqual([SESSION, LINK]);
+      expect(await tab.store.link()).toBeNull();
+      expect(tab.status()).toEqual({ link: 'none', account: null, sync: STOPPED, displaced: null });
+    }));
+
+  it('入室の前の人・止められている人は、ログインの今は読めるが、つなぐ道に断られる（端末は、先回りして断らない）', () =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      rig.cloud.who = { ...ONE, admitted: false };
+      expect(await tab.sync.connect()).toEqual({ type: 'not-admitted' });
+      rig.cloud.who = { ...ONE, suspended: true };
+      expect(await tab.sync.connect()).toEqual({ type: 'suspended' });
+      expect(rig.cloud.routes()).toEqual([SESSION, LINK, SESSION, LINK]);
+      expect(rig.cloud.linked('account-1')).toEqual([]);
+      // 通るようになれば、つながる。
+      rig.cloud.who = ONE;
+      expect(await tab.sync.connect()).toEqual({ type: 'linked' });
+    }));
+
+  it('端末の保存を、読み書きできなければ、failed（投げない。誤りは、console.error に出す）', () =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      const boom = new Error('書けない');
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(tab.store, 'name').mockRejectedValue(boom);
+      expect(await tab.sync.connect()).toEqual({ type: 'failed' });
+      expect(error.mock.calls).toEqual([[boom]]);
+      // つなぐ道は、呼んでいない。
+      expect(rig.cloud.routes()).toEqual([SESSION]);
+    }));
+
+  it('open を呼ぶ前に、外そうとして、外せなかったときも、つないであった保存は、回し直して、様子を合わせる', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      await rig.shut(await linked(rig, storage));
+      const tab = rig.tab(storage);
+      rig.cloud.answer(UNLINK, unreachable);
+      expect(await tab.sync.disconnect()).toEqual({ type: 'offline' });
+      await rig.advance();
+      expect(tab.status()).toMatchObject({ link: 'on', account: 'account-1', sync: { state: 'ready' } });
+    }));
+
+  it.each(['on', 'off', 'cut'] as const)(
+    '別のアカウントの写しに、つないだことのある保存（%s）は、今のログインの人の写しには、つながない（other-account）。つなぐ道を、呼ばない',
+    (phase) =>
+      scene(async (rig) => {
+        const storage = rig.storage();
+        const tab = await linked(rig, storage);
+        await writeAndWait(rig, tab, 'mine');
+        if (phase === 'off') expect(await tab.sync.disconnect()).toEqual({ type: 'unlinked' });
+        if (phase === 'cut') expect(await tab.store.cutOff()).toBe(true);
+        await rig.shut(tab);
+
+        // 別の人が、同じ端末で、ログインした。
+        rig.cloud.who = TWO;
+        const next = rig.tab(storage);
+        const routes = await during(rig, async () => {
+          await next.sync.open();
+          await rig.advance();
+          expect(await next.sync.connect()).toEqual({ type: 'other-account' });
+          await rig.advance(DAY);
+        });
+        // つないであった保存（on）は、開いたときに、1回だけ、同期の要求を出して、つながれていない、と断られる。
+        expect(routes).toEqual(phase === 'on' ? [SYNC, SESSION] : [SESSION]);
+        expect(rig.cloud.linked('account-2')).toEqual([]);
+        expect(rig.cloud.stored('account-2')).toEqual({});
+        expect(await next.store.link()).toEqual({ account: 'account-1', phase: phase === 'on' ? 'cut' : phase });
+        expect(next.status()).toMatchObject({ link: phase === 'on' ? 'cut' : phase, account: 'account-1', sync: STOPPED });
+        // 端末の中身は、残っている。
+        expect(await next.kept()).toEqual(['note/mine']);
+        // 元の人が、ログインし直せば、つなぎ直せる。
+        rig.cloud.who = ONE;
+        expect(await next.sync.connect()).toEqual({ type: 'linked' });
+        await rig.advance();
+        expect(next.status()).toMatchObject({ link: 'on', account: 'account-1', sync: { state: 'ready' } });
+      }),
+  );
+
+  it('もう、つないである端末で、もう一度選んでも、linked（一覧は、1つのまま）', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      expect(await tab.sync.connect()).toEqual({ type: 'linked' });
+      await rig.advance();
+      expect(rig.cloud.linked('account-1')).toEqual(['phone-0']);
+      expect(tab.status()).toMatchObject({ link: 'on', sync: { state: 'ready' } });
+    }));
+
+  it('つなぐ道を待っているあいだに、ほかのタブが、この保存を、別のアカウントの写しに、つないだら、今、足した行を外して、other-account', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const a = rig.tab(storage);
+      const b = rig.tab(storage, false);
+      // タブ a は、覚えを読んだあと、ログインの今を待つ。そのあいだに、タブ b が、account-2 として、つなぐ。
+      const gate = rig.cloud.hold(SESSION);
+      const waiting = a.sync.connect();
+      while (!gate.reached) await tick();
+      rig.cloud.who = TWO;
+      expect(await b.sync.connect()).toEqual({ type: 'linked' });
+      await rig.settle();
+      expect(await a.store.link()).toEqual({ account: 'account-2', phase: 'on' });
+      // ログインが、account-1 に替わってから、タブ a の要求が、通る。
+      rig.cloud.who = ONE;
+      gate.open();
+      expect(await waiting).toEqual({ type: 'other-account' });
+      expect(rig.cloud.calls.filter((call) => call.as === 'account-1').map((call) => call.route)).toEqual([SESSION, LINK, UNLINK]);
+      expect(rig.cloud.linked('account-1')).toEqual([]);
+      expect(await a.store.link()).toEqual({ account: 'account-2', phase: 'on' });
+    }));
+});
+
+describe('この端末を外す（disconnect）', () => {
+  it('回す仕掛けを止めて、外す道を呼び、外した、と覚える。端末の中身も、サーバーの写しも、そのまま。そのあとは、要求を出さない（読み込み直しても）', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = await linked(rig, storage);
+      await writeAndWait(rig, tab, 'a');
+      await tab.store.erase('note', 'a', rig.clock.now());
+      await tab.store.edit('note', 'b', N('b'));
+      const rows = { items: await tab.db.items.toArray(), ledger: await tab.db.ledger.toArray(), trash: await tab.db.trash.toArray() };
+      const copy = rig.cloud.stored('account-1');
+      expect(copy).toEqual({ 'note/a': N('a') });
+
+      const routes = await during(rig, async () => {
+        expect(await tab.sync.disconnect()).toEqual({ type: 'unlinked' });
+      });
+      expect(routes).toEqual([UNLINK]);
+      expect(rig.cloud.calls.at(-1)?.body).toEqual({ device: 'phone-0' });
+      expect(rig.cloud.linked('account-1')).toEqual([]);
+      expect(await tab.store.link()).toEqual({ account: 'account-1', phase: 'off' });
+      expect(await tab.store.state()).toEqual({ syncedAt: null, held: null });
+      expect(tab.status()).toEqual({ link: 'off', account: 'account-1', sync: STOPPED, displaced: null });
+      expect(storage.links.told).toEqual(['changed', 'changed']);
+      // 中身は、そのまま（まだ送っていない変更も、ごみ箱も）。
+      expect({ items: await tab.db.items.toArray(), ledger: await tab.db.ledger.toArray(), trash: await tab.db.trash.toArray() }).toEqual(rows);
+      expect(rig.cloud.stored('account-1')).toEqual(copy);
+
+      // 外したあとは、何をしても、要求を出さない。
+      const after = await during(rig, async () => {
+        await rig.advance(T.pokeDelayMs);
+        await writeAndWait(rig, tab, 'c');
+        tab.sync.wake();
+        tab.sync.retry();
+        await rig.advance(DAY);
+        await rig.shut(tab);
+        const next = rig.tab(storage);
+        await next.sync.open();
+        await rig.advance(DAY);
+        expect(next.status()).toEqual({ link: 'off', account: 'account-1', sync: STOPPED, displaced: null });
+      });
+      expect(after).toEqual([]);
+    }));
+
+  it('外したあとで、選び直すと、同じ名前で、つながる。外しているあいだに書いたものも、届く', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      await writeAndWait(rig, tab, 'a');
+      expect(await tab.sync.disconnect()).toEqual({ type: 'unlinked' });
+      await writeAndWait(rig, tab, 'b');
+      expect(Object.keys(rig.cloud.stored('account-1'))).toEqual(['note/a']);
+      expect(await tab.sync.connect()).toEqual({ type: 'linked' });
+      await rig.advance();
+      expect(rig.cloud.linked('account-1')).toEqual(['phone-0']);
+      expect(Object.keys(rig.cloud.stored('account-1'))).toEqual(['note/a', 'note/b']);
+      expect(tab.status()).toMatchObject({ link: 'on', sync: { state: 'ready' } });
+    }));
+
+  const UNLINK_FAILS: readonly (readonly [string, () => Response, Trouble])[] = [
+    ['届かない', unreachable, { type: 'offline' }],
+    ['その日の枠が尽きた', () => refusedWith('busy', { 'retry-after': '60' }), { type: 'busy', retryAfterMs: 60_000 }],
+    ['同期を止めている', () => refusedWith('feature-stopped'), { type: 'busy', retryAfterMs: null }],
+    ['ログインが切れた', () => refusedWith('signed-out'), { type: 'signed-out' }],
+    ['真偽でない答え', () => Response.json({ unlinked: 1 }), { type: 'failed' }],
+  ];
+
+  it.each(UNLINK_FAILS)('外す道が、うまくいかなかった（%s）：訳を返す。つないだままで、回し直す', (_name, answer, trouble) =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = await linked(rig, storage);
+      rig.cloud.answer(UNLINK, answer);
+      expect(await tab.sync.disconnect()).toEqual(trouble);
+      await rig.advance();
+      expect(await tab.store.link()).toEqual({ account: 'account-1', phase: 'on' });
+      expect(tab.status()).toMatchObject({ link: 'on', sync: { state: 'ready' } });
+      expect(storage.links.told).toEqual(['changed']);
+      // 回っている（書いたものが、届く）。
+      await writeAndWait(rig, tab, 'a');
+      expect(rig.cloud.stored('account-1')).toEqual({ 'note/a': N('a') });
+    }));
+
+  it('一度も、つないでいない端末：何も呼ばずに、unlinked（保存の名前も、決めない）', () =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      await tab.sync.open();
+      expect(await tab.sync.disconnect()).toEqual({ type: 'unlinked' });
+      expect(rig.cloud.calls).toEqual([]);
+      expect(await tab.db.ledger.count()).toBe(0);
+      expect(tab.status().link).toBe('none');
+    }));
+
+  it('外された端末（cut）を、本人が外す：外す道は、一覧に無い、と答えるが、外した、と覚える（off）', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      rig.cloud.person('account-1').devices.clear();
+      await writeAndWait(rig, tab, 'a');
+      expect(tab.status()).toMatchObject({ link: 'cut', sync: STOPPED });
+      expect(await tab.sync.disconnect()).toEqual({ type: 'unlinked' });
+      expect(await tab.store.link()).toEqual({ account: 'account-1', phase: 'off' });
+      // 外せなかったときも、外された端末は、回し直さない。
+      expect(await tab.store.cutOff()).toBe(false);
+    }));
+
+  it('外された端末（cut）で、外す道が、うまくいかなくても、回し直さない', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      rig.cloud.person('account-1').devices.clear();
+      await writeAndWait(rig, tab, 'a');
+      rig.cloud.answer(UNLINK, unreachable);
+      const routes = await during(rig, async () => {
+        expect(await tab.sync.disconnect()).toEqual({ type: 'offline' });
+        await rig.advance(DAY);
+      });
+      expect(routes).toEqual([UNLINK]);
+      expect(tab.status()).toMatchObject({ link: 'cut', sync: STOPPED });
+    }));
+
+  it('飛んでいる同期の要求は、やめてから、外す（その要求が、あとで、つながれていない、と断られても、外された、とは覚えない）', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      const gate = rig.cloud.hold(SYNC);
+      await writeAndWait(rig, tab, 'a');
+      expect(gate.reached).toBe(true);
+      expect(tab.status().sync).toEqual({ state: 'syncing' });
+      expect(await tab.sync.disconnect()).toEqual({ type: 'unlinked' });
+      gate.open();
+      await rig.advance(DAY);
+      // やめた要求は、サーバーに渡っていない。
+      expect(rig.cloud.routes().at(-1)).toBe(UNLINK);
+      expect(await tab.store.link()).toEqual({ account: 'account-1', phase: 'off' });
+      expect(tab.status()).toEqual({ link: 'off', account: 'account-1', sync: STOPPED, displaced: null });
+    }));
+});
+
+describe('サーバーに、つながれていない、と断られたとき（外された）', () => {
+  it('そう覚えて（cut）、止まる。つなぐ道を、勝手には呼ばない。書いても・時が経っても・画面に戻っても・試し直しても・読み込み直しても、要求を出さない。端末の中身は、残る', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = await linked(rig, storage);
+      await writeAndWait(rig, tab, 'a');
+      // ほかの端末から、この端末を外した。
+      rig.cloud.person('account-1').devices.delete('phone-0');
+      const routes = await during(rig, async () => {
+        await writeAndWait(rig, tab, 'b');
+      });
+      expect(routes).toEqual([SYNC]);
+      expect(await tab.store.link()).toEqual({ account: 'account-1', phase: 'cut' });
+      expect(tab.status()).toEqual({ link: 'cut', account: 'account-1', sync: STOPPED, displaced: null });
+      // 様子は、断られた → 覚えた、の順に出る。
+      expect(tab.statuses.slice(-2)).toEqual([
+        { link: 'on', account: 'account-1', sync: { state: 'blocked', why: 'unlinked' }, displaced: null },
+        { link: 'cut', account: 'account-1', sync: STOPPED, displaced: null },
+      ]);
+      expect(storage.links.told).toEqual(['changed', 'changed']);
+      // 最後に済んだ時刻は、残す（いつまでの分が、届いているかが、分かる）。
+      expect((await tab.store.state()).syncedAt).not.toBeNull();
+
+      const after = await during(rig, async () => {
+        await writeAndWait(rig, tab, 'c');
+        tab.sync.wake();
+        tab.sync.retry();
+        await rig.advance(DAY);
+        tab.sync.wake();
+        tab.sync.retry();
+        await rig.advance();
+        await rig.shut(tab);
+        const next = rig.tab(storage);
+        await next.sync.open();
+        await rig.advance(DAY);
+        expect(next.status()).toEqual({ link: 'cut', account: 'account-1', sync: STOPPED, displaced: null });
+        expect(await next.kept()).toEqual(['note/a', 'note/b', 'note/c']);
+      });
+      expect(after).toEqual([]);
+      expect(rig.cloud.linked('account-1')).toEqual([]);
+      expect(Object.keys(rig.cloud.stored('account-1'))).toEqual(['note/a']);
+    }));
+
+  it('本人が、選び直すと、つながって、外されていたあいだに書いたものが、届く', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      rig.cloud.person('account-1').devices.clear();
+      await writeAndWait(rig, tab, 'a');
+      expect(tab.status().link).toBe('cut');
+      expect(await tab.sync.connect()).toEqual({ type: 'linked' });
+      await rig.advance();
+      expect(tab.status()).toMatchObject({ link: 'on', sync: { state: 'ready' } });
+      expect(rig.cloud.stored('account-1')).toEqual({ 'note/a': N('a') });
+    }));
+
+  it('覚えを書けなかったら、誤りを、console.error に出す（回す仕掛けは、止まったまま）', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      const boom = new Error('書けない');
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(tab.store, 'cutOff').mockRejectedValue(boom);
+      rig.cloud.person('account-1').devices.clear();
+      const routes = await during(rig, async () => {
+        await writeAndWait(rig, tab, 'a');
+        await rig.advance(DAY);
+      });
+      expect(routes).toEqual([SYNC]);
+      expect(error.mock.calls).toEqual([[boom]]);
+      expect(tab.status()).toMatchObject({ link: 'on', sync: { state: 'blocked', why: 'unlinked' } });
+    }));
+});
+
+describe('通されなくなって、止まったあとの、始め直し', () => {
+  const HALTS: readonly (readonly ['signed-out' | 'not-admitted' | 'suspended', Who | null])[] = [
+    ['signed-out', null],
+    ['not-admitted', { ...ONE, admitted: false }],
+    ['suspended', { ...ONE, suspended: true }],
+  ];
+
+  it.each(HALTS)(
+    '%s で止まったら：つないだまま。時計では、始め直さない。画面に戻った・つながった（wake）では、止まってから、決めた間が過ぎていれば、要求を1つ出す',
+    (why, who) =>
+      scene(async (rig) => {
+        const tab = await linked(rig);
+        rig.cloud.who = who;
+        expect(await during(rig, () => writeAndWait(rig, tab, 'a'))).toEqual([SYNC]);
+        const halted = { link: 'on', account: 'account-1', sync: { state: 'blocked', why }, displaced: null };
+        expect(tab.status()).toEqual(halted);
+        expect(await tab.store.link()).toEqual({ account: 'account-1', phase: 'on' });
+
+        // 時が経つだけ・手元で書くだけでは、試さない。
+        expect(
+          await during(rig, async () => {
+            await rig.advance(7 * DAY);
+            await writeAndWait(rig, tab, 'b');
+          }),
+        ).toEqual([]);
+
+        // 間が過ぎているので、画面に戻ると、1回だけ試す（まだ、通らない）。
+        expect(
+          await during(rig, async () => {
+            tab.sync.wake();
+            await rig.advance();
+          }),
+        ).toEqual([SYNC]);
+        expect(tab.status()).toEqual(halted);
+
+        // 止まり直してから、間が過ぎるまでは、何度戻っても、試さない。
+        expect(
+          await during(rig, async () => {
+            tab.sync.wake();
+            await rig.advance(HALT_RETRY_MS - 1);
+            tab.sync.wake();
+            await rig.advance();
+          }),
+        ).toEqual([]);
+
+        // 過ぎたら、試す。通るようになっていれば、回り始めて、待っていた変更が、届く。
+        rig.cloud.who = ONE;
+        await rig.advance(1);
+        tab.sync.wake();
+        await rig.advance();
+        expect(tab.status()).toMatchObject({ link: 'on', sync: { state: 'ready' } });
+        expect(Object.keys(rig.cloud.stored('account-1'))).toEqual(['note/a', 'note/b']);
+      }),
+  );
+
+  it.each(HALTS)('%s で止まったあと、本人が、試し直す（retry）と、間を待たずに、始め直す', (why, who) =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      rig.cloud.who = who;
+      await writeAndWait(rig, tab, 'a');
+      expect(tab.status().sync).toEqual({ state: 'blocked', why });
+      expect(
+        await during(rig, async () => {
+          tab.sync.retry();
+          await rig.advance();
+        }),
+      ).toEqual([SYNC]);
+      expect(tab.status().sync).toEqual({ state: 'blocked', why });
+      rig.cloud.who = ONE;
+      tab.sync.retry();
+      await rig.advance();
+      expect(tab.status()).toMatchObject({ link: 'on', sync: { state: 'ready' } });
+      expect(rig.cloud.stored('account-1')).toEqual({ 'note/a': N('a') });
+    }));
+
+  it('画面が古い（reload）で止まったら、画面に戻っても・試し直しても、始め直さない（読み込み直す）', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      rig.cloud.answer(SYNC, () => Response.json({ status: 'reload' }));
+      await writeAndWait(rig, tab, 'a');
+      expect(tab.status()).toMatchObject({ link: 'on', sync: { state: 'blocked', why: 'reload' } });
+      expect(
+        await during(rig, async () => {
+          await rig.advance(HALT_RETRY_MS);
+          tab.sync.wake();
+          tab.sync.retry();
+          await rig.advance(DAY);
+        }),
+      ).toEqual([]);
+    }));
+
+  it('止まっていないときの wake・retry は、回す仕掛けに、そのまま渡す（届かなかったあとの待ちは、すぐに試す。間が空いていれば、受け取りに行く）', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      // 届かなかった：やり直しを待っている。
+      rig.cloud.answer(SYNC, unreachable, unreachable, unreachable);
+      await writeAndWait(rig, tab, 'a');
+      expect(tab.status().sync).toMatchObject({ state: 'retrying', why: 'offline' });
+      expect(
+        await during(rig, async () => {
+          tab.sync.wake();
+          await rig.advance();
+        }),
+      ).toEqual([SYNC]);
+      expect(tab.status().sync).toMatchObject({ state: 'retrying', why: 'offline' });
+      expect(
+        await during(rig, async () => {
+          tab.sync.retry();
+          await rig.advance();
+        }),
+      ).toEqual([SYNC]);
+      tab.sync.retry();
+      await rig.advance();
+      expect(tab.status().sync).toMatchObject({ state: 'ready' });
+      expect(rig.cloud.stored('account-1')).toEqual({ 'note/a': N('a') });
+      // 待機：前の1回りから、間が空いていなければ、受け取りに行かない。空いていれば、行く。
+      expect(
+        await during(rig, async () => {
+          tab.sync.wake();
+          await rig.advance(T.wakeGapMs);
+          tab.sync.wake();
+          await rig.advance();
+        }),
+      ).toEqual([SYNC]);
+    }));
+
+  it('計測中（pause）は、要求を出さない。戻す（resume）と、待っていた分を、片付ける', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      tab.sync.pause();
+      expect(tab.status().sync).toEqual({ state: 'paused' });
+      expect(await during(rig, () => writeAndWait(rig, tab, 'a'))).toEqual([]);
+      tab.sync.resume();
+      await rig.advance(T.pokeDelayMs);
+      expect(rig.cloud.stored('account-1')).toEqual({ 'note/a': N('a') });
+    }));
+});
+
+describe('端末の中身を消す（erase）', () => {
+  it('保存ごと消す。サーバーは、呼ばない（写しも、つないだ端末の一覧も、そのまま）。このタブの保存は、もう使えない（つなぐ・外すは、何もしない）', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = await linked(rig, storage);
+      await writeAndWait(rig, tab, 'a');
+      const routes = await during(rig, async () => {
+        expect(await tab.sync.erase()).toBe(true);
+        await rig.advance(DAY);
+      });
+      expect(routes).toEqual([]);
+      expect(await storage.factory.databases()).toEqual([]);
+      expect(tab.status()).toEqual({ link: 'none', account: null, sync: STOPPED, displaced: 'deleted' });
+      expect(storage.links.told).toEqual(['changed', 'wiped']);
+      expect(rig.cloud.linked('account-1')).toEqual(['phone-0']);
+      expect(rig.cloud.stored('account-1')).toEqual({ 'note/a': N('a') });
+
+      // 消したあとは、読み込み直すまで、何もしない（空の保存を、作り直さない）。
+      const after = await during(rig, async () => {
+        expect(await tab.sync.connect()).toEqual({ type: 'failed' });
+        expect(await tab.sync.disconnect()).toEqual({ type: 'failed' });
+        expect(await tab.sync.remove('phone-0')).toEqual({ type: 'failed' });
+        expect(await tab.sync.erase()).toBe(false);
+        tab.sync.wake();
+        tab.sync.retry();
+        await rig.advance(DAY);
+      });
+      expect(after).toEqual([]);
+      expect(await storage.factory.databases()).toEqual([]);
+    }));
+
+  it('消したあとで、読み込み直すと、何も無い保存（まだ、同期を選んでいない）。選ぶと、新しい名前で、つながって、写しを、受け取る', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = await linked(rig, storage);
+      await writeAndWait(rig, tab, 'a');
+      expect(await tab.sync.erase()).toBe(true);
+      const next = rig.tab(storage);
+      await next.sync.open();
+      await rig.advance(DAY);
+      expect(next.status()).toEqual({ link: 'none', account: null, sync: STOPPED, displaced: null });
+      expect(await next.kept()).toEqual([]);
+      expect(await next.sync.connect()).toEqual({ type: 'linked' });
+      await rig.advance();
+      expect(rig.cloud.linked('account-1')).toEqual(['phone-0', 'phone-1']);
+      expect(await next.kept()).toEqual(['note/a']);
+    }));
+
+  it('別のアカウントの写しに、つないだことのある保存も、消してから、読み込み直せば、今のログインの人の写しに、つなげる', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = await linked(rig, storage);
+      await writeAndWait(rig, tab, 'mine');
+      rig.cloud.who = TWO;
+      expect(await tab.sync.connect()).toEqual({ type: 'other-account' });
+      expect(await tab.sync.erase()).toBe(true);
+      const next = rig.tab(storage);
+      await next.sync.open();
+      expect(await next.sync.connect()).toEqual({ type: 'linked' });
+      await rig.advance();
+      expect(next.status()).toMatchObject({ link: 'on', account: 'account-2', sync: { state: 'ready' } });
+      // 前の人のデータは、今の人の写しに、入らない。
+      expect(rig.cloud.stored('account-2')).toEqual({});
+      expect(rig.cloud.stored('account-1')).toEqual({ 'note/mine': N('mine') });
+    }));
+
+  it('同期を選んでいない端末でも、消せる（要求は、出さない）', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = rig.tab(storage);
+      await tab.store.edit('note', 'a', N('a'));
+      expect(await tab.sync.erase()).toBe(true);
+      expect(await storage.factory.databases()).toEqual([]);
+      expect(rig.cloud.calls).toEqual([]);
+      expect(tab.status()).toEqual({ link: 'none', account: null, sync: STOPPED, displaced: 'deleted' });
+    }));
+
+  it('ほかのタブは、知らせを聞いて、保存を閉じ、開き直さない（回す仕掛けも、止まる）。保存の知らせが届かないタブ（接続を、ブラウザに閉じられていた）も、空の保存を、作り直さない', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const a = await linked(rig, storage);
+      const b = rig.tab(storage, false);
+      const c = rig.tab(storage, false);
+      await b.sync.open();
+      await c.sync.open();
+      await rig.advance();
+      expect(b.status()).toMatchObject({ link: 'on', sync: { state: 'standby' } });
+      // タブ c の接続は、ブラウザが閉じた（保存の知らせは、届かない）。
+      forceCloseDatabase(c.db.backendDB() as unknown as Parameters<typeof forceCloseDatabase>[0]);
+      while (c.db.isOpen()) await tick();
+
+      expect(await a.sync.erase()).toBe(true);
+      await rig.advance();
+      for (const tab of [b, c]) {
+        expect(tab.status()).toEqual({ link: 'on', account: 'account-1', sync: STOPPED, displaced: 'deleted' });
+        expect(tab.displaced).toEqual(['deleted']);
+        await expect(tab.store.edit('note', 'x', N('x'))).rejects.toMatchObject({ name: 'DatabaseClosedError' });
+        await expect(tab.store.link()).rejects.toMatchObject({ name: 'DatabaseClosedError' });
+      }
+      await rig.advance(DAY);
+      expect(await storage.factory.databases()).toEqual([]);
+    }));
+
+  it('ほかの接続が、保存を閉じないあいだは、終わらない。そのとき、blocked を呼ぶ', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = await linked(rig, storage);
+      const raw = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = storage.factory.open('test');
+        request.onsuccess = () => {
+          resolve(request.result);
+        };
+        request.onerror = () => {
+          reject(request.error ?? new Error('開けない'));
+        };
+      });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const blocked = vi.fn();
+      let done: boolean | null = null;
+      const erasing = tab.sync.erase(blocked).then((erased) => {
+        done = erased;
+      });
+      while (blocked.mock.calls.length === 0) await tick();
+      for (let spin = 0; spin < 50; spin++) await tick();
+      expect(done).toBeNull();
+      // 回す仕掛けは、もう止めてある。ほかのタブへの知らせも、消し終わる前に、出してある。
+      expect(tab.status().sync).toEqual(STOPPED);
+      expect(storage.links.told.at(-1)).toBe('wiped');
+      raw.close();
+      await erasing;
+      expect(done).toBe(true);
+      expect(await storage.factory.databases()).toEqual([]);
+      warn.mockRestore();
+    }));
+
+  it('消せなかったら、投げる（回す仕掛けは、止めたまま）', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      vi.spyOn(tab.db, 'delete').mockRejectedValue(new Error('消せない'));
+      await expect(tab.sync.erase()).rejects.toThrow('消せない');
+      expect(tab.status().sync).toEqual(STOPPED);
+      expect(await during(rig, () => rig.advance(DAY))).toEqual([]);
+    }));
+});
+
+describe('タブのあいだ', () => {
+  it('1つのタブで、つなぐと、ほかのタブも、覚えを読み直して、回す仕掛けを始める。外すと、ほかのタブも、止める', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const a = rig.tab(storage);
+      const b = rig.tab(storage, false);
+      await a.sync.open();
+      await b.sync.open();
+      expect(await a.sync.connect()).toEqual({ type: 'linked' });
+      await rig.advance();
+      expect(a.status()).toMatchObject({ link: 'on', sync: { state: 'ready' } });
+      // 裏のタブは、順番を待つ。
+      expect(b.status()).toEqual({ link: 'on', account: 'account-1', sync: { state: 'standby' }, displaced: null });
+      // 裏のタブで書いたものも、届く（持ち主のタブへ、知らせる）。
+      await writeAndWait(rig, b, 'from-b');
+      expect(rig.cloud.stored('account-1')).toEqual({ 'note/from-b': N('from-b') });
+
+      expect(await a.sync.disconnect()).toEqual({ type: 'unlinked' });
+      await rig.advance();
+      expect(b.status()).toEqual({ link: 'off', account: 'account-1', sync: STOPPED, displaced: null });
+      expect(await during(rig, () => writeAndWait(rig, b, 'later'))).toEqual([]);
+      // どのタブからでも、つなぎ直せる。
+      expect(await b.sync.connect()).toEqual({ type: 'linked' });
+      await rig.advance();
+      expect(a.status()).toMatchObject({ link: 'on' });
+      expect(Object.keys(rig.cloud.stored('account-1'))).toEqual(['note/from-b', 'note/later']);
+    }));
+
+  it('1つのタブが、つながれていない、と断られたら、ほかのタブも、止まる（どのタブも、勝手には、つなぎ直さない）', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const a = await linked(rig, storage);
+      const b = rig.tab(storage, false);
+      await b.sync.open();
+      await rig.advance();
+      rig.cloud.person('account-1').devices.clear();
+      await writeAndWait(rig, a, 'a');
+      await rig.advance();
+      for (const tab of [a, b]) expect(tab.status()).toEqual({ link: 'cut', account: 'account-1', sync: STOPPED, displaced: null });
+      const routes = await during(rig, async () => {
+        b.shown = true;
+        b.sync.wake();
+        b.sync.retry();
+        await rig.advance(DAY);
+      });
+      expect(routes).toEqual([]);
+      expect(rig.cloud.count(LINK)).toBe(1);
+    }));
+
+  it('open も connect もしていないタブは、知らせを聞かない。close したあとも、聞かない', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const a = rig.tab(storage);
+      const b = rig.tab(storage);
+      const c = rig.tab(storage);
+      await c.sync.open();
+      expect(storage.links.listening).toBe(1);
+      c.sync.close();
+      expect(storage.links.listening).toBe(0);
+      expect(await a.sync.connect()).toEqual({ type: 'linked' });
+      await rig.advance();
+      expect(b.status().link).toBe('none');
+      expect(c.status().link).toBe('none');
+      expect(b.status().sync).toEqual(STOPPED);
+    }));
+});
+
+describe('つないだ端末の一覧（devices・remove）', () => {
+  it('一覧を、つないだ順に返す。この端末の行に、here が付く', () =>
+    scene(async (rig) => {
+      rig.cloud.person('account-1').devices.set('tablet-9', 5);
+      const tab = await linked(rig);
+      expect(await tab.sync.devices()).toEqual({
+        type: 'listed',
+        devices: [
+          { device: 'tablet-9', linkedAt: 5, here: false },
+          { device: 'phone-0', linkedAt: START, here: true },
+        ],
+        limit: 3,
+      });
+    }));
+
+  it('まだ、同期を選んでいない端末で呼んでも、保存の名前は、決めない（here は、どれにも付かない）', () =>
+    scene(async (rig) => {
+      rig.cloud.person('account-1').devices.set('tablet-9', 5);
+      const tab = rig.tab(rig.storage());
+      expect(await tab.sync.devices()).toEqual({ type: 'listed', devices: [{ device: 'tablet-9', linkedAt: 5, here: false }], limit: 3 });
+      expect(rig.cloud.routes()).toEqual([LIST]);
+      expect(await tab.db.ledger.count()).toBe(0);
+      expect(tab.status().link).toBe('none');
+    }));
+
+  const LIST_FAILS: readonly (readonly [string, () => Response, Trouble])[] = [
+    ['ログインしていない', () => refusedWith('signed-out'), { type: 'signed-out' }],
+    ['届かない', unreachable, { type: 'offline' }],
+    ['その日の枠が尽きた', () => refusedWith('busy', { 'retry-after': '30' }), { type: 'busy', retryAfterMs: 30_000 }],
+    ['一覧でない答え', () => Response.json({ devices: 'none', limit: 3 }), { type: 'failed' }],
+    ['数の無い答え', () => Response.json({ devices: [] }), { type: 'failed' }],
+    ['行の形が違う答え', () => Response.json({ devices: [{ device: 'x' }], limit: 3 }), { type: 'failed' }],
+    ['行が、入れ物でない答え', () => Response.json({ devices: [null], limit: 3 }), { type: 'failed' }],
+  ];
+
+  it.each(LIST_FAILS)('一覧を、読めなかった（%s）：訳を返す', (_name, answer, trouble) =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      rig.cloud.answer(LIST, answer);
+      expect(await tab.sync.devices()).toEqual(trouble);
+    }));
+
+  it('ほかの端末を外す：外す道を呼ぶ。この端末の覚えも、回す仕掛けも、そのまま。一覧に無い名前なら、was が偽', () =>
+    scene(async (rig) => {
+      rig.cloud.person('account-1').devices.set('tablet-9', 5);
+      const tab = await linked(rig);
+      const routes = await during(rig, async () => {
+        expect(await tab.sync.remove('tablet-9')).toEqual({ type: 'removed', was: true });
+        expect(await tab.sync.remove('tablet-9')).toEqual({ type: 'removed', was: false });
+      });
+      expect(routes).toEqual([UNLINK, UNLINK]);
+      expect(rig.cloud.calls.at(-1)?.body).toEqual({ device: 'tablet-9' });
+      expect(rig.cloud.linked('account-1')).toEqual(['phone-0']);
+      expect(tab.status()).toMatchObject({ link: 'on', sync: { state: 'ready' } });
+      rig.cloud.answer(UNLINK, unreachable, () => Response.json({ unlinked: 'yes' }));
+      expect(await tab.sync.remove('tablet-9')).toEqual({ type: 'offline' });
+      expect(await tab.sync.remove('tablet-9')).toEqual({ type: 'failed' });
+    }));
+
+  it('まだ、同期を選んでいない端末からも、ほかの端末を外せる（保存の名前は、決めない）', () =>
+    scene(async (rig) => {
+      rig.cloud.person('account-1').devices.set('lost-phone', 5);
+      const tab = rig.tab(rig.storage());
+      expect(await tab.sync.remove('lost-phone')).toEqual({ type: 'removed', was: true });
+      expect(rig.cloud.linked('account-1')).toEqual([]);
+      expect(await tab.db.ledger.count()).toBe(0);
+      expect(tab.status().link).toBe('none');
+    }));
+
+  it('この端末の名前を渡すと、この端末を外す（disconnect と同じ：回す仕掛けを止めて、外した、と覚える）', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      expect(await tab.sync.remove('phone-0')).toEqual({ type: 'removed', was: true });
+      expect(await tab.store.link()).toEqual({ account: 'account-1', phase: 'off' });
+      expect(tab.status()).toEqual({ link: 'off', account: 'account-1', sync: STOPPED, displaced: null });
+      expect(await during(rig, () => writeAndWait(rig, tab, 'a'))).toEqual([]);
+      // うまくいかなければ、訳を返して、つないだまま。
+      expect(await tab.sync.connect()).toEqual({ type: 'linked' });
+      rig.cloud.answer(UNLINK, unreachable);
+      expect(await tab.sync.remove('phone-0')).toEqual({ type: 'offline' });
+      expect(await tab.store.link()).toEqual({ account: 'account-1', phase: 'on' });
+    }));
+});
+
+describe('保存が、このタブでは、もう使えなくなったとき（displaced）', () => {
+  it('回す仕掛けを止めて、様子に出す（1回だけ）。そのあとは、つなぐ・外すは、何もしない', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      tab.sync.displaced('upgraded');
+      tab.sync.displaced('deleted');
+      await rig.advance();
+      expect(tab.status()).toEqual({ link: 'on', account: 'account-1', sync: STOPPED, displaced: 'upgraded' });
+      const routes = await during(rig, async () => {
+        expect(await tab.sync.connect()).toEqual({ type: 'failed' });
+        expect(await tab.sync.disconnect()).toEqual({ type: 'failed' });
+        tab.sync.wake();
+        tab.sync.retry();
+        await rig.advance(DAY);
+      });
+      expect(routes).toEqual([]);
+    }));
+
+  it('保存の知らせ（新しい版のコードが、版を上げる）が、つなぎに届く', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = await linked(rig, storage);
+      class Upgraded extends LocalDb {
+        constructor() {
+          super('test', { indexedDB: storage.factory, IDBKeyRange });
+          this.version(5).stores({ extra: 'k' });
+        }
+      }
+      const upgraded = new Upgraded();
+      try {
+        await upgraded.open();
+        await rig.advance();
+        expect(tab.displaced).toEqual(['upgraded']);
+        expect(tab.status()).toEqual({ link: 'on', account: 'account-1', sync: STOPPED, displaced: 'upgraded' });
+      } finally {
+        upgraded.close();
+      }
+    }));
+});
+
+describe('様子（status・subscribe）', () => {
+  it('変わったときにだけ、出す。聞き手が投げても、ほかの聞き手に出す（誤りは、console.error）。やめた聞き手には、出さない', () =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      const boom = new Error('聞き手の誤り');
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const seen: DeviceSyncStatus[] = [];
+      const quit = tab.sync.subscribe(() => {
+        throw boom;
+      });
+      tab.sync.subscribe((status) => seen.push(status));
+      expect(await tab.sync.connect()).toEqual({ type: 'linked' });
+      await rig.advance();
+      expect(error.mock.calls.length).toBeGreaterThan(0);
+      expect(error.mock.calls.every(([thrown]) => thrown === boom)).toBe(true);
+      expect(seen.at(-1)).toEqual(tab.status());
+      // 続けて、同じ様子は、出していない。
+      expect(seen.some((status, index) => index > 0 && JSON.stringify(status) === JSON.stringify(seen[index - 1]))).toBe(false);
+      quit();
+      const before = error.mock.calls.length;
+      await writeAndWait(rig, tab, 'a');
+      expect(error.mock.calls.length).toBe(before);
+    }));
+});
+
+describe('順番と、使えなくなったあと', () => {
+  it('操作は、1つずつ、順に行う（続けて呼んでも、前の操作が済んでから、次が始まる）', () =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      const routes = await during(rig, async () => {
+        const [first, second, third] = await Promise.all([tab.sync.connect(), tab.sync.connect(), tab.sync.disconnect()]);
+        expect([first, second, third]).toEqual([{ type: 'linked' }, { type: 'linked' }, { type: 'unlinked' }]);
+        await rig.advance(DAY);
+      });
+      expect(routes.filter((route) => route !== SYNC)).toEqual([SESSION, LINK, SESSION, LINK, UNLINK]);
+      expect(await tab.store.link()).toEqual({ account: 'account-1', phase: 'off' });
+      expect(rig.cloud.linked('account-1')).toEqual([]);
+      expect(tab.status()).toEqual({ link: 'off', account: 'account-1', sync: STOPPED, displaced: null });
+    }));
+
+  it('知らせを聞く耳は、タブに1つ（open・つなぐ・外すを、何度呼んでも）', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = await linked(rig, storage);
+      await tab.sync.open();
+      expect(await tab.sync.connect()).toEqual({ type: 'linked' });
+      expect(await tab.sync.disconnect()).toEqual({ type: 'unlinked' });
+      expect(storage.links.listening).toBe(1);
+    }));
+
+  it('close のあとは、つなぐ・外す・一覧・消すは、何もしない（要求を出さない）。open を呼んでも、回し始めず、知らせも聞かない。様子も、出さない', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = await linked(rig, storage);
+      tab.sync.close();
+      await rig.settle();
+      expect(storage.links.listening).toBe(0);
+      const seen = tab.statuses.length;
+      const routes = await during(rig, async () => {
+        expect(await tab.sync.connect()).toEqual({ type: 'failed' });
+        expect(await tab.sync.disconnect()).toEqual({ type: 'failed' });
+        expect(await tab.sync.devices()).toEqual({ type: 'failed' });
+        expect(await tab.sync.remove('phone-0')).toEqual({ type: 'failed' });
+        expect(await tab.sync.remove('other')).toEqual({ type: 'failed' });
+        expect(await tab.sync.erase()).toBe(false);
+        await tab.sync.open();
+        tab.sync.wake();
+        tab.sync.retry();
+        await writeAndWait(rig, tab, 'a');
+        await rig.advance(DAY);
+      });
+      expect(routes).toEqual([]);
+      expect(storage.links.listening).toBe(0);
+      expect(tab.runner.status()).toEqual(STOPPED);
+      // 覚えと、端末の中身は、そのまま（次に開いたタブが、回し始める）。
+      expect(await tab.store.link()).toEqual({ account: 'account-1', phase: 'on' });
+      expect(await tab.kept()).toEqual(['note/a']);
+      tab.sync.displaced('upgraded');
+      expect(tab.statuses.length).toBe(seen);
+      // 一度も、聞き始めていないタブも、close のあとは、聞き始めない。
+      const idle = rig.tab(storage);
+      idle.sync.close();
+      await idle.sync.open();
+      expect(storage.links.listening).toBe(0);
+    }));
+
+  it('つなぐ道を待っているあいだに、このタブを閉じたら、覚えず、回し始めない（failed。一覧に足した行は、残る）', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = rig.tab(storage);
+      const gate = rig.cloud.hold(LINK);
+      const connecting = tab.sync.connect();
+      while (!gate.reached) await tick();
+      tab.sync.close();
+      gate.open();
+      expect(await connecting).toEqual({ type: 'failed' });
+      await rig.advance(DAY);
+      expect(rig.cloud.routes()).toEqual([SESSION, LINK]);
+      expect(await tab.store.link()).toBeNull();
+      expect(tab.runner.status()).toEqual(STOPPED);
+      expect(rig.cloud.linked('account-1')).toEqual(['phone-0']);
+      // 開き直して、選び直せば、同じ名前の行に、つながる。
+      const next = rig.tab(storage);
+      expect(await next.sync.connect()).toEqual({ type: 'linked' });
+      expect(rig.cloud.linked('account-1')).toEqual(['phone-0']);
+    }));
+
+  it('外す道を待っているあいだに、保存が、このタブでは、使えなくなったら、外せなくても、回し直さない', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      const gate = rig.cloud.hold(UNLINK);
+      rig.cloud.answer(UNLINK, unreachable);
+      const leaving = tab.sync.disconnect();
+      while (!gate.reached) await tick();
+      tab.sync.displaced('upgraded');
+      gate.open();
+      expect(await leaving).toEqual({ type: 'offline' });
+      expect(await during(rig, () => rig.advance(DAY))).toEqual([]);
+      expect(tab.runner.status()).toEqual(STOPPED);
+      expect(tab.status()).toMatchObject({ link: 'on', displaced: 'upgraded' });
+    }));
+
+  it('open を呼ぶ前の、外した端末（off）で、外そうとして、外せなかったら、様子は、off（回し直さない）', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const first = await linked(rig, storage);
+      expect(await first.sync.disconnect()).toEqual({ type: 'unlinked' });
+      await rig.shut(first);
+      const tab = rig.tab(storage);
+      rig.cloud.answer(UNLINK, unreachable);
+      expect(await during(rig, async () => expect(await tab.sync.disconnect()).toEqual({ type: 'offline' }))).toEqual([UNLINK]);
+      expect(tab.status()).toEqual({ link: 'off', account: 'account-1', sync: STOPPED, displaced: null });
+      expect(await during(rig, () => rig.advance(DAY))).toEqual([]);
+    }));
+
+  it('つなぎ直しているあいだに届いた、前の要求の断り（つながれていない）では、外された、と覚えない', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      // ほかの端末から、外された（この端末は、まだ、知らない）。本人が、この端末で、つなぎ直す。
+      rig.cloud.person('account-1').devices.delete('phone-0');
+      const gate = rig.cloud.hold(LINK);
+      const connecting = tab.sync.connect();
+      while (!gate.reached) await tick();
+      // つなぐ道を待っているあいだに、同期の要求が、断られる（覚えるのは、つなぐのが済むまで、待たされる）。
+      await writeAndWait(rig, tab, 'a');
+      expect(tab.runner.status()).toEqual({ state: 'blocked', why: 'unlinked' });
+      expect(await tab.store.link()).toEqual({ account: 'account-1', phase: 'on' });
+      gate.open();
+      expect(await connecting).toEqual({ type: 'linked' });
+      await rig.advance();
+      expect(await tab.store.link()).toEqual({ account: 'account-1', phase: 'on' });
+      expect(tab.status()).toMatchObject({ link: 'on', sync: { state: 'ready' } });
+      expect(Object.keys(rig.cloud.stored('account-1'))).toEqual(['note/a']);
+    }));
+
+  it('聞き手が、その場で、様子を変えても、ほかの聞き手に、古い様子を、あとから出さない', () =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      await tab.sync.open();
+      const seen: DeviceSyncStatus[] = [];
+      let acted = false;
+      tab.sync.subscribe((status) => {
+        if (acted || status.link !== 'on') return;
+        acted = true;
+        tab.sync.displaced('upgraded');
+      });
+      tab.sync.subscribe((status) => {
+        seen.push(status);
+      });
+      await tab.sync.connect();
+      await rig.settle();
+      const from = seen.findIndex((status) => status.displaced !== null);
+      expect(from).toBeGreaterThanOrEqual(0);
+      expect(seen.slice(from).map((status) => status.displaced)).toEqual(seen.slice(from).map(() => 'upgraded'));
+    }));
+});
+
+/** 呼ばれたことを覚えるだけの、回す仕掛け（様子は、試験が決める）。 */
+class StubRunner {
+  state: SyncStatus = { state: 'stopped' };
+  readonly calls: string[] = [];
+  readonly #listeners = new Set<(status: SyncStatus) => void>();
+
+  start(): void {
+    this.calls.push('start');
+  }
+
+  async stop(): Promise<void> {
+    this.calls.push('stop');
+    await Promise.resolve();
+  }
+
+  wake(): void {
+    this.calls.push('wake');
+  }
+
+  retry(): void {
+    this.calls.push('retry');
+  }
+
+  pause(): void {
+    this.calls.push('pause');
+  }
+
+  resume(): void {
+    this.calls.push('resume');
+  }
+
+  status(): SyncStatus {
+    return this.state;
+  }
+
+  subscribe(listener: (status: SyncStatus) => void): () => void {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  /** 様子を変えて、聞き手に出す。 */
+  say(state: SyncStatus): void {
+    this.state = state;
+    for (const listener of this.#listeners) listener(state);
+  }
+}
+
+describe('回す仕掛けを、にせものに替えて見る（回す仕掛けの動きに、頼らない所）', () => {
+  interface Bare {
+    readonly db: LocalDb;
+    readonly store: DeviceStore;
+    readonly runner: StubRunner;
+    readonly sync: DeviceSync;
+  }
+  const opened: Bare[] = [];
+  /** 保存の知らせ（displaced）を、つなぎに、つながない形で、組む。 */
+  function bare(cloud: Cloud, clock: FakeClock, factory: InstanceType<typeof IDBFactory>, links: FakeLinkHall): Bare {
+    const db = new LocalDb('test', { indexedDB: factory, IDBKeyRange });
+    const store = new DeviceStore(db, { kinds: TEST_KINDS });
+    const runner = new StubRunner();
+    const sync = new DeviceSync({ db, store, runner, client: createApiClient({ fetch: cloud.fetch }), bell: links.bell(), clock });
+    const made = { db, store, runner, sync };
+    opened.push(made);
+    return made;
+  }
+  const wait = async (): Promise<void> => {
+    for (let spin = 0; spin < 200; spin++) await tick();
+  };
+
+  afterEach(() => {
+    for (const made of opened.splice(0)) {
+      made.sync.close();
+      made.db.close();
+    }
+  });
+
+  it('つないだら、回す仕掛けの様子が、変わらなくても、様子に出す', async () => {
+    const clock = new FakeClock(START);
+    const { runner, sync } = bare(new Cloud(clock), clock, new IDBFactory(), new FakeLinkHall());
+    const seen: DeviceSyncStatus[] = [];
+    sync.subscribe((status) => seen.push(status));
+    expect(await sync.connect()).toEqual({ type: 'linked' });
+    expect(runner.calls).toEqual(['start']);
+    expect(sync.status()).toEqual({ link: 'on', account: 'account-1', sync: STOPPED, displaced: null });
+    expect(seen).toEqual([sync.status()]);
+  });
+
+  it('同期を選んでいない端末・外した端末・外された端末では、wake・retry を、回す仕掛けに渡さない。つないである端末では、渡す', async () => {
+    const clock = new FakeClock(START);
+    const links = new FakeLinkHall();
+    const { store, runner, sync } = bare(new Cloud(clock), clock, new IDBFactory(), links);
+    const poke = (): string[] => {
+      runner.calls.length = 0;
+      sync.wake();
+      sync.retry();
+      return [...runner.calls];
+    };
+    await sync.open();
+    expect(poke()).toEqual([]);
+    expect(await sync.connect()).toEqual({ type: 'linked' });
+    expect(poke()).toEqual(['wake', 'retry']);
+    expect(await sync.disconnect()).toEqual({ type: 'unlinked' });
+    expect(poke()).toEqual([]);
+    // 外してある端末で、回す仕掛けが、つながれていない、と言っても、覚えは、変えず、ほかのタブにも、知らせない。
+    expect(links.told).toEqual(['changed', 'changed']);
+    runner.say({ state: 'blocked', why: 'unlinked' });
+    await wait();
+    expect(await store.link()).toEqual({ account: 'account-1', phase: 'off' });
+    expect(links.told).toEqual(['changed', 'changed']);
+    runner.say({ state: 'stopped' });
+    expect(await sync.connect()).toEqual({ type: 'linked' });
+    runner.say({ state: 'blocked', why: 'unlinked' });
+    await wait();
+    expect(await store.link()).toEqual({ account: 'account-1', phase: 'cut' });
+    expect(links.told).toEqual(['changed', 'changed', 'changed', 'changed']);
+    expect(poke()).toEqual([]);
+  });
+
+  it('保存が、このタブでは、使えなくなったあとに、回す仕掛けが、つながれていない、と言っても、外された、とは覚えない', async () => {
+    const clock = new FakeClock(START);
+    const { store, runner, sync } = bare(new Cloud(clock), clock, new IDBFactory(), new FakeLinkHall());
+    expect(await sync.connect()).toEqual({ type: 'linked' });
+    sync.displaced('upgraded');
+    runner.say({ state: 'blocked', why: 'unlinked' });
+    await wait();
+    expect(await store.link()).toEqual({ account: 'account-1', phase: 'on' });
+  });
+
+  it('ほかのタブが、端末の中身を消した、と聞いたら、保存の知らせが、つながっていなくても、様子に出して、回す仕掛けを止める', async () => {
+    const clock = new FakeClock(START);
+    const cloud = new Cloud(clock);
+    const factory = new IDBFactory();
+    const links = new FakeLinkHall();
+    const a = bare(cloud, clock, factory, links);
+    const b = bare(cloud, clock, factory, links);
+    expect(await a.sync.connect()).toEqual({ type: 'linked' });
+    await wait();
+    await b.sync.open();
+    expect(b.sync.status()).toMatchObject({ link: 'on', displaced: null });
+    b.runner.calls.length = 0;
+    expect(await a.sync.erase()).toBe(true);
+    await wait();
+    expect(b.sync.status().displaced).toBe('deleted');
+    expect(b.runner.calls).toContain('stop');
+    expect(await factory.databases()).toEqual([]);
+  });
+});
+
+describe('channelLinkBell（BroadcastChannel）', () => {
+  it('聞き直すと、前の通り道を閉じる（前の聞き手は、もう呼ばれない）。やめると、通り道を閉じる', async () => {
+    const name = `eliterundb-link-test-${Math.random().toString(36).slice(2)}`;
+    const a = channelLinkBell(name);
+    const b = channelLinkBell(name);
+    const closed = vi.spyOn(BroadcastChannel.prototype, 'close');
+    const first: LinkNews[] = [];
+    const second: LinkNews[] = [];
+    const quitB = b.listen(() => {});
+    a.listen((news) => first.push(news));
+    expect(closed).toHaveBeenCalledTimes(0);
+    const quit = a.listen((news) => second.push(news));
+    expect(closed).toHaveBeenCalledTimes(1);
+    b.tell('changed');
+    for (let spin = 0; spin < 20; spin++) await tick();
+    expect(first).toEqual([]);
+    expect(second).toEqual(['changed']);
+    quit();
+    expect(closed).toHaveBeenCalledTimes(2);
+    quitB();
+    expect(closed).toHaveBeenCalledTimes(3);
+  });
+
+  it('通り道は、聞き始めたときに開き、返した関数で閉じる。知らせられるのは、聞いているあいだだけ。自分の知らせは、聞こえない。決めた知らせだけを聞く', async () => {
+    const name = `eliterundb-link-test-${Math.random().toString(36).slice(2)}`;
+    const a = channelLinkBell(name);
+    const b = channelLinkBell(name);
+    const raw = new BroadcastChannel(name);
+    const heardA: LinkNews[] = [];
+    const heardB: LinkNews[] = [];
+    const wait = async (): Promise<void> => {
+      for (let spin = 0; spin < 20; spin++) await tick();
+    };
+    try {
+      // 聞く前は、知らせない。
+      a.tell('changed');
+      const quitB = b.listen((news) => heardB.push(news));
+      await wait();
+      expect(heardB).toEqual([]);
+      const quitA = a.listen((news) => heardA.push(news));
+      a.tell('changed');
+      a.tell('wiped');
+      raw.postMessage('poke');
+      raw.postMessage({ news: 'wiped' });
+      await wait();
+      expect(heardB).toEqual(['changed', 'wiped']);
+      expect(heardA).toEqual([]);
+      b.tell('wiped');
+      await wait();
+      expect(heardA).toEqual(['wiped']);
+      // やめたら、聞かない・知らせない。
+      quitA();
+      b.tell('changed');
+      a.tell('changed');
+      await wait();
+      expect(heardA).toEqual(['wiped']);
+      expect(heardB).toEqual(['changed', 'wiped']);
+      quitB();
+    } finally {
+      raw.close();
+    }
+  });
+});

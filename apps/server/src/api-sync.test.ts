@@ -1,5 +1,5 @@
 import { readReply, REFUSALS } from '@eliterundb/api-contract';
-import { edit, FIRST_TIMES_ID, incoming, type MemoryDevice, newDeviceMeta, newMemoryDevice, outgoing, requestOf, SYNC_KINDS, SYNC_LIMITS, type SyncRequest, type SyncResponse, syncResponseSchema } from '@eliterundb/sync';
+import { edit, FIRST_TIMES_ID, incoming, type MemoryDevice, newDeviceMeta, newMemoryDevice, outgoing, requestOf, SYNC_KINDS, SYNC_LIMITS, type SyncRequest, syncRequestSchema, type SyncResponse, syncResponseSchema } from '@eliterundb/sync';
 import { createExecutionContext, runInDurableObject } from 'cloudflare:test';
 import { env as workerEnv } from 'cloudflare:workers';
 import { hc, type InferRequestType, type InferResponseType } from 'hono/client';
@@ -276,6 +276,39 @@ describe('読めない・形に合わない・大きすぎる本文', () => {
     // 同じ人の、ふつうの大きさの1件は、入る。
     const next = await exchange(env, tokens.one, edit(SYNC_KINDS, newMemoryDevice('device-b'), 'firstTimes', FIRST_TIMES_ID, firstTimes('tour.done')));
     expect(next.response).toMatchObject({ status: 'ok', cursor: 1, results: [{ outcome: 'applied' }] });
+  });
+
+  test('端末が送る、いちばん大きい要求（変更の上限ちょうどの1件と、いちばん長い外側）は、本文の上限に収まる。受け口を通り、入れ物が、その1件として断る。1 バイト多い変更は、端末が、送らない', async () => {
+    const { env, handed } = watching();
+    const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+    const made = (marks: string[]) => outgoing(SYNC_KINDS, edit(SYNC_KINDS, newMemoryDevice('device-a'), 'firstTimes', FIRST_TIMES_ID, { marks }));
+    // 印を、たくさん持つ1件で、変更1つを、ちょうど `size` バイトにする（印は、64 字まで。最後の2つを、短くして合わせる）。
+    const shell = bytes(made([]).request.changes[0]);
+    const marksFor = (size: number): string[] => {
+      const mark = (index: number, length: number) => `m${String(index).padStart(5, '0')}${'x'.repeat(length - 6)}`;
+      // 印1つは、引用符とコンマを足して、長さ + 3 バイト（最初の1つは、コンマが無い）。
+      const count = Math.ceil((size - shell + 1) / 67);
+      const spare = shell + 67 * count - 1 - size;
+      const last = Math.min(spare, 58);
+      return Array.from({ length: count }, (_, index) => mark(index, index === count - 1 ? 64 - last : index === count - 2 ? 64 - (spare - last) : 64));
+    };
+    const out = made(marksFor(SYNC_LIMITS.changeBytes));
+    expect(out.request.changes.map(bytes)).toStrictEqual([SYNC_LIMITS.changeBytes]);
+    // 外側を、要求の形（syncRequestSchema）が通す、いちばん長いものにしても、収まる
+    // （名前と世代は、64 字。世代は、1字が、JSON で 6 バイトになる字。番号は、いちばん大きい整数）。
+    const longest = { ...out.request, device: `d${'-'.repeat(63)}`, epoch: '\u0000'.repeat(64), cursor: Number.MAX_SAFE_INTEGER, batch: Number.MAX_SAFE_INTEGER };
+    expect(syncRequestSchema.safeParse(longest).success).toBe(true);
+    expect(bytes(longest)).toBeGreaterThan(bytes(out.request));
+    expect(bytes(longest)).toBeLessThanOrEqual(SYNC_BODY_BYTES);
+    // 受け口は、要求ごとは、断らない。入れ物が、1件として断る（後ろの変更を、止めない）。
+    const answer = await answerOf(await post(env, tokens.one, out.request));
+    expect(answer).toMatchObject({ status: 'ok', results: [{ kind: 'firstTimes', outcome: 'invalid', why: 'size' }] });
+    expect(handed).toStrictEqual([bytes(out.request)]);
+    // 1 バイト多い変更は、送りに入らない（端末が、断られた1件として扱う）。
+    const over = made(marksFor(SYNC_LIMITS.changeBytes + 1));
+    expect(over.request.changes).toStrictEqual([]);
+    expect(over.device.items.get(`firstTimes/${FIRST_TIMES_ID}`)).toMatchObject({ rejected: 'size' });
+    expect(over.device.effects).toStrictEqual([{ type: 'notice', kind: 'firstTimes', id: FIRST_TIMES_ID, what: 'rejected' }]);
   });
 });
 

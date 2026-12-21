@@ -1359,6 +1359,109 @@ describe('サーバーから来た1件の、形の確かめ', () => {
   });
 });
 
+describe('大きすぎる変更は、送らない（buildOutbox の barred）', () => {
+  /** 作ったばかりの `note` の、本文のほかの分の大きさ（変更1つ）。本文は、半角だけなので、1字が、1バイト。 */
+  const shell = (id: string): number => {
+    const built = buildOutbox(TEST_KINDS, newDeviceMeta('d'), [writeLocal(TEST_KINDS.note, undefined, 'note', id, N(id, { body: '' }))]);
+    return jsonSize(built.meta.pending?.changes[0] as unknown as Json);
+  };
+  /** 変更1つが、ちょうど `bytes` になる本文。 */
+  const bodyFor = (id: string, bytes: number): string => 'x'.repeat(bytes - shell(id));
+
+  it('変更1つが、上限（changeBytes）を越える1件は、送りに入れず、断られた印と、知らせにする。ほかの変更は、同じ送りで、送る', () => {
+    const world = newWorld(1);
+    write(world, 0, 'note', N('a'), 'a');
+    write(world, 0, 'note', N('big', { body: bodyFor('big', SYNC_LIMITS.changeBytes + 1) }), 'big');
+    write(world, 0, 'note', N('c'), 'c');
+    const before = device(world, 0);
+    const out = outgoing(TEST_KINDS, before);
+    expect(out.request.changes.map((change) => change.id)).toEqual(['a', 'c']);
+    expect(out.device.items.get('note/big')).toEqual({ ...before.items.get('note/big'), rejected: 'size' });
+    expect(out.device.items.get('note/big')).toMatchObject({ dirty: ['*'], known: false });
+    expect(out.device.effects).toEqual([{ type: 'notice', kind: 'note', id: 'big', what: 'rejected' }]);
+    // ほかの1件は、変わらない。
+    expect(out.device.items.get('note/a')).toBe(before.items.get('note/a'));
+
+    // やりとりを続けても、その1件は、送らない。知らせも、足さない。端末には、残る。
+    settleAll(world);
+    expect(Object.keys(stored(world.server))).toEqual(['note/a', 'note/c']);
+    expect(Object.keys(alive(device(world, 0))).sort()).toEqual(['note/a', 'note/big', 'note/c']);
+    expect(effects(world, 0, 'notice')).toHaveLength(1);
+    const again = outgoing(TEST_KINDS, device(world, 0));
+    expect(again.request.changes).toEqual([]);
+    expect(again.device.meta.pending).toBeNull();
+    expect(again.device.effects).toBe(device(world, 0).effects);
+  });
+
+  it('ちょうど上限の変更は、送る（1つ越えたら、送らない）', () => {
+    for (const [over, sent] of [
+      [0, true],
+      [1, false],
+    ] as const) {
+      const made = writeLocal(TEST_KINDS.note, undefined, 'note', 'big', N('big', { body: bodyFor('big', SYNC_LIMITS.changeBytes + over) }));
+      const built = buildOutbox(TEST_KINDS, newDeviceMeta('d'), [made]);
+      const changes = built.meta.pending?.changes ?? [];
+      expect(changes.map((change) => jsonSize(change as unknown as Json))).toEqual(sent ? [SYNC_LIMITS.changeBytes] : []);
+      expect(built.barred.map((step) => step.item)).toEqual(sent ? [] : [{ ...made, rejected: 'size' }]);
+      // 送るものが無ければ、送りの番号も、進めない。
+      expect(built.meta.batch).toBe(sent ? 1 : 0);
+    }
+  });
+
+  it('本人が、小さく直すと、印が消えて、次の送りで送る。直しても、大きいままなら、また、印と知らせ', () => {
+    const world = newWorld(1);
+    const huge = bodyFor('big', SYNC_LIMITS.changeBytes + 1);
+    write(world, 0, 'note', N('big', { body: huge }), 'big');
+    exchange(world, 0);
+    expect(item(world, 0, 'note', 'big')).toMatchObject({ rejected: 'size' });
+    // 題だけを直す（まだ、サーバーに無い1件なので、丸ごと送る。大きいまま）。
+    write(world, 0, 'note', N('big', { body: huge, title: 'again' }), 'big');
+    expect(item(world, 0, 'note', 'big')).toMatchObject({ rejected: null });
+    exchange(world, 0);
+    expect(item(world, 0, 'note', 'big')).toMatchObject({ rejected: 'size' });
+    expect(effects(world, 0, 'notice')).toHaveLength(2);
+    expect(stored(world.server)).toEqual({});
+    // 小さくすると、送られる。
+    write(world, 0, 'note', N('big', { body: 'small' }), 'big');
+    settleAll(world);
+    expect(stored(world.server)).toEqual({ 'note/big': N('big', { body: 'small' }) });
+    expect(item(world, 0, 'note', 'big')).toMatchObject({ rejected: null, dirty: [] });
+    expect(effects(world, 0, 'notice')).toHaveLength(2);
+  });
+
+  it('サーバーにある1件の、1つの項目を、大きく書き換えたときも、送らない（送るのは、変えた項目だけなので、その項目の大きさで決まる）', () => {
+    const world = newWorld(2);
+    write(world, 0, 'note', N('a'), 'a');
+    settleAll(world);
+    write(world, 0, 'note', N('a', { body: 'y'.repeat(SYNC_LIMITS.changeBytes) }), 'a');
+    write(world, 0, 'note', N('b'), 'b');
+    exchange(world, 0);
+    expect(item(world, 0, 'note', 'a')).toMatchObject({ rejected: 'size', dirty: ['body'], known: true });
+    // サーバーと、ほかの端末は、前の中身のまま。後ろの1件は、届く。
+    settleAll(world);
+    expect(stored(world.server)).toEqual({ 'note/a': N('a'), 'note/b': N('b') });
+    expect(alive(device(world, 1))).toEqual(stored(world.server));
+    // 大きい1件を消すと、消す変更は、小さいので、送られる。
+    remove(world, 0, 'note', 'a');
+    settleAll(world);
+    expect(stored(world.server)).toEqual({ 'note/b': N('b') });
+    expect(alive(device(world, 1))).toEqual(stored(world.server));
+  });
+
+  it('返事を受けていない送りがあるあいだは、見ない（次に、送りを作るときに見る）', () => {
+    const world = newWorld(1);
+    holdOutbox(world, 0);
+    write(world, 0, 'note', N('big', { body: bodyFor('big', SYNC_LIMITS.changeBytes + 1) }), 'big');
+    const waiting = device(world, 0);
+    const dirty = [...waiting.items.values()].filter((entry) => entry.dirty.length > 0);
+    expect(buildOutbox(TEST_KINDS, waiting.meta, dirty)).toEqual({ meta: waiting.meta, drop: [], barred: [] });
+    // 返事を受けたあとの送りで、見る。
+    exchange(world, 0);
+    exchange(world, 0);
+    expect(item(world, 0, 'note', 'big')).toMatchObject({ rejected: 'size' });
+  });
+});
+
 describe('送る順', () => {
   it('消す変更が先、次に種類の表の順、ID の順。入れ物が渡す順には、よらない', () => {
     const world = newWorld(1);

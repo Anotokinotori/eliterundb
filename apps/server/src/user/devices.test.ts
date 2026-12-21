@@ -438,6 +438,46 @@ describe('表の形の版（migrate）', () => {
       expect(tablesOf(sql)).toStrictEqual(['extra_one', 'extra_two', 'schema_version', 'sync_devices', 'sync_groups', 'sync_ledger']);
     });
   });
+
+  test('足す版の決まりは、前からある表の、中身の形にも当たる：台帳の行（JSON）に、今のコードの知らない欄が1つあるだけで（表を作る文は、足していない）、同期の要求は、どれも落ちる。つなぐ・一覧・外すは、通る', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const stub = fresh();
+    expect(await stub.linkDevice('device-1')).toBe(true);
+    const push = outgoing(SYNC_KINDS, edit(SYNC_KINDS, newMemoryDevice('device-1'), 'firstTimes', FIRST_TIMES_ID, { marks: ['tour.done'] })).request;
+    expect((await stub.sync(bytesOf(push))).ok).toBe(true);
+    // 次の版のコードが、台帳の行に、欄を1つ足して書いたあと、前の版のコード（今のコード）に戻した、という形にする。
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(`UPDATE sync_ledger SET body = json_set(body, '$.addedLater', 1)`);
+      // 表の形の版は、同じ（版の文を足さない直しなので、版の番号では、見分けられない）。
+      expect(versionOf(state.storage.sql)).toStrictEqual([{ version: USER_SCHEMA.length }]);
+    });
+    for (const request of [requestOf(newDeviceMeta('device-1')), push]) {
+      let error: unknown = null;
+      try {
+        await stub.sync(bytesOf(request));
+      } catch (thrown) {
+        error = thrown;
+      }
+      expect(error).toMatchObject({ message: 'failed' });
+    }
+    expect(logged.mock.calls.map((call) => call.slice(0, 2))).toStrictEqual([
+      ['user store failed', 'ZodError'],
+      ['user store failed', 'ZodError'],
+    ]);
+    // 一覧の表は、台帳を読まないので、通る（つないでいない端末への断りも）。
+    expect(await stub.linkDevice('device-2')).toBe(true);
+    expect((await stub.listDevices()).devices.map((row) => row.device)).toStrictEqual(['device-1', 'device-2']);
+    expect(await stub.unlinkDevice('device-2')).toBe(true);
+    expect(await stub.sync(bytesOf(requestOf(newDeviceMeta('device-2'))))).toStrictEqual({ ok: false, code: 'unlinked' });
+    // 落ちた要求は、台帳を、書き換えていない。欄が無くなれば（次の版のコードに、進め直した・欄を外した）、また、通る。
+    await runInDurableObject(stub, (_instance, state) => {
+      const sql = state.storage.sql;
+      expect(sql.exec<{ added: number }>(`SELECT json_extract(body, '$.addedLater') AS added FROM sync_ledger`).toArray()).toStrictEqual([{ added: 1 }]);
+      sql.exec(`UPDATE sync_ledger SET body = json_remove(body, '$.addedLater')`);
+    });
+    const pulled = await stub.sync(bytesOf(requestOf(newDeviceMeta('device-1'))));
+    expect(pulled.ok && syncResponseSchema.parse(JSON.parse(pulled.text))).toMatchObject({ status: 'ok', cursor: 1 });
+  });
 });
 
 /** 入れ物に渡す本文（受け口が読んだままの、バイト）。 */
