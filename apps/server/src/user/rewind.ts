@@ -21,7 +21,10 @@ export type RewindTarget = { readonly to: number } | { readonly undo: number };
  */
 export type RewindRefusal = 'erasing' | 'erased' | 'discarded' | 'gone';
 
-/** 起きたときの様子。`usual`：ふつう（言い直す結果があれば、`again`）。`stayed`：戻らなかった。`back`：戻っていて、まだ直していない。 */
+/**
+ * 起きたときの様子。`usual`：ふつう（言い直す結果があれば、`again`）。`stayed`：戻らなかった。`back`：戻っていて、まだ直していない
+ * （前に、戻らなかった、と書いた行でも。事業者が、頼みを、あとから聞き入れたとき）。
+ */
 export type Arrival = { readonly is: 'usual'; readonly again: CopyOutcome | null } | { readonly is: 'stayed' | 'back'; readonly restore: CopyRestore };
 
 /** 記録の入れ物の行（新しい順）と、印から、起きたときの様子を決める。 */
@@ -31,8 +34,11 @@ export function arrivalOf([latest]: readonly CopyRestore[], mark: Mark): Arrival
   return { is: mark.leaving === latest.at ? 'stayed' : 'back', restore: latest };
 }
 
+/** 戻らなかった分（`stayed`）を、除いた並び。管理者に見せる・断る・戻す前へ戻るときは、こちらを見る（起きたときの見分けだけが、全部を見る）。 */
+export const wentBack = (rows: readonly CopyRestore[]): readonly CopyRestore[] => rows.filter((row) => row.outcome !== 'stayed');
+
 /** 前の復元のうち、そのあとに止めを外した、いちばん新しいもの。 */
-const lastOpened = (rows: readonly CopyRestore[]) => rows.find((row): row is CopyRestore & { readonly openedAt: number } => row.openedAt !== null);
+const lastOpened = (rows: readonly CopyRestore[]) => wentBack(rows).find((row): row is CopyRestore & { readonly openedAt: number } => row.openedAt !== null);
 
 /** 写しを消した時刻と、消すと決めた時刻の記録（どちらも、無ければ、null）の、あとのほう。 */
 export const laterOf = (one: number | null, other: number | null): number | null => (one === null || other === null ? (one ?? other) : Math.max(one, other));

@@ -196,8 +196,9 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
         ['link', 'device-1', seen],
         ['unlink', 'device-2', seen],
         ['list', seen],
+        // 予約を置く前と、取り消す前に、置いてある予約の時刻を、一覧で読む（DK-0083）。
+        ['list', seen],
         ['erase', seen],
-        // 取り消す前に、置いてある予約の時刻を、一覧で読む（DK-0083）。
         ['list', seen],
         ['keep', seen],
       ]);
@@ -209,7 +210,7 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
     const { asked, called, USER } = noting();
     const store = userStore({ USER }, account);
     expect(asked).toStrictEqual(['acc-1', { made: 'acc-1' }]);
-    // 返すのは、9つの口だけ（同期を止める・戻す口と、入れ物ごと消す口は、値にも、無い）。引いただけでは、呼ばない。
+    // 返すのは、6つの口だけ（同期を止める・戻す口と、写しを前の時点に戻す口と、入れ物ごと消す口は、値にも、無い）。引いただけでは、呼ばない。
     expect(Object.keys(store).sort()).toStrictEqual(['eraseCopy', 'keepCopy', 'linkDevice', 'listDevices', 'sync', 'unlinkDevice']);
     expect(called).toStrictEqual([]);
     // 本物の束でも、アカウントの番号の名前で引いた入れ物と、同じ。
@@ -386,7 +387,7 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
     expect(await store.copyState()).toMatchObject({ devices: 0, last: null });
     expect(await store.rewindCopy({ to: 4 }, null)).toStrictEqual({ at: 5 });
     expect(await store.copyRestores()).toStrictEqual([]);
-    expect(called.map((one) => one[0])).toStrictEqual(['list', 'unlink', 'erase', 'list', 'keep', 'hold', 'release', 'state', 'rewind']);
+    expect(called.map((one) => one[0])).toStrictEqual(['list', 'unlink', 'list', 'erase', 'list', 'keep', 'hold', 'release', 'state', 'rewind']);
     // 本物の束でも、その番号の名前で引いた入れ物（本人の道が引くのと、同じ入れ物）。ほかの番号では、別の入れ物。
     const account = await insiderOf('acc-for-1');
     expect(await userStore(env, account).linkDevice('device-1')).toBe('linked');
@@ -411,8 +412,9 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
       expect(called, String(halt)).toStrictEqual([
         ['list', seen],
         ['unlink', 'device-1', seen],
+        // 予約を置く前と、取り消す前に、置いてある予約の時刻を、一覧で読む（DK-0083）。
+        ['list', seen],
         ['erase', seen],
-        // 取り消す前に、置いてある予約の時刻を、一覧で読む（DK-0083）。
         ['list', seen],
         ['keep', seen],
         ['hold', seen],

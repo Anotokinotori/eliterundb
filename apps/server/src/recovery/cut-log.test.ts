@@ -166,7 +166,7 @@ describe('利用者1人分の入れ物を、前の時点に戻した分（DK-009
   const start = (store: string, at: number) => log.startCopyRestore(store, { at, to: at - 10, erasedAt: null });
   const rows = async (store: string) => (await log.copyRestores(store)).map(({ at, undo, outcome, openedAt }) => [at, undo, outcome, openedAt]);
 
-  test('入れ物ごとに、新しい順。同じ番号は、書き換えない。印・結果・外した時刻を、あとから足す。戻らなかった分は、消える', async () => {
+  test('入れ物ごとに、新しい順。同じ番号は、書き換えない。印・結果・外した時刻を、あとから足す。戻らなかった分も、残る（外した時刻は、付かない）', async () => {
     await log.startCopyRestore('a', { at: NOW, to: NOW - 5, erasedAt: NOW - 9 });
     await log.startCopyRestore('a', { at: NOW, to: 1, erasedAt: null });
     expect(await log.copyRestores('a')).toStrictEqual([{ at: NOW, to: NOW - 5, erasedAt: NOW - 9, undo: null, outcome: null, openedAt: null }]);
@@ -177,19 +177,21 @@ describe('利用者1人分の入れ物を、前の時点に戻した分（DK-009
     await log.endCopyRestore('a', NOW + 1, 'stayed');
     await start('a', NOW + 3);
     await log.endCopyRestore('a', NOW + 3, 'broken');
-    expect(await rows('a')).toStrictEqual([[NOW + 3, null, 'broken', null], [NOW, 'mark', 'landed', null]]);
+    expect(await rows('a')).toStrictEqual([[NOW + 3, null, 'broken', null], [NOW + 1, null, 'stayed', null], [NOW, 'mark', 'landed', null]]);
     // 外した時刻は、まだ付いていない分にだけ、付く。ほかの入れ物には、付かない。
     await log.openCopyRestores('a', NOW + 4);
     await start('a', NOW + 5);
     await log.openCopyRestores('a', NOW + 6);
-    expect(await rows('a')).toStrictEqual([[NOW + 5, null, null, NOW + 6], [NOW + 3, null, 'broken', NOW + 4], [NOW, 'mark', 'landed', NOW + 4]]);
+    expect(await rows('a')).toStrictEqual([[NOW + 5, null, null, NOW + 6], [NOW + 3, null, 'broken', NOW + 4], [NOW + 1, null, 'stayed', null], [NOW, 'mark', 'landed', NOW + 4]]);
     expect(await rows('b')).toStrictEqual([[NOW + 2, null, null, null]]);
   });
 
   test('掃除（sweep）は、決めた時刻までの分を、消す。結果の出ていない分は、消さない', async () => {
+    await start('a', NOW - 1);
     await start('a', NOW);
     await start('a', NOW + 1);
     await start('b', NOW);
+    await log.endCopyRestore('a', NOW - 1, 'stayed');
     await log.endCopyRestore('a', NOW, 'landed');
     await log.endCopyRestore('a', NOW + 1, 'landed');
     await log.sweep(NOW, NOW);

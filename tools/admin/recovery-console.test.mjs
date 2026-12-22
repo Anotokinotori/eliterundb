@@ -287,6 +287,11 @@ test('1人の写しを見る：数・最後に受けた時刻・端末の数・�
   const odd = await run({ typed: ['7', 'acc-5'], answers: { [LOOKED]: [{ copy: { ...COPY, shape: { ...COPY.shape, whole: false, kinds: {}, stray: 2, changedAt: null }, erasing: { requestedAt: T, dueAt: T + HOUR }, heldSince: T, broken: true } }] } });
   assert.deepEqual(odd.seen.errors, ['この写しは、壊れています（数は、読めた分だけ）。このままでは、同期の止めを外せません。「8」で、別の時刻か、戻す前へ、戻します。', `写しを消す予約があります（${when(T + HOUR)} に消えます）。`]);
   for (const line of ['中身：空です。', `同期：${when(T)} から、止めています。`, 'この人の復元：ありません']) assert.ok(odd.seen.lines.includes(line), line);
+  // どこからも読まれない行：害は無い、と言うのは、写しが壊れていないときだけ。
+  const strays = (seen) => seen.lines.filter((line) => line.startsWith('どこからも'));
+  assert.deepEqual(strays(odd.seen), ['どこからも読まれない行が、2 つあります（AI に伝えます）。']);
+  const whole = await run({ typed: ['7', 'acc-5'], answers: { [LOOKED]: [{ copy: { ...COPY, shape: { ...COPY.shape, stray: 2 } } }] } });
+  assert.deepEqual([strays(whole.seen), whole.seen.errors], [['どこからも読まれない行が、2 つあります（害は、ありません。AI に伝えます）。'], []]);
 });
 
 test('相手：Discord の番号なら、入室を許可された人の一覧から、アカウントの番号を引く。いない・読めない・入れなければ、何も送らない', async () => {
@@ -295,14 +300,28 @@ test('相手：Discord の番号なら、入室を許可された人の一覧か
   assert.deepEqual(found.admin(), [['GET /api/admin/members', undefined], [LOOKED, { accountId: 'acc-2' }]]);
   const none = await run({ typed: ['7', '100000000000000009'], answers: { members: [{ ...members, total: 300 }] } });
   assert.ok(none.seen.errors[0].includes('いません（一覧に、全員は出ていません'));
-  const broken = await run({ typed: ['7', '100000000000000009'], answers: { members: [{ status: 500, error: 'failed' }] } });
-  assert.ok(broken.seen.errors[0].includes('failed'));
-  for (const { admin } of [none, broken]) assert.equal(admin().length, 1);
+  assert.equal(none.admin().length, 1);
+  // 一覧を読めない訳：確かめの切れ（端末をつなぐのを待つあいだに、30 分は、すぐに過ぎる）なら、貼り直す。
+  for (const [status, error, words] of [[401, 'signed-out', '貼って、入り直して'], [403, 'passkey-needed', '貼って、入り直して'], [503, 'maintenance', '止まっています'], [500, 'failed', '一覧を、読めませんでした（failed）。もう1度するか、アカウントの番号を入れます。']]) {
+    const { seen, admin } = await run({ typed: ['9', '100000000000000009'], answers: { members: [{ status, error }] } });
+    assert.deepEqual([admin().length, seen.errors.length, seen.errors[0].includes(words), seen.errors[0].includes('アカウントの番号')], [1, 1, true, status === 500], error);
+  }
   for (const typed of ['7', '8', '9', '10']) for (const name of ['', '  ']) assert.deepEqual((await run({ typed: [typed, name] })).admin(), []);
   for (const typed of ['7', '8', '9', '10']) {
     const { seen, admin } = await run({ typed: [typed, 'acc-none'], agreed: [true], answers: { [LOOKED]: [{ copy: null }] } });
     assert.deepEqual([admin().length, seen.confirms.length, seen.errors], [1, 0, ['そのアカウントは、ありません。番号を、見直します。']]);
   }
+});
+
+test('相手を Discord の番号で入れたら、様子にも、聞くときにも、その番号を出す。次に、アカウントの番号で始めても、同じ', async () => {
+  const members = { members: [{ accountId: 'acc-2', discordId: '100000000000000002', admittedAt: 1 }], total: 1 };
+  const NAMED = 'アカウント acc-2（Discord の番号 100000000000000002） の';
+  const held = { ...COPY, heldSince: T };
+  const { seen, press } = await run({ typed: ['8', '100000000000000002', '2026-12-20 09:05', '9', 'acc-2', '10', 'acc-2', '10', 'acc-2'], answers: { members: [members], [LOOKED]: [{ copy: COPY }, { copy: held }, { copy: COPY }, { copy: { ...COPY, erasing: { requestedAt: T, dueAt: T } } }] } });
+  for (let turn = 0; turn < 3; turn++) await press();
+  assert.equal(seen.lines.filter((line) => line === `${NAMED}、サーバーの写し（今）`).length, 4);
+  assert.deepEqual(seen.confirms.map((message) => message.includes(NAMED)), [true, true, true, true]);
+  assert.ok(!(await run({ typed: ['7', 'acc-2'], answers: { [LOOKED]: [{ copy: COPY }] } })).seen.lines.some((line) => line.includes('Discord')));
 });
 
 test('1人の写しを戻す：今の様子と、戻せる範囲を見せ、時刻を聞き、何が起きるかを出してから、送る。戻したあとの数と、次の段を出す', async () => {
@@ -334,7 +353,10 @@ test('1人の写しを戻す：番号なら、その復元の、戻す前へ戻�
   const copy = { ...COPY, heldSince: T, devices: 0, restores: [rewound(T + 2 * HOUR), rewound(T + HOUR, { undoable: false })] };
   const { seen, admin } = await run({ typed: ['8', 'acc-5', '１'], agreed: [true], answers: { [LOOKED]: [{ copy }], 'sync/copy/restore': [{ restored: { at: T + 3 * HOUR, outcome: 'landed', state: copy } }] } });
   assert.deepEqual(admin()[1], ['sync/copy/restore', { accountId: 'acc-5', undo: T + 2 * HOUR }]);
-  assert.ok(seen.prompts[2].endsWith(`1：${when(T + 2 * HOUR)} に戻す前\n`));
+  assert.ok(seen.prompts[2].endsWith(`戻す前に、戻ります。\n1：${when(T + 2 * HOUR)} に戻す前\n`));
+  // 戻れる番号が2つ以上なら、いちばん前の姿が、どれかも言う。
+  const twice = await run({ typed: ['8', 'acc-5'], answers: { [LOOKED]: [{ copy: { ...copy, restores: [rewound(T + 2 * HOUR), rewound(T + HOUR)] } }] } });
+  assert.ok(twice.seen.prompts[2].includes('（何度か戻したなら、いちばん大きい番号が、いちばん前の姿です）'));
   assert.ok(seen.confirms[0].includes(`${when(T + 2 * HOUR)} に戻す前の様子に`));
   for (const typed of ['2', '3', '0', 'きのう', '2026-02-30 09:05', '']) {
     const wrong = await run({ typed: ['8', 'acc-5', typed], agreed: [true], answers: { [LOOKED]: [{ copy }] } });

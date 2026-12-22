@@ -19,8 +19,9 @@
 //     管理者の値。ここで見て、投げる（入れ物の束を、引かない）。
 //   - 止めないもの：相手の番号が、ある人の番号か（見るのは、呼ぶ側。admin/copies.ts が、共有のデータで見てから、入れ物の口を
 //     呼ぶ）。ここを通さない書き方と、わざと、守りを越えるコード（上と同じ）。
-//   - 返すのは、管理者が呼べる口だけ（一覧・外す・写しを消す予約を置く・取り消す・同期を止める・戻す）。同期の要求と、
-//     つなぐ口は、返さない。同期を止める・戻す口（DK-0081）は、逆に、本人の道が受け取る型（`OwnStore`）に、無い。
+//   - 返すのは、管理者が呼べる口だけ（一覧・外す・写しを消す予約を置く・取り消す・同期を止める・戻す・写しの様子を見る・前の時点に
+//     戻す・その復元の一覧）。同期の要求と、つなぐ口は、返さない。同期を止める・戻す口（DK-0081）と、写しを戻す口（DK-0094）は、逆に、
+//     本人の道が受け取る型（`OwnStore`）に、無い。
 // - 本人の道も、管理者の道も、呼ぶたびに、呼ぶ側（Worker）に渡された値で読んだ、止める切り替えを、入れ物に渡す（`HaltSeen`）。
 //   入れ物は、それと、自分に渡された値の、どちらかが、本人が予約を取り消すのに通る道の、どれかを止める値なら、消さない（user-store.ts）。
 // - 退会の期限が来た人の入れ物を消す道は、もう1つの、別の関数（`userStoreOfLeaving`。DK-0082）。受けるのは、期限の来た予約に、
@@ -200,15 +201,23 @@ export type UserBindings = {
 
 /**
  * 写しを消す予約の、2つの口。入れ物の口に、切ったもの・消したものの記録を添える（DK-0083）。
- * - 置く：記録が、先。書けなければ、投げて、予約を置かない（もう1度押せば、やり直せる）。
+ * - 置く：記録が、先。書けなければ、投げて、予約を置かない（もう1度押せば、やり直せる）。もう予約があれば、その予約の時刻で書く
+ *   （押した時刻で書くと、取り消しても、記録が残って、その時刻より前へは、写しを戻せなくなる。DK-0095）。
  * - 取り消す：置いてある予約の時刻を、先に読んでおき、取り消せたら、その時刻までの記録を消す。同じときに、別の所から置き直した
  *   予約の記録は、時刻が新しいので、残る。
  */
 function copyCalls(env: CutBindings | undefined, accountId: string, stub: UserStoreStub, seen: HaltSeen): Pick<OwnStore, 'eraseCopy' | 'keepCopy'> {
+  const note = (at: number) => mustNote(env, [{ kind: 'copy-erase', id: accountId, at, until: null }]);
   return {
     eraseCopy: async () => {
-      await mustNote(env, [{ kind: 'copy-erase', id: accountId, at: Date.now(), until: null }]);
-      return stub.eraseCopy(seen);
+      // 時計は、予約を読む前に見る：読んだあとに、別の所から予約が置かれても、記録が、その予約より新しくならない。
+      const now = Date.now();
+      const { erasing } = await stub.listDevices(seen);
+      await note(erasing?.requestedAt ?? now);
+      const placed = await stub.eraseCopy(seen);
+      // 読んだあとに、別の所から取り消されて、新しい予約になった：取り消した側が、上の記録を消したかもしれない。
+      if (erasing !== null && placed.requestedAt !== erasing.requestedAt) await note(placed.requestedAt);
+      return placed;
     },
     keepCopy: async () => {
       const { erasing } = await stub.listDevices(seen);

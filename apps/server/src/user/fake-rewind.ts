@@ -3,7 +3,7 @@
 // 本物と違うのは：中身が、起き直すときではなく、頼んだときに、入れ替わる（そのあと、起き直すまで、入れ物は、自分の表を読まない）・時刻から引く印が、
 // 取っておいた写しの、その時刻より前の、いちばん新しいもの。
 // 読み込むのは、試験（`*.test.ts`）だけ（apps/server/scripts/test-only.test.mjs が見る）。
-import { runInDurableObject } from 'cloudflare:test';
+import { evictDurableObject, runInDurableObject } from 'cloudflare:test';
 import type { UserStore } from './user-store.ts';
 
 type Rows = readonly Record<string, SqlStorageValue>[];
@@ -26,13 +26,17 @@ function putBack(storage: DurableObjectStorage, contents: Contents): void {
   });
 }
 
-/** どこで、どうなるか。`lookup`：時刻から印を引く口。`ask`：次に起きるときに戻ると頼む口（`refused`：頼みが通らずに、落ちる。`lost`：通ったのに、落ちる）。 */
-export type RewindFaults = { lookup?: 'fails' | 'hangs'; ask?: 'refused' | 'lost' | 'hangs' };
+/**
+ * どこで、どうなるか。`lookup`：時刻から印を引く口。`ask`：次に起きるときに戻ると頼む口（`refused`：頼みが通らずに、落ちる。`lost`：通ったのに、
+ * 落ちる。`late`：通らずに落ちたのに、あとから効く〔効くのは、`takeEffect` を呼んだとき〕）。
+ */
+export type RewindFaults = { lookup?: 'fails' | 'hangs'; ask?: 'refused' | 'lost' | 'hangs' | 'late' };
 
 /** 前の時点の写しを、取っておいて、戻す。1つの試験で、1つ作る。 */
 export function timeMachine() {
   const kept = new Map<string, { readonly at: number; readonly contents: Contents }[]>();
   const marks = new Map<string, Contents>();
+  const late = new Map<string, Contents>();
   const faults: RewindFaults = {};
   /** その時刻の写しとして、今の中身を、取っておく。 */
   const keep = async (stub: Stub, at: number): Promise<void> => {
@@ -52,7 +56,8 @@ export function timeMachine() {
       };
       const ask = async (mark: string): Promise<string> => {
         const contents = marks.get(mark);
-        if (contents === undefined || faults.ask === 'refused') throw new Error('fake rewind: refused');
+        if (contents !== undefined && faults.ask === 'late') late.set(String(id), contents);
+        if (contents === undefined || faults.ask === 'refused' || faults.ask === 'late') throw new Error('fake rewind: refused');
         const undo = `mark-${marks.size}`;
         marks.set(undo, contentsOf(storage.sql));
         putBack(storage, contents);
@@ -63,5 +68,12 @@ export function timeMachine() {
       };
       Object.defineProperties(storage, { getBookmarkForTime: { value: lookup, configurable: true }, onNextSessionRestoreBookmark: { value: ask, configurable: true } });
     });
-  return { keep, fit, faults };
+  /** `late` の頼みが、効く：中身が入れ替わって、起き直す。 */
+  const takeEffect = async (stub: Stub): Promise<void> => {
+    const contents = late.get(String(stub.id));
+    if (contents === undefined) throw new Error('fake rewind: nothing was asked');
+    await runInDurableObject(stub, (_instance, { storage }) => putBack(storage, contents));
+    await evictDurableObject(stub);
+  };
+  return { keep, fit, faults, takeEffect };
 }

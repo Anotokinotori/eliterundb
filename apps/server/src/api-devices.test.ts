@@ -420,7 +420,7 @@ describe('サーバーの写しを消す予約（置く・取り消す）', () =
     expect(erasing.requestedAt).toBeLessThanOrEqual(after);
     expect(erasing.dueAt - erasing.requestedAt).toBe(ERASE_WAIT_MS);
     expect(asked).toStrictEqual([ids.one]);
-    expect(called).toStrictEqual(['erase']);
+    expect(called).toStrictEqual(['list', 'erase']);
     expect(points).toHaveLength(1);
     expect(points[0]).toMatchObject({ indexes: ['sync'], blobs: ['ok', '200'] });
     expect(await okOf(await get(env, tokens.one, LIST))).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing, heldSince: null });
@@ -567,18 +567,19 @@ describe('サーバーの写しを消す予約（置く・取り消す）', () =
       due += 1 + ERASE_WAIT_MS;
     };
     const postponed = () => ({ requestedAt: erasing.requestedAt, dueAt: due });
-    const calls: readonly [name: string, ask: () => Promise<Response>, answer: () => unknown][] = [
+    /** 道が呼ぶ、入れ物の口（置く口は、先に、一覧を読む）と、答え。 */
+    const calls: readonly [names: string, ask: () => Promise<Response>, answer: () => unknown][] = [
       ['list', () => get(half.env, tokens.one, LIST), () => ({ devices: [{ device: 'device-1', linkedAt: expect.any(Number) }], limit: DEVICE_LIMIT, erasing: postponed(), heldSince: null })],
       ['link device-2', () => post(half.env, tokens.one, LINK, { device: 'device-2' }), () => ({ linked: false, erasing: true })],
       ['unlink device-9', () => post(half.env, tokens.one, UNLINK, { device: 'device-9' }), () => ({ unlinked: false })],
-      ['erase', () => post(half.env, tokens.one, ERASE, {}), () => ({ erasing: postponed() })],
+      ['list,erase', () => post(half.env, tokens.one, ERASE, {}), () => ({ erasing: postponed() })],
     ];
-    for (const [name, call, answer] of calls) {
+    for (const [names, call, answer] of calls) {
       past();
       half.called.length = 0;
-      expect(await okOf(await call()), name).toStrictEqual(answer());
-      expect(half.called, name).toStrictEqual([`${name} halted`]);
-      expect(await insideOf(store), name).toStrictEqual({ ledger: 1, groups: 1, devices: 1, erasure: [{ id: 1, requested_at: erasing.requestedAt, due_at: due }] });
+      expect(await okOf(await call()), names).toStrictEqual(answer());
+      expect(half.called, names).toStrictEqual(names.split(',').map((name) => `${name} halted`));
+      expect(await insideOf(store), names).toStrictEqual({ ledger: 1, groups: 1, devices: 1, erasure: [{ id: 1, requested_at: erasing.requestedAt, due_at: due }] });
     }
     past();
     half.called.length = 0;

@@ -48,8 +48,8 @@ const COPY_RESTORES = `SELECT back_at AS at, back_to AS "to", erased_at AS erase
 const START_COPY = `INSERT INTO copy_restores (store, back_at, back_to, erased_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`;
 const UNDO_COPY = `UPDATE copy_restores SET undo = ? WHERE store = ? AND back_at = ?`;
 const END_COPY = `UPDATE copy_restores SET outcome = ? WHERE store = ? AND back_at = ?`;
-const STAYED_COPY = `DELETE FROM copy_restores WHERE store = ? AND back_at = ?`;
-const OPEN_COPY = `UPDATE copy_restores SET opened_at = ? WHERE store = ? AND opened_at IS NULL`;
+// 戻らなかった分には、付けない：あとから戻ったときに、止めを外したあとの復元に、見えてしまう。
+const OPEN_COPY = `UPDATE copy_restores SET opened_at = ? WHERE store = ? AND opened_at IS NULL AND outcome IS NOT 'stayed'`;
 // 結果の出ていないものは、消さない：入れ物が、まだ起きていない（消すと、起きたときに、戻ったことを知れない）。
 const SWEEP_COPY = `DELETE FROM copy_restores WHERE back_at <= ? AND outcome IS NOT NULL`;
 
@@ -130,15 +130,12 @@ export class CutLog extends DurableObject<Cloudflare.Env> {
     this.#guarded((sql) => void sql.exec(UNDO_COPY, undo, store, at));
   }
 
-  /** 結果を書く。戻らなかったなら、行を消す。 */
+  /** 結果を書く。戻らなかった行も、残す：事業者が、頼みを、あとから聞き入れたら、その行で、戻ったことに気づく（user/rewind.ts の `arrivalOf`）。 */
   endCopyRestore(store: string, at: number, outcome: CopyOutcome): void {
-    this.#guarded((sql) => {
-      if (outcome === 'stayed') sql.exec(STAYED_COPY, store, at);
-      else sql.exec(END_COPY, outcome, store, at);
-    });
+    this.#guarded((sql) => void sql.exec(END_COPY, outcome, store, at));
   }
 
-  /** 同期の止めを外す時刻を、まだ付いていない分の全部に、付ける。 */
+  /** 同期の止めを外す時刻を、まだ付いていない分の全部に、付ける（戻らなかった分を除く）。 */
   openCopyRestores(store: string, now: number): void {
     this.#guarded((sql) => void sql.exec(OPEN_COPY, now, store));
   }

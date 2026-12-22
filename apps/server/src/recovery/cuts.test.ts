@@ -269,6 +269,47 @@ describe('サーバーの写しを消す予約（user/stores.ts）', () => {
     expect(await store.keepCopy()).toBe(false);
   });
 
+  test('もう予約があるときに、もう1度置いても、記録は、その予約の時刻。取り消せば、残らない', async () => {
+    const me = await insider();
+    const store = userStore(env, me);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    const first = await store.eraseCopy();
+    clock.mockReturnValue(start + 60_000);
+    expect(await store.eraseCopy()).toStrictEqual(first);
+    expect(await cuts()).toStrictEqual([cut('copy-erase', me.id, start)]);
+    expect(await store.keepCopy()).toBe(true);
+    expect(await cuts()).toStrictEqual([]);
+  });
+
+  test('予約を読んでから置くまでのあいだに、別の所から置かれた・取り消された：記録は、出来た予約の時刻までで、無くならない', async () => {
+    const me = await insider();
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now');
+    /** 読んだときの答えと、置いたときの答えを、別にした入れ物。読むあいだに、時計が 50 進む。 */
+    const between = (seen: number | null, placed: number, meanwhile: () => Promise<void>) => {
+      clock.mockReturnValue(start);
+      const reservation = (at: number) => ({ requestedAt: at, dueAt: at + 1 });
+      const stub = {
+        listDevices: () => {
+          clock.mockReturnValue(start + 50);
+          return Promise.resolve({ devices: [], limit: 0, erasing: seen === null ? null : reservation(seen), heldSince: null });
+        },
+        eraseCopy: async () => {
+          await meanwhile();
+          return reservation(placed);
+        },
+      };
+      return userStore({ ...env, USER: { idFromName: (name: string) => name, get: () => stub as unknown as ReturnType<UserStores['get']> } }, me);
+    };
+    // 無いのを見たあとに、別の所から、20 に置かれていた。
+    expect((await between(null, start + 20, () => Promise.resolve()).eraseCopy()).requestedAt).toBe(start + 20);
+    expect(await cuts()).toStrictEqual([cut('copy-erase', me.id, start)]);
+    // あるのを見たあとに、別の所から取り消されて（その記録も、消えて）、新しい予約になった。
+    expect((await between(start, start + 30, () => dropCut(env, 'copy', me.id, start)).eraseCopy()).requestedAt).toBe(start + 30);
+    expect(await cuts()).toStrictEqual([cut('copy-erase', me.id, start + 30)]);
+  });
+
   test('記録に書けなければ、投げて、予約を置かない。書けるようになったら、置ける', async () => {
     const me = await insider();
     await expect(userStore({ ...env, ...watchedCuts(env.CUTS, { note: 'fails' }) }, me).eraseCopy()).rejects.toThrow();

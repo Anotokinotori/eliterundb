@@ -201,6 +201,8 @@ describe('変える操作（unlinkDeviceOf・eraseCopyOf・keepCopyOf・holdSync
     expect(asked).toStrictEqual([one, one, two, two, one]);
     expect(called).toStrictEqual([
       ['unlink', 'device-7', { halted: false }],
+      // 予約を置く前に、もう置いてある予約の時刻を、一覧で読む（DK-0083）。
+      ['list', { halted: true }],
       ['erase', { halted: true }],
       // 取り消す前に、置いてある予約の時刻を、一覧で読む（DK-0083）。
       ['list', { halted: false }],

@@ -7,7 +7,7 @@ import { CutLog } from '../recovery/cut-log.ts';
 import { CUT_LOG_NAME } from '../recovery/cuts.ts';
 import { ERASE_WAIT_MS } from './erasure.ts';
 import { timeMachine } from './fake-rewind.ts';
-import { arrivalOf, laterOf, type Mark, oldestOf, overshootOf, refusalOf, REWIND_MAX_MS } from './rewind.ts';
+import { arrivalOf, laterOf, type Mark, oldestOf, overshootOf, refusalOf, REWIND_MAX_MS, wentBack } from './rewind.ts';
 import type { CopyState } from './stores.ts';
 import { STEP_WAIT_MS, type UserStore } from './user-store.ts';
 
@@ -150,6 +150,16 @@ describe('断る決まりと、起きたときの見分け', () => {
     expect(arrivalOf([row(100)], mark())).toMatchObject({ is: 'back' });
     // 前の復元の「離れる」印が残った時点に、着いた。
     expect(arrivalOf([row(200), row(100)], mark({ settled: 50, leaving: 100 }))).toMatchObject({ is: 'back', restore: { at: 200 } });
+    // 戻らなかった、と書いた行：印が追いついていれば、ふつう。印が前の姿なら、あとから戻った。
+    expect(arrivalOf([row(100, { outcome: 'stayed' })], mark({ settled: 100, how: 'stayed' }))).toStrictEqual({ is: 'usual', again: null });
+    expect(arrivalOf([row(100, { outcome: 'stayed' })], mark({ settled: 50 }))).toMatchObject({ is: 'back', restore: { at: 100 } });
+  });
+
+  test('戻らなかった分は、見せる並びにも、断る決まりにも、入らない', () => {
+    const rows = [row(300, { outcome: 'stayed', openedAt: 350 }), row(200, { outcome: null }), row(100, { openedAt: 150 })];
+    expect(wentBack(rows).map(({ at }) => at)).toStrictEqual([200, 100]);
+    expect([refusalOf(rows, 150, null), refusalOf(rows, 151, null), oldestOf(rows, null, REWIND_MAX_MS)]).toStrictEqual(['discarded', null, 151]);
+    expect(overshootOf([row(400), ...rows], row(400), mark({ settled: 100 }), null)).toBeNull();
   });
 
   test('断る：写しを消した時刻まで・止めを外した時刻まで（いちばん新しいもの）。外していない復元は、数えない', () => {
@@ -310,7 +320,7 @@ describe('戻す（rewindCopy）→ 起き直す → 直す', () => {
 });
 
 describe('途中で落ちたとき', () => {
-  test('頼みが通らずに落ちた：起き直すと、前の姿のまま（stayed）。端末は、続きから通る。行は、残らない。もう1度、戻せる', async () => {
+  test('頼みが通らずに落ちた：起き直すと、前の姿のまま（stayed）。端末は、続きから通る。行は残るが、戻す前へは、戻れない。もう1度、戻せる', async () => {
     const { phone, good } = await lived();
     const before = await insideOf();
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -319,10 +329,30 @@ describe('途中で落ちたとき', () => {
     expect(after).toMatchObject({ devices: 2, heldSince: null, last: { at, outcome: 'stayed' }, shape: { kinds: { route: { live: 2, gone: 1 } } } });
     const inside = await insideOf();
     for (const table of ['sync_ledger', 'sync_groups', 'sync_devices']) expect(inside[table]).toStrictEqual(before[table]);
-    expect(await rowsOf()).toStrictEqual([]);
+    expect(await rowsOf()).toMatchObject([{ at, undo: null, outcome: 'stayed', openedAt: null }]);
+    await cuts().undoOfCopyRestore(String(store().id), at, 'mark');
+    expect(await rewind({ undo: at })).toStrictEqual({ refused: 'gone' });
     expect(titles(await settle(phone))).toStrictEqual(LATEST);
     delete machine.faults.ask;
     expect((await rewound({ to: good })).state.last?.outcome).toBe('landed');
+  });
+
+  test('戻らなかった、と決めたあとに、頼みが効いた：次に起きたときに気づいて、直す（黙って、古い中身で、動かない）', async () => {
+    const { phone, good } = await lived();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    machine.faults.ask = 'late';
+    const { at, state: stayed } = await rewound({ to: good });
+    expect(stayed).toMatchObject({ devices: 2, heldSince: null, last: { at, outcome: 'stayed' } });
+    // 別の訳で、同期を止めて、外しても、その行には、外した時刻が付かない。
+    await store().holdSync();
+    expect(await store().releaseSync()).toBe(true);
+    now += HOUR;
+    await machine.takeEffect(store());
+    expect(await state()).toMatchObject({ devices: 0, heldSince: now, last: { at, outcome: 'landed' }, shape: { kinds: { route: { live: 2, gone: 0 } } } });
+    expect(await rowsOf()).toMatchObject([{ at, undo: null, outcome: 'landed', openedAt: null }]);
+    expect(await exchange(phone)).toStrictEqual({ refused: 'unlinked' });
+    await reopen('phone');
+    expect(titles(await settle(phone))).toMatchObject(LATEST);
   });
 
   test('頼みが通ったのに落ちた（返事が、失われた）：起き直すと、戻っていて、直してある。戻す前の印は、無い', async () => {
@@ -561,8 +591,8 @@ describe('様子を見る（copyState）', () => {
     expect(shape).toMatchObject({ whole: true, stray: 1, changedAt: T0 + HOUR, kinds: { route: { live: 2, gone: 1, odd: 0 } } });
     expect(shape.bytes).toBeGreaterThan(0);
     expect(JSON.stringify(await state())).not.toMatch(/直した|00000000-|phone/);
-    // 行が無い・目次が読めない・同じ1件が2か所：どれも、whole が false で、投げない。
-    for (const broken of [`DELETE FROM sync_groups WHERE n < 99`, `UPDATE sync_groups SET toc = '{' WHERE n < 99`, `UPDATE sync_ledger SET body = '{}'`]) {
+    // 行が無い・目次が読めない・台帳が、読めないか、無い：どれも、whole が false で、投げない。
+    for (const broken of [`DELETE FROM sync_groups WHERE n < 99`, `UPDATE sync_groups SET toc = '{' WHERE n < 99`, `UPDATE sync_ledger SET body = '{}'`, `DELETE FROM sync_ledger`]) {
       name = `${name}-x`;
       await lived();
       expect((await state()).shape.whole).toBe(true);

@@ -501,8 +501,8 @@ export class SyncStore {
         whole = false;
       }
     }
-    // 一覧にあるのに、行が無い。
-    if (listed.size > 0) whole = false;
+    // 一覧にあるのに、行が無い・行があるのに、台帳が無い。
+    if (listed.size > 0 || (ledger === null && stray > 0)) whole = false;
     const sent = Object.values(ledger?.meta.batches ?? {}).map((receipt) => receipt.at);
     return { whole, kinds, bytes, stray, changedAt: sent.length === 0 ? null : Math.max(...sent) };
   }

@@ -27,7 +27,7 @@ import type { Admin } from '../login/admin.ts';
 import { type CopyOutcome, type CopyRestore, listCuts, seenOf } from '../recovery/cuts.ts';
 import { readPulse, standingOf } from '../recovery/pulse.ts';
 import type { SharedDb } from '../shared/db.ts';
-import { laterOf, oldestOf, REWIND_MAX_MS, type RewindRefusal, type RewindTarget } from '../user/rewind.ts';
+import { laterOf, oldestOf, REWIND_MAX_MS, type RewindRefusal, type RewindTarget, wentBack } from '../user/rewind.ts';
 import { type CopyState, type DeviceListing, type Erasing, userStoreFor } from '../user/stores.ts';
 import { logSql } from './log.ts';
 
@@ -111,7 +111,7 @@ export async function releaseSyncOf(env: StoreEnv, db: SharedDb, by: Admin, acco
   return store.releaseSync();
 }
 
-/** 相手の写しの様子（DK-0094）。`restores`：これまでの復元（新しい順。`undoable`：その、戻す前へ、戻れるか）。`since`：戻せる、いちばん古い時刻。 */
+/** 相手の写しの様子（DK-0094）。`restores`：これまでの復元（新しい順。戻らなかった分は、除く。`undoable`：その、戻す前へ、戻れるか）。`since`：戻せる、いちばん古い時刻。 */
 export type CopyLook = CopyState & {
   readonly restores: readonly (Pick<CopyRestore, 'at' | 'to' | 'outcome' | 'openedAt'> & { readonly undoable: boolean })[];
   readonly since: number;
@@ -128,7 +128,7 @@ export async function lookAtCopyOf(env: StoreEnv, db: SharedDb, by: Admin, accou
   const state = await store.copyState();
   const [rows, noted] = await Promise.all([store.copyRestores(), erasureNoted(env, accountId)]);
   const since = oldestOf(rows, laterOf(state.erasedAt, noted), now);
-  return { ...state, restores: rows.map(({ at, to, outcome, openedAt, undo }) => ({ at, to, outcome, openedAt, undoable: undo !== null && at >= since })), since };
+  return { ...state, restores: wentBack(rows).map(({ at, to, outcome, openedAt, undo }) => ({ at, to, outcome, openedAt, undoable: undo !== null && at >= since })), since };
 }
 
 /**

@@ -326,7 +326,10 @@ describe('落ちたとき・ほかの人', () => {
     delete machine.faults.lookup;
     machine.faults.ask = 'refused';
     expect(await restored({ to: good })).toMatchObject({ outcome: 'stayed', state: { devices: 2, heldSince: null } });
-    expect((await look())?.restores).toStrictEqual([]);
+    // 戻らなかった分は、一覧に出ない。別の訳で、同期を止めて、外しても、戻せる範囲は、狭くならない。
+    await ok(admin('/api/admin/sync/hold', { accountId: ids.one }));
+    expect(await ok(admin('/api/admin/sync/release', { accountId: ids.one }))).toMatchObject({ released: true });
+    expect(await look()).toMatchObject({ restores: [], since: now - REWIND_MAX_MS + 1 });
     expect(titles(await synced(phone))).toStrictEqual({ [R(1)]: 'こわれた' });
     expect(error).toHaveBeenCalled();
     expect(JSON.stringify(error.mock.calls)).not.toMatch(new RegExp(`${ids.one}|${String(storeOf(ids.one).id)}|周回|こわれた|mark-`));

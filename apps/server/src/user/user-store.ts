@@ -41,7 +41,7 @@ import { reportFailure, sealed } from '../refuse.ts';
 import { DeviceList } from './devices.ts';
 import { ERASE_WAIT_MS, Erasure, ringAt } from './erasure.ts';
 import { Hold } from './hold.ts';
-import { arrivalOf, laterOf, overshootOf, refusalOf, type RewindTarget } from './rewind.ts';
+import { arrivalOf, laterOf, overshootOf, refusalOf, type RewindTarget, wentBack } from './rewind.ts';
 import { RewindMark } from './rewind-mark.ts';
 import { migrate } from './schema.ts';
 import { type CopyState, type DeviceListing, type Erasing, erasureHalted, type HaltSeen, type LinkOutcome, type RewindReply, type SyncReply } from './stores.ts';
@@ -306,7 +306,7 @@ export class UserStore extends DurableObject<StoreEnv> {
       const erasedAt = this.#mark.erasedAt();
       const refused = refusalOf(rows, to, laterOf(erasedAt, floor));
       if (refused !== null) return { refused };
-      const before = 'undo' in target ? (rows.find((row) => row.at === target.undo)?.undo ?? null) : await within(storage.getBookmarkForTime(to), STEP_WAIT_MS);
+      const before = 'undo' in target ? (wentBack(rows).find((row) => row.at === target.undo)?.undo ?? null) : await within(storage.getBookmarkForTime(to), STEP_WAIT_MS);
       if (before === null) return { refused: 'gone' };
       const mark = this.#mark.read();
       // 前に使った番号より、必ず大きくする（時計が、前に戻っても）。
@@ -362,7 +362,8 @@ export class UserStore extends DurableObject<StoreEnv> {
 
   /**
    * 期限の来た予約があれば、写しと、つないだ端末の一覧と、予約を、1回の書き込みで消して、目覚ましを外す。
-   * 返すのは、まだ消していない予約（無ければ・いま消したなら、null）。消すのは、ここだけ（目覚ましも、どの口も、ここを通る）。
+   * 返すのは、まだ消していない予約（無ければ・いま消したなら、null）。期限で消すのは、ここだけ（目覚ましも、どの口も、ここを通る。
+   * ほかに消すのは、前の時点に戻って、写しを消す前に着いたとき〔`#landed`〕だけ）。
    * この入れ物に渡された値が、本人が取り消すのに通る道の、どれかを止める値なら（`#halted`）、期限が来ていても、消さない。消す時刻を、今から
    * `ERASE_WAIT_MS` あとより前にならないように、後ろへずらす（期限の前に見たときも。止めが解けてから、取り消せる間を、残すため）。
    * 呼ぶ側が、止まっているのを見た、と渡したとき（`seen.halted` が true）も、同じに、消さずに、ずらす
