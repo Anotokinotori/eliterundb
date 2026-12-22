@@ -380,7 +380,9 @@ export class Cloud {
     switch (route) {
       case LIST: {
         const pending = erasing();
-        return Response.json({ devices: [...person.devices].map(([name, linkedAt]) => ({ device: name, linkedAt })), limit: this.limit, erasing: pending, heldSince: person.heldSince });
+        // 並びは、本物と同じ（つないだ順。同じ時刻なら、名前の順。apps/server の user/devices.ts）。
+        const devices = [...person.devices].map(([name, linkedAt]) => ({ device: name, linkedAt })).sort((a, b) => a.linkedAt - b.linkedAt || (a.device < b.device ? -1 : 1));
+        return Response.json({ devices, limit: this.limit, erasing: pending, heldSince: person.heldSince });
       }
       case LINK:
         if (typeof device !== 'string') return refusedWith('bad-request');
