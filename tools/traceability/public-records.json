@@ -1,5 +1,5 @@
 {
- "knowledgeCommit": "7fb4e7e3cc3a922203c76be40065a89ae64e3337",
+ "knowledgeCommit": "04c9ff38dc21067e48c3c17817820b8e73a05f92",
  "ids": [
   "GOAL-DEC-0001",
   "GOAL-DEC-0002@r2",
@@ -364,6 +364,7 @@
   "DATA-DEC-0036",
   "DATA-DEC-0037",
   "DATA-DEC-0038",
+  "DATA-DEC-0039",
   "AUTH-DEC-0001",
   "AUTH-DEC-0002",
   "AUTH-DEC-0004",
@@ -393,7 +394,7 @@
   "SEC-DEC-0020@r2",
   "SEC-DEC-0021",
   "SEC-DEC-0022",
-  "SEC-DEC-0023",
+  "SEC-DEC-0023@r2",
   "GOV-DEC-0001",
   "DEV-DEC-0002",
   "DEV-DEC-0003@r2",
@@ -426,7 +427,7 @@
   "DEV-DEC-0032",
   "DEV-DEC-0033",
   "DEV-DEC-0034",
-  "DEV-DEC-0035@r5",
+  "DEV-DEC-0035@r6",
   "DEV-DEC-0036@r4",
   "DEV-DEC-0037@r2",
   "DEV-DEC-0038",
@@ -442,7 +443,7 @@
   "DEV-DEC-0048",
   "DEV-DEC-0049",
   "DEV-DEC-0050@r2",
-  "DEV-DEC-0051@r6",
+  "DEV-DEC-0051@r8",
   "DEV-DEC-0052",
   "DEV-DEC-0053@r3",
   "DEV-DEC-0054",
@@ -474,7 +475,8 @@
   "DEV-DEC-0080",
   "DEV-DEC-0081",
   "DEV-DEC-0082",
-  "DEV-DEC-0083@r2",
+  "DEV-DEC-0083@r4",
+  "DEV-DEC-0084",
   "P0-DEC-0001",
   "P0-DEC-0002",
   "P0-DEC-0003",
@@ -523,8 +525,8 @@
   "DK-0020@r2",
   "DK-0021",
   "DK-0022",
-  "DK-0023@r2",
-  "DK-0024@r2",
+  "DK-0023@r3",
+  "DK-0024@r3",
   "DK-0025@r2",
   "DK-0026",
   "DK-0027",
@@ -4528,6 +4530,16 @@
     ],
     "role": "実装"
    },
+   "DATA-DEC-0039": {
+    "units": [
+     "BS03",
+     "BS05",
+     "BS06",
+     "AD01",
+     "RL01"
+    ],
+    "role": "実装"
+   },
    "AUTH-DEC-0001": {
     "units": [
      "BS04",
@@ -4864,7 +4876,7 @@
     ],
     "role": "工程"
    },
-   "SEC-DEC-0023": {
+   "SEC-DEC-0023@r2": {
     "units": [
      "BS08",
      "BS09",
@@ -5182,7 +5194,7 @@
     ],
     "role": "工程"
    },
-   "DEV-DEC-0035@r5": {
+   "DEV-DEC-0035@r6": {
     "units": [
      "BS01",
      "BS02",
@@ -5339,12 +5351,11 @@
     ],
     "role": "工程"
    },
-   "DEV-DEC-0051@r6": {
+   "DEV-DEC-0051@r8": {
     "units": [
      "BS01",
      "BS04",
      "BS09",
-     "RT01",
      "PC01",
      "ALL-AI"
     ],
@@ -5650,9 +5661,16 @@
     ],
     "role": "工程"
    },
-   "DEV-DEC-0083@r2": {
+   "DEV-DEC-0083@r4": {
     "units": [
      "BS09",
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0084": {
+    "units": [
      "PC01",
      "ALL-AI"
     ],
