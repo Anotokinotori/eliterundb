@@ -65,7 +65,10 @@ function same(what, got, want = true) {
   failures.push(`${engine}：${what}（${JSON.stringify(got)}。はずは ${JSON.stringify(want)}）`);
 }
 
-/** want になるまで（長くて5秒）待って、そのときの値を返す。幅や字が替わったあとの並べ直しは、測ったあとのコマで起き、WebKit では、1秒を超えることがある。 */
+/**
+ * want になるまで（長くて5秒）待って、そのときの値を返す。幅や字が替わったあとの並べ直しは、測ったあとのコマで起き、WebKit では、1秒を超えることがある。
+ * 替わる前から want と同じなら、替わるのを待たずに通る。前と違う want になる順に並べて使う。
+ */
 async function until(get, want) {
   const end = Date.now() + 5000;
   let got = await get();
@@ -333,11 +336,11 @@ const CHECKS = {
     await page.goto(openAt('prep'));
     same('横から出る入れ物の中では、灰色', await face(page.getByRole('dialog').getByRole('group')), tint);
 
-    // 1段に入らないときは、段を分ける。広く戻すと、1段に戻る。
+    // 1段に入らないときは、段を分ける。広く戻すと、1段に戻る。となりどうしの期待が、いつも違う順にする（until）。
     await page.goto(HOME);
     const fits = () => place.evaluate((el) => [...el.querySelectorAll('label:has([type=radio])')].filter((n) => { const [a, b] = [n, n.lastElementChild].map((x) => x.getBoundingClientRect()); return b.left < a.left || b.right > a.right || b.top < a.top || b.bottom > a.bottom; }).map((n) => n.textContent));
     const [one, two] = [[[7], [4]], [[4, 3], [2, 2]]]; // 「凸」と「この日の種類」の、段ごとの数
-    for (const { width, size, want } of [{ width: 1440, size: '100%', want: one }, { width: 390, size: '100%', want: one }, { width: 320, size: '100%', want: two }, { width: 390, size: '200%', want: two }, { width: 1440, size: '100%', want: one }]) {
+    for (const { width, size, want } of [{ width: 1440, size: '100%', want: one }, { width: 320, size: '100%', want: two }, { width: 390, size: '100%', want: one }, { width: 390, size: '200%', want: two }, { width: 1440, size: '100%', want: one }]) {
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate((s) => document.documentElement.style.setProperty('font-size', s), size);
       same(`幅 ${width}・字 ${size}：段の分け方`, await until(async () => [await rows('凸'), await rows('この日の種類')], want), want);
@@ -398,6 +401,31 @@ const CHECKS = {
     await page.keyboard.press('Enter');
     await page.getByRole('dialog', { name: 'タグを選び直す' }).waitFor();
     same('開く札は、開いていることを伝える', await chips.getByRole('button', { name: 'タグ: ミドル帯' }).getAttribute('aria-expanded'), 'true');
+
+    // 遅れて外れる札。
+    await page.goto(HOME);
+    const late = chips.getByRole('group', { name: '遅れて外れる条件' });
+    const chip = (name) => late.getByRole('button', { name: `${name} を外す` });
+    const drop = async (name) => {
+      await chip(name).focus();
+      await page.keyboard.press('Enter');
+    };
+    /** 外れたあとの、焦点のある所（部品が移すのは、次のコマ）。 */
+    const after = async (name) => {
+      await chip(name).waitFor({ state: 'detached' });
+      return page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => { const at = document.activeElement; r(at === document.body ? 'どこにも無い' : (at.getAttribute('aria-label') ?? at.textContent)); }))));
+    };
+    await drop('PC+PC');
+    same('遅れて外れた札の焦点は、次が無ければ、前の札に移る', await after('PC+PC'), 'Budgetを外す');
+    await drop('Budget');
+    same('残った札が、同時に押せなくなったら、並びに移る', await after('Budget'), '遅れて外れる条件');
+    await page.reload();
+    await drop('低凸');
+    await page.evaluate(() => document.activeElement.blur());
+    same('待つあいだに焦点が外れていたら、移さない', await after('低凸'), 'どこにも無い');
+    await late.evaluate((el) => new MutationObserver((_, seen) => { seen.disconnect(); document.querySelector('[data-part="札"] button').focus(); }).observe(el, { childList: true }));
+    await drop('Budget');
+    same('外れると同時に、ほかの物が焦点を取ったら、奪わない', await after('Budget'), 'OffMeta');
     same('止められた物・エラー', page.troubles, []);
   },
 
@@ -454,6 +482,14 @@ const CHECKS = {
     await page.mouse.click(100, 400);
     await route.waitFor({ state: 'detached' });
     same('入れ物の中から開いた入れ物は、後ろを押すと、それだけが閉じて、開いたボタンに焦点が戻る', [await intro.isVisible(), await focused(page), await closes(page)], [true, 'ルートを決める', 0]);
+    // 後ろの一覧から続けて選ぶ形でも、入れ物の中から開いたら、同じ（見本は、2つめの案内から、その形）。
+    await intro.getByRole('button', { name: '次の案内へ' }).click();
+    await intro.getByRole('button', { name: 'ルートを決める' }).focus();
+    await page.keyboard.press('Enter');
+    await route.waitFor();
+    await still(page);
+    await page.mouse.click(100, 400);
+    same('一覧から選ぶ形の入れ物も、中から開くと、後ろを押せば、それだけが閉じる', [await until(() => route.count(), 0), await intro.isVisible(), await focused(page), await closes(page)], [0, true, 'ルートを決める', 0]);
     await page.goto(openAt('stopped'));
     await page.getByRole('dialog').waitFor();
     same('中央の入れ物の文が、読み上げの説明になる', await page.getByRole('dialog').evaluate((el) => document.getElementById(el.getAttribute('aria-describedby'))?.textContent), 'ほかの機能は、ふだんどおり使えます。');

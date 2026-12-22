@@ -309,6 +309,7 @@ function Chips() {
   const [picked, setPicked] = useState<readonly string[]>(['No Mavuika', 'ミドル帯']);
   const [aborted, setAborted] = useState(true);
   const [version, setVersion] = useState(true);
+  const [sent, setSent] = useState<readonly string[]>(['低凸', 'Budget', 'PC+PC']);
   return (
     <div className="grid gap-6 md:grid-cols-2">
       <div className="flex flex-col items-start gap-5">
@@ -330,6 +331,14 @@ function Chips() {
           <Chip checked={false} onChange={() => {}} disabled>
             選べない
           </Chip>
+        </ChipGroup>
+        {/* 通信のあとで、遅れて外れる形。さいごの1つは、外せない。 */}
+        <ChipGroup label="遅れて外れる条件">
+          {sent.map((tag) => (
+            <RemoveChip key={tag} disabled={sent.length === 1} onRemove={() => setTimeout(() => setSent((all) => all.filter((t) => t !== tag)), 300)}>
+              {tag}
+            </RemoveChip>
+          ))}
         </ChipGroup>
       </div>
       <div className="flex flex-wrap content-start items-center gap-3">
@@ -530,7 +539,7 @@ function Intro({ open, onClose }: { open: boolean; onClose: () => void }) {
           <Button tone="main" onClick={() => setRoute(true)}>
             ルートを決める
           </Button>
-          <Drawer open={route} onClose={() => setRoute(false)} title="使うルート" size="s">
+          <Drawer open={route} onClose={() => setRoute(false)} title="使うルート" size="s" behind={at === 0 ? 'close' : 'swap'}>
             <p>この入れ物の後ろを押すと、これだけが閉じます。</p>
           </Drawer>
         </>

@@ -1,6 +1,6 @@
 // 重ねて開く入れ物の、共通の骨（DK-0096）。画面からは使わない（使うのは、Drawer・DrawerLayer・BottomSheet・Modal）。
 import { Dialog } from '@base-ui/react/dialog';
-import { type ReactNode, useLayoutEffect, useRef } from 'react';
+import { createContext, type ReactNode, useLayoutEffect, useRef } from 'react';
 import { Button } from './button.tsx';
 import { cx } from './cx.ts';
 import { IconButton } from './icon-button.tsx';
@@ -30,6 +30,9 @@ type PopupProps = OverlayProps & {
   /** 中身の全部を、読み上げの説明にする（短い知らせだけ）。 */
   describe?: boolean;
 };
+
+/** 入れ物の中に、置かれているか。 */
+export const InOverlay = createContext(false);
 
 /** 枠（頭・中・足）と、焦点。Dialog.Portal の中に置く。 */
 export function OverlayPopup({ open, onClose, title, children, foot, className, closeWord, describe, contentKey }: PopupProps) {
@@ -70,10 +73,12 @@ export function OverlayPopup({ open, onClose, title, children, foot, className, 
           <IconButton label={WORDS.close} icon={CloseIcon} onClick={close} closes />
         )}
       </header>
-      <div key={contentKey} className={styles.body}>
-        {describe ? <Dialog.Description render={<div />}>{children}</Dialog.Description> : children}
-      </div>
-      {foot ? <footer className={styles.foot}>{foot}</footer> : null}
+      <InOverlay value={true}>
+        <div key={contentKey} className={styles.body}>
+          {describe ? <Dialog.Description render={<div />}>{children}</Dialog.Description> : children}
+        </div>
+        {foot ? <footer className={styles.foot}>{foot}</footer> : null}
+      </InOverlay>
     </Dialog.Popup>
   );
 }

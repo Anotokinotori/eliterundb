@@ -27,7 +27,10 @@ export function Chip({ children, checked, onChange, className, ...rest }: ChipPr
   );
 }
 
-/** 効いている絞り込みの札。押すと外れる。ChipGroup の中に置く（外れた札にあった焦点を、隣の札か、並びに移す）。 */
+/**
+ * 効いている絞り込みの札。押すと外れる。ChipGroup の中に置く（外れた札にあった焦点を、隣の札か、並びに移す）。
+ * 通信のあとで外すときも、待つあいだ disabled にしない（そこで焦点が無くなり、移せない）。
+ */
 export function RemoveChip({ children, onRemove, className, ...rest }: Omit<Rest, 'onClick' | 'ref'> & { children: ReactNode; onRemove: () => void }) {
   const self = useRef<HTMLButtonElement>(null);
   // 外れる直前（まだ並びにあるうち）に、焦点と隣を見る。押してすぐでも、通信のあとで遅れても、同じに働く。
@@ -40,7 +43,8 @@ export function RemoveChip({ children, onRemove, className, ...rest }: Omit<Rest
       const at = all.indexOf(chip);
       const others = [...all.slice(at + 1), ...all.slice(0, at).reverse()];
       requestAnimationFrame(() => {
-        if (document.activeElement === document.body) (others.find((other) => other.isConnected) ?? group)?.focus();
+        // 隣の札も、一緒に外れたか、押せなくなっているかもしれない。
+        if (document.activeElement === document.body) (others.find((other) => other.isConnected && other.matches(':enabled')) ?? group)?.focus();
       });
     };
   }, []);

@@ -2,7 +2,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { createContext, type RefObject, useContext, useEffect, useMemo, useRef } from 'react';
 import { cx } from './cx.ts';
 import { useWiderThan } from './media.ts';
-import { OverlayPopup, type OverlayProps, Scrim } from './overlay.tsx';
+import { InOverlay, OverlayPopup, type OverlayProps, Scrim } from './overlay.tsx';
 import styles from './overlay.module.css';
 
 /** 後ろの一覧の、続けて選べる候補に付ける印（behind="swap" の入れ物が開いている間、押すのを通す）。 */
@@ -14,7 +14,7 @@ export type DrawerProps = OverlayProps & {
    * 後ろの画面を押したとき。
    * - close：閉じる（既定）。
    * - swap（UI-DEC-0128）：候補（DRAWER_PICK）だけは、押すのを通す。ほかの所を押すと、その所の操作はせずに、閉じる。
-   *   スマホの幅では、後ろが見えないので close と同じ。
+   *   スマホの幅と、ほかの入れ物の中から開いたときは、close と同じ。
    * - stay：何もしない。入力の途中があるときに使う。
    */
   behind?: 'close' | 'swap' | 'stay';
@@ -24,9 +24,11 @@ export type DrawerProps = OverlayProps & {
 const Under = createContext<{ open: boolean; size: 's' | 'm' | 'l'; layeredRef: RefObject<boolean> } | null>(null);
 
 /** 右から出る入れ物（UI-DEC-0052・DK-0096）。 */
-export function Drawer({ open, onClose, children, size = 'm', behind = 'close', ...rest }: DrawerProps) {
+export function Drawer({ open, onClose, children, size = 'm', behind: asked = 'close', ...rest }: DrawerProps) {
   const wide = useWiderThan('md');
-  const swap = behind === 'swap' && wide;
+  const inside = useContext(InOverlay);
+  const behind = asked === 'swap' && (!wide || inside) ? 'close' : asked;
+  const swap = behind === 'swap';
 
   // 開いたまま、後ろの一覧から選べる形：入れ物の外を押すのを、画面の部品より先に受けて、候補だけを通す。
   const close = useRef(onClose);
@@ -62,7 +64,7 @@ export function Drawer({ open, onClose, children, size = 'm', behind = 'close', 
         if (!next) onClose();
       }}
       modal={!swap}
-      disablePointerDismissal={swap || behind === 'stay'}
+      disablePointerDismissal={behind !== 'close'}
     >
       <Dialog.Portal>
         <Scrim
