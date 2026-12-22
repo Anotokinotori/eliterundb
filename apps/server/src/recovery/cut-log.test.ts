@@ -1,0 +1,116 @@
+import { env, evictDurableObject, runInDurableObject } from 'cloudflare:test';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { CUT_SCHEMA, type CutLog } from './cut-log.ts';
+import { type Cut, CUT_KINDS, CUT_LOG_NAME, type CutKind, TOPIC_OF } from './cuts.ts';
+
+// 切ったもの・消したものの記録の、入れ物（DK-0083）。試験の実行環境の、本物の Durable Object。
+
+const NOW = 1_800_000_000_000;
+let run = 0;
+let log: DurableObjectStub<CutLog>;
+const cut = (kind: CutKind, id: string, at: number, until: number | null = null): Cut => ({ kind, id, at, until });
+const all = async (): Promise<Cut[]> => [...(await log.list())];
+
+beforeEach(() => {
+  run += 1;
+  log = env.CUTS.get(env.CUTS.idFromName(`cut-log-${run}`));
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+test('Worker の設定の縛り（CUTS）が、この入れ物のクラス。名前は、決めた1つ（変えると、前の記録を、読まなくなる）', async () => {
+  expect(CUT_LOG_NAME).toBe('cuts');
+  expect(await env.CUTS.get(env.CUTS.idFromName(CUT_LOG_NAME)).list()).toStrictEqual([]);
+});
+
+describe('入れる（note）', () => {
+  test('種類・番号・時刻・期限だけが、残る。事がらごとに、1行（同じ番号でも、事がらが違えば、別の行）', async () => {
+    const cuts = [cut('revoke', 'a', NOW), cut('withdraw', 'a', NOW + 1, NOW + 9), cut('copy-erase', 'a', NOW + 2), cut('suspend', 'a', NOW + 3, NOW + 8), cut('suspend', 'b', NOW + 4)];
+    await log.note(cuts);
+    expect(await all()).toStrictEqual(cuts);
+    const columns = await runInDurableObject(log, (_instance, state) => state.storage.sql.exec<{ name: string }>(`SELECT name FROM pragma_table_info('cuts')`).toArray().map((column) => column.name));
+    expect(columns).toStrictEqual(['topic', 'id', 'kind', 'at', 'until']);
+  });
+
+  test('新しい時刻のものだけが、書き換える。同じ時刻・古い時刻は、何も変えない（何回入れても・順が入れ替わっても、同じ）', async () => {
+    const [older, newer] = [cut('suspend', 'a', NOW, null), cut('suspend', 'a', NOW + 1, NOW + 5)];
+    await log.note([older]);
+    await log.note([cut('suspend', 'a', NOW, NOW + 99)]);
+    expect(await all()).toStrictEqual([older]);
+    await log.note([newer]);
+    await log.note([older]);
+    await log.note([newer]);
+    expect(await all()).toStrictEqual([newer]);
+    // 1回の中で、順が逆でも、同じ。
+    await log.note([cut('suspend', 'b', NOW + 1, 7), cut('suspend', 'b', NOW, null)]);
+    expect((await all()).find((one) => one.id === 'b')).toStrictEqual(cut('suspend', 'b', NOW + 1, 7));
+  });
+
+  test('退会の、置く・取り消すは、新しいほうが残る', async () => {
+    await log.note([cut('withdraw', 'a', NOW, NOW + 7)]);
+    await log.note([cut('stay', 'a', NOW + 1)]);
+    expect(await all()).toStrictEqual([cut('stay', 'a', NOW + 1)]);
+    await log.note([cut('withdraw', 'a', NOW + 2, NOW + 9)]);
+    await log.note([cut('stay', 'a', NOW + 2)]);
+    expect(await all()).toStrictEqual([cut('withdraw', 'a', NOW + 2, NOW + 9)]);
+  });
+
+  test('消し始めた（erase）は、時刻によらず勝ち、ほかの種類では、書き換わらない', async () => {
+    await log.note([cut('withdraw', 'a', NOW + 5, NOW + 9)]);
+    await log.note([cut('erase', 'a', NOW)]);
+    expect(await all()).toStrictEqual([cut('erase', 'a', NOW)]);
+    await log.note([cut('stay', 'a', NOW + 6), cut('withdraw', 'a', NOW + 7, NOW + 8)]);
+    expect(await all()).toStrictEqual([cut('erase', 'a', NOW)]);
+    // やり直した分は、時刻が進む（残す長さを、数え直す）。古い分では、戻らない。
+    await log.note([cut('erase', 'a', NOW + 8)]);
+    await log.note([cut('erase', 'a', NOW + 7)]);
+    expect(await all()).toStrictEqual([cut('erase', 'a', NOW + 8)]);
+  });
+
+  test('1つが入らなければ、その回の分は、どれも入らない。落ちたことは、決まった語と、位置だけ。値は、出さない', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const caught = await runInDurableObject(log, (instance) => {
+      try {
+        instance.note([cut('revoke', 'a', NOW), { ...cut('revoke', 'secret-id', NOW), at: 'secret-at' as unknown as number }]);
+        return null;
+      } catch (thrown) {
+        return String(thrown);
+      }
+    });
+    expect(caught).toBe('Error: failed');
+    expect(await all()).toStrictEqual([]);
+    expect(error.mock.calls[0]?.[0]).toBe('cut log failed');
+    expect(JSON.stringify(error.mock.calls)).not.toContain('secret');
+  });
+});
+
+describe('消す（drop・sweep）', () => {
+  test('drop：その相手の、その事がらだけ。時刻が、渡した時刻までのもの', async () => {
+    await log.note([cut('suspend', 'a', NOW), cut('revoke', 'a', NOW), cut('suspend', 'b', NOW)]);
+    await log.drop('suspension', 'a', NOW - 1);
+    expect(await all()).toHaveLength(3);
+    await log.drop('suspension', 'a', NOW);
+    await log.drop('suspension', 'a', NOW);
+    expect(await all()).toStrictEqual([cut('revoke', 'a', NOW), cut('suspend', 'b', NOW)]);
+  });
+
+  test('sweep：残す長さの過ぎたもの（ちょうども）と、期限の過ぎた止め（ちょうども）。退会の消す時刻は、見ない', async () => {
+    await log.note([cut('revoke', 'old', NOW), cut('revoke', 'new', NOW + 1), cut('suspend', 'ended', NOW + 1, NOW + 50), cut('suspend', 'going', NOW + 1, NOW + 51), cut('suspend', 'ban', NOW + 1), cut('withdraw', 'due', NOW + 1, NOW + 2)]);
+    await log.sweep(NOW, NOW + 50);
+    expect((await all()).map((one) => one.id).sort()).toStrictEqual(['ban', 'due', 'going', 'new']);
+  });
+});
+
+test('どの種類も、事がらが決まっていて、退会の3つだけが、同じ事がら（1行を、書き換え合う）', () => {
+  expect(CUT_KINDS).toStrictEqual(['revoke', 'suspend', 'withdraw', 'stay', 'erase', 'copy-erase']);
+  expect(CUT_KINDS.map((kind) => TOPIC_OF[kind])).toStrictEqual(['admission', 'suspension', 'withdrawal', 'withdrawal', 'withdrawal', 'copy']);
+});
+
+test('表の形の版は、1つ（済んだ行は、書き換えない）。動き直しても、記録は残る', async () => {
+  expect(CUT_SCHEMA).toStrictEqual([[`CREATE TABLE cuts (topic TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, until INTEGER, PRIMARY KEY (topic, id)) STRICT, WITHOUT ROWID`]]);
+  await log.note([cut('revoke', 'a', NOW)]);
+  await evictDurableObject(log);
+  expect(await env.CUTS.get(env.CUTS.idFromName(`cut-log-${run}`)).list()).toStrictEqual([cut('revoke', 'a', NOW)]);
+});

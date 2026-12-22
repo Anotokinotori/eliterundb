@@ -50,6 +50,7 @@ function watching(rest: Bindings = {}) {
     DISCORD_CLIENT_SECRET: APP.clientSecret,
     ADMIN_DISCORD_ID: ADMIN_ID,
     ADMIN_PASSKEYS: `${made.one.setting}\n${made.two.setting}`,
+    CUTS: workerEnv.CUTS,
     USAGE: { writeDataPoint: (point) => void points.push(structuredClone(point)) },
     ...rest,
   } satisfies Bindings as Bindings;
@@ -123,7 +124,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** 管理の道の全部（方法・道・本文）。パスキーの確かめの3つと、管理の操作の21（相手の入れ物に届く6つの、通ったあとは、api-admin-copies.test.ts）。 */
+/** 管理の道の全部（方法・道・本文）。パスキーの確かめの3つと、管理の操作の22（相手の入れ物に届く6つの、通ったあとは、api-admin-copies.test.ts）。 */
 const CHECK_ROUTES: readonly (readonly [string, string, unknown])[] = [
   ['POST', '/api/admin/passkey/challenge', undefined],
   ['POST', '/api/admin/passkey/verify', { id: 'x', clientDataJSON: 'x', authenticatorData: 'x', signature: 'x' }],
@@ -145,6 +146,7 @@ const OPERATION_ROUTES: readonly (readonly [string, string, unknown])[] = [
   ['GET', '/api/admin/withdrawals', undefined],
   ['POST', '/api/admin/withdrawals/cancel', { accountId: 'acc-member' }],
   ['GET', '/api/admin/log', undefined],
+  ['POST', '/api/admin/recovery/apply', undefined],
   ['POST', '/api/admin/sync/devices', { accountId: 'acc-member' }],
   ['POST', '/api/admin/sync/devices/unlink', { accountId: 'acc-member', device: 'device-1' }],
   ['POST', '/api/admin/sync/copy/erase', { accountId: 'acc-member' }],

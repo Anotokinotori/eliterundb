@@ -13,10 +13,13 @@
 //   3. 共有のデータの、その人の行を消す（1つの取引。予約の行も、ここで消える）。
 //   途中で落ちたら、予約の行が、印の付いたまま残る。次に動いた処理が、2 からやり直す（どれも、何回行っても、同じ）。
 //   予約の行が消えるのは、いちばん後ろなので、入れ物だけが残って、だれのものか分からなくなることが、無い。
+// - 切ったもの・消したものの記録（recovery/cuts.ts。DK-0083）にも、入れる：予約を置く前（書けなくても、置く）・取り消したあと
+//   （書けなくても、取り消したまま）・消し始めて、入れ物を消す前（書けるまで、消さない。scheduled.ts）。
 // - 残すもの：利用を止める表（`suspensions`）と、管理者の操作の履歴（`admin_log`）は、アカウントを指さないので、残る（DATA-DEC-0018@r3 の2・3）。
 import { rowsOf } from '../admin/log.ts';
 import { type DeclaredList, haltsAny } from '../halt.ts';
 import { type Account, isVerified, type Withdrawing } from '../login/session.ts';
+import { type CutBindings, noteCut } from '../recovery/cuts.ts';
 import type { SharedDb } from '../shared/db.ts';
 
 /** 予約してから、消すまでに、空ける間（DATA-DEC-0018@r3）。取り消す道が止まっているのを見たら、そこから、数え直す。 */
@@ -47,7 +50,8 @@ const SIGN_OUT = `DELETE FROM sessions WHERE account_id = ?1`;
 const READ = `SELECT requested_at, due_at FROM withdrawals WHERE account_id = ?1`;
 /** 予約を取り消す（消し始めていない予約だけ。取り消したら、行を返す）。管理者の口（admin/withdrawals.ts）も、この文を使う。 */
 export const CANCEL = `DELETE FROM withdrawals WHERE account_id = ?1 AND erasing_at IS NULL RETURNING account_id`;
-const POSTPONE = `UPDATE withdrawals SET due_at = ?1 WHERE erasing_at IS NULL AND due_at < ?1`;
+/** まだ消し始めていない予約の、消す時刻を、`?1` より前にならないようにする。記録の当て直し（recovery/reapply.ts）も、この文を使う。 */
+export const POSTPONE = `UPDATE withdrawals SET due_at = ?1 WHERE erasing_at IS NULL AND due_at < ?1`;
 // 期限の来た予約に、消し始めた時刻を付けて、返す。前に消し始めて、終わらなかったものも、もう1度、付け直して返す（消し始めたのが古い順。
 // まだのものは、NULL なので、先に来る。消せない人がいても、ほかの人の番が、回ってくる）。
 const TAKE = `UPDATE withdrawals SET erasing_at = ?1 WHERE account_id IN (SELECT account_id FROM withdrawals WHERE due_at <= ?1 ORDER BY erasing_at, due_at, account_id LIMIT ?2) RETURNING account_id`;
@@ -60,8 +64,9 @@ const ERASE_ACCOUNT = `DELETE FROM accounts WHERE id IN (SELECT account_id FROM 
  * 本人が、退会を選んだ。予約を置いて、その人のログインを、全部切る（1つの取引）。返すのは、置いてある予約。
  * もう置いてあれば、予約は変えずに（期限を、延ばさない）、ログインだけを切る。ログインの確かめが作った値でなければ、投げる。
  */
-export async function requestWithdrawal(db: SharedDb, account: Account, now: number): Promise<Withdrawing> {
+export async function requestWithdrawal(env: CutBindings | undefined, db: SharedDb, account: Account, now: number): Promise<Withdrawing> {
   if (!isVerified(account)) throw new Error('account is not verified');
+  await noteCut(env, { kind: 'withdraw', id: account.id, at: now, until: now + WITHDRAW_WAIT_MS });
   const [, , placed] = await db.batch([db.prepare(REQUEST).bind(account.id, now, now + WITHDRAW_WAIT_MS), db.prepare(SIGN_OUT).bind(account.id), db.prepare(READ).bind(account.id)]);
   const row = rowsOf<{ requested_at: number; due_at: number }>(placed)[0];
   if (row === undefined) throw new Error('the withdrawal was not placed');
@@ -72,9 +77,11 @@ export async function requestWithdrawal(db: SharedDb, account: Account, now: num
  * 本人が、予約を取り消した。置いてあって、取り消したら、true。予約が無ければ・もう消し始めていれば、何も変えずに、false。
  * 期限を過ぎていても、まだ消し始めていなければ、取り消せる。ログインの確かめが作った値でなければ、投げる。
  */
-export async function cancelWithdrawal(db: SharedDb, account: Account): Promise<boolean> {
+export async function cancelWithdrawal(env: CutBindings | undefined, db: SharedDb, account: Account, now: number): Promise<boolean> {
   if (!isVerified(account)) throw new Error('account is not verified');
-  return (await db.prepare(CANCEL).bind(account.id).first()) !== null;
+  if ((await db.prepare(CANCEL).bind(account.id).first()) === null) return false;
+  await noteCut(env, { kind: 'stay', id: account.id, at: now, until: null });
+  return true;
 }
 
 /**

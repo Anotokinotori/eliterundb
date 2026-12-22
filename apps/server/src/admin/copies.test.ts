@@ -186,14 +186,16 @@ describe('変える操作（unlinkDeviceOf・eraseCopyOf・keepCopyOf・holdSync
   test('相手は、渡した番号の人（管理者の番号の入れ物は、呼ばない）。履歴の「だれが」は、管理者の印の番号。入れ物の口には、渡された値で読んだ、止める切り替えが渡る', async () => {
     const { asked, called, USER } = recording();
     expect(await unlinkDeviceOf({ USER }, db, BY, one, 'device-7', NOW + 1)).toBe(true);
-    expect(await eraseCopyOf({ USER, HALT: 'site' }, db, BY, one, NOW + 2)).toStrictEqual({ requestedAt: 1, dueAt: 2 });
-    expect(await keepCopyOf({ USER, HALT: 'later' }, db, BY, two, NOW + 3)).toBe(true);
+    expect(await eraseCopyOf({ USER, CUTS: env.CUTS, HALT: 'site' }, db, BY, one, NOW + 2)).toStrictEqual({ requestedAt: 1, dueAt: 2 });
+    expect(await keepCopyOf({ USER, CUTS: env.CUTS, HALT: 'later' }, db, BY, two, NOW + 3)).toBe(true);
     expect(await holdSyncOf({ USER, HALT: 'site' }, db, BY, two, NOW + 4)).toBe(3);
     expect(await releaseSyncOf({ USER }, db, BY, one, NOW + 5)).toBe(true);
     expect(asked).toStrictEqual([one, one, two, two, one]);
     expect(called).toStrictEqual([
       ['unlink', 'device-7', { halted: false }],
       ['erase', { halted: true }],
+      // 取り消す前に、置いてある予約の時刻を、一覧で読む（DK-0083）。
+      ['list', { halted: false }],
       ['keep', { halted: false }],
       ['hold', { halted: true }],
       ['release', { halted: false }],

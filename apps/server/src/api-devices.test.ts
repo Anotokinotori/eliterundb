@@ -99,7 +99,7 @@ function watching(rest: Bindings = {}) {
       };
     },
   };
-  const env = { DB, SESSION_EPOCH: EPOCH, USER, USAGE: { writeDataPoint: (point) => void points.push(structuredClone(point)) }, ...rest } satisfies Bindings as Bindings;
+  const env = { DB, SESSION_EPOCH: EPOCH, USER, CUTS: workerEnv.CUTS, USAGE: { writeDataPoint: (point) => void points.push(structuredClone(point)) }, ...rest } satisfies Bindings as Bindings;
   return { points, asked, called, sent, env };
 }
 
@@ -449,7 +449,8 @@ describe('サーバーの写しを消す予約（置く・取り消す）', () =
     const res = await post(env, tokens.one, KEEP, {});
     for (const [header, value] of Object.entries(API_HEADERS)) expect(res.headers.get(header), header).toBe(value);
     expect(await okOf(res)).toStrictEqual({ kept: true });
-    expect(called).toStrictEqual(['keep']);
+    // 取り消す前に、置いてある予約の時刻を、一覧で読む（消す記録の範囲を、決めるため。DK-0083）。
+    expect(called).toStrictEqual(['list', 'keep']);
     expect(points).toHaveLength(1);
     expect(points[0]).toMatchObject({ indexes: ['sync'], blobs: ['ok', '200'] });
     expect((await okOf<DeviceListing>(await get(env, tokens.one, LIST))).erasing).toBeNull();

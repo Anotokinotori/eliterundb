@@ -8,10 +8,13 @@
 // - 断っても、アカウントは、残る（その人には、確認中のまま見える。GTM-DEC-0008）。もう1度、鍵を出してログインすると、
 //   申請が、入り直る（login/accounts.ts の `re-apply`）。
 // - 許可の取り消しは、入室の欄を消すだけ（GTM-DEC-0010）。その人のログインも、データも、消さない。
+// - 取り消したことは、共有のデータを変える前に、切ったもの・消したものの記録（recovery/cuts.ts。DK-0083）にも入れる。通したら、
+//   共有のデータを変えたあとに、その記録を消す。記録に書けなくても、操作は、進める。
 // - 一覧は、古い順に、`LIST_MAX` 件まで。全部の数（`total`）も返す。
 // - 声をかけた人の控え（`invitations`。SEC-DEC-0018 の5）：管理者が、先に入れておく、Discord の番号。申請の一覧で、
 //   番号が合えば、`invited` が true。名前は、置かない。
 import type { Admin } from '../login/admin.ts';
+import { type CutBindings, dropCut, noteCut } from '../recovery/cuts.ts';
 import type { SharedDb } from '../shared/db.ts';
 import { LIST_MAX, listOf, logSql, rowsOf } from './log.ts';
 
@@ -70,9 +73,11 @@ export async function listApplications(db: SharedDb, _by: Admin): Promise<{ read
 }
 
 /** 申請を、通す。入室の欄を付けて、申請の行と、その人の控えを消す。申請が無ければ、何も変えずに、false。 */
-export async function grant(db: SharedDb, by: Admin, accountId: string, now: number): Promise<boolean> {
+export async function grant(env: CutBindings | undefined, db: SharedDb, by: Admin, accountId: string, now: number): Promise<boolean> {
   const [, , granted] = await db.batch([db.prepare(GRANT_LOG).bind(now, by.account, accountId), db.prepare(GRANT_INVITATION).bind(accountId), db.prepare(GRANT).bind(now, accountId), db.prepare(GRANT_APPLICATION).bind(accountId)]);
-  return rowsOf(granted).length === 1;
+  if (rowsOf(granted).length !== 1) return false;
+  await dropCut(env, 'admission', accountId, now);
+  return true;
 }
 
 /** 申請を、断る。申請の行を消す（アカウントは、残る）。申請が無ければ、false。 */
@@ -87,7 +92,8 @@ export async function listMembers(db: SharedDb, _by: Admin): Promise<{ readonly 
 }
 
 /** 入室の許可を、取り消す。許可されていなければ（アカウントが無いときも）、false。 */
-export async function revoke(db: SharedDb, by: Admin, accountId: string, now: number): Promise<boolean> {
+export async function revoke(env: CutBindings | undefined, db: SharedDb, by: Admin, accountId: string, now: number): Promise<boolean> {
+  await noteCut(env, { kind: 'revoke', id: accountId, at: now, until: null });
   return logged(db, by, REVOKE_LOG, REVOKE, accountId, now, accountId);
 }
 

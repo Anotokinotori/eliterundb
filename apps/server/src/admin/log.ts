@@ -1,12 +1,13 @@
 // 管理者の操作の履歴（DK-0075。MOD-DEC-0002・DATA-DEC-0026）。道は、api.ts。
 //
-// - 管理の操作（admin/admission.ts・admin/measures.ts・admin/withdrawals.ts）は、何かを変えるときに、同じ取引（batch）の中で、ここに、1行入れる。
+// - 管理の操作（admin/admission.ts・admin/measures.ts・admin/withdrawals.ts・recovery/reapply.ts）は、何かを変えるときに、同じ取引（batch）の中で、ここに、1行入れる。
 //   入れる条件は、その操作が、何かを変える条件と、同じ（文の中に書く）。何も変えない操作（相手が無い、など）では、入らない。
-//   止める操作（suspend）だけは、文の中に、条件が無い（期限が、今より先でなければ、取引の前に、やめる。先なら、いつも、行を変える）。
+//   文の中に、条件が無いのは、2つ：止める操作（suspend。期限が、今より先でなければ、取引の前に、やめる。先なら、いつも、行を変える）と、
+//   記録の当て直し（recovery-apply。変わった行が無くても、当て直したことを、入れる。相手の欄は、空）。
 // - 利用者ごとの入れ物を相手にした操作（admin/copies.ts。DK-0080・DK-0081）は、入れ物と、共有のデータが、1つの取引にならないので、
 //   書き方が違う：入れ物を呼ぶ前に、1行入れる（相手のアカウントが、あるときだけ）。入るのは、その操作を命じたことで、
 //   入れ物が変わったかは、入らない（前から同じ・入れ物で落ちた、でも、行は、残る）。
-// - 入るのは、その4つのファイルの関数を通った操作だけ（パスキーの確かめ・載せた先の設定の変更・表を、じかに書き換える
+// - 入るのは、その5つのファイルの関数を通った操作だけ（パスキーの確かめ・載せた先の設定の変更・表を、じかに書き換える
 //   手作業は、入らない）。
 // - 今のコードは、入れるだけ。別なのは、1つ：保存期間の過ぎた行の、Discord の番号の欄を、空にする文（下の `FORGET`。DATA-DEC-0039）。
 //   管理者の操作では、呼べない（呼ぶのは、時刻で動く処理〔scheduled.ts〕だけ）。ほかに、書き換える文・消す文を、書いていない
@@ -21,7 +22,7 @@ import type { SharedDb } from '../shared/db.ts';
 export const LIST_MAX = 200;
 
 /** 履歴に残す、操作の名前。足すときは、ここに足す（前からある名前は、変えない。前の行が、読めなくなる）。 */
-export const ADMIN_ACTIONS = ['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel'] as const;
+export const ADMIN_ACTIONS = ['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply'] as const;
 export type AdminAction = (typeof ADMIN_ACTIONS)[number];
 
 /** 履歴の1行。 */

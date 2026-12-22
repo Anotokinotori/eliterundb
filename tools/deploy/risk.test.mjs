@@ -39,7 +39,7 @@ test('1：載せる仕組みの場所に触れたら、行が出る（似た名�
 test('3・4：ログイン・権限・管理者の場所と、PC のアプリの場所', () => {
   assert.deepEqual(judge({ paths: ['apps/server/src/login/session.ts'] }).kinds, ['ログイン権限']);
   assert.deepEqual(judge({ paths: ['apps/web/src/admin/Page.tsx'] }).kinds, ['ログイン権限']);
-  for (const p of ['apps/server/src/login/x.ts', 'apps/server/src/account/x.ts', 'apps/server/src/admin/x.ts', 'apps/server/src/entry.ts', 'apps/server/src/user/stores.ts', 'packages/api-contract/src/entrance.ts', 'apps/web/src/auth/x.tsx', 'apps/web/src/admin/x.tsx']) assert.deepEqual(judge({ paths: [p] }).kinds, ['ログイン権限'], p);
+  for (const p of ['apps/server/src/login/x.ts', 'apps/server/src/account/x.ts', 'apps/server/src/admin/x.ts', 'apps/server/src/recovery/x.ts', 'apps/server/src/entry.ts', 'apps/server/src/user/stores.ts', 'packages/api-contract/src/entrance.ts', 'apps/web/src/auth/x.tsx', 'apps/web/src/admin/x.tsx']) assert.deepEqual(judge({ paths: [p] }).kinds, ['ログイン権限'], p);
   assert.deepEqual(judge({ paths: ['apps/desktop/src-tauri/src/main.rs'] }).kinds, ['PCアプリ']);
   assert.deepEqual(judge({ paths: ['apps/server/src/logins.ts', 'apps/server/src/accounts/list.ts', 'apps/server/src/entry.test.ts', 'apps/server/src/user/devices.ts', 'apps/web/src/administer.ts'] }).kinds, []);
 });

@@ -1,0 +1,146 @@
+// 切ったもの・消したものの記録（DK-0083。SEC-DEC-0014 の5）への道。共有のデータ（D1）を、前の時点に戻したあとに、
+// 切った・消した向きへ、当て直すための控え（当て直す所は、reapply.ts）。
+//
+// - 置き場所は、1つだけの Durable Object（cut-log.ts）。共有のデータを前の時点に戻しても、一緒には戻らない。
+// - 入れるのは、種類・番号・時刻（止めの期限と、退会の消す時刻も）だけ。番号は、アカウントの番号か、止めた相手の Discord の番号。
+//   1つの相手の、1つの事がら（`CutTopic`）に、1行。新しい時刻のものが、前の行を書き換える（cut-log.ts）。
+// - 書く順（記録と、共有のデータと、利用者ごとの入れ物は、1つの取引にならない）：
+//   - 切る・消す操作：記録が、先。途中で落ちると、記録だけが残る（当て直すと、切る・消す向きになる）。
+//   - 戻す操作（通す・外す・取り消す）：記録が、後。途中で落ちると、前の記録が残る（同じ向き）。
+// - 書けないとき：
+//   - 入室の取り消し・利用の停止・退会の予約と、戻す操作は、記録を待つのを `NOTE_WAIT_MS` でやめて、進める（`noteCut`・`dropCut`。
+//     落ちたことは、決まった語で、記録に出す）。足りない分は、時刻で動く処理が、共有のデータから入れ直す（`refillCuts`）。
+//   - 退会の期限が来て消すときと、写しを消す予約は、記録が書けるまで、進めない（`mustNote`）。
+// - 出来事を足すとき（公開記録の取り下げ・Discord の番号の付け替え・AI との接続など）：`CUT_KINDS`・`TOPIC_OF` に足し、
+//   当て直し方を、reapply.ts の `STEPS` に書く（足りないと、型の確かめで止まる）。前からある名前は、変えない。
+import { reportFailure } from '../refuse.ts';
+import type { SharedDb } from '../shared/db.ts';
+
+/**
+ * 記録の種類。
+ * - `revoke`：入室の許可を取り消した。`suspend`：利用を止めた（`until` は、期限。無ければ、null）。
+ * - `withdraw`：退会の予約を置いた（`until` は、消す時刻）。`stay`：その予約を取り消した。`erase`：期限が来て、消し始めた。
+ * - `copy-erase`：サーバーの写しを消す予約を置いた。
+ */
+export const CUT_KINDS = ['revoke', 'suspend', 'withdraw', 'stay', 'erase', 'copy-erase'] as const;
+export type CutKind = (typeof CUT_KINDS)[number];
+
+/** 事がら。1つの相手に、事がらごとに1行。 */
+export type CutTopic = 'admission' | 'suspension' | 'withdrawal' | 'copy';
+
+/** 種類が、どの事がらか。 */
+export const TOPIC_OF: Readonly<Record<CutKind, CutTopic>> = {
+  revoke: 'admission',
+  suspend: 'suspension',
+  withdraw: 'withdrawal',
+  stay: 'withdrawal',
+  erase: 'withdrawal',
+  'copy-erase': 'copy',
+};
+
+/** 記録、1つ。 */
+export type Cut = {
+  readonly kind: CutKind;
+  /** 相手。`suspend` は、Discord の番号。ほかは、アカウントの番号。 */
+  readonly id: string;
+  /** その操作の時刻（ミリ秒）。 */
+  readonly at: number;
+  /** 止めの期限か、退会の消す時刻（ミリ秒）。ほかの種類と、期限の無い止めは、null。 */
+  readonly until: number | null;
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * 記録を残す長さ（操作の時刻から数える。DK-0083）。戻せる、いちばん古い時点より、長くする：戻す先が、その操作より後なら、
+ * 戻したデータが、もう、その操作のあとの姿なので、記録は要らない。
+ */
+export const CUT_KEEP_MS = 42 * DAY_MS;
+
+/** 止める操作が、記録を待つ長さの上限（ミリ秒）。過ぎたら、記録を待たずに、進める。 */
+export const NOTE_WAIT_MS = 3000;
+
+/** 記録の入れ物のうち、呼ぶ部分（cut-log.ts の `CutLog`。型は、user/stores.ts と同じに、自分で書いた形）。 */
+export type CutLogStub = {
+  note(cuts: readonly Cut[]): Promise<void>;
+  drop(topic: CutTopic, id: string, upTo: number): Promise<void>;
+  list(): Promise<readonly Cut[]>;
+  sweep(before: number, now: number): Promise<void>;
+};
+
+export type CutBindings = {
+  /** 切ったもの・消したものの記録（wrangler.jsonc の durable_objects）。 */
+  CUTS?: { idFromName(name: string): unknown; get(id: never): CutLogStub };
+};
+
+/** 記録の入れ物の名前。1つだけ。変えると、前の記録を、読まなくなる。 */
+export const CUT_LOG_NAME = 'cuts';
+
+/** 記録の入れ物に、聞く。落ちたら、入れ物を引き直して、1回だけ、やり直す（どの口も、2回呼んで、同じ）。 */
+async function ask<T>(env: CutBindings | undefined, run: (log: CutLogStub) => Promise<T>): Promise<T> {
+  const cuts = env?.CUTS;
+  if (cuts === undefined) throw new Error('cut log is not bound');
+  const once = () => run(cuts.get(cuts.idFromName(CUT_LOG_NAME) as never));
+  try {
+    return await once();
+  } catch {
+    return once();
+  }
+}
+
+/** 終わるのを、`NOTE_WAIT_MS` まで待つ。落ちても・間に合わなくても、投げずに、決まった語で、記録に出す。 */
+async function forgiving(work: Promise<void>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('cut log timed out')), NOTE_WAIT_MS);
+  });
+  try {
+    await Promise.race([work, late]);
+  } catch (error) {
+    reportFailure(error, 'cut log failed');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 記録に入れる。書けなければ、投げる（消す前に呼ぶ。書けるまで、消さない）。 */
+export async function mustNote(env: CutBindings | undefined, cuts: readonly Cut[]): Promise<void> {
+  if (cuts.length > 0) await ask(env, (log) => log.note(cuts));
+}
+
+/** 記録に入れる。書けなくても、投げない（止める操作を、記録のために、止めない）。 */
+export async function noteCut(env: CutBindings | undefined, cut: Cut): Promise<void> {
+  await forgiving(mustNote(env, [cut]));
+}
+
+/** その相手の、その事がらの記録を消す。消すのは、`upTo` までのもの（それより新しい操作の記録は、残す）。消せなくても、投げない。 */
+export async function dropCut(env: CutBindings | undefined, topic: CutTopic, id: string, upTo: number): Promise<void> {
+  await forgiving(ask(env, (log) => log.drop(topic, id, upTo)));
+}
+
+/** 記録の、全部。読めなければ、投げる。 */
+export async function listCuts(env: CutBindings | undefined): Promise<readonly Cut[]> {
+  return ask(env, (log) => log.list());
+}
+
+/** 残す長さの過ぎた記録と、期限の過ぎた止めの記録を、消す（時刻で動く処理が呼ぶ）。 */
+export async function sweepCuts(env: CutBindings | undefined, now: number): Promise<void> {
+  await ask(env, (log) => log.sweep(now - CUT_KEEP_MS, now));
+}
+
+// 共有のデータに残っている、切った跡（`?1` より新しいもの）。
+// 入室の取り消しは、入室の欄からは時刻が分からないので、操作の履歴で、通すより後に、取り消した人。
+const REVOKED = `SELECT 'revoke' AS kind, r.account_id AS id, MAX(r.at) AS at, NULL AS until FROM admin_log AS r WHERE r.action = 'revoke' AND r.at > ?1 AND NOT EXISTS (SELECT 1 FROM admin_log AS g WHERE g.action = 'grant' AND g.account_id = r.account_id AND g.id > r.id) GROUP BY r.account_id`;
+const SUSPENDED = `SELECT 'suspend' AS kind, discord_id AS id, suspended_at AS at, ends_at AS until FROM suspensions WHERE suspended_at > ?1 AND (ends_at IS NULL OR ends_at > ?2)`;
+const WITHDRAWN = `SELECT 'withdraw' AS kind, account_id AS id, requested_at AS at, due_at AS until FROM withdrawals WHERE requested_at > ?1`;
+
+/**
+ * 共有のデータに跡があって、記録に無い（書けなかった）分を、入れ直す（時刻で動く処理が呼ぶ）。足すだけ：共有のデータに
+ * 無いことを理由に、記録を消したり、弱めたりしない（共有のデータが、前の時点に戻されたあとかもしれない）。
+ */
+export async function refillCuts(env: CutBindings | undefined, db: SharedDb, now: number): Promise<void> {
+  const since = now - CUT_KEEP_MS;
+  const found: Cut[] = [];
+  for (const statement of [db.prepare(REVOKED).bind(since), db.prepare(SUSPENDED).bind(since, now), db.prepare(WITHDRAWN).bind(since)]) found.push(...(await statement.all<Cut>()).results);
+  await mustNote(env, found);
+}

@@ -26,6 +26,7 @@ export const AUTH_PATHS = [
   'apps/server/src/login/',
   'apps/server/src/account/',
   'apps/server/src/admin/',
+  'apps/server/src/recovery/',
   'apps/server/src/entry.ts',
   'apps/server/src/user/stores.ts',
   'packages/api-contract/src/entrance.ts',

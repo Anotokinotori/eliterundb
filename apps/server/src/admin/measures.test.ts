@@ -2,6 +2,7 @@ import { env } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { Admin, AdminLogin } from '../login/admin.ts';
 import { readSession, SESSION_MS, startSession } from '../login/session.ts';
+import type { CutBindings } from '../recovery/cuts.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { LIST_MAX } from './log.ts';
 import { lift, listSuspensions, signOut, suspend, sweepSuspensions } from './measures.ts';
@@ -10,6 +11,8 @@ import { lift, listSuspensions, signOut, suspend, sweepSuspensions } from './mea
 // 管理者の印（`Admin`）は、型だけなので、ここでは、名乗らせて渡す（入口が渡す所は、api-admin.test.ts）。
 
 const db: SharedDb = env.DB;
+/** 切ったもの・消したものの記録（DK-0083。中身は、recovery/ の試験が見る）。 */
+const CUTS: CutBindings = { CUTS: env.CUTS };
 const BY = { account: 'acc-admin' } as Admin;
 const NOW = 1_800_000_000_000;
 const EPOCH = '2026-01-01';
@@ -38,8 +41,8 @@ beforeEach(async () => {
 
 describe('利用を止める（suspend）', () => {
   test('期限の無い止め（BAN）と、期限のある止め（一時停止）。番号に、1行。同じ取引で、履歴に、1行（だれが・いつ・相手の番号・期限）', async () => {
-    expect(await suspend(db, BY, ONE, null, NOW)).toBe(true);
-    expect(await suspend(db, BY, TWO, NOW + 86_400_000, NOW + 1)).toBe(true);
+    expect(await suspend(CUTS, db, BY, ONE, null, NOW)).toBe(true);
+    expect(await suspend(CUTS, db, BY, TWO, NOW + 86_400_000, NOW + 1)).toBe(true);
     expect(await rows()).toStrictEqual([
       { discord_id: ONE, suspended_at: NOW, ends_at: null },
       { discord_id: TWO, suspended_at: NOW + 1, ends_at: NOW + 86_400_000 },
@@ -51,10 +54,10 @@ describe('利用を止める（suspend）', () => {
   });
 
   test('前から止めている番号を、もう1度止めると、期限と、止めた時刻を、書き換える（行は、1つ。履歴は、足す）。期限を、付ける・外す、のどちらも', async () => {
-    await suspend(db, BY, ONE, NOW + 1000, NOW);
-    expect(await suspend(db, BY, ONE, null, NOW + 1)).toBe(true);
+    await suspend(CUTS, db, BY, ONE, NOW + 1000, NOW);
+    expect(await suspend(CUTS, db, BY, ONE, null, NOW + 1)).toBe(true);
     expect(await rows()).toStrictEqual([{ discord_id: ONE, suspended_at: NOW + 1, ends_at: null }]);
-    expect(await suspend(db, BY, ONE, NOW + 5000, NOW + 2)).toBe(true);
+    expect(await suspend(CUTS, db, BY, ONE, NOW + 5000, NOW + 2)).toBe(true);
     expect(await rows()).toStrictEqual([{ discord_id: ONE, suspended_at: NOW + 2, ends_at: NOW + 5000 }]);
     expect((await logged()).map((row) => [row.action, row.ends_at])).toStrictEqual([
       ['suspend', NOW + 1000],
@@ -64,21 +67,21 @@ describe('利用を止める（suspend）', () => {
   });
 
   test('期限が、今より先でなければ（今ちょうど・過ぎた時刻）、何も変えずに、false。履歴にも、入らない。前からの止めも、そのまま', async () => {
-    await suspend(db, BY, ONE, null, NOW);
+    await suspend(CUTS, db, BY, ONE, null, NOW);
     const before = { rows: await rows(), logged: await logged() };
-    for (const endsAt of [NOW + 5, NOW + 4, 1]) expect(await suspend(db, BY, ONE, endsAt, NOW + 5), String(endsAt)).toBe(false);
-    expect(await suspend(db, BY, TWO, NOW, NOW)).toBe(false);
+    for (const endsAt of [NOW + 5, NOW + 4, 1]) expect(await suspend(CUTS, db, BY, ONE, endsAt, NOW + 5), String(endsAt)).toBe(false);
+    expect(await suspend(CUTS, db, BY, TWO, NOW, NOW)).toBe(false);
     expect(await rows()).toStrictEqual(before.rows);
     expect(await logged()).toStrictEqual(before.logged);
     // 1 ミリ秒でも先なら、止める。
-    expect(await suspend(db, BY, TWO, NOW + 1, NOW)).toBe(true);
+    expect(await suspend(CUTS, db, BY, TWO, NOW + 1, NOW)).toBe(true);
   });
 
   test('止めた人は、その場で、止められている人として、確かめられる。ログインは、切れない。入室の欄も、アカウントも、そのまま', async () => {
     await account('acc-1', ONE);
     const token = await startSession(db, 'acc-1', EPOCH, NOW);
     expect(await readSession(db, token, EPOCH, NOW + 1)).toEqual({ id: 'acc-1', admitted: true, suspended: false, withdrawing: null });
-    await suspend(db, BY, ONE, NOW + 1000, NOW + 2);
+    await suspend(CUTS, db, BY, ONE, NOW + 1000, NOW + 2);
     expect(await readSession(db, token, EPOCH, NOW + 3)).toEqual({ id: 'acc-1', admitted: true, suspended: true, withdrawing: null });
     expect(await sessions()).toStrictEqual(['acc-1']);
     // 期限が過ぎると、何もしなくても、効かなくなる（行は、次の、止める・外す操作まで、残る）。
@@ -87,33 +90,33 @@ describe('利用を止める（suspend）', () => {
   });
 
   test('アカウントの無い番号も、止められる。アカウントを消しても、止めは、残る（アカウントを、指していない）', async () => {
-    expect(await suspend(db, BY, THREE, null, NOW)).toBe(true);
+    expect(await suspend(CUTS, db, BY, THREE, null, NOW)).toBe(true);
     await account('acc-1', ONE);
-    await suspend(db, BY, ONE, null, NOW + 1);
+    await suspend(CUTS, db, BY, ONE, null, NOW + 1);
     await db.prepare(`DELETE FROM accounts`).run();
     expect((await rows()).map((row) => row.discord_id)).toStrictEqual([ONE, THREE]);
   });
 
   test('ついでに、期限の過ぎた行を消す（期限の無い行・期限が先の行・今、置いた行は、残る）', async () => {
-    await suspend(db, BY, ONE, NOW + 10, NOW);
-    await suspend(db, BY, TWO, NOW + 1000, NOW);
-    await suspend(db, BY, THREE, null, NOW);
+    await suspend(CUTS, db, BY, ONE, NOW + 10, NOW);
+    await suspend(CUTS, db, BY, TWO, NOW + 1000, NOW);
+    await suspend(CUTS, db, BY, THREE, null, NOW);
     // 期限ちょうどの行も、過ぎている。
-    await suspend(db, BY, '700000000000000004', NOW + 2000, NOW + 10);
+    await suspend(CUTS, db, BY, '700000000000000004', NOW + 2000, NOW + 10);
     expect((await rows()).map((row) => row.discord_id)).toStrictEqual([TWO, THREE, '700000000000000004']);
   });
 });
 
 describe('止めを外す（lift）', () => {
   test('効いている止めを消す（期限の無い止めも・期限が先の止めも）。同じ取引で、履歴に、1行。2回め・無い番号は、false で、履歴にも、入らない', async () => {
-    await suspend(db, BY, ONE, null, NOW);
-    await suspend(db, BY, TWO, NOW + 1000, NOW);
+    await suspend(CUTS, db, BY, ONE, null, NOW);
+    await suspend(CUTS, db, BY, TWO, NOW + 1000, NOW);
     await db.prepare(`DELETE FROM admin_log`).run();
-    expect(await lift(db, BY, ONE, NOW + 1)).toBe(true);
-    expect(await lift(db, BY, TWO, NOW + 2)).toBe(true);
+    expect(await lift(CUTS, db, BY, ONE, NOW + 1)).toBe(true);
+    expect(await lift(CUTS, db, BY, TWO, NOW + 2)).toBe(true);
     expect(await rows()).toStrictEqual([]);
-    expect(await lift(db, BY, ONE, NOW + 3)).toBe(false);
-    expect(await lift(db, BY, THREE, NOW + 3)).toBe(false);
+    expect(await lift(CUTS, db, BY, ONE, NOW + 3)).toBe(false);
+    expect(await lift(CUTS, db, BY, THREE, NOW + 3)).toBe(false);
     expect(await logged()).toStrictEqual([
       { at: NOW + 1, actor: 'acc-admin', action: 'lift', account_id: null, discord_id: ONE, ends_at: null },
       { at: NOW + 2, actor: 'acc-admin', action: 'lift', account_id: null, discord_id: TWO, ends_at: null },
@@ -123,29 +126,29 @@ describe('止めを外す（lift）', () => {
   test('外すのは、その番号の止めだけ。外した人は、その場で、止められていない人として、確かめられる', async () => {
     await account('acc-1', ONE);
     const token = await startSession(db, 'acc-1', EPOCH, NOW);
-    await suspend(db, BY, ONE, null, NOW);
-    await suspend(db, BY, TWO, null, NOW);
+    await suspend(CUTS, db, BY, ONE, null, NOW);
+    await suspend(CUTS, db, BY, TWO, null, NOW);
     expect((await readSession(db, token, EPOCH, NOW + 1))?.suspended).toBe(true);
-    expect(await lift(db, BY, ONE, NOW + 1)).toBe(true);
+    expect(await lift(CUTS, db, BY, ONE, NOW + 1)).toBe(true);
     expect((await readSession(db, token, EPOCH, NOW + 2))?.suspended).toBe(false);
     expect((await rows()).map((row) => row.discord_id)).toStrictEqual([TWO]);
   });
 
   test('期限の過ぎた止めは、外すものが無い（false。履歴にも、入らない）。行は、ついでに、消える（ほかの番号の、過ぎた行も）', async () => {
-    await suspend(db, BY, ONE, NOW + 10, NOW);
-    await suspend(db, BY, TWO, NOW + 5, NOW);
-    await suspend(db, BY, THREE, null, NOW);
+    await suspend(CUTS, db, BY, ONE, NOW + 10, NOW);
+    await suspend(CUTS, db, BY, TWO, NOW + 5, NOW);
+    await suspend(CUTS, db, BY, THREE, null, NOW);
     await db.prepare(`DELETE FROM admin_log`).run();
     // 期限ちょうどは、過ぎている。
-    expect(await lift(db, BY, ONE, NOW + 10)).toBe(false);
+    expect(await lift(CUTS, db, BY, ONE, NOW + 10)).toBe(false);
     expect(await logged()).toStrictEqual([]);
     expect((await rows()).map((row) => row.discord_id)).toStrictEqual([THREE]);
   });
 
   test('同時に、いくつ来ても、外れるのは、1回（履歴も、1行）', async () => {
-    await suspend(db, BY, ONE, null, NOW);
+    await suspend(CUTS, db, BY, ONE, null, NOW);
     await db.prepare(`DELETE FROM admin_log`).run();
-    const got = await Promise.all(Array.from({ length: 5 }, (_, i) => lift(db, BY, ONE, NOW + 1 + i)));
+    const got = await Promise.all(Array.from({ length: 5 }, (_, i) => lift(CUTS, db, BY, ONE, NOW + 1 + i)));
     expect(got.filter(Boolean)).toHaveLength(1);
     expect(await logged()).toHaveLength(1);
   });
@@ -227,9 +230,9 @@ describe('アカウントごとに、ログインを切る（signOut）', () => 
 });
 
 test('期限の過ぎた止めの行を消す（sweepSuspensions。時刻で動く処理が呼ぶ）：期限が、今ちょうど・過ぎた行だけ。効いている止めは、残る。履歴には、入らない', async () => {
-  await suspend(db, BY, ONE, NOW + 1, NOW);
-  await suspend(db, BY, TWO, NOW + 2, NOW);
-  await suspend(db, BY, THREE, null, NOW);
+  await suspend(CUTS, db, BY, ONE, NOW + 1, NOW);
+  await suspend(CUTS, db, BY, TWO, NOW + 2, NOW);
+  await suspend(CUTS, db, BY, THREE, null, NOW);
   const before = await logged();
   await sweepSuspensions(db, NOW + 1);
   expect((await rows()).map((row) => row.discord_id)).toStrictEqual([TWO, THREE]);
@@ -242,13 +245,13 @@ test('型：措置の操作は、パスキーの確かめが効いている管�
     // @ts-expect-error パスキーの確かめの前の管理者は、渡せない。
     () => listSuspensions(db, login, NOW),
     // @ts-expect-error パスキーの確かめの前の管理者は、渡せない。
-    () => suspend(db, login, ONE, null, NOW),
+    () => suspend(CUTS, db, login, ONE, null, NOW),
     // @ts-expect-error パスキーの確かめの前の管理者は、渡せない。
-    () => lift(db, login, ONE, NOW),
+    () => lift(CUTS, db, login, ONE, NOW),
     // @ts-expect-error パスキーの確かめの前の管理者は、渡せない。
     () => signOut(db, login, 'acc', NOW),
     // @ts-expect-error 印の無い値も、渡せない。
-    () => suspend(db, { account: 'acc-admin' }, ONE, null, NOW),
+    () => suspend(CUTS, db, { account: 'acc-admin' }, ONE, null, NOW),
   ];
   expect(calls).toHaveLength(5);
 });

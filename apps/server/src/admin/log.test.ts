@@ -4,6 +4,8 @@ import { createAccount } from '../login/accounts.ts';
 import type { Admin, AdminLogin } from '../login/admin.ts';
 import { checkedAdmin } from '../login/fake-admin.ts';
 import { startSession } from '../login/session.ts';
+import type { CutBindings } from '../recovery/cuts.ts';
+import { reapplyCuts } from '../recovery/reapply.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { grant, invite, refuse, revoke, uninvite } from './admission.ts';
 import { eraseCopyOf, holdSyncOf, keepCopyOf, releaseSyncOf, unlinkDeviceOf } from './copies.ts';
@@ -16,6 +18,8 @@ import { cancelWithdrawalOf } from './withdrawals.ts';
 // 利用者ごとの入れ物を相手にした操作（DK-0080）が入れる行は、copies.test.ts でも見る（入れ物は、試験の実行環境の、本物の Durable Object）。
 
 const db: SharedDb = env.DB;
+/** 切ったもの・消したものの記録（DK-0083。中身は、recovery/ の試験が見る）。 */
+const CUTS: CutBindings = { CUTS: env.CUTS };
 const BY = { account: 'acc-admin' } as Admin;
 const NOW = 1_800_000_000_000;
 const EPOCH = '2026-01-01';
@@ -39,24 +43,24 @@ beforeEach(async () => {
   await db.prepare(`DELETE FROM admin_log`).run();
 });
 
-test('履歴に残す操作の名前は、14（足したら、ここで見える。前からある名前は、変えない）', () => {
-  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel']);
+test('履歴に残す操作の名前は、15（足したら、ここで見える。前からある名前は、変えない）', () => {
+  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply']);
 });
 
 describe('入室の操作（DK-0073）が、履歴に入れる行', () => {
   test('通す：申請のある人を通したときに、1行（相手は、アカウントの番号）。申請の無い人・2回め・無い番号では、入らない', async () => {
     const one = await createAccount(db, 'approval', ONE, true, NOW);
     const open = await createAccount(db, 'open', TWO, false, NOW);
-    for (const id of [open, 'acc-none']) expect(await grant(db, BY, id, NOW + 1), id).toBe(false);
+    for (const id of [open, 'acc-none']) expect(await grant(CUTS, db, BY, id, NOW + 1), id).toBe(false);
     expect(await logged()).toStrictEqual([]);
-    expect(await grant(db, BY, one, NOW + 2)).toBe(true);
-    expect(await grant(db, BY, one, NOW + 3)).toBe(false);
+    expect(await grant(CUTS, db, BY, one, NOW + 2)).toBe(true);
+    expect(await grant(CUTS, db, BY, one, NOW + 3)).toBe(false);
     expect(await logged()).toStrictEqual([row(NOW + 2, 'grant', { account: one })]);
   });
 
   test('通す：同時に、いくつ来ても、履歴は、1行', async () => {
     const one = await createAccount(db, 'approval', ONE, true, NOW);
-    const got = await Promise.all(Array.from({ length: 5 }, (_, i) => grant(db, BY, one, NOW + 1 + i)));
+    const got = await Promise.all(Array.from({ length: 5 }, (_, i) => grant(CUTS, db, BY, one, NOW + 1 + i)));
     expect(got.filter(Boolean)).toHaveLength(1);
     expect(await logged()).toHaveLength(1);
   });
@@ -72,9 +76,9 @@ describe('入室の操作（DK-0073）が、履歴に入れる行', () => {
   test('取り消す：入室の欄を消したときに、1行。入室の前の人・2回め・無い番号では、入らない', async () => {
     const one = await createAccount(db, 'token', ONE, true, NOW);
     const pending = await createAccount(db, 'approval', TWO, true, NOW);
-    for (const id of [pending, 'acc-none']) expect(await revoke(db, BY, id, NOW + 1), id).toBe(false);
-    expect(await revoke(db, BY, one, NOW + 2)).toBe(true);
-    expect(await revoke(db, BY, one, NOW + 3)).toBe(false);
+    for (const id of [pending, 'acc-none']) expect(await revoke(CUTS, db, BY, id, NOW + 1), id).toBe(false);
+    expect(await revoke(CUTS, db, BY, one, NOW + 2)).toBe(true);
+    expect(await revoke(CUTS, db, BY, one, NOW + 3)).toBe(false);
     expect(await logged()).toStrictEqual([row(NOW + 2, 'revoke', { account: one })]);
   });
 
@@ -95,8 +99,8 @@ describe('入室の操作（DK-0073）が、履歴に入れる行', () => {
 
   test('履歴に、名前は、入らない（申請のときのユーザー名を、写さない）。相手のアカウントを消しても、行は、残る', async () => {
     const one = await createAccount(db, 'approval', ONE, true, NOW);
-    await grant(db, BY, one, NOW + 1);
-    await revoke(db, BY, one, NOW + 2);
+    await grant(CUTS, db, BY, one, NOW + 1);
+    await revoke(CUTS, db, BY, one, NOW + 2);
     await db.prepare(`DELETE FROM accounts`).run();
     const all = (await db.prepare(`SELECT * FROM admin_log ORDER BY id`).all()).results;
     expect(all).toHaveLength(2);
@@ -114,10 +118,10 @@ describe('履歴を読む（listLog）', () => {
     await invite(db, BY, ONE.discordId, NOW + 1);
     await uninvite(db, BY, ONE.discordId, NOW + 2);
     await refuse(db, BY, two, NOW + 3);
-    await grant(db, BY, one, NOW + 4);
-    await revoke(db, BY, one, NOW + 5);
-    await suspend(db, BY, TWO.discordId, NOW + 9000, NOW + 6);
-    await lift(db, BY, TWO.discordId, NOW + 7);
+    await grant(CUTS, db, BY, one, NOW + 4);
+    await revoke(CUTS, db, BY, one, NOW + 5);
+    await suspend(CUTS, db, BY, TWO.discordId, NOW + 9000, NOW + 6);
+    await lift(CUTS, db, BY, TWO.discordId, NOW + 7);
     await signOut(db, BY, one, NOW + 8);
     // 利用者ごとの入れ物を相手にした操作は、入口が作った管理者の値そのものだけを受ける（名乗らせた値は、入れ物への道が、止める）。
     await db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES ('acc-admin', '800000000000000009', ?, NULL)`).bind(NOW).run();
@@ -128,11 +132,14 @@ describe('履歴を読む（listLog）', () => {
     await holdSyncOf(env, db, checked, one, NOW + 12);
     await releaseSyncOf(env, db, checked, one, NOW + 13);
     await db.prepare(`INSERT INTO withdrawals (account_id, requested_at, due_at, erasing_at) VALUES (?, ?, ?, NULL)`).bind(one, NOW, NOW + 9000).run();
-    await cancelWithdrawalOf(db, BY, one, NOW + 14);
+    await cancelWithdrawalOf(CUTS, db, BY, one, NOW + 14);
+    // 記録の当て直し（DK-0083）。相手の欄は、どれも空。
+    await reapplyCuts({ DB: db, ...CUTS, HALT: 'site' }, BY, NOW + 15);
     const listed = await listLog(db, BY);
-    expect(listed.total).toBe(14);
+    expect(listed.total).toBe(15);
     expect(listed.entries.map((entry) => entry.id)).toStrictEqual(listed.entries.map((entry) => entry.id).sort((a, b) => b - a));
     expect(listed.entries.map(({ id: _id, ...rest }) => rest)).toStrictEqual([
+      { at: NOW + 15, actor: 'acc-admin', action: 'recovery-apply', accountId: null, discordId: null, endsAt: null },
       { at: NOW + 14, actor: 'acc-admin', action: 'withdrawal-cancel', accountId: one, discordId: null, endsAt: null },
       { at: NOW + 13, actor: 'acc-admin', action: 'sync-release', accountId: one, discordId: null, endsAt: null },
       { at: NOW + 12, actor: 'acc-admin', action: 'sync-hold', accountId: one, discordId: null, endsAt: null },
@@ -207,8 +214,8 @@ describe('保存期間の過ぎた行の、Discord の番号の欄を、空に�
 
   test('行の時刻から数えて、ちょうど・過ぎた行だけ、番号の欄を空にする。ほかの欄も、行も、残る。番号の無い行は、変わらない。何回行っても、同じ', async () => {
     const one = await createAccount(db, 'approval', ONE, true, NOW - KEEP - 9);
-    await grant(db, BY, one, NOW - KEEP - 2);
-    await suspend(db, BY, ONE.discordId, NOW + 9000, NOW - KEEP - 1);
+    await grant(CUTS, db, BY, one, NOW - KEEP - 2);
+    await suspend(CUTS, db, BY, ONE.discordId, NOW + 9000, NOW - KEEP - 1);
     await invite(db, BY, TWO.discordId, NOW - KEEP);
     await uninvite(db, BY, TWO.discordId, NOW - KEEP + 1);
     const before = await logged();

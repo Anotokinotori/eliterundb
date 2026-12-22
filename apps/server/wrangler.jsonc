@@ -21,10 +21,19 @@
     // Worker が先に受ける道は、API だけ。ほかの道は Worker を動かさずに返り、無料の枠の回数に数えられない（OPS-DEC-0009）。
     "run_worker_first": ["/api/*"]
   },
-  // 利用者ごとの入れ物（Durable Object。SQLite。DK-0009・DK-0056）。1人に、1つ。
-  "durable_objects": { "bindings": [{ "name": "USER", "class_name": "UserStore" }] },
+  // Durable Object（SQLite）。USER：利用者ごとの入れ物（1人に、1つ。DK-0009・DK-0056）。CUTS：切ったもの・消したものの記録
+  // （1つだけ。共有のデータを前の時点に戻しても、一緒には戻らない。DK-0083）。
+  "durable_objects": {
+    "bindings": [
+      { "name": "USER", "class_name": "UserStore" },
+      { "name": "CUTS", "class_name": "CutLog" }
+    ]
+  },
   // Durable Object のクラスを、足す・名前を変える・消す、の記録。載せた先に、順番に当たる。済んだ行は、書き換えない。
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UserStore"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["UserStore"] },
+    { "tag": "v2", "new_sqlite_classes": ["CutLog"] }
+  ],
   // 時刻で動く処理（src/scheduled.ts。DK-0082）：1時間ごと（UTC。毎時 0 分を避ける）。退会の予約の期限などを、見に行く。
   // やめるときは、この欄を消さずに、crons を空の並びにする（欄が無いと、載せた先に、前の予定が残る）。
   "triggers": { "crons": ["23 * * * *"] },

@@ -27,11 +27,14 @@
 //   消し始めた印を付けた所（account/withdrawal.ts の `takeDue`）が作った値だけ。動かしたときにも、その値そのものか（`isLeaving`）を見て、
 //   違えば、投げる。返すのは、入れ物ごと消す口だけ（ほかの2つの関数が返す型には、この口は、無い）。呼ぶのは、時刻で動く処理
 //   （scheduled.ts）だけ。止める切り替えは、呼ぶ側が、始める前に見る。
+// - 写しを消す予約を置く・取り消す口は、本人の道のものも、管理者の道のものも、切ったもの・消したものの記録（recovery/cuts.ts。DK-0083）を
+//   添えて、入れ物を呼ぶ（下の `copyCalls`）。入れ物そのものは、記録を知らない。
 import { CANCELLING_AS, isLeaving, type Leaving } from '../account/withdrawal.ts';
 import { type DeclaredList, haltsAny } from '../halt.ts';
 import { type Admin, isChecked } from '../login/admin.ts';
 import type { Insider } from '../login/admit.ts';
 import { isVerified } from '../login/session.ts';
+import { type CutBindings, dropCut, mustNote } from '../recovery/cuts.ts';
 
 /**
  * 同期の要求への、入れ物の答え（DK-0076・DK-0077）。`text` は、同期の答え（`SyncResponse`）の、JSON の文字。
@@ -158,10 +161,31 @@ export type UserBindings = {
 };
 
 /**
+ * 写しを消す予約の、2つの口。入れ物の口に、切ったもの・消したものの記録を添える（DK-0083）。
+ * - 置く：記録が、先。書けなければ、投げて、予約を置かない（もう1度押せば、やり直せる）。
+ * - 取り消す：置いてある予約の時刻を、先に読んでおき、取り消せたら、その時刻までの記録を消す。同じときに、別の所から置き直した
+ *   予約の記録は、時刻が新しいので、残る。
+ */
+function copyCalls(env: CutBindings | undefined, accountId: string, stub: UserStoreStub, seen: HaltSeen): Pick<OwnStore, 'eraseCopy' | 'keepCopy'> {
+  return {
+    eraseCopy: async () => {
+      await mustNote(env, [{ kind: 'copy-erase', id: accountId, at: Date.now(), until: null }]);
+      return stub.eraseCopy(seen);
+    },
+    keepCopy: async () => {
+      const { erasing } = await stub.listDevices(seen);
+      const kept = await stub.keepCopy(seen);
+      if (kept && erasing !== null) await dropCut(env, 'copy', accountId, erasing.requestedAt);
+      return kept;
+    },
+  };
+}
+
+/**
  * そのアカウントの入れ物。ログインの確かめが作って、覚えた値（`isVerified`）でなければ、投げる。縛りが無ければ、
  * 投げる（確かめられないときは、通さない）。返す口は、どれも、ここで読んだ、止める切り替え（`env` の値）を、入れ物に渡す。
  */
-export function userStore(env: (UserBindings & { readonly HALT?: unknown }) | undefined, account: Insider): OwnStore {
+export function userStore(env: (UserBindings & CutBindings & { readonly HALT?: unknown }) | undefined, account: Insider): OwnStore {
   if (!isVerified(account)) throw new Error('account is not verified');
   const stores = env?.USER;
   if (stores === undefined) throw new Error('user stores are not bound');
@@ -172,8 +196,7 @@ export function userStore(env: (UserBindings & { readonly HALT?: unknown }) | un
     linkDevice: (device) => stub.linkDevice(device, seen),
     unlinkDevice: (device) => stub.unlinkDevice(device, seen),
     listDevices: () => stub.listDevices(seen),
-    eraseCopy: () => stub.eraseCopy(seen),
-    keepCopy: () => stub.keepCopy(seen),
+    ...copyCalls(env, account.id, stub, seen),
   };
 }
 
@@ -183,7 +206,7 @@ export function userStore(env: (UserBindings & { readonly HALT?: unknown }) | un
  * 先に見る。無い番号で、返した口を呼ぶと、中身の無い入れ物が出来る）。縛りが無ければ、投げる。
  * 返す口は、どれも、ここで読んだ、止める切り替え（`env` の値）を、入れ物に渡す。
  */
-export function userStoreFor(env: (UserBindings & { readonly HALT?: unknown }) | undefined, by: Admin, accountId: string): AdminStore {
+export function userStoreFor(env: (UserBindings & CutBindings & { readonly HALT?: unknown }) | undefined, by: Admin, accountId: string): AdminStore {
   if (!isChecked(by)) throw new Error('admin is not checked');
   const stores = env?.USER;
   if (stores === undefined) throw new Error('user stores are not bound');
@@ -192,8 +215,7 @@ export function userStoreFor(env: (UserBindings & { readonly HALT?: unknown }) |
   return {
     listDevices: () => stub.listDevices(seen),
     unlinkDevice: (device) => stub.unlinkDevice(device, seen),
-    eraseCopy: () => stub.eraseCopy(seen),
-    keepCopy: () => stub.keepCopy(seen),
+    ...copyCalls(env, accountId, stub, seen),
     holdSync: () => stub.holdSync(seen),
     releaseSync: () => stub.releaseSync(seen),
   };

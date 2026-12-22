@@ -55,8 +55,9 @@ export function sealed(error: unknown): Error {
 /**
  * 記録の頭に付ける語。`api failed`：API の道で落ちた。`user store failed`：利用者ごとの入れ物の中で落ちた（user/user-store.ts）。
  * `user store cleanup failed`：入れ物が、答えたあとの掃除で落ちた（要求には、答えている）。`scheduled failed`：時刻で動く処理で落ちた（scheduled.ts）。
+ * `cut log failed`：切ったもの・消したものの記録（recovery/）に、書けなかった・読めなかった（書けないまま、操作を進めたときも）。
  */
-export type FailureLabel = 'api failed' | 'user store failed' | 'user store cleanup failed' | 'scheduled failed';
+export type FailureLabel = 'api failed' | 'user store failed' | 'user store cleanup failed' | 'scheduled failed' | 'cut log failed';
 
 /**
  * 落ちた所を、動かしている人の手元の記録（console）に出す。出すのは、例外の種類の名前と、コードの位置（8 つまで）だけ

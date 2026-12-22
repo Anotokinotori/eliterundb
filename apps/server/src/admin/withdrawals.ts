@@ -3,9 +3,11 @@
 // - どの操作も、パスキーの確かめが効いている管理者（`Admin`。login/admin.ts）として、入口が通した道からだけ、呼ぶ。
 // - 管理者は、予約を置けない（置くのは、本人だけ。account/withdrawal.ts）。
 // - 取り消すと、同じ取引で、操作の履歴に、1行入れる（admin/log.ts）。取り消せるのは、まだ消し始めていない予約だけ。
-//   本人のログインは、予約を置いたときに切れたまま（本人が、ログインし直す）。
+//   本人のログインは、予約を置いたときに切れたまま（本人が、ログインし直す）。取り消したことは、そのあとに、切ったもの・
+//   消したものの記録（recovery/cuts.ts）にも入れる（書けなくても、進める）。
 import { CANCEL } from '../account/withdrawal.ts';
 import type { Admin } from '../login/admin.ts';
+import { type CutBindings, noteCut } from '../recovery/cuts.ts';
 import type { SharedDb } from '../shared/db.ts';
 import { LIST_MAX, listOf, logSql, rowsOf } from './log.ts';
 
@@ -33,7 +35,9 @@ export async function listWithdrawals(db: SharedDb, _by: Admin): Promise<{ reado
 }
 
 /** そのアカウントの、退会の予約を取り消す。取り消したら、true。予約が無ければ・もう消し始めていれば、何も変えずに、false。 */
-export async function cancelWithdrawalOf(db: SharedDb, by: Admin, accountId: string, now: number): Promise<boolean> {
+export async function cancelWithdrawalOf(env: CutBindings | undefined, db: SharedDb, by: Admin, accountId: string, now: number): Promise<boolean> {
   const [, cancelled] = await db.batch([db.prepare(CANCEL_LOG).bind(now, by.account, accountId), db.prepare(CANCEL).bind(accountId)]);
-  return rowsOf(cancelled).length === 1;
+  if (rowsOf(cancelled).length !== 1) return false;
+  await noteCut(env, { kind: 'stay', id: accountId, at: now, until: null });
+  return true;
 }

@@ -61,7 +61,7 @@ function watching(rest: Bindings = {}) {
       };
     },
   };
-  const env = { DB, SESSION_EPOCH: EPOCH, USER, USAGE: { writeDataPoint: (point) => void points.push(structuredClone(point)) }, ...rest } satisfies Bindings as Bindings;
+  const env = { DB, SESSION_EPOCH: EPOCH, USER, CUTS: workerEnv.CUTS, USAGE: { writeDataPoint: (point) => void points.push(structuredClone(point)) }, ...rest } satisfies Bindings as Bindings;
   return { points, asked, handed, sent, env };
 }
 

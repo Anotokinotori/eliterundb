@@ -24,6 +24,8 @@ import { type DiscordBindings, discordState } from './login/discord.ts';
 import { type GateBindings, gateState, opensGate } from './login/gate.ts';
 import { CLEARED_COOKIE, endSession, readEpoch, tokenOf } from './login/session.ts';
 import { beginLogin, finishLogin } from './login/sign-in.ts';
+import type { CutBindings } from './recovery/cuts.ts';
+import { reapplyCuts } from './recovery/reapply.ts';
 import { failure, refusal, reportFailure } from './refuse.ts';
 import { shared } from './shared/db.ts';
 import { count, NO_ROUTE } from './usage.ts';
@@ -33,7 +35,8 @@ import { type UserBindings, userStore } from './user/stores.ts';
 export type Bindings = EntryBindings &
   GateBindings &
   DiscordBindings &
-  UserBindings & {
+  UserBindings &
+  CutBindings & {
   /** 載せた版の番号（Git のコミット。40桁）。載せる道具が渡す。手元と試験では、無い。 */
   COMMIT?: string;
 };
@@ -149,11 +152,11 @@ export const api = new Hono<{ Bindings: Bindings }>()
   //   消す時刻を、後ろへずらす。名乗りを変えたら、account/withdrawal.ts の `CANCELLING_AS` も、同じにする。写しを消す予約〔下〕も、
   //   それを使う）。
   .post('/withdrawal/request', entry({ feature: 'withdrawal', who: 'signed-in' }), async (c) => {
-    const withdrawing = await requestWithdrawal(await shared.open(c.env), c.var.account, Date.now());
+    const withdrawing = await requestWithdrawal(c.env, await shared.open(c.env), c.var.account, Date.now());
     c.header('Set-Cookie', CLEARED_COOKIE);
     return c.json({ withdrawing });
   })
-  .post('/withdrawal/cancel', entry({ feature: 'withdrawal', who: 'signed-in' }), async (c) => c.json({ cancelled: await cancelWithdrawal(await shared.open(c.env), c.var.account) }))
+  .post('/withdrawal/cancel', entry({ feature: 'withdrawal', who: 'signed-in' }), async (c) => c.json({ cancelled: await cancelWithdrawal(c.env, await shared.open(c.env), c.var.account, Date.now()) }))
   // 入口の鍵を見る（DK-0070・DK-0071）。画面が、鍵を持って来た人を、Discord へ送る前に、鍵が合うかを聞く。
   // 答えは、合うかどうかだけ（合っても・合わなくても、200）。何度、間違えても、止めない（GTM-DEC-0007）。共有のデータは、読まない。
   // 合うと答えても、何も付かない（中を見せるかは、入口の、ログインと入室の確かめが決める）。
@@ -207,7 +210,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .get('/admin/applications', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listApplications(await shared.open(c.env), c.var.admin)))
   // 申請を、通す（入室の欄を付けて、申請を消す）。申請が無ければ、`granted` が false。
   .post('/admin/applications/grant', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
-    c.json({ granted: await grant(await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
+    c.json({ granted: await grant(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
   )
   // 申請を、断る（申請を消す。アカウントは、残る。知らせは、出さない。GTM-DEC-0008）。申請が無ければ、`refused` が false。
   .post('/admin/applications/refuse', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
@@ -217,7 +220,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .get('/admin/members', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listMembers(await shared.open(c.env), c.var.admin)))
   // 入室の許可を、取り消す（入れなくなるだけ。GTM-DEC-0010）。許可されていなければ、`revoked` が false。
   .post('/admin/members/revoke', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
-    c.json({ revoked: await revoke(await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
+    c.json({ revoked: await revoke(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
   )
   // 声をかけた人の控え（SEC-DEC-0018 の5）：一覧・入れる・消す。
   .get('/admin/invitations', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listInvitations(await shared.open(c.env), c.var.admin)))
@@ -232,10 +235,10 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .get('/admin/suspensions', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listSuspensions(await shared.open(c.env), c.var.admin, Date.now())))
   .post('/admin/suspensions/add', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(SUSPEND_BODY, ADMIN_BODY_BYTES), async (c) => {
     const { discordId, until } = c.req.valid('json');
-    return c.json({ suspended: await suspend(await shared.open(c.env), c.var.admin, discordId, until, Date.now()) });
+    return c.json({ suspended: await suspend(c.env, await shared.open(c.env), c.var.admin, discordId, until, Date.now()) });
   })
   .post('/admin/suspensions/remove', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(DISCORD_ID_BODY, ADMIN_BODY_BYTES), async (c) =>
-    c.json({ lifted: await lift(await shared.open(c.env), c.var.admin, c.req.valid('json').discordId, Date.now()) }),
+    c.json({ lifted: await lift(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').discordId, Date.now()) }),
   )
   // そのアカウントの、ログインを、全部切る（DK-0074）。アカウントは、残る（本人は、ログインし直せる）。
   .post('/admin/accounts/sign-out', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
@@ -244,10 +247,18 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // 退会の予約がある人の一覧（消す時刻の、早い順）と、予約の取り消し（DK-0082）。管理者は、予約を置けない。
   .get('/admin/withdrawals', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listWithdrawals(await shared.open(c.env), c.var.admin)))
   .post('/admin/withdrawals/cancel', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
-    c.json({ cancelled: await cancelWithdrawalOf(await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
+    c.json({ cancelled: await cancelWithdrawalOf(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
   )
   // 管理者の操作の履歴（DK-0075）。新しい順。読むだけ。
   .get('/admin/log', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listLog(await shared.open(c.env), c.var.admin)))
+  // 共有のデータを、前の時点に戻したあとに、切ったもの・消したものの記録を、当て直す（DK-0083。順は、recovery/reapply.ts と、決め事の手順）。
+  // サイトを止めているあいだ（`HALT` に `site`）だけ。止めていなければ、何も変えずに、`applied` が null。当て直すと、全員のログインの
+  // 行を消すので、呼んだ管理者も、ログインし直す（この端末のクッキーも、消す）。落ちたら、何も変わらない（もう1度呼ぶ）。
+  .post('/admin/recovery/apply', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => {
+    const applied = await reapplyCuts(c.env, c.var.admin, Date.now());
+    if (applied !== null) c.header('Set-Cookie', CLEARED_COOKIE);
+    return c.json({ applied });
+  })
   // 管理者が、相手の、つないだ端末と、サーバーの写しを消す予約を扱う道（DK-0080）と、相手の同期を、止める・戻す道（DK-0081）。
   // 相手は、本文のアカウントの番号。
   // その番号のアカウントが無ければ、入れ物を呼ばない。どれも、POST（入口が、自分の画面から送られた要求だけを通す）。

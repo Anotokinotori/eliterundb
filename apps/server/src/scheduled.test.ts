@@ -4,6 +4,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vi
 import { cancelWithdrawal, WITHDRAW_WAIT_MS, WITHDRAWALS_PER_RUN } from './account/withdrawal.ts';
 import entrypoint from './index.ts';
 import { readSession, startSession } from './login/session.ts';
+import { CUT_KEEP_MS, listCuts, mustNote } from './recovery/cuts.ts';
+import { watchedCuts } from './recovery/fake-cuts.ts';
 import { runScheduled, type ScheduledBindings } from './scheduled.ts';
 import { shared, type SharedDb } from './shared/db.ts';
 import type { UserStores, UserStoreStub } from './user/stores.ts';
@@ -72,7 +74,7 @@ function watching(rest: Partial<ScheduledBindings> = {}, failing: readonly strin
       return stub;
     },
   };
-  return { happened, env: { DB, USER, ...rest } satisfies ScheduledBindings as ScheduledBindings };
+  return { happened, env: { DB, USER, CUTS: workerEnv.CUTS, ...rest } satisfies ScheduledBindings as ScheduledBindings };
 }
 
 beforeAll(async () => {
@@ -136,7 +138,7 @@ describe('退会の期限が来た人を、消す', () => {
     // このあいだ、本人は、取り消せない。
     const account = await readSession(db, await startSession(db, stuck, EPOCH, NOW), EPOCH, NOW);
     if (account === null) throw new Error('not signed in');
-    expect(await cancelWithdrawal(db, account)).toBe(false);
+    expect(await cancelWithdrawal({ CUTS: workerEnv.CUTS }, db, account, NOW)).toBe(false);
     await runScheduled(watching().env, NOW + 1);
     expect(await accounts()).toStrictEqual([]);
     expect(await tablesIn(stuck)).toBe(0);
@@ -214,7 +216,7 @@ describe('止める切り替え（DK-0065）', () => {
       await halting(undefined);
       const account = await readSession(db, await startSession(db, id, EPOCH, NOW), EPOCH, NOW);
       if (account === null) throw new Error('not signed in');
-      expect(await cancelWithdrawal(db, account), HALT).toBe(true);
+      expect(await cancelWithdrawal({ CUTS: workerEnv.CUTS }, db, account, NOW), HALT).toBe(true);
       expect(await stub.keepCopy(), HALT).toBe(true);
       expect((await stub.listDevices()).devices, HALT).toHaveLength(1);
     }
@@ -244,6 +246,56 @@ test('共有のデータの縛りが無い・読めないときは、投げる�
   await expect(runScheduled(env, NOW)).rejects.toThrow();
   await expect(runScheduled(undefined, NOW)).rejects.toThrow();
   expect(happened).toStrictEqual([]);
+});
+
+describe('切ったもの・消したものの記録（DK-0083）', () => {
+  const cuts = async () => [...(await listCuts(workerEnv))];
+  beforeEach(async () => {
+    await workerEnv.CUTS.get(workerEnv.CUTS.idFromName('cuts')).sweep(Number.MAX_SAFE_INTEGER, 0);
+  });
+
+  test('消す前に、消し始めたことを、記録に入れる（その回の人を、1回で）。順：取る → 記録 → 入れ物 → 共有のデータ', async () => {
+    const ids = [await leaver('a', -2), await leaver('b', -1)];
+    const { env, happened } = watching();
+    const seen = watchedCuts(workerEnv.CUTS, {}, happened);
+    await runScheduled({ ...env, CUTS: seen.CUTS }, NOW);
+    expect(await cuts()).toStrictEqual(ids.map((id) => ({ kind: 'erase', id, at: NOW, until: null })));
+    // 初めの記録は、入れ直し（退会の予約）。
+    expect(happened).toStrictEqual(['cuts note', 'UPDATE withdrawals', 'cuts note', `wipe ${ids[0]}`, 'DELETE invitations', 'DELETE accounts', `wipe ${ids[1]}`, 'DELETE invitations', 'DELETE accounts', 'DELETE suspensions', 'cuts sweep']);
+  });
+
+  test('記録に書けなければ、だれも消さない（入れ物も、共有のデータも）。ほかは続けて、終えてから投げる。書けるようになった次の回が、消す', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const id = await leaver('one', -1);
+    await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('1', 1, 2)`).run();
+    const { env, happened } = watching({ CUTS: watchedCuts(workerEnv.CUTS, { note: 'fails' }).CUTS });
+    await expect(runScheduled(env, NOW)).rejects.toThrow();
+    expect(happened.some((what) => what.startsWith('wipe'))).toBe(false);
+    expect(await accounts()).toStrictEqual([id]);
+    expect(await tablesIn(id)).toBeGreaterThan(0);
+    expect((await db.prepare(`SELECT discord_id FROM suspensions`).all()).results).toStrictEqual([]);
+    expect(new Set(error.mock.calls.map((call) => call[0] as string))).toStrictEqual(new Set(['scheduled failed']));
+    await runScheduled(watching().env, NOW + 1);
+    expect([await accounts(), await tablesIn(id)]).toStrictEqual([[], 0]);
+  });
+
+  test('止まっているあいだも、書けなかった分を入れ直す。掃除は、しない。解けたら、掃除する', async () => {
+    const id = await leaver('one', DAY);
+    const old = { kind: 'revoke', id: 'old', at: NOW - CUT_KEEP_MS, until: null } as const;
+    await mustNote(workerEnv, [old]);
+    const waiting = { kind: 'withdraw', id, at: NOW - 7 * DAY, until: NOW + DAY };
+    await runScheduled(watching({ HALT: 'site' }).env, NOW);
+    expect(await cuts()).toStrictEqual([old, waiting]);
+    await runScheduled(watching().env, NOW + 1);
+    expect(await cuts()).toStrictEqual([waiting]);
+  });
+
+  test('入れ直しが落ちても、退会の期限の来た人が居なければ、ほかの片付けは、終える。最後に投げる', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('1', ?1, 2), ('2', ?1, NULL)`).bind(NOW).run();
+    await expect(runScheduled(watching({ CUTS: watchedCuts(workerEnv.CUTS, { note: 'fails' }).CUTS }).env, NOW)).rejects.toThrow();
+    expect((await db.prepare(`SELECT discord_id FROM suspensions`).all()).results).toStrictEqual([{ discord_id: '2' }]);
+  });
 });
 
 describe('Worker の入口（index.ts の scheduled）', () => {

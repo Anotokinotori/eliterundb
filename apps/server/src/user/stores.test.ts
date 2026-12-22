@@ -175,7 +175,7 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
     const body = new Uint8Array([1, 2]);
     for (const [halt, halted] of HALTS) {
       const { called, USER } = noting();
-      const store = userStore({ USER, HALT: halt }, account);
+      const store = userStore({ USER, CUTS: env.CUTS, HALT: halt }, account);
       expect(await store.sync(body)).toStrictEqual({ ok: false, code: 'bad-request' });
       expect(await store.linkDevice('device-1')).toBe('full');
       expect(await store.unlinkDevice('device-2')).toBe(true);
@@ -189,6 +189,8 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
         ['unlink', 'device-2', seen],
         ['list', seen],
         ['erase', seen],
+        // 取り消す前に、置いてある予約の時刻を、一覧で読む（DK-0083）。
+        ['list', seen],
         ['keep', seen],
       ]);
     }
@@ -362,7 +364,7 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
   test('入れ物の名前は、渡した、相手のアカウントの番号（管理者の番号では、ない）。返すのは、6つの口だけ（同期の要求・つなぐ口は、無い）', async () => {
     const by = await admin();
     const { asked, called, USER } = noting();
-    const store = userStoreFor({ USER }, by, 'acc-1');
+    const store = userStoreFor({ USER, CUTS: env.CUTS }, by, 'acc-1');
     expect(asked).toStrictEqual(['acc-1', { made: 'acc-1' }]);
     expect(Object.keys(store).sort()).toStrictEqual(['eraseCopy', 'holdSync', 'keepCopy', 'listDevices', 'releaseSync', 'unlinkDevice']);
     // 引いただけでは、入れ物の口を、呼ばない。
@@ -373,7 +375,7 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
     expect(await store.keepCopy()).toBe(true);
     expect(await store.holdSync()).toBe(3);
     expect(await store.releaseSync()).toBe(true);
-    expect(called.map((one) => one[0])).toStrictEqual(['list', 'unlink', 'erase', 'keep', 'hold', 'release']);
+    expect(called.map((one) => one[0])).toStrictEqual(['list', 'unlink', 'erase', 'list', 'keep', 'hold', 'release']);
     // 本物の束でも、その番号の名前で引いた入れ物（本人の道が引くのと、同じ入れ物）。ほかの番号では、別の入れ物。
     const account = await insiderOf('acc-for-1');
     expect(await userStore(env, account).linkDevice('device-1')).toBe('linked');
@@ -385,7 +387,7 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
     const by = await admin();
     for (const [halt, halted] of HALTS) {
       const { called, USER } = noting();
-      const store = userStoreFor({ USER, HALT: halt }, by, 'acc-1');
+      const store = userStoreFor({ USER, CUTS: env.CUTS, HALT: halt }, by, 'acc-1');
       await store.listDevices();
       await store.unlinkDevice('device-1');
       await store.eraseCopy();
@@ -397,6 +399,8 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
         ['list', seen],
         ['unlink', 'device-1', seen],
         ['erase', seen],
+        // 取り消す前に、置いてある予約の時刻を、一覧で読む（DK-0083）。
+        ['list', seen],
         ['keep', seen],
         ['hold', seen],
         ['release', seen],

@@ -9,7 +9,11 @@
 //   （login/accounts.ts）。ここは、行を、入れる・消すだけ。止めても、その人のログインは、切らない（切るのは、下の `signOut`）。
 // - 期限の過ぎた行は、止める・外す操作のついでと、時刻で動く処理（scheduled.ts）が、消す（効いていない番号を、置いたままにしない）。
 // - 何かを変えるときは、同じ取引で、操作の履歴に、1行入れる（admin/log.ts）。
+// - 止めたことは、共有のデータを変える前に、切ったもの・消したものの記録（recovery/cuts.ts。DK-0083）にも入れる。外したら、共有の
+//   データを変えたあとに、外した止めまでの記録を消す。記録に書けなくても、操作は、進める。ログインを切ったことは、入れない
+//   （当て直すときは、全員のログインを切る。recovery/reapply.ts）。
 import type { Admin } from '../login/admin.ts';
+import { type CutBindings, dropCut, noteCut } from '../recovery/cuts.ts';
 import type { SharedDb } from '../shared/db.ts';
 import { LIST_MAX, listOf, logSql, rowsOf } from './log.ts';
 
@@ -34,7 +38,7 @@ const SUSPEND_LOG = logSql('suspend', `NULL, ?3, ?4`);
 const SUSPEND = `INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES (?1, ?2, ?3) ON CONFLICT (discord_id) DO UPDATE SET suspended_at = excluded.suspended_at, ends_at = excluded.ends_at`;
 // 外す。履歴に入るのも、行が消えるのも、効いている止めが、あるときだけ。
 const LIFT_LOG = logSql('lift', `NULL, u.discord_id, NULL FROM suspensions AS u WHERE u.discord_id = ?3 AND (u.ends_at IS NULL OR u.ends_at > ?1)`);
-const LIFT = `DELETE FROM suspensions WHERE discord_id = ?1 AND (ends_at IS NULL OR ends_at > ?2) RETURNING discord_id`;
+const LIFT = `DELETE FROM suspensions WHERE discord_id = ?1 AND (ends_at IS NULL OR ends_at > ?2) RETURNING suspended_at`;
 // ログインを切る。履歴に入るのは、そのアカウントに、ログインの行が、あるときだけ。
 const SIGN_OUT_LOG = logSql('sign-out', `a.id, NULL, NULL FROM accounts AS a WHERE a.id = ?3 AND EXISTS (SELECT 1 FROM sessions AS s WHERE s.account_id = a.id)`);
 const SIGN_OUT = `DELETE FROM sessions WHERE account_id = ? RETURNING account_id`;
@@ -49,16 +53,20 @@ export async function listSuspensions(db: SharedDb, _by: Admin, now: number): Pr
  * その Discord の番号の人の、利用を止める。`endsAt` は、期限（ミリ秒）。null なら、期限が無い。
  * 期限が、今より先でなければ、何も変えずに、false。前から止めていれば、期限と、止めた時刻を、書き換える。
  */
-export async function suspend(db: SharedDb, by: Admin, discordId: string, endsAt: number | null, now: number): Promise<boolean> {
+export async function suspend(env: CutBindings | undefined, db: SharedDb, by: Admin, discordId: string, endsAt: number | null, now: number): Promise<boolean> {
   if (endsAt !== null && endsAt <= now) return false;
+  await noteCut(env, { kind: 'suspend', id: discordId, at: now, until: endsAt });
   await db.batch([db.prepare(SWEEP).bind(now), db.prepare(SUSPEND_LOG).bind(now, by.account, discordId, endsAt), db.prepare(SUSPEND).bind(discordId, now, endsAt)]);
   return true;
 }
 
 /** その Discord の番号の人の、止めを外す。効いている止めが無ければ、false。 */
-export async function lift(db: SharedDb, by: Admin, discordId: string, now: number): Promise<boolean> {
+export async function lift(env: CutBindings | undefined, db: SharedDb, by: Admin, discordId: string, now: number): Promise<boolean> {
   const [, lifted] = await db.batch([db.prepare(LIFT_LOG).bind(now, by.account, discordId), db.prepare(LIFT).bind(discordId, now), db.prepare(SWEEP).bind(now)]);
-  return rowsOf(lifted).length === 1;
+  const [ended] = rowsOf<{ suspended_at: number }>(lifted);
+  if (ended === undefined) return false;
+  await dropCut(env, 'suspension', discordId, ended.suspended_at);
+  return true;
 }
 
 /** 期限の過ぎた止めの行を消す（時刻で動く処理が呼ぶ。操作では、ないので、履歴には、入れない）。 */

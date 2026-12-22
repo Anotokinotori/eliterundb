@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { Admin, AdminLogin } from '../login/admin.ts';
+import type { CutBindings } from '../recovery/cuts.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { LIST_MAX } from './log.ts';
 import { cancelWithdrawalOf, listWithdrawals } from './withdrawals.ts';
@@ -9,6 +10,8 @@ import { cancelWithdrawalOf, listWithdrawals } from './withdrawals.ts';
 // 管理者の印（`Admin`）は、型だけなので、ここでは、名乗らせて渡す（入口が渡す所は、api-withdrawal.test.ts）。
 
 const db: SharedDb = env.DB;
+/** 切ったもの・消したものの記録（DK-0083。中身は、recovery/ の試験が見る）。 */
+const CUTS: CutBindings = { CUTS: env.CUTS };
 const BY = { account: 'acc-admin' } as Admin;
 const NOW = 1_800_000_000_000;
 /** D1 を、何度も読み書きする試験の、待ち時間の上限。 */
@@ -63,7 +66,7 @@ describe('退会の予約を取り消す（cancelWithdrawalOf）', () => {
   test('取り消したら、true。同じ取引で、履歴に、1行。アカウントと、ほかの人の予約は、そのまま。期限を過ぎていても、まだ消し始めていなければ、取り消せる', async () => {
     await place('acc-1', NOW - 1);
     await place('acc-2', NOW + 1);
-    expect(await cancelWithdrawalOf(db, BY, 'acc-1', NOW)).toBe(true);
+    expect(await cancelWithdrawalOf(CUTS, db, BY, 'acc-1', NOW)).toBe(true);
     expect((await listWithdrawals(db, BY)).withdrawals.map((one) => one.accountId)).toStrictEqual(['acc-2']);
     expect((await db.prepare(`SELECT id FROM accounts ORDER BY id`).all()).results).toStrictEqual([{ id: 'acc-1' }, { id: 'acc-2' }]);
     expect(await logged()).toStrictEqual([{ at: NOW, actor: 'acc-admin', action: 'withdrawal-cancel', account_id: 'acc-1', discord_id: null, ends_at: null }]);
@@ -72,15 +75,15 @@ describe('退会の予約を取り消す（cancelWithdrawalOf）', () => {
   test('予約が無い（2回め・無い番号）・もう消し始めているときは、何も変えずに、false。履歴にも、入らない', async () => {
     await place('acc-1', NOW + 1);
     await place('acc-2', NOW - 1, NOW - 1);
-    expect(await cancelWithdrawalOf(db, BY, 'acc-1', NOW)).toBe(true);
-    for (const id of ['acc-1', 'acc-2', 'acc-none', '']) expect(await cancelWithdrawalOf(db, BY, id, NOW + 1), id).toBe(false);
+    expect(await cancelWithdrawalOf(CUTS, db, BY, 'acc-1', NOW)).toBe(true);
+    for (const id of ['acc-1', 'acc-2', 'acc-none', '']) expect(await cancelWithdrawalOf(CUTS, db, BY, id, NOW + 1), id).toBe(false);
     expect((await listWithdrawals(db, BY)).withdrawals.map((one) => one.accountId)).toStrictEqual(['acc-2']);
     expect(await logged()).toHaveLength(1);
   });
 
   test('同時に、いくつ来ても、true は1つで、履歴も、1行', async () => {
     await place('acc-1', NOW + 1);
-    const got = await Promise.all([0, 1, 2, 3].map((i) => cancelWithdrawalOf(db, BY, 'acc-1', NOW + i)));
+    const got = await Promise.all([0, 1, 2, 3].map((i) => cancelWithdrawalOf(CUTS, db, BY, 'acc-1', NOW + i)));
     expect(got.filter(Boolean)).toHaveLength(1);
     expect(await logged()).toHaveLength(1);
   });
@@ -92,9 +95,9 @@ test('型：退会の予約の操作は、パスキーの確かめが効いて�
     // @ts-expect-error パスキーの確かめの前の管理者は、渡せない。
     () => listWithdrawals(db, login),
     // @ts-expect-error パスキーの確かめの前の管理者は、渡せない。
-    () => cancelWithdrawalOf(db, login, 'acc', NOW),
+    () => cancelWithdrawalOf(CUTS, db, login, 'acc', NOW),
     // @ts-expect-error 印の無い値も、渡せない。
-    () => cancelWithdrawalOf(db, { account: 'acc-admin' }, 'acc', NOW),
+    () => cancelWithdrawalOf(CUTS, db, { account: 'acc-admin' }, 'acc', NOW),
   ];
   expect(calls).toHaveLength(3);
 });

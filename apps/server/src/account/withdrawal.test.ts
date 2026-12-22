@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { type Account, readSession, startSession } from '../login/session.ts';
+import type { CutBindings } from '../recovery/cuts.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { cancellingHalted, cancelWithdrawal, eraseAccount, isLeaving, type Leaving, postponeWithdrawals, requestWithdrawal, takeDue, WITHDRAW_WAIT_MS, WITHDRAWALS_PER_RUN } from './withdrawal.ts';
 
@@ -8,6 +9,8 @@ import { cancellingHalted, cancelWithdrawal, eraseAccount, isLeaving, type Leavi
 // 道を通した確かめは、api-withdrawal.test.ts。入れ物も一緒に消す所は、scheduled.test.ts。
 
 const db: SharedDb = env.DB;
+/** 切ったもの・消したものの記録（DK-0083。中身は、recovery/ の試験が見る）。 */
+const CUTS: CutBindings = { CUTS: env.CUTS };
 const EPOCH = '2026-01-01';
 const NOW = 1_800_000_000_000;
 const DAY = 24 * 60 * 60 * 1000;
@@ -46,22 +49,22 @@ describe('予約を置く（requestWithdrawal）', () => {
     await signedIn('acc-1');
     await signedIn('acc-2');
     expect(WITHDRAW_WAIT_MS).toBe(7 * DAY);
-    expect(await requestWithdrawal(db, account, NOW)).toStrictEqual({ requestedAt: NOW, dueAt: NOW + 7 * DAY });
+    expect(await requestWithdrawal(CUTS, db, account, NOW)).toStrictEqual({ requestedAt: NOW, dueAt: NOW + 7 * DAY });
     expect(await rows()).toStrictEqual([{ account_id: 'acc-1', requested_at: NOW, due_at: NOW + 7 * DAY, erasing_at: null }]);
     expect(await sessionsOf()).toStrictEqual(['acc-2']);
     expect(await idsOf(`SELECT id FROM accounts ORDER BY id`)).toStrictEqual(['acc-1', 'acc-2']);
   });
 
   test('もう置いてあれば、時刻を変えずに、それを返す（期限を、延ばさない）。ログインは、また切る', async () => {
-    await requestWithdrawal(db, await signedIn('acc-1'), NOW);
-    expect(await requestWithdrawal(db, await signedIn('acc-1'), NOW + DAY)).toStrictEqual({ requestedAt: NOW, dueAt: NOW + 7 * DAY });
+    await requestWithdrawal(CUTS, db, await signedIn('acc-1'), NOW);
+    expect(await requestWithdrawal(CUTS, db, await signedIn('acc-1'), NOW + DAY)).toStrictEqual({ requestedAt: NOW, dueAt: NOW + 7 * DAY });
     expect(await rows()).toHaveLength(1);
     expect(await sessionsOf()).toStrictEqual([]);
   });
 
   test('同時に、いくつ来ても、予約は1つで、どれにも、同じものを返す', async () => {
     const account = await signedIn('acc-1');
-    const got = await Promise.all([0, 1, 2, 3].map((i) => requestWithdrawal(db, account, NOW + i)));
+    const got = await Promise.all([0, 1, 2, 3].map((i) => requestWithdrawal(CUTS, db, account, NOW + i)));
     expect(new Set(got.map((one) => JSON.stringify(one))).size).toBe(1);
     expect(await rows()).toHaveLength(1);
   });
@@ -69,7 +72,7 @@ describe('予約を置く（requestWithdrawal）', () => {
   test('途中の文が落ちたら、予約も、ログインを切ることも、入らない（1つの取引）', async () => {
     const account = await signedIn('acc-1');
     const failing: SharedDb = { prepare: (sql) => db.prepare(sql), batch: (statements) => db.batch([...statements, db.prepare(`INSERT INTO withdrawals (account_id, requested_at, due_at) VALUES ('acc-none', 1, 2)`)]) };
-    await expect(requestWithdrawal(failing, account, NOW)).rejects.toThrow();
+    await expect(requestWithdrawal(CUTS, failing, account, NOW)).rejects.toThrow();
     expect(await rows()).toStrictEqual([]);
     expect(await sessionsOf()).toStrictEqual(['acc-1']);
   });
@@ -77,15 +80,15 @@ describe('予約を置く（requestWithdrawal）', () => {
   test('アカウントが、もう無ければ、投げる（予約は、置かれない）', async () => {
     const account = await signedIn('acc-1');
     await db.prepare(`DELETE FROM accounts WHERE id = 'acc-1'`).run();
-    await expect(requestWithdrawal(db, account, NOW)).rejects.toThrow('the withdrawal was not placed');
+    await expect(requestWithdrawal(CUTS, db, account, NOW)).rejects.toThrow('the withdrawal was not placed');
     expect(await rows()).toStrictEqual([]);
   });
 
   test('ログインの確かめが作った値でなければ、投げる（置くのも、取り消すのも）。共有のデータは、変わらない', async () => {
     const account = await signedIn('acc-1');
     for (const forged of [structuredClone(account), { id: 'acc-2', admitted: true, suspended: false, withdrawing: null }] as unknown as Account[]) {
-      await expect(requestWithdrawal(db, forged, NOW)).rejects.toThrow('account is not verified');
-      await expect(cancelWithdrawal(db, forged)).rejects.toThrow('account is not verified');
+      await expect(requestWithdrawal(CUTS, db, forged, NOW)).rejects.toThrow('account is not verified');
+      await expect(cancelWithdrawal(CUTS, db, forged, NOW)).rejects.toThrow('account is not verified');
     }
     expect(await rows()).toStrictEqual([]);
     expect(await sessionsOf()).toStrictEqual(['acc-1']);
@@ -94,22 +97,22 @@ describe('予約を置く（requestWithdrawal）', () => {
 
 describe('予約を取り消す（cancelWithdrawal）', () => {
   test('置いてあって、取り消したら、true（予約の行だけが消える）。2回め・予約の無い人は、false。ほかの人の予約は、残る', async () => {
-    await requestWithdrawal(db, await signedIn('acc-1'), NOW);
-    await requestWithdrawal(db, await signedIn('acc-2'), NOW);
+    await requestWithdrawal(CUTS, db, await signedIn('acc-1'), NOW);
+    await requestWithdrawal(CUTS, db, await signedIn('acc-2'), NOW);
     const account = await signedIn('acc-1');
     expect(account.withdrawing).toStrictEqual({ requestedAt: NOW, dueAt: NOW + 7 * DAY });
-    expect(await cancelWithdrawal(db, account)).toBe(true);
+    expect(await cancelWithdrawal(CUTS, db, account, NOW)).toBe(true);
     expect((await rows()).map((row) => row.account_id)).toStrictEqual(['acc-2']);
     expect(await sessionsOf()).toStrictEqual(['acc-1']);
-    expect(await cancelWithdrawal(db, account)).toBe(false);
+    expect(await cancelWithdrawal(CUTS, db, account, NOW)).toBe(false);
   });
 
   test('期限を過ぎていても、まだ消し始めていなければ、取り消せる。消し始めていれば、何も変えずに、false', async () => {
     const [one, two] = [await signedIn('acc-1'), await signedIn('acc-2')];
     await place('acc-1', NOW - DAY);
     await place('acc-2', NOW - DAY, NOW - 1);
-    expect(await cancelWithdrawal(db, one)).toBe(true);
-    expect(await cancelWithdrawal(db, two)).toBe(false);
+    expect(await cancelWithdrawal(CUTS, db, one, NOW)).toBe(true);
+    expect(await cancelWithdrawal(CUTS, db, two, NOW)).toBe(false);
     expect((await rows()).map((row) => row.account_id)).toStrictEqual(['acc-2']);
   });
 });
@@ -152,7 +155,7 @@ describe('期限の来た予約を取る（takeDue）', () => {
       await db.prepare(`DELETE FROM withdrawals`).run();
       await place('acc-1', NOW - 1);
       const account = await signedIn('acc-1');
-      const [first, second] = i % 2 === 0 ? await Promise.all([cancelWithdrawal(db, account), takeDue(db, NOW)]) : (await Promise.all([takeDue(db, NOW), cancelWithdrawal(db, account)])).reverse();
+      const [first, second] = i % 2 === 0 ? await Promise.all([cancelWithdrawal(CUTS, db, account, NOW), takeDue(db, NOW)]) : (await Promise.all([takeDue(db, NOW), cancelWithdrawal(CUTS, db, account, NOW)])).reverse();
       expect([first, (second as readonly Leaving[]).length], String(i)).toStrictEqual(first === true ? [true, 0] : [false, 1]);
     }
   });

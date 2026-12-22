@@ -15,6 +15,8 @@ import { count, NO_ROUTE } from './usage.ts';
 
 // 利用者ごとの入れ物（Durable Object）。入口のファイルから、名前で出す（wrangler.jsonc の durable_objects）。
 export { UserStore } from './user/user-store.ts';
+// 切ったもの・消したものの記録の入れ物（Durable Object。1つだけ。DK-0083）。
+export { CutLog } from './recovery/cut-log.ts';
 
 export default {
   fetch: async (request, env, ctx) => {

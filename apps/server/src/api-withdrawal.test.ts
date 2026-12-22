@@ -47,6 +47,7 @@ function watching(rest: Bindings = {}) {
   const env = {
     DB: db,
     USER: workerEnv.USER,
+    CUTS: workerEnv.CUTS,
     SESSION_EPOCH: EPOCH,
     ADMIN_DISCORD_ID: ADMIN_ID,
     ADMIN_PASSKEYS: FAKE_PASSKEYS,

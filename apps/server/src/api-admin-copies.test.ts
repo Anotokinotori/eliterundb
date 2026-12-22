@@ -113,6 +113,7 @@ function watching(rest: Bindings = {}) {
     ADMIN_DISCORD_ID: ADMIN_ID,
     ADMIN_PASSKEYS: key.setting,
     USER,
+    CUTS: workerEnv.CUTS,
     USAGE: { writeDataPoint: (point) => void points.push(structuredClone(point)) },
     ...rest,
   } satisfies Bindings as Bindings;
@@ -387,7 +388,7 @@ describe('写しを消す予約を、置く・取り消す（POST /api/admin/syn
     const res = await ask(env, KEEP, ids.one);
     expectApiHeaders(res, 'keep');
     expect(await okOf(res)).toStrictEqual({ kept: true });
-    expect(called).toStrictEqual(['keep halted=false']);
+    expect(called).toStrictEqual(['list halted=false', 'keep halted=false']);
     expect(await logged()).toStrictEqual([row('copy-erase', ids.one), row('copy-keep', ids.one)]);
     expect((await okOf<DeviceListing>(await get(env, tokens.one, OWN_LIST))).erasing).toBeNull();
     expect(await insideOf(storeOf(ids.one))).toStrictEqual({ ledger: 1, groups: 1, devices: 1, erasure: [] });
@@ -676,7 +677,7 @@ describe('止める切り替え（DK-0065）', () => {
       // 取り消す（取り消せる）。写しも、つないだ端末も、そのまま。
       await past();
       expect(await okOf(await ask(stopped.env, KEEP, ids.one))).toStrictEqual({ kept: true });
-      expect(stopped.called).toStrictEqual(['keep halted=true']);
+      expect(stopped.called).toStrictEqual(['list halted=true', 'keep halted=true']);
       expect(await insideOf(store)).toStrictEqual({ ...kept, erasure: [] });
       // 解けたあと、同じ端末が、続きから、同期できる。
       expect((await exchange(open, tokens.one, device)).response).toMatchObject({ status: 'ok', cursor: 1 });
