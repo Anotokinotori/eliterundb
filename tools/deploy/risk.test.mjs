@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { actionPins, cargoPackages, diffPackages, isMechanism, judge, npmDirect, npmPackages, PRODUCTION_JOB_PREFIX, shown } from './risk.mjs';
+import { actionPins, AUTH_PATHS, cargoPackages, diffPackages, isMechanism, judge, npmDirect, npmPackages, PRODUCTION_JOB_PREFIX, shown } from './risk.mjs';
 
 const lock = (packages) => JSON.stringify({ lockfileVersion: 3, packages });
 
@@ -37,11 +37,18 @@ test('1：載せる仕組みの場所に触れたら、行が出る（似た名�
 });
 
 test('3・4：ログイン・権限・管理者の場所と、PC のアプリの場所', () => {
-  assert.deepEqual(judge({ paths: ['apps/server/src/auth/session.ts'] }).kinds, ['ログイン権限']);
+  assert.deepEqual(judge({ paths: ['apps/server/src/login/session.ts'] }).kinds, ['ログイン権限']);
   assert.deepEqual(judge({ paths: ['apps/web/src/admin/Page.tsx'] }).kinds, ['ログイン権限']);
-  for (const p of ['apps/server/src/auth/x.ts', 'apps/server/src/admin/x.ts', 'apps/web/src/auth/x.tsx', 'apps/web/src/admin/x.tsx']) assert.deepEqual(judge({ paths: [p] }).kinds, ['ログイン権限'], p);
+  for (const p of ['apps/server/src/login/x.ts', 'apps/server/src/account/x.ts', 'apps/server/src/admin/x.ts', 'apps/server/src/entry.ts', 'apps/server/src/user/stores.ts', 'packages/api-contract/src/entrance.ts', 'apps/web/src/auth/x.tsx', 'apps/web/src/admin/x.tsx']) assert.deepEqual(judge({ paths: [p] }).kinds, ['ログイン権限'], p);
   assert.deepEqual(judge({ paths: ['apps/desktop/src-tauri/src/main.rs'] }).kinds, ['PCアプリ']);
-  assert.deepEqual(judge({ paths: ['apps/server/src/authors/list.ts', 'apps/web/src/administer.ts'] }).kinds, []);
+  assert.deepEqual(judge({ paths: ['apps/server/src/logins.ts', 'apps/server/src/accounts/list.ts', 'apps/server/src/entry.test.ts', 'apps/server/src/user/devices.ts', 'apps/web/src/administer.ts'] }).kinds, []);
+});
+
+test('3 の場所は、今のリポジトリにある（画面の側の2つは、まだ無い。作ったら、下の一覧から外す）', () => {
+  // 一覧の場所と、コードを書いた場所が、食い違ったままだと、行が、ずっと出ない。
+  const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
+  const notYet = ['apps/web/src/auth/', 'apps/web/src/admin/'];
+  assert.deepEqual(AUTH_PATHS.filter((p) => !existsSync(join(root, p))), notYet);
 });
 
 test('2：部品を足した・版が変わったら、行が出る。消しただけ・ワークスペースだけでは出ない', () => {
@@ -139,7 +146,7 @@ test('道具を通す：一時のリポジトリで、2つの版を比べる（�
   git('config', 'user.name', 'test');
   git('config', 'commit.gpgsign', 'false');
   write('package-lock.json', lock({ '': { name: 'root' }, 'node_modules/a': { version: '1.0.0' } }));
-  write('apps/server/src/auth/login.ts', 'export {};\n');
+  write('apps/server/src/login/session.ts', 'export {};\n');
   write('apps/web/src/App.tsx', 'export {};\n');
   git('add', '-A');
   git('commit', '-q', '-m', 'one');
@@ -148,7 +155,7 @@ test('道具を通す：一時のリポジトリで、2つの版を比べる（�
   git('add', '-A');
   git('commit', '-q', '-m', 'two');
   const two = git('rev-parse', 'HEAD');
-  git('mv', 'apps/server/src/auth/login.ts', 'apps/server/src/login.ts');
+  git('mv', 'apps/server/src/login/session.ts', 'apps/server/src/session.ts');
   write('package-lock.json', lock({ '': { name: 'root', dependencies: { b: '1.0.0' } }, 'node_modules/a': { version: '1.0.0' }, 'node_modules/b': { version: '1.0.0' } }));
   git('add', '-A');
   git('commit', '-q', '-m', 'three');
@@ -166,7 +173,7 @@ test('道具を通す：一時のリポジトリで、2つの版を比べる（�
   const r = run(two, three);
   assert.match(r, /危ない種類の変更 2：部品・ログイン権限/);
   assert.match(r, /- 2 外の部品を足した・上げた（npm：足した 1（b））/);
-  assert.match(r, /- 3 ログイン・権限・管理者の画面に触れた（1 ファイル。apps\/server\/src\/auth\/login\.ts）/);
+  assert.match(r, /- 3 ログイン・権限・管理者の画面に触れた（1 ファイル。apps\/server\/src\/login\/session\.ts）/);
   assert.match(run('none', three), /初めて本番に載せる/);
   assert.match(readFileSync(out, 'utf8'), /^title=本番へ載せる｜危ない種類の変更：なし\ncount=0\nlines<<EOF_/);
   assert.match(readFileSync(sum, 'utf8'), /危ない種類の変更は、ありません（0行）。/);

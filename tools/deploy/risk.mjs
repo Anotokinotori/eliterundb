@@ -17,8 +17,21 @@ export const MECHANISM_SEGMENTS = ['node_modules'];
 /** 本番のジョブの名前の頭（判定の1行の頭）。deployed.mjs が、本番へ載せ終えた実行を見分けるのに使うので、変えない。 */
 export const PRODUCTION_JOB_PREFIX = '本番へ載せる｜';
 
-/** 3：ログイン・権限・管理者の画面。これらの機能は、この場所にだけ書く（足すときは、ここと DK-0032 を一緒に直す）。 */
-export const AUTH_PATHS = ['apps/server/src/auth/', 'apps/server/src/admin/', 'apps/web/src/auth/', 'apps/web/src/admin/'];
+/**
+ * 3：ログイン・権限・管理者の画面。だれが、何をできるかを決める所は、この場所にだけ書く（足すときは、ここと DK-0032 を一緒に直す）。
+ * 画面の側の2つは、まだ無い（作るときの場所）。ほかが、今のリポジトリにあることは、試験が見る。
+ * 道ごとの、通す相手（api.ts の `who`）は、入れない（道を足すたびに、行が出て、見分けられなくなる）。
+ */
+export const AUTH_PATHS = [
+  'apps/server/src/login/',
+  'apps/server/src/account/',
+  'apps/server/src/admin/',
+  'apps/server/src/entry.ts',
+  'apps/server/src/user/stores.ts',
+  'packages/api-contract/src/entrance.ts',
+  'apps/web/src/auth/',
+  'apps/web/src/admin/',
+];
 
 /** 4：PC のアプリの、管理者権限で動く部分と、インストーラー（場所は、PC のアプリを作るときに決めて足す。それまでは、アプリの全部）。 */
 export const DESKTOP_ADMIN_PATHS = ['apps/desktop/'];
