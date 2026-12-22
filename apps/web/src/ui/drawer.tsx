@@ -23,7 +23,7 @@ export type DrawerProps = OverlayProps & {
 /** 中に重ねた面が、下の入れ物について知ること。layeredRef には、面が開いているかを、面が書く。 */
 const Under = createContext<{ open: boolean; size: 's' | 'm' | 'l'; layeredRef: RefObject<boolean> } | null>(null);
 
-/** 右から出る入れ物（UI-DEC-0052・DK-0094）。 */
+/** 右から出る入れ物（UI-DEC-0052・DK-0096）。 */
 export function Drawer({ open, onClose, children, size = 'm', behind = 'close', ...rest }: DrawerProps) {
   const wide = useWiderThan('md');
   const swap = behind === 'swap' && wide;
@@ -81,7 +81,7 @@ export function Drawer({ open, onClose, children, size = 'm', behind = 'close', 
 }
 
 /**
- * 横から出る入れ物の中に、もう1枚重ねる面（UI-DEC-0129・DK-0094）。
+ * 横から出る入れ物の中に、もう1枚重ねる面（UI-DEC-0129・DK-0096）。
  * Drawer の中身（children）の中に置く。Esc と、面の外（下の入れ物の見えている所）を押すと、この面だけが閉じる。
  * 開いているかは、Drawer の中身の部品か、URL が持つ（Drawer の外の部品が持つと、開き直したときに、面が出たままになる）。
  */

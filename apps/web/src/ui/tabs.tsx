@@ -21,7 +21,7 @@ export type TabsProps<T extends string> = {
 };
 
 /**
- * 横に並ぶタブ。押すと、下の中身が丸ごと入れ替わるときに使う（DK-0095）。矢印のキーで移ると、その場で替わる。
+ * 横に並ぶタブ。押すと、下の中身が丸ごと入れ替わるときに使う（DK-0097）。矢印のキーで移ると、その場で替わる。
  * 値を1つ選ぶだけ（中身は入れ替わらない）なら Segmented、画面を移るならリンク。
  */
 export function Tabs<T extends string>({ label, value, onChange, items, children, wide, className, panelClassName }: TabsProps<T>) {
