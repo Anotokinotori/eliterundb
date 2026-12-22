@@ -24,7 +24,7 @@ import type { SharedDb } from '../shared/db.ts';
 export const LIST_MAX = 200;
 
 /** 履歴に残す、操作の名前。足すときは、ここに足す（前からある名前は、変えない。前の行が、読めなくなる）。 */
-export const ADMIN_ACTIONS = ['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore'] as const;
+export const ADMIN_ACTIONS = ['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore'] as const;
 export type AdminAction = (typeof ADMIN_ACTIONS)[number];
 
 /** 履歴の1行。 */

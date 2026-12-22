@@ -397,7 +397,7 @@ describe('止める切り替え（DK-0065）', () => {
     expect(await (await call('/api/plain', {})).json()).toStrictEqual({ ran: true });
   });
 
-  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、maintenance の34（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
+  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、maintenance の36（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
     const declared = api.routes.flatMap((route) => {
       const found = entryOf(route.handler);
       return found === undefined ? [] : [{ route: `${route.method} ${route.path}`, open: found.open }];
@@ -445,6 +445,9 @@ describe('止める切り替え（DK-0065）', () => {
       // 相手の同期を、止める・戻す道（DK-0081）も、同じ。
       'POST /api/admin/sync/hold maintenance',
       'POST /api/admin/sync/release maintenance',
+      // 相手の写しの様子を見る・前の時点に戻す道（DK-0094）も、同じ。
+      'POST /api/admin/sync/copy/look maintenance',
+      'POST /api/admin/sync/copy/restore maintenance',
     ]);
     // あとでよい、と名乗る道（later。DK-0067）は、今は、無い（足したら、ここで見える。残す機能の道が、誤って名乗らないように）。
     expect(api.routes.filter((route) => entryOf(route.handler)?.later === true).map((route) => `${route.method} ${route.path}`)).toStrictEqual([]);
@@ -501,6 +504,8 @@ describe('止める切り替え（DK-0065）', () => {
       // 相手の同期を、止める・戻す道（DK-0081）。本人の道には、無い。
       'POST /api/admin/sync/hold admin',
       'POST /api/admin/sync/release admin',
+      'POST /api/admin/sync/copy/look admin',
+      'POST /api/admin/sync/copy/restore admin',
       // 同期の受け口（DK-0076）は、関所の中に入った人だけ（その人の入れ物に、届く道）。
       'POST /api/sync member',
       // つないだ端末の一覧・つなぐ・外す（DK-0077）も、同じ（その人の入れ物に、届く道）。
@@ -524,7 +529,7 @@ describe('止める切り替え（DK-0065）', () => {
       expect(found.who === 'admin' || found.who === 'admin-login', name).toBe(under);
       if (under) seen++;
     }
-    expect(seen).toBe(29);
+    expect(seen).toBe(31);
   });
 
   test('ほかのサイトから移ってくる、と名乗る道（from。DK-0071）は、Discord からの戻りの道だけ（足したら、ここで見える）', () => {

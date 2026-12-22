@@ -198,6 +198,11 @@ function replay(store: SyncStore, sql: SqlStorage, trace: readonly Trace[]): Rec
     // まだ、だれも来ていない入れ物は、台帳を持たない（模型は、始めから持つ）。
     const now = held(sql);
     expect({ meta: now.meta ?? newServerMeta('e0'), items: now.items }).toEqual(expected(entry.after));
+    // 数える口（DK-0094）も、模型と同じ数で、壊れているとは、言わない（言うと、戻したあとに、止めを外せない）。
+    const items = [...entry.after.items.values()];
+    const kinds: Record<string, { live: number; gone: number; odd: number }> = {};
+    for (const item of items) (kinds[item.kind] ??= { live: 0, gone: 0, odd: 0 })[item.value === null ? 'gone' : 'live'] += 1;
+    expect(store.inspect()).toMatchObject({ whole: true, stray: 0, kinds, bytes: entry.after.meta.bytes });
     counts['groups'] = Math.max(counts['groups'] ?? 0, sql.exec<{ n: number }>('SELECT count(*) AS n FROM sync_groups').one().n);
   }
   return counts;

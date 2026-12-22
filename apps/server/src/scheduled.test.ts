@@ -69,6 +69,8 @@ function watching(rest: Partial<ScheduledBindings> = {}, failing: readonly strin
         keepCopy: no,
         holdSync: no,
         releaseSync: no,
+        copyState: no,
+        rewindCopy: no,
         wipe: async () => {
           happened.push(`wipe ${name}`);
           if (failing.includes(name)) throw new Error(SECRET);

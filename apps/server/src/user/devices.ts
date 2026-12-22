@@ -57,6 +57,11 @@ export class DeviceList {
     return this.#sql.exec(`DELETE FROM sync_devices WHERE name = ? RETURNING name`, name).toArray().length > 0;
   }
 
+  /** 端末を、全部、外す（この人の入れ物を、前の時点に戻したとき。DK-0094）。同期の中身には、触らない。 */
+  clear(): void {
+    this.#sql.exec(`DELETE FROM sync_devices`);
+  }
+
   /**
    * 一覧（つないだ順。同じ時刻なら、名前の順）と、つないでおける数。
    * 並べるのは、ここ（保存に並べさせると、並べるために読む行も、読んだ行に数えられる。数は、つないでおける数まで）。

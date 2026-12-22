@@ -1,4 +1,5 @@
-// 共有のデータを、前の時点に戻すときの、管理者の口（DK-0091・DK-0092）を、管理者の画面が出来るまでのあいだ、コンソールから使う。
+// 共有のデータを、前の時点に戻すときの、管理者の口（DK-0091・DK-0092）と、利用者1人分の、サーバーの写しを、前の時点に戻すときの口
+// （DK-0094。することの 7〜10）を、管理者の画面が出来るまでのあいだ、コンソールから使う。
 //
 // 使うのは、管理者の本人だけ。いつ・どの順に使うかは、決め事の手順の文書（非公開の側）にある。ここにあるのは、使い方だけ：
 //   1. AI に操作させていないブラウザを使う（SEC-DEC-0015・SEC-DEC-0023 の4）。下の 2〜5 は、そのブラウザでする。
@@ -16,6 +17,7 @@
 // - サイトを止める・開けること、事業者の巻き戻しは、ここからは、できない。
 // - 変える前に、何をするかを出して、聞く。当て直す・写しから戻すと、全員のログインが切れる（自分も。もう1度、貼って、入り直す）。
 // - 「見る」は、違いのあった人の、アカウントの番号と、Discord の番号を出す。出したものを、写して、ほかへ貼らない。
+// - 7〜10 は、サイトを止めずに使う。相手の1人だけに効く。写しの中身（名前・メモなど）は、出ない（相手の番号と、数だけ）。
 // - 入れた鍵・挑戦の値・認証器の答えは、出さない。
 (() => {
   const text = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer))).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
@@ -56,14 +58,18 @@
   }
   /** 断りの名前（決めた形の字だけ）。無ければ、状態の番号。 */
   const nameOf = (res) => (typeof res.body?.error === 'string' && /^[a-z-]{1,32}$/.test(res.body.error) ? res.body.error : `状態 ${res.status}`);
+  /** 管理の道が、通らなかった訳を出す。`what`・`next` は、確かめの切れでも、止めているのでもないときに、言うこと。 */
+  function explain(res, what, next) {
+    const name = nameOf(res);
+    if (name === 'signed-out' || name === 'passkey-needed') console.error(`ログインか、管理の確かめが、切れています（${name}）。${AGAIN}`);
+    else if (res.status === 503) console.error(`管理の道が、止まっています（${name}）。止める値が site だけかを、見ます。`);
+    else console.error(`${what}（${name}）。${next}`);
+  }
   /** 管理の道を呼ぶ。通らなければ、訳を出して、null。 */
   async function admin(path, body) {
     const res = await call('POST', `/api/admin/${path}`, body);
     if (res.status === 200 && res.body !== null) return res.body;
-    const name = nameOf(res);
-    if (name === 'signed-out' || name === 'passkey-needed') console.error(`ログインか、管理の確かめが、切れています（${name}）。${AGAIN}`);
-    else if (res.status === 503) console.error(`管理の道が、止まっています（${name}）。止める値が site だけかを、見ます。`);
-    else console.error(`できませんでした（${name}）。「見る」で、今の様子を見てから、同じことを、もう1度して、よいです。`);
+    explain(res, 'できませんでした', '「見る」（1人の写しなら「7」）で、今の様子を見てから、同じことを、もう1度して、よいです。');
     return null;
   }
 
@@ -96,14 +102,22 @@
     return seen;
   }
 
+  /** 打たれた時刻（この端末の時計。例：2026-12-22 09:30）。読めなければ、訳を出して、null。 */
+  function timeOf(typed) {
+    const parts = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[\sT]+(\d{1,2}):(\d{2})$/.exec(typed.normalize('NFKC').trim());
+    const [year, month, day, hour, minute] = (parts ?? []).slice(1).map(Number);
+    const to = parts === null ? null : new Date(year, month - 1, day, hour, minute);
+    if (to !== null && to.getMonth() === month - 1 && to.getDate() === day && to.getHours() === hour && to.getMinutes() === minute) return to;
+    console.error('時刻を、読めませんでした。例のとおりの形で、入れてください。何も、していません。');
+    return null;
+  }
+
   /** 2：巻き戻す前の支度。 */
   async function prepare() {
     const typed = prompt('戻したい時刻を、この端末の時計で、入れてください（例：2026-12-22 09:30）。事故より、前の時刻です。');
     if (typed === null) return console.log('やめました。');
-    const parts = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[\sT]+(\d{1,2}):(\d{2})$/.exec(typed.normalize('NFKC').trim());
-    const [year, month, day, hour, minute] = (parts ?? []).slice(1).map(Number);
-    const to = parts === null ? null : new Date(year, month - 1, day, hour, minute);
-    if (to === null || to.getMonth() !== month - 1 || to.getDate() !== day || to.getHours() !== hour || to.getMinutes() !== minute) return console.error('時刻を、読めませんでした。例のとおりの形で、入れてください。何も、していません。');
+    const to = timeOf(typed);
+    if (to === null) return;
     const answer = await admin('recovery/prepare', { to: to.getTime() });
     if (answer === null) return;
     const { prepared } = answer;
@@ -172,7 +186,7 @@
     if (seen.standing !== 'level') return console.error('先に、戻すのを、終わらせます。');
     if (seen.differences === null && seen.restores.length === 0) return console.log('戻したことが、ありません。比べるものは、ありません。');
     if (seen.differences === null) return console.error('比べる写しが無いので、1人ずつは、聞けません。元に戻った分は、覚えている分を、管理者の操作で直します（手順の、開ける前に見る段）。');
-    const { accounts, members, suspensions, withdrawals, invitations } = seen.differences;
+    const { takenAt, accounts, members, suspensions, withdrawals, invitations } = seen.differences;
     // アカウントごと、いなくなった人は、通せない。
     const left = new Set(accounts.gone.map(({ accountId }) => accountId));
     const TASKS = [
@@ -181,7 +195,7 @@
       ...withdrawals.back.flatMap(({ accountId, discordId }) => (accountId === null ? [] : [[`取り消したはずの、退会の予約が、戻っています。もう1度、取り消しますか（このままだと、7日たつと、消えます）。\nアカウント ${accountId}\nDiscord ${discordId}`, 'withdrawals/cancel', { accountId }, 'cancelled']])),
       ...invitations.gone.flatMap(({ discordId }) => (discordId === null ? [] : [[`通す人の控えが、無くなっています。もう1度、入れますか。\nDiscord ${discordId}`, 'invitations/add', { discordId }, 'added']])),
     ];
-    if (TASKS.length === 0) return console.log('直すことは、ありません。');
+    if (TASKS.length === 0) return console.log(`上の「違い」の中には、ここで直せるものが、ありません。${when(takenAt)} の写しより後に変えた分は、元に戻っていても、「違い」に出ません。覚えている分があれば、管理者の操作で直します（手順の、開ける前に見る段）。`);
     let done = 0;
     for (const [question, path, body, key] of TASKS) {
       if (!confirm(`${question}\n\n（「キャンセル」なら、そのままにして、次へ）`)) continue;
@@ -202,6 +216,135 @@
     console.log(`写しを取りました（${when(taken.takenAt)}）。`);
   }
 
+  // 7〜10：利用者1人の、サーバーの写し（DK-0094）。
+
+  /** 断りの訳（1人の写しを、戻すとき）。 */
+  const COPY_REFUSED = {
+    time: '戻す先の時刻が、今より先か、30日より前です。',
+    back: '共有のデータが、前の時点に戻ったままです。先に「当て直す」をします（共有のデータを戻す手順）。',
+    lost: '共有のデータの中身が、ありません。先に、共有のデータを戻します（共有のデータを戻す手順）。',
+    withdrawing: 'この人は、退会を選んでいます。本人が、退会を取り消してから、戻します。',
+    erasing: 'この人の写しには、消す予約があります。本人か、「10」で、予約を取り消してから、戻します。',
+    erased: 'その時刻は、写しを消した時（か、消すと決めた時）より前です。消した写しは、戻しません。「見る」に出る、戻せる範囲から選びます。',
+    discarded: 'その時刻は、前の復元のあと、同期の止めを外した時より前です。そこへ戻すと、消したものが、端末から戻ることがあります。「見る」に出る、戻せる範囲から選びます。',
+    gone: 'その復元の、戻す前へ戻る印は、残っていません。時刻で選びます。',
+  };
+  const KINDS = { firstTimes: 'はじめての印', routeVersion: 'ルートの版', route: 'ルート', routeDraft: 'ルートの下書き', run: '実走の記録', referenceSegment: '参考の区間', enteredArtifact: '手で入れた聖遺物', ownedCharacter: '持っているキャラ', characterEquipment: 'キャラの装備', artifactScan: '聖遺物の読み取り', wishPool: '祈願の履歴' };
+  const OUTCOMES = { landed: '戻った', broken: '戻った先が、壊れていた' };
+
+  /** 相手を聞く（Discord の番号なら、入室を許可された人の一覧から、アカウントの番号を引く）。前に入れた人が、はじめから入る。 */
+  let person = '';
+  /** Discord の番号で入れた人の、その番号（アカウントの番号ごと）。 */
+  const discordOf = new Map();
+  /** 相手の呼び方。Discord の番号で入れた人なら、それも出す（聞くときに、入れた番号と、見比べられるように）。 */
+  const named = (accountId) => `アカウント ${accountId}${discordOf.has(accountId) ? `（Discord の番号 ${discordOf.get(accountId)}）` : ''}`;
+  async function askPerson() {
+    const typed = prompt('だれの写しですか。Discord の番号（15〜20 桁の数字）か、アカウントの番号を、入れてください。', person);
+    if (typed === null || typed.trim() === '') return void console.log('やめました。');
+    const name = typed.normalize('NFKC').trim();
+    if (!/^\d{15,20}$/.test(name)) return (person = name);
+    const res = await call('GET', '/api/admin/members');
+    if (res.status !== 200) return void explain(res, '入室を許可された人の一覧を、読めませんでした', 'もう1度するか、アカウントの番号を入れます。');
+    const found = res.body.members.find((one) => one.discordId === name);
+    if (found === undefined) return void console.error(`その Discord の番号の人は、入室を許可された人の一覧に、いません${res.body.total > res.body.members.length ? '（一覧に、全員は出ていません。アカウントの番号を入れます）' : ''}。`);
+    discordOf.set(found.accountId, name);
+    return (person = found.accountId);
+  }
+  /** 写しの様子を、出す（数だけ）。 */
+  function copyLines({ shape, devices, erasing, heldSince, broken }) {
+    const names = [...new Set([...Object.keys(KINDS), ...Object.keys(shape.kinds)])].filter((name) => Object.hasOwn(shape.kinds, name));
+    console.log(names.length === 0 ? '中身：空です。' : '中身：');
+    for (const name of names) {
+      const { live, gone, odd } = shape.kinds[name];
+      console.log(`- ${Object.hasOwn(KINDS, name) ? KINDS[name] : name}：${live}（ほかに、消した印 ${gone}）${odd === 0 ? '' : `。うち ${odd} は、このサイトの版では、読めない形です`}`);
+    }
+    console.log(`最後に、端末から受けた時刻：${shape.changedAt === null ? '分かりません' : when(shape.changedAt)}。大きさ：${Math.ceil(shape.bytes / 1000)} KB。つないだ端末：${devices} 台`);
+    if (broken || !shape.whole) console.error(`この写しは、壊れています（数は、読めた分だけ）。${broken ? 'このままでは、同期の止めを外せません。' : ''}「8」で、別の時刻か、戻す前へ、戻します。`);
+    if (shape.stray > 0) console.log(`どこからも読まれない行が、${shape.stray} つあります（${broken || !shape.whole ? '' : '害は、ありません。'}AI に伝えます）。`);
+    if (erasing !== null) console.error(`写しを消す予約があります（${when(erasing.dueAt)} に消えます）。`);
+    console.log(heldSince === null ? '同期：止めていません。' : `同期：${when(heldSince)} から、止めています。`);
+  }
+  /** 7：見る。返すのは、答え（無ければ、null）。 */
+  async function lookCopy(accountId) {
+    const answer = await admin('sync/copy/look', { accountId });
+    if (answer === null) return null;
+    const { copy } = answer;
+    if (copy === null) {
+      console.error('そのアカウントは、ありません。番号を、見直します。');
+      return null;
+    }
+    console.log(`${named(accountId)} の、サーバーの写し（今）`);
+    copyLines(copy);
+    copy.restores.forEach((one, i) => console.log(`復元 ${i + 1}：${when(one.to)} の様子へ、${when(one.at)} に戻した（${Object.hasOwn(OUTCOMES, one.outcome) ? OUTCOMES[one.outcome] : '結果は、まだ'}・${one.openedAt === null ? '止めは、外していない' : `${when(one.openedAt)} に、止めを外した`}）。${one.undoable ? '戻す前へ、戻れる' : '戻す前へは、戻れない'}`));
+    if (copy.restores.length === 0) console.log('この人の復元：ありません');
+    console.log(`戻せる範囲：${when(copy.since)} より後`);
+    return copy;
+  }
+  async function lookOne() {
+    const accountId = await askPerson();
+    if (accountId !== undefined) await lookCopy(accountId);
+  }
+
+  /** 8：前の時点に戻す（時刻か、前の復元の、戻す前）。 */
+  async function rewindOne() {
+    const accountId = await askPerson();
+    if (accountId === undefined) return;
+    const copy = await lookCopy(accountId);
+    if (copy === null) return;
+    const undoable = copy.restores.map((one, i) => (one.undoable ? `${i + 1}：${when(one.at)} に戻す前\n` : '')).join('');
+    const oldest = copy.restores.filter((one) => one.undoable).length > 1 ? '（何度か戻したなら、いちばん大きい番号が、いちばん前の姿です）' : '';
+    const typed = prompt(`どの時点に、戻しますか。この端末の時計で、入れてください（例：2026-12-22 09:30）。\n戻せる範囲：${when(copy.since)} より後${undoable === '' ? '' : `\n\nまちがえて戻したときは、番号だけを入れると、その、戻す前に、戻ります${oldest}。\n${undoable}`}`);
+    if (typed === null || typed.trim() === '') return console.log('やめました。何も、変えていません。');
+    const number = /^\d{1,3}$/.exec(typed.normalize('NFKC').trim())?.[0];
+    const chosen = number === undefined ? undefined : copy.restores[Number(number) - 1];
+    if (number !== undefined && chosen?.undoable !== true) return console.error('その番号の復元の、戻す前へは、戻れません。何も、変えていません。');
+    const to = number === undefined ? timeOf(typed) : null;
+    if (number === undefined && to === null) return;
+    const [target, label] = to === null ? [{ undo: chosen.at }, `${when(chosen.at)} に戻す前`] : [{ to: to.getTime() }, when(to.getTime())];
+    if (!confirm(`${named(accountId)} の写しを、${label}の様子に、戻します。\nこの人の同期は、止まります。つないだ端末は、全部、外れます（本人が、つなぎ直します）。端末の中の記録と、ほかの人には、触りません。\n進みますか。`)) return console.log('やめました。何も、変えていません。');
+    const answer = await admin('sync/copy/restore', { accountId, ...target });
+    if (answer === null) return;
+    const { restored } = answer;
+    if (restored === null) return console.error('そのアカウントは、ありません。何も、変えていません。');
+    if (restored.refused !== undefined) return console.error(`${Object.hasOwn(COPY_REFUSED, restored.refused) ? COPY_REFUSED[restored.refused] : `断られました（${String(restored.refused)}）。`}何も、変えていません。`);
+    if (restored.outcome === 'stayed') return console.error('戻りませんでした。写しは、前のままです。1分待って、もう1度します。');
+    console.log(`${label}の様子に、${restored.outcome === 'landed' ? '戻しました' : '戻しましたが、使えない写しです'}。この人の同期は、止まっています。`);
+    copyLines(restored.state);
+    console.log(restored.outcome === 'landed' ? '数が、思ったとおりかを、見ます。違えば、もう1度「8」で、時刻を変えるか、戻す前へ戻ります。よければ、本人に端末をつないでもらってから、「9」で、止めを外します。' : 'もう1度「8」で、別の時刻か、戻す前へ、戻します。');
+  }
+
+  /** 9：止めた同期を、再開させる。 */
+  async function releaseOne() {
+    const accountId = await askPerson();
+    if (accountId === undefined) return;
+    const copy = await lookCopy(accountId);
+    if (copy === null) return;
+    if (copy.heldSince === null) return console.log('この人の同期は、止まっていません。何も、していません。');
+    const waiting = copy.restores.some((one) => one.openedAt === null);
+    if (!confirm(`${copy.devices === 0 ? 'つないだ端末が、まだ、ありません。本人が、先に入れたい端末をつないでから、外すほうが、安全です。\n\n' : ''}${named(accountId)} の、同期の止めを、外します。\n${waiting ? '外したあとは、今より前の時点へも、戻す前へも、もう、戻せません。上の数が、思ったとおりかを、見ましたか。\n壊れた中身を持ったままの端末が、つながっていると、その中身が、戻した写しに、上書きされます。本人に、聞きましたか。\n' : ''}進みますか。`)) return console.log('やめました。止めたままです。');
+    const answer = await admin('sync/release', { accountId });
+    if (answer === null) return;
+    if (answer.broken === true) return console.error('この写しは、使えないので、止めを外していません。「8」で、別の時刻か、戻す前へ、戻します。');
+    console.log(answer.released ? '止めを、外しました。つないだ端末の同期が、続きから動きます。' : 'もう、外れています。');
+  }
+
+  /** 10：写しを消す予約を、置く・取り消す。 */
+  async function eraseOne() {
+    const accountId = await askPerson();
+    if (accountId === undefined) return;
+    const copy = await lookCopy(accountId);
+    if (copy === null) return;
+    if (copy.erasing !== null) {
+      if (!confirm(`${named(accountId)} の、写しを消す予約が、あります（${when(copy.erasing.dueAt)} に消えます）。取り消しますか。\n本人が置いた予約なら、本人に聞いてからにします。`)) return console.log('そのままにしました。');
+      const kept = await admin('sync/copy/keep', { accountId });
+      if (kept !== null) console.log(kept.kept ? '予約を、取り消しました。' : '予約は、もう、ありませんでした。');
+      return;
+    }
+    if (!confirm(`${named(accountId)} の、サーバーの写しを、消す予約を置きます。7日たつと消えて、戻せません。それまで、この人の同期は、止まります（「10」か、本人の操作で、取り消せます）。端末の中の記録には、触りません。\n本人に聞いて、端末に、記録が残っていることを、確かめましたか。`)) return console.log('やめました。何も、変えていません。');
+    const answer = await admin('sync/copy/erase', { accountId });
+    if (answer !== null && answer.erasing !== null) console.log(`予約を置きました。${when(answer.erasing.dueAt)} に、消えます。`);
+  }
+
   const MENU = [
     ['見る（何も、変えません）', () => look()],
     ['巻き戻す前の、支度', prepare],
@@ -209,6 +352,10 @@
     ['写しから戻す', restore],
     ['違いを見て、直す（開ける前か、あと）', mend],
     ['今すぐ、写しを取る', take],
+    ['1人の、サーバーの写しを見る（何も、変えません）', lookOne],
+    ['1人の写しを、前の時点に戻す', rewindOne],
+    ['1人の、同期の止めを外す', releaseOne],
+    ['1人の写しを、消す予約を置く・取り消す', eraseOne],
   ];
   /** することを聞いて、1つ行い、もう1度、押されるのを待つ。 */
   async function menu() {
@@ -221,7 +368,7 @@
     onPress(menu);
   }
   // 要求の答えが、返らなかった：サーバーの側で、済んでいることがある。
-  const lost = (error) => console.error(`答えが、返りませんでした（${error instanceof Error ? error.message : 'エラー'}）。済んでいることが、あります。1分待って、「見る」で、今の様子（これまでの復元）を見ます。同じことを、もう1度して、よいです。`);
+  const lost = (error) => console.error(`答えが、返りませんでした（${error instanceof Error ? error.message : 'エラー'}）。済んでいることが、あります。1分待って、「見る」（1人の写しなら「7」）で、今の様子（これまでの復元）を見ます。同じことを、もう1度して、よいです。`);
 
   /** ログインしていないとき：入口の鍵を聞いて、Discord でのログインを始める。 */
   async function signIn() {

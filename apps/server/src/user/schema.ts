@@ -1,4 +1,4 @@
-// 利用者ごとの入れ物（Durable Object。SQLite。DK-0009）の、表の形の版（DK-0056・DK-0077・DK-0079・DK-0081）。
+// 利用者ごとの入れ物（Durable Object。SQLite。DK-0009）の、表の形の版（DK-0056・DK-0077・DK-0079・DK-0081・DK-0094）。
 //
 // - 版は、入れ物に1つ（`schema_version` の1行）。入れ物が動き始めるたびに、まだ当てていない分だけを、順に当てる。
 // - 表を足すときは、`USER_SCHEMA` の後ろに、1つ足す（前の版は、書き換えない。もう当てた入れ物には、当たらない）。
@@ -25,6 +25,7 @@
 import { DEVICE_TABLES } from './devices.ts';
 import { ERASURE_TABLES } from './erasure.ts';
 import { HOLD_TABLES } from './hold.ts';
+import { REWIND_TABLES } from './rewind-mark.ts';
 import { SYNC_TABLES } from './sync-store.ts';
 
 /** 表の形の版ごとの、当てる文（前から、1・2…）。 */
@@ -37,6 +38,8 @@ export const USER_SCHEMA: readonly (readonly string[])[] = [
   ERASURE_TABLES,
   // 4：同期を止める印（DK-0081）。
   HOLD_TABLES,
+  // 5：1人分だけ、前の時点に戻したことの印と、写しを消した時刻（DK-0094）。
+  REWIND_TABLES,
 ];
 
 /**

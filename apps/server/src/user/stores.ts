@@ -19,8 +19,9 @@
 //     管理者の値。ここで見て、投げる（入れ物の束を、引かない）。
 //   - 止めないもの：相手の番号が、ある人の番号か（見るのは、呼ぶ側。admin/copies.ts が、共有のデータで見てから、入れ物の口を
 //     呼ぶ）。ここを通さない書き方と、わざと、守りを越えるコード（上と同じ）。
-//   - 返すのは、管理者が呼べる口だけ（一覧・外す・写しを消す予約を置く・取り消す・同期を止める・戻す）。同期の要求と、
-//     つなぐ口は、返さない。同期を止める・戻す口（DK-0081）は、逆に、本人の道が受け取る型（`OwnStore`）に、無い。
+//   - 返すのは、管理者が呼べる口だけ（一覧・外す・写しを消す予約を置く・取り消す・同期を止める・戻す・写しの様子を見る・前の時点に
+//     戻す・その復元の一覧）。同期の要求と、つなぐ口は、返さない。同期を止める・戻す口（DK-0081）と、写しを戻す口（DK-0094）は、逆に、
+//     本人の道が受け取る型（`OwnStore`）に、無い。
 // - 本人の道も、管理者の道も、呼ぶたびに、呼ぶ側（Worker）に渡された値で読んだ、止める切り替えを、入れ物に渡す（`HaltSeen`）。
 //   入れ物は、それと、自分に渡された値の、どちらかが、本人が予約を取り消すのに通る道の、どれかを止める値なら、消さない（user-store.ts）。
 // - 退会の期限が来た人の入れ物を消す道は、もう1つの、別の関数（`userStoreOfLeaving`。DK-0082）。受けるのは、期限の来た予約に、
@@ -34,7 +35,8 @@ import { type DeclaredList, haltsAny } from '../halt.ts';
 import { type Admin, isChecked } from '../login/admin.ts';
 import type { Insider } from '../login/admit.ts';
 import { isVerified } from '../login/session.ts';
-import { type CutBindings, dropCut, mustNote } from '../recovery/cuts.ts';
+import { type CopyOutcome, type CopyRestore, copyRestoresOf, type CutBindings, dropCut, mustNote } from '../recovery/cuts.ts';
+import type { RewindRefusal, RewindTarget } from './rewind.ts';
 
 /**
  * 同期の要求への、入れ物の答え（DK-0076・DK-0077）。`text` は、同期の答え（`SyncResponse`）の、JSON の文字。
@@ -86,6 +88,30 @@ export function erasureHalted(env: { readonly HALT?: unknown } | undefined): boo
  */
 export type HaltSeen = { readonly halted: boolean };
 
+/**
+ * 写しの様子（中身は、出さない。DK-0094）。`whole`：台帳が読めて、一覧・目次・中身が合い、同じ1件が、1か所だけにあるか。
+ * `kinds`：種類ごとの、生きている1件（`live`）・消した印（`gone`）・今のコードの形に合わない1件（`odd`。`live` にも数える）の数。
+ * `bytes`：中身の大きさ（保存量に数える大きさ）。`stray`：一覧に無い、はぐれた行の数（害は無い。どこからも読まれない）。
+ * `changedAt`：最後に、端末の変更を受けた時刻（覚えている送りの、いちばん新しいもの。無ければ、null）。
+ */
+export type CopyShape = {
+  readonly whole: boolean;
+  readonly kinds: Readonly<Record<string, { readonly live: number; readonly gone: number; readonly odd: number }>>;
+  readonly bytes: number;
+  readonly stray: number;
+  readonly changedAt: number | null;
+};
+
+/**
+ * サーバーの写しの、今の様子（管理者に見せる。中身は、出さない。DK-0094）。`shape`：数と、壊れていないか。`erasedAt`：写しを、最後に消した
+ * 時刻（無ければ、null）。`broken`：前の時点に戻った先の写しが、使えないか（使えないあいだ、同期の止めは、外せない）。`last`：この写しに
+ * 残っている、いちばん新しい復元の、番号と結果（無ければ、null）。
+ */
+export type CopyState = { readonly shape: CopyShape; readonly devices: number; readonly erasing: Erasing | null; readonly heldSince: number | null; readonly erasedAt: number | null; readonly broken: boolean; readonly last: { readonly at: number; readonly outcome: CopyOutcome } | null };
+
+/** 前の時点に戻す口の答え。`at`：今回の番号（次に起きるときに、戻る）。断ったら、訳。 */
+export type RewindReply = { readonly at: number } | { readonly refused: RewindRefusal };
+
 /** 利用者ごとの入れ物のうち、呼ぶ部分（user-store.ts の `UserStore`）。 */
 export type UserStoreStub = {
   /**
@@ -104,8 +130,15 @@ export type UserStoreStub = {
   keepCopy(seen: HaltSeen): Promise<boolean>;
   /** その人の同期を止めて、止めた時刻を返す。もう止めてあれば、何も変えずに、前の時刻を返す（DK-0081）。 */
   holdSync(seen: HaltSeen): Promise<number>;
-  /** 止めた同期を戻す。止めてあって、戻したら、true。止めていなければ、false（DK-0081）。 */
-  releaseSync(seen: HaltSeen): Promise<boolean>;
+  /** 止めた同期を戻す。止めてあって、戻したら、true。止めていなければ、false（DK-0081）。写しが使えなければ、外さずに、`broken`（DK-0094）。 */
+  releaseSync(seen: HaltSeen): Promise<boolean | 'broken'>;
+  /** サーバーの写しの、今の様子（DK-0094）。 */
+  copyState(seen: HaltSeen): Promise<CopyState>;
+  /**
+   * この入れ物だけを、前の時点に戻す（DK-0094）。`floor` は、写しを消すと決めた時刻の記録（無ければ、null）。`at` が返ったら、次に呼ばれた口は、
+   * 入れ物を起き直させて、落ちる（引き直して、もう1度呼ぶ）。
+   */
+  rewindCopy(target: RewindTarget, floor: number | null, seen: HaltSeen): Promise<RewindReply>;
   /** 入れ物ごと消す（表も、表の形の版も、目覚ましも、残さない）。何回呼んでも、同じ（DK-0082）。 */
   wipe(): Promise<void>;
 };
@@ -145,8 +178,14 @@ export type AdminStore = {
   keepCopy(): Promise<boolean>;
   /** その人の同期を止めて、止めた時刻を返す。もう止めてあれば、何も変えずに、前の時刻を返す。 */
   holdSync(): Promise<number>;
-  /** 止めた同期を戻す。止めてあって、戻したら、true。止めていなければ、false。 */
-  releaseSync(): Promise<boolean>;
+  /** 止めた同期を戻す。止めてあって、戻したら、true。止めていなければ、false。写しが使えなければ、外さずに、`broken`。 */
+  releaseSync(): Promise<boolean | 'broken'>;
+  /** サーバーの写しの、今の様子。落ちたら、入れ物を引き直して、もう2回まで、呼ぶ（起き直すときは、1回は、落ちる）。 */
+  copyState(): Promise<CopyState>;
+  /** この入れ物だけを、前の時点に戻す（`UserStoreStub` の `rewindCopy`）。断る決まりの半分は、呼ぶ側にある（admin/copies.ts）。 */
+  rewindCopy(target: RewindTarget, floor: number | null): Promise<RewindReply>;
+  /** この入れ物を、前の時点に戻した分（新しい順。記録の入れ物が持つ。DK-0094）。 */
+  copyRestores(): Promise<readonly CopyRestore[]>;
 };
 
 /** 利用者ごとの入れ物の束（wrangler.jsonc の durable_objects の縛り `USER`）のうち、使う部分。 */
@@ -162,15 +201,23 @@ export type UserBindings = {
 
 /**
  * 写しを消す予約の、2つの口。入れ物の口に、切ったもの・消したものの記録を添える（DK-0083）。
- * - 置く：記録が、先。書けなければ、投げて、予約を置かない（もう1度押せば、やり直せる）。
+ * - 置く：記録が、先。書けなければ、投げて、予約を置かない（もう1度押せば、やり直せる）。もう予約があれば、その予約の時刻で書く
+ *   （押した時刻で書くと、取り消しても、記録が残って、その時刻より前へは、写しを戻せなくなる。DK-0095）。
  * - 取り消す：置いてある予約の時刻を、先に読んでおき、取り消せたら、その時刻までの記録を消す。同じときに、別の所から置き直した
- *   予約の記録は、時刻が新しいので、残る。
+ *   予約の記録は、時刻が新しいので、残る（置く2つと、取り消す1つが重なると、残らないことがある。DK-0083）。
  */
 function copyCalls(env: CutBindings | undefined, accountId: string, stub: UserStoreStub, seen: HaltSeen): Pick<OwnStore, 'eraseCopy' | 'keepCopy'> {
+  const note = (at: number) => mustNote(env, [{ kind: 'copy-erase', id: accountId, at, until: null }]);
   return {
     eraseCopy: async () => {
-      await mustNote(env, [{ kind: 'copy-erase', id: accountId, at: Date.now(), until: null }]);
-      return stub.eraseCopy(seen);
+      // 時計は、予約を読む前に見る：読んだあとに、別の所から予約が置かれても、記録が、その予約より新しくならない。
+      const now = Date.now();
+      const { erasing } = await stub.listDevices(seen);
+      await note(erasing?.requestedAt ?? now);
+      const placed = await stub.eraseCopy(seen);
+      // 読んだあとに、別の所から取り消されて、新しい予約になった：取り消した側が、上の記録を消したかもしれない。
+      if (erasing !== null && placed.requestedAt !== erasing.requestedAt) await note(placed.requestedAt);
+      return placed;
     },
     keepCopy: async () => {
       const { erasing } = await stub.listDevices(seen);
@@ -210,14 +257,26 @@ export function userStoreFor(env: (UserBindings & CutBindings & { readonly HALT?
   if (!isChecked(by)) throw new Error('admin is not checked');
   const stores = env?.USER;
   if (stores === undefined) throw new Error('user stores are not bound');
-  const stub = stores.get(stores.idFromName(accountId) as never);
+  const id = stores.idFromName(accountId);
+  const stub = stores.get(id as never);
   const seen: HaltSeen = { halted: erasureHalted(env) };
+  const copyState = async (left: number): Promise<CopyState> => {
+    try {
+      return await stores.get(id as never).copyState(seen);
+    } catch (error) {
+      if (left === 0) throw error;
+      return copyState(left - 1);
+    }
+  };
   return {
     listDevices: () => stub.listDevices(seen),
     unlinkDevice: (device) => stub.unlinkDevice(device, seen),
     ...copyCalls(env, accountId, stub, seen),
     holdSync: () => stub.holdSync(seen),
     releaseSync: () => stub.releaseSync(seen),
+    copyState: () => copyState(2),
+    rewindCopy: (target, floor) => stub.rewindCopy(target, floor, seen),
+    copyRestores: () => copyRestoresOf(env, String(id)),
   };
 }
 

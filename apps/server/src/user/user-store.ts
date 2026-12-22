@@ -4,11 +4,16 @@
 // - 呼べるのは、この Worker の中のコードだけ（外から、じかには届かない）。だれの入れ物を呼ぶかは、
 //   呼ぶ側が、ログインから決める（要求の中身からは、取らない。user/stores.ts）。呼ぶのは、同期の道（api.ts。DK-0076・DK-0077）。
 //   管理者の道（DK-0080）は、相手のアカウントの番号で、入れ物を引く（user/stores.ts の `userStoreFor`。呼べる口は、
-//   一覧・外す・写しを消す予約を置く・取り消す・同期を止める・戻す、の6つ）。
+//   一覧・外す・写しを消す予約を置く・取り消す・同期を止める・戻す・写しの様子を見る・前の時点に戻す、の8つ）。
 // - 表は、動き始めるたびに、まだ当てていない版だけを当てる（schema.ts）。初めて起こしたときは、どの口から起きても
 //   （読むだけの口〔一覧〕でも、受けない同期の要求でも）、表を作って、版を書く。
-// - 入れ物ごと消す口（`wipe`）のほかは、どの口も、待つ所が無い（1つの呼び出しの途中に、ほかの呼び出しは、挟まらない）。
-//   目覚ましを掛ける・外すのも、終わるのを待たずに、続ける。
+// - 入れ物ごと消す口（`wipe`）・前の時点に戻す口（`rewindCopy`）・同期を戻す口（`releaseSync`）のほかは、どの口も、待つ所が無い
+//   （1つの呼び出しの途中に、ほかの呼び出しは、挟まらない）。目覚ましを掛ける・外すのも、終わるのを待たずに、続ける。
+//   戻す2つの口が待っているあいだは、ほかの呼び出しを、待たせる（`#alone`）。
+// - 前の時点に戻す（DK-0094。印と、断る決まりは、rewind.ts）：入れ物は、起きるたびに、ほかの呼び出しを受ける前に、記録の入れ物
+//   （recovery/cuts.ts の `CopyRestore`）に、自分を戻した分を聞く（`#arrive`）。戻っていて、まだ直していなければ、1回の書き込みで：世代を変える
+//   （DK-0053）・つないだ端末の一覧と、写しを消す予約を空にする・同期を止める印を、今で付ける・済ませた印を書く。だから、戻ったのに
+//   直していない姿で、呼び出しを受けることは、無い。聞けなければ、起きない（その呼び出しは、落ちる。次の呼び出しで、また聞く）。
 // - 退会の期限が来たら、入れ物ごと消す（`wipe`。DK-0082）。呼ぶのは、時刻で動く処理（scheduled.ts）が、期限の来た人の分だけ
 //   （user/stores.ts の `userStoreOfLeaving`）。退会の予約そのものは、共有のデータが持つ（この入れ物は、知らない）。
 // - 写しを消す予約（DK-0079）：予約があるあいだ、同期の要求は、どの端末のものも受けず、つなぐ口は、端末を足さない。
@@ -30,12 +35,16 @@ import { readRequest } from '@eliterundb/sync';
 import { DurableObject } from 'cloudflare:workers';
 import { parseJson } from '../body.ts';
 import type { HaltBindings } from '../halt.ts';
+import { within } from '../recovery/backups.ts';
+import { type CopyOutcome, copyRestoresOf, endCopyRestore, openCopyRestores, startCopyRestore, undoOfCopyRestore } from '../recovery/cuts.ts';
 import { reportFailure, sealed } from '../refuse.ts';
 import { DeviceList } from './devices.ts';
 import { ERASE_WAIT_MS, Erasure, ringAt } from './erasure.ts';
 import { Hold } from './hold.ts';
+import { arrivalOf, laterOf, overshootOf, refusalOf, type RewindTarget, wentBack } from './rewind.ts';
+import { RewindMark } from './rewind-mark.ts';
 import { migrate } from './schema.ts';
-import { type DeviceListing, type Erasing, erasureHalted, type HaltSeen, type LinkOutcome, type SyncReply } from './stores.ts';
+import { type CopyState, type DeviceListing, type Erasing, erasureHalted, type HaltSeen, type LinkOutcome, type RewindReply, type SyncReply } from './stores.ts';
 import { SYNC_QUOTA, SyncStore } from './sync-store.ts';
 
 const BAD_REQUEST: SyncReply = { ok: false, code: 'bad-request' };
@@ -45,11 +54,17 @@ const SYNC_HELD: SyncReply = { ok: false, code: 'sync-held' };
 /** この入れ物に渡される値。止める切り替え（載せた先の秘密。ふだんは、無い）は、設定ファイルに無いので、ここで足す。 */
 type StoreEnv = Cloudflare.Env & HaltBindings;
 
+/** ほかの呼び出しを待たせているあいだに、1つの返事を待つ長さの上限（ミリ秒。待たせる長さの、実行環境の上限は、合わせて 30 秒）。 */
+export const STEP_WAIT_MS = 10_000;
+
 export class UserStore extends DurableObject<StoreEnv> {
   readonly #sync: SyncStore;
   readonly #devices: DeviceList;
   readonly #erasure: Erasure;
   readonly #hold: Hold;
+  readonly #mark: RewindMark;
+  /** 前の時点に戻す支度を始めたか（次の呼び出しが、入れ物を、起き直させる。戻ったかは、起きてから、決まる）。 */
+  #armed = false;
   /** 入れ物ごと消したあとか（表が無い。次に使うときに、作り直す）。 */
   #wiped = false;
 
@@ -60,6 +75,69 @@ export class UserStore extends DurableObject<StoreEnv> {
     this.#devices = new DeviceList(ctx.storage);
     this.#erasure = new Erasure(ctx.storage);
     this.#hold = new Hold(ctx.storage);
+    this.#mark = new RewindMark(ctx.storage);
+    // 投げたら、実行環境が、この入れ物を捨てて、待っていた呼び出しを、落とす（ここで受けるのは、だれも受けない例外にしないため）。
+    ctx.blockConcurrencyWhile(() => this.#arrive()).catch(() => undefined);
+  }
+
+  /** 起きたときに、ほかの呼び出しより先に、前の時点に戻ったかを見て、戻っていれば、直す。聞けなければ・直せなければ、投げて、起きない。 */
+  async #arrive(): Promise<void> {
+    const store = this.ctx.id.toString();
+    try {
+      const ended = this.#landed(await within(copyRestoresOf(this.env, store), STEP_WAIT_MS));
+      if (ended === null) return;
+      // 書けなくても、進める（済ませた印は、入れ物の中にある。次に起きたときに、また書く）。
+      await within(endCopyRestore(this.env, store, ended.at, ended.outcome), STEP_WAIT_MS).catch((error: unknown) => reportFailure(error, 'cut log failed'));
+    } catch (error) {
+      reportFailure(error, 'user store failed');
+      throw sealed(error);
+    }
+  }
+
+  /** 記録の入れ物の行と、印を見比べて、戻っていれば、1回の書き込みで直す。返すのは、記録の入れ物に書く結果（無ければ、null）。 */
+  #landed(rows: Awaited<ReturnType<typeof copyRestoresOf>>): { readonly at: number; readonly outcome: CopyOutcome } | null {
+    const mark = this.#mark.read();
+    const arrival = arrivalOf(rows, mark);
+    if (arrival.is === 'usual') return arrival.again === null ? null : { at: mark.settled, outcome: arrival.again };
+    const { restore } = arrival;
+    if (arrival.is === 'stayed') {
+      this.#mark.stay(restore.at);
+      return { at: restore.at, outcome: 'stayed' };
+    }
+    const outcome = this.ctx.storage.transactionSync(() => {
+      const over = overshootOf(rows, restore, mark, this.#mark.erasedAt());
+      // 消す前に着いた：消した写しを、残さない。
+      if (over === 'erased') this.#eraseNow(restore.erasedAt ?? 0);
+      this.#devices.clear();
+      this.#erasure.cancel();
+      this.#hold.release();
+      this.#hold.put(Date.now());
+      const how = over !== 'discarded' && this.#revive() ? 'landed' : 'broken';
+      this.#mark.land(restore.at, how);
+      return how;
+    });
+    void this.ctx.storage.deleteAlarm();
+    return { at: restore.at, outcome };
+  }
+
+  /** 戻った先の写しの、世代を変える。写しが壊れていれば、変えずに、false。 */
+  #revive(): boolean {
+    try {
+      if (!this.#sync.inspect().whole) return false;
+      this.#sync.markRestored();
+      return true;
+    } catch (error) {
+      reportFailure(error, 'user store failed');
+      return false;
+    }
+  }
+
+  /** 写しと、つないだ端末の一覧と、予約を、1回の書き込みで消す。`at` は、消した時刻として残す値。 */
+  #eraseNow(at: number): void {
+    this.ctx.storage.transactionSync(() => {
+      this.#erasure.erase();
+      this.#mark.erased(at);
+    });
   }
 
   /**
@@ -187,11 +265,64 @@ export class UserStore extends DurableObject<StoreEnv> {
   /**
    * 管理者が、止めた同期を戻した（DK-0081）。止めてあって、戻したら、true。止めていなければ、false。次の同期の要求から、
    * つないだ端末は、続きから通る。呼ぶのは、管理者の道だけ。`seen` は、`sync` と同じ。
+   * 前の時点に戻った先の写しが、使えなければ、外さずに、`broken`。外す前に、外すことを、記録の入れ物に書く（書けなければ、外さない）：
+   * 外したあとの端末は、新しい世代を見るので、もう、その前の時点へは、戻さない（DK-0094）。
    */
-  releaseSync(seen?: HaltSeen): boolean {
-    return this.#guarded(() => {
+  async releaseSync(seen?: HaltSeen): Promise<boolean | 'broken'> {
+    const may = this.#guarded(() => {
       this.#erasing(Date.now(), seen);
+      if (this.#hold.since() === null) return false;
+      return this.#mark.read().broken ? 'broken' : true;
+    });
+    if (may !== true) return may;
+    return this.#alone(async () => {
+      await within(openCopyRestores(this.env, this.ctx.id.toString(), Date.now()), STEP_WAIT_MS);
       return this.#hold.release();
+    });
+  }
+
+  /** サーバーの写しの、今の様子（管理者に見せる。中身は、出さない。DK-0094）。`seen` は、`sync` と同じ。 */
+  copyState(seen?: HaltSeen): CopyState {
+    return this.#guarded(() => {
+      const erasing = this.#erasing(Date.now(), seen);
+      const { settled, how, broken } = this.#mark.read();
+      return { shape: this.#sync.inspect(), devices: this.#devices.list().devices.length, erasing, heldSince: this.#hold.since(), erasedAt: this.#mark.erasedAt(), broken, last: settled === 0 ? null : { at: settled, outcome: how } };
+    });
+  }
+
+  /**
+   * 管理者が、この入れ物だけを、前の時点に戻す（DK-0094）。`floor` は、写しを消すと決めた時刻の記録（無ければ、null）。断るときと、
+   * 投げたときは、何も変わっていない。`at` を返したら、次に起きるときに、戻る（戻ったかは、起きてから、`#arrive` が決める）。
+   * 順：戻す先の印を引く → 「離れる」印を、入れ物に書く → 記録の入れ物に行を書く → 次に起きるときに戻る、と頼む → 戻す前へ戻る印を、行に足す。
+   * 「離れる」印を書いたあとは、どこで落ちても、`at` を返して、起き直す：頼みが、通ったかは、起き直さないと、分からない。
+   */
+  async rewindCopy(target: RewindTarget, floor: number | null, seen?: HaltSeen): Promise<RewindReply> {
+    if (this.#guarded(() => this.#erasing(Date.now(), seen)) !== null) return { refused: 'erasing' };
+    return this.#alone(async () => {
+      const store = this.ctx.id.toString();
+      const { storage } = this.ctx;
+      const rows = await within(copyRestoresOf(this.env, store), STEP_WAIT_MS);
+      const to = 'to' in target ? target.to : target.undo;
+      const erasedAt = this.#mark.erasedAt();
+      const refused = refusalOf(rows, to, laterOf(erasedAt, floor));
+      if (refused !== null) return { refused };
+      const before = 'undo' in target ? (wentBack(rows).find((row) => row.at === target.undo)?.undo ?? null) : await within(storage.getBookmarkForTime(to), STEP_WAIT_MS);
+      if (before === null) return { refused: 'gone' };
+      const mark = this.#mark.read();
+      // 前に使った番号より、必ず大きくする（時計が、前に戻っても）。
+      const at = Math.max(Date.now(), mark.settled + 1, (mark.leaving ?? 0) + 1, (rows[0]?.at ?? 0) + 1);
+      this.#mark.leave(at);
+      this.#armed = true;
+      try {
+        // 「離れる」印が、確かに残ってから、記録の入れ物に書く。
+        await within(storage.sync(), STEP_WAIT_MS);
+        await within(startCopyRestore(this.env, store, { at, to, erasedAt }), STEP_WAIT_MS);
+        const undo = await within(storage.onNextSessionRestoreBookmark(before), STEP_WAIT_MS);
+        await within(undoOfCopyRestore(this.env, store, at, undo), STEP_WAIT_MS);
+      } catch (error) {
+        reportFailure(error, 'user store failed');
+      }
+      return { at };
     });
   }
 
@@ -204,8 +335,10 @@ export class UserStore extends DurableObject<StoreEnv> {
   async wipe(): Promise<void> {
     // 印は、消す前と、消し終えたあとの、両方で立てる：待っているあいだに挟まった呼び出しが、消える前の表を見て、印を下ろしても、
     // 次の呼び出しが、表を確かめ直す（表があれば、作り直しは、何もしない）。
-    this.#wiped = true;
+    // 前の時点に戻す途中なら、消さずに、投げる（消しても、起きたときに、戻る）。次の回が、また試す。
     try {
+      this.#still();
+      this.#wiped = true;
       await this.ctx.storage.deleteAll();
     } catch (error) {
       reportFailure(error, 'user store failed');
@@ -229,7 +362,8 @@ export class UserStore extends DurableObject<StoreEnv> {
 
   /**
    * 期限の来た予約があれば、写しと、つないだ端末の一覧と、予約を、1回の書き込みで消して、目覚ましを外す。
-   * 返すのは、まだ消していない予約（無ければ・いま消したなら、null）。消すのは、ここだけ（目覚ましも、どの口も、ここを通る）。
+   * 返すのは、まだ消していない予約（無ければ・いま消したなら、null）。期限で消すのは、ここだけ（目覚ましも、どの口も、ここを通る。
+   * ほかに消すのは、前の時点に戻って、写しを消す前に着いたとき〔`#landed`〕だけ）。
    * この入れ物に渡された値が、本人が取り消すのに通る道の、どれかを止める値なら（`#halted`）、期限が来ていても、消さない。消す時刻を、今から
    * `ERASE_WAIT_MS` あとより前にならないように、後ろへずらす（期限の前に見たときも。止めが解けてから、取り消せる間を、残すため）。
    * 呼ぶ側が、止まっているのを見た、と渡したとき（`seen.halted` が true）も、同じに、消さずに、ずらす
@@ -240,7 +374,7 @@ export class UserStore extends DurableObject<StoreEnv> {
     if (pending === null) return null;
     if (seen?.halted === true || this.#halted()) return this.#erasure.postpone(now + ERASE_WAIT_MS);
     if (now < pending.dueAt) return pending;
-    this.#erasure.erase();
+    this.#eraseNow(now);
     void this.ctx.storage.deleteAlarm();
     return null;
   }
@@ -259,8 +393,34 @@ export class UserStore extends DurableObject<StoreEnv> {
     return pending;
   }
 
+  /**
+   * 待つ所のある仕事を、ほかの呼び出しを待たせて、行う。中で落ちたら、`#guarded` と同じに、投げる（実行環境の口の中では、投げない：
+   * 投げると、入れ物ごと、作り直される）。
+   */
+  async #alone<T>(run: () => Promise<T>): Promise<T> {
+    const done = await this.ctx.blockConcurrencyWhile(async (): Promise<{ readonly value: T } | { readonly error: unknown }> => {
+      try {
+        return { value: await run() };
+      } catch (error) {
+        return { error };
+      }
+    });
+    if ('value' in done) return done.value;
+    reportFailure(done.error, 'user store failed');
+    throw sealed(done.error);
+  }
+
+  /** 前の時点に戻す支度を始めたあとなら、起き直す（この呼び出しは、落ちる。次の呼び出しは、起き直した入れ物に届く）。 */
+  #still(): void {
+    if (!this.#armed) return;
+    this.ctx.abort('user store restarts');
+    // 起き直すのを待つあいだに、続きを、動かさない。
+    throw new Error('user store restarts');
+  }
+
   /** 入れ物ごと消したあとなら、表を、作り直す（動き始めたときと、同じ）。どの口も、先に、ここを通る。 */
   #ready(): void {
+    this.#still();
     if (!this.#wiped) return;
     migrate(this.ctx.storage);
     this.#wiped = false;

@@ -34,6 +34,9 @@ const ERASE = '/api/admin/sync/copy/erase';
 const KEEP = '/api/admin/sync/copy/keep';
 const HOLD = '/api/admin/sync/hold';
 const RELEASE = '/api/admin/sync/release';
+/** 前の時点に戻すための、2つの道（ほかの試験は、api-copy-restore.test.ts）。 */
+const LOOK = '/api/admin/sync/copy/look';
+const RESTORE = '/api/admin/sync/copy/restore';
 /** 本人の道。 */
 const OWN_LIST = '/api/sync/devices';
 const OWN_LINK = '/api/sync/devices/link';
@@ -99,6 +102,14 @@ function watching(rest: Bindings = {}) {
         releaseSync: (seen) => {
           note('release', seen);
           return stub.releaseSync(seen);
+        },
+        copyState: (seen) => {
+          note('state', seen);
+          return stub.copyState(seen);
+        },
+        rewindCopy: (target, floor, seen) => {
+          note('rewind', seen);
+          return stub.rewindCopy(target, floor, seen);
         },
         wipe: () => {
           called.push('wipe');
@@ -361,7 +372,7 @@ describe('写しを消す予約を、置く・取り消す（POST /api/admin/syn
     expect(erasing.requestedAt).toBeGreaterThanOrEqual(before);
     expect(erasing.requestedAt).toBeLessThanOrEqual(after);
     expect(erasing.dueAt - erasing.requestedAt).toBe(ERASE_WAIT_MS);
-    expect(called).toStrictEqual(['erase halted=false']);
+    expect(called).toStrictEqual(['list halted=false', 'erase halted=false']);
     expect(points).toStrictEqual([{ indexes: ['admin'], blobs: ['ok', '200'], doubles: [expect.any(Number)] }]);
     expect(await logged()).toStrictEqual([row('copy-erase', ids.one)]);
     // 本人には、自分で置いた予約と、同じに見える。
@@ -671,7 +682,21 @@ describe('止める切り替え（DK-0065）', () => {
       now = await past();
       due = now + ERASE_WAIT_MS;
       expect(await okOf(await ask(stopped.env, ERASE, ids.one))).toStrictEqual({ erasing: { requestedAt: erasing.requestedAt, dueAt: due } });
-      expect(stopped.called).toStrictEqual(['erase halted=true']);
+      expect(stopped.called).toStrictEqual(['list halted=true', 'erase halted=true']);
+      expect(await insideOf(store)).toStrictEqual(reserved(due));
+
+      // 写しの様子を見る。
+      now = await past();
+      due = now + ERASE_WAIT_MS;
+      expect(await okOf(await post(stopped.env, tokens.admin, LOOK, { accountId: ids.one }))).toMatchObject({ copy: { devices: 1, erasing: { dueAt: due } } });
+      expect(stopped.called).toStrictEqual(['state halted=true']);
+      expect(await insideOf(store)).toStrictEqual(reserved(due));
+
+      // 前の時点に戻す（予約があるので、断る）。
+      now = await past();
+      due = now + ERASE_WAIT_MS;
+      expect(await okOf(await post(stopped.env, tokens.admin, RESTORE, { accountId: ids.one, to: now - 1 }))).toStrictEqual({ restored: { refused: 'erasing' } });
+      expect(stopped.called).toStrictEqual(['rewind halted=true']);
       expect(await insideOf(store)).toStrictEqual(reserved(due));
 
       // 取り消す（取り消せる）。写しも、つないだ端末も、そのまま。
@@ -681,7 +706,7 @@ describe('止める切り替え（DK-0065）', () => {
       expect(await insideOf(store)).toStrictEqual({ ...kept, erasure: [] });
       // 解けたあと、同じ端末が、続きから、同期できる。
       expect((await exchange(open, tokens.one, device)).response).toMatchObject({ status: 'ok', cursor: 1 });
-      expect(await logged()).toStrictEqual([row('copy-erase', ids.one), row('device-unlink', ids.one), row('copy-erase', ids.one), row('copy-keep', ids.one)]);
+      expect(await logged()).toStrictEqual([row('copy-erase', ids.one), row('device-unlink', ids.one), row('copy-erase', ids.one), row('copy-restore', ids.one), row('copy-keep', ids.one)]);
     },
     HEAVY_MS,
   );
@@ -730,7 +755,7 @@ describe('止める切り替え（DK-0065）', () => {
     await check(env);
     called.length = 0;
     for (const path of [DEVICES, UNLINK, ERASE]) expect((await ask(env, path, ids.one)).status, path).toBe(200);
-    expect(called).toStrictEqual(['list halted=false', 'unlink device-9 halted=false', 'erase halted=false']);
+    expect(called).toStrictEqual(['list halted=false', 'unlink device-9 halted=false', 'list halted=false', 'erase halted=false']);
     expect(await insideOf(store)).toStrictEqual({ ledger: 1, groups: 1, devices: 1, erasure: [{ id: 1, requested_at: erasing.requestedAt, due_at: erasing.dueAt + 1 + ERASE_WAIT_MS }] });
     expect(await okOf(await ask(env, KEEP, ids.one))).toStrictEqual({ kept: true });
     await halting(store, undefined);
@@ -786,7 +811,7 @@ describe('履歴と、入れ物を書く順・落ちたとき', () => {
       seen.push(await logged());
       throw new Error(SECRET);
     };
-    const stub: UserStoreStub = { sync: fail, linkDevice: fail, unlinkDevice: fail, listDevices: fail, eraseCopy: fail, keepCopy: fail, holdSync: fail, releaseSync: fail, wipe: fail };
+    const stub: UserStoreStub = { sync: fail, linkDevice: fail, unlinkDevice: fail, listDevices: fail, eraseCopy: fail, keepCopy: fail, holdSync: fail, releaseSync: fail, copyState: fail, rewindCopy: fail, wipe: fail };
     const USER: UserStores = { idFromName: (name) => name, get: () => stub };
     return { seen, USER };
   }

@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:test';
-import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createAccount } from '../login/accounts.ts';
 import type { Admin, AdminLogin } from '../login/admin.ts';
 import { checkedAdmin } from '../login/fake-admin.ts';
@@ -10,7 +10,7 @@ import { reapplyCuts } from '../recovery/reapply.ts';
 import { restoreBackup } from '../recovery/restore.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { grant, invite, refuse, revoke, uninvite } from './admission.ts';
-import { eraseCopyOf, holdSyncOf, keepCopyOf, releaseSyncOf, unlinkDeviceOf } from './copies.ts';
+import { eraseCopyOf, holdSyncOf, keepCopyOf, releaseSyncOf, rewindCopyOf, unlinkDeviceOf } from './copies.ts';
 import { ADMIN_ACTIONS, forgetNumbers, LIST_MAX, listLog, LOG_NUMBER_KEEP_MS } from './log.ts';
 import { lift, signOut, suspend } from './measures.ts';
 import { cancelWithdrawalOf } from './withdrawals.ts';
@@ -45,8 +45,8 @@ beforeEach(async () => {
   await db.prepare(`DELETE FROM admin_log`).run();
 });
 
-test('履歴に残す操作の名前は、16（足したら、ここで見える。前からある名前は、変えない）', () => {
-  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore']);
+test('履歴に残す操作の名前は、17（足したら、ここで見える。前からある名前は、変えない）', () => {
+  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore']);
 });
 
 describe('入室の操作（DK-0073）が、履歴に入れる行', () => {
@@ -141,10 +141,14 @@ describe('履歴を読む（listLog）', () => {
     // 写しから戻した（DK-0091）。写しに無い、写したあとの行は、無くなる。
     await takeBackup(halted, BY, NOW + 16);
     expect(await restoreBackup(halted, BY, { takenAt: NOW + 16, anyway: false }, NOW + 17)).toMatchObject({ at: NOW + 18 });
+    // 相手の写しを、前の時点に戻した（DK-0094）。手元の実行環境では、入れ物で落ちて、行だけが残る。
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await expect((async () => rewindCopyOf(env, db, checked, one, { to: NOW + 18 }, NOW + 19))()).rejects.toThrow('failed');
     const listed = await listLog(db, BY);
-    expect(listed.total).toBe(16);
+    expect(listed.total).toBe(17);
     expect(listed.entries.map((entry) => entry.id)).toStrictEqual(listed.entries.map((entry) => entry.id).sort((a, b) => b - a));
     expect(listed.entries.map(({ id: _id, ...rest }) => rest)).toStrictEqual([
+      { at: NOW + 19, actor: 'acc-admin', action: 'copy-restore', accountId: one, discordId: null, endsAt: null },
       { at: NOW + 18, actor: 'acc-admin', action: 'recovery-restore', accountId: null, discordId: null, endsAt: null },
       { at: NOW + 15, actor: 'acc-admin', action: 'recovery-apply', accountId: null, discordId: null, endsAt: null },
       { at: NOW + 14, actor: 'acc-admin', action: 'withdrawal-cancel', accountId: one, discordId: null, endsAt: null },
