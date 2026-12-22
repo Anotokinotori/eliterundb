@@ -149,6 +149,20 @@ describe('落ちた・答えが返らなかったとき', () => {
     await expect(from(NOW, NOW + 2 * DAY, { BACKUPS })).rejects.toThrow('another database');
   });
 
+  test('支度のあいだに、時刻で動く処理が、印を先へ進めても、戻したあとは、戻ったままに見えない', async () => {
+    await twoCopies();
+    const now = NOW + 2 * DAY;
+    const real = watchedBackups(env.BACKUPS).get('' as never);
+    const take = async (time: number) => {
+      const taken = await real.take(time);
+      await runScheduled(HALTED, now + 3000);
+      return taken;
+    };
+    expect(await from(NOW, now, { BACKUPS: { idFromName: (name: string) => name, get: () => ({ ...real, take }) } })).toMatchObject({ takenAt: NOW });
+    expect(await lookAt(HALTED, BY, undefined, now + HOUR)).toMatchObject({ standing: 'level', pulseAt: now + 3001 });
+    await runScheduled(OPEN, now + HOUR);
+  });
+
   test('重なって呼んでも、戻るのは、写しのとおりの姿（あとのほうは、落ちるか、続けて戻す）', async () => {
     quiet();
     await twoCopies();
@@ -266,8 +280,10 @@ describe('見る（lookAt）', () => {
     expect(look).toMatchObject({ halted: false, standing: 'level', pulseAt: NOW + DAY, restores: [], late: false, differences: null });
     expect(look.tables).toContainEqual({ name: 'accounts', rows: 4 });
     expect(look.backups).toMatchObject([{ takenAt: NOW + DAY, byHand: true, usable: true, discarded: false }, { takenAt: NOW, byHand: false, usable: true, discarded: false }]);
+    // 写しより後に入った人・取り消した人は、違いに数えない（compare.ts）。
+    await db.prepare(`DELETE FROM accounts WHERE id = 'a'`).run();
     const against = await lookAt(OPEN, BY, NOW, NOW + 2 * DAY);
-    expect(against.differences).toMatchObject({ takenAt: NOW, accounts: { backTotal: 2 }, members: { gone: [{ accountId: 'b', discordId: 'discord-b' }], backTotal: 2 } });
+    expect(against.differences).toMatchObject({ takenAt: NOW, accounts: { gone: [{ accountId: 'a', discordId: 'discord-a' }], backTotal: 0 }, members: { goneTotal: 1, backTotal: 0 } });
     expect((await lookAt(OPEN, BY, NOW + 1, NOW + 2 * DAY)).differences).toBeNull();
   });
 
@@ -283,6 +299,17 @@ describe('見る（lookAt）', () => {
     await prepareRollback(HALTED, BY, now + HOUR + 1, now + 2 * HOUR);
     await restore(db, then);
     expect(await lookAt(HALTED, BY, undefined, now + 3 * HOUR)).toMatchObject({ standing: 'back', differences: { takenAt: now + 2 * HOUR, accounts: { goneTotal: 0 } } });
+  });
+
+  test('開けたあとに取った写しは、相手にしない（戻す前の写しのまま）。そのあとに切った人・入った人は、違いに出ない', async () => {
+    await twoCopies();
+    const now = NOW + 2 * DAY;
+    await from(NOW, now);
+    const { differences } = await lookAt(HALTED, BY, undefined, now + 1);
+    await suspend(OPEN, db, BY, 'discord-a', null, now + HOUR);
+    await join('e', now + HOUR);
+    expect(await takeNow(OPEN, BY, now + 2 * HOUR)).toStrictEqual({ takenAt: now + 2 * HOUR });
+    expect((await lookAt(OPEN, BY, undefined, now + 3 * HOUR)).differences).toStrictEqual(differences);
   });
 
   test('中身を失っていても、答える。記録の入れ物・写しの入れ物が読めなければ、投げる', async () => {

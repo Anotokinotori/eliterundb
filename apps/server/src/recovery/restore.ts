@@ -114,8 +114,8 @@ export async function restoreBackup(env: RestoreBindings | undefined, by: Admin,
   const prepared = standing === 'level' ? await readyFor(env, db, by, now) : null;
   if (prepared !== null && (!prepared.noted || prepared.before === null) && !anyway) return { refused: 'unready' };
   const [cuts, pulse] = [await within(listCuts(env), ASK_WAIT_MS), await readPulse(db)];
-  // 戻した時刻は、覚えている印と、支度の写しより、必ずあとにする。
-  const at = Math.max(now, seen.at ?? 0) + 1;
+  // 戻した時刻は、覚えている印・共有のデータの印（支度のあいだに、時刻で動く処理が進めることがある）・支度の写しより、必ずあとにする。
+  const at = Math.max(now, seen.at ?? 0, pulse?.at ?? 0) + 1;
   const done = await restoreShared(env, takenAt, { cuts, restores: seen.restores, by: by.account, at, pulseAt: pulse?.at ?? null }, now);
   if ('refused' in done) return done;
   // 入れ物が書いた先が、ここから見える共有のデータと、同じか（縛りを付け替えたすぐあとは、入れ物だけが、前のものを見ていることがある）。

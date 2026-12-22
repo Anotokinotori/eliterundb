@@ -24,6 +24,13 @@
   const DISCORD = 'https://discord.com';
   const AGAIN = 'もう1度、この文を貼って、入り直してください。';
 
+  // 同じページに、もう1度貼ったら、前に貼った分は、もう待たない（残すと、1回押すたびに、両方が動く）。
+  document.recoveryConsole?.abort();
+  const here = new AbortController();
+  document.recoveryConsole = here;
+  /** ページが、1回、押されたら、`work` を行う。 */
+  const onPress = (work) => document.addEventListener('click', () => work().catch(failed), { once: true, signal: here.signal });
+
   /** 断りの訳。 */
   const REFUSED = {
     back: '共有のデータが、前の時点に戻ったままです。先に「当て直す」をします。',
@@ -70,6 +77,7 @@
     if (seen.standing === 'back') console.error(`共有のデータ：前の時点（${when(seen.pulseAt)} から1時間のあいだの、どこか）に、戻ったままです。まだ、当て直していません。`);
     else if (seen.standing === 'lost') console.error('共有のデータ：中身が、ありません（空か、古すぎる時点に戻っています）。写しから戻します。');
     else console.log('共有のデータ：戻ったままでは、ありません。');
+    if (seen.standing === 'level' && seen.pulseAt !== null) console.log(`共有のデータの印：${when(seen.pulseAt)}（時刻で動く処理が、1時間ごとに進めます。2時間より古ければ、動いていません）`);
     console.log(`今の行の数：${rowsOf(seen.tables)}`);
     console.log(seen.restores.length === 0 ? 'これまでの復元：ありません' : `これまでの復元：${seen.restores.map((one) => `${when(one.to)} の様子へ、${when(one.at)} に戻した（${one.opened ? '開けたあと' : 'まだ、開けていない'}）`).join('／')}`);
     if (seen.late) console.error('写し：1週間より前のものしか、ありません（取れていません）。');
@@ -160,9 +168,11 @@
     if (seen === null) return;
     if (seen.standing !== 'level') return console.error('先に、戻すのを、終わらせます。');
     if (seen.differences === null) return console.log('比べるものが、ありません。直すことは、ありません。');
-    const { members, suspensions, withdrawals, invitations } = seen.differences;
+    const { accounts, members, suspensions, withdrawals, invitations } = seen.differences;
+    // アカウントごと、いなくなった人は、通せない。
+    const left = new Set(accounts.gone.map(({ accountId }) => accountId));
     const TASKS = [
-      ...members.gone.flatMap(({ accountId, discordId }) => (accountId === null ? [] : [[`入室の許可が、無くなっています。もう1度、通しますか。\nアカウント ${accountId}\nDiscord ${discordId}`, 'applications/grant', { accountId }, 'granted']])),
+      ...members.gone.flatMap(({ accountId, discordId }) => (accountId === null || left.has(accountId) ? [] : [[`入室の許可が、無くなっています。もう1度、通しますか。\nアカウント ${accountId}\nDiscord ${discordId}`, 'applications/grant', { accountId }, 'granted']])),
       ...suspensions.back.flatMap(({ discordId }) => (discordId === null ? [] : [[`外したはずの、利用の停止が、戻っています。もう1度、外しますか。\nDiscord ${discordId}`, 'suspensions/remove', { discordId }, 'lifted']])),
       ...withdrawals.back.flatMap(({ accountId, discordId }) => (accountId === null ? [] : [[`取り消したはずの、退会の予約が、戻っています。もう1度、取り消しますか（このままだと、7日たつと、消えます）。\nアカウント ${accountId}\nDiscord ${discordId}`, 'withdrawals/cancel', { accountId }, 'cancelled']])),
       ...invitations.gone.flatMap(({ discordId }) => (discordId === null ? [] : [[`通す人の控えが、無くなっています。もう1度、入れますか。\nDiscord ${discordId}`, 'invitations/add', { discordId }, 'added']])),
@@ -204,7 +214,7 @@
     if (chosen === undefined) console.error('その番号は、ありません。');
     else await chosen[1]().catch(lost);
     console.log('続けるときは、ページのどこかを、1回、押してください。');
-    document.addEventListener('click', () => menu().catch(failed), { once: true });
+    onPress(menu);
   }
   // 要求の答えが、返らなかった：サーバーの側で、済んでいることがある。
   const lost = (error) => console.error(`答えが、返りませんでした（${error instanceof Error ? error.message : 'エラー'}）。済んでいることが、あります。1分待って、「見る」で、今の様子（これまでの復元）を見ます。同じことを、もう1度して、よいです。`);
@@ -235,12 +245,13 @@
   async function begin() {
     const session = await call('GET', '/api/session');
     if (session.status === 401) return signIn();
+    if (session.status === 503) return console.error(`サイトの全部が、止まっています（${nameOf(session)}）。止める値（HALT）が、all か、書きまちがいです。site だけに直してから（手順の、止める段）、もう1度、貼ってください。`);
     if (session.status !== 200) return console.error(`ログインの今を、読めませんでした（${nameOf(session)}）。サイトのアドレスの後ろに /api/health/data を付けて開き、ok と出るかを見てから、もう1度、貼ってください。`);
     const begun = await call('POST', '/api/admin/passkey/challenge');
     if (begun.status !== 200) return console.error(`管理の確かめを、始められませんでした（${nameOf(begun)}）。not-admin なら、管理者でない Discord のアカウントで、ログインしています。`);
     const { challenge, rpId, credentialIds, userVerification, timeoutMs } = begun.body;
     const options = { publicKey: { challenge: bytes(challenge), rpId, allowCredentials: credentialIds.map((id) => ({ type: 'public-key', id: bytes(id) })), userVerification, timeout: timeoutMs } };
-    document.addEventListener('click', () => finish(options).catch(failed), { once: true });
+    onPress(() => finish(options));
     console.log('ページのどこかを、1回、押してください。');
   }
   const failed = (error) => console.error(`最後まで、進められませんでした：${error instanceof Error ? error.message : 'エラー'}。${AGAIN}`);

@@ -41,6 +41,10 @@ describe('足し直す人（peopleOf）', () => {
 
 describe('違いの一覧（differencesOf）', () => {
   const none = { gone: [], goneTotal: 0, back: [], backTotal: 0 };
+  const SAME = { accounts: none, members: none, applications: none, invitations: none, suspensions: none, withdrawals: none, logGone: 0 };
+  const NOW = { takenAt: AFTER, at: AFTER };
+  const who = (accountId: string) => ({ accountId, discordId: `d-${accountId}` });
+  const change = (gone: readonly unknown[], back: readonly unknown[]) => ({ gone, goneTotal: gone.length, back, backTotal: back.length });
 
   test('いなくなった・戻ってきた、を、表ごとに。同じなら、どれも空', () => {
     const before = copy({
@@ -59,9 +63,7 @@ describe('違いの一覧（differencesOf）', () => {
       // 番号は同じでも、別の行。
       admin_log: [{ id: 1, at: 1, action: 'grant' }, { id: 2, at: 9, action: 'recovery-apply' }],
     });
-    const who = (accountId: string) => ({ accountId, discordId: `d-${accountId}` });
-    const change = (gone: readonly unknown[], back: readonly unknown[]) => ({ gone, goneTotal: gone.length, back, backTotal: back.length });
-    expect(differencesOf(before, now, AFTER)).toStrictEqual({
+    expect(differencesOf(before, now, NOW)).toStrictEqual({
       accounts: change([who('c')], [who('x')]),
       members: change([who('a')], [who('x')]),
       applications: change([who('c')], []),
@@ -70,12 +72,53 @@ describe('違いの一覧（differencesOf）', () => {
       withdrawals: change([who('a')], [who('b')]),
       logGone: 1,
     });
-    expect(differencesOf(before, before, AFTER)).toStrictEqual({ accounts: none, members: none, applications: none, invitations: none, suspensions: none, withdrawals: none, logGone: 0 });
+    expect(differencesOf(before, before, NOW)).toStrictEqual(SAME);
+  });
+
+  test('写しより後の、ふつうの操作は、数えない：新しい人・申請・控え・止め・退会の予約と、管理者が取り消した入室・外した控え。写しの時刻までのものは、数える', () => {
+    // `late`：前からいて、あとで入室した人。`lost`：取り消しでなく、入室が無くなった人（ほかの操作の行は、ある）。
+    const before = copy({ accounts: [account('cut', 1, 1), account('stay', 1, 1), account('late', 1), account('lost', 1, 1)], invitations: [{ discord_id: 'off', invited_at: 1 }] });
+    const nowWith = (time: number) =>
+      copy({
+        accounts: [account('cut', 1), account('stay', 1, 1), account('new', time, time), account('late', 1, time), account('lost', 1)],
+        applications: [{ account_id: 'cut', applied_at: time }],
+        invitations: [{ discord_id: 'on', invited_at: time }],
+        suspensions: [{ discord_id: 's', suspended_at: time, ends_at: null }],
+        withdrawals: [{ account_id: 'stay', requested_at: time, erasing_at: null }],
+        admin_log: [
+          { id: 1, at: time, action: 'revoke', account_id: 'cut', discord_id: null },
+          { id: 2, at: time, action: 'uninvite', account_id: null, discord_id: 'off' },
+          { id: 3, at: time, action: 'grant', account_id: 'lost', discord_id: null },
+        ],
+      });
+    expect(differencesOf(before, nowWith(AFTER + 1), { takenAt: AFTER, at: AFTER + DAY })).toStrictEqual({ ...SAME, members: change([who('lost')], []) });
+    const of = (discordId: string) => ({ accountId: null, discordId });
+    expect(differencesOf(before, nowWith(AFTER), { takenAt: AFTER, at: AFTER + DAY })).toStrictEqual({
+      accounts: change([], [who('new')]),
+      members: change([who('cut'), who('lost')], [who('new'), who('late')]),
+      applications: change([], [who('cut')]),
+      invitations: change([of('off')], [of('on')]),
+      suspensions: change([], [of('s')]),
+      withdrawals: change([], [who('stay')]),
+      logGone: 0,
+    });
+  });
+
+  test('入室して、控えが要らなくなった人は、無くなった控えに、数えない', () => {
+    const before = copy({ accounts: [account('a', 1), account('b', 1)], invitations: [{ discord_id: 'd-a', invited_at: 1 }, { discord_id: 'd-b', invited_at: 1 }] });
+    const now = copy({ accounts: [account('a', 1, 1), account('b', 1)] });
+    expect(differencesOf(before, now, NOW).invitations).toStrictEqual(change([{ accountId: null, discordId: 'd-b' }], []));
+  });
+
+  test('消し始めた人は、退会の予約に、数えない', () => {
+    const before = copy({ accounts: [account('a', 1)] });
+    const now = copy({ accounts: [account('a', 1)], withdrawals: [{ account_id: 'a', requested_at: 1, erasing_at: 2 }] });
+    expect(differencesOf(before, now, NOW)).toStrictEqual(SAME);
   });
 
   test(`並べるのは、${WHO_MAX} 件まで。数は、全部`, () => {
     const many = copy({ accounts: Array.from({ length: WHO_MAX + 5 }, (_, i) => account(`a${i}`, 1)) });
-    const { accounts } = differencesOf(many, copy({ accounts: [] }), AFTER);
+    const { accounts } = differencesOf(many, copy({ accounts: [] }), NOW);
     expect([accounts.gone.length, accounts.goneTotal]).toStrictEqual([WHO_MAX, WHO_MAX + 5]);
   });
 });

@@ -49,13 +49,24 @@ async function run({ answers = {}, typed = [], agreed = [], session = 200, login
   };
   const buffer = new Uint8Array([1, 2]).buffer;
   const navigator = { credentials: { get: async () => ({ rawId: buffer, response: { clientDataJSON: buffer, authenticatorData: buffer, signature: buffer } }) } };
-  const document = { addEventListener: (event, handler, how) => void seen.listeners.push({ event, handler, how }) };
+  const document = {
+    addEventListener: (event, handler, { signal, ...how }) => {
+      if (signal.aborted) return;
+      const waiting = { event, handler, how };
+      seen.listeners.push(waiting);
+      signal.addEventListener('abort', () => void seen.listeners.splice(seen.listeners.indexOf(waiting), 1));
+    },
+  };
   const console = { log: (line) => void seen.lines.push(line), error: (line) => void (seen.lines.push(line), seen.errors.push(line)) };
   const location = { assign: (to) => void seen.moved.push(to) };
   const prompt = (message) => (seen.prompts.push(message), typed.length === 0 ? null : typed.shift());
   const confirm = (message) => (seen.confirms.push(message), agreed.length === 0 ? false : agreed.shift());
-  new Function('navigator', 'location', 'document', 'console', 'fetch', 'prompt', 'confirm', 'isSecureContext', 'PublicKeyCredential', SOURCE)(navigator, location, document, console, fetch, prompt, confirm, true, class {});
-  await settle();
+  /** 文を、同じページに、貼る。 */
+  const paste = async () => {
+    new Function('navigator', 'location', 'document', 'console', 'fetch', 'prompt', 'confirm', 'isSecureContext', 'PublicKeyCredential', SOURCE)(navigator, location, document, console, fetch, prompt, confirm, true, class {});
+    await settle();
+  };
+  await paste();
   const press = async () => {
     const waiting = seen.listeners.shift();
     assert.ok(waiting !== undefined, '押されるのを、待っていない');
@@ -65,7 +76,7 @@ async function run({ answers = {}, typed = [], agreed = [], session = 200, login
   };
   if (enter) await press();
   const admin = () => seen.calls.filter(([route]) => !/session|passkey|login/.test(route)).map(([route, body]) => [route.replace('POST /api/admin/', ''), body]);
-  return { seen, press, admin };
+  return { seen, paste, press, admin };
 }
 
 test('貼る → 押す → 管理の確かめ → することを聞く。番号を入れないで終われば、管理の操作の道は、呼ばない', async () => {
@@ -84,6 +95,15 @@ test('無い番号では、何も呼ばずに、もう1度、聞く。全角の�
   assert.deepEqual(admin(), [['recovery/look', {}]]);
 });
 
+test('同じページに、もう1度貼ると、前に貼った分は、もう待たない（1回押して、聞かれるのは、1回）', async () => {
+  const { seen, paste, press } = await run({ typed: ['9'] });
+  assert.deepEqual([seen.listeners.length, seen.prompts.length], [1, 1]);
+  await paste();
+  assert.equal(seen.listeners.length, 1);
+  await press();
+  assert.deepEqual([seen.listeners.length, seen.prompts.length], [0, 2]);
+});
+
 test('見る：止めているか・戻ったままか・これまでの復元・写しの一覧（選べるか）・行の数を、読める言葉で出す', async () => {
   const restores = [{ to: T, at: T + 5 * HOUR, opened: true }];
   const backups = [backup(T + 2 * HOUR, { byHand: true }), backup(T + HOUR, { discarded: true }), backup(T, { usable: false, whole: false, tables: [] })];
@@ -91,6 +111,7 @@ test('見る：止めているか・戻ったままか・これまでの復元�
   assert.deepEqual(seen.lines.slice(1), [
     'サイト：止めています',
     '共有のデータ：戻ったままでは、ありません。',
+    `共有のデータの印：${when(T)}（時刻で動く処理が、1時間ごとに進めます。2時間より古ければ、動いていません）`,
     '今の行の数：アカウント 4・操作の履歴 2',
     `これまでの復元：${when(T)} の様子へ、${when(T + 5 * HOUR)} に戻した（開けたあと）`,
     `写し 1：${when(T + 2 * HOUR)}（手で取った）選べる。アカウント 3`,
@@ -194,7 +215,9 @@ test('違いを見て、直す：入室の許可が無くなった人・停止�
   assert.deepEqual(admin().slice(1), [['applications/grant', { accountId: 'acc-7' }], ['suspensions/remove', { discordId: '88' }], ['withdrawals/cancel', { accountId: 'acc-9' }], ['invitations/add', { discordId: '90' }]]);
   assert.ok(seen.lines.includes('5 件のうち、3 件を、直しました。'));
   assert.equal(seen.errors.length, 1);
-  for (const look of [{ ...LOOK, standing: 'back', differences }, { ...LOOK, differences: SAME }, LOOK]) assert.equal((await run({ typed: ['5'], agreed: [true, true, true], answers: { look: [look] } })).seen.confirms.length, 0);
+  // アカウントごと、いなくなった人は、通せないので、聞かない。
+  const left = { ...SAME, accounts: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77' }], goneTotal: 1 }, members: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77' }], goneTotal: 1 } };
+  for (const look of [{ ...LOOK, standing: 'back', differences }, { ...LOOK, differences: left }, { ...LOOK, differences: SAME }, LOOK]) assert.equal((await run({ typed: ['5'], agreed: [true, true, true], answers: { look: [look] } })).seen.confirms.length, 0);
 });
 
 test('今すぐ写しを取る：取った時刻か、断られた訳を出す（本文は、送らない）', async () => {
@@ -230,6 +253,8 @@ test('ログインしていなければ、入口の鍵を聞いて、Discord へ
     const { seen } = await run({ ...options, enter: false });
     assert.deepEqual([seen.errors.length, seen.listeners.length], [1, 0]);
   }
+  // ログインの道まで止まっているのは、止める値が、広すぎるとき（アカウントの替えには、導かない）。
+  assert.match((await run({ session: 503, enter: false })).seen.errors[0], /HALT.*site だけに直して/);
   const denied = await run({ verify: 403 });
   assert.deepEqual([denied.seen.errors.length, denied.seen.prompts.length], [1, 0]);
 });

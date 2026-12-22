@@ -118,7 +118,7 @@ export class BackupStore extends DurableObject<Cloudflare.Env> {
       for (const row of rows) {
         const copy = await this.#read(row);
         if (copy === null) continue;
-        differences = { takenAt: row.taken_at, ...differencesOf(copy, present, now) };
+        differences = { takenAt: row.taken_at, ...differencesOf(copy, present, { takenAt: row.taken_at, at: now }) };
         break;
       }
       return { tables: present.tables.map(({ name, rows: all }) => ({ name, rows: all.length })), differences };
