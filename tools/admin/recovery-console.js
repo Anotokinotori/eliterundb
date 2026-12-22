@@ -83,7 +83,10 @@
     if (seen.late) console.error('写し：1週間より前のものしか、ありません（取れていません）。');
     seen.backups.forEach((one, i) => console.log(`写し ${i + 1}：${when(one.takenAt)}（${one.byHand ? '手で取った' : '週ごと'}）${one.discarded ? '選べない（前の復元で、捨てた期間）' : one.usable ? '選べる' : '選べない（古いか、壊れている）'}。${rowsOf(one.tables)}`));
     if (seen.backups.length === 0) console.error('写し：1つも、ありません。');
-    if (seen.differences === null) return seen;
+    if (seen.differences === null) {
+      if (seen.standing === 'back' || (seen.standing === 'level' && seen.restores[0]?.opened === false)) console.error('違い：戻す前の写しが、ありません（支度をせずに巻き戻したか、写せないまま進めたとき）。元に戻った分は、ここには、出ません。');
+      return seen;
+    }
     const { takenAt, logGone, ...changes } = seen.differences;
     console.log(`違い：${when(takenAt)} の写しと、今を、比べたもの`);
     const LABELS = { accounts: 'アカウント', members: '入室の許可', applications: '申請', invitations: '通す人の控え', suspensions: '利用の停止', withdrawals: '退会の予約' };
@@ -167,7 +170,8 @@
     const seen = await look();
     if (seen === null) return;
     if (seen.standing !== 'level') return console.error('先に、戻すのを、終わらせます。');
-    if (seen.differences === null) return console.log('比べるものが、ありません。直すことは、ありません。');
+    if (seen.differences === null && seen.restores.length === 0) return console.log('戻したことが、ありません。直すことは、ありません。');
+    if (seen.differences === null) return console.error('比べる写しが無いので、1人ずつは、聞けません。元に戻った分は、覚えている分を、管理者の操作で直します（手順の、開ける前に見る段）。');
     const { accounts, members, suspensions, withdrawals, invitations } = seen.differences;
     // アカウントごと、いなくなった人は、通せない。
     const left = new Set(accounts.gone.map(({ accountId }) => accountId));
@@ -233,7 +237,9 @@
 
   /** ページを押したあと：端末に、答えを作らせて、確かめを終わらせ、することを聞く。 */
   async function finish(options) {
-    const credential = await navigator.credentials.get(options).catch((error) => (error instanceof Error ? error : new Error('エラー')));
+    const credential = await navigator.credentials.get({ ...options, signal: here.signal }).catch((error) => (error instanceof Error ? error : new Error('エラー')));
+    // 待っているあいだに、貼り直されたら、黙ってやめる。
+    if (here.signal.aborted) return;
     if (credential === null || credential instanceof Error) return console.error(`端末が、答えを作りませんでした${credential === null ? '' : `：${credential.message}`}。${AGAIN}`);
     const { clientDataJSON, authenticatorData, signature } = credential.response;
     const verified = await call('POST', '/api/admin/passkey/verify', { id: text(credential.rawId), clientDataJSON: text(clientDataJSON), authenticatorData: text(authenticatorData), signature: text(signature) });

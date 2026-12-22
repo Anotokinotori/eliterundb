@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { revoke } from '../admin/admission.ts';
-import { suspend } from '../admin/measures.ts';
+import { lift, suspend } from '../admin/measures.ts';
 import type { Admin } from '../login/admin.ts';
 import { startSession } from '../login/session.ts';
 import { runScheduled } from '../scheduled.ts';
@@ -163,6 +163,15 @@ describe('落ちた・答えが返らなかったとき', () => {
     await runScheduled(OPEN, now + HOUR);
   });
 
+  test('外の印が、今の時計より先へ進んでいても（時計が、戻ったとき）、戻したあとは、戻ったままに見えない', async () => {
+    await twoCopies();
+    const then = await snapshot(db);
+    await runScheduled(OPEN, NOW + 5 * DAY);
+    await restore(db, then);
+    expect(await from(NOW, NOW + 3 * DAY)).toMatchObject({ takenAt: NOW, prepared: null });
+    expect(await lookAt(HALTED, BY, undefined, NOW + 3 * DAY + 1)).toMatchObject({ standing: 'level', pulseAt: NOW + 5 * DAY + 1 });
+  });
+
   test('重なって呼んでも、戻るのは、写しのとおりの姿（あとのほうは、落ちるか、続けて戻す）', async () => {
     quiet();
     await twoCopies();
@@ -250,6 +259,37 @@ describe('続けて戻す・捨てた期間（DK-0090）', () => {
   });
 });
 
+describe('巻き戻す前に、戻す（控えた印で）', () => {
+  test.each([['当て直す前', false], ['当て直したあと', true]])('%s：戻して、当て直せば、時刻を選び直せる。だれも、無くならない', async (_name, applied) => {
+    await twoCopies();
+    const [early, late, now] = [NOW + DAY + 2 * HOUR, NOW + DAY + 4 * HOUR, NOW + 2 * DAY];
+    await runScheduled(OPEN, early);
+    const atEarly = await snapshot(db);
+    await join('e', NOW + DAY + 3 * HOUR);
+    await runScheduled(OPEN, late);
+    const atLate = await snapshot(db);
+    await join('f', NOW + DAY + 5 * HOUR);
+    expect(await prepareRollback(HALTED, BY, early, now)).toStrictEqual({ noted: true, before: now });
+    const [before, all] = [await snapshot(db), await people()];
+    await restore(db, atEarly);
+    if (applied) expect(await reapplyCuts(HALTED, BY, false, now + HOUR)).toMatchObject({ returned: 2 });
+    await restore(db, before);
+    if (applied) {
+      // 当て直したことは、外の印が覚えている。当て直すまで、支度はできない。戻した先より後の写しは、無い（足し直す人も、いない）。
+      expect(await prepareRollback(HALTED, BY, late, now + 2 * HOUR)).toStrictEqual({ refused: 'back' });
+      expect(await reapplyCuts(HALTED, BY, false, now + 2 * HOUR)).toStrictEqual({ refused: 'no-copy' });
+    }
+    expect(await reapplyCuts(HALTED, BY, true, now + 2 * HOUR)).toMatchObject({ returned: null });
+    expect((await lookAt(HALTED, BY, undefined, now + 2 * HOUR)).standing).toBe('level');
+    expect(await people()).toStrictEqual(all);
+    expect(await prepareRollback(HALTED, BY, late, now + 3 * HOUR)).toStrictEqual({ noted: true, before: now + 3 * HOUR });
+    await restore(db, atLate);
+    expect(await reapplyCuts(HALTED, BY, false, now + 4 * HOUR)).toMatchObject({ returned: 1 });
+    expect(await people()).toStrictEqual({ ...all, f: false });
+    expect((await lookAt(HALTED, BY, undefined, now + 4 * HOUR)).differences).toMatchObject({ takenAt: now + 3 * HOUR, members: { gone: [{ accountId: 'f', discordId: 'discord-f' }], backTotal: 0 } });
+  });
+});
+
 describe('当て直さずに、開けたとき', () => {
   test('時刻で動く処理が、失敗し続け、だれも消さず、写しも取らない（予約は、後ろへずらす）。もう1度止めて、当て直せば、済む', async () => {
     const error = quiet();
@@ -310,6 +350,27 @@ describe('見る（lookAt）', () => {
     await join('e', now + HOUR);
     expect(await takeNow(OPEN, BY, now + 2 * HOUR)).toStrictEqual({ takenAt: now + 2 * HOUR });
     expect((await lookAt(OPEN, BY, undefined, now + 3 * HOUR)).differences).toStrictEqual(differences);
+  });
+
+  test('支度を飛ばして巻き戻したとき、戻した先より前の写しは、相手にしない（違いは、null）', async () => {
+    await twoCopies();
+    const then = await snapshot(db);
+    await runScheduled(OPEN, NOW + 2 * DAY);
+    await restore(db, then);
+    expect(await lookAt(HALTED, BY, undefined, NOW + 2 * DAY + 1)).toMatchObject({ standing: 'back', differences: null });
+    expect(await reapplyCuts(HALTED, BY, false, NOW + 2 * DAY + HOUR)).toStrictEqual({ refused: 'no-copy' });
+    await reapplyCuts(HALTED, BY, true, NOW + 2 * DAY + HOUR);
+    expect(await lookAt(HALTED, BY, undefined, NOW + 2 * DAY + 2 * HOUR)).toMatchObject({ standing: 'level', restores: [{ to: NOW + DAY }], differences: null });
+  });
+
+  test('戻ってきた利用の停止は、期限が過ぎたら、違いに出ない', async () => {
+    await twoCopies();
+    await suspend(OPEN, db, BY, 'discord-a', NOW + 3 * DAY, NOW + DAY + 2 * HOUR);
+    expect(await takeNow(OPEN, BY, NOW + DAY + 3 * HOUR)).toStrictEqual({ takenAt: NOW + DAY + 3 * HOUR });
+    await lift(OPEN, db, BY, 'discord-a', NOW + DAY + 4 * HOUR);
+    await from(NOW + DAY + 3 * HOUR, NOW + 2 * DAY);
+    const backAt = async (at: number) => (await lookAt(HALTED, BY, undefined, at)).differences?.suspensions.backTotal;
+    expect([await backAt(NOW + 2 * DAY + HOUR), await backAt(NOW + 3 * DAY + 1)]).toStrictEqual([1, 0]);
   });
 
   test('中身を失っていても、答える。記録の入れ物・写しの入れ物が読めなければ、投げる', async () => {
