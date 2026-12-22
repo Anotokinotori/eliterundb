@@ -239,7 +239,7 @@ test('違いを見て、直す：入室の許可が無くなった人・停止�
 test('戻す前の写しが無ければ、直すことが無いとは言わない（見る・直すの、どちらも）。戻したことが無いとき・開けたあとに見るだけのときは、何も言わない', async () => {
   const restored = (opened) => [{ to: T, at: T + 5 * HOUR, opened }];
   const errorsOf = async (typed, look) => (await run({ typed: [typed], answers: { look: [{ ...LOOK, ...look }] } })).seen.errors.map((line) => line.split('。')[0]);
-  const [SEEN, MEND] = ['違い：戻す前の写しが、ありません（支度をせずに巻き戻したか、写せないまま進めたとき）', '比べる写しが無いので、1人ずつは、聞けません'];
+  const [SEEN, MEND] = ['違い：戻す前の写しが、ありません（支度をせずに巻き戻したとき・写せないまま進めたとき・データベースを作り直したとき）', '比べる写しが無いので、1人ずつは、聞けません'];
   assert.deepEqual(await errorsOf('1', { restores: restored(false) }), [SEEN]);
   assert.deepEqual((await errorsOf('1', { standing: 'back' })).slice(1), [SEEN]);
   assert.equal((await errorsOf('1', { standing: 'lost', restores: restored(false) })).includes(SEEN), false);
@@ -247,7 +247,7 @@ test('戻す前の写しが無ければ、直すことが無いとは言わな�
   assert.deepEqual(await errorsOf('5', { restores: restored(true) }), [MEND]);
   for (const look of [{ restores: restored(true) }, {}]) assert.deepEqual(await errorsOf('1', look), []);
   const never = await run({ typed: ['5'], answers: { look: [LOOK] } });
-  assert.deepEqual([never.seen.errors, never.seen.lines.includes('戻したことが、ありません。直すことは、ありません。')], [[], true]);
+  assert.deepEqual([never.seen.errors, never.seen.lines.includes('戻したことが、ありません。比べるものは、ありません。')], [[], true]);
 });
 
 test('今すぐ写しを取る：取った時刻か、断られた訳を出す（本文は、送らない）', async () => {

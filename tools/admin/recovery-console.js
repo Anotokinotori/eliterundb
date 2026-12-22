@@ -84,7 +84,7 @@
     seen.backups.forEach((one, i) => console.log(`写し ${i + 1}：${when(one.takenAt)}（${one.byHand ? '手で取った' : '週ごと'}）${one.discarded ? '選べない（前の復元で、捨てた期間）' : one.usable ? '選べる' : '選べない（古いか、壊れている）'}。${rowsOf(one.tables)}`));
     if (seen.backups.length === 0) console.error('写し：1つも、ありません。');
     if (seen.differences === null) {
-      if (seen.standing === 'back' || (seen.standing === 'level' && seen.restores[0]?.opened === false)) console.error('違い：戻す前の写しが、ありません（支度をせずに巻き戻したか、写せないまま進めたとき）。元に戻った分は、ここには、出ません。');
+      if (seen.standing === 'back' || (seen.standing === 'level' && seen.restores[0]?.opened === false)) console.error('違い：戻す前の写しが、ありません（支度をせずに巻き戻したとき・写せないまま進めたとき・データベースを作り直したとき）。元に戻った分は、ここには、出ません。');
       return seen;
     }
     const { takenAt, logGone, ...changes } = seen.differences;
@@ -170,7 +170,7 @@
     const seen = await look();
     if (seen === null) return;
     if (seen.standing !== 'level') return console.error('先に、戻すのを、終わらせます。');
-    if (seen.differences === null && seen.restores.length === 0) return console.log('戻したことが、ありません。直すことは、ありません。');
+    if (seen.differences === null && seen.restores.length === 0) return console.log('戻したことが、ありません。比べるものは、ありません。');
     if (seen.differences === null) return console.error('比べる写しが無いので、1人ずつは、聞けません。元に戻った分は、覚えている分を、管理者の操作で直します（手順の、開ける前に見る段）。');
     const { accounts, members, suspensions, withdrawals, invitations } = seen.differences;
     // アカウントごと、いなくなった人は、通せない。
