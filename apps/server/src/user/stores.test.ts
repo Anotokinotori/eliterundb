@@ -81,6 +81,14 @@ function noting() {
       called.push(['release', ...args]);
       return true;
     },
+    copyState: async (...args) => {
+      called.push(['state', ...args]);
+      return { shape: { whole: true, kinds: {}, bytes: 0, stray: 0, changedAt: null }, devices: 0, erasing: null, heldSince: null, erasedAt: null, broken: false, last: null };
+    },
+    rewindCopy: async (...args) => {
+      called.push(['rewind', ...args]);
+      return { at: 5 };
+    },
     wipe: async (...args) => {
       called.push(['wipe', ...args]);
     },
@@ -201,7 +209,7 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
     const { asked, called, USER } = noting();
     const store = userStore({ USER }, account);
     expect(asked).toStrictEqual(['acc-1', { made: 'acc-1' }]);
-    // 返すのは、6つの口だけ（同期を止める・戻す口と、入れ物ごと消す口は、値にも、無い）。引いただけでは、呼ばない。
+    // 返すのは、9つの口だけ（同期を止める・戻す口と、入れ物ごと消す口は、値にも、無い）。引いただけでは、呼ばない。
     expect(Object.keys(store).sort()).toStrictEqual(['eraseCopy', 'keepCopy', 'linkDevice', 'listDevices', 'sync', 'unlinkDevice']);
     expect(called).toStrictEqual([]);
     // 本物の束でも、アカウントの番号の名前で引いた入れ物と、同じ。
@@ -361,12 +369,12 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
     return checkedAdmin(db, { account: 'acc-admin', discordId: ADMIN_ID, epoch: EPOCH, now });
   }
 
-  test('入れ物の名前は、渡した、相手のアカウントの番号（管理者の番号では、ない）。返すのは、6つの口だけ（同期の要求・つなぐ口は、無い）', async () => {
+  test('入れ物の名前は、渡した、相手のアカウントの番号（管理者の番号では、ない）。返すのは、9つの口だけ（同期の要求・つなぐ口は、無い）', async () => {
     const by = await admin();
     const { asked, called, USER } = noting();
     const store = userStoreFor({ USER, CUTS: env.CUTS }, by, 'acc-1');
     expect(asked).toStrictEqual(['acc-1', { made: 'acc-1' }]);
-    expect(Object.keys(store).sort()).toStrictEqual(['eraseCopy', 'holdSync', 'keepCopy', 'listDevices', 'releaseSync', 'unlinkDevice']);
+    expect(Object.keys(store).sort()).toStrictEqual(['copyRestores', 'copyState', 'eraseCopy', 'holdSync', 'keepCopy', 'listDevices', 'releaseSync', 'rewindCopy', 'unlinkDevice']);
     // 引いただけでは、入れ物の口を、呼ばない。
     expect(called).toStrictEqual([]);
     expect(await store.listDevices()).toStrictEqual({ devices: [], limit: 7, erasing: null, heldSince: null });
@@ -375,7 +383,10 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
     expect(await store.keepCopy()).toBe(true);
     expect(await store.holdSync()).toBe(3);
     expect(await store.releaseSync()).toBe(true);
-    expect(called.map((one) => one[0])).toStrictEqual(['list', 'unlink', 'erase', 'list', 'keep', 'hold', 'release']);
+    expect(await store.copyState()).toMatchObject({ devices: 0, last: null });
+    expect(await store.rewindCopy({ to: 4 }, null)).toStrictEqual({ at: 5 });
+    expect(await store.copyRestores()).toStrictEqual([]);
+    expect(called.map((one) => one[0])).toStrictEqual(['list', 'unlink', 'erase', 'list', 'keep', 'hold', 'release', 'state', 'rewind']);
     // 本物の束でも、その番号の名前で引いた入れ物（本人の道が引くのと、同じ入れ物）。ほかの番号では、別の入れ物。
     const account = await insiderOf('acc-for-1');
     expect(await userStore(env, account).linkDevice('device-1')).toBe('linked');
@@ -394,6 +405,8 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
       await store.keepCopy();
       await store.holdSync();
       await store.releaseSync();
+      await store.copyState();
+      await store.rewindCopy({ undo: 4 }, 3);
       const seen: HaltSeen = { halted };
       expect(called, String(halt)).toStrictEqual([
         ['list', seen],
@@ -404,6 +417,8 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
         ['keep', seen],
         ['hold', seen],
         ['release', seen],
+        ['state', seen],
+        ['rewind', { undo: 4 }, 3, seen],
       ]);
     }
   });
@@ -433,7 +448,7 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
     expect(asked).toStrictEqual([]);
     expect(called).toStrictEqual([]);
     // 空振りしていない（作られた値そのものは、通る）。縛りより、先に見る。
-    expect(Object.keys(userStoreFor({ USER }, by, 'acc-1'))).toHaveLength(6);
+    expect(Object.keys(userStoreFor({ USER }, by, 'acc-1'))).toHaveLength(9);
     expect(() => userStoreFor({}, { account: 'acc-admin' } as Admin, 'acc-1')).toThrow('admin is not checked');
   });
 
@@ -468,10 +483,10 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
   test('型：受け取るのは、パスキーの確かめが効いている管理者の印と、番号。返す口に、同期の要求・つなぐ口は、無い', async () => {
     expectTypeOf(userStoreFor).parameter(1).toEqualTypeOf<Admin>();
     expectTypeOf(userStoreFor).returns.toEqualTypeOf<AdminStore>();
-    expectTypeOf<keyof AdminStore>().toEqualTypeOf<'listDevices' | 'unlinkDevice' | 'eraseCopy' | 'keepCopy' | 'holdSync' | 'releaseSync'>();
-    // 逆に、本人の道が受け取る型には、同期を止める・戻す口（DK-0081）と、入れ物ごと消す口（DK-0082）が、無い。ほかの口は、全部ある。
+    expectTypeOf<keyof AdminStore>().toEqualTypeOf<'listDevices' | 'unlinkDevice' | 'eraseCopy' | 'keepCopy' | 'holdSync' | 'releaseSync' | 'copyState' | 'rewindCopy' | 'copyRestores'>();
+    // 逆に、本人の道が受け取る型には、同期を止める・戻す口（DK-0081）と、写しの様子を見る・前の時点に戻す口（DK-0094）と、入れ物ごと消す口（DK-0082）が、無い。ほかの口は、全部ある。
     expectTypeOf(userStore).returns.toEqualTypeOf<OwnStore>();
-    expectTypeOf<Exclude<keyof UserStoreStub, keyof OwnStore>>().toEqualTypeOf<'holdSync' | 'releaseSync' | 'wipe'>();
+    expectTypeOf<Exclude<keyof UserStoreStub, keyof OwnStore>>().toEqualTypeOf<'holdSync' | 'releaseSync' | 'copyState' | 'rewindCopy' | 'wipe'>();
     // @ts-expect-error アカウントの番号だけ（文字）は、管理者の印として、渡せない。
     expect(() => userStoreFor({}, 'acc-admin', 'acc-1')).toThrow('admin is not checked');
     // @ts-expect-error パスキーの確かめの前の管理者は、渡せない。

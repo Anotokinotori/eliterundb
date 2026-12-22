@@ -12,7 +12,7 @@ import { Hono, type TypedResponse } from 'hono';
 import { z } from 'zod';
 import { cancelWithdrawal, requestWithdrawal } from './account/withdrawal.ts';
 import { grant, invite, listApplications, listInvitations, listMembers, refuse, revoke, uninvite } from './admin/admission.ts';
-import { eraseCopyOf, holdSyncOf, keepCopyOf, listDevicesOf, releaseSyncOf, unlinkDeviceOf } from './admin/copies.ts';
+import { eraseCopyOf, holdSyncOf, keepCopyOf, listDevicesOf, lookAtCopyOf, releaseSyncOf, rewindCopyOf, unlinkDeviceOf } from './admin/copies.ts';
 import { listLog } from './admin/log.ts';
 import { lift, listSuspensions, signOut, suspend } from './admin/measures.ts';
 import { cancelWithdrawalOf, listWithdrawals } from './admin/withdrawals.ts';
@@ -84,6 +84,8 @@ const LOOK_BODY = z.object({ against: TIME.optional() });
 const PREPARE_BODY = z.object({ to: TIME });
 const APPLY_BODY = z.object({ anyway: z.boolean().optional() });
 const RESTORE_BODY = z.object({ takenAt: TIME, anyway: z.boolean().optional() });
+/** 相手の写しを、前の時点に戻す道（DK-0094）の本文。`to`：戻す先の時刻。`undo`：前の復元の番号（その、戻す前へ、戻る）。どちらか1つ。 */
+const COPY_RESTORE_BODY = z.union([z.strictObject({ accountId: ACCOUNT_BODY.shape.accountId, to: TIME }), z.strictObject({ accountId: ACCOUNT_BODY.shape.accountId, undo: TIME })]);
 
 /**
  * 同期の受け口の、本文の上限（バイト）。入れ物が受ける1件の上限（user/sync-store.ts の `SYNC_QUOTA.itemBytes`）の、2 倍（試験が、比べる）。
@@ -300,8 +302,12 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // - 予約を置く：`erasing` は、置いてある予約（もう置いてあれば、何も変えずに、それ。アカウントが無ければ、null）。
   // - 取り消す：`kept` は、置いてあって、取り消したか（予約が無ければ・もう消したあとなら・アカウントが無ければ、false）。
   // - 同期を止める：`heldSince` は、止めた時刻（もう止めてあれば、何も変えずに、前の時刻。アカウントが無ければ、null）。
-  // - 戻す：`released` は、止めてあって、戻したか（止めていなければ・アカウントが無ければ、false）。
-  // 変える5つは、入れ物を呼ぶ前に、操作の履歴に、1行入れる（アカウントがあれば、入れ物が変わらなくても、入る。admin/copies.ts）。
+  // - 戻す：`released` は、止めてあって、戻したか（止めていなければ・アカウントが無ければ、false）。前の時点に戻った先の写しが使えないので、
+  //   外さなかったときは、`broken` も付く（DK-0094）。
+  // - 写しの様子を見る（DK-0094）：`copy` は、種類ごとの数・壊れていないか・これまでの復元・戻せる範囲（中身は、出さない。アカウントが
+  //   無ければ、null）。
+  // - 前の時点に戻す（DK-0094）：`restored` は、結果と、戻したあとの様子。断ったら、訳（アカウントが無ければ、null）。
+  // 変える6つは、入れ物を呼ぶ前に、操作の履歴に、1行入れる（アカウントがあれば、入れ物が変わらなくても、入る。admin/copies.ts）。
   .post('/admin/sync/devices', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
     c.json({ listing: await listDevicesOf(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId) }),
   )
@@ -318,9 +324,17 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .post('/admin/sync/hold', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
     c.json({ heldSince: await holdSyncOf(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
   )
-  .post('/admin/sync/release', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
-    c.json({ released: await releaseSyncOf(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
+  .post('/admin/sync/release', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) => {
+    const released = await releaseSyncOf(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now());
+    return released === 'broken' ? c.json({ released: false, broken: true }) : c.json({ released });
+  })
+  .post('/admin/sync/copy/look', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json({ copy: await lookAtCopyOf(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
   )
+  .post('/admin/sync/copy/restore', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(COPY_RESTORE_BODY, ADMIN_BODY_BYTES), async (c) => {
+    const { accountId, ...target } = c.req.valid('json');
+    return c.json({ restored: await rewindCopyOf(c.env, await shared.open(c.env), c.var.admin, accountId, target, Date.now()) });
+  })
   // 同期の受け口（DK-0076）。端末（apps/web の sync/transport.ts）が、同期の要求（`SyncRequest`）を、1つ送る。
   // その人として動く道（`member`）。だれの入れ物かは、入口が通したアカウントからだけ決まる（本文の中の値は、使わない。user/stores.ts）。
   // 本文は、バイトのまま、その人の入れ物へ渡す（値にするのも、深さと形の確かめも、入れ物。ここでは、JSON と名乗ることと、大きさだけを見る）。

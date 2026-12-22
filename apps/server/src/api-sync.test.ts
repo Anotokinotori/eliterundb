@@ -57,6 +57,8 @@ function watching(rest: Bindings = {}) {
         keepCopy: (seen) => stub.keepCopy(seen),
         holdSync: (seen) => stub.holdSync(seen),
         releaseSync: (seen) => stub.releaseSync(seen),
+        copyState: (seen) => stub.copyState(seen),
+        rewindCopy: (target, floor, seen) => stub.rewindCopy(target, floor, seen),
         wipe: () => stub.wipe(),
       };
     },
@@ -510,6 +512,8 @@ describe('落ちたとき', () => {
         keepCopy: () => Promise.reject(new Error('unexpected')),
         holdSync: () => Promise.reject(new Error('unexpected')),
         releaseSync: () => Promise.reject(new Error('unexpected')),
+        copyState: () => Promise.reject(new Error('unexpected')),
+        rewindCopy: () => Promise.reject(new Error('unexpected')),
         wipe: () => Promise.reject(new Error('unexpected')),
       }),
     };

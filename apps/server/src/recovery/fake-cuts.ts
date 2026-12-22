@@ -30,12 +30,17 @@ export function watchedCuts(real: Cuts, broken: Broken = {}, happened: string[] 
     sweep: through('sweep', (log, before, now) => log.sweep(before, now)),
     seen: through('seen', (log) => log.seen()),
     saw: through('saw', (log, pulse, open) => log.saw(pulse, open)),
+    copyRestores: through('copyRestores', (log, store) => log.copyRestores(store)),
+    startCopyRestore: through('startCopyRestore', (log, store, restore) => log.startCopyRestore(store, restore)),
+    undoOfCopyRestore: through('undoOfCopyRestore', (log, store, at, undo) => log.undoOfCopyRestore(store, at, undo)),
+    endCopyRestore: through('endCopyRestore', (log, store, at, outcome) => log.endCopyRestore(store, at, outcome)),
+    openCopyRestores: through('openCopyRestores', (log, store, now) => log.openCopyRestores(store, now)),
   };
   return { CUTS: { idFromName: (name) => name, get: () => stub }, happened, broken };
 }
 
-/** 記録の入れ物を、空にする（記録・共有のデータの印・復元の並び）。 */
-export const forgetCuts = () => runInDurableObject(env.CUTS.get(env.CUTS.idFromName(CUT_LOG_NAME)), (_instance, state) => void state.storage.sql.exec(`DELETE FROM cuts; DELETE FROM pulse; DELETE FROM restores`));
+/** 記録の入れ物を、空にする（記録・共有のデータの印・復元の並び・利用者1人分の復元）。 */
+export const forgetCuts = () => runInDurableObject(env.CUTS.get(env.CUTS.idFromName(CUT_LOG_NAME)), (_instance, state) => void state.storage.sql.exec(`DELETE FROM cuts; DELETE FROM pulse; DELETE FROM restores; DELETE FROM copy_restores`));
 
 /** 共有のデータの、ある時点の写し（表の名前と、行の全部。表の版も）。 */
 export type Snapshot = readonly (readonly [table: string, rows: readonly Record<string, unknown>[]])[];

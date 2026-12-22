@@ -151,21 +151,21 @@ describe('写しを消す予約（Erasure）', () => {
       erasure.request(1_000);
       erasure.erase();
       for (const table of ERASED_TABLES) expect(sql.exec(`SELECT count(*) AS n FROM ${table}`).one(), table).toStrictEqual({ n: 0 });
-      expect(sql.exec('SELECT version FROM schema_version').toArray()).toStrictEqual([{ version: 4 }]);
+      expect(sql.exec('SELECT version FROM schema_version').toArray()).toStrictEqual([{ version: 5 }]);
       // 何も無い入れ物で呼んでも、同じ（投げない）。
       erasure.erase();
       expect(erasure.pending()).toBeNull();
     });
   });
 
-  test('消す表は、入れ物の表の全部（表の形の版の表と、同期を止める印の表を、除く）。表を足したら、消すか、残すかを、ここで決める', async () => {
+  test('消す表は、入れ物の表の全部（表の形の版の表・同期を止める印の表・前の時点に戻した印と、写しを消した時刻の表を、除く）。表を足したら、消すか、残すかを、ここで決める', async () => {
     await inStore((_erasure, sql) => {
       const tables = sql
         .exec<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' ORDER BY name`)
         .toArray()
         .map((row) => row.name);
       /** 消さずに、残す表。 */
-      const kept = ['schema_version', 'sync_hold'];
+      const kept = ['copy_erased', 'copy_mark', 'schema_version', 'sync_hold'];
       expect([...ERASED_TABLES, ...kept].sort()).toStrictEqual(tables);
     });
   });

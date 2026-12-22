@@ -17,11 +17,13 @@ import {
   SYNC_LIMITS,
   afterPurge,
   applyBatch,
+  costOf,
   deviceNameSchema,
   epochSchema,
   gate,
   isPurgeable,
   itemKey,
+  kindOf,
   markRestored,
   newServerMeta,
   pageRows,
@@ -35,6 +37,7 @@ import {
   type SyncResponse,
 } from '@eliterundb/sync';
 import { z } from 'zod';
+import type { CopyShape } from './stores.ts';
 
 /** 表の形（入れ物の表の形の、1つめの版。当てるのは、schema.ts の `migrate`。変えるときは、そこに、次の版を足す）。 */
 export const SYNC_TABLES = [
@@ -457,9 +460,56 @@ export class SyncStore {
     });
   }
 
+  /** 写しの様子を、数える。まとまりの行を、全部読む。何も変えない。壊れていても、投げない（`whole` が false。数えられた分だけを返す）。 */
+  inspect(): CopyShape {
+    let ledger: Ledger | null = null;
+    let whole = true;
+    try {
+      ledger = this.#stored();
+    } catch {
+      whole = false;
+    }
+    const listed = new Map(ledger?.groups.map((group) => [group.n, group]));
+    const kinds: Record<string, { live: number; gone: number; odd: number }> = {};
+    const known = new Set<string>();
+    let [bytes, stray] = [0, 0];
+    for (const row of this.#sql.exec<{ n: number; toc: string; body: string }>(`SELECT n, toc, body FROM sync_groups`)) {
+      const group = listed.get(row.n);
+      if (group === undefined) {
+        stray += 1;
+        continue;
+      }
+      listed.delete(row.n);
+      try {
+        const toc = JSON.parse(row.toc) as Entry[];
+        const lines = row.body.split('\n');
+        const now = outline(toc);
+        if (now.min !== group.min || now.max !== group.max || now.gone !== group.gone || lines.length !== toc.length) whole = false;
+        for (const at of toc.keys()) {
+          const item = itemAt(row.n, { kind: group.kind, toc, lines, dirty: false }, at);
+          const count = (kinds[item.kind] ??= { live: 0, gone: 0, odd: 0 });
+          bytes += costOf(item);
+          if (known.has(itemKey(item.kind, item.id)) || item.seq > (ledger as Ledger).meta.seq) whole = false;
+          known.add(itemKey(item.kind, item.id));
+          if (item.value === null) count.gone += 1;
+          else {
+            count.live += 1;
+            if (kindOf(this.#kinds, item.kind)?.idOf(item.value) !== item.id) count.odd += 1;
+          }
+        }
+      } catch {
+        whole = false;
+      }
+    }
+    // 一覧にあるのに、行が無い。
+    if (listed.size > 0) whole = false;
+    const sent = Object.values(ledger?.meta.batches ?? {}).map((receipt) => receipt.at);
+    return { whole, kinds, bytes, stray, changedAt: sent.length === 0 ? null : Math.max(...sent) };
+  }
+
   /**
-   * 保存を、前の時点に戻したあとで、1回呼ぶ（世代を変える。DK-0053）。呼ぶのは、復元の手順（サーバーの守りと復旧の作業。
-   * まだ、呼ぶ所は無い）。
+   * 保存を、前の時点に戻したあとで、1回呼ぶ（世代を変える。DK-0053）。呼ぶのは、入れ物が起きて、戻ったことに気づいた所
+   * （user-store.ts。DK-0094）。
    * 呼ばないと、戻す前の番号を覚えている端末が、戻ったことに気づかない。
    */
   markRestored(epoch: string = this.#newEpoch()): void {

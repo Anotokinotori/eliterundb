@@ -61,6 +61,14 @@ function recording() {
     wipe: async () => {
       called.push(['wipe']);
     },
+    copyState: async (seen?: HaltSeen) => {
+      called.push(['state', seen]);
+      return { shape: { whole: true, kinds: {}, bytes: 0, stray: 0, changedAt: null }, devices: 0, erasing: null, heldSince: null, erasedAt: null, broken: false, last: null };
+    },
+    rewindCopy: async (...args) => {
+      called.push(['rewind', ...args]);
+      return { refused: 'gone' as const };
+    },
     releaseSync: async (seen?: HaltSeen) => {
       called.push(['release', seen]);
       return true;

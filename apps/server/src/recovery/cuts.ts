@@ -13,6 +13,8 @@
 //   - 退会の期限が来て消すときと、写しを消す予約は、記録が書けるまで、進めない（`mustNote`。待つ長さに、上限は無い。時刻で動く処理が呼ぶ
 //     `refillCuts`・`sweepCuts` にも、無い：止まるのは、その回だけで、どの回も、ほかの段のあとに呼ぶ。scheduled.ts）。
 // - 同じ入れ物が、共有のデータの印（`Seen`。前の時点に戻ったことに気づくための値と、これまでの復元）も、覚える（DK-0090。pulse.ts）。
+// - 同じ入れ物が、利用者1人分の入れ物を、前の時点に戻した分（`CopyRestore`。DK-0094）も、覚える。利用者ごとの入れ物は、起きるたびに、
+//   自分の分を聞いて、戻ったかを知る（user/user-store.ts）。名前は、入れ物の番号の文字（アカウントの番号ではない）。
 // - 出来事を足すとき（公開記録の取り下げ・Discord の番号の付け替え・AI との接続など）：`CUT_KINDS`・`TOPIC_OF` に足し、
 //   当て直し方を、reapply.ts の `STEPS` に書く（足りないと、型の確かめで止まる）。前からある名前は、変えない。
 import { reportFailure } from '../refuse.ts';
@@ -72,6 +74,18 @@ export type Restore = { readonly to: number; readonly at: number; readonly opene
 /** 入れ物が覚えている、印のいちばん新しい値（まだ無ければ、null）と、復元の並び（新しい順。あとの復元の期間が、すっかり覆うものは、除く）。 */
 export type Seen = { readonly at: number | null; readonly restores: readonly Restore[] };
 
+/**
+ * 戻したことの結果。`landed`：戻って、直し終えた。`broken`：戻った先の写しが、使えない（同期を、再開させない）。`stayed`：戻らなかった
+ * （行は、消える）。
+ */
+export type CopyOutcome = 'landed' | 'broken' | 'stayed';
+/**
+ * 利用者1人分の入れ物を、前の時点に戻した、1回分（DK-0094）。`at`：戻した時刻（1つの入れ物の中で、必ず大きくなる）。`to`：戻した先。
+ * `erasedAt`：戻す前の入れ物が、最後に、写しを消した時刻（無ければ、null）。`undo`：戻す前へ戻る印（事業者の印。残せなければ、null）。
+ * `outcome`：結果（まだなら、null）。`openedAt`：そのあとに、同期の止めを外した時刻（まだなら、null）。
+ */
+export type CopyRestore = { readonly at: number; readonly to: number; readonly erasedAt: number | null; readonly undo: string | null; readonly outcome: 'landed' | 'broken' | null; readonly openedAt: number | null };
+
 /** 記録の入れ物のうち、呼ぶ部分（cut-log.ts の `CutLog`。型は、user/stores.ts と同じに、自分で書いた形）。 */
 export type CutLogStub = {
   note(cuts: readonly Cut[]): Promise<void>;
@@ -80,6 +94,11 @@ export type CutLogStub = {
   sweep(before: number, now: number): Promise<void>;
   seen(): Promise<Seen>;
   saw(pulse: Pulse, open: boolean): Promise<void>;
+  copyRestores(store: string): Promise<readonly CopyRestore[]>;
+  startCopyRestore(store: string, restore: Pick<CopyRestore, 'at' | 'to' | 'erasedAt'>): Promise<void>;
+  undoOfCopyRestore(store: string, at: number, undo: string): Promise<void>;
+  endCopyRestore(store: string, at: number, outcome: CopyOutcome): Promise<void>;
+  openCopyRestores(store: string, now: number): Promise<void>;
 };
 
 export type CutBindings = {
@@ -150,6 +169,31 @@ export async function seenOf(env: CutBindings | undefined): Promise<Seen> {
 /** 共有のデータの印を、入れ物に覚えさせる（pulse.ts）。書けなければ、投げる。 */
 export async function saw(env: CutBindings | undefined, pulse: Pulse, open: boolean): Promise<void> {
   await ask(env, (log) => log.saw(pulse, open));
+}
+
+/** その入れ物を、前の時点に戻した分（新しい順）。読めなければ、投げる。 */
+export async function copyRestoresOf(env: CutBindings | undefined, store: string): Promise<readonly CopyRestore[]> {
+  return ask(env, (log) => log.copyRestores(store));
+}
+
+/** 戻し始めたことを、書く（同じ `at` なら、何も変えない）。書けなければ、投げる（書けていることもある）。 */
+export async function startCopyRestore(env: CutBindings | undefined, store: string, restore: Pick<CopyRestore, 'at' | 'to' | 'erasedAt'>): Promise<void> {
+  await ask(env, (log) => log.startCopyRestore(store, restore));
+}
+
+/** 戻す前へ戻る印を、書き足す。書けなければ、投げる。 */
+export async function undoOfCopyRestore(env: CutBindings | undefined, store: string, at: number, undo: string): Promise<void> {
+  await ask(env, (log) => log.undoOfCopyRestore(store, at, undo));
+}
+
+/** 結果を書く（戻らなかったなら、行を消す）。書けなければ、投げる。 */
+export async function endCopyRestore(env: CutBindings | undefined, store: string, at: number, outcome: CopyOutcome): Promise<void> {
+  await ask(env, (log) => log.endCopyRestore(store, at, outcome));
+}
+
+/** 同期の止めを外すことを、書く（その前の復元は、どれも、外したあとになる）。書けなければ、投げる（書けるまで、外さない）。 */
+export async function openCopyRestores(env: CutBindings | undefined, store: string, now: number): Promise<void> {
+  await ask(env, (log) => log.openCopyRestores(store, now));
 }
 
 // 共有のデータに残っている、切った跡（`?1` より新しいもの）。
