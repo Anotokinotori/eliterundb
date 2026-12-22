@@ -17,6 +17,7 @@
     line-height: var(--leading-tight);
     text-align: center;
     text-decoration: none;
+    overflow-wrap: anywhere;
     transition-property: background-color, border-color, color, scale;
     transition-duration: var(--transition-duration-press);
     transition-timing-function: var(--ease-settle);
@@ -95,9 +96,13 @@
       background-color: var(--color-ink-soft);
     }
   }
+  /* 色をまとめて替える設定（Windows のハイ コントラストなど）では、後ろの面が枠を隠すので、面を出さずに、太い枠で示す。 */
   @media (forced-colors: active) {
     .main {
-      border-color: ButtonBorder;
+      border: 2px solid ButtonBorder;
+    }
+    .main::before {
+      display: none;
     }
   }
 

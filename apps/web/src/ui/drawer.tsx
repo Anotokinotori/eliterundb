@@ -1,5 +1,5 @@
 import { Dialog } from '@base-ui/react/dialog';
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
 import { cx } from './cx.ts';
 import styles from './drawer.module.css';
 import { IconButton } from './icon-button.tsx';
@@ -22,16 +22,16 @@ export type DrawerProps = {
   /**
    * 後ろの画面を押したとき。
    * - close：閉じる（既定）。
-   * - swap：後ろの一覧から、次々に選んで見る所で使う（UI-DEC-0128）。候補（DRAWER_PICK）を押すと、開いたまま、使う側が中身を替える。
-   *   ほかの所を押すと、その所の操作はせずに、閉じる。スマホの幅では、後ろが見えないので close と同じ。
+   * - swap（UI-DEC-0128）：候補（DRAWER_PICK）だけは、押すのを通す。ほかの所を押すと、その所の操作はせずに、閉じる。
+   *   スマホの幅では、後ろが見えないので close と同じ。
    * - stay：何もしない。入力の途中があるときに使う。
    */
   behind?: 'close' | 'swap' | 'stay';
-  /** 中身が、別の物に替わったことの印（候補の id など）。替わると、頭から見せる。 */
+  /** 中身が、別の物に替わったことの印（候補の id など）。替わると、頭から見せる。中の部品にあった焦点は、入れ物に移す。 */
   contentKey?: string;
 };
 
-/** 右から出る入れ物。元の画面の上で済ませて、元の所へ戻る作業に使う（UI-DEC-0052）。 */
+/** 右から出る入れ物（UI-DEC-0052・DK-0088）。 */
 export function Drawer({ open, onClose, title, children, foot, size = 'm', behind = 'close', contentKey }: DrawerProps) {
   const popup = useRef<HTMLDivElement>(null);
   const wide = useWiderThan('md');
@@ -62,8 +62,14 @@ export function Drawer({ open, onClose, title, children, foot, size = 'm', behin
     };
   }, [open, swap]);
 
-  useEffect(() => {
-    popup.current?.scrollTo({ top: 0 });
+  // 中身が替わると、中の部品は作り直され、そこにあった焦点は、どこにも無くなる。入れ物に移して、続けてキーで使えるようにする。
+  const inside = useRef(false);
+  useLayoutEffect(() => {
+    const box = popup.current;
+    if (!box) return;
+    box.scrollTo({ top: 0 });
+    const lost = document.activeElement === null || document.activeElement === document.body;
+    if (inside.current && lost) box.focus({ preventScroll: true });
   }, [contentKey]);
 
   return (
@@ -77,7 +83,17 @@ export function Drawer({ open, onClose, title, children, foot, size = 'm', behin
     >
       <Dialog.Portal>
         <Dialog.Backdrop className={cx(styles.backdrop, swap && styles.soft)} />
-        <Dialog.Popup ref={popup} initialFocus={popup} className={cx(styles.popup, styles[size])}>
+        <Dialog.Popup
+          ref={popup}
+          initialFocus={popup}
+          onFocus={() => {
+            inside.current = true;
+          }}
+          onBlur={(event) => {
+            inside.current = event.currentTarget.contains(event.relatedTarget);
+          }}
+          className={cx(styles.popup, styles[size])}
+        >
           <header className={styles.head}>
             <Dialog.Title className={styles.title}>{title}</Dialog.Title>
             <IconButton label={WORDS.close} icon={CloseIcon} onClick={onClose} />

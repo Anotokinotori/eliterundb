@@ -16,14 +16,31 @@ const BORROWED: [RegExp, RegExp, string][] = [
   [/^@fontsource/, /^src\/design\/fonts\.ts$/, 'src/design/fonts.ts'],
 ];
 
-const COLOR = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|\b(?:white|black|red|green|blue|gr[ae]y|yellow|orange|purple|pink|brown|navy|teal|silver)\b/i;
+/** CSS の色の名前の全部。色をまとめて替える設定の色（CanvasText など）・currentcolor・transparent は、使ってよいので入れない。 */
+const COLOR_NAMES =
+  'aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|black|blanchedalmond|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|' +
+  'dark(?:blue|cyan|goldenrod|gr[ae]y|green|khaki|magenta|olivegreen|orange|orchid|red|salmon|seagreen|slateblue|slategr[ae]y|turquoise|violet)|deep(?:pink|skyblue)|dimgr[ae]y|dodgerblue|firebrick|floralwhite|forestgreen|fuchsia|' +
+  'gainsboro|ghostwhite|gold|goldenrod|gr[ae]y|green|greenyellow|honeydew|hotpink|indianred|indigo|ivory|khaki|lavender|lavenderblush|lawngreen|lemonchiffon|' +
+  'light(?:blue|coral|cyan|goldenrodyellow|gr[ae]y|green|pink|salmon|seagreen|skyblue|slategr[ae]y|steelblue|yellow)|lime|limegreen|linen|magenta|maroon|' +
+  'medium(?:aquamarine|blue|orchid|purple|seagreen|slateblue|springgreen|turquoise|violetred)|midnightblue|mintcream|mistyrose|moccasin|navajowhite|navy|oldlace|olive|olivedrab|orange|orangered|orchid|' +
+  'pale(?:goldenrod|green|turquoise|violetred)|papayawhip|peachpuff|peru|pink|plum|powderblue|purple|rebeccapurple|red|rosybrown|royalblue|saddlebrown|salmon|sandybrown|seagreen|seashell|sienna|silver|skyblue|slateblue|slategr[ae]y|snow|' +
+  'springgreen|steelblue|tan|teal|thistle|tomato|turquoise|violet|wheat|white|whitesmoke|yellow|yellowgreen';
+const COLOR = new RegExp(`#[0-9a-f]{3,8}\\b|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\(|(?<![\\w-])(?:${COLOR_NAMES})(?![\\w(-])`, 'i');
+/** 値に、色でない名前（使う側が付けた名前）を書く所。 */
+const NAMED = /^(?:content|grid-.*|animation(?:-name)?|container(?:-name)?|counter-.*|view-transition-name)$/;
 const TIME = /(?<![\w.-])(?!0m?s\b)\d*\.?\d+m?s\b/;
 const ODD_PX = /(?<![\w.])-?\d*[13579]px\b|\d\.\d+px\b/;
+/** 余白の値に、2px きざみでないものがあるか（rem は、16px で数える）。 */
+const oddSpace = (value: string) => ODD_PX.test(value) || [...value.matchAll(/(?<![\w.])(\d*\.?\d+)rem\b/g)].some((m) => (Number(m[1]) * 16) % 2 !== 0);
+/** Tailwind の、ほかのクラス（group-hover: など）が見るための印。それ自身は、何も効かなくてよい。 */
+const MARKS = /^(?:group|peer)(?:\/[\w-]+)?$/;
 
 /** 注釈を空白に替え（行の数は変えない）、「規格外：訳」のある行を集める。 */
-function strip(text: string) {
+function strip(text: string, css: boolean) {
   const excused = new Set<number>();
-  const blanked = text.replace(/\/\*[\s\S]*?\*\/|(?<![:"'`\w])\/\/[^\n]*/g, (comment, at: number) => {
+  // CSS に、// の注釈は無い（url(//…) の後ろを、注釈と見ない）。
+  const comments = css ? /\/\*[\s\S]*?\*\//g : /\/\*[\s\S]*?\*\/|(?<![:"'`\w])\/\/[^\n]*/g;
+  const blanked = text.replace(comments, (comment, at: number) => {
     if (/規格外：\s*[^\s*]/.test(comment)) {
       const last = lineAt(text, at + comment.length);
       excused.add(last).add(last + 1);
@@ -73,8 +90,9 @@ function readCss(css: string) {
 const every = (value: string, ok: RegExp) => value.split(/[\s/]+/).every((v) => ok.test(v));
 
 function declarationProblem({ prop, value }: Declaration): string | null {
-  const bare = value.replace(/(?:url|var)\([^()]*\)/g, '');
-  if (prop !== 'content' && COLOR.test(bare)) return `色を、じかに書いています（${value}）。--color-* を使います`;
+  // 変数の名前は消し、代わりの値（var(--x, …) の後ろ）は、残して見る。
+  const bare = value.replace(/url\([^()]*\)/g, '').replace(/var\(\s*--[\w-]+/g, 'var(');
+  if (!NAMED.test(prop) && COLOR.test(bare)) return `色を、じかに書いています（${value}）。--color-* を使います`;
   if (prop === 'font') return '書体と字の大きさは、font でまとめずに、font-family・font-size などに分けて書きます';
   if (prop === 'font-family' && !/^(?:var\(--font-[a-z]+\)|inherit)$/.test(value)) return `書体を、じかに書いています（${value}）。--font-* を使います`;
   if (prop === 'font-size' && !/^(?:var\(--text-[a-z0-9-]+\)|inherit)$/.test(value)) return `字の大きさを、じかに書いています（${value}）。--text-* を使います`;
@@ -84,16 +102,21 @@ function declarationProblem({ prop, value }: Declaration): string | null {
   if (/^border-.*radius$/.test(prop) && !every(value, /^(?:var\(--radius-[a-z-]+\)|0|50%|inherit)$/)) return `角の丸さを、じかに書いています（${value}）。--radius-* を使います`;
   // 影のうち、内側の線（inset 0 0 0 太さ 色）は、枠の線として使ってよい。
   if (prop === 'box-shadow' && !/^(?:none|(?:var\(--shadow-[a-z]+\)|inset 0 0 0 \d+px var\(--color-[a-z-]+\))(?:, ?(?!$)|$))+$/.test(value)) return `影を、じかに書いています（${value}）。--shadow-* を使います`;
+  if ((prop === 'text-shadow' && value !== 'none') || value.includes('drop-shadow(')) return `影を、じかに書いています（${value}）。箱の影（--shadow-*）を使います`;
   if (prop === 'z-index' && !/^(?:var\(--z-index-[a-z]+\)|-?[0-3]|auto)$/.test(value)) return `重なりの順を、じかに書いています（${value}）。部品の中の順（-3〜3）か、--z-index-* を使います`;
   if (/^(?:transition|animation)/.test(prop)) {
     if (TIME.test(bare)) return `動きの長さを、じかに書いています（${value}）。--transition-duration-* を使います（動きを減らす設定で、止まらなくなる）`;
-    if (/cubic-bezier|steps|\bease\b|\bease-(?:in|out)/.test(bare)) return `動きの緩急を、じかに書いています（${value}）。--ease-settle を使います`;
+    if (/cubic-bezier|steps|\blinear\b|\bease\b|\bease-(?:in|out)/.test(bare)) return `動きの緩急を、じかに書いています（${value}）。--ease-settle を使います`;
   }
-  if (/^(?:margin|padding|gap|row-gap|column-gap)/.test(prop) && ODD_PX.test(value)) return `余白が、2px きざみではありません（${value}）`;
+  if (/^(?:margin|padding|gap|row-gap|column-gap)/.test(prop) && oddSpace(value)) return `余白が、2px きざみではありません（${value}）`;
   return null;
 }
 
-const usedVars = (text: string) => [...text.matchAll(/var\(\s*(--[\w-]+)\s*(,)?/g)].filter((m) => !m[2]).map((m) => String(m[1]));
+/** 使っている変数。代わりの値のあるものは、無くてもよいので除く。ただし、規格の名前の形（--color- など）なら、書き間違いなので除かない。 */
+const usedVars = (text: string, kinds: ReadonlySet<string>) =>
+  [...text.matchAll(/var\(\s*(--[\w-]+)\s*(,)?/g)].filter((m) => !m[2] || kinds.has(kindOf(String(m[1])))).map((m) => String(m[1]));
+/** 変数の名前の、はじめの1語（--color-ink なら color）。 */
+const kindOf = (name: string) => name.slice(2).split('-')[0] ?? '';
 const declaredVars = (text: string) => [...text.matchAll(/(?<![\w-])(--[\w-]+)['"]?\s*:/g)].map((m) => String(m[1]));
 
 /** 文字の中の、始まりのかっこに合う、終わりの場所。 */
@@ -106,6 +129,37 @@ function closing(text: string, open: number) {
   return text.length;
 }
 
+/** 前の { が、関数の中身の始まりか（if や switch の { ではなく）。 */
+function opensFunction(text: string, brace: number) {
+  const head = text.slice(Math.max(text.lastIndexOf(';', brace - 1), text.lastIndexOf('{', brace - 1), text.lastIndexOf('}', brace - 1)) + 1, brace).trim();
+  if (head.endsWith('=>') || /\bfunction\b/.test(head)) return true;
+  return /\)(?:\s*:[^=]+)?$/.test(head) && !/^(?:else\s+)?(?:if|for|while|switch|catch)\b/.test(head);
+}
+
+/** その場所を囲む、いちばん内側の関数の中身。{ } の無い形（(e) => …）も見る。関数の外なら、全部。 */
+function functionAround(text: string, at: number) {
+  let depth = 0;
+  let sameStatement = true;
+  for (let i = at - 1; i >= 0; i--) {
+    const c = text[i] ?? '';
+    if (')}]'.includes(c)) depth++;
+    else if ('({['.includes(c)) {
+      if (depth > 0) {
+        depth--;
+        continue;
+      }
+      if (c === '{' && opensFunction(text, i)) return text.slice(i, closing(text, i));
+      sameStatement = true;
+    } else if (depth === 0 && (c === ';' || c === ',')) sameStatement = false;
+    else if (depth === 0 && sameStatement && c === '>' && text[i - 1] === '=') {
+      let end = i + 1;
+      for (; end < text.length && !';,)}]'.includes(text[end] ?? ''); end++) if ('({['.includes(text[end] ?? '')) end = closing(text, end);
+      return text.slice(i + 1, end);
+    }
+  }
+  return text;
+}
+
 /** className・cx()・buttonClass() の中に書いた、クラスの名前。 */
 function classNames(text: string) {
   const found = new Map<string, { name: string; line: number }>();
@@ -114,8 +168,8 @@ function classNames(text: string) {
     for (const name of words.split(/\s+/)) if (name) found.set(`${line} ${name}`, { name, line });
   };
   const addStrings = (code: string, at: number) => {
-    // 比べる相手や、部品へ渡す文字（=== の右・ほかの名前の値）は、クラスの名前ではない。
-    for (const s of code.matchAll(/(===?|!==?|\w+:)?\s*(["'`])((?:(?!\2)[\s\S])*)\2/g)) {
+    // 比べる相手や、部品へ渡す文字（=== の右・ほかの名前の値・styles['a'] の中）は、クラスの名前ではない。
+    for (const s of code.matchAll(/(===?|!==?|\w+:|\w\[)?\s*(["'`])((?:(?!\2)[\s\S])*)\2/g)) {
       if (s[1] && !/^[cC]lassName:$/.test(s[1])) continue;
       const words = s[3] ?? '';
       add(words.replace(/\S*\$\{[^}]*\}\S*/g, ' '), at + s.index);
@@ -161,8 +215,10 @@ function classProblem(name: string): string | null {
 /** 規格の外の値を見つける。返すもの：「場所：文」の一覧。 */
 export async function designProblems(files: SourceFile[], theme: string, base: string) {
   const problems: string[] = [];
-  const known = new Set([...declaredVars(strip(theme).blanked), ...declaredVars(strip(base).blanked), ...FROM_PARTS]);
-  const breakpoints = readCss(strip(theme).blanked).declarations.filter((d) => d.prop.startsWith('--breakpoint-')).map((d) => d.value);
+  const inTheme = declaredVars(strip(theme, true).blanked);
+  const known = new Set([...inTheme, ...declaredVars(strip(base, true).blanked), ...FROM_PARTS]);
+  const kinds = new Set(inTheme.map(kindOf));
+  const breakpoints = readCss(strip(theme, true).blanked).declarations.filter((d) => d.prop.startsWith('--breakpoint-')).map((d) => d.value);
   const tailwind = await compile(`${theme}\n${base}\n@tailwind utilities;`);
   const seen = new Map<string, boolean>();
   let built = tailwind.build([]);
@@ -177,14 +233,14 @@ export async function designProblems(files: SourceFile[], theme: string, base: s
   };
 
   for (const { path, text } of files) {
-    const { blanked, excused } = strip(text);
+    const { blanked, excused } = strip(text, path.endsWith('.css'));
     const say = (line: number, what: string) => {
       if (!excused.has(line)) problems.push(`${path}:${line}：${what}。`);
     };
     // その場の変数は、同じファイルか、組になる部品（a.module.css と a.tsx）が決めたもの。
     const partner = files.find((f) => f.path === path.replace(/\.module\.css$/, '.tsx'));
-    const locals = new Set([...declaredVars(blanked), ...declaredVars(partner ? strip(partner.text).blanked : '')]);
-    for (const name of new Set(usedVars(blanked))) {
+    const locals = new Set([...declaredVars(blanked), ...declaredVars(partner ? strip(partner.text, false).blanked : '')]);
+    for (const name of new Set(usedVars(blanked, kinds))) {
       if (!known.has(name) && !locals.has(name)) say(lineAt(blanked, blanked.indexOf(name)), `規格に無い変数です（${name}）`);
     }
 
@@ -195,6 +251,7 @@ export async function designProblems(files: SourceFile[], theme: string, base: s
         if (problem) say(d.line, problem);
       }
       for (const { prelude, line } of rules) {
+        if (prelude.startsWith('@apply')) say(line, 'CSS の中で、クラスを使っています（@apply）。変数（var(--…)）で書きます');
         if (!prelude.startsWith('@media')) continue;
         for (const m of prelude.matchAll(/\d*\.?\d+(?:px|r?em)/g)) {
           if (!breakpoints.includes(m[0])) say(line, `幅の区切りが、規格のもの（${breakpoints.join('・')}）ではありません（${prelude}）`);
@@ -205,11 +262,17 @@ export async function designProblems(files: SourceFile[], theme: string, base: s
 
     for (const { name, line } of classNames(blanked)) {
       const problem = classProblem(name);
+      const unknown = [...name.matchAll(/\((?:[\w-]+:)?(--[\w-]+)/g)].map((m) => String(m[1])).find((v) => !known.has(v) && !locals.has(v));
       if (problem) say(line, problem);
-      else if (!exists(name)) say(line, `効かないクラスです（${name}）。規格に無い名前か、書き間違いです`);
+      else if (unknown) say(line, `規格に無い変数です（${unknown}）`);
+      else if (!MARKS.test(name) && !exists(name)) say(line, `効かないクラスです（${name}）。規格に無い名前か、書き間違いです`);
     }
-    for (const m of blanked.matchAll(/(["'`])[^"'`\n]*?#[0-9a-f]{3,8}\b[^"'`\n]*?\1/gi)) {
-      if (/#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b/i.test(m[0])) say(lineAt(blanked, m.index), `色を、じかに書いています（${m[0]}）`);
+    // 道の # の後ろ（href="#abc"・https://…#abc）は、色ではない。
+    for (const m of blanked.matchAll(/(?<!\bhref=\{?)(["'`])[^"'`\n]*?(?:#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\()[^"'`\n]*?\1/gi)) {
+      if (!m[0].includes('://') && /#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b|\w\(/i.test(m[0])) say(lineAt(blanked, m.index), `色を、じかに書いています（${m[0]}）`);
+    }
+    for (const m of blanked.matchAll(/(?<![\w-])(?:fill|stroke|color|stopColor|floodColor)=\{?\s*(["'`])([a-z]+)\1/gi)) {
+      if (COLOR.test(m[2] ?? '')) say(lineAt(blanked, m.index), `色を、じかに書いています（${m[0]}）`);
     }
     for (const m of blanked.matchAll(/\bstyle=\{/g)) {
       const inner = blanked.slice(m.index, closing(blanked, m.index + m[0].length - 1));
@@ -221,8 +284,12 @@ export async function designProblems(files: SourceFile[], theme: string, base: s
         if (borrowed.test(m[2] ?? '') && !home.test(path)) say(lineAt(blanked, m.index), `${m[2]} を、じかに読んでいます。${where}を使います`);
       }
     }
-    if (/===?\s*(["'])Enter\1/.test(blanked) && !/\bisComposing\(/.test(blanked)) {
-      say(lineAt(blanked, blanked.search(/(["'])Enter\1/)), 'Enter を、日本語の変換の途中かを見ずに受けています。src/ui/keys.ts の isComposing を通します');
+    // キーの名前としての 'Enter'（aria-keyshortcuts="Enter" のような、属性の値は除く）。受ける関数ごとに見る。
+    for (const m of blanked.matchAll(/(?<![\w-]=)(["'`])(?:Numpad)?Enter\1/g)) {
+      if (!/\bisComposing\(/.test(functionAround(blanked, m.index))) say(lineAt(blanked, m.index), 'Enter を、日本語の変換の途中かを見ずに受けています。src/ui/keys.ts の isComposing を通します');
+    }
+    for (const m of path === 'src/ui/keys.ts' ? [] : blanked.matchAll(/\.(?:keyCode|charCode)\b/g)) {
+      say(lineAt(blanked, m.index), 'キーを、古い番号（keyCode）で見ています。event.key と、src/ui/keys.ts の isComposing を使います');
     }
   }
   return problems;

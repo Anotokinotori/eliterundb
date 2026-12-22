@@ -36,10 +36,15 @@ test('読めない名前と、宣言の無い CSS で止める', () => {
 
 test('入れている書体の全部で、宣言が残り、名前が読める', () => {
   expect(imports.length).toBeGreaterThan(5);
-  const kept = imports.map((path) => slimFontCss(readFileSync(require.resolve(path), 'utf8')));
+  const raw = imports.map((path) => readFileSync(require.resolve(path), 'utf8'));
+  const kept = raw.map(slimFontCss);
   for (const css of kept) expect(css).toContain('@font-face');
   const files = kept.flatMap((css) => [...css.matchAll(/files\/([^)]+\.woff2)/g)].map((m) => String(m[1])));
   for (const file of files) expect(fontFile(file)).not.toBeNull();
+  // 日本語の書体の、番号の付いた組（漢字と仮名）は、1つも落とさない。落ちた組の字は、代わりの書体で出るので、見た目では気づきにくい。
+  const japanese = (css: string) => [...css.matchAll(/zen-kaku-gothic-new-\d+-\d+-normal\.woff2/g)].length;
+  expect(kept.map(japanese)).toEqual(raw.map(japanese));
+  expect(kept.filter((css) => japanese(css) > 100)).toHaveLength(3);
   // 先に読む書体は、配る物の中にある。
   for (const name of PRELOAD) expect(files).toContain(`${name}.woff2`);
 });

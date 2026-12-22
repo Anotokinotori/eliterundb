@@ -63,6 +63,12 @@
       width: 100%;
     }
   }
+  /* 色をまとめて替える設定では、影が消えるので、後ろの画面との境目を、線で示す。 */
+  @media (forced-colors: active) {
+    .popup {
+      border-left: 1px solid CanvasText;
+    }
+  }
 
   .head {
     position: sticky;

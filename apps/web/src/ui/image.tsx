@@ -5,6 +5,7 @@ import styles from './image.module.css';
 import { WORDS } from './words.ts';
 
 export type PictureProps = {
+  /** 画像の場所。空のときは、届かなかったときと同じ形になる。 */
   src: string;
   /** 何の画像か。隣に同じ名前の文があるときは、空にする（読み上げが、2回にならないように）。 */
   alt: string;
@@ -23,7 +24,7 @@ export function Picture(props: PictureProps) {
 }
 
 function OnePicture({ src, alt, ratio, fit = 'cover', priority, className }: PictureProps) {
-  const [state, setState] = useState<'waiting' | 'ready' | 'failed'>('waiting');
+  const [state, setState] = useState<'waiting' | 'ready' | 'failed'>(src ? 'waiting' : 'failed');
   return (
     <span className={cx(styles.frame, fit === 'contain' && styles.contain, styles[state], className)} style={ratio ? { aspectRatio: ratio } : undefined}>
       <img
@@ -31,7 +32,7 @@ function OnePicture({ src, alt, ratio, fit = 'cover', priority, className }: Pic
         ref={(img) => {
           if (img?.complete && img.naturalWidth > 0) setState('ready');
         }}
-        src={src}
+        src={src || undefined}
         alt={alt}
         loading={priority ? 'eager' : 'lazy'}
         fetchPriority={priority ? 'high' : undefined}

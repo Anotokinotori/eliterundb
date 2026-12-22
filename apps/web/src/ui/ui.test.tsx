@@ -70,6 +70,18 @@ test('数行の欄と、選ぶ欄も、名前とつながる', () => {
   }
 });
 
+test('渡したキーの受け手は、1行の欄でも、数行の欄でも呼ばれる', () => {
+  for (const rows of [undefined, 3]) {
+    const onKeyDown = vi.fn();
+    // 作った形から、欄そのものを取り出す（ここには、画面が無いので、キーを打てない）。
+    const field = TextField({ label: '伝えること', value: '', onChange: none, rows, onKeyDown });
+    const control = (field.props as { children: (c: object) => React.ReactElement<{ onKeyDown: (e: object) => void }> }).children({});
+    expect(control.type).toBe(rows ? 'textarea' : 'input');
+    control.props.onKeyDown({ key: 'a' });
+    expect(onKeyDown).toHaveBeenCalledOnce();
+  }
+});
+
 test('入り切りは、ブラウザの部品のまま', () => {
   expect(render(<Checkbox label="公開する" checked onChange={none} />)).toMatch(/<label[^>]*><input type="checkbox"[^>]*checked=""/);
   expect(render(<Checkbox label="この狩りを選ぶ" hideLabel checked={false} onChange={none} />)).toContain('<span class="sr-only">この狩りを選ぶ</span>');
@@ -89,6 +101,12 @@ test('画像は、届く前から枠の大きさが決まっている。主役�
   expect(html).toContain('aspect-ratio:3 / 4');
   expect(html).toContain('loading="lazy"');
   expect(render(<Picture src="/a.webp" alt="" ratio="1" priority />)).toContain('loading="eager"');
+});
+
+test('場所が空の画像は、待たずに、届かなかったときの形になる', () => {
+  const html = render(<Picture src="" alt="地図" ratio="1" />);
+  expect(html).toMatch(/role="img" aria-label="地図"/);
+  expect(html).not.toContain('src=');
 });
 
 test('仮の表示は、読み上げに、読み込み中だと1回だけ伝える', () => {

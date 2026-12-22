@@ -73,7 +73,7 @@ export function TextField({ label, hideLabel, hint, error, size, className, valu
     <Frame label={label} hideLabel={hideLabel} hint={hint} error={error} size={size} className={className}>
       {(control) =>
         rows ? (
-          <textarea ref={ref} rows={rows} value={value} onChange={(e) => onChange(e.target.value)} {...(rest as ComponentPropsWithRef<'textarea'>)} {...control} />
+          <textarea ref={ref} rows={rows} value={value} onChange={(e) => onChange(e.target.value)} {...({ ...rest, onKeyDown } as ComponentPropsWithRef<'textarea'>)} {...control} />
         ) : (
           <input ref={ref} type="text" value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={keyDown} {...rest} {...control} />
         )

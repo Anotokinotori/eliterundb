@@ -46,6 +46,11 @@ test('字は、どれも 12px 以上で、端末の字の大きさの設定に�
   }
 });
 
+test('層の順は、入口のはじめの1行で決まり、部品に渡したクラスが、部品の見た目に勝つ', () => {
+  const index = readFileSync(fileURLToPath(new URL('./index.css', import.meta.url)), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  expect(index.trimStart()).toMatch(/^@layer theme, base, components, utilities;/);
+});
+
 test('ふつうの部品の高さは、指で押せる 44px 以上', () => {
   for (const name of ['--spacing-control', '--spacing-control-l']) expect(parseFloat(token(name)), name).toBeGreaterThanOrEqual(44);
 });

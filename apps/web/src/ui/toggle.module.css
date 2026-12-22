@@ -151,6 +151,7 @@
     font-weight: var(--font-weight-bold);
     line-height: var(--leading-tight);
     text-align: center;
+    overflow-wrap: anywhere;
     transition: color var(--transition-duration-press);
     user-select: none;
   }

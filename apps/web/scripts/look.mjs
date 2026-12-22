@@ -181,6 +181,10 @@ const CHECKS = {
     await list.getByRole('button', { name: 'Bravo' }).click();
     same('別の候補を押すと、開いたまま替わる', await detail.getByRole('heading').textContent(), 'Bravo の詳細');
     await page.waitForFunction(() => document.querySelector('[role=dialog]')?.scrollTop === 0);
+    const next = detail.getByRole('button', { name: '次の候補' });
+    await next.focus();
+    await page.keyboard.press('Enter');
+    same('中のボタンで中身を替えても、焦点が中に残る', [await detail.getByRole('heading').textContent(), await focusIn(page, '[role=dialog]')], ['Charlie の詳細', true]);
     const other = list.getByRole('button', { name: /候補でないボタン/ });
     await other.click({ force: true });
     await detail.waitFor({ state: 'detached' });
@@ -194,9 +198,33 @@ const CHECKS = {
     await still(page);
     same('スマホの幅では、画面の全部を覆う', await detail.evaluate((el) => Math.round(el.getBoundingClientRect().width)), 390);
     same('スマホの幅では、後ろの画面が動かない', await page.evaluate(() => { const at = scrollY; scrollBy(0, 200); return scrollY - at; }) === 0 || (await page.evaluate(() => getComputedStyle(document.documentElement).overflowY + getComputedStyle(document.body).overflowY)).includes('hidden'));
+    await next.focus();
+    await page.keyboard.press('Enter');
+    same('スマホの幅でも、中のボタンで中身を替えて、焦点が中に残る', [await detail.getByRole('heading').textContent(), await focusIn(page, '[role=dialog]')], ['Delta の詳細', true]);
     await detail.getByRole('button', { name: '閉じる' }).click();
     await detail.waitFor({ state: 'detached' });
+
+    // 幅の区切り（720px）の、ちょうどと、1つ下。
+    for (const [width, picks] of [[720, 1], [719, 0]]) {
+      await page.setViewportSize({ width, height: 900 });
+      await list.getByRole('button', { name: 'Alpha' }).click();
+      await detail.waitFor();
+      await still(page);
+      same(`幅 ${width} では、後ろの一覧から、続けて${picks ? '選べる' : '選べない'}`, await list.getByRole('button', { name: 'Bravo' }).count(), picks);
+      await page.keyboard.press('Escape');
+      await detail.waitFor({ state: 'detached' });
+    }
     same('止められた物・エラー', page.troubles, []);
+  },
+
+  async '色をまとめて替える設定'(browser) {
+    const page = await open(browser, { forcedColors: 'active' });
+    if (!(await page.evaluate(() => matchMedia('(forced-colors: active)').matches))) return; // まねられないブラウザ
+    const main = part(page, 'ボタン').getByRole('button', { name: '計測開始' }).first();
+    same('主のボタンは、後ろの面を出さず、枠で示す', await main.evaluate((el) => [getComputedStyle(el, '::before').display, getComputedStyle(el).borderTopWidth]), ['none', '2px']);
+    await page.getByRole('button', { name: '計測の準備' }).click();
+    await page.getByRole('dialog').waitFor();
+    same('横から出る入れ物に、境目の線がある', await page.getByRole('dialog').evaluate((el) => getComputedStyle(el).borderLeftWidth), '1px');
   },
 
   async '吹き出しと、名前の札'(browser) {

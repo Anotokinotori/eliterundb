@@ -25,6 +25,10 @@
     font-weight: var(--font-weight-bold);
     line-height: var(--leading-ui);
   }
+  .error > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .error > svg {
     flex: none;
     margin-top: 2px;

@@ -15,8 +15,9 @@ const text = (source: string | Uint8Array) => (typeof source === 'string' ? sour
 
 function cssProblems(css: string) {
   const problems: string[] = [];
-  for (const m of css.matchAll(/url\(\s*(["']?)([^"')]*)\1\s*\)/g)) {
-    const href = m[2] ?? '';
+  // 見るのは頭だけ。終わりの引用符とかっこまでを読もうとすると、中に別の引用符を持つ data: を、見落とす。
+  for (const m of css.matchAll(/url\(\s*["']?\s*([^"')\s]*)/gi)) {
+    const href = m[1] ?? '';
     if (!inside(href)) problems.push(`CSS が、サイトの外か、埋め込みを指しています（${href.slice(0, 60)}）。`);
   }
   if (/@import\b/.test(css)) problems.push('CSS に @import が残っています。');
@@ -30,9 +31,11 @@ function htmlProblems(source: string) {
   for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
     if (!/\ssrc\s*=/i.test(m[1] ?? '') || (m[2] ?? '').trim() !== '') problems.push('HTML の中に、じかに書いたスクリプトがあります。');
   }
-  for (const m of html.matchAll(/\s(?:src|href)\s*=\s*(["'])(.*?)\1/gi)) {
-    const href = m[2] ?? '';
-    if (!inside(href)) problems.push(`HTML が、サイトの外を指しています（${href.slice(0, 60)}）。`);
+  if (/<[^>]*\son[a-z]+\s*=/i.test(html)) problems.push('HTML の中に、じかに書いたスクリプト（on… の属性）があります。');
+  for (const m of html.matchAll(/\s(src|href|srcset|poster|action)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)) {
+    const value = m[2] ?? m[3] ?? m[4] ?? '';
+    const outside = (/^srcset$/i.test(m[1] ?? '') ? value.split(',') : [value]).find((href) => !inside(href));
+    if (outside !== undefined) problems.push(`HTML が、サイトの外を指しています（${outside.trim().slice(0, 60)}）。`);
   }
   return problems;
 }

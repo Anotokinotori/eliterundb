@@ -220,6 +220,18 @@ function Toggles() {
   );
 }
 
+const LONG = 'Abcdefghij'.repeat(6);
+
+function LongWords() {
+  return (
+    <div className="flex flex-col items-start gap-5 md:max-w-drawer-s">
+      <Button tone="quiet">{LONG}</Button>
+      <TextField label="欄" value={LONG} onChange={() => {}} error={LONG} className="w-full" />
+      <Segmented label="切替" value="a" onChange={() => {}} options={[{ value: 'a', label: LONG }, { value: 'b', label: 'B' }]} />
+    </div>
+  );
+}
+
 function Images() {
   const [pending, setPending] = useState(true);
   return (
@@ -308,6 +320,9 @@ function Overlays() {
       <Drawer open={open === 'detail'} onClose={() => setOpen(null)} title={`${who} の詳細`} size="l" behind="swap" contentKey={who}>
         <p className="voice-name text-fig-l">{who}</p>
         <p className="mt-4">後ろの一覧の、別の候補を押すと、開いたまま中身が替わります。</p>
+        <Button size="s" tone="quiet" className="mt-4" onClick={() => setPicked((i) => (i + 1) % PEOPLE.length)}>
+          次の候補
+        </Button>
         <div className="mt-6 flex flex-col">
           {Array.from({ length: 24 }, (_, i) => (
             <div key={i} className="flex justify-between border-b border-rule py-2">
@@ -384,6 +399,9 @@ export function SamplePage() {
       </Part>
       <Part name="選ぶ">
         <Toggles />
+      </Part>
+      <Part name="切れ目の無い長い語">
+        <LongWords />
       </Part>
       <Part name="画像">
         <Images />
