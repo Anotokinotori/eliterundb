@@ -55,6 +55,8 @@ function watching(rest: Bindings = {}) {
         listDevices: () => stub.listDevices(),
         eraseCopy: () => stub.eraseCopy(),
         keepCopy: () => stub.keepCopy(),
+        holdSync: () => stub.holdSync(),
+        releaseSync: () => stub.releaseSync(),
       };
     },
   };
@@ -505,6 +507,8 @@ describe('落ちたとき', () => {
         listDevices: () => Promise.reject(new Error('unexpected')),
         eraseCopy: () => Promise.reject(new Error('unexpected')),
         keepCopy: () => Promise.reject(new Error('unexpected')),
+        holdSync: () => Promise.reject(new Error('unexpected')),
+        releaseSync: () => Promise.reject(new Error('unexpected')),
       }),
     };
     const { env, points } = watching({ USER });

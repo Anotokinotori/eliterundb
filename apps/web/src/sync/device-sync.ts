@@ -8,7 +8,7 @@
 // - この端末を外す（`disconnect`）：回す仕掛けを止める → 外す道を呼ぶ → 覚える。端末の中身は、消さない。
 // - サーバーに、つながれていない、と断られたら（回す仕掛けの `unlinked`。外された・サーバーの写しを消す予約がある）：そう覚えて（`cut`）、止める。読み込み直しても、
 //   回し始めない。つなぎ直すのは、本人が、もう一度 `connect` を選んだときだけ（勝手には、つなぐ道を呼ばない）。
-// - 通されなくなって止まったあと（ログインが切れた・入室の欄が無い・利用を止められている）の、始め直し：
+// - 通されなくなって止まったあと（ログインが切れた・入室の欄が無い・利用を止められている・同期を止められている）の、始め直し：
 //   画面を開いたとき（`open`）。開いたままのタブでは、画面に戻った・つながったとき（`wake`）に、止まってから `HALT_RETRY_MS` が
 //   過ぎていれば。本人が「もう一度試す」を選んだとき（`retry`）は、待たない。時計では、始め直さない。
 // - 端末の中身を消す（`erase`）のは、本人が、そう選んだときだけ。外す・外された・ログアウトした、では、消さない。
@@ -24,7 +24,7 @@ import type { Clock, SyncRunner, SyncStatus } from './runner.ts';
 
 /**
  * 通されなくなって止まったあと、画面に戻った・つながった、で、始め直すまでに、空ける間（根拠の無い決め。DK-0078）。
- * 止まった訳（ログインが切れた・入室の欄が無い・利用を止められている）が、いつ片付くかは、端末には、分からない
+ * 止まった訳（ログインが切れた・入室の欄が無い・利用を止められている・同期を止められている）が、いつ片付くかは、端末には、分からない
  * （止めの期限も、知らされない）。画面に戻るたびに、通らない要求を出さないように、間を空ける。
  */
 export const HALT_RETRY_MS = 15 * 60_000;
@@ -79,8 +79,20 @@ export interface CopyErasing {
   readonly dueAt: number;
 }
 
-/** つないだ端末の一覧（つないだ順）。`limit` は、つないでおける数。`erasing` は、写しを消す予約（無ければ、null）。 */
-export type Listed = { readonly type: 'listed'; readonly devices: readonly ListedDevice[]; readonly limit: number; readonly erasing: CopyErasing | null } | Trouble;
+/** つないだ端末の一覧の、答えの中身。 */
+interface Listing<Device> {
+  /** つないだ順。 */
+  readonly devices: readonly Device[];
+  /** つないでおける数。 */
+  readonly limit: number;
+  /** 写しを消す予約（無ければ、null）。 */
+  readonly erasing: CopyErasing | null;
+  /** 管理者が、この人の同期を止めた時刻（1970 年からのミリ秒。止めていなければ、null。DK-0081）。 */
+  readonly heldSince: number | null;
+}
+
+/** つないだ端末の一覧。 */
+export type Listed = ({ readonly type: 'listed' } & Listing<ListedDevice>) | Trouble;
 
 /** サーバーの写しを消す、と選んだ結果。`erasing`：予約が、置いてある（もう、置いてあったときも。そのときは、前の時刻のまま）。 */
 export type CopyErased = ({ readonly type: 'erasing' } & CopyErasing) | Trouble;
@@ -128,6 +140,7 @@ const REFUSED: Readonly<Record<RefusedCode | 'unknown', Trouble>> = {
   'not-admin': FAILED,
   'passkey-needed': FAILED,
   unlinked: FAILED,
+  'sync-held': FAILED,
   unknown: FAILED,
 };
 
@@ -166,11 +179,13 @@ function erasingOf(value: unknown): CopyErasing | null | undefined {
 }
 
 /** 一覧の答え。 */
-function listingOf(body: unknown): { readonly devices: readonly { readonly device: string; readonly linkedAt: number }[]; readonly limit: number; readonly erasing: CopyErasing | null } | null {
+function listingOf(body: unknown): Listing<Omit<ListedDevice, 'here'>> | null {
   const rows = fieldOf(body, 'devices');
   const limit = fieldOf(body, 'limit');
   const erasing = erasingOf(fieldOf(body, 'erasing'));
-  if (!Array.isArray(rows) || typeof limit !== 'number' || erasing === undefined) return null;
+  // 止めた時刻の欄は、無ければ（前の版のサーバー）、止めていないものとして読む。
+  const heldSince = fieldOf(body, 'heldSince') ?? null;
+  if (!Array.isArray(rows) || typeof limit !== 'number' || erasing === undefined || (heldSince !== null && typeof heldSince !== 'number')) return null;
   const devices: { device: string; linkedAt: number }[] = [];
   for (const row of rows as readonly unknown[]) {
     const device = fieldOf(row, 'device');
@@ -178,12 +193,12 @@ function listingOf(body: unknown): { readonly devices: readonly { readonly devic
     if (typeof device !== 'string' || typeof linkedAt !== 'number') return null;
     devices.push({ device, linkedAt });
   }
-  return { devices, limit, erasing };
+  return { devices, limit, erasing, heldSince };
 }
 
 /** `start` し直せば、通るかもしれない止まり方か（本人のログインし直し・運営の操作・止めの期限で、片付く）。 */
 function restartable(sync: SyncStatus): boolean {
-  return sync.state === 'blocked' && (sync.why === 'signed-out' || sync.why === 'not-admitted' || sync.why === 'suspended');
+  return sync.state === 'blocked' && (sync.why === 'signed-out' || sync.why === 'not-admitted' || sync.why === 'suspended' || sync.why === 'sync-held');
 }
 
 /** 組み立てるときに、渡すもの。 */
@@ -334,7 +349,7 @@ export class DeviceSync {
       const listing = listingOf(reply.body);
       if (listing === null) return FAILED;
       const here = await this.#here();
-      return { type: 'listed', devices: listing.devices.map((row) => ({ ...row, here: row.device === here })), limit: listing.limit, erasing: listing.erasing };
+      return { type: 'listed', devices: listing.devices.map((row) => ({ ...row, here: row.device === here })), limit: listing.limit, erasing: listing.erasing, heldSince: listing.heldSince };
     } catch (error) {
       console.error(error);
       return FAILED;

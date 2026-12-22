@@ -16,7 +16,7 @@
 import type { SharedDb } from '../shared/db.ts';
 import { randomPart } from './flow.ts';
 import { type Assertion, type Passkey, verifyAssertion } from './passkey.ts';
-import type { AdminSession, SecretState } from './session.ts';
+import { type AdminSession, isVerified, type SecretState } from './session.ts';
 
 /** Worker に渡される値のうち、管理者の分。 */
 export type AdminBindings = {
@@ -113,19 +113,37 @@ export type AdminLogin = {
 /**
  * パスキーの確かめが、効いている管理者。入口が、`admin` の道に渡す。管理の操作（admin/admission.ts など）は、この型で受ける
  * （`admin-login` の道の値は、この型でないので、渡すと、型の確かめで止まる）。この印も、型だけ。
+ * 動かしたときの印は、別にある（`isChecked`。見るのは、利用者ごとの入れ物を引く所だけ：user/stores.ts の `userStoreFor`）。
  */
 export type Admin = AdminLogin & { readonly [CHECKED]: true };
+
+/** `adminOf` が、パスキーの確かめが効いている、と決めて作った値の、覚え。足すのは、`adminOf` だけ（このファイルの外には、出さない）。 */
+const CHECKED_ADMINS = new WeakSet<object>();
+
+/**
+ * `adminOf` が、パスキーの確かめが効いている（`checked`）、と決めて作った値、そのものか（DK-0080）。型を名乗らせた値・
+ * 写して作り直した値・パスキーの確かめの前の管理者の値は、覚えに無いので、違う。見るのは、作ったときの立場（そのあとに、
+ * 確かめが切れても、値は、覚えに残る。値は、要求1つごとに、入口が作る）。止めるのは、書き方の誤り（login/session.ts の
+ * `isVerified` と同じ）。
+ */
+export function isChecked(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && CHECKED_ADMINS.has(value);
+}
 
 /**
  * 確かめたログインから、管理者としての立場を決める。`seen` は、ログインの確かめが読んだもの（login/session.ts の
  * `readAdminSession`）。管理者でなければ、`admin` は、null。
+ * 立場が `checked` で、`seen` のアカウントが、ログインの確かめが作った値そのもの（`isVerified`）のときだけ、作った値を、
+ * 覚えに足す（`isChecked`）。
  */
 export function adminOf(env: AdminEnv, seen: AdminSession, now: number): { readonly standing: AdminStanding; readonly admin: AdminLogin | null } {
   const settings = settingsOf(env);
   if (settings === null || seen.discordId !== settings.discordId) return { standing: 'none', admin: null };
   const challenge = seen.challenge !== null && seen.challengeExpiresAt !== null && seen.challengeExpiresAt > now ? seen.challenge : null;
   const admin = Object.freeze({ account: seen.account.id, session: seen.session, challenge, passkeys: settings.passkeys }) as AdminLogin;
-  return { standing: seen.checkedUntil !== null && seen.checkedUntil > now ? 'checked' : 'login', admin };
+  const standing: AdminStanding = seen.checkedUntil !== null && seen.checkedUntil > now ? 'checked' : 'login';
+  if (standing === 'checked' && isVerified(seen.account)) CHECKED_ADMINS.add(admin);
+  return { standing, admin };
 }
 
 const BEGIN = `INSERT INTO admin_checks (session, challenge, challenge_expires_at, checked_until) VALUES (?, ?, ?, NULL) ON CONFLICT (session) DO UPDATE SET challenge = excluded.challenge, challenge_expires_at = excluded.challenge_expires_at`;

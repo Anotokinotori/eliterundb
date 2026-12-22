@@ -16,7 +16,7 @@ import {
   type LinkNews,
   type Trouble,
 } from './device-sync.ts';
-import { Cloud, ERASE, FakeClock, FakeHall, FakeLocks, KEEP, LINK, LIST, ONE, SESSION, SYNC, TWO, UNLINK, refusedWith, tick, unreachable, type Who } from './fakes.ts';
+import { Cloud, ERASE, FakeClock, FakeHall, FakeLocks, KEEP, LINK, LIST, ONE, SESSION, SYNC, TWO, UNLINK, refusedWith, tick, unreachable } from './fakes.ts';
 import { RUNNER_TIMING, SyncRunner, type SyncStatus } from './runner.ts';
 import { httpTransport } from './transport.ts';
 
@@ -765,18 +765,20 @@ describe('サーバーに、つながれていない、と断られたとき（�
 });
 
 describe('通されなくなって、止まったあとの、始め直し', () => {
-  const HALTS: readonly (readonly ['signed-out' | 'not-admitted' | 'suspended', Who | null])[] = [
-    ['signed-out', null],
-    ['not-admitted', { ...ONE, admitted: false }],
-    ['suspended', { ...ONE, suspended: true }],
+  /** 止まる訳と、その訳で断るようにする手・また通るようにする手。 */
+  const HALTS: readonly (readonly ['signed-out' | 'not-admitted' | 'suspended' | 'sync-held', (cloud: Cloud) => void, (cloud: Cloud) => void])[] = [
+    ['signed-out', (cloud) => (cloud.who = null), (cloud) => (cloud.who = ONE)],
+    ['not-admitted', (cloud) => (cloud.who = { ...ONE, admitted: false }), (cloud) => (cloud.who = ONE)],
+    ['suspended', (cloud) => (cloud.who = { ...ONE, suspended: true }), (cloud) => (cloud.who = ONE)],
+    ['sync-held', (cloud) => (cloud.person('account-1').heldSince = START), (cloud) => (cloud.person('account-1').heldSince = null)],
   ];
 
   it.each(HALTS)(
     '%s で止まったら：つないだまま。時計では、始め直さない。画面に戻った・つながった（wake）では、止まってから、決めた間が過ぎていれば、要求を1つ出す',
-    (why, who) =>
+    (why, halt, lift) =>
       scene(async (rig) => {
         const tab = await linked(rig);
-        rig.cloud.who = who;
+        halt(rig.cloud);
         expect(await during(rig, () => writeAndWait(rig, tab, 'a'))).toEqual([SYNC]);
         const halted = { link: 'on', account: 'account-1', sync: { state: 'blocked', why }, displaced: null };
         expect(tab.status()).toEqual(halted);
@@ -810,7 +812,7 @@ describe('通されなくなって、止まったあとの、始め直し', () =
         ).toEqual([]);
 
         // 過ぎたら、試す。通るようになっていれば、回り始めて、待っていた変更が、届く。
-        rig.cloud.who = ONE;
+        lift(rig.cloud);
         await rig.advance(1);
         tab.sync.wake();
         await rig.advance();
@@ -819,10 +821,10 @@ describe('通されなくなって、止まったあとの、始め直し', () =
       }),
   );
 
-  it.each(HALTS)('%s で止まったあと、本人が、試し直す（retry）と、間を待たずに、始め直す', (why, who) =>
+  it.each(HALTS)('%s で止まったあと、本人が、試し直す（retry）と、間を待たずに、始め直す', (why, halt, lift) =>
     scene(async (rig) => {
       const tab = await linked(rig);
-      rig.cloud.who = who;
+      halt(rig.cloud);
       await writeAndWait(rig, tab, 'a');
       expect(tab.status().sync).toEqual({ state: 'blocked', why });
       expect(
@@ -832,11 +834,50 @@ describe('通されなくなって、止まったあとの、始め直し', () =
         }),
       ).toEqual([SYNC]);
       expect(tab.status().sync).toEqual({ state: 'blocked', why });
-      rig.cloud.who = ONE;
+      lift(rig.cloud);
       tab.sync.retry();
       await rig.advance();
       expect(tab.status()).toMatchObject({ link: 'on', sync: { state: 'ready' } });
       expect(rig.cloud.stored('account-1')).toEqual({ 'note/a': N('a') });
+    }));
+
+  it('管理者に、同期を止められている人（sync-held）：画面を開くたびに、1回だけ試して、止まる。外す・つなぐは、止められていても、できる（つないだあと、止まる）。一覧に、止めた時刻が載る。戻されると、続きから届く', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = await linked(rig, storage);
+      rig.cloud.person('account-1').heldSince = START + 7;
+      await writeAndWait(rig, tab, 'a');
+      expect(await tab.sync.devices()).toMatchObject({ type: 'listed', devices: [{ device: 'phone-0' }], erasing: null, heldSince: START + 7 });
+      await rig.shut(tab);
+      const held = { link: 'on', account: 'account-1', sync: { state: 'blocked', why: 'sync-held' }, displaced: null };
+      const next = rig.tab(storage);
+      expect(
+        await during(rig, async () => {
+          await next.sync.open();
+          await rig.advance(DAY);
+        }),
+      ).toEqual([SYNC]);
+      expect(next.status()).toEqual(held);
+      expect(await next.sync.disconnect()).toEqual({ type: 'unlinked' });
+      expect(
+        await during(rig, async () => {
+          expect(await next.sync.connect()).toEqual({ type: 'linked' });
+          await rig.advance(DAY);
+        }),
+      ).toEqual([SESSION, LINK, SYNC]);
+      expect(next.status()).toEqual(held);
+      expect(await next.store.link()).toEqual({ account: 'account-1', phase: 'on' });
+      expect(await next.kept()).toEqual(['note/a']);
+      expect(await next.store.unsent()).toBe(1);
+      expect(rig.cloud.stored('account-1')).toEqual({});
+      rig.cloud.person('account-1').heldSince = null;
+      await rig.shut(next);
+      const last = rig.tab(storage);
+      await last.sync.open();
+      await rig.advance();
+      expect(last.status()).toMatchObject({ link: 'on', sync: { state: 'ready' } });
+      expect(rig.cloud.stored('account-1')).toEqual({ 'note/a': N('a') });
+      expect(await last.store.unsent()).toBe(0);
     }));
 
   it('画面が古い（reload）で止まったら、画面に戻っても・試し直しても、始め直さない（読み込み直す）', () =>
@@ -1150,6 +1191,7 @@ describe('サーバーの写しを消す（eraseCopy・keepCopy）', () => {
         devices: [{ device: 'phone-0', linkedAt: START, here: true }],
         limit: 3,
         erasing: { requestedAt: at, dueAt: at + WEEK },
+        heldSince: null,
       });
     }));
 
@@ -1225,7 +1267,7 @@ describe('サーバーの写しを消す（eraseCopy・keepCopy）', () => {
       });
       // 端末は、止まったまま（期限が来ても、要求を出さない）。
       expect(routes).toEqual([]);
-      expect(await tab.sync.devices()).toEqual({ type: 'listed', devices: [], limit: 3, erasing: null });
+      expect(await tab.sync.devices()).toEqual({ type: 'listed', devices: [], limit: 3, erasing: null, heldSince: null });
       expect(rig.cloud.stored('account-1')).toEqual({});
       expect(rig.cloud.person('account-1').erased).toBe(1);
       expect(await tab.sync.keepCopy()).toEqual({ type: 'kept', was: false });
@@ -1501,6 +1543,7 @@ describe('つないだ端末の一覧（devices・remove）', () => {
         ],
         limit: 3,
         erasing: null,
+        heldSince: null,
       });
     }));
 
@@ -1508,7 +1551,7 @@ describe('つないだ端末の一覧（devices・remove）', () => {
     scene(async (rig) => {
       rig.cloud.person('account-1').devices.set('tablet-9', 5);
       const tab = rig.tab(rig.storage());
-      expect(await tab.sync.devices()).toEqual({ type: 'listed', devices: [{ device: 'tablet-9', linkedAt: 5, here: false }], limit: 3, erasing: null });
+      expect(await tab.sync.devices()).toEqual({ type: 'listed', devices: [{ device: 'tablet-9', linkedAt: 5, here: false }], limit: 3, erasing: null, heldSince: null });
       expect(rig.cloud.routes()).toEqual([LIST]);
       expect(await tab.db.ledger.count()).toBe(0);
       expect(tab.status().link).toBe('none');
@@ -1524,6 +1567,8 @@ describe('つないだ端末の一覧（devices・remove）', () => {
     ['行が、入れ物でない答え', () => Response.json({ devices: [null], limit: 3 }), { type: 'failed' }],
     ['写しを消す予約の形が違う答え（欄が足りない）', () => Response.json({ devices: [], limit: 3, erasing: { requestedAt: 1 } }), { type: 'failed' }],
     ['写しを消す予約の形が違う答え（入れ物でない）', () => Response.json({ devices: [], limit: 3, erasing: 'soon' }), { type: 'failed' }],
+    ['同期を止めた時刻の形が違う答え', () => Response.json({ devices: [], limit: 3, erasing: null, heldSince: 'today' }), { type: 'failed' }],
+    ['同期を止めた時刻が、真偽の答え', () => Response.json({ devices: [], limit: 3, erasing: null, heldSince: true }), { type: 'failed' }],
   ];
 
   it.each(LIST_FAILS)('一覧を、読めなかった（%s）：訳を返す', (_name, answer, trouble) =>
@@ -1533,11 +1578,11 @@ describe('つないだ端末の一覧（devices・remove）', () => {
       expect(await tab.sync.devices()).toEqual(trouble);
     }));
 
-  it('一覧の答えに、写しを消す予約の欄が無ければ、予約は無い、と読む', () =>
+  it('一覧の答えに、写しを消す予約の欄も、同期を止めた時刻の欄も無ければ（前の版のサーバー）、予約は無い・止めていない、と読む', () =>
     scene(async (rig) => {
       const tab = await linked(rig);
       rig.cloud.answer(LIST, () => Response.json({ devices: [], limit: 3 }));
-      expect(await tab.sync.devices()).toEqual({ type: 'listed', devices: [], limit: 3, erasing: null });
+      expect(await tab.sync.devices()).toEqual({ type: 'listed', devices: [], limit: 3, erasing: null, heldSince: null });
     }));
 
   it('ほかの端末を外す：外す道を呼ぶ。この端末の覚えも、回す仕掛けも、そのまま。一覧に無い名前なら、was が偽', () =>

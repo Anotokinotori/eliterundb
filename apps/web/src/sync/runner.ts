@@ -27,6 +27,7 @@ import type { DeviceStore } from '../store/sync-store.ts';
  * - `not-admitted`：ログインはしているが、入室を許可されていない（取り消された）。止まる。
  * - `suspended`：利用を、止められている。止まる（期限のある止めが、期限で解けても、`start` し直すまで、試さない）。
  * - `unlinked`：この端末は、もう、つながれていない（写しを消した・外された）。止まる。
+ * - `sync-held`：管理者が、この人の同期を止めている（DK-0081）。止まる（戻されても、`start` し直すまで、試さない）。
  */
 export type Reply =
   | { readonly type: 'answer'; readonly body: unknown }
@@ -36,7 +37,8 @@ export type Reply =
   | { readonly type: 'signed-out' }
   | { readonly type: 'not-admitted' }
   | { readonly type: 'suspended' }
-  | { readonly type: 'unlinked' };
+  | { readonly type: 'unlinked' }
+  | { readonly type: 'sync-held' };
 
 /**
  * サーバーへ、要求を1つ送る。`signal` が切られたら、やめる。投げた例外は、`offline` として扱う。
@@ -80,8 +82,8 @@ export interface Clock {
  *   ほかは、画面に戻った・つながった、で、すぐに試す。
  * - `blocked`：本人か、時が、片付けるまで、進まない。`quota`：保存量の上限（消せば、空く）。`unreadable`：サーバーの中身を、この画面が読めない。
  *   `reload`：画面が古い（読み込み直す）。`signed-out`：ログインが切れた。`not-admitted`：入室を許可されていない。
- *   `suspended`：利用を、止められている。`unlinked`：この端末は、もう、つながれていない。
- *   `quota` と `unreadable` は、次のきっかけで、もう一度試す。あとの5つは、`start` し直すまで、試さない。
+ *   `suspended`：利用を、止められている。`unlinked`：この端末は、もう、つながれていない。`sync-held`：同期を、止められている。
+ *   `quota` と `unreadable` は、次のきっかけで、もう一度試す。あとの6つは、`start` し直すまで、試さない。
  *
  * 手元にだけあって、まだ届いていないものがあるか（DATA-DEC-0013 の知らせ）は、ここではなく、入れ物の `unsent`（その1件の数）で見る
  * （どの様子でも、どのタブでも、同じ答えになる）。
@@ -90,7 +92,7 @@ export type SyncStatus =
   | { readonly state: 'stopped' | 'standby' | 'syncing' | 'paused' }
   | { readonly state: 'ready'; readonly syncedAt: number | null }
   | { readonly state: 'retrying'; readonly why: 'offline' | 'busy' | 'stalled' | 'store'; readonly at: number }
-  | { readonly state: 'blocked'; readonly why: 'quota' | 'unreadable' | 'reload' | 'signed-out' | 'not-admitted' | 'suspended' | 'unlinked' };
+  | { readonly state: 'blocked'; readonly why: 'quota' | 'unreadable' | 'reload' | 'signed-out' | 'not-admitted' | 'suspended' | 'unlinked' | 'sync-held' };
 
 type RetryWhy = Extract<SyncStatus, { state: 'retrying' }>['why'];
 type BlockWhy = Extract<SyncStatus, { state: 'blocked' }>['why'];

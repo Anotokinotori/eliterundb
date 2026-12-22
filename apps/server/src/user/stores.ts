@@ -11,15 +11,30 @@
 //   止まる（入室の前の人を、入れ物に届かせない。GTM-DEC-0010・DATA-DEC-0032）。こちらの印は、型だけ（login/admit.ts）。
 // - 入れ物の名前は、アカウントの番号（Discord の番号を付け替えても、変わらない。AUTH-DEC-0006）。
 // - 型は、入れ物のうち、ここで使う部分だけを、自分で書いた形（Workers だけにある型を、画面の型の確かめに出さない。api.ts の注釈）。
+// - 管理者が、相手の入れ物を引く道は、別の関数（`userStoreFor`。DK-0080）。受けるのは、入口が、管理の操作の道に渡した印
+//   （`Admin`。login/admin.ts）と、相手のアカウントの番号。
+//   - 型の確かめが止めるもの：管理者の印の無い値（本人の道のアカウント・パスキーの確かめの前の管理者）。
+//   - 動かしたときに止めるもの：入口の、管理者の立場を決める所が、パスキーの確かめが効いている、と決めて作った値
+//     （login/admin.ts の `isChecked`）でない値。`as` で、型を名乗らせた値・写して作り直した値・パスキーの確かめの前の
+//     管理者の値。ここで見て、投げる（入れ物の束を、引かない）。
+//   - 止めないもの：相手の番号が、ある人の番号か（見るのは、呼ぶ側。admin/copies.ts が、共有のデータで見てから、入れ物の口を
+//     呼ぶ）。ここを通さない書き方と、わざと、守りを越えるコード（上と同じ）。
+//   - 返すのは、管理者が呼べる口だけ（一覧・外す・写しを消す予約を置く・取り消す・同期を止める・戻す）。同期の要求と、
+//     つなぐ口は、返さない。同期を止める・戻す口（DK-0081）は、逆に、本人の道が受け取る型（`OwnStore`）に、無い。
+//   - 呼ぶたびに、呼ぶ側（Worker）に渡された値で読んだ、止める切り替えを、入れ物に渡す（`HaltSeen`）。入れ物は、自分に渡された値と、
+//     どちらかが、予約を取り消す道を止める値なら、消さない（user-store.ts）。
+import { haltedAs, haltOf } from '../halt.ts';
+import { type Admin, isChecked } from '../login/admin.ts';
 import type { Insider } from '../login/admit.ts';
 import { isVerified } from '../login/session.ts';
 
 /**
  * 同期の要求への、入れ物の答え（DK-0076・DK-0077）。`text` は、同期の答え（`SyncResponse`）の、JSON の文字。
  * 受けなかったときは、断りの名前：読めない・形に合わなければ `bad-request`、その端末が、つないだ端末の一覧に無ければ `unlinked`
- * （写しを消す予約があるあいだは、一覧にある端末にも、`unlinked`。DK-0079）。
+ * （写しを消す予約があるあいだは、一覧にある端末にも、`unlinked`。DK-0079）。一覧にある端末でも、管理者が、その人の同期を
+ * 止めているあいだは、`sync-held`（DK-0081）。
  */
-export type SyncReply = { readonly ok: true; readonly text: string } | { readonly ok: false; readonly code: 'bad-request' | 'unlinked' };
+export type SyncReply = { readonly ok: true; readonly text: string } | { readonly ok: false; readonly code: 'bad-request' | 'unlinked' | 'sync-held' };
 
 /** つないだ端末の1つ（DK-0077）。`device` は、端末の保存の名前。`linkedAt` は、つないだ時刻（1970 年からのミリ秒）。 */
 export type LinkedDevice = { readonly device: string; readonly linkedAt: number };
@@ -27,14 +42,38 @@ export type LinkedDevice = { readonly device: string; readonly linkedAt: number 
 /** サーバーの写しを消す予約（DK-0079）。`requestedAt` は、本人が選んだ時刻。`dueAt` は、消す時刻（どちらも、1970 年からのミリ秒）。 */
 export type Erasing = { readonly requestedAt: number; readonly dueAt: number };
 
-/** つないだ端末の一覧（つないだ順）と、つないでおける数と、写しを消す予約（無ければ、null。DK-0079）。 */
-export type DeviceListing = { readonly devices: readonly LinkedDevice[]; readonly limit: number; readonly erasing: Erasing | null };
+/**
+ * つないだ端末の一覧（つないだ順）と、つないでおける数と、写しを消す予約（無ければ、null。DK-0079）と、管理者が、その人の同期を
+ * 止めた時刻（1970 年からのミリ秒。止めていなければ、null。DK-0081）。
+ */
+export type DeviceListing = { readonly devices: readonly LinkedDevice[]; readonly limit: number; readonly erasing: Erasing | null; readonly heldSince: number | null };
 
 /**
  * つなぐ口の答え。`linked`：一覧にある（もう、あったときも）。`full`：一覧が、いっぱいで、足せない。
  * `erasing`：写しを消す予約があるので、足さない（もう一覧にある端末でも。DK-0079）。
  */
 export type LinkOutcome = 'linked' | 'full' | 'erasing';
+
+/**
+ * 写しを消す所が、止める切り替えに名乗るもの（DK-0079）。予約を取り消す、本人の道（api.ts の `POST /sync/copy/keep`）の名乗りと、
+ * 同じにする（機能 `sync`。止めていても答える範囲も、あとでよい、とも、名乗らない）。渡された値が、その道を断る値のあいだ、
+ * 入れ物は、消さない（試験が、道と、入れ物を、値ごとに比べる。api-devices.test.ts）。管理者の道が、取り消せるかは、見ない。
+ */
+export const ERASING_AS = { feature: 'sync' } as const;
+
+/**
+ * 渡された値（Worker に渡された値か、入れ物に渡された値）が、予約を取り消す、本人の道を止める値か
+ * （`all`・`site`・機能 `sync`・読めない値。`later` では、止まらない）。入口（entry.ts）と、同じ読み方（halt.ts）で読む。
+ */
+export function erasureHalted(env: { readonly HALT?: unknown } | undefined): boolean {
+  return haltedAs(haltOf(env), ERASING_AS) !== null;
+}
+
+/**
+ * 入れ物の口を呼ぶ側が、自分に渡された値で読んだ、止める切り替え（DK-0080）。`halted` は、`erasureHalted` の答え。
+ * 渡すのは、止めているあいだも入れる道（管理者の道）から呼ぶとき。本人の道は、止まる値のあいだ、入口が、入れ物を引く前に断るので、渡さない。
+ */
+export type HaltSeen = { readonly halted: boolean };
 
 /** 利用者ごとの入れ物のうち、呼ぶ部分（user-store.ts の `UserStore`）。 */
 export type UserStoreStub = {
@@ -45,13 +84,42 @@ export type UserStoreStub = {
   /** 端末を、つないだ端末の一覧に足す。 */
   linkDevice(device: string): Promise<LinkOutcome>;
   /** 端末を、つないだ端末の一覧から外す。一覧にあって、外したら、true。 */
-  unlinkDevice(device: string): Promise<boolean>;
-  /** つないだ端末の一覧と、写しを消す予約。 */
-  listDevices(): Promise<DeviceListing>;
+  unlinkDevice(device: string, seen?: HaltSeen): Promise<boolean>;
+  /** つないだ端末の一覧と、写しを消す予約と、同期を止めた時刻。 */
+  listDevices(seen?: HaltSeen): Promise<DeviceListing>;
   /** 写しを消す予約を置く。もう置いてあれば、何も変えずに、それを返す（DK-0079）。 */
-  eraseCopy(): Promise<Erasing>;
+  eraseCopy(seen?: HaltSeen): Promise<Erasing>;
   /** 写しを消す予約を取り消す。置いてあって、取り消したら、true。無ければ（もう消したあとも）、false（DK-0079）。 */
+  keepCopy(seen?: HaltSeen): Promise<boolean>;
+  /** その人の同期を止めて、止めた時刻を返す。もう止めてあれば、何も変えずに、前の時刻を返す（DK-0081）。 */
+  holdSync(seen?: HaltSeen): Promise<number>;
+  /** 止めた同期を戻す。止めてあって、戻したら、true。止めていなければ、false（DK-0081）。 */
+  releaseSync(seen?: HaltSeen): Promise<boolean>;
+};
+
+/**
+ * 本人の道が、自分の入れ物に、呼べる口。同期を止める・戻す口は、型に出さない（本人が、自分で、止めを外す道を、書けないように。
+ * 型だけの守りで、動かしたときの値は、入れ物そのもの。DK-0081）。
+ */
+export type OwnStore = Omit<UserStoreStub, 'holdSync' | 'releaseSync'>;
+
+/**
+ * 管理者が、相手の入れ物に、呼べる口（DK-0080・DK-0081）。どれも、入れ物の同じ名前の口を、呼ぶ側が読んだ、止める切り替えを付けて、呼ぶ。
+ * 同期の要求と、つなぐ口は、無い（管理者は、相手として、同期しない・端末を足さない）。
+ */
+export type AdminStore = {
+  /** つないだ端末の一覧と、写しを消す予約と、同期を止めた時刻。 */
+  listDevices(): Promise<DeviceListing>;
+  /** 端末を、つないだ端末の一覧から外す。一覧にあって、外したら、true。 */
+  unlinkDevice(device: string): Promise<boolean>;
+  /** 写しを消す予約を置く。もう置いてあれば、何も変えずに、それを返す。 */
+  eraseCopy(): Promise<Erasing>;
+  /** 写しを消す予約を取り消す。置いてあって、取り消したら、true。無ければ（もう消したあとも）、false。 */
   keepCopy(): Promise<boolean>;
+  /** その人の同期を止めて、止めた時刻を返す。もう止めてあれば、何も変えずに、前の時刻を返す。 */
+  holdSync(): Promise<number>;
+  /** 止めた同期を戻す。止めてあって、戻したら、true。止めていなければ、false。 */
+  releaseSync(): Promise<boolean>;
 };
 
 /** 利用者ごとの入れ物の束（wrangler.jsonc の durable_objects の縛り `USER`）のうち、使う部分。 */
@@ -69,9 +137,31 @@ export type UserBindings = {
  * そのアカウントの入れ物。ログインの確かめが作って、覚えた値（`isVerified`）でなければ、投げる。縛りが無ければ、
  * 投げる（確かめられないときは、通さない）。
  */
-export function userStore(env: UserBindings | undefined, account: Insider): UserStoreStub {
+export function userStore(env: UserBindings | undefined, account: Insider): OwnStore {
   if (!isVerified(account)) throw new Error('account is not verified');
   const stores = env?.USER;
   if (stores === undefined) throw new Error('user stores are not bound');
   return stores.get(stores.idFromName(account.id) as never);
+}
+
+/**
+ * 管理者が、相手の入れ物を引く（DK-0080）。`by` が、パスキーの確かめが効いている、と入口が決めて作った値（`isChecked`）で
+ * なければ、投げる。`accountId` は、相手のアカウントの番号（入れ物の名前）。その番号の人が、いるかは、見ない（呼ぶ側が、
+ * 先に見る。無い番号で、返した口を呼ぶと、中身の無い入れ物が出来る）。縛りが無ければ、投げる。
+ * 返す口は、どれも、ここで読んだ、止める切り替え（`env` の値）を、入れ物に渡す。
+ */
+export function userStoreFor(env: (UserBindings & { readonly HALT?: unknown }) | undefined, by: Admin, accountId: string): AdminStore {
+  if (!isChecked(by)) throw new Error('admin is not checked');
+  const stores = env?.USER;
+  if (stores === undefined) throw new Error('user stores are not bound');
+  const stub = stores.get(stores.idFromName(accountId) as never);
+  const seen: HaltSeen = { halted: erasureHalted(env) };
+  return {
+    listDevices: () => stub.listDevices(seen),
+    unlinkDevice: (device) => stub.unlinkDevice(device, seen),
+    eraseCopy: () => stub.eraseCopy(seen),
+    keepCopy: () => stub.keepCopy(seen),
+    holdSync: () => stub.holdSync(seen),
+    releaseSync: () => stub.releaseSync(seen),
+  };
 }

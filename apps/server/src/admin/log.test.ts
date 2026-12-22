@@ -2,14 +2,17 @@ import { env } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { createAccount } from '../login/accounts.ts';
 import type { Admin, AdminLogin } from '../login/admin.ts';
+import { checkedAdmin } from '../login/fake-admin.ts';
 import { startSession } from '../login/session.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { grant, invite, refuse, revoke, uninvite } from './admission.ts';
+import { eraseCopyOf, holdSyncOf, keepCopyOf, releaseSyncOf, unlinkDeviceOf } from './copies.ts';
 import { ADMIN_ACTIONS, LIST_MAX, listLog } from './log.ts';
 import { lift, signOut, suspend } from './measures.ts';
 
 // 管理者の操作の履歴（DK-0075）。共有のデータは、試験の実行環境の D1（手元の入れ物）。
 // 措置の操作（止める・外す・ログインを切る）が入れる行は、measures.test.ts でも見る。
+// 利用者ごとの入れ物を相手にした操作（DK-0080）が入れる行は、copies.test.ts でも見る（入れ物は、試験の実行環境の、本物の Durable Object）。
 
 const db: SharedDb = env.DB;
 const BY = { account: 'acc-admin' } as Admin;
@@ -35,8 +38,8 @@ beforeEach(async () => {
   await db.prepare(`DELETE FROM admin_log`).run();
 });
 
-test('履歴に残す操作の名前は、8つ（足したら、ここで見える。前からある名前は、変えない）', () => {
-  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out']);
+test('履歴に残す操作の名前は、11（足したら、ここで見える。前からある名前は、変えない）', () => {
+  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release']);
 });
 
 describe('入室の操作（DK-0073）が、履歴に入れる行', () => {
@@ -115,10 +118,23 @@ describe('履歴を読む（listLog）', () => {
     await suspend(db, BY, TWO.discordId, NOW + 9000, NOW + 6);
     await lift(db, BY, TWO.discordId, NOW + 7);
     await signOut(db, BY, one, NOW + 8);
+    // 利用者ごとの入れ物を相手にした操作は、入口が作った管理者の値そのものだけを受ける（名乗らせた値は、入れ物への道が、止める）。
+    await db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES ('acc-admin', '800000000000000009', ?, NULL)`).bind(NOW).run();
+    const checked = await checkedAdmin(db, { account: 'acc-admin', discordId: '800000000000000009', epoch: EPOCH, now: NOW });
+    await unlinkDeviceOf(env, db, checked, one, 'device-1', NOW + 9);
+    await eraseCopyOf(env, db, checked, one, NOW + 10);
+    await keepCopyOf(env, db, checked, one, NOW + 11);
+    await holdSyncOf(env, db, checked, one, NOW + 12);
+    await releaseSyncOf(env, db, checked, one, NOW + 13);
     const listed = await listLog(db, BY);
-    expect(listed.total).toBe(8);
+    expect(listed.total).toBe(13);
     expect(listed.entries.map((entry) => entry.id)).toStrictEqual(listed.entries.map((entry) => entry.id).sort((a, b) => b - a));
     expect(listed.entries.map(({ id: _id, ...rest }) => rest)).toStrictEqual([
+      { at: NOW + 13, actor: 'acc-admin', action: 'sync-release', accountId: one, discordId: null, endsAt: null },
+      { at: NOW + 12, actor: 'acc-admin', action: 'sync-hold', accountId: one, discordId: null, endsAt: null },
+      { at: NOW + 11, actor: 'acc-admin', action: 'copy-keep', accountId: one, discordId: null, endsAt: null },
+      { at: NOW + 10, actor: 'acc-admin', action: 'copy-erase', accountId: one, discordId: null, endsAt: null },
+      { at: NOW + 9, actor: 'acc-admin', action: 'device-unlink', accountId: one, discordId: null, endsAt: null },
       { at: NOW + 8, actor: 'acc-admin', action: 'sign-out', accountId: one, discordId: null, endsAt: null },
       { at: NOW + 7, actor: 'acc-admin', action: 'lift', accountId: null, discordId: TWO.discordId, endsAt: null },
       { at: NOW + 6, actor: 'acc-admin', action: 'suspend', accountId: null, discordId: TWO.discordId, endsAt: NOW + 9000 },

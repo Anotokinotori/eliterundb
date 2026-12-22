@@ -219,12 +219,13 @@ export interface Who {
 export const ONE: Who = { id: 'account-1', admitted: true, suspended: false };
 export const TWO: Who = { id: 'account-2', admitted: true, suspended: false };
 
-/** 1人分：つないだ端末（名前 → つないだ時刻）と、写しと、写しを消す予約（無ければ、null）と、消した回数。 */
+/** 1人分：つないだ端末（名前 → つないだ時刻）と、写しと、写しを消す予約（無ければ、null）と、消した回数と、管理者が、同期を止めた時刻（止めていなければ、null）。 */
 interface Person {
   readonly devices: Map<string, number>;
   server: MemoryServer;
   erasing: { readonly requestedAt: number; readonly dueAt: number } | null;
   erased: number;
+  heldSince: number | null;
 }
 
 export type Route =
@@ -284,7 +285,7 @@ export class Cloud {
   person(id: string): Person {
     let person = this.people.get(id);
     if (person === undefined) {
-      person = { devices: new Map(), server: newMemoryServer(`epoch-${id}`), erasing: null, erased: 0 };
+      person = { devices: new Map(), server: newMemoryServer(`epoch-${id}`), erasing: null, erased: 0, heldSince: null };
       this.people.set(id, person);
     }
     return person;
@@ -379,7 +380,7 @@ export class Cloud {
     switch (route) {
       case LIST: {
         const pending = erasing();
-        return Response.json({ devices: [...person.devices].map(([name, linkedAt]) => ({ device: name, linkedAt })), limit: this.limit, erasing: pending });
+        return Response.json({ devices: [...person.devices].map(([name, linkedAt]) => ({ device: name, linkedAt })), limit: this.limit, erasing: pending, heldSince: person.heldSince });
       }
       case LINK:
         if (typeof device !== 'string') return refusedWith('bad-request');
@@ -409,6 +410,8 @@ export class Cloud {
         // 写しを消す予約があるあいだは、どの端末の要求も、受けない。
         if (erasing() !== null) return refusedWith('unlinked');
         if (!person.devices.has(request.device)) return refusedWith('unlinked');
+        // 管理者が、同期を止めているあいだは、つないだ端末の要求も、受けない。
+        if (person.heldSince !== null) return refusedWith('sync-held');
         const served = serve(this.#kinds, person.server, request, now, ROOMY);
         person.server = served.server;
         return Response.json(served.response);

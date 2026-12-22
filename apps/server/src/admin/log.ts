@@ -3,7 +3,10 @@
 // - 管理の操作（admin/admission.ts・admin/measures.ts）は、何かを変えるときに、同じ取引（batch）の中で、ここに、1行入れる。
 //   入れる条件は、その操作が、何かを変える条件と、同じ（文の中に書く）。何も変えない操作（相手が無い、など）では、入らない。
 //   止める操作（suspend）だけは、文の中に、条件が無い（期限が、今より先でなければ、取引の前に、やめる。先なら、いつも、行を変える）。
-// - 入るのは、その2つのファイルの関数を通った操作だけ（パスキーの確かめ・載せた先の設定の変更・表を、じかに書き換える
+// - 利用者ごとの入れ物を相手にした操作（admin/copies.ts。DK-0080・DK-0081）は、入れ物と、共有のデータが、1つの取引にならないので、
+//   書き方が違う：入れ物を呼ぶ前に、1行入れる（相手のアカウントが、あるときだけ）。入るのは、その操作を命じたことで、
+//   入れ物が変わったかは、入らない（前から同じ・入れ物で落ちた、でも、行は、残る）。
+// - 入るのは、その3つのファイルの関数を通った操作だけ（パスキーの確かめ・載せた先の設定の変更・表を、じかに書き換える
 //   手作業は、入らない）。
 // - 今のコードは、入れるだけ（書き換える文・消す文を、書いていない。試験が、コードの中の、文の字面を見る：
 //   apps/server/scripts/sql.test.mjs）。
@@ -17,7 +20,7 @@ import type { SharedDb } from '../shared/db.ts';
 export const LIST_MAX = 200;
 
 /** 履歴に残す、操作の名前。足すときは、ここに足す（前からある名前は、変えない。前の行が、読めなくなる）。 */
-export const ADMIN_ACTIONS = ['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out'] as const;
+export const ADMIN_ACTIONS = ['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release'] as const;
 export type AdminAction = (typeof ADMIN_ACTIONS)[number];
 
 /** 履歴の1行。 */
@@ -40,6 +43,7 @@ export type LogEntry = {
 
 /**
  * 履歴に、1行入れる文。操作と同じ取引の中で、操作の文より、前に置く（条件は、操作の前の様子で見る）。
+ * 利用者ごとの入れ物を相手にした操作（admin/copies.ts）は、取引に入らないので、入れ物を呼ぶ前に、この文だけを送る。
  * `?1` は、今の時刻。`?2` は、操作した管理者の、アカウントの番号。`rest` は、相手のアカウントの番号・相手の Discord の番号・
  * 期限の、3つの値と、入れる条件（`FROM`・`WHERE`）。
  */

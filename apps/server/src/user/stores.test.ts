@@ -4,12 +4,14 @@ import { env, runInDurableObject } from 'cloudflare:test';
 import { Hono } from 'hono';
 import { afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 import { entry, type EntryBindings, entryFor } from '../entry.ts';
+import { type Admin, type AdminLogin, adminOf } from '../login/admin.ts';
 import type { Insider } from '../login/admit.ts';
-import { type Account, readSession, SESSION_COOKIE, startSession } from '../login/session.ts';
+import { checkedAdmin, checkedLogin, FAKE_PASSKEYS } from '../login/fake-admin.ts';
+import { type Account, readAdminSession, readSession, SESSION_COOKIE, startSession } from '../login/session.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
-import { type UserBindings, userStore, type UserStores, type UserStoreStub } from './stores.ts';
+import { type AdminStore, type HaltSeen, type OwnStore, type UserBindings, userStore, userStoreFor, type UserStores, type UserStoreStub } from './stores.ts';
 
-// 利用者ごとの入れ物への道（DK-0070）。入れ物は、試験の実行環境の、本物の Durable Object。
+// 利用者ごとの入れ物への道（DK-0070）と、管理者が、相手の入れ物を引く道（DK-0080）。入れ物は、試験の実行環境の、本物の Durable Object。
 
 const db: SharedDb = env.DB;
 const EPOCH = '2026-01-01';
@@ -48,9 +50,11 @@ function recording() {
     sync: async () => ({ ok: false, code: 'bad-request' }),
     linkDevice: async () => 'full' as const,
     unlinkDevice: async () => false,
-    listDevices: async () => ({ devices: [], limit: 0, erasing: null }),
+    listDevices: async () => ({ devices: [], limit: 0, erasing: null, heldSince: null }),
     eraseCopy: async () => ({ requestedAt: 0, dueAt: 0 }),
     keepCopy: async () => false,
+    holdSync: async () => 0,
+    releaseSync: async () => false,
   };
   const USER: UserStores = {
     idFromName: (name) => {
@@ -72,7 +76,7 @@ const bytesOf = (value: unknown): Uint8Array => new TextEncoder().encode(JSON.st
  * 入れ物の、同期の世代の名前（入れ物ごとに、でたらめに作られる。同じ入れ物なら、同じ）。
  * 入れ物は、つないだ端末の要求だけを受ける（DK-0077）ので、先に、つなぐ（もう、つないであれば、何も変わらない）。
  */
-async function epochOf(stub: UserStoreStub): Promise<string> {
+async function epochOf(stub: OwnStore): Promise<string> {
   expect(await stub.linkDevice('device-1')).toBe('linked');
   const reply = await stub.sync(bytesOf(requestOf(newDeviceMeta('device-1'))));
   if (!reply.ok) throw new Error(`refused: ${reply.code}`);
@@ -82,7 +86,7 @@ async function epochOf(stub: UserStoreStub): Promise<string> {
 }
 
 /** 受け取りに行くだけの要求を送り、投げられた値を返す（投げなければ、null）。 */
-async function thrownBy(stub: UserStoreStub): Promise<unknown> {
+async function thrownBy(stub: OwnStore): Promise<unknown> {
   try {
     await stub.sync(bytesOf(requestOf(newDeviceMeta('device-1'))));
   } catch (error) {
@@ -260,5 +264,227 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
         return c.body(null);
       });
     expect(routes.routes.map((route) => route.path)).toStrictEqual(['/member', '/member', '/reader', '/reader', '/signed-in', '/signed-in']);
+  });
+});
+
+describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080）', () => {
+  const ADMIN_ID = '400000000000000001';
+  const SETTINGS = { ADMIN_DISCORD_ID: ADMIN_ID, ADMIN_PASSKEYS: FAKE_PASSKEYS };
+  /** 管理者のアカウントの行を入れる。 */
+  const adminRow = (now: number) => db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES ('acc-admin', ?, ?, NULL)`).bind(ADMIN_ID, now).run();
+  /**
+   * パスキーの確かめが効いている管理者の値。ログインの確かめと、立場を決める所（`adminOf`）を通して、作る（名乗らせた値は、
+   * 動かしたときに、止まる）。入口が渡す所は、下の試験と、api-admin-copies.test.ts。
+   */
+  async function admin(): Promise<Admin> {
+    const now = Date.now();
+    await adminRow(now);
+    return checkedAdmin(db, { account: 'acc-admin', discordId: ADMIN_ID, epoch: EPOCH, now });
+  }
+
+  /** 入れ物の束の代わり。引かれた名前と、呼ばれた口・渡された値を、書き留める。 */
+  function noting() {
+    const asked: unknown[] = [];
+    const called: unknown[][] = [];
+    const stub: UserStoreStub = {
+      sync: async (...args) => {
+        called.push(['sync', ...args]);
+        return { ok: false, code: 'bad-request' };
+      },
+      linkDevice: async (...args) => {
+        called.push(['link', ...args]);
+        return 'full' as const;
+      },
+      unlinkDevice: async (...args) => {
+        called.push(['unlink', ...args]);
+        return true;
+      },
+      listDevices: async (...args) => {
+        called.push(['list', ...args]);
+        return { devices: [], limit: 7, erasing: null, heldSince: null };
+      },
+      eraseCopy: async (...args) => {
+        called.push(['erase', ...args]);
+        return { requestedAt: 1, dueAt: 2 };
+      },
+      keepCopy: async (...args) => {
+        called.push(['keep', ...args]);
+        return true;
+      },
+      holdSync: async (...args) => {
+        called.push(['hold', ...args]);
+        return 3;
+      },
+      releaseSync: async (...args) => {
+        called.push(['release', ...args]);
+        return true;
+      },
+    };
+    const USER: UserStores = {
+      idFromName: (name) => {
+        asked.push(name);
+        return { made: name };
+      },
+      get: (id: unknown) => {
+        asked.push(id);
+        return stub;
+      },
+    };
+    return { asked, called, USER };
+  }
+
+  test('入れ物の名前は、渡した、相手のアカウントの番号（管理者の番号では、ない）。返すのは、6つの口だけ（同期の要求・つなぐ口は、無い）', async () => {
+    const by = await admin();
+    const { asked, called, USER } = noting();
+    const store = userStoreFor({ USER }, by, 'acc-1');
+    expect(asked).toStrictEqual(['acc-1', { made: 'acc-1' }]);
+    expect(Object.keys(store).sort()).toStrictEqual(['eraseCopy', 'holdSync', 'keepCopy', 'listDevices', 'releaseSync', 'unlinkDevice']);
+    // 引いただけでは、入れ物の口を、呼ばない。
+    expect(called).toStrictEqual([]);
+    expect(await store.listDevices()).toStrictEqual({ devices: [], limit: 7, erasing: null, heldSince: null });
+    expect(await store.unlinkDevice('device-1')).toBe(true);
+    expect(await store.eraseCopy()).toStrictEqual({ requestedAt: 1, dueAt: 2 });
+    expect(await store.keepCopy()).toBe(true);
+    expect(await store.holdSync()).toBe(3);
+    expect(await store.releaseSync()).toBe(true);
+    expect(called.map((one) => one[0])).toStrictEqual(['list', 'unlink', 'erase', 'keep', 'hold', 'release']);
+    // 本物の束でも、その番号の名前で引いた入れ物（本人の道が引くのと、同じ入れ物）。ほかの番号では、別の入れ物。
+    const account = await insiderOf('acc-for-1');
+    expect(await userStore(env, account).linkDevice('device-1')).toBe('linked');
+    expect((await userStoreFor(env, by, 'acc-for-1').listDevices()).devices.map((d) => d.device)).toStrictEqual(['device-1']);
+    expect((await userStoreFor(env, by, 'acc-for-2').listDevices()).devices).toStrictEqual([]);
+  });
+
+  test('どの口も、渡された値で読んだ、止める切り替えを付けて呼ぶ：予約を取り消す、本人の道が止まる値（all・site・機能 sync・読めない値）なら、halted が true', async () => {
+    const cases: readonly [halt: unknown, halted: boolean][] = [
+      [undefined, false],
+      ['', false],
+      ['off', false],
+      ['later', false],
+      ['admin', false],
+      ['admin login session health', false],
+      ['site', true],
+      ['all', true],
+      ['sync', true],
+      ['admin sync', true],
+      ['later sync', true],
+      ['nope', true],
+      ['off sync', true],
+      [5, true],
+    ];
+    const by = await admin();
+    for (const [halt, halted] of cases) {
+      const { called, USER } = noting();
+      const store = userStoreFor({ USER, HALT: halt }, by, 'acc-1');
+      await store.listDevices();
+      await store.unlinkDevice('device-1');
+      await store.eraseCopy();
+      await store.keepCopy();
+      await store.holdSync();
+      await store.releaseSync();
+      const seen: HaltSeen = { halted };
+      expect(called, String(halt)).toStrictEqual([
+        ['list', seen],
+        ['unlink', 'device-1', seen],
+        ['erase', seen],
+        ['keep', seen],
+        ['hold', seen],
+        ['release', seen],
+      ]);
+    }
+  });
+
+  test('縛りが無ければ、投げる（確かめられないときは、通さない）', async () => {
+    const by = await admin();
+    expect(() => userStoreFor({}, by, 'acc-1')).toThrow('user stores are not bound');
+    expect(() => userStoreFor(undefined, by, 'acc-1')).toThrow('user stores are not bound');
+  });
+
+  test('動かしたときにも見る：名乗らせた値・写して作り直した値・パスキーの確かめの前の管理者の値では、投げて、入れ物の束を、引かない', async () => {
+    const by = await admin();
+    const { asked, called, USER } = noting();
+    const forged: readonly unknown[] = [{ account: 'acc-admin' }, { ...by }, Object.freeze({ ...by }), Object.assign({}, by), Object.create(by as object), [by], 'acc-admin', null, undefined];
+    for (const [at, value] of forged.entries()) expect(() => userStoreFor({ USER }, value as Admin, 'acc-1'), String(at)).toThrow('admin is not checked');
+    // パスキーの確かめの前の管理者（同じ人の、別のログイン。立場は、login）。
+    const now = Date.now();
+    const seen = await readAdminSession(db, await startSession(db, 'acc-admin', EPOCH, now), EPOCH, now);
+    if (seen === null) throw new Error('unexpected');
+    const before = adminOf(SETTINGS, seen, now);
+    expect(before.standing).toBe('login');
+    expect(() => userStoreFor({ USER }, before.admin as unknown as Admin, 'acc-1')).toThrow('admin is not checked');
+    // 確かめが効いているログインを読んでも、アカウントが、ログインの確かめが作った値そのものでなければ（写し）、通らない。
+    const copied = adminOf(SETTINGS, { ...seen, account: structuredClone(seen.account), checkedUntil: now + 1000 }, now);
+    expect(copied.standing).toBe('checked');
+    expect(() => userStoreFor({ USER }, copied.admin as unknown as Admin, 'acc-1')).toThrow('admin is not checked');
+    expect(asked).toStrictEqual([]);
+    expect(called).toStrictEqual([]);
+    // 空振りしていない（作られた値そのものは、通る）。縛りより、先に見る。
+    expect(Object.keys(userStoreFor({ USER }, by, 'acc-1'))).toHaveLength(6);
+    expect(() => userStoreFor({}, { account: 'acc-admin' } as Admin, 'acc-1')).toThrow('admin is not checked');
+  });
+
+  test('入口が、admin の道に渡した値は、通る。admin-login の道に、パスキーの確かめの前に渡した値は、型を名乗らせても、通らない', async () => {
+    const now = Date.now();
+    await adminRow(now);
+    const { token } = await checkedLogin(db, { account: 'acc-admin', discordId: ADMIN_ID, epoch: EPOCH, now });
+    const plain = await startSession(db, 'acc-admin', EPOCH, now);
+    const attempt = (c: { env: UserBindings; var: { admin: AdminLogin } }) => {
+      try {
+        userStoreFor(c.env, c.var.admin as unknown as Admin, 'acc-for-9');
+        return null;
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    const app = new Hono<{ Bindings: EntryBindings & UserBindings }>()
+      .post('/admin', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json({ devices: (await userStoreFor(c.env, c.var.admin, 'acc-for-9').listDevices()).devices }))
+      .post('/admin-login', entry({ feature: 'admin', who: 'admin-login', open: 'maintenance' }), (c) => c.json({ threw: attempt(c) }));
+    const bindings = { DB: db, SESSION_EPOCH: EPOCH, USER: env.USER, ...SETTINGS };
+    const send = (path: string, cookie: string) => app.request(`${HERE}${path}`, { method: 'POST', headers: { origin: HERE, 'sec-fetch-site': 'same-origin', ...cookieOf(cookie) } }, bindings);
+    const passed = await send('/admin', token);
+    expect(passed.status).toBe(200);
+    expect(await passed.json()).toStrictEqual({ devices: [] });
+    // 確かめの前のログインは、admin の道では、入口が断る。admin-login の道では、通るが、渡された値は、覚えに無い。
+    expect((await send('/admin', plain)).status).toBe(403);
+    expect(await (await send('/admin-login', plain)).json()).toStrictEqual({ threw: 'admin is not checked' });
+    // 確かめが効いているログインなら、admin-login の道に渡された値も、覚えにある（型は、通らない。上は、名乗らせている）。
+    expect(await (await send('/admin-login', token)).json()).toStrictEqual({ threw: null });
+  });
+
+  test('型：受け取るのは、パスキーの確かめが効いている管理者の印と、番号。返す口に、同期の要求・つなぐ口は、無い', async () => {
+    expectTypeOf(userStoreFor).parameter(1).toEqualTypeOf<Admin>();
+    expectTypeOf(userStoreFor).returns.toEqualTypeOf<AdminStore>();
+    expectTypeOf<keyof AdminStore>().toEqualTypeOf<'listDevices' | 'unlinkDevice' | 'eraseCopy' | 'keepCopy' | 'holdSync' | 'releaseSync'>();
+    // 逆に、本人の道が受け取る型には、同期を止める・戻す口が、無い（DK-0081）。ほかの口は、全部ある。
+    expectTypeOf(userStore).returns.toEqualTypeOf<OwnStore>();
+    expectTypeOf<Exclude<keyof UserStoreStub, keyof OwnStore>>().toEqualTypeOf<'holdSync' | 'releaseSync'>();
+    // @ts-expect-error アカウントの番号だけ（文字）は、管理者の印として、渡せない。
+    expect(() => userStoreFor({}, 'acc-admin', 'acc-1')).toThrow('admin is not checked');
+    // @ts-expect-error パスキーの確かめの前の管理者は、渡せない。
+    expect(() => userStoreFor({}, { account: 'acc-admin' } as AdminLogin, 'acc-1')).toThrow('admin is not checked');
+    // 本人の道のアカウント（関所の中に入った人）も、渡せない。
+    const insider = await insiderOf('acc-1');
+    // @ts-expect-error 管理者の印が無い。
+    expect(() => userStoreFor({}, insider, 'acc-1')).toThrow('admin is not checked');
+  });
+
+  test('型：相手の入れ物を引けるのは、admin の道。admin-login の道・本人の道の値は、渡せない', () => {
+    // 道の中身は、動かさない（型の確かめだけ）。
+    const routes = new Hono<{ Bindings: EntryBindings & UserBindings }>()
+      .post('/admin', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), (c) => {
+        userStoreFor(c.env, c.var.admin, 'acc-1');
+        return c.body(null);
+      })
+      .post('/admin-login', entry({ feature: 'admin', who: 'admin-login', open: 'maintenance' }), (c) => {
+        // @ts-expect-error パスキーの確かめの前の管理者も来る道の印は、渡せない。
+        userStoreFor(c.env, c.var.admin, 'acc-1');
+        return c.body(null);
+      })
+      .post('/member', entry({ feature: 'health', who: 'member' }), (c) => {
+        // @ts-expect-error 本人の道のアカウントは、渡せない。
+        userStoreFor(c.env, c.var.account, 'acc-1');
+        return c.body(null);
+      });
+    expect(routes.routes.map((route) => route.path)).toStrictEqual(['/admin', '/admin', '/admin-login', '/admin-login', '/member', '/member']);
   });
 });

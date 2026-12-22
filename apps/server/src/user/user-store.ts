@@ -1,8 +1,10 @@
 // 利用者ごとの入れ物（Durable Object。DK-0009）。1人に、1つ。持つのは、同期の部分（DK-0056）と、つないだ端末の一覧（DK-0077）と、
-// サーバーの写しを消す予約（DK-0079）。
+// サーバーの写しを消す予約（DK-0079）と、同期を止める印（DK-0081）。
 //
 // - 呼べるのは、この Worker の中のコードだけ（外から、じかには届かない）。だれの入れ物を呼ぶかは、
 //   呼ぶ側が、ログインから決める（要求の中身からは、取らない。user/stores.ts）。呼ぶのは、同期の道（api.ts。DK-0076・DK-0077）。
+//   管理者の道（DK-0080）は、相手のアカウントの番号で、入れ物を引く（user/stores.ts の `userStoreFor`。呼べる口は、
+//   一覧・外す・写しを消す予約を置く・取り消す・同期を止める・戻す、の6つ）。
 // - 表は、動き始めるたびに、まだ当てていない版だけを当てる（schema.ts）。初めて起こしたときは、どの口から起きても
 //   （読むだけの口〔一覧〕でも、受けない同期の要求でも）、表を作って、版を書く。
 // - どの口も、待つ所が無い（1つの呼び出しの途中に、ほかの呼び出しは、挟まらない）。目覚ましを掛ける・外すのも、
@@ -16,26 +18,25 @@
 //   そこから `ERASE_WAIT_MS` あとへ、ずらす。見るのは、`#settle` に来たとき（目覚ましが鳴ったとき・口が呼ばれたとき）だけ。
 //   そのために、予約があるあいだ、目覚ましを、`ERASE_WATCH_MS` ごとに鳴らす。見に来なかったあいだに、止めて、解いたものは、
 //   知らない（ずらさない）。秘密を変えたあと、動いている入れ物に、新しい値が、いつ渡るかは、実行環境が決める。
+//   止めているあいだも入れる道（管理者の道。DK-0080）は、呼ぶ側（Worker）に渡された値で読んだ切り替えを、口に渡す（`HaltSeen`）。
+//   `#settle` は、それと、この入れ物に渡された値の、どちらかが、取り消す道を止める値なら、消さずに、ずらす。
+// - 同期を止める印（DK-0081）：管理者が置く。印があるあいだ、つないだ端末の、同期の要求を、`sync-held` で断る（同期の台帳も、
+//   まとまりも、読まない・書かない）。ほかの口は、印があっても、同じに動く。期限の来た写しは、印があっても、消す（印は、残る）。
 import { readRequest } from '@eliterundb/sync';
 import { DurableObject } from 'cloudflare:workers';
 import { parseJson } from '../body.ts';
-import { type HaltBindings, haltedAs, haltOf } from '../halt.ts';
+import type { HaltBindings } from '../halt.ts';
 import { reportFailure, sealed } from '../refuse.ts';
 import { DeviceList } from './devices.ts';
 import { ERASE_WAIT_MS, Erasure, ringAt } from './erasure.ts';
+import { Hold } from './hold.ts';
 import { migrate } from './schema.ts';
-import type { DeviceListing, Erasing, LinkOutcome, SyncReply } from './stores.ts';
+import { type DeviceListing, type Erasing, erasureHalted, type HaltSeen, type LinkOutcome, type SyncReply } from './stores.ts';
 import { SYNC_QUOTA, SyncStore } from './sync-store.ts';
 
 const BAD_REQUEST: SyncReply = { ok: false, code: 'bad-request' };
 const UNLINKED: SyncReply = { ok: false, code: 'unlinked' };
-
-/**
- * 写しを消す所が、止める切り替えに名乗るもの。予約を取り消す道（api.ts の `POST /sync/copy/keep`）の名乗りと、同じにする
- * （機能 `sync`。止めていても答える範囲も、あとでよい、とも、名乗らない）。入れ物に渡された値が、その道を断る値のあいだ、消さない
- * （試験が、道と、ここを、値ごとに比べる。api-devices.test.ts）。
- */
-const ERASING_AS = { feature: 'sync' } as const;
+const SYNC_HELD: SyncReply = { ok: false, code: 'sync-held' };
 
 /** この入れ物に渡される値。止める切り替え（載せた先の秘密。ふだんは、無い）は、設定ファイルに無いので、ここで足す。 */
 type StoreEnv = Cloudflare.Env & HaltBindings;
@@ -44,6 +45,7 @@ export class UserStore extends DurableObject<StoreEnv> {
   readonly #sync: SyncStore;
   readonly #devices: DeviceList;
   readonly #erasure: Erasure;
+  readonly #hold: Hold;
 
   constructor(ctx: DurableObjectState, env: StoreEnv) {
     super(ctx, env);
@@ -51,6 +53,7 @@ export class UserStore extends DurableObject<StoreEnv> {
     this.#sync = new SyncStore(ctx.storage, SYNC_QUOTA);
     this.#devices = new DeviceList(ctx.storage);
     this.#erasure = new Erasure(ctx.storage);
+    this.#hold = new Hold(ctx.storage);
   }
 
   /**
@@ -58,8 +61,9 @@ export class UserStore extends DurableObject<StoreEnv> {
    * 値にするのは、ここ（受け口の Worker は、大きい本文を、値にしない。DK-0076）。入れ子の深さと形も、ここで確かめる。
    * 読めない・形に合わなければ、`bad-request`（何も変えない）。
    * 形に合っていても、写しを消す予約があれば、どの端末の要求も、`unlinked`（DK-0079。期限が来ていれば、先に、消す）。
-   * 要求の端末（`device`）が、つないだ端末の一覧に無ければ、`unlinked`（DK-0077）。どちらも、同期の台帳も、まとまりも、
-   * 読まない・書かない（読むのは、予約の行と、一覧を、その名前で引く分だけ）。一覧に足すことも、しない。掃除も、しない。
+   * 要求の端末（`device`）が、つないだ端末の一覧に無ければ、`unlinked`（DK-0077）。一覧にあっても、管理者が、この人の同期を
+   * 止めていれば、`sync-held`（DK-0081）。どれも、同期の台帳も、まとまりも、読まない・書かない（読むのは、予約の行と、一覧を、
+   * その名前で引く分と、止める印の行だけ）。一覧に足すことも、しない。掃除も、しない。
    * （入れ物を、初めて起こした要求では、ここに来る前に、表を作って、版を書いている。schema.ts）
    * 受けたら、答え（`SyncResponse`）を、JSON の文字で返す（受け口は、そのまま返せる）。
    * 中で落ちたら（台帳が、形に合わない、など）、種類の名前と、位置だけを、記録に出してから、決まった文の例外に替えて、投げる
@@ -79,6 +83,7 @@ export class UserStore extends DurableObject<StoreEnv> {
       if (request === null) return BAD_REQUEST;
       if (this.#erasing(now) !== null) return UNLINKED;
       if (!this.#devices.has(request.device)) return UNLINKED;
+      if (this.#hold.since() !== null) return SYNC_HELD;
       text = JSON.stringify(this.#sync.answer(request, now));
     } catch (error) {
       reportFailure(error, 'user store failed');
@@ -108,31 +113,36 @@ export class UserStore extends DurableObject<StoreEnv> {
   /**
    * 端末を、つないだ端末の一覧から外す（DK-0077）。一覧にあって、外したら、true。同期の中身（サーバーの写し）には、触らない。
    * 外した端末の、次の同期の要求は、`unlinked` で断る。写しを消す予約があっても、外せる。
+   * `seen` は、呼ぶ側が読んだ、止める切り替え（管理者の道だけが、渡す。`#settle`）。
    */
-  unlinkDevice(device: string): boolean {
+  unlinkDevice(device: string, seen?: HaltSeen): boolean {
     return this.#guarded(() => {
-      this.#erasing(Date.now());
+      this.#erasing(Date.now(), seen);
       return this.#devices.unlink(device);
     });
   }
 
-  /** つないだ端末の一覧（つないだ順）と、つないでおける数と、写しを消す予約（無ければ、null）。 */
-  listDevices(): DeviceListing {
+  /**
+   * つないだ端末の一覧（つないだ順）と、つないでおける数と、写しを消す予約（無ければ、null）と、同期を止めた時刻（止めていなければ、null）。
+   * `seen` は、`unlinkDevice` と同じ。
+   */
+  listDevices(seen?: HaltSeen): DeviceListing {
     return this.#guarded(() => {
-      const erasing = this.#erasing(Date.now());
-      return { ...this.#devices.list(), erasing };
+      const erasing = this.#erasing(Date.now(), seen);
+      return { ...this.#devices.list(), erasing, heldSince: this.#hold.since() };
     });
   }
 
   /**
-   * 本人が、サーバーの写しを消す、と選んだ（DK-0079）。予約を置いて、返す。もう置いてあれば、何も変えずに、それを返す
-   * （期限を、延ばさない）。ここでは、消さない（消すのは、期限が来てから）。目覚ましを、掛ける（`ringAt`）。
+   * 本人が、サーバーの写しを消す、と選んだ（DK-0079。管理者が、相手の予約を置くときも、この口。DK-0080）。予約を置いて、返す。
+   * もう置いてあれば、何も変えずに、それを返す（期限を、延ばさない。だれが置いたかは、持たない）。ここでは、消さない
+   * （消すのは、期限が来てから）。目覚ましを、掛ける（`ringAt`）。`seen` は、`unlinkDevice` と同じ。
    */
-  eraseCopy(): Erasing {
+  eraseCopy(seen?: HaltSeen): Erasing {
     return this.#guarded(() => {
       const now = Date.now();
       // 期限の来た予約は、先に片付ける（そのあとの予約は、新しい予約）。
-      this.#settle(now);
+      this.#settle(now, seen);
       const erasing = this.#erasure.request(now);
       void this.ctx.storage.setAlarm(ringAt(erasing, now));
       return erasing;
@@ -140,15 +150,40 @@ export class UserStore extends DurableObject<StoreEnv> {
   }
 
   /**
-   * 本人が、写しを消す予約を、取り消した（DK-0079）。置いてあって、取り消したら、true（写しも、一覧も、そのまま。目覚ましも、外す）。
-   * 予約が無ければ、false（期限が来ていた予約は、ここで片付けて、false。消したものは、戻らない）。
+   * 本人が、写しを消す予約を、取り消した（DK-0079。管理者が、相手の予約を取り消すときも、この口。DK-0080）。置いてあって、
+   * 取り消したら、true（写しも、一覧も、そのまま。目覚ましも、外す）。だれが置いた予約でも、取り消す。
+   * 予約が無ければ、false（期限が来ていた予約は、ここで片付けて、false。消したものは、戻らない）。`seen` は、`unlinkDevice` と同じ。
    */
-  keepCopy(): boolean {
+  keepCopy(seen?: HaltSeen): boolean {
     return this.#guarded(() => {
-      if (this.#settle(Date.now()) === null) return false;
+      if (this.#settle(Date.now(), seen) === null) return false;
       this.#erasure.cancel();
       void this.ctx.storage.deleteAlarm();
       return true;
+    });
+  }
+
+  /**
+   * 管理者が、この人の同期を止めた（DK-0081）。印を置いて、止めた時刻を返す。もう止めてあれば、何も変えずに、前の時刻を返す。
+   * 同期の中身にも、つないだ端末の一覧にも、写しを消す予約にも、触らない（期限の来ていた予約は、ほかの口と同じに、先に片付ける）。
+   * 呼ぶのは、管理者の道だけ（stores.ts の `userStoreFor`）。`seen` は、`unlinkDevice` と同じ。
+   */
+  holdSync(seen?: HaltSeen): number {
+    return this.#guarded(() => {
+      const now = Date.now();
+      this.#erasing(now, seen);
+      return this.#hold.put(now);
+    });
+  }
+
+  /**
+   * 管理者が、止めた同期を戻した（DK-0081）。止めてあって、戻したら、true。止めていなければ、false。次の同期の要求から、
+   * つないだ端末は、続きから通る。呼ぶのは、管理者の道だけ。`seen` は、`unlinkDevice` と同じ。
+   */
+  releaseSync(seen?: HaltSeen): boolean {
+    return this.#guarded(() => {
+      this.#erasing(Date.now(), seen);
+      return this.#hold.release();
     });
   }
 
@@ -169,11 +204,13 @@ export class UserStore extends DurableObject<StoreEnv> {
    * 返すのは、まだ消していない予約（無ければ・いま消したなら、null）。消すのは、ここだけ（目覚ましも、どの口も、ここを通る）。
    * この入れ物に渡された値が、取り消す道を止める値なら（`#halted`）、期限が来ていても、消さない。消す時刻を、今から
    * `ERASE_WAIT_MS` あとより前にならないように、後ろへずらす（期限の前に見たときも。止めが解けてから、取り消せる間を、残すため）。
+   * 呼ぶ側が、止まっているのを見た、と渡したとき（`seen.halted` が true。管理者の道。DK-0080）も、同じに、消さずに、ずらす
+   * （この入れ物に渡された値が、止まる値でなくても）。
    */
-  #settle(now: number): Erasing | null {
+  #settle(now: number, seen?: HaltSeen): Erasing | null {
     const pending = this.#erasure.pending();
     if (pending === null) return null;
-    if (this.#halted()) return this.#erasure.postpone(now + ERASE_WAIT_MS);
+    if (seen?.halted === true || this.#halted()) return this.#erasure.postpone(now + ERASE_WAIT_MS);
     if (now < pending.dueAt) return pending;
     this.#erasure.erase();
     void this.ctx.storage.deleteAlarm();
@@ -185,12 +222,12 @@ export class UserStore extends DurableObject<StoreEnv> {
    * 入口（entry.ts）と、同じ読み方（halt.ts）で読む。
    */
   #halted(): boolean {
-    return haltedAs(haltOf(this.env), ERASING_AS) !== null;
+    return erasureHalted(this.env);
   }
 
   /** `#settle` のあと、予約が残っていれば、目覚ましを、掛け直して（`ringAt`）、予約を返す。 */
-  #erasing(now: number): Erasing | null {
-    const pending = this.#settle(now);
+  #erasing(now: number, seen?: HaltSeen): Erasing | null {
+    const pending = this.#settle(now, seen);
     if (pending !== null) void this.ctx.storage.setAlarm(ringAt(pending, now));
     return pending;
   }

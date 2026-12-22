@@ -11,6 +11,7 @@ import { deviceNameSchema, type SyncRequest, type SyncResponse } from '@eliterun
 import { Hono, type TypedResponse } from 'hono';
 import { z } from 'zod';
 import { grant, invite, listApplications, listInvitations, listMembers, refuse, revoke, uninvite } from './admin/admission.ts';
+import { eraseCopyOf, holdSyncOf, keepCopyOf, listDevicesOf, releaseSyncOf, unlinkDeviceOf } from './admin/copies.ts';
 import { listLog } from './admin/log.ts';
 import { lift, listSuspensions, signOut, suspend } from './admin/measures.ts';
 import { body, rawBody } from './body.ts';
@@ -85,6 +86,8 @@ export const SYNC_BODY_BYTES = 2_000_000;
 const DEVICE_BODY_BYTES = 1024;
 /** 端末の保存の名前を、1つ（形は、同期の要求の `device` と同じ）。 */
 const DEVICE_BODY = z.object({ device: deviceNameSchema });
+/** アカウントの番号と、その人の、端末の保存の名前を、1つずつ（管理者が、相手の端末を外す道。DK-0080）。 */
+const ACCOUNT_DEVICE_BODY = z.object({ accountId: z.string().min(1).max(64), device: deviceNameSchema });
 
 /**
  * 入れ物が作った JSON の文字を、そのまま、答えにする（値に読み直して、書き直さない）。
@@ -219,11 +222,44 @@ export const api = new Hono<{ Bindings: Bindings }>()
   )
   // 管理者の操作の履歴（DK-0075）。新しい順。読むだけ。
   .get('/admin/log', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listLog(await shared.open(c.env), c.var.admin)))
+  // 管理者が、相手の、つないだ端末と、サーバーの写しを消す予約を扱う道（DK-0080）と、相手の同期を、止める・戻す道（DK-0081）。
+  // 相手は、本文のアカウントの番号。
+  // その番号のアカウントが無ければ、入れ物を呼ばない。どれも、POST（入口が、自分の画面から送られた要求だけを通す）。
+  // ほかの管理の道と同じに、サイトを止めていても、答える。そのあいだに呼んでも、入れ物は、写しを消さない（入れ物への道が、
+  // ここに渡された値で読んだ、止める切り替えを、入れ物に渡す。user/stores.ts）。
+  // - 一覧：`listing` は、その人の、つないだ端末・つないでおける数・写しを消す予約・同期を止めた時刻（アカウントが無ければ、null）。
+  //   見るだけの道だが、POST にした：相手の入れ物を起こすので、入れ物が書くことがある（表を作る・目覚ましを掛け直す・
+  //   期限の来た予約を片付ける）。読むだけの方法の道の例外（entry.ts）を、増やさない。操作の履歴には、入れない。
+  // - 外す：`unlinked` は、一覧にあって、外したか（無ければ・アカウントが無ければ、false）。
+  // - 予約を置く：`erasing` は、置いてある予約（もう置いてあれば、何も変えずに、それ。アカウントが無ければ、null）。
+  // - 取り消す：`kept` は、置いてあって、取り消したか（予約が無ければ・もう消したあとなら・アカウントが無ければ、false）。
+  // - 同期を止める：`heldSince` は、止めた時刻（もう止めてあれば、何も変えずに、前の時刻。アカウントが無ければ、null）。
+  // - 戻す：`released` は、止めてあって、戻したか（止めていなければ・アカウントが無ければ、false）。
+  // 変える5つは、入れ物を呼ぶ前に、操作の履歴に、1行入れる（アカウントがあれば、入れ物が変わらなくても、入る。admin/copies.ts）。
+  .post('/admin/sync/devices', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json({ listing: await listDevicesOf(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId) }),
+  )
+  .post('/admin/sync/devices/unlink', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_DEVICE_BODY, ADMIN_BODY_BYTES), async (c) => {
+    const { accountId, device } = c.req.valid('json');
+    return c.json({ unlinked: await unlinkDeviceOf(c.env, await shared.open(c.env), c.var.admin, accountId, device, Date.now()) });
+  })
+  .post('/admin/sync/copy/erase', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json({ erasing: await eraseCopyOf(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
+  )
+  .post('/admin/sync/copy/keep', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json({ kept: await keepCopyOf(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
+  )
+  .post('/admin/sync/hold', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json({ heldSince: await holdSyncOf(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
+  )
+  .post('/admin/sync/release', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json({ released: await releaseSyncOf(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
+  )
   // 同期の受け口（DK-0076）。端末（apps/web の sync/transport.ts）が、同期の要求（`SyncRequest`）を、1つ送る。
   // その人として動く道（`member`）。だれの入れ物かは、入口が通したアカウントからだけ決まる（本文の中の値は、使わない。user/stores.ts）。
   // 本文は、バイトのまま、その人の入れ物へ渡す（値にするのも、深さと形の確かめも、入れ物。ここでは、JSON と名乗ることと、大きさだけを見る）。
   // 入れ物が、受けなかったら、入れ物の言った名前で断る：読めない・形に合わなければ `bad-request`。要求の端末が、その人の、
-  // つないだ端末の一覧に無ければ `unlinked`（DK-0077）。受けたら、入れ物の答え（JSON の文字）を、そのまま返す。
+  // つないだ端末の一覧に無ければ `unlinked`（DK-0077）。管理者が、その人の同期を止めていれば `sync-held`（DK-0081）。受けたら、入れ物の答え（JSON の文字）を、そのまま返す。
   // 入れ物が投げたら、ほかの道と同じに、落ちたときの断り（中身は、出さない）。サイトを止めているあいだは、受けない。
   .post('/sync', entry({ feature: 'sync', who: 'member' }), rawBody<SyncRequest>(SYNC_BODY_BYTES), async (c) => {
     const answer = await userStore(c.env, c.var.account).sync(c.var.body);
@@ -233,7 +269,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   })
   // つないだ端末（DK-0077）。同期の受け口と同じ相手（`member`）・同じ機能（`sync`）。だれの一覧かは、入口が通したアカウントからだけ決まる。
   // 一覧：その人の、つないだ端末（端末の保存の名前と、つないだ時刻。つないだ順）と、つないでおける数と、写しを消す予約
-  // （`erasing`。無ければ、null。DK-0079）。
+  // （`erasing`。無ければ、null。DK-0079）と、管理者が、その人の同期を止めた時刻（`heldSince`。止めていなければ、null。DK-0081）。
   // 読むだけの方法の道だが、その人の入れ物を、初めて起こしたときと、当てていない表の形の版があるときは、入れ物が、
   // 表を作って書く（entry.ts の例外。user/schema.ts）。写しを消す予約があるあいだも、入れ物が書く（目覚ましを掛け直す。
   // 期限が来ていれば、消す。入れ物が、止める切り替えを見ていれば、消さずに、消す時刻を、後ろへずらす。entry.ts の例外。
@@ -255,7 +291,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // POST なので、入口が、自分の画面から送られた要求だけを通す。予約の今は、一覧の道の答え（`erasing`）で読む。
   // - 予約を置く：`erasing` は、置いてある予約（選んだ時刻と、消す時刻）。もう置いてあれば、何も変えずに、それを返す。
   // - 取り消す：`kept` は、置いてあって、取り消したか（予約が無ければ・もう消したあとなら、false）。
-  //   この道の名乗りと、入れ物が、消す前に、止める切り替えに名乗るもの（user/user-store.ts の `ERASING_AS`）は、同じにする
+  //   この道の名乗りと、入れ物が、消す前に、止める切り替えに名乗るもの（user/stores.ts の `ERASING_AS`）は、同じにする
   //   （入れ物に渡された値が、この道を断る値のあいだ、入れ物は、消さない）。
   .post('/sync/copy/erase', entry({ feature: 'sync', who: 'member' }), async (c) => c.json({ erasing: await userStore(c.env, c.var.account).eraseCopy() }))
   .post('/sync/copy/keep', entry({ feature: 'sync', who: 'member' }), async (c) => c.json({ kept: await userStore(c.env, c.var.account).keepCopy() }))

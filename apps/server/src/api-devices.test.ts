@@ -81,6 +81,14 @@ function watching(rest: Bindings = {}) {
           called.push('keep');
           return stub.keepCopy();
         },
+        holdSync: () => {
+          called.push('hold');
+          return stub.holdSync();
+        },
+        releaseSync: () => {
+          called.push('release');
+          return stub.releaseSync();
+        },
       };
     },
   };
@@ -185,7 +193,7 @@ describe('つなぐ・一覧・外す', () => {
     expect(res.headers.get('content-type')).toBe('application/json');
     for (const [header, value] of Object.entries(API_HEADERS)) expect(res.headers.get(header), header).toBe(value);
     expect(res.headers.get('cache-control')).toBe('no-store');
-    expect(await okOf(res)).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing: null });
+    expect(await okOf(res)).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing: null, heldSince: null });
     expect(asked).toStrictEqual([ids.one]);
     expect(called).toStrictEqual(['list']);
     expect(points).toHaveLength(1);
@@ -396,7 +404,7 @@ describe('サーバーの写しを消す予約（置く・取り消す）', () =
     expect(called).toStrictEqual(['erase']);
     expect(points).toHaveLength(1);
     expect(points[0]).toMatchObject({ indexes: ['sync'], blobs: ['ok', '200'] });
-    expect(await okOf(await get(env, tokens.one, LIST))).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing });
+    expect(await okOf(await get(env, tokens.one, LIST))).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing, heldSince: null });
     expect(await okOf(await post(env, tokens.one, ERASE, {}))).toStrictEqual({ erasing });
   });
 
@@ -466,7 +474,7 @@ describe('サーバーの写しを消す予約（置く・取り消す）', () =
     expect(await okOf(await get(env, tokens.one, LIST))).toMatchObject({ devices: [{ device: 'device-1' }], erasing });
     // 期限：消えている（取り消しても、戻らない）。
     clock.mockReturnValue(erasing.dueAt);
-    expect(await okOf(await get(env, tokens.one, LIST))).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing: null });
+    expect(await okOf(await get(env, tokens.one, LIST))).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing: null, heldSince: null });
     expect(await okOf(await post(env, tokens.one, KEEP, {}))).toStrictEqual({ kept: false });
     await expectRefused(await post(env, tokens.one, SYNC, outgoing(SYNC_KINDS, sent.device).request), 'unlinked');
     expect(await okOf(await post(env, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true, erasing: false });
@@ -697,6 +705,8 @@ describe('落ちたとき', () => {
       listDevices: () => Promise.reject(error),
       eraseCopy: () => Promise.reject(error),
       keepCopy: () => Promise.reject(error),
+      holdSync: () => Promise.reject(error),
+      releaseSync: () => Promise.reject(error),
     };
     return { idFromName: (name) => name, get: () => stub };
   };
@@ -741,6 +751,7 @@ test('画面の窓口に見える型：一覧・つなぐ・外す・写しを�
     readonly devices: readonly { readonly device: string; readonly linkedAt: number }[];
     readonly limit: number;
     readonly erasing: { readonly requestedAt: number; readonly dueAt: number } | null;
+    readonly heldSince: number | null;
   }>();
   expectTypeOf<InferRequestType<typeof devices.link.$post>>().toEqualTypeOf<{ json: { device: string } }>();
   expectTypeOf<InferResponseType<typeof devices.link.$post>>().toEqualTypeOf<{ linked: boolean; erasing: boolean }>();

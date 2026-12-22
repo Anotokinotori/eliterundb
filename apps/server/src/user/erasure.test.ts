@@ -3,7 +3,7 @@ import { env, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { DEVICE_LIMIT } from './devices.ts';
 import { ERASE_WAIT_MS, ERASE_WATCH_MS, ERASED_TABLES, Erasure, ringAt } from './erasure.ts';
-import type { SyncReply } from './stores.ts';
+import type { HaltSeen, SyncReply } from './stores.ts';
 import type { UserStore } from './user-store.ts';
 
 // 利用者ごとの入れ物（本物の Durable Object）の、サーバーの写しを消す予約（DK-0079）。
@@ -12,6 +12,7 @@ import type { UserStore } from './user-store.ts';
 // にせの時刻は、本物の今より、ずっと先に置く（掛けた目覚ましが、試験のあいだに、ひとりでに鳴らないように）。
 // 止める切り替え（DK-0065）は、入れ物に渡された値（`env`）を、試験が差し替えて、試す（`halting`）。差し替えないあいだは、
 // 実行環境の縛りのまま（手元の秘密のファイルに `HALT` を書いていると、ここの試験は、その値で動く）。
+// 呼ぶ側が読んだ切り替え（管理者の道が、口に渡す値。DK-0080）は、口に、じかに渡して、試す（道を通した確かめは、api-admin-copies.test.ts）。
 
 const T0 = 4_000_000_000_000;
 const HOUR = 60 * 60 * 1000;
@@ -150,21 +151,21 @@ describe('写しを消す予約（Erasure）', () => {
       erasure.request(1_000);
       erasure.erase();
       for (const table of ERASED_TABLES) expect(sql.exec(`SELECT count(*) AS n FROM ${table}`).one(), table).toStrictEqual({ n: 0 });
-      expect(sql.exec('SELECT version FROM schema_version').toArray()).toStrictEqual([{ version: 3 }]);
+      expect(sql.exec('SELECT version FROM schema_version').toArray()).toStrictEqual([{ version: 4 }]);
       // 何も無い入れ物で呼んでも、同じ（投げない）。
       erasure.erase();
       expect(erasure.pending()).toBeNull();
     });
   });
 
-  test('消す表は、入れ物の表の全部（表の形の版の表を、除く）。表を足したら、消すか、残すかを、ここで決める', async () => {
+  test('消す表は、入れ物の表の全部（表の形の版の表と、同期を止める印の表を、除く）。表を足したら、消すか、残すかを、ここで決める', async () => {
     await inStore((_erasure, sql) => {
       const tables = sql
         .exec<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' ORDER BY name`)
         .toArray()
         .map((row) => row.name);
       /** 消さずに、残す表。 */
-      const kept = ['schema_version'];
+      const kept = ['schema_version', 'sync_hold'];
       expect([...ERASED_TABLES, ...kept].sort()).toStrictEqual(tables);
     });
   });
@@ -323,7 +324,7 @@ describe('入れ物の口（UserStore）：期限が来たら、消す', () => {
     now = T0 + ERASE_WAIT_MS;
     expect(await runDurableObjectAlarm(stub)).toBe(true);
     expect(await insideOf(stub)).toStrictEqual(EMPTY);
-    expect(await stub.listDevices()).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing: null });
+    expect(await stub.listDevices()).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing: null, heldSince: null });
     // もう、鳴らすものは、無い。
     expect(await runDurableObjectAlarm(stub)).toBe(false);
   });
@@ -351,13 +352,13 @@ describe('入れ物の口（UserStore）：期限が来たら、消す', () => {
     expect((await stub.listDevices()).erasing).toStrictEqual({ requestedAt: T0, dueAt: T0 + ERASE_WAIT_MS });
     expect(await insideOf(stub)).toMatchObject({ groups: 1, devices: 2 });
     now = T0 + ERASE_WAIT_MS;
-    expect(await stub.listDevices()).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing: null });
+    expect(await stub.listDevices()).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing: null, heldSince: null });
     expect(await insideOf(stub)).toStrictEqual(EMPTY);
   });
 
   test('目覚ましが鳴らなくても、期限のあとに、最初に呼ばれた口が、消す（一覧・つなぐ・外す・同期の要求・予約を置く・取り消す）', async () => {
     const calls: readonly [string, (stub: Stub) => Promise<unknown>, unknown, Partial<Awaited<ReturnType<typeof insideOf>>>][] = [
-      ['一覧', (stub) => stub.listDevices(), { devices: [], limit: DEVICE_LIMIT, erasing: null }, EMPTY],
+      ['一覧', (stub) => stub.listDevices(), { devices: [], limit: DEVICE_LIMIT, erasing: null, heldSince: null }, EMPTY],
       // 消したあとの、新しい一覧に、足す。
       ['つなぐ', (stub) => stub.linkDevice('device-9'), 'linked', { ...EMPTY, devices: 1 }],
       ['外す', (stub) => stub.unlinkDevice('device-1'), false, EMPTY],
@@ -613,5 +614,102 @@ describe('入れ物の口（UserStore）：止める切り替え（DK-0065）が
     expect(await stub.eraseCopy()).toStrictEqual({ requestedAt: T0, dueAt: T0 + ERASE_WAIT_MS });
     now = T0 + DAY;
     expect(await stub.eraseCopy()).toStrictEqual({ requestedAt: T0, dueAt: T0 + 8 * DAY });
+  });
+});
+
+describe('入れ物の口（UserStore）：呼ぶ側が、止まっているのを見た、と渡したとき（管理者の道。DK-0080）も、消さない', () => {
+  const HALTED: HaltSeen = { halted: true };
+  const RUNNING: HaltSeen = { halted: false };
+  /** 端末を2つつないで、印を送り、予約を置いた入れ物（入れ物に渡された値は、止まる値でない）。目覚ましは、外しておく。 */
+  async function reserved(): Promise<{ stub: Stub; ledger: string | null }> {
+    now = T0;
+    const { stub } = await synced();
+    await halting(stub, undefined);
+    await stub.eraseCopy();
+    const { ledger } = await insideOf(stub);
+    await runInDurableObject(stub, (_instance, state) => state.storage.deleteAlarm());
+    return { stub, ledger };
+  }
+
+  test('期限のあとに、口が呼ばれても、消さない。消す時刻を、そこから7日あとへずらして、1時間あとに、目覚ましを掛ける（一覧・外す・予約を置く）。取り消す口は、取り消せる', async () => {
+    const postponed = { requestedAt: T0, dueAt: T0 + 15 * DAY };
+    const row = [{ id: 1, requested_at: T0, due_at: T0 + 15 * DAY }];
+    const alarm = T0 + 8 * DAY + ERASE_WATCH_MS;
+    const calls: readonly [string, (stub: Stub) => Promise<unknown>, unknown, Partial<Awaited<ReturnType<typeof insideOf>>>][] = [
+      ['一覧', async (stub) => (await stub.listDevices(HALTED)).erasing, postponed, { groups: 1, devices: 2, erasure: row, alarm }],
+      ['外す', (stub) => stub.unlinkDevice('device-1', HALTED), true, { groups: 1, devices: 1, erasure: row, alarm }],
+      // 前の予約のまま（新しい予約に、ならない）。
+      ['予約を置く', (stub) => stub.eraseCopy(HALTED), postponed, { groups: 1, devices: 2, erasure: row, alarm }],
+      // 取り消せる（消えていないので）。
+      ['取り消す', (stub) => stub.keepCopy(HALTED), true, { groups: 1, devices: 2, erasure: [], alarm: null }],
+    ];
+    for (const [name, call, answer, inside] of calls) {
+      const { stub, ledger } = await reserved();
+      now = T0 + 8 * DAY;
+      expect(await call(stub), name).toStrictEqual(answer);
+      expect(await insideOf(stub), name).toStrictEqual({ ledger, ...inside });
+    }
+  });
+
+  test('ずらした時刻は、入れ物に残る：そのあと、入れ物に渡された値が、止まる値でないまま、目覚ましが鳴っても・本人の口が呼ばれても、もとの期限では、消えない。新しい期限に、消える', async () => {
+    const { stub, ledger } = await reserved();
+    now = T0 + ERASE_WAIT_MS;
+    expect((await stub.listDevices(HALTED)).erasing).toStrictEqual({ requestedAt: T0, dueAt: T0 + 2 * ERASE_WAIT_MS });
+    now = T0 + ERASE_WAIT_MS + 1;
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect((await stub.listDevices()).devices).toHaveLength(2);
+    now = T0 + 2 * ERASE_WAIT_MS - 1;
+    expect(await insideOf(stub)).toMatchObject({ ledger, groups: 1, devices: 2, erasure: [{ id: 1, requested_at: T0, due_at: T0 + 2 * ERASE_WAIT_MS }] });
+    expect((await stub.listDevices()).devices).toHaveLength(2);
+    now = T0 + 2 * ERASE_WAIT_MS;
+    expect(await stub.listDevices()).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing: null, heldSince: null });
+    expect(await insideOf(stub)).toStrictEqual(EMPTY);
+  });
+
+  test('期限の前に呼ばれたときも、ずらす（止まっているのを、最後に見た時から、7日）。予約が無ければ、何も置かない', async () => {
+    const { stub } = await reserved();
+    now = T0 + 2 * DAY;
+    expect((await stub.listDevices(HALTED)).erasing).toStrictEqual({ requestedAt: T0, dueAt: T0 + 9 * DAY });
+    // 止まっているあいだに置いた予約も、そこから7日。
+    const empty = fresh();
+    await halting(empty, undefined);
+    now = T0;
+    expect((await empty.listDevices(HALTED)).erasing).toBeNull();
+    expect(await empty.unlinkDevice('device-1', HALTED)).toBe(false);
+    expect(await empty.keepCopy(HALTED)).toBe(false);
+    expect((await insideOf(empty)).erasure).toStrictEqual([]);
+    expect(await empty.eraseCopy(HALTED)).toStrictEqual({ requestedAt: T0, dueAt: T0 + ERASE_WAIT_MS });
+    now = T0 + DAY;
+    expect(await empty.eraseCopy(HALTED)).toStrictEqual({ requestedAt: T0, dueAt: T0 + 8 * DAY });
+  });
+
+  test('止まっていない、と渡した・渡さない・真そのものでない値を渡したときは、入れ物に渡された値だけで決める（止まる値でなければ、期限に、消す）', async () => {
+    const seens: readonly unknown[] = [RUNNING, undefined, {}, { halted: 'true' }, { halted: 1 }, null];
+    for (const seen of seens) {
+      const { stub } = await reserved();
+      now = T0 + ERASE_WAIT_MS;
+      expect(await stub.listDevices(seen as HaltSeen), JSON.stringify(seen)).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing: null, heldSince: null });
+      expect(await insideOf(stub), JSON.stringify(seen)).toStrictEqual(EMPTY);
+    }
+    // 外す・予約を置く・取り消す口も、同じ（期限の来た予約を、先に片付ける）。
+    const calls: readonly [string, (stub: Stub) => Promise<unknown>, unknown][] = [
+      ['外す', (stub) => stub.unlinkDevice('device-1', RUNNING), false],
+      ['予約を置く', (stub) => stub.eraseCopy(RUNNING), { requestedAt: T0 + ERASE_WAIT_MS, dueAt: T0 + 2 * ERASE_WAIT_MS }],
+      ['取り消す', (stub) => stub.keepCopy(RUNNING), false],
+    ];
+    for (const [name, call, answer] of calls) {
+      const { stub } = await reserved();
+      now = T0 + ERASE_WAIT_MS;
+      expect(await call(stub), name).toStrictEqual(answer);
+      expect(await insideOf(stub), name).toMatchObject({ ledger: null, groups: 0, devices: 0 });
+    }
+  });
+
+  test('どちらかが、止まる値なら、消さない：入れ物に渡された値が、止まる値なら、止まっていない、と渡されても、消さない', async () => {
+    const { stub, ledger } = await reserved();
+    await halting(stub, 'site');
+    now = T0 + ERASE_WAIT_MS;
+    expect((await stub.listDevices(RUNNING)).erasing).toStrictEqual({ requestedAt: T0, dueAt: T0 + 2 * ERASE_WAIT_MS });
+    expect(await insideOf(stub)).toMatchObject({ ledger, groups: 1, devices: 2 });
   });
 });

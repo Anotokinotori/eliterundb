@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, expectTypeOf, test } from 'vitest';
 import { migrate, type SharedDb } from '../shared/db.ts';
-import { type Admin, ADMIN_CHALLENGE_MS, ADMIN_CHECK_MS, type AdminLogin, adminOf, adminState, beginCheck, endCheck, finishCheck } from './admin.ts';
+import { type Admin, ADMIN_CHALLENGE_MS, ADMIN_CHECK_MS, type AdminLogin, adminOf, adminState, beginCheck, endCheck, finishCheck, isChecked } from './admin.ts';
 import { type FakeAuthenticator, fakeAuthenticator } from './fake-authenticator.ts';
 import { type AdminSession, endSession, isVerified, readAdminSession, readSession, SESSION_MS, startSession } from './session.ts';
 
@@ -178,6 +178,45 @@ describe('管理者としての立場（adminOf）', () => {
     expect(adminOf(settings(), seenAs({ challenge: 'c'.repeat(43), challengeExpiresAt: null }), NOW).admin?.challenge).toBeNull();
   });
 
+  test('動かしたときの印（isChecked）：立場が checked で、アカウントが、ログインの確かめが作った値そのもののときに作った値だけ', async () => {
+    const until = NOW + 1000;
+    const read = async (now: number) => {
+      const seen = await readAdminSession(db, tokens.admin, EPOCH, now);
+      if (seen === null) throw new Error('not signed in');
+      return seen;
+    };
+    // 確かめの前（立場は、login）：覚えに、無い。
+    const before = adminOf(settings(), await read(NOW), NOW);
+    expect(before.standing).toBe('login');
+    expect(isChecked(before.admin)).toBe(false);
+    // 確かめが効いている（管理の確かめの行に、期限を置く）：覚えに、ある。
+    await db.prepare(`INSERT INTO admin_checks (session, challenge, challenge_expires_at, checked_until) VALUES (?, NULL, NULL, ?)`).bind((await read(NOW)).session, until).run();
+    const seen = await read(NOW);
+    const checked = adminOf(settings(), seen, NOW);
+    expect(checked.standing).toBe('checked');
+    expect(isChecked(checked.admin)).toBe(true);
+    // 同じ読みから、切れた時刻で作った値は、無い（決めるのは、作ったときの立場）。
+    const late = adminOf(settings(), seen, until);
+    expect(late.standing).toBe('login');
+    expect(isChecked(late.admin)).toBe(false);
+    // 管理者でない人（確かめの行が、あっても）・設定が読めないとき：値が、無い。
+    expect(adminOf({ ...settings(), ADMIN_DISCORD_ID: OTHER_ID }, seen, NOW)).toStrictEqual({ standing: 'none', admin: null });
+    // アカウントが、ログインの確かめが作った値そのものでない読み（手で書いた値・写し）：立場は、checked でも、覚えに、無い。
+    for (const account of [{ id: 'acc-admin' }, Object.assign({}, seen.account), structuredClone(seen.account)]) {
+      const forged = adminOf(settings(), { ...seen, account: account as never }, NOW);
+      expect(forged.standing).toBe('checked');
+      expect(isChecked(forged.admin)).toBe(false);
+    }
+    expect(isChecked(adminOf(settings(), seenAs({ checkedUntil: until }), NOW).admin)).toBe(false);
+    // 作られた値そのものでない値：名乗らせた値・写して作り直した値・値でないもの。
+    const made = checked.admin;
+    if (made === null) throw new Error('not the admin');
+    for (const value of [{ ...made }, Object.freeze({ ...made }), Object.assign({}, made), Object.create(made), [made], { account: 'acc-admin' } as Admin, 'acc-admin', 1, null, undefined]) expect(isChecked(value)).toBe(false);
+    // 覚えは、値ごと（あとで作った値を足しても、前の値は、そのまま）。
+    expect(isChecked(checked.admin)).toBe(true);
+    expect(isChecked(before.admin)).toBe(false);
+  });
+
   test('型：パスキーの確かめの前の管理者は、確かめが効いている管理者として、渡せない', () => {
     expectTypeOf<Admin>().toExtend<AdminLogin>();
     expectTypeOf<AdminLogin>().not.toExtend<Admin>();
@@ -186,6 +225,9 @@ describe('管理者としての立場（adminOf）', () => {
     if (admin === null) throw new Error('not the admin');
     // @ts-expect-error 入口が、`admin` の道として通した印が無い（確かめが効いていても）。
     expect(take(admin)).toBe('hash');
+    // 動かしたときの印を見ても、型は、狭まらない（確かめの前の管理者の型を、確かめが効いている型に、替える道に、しない）。
+    // @ts-expect-error 見たあとも、`admin` の道として通した印は、無い。
+    if (isChecked(admin)) expect(take(admin)).toBe('hash');
     // @ts-expect-error 欄だけの値は、管理者として、渡せない。
     const plain: AdminLogin = { session: 'hash', challenge: null, passkeys: [] };
     expect(plain.session).toBe('hash');

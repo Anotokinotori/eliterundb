@@ -227,7 +227,7 @@ describe('400 番台', () => {
       seen.push(code);
       expect(await readReply(realOf(JSON.stringify({ error: code }), { status, headers: JSON_TYPE })), code).toStrictEqual({ type: 'refused', code });
     }
-    expect(seen).toStrictEqual(['bad-request', 'signed-out', 'cross-origin', 'not-admitted', 'suspended', 'not-admin', 'passkey-needed', 'unlinked', 'not-found', 'too-large']);
+    expect(seen).toStrictEqual(['bad-request', 'signed-out', 'cross-origin', 'not-admitted', 'suspended', 'not-admin', 'passkey-needed', 'unlinked', 'sync-held', 'not-found', 'too-large']);
   });
 
   test('ログインと入室の断り：signed-out（401）と not-admitted（403）は、その名前の refused。番号が入れ替わっていたら、unknown', async () => {
@@ -255,7 +255,7 @@ describe('400 番台', () => {
 
   test('400 から 499 まで（429 のほか）は、断りとして読む。名前と状態の番号が、表のとおりのときだけ、その名前。ほかは unknown', async () => {
     // 表のとおりの組み合わせ（ここで書き起こす）。failed（500）・maintenance と feature-stopped（503）は、400 番台では、どれとも合わない。
-    const MATCHING = new Set(['bad-request 400', 'signed-out 401', 'cross-origin 403', 'not-admitted 403', 'suspended 403', 'not-admin 403', 'passkey-needed 403', 'unlinked 403', 'not-found 404', 'too-large 413']);
+    const MATCHING = new Set(['bad-request 400', 'signed-out 401', 'cross-origin 403', 'not-admitted 403', 'suspended 403', 'not-admin 403', 'passkey-needed 403', 'unlinked 403', 'sync-held 403', 'not-found 404', 'too-large 413']);
     let named = 0;
     for (const code of [...Object.keys(REFUSALS), 'rate-limited']) {
       for (let status = 400; status <= 499; status++) {
@@ -279,7 +279,7 @@ describe('400 番台', () => {
   });
 
   test('断りとして届く名前の型（RefusedCode）は、failed と busy のほかの、全部の名前', () => {
-    expectTypeOf<RefusedCode>().toEqualTypeOf<'bad-request' | 'signed-out' | 'cross-origin' | 'not-admitted' | 'suspended' | 'not-admin' | 'passkey-needed' | 'unlinked' | 'not-found' | 'too-large' | 'maintenance' | 'feature-stopped' | 'feature-resting'>();
+    expectTypeOf<RefusedCode>().toEqualTypeOf<'bad-request' | 'signed-out' | 'cross-origin' | 'not-admitted' | 'suspended' | 'not-admin' | 'passkey-needed' | 'unlinked' | 'sync-held' | 'not-found' | 'too-large' | 'maintenance' | 'feature-stopped' | 'feature-resting'>();
     expectTypeOf<Exclude<RefusalCode, RefusedCode>>().toEqualTypeOf<'failed' | 'busy'>();
     expectTypeOf<Extract<ApiReply<unknown>, { type: 'refused' }>['code']>().toEqualTypeOf<RefusedCode | 'unknown'>();
   });

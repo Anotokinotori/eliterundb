@@ -123,7 +123,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** 管理の道の全部（方法・道・本文）。パスキーの確かめの3つと、管理の操作の13。 */
+/** 管理の道の全部（方法・道・本文）。パスキーの確かめの3つと、管理の操作の19（相手の入れ物に届く6つの、通ったあとは、api-admin-copies.test.ts）。 */
 const CHECK_ROUTES: readonly (readonly [string, string, unknown])[] = [
   ['POST', '/api/admin/passkey/challenge', undefined],
   ['POST', '/api/admin/passkey/verify', { id: 'x', clientDataJSON: 'x', authenticatorData: 'x', signature: 'x' }],
@@ -143,6 +143,12 @@ const OPERATION_ROUTES: readonly (readonly [string, string, unknown])[] = [
   ['POST', '/api/admin/suspensions/remove', { discordId: '300000000000000002' }],
   ['POST', '/api/admin/accounts/sign-out', { accountId: 'acc-member' }],
   ['GET', '/api/admin/log', undefined],
+  ['POST', '/api/admin/sync/devices', { accountId: 'acc-member' }],
+  ['POST', '/api/admin/sync/devices/unlink', { accountId: 'acc-member', device: 'device-1' }],
+  ['POST', '/api/admin/sync/copy/erase', { accountId: 'acc-member' }],
+  ['POST', '/api/admin/sync/copy/keep', { accountId: 'acc-member' }],
+  ['POST', '/api/admin/sync/hold', { accountId: 'acc-member' }],
+  ['POST', '/api/admin/sync/release', { accountId: 'acc-member' }],
 ];
 const suspensions = async () => (await db.prepare(`SELECT discord_id, ends_at FROM suspensions ORDER BY discord_id`).all<{ discord_id: string; ends_at: number | null }>()).results;
 const logged = async () => (await db.prepare(`SELECT actor, action, account_id, discord_id, ends_at FROM admin_log ORDER BY id`).all<{ actor: string; action: string; account_id: string | null; discord_id: string | null; ends_at: number | null }>()).results;
