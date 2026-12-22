@@ -1,12 +1,13 @@
 import { env, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { migrate, MIGRATIONS, SHARED_TABLES, type SharedDb } from '../shared/db.ts';
-import { pack, PART_CHARS, readShared, unpack } from './backup-format.ts';
-import { backupOf, emptyShared, forgetBackups, rebuild } from './fake-backups.ts';
+import { pack, PART_CHARS, readShared } from './backup-format.ts';
+import { backupOf, emptyShared, forgetBackups, placeBackup, rebuild } from './fake-backups.ts';
 import { snapshot } from './fake-cuts.ts';
 
 // 週ごとの写し（DK-0084）の通し：共有のデータに行を入れる → 入れ物が写す → 共有のデータの表を、全部消す → 入れ物に残ったものだけから、
-// 組み直す → 前と、全部の表・行・列が同じ。共有のデータも、入れ物も、試験の実行環境の、本物。
+// 組み直す → 前と、入れる表の全部の行と列・表の作りが同じ。共有のデータも、入れ物も、試験の実行環境の、本物。
+// 前の版の写しだけは、入れ物が取らない（いつも、今の版に直してから取る）ので、その版の共有のデータを読んだものを、入れ物の表へ、じかに置く。
 // 組み直し方（fake-backups.ts の `rebuild`）は、試験のためのもの（本番で戻す道は、まだ無い）。
 
 const db: SharedDb = env.DB;
@@ -31,13 +32,19 @@ async function contents() {
 /** 表の作り（列・型・縛り・索引）。 */
 const shape = async () => (await db.prepare(`SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE '\\_cf%' ESCAPE '\\' ORDER BY type, name`).all()).results;
 
-/** 写して、全部消して、組み直す。 */
-async function lost(): Promise<void> {
-  await store().visit(NOW, false);
-  const copy = await backupOf(NOW);
+/** 入れ物に残った写しを、一覧で、そろっていると見てから、共有のデータを全部消して、その写しだけから組み直す。 */
+async function rebuilt(): Promise<void> {
+  expect((await store().list(NOW)).map(({ takenAt, whole, usable }) => [takenAt, whole, usable])).toStrictEqual([[NOW, true, true]]);
   await emptyShared(db);
   expect((await snapshot(db)).length).toBe(0);
-  expect(await rebuild(db, copy)).toBe(MIGRATIONS.length);
+  expect(await rebuild(db, await backupOf(NOW))).toBe(MIGRATIONS.length);
+}
+/** 写して、全部消して、組み直す。表の作りは、前と同じ。 */
+async function lost(): Promise<void> {
+  const made = await shape();
+  await store().visit(NOW, false);
+  await rebuilt();
+  expect(await shape()).toStrictEqual(made);
 }
 
 beforeEach(async () => {
@@ -82,18 +89,17 @@ const FULL: Readonly<Record<string, readonly Row[]>> = {
 };
 
 describe('写しだけから、もとのとおりに組み直せる', () => {
-  test('全部の表に、行がある（NULL・空の文字・区切りに使う字・大きい整数も）。写しに入れない表だけが、空になる。表の作りも、同じ', async () => {
+  test('全部の表に、行がある（NULL・空の文字・区切りに使う字・大きい整数も）。写しに入れない表だけが、空になる', async () => {
     await migrate(db);
     // 表を足したら、ここにも行を足す。
     expect(['schema_versions', ...Object.keys(FULL)].sort()).toStrictEqual(Object.keys(SHARED_TABLES).sort());
     await fill(FULL);
-    const [before, made] = [await contents(), await shape()];
+    const before = await contents();
     for (const [name, rows] of Object.entries({ ...before.taken, ...before.skipped })) expect(rows.length, name).toBeGreaterThan(0);
     await lost();
     const after = await contents();
     expect(after.taken).toStrictEqual(before.taken);
     expect(after.skipped).toStrictEqual({ sessions: [], admin_checks: [] });
-    expect(await shape()).toStrictEqual(made);
     // 次に入る履歴の番号も、続きから。
     await db.prepare(`INSERT INTO admin_log (at, actor, action) VALUES (8, 'a1', 'grant')`).run();
     expect(await db.prepare(`SELECT MAX(id) AS id FROM admin_log`).first()).toStrictEqual({ id: 11 });
@@ -129,17 +135,20 @@ describe('写しだけから、もとのとおりに組み直せる', () => {
     HEAVY_MS,
   );
 
-  test('前の版の写しも、いまの版まで直せる（どの版でも）。取ったときにあった行は、残る', async () => {
+  test('前の版の写しも、いまの版まで直せる（どの版でも）。取ったときにあった行は、残る。表の作りは、はじめから今の版で作ったものと、同じ', async () => {
+    await migrate(db);
+    const made = await shape();
     const LATER = { applications: 2, admin_checks: 3, invitations: 3, suspensions: 4, admin_log: 4, withdrawals: 5 } as Readonly<Record<string, number>>;
     for (let version = 1; version <= MIGRATIONS.length; version++) {
       await emptyShared(db);
       await migrate(db, MIGRATIONS.slice(0, version));
       await fill(Object.fromEntries(Object.entries(FULL).filter(([name]) => (LATER[name] ?? 1) <= version)));
       const before = await contents();
-      const copy = await unpack(await pack(await readShared(db)));
-      expect(copy.version).toBe(version);
-      await emptyShared(db);
-      expect(await rebuild(db, copy)).toBe(MIGRATIONS.length);
+      await forgetBackups();
+      await placeBackup(NOW, await pack(await readShared(db)));
+      expect((await backupOf(NOW)).version).toBe(version);
+      await rebuilt();
+      expect(await shape(), `版 ${version}`).toStrictEqual(made);
       const after = await contents();
       for (const [name, rows] of Object.entries(before.taken)) {
         if (name !== 'schema_versions') expect(after.taken[name], `版 ${version} ${name}`).toStrictEqual(rows);

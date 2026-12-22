@@ -10,7 +10,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { reportFailure, sealed } from '../refuse.ts';
 import { shared } from '../shared/db.ts';
 import { migrate } from '../user/schema.ts';
-import { pack, type PackedCopy, type PackedTable, readShared, unpack } from './backup-format.ts';
+import { missingTables, pack, type PackedCopy, type PackedTable, readShared, unpack } from './backup-format.ts';
 import { type Backup, BACKUP_EVERY_MS, BACKUP_KEEP_MS, BACKUP_READ_WAIT_MS, BACKUP_USABLE_MS, within } from './backups.ts';
 
 /** 表の形の版ごとの、当てる文（前から、1・2…。済んだ行は、書き換えない）。 */
@@ -48,6 +48,8 @@ export class BackupStore extends DurableObject<Cloudflare.Env> {
         shared.open(this.env).then((db) => readShared(db)),
         BACKUP_READ_WAIT_MS,
       );
+      // 開けたあとは、どの表もあるはず。無いまま取ると、組み直したときに、その表が、黙って空になる。
+      if (missingTables(copy).length > 0) throw new Error('shared data lacks a table');
       this.#add(now, await pack(copy));
     });
   }

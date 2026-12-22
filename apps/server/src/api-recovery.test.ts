@@ -219,6 +219,18 @@ describe('週ごとの写しの一覧（POST /api/admin/recovery/backups。DK-00
     for (const HALT of ['all', 'admin']) expect((await post(BACKUPS, envOf({ HALT }), token)).status, HALT).toBe(503);
   });
 
+  test('遅れているか・使えるかは、呼んだ時刻から数える', async () => {
+    const env = envOf();
+    const token = await admin(env);
+    const DAY = 24 * 60 * 60 * 1000;
+    for (const [days, usable, late] of [[7, true, false], [9, true, true], [40, true, true], [42, false, true]] as const) {
+      await forgetBackups();
+      await visitBackups(env, Date.now() - days * DAY);
+      const seen = await ok<BackupList>(post(BACKUPS, env, token));
+      expect([seen.backups.map((backup) => [backup.whole, backup.usable]), seen.late], `${days} 日前`).toStrictEqual([[[true, usable]], late]);
+    }
+  });
+
   test('管理者でない人・パスキーの確かめの前の管理者には、見せない。入れ物が読めなければ、failed（500）で、写しが無い、とは答えない', async () => {
     const env = envOf();
     expect((await post(BACKUPS, env, null)).status).toBe(401);

@@ -4,6 +4,7 @@
 // - 置き場所は、1つだけの Durable Object（backup-store.ts）。共有のデータを前の時点に戻しても・別のデータベースにつなぎ替えても、残る。
 // - 取る・消すのは、入れ物の側：時刻で動く処理（scheduled.ts）は、1時間ごとに、声をかけるだけ（`visitBackups`）。入れ物が、
 //   前の写しから1週間たっていれば、自分で、共有のデータを読む。取れなかった回の分は、次の1時間後の回が、取り直す。
+//   入れると決めた表（shared/db.ts の `SHARED_TABLES`）が無ければ、その回は、取らない。
 // - 残すのは、取った時刻から数えて `BACKUP_KEEP_MS`。回数では、消さない（中身の減った共有のデータの写しが、前の写しを、押し出さない）。
 //   取れない週が続けば、古いものから無くなる（それより長く残しても、記録〔cuts.ts〕が覆わず、切ったものを、当て直せない）。
 // - 使えるのは、取ってから `BACKUP_USABLE_MS` まで。消すのが遅れても、それより古いものは、使えない、と答える。
@@ -39,9 +40,9 @@ export type Backup = {
   readonly version: number;
   /** 表ごとの、行の数。 */
   readonly tables: readonly { readonly name: string; readonly rows: number }[];
-  /** 中身を読んで、取ったときのままと、確かめられたか。 */
+  /** 中身を読んで、取ったときのまま（表の版・表の名前も）と、確かめられたか。 */
   readonly whole: boolean;
-  /** 戻す先に、使ってよいか（そろっていて、`BACKUP_USABLE_MS` より新しい）。 */
+  /** そろっていて、`BACKUP_USABLE_MS` より新しいか。見るのは、この2つだけ（戻す先の選び方は、DK-0084）。 */
   readonly usable: boolean;
 };
 

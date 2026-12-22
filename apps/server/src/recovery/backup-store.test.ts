@@ -4,7 +4,7 @@ import type { Admin } from '../login/admin.ts';
 import { migrate, type SharedDb, type SharedStatement } from '../shared/db.ts';
 import { BACKUP_EVERY_MS, BACKUP_KEEP_MS, BACKUP_LATE_MS, BACKUP_READ_WAIT_MS, BACKUP_USABLE_MS, BACKUP_VISIT_WAIT_MS, type BackupBindings, listBackups, visitBackups } from './backups.ts';
 import { CUT_KEEP_MS } from './cuts.ts';
-import { forgetBackups, watchedBackups } from './fake-backups.ts';
+import { emptyShared, forgetBackups, watchedBackups } from './fake-backups.ts';
 
 // 週ごとの写し（DK-0084）を、いつ取り・いつ消し・何を見せるか。共有のデータも、入れ物も、試験の実行環境の、本物。
 // 共有のデータが、落ちる・返らないときは、入れ物の中の縛りを、差し替える。写しだけから組み直せることは、backup-rebuild.test.ts。
@@ -41,6 +41,9 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   await reading(env.DB);
+  // 表を消す試験のあとも、次の試験は、表のある所から（同じ実行環境の中では、表は、もう当たっていることになっている）。
+  await emptyShared(db);
+  await migrate(db);
 });
 
 describe('取る・消す', () => {
@@ -137,6 +140,21 @@ describe('取る・消す', () => {
     await visit(NOW + BACKUP_EVERY_MS - 1);
     await visit(NOW + BACKUP_EVERY_MS, 'site');
     expect(await times()).toStrictEqual([NOW]);
+  });
+
+  test('入れると決めた表が、共有のデータから無くなっていたら、取らずに、投げる。前の写しは残り、遅れていると見える。戻れば、取る。入れない表が無いのは、かまわない', async () => {
+    const error = quiet();
+    await visit(NOW);
+    await db.prepare(`DROP TABLE suspensions`).run();
+    for (const now of [NOW + BACKUP_EVERY_MS, NOW + BACKUP_LATE_MS + 1]) await expect(visit(now)).rejects.toThrow('failed');
+    expect(error.mock.calls.map((call) => call[0] as string)).toStrictEqual(['backup failed', 'backup failed']);
+    const { backups, late } = await list(NOW + BACKUP_LATE_MS + 1);
+    expect([backups.map(({ takenAt, usable }) => [takenAt, usable]), late]).toStrictEqual([[[NOW, true]], true]);
+    await emptyShared(db);
+    await migrate(db);
+    await db.prepare(`DROP TABLE admin_checks`).run();
+    await visit(NOW + BACKUP_LATE_MS + HOUR);
+    expect(await times()).toStrictEqual([NOW + BACKUP_LATE_MS + HOUR, NOW]);
   });
 
   test('重なって声をかけても、写しは、1つ', async () => {
@@ -259,8 +277,8 @@ describe('一覧', () => {
     expect([backups.map(({ whole, usable }) => [whole, usable]), late]).toStrictEqual([[[false, false], [true, true]], true]);
   });
 
-  test('1つの写しが壊れていても（小分けが無い・目次が読めない）、ほかの写しは、見える', async () => {
-    for (const spoil of [`DELETE FROM parts WHERE taken_at = ${NOW} AND seq = 1`, `UPDATE backups SET tables = '{' WHERE taken_at = ${NOW}`, `UPDATE backups SET tables = '[]' WHERE taken_at = ${NOW}`]) {
+  test('1つの写しが壊れていても（小分けが無い・目次が読めない・表の版か名前が違う）、ほかの写しは、見える', async () => {
+    for (const spoil of [`DELETE FROM parts WHERE taken_at = ${NOW} AND seq = 1`, `UPDATE backups SET tables = '{' WHERE taken_at = ${NOW}`, `UPDATE backups SET tables = '[]' WHERE taken_at = ${NOW}`, `UPDATE backups SET version = 4 WHERE taken_at = ${NOW}`, `UPDATE backups SET tables = replace(tables, 'invitations', 'invitation5') WHERE taken_at = ${NOW}`]) {
       await forgetBackups();
       await visit(NOW);
       await visit(NOW + BACKUP_EVERY_MS);

@@ -81,7 +81,7 @@ export const MIGRATIONS: readonly Migration[] = [
 
 /**
  * 表ごとに、週ごとの写し（recovery/backup-format.ts。DK-0084）に、入れるか。`take`：入れる。`skip`：入れない（戻したあとは、空）。
- * 表を足したら、ここにも書く（書いていないと、試験が止まる。shared/db.test.ts）。
+ * 表を足したら、ここにも書く（書いていないと、試験が止まる。shared/db.test.ts）。`take` の表が、共有のデータに無いあいだは、写しを取らない。
  * - `sessions`・`admin_checks` は、入れない：戻したあとの当て直し（recovery/reapply.ts）が、ログインの行を、全部消す。
  *   全員が、ログインし直す。
  */

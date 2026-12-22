@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { migrate, type SharedDb } from '../shared/db.ts';
-import { pack, type PackedCopy, PART_CHARS, readShared, type SharedCopy, unpack } from './backup-format.ts';
+import { migrate, MIGRATIONS, type SharedDb } from '../shared/db.ts';
+import { missingTables, pack, type PackedCopy, PART_CHARS, readShared, type SharedCopy, unpack } from './backup-format.ts';
 import { emptyShared } from './fake-backups.ts';
 
 // 週ごとの写し（DK-0084）の、1回分の形。共有のデータは、試験の実行環境の、本物。通しは、backup-rebuild.test.ts。
@@ -35,10 +35,32 @@ describe('字の並びにして、もとに戻す', () => {
       '1字違う': { ...good, bodies: [first.replace('x', 'z'), second, ...rest] },
       '小分けの順が違う': { ...good, bodies: [second, first, ...rest] },
       '行の数が違う': { ...good, tables: [{ ...a, rows: 3 }, empty, long] },
+      '表の版が違う': { ...good, version: 3 },
+      '表の名前が違う': { ...good, tables: [{ ...a, name: 'b' }, empty, long] },
+      '行の無い表の名前が違う': { ...good, tables: [a, { ...empty, name: 'b' }, long] },
       '目次の表が足りない': { ...good, tables: [a, empty] },
       '目次が空': { ...good, tables: [], bodies: [] },
     };
     for (const [name, packed] of Object.entries(broken)) await expect(unpack(packed), name).rejects.toThrow('backup is broken');
+  });
+
+  test('目次の、どの1字を変えても、投げるか、もとと同じ', async () => {
+    const small: SharedCopy = { version: 2, tables: COPY.tables.slice(0, 2) };
+    const { tables, bodies } = await pack(small);
+    const text = JSON.stringify(tables);
+    let thrown = 0;
+    for (let at = 0; at < text.length; at++) {
+      for (const other of ['0', '7', 'b', ' ', '"', ']']) {
+        if (other === text[at]) continue;
+        try {
+          expect(await unpack({ version: 2, tables: JSON.parse(text.slice(0, at) + other + text.slice(at + 1)) as PackedCopy['tables'], bodies }), `${at} ${other}`).toStrictEqual(small);
+        } catch (error) {
+          if (error instanceof Error && error.name === 'AssertionError') throw error;
+          thrown++;
+        }
+      }
+    }
+    expect(thrown).toBeGreaterThan(text.length * 5);
   });
 
   test('もとに戻せない値（安全に数えられない整数・無限大・バイトの並び）があれば、投げる', async () => {
@@ -65,6 +87,36 @@ describe('共有のデータを読む', () => {
     expect(version).toBe(5);
     expect(tables.map(({ name }) => name)).toStrictEqual(['accounts', 'admin_log', 'applications', 'invitations', 'schema_versions', 'suspensions', 'unknown_to_code', 'withdrawals']);
     expect(tables.find(({ name }) => name === 'unknown_to_code')?.rows).toStrictEqual([{ id: 1 }]);
+  });
+
+  test('入れると決めた表が無ければ、名前で分かる（前の版の共有のデータも、読むことはできる）', async () => {
+    expect(missingTables(await readShared(db))).toStrictEqual([]);
+    // 入れないと決めた表は、無くても、数えない。
+    for (const name of ['admin_checks', 'suspensions']) await db.prepare(`DROP TABLE ${name}`).run();
+    expect(missingTables(await readShared(db))).toStrictEqual(['suspensions']);
+    await emptyShared(db);
+    await migrate(db, MIGRATIONS.slice(0, 2));
+    const old = await readShared(db);
+    expect([old.version, missingTables(old)]).toStrictEqual([2, ['invitations', 'suspensions', 'admin_log', 'withdrawals']]);
+  });
+
+  test('データベースが、自分のために持つ表（`sqlite_…`・`_cf_…`）は、読まない。名前の似た、ほかの表は、読む', async () => {
+    // 続きの番号の表（sqlite_sequence）は、AUTOINCREMENT の表を作ると、できる。
+    for (const statement of [`CREATE TABLE counted (id INTEGER PRIMARY KEY AUTOINCREMENT) STRICT`, `INSERT INTO counted DEFAULT VALUES`, `CREATE TABLE sqliteish (id INTEGER PRIMARY KEY) STRICT`, `CREATE TABLE xcf_a (id INTEGER PRIMARY KEY) STRICT`]) await db.prepare(statement).run();
+    expect(await db.prepare(`SELECT name FROM sqlite_master WHERE name = 'sqlite_sequence'`).first()).toStrictEqual({ name: 'sqlite_sequence' });
+    // `_cf_` で始まる表は、手元では作れない。表の一覧を読む文に、あることにして足す（読もうとすれば、無い表なので、落ちる）。
+    let listed = 0;
+    const holding: SharedDb = {
+      prepare: (sql) => {
+        if (!sql.includes('FROM sqlite_master')) return db.prepare(sql);
+        listed++;
+        return db.prepare(sql.replace('FROM sqlite_master', `FROM (SELECT type, name FROM sqlite_master UNION ALL SELECT 'table', '_cf_KV')`));
+      },
+      batch: (statements) => db.batch(statements),
+    };
+    const names = (await readShared(holding)).tables.map(({ name }) => name);
+    expect(listed).toBe(2);
+    expect(names).toStrictEqual(['accounts', 'admin_log', 'applications', 'counted', 'invitations', 'schema_versions', 'sqliteish', 'suspensions', 'withdrawals', 'xcf_a']);
   });
 
   test('読むのは、1つの batch（1つの取引）。その前に読むのは、表の名前だけ', async () => {

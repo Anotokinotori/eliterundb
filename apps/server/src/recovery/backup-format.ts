@@ -3,7 +3,8 @@
 //
 // - 読むのは、1つの batch（1つの取引）。どの表も、同じ時点の姿になる。
 // - 入れるのは、共有のデータに、実際にある表の全部。除くのは、`SHARED_TABLES`（shared/db.ts）に `skip` と書いた表だけ。
-//   一覧に無い表（書き忘れ・新しい版のコードが作った表）も、入る。
+//   一覧に無い表（書き忘れ・新しい版のコードが作った表）も、入る。入れると決めた表が無いことは、`missingTables` で分かる
+//   （見て、取るのをやめるのは、入れ物。前の版の共有のデータも、ここでは読める）。
 // - 欠けたまま、できあがりにしない：受け取った行の数が、データベースの数えた数と違う・持てない形の値がある・読むあいだに表が増えた、の
 //   どれでも、投げる（D1 の答えの上限を越えたときは、D1 が、誤りを返す、と文書にある）。
 import { SHARED_TABLES, type SharedDb } from '../shared/db.ts';
@@ -18,7 +19,7 @@ export type SharedCopy = {
   readonly tables: readonly TableRows[];
 };
 
-/** 写しの目次の、表1つ分。`parts` は、小分けの数。`sha256` は、小分けをつないだ、もとの字の並びのもの。 */
+/** 写しの目次の、表1つ分。`parts` は、小分けの数。`sha256` は、表の版・表の名前・小分けをつないだ字の並びを、合わせたもの（`sealOf`）。 */
 export type PackedTable = { readonly name: string; readonly rows: number; readonly parts: number; readonly sha256: string };
 
 /** 入れ物に入れる形。`bodies` は、小分けの全部（目次の表の順に、前から）。 */
@@ -55,6 +56,9 @@ export async function readShared(db: SharedDb): Promise<SharedCopy> {
   return { version: Math.max(...versions), tables };
 }
 
+/** 入れる、と決めた表（`SHARED_TABLES` の `take`）のうち、写しに無いもの。 */
+export const missingTables = (copy: SharedCopy): string[] => Object.keys(SHARED_TABLES).filter((name) => isTaken(name) && !copy.tables.some((table) => table.name === name));
+
 /** 字の並びにして、もとに戻せる値か（文字・決まった数・NULL。大きすぎる整数は、D1 から読んだ時点で、ずれている）。 */
 const holds = (value: unknown): boolean => value === null || typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value)));
 
@@ -70,8 +74,9 @@ function split(text: string): string[] {
   return parts;
 }
 
-async function sha256(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+/** 表1つ分の SHA-256。版と名前も入れる（中身がそのままでも、目次の版か名前が変われば、合わなくなる）。 */
+async function sealOf(version: number, name: string, text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${version} ${name}\n${text}`));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
@@ -84,19 +89,19 @@ export async function pack(copy: SharedCopy): Promise<PackedCopy> {
     const text = JSON.stringify(rows);
     const parts = split(text);
     bodies.push(...parts);
-    tables.push({ name, rows: rows.length, parts: parts.length, sha256: await sha256(text) });
+    tables.push({ name, rows: rows.length, parts: parts.length, sha256: await sealOf(copy.version, name, text) });
   }
   return { version: copy.version, tables, bodies };
 }
 
-/** もとの姿に戻す。小分けが足りない・余る・中身が違う・行の数が合わない、のどれでも、投げる。 */
+/** もとの姿に戻す。小分けが足りない・余る・中身が違う・行の数が合わない・表の版か名前が違う、のどれでも、投げる。 */
 export async function unpack({ version, tables, bodies }: PackedCopy): Promise<SharedCopy> {
   const out: TableRows[] = [];
   let at = 0;
   for (const { name, rows: count, parts, sha256: expected } of tables) {
     const text = bodies.slice(at, at + parts).join('');
     at += parts;
-    if ((await sha256(text)) !== expected) throw new Error('backup is broken');
+    if ((await sealOf(version, name, text)) !== expected) throw new Error('backup is broken');
     const rows = JSON.parse(text) as Record<string, unknown>[];
     if (rows.length !== count) throw new Error('backup is broken');
     out.push({ name, rows });
