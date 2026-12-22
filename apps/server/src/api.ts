@@ -24,9 +24,10 @@ import { type DiscordBindings, discordState } from './login/discord.ts';
 import { type GateBindings, gateState, opensGate } from './login/gate.ts';
 import { CLEARED_COOKIE, endSession, readEpoch, tokenOf } from './login/session.ts';
 import { beginLogin, finishLogin } from './login/sign-in.ts';
-import { type BackupBindings, listBackups } from './recovery/backups.ts';
+import type { BackupBindings } from './recovery/backups.ts';
 import type { CutBindings } from './recovery/cuts.ts';
 import { reapplyCuts } from './recovery/reapply.ts';
+import { lookAt, prepareRollback, restoreBackup, takeNow } from './recovery/restore.ts';
 import { failure, refusal, reportFailure } from './refuse.ts';
 import { shared } from './shared/db.ts';
 import { count, NO_ROUTE } from './usage.ts';
@@ -76,6 +77,13 @@ const ACCOUNT_BODY = z.object({ accountId: z.string().min(1).max(64) });
 const DISCORD_ID_BODY = z.object({ discordId: z.string().regex(/^\d{15,20}$/) });
 /** 利用を止める本文。`until` は、期限（1970 年からのミリ秒）。期限が無いときは、null と書く（欄を省いた本文は、受けない）。 */
 const SUSPEND_BODY = z.object({ discordId: z.string().regex(/^\d{15,20}$/), until: z.number().int().min(1).max(9_999_999_999_999).nullable() });
+/** 時刻を、1つ（1970 年からのミリ秒）。 */
+const TIME = z.number().int().min(1).max(9_999_999_999_999);
+/** 復元の道（DK-0087・DK-0088）の本文。`against`：比べる写しの時刻。`to`：戻す先の時刻。`takenAt`：戻す写しの時刻。`anyway`：足りないと断られたあとに、それでも進む。 */
+const LOOK_BODY = z.object({ against: TIME.optional() });
+const PREPARE_BODY = z.object({ to: TIME });
+const APPLY_BODY = z.object({ anyway: z.boolean().optional() });
+const RESTORE_BODY = z.object({ takenAt: TIME, anyway: z.boolean().optional() });
 
 /**
  * 同期の受け口の、本文の上限（バイト）。入れ物が受ける1件の上限（user/sync-store.ts の `SYNC_QUOTA.itemBytes`）の、2 倍（試験が、比べる）。
@@ -166,7 +174,8 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // Discord でのログインを、始める（DK-0071）。画面は、返ってきたアドレス（Discord）へ、ブラウザを移す。
   // 入口の鍵を持っていれば、一緒に送る（初めての人のアカウントは、鍵を出した人にしか、作らない）。`keyed` は、鍵が合ったか。
   // 共有のデータは、読まない・書かない（途中の覚えは、クッキーで、ブラウザに持たせる）。
-  // サイトを止めていても、受ける（止めたまま、管理者がログインして入る。MOD-DEC-0014。DK-0065）。
+  // サイトを止めていても、受ける（止めたまま、管理者がログインして入る。MOD-DEC-0014。DK-0065）。鍵を見る道（上）は、止まるので、
+  // そのあいだの管理者は、鍵を、この道に、じかに渡す（DK-0089）。
   .post('/login/discord', entry({ feature: 'login', who: 'anyone', open: 'maintenance' }), body(START_BODY, LOGIN_BODY_BYTES), async (c) => {
     const begun = await beginLogin(c.env, new URL(c.req.url).origin, c.req.valid('json').key);
     c.header('Set-Cookie', begun.cookie);
@@ -253,17 +262,32 @@ export const api = new Hono<{ Bindings: Bindings }>()
   )
   // 管理者の操作の履歴（DK-0075）。新しい順。読むだけ。
   .get('/admin/log', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listLog(await shared.open(c.env), c.var.admin)))
-  // 共有のデータを、前の時点に戻したあとに、切ったもの・消したものの記録を、当て直す（DK-0083。順は、recovery/reapply.ts と、決め事の手順）。
-  // サイトを止めているあいだ（`HALT` に `site`）だけ。止めていなければ、何も変えずに、`applied` が null。当て直すと、全員のログインの
-  // 行を消すので、呼んだ管理者も、ログインし直す（この端末のクッキーも、消す）。落ちたら、何も変わらない（もう1度呼ぶ）。
-  .post('/admin/recovery/apply', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => {
-    const applied = await reapplyCuts(c.env, c.var.admin, Date.now());
-    if (applied !== null) c.header('Set-Cookie', CLEARED_COOKIE);
+  // 共有のデータを、前の時点に戻す（DK-0083・DK-0084・DK-0086〜DK-0088。順は、決め事の手順。口の中身は、recovery/restore.ts と recovery/reapply.ts）。
+  // どれも、管理者だけ。支度・当て直す・写しから戻すのは、サイトを止めているあいだ（`HALT` に `site`）だけで、止めていなければ、何も
+  // 変えずに、答えが null。断ったときは、答えの `refused` が、その訳。落ちたら、共有のデータは、変わらない（もう1度呼ぶ）。
+  // - 見る：止めているか・前の時点に戻っているか・これまでの復元・写しの一覧（取った時刻・表の版・行の数・使えるか）・今の行の数・戻す前との
+  //   違い（相手の番号）。共有のデータの中身は変えないが、POST：入れ物が、初めて起きたときに、表を作る（読むだけの方法の道に、入れ物を
+  //   書かせない。entry.ts）。
+  // - 支度：巻き戻す（事業者の命令で、行う）前に、呼ぶ。当て直す：巻き戻したあとに、呼ぶ。
+  // - 写しから戻す：支度・戻す・当て直しを、1回で行う。
+  // - 今すぐ写しを取る：止めていなくても、取れる。
+  // 当て直す・写しから戻すと、全員のログインの行を消すので、呼んだ管理者も、ログインし直す（この端末のクッキーも、消す）。
+  .post('/admin/recovery/look', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(LOOK_BODY, ADMIN_BODY_BYTES), async (c) => c.json(await lookAt(c.env, c.var.admin, c.req.valid('json').against, Date.now())))
+  .post('/admin/recovery/prepare', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(PREPARE_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json({ prepared: await prepareRollback(c.env, c.var.admin, c.req.valid('json').to, Date.now()) }),
+  )
+  .post('/admin/recovery/apply', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(APPLY_BODY, ADMIN_BODY_BYTES), async (c) => {
+    const applied = await reapplyCuts(c.env, c.var.admin, c.req.valid('json').anyway === true, Date.now());
+    if (applied !== null && !('refused' in applied)) c.header('Set-Cookie', CLEARED_COOKIE);
     return c.json({ applied });
   })
-  // 週ごとの写しの一覧（DK-0084）：取った時刻・表の版・表ごとの行の数・そろっているか・使えるか・遅れているか。中身は、返さない。
-  // 何も変えないが、POST：入れ物が、初めて起きたときに、表を作る（読むだけの方法の道に、入れ物を書かせない。entry.ts）。
-  .post('/admin/recovery/backups', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listBackups(c.env, c.var.admin, Date.now())))
+  .post('/admin/recovery/restore', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(RESTORE_BODY, ADMIN_BODY_BYTES), async (c) => {
+    const { takenAt, anyway } = c.req.valid('json');
+    const restored = await restoreBackup(c.env, c.var.admin, { takenAt, anyway: anyway === true }, Date.now());
+    if (restored !== null && !('refused' in restored)) c.header('Set-Cookie', CLEARED_COOKIE);
+    return c.json({ restored });
+  })
+  .post('/admin/recovery/take', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json({ taken: await takeNow(c.env, c.var.admin, Date.now()) }))
   // 管理者が、相手の、つないだ端末と、サーバーの写しを消す予約を扱う道（DK-0080）と、相手の同期を、止める・戻す道（DK-0081）。
   // 相手は、本文のアカウントの番号。
   // その番号のアカウントが無ければ、入れ物を呼ばない。どれも、POST（入口が、自分の画面から送られた要求だけを通す）。

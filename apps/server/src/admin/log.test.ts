@@ -4,8 +4,10 @@ import { createAccount } from '../login/accounts.ts';
 import type { Admin, AdminLogin } from '../login/admin.ts';
 import { checkedAdmin } from '../login/fake-admin.ts';
 import { startSession } from '../login/session.ts';
+import { takeBackup } from '../recovery/backups.ts';
 import type { CutBindings } from '../recovery/cuts.ts';
 import { reapplyCuts } from '../recovery/reapply.ts';
+import { restoreBackup } from '../recovery/restore.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { grant, invite, refuse, revoke, uninvite } from './admission.ts';
 import { eraseCopyOf, holdSyncOf, keepCopyOf, releaseSyncOf, unlinkDeviceOf } from './copies.ts';
@@ -43,8 +45,8 @@ beforeEach(async () => {
   await db.prepare(`DELETE FROM admin_log`).run();
 });
 
-test('履歴に残す操作の名前は、15（足したら、ここで見える。前からある名前は、変えない）', () => {
-  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply']);
+test('履歴に残す操作の名前は、16（足したら、ここで見える。前からある名前は、変えない）', () => {
+  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore']);
 });
 
 describe('入室の操作（DK-0073）が、履歴に入れる行', () => {
@@ -133,12 +135,17 @@ describe('履歴を読む（listLog）', () => {
     await releaseSyncOf(env, db, checked, one, NOW + 13);
     await db.prepare(`INSERT INTO withdrawals (account_id, requested_at, due_at, erasing_at) VALUES (?, ?, ?, NULL)`).bind(one, NOW, NOW + 9000).run();
     await cancelWithdrawalOf(CUTS, db, BY, one, NOW + 14);
-    // 記録の当て直し（DK-0083）。相手の欄は、どれも空。
-    await reapplyCuts({ DB: db, ...CUTS, HALT: 'site' }, BY, NOW + 15);
+    // 記録の当て直し（DK-0083）。相手の欄は、どれも空。写しから戻したときも。
+    const halted = { DB: db, ...CUTS, BACKUPS: env.BACKUPS, HALT: 'site' };
+    expect(await reapplyCuts(halted, BY, false, NOW + 15)).toMatchObject({ records: expect.any(Number) });
+    // 写しから戻した（DK-0087）。写しに無い、写したあとの行は、無くなる。
+    await takeBackup(halted, BY, NOW + 16);
+    expect(await restoreBackup(halted, BY, { takenAt: NOW + 16, anyway: false }, NOW + 17)).toMatchObject({ at: NOW + 18 });
     const listed = await listLog(db, BY);
-    expect(listed.total).toBe(15);
+    expect(listed.total).toBe(16);
     expect(listed.entries.map((entry) => entry.id)).toStrictEqual(listed.entries.map((entry) => entry.id).sort((a, b) => b - a));
     expect(listed.entries.map(({ id: _id, ...rest }) => rest)).toStrictEqual([
+      { at: NOW + 18, actor: 'acc-admin', action: 'recovery-restore', accountId: null, discordId: null, endsAt: null },
       { at: NOW + 15, actor: 'acc-admin', action: 'recovery-apply', accountId: null, discordId: null, endsAt: null },
       { at: NOW + 14, actor: 'acc-admin', action: 'withdrawal-cancel', accountId: one, discordId: null, endsAt: null },
       { at: NOW + 13, actor: 'acc-admin', action: 'sync-release', accountId: one, discordId: null, endsAt: null },

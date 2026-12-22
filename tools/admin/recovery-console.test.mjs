@@ -1,0 +1,266 @@
+// 復元のための、コンソール用の文（recovery-console.js。DK-0087・DK-0088）の試験。ブラウザも、サイトの答えも、作り物。
+// サーバーの側の動きは、apps/server/src/api-recovery-drill.test.ts。ここでは、呼ぶ道・送る本文・答えの読み方・聞き方・止まり方を見る。
+// 管理の確かめ（パスキー）の中身は、passkey-check-console.js と同じ書き方で、そちらの試験が、署名まで見る。
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const SOURCE = readFileSync(new URL('./recovery-console.js', import.meta.url), 'utf8');
+const CODE = SOURCE.split('\n').filter((line) => !line.trimStart().startsWith('//')).join('\n');
+const server = (path) => readFileSync(new URL(`../../apps/server/src/${path}`, import.meta.url), 'utf8');
+const API = server('api.ts');
+
+const T = Date.UTC(2026, 11, 20, 0, 23);
+const HOUR = 3_600_000;
+const when = (time) => new Date(time).toLocaleString('ja-JP');
+const DISCORD_URL = 'https://discord.com/oauth2/authorize?state=abc';
+const NONE = { gone: [], goneTotal: 0, back: [], backTotal: 0 };
+const SAME = { takenAt: T, accounts: NONE, members: NONE, applications: NONE, invitations: NONE, suspensions: NONE, withdrawals: NONE, logGone: 0 };
+const backup = (takenAt, rest = {}) => ({ takenAt, version: 6, byHand: false, tables: [{ name: 'accounts', rows: 3 }, { name: 'schema_versions', rows: 6 }], whole: true, usable: true, discarded: false, ...rest });
+const LOOK = { halted: true, standing: 'level', pulseAt: T, restores: [], backups: [backup(T + HOUR), backup(T)], late: false, tables: [{ name: 'accounts', rows: 4 }, { name: 'admin_log', rows: 2 }, { name: 'later_table', rows: 9 }], differences: null };
+const CHANGED = { revoke: 1, suspend: 2, withdraw: 3, stay: 4, erase: 5, 'copy-erase': 0 };
+const settle = async () => {
+  for (let turn = 0; turn < 30; turn++) await new Promise((done) => setImmediate(done));
+};
+
+/**
+ * 文を、作り物のブラウザで走らせ、管理の確かめまで進める。`answers`：道（`/api/admin/recovery/` などの後ろ）ごとの、答えの並び
+ * （本文。`{ status, error }` なら断り。Error なら、返らない）。`typed`・`agreed`：聞かれたことへの答え。
+ */
+async function run({ answers = {}, typed = [], agreed = [], session = 200, login = { url: DISCORD_URL, keyed: true }, challenge = 200, verify = 200, enter = true } = {}) {
+  const seen = { calls: [], lines: [], errors: [], prompts: [], confirms: [], moved: [], listeners: [] };
+  const left = structuredClone(Object.fromEntries(Object.entries(answers).map(([name, list]) => [name, list.filter((one) => !(one instanceof Error))])));
+  const lost = Object.fromEntries(Object.entries(answers).map(([name, list]) => [name, list.map((one) => one instanceof Error)]));
+  const reply = (status, body) => ({ status, json: async () => body });
+  const fetch = async (path, init) => {
+    const body = init.body === undefined ? undefined : JSON.parse(init.body);
+    seen.calls.push([`${init.method} ${path}`, body]);
+    assert.equal(init.credentials, 'same-origin');
+    assert.deepEqual(init.headers, body === undefined ? undefined : { 'content-type': 'application/json' });
+    if (path === '/api/session') return reply(session, session === 200 ? { id: 'acc-1' } : { error: 'signed-out' });
+    if (path === '/api/login/discord') return reply(200, login);
+    if (path === '/api/admin/passkey/challenge') return reply(challenge, challenge === 200 ? { challenge: 'AAAA', rpId: 'app.example', credentialIds: ['BBBB'], userVerification: 'required', timeoutMs: 1 } : { error: 'not-admin' });
+    if (path === '/api/admin/passkey/verify') return reply(verify, verify === 200 ? { until: 1 } : { error: 'passkey-needed' });
+    const name = path.replace('/api/admin/', '').replace('recovery/', '');
+    if (lost[name]?.shift()) throw new TypeError('Failed to fetch');
+    const next = left[name]?.shift();
+    assert.ok(next !== undefined, `答えを用意していない道：${path}`);
+    return next.error === undefined ? reply(200, next) : reply(next.status, { error: next.error });
+  };
+  const buffer = new Uint8Array([1, 2]).buffer;
+  const navigator = { credentials: { get: async () => ({ rawId: buffer, response: { clientDataJSON: buffer, authenticatorData: buffer, signature: buffer } }) } };
+  const document = { addEventListener: (event, handler, how) => void seen.listeners.push({ event, handler, how }) };
+  const console = { log: (line) => void seen.lines.push(line), error: (line) => void (seen.lines.push(line), seen.errors.push(line)) };
+  const location = { assign: (to) => void seen.moved.push(to) };
+  const prompt = (message) => (seen.prompts.push(message), typed.length === 0 ? null : typed.shift());
+  const confirm = (message) => (seen.confirms.push(message), agreed.length === 0 ? false : agreed.shift());
+  new Function('navigator', 'location', 'document', 'console', 'fetch', 'prompt', 'confirm', 'isSecureContext', 'PublicKeyCredential', SOURCE)(navigator, location, document, console, fetch, prompt, confirm, true, class {});
+  await settle();
+  const press = async () => {
+    const waiting = seen.listeners.shift();
+    assert.ok(waiting !== undefined, '押されるのを、待っていない');
+    assert.deepEqual([waiting.event, waiting.how], ['click', { once: true }]);
+    waiting.handler();
+    await settle();
+  };
+  if (enter) await press();
+  const admin = () => seen.calls.filter(([route]) => !/session|passkey|login/.test(route)).map(([route, body]) => [route.replace('POST /api/admin/', ''), body]);
+  return { seen, press, admin };
+}
+
+test('貼る → 押す → 管理の確かめ → することを聞く。番号を入れないで終われば、管理の操作の道は、呼ばない', async () => {
+  const { seen, admin } = await run();
+  assert.deepEqual(seen.calls.map(([route]) => route), ['GET /api/session', 'POST /api/admin/passkey/challenge', 'POST /api/admin/passkey/verify']);
+  assert.deepEqual(admin(), []);
+  assert.equal(seen.prompts.length, 1);
+  for (const label of ['1：見る', '2：巻き戻す前の、支度', '3：当て直す', '4：写しから戻す', '5：違いを見て、直す', '6：今すぐ、写しを取る']) assert.ok(seen.prompts[0].includes(label), label);
+  assert.deepEqual([seen.listeners, seen.errors], [[], []]);
+});
+
+test('無い番号では、何も呼ばずに、もう1度、聞く。全角の数字も、読む', async () => {
+  const { seen, press, admin } = await run({ typed: ['9', '１'], answers: { look: [LOOK] } });
+  assert.deepEqual(seen.errors, ['その番号は、ありません。']);
+  await press();
+  assert.deepEqual(admin(), [['recovery/look', {}]]);
+});
+
+test('見る：止めているか・戻ったままか・これまでの復元・写しの一覧（選べるか）・行の数を、読める言葉で出す', async () => {
+  const restores = [{ to: T, at: T + 5 * HOUR, opened: true }];
+  const backups = [backup(T + 2 * HOUR, { byHand: true }), backup(T + HOUR, { discarded: true }), backup(T, { usable: false, whole: false, tables: [] })];
+  const { seen } = await run({ typed: ['1'], answers: { look: [{ ...LOOK, restores, backups }] } });
+  assert.deepEqual(seen.lines.slice(1), [
+    'サイト：止めています',
+    '共有のデータ：戻ったままでは、ありません。',
+    '今の行の数：アカウント 4・操作の履歴 2',
+    `これまでの復元：${when(T)} の様子へ、${when(T + 5 * HOUR)} に戻した（開けたあと）`,
+    `写し 1：${when(T + 2 * HOUR)}（手で取った）選べる。アカウント 3`,
+    `写し 2：${when(T + HOUR)}（週ごと）選べない（前の復元で、捨てた期間）。アカウント 3`,
+    `写し 3：${when(T)}（週ごと）選べない（古いか、壊れている）。`,
+    '続けるときは、ページのどこかを、1回、押してください。',
+  ]);
+});
+
+test('見る：戻ったまま・中身が無い・写しが無い・遅れているときは、目立つ形（error）で出す。違いは、数と、相手の番号', async () => {
+  const back = await run({ typed: ['1'], answers: { look: [{ ...LOOK, halted: false, standing: 'back', late: true, differences: { ...SAME, members: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77' }], goneTotal: 2 }, invitations: { ...NONE, back: [{ accountId: null, discordId: '88' }], backTotal: 1 }, logGone: 3 } }] } });
+  assert.deepEqual(back.seen.errors, [`共有のデータ：前の時点（${when(T)} から1時間のあいだの、どこか）に、戻ったままです。まだ、当て直していません。`, '写し：1週間より前のものしか、ありません（取れていません）。']);
+  for (const line of ['サイト：開いています', '- 入室の許可：無くなった 2［acc-7 / Discord 77、ほか］・戻ってきた 0', '- 通す人の控え：無くなった 0・戻ってきた 1［— / Discord 88］', '- 操作の履歴：無くなった行 3']) assert.ok(back.seen.lines.includes(line), line);
+  const lost = await run({ typed: ['1'], answers: { look: [{ ...LOOK, standing: 'lost', pulseAt: null, backups: [] }] } });
+  assert.deepEqual(lost.seen.errors, ['共有のデータ：中身が、ありません（空か、古すぎる時点に戻っています）。写しから戻します。', '写し：1つも、ありません。']);
+});
+
+test('支度：端末の時計の時刻を読んで送り、できたら、命令に使う数字（1970 年からの秒）を、1行で出す', async () => {
+  const at = new Date(2026, 11, 20, 9, 5).getTime();
+  for (const typed of ['2026-12-20 09:05', ' ２０２６/12/20　9:05 ', '2026-12-20T09:05']) {
+    const { seen, admin } = await run({ typed: ['2', typed], answers: { prepare: [{ prepared: { noted: true, before: at + 1 } }] } });
+    assert.deepEqual(admin(), [['recovery/prepare', { to: at }]], typed);
+    assert.ok(seen.lines.includes(String(at / 1000)), typed);
+    assert.deepEqual(seen.errors, []);
+  }
+  for (const typed of ['', 'きのう', '2026-02-30 09:05', '2026-12-20', '2026-12-20 25:00', '12/20 09:05']) {
+    const { seen, admin } = await run({ typed: ['2', typed] });
+    assert.deepEqual([admin(), seen.errors.length], [[], 1], typed);
+  }
+});
+
+test('支度：そろわなければ、訳を出して聞き、それでも、と言われたときだけ、命令に使う数字を出す。止めていない・断られたときは、出さない', async () => {
+  for (const [prepared, words] of [
+    [{ noted: false, before: 5 }, ['切った人の記録に、足せませんでした']],
+    [{ noted: true, before: null }, ['今の様子を、写せませんでした']],
+    [{ noted: false, before: null }, ['足せませんでした', '写せませんでした']],
+    [null, ['サイトが、止まっていません']],
+    [{ refused: 'back' }, ['先に「当て直す」']],
+    [{ refused: 'time' }, ['古すぎます']],
+  ]) {
+    const { seen } = await run({ typed: ['2', '2026-12-20 09:05'], answers: { prepare: [{ prepared }] } });
+    assert.equal(seen.errors.length, words.length);
+    words.forEach((word, i) => assert.ok(seen.errors[i].includes(word), word));
+    assert.ok(!seen.lines.some((line) => /^\d+$/.test(line)));
+    const asked = prepared !== null && 'noted' in prepared;
+    assert.equal(seen.confirms.length, asked ? 1 : 0);
+    const went = await run({ typed: ['2', '2026-12-20 09:05'], agreed: [true], answers: { prepare: [{ prepared }] } });
+    assert.equal(went.seen.lines.some((line) => /^\d+$/.test(line)), asked);
+  }
+});
+
+test('当て直す：聞いてから送り、変わった数と、入り直すことを出す。足し直せないと断られたら、訳を出して、それでも進むかを、もう1度聞く', async () => {
+  const applied = { records: 9, changed: CHANGED, returned: 2 };
+  const plain = await run({ typed: ['3'], agreed: [true], answers: { apply: [{ applied }] } });
+  assert.deepEqual(plain.admin(), [['recovery/apply', { anyway: false }]]);
+  assert.ok(plain.seen.lines.includes('記録 9 件を、当て直しました。変わった数：入室の取り消し 1・利用の停止 2・退会の予約 3・退会の取り消し 4・消し始めた人 5'));
+  assert.ok(plain.seen.lines.some((line) => line.includes('足し直しました：2 人')));
+  assert.ok(plain.seen.lines.some((line) => line.startsWith('全員のログインが、切れました。')));
+  const refused = { applied: { refused: 'no-copy' } };
+  const went = await run({ typed: ['3'], agreed: [true, true], answers: { apply: [refused, { applied: { ...applied, returned: null } }] } });
+  assert.deepEqual(went.admin(), [['recovery/apply', { anyway: false }], ['recovery/apply', { anyway: true }]]);
+  assert.ok(!went.seen.lines.some((line) => line.includes('足し直しました')));
+  const stopped = await run({ typed: ['3'], agreed: [true, false], answers: { apply: [refused] } });
+  assert.deepEqual([stopped.admin().length, stopped.seen.errors.length], [1, 1]);
+  assert.deepEqual((await run({ typed: ['3'], agreed: [false] })).admin(), []);
+  for (const answer of [null, { refused: 'lost' }, { refused: 'discarded' }]) {
+    const { seen, admin } = await run({ typed: ['3'], agreed: [true, true], answers: { apply: [{ applied: answer }] } });
+    assert.deepEqual([admin().length, seen.confirms.length, seen.errors.length], [1, 1, 1]);
+  }
+});
+
+test('写しから戻す：選べる写しだけを、見せる。前に「見る」で出した番号のまま。聞いてから、送る。選べない番号・やめたときは、何も送らない', async () => {
+  const backups = [backup(T + 2 * HOUR, { discarded: true }), backup(T + HOUR), backup(T, { usable: false })];
+  const restored = { takenAt: T + HOUR, at: T + 9 * HOUR, applied: { records: 0, changed: CHANGED, returned: null }, leftOut: [], peopleFrom: null, prepared: null };
+  const { seen, press, admin } = await run({ typed: ['1', '4', '2'], agreed: [true], answers: { look: [{ ...LOOK, backups }], restore: [{ restored }] } });
+  await press();
+  assert.deepEqual(admin(), [['recovery/look', {}], ['recovery/restore', { takenAt: T + HOUR, anyway: false }]]);
+  assert.equal(seen.prompts[2], `どの写しに、戻しますか。番号を入れてください。\n2：${when(T + HOUR)}\n`);
+  assert.ok(seen.confirms[0].startsWith(`${when(T + HOUR)} の写しに、戻します。`));
+  assert.ok(seen.lines.includes(`${when(T + HOUR)} の写しから、戻しました。`));
+  assert.deepEqual(seen.errors, []);
+  for (const typed of ['1', '3', '4', '0', 'x', '']) {
+    const wrong = await run({ typed: ['4', typed], agreed: [true], answers: { look: [{ ...LOOK, backups }] } });
+    assert.deepEqual([wrong.admin().length, wrong.seen.confirms.length], [1, 0], typed);
+  }
+  const no = await run({ typed: ['4', '2'], agreed: [false], answers: { look: [{ ...LOOK, backups }] } });
+  assert.equal(no.admin().length, 1);
+  // 支度が、そろわなければ、聞いてから、それでも、で送る。戻せなかった表は、目立つ形で出す。
+  const anyway = await run({ typed: ['4', '2'], agreed: [true, true], answers: { look: [{ ...LOOK, backups }], restore: [{ restored: { refused: 'unready' } }, { restored: { ...restored, leftOut: ['later_table'] } }] } });
+  assert.deepEqual(anyway.admin().slice(1).map(([, body]) => body.anyway), [false, true]);
+  assert.ok(anyway.seen.errors[0].includes('later_table'));
+  for (const answer of [null, { refused: 'gone' }, { refused: 'unusable' }, { refused: 'discarded' }]) {
+    const failed = await run({ typed: ['4', '2'], agreed: [true, true], answers: { look: [{ ...LOOK, backups }], restore: [{ restored: answer }] } });
+    assert.deepEqual([failed.admin().length, failed.seen.confirms.length, failed.seen.errors.length], [2, 1, 1]);
+  }
+});
+
+test('違いを見て、直す：入室の許可が無くなった人・停止が戻った人・退会の予約が戻った人・控えが無くなった人を、1人ずつ聞いて、送る。戻ったままなら、しない', async () => {
+  const differences = { ...SAME, members: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77' }, { accountId: 'acc-8', discordId: '78' }], goneTotal: 2 }, suspensions: { ...NONE, back: [{ accountId: null, discordId: '88' }], backTotal: 1 }, withdrawals: { gone: [{ accountId: 'acc-5', discordId: '75' }], goneTotal: 1, back: [{ accountId: 'acc-9', discordId: '79' }], backTotal: 1 }, invitations: { gone: [{ accountId: null, discordId: '90' }], goneTotal: 1, back: [{ accountId: null, discordId: '91' }], backTotal: 1 } };
+  const { seen, admin } = await run({ typed: ['5'], agreed: [true, false, true, true, true], answers: { look: [{ ...LOOK, differences }], 'applications/grant': [{ granted: true }], 'suspensions/remove': [{ lifted: false }], 'withdrawals/cancel': [{ cancelled: true }], 'invitations/add': [{ added: true }] } });
+  assert.deepEqual(admin().slice(1), [['applications/grant', { accountId: 'acc-7' }], ['suspensions/remove', { discordId: '88' }], ['withdrawals/cancel', { accountId: 'acc-9' }], ['invitations/add', { discordId: '90' }]]);
+  assert.ok(seen.lines.includes('5 件のうち、3 件を、直しました。'));
+  assert.equal(seen.errors.length, 1);
+  for (const look of [{ ...LOOK, standing: 'back', differences }, { ...LOOK, differences: SAME }, LOOK]) assert.equal((await run({ typed: ['5'], agreed: [true, true, true], answers: { look: [look] } })).seen.confirms.length, 0);
+});
+
+test('今すぐ写しを取る：取った時刻か、断られた訳を出す（本文は、送らない）', async () => {
+  const { seen, admin } = await run({ typed: ['6'], answers: { take: [{ taken: { takenAt: T } }] } });
+  assert.deepEqual(admin(), [['recovery/take', undefined]]);
+  assert.ok(seen.lines.includes(`写しを取りました（${when(T)}）。`));
+  assert.ok((await run({ typed: ['6'], answers: { take: [{ taken: { refused: 'full' } }] } })).seen.errors[0].includes('いっぱい'));
+});
+
+test('道が断ったら、訳を出して、また聞ける。答えが返らなければ、済んでいることがある、と出す', async () => {
+  for (const [status, error, words] of [[401, 'signed-out', '入り直して'], [403, 'passkey-needed', '入り直して'], [503, 'maintenance', '止まっています'], [500, 'failed', 'もう1度して']]) {
+    const { seen } = await run({ typed: ['3'], agreed: [true], answers: { apply: [{ status, error }] } });
+    assert.equal(seen.errors.length, 1);
+    assert.ok(seen.errors[0].includes(words) && seen.errors[0].includes(error), error);
+    assert.equal(seen.listeners.length, 1);
+  }
+  const { seen } = await run({ typed: ['3'], agreed: [true], answers: { apply: [new Error('lost')] } });
+  assert.ok(seen.errors[0].startsWith('答えが、返りませんでした（Failed to fetch）。済んでいることが、あります。'));
+  assert.equal(seen.listeners.length, 1);
+});
+
+test('ログインしていなければ、入口の鍵を聞いて、Discord へ移る。鍵が合わなければ、移らない。管理者でなければ、止まる', async () => {
+  const out = await run({ session: 401, typed: [' the-key '], enter: false });
+  assert.deepEqual(out.seen.calls[1], ['POST /api/login/discord', { key: 'the-key' }]);
+  assert.deepEqual([out.seen.moved, out.seen.errors], [[DISCORD_URL], []]);
+  assert.ok(!out.seen.lines.join().includes('the-key'));
+  const bare = await run({ session: 401, typed: [''], login: { url: DISCORD_URL, keyed: false }, enter: false });
+  assert.deepEqual([bare.seen.calls[1][1], bare.seen.moved], [{}, [DISCORD_URL]]);
+  const wrong = await run({ session: 401, typed: ['x'], login: { url: DISCORD_URL, keyed: false }, enter: false });
+  assert.deepEqual([wrong.seen.moved, wrong.seen.errors.length], [[], 1]);
+  assert.deepEqual((await run({ session: 401, typed: ['x'], login: { url: 'https://discord.com.example/', keyed: true }, enter: false })).seen.moved, []);
+  for (const options of [{ session: 503 }, { challenge: 403 }]) {
+    const { seen } = await run({ ...options, enter: false });
+    assert.deepEqual([seen.errors.length, seen.listeners.length], [1, 0]);
+  }
+  const denied = await run({ verify: 403 });
+  assert.deepEqual([denied.seen.errors.length, denied.seen.prompts.length], [1, 0]);
+});
+
+test('呼ぶ道は、サーバーに、その方法で、ある。断りの訳は、サーバーの断りの、全部にある。読む欄の名前も、サーバーと同じ', () => {
+  const called = [...CODE.matchAll(/call\('(GET|POST)', '([^']+)'/g)].map(([, method, path]) => `${method} ${path}`);
+  const admin = [...CODE.matchAll(/admin\('([^']+)'/g)].map(([, path]) => `POST /api/admin/${path}`);
+  assert.deepEqual(admin, ['look', 'prepare', 'apply', 'restore', 'take'].map((name) => `POST /api/admin/recovery/${name}`));
+  // 直すときに呼ぶ道は、並びに、そのまま書いてある。
+  const mending = ['applications/grant', 'suspensions/remove', 'withdrawals/cancel', 'invitations/add'];
+  for (const path of mending) assert.ok(CODE.includes(`'${path}'`), path);
+  for (const one of [...called, ...admin, ...mending.map((path) => `POST /api/admin/${path}`)]) {
+    const [method, path] = one.split(' ');
+    assert.ok(API.includes(`.${method.toLowerCase()}('${path.slice('/api'.length)}',`), one);
+  }
+  // 断りの名前（型に書いた `refused` の字）。
+  const types = ['recovery/restore.ts', 'recovery/reapply.ts', 'recovery/backups.ts'].map(server).join('\n');
+  const codes = new Set([...types.matchAll(/readonly refused: ((?:'[a-z-]+'(?: \| )?)+)/g)].flatMap(([, list]) => [...list.matchAll(/'([a-z-]+)'/g)].map(([, code]) => code)));
+  const explained = [...(/const REFUSED = \{([\s\S]*?)\n {2}\};/.exec(CODE)?.[1] ?? '').matchAll(/^ {4}'?([a-z-]+)'?:/gm)].map(([, code]) => code);
+  assert.deepEqual([...codes].sort(), explained.sort());
+  // 行の数を出す表の名前は、サーバーが、写しに入れる表（版の表のほか）。
+  const tables = [...(/const TABLES = \{([^}]*)\}/.exec(CODE)?.[1] ?? '').matchAll(/(\w+):/g)].map(([, name]) => name);
+  const taken = [...(/SHARED_TABLES[^=]*= \{([\s\S]*?)\n\}/.exec(server('shared/db.ts'))?.[1] ?? '').matchAll(/^ {2}(\w+): 'take'/gm)].map(([, name]) => name);
+  assert.deepEqual(tables.sort(), taken.filter((name) => name !== 'schema_versions').sort());
+});
+
+test('文が送る先は、開いているサイトの /api/ の道だけ。移る先は、Discord だけ', () => {
+  assert.equal(CODE.match(/\bfetch\(/g)?.length, 1);
+  assert.match(CODE, /const res = await fetch\(path, sent\);/);
+  for (const [, inside] of CODE.matchAll(/\bcall\(([^)]*)/g)) assert.ok(inside === 'method, path, body' || /^'(GET|POST)', ['`]\/api\//.test(inside), inside);
+  assert.deepEqual(CODE.match(/https?:[^'`\s]*/g), ['https://discord.com']);
+  assert.equal(CODE.match(/location\.assign\(/g)?.length, 1);
+  assert.doesNotMatch(CODE, /XMLHttpRequest|sendBeacon|WebSocket|EventSource|import\s*\(|\bsrc\b|\.href|\.cookie|localStorage|sessionStorage|\bopen\(|credentials\.create/);
+});

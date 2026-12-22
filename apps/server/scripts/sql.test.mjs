@@ -7,8 +7,13 @@
 // 管理者の操作の履歴（表 `admin_log`。DK-0075）は、入れるだけ。書き換える文・消す文を、サーバーのコードに、書かない。
 // 通すのは、1つだけ：保存期間の過ぎた行の、Discord の番号の欄を、空にする文（下の `FORGET`。DK-0082）。字まで同じ文が、
 // admin/log.ts に、1回だけあるときに、通す（条件を変えた文・ほかの欄も書き換える文・ほかのファイルに書いた文は、見つかる）。
+// 履歴の表ごと消えるのは、週ごとの写しから戻すとき（DK-0087）だけ：今ある表を、名前を変数から入れた文で、どれも消し、写しの行を
+// 入れ直す（写したあとの行は、無くなる）。表の名前を、文の字の中で、変数から入れて、書き換える・消す文は、決まった2つだけを通す
+// （下の `BUILT_IN`。字まで同じ文が、決まったファイルに、1回だけ）。
+//
 // 見るのは、コードの中の、文の字面。見えないもの：
-// - 組み立てた文（表の名前を、変数から入れた文・`logSql` に渡す続きを、変数に入れて、別の所に書いた文）。
+// - 組み立てた文（文の字を、`+` などでつないだもの・表の名前だけでなく、`DELETE FROM` などの語も、変数から入れたもの・`logSql` に
+//   渡す続きを、変数に入れて、別の所に書いた文）。
 // - 重なったら書き換える形（`ON CONFLICT … DO UPDATE`）が、入れる文の始まりと、`;` をはさんで、離れているとき。
 // - 文の途中に、SQL の注釈（`/* … */`・`-- …`）をはさんだ文（`UPDATE /* … */ admin_log`・`REPLACE /* … */ INTO` など。
 //   語のあいだは、空白だけを見ている。上の `REPLACE` の見方も、同じ。下の試験が、見えないことを、留めている）。
@@ -200,4 +205,35 @@ await test('サーバーのコード（試験のほか）は、操作の履歴�
   // 通す文も、いまのコードに、ある（無くなったら、この通し方も、消す）。
   assert.ok(texts.some(([name, text]) => name === FORGETS_IN && text.includes(FORGET)));
   assert.deepEqual(texts.filter(([name, text]) => rewritesLog(name, text)).map(([name]) => name), []);
+});
+
+/** 表の名前を、変数から入れて（`${…}`）、書き換える・消す・作り直す文。 */
+const BUILT = new RegExp(`\\b(?:UPDATE\\s+(?:OR\\s+\\w+\\s+)?|DELETE\\s+FROM\\s+|REPLACE\\s+INTO\\s+|DROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?|ALTER\\s+TABLE\\s+)(?:${QUOTE}\\w+${QUOTE}\\s*\\.\\s*)?${QUOTE}\\$\\{`, 'i');
+/** 通す文（逆引用符まで）と、置いてよいファイル。 */
+const BUILT_IN = {
+  // 利用者ごとの入れ物の、写しを消す（表の名前は、同じファイルの、決まった並び。共有のデータではない）。
+  'user/erasure.ts': '`DELETE FROM ${table}`',
+  // 写しから戻すときに、今ある表を、消す（DK-0087）。
+  'recovery/rebuild.ts': '`DROP TABLE "${name.replaceAll(\'"\', \'""\')}"`',
+};
+const built = (name, text) => BUILT.test(Object.hasOwn(BUILT_IN, name) ? text.replace(BUILT_IN[name], () => '') : text);
+
+await test('見方が、表の名前を変数から入れて、書き換える・消す文を見つけ、入れる文・読む文・値を渡す文は、見つけない', () => {
+  for (const text of ['`DELETE FROM ${table}`', '`delete from "${name}" WHERE id = 1`', '`UPDATE ${table} SET a = 1`', '`UPDATE OR IGNORE ${table} SET a = 1`', '`DROP TABLE ${name}`', '`DROP TABLE IF EXISTS [${name}]`', '`ALTER TABLE ${name} DROP COLUMN a`', '`REPLACE INTO ${name} (a) VALUES (1)`', '`DELETE FROM main.${name}`']) {
+    assert.equal(BUILT.test(text), true, text);
+  }
+  for (const text of ['`INSERT INTO ${name} (a) VALUES (1)`', '`SELECT * FROM ${name}`', '`DELETE FROM sessions WHERE account_id = ${id}`', '`CREATE TABLE ${name} (id TEXT)`']) assert.equal(BUILT.test(text), false, text);
+  // 決まった文も、ほかのファイル・2回目では、見つかる。
+  for (const [name, text] of Object.entries(BUILT_IN)) {
+    assert.equal(built(name, text), false, name);
+    assert.equal(built('api.ts', text), true, name);
+    assert.equal(built(name, `${text}\n${text}`), true, name);
+  }
+});
+
+await test('サーバーのコード（試験と、試験の作り物のほか）で、表の名前を変数から入れて、書き換える・消す文は、決まった2つだけ', () => {
+  const texts = sources(src).map((file) => [relative(src, file).split('\\').join('/'), readFileSync(file, 'utf8')]);
+  for (const [name, text] of Object.entries(BUILT_IN)) assert.ok(texts.some(([file, code]) => file === name && code.includes(text)), name);
+  // 作り物（`fake-*`）を、サーバーのコードが読まないことは、test-only.test.mjs が見る。
+  assert.deepEqual(texts.filter(([name, text]) => !/(?:^|\/)fake-/.test(name) && built(name, text)).map(([name]) => name), []);
 });

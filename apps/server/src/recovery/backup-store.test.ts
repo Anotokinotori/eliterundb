@@ -1,10 +1,13 @@
 import { env, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Admin } from '../login/admin.ts';
-import { migrate, type SharedDb, type SharedStatement } from '../shared/db.ts';
-import { BACKUP_EVERY_MS, BACKUP_KEEP_MS, BACKUP_LATE_MS, BACKUP_READ_WAIT_MS, BACKUP_USABLE_MS, BACKUP_VISIT_WAIT_MS, type BackupBindings, listBackups, visitBackups } from './backups.ts';
-import { CUT_KEEP_MS } from './cuts.ts';
-import { emptyShared, forgetBackups, watchedBackups } from './fake-backups.ts';
+import { migrate, MIGRATIONS, type SharedDb, type SharedStatement } from '../shared/db.ts';
+import { pack } from './backup-format.ts';
+import { BACKUP_EVERY_MS, BACKUP_KEEP_MS, BACKUP_LATE_MS, BACKUP_READ_WAIT_MS, BACKUP_USABLE_MS, BACKUP_VISIT_WAIT_MS, type BackupBindings, BACKUPS_BY_HAND, listBackups, takeBackup, visitBackups } from './backups.ts';
+import { CUT_KEEP_MS, type Restore } from './cuts.ts';
+import { backupOf, emptyShared, forgetBackups, placeBackup, watchedBackups } from './fake-backups.ts';
+import { forgetCuts } from './fake-cuts.ts';
+import { beat } from './pulse.ts';
 
 // 週ごとの写し（DK-0084）を、いつ取り・いつ消し・何を見せるか。共有のデータも、入れ物も、試験の実行環境の、本物。
 // 共有のデータが、落ちる・返らないときは、入れ物の中の縛りを、差し替える。写しだけから組み直せることは、backup-rebuild.test.ts。
@@ -33,8 +36,9 @@ const failing: SharedDb = { prepare: (text) => db.prepare(text), batch: () => Pr
 
 beforeEach(async () => {
   await migrate(db);
-  await db.prepare(`DELETE FROM accounts`).run();
+  for (const table of ['accounts', 'pulse']) await db.prepare(`DELETE FROM ${table}`).run();
   await forgetBackups();
+  await forgetCuts();
 });
 
 afterEach(async () => {
@@ -130,7 +134,8 @@ describe('取る・消す', () => {
     await waiting;
     expect(String(ended)).toContain('timed out');
     // 間に合ったときは、時計を、残さない。
-    await visitBackups({ BACKUPS: { idFromName: (name) => name, get: () => ({ visit: () => Promise.resolve(), list: () => Promise.resolve([]) }) } }, NOW);
+    const real = watchedBackups(env.BACKUPS).get(undefined as never);
+    await visitBackups({ BACKUPS: { idFromName: (name) => name, get: () => ({ ...real, visit: () => Promise.resolve() }) } }, NOW);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -155,6 +160,30 @@ describe('取る・消す', () => {
     await db.prepare(`DROP TABLE admin_checks`).run();
     await visit(NOW + BACKUP_LATE_MS + HOUR);
     expect(await times()).toStrictEqual([NOW + BACKUP_LATE_MS + HOUR, NOW]);
+  });
+
+  test('表の列が、版の形と違っていたら（足した・名前を替えた）、行があれば、取らずに、投げる', async () => {
+    quiet();
+    await db.prepare(`INSERT INTO invitations VALUES ('1', 1)`).run();
+    for (const change of [`ALTER TABLE invitations ADD COLUMN note TEXT`, `ALTER TABLE invitations RENAME COLUMN invited_at TO at`]) {
+      await db.prepare(change).run();
+      await expect(visit(NOW), change).rejects.toThrow('failed');
+    }
+    expect(await times()).toStrictEqual([]);
+  });
+
+  test('共有のデータが、前の時点に戻って、まだ当て直していない・中身を失っているときは、取らずに、投げる（DK-0086）。手で取るのは、訳を答えて、取らない', async () => {
+    const error = quiet();
+    await beat(env, db, NOW, true);
+    await visit(NOW + 1);
+    const due = NOW + 1 + BACKUP_EVERY_MS;
+    for (const [change, refused] of [[`UPDATE pulse SET at = ${NOW - 1}`, 'back'], [`DELETE FROM pulse`, 'lost']] as const) {
+      await db.prepare(change).run();
+      await expect(visit(due), change).rejects.toThrow('failed');
+      expect(await takeBackup(env, BY, due)).toStrictEqual({ refused });
+    }
+    expect(await times(due)).toStrictEqual([NOW + 1]);
+    expect(error.mock.calls.map((call) => call[0] as string)).toStrictEqual(['backup failed', 'backup failed']);
   });
 
   test('重なって声をかけても、写しは、1つ', async () => {
@@ -205,6 +234,61 @@ describe('取る・消す', () => {
   });
 });
 
+describe('手で、今すぐ取る（takeBackup。DK-0087）', () => {
+  test('週の数え方には、入れない。週ごとのものと、同じ長さで消える', async () => {
+    await visit(NOW);
+    expect(await takeBackup(env, BY, NOW + DAY)).toStrictEqual({ takenAt: NOW + DAY });
+    expect((await list(NOW + DAY)).backups.map(({ takenAt, byHand, usable }) => [takenAt, byHand, usable])).toStrictEqual([[NOW + DAY, true, true], [NOW, false, true]]);
+    await visit(NOW + BACKUP_EVERY_MS);
+    expect(await times()).toStrictEqual([NOW + BACKUP_EVERY_MS, NOW + DAY, NOW]);
+    await visit(NOW + DAY + BACKUP_KEEP_MS);
+    expect(await times()).toStrictEqual([NOW + DAY + BACKUP_KEEP_MS, NOW + BACKUP_EVERY_MS]);
+  });
+
+  test('10 個まで。いっぱいなら、断る（前のものは、押し出さない。週ごとの写しは、取れる）。重なって呼んでも、越えない', async () => {
+    expect(BACKUPS_BY_HAND).toBe(10);
+    for (let i = 1; i < BACKUPS_BY_HAND; i++) expect(await takeBackup(env, BY, NOW + i)).toStrictEqual({ takenAt: NOW + i });
+    const last = await Promise.all([takeBackup(env, BY, NOW + 100), takeBackup(env, BY, NOW + 101)]);
+    expect(last.filter((one) => 'takenAt' in one)).toHaveLength(1);
+    expect(await takeBackup(env, BY, NOW + 102)).toStrictEqual({ refused: 'full' });
+    await visit(NOW + 200);
+    expect(await times()).toHaveLength(BACKUPS_BY_HAND + 1);
+  });
+
+  test('取れなければ、投げる。何も残らない', async () => {
+    quiet();
+    await reading(failing);
+    await expect(takeBackup(env, BY, NOW)).rejects.toThrow('failed');
+    await expect(takeBackup({}, BY, NOW)).rejects.toThrow('not bound');
+    expect(await times()).toStrictEqual([]);
+  });
+});
+
+describe('足し直す人・違いを、どの写しから見るか（DK-0088）', () => {
+  test('範囲の中の、いちばん新しいもの。前の復元で捨てた期間のもの・形の違うもの・壊れたものは、飛ばす。1つも無ければ、null', async () => {
+    const who = async (restores: readonly Restore[] = []) => (await store().people(NOW, NOW + 4 * HOUR, restores))?.map(({ id }) => id) ?? null;
+    expect(await who()).toBeNull();
+    for (const n of [1, 2, 3]) {
+      await db.prepare(`INSERT INTO accounts (id, discord_id, created_at) VALUES (?1, ?1, ?2)`).bind(`p${n}`, NOW).run();
+      await takeBackup(env, BY, NOW + n * HOUR);
+    }
+    expect(await who()).toStrictEqual(['p1', 'p2', 'p3']);
+    const dropped = { to: NOW + 2 * HOUR, at: NOW + 3 * HOUR + 1 };
+    expect(await who([{ ...dropped, opened: true }])).toStrictEqual(['p1', 'p2']);
+    expect(await who([{ ...dropped, opened: false }])).toStrictEqual(['p1', 'p2', 'p3']);
+    expect(await who([{ to: NOW - 1, at: NOW + 4 * HOUR, opened: true }])).toBeNull();
+    const newest = await backupOf(NOW + 3 * HOUR);
+    for (const table of ['parts', 'backups']) await sql((s) => s.exec(`DELETE FROM ${table} WHERE taken_at = ?`, NOW + 3 * HOUR));
+    await placeBackup(NOW + 3 * HOUR, await pack({ ...newest, tables: newest.tables.filter(({ name }) => name !== 'suspensions') }));
+    expect(await who()).toStrictEqual(['p1', 'p2']);
+    await sql((s) => s.exec(`UPDATE parts SET body = body || ' ' WHERE taken_at = ? AND seq = 0`, NOW + 2 * HOUR));
+    expect(await who()).toStrictEqual(['p1']);
+    // 違いを見る相手（compare）も、壊れたものは、飛ばす。
+    await sql((s) => s.exec(`UPDATE parts SET body = body || ' ' WHERE taken_at = ? AND seq = 0`, NOW + 3 * HOUR));
+    expect((await store().compare(NOW + 4 * HOUR, { after: NOW, until: NOW + 4 * HOUR })).differences?.takenAt).toBe(NOW + HOUR);
+  });
+});
+
 describe('止める切り替え（DK-0065）', () => {
   test('all・site・読めない値では、取らない。35日では消さず、使えなくなったら（41日）消す。解けたら、取る', async () => {
     for (const HALT of ['all', 'site', 'nope', 'later site']) {
@@ -241,13 +325,14 @@ describe('一覧', () => {
       backups: [
         {
           takenAt: NOW,
-          version: 5,
+          version: MIGRATIONS.length,
+          byHand: false,
           tables: [
             { name: 'accounts', rows: 1 },
             { name: 'admin_log', rows: 0 },
             { name: 'applications', rows: 0 },
             { name: 'invitations', rows: 0 },
-            { name: 'schema_versions', rows: 5 },
+            { name: 'schema_versions', rows: MIGRATIONS.length },
             { name: 'suspensions', rows: 0 },
             { name: 'withdrawals', rows: 0 },
           ],

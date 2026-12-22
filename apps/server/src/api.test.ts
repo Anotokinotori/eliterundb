@@ -397,7 +397,7 @@ describe('止める切り替え（DK-0065）', () => {
     expect(await (await call('/api/plain', {})).json()).toStrictEqual({ ran: true });
   });
 
-  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、maintenance の31（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
+  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、maintenance の34（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
     const declared = api.routes.flatMap((route) => {
       const found = entryOf(route.handler);
       return found === undefined ? [] : [{ route: `${route.method} ${route.path}`, open: found.open }];
@@ -431,10 +431,12 @@ describe('止める切り替え（DK-0065）', () => {
       'GET /api/admin/withdrawals maintenance',
       'POST /api/admin/withdrawals/cancel maintenance',
       'GET /api/admin/log maintenance',
-      // 切ったもの・消したものの記録を、当て直す道（DK-0083）。サイトを止めているあいだに、使う。
+      // 共有のデータを、前の時点に戻す道（DK-0083・DK-0087・DK-0088）。支度・当て直す・写しから戻すのは、サイトを止めているあいだだけ、使える。
+      'POST /api/admin/recovery/look maintenance',
+      'POST /api/admin/recovery/prepare maintenance',
       'POST /api/admin/recovery/apply maintenance',
-      // 週ごとの写しの一覧（DK-0084）も、同じ。
-      'POST /api/admin/recovery/backups maintenance',
+      'POST /api/admin/recovery/restore maintenance',
+      'POST /api/admin/recovery/take maintenance',
       // 相手の、つないだ端末と、写しを消す予約を扱う道（DK-0080）も、同じ。
       'POST /api/admin/sync/devices maintenance',
       'POST /api/admin/sync/devices/unlink maintenance',
@@ -485,10 +487,12 @@ describe('止める切り替え（DK-0065）', () => {
       'GET /api/admin/withdrawals admin',
       'POST /api/admin/withdrawals/cancel admin',
       'GET /api/admin/log admin',
-      // 切ったもの・消したものの記録を、当て直す道（DK-0083）。
+      // 共有のデータを、前の時点に戻す道（DK-0083・DK-0087・DK-0088）。写しの中身は、返さない。
+      'POST /api/admin/recovery/look admin',
+      'POST /api/admin/recovery/prepare admin',
       'POST /api/admin/recovery/apply admin',
-      // 週ごとの写しの一覧（DK-0084）。中身は、返さない。
-      'POST /api/admin/recovery/backups admin',
+      'POST /api/admin/recovery/restore admin',
+      'POST /api/admin/recovery/take admin',
       // 相手の、つないだ端末と、写しを消す予約を扱う道（DK-0080）。相手の入れ物に届くのは、管理者として通した道だけ。
       'POST /api/admin/sync/devices admin',
       'POST /api/admin/sync/devices/unlink admin',
@@ -520,7 +524,7 @@ describe('止める切り替え（DK-0065）', () => {
       expect(found.who === 'admin' || found.who === 'admin-login', name).toBe(under);
       if (under) seen++;
     }
-    expect(seen).toBe(26);
+    expect(seen).toBe(29);
   });
 
   test('ほかのサイトから移ってくる、と名乗る道（from。DK-0071）は、Discord からの戻りの道だけ（足したら、ここで見える）', () => {

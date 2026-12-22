@@ -31,7 +31,7 @@
 //     （ログインを作る）。入口の送り元の確かめは、この道を、ほかのサイトから守らない。守るのは、道の中身
 //     （始めたブラウザだけが持つ値と、突き合わせる。login/sign-in.ts）。
 //   管理者が、相手の入れ物を起こす道（DK-0080）は、見るだけの道（つないだ端末の一覧）も、POST にしてある（入れ物の2つの例外と
-//   同じことを、相手の入れ物が書くので、読むだけの方法の道に、しない）。週ごとの写しの一覧（DK-0084）も、入れ物を起こすので、POST。
+//   同じことを、相手の入れ物が書くので、読むだけの方法の道に、しない）。復元の「見る」（DK-0088）も、入れ物を起こすので、POST。
 import { type ApiFeature, ENTRANCE, type EntranceMode, REFUSALS } from '@eliterundb/api-contract';
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';

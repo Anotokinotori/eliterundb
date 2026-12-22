@@ -8,15 +8,17 @@ import { API_HEADERS } from './headers.ts';
 import entrypoint from './index.ts';
 import { type FakeAuthenticator, fakeAuthenticator } from './login/fake-authenticator.ts';
 import { CLEARED_COOKIE, SESSION_COOKIE, startSession } from './login/session.ts';
-import { type BackupList, visitBackups } from './recovery/backups.ts';
+import { type Taken, visitBackups } from './recovery/backups.ts';
 import { type Cut, listCuts } from './recovery/cuts.ts';
 import { forgetBackups, watchedBackups } from './recovery/fake-backups.ts';
-import { restore, snapshot, watchedCuts } from './recovery/fake-cuts.ts';
-import type { Applied } from './recovery/reapply.ts';
+import { forgetCuts, restore, snapshot, watchedCuts } from './recovery/fake-cuts.ts';
+import type { Applied, ApplyRefused } from './recovery/reapply.ts';
+import type { Look, Prepared, PrepareRefused, RestoredShared, RestoreRefused } from './recovery/restore.ts';
 import { shared, type SharedDb } from './shared/db.ts';
 
-// 切ったもの・消したものの記録（DK-0083）を、道から通す：どの道の操作が、記録に入るか・記録を当て直す道。Worker の入口（index.ts）から
-// 呼ぶ。認証器は、作り物。書く順と、落ちたときは、recovery/cuts.test.ts。当て直しの中身は、recovery/reapply.test.ts と restore.test.ts。
+// 切ったもの・消したものの記録（DK-0083）と、復元の口（DK-0087・DK-0088）を、道から通す：どの道の操作が、記録に入るか・復元の道の、
+// 相手と、答えの形。Worker の入口（index.ts）から呼ぶ。認証器は、作り物。中身は、recovery/ の下の試験。手順のとおりの通しは、
+// api-recovery-drill.test.ts。
 
 const db: SharedDb = workerEnv.DB;
 const EPOCH = '2026-01-01';
@@ -24,7 +26,10 @@ const ADMIN_ID = '300000000000000001';
 const MEMBER_ID = '300000000000000002';
 const HERE = 'http://localhost';
 const APPLY = '/api/admin/recovery/apply';
-const BACKUPS = '/api/admin/recovery/backups';
+const LOOK = '/api/admin/recovery/look';
+const PREPARE = '/api/admin/recovery/prepare';
+const RESTORE = '/api/admin/recovery/restore';
+const TAKE = '/api/admin/recovery/take';
 const OWN = { origin: HERE, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' };
 let key: FakeAuthenticator;
 let run = 0;
@@ -59,9 +64,10 @@ beforeEach(async () => {
   run += 1;
   member = `acc-recovery-${run}`;
   const now = Date.now();
-  for (const table of ['accounts', 'suspensions', 'admin_log', 'invitations']) await db.prepare(`DELETE FROM ${table}`).run();
+  for (const table of ['accounts', 'suspensions', 'admin_log', 'invitations', 'pulse']) await db.prepare(`DELETE FROM ${table}`).run();
   await db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES ('acc-admin', ?1, ?3, ?3), (?4, ?2, ?3, ?3)`).bind(ADMIN_ID, MEMBER_ID, now - 1000, member).run();
-  await workerEnv.CUTS.get(workerEnv.CUTS.idFromName('cuts')).sweep(Number.MAX_SAFE_INTEGER, 0);
+  await forgetCuts();
+  await forgetBackups();
 });
 
 afterEach(() => {
@@ -145,17 +151,17 @@ describe('記録を、当て直す道（POST /api/admin/recovery/apply）', () =
     expect((await memberRow())?.admitted_at).not.toBeNull();
     const halted = envOf({ HALT: 'site' });
     // 戻したあとは、前のログインは、効かない（戻す前の時点に、無かった）。
-    expect((await post(APPLY, halted, token)).status).toBe(401);
+    expect((await post(APPLY, halted, token, {})).status).toBe(401);
     const again = await admin(halted);
-    const res = await post(APPLY, halted, again);
+    const res = await post(APPLY, halted, again, {});
     expect(res.status).toBe(200);
     for (const [header, value] of Object.entries(API_HEADERS)) expect(res.headers.get(header), header).toBe(value);
     expect(res.headers.get('set-cookie')).toBe(CLEARED_COOKIE);
-    expect(await res.json()).toStrictEqual({ applied: { records: 3, changed: { revoke: 1, suspend: 1, withdraw: 1, stay: 0, erase: 0, 'copy-erase': 0 } } });
+    expect(await res.json()).toStrictEqual({ applied: { records: 3, changed: { revoke: 1, suspend: 1, withdraw: 1, stay: 0, erase: 0, 'copy-erase': 0 }, returned: null } });
     expect((await memberRow())?.admitted_at).toBeNull();
-    expect((await post(APPLY, halted, again)).status).toBe(401);
+    expect((await post(APPLY, halted, again, {})).status).toBe(401);
     // 入り直して、もう1度呼んでも、同じ（変わった行は、無い）。サイトを開けると、本人には、止められていて、退会の予約がある、と見える。
-    expect(await ok<{ applied: Applied }>(post(APPLY, halted, await admin(halted)))).toMatchObject({ applied: { records: 3, changed: { revoke: 0, suspend: 0, withdraw: 0 } } });
+    expect(await ok<{ applied: Applied }>(post(APPLY, halted, await admin(halted), {}))).toMatchObject({ applied: { records: 3, changed: { revoke: 0, suspend: 0, withdraw: 0 } } });
     const mine = await ok<{ withdrawing: { dueAt: number } }>(get('/api/session', env, await signIn(member)));
     expect(mine).toMatchObject({ admitted: false, suspended: true });
     expect(mine.withdrawing.dueAt).toBeGreaterThan(Date.now() + WITHDRAW_WAIT_MS - 60_000);
@@ -168,55 +174,50 @@ describe('記録を、当て直す道（POST /api/admin/recovery/apply）', () =
     await ok(post('/api/admin/members/revoke', env, token, { accountId: member }));
     await db.prepare(`UPDATE accounts SET admitted_at = 1`).run();
     for (const HALT of ['', 'later', 'sync']) {
-      const res = await post(APPLY, envOf({ HALT }), token);
+      const res = await post(APPLY, envOf({ HALT }), token, {});
       expect([res.status, res.headers.get('set-cookie'), await res.json()], HALT).toStrictEqual([200, null, { applied: null }]);
     }
-    for (const HALT of ['all', 'admin', 'site admin']) expect((await post(APPLY, envOf({ HALT }), token)).status, HALT).toBe(503);
+    for (const HALT of ['all', 'admin', 'site admin']) expect((await post(APPLY, envOf({ HALT }), token, {})).status, HALT).toBe(503);
     expect((await memberRow())?.admitted_at).toBe(1);
     expect((await get('/api/session', env, token)).status).toBe(200);
   });
 
   test('管理者でない人・パスキーの確かめの前の管理者は、当て直せない。記録が読めなければ、failed（500）で、何も変わらず、ログインも、切れない', async () => {
     const halted = envOf({ HALT: 'site' });
-    expect((await post(APPLY, halted, null)).status).toBe(401);
-    for (const id of [member, 'acc-admin']) expect((await post(APPLY, halted, await signIn(id))).status, id).toBe(403);
+    expect((await post(APPLY, halted, null, {})).status).toBe(401);
+    for (const id of [member, 'acc-admin']) expect((await post(APPLY, halted, await signIn(id), {})).status, id).toBe(403);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const token = await admin(halted);
-    const res = await post(APPLY, { ...halted, ...watchedCuts(workerEnv.CUTS, { list: 'fails' }) }, token);
+    const res = await post(APPLY, { ...halted, ...watchedCuts(workerEnv.CUTS, { list: 'fails' }) }, token, {});
     expect([res.status, res.headers.get('set-cookie'), await res.json()]).toStrictEqual([500, null, { error: 'failed' }]);
-    expect((await post(APPLY, halted, token)).status).toBe(200);
-  });
-
-  test('画面の窓口（hc）から見える型', () => {
-    const client = hc<Api>(HERE);
-    expectTypeOf<InferResponseType<typeof client.api.admin.recovery.apply.$post>>().toEqualTypeOf<{ applied: Applied | null }>();
+    expect((await post(APPLY, halted, token, {})).status).toBe(200);
   });
 });
 
-describe('週ごとの写しの一覧（POST /api/admin/recovery/backups。DK-0084）', () => {
-  beforeEach(async () => {
-    await forgetBackups();
-  });
-
-  test('管理者に、時刻・表の版・表ごとの行の数・そろっているか・使えるかを見せる。サイトを止めていても、答える。中身（番号など）は、返さない', async () => {
+describe('見る道（POST /api/admin/recovery/look。DK-0088）', () => {
+  test('管理者に、止めているか・戻っているか・復元の並び・写しの一覧・行の数・違いを見せる。サイトを止めていても、答える。違いのほかには、中身（番号など）を、返さない', async () => {
     const env = envOf();
     const token = await admin(env);
-    expect(await ok(post(BACKUPS, env, token))).toStrictEqual({ backups: [], late: true });
+    expect(await ok(post(LOOK, env, token, {}))).toStrictEqual({ halted: false, standing: 'level', pulseAt: null, restores: [], backups: [], late: true, tables: expect.any(Array), differences: null });
     const now = Date.now();
     await visitBackups(env, now);
     for (const HALT of ['', 'site', 'later']) {
-      const res = await post(BACKUPS, envOf({ HALT }), token);
+      const res = await post(LOOK, envOf({ HALT }), token, {});
       const text = await res.clone().text();
       expect(res.status, HALT).toBe(200);
       for (const [header, value] of Object.entries(API_HEADERS)) expect(res.headers.get(header), header).toBe(value);
-      const { backups, late } = await res.json<BackupList>();
-      expect([backups.length, late], HALT).toStrictEqual([1, false]);
-      expect(Object.keys(backups[0] ?? {}).sort()).toStrictEqual(['tables', 'takenAt', 'usable', 'version', 'whole']);
-      expect(backups[0]).toMatchObject({ takenAt: now, whole: true, usable: true });
-      expect(backups[0]?.tables).toContainEqual({ name: 'accounts', rows: 2 });
+      const look = await res.json<Look>();
+      expect([look.halted, look.backups.length, look.late], HALT).toStrictEqual([HALT === 'site', 1, false]);
+      expect(Object.keys(look.backups[0] ?? {}).sort()).toStrictEqual(['byHand', 'discarded', 'tables', 'takenAt', 'usable', 'version', 'whole']);
+      expect(look.backups[0]).toMatchObject({ takenAt: now, whole: true, usable: true, byHand: false, discarded: false });
+      expect(look.backups[0]?.tables).toContainEqual({ name: 'accounts', rows: 2 });
+      expect(look.tables).toContainEqual({ name: 'accounts', rows: 2 });
       for (const secret of [ADMIN_ID, MEMBER_ID, member, 'acc-admin']) expect(text).not.toContain(secret);
     }
-    for (const HALT of ['all', 'admin']) expect((await post(BACKUPS, envOf({ HALT }), token)).status, HALT).toBe(503);
+    // 比べる写しを言えば、違い（相手の番号）が出る。
+    await db.prepare(`UPDATE accounts SET admitted_at = NULL WHERE id = ?`).bind(member).run();
+    expect((await ok<Look>(post(LOOK, env, token, { against: now }))).differences).toMatchObject({ takenAt: now, members: { gone: [{ accountId: member, discordId: MEMBER_ID }], goneTotal: 1, backTotal: 0 } });
+    for (const HALT of ['all', 'admin']) expect((await post(LOOK, envOf({ HALT }), token, {})).status, HALT).toBe(503);
   });
 
   test('遅れているか・使えるかは、呼んだ時刻から数える', async () => {
@@ -226,26 +227,111 @@ describe('週ごとの写しの一覧（POST /api/admin/recovery/backups。DK-00
     for (const [days, usable, late] of [[7, true, false], [9, true, true], [40, true, true], [42, false, true]] as const) {
       await forgetBackups();
       await visitBackups(env, Date.now() - days * DAY);
-      const seen = await ok<BackupList>(post(BACKUPS, env, token));
+      const seen = await ok<Look>(post(LOOK, env, token, {}));
       expect([seen.backups.map((backup) => [backup.whole, backup.usable]), seen.late], `${days} 日前`).toStrictEqual([[[true, usable]], late]);
     }
   });
 
-  test('管理者でない人・パスキーの確かめの前の管理者には、見せない。入れ物が読めなければ、failed（500）で、写しが無い、とは答えない', async () => {
+  test('入れ物が読めなければ、failed（500）で、写しが無い、とは答えない', async () => {
     const env = envOf();
-    expect((await post(BACKUPS, env, null)).status).toBe(401);
-    for (const id of [member, 'acc-admin']) expect((await post(BACKUPS, env, await signIn(id))).status, id).toBe(403);
     const token = await admin(env);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const { BACKUPS: _real, ...unbound } = env;
-    for (const broken of [{ ...env, BACKUPS: watchedBackups(workerEnv.BACKUPS, { list: 'fails' }) }, unbound]) {
-      const res = await post(BACKUPS, broken, token);
+    const { BACKUPS: _backups, ...noBackups } = env;
+    const { CUTS: _cuts, ...noCuts } = env;
+    for (const broken of [{ ...env, BACKUPS: watchedBackups(workerEnv.BACKUPS, { list: 'fails' }) }, { ...env, ...watchedCuts(workerEnv.CUTS, { seen: 'fails' }) }, noBackups, noCuts]) {
+      const res = await post(LOOK, broken, token, {});
       expect([res.status, await res.json()]).toStrictEqual([500, { error: 'failed' }]);
     }
   });
+});
 
-  test('画面の窓口（hc）から見える型', () => {
-    const client = hc<Api>(HERE);
-    expectTypeOf<InferResponseType<typeof client.api.admin.recovery.backups.$post>>().toEqualTypeOf<BackupList>();
+describe('支度・写しから戻す・今すぐ写しを取る道（DK-0087）', () => {
+  test('当て直すのを断ったとき・支度がそろわずに写しから戻さなかったときは、ログインも、クッキーも、残る。anyway を付ければ、進む', async () => {
+    const env = envOf({ HALT: 'site' });
+    const token = await admin(env);
+    const { taken } = await ok<{ taken: { takenAt: number } }>(post(TAKE, env, token));
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const full = { ...env, BACKUPS: watchedBackups(workerEnv.BACKUPS, { take: 'fails' }) };
+    const unready = await post(RESTORE, full, token, { takenAt: taken.takenAt });
+    expect([unready.status, unready.headers.get('set-cookie'), await unready.json()]).toStrictEqual([200, null, { restored: { refused: 'unready' } }]);
+    await db.prepare(`DELETE FROM pulse`).run();
+    const lost = await post(APPLY, env, token, {});
+    expect([lost.status, lost.headers.get('set-cookie'), await lost.json()]).toStrictEqual([200, null, { applied: { refused: 'lost' } }]);
+    await db.prepare(`INSERT INTO pulse (id, at) VALUES (1, ?)`).bind(Date.now()).run();
+    expect(await ok(post(RESTORE, full, token, { takenAt: taken.takenAt, anyway: true }))).toMatchObject({ restored: { takenAt: taken.takenAt, prepared: { before: null } } });
   });
+
+  test('答えの形。写しから戻すと、全員のログインが切れ、呼んだ管理者のクッキーも消える。断ったときは、切れない', async () => {
+    const env = envOf({ HALT: 'site' });
+    const token = await admin(env);
+    const { taken } = await ok<{ taken: { takenAt: number } }>(post(TAKE, env, token));
+    await db.prepare(`DELETE FROM accounts WHERE id = ?`).bind(member).run();
+    expect(await ok(post(PREPARE, env, token, { to: taken.takenAt }))).toStrictEqual({ prepared: { noted: true, before: expect.any(Number) } });
+    expect(await ok(post(PREPARE, env, token, { to: Date.now() + 60_000 }))).toStrictEqual({ prepared: { refused: 'time' } });
+    const refused = await post(RESTORE, env, token, { takenAt: 1 });
+    expect([refused.status, refused.headers.get('set-cookie'), await refused.json()]).toStrictEqual([200, null, { restored: { refused: 'gone' } }]);
+    const res = await post(RESTORE, env, token, { takenAt: taken.takenAt });
+    expect([res.status, res.headers.get('set-cookie')]).toStrictEqual([200, CLEARED_COOKIE]);
+    expect(await res.json()).toMatchObject({ restored: { takenAt: taken.takenAt, applied: { records: 0, returned: 0 }, leftOut: [], prepared: { noted: true } } });
+    expect(await memberRow()).not.toBeNull();
+    expect((await post(LOOK, env, token, {})).status).toBe(401);
+    expect(await ok(post(LOOK, env, await admin(env), {}))).toMatchObject({ halted: true, standing: 'level', restores: [{ to: taken.takenAt, opened: false }] });
+  });
+
+  test('サイトを止めていなければ、支度・当て直し・写しから戻すのは、null で、何も変えない。今すぐ写しを取るのは、できる', async () => {
+    const env = envOf();
+    const token = await admin(env);
+    const { taken } = await ok<{ taken: { takenAt: number } }>(post(TAKE, env, token));
+    await db.prepare(`DELETE FROM accounts WHERE id = ?`).bind(member).run();
+    expect(await ok(post(PREPARE, env, token, { to: taken.takenAt }))).toStrictEqual({ prepared: null });
+    expect(await ok(post(RESTORE, env, token, { takenAt: taken.takenAt, anyway: true }))).toStrictEqual({ restored: null });
+    expect(await memberRow()).toBeNull();
+    expect((await ok<Look>(post(LOOK, env, token, {}))).backups).toHaveLength(1);
+  });
+
+  test('本文の形が違えば、断る（bad-request）。何も、始めない', async () => {
+    const env = envOf({ HALT: 'site' });
+    const token = await admin(env);
+    for (const [path, body] of [
+      [LOOK, { against: 'x' }], [LOOK, undefined], [PREPARE, {}], [PREPARE, { to: 1.5 }], [PREPARE, { to: 0 }], [APPLY, undefined], [APPLY, { anyway: 'yes' }], [RESTORE, {}], [RESTORE, { takenAt: null }], [RESTORE, { takenAt: 1, anyway: 1 }],
+    ] as const) {
+      const res = await post(path, env, token, body);
+      expect([res.status, await res.json()], `${path} ${JSON.stringify(body)}`).toStrictEqual([400, { error: 'bad-request' }]);
+    }
+    expect((await ok<Look>(post(LOOK, env, token, {}))).backups).toStrictEqual([]);
+  });
+
+  test('写しの入れ物が落ちれば、写しから戻すのは、failed（500）で、共有のデータも、ログインも、そのまま', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const env = envOf({ HALT: 'site' });
+    const token = await admin(env);
+    const { taken } = await ok<{ taken: { takenAt: number } }>(post(TAKE, env, token));
+    await db.prepare(`DELETE FROM accounts WHERE id = ?`).bind(member).run();
+    const res = await post(RESTORE, { ...env, BACKUPS: watchedBackups(workerEnv.BACKUPS, { restoreFrom: 'fails' }) }, token, { takenAt: taken.takenAt });
+    expect([res.status, res.headers.get('set-cookie'), await res.json()]).toStrictEqual([500, null, { error: 'failed' }]);
+    expect(await memberRow()).toBeNull();
+    expect((await post(LOOK, env, token, {})).status).toBe(200);
+  });
+});
+
+test('どの道も、管理者でない人・パスキーの確かめの前の管理者には、答えない（写しも、取らない）', async () => {
+  const env = envOf({ HALT: 'site' });
+  for (const [path, body] of [[LOOK, {}], [PREPARE, { to: 1 }], [APPLY, {}], [RESTORE, { takenAt: 1 }], [TAKE, undefined]] as const) {
+    expect((await post(path, env, null, body)).status, path).toBe(401);
+    for (const id of [member, 'acc-admin']) expect((await post(path, env, await signIn(id), body)).status, `${path} ${id}`).toBe(403);
+  }
+  expect((await ok<Look>(post(LOOK, env, await admin(env), {}))).backups).toStrictEqual([]);
+});
+
+test('画面の窓口（hc）から見える型', () => {
+  const { recovery } = hc<Api>(HERE).api.admin;
+  type Answer<T extends (...args: never[]) => unknown> = InferResponseType<T, 200>;
+  // 型を重ねて書いたもの（`&`）は、書き方が違うと、同じと見ないので、両向きに、代われるかを見る。
+  expectTypeOf<Answer<typeof recovery.look.$post>>().toExtend<Look>();
+  expectTypeOf<Look>().toExtend<Answer<typeof recovery.look.$post>>();
+  expectTypeOf<Answer<typeof recovery.prepare.$post>>().toEqualTypeOf<{ prepared: Prepared | PrepareRefused | null }>();
+  expectTypeOf<Answer<typeof recovery.apply.$post>>().toEqualTypeOf<{ applied: Applied | ApplyRefused | null }>();
+  expectTypeOf<Answer<typeof recovery.restore.$post>>().toExtend<{ restored: RestoredShared | RestoreRefused | null }>();
+  expectTypeOf<{ restored: RestoredShared | RestoreRefused | null }>().toExtend<Answer<typeof recovery.restore.$post>>();
+  expectTypeOf<Answer<typeof recovery.take.$post>>().toEqualTypeOf<{ taken: Taken }>();
 });

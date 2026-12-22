@@ -79,6 +79,11 @@ function settingsOf(env: AdminEnv): { readonly discordId: string; readonly passk
   return id !== null && passkeys !== null ? { discordId: id, passkeys } : null;
 }
 
+/** その Discord の番号が、管理者のものか（設定の2つが、そろっているときだけ。`adminOf` と、同じ読み方）。投げない。 */
+export function isAdminDiscordId(env: AdminEnv, discordId: string): boolean {
+  return settingsOf(env)?.discordId === discordId;
+}
+
 /** 挑戦の値が、切れるまで（ミリ秒）。パスキーの画面で、顔・指紋を見せるまでの時間。 */
 export const ADMIN_CHALLENGE_MS = 5 * 60 * 1000;
 
