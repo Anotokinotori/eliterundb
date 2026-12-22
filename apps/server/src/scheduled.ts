@@ -1,16 +1,18 @@
 // 時刻で動く処理（wrangler.jsonc の triggers.crons。1時間ごと）。Worker の入口（index.ts の `scheduled`）が呼ぶ。
 //
-// - することは、5つ。
+// - することは、5つ。この順で行う。
 //   1. 期限の来た、退会の予約を片付ける（DK-0082）：消し始めたことを、切ったもの・消したものの記録に入れ、その人の入れ物を消し、
-//      共有のデータの行を消す（順と、落ちたときは、account/withdrawal.ts）。記録に書けなければ、だれも消さずに、次の回に回す。
+//      共有のデータの行を消す（順と、落ちたときは、account/withdrawal.ts）。記録に書けなければ、だれも消さずに、次の回に回す（返らなければ、
+//      その回は、ここで止まる）。
 //   2. 期限の過ぎた、利用を止める行を消す（admin/measures.ts。退会した人の Discord の番号を、効いていない止めのために、残さない）。
 //   3. 保存期間の過ぎた、操作の履歴の、Discord の番号の欄を空にする（admin/log.ts の `forgetNumbers`。残す長さが
 //      null のあいだは、何もしない）。
 //   4. 切ったもの・消したものの記録に、書けなかった分を、共有のデータから入れ直す（recovery/cuts.ts の `refillCuts`。DK-0083）。足すだけ。
 //   5. 残す長さの過ぎた記録を消す（同じ所の `sweepCuts`）。
+//   4 と 5 は、いちばん後ろ：ここで、記録の入れ物が返らなくても、2 と 3 は、済んでいる。
 // - 道の入口を通らないので、止める切り替え（DK-0065）は、ここが、始める前に、1回だけ見る。本人が、退会の予約を取り消す道の、どれかが
-//   止まる値なら、4 のほかは、どれも行わず、予約の、消す時刻を、後ろへずらす（account/withdrawal.ts の `postponeWithdrawals`）。
-//   4 は、止まる値でも、行う（記録に足すだけで、共有のデータは、変えない。サイトを止めたまま切ったものも、記録に残す）。
+//   止まる値なら、先に、予約の、消す時刻を、後ろへずらし（account/withdrawal.ts の `postponeWithdrawals`）、そのあと、4 だけを行う
+//   （記録に足すだけで、共有のデータは、変えない。サイトを止めたまま切ったものも、記録に残す）。1・2・3・5 は、行わない。
 //   見るのは、ここに渡された値だけ。見に来なかったあいだに、止めて、解いた分は、知らない。始めたあとに入れた切り替えは、次の回から効く。
 // - 何回動いても、重なって動いても、同じ結果になる。動かなかった回の分は、次の回が片付ける（期限を過ぎているかだけを見る）。
 // - 1つが落ちても、ほかは続ける。落ちたことは、種類の名前と、位置だけを、記録に出し（refuse.ts）、最後に、決まった文の例外を投げる
@@ -41,9 +43,10 @@ export async function runScheduled(env: ScheduledBindings | undefined, now: numb
   };
   await step(async () => {
     const db = await shared.open(env);
-    await step(() => refillCuts(env, db, now));
     if (cancellingHalted(env)) {
-      await postponeWithdrawals(db, now);
+      // ずらすのが、先：記録の入れ物が返らないと、あとの段まで、進まない。
+      await step(() => postponeWithdrawals(db, now));
+      await step(() => refillCuts(env, db, now));
       return;
     }
     await step(async () => {
@@ -60,6 +63,7 @@ export async function runScheduled(env: ScheduledBindings | undefined, now: numb
     });
     await step(() => sweepSuspensions(db, now));
     await step(() => forgetNumbers(db, now));
+    await step(() => refillCuts(env, db, now));
     await step(() => sweepCuts(env, now));
   });
   const [first] = failures;

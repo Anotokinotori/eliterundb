@@ -300,6 +300,18 @@ describe('サーバーの写しを消す予約（user/stores.ts）', () => {
     expect(await userStore({ ...env, USER }, me).keepCopy()).toBe(false);
     expect(await cuts()).toStrictEqual([noted]);
   });
+
+  test('取り消して消す記録は、取り消した予約の時刻まで。それより新しいものは、取り消したときより前でも、残る', async () => {
+    const me = await insider();
+    const requestedAt = Date.now() - 1000;
+    const erasing = { requestedAt, dueAt: requestedAt + 1 };
+    const USER = { idFromName: (name: string) => name, get: () => ({ listDevices: () => Promise.resolve({ devices: [], limit: 0, erasing, heldSince: null }), keepCopy: () => Promise.resolve(true) }) as unknown as ReturnType<UserStores['get']> };
+    for (const [at, left] of [[requestedAt, 0], [requestedAt + 1, 1]] as const) {
+      await mustNote(env, [cut('copy-erase', me.id, at)]);
+      expect(await userStore({ ...env, USER }, me).keepCopy()).toBe(true);
+      expect(await cuts()).toHaveLength(left);
+    }
+  });
 });
 
 describe('入れ直す（refillCuts）', () => {

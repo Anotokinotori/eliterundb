@@ -68,7 +68,7 @@ export const MIGRATIONS: readonly Migration[] = [
   // - admin_log：管理の操作1つに、1行。入れるだけ（消さない。書き換えるのは、保存期間の過ぎた行の `discord_id` を、空にするときだけ。
   //   admin/log.ts の `forgetNumbers`）。`actor` は、操作した管理者の、アカウントの番号。
   //   `action` は、操作の名前（admin/log.ts の `ADMIN_ACTIONS`）。相手は、アカウントの番号（`account_id`）か、Discord の番号
-  //   （`discord_id`）の、どちらか。`ends_at` は、止めたときの期限（ほかの操作では、NULL）。
+  //   （`discord_id`）の、どちらか。相手の無い操作（`recovery-apply`。DK-0083）では、どちらも、NULL。`ends_at` は、止めたときの期限（ほかの操作では、NULL）。
   [
     `CREATE TABLE suspensions (discord_id TEXT NOT NULL PRIMARY KEY, suspended_at INTEGER NOT NULL, ends_at INTEGER) STRICT`,
     `CREATE TABLE admin_log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, account_id TEXT, discord_id TEXT, ends_at INTEGER) STRICT`,
