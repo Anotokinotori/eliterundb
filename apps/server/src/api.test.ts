@@ -397,7 +397,7 @@ describe('止める切り替え（DK-0065）', () => {
     expect(await (await call('/api/plain', {})).json()).toStrictEqual({ ran: true });
   });
 
-  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、maintenance の30（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
+  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、maintenance の31（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
     const declared = api.routes.flatMap((route) => {
       const found = entryOf(route.handler);
       return found === undefined ? [] : [{ route: `${route.method} ${route.path}`, open: found.open }];
@@ -433,6 +433,8 @@ describe('止める切り替え（DK-0065）', () => {
       'GET /api/admin/log maintenance',
       // 切ったもの・消したものの記録を、当て直す道（DK-0083）。サイトを止めているあいだに、使う。
       'POST /api/admin/recovery/apply maintenance',
+      // 週ごとの写しの一覧（DK-0084）も、同じ。
+      'POST /api/admin/recovery/backups maintenance',
       // 相手の、つないだ端末と、写しを消す予約を扱う道（DK-0080）も、同じ。
       'POST /api/admin/sync/devices maintenance',
       'POST /api/admin/sync/devices/unlink maintenance',
@@ -485,6 +487,8 @@ describe('止める切り替え（DK-0065）', () => {
       'GET /api/admin/log admin',
       // 切ったもの・消したものの記録を、当て直す道（DK-0083）。
       'POST /api/admin/recovery/apply admin',
+      // 週ごとの写しの一覧（DK-0084）。中身は、返さない。
+      'POST /api/admin/recovery/backups admin',
       // 相手の、つないだ端末と、写しを消す予約を扱う道（DK-0080）。相手の入れ物に届くのは、管理者として通した道だけ。
       'POST /api/admin/sync/devices admin',
       'POST /api/admin/sync/devices/unlink admin',
@@ -516,7 +520,7 @@ describe('止める切り替え（DK-0065）', () => {
       expect(found.who === 'admin' || found.who === 'admin-login', name).toBe(under);
       if (under) seen++;
     }
-    expect(seen).toBe(25);
+    expect(seen).toBe(26);
   });
 
   test('ほかのサイトから移ってくる、と名乗る道（from。DK-0071）は、Discord からの戻りの道だけ（足したら、ここで見える）', () => {

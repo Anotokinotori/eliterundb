@@ -8,7 +8,9 @@ import { API_HEADERS } from './headers.ts';
 import entrypoint from './index.ts';
 import { type FakeAuthenticator, fakeAuthenticator } from './login/fake-authenticator.ts';
 import { CLEARED_COOKIE, SESSION_COOKIE, startSession } from './login/session.ts';
+import { type BackupList, visitBackups } from './recovery/backups.ts';
 import { type Cut, listCuts } from './recovery/cuts.ts';
+import { forgetBackups, watchedBackups } from './recovery/fake-backups.ts';
 import { restore, snapshot, watchedCuts } from './recovery/fake-cuts.ts';
 import type { Applied } from './recovery/reapply.ts';
 import { shared, type SharedDb } from './shared/db.ts';
@@ -22,12 +24,13 @@ const ADMIN_ID = '300000000000000001';
 const MEMBER_ID = '300000000000000002';
 const HERE = 'http://localhost';
 const APPLY = '/api/admin/recovery/apply';
+const BACKUPS = '/api/admin/recovery/backups';
 const OWN = { origin: HERE, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' };
 let key: FakeAuthenticator;
 let run = 0;
 let member = '';
 
-const envOf = (rest: Bindings = {}): Bindings => ({ DB: workerEnv.DB, USER: workerEnv.USER, CUTS: workerEnv.CUTS, SESSION_EPOCH: EPOCH, ADMIN_DISCORD_ID: ADMIN_ID, ADMIN_PASSKEYS: key.setting, ...rest });
+const envOf = (rest: Bindings = {}): Bindings => ({ DB: workerEnv.DB, USER: workerEnv.USER, CUTS: workerEnv.CUTS, BACKUPS: workerEnv.BACKUPS, SESSION_EPOCH: EPOCH, ADMIN_DISCORD_ID: ADMIN_ID, ADMIN_PASSKEYS: key.setting, ...rest });
 const call = (path: string, env: Bindings, init: RequestInit = {}) => entrypoint.fetch(new Request(`${HERE}${path}`, init) as Parameters<typeof entrypoint.fetch>[0], env, createExecutionContext());
 const post = (path: string, env: Bindings, token: string | null, body?: unknown) => call(path, env, { method: 'POST', headers: token === null ? OWN : { ...OWN, cookie: `${SESSION_COOKIE}=${token}` }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 const get = (path: string, env: Bindings, token: string) => call(path, env, { headers: { cookie: `${SESSION_COOKIE}=${token}` } });
@@ -187,5 +190,50 @@ describe('記録を、当て直す道（POST /api/admin/recovery/apply）', () =
   test('画面の窓口（hc）から見える型', () => {
     const client = hc<Api>(HERE);
     expectTypeOf<InferResponseType<typeof client.api.admin.recovery.apply.$post>>().toEqualTypeOf<{ applied: Applied | null }>();
+  });
+});
+
+describe('週ごとの写しの一覧（POST /api/admin/recovery/backups。DK-0084）', () => {
+  beforeEach(async () => {
+    await forgetBackups();
+  });
+
+  test('管理者に、時刻・表の版・表ごとの行の数・そろっているか・使えるかを見せる。サイトを止めていても、答える。中身（番号など）は、返さない', async () => {
+    const env = envOf();
+    const token = await admin(env);
+    expect(await ok(post(BACKUPS, env, token))).toStrictEqual({ backups: [], late: true });
+    const now = Date.now();
+    await visitBackups(env, now);
+    for (const HALT of ['', 'site', 'later']) {
+      const res = await post(BACKUPS, envOf({ HALT }), token);
+      const text = await res.clone().text();
+      expect(res.status, HALT).toBe(200);
+      for (const [header, value] of Object.entries(API_HEADERS)) expect(res.headers.get(header), header).toBe(value);
+      const { backups, late } = await res.json<BackupList>();
+      expect([backups.length, late], HALT).toStrictEqual([1, false]);
+      expect(Object.keys(backups[0] ?? {}).sort()).toStrictEqual(['tables', 'takenAt', 'usable', 'version', 'whole']);
+      expect(backups[0]).toMatchObject({ takenAt: now, whole: true, usable: true });
+      expect(backups[0]?.tables).toContainEqual({ name: 'accounts', rows: 2 });
+      for (const secret of [ADMIN_ID, MEMBER_ID, member, 'acc-admin']) expect(text).not.toContain(secret);
+    }
+    for (const HALT of ['all', 'admin']) expect((await post(BACKUPS, envOf({ HALT }), token)).status, HALT).toBe(503);
+  });
+
+  test('管理者でない人・パスキーの確かめの前の管理者には、見せない。入れ物が読めなければ、failed（500）で、写しが無い、とは答えない', async () => {
+    const env = envOf();
+    expect((await post(BACKUPS, env, null)).status).toBe(401);
+    for (const id of [member, 'acc-admin']) expect((await post(BACKUPS, env, await signIn(id))).status, id).toBe(403);
+    const token = await admin(env);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { BACKUPS: _real, ...unbound } = env;
+    for (const broken of [{ ...env, BACKUPS: watchedBackups(workerEnv.BACKUPS, { list: 'fails' }) }, unbound]) {
+      const res = await post(BACKUPS, broken, token);
+      expect([res.status, await res.json()]).toStrictEqual([500, { error: 'failed' }]);
+    }
+  });
+
+  test('画面の窓口（hc）から見える型', () => {
+    const client = hc<Api>(HERE);
+    expectTypeOf<InferResponseType<typeof client.api.admin.recovery.backups.$post>>().toEqualTypeOf<BackupList>();
   });
 });

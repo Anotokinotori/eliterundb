@@ -3,13 +3,15 @@
 declare namespace Cloudflare {
   interface GlobalProps {
     mainModule: typeof import('./index.ts');
-    durableNamespaces: 'UserStore' | 'CutLog';
+    durableNamespaces: 'UserStore' | 'CutLog' | 'BackupStore';
   }
   interface Env {
     /** 利用者ごとの入れ物（wrangler.jsonc の durable_objects）。 */
     USER: DurableObjectNamespace<import('./user/user-store.ts').UserStore>;
     /** 切ったもの・消したものの記録（wrangler.jsonc の durable_objects。DK-0083）。 */
     CUTS: DurableObjectNamespace<import('./recovery/cut-log.ts').CutLog>;
+    /** 週ごとの写し（wrangler.jsonc の durable_objects。DK-0084）。 */
+    BACKUPS: DurableObjectNamespace<import('./recovery/backup-store.ts').BackupStore>;
     /** 機能ごとに数える先（wrangler.jsonc の analytics_engine_datasets）。 */
     USAGE: AnalyticsEngineDataset;
     /** 共有のデータ（wrangler.jsonc の d1_databases）。 */

@@ -9,7 +9,9 @@ import { readSession, startSession } from '../login/session.ts';
 import { runScheduled, type ScheduledBindings } from '../scheduled.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import type { UserStores } from '../user/stores.ts';
+import { visitBackups } from './backups.ts';
 import { listCuts } from './cuts.ts';
+import { backupOf, emptyShared, forgetBackups, rebuild } from './fake-backups.ts';
 import { restore, snapshot, watchedCuts } from './fake-cuts.ts';
 import { reapplyCuts } from './reapply.ts';
 
@@ -24,7 +26,7 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 /** 時刻で動く処理を、何度も回す試験の、待ち時間の上限。 */
 const LONG_MS = 30_000;
-const OPEN: ScheduledBindings = { DB: env.DB, USER: env.USER, CUTS: env.CUTS };
+const OPEN: ScheduledBindings = { DB: env.DB, USER: env.USER, CUTS: env.CUTS, BACKUPS: env.BACKUPS };
 const HALTED = { ...OPEN, HALT: 'site' };
 let run = 0;
 let SUNDAY = 0;
@@ -63,6 +65,7 @@ beforeEach(async () => {
   SUNDAY = Date.now();
   for (const table of ['accounts', 'suspensions', 'admin_log', 'invitations']) await db.prepare(`DELETE FROM ${table}`).run();
   await env.CUTS.get(env.CUTS.idFromName('cuts')).sweep(Number.MAX_SAFE_INTEGER, 0);
+  await forgetBackups();
 });
 
 afterEach(() => {
@@ -79,6 +82,7 @@ async function week() {
   await suspend(OPEN, db, BY, discordOf('lifted'), null, SUNDAY - DAY);
   await startSession(db, idOf('plain'), EPOCH, SUNDAY);
   const taken = await snapshot(db);
+  await visitBackups(OPEN, SUNDAY);
   const monday = SUNDAY + DAY;
   await revoke(OPEN, db, BY, idOf('revoked'), monday);
   await revoke(OPEN, db, BY, idOf('readmitted'), monday);
@@ -95,9 +99,10 @@ async function week() {
 const AFTER = { revoked: 'out', readmitted: 'in', stopped: 'in stopped', lifted: 'in', leaving: 'in leaving', stays: 'in', erased: 'gone', plain: 'in' };
 
 describe.each([
-  ['次の日に、前の日の写しへ', 2 * DAY],
-  ['いちばん古い、週ごとの写し（35日前）へ', 35 * DAY],
-])('%s戻す', (_name, after) => {
+  ['次の日に、前の日の写しへ', 2 * DAY, false],
+  ['35日前の時点へ', 35 * DAY, false],
+  ['データベースの表を失って、いちばん古い、週ごとの写し（35日前。DK-0084）だけから組み', 35 * DAY, true],
+])('%s戻す', (_name, after, fromBackup) => {
   test(
     '当て直すと、切った人・止めた人・退会した人は、戻らない。退会を取り消した人は、消えない。開けたあとの、時刻で動く処理まで',
     async () => {
@@ -106,7 +111,11 @@ describe.each([
       const now = SUNDAY + after;
       // 戻すまでのあいだも、記録の入れ直しと掃除が、回っている（退会の期限が来た人は、消える）。
       await runScheduled(OPEN, now - HOUR);
-      await restore(db, taken);
+      if (fromBackup) {
+        const copy = await backupOf(SUNDAY);
+        await emptyShared(db);
+        await rebuild(db, copy);
+      } else await restore(db, taken);
       // 戻しただけでは、戻ってしまう。
       expect(await states(NAMES)).toStrictEqual({ revoked: 'in', readmitted: 'in', stopped: 'in', lifted: 'in stopped', leaving: 'in', stays: 'in leaving', erased: 'in leaving', plain: 'in' });
       // 止めているあいだに、時刻で動く処理が回っても、だれも消えず、記録も弱まらない。

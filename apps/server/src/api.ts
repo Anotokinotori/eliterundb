@@ -24,6 +24,7 @@ import { type DiscordBindings, discordState } from './login/discord.ts';
 import { type GateBindings, gateState, opensGate } from './login/gate.ts';
 import { CLEARED_COOKIE, endSession, readEpoch, tokenOf } from './login/session.ts';
 import { beginLogin, finishLogin } from './login/sign-in.ts';
+import { type BackupBindings, listBackups } from './recovery/backups.ts';
 import type { CutBindings } from './recovery/cuts.ts';
 import { reapplyCuts } from './recovery/reapply.ts';
 import { failure, refusal, reportFailure } from './refuse.ts';
@@ -36,7 +37,8 @@ export type Bindings = EntryBindings &
   GateBindings &
   DiscordBindings &
   UserBindings &
-  CutBindings & {
+  CutBindings &
+  BackupBindings & {
   /** 載せた版の番号（Git のコミット。40桁）。載せる道具が渡す。手元と試験では、無い。 */
   COMMIT?: string;
 };
@@ -259,6 +261,9 @@ export const api = new Hono<{ Bindings: Bindings }>()
     if (applied !== null) c.header('Set-Cookie', CLEARED_COOKIE);
     return c.json({ applied });
   })
+  // 週ごとの写しの一覧（DK-0084）：取った時刻・表の版・表ごとの行の数・そろっているか・使えるか・遅れているか。中身は、返さない。
+  // 何も変えないが、POST：入れ物が、初めて起きたときに、表を作る（読むだけの方法の道に、入れ物を書かせない。entry.ts）。
+  .post('/admin/recovery/backups', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listBackups(c.env, c.var.admin, Date.now())))
   // 管理者が、相手の、つないだ端末と、サーバーの写しを消す予約を扱う道（DK-0080）と、相手の同期を、止める・戻す道（DK-0081）。
   // 相手は、本文のアカウントの番号。
   // その番号のアカウントが無ければ、入れ物を呼ばない。どれも、POST（入口が、自分の画面から送られた要求だけを通す）。

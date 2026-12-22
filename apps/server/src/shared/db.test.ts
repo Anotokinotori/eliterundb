@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, test } from 'vitest';
-import { migrate, MIGRATIONS, shared, sharedData, type Migration, type SharedDb, type SharedStatement } from './db.ts';
+import { migrate, MIGRATIONS, shared, SHARED_TABLES, sharedData, type Migration, type SharedDb, type SharedStatement } from './db.ts';
 
 // 試験の実行環境の D1（wrangler.jsonc の縛り DB。手元の入れ物）を、そのまま使う。
 const db: SharedDb = env.DB;
@@ -683,6 +683,22 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
 
   test('済んだ直しは、書き換えない（一覧が、写しと、同じ）', () => {
     expect(MIGRATIONS).toStrictEqual(APPLIED);
+  });
+
+  test('どの表も、週ごとの写しに、入れるか・入れないかが、書いてある（SHARED_TABLES。DK-0084）。入れないのは、ログインの行と、その確かめだけ', async () => {
+    await migrate(db, MIGRATIONS);
+    // 表を足したら、SHARED_TABLES に書く。`take` なら、recovery/backup-rebuild.test.ts に、行も足す。
+    expect(Object.keys(SHARED_TABLES).sort()).toStrictEqual(await tables());
+    expect(Object.entries(SHARED_TABLES).filter(([, how]) => how === 'skip').map(([name]) => name)).toStrictEqual(['sessions', 'admin_checks']);
+    // 写しに入れる表を指す・入れない表を指す、の両方を見る：入れない表を指す表は、入れない（組み直すとき、指す先が無い）。
+    for (const [name, how] of Object.entries(SHARED_TABLES)) {
+      const { results } = await db.prepare(`SELECT "table" AS target FROM pragma_foreign_key_list(?)`).bind(name).all<{ target: string }>();
+      if (how === 'take') expect(results.filter(({ target }) => SHARED_TABLES[target] !== 'take'), name).toStrictEqual([]);
+      // 写しが持てるのは、文字・整数・小数と、NULL だけ（バイトの列・型を決めない列を足すなら、recovery/backup-format.ts も直す）。
+      const columns = await db.prepare(`SELECT name, type FROM pragma_table_info(?)`).bind(name).all<{ name: string; type: string }>();
+      expect(columns.results.length, name).toBeGreaterThan(0);
+      if (how === 'take') expect(columns.results.filter(({ type }) => !['TEXT', 'INTEGER', 'REAL'].includes(type)), name).toStrictEqual([]);
+    }
   });
 
   test('一覧の全部を、空の入れ物に当てられる。途中のどの版からでも、最後まで進める', async () => {

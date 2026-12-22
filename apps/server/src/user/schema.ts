@@ -20,7 +20,8 @@
 //   入れ物を起こせるのは、関所の中に入った人の要求（起きるのは、その人の入れ物）と、パスキーの確かめが効いている管理者の
 //   要求（起きるのは、相手の入れ物。DK-0080）と、写しを消す予約があるあいだの、入れ物が自分で掛けた目覚ましと、
 //   時刻で動く処理（起きるのは、退会の期限が来た人の入れ物。消すために起こす。DK-0082）（stores.ts・user-store.ts）。
-// - 当て方（`migrate`）は、切ったもの・消したものの記録の入れ物（recovery/cut-log.ts。DK-0083）も、自分の一覧を渡して、使う。
+// - 当て方（`migrate`）は、切ったもの・消したものの記録の入れ物（recovery/cut-log.ts。DK-0083）と、週ごとの写しの入れ物
+//   （recovery/backup-store.ts。DK-0084）も、自分の一覧を渡して、使う。
 import { DEVICE_TABLES } from './devices.ts';
 import { ERASURE_TABLES } from './erasure.ts';
 import { HOLD_TABLES } from './hold.ts';

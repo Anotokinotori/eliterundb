@@ -3,8 +3,11 @@ import { createExecutionContext, createScheduledController, env as workerEnv, ru
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cancelWithdrawal, WITHDRAW_WAIT_MS, WITHDRAWALS_PER_RUN } from './account/withdrawal.ts';
 import entrypoint from './index.ts';
+import type { Admin } from './login/admin.ts';
 import { readSession, startSession } from './login/session.ts';
+import { listBackups } from './recovery/backups.ts';
 import { CUT_KEEP_MS, listCuts, mustNote } from './recovery/cuts.ts';
+import { forgetBackups, watchedBackups } from './recovery/fake-backups.ts';
 import { type Broken, watchedCuts } from './recovery/fake-cuts.ts';
 import { runScheduled, type ScheduledBindings } from './scheduled.ts';
 import { shared, type SharedDb } from './shared/db.ts';
@@ -74,7 +77,7 @@ function watching(rest: Partial<ScheduledBindings> = {}, failing: readonly strin
       return stub;
     },
   };
-  return { happened, env: { DB, USER, CUTS: workerEnv.CUTS, ...rest } satisfies ScheduledBindings as ScheduledBindings };
+  return { happened, env: { DB, USER, CUTS: workerEnv.CUTS, BACKUPS: workerEnv.BACKUPS, ...rest } satisfies ScheduledBindings as ScheduledBindings };
 }
 
 beforeAll(async () => {
@@ -344,6 +347,67 @@ describe('切ったもの・消したものの記録（DK-0083）', () => {
     expect(await stuck('note')).toStrictEqual(['UPDATE withdrawals', 'DELETE suspensions', 'cuts note']);
     expect(await stuck('sweep')).toStrictEqual(['UPDATE withdrawals', 'DELETE suspensions', 'cuts note', 'cuts sweep']);
     expect([await accounts(), await stopped()]).toStrictEqual([[later], 0]);
+  });
+});
+
+describe('週ごとの写し（DK-0084）', () => {
+  const taken = async () => (await listBackups(workerEnv, { account: 'acc-admin' } as Admin, NOW)).backups.map(({ takenAt }) => takenAt);
+  beforeEach(async () => {
+    await forgetBackups();
+  });
+
+  test('1回めで取る。取るのは、ほかの段より先に始める。次の回は、1週間たつまで、取らない', async () => {
+    const happened: string[] = [];
+    const { env } = watching({ BACKUPS: watchedBackups(workerEnv.BACKUPS, {}, happened), CUTS: watchedCuts(workerEnv.CUTS, {}, happened).CUTS });
+    await runScheduled(env, NOW);
+    expect(happened).toStrictEqual(['backups visit', 'cuts sweep']);
+    await runScheduled(env, NOW + DAY);
+    expect(await taken()).toStrictEqual([NOW]);
+    await runScheduled(env, NOW + 7 * DAY);
+    expect(await taken()).toStrictEqual([NOW + 7 * DAY, NOW]);
+  });
+
+  test('サイトを止めているあいだは、取らない。退会だけを止めているあいだは、取る', async () => {
+    await runScheduled(watching({ HALT: 'site' }).env, NOW);
+    expect(await taken()).toStrictEqual([]);
+    await runScheduled(watching({ HALT: 'withdrawal' }).env, NOW);
+    expect(await taken()).toStrictEqual([NOW]);
+  });
+
+  test('写しが落ちても・縛りが無くても、ほかの段は、終わりまで行う（止まっている回でも）。最後に投げる', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const [i, BACKUPS] of [watchedBackups(workerEnv.BACKUPS, { visit: 'fails' }), undefined].entries()) {
+      const gone = await leaver(`gone-${i}`, -1);
+      const { env } = watching();
+      const { BACKUPS: _real, ...rest } = env;
+      const broken = BACKUPS === undefined ? rest : { ...rest, BACKUPS };
+      await expect(runScheduled({ ...broken, HALT: 'site' }, NOW - 8 * DAY)).rejects.toThrow('failed');
+      await expect(runScheduled(broken, NOW)).rejects.toThrow('failed');
+      expect([await accounts(), await tablesIn(gone)]).toStrictEqual([[], 0]);
+    }
+    expect(error.mock.calls.map((call) => call[0] as string)).toStrictEqual(Array(4).fill('scheduled failed'));
+  });
+
+  test('写しの入れ物が返らなくても、ほかの段は、済んでいる', async () => {
+    const gone = await leaver('gone', -1);
+    await mustNote(workerEnv, [{ kind: 'revoke', id: 'old', at: NOW - CUT_KEEP_MS, until: null }]);
+    const happened: string[] = [];
+    const { env } = watching({ BACKUPS: watchedBackups(workerEnv.BACKUPS, { visit: 'hangs' }), CUTS: watchedCuts(workerEnv.CUTS, {}, happened).CUTS });
+    let ended = false;
+    void runScheduled(env, NOW).finally(() => (ended = true));
+    // 記録の掃除は、ほかの段の、いちばん後ろ。
+    await vi.waitFor(async () => expect((await listCuts(workerEnv)).some((cut) => cut.id === 'old')).toBe(false), { timeout: 10_000 });
+    expect(happened).toContain('cuts sweep');
+    expect([await accounts(), await tablesIn(gone), ended]).toStrictEqual([[], 0, false]);
+  });
+
+  test('ほかの段が返らなくても、写しは、取れる（消す前の記録で止まった回・サイトのほかを止めている回）', async () => {
+    for (const [i, HALT] of [undefined, 'withdrawal'].entries()) {
+      await leaver(`due-${i}`, i === 0 ? -1 : DAY);
+      const at = NOW + i * 7 * DAY;
+      void runScheduled(watching({ CUTS: watchedCuts(workerEnv.CUTS, { note: 'hangs' }).CUTS, ...(HALT === undefined ? {} : { HALT }) }).env, at);
+      await vi.waitFor(async () => expect((await taken())[0]).toBe(at), { timeout: 10_000 });
+    }
   });
 });
 

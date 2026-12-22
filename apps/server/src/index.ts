@@ -17,6 +17,8 @@ import { count, NO_ROUTE } from './usage.ts';
 export { UserStore } from './user/user-store.ts';
 // 切ったもの・消したものの記録の入れ物（Durable Object。1つだけ。DK-0083）。
 export { CutLog } from './recovery/cut-log.ts';
+// 週ごとの写しの入れ物（Durable Object。1つだけ。DK-0084）。
+export { BackupStore } from './recovery/backup-store.ts';
 
 export default {
   fetch: async (request, env, ctx) => {

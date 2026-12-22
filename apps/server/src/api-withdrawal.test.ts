@@ -48,6 +48,7 @@ function watching(rest: Bindings = {}) {
     DB: db,
     USER: workerEnv.USER,
     CUTS: workerEnv.CUTS,
+    BACKUPS: workerEnv.BACKUPS,
     SESSION_EPOCH: EPOCH,
     ADMIN_DISCORD_ID: ADMIN_ID,
     ADMIN_PASSKEYS: FAKE_PASSKEYS,

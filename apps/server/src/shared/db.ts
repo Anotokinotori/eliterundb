@@ -79,6 +79,24 @@ export const MIGRATIONS: readonly Migration[] = [
   [`CREATE TABLE withdrawals (account_id TEXT NOT NULL PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE, requested_at INTEGER NOT NULL, due_at INTEGER NOT NULL, erasing_at INTEGER) STRICT`],
 ];
 
+/**
+ * 表ごとに、週ごとの写し（recovery/backup-format.ts。DK-0084）に、入れるか。`take`：入れる。`skip`：入れない（戻したあとは、空）。
+ * 表を足したら、ここにも書く（書いていないと、試験が止まる。shared/db.test.ts）。
+ * - `sessions`・`admin_checks` は、入れない：戻したあとの当て直し（recovery/reapply.ts）が、ログインの行を、全部消す。
+ *   全員が、ログインし直す。
+ */
+export const SHARED_TABLES: Readonly<Record<string, 'take' | 'skip'>> = {
+  schema_versions: 'take',
+  accounts: 'take',
+  sessions: 'skip',
+  applications: 'take',
+  admin_checks: 'skip',
+  invitations: 'take',
+  suspensions: 'take',
+  admin_log: 'take',
+  withdrawals: 'take',
+};
+
 const CREATE_VERSIONS = `CREATE TABLE IF NOT EXISTS schema_versions (version INTEGER PRIMARY KEY) STRICT`;
 const READ_VERSION = `SELECT MAX(version) AS version FROM schema_versions`;
 const WRITE_VERSION = `INSERT INTO schema_versions (version) VALUES (?)`;
