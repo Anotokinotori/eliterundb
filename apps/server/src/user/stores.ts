@@ -39,7 +39,7 @@ export type SyncReply = { readonly ok: true; readonly text: string } | { readonl
 /** つないだ端末の1つ（DK-0077）。`device` は、端末の保存の名前。`linkedAt` は、つないだ時刻（1970 年からのミリ秒）。 */
 export type LinkedDevice = { readonly device: string; readonly linkedAt: number };
 
-/** サーバーの写しを消す予約（DK-0079）。`requestedAt` は、本人が選んだ時刻。`dueAt` は、消す時刻（どちらも、1970 年からのミリ秒）。 */
+/** サーバーの写しを消す予約（DK-0079）。`requestedAt` は、予約を置いた時刻（本人か、管理者が選んだ時。DK-0080）。`dueAt` は、消す時刻（どちらも、1970 年からのミリ秒）。 */
 export type Erasing = { readonly requestedAt: number; readonly dueAt: number };
 
 /**

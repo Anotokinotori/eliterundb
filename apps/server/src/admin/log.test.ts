@@ -38,7 +38,7 @@ beforeEach(async () => {
   await db.prepare(`DELETE FROM admin_log`).run();
 });
 
-test('履歴に残す操作の名前は、11（足したら、ここで見える。前からある名前は、変えない）', () => {
+test('履歴に残す操作の名前は、13（足したら、ここで見える。前からある名前は、変えない）', () => {
   expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release']);
 });
 

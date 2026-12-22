@@ -14,7 +14,7 @@ import type { Erasing } from './stores.ts';
 
 /** 表の形（入れ物の表の形の、3つめの版。schema.ts）。 */
 export const ERASURE_TABLES = [
-  // 写しを消す予約（あっても、1行）。`requested_at` は、本人が選んだ時刻。`due_at` は、消す時刻（どちらも、1970 年からのミリ秒）。
+  // 写しを消す予約（あっても、1行）。`requested_at` は、予約を置いた時刻（本人か、管理者が選んだ時。DK-0080）。`due_at` は、消す時刻（どちらも、1970 年からのミリ秒）。
   `CREATE TABLE copy_erasure (id INTEGER PRIMARY KEY CHECK (id = 1), requested_at INTEGER NOT NULL, due_at INTEGER NOT NULL) STRICT`,
 ] as const;
 
