@@ -350,7 +350,7 @@ describe('切ったもの・消したものの記録（DK-0083）', () => {
   });
 });
 
-describe('共有のデータの印（DK-0086）', () => {
+describe('共有のデータの印（DK-0090）', () => {
   const at = async () => (await readPulse(db))?.at;
   const over = async () => (await db.prepare(`SELECT discord_id FROM suspensions`).all()).results.length === 0;
   beforeEach(async () => {

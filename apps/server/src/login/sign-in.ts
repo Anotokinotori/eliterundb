@@ -11,7 +11,7 @@
 //   （ほかの人が、でたらめな戻りを開かせても、進めているやりとりを、壊せない）。
 // - 共有のデータを書くのは、Discord が、本人を確かめたあとだけ。
 // - サイトを止めているあいだは、初めての人のアカウントを、作らない（login/accounts.ts）。管理者の設定（login/admin.ts）の番号の人
-//   だけは、止めていないときと、同じ（DK-0089）。
+//   だけは、止めていないときと、同じ（DK-0093）。
 import type { EntranceMode, LoginResult } from '@eliterundb/api-contract';
 import { type HaltBindings, haltOf } from '../halt.ts';
 import { failureOf } from '../refuse.ts';
@@ -90,7 +90,7 @@ export async function finishLogin(
     const db = await shared.open(env);
     const keyed = flow.proof !== null && (await provesGate(env, flow.state, flow.proof));
     const halt = haltOf(env);
-    // 管理者は、サイトを止めていても、止めていないときと同じに扱う（DK-0089）。
+    // 管理者は、サイトを止めていても、止めていないときと同じに扱う（DK-0093）。
     const halted = (halt.all || halt.site) && !isAdminDiscordId(env, person.discordId);
     const arrived = await arrive(db, mode, person, { keyed, halted }, now);
     if (typeof arrived === 'string') return { result: arrived, cookies };

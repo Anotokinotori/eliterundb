@@ -17,7 +17,7 @@ import { beat } from './pulse.ts';
 import { reapplyCuts } from './reapply.ts';
 import { prepareRollback, restoreBackup } from './restore.ts';
 
-// 復元の通し（SEC-DEC-0013・SEC-DEC-0014 の5。DK-0083・DK-0087）：操作 → 共有のデータを、前の時点に戻す → 記録を当て直す → サイトを
+// 復元の通し（SEC-DEC-0013・SEC-DEC-0014 の5。DK-0083・DK-0091）：操作 → 共有のデータを、前の時点に戻す → 記録を当て直す → サイトを
 // 開けて、時刻で動く処理が回る。共有のデータ・記録・写し・利用者ごとの入れ物は、試験の実行環境の、本物。
 // 事業者の巻き戻しの所だけは、中身を、取っておいたものに入れ替える作り物（巻き戻しそのものは、ここでは、試せない）。
 // 道から、手順のとおりに通すのは、../api-recovery-drill.test.ts。

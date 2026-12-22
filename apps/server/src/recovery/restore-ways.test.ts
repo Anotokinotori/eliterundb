@@ -14,7 +14,7 @@ import { beat, readPulse } from './pulse.ts';
 import { reapplyCuts } from './reapply.ts';
 import { lookAt, prepareRollback, restoreBackup, takeNow } from './restore.ts';
 
-// 復元の口（DK-0087・DK-0088）を、順を違えて・途中で落として・続けて、呼ぶ。ふつうの順の通しは、restore.test.ts と
+// 復元の口（DK-0091・DK-0092）を、順を違えて・途中で落として・続けて、呼ぶ。ふつうの順の通しは、restore.test.ts と
 // ../api-recovery-drill.test.ts。共有のデータ・記録・写しは、試験の実行環境の、本物。
 
 const db: SharedDb = env.DB;
@@ -173,7 +173,7 @@ describe('落ちた・答えが返らなかったとき', () => {
   });
 });
 
-describe('続けて戻す・捨てた期間（DK-0086）', () => {
+describe('続けて戻す・捨てた期間（DK-0090）', () => {
   test('開ける前なら、別の写しを、選び直せる（新しいほうへも）。どちらでも、取り消した人は、戻らず、増えた人は、同じ番号で残る', async () => {
     await twoCopies();
     const now = NOW + 2 * DAY;

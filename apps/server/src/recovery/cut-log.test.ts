@@ -108,7 +108,7 @@ test('どの種類も、事がらが決まっていて、退会の3つだけが�
   expect(CUT_KINDS.map((kind) => TOPIC_OF[kind])).toStrictEqual(['admission', 'suspension', 'withdrawal', 'withdrawal', 'withdrawal', 'copy']);
 });
 
-describe('共有のデータの印（seen・saw。DK-0086）', () => {
+describe('共有のデータの印（seen・saw。DK-0090）', () => {
   /** 復元の並びを、[戻した先, 戻した時刻, 開けたか] で。 */
   const seen = async () => {
     const { at, restores } = await log.seen();

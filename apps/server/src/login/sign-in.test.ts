@@ -382,7 +382,7 @@ describe('Discord から戻ってきた要求を、終わらせる（finishLogin
     expect(await accounts()).toHaveLength(3);
   });
 
-  test('管理者（設定の番号の人）だけは、サイトを止めていても、止めていないときと同じ（DK-0089）：入口の鍵が、要る。申請として入り、入室の許可は、付かない。設定が、そろっていなければ、ほかの人と同じ', async () => {
+  test('管理者（設定の番号の人）だけは、サイトを止めていても、止めていないときと同じ（DK-0093）：入口の鍵が、要る。申請として入り、入室の許可は、付かない。設定が、そろっていなければ、ほかの人と同じ', async () => {
     const admin = { ADMIN_DISCORD_ID: ONE.id, ADMIN_PASSKEYS: (await fakeAuthenticator('es256')).setting };
     const land = async (env: LoginBindings, user: unknown, key?: string) => (await finishLogin(env, 'approval', (await returned(user, key, env)).request, NOW)).result;
     for (const HALT of ['site', 'all', 'nope']) {

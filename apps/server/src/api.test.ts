@@ -431,7 +431,7 @@ describe('止める切り替え（DK-0065）', () => {
       'GET /api/admin/withdrawals maintenance',
       'POST /api/admin/withdrawals/cancel maintenance',
       'GET /api/admin/log maintenance',
-      // 共有のデータを、前の時点に戻す道（DK-0083・DK-0087・DK-0088）。支度・当て直す・写しから戻すのは、サイトを止めているあいだだけ、使える。
+      // 共有のデータを、前の時点に戻す道（DK-0083・DK-0091・DK-0092）。支度・当て直す・写しから戻すのは、サイトを止めているあいだだけ、使える。
       'POST /api/admin/recovery/look maintenance',
       'POST /api/admin/recovery/prepare maintenance',
       'POST /api/admin/recovery/apply maintenance',
@@ -487,7 +487,7 @@ describe('止める切り替え（DK-0065）', () => {
       'GET /api/admin/withdrawals admin',
       'POST /api/admin/withdrawals/cancel admin',
       'GET /api/admin/log admin',
-      // 共有のデータを、前の時点に戻す道（DK-0083・DK-0087・DK-0088）。写しの中身は、返さない。
+      // 共有のデータを、前の時点に戻す道（DK-0083・DK-0091・DK-0092）。写しの中身は、返さない。
       'POST /api/admin/recovery/look admin',
       'POST /api/admin/recovery/prepare admin',
       'POST /api/admin/recovery/apply admin',

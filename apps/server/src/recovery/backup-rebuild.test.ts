@@ -9,7 +9,7 @@ import { forgetCuts, snapshot } from './fake-cuts.ts';
 import { rebuildFrom } from './rebuild.ts';
 
 // 週ごとの写し（DK-0084）の通し：共有のデータに行を入れる → 入れ物が写す → 共有のデータの表を、全部消す → 入れ物に残ったものだけから、
-// 組み直す（rebuild.ts。DK-0087）→ 前と、入れる表の全部の行と列・表の作りが同じ。共有のデータも、入れ物も、試験の実行環境の、本物。
+// 組み直す（rebuild.ts。DK-0091）→ 前と、入れる表の全部の行と列・表の作りが同じ。共有のデータも、入れ物も、試験の実行環境の、本物。
 // 前の版の写しだけは、入れ物が取らない（いつも、今の版に直してから取る）ので、その版の共有のデータを読んだものを、入れ物の表へ、じかに置く。
 // 同じ取引で当て直す記録は、ここでは、空（当て直しの中身は、reapply.test.ts と restore.test.ts）。
 
@@ -193,7 +193,7 @@ async function taken(): Promise<Awaited<ReturnType<typeof contents>>> {
   return before;
 }
 
-describe('戻す先の、今の姿に、頼らない（DK-0087）', () => {
+describe('戻す先の、今の姿に、頼らない（DK-0091）', () => {
   test.each([
     ['行が増えた・減った・変わった', [`DELETE FROM accounts WHERE id = 'a1'`, `INSERT INTO accounts VALUES ('later', 'later', 9, 9)`, `UPDATE suspensions SET ends_at = 7`]],
     ['表が足りない', [`DROP TABLE withdrawals`, `DROP TABLE invitations`]],

@@ -138,7 +138,7 @@ describe('履歴を読む（listLog）', () => {
     // 記録の当て直し（DK-0083）。相手の欄は、どれも空。写しから戻したときも。
     const halted = { DB: db, ...CUTS, BACKUPS: env.BACKUPS, HALT: 'site' };
     expect(await reapplyCuts(halted, BY, false, NOW + 15)).toMatchObject({ records: expect.any(Number) });
-    // 写しから戻した（DK-0087）。写しに無い、写したあとの行は、無くなる。
+    // 写しから戻した（DK-0091）。写しに無い、写したあとの行は、無くなる。
     await takeBackup(halted, BY, NOW + 16);
     expect(await restoreBackup(halted, BY, { takenAt: NOW + 16, anyway: false }, NOW + 17)).toMatchObject({ at: NOW + 18 });
     const listed = await listLog(db, BY);

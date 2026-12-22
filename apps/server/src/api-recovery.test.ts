@@ -16,7 +16,7 @@ import type { Applied, ApplyRefused } from './recovery/reapply.ts';
 import type { Look, Prepared, PrepareRefused, RestoredShared, RestoreRefused } from './recovery/restore.ts';
 import { shared, type SharedDb } from './shared/db.ts';
 
-// 切ったもの・消したものの記録（DK-0083）と、復元の口（DK-0087・DK-0088）を、道から通す：どの道の操作が、記録に入るか・復元の道の、
+// 切ったもの・消したものの記録（DK-0083）と、復元の口（DK-0091・DK-0092）を、道から通す：どの道の操作が、記録に入るか・復元の道の、
 // 相手と、答えの形。Worker の入口（index.ts）から呼ぶ。認証器は、作り物。中身は、recovery/ の下の試験。手順のとおりの通しは、
 // api-recovery-drill.test.ts。
 
@@ -194,7 +194,7 @@ describe('記録を、当て直す道（POST /api/admin/recovery/apply）', () =
   });
 });
 
-describe('見る道（POST /api/admin/recovery/look。DK-0088）', () => {
+describe('見る道（POST /api/admin/recovery/look。DK-0092）', () => {
   test('管理者に、止めているか・戻っているか・復元の並び・写しの一覧・行の数・違いを見せる。サイトを止めていても、答える。違いのほかには、中身（番号など）を、返さない', async () => {
     const env = envOf();
     const token = await admin(env);
@@ -245,7 +245,7 @@ describe('見る道（POST /api/admin/recovery/look。DK-0088）', () => {
   });
 });
 
-describe('支度・写しから戻す・今すぐ写しを取る道（DK-0087）', () => {
+describe('支度・写しから戻す・今すぐ写しを取る道（DK-0091）', () => {
   test('当て直すのを断ったとき・支度がそろわずに写しから戻さなかったときは、ログインも、クッキーも、残る。anyway を付ければ、進む', async () => {
     const env = envOf({ HALT: 'site' });
     const token = await admin(env);

@@ -107,7 +107,7 @@ describe('字の並びにして、もとに戻す', () => {
   });
 });
 
-describe('形が、その版の形と違う（misfitOf。DK-0087）', () => {
+describe('形が、その版の形と違う（misfitOf。DK-0091）', () => {
   const row = (name: string) => Object.fromEntries(Object.keys(SHARED_COLUMNS[name] ?? {}).map((column) => [column, 1]));
   const whole: SharedCopy = { version: 5, tables: Object.keys(SHARED_COLUMNS).map((name) => ({ name, rows: [row(name), row(name)] })) };
   const swap = (name: string, change: (rows: Record<string, unknown>[]) => Record<string, unknown>[]): SharedCopy => ({ ...whole, tables: whole.tables.map((table) => (table.name === name ? { name, rows: change([...table.rows]) } : table)) });

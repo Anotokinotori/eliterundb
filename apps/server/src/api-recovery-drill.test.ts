@@ -10,7 +10,7 @@ import { forgetCuts, restore, type Snapshot, snapshot } from './recovery/fake-cu
 import type { Look } from './recovery/restore.ts';
 import type { SharedDb } from './shared/db.ts';
 
-// 復元の練習（SEC-DEC-0014 の5。DK-0087）：手順の文書のとおりの順に、Worker の入口から、道だけを呼んで、終わりまで通す。
+// 復元の練習（SEC-DEC-0014 の5。DK-0091）：手順の文書のとおりの順に、Worker の入口から、道だけを呼んで、終わりまで通す。
 // ログインは、作り物の Discord と、作り物の認証器。時刻で動く処理は、1時間ごとに、入口から動かす（時計は、試験が進める）。
 // 作り物なのは、事業者の巻き戻し（取っておいた中身に、入れ替える）と、データベースを失うこと（表を、全部消す）だけ。
 // 事業者の側の操作（命令・画面）は、ここでは、試せない。

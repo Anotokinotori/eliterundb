@@ -702,7 +702,7 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
     }
   });
 
-  test('写しに入れる表の、列と、それを足した版の一覧（SHARED_COLUMNS。DK-0087）が、どの版でも、本物の表と同じ', async () => {
+  test('写しに入れる表の、列と、それを足した版の一覧（SHARED_COLUMNS。DK-0091）が、どの版でも、本物の表と同じ', async () => {
     expect(Object.keys(SHARED_COLUMNS).sort()).toStrictEqual(Object.keys(SHARED_TABLES).filter((name) => SHARED_TABLES[name] === 'take').sort());
     for (let version = 1; version <= MIGRATIONS.length; version++) {
       await dropAll();

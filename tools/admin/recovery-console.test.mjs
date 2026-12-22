@@ -1,4 +1,4 @@
-// 復元のための、コンソール用の文（recovery-console.js。DK-0087・DK-0088）の試験。ブラウザも、サイトの答えも、作り物。
+// 復元のための、コンソール用の文（recovery-console.js。DK-0091・DK-0092）の試験。ブラウザも、サイトの答えも、作り物。
 // サーバーの側の動きは、apps/server/src/api-recovery-drill.test.ts。ここでは、呼ぶ道・送る本文・答えの読み方・聞き方・止まり方を見る。
 // 管理の確かめ（パスキー）の中身は、passkey-check-console.js と同じ書き方で、そちらの試験が、署名まで見る。
 import assert from 'node:assert/strict';

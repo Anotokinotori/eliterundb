@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { SharedCopy } from './backup-format.ts';
 import { differencesOf, peopleOf, WHO_MAX } from './compare.ts';
 
-// 共有のデータの、2つの時点の姿を比べる（DK-0088）。姿は、じかに作る（共有のデータは、使わない）。
+// 共有のデータの、2つの時点の姿を比べる（DK-0092）。姿は、じかに作る（共有のデータは、使わない）。
 
 const DAY = 24 * 60 * 60 * 1000;
 const AFTER = 100 * DAY;

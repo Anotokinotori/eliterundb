@@ -172,7 +172,7 @@ describe('取る・消す', () => {
     expect(await times()).toStrictEqual([]);
   });
 
-  test('共有のデータが、前の時点に戻って、まだ当て直していない・中身を失っているときは、取らずに、投げる（DK-0086）。手で取るのは、訳を答えて、取らない', async () => {
+  test('共有のデータが、前の時点に戻って、まだ当て直していない・中身を失っているときは、取らずに、投げる（DK-0090）。手で取るのは、訳を答えて、取らない', async () => {
     const error = quiet();
     await beat(env, db, NOW, true);
     await visit(NOW + 1);
@@ -234,7 +234,7 @@ describe('取る・消す', () => {
   });
 });
 
-describe('手で、今すぐ取る（takeBackup。DK-0087）', () => {
+describe('手で、今すぐ取る（takeBackup。DK-0091）', () => {
   test('週の数え方には、入れない。週ごとのものと、同じ長さで消える', async () => {
     await visit(NOW);
     expect(await takeBackup(env, BY, NOW + DAY)).toStrictEqual({ takenAt: NOW + DAY });
@@ -264,7 +264,7 @@ describe('手で、今すぐ取る（takeBackup。DK-0087）', () => {
   });
 });
 
-describe('足し直す人・違いを、どの写しから見るか（DK-0088）', () => {
+describe('足し直す人・違いを、どの写しから見るか（DK-0092）', () => {
   test('範囲の中の、いちばん新しいもの。前の復元で捨てた期間のもの・形の違うもの・壊れたものは、飛ばす。1つも無ければ、null', async () => {
     const who = async (restores: readonly Restore[] = []) => (await store().people(NOW, NOW + 4 * HOUR, restores))?.map(({ id }) => id) ?? null;
     expect(await who()).toBeNull();

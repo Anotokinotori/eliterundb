@@ -15,7 +15,7 @@
 //   `BACKUP_KEEP_MS` では消さず、使えなくなったものだけを消す（どれに戻すかを、選んでいるあいだに、減らさない）。
 //   ほかの切り替え（`later`・機能の名前）では、休まない。
 // - 写しの中身（行）を、そのまま返す道は、無い。管理者に見せるのは、時刻・表の版・表ごとの行の数・そろっているか・使えるか（`listBackups`）と、
-//   今の共有のデータとの違いの、相手の番号（`compareShared`。DK-0088）。
+//   今の共有のデータとの違いの、相手の番号（`compareShared`。DK-0092）。
 import { haltOf } from '../halt.ts';
 import type { Admin } from '../login/admin.ts';
 import type { Differences, Person } from './compare.ts';

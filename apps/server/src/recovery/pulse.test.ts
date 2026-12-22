@@ -5,7 +5,7 @@ import { type Pulse, seenOf } from './cuts.ts';
 import { forgetCuts, restore, snapshot, watchedCuts } from './fake-cuts.ts';
 import { beat, isDiscarded, readPulse, RESTORED, standingOf, stillAt } from './pulse.ts';
 
-// 共有のデータが、前の時点に戻ったことに気づくための、印（DK-0086）。共有のデータも、記録の入れ物も、試験の実行環境の、本物。
+// 共有のデータが、前の時点に戻ったことに気づくための、印（DK-0090）。共有のデータも、記録の入れ物も、試験の実行環境の、本物。
 
 const db: SharedDb = env.DB;
 const HOUR = 60 * 60 * 1000;

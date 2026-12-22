@@ -79,7 +79,7 @@ const DISCORD_ID_BODY = z.object({ discordId: z.string().regex(/^\d{15,20}$/) })
 const SUSPEND_BODY = z.object({ discordId: z.string().regex(/^\d{15,20}$/), until: z.number().int().min(1).max(9_999_999_999_999).nullable() });
 /** 時刻を、1つ（1970 年からのミリ秒）。 */
 const TIME = z.number().int().min(1).max(9_999_999_999_999);
-/** 復元の道（DK-0087・DK-0088）の本文。`against`：比べる写しの時刻。`to`：戻す先の時刻。`takenAt`：戻す写しの時刻。`anyway`：足りないと断られたあとに、それでも進む。 */
+/** 復元の道（DK-0091・DK-0092）の本文。`against`：比べる写しの時刻。`to`：戻す先の時刻。`takenAt`：戻す写しの時刻。`anyway`：足りないと断られたあとに、それでも進む。 */
 const LOOK_BODY = z.object({ against: TIME.optional() });
 const PREPARE_BODY = z.object({ to: TIME });
 const APPLY_BODY = z.object({ anyway: z.boolean().optional() });
@@ -175,7 +175,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // 入口の鍵を持っていれば、一緒に送る（初めての人のアカウントは、鍵を出した人にしか、作らない）。`keyed` は、鍵が合ったか。
   // 共有のデータは、読まない・書かない（途中の覚えは、クッキーで、ブラウザに持たせる）。
   // サイトを止めていても、受ける（止めたまま、管理者がログインして入る。MOD-DEC-0014。DK-0065）。鍵を見る道（上）は、止まるので、
-  // そのあいだの管理者は、鍵を、この道に、じかに渡す（DK-0089）。
+  // そのあいだの管理者は、鍵を、この道に、じかに渡す（DK-0093）。
   .post('/login/discord', entry({ feature: 'login', who: 'anyone', open: 'maintenance' }), body(START_BODY, LOGIN_BODY_BYTES), async (c) => {
     const begun = await beginLogin(c.env, new URL(c.req.url).origin, c.req.valid('json').key);
     c.header('Set-Cookie', begun.cookie);
@@ -262,7 +262,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   )
   // 管理者の操作の履歴（DK-0075）。新しい順。読むだけ。
   .get('/admin/log', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listLog(await shared.open(c.env), c.var.admin)))
-  // 共有のデータを、前の時点に戻す（DK-0083・DK-0084・DK-0086〜DK-0088。順は、決め事の手順。口の中身は、recovery/restore.ts と recovery/reapply.ts）。
+  // 共有のデータを、前の時点に戻す（DK-0083・DK-0084・DK-0090〜DK-0092。順は、決め事の手順。口の中身は、recovery/restore.ts と recovery/reapply.ts）。
   // どれも、管理者だけ。支度・当て直す・写しから戻すのは、サイトを止めているあいだ（`HALT` に `site`）だけで、止めていなければ、何も
   // 変えずに、答えが null。断ったときは、答えの `refused` が、その訳。落ちたら、共有のデータは、変わらない（もう1度呼ぶ）。
   // - 見る：止めているか・前の時点に戻っているか・これまでの復元・写しの一覧（取った時刻・表の版・行の数・使えるか）・今の行の数・戻す前との

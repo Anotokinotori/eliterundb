@@ -68,7 +68,7 @@ export const MIGRATIONS: readonly Migration[] = [
   // - admin_log：管理の操作1つに、1行。入れるだけ（行を消す文は、無い。書き換えるのは、保存期間の過ぎた行の `discord_id` を、空にするときだけ。
   //   admin/log.ts の `forgetNumbers`）。`actor` は、操作した管理者の、アカウントの番号。
   //   `action` は、操作の名前（admin/log.ts の `ADMIN_ACTIONS`）。相手は、アカウントの番号（`account_id`）か、Discord の番号
-  //   （`discord_id`）の、どちらか。相手の無い操作（`recovery-apply`・`recovery-restore`。DK-0083・DK-0087）では、どちらも、NULL。`ends_at` は、止めたときの期限（ほかの操作では、NULL）。
+  //   （`discord_id`）の、どちらか。相手の無い操作（`recovery-apply`・`recovery-restore`。DK-0083・DK-0091）では、どちらも、NULL。`ends_at` は、止めたときの期限（ほかの操作では、NULL）。
   [
     `CREATE TABLE suspensions (discord_id TEXT NOT NULL PRIMARY KEY, suspended_at INTEGER NOT NULL, ends_at INTEGER) STRICT`,
     `CREATE TABLE admin_log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, account_id TEXT, discord_id TEXT, ends_at INTEGER) STRICT`,
@@ -77,7 +77,7 @@ export const MIGRATIONS: readonly Migration[] = [
   // - withdrawals：退会を選んだ人に、1行。`requested_at` は、選んだ時刻。`due_at` は、消す時刻。`erasing_at` は、消し始めた時刻
   //   （まだなら、NULL。付いたら、取り消せない。消し直すたびに、新しくなる）。アカウントを消すと、一緒に消える。
   [`CREATE TABLE withdrawals (account_id TEXT NOT NULL PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE, requested_at INTEGER NOT NULL, due_at INTEGER NOT NULL, erasing_at INTEGER) STRICT`],
-  // 版 6：前の時点に戻ったことに気づくための、印（DK-0086。recovery/pulse.ts）。
+  // 版 6：前の時点に戻ったことに気づくための、印（DK-0090。recovery/pulse.ts）。
   // - pulse：1行だけ。`at` は、時刻で動く処理が、1時間ごとに進める時刻。`back_to`・`back_at` は、この共有のデータを、最後に、前の時点に
   //   戻したときの、戻した先と、戻した時刻（戻したことが無ければ、どちらも NULL）。
   [`CREATE TABLE pulse (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL, back_to INTEGER, back_at INTEGER) STRICT`],
@@ -105,7 +105,7 @@ export const SHARED_TABLES: Readonly<Record<string, 'take' | 'skip'>> = {
 
 /**
  * 写しに入れる表（`take`）の、列と、その列を足した版。写しの形が、その版の形と、同じかを見る（recovery/backup-format.ts の
- * `misfitOf`。DK-0087）。表・列を足したら、ここにも書く（違うと、試験が止まる。shared/db.test.ts）。
+ * `misfitOf`。DK-0091）。表・列を足したら、ここにも書く（違うと、試験が止まる。shared/db.test.ts）。
  */
 export const SHARED_COLUMNS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
   schema_versions: { version: 1 },

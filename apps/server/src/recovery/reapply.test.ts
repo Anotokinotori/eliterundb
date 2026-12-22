@@ -12,7 +12,7 @@ import { beat, readPulse } from './pulse.ts';
 import { type Applied, reapplyCuts } from './reapply.ts';
 
 // 切ったもの・消したものの記録を、当て直す（DK-0083）。共有のデータの様子（前の時点に戻したあとの姿）は、じかに作る。
-// 印（DK-0086）が、まだ無い所では、戻っていないものとして、記録だけを当てる。戻っているとき（足し直す・断る）は、終わりの組。
+// 印（DK-0090）が、まだ無い所では、戻っていないものとして、記録だけを当てる。戻っているとき（足し直す・断る）は、終わりの組。
 // 操作 → 戻す → 当て直す、の通しは、restore.test.ts。
 
 const db: SharedDb = env.DB;
@@ -239,7 +239,7 @@ describe('当てないとき・落ちたとき', () => {
   });
 });
 
-describe('前の時点に戻っているとき（DK-0086・DK-0088）', () => {
+describe('前の時点に戻っているとき（DK-0090・DK-0092）', () => {
   const DAY = 24 * 60 * 60 * 1000;
   const HOUR = 60 * 60 * 1000;
   const OPEN = { DB: env.DB, CUTS: env.CUTS, BACKUPS: env.BACKUPS };
