@@ -42,10 +42,14 @@ export function RemoveChip({ children, onRemove, className, ...rest }: Omit<Rest
       const all = [...(group?.querySelectorAll<HTMLElement>('button:enabled') ?? [])];
       const at = all.indexOf(chip);
       const others = [...all.slice(at + 1), ...all.slice(0, at).reverse()];
-      requestAnimationFrame(() => {
+      const move = () => {
+        // どこにも焦点が無いか、並びの入った入れ物そのものにあるときだけ（ほかの物が取っていれば、奪わない）。
+        if (!document.activeElement?.contains(group)) return;
         // 隣の札も、一緒に外れたか、押せなくなっているかもしれない。
-        if (document.activeElement === document.body) (others.find((other) => other.isConnected && other.matches(':enabled')) ?? group)?.focus();
-      });
+        (others.find((other) => other.isConnected && other.matches(':enabled')) ?? group)?.focus();
+      };
+      // 中の物が焦点ごと外れると、借りた入れ物の部品が、次のコマに、入れ物そのものへ焦点を移す。そのあとに移す。
+      requestAnimationFrame(() => requestAnimationFrame(move));
     };
   }, []);
   return (

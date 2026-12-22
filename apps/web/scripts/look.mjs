@@ -151,6 +151,30 @@ const tooNarrow = (page, scope) =>
     return found;
   }, scope);
 
+/** 見本の、遅れて外れる札（`group` は、その並び）。 */
+const lateChips = (page, group) => {
+  const chip = (name) => group.getByRole('button', { name: `${name} を外す` });
+  return {
+    drop: async (name) => {
+      await chip(name).focus();
+      await page.keyboard.press('Enter');
+    },
+    /** 外れたあとの、焦点のある所（部品が移すのは、2コマあと。借りた部品が、あとから移し直さないかも見るので、長めに待つ）。 */
+    after: async (name) => {
+      await chip(name).waitFor({ state: 'detached' });
+      return page.evaluate(() => new Promise((r) => setTimeout(() => requestAnimationFrame(() => { const at = document.activeElement; r(at === document.body ? 'どこにも無い' : (at.getAttribute('aria-label') ?? at.textContent)); }), 150)));
+    },
+  };
+};
+/** 後ろの2つを、順に外して、それぞれのあとの、焦点のある所。 */
+const dropTwo = async (page, group) => {
+  const { drop, after } = lateChips(page, group);
+  await drop('PC+PC');
+  const first = await after('PC+PC');
+  await drop('Budget');
+  return [first, await after('Budget')];
+};
+
 const CHECKS = {
   async 'はみ出さない'(browser) {
     const page = await open(browser);
@@ -405,16 +429,7 @@ const CHECKS = {
     // 遅れて外れる札。
     await page.goto(HOME);
     const late = chips.getByRole('group', { name: '遅れて外れる条件' });
-    const chip = (name) => late.getByRole('button', { name: `${name} を外す` });
-    const drop = async (name) => {
-      await chip(name).focus();
-      await page.keyboard.press('Enter');
-    };
-    /** 外れたあとの、焦点のある所（部品が移すのは、次のコマ）。 */
-    const after = async (name) => {
-      await chip(name).waitFor({ state: 'detached' });
-      return page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => { const at = document.activeElement; r(at === document.body ? 'どこにも無い' : (at.getAttribute('aria-label') ?? at.textContent)); }))));
-    };
+    const { drop, after } = lateChips(page, late);
     await drop('PC+PC');
     same('遅れて外れた札の焦点は、次が無ければ、前の札に移る', await after('PC+PC'), 'Budgetを外す');
     await drop('Budget');
@@ -426,6 +441,10 @@ const CHECKS = {
     await late.evaluate((el) => new MutationObserver((_, seen) => { seen.disconnect(); document.querySelector('[data-part="札"] button').focus(); }).observe(el, { childList: true }));
     await drop('Budget');
     same('外れると同時に、ほかの物が焦点を取ったら、奪わない', await after('Budget'), 'OffMeta');
+    await chips.getByRole('button', { name: 'タグ: ミドル帯' }).press('Enter');
+    const above = page.getByRole('dialog', { name: 'タグを選び直す' });
+    await above.waitFor();
+    same('吹き出しの中で外した札の焦点も、隣の札か、並びに移る', await dropTwo(page, above.getByRole('group')), ['Budgetを外す', '吹き出しの中の条件']);
     same('止められた物・エラー', page.troubles, []);
   },
 
@@ -479,6 +498,7 @@ const CHECKS = {
     const route = page.getByRole('dialog', { name: '使うルート' });
     await route.waitFor();
     await still(page);
+    same('入れ物の中で外した札の焦点も、隣の札か、並びに移る', await dropTwo(page, route.getByRole('group')), ['Budgetを外す', '入れ物の中の条件']);
     await page.mouse.click(100, 400);
     await route.waitFor({ state: 'detached' });
     same('入れ物の中から開いた入れ物は、後ろを押すと、それだけが閉じて、開いたボタンに焦点が戻る', [await intro.isVisible(), await focused(page), await closes(page)], [true, 'ルートを決める', 0]);
@@ -686,6 +706,13 @@ const CHECKS = {
     same('候補でない所を押すと閉じて、その所の操作はしない', await other.textContent(), '候補でないボタン 0');
     await other.click();
     same('閉じたあとは、ふつうに押せる', await other.textContent(), '候補でないボタン 1');
+    await list.getByRole('button', { name: 'Alpha' }).click();
+    await detail.waitFor();
+    await still(page);
+    await page.evaluate(() => Object.assign(document.querySelector('#root').style, { height: '300px', overflow: 'hidden' }));
+    await page.mouse.click(100, 700);
+    same('画面の中身が短くても、その下を押すと閉じる', await until(() => detail.count(), 0), 0);
+    await page.evaluate(() => document.querySelector('#root').removeAttribute('style'));
 
     await page.setViewportSize({ width: 390, height: 844 });
     await list.getByRole('button', { name: 'Charlie' }).click();

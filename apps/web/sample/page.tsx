@@ -305,11 +305,24 @@ function TabLists() {
 
 const TAGS = ['OffMeta', 'No Mavuika', '低コスト', 'New', 'ミドル帯', '参考用', 'Budget', 'Raiden', 'PC+PC', 'Ayaka'];
 
+/** 通信のあとで、遅れて外れる札。さいごの1つは、外せない。 */
+function LateChips({ label }: { label: string }) {
+  const [sent, setSent] = useState<readonly string[]>(['低凸', 'Budget', 'PC+PC']);
+  return (
+    <ChipGroup label={label}>
+      {sent.map((tag) => (
+        <RemoveChip key={tag} disabled={sent.length === 1} onRemove={() => setTimeout(() => setSent((all) => all.filter((t) => t !== tag)), 300)}>
+          {tag}
+        </RemoveChip>
+      ))}
+    </ChipGroup>
+  );
+}
+
 function Chips() {
   const [picked, setPicked] = useState<readonly string[]>(['No Mavuika', 'ミドル帯']);
   const [aborted, setAborted] = useState(true);
   const [version, setVersion] = useState(true);
-  const [sent, setSent] = useState<readonly string[]>(['低凸', 'Budget', 'PC+PC']);
   return (
     <div className="grid gap-6 md:grid-cols-2">
       <div className="flex flex-col items-start gap-5">
@@ -327,19 +340,13 @@ function Chips() {
           {version ? <RemoveChip onRemove={() => setVersion(false)}>v2</RemoveChip> : null}
           <Popover trigger={<OpenChip>タグ: ミドル帯</OpenChip>} title="タグを選び直す">
             <p className="text-sub">タグの一覧</p>
+            <LateChips label="吹き出しの中の条件" />
           </Popover>
           <Chip checked={false} onChange={() => {}} disabled>
             選べない
           </Chip>
         </ChipGroup>
-        {/* 通信のあとで、遅れて外れる形。さいごの1つは、外せない。 */}
-        <ChipGroup label="遅れて外れる条件">
-          {sent.map((tag) => (
-            <RemoveChip key={tag} disabled={sent.length === 1} onRemove={() => setTimeout(() => setSent((all) => all.filter((t) => t !== tag)), 300)}>
-              {tag}
-            </RemoveChip>
-          ))}
-        </ChipGroup>
+        <LateChips label="遅れて外れる条件" />
       </div>
       <div className="flex flex-wrap content-start items-center gap-3">
         <Tag>400EE PuA</Tag>
@@ -541,6 +548,7 @@ function Intro({ open, onClose }: { open: boolean; onClose: () => void }) {
           </Button>
           <Drawer open={route} onClose={() => setRoute(false)} title="使うルート" size="s" behind={at === 0 ? 'close' : 'swap'}>
             <p>この入れ物の後ろを押すと、これだけが閉じます。</p>
+            <LateChips label="入れ物の中の条件" />
           </Drawer>
         </>
       }

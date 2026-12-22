@@ -39,8 +39,9 @@ export function Drawer({ open, onClose, children, size = 'm', behind: asked = 'c
     if (!open || !swap) return;
     const outside = (event: Event) => {
       const at = event.target instanceof Element ? event.target : null;
-      // 画面の外に重ねた物（この入れ物・中から開いた吹き出し・知らせ）は、そのまま。
-      return at !== null && at.closest('#root') !== null && at.closest('[data-drawer-pick]') === null;
+      if (at === null || at.closest('[data-drawer-pick]') !== null) return false;
+      // 画面の外に重ねた物（この入れ物・中から開いた吹き出し・知らせ）は、そのまま。画面の中身が短いとき、その下は、body か html に届く。
+      return at.closest('#root') !== null || at.contains(document.body);
     };
     const hold = (event: Event) => {
       if (!outside(event)) return;

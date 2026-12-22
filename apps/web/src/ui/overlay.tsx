@@ -31,7 +31,7 @@ type PopupProps = OverlayProps & {
   describe?: boolean;
 };
 
-/** 入れ物の中に、置かれているか。 */
+/** 入れ物の中に、置かれているか。中から開く入れ物は、その入れ物の `children` か `foot` に書く（外に並べて書くと、分からない）。 */
 export const InOverlay = createContext(false);
 
 /** 枠（頭・中・足）と、焦点。Dialog.Portal の中に置く。 */
