@@ -204,7 +204,7 @@ export type UserBindings = {
  * - 置く：記録が、先。書けなければ、投げて、予約を置かない（もう1度押せば、やり直せる）。もう予約があれば、その予約の時刻で書く
  *   （押した時刻で書くと、取り消しても、記録が残って、その時刻より前へは、写しを戻せなくなる。DK-0095）。
  * - 取り消す：置いてある予約の時刻を、先に読んでおき、取り消せたら、その時刻までの記録を消す。同じときに、別の所から置き直した
- *   予約の記録は、時刻が新しいので、残る。
+ *   予約の記録は、時刻が新しいので、残る（置く2つと、取り消す1つが重なると、残らないことがある。DK-0083）。
  */
 function copyCalls(env: CutBindings | undefined, accountId: string, stub: UserStoreStub, seen: HaltSeen): Pick<OwnStore, 'eraseCopy' | 'keepCopy'> {
   const note = (at: number) => mustNote(env, [{ kind: 'copy-erase', id: accountId, at, until: null }]);
