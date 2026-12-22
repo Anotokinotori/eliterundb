@@ -12,6 +12,7 @@
 //     落ちたことは、決まった語で、記録に出す）。足りない分は、時刻で動く処理が、共有のデータから入れ直す（`refillCuts`）。
 //   - 退会の期限が来て消すときと、写しを消す予約は、記録が書けるまで、進めない（`mustNote`。待つ長さに、上限は無い。時刻で動く処理が呼ぶ
 //     `refillCuts`・`sweepCuts` にも、無い：止まるのは、その回だけで、どの回も、ほかの段のあとに呼ぶ。scheduled.ts）。
+// - 同じ入れ物が、共有のデータの印（`Seen`。前の時点に戻ったことに気づくための値と、これまでの復元）も、覚える（DK-0090。pulse.ts）。
 // - 出来事を足すとき（公開記録の取り下げ・Discord の番号の付け替え・AI との接続など）：`CUT_KINDS`・`TOPIC_OF` に足し、
 //   当て直し方を、reapply.ts の `STEPS` に書く（足りないと、型の確かめで止まる）。前からある名前は、変えない。
 import { reportFailure } from '../refuse.ts';
@@ -61,12 +62,24 @@ export const CUT_KEEP_MS = 42 * DAY_MS;
 /** 止める操作が、記録を待つ長さの上限（ミリ秒）。過ぎたら、記録を待たずに、進める。 */
 export const NOTE_WAIT_MS = 3000;
 
+/** 復元の口が、記録の入れ物の答えを待つ長さの上限（ミリ秒）。過ぎたら、共有のデータを変えずに、落ちる。 */
+export const ASK_WAIT_MS = 30_000;
+
+/** 共有のデータの印（pulse.ts）。`to`・`restoredAt` は、最後に前の時点に戻したときの、戻した先と、戻した時刻（無ければ、null）。 */
+export type Pulse = { readonly at: number; readonly to: number | null; readonly restoredAt: number | null };
+/** 前の時点に戻した、1回分：戻した先・戻した時刻・そのあとに、サイトを開けたか（見たのは、時刻で動く処理か、写しを取る口）。 */
+export type Restore = { readonly to: number; readonly at: number; readonly opened: boolean };
+/** 入れ物が覚えている、印のいちばん新しい値（まだ無ければ、null）と、復元の並び（新しい順。あとの復元の期間が、すっかり覆うものは、除く）。 */
+export type Seen = { readonly at: number | null; readonly restores: readonly Restore[] };
+
 /** 記録の入れ物のうち、呼ぶ部分（cut-log.ts の `CutLog`。型は、user/stores.ts と同じに、自分で書いた形）。 */
 export type CutLogStub = {
   note(cuts: readonly Cut[]): Promise<void>;
   drop(topic: CutTopic, id: string, upTo: number): Promise<void>;
   list(): Promise<readonly Cut[]>;
   sweep(before: number, now: number): Promise<void>;
+  seen(): Promise<Seen>;
+  saw(pulse: Pulse, open: boolean): Promise<void>;
 };
 
 export type CutBindings = {
@@ -127,6 +140,16 @@ export async function listCuts(env: CutBindings | undefined): Promise<readonly C
 /** 残す長さの過ぎた記録と、期限の過ぎた止めの記録を、消す（時刻で動く処理が呼ぶ）。 */
 export async function sweepCuts(env: CutBindings | undefined, now: number): Promise<void> {
   await ask(env, (log) => log.sweep(now - CUT_KEEP_MS, now));
+}
+
+/** 入れ物が覚えている、共有のデータの印と、復元の並び（pulse.ts）。読めなければ、投げる。 */
+export async function seenOf(env: CutBindings | undefined): Promise<Seen> {
+  return ask(env, (log) => log.seen());
+}
+
+/** 共有のデータの印を、入れ物に覚えさせる（pulse.ts）。書けなければ、投げる。 */
+export async function saw(env: CutBindings | undefined, pulse: Pulse, open: boolean): Promise<void> {
+  await ask(env, (log) => log.saw(pulse, open));
 }
 
 // 共有のデータに残っている、切った跡（`?1` より新しいもの）。

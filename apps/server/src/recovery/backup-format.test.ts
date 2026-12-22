@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { migrate, MIGRATIONS, type SharedDb } from '../shared/db.ts';
-import { missingTables, pack, type PackedCopy, PART_CHARS, readShared, type SharedCopy, unpack } from './backup-format.ts';
+import { migrate, MIGRATIONS, SHARED_COLUMNS, type SharedDb } from '../shared/db.ts';
+import { misfitOf, pack, type PackedCopy, PART_CHARS, readShared, type SharedCopy, unpack } from './backup-format.ts';
 import { emptyShared } from './fake-backups.ts';
 
 // 週ごとの写し（DK-0084）の、1回分の形。共有のデータは、試験の実行環境の、本物。通しは、backup-rebuild.test.ts。
@@ -15,6 +15,43 @@ const COPY: SharedCopy = {
     { name: 'long', rows: [{ body: 'y'.repeat(PART_CHARS * 2) }] },
   ],
 };
+
+/**
+ * 決まった1つの写しの、入れ物に入っている形。どれも、ここに、じかに書いた値（`pack` の答えを、写したものでない。SHA-256 は、別の道具
+ * 〔Python の hashlib〕で、`5 名前`・改行・中身、の UTF-8 から計算した）。
+ */
+const FIXED: PackedCopy = {
+  version: 5,
+  tables: [
+    { name: 'accounts', rows: 2, parts: 1, sha256: '414285977deb0fefa82747a8551eee7b47495e00a2fc8505adcc3f27846e9311' },
+    { name: 'applications', rows: 1, parts: 1, sha256: 'eab707c9fed4eadccd8dfd4c2fdd0b51a3da78d861d47cac17351493a16dd13a' },
+    { name: 'invitations', rows: 0, parts: 1, sha256: 'f57e8e29323b2a25d8db597f5366519b42db02263a3adcf526dd5795fccaa845' },
+  ],
+  bodies: [
+    '[{"id":"a1","discord_id":"700000000000000001","created_at":1800000000000,"admitted_at":null},{"id":"a2","discord_id":"700000000000000002","created_at":9007199254740991,"admitted_at":1}]',
+    String.raw`[{"account_id":"a1","discord_name":"名前🚀\"\n\u0000","applied_at":-1}]`,
+    '[]',
+  ],
+};
+const FIXED_COPY: SharedCopy = {
+  version: 5,
+  tables: [
+    {
+      name: 'accounts',
+      rows: [
+        { id: 'a1', discord_id: '700000000000000001', created_at: 1_800_000_000_000, admitted_at: null },
+        { id: 'a2', discord_id: '700000000000000002', created_at: Number.MAX_SAFE_INTEGER, admitted_at: 1 },
+      ],
+    },
+    { name: 'applications', rows: [{ account_id: 'a1', discord_name: '名前🚀"\n\u0000', applied_at: -1 }] },
+    { name: 'invitations', rows: [] },
+  ],
+};
+
+test('写しの形は、決まった1つの写しと、字まで同じ（形・SHA-256 の計算を変えたら、ここで落ちる。載せたあとに変えるなら、前の形の写しも、読めるようにする。DK-0084）', async () => {
+  expect(await pack(FIXED_COPY)).toStrictEqual(FIXED);
+  expect(await unpack(FIXED)).toStrictEqual(FIXED_COPY);
+});
 
 describe('字の並びにして、もとに戻す', () => {
   test('もとと同じ。行の無い表も、残る。小分けは、上限まで', async () => {
@@ -70,6 +107,33 @@ describe('字の並びにして、もとに戻す', () => {
   });
 });
 
+describe('形が、その版の形と違う（misfitOf。DK-0091）', () => {
+  const row = (name: string) => Object.fromEntries(Object.keys(SHARED_COLUMNS[name] ?? {}).map((column) => [column, 1]));
+  const whole: SharedCopy = { version: 5, tables: Object.keys(SHARED_COLUMNS).map((name) => ({ name, rows: [row(name), row(name)] })) };
+  const swap = (name: string, change: (rows: Record<string, unknown>[]) => Record<string, unknown>[]): SharedCopy => ({ ...whole, tables: whole.tables.map((table) => (table.name === name ? { name, rows: change([...table.rows]) } : table)) });
+
+  test('表が無い・まだ無いはずの表がある・列が足りない・余る・名前が違う。1行だけ違っても。どの表でも', () => {
+    expect(misfitOf(whole)).toStrictEqual([]);
+    for (const name of Object.keys(SHARED_COLUMNS)) {
+      const [first = ''] = Object.keys(row(name));
+      expect(misfitOf({ ...whole, tables: whole.tables.filter((table) => table.name !== name) }), name).toStrictEqual([name]);
+      const without = ({ [first]: _gone, ...rest }: Record<string, unknown>) => rest;
+      expect(misfitOf(swap(name, ([one = {}, two = {}]) => [one, without(two)])), name).toStrictEqual([name]);
+      expect(misfitOf(swap(name, ([one = {}, two = {}]) => [one, { ...two, note: 1 }])), name).toStrictEqual([name]);
+      expect(misfitOf(swap(name, ([one = {}, two = {}]) => [one, { ...without(two), note: 1 }])), name).toStrictEqual([name]);
+      // 行が無ければ、列は、見ない（失うものが無い）。
+      expect(misfitOf(swap(name, () => [])), name).toStrictEqual([]);
+    }
+    expect(misfitOf({ ...whole, version: 4 })).toStrictEqual(['withdrawals']);
+  });
+
+  test('このコードの知らない、新しい版の写しは、余る列だけを、数えない', () => {
+    const newer = MIGRATIONS.length + 1;
+    expect(misfitOf({ ...swap('accounts', ([one = {}]) => [{ ...one, note: 1 }]), version: newer })).toStrictEqual([]);
+    expect(misfitOf({ ...swap('accounts', ([one = {}]) => [{ id: one['id'], note: 1 }]), version: newer })).toStrictEqual(['accounts']);
+  });
+});
+
 describe('共有のデータを読む', () => {
   beforeEach(async () => {
     await emptyShared(db);
@@ -84,20 +148,21 @@ describe('共有のデータを読む', () => {
     await db.prepare(`CREATE TABLE unknown_to_code (id INTEGER PRIMARY KEY) STRICT`).run();
     await db.prepare(`INSERT INTO unknown_to_code VALUES (1)`).run();
     const { version, tables } = await readShared(db);
-    expect(version).toBe(5);
+    expect(version).toBe(MIGRATIONS.length);
     expect(tables.map(({ name }) => name)).toStrictEqual(['accounts', 'admin_log', 'applications', 'invitations', 'schema_versions', 'suspensions', 'unknown_to_code', 'withdrawals']);
     expect(tables.find(({ name }) => name === 'unknown_to_code')?.rows).toStrictEqual([{ id: 1 }]);
   });
 
-  test('入れると決めた表が無ければ、名前で分かる（前の版の共有のデータも、読むことはできる）', async () => {
-    expect(missingTables(await readShared(db))).toStrictEqual([]);
-    // 入れないと決めた表は、無くても、数えない。
+  test('形が、その版の形と同じかが、表の名前で分かる（misfitOf）。どの版の共有のデータも、そのままなら、合う。入れると決めた表が無ければ、分かる', async () => {
+    for (let version = 1; version <= MIGRATIONS.length; version++) {
+      await emptyShared(db);
+      await migrate(db, MIGRATIONS.slice(0, version));
+      expect(misfitOf(await readShared(db)), `版 ${version}`).toStrictEqual([]);
+    }
+    // 入れないと決めた表・一覧に無い表は、無くても・あっても、数えない。
+    await db.prepare(`CREATE TABLE unknown_to_code (id INTEGER PRIMARY KEY) STRICT`).run();
     for (const name of ['admin_checks', 'suspensions']) await db.prepare(`DROP TABLE ${name}`).run();
-    expect(missingTables(await readShared(db))).toStrictEqual(['suspensions']);
-    await emptyShared(db);
-    await migrate(db, MIGRATIONS.slice(0, 2));
-    const old = await readShared(db);
-    expect([old.version, missingTables(old)]).toStrictEqual([2, ['invitations', 'suspensions', 'admin_log', 'withdrawals']]);
+    expect(misfitOf(await readShared(db))).toStrictEqual(['suspensions']);
   });
 
   test('データベースが、自分のために持つ表（`sqlite_…`・`_cf_…`）は、読まない。名前の似た、ほかの表は、読む', async () => {
@@ -149,7 +214,7 @@ describe('共有のデータを読む', () => {
 
   test('受け取った行が、数えた数より少なければ、投げる。答えが、1つ足りなくても', async () => {
     await db.prepare(`INSERT INTO invitations VALUES ('1', 1), ('2', 2)`).run();
-    await expect(readShared(db)).resolves.toMatchObject({ version: 5 });
+    await expect(readShared(db)).resolves.toMatchObject({ version: MIGRATIONS.length });
     await expect(readShared(answering((answers) => answers.forEach((answer) => answer.results.length === 2 && answer.results.pop())))).rejects.toThrow('fewer rows');
     await expect(readShared(answering((answers) => answers.pop()))).rejects.toThrow('fewer rows');
   });

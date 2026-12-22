@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, test } from 'vitest';
-import { migrate, MIGRATIONS, shared, SHARED_TABLES, sharedData, type Migration, type SharedDb, type SharedStatement } from './db.ts';
+import { migrate, MIGRATIONS, shared, SHARED_COLUMNS, SHARED_TABLES, sharedData, type Migration, type SharedDb, type SharedStatement } from './db.ts';
 
 // 試験の実行環境の D1（wrangler.jsonc の縛り DB。手元の入れ物）を、そのまま使う。
 const db: SharedDb = env.DB;
@@ -679,17 +679,18 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       `CREATE TABLE admin_log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, account_id TEXT, discord_id TEXT, ends_at INTEGER) STRICT`,
     ],
     [`CREATE TABLE withdrawals (account_id TEXT NOT NULL PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE, requested_at INTEGER NOT NULL, due_at INTEGER NOT NULL, erasing_at INTEGER) STRICT`],
+    [`CREATE TABLE pulse (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL, back_to INTEGER, back_at INTEGER) STRICT`],
   ];
 
   test('済んだ直しは、書き換えない（一覧が、写しと、同じ）', () => {
     expect(MIGRATIONS).toStrictEqual(APPLIED);
   });
 
-  test('どの表も、週ごとの写しに、入れるか・入れないかが、書いてある（SHARED_TABLES。DK-0084）。入れないのは、ログインの行と、その確かめだけ', async () => {
+  test('どの表も、週ごとの写しに、入れるか・入れないかが、書いてある（SHARED_TABLES。DK-0084）。入れないのは、ログインの行と、その確かめと、戻ったことに気づくための印だけ', async () => {
     await migrate(db, MIGRATIONS);
     // 表を足したら、SHARED_TABLES に書く。`take` なら、recovery/backup-rebuild.test.ts に、行も足す。
     expect(Object.keys(SHARED_TABLES).sort()).toStrictEqual(await tables());
-    expect(Object.entries(SHARED_TABLES).filter(([, how]) => how === 'skip').map(([name]) => name)).toStrictEqual(['sessions', 'admin_checks']);
+    expect(Object.entries(SHARED_TABLES).filter(([, how]) => how === 'skip').map(([name]) => name)).toStrictEqual(['sessions', 'admin_checks', 'pulse']);
     // 写しに入れる表を指す・入れない表を指す、の両方を見る：入れない表を指す表は、入れない（組み直すとき、指す先が無い）。
     for (const [name, how] of Object.entries(SHARED_TABLES)) {
       const { results } = await db.prepare(`SELECT "table" AS target FROM pragma_foreign_key_list(?)`).bind(name).all<{ target: string }>();
@@ -698,6 +699,18 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       const columns = await db.prepare(`SELECT name, type FROM pragma_table_info(?)`).bind(name).all<{ name: string; type: string }>();
       expect(columns.results.length, name).toBeGreaterThan(0);
       if (how === 'take') expect(columns.results.filter(({ type }) => !['TEXT', 'INTEGER', 'REAL'].includes(type)), name).toStrictEqual([]);
+    }
+  });
+
+  test('写しに入れる表の、列と、それを足した版の一覧（SHARED_COLUMNS。DK-0091）が、どの版でも、本物の表と同じ', async () => {
+    expect(Object.keys(SHARED_COLUMNS).sort()).toStrictEqual(Object.keys(SHARED_TABLES).filter((name) => SHARED_TABLES[name] === 'take').sort());
+    for (let version = 1; version <= MIGRATIONS.length; version++) {
+      await dropAll();
+      await migrate(db, MIGRATIONS.slice(0, version));
+      for (const [name, columns] of Object.entries(SHARED_COLUMNS)) {
+        const { results } = await db.prepare(`SELECT name FROM pragma_table_info(?)`).bind(name).all<{ name: string }>();
+        expect(Object.keys(columns).filter((column) => (columns[column] ?? 0) <= version), `版 ${version} ${name}`).toStrictEqual(results.map((column) => column.name));
+      }
     }
   });
 

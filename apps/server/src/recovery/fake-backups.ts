@@ -1,24 +1,36 @@
 // 試験のための、作り物（DK-0084）。週ごとの写しの束（落ちる・返らないものにできる）と、入れ物の写しを、じかに読む・置く所と、
-// 写しだけから、空の共有のデータを組み直す所。
+// 共有のデータの表を、全部消す所。
 // 読み込むのは、試験（`*.test.ts`）だけ（apps/server/scripts/test-only.test.mjs が見る）。
 import { env, runInDurableObject } from 'cloudflare:test';
-import { migrate, MIGRATIONS, type SharedDb } from '../shared/db.ts';
+import type { SharedDb } from '../shared/db.ts';
 import { type PackedCopy, type PackedTable, type SharedCopy, unpack } from './backup-format.ts';
 import { BACKUP_STORE_NAME, type BackupBindings, type BackupStoreStub } from './backups.ts';
 
 type Backups = NonNullable<BackupBindings['BACKUPS']>;
 
-/** 本物の束を、包む。呼ばれた口を、`happened` に、順に書き留める。`broken` の口は、呼ぶと落ちるか、返らない。 */
-export function watchedBackups(real: Backups, broken: Partial<Record<keyof BackupStoreStub, 'fails' | 'hangs'>> = {}, happened: string[] = []): Backups {
+/**
+ * 本物の束を、包む。呼ばれた口を、`happened` に、順に書き留める。`broken` の口は、呼ぶと落ちるか（`fails`）、返らないか（`hangs`）、
+ * 入れ物は動いたのに、答えが返る前に落ちる（`late`）。
+ */
+export function watchedBackups(real: Backups, broken: Partial<Record<keyof BackupStoreStub, 'fails' | 'hangs' | 'late'>> = {}, happened: string[] = []): Backups {
   const through =
     <A extends unknown[], T>(method: keyof BackupStoreStub, run: (store: BackupStoreStub, ...args: A) => Promise<T>) =>
     async (...args: A): Promise<T> => {
       happened.push(`backups ${method}`);
       if (broken[method] === 'hangs') return new Promise<never>(() => undefined);
       if (broken[method] === 'fails') throw new Error('fake backups: failed');
-      return run(real.get(real.idFromName(BACKUP_STORE_NAME) as never), ...args);
+      const answer = await run(real.get(real.idFromName(BACKUP_STORE_NAME) as never), ...args);
+      if (broken[method] === 'late') throw new Error('fake backups: lost');
+      return answer;
     };
-  const stub: BackupStoreStub = { visit: through('visit', (store, now, paused) => store.visit(now, paused)), list: through('list', (store, now) => store.list(now)) };
+  const stub: BackupStoreStub = {
+    visit: through('visit', (store, now, paused) => store.visit(now, paused)),
+    list: through('list', (store, now) => store.list(now)),
+    take: through('take', (store, now) => store.take(now)),
+    people: through('people', (store, after, until, restores) => store.people(after, until, restores)),
+    compare: through('compare', (store, now, against) => store.compare(now, against)),
+    restoreFrom: through('restoreFrom', (store, takenAt, order, now) => store.restoreFrom(takenAt, order, now)),
+  };
   return { idFromName: (name) => name, get: () => stub };
 }
 
@@ -51,22 +63,4 @@ export async function emptyShared(db: SharedDb): Promise<void> {
     const dropped = await Promise.allSettled(left.map(({ name }) => db.prepare(`DROP TABLE "${name}"`).run()));
     if (dropped.every((one) => one.status === 'rejected')) throw new Error('cannot empty the shared data');
   }
-}
-
-/**
- * 空の共有のデータを、写しだけから組み直す：写しの版まで表を作り、行を入れ、いまの版まで直す。版の表は、表を作るときに入る。
- * 行を入れるのは、1つの batch（外部キーは、終わりに、まとめて確かめさせる）。
- */
-export async function rebuild(db: SharedDb, { version, tables }: SharedCopy): Promise<number> {
-  await migrate(db, MIGRATIONS.slice(0, version));
-  const statements = [db.prepare(`PRAGMA defer_foreign_keys = on`)];
-  for (const { name, rows } of tables) {
-    if (name === 'schema_versions') continue;
-    for (const row of rows) {
-      const columns = Object.keys(row);
-      statements.push(db.prepare(`INSERT INTO ${name} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).bind(...Object.values(row)));
-    }
-  }
-  await db.batch(statements);
-  return migrate(db);
 }

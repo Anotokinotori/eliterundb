@@ -65,10 +65,10 @@ export const MIGRATIONS: readonly Migration[] = [
   ],
   // 版 4：利用を止めた人（DK-0074）と、管理者の操作の履歴（DK-0075）。どちらも、アカウントを指さない（アカウントを消しても、残る）。
   // - suspensions：止めた人の、Discord の番号に、1行。`ends_at` は、止める期限（一時停止。過ぎたら、効かない）。NULL なら、期限が無い（BAN）。
-  // - admin_log：管理の操作1つに、1行。入れるだけ（消さない。書き換えるのは、保存期間の過ぎた行の `discord_id` を、空にするときだけ。
+  // - admin_log：管理の操作1つに、1行。入れるだけ（行を消す文は、無い。書き換えるのは、保存期間の過ぎた行の `discord_id` を、空にするときだけ。
   //   admin/log.ts の `forgetNumbers`）。`actor` は、操作した管理者の、アカウントの番号。
   //   `action` は、操作の名前（admin/log.ts の `ADMIN_ACTIONS`）。相手は、アカウントの番号（`account_id`）か、Discord の番号
-  //   （`discord_id`）の、どちらか。相手の無い操作（`recovery-apply`。DK-0083）では、どちらも、NULL。`ends_at` は、止めたときの期限（ほかの操作では、NULL）。
+  //   （`discord_id`）の、どちらか。相手の無い操作（`recovery-apply`・`recovery-restore`。DK-0083・DK-0091）では、どちらも、NULL。`ends_at` は、止めたときの期限（ほかの操作では、NULL）。
   [
     `CREATE TABLE suspensions (discord_id TEXT NOT NULL PRIMARY KEY, suspended_at INTEGER NOT NULL, ends_at INTEGER) STRICT`,
     `CREATE TABLE admin_log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, account_id TEXT, discord_id TEXT, ends_at INTEGER) STRICT`,
@@ -77,6 +77,10 @@ export const MIGRATIONS: readonly Migration[] = [
   // - withdrawals：退会を選んだ人に、1行。`requested_at` は、選んだ時刻。`due_at` は、消す時刻。`erasing_at` は、消し始めた時刻
   //   （まだなら、NULL。付いたら、取り消せない。消し直すたびに、新しくなる）。アカウントを消すと、一緒に消える。
   [`CREATE TABLE withdrawals (account_id TEXT NOT NULL PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE, requested_at INTEGER NOT NULL, due_at INTEGER NOT NULL, erasing_at INTEGER) STRICT`],
+  // 版 6：前の時点に戻ったことに気づくための、印（DK-0090。recovery/pulse.ts）。
+  // - pulse：1行だけ。`at` は、時刻で動く処理が、1時間ごとに進める時刻。`back_to`・`back_at` は、この共有のデータを、最後に、前の時点に
+  //   戻したときの、戻した先と、戻した時刻（戻したことが無ければ、どちらも NULL）。
+  [`CREATE TABLE pulse (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL, back_to INTEGER, back_at INTEGER) STRICT`],
 ];
 
 /**
@@ -84,6 +88,7 @@ export const MIGRATIONS: readonly Migration[] = [
  * 表を足したら、ここにも書く（書いていないと、試験が止まる。shared/db.test.ts）。`take` の表が、共有のデータに無いあいだは、写しを取らない。
  * - `sessions`・`admin_checks` は、入れない：戻したあとの当て直し（recovery/reapply.ts）が、ログインの行を、全部消す。
  *   全員が、ログインし直す。
+ * - `pulse` は、入れない：写しから戻す所（recovery/rebuild.ts）が、戻した時刻で、書き直す。
  */
 export const SHARED_TABLES: Readonly<Record<string, 'take' | 'skip'>> = {
   schema_versions: 'take',
@@ -95,11 +100,27 @@ export const SHARED_TABLES: Readonly<Record<string, 'take' | 'skip'>> = {
   suspensions: 'take',
   admin_log: 'take',
   withdrawals: 'take',
+  pulse: 'skip',
 };
 
-const CREATE_VERSIONS = `CREATE TABLE IF NOT EXISTS schema_versions (version INTEGER PRIMARY KEY) STRICT`;
+/**
+ * 写しに入れる表（`take`）の、列と、その列を足した版。写しの形が、その版の形と、同じかを見る（recovery/backup-format.ts の
+ * `misfitOf`。DK-0091）。表・列を足したら、ここにも書く（違うと、試験が止まる。shared/db.test.ts）。
+ */
+export const SHARED_COLUMNS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+  schema_versions: { version: 1 },
+  accounts: { id: 1, discord_id: 1, created_at: 1, admitted_at: 1 },
+  applications: { account_id: 2, discord_name: 2, applied_at: 2 },
+  invitations: { discord_id: 3, invited_at: 3 },
+  suspensions: { discord_id: 4, suspended_at: 4, ends_at: 4 },
+  admin_log: { id: 4, at: 4, actor: 4, action: 4, account_id: 4, discord_id: 4, ends_at: 4 },
+  withdrawals: { account_id: 5, requested_at: 5, due_at: 5, erasing_at: 5 },
+};
+
+/** 版の表を作る文と、当てた版を書く文（写しから戻す所〔recovery/rebuild.ts〕も使う）。 */
+export const CREATE_VERSIONS = `CREATE TABLE IF NOT EXISTS schema_versions (version INTEGER PRIMARY KEY) STRICT`;
 const READ_VERSION = `SELECT MAX(version) AS version FROM schema_versions`;
-const WRITE_VERSION = `INSERT INTO schema_versions (version) VALUES (?)`;
+export const WRITE_VERSION = `INSERT INTO schema_versions (version) VALUES (?)`;
 
 async function readVersion(db: SharedDb): Promise<number> {
   return (await db.prepare(READ_VERSION).first<{ version: number | null }>())?.version ?? 0;

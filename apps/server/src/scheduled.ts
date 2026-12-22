@@ -1,9 +1,10 @@
 // 時刻で動く処理（wrangler.jsonc の triggers.crons。1時間ごと）。Worker の入口（index.ts の `scheduled`）が呼ぶ。
 //
-// - することは、6つ。1〜5 は、この順で行う。6 は、始めに声をかけ、1〜5 と並べて進み、答えは、終わりに見る。
+// - することは、7つ。0〜5 は、この順で行う。6 は、始めに声をかけ、0〜5 と並べて進み、答えは、終わりに見る。
+//   0. 共有のデータの印を進め、前の時点に戻っていないかを見る（recovery/pulse.ts の `beat`。DK-0090）。待つ長さに、上限がある。
 //   1. 期限の来た、退会の予約を片付ける（DK-0082）：消し始めたことを、切ったもの・消したものの記録に入れ、その人の入れ物を消し、
 //      共有のデータの行を消す（順と、落ちたときは、account/withdrawal.ts）。記録に書けなければ、だれも消さずに、次の回に回す（返らなければ、
-//      その回は、ここで止まる）。
+//      その回は、ここで止まる）。0 で、戻っていないと確かめられた回だけ、行う。
 //   2. 期限の過ぎた、利用を止める行を消す（admin/measures.ts。退会した人の Discord の番号を、効いていない止めのために、残さない）。
 //   3. 保存期間の過ぎた、操作の履歴の、Discord の番号の欄を空にする（admin/log.ts の `forgetNumbers`。残す長さが
 //      null のあいだは、何もしない）。
@@ -11,11 +12,14 @@
 //   5. 残す長さの過ぎた記録を消す（同じ所の `sweepCuts`）。
 //   4 と 5 は、いちばん後ろ：ここで、記録の入れ物が返らなくても、2 と 3 は、済んでいる。
 //   6. 週ごとの写しの入れ物に、声をかける（recovery/backups.ts の `visitBackups`。DK-0084）。取る・消すのは、入れ物の側。
-//   先に声をかけるので、1〜5 のどれかが返らなくても、写しは取れる。待つのは終わりで、長さに上限があるので、写しが
-//   返らなくても、1〜5 は、済んでいる。
+//   先に声をかけるので、0〜5 のどれかが返らなくても、写しは取れる。待つのは終わりで、長さに上限があるので、写しが
+//   返らなくても、0〜5 は、済んでいる。
+// - 0 で、共有のデータが、前の時点に戻っている（中身を失っている）と分かったとき：サイトを止めていれば、戻している途中（下の、止まって
+//   いる回と、同じことをする）。止めていなければ、記録を当て直さずに、開けている：予約の、消す時刻を、後ろへずらし、4 を行って、
+//   失敗として投げる（当て直すまで、毎回。だれも消さず、行も消さない）。
 // - 道の入口を通らないので、止める切り替え（DK-0065）は、ここが、始める前に、1回だけ見る。本人が、退会の予約を取り消す道の、どれかが
-//   止まる値なら、先に、予約の、消す時刻を、後ろへずらし（account/withdrawal.ts の `postponeWithdrawals`）、そのあと、4 だけを行う
-//   （記録に足すだけで、共有のデータは、変えない。サイトを止めたまま切ったものも、記録に残す）。1・2・3・5 は、行わない。
+//   止まる値なら、先に、予約の、消す時刻を、後ろへずらし（account/withdrawal.ts の `postponeWithdrawals`）、そのあと、0 と 4 だけを
+//   行う（サイトを止めたまま切ったものも、記録に残す）。1・2・3・5 は、行わない。
 //   6 は、別の決まり（`all`・`site` で止まっていれば、取らない。recovery/backups.ts）で、いつも声をかける。
 //   見るのは、ここに渡された値だけ。見に来なかったあいだに、止めて、解いた分は、知らない。始めたあとに入れた切り替えは、次の回から効く。
 // - 何回動いても、重なって動いても、同じ結果になる。動かなかった回の分は、次の回が片付ける（期限を過ぎているかだけを見る）。
@@ -25,15 +29,19 @@
 import { cancellingHalted, eraseAccount, postponeWithdrawals, takeDue } from './account/withdrawal.ts';
 import { forgetNumbers } from './admin/log.ts';
 import { sweepSuspensions } from './admin/measures.ts';
-import type { HaltBindings } from './halt.ts';
-import { type BackupBindings, visitBackups } from './recovery/backups.ts';
+import { type HaltBindings, haltOf } from './halt.ts';
+import { type BackupBindings, visitBackups, within } from './recovery/backups.ts';
 import { type CutBindings, mustNote, refillCuts, sweepCuts } from './recovery/cuts.ts';
+import { beat, type Standing } from './recovery/pulse.ts';
 import { reportFailure, sealed } from './refuse.ts';
 import { shared, type SharedBindings } from './shared/db.ts';
 import { type UserBindings, userStoreOfLeaving } from './user/stores.ts';
 
 /** Worker に渡される値のうち、ここで使う分。 */
 export type ScheduledBindings = SharedBindings & UserBindings & CutBindings & BackupBindings & HaltBindings;
+
+/** 共有のデータの印を進めるのを、待つ長さの上限（ミリ秒）。過ぎたら、確かめられなかったものとして、だれも消さずに、残りを行う。 */
+export const PULSE_WAIT_MS = 10_000;
 
 /** 1回分を、行う。`now` は、今の時刻（ミリ秒）。どれかが落ちたら、残りを終えてから、投げる。 */
 export async function runScheduled(env: ScheduledBindings | undefined, now: number): Promise<void> {
@@ -53,24 +61,45 @@ export async function runScheduled(env: ScheduledBindings | undefined, now: numb
   );
   await step(async () => {
     const db = await shared.open(env);
+    const halt = haltOf(env);
+    const open = !(halt.all || halt.site);
+    const pulse = async (): Promise<Standing | null> => {
+      let standing: Standing | null = null;
+      await step(async () => {
+        standing = await within(beat(env, db, now, open), PULSE_WAIT_MS);
+        // サイトを止めているあいだは、戻している途中。止めていないのに戻っているのは、当て直さずに開けた。
+        if (standing !== 'level' && open) throw new Error('shared data went back');
+      });
+      return standing;
+    };
     if (cancellingHalted(env)) {
       // ずらすのが、先：記録の入れ物が返らないと、あとの段まで、進まない。
+      await step(() => postponeWithdrawals(db, now));
+      await pulse();
+      await step(() => refillCuts(env, db, now));
+      return;
+    }
+    const standing = await pulse();
+    if (standing === 'back' || standing === 'lost') {
       await step(() => postponeWithdrawals(db, now));
       await step(() => refillCuts(env, db, now));
       return;
     }
-    await step(async () => {
-      const due = await takeDue(db, now);
-      // 記録が、先：消したあとに落ちて、記録が無いと、前の時点に戻したときに、消した人が、戻ったままになる。
-      await mustNote(env, due.map(({ id }) => ({ kind: 'erase', id, at: now, until: null })));
-      for (const leaving of due) {
-        await step(async () => {
-          // 順を、変えない：共有のデータの行（予約の行も）を先に消すと、入れ物が、だれのものか分からないまま、残りうる。
-          await userStoreOfLeaving(env, leaving).wipe();
-          await eraseAccount(db, leaving);
-        });
-      }
-    });
+    // 印を確かめられなかった回は、だれも消さない（消した人は、戻らない）。ほかの片付けは、行う。
+    if (standing === 'level') {
+      await step(async () => {
+        const due = await takeDue(db, now);
+        // 記録が、先：消したあとに落ちて、記録が無いと、前の時点に戻したときに、消した人が、戻ったままになる。
+        await mustNote(env, due.map(({ id }) => ({ kind: 'erase', id, at: now, until: null })));
+        for (const leaving of due) {
+          await step(async () => {
+            // 順を、変えない：共有のデータの行（予約の行も）を先に消すと、入れ物が、だれのものか分からないまま、残りうる。
+            await userStoreOfLeaving(env, leaving).wipe();
+            await eraseAccount(db, leaving);
+          });
+        }
+      });
+    }
     await step(() => sweepSuspensions(db, now));
     await step(() => forgetNumbers(db, now));
     await step(() => refillCuts(env, db, now));

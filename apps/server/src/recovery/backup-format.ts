@@ -3,11 +3,12 @@
 //
 // - 読むのは、1つの batch（1つの取引）。どの表も、同じ時点の姿になる。
 // - 入れるのは、共有のデータに、実際にある表の全部。除くのは、`SHARED_TABLES`（shared/db.ts）に `skip` と書いた表だけ。
-//   一覧に無い表（書き忘れ・新しい版のコードが作った表）も、入る。入れると決めた表が無いことは、`missingTables` で分かる
-//   （見て、取るのをやめるのは、入れ物。前の版の共有のデータも、ここでは読める）。
+//   一覧に無い表（書き忘れ・新しい版のコードが作った表）も、入る。
+// - 形が、その版の形と違うこと（入れると決めた表が無い・列が違う）は、`misfitOf` で分かる（見て、取るのをやめる・使えないと答える・
+//   戻すのを断るのは、入れ物。前の版の共有のデータも、ここでは読める）。
 // - 欠けたまま、できあがりにしない：受け取った行の数が、データベースの数えた数と違う・持てない形の値がある・読むあいだに表が増えた、の
 //   どれでも、投げる（D1 の答えの上限を越えたときは、D1 が、誤りを返す、と文書にある）。
-import { SHARED_TABLES, type SharedDb } from '../shared/db.ts';
+import { MIGRATIONS, SHARED_COLUMNS, SHARED_TABLES, type SharedDb } from '../shared/db.ts';
 
 /** 1つの表の、行の全部（列の名前と、値）。 */
 export type TableRows = { readonly name: string; readonly rows: readonly Record<string, unknown>[] };
@@ -56,8 +57,24 @@ export async function readShared(db: SharedDb): Promise<SharedCopy> {
   return { version: Math.max(...versions), tables };
 }
 
-/** 入れる、と決めた表（`SHARED_TABLES` の `take`）のうち、写しに無いもの。 */
-export const missingTables = (copy: SharedCopy): string[] => Object.keys(SHARED_TABLES).filter((name) => isTaken(name) && !copy.tables.some((table) => table.name === name));
+/**
+ * 写しの形が、その版の形（`SHARED_COLUMNS`）と違う表の名前。どれも合っていれば、空。
+ * - その版にあるはずの表が無い。まだ無いはずの表がある。
+ * - 列が違う（足りない・余る・名前が違う）。行のある表だけ、行ごとに見る（行の無い表は、失うものが無い）。
+ * - 表の版が、このコードの知っているものより新しいときは、余る列だけは、数えない（新しい版が足した列）。
+ * 一覧（`SHARED_TABLES`）に無い表は、見ない。
+ */
+export function misfitOf({ version, tables }: SharedCopy): string[] {
+  const known = Math.min(version, MIGRATIONS.length);
+  return Object.entries(SHARED_COLUMNS)
+    .filter(([name, since]) => {
+      const columns = Object.keys(since).filter((column) => (since[column] ?? 0) <= known);
+      const rows = tables.find((table) => table.name === name)?.rows;
+      if (rows === undefined || columns.length === 0) return (rows === undefined) !== (columns.length === 0);
+      return !rows.every((row) => columns.every((column) => Object.hasOwn(row, column)) && (version > known || Object.keys(row).length === columns.length));
+    })
+    .map(([name]) => name);
+}
 
 /** 字の並びにして、もとに戻せる値か（文字・決まった数・NULL。大きすぎる整数は、D1 から読んだ時点で、ずれている）。 */
 const holds = (value: unknown): boolean => value === null || typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value)));

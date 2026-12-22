@@ -10,18 +10,21 @@
 // - 途中の覚えは、アドレスの `state` と合ったときに、消す（1回で、使い切る）。合わない戻りでは、触らない
 //   （ほかの人が、でたらめな戻りを開かせても、進めているやりとりを、壊せない）。
 // - 共有のデータを書くのは、Discord が、本人を確かめたあとだけ。
+// - サイトを止めているあいだは、初めての人のアカウントを、作らない（login/accounts.ts）。管理者の設定（login/admin.ts）の番号の人
+//   だけは、止めていないときと、同じ（DK-0093）。
 import type { EntranceMode, LoginResult } from '@eliterundb/api-contract';
 import { type HaltBindings, haltOf } from '../halt.ts';
 import { failureOf } from '../refuse.ts';
 import { shared, type SharedBindings } from '../shared/db.ts';
 import { arrive } from './accounts.ts';
+import { type AdminBindings, isAdminDiscordId } from './admin.ts';
 import { authorizeUrl, discordApp, type DiscordBindings, identify } from './discord.ts';
 import { CLEARED_FLOW_COOKIE, flowCookie, flowOf, randomPart } from './flow.ts';
 import { type GateBindings, gateProof, provesGate } from './gate.ts';
 import { readEpoch, type SessionBindings, sessionCookie, startSession } from './session.ts';
 
 /** Worker に渡される値のうち、ログインを作るのに使う分。 */
-export type LoginBindings = SharedBindings & SessionBindings & GateBindings & DiscordBindings & HaltBindings;
+export type LoginBindings = SharedBindings & SessionBindings & GateBindings & DiscordBindings & HaltBindings & AdminBindings;
 
 /** Discord からの、戻りの道（Discord のアプリに、戻り先として、登録する道）。 */
 export const LOGIN_CALLBACK_PATH = '/api/login/discord/callback';
@@ -87,7 +90,9 @@ export async function finishLogin(
     const db = await shared.open(env);
     const keyed = flow.proof !== null && (await provesGate(env, flow.state, flow.proof));
     const halt = haltOf(env);
-    const arrived = await arrive(db, mode, person, { keyed, halted: halt.all || halt.site }, now);
+    // 管理者は、サイトを止めていても、止めていないときと同じに扱う（DK-0093）。
+    const halted = (halt.all || halt.site) && !isAdminDiscordId(env, person.discordId);
+    const arrived = await arrive(db, mode, person, { keyed, halted }, now);
     if (typeof arrived === 'string') return { result: arrived, cookies };
     return { result: 'signed-in', cookies: [...cookies, sessionCookie(await startSession(db, arrived.accountId, epoch, now))] };
   } catch (error) {

@@ -1,7 +1,9 @@
-// 試験のための、作り物（DK-0083）。切ったもの・消したものの記録の束（落ちる・返らないものにできる）と、共有のデータを、前の時点に戻す所。
+// 試験のための、作り物（DK-0083）。切ったもの・消したものの記録の束（落ちる・返らないものにできる）・記録の入れ物を空にする所と、
+// 共有のデータを、前の時点に戻す所（事業者の巻き戻しの、代わり）。
 // 読み込むのは、試験（`*.test.ts`）だけ（apps/server/scripts/test-only.test.mjs が見る）。
+import { env, runInDurableObject } from 'cloudflare:test';
 import type { SharedDb } from '../shared/db.ts';
-import type { CutBindings, CutLogStub } from './cuts.ts';
+import { CUT_LOG_NAME, type CutBindings, type CutLogStub } from './cuts.ts';
 
 type Cuts = NonNullable<CutBindings['CUTS']>;
 type Method = keyof CutLogStub;
@@ -26,9 +28,14 @@ export function watchedCuts(real: Cuts, broken: Broken = {}, happened: string[] 
     drop: through('drop', (log, topic, id, upTo) => log.drop(topic, id, upTo)),
     list: through('list', (log) => log.list()),
     sweep: through('sweep', (log, before, now) => log.sweep(before, now)),
+    seen: through('seen', (log) => log.seen()),
+    saw: through('saw', (log, pulse, open) => log.saw(pulse, open)),
   };
   return { CUTS: { idFromName: (name) => name, get: () => stub }, happened, broken };
 }
+
+/** 記録の入れ物を、空にする（記録・共有のデータの印・復元の並び）。 */
+export const forgetCuts = () => runInDurableObject(env.CUTS.get(env.CUTS.idFromName(CUT_LOG_NAME)), (_instance, state) => void state.storage.sql.exec(`DELETE FROM cuts; DELETE FROM pulse; DELETE FROM restores`));
 
 /** 共有のデータの、ある時点の写し（表の名前と、行の全部。表の版も）。 */
 export type Snapshot = readonly (readonly [table: string, rows: readonly Record<string, unknown>[]])[];

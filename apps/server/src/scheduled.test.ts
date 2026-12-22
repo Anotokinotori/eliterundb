@@ -8,8 +8,9 @@ import { readSession, startSession } from './login/session.ts';
 import { listBackups } from './recovery/backups.ts';
 import { CUT_KEEP_MS, listCuts, mustNote } from './recovery/cuts.ts';
 import { forgetBackups, watchedBackups } from './recovery/fake-backups.ts';
-import { type Broken, watchedCuts } from './recovery/fake-cuts.ts';
-import { runScheduled, type ScheduledBindings } from './scheduled.ts';
+import { type Broken, forgetCuts, restore, snapshot, watchedCuts } from './recovery/fake-cuts.ts';
+import { readPulse } from './recovery/pulse.ts';
+import { PULSE_WAIT_MS, runScheduled, type ScheduledBindings } from './scheduled.ts';
 import { shared, type SharedDb } from './shared/db.ts';
 import type { UserStores, UserStoreStub } from './user/stores.ts';
 
@@ -49,7 +50,7 @@ function watching(rest: Partial<ScheduledBindings> = {}, failing: readonly strin
   const happened: string[] = [];
   const DB: SharedDb = {
     prepare: (sql) => {
-      if (/^\s*(INSERT|UPDATE|DELETE)\b/.test(sql)) happened.push(sql.replace(/^\s*(\w+)(?: FROM)? (\w+).*$/s, '$1 $2'));
+      if (/^\s*(INSERT|UPDATE|DELETE)\b/.test(sql)) happened.push(sql.replace(/^\s*(\w+)(?: FROM| INTO)? (\w+).*$/s, '$1 $2'));
       return db.prepare(sql);
     },
     batch: (statements) => db.batch(statements),
@@ -87,7 +88,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   run += 1;
   NOW = Date.now();
-  for (const table of ['accounts', 'invitations', 'suspensions', 'admin_log']) await db.prepare(`DELETE FROM ${table}`).run();
+  for (const table of ['accounts', 'invitations', 'suspensions', 'admin_log', 'pulse']) await db.prepare(`DELETE FROM ${table}`).run();
+  await forgetCuts();
 });
 
 afterEach(() => {
@@ -180,7 +182,7 @@ describe('止める切り替え（DK-0065）', () => {
     for (const [i, HALT] of ['all', 'site', 'withdrawal', 'login', 'session', 'later, withdrawal', 'nope'].entries()) {
       const { env, happened } = watching({ HALT });
       await runScheduled(env, NOW + i);
-      expect(happened, HALT).toStrictEqual(['UPDATE withdrawals']);
+      expect(happened, HALT).toStrictEqual(['UPDATE withdrawals', 'INSERT pulse']);
       expect(await rows(), HALT).toStrictEqual([{ account_id: id, due_at: NOW + i + WITHDRAW_WAIT_MS, erasing_at: null }]);
     }
     expect((await db.prepare(`SELECT discord_id FROM suspensions`).all()).results).toHaveLength(1);
@@ -253,9 +255,6 @@ test('共有のデータの縛りが無い・読めないときは、投げる�
 
 describe('切ったもの・消したものの記録（DK-0083）', () => {
   const cuts = async () => [...(await listCuts(workerEnv))];
-  beforeEach(async () => {
-    await workerEnv.CUTS.get(workerEnv.CUTS.idFromName('cuts')).sweep(Number.MAX_SAFE_INTEGER, 0);
-  });
   /** 記録の入れ物の、返らない口がある回を始めて、その口（`at`）を呼ぶ所まで待つ。その回は、そこから進まない。 */
   const stuck = async (at: 'note' | 'sweep', rest: Partial<ScheduledBindings> = {}): Promise<string[]> => {
     const { env, happened } = watching(rest);
@@ -274,7 +273,7 @@ describe('切ったもの・消したものの記録（DK-0083）', () => {
     await runScheduled({ ...env, CUTS: seen.CUTS }, NOW);
     expect(await cuts()).toStrictEqual(ids.map((id) => ({ kind: 'erase', id, at: NOW, until: null })));
     // 足すものは、もう無い（予約の行ごと、消えた）。
-    expect(happened).toStrictEqual(['UPDATE withdrawals', 'cuts note', `wipe ${ids[0]}`, 'DELETE invitations', 'DELETE accounts', `wipe ${ids[1]}`, 'DELETE invitations', 'DELETE accounts', 'DELETE suspensions', 'cuts sweep']);
+    expect(happened).toStrictEqual(['cuts seen', 'INSERT pulse', 'cuts saw', 'UPDATE withdrawals', 'cuts note', `wipe ${ids[0]}`, 'DELETE invitations', 'DELETE accounts', `wipe ${ids[1]}`, 'DELETE invitations', 'DELETE accounts', 'DELETE suspensions', 'cuts sweep']);
   });
 
   test('記録に書けなければ、だれも消さない（入れ物も、共有のデータも）。ほかは続けて、終えてから投げる。書けるようになった次の回が、消す', async () => {
@@ -314,7 +313,7 @@ describe('切ったもの・消したものの記録（DK-0083）', () => {
 
   test('止まっているあいだに、記録の入れ物が返らなくても、消す時刻は、ずれている。開けたあとの回で、消えない。ずらした時刻が来たら、消える', async () => {
     const id = await leaver('one', -1);
-    expect(await stuck('note', { HALT: 'site' })).toStrictEqual(['UPDATE withdrawals', 'cuts note']);
+    expect(await stuck('note', { HALT: 'site' })).toStrictEqual(['UPDATE withdrawals', 'cuts seen', 'INSERT pulse', 'cuts saw', 'cuts note']);
     expect(await rows()).toStrictEqual([{ account_id: id, due_at: NOW + WITHDRAW_WAIT_MS, erasing_at: null }]);
     for (const now of [NOW + 1, NOW + WITHDRAW_WAIT_MS - 1]) {
       await runScheduled(watching().env, now);
@@ -338,15 +337,83 @@ describe('切ったもの・消したものの記録（DK-0083）', () => {
     const stopped = async () => (await db.prepare(`SELECT discord_id FROM suspensions`).all()).results.length;
     await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('1', 1, 2)`).run();
     const due = await leaver('due', -1);
-    expect(await stuck('note')).toStrictEqual(['UPDATE withdrawals', 'cuts note']);
+    const PULSE = ['cuts seen', 'INSERT pulse', 'cuts saw'];
+    expect(await stuck('note')).toStrictEqual([...PULSE, 'UPDATE withdrawals', 'cuts note']);
     expect([await accounts(), (await tablesIn(due)) > 0, await stopped()]).toStrictEqual([[due], true, 1]);
     await runScheduled(watching().env, NOW + 1);
     expect([await accounts(), await tablesIn(due), await stopped()]).toStrictEqual([[], 0, 0]);
     await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('1', 1, 2)`).run();
     const later = await leaver('later', DAY);
-    expect(await stuck('note')).toStrictEqual(['UPDATE withdrawals', 'DELETE suspensions', 'cuts note']);
-    expect(await stuck('sweep')).toStrictEqual(['UPDATE withdrawals', 'DELETE suspensions', 'cuts note', 'cuts sweep']);
+    expect(await stuck('note')).toStrictEqual([...PULSE, 'UPDATE withdrawals', 'DELETE suspensions', 'cuts note']);
+    expect(await stuck('sweep')).toStrictEqual([...PULSE, 'UPDATE withdrawals', 'DELETE suspensions', 'cuts note', 'cuts sweep']);
     expect([await accounts(), await stopped()]).toStrictEqual([[later], 0]);
+  });
+});
+
+describe('共有のデータの印（DK-0090）', () => {
+  const at = async () => (await readPulse(db))?.at;
+  const over = async () => (await db.prepare(`SELECT discord_id FROM suspensions`).all()).results.length === 0;
+  beforeEach(async () => {
+    await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('1', 1, 2)`).run();
+  });
+
+  test('毎回、進む（止まっている回でも）', async () => {
+    for (const [i, HALT] of ['', 'site', 'all', 'withdrawal'].entries()) {
+      await runScheduled(watching({ HALT }).env, NOW + i);
+      expect(await at(), HALT).toBe(NOW + i);
+    }
+  });
+
+  test('前の時点に戻っていたら・中身を失っていたら：だれも消さず、ほかの行にも触らず、予約をずらして、記録に足し、投げる。止めていれば、投げない（戻している途中）。機能だけを止めていても、投げる', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { env } = watching();
+    await runScheduled(env, NOW - DAY);
+    const then = await snapshot(db);
+    await runScheduled(env, NOW - DAY + 1);
+    const id = await leaver('one', -1);
+    await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('1', 1, 2)`).run();
+    const [pulse] = then.filter(([name]) => name === 'pulse');
+    for (const back of [pulse?.[1] ?? [], []]) {
+      await restore(db, [['pulse', back]]);
+      const seen = watching();
+      await expect(runScheduled(seen.env, NOW)).rejects.toThrow('failed');
+      expect(seen.happened).toStrictEqual(['INSERT pulse', 'UPDATE withdrawals']);
+      expect(await rows()).toStrictEqual([{ account_id: id, due_at: NOW + WITHDRAW_WAIT_MS, erasing_at: null }]);
+      expect([(await listCuts(workerEnv)).map(({ kind }) => kind), await tablesIn(id) > 0, await over()]).toStrictEqual([['withdraw'], true, false]);
+      await expect(runScheduled(watching({ HALT: 'withdrawal' }).env, NOW)).rejects.toThrow('failed');
+      error.mockClear();
+      await runScheduled(watching({ HALT: 'site' }).env, NOW);
+      expect(error).not.toHaveBeenCalled();
+      await db.prepare(`UPDATE withdrawals SET due_at = ?`).bind(NOW - 1).run();
+    }
+  });
+
+  test('印を確かめられない（記録の入れ物が落ちる・返らない・縛りが無い）回は、だれも消さず、消し始めた印も付けない。ほかの片付けは、済む。最後に投げる。確かめられた次の回が、消す', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const id = await leaver('one', -1);
+    for (const [name, broken] of Object.entries({ fails: watchedCuts(workerEnv.CUTS, { seen: 'fails' }), saw: watchedCuts(workerEnv.CUTS, { saw: 'fails' }) })) {
+      await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('1', 1, 2) ON CONFLICT DO NOTHING`).run();
+      await expect(runScheduled(watching({ CUTS: broken.CUTS }).env, NOW), name).rejects.toThrow('failed');
+      expect([await rows(), await over()], name).toStrictEqual([[{ account_id: id, due_at: NOW - 1, erasing_at: null }], true]);
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('1', 1, 2)`).run();
+      const seen = watchedCuts(workerEnv.CUTS, { seen: 'hangs' });
+      let ended: unknown = null;
+      const running = runScheduled(watching({ CUTS: seen.CUTS }).env, NOW).catch((thrown: unknown) => (ended = thrown));
+      while (!seen.happened.includes('cuts seen')) await scheduler.wait(1);
+      await vi.advanceTimersByTimeAsync(PULSE_WAIT_MS - 1);
+      expect(await over()).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await running;
+      expect(ended).toBeInstanceOf(Error);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect([await rows(), await over()]).toStrictEqual([[{ account_id: id, due_at: NOW - 1, erasing_at: null }], true]);
+    await runScheduled(watching().env, NOW + 1);
+    expect(await accounts()).toStrictEqual([]);
   });
 });
 
@@ -360,7 +427,7 @@ describe('週ごとの写し（DK-0084）', () => {
     const happened: string[] = [];
     const { env } = watching({ BACKUPS: watchedBackups(workerEnv.BACKUPS, {}, happened), CUTS: watchedCuts(workerEnv.CUTS, {}, happened).CUTS });
     await runScheduled(env, NOW);
-    expect(happened).toStrictEqual(['backups visit', 'cuts sweep']);
+    expect(happened).toStrictEqual(['backups visit', 'cuts seen', 'cuts saw', 'cuts sweep']);
     await runScheduled(env, NOW + DAY);
     expect(await taken()).toStrictEqual([NOW]);
     await runScheduled(env, NOW + 7 * DAY);

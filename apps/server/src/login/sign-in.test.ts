@@ -3,6 +3,7 @@ import { ENTRANCE_MODES } from '@eliterundb/api-contract';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { DISCORD_TOKEN_URL } from './discord.ts';
+import { fakeAuthenticator } from './fake-authenticator.ts';
 import { type FakeDiscord, fakeDiscord } from './fake-discord.ts';
 import { CLEARED_FLOW_COOKIE, FLOW_COOKIE, flowOf } from './flow.ts';
 import { provesGate } from './gate.ts';
@@ -379,6 +380,27 @@ describe('Discord から戻ってきた要求を、終わらせる（finishLogin
       expect((await finishLogin(env, 'approval', (await returned(user, KEY, env)).request, NOW)).result, HALT).toBe('signed-in');
     }
     expect(await accounts()).toHaveLength(3);
+  });
+
+  test('管理者（設定の番号の人）だけは、サイトを止めていても、止めていないときと同じ（DK-0093）：入口の鍵が、要る。申請として入り、入室の許可は、付かない。設定が、そろっていなければ、ほかの人と同じ', async () => {
+    const admin = { ADMIN_DISCORD_ID: ONE.id, ADMIN_PASSKEYS: (await fakeAuthenticator('es256')).setting };
+    const land = async (env: LoginBindings, user: unknown, key?: string) => (await finishLogin(env, 'approval', (await returned(user, key, env)).request, NOW)).result;
+    for (const HALT of ['site', 'all', 'nope']) {
+      const env = { ...ENV, ...admin, HALT } as LoginBindings;
+      expect([await land(env, TWO, KEY), await land(env, ONE)], HALT).toStrictEqual(['maintenance', 'key-needed']);
+      for (const broken of [{ ADMIN_DISCORD_ID: undefined }, { ADMIN_DISCORD_ID: TWO.id }, { ADMIN_PASSKEYS: undefined }, { ADMIN_PASSKEYS: 'nope' }]) expect(await land({ ...env, ...broken } as LoginBindings, ONE, KEY), `${HALT} ${JSON.stringify(broken)}`).toBe('maintenance');
+      expect(await accounts()).toStrictEqual([]);
+      expect(await land(env, ONE, KEY), HALT).toBe('signed-in');
+      expect((await accounts()).map((row) => [row.discord_id, row.admitted_at])).toStrictEqual([[ONE.id, null]]);
+      expect(await applications()).toHaveLength(1);
+      // 2回めからは、鍵が、要らない（アカウントがある）。
+      expect(await land(env, ONE), HALT).toBe('signed-in');
+      await db.prepare(`DELETE FROM accounts`).run();
+    }
+    // 利用を止められていれば、管理者でも、入れない。
+    await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES (?, 1, NULL)`).bind(ONE.id).run();
+    expect(await land({ ...ENV, ...admin, HALT: 'site' } as LoginBindings, ONE, KEY)).toBe('suspended');
+    await db.prepare(`DELETE FROM suspensions`).run();
   });
 
   test('関所の形ごと：token は、鍵を出した、初めての人に、入室の欄を付ける。open は、鍵が無くても、作る。どちらも、申請は、作らない', async () => {

@@ -11,13 +11,16 @@ import { migrate, type SharedDb } from '../shared/db.ts';
 import type { UserStores } from '../user/stores.ts';
 import { visitBackups } from './backups.ts';
 import { listCuts } from './cuts.ts';
-import { backupOf, emptyShared, forgetBackups, rebuild } from './fake-backups.ts';
-import { restore, snapshot, watchedCuts } from './fake-cuts.ts';
+import { emptyShared, forgetBackups } from './fake-backups.ts';
+import { forgetCuts, restore, type Snapshot, snapshot, watchedCuts } from './fake-cuts.ts';
+import { beat } from './pulse.ts';
 import { reapplyCuts } from './reapply.ts';
+import { prepareRollback, restoreBackup } from './restore.ts';
 
-// 復元の通し（SEC-DEC-0013・SEC-DEC-0014 の5。DK-0083）：操作 → 共有のデータを、前の時点に戻す → 記録を当て直す → サイトを開けて、
-// 時刻で動く処理が回る。共有のデータ・記録・利用者ごとの入れ物は、試験の実行環境の、本物。
-// 「前の時点に戻す」は、中身を、取っておいた写しに入れ替える作り物（事業者の巻き戻しそのものは、ここでは、試せない）。
+// 復元の通し（SEC-DEC-0013・SEC-DEC-0014 の5。DK-0083・DK-0091）：操作 → 共有のデータを、前の時点に戻す → 記録を当て直す → サイトを
+// 開けて、時刻で動く処理が回る。共有のデータ・記録・写し・利用者ごとの入れ物は、試験の実行環境の、本物。
+// 事業者の巻き戻しの所だけは、中身を、取っておいたものに入れ替える作り物（巻き戻しそのものは、ここでは、試せない）。
+// 道から、手順のとおりに通すのは、../api-recovery-drill.test.ts。
 
 const db: SharedDb = env.DB;
 const BY = { account: 'acc-admin' } as Admin;
@@ -54,6 +57,11 @@ async function stateOf(name: string): Promise<string> {
   if (row === null) return 'gone';
   return [row.admitted === null ? 'out' : 'in', ...(row.stopped === 1 ? ['stopped'] : []), ...(row.erasing !== null ? ['erasing'] : row.due !== null ? ['leaving'] : [])].join(' ');
 }
+/** 時刻で動く処理が回っていて、印のある、共有のデータの写し（巻き戻しで、戻る先）。 */
+async function standing(now: number): Promise<Snapshot> {
+  expect(await beat(OPEN, db, now, true)).toBe('level');
+  return snapshot(db);
+}
 const states = async (names: readonly string[]) => Object.fromEntries(await Promise.all(names.map(async (name) => [name, await stateOf(name)] as const)));
 
 beforeAll(async () => {
@@ -63,8 +71,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   run += 1;
   SUNDAY = Date.now();
-  for (const table of ['accounts', 'suspensions', 'admin_log', 'invitations']) await db.prepare(`DELETE FROM ${table}`).run();
-  await env.CUTS.get(env.CUTS.idFromName('cuts')).sweep(Number.MAX_SAFE_INTEGER, 0);
+  for (const table of ['accounts', 'suspensions', 'admin_log', 'invitations', 'pulse']) await db.prepare(`DELETE FROM ${table}`).run();
+  await forgetCuts();
   await forgetBackups();
 });
 
@@ -81,7 +89,7 @@ async function week() {
   await withdraw('stays', SUNDAY - DAY);
   await suspend(OPEN, db, BY, discordOf('lifted'), null, SUNDAY - DAY);
   await startSession(db, idOf('plain'), EPOCH, SUNDAY);
-  const taken = await snapshot(db);
+  const taken = await standing(SUNDAY);
   await visitBackups(OPEN, SUNDAY);
   const monday = SUNDAY + DAY;
   await revoke(OPEN, db, BY, idOf('revoked'), monday);
@@ -99,10 +107,11 @@ async function week() {
 const AFTER = { revoked: 'out', readmitted: 'in', stopped: 'in stopped', lifted: 'in', leaving: 'in leaving', stays: 'in', erased: 'gone', plain: 'in' };
 
 describe.each([
-  ['次の日に、前の日の写しへ', 2 * DAY, false],
-  ['35日前の時点へ', 35 * DAY, false],
-  ['データベースの表を失って、いちばん古い、週ごとの写し（35日前。DK-0084）だけから組み', 35 * DAY, true],
-])('%s戻す', (_name, after, fromBackup) => {
+  ['次の日に、前の日の時点へ、巻き', 2 * DAY, 'rollback'],
+  ['35日前の時点へ、巻き', 35 * DAY, 'rollback'],
+  ['いちばん古い、週ごとの写し（35日前。DK-0084）から', 35 * DAY, 'backup'],
+  ['データベースの表を失って、いちばん古い、週ごとの写しだけから', 35 * DAY, 'lost'],
+] as const)('%s戻す', (_name, after, how) => {
   test(
     '当て直すと、切った人・止めた人・退会した人は、戻らない。退会を取り消した人は、消えない。開けたあとの、時刻で動く処理まで',
     async () => {
@@ -111,19 +120,21 @@ describe.each([
       const now = SUNDAY + after;
       // 戻すまでのあいだも、記録の入れ直しと掃除が、回っている（退会の期限が来た人は、消える）。
       await runScheduled(OPEN, now - HOUR);
-      if (fromBackup) {
-        const copy = await backupOf(SUNDAY);
-        await emptyShared(db);
-        await rebuild(db, copy);
-      } else await restore(db, taken);
-      // 戻しただけでは、戻ってしまう。
-      expect(await states(NAMES)).toStrictEqual({ revoked: 'in', readmitted: 'in', stopped: 'in', lifted: 'in stopped', leaving: 'in', stays: 'in leaving', erased: 'in leaving', plain: 'in' });
-      // 止めているあいだに、時刻で動く処理が回っても、だれも消えず、記録も弱まらない。
-      const before = await listCuts(OPEN);
-      await runScheduled(HALTED, now);
-      expect((await listCuts(OPEN)).filter((cut) => before.some((one) => one.id === cut.id && one.kind === cut.kind))).toHaveLength(before.length);
-      expect(await stateOf('erased')).toBe('in leaving');
-      expect(await reapplyCuts(HALTED, BY, now + 1)).not.toBeNull();
+      if (how === 'rollback') {
+        expect(await prepareRollback(HALTED, BY, SUNDAY + 1, now - 1)).toStrictEqual({ noted: true, before: now - 1 });
+        await restore(db, taken);
+        // 戻しただけでは、戻ってしまう。
+        expect(await states(NAMES)).toStrictEqual({ revoked: 'in', readmitted: 'in', stopped: 'in', lifted: 'in stopped', leaving: 'in', stays: 'in leaving', erased: 'in leaving', plain: 'in' });
+        // 止めているあいだに、時刻で動く処理が回っても、だれも消えず、記録も弱まらない。
+        const before = await listCuts(OPEN);
+        await runScheduled(HALTED, now);
+        expect((await listCuts(OPEN)).filter((cut) => before.some((one) => one.id === cut.id && one.kind === cut.kind))).toHaveLength(before.length);
+        expect(await stateOf('erased')).toBe('in leaving');
+        expect(await reapplyCuts(HALTED, BY, false, now + 1)).toMatchObject({ returned: 0 });
+      } else {
+        if (how === 'lost') await emptyShared(db);
+        expect(await restoreBackup(HALTED, BY, { takenAt: SUNDAY, anyway: false }, now)).toMatchObject({ takenAt: SUNDAY, leftOut: [], applied: { returned: 0 }, prepared: how === 'lost' ? null : { noted: true, before: now } });
+      }
       const gone = after > WITHDRAW_WAIT_MS;
       // 外した止めだけは、戻る（管理者が、もう1度、外す）。
       expect(await states(NAMES)).toStrictEqual({ ...AFTER, lifted: 'in stopped', erased: 'in erasing', leaving: gone ? 'in erasing' : 'in leaving' });
@@ -154,12 +165,12 @@ describe('退会の期限が来て消すときの、どこで落ちても、前�
   ])('%s', async (_name, broken, expected) => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await member('one');
-    const taken = await snapshot(db);
+    const taken = await standing(SUNDAY);
     await withdraw('one', SUNDAY);
     const due = SUNDAY + WITHDRAW_WAIT_MS;
     await runScheduled({ ...OPEN, ...broken() }, due).catch(() => undefined);
     await restore(db, taken);
-    await reapplyCuts(HALTED, BY, due + 1);
+    expect(await reapplyCuts(HALTED, BY, true, due + 1)).toMatchObject({ changed: {} });
     expect(await stateOf('one')).toBe(expected);
     await runScheduled(OPEN, due + 1 + WITHDRAW_WAIT_MS);
     expect([await stateOf('one'), await linkedIn('one')]).toStrictEqual(['gone', 0]);
@@ -174,7 +185,7 @@ test('退会したあとに、入り直した人（番号の違う、新しい�
   await db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES (?, ?, ?, ?)`).bind(idOf('new'), discordOf('old'), SUNDAY + 1, SUNDAY + 1).run();
   const taken = await snapshot(db);
   await restore(db, taken);
-  await reapplyCuts(HALTED, BY, SUNDAY + DAY);
+  expect(await reapplyCuts(HALTED, BY, false, SUNDAY + DAY)).toMatchObject({ returned: null });
   await runScheduled(OPEN, SUNDAY + DAY + HOUR);
   expect(await stateOf('new')).toBe('in');
 });
@@ -182,7 +193,7 @@ test('退会したあとに、入り直した人（番号の違う、新しい�
 test('記録に書けなかった分も、そのあとに、時刻で動く処理が1回でも回っていれば、当て直せる（サイトを止めていても）', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   for (const name of ['a', 'b', 'c']) await member(name);
-  const taken = await snapshot(db);
+  const taken = await standing(SUNDAY);
   const broken = { ...OPEN, ...watchedCuts(env.CUTS, { note: 'fails' }) };
   await revoke(broken, db, BY, idOf('a'), SUNDAY + 1);
   await suspend(broken, db, BY, discordOf('b'), null, SUNDAY + 1);
@@ -190,6 +201,6 @@ test('記録に書けなかった分も、そのあとに、時刻で動く処�
   expect(await listCuts(OPEN)).toStrictEqual([]);
   await runScheduled(HALTED, SUNDAY + HOUR);
   await restore(db, taken);
-  await reapplyCuts(HALTED, BY, SUNDAY + 2 * HOUR);
+  expect(await reapplyCuts(HALTED, BY, true, SUNDAY + 2 * HOUR)).toMatchObject({ records: 3 });
   expect(await states(['a', 'b', 'c'])).toStrictEqual({ a: 'out', b: 'in stopped', c: 'in leaving' });
 });

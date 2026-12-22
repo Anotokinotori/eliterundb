@@ -1,7 +1,7 @@
 import { env, evictDurableObject, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { CUT_SCHEMA, type CutLog } from './cut-log.ts';
-import { type Cut, CUT_KINDS, CUT_LOG_NAME, type CutKind, TOPIC_OF } from './cuts.ts';
+import { type Cut, CUT_KEEP_MS, CUT_KINDS, CUT_LOG_NAME, type CutKind, TOPIC_OF } from './cuts.ts';
 
 // 切ったもの・消したものの記録の、入れ物（DK-0083）。試験の実行環境の、本物の Durable Object。
 
@@ -108,8 +108,65 @@ test('どの種類も、事がらが決まっていて、退会の3つだけが�
   expect(CUT_KINDS.map((kind) => TOPIC_OF[kind])).toStrictEqual(['admission', 'suspension', 'withdrawal', 'withdrawal', 'withdrawal', 'copy']);
 });
 
-test('表の形の版は、1つ（済んだ行は、書き換えない）。動き直しても、記録は残る', async () => {
-  expect(CUT_SCHEMA).toStrictEqual([[`CREATE TABLE cuts (topic TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, until INTEGER, PRIMARY KEY (topic, id)) STRICT, WITHOUT ROWID`]]);
+describe('共有のデータの印（seen・saw。DK-0090）', () => {
+  /** 復元の並びを、[戻した先, 戻した時刻, 開けたか] で。 */
+  const seen = async () => {
+    const { at, restores } = await log.seen();
+    return [at, restores.map((one) => [one.to, one.at, one.opened])];
+  };
+
+  test('はじめは、無い。値は、進むだけ。復元の無い印は、並びを変えない', async () => {
+    expect(await seen()).toStrictEqual([null, []]);
+    for (const at of [NOW, NOW + 5, NOW + 2]) await log.saw({ at, to: null, restoredAt: null }, true);
+    expect(await seen()).toStrictEqual([NOW + 5, []]);
+  });
+
+  test('復元を、1回分ずつ覚える（同じ復元は、何度見ても、1つ）。開けたのを見たら、どれも、開けたものにする。閉じても、戻らない', async () => {
+    await log.saw({ at: NOW + 10, to: NOW, restoredAt: NOW + 10 }, false);
+    await log.saw({ at: NOW + 11, to: NOW, restoredAt: NOW + 10 }, false);
+    expect(await seen()).toStrictEqual([NOW + 11, [[NOW, NOW + 10, false]]]);
+    await log.saw({ at: NOW + 12, to: NOW, restoredAt: NOW + 10 }, true);
+    await log.saw({ at: NOW + 20, to: NOW + 15, restoredAt: NOW + 20 }, false);
+    expect(await seen()).toStrictEqual([NOW + 20, [[NOW + 15, NOW + 20, false], [NOW, NOW + 10, true]]]);
+  });
+
+  test('開ける前に選び直したら、前の、まだ開けていない復元は、並びから消える。開けた復元は、消えない（捨てた期間は、開けるまで、覚えたまま）', async () => {
+    await log.saw({ at: NOW + 10, to: NOW, restoredAt: NOW + 10 }, true);
+    await log.saw({ at: NOW + 20, to: NOW - 5, restoredAt: NOW + 20 }, false);
+    expect((await seen())[1]).toStrictEqual([[NOW - 5, NOW + 20, false], [NOW, NOW + 10, true]]);
+    // 選び直した：開けた復元の、あとの時点へ。
+    await log.saw({ at: NOW + 30, to: NOW + 15, restoredAt: NOW + 30 }, false);
+    expect((await seen())[1]).toStrictEqual([[NOW + 15, NOW + 30, false], [NOW, NOW + 10, true]]);
+    await log.saw({ at: NOW + 31, to: NOW + 15, restoredAt: NOW + 30 }, true);
+    expect((await seen())[1]).toStrictEqual([[NOW + 15, NOW + 30, true], [NOW, NOW + 10, true]]);
+  });
+
+  test('開けたら、その復元の期間が、すっかり覆う、前の復元は、並びから消える。覆わないものは、残る', async () => {
+    await log.saw({ at: NOW + 10, to: NOW, restoredAt: NOW + 10 }, true);
+    await log.saw({ at: NOW + 20, to: NOW + 10, restoredAt: NOW + 20 }, true);
+    expect((await seen())[1]).toStrictEqual([[NOW + 10, NOW + 20, true], [NOW, NOW + 10, true]]);
+    await log.saw({ at: NOW + 30, to: NOW + 9, restoredAt: NOW + 30 }, true);
+    expect((await seen())[1]).toStrictEqual([[NOW + 9, NOW + 30, true], [NOW, NOW + 10, true]]);
+    await log.saw({ at: NOW + 40, to: NOW, restoredAt: NOW + 40 }, true);
+    expect((await seen())[1]).toStrictEqual([[NOW, NOW + 40, true]]);
+  });
+
+  test('残す長さの過ぎた復元は、消す。消したあとに、共有のデータの印が、まだ持っていても、足し直さない', async () => {
+    await log.saw({ at: NOW, to: NOW - 5, restoredAt: NOW }, true);
+    const later = NOW + CUT_KEEP_MS;
+    await log.sweep(later - 1 - CUT_KEEP_MS, later - 1);
+    expect((await seen())[1]).toHaveLength(1);
+    await log.sweep(later - CUT_KEEP_MS, later);
+    await log.saw({ at: later, to: NOW - 5, restoredAt: NOW }, true);
+    expect(await seen()).toStrictEqual([later, []]);
+  });
+});
+
+test('表の形の版は、2つ（済んだ行は、書き換えない）。動き直しても、記録は残る', async () => {
+  expect(CUT_SCHEMA).toStrictEqual([
+    [`CREATE TABLE cuts (topic TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, until INTEGER, PRIMARY KEY (topic, id)) STRICT, WITHOUT ROWID`],
+    [`CREATE TABLE pulse (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL) STRICT`, `CREATE TABLE restores (back_at INTEGER PRIMARY KEY, back_to INTEGER NOT NULL, opened INTEGER NOT NULL) STRICT`],
+  ]);
   await log.note([cut('revoke', 'a', NOW)]);
   await evictDurableObject(log);
   expect(await env.CUTS.get(env.CUTS.idFromName(`cut-log-${run}`)).list()).toStrictEqual([cut('revoke', 'a', NOW)]);
