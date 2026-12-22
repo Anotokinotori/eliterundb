@@ -17,7 +17,7 @@
     background-color: var(--color-scrim-soft);
     pointer-events: none;
   }
-  /* 下から出る入れ物の後ろ：暗くせず、少しだけぼかす（UI-DEC-0011@r2）。 */
+  /* 下から出る入れ物の後ろ（UI-DEC-0011@r2）。 */
   .blur {
     background-color: color-mix(in srgb, var(--color-paper) 30%, transparent);
     backdrop-filter: blur(1.5px);

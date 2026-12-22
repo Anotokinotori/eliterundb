@@ -19,20 +19,25 @@ export type OverlayProps = {
   children: ReactNode;
   /** 下の端に留まる操作。 */
   foot?: ReactNode;
+  /** 中身が、別の物に替わったことの印（候補の id・案内の番号など）。替わると、頭から見せる。中の部品にあった焦点は、入れ物に移す。 */
+  contentKey?: string;
 };
 
-type PopupProps = Omit<OverlayProps, 'open'> & {
+type PopupProps = OverlayProps & {
   className: string | undefined;
   /** 閉じるボタンの言葉（「スキップ」など）。省くと、× になる。 */
   closeWord?: string;
   /** 中身の全部を、読み上げの説明にする（短い知らせだけ）。 */
   describe?: boolean;
-  contentKey?: string;
 };
 
 /** 枠（頭・中・足）と、焦点。Dialog.Portal の中に置く。 */
-export function OverlayPopup({ onClose, title, children, foot, className, closeWord, describe, contentKey }: PopupProps) {
+export function OverlayPopup({ open, onClose, title, children, foot, className, closeWord, describe, contentKey }: PopupProps) {
   const popup = useRef<HTMLDivElement>(null);
+  // 消えていく途中に、続けて押されても、もう知らせない（2度押しで、履歴を戻しすぎないように）。
+  const close = () => {
+    if (open) onClose();
+  };
   // 中身が替わると、中の部品は作り直され、そこにあった焦点は、どこにも無くなる。入れ物に移して、続けてキーで使えるようにする。
   const inside = useRef(false);
   useLayoutEffect(() => {
@@ -58,11 +63,11 @@ export function OverlayPopup({ onClose, title, children, foot, className, closeW
       <header className={styles.head}>
         <Dialog.Title className={styles.title}>{title}</Dialog.Title>
         {closeWord ? (
-          <Button tone="ghost" size="s" onClick={onClose}>
+          <Button tone="ghost" size="s" onClick={close}>
             {closeWord}
           </Button>
         ) : (
-          <IconButton label={WORDS.close} icon={CloseIcon} onClick={onClose} closes />
+          <IconButton label={WORDS.close} icon={CloseIcon} onClick={close} closes />
         )}
       </header>
       <div key={contentKey} className={styles.body}>
@@ -73,23 +78,32 @@ export function OverlayPopup({ onClose, title, children, foot, className, closeW
   );
 }
 
+/**
+ * 後ろの幕。
+ * - ほかの入れ物の中から開いたときも出す（forceRender）。借りた部品は、既定では、いちばん下の1枚だけに出し、上の入れ物は、後ろを押しても閉じない。
+ * - 押しても、中にあった焦点を動かさない。閉じない入れ物で、焦点が外れ、次の Tab が、下に隠れた入れ物へ入るのを防ぐ。
+ */
+export function Scrim({ className, onClick }: { className?: string | undefined; onClick?: () => void }) {
+  return <Dialog.Backdrop forceRender className={cx(styles.backdrop, className)} onMouseDown={(event) => event.preventDefault()} onClick={onClick} />;
+}
+
 export type BehindProps = {
   /** 後ろの画面を押したとき。close：閉じる（既定）。stay：何もしない（入力の途中があるとき・答えてから進むとき）。 */
   behind?: 'close' | 'stay';
 };
 
 /** 画面の全部の上に、1枚だけ出る入れ物（下から・中央）。 */
-export function PageOverlay({ open, behind = 'close', backdrop, ...popup }: PopupProps & BehindProps & { open: boolean; backdrop?: string }) {
+export function PageOverlay({ behind = 'close', backdrop, ...popup }: PopupProps & BehindProps & { backdrop?: string }) {
   return (
     <Dialog.Root
-      open={open}
+      open={popup.open}
       onOpenChange={(next) => {
         if (!next) popup.onClose();
       }}
       disablePointerDismissal={behind === 'stay'}
     >
       <Dialog.Portal>
-        <Dialog.Backdrop forceRender className={cx(styles.backdrop, backdrop)} />
+        <Scrim className={backdrop} />
         <OverlayPopup {...popup} />
       </Dialog.Portal>
     </Dialog.Root>

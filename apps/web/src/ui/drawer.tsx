@@ -2,7 +2,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { createContext, type RefObject, useContext, useEffect, useMemo, useRef } from 'react';
 import { cx } from './cx.ts';
 import { useWiderThan } from './media.ts';
-import { OverlayPopup, type OverlayProps } from './overlay.tsx';
+import { OverlayPopup, type OverlayProps, Scrim } from './overlay.tsx';
 import styles from './overlay.module.css';
 
 /** 後ろの一覧の、続けて選べる候補に付ける印（behind="swap" の入れ物が開いている間、押すのを通す）。 */
@@ -18,8 +18,6 @@ export type DrawerProps = OverlayProps & {
    * - stay：何もしない。入力の途中があるときに使う。
    */
   behind?: 'close' | 'swap' | 'stay';
-  /** 中身が、別の物に替わったことの印（候補の id など）。替わると、頭から見せる。中の部品にあった焦点は、入れ物に移す。 */
-  contentKey?: string;
 };
 
 /** 中に重ねた面が、下の入れ物について知ること。layeredRef には、面が開いているかを、面が書く。 */
@@ -67,14 +65,14 @@ export function Drawer({ open, onClose, children, size = 'm', behind = 'close', 
       disablePointerDismissal={swap || behind === 'stay'}
     >
       <Dialog.Portal>
-        <Dialog.Backdrop
-          className={cx(styles.backdrop, swap && styles.soft)}
+        <Scrim
+          className={cx(swap && styles.soft)}
           // 面を重ねている間は、借りた部品が、後ろを押したことを、下の入れ物に知らせない。面があっても、後ろを押したときのことは同じにする。
           onClick={() => {
             if (layeredRef.current && behind === 'close') onClose();
           }}
         />
-        <OverlayPopup {...rest} onClose={onClose} className={cx(styles.right, styles[size])}>
+        <OverlayPopup {...rest} open={open} onClose={onClose} className={cx(styles.right, styles[size])}>
           <Under value={under}>{children}</Under>
         </OverlayPopup>
       </Dialog.Portal>
@@ -83,7 +81,7 @@ export function Drawer({ open, onClose, children, size = 'm', behind = 'close', 
 }
 
 /**
- * 横から出る入れ物の中に、もう1枚重ねる面。ほかの領域の奥にある物を、運ばずに見せるときに使う（UI-DEC-0129・DK-0094）。
+ * 横から出る入れ物の中に、もう1枚重ねる面（UI-DEC-0129・DK-0094）。
  * Drawer の中身（children）の中に置く。Esc と、面の外（下の入れ物の見えている所）を押すと、この面だけが閉じる。
  * 開いているかは、Drawer の中身の部品か、URL が持つ（Drawer の外の部品が持つと、開き直したときに、面が出たままになる）。
  */
@@ -110,8 +108,8 @@ export function DrawerLayer({ open, onClose, ...rest }: OverlayProps) {
       modal="trap-focus"
     >
       <Dialog.Portal>
-        <Dialog.Backdrop forceRender className={cx(styles.backdrop, styles.veil, styles[under.size])} />
-        <OverlayPopup {...rest} onClose={onClose} className={cx(styles.layer, styles[under.size])} />
+        <Scrim className={cx(styles.veil, styles[under.size])} />
+        <OverlayPopup {...rest} open={shown} onClose={onClose} className={cx(styles.layer, styles[under.size])} />
       </Dialog.Portal>
     </Dialog.Root>
   );

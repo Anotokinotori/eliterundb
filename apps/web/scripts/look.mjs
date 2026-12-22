@@ -65,6 +65,17 @@ function same(what, got, want = true) {
   failures.push(`${engine}：${what}（${JSON.stringify(got)}。はずは ${JSON.stringify(want)}）`);
 }
 
+/** want になるまで（長くて5秒）待って、そのときの値を返す。幅や字が替わったあとの並べ直しは、測ったあとのコマで起き、WebKit では、1秒を超えることがある。 */
+async function until(get, want) {
+  const end = Date.now() + 5000;
+  let got = await get();
+  while (JSON.stringify(got) !== JSON.stringify(want) && Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 50));
+    got = await get();
+  }
+  return got;
+}
+
 /** 画面を開き、中身と書体が出るまで待つ。止められた物・エラーを集める。 */
 async function open(browser, { width = 1440, height = 900, url = HOME, ...options } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, locale: 'ja-JP', ...options });
@@ -119,6 +130,8 @@ async function changed(page, before, after) {
   return count;
 }
 const openAt = (name) => `${HOME}?open=${name}`;
+/** 見本の入れ物が、閉じると知らせた回数。 */
+const closes = (page) => page.evaluate(() => Number(document.documentElement.dataset.closes ?? 0));
 /** 指で押せる広さが 44px に足りない物。 */
 const tooNarrow = (page, scope) =>
   page.evaluate((within) => {
@@ -138,19 +151,20 @@ const tooNarrow = (page, scope) =>
 const CHECKS = {
   async 'はみ出さない'(browser) {
     const page = await open(browser);
-    // 切替は、幅が替わったあとに名前を測り直し、次のコマで並べ直す。
-    const settle = () => page.evaluate(() => new Promise((r) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r)), 50)));
+    // 切替は、幅が替わったあとに名前を測り直し、次のコマで並べ直す。前の並びのまま「はみ出さない」と見ないように、少し待ってから見る。
+    const settled = async () => {
+      await page.evaluate(() => new Promise((r) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r)), 50)));
+      return until(() => overflow(page), 0);
+    };
     for (const width of WIDTHS) {
       await page.setViewportSize({ width, height: 800 });
-      await settle();
-      same(`幅 ${width} で、横にはみ出さない`, await overflow(page), 0);
+      same(`幅 ${width} で、横にはみ出さない`, await settled(), 0);
     }
     // 字を 2倍 にしたとき（端末やブラウザの字の大きさの設定）。
     await page.evaluate(() => document.documentElement.style.setProperty('font-size', '200%'));
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 800 });
-      await settle();
-      same(`字が2倍でも、幅 ${width} で、横にはみ出さない`, await overflow(page), 0);
+      same(`字が2倍でも、幅 ${width} で、横にはみ出さない`, await settled(), 0);
     }
     // 中央の入れ物が、画面より高くなるとき（字が大きく、キーボードが出ているスマホなど）。
     await page.setViewportSize({ width: 320, height: 260 });
@@ -326,9 +340,8 @@ const CHECKS = {
     for (const { width, size, want } of [{ width: 1440, size: '100%', want: one }, { width: 390, size: '100%', want: one }, { width: 320, size: '100%', want: two }, { width: 390, size: '200%', want: two }, { width: 1440, size: '100%', want: one }]) {
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate((s) => document.documentElement.style.setProperty('font-size', s), size);
-      await page.waitForTimeout(100);
-      same(`幅 ${width}・字 ${size}：段の分け方`, [await rows('凸'), await rows('この日の種類')], want);
-      same(`幅 ${width}・字 ${size}：字が、札からはみ出さない`, await fits(), []);
+      same(`幅 ${width}・字 ${size}：段の分け方`, await until(async () => [await rows('凸'), await rows('この日の種類')], want), want);
+      same(`幅 ${width}・字 ${size}：字が、札からはみ出さない`, await until(fits, []), []);
     }
     same('広く戻すと、✓ も戻る', await ticked('この日の種類'), ['調整日']);
     same('止められた物・エラー', page.troubles, []);
@@ -405,7 +418,7 @@ const CHECKS = {
       await page.mouse.click(20, 20);
       if (stays) {
         await page.waitForTimeout(300);
-        same(`${opener}：後ろを押しても閉じない`, await box.isVisible());
+        same(`${opener}：後ろを押しても閉じず、焦点が中に残る`, [await box.isVisible(), await focusIn(page, '[role=dialog]')], [true, true]);
         await page.keyboard.press('Escape');
       }
       await box.waitFor({ state: 'detached' });
@@ -416,8 +429,31 @@ const CHECKS = {
       same(`${opener}：戻る操作で閉じて、元のボタンに焦点が戻る`, await focused(page), opener);
     }
     await page.goto(openAt('intro'));
+    const intro = page.getByRole('dialog', { name: '自分の狩り' });
+    await intro.waitFor();
+    same('下から出る入れ物の後ろは、ぼかす', await page.locator('[role=presentation][data-open]').last().evaluate((el) => { const s = getComputedStyle(el); return s.backdropFilter || s.webkitBackdropFilter; }), 'blur(1.5px)');
     await page.getByRole('button', { name: 'スキップ' }).click();
     await page.getByRole('dialog').waitFor({ state: 'detached' });
+    // 中身を、1つずつ替える形。
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.goto(openAt('intro'));
+    await intro.waitFor();
+    await still(page);
+    same('低い画面では、中を送れる', await intro.evaluate((el) => { el.scrollTo(0, 400); return el.scrollTop > 0; }));
+    await intro.getByRole('button', { name: '次の案内へ' }).click();
+    same('中身が替わると、頭から見せる', await intro.evaluate((el) => [el.querySelector('h3').textContent, el.scrollTop]), ['走って、計る', 0]);
+    // 入れ物の中から、別の入れ物を開く。
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(openAt('intro'));
+    await intro.waitFor();
+    await intro.getByRole('button', { name: 'ルートを決める' }).focus();
+    await page.keyboard.press('Enter');
+    const route = page.getByRole('dialog', { name: '使うルート' });
+    await route.waitFor();
+    await still(page);
+    await page.mouse.click(100, 400);
+    await route.waitFor({ state: 'detached' });
+    same('入れ物の中から開いた入れ物は、後ろを押すと、それだけが閉じて、開いたボタンに焦点が戻る', [await intro.isVisible(), await focused(page), await closes(page)], [true, 'ルートを決める', 0]);
     await page.goto(openAt('stopped'));
     await page.getByRole('dialog').waitFor();
     same('中央の入れ物の文が、読み上げの説明になる', await page.getByRole('dialog').evaluate((el) => document.getElementById(el.getAttribute('aria-describedby'))?.textContent), 'ほかの機能は、ふだんどおり使えます。');
@@ -473,6 +509,42 @@ const CHECKS = {
     await page.goBack();
     await drawer.waitFor({ state: 'detached' });
     same('戻る操作で、面も下の入れ物も閉じる', [await layer.count(), await focused(page)], [0, '面を重ねられる']);
+
+    // 後ろを押しても閉じない入れ物に、面を重ねたとき。
+    await page.goto(openAt('form'));
+    const form = page.getByRole('dialog', { name: '祈願を足す', includeHidden: true });
+    await form.waitFor();
+    await page.getByRole('button', { name: '編成から選ぶ' }).focus();
+    await page.keyboard.press('Enter');
+    const party = page.getByRole('dialog', { name: '使う編成' });
+    await party.waitFor();
+    await still(page);
+    await page.mouse.click(200, 400);
+    await page.waitForTimeout(300);
+    same('閉じない入れ物に面を重ねて、後ろを押すと、どちらも閉じず、焦点が面に残る', [await form.isVisible(), await party.isVisible(), await party.evaluate((el) => el.contains(document.activeElement))], [true, true, true]);
+    same('そのあと Tab を続けても、焦点が面から出ない', await party.evaluate((el) => { el.dataset.watch = ''; }).then(() => tabStays(page, '[data-watch]')));
+
+    // 閉じると知らせるのは、1回だけ（使う側が、履歴を戻しすぎない）。
+    await page.goto(openAt('peek&layer'));
+    await layer.waitFor();
+    await still(page);
+    await page.keyboard.press('Escape');
+    await layer.waitFor({ state: 'detached' });
+    await page.mouse.click(100, 400);
+    await drawer.waitFor({ state: 'detached' });
+    same('面を閉じたあとに、後ろを押すと、1回だけ知らせる', await closes(page), 1);
+    await page.goto(openAt('peek'));
+    await drawer.waitFor();
+    await still(page);
+    same('消えていく途中に、閉じるボタンをもう1度押しても、知らせない', await drawer.getByRole('button', { name: '閉じる' }).evaluate(async (el) => {
+      document.documentElement.style.setProperty('--transition-duration-exit', '3s');
+      const closed = () => document.documentElement.dataset.closes;
+      el.click();
+      while (!el.closest('[data-ending-style]')) await new Promise((r) => requestAnimationFrame(r));
+      const first = closed();
+      el.click();
+      return [el.isConnected, first, closed()];
+    }), [true, '1', '1']);
 
     // 閉じるボタンに焦点があり、名前の札が出ていても、Esc は1回で閉じる。
     for (const [name, box] of [['peek', '聖遺物の詳細'], ['peek&layer', '11月15日の狩り'], ['stopped', 'この機能はメンテナンス中です']]) {
@@ -548,7 +620,7 @@ const CHECKS = {
     await page.waitForTimeout(300);
     same('変換の途中の Esc では、閉じない', await form.isVisible());
     await page.mouse.click(200, 400);
-    same('入力の途中の入れ物は、後ろを押しても閉じない', await form.isVisible());
+    same('入力の途中の入れ物は、後ろを押しても閉じず、焦点が入力の欄に残る', [await form.isVisible(), await form.getByRole('textbox').evaluate((el) => el === document.activeElement)], [true, true]);
     same('後ろの画面は、読み上げから外れる', await page.getByRole('button', { name: '計測の準備' }).count(), 0);
     await page.keyboard.press('Escape');
     await form.waitFor({ state: 'detached' });
@@ -566,7 +638,7 @@ const CHECKS = {
     await still(page);
     await detail.evaluate((el) => el.scrollTo(0, 400));
     await list.getByRole('button', { name: 'Bravo' }).click();
-    same('別の候補を押すと、開いたまま替わる', await detail.getByRole('heading').textContent(), 'Bravo の詳細');
+    same('別の候補を押すと、開いたまま替わる。焦点を、入れ物に奪わない', [await detail.getByRole('heading').textContent(), await focusIn(page, '[role=dialog]')], ['Bravo の詳細', false]);
     await page.waitForFunction(() => document.querySelector('[role=dialog]')?.scrollTop === 0);
     const next = detail.getByRole('button', { name: '次の候補' });
     await next.focus();

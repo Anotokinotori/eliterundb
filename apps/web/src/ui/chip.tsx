@@ -1,4 +1,4 @@
-import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';
+import { type ComponentPropsWithRef, type ReactNode, useLayoutEffect, useRef } from 'react';
 import styles from './chip.module.css';
 import { cx } from './cx.ts';
 import { CheckIcon, CloseIcon, OpenBelowIcon } from './icons.tsx';
@@ -28,20 +28,24 @@ export function Chip({ children, checked, onChange, className, ...rest }: ChipPr
 }
 
 /** 効いている絞り込みの札。押すと外れる。ChipGroup の中に置く（外れた札にあった焦点を、隣の札か、並びに移す）。 */
-export function RemoveChip({ children, onRemove, className, ...rest }: Omit<Rest, 'onClick'> & { children: ReactNode; onRemove: () => void }) {
-  const press = (event: MouseEvent<HTMLButtonElement>) => {
-    const chip = event.currentTarget;
-    const group = chip.closest<HTMLElement>('[role=group]');
-    const all = [...(group?.querySelectorAll<HTMLElement>('button:enabled') ?? [])];
-    const at = all.indexOf(chip);
-    const next = all[at + 1] ?? all[at - 1] ?? group;
-    onRemove();
-    requestAnimationFrame(() => {
-      if (!chip.isConnected && document.activeElement === document.body) next?.focus();
-    });
-  };
+export function RemoveChip({ children, onRemove, className, ...rest }: Omit<Rest, 'onClick' | 'ref'> & { children: ReactNode; onRemove: () => void }) {
+  const self = useRef<HTMLButtonElement>(null);
+  // 外れる直前（まだ並びにあるうち）に、焦点と隣を見る。押してすぐでも、通信のあとで遅れても、同じに働く。
+  useLayoutEffect(() => {
+    const chip = self.current;
+    return () => {
+      if (!chip || document.activeElement !== chip) return;
+      const group = chip.closest<HTMLElement>('[role=group]');
+      const all = [...(group?.querySelectorAll<HTMLElement>('button:enabled') ?? [])];
+      const at = all.indexOf(chip);
+      const others = [...all.slice(at + 1), ...all.slice(0, at).reverse()];
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) (others.find((other) => other.isConnected) ?? group)?.focus();
+      });
+    };
+  }, []);
   return (
-    <button {...rest} type="button" className={cx(styles.chip, styles.more, className)} onClick={press}>
+    <button {...rest} ref={self} type="button" className={cx(styles.chip, styles.more, className)} onClick={() => onRemove()}>
       <span>
         {children}
         <span className="sr-only">{WORDS.remove}</span>

@@ -7,7 +7,7 @@ export type BottomSheetProps = OverlayProps &
     closeWord?: string;
   };
 
-/** 下から出る入れ物。後ろの画面を見せたまま、紹介や案内を出すときに使う（UI-DEC-0011@r2・0052。DK-0094）。 */
+/** 下から出る入れ物（UI-DEC-0011@r2・0052。DK-0094）。1つずつ替わる中身には、contentKey を渡す。 */
 export function BottomSheet(props: BottomSheetProps) {
   return <PageOverlay {...props} className={styles.bottom} backdrop={styles.blur} />;
 }

@@ -484,12 +484,80 @@ function Detail({ who, onNext }: { who: string; onNext: () => void }) {
   );
 }
 
+/** 後ろを押しても閉じない入れ物に、面を重ねる形。 */
+function WishForm({ wish, onWish }: { wish: string; onWish: (wish: string) => void }) {
+  const [party, setParty] = useState(false);
+  return (
+    <>
+      <TextField label="祈願の名前" value={wish} onChange={onWish} />
+      <p className="mt-4 text-sub text-mute">後ろを押しても、閉じません。</p>
+      <Button size="s" tone="quiet" className="mt-4" onClick={() => setParty(true)}>
+        編成から選ぶ
+      </Button>
+      <DrawerLayer open={party} onClose={() => setParty(false)} title="使う編成">
+        <div className="flex flex-col items-start gap-3">
+          <Button tone="quiet">Raiden と Bennett</Button>
+          <Button tone="quiet">Ayaka と Shenhe</Button>
+        </div>
+      </DrawerLayer>
+    </>
+  );
+}
+
+const GUIDES = [
+  { title: '走る道を、先に決める', text: '後ろの画面は、少しぼけて、見えたままです。' },
+  { title: '走って、計る', text: '案内が替わると、頭から見せます。' },
+  { title: '記録を見直す', text: '次を押すと、はじめの案内に戻ります。' },
+];
+
+/** 中身を1つずつ替える形と、入れ物の中から別の入れ物を開く形。 */
+function Intro({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [at, setAt] = useState(0);
+  const [route, setRoute] = useState(false);
+  const guide = GUIDES[at];
+  return (
+    <BottomSheet
+      open={open}
+      onClose={onClose}
+      title="自分の狩り"
+      closeWord="スキップ"
+      contentKey={String(at)}
+      foot={
+        <>
+          <Button tone="ghost" onClick={() => setAt((n) => (n + 1) % GUIDES.length)}>
+            次の案内へ
+          </Button>
+          <Button tone="main" onClick={() => setRoute(true)}>
+            ルートを決める
+          </Button>
+          <Drawer open={route} onClose={() => setRoute(false)} title="使うルート" size="s">
+            <p>この入れ物の後ろを押すと、これだけが閉じます。</p>
+          </Drawer>
+        </>
+      }
+    >
+      <div className="grid items-center gap-6 md:grid-cols-2">
+        <Picture src={ART[at + 1] ?? ''} alt="" ratio="16 / 9" className="rounded-plate" />
+        <div>
+          <h3 className="text-title font-black">{guide?.title}</h3>
+          <p className="mt-2 max-w-read">{guide?.text}</p>
+        </div>
+      </div>
+    </BottomSheet>
+  );
+}
+
 function Overlays() {
   const [open, setOpen] = useOpen();
   const [picked, setPicked] = useState(0);
   const [wish, setWish] = useState('');
   const [other, setOther] = useState(0);
-  const close = () => setOpen(null);
+  const close = () => {
+    // 閉じると知らせた回数。撮る道具が、1回だけかを見る。
+    const { dataset } = document.documentElement;
+    dataset.closes = String(Number(dataset.closes ?? 0) + 1);
+    setOpen(null);
+  };
   const who = PEOPLE[picked] ?? '';
   return (
     <div className="flex flex-col items-start gap-5">
@@ -564,29 +632,9 @@ function Overlays() {
           </>
         }
       >
-        <TextField label="祈願の名前" value={wish} onChange={setWish} />
-        <p className="mt-4 text-sub text-mute">後ろを押しても、閉じません。</p>
+        <WishForm wish={wish} onWish={setWish} />
       </Drawer>
-      <BottomSheet
-        open={open === 'intro'}
-        onClose={close}
-        title="自分の狩り"
-        closeWord="スキップ"
-        foot={
-          <>
-            <Button tone="ghost">次の案内へ</Button>
-            <Button tone="main">ルートを決める</Button>
-          </>
-        }
-      >
-        <div className="grid items-center gap-6 md:grid-cols-2">
-          <Picture src={ART[1] ?? ''} alt="" ratio="16 / 9" className="rounded-plate" />
-          <div>
-            <h3 className="text-title font-black">走る道を、先に決める</h3>
-            <p className="mt-2 max-w-read">後ろの画面は、少しぼけて、見えたままです。</p>
-          </div>
-        </div>
-      </BottomSheet>
+      <Intro open={open === 'intro'} onClose={close} />
       <Modal open={open === 'stopped'} onClose={close} title="この機能はメンテナンス中です" foot={<Button onClick={close}>閉じる</Button>}>
         <p>ほかの機能は、ふだんどおり使えます。</p>
       </Modal>
