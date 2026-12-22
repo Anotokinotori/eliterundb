@@ -1308,6 +1308,219 @@ describe('退会（withdraw・cancelWithdrawal。DK-0082）', () => {
       expect(rig.cloud.routes().at(-1)).toBe(CANCEL);
       expect(tab.runner.status()).toEqual(STOPPED);
     }));
+
+  it('続けて呼んでも、順に行う（予約を置く道が済んでから、取り消す道を呼ぶ。そのときは、もうログインが切れている）', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      const gate = rig.cloud.hold(WITHDRAW);
+      const withdrawing = tab.sync.withdraw();
+      const cancelling = tab.sync.cancelWithdrawal();
+      await rig.settle();
+      expect(gate.reached).toBe(true);
+      expect(rig.cloud.count(CANCEL)).toBe(0);
+      gate.open();
+      expect((await withdrawing).type).toBe('withdrawing');
+      expect(await cancelling).toEqual({ type: 'signed-out' });
+      expect(rig.cloud.routes().slice(-2)).toEqual([WITHDRAW, CANCEL]);
+      expect(rig.cloud.person('account-1').withdrawing).not.toBeNull();
+    }));
+
+  it('取り消す道を待っているあいだに選んだ操作（退会・外す）も、取り消しが済んでから、始まる', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      const gate = rig.cloud.hold(CANCEL);
+      const cancelling = tab.sync.cancelWithdrawal();
+      const unlinking = tab.sync.disconnect();
+      const withdrawing = tab.sync.withdraw();
+      await rig.settle();
+      expect(gate.reached).toBe(true);
+      expect([rig.cloud.count(UNLINK), rig.cloud.count(WITHDRAW)]).toEqual([0, 0]);
+      gate.open();
+      expect(await cancelling).toEqual({ type: 'cancelled', was: false });
+      expect(await unlinking).toEqual({ type: 'unlinked' });
+      expect((await withdrawing).type).toBe('withdrawing');
+      expect(rig.cloud.routes().slice(-3)).toEqual([CANCEL, UNLINK, WITHDRAW]);
+    }));
+
+  describe('取り消す前に出た同期の要求が、まだ飛んでいるとき', () => {
+    const LATE = (): Response => refusedWith('withdrawing');
+    const reserve = (rig: Rig): void => {
+      rig.cloud.person('account-1').withdrawing = { requestedAt: START, dueAt: START + 7 * DAY };
+    };
+    /** 予約があるあいだに、`a` を書いて、その要求が、答えを待っている所。答えは、`answers`（空なら、着いたときの、サーバーの答え）。 */
+    async function flying(rig: Rig, tab: Tab, ...answers: (() => Response)[]): Promise<{ readonly open: () => void }> {
+      reserve(rig);
+      const gate = rig.cloud.hold(SYNC);
+      rig.cloud.answer(SYNC, ...answers);
+      await writeAndWait(rig, tab, 'a');
+      expect(gate.reached).toBe(true);
+      expect(tab.status().sync).toEqual({ state: 'syncing' });
+      return gate;
+    }
+    /** このあとで、また予約が置かれたら、1回の要求で、止まる（始め直しの印が、残っていない）。 */
+    async function stopsAtOnce(rig: Rig, tab: Tab): Promise<void> {
+      reserve(rig);
+      expect(
+        await during(rig, async () => {
+          await writeAndWait(rig, tab, 'z');
+          await rig.advance(DAY);
+        }),
+      ).toEqual([SYNC]);
+      expect(tab.status().sync).toEqual({ state: 'blocked', why: 'withdrawing' });
+    }
+
+    it('その断り（withdrawing）が、取り消した答えのあとに着いても、止まったままにならない：1回だけ始め直して、届く。止まった様子は、出さない', () =>
+      scene(async (rig) => {
+        const tab = await linked(rig);
+        const gate = await flying(rig, tab, LATE);
+        const seen = tab.statuses.length;
+        const routes = await during(rig, async () => {
+          expect(await tab.sync.cancelWithdrawal()).toEqual({ type: 'cancelled', was: true });
+          expect(tab.status().sync).toEqual({ state: 'syncing' });
+          gate.open();
+          await rig.advance();
+        });
+        expect(routes).toEqual([CANCEL, SYNC, SYNC]);
+        expect(tab.status()).toMatchObject({ link: 'on', sync: { state: 'ready' } });
+        expect(tab.statuses.slice(seen).filter((status) => status.sync.state === 'blocked')).toEqual([]);
+        expect(rig.cloud.stored('account-1')).toEqual({ 'note/a': N('a') });
+        await stopsAtOnce(rig, tab);
+      }));
+
+    it('始め直した要求も、断られたら、止まる（余分に出す要求は、1回まで）。そのあとは、時が経っても、出さない', () =>
+      scene(async (rig) => {
+        const tab = await linked(rig);
+        const gate = await flying(rig, tab, LATE, LATE);
+        const routes = await during(rig, async () => {
+          await tab.sync.cancelWithdrawal();
+          gate.open();
+          await rig.advance(DAY);
+        });
+        expect(routes).toEqual([CANCEL, SYNC, SYNC]);
+        expect(tab.status().sync).toEqual({ state: 'blocked', why: 'withdrawing' });
+      }));
+
+    it('断られずに済んだときは、始め直さない', () =>
+      scene(async (rig) => {
+        const tab = await linked(rig);
+        const gate = await flying(rig, tab);
+        expect(
+          await during(rig, async () => {
+            await tab.sync.cancelWithdrawal();
+            gate.open();
+            await rig.advance();
+          }),
+        ).toEqual([CANCEL, SYNC]);
+        expect(tab.status()).toMatchObject({ link: 'on', sync: { state: 'ready' } });
+        await stopsAtOnce(rig, tab);
+      }));
+
+    it('ほかの訳で断られたときも、始め直さない', () =>
+      scene(async (rig) => {
+        const tab = await linked(rig);
+        const gate = await flying(rig, tab, () => refusedWith('signed-out'));
+        expect(
+          await during(rig, async () => {
+            await tab.sync.cancelWithdrawal();
+            gate.open();
+            await rig.advance(DAY);
+          }),
+        ).toEqual([CANCEL, SYNC]);
+        expect(tab.status().sync).toEqual({ state: 'blocked', why: 'signed-out' });
+      }));
+
+    it('計測で止めたら（pause）、飛んでいた要求は、やめる。止めているあいだは、始め直さず、戻したとき（resume）に、続きから届く', () =>
+      scene(async (rig) => {
+        const tab = await linked(rig);
+        const gate = await flying(rig, tab);
+        expect(
+          await during(rig, async () => {
+            await tab.sync.cancelWithdrawal();
+            tab.sync.pause();
+            gate.open();
+            await rig.advance(DAY);
+          }),
+        ).toEqual([CANCEL]);
+        expect(tab.status().sync).toEqual({ state: 'paused' });
+        expect(
+          await during(rig, async () => {
+            tab.sync.resume();
+            await rig.advance();
+          }),
+        ).toEqual([SYNC]);
+        expect(rig.cloud.stored('account-1')).toEqual({ 'note/a': N('a') });
+        await stopsAtOnce(rig, tab);
+      }));
+
+    it('計測で止めているあいだに、取り消したときも、戻してから、届く（止めているあいだは、要求を出さない）', () =>
+      scene(async (rig) => {
+        const tab = await linked(rig);
+        const gate = await flying(rig, tab);
+        tab.sync.pause();
+        gate.open();
+        expect(
+          await during(rig, async () => {
+            await tab.sync.cancelWithdrawal();
+            await rig.advance(DAY);
+          }),
+        ).toEqual([CANCEL]);
+        tab.sync.resume();
+        await rig.advance();
+        expect(rig.cloud.stored('account-1')).toEqual({ 'note/a': N('a') });
+        await stopsAtOnce(rig, tab);
+      }));
+
+    it.each<readonly [name: string, next: (tab: Tab) => Promise<unknown>, routes: string[], link: DeviceSyncStatus['link']]>([
+      ['外す', (tab) => tab.sync.disconnect(), [CANCEL, UNLINK], 'off'],
+      ['サーバーの写しを消す', (tab) => tab.sync.eraseCopy(), [CANCEL, ERASE], 'cut'],
+      [
+        '片付ける',
+        async (tab) => {
+          tab.sync.close();
+        },
+        [CANCEL],
+        'on',
+      ],
+    ])('続けて「%s」を選ぶと、止まったまま（始め直さない）', (_name, next, routes, link) =>
+      scene(async (rig) => {
+        const tab = await linked(rig);
+        const gate = await flying(rig, tab, LATE);
+        expect(
+          await during(rig, async () => {
+            await tab.sync.cancelWithdrawal();
+            await next(tab);
+            gate.open();
+            await rig.advance(DAY);
+          }),
+        ).toEqual(routes);
+        expect(tab.runner.status()).toEqual(STOPPED);
+        expect(tab.status().link).toBe(link);
+      }),
+    );
+
+    it('要求を出したのが、ほかのタブ（持ち主）なら、そのタブは止まり、取り消したタブが、持ち主になって、届ける。余分な要求は、1回', () =>
+      scene(async (rig) => {
+        const storage = rig.storage();
+        const owner = await linked(rig, storage);
+        const here = rig.tab(storage, false);
+        await here.sync.open();
+        await rig.advance();
+        const gate = await flying(rig, owner, LATE);
+        owner.shown = false;
+        here.shown = true;
+        expect(here.status().sync).toEqual({ state: 'standby' });
+        const routes = await during(rig, async () => {
+          expect(await here.sync.cancelWithdrawal()).toEqual({ type: 'cancelled', was: true });
+          gate.open();
+          await rig.advance();
+        });
+        expect(routes).toEqual([CANCEL, SYNC, SYNC]);
+        expect(owner.status().sync).toEqual({ state: 'blocked', why: 'withdrawing' });
+        expect(here.status()).toMatchObject({ link: 'on', sync: { state: 'ready' } });
+        expect(rig.cloud.stored('account-1')).toEqual({ 'note/a': N('a') });
+        await stopsAtOnce(rig, here);
+      }));
+  });
 });
 
 describe('サーバーの写しを消す（eraseCopy・keepCopy）', () => {
@@ -2466,6 +2679,37 @@ describe('回す仕掛けを、にせものに替えて見る（回す仕掛け�
     expect(wake()).toEqual([]);
     clock.set(START + 2 * HALT_RETRY_MS);
     expect(wake()).toEqual(['start']);
+  });
+
+  it('退会を取り消したときの、1回だけの始め直しは、止まった時刻を置かない（また断られた時から、間を数える）。やりとりの最中でないときに取り消したら、次の断りでは、始め直さない', async () => {
+    const clock = new FakeClock(START);
+    const { runner, sync } = bare(new Cloud(clock), clock, new IDBFactory(), new FakeLinkHall());
+    expect(await sync.connect()).toEqual({ type: 'linked' });
+    const calls = (run: () => void): string[] => {
+      runner.calls.length = 0;
+      run();
+      return [...runner.calls];
+    };
+    const refused = (): void => {
+      runner.say({ state: 'blocked', why: 'withdrawing' });
+    };
+    const wake = (): void => {
+      sync.wake();
+    };
+    runner.say({ state: 'syncing' });
+    expect(await sync.cancelWithdrawal()).toEqual({ type: 'cancelled', was: false });
+    expect(calls(refused)).toEqual(['start']);
+    const again = START + 60_000;
+    clock.set(again);
+    expect(calls(refused)).toEqual([]);
+    clock.set(again + HALT_RETRY_MS - 1);
+    expect(calls(wake)).toEqual([]);
+    clock.set(again + HALT_RETRY_MS);
+    expect(calls(wake)).toEqual(['start']);
+
+    runner.say({ state: 'ready', syncedAt: null });
+    expect(await sync.cancelWithdrawal()).toEqual({ type: 'cancelled', was: false });
+    expect(calls(refused)).toEqual([]);
   });
 });
 

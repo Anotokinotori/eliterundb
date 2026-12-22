@@ -44,19 +44,46 @@ async function enter(token: string, mode: EntranceMode = 'approval'): Promise<In
 /** 入室を許可されたアカウントを作り、関所の中に入ったアカウントとして受け取る。 */
 const insiderOf = async (id: string) => enter(await signIn(id));
 
-/** 入れ物の束の代わり。引かれた名前と、渡された番号を、書き留める。 */
-function recording() {
+/** 入れ物の束の代わり。引かれた名前と、呼ばれた口・渡された値を、書き留める。 */
+function noting() {
   const asked: unknown[] = [];
+  const called: unknown[][] = [];
   const stub: UserStoreStub = {
-    sync: async () => ({ ok: false, code: 'bad-request' }),
-    linkDevice: async () => 'full' as const,
-    unlinkDevice: async () => false,
-    listDevices: async () => ({ devices: [], limit: 0, erasing: null, heldSince: null }),
-    eraseCopy: async () => ({ requestedAt: 0, dueAt: 0 }),
-    keepCopy: async () => false,
-    holdSync: async () => 0,
-    releaseSync: async () => false,
-    wipe: async () => undefined,
+    sync: async (...args) => {
+      called.push(['sync', ...args]);
+      return { ok: false, code: 'bad-request' };
+    },
+    linkDevice: async (...args) => {
+      called.push(['link', ...args]);
+      return 'full' as const;
+    },
+    unlinkDevice: async (...args) => {
+      called.push(['unlink', ...args]);
+      return true;
+    },
+    listDevices: async (...args) => {
+      called.push(['list', ...args]);
+      return { devices: [], limit: 7, erasing: null, heldSince: null };
+    },
+    eraseCopy: async (...args) => {
+      called.push(['erase', ...args]);
+      return { requestedAt: 1, dueAt: 2 };
+    },
+    keepCopy: async (...args) => {
+      called.push(['keep', ...args]);
+      return true;
+    },
+    holdSync: async (...args) => {
+      called.push(['hold', ...args]);
+      return 3;
+    },
+    releaseSync: async (...args) => {
+      called.push(['release', ...args]);
+      return true;
+    },
+    wipe: async (...args) => {
+      called.push(['wipe', ...args]);
+    },
   };
   const USER: UserStores = {
     idFromName: (name) => {
@@ -68,8 +95,29 @@ function recording() {
       return stub;
     },
   };
-  return { asked, stub, USER };
+  return { asked, called, USER };
 }
+
+/** 止める切り替えの値と、入れ物に渡す `halted`（本人が、写しを消す予約を取り消すのに通る道の、どれかが止まるか）。 */
+const HALTS: readonly [halt: unknown, halted: boolean][] = [
+  [undefined, false],
+  ['', false],
+  ['off', false],
+  ['later', false],
+  ['admin', false],
+  ['admin health', false],
+  ['site', true],
+  ['all', true],
+  ['sync', true],
+  ['withdrawal', true],
+  ['login', true],
+  ['session', true],
+  ['admin sync', true],
+  ['later login', true],
+  ['nope', true],
+  ['off sync', true],
+  [5, true],
+];
 
 /** 入れ物に渡す本文（受け口が読んだままの、バイト）。 */
 const bytesOf = (value: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(value));
@@ -122,11 +170,38 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
     expect(await epochOf(userStore(env, again))).toBe(first);
   });
 
+  test('どの口も、渡された値で読んだ、止める切り替えを付けて呼ぶ：本人が、写しを消す予約を取り消すのに通る道の、どれかが止まる値なら、halted が true', async () => {
+    const account = await insiderOf('acc-1');
+    const body = new Uint8Array([1, 2]);
+    for (const [halt, halted] of HALTS) {
+      const { called, USER } = noting();
+      const store = userStore({ USER, HALT: halt }, account);
+      expect(await store.sync(body)).toStrictEqual({ ok: false, code: 'bad-request' });
+      expect(await store.linkDevice('device-1')).toBe('full');
+      expect(await store.unlinkDevice('device-2')).toBe(true);
+      expect(await store.listDevices()).toStrictEqual({ devices: [], limit: 7, erasing: null, heldSince: null });
+      expect(await store.eraseCopy()).toStrictEqual({ requestedAt: 1, dueAt: 2 });
+      expect(await store.keepCopy()).toBe(true);
+      const seen: HaltSeen = { halted };
+      expect(called, String(halt)).toStrictEqual([
+        ['sync', body, seen],
+        ['link', 'device-1', seen],
+        ['unlink', 'device-2', seen],
+        ['list', seen],
+        ['erase', seen],
+        ['keep', seen],
+      ]);
+    }
+  });
+
   test('入れ物の名前は、アカウントの番号（入室の欄・ほかの値は、使わない）', async () => {
     const account = await insiderOf('acc-1');
-    const { asked, stub, USER } = recording();
-    expect(userStore({ USER }, account)).toBe(stub);
+    const { asked, called, USER } = noting();
+    const store = userStore({ USER }, account);
     expect(asked).toStrictEqual(['acc-1', { made: 'acc-1' }]);
+    // 返すのは、6つの口だけ（同期を止める・戻す口と、入れ物ごと消す口は、値にも、無い）。引いただけでは、呼ばない。
+    expect(Object.keys(store).sort()).toStrictEqual(['eraseCopy', 'keepCopy', 'linkDevice', 'listDevices', 'sync', 'unlinkDevice']);
+    expect(called).toStrictEqual([]);
     // 本物の束でも、アカウントの番号の名前で引いた入れ物と、同じ。
     expect(await epochOf(userStore(env, account))).toBe(await epochOf(env.USER.get(env.USER.idFromName('acc-1'))));
   });
@@ -197,7 +272,7 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
       ['open', cookieOf(tokens.pending), 204, ['acc-pending', { made: 'acc-pending' }]],
     ];
     for (const [mode, headers, status, expected] of cases) {
-      const { asked, USER } = recording();
+      const { asked, USER } = noting();
       const res = await appFor(mode).request(`${HERE}/store`, { headers }, { DB: db, SESSION_EPOCH: EPOCH, USER });
       const name = `${mode} ${JSON.stringify(Object.keys(headers))} ${status}`;
       expect(res.status, name).toBe(status);
@@ -207,7 +282,7 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
 
   test('ログインの確かめが作った値そのものでなければ、投げて、入れ物を引かない（広げて番号を替えた値は、型でも止まる。型を通る書き方も、動かすと止まる）', async () => {
     const insider = await insiderOf('acc-1');
-    const { asked, stub, USER } = recording();
+    const { asked, USER } = noting();
     // oxlint-disable-next-line typescript/no-misused-spread -- 広げて、番号を替えた値を、わざと作る。
     const swapped = { ...insider, id: 'acc-2' };
     // @ts-expect-error アカウントを広げて、番号を替えた値は、渡せない（ほかの人の番号に、すり替えられない）。
@@ -228,7 +303,7 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
     expect(() => userStore({ USER }, Object.assign(insider, { id: 'acc-2' }))).toThrow(TypeError);
     expect(asked).toStrictEqual([]);
     // 作られた値そのものは、通る。番号は、もとのまま。
-    expect(userStore({ USER }, insider)).toBe(stub);
+    expect(Object.keys(userStore({ USER }, insider))).toHaveLength(6);
     expect(asked).toStrictEqual(['acc-1', { made: 'acc-1' }]);
   });
 
@@ -284,60 +359,6 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
     return checkedAdmin(db, { account: 'acc-admin', discordId: ADMIN_ID, epoch: EPOCH, now });
   }
 
-  /** 入れ物の束の代わり。引かれた名前と、呼ばれた口・渡された値を、書き留める。 */
-  function noting() {
-    const asked: unknown[] = [];
-    const called: unknown[][] = [];
-    const stub: UserStoreStub = {
-      sync: async (...args) => {
-        called.push(['sync', ...args]);
-        return { ok: false, code: 'bad-request' };
-      },
-      linkDevice: async (...args) => {
-        called.push(['link', ...args]);
-        return 'full' as const;
-      },
-      unlinkDevice: async (...args) => {
-        called.push(['unlink', ...args]);
-        return true;
-      },
-      listDevices: async (...args) => {
-        called.push(['list', ...args]);
-        return { devices: [], limit: 7, erasing: null, heldSince: null };
-      },
-      eraseCopy: async (...args) => {
-        called.push(['erase', ...args]);
-        return { requestedAt: 1, dueAt: 2 };
-      },
-      keepCopy: async (...args) => {
-        called.push(['keep', ...args]);
-        return true;
-      },
-      holdSync: async (...args) => {
-        called.push(['hold', ...args]);
-        return 3;
-      },
-      releaseSync: async (...args) => {
-        called.push(['release', ...args]);
-        return true;
-      },
-      wipe: async (...args) => {
-        called.push(['wipe', ...args]);
-      },
-    };
-    const USER: UserStores = {
-      idFromName: (name) => {
-        asked.push(name);
-        return { made: name };
-      },
-      get: (id: unknown) => {
-        asked.push(id);
-        return stub;
-      },
-    };
-    return { asked, called, USER };
-  }
-
   test('入れ物の名前は、渡した、相手のアカウントの番号（管理者の番号では、ない）。返すのは、6つの口だけ（同期の要求・つなぐ口は、無い）', async () => {
     const by = await admin();
     const { asked, called, USER } = noting();
@@ -360,25 +381,9 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
     expect((await userStoreFor(env, by, 'acc-for-2').listDevices()).devices).toStrictEqual([]);
   });
 
-  test('どの口も、渡された値で読んだ、止める切り替えを付けて呼ぶ：予約を取り消す、本人の道が止まる値（all・site・機能 sync・読めない値）なら、halted が true', async () => {
-    const cases: readonly [halt: unknown, halted: boolean][] = [
-      [undefined, false],
-      ['', false],
-      ['off', false],
-      ['later', false],
-      ['admin', false],
-      ['admin login session health', false],
-      ['site', true],
-      ['all', true],
-      ['sync', true],
-      ['admin sync', true],
-      ['later sync', true],
-      ['nope', true],
-      ['off sync', true],
-      [5, true],
-    ];
+  test('どの口も、渡された値で読んだ、止める切り替えを付けて呼ぶ（本人の道と、同じ読み方）', async () => {
     const by = await admin();
-    for (const [halt, halted] of cases) {
+    for (const [halt, halted] of HALTS) {
       const { called, USER } = noting();
       const store = userStoreFor({ USER, HALT: halt }, by, 'acc-1');
       await store.listDevices();
@@ -506,7 +511,7 @@ describe('退会の期限が来た人の入れ物（userStoreOfLeaving。DK-0082
 
   test('その人の番号の入れ物の、消す口だけを返す。ほかの口は、動かしたときの値にも、無い', async () => {
     const leaving = await leavingOf('acc-1');
-    const { asked, USER } = recording();
+    const { asked, USER } = noting();
     const store = userStoreOfLeaving({ USER }, leaving);
     expect(asked).toStrictEqual(['acc-1', { made: 'acc-1' }]);
     expect(Object.keys(store)).toStrictEqual(['wipe']);
@@ -516,7 +521,7 @@ describe('退会の期限が来た人の入れ物（userStoreOfLeaving。DK-0082
 
   test('takeDue が作った値でなければ（番号だけ・写し・本人の道の値）、投げる。入れ物の束に、触らない', async () => {
     const leaving = await leavingOf('acc-1');
-    const { asked, USER } = recording();
+    const { asked, USER } = noting();
     for (const forged of [{ ...leaving }, { id: 'acc-1' }, 'acc-1', null, await insiderOf('acc-2')]) expect(() => userStoreOfLeaving({ USER }, forged as unknown as Leaving)).toThrow('the withdrawal was not taken');
     expect(asked).toStrictEqual([]);
     // @ts-expect-error 番号だけの値は、渡せない。

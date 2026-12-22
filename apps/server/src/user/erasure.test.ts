@@ -495,11 +495,11 @@ describe('入れ物の口（UserStore）：期限が来たら、消す', () => {
   });
 });
 
-describe('入れ物の口（UserStore）：止める切り替え（DK-0065）が、取り消す道を止めているあいだは、消さない', () => {
-  /** 予約を取り消す道が、断られる値（api-devices.test.ts が、道のほうを、同じ値で見る）。 */
-  const STOPPING: readonly unknown[] = ['site', 'all', 'sync', 'ＳＹＮＣ', 'admin sync', 'later sync', 'nope', 'off sync', 7];
-  /** その道が、通る値。 */
-  const RUNNING: readonly unknown[] = [undefined, '', 'off', 'later', 'admin login session health'];
+describe('入れ物の口（UserStore）：止める切り替え（DK-0065）が、本人が取り消すのに通る道の、どれかを止めているあいだは、消さない', () => {
+  /** 取り消すのに通る道の、どれかが、断られる値（api-devices.test.ts が、道のほうを見る）。 */
+  const STOPPING: readonly unknown[] = ['site', 'all', 'sync', 'ＳＹＮＣ', 'admin sync', 'later sync', 'withdrawal', 'login', 'session', 'later, login', 'nope', 'off sync', 7];
+  /** どの道も、通る値。 */
+  const RUNNING: readonly unknown[] = [undefined, '', 'off', 'later', 'admin health'];
 
   test('止まる値のあいだは、期限に鳴っても、消さない。消す時刻を、そこから7日あとへずらして、1時間あとに、また見る。止まらない値では、期限に、消す', async () => {
     for (const value of [...STOPPING, ...RUNNING]) {
@@ -617,7 +617,7 @@ describe('入れ物の口（UserStore）：止める切り替え（DK-0065）が
   });
 });
 
-describe('入れ物の口（UserStore）：呼ぶ側が、止まっているのを見た、と渡したとき（管理者の道。DK-0080）も、消さない', () => {
+describe('入れ物の口（UserStore）：呼ぶ側が、止まっているのを見た、と渡したとき（DK-0080）も、消さない', () => {
   const HALTED: HaltSeen = { halted: true };
   const RUNNING: HaltSeen = { halted: false };
   /** 端末を2つつないで、印を送り、予約を置いた入れ物（入れ物に渡された値は、止まる値でない）。目覚ましは、外しておく。 */
@@ -631,13 +631,15 @@ describe('入れ物の口（UserStore）：呼ぶ側が、止まっているの�
     return { stub, ledger };
   }
 
-  test('期限のあとに、口が呼ばれても、消さない。消す時刻を、そこから7日あとへずらして、1時間あとに、目覚ましを掛ける（一覧・外す・予約を置く）。取り消す口は、取り消せる', async () => {
+  test('期限のあとに、口が呼ばれても、消さない。消す時刻を、そこから7日あとへずらして、1時間あとに、目覚ましを掛ける（一覧・つなぐ・外す・同期の要求・予約を置く）。取り消す口は、取り消せる', async () => {
     const postponed = { requestedAt: T0, dueAt: T0 + 15 * DAY };
     const row = [{ id: 1, requested_at: T0, due_at: T0 + 15 * DAY }];
     const alarm = T0 + 8 * DAY + ERASE_WATCH_MS;
     const calls: readonly [string, (stub: Stub) => Promise<unknown>, unknown, Partial<Awaited<ReturnType<typeof insideOf>>>][] = [
       ['一覧', async (stub) => (await stub.listDevices(HALTED)).erasing, postponed, { groups: 1, devices: 2, erasure: row, alarm }],
+      ['つなぐ', (stub) => stub.linkDevice('device-9', HALTED), 'erasing', { groups: 1, devices: 2, erasure: row, alarm }],
       ['外す', (stub) => stub.unlinkDevice('device-1', HALTED), true, { groups: 1, devices: 1, erasure: row, alarm }],
+      ['同期の要求', (stub) => stub.sync(bytesOf(requestOf(newDeviceMeta('device-1'))), HALTED), UNLINKED, { groups: 1, devices: 2, erasure: row, alarm }],
       // 前の予約のまま（新しい予約に、ならない）。
       ['予約を置く', (stub) => stub.eraseCopy(HALTED), postponed, { groups: 1, devices: 2, erasure: row, alarm }],
       // 取り消せる（消えていないので）。
@@ -691,9 +693,10 @@ describe('入れ物の口（UserStore）：呼ぶ側が、止まっているの�
       expect(await stub.listDevices(seen as HaltSeen), JSON.stringify(seen)).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing: null, heldSince: null });
       expect(await insideOf(stub), JSON.stringify(seen)).toStrictEqual(EMPTY);
     }
-    // 外す・予約を置く・取り消す口も、同じ（期限の来た予約を、先に片付ける）。
+    // 外す・同期の要求・予約を置く・取り消す口も、同じ（期限の来た予約を、先に片付ける）。つなぐ口は、片付けたあと、つなぐ（下）。
     const calls: readonly [string, (stub: Stub) => Promise<unknown>, unknown][] = [
       ['外す', (stub) => stub.unlinkDevice('device-1', RUNNING), false],
+      ['同期の要求', (stub) => stub.sync(bytesOf(requestOf(newDeviceMeta('device-1'))), RUNNING), UNLINKED],
       ['予約を置く', (stub) => stub.eraseCopy(RUNNING), { requestedAt: T0 + ERASE_WAIT_MS, dueAt: T0 + 2 * ERASE_WAIT_MS }],
       ['取り消す', (stub) => stub.keepCopy(RUNNING), false],
     ];
@@ -703,6 +706,10 @@ describe('入れ物の口（UserStore）：呼ぶ側が、止まっているの�
       expect(await call(stub), name).toStrictEqual(answer);
       expect(await insideOf(stub), name).toMatchObject({ ledger: null, groups: 0, devices: 0 });
     }
+    const { stub } = await reserved();
+    now = T0 + ERASE_WAIT_MS;
+    expect(await stub.linkDevice('device-1', RUNNING)).toBe('linked');
+    expect(await insideOf(stub)).toMatchObject({ ledger: null, groups: 0, devices: 1, erasure: [] });
   });
 
   test('どちらかが、止まる値なら、消さない：入れ物に渡された値が、止まる値なら、止まっていない、と渡されても、消さない', async () => {

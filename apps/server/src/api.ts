@@ -146,7 +146,8 @@ export const api = new Hono<{ Bindings: Bindings }>()
   //   消す。`withdrawing` は、置いてある予約（もう置いてあれば、時刻を変えずに、それ）。落ちたら、クッキーは、消さない。
   // - 取り消す：ログインし直して、呼ぶ。`cancelled` は、置いてあって、取り消したか（予約が無ければ・もう消し始めていれば、false）。
   //   止めていても答える範囲を、名乗らない（サイトを止めているあいだは、取り消せない。そのあいだ、時刻で動く処理は、消さずに、
-  //   消す時刻を、後ろへずらす。名乗りを変えたら、account/withdrawal.ts の `CANCELLING_AS` も、同じにする）。
+  //   消す時刻を、後ろへずらす。名乗りを変えたら、account/withdrawal.ts の `CANCELLING_AS` も、同じにする。写しを消す予約〔下〕も、
+  //   それを使う）。
   .post('/withdrawal/request', entry({ feature: 'withdrawal', who: 'signed-in' }), async (c) => {
     const withdrawing = await requestWithdrawal(await shared.open(c.env), c.var.account, Date.now());
     c.header('Set-Cookie', CLEARED_COOKIE);
@@ -316,8 +317,8 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // POST なので、入口が、自分の画面から送られた要求だけを通す。予約の今は、一覧の道の答え（`erasing`）で読む。
   // - 予約を置く：`erasing` は、置いてある予約（選んだ時刻と、消す時刻）。もう置いてあれば、何も変えずに、それを返す。
   // - 取り消す：`kept` は、置いてあって、取り消したか（予約が無ければ・もう消したあとなら、false）。
-  //   この道の名乗りと、入れ物が、消す前に、止める切り替えに名乗るもの（user/stores.ts の `ERASING_AS`）は、同じにする
-  //   （入れ物に渡された値が、この道を断る値のあいだ、入れ物は、消さない）。
+  //   入れ物は、本人が取り消すのに通る道（この道と、ログインし直す道・退会の予約を取り消す道）の、どれかが、止める切り替えで
+  //   止まっているあいだは、消さない。この道の名乗りを変えたら、user/stores.ts の `ERASING_AS` も、同じにする。
   .post('/sync/copy/erase', entry({ feature: 'sync', who: 'member' }), async (c) => c.json({ erasing: await userStore(c.env, c.var.account).eraseCopy() }))
   .post('/sync/copy/keep', entry({ feature: 'sync', who: 'member' }), async (c) => c.json({ kept: await userStore(c.env, c.var.account).keepCopy() }))
   // 無い道（その方法を受けない道も）。入口を通らないので、ここで数える（DK-0066）。入口を通った要求が、だれにも答えられずに、

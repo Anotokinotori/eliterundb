@@ -1,5 +1,5 @@
 import { edit, FIRST_TIMES_ID, newMemoryDevice, outgoing, SYNC_KINDS } from '@eliterundb/sync';
-import { createExecutionContext, createScheduledController, env as workerEnv, runInDurableObject, waitOnExecutionContext } from 'cloudflare:test';
+import { createExecutionContext, createScheduledController, env as workerEnv, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from 'cloudflare:test';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cancelWithdrawal, WITHDRAW_WAIT_MS, WITHDRAWALS_PER_RUN } from './account/withdrawal.ts';
 import entrypoint from './index.ts';
@@ -194,6 +194,32 @@ describe('止める切り替え（DK-0065）', () => {
     }
   });
 
+  test('写しを消す予約（DK-0079）と重なっていて、どちらも期限を過ぎていても、本人が取り消すのに通る道の、どれかが止まっているあいだは、どちらの期限でも、写しは、消えない。解けたあと、両方を取り消すと、写しは、そのまま', async () => {
+    for (const HALT of ['login', 'withdrawal', 'session', 'site']) {
+      const id = await leaver(`both-${HALT}`, -1);
+      const stub = storeOf(id);
+      await stub.eraseCopy();
+      /** 入れ物に渡された値の、止める切り替えを、差し替える。 */
+      const halting = (value: unknown) =>
+        runInDurableObject(stub, (instance) => {
+          const held = instance as unknown as { env: Record<string, unknown> };
+          held.env = { ...held.env, HALT: value };
+        });
+      // 写しの予約も、期限を過ぎた（表を、じかに書き換える）。
+      await runInDurableObject(stub, (_instance, state) => void state.storage.sql.exec(`UPDATE copy_erasure SET due_at = requested_at`));
+      await halting(HALT);
+      expect(await runDurableObjectAlarm(stub), HALT).toBe(true);
+      await runScheduled(watching({ HALT }).env, NOW);
+      expect(await runInDurableObject(stub, (_instance, state) => state.storage.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM sync_groups`).one().n), HALT).toBe(1);
+      await halting(undefined);
+      const account = await readSession(db, await startSession(db, id, EPOCH, NOW), EPOCH, NOW);
+      if (account === null) throw new Error('not signed in');
+      expect(await cancelWithdrawal(db, account), HALT).toBe(true);
+      expect(await stub.keepCopy(), HALT).toBe(true);
+      expect((await stub.listDevices()).devices, HALT).toHaveLength(1);
+    }
+  });
+
   test('消し始めたあとで落ちた分は、止まっているあいだは、そのまま残り、解けたら、片付く', async () => {
     const id = await leaver('begun', -2, NOW - 1);
     await runScheduled(watching({ HALT: 'site' }).env, NOW);
@@ -203,7 +229,7 @@ describe('止める切り替え（DK-0065）', () => {
   });
 });
 
-test('期限の過ぎた、利用を止める行を消す（効いている止めは、残る）。操作の履歴の番号の欄は、長さが決まるまで、空にしない', async () => {
+test('期限の過ぎた、利用を止める行を消す（効いている止めは、残る）。操作の履歴の番号の欄は、残す長さが null のあいだ、空にしない', async () => {
   await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('1', 1, ?), ('2', 1, ?), ('3', 1, NULL)`).bind(NOW, NOW + 1).run();
   await db.prepare(`INSERT INTO admin_log (at, actor, action, account_id, discord_id, ends_at) VALUES (1, 'acc-admin', 'suspend', NULL, '1', 2)`).run();
   await runScheduled(watching().env, NOW);

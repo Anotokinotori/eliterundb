@@ -59,7 +59,7 @@ function watching(rest: Bindings = {}) {
     },
     batch: (statements) => db.batch(statements),
   };
-  const note = (name: string, seen: HaltSeen | undefined) => void called.push(seen === undefined ? name : `${name} halted=${String(seen.halted)}`);
+  const note = (name: string, seen: HaltSeen) => void called.push(`${name} halted=${String(seen.halted)}`);
   const USER: UserStores = {
     idFromName: (name) => {
       asked.push(name);
@@ -68,13 +68,13 @@ function watching(rest: Bindings = {}) {
     get: (id) => {
       const stub = workerEnv.USER.get(id);
       return {
-        sync: (body) => {
-          called.push('sync');
-          return stub.sync(body);
+        sync: (body, seen) => {
+          note('sync', seen);
+          return stub.sync(body, seen);
         },
-        linkDevice: (device) => {
-          called.push(`link ${device}`);
-          return stub.linkDevice(device);
+        linkDevice: (device, seen) => {
+          note(`link ${device}`, seen);
+          return stub.linkDevice(device, seen);
         },
         unlinkDevice: (device, seen) => {
           note(`unlink ${device}`, seen);
@@ -613,12 +613,20 @@ describe('本文の確かめ', () => {
 });
 
 describe('止める切り替え（DK-0065）', () => {
-  /** 予約を取り消す、本人の道は、止まるが、管理者の道は、通る値。 */
-  const HALF = ['site', 'sync', 'site sync', 'later sync'] as const;
+  /** 本人が、予約を取り消すのに通る道の、どれかは、止まるが、管理者の道は、通る値。`keep` は、取り消す道そのものの答え（ログインがある人は、通ることがある）。 */
+  const HALF = [
+    ['site', 503],
+    ['sync', 503],
+    ['site sync', 503],
+    ['later sync', 503],
+    ['login', 200],
+    ['withdrawal', 200],
+    ['session', 200],
+  ] as const;
 
   test.each(HALF)(
     '（%s）管理者の道は、通る。期限が過ぎていても、そこから、入れ物は、消さない（道に渡された値で、止まっているのを見て、入れ物に渡す。入れ物に渡された値が、止まる値でなくても）。消す時刻は、そこから7日あとへ',
-    async (halt) => {
+    async (halt, keep) => {
       const open = watching().env;
       const stopped = watching({ HALT: halt });
       await check(open);
@@ -627,8 +635,8 @@ describe('止める切り替え（DK-0065）', () => {
       const store = storeOf(ids.one);
       // 入れ物に渡された値は、止まる値でない（道に渡された値だけが、止まる値）。
       await halting(store, undefined);
-      // 前提：その値で、本人の、取り消す道は、断られる。
-      expect((await post(stopped.env, tokens.one, OWN_KEEP, {})).status).toBe(503);
+      // 前提：その値での、本人の、取り消す道の答え（予約の無い、もう1人で見る）。
+      expect((await post(stopped.env, tokens.two, OWN_KEEP, {})).status).toBe(keep);
       let due = erasing.dueAt;
       const clock = vi.spyOn(Date, 'now');
       /** 期限を、1ミリ秒過ぎた時刻へ進めて、管理の確かめを、付け直す（確かめは、30 分で切れる）。 */
@@ -692,7 +700,7 @@ describe('止める切り替え（DK-0065）', () => {
     expect(await insideOf(store)).toMatchObject({ ledger: 1, groups: 1, devices: 1 });
   });
 
-  test.each(['later', 'login session health', 'off', ''])('（%s）本人の、取り消す道が、通る値：管理者の道から呼んでも、期限が来ていれば、入れ物は、消す', async (halt) => {
+  test.each(['later', 'health', 'off', ''])('（%s）本人が、取り消すのに通る道が、どれも、通る値：管理者の道から呼んでも、期限が来ていれば、入れ物は、消す', async (halt) => {
     const open = watching().env;
     const passing = watching({ HALT: halt });
     await check(open);

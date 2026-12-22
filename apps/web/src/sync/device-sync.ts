@@ -238,6 +238,11 @@ export class DeviceSync {
   #displaced: Displaced | null = null;
   /** 通されなくなって、止まった時刻（止まっていなければ null）。止まったままのあいだは、変えない。 */
   #haltedAt: number | null = null;
+  /**
+   * 退会の予約を取り消した答えが、やりとりの最中に着いた（`cancelWithdrawal`）。取り消す前に出た要求が、まだ飛んでいて、あとから、
+   * 退会の予約がある、と断られうる。次に、様子が変わるまでだけ、真（`#watch` が、読んで、下ろす）。
+   */
+  #lateRefusal = false;
   #hearing = false;
   #closed = false;
   /** 覚えを読み書きする仕事を、1つずつ、順に行う。 */
@@ -456,6 +461,8 @@ export class DeviceSync {
   /**
    * 本人が、退会の予約を、取り消した（DK-0082）。取り消す道を呼ぶ。本人の操作にだけ、つなぐ。投げない。
    * 道が答えたら（管理者が、先に取り消していたときも）、通されなくなって止まっている仕掛けを、待たずに、始め直す。
+   * やりとりの最中だったら、そのやりとりが、退会の予約がある、と断られて止まったときに、1回だけ、始め直す（取り消す前に出た要求の
+   * 断りが、あとから着く。`#watch`）。また断られたら、止まる。
    */
   async cancelWithdrawal(): Promise<WithdrawalCancelled> {
     return this.#serial(async (): Promise<WithdrawalCancelled> => {
@@ -464,7 +471,11 @@ export class DeviceSync {
       if (reply.type !== 'ok') return troubleOf(reply);
       const was = flagOf(reply.body, 'cancelled');
       if (was === null) return FAILED;
-      if (this.#running() && restartable(this.#runner.status())) this.#runner.start();
+      if (this.#running()) {
+        const sync = this.#runner.status();
+        if (restartable(sync)) this.#runner.start();
+        else this.#lateRefusal = sync.state === 'syncing';
+      }
       return { type: 'cancelled', was };
     });
   }
@@ -650,6 +661,15 @@ export class DeviceSync {
 
   /** 回す仕掛けの様子が、変わった。 */
   #watch(sync: SyncStatus): void {
+    // 退会の予約を取り消したときに飛んでいた要求が、あとから、予約がある、と断られた。もう古い断りなので、始め直す（印は、
+    // 先に下ろすので、1回だけ）。ほかの様子に変わったら（済んだ・計測で止めた・ほかのタブに渡った・外した）、次の要求は、
+    // 取り消したあとに出るので、印は、使わずに下ろす。
+    const late = this.#lateRefusal;
+    this.#lateRefusal = false;
+    if (late && sync.state === 'blocked' && sync.why === 'withdrawing' && this.#running()) {
+      this.#runner.start();
+      return;
+    }
     // 止まった時刻は、止まったときに、置く。止まったままのあいだは、様子が出直しても、置き直さない。
     // 計測で止めているあいだ（`paused`）も、消さない（止めて、戻しただけで、始め直しの間を、数え直さない）。
     if (restartable(sync)) this.#haltedAt ??= this.#clock.now();

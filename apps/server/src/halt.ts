@@ -19,8 +19,8 @@
 // 今あるのは、2つ。
 // - 時刻で動く処理（scheduled.ts。読み方は、account/withdrawal.ts の `cancellingHalted`。DK-0082）。
 // - 利用者ごとの入れ物が、サーバーの写しを消す所（user/user-store.ts。読み方は、user/stores.ts の `erasureHalted`。DK-0079）。
-//   止めているあいだも入れる道（管理者の道）が、その入れ物を呼ぶときは、道に渡された値で読んだ切り替えも、入れ物に渡す
-//   （user/stores.ts の `userStoreFor`。DK-0080）。
+//   道が、その入れ物を呼ぶときは、道に渡された値で読んだ切り替えも、入れ物に渡す（user/stores.ts の `userStore`・`userStoreFor`）。
+// どちらも、本人が、予約を取り消すのに通る道の、どれかが止まっているあいだは、消さない（`haltsAny`）。
 import { API_FEATURES, type ApiFeature } from '@eliterundb/api-contract';
 
 /** 切り替えの値を、読んだもの。 */
@@ -86,4 +86,13 @@ export function haltedAs(
   if (halt.site && declared.open !== 'maintenance') return 'maintenance';
   if (halt.features.includes(declared.feature)) return 'feature-stopped';
   return halt.later && declared.later === true && declared.open === undefined ? 'feature-resting' : null;
+}
+
+/** 道の名乗り（`haltedAs` に渡す形）を、いくつか並べたもの。 */
+export type DeclaredList = readonly Parameters<typeof haltedAs>[1][];
+
+/** 渡された値が、並べた名乗りの、どれかを止める値か。 */
+export function haltsAny(env: { readonly HALT?: unknown } | undefined, list: DeclaredList): boolean {
+  const halt = haltOf(env);
+  return list.some((declared) => haltedAs(halt, declared) !== null);
 }

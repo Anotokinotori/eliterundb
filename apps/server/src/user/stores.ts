@@ -21,14 +21,14 @@
 //     呼ぶ）。ここを通さない書き方と、わざと、守りを越えるコード（上と同じ）。
 //   - 返すのは、管理者が呼べる口だけ（一覧・外す・写しを消す予約を置く・取り消す・同期を止める・戻す）。同期の要求と、
 //     つなぐ口は、返さない。同期を止める・戻す口（DK-0081）は、逆に、本人の道が受け取る型（`OwnStore`）に、無い。
-//   - 呼ぶたびに、呼ぶ側（Worker）に渡された値で読んだ、止める切り替えを、入れ物に渡す（`HaltSeen`）。入れ物は、自分に渡された値と、
-//     どちらかが、予約を取り消す道を止める値なら、消さない（user-store.ts）。
+// - 本人の道も、管理者の道も、呼ぶたびに、呼ぶ側（Worker）に渡された値で読んだ、止める切り替えを、入れ物に渡す（`HaltSeen`）。
+//   入れ物は、それと、自分に渡された値の、どちらかが、本人が予約を取り消すのに通る道の、どれかを止める値なら、消さない（user-store.ts）。
 // - 退会の期限が来た人の入れ物を消す道は、もう1つの、別の関数（`userStoreOfLeaving`。DK-0082）。受けるのは、期限の来た予約に、
 //   消し始めた印を付けた所（account/withdrawal.ts の `takeDue`）が作った値だけ。動かしたときにも、その値そのものか（`isLeaving`）を見て、
 //   違えば、投げる。返すのは、入れ物ごと消す口だけ（ほかの2つの関数が返す型には、この口は、無い）。呼ぶのは、時刻で動く処理
 //   （scheduled.ts）だけ。止める切り替えは、呼ぶ側が、始める前に見る。
-import { isLeaving, type Leaving } from '../account/withdrawal.ts';
-import { haltedAs, haltOf } from '../halt.ts';
+import { CANCELLING_AS, isLeaving, type Leaving } from '../account/withdrawal.ts';
+import { type DeclaredList, haltsAny } from '../halt.ts';
 import { type Admin, isChecked } from '../login/admin.ts';
 import type { Insider } from '../login/admit.ts';
 import { isVerified } from '../login/session.ts';
@@ -60,23 +60,26 @@ export type DeviceListing = { readonly devices: readonly LinkedDevice[]; readonl
 export type LinkOutcome = 'linked' | 'full' | 'erasing';
 
 /**
- * 写しを消す所が、止める切り替えに名乗るもの（DK-0079）。予約を取り消す、本人の道（api.ts の `POST /sync/copy/keep`）の名乗りと、
- * 同じにする（機能 `sync`。止めていても答える範囲も、あとでよい、とも、名乗らない）。渡された値が、その道を断る値のあいだ、
- * 入れ物は、消さない（試験が、道と、入れ物を、値ごとに比べる。api-devices.test.ts）。管理者の道が、取り消せるかは、見ない。
+ * 本人が、写しを消す予約を取り消すのに通る道の、名乗り（DK-0079）：取り消す道（api.ts の `POST /sync/copy/keep`）と、退会の予約を
+ * 取り消すのに通る道（account/withdrawal.ts の `CANCELLING_AS`。ログインし直す道も、ここに入る）。退会の予約がある人は、それを
+ * 先に取り消さないと、取り消す道を通れない。ログインが切れた人は、ログインし直さないと、通れない。どれかが、止める切り替えで
+ * 止まっているあいだは、退会の予約があるか・ログインが切れているかを見ずに、だれの写しも、消さない（試験が、道と、入れ物を、
+ * 値ごとに比べる。api-devices.test.ts）。管理者の道が、取り消せるかは、見ない。
  */
-export const ERASING_AS = { feature: 'sync' } as const;
+export const ERASING_AS: DeclaredList = [{ feature: 'sync' }, ...CANCELLING_AS];
 
 /**
- * 渡された値（Worker に渡された値か、入れ物に渡された値）が、予約を取り消す、本人の道を止める値か
- * （`all`・`site`・機能 `sync`・読めない値。`later` では、止まらない）。入口（entry.ts）と、同じ読み方（halt.ts）で読む。
+ * 渡された値（Worker に渡された値か、入れ物に渡された値）が、本人が写しを消す予約を取り消すのに通る道の、どれかを止める値か
+ * （`all`・`site`・機能 `sync`・`withdrawal`・`login`・`session`・読めない値。`later` では、止まらない）。入口（entry.ts）と、
+ * 同じ読み方（halt.ts）で読む。
  */
 export function erasureHalted(env: { readonly HALT?: unknown } | undefined): boolean {
-  return haltedAs(haltOf(env), ERASING_AS) !== null;
+  return haltsAny(env, ERASING_AS);
 }
 
 /**
  * 入れ物の口を呼ぶ側が、自分に渡された値で読んだ、止める切り替え（DK-0080）。`halted` は、`erasureHalted` の答え。
- * 渡すのは、止めているあいだも入れる道（管理者の道）から呼ぶとき。本人の道は、止まる値のあいだ、入口が、入れ物を引く前に断るので、渡さない。
+ * 本人の道も、渡す：機能 `login` などだけを止めているあいだ、本人の道（機能 `sync`）は、入口を通る。
  */
 export type HaltSeen = { readonly halted: boolean };
 
@@ -85,31 +88,44 @@ export type UserStoreStub = {
   /**
    * 同期の要求を、1つ渡す。`body` は、受け口が読んだままのバイト（JSON の文字の、UTF-8。値にするのは、入れ物）。
    */
-  sync(body: Uint8Array): Promise<SyncReply>;
+  sync(body: Uint8Array, seen: HaltSeen): Promise<SyncReply>;
   /** 端末を、つないだ端末の一覧に足す。 */
-  linkDevice(device: string): Promise<LinkOutcome>;
+  linkDevice(device: string, seen: HaltSeen): Promise<LinkOutcome>;
   /** 端末を、つないだ端末の一覧から外す。一覧にあって、外したら、true。 */
-  unlinkDevice(device: string, seen?: HaltSeen): Promise<boolean>;
+  unlinkDevice(device: string, seen: HaltSeen): Promise<boolean>;
   /** つないだ端末の一覧と、写しを消す予約と、同期を止めた時刻。 */
-  listDevices(seen?: HaltSeen): Promise<DeviceListing>;
+  listDevices(seen: HaltSeen): Promise<DeviceListing>;
   /** 写しを消す予約を置く。もう置いてあれば、何も変えずに、それを返す（DK-0079）。 */
-  eraseCopy(seen?: HaltSeen): Promise<Erasing>;
+  eraseCopy(seen: HaltSeen): Promise<Erasing>;
   /** 写しを消す予約を取り消す。置いてあって、取り消したら、true。無ければ（もう消したあとも）、false（DK-0079）。 */
-  keepCopy(seen?: HaltSeen): Promise<boolean>;
+  keepCopy(seen: HaltSeen): Promise<boolean>;
   /** その人の同期を止めて、止めた時刻を返す。もう止めてあれば、何も変えずに、前の時刻を返す（DK-0081）。 */
-  holdSync(seen?: HaltSeen): Promise<number>;
+  holdSync(seen: HaltSeen): Promise<number>;
   /** 止めた同期を戻す。止めてあって、戻したら、true。止めていなければ、false（DK-0081）。 */
-  releaseSync(seen?: HaltSeen): Promise<boolean>;
+  releaseSync(seen: HaltSeen): Promise<boolean>;
   /** 入れ物ごと消す（表も、表の形の版も、目覚ましも、残さない）。何回呼んでも、同じ（DK-0082）。 */
   wipe(): Promise<void>;
 };
 
 /**
- * 本人の道が、自分の入れ物に、呼べる口。同期を止める・戻す口（本人が、自分で、止めを外す道を、書けないように。DK-0081）と、
- * 入れ物ごと消す口（退会の予約を通らずに、消す道を、書けないように。DK-0082）は、型に出さない。
- * 型だけの守りで、動かしたときの値は、入れ物そのもの。
+ * 本人の道が、自分の入れ物に、呼べる口。どれも、入れ物の同じ名前の口を、呼ぶ側が読んだ、止める切り替えを付けて、呼ぶ。
+ * 同期を止める・戻す口（本人が、自分で、止めを外す道を、書けないように。DK-0081）と、入れ物ごと消す口（退会の予約を通らずに、
+ * 消す道を、書けないように。DK-0082）は、無い。
  */
-export type OwnStore = Omit<UserStoreStub, 'holdSync' | 'releaseSync' | 'wipe'>;
+export type OwnStore = {
+  /** 同期の要求を、1つ渡す（`UserStoreStub` の `sync`）。 */
+  sync(body: Uint8Array): Promise<SyncReply>;
+  /** 端末を、つないだ端末の一覧に足す。 */
+  linkDevice(device: string): Promise<LinkOutcome>;
+  /** 端末を、つないだ端末の一覧から外す。一覧にあって、外したら、true。 */
+  unlinkDevice(device: string): Promise<boolean>;
+  /** つないだ端末の一覧と、写しを消す予約と、同期を止めた時刻。 */
+  listDevices(): Promise<DeviceListing>;
+  /** 写しを消す予約を置く。もう置いてあれば、何も変えずに、それを返す。 */
+  eraseCopy(): Promise<Erasing>;
+  /** 写しを消す予約を取り消す。置いてあって、取り消したら、true。無ければ（もう消したあとも）、false。 */
+  keepCopy(): Promise<boolean>;
+};
 
 /**
  * 管理者が、相手の入れ物に、呼べる口（DK-0080・DK-0081）。どれも、入れ物の同じ名前の口を、呼ぶ側が読んだ、止める切り替えを付けて、呼ぶ。
@@ -143,13 +159,22 @@ export type UserBindings = {
 
 /**
  * そのアカウントの入れ物。ログインの確かめが作って、覚えた値（`isVerified`）でなければ、投げる。縛りが無ければ、
- * 投げる（確かめられないときは、通さない）。
+ * 投げる（確かめられないときは、通さない）。返す口は、どれも、ここで読んだ、止める切り替え（`env` の値）を、入れ物に渡す。
  */
-export function userStore(env: UserBindings | undefined, account: Insider): OwnStore {
+export function userStore(env: (UserBindings & { readonly HALT?: unknown }) | undefined, account: Insider): OwnStore {
   if (!isVerified(account)) throw new Error('account is not verified');
   const stores = env?.USER;
   if (stores === undefined) throw new Error('user stores are not bound');
-  return stores.get(stores.idFromName(account.id) as never);
+  const stub = stores.get(stores.idFromName(account.id) as never);
+  const seen: HaltSeen = { halted: erasureHalted(env) };
+  return {
+    sync: (body) => stub.sync(body, seen),
+    linkDevice: (device) => stub.linkDevice(device, seen),
+    unlinkDevice: (device) => stub.unlinkDevice(device, seen),
+    listDevices: () => stub.listDevices(seen),
+    eraseCopy: () => stub.eraseCopy(seen),
+    keepCopy: () => stub.keepCopy(seen),
+  };
 }
 
 /**

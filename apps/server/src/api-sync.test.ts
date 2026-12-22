@@ -46,17 +46,17 @@ function watching(rest: Bindings = {}) {
     get: (id) => {
       const stub = workerEnv.USER.get(id);
       return {
-        sync: (body) => {
+        sync: (body, seen) => {
           handed.push(body.byteLength);
-          return stub.sync(body);
+          return stub.sync(body, seen);
         },
-        linkDevice: (device) => stub.linkDevice(device),
-        unlinkDevice: (device) => stub.unlinkDevice(device),
-        listDevices: () => stub.listDevices(),
-        eraseCopy: () => stub.eraseCopy(),
-        keepCopy: () => stub.keepCopy(),
-        holdSync: () => stub.holdSync(),
-        releaseSync: () => stub.releaseSync(),
+        linkDevice: (device, seen) => stub.linkDevice(device, seen),
+        unlinkDevice: (device, seen) => stub.unlinkDevice(device, seen),
+        listDevices: (seen) => stub.listDevices(seen),
+        eraseCopy: (seen) => stub.eraseCopy(seen),
+        keepCopy: (seen) => stub.keepCopy(seen),
+        holdSync: (seen) => stub.holdSync(seen),
+        releaseSync: (seen) => stub.releaseSync(seen),
         wipe: () => stub.wipe(),
       };
     },

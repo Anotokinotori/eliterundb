@@ -15,7 +15,7 @@
 //   予約の行が消えるのは、いちばん後ろなので、入れ物だけが残って、だれのものか分からなくなることが、無い。
 // - 残すもの：利用を止める表（`suspensions`）と、管理者の操作の履歴（`admin_log`）は、アカウントを指さないので、残る（DATA-DEC-0018@r3 の2・3）。
 import { rowsOf } from '../admin/log.ts';
-import { type Halt, haltedAs, haltOf } from '../halt.ts';
+import { type DeclaredList, haltsAny } from '../halt.ts';
 import { type Account, isVerified, type Withdrawing } from '../login/session.ts';
 import type { SharedDb } from '../shared/db.ts';
 
@@ -28,9 +28,10 @@ export const WITHDRAWALS_PER_RUN = 10;
 /**
  * 本人が、予約を取り消すのに通る道の、名乗り（ログインは、切ってあるので、ログインし直す道も要る）：取り消す道（api.ts の
  * `POST /withdrawal/cancel`）・Discord でのログインの2つの道・ログインの今。どれかが、止める切り替え（DK-0065）で止まっている
- * あいだは、消さない（試験が、道の名乗りと比べる。api-withdrawal.test.ts）。
+ * あいだは、消さない（試験が、道の名乗りと比べる。api-withdrawal.test.ts）。写しを消す予約（DK-0079）も、これを使う
+ * （user/stores.ts の `ERASING_AS`）。
  */
-export const CANCELLING_AS: readonly Parameters<typeof haltedAs>[1][] = [
+export const CANCELLING_AS: DeclaredList = [
   { feature: 'withdrawal' },
   { feature: 'login', open: 'maintenance' },
   { feature: 'session', open: 'maintenance' },
@@ -38,8 +39,7 @@ export const CANCELLING_AS: readonly Parameters<typeof haltedAs>[1][] = [
 
 /** 渡された値が、本人が予約を取り消す道の、どれかを止める値か。入口（entry.ts）と、同じ読み方（halt.ts）で読む。 */
 export function cancellingHalted(env: { readonly HALT?: unknown } | undefined): boolean {
-  const halt: Halt = haltOf(env);
-  return CANCELLING_AS.some((declared) => haltedAs(halt, declared) !== null);
+  return haltsAny(env, CANCELLING_AS);
 }
 
 const REQUEST = `INSERT INTO withdrawals (account_id, requested_at, due_at, erasing_at) SELECT id, ?2, ?3, NULL FROM accounts WHERE id = ?1 ON CONFLICT (account_id) DO NOTHING`;

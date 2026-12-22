@@ -188,7 +188,7 @@ describe('履歴を読む（listLog）', () => {
 describe('保存期間の過ぎた行の、Discord の番号の欄を、空にする（forgetNumbers。DK-0082）', () => {
   const KEEP = 1000;
 
-  test('長さは、まだ決まっていない（null）。そのあいだは、何も空にしない。共有のデータにも、触らない', async () => {
+  test('長さが null のあいだは（今の値）、何も空にしない。共有のデータにも、触らない', async () => {
     expect(LOG_NUMBER_KEEP_MS).toBeNull();
     await invite(db, BY, ONE.discordId, 1);
     const before = await logged();

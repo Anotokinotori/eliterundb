@@ -1,7 +1,7 @@
 import { API_FEATURES, type ApiFeature } from '@eliterundb/api-contract';
 import { describe, expect, test } from 'vitest';
 import type { Bindings } from './api.ts';
-import { type Halt, HALT_WORDS, haltedAs, haltOf, type Open, readHalt } from './halt.ts';
+import { type Halt, HALT_WORDS, haltedAs, haltOf, haltsAny, type Open, readHalt } from './halt.ts';
 
 // 止める切り替え（DK-0065）。期待は、決めた書き方から、ここで別に書き起こす（本体の式を写さない）。
 
@@ -432,6 +432,28 @@ describe('この道を止めるか（haltedAs）', () => {
       const declared = open === undefined ? { feature: 'health' as const } : { feature: 'health' as const, open };
       expect(haltedAs(readHalt(value), declared), `${String(value)} / ${String(open)}`).toBe(expected);
     }
+  });
+});
+
+describe('並べた名乗りの、どれかを止めるか（haltsAny）', () => {
+  test('どれか1つでも、止まるなら、true（どの位置でも）。どれも、止まらないなら・並びが空なら、false', () => {
+    const list = [{ feature: 'sync' }, { feature: 'login', open: 'maintenance' }, { feature: 'session', open: 'always' }] as const;
+    const cases: readonly [halt: unknown, stops: boolean][] = [
+      ['sync', true],
+      ['login', true],
+      ['session', false],
+      ['site', true],
+      ['all', true],
+      ['nope', true],
+      ['later', false],
+      ['health', false],
+      [undefined, false],
+    ];
+    for (const [HALT, stops] of cases) expect(haltsAny({ HALT }, list), String(HALT)).toBe(stops);
+    // `site` で止まらない名乗りだけなら、止まらない。
+    expect(haltsAny({ HALT: 'site' }, list.slice(1))).toBe(false);
+    expect(haltsAny({ HALT: 'all' }, [])).toBe(false);
+    expect(haltsAny(undefined, list)).toBe(false);
   });
 });
 

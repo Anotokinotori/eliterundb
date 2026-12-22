@@ -54,8 +54,8 @@ const LOG = `SELECT id, at, actor, action, account_id, discord_id, ends_at FROM 
 const LOG_TOTAL = `SELECT COUNT(*) AS total FROM admin_log`;
 
 /**
- * 履歴に入った Discord の番号を、残す長さ（ミリ秒。行の時刻 `at` から数える）。まだ決まっていない（公開の準備で、オーナーが決める。
- * DATA-DEC-0039）ので、null：どの番号も、空にしない。
+ * 履歴に入った Discord の番号を、残す長さ（ミリ秒。行の時刻 `at` から数える。DATA-DEC-0039・DK-0075）。null のあいだは、
+ * どの番号も、空にしない。
  */
 export const LOG_NUMBER_KEEP_MS: number | null = null;
 

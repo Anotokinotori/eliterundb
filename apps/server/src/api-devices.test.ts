@@ -1,4 +1,4 @@
-import { readReply, REFUSALS } from '@eliterundb/api-contract';
+import { API_FEATURES, readReply, REFUSALS } from '@eliterundb/api-contract';
 import { edit, FIRST_TIMES_ID, incoming, type MemoryDevice, newDeviceMeta, newMemoryDevice, outgoing, requestOf, SYNC_KINDS, type SyncRequest, type SyncResponse, syncResponseSchema } from '@eliterundb/sync';
 import { createExecutionContext, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { env as workerEnv } from 'cloudflare:workers';
@@ -6,21 +6,22 @@ import { hc, type InferRequestType, type InferResponseType } from 'hono/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 import { type Api, api, type Bindings } from './api.ts';
 import { entryOf } from './entry.ts';
+import { haltedAs, haltOf } from './halt.ts';
 import { API_HEADERS } from './headers.ts';
 import entrypoint from './index.ts';
 import { SESSION_COOKIE, startSession } from './login/session.ts';
 import { shared, type SharedDb } from './shared/db.ts';
 import { DEVICE_LIMIT } from './user/devices.ts';
 import { ERASE_WAIT_MS } from './user/erasure.ts';
-import type { DeviceListing, UserStores, UserStoreStub } from './user/stores.ts';
+import { type DeviceListing, erasureHalted, type HaltSeen, type UserStores, type UserStoreStub } from './user/stores.ts';
 import type { UserStore } from './user/user-store.ts';
 
 // つないだ端末の道（GET /api/sync/devices・POST /api/sync/devices/link・POST /api/sync/devices/unlink。DK-0077）と、
 // 同期の受け口（POST /api/sync）の、つないだ端末かの確かめと、サーバーの写しを消す予約の道
 // （POST /api/sync/copy/erase・POST /api/sync/copy/keep。DK-0079）を、Worker の入口（index.ts）から呼ぶ。
 // 利用者ごとの入れ物は、試験の実行環境の、本物の Durable Object。共有のデータは、試験の実行環境の D1（手元の入れ物）。
-// 止める切り替え（DK-0065）は、道には、試験が作った縛り（`watching({ HALT })`）で渡す。入れ物には、渡された値を、試験が
-// 差し替えて渡す（`halting`。入れ物は、道の縛りを見ない。載せた先では、どちらも、同じ秘密を読む）。
+// 止める切り替え（DK-0065）は、道には、試験が作った縛り（`watching({ HALT })`）で渡す（道は、それを読んで、入れ物の口にも渡す）。
+// 入れ物に渡された値は、試験が差し替える（`halting`。載せた先では、どちらも、同じ秘密を読む）。
 
 const db: SharedDb = workerEnv.DB;
 const EPOCH = '2026-01-01';
@@ -49,6 +50,8 @@ function watching(rest: Bindings = {}) {
     },
     batch: (statements) => db.batch(statements),
   };
+  /** 呼ばれた口。止まっている、と渡されたときだけ、`halted` を付ける。 */
+  const note = (name: string, seen: HaltSeen) => void called.push(seen.halted ? `${name} halted` : name);
   const USER: UserStores = {
     idFromName: (name) => {
       asked.push(name);
@@ -57,37 +60,37 @@ function watching(rest: Bindings = {}) {
     get: (id) => {
       const stub = workerEnv.USER.get(id);
       return {
-        sync: (body) => {
-          called.push('sync');
-          return stub.sync(body);
+        sync: (body, seen) => {
+          note('sync', seen);
+          return stub.sync(body, seen);
         },
-        linkDevice: (device) => {
-          called.push(`link ${device}`);
-          return stub.linkDevice(device);
+        linkDevice: (device, seen) => {
+          note(`link ${device}`, seen);
+          return stub.linkDevice(device, seen);
         },
-        unlinkDevice: (device) => {
-          called.push(`unlink ${device}`);
-          return stub.unlinkDevice(device);
+        unlinkDevice: (device, seen) => {
+          note(`unlink ${device}`, seen);
+          return stub.unlinkDevice(device, seen);
         },
-        listDevices: () => {
-          called.push('list');
-          return stub.listDevices();
+        listDevices: (seen) => {
+          note('list', seen);
+          return stub.listDevices(seen);
         },
-        eraseCopy: () => {
-          called.push('erase');
-          return stub.eraseCopy();
+        eraseCopy: (seen) => {
+          note('erase', seen);
+          return stub.eraseCopy(seen);
         },
-        keepCopy: () => {
-          called.push('keep');
-          return stub.keepCopy();
+        keepCopy: (seen) => {
+          note('keep', seen);
+          return stub.keepCopy(seen);
         },
-        holdSync: () => {
-          called.push('hold');
-          return stub.holdSync();
+        holdSync: (seen) => {
+          note('hold', seen);
+          return stub.holdSync(seen);
         },
-        releaseSync: () => {
-          called.push('release');
-          return stub.releaseSync();
+        releaseSync: (seen) => {
+          note('release', seen);
+          return stub.releaseSync(seen);
         },
         wipe: () => {
           called.push('wipe');
@@ -539,26 +542,88 @@ describe('サーバーの写しを消す予約（置く・取り消す）', () =
     expect(await insideOf(store)).toStrictEqual({ ...before, erasure: [] });
   });
 
-  test('止める切り替え：入れ物が、期限に消さない値は、予約を取り消す道が、断られる値と、同じ（道が通る値では、期限に、消す）', async () => {
-    const cases: readonly [halt: string, stops: boolean][] = [
-      ['site', true],
-      ['all', true],
-      ['sync', true],
-      ['nope', true],
-      ['off sync', true],
-      ['later sync', true],
-      ['admin sync', true],
-      ['later', false],
-      ['off', false],
-      ['', false],
-      ['admin login session health', false],
+  test.each(['login', 'withdrawal', 'session'])('止める切り替え（%s）：本人の道は、通る。期限が過ぎていても、そこから、写しは、消えない（ログインが切れたら、取り消せないので）。道が、読んだ切り替えを、入れ物に渡す（入れ物に渡された値が、止まる値でなくても）', async (halt) => {
+    const open = watching().env;
+    const half = watching({ HALT: halt });
+    expect(await okOf(await post(open, tokens.one, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true, erasing: false });
+    const sent = await exchange(open, tokens.one, edit(SYNC_KINDS, newMemoryDevice('device-1'), 'firstTimes', FIRST_TIMES_ID, { marks: ['tour.done'] }));
+    const { erasing } = await okOf<Reserved>(await post(open, tokens.one, ERASE, {}));
+    const store = storeOf(ids.one);
+    await halting(store, undefined);
+    const clock = vi.spyOn(Date, 'now');
+    let due = erasing.dueAt;
+    /** 期限を、1ミリ秒過ぎた時刻へ進める。次に見た所で、消す時刻は、そこから7日あとになる。 */
+    const past = () => {
+      clock.mockReturnValue(due + 1);
+      due += 1 + ERASE_WAIT_MS;
+    };
+    const postponed = () => ({ requestedAt: erasing.requestedAt, dueAt: due });
+    const calls: readonly [name: string, ask: () => Promise<Response>, answer: () => unknown][] = [
+      ['list', () => get(half.env, tokens.one, LIST), () => ({ devices: [{ device: 'device-1', linkedAt: expect.any(Number) }], limit: DEVICE_LIMIT, erasing: postponed(), heldSince: null })],
+      ['link device-2', () => post(half.env, tokens.one, LINK, { device: 'device-2' }), () => ({ linked: false, erasing: true })],
+      ['unlink device-9', () => post(half.env, tokens.one, UNLINK, { device: 'device-9' }), () => ({ unlinked: false })],
+      ['erase', () => post(half.env, tokens.one, ERASE, {}), () => ({ erasing: postponed() })],
+    ];
+    for (const [name, call, answer] of calls) {
+      past();
+      half.called.length = 0;
+      expect(await okOf(await call()), name).toStrictEqual(answer());
+      expect(half.called, name).toStrictEqual([`${name} halted`]);
+      expect(await insideOf(store), name).toStrictEqual({ ledger: 1, groups: 1, devices: 1, erasure: [{ id: 1, requested_at: erasing.requestedAt, due_at: due }] });
+    }
+    past();
+    half.called.length = 0;
+    await expectRefused(await post(half.env, tokens.one, SYNC, pull('device-1')), 'unlinked');
+    expect(half.called).toStrictEqual(['sync halted']);
+    expect(await insideOf(store)).toMatchObject({ ledger: 1, groups: 1, devices: 1, erasure: [{ due_at: due }] });
+    // ログインのある本人は、そのあいだも、取り消せる。写しも、つないだ端末も、そのまま。
+    past();
+    expect(await okOf(await post(half.env, tokens.one, KEEP, {}))).toStrictEqual({ kept: true });
+    expect(await insideOf(store)).toStrictEqual({ ledger: 1, groups: 1, devices: 1, erasure: [] });
+    expect((await exchange(half.env, tokens.one, sent.device)).response).toMatchObject({ status: 'ok', cursor: 1 });
+  });
+
+  test('止める切り替え：入れ物が、消さずにずらす値（erasureHalted）は、本人が、写しを消す予約を取り消すのに通る道の、どれかが断る値と、同じ', () => {
+    // 取り消す道と、そこへ来るまでに要りうる道（ログインし直す・退会の予約を取り消す）。
+    const needed = ['POST /api/sync/copy/keep', 'POST /api/login/discord', 'GET /api/login/discord/callback', 'GET /api/session', 'POST /api/withdrawal/cancel'];
+    const entries = needed.map((name) => {
+      const found = api.routes.flatMap((route) => (`${route.method} ${route.path}` === name ? [entryOf(route.handler)] : [])).find((one) => one !== undefined);
+      if (found === undefined) throw new Error(name);
+      return found;
+    });
+    const seen: boolean[] = [];
+    for (const HALT of [undefined, 'off', 'all', 'site', 'later', 'nope', ...API_FEATURES, ...API_FEATURES.map((name) => `later, ${name}`)]) {
+      const halted = entries.some((one) => haltedAs(haltOf({ HALT }), one) !== null);
+      expect(erasureHalted({ HALT }), String(HALT)).toBe(halted);
+      seen.push(halted);
+    }
+    expect(new Set(seen).size).toBe(2);
+  });
+
+  test('止める切り替え：目覚ましは、本人が取り消すのに通る道の、どれかが止まる値のあいだ、期限に消さない（取り消す道そのものが通る値でも）。どれも通る値では、期限に、消す', async () => {
+    const cases: readonly [halt: string, keep: 503 | 200, stops: boolean][] = [
+      ['site', 503, true],
+      ['all', 503, true],
+      ['sync', 503, true],
+      ['nope', 503, true],
+      ['off sync', 503, true],
+      ['later sync', 503, true],
+      ['admin sync', 503, true],
+      ['login', 200, true],
+      ['withdrawal', 200, true],
+      ['session', 200, true],
+      ['admin login session health', 200, true],
+      ['later', 200, false],
+      ['off', 200, false],
+      ['', 200, false],
+      ['admin health', 200, false],
     ];
     const open = watching().env;
     const store = storeOf(ids.one);
-    for (const [halt, stops] of cases) {
+    for (const [halt, keep, stops] of cases) {
       // 道：予約が無いときに呼ぶ（通っても、何も変えない）。
       const res = await post(watching({ HALT: halt }).env, tokens.one, KEEP, {});
-      expect(res.status, halt).toBe(stops ? 503 : 200);
+      expect(res.status, halt).toBe(keep);
       // 入れ物：同じ値を渡して、期限に、目覚ましを鳴らす。
       expect(await okOf(await post(open, tokens.one, LINK, { device: 'device-1' })), halt).toStrictEqual({ linked: true, erasing: false });
       const { erasing } = await okOf<Reserved>(await post(open, tokens.one, ERASE, {}));

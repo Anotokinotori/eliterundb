@@ -16,12 +16,13 @@
 //   予約があるあいだは、口が呼ばれるたびに、目覚ましを、掛け直す（目覚ましが、失われていても、次の呼び出しで、戻る）。
 //   読めない同期の要求は、予約を見ない（片付けも、掛け直しも、しない）。
 // - 止める切り替え（halt.ts。DK-0065）：目覚ましは、道の入口を通らないので、消す所（`#settle`）が、自分で見る。
-//   この入れ物に渡された値（`this.env`）が、予約を取り消す道を止める値なら、期限が来ていても、消さずに、消す時刻を、
-//   そこから `ERASE_WAIT_MS` あとへ、ずらす。見るのは、`#settle` に来たとき（目覚ましが鳴ったとき・口が呼ばれたとき）だけ。
+//   この入れ物に渡された値（`this.env`）が、本人が予約を取り消すのに通る道の、どれかを止める値なら（ログインし直す道も、
+//   数える。stores.ts の `ERASING_AS`）、期限が来ていても、消さずに、消す時刻を、そこから `ERASE_WAIT_MS` あとへ、ずらす。
+//   見るのは、`#settle` に来たとき（目覚ましが鳴ったとき・口が呼ばれたとき）だけ。
 //   そのために、予約があるあいだ、目覚ましを、`ERASE_WATCH_MS` ごとに鳴らす。見に来なかったあいだに、止めて、解いたものは、
 //   知らない（ずらさない）。秘密を変えたあと、動いている入れ物に、新しい値が、いつ渡るかは、実行環境が決める。
-//   止めているあいだも入れる道（管理者の道。DK-0080）は、呼ぶ側（Worker）に渡された値で読んだ切り替えを、口に渡す（`HaltSeen`）。
-//   `#settle` は、それと、この入れ物に渡された値の、どちらかが、取り消す道を止める値なら、消さずに、ずらす。
+//   道から呼ぶときは、本人の道も、管理者の道も、呼ぶ側（Worker）に渡された値で読んだ切り替えを、口に渡す（`HaltSeen`）。
+//   `#settle` は、それと、この入れ物に渡された値の、どちらかが、止まる値なら、消さずに、ずらす。
 // - 同期を止める印（DK-0081）：管理者が置く。印があるあいだ、つないだ端末の、同期の要求を、`sync-held` で断る（同期の台帳も、
 //   まとまりも、読まない・書かない）。ほかの口は、印があっても、同じに動く。期限の来た写しは、印があっても、消す（印は、残る）。
 import { readRequest } from '@eliterundb/sync';
@@ -76,8 +77,9 @@ export class UserStore extends DurableObject<StoreEnv> {
    * 答えを作ったあとで、期限の過ぎた、消した印を掃除する（先に掃除すると、長く離れていた端末が、まだ残っている印を、受け取れない）。
    * 掃除で落ちても、答えは返す（要求の分は、もう、書き終えている。ここで失敗にすると、端末は、入った変更の答えを、受け取れない）。
    * 落ちたことは、別の頭の語で、記録に出す。掃除は、次の要求で、また試す。
+   * `seen` は、呼ぶ側が読んだ、止める切り替え（`#settle`。どの口でも、同じ）。
    */
-  sync(body: Uint8Array): SyncReply {
+  sync(body: Uint8Array, seen?: HaltSeen): SyncReply {
     const now = Date.now();
     let text: string;
     try {
@@ -86,7 +88,7 @@ export class UserStore extends DurableObject<StoreEnv> {
       if (parsed === null) return BAD_REQUEST;
       const request = readRequest(parsed.value);
       if (request === null) return BAD_REQUEST;
-      if (this.#erasing(now) !== null) return UNLINKED;
+      if (this.#erasing(now, seen) !== null) return UNLINKED;
       if (!this.#devices.has(request.device)) return UNLINKED;
       if (this.#hold.since() !== null) return SYNC_HELD;
       text = JSON.stringify(this.#sync.answer(request, now));
@@ -105,12 +107,12 @@ export class UserStore extends DurableObject<StoreEnv> {
   /**
    * 端末を、つないだ端末の一覧に足す（DK-0077）。`device` は、端末の保存の名前（形は、道が、先に確かめる）。
    * 一覧にあれば（もう、あったときも）、`linked`。一覧が、いっぱいで、足せなければ、`full`。同期の中身には、触らない。
-   * 写しを消す予約があれば、一覧を見ずに、`erasing`（足さない。もう一覧にある端末でも。DK-0079）。
+   * 写しを消す予約があれば、一覧を見ずに、`erasing`（足さない。もう一覧にある端末でも。DK-0079）。`seen` は、`sync` と同じ。
    */
-  linkDevice(device: string): LinkOutcome {
+  linkDevice(device: string, seen?: HaltSeen): LinkOutcome {
     return this.#guarded(() => {
       const now = Date.now();
-      if (this.#erasing(now) !== null) return 'erasing';
+      if (this.#erasing(now, seen) !== null) return 'erasing';
       return this.#devices.link(device, now) ? 'linked' : 'full';
     });
   }
@@ -118,7 +120,7 @@ export class UserStore extends DurableObject<StoreEnv> {
   /**
    * 端末を、つないだ端末の一覧から外す（DK-0077）。一覧にあって、外したら、true。同期の中身（サーバーの写し）には、触らない。
    * 外した端末の、次の同期の要求は、`unlinked` で断る。写しを消す予約があっても、外せる。
-   * `seen` は、呼ぶ側が読んだ、止める切り替え（管理者の道だけが、渡す。`#settle`）。
+   * `seen` は、`sync` と同じ。
    */
   unlinkDevice(device: string, seen?: HaltSeen): boolean {
     return this.#guarded(() => {
@@ -129,7 +131,7 @@ export class UserStore extends DurableObject<StoreEnv> {
 
   /**
    * つないだ端末の一覧（つないだ順）と、つないでおける数と、写しを消す予約（無ければ、null）と、同期を止めた時刻（止めていなければ、null）。
-   * `seen` は、`unlinkDevice` と同じ。
+   * `seen` は、`sync` と同じ。
    */
   listDevices(seen?: HaltSeen): DeviceListing {
     return this.#guarded(() => {
@@ -141,7 +143,7 @@ export class UserStore extends DurableObject<StoreEnv> {
   /**
    * 本人が、サーバーの写しを消す、と選んだ（DK-0079。管理者が、相手の予約を置くときも、この口。DK-0080）。予約を置いて、返す。
    * もう置いてあれば、何も変えずに、それを返す（期限を、延ばさない。だれが置いたかは、持たない）。ここでは、消さない
-   * （消すのは、期限が来てから）。目覚ましを、掛ける（`ringAt`）。`seen` は、`unlinkDevice` と同じ。
+   * （消すのは、期限が来てから）。目覚ましを、掛ける（`ringAt`）。`seen` は、`sync` と同じ。
    */
   eraseCopy(seen?: HaltSeen): Erasing {
     return this.#guarded(() => {
@@ -157,7 +159,7 @@ export class UserStore extends DurableObject<StoreEnv> {
   /**
    * 本人が、写しを消す予約を、取り消した（DK-0079。管理者が、相手の予約を取り消すときも、この口。DK-0080）。置いてあって、
    * 取り消したら、true（写しも、一覧も、そのまま。目覚ましも、外す）。だれが置いた予約でも、取り消す。
-   * 予約が無ければ、false（期限が来ていた予約は、ここで片付けて、false。消したものは、戻らない）。`seen` は、`unlinkDevice` と同じ。
+   * 予約が無ければ、false（期限が来ていた予約は、ここで片付けて、false。消したものは、戻らない）。`seen` は、`sync` と同じ。
    */
   keepCopy(seen?: HaltSeen): boolean {
     return this.#guarded(() => {
@@ -171,7 +173,7 @@ export class UserStore extends DurableObject<StoreEnv> {
   /**
    * 管理者が、この人の同期を止めた（DK-0081）。印を置いて、止めた時刻を返す。もう止めてあれば、何も変えずに、前の時刻を返す。
    * 同期の中身にも、つないだ端末の一覧にも、写しを消す予約にも、触らない（期限の来ていた予約は、ほかの口と同じに、先に片付ける）。
-   * 呼ぶのは、管理者の道だけ（stores.ts の `userStoreFor`）。`seen` は、`unlinkDevice` と同じ。
+   * 呼ぶのは、管理者の道だけ（stores.ts の `userStoreFor`）。`seen` は、`sync` と同じ。
    */
   holdSync(seen?: HaltSeen): number {
     return this.#guarded(() => {
@@ -183,7 +185,7 @@ export class UserStore extends DurableObject<StoreEnv> {
 
   /**
    * 管理者が、止めた同期を戻した（DK-0081）。止めてあって、戻したら、true。止めていなければ、false。次の同期の要求から、
-   * つないだ端末は、続きから通る。呼ぶのは、管理者の道だけ。`seen` は、`unlinkDevice` と同じ。
+   * つないだ端末は、続きから通る。呼ぶのは、管理者の道だけ。`seen` は、`sync` と同じ。
    */
   releaseSync(seen?: HaltSeen): boolean {
     return this.#guarded(() => {
@@ -227,10 +229,10 @@ export class UserStore extends DurableObject<StoreEnv> {
   /**
    * 期限の来た予約があれば、写しと、つないだ端末の一覧と、予約を、1回の書き込みで消して、目覚ましを外す。
    * 返すのは、まだ消していない予約（無ければ・いま消したなら、null）。消すのは、ここだけ（目覚ましも、どの口も、ここを通る）。
-   * この入れ物に渡された値が、取り消す道を止める値なら（`#halted`）、期限が来ていても、消さない。消す時刻を、今から
+   * この入れ物に渡された値が、本人が取り消すのに通る道の、どれかを止める値なら（`#halted`）、期限が来ていても、消さない。消す時刻を、今から
    * `ERASE_WAIT_MS` あとより前にならないように、後ろへずらす（期限の前に見たときも。止めが解けてから、取り消せる間を、残すため）。
-   * 呼ぶ側が、止まっているのを見た、と渡したとき（`seen.halted` が true。管理者の道。DK-0080）も、同じに、消さずに、ずらす
-   * （この入れ物に渡された値が、止まる値でなくても）。
+   * 呼ぶ側が、止まっているのを見た、と渡したとき（`seen.halted` が true）も、同じに、消さずに、ずらす
+   * （この入れ物に渡された値が、止まる値でなくても。DK-0080）。
    */
   #settle(now: number, seen?: HaltSeen): Erasing | null {
     const pending = this.#erasure.pending();
@@ -243,8 +245,7 @@ export class UserStore extends DurableObject<StoreEnv> {
   }
 
   /**
-   * この入れ物に渡された値が、予約を取り消す道を止める値か（`all`・`site`・機能 `sync`・読めない値。`later` では、止まらない）。
-   * 入口（entry.ts）と、同じ読み方（halt.ts）で読む。
+   * この入れ物に渡された値が、本人が予約を取り消すのに通る道の、どれかを止める値か（止まる値は、stores.ts の `erasureHalted`）。
    */
   #halted(): boolean {
     return erasureHalted(this.env);
