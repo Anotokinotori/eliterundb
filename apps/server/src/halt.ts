@@ -16,9 +16,11 @@
 // いくつかに当たるときは、この順で、先のもの。
 //
 // 道でない処理（裏で回すもの）は、始める前に、自分で `haltedAs` を呼んで、止まっていれば、休む。
-// 今あるのは、1つ：利用者ごとの入れ物が、サーバーの写しを消す所（user/user-store.ts。読み方は、user/stores.ts の
-// `erasureHalted`。DK-0079）。止めているあいだも入れる道（管理者の道）が、その入れ物を呼ぶときは、道に渡された値で読んだ
-// 切り替えも、入れ物に渡す（user/stores.ts の `userStoreFor`。DK-0080）。
+// 今あるのは、2つ。
+// - 時刻で動く処理（scheduled.ts。読み方は、account/withdrawal.ts の `cancellingHalted`。DK-0082）。
+// - 利用者ごとの入れ物が、サーバーの写しを消す所（user/user-store.ts。読み方は、user/stores.ts の `erasureHalted`。DK-0079）。
+//   止めているあいだも入れる道（管理者の道）が、その入れ物を呼ぶときは、道に渡された値で読んだ切り替えも、入れ物に渡す
+//   （user/stores.ts の `userStoreFor`。DK-0080）。
 import { API_FEATURES, type ApiFeature } from '@eliterundb/api-contract';
 
 /** 切り替えの値を、読んだもの。 */

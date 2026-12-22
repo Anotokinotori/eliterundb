@@ -123,7 +123,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** 管理の道の全部（方法・道・本文）。パスキーの確かめの3つと、管理の操作の19（相手の入れ物に届く6つの、通ったあとは、api-admin-copies.test.ts）。 */
+/** 管理の道の全部（方法・道・本文）。パスキーの確かめの3つと、管理の操作の21（相手の入れ物に届く6つの、通ったあとは、api-admin-copies.test.ts）。 */
 const CHECK_ROUTES: readonly (readonly [string, string, unknown])[] = [
   ['POST', '/api/admin/passkey/challenge', undefined],
   ['POST', '/api/admin/passkey/verify', { id: 'x', clientDataJSON: 'x', authenticatorData: 'x', signature: 'x' }],
@@ -142,6 +142,8 @@ const OPERATION_ROUTES: readonly (readonly [string, string, unknown])[] = [
   ['POST', '/api/admin/suspensions/add', { discordId: '300000000000000002', until: null }],
   ['POST', '/api/admin/suspensions/remove', { discordId: '300000000000000002' }],
   ['POST', '/api/admin/accounts/sign-out', { accountId: 'acc-member' }],
+  ['GET', '/api/admin/withdrawals', undefined],
+  ['POST', '/api/admin/withdrawals/cancel', { accountId: 'acc-member' }],
   ['GET', '/api/admin/log', undefined],
   ['POST', '/api/admin/sync/devices', { accountId: 'acc-member' }],
   ['POST', '/api/admin/sync/devices/unlink', { accountId: 'acc-member', device: 'device-1' }],
@@ -457,10 +459,10 @@ describe('入室を許可する道（/api/admin/applications・members・invitat
       total: 2,
     });
     // 入室の前の人は、中の道に、入れない（確かめの前提）。通すと、その場で、入れる。
-    expect(await (await get('/api/session', env, tokens.pending)).json()).toStrictEqual({ id: 'acc-pending', admitted: false, suspended: false });
+    expect(await (await get('/api/session', env, tokens.pending)).json()).toStrictEqual({ id: 'acc-pending', admitted: false, suspended: false, withdrawing: null });
     expect(await json(await post('/api/admin/applications/grant', env, tokens.admin, { accountId: 'acc-pending' }))).toStrictEqual({ granted: true });
     expect(await json(await post('/api/admin/applications/grant', env, tokens.admin, { accountId: 'acc-pending' }))).toStrictEqual({ granted: false });
-    expect(await (await get('/api/session', env, tokens.pending)).json()).toStrictEqual({ id: 'acc-pending', admitted: true, suspended: false });
+    expect(await (await get('/api/session', env, tokens.pending)).json()).toStrictEqual({ id: 'acc-pending', admitted: true, suspended: false, withdrawing: null });
     // 管理者は、自分の申請も、同じ道で、断れる・通せる。
     expect(await json(await post('/api/admin/applications/refuse', env, tokens.admin, { accountId: 'acc-admin' }))).toStrictEqual({ refused: true });
     expect(await json(await post('/api/admin/applications/refuse', env, tokens.admin, { accountId: 'acc-admin' }))).toStrictEqual({ refused: false });
@@ -476,7 +478,7 @@ describe('入室を許可する道（/api/admin/applications・members・invitat
     expect(await json(await post('/api/admin/members/revoke', env, tokens.admin, { accountId: 'acc-member' }))).toStrictEqual({ revoked: true });
     expect(await json(await post('/api/admin/members/revoke', env, tokens.admin, { accountId: 'acc-member' }))).toStrictEqual({ revoked: false });
     // 取り消された人のログインは、続く（入室の前に、戻るだけ）。
-    expect(await (await get('/api/session', env, tokens.member)).json()).toStrictEqual({ id: 'acc-member', admitted: false, suspended: false });
+    expect(await (await get('/api/session', env, tokens.member)).json()).toStrictEqual({ id: 'acc-member', admitted: false, suspended: false, withdrawing: null });
     // どの要求も、admin で、1点ずつ（ログインの今の道のほか）。
     expect(points.filter((p) => p.indexes[0] === 'admin').every((p) => p.blobs[0] === 'ok' && p.blobs[1] === '200')).toBe(true);
   }, D1_HEAVY_MS);
@@ -546,13 +548,13 @@ describe('措置の道と、履歴の道（/api/admin/suspensions・accounts/sig
     // 期限の過ぎた行は、一覧に、出ない（道が、今の時刻で見る）。
     await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('300000000000000005', 1, 2)`).run();
     expect(await json(await get('/api/admin/suspensions', env, tokens.admin))).toStrictEqual({ suspensions: [], total: 0 });
-    expect(await json(await get('/api/session', env, tokens.member))).toStrictEqual({ id: 'acc-member', admitted: true, suspended: false });
+    expect(await json(await get('/api/session', env, tokens.member))).toStrictEqual({ id: 'acc-member', admitted: true, suspended: false, withdrawing: null });
     const until = Date.now() + 3_600_000;
     expect(await json(await post('/api/admin/suspensions/add', env, tokens.admin, { discordId: MEMBER_ID, until }))).toStrictEqual({ suspended: true });
     expect(await json(await post('/api/admin/suspensions/add', env, tokens.admin, { discordId: '300000000000000008', until: null }))).toStrictEqual({ suspended: true });
     // 止められた人のログインは、続く（ログインの今は、読める）。入室の欄も、そのまま。
-    expect(await json(await get('/api/session', env, tokens.member))).toStrictEqual({ id: 'acc-member', admitted: true, suspended: true });
-    expect(await json(await get('/api/session', env, tokens.pending))).toStrictEqual({ id: 'acc-pending', admitted: false, suspended: false });
+    expect(await json(await get('/api/session', env, tokens.member))).toStrictEqual({ id: 'acc-member', admitted: true, suspended: true, withdrawing: null });
+    expect(await json(await get('/api/session', env, tokens.pending))).toStrictEqual({ id: 'acc-pending', admitted: false, suspended: false, withdrawing: null });
     expect(await json(await get('/api/admin/suspensions', env, tokens.admin))).toStrictEqual({
       suspensions: [
         { discordId: MEMBER_ID, suspendedAt: expect.any(Number), endsAt: until, accountId: 'acc-member' },
@@ -565,7 +567,7 @@ describe('措置の道と、履歴の道（/api/admin/suspensions・accounts/sig
     expect((await suspensions()).find((row) => row.discord_id === MEMBER_ID)?.ends_at).toBe(until);
     expect(await json(await post('/api/admin/suspensions/remove', env, tokens.admin, { discordId: MEMBER_ID }))).toStrictEqual({ lifted: true });
     expect(await json(await post('/api/admin/suspensions/remove', env, tokens.admin, { discordId: MEMBER_ID }))).toStrictEqual({ lifted: false });
-    expect(await json(await get('/api/session', env, tokens.member))).toStrictEqual({ id: 'acc-member', admitted: true, suspended: false });
+    expect(await json(await get('/api/session', env, tokens.member))).toStrictEqual({ id: 'acc-member', admitted: true, suspended: false, withdrawing: null });
     expect(await json(await get('/api/admin/log', env, tokens.admin))).toStrictEqual({
       entries: [
         { id: expect.any(Number), at: expect.any(Number), actor: 'acc-admin', action: 'lift', accountId: null, discordId: MEMBER_ID, endsAt: null },
@@ -632,13 +634,13 @@ describe('措置の道と、履歴の道（/api/admin/suspensions・accounts/sig
     const { env } = watching();
     await check(env, tokens.admin);
     expect(await json(await post('/api/admin/suspensions/add', env, tokens.admin, { discordId: ADMIN_ID, until: null }))).toStrictEqual({ suspended: true });
-    expect(await json(await get('/api/session', env, tokens.admin))).toStrictEqual({ id: 'acc-admin', admitted: false, suspended: true });
+    expect(await json(await get('/api/session', env, tokens.admin))).toStrictEqual({ id: 'acc-admin', admitted: false, suspended: true, withdrawing: null });
     expect((await get('/api/admin/suspensions', env, tokens.admin)).status).toBe(200);
     // 確かめ直しも、できる。
     await post('/api/admin/leave', env, tokens.admin);
     await check(env, tokens.admin, made.two);
     expect(await json(await post('/api/admin/suspensions/remove', env, tokens.admin, { discordId: ADMIN_ID }))).toStrictEqual({ lifted: true });
-    expect(await json(await get('/api/session', env, tokens.admin))).toStrictEqual({ id: 'acc-admin', admitted: false, suspended: false });
+    expect(await json(await get('/api/session', env, tokens.admin))).toStrictEqual({ id: 'acc-admin', admitted: false, suspended: false, withdrawing: null });
   });
 
   test('本文が、決めた形でなければ、bad-request（400）。共有のデータを、変えない（期限の欄を、省いた本文も、受けない）', async () => {
@@ -706,7 +708,7 @@ describe('措置の道と、履歴の道（/api/admin/suspensions・accounts/sig
     // 前からアカウントのある人（入室を許可された人）は、ログインできて、止めが、ログインの今に出る。
     const member = await signIn({ id: MEMBER_ID, username: 'runner.two', discriminator: '0' });
     expect(member.location).toBe(`${HERE}/?login=signed-in`);
-    expect(await (await get('/api/session', env, member.token ?? '')).json()).toStrictEqual({ id: 'acc-member', admitted: true, suspended: true });
+    expect(await (await get('/api/session', env, member.token ?? '')).json()).toStrictEqual({ id: 'acc-member', admitted: true, suspended: true, withdrawing: null });
     // 外せば、初めての人も、アカウントが出来る。
     await post('/api/admin/suspensions/remove', env, tokens.admin, { discordId: '300000000000000007' });
     expect((await signIn({ id: '300000000000000007', username: 'guest.seven', discriminator: '0' })).location).toBe(`${HERE}/?login=signed-in`);
@@ -804,7 +806,7 @@ describe('入口から、通しで（Discord でのログイン → 申請 → �
       ['300000000000000007', 'guest.seven'],
     ]);
     for (const one of listed.applications) expect(await (await post('/api/admin/applications/grant', env, owner, { accountId: one.accountId })).json()).toStrictEqual({ granted: true });
-    expect(await (await get('/api/session', env, owner)).json()).toStrictEqual({ id: me.id, admitted: true, suspended: false });
+    expect(await (await get('/api/session', env, owner)).json()).toStrictEqual({ id: me.id, admitted: true, suspended: false, withdrawing: null });
     expect(await (await get('/api/session', env, guest)).json()).toMatchObject({ admitted: true, suspended: false });
     // Discord のユーザー名は、共有のデータに、残っていない。
     expect((await db.prepare(`SELECT COUNT(*) AS n FROM applications`).first<{ n: number }>())?.n).toBe(0);

@@ -397,7 +397,7 @@ describe('止める切り替え（DK-0065）', () => {
     expect(await (await call('/api/plain', {})).json()).toStrictEqual({ ran: true });
   });
 
-  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、maintenance の27（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
+  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、maintenance の29（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
     const declared = api.routes.flatMap((route) => {
       const found = entryOf(route.handler);
       return found === undefined ? [] : [{ route: `${route.method} ${route.path}`, open: found.open }];
@@ -427,6 +427,9 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/admin/suspensions/add maintenance',
       'POST /api/admin/suspensions/remove maintenance',
       'POST /api/admin/accounts/sign-out maintenance',
+      // 退会の予約の一覧と、取り消し（DK-0082）も、同じ。本人の、退会の道は、名乗らない（止めているあいだは、消さずに、ずらす）。
+      'GET /api/admin/withdrawals maintenance',
+      'POST /api/admin/withdrawals/cancel maintenance',
       'GET /api/admin/log maintenance',
       // 相手の、つないだ端末と、写しを消す予約を扱う道（DK-0080）も、同じ。
       'POST /api/admin/sync/devices maintenance',
@@ -451,6 +454,9 @@ describe('止める切り替え（DK-0065）', () => {
       'GET /api/health/data anyone',
       'GET /api/session signed-in',
       'POST /api/session/sign-out anyone',
+      // 退会の予約を、置く・取り消す（DK-0082）のは、ログインしている人（入室の前でも・止められていても・予約があっても）。
+      'POST /api/withdrawal/request signed-in',
+      'POST /api/withdrawal/cancel signed-in',
       'POST /api/login/key anyone',
       'POST /api/login/discord anyone',
       'GET /api/login/discord/callback anyone',
@@ -471,6 +477,9 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/admin/suspensions/add admin',
       'POST /api/admin/suspensions/remove admin',
       'POST /api/admin/accounts/sign-out admin',
+      // 退会の予約の一覧と、取り消し（DK-0082）。
+      'GET /api/admin/withdrawals admin',
+      'POST /api/admin/withdrawals/cancel admin',
       'GET /api/admin/log admin',
       // 相手の、つないだ端末と、写しを消す予約を扱う道（DK-0080）。相手の入れ物に届くのは、管理者として通した道だけ。
       'POST /api/admin/sync/devices admin',
@@ -503,7 +512,7 @@ describe('止める切り替え（DK-0065）', () => {
       expect(found.who === 'admin' || found.who === 'admin-login', name).toBe(under);
       if (under) seen++;
     }
-    expect(seen).toBe(22);
+    expect(seen).toBe(24);
   });
 
   test('ほかのサイトから移ってくる、と名乗る道（from。DK-0071）は、Discord からの戻りの道だけ（足したら、ここで見える）', () => {
@@ -1026,8 +1035,8 @@ describe('ログインの今と、ログアウト（/api/session。DK-0069）', 
   describe('GET /api/session', () => {
     test('ログインしていれば、自分のアカウントの番号と、入室を許可されているか、だけ。決めたヘッダーが付く', async () => {
       for (const [token, body] of [
-        [tokens.pending, { id: 'acc-pending', admitted: false, suspended: false }],
-        [tokens.admitted, { id: 'acc-admitted', admitted: true, suspended: false }],
+        [tokens.pending, { id: 'acc-pending', admitted: false, suspended: false, withdrawing: null }],
+        [tokens.admitted, { id: 'acc-admitted', admitted: true, suspended: false, withdrawing: null }],
       ] as const) {
         const { points, env } = watching();
         const res = await call('/api/session', env, { headers: cookieOf(token) });
@@ -1060,9 +1069,9 @@ describe('ログインの今と、ログアウト（/api/session。DK-0069）', 
 
     test('止める切り替え：サイトを止めていても、答える。all・機能の名前（session）・読めない値では、断る。health を止めても、止まらない', async () => {
       const cases: readonly [string, number, unknown][] = [
-        ['site', 200, { id: 'acc-admitted', admitted: true, suspended: false }],
-        ['later', 200, { id: 'acc-admitted', admitted: true, suspended: false }],
-        ['health', 200, { id: 'acc-admitted', admitted: true, suspended: false }],
+        ['site', 200, { id: 'acc-admitted', admitted: true, suspended: false, withdrawing: null }],
+        ['later', 200, { id: 'acc-admitted', admitted: true, suspended: false, withdrawing: null }],
+        ['health', 200, { id: 'acc-admitted', admitted: true, suspended: false, withdrawing: null }],
         ['all', 503, { error: 'maintenance' }],
         ['session', 503, { error: 'feature-stopped' }],
         ['site session', 503, { error: 'feature-stopped' }],
@@ -1212,9 +1221,9 @@ describe('ログインの今と、ログアウト（/api/session。DK-0069）', 
     });
   });
 
-  test('画面の窓口に見える型：ログインの今は、番号と、入室の欄。ログアウトは、空の入れ物（落ちたときの断りは、型に出ない）', () => {
+  test('画面の窓口に見える型：ログインの今は、番号と、入室の欄と、止めの欄と、退会の予約。ログアウトは、空の入れ物（落ちたときの断りは、型に出ない）', () => {
     const client = hc<typeof api>('http://localhost');
-    expectTypeOf<InferResponseType<typeof client.api.session.$get>>().toEqualTypeOf<{ id: string; admitted: boolean; suspended: boolean }>();
+    expectTypeOf<InferResponseType<typeof client.api.session.$get>>().toEqualTypeOf<{ id: string; admitted: boolean; suspended: boolean; withdrawing: { readonly requestedAt: number; readonly dueAt: number } | null }>();
     // oxlint-disable-next-line typescript/no-empty-object-type -- 空の入れ物の型を、そのまま比べる。
     expectTypeOf<InferResponseType<(typeof client.api.session)['sign-out']['$post']>>().toEqualTypeOf<{}>();
   });

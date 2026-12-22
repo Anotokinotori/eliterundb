@@ -3,13 +3,14 @@ import { newDeviceMeta, requestOf, syncResponseSchema } from '@eliterundb/sync';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { Hono } from 'hono';
 import { afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
+import { type Leaving, takeDue } from '../account/withdrawal.ts';
 import { entry, type EntryBindings, entryFor } from '../entry.ts';
 import { type Admin, type AdminLogin, adminOf } from '../login/admin.ts';
 import type { Insider } from '../login/admit.ts';
 import { checkedAdmin, checkedLogin, FAKE_PASSKEYS } from '../login/fake-admin.ts';
 import { type Account, readAdminSession, readSession, SESSION_COOKIE, startSession } from '../login/session.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
-import { type AdminStore, type HaltSeen, type OwnStore, type UserBindings, userStore, userStoreFor, type UserStores, type UserStoreStub } from './stores.ts';
+import { type AdminStore, type HaltSeen, type LeavingStore, type OwnStore, type UserBindings, userStore, userStoreFor, userStoreOfLeaving, type UserStores, type UserStoreStub } from './stores.ts';
 
 // 利用者ごとの入れ物への道（DK-0070）と、管理者が、相手の入れ物を引く道（DK-0080）。入れ物は、試験の実行環境の、本物の Durable Object。
 
@@ -55,6 +56,7 @@ function recording() {
     keepCopy: async () => false,
     holdSync: async () => 0,
     releaseSync: async () => false,
+    wipe: async () => undefined,
   };
   const USER: UserStores = {
     idFromName: (name) => {
@@ -217,7 +219,7 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
     // ここから下は、型の確かめを通る書き方。動かしたときに、止まる。
     expect(() => userStore({ USER }, Object.assign(structuredClone(insider), { id: 'acc-2' }))).toThrow('account is not verified');
     expect(() => userStore({ USER }, structuredClone(insider))).toThrow('account is not verified');
-    expect(() => userStore({ USER }, { id: 'acc-2', admitted: true, suspended: false } as Insider)).toThrow('account is not verified');
+    expect(() => userStore({ USER }, { id: 'acc-2', admitted: true, suspended: false, withdrawing: null } as Insider)).toThrow('account is not verified');
     expect(() => userStore({ USER }, Object.create(insider, { id: { value: 'acc-2', enumerable: true } }) as Insider)).toThrow('account is not verified');
     // 作られた値から、クラスをたどって、別の番号で、作り直した値。
     const Remade = insider.constructor as new (id: string, admitted: boolean) => Insider;
@@ -236,11 +238,11 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
     // @ts-expect-error 番号だけ（文字）は、渡せない。
     expect(() => userStore({}, 'acc-1')).toThrow();
     // @ts-expect-error 確かめた印の無い値は、渡せない。
-    expect(() => userStore({}, { id: 'acc-1', admitted: true, suspended: false })).toThrow();
+    expect(() => userStore({}, { id: 'acc-1', admitted: true, suspended: false, withdrawing: null })).toThrow();
     // ログインを確かめただけのアカウント（入口が、中に通していない）は、入室を許可されていても、渡せない。
     const verified: Account | null = await readSession(db, await signIn('acc-1'), EPOCH, Date.now());
     if (verified === null) throw new Error('unexpected');
-    expect(verified).toEqual({ id: 'acc-1', admitted: true, suspended: false });
+    expect(verified).toEqual({ id: 'acc-1', admitted: true, suspended: false, withdrawing: null });
     // @ts-expect-error 関所の中に入った印が無い。
     expect(() => userStore({}, verified)).toThrow('user stores are not bound');
   });
@@ -318,6 +320,9 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
       releaseSync: async (...args) => {
         called.push(['release', ...args]);
         return true;
+      },
+      wipe: async (...args) => {
+        called.push(['wipe', ...args]);
       },
     };
     const USER: UserStores = {
@@ -455,9 +460,9 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
     expectTypeOf(userStoreFor).parameter(1).toEqualTypeOf<Admin>();
     expectTypeOf(userStoreFor).returns.toEqualTypeOf<AdminStore>();
     expectTypeOf<keyof AdminStore>().toEqualTypeOf<'listDevices' | 'unlinkDevice' | 'eraseCopy' | 'keepCopy' | 'holdSync' | 'releaseSync'>();
-    // 逆に、本人の道が受け取る型には、同期を止める・戻す口が、無い（DK-0081）。ほかの口は、全部ある。
+    // 逆に、本人の道が受け取る型には、同期を止める・戻す口（DK-0081）と、入れ物ごと消す口（DK-0082）が、無い。ほかの口は、全部ある。
     expectTypeOf(userStore).returns.toEqualTypeOf<OwnStore>();
-    expectTypeOf<Exclude<keyof UserStoreStub, keyof OwnStore>>().toEqualTypeOf<'holdSync' | 'releaseSync'>();
+    expectTypeOf<Exclude<keyof UserStoreStub, keyof OwnStore>>().toEqualTypeOf<'holdSync' | 'releaseSync' | 'wipe'>();
     // @ts-expect-error アカウントの番号だけ（文字）は、管理者の印として、渡せない。
     expect(() => userStoreFor({}, 'acc-admin', 'acc-1')).toThrow('admin is not checked');
     // @ts-expect-error パスキーの確かめの前の管理者は、渡せない。
@@ -486,5 +491,49 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
         return c.body(null);
       });
     expect(routes.routes.map((route) => route.path)).toStrictEqual(['/admin', '/admin', '/admin-login', '/admin-login', '/member', '/member']);
+  });
+});
+
+describe('退会の期限が来た人の入れ物（userStoreOfLeaving。DK-0082）', () => {
+  /** 期限の来た予約を置いて、消し始めた人として、受け取る。 */
+  async function leavingOf(id: string): Promise<Leaving> {
+    await signIn(id);
+    await db.prepare(`INSERT INTO withdrawals (account_id, requested_at, due_at, erasing_at) VALUES (?, 1, 2, NULL)`).bind(id).run();
+    const [leaving] = await takeDue(db, 3);
+    if (leaving === undefined) throw new Error('nothing was taken');
+    return leaving;
+  }
+
+  test('その人の番号の入れ物の、消す口だけを返す。ほかの口は、動かしたときの値にも、無い', async () => {
+    const leaving = await leavingOf('acc-1');
+    const { asked, USER } = recording();
+    const store = userStoreOfLeaving({ USER }, leaving);
+    expect(asked).toStrictEqual(['acc-1', { made: 'acc-1' }]);
+    expect(Object.keys(store)).toStrictEqual(['wipe']);
+    expectTypeOf(store).toEqualTypeOf<LeavingStore>();
+    expectTypeOf<keyof LeavingStore>().toEqualTypeOf<'wipe'>();
+  });
+
+  test('takeDue が作った値でなければ（番号だけ・写し・本人の道の値）、投げる。入れ物の束に、触らない', async () => {
+    const leaving = await leavingOf('acc-1');
+    const { asked, USER } = recording();
+    for (const forged of [{ ...leaving }, { id: 'acc-1' }, 'acc-1', null, await insiderOf('acc-2')]) expect(() => userStoreOfLeaving({ USER }, forged as unknown as Leaving)).toThrow('the withdrawal was not taken');
+    expect(asked).toStrictEqual([]);
+    // @ts-expect-error 番号だけの値は、渡せない。
+    expect(() => userStoreOfLeaving({ USER }, { id: 'acc-1' })).toThrow('the withdrawal was not taken');
+    expect(() => userStoreOfLeaving({}, leaving)).toThrow('user stores are not bound');
+    expect(() => userStoreOfLeaving(undefined, leaving)).toThrow('user stores are not bound');
+  });
+
+  test('消すのは、その人の入れ物だけ', async () => {
+    const [one, two] = [await insiderOf('acc-one'), await insiderOf('acc-two')];
+    const [first, second] = [await epochOf(userStore(env, one)), await epochOf(userStore(env, two))];
+    await db.prepare(`INSERT INTO withdrawals (account_id, requested_at, due_at, erasing_at) VALUES ('acc-one', 1, 2, NULL)`).run();
+    const [leaving] = await takeDue(db, 3);
+    if (leaving === undefined) throw new Error('nothing was taken');
+    await userStoreOfLeaving(env, leaving).wipe();
+    expect(await epochOf(userStore(env, two))).toBe(second);
+    // 消した入れ物は、空から（同期の世代も、新しい）。
+    expect(await epochOf(userStore(env, one))).not.toBe(first);
   });
 });

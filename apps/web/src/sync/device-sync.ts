@@ -8,9 +8,11 @@
 // - この端末を外す（`disconnect`）：回す仕掛けを止める → 外す道を呼ぶ → 覚える。端末の中身は、消さない。
 // - サーバーに、つながれていない、と断られたら（回す仕掛けの `unlinked`。外された・サーバーの写しを消す予約がある）：そう覚えて（`cut`）、止める。読み込み直しても、
 //   回し始めない。つなぎ直すのは、本人が、もう一度 `connect` を選んだときだけ（勝手には、つなぐ道を呼ばない）。
-// - 通されなくなって止まったあと（ログインが切れた・入室の欄が無い・利用を止められている・同期を止められている）の、始め直し：
+// - 通されなくなって止まったあと（ログインが切れた・入室の欄が無い・利用を止められている・退会の予約がある・同期を止められている）の、始め直し：
 //   画面を開いたとき（`open`）。開いたままのタブでは、画面に戻った・つながったとき（`wake`）に、止まってから `HALT_RETRY_MS` が
-//   過ぎていれば。本人が「もう一度試す」を選んだとき（`retry`）は、待たない。時計では、始め直さない。
+//   過ぎていれば。本人が「もう一度試す」を選んだとき（`retry`）と、退会の予約を取り消したとき（`cancelWithdrawal`）は、待たない。
+//   時計では、始め直さない。
+// - 退会（`withdraw`。DK-0082）は、サーバーに、予約を置く道を呼ぶだけ。端末の覚えも、中身も、変えない（取り消せば、続きから）。
 // - 端末の中身を消す（`erase`）のは、本人が、そう選んだときだけ。外す・外された・ログアウトした、では、消さない。
 //   サーバーの写しを消す（`eraseCopy`。DK-0079）ときも、消さない（消すのは、サーバーの側だけ。予約を置く道を呼ぶ）。
 // - ほかのタブとは、知らせ合う（`LinkBell`）。つないだ・外した・外された：覚えを読み直して、回す仕掛けを、合わせる。
@@ -24,7 +26,7 @@ import type { Clock, SyncRunner, SyncStatus } from './runner.ts';
 
 /**
  * 通されなくなって止まったあと、画面に戻った・つながった、で、始め直すまでに、空ける間（根拠の無い決め。DK-0078）。
- * 止まった訳（ログインが切れた・入室の欄が無い・利用を止められている・同期を止められている）が、いつ片付くかは、端末には、分からない
+ * 止まった訳（ログインが切れた・入室の欄が無い・利用を止められている・退会の予約がある・同期を止められている）が、いつ片付くかは、端末には、分からない
  * （止めの期限も、知らされない）。画面に戻るたびに、通らない要求を出さないように、間を空ける。
  */
 export const HALT_RETRY_MS = 15 * 60_000;
@@ -42,12 +44,13 @@ export interface LinkBell {
 /**
  * うまくいかなかった訳（つなぐ・外す・一覧で、同じ）。
  * - `signed-out`：ログインしていない（切れた）。`not-admitted`：入室を許可されていない。`suspended`：利用を、止められている。
+ * - `withdrawing`：退会の予約がある（取り消すまで、通らない。DK-0082）。
  * - `busy`：今は、受けない（止めている・休んでいる・その日の枠）。`retryAfterMs` は、言われた待ち時間（言われなければ null）。
  * - `offline`：届かなかった（あとで、やり直せる）。
  * - `failed`：そのほか（この画面か、サーバーの誤り・版の食い違い・端末の保存を、読み書きできなかった）。読み込み直しを、案内する。
  */
 export type Trouble =
-  | { readonly type: 'signed-out' | 'not-admitted' | 'suspended' | 'offline' | 'failed' }
+  | { readonly type: 'signed-out' | 'not-admitted' | 'suspended' | 'withdrawing' | 'offline' | 'failed' }
   | { readonly type: 'busy'; readonly retryAfterMs: number | null };
 
 /**
@@ -100,6 +103,12 @@ export type CopyErased = ({ readonly type: 'erasing' } & CopyErasing) | Trouble;
 /** 写しを消す予約を、取り消した結果。`kept`：取り消す道が、答えた。`was` は、予約があって、取り消したか（無ければ・もう消えていれば、偽）。 */
 export type CopyKept = { readonly type: 'kept'; readonly was: boolean } | Trouble;
 
+/** 退会を選んだ結果（DK-0082）。`withdrawing`：予約が、置いてある（もう、置いてあったときも。そのときは、前の時刻のまま）。`dueAt` は、サーバーが消す時刻。 */
+export type Withdrawn = { readonly type: 'withdrawing'; readonly requestedAt: number; readonly dueAt: number } | Trouble;
+
+/** 退会の予約を、取り消した結果。`cancelled`：取り消す道が、答えた。`was` は、予約があって、取り消したか（無ければ・もう消し始めていれば、偽）。 */
+export type WithdrawalCancelled = { readonly type: 'cancelled'; readonly was: boolean } | Trouble;
+
 /**
  * 画面に出すための、様子。
  * - `link`：`none` まだ、同期を選んでいない。`on` 選んで、つないである。`off` 本人が、この端末を外した。
@@ -128,6 +137,7 @@ const REFUSED: Readonly<Record<RefusedCode | 'unknown', Trouble>> = {
   'signed-out': { type: 'signed-out' },
   'not-admitted': { type: 'not-admitted' },
   suspended: { type: 'suspended' },
+  withdrawing: { type: 'withdrawing' },
   // 止めている・休んでいる：運営が戻すまで、通らない。
   maintenance: WAIT,
   'feature-stopped': WAIT,
@@ -170,7 +180,7 @@ function flagOf(body: unknown, name: string): boolean | null {
   return typeof flag === 'boolean' ? flag : null;
 }
 
-/** 写しを消す予約の欄。無ければ（欄が無い・null）、null。形が違えば、undefined。 */
+/** 予約の欄（写しを消す・退会）。無ければ（欄が無い・null）、null。形が違えば、undefined。 */
 function erasingOf(value: unknown): CopyErasing | null | undefined {
   if (value === undefined || value === null) return null;
   const requestedAt = fieldOf(value, 'requestedAt');
@@ -196,9 +206,9 @@ function listingOf(body: unknown): Listing<Omit<ListedDevice, 'here'>> | null {
   return { devices, limit, erasing, heldSince };
 }
 
-/** `start` し直せば、通るかもしれない止まり方か（本人のログインし直し・運営の操作・止めの期限で、片付く）。 */
+/** `start` し直せば、通るかもしれない止まり方か（本人のログインし直し・退会の予約の取り消し・運営の操作・止めの期限で、片付く）。 */
 function restartable(sync: SyncStatus): boolean {
-  return sync.state === 'blocked' && (sync.why === 'signed-out' || sync.why === 'not-admitted' || sync.why === 'suspended' || sync.why === 'sync-held');
+  return sync.state === 'blocked' && (sync.why === 'signed-out' || sync.why === 'not-admitted' || sync.why === 'suspended' || sync.why === 'withdrawing' || sync.why === 'sync-held');
 }
 
 /** 組み立てるときに、渡すもの。 */
@@ -422,6 +432,40 @@ export class DeviceSync {
       if (reply.type !== 'ok') return troubleOf(reply);
       const kept = flagOf(reply.body, 'kept');
       return kept === null ? FAILED : { type: 'kept', was: kept };
+    });
+  }
+
+  /**
+   * 本人が、退会を選んだ（DK-0082）。予約を置く道を呼ぶ。本人の操作にだけ、つなぐ。投げない。
+   * - サーバーは、その場では、消さない（消すのは、`dueAt` のあと。止める切り替えで、後ろへ、ずれることがある）。通ったら、この人の
+   *   ログインは、どの端末でも、切れている。取り消すには、ログインし直して、`cancelWithdrawal`。
+   * - この端末の覚えも、中身も、変えない。回す仕掛けは、次の要求が `signed-out` で断られて、止まる。まだ届いていない変更があるか
+   *   （入れ物の `unsent`）は、呼ぶ前に、画面が見せる。
+   * - 同期を選んでいない端末からも、呼べる。
+   */
+  async withdraw(): Promise<Withdrawn> {
+    return this.#serial(async (): Promise<Withdrawn> => {
+      if (this.#unusable()) return FAILED;
+      const reply = await ask(() => this.#client.api.withdrawal.request.$post());
+      if (reply.type !== 'ok') return troubleOf(reply);
+      const withdrawing = erasingOf(fieldOf(reply.body, 'withdrawing'));
+      return withdrawing === null || withdrawing === undefined ? FAILED : { type: 'withdrawing', ...withdrawing };
+    });
+  }
+
+  /**
+   * 本人が、退会の予約を、取り消した（DK-0082）。取り消す道を呼ぶ。本人の操作にだけ、つなぐ。投げない。
+   * 道が答えたら（管理者が、先に取り消していたときも）、通されなくなって止まっている仕掛けを、待たずに、始め直す。
+   */
+  async cancelWithdrawal(): Promise<WithdrawalCancelled> {
+    return this.#serial(async (): Promise<WithdrawalCancelled> => {
+      if (this.#unusable()) return FAILED;
+      const reply = await ask(() => this.#client.api.withdrawal.cancel.$post());
+      if (reply.type !== 'ok') return troubleOf(reply);
+      const was = flagOf(reply.body, 'cancelled');
+      if (was === null) return FAILED;
+      if (this.#running() && restartable(this.#runner.status())) this.#runner.start();
+      return { type: 'cancelled', was };
     });
   }
 

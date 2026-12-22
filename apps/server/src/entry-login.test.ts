@@ -72,8 +72,8 @@ const cookieOf = (token: string) => ({ cookie: `${SESSION_COOKIE}=${token}` });
 
 /** 来る人。ログインしていない・ログインしたが、入室を許可されていない・入室を許可された。 */
 const tokens = { pending: '', admitted: '', expired: '' };
-const PENDING = { id: 'acc-pending', admitted: false, suspended: false };
-const ADMITTED = { id: 'acc-admitted', admitted: true, suspended: false };
+const PENDING = { id: 'acc-pending', admitted: false, suspended: false, withdrawing: null };
+const ADMITTED = { id: 'acc-admitted', admitted: true, suspended: false, withdrawing: null };
 
 beforeAll(async () => {
   // 表を作り、「済んだ」の印を立てておく（あとの試験で、共有のデータに送る文が、ログインの確かめの分だけになる）。
@@ -458,7 +458,7 @@ describe('名乗りと、道に渡る型', () => {
   test('型：番号と、入室の欄だけの値は、アカウントとして、渡せない', () => {
     const take = (account: Account) => account.id;
     // @ts-expect-error 確かめた印が無い。
-    take({ id: 'acc-x', admitted: true, suspended: false });
+    take({ id: 'acc-x', admitted: true, suspended: false, withdrawing: null });
     expectTypeOf<Account['id']>().toEqualTypeOf<string>();
     expectTypeOf<Account['admitted']>().toEqualTypeOf<boolean>();
   });
@@ -467,7 +467,7 @@ describe('名乗りと、道に渡る型', () => {
     expectTypeOf<Insider>().toExtend<Account>();
     expectTypeOf<Account>().not.toExtend<Insider>();
     const take = (account: Insider) => account.id;
-    const verified = { id: 'acc-x', admitted: true, suspended: false } as Account;
+    const verified = { id: 'acc-x', admitted: true, suspended: false, withdrawing: null } as Account;
     // @ts-expect-error 入口が、中に通した印が無い（入室を許可されていても）。
     expect(take(verified)).toBe('acc-x');
     // 通す相手を、型で決めずに名乗った道（6つのどれか、のまま）には、関所の中に入った型では、渡らない。

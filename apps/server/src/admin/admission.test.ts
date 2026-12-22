@@ -93,9 +93,9 @@ describe('申請を、通す（grant）', () => {
   test('通した人は、その場で、入室を許可された人として、確かめられる（ログインは、そのまま）', async () => {
     const one = await createAccount(db, 'approval', ONE, true, NOW);
     const token = await startSession(db, one, EPOCH, NOW);
-    expect(await readSession(db, token, EPOCH, NOW + 1)).toEqual({ id: one, admitted: false, suspended: false });
+    expect(await readSession(db, token, EPOCH, NOW + 1)).toEqual({ id: one, admitted: false, suspended: false, withdrawing: null });
     await grant(db, BY, one, NOW + 2);
-    expect(await readSession(db, token, EPOCH, NOW + 3)).toEqual({ id: one, admitted: true, suspended: false });
+    expect(await readSession(db, token, EPOCH, NOW + 3)).toEqual({ id: one, admitted: true, suspended: false, withdrawing: null });
   });
 
   test('申請の無い人には、入室の欄を、付けない（アカウントがあっても・控えがあっても・無い番号でも）。何も、変えない', async () => {
@@ -143,7 +143,7 @@ describe('申請を、断る（refuse）', () => {
       [two, null],
     ]);
     // 本人には、確認中のまま見える（ログインは、続いていて、入室は、まだ）。
-    expect(await readSession(db, token, EPOCH, NOW + 1)).toEqual({ id: one, admitted: false, suspended: false });
+    expect(await readSession(db, token, EPOCH, NOW + 1)).toEqual({ id: one, admitted: false, suspended: false, withdrawing: null });
     expect(await invited()).toStrictEqual([ONE.discordId]);
     // 2回め・無い番号は、false。
     expect(await refuse(db, BY, one, NOW)).toBe(false);
@@ -205,7 +205,7 @@ describe('入室を許可された人と、取り消し（listMembers・revoke�
       { id: one, discord_id: ONE.discordId, admitted_at: null },
       { id: two, discord_id: TWO.discordId, admitted_at: NOW + 1 },
     ]);
-    expect(await readSession(db, token, EPOCH, NOW + 1)).toEqual({ id: one, admitted: false, suspended: false });
+    expect(await readSession(db, token, EPOCH, NOW + 1)).toEqual({ id: one, admitted: false, suspended: false, withdrawing: null });
     expect(await listMembers(db, BY)).toMatchObject({ total: 1 });
     // 2回め・入室の前の人・無い番号は、false。
     expect(await revoke(db, BY, one, NOW)).toBe(false);

@@ -4,7 +4,7 @@ import type { Admin, AdminLogin } from '../login/admin.ts';
 import { readSession, SESSION_MS, startSession } from '../login/session.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { LIST_MAX } from './log.ts';
-import { lift, listSuspensions, signOut, suspend } from './measures.ts';
+import { lift, listSuspensions, signOut, suspend, sweepSuspensions } from './measures.ts';
 
 // 措置の、管理の操作（DK-0074）。共有のデータは、試験の実行環境の D1（手元の入れ物）。
 // 管理者の印（`Admin`）は、型だけなので、ここでは、名乗らせて渡す（入口が渡す所は、api-admin.test.ts）。
@@ -77,12 +77,12 @@ describe('利用を止める（suspend）', () => {
   test('止めた人は、その場で、止められている人として、確かめられる。ログインは、切れない。入室の欄も、アカウントも、そのまま', async () => {
     await account('acc-1', ONE);
     const token = await startSession(db, 'acc-1', EPOCH, NOW);
-    expect(await readSession(db, token, EPOCH, NOW + 1)).toEqual({ id: 'acc-1', admitted: true, suspended: false });
+    expect(await readSession(db, token, EPOCH, NOW + 1)).toEqual({ id: 'acc-1', admitted: true, suspended: false, withdrawing: null });
     await suspend(db, BY, ONE, NOW + 1000, NOW + 2);
-    expect(await readSession(db, token, EPOCH, NOW + 3)).toEqual({ id: 'acc-1', admitted: true, suspended: true });
+    expect(await readSession(db, token, EPOCH, NOW + 3)).toEqual({ id: 'acc-1', admitted: true, suspended: true, withdrawing: null });
     expect(await sessions()).toStrictEqual(['acc-1']);
     // 期限が過ぎると、何もしなくても、効かなくなる（行は、次の、止める・外す操作まで、残る）。
-    expect(await readSession(db, token, EPOCH, NOW + 1000)).toEqual({ id: 'acc-1', admitted: true, suspended: false });
+    expect(await readSession(db, token, EPOCH, NOW + 1000)).toEqual({ id: 'acc-1', admitted: true, suspended: false, withdrawing: null });
     expect(await rows()).toHaveLength(1);
   });
 
@@ -202,7 +202,7 @@ describe('アカウントごとに、ログインを切る（signOut）', () => 
     expect(await sessions()).toStrictEqual(['acc-2']);
     expect((await db.prepare(`SELECT session FROM admin_checks`).all()).results).toStrictEqual([]);
     for (const token of [first, second]) expect(await readSession(db, token, EPOCH, NOW + 3)).toBeNull();
-    expect(await readSession(db, other, EPOCH, NOW + 3)).toEqual({ id: 'acc-2', admitted: true, suspended: false });
+    expect(await readSession(db, other, EPOCH, NOW + 3)).toEqual({ id: 'acc-2', admitted: true, suspended: false, withdrawing: null });
     expect(await logged()).toStrictEqual([{ at: NOW + 2, actor: 'acc-admin', action: 'sign-out', account_id: 'acc-1', discord_id: null, ends_at: null }]);
   });
 
@@ -212,7 +212,7 @@ describe('アカウントごとに、ログインを切る（signOut）', () => 
     await signOut(db, BY, 'acc-1', NOW + 1);
     expect((await db.prepare(`SELECT id, admitted_at FROM accounts`).all()).results).toStrictEqual([{ id: 'acc-1', admitted_at: NOW }]);
     const again = await startSession(db, 'acc-1', EPOCH, NOW + 2);
-    expect(await readSession(db, again, EPOCH, NOW + 3)).toEqual({ id: 'acc-1', admitted: true, suspended: false });
+    expect(await readSession(db, again, EPOCH, NOW + 3)).toEqual({ id: 'acc-1', admitted: true, suspended: false, withdrawing: null });
   });
 
   test('ログインの行が無ければ（2回め・ログインしていない人・無い番号）、false。履歴にも、入らない', async () => {
@@ -224,6 +224,16 @@ describe('アカウントごとに、ログインを切る（signOut）', () => 
     expect(await signOut(db, BY, 'acc-2', NOW + 2)).toBe(false);
     expect((await logged()).map((row) => [row.action, row.account_id])).toStrictEqual([['sign-out', 'acc-2']]);
   });
+});
+
+test('期限の過ぎた止めの行を消す（sweepSuspensions。時刻で動く処理が呼ぶ）：期限が、今ちょうど・過ぎた行だけ。効いている止めは、残る。履歴には、入らない', async () => {
+  await suspend(db, BY, ONE, NOW + 1, NOW);
+  await suspend(db, BY, TWO, NOW + 2, NOW);
+  await suspend(db, BY, THREE, null, NOW);
+  const before = await logged();
+  await sweepSuspensions(db, NOW + 1);
+  expect((await rows()).map((row) => row.discord_id)).toStrictEqual([TWO, THREE]);
+  expect(await logged()).toStrictEqual(before);
 });
 
 test('型：措置の操作は、パスキーの確かめが効いている管理者（Admin）として、だけ、呼べる', () => {

@@ -65,13 +65,18 @@ export const MIGRATIONS: readonly Migration[] = [
   ],
   // 版 4：利用を止めた人（DK-0074）と、管理者の操作の履歴（DK-0075）。どちらも、アカウントを指さない（アカウントを消しても、残る）。
   // - suspensions：止めた人の、Discord の番号に、1行。`ends_at` は、止める期限（一時停止。過ぎたら、効かない）。NULL なら、期限が無い（BAN）。
-  // - admin_log：管理の操作1つに、1行。入れるだけ（書き換えない・消さない）。`actor` は、操作した管理者の、アカウントの番号。
+  // - admin_log：管理の操作1つに、1行。入れるだけ（消さない。書き換えるのは、保存期間の過ぎた行の `discord_id` を、空にするときだけ。
+  //   admin/log.ts の `forgetNumbers`）。`actor` は、操作した管理者の、アカウントの番号。
   //   `action` は、操作の名前（admin/log.ts の `ADMIN_ACTIONS`）。相手は、アカウントの番号（`account_id`）か、Discord の番号
   //   （`discord_id`）の、どちらか。`ends_at` は、止めたときの期限（ほかの操作では、NULL）。
   [
     `CREATE TABLE suspensions (discord_id TEXT NOT NULL PRIMARY KEY, suspended_at INTEGER NOT NULL, ends_at INTEGER) STRICT`,
     `CREATE TABLE admin_log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, account_id TEXT, discord_id TEXT, ends_at INTEGER) STRICT`,
   ],
+  // 版 5：退会の予約（DK-0082）。
+  // - withdrawals：退会を選んだ人に、1行。`requested_at` は、選んだ時刻。`due_at` は、消す時刻。`erasing_at` は、消し始めた時刻
+  //   （まだなら、NULL。付いたら、取り消せない。消し直すたびに、新しくなる）。アカウントを消すと、一緒に消える。
+  [`CREATE TABLE withdrawals (account_id TEXT NOT NULL PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE, requested_at INTEGER NOT NULL, due_at INTEGER NOT NULL, erasing_at INTEGER) STRICT`],
 ];
 
 const CREATE_VERSIONS = `CREATE TABLE IF NOT EXISTS schema_versions (version INTEGER PRIMARY KEY) STRICT`;

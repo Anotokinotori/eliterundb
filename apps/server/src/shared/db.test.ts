@@ -639,7 +639,7 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
     const { keys, problems } = await keysOf(MIGRATIONS);
     expect(problems).toStrictEqual([]);
     // 見ている外部キー（足したら、ここで見える）。
-    expect(keys).toStrictEqual(['admin_checks.session → sessions.token_hash CASCADE', 'applications.account_id → accounts.id CASCADE', 'sessions.account_id → accounts.id CASCADE']);
+    expect(keys).toStrictEqual(['admin_checks.session → sessions.token_hash CASCADE', 'applications.account_id → accounts.id CASCADE', 'sessions.account_id → accounts.id CASCADE', 'withdrawals.account_id → accounts.id CASCADE']);
   });
 
   /** 足すだけの形でない直しを、入れるとき：版の番号と、理由を、ここに書く（Dev_knowledge にも書く）。 */
@@ -678,6 +678,7 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       `CREATE TABLE suspensions (discord_id TEXT NOT NULL PRIMARY KEY, suspended_at INTEGER NOT NULL, ends_at INTEGER) STRICT`,
       `CREATE TABLE admin_log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, account_id TEXT, discord_id TEXT, ends_at INTEGER) STRICT`,
     ],
+    [`CREATE TABLE withdrawals (account_id TEXT NOT NULL PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE, requested_at INTEGER NOT NULL, due_at INTEGER NOT NULL, erasing_at INTEGER) STRICT`],
   ];
 
   test('済んだ直しは、書き換えない（一覧が、写しと、同じ）', () => {

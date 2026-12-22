@@ -7,8 +7,9 @@ import { startSession } from '../login/session.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { grant, invite, refuse, revoke, uninvite } from './admission.ts';
 import { eraseCopyOf, holdSyncOf, keepCopyOf, releaseSyncOf, unlinkDeviceOf } from './copies.ts';
-import { ADMIN_ACTIONS, LIST_MAX, listLog } from './log.ts';
+import { ADMIN_ACTIONS, forgetNumbers, LIST_MAX, listLog, LOG_NUMBER_KEEP_MS } from './log.ts';
 import { lift, signOut, suspend } from './measures.ts';
+import { cancelWithdrawalOf } from './withdrawals.ts';
 
 // 管理者の操作の履歴（DK-0075）。共有のデータは、試験の実行環境の D1（手元の入れ物）。
 // 措置の操作（止める・外す・ログインを切る）が入れる行は、measures.test.ts でも見る。
@@ -38,8 +39,8 @@ beforeEach(async () => {
   await db.prepare(`DELETE FROM admin_log`).run();
 });
 
-test('履歴に残す操作の名前は、13（足したら、ここで見える。前からある名前は、変えない）', () => {
-  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release']);
+test('履歴に残す操作の名前は、14（足したら、ここで見える。前からある名前は、変えない）', () => {
+  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel']);
 });
 
 describe('入室の操作（DK-0073）が、履歴に入れる行', () => {
@@ -126,10 +127,13 @@ describe('履歴を読む（listLog）', () => {
     await keepCopyOf(env, db, checked, one, NOW + 11);
     await holdSyncOf(env, db, checked, one, NOW + 12);
     await releaseSyncOf(env, db, checked, one, NOW + 13);
+    await db.prepare(`INSERT INTO withdrawals (account_id, requested_at, due_at, erasing_at) VALUES (?, ?, ?, NULL)`).bind(one, NOW, NOW + 9000).run();
+    await cancelWithdrawalOf(db, BY, one, NOW + 14);
     const listed = await listLog(db, BY);
-    expect(listed.total).toBe(13);
+    expect(listed.total).toBe(14);
     expect(listed.entries.map((entry) => entry.id)).toStrictEqual(listed.entries.map((entry) => entry.id).sort((a, b) => b - a));
     expect(listed.entries.map(({ id: _id, ...rest }) => rest)).toStrictEqual([
+      { at: NOW + 14, actor: 'acc-admin', action: 'withdrawal-cancel', accountId: one, discordId: null, endsAt: null },
       { at: NOW + 13, actor: 'acc-admin', action: 'sync-release', accountId: one, discordId: null, endsAt: null },
       { at: NOW + 12, actor: 'acc-admin', action: 'sync-hold', accountId: one, discordId: null, endsAt: null },
       { at: NOW + 11, actor: 'acc-admin', action: 'copy-keep', accountId: one, discordId: null, endsAt: null },
@@ -179,6 +183,45 @@ describe('履歴を読む（listLog）', () => {
     },
     D1_HEAVY_MS,
   );
+});
+
+describe('保存期間の過ぎた行の、Discord の番号の欄を、空にする（forgetNumbers。DK-0082）', () => {
+  const KEEP = 1000;
+
+  test('長さは、まだ決まっていない（null）。そのあいだは、何も空にしない。共有のデータにも、触らない', async () => {
+    expect(LOG_NUMBER_KEEP_MS).toBeNull();
+    await invite(db, BY, ONE.discordId, 1);
+    const before = await logged();
+    const untouchable: SharedDb = {
+      prepare: () => {
+        throw new Error('must not be used');
+      },
+      batch: () => {
+        throw new Error('must not be used');
+      },
+    };
+    await forgetNumbers(untouchable, NOW);
+    await forgetNumbers(untouchable, NOW, null);
+    expect(await logged()).toStrictEqual(before);
+  });
+
+  test('行の時刻から数えて、ちょうど・過ぎた行だけ、番号の欄を空にする。ほかの欄も、行も、残る。番号の無い行は、変わらない。何回行っても、同じ', async () => {
+    const one = await createAccount(db, 'approval', ONE, true, NOW - KEEP - 9);
+    await grant(db, BY, one, NOW - KEEP - 2);
+    await suspend(db, BY, ONE.discordId, NOW + 9000, NOW - KEEP - 1);
+    await invite(db, BY, TWO.discordId, NOW - KEEP);
+    await uninvite(db, BY, TWO.discordId, NOW - KEEP + 1);
+    const before = await logged();
+    expect(before.map((entry) => entry.discord_id)).toStrictEqual([null, ONE.discordId, TWO.discordId, TWO.discordId]);
+    await forgetNumbers(db, NOW, KEEP);
+    const after = before.map((entry, i) => (i === 1 || i === 2 ? { ...entry, discord_id: null } : entry));
+    expect(await logged()).toStrictEqual(after);
+    await forgetNumbers(db, NOW, KEEP);
+    expect(await logged()).toStrictEqual(after);
+    // 履歴の一覧も、読める。止めそのものは、効いたまま。
+    expect((await listLog(db, BY)).entries.map((entry) => entry.discordId)).toStrictEqual([TWO.discordId, null, null, null]);
+    expect((await db.prepare(`SELECT discord_id FROM suspensions`).all()).results).toStrictEqual([{ discord_id: ONE.discordId }]);
+  });
 });
 
 test('型：履歴は、パスキーの確かめが効いている管理者（Admin）として、だけ、読める', () => {

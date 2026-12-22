@@ -121,9 +121,9 @@ describe('管理の道の相手（admin-login・admin）ごとの、入口の答
       ['nobody', OWN, null],
       ['pending', as(tokens.pending), null],
       ['admitted', as(tokens.admitted), null],
-      ['login', as(tokens.login), { id: 'acc-admin', admitted: false, suspended: false }],
-      ['lapsed', as(tokens.lapsed), { id: 'acc-admin', admitted: false, suspended: false }],
-      ['checked', as(tokens.checked), { id: 'acc-admin', admitted: false, suspended: false }],
+      ['login', as(tokens.login), { id: 'acc-admin', admitted: false, suspended: false, withdrawing: null }],
+      ['lapsed', as(tokens.lapsed), { id: 'acc-admin', admitted: false, suspended: false, withdrawing: null }],
+      ['checked', as(tokens.checked), { id: 'acc-admin', admitted: false, suspended: false, withdrawing: null }],
     ] as const;
     const seen = new Set<Verdict>();
     for (const mode of ENTRANCE_MODES) {

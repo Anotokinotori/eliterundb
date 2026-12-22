@@ -33,6 +33,8 @@ const REFUSED: Readonly<Record<RefusedCode | 'unknown', Reply>> = {
   'signed-out': { type: 'signed-out' },
   'not-admitted': { type: 'not-admitted' },
   suspended: { type: 'suspended' },
+  // 退会の予約がある（DK-0082）。本人か、管理者が、取り消すまで、通らない（取り消されずに、消えたあとは、ログインが切れる）。
+  withdrawing: { type: 'withdrawing' },
   // 管理者が、この人の同期を止めている（DK-0081）。戻されたことは、端末には、知らされない。
   'sync-held': { type: 'sync-held' },
   // この端末は、つないだ端末の一覧に無い（つないでいない・外された。DK-0077）か、サーバーの写しを消す予約がある（DK-0079）：

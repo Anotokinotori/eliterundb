@@ -33,6 +33,7 @@ const READ_5XX: ReadonlySet<number> = new Set(
  * - `refused`：サーバーのプログラムが、断った。同じ要求を、そのまま送り直しても、通らない
  *   （`maintenance`・`feature-stopped`・`feature-resting` は、止めている・休んでいるあいだ。
  *   `signed-out` は、ログインし直すまで。`not-admitted` は、入室を許可されるまで。`suspended` は、止められているあいだ。
+ *   `withdrawing` は、退会の予約を取り消すまで。
  *   `not-admin` は、管理者でないかぎり。`passkey-needed` は、パスキーで確かめるまで。`sync-held` は、管理者が、同期を戻すまで）。
  *   `unknown` は、この版の知らない名前（サーバーのほうが、新しい）か、名前と、状態の番号が、表と合わない答え。
  * - `busy`：今は、受けない（その日の枠が尽きた、など）。`retryAfterMs` は、言われた待ち時間（言われなければ null）。

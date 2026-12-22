@@ -219,13 +219,17 @@ export interface Who {
 export const ONE: Who = { id: 'account-1', admitted: true, suspended: false };
 export const TWO: Who = { id: 'account-2', admitted: true, suspended: false };
 
-/** 1人分：つないだ端末（名前 → つないだ時刻）と、写しと、写しを消す予約（無ければ、null）と、消した回数と、管理者が、同期を止めた時刻（止めていなければ、null）。 */
+/**
+ * 1人分：つないだ端末（名前 → つないだ時刻）と、写しと、写しを消す予約（無ければ、null）と、消した回数と、管理者が、同期を止めた時刻
+ * （止めていなければ、null）と、退会の予約（無ければ、null。期限が来ても、消さない。試験が、`people` から消す）。
+ */
 interface Person {
   readonly devices: Map<string, number>;
   server: MemoryServer;
   erasing: { readonly requestedAt: number; readonly dueAt: number } | null;
   erased: number;
   heldSince: number | null;
+  withdrawing: { readonly requestedAt: number; readonly dueAt: number } | null;
 }
 
 export type Route =
@@ -235,7 +239,9 @@ export type Route =
   | 'POST /api/sync/devices/unlink'
   | 'POST /api/sync'
   | 'POST /api/sync/copy/erase'
-  | 'POST /api/sync/copy/keep';
+  | 'POST /api/sync/copy/keep'
+  | 'POST /api/withdrawal/request'
+  | 'POST /api/withdrawal/cancel';
 
 export const SESSION: Route = 'GET /api/session';
 export const LIST: Route = 'GET /api/sync/devices';
@@ -244,6 +250,8 @@ export const UNLINK: Route = 'POST /api/sync/devices/unlink';
 export const SYNC: Route = 'POST /api/sync';
 export const ERASE: Route = 'POST /api/sync/copy/erase';
 export const KEEP: Route = 'POST /api/sync/copy/keep';
+export const WITHDRAW: Route = 'POST /api/withdrawal/request';
+export const CANCEL: Route = 'POST /api/withdrawal/cancel';
 
 export const refusedWith = (code: RefusalCode, headers: Record<string, string> = {}): Response =>
   Response.json(refusalBody(code), { status: REFUSALS[code], headers });
@@ -263,7 +271,7 @@ export class Cloud {
   who: Who | null = ONE;
   /** つないでおける数。 */
   limit = 3;
-  /** 写しを消す予約を置いてから、消すまでの間（本物は、サーバーが決める。apps/server の user/erasure.ts）。 */
+  /** 予約（写しを消す・退会）を置いてから、消すまでの間（本物は、サーバーが決める。apps/server の user/erasure.ts・account/withdrawal.ts）。 */
   eraseWaitMs = 7 * 24 * 60 * 60_000;
   readonly people = new Map<string, Person>();
   /** 届いた要求（道・本文・そのときのログイン）。 */
@@ -285,7 +293,7 @@ export class Cloud {
   person(id: string): Person {
     let person = this.people.get(id);
     if (person === undefined) {
-      person = { devices: new Map(), server: newMemoryServer(`epoch-${id}`), erasing: null, erased: 0, heldSince: null };
+      person = { devices: new Map(), server: newMemoryServer(`epoch-${id}`), erasing: null, erased: 0, heldSince: null, withdrawing: null };
       this.people.set(id, person);
     }
     return person;
@@ -355,13 +363,25 @@ export class Cloud {
 
   #answer(route: Route, body: unknown): Response {
     const who = this.who;
-    // ログインの今は、ログインしていれば、答える（入室の前でも・止められていても）。
-    if (route === SESSION) return who === null ? refusedWith('signed-out') : Response.json(who);
-    // ほかは、関所の中に入った人だけ（止められているかを、先に見る）。
     if (who === null) return refusedWith('signed-out');
-    if (who.suspended) return refusedWith('suspended');
-    if (!who.admitted) return refusedWith('not-admitted');
     const person = this.person(who.id);
+    // ログインの今と、退会の道は、ログインしていれば、答える（入室の前でも・止められていても・退会の予約があっても）。
+    if (route === SESSION) return Response.json({ ...who, withdrawing: person.withdrawing });
+    if (route === WITHDRAW) {
+      person.withdrawing ??= { requestedAt: this.#clock.now(), dueAt: this.#clock.now() + this.eraseWaitMs };
+      // その人のログインは、全部切れる。
+      this.who = null;
+      return Response.json({ withdrawing: person.withdrawing });
+    }
+    if (route === CANCEL) {
+      const cancelled = person.withdrawing !== null;
+      person.withdrawing = null;
+      return Response.json({ cancelled });
+    }
+    // ほかは、関所の中に入った人だけ（止められているか・退会の予約があるかを、先に見る）。
+    if (who.suspended) return refusedWith('suspended');
+    if (person.withdrawing !== null) return refusedWith('withdrawing');
+    if (!who.admitted) return refusedWith('not-admitted');
     const device = (body as { readonly device?: unknown } | undefined)?.device;
     const now = this.#clock.now();
     /**

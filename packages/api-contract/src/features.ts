@@ -16,6 +16,8 @@ export const API_FEATURES = [
   'admin',
   // 端末をまたぐ同期の受け口（DK-0076）。止めると、端末とサーバーの写しのやりとりだけが、止まる（端末の中の保存は、動く）。
   'sync',
+  // 退会の予約を置く・取り消す（DK-0082）。止めると、期限の来た予約を消す処理も、休む（apps/server の account/withdrawal.ts）。
+  'withdrawal',
 ] as const;
 
 export type ApiFeature = (typeof API_FEATURES)[number];

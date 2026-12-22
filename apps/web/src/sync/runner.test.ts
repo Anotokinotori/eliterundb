@@ -1100,7 +1100,7 @@ describe('同期を回す仕掛け：1つのタブ', () => {
 });
 
 describe('同期を回す仕掛け：止まる答え', () => {
-  it.each(['reload', 'signed-out', 'not-admitted', 'suspended', 'unlinked', 'sync-held'] as const)(
+  it.each(['reload', 'signed-out', 'not-admitted', 'suspended', 'withdrawing', 'unlinked', 'sync-held'] as const)(
     '12. %s：blocked。wake・時計のどれでも、出さない。持ち主を降り、待っていたタブが試す。書いたら（poke）、持ち主に知らせる。start し直すと、始め直す',
     (why) =>
       scene(async (rig) => {
@@ -2455,6 +2455,7 @@ describe('同期を回す仕掛け：決まった時刻までの待ち（busy・
     { end: 'signed-out', synced: false, held: null },
     { end: 'not-admitted', synced: false, held: null },
     { end: 'suspended', synced: false, held: null },
+    { end: 'withdrawing', synced: false, held: null },
     { end: 'unlinked', synced: false, held: null },
     { end: 'sync-held', synced: false, held: null },
     { end: 'reload', synced: false, held: null },
@@ -2476,6 +2477,7 @@ describe('同期を回す仕掛け：決まった時刻までの待ち（busy・
         'signed-out': () => ({ type: 'signed-out' }),
         'not-admitted': () => ({ type: 'not-admitted' }),
         suspended: () => ({ type: 'suspended' }),
+        withdrawing: () => ({ type: 'withdrawing' }),
         unlinked: () => ({ type: 'unlinked' }),
         'sync-held': () => ({ type: 'sync-held' }),
         reload: () => ({ type: 'answer', body: { status: 'reload' } }),

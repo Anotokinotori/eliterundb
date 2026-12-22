@@ -10,10 +10,12 @@ import { ENTRANCE, loginReturn, REFUSALS } from '@eliterundb/api-contract';
 import { deviceNameSchema, type SyncRequest, type SyncResponse } from '@eliterundb/sync';
 import { Hono, type TypedResponse } from 'hono';
 import { z } from 'zod';
+import { cancelWithdrawal, requestWithdrawal } from './account/withdrawal.ts';
 import { grant, invite, listApplications, listInvitations, listMembers, refuse, revoke, uninvite } from './admin/admission.ts';
 import { eraseCopyOf, holdSyncOf, keepCopyOf, listDevicesOf, releaseSyncOf, unlinkDeviceOf } from './admin/copies.ts';
 import { listLog } from './admin/log.ts';
 import { lift, listSuspensions, signOut, suspend } from './admin/measures.ts';
+import { cancelWithdrawalOf, listWithdrawals } from './admin/withdrawals.ts';
 import { body, rawBody } from './body.ts';
 import { entry, type EntryBindings, passedEntry } from './entry.ts';
 import { haltOf } from './halt.ts';
@@ -111,8 +113,12 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // 読むだけの方法だが、当てていない直しがあれば、ここで当たる（載せた直後に、確かめが、直しを当てさせる。shared/db.ts）。
   .get('/health/data', entry({ feature: 'health', who: 'anyone', open: 'maintenance' }), async (c) => c.json({ status: 'ok', schema: await shared.check(c.env) } as const))
   // ログインの今（DK-0069）。ログインしていなければ、入口が `signed-out` で断る。返すのは、自分のアカウントの番号と、入室を
-  // 許可されているか・利用を止められているか（DK-0074）、だけ。サイトを止めていても、答える（管理者が、止めたまま入るときに、自分がだれかを、画面が知る。DK-0065）。
-  .get('/session', entry({ feature: 'session', who: 'signed-in', open: 'maintenance' }), (c) => c.json({ id: c.var.account.id, admitted: c.var.account.admitted, suspended: c.var.account.suspended }))
+  // 許可されているか・利用を止められているか（DK-0074）と、退会の予約（`withdrawing`。選んだ時刻と、消す時刻。無ければ、null。
+  // DK-0082）だけ。サイトを止めていても、答える（管理者が、止めたまま入るときに、自分がだれかを、画面が知る。DK-0065）。
+  .get('/session', entry({ feature: 'session', who: 'signed-in', open: 'maintenance' }), (c) => {
+    const { id, admitted, suspended, withdrawing } = c.var.account;
+    return c.json({ id, admitted, suspended, withdrawing });
+  })
   // ログアウト（DK-0069）。ログインが切れていても、受ける。この端末のクッキーは、いつも消す（共有のデータから消せなかったときも。
   // そのときは、クッキーを消したうえで、落ちたときの断りを返す）。サイトを止めていても、受ける。
   .post('/session/sign-out', entry({ feature: 'session', who: 'anyone', open: 'maintenance' }), async (c) => {
@@ -133,6 +139,20 @@ export const api = new Hono<{ Bindings: Bindings }>()
     }
     return c.json({});
   })
+  // 退会（DK-0082）。予約を置く道と、取り消す道。相手は、ログインした人（入室の前の人・許可を取り消された人・利用を止められている人・
+  // 管理者も。DK-0074）。どちらも、本文は、読まない（だれの退会かは、ログインから決まる）。POST なので、入口が、自分の画面から
+  // 送られた要求だけを通す。予約の今は、ログインの今の道の答え（`withdrawing`）で読む。
+  // - 予約を置く：その場では、消さない（消すのは、`dueAt` のあと。scheduled.ts）。その人のログインを、全部切って、この端末のクッキーも
+  //   消す。`withdrawing` は、置いてある予約（もう置いてあれば、時刻を変えずに、それ）。落ちたら、クッキーは、消さない。
+  // - 取り消す：ログインし直して、呼ぶ。`cancelled` は、置いてあって、取り消したか（予約が無ければ・もう消し始めていれば、false）。
+  //   止めていても答える範囲を、名乗らない（サイトを止めているあいだは、取り消せない。そのあいだ、時刻で動く処理は、消さずに、
+  //   消す時刻を、後ろへずらす。名乗りを変えたら、account/withdrawal.ts の `CANCELLING_AS` も、同じにする）。
+  .post('/withdrawal/request', entry({ feature: 'withdrawal', who: 'signed-in' }), async (c) => {
+    const withdrawing = await requestWithdrawal(await shared.open(c.env), c.var.account, Date.now());
+    c.header('Set-Cookie', CLEARED_COOKIE);
+    return c.json({ withdrawing });
+  })
+  .post('/withdrawal/cancel', entry({ feature: 'withdrawal', who: 'signed-in' }), async (c) => c.json({ cancelled: await cancelWithdrawal(await shared.open(c.env), c.var.account) }))
   // 入口の鍵を見る（DK-0070・DK-0071）。画面が、鍵を持って来た人を、Discord へ送る前に、鍵が合うかを聞く。
   // 答えは、合うかどうかだけ（合っても・合わなくても、200）。何度、間違えても、止めない（GTM-DEC-0007）。共有のデータは、読まない。
   // 合うと答えても、何も付かない（中を見せるかは、入口の、ログインと入室の確かめが決める）。
@@ -219,6 +239,11 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // そのアカウントの、ログインを、全部切る（DK-0074）。アカウントは、残る（本人は、ログインし直せる）。
   .post('/admin/accounts/sign-out', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
     c.json({ signedOut: await signOut(await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
+  )
+  // 退会の予約がある人の一覧（消す時刻の、早い順）と、予約の取り消し（DK-0082）。管理者は、予約を置けない。
+  .get('/admin/withdrawals', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listWithdrawals(await shared.open(c.env), c.var.admin)))
+  .post('/admin/withdrawals/cancel', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json({ cancelled: await cancelWithdrawalOf(await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
   )
   // 管理者の操作の履歴（DK-0075）。新しい順。読むだけ。
   .get('/admin/log', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listLog(await shared.open(c.env), c.var.admin)))

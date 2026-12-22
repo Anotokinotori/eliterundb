@@ -7,8 +7,10 @@
 //   一覧・外す・写しを消す予約を置く・取り消す・同期を止める・戻す、の6つ）。
 // - 表は、動き始めるたびに、まだ当てていない版だけを当てる（schema.ts）。初めて起こしたときは、どの口から起きても
 //   （読むだけの口〔一覧〕でも、受けない同期の要求でも）、表を作って、版を書く。
-// - どの口も、待つ所が無い（1つの呼び出しの途中に、ほかの呼び出しは、挟まらない）。目覚ましを掛ける・外すのも、
-//   終わるのを待たずに、続ける。
+// - 入れ物ごと消す口（`wipe`）のほかは、どの口も、待つ所が無い（1つの呼び出しの途中に、ほかの呼び出しは、挟まらない）。
+//   目覚ましを掛ける・外すのも、終わるのを待たずに、続ける。
+// - 退会の期限が来たら、入れ物ごと消す（`wipe`。DK-0082）。呼ぶのは、時刻で動く処理（scheduled.ts）が、期限の来た人の分だけ
+//   （user/stores.ts の `userStoreOfLeaving`）。退会の予約そのものは、共有のデータが持つ（この入れ物は、知らない）。
 // - 写しを消す予約（DK-0079）：予約があるあいだ、同期の要求は、どの端末のものも受けず、つなぐ口は、端末を足さない。
 //   期限が来た予約は、目覚まし（`alarm`）か、そのあとに、最初に呼ばれた口が、片付ける（`#settle`）。
 //   予約があるあいだは、口が呼ばれるたびに、目覚ましを、掛け直す（目覚ましが、失われていても、次の呼び出しで、戻る）。
@@ -46,6 +48,8 @@ export class UserStore extends DurableObject<StoreEnv> {
   readonly #devices: DeviceList;
   readonly #erasure: Erasure;
   readonly #hold: Hold;
+  /** 入れ物ごと消したあとか（表が無い。次に使うときに、作り直す）。 */
+  #wiped = false;
 
   constructor(ctx: DurableObjectState, env: StoreEnv) {
     super(ctx, env);
@@ -77,6 +81,7 @@ export class UserStore extends DurableObject<StoreEnv> {
     const now = Date.now();
     let text: string;
     try {
+      this.#ready();
       const parsed = parseJson(body);
       if (parsed === null) return BAD_REQUEST;
       const request = readRequest(parsed.value);
@@ -188,6 +193,26 @@ export class UserStore extends DurableObject<StoreEnv> {
   }
 
   /**
+   * 退会の期限が来た（DK-0082）。入れ物ごと消す：全部の表（表の形の版も、同期を止める印も）と、目覚まし。途中で止まれば、何も
+   * 消えない。何回呼んでも、同じ。写しを消す予約（DK-0079）の期限も、同期を止める印も、止める切り替えも、見ない（退会の期限と、
+   * 切り替えは、呼ぶ側が見る。scheduled.ts）。呼べるのは、`userStoreOfLeaving`（stores.ts）からだけ。
+   * 消し終えるのを待ってから、答える（この口だけ、待つ所がある）。このあと、同じ入れ物が、もう1度呼ばれたら、空の表を作り直して、動く。
+   */
+  async wipe(): Promise<void> {
+    // 印は、消す前と、消し終えたあとの、両方で立てる：待っているあいだに挟まった呼び出しが、消える前の表を見て、印を下ろしても、
+    // 次の呼び出しが、表を確かめ直す（表があれば、作り直しは、何もしない）。
+    this.#wiped = true;
+    try {
+      await this.ctx.storage.deleteAll();
+    } catch (error) {
+      reportFailure(error, 'user store failed');
+      throw sealed(error);
+    } finally {
+      this.#wiped = true;
+    }
+  }
+
+  /**
    * 目覚まし（掛けるのは、予約を置いたときと、予約があるあいだに、口が呼ばれたとき・目覚ましが鳴ったとき）。
    * 予約があるあいだ、`ERASE_WATCH_MS` ごとに（期限のほうが近ければ、期限に）鳴って、止める切り替えを見て、期限の来た予約を、片付ける。
    * 期限の前に鳴ったら、消さずに、掛け直す。予約が無ければ、何もしない。落ちたら、何も消さずに、投げる（鳴らし直すかは、
@@ -232,9 +257,17 @@ export class UserStore extends DurableObject<StoreEnv> {
     return pending;
   }
 
+  /** 入れ物ごと消したあとなら、表を、作り直す（動き始めたときと、同じ）。どの口も、先に、ここを通る。 */
+  #ready(): void {
+    if (!this.#wiped) return;
+    migrate(this.ctx.storage);
+    this.#wiped = false;
+  }
+
   /** 中で落ちたら、`sync` と同じに、種類の名前と、位置だけを、記録に出してから、決まった文の例外に替えて、投げる。 */
   #guarded<T>(run: () => T): T {
     try {
+      this.#ready();
       return run();
     } catch (error) {
       reportFailure(error, 'user store failed');

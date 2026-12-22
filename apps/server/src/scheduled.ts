@@ -1,0 +1,57 @@
+// 時刻で動く処理（wrangler.jsonc の triggers.crons。1時間ごと）。Worker の入口（index.ts の `scheduled`）が呼ぶ。
+//
+// - することは、3つ。
+//   1. 期限の来た、退会の予約を片付ける（DK-0082）：その人の入れ物を消し、共有のデータの行を消す（順と、落ちたときは、account/withdrawal.ts）。
+//   2. 期限の過ぎた、利用を止める行を消す（admin/measures.ts。退会した人の Discord の番号を、効いていない止めのために、残さない）。
+//   3. 保存期間の過ぎた、操作の履歴の、Discord の番号の欄を空にする（admin/log.ts の `forgetNumbers`。長さは、まだ決まっていないので、
+//      今は、何もしない）。
+// - 道の入口を通らないので、止める切り替え（DK-0065）は、ここが、始める前に、1回だけ見る。本人が、退会の予約を取り消す道の、どれかが
+//   止まる値なら、上の3つは、どれも行わず、予約の、消す時刻を、後ろへずらす（account/withdrawal.ts の `postponeWithdrawals`）。
+//   見るのは、ここに渡された値だけ。見に来なかったあいだに、止めて、解いた分は、知らない。始めたあとに入れた切り替えは、次の回から効く。
+// - 何回動いても、重なって動いても、同じ結果になる。動かなかった回の分は、次の回が片付ける（期限を過ぎているかだけを見る）。
+// - 1つが落ちても、ほかは続ける。落ちたことは、種類の名前と、位置だけを、記録に出し（refuse.ts）、最後に、決まった文の例外を投げる
+//   （Worker の入口が、載せた先の履歴に、失敗と記録される形で渡す。index.ts）。
+// - 要求では、ないので、数えない（usage.ts）。
+import { cancellingHalted, eraseAccount, postponeWithdrawals, takeDue } from './account/withdrawal.ts';
+import { forgetNumbers } from './admin/log.ts';
+import { sweepSuspensions } from './admin/measures.ts';
+import type { HaltBindings } from './halt.ts';
+import { reportFailure, sealed } from './refuse.ts';
+import { shared, type SharedBindings } from './shared/db.ts';
+import { type UserBindings, userStoreOfLeaving } from './user/stores.ts';
+
+/** Worker に渡される値のうち、ここで使う分。 */
+export type ScheduledBindings = SharedBindings & UserBindings & HaltBindings;
+
+/** 1回分を、行う。`now` は、今の時刻（ミリ秒）。どれかが落ちたら、残りを終えてから、投げる。 */
+export async function runScheduled(env: ScheduledBindings | undefined, now: number): Promise<void> {
+  const failures: Error[] = [];
+  const step = async (work: () => Promise<void>): Promise<void> => {
+    try {
+      await work();
+    } catch (error) {
+      reportFailure(error, 'scheduled failed');
+      failures.push(sealed(error));
+    }
+  };
+  await step(async () => {
+    const db = await shared.open(env);
+    if (cancellingHalted(env)) {
+      await postponeWithdrawals(db, now);
+      return;
+    }
+    await step(async () => {
+      for (const leaving of await takeDue(db, now)) {
+        await step(async () => {
+          // 順を、変えない：共有のデータの行（予約の行も）を先に消すと、入れ物が、だれのものか分からないまま、残りうる。
+          await userStoreOfLeaving(env, leaving).wipe();
+          await eraseAccount(db, leaving);
+        });
+      }
+    });
+    await step(() => sweepSuspensions(db, now));
+    await step(() => forgetNumbers(db, now));
+  });
+  const [first] = failures;
+  if (first !== undefined) throw first;
+}

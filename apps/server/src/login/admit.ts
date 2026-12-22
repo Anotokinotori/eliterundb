@@ -12,9 +12,12 @@
 //
 // 利用を止められている人（一時停止・BAN。DK-0074）は、ログインしていても、`reader`・`member` の道を、通さない
 // （`suspended`。関所の形によらない。入室の欄より、先に見る）。`anyone`・`signed-in` の道は、止められていても、上の表のとおり
-// （ログインの今・ログアウトは、開けておく）。
+// （ログインの今・ログアウト・退会は、開けておく）。
 //
-// 管理の道（DK-0072）は、関所の形も、入室の欄も、止めの欄も、見ない（管理者が、自分の申請を通す。MOD-DEC-0007。
+// 退会の予約がある人（DK-0082）も、ログインしていても、`reader`・`member` の道を、通さない（`withdrawing`。関所の形によらない。
+// 止めの欄のあとで、入室の欄より先に見る）。`anyone`・`signed-in` の道は、上の表のとおり（ログインし直して、予約を取り消すため）。
+//
+// 管理の道（DK-0072）は、関所の形も、入室の欄も、止めの欄も、退会の予約も、見ない（管理者が、自分の申請を通す。MOD-DEC-0007。
 // 止めの欄を見ると、自分の番号を止めた管理者が、外せなくなる）。
 //
 // | `who` | ログインしていない | 管理者でない | 管理者（パスキーの確かめの前・切れた） | 管理者（確かめが効いている） |
@@ -25,7 +28,7 @@
 // `admin-login` は、パスキーの確かめを、始める・終わらせる・やめる道。`admin` は、管理の操作の道。
 import type { EntranceMode } from '@eliterundb/api-contract';
 import type { AdminStanding } from './admin.ts';
-import type { Account } from './session.ts';
+import type { Account, Withdrawing } from './session.ts';
 
 /** 道が、通す相手。 */
 export const WHO = ['anyone', 'signed-in', 'reader', 'member', 'admin-login', 'admin'] as const;
@@ -54,9 +57,9 @@ export type Insider = Account & { readonly [INSIDE]: true };
 export function refusedAs(
   mode: EntranceMode,
   who: Who,
-  account: { readonly admitted: boolean; readonly suspended: boolean } | null,
+  account: { readonly admitted: boolean; readonly suspended: boolean; readonly withdrawing: Withdrawing | null } | null,
   standing: AdminStanding = 'none',
-): 'signed-out' | 'not-admitted' | 'suspended' | 'not-admin' | 'passkey-needed' | null {
+): 'signed-out' | 'not-admitted' | 'suspended' | 'withdrawing' | 'not-admin' | 'passkey-needed' | null {
   if (who === 'anyone') return null;
   const gated = mode !== 'open';
   if (forAdmin(who)) {
@@ -67,6 +70,7 @@ export function refusedAs(
   if (account === null) return who === 'reader' && !gated ? null : 'signed-out';
   if (who === 'signed-in') return null;
   if (account.suspended) return 'suspended';
+  if (account.withdrawing !== null) return 'withdrawing';
   if (!gated) return null;
   return account.admitted ? null : 'not-admitted';
 }

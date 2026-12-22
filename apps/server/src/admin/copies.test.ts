@@ -58,6 +58,9 @@ function recording() {
       called.push(['hold', seen]);
       return 3;
     },
+    wipe: async () => {
+      called.push(['wipe']);
+    },
     releaseSync: async (seen?: HaltSeen) => {
       called.push(['release', seen]);
       return true;

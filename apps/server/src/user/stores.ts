@@ -23,6 +23,11 @@
 //     つなぐ口は、返さない。同期を止める・戻す口（DK-0081）は、逆に、本人の道が受け取る型（`OwnStore`）に、無い。
 //   - 呼ぶたびに、呼ぶ側（Worker）に渡された値で読んだ、止める切り替えを、入れ物に渡す（`HaltSeen`）。入れ物は、自分に渡された値と、
 //     どちらかが、予約を取り消す道を止める値なら、消さない（user-store.ts）。
+// - 退会の期限が来た人の入れ物を消す道は、もう1つの、別の関数（`userStoreOfLeaving`。DK-0082）。受けるのは、期限の来た予約に、
+//   消し始めた印を付けた所（account/withdrawal.ts の `takeDue`）が作った値だけ。動かしたときにも、その値そのものか（`isLeaving`）を見て、
+//   違えば、投げる。返すのは、入れ物ごと消す口だけ（ほかの2つの関数が返す型には、この口は、無い）。呼ぶのは、時刻で動く処理
+//   （scheduled.ts）だけ。止める切り替えは、呼ぶ側が、始める前に見る。
+import { isLeaving, type Leaving } from '../account/withdrawal.ts';
 import { haltedAs, haltOf } from '../halt.ts';
 import { type Admin, isChecked } from '../login/admin.ts';
 import type { Insider } from '../login/admit.ts';
@@ -95,13 +100,16 @@ export type UserStoreStub = {
   holdSync(seen?: HaltSeen): Promise<number>;
   /** 止めた同期を戻す。止めてあって、戻したら、true。止めていなければ、false（DK-0081）。 */
   releaseSync(seen?: HaltSeen): Promise<boolean>;
+  /** 入れ物ごと消す（表も、表の形の版も、目覚ましも、残さない）。何回呼んでも、同じ（DK-0082）。 */
+  wipe(): Promise<void>;
 };
 
 /**
- * 本人の道が、自分の入れ物に、呼べる口。同期を止める・戻す口は、型に出さない（本人が、自分で、止めを外す道を、書けないように。
- * 型だけの守りで、動かしたときの値は、入れ物そのもの。DK-0081）。
+ * 本人の道が、自分の入れ物に、呼べる口。同期を止める・戻す口（本人が、自分で、止めを外す道を、書けないように。DK-0081）と、
+ * 入れ物ごと消す口（退会の予約を通らずに、消す道を、書けないように。DK-0082）は、型に出さない。
+ * 型だけの守りで、動かしたときの値は、入れ物そのもの。
  */
-export type OwnStore = Omit<UserStoreStub, 'holdSync' | 'releaseSync'>;
+export type OwnStore = Omit<UserStoreStub, 'holdSync' | 'releaseSync' | 'wipe'>;
 
 /**
  * 管理者が、相手の入れ物に、呼べる口（DK-0080・DK-0081）。どれも、入れ物の同じ名前の口を、呼ぶ側が読んだ、止める切り替えを付けて、呼ぶ。
@@ -164,4 +172,19 @@ export function userStoreFor(env: (UserBindings & { readonly HALT?: unknown }) |
     holdSync: () => stub.holdSync(seen),
     releaseSync: () => stub.releaseSync(seen),
   };
+}
+
+/** 退会の期限が来た人の入れ物に、呼べる口（DK-0082）。 */
+export type LeavingStore = Pick<UserStoreStub, 'wipe'>;
+
+/**
+ * 退会の期限が来て、消し始めた人の入れ物（DK-0082）。`leaving` が、`takeDue` の作った値（`isLeaving`）でなければ、投げる。
+ * 縛りが無ければ、投げる。入れ物を、1度も使ったことの無い人でも、返した口を呼べる（そのときだけ出来て、すぐに消える）。
+ */
+export function userStoreOfLeaving(env: UserBindings | undefined, leaving: Leaving): LeavingStore {
+  if (!isLeaving(leaving)) throw new Error('the withdrawal was not taken');
+  const stores = env?.USER;
+  if (stores === undefined) throw new Error('user stores are not bound');
+  const stub = stores.get(stores.idFromName(leaving.id) as never);
+  return { wipe: () => stub.wipe() };
 }

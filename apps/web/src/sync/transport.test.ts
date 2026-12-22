@@ -80,6 +80,7 @@ describe('答えの当て方（replyOf）', () => {
       'cross-origin': REJECTED,
       'not-admitted': { type: 'not-admitted' },
       suspended: { type: 'suspended' },
+      withdrawing: { type: 'withdrawing' },
       unlinked: { type: 'unlinked' },
       'sync-held': { type: 'sync-held' },
       'not-admin': REJECTED,
@@ -127,6 +128,7 @@ describe('同期の受け口へ送る（httpTransport）', () => {
       ['ログインが切れた', () => refusedWith('signed-out'), { type: 'signed-out' }],
       ['入室を許可されていない', () => refusedWith('not-admitted'), { type: 'not-admitted' }],
       ['止められている', () => refusedWith('suspended'), { type: 'suspended' }],
+      ['退会の予約がある', () => refusedWith('withdrawing'), { type: 'withdrawing' }],
       ['つないだ端末の一覧に無い', () => refusedWith('unlinked'), { type: 'unlinked' }],
       ['管理者が、この人の同期を止めている', () => refusedWith('sync-held'), { type: 'sync-held' }],
       ['読めない要求', () => refusedWith('bad-request'), { type: 'rejected' }],
@@ -364,6 +366,7 @@ describe('回す仕掛け・端末の入れ物と、つなぐ', () => {
     ['signed-out', 'signed-out'],
     ['not-admitted', 'not-admitted'],
     ['suspended', 'suspended'],
+    ['withdrawing', 'withdrawing'],
     ['sync-held', 'sync-held'],
   ] as const)('%s と断られたら、止まる（blocked）。手元の変更は、残る。start し直して、通れば、届く', async (code, why) => {
     const net = modelServer();

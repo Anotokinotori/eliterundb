@@ -7,7 +7,7 @@
 //   期限と、止めた時刻を、書き換える（行は、番号に、1つ）。
 // - 効かせる所は、入口（login/session.ts の読みと、login/admit.ts の表）と、アカウントを作る所・申請を入れ直す所
 //   （login/accounts.ts）。ここは、行を、入れる・消すだけ。止めても、その人のログインは、切らない（切るのは、下の `signOut`）。
-// - 期限の過ぎた行は、止める・外す操作のついでに、消す（効いていない番号を、置いたままにしない）。
+// - 期限の過ぎた行は、止める・外す操作のついでと、時刻で動く処理（scheduled.ts）が、消す（効いていない番号を、置いたままにしない）。
 // - 何かを変えるときは、同じ取引で、操作の履歴に、1行入れる（admin/log.ts）。
 import type { Admin } from '../login/admin.ts';
 import type { SharedDb } from '../shared/db.ts';
@@ -59,6 +59,11 @@ export async function suspend(db: SharedDb, by: Admin, discordId: string, endsAt
 export async function lift(db: SharedDb, by: Admin, discordId: string, now: number): Promise<boolean> {
   const [, lifted] = await db.batch([db.prepare(LIFT_LOG).bind(now, by.account, discordId), db.prepare(LIFT).bind(discordId, now), db.prepare(SWEEP).bind(now)]);
   return rowsOf(lifted).length === 1;
+}
+
+/** 期限の過ぎた止めの行を消す（時刻で動く処理が呼ぶ。操作では、ないので、履歴には、入れない）。 */
+export async function sweepSuspensions(db: SharedDb, now: number): Promise<void> {
+  await db.prepare(SWEEP).bind(now).run();
 }
 
 /**

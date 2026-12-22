@@ -36,7 +36,7 @@ test('サーバーの API の振り分けに直に渡すと、ok と、サーバ
     ApiReply<{
       readonly status: 'ok';
       readonly commit: string | null;
-      readonly halt: { readonly all: boolean; readonly site: boolean; readonly later: boolean; readonly features: readonly ('health' | 'session' | 'login' | 'admin' | 'sync')[]; readonly readable: boolean };
+      readonly halt: { readonly all: boolean; readonly site: boolean; readonly later: boolean; readonly features: readonly ('health' | 'session' | 'login' | 'admin' | 'sync' | 'withdrawal')[]; readonly readable: boolean };
       readonly login: { readonly epoch: { readonly state: 'ready' | 'missing' | 'unreadable'; readonly value: string | null }; readonly gate: { readonly state: 'ready' | 'missing' | 'unreadable' }; readonly discord: { readonly id: 'ready' | 'missing' | 'unreadable'; readonly secret: 'ready' | 'missing' | 'unreadable' };
       readonly admin: { readonly id: 'ready' | 'missing' | 'unreadable'; readonly passkeys: 'ready' | 'missing' | 'unreadable' };
     };

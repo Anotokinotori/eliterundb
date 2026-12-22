@@ -25,6 +25,9 @@
   "durable_objects": { "bindings": [{ "name": "USER", "class_name": "UserStore" }] },
   // Durable Object のクラスを、足す・名前を変える・消す、の記録。載せた先に、順番に当たる。済んだ行は、書き換えない。
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UserStore"] }],
+  // 時刻で動く処理（src/scheduled.ts。DK-0082）：1時間ごと（UTC。毎時 0 分を避ける）。退会の予約の期限などを、見に行く。
+  // やめるときは、この欄を消さずに、crons を空の並びにする（欄が無いと、載せた先に、前の予定が残る）。
+  "triggers": { "crons": ["23 * * * *"] },
   // 道具が使い方の情報を Cloudflare へ送らない（wrangler の既定は、送る）。
   "send_metrics": false,
   // 載せるときに、package.json の部品の一覧を Cloudflare へ送らない（wrangler の既定は、送る）。

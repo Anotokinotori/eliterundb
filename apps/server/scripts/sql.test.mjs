@@ -5,6 +5,8 @@
 // 重なったら書き換える形は、`ON CONFLICT … DO UPDATE`。
 //
 // 管理者の操作の履歴（表 `admin_log`。DK-0075）は、入れるだけ。書き換える文・消す文を、サーバーのコードに、書かない。
+// 通すのは、1つだけ：保存期間の過ぎた行の、Discord の番号の欄を、空にする文（下の `FORGET`。DK-0082）。字まで同じ文が、
+// admin/log.ts に、1回だけあるときに、通す（条件を変えた文・ほかの欄も書き換える文・ほかのファイルに書いた文は、見つかる）。
 // 見るのは、コードの中の、文の字面。見えないもの：
 // - 組み立てた文（表の名前を、変数から入れた文・`logSql` に渡す続きを、変数に入れて、別の所に書いた文）。
 // - 重なったら書き換える形（`ON CONFLICT … DO UPDATE`）が、入れる文の始まりと、`;` をはさんで、離れているとき。
@@ -162,11 +164,40 @@ await test('見方に、見えないもの：文の途中に、SQL の注釈を�
   for (const text of ['/* 注釈 */ UPDATE admin_log SET at = 0', 'DELETE FROM admin_log /* 注釈 */', '-- 注釈\nDELETE FROM admin_log']) assert.equal(REWRITES_LOG.test(text), true, text);
 });
 
-await test('サーバーのコード（試験のほか）は、操作の履歴を、入れるだけ（書き換える文・消す文を、書いていない）', () => {
+/** 通す文：保存期間の過ぎた行の、番号の欄だけを、空にする（前後の逆引用符まで。文の後ろに、続きを足せないように）。 */
+const FORGET = '`UPDATE admin_log SET discord_id = NULL WHERE discord_id IS NOT NULL AND at <= ?1`';
+/** 通す文を、置いてよいファイル。 */
+const FORGETS_IN = 'admin/log.ts';
+
+/** 操作の履歴を書き換える・消す文があるか（通す文は、決まったファイルの、1回だけ、除いて見る）。 */
+const rewritesLog = (name, text) => REWRITES_LOG.test(name === FORGETS_IN ? text.replace(FORGET, () => '') : text);
+
+await test('通すのは、番号の欄を空にする、決まった1つの文だけ（決まったファイルに、1回だけ）', () => {
+  const written = `const FORGET = ${FORGET};`;
+  assert.equal(rewritesLog(FORGETS_IN, written), false);
+  // ほかのファイル・2回目・字の違う文は、見つかる。
+  assert.equal(rewritesLog('admin/measures.ts', written), true);
+  assert.equal(rewritesLog(FORGETS_IN, `${written}\n${written}`), true);
+  for (const other of [
+    '`UPDATE admin_log SET discord_id = NULL`',
+    '`UPDATE admin_log SET discord_id = NULL WHERE at <= ?1`',
+    '`UPDATE admin_log SET discord_id = NULL WHERE discord_id IS NOT NULL AND at <= ?1 OR 1`',
+    '`UPDATE admin_log SET discord_id = NULL, actor = NULL WHERE discord_id IS NOT NULL AND at <= ?1`',
+    '`UPDATE admin_log SET account_id = NULL WHERE discord_id IS NOT NULL AND at <= ?1`',
+    '`DELETE FROM admin_log WHERE at <= ?1`',
+  ]) {
+    assert.equal(rewritesLog(FORGETS_IN, `const A = ${other};`), true, other);
+    assert.equal(rewritesLog(FORGETS_IN, `${written}\nconst A = ${other};`), true, other);
+  }
+});
+
+await test('サーバーのコード（試験のほか）は、操作の履歴を、入れるだけ（ほかに書いてあるのは、番号の欄を空にする、決まった文だけ）', () => {
   const files = sources(src);
   const texts = files.map((file) => [relative(src, file).split('\\').join('/'), readFileSync(file, 'utf8')]);
   // 見るファイルが、ある（見方が、空振りしていない）。履歴に入れる文も、表を作る文も、入っている。
   assert.ok(texts.some(([name, text]) => name === 'admin/log.ts' && /INSERT INTO admin_log\b/.test(text)));
   assert.ok(texts.some(([name, text]) => name === 'shared/db.ts' && /CREATE TABLE admin_log\b/.test(text)));
-  assert.deepEqual(texts.filter(([, text]) => REWRITES_LOG.test(text)).map(([name]) => name), []);
+  // 通す文も、いまのコードに、ある（無くなったら、この通し方も、消す）。
+  assert.ok(texts.some(([name, text]) => name === FORGETS_IN && text.includes(FORGET)));
+  assert.deepEqual(texts.filter(([name, text]) => rewritesLog(name, text)).map(([name]) => name), []);
 });

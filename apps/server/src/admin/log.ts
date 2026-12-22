@@ -1,15 +1,16 @@
 // 管理者の操作の履歴（DK-0075。MOD-DEC-0002・DATA-DEC-0026）。道は、api.ts。
 //
-// - 管理の操作（admin/admission.ts・admin/measures.ts）は、何かを変えるときに、同じ取引（batch）の中で、ここに、1行入れる。
+// - 管理の操作（admin/admission.ts・admin/measures.ts・admin/withdrawals.ts）は、何かを変えるときに、同じ取引（batch）の中で、ここに、1行入れる。
 //   入れる条件は、その操作が、何かを変える条件と、同じ（文の中に書く）。何も変えない操作（相手が無い、など）では、入らない。
 //   止める操作（suspend）だけは、文の中に、条件が無い（期限が、今より先でなければ、取引の前に、やめる。先なら、いつも、行を変える）。
 // - 利用者ごとの入れ物を相手にした操作（admin/copies.ts。DK-0080・DK-0081）は、入れ物と、共有のデータが、1つの取引にならないので、
 //   書き方が違う：入れ物を呼ぶ前に、1行入れる（相手のアカウントが、あるときだけ）。入るのは、その操作を命じたことで、
 //   入れ物が変わったかは、入らない（前から同じ・入れ物で落ちた、でも、行は、残る）。
-// - 入るのは、その3つのファイルの関数を通った操作だけ（パスキーの確かめ・載せた先の設定の変更・表を、じかに書き換える
+// - 入るのは、その4つのファイルの関数を通った操作だけ（パスキーの確かめ・載せた先の設定の変更・表を、じかに書き換える
 //   手作業は、入らない）。
-// - 今のコードは、入れるだけ（書き換える文・消す文を、書いていない。試験が、コードの中の、文の字面を見る：
-//   apps/server/scripts/sql.test.mjs）。
+// - 今のコードは、入れるだけ。別なのは、1つ：保存期間の過ぎた行の、Discord の番号の欄を、空にする文（下の `FORGET`。DATA-DEC-0039）。
+//   管理者の操作では、呼べない（呼ぶのは、時刻で動く処理〔scheduled.ts〕だけ）。ほかに、書き換える文・消す文を、書いていない
+//   （試験が、コードの中の、文の字面を見る：apps/server/scripts/sql.test.mjs）。
 // - 置くのは、いつ・だれが（管理者の、アカウントの番号）・何を（操作の名前）・だれに（アカウントの番号か、Discord の番号）と、
 //   止めたときの期限だけ。名前・訳・覚え書きは、置かない。行は、アカウントを指さない（アカウントを消しても、残る）。
 // - 読めるのは、パスキーの確かめが効いている管理者（`Admin`）だけ。新しい順に、`LIST_MAX` 件まで（それより古い行を読む道は、まだ無い）。
@@ -20,7 +21,7 @@ import type { SharedDb } from '../shared/db.ts';
 export const LIST_MAX = 200;
 
 /** 履歴に残す、操作の名前。足すときは、ここに足す（前からある名前は、変えない。前の行が、読めなくなる）。 */
-export const ADMIN_ACTIONS = ['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release'] as const;
+export const ADMIN_ACTIONS = ['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel'] as const;
 export type AdminAction = (typeof ADMIN_ACTIONS)[number];
 
 /** 履歴の1行。 */
@@ -35,7 +36,7 @@ export type LogEntry = {
   readonly action: string;
   /** 相手の、アカウントの番号（アカウントを相手にした操作）。ほかは、null。 */
   readonly accountId: string | null;
-  /** 相手の、Discord の番号（番号を相手にした操作）。ほかは、null。 */
+  /** 相手の、Discord の番号（番号を相手にした操作）。ほかは、null（保存期間が過ぎて、空にした行も。`forgetNumbers`）。 */
   readonly discordId: string | null;
   /** 止めたときの、期限（ミリ秒）。期限の無い止めと、ほかの操作は、null。 */
   readonly endsAt: number | null;
@@ -51,6 +52,24 @@ export const logSql = (action: AdminAction, rest: string): string => `INSERT INT
 
 const LOG = `SELECT id, at, actor, action, account_id, discord_id, ends_at FROM admin_log ORDER BY id DESC LIMIT ${LIST_MAX}`;
 const LOG_TOTAL = `SELECT COUNT(*) AS total FROM admin_log`;
+
+/**
+ * 履歴に入った Discord の番号を、残す長さ（ミリ秒。行の時刻 `at` から数える）。まだ決まっていない（公開の準備で、オーナーが決める。
+ * DATA-DEC-0039）ので、null：どの番号も、空にしない。
+ */
+export const LOG_NUMBER_KEEP_MS: number | null = null;
+
+// 番号の欄だけを、空にする。操作の名前・時刻・管理者と相手のアカウントの番号・期限は、残す。
+const FORGET = `UPDATE admin_log SET discord_id = NULL WHERE discord_id IS NOT NULL AND at <= ?1`;
+
+/**
+ * 保存期間の過ぎた行の、Discord の番号の欄を、空にする（時刻で動く処理が呼ぶ）。`keepMs` が null なら、何もしない（共有のデータにも、触らない）。
+ * どの行も、同じ長さで扱う：退会した人の番号も、アカウントの無い番号も、今も効いている止めの番号も（止めは、別の表が持つ。admin/measures.ts）。
+ */
+export async function forgetNumbers(db: SharedDb, now: number, keepMs: number | null = LOG_NUMBER_KEEP_MS): Promise<void> {
+  if (keepMs === null) return;
+  await db.prepare(FORGET).bind(now - keepMs).run();
+}
 
 /** 取引の中の、1つの文の結果から、返ってきた行を読む。 */
 export function rowsOf<T>(result: unknown): readonly T[] {

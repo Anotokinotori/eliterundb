@@ -1,0 +1,245 @@
+import { edit, FIRST_TIMES_ID, newMemoryDevice, outgoing, SYNC_KINDS } from '@eliterundb/sync';
+import { createExecutionContext, createScheduledController, env as workerEnv, runInDurableObject, waitOnExecutionContext } from 'cloudflare:test';
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { cancelWithdrawal, WITHDRAW_WAIT_MS, WITHDRAWALS_PER_RUN } from './account/withdrawal.ts';
+import entrypoint from './index.ts';
+import { readSession, startSession } from './login/session.ts';
+import { runScheduled, type ScheduledBindings } from './scheduled.ts';
+import { shared, type SharedDb } from './shared/db.ts';
+import type { UserStores, UserStoreStub } from './user/stores.ts';
+
+// 時刻で動く処理（DK-0082）。共有のデータも、利用者ごとの入れ物も、試験の実行環境の、本物（手元の入れ物）。
+// 予約を置く所からの、道を通した確かめは、api-withdrawal.test.ts。
+
+const db: SharedDb = workerEnv.DB;
+const EPOCH = '2026-01-01';
+const DAY = 24 * 60 * 60 * 1000;
+const SECRET = 'secret-9f3c';
+/** D1 を、何度も読み書きする試験の、待ち時間の上限。 */
+const D1_HEAVY_MS = 30_000;
+let run = 0;
+let NOW = 0;
+
+type Row = { account_id: string; due_at: number; erasing_at: number | null };
+const rows = async () => (await db.prepare(`SELECT account_id, due_at, erasing_at FROM withdrawals ORDER BY account_id`).all<Row>()).results;
+const accounts = async () => (await db.prepare(`SELECT id FROM accounts ORDER BY id`).all<{ id: string }>()).results.map((row) => row.id);
+const storeOf = (id: string) => workerEnv.USER.get(workerEnv.USER.idFromName(id));
+/** 入れ物の中に、表が、いくつあるか（口を通さない）。 */
+const tablesIn = (id: string) => runInDurableObject(storeOf(id), (_instance, state) => state.storage.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name LIKE 'sync\\_%' ESCAPE '\\'`).one().n);
+
+/** 退会の予約があり、入れ物に中身のある人。`dueIn` は、期限までの時間。 */
+async function leaver(name: string, dueIn: number, erasingAt: number | null = null): Promise<string> {
+  const id = `acc-scheduled-${run}-${name}`;
+  await db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES (?, ?, ?, ?)`).bind(id, `discord-${id}`, NOW, NOW).run();
+  await db.prepare(`INSERT INTO withdrawals (account_id, requested_at, due_at, erasing_at) VALUES (?, ?, ?, ?)`).bind(id, NOW - 7 * DAY, NOW + dueIn, erasingAt).run();
+  const stub = storeOf(id);
+  await stub.linkDevice('device-1');
+  const { request } = outgoing(SYNC_KINDS, edit(SYNC_KINDS, newMemoryDevice('device-1'), 'firstTimes', FIRST_TIMES_ID, { marks: ['a'] }));
+  expect(await stub.sync(new TextEncoder().encode(JSON.stringify(request)))).toMatchObject({ ok: true });
+  return id;
+}
+
+/** 起きたこと（共有のデータの、変える文・入れ物の口）を、順に書き留める縛り。`failing` の人の入れ物は、消せない。 */
+function watching(rest: Partial<ScheduledBindings> = {}, failing: readonly string[] = []) {
+  const happened: string[] = [];
+  const DB: SharedDb = {
+    prepare: (sql) => {
+      if (/^\s*(INSERT|UPDATE|DELETE)\b/.test(sql)) happened.push(sql.replace(/^\s*(\w+)(?: FROM)? (\w+).*$/s, '$1 $2'));
+      return db.prepare(sql);
+    },
+    batch: (statements) => db.batch(statements),
+  };
+  const USER: UserStores = {
+    idFromName: (name) => name,
+    get: (id: unknown) => {
+      const name = String(id);
+      const no = () => Promise.reject(new Error('unexpected'));
+      const stub: UserStoreStub = {
+        sync: no,
+        linkDevice: no,
+        unlinkDevice: no,
+        listDevices: no,
+        eraseCopy: no,
+        keepCopy: no,
+        holdSync: no,
+        releaseSync: no,
+        wipe: async () => {
+          happened.push(`wipe ${name}`);
+          if (failing.includes(name)) throw new Error(SECRET);
+          await storeOf(name).wipe();
+        },
+      };
+      return stub;
+    },
+  };
+  return { happened, env: { DB, USER, ...rest } satisfies ScheduledBindings as ScheduledBindings };
+}
+
+beforeAll(async () => {
+  await shared.check({ DB: db });
+});
+
+beforeEach(async () => {
+  run += 1;
+  NOW = Date.now();
+  for (const table of ['accounts', 'invitations', 'suspensions', 'admin_log']) await db.prepare(`DELETE FROM ${table}`).run();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('退会の期限が来た人を、消す', () => {
+  test('入れ物を消してから、共有のデータの行を消す。期限の前の人・予約の無い人は、変わらない', async () => {
+    const gone = await leaver('gone', 0);
+    const later = await leaver('later', 1);
+    const none = await leaver('none', -1);
+    await db.prepare(`DELETE FROM withdrawals WHERE account_id = ?`).bind(none).run();
+    const { env, happened } = watching();
+    await runScheduled(env, NOW);
+    expect(await accounts()).toStrictEqual([later, none]);
+    expect(await rows()).toStrictEqual([{ account_id: later, due_at: NOW + 1, erasing_at: null }]);
+    expect([await tablesIn(gone), await tablesIn(later), await tablesIn(none)].map((n) => n > 0)).toStrictEqual([false, true, true]);
+    // 順：取る → 入れ物 → 共有のデータ（予約の行が消えるのは、いちばん後ろ）。
+    const at = (what: string) => happened.indexOf(what);
+    expect(at('UPDATE withdrawals')).toBeLessThan(at(`wipe ${gone}`));
+    expect(at(`wipe ${gone}`)).toBeLessThan(at('DELETE accounts'));
+    expect(happened.filter((what) => what.startsWith('wipe'))).toStrictEqual([`wipe ${gone}`]);
+  });
+
+  test('することが無ければ、何も消さない。何回動いても・重なって動いても、同じ結果', async () => {
+    await runScheduled(watching().env, NOW);
+    const gone = await leaver('gone', -1);
+    const stays = await leaver('stays', DAY);
+    await Promise.all([runScheduled(watching().env, NOW), runScheduled(watching().env, NOW), runScheduled(watching().env, NOW + 1)]);
+    await runScheduled(watching().env, NOW + 2);
+    expect(await accounts()).toStrictEqual([stays]);
+    expect([await tablesIn(gone), (await tablesIn(stays)) > 0]).toStrictEqual([0, true]);
+  });
+
+  test('入れ物を消せなければ、その人の行は、消し始めた印の付いたまま残る。ほかの人は、消える。終えてから、決まった文の例外を投げる。次の回が、やり直す', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const stuck = await leaver('a-stuck', -2);
+    const gone = await leaver('b-gone', -1);
+    const caught = await runScheduled(watching({}, [stuck]).env, NOW).then(
+      () => null,
+      (thrown: unknown) => thrown,
+    );
+    expect(caught).toBeInstanceOf(Error);
+    expect(String((caught as Error).stack)).not.toContain(SECRET);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(error.mock.calls)).toContain('scheduled failed');
+    expect(JSON.stringify(error.mock.calls)).not.toContain(SECRET);
+    expect(await accounts()).toStrictEqual([stuck]);
+    expect(await tablesIn(gone)).toBe(0);
+    expect(await rows()).toStrictEqual([{ account_id: stuck, due_at: NOW - 2, erasing_at: NOW }]);
+    // このあいだ、本人は、取り消せない。
+    const account = await readSession(db, await startSession(db, stuck, EPOCH, NOW), EPOCH, NOW);
+    if (account === null) throw new Error('not signed in');
+    expect(await cancelWithdrawal(db, account)).toBe(false);
+    await runScheduled(watching().env, NOW + 1);
+    expect(await accounts()).toStrictEqual([]);
+    expect(await tablesIn(stuck)).toBe(0);
+  });
+
+  test('入れ物を消したあと、共有のデータの行を消せなければ、行が、印の付いたまま残り、次の回が、やり直す', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const gone = await leaver('gone', -1);
+    const { env } = watching();
+    const failing: SharedDb = { prepare: (sql) => (env.DB as SharedDb).prepare(sql), batch: () => Promise.reject(new Error(SECRET)) };
+    await expect(runScheduled({ ...env, DB: failing }, NOW)).rejects.toThrow();
+    expect(await accounts()).toStrictEqual([gone]);
+    expect(await tablesIn(gone)).toBe(0);
+    expect((await rows())[0]?.erasing_at).toBe(NOW);
+    await runScheduled(env, NOW + 1);
+    expect(await accounts()).toStrictEqual([]);
+  });
+
+  test(
+    `1回に消すのは、${WITHDRAWALS_PER_RUN} 人まで。残りは、次の回`,
+    async () => {
+      for (let i = 0; i < WITHDRAWALS_PER_RUN + 2; i++) await leaver(`many-${String(i).padStart(2, '0')}`, -1);
+      await runScheduled(watching().env, NOW);
+      expect(await accounts()).toHaveLength(2);
+      await runScheduled(watching().env, NOW + 1);
+      expect(await accounts()).toHaveLength(0);
+    },
+    D1_HEAVY_MS,
+  );
+});
+
+describe('止める切り替え（DK-0065）', () => {
+  test('取り消す道が止まる値なら、期限が来ていても、だれも消さず、消す時刻を、今から7日あとへずらす。入れ物にも、期限の過ぎた止めの行にも、触らない。解けたら、ずらした期限で、消す', async () => {
+    const id = await leaver('one', -1);
+    await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('1', ?, ?)`).bind(NOW - 2, NOW - 1).run();
+    for (const [i, HALT] of ['all', 'site', 'withdrawal', 'login', 'session', 'later, withdrawal', 'nope'].entries()) {
+      const { env, happened } = watching({ HALT });
+      await runScheduled(env, NOW + i);
+      expect(happened, HALT).toStrictEqual(['UPDATE withdrawals']);
+      expect(await rows(), HALT).toStrictEqual([{ account_id: id, due_at: NOW + i + WITHDRAW_WAIT_MS, erasing_at: null }]);
+    }
+    expect((await db.prepare(`SELECT discord_id FROM suspensions`).all()).results).toHaveLength(1);
+    const due = NOW + 6 + WITHDRAW_WAIT_MS;
+    await runScheduled(watching().env, due - 1);
+    expect(await accounts()).toStrictEqual([id]);
+    await runScheduled(watching().env, due);
+    expect(await accounts()).toStrictEqual([]);
+  });
+
+  test('ほかの機能・あとでよい機能だけを止める値（later・admin・sync）では、消す', async () => {
+    for (const HALT of ['later', 'admin', 'sync', 'off', '']) {
+      const id = await leaver(`halt-${HALT}`, -1);
+      await runScheduled(watching({ HALT }).env, NOW);
+      expect(await accounts(), HALT).not.toContain(id);
+    }
+  });
+
+  test('消し始めたあとで落ちた分は、止まっているあいだは、そのまま残り、解けたら、片付く', async () => {
+    const id = await leaver('begun', -2, NOW - 1);
+    await runScheduled(watching({ HALT: 'site' }).env, NOW);
+    expect(await rows()).toStrictEqual([{ account_id: id, due_at: NOW - 2, erasing_at: NOW - 1 }]);
+    await runScheduled(watching().env, NOW + 1);
+    expect(await accounts()).toStrictEqual([]);
+  });
+});
+
+test('期限の過ぎた、利用を止める行を消す（効いている止めは、残る）。操作の履歴の番号の欄は、長さが決まるまで、空にしない', async () => {
+  await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('1', 1, ?), ('2', 1, ?), ('3', 1, NULL)`).bind(NOW, NOW + 1).run();
+  await db.prepare(`INSERT INTO admin_log (at, actor, action, account_id, discord_id, ends_at) VALUES (1, 'acc-admin', 'suspend', NULL, '1', 2)`).run();
+  await runScheduled(watching().env, NOW);
+  expect((await db.prepare(`SELECT discord_id FROM suspensions ORDER BY discord_id`).all()).results).toStrictEqual([{ discord_id: '2' }, { discord_id: '3' }]);
+  expect((await db.prepare(`SELECT discord_id FROM admin_log`).all()).results).toStrictEqual([{ discord_id: '1' }]);
+});
+
+test('共有のデータの縛りが無い・読めないときは、投げる（何も消さない）。渡された値が無くても、投げる', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const { env, happened } = watching();
+  delete (env as { DB?: SharedDb }).DB;
+  await expect(runScheduled(env, NOW)).rejects.toThrow();
+  await expect(runScheduled(undefined, NOW)).rejects.toThrow();
+  expect(happened).toStrictEqual([]);
+});
+
+describe('Worker の入口（index.ts の scheduled）', () => {
+  const ring = (env: ScheduledBindings, scheduledTime: number, ctx: ExecutionContext = createExecutionContext()) =>
+    entrypoint.scheduled(createScheduledController({ scheduledTime: new Date(scheduledTime), cron: '23 * * * *' }) as Parameters<typeof entrypoint.scheduled>[0], env, ctx);
+
+  test('動いた時刻（予定の時刻でなく）で、期限を見る', async () => {
+    const gone = await leaver('gone', -1000);
+    const stays = await leaver('stays', DAY);
+    await ring(watching().env, NOW + 9 * DAY);
+    expect(await accounts()).toStrictEqual([stays]);
+    expect(await tablesIn(gone)).toBe(0);
+  });
+
+  test('落ちたら、投げる。`waitUntil` に渡した約束も、落ちる（載せた先の履歴に、失敗と記録されるように）', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const stuck = await leaver('stuck', -1000);
+    const ctx = createExecutionContext();
+    const given = vi.spyOn(ctx, 'waitUntil');
+    await expect(ring(watching({}, [stuck]).env, NOW, ctx)).rejects.toThrow();
+    expect(given).toHaveBeenCalledTimes(1);
+    await expect(given.mock.calls[0]?.[0]).rejects.toThrow();
+    await expect(waitOnExecutionContext(ctx)).rejects.toThrow();
+  });
+});

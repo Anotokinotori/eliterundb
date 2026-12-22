@@ -100,6 +100,10 @@ function watching(rest: Bindings = {}) {
           note('release', seen);
           return stub.releaseSync(seen);
         },
+        wipe: () => {
+          called.push('wipe');
+          return stub.wipe();
+        },
       };
     },
   };
@@ -773,7 +777,7 @@ describe('履歴と、入れ物を書く順・落ちたとき', () => {
       seen.push(await logged());
       throw new Error(SECRET);
     };
-    const stub: UserStoreStub = { sync: fail, linkDevice: fail, unlinkDevice: fail, listDevices: fail, eraseCopy: fail, keepCopy: fail, holdSync: fail, releaseSync: fail };
+    const stub: UserStoreStub = { sync: fail, linkDevice: fail, unlinkDevice: fail, listDevices: fail, eraseCopy: fail, keepCopy: fail, holdSync: fail, releaseSync: fail, wipe: fail };
     const USER: UserStores = { idFromName: (name) => name, get: () => stub };
     return { seen, USER };
   }

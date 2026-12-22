@@ -18,6 +18,9 @@ export const SESSION_COOKIE = '__Host-session';
 /** ログインが続く長さ（作ってから。ミリ秒）。 */
 export const SESSION_MS = 90 * 24 * 60 * 60 * 1000;
 
+/** 退会の予約（DK-0082）。`requestedAt` は、本人が選んだ時刻。`dueAt` は、消す時刻（どちらも、1970 年からのミリ秒）。 */
+export type Withdrawing = { readonly requestedAt: number; readonly dueAt: number };
+
 /** ログインの確かめが作った値の、覚え。足すのは、`verified` だけ（このファイルの外には、出さない）。 */
 const MADE = new WeakSet<object>();
 
@@ -42,11 +45,14 @@ class VerifiedAccount {
   readonly admitted: boolean;
   /** 利用を、止められているか（一時停止・BAN。DK-0074）。 */
   readonly suspended: boolean;
+  /** 退会の予約（無ければ、null。DK-0082）。 */
+  readonly withdrawing: Withdrawing | null;
 
-  constructor(id: string, admitted: boolean, suspended: boolean) {
+  constructor(id: string, admitted: boolean, suspended: boolean, withdrawing: Withdrawing | null) {
     this.id = id;
     this.admitted = admitted;
     this.suspended = suspended;
+    this.withdrawing = withdrawing === null ? null : Object.freeze({ ...withdrawing });
     Object.freeze(this);
   }
 }
@@ -144,17 +150,24 @@ const START = `INSERT INTO sessions (token_hash, account_id, epoch, created_at, 
 // 同じ1回の読みで、その人の Discord の番号に、効いている止め（表 `suspensions`。期限が無いか、過ぎていない）があるかも読む（DK-0074）。
 // `?3` は、今の時刻（ログインの期限と、止めの期限を、同じ時刻で見る）。
 const SUSPENDED = `LEFT JOIN suspensions AS u ON u.discord_id = a.discord_id AND (u.ends_at IS NULL OR u.ends_at > ?3)`;
-const READ = `SELECT a.id AS id, a.admitted_at AS admitted_at, u.discord_id IS NOT NULL AS suspended FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id ${SUSPENDED} WHERE s.token_hash = ?1 AND s.epoch = ?2 AND s.expires_at > ?3`;
+// 退会の予約（表 `withdrawals`。DK-0082）も、同じ1回で読む。
+const WITHDRAWING = `LEFT JOIN withdrawals AS w ON w.account_id = a.id`;
+const STANDING = `a.id AS id, a.admitted_at AS admitted_at, u.discord_id IS NOT NULL AS suspended, w.requested_at AS withdrawal_requested_at, w.due_at AS withdrawal_due_at`;
+const READ = `SELECT ${STANDING} FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id ${SUSPENDED} ${WITHDRAWING} WHERE s.token_hash = ?1 AND s.epoch = ?2 AND s.expires_at > ?3`;
 const END = `DELETE FROM sessions WHERE token_hash = ?`;
 // 管理の道の確かめ（DK-0072）。同じ1回の読みで、Discord の番号と、このログインの、管理の確かめ（表 `admin_checks`）も読む。
-const READ_ADMIN = `SELECT a.id AS id, a.admitted_at AS admitted_at, u.discord_id IS NOT NULL AS suspended, a.discord_id AS discord_id, s.token_hash AS session, k.challenge AS challenge, k.challenge_expires_at AS challenge_expires_at, k.checked_until AS checked_until FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id ${SUSPENDED} LEFT JOIN admin_checks AS k ON k.session = s.token_hash WHERE s.token_hash = ?1 AND s.epoch = ?2 AND s.expires_at > ?3`;
+const READ_ADMIN = `SELECT ${STANDING}, a.discord_id AS discord_id, s.token_hash AS session, k.challenge AS challenge, k.challenge_expires_at AS challenge_expires_at, k.checked_until AS checked_until FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id ${SUSPENDED} ${WITHDRAWING} LEFT JOIN admin_checks AS k ON k.session = s.token_hash WHERE s.token_hash = ?1 AND s.epoch = ?2 AND s.expires_at > ?3`;
+
+/** 読んだ行のうち、アカウントの分（`STANDING` の列）。 */
+type AccountRow = { readonly id: string; readonly admitted_at: number | null; readonly suspended: number; readonly withdrawal_requested_at: number | null; readonly withdrawal_due_at: number | null };
 
 /**
  * 読んだ行から、確かめたアカウントを作って、覚えに足す。作る所は、ここだけ。
  * 止めの欄は、0 と読めたときだけ、止めていない（ほかの値は、止めている、として扱う）。
  */
-function verified(row: { readonly id: string; readonly admitted_at: number | null; readonly suspended: number }): Account {
-  const account = new VerifiedAccount(row.id, row.admitted_at !== null, row.suspended !== 0);
+function verified(row: AccountRow): Account {
+  const { withdrawal_requested_at: requestedAt, withdrawal_due_at: dueAt } = row;
+  const account = new VerifiedAccount(row.id, row.admitted_at !== null, row.suspended !== 0, requestedAt === null || dueAt === null ? null : { requestedAt, dueAt });
   MADE.add(account);
   return account;
 }
@@ -171,7 +184,7 @@ export async function startSession(db: SharedDb, accountId: string, epoch: strin
 
 /** 合言葉から、ログインを確かめる。無い・切れた・代が違うときは、null。 */
 export async function readSession(db: SharedDb, token: string, epoch: string, now: number): Promise<Account | null> {
-  const row = await db.prepare(READ).bind(await hashOf(token), epoch, now).first<{ id: string; admitted_at: number | null; suspended: number }>();
+  const row = await db.prepare(READ).bind(await hashOf(token), epoch, now).first<AccountRow>();
   return row === null ? null : verified(row);
 }
 
@@ -197,7 +210,7 @@ export async function readAdminSession(db: SharedDb, token: string, epoch: strin
   const row = await db
     .prepare(READ_ADMIN)
     .bind(await hashOf(token), epoch, now)
-    .first<{ id: string; admitted_at: number | null; suspended: number; discord_id: string; session: string; challenge: string | null; challenge_expires_at: number | null; checked_until: number | null }>();
+    .first<AccountRow & { discord_id: string; session: string; challenge: string | null; challenge_expires_at: number | null; checked_until: number | null }>();
   if (row === null) return null;
   return { account: verified(row), discordId: row.discord_id, session: row.session, challenge: row.challenge, challengeExpiresAt: row.challenge_expires_at, checkedUntil: row.checked_until };
 }

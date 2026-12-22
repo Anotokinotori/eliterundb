@@ -89,6 +89,10 @@ function watching(rest: Bindings = {}) {
           called.push('release');
           return stub.releaseSync();
         },
+        wipe: () => {
+          called.push('wipe');
+          return stub.wipe();
+        },
       };
     },
   };
@@ -309,20 +313,24 @@ describe('同期の受け口は、つないだ端末の要求だけを受ける'
         const body = route.path === SYNC ? pull('device-9') : { device: 'device-9', key: 'k', accountId: ids.one, discordId: '400000000000000001', until: null };
         await post(env, token, path, body);
       }
+      // 退会の予約を置く道（DK-0082）を歩いたら、予約を、外しておく（残っていると、あとの道が、入口で止まる）。
+      await db.prepare(`DELETE FROM withdrawals`).run();
     }
+    // 予約を置く道が、前からのログインを、全部切っている。
+    const token = await startSession(db, ids.one, EPOCH, Date.now());
     // 歩き方が、空振りしていない（つなぐ道も、Discord からの戻りの道も、同期の受け口も、一覧にある）。
-    for (const key of [`POST ${LINK}`, `POST ${UNLINK}`, `GET ${LIST}`, `POST ${SYNC}`, 'GET /api/login/discord/callback', 'GET /api/session']) expect(walked).toContain(key);
+    for (const key of [`POST ${LINK}`, `POST ${UNLINK}`, `GET ${LIST}`, `POST ${SYNC}`, 'GET /api/login/discord/callback', 'GET /api/session', 'POST /api/withdrawal/request']) expect(walked).toContain(key);
     expect(called).toContain('sync');
     expect(called).toContain('unlink device-9');
     expect(called.filter((name) => name.startsWith('link'))).toStrictEqual([]);
-    expect(await namesOf(env, tokens.one)).toStrictEqual([]);
+    expect(await namesOf(env, token)).toStrictEqual([]);
     // 歩いた道には、写しを消す予約を置く道も、取り消す道も、ある。予約が残っていれば、取り消しておく（残っていると、つなげない）。
     expect(called).toContain('erase');
     expect(called).toContain('keep');
-    await okOf(await post(env, tokens.one, KEEP, {}));
+    await okOf(await post(env, token, KEEP, {}));
     // つなぐ道を呼べば、つながる。
-    expect(await okOf(await post(env, tokens.one, `${LINK}?device=device-8`, { device: 'device-9' }))).toStrictEqual({ linked: true, erasing: false });
-    expect(await namesOf(env, tokens.one)).toStrictEqual(['device-9']);
+    expect(await okOf(await post(env, token, `${LINK}?device=device-8`, { device: 'device-9' }))).toStrictEqual({ linked: true, erasing: false });
+    expect(await namesOf(env, token)).toStrictEqual(['device-9']);
   });
 
   test('つなぐ・外す道と、写しを消す予約の道は、POST だけ（開いただけ〔GET・HEAD〕では、つながらない・外れない・予約されない）。一覧の道は、POST を受けない', async () => {
@@ -707,6 +715,7 @@ describe('落ちたとき', () => {
       keepCopy: () => Promise.reject(error),
       holdSync: () => Promise.reject(error),
       releaseSync: () => Promise.reject(error),
+      wipe: () => Promise.reject(error),
     };
     return { idFromName: (name) => name, get: () => stub };
   };
