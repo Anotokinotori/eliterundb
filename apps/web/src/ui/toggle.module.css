@@ -1,0 +1,215 @@
+/* 入り切り（チェック・スイッチ）と、切替。中身は、ブラウザの input のまま、見た目だけを描く（DK-0088）。 */
+@layer components {
+  .row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-height: var(--spacing-control);
+    padding-block: 10px;
+    font-size: var(--text-body);
+    line-height: var(--leading-ui);
+  }
+  .row:has(input:disabled) {
+    color: var(--color-mute);
+  }
+  .alone {
+    position: relative;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-control);
+    padding: 0;
+  }
+  .text {
+    flex: 1;
+    min-width: 0;
+  }
+  .hint {
+    display: block;
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-normal);
+  }
+
+  .check {
+    position: relative;
+    flex: none;
+    width: 20px;
+    height: 20px;
+    margin-block: calc((1lh - 20px) / 2);
+    border: 1px solid var(--color-edge);
+    border-radius: var(--radius-in);
+    background-color: var(--color-sheet);
+    appearance: none;
+    transition-property: background-color, border-color;
+    transition-duration: var(--transition-duration-press);
+  }
+  .check:checked {
+    border-color: var(--color-ink);
+    background-color: var(--color-ink);
+  }
+  .check::after {
+    content: '';
+    position: absolute;
+    inset: 4px 3px;
+    background-color: var(--color-on-ink);
+    clip-path: polygon(0 52%, 14% 36%, 38% 62%, 86% 8%, 100% 24%, 38% 92%);
+    opacity: 0;
+    transition: opacity var(--transition-duration-press);
+  }
+  .check:checked::after {
+    opacity: 1;
+  }
+
+  .switchRow {
+    align-items: center;
+    font-weight: var(--font-weight-bold);
+  }
+  .switch {
+    position: relative;
+    flex: none;
+    width: 46px;
+    height: 26px;
+    border: 1px solid var(--color-edge);
+    border-radius: var(--radius-full);
+    background-color: var(--color-sheet);
+    appearance: none;
+    transition-property: background-color, border-color;
+    transition-duration: var(--transition-duration-press);
+  }
+  .switch::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: var(--radius-full);
+    background-color: var(--color-edge);
+    transition-property: translate, background-color;
+    transition-duration: var(--transition-duration-exit);
+    transition-timing-function: var(--ease-settle);
+  }
+  .switch:checked {
+    border-color: var(--color-ink);
+    background-color: var(--color-ink);
+  }
+  .switch:checked::after {
+    translate: 20px 0;
+    background-color: var(--color-on-ink);
+  }
+  .check:disabled,
+  .switch:disabled {
+    opacity: 0.4;
+  }
+  @media (hover: hover) {
+    .row:hover > :is(.check, .switch):enabled {
+      border-color: var(--color-ink);
+    }
+  }
+  /* 色をまとめて替える設定（Windows のハイ コントラストなど）では、ブラウザの形に戻す。 */
+  @media (forced-colors: active) {
+    .check,
+    .switch {
+      appearance: auto;
+    }
+    .check::after,
+    .switch::after {
+      content: none;
+    }
+  }
+
+  .group {
+    min-width: 0;
+  }
+  .groupLabel {
+    margin-bottom: 6px;
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-ui);
+  }
+  .track {
+    position: relative;
+    display: inline-grid;
+    grid-template-columns: repeat(var(--count), minmax(0, 1fr));
+    max-width: 100%;
+    padding: 4px;
+    border-radius: var(--radius-part);
+    vertical-align: top;
+    isolation: isolate;
+  }
+  .wide {
+    display: grid;
+  }
+  .option {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-height: 36px;
+    padding: 4px 14px;
+    border-radius: var(--radius-in);
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+    text-align: center;
+    overflow-wrap: anywhere;
+    transition: color var(--transition-duration-press);
+    user-select: none;
+  }
+  /* 溝の縁まで、押すのを受ける（指で押せる 44px）。 */
+  .option::before {
+    content: '';
+    position: absolute;
+    inset: -4px 0;
+  }
+  .option > input {
+    position: absolute;
+    inset: 0;
+    appearance: none;
+    border-radius: inherit;
+  }
+  .option:has(input:disabled) {
+    opacity: 0.4;
+  }
+  /* 選んでいる所の面。選び直すと、隣へ動く。 */
+  .mark {
+    position: absolute;
+    inset-block: 4px;
+    left: 4px;
+    z-index: -1;
+    width: calc((100% - 8px) / var(--count));
+    border-radius: var(--radius-in);
+    translate: calc(100% * var(--at)) 0;
+    transition: translate var(--transition-duration-move) var(--ease-settle);
+  }
+  .quiet {
+    background-color: var(--color-tint);
+  }
+  .quiet > .mark {
+    background-color: var(--color-sheet);
+    box-shadow: var(--shadow-rest);
+  }
+  .strong {
+    background-color: var(--color-sheet);
+    box-shadow: inset 0 0 0 1px var(--color-ink);
+  }
+  .strong > .mark {
+    background-color: var(--color-ink);
+  }
+  .strong > .option:has(input:checked) {
+    color: var(--color-on-ink);
+  }
+  @media (hover: hover) {
+    .option:hover:not(:has(input:is(:checked, :disabled))) {
+      background-color: var(--color-tint);
+    }
+  }
+  @media (forced-colors: active) {
+    .track {
+      border: 1px solid ButtonBorder;
+    }
+    .option:has(input:checked) {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+}

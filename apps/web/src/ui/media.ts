@@ -1,0 +1,30 @@
+import { useSyncExternalStore } from 'react';
+
+/** 幅の区切り（theme.css の --breakpoint-*）。値は CSS から読む（ここに写さない）。 */
+export type Breakpoint = 'md' | 'lg';
+
+const lists = new Map<Breakpoint, MediaQueryList>();
+function list(at: Breakpoint) {
+  let found = lists.get(at);
+  if (!found) {
+    const width = getComputedStyle(document.documentElement).getPropertyValue(`--breakpoint-${at}`).trim();
+    if (!width) throw new Error(`幅の区切り（--breakpoint-${at}）が読めません。design/index.css を先に読み込みます。`);
+    found = window.matchMedia(`(width >= ${width})`);
+    lists.set(at, found);
+  }
+  return found;
+}
+
+/**
+ * 画面の幅が、区切りより広いか。並べ方だけの違いは、CSS（md: と lg:）で書く。
+ * これを使うのは、幅で、動きや読み上げの形が変わるときだけ。
+ */
+export function useWiderThan(at: Breakpoint) {
+  return useSyncExternalStore(
+    (changed) => {
+      list(at).addEventListener('change', changed);
+      return () => list(at).removeEventListener('change', changed);
+    },
+    () => list(at).matches,
+  );
+}

@@ -1,0 +1,117 @@
+/* 右から出る入れ物（UI-DEC-0052・DK-0088）。スマホの幅では、画面の全部を覆う。 */
+@layer components {
+  .backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: var(--z-index-overlay);
+    min-height: 100dvh;
+    background-color: var(--color-scrim);
+    transition: opacity var(--transition-duration-exit) var(--ease-settle);
+  }
+  .backdrop[data-starting-style],
+  .backdrop[data-ending-style] {
+    opacity: 0;
+  }
+  /* 後ろの一覧を、続けて選ぶとき：幕は薄くし、押すのを受けない（受けるのは、後ろの一覧）。 */
+  .soft {
+    background-color: var(--color-scrim-soft);
+    pointer-events: none;
+  }
+
+  /* 入れ物の全体が巻き取られ、頭と足は、端に留まる。
+     開いたときの焦点は、入れ物そのものに置くので、矢印のキーで、すぐ中を送れる。 */
+  .popup {
+    position: fixed;
+    inset-block: 0;
+    right: 0;
+    z-index: var(--z-index-overlay);
+    display: flex;
+    flex-direction: column;
+    width: min(100%, var(--width));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 72px 96px;
+    background-color: var(--color-sheet);
+    box-shadow: var(--shadow-side);
+    transition-property: translate, opacity;
+    transition-duration: var(--transition-duration-move);
+    transition-timing-function: var(--ease-settle);
+  }
+  /* 焦点は、中の部品に移るまで、入れ物にある。どこにあるかは、開いたこと自体で分かるので、輪は出さない。 */
+  .popup:focus-visible {
+    outline: none;
+  }
+  .popup[data-starting-style],
+  .popup[data-ending-style] {
+    opacity: 0;
+    translate: 24px 0;
+  }
+  .popup[data-ending-style] {
+    transition-duration: var(--transition-duration-exit);
+  }
+  .s {
+    --width: var(--container-drawer-s);
+  }
+  .m {
+    --width: var(--container-drawer);
+  }
+  .l {
+    --width: var(--container-drawer-l);
+  }
+  @media (width < 45rem) {
+    .popup {
+      width: 100%;
+    }
+  }
+  /* 色をまとめて替える設定では、影が消えるので、後ろの画面との境目を、線で示す。 */
+  @media (forced-colors: active) {
+    .popup {
+      border-left: 1px solid CanvasText;
+    }
+  }
+
+  .head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    min-height: 56px;
+    padding: 6px 10px 6px 20px;
+    border-bottom: 1px solid var(--color-rule);
+    background-color: var(--color-sheet);
+  }
+  .title {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--text-body);
+    font-weight: var(--font-weight-black);
+    line-height: var(--leading-tight);
+  }
+  .body {
+    flex: 1 0 auto;
+    padding: 20px;
+    animation: appear var(--transition-duration-exit) var(--ease-settle);
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+  .foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    padding: 12px 20px max(12px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--color-rule);
+    background-color: var(--color-sheet);
+  }
+}

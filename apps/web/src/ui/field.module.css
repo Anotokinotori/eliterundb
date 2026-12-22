@@ -1,0 +1,100 @@
+/* 入力の欄（1行・数行・1つを選ぶ）。枠・字・焦点は、3つで同じ（DK-0088）。 */
+@layer components {
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+  .label {
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-ui);
+  }
+  .hint {
+    color: var(--color-mute);
+    font-size: var(--text-note);
+    line-height: var(--leading-ui);
+  }
+  /* 誤り：色では示さない（UI-DEC-0089）。太い枠・印・太い字で示す。 */
+  .error {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-ui);
+  }
+  .error > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .error > svg {
+    flex: none;
+    margin-top: 2px;
+  }
+
+  .control {
+    display: block;
+    width: 100%;
+    min-height: var(--spacing-control);
+    padding: 8px 14px;
+    border: 1px solid var(--color-edge);
+    border-radius: var(--radius-part);
+    background-color: var(--color-sheet);
+    color: var(--color-ink);
+    font-size: var(--text-body);
+    line-height: var(--leading-ui);
+    transition: border-color var(--transition-duration-press) var(--ease-settle);
+  }
+  .control::placeholder {
+    color: var(--color-mute);
+  }
+  .control:focus-visible {
+    border-color: var(--color-ink);
+    outline-offset: -1px;
+  }
+  .control[aria-invalid='true'] {
+    border-color: var(--color-ink);
+    box-shadow: inset 0 0 0 1px var(--color-ink);
+  }
+  .control:disabled {
+    background-color: var(--color-wash);
+    color: var(--color-mute);
+  }
+  @media (hover: hover) {
+    .control:hover:not(:disabled) {
+      border-color: var(--color-ink);
+    }
+  }
+  .small {
+    min-height: var(--spacing-control-s);
+    padding-block: 4px;
+    padding-inline: 10px;
+    font-size: var(--text-sub);
+  }
+  /* iPhone の Safari は、16px より小さい字の欄を押すと、画面を勝手に拡大する。指で押す端末では、16px にする。 */
+  @media (pointer: coarse) {
+    .control {
+      min-height: var(--spacing-control);
+      font-size: var(--text-lead);
+    }
+  }
+
+  .pick {
+    position: relative;
+  }
+  .pick > select {
+    appearance: none;
+    padding-inline-end: 40px;
+    font-weight: var(--font-weight-bold);
+    text-overflow: ellipsis;
+  }
+  .pick > svg {
+    position: absolute;
+    inset-block: 0;
+    right: 12px;
+    margin-block: auto;
+    pointer-events: none;
+  }
+}

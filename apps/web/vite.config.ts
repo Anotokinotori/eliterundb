@@ -1,6 +1,9 @@
 /// <reference types="vitest/config" />
+import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+import { bundleGuard } from './scripts/bundle-guard.ts';
+import { fonts } from './scripts/fonts.ts';
 
 // 手元で動かすポートは、決まった番号にして、塞がっていたらずらさずに止める（DK-0029）。
 // - Vite の既定（5173・4173）は、モックv3が使うので避ける（並べて見比べるため。DK-0016）。
@@ -14,7 +17,7 @@ const VITE_DEFAULT_DENY = ['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', 
 const DENY = [...VITE_DEFAULT_DENY, '.dev.vars', '.dev.vars.*', '**/.wrangler/**', '**/node_modules/@eliterundb/server/**'];
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss(), fonts(), bundleGuard()],
   server: { port: 5280, strictPort: true, fs: { strict: true, allow: ['.', '../../node_modules'], deny: DENY } },
   preview: { port: 4280, strictPort: true },
   // 手元のサーバーで、別のスレッド（Worker）が初めて読む部品を、先に束ねておく。あとから見つかると、Vite が束ね直して、
@@ -22,6 +25,8 @@ export default defineConfig({
   optimizeDeps: { include: ['mediabunny'] },
   // 組み立てた束には、部品のライセンスの表示が残らない。束に入った部品の一覧とライセンスの文を、dist/.vite/license.md に書き出す。
   // 利用者にどう見せるかは、載せる道を作るときに決める（DK-0029）。
-  build: { license: true },
-  test: { include: ['src/**/*.test.{ts,tsx}'] },
+  // 小さいファイルを、data: の形で CSS や JavaScript に埋め込まない（Vite の既定は 4KB まで埋め込む）。応答のヘッダーが、
+  // data: の書体と絵を止める（public/_headers。DK-0034・DK-0087）。
+  build: { license: true, assetsInlineLimit: 0 },
+  test: { include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts'] },
 });

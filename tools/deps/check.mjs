@@ -6,7 +6,8 @@
 //
 // 確かめること：
 //   - ロックファイルの全部の部品が、登録所（registry.npmjs.org）のその名前・その版の場所から、sha512 のハッシュつきで来ること。
-//     親の部品の中に入って届く印（inBundle）の付いた部品と、頼る側が指していない別名の部品は、止める。
+//     親の部品の中に入って届く印（inBundle）の付いた部品は、中身を親のハッシュで確かめられる形だけを通す（条件は lockfile.mjs）。
+//     頼る側が指していない別名の部品は、止める。
 //   - リンクは、リポジトリの中のワークスペースだけを指すこと。
 //   - 入れるときに動くスクリプトを持つ部品が、確かめて通した一覧のものだけであること。
 //   - 頼る部品（任意の、各 OS の形を含む）が、ロックファイルに欠けていないこと。npm が次の npm install で消す印（optional と peer）が無いこと。
@@ -78,7 +79,8 @@ if (problems.length) {
   for (const p of problems) console.error(`- ${p}`);
   process.exit(1);
 }
+const bundled = stats.bundled.length ? `・親の部品の中に入って届くもの ${stats.bundled.length} 個（親のハッシュが照らす）` : '';
 const scripts = stats.installScripts.length ? `（${stats.installScripts.filter((n) => INSTALL_SCRIPTS_OK.has(n)).join('・')}。確かめて通したもの）` : '';
 console.log(
-  `部品の確かめ：ロックファイルの部品 ${stats.packages} 個（登録所から・ハッシュつき）・入れるときのスクリプトを持つもの ${stats.installScripts.length} 個${scripts}・package.json ${manifests.length} 件の版の書き方に、問題なし`,
+  `部品の確かめ：ロックファイルの部品 ${stats.packages - stats.bundled.length} 個（登録所から・ハッシュつき）${bundled}・入れるときのスクリプトを持つもの ${stats.installScripts.length} 個${scripts}・package.json ${manifests.length} 件の版の書き方に、問題なし`,
 );

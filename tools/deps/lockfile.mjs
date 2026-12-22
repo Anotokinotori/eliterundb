@@ -92,12 +92,31 @@ export function resolveFrom(packages, key, name) {
 }
 
 /**
+ * 「親の部品の中に入って届く」という印（inBundle）の付いた行を、通してよいか。通せないときは、訳の文を返す。
+ *
+ * 通すのは、npm が、どこにも取りに行かない形だけ：場所とハッシュが無く、すぐ上の親の行の bundleDependencies に、その名前がある。
+ * このとき、中身は親の束（tgz）に入っていて、親の行の場所とハッシュが、そのまま、この部品の分も照らす。
+ * 印の付いた行に場所があると、npm は、そこから、ハッシュが無くても取る。親の行に名前が無いと、登録所へ取りに行く（どちらも npm 11.6.0。DK-0018）。
+ */
+function bundledProblem(packages, key, e) {
+  const extra = ['resolved', 'integrity', 'name'].filter((f) => e[f] !== undefined);
+  if (e.inBundle !== true) return `印の値（${JSON.stringify(e.inBundle)}）が読めません`;
+  if (extra.length) return `${extra.join('・')} が書いてあります（親の中身とは別の所から入る）`;
+  if (typeof e.version !== 'string' || !EXACT.test(e.version)) return `版（${e.version}）が読めません`;
+  const parent = packages[parentKey(key)];
+  if (parentKey(key) === '' || !parentKey(key).includes('node_modules/') || !parent) return '入れ子の部品ではありません（中に入れて届ける親がいない）';
+  if (parent.inBundle !== undefined || parent.link) return '親の行が、登録所から取る部品ではありません';
+  if (!Array.isArray(parent.bundleDependencies) || !parent.bundleDependencies.includes(nameFromKey(key))) return '親の行の bundleDependencies に、名前がありません（npm が、登録所へ取りに行く）';
+  return null;
+}
+
+/**
  * ロックファイルと package.json を確かめる。問題の文の配列を返す（空なら問題なし）。
  * manifests は [{ path, json }]（根と、全部のワークスペースの package.json）。
  */
 export function checkLock(lock, manifests) {
   const problems = [];
-  const stats = { packages: 0, installScripts: [] };
+  const stats = { packages: 0, installScripts: [], bundled: [] };
   if (lock?.lockfileVersion !== 3) problems.push(`package-lock.json の形（lockfileVersion）が 3 ではありません（${lock?.lockfileVersion}）。`);
   const entries = Object.entries(lock?.packages ?? {});
   if (entries.length === 0) problems.push('package-lock.json に、部品の一覧（packages）がありません。');
@@ -149,8 +168,9 @@ export function checkLock(lock, manifests) {
       }
     }
     if (e.inBundle !== undefined) {
-      // 「親の部品の中に入って届く」という印。印が付くと、取ってくる場所とハッシュを、親のものと照らせない。
-      problems.push(`「${key}」：親の部品の中に入って届く印（inBundle）が付いています。この道具は、その部品の場所とハッシュを確かめられません。要る部品なら、確かめ方を決めてから、この道具に足します（DK-0018）。`);
+      const problem = bundledProblem(lock.packages, key, e);
+      if (problem) problems.push(`「${key}」：親の部品の中に入って届く印（inBundle）が付いていますが、${problem}（DK-0018）。`);
+      else stats.bundled.push(key);
       continue;
     }
     if (typeof e.version !== 'string' || !EXACT.test(e.version)) {

@@ -9,24 +9,35 @@
     "build": "node scripts/build-wasm.mjs && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --project tsconfig.json",
-    "test": "node scripts/build-wasm.mjs && vitest run"
+    "test": "node scripts/build-wasm.mjs && vitest run",
+    "look": "node scripts/look.mjs"
   },
   "dependencies": {
+    "@base-ui/react": "1.9.0",
     "@eliterundb/api-contract": "*",
     "@eliterundb/domain": "*",
     "@eliterundb/sync": "*",
+    "@fontsource-variable/space-grotesk": "5.3.1",
+    "@fontsource/bebas-neue": "5.3.1",
+    "@fontsource/noto-sans-jp": "5.3.2",
+    "@fontsource/rakkas": "5.3.1",
+    "@fontsource/zen-kaku-gothic-new": "5.3.2",
     "dexie": "4.4.7",
     "hono": "4.13.23",
+    "lucide-react": "1.88.0",
     "mediabunny": "1.66.5",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@eliterundb/server": "*",
+    "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
     "fake-indexeddb": "6.2.8",
+    "playwright": "1.65.2",
+    "tailwindcss": "4.3.5",
     "vite": "8.4.0",
     "vitest": "5.1.2"
   }

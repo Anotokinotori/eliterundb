@@ -1,0 +1,19 @@
+/* 書体が届く前に出す、代わりの書体（DK-0087）。
+ * 幅の違いが大きい2つだけ、数字の幅と行の中の高さを、届いたあとの書体に合わせる（届いたときに、数字の列が動かないように）。
+ * 手元に入っている書体を使うだけで、どこにも取りに行かない。 */
+@font-face {
+  font-family: 'Bebas Neue Fallback';
+  src: local('Arial'), local('Helvetica Neue'), local('Liberation Sans'), local('Roboto');
+  size-adjust: 71.5%;
+  ascent-override: 133%;
+  descent-override: 49%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Space Grotesk Fallback';
+  src: local('Arial'), local('Helvetica Neue'), local('Liberation Sans'), local('Roboto');
+  size-adjust: 105%;
+  ascent-override: 93%;
+  descent-override: 28%;
+  line-gap-override: 0%;
+}
