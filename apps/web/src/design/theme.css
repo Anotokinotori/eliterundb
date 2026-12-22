@@ -1,0 +1,136 @@
+/* 見た目の規格の正本（DK-0086）。サイトの色・書体・字・余白・横幅・角・影・重なり・動き・幅の区切りは、ここの値だけを使う。
+ *
+ * - ここに書いた名前は、Tailwind のクラス（bg-paper・text-note・rounded-part・shadow-rest・duration-press など）と、
+ *   ただの CSS の変数（var(--color-paper) など）の、両方になる。値を、ほかの場所に写さない。
+ * - Tailwind が持っている値の一覧は、はじめの行で全部消す。ここに無い名前のクラスは、効かない（design-rules.ts が止める）。
+ * - このファイルには、名前と値だけを書く（ほかの指定・読み込みを書かない）。サイトの部品を取り込めない所（計測の小窓など）でも、
+ *   値だけを取り出して使えるようにするため。
+ * - 値を足す・変えるときは、DK-0086 の表も直す。画面1つだけの造形の値は、ここに足さず、その画面の CSS に、訳と一緒に書く。
+ */
+@theme static {
+  --*: initial;
+
+  /* ---- 色 ---- */
+  --color-paper: #edecec; /* 地 */
+  --color-wash: #f5f5f4; /* 面の中で、少し沈めた所・画像が届く前の枠 */
+  --color-sheet: #ffffff; /* 面 */
+  --color-ink: #111116; /* 文字・主の操作・選んでいる所 */
+  --color-ink-soft: #2e2e34; /* 本文のうち、少し引いた文字・インクの面を指したとき */
+  --color-mute: #68686e; /* 補助の文字（地・沈めた所・面の上で 4.5:1 以上） */
+  --color-edge: #808086; /* 入力の枠など、形が見えないと使えない線（地・沈めた所・面の上で 3:1 以上） */
+  --color-rule: #d9d9d8; /* 罫線 */
+  --color-rule-strong: #b9b9bb; /* 罫線のうち、少し強いもの（形が見えなくても使える所だけ） */
+  --color-tint: rgb(17 17 22 / 6%); /* 指したとき・切替の溝 */
+  --color-tint-strong: rgb(17 17 22 / 10%); /* 押したとき・大きな薄い英字 */
+  --color-scrim: rgb(17 17 22 / 28%); /* 重ねて開いた入れ物の後ろ */
+  --color-scrim-soft: rgb(17 17 22 / 14%); /* 後ろの一覧を、続けて選ぶとき */
+  --color-on-ink: #ffffff; /* インクの面の上の文字 */
+  --color-on-ink-soft: #e6e6e7;
+  --color-on-ink-mute: #a5a5a6;
+
+  /* ---- 書体（役割ごと。配り方は fonts.ts） ---- */
+  --font-body: 'Zen Kaku Gothic New', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', 'Meiryo', 'Noto Sans CJK JP', sans-serif;
+  --font-figure: 'Bebas Neue', 'Bebas Neue Fallback', sans-serif; /* タイム・大きな英字・ローマ字の走者名 */
+  --font-name: 'Rakkas', Georgia, serif; /* キャラの名前 */
+  --font-rank: 'Noto Sans JP', 'Zen Kaku Gothic New', sans-serif; /* 公開記録の順位とタイム（英数だけを配る） */
+  --font-data: 'Space Grotesk Variable', 'Space Grotesk Fallback', 'Zen Kaku Gothic New', sans-serif; /* 表の数字・英数の小さな見出し */
+  --default-font-family: var(--font-body);
+  --default-mono-font-family: var(--font-data);
+
+  --font-weight-normal: 400;
+  --font-weight-data: 600; /* 表の数字（Space Grotesk だけ） */
+  --font-weight-bold: 700;
+  --font-weight-black: 900;
+
+  /* ---- 字の大きさと行の高さ（いちばん小さい字は note。これより小さくしない） ---- */
+  --text-note: 0.75rem;
+  --text-note--line-height: 1.6;
+  --text-sub: 0.8125rem;
+  --text-sub--line-height: 1.6;
+  --text-ui: 0.875rem;
+  --text-ui--line-height: 1.5;
+  --text-body: 0.9375rem;
+  --text-body--line-height: 1.7;
+  --text-lead: 1rem;
+  --text-lead--line-height: 1.5;
+  --text-title: 1.25rem;
+  --text-title--line-height: 1.35;
+  --text-head: 1.875rem;
+  --text-head--line-height: 1.3;
+  /* 数字と大きな英字（figure・rank・name の書体で使う） */
+  --text-fig-s: 1.25rem;
+  --text-fig-s--line-height: 1;
+  --text-fig-m: 1.625rem;
+  --text-fig-m--line-height: 1;
+  --text-fig-l: 2rem;
+  --text-fig-l--line-height: 1;
+  --text-fig-xl: 2.875rem;
+  --text-fig-xl--line-height: 0.9;
+  --text-fig-2xl: 4rem;
+  --text-fig-2xl--line-height: 0.9;
+  --text-fig-3xl: 5.25rem;
+  --text-fig-3xl--line-height: 0.9;
+
+  --leading-solid: 1;
+  --leading-tight: 1.35;
+  --leading-ui: 1.5;
+  --leading-text: 1.7;
+
+  --tracking-figure: 0.012em; /* figure の書体 */
+  --tracking-wide: 0.04em; /* 主の操作・節の頭 */
+  --tracking-label: 0.14em; /* 英字の小さな見出し */
+
+  /* ---- 余白（1 = 4px。2px きざみで使う）と、画面の左右の余白 ---- */
+  --spacing: 4px;
+  --spacing-gutter: clamp(16px, 3vw, 40px);
+
+  /* ---- 操作の部品の高さ ---- */
+  --spacing-control-s: 34px;
+  --spacing-control: 44px;
+  --spacing-control-l: 52px;
+
+  /* ---- 横幅（用途ごと） ---- */
+  --container-read: 760px; /* 文章・手続き */
+  --container-record: 1045px; /* 公開記録の一覧 */
+  --container-page: 1240px; /* 標準 */
+  --container-wide: 1480px; /* 地図・比べる・一覧を広く使う画面 */
+  --container-drawer-s: 480px;
+  --container-drawer: 600px;
+  --container-drawer-l: 700px;
+
+  /* ---- 角 ---- */
+  --radius-in: 4px; /* 部品の中の物・札 */
+  --radius-part: 6px; /* ふつうの部品 */
+  --radius-full: 999px;
+  /* 右上だけ丸い角（人の札・面・入口）。この3つだけ */
+  --radius-plate-s: 3px 12px 3px 3px;
+  --radius-plate: 4px 18px 4px 4px;
+  --radius-plate-l: 4px 22px 4px 4px;
+
+  /* ---- 影（地の上の面の高さ。上から光が当たる1種類） ---- */
+  --shadow-rest: 0 1px 2px rgb(17 17 22 / 5%), 0 6px 16px rgb(17 17 22 / 4.5%); /* 置く */
+  --shadow-lift: 0 2px 4px rgb(17 17 22 / 5%), 0 12px 26px rgb(17 17 22 / 8%); /* 持ち上げる */
+  --shadow-float: 0 1px 2px rgb(17 17 22 / 6%), 0 14px 36px rgb(17 17 22 / 14%); /* 浮く（吹き出し・地図の上の板） */
+  --shadow-side: -24px 0 60px rgb(17 17 22 / 18%); /* 横から出る入れ物 */
+
+  /* ---- 重なりの順（画面の中で head・dock、画面の外に重ねる物が overlay から上） ---- */
+  --z-index-head: 40; /* 上に留まる枠 */
+  --z-index-dock: 50; /* 画面の端に留まる操作 */
+  --z-index-overlay: 60; /* 後ろの幕と、重ねて開く入れ物 */
+  --z-index-pop: 70; /* 吹き出し・名前の札（入れ物の中からも開く） */
+  --z-index-notice: 80; /* 知らせ */
+
+  /* ---- 動き（役割ごとに4つの長さ。動きを減らす設定では、base.css が 0 にする） ---- */
+  --transition-duration-press: 120ms; /* 指した・押した反応 */
+  --transition-duration-exit: 200ms; /* 消える（出るより速く） */
+  --transition-duration-move: 360ms; /* 選んだ印が動く・入れ物が出る・画像が浮かぶ */
+  --transition-duration-enter: 560ms; /* 画面の主役の面が出る */
+  --transition-delay-step: 50ms; /* 並ぶ物の時差 */
+  --ease-settle: cubic-bezier(0.16, 1, 0.3, 1);
+  --default-transition-duration: var(--transition-duration-press);
+  --default-transition-timing-function: var(--ease-settle);
+
+  /* ---- 幅の区切り（これより広いとき。それより狭い幅がスマホの形） ---- */
+  --breakpoint-md: 45rem; /* 720px：横から出る入れ物の後ろに、元の画面が見える */
+  --breakpoint-lg: 64rem; /* 1024px：3つの列を並べてよい */
+}

@@ -1,0 +1,92 @@
+/* 全部の画面に効く、はじめの設定（DK-0086）。値は theme.css のものだけを使う。 */
+@layer theme {
+  /* 動きを減らす設定：長さと、押したときの沈みを、1か所で止める。部品の側では、何もしない。 */
+  :root {
+    --press-scale: 0.975;
+    --focus: var(--color-ink);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --transition-duration-press: 0ms;
+      --transition-duration-exit: 0ms;
+      --transition-duration-move: 0ms;
+      --transition-duration-enter: 0ms;
+      --transition-delay-step: 0ms;
+      --press-scale: 1;
+    }
+  }
+}
+
+@layer base {
+  /* iOS の Safari で、重ねる物の後ろの幕が、画面の全部を覆うために要る（Base UI の手引き）。 */
+  body {
+    position: relative;
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    line-break: strict;
+    overflow-wrap: break-word;
+    -webkit-font-smoothing: antialiased;
+  }
+  /* 画面の中の重なりの順を、画面の外に重ねる物（入れ物・吹き出し）と混ぜない。 */
+  #root {
+    isolation: isolate;
+  }
+  button,
+  summary,
+  select,
+  label:has(input:enabled) {
+    cursor: pointer;
+  }
+  :disabled {
+    cursor: default;
+  }
+  /* 焦点：どこでも同じ、太さ 2px の輪。インクの面の上では、on-ink が色を替える。 */
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+}
+
+/* インクの黒い面（ヘッダー・知らせなど）。中の文字と、焦点の輪を、明るい色に替える。 */
+@utility on-ink {
+  --focus: var(--color-on-ink);
+  background-color: var(--color-ink);
+  color: var(--color-on-ink);
+}
+
+/* 画面の中身の横幅：wrap-page・wrap-record・wrap-read・wrap-wide。左右の余白は、枠と同じ gutter。 */
+@utility wrap-* {
+  width: min(--value(--container-*), 100% - 2 * var(--spacing-gutter));
+  margin-inline: auto;
+}
+
+/* 書体の役割。大きさは text-fig-* や text-ui と合わせて使う。 */
+@utility voice-figure {
+  font-family: var(--font-figure);
+  font-weight: var(--font-weight-normal);
+  letter-spacing: var(--tracking-figure);
+  font-variant-numeric: tabular-nums;
+}
+@utility voice-name {
+  font-family: var(--font-name);
+  font-weight: var(--font-weight-normal);
+}
+@utility voice-rank {
+  font-family: var(--font-rank);
+  font-variant-numeric: tabular-nums;
+}
+@utility voice-data {
+  font-family: var(--font-data);
+  font-weight: var(--font-weight-data);
+  font-variant-numeric: tabular-nums;
+}
+@utility voice-label {
+  font-family: var(--font-data);
+  font-size: var(--text-note);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: var(--tracking-label);
+  line-height: var(--leading-solid);
+  text-transform: uppercase;
+}

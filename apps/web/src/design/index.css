@@ -1,0 +1,10 @@
+/* 見た目の入口（DK-0086）。画面の入口（main.tsx）が、いちばん先に読む：層の順を、ここで決めるため。
+ * Tailwind がクラスの名前を探すのは、src/ の .tsx だけ（試験は除く）。見本の画面のクラスと、文の中のただの英語を、配る束に入れないため。 */
+@layer theme, base, components, utilities;
+@import './theme.css' layer(theme);
+@import 'tailwindcss/preflight.css' layer(base);
+@import './base.css';
+@import './faces.css';
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+@source '../**/*.tsx';
+@source not '../**/*.test.tsx';

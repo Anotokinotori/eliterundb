@@ -78,7 +78,8 @@ if (problems.length) {
   for (const p of problems) console.error(`- ${p}`);
   process.exit(1);
 }
+const bundled = stats.bundled.length ? `・親の部品の中に入って届くもの ${stats.bundled.length} 個（親のハッシュが照らす）` : '';
 const scripts = stats.installScripts.length ? `（${stats.installScripts.filter((n) => INSTALL_SCRIPTS_OK.has(n)).join('・')}。確かめて通したもの）` : '';
 console.log(
-  `部品の確かめ：ロックファイルの部品 ${stats.packages} 個（登録所から・ハッシュつき）・入れるときのスクリプトを持つもの ${stats.installScripts.length} 個${scripts}・package.json ${manifests.length} 件の版の書き方に、問題なし`,
+  `部品の確かめ：ロックファイルの部品 ${stats.packages - stats.bundled.length} 個（登録所から・ハッシュつき）${bundled}・入れるときのスクリプトを持つもの ${stats.installScripts.length} 個${scripts}・package.json ${manifests.length} 件の版の書き方に、問題なし`,
 );

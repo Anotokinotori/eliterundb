@@ -1,0 +1,59 @@
+/* アイコンだけのボタンと、その名前の札（DK-0088）。 */
+@layer components {
+  .button {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-part);
+    color: inherit;
+    transition-property: background-color, border-color, scale;
+    transition-duration: var(--transition-duration-press);
+    transition-timing-function: var(--ease-settle);
+  }
+  .button:active:not(:disabled) {
+    scale: var(--press-scale);
+  }
+  .button:disabled {
+    opacity: 0.4;
+  }
+  .ring {
+    border-color: var(--color-rule-strong);
+    border-radius: var(--radius-full);
+  }
+  @media (hover: hover) {
+    .button:hover:not(:disabled) {
+      background-color: color-mix(in srgb, currentcolor 8%, transparent);
+    }
+  }
+  /* 見た目は 40px。指で押すときは、44px まで受ける。 */
+  @media (pointer: coarse) {
+    .button::after {
+      content: '';
+      position: absolute;
+      inset: calc((100% - var(--spacing-control)) / 2);
+    }
+  }
+
+  .positioner {
+    z-index: var(--z-index-pop);
+  }
+  .tip {
+    padding: 4px 8px;
+    border-radius: var(--radius-in);
+    background-color: var(--color-ink);
+    color: var(--color-on-ink);
+    font-size: var(--text-note);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-ui);
+    transition: opacity var(--transition-duration-press) var(--ease-settle);
+  }
+  .tip[data-starting-style],
+  .tip[data-ending-style] {
+    opacity: 0;
+  }
+}

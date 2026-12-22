@@ -1,0 +1,53 @@
+/* 画像の枠と、仮の表示（UI-DEC-0073・0124。DK-0088）。 */
+@layer components {
+  .frame {
+    position: relative;
+    display: block;
+    overflow: hidden;
+    background-color: var(--color-wash);
+    color: var(--color-mute);
+  }
+  .frame > img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: opacity var(--transition-duration-move) var(--ease-settle);
+  }
+  .contain > img {
+    object-fit: contain;
+  }
+  .waiting > img {
+    opacity: 0;
+  }
+  .failed > img {
+    display: none;
+  }
+  .missing {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+  }
+
+  /* 仮の表示：本物と同じ大きさの、動かない面。すぐ届くときに、ちらつかないように、少し待ってから出す。 */
+  .bone {
+    display: block;
+    border-radius: var(--radius-in);
+    background-color: var(--color-tint);
+    animation: bone var(--transition-duration-move) var(--ease-settle) calc(var(--transition-delay-step) * 3) backwards;
+  }
+  @keyframes bone {
+    from {
+      opacity: 0;
+    }
+  }
+  .line {
+    height: 1em;
+    margin-block: calc((1lh - 1em) / 2);
+  }
+  .line:last-child:not(:first-child) {
+    width: 60%;
+  }
+}

@@ -152,19 +152,52 @@ test('通した一覧は、本当の名前で見る（通した名前の場所�
   assert.deepEqual(r.stats.installScripts, ['esbuild']);
 });
 
-test('親の中に入って届く印（inBundle）の付いた部品は止める（場所とハッシュを確かめられないため）', () => {
-  // 入れ子の部品でも、根の部品でも。場所とハッシュが正しく書いてあっても。
-  for (const key of ['node_modules/react/node_modules/inner', 'node_modules/react']) {
-    for (const extra of [{ inBundle: true }, { inBundle: true, resolved: 'https://evil.example.com/x.tgz', integrity: undefined }, { inBundle: false }]) {
-      const s = sample();
-      s.lock.packages[key] = { ...pkg(nameFromKey(key), '19.3.1'), ...extra };
-      assert.match(problemsOf(s).join('\n'), /inBundle/, `${key} ${JSON.stringify(extra)}`);
-    }
+test('親の中に入って届く印（inBundle）の付いた部品は、親の束のハッシュで照らせる形だけを通す', () => {
+  const parent = 'node_modules/react';
+  const child = `${parent}/node_modules/inner`;
+  const bundled = (change = () => {}) => {
+    const s = sample();
+    s.lock.packages[parent].bundleDependencies = ['inner'];
+    s.lock.packages[child] = { version: '1.0.0', inBundle: true };
+    change(s.lock.packages);
+    return s;
+  };
+  const ok = checkLock(bundled().lock, bundled().manifests);
+  assert.deepEqual(ok.problems, []);
+  assert.deepEqual(ok.stats.bundled, [child]);
+
+  const bad = {
+    '別の場所から取る': (p) => { p[child].resolved = 'https://evil.example.com/x.tgz'; },
+    '登録所から取る': (p) => { p[child].resolved = tarballUrl('inner', '1.0.0'); },
+    'ハッシュだけがある': (p) => { p[child].integrity = pkg('inner', '1.0.0').integrity; },
+    '別名': (p) => { p[child].name = 'other'; },
+    '親の一覧に名前が無い': (p) => { p[parent].bundleDependencies = ['else']; },
+    '親に一覧が無い': (p) => { delete p[parent].bundleDependencies; },
+    '親の一覧が、名前の並びでない': (p) => { p[parent].bundleDependencies = true; },
+    '親も、中に入って届く': (p) => {
+      p[`${child}/node_modules/deep`] = { version: '1.0.0', inBundle: true };
+      p[child].bundleDependencies = ['deep'];
+    },
+    '親が、ワークスペースへのリンク': (p) => {
+      p['node_modules/linked'] = { resolved: 'apps/web', link: true, bundleDependencies: ['inner'] };
+      p['node_modules/linked/node_modules/inner'] = { version: '1.0.0', inBundle: true };
+    },
+    '親が、一覧に無い': (p) => {
+      p['node_modules/ghost/node_modules/inner'] = { version: '1.0.0', inBundle: true };
+    },
+    '印の値が読めない': (p) => { p[child].inBundle = false; },
+    '版が読めない': (p) => { p[child].version = '^1.0.0'; },
+  };
+  for (const [why, change] of Object.entries(bad)) assert.match(problemsOf(bundled(change)).join('\n'), /inBundle/, why);
+
+  // 根に置かれた部品と、ワークスペースのすぐ下の部品には、中に入れて届ける親がいない。
+  for (const key of ['node_modules/react', 'apps/web/node_modules/inner']) {
+    const s = sample();
+    s.lock.packages[key] = { version: '1.0.0', inBundle: true };
+    assert.match(problemsOf(s).join('\n'), /中に入れて届ける親がいない/, key);
   }
   // スクリプトの印も、一緒に見る
-  const s = sample();
-  s.lock.packages['node_modules/react/node_modules/inner'] = { version: '1.0.0', inBundle: true, hasInstallScript: true };
-  assert.match(problemsOf(s).join('\n'), /スクリプト/);
+  assert.match(problemsOf(bundled((p) => { p[child].hasInstallScript = true; })).join('\n'), /スクリプト/);
 });
 
 test('名前が読めない部品は止める（場所の組み立てに、名前を使うため）', () => {

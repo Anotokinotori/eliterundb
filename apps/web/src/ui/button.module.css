@@ -1,0 +1,112 @@
+/* ボタン。高さと角は、どの画面でも同じ（DK-0088）。 */
+@layer components {
+  .button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: var(--spacing-control);
+    padding: 4px 18px;
+    border: 1px solid var(--color-ink);
+    border-radius: var(--radius-part);
+    background-color: transparent;
+    color: var(--color-ink);
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+    text-align: center;
+    text-decoration: none;
+    transition-property: background-color, border-color, color, scale;
+    transition-duration: var(--transition-duration-press);
+    transition-timing-function: var(--ease-settle);
+    user-select: none;
+  }
+  .button > svg {
+    flex: none;
+  }
+  .button:active:not(:disabled) {
+    scale: var(--press-scale);
+  }
+  .button:disabled {
+    opacity: 0.4;
+  }
+
+  .small {
+    min-height: var(--spacing-control-s);
+    padding-inline: 12px;
+    font-size: var(--text-sub);
+  }
+
+  .line,
+  .quiet {
+    background-color: var(--color-sheet);
+  }
+  .quiet {
+    border-color: var(--color-rule-strong);
+  }
+  .ghost {
+    border-color: transparent;
+    padding-inline: 10px;
+  }
+
+  @media (hover: hover) {
+    .line:hover:not(:disabled) {
+      background-color: var(--color-ink);
+      color: var(--color-on-ink);
+    }
+    .quiet:hover:not(:disabled) {
+      border-color: var(--color-ink);
+    }
+    .ghost:hover:not(:disabled) {
+      background-color: var(--color-tint);
+    }
+  }
+
+  /* 主の操作：1つの画面に1つ。右の端だけ、斜めに切る。
+     形は後ろの面（::before）で作る。ボタンそのものを切り抜くと、焦点の輪も切れて見えなくなるため。 */
+  .main {
+    min-height: var(--spacing-control-l);
+    padding-inline: 24px 40px;
+    border-color: transparent;
+    color: var(--color-on-ink);
+    font-size: var(--text-lead);
+    font-weight: var(--font-weight-black);
+    letter-spacing: var(--tracking-wide);
+    isolation: isolate;
+  }
+  .main::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+    border-radius: var(--radius-part) 0 0 var(--radius-part);
+    background-color: var(--color-ink);
+    clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
+    transition: background-color var(--transition-duration-press) var(--ease-settle);
+  }
+  .main.small {
+    min-height: var(--spacing-control);
+    padding-inline: 16px 32px;
+    font-size: var(--text-ui);
+  }
+  @media (hover: hover) {
+    .main:hover:not(:disabled)::before {
+      background-color: var(--color-ink-soft);
+    }
+  }
+  @media (forced-colors: active) {
+    .main {
+      border-color: ButtonBorder;
+    }
+  }
+
+  /* 小さなボタンも、指で押すときは、見た目の外側まで受ける（44px まで）。 */
+  @media (pointer: coarse) {
+    .small::after {
+      content: '';
+      position: absolute;
+      inset: min(0px, (100% - var(--spacing-control)) / 2);
+    }
+  }
+}
