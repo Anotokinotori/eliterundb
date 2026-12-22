@@ -17,6 +17,8 @@
     line-height: var(--leading-tight);
     text-align: center;
     text-decoration: none;
+    /* 横並びの中では、隣の文より先に縮めない（名前が、語の途中で折れる）。折るのは、置いた所の幅に、名前が入らないときだけ。 */
+    min-width: fit-content;
     overflow-wrap: anywhere;
     transition-property: background-color, border-color, color, scale;
     transition-duration: var(--transition-duration-press);
@@ -25,6 +27,10 @@
   }
   .button > svg {
     flex: none;
+  }
+  /* 表の列の幅は、中の、いちばん短く折った形から決まるので、折らないと書く。 */
+  :where(td, th) .button {
+    white-space: nowrap;
   }
   .button:active:not(:disabled) {
     scale: var(--press-scale);

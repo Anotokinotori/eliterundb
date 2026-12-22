@@ -1,0 +1,275 @@
+/* 切替（DK-0095）。帯を、主のボタンと同じ角度で切り分ける。
+   札の面は、input そのもの。斜めに切り抜いた形のとおりに、押すのを受ける。 */
+@layer components {
+  .group {
+    min-width: 0;
+  }
+  .fill {
+    width: 100%;
+  }
+  .groupLabel {
+    margin-bottom: 6px;
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-ui);
+  }
+
+  /* --slant は、高さに対する、斜めの分の横幅（主のボタンの 52px に対する 14px と、同じ角度）。--least は、札のいちばん狭い幅。 */
+  .box {
+    --height: var(--spacing-control);
+    --slant: 12px;
+    --least: var(--spacing-control-s);
+    --gap: 3px;
+    font-size: var(--text-ui);
+    line-height: var(--leading-tight);
+  }
+  .small {
+    --height: var(--spacing-control-s);
+    --slant: 9px;
+    font-size: var(--text-sub);
+  }
+  @media (pointer: coarse) {
+    .box {
+      --height: var(--spacing-control);
+      --slant: 12px;
+      --least: var(--spacing-control);
+    }
+  }
+  .figure {
+    font-family: var(--font-figure);
+    font-size: var(--text-fig-s);
+    letter-spacing: var(--tracking-figure);
+  }
+
+  /* 名前の幅を測る物差し。高さは無い。span が、1段に並べたときの幅を、置いた所に伝える（狭ければ縮む）。
+     測るのは、中の i（置いた所が狭くても縮まず、外の幅にも関わらない）。 */
+  .ruler {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--gap);
+    height: 0;
+    margin-inline: var(--cell-rim);
+    overflow: hidden;
+    visibility: hidden;
+  }
+  .ruler > span,
+  .ruler i {
+    min-width: calc(var(--least) - 12px);
+  }
+  .ruler i {
+    position: absolute;
+    font-style: normal;
+    white-space: nowrap;
+  }
+  .ruler > span {
+    margin-inline: var(--side);
+    overflow-wrap: anywhere;
+  }
+  .ruler > span::after,
+  .ruler i::after,
+  .word::after {
+    content: attr(data-word);
+    font-weight: var(--font-weight-black);
+  }
+
+  .band {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(var(--columns), auto);
+    gap: 6px var(--gap);
+    width: fit-content;
+    max-width: 100%;
+    padding: var(--cell-rim);
+    border-radius: var(--radius-plate-s);
+    background-color: var(--cell-gap);
+    isolation: isolate;
+  }
+  .even {
+    grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .option {
+    --left: var(--slant);
+    --right: var(--slant);
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-width: var(--least);
+    min-height: var(--height);
+    padding-inline: var(--side);
+    color: var(--color-ink-soft);
+    font-weight: var(--font-weight-bold);
+    text-align: center;
+    white-space: nowrap;
+    pointer-events: none;
+    transition: color var(--transition-duration-press);
+    user-select: none;
+  }
+  .even > .option {
+    min-width: 0;
+    padding-inline: 6px;
+  }
+  .single > .option {
+    padding-block: 4px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .start {
+    --left: 0px;
+  }
+  .end {
+    --right: 0px;
+  }
+  .option:has(input:checked) {
+    color: var(--color-on-ink);
+    font-weight: var(--font-weight-black);
+  }
+
+  /* 数字の書体の太さは、1つだけ。太くすると、ブラウザが字を膨らませて描く。 */
+  .figure > .band > .option,
+  .figure > .band > .option > .word::after,
+  .figure > .ruler > span::after,
+  .figure > .ruler i::after {
+    font-weight: var(--font-weight-normal);
+  }
+
+  .option > input {
+    position: absolute;
+    top: 0;
+    left: calc(var(--left) / -2);
+    z-index: 1;
+    width: calc(100% + (var(--left) + var(--right)) / 2);
+    height: 100%;
+    border-radius: var(--radius-plate-s);
+    outline: none;
+    background-color: var(--cell);
+    clip-path: polygon(var(--left) 0, 100% 0, calc(100% - var(--right)) 100%, 0 100%);
+    appearance: none;
+    pointer-events: auto;
+    transition: background-color var(--transition-duration-press);
+  }
+  .option:not(.start) > input {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+  }
+  .option:not(.end) > input {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  .band:not(.slides) > .option > input:checked {
+    background-color: var(--color-ink);
+  }
+  @media (hover: hover) {
+    .option > input:hover:not(:checked, :disabled) {
+      background-image: linear-gradient(var(--color-tint), var(--color-tint));
+    }
+  }
+
+  /* 選ぶと字が太くなる。太い字の幅を、先に取るので、並びが動かない。 */
+  .word {
+    position: relative;
+    z-index: 3;
+    display: grid;
+    min-width: 0;
+  }
+  .word::after {
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+  }
+  .option:has(input:disabled) > .word {
+    opacity: 0.4;
+  }
+  .word::before {
+    content: '';
+    position: absolute;
+    top: calc(50% - 4px);
+    right: calc(100% + 6px);
+    width: 12px;
+    height: 9px;
+    background-color: currentcolor;
+    clip-path: polygon(0 52%, 14% 36%, 38% 62%, 86% 8%, 100% 24%, 38% 92%);
+    opacity: 0;
+    transition: opacity var(--transition-duration-press);
+  }
+  .checks > .option > input:checked + .word::before {
+    opacity: 1;
+  }
+
+  /* 焦点の輪：面の外に出すと、切り抜きで消えるので、面の中に、同じ角度で出す。 */
+  .option:has(input:focus-visible)::after {
+    content: '';
+    position: absolute;
+    inset: 4px 6px;
+    z-index: 3;
+    outline: 2px solid var(--color-ink);
+    transform: skewX(-15deg);
+  }
+  .start:has(input:focus-visible)::after {
+    left: 10px;
+  }
+  .end:has(input:focus-visible)::after {
+    right: 10px;
+  }
+  .option:has(input:checked:focus-visible)::after {
+    outline-color: var(--color-on-ink);
+  }
+  .single > .option:has(input:focus-visible)::after {
+    transform: none;
+  }
+
+  /* 選んでいる所の面。選び直すと、隣へ滑る。いつも同じ平行四辺形で、両端は、帯の端で切れる。 */
+  .rail {
+    position: absolute;
+    inset: var(--cell-rim);
+    z-index: 2;
+    overflow: hidden;
+    border-radius: var(--radius-plate-s);
+    pointer-events: none;
+  }
+  .mark {
+    --cell-width: calc((100% - (var(--columns) - 1) * var(--gap)) / var(--columns));
+    position: absolute;
+    inset-block: 0;
+    left: calc(var(--at) * (var(--cell-width) + var(--gap)) - var(--slant) / 2);
+    width: calc(var(--cell-width) + var(--slant));
+    background-color: var(--color-ink);
+    clip-path: polygon(var(--slant) 0, 100% 0, calc(100% - var(--slant)) 100%, 0 100%);
+    transition-property: left, width;
+    transition-duration: var(--transition-duration-move);
+    transition-timing-function: var(--ease-settle);
+  }
+  .first {
+    left: calc(var(--slant) * -1);
+  }
+  .first,
+  .last {
+    width: calc(var(--cell-width) + var(--slant) * 1.5);
+  }
+
+  /* 色をまとめて替える設定：面の色を、選んだ所・ボタンの色に替え、札と札の間を、線にする。 */
+  @media (forced-colors: active) {
+    .option {
+      outline: 2px solid ButtonText;
+      background-color: ButtonText;
+      color: ButtonText;
+      forced-color-adjust: none;
+    }
+    .option > input {
+      background-color: ButtonFace;
+    }
+    .option:has(input:checked) {
+      color: HighlightText;
+    }
+    .mark,
+    .band:not(.slides) > .option > input:checked {
+      background-color: Highlight;
+      forced-color-adjust: none;
+    }
+    .option:has(input:focus-visible)::after {
+      outline-color: currentcolor;
+    }
+  }
+}

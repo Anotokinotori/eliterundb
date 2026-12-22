@@ -1,12 +1,17 @@
 import { type ReactNode, useEffect, useState } from 'react';
+import { BottomSheet } from '../src/ui/bottom-sheet.tsx';
 import { Button, buttonClass } from '../src/ui/button.tsx';
-import { DRAWER_PICK, Drawer } from '../src/ui/drawer.tsx';
+import { Chip, ChipGroup, OpenChip, RemoveChip, Tag } from '../src/ui/chip.tsx';
+import { DRAWER_PICK, Drawer, DrawerLayer } from '../src/ui/drawer.tsx';
 import { SelectField, TextField } from '../src/ui/field.tsx';
 import { IconButton } from '../src/ui/icon-button.tsx';
 import { AddIcon, BackIcon, CheckIcon, CloseIcon, EditIcon, ForwardIcon, NoImageIcon, OpenBelowIcon, SearchIcon, SettingsIcon } from '../src/ui/icons.tsx';
 import { Pending, Picture, Skeleton } from '../src/ui/image.tsx';
+import { Modal } from '../src/ui/modal.tsx';
 import { Popover } from '../src/ui/popover.tsx';
-import { Checkbox, Segmented, Switch } from '../src/ui/toggle.tsx';
+import { Segmented, type SegmentedProps } from '../src/ui/segmented.tsx';
+import { Tabs } from '../src/ui/tabs.tsx';
+import { Checkbox, Switch } from '../src/ui/toggle.tsx';
 import four from './art/four.svg';
 import one from './art/one.svg';
 import three from './art/three.svg';
@@ -177,8 +182,6 @@ function Toggles() {
   const [parts, setParts] = useState({ team: true, video: false });
   const [record, setRecord] = useState(true);
   const [map, setMap] = useState(false);
-  const [layout, setLayout] = useState('b');
-  const [mode, setMode] = useState('solo');
   return (
     <div className="grid gap-6 md:grid-cols-2">
       <div className="flex max-w-drawer-s flex-col">
@@ -192,29 +195,149 @@ function Toggles() {
         <Switch label="録画する" hint="タイマー開始前の待機中から録画" checked={record} onChange={setRecord} />
         <Switch label="地図を出す" checked={map} onChange={setMap} />
       </div>
-      <div className="flex max-w-drawer-s flex-col items-start gap-5">
-        <Segmented
-          label="今日の鶴観"
-          wide
-          className="w-full"
-          value={layout}
-          onChange={setLayout}
-          options={[
-            { value: 'a', label: '配置A' },
-            { value: 'b', label: '配置B' },
-            { value: 'c', label: '配置C' },
-          ]}
-        />
-        <Segmented
-          label="人数"
-          tone="strong"
-          value={mode}
-          onChange={setMode}
-          options={[
-            { value: 'solo', label: 'Solo' },
-            { value: 'coop', label: 'Co-op' },
-          ]}
-        />
+    </div>
+  );
+}
+
+const of = (...names: string[]) => names.map((name) => ({ value: name, label: name }));
+
+/** 1つを選んで、覚えておくだけの切替。 */
+function Switcher({ names, ...rest }: { names: string[]; label: string } & Partial<Pick<SegmentedProps<string>, 'hideLabel' | 'size' | 'figure' | 'wide' | 'className'>>) {
+  const [value, setValue] = useState(names[0] ?? '');
+  return <Segmented {...rest} value={value} onChange={setValue} options={of(...names)} />;
+}
+
+function Switchers() {
+  const [uid, setUid] = useState('');
+  return (
+    <div className="grid gap-8 md:grid-cols-2">
+      <div className="flex min-w-0 max-w-drawer-s flex-col gap-5">
+        <div className="grid grid-cols-2 items-end gap-3">
+          <TextField label="タイム" value={uid} onChange={setUid} />
+          <Switcher label="人数" names={['Solo', 'Co-op']} wide />
+        </div>
+        <Switcher label="競技" names={['NPuI', 'PuA', 'PuI', '淵下宮']} wide />
+        <div className="grid grid-cols-2 gap-3">
+          <Switcher label="機種" names={['PC', 'PS5', 'スマホ']} wide />
+        </div>
+        <Switcher label="この日の種類" names={['調整日', '本番候補', '練習', 'ルート改善']} wide />
+        <div className="flex flex-col">
+          {['炎アビス', '雷アビス'].map((name) => (
+            <div key={name} className="flex items-center justify-between py-1">
+              <span className="text-ui font-bold">{name}</span>
+              <Switcher label={`${name}の配置`} hideLabel names={['A', 'B', 'C']} size="s" figure />
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="flex min-w-0 flex-col gap-5">
+        <div data-testid="white" className="flex flex-col items-start gap-5 rounded-plate bg-sheet p-4">
+          <Switcher label="凸" names={['無凸', '1凸', '2凸', '3凸', '4凸', '5凸', '6凸']} wide />
+          <div className="flex w-full flex-wrap items-center gap-3">
+            <TextField label="名前で絞る" hideLabel size="s" value={uid} onChange={setUid} />
+            <Switcher label="祈願" hideLabel names={['すべて', 'キャラ', '武器', '通常']} size="s" />
+            <Switcher label="レア度" hideLabel names={['★すべて', '★5', '★4']} size="s" />
+          </div>
+          <Switcher label="並び" names={['新しい順', '速い順']} />
+        </div>
+        {/* 地図の代わりの、暗い絵。 */}
+        <div data-testid="map" className="on-map relative overflow-hidden rounded-plate bg-ink p-5">
+          <Switcher label="地図" hideLabel names={['テイワット', '淵下宮']} size="s" />
+        </div>
+        <Segmented label="選べないものがある切替" value="a" onChange={() => {}} options={[{ value: 'a', label: '選べる' }, { value: 'b', label: '選べない', disabled: true }]} />
+      </div>
+    </div>
+  );
+}
+
+function TabLists() {
+  const [way, setWay] = useState('enka');
+  const [filter, setFilter] = useState('char');
+  const [from, setFrom] = useState('mine');
+  const [uid, setUid] = useState('');
+  return (
+    <div className="grid gap-8 md:grid-cols-2">
+      <Tabs
+        label="キャラの登録のしかた"
+        wide
+        value={way}
+        onChange={setWay}
+        items={[
+          { value: 'enka', label: 'Enkaで読み込む' },
+          { value: 'manual', label: '手入力' },
+        ]}
+        panelClassName="pt-5"
+      >
+        {way === 'enka' ? <TextField label="UID を入れる" value={uid} onChange={setUid} inputMode="numeric" /> : <p>1人ずつ選びます。</p>}
+      </Tabs>
+      <Tabs
+        label="条件の種類"
+        wide
+        value={filter}
+        onChange={setFilter}
+        items={[
+          { value: 'char', label: 'キャラ' },
+          { value: 'weapon', label: '武器' },
+          { value: 'cons', label: '凸・精錬' },
+          { value: 'category', label: 'カテゴリ' },
+          { value: 'tag', label: 'タグ' },
+        ]}
+        panelClassName="pt-5"
+      >
+        <p>「{filter}」の中身。</p>
+      </Tabs>
+      <Tabs
+        label="取り込み元"
+        value={from}
+        onChange={setFrom}
+        items={[
+          { value: 'mine', label: '自分のルート' },
+          { value: 'public', label: '公開ルート' },
+          { value: 'study', label: '参考区間' },
+        ]}
+        panelClassName="pt-5"
+      >
+        <p>「{from}」の中身。</p>
+      </Tabs>
+    </div>
+  );
+}
+
+const TAGS = ['OffMeta', 'No Mavuika', '低コスト', 'New', 'ミドル帯', '参考用', 'Budget', 'Raiden', 'PC+PC', 'Ayaka'];
+
+function Chips() {
+  const [picked, setPicked] = useState<readonly string[]>(['No Mavuika', 'ミドル帯']);
+  const [aborted, setAborted] = useState(true);
+  const [version, setVersion] = useState(true);
+  return (
+    <div className="grid gap-6 md:grid-cols-2">
+      <div className="flex flex-col items-start gap-5">
+        <ChipGroup label="タグ">
+          {TAGS.map((tag) => (
+            <Chip key={tag} checked={picked.includes(tag)} onChange={(on) => setPicked((all) => (on ? [...all, tag] : all.filter((t) => t !== tag)))}>
+              {tag}
+            </Chip>
+          ))}
+        </ChipGroup>
+        <ChipGroup label="効いている条件">
+          <Chip checked={aborted} onChange={setAborted}>
+            中断も表示
+          </Chip>
+          {version ? <RemoveChip onRemove={() => setVersion(false)}>v2</RemoveChip> : null}
+          <Popover trigger={<OpenChip>タグ: ミドル帯</OpenChip>} title="タグを選び直す">
+            <p className="text-sub">タグの一覧</p>
+          </Popover>
+          <Chip checked={false} onChange={() => {}} disabled>
+            選べない
+          </Chip>
+        </ChipGroup>
+      </div>
+      <div className="flex flex-wrap content-start items-center gap-3">
+        <Tag>400EE PuA</Tag>
+        <Tag>低凸</Tag>
+        <Tag>記録詳細・動画から引き継ぎ</Tag>
+        <Tag tone="fix">差し戻し</Tag>
+        <Tag tone="none">未確認</Tag>
       </div>
     </div>
   );
@@ -228,6 +351,32 @@ function LongWords() {
       <Button tone="quiet">{LONG}</Button>
       <TextField label="欄" value={LONG} onChange={() => {}} error={LONG} className="w-full" />
       <Segmented label="切替" value="a" onChange={() => {}} options={[{ value: 'a', label: LONG }, { value: 'b', label: 'B' }]} />
+      <Tabs label="長い名前のタブ" value="a" onChange={() => {}} items={[{ value: 'a', label: LONG }, { value: 'b', label: '武器' }]} className="w-full">
+        中身
+      </Tabs>
+      <Chip checked onChange={() => {}}>
+        {LONG}
+      </Chip>
+      <Tag>{LONG}</Tag>
+      {/* 横並びを折り返さない所と、表の中。名前は、語の途中で折れない。 */}
+      <div data-testid="tight" className="flex w-full items-center gap-3">
+        <p>横に長い説明の文が、隣にあります。文のほうが、先に折り返します。</p>
+        <Button size="s">Download</Button>
+        <Button size="s">保存する</Button>
+      </div>
+      <table data-testid="tight-table" className="w-full">
+        <tbody>
+          <tr>
+            <td>表の中の、長い説明の文。文のほうが、先に折り返します。</td>
+            <td className="pl-3">
+              <Button size="s">Download</Button>
+            </td>
+            <td className="pl-3">
+              <Button size="s">保存する</Button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -272,12 +421,75 @@ function Images() {
 
 const PEOPLE = ['Alpha', 'Bravo', 'Charlie', 'Delta'];
 
+/** 開いている入れ物の名前を、URL に持つ（戻る操作で閉じる形の見本。撮る道具も、?open= で開く）。 */
+function useOpen() {
+  const read = () => new URLSearchParams(location.search).get('open');
+  const [open, set] = useState(read);
+  useEffect(() => {
+    const back = () => set(read());
+    addEventListener('popstate', back);
+    return () => removeEventListener('popstate', back);
+  }, []);
+  const setOpen = (name: string | null) => {
+    const pushed = (history.state as { pushed?: true } | null)?.pushed === true;
+    if (!name && pushed) return history.back();
+    if (!name || read()) history.replaceState(history.state, '', name ? `?open=${name}` : location.pathname);
+    else history.pushState({ pushed: true }, '', `?open=${name}`);
+    set(name);
+  };
+  return [open, setOpen] as const;
+}
+
+function Detail({ who, onNext }: { who: string; onNext: () => void }) {
+  const [runs, setRuns] = useState(() => new URLSearchParams(location.search).has('layer'));
+  return (
+    <>
+      <p className="voice-name text-fig-l">{who}</p>
+      <p className="mt-4">後ろの一覧の、別の候補を押すと、開いたまま中身が替わります。</p>
+      <div className="mt-4 flex flex-wrap gap-3">
+        <Button size="s" tone="quiet" onClick={onNext}>
+          次の候補
+        </Button>
+        <Button size="s" tone="quiet" onClick={() => setRuns(true)}>
+          走った狩りを見る
+        </Button>
+      </div>
+      <div className="mt-6 flex flex-col">
+        {Array.from({ length: 24 }, (_, i) => (
+          <div key={i} className="flex justify-between border-b border-rule py-2">
+            <span>項目 {i + 1}</span>
+            <span className="voice-data">{(i + 1) * 100}</span>
+          </div>
+        ))}
+      </div>
+      <Button className="mt-6">いちばん下の操作</Button>
+      <DrawerLayer
+        open={runs}
+        onClose={() => setRuns(false)}
+        title="11月15日の狩り"
+        foot={
+          <a href="#runs" className={buttonClass()}>
+            狩り履歴で開く
+          </a>
+        }
+      >
+        <p className="voice-figure text-fig-xl">31:42</p>
+        {Array.from({ length: 12 }, (_, i) => (
+          <p key={i} className="border-b border-rule py-2">
+            区間 {i + 1}
+          </p>
+        ))}
+      </DrawerLayer>
+    </>
+  );
+}
+
 function Overlays() {
-  // 撮る道具が、開いた形をじかに出せるように、はじめの状態を URL から読む。
-  const [open, setOpen] = useState(() => new URLSearchParams(location.search).get('open'));
+  const [open, setOpen] = useOpen();
   const [picked, setPicked] = useState(0);
   const [wish, setWish] = useState('');
   const [other, setOther] = useState(0);
+  const close = () => setOpen(null);
   const who = PEOPLE[picked] ?? '';
   return (
     <div className="flex flex-col items-start gap-5">
@@ -286,6 +498,18 @@ function Overlays() {
         <Button tone="quiet" onClick={() => setOpen('form')}>
           入力の途中がある
         </Button>
+        <Button tone="quiet" onClick={() => setOpen('peek')}>
+          面を重ねられる
+        </Button>
+        <Button tone="quiet" onClick={() => setOpen('intro')}>
+          下から出る
+        </Button>
+        <Button tone="quiet" onClick={() => setOpen('stopped')}>
+          中央の知らせ
+        </Button>
+        <Button tone="quiet" onClick={() => setOpen('confirm')}>
+          中央の確かめ
+        </Button>
         <Popover trigger={<Button tone="quiet">吹き出し</Button>} title="並べ替え">
           <Segmented label="順" hideLabel value="new" onChange={() => {}} options={[{ value: 'new', label: '新しい' }, { value: 'fast', label: '速い' }]} />
           <p className="mt-3 text-sub text-mute">後ろの画面は、そのまま使えます。</p>
@@ -293,10 +517,11 @@ function Overlays() {
         <Popover trigger={<IconButton label="設定" icon={SettingsIcon} />} title="表示の設定" align="end">
           <Switch label="地図を出す" checked onChange={() => {}} />
         </Popover>
-        <Button tone="ghost" onClick={() => setOther((n) => n + 1)}>
-          候補でないボタン {other}
-        </Button>
       </div>
+      {/* 横から出る入れ物に、隠れない所に置く。 */}
+      <Button tone="ghost" onClick={() => setOther((n) => n + 1)}>
+        候補でないボタン {other}
+      </Button>
       <ul className="grid w-full grid-cols-4 gap-3 md:max-w-drawer-s">
         {PEOPLE.map((name, i) => (
           <li key={name}>
@@ -317,41 +542,70 @@ function Overlays() {
         ))}
       </ul>
 
-      <Drawer open={open === 'detail'} onClose={() => setOpen(null)} title={`${who} の詳細`} size="l" behind="swap" contentKey={who}>
-        <p className="voice-name text-fig-l">{who}</p>
-        <p className="mt-4">後ろの一覧の、別の候補を押すと、開いたまま中身が替わります。</p>
-        <Button size="s" tone="quiet" className="mt-4" onClick={() => setPicked((i) => (i + 1) % PEOPLE.length)}>
-          次の候補
-        </Button>
-        <div className="mt-6 flex flex-col">
-          {Array.from({ length: 24 }, (_, i) => (
-            <div key={i} className="flex justify-between border-b border-rule py-2">
-              <span>項目 {i + 1}</span>
-              <span className="voice-data">{(i + 1) * 100}</span>
-            </div>
-          ))}
-        </div>
-        <Button className="mt-6">いちばん下の操作</Button>
+      <Drawer open={open === 'detail'} onClose={close} title={`${who} の詳細`} size="l" behind="swap" contentKey={who}>
+        <Detail who={who} onNext={() => setPicked((i) => (i + 1) % PEOPLE.length)} />
       </Drawer>
-      <PrepSheet open={open === 'prep'} onClose={() => setOpen(null)} />
+      <Drawer open={open === 'peek'} onClose={close} title="聖遺物の詳細">
+        <Detail who="Echo" onNext={() => {}} />
+      </Drawer>
+      <PrepSheet open={open === 'prep'} onClose={close} />
       <Drawer
         open={open === 'form'}
-        onClose={() => setOpen(null)}
+        onClose={close}
         title="祈願を足す"
         size="s"
         behind="stay"
         foot={
           <>
-            <Button tone="ghost" onClick={() => setOpen(null)}>
+            <Button tone="ghost" onClick={close}>
               やめる
             </Button>
-            <Button onClick={() => setOpen(null)}>保存する</Button>
+            <Button onClick={close}>保存する</Button>
           </>
         }
       >
-        <TextField label="名前" value={wish} onChange={setWish} />
+        <TextField label="祈願の名前" value={wish} onChange={setWish} />
         <p className="mt-4 text-sub text-mute">後ろを押しても、閉じません。</p>
       </Drawer>
+      <BottomSheet
+        open={open === 'intro'}
+        onClose={close}
+        title="自分の狩り"
+        closeWord="スキップ"
+        foot={
+          <>
+            <Button tone="ghost">次の案内へ</Button>
+            <Button tone="main">ルートを決める</Button>
+          </>
+        }
+      >
+        <div className="grid items-center gap-6 md:grid-cols-2">
+          <Picture src={ART[1] ?? ''} alt="" ratio="16 / 9" className="rounded-plate" />
+          <div>
+            <h3 className="text-title font-black">走る道を、先に決める</h3>
+            <p className="mt-2 max-w-read">後ろの画面は、少しぼけて、見えたままです。</p>
+          </div>
+        </div>
+      </BottomSheet>
+      <Modal open={open === 'stopped'} onClose={close} title="この機能はメンテナンス中です" foot={<Button onClick={close}>閉じる</Button>}>
+        <p>ほかの機能は、ふだんどおり使えます。</p>
+      </Modal>
+      <Modal
+        open={open === 'confirm'}
+        onClose={close}
+        title="この狩りを消しますか"
+        behind="stay"
+        foot={
+          <>
+            <Button tone="ghost" onClick={close}>
+              やめる
+            </Button>
+            <Button onClick={close}>消す</Button>
+          </>
+        }
+      >
+        <p>11月15日の狩りと、その区間が消えます。</p>
+      </Modal>
     </div>
   );
 }
@@ -399,6 +653,15 @@ export function SamplePage() {
       </Part>
       <Part name="選ぶ">
         <Toggles />
+      </Part>
+      <Part name="切替">
+        <Switchers />
+      </Part>
+      <Part name="タブ">
+        <TabLists />
+      </Part>
+      <Part name="札">
+        <Chips />
       </Part>
       <Part name="切れ目の無い長い語">
         <LongWords />

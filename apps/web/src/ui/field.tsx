@@ -94,7 +94,7 @@ export type SelectFieldProps<T extends string> = FrameProps & {
 
 /**
  * 文だけの選択肢から、1つを選ぶ欄。開いた一覧は、ブラウザのもの（スマホでは、端末の選ぶ画面が出る）。
- * 2〜4つで、見比べて選ぶときは Segmented。絵のある選択肢（キャラ・武器）は、別の部品にする。
+ * 見比べて選ぶときは Segmented（7つくらいまで）。絵のある選択肢（キャラ・武器）は、別の部品にする。
  */
 export function SelectField<T extends string>({ label, hideLabel, hint, error, size, className, value, onChange, options, ...rest }: SelectFieldProps<T>) {
   return (

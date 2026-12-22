@@ -4,6 +4,10 @@
   :root {
     --press-scale: 0.975;
     --focus: var(--color-ink);
+    /* 切替の札の面・札と札の間・帯の縁の太さ。置いた面が決める（地の上では、白い札）。 */
+    --cell: var(--color-sheet);
+    --cell-gap: transparent;
+    --cell-rim: 0px;
   }
   @media (prefers-reduced-motion: reduce) {
     :root {
@@ -42,6 +46,20 @@
   :disabled {
     cursor: default;
   }
+  /* 白い面の上では、白い札が見えないので、灰色にする。部品の CSS で白い面を作るときは、そこで --cell を決める。 */
+  .bg-paper,
+  .bg-wash,
+  .bg-sheet {
+    --cell-gap: transparent;
+    --cell-rim: 0px;
+  }
+  .bg-paper {
+    --cell: var(--color-sheet);
+  }
+  .bg-wash,
+  .bg-sheet {
+    --cell: var(--color-tint-strong);
+  }
   /* 焦点：どこでも同じ、太さ 2px の輪。インクの面の上では、on-ink が色を替える。 */
   :focus-visible {
     outline: 2px solid var(--focus);
@@ -52,8 +70,17 @@
 /* インクの黒い面（ヘッダー・知らせなど）。中の文字と、焦点の輪を、明るい色に替える。 */
 @utility on-ink {
   --focus: var(--color-on-ink);
+  --cell: var(--color-on-ink-soft);
+  --cell-gap: var(--color-sheet);
+  --cell-rim: 3px;
   background-color: var(--color-ink);
   color: var(--color-on-ink);
+}
+/* 地図の上。切替に白い縁を付けて、選んだ所の黒い面が、暗い地図に沈まないようにする。 */
+@utility on-map {
+  --cell: var(--color-on-ink-soft);
+  --cell-gap: var(--color-sheet);
+  --cell-rim: 3px;
 }
 
 /* 画面の中身の横幅：wrap-page・wrap-record・wrap-read・wrap-wide。左右の余白は、枠と同じ gutter。 */

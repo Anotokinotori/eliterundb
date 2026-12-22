@@ -1,0 +1,83 @@
+/* 横に並ぶタブ（DK-0095）。形は1つ：太い下線。選び直すと、下線が隣へ動く。 */
+@layer components {
+  .list {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 24px;
+    border-bottom: 1px solid var(--color-rule-strong);
+  }
+  .tab {
+    position: relative;
+    max-width: 100%;
+    min-height: var(--spacing-control);
+    padding-block: 6px;
+    color: var(--color-mute);
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+    text-align: center;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+    transition: color var(--transition-duration-press);
+    user-select: none;
+  }
+  /* 短い名前でも指で押せるように、隣との間の半分まで、押すのを受ける。 */
+  .tab::before {
+    content: '';
+    position: absolute;
+    inset: 0 min(-12px, (100% - var(--spacing-control)) / 2);
+  }
+  .tab[aria-selected='true'] {
+    color: var(--color-ink);
+  }
+  /* 入れ物の端まで並ぶことがあるので、焦点の輪は、内側に出す。 */
+  .tab:focus-visible {
+    outline-offset: -2px;
+  }
+  @media (hover: hover) {
+    .tab:hover {
+      color: var(--color-ink);
+    }
+  }
+  /* 横いっぱい：同じ幅で並べる。名前が入らないときは、名前の長さに合わせて分け、それでも入らなければ折り返す。 */
+  .wide {
+    column-gap: 0;
+  }
+  .wide > .tab {
+    flex: 1 1 0;
+    padding-inline: 6px;
+  }
+  .wide > .tab::before {
+    content: none;
+  }
+
+  /* 幅が替わって、下線が動いている間も、並びの外へ、はみ出させない。 */
+  .rail {
+    position: absolute;
+    inset: 0;
+    overflow-x: clip;
+    pointer-events: none;
+  }
+  /* 下線は、面でなく線で描く（色をまとめて替える設定でも消えない）。並びの下の罫線に、重ねる。 */
+  .mark {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--active-tab-width);
+    border-bottom: 3px solid var(--color-ink);
+    translate: var(--active-tab-left) calc(var(--active-tab-top) + var(--active-tab-height) - 2px);
+    transition-property: translate, width;
+    transition-duration: var(--transition-duration-move);
+    transition-timing-function: var(--ease-settle);
+  }
+
+  .panel {
+    animation: appear var(--transition-duration-exit) var(--ease-settle);
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+}

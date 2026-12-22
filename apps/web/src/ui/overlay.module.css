@@ -1,4 +1,4 @@
-/* 右から出る入れ物（UI-DEC-0052・DK-0088）。スマホの幅では、画面の全部を覆う。 */
+/* 重ねて開く入れ物（DK-0094）。4つで同じ：後ろの幕・枠（頭・中・足）・出入りの長さ。違うのは、出る所と大きさだけ。 */
 @layer components {
   .backdrop {
     position: absolute;
@@ -17,22 +17,24 @@
     background-color: var(--color-scrim-soft);
     pointer-events: none;
   }
+  /* 下から出る入れ物の後ろ：暗くせず、少しだけぼかす（UI-DEC-0011@r2）。 */
+  .blur {
+    background-color: color-mix(in srgb, var(--color-paper) 30%, transparent);
+    backdrop-filter: blur(1.5px);
+  }
 
   /* 入れ物の全体が巻き取られ、頭と足は、端に留まる。
      開いたときの焦点は、入れ物そのものに置くので、矢印のキーで、すぐ中を送れる。 */
   .popup {
+    --cell: var(--color-tint-strong);
     position: fixed;
-    inset-block: 0;
-    right: 0;
     z-index: var(--z-index-overlay);
     display: flex;
     flex-direction: column;
-    width: min(100%, var(--width));
     overflow-y: auto;
     overscroll-behavior: contain;
     scroll-padding-block: 72px 96px;
     background-color: var(--color-sheet);
-    box-shadow: var(--shadow-side);
     transition-property: translate, opacity;
     transition-duration: var(--transition-duration-move);
     transition-timing-function: var(--ease-settle);
@@ -44,10 +46,22 @@
   .popup[data-starting-style],
   .popup[data-ending-style] {
     opacity: 0;
-    translate: 24px 0;
+    translate: 0 24px;
   }
   .popup[data-ending-style] {
     transition-duration: var(--transition-duration-exit);
+  }
+
+  /* 右から出る（UI-DEC-0052）。スマホの幅では、画面の全部を覆う。 */
+  .right {
+    inset-block: 0;
+    right: 0;
+    width: min(100%, var(--width));
+    box-shadow: var(--shadow-side);
+  }
+  .right[data-starting-style],
+  .right[data-ending-style] {
+    translate: 24px 0;
   }
   .s {
     --width: var(--container-drawer-s);
@@ -58,15 +72,65 @@
   .l {
     --width: var(--container-drawer-l);
   }
+
+  /* 横から出る入れ物の中に重ねる面（UI-DEC-0129）。幕も面も、下の入れ物の幅だけに出す。下の入れ物の頭は、見えたまま。 */
+  .veil {
+    position: fixed;
+    inset-block: 0;
+    right: 0;
+    left: auto;
+    width: min(100%, var(--width));
+  }
+  .layer {
+    right: 0;
+    bottom: 0;
+    width: min(100%, var(--width));
+    max-height: 72dvh;
+    box-shadow: var(--shadow-rise);
+  }
+
+  /* 下から出る。 */
+  .bottom {
+    inset-inline: 0;
+    bottom: 0;
+    width: min(100%, var(--container-bottom));
+    max-height: min(100dvh - 40px, max(62dvh, 560px));
+    margin-inline: auto;
+    border-radius: var(--radius-plate-l);
+    border-bottom-right-radius: 0;
+    border-bottom-left-radius: 0;
+    box-shadow: var(--shadow-rise);
+  }
+
+  /* 画面の中央。 */
+  .center {
+    inset: 0;
+    width: min(100% - 32px, var(--container-modal));
+    height: fit-content;
+    max-height: calc(100dvh - 32px);
+    margin: auto;
+    border-radius: var(--radius-plate-l);
+    box-shadow: var(--shadow-float);
+  }
+  .center[data-starting-style],
+  .center[data-ending-style] {
+    translate: 0 12px;
+  }
+
   @media (width < 45rem) {
-    .popup {
+    .right,
+    .layer,
+    .veil {
       width: 100%;
+    }
+    .bottom {
+      max-height: 86dvh;
     }
   }
   /* 色をまとめて替える設定では、影が消えるので、後ろの画面との境目を、線で示す。 */
   @media (forced-colors: active) {
     .popup {
-      border-left: 1px solid CanvasText;
+      border: 1px solid CanvasText;
     }
   }
 

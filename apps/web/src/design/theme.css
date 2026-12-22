@@ -20,8 +20,8 @@
   --color-edge: #808086; /* 入力の枠など、形が見えないと使えない線（地・沈めた所・面の上で 3:1 以上） */
   --color-rule: #d9d9d8; /* 罫線 */
   --color-rule-strong: #b9b9bb; /* 罫線のうち、少し強いもの（形が見えなくても使える所だけ） */
-  --color-tint: rgb(17 17 22 / 6%); /* 指したとき・切替の溝 */
-  --color-tint-strong: rgb(17 17 22 / 10%); /* 押したとき・大きな薄い英字 */
+  --color-tint: rgb(17 17 22 / 6%); /* 指したとき */
+  --color-tint-strong: rgb(17 17 22 / 10%); /* 押したとき・選んだ札・白い面の上の切替の札・大きな薄い英字 */
   --color-scrim: rgb(17 17 22 / 28%); /* 重ねて開いた入れ物の後ろ */
   --color-scrim-soft: rgb(17 17 22 / 14%); /* 後ろの一覧を、続けて選ぶとき */
   --color-on-ink: #ffffff; /* インクの面の上の文字 */
@@ -97,6 +97,8 @@
   --container-drawer-s: 480px;
   --container-drawer: 600px;
   --container-drawer-l: 700px;
+  --container-bottom: 1080px; /* 下から出る入れ物 */
+  --container-modal: 480px; /* 画面の中央の入れ物 */
 
   /* ---- 角 ---- */
   --radius-in: 4px; /* 部品の中の物・札 */
@@ -112,6 +114,7 @@
   --shadow-lift: 0 2px 4px rgb(17 17 22 / 5%), 0 12px 26px rgb(17 17 22 / 8%); /* 持ち上げる */
   --shadow-float: 0 1px 2px rgb(17 17 22 / 6%), 0 14px 36px rgb(17 17 22 / 14%); /* 浮く（吹き出し・地図の上の板） */
   --shadow-side: -24px 0 60px rgb(17 17 22 / 18%); /* 横から出る入れ物 */
+  --shadow-rise: 0 -24px 60px rgb(17 17 22 / 18%); /* 下から出る入れ物 */
 
   /* ---- 重なりの順（画面の中で head・dock、画面の外に重ねる物が overlay から上） ---- */
   --z-index-head: 40; /* 上に留まる枠 */
