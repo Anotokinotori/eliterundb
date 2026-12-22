@@ -63,8 +63,8 @@ test('手元で動かすときは、この PC の中だけで待ち受ける', (
   assert.deepEqual(config.dev, { ip: 'localhost', port: 8280 });
 });
 
-test('縛りは、Durable Object の3つ（利用者ごとの入れ物・切ったもの・消したものの記録・週ごとの写し）と、数える先（Analytics Engine）と、共有のデータ（D1）だけ。ほかの縛り（秘密の置き場など）は、まだ無い（足すときは、ここに書き足す）', () => {
-  const known = ['$schema', 'name', 'main', 'compatibility_date', 'workers_dev', 'preview_urls', 'assets', 'durable_objects', 'migrations', 'send_metrics', 'dependencies_instrumentation', 'observability', 'logpush', 'analytics_engine_datasets', 'd1_databases', 'triggers', 'keep_vars', 'upload_source_maps', 'dev'];
+test('縛りは、Durable Object の3つ（利用者ごとの入れ物・切ったもの・消したものの記録・週ごとの写し）と、数える先（Analytics Engine）と、続けて送られる要求の上限（Rate Limiting）と、共有のデータ（D1）だけ。ほかの縛り（秘密の置き場など）は、まだ無い（足すときは、ここに書き足す）', () => {
+  const known = ['$schema', 'name', 'main', 'compatibility_date', 'workers_dev', 'preview_urls', 'assets', 'durable_objects', 'migrations', 'send_metrics', 'dependencies_instrumentation', 'observability', 'logpush', 'analytics_engine_datasets', 'ratelimits', 'd1_databases', 'triggers', 'keep_vars', 'upload_source_maps', 'dev'];
   assert.deepEqual(Object.keys(config).sort(), [...known].sort());
   // 利用者ごとの入れ物（DK-0009・DK-0056）と、切ったもの・消したものの記録（DK-0083）と、週ごとの写し（DK-0084）。SQLite を持つ入れ物として作る（作ったあとでは、変えられない）。
   assert.deepEqual(config.durable_objects, {
@@ -90,6 +90,15 @@ test('時刻で動く仕掛けは、1つだけ、1時間ごと（DK-0082）', ()
 test('機能ごとに数える先（Workers Analytics Engine）は、縛り USAGE・データセット api_usage の1つだけ（DK-0066）', () => {
   // 縛りの名前は、サーバーが読む名前（apps/server/src/usage.ts の USAGE）。データセットの名前は、数えた結果を読むときの名前。
   assert.deepEqual(config.analytics_engine_datasets, [{ binding: 'USAGE', dataset: 'api_usage' }]);
+});
+
+test('続けて送られる要求の上限（Workers の Rate Limiting）は、縛り LIMIT の1つだけ。60 秒に 1,000 回（DK-0096）', () => {
+  // 縛りの名前は、サーバーが読む名前（apps/server/src/limit.ts の LIMIT）。この縛りが無くても、Worker は、上限を見ずに動くので、
+  // 設定から消えたことに気づけるのは、ここ。数は、測った、いちばん続けて送る使い方より、多くしてある（減らすときは、測り直す）。
+  assert.deepEqual(config.ratelimits, [{ name: 'LIMIT', namespace_id: '1001', simple: { limit: 1000, period: 60 } }]);
+  // 断ったときに待ってもらう秒数は、数える長さと、同じ。
+  const source = readFileSync(join(root, 'apps/server/src/limit.ts'), 'utf8');
+  assert.equal(Number(/^export const LIMIT_RETRY_SECONDS = (\d+);$/m.exec(source)?.[1]), config.ratelimits[0].simple.period);
 });
 
 test('共有のデータ（D1）は、縛り DB の1つだけ。データベースの名前も、番号も、書かない（DK-0068）', () => {

@@ -14,6 +14,8 @@ declare namespace Cloudflare {
     BACKUPS: DurableObjectNamespace<import('./recovery/backup-store.ts').BackupStore>;
     /** 機能ごとに数える先（wrangler.jsonc の analytics_engine_datasets）。 */
     USAGE: AnalyticsEngineDataset;
+    /** 続けて送られる要求の上限（wrangler.jsonc の ratelimits。DK-0096）。 */
+    LIMIT: RateLimit;
     /** 共有のデータ（wrangler.jsonc の d1_databases）。 */
     DB: D1Database;
   }

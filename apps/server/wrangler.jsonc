@@ -48,6 +48,10 @@
   // 機能ごとに数える先（Workers Analytics Engine。DK-0066）。書くのは、機能の名前・結果・状態の番号・待った時間だけ。
   // 載せる先のアカウントで、Workers Analytics Engine が、オンになっていること（なっていないと、載せられない）。
   "analytics_engine_datasets": [{ "binding": "USAGE", "dataset": "api_usage" }],
+  // 続けて送られる要求の上限（Workers の Rate Limiting。DK-0096。src/limit.ts）。1人の、読むだけの要求と、ほかの要求の、それぞれに、
+  // `period` 秒のあいだに `limit` 回まで（おおよその数。`period` に書けるのは、10 か 60）。番号（namespace_id）は、アカウントの中で、
+  // 1つに決まる整数。この欄が無くても、Worker は、上限を見ずに、ふつうに動く。
+  "ratelimits": [{ "name": "LIMIT", "namespace_id": "1001", "simple": { "limit": 1000, "period": 60 } }],
   // 共有のデータ（D1。DK-0009・DK-0068）。縛りの名前だけを書く（データベースの名前も、番号も、書かない）。どのデータベースを
   // つなぐかは、載せる先の Worker に、画面で付けた縛り（名前は DB）が持ち、載せるたびに、wrangler が、それを引き継ぐ。
   // 検証用の環境と本番が、同じ設定で済み（DK-0032）、載せる鍵に、D1 の権限が要らない（DK-0017）。

@@ -193,10 +193,11 @@ const ask = (env: Bindings, token: string | null, [method, path]: (typeof ROUTES
   method === 'GET' ? get(env, token, path, headers) : post(env, token, path, { device: 'device-1' }, headers);
 
 describe('名乗り', () => {
-  test('どの道も、機能は sync、相手は member。止めていても答える・あとでよい・ほかのサイトから移ってくる、とは名乗らない', () => {
+  test('どの道も、機能は sync、相手は member。止めていても答える・あとでよい・ほかのサイトから移ってくる、とは名乗らない。続けて送られても断らない（DK-0096）、と名乗るのは、外す・写しを消す・取り消す、だけ', () => {
+    const unlimited = [UNLINK, ERASE, KEEP];
     for (const [method, path] of ROUTES) {
       const route = api.routes.find((r) => r.method === method && r.path === path);
-      expect(entryOf(route?.handler), `${method} ${path}`).toStrictEqual({ feature: 'sync', who: 'member' });
+      expect(entryOf(route?.handler), `${method} ${path}`).toStrictEqual({ feature: 'sync', who: 'member', ...(unlimited.includes(path) ? { unlimited: true } : {}) });
     }
   });
 });
