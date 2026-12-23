@@ -173,6 +173,21 @@ describe('読み上げに渡す形', () => {
     expect(options(html)).toHaveLength(1);
     expect(html).toContain('aria-label="砂の書を外す"');
   });
+  test('値に、一覧に無い品があれば、それも席に出て、外せる（数に入っているため）', () => {
+    const html = draw({ pick: 'many', value: ['gone', 'a'], onChange: none, max: 2 });
+    expect([...html.matchAll(/aria-label="([^"]*を外す)"/g)].map((m) => m[1])).toEqual(['一覧に無いものを外す', '白い剣を外す']);
+    expect(html).toMatch(/>2(<!-- -->)?\/(<!-- -->)?2</);
+  });
+  test('はじめの分だけが出ている間も、Tab で入れる品がある（選んでいる品が、まだ出ていないとき）', () => {
+    const items = Array.from({ length: 100 }, (_, i) => ({ id: `n${i}`, name: `${i} 番` }));
+    const html = renderToStaticMarkup(
+      <UiProvider>
+        <Picker pick="one" label="品" groups={[{ items }]} value="n80" onChange={none} />
+      </UiProvider>,
+    );
+    expect(options(html)).toHaveLength(60);
+    expect(options(html).filter((tag) => tag.includes('tabindex="0"'))).toHaveLength(1);
+  });
   test('絞ったせいで何も無いときは、外すと何件になるかを示す', () => {
     const html = draw({ pick: 'many', value: [], onChange: none, only: () => false, onClearOnly: none });
     expect(html).toContain('当てはまるものがありません');

@@ -51,8 +51,10 @@ export function Popover({ trigger, title, hideTitle, children, wide, side = 'bot
             }}
             className={cx(styles.popup, wide && styles.wide)}
           >
-            <Base.Title className={hideTitle ? 'sr-only' : styles.title}>{title}</Base.Title>
-            {children}
+            <div className={styles.body}>
+              <Base.Title className={hideTitle ? 'sr-only' : styles.title}>{title}</Base.Title>
+              {children}
+            </div>
           </Base.Popup>
         </Base.Positioner>
       </Base.Portal>

@@ -6,7 +6,7 @@ import { DRAWER_PICK } from './drawer.tsx';
 import { Empty, EmptySlot } from './empty.tsx';
 import { SearchField } from './field.tsx';
 import { useHandOff } from './hand-off.ts';
-import { CheckIcon, CloseIcon, ExcludeIcon } from './icons.tsx';
+import { CheckIcon, CloseIcon, ExcludeIcon, NoImageIcon } from './icons.tsx';
 import { isComposing } from './keys.ts';
 import { motionOf } from './motion.ts';
 import { NameBreaks } from './name-breaks.tsx';
@@ -91,8 +91,9 @@ export function Picker<T extends PickItem>(props: PickerProps<T>) {
   const results = useRef<HTMLDivElement>(null);
   const seated = useRef<HTMLDivElement>(null);
 
-  // 打った字は、すぐ欄に出す。一覧を描き直すのは、そのあと（遅い端末で、続けて打つのを待たせない）。
-  const typed = searchable(useDeferredValue(text));
+  // 打った字は、すぐ欄に出す。一覧を描き直すのは、そのあと（遅い端末で、続けて打つのを待たせない）。見つからないと言う文も、一覧と同じ字（sought）で書く。
+  const sought = useDeferredValue(text);
+  const typed = searchable(sought);
   const kept = useMemo(() => narrow(groups, (item) => (!typed || finds(namesOf(item), typed)) && (!only || only(item))), [groups, typed, only]);
   const count = sum(kept);
   // 開いたときは、はじめに見える分だけを先に出す（遅い端末で、入れ物が出るのを待たせない）。残りは、すぐあとに足す。
@@ -106,7 +107,7 @@ export function Picker<T extends PickItem>(props: PickerProps<T>) {
   const asks = props.pick === 'one' ? undefined : props.max;
   const bare = seats === false || search === false;
   const hint = useId();
-  const all = kept.flatMap((g) => g.items);
+  const all = shown.flatMap((g) => g.items); // いま出ている品から。残りを足す前でも、Tab で入れる
   const first = (all.find((i) => i.id === stop) ?? all.find((i) => marks.has(i.id)) ?? all[0])?.id;
 
   const sides = props.pick === 'sides' ? props.sides : undefined;
@@ -247,7 +248,7 @@ export function Picker<T extends PickItem>(props: PickerProps<T>) {
               ) : null
             }
           >
-            {text && !hidden ? `「${text}」${WORDS.notFound}` : WORDS.noMatch}
+            {sought && !hidden ? `「${sought}」${WORDS.notFound}` : WORDS.noMatch}
           </Empty>
         )}
         {asks === undefined ? null : (
@@ -370,12 +371,19 @@ function Seats<T extends PickItem>({ ref, choice, chosen, groups, picture }: Sea
   // 選ぶたびに幅が変わる並びは、はじめから欄の下の段に置く（途中で段が折れて、下の一覧が動かないように）。
   const steady = picture !== undefined && choice.pick !== 'sides' && max !== undefined && max <= SEATS;
   const seat = ({ id, mark }: Marked) => {
+    // 一覧から消えた品（取り下げられた物など）も、数には入っているので、席に出して、外せるようにする。使う側の値は、勝手に替えない。
     const item = items.get(id);
-    if (!item) return null; // 目録から消えた品。使う側の値は、替えない
-    const name = mark === 'out' && choice.pick === 'sides' ? `${item.name}（${choice.sides.out}）` : item.name;
+    const called = item?.name ?? WORDS.unlisted;
+    const name = mark === 'out' && choice.pick === 'sides' ? `${called}（${choice.sides.out}）` : called;
     return picture ? (
       <Seat key={id} data-seat={id} name={name} mark={mark} onRemove={() => remove(choice, id)}>
-        {picture(item)}
+        {item ? (
+          picture(item)
+        ) : (
+          <span className={styles.unlisted}>
+            <NoImageIcon size="s" />
+          </span>
+        )}
       </Seat>
     ) : (
       <RemoveChip key={id} data-seat={id} onRemove={() => remove(choice, id)}>

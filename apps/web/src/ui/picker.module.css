@@ -2,7 +2,7 @@
 @layer components {
   .picker {
     --edge: 4px; /* 品のまわりの空き。選んだ印の太い枠と、焦点の輪が、中に入る */
-    --bar: 128px; /* 留まっている欄に、移った先の品が隠れないように、空けておく高さ（欄と席が、2段のとき） */
+    --bar: 128px; /* 留まっている欄に、移った先の品が隠れないように、空けておく高さ（欄と席が、2段のとき）。欄の上に留まる物の分は、巻き取る面の scroll-padding が空ける */
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -19,7 +19,9 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px 14px;
-    padding-block: 8px;
+    /* 左右は、品のまわりの空きの分だけ広く：下を通る品の枠が、横に見えないように */
+    margin-inline: calc(var(--edge) * -1);
+    padding: 8px var(--edge);
     background-color: var(--ground);
   }
   .find {
@@ -60,6 +62,11 @@
   .seat .mark {
     width: 18px;
     height: 18px;
+  }
+  .unlisted {
+    display: grid;
+    place-items: center;
+    color: var(--color-mute);
   }
   .below {
     flex-basis: calc(100% + 8px);

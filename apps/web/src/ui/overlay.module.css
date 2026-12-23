@@ -35,7 +35,7 @@
     flex-direction: column;
     overflow-y: auto;
     overscroll-behavior: contain;
-    scroll-padding-block: 72px 96px;
+    scroll-padding-block: calc(var(--stuck) + 16px) 96px;
     background-color: var(--color-sheet);
     transition-property: translate, opacity;
     transition-duration: var(--transition-duration-move);

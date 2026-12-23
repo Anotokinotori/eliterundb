@@ -50,9 +50,14 @@ describe('動きの並び', () => {
   ])('%s動きは、止める', (_, moves) => {
     expect(() => framesOf({}, moves, THREE, 0, TIMING)).toThrow('場面の外');
   });
-  test('続けて書いた動きは、小数の端数で止まらない', () => {
-    expect(() => framesOf({}, [{ at: 0.1, takes: 0.2, x: 1 }, { at: 0.3, takes: 0.3, x: 2 }], THREE, 0, TIMING)).not.toThrow();
-    expect(() => framesOf({}, [{ scene: 2, at: 0.1, takes: 0.9, x: 0 }], plan([1.1, 2.2, 1]), 0, TIMING)).not.toThrow();
+  test('続けて書いた動きは、小数の端数で止まらない。時刻も、前へ戻らない（ブラウザは、戻る並びを受けない）', () => {
+    const next = framesOf({}, [{ at: 0.1, takes: 0.2, x: 1 }, { at: 0.3, takes: 0.3, x: 2 }], THREE, 0, TIMING);
+    const last = framesOf({}, [{ scene: 2, at: 0.1, takes: 0.9, x: 0 }], plan([1.1, 2.2, 1]), 0, TIMING);
+    for (const frames of [next, last]) {
+      const offsets = frames.map((f) => Number(f.offset));
+      expect(offsets).toEqual(offsets.toSorted((a, b) => a - b));
+      expect(offsets.at(-1)).toBe(1);
+    }
   });
 });
 

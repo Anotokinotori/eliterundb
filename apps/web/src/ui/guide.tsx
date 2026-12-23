@@ -114,19 +114,16 @@ export function ByClock({ of, className }: { of: (seconds: number) => string; cl
   const { clock, plan: scenes } = useStage();
   const start = scenes.starts[useContext(Own)] ?? 0;
   const self = useRef<HTMLSpanElement>(null);
-  const latest = useRef(of);
+  const write = useRef<(at: number) => void>(undefined);
   useLayoutEffect(() => {
-    latest.current = of;
+    write.current = (at) => {
+      const el = self.current;
+      const text = of(Math.max(0, at - start));
+      if (el && el.textContent !== text) el.textContent = text;
+    };
+    write.current(clock.at); // 止まっているあいだに of が替わっても、字を替える
   });
-  useLayoutEffect(
-    () =>
-      clock.text((at) => {
-        const el = self.current;
-        const text = latest.current(Math.max(0, at - start));
-        if (el && el.textContent !== text) el.textContent = text;
-      }),
-    [clock, start],
-  );
+  useLayoutEffect(() => clock.text((at) => write.current?.(at)), [clock]);
   return <span ref={self} className={className} />;
 }
 
@@ -183,7 +180,9 @@ function Playing({ label, scenes, children, film, ratio = '16 / 9', className }:
   /** asked は、押して決めたこと。go は、指していても、焦点があっても動かす（離れるまで）。
    * 指した直後に押すと、描き直しが間に合わないので、いつも、いまの値から次を決める。 */
   const [will, setWill] = useState<{ asked?: 'go' | 'stop' | undefined; pointed: boolean; keyed: boolean }>({ pointed: false, keyed: false });
-  const [at, setAt] = useState({ scene: 0, jumps: 0 });
+  const [at, setAt] = useState({ stage, scene: 0, jumps: 0 });
+  // 場面の並びごと差し替わったら、時計と一緒に、印も、はじめに戻す。
+  if (at.stage !== stage) setAt({ stage, scene: 0, jumps: 0 });
   const { asked } = will;
   const moving = seen && (asked === 'go' || (asked === undefined && !will.pointed && !will.keyed));
   const hold = (next: { pointed: boolean } | { keyed: boolean }) =>
@@ -199,13 +198,13 @@ function Playing({ label, scenes, children, film, ratio = '16 / 9', className }:
     else clock.stop();
     return () => clock.stop();
   }, [moving, clock]);
-  // いまの場面の印を、場面の替わりめで移す。絵と棒は、これを待たずに、時刻で替わる。
+  // いまの場面の印を、場面の替わりめで移す。絵と棒は、これを待たずに、時刻で替わる。場面が1つでも、はじめに戻るたびに知らせる（映像が、終わりで止まったままにならないように）。
   useEffect(() => {
     if (!moving) return;
     let wait: ReturnType<typeof setTimeout>;
     const next = () => {
       const scene = sceneAt(all, clock.at);
-      setAt((now) => (now.scene === scene ? now : { ...now, scene }));
+      setAt((now) => ({ ...now, scene }));
       wait = setTimeout(next, ((all.starts[scene + 1] ?? all.total) - clock.at) * 1000 + 10);
     };
     next();
@@ -217,7 +216,7 @@ function Playing({ label, scenes, children, film, ratio = '16 / 9', className }:
     const { lasts = 0, still = lasts } = scenes[scene] ?? {};
     // 止めているときは、その場面の、止めた絵を見せる（頭の絵は、まだ何も起きていない）。
     clock.seek(asked === 'stop' ? start + Math.min(still, lasts - 0.001) : start);
-    setAt((now) => ({ scene, jumps: now.jumps + 1 }));
+    setAt((now) => ({ ...now, scene, jumps: now.jumps + 1 }));
     if (asked !== 'stop') go();
   };
   // 指しているだけのときは、もう止まっていても「止める」のまま（押そうとしたときに、逆のことに替わらないように）。
@@ -251,7 +250,7 @@ function Playing({ label, scenes, children, film, ratio = '16 / 9', className }:
           {/* 字幕は、棒の名前が、順番に1度だけ伝える。 */}
           <div className={styles.lines} aria-hidden="true">
             {scenes.map((s, i) => (
-              <During key={s.say} scene={i} className={styles.say}>
+              <During key={i} scene={i} className={styles.say}>
                 {s.say}
               </During>
             ))}
@@ -260,7 +259,7 @@ function Playing({ label, scenes, children, film, ratio = '16 / 9', className }:
             <IconButton label={stopped ? WORDS.go : WORDS.stop} icon={stopped ? PlayIcon : PauseIcon} onClick={stopped ? go : stop} />
             <ol className={styles.bars}>
               {scenes.map((s, i) => (
-                <li key={s.say} style={{ '--lasts': s.lasts } as CSSProperties}>
+                <li key={i} style={{ '--lasts': s.lasts } as CSSProperties}>
                   <button type="button" aria-label={s.say} aria-current={i === at.scene ? 'step' : undefined} className={styles.bar} onClick={() => jump(i)}>
                     <Act from={{ stretch: 0 }} moves={[{ scene: i, at: 0, takes: s.lasts, stretch: 1, even: true }]} className={styles.fill} />
                   </button>

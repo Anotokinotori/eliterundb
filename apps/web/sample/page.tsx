@@ -23,14 +23,15 @@ import one from './art/one.svg';
 import three from './art/three.svg';
 import two from './art/two.svg';
 import { BoardSamples, SectionSamples, TableSamples, TimeSamples, WordSamples } from './lists.tsx';
-import { GuideSample } from './guide.tsx';
+import { GuideSample, GuideSwap } from './guide.tsx';
 import { PickerSamples } from './picker.tsx';
 import { PrepSheet } from './prep.tsx';
 import { EmptySamples, NoticeSamples, PendingSamples, StepSamples } from './states.tsx';
 
 const ART = [one, two, three, four];
-/** 使い方の説明の下に敷く映像（?film のときだけ）。映像そのものは、撮る道具が、その場で作って返す。 */
-const FILM = new URLSearchParams(location.search).has('film') ? { src: '/sample/film.webm', stills: [one, two, three] } : undefined;
+/** 使い方の説明の下に敷く映像（?film のときだけ。?film=one なら、場面が1つの説明にする）。映像そのものは、撮る道具が、その場で作って返す。 */
+const ASKED = new URLSearchParams(location.search).get('film');
+const FILM = ASKED === null ? undefined : { src: '/sample/film.webm', stills: [one, two, three] };
 
 function Part({ name, children }: { name: string; children: ReactNode }) {
   return (
@@ -783,7 +784,7 @@ export function SamplePage() {
       </Part>
       <Part name="使い方の説明">
         <div className="max-w-drawer">
-          <GuideSample film={FILM} />
+          {ASKED === 'one' ? <GuideSwap film={FILM} /> : <GuideSample film={FILM} />}
         </div>
       </Part>
       <Part name="手順">

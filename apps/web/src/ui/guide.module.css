@@ -57,7 +57,8 @@
   .bars {
     display: flex;
     flex: 1;
-    gap: 6px;
+    flex-wrap: wrap; /* 場面が多くて、押せる幅を割るときは、次の段へ */
+    gap: 0 6px;
     min-width: 0;
   }
   .bars > li {

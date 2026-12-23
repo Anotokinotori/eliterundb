@@ -1,4 +1,6 @@
 // 見本：動く使い方の説明（DK-0116）。絵は作り物。本物の場面は、使う機能が描く。
+import { useState } from 'react';
+import { Button } from '../src/ui/button.tsx';
 import { Act, ByClock, During, Guide, type Film, type Move, type Scene } from '../src/ui/guide.tsx';
 
 const SCENES: readonly Scene[] = [
@@ -43,6 +45,25 @@ const Row = ({ name, at, moves }: { name: string; at: number; moves: Move[] }) =
     </Act>
   </div>
 );
+
+/** 場面が1つのもの・多いもの。使う側が、開いたまま差し替えるときの形も見る（?film=one のときだけ）。 */
+const ONE: readonly Scene[] = [{ say: '1つだけの場面', lasts: 1.5 }];
+const MANY: readonly Scene[] = Array.from({ length: 12 }, (_, i) => ({ say: `場面 ${i + 1}`, lasts: 1 }));
+export function GuideSwap({ film }: { film: Film | undefined }) {
+  const [many, setMany] = useState(false);
+  const [word, setWord] = useState('前の字');
+  return (
+    <>
+      <Guide label="差し替わる説明" scenes={many ? MANY : ONE} film={film}>
+        <ByClock of={() => word} className="p-4" />
+      </Guide>
+      <div className="mt-3 flex gap-3">
+        <Button onClick={() => setMany(!many)}>場面を替える</Button>
+        <Button onClick={() => setWord('後の字')}>字を替える</Button>
+      </div>
+    </>
+  );
+}
 
 export function GuideSample({ film }: { film?: Film | undefined }) {
   return (

@@ -58,15 +58,17 @@ export function framesOf(from: Pose, moves: readonly Move[], { starts, total }: 
   const fades = from.opacity !== undefined || moves.some((m) => m.opacity !== undefined);
   let pose: Pose = fades ? { opacity: 1, ...from } : from;
   let free = 0;
+  // 続けて書いた動きは、端数のせいで、前の動きの終わりより、わずかに前から始まることがある。ブラウザは、時刻が戻る並びを受けない（例外になる）。
+  const offset = (time: number) => Math.min(Math.max(time, free) / total, 1);
   const frames: Keyframe[] = [{ offset: 0, ...look(pose) }];
   for (const { at, scene = own, takes = timing.move, even, ...next } of moves) {
     const start = (starts[scene] ?? Number.NaN) + at;
     const end = start + takes;
     if (!(start >= free - EPS && end <= total + EPS)) throw new Error(`使い方の説明の動きが、前の動きと重なっているか、場面の外にあります（場面 ${scene}・${at} 秒）。`);
-    frames.push({ offset: Math.min(start / total, 1), easing: even ? 'linear' : timing.ease, ...look(pose) });
+    frames.push({ offset: offset(start), easing: even ? 'linear' : timing.ease, ...look(pose) });
     pose = { ...pose, ...next };
-    frames.push({ offset: Math.min(end / total, 1), ...look(pose) });
-    free = end;
+    frames.push({ offset: offset(end), ...look(pose) });
+    free = Math.max(free, end);
   }
   return [...frames, { offset: 1, ...look(pose) }];
 }

@@ -115,6 +115,8 @@ async function open(browser, { width = 1440, height = 900, url = HOME, ...option
 
 /** 動きが終わるまで待つ。終わりの無い動き（使い方の説明）は、待たない。 */
 const still = (page) => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect.getTiming().iterations === Infinity));
+/** 焦点のある物の、上から下までのうち、ほかの物に隠れずに見えている割合。 */
+const shownOf = (page) => page.evaluate(() => { const at = document.activeElement; const r = at.getBoundingClientRect(); let seen = 0; for (let y = Math.ceil(r.top) + 1; y < r.bottom - 1; y++) if (at.contains(document.elementFromPoint(r.left + r.width / 2, y))) seen++; return seen / (r.height - 2); });
 const focusIn = (page, selector) => page.evaluate((s) => document.activeElement?.closest(s) !== null && document.activeElement !== document.body, selector);
 const overflow = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const part = (page, name) => page.locator(`[data-part="${name}"]`);
@@ -1377,6 +1379,22 @@ const CHECKS = {
     // WebKit は、読み終わるときに、送った所を頭に戻すことがあるので、動くまで送り直す。
     const plays = () => guide(without).evaluate((el) => { el.scrollIntoView({ block: 'center' }); return el.querySelector('ol button > *').getAnimations()[0].playState; });
     same('映像が届かなくても、絵は動き、映像の場所には、止めた絵がある', [await until(plays, 'running'), await until(() => guide(without).locator('video').count(), 0), await guide(without).locator('img').evaluate((el) => el.complete && el.naturalWidth > 0)], ['running', 0, true]);
+
+    // 開いたまま、場面の並びや字が差し替わっても、止めた絵と印が、古いまま残らない。
+    const swap = await open(browser, { width: 320, height: 800, url: `${url}=one` });
+    const bars = guide(swap).getByRole('listitem');
+    const marked = () => guide(swap).evaluate((el) => [...el.querySelectorAll('ol button')].findIndex((n) => n.hasAttribute('aria-current')));
+    const change = (name) => part(swap, '使い方の説明').getByRole('button', { name }).click();
+    await guide(swap).getByRole('button', { name: '動きを止める' }).click();
+    await change('字を替える');
+    same('止めているあいだに字の決め方が替わると、字も替わる', await until(() => guide(swap).locator('span').filter({ hasText: '字' }).textContent(), '後の字'), '後の字');
+    await change('場面を替える');
+    same('場面が多くても、棒が、面の外へ切れない', [await until(() => bars.count(), 12), await guide(swap).evaluate((el) => { const box = el.getBoundingClientRect(); return [...el.querySelectorAll('ol button')].every((n) => { const r = n.getBoundingClientRect(); return r.left >= box.left && r.right <= box.right && r.width >= 24; }); })], [12, true]);
+    await bars.nth(7).getByRole('button').click();
+    same('止めたまま、場面を移す', await until(marked, 7), 7);
+    await change('場面を替える');
+    same('場面の並びが差し替わると、印は、はじめの場面に戻る', [await until(() => bars.count(), 1), await marked()], [1, 0]);
+    same('止められた物・エラー（差し替え）', swap.troubles.filter((t) => !t.includes('film.webm')), []);
     if (engine !== 'chromium') return; // 映像を、その場で作れて、再生もできるのは、Chromium だけ
 
     // 9.2 秒の映像を作る。
@@ -1410,7 +1428,7 @@ const CHECKS = {
       const end = to ? Number(to) : film.length - 1;
       return route.fulfill({ status: 206, headers: { 'content-type': 'video/webm', 'accept-ranges': 'bytes', 'content-range': `bytes ${from}-${end}/${film.length}` }, body: film.subarray(Number(from), end + 1) });
     });
-    await page.route(url, async (route) => {
+    await page.route(`${url}*`, async (route) => {
       const response = await route.fetch();
       const headers = response.headers();
       headers['content-security-policy'] += "; media-src 'self'";
@@ -1434,6 +1452,26 @@ const CHECKS = {
     await guide(page).getByRole('listitem').nth(1).getByRole('button').click();
     await page.waitForTimeout(400);
     same('止めたまま場面を移しても、同じ時刻', [(await both()).apart < 0.16, (await both()).paused], [true, true]);
+
+    // 場面が1つなら、替わりめは、はじめに戻るときだけ。そこでも、映像を合わせる。
+    await page.goto(`${url}=one`);
+    await guide(page).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    const laps = await guide(page).evaluate(async (el) => {
+      const seen = new Map();
+      const end = performance.now() + 9000;
+      let first; // 映像が見え始めた周
+      while (seen.size < 2 && performance.now() < end) {
+        await new Promise((r) => { requestAnimationFrame(r); });
+        const video = el.querySelector('video');
+        if (!video || getComputedStyle(video).opacity !== '1') continue;
+        const all = Number(el.querySelector('ol button > *').getAnimations()[0].currentTime) / 1000;
+        const lap = Math.floor(all / 1.5);
+        first ??= lap;
+        if (lap > first && !seen.has(lap) && all % 1.5 > 0.7) seen.set(lap, [Math.abs(video.currentTime - (all % 1.5)) < 0.3, video.paused]);
+      }
+      return [...seen.values()];
+    });
+    same('場面が1つでも、2周めから、映像が、絵と同じ時刻に進む', laps, [[true, false], [true, false]]);
   },
 
   async '一覧から選ぶ：キーで動く'(browser) {
@@ -1506,9 +1544,27 @@ const CHECKS = {
     same('Enter で選ぶ', await until(picked, 4), 4);
     await press('Space');
     same('Space で外す。画面は送られない', [await until(picked, 3), (await room())[0]], [3, true]);
+    await press('Control+Enter', 'Alt+Enter');
+    await page.waitForTimeout(100);
+    same('ほかのキーと一緒の Enter では、選ばない', [await picked(), await at()], [3, 20]);
     for (let i = 0; i < 4; i++) await page.keyboard.down('Enter'); // 偶数回：入り切りすると、もとの数に戻る
     await page.keyboard.up('Enter');
     same('Enter を押し続けても、1回だけ', await until(picked, 4), 4);
+    // 画面の上に、ヘッダーが留まっているとき（高さは --stuck が知らせる）。
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.evaluate(() => document.documentElement.style.setProperty('--stuck', '56px'));
+    await list.getByRole('option').nth(80).focus();
+    const under = [];
+    for (let i = 0; i < 12; i++) { await press('ArrowUp'); under.push((await room())[0]); }
+    same('上にヘッダーが留まっていても、移った品が、欄に隠れない', under.every(Boolean));
+    // 留まった欄が、下を通る品の、太い枠まで隠す（枠は、並びの端より外に出る）。
+    same('留まった欄は、下を通る品の枠を、左右の端まで隠す', await list.evaluate((el) => {
+      const bar = el.closest('[data-part] > div > div').querySelector('input').parentElement.parentElement;
+      const [box, all] = [bar, el].map((n) => n.getBoundingClientRect());
+      return [all.left + 1, all.right - 1].map((x) => bar.contains(document.elementFromPoint(x, box.top + box.height / 2)));
+    }), [true, true]);
+    await page.evaluate(() => document.documentElement.style.removeProperty('--stuck'));
+    await page.setViewportSize({ width: 1440, height: 900 });
     // 行の並び。
     const rows = first.getByRole('listbox', { name: '比べるルート' });
     await rows.getByRole('option').first().focus();
@@ -1530,9 +1586,26 @@ const CHECKS = {
     const said = () => page.locator('section[aria-live] > .sr-only').allTextContents();
     await field.fill('そんなに');
     same('見つからないとき、探した字を出す', await until(() => first.getByText('「そんなに」は見つかりません').count(), 1), 1);
-    await field.fill('らんぷ');
+    // 欄の字は描き直され、一覧は、まだ古い（遅い端末では、この間が長い）。
+    same('見つかる字に替えた直後に、「見つかりません」と言わない', await page.evaluate(async () => {
+      const root = document.querySelector('[data-part="一覧から選ぶ"]');
+      const input = root.querySelector('input');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'らんぷ');
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+      await Promise.resolve();
+      return [input.value, root.textContent.includes('「らんぷ」は見つかりません')];
+    }), ['らんぷ', false]);
     const lamps = await until(async () => (await names()).every((n) => n.includes('ランプ')), true);
     same('ひらがなで、カタカナの名前が見つかる', [lamps, (await names()).length > 3], [true, true]);
+    await field.fill('');
+    await until(() => list.getByRole('option').count(), 255);
+    // 下のほうを見ているときに打つと、見つかった物の頭を見せる。
+    await list.getByRole('option').first().focus();
+    await page.keyboard.press('End');
+    const head = () => list.evaluate((el) => { const bar = el.closest('[data-part] > div > div').querySelector('input').parentElement.parentElement.getBoundingClientRect(); const { top } = el.getBoundingClientRect(); return top >= bar.bottom - 1 && top < innerHeight / 2; });
+    const up = await head();
+    await field.pressSequentially('の');
+    same('下のほうで打つと、見つかった物の頭を見せる', [up, await until(head, true)], [false, true]);
     await field.fill('');
     await until(() => list.getByRole('option').count(), 255);
     // 打つたびには、読ませない。
@@ -1689,9 +1762,9 @@ const CHECKS = {
       const first = part(page, '一覧から選ぶ');
       const box = page.getByRole('dialog');
       const list = box.getByRole('listbox');
-      /** 欄の上の端が、入れ物の頭の下の端に付いているか・焦点のある品が、見えているか。 */
+      /** 欄の上の端が、入れ物の頭の下の端に付いているか。 */
       const stuck = () => box.evaluate((el) => { const bar = el.querySelector('input[type=text]').parentElement.parentElement; return Math.round(bar.getBoundingClientRect().top - (el.querySelector('header')?.getBoundingClientRect().bottom ?? el.getBoundingClientRect().top + el.clientTop)); });
-      const shown = () => page.evaluate(() => { const at = document.activeElement; const r = at.getBoundingClientRect(); let seen = 0; for (let y = Math.ceil(r.top) + 1; y < r.bottom - 1; y++) if (at.contains(document.elementFromPoint(r.left + r.width / 2, y))) seen++; return seen / (r.height - 2); });
+      const shown = () => shownOf(page);
 
       // 横から出る入れ物：含める・除く。
       await first.getByRole('button', { name: '含める・除く' }).click();
@@ -1736,6 +1809,11 @@ const CHECKS = {
       await still(page);
       same(`${size}：浮く板が、画面からはみ出さず、品が3列より多く並ぶ`, await box.evaluate((el) => { const r = el.getBoundingClientRect(); const tops = [...el.querySelectorAll('[role=option]')].map((n) => n.getBoundingClientRect().top); return [r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, tops.findIndex((t) => t !== tops[0]) >= 3]; }), [true, true]);
       same(`${size}：浮く板は、中身の長さによらず、いっぱいの幅`, await box.evaluate((el) => el.offsetWidth), Math.min(360, width - 24));
+      if (height > 480) {
+        await box.evaluate((el) => { el.scrollTop = 900; });
+        same(`${size}：浮く板でも、欄は、板の上の端に留まる（上に、品の通るすき間が無い）`, await until(stuck, 0), 0);
+        await box.evaluate((el) => { el.scrollTop = 0; });
+      }
       await list.evaluate((el) => {
         const [, , pick, other] = el.querySelectorAll('[role=option]');
         pick.click();
@@ -1769,7 +1847,11 @@ const CHECKS = {
     await box.locator('h2').evaluate((el) => { el.textContent = '条件から探す、とても長い題の入れ物で、頭が2段にも3段にもなるとき、'.repeat(3); });
     await box.evaluate((el) => { el.scrollTop = 900; });
     const gap = () => box.evaluate((el) => Math.round(el.querySelector('input[type=text]').parentElement.parentElement.getBoundingClientRect().top - el.querySelector('header').getBoundingClientRect().bottom));
-    same('題が折れて頭が高くなっても、欄は、頭のすぐ下', [await until(gap, 0), await box.locator('header').evaluate((el) => el.offsetHeight > 60)], [0, true]);
+    same('題が折れて頭が高くなっても、欄は、頭のすぐ下', [await until(gap, 0), await box.locator('header').evaluate((el) => el.offsetHeight > 100)], [0, true]);
+    await box.getByRole('listbox').getByRole('option').nth(60).focus();
+    const views = [];
+    for (let i = 0; i < 10; i++) { await page.keyboard.press('ArrowUp'); views.push(await shownOf(page)); }
+    same('題が折れて頭が高くなっても、移った品が、頭と欄に隠れない', views.every((seen) => seen > 0.97));
 
     // 色をまとめて替える設定で、印が残る。
     const forced = await open(browser, { forcedColors: 'active' });
