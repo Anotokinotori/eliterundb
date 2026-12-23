@@ -5,7 +5,7 @@
 // - 絵は、いつも読み上げない（aria-hidden）。名前は、アイコンだけのボタン（IconButton）か、隣の文が持つ。
 // - Lucide に無い絵は、own() で、同じ 24×24 の線画として書く。ゲームの物の絵は、アイコンではなく素材（BS07）。
 import type { ReactNode } from 'react';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, ImageOff, type LucideIcon, Pencil, Plus, Search, Settings, X } from 'lucide-react';
+import { Ban, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, ImageOff, type LucideIcon, Pause, Pencil, Play, Plus, Search, Settings, X } from 'lucide-react';
 
 /** s：小さな字の横（16）・m：ボタンの中（20）・l：大きなボタンや、アイコンが主役の所（24）。 */
 type IconSize = 's' | 'm' | 'l';
@@ -26,8 +26,11 @@ export const BackIcon = /* @__PURE__ */ icon(ChevronLeft);
 export const CheckIcon = /* @__PURE__ */ icon(Check);
 export const CloseIcon = /* @__PURE__ */ icon(X);
 export const EditIcon = /* @__PURE__ */ icon(Pencil);
+export const ExcludeIcon = /* @__PURE__ */ icon(Ban);
 export const ForwardIcon = /* @__PURE__ */ icon(ChevronRight);
 export const NoImageIcon = /* @__PURE__ */ icon(ImageOff);
 export const OpenBelowIcon = /* @__PURE__ */ icon(ChevronDown);
+export const PauseIcon = /* @__PURE__ */ icon(Pause);
+export const PlayIcon = /* @__PURE__ */ icon(Play);
 export const SearchIcon = /* @__PURE__ */ icon(Search);
 export const SettingsIcon = /* @__PURE__ */ icon(Settings);

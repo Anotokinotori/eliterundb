@@ -8,7 +8,7 @@ import { DRAWER_PICK, Drawer, DrawerLayer } from '../src/ui/drawer.tsx';
 import { Empty } from '../src/ui/empty.tsx';
 import { SelectField, TextField } from '../src/ui/field.tsx';
 import { IconButton } from '../src/ui/icon-button.tsx';
-import { AddIcon, BackIcon, CheckIcon, CloseIcon, EditIcon, ForwardIcon, NoImageIcon, OpenBelowIcon, SearchIcon, SettingsIcon } from '../src/ui/icons.tsx';
+import { AddIcon, BackIcon, CheckIcon, CloseIcon, EditIcon, ExcludeIcon, ForwardIcon, NoImageIcon, OpenBelowIcon, PauseIcon, PlayIcon, SearchIcon, SettingsIcon } from '../src/ui/icons.tsx';
 import { Pending, Picture, Skeleton } from '../src/ui/image.tsx';
 import { Modal } from '../src/ui/modal.tsx';
 import { Popover } from '../src/ui/popover.tsx';
@@ -23,10 +23,14 @@ import one from './art/one.svg';
 import three from './art/three.svg';
 import two from './art/two.svg';
 import { BoardSamples, SectionSamples, TableSamples, TimeSamples, WordSamples } from './lists.tsx';
+import { GuideSample } from './guide.tsx';
+import { PickerSamples } from './picker.tsx';
 import { PrepSheet } from './prep.tsx';
 import { EmptySamples, NoticeSamples, PendingSamples, StepSamples } from './states.tsx';
 
 const ART = [one, two, three, four];
+/** 使い方の説明の下に敷く映像（?film のときだけ）。映像そのものは、撮る道具が、その場で作って返す。 */
+const FILM = new URLSearchParams(location.search).has('film') ? { src: '/sample/film.webm', stills: [one, two, three] } : undefined;
 
 function Part({ name, children }: { name: string; children: ReactNode }) {
   return (
@@ -709,7 +713,7 @@ function Overlays() {
 }
 
 function Icons() {
-  const all = { AddIcon, BackIcon, CheckIcon, CloseIcon, EditIcon, ForwardIcon, NoImageIcon, OpenBelowIcon, SearchIcon, SettingsIcon };
+  const all = { AddIcon, BackIcon, CheckIcon, CloseIcon, EditIcon, ExcludeIcon, ForwardIcon, NoImageIcon, OpenBelowIcon, PauseIcon, PlayIcon, SearchIcon, SettingsIcon };
   return (
     <ul className="flex flex-wrap gap-4">
       {Object.entries(all).map(([name, One]) => (
@@ -773,6 +777,14 @@ export function SamplePage() {
       </Part>
       <Part name="知らせ">
         <NoticeSamples />
+      </Part>
+      <Part name="一覧から選ぶ">
+        <PickerSamples />
+      </Part>
+      <Part name="使い方の説明">
+        <div className="max-w-drawer">
+          <GuideSample film={FILM} />
+        </div>
       </Part>
       <Part name="手順">
         <StepSamples />

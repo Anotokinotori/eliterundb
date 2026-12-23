@@ -5,6 +5,8 @@
   }
   .popup {
     --cell: var(--color-tint-strong);
+    --ground: var(--color-sheet);
+    --stuck: 0px;
     width: max-content;
     max-width: min(360px, var(--available-width));
     max-height: var(--available-height);
@@ -19,6 +21,10 @@
     transition-property: opacity, translate;
     transition-duration: var(--transition-duration-exit);
     transition-timing-function: var(--ease-settle);
+  }
+  /* 中身が、置いた幅いっぱいに並ぶもの（選ぶ一覧など）のとき。中身から幅を決めると、つぶれるか、中身しだいで替わる。 */
+  .wide {
+    width: min(360px, var(--available-width));
   }
   /* 焦点は、中の部品に移るまで、入れ物にある。どこにあるかは、開いたこと自体で分かるので、輪は出さない。 */
   .popup:focus-visible {

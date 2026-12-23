@@ -27,6 +27,8 @@
      開いたときの焦点は、入れ物そのものに置くので、矢印のキーで、すぐ中を送れる。 */
   .popup {
     --cell: var(--color-tint-strong);
+    --ground: var(--color-sheet);
+    --stuck: 56px; /* 頭の高さ。題が折れたときは、overlay.tsx が、測って書き替える */
     position: fixed;
     z-index: var(--z-index-overlay);
     display: flex;

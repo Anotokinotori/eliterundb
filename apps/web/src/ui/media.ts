@@ -28,3 +28,17 @@ export function useWiderThan(at: Breakpoint) {
     () => list(at).matches,
   );
 }
+
+const LESS = '(prefers-reduced-motion: reduce)';
+/** 動きを減らす設定か。長さは base.css が 0 にする。これを使うのは、動く物の代わりに、止めた物を並べるなど、形が変わるときだけ。 */
+export function useLessMotion() {
+  return useSyncExternalStore(
+    (changed) => {
+      const media = window.matchMedia(LESS);
+      media.addEventListener('change', changed);
+      return () => media.removeEventListener('change', changed);
+    },
+    () => window.matchMedia(LESS).matches,
+    () => false,
+  );
+}

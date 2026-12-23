@@ -15,6 +15,10 @@
     transition-duration: var(--transition-duration-press);
     transition-timing-function: var(--ease-settle);
   }
+  /* 押すと印が替わるボタンで、指していた印が消えると、WebKit は、離れたことを知らせない。いつも、ボタンが受ける。 */
+  .button > svg {
+    pointer-events: none;
+  }
   .button:active:not(:disabled) {
     scale: var(--press-scale);
   }

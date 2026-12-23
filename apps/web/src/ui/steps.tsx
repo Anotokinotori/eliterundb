@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Button } from './button.tsx';
 import { cx } from './cx.ts';
 import { BackIcon, CheckIcon } from './icons.tsx';
+import { NameBreaks } from './name-breaks.tsx';
 import { announce } from './notice-list.ts';
 import styles from './steps.module.css';
 import { WORDS } from './words.ts';
@@ -17,15 +18,6 @@ export type StepsProps = {
   onBack?: () => void;
   className?: string;
 };
-
-/**
- * 段階の名前。折るときは、語の切れ目で折る：ひらがなのあとの、漢字とカタカナの前（現在の｜配置）と、漢字とカタカナの境目（調整｜スケジュール）。
- * word-break: auto-phrase は、Chromium にしか無く、入りきらない語を、途中で折る。
- */
-function Name({ children }: { children: string }) {
-  const pieces = children.replace(/[ぁ-ん、](?=[一-龠ァ-ヶ])|[一-龠々](?=[ァ-ヶ])|[ァ-ヶー](?=[一-龠])/g, '$&\n').split('\n');
-  return pieces.flatMap((piece, i) => (i ? [<wbr key={i} />, piece] : piece));
-}
 
 /** 手順の進み具合（UI-DEC-0043。DK-0108）。 */
 export function Steps({ label, steps, at, onBack, className }: StepsProps) {
@@ -52,7 +44,7 @@ export function Steps({ label, steps, at, onBack, className }: StepsProps) {
           <Button tone="ghost" size="s" aria-label={before + WORDS.back} onClick={onBack} className={styles.back}>
             <BackIcon size="s" />
             <span className={styles.name}>
-              <Name>{before}</Name>
+              <NameBreaks>{before}</NameBreaks>
             </span>
           </Button>
         ) : null}
@@ -62,7 +54,7 @@ export function Steps({ label, steps, at, onBack, className }: StepsProps) {
               <span className="voice-figure">0{i + 1}</span>
               <span className={styles.dot}>{i < at ? <CheckIcon size="s" /> : null}</span>
               <span className={styles.name}>
-                <Name>{step}</Name>
+                <NameBreaks>{step}</NameBreaks>
                 {i < at ? <span className="sr-only">{WORDS.passed}</span> : null}
               </span>
             </li>

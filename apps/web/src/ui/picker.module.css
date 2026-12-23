@@ -1,0 +1,289 @@
+/* 一覧から選ぶ部品の骨（DK-0111）。 */
+@layer components {
+  .picker {
+    --edge: 4px; /* 品のまわりの空き。選んだ印の太い枠と、焦点の輪が、中に入る */
+    --bar: 128px; /* 留まっている欄に、移った先の品が隠れないように、空けておく高さ（欄と席が、2段のとき） */
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+    isolation: isolate;
+  }
+
+  /* 探す欄と、選んだ物の席。下のほうを見ていても、上に留まる。 */
+  .bar {
+    position: sticky;
+    top: var(--stuck);
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    padding-block: 8px;
+    background-color: var(--ground);
+  }
+  .find {
+    flex: 1 1 12rem;
+  }
+
+  .seats {
+    position: relative; /* 席の位置（offsetLeft）の、もと */
+    display: flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    /* 横に送る棒が出ても、下の一覧が動かない高さ。焦点の輪と印が切れない余り。 */
+    height: 60px;
+    margin: -4px;
+    padding: 4px;
+    overflow: auto hidden;
+    overscroll-behavior-inline: contain;
+    scrollbar-width: thin;
+  }
+  .seats:focus-visible {
+    outline: none;
+  }
+  .seats > * {
+    flex: none;
+  }
+  .seat {
+    position: relative;
+    width: var(--spacing-control);
+    height: var(--spacing-control);
+    border-radius: var(--radius-plate-s);
+  }
+  .seat > .face {
+    height: 100%;
+    border-radius: var(--radius-plate-s);
+  }
+  .seat .mark {
+    width: 18px;
+    height: 18px;
+  }
+  .below {
+    flex-basis: calc(100% + 8px);
+  }
+  .chips {
+    gap: 8px;
+  }
+  .chips > .seat {
+    width: 5rem;
+    height: var(--spacing-control-s);
+    border-radius: var(--radius-full);
+  }
+  .count {
+    padding: 6px 8px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-in);
+    color: var(--color-mute);
+    font-size: var(--text-fig-s);
+    line-height: var(--leading-solid);
+  }
+  /* 席が埋まった。 */
+  .done {
+    background-color: var(--color-ink);
+    color: var(--color-on-ink);
+  }
+
+  .results {
+    scroll-margin-top: var(--bar);
+  }
+  .results:focus-visible {
+    outline: none;
+  }
+  .group + .group {
+    margin-top: 18px;
+  }
+  .heading {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding-bottom: 6px;
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-black);
+    line-height: var(--leading-ui);
+  }
+  .heading > span {
+    color: var(--color-mute);
+    font-size: var(--text-lead);
+  }
+
+  .option {
+    position: relative;
+    min-width: 0;
+    scroll-margin-block: var(--bar) 12px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .face {
+    position: relative;
+    display: block;
+    overflow: hidden;
+    background-color: var(--color-wash);
+  }
+  .face > :first-child {
+    width: 100%;
+    height: 100%;
+  }
+  /* 絵の右下の、黒い印。 */
+  .mark {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    color: var(--color-on-ink);
+  }
+  .face > .mark {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    z-index: 1;
+  }
+  .in .mark,
+  .out .mark {
+    background-color: var(--color-ink);
+  }
+
+  /* 格子：絵が主役。 */
+  .grid {
+    margin-inline: calc(var(--edge) * -1);
+  }
+  .grid .heading {
+    padding-inline: var(--edge);
+  }
+  .grid .items {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(4.75rem, 1fr));
+    row-gap: 4px;
+  }
+  .grid .option {
+    padding: var(--edge) var(--edge) 6px;
+    border-radius: var(--radius-plate-s);
+  }
+  .option:focus-visible {
+    outline-offset: -2px;
+  }
+  .grid .face {
+    aspect-ratio: 1;
+    border-radius: var(--radius-plate);
+    transition: scale var(--transition-duration-press) var(--ease-settle);
+  }
+  .grid .option:active .face {
+    scale: var(--press-scale);
+  }
+  .grid .name {
+    display: block;
+    margin-top: 6px;
+    font-size: var(--text-note);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+    text-align: center;
+    text-wrap: balance;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+  .grid .in > .face {
+    outline: 3px solid var(--color-ink);
+  }
+  /* 除く物：絵を沈めて、斜めの線で消す。 */
+  .out > .face > :first-child {
+    filter: grayscale(1);
+    opacity: 0.45;
+  }
+  .out > .face::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-image: linear-gradient(to bottom right, transparent calc(50% - 1px), var(--color-ink) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px));
+  }
+  .grid .out > .face {
+    outline: 2px dashed var(--color-ink);
+  }
+
+  /* もう選べない：残りの絵だけを引く。名前は読めるまま（外す物と見比べられる）。訳は、埋まった席が示す。 */
+  .full .option:not(.in, .out) {
+    color: var(--color-mute);
+    cursor: default;
+  }
+  .full .option:not(.in, .out) > .face > :first-child {
+    filter: saturate(0.4);
+    opacity: 0.45;
+  }
+
+  /* 行：名前が主役。 */
+  .rows .option {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: var(--spacing-control-l);
+    padding: 8px 10px;
+    border-top: 1px solid var(--color-rule);
+  }
+  .rows .face {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border-radius: var(--radius-plate-s);
+  }
+  .rows .name {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--text-body);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+  .detail {
+    display: block;
+    margin-top: 2px;
+    color: var(--color-mute);
+    font-size: var(--text-note);
+    font-weight: var(--font-weight-normal);
+  }
+  .rows .mark {
+    flex: none;
+    border-radius: var(--radius-in);
+  }
+  .rows .in {
+    background-color: var(--color-tint);
+  }
+  .rows .out > .name {
+    text-decoration: line-through;
+  }
+
+  @media (hover: hover) {
+    .grid .option:hover:not(.in, .out) > .face {
+      outline: 1px solid var(--color-ink);
+    }
+    .full .option:hover:not(.in, .out) > .face {
+      outline: none;
+    }
+    .rows .option:hover {
+      background-color: var(--color-tint);
+    }
+    .seat:hover > .face {
+      outline: 1px solid var(--color-ink);
+    }
+  }
+  /* 規格外：幅でなく高さ。低い画面（横に持ったスマホ・大きく拡げた画面）では、留めると一覧が見えなくなる */
+  @media (height < 30rem) {
+    .bar {
+      position: static;
+    }
+    .picker {
+      --bar: 8px;
+    }
+  }
+  /* 色をまとめて替える設定では、黒い面が消えるので、印と、埋まった席の数を、枠で示す。 */
+  @media (forced-colors: active) {
+    .in .mark,
+    .out .mark {
+      border: 1px solid CanvasText;
+    }
+    .done {
+      border-color: CanvasText;
+    }
+  }
+}
