@@ -732,9 +732,19 @@ function Icons() {
 }
 
 export function SamplePage() {
-  // 書体が届いたことを、撮る道具が見る印。
+  // 書体が届いたことを、撮る道具が見る印。字を並べる前に聞くと、取りに行く書体がまだ無いので、すぐに「届いた」と返る。並べ直して、
+  // 次の書体を取りに行くこともある。並べさせてから聞き、続けて2コマ、取りに行くものが無くなるまで待つ。
   useEffect(() => {
-    void document.fonts.ready.then(() => document.documentElement.setAttribute('data-fonts', 'ready'));
+    const settle = async () => {
+      for (let calm = 0; calm < 2; ) {
+        document.body.getBoundingClientRect();
+        await document.fonts.ready;
+        await new Promise((done) => requestAnimationFrame(done));
+        calm = document.fonts.status === 'loaded' ? calm + 1 : 0;
+      }
+      document.documentElement.setAttribute('data-fonts', 'ready');
+    };
+    void settle();
   }, []);
   return (
     <main className="wrap-page pt-8 pb-24">

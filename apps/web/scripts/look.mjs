@@ -1724,7 +1724,8 @@ const CHECKS = {
     // 揺れは短く、PC が重いと、見に行く前に終わる。動かしたことのほうを、数えておく。
     await seats.evaluate((el) => { el.dataset.shaken = '0'; el.animate = (...how) => { el.dataset.shaken = String(Number(el.dataset.shaken) + 1); return Element.prototype.animate.apply(el, how); }; });
     await list.getByRole('option').nth(5).click();
-    same('数に達したあとに押すと、席が揺れて、訳を伝える。値は変わらない', [Number(await until(() => seats.getAttribute('data-shaken'), '1')), await until(said, '4つまで選べます'), (await seatNames()).length, await until(() => list.locator('[aria-selected=true]').count(), 4)], [1, '4つまで選べます', 4, 4]);
+    const told = await until(said, '4つまで選べます'); // 先に読む：伝えた字は、少しすると消える
+    same('数に達したあとに押すと、席が揺れて、訳を伝える。値は変わらない', [Number(await seats.getAttribute('data-shaken')), told, (await seatNames()).length, await until(() => list.locator('[aria-selected=true]').count(), 4)], [1, '4つまで選べます', 4, 4]);
     same('選んでも、上限に達しても、一覧の位置は動かない', await top(), was);
     // 残りの品の名前は、薄くしすぎない。
     const [name, ground, clear] = await list.getByRole('option').nth(5).evaluate((el) => {
