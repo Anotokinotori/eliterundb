@@ -330,6 +330,27 @@ describe('種類ごとの決まりが、本物の形で働く', () => {
     expect(stored(world.server)[`enteredArtifact/${ID.artifact}`]).toEqual({ ...enteredArtifact, piece });
   });
 
+  it('手で入れた聖遺物：先の時刻で断られたあとに、ほかの端末が時刻だけを変えたら、残りの直しは、本人が直さなくても、送る', () => {
+    const piece = { ...PIECE, main: { stat: 'critDamage', value10: 622 }, subs: [{ stat: 'critRate', value10: 105 }] };
+    const other = { ...PIECE, subs: [{ stat: 'critDamage', value10: 140 }] };
+    for (const [arrives, left] of [['observedAt', { dirty: ['piece'], rejected: null }], ['piece', { dirty: ['observedAt'], rejected: 'clock' }]] as const) {
+      const world = newWorld(2, SYNC_KINDS);
+      write(world, 0, 'enteredArtifact', enteredArtifact, ID.artifact);
+      settleAll(world);
+      const wrong = world.now + OBSERVED_AHEAD_MS + 1;
+      write(world, 0, 'enteredArtifact', { ...enteredArtifact, piece, observedAt: wrong }, ID.artifact);
+      expect(exchange(world, 0)).toMatchObject({ results: [{ outcome: 'invalid', why: 'clock' }] });
+      write(world, 1, 'enteredArtifact', { ...enteredArtifact, ...(arrives === 'observedAt' ? { observedAt: world.now } : { piece: other }) }, ID.artifact);
+      exchange(world, 1);
+      exchange(world, 0);
+      expect(item(world, 0, 'enteredArtifact', ID.artifact), arrives).toMatchObject(left);
+      expect(lost(world, 0)).toMatchObject([{ value: arrives === 'observedAt' ? { observedAt: wrong } : { piece }, whole: false }]);
+      if (arrives === 'piece') continue;
+      everywhere(world);
+      expect(stored(world.server)[`enteredArtifact/${ID.artifact}`]).toEqual({ ...enteredArtifact, piece, observedAt: world.now });
+    }
+  });
+
   it('祈願履歴：消して、作り直したあとに、消したのをまだ受け取っていない端末が続きを取り込んでも、前の履歴は、戻らない', () => {
     const world = newWorld(2, SYNC_KINDS);
     write(world, 0, 'wishPool', json(firstPull), 'character');

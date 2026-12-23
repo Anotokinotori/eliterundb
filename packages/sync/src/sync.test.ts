@@ -658,6 +658,20 @@ describe('見た時刻が、サーバーの時計より、先に進んでいる�
     expect(stored(world.server)['sight/hu']).toEqual(sight(90, world.now));
   });
 
+  it('時刻のほかの訳で断られた取り込みは、古い取り込みが届いても、譲らない（本人が直すまで、手元に残る）', () => {
+    const world = newWorld(2);
+    const newer = sight(80, world.now);
+    write(world, 0, 'sight', newer, 'hu');
+    world.quota = { ...ROOMY, itemBytes: 10 };
+    expect(exchange(world, 0)).toMatchObject({ results: [{ outcome: 'invalid', why: 'size' }] });
+    world.quota = ROOMY;
+    write(world, 1, 'sight', sight(90, world.now - 5000), 'hu');
+    exchange(world, 1);
+    exchange(world, 0);
+    expect(item(world, 0, 'sight', 'hu')).toMatchObject({ value: newer, dirty: ['*'], rejected: 'size' });
+    expect(stored(world.server)).toEqual({ 'sight/hu': sight(90, world.now - 5000) });
+  });
+
   it('手で入れた値も、断る。そのあとで、ほかの端末の値が届いたら、退避に入れて、知らせる', () => {
     const world = newWorld(2);
     const wrong = sight(80, ahead(world, 1), 'entered');
@@ -806,6 +820,41 @@ describe('合わせるものを、消してから、作り直したとき', () =
       expect(effects(world, 0, 'notice')).toEqual([]);
       expect(lost(world, 0)).toEqual([]);
     }
+  });
+
+  it('作り直した端末が、消した印の行を受け取る前に作り直しても、消したのを知らない端末の中身は、合わさらない', () => {
+    const world = newWorld(2);
+    write(world, 0, 'tally', tally([1, 2]), 'p');
+    settleAll(world);
+    remove(world, 0, 'tally', 'p');
+    write(world, 0, 'tally', tally([7]), 'p');
+    exchangeWithoutRows(world, 0);
+    exchangeWithoutRows(world, 0);
+    write(world, 1, 'tally', tally([1, 2, 3]), 'p');
+    expect(exchange(world, 1)).toMatchObject({ results: [{ outcome: 'conflict' }] });
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'tally/p': tally([7]) });
+    expect(lost(world, 1)).toEqual(conflicted(tally([1, 2, 3])).lost);
+  });
+
+  it('作り直した端末が、その行を受け取る前に、ほかの端末の足した分が届いても、手元の続きと、合わさる', () => {
+    const world = newWorld(2);
+    write(world, 0, 'tally', tally([1, 2]), 'p');
+    settleAll(world);
+    remove(world, 0, 'tally', 'p');
+    write(world, 0, 'tally', tally([7]), 'p');
+    exchangeWithoutRows(world, 0);
+    exchangeWithoutRows(world, 0);
+    exchange(world, 1);
+    write(world, 1, 'tally', tally([7, 9]), 'p');
+    exchange(world, 1);
+    holdOutbox(world, 0);
+    write(world, 0, 'tally', tally([7, 8]), 'p');
+    exchange(world, 0);
+    expect(item(world, 0, 'tally', 'p')).toMatchObject({ value: tally([7, 8, 9]), dirty: ['*'] });
+    expect(lost(world, 0)).toEqual([]);
+    sameEverywhere(world);
+    expect(stored(world.server)['tally/p']).toEqual(tally([7, 8, 9]));
   });
 
   it('作り直しの返事が届かなくても、送り直したあとで、続けて足せる', () => {
@@ -1414,6 +1463,18 @@ describe('断られた印', () => {
     if (refused === null) throw new Error('refused');
     expect(refused).toMatchObject({ value: null, rejected: 'kind', dirty: ['-'] });
     expect(writeLocal(kind, refused, 'note', 'a', N('a'))).toMatchObject({ value: N('a'), rejected: null, dirty: ['*'] });
+  });
+
+  it('大きさで断られた項目が残っていれば、ほかの端末の直した項目が届いても、断られた印は残る', () => {
+    const world = shared();
+    write(world, 0, 'note', N('a', { body: 'x'.repeat(100) }), 'a');
+    world.quota = { ...ROOMY, itemBytes: 100 };
+    expect(exchange(world, 0)).toMatchObject({ results: [{ outcome: 'invalid', why: 'size' }] });
+    world.quota = ROOMY;
+    write(world, 1, 'note', N('a', { title: 'one' }), 'a');
+    exchange(world, 1);
+    exchange(world, 0);
+    expect(item(world, 0, 'note', 'a')).toMatchObject({ value: N('a', { title: 'one', body: 'x'.repeat(100) }), dirty: ['body'], rejected: 'size' });
   });
 });
 

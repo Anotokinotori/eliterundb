@@ -12,6 +12,7 @@ import { jsonSize, sameJson, seqOf, type Json, type JsonObject } from './json.ts
 import { kindOf, type SyncKind, type SyncKinds } from './kinds.ts';
 import {
   DELETED,
+  OBSERVED_AT,
   SYNC_LIMITS,
   WHOLE,
   fieldOf,
@@ -383,7 +384,9 @@ function mergeFields(kind: SyncKind, item: DeviceItem, next: DeviceItem, mine: J
     const step = lose(item, { ...next, value: theirs, dirty: [] }, lost, false);
     return { ...step, effects: [...step.effects, ...kept] };
   }
-  const merged = { ...next, value, dirty };
+  // 先に進みすぎていて断られた時刻が、サーバーの値に替わったのなら、残りの項目は、送れる。
+  const rejected = item.rejected === 'clock' && !dirty.includes(OBSERVED_AT) ? null : next.rejected;
+  const merged = { ...next, value, dirty, rejected };
   const step = conflict ? lose(item, merged, lost, false) : only(merged);
   return { ...step, effects: [...step.effects, ...kept] };
 }

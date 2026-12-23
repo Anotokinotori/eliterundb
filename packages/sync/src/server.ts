@@ -14,6 +14,7 @@ import { fingerprint, jsonSize, sameJson, seqOf, type Json, type JsonObject } fr
 import { kindOf, type SyncKind, type SyncKinds } from './kinds.ts';
 import {
   DELETED,
+  OBSERVED_AT,
   SYNC_LIMITS,
   WHOLE,
   fieldOf,
@@ -234,7 +235,7 @@ function planPut(kind: SyncKind, current: ServerItem | undefined, change: Change
   if (kind.rule !== 'fields' && !change.whole) return refuse('partial');
   // 見た時刻（手持ちのキャラ・装備・スキャン・手で入れた聖遺物が持つ）が、先に進みすぎているもの。入れると、その時刻が来るまで、
   // あとの取り込みが、どれも負ける。
-  const observedAt = fieldOf(change.fields, 'observedAt');
+  const observedAt = fieldOf(change.fields, OBSERVED_AT);
   if (typeof observedAt === 'number' && isAheadOf(observedAt, now)) return refuse('clock');
   if (current === undefined || current.value === null) return planCreate(kind, current, change);
   const live = current as ServerItem & { value: JsonObject };

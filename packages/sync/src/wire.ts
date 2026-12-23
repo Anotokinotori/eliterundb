@@ -11,6 +11,8 @@ import { seqOf, type Json, type JsonObject } from './json.ts';
 export const WHOLE = '*';
 /** 自分が入れた「消す」の版の名前。 */
 export const DELETED = '-';
+/** 見た時刻を持つ種類の、その項目の名前。 */
+export const OBSERVED_AT = 'observedAt';
 
 /**
  * 大きさの決まり。
