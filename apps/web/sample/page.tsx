@@ -535,11 +535,11 @@ function Detail({ who, onNext }: { who: string; onNext: () => void }) {
 }
 
 /** 後ろを押しても閉じない入れ物に、面を重ねる形。 */
-function WishForm({ wish, onWish }: { wish: string; onWish: (wish: string) => void }) {
+function WishForm({ wish, onWish, onSave }: { wish: string; onWish: (wish: string) => void; onSave: () => void }) {
   const [party, setParty] = useState(false);
   return (
     <>
-      <TextField label="祈願の名前" value={wish} onChange={onWish} />
+      <TextField label="祈願の名前" value={wish} onChange={onWish} onEnter={onSave} />
       <p className="mt-4 text-sub text-mute">後ろを押しても、閉じません。</p>
       <Button size="s" tone="quiet" className="mt-4" onClick={() => setParty(true)}>
         編成から選ぶ
@@ -682,7 +682,7 @@ function Overlays() {
           </>
         }
       >
-        <WishForm wish={wish} onWish={setWish} />
+        <WishForm wish={wish} onWish={setWish} onSave={close} />
       </Drawer>
       <Intro open={open === 'intro'} onClose={close} />
       <Modal open={open === 'stopped'} onClose={close} title="この機能はメンテナンス中です" foot={<Button onClick={close}>閉じる</Button>}>

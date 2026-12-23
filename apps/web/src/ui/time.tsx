@@ -26,12 +26,14 @@ function Figure({ text, voice = 'figure', className }: { text: TimeText } & Omit
   );
 }
 
-/** タイム（DK-0109）。無いときは null を渡す。 */
+const NONE: TimeText = { main: '—', rest: '', said: WORDS.none };
+
+/** タイム（DK-0109）。無いときは null を渡す。数になっていないとき（NaN など）も、無いものとして見せる。 */
 export function Time({ ms, digits, ...look }: Look & { ms: number | null }) {
-  return <Figure {...look} text={ms === null ? { main: '—', rest: '', said: WORDS.none } : timeText(ms, digits)} />;
+  return <Figure {...look} text={ms !== null && Number.isFinite(ms) ? timeText(ms, digits) : NONE} />;
 }
 
 /** 比べる相手（from）との差（UI-DEC-0089。DK-0109）。 */
 export function TimeDiff({ ms, from, digits, voice = 'data', className }: Look & { ms: number; from: number }) {
-  return <Figure voice={voice} {...(className !== undefined && { className })} text={diffText(ms, from, digits)} />;
+  return <Figure voice={voice} {...(className !== undefined && { className })} text={Number.isFinite(ms - from) ? diffText(ms, from, digits) : NONE} />;
 }

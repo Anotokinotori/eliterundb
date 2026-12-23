@@ -122,6 +122,7 @@ describe('画面', () => {
     ["(e) => 'Enter' === e.key && send()", '変換の途中'],
     ["(e) => ['Enter', ' '].includes(e.key) && send()", '変換の途中'],
     ...['Escape', 'Tab', 'ArrowDown', 'F6', 'Backspace', 'Delete', 'Home', 'End', 'PageUp', 'PageDown'].map((name) => [`(e) => e.key === '${name}' && move()`, '変換の途中']),
+    ["(e) => e.key.startsWith('Arrow') && move()", '変換の途中'],
     ["(e) => { switch (e.key) { case 'Enter': send(); } }", '変換の途中'],
     ['(e) => e.keyCode === 13 && send()', '古い番号'],
     ['(e) => e.which === 13 && send()', '古い番号'],

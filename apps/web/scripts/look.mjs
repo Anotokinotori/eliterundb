@@ -161,28 +161,29 @@ async function changed(page, before, after) {
   await blank.close();
   return count;
 }
-/** 画面のその範囲に写っている、いちばん暗い色と、いちばん明るい色の、明るさ（WCAG の相対輝度）。 */
-async function shades(page, clip) {
+/** 画面のその範囲に写っている、いちばん暗い色と、いちばん明るい色の、明るさ（WCAG の相対輝度）。byRow なら、横の段ごと。 */
+async function shades(page, clip, byRow = false) {
   const troubles = page.troubles.length;
   const file = await page.screenshot({ clip });
   await page.waitForTimeout(50);
   page.troubles.length = troubles; // 撮る道具が差し込むスタイルを、WebKit では、ヘッダーが止める。部品のものではない
   const blank = await page.context().newPage();
-  const found = await blank.evaluate(async (data) => {
+  const rows = await blank.evaluate(async ([data, split]) => {
     const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))]));
     const draw = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height }).getContext('2d');
     draw.drawImage(image, 0, 0);
     const { data: dots } = draw.getImageData(0, 0, image.width, image.height);
     const line = (v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
-    let [low, high] = [1, 0];
+    const all = Array.from({ length: split ? image.height : 1 }, () => [1, 0]);
     for (let i = 0; i < dots.length; i += 4) {
       const light = 0.2126 * line(dots[i]) + 0.7152 * line(dots[i + 1]) + 0.0722 * line(dots[i + 2]);
-      [low, high] = [Math.min(low, light), Math.max(high, light)];
+      const row = all[split ? Math.floor(i / 4 / image.width) : 0];
+      [row[0], row[1]] = [Math.min(row[0], light), Math.max(row[1], light)];
     }
-    return [low, high];
-  }, file.toString('base64'));
+    return all;
+  }, [file.toString('base64'), byRow]);
   await blank.close();
-  return found;
+  return byRow ? rows : rows[0];
 }
 const openAt = (name) => `${HOME}?open=${name}`;
 /** 見本の入れ物が、閉じると知らせた回数。 */
@@ -709,6 +710,17 @@ const CHECKS = {
       }), [true, '1', '1']);
     }
 
+    await page.goto(openAt('form'));
+    await form.waitFor();
+    await still(page);
+    await page.evaluate(() => document.documentElement.style.setProperty('--transition-duration-exit', '3s'));
+    await form.getByRole('textbox').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('[role=dialog][data-ending-style]') !== null);
+    const saved = [await closes(page)];
+    await page.keyboard.press('Enter');
+    same('消えていく途中に、欄の Enter をもう1度押しても、することは1回だけ', [...saved, await closes(page), await form.count()], [1, 1, 1]);
+
     // 閉じるボタンに焦点があり、名前の札が出ていても、Esc は1回で閉じる。
     for (const [name, box] of [['peek', '聖遺物の詳細'], ['peek&layer', '11月15日の狩り'], ['stopped', 'この機能はメンテナンス中です']]) {
       await page.goto(openAt(name));
@@ -905,6 +917,18 @@ const CHECKS = {
     same('3秒では、消えない', await staying(), 1);
     await pass(2000);
     same('読む時間が過ぎると、消える', await until(() => at.count(), 0), 0);
+    const spot = await showNotice(page, { text: 'ルートを複製しました' });
+    await pass(3000);
+    await page.mouse.move(...spot);
+    await pass(60_000);
+    await page.mouse.move(5, 5);
+    const rest = [];
+    for (const ms of [1000, 1500]) {
+      await pass(ms);
+      rest.push(await staying());
+    }
+    same('指したあとに離れると、残りの時間で消える（2秒は残る。初めからには、戻らない）', rest, [1, 0]);
+    await until(() => at.count(), 0);
     const undo = { text: '狩りを消しました', action: '取り消す' };
     const over = await showNotice(page, undo);
     same('短い知らせは、文と押せる物が、1段に並ぶ', await at.evaluate((el) => { const [t, b] = [el.querySelector('p'), el.querySelector('button')].map((n) => n.getBoundingClientRect()); return t.top < b.bottom && t.bottom > b.top; }));
@@ -947,7 +971,7 @@ const CHECKS = {
     // 戻る所が無くても、知らせから出られる。WebKit は、ボタンをマウスで押しても、焦点を移さない。
     await showNotice(page, undo);
     const tab = engine === 'webkit' ? 'Alt+Tab' : 'Tab';
-    for (const [name, before, after] of [['どこにも焦点が無かった', (el) => el.blur(), () => {}], ['元の所が、押せなくなった', () => {}, (el) => { el.disabled = true; }]]) {
+    for (const { name, before, after } of [{ name: 'どこにも焦点が無かった', before: (el) => el.blur(), after: () => {} }, { name: '元の所が、押せなくなった', before: () => {}, after: (el) => { el.disabled = true; } }]) {
       const left = [];
       // Firefox は、画面の端の先で、1度、ブラウザの枠へ移る（そのあいだ、前の物が、焦点を持ったままに見える）。
       for (const keys of [['F6'], [tab, tab, tab], [`Shift+${tab}`]]) {
@@ -984,6 +1008,9 @@ const CHECKS = {
     same('同じことの失敗は、入れ替わる。見せるのは、2つまで', await until(plates, ['B を送れません', 'A を、まだ送れません']), ['B を送れません', 'A を、まだ送れません']);
     await at.first().getByRole('button', { name: '閉じる' }).click();
     same('閉じると、待っていたものが出る', await until(plates, ['C を送れません', 'A を、まだ送れません']), ['C を送れません', 'A を、まだ送れません']);
+    await opener.focus();
+    for (const key of ['F6', `Shift+${tab}`, 'Escape']) await page.keyboard.press(key);
+    same('2つ出ていても、Esc で閉じるのは、焦点のあるほう', [await until(plates, ['A を、まだ送れません']), await focused(page)], [['A を、まだ送れません'], '済んだこと']);
     // 焦点のある知らせが、新しいものに入れ替わる。
     await opener.focus();
     await page.keyboard.press('F6');
@@ -1000,8 +1027,13 @@ const CHECKS = {
     await page.keyboard.press('F6');
     const place = () => page.evaluate(() => { const r = document.activeElement.getBoundingClientRect(); return [document.activeElement.textContent, r.top >= 0 && r.bottom <= innerHeight, scrollY]; });
     same('低い画面でも、F6 で移った先が見えて、後ろの画面は動かない', await place(), ['もう一度送る', true, 0]);
+    const top = () => page.evaluate(() => document.querySelector('body > section[aria-live=polite]').scrollTop > 0);
+    await page.evaluate(() => document.querySelector('body > section[aria-live=polite]').scrollTo(0, 0));
+    await page.mouse.move(160, 120);
+    await page.mouse.wheel(0, 60);
+    same('入り切らない知らせは、その上で回すと、流れる', await until(top, true));
     await at.first().getByRole('button', { name: 'もう一度送る' }).click();
-    same('入り切らない知らせも、流して押せる', await until(() => at.count(), 1), 1);
+    same('入り切らない知らせも、押せる', await until(() => at.count(), 1), 1);
     same('止められた物・エラー', page.troubles, []);
   },
 
@@ -1151,11 +1183,14 @@ const CHECKS = {
       same(`${label}：3つめまで進む`, await until(() => now(label), [names[2], true]), [names[2], true]);
       const back = walk(label).getByRole('button', { name: `${names[1].slice(2)}に戻る` });
       same(`${label}：前の段階の名前が長くても、戻るボタンが、1つめの丸に触れない`, await back.evaluate((el) => {
+        const box = el.closest('[data-steps]');
         const name = el.lastElementChild;
-        const was = name.textContent;
+        const was = [...name.childNodes];
+        box.style.width = '640px'; // 名前の出る幅（40rem）の、いちばん狭いとき
         name.textContent = '計測したタイムと、使った編成を見直す';
-        const clear = el.getBoundingClientRect().right <= el.closest('[data-steps]').querySelector('li > :nth-child(2)').getBoundingClientRect().left;
-        name.textContent = was;
+        const clear = el.getBoundingClientRect().right <= box.querySelector('li > :nth-child(2)').getBoundingClientRect().left;
+        name.replaceChildren(...was);
+        box.style.width = '';
         return clear;
       }));
       await back.focus();
@@ -1169,7 +1204,7 @@ const CHECKS = {
     await page.goto(HOME);
     const thin = walk('配置の調整');
     await thin.getByRole('button', { name: '次へ' }).click();
-    for (const [width, want] of [[262, ['調整', 'スケジュール']], [328, ['調整', 'スケジュール']], [400, ['調整スケジュール']]]) {
+    for (const { width, want } of [{ width: 262, want: ['調整', 'スケジュール'] }, { width: 328, want: ['調整', 'スケジュール'] }, { width: 400, want: ['調整スケジュール'] }]) {
       await thin.evaluate((el, w) => { el.style.width = `${w}px`; }, width);
       same(`幅 ${width} でも、段階の名前を、語の途中で折らない`, await until(() => lines(thin.locator('li').last().locator('> :last-child')), want), want);
       same(`幅 ${width} でも、戻るボタンが、1つめの丸に触れない`, await thin.evaluate((el) => el.querySelector('button').getBoundingClientRect().right + 8 <= el.querySelector('li > :nth-child(2)').getBoundingClientRect().left));
@@ -1273,7 +1308,8 @@ const CHECKS = {
     await runs.getByRole('link').first().focus();
     await edit.evaluate((el) => { el.style.minWidth = '400px'; });
     await peep();
-    same('見える幅より大きい物は、頭から見せる', [await focusedName(page), await until(() => edit.evaluate((el) => Math.round(el.getBoundingClientRect().left - el.closest('table').querySelector('tbody th').getBoundingClientRect().right)), 4)], ['11/15 を直す', 4]);
+    // 焦点の輪の分の 4px。WebKit は、送る量の、1px に満たない分を切り捨てるので、5px 近くになる。
+    same('見える幅より大きい物は、頭から見せる', [await focusedName(page), await until(() => edit.evaluate((el) => { const gap = el.getBoundingClientRect().left - el.closest('table').querySelector('tbody th').getBoundingClientRect().right; return gap > 3.5 && gap < 5.5; }), true)], ['11/15 を直す', true]);
     await edit.evaluate((el) => { el.style.minWidth = ''; });
 
     await box.focus();
@@ -1320,15 +1356,21 @@ const CHECKS = {
     }
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.evaluate(() => document.documentElement.style.setProperty('font-size', '100%'));
-    /** 帯の下の端に、字が届いているか（届いていれば、切れている）。 */
-    const reaches = async (word) => {
+    /** 大文字の高さのうち、見えている割合と、帯の下の端に届いているか（届いていれば、切れている）。撮った画像で、字のある段を数える。帯の少し下まで写す（切れずに、はみ出していれば、多くなる）。 */
+    const shown = async (word) => {
       const bar = bars.filter({ hasText: word });
       await bar.scrollIntoViewIfNeeded();
       const box = await bar.boundingBox();
-      const [low, high] = await shades(page, { x: Math.round(box.x), y: Math.round(box.y + box.height) - 3, width: Math.round(box.width / 3), height: 2 });
-      return high - low > 0.02;
+      const rows = await shades(page, { x: Math.round(box.x) + 24, y: Math.round(box.y), width: Math.round(box.width / 3), height: Math.round(box.height) + 6 }, true);
+      const ink = rows.map(([low, high]) => high - low > 0.02);
+      const tall = await bar.locator('span').evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize) * 0.7);
+      return [ink.filter(Boolean).length / tall, ink[Math.round(box.height) - 3]];
     };
-    same('下の端は、切る帯では切れ、全部見せる帯では切れない', [await reaches('MY HUNT'), await reaches('ROUTE'), await reaches('LEADERBOARD')], [true, true, false]);
+    for (const [word, share] of [['WISHES', 0.8], ['MY HUNT', 0.8], ['ROUTE', 0.8], ['LEADERBOARD', 1]]) {
+      const [got, cut] = await shown(word);
+      // 丸い字は、上と下に少しはみ出すので、数 % 多めに出る。
+      same(`${word}：${share < 1 ? '下の2割が切れて、8割が見える' : '切れずに、全部が見える'}（${got.toFixed(2)}）`, [Math.abs(got - share) < 0.07, cut], [true, share < 1]);
+    }
     const act = part(page, '大きな薄い英字').getByRole('button', { name: 'ホーム' });
     /** 英字と、上に重ねる物の、上下の重なり。 */
     const overlap = () => act.evaluate((el) => { const word = el.closest('[data-part]').querySelectorAll('h1 + [aria-hidden=true]')[1].getBoundingClientRect(); return Math.round(word.bottom - el.getBoundingClientRect().top) > 0; });
@@ -1504,21 +1546,34 @@ const CHECKS = {
   },
 
   async '書体が届かないとき'(browser) {
-    // 切れ目の無い長い語は、どこで折れるかが書体で変わるので、数えない。
-    const heights = async (page) => page.evaluate(() => [...document.querySelectorAll('[data-part]:not([data-part="切れ目の無い長い語"])')].map((el) => Math.round(el.getBoundingClientRect().height)));
+    // 切れ目の無い長い語は、どこで折れるかが書体で変わるので、数えない。表の行は、数字の書体との混ざり方の端数で、1行に 1px まで変わる。
+    const parts = async (page) => page.evaluate(() => [...document.querySelectorAll('[data-part]:not([data-part="切れ目の無い長い語"])')].map((el) => ({ high: Math.round(el.getBoundingClientRect().height), rows: el.querySelectorAll('tbody tr').length })));
     // 数字の幅（英字は、2割ほど広い）。代わりの書体の幅が合っていないと、書体が届いたときに、並びが動く。
     const widths = async (page) => part(page, '字').evaluate((el) => [...el.querySelectorAll('.voice-figure, .voice-data')].filter((n) => /^[\d:,.+-]+$/.test(n.textContent)).map((n) => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect().width; }));
+    // かなと漢字の幅。かなを細く組む書体が代わりに出ると、書体が届いたときに、折り返しが変わる。
+    const kana = async (page) => page.evaluate(async () => {
+      const el = document.querySelector('main').appendChild(document.createElement('b'));
+      el.style.cssText = 'position: absolute; white-space: nowrap; font-size: 100px';
+      el.textContent = '調整スケジュール、現在の配置';
+      await document.fonts.load('700 100px "Zen Kaku Gothic New"', el.textContent).catch(() => {});
+      const { width } = el.getBoundingClientRect();
+      el.remove();
+      return width;
+    });
     const ready = await open(browser);
-    const loaded = await heights(ready);
+    const loaded = await parts(ready);
     const wide = await widths(ready);
+    const full = await kana(ready);
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     await page.route('**/*.woff2', (route) => route.abort());
     await page.goto(HOME);
     await page.locator('main').waitFor();
     await page.screenshot({ path: join(OUT, `no-fonts-${engine}.png`), fullPage: true });
-    const moved = (await heights(page)).map((h, i) => Math.abs(h - loaded[i]));
-    same(`書体が無くても、どの節の高さも、5px より多くは変わらない（${moved.join('・')}）`, Math.max(...moved) <= 5);
+    const moved = (await parts(page)).map(({ high }, i) => Math.abs(high - loaded[i].high));
+    same(`書体が無くても、どの節の高さも、5px（表は、1行に 1px）より多くは変わらない（${moved.join('・')}）`, moved.every((d, i) => d <= Math.max(5, loaded[i].rows)));
+    const slim = await kana(page);
+    same(`書体が無くても、かなと漢字の幅が、同じ（${Math.round(full)}・${Math.round(slim)}）`, Math.abs(slim / full - 1) < 0.02);
     const off = (await widths(page)).map((w, i) => Math.round((w / wide[i] - 1) * 100));
     same(`代わりの書体の、数字の幅が、1割より多くは違わない（${off.join('・')}%）`, Math.max(...off.map(Math.abs)) <= 10);
   },

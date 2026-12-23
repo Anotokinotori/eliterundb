@@ -18,6 +18,7 @@
     position: absolute;
     top: calc(var(--text-lead) + 6px + (var(--dot) - var(--spacing-control-s)) / 2); /* 丸の高さにそろえる */
     left: -8px;
+    z-index: 1; /* 狭い所では、1つめの段階と重なる。後ろに回ると、重なった所を押しても効かない */
     padding-inline: 8px;
   }
   .back .name {

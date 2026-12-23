@@ -267,8 +267,9 @@ test('節は、見出しの名前を持ち、見出しの段を選べる', () =>
 test('タイムは、見せる字と、読み上げる文を分ける', () => {
   const words = (html: string) => [html.replace(/<span class="sr-only.*$/, '').replace(/<[^>]+>/g, ''), html.match(/<span class="sr-only[^>]*>([^<]*)</)?.[1]];
   expect(words(render(<Time ms={1_902_080} digits={2} />))).toEqual(['31:42.08', '31分42秒08']);
-  expect(words(render(<Time ms={null} />))).toEqual(['—', 'なし']);
+  for (const ms of [null, Number.NaN, Number.POSITIVE_INFINITY]) expect(words(render(<Time ms={ms} />))).toEqual(['—', 'なし']);
   expect(words(render(<TimeDiff ms={1_902_080} from={1_947_400} />))).toEqual(['−0:45', 'マイナス45秒']);
+  expect(words(render(<TimeDiff ms={1_902_080} from={Number.NaN} />))).toEqual(['—', 'なし']);
   expect(render(<Time ms={0} />)).toMatch(/<span aria-hidden="true">0:00/);
 });
 

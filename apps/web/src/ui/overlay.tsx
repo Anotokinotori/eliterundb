@@ -1,11 +1,12 @@
 // 重ねて開く入れ物の、共通の骨（DK-0097）。画面からは使わない（使うのは、Drawer・DrawerLayer・BottomSheet・Modal）。
 import { Dialog } from '@base-ui/react/dialog';
-import { createContext, memo, type ReactNode, type RefObject, useLayoutEffect, useRef } from 'react';
+import { createContext, memo, type ReactNode, type RefObject, type SyntheticEvent, useLayoutEffect, useRef } from 'react';
 import { Button } from './button.tsx';
 import { cx } from './cx.ts';
 import { falsePress } from './false-press.ts';
 import { IconButton } from './icon-button.tsx';
 import { CloseIcon } from './icons.tsx';
+import { isComposing } from './keys.ts';
 import styles from './overlay.module.css';
 import { WORDS } from './words.ts';
 
@@ -47,6 +48,12 @@ export function OverlayPopup({ className, ...props }: PopupProps) {
   const { open } = props;
   const popup = useRef<HTMLDivElement>(null);
   const inside = useRef(false);
+  /** 消えていく途中に、続けて押されても、中の物に渡さない（2度押しで、することが2回走ったり、履歴を戻しすぎたりしないように）。 */
+  const gone = (event: SyntheticEvent) => {
+    if (open) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
   return (
     <Dialog.Popup
       ref={popup}
@@ -57,11 +64,9 @@ export function OverlayPopup({ className, ...props }: PopupProps) {
       onBlur={(event) => {
         inside.current = event.currentTarget.contains(event.relatedTarget);
       }}
-      // 消えていく途中に、続けて押されても、中の物に渡さない（2度押しで、することが2回走ったり、履歴を戻しすぎたりしないように）。
-      onClickCapture={(event) => {
-        if (open) return;
-        event.preventDefault();
-        event.stopPropagation();
+      onClickCapture={gone}
+      onKeyDownCapture={(event) => {
+        if (event.key === 'Enter' && !isComposing(event)) gone(event); // 欄の Enter は、click にならない
       }}
       className={cx(styles.popup, className)}
     >
