@@ -107,12 +107,24 @@ export type EnteredArtifact = z.infer<typeof enteredArtifactSchema>;
  * 取り込んだ項目が、いま持っている項目を置き換えるか。
  * あとで見た状態だけが、置き換える。古い取り込みが、あとから届いても、置き換えない。同じ時刻なら、いまの項目を残す。
  * 本人が手で入れた変更には、使わない。
+ * いま持っている項目の時刻が、先に進みすぎていないか（`isAheadOf`）は、呼ぶ側が見る。
  */
 export function replacesObservation(
   incoming: { readonly observedAt: EpochMs },
   existing: { readonly observedAt: EpochMs } | null,
 ): boolean {
   return existing === null || incoming.observedAt > existing.observedAt;
+}
+
+/** 見た時刻が、いまの時刻より先でも、そのまま使う幅（端末の時計は、少し進んでいることがある）。 */
+export const OBSERVED_AHEAD_MS = 10 * 60_000;
+
+/**
+ * 見た時刻が、いまの時刻より、決めた幅を越えて先か（時計が進んだ端末で見たもの）。
+ * そのまま持つと、その時刻が来るまで、あとの取り込みが、どれも古く見えて、置き換えられない。
+ */
+export function isAheadOf(observedAt: number, now: number): boolean {
+  return observedAt > now + OBSERVED_AHEAD_MS;
 }
 
 function copyPiece(piece: ArtifactPiece): ArtifactPiece {
