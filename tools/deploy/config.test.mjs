@@ -94,7 +94,7 @@ test('機能ごとに数える先（Workers Analytics Engine）は、縛り USAG
 
 test('続けて送られる要求の上限（Workers の Rate Limiting）は、縛り LIMIT の1つだけ。60 秒に 1,000 回（DK-0096）', () => {
   // 縛りの名前は、サーバーが読む名前（apps/server/src/limit.ts の LIMIT）。この縛りが無くても、Worker は、上限を見ずに動くので、
-  // 設定から消えたことに気づけるのは、ここ。数は、測った、いちばん続けて送る使い方より、多くしてある（減らすときは、測り直す）。
+  // 設定から消えたことに気づけるのは、ここ。数は、測った、ふつうの使い方より、多くしてある（DK-0096 の表。減らすときは、測り直す）。
   assert.deepEqual(config.ratelimits, [{ name: 'LIMIT', namespace_id: '1001', simple: { limit: 1000, period: 60 } }]);
   // 断ったときに待ってもらう秒数は、数える長さと、同じ。
   const source = readFileSync(join(root, 'apps/server/src/limit.ts'), 'utf8');
