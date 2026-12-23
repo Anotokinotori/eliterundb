@@ -144,6 +144,8 @@ async function run({ reviews = [], decides = [], store = storeWith([]), map = tr
   return { seen, dialog, rows, select, press, said, posts, paste, expire };
 }
 
+/** 今の地図のデータに無い種類に、付く文。 */
+const ABSENT = '今の地図のデータに、無い種類（公式の地図から無くなったか、まだ取り込んでいません）。選んでも、今の地図は変わりません。';
 const KINDS = [kind('493', 10), kind('149', 5, { elite: true, name: '公式の精鋭' }), kind('495', 3), kind('844', 7), kind('900', 2, { name: '<b>新しい</b>' })];
 const ITEMS = [item('493'), item('495', { proposed: 'elite' }), item('498', { proposed: 'boss' }), item('844', { proposed: null })];
 
@@ -152,7 +154,7 @@ test('左に今の地図、右に承認したあと。外れるものは、外�
   assert.deepEqual(rows(), [
     ['今回、決めるもの（4）'],
     ['', '種類493番号 493・印 11', '出ている（区分なし）', 'normal', '外れる'],
-    ['絵なし', '種類498番号 498', '出ていない', 'boss', ''],
+    ['絵なし', `種類498番号 498${ABSENT}`, '出ていない', 'boss', ''],
     ['', '種類495番号 495・印 3', '出ている（区分なし）', 'elite', ''],
     ['', '種類844番号 844・印 7AI が調べて、決められなかったもの。', '出ている（区分なし）', '', ''],
     ['まだ調べていないもの（1）'],
@@ -188,14 +190,14 @@ test('選び直すと、合わせた数が変わる。承認すると、並ん�
   assert.match(said()[0], /^さいごに決めたのは、.*今回、決めるもの：0。さいごに決めたものは、まだ、地図に出ていません/);
   assert.match(said()[2], /^承認しました。地図に出るのは、次に/);
   // 決めたとおりに選んである。案と違うものは、案も出る。
-  assert.deepEqual(rows().slice(1, 5).map(([, name, , right]) => [name.replace(/^種類\d+番号 \d+(・印 \d+)?/, ''), right]), [['AI の案は、普通。', ''], ['', 'boss'], ['', 'elite'], ['AI が調べて、決められなかったもの。', 'normal']]);
+  assert.deepEqual(rows().slice(1, 5).map(([, name, , right]) => [name.replace(/^種類\d+番号 \d+(・印 \d+)?/, ''), right]), [['AI の案は、普通。', ''], [ABSENT, 'boss'], ['', 'elite'], ['AI が調べて、決められなかったもの。', 'normal']]);
   assert.deepEqual(seen.errors, []);
 });
 
 test('前の決め方・AI の案に、選び直せる（押しただけでは、送らない）。前が無ければ、そのボタンも無い', async () => {
   const now = (said) => ({ name: 'x', class: said });
   const items = [item('493', { now: now('normal'), waiting: false }), item('495', { now: now('normal'), proposed: 'elite', waiting: false })];
-  const { rows, press, posts, said } = await run({ reviews: [review(items, { at: T, before: { 495: 'boss' } })], store: storeWith([kind('149', 1, { elite: true })], { classes: { 149: 'elite' }, extra: { at: T, kinds: {} } }) });
+  const { rows, press, posts, said } = await run({ reviews: [review(items, { at: T, before: { 495: 'boss' } })], store: storeWith([kind('149', 1, { elite: true })], { classes: { 149: 'elite' }, extra: { at: T, kinds: { 493: now('normal'), 495: now('normal') } } }) });
   const right = () => rows().slice(1, 3).map((cells) => cells.slice(2));
   assert.deepEqual(right(), [['外してある（普通）', 'normal', ''], ['外してある（普通）', 'normal', '']]);
   assert.doesNotMatch(said()[0], /まだ、地図に出ていません/);
@@ -241,6 +243,47 @@ test('公式の区分が外れた種類：決めれば、そのとおりに数�
   assert.deepEqual([cells()[564][4], cells()[498][4]], ['また出る', '']);
 });
 
+test('今の地図のデータに無い種類は、何を選んでも「また出る」にしない。外してあるかは、決めた分けでなく、今の地図に使った分けで見る', async () => {
+  const now = (said) => ({ name: 'x', class: said });
+  // 493 は、精鋭と決めて、出ていたのに、公式から消えた。563 は、公式の区分が、精鋭のまま消えた。495 は、普通だったのを、精鋭に決め直して、まだ地図に出ていない。
+  const items = [item('493', { now: now('elite'), proposed: 'elite', waiting: false }), item('495', { now: now('elite'), proposed: 'elite', waiting: false }), item('563', { proposed: 'elite' })];
+  const record = { classes: { 563: 'elite' }, lapsed: [], extra: { at: T - 1, kinds: { 493: now('elite'), 495: now('normal') } } };
+  const { rows, said, select } = await run({ reviews: [review(items, { at: T, before: {} })], store: storeWith([kind('149', 1, { elite: true })], record) });
+  const cells = () => Object.fromEntries(rows().filter((one) => one.length > 1).map((one) => [/番号 (\d+)/.exec(one[1])[1], one]));
+  assert.deepEqual(['493', '495', '563'].map((id) => [cells()[id][2], cells()[id][4], cells()[id][1].includes(ABSENT)]), [['出ていない', '', true], ['外してある（普通）', 'また出る', false], ['出ていない', '', true]]);
+  assert.match(said()[0], /まだ、地図に出ていません（左は、その前の様子）/);
+  assert.match(said()[1], /また出る種類 1$/);
+  for (const id of ['493', '563']) for (const value of ['normal', 'boss', 'elite', '']) {
+    await select(id, value);
+    assert.equal(cells()[id][4], '', `${id} ${value}`);
+  }
+});
+
+test('道具の記録だけが、おかしい・読めないときも、表は開いて、決められる。もう地図に出ているかは、分からないと言う', async () => {
+  const items = [item('493'), item('498', { proposed: 'boss' }), item('495', { now: { name: '種類495', class: 'boss' }, proposed: 'boss', waiting: false })];
+  const odd = [
+    [{ classes: { 493: ['normal'], 495: 5, 498: 'elite' }, lapsed: 7, extra: { at: T, kinds: { 493: { class: ['boss'] }, 495: null } } }, false],
+    [{ classes: { 493: '知らない区分' }, extra: { at: T, kinds: { 493: { class: 'Normal' } } } }, false],
+    [{ classes: 'normal', extra: 7 }, false],
+    [{ classes: null }, false],
+    [[], false],
+    [5, true],
+    ['x', true],
+    [null, true],
+    [undefined, true],
+  ];
+  for (const [record, unread] of odd) {
+    const { seen, rows, said, press, posts } = await run({ reviews: [review(items, { at: T, before: {} }), review([])], decides: [{ decided: true }], store: { ...storeWith([kind('493', 4)]), '/make.json': record } });
+    assert.deepEqual([seen.dialogs.length, seen.errors, rows()[1].slice(2)], [1, [], ['出ている（区分なし）', 'normal', '外れる']], JSON.stringify(record));
+    assert.equal(said()[0].includes('道具の記録が、読めませんでした'), unread, JSON.stringify(record));
+    assert.ok(!(unread && said()[0].includes('まだ、地図に出ていません')));
+    // 記録が読めなければ、外してある訳は、さいごに決めた分けで見る。決めていないものは、分からない。
+    assert.deepEqual([rows()[2][2], rows()[2][1].includes('外してあるのかは、分かりません'), rows()[4][2]], ['出ていない', unread, unread ? '外してある（ボス）' : '出ていない'], JSON.stringify(record));
+    await press('承認する');
+    assert.equal(posts().length, 1);
+  }
+});
+
 test('置き場所が、答えないままなら、待つのをやめて、名前で見比べる。答えの形が違うときも、同じ', async () => {
   for (const [silent, line] of [['/maps.json', '読めませんでした（時間切れ）'], ['/enemies/7-b.json', '読めませんでした（時間切れ）'], ['/make.json', null]]) {
     const { seen, said, rows, expire } = await run({ reviews: [review(ITEMS)], store: storeWith(KINDS), silent: [silent] });
@@ -249,7 +292,7 @@ test('置き場所が、答えないままなら、待つのをやめて、名�
     assert.equal(seen.dialogs.length, 1);
     assert.ok(seen.waits.every((ms) => ms === 20_000));
     // 道具の記録だけなら、絵と、印の数は出る。
-    if (line === null) assert.match(said()[1], /印 28 → 17/);
+    if (line === null) assert.deepEqual([/印 28 → 17/.test(said()[1]), said()[0].includes('道具の記録が、読めませんでした')], [true, true]);
     else assert.deepEqual([said()[0].includes(line), rows()[1][4]], [true, '外れる']);
   }
   const wrong = [{ marks: '4' }, { marks: 7 }, { id: '1e3' }, { id: 493 }, { name: null }, { elite: 'false' }, { picture: 5 }];

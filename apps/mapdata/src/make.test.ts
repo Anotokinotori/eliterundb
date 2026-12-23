@@ -809,6 +809,24 @@ describe('追加の分類と、敵の種類の知らせ（DK-0117）', () => {
     expect([made.record().extra, made.record().noticed, made.record().lapsed, before.lapsed]).toStrictEqual([before.extra, before.noticed, ['55'], ['55']]);
   });
 
+  test('記録に、区分が外れた種類・使った承認・知らせたことの欄が無い・読めないときも、ほかの欄は使う（絵とタイルを、取り直さない）。欄は、1度で書き直す', async () => {
+    const made = await settled([], { enemies: many });
+    made.approve({ 901: 'normal' });
+    made.change({ enemies: [...untagged(many, 55), { id: 1, label: 56, x: 0, y: 0, type: 47 }] });
+    await week(made);
+    const right = made.record();
+    expect([right.lapsed, right.extra, right.noticed?.length]).toStrictEqual([['55'], made.state.kinds, 4]);
+    for (const [field, odd] of [['lapsed', [5, ['55', 7], null]], ['extra', [5, { at: 'x', kinds: {} }, null]], ['noticed', [5, [1]]]] as const) {
+      for (const value of [undefined, ...odd]) {
+        made.state.live.set('/make.json', new TextEncoder().encode(JSON.stringify({ ...right, [field]: value })));
+        const again = await week(made);
+        const which = `${field} ${JSON.stringify(value)}`;
+        expect([again.state, again.made, again.failed, made.images(), made.said.join().includes('道具の記録が、読めません')], which).toStrictEqual(['changed', [], [], 0, false]);
+        expect([made.record(), (await week(made)).state], which).toStrictEqual([right, 'same']);
+      }
+    }
+  });
+
   test('記録に、この欄が無い・読めないときは、前に出していた種類かどうかで、新しいものを見分ける', async () => {
     const made = await settled([], { enemies: many });
     for (const noticed of [undefined, 5]) {

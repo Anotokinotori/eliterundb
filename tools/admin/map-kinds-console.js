@@ -71,6 +71,19 @@
     const account = /^www\.([a-z0-9-]+)\.workers\.dev$/.exec(hostname)?.[1];
     return account === undefined ? null : `https://mapdata.${account}.workers.dev`;
   }
+  /**
+   * 地図のデータを作る道具の記録のうち、使う分。形の違う所は、無いものとして扱う。`classes`：さいごに見た、公式の区分。`lapsed`：そのうち、
+   * 今は付いていないもの。`used`：今の地図に使った、決めた分け（時刻と、番号 → 区分）。記録そのものが読めなければ、null。
+   */
+  function recordOf(record) {
+    const classesIn = (some, of) => Object.fromEntries(Object.entries(some ?? {}).map(([id, one]) => [id, of(one)]).filter(([, said]) => typeof said === 'string' && Object.hasOwn(CLASSES, said)));
+    const isRead = typeof record === 'object' && record !== null;
+    return {
+      classes: classesIn(record?.classes, (one) => one),
+      lapsed: Array.isArray(record?.lapsed) ? record.lapsed : [],
+      used: isRead ? { at: record.extra?.at ?? null, classes: classesIn(record.extra?.kinds, (one) => one?.class) } : null,
+    };
+  }
   /** 今の地図に出ている種類（番号 → 名前・精鋭か・絵・印の数）と、道具の記録。読めなければ、その訳（文）。 */
   async function readStore() {
     const store = storeOf(location.hostname);
@@ -100,7 +113,7 @@
         canvas.getContext('2d').drawImage(image, 0, 0);
         return canvas;
       };
-      return { kinds, classes: record?.classes ?? {}, lapsed: Array.isArray(record?.lapsed) ? record.lapsed : [], used: record?.extra?.at ?? null, draw };
+      return { kinds, ...recordOf(record), draw };
     } catch (error) {
       return `地図のデータの置き場所を、読めませんでした（${error instanceof Error ? error.message : 'エラー'}）`;
     }
@@ -119,14 +132,19 @@
       const { id, name, now, proposed, waiting } = item;
       const on = live?.kinds.get(id);
       // さいごに見た、公式の区分と、それが、今も付いているか。
-      const past = Object.hasOwn(CLASSES, live?.classes[id] ?? '') ? live.classes[id] : null;
+      const past = live?.classes[id] ?? null;
       const official = past === null || live.lapsed.includes(id) ? null : past;
       const renamed = on !== undefined && on.name !== name;
+      // 今の地図で、外してある訳：公式の区分か、今の地図に使った分け（記録が読めなければ、さいごに決めたもの）。
+      const used = live?.used ? live.used.classes[id] : now?.class;
+      const hidden = [official, used, past].find((said) => said === 'normal' || said === 'boss');
+      // 出ても、外してもいない：公式の地図から無くなったか、まだ取り込んでいない。何を選んでも、今の地図は、変わらない。
+      const absent = live !== null && on === undefined && hidden === undefined;
       /** その分けに決めたら、地図に出るか（apps/mapdata/src/read.ts の `readEnemies` と、同じ順に見る）。 */
-      const shownAs = (said) => choiceOf(official ?? (renamed ? null : said) ?? past).shown;
-      const hidden = [official, now?.class, past].find((said) => said === 'normal' || said === 'boss');
-      const left = on !== undefined ? leftOf(on) : live !== null ? (hidden === undefined ? '出ていない' : `外してある（${CLASSES[hidden]}）`) : now === null ? 'まだ決めていない（出ている）' : choiceOf(now.class).label;
+      const shownAs = (said) => !absent && choiceOf(official ?? (renamed ? null : said) ?? past).shown;
+      const left = on !== undefined ? leftOf(on) : live !== null ? (absent ? '出ていない' : `外してある（${CLASSES[hidden]}）`) : now === null ? 'まだ決めていない（出ている）' : choiceOf(now.class).label;
       const notes = [
+        ...(absent ? [live.used === null ? '今の地図に、出ていません。外してあるのかは、分かりません。' : '今の地図のデータに、無い種類（公式の地図から無くなったか、まだ取り込んでいません）。選んでも、今の地図は変わりません。'] : []),
         ...(renamed ? [`公式の名前が、「${on.name}」に変わっています。ここで決めても、効きません（AI に伝えます）。`] : []),
         ...(official !== null ? [`公式の区分は、${CLASSES[official]}。付いているあいだは、公式のとおりになります。`] : past !== null ? [`公式の区分が、外れています（前は、${CLASSES[past]}）。「分けない」にすると、前の区分のままになります。`] : []),
         ...(waiting && now !== null ? [`前に決めたのは、${choiceOf(now.class).label}。`] : []),
@@ -245,7 +263,7 @@
     const facts = [
       seen.at === null ? 'まだ、1度も、決めていません。' : `さいごに決めたのは、${when(seen.at)}。`,
       `今回、決めるもの：${seen.waitingTotal}。`,
-      ...(typeof store === 'string' ? [`${store}。絵と、印の数は、出ません。名前で、見比べます。`] : seen.at !== null && store.used !== seen.at ? ['さいごに決めたものは、まだ、地図に出ていません（左は、その前の様子）。'] : []),
+      ...(typeof store === 'string' ? [`${store}。絵と、印の数は、出ません。名前で、見比べます。`] : store.used === null ? ['地図のデータを作る道具の記録が、読めませんでした。公式の区分と、さいごに決めたものが、もう地図に出ているかは、分かりません。'] : seen.at !== null && store.used.at !== seen.at ? ['さいごに決めたものは、まだ、地図に出ていません（左は、その前の様子）。'] : []),
     ];
     const head = make('div', { position: 'sticky', top: '0', zIndex: '1', padding: '12px 16px', background: '#fff', borderBottom: '2px solid #333' }, make('h2', { margin: '0', fontSize: '18px' }, '地図に出す敵の種類の、分け'), make('p', { margin: '8px 0' }, facts.join('')), total, state, ...buttons);
     dialog.append(head, make('table', { width: '100%', borderCollapse: 'collapse' }, make('thead', {}, top), body));

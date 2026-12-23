@@ -234,6 +234,41 @@ describe('止めているあいだに外した画像は、戻ったあとも、�
     expect([fresh.src(), kept.size]).toStrictEqual([['', BOTH[1]], 0]);
   });
 
+  it('タブが2つで、2度止まったとき：戻ったのを、片方だけが見ていても、2度めの停止は、端末に残る。開き直した画面に、外した絵は、出ない', async () => {
+    const made = bench();
+    const { server, kept, clock } = made;
+    const [slow, quick] = [await made.tab(), await made.tab()];
+    const look = async (one: typeof slow): Promise<void> => {
+      clock.set(clock.now() + MATERIALS_GAP_MS);
+      await one.materials.wake();
+      await settle();
+    };
+    server.on = false;
+    for (const one of [slow, quick]) await look(one);
+    server.on = true;
+    await look(quick);
+    expect([quick.src(), kept.size]).toStrictEqual([BOTH, 0]);
+    server.on = false;
+    await look(slow);
+    for (const one of [slow, quick]) {
+      one.materials.close();
+      one.pictures.close();
+    }
+    server.entries = [];
+    server.on = true;
+    const again = await made.tab();
+    expect([again.src(), kept.size]).toStrictEqual([['', BOTH[1]], 0]);
+  });
+
+  it('はじめの表が、サーバーと違う画面は、表を端末に覚えられないときも、どれも出さない', async () => {
+    const made = bench();
+    const one = await made.tab();
+    vi.spyOn(one.db.catalog, 'put').mockImplementation(() => Promise.reject(new Error('書けない')) as never);
+    await turned(made, one, () => (made.server.base = CATALOG_BASE.filter(({ key }) => key !== AYAKA.key)));
+    await made.later(24 * 60 * 60_000);
+    expect(one.src()).toStrictEqual(['', '']);
+  });
+
   it('届いた表を、端末に覚えられなければ、この画面では出すが、開き直した画面では、また確かめる', async () => {
     const made = bench();
     const { server, kept } = made;
