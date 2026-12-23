@@ -1,0 +1,22 @@
+/* すりガラスの板（DK-0104）。後ろの地図がどんな色でも、字は 4.5:1 以上で読める（look.mjs が、黒と白の上で測る）。 */
+@layer components {
+  .board {
+    --cell: var(--color-tint-strong);
+    --cell-gap: transparent;
+    --cell-rim: 0px;
+    /* 暗い地図の上では、ふつうの補助の文字と、形を示す線の濃さが足りない。板の中だけ、濃くする。 */
+    --color-mute: var(--color-ink-soft);
+    --color-edge: var(--color-ink-soft);
+    --color-rule: var(--color-tint-strong);
+    border: 1px solid color-mix(in srgb, var(--color-sheet) 55%, transparent);
+    border-radius: var(--radius-plate-l);
+    background-color: color-mix(in srgb, var(--color-sheet) 76%, transparent);
+    box-shadow: var(--shadow-float);
+    backdrop-filter: blur(18px) saturate(1.35);
+  }
+  @supports not (backdrop-filter: blur(18px)) {
+    .board {
+      background-color: color-mix(in srgb, var(--color-sheet) 94%, transparent);
+    }
+  }
+}

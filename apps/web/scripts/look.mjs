@@ -104,6 +104,8 @@ const focusIn = (page, selector) => page.evaluate((s) => document.activeElement?
 const overflow = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const part = (page, name) => page.locator(`[data-part="${name}"]`);
 const focused = (page) => page.evaluate(() => document.activeElement?.textContent);
+/** 焦点のある物の、読み上げの名前（アイコンだけのボタンも）。 */
+const focusedName = (page) => page.evaluate(() => document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent);
 /** Tab を続けて送り、焦点が、ずっと入れ物（selector）の中にあるかを見る。 */
 async function tabStays(page, selector, times = 8) {
   const order = [];
@@ -132,12 +134,44 @@ async function changed(page, before, after) {
   await blank.close();
   return count;
 }
+/** 画面のその範囲に写っている、いちばん暗い色と、いちばん明るい色の、明るさ（WCAG の相対輝度）。 */
+async function shades(page, clip) {
+  const troubles = page.troubles.length;
+  const file = await page.screenshot({ clip });
+  await page.waitForTimeout(50);
+  page.troubles.length = troubles; // 撮る道具が差し込むスタイルを、WebKit では、ヘッダーが止める。部品のものではない
+  const blank = await page.context().newPage();
+  const found = await blank.evaluate(async (data) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))]));
+    const draw = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height }).getContext('2d');
+    draw.drawImage(image, 0, 0);
+    const { data: dots } = draw.getImageData(0, 0, image.width, image.height);
+    const line = (v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+    let [low, high] = [1, 0];
+    for (let i = 0; i < dots.length; i += 4) {
+      const light = 0.2126 * line(dots[i]) + 0.7152 * line(dots[i + 1]) + 0.0722 * line(dots[i + 2]);
+      [low, high] = [Math.min(low, light), Math.max(high, light)];
+    }
+    return [low, high];
+  }, file.toString('base64'));
+  await blank.close();
+  return found;
+}
 const openAt = (name) => `${HOME}?open=${name}`;
 /** 見本の入れ物が、閉じると知らせた回数。 */
 const closes = (page, name = 'closes') => page.evaluate((key) => Number(document.documentElement.dataset[key] ?? 0), name);
+/** 画面の中に、知らせを1つ出す。文の真ん中の点を返す。 */
+async function showNotice(page, notice = { tone: 'fail', text: '記録を送れませんでした' }) {
+  await page.evaluate((n) => window.notify({ ...n, ...(n.action && { action: { label: n.action, onClick: () => { document.documentElement.dataset.done = String(Number(document.documentElement.dataset.done ?? 0) + 1); } } }) }), notice);
+  const text = page.locator('[data-notice] p', { hasText: notice.text });
+  await text.waitFor();
+  await still(page);
+  const box = await text.boundingBox();
+  return [box.x + 10, box.y + box.height / 2];
+}
 /** 入れ物の見出しの字を選び取って、外の点で放す。 */
-async function dragOut(page, box, x, y) {
-  const from = await box.getByRole('heading').first().boundingBox();
+async function dragOut(page, box, x, y, what = '[role=heading], h1, h2') {
+  const from = await box.locator(what).first().boundingBox();
   await page.evaluate(() => getSelection().removeAllRanges()); // 選んである字の上で押すと、その字を運ぶ操作になる
   await page.mouse.move(from.x + 4, from.y + from.height / 2);
   await page.mouse.down();
@@ -151,7 +185,7 @@ const tooNarrow = (page, scope) =>
     const found = [];
     for (const el of document.querySelectorAll(`${within} :is(button, input, select, textarea, a[class])`)) {
       if (el.disabled || (el.matches('a') && getComputedStyle(el).display !== 'inline-flex')) continue; // 文の中のリンクは除く
-      el.scrollIntoView({ block: 'center' });
+      el.scrollIntoView({ block: 'center', inline: 'center' });
       const box = (el.matches('input[type=checkbox], input[type=radio]') ? el.closest('label') : el).getBoundingClientRect();
       const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
       const hit = (px, py) => { const at = document.elementFromPoint(px, py); return at && (at === el || el.contains(at) || at.closest('label')?.contains(el)); };
@@ -210,6 +244,19 @@ const CHECKS = {
     await page.getByRole('dialog').waitFor();
     await still(page);
     same('中央の入れ物が、低い画面でも収まり、中を送れる', await page.getByRole('dialog').evaluate((el) => { const r = el.getBoundingClientRect(); return [r.top >= 0, r.bottom <= innerHeight, el.scrollHeight > el.clientHeight]; }), [true, true, true]);
+    // 出て消える知らせ：狭い幅・大きな字でも、画面の中に収まり、文と押せる物が、欠けない。
+    for (const [width, height, size] of [[320, 568, '100%'], [390, 844, '200%'], [1440, 900, '200%']]) {
+      await page.setViewportSize({ width, height });
+      await page.goto(HOME);
+      await page.evaluate((s) => document.documentElement.style.setProperty('font-size', s), size);
+      await showNotice(page, { tone: 'fail', text: '記録を送れませんでした。入力したものは、この端末に残っています', action: 'もう一度送る' });
+      await showNotice(page, { text: 'https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa を消しました', action: '取り消す' });
+      same(`知らせが、${width}×${height}・字 ${size} で収まる`, await page.evaluate(() => [...document.querySelectorAll('[data-notice]')].flatMap((plate) => {
+        const r = plate.getBoundingClientRect();
+        const out = [...plate.querySelectorAll('p, button')].filter((el) => { const b = el.getBoundingClientRect(); return b.left < r.left || b.right > r.right + 0.5 || b.top < r.top || b.bottom > r.bottom + 0.5 || el.scrollWidth > el.clientWidth + 1; });
+        return [r.left < 8 && '左に出る', r.right > innerWidth - 8 && '右に出る', r.bottom > innerHeight && '下に出る', ...out.map((el) => `欠ける：${el.textContent}`)].filter(Boolean);
+      })), []);
+    }
     // 重ねて開く入れ物：画面の中に収まり、中身が横にはみ出さず、頭と足が見えている。
     for (const name of ['prep', 'form', 'detail&layer', 'intro', 'stopped', 'confirm']) {
       for (const [width, height, size] of [[320, 568, '100%'], [390, 844, '200%'], [844, 390, '100%'], [844, 390, '200%'], [1440, 900, '200%']]) {
@@ -380,7 +427,7 @@ const CHECKS = {
       same(`幅 ${width}・字 ${size}：段の分け方`, await until(async () => [await rows('凸'), await rows('この日の種類')], want), want);
       same(`幅 ${width}・字 ${size}：字が、札からはみ出さない`, await until(fits, []), []);
     }
-    same('広く戻すと、✓ も戻る', await ticked('この日の種類'), ['調整日']);
+    same('広く戻すと、✓ も戻る', await until(() => ticked('この日の種類'), ['調整日']), ['調整日']);
     same('止められた物・エラー', page.troubles, []);
   },
 
@@ -528,22 +575,20 @@ const CHECKS = {
 
   async '中の字を選び取って、外で放す'(browser) {
     const page = await open(browser);
-    // 放すのは、後ろの幕の上と、入れ物より上に出る物（知らせなど）の上。
+    // 放すのは、後ろの幕の上と、入れ物より上に出る知らせの上。
     for (const [name, title] of [['peek', '聖遺物の詳細'], ['peek&layer', '11月15日の狩り'], ['intro', '自分の狩り'], ['stopped', 'この機能はメンテナンス中です']]) {
       await page.goto(openAt(name));
       const box = page.getByRole('dialog', { name: title });
       await box.waitFor();
       await still(page);
-      await page.evaluate(() => {
-        const over = document.createElement('div');
-        over.style.cssText = 'position: fixed; left: 0; top: 0; width: 120px; height: 120px; z-index: 2147483647';
-        document.body.append(over);
-      });
       await dragOut(page, box, 60, 300);
-      await dragOut(page, box, 60, 60);
+      const over = await showNotice(page);
+      await dragOut(page, box, ...over);
+      await dragOut(page, page.locator('[data-notice]'), 60, 300, 'p');
       same(`${name}：閉じない`, [await box.count(), await closes(page), await closes(page, 'layerCloses')], [1, 0, 0]);
+      await page.evaluate(() => document.activeElement.blur()); // 焦点が、どこにも無いとき
       await page.keyboard.press('Escape');
-      same(`${name}：そのあと、Esc で閉じる`, await until(() => box.count(), 0), 0);
+      same(`${name}：そのあと、焦点がどこにも無くても、Esc で閉じる`, await until(() => box.count(), 0), 0);
     }
     same('止められた物・エラー', page.troubles, []);
   },
@@ -805,6 +850,430 @@ const CHECKS = {
     same('止められた物・エラー', page.troubles, []);
   },
 
+  async '出て消える知らせ'(browser) {
+    const page = await open(browser);
+    const plates = () => page.locator('[data-notice] p').allTextContents();
+    const at = page.locator('[data-notice]');
+    const undone = () => page.evaluate(() => Number(document.documentElement.dataset.done ?? 0));
+    same('知らせの置き場は、何も出ていないときから、画面の外にある', await page.evaluate(() => { const el = document.querySelector('body > section[aria-live=polite]'); return [el !== null, el?.getAttribute('aria-label'), el?.childElementCount]; }), [true, '知らせ', 0]);
+    await page.clock.install();
+    /** 時計だけを進める。その前に、指したことなどが、部品に届くまで待つ。 */
+    const pass = async (ms) => {
+      await page.waitForTimeout(100);
+      await page.clock.fastForward(ms);
+      await page.waitForTimeout(100);
+    };
+    const staying = () => page.locator('[data-notice]:not([data-leaving])').count();
+
+    // 読む時間。指しているあいだ・焦点があるあいだ・別のタブを見ているあいだは、消えない。
+    const opener = part(page, '知らせ').getByRole('button', { name: '済んだこと' });
+    await opener.focus();
+    await page.keyboard.press('Enter');
+    await at.waitFor();
+    same('出しても、焦点を奪わない', await focused(page), '済んだこと');
+    await pass(3000);
+    same('3秒では、消えない', await staying(), 1);
+    await pass(2000);
+    same('読む時間が過ぎると、消える', await until(() => at.count(), 0), 0);
+    const undo = { text: '狩りを消しました', action: '取り消す' };
+    const over = await showNotice(page, undo);
+    same('短い知らせは、文と押せる物が、1段に並ぶ', await at.evaluate((el) => { const [t, b] = [el.querySelector('p'), el.querySelector('button')].map((n) => n.getBoundingClientRect()); return t.top < b.bottom && t.bottom > b.top; }));
+    await page.mouse.move(...over);
+    await pass(60_000);
+    same('指しているあいだは、消えない', await staying(), 1);
+    await showNotice(page, { tone: 'fail', text: '送れませんでした' });
+    await page.evaluate(() => window.notify({ text: 'ルートを複製しました' }));
+    same('指しているあいだに来た知らせは、待つ。失敗は、下に並ぶ', await plates(), ['狩りを消しました', '送れませんでした']);
+    await page.mouse.move(5, 5);
+    same('離れると、待っていた知らせに替わる', await until(plates, ['送れませんでした', 'ルートを複製しました']), ['送れませんでした', 'ルートを複製しました']);
+    await pass(60_000);
+    same('失敗の知らせだけは、残る', await until(plates, ['送れませんでした']), ['送れませんでした']);
+    await showNotice(page, undo);
+    await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); });
+    await pass(60_000);
+    same('別のタブを見ているあいだは、消えない', await staying(), 2);
+    await page.evaluate(() => { delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); });
+
+    // キーで移る。
+    await opener.focus();
+    await page.keyboard.press('F6');
+    same('F6 で、新しい知らせの、はじめのボタンに移る', await focused(page), '取り消す');
+    await pass(60_000);
+    same('焦点があるあいだは、消えない', await staying(), 2);
+    await page.keyboard.press('Escape');
+    same('Esc で、その知らせだけが閉じて、元の所に戻る', [await until(plates, ['送れませんでした']), await focused(page)], [['送れませんでした'], '済んだこと']);
+    await page.keyboard.press('F6');
+    await page.keyboard.press('F6');
+    same('もう1度 F6 を押すと、元の所に戻る', await focused(page), '済んだこと');
+    // Mac の日本語入力では、変換の途中の F6 は、ひらがなに直すキー。
+    const find = page.getByRole('textbox', { name: /探す/ });
+    await find.focus();
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) await find.evaluate((el, i) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'F6', bubbles: true, cancelable: true, ...i })), init);
+    same('変換の途中の F6 では、移らない', await find.evaluate((el) => el === document.activeElement));
+    await opener.focus();
+    await page.keyboard.press('F6');
+    await page.keyboard.press('Enter');
+    same('閉じるボタンで閉じて、元の所に戻る', [await until(() => at.count(), 0), await focused(page)], [0, '済んだこと']);
+
+    // 押せる物は、消えていく途中に、もう1度押しても、1回だけ。
+    await showNotice(page, undo);
+    await at.getByRole('button', { name: '取り消す' }).evaluate((el) => { document.documentElement.style.setProperty('--transition-duration-exit', '1s'); el.click(); el.click(); });
+    await page.waitForFunction(() => document.querySelector('[data-notice][data-leaving]') !== null);
+    await at.getByRole('button', { name: '取り消す', includeHidden: true }).evaluate((el) => el.click());
+    same('続けて押しても、することは1回だけ', [await undone(), await until(() => at.count(), 0)], [1, 0]);
+    await page.evaluate(() => document.documentElement.style.removeProperty('--transition-duration-exit'));
+
+    // 失敗：同じことは並べない。1度に見せるのは2つまで。
+    for (const [key, text] of [['a', 'A を送れません'], ['b', 'B を送れません'], ['c', 'C を送れません'], ['a', 'A を、まだ送れません']]) await page.evaluate((n) => window.notify({ tone: 'fail', ...n }), { key, text });
+    same('同じことの失敗は、入れ替わる。見せるのは、2つまで', await until(plates, ['B を送れません', 'A を、まだ送れません']), ['B を送れません', 'A を、まだ送れません']);
+    await at.first().getByRole('button', { name: '閉じる' }).click();
+    same('閉じると、待っていたものが出る', await until(plates, ['C を送れません', 'A を、まだ送れません']), ['C を送れません', 'A を、まだ送れません']);
+    // 焦点のある知らせが、新しいものに入れ替わる。
+    await opener.focus();
+    await page.keyboard.press('F6');
+    await page.evaluate(() => window.notify({ tone: 'fail', key: 'a', text: 'A は、もう送れません' }));
+    await page.locator('[data-notice] p', { hasText: 'もう' }).waitFor();
+    same('焦点のある知らせが、入れ替わって消えても、元の所に戻る', await focused(page), '済んだこと');
+    same('止められた物・エラー', page.troubles, []);
+  },
+
+  async '入れ物の上に出る知らせ'(browser) {
+    const page = await open(browser);
+    const at = page.locator('[data-notice]');
+    const undo = { text: '狩りを消しました', action: '取り消す' };
+    const behind = () => page.locator('main').getByRole('button').count();
+    for (const [name, title] of [['peek', '聖遺物の詳細'], ['peek&layer', '11月15日の狩り'], ['form', '祈願を足す'], ['intro', '自分の狩り'], ['stopped', 'この機能はメンテナンス中です'], ['confirm', 'この狩りを消しますか']]) {
+      await page.goto(openAt(name));
+      const box = page.getByRole('dialog', { name: title });
+      await box.waitFor();
+      await still(page);
+      const inBox = () => box.evaluate((el) => el.contains(document.activeElement));
+      const last = box.getByRole('button').last();
+      await last.focus();
+      const home = await focusedName(page);
+      const text = await showNotice(page, undo);
+      same(`${name}：知らせが、読み上げに残り、後ろの画面は、外れたまま`, [await at.getByRole('button', { name: '取り消す' }).count(), await behind()], [1, 0]);
+      const clear = await page.evaluate(() => { const a = document.querySelector('[data-notice]').getBoundingClientRect(); const head = [...document.querySelectorAll('[role=dialog]:not([aria-hidden=true]) > header button')].at(-1).getBoundingClientRect(); return a.bottom <= head.top || a.top >= head.bottom || a.right <= head.left || a.left >= head.right; });
+      same(`${name}：入れ物の閉じるボタンに、重ならない`, clear);
+      await page.mouse.click(...text);
+      same(`${name}：知らせの字を押しても、入れ物は開いたままで、焦点も動かない`, [await box.count(), await focusedName(page)], [1, home]);
+      same(`${name}：そのあと Tab を続けても、焦点が入れ物から出ない`, await box.evaluate((el) => { el.dataset.watch = ''; }).then(() => tabStays(page, '[data-watch]')));
+      await last.focus();
+      await page.keyboard.press('F6');
+      const seen = [await focusedName(page)];
+      for (let i = 0; i < 2; i++) {
+        await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+        seen.push(await focusedName(page));
+      }
+      same(`${name}：F6 で知らせに移り、端の先の Tab で、元の所に戻る`, seen, ['取り消す', '閉じる', home]);
+      await page.keyboard.press('F6');
+      await page.keyboard.press(engine === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab');
+      same(`${name}：前の端の先でも、元の所に戻る`, await focusedName(page), home);
+      await page.keyboard.press('F6');
+      await page.keyboard.press('Escape');
+      same(`${name}：知らせの中の Esc は、知らせだけを閉じる`, [await until(() => at.count(), 0), await box.count(), await focusedName(page)], [0, 1, home]);
+      await showNotice(page, undo);
+      await at.getByRole('button', { name: '取り消す' }).click();
+      same(`${name}：知らせのボタンを押しても、入れ物は開いたままで、焦点が中にある`, [await until(() => at.count(), 0), await box.count(), await inBox(), await closes(page), await closes(page, 'layerCloses')], [0, 1, true, 0, 0]);
+      await page.keyboard.press('Escape');
+      same(`${name}：そのあと、Esc で閉じる`, await until(() => box.count(), 0), 0);
+    }
+
+    // スマホの幅では、知らせが、入れ物の頭と同じ幅になる。
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const name of ['prep', 'form', 'detail&layer']) {
+      await page.goto(openAt(name));
+      await page.getByRole('dialog').last().waitFor();
+      await still(page);
+      await showNotice(page, undo);
+      same(`${name}：スマホの幅でも、入れ物の頭に、重ならない`, await page.evaluate(() => document.querySelector('[data-notice]').getBoundingClientRect().top >= document.querySelector('[role=dialog] > header').getBoundingClientRect().bottom));
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // 後ろの一覧から続けて選ぶ入れ物と、吹き出し。
+    await page.goto(HOME);
+    const list = part(page, '重ねる');
+    await list.getByRole('button', { name: 'Alpha' }).click();
+    const detail = page.getByRole('dialog', { name: 'Alpha の詳細' });
+    await detail.waitFor();
+    await still(page);
+    await page.mouse.click(...(await showNotice(page, undo)));
+    await at.getByRole('button', { name: '取り消す' }).click();
+    await until(() => at.count(), 0);
+    same('一覧から選ぶ入れ物は、知らせを押しても、閉じない', [await detail.count(), await closes(page)], [1, 0]);
+    await page.keyboard.press('Escape');
+    await detail.waitFor({ state: 'detached' });
+    const opener = list.getByRole('button', { name: '吹き出し' });
+    await opener.click();
+    const pop = page.getByRole('dialog', { name: '並べ替え' });
+    await pop.waitFor();
+    await still(page);
+    await page.mouse.click(...(await showNotice(page, undo)));
+    await at.getByRole('button', { name: '取り消す' }).click();
+    await until(() => at.count(), 0);
+    same('吹き出しも、知らせを押しても、閉じない', await pop.count(), 1);
+    await page.mouse.click(5, 500);
+    same('そのあと、外を押すと、閉じる', await until(() => pop.count(), 0), 0);
+
+    // 知らせに移っているあいだに、元の入れ物が閉じる。
+    await page.goto(openAt('peek&layer'));
+    const layer = page.getByRole('dialog', { name: '11月15日の狩り' });
+    await layer.waitFor();
+    await still(page);
+    await layer.getByRole('button').first().focus();
+    await showNotice(page, undo);
+    await page.keyboard.press('F6');
+    await page.evaluate(() => document.querySelectorAll('[role=dialog]')[1].querySelector('header button').click());
+    await layer.waitFor({ state: 'detached' });
+    await page.keyboard.press('F6');
+    same('元の所が、もう無ければ、残っている入れ物に戻る', await focusIn(page, '[role=dialog]'));
+    same('止められた物・エラー', page.troubles, []);
+  },
+
+  async '画面の中に残る知らせ'(browser) {
+    const page = await open(browser);
+    const place = part(page, '知らせ');
+    const said = () => page.locator('section[aria-live] > .sr-only').allTextContents();
+    same('はじめからある知らせは、読み上げに割り込まない', await said(), []);
+    await place.getByRole('button', { name: 'あとから出る' }).click();
+    same('あとから出た知らせは、読み上げに伝える', await until(said, ['新しい版があります']), ['新しい版があります']);
+    for (const next of ['閉じる', '知らせのあとのボタン']) {
+      await place.getByRole('button', { name: '閉じる' }).first().focus();
+      await page.keyboard.press('Enter');
+      // 1つめを閉じると、次の知らせの、はじめのボタンに移る。
+      const want = next === '閉じる' ? '読み直す' : next;
+      same(`閉じると、焦点が、近くの押せる物（${want}）に移る`, await until(() => focusedName(page), want), want);
+    }
+    same('止められた物・エラー', page.troubles, []);
+  },
+
+  async '手順の進み具合'(browser) {
+    const page = await open(browser);
+    const walk = (label) => page.locator(`[data-steps="${label}"]`);
+    const now = (label) => walk(label).locator('[aria-current=step]').evaluate((el) => [el.textContent, el === document.activeElement]);
+    const dots = (label) => walk(label).evaluate((el) => [...el.querySelectorAll('li')].map((n) => Math.round(n.getBoundingClientRect().left)));
+    for (const label of ['記録の申請', '配置の調整', '取り込み']) {
+      if (label === '取り込み') {
+        await page.getByRole('button', { name: '入れ物の中の手順' }).click();
+        await page.getByRole('dialog').waitFor();
+        await still(page);
+      }
+      const names = await walk(label).locator('li').allTextContents();
+      const places = await dots(label);
+      const next = async () => { await walk(label).getByRole('button', { name: '次へ' }).focus(); await page.keyboard.press('Enter'); };
+      await next();
+      same(`${label}：進むと、いまの段階に焦点が移る`, await until(() => now(label), [names[1], true]), [names[1], true]);
+      same(`${label}：段階の位置は、動かない`, await dots(label), places);
+      await next();
+      same(`${label}：3つめまで進む`, await until(() => now(label), [names[2], true]), [names[2], true]);
+      const back = walk(label).getByRole('button', { name: `${names[1].slice(2)}に戻る` });
+      await back.focus();
+      await page.keyboard.press('Enter');
+      same(`${label}：戻る`, await until(() => now(label), [names[1], false]), [names[1], false]);
+      same(`${label}：戻るボタンが残っていれば、焦点もそこに残り、読み上げにだけ伝える`, [await focusedName(page), await until(() => page.locator('section[aria-live] > .sr-only').allTextContents(), [names[1].slice(2)])], [`${names[0].slice(2)}に戻る`, [names[1].slice(2)]]);
+      await page.keyboard.press('Enter');
+      same(`${label}：1つめに戻ると、戻るボタンが消えて、いまの段階に焦点が移る`, [await until(() => now(label), [names[0], true]), await walk(label).getByRole('button', { name: /に戻る/ }).count()], [[names[0], true], 0]);
+    }
+    same('止められた物・エラー', page.troubles, []);
+  },
+
+  async '待っているボタン'(browser) {
+    const page = await open(browser);
+    const place = part(page, 'ボタン');
+    const pressed = (key) => page.evaluate((k) => Number(document.documentElement.dataset[k] ?? 0), key);
+    const box = (name) => place.getByRole('button', { name, exact: true }).first().evaluate((el) => { const r = el.getBoundingClientRect(); return [r.width, r.height]; });
+    const before = await box('記録を送る');
+    await place.getByRole('switch', { name: /終わるのを/ }).click();
+    for (const name of ['記録を送る', 'もう一度', '黒い面で待つ']) {
+      const button = place.getByRole('button', { name, exact: true });
+      await button.focus();
+      await page.keyboard.press('Enter');
+      same(`${name}：待っているあいだは、キーで押しても受けず、焦点が残る`, [await pressed('pressed'), await button.getAttribute('aria-disabled'), await focused(page)], [0, 'true', name]);
+      await button.click({ force: true });
+      same(`${name}：待っているあいだは、マウスで押しても受けない`, await pressed('pressed'), 0);
+    }
+    same('待っているあいだも、大きさは変わらない', await box('記録を送る'), before);
+    await place.getByRole('switch', { name: /終わるのを/ }).click();
+    await place.getByRole('button', { name: '記録を送る' }).click();
+    same('終わると、また受ける', await pressed('pressed'), 1);
+
+    const field = place.getByRole('textbox', { name: '送る名前' });
+    await field.fill('かな');
+    await field.press('Enter');
+    await field.press('Enter');
+    const send = place.getByRole('button', { name: '送る', exact: true });
+    await send.focus();
+    await page.keyboard.press('Enter');
+    same('送っているあいだは、欄の Enter でも、ボタンでも、もう1度送らず、焦点が残る', [await pressed('sent'), await focused(page), await page.locator('section[aria-live] > .sr-only').textContent()], [1, '送る', '送っています']);
+    await until(() => send.getAttribute('aria-disabled'), null);
+    await page.keyboard.press('Enter');
+    same('終わると、また送れる', await pressed('sent'), 2);
+    same('止められた物・エラー', page.troubles, []);
+  },
+
+  async '表'(browser) {
+    const page = await open(browser);
+    const named = (name) => part(page, '表').getByRole('table', { name });
+    const [runs, rules, thin] = [named('狩りの一覧'), named('分類のちがい'), named('細い所の表')];
+    const count = (table) => Promise.all(['columnheader', 'rowheader', 'cell'].map((role) => table.getByRole(role).count()));
+    /** 値の横に添える見出しが、見えているか。 */
+    const beside = (table) => table.locator('td > span[aria-hidden=true]').first().isVisible();
+    /** 1行めの、値の並び：横か、縦か。 */
+    const down = (table) => table.locator('tbody tr').first().evaluate((el) => { const [a, b] = [...el.querySelectorAll('td')].map((n) => n.getBoundingClientRect()); return b.top >= a.bottom - 1; });
+    const box = runs.locator('..');
+    const state = () => box.evaluate((el) => [el.getAttribute('role'), el.tabIndex, el.scrollWidth > el.clientWidth + 1, el.parentElement.hasAttribute('data-start'), el.parentElement.hasAttribute('data-end')]);
+
+    same('広いとき：見出しと値の数', [await count(runs), await count(rules), await count(thin)], [[7, 4, 24], [3, 3, 6], [3, 3, 6]]);
+    same('広いとき：表のまま並び、値の横の見出しは出さない', [await beside(rules), await down(rules)], [false, false]);
+    same('画面が広くても、置いた所が狭ければ、組み替える', [await beside(thin), await down(thin)], [true, true]);
+    same('入るときは、横に送る枠にしない', await until(state, [null, -1, false, false, false]), [null, -1, false, false, false]);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    same('入りきらないときは、名前のある、送れる枠になる', await until(state, ['group', 0, true, false, true]), ['group', 0, true, false, true]);
+    same('狭いとき：見出しと値の数（狭い所で出さない列の分だけ減る）', [await count(runs), await count(rules)], [[6, 4, 20], [3, 3, 6]]);
+    same('狭いとき：値の横に、見出しが出て、縦に並ぶ', [await beside(rules), await down(rules)], [true, true]);
+    same('組み替えても、値の名前に、見出しが混ざらない', await rules.getByRole('cell', { name: '拾わなくてよい', exact: true }).count(), 1);
+    if (engine === 'chromium') {
+      // ブラウザが、読み上げの道具に渡しているもの。並べ方（display）を替えると、表の意味が外れることがある。
+      const session = await page.context().newCDPSession(page);
+      const { nodes } = await session.send('Accessibility.getFullAXTree');
+      const roles = Object.groupBy(nodes.filter((n) => !n.ignored), (n) => n.role?.value ?? '');
+      const all = ['columnheader', 'rowheader'].map((role) => roles[role]?.length ?? 0);
+      const ours = page.locator('table[role=table]');
+      same(`組み替えた表も、読み上げの道具には、表として渡る（${all.join('・')}）`, [roles.table?.length, ...all], [await ours.count(), await ours.getByRole('columnheader').count(), await ours.getByRole('rowheader').count()]);
+    }
+
+    // 横に送る：行の見出しは、左に留まり、下を通る字を隠す。
+    const head = runs.getByRole('rowheader').first();
+    const kept = () => head.evaluate((el) => { const [r, b] = [el, el.closest('div')].map((n) => n.getBoundingClientRect()); return [Math.abs(r.left - b.left) < 1, el.contains(document.elementFromPoint(r.right - 6, r.top + r.height / 2)), getComputedStyle(el).backgroundColor]; });
+    await head.scrollIntoViewIfNeeded();
+    await page.keyboard.press('Shift');
+    await box.evaluate((el) => el.focus({ focusVisible: true }));
+    same('送れる枠の焦点の輪', await box.evaluate((el) => getComputedStyle(el).outlineStyle), 'solid');
+    for (let i = 0; i < 30 && (await state())[4]; i++) {
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(60);
+    }
+    same('矢印のキーで、右の端まで送れて、続きの印が、左に移る', await until(state, ['group', 0, true, true, false]), ['group', 0, true, true, false]);
+    same('送っても、行の見出しが、左に留まり、白い面で、下を通る字を隠す', await kept(), [true, true, 'rgb(255, 255, 255)']);
+    await runs.getByRole('button', { name: '11/15 を直す' }).focus();
+    // 移る先が、枠の中には入っていて、留まる列の下に隠れている所で止める。
+    await runs.getByRole('link').first().evaluate((el) => { const box = el.closest('[role=group]'); box.scrollLeft += el.getBoundingClientRect().left - box.getBoundingClientRect().left - 4; });
+    if (engine === 'webkit') await runs.getByRole('link').first().focus(); // WebKit は、Tab でリンクを飛ばす
+    else await page.keyboard.press('Shift+Tab');
+    same('戻って焦点の移った物が、留まる列の下に隠れない', [await focused(page), await until(() => runs.evaluate((el) => document.activeElement.getBoundingClientRect().left >= el.querySelector('tbody th').getBoundingClientRect().right - 0.5), true)], ['メインルート', true]);
+
+    await box.focus();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    same('幅が広がって、送らなくてよくなっても、焦点が残る', [await until(state, [null, -1, false, false, false]), await box.evaluate((el) => el === document.activeElement)], [[null, -1, false, false, false], true]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => document.documentElement.style.setProperty('font-size', '200%'));
+    const share = () => head.evaluate((el) => el.offsetWidth / el.closest('div').clientWidth <= 0.55);
+    same('字が2倍でも、留まる列が、枠を埋めない', [await until(share, true), await until(() => part(page, '切れ目の無い長い語').getByRole('table').first().getByRole('rowheader').evaluate((el) => el.offsetWidth / el.closest('div').clientWidth <= 0.6), true)], [true, true]);
+    same('止められた物・エラー', page.troubles, []);
+  },
+
+  async '節の頭とタイム'(browser) {
+    const page = await open(browser);
+    const section = part(page, '節の頭').getByRole('region', { name: 'ホームに載っている記録' });
+    same('節の名前と、見出しの段', [await section.getByRole('heading', { level: 2 }).textContent(), await section.getByRole('region', { name: '節の中の節' }).getByRole('heading', { level: 3 }).count()], ['ホームに載っている記録', 1]);
+    const lines = () => part(page, '節の頭').evaluate((el) => ['ホームに載っている記録', '線で区切った並び'].map((name) => getComputedStyle([...el.querySelectorAll('h2, h3')].find((h) => h.textContent === name).parentElement).borderBottomWidth));
+    same('頭の下の線は、線で区切った並びの上だけ', await lines(), ['0px', '1px']);
+    const time = part(page, 'タイム').locator('.text-fig-2xl');
+    same('読み上げる文は、見える所に出ない', await time.locator('.sr-only').evaluate((el) => [el.textContent, el.offsetWidth]), ['31分42秒08', 1]);
+    same('選び取って写すと、見えている字だけになる', await time.evaluate((el) => { const s = getSelection(); s.selectAllChildren(el); const t = s.toString().trim(); s.removeAllRanges(); return t; }), '31:42.08');
+    // 数えているあいだ、数が替わっても、字の並びが動かない。
+    const widths = await page.evaluate(() => ['voice-figure', 'voice-rank font-bold', 'voice-data'].map((voice) => {
+      const el = document.querySelector('main').appendChild(Object.assign(document.createElement('span'), { className: `${voice} text-fig-l` }));
+      const all = '0123456789'.split('').map((n) => { el.textContent = n.repeat(8); return el.getBoundingClientRect().width; });
+      el.remove();
+      return Math.max(...all) - Math.min(...all) < 0.5;
+    }));
+    same('どの数字も、同じ幅', widths, [true, true, true]);
+    same('止められた物・エラー', page.troubles, []);
+  },
+
+  async '大きな薄い英字'(browser) {
+    const page = await open(browser);
+    const bars = page.locator('[data-part] h1.sr-only + [aria-hidden=true]');
+    for (const [width, size] of [[320, '100%'], [390, '200%'], [768, '100%'], [1440, '100%'], [1920, '100%']]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate((s) => document.documentElement.style.setProperty('font-size', s), size);
+      const cut = () => bars.evaluateAll((all) => all.filter((el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().right > el.getBoundingClientRect().right + 1; }).map((el) => el.textContent));
+      same(`幅 ${width}・字 ${size}：英字の右が、切れない`, await until(cut, []), []);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.evaluate(() => document.documentElement.style.setProperty('font-size', '100%'));
+    /** 帯の下の端に、字が届いているか（届いていれば、切れている）。 */
+    const reaches = async (word) => {
+      const bar = bars.filter({ hasText: word });
+      await bar.scrollIntoViewIfNeeded();
+      const box = await bar.boundingBox();
+      const [low, high] = await shades(page, { x: Math.round(box.x), y: Math.round(box.y + box.height) - 3, width: Math.round(box.width / 3), height: 2 });
+      return high - low > 0.02;
+    };
+    same('下の端は、切る帯では切れ、全部見せる帯では切れない', [await reaches('MY HUNT'), await reaches('ROUTE'), await reaches('LEADERBOARD')], [true, true, false]);
+    const act = part(page, '大きな薄い英字').getByRole('button', { name: 'ホーム' });
+    /** 英字と、上に重ねる物の、上下の重なり。 */
+    const overlap = () => act.evaluate((el) => { const word = el.closest('[data-part]').querySelectorAll('h1 + [aria-hidden=true]')[1].getBoundingClientRect(); return Math.round(word.bottom - el.getBoundingClientRect().top) > 0; });
+    same('広いときは、英字に重ねる', await overlap());
+    same('英字の上に重なる物を、押せる', await act.evaluate((el) => { el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }));
+    await page.setViewportSize({ width: 390, height: 844 });
+    same('狭いときは、英字の下に、段を分ける', await until(overlap, false), false);
+    same('画面の名前は、見出しで伝える', await part(page, '大きな薄い英字').getByRole('heading', { level: 1 }).allTextContents(), ['見本：祈願', '見本：自分の狩り', '見本：ルート', '見本：記録']);
+    same('止められた物・エラー', page.troubles, []);
+  },
+
+  async 'すりガラスの板'(browser) {
+    const page = await open(browser);
+    for (const ground of ['dark', 'light']) {
+      const board = part(page, 'すりガラスの板').locator(`[data-ground=${ground}]`).getByRole('region', { name: '板' });
+      await board.scrollIntoViewIfNeeded();
+      await still(page);
+      const { x, y, width, height } = await board.boundingBox();
+      // 字の無い、左右の余白で、面の色を測る。後ろの色が透けるので、いちばん暗い所と、明るい所で見る。
+      const edges = [x + 5, x + width - 13].map((left) => ({ x: Math.round(left), y: Math.round(y + 40), width: 8, height: Math.round(height - 60) }));
+      const seen = [...(await shades(page, edges[0])), ...(await shades(page, edges[1]))];
+      const [low, high] = [Math.min(...seen), Math.max(...seen)];
+      const colors = await board.evaluate((el) => {
+        const line = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        const light = (color) => { const [r, g, b] = color.match(/[\d.]+/g).map(Number); return 0.2126 * line(r / 255) + 0.7152 * line(g / 255) + 0.0722 * line(b / 255); };
+        const clear = (n) => { for (let at = n; at !== el; at = at.parentElement) if (getComputedStyle(at).backgroundColor !== 'rgba(0, 0, 0, 0)' || at.matches('button, label')) return false; return true; };
+        const texts = [...el.querySelectorAll('*')].filter((n) => !n.closest('.sr-only') && [...n.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim()) && clear(n));
+        const probe = el.appendChild(document.createElement('i'));
+        probe.style.color = 'var(--color-edge)';
+        const edge = light(getComputedStyle(probe).color);
+        probe.remove();
+        return { texts: texts.map((n) => [n.textContent, light(getComputedStyle(n).color)]), edge };
+      });
+      const against = (light) => Math.min(...[low, high].map((face) => (Math.max(face, light) + 0.05) / (Math.min(face, light) + 0.05)));
+      const worst = Math.min(...colors.texts.map(([, light]) => against(light)));
+      same(`${ground}：じかに載る字が、4.5:1 以上（${colors.texts.length}つ。いちばん低くて ${worst.toFixed(2)}）`, [colors.texts.length >= 8, colors.texts.filter(([, light]) => against(light) < 4.5)], [true, []]);
+      same(`${ground}：形を示す線が、3:1 以上（${against(colors.edge).toFixed(2)}）`, against(colors.edge) >= 3);
+      same(`${ground}：後ろが、うっすら透ける（面の明るさ ${low.toFixed(2)}〜${high.toFixed(2)}）`, ground === 'dark' ? high < 0.7 : low > 0.7);
+    }
+    same('止められた物・エラー', page.troubles, []);
+  },
+
+  async '閉じるのと同時に、渡す中身が無くなる'(browser) {
+    const page = await open(browser);
+    const list = part(page, '重ねる');
+    await list.scrollIntoViewIfNeeded();
+    await list.getByRole('button', { name: 'Alpha' }).click();
+    const box = page.locator('[role=dialog]');
+    await box.waitFor();
+    await still(page);
+    const text = await box.textContent();
+    await page.evaluate(() => document.documentElement.style.setProperty('--transition-duration-exit', '1s'));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.querySelector('[role=dialog][data-ending-style]') !== null);
+    same('消え終わるまで、開いていたときの中身のまま', await box.textContent(), text);
+    await box.waitFor({ state: 'detached' });
+    await list.getByRole('button', { name: 'Bravo' }).click();
+    same('開き直すと、新しい中身が出る', await box.getByRole('heading').first().textContent(), 'Bravo の詳細');
+    same('止められた物・エラー', page.troubles, []);
+  },
+
   async '色をまとめて替える設定'(browser) {
     const page = await open(browser, { forcedColors: 'active' });
     if (!(await page.evaluate(() => matchMedia('(forced-colors: active)').matches))) return; // まねられないブラウザ
@@ -825,6 +1294,13 @@ const CHECKS = {
     same('選んだ札は、枠が太くなる', await seen(part(page, '札').getByRole('button', { name: 'No Mavuika' }), 'outline'), ['solid', '1px', true]);
     const pair = await part(page, '切替').getByRole('group', { name: '祈願' }).evaluate((el) => [...el.querySelectorAll('label')].slice(0, 2).map((n) => [getComputedStyle(n.firstElementChild).backgroundColor, getComputedStyle(n).color, getComputedStyle(n).outlineStyle]));
     same('切替の、選んだ札は、面と字の色が違い、札に枠がある', [pair[0][0] !== pair[1][0], pair[0][1] !== pair[1][1], pair[0][0] !== pair[0][1], pair[1][0] !== pair[1][1], pair[1][2]], [true, true, true, true, 'solid']);
+    // 手順：済み・いま・まだ を、丸の面でも見分けられる。
+    const dots = await part(page, '手順').getByRole('list', { name: '戻るの無い手順' }).evaluate((el) => [...el.querySelectorAll('li > :nth-child(2)')].map((n) => getComputedStyle(n).backgroundColor));
+    same('いまの段階の丸は、塗ったまま残る', dots[0] !== dots[1]);
+    await showNotice(page, { tone: 'fail', text: '送れませんでした' });
+    same('知らせに、境目の線がある', await seen(page.locator('[data-notice]'), 'borderTop'), ['solid', '1px', true]);
+    same('表の、印の付いた行に、線が残る', await seen(part(page, '表').locator('tr[aria-current] > *').first(), 'borderLeft'), ['solid', '4px', true]);
+    same('板に、境目の線がある', await seen(part(page, 'すりガラスの板').getByRole('region').first(), 'borderTop'), ['solid', '1px', true]);
     same('直してほしい札は、枠が太くなる', await seen(part(page, '札').getByText('差し戻し').locator('..'), 'borderTop'), ['solid', '2px', true]);
   },
 
@@ -855,6 +1331,9 @@ const CHECKS = {
       await still(page);
       same(`指で押すとき、44px に足りない物（${name}）`, await tooNarrow(page, '[role=dialog]:not([aria-hidden=true])'), []);
     }
+    await page.goto(HOME);
+    await showNotice(page, { tone: 'fail', text: '送れませんでした', action: 'もう一度' });
+    same('指で押すとき、44px に足りない物（知らせ）', await tooNarrow(page, '[data-notice]'), []);
   },
 
   async '動きを減らす設定'(browser) {
@@ -867,6 +1346,13 @@ const CHECKS = {
       await page.getByRole('dialog').last().waitFor();
       same(`動きが、1つも残らない（${name}）`, await page.evaluate(() => document.getAnimations().length), 0);
     }
+    await page.goto(HOME);
+    await part(page, 'ボタン').getByRole('switch', { name: /終わるのを/ }).click();
+    await showNotice(page, { text: '消しました', action: '取り消す' });
+    same('知らせも、待っているボタンも、動かない', await page.evaluate(() => document.getAnimations().length), 0);
+    same('待っているボタンの帯は、引いたまま見える', await part(page, 'ボタン').getByRole('button', { name: '黒い面で待つ' }).evaluate((el) => { const s = getComputedStyle(el); return [s.backgroundImage.startsWith('linear-gradient'), s.backgroundSize]; }), [true, '100% 3px']);
+    await page.locator('[data-notice]').getByRole('button', { name: '取り消す' }).click();
+    same('動かなくても、押すと知らせが消える', await until(() => page.locator('[data-notice]').count(), 0), 0);
     same('切替も、動かずに替わる', await page.evaluate(() => [...document.querySelectorAll('*')].filter((el) => getComputedStyle(el).transitionDuration.split(',').some((d) => parseFloat(d) > 0)).length), 0);
   },
 
@@ -890,7 +1376,8 @@ const CHECKS = {
   },
 
   async '書体が届かないとき'(browser) {
-    const heights = async (page) => page.evaluate(() => [...document.querySelectorAll('[data-part]')].map((el) => Math.round(el.getBoundingClientRect().height)));
+    // 切れ目の無い長い語は、どこで折れるかが書体で変わるので、数えない。
+    const heights = async (page) => page.evaluate(() => [...document.querySelectorAll('[data-part]:not([data-part="切れ目の無い長い語"])')].map((el) => Math.round(el.getBoundingClientRect().height)));
     // 数字の幅（英字は、2割ほど広い）。代わりの書体の幅が合っていないと、書体が届いたときに、並びが動く。
     const widths = async (page) => part(page, '字').evaluate((el) => [...el.querySelectorAll('.voice-figure, .voice-data')].filter((n) => /^[\d:,.+-]+$/.test(n.textContent)).map((n) => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect().width; }));
     const ready = await open(browser);

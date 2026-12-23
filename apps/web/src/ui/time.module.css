@@ -1,0 +1,14 @@
+/* タイム（DK-0104）。 */
+@layer components {
+  .time {
+    white-space: nowrap;
+  }
+  .rest {
+    color: color-mix(in srgb, currentcolor 75%, transparent);
+    font-size: max(0.6em, var(--text-note)); /* 規格外：となりの、大きい字の6割 */
+  }
+  /* 写したときに、読み上げる文まで付いてこないようにする。 */
+  .said {
+    user-select: none;
+  }
+}

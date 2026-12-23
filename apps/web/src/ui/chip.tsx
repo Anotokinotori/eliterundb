@@ -1,6 +1,7 @@
-import { type ComponentPropsWithRef, type ReactNode, useLayoutEffect, useRef } from 'react';
+import { type ComponentPropsWithRef, type ReactNode, useRef } from 'react';
 import styles from './chip.module.css';
 import { cx } from './cx.ts';
+import { useHandOff } from './hand-off.ts';
 import { CheckIcon, CloseIcon, OpenBelowIcon } from './icons.tsx';
 import { WORDS } from './words.ts';
 
@@ -33,25 +34,7 @@ export function Chip({ children, checked, onChange, className, ...rest }: ChipPr
  */
 export function RemoveChip({ children, onRemove, className, ...rest }: Omit<Rest, 'onClick' | 'ref'> & { children: ReactNode; onRemove: () => void }) {
   const self = useRef<HTMLButtonElement>(null);
-  // 外れる直前（まだ並びにあるうち）に、焦点と隣を見る。押してすぐでも、通信のあとで遅れても、同じに働く。
-  useLayoutEffect(() => {
-    const chip = self.current;
-    return () => {
-      if (!chip || document.activeElement !== chip) return;
-      const group = chip.closest<HTMLElement>('[role=group]');
-      const all = [...(group?.querySelectorAll<HTMLElement>('button:enabled') ?? [])];
-      const at = all.indexOf(chip);
-      const others = [...all.slice(at + 1), ...all.slice(0, at).reverse()];
-      const move = () => {
-        // どこにも焦点が無いか、並びの入った入れ物そのものにあるときだけ（ほかの物が取っていれば、奪わない）。
-        if (!document.activeElement?.contains(group)) return;
-        // 隣の札も、一緒に外れたか、押せなくなっているかもしれない。
-        (others.find((other) => other.isConnected && other.matches(':enabled')) ?? group)?.focus();
-      };
-      // 中の物が焦点ごと外れると、借りた入れ物の部品が、次のコマに、入れ物そのものへ焦点を移す。そのあとに移す。
-      requestAnimationFrame(() => requestAnimationFrame(move));
-    };
-  }, []);
+  useHandOff(self, '[role=group]');
   return (
     <button {...rest} ref={self} type="button" className={cx(styles.chip, styles.more, className)} onClick={() => onRemove()}>
       <span>

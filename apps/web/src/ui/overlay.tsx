@@ -1,6 +1,6 @@
 // 重ねて開く入れ物の、共通の骨（DK-0097）。画面からは使わない（使うのは、Drawer・DrawerLayer・BottomSheet・Modal）。
 import { Dialog } from '@base-ui/react/dialog';
-import { createContext, type ReactNode, useLayoutEffect, useRef } from 'react';
+import { createContext, memo, type ReactNode, type RefObject, useLayoutEffect, useRef } from 'react';
 import { Button } from './button.tsx';
 import { cx } from './cx.ts';
 import { IconButton } from './icon-button.tsx';
@@ -46,22 +46,14 @@ export const closing = (onClose: () => void) => (next: boolean, details: Dialog.
 export const InOverlay = createContext(false);
 
 /** 枠（頭・中・足）と、焦点。Dialog.Portal の中に置く。 */
-export function OverlayPopup({ open, onClose, title, children, foot, className, closeWord, describe, contentKey }: PopupProps) {
+export function OverlayPopup({ className, ...props }: PopupProps) {
+  const { open } = props;
   const popup = useRef<HTMLDivElement>(null);
-  // 消えていく途中に、続けて押されても、もう知らせない（2度押しで、履歴を戻しすぎないように）。
-  const close = () => {
-    if (open) onClose();
-  };
-  // 中身が替わると、中の部品は作り直され、そこにあった焦点は、どこにも無くなる。入れ物に移して、続けてキーで使えるようにする。
   const inside = useRef(false);
+  const openRef = useRef(open);
   useLayoutEffect(() => {
-    const box = popup.current;
-    if (!box) return;
-    box.scrollTo({ top: 0 });
-    const lost = document.activeElement === null || document.activeElement === document.body;
-    if (inside.current && lost) box.focus({ preventScroll: true });
-  }, [contentKey]);
-
+    openRef.current = open;
+  }, [open]);
   return (
     <Dialog.Popup
       ref={popup}
@@ -74,25 +66,51 @@ export function OverlayPopup({ open, onClose, title, children, foot, className, 
       }}
       className={cx(styles.popup, className)}
     >
-      <header className={styles.head}>
-        <Dialog.Title className={styles.title}>{title}</Dialog.Title>
-        {closeWord ? (
-          <Button tone="ghost" size="s" onClick={close}>
-            {closeWord}
-          </Button>
-        ) : (
-          <IconButton label={WORDS.close} icon={CloseIcon} onClick={close} closes />
-        )}
-      </header>
-      <InOverlay value={true}>
-        <div key={contentKey} className={styles.body}>
-          {describe ? <Dialog.Description render={<div />}>{children}</Dialog.Description> : children}
-        </div>
-        {foot ? <footer className={styles.foot}>{foot}</footer> : null}
-      </InOverlay>
+      <Contents {...props} popup={popup} inside={inside} openRef={openRef} />
     </Dialog.Popup>
   );
 }
+
+type ContentsProps = Omit<PopupProps, 'className'> & { popup: RefObject<HTMLDivElement | null>; inside: RefObject<boolean>; openRef: RefObject<boolean> };
+
+/** 頭・中・足。閉じてから消え終わるまでは、開いていたときのまま、替えない（使う側が、閉じるのと同時に、中身を渡さなくなるため）。 */
+const Contents = memo(
+  function Contents({ onClose, title, children, foot, closeWord, describe, contentKey, popup, inside, openRef }: ContentsProps) {
+    // 消えていく途中に、続けて押されても、もう知らせない（2度押しで、履歴を戻しすぎないように）。
+    const close = () => {
+      if (openRef.current) onClose();
+    };
+    // 中身が替わると、中の部品は作り直され、そこにあった焦点は、どこにも無くなる。入れ物に移して、続けてキーで使えるようにする。
+    useLayoutEffect(() => {
+      const box = popup.current;
+      if (!box) return;
+      box.scrollTo({ top: 0 });
+      const lost = document.activeElement === null || document.activeElement === document.body;
+      if (inside.current && lost) box.focus({ preventScroll: true });
+    }, [contentKey, popup, inside]);
+    return (
+      <>
+        <header className={styles.head}>
+          <Dialog.Title className={styles.title}>{title}</Dialog.Title>
+          {closeWord ? (
+            <Button tone="ghost" size="s" onClick={close}>
+              {closeWord}
+            </Button>
+          ) : (
+            <IconButton label={WORDS.close} icon={CloseIcon} onClick={close} closes />
+          )}
+        </header>
+        <InOverlay value={true}>
+          <div key={contentKey} className={styles.body}>
+            {describe ? <Dialog.Description render={<div />}>{children}</Dialog.Description> : children}
+          </div>
+          {foot ? <footer className={styles.foot}>{foot}</footer> : null}
+        </InOverlay>
+      </>
+    );
+  },
+  (_, next) => !next.open,
+);
 
 /**
  * 後ろの幕。

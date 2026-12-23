@@ -1,0 +1,69 @@
+/* 大きな薄い英字（UI-DEC-0072・0088・0140。DK-0104）。
+   Bebas Neue の大文字の高さは 0.7em。下の2割（0.14em）を切り、8割（0.56em）を見せる。 */
+@layer components {
+  .bar {
+    --show: 0.56;
+    position: relative;
+    display: grid;
+    container-type: inline-size;
+  }
+  /* 幅に入らない長い語は、入る大きさまで縮める（1字の幅は、広くて 0.42em）。 */
+  .bar > * {
+    --size: min(var(--word), 100cqi / (var(--letters) * 0.42));
+  }
+  .m {
+    --word: clamp(60px, 7.4vw, 120px);
+  }
+  .l {
+    --word: clamp(96px, 17.5vw, 268px);
+  }
+  .whole {
+    --show: 0.75;
+  }
+  .clip,
+  .over {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+  .clip {
+    position: relative;
+    min-height: calc(var(--size) * var(--show) + 12px);
+    overflow: clip;
+    pointer-events: none;
+    user-select: none;
+  }
+  .line > .clip {
+    border-bottom: 1px solid var(--color-rule-strong);
+  }
+  .word {
+    position: absolute;
+    bottom: 0;
+    left: -0.02em;
+    color: var(--color-tint-strong);
+    font-size: var(--size); /* 規格外：帯の幅から決める、見るだけの字 */
+    line-height: 0.7; /* 規格外：大文字の高さちょうど。切る所を、字の形から決めるため */
+    letter-spacing: 0;
+    white-space: nowrap;
+    /* 字の下の端は、行の箱の下の端から 0.05em 上。 */
+    translate: 0 calc(0.75em - var(--show) * 1em);
+  }
+  .over {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: flex-end;
+    gap: 8px 16px;
+    padding-block: 12px;
+  }
+  /* 狭いとき：重ねると、英字も、上の物も読めない。英字の下に、段を分ける。 */
+  @container (width < 45rem) {
+    .over {
+      grid-row: 2;
+      padding-block: 8px;
+    }
+    .covered > .clip:not(:last-child) {
+      border-bottom: 1px solid var(--color-rule-strong);
+    }
+  }
+}

@@ -1,0 +1,157 @@
+/* 表（DK-0104）。自分で白い面を持つ（左に留まる列が、下を通る字を隠すため）。狭いかどうかは、画面でなく、置いた所の幅で見る。 */
+@layer components {
+  .table {
+    --cell: var(--color-tint-strong);
+    position: relative;
+    width: 100%;
+    container-type: inline-size;
+  }
+  .scroller {
+    position: relative; /* 中の、読み上げだけの字（sr-only）が、枠を抜けて、画面を横に広げないように */
+    overflow-x: auto;
+    border-radius: var(--radius-plate);
+    background-color: var(--color-sheet);
+  }
+  .table table {
+    width: 100%;
+    border-spacing: 0;
+    border-collapse: separate;
+    font-size: var(--text-ui);
+    line-height: var(--leading-ui);
+    font-variant-numeric: tabular-nums;
+  }
+  .table :is(th, td) {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--color-rule);
+    text-align: start;
+    vertical-align: middle;
+  }
+  .table thead th {
+    padding-block: 10px;
+    border-bottom-color: var(--color-edge);
+    color: var(--color-mute);
+    font-size: var(--text-note);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+    white-space: nowrap;
+  }
+  .table tbody tr:last-child > * {
+    border-bottom: 0;
+  }
+  .table tbody th {
+    font-weight: var(--font-weight-bold);
+  }
+  .table .end {
+    text-align: end;
+  }
+  .label {
+    display: none;
+    color: var(--color-mute);
+    font-size: var(--text-note);
+    line-height: var(--leading-ui);
+  }
+  .value {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  /* 印の付いた行：面を少し濃くし、左の端に線を引く（色をまとめて替える設定でも、線が残る）。 */
+  .table tr[aria-current] > * {
+    background-image: linear-gradient(var(--color-tint), var(--color-tint));
+  }
+  .table tr[aria-current] > :first-child {
+    border-left: 4px solid var(--color-ink);
+    padding-left: 10px;
+  }
+
+  /* 横に送る：行の見出しは、左に留まる。続きのある側の端を、少し暗くする。 */
+  .table:not(.stack) .first {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background-color: var(--color-sheet);
+  }
+  /* 文を、1字ずつ折らない。長い名前だけを、ほどほどの幅で折る。 */
+  .table:not(.stack) .value {
+    width: max-content;
+    max-width: 16em;
+  }
+  .table:not(.stack) .end > .value {
+    margin-left: auto;
+  }
+  /* 留まる列が、枠を埋めないようにする（字を大きくしたとき）。 */
+  .table:not(.stack) .first > .value {
+    max-width: min(16em, 40cqi);
+  }
+  .table[data-start]:not(.stack) .first {
+    border-right: 1px solid var(--color-rule-strong);
+  }
+  .table[data-end]::after {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    right: 0;
+    width: 28px;
+    border-right: 1px solid var(--color-edge);
+    background-image: linear-gradient(to left, var(--color-scrim-soft), transparent);
+    pointer-events: none;
+  }
+  /* 送る枠の焦点の輪は、角の内側に出す（外に出すと、画面の端で切れる）。 */
+  .scroller:focus-visible {
+    outline-offset: -2px;
+  }
+
+  @container (width < 36rem) {
+    .table .wide {
+      display: none;
+    }
+    /* 組み替える：見出しの行は、目には見せず、読み上げに残す。 */
+    .stack thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .stack :is(table, tbody) {
+      display: block;
+    }
+    .stack tbody tr {
+      display: grid;
+      grid-template-columns: fit-content(9em) minmax(0, 1fr);
+      gap: 4px 14px;
+      padding: 14px;
+      border-bottom: 1px solid var(--color-rule);
+    }
+    .stack tbody tr:last-child {
+      border-bottom: 0;
+    }
+    .stack tbody tr > :is(th, td) {
+      display: grid;
+      grid-column: 1 / -1;
+      grid-template-columns: subgrid;
+      padding: 0;
+      border: 0;
+      text-align: start;
+    }
+    .stack .label {
+      display: block;
+      padding-top: 2px;
+      word-break: auto-phrase;
+    }
+    /* 見出しの無い値（行の見出し・押せる物）は、幅の全部を使う。 */
+    .stack .value:only-child {
+      grid-column: 1 / -1;
+    }
+    .stack tr[aria-current] {
+      border-left: 4px solid var(--color-ink);
+      padding-left: 10px;
+      background-image: linear-gradient(var(--color-tint), var(--color-tint));
+    }
+    .stack tr[aria-current] > *,
+    .stack tr[aria-current] > :first-child {
+      border: 0;
+      padding: 0;
+      background-image: none;
+    }
+  }
+}

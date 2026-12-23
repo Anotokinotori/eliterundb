@@ -5,6 +5,7 @@ import type { KeyboardEvent } from 'react';
  * Safari は、変換を決めた Enter を、変換が終わったあとのキーとして知らせるので、isComposing だけでは分からない（番号 229 で見る）。
  * キーを自分で受ける部品は、必ずこれを通す。
  */
-export function isComposing(event: KeyboardEvent) {
-  return event.nativeEvent.isComposing || event.keyCode === 229;
+export function isComposing(event: KeyboardEvent | globalThis.KeyboardEvent) {
+  const key = 'nativeEvent' in event ? event.nativeEvent : event;
+  return key.isComposing || key.keyCode === 229;
 }

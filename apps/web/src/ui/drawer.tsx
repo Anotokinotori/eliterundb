@@ -24,7 +24,7 @@ export type DrawerProps = OverlayProps & {
 const Under = createContext<{ open: boolean; size: 's' | 'm' | 'l'; layeredRef: RefObject<boolean> } | null>(null);
 
 /** 右から出る入れ物（UI-DEC-0052・DK-0097）。 */
-export function Drawer({ open, onClose, children, size = 'm', behind: asked = 'close', ...rest }: DrawerProps) {
+export function Drawer({ open, onClose, size = 'm', behind: asked = 'close', ...rest }: DrawerProps) {
   const wide = useWiderThan('md');
   const inside = useContext(InOverlay);
   const behind = asked === 'swap' && (!wide || inside) ? 'close' : asked;
@@ -68,9 +68,9 @@ export function Drawer({ open, onClose, children, size = 'm', behind: asked = 'c
             if (layeredRef.current && behind === 'close') onClose();
           }}
         />
-        <OverlayPopup {...rest} open={open} onClose={onClose} className={cx(styles.right, styles[size])}>
-          <Under value={under}>{children}</Under>
-        </OverlayPopup>
+        <Under value={under}>
+          <OverlayPopup {...rest} open={open} onClose={onClose} className={cx(styles.right, styles[size])} />
+        </Under>
       </Dialog.Portal>
     </Dialog.Root>
   );

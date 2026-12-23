@@ -1,17 +1,25 @@
 // 部品が、名前・つながり・状態を、読み上げに渡しているか。動き（焦点・キー・重なり）は、本物のブラウザで見る（scripts/look.mjs。DK-0089）。
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, test, vi } from 'vitest';
+import { BigWord } from './big-word.tsx';
+import { Board } from './board.tsx';
 import { Button, buttonClass } from './button.tsx';
+import { Callout } from './callout.tsx';
 import { Chip, ChipGroup, OpenChip, RemoveChip, Tag } from './chip.tsx';
 import { DrawerLayer } from './drawer.tsx';
+import { Empty, EmptySlot } from './empty.tsx';
 import { SelectField, TextField } from './field.tsx';
 import { IconButton } from './icon-button.tsx';
 import { EditIcon } from './icons.tsx';
 import { Pending, Picture, Skeleton } from './image.tsx';
 import { Popover } from './popover.tsx';
 import { UiProvider } from './provider.tsx';
+import { Section } from './section.tsx';
 import { arrange, Segmented } from './segmented.tsx';
+import { Steps } from './steps.tsx';
+import { Table } from './table.tsx';
 import { Tabs } from './tabs.tsx';
+import { Time, TimeDiff } from './time.tsx';
 import { Checkbox, Switch } from './toggle.tsx';
 
 const render = (node: React.ReactNode) => renderToStaticMarkup(<UiProvider>{node}</UiProvider>);
@@ -186,4 +194,90 @@ test('仮の表示は、読み上げに、読み込み中だと1回だけ伝え�
   );
   expect(done).toContain('本物');
   expect(done).not.toContain('読み込み中');
+});
+
+test('待っているボタンは、押せないことを伝えるが、焦点を受けたままにする', () => {
+  const html = render(<Button pending>送る</Button>);
+  expect(html).toContain('aria-disabled="true"');
+  expect(html).not.toMatch(/\sdisabled/);
+  expect(html).toMatch(/>送る<\/button>$/);
+  expect(render(<Button>送る</Button>)).not.toContain('aria-disabled');
+});
+
+test('残る知らせは、渡したものだけを出す', () => {
+  expect(render(<Callout title="題" />)).not.toContain('<button');
+  expect(render(<Callout title="題" />)).not.toContain('<svg');
+  const html = render(
+    <Callout tone="fix" title="差し戻しの理由" action={<Button>直す</Button>} onClose={none}>
+      動画を差し替えてください
+    </Callout>,
+  );
+  expect(html).toMatch(/<svg[^>]*aria-hidden="true"/);
+  expect(html.match(/<button/g)).toHaveLength(2);
+  expect(html).toContain('aria-label="閉じる"');
+});
+
+test('手順は、順番と、いまの段階と、済んだ段階を伝える', () => {
+  const html = render(<Steps label="記録の申請" steps={['記録', '編成', '確認']} at={1} onBack={none} />);
+  expect(html).toContain('<ol aria-label="記録の申請"');
+  expect(html.match(/aria-current="step"/g)).toHaveLength(1);
+  expect(html).toMatch(/aria-current="step"[^>]*>.*02.*編成/);
+  expect(html.match(/済み/g)).toHaveLength(1);
+  expect(html).toContain('aria-label="記録に戻る"');
+  expect(render(<Steps label="記録の申請" steps={['記録', '編成', '確認']} at={0} onBack={none} />)).not.toContain('<button');
+});
+
+test('空の枠は読み上げず、空の文は読み上げる', () => {
+  expect(render(<EmptySlot />)).toContain('aria-hidden="true"');
+  expect(render(<Empty>まだありません</Empty>)).toMatch(/<p>まだありません<\/p>/);
+});
+
+test('表は、並べ方によらず、見出しと値のつながりを持つ', () => {
+  const columns = [
+    { key: 'id', head: '分類', rowHead: true, cell: (row: string) => row },
+    { key: 'text', head: '中身', cell: () => '文' },
+    { key: 'act', head: 'できること', quiet: true, cell: () => '押す' },
+  ];
+  for (const narrow of ['scroll', 'stack'] as const) {
+    const html = render(<Table label="分け方" columns={columns} rows={['A', 'B']} rowKey={(row) => row} narrow={narrow} marked={(row) => row === 'B'} />);
+    expect(html).toContain('<table role="table" aria-label="分け方">');
+    expect(html.match(/<th role="columnheader" scope="col"/g)).toHaveLength(3);
+    expect(html.match(/<th role="rowheader" scope="row"/g)).toHaveLength(2);
+    expect(html.match(/<td role="cell"/g)).toHaveLength(4);
+    // 値の横に添える見出しは、目で見るだけのもの（読み上げは、列の見出しのほうで伝える）。
+    expect(html.match(/<span aria-hidden="true"[^>]*>中身<\/span>/g)).toHaveLength(2);
+    expect(html).not.toMatch(/<span aria-hidden="true"[^>]*>(分類|できること)/);
+    expect(html.match(/<tr role="row" aria-current="true">/g)).toHaveLength(1);
+  }
+});
+
+test('節は、見出しの名前を持ち、見出しの段を選べる', () => {
+  const html = render(
+    <Section title="記録" note="補助">
+      <Section title="中の節" level={3}>
+        中身
+      </Section>
+    </Section>,
+  );
+  const [outer, inner] = [...html.matchAll(/<section aria-labelledby="([^"]+)"/g)].map((m) => m[1]);
+  expect(html).toMatch(new RegExp(`<h2 id="${outer}"[^>]*>記録</h2>`));
+  expect(html).toMatch(new RegExp(`<h3 id="${inner}"[^>]*>中の節</h3>`));
+});
+
+test('タイムは、見せる字と、読み上げる文を分ける', () => {
+  const words = (html: string) => [html.replace(/<span class="sr-only.*$/, '').replace(/<[^>]+>/g, ''), html.match(/<span class="sr-only[^>]*>([^<]*)</)?.[1]];
+  expect(words(render(<Time ms={1_902_080} digits={2} />))).toEqual(['31:42.08', '31分42秒08']);
+  expect(words(render(<Time ms={null} />))).toEqual(['—', 'なし']);
+  expect(words(render(<TimeDiff ms={1_902_080} from={1_947_400} />))).toEqual(['−0:45', 'マイナス45秒']);
+  expect(render(<Time ms={0} />)).toMatch(/<span aria-hidden="true">0:00/);
+});
+
+test('大きな英字は読み上げず、画面の名前を見出しにする', () => {
+  const html = render(<BigWord word="WISHES" title="祈願" />);
+  expect(html).toContain('<h1 class="sr-only">祈願</h1>');
+  expect(html).toMatch(/<div aria-hidden="true"[^>]*><span[^>]*>WISHES<\/span><\/div>/);
+});
+
+test('板は、名前のある区画になる', () => {
+  expect(render(<Board label="計測">中身</Board>)).toMatch(/^<section aria-label="計測"/);
 });

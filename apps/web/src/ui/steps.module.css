@@ -1,0 +1,115 @@
+/* 手順の進み具合（UI-DEC-0043。DK-0103）。置いた所の幅で、戻るボタンの形を替える（画面の幅では替えない。地図の上の細い板にも置くため）。 */
+@layer components {
+  .steps {
+    --dot: 20px;
+    width: 100%;
+    container-type: inline-size;
+  }
+  .row {
+    display: flex;
+    justify-content: center;
+  }
+  /* 戻るボタンの分を、いつも左右に空けておく。段階が替わっても、丸の位置が動かない。 */
+  .backs {
+    position: relative;
+    padding-inline: 40px;
+  }
+  .back {
+    position: absolute;
+    top: calc(var(--text-lead) + 6px + (var(--dot) - var(--spacing-control-s)) / 2); /* 丸の高さにそろえる */
+    left: -8px;
+    padding-inline: 8px;
+  }
+  .back .name {
+    display: none;
+  }
+  @container (width >= 40rem) {
+    .backs {
+      padding-inline: 128px;
+    }
+    .back {
+      left: 0;
+      max-width: 128px;
+    }
+    .back .name {
+      display: inline;
+    }
+  }
+
+  .list {
+    display: flex;
+    flex: 1;
+    max-width: 520px;
+  }
+  .step {
+    position: relative;
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding-inline: 4px;
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+    text-align: center;
+    text-wrap: balance;
+  }
+  .step > :first-child {
+    font-size: var(--text-lead);
+    line-height: var(--leading-solid);
+  }
+  .step > :last-child {
+    max-width: 100%;
+    word-break: auto-phrase;
+    overflow-wrap: anywhere;
+  }
+  /* 済み・いま・まだ は、丸の形でも分かる：✓・大きい丸・白抜き。 */
+  .dot {
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: var(--dot);
+    height: var(--dot);
+    border: 2px solid var(--color-edge);
+    border-radius: var(--radius-full);
+    background-color: var(--color-sheet);
+  }
+  /* 前の丸との間の線。 */
+  .step + .step::before {
+    content: '';
+    position: absolute;
+    top: calc(var(--text-lead) + 6px + var(--dot) / 2 - 1px);
+    right: calc(50% + var(--dot) / 2);
+    width: calc(100% - var(--dot));
+    height: 2px;
+    background-color: var(--color-edge);
+  }
+  .done {
+    color: var(--color-ink-soft);
+  }
+  .now {
+    color: var(--color-ink);
+    font-weight: var(--font-weight-black);
+  }
+  .done > .dot {
+    border-color: var(--color-ink);
+  }
+  .now > .dot {
+    border-color: var(--color-ink);
+    background-color: var(--color-ink);
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+  .done + .step::before {
+    background-color: var(--color-ink);
+  }
+  @media (forced-colors: active) {
+    .step + .step::before,
+    .now > .dot {
+      background-color: CanvasText;
+    }
+  }
+}
