@@ -24,19 +24,22 @@
   // Durable Object（SQLite）。USER：利用者ごとの入れ物（1人に、1つ。DK-0009・DK-0056）。CUTS：切ったもの・消したものの記録
   // （DK-0083）と、共有のデータが前の時点に戻ったことに気づくための印（DK-0090）。1つだけで、共有のデータを前の時点に戻しても、
   // 一緒には戻らない。BACKUPS：週ごとの写し（1つだけ。共有のデータが失われても・別のデータベースにつなぎ替えても、残る。DK-0084）。
-  // この Worker を消すと、どれも、中身ごと消える。
+  // この Worker を消すと、どれも、中身ごと消える。CATALOG：ゲームの表の取得元を見に行く（1つだけ。DK-0101）。計算の時間のためだけに、
+  // 入れ物にする（中身は、置かない）。
   "durable_objects": {
     "bindings": [
       { "name": "USER", "class_name": "UserStore" },
       { "name": "CUTS", "class_name": "CutLog" },
-      { "name": "BACKUPS", "class_name": "BackupStore" }
+      { "name": "BACKUPS", "class_name": "BackupStore" },
+      { "name": "CATALOG", "class_name": "CatalogWatch" }
     ]
   },
   // Durable Object のクラスを、足す・名前を変える・消す、の記録。載せた先に、順番に当たる。済んだ行は、書き換えない。
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["UserStore"] },
     { "tag": "v2", "new_sqlite_classes": ["CutLog"] },
-    { "tag": "v3", "new_sqlite_classes": ["BackupStore"] }
+    { "tag": "v3", "new_sqlite_classes": ["BackupStore"] },
+    { "tag": "v4", "new_sqlite_classes": ["CatalogWatch"] }
   ],
   // 時刻で動く処理（src/scheduled.ts。DK-0082）：1時間ごと（UTC。毎時 0 分を避ける）。退会の予約の期限などを、見に行く。
   // やめるときは、この欄を消さずに、crons を空の並びにする（欄が無いと、載せた先に、前の予定が残る）。

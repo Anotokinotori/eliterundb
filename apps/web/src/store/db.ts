@@ -1,4 +1,4 @@
-// 端末の保存（IndexedDB。Dexie。DK-0005）の、同期の部分の表（DK-0057）。
+// 端末の保存（IndexedDB。Dexie。DK-0005）の、同期の部分の表（DK-0057）と、ゲームの中のものの表の覚え（DK-0099）。
 //
 // 1件は、`@eliterundb/sync` の `DeviceItem` を、そのまま1行に置く。それに、索引のための印を2つ足す。
 // - `unsent`：送るもの（`dirty`）がある行にだけ、1。送りを作るときは、この印の行だけを読む。
@@ -55,6 +55,21 @@ export interface LinkRow {
 
 /** 同期を選んだことの覚えの行の名前。 */
 export const LINK = 'link';
+
+/**
+ * ゲームの中のものの表の、サーバーが答えた分の覚えの行（1行だけ。DK-0099。sync/catalog.ts）。消えても、取り直せる（本人のデータではない）。
+ * - `at`：サーバーに聞いた時刻。
+ * - `version`・`entries`：サーバーの答えのまま（行の形は、引くときに確かめる）。
+ */
+export interface CatalogRow {
+  readonly name: 'catalog';
+  readonly at: number;
+  readonly version: string;
+  readonly entries: readonly unknown[];
+}
+
+/** ゲームの中のものの表の覚えの行の名前。 */
+export const CATALOG = 'catalog';
 
 /**
  * ごみ箱・退避・知らせの行。`DeviceEffect` から `type` を外し（表で分かる）、入れた時刻 `at`（ミリ秒）を足す。
@@ -172,6 +187,7 @@ export class LocalDb extends Dexie {
   declare readonly ledger: EntityTable<LedgerRow, 'name'>;
   declare readonly state: EntityTable<StateRow, 'name'>;
   declare readonly link: EntityTable<LinkRow, 'name'>;
+  declare readonly catalog: EntityTable<CatalogRow, 'name'>;
   declare readonly trash: EntityTable<TrashRow, 'n'>;
   declare readonly stash: EntityTable<StashRow, 'n'>;
   declare readonly notices: EntityTable<NoticeRow, 'n'>;
@@ -221,6 +237,8 @@ export class LocalDb extends Dexie {
     });
     // 版 4：同期を選んだことの覚えの表を足した（前からある表と、中身は、そのまま。DK-0078）。
     this.version(4).stores({ link: 'name' });
+    // 版 5：ゲームの中のものの表の覚えの表を足した（前からある表と、中身は、そのまま。DK-0099）。
+    this.version(5).stores({ catalog: 'name' });
     // ほかのタブが、この保存の版を上げる・この保存を消す、と知らされたら、閉じて、自動では、開き直さない（DK-0061）。
     // Dexie の既定は、閉じたあと、次の呼び出しで、開き直す（古い版のコードのまま、新しい版の保存を、読み書きする。
     // 消されたあとなら、空の保存を、作り直す）。false を返して、その既定を止める。このあと、このタブの読み書きは、失敗する。
@@ -255,7 +273,7 @@ export class LocalDb extends Dexie {
 }
 
 /**
- * この端末の保存を、丸ごと消す（1件・台帳・ごみ箱・退避・知らせ・回す仕掛けの覚え・同期を選んだことの覚え。DK-0061）。
+ * この端末の保存を、丸ごと消す（1件・台帳・ごみ箱・退避・知らせ・回す仕掛けの覚え・同期を選んだことの覚え・ゲームの中のものの表の覚え。DK-0061）。
  * サーバーの写しには、触らない。
  * - 端末の中身は、本人の正本（消すと、まだ届いていない変更も、同期していない人のデータも、戻らない）。呼ぶのは、本人が、
  *   この端末の中身を消す、と選んだときだけ（同期のつなぎの `erase`。DK-0078）。端末を外す・外された・ログアウトした、では、呼ばない。

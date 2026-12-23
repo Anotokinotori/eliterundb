@@ -397,7 +397,7 @@ describe('止める切り替え（DK-0065）', () => {
     expect(await (await call('/api/plain', {})).json()).toStrictEqual({ ran: true });
   });
 
-  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、maintenance の36（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
+  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、maintenance の42（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
     const declared = api.routes.flatMap((route) => {
       const found = entryOf(route.handler);
       return found === undefined ? [] : [{ route: `${route.method} ${route.path}`, open: found.open }];
@@ -430,6 +430,12 @@ describe('止める切り替え（DK-0065）', () => {
       // 退会の予約の一覧と、取り消し（DK-0082）も、同じ。本人の、退会の道は、名乗らない（止めているあいだは、消さずに、ずらす）。
       'GET /api/admin/withdrawals maintenance',
       'POST /api/admin/withdrawals/cancel maintenance',
+      'GET /api/admin/catalog maintenance',
+      'POST /api/admin/catalog/approve maintenance',
+      'POST /api/admin/catalog/decline maintenance',
+      'POST /api/admin/catalog/withdraw maintenance',
+      'POST /api/admin/catalog/cost maintenance',
+      'POST /api/admin/catalog/check maintenance',
       'GET /api/admin/log maintenance',
       // 共有のデータを、前の時点に戻す道（DK-0083・DK-0091・DK-0092）。支度・当て直す・写しから戻すのは、サイトを止めているあいだだけ、使える。
       'POST /api/admin/recovery/look maintenance',
@@ -449,8 +455,8 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/admin/sync/copy/look maintenance',
       'POST /api/admin/sync/copy/restore maintenance',
     ]);
-    // あとでよい、と名乗る道（later。DK-0067）は、今は、無い（足したら、ここで見える。残す機能の道が、誤って名乗らないように）。
-    expect(api.routes.filter((route) => entryOf(route.handler)?.later === true).map((route) => `${route.method} ${route.path}`)).toStrictEqual([]);
+    // あとでよい、と名乗る道（later。DK-0067）は、ゲームの表だけ（画面は、覚えている表で動く。DK-0099。足したら、ここで見える。残す機能の道が、誤って名乗らないように）。
+    expect(api.routes.filter((route) => entryOf(route.handler)?.later === true).map((route) => `${route.method} ${route.path}`)).toStrictEqual(['GET /api/catalog']);
   });
 
   test('道ごとの、通す相手（who。DK-0070・DK-0072）は、決めたとおり（足したら・変えたら、ここで見える）', () => {
@@ -466,6 +472,8 @@ describe('止める切り替え（DK-0065）', () => {
       // 退会の予約を、置く・取り消す（DK-0082）のは、ログインしている人（入室の前でも・止められていても・予約があっても）。
       'POST /api/withdrawal/request signed-in',
       'POST /api/withdrawal/cancel signed-in',
+      // 覚えている表の、足りない分（DK-0099）。関所の形が open なら、ログインの前の人にも。
+      'GET /api/catalog reader',
       'POST /api/login/key anyone',
       'POST /api/login/discord anyone',
       'GET /api/login/discord/callback anyone',
@@ -489,6 +497,12 @@ describe('止める切り替え（DK-0065）', () => {
       // 退会の予約の一覧と、取り消し（DK-0082）。
       'GET /api/admin/withdrawals admin',
       'POST /api/admin/withdrawals/cancel admin',
+      'GET /api/admin/catalog admin',
+      'POST /api/admin/catalog/approve admin',
+      'POST /api/admin/catalog/decline admin',
+      'POST /api/admin/catalog/withdraw admin',
+      'POST /api/admin/catalog/cost admin',
+      'POST /api/admin/catalog/check admin',
       'GET /api/admin/log admin',
       // 共有のデータを、前の時点に戻す道（DK-0083・DK-0091・DK-0092）。写しの中身は、返さない。
       'POST /api/admin/recovery/look admin',
@@ -529,7 +543,7 @@ describe('止める切り替え（DK-0065）', () => {
       expect(found.who === 'admin' || found.who === 'admin-login', name).toBe(under);
       if (under) seen++;
     }
-    expect(seen).toBe(31);
+    expect(seen).toBe(37);
   });
 
   test('ほかのサイトから移ってくる、と名乗る道（from。DK-0071）は、Discord からの戻りの道だけ（足したら、ここで見える）', () => {

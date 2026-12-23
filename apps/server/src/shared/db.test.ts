@@ -680,17 +680,22 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
     ],
     [`CREATE TABLE withdrawals (account_id TEXT NOT NULL PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE, requested_at INTEGER NOT NULL, due_at INTEGER NOT NULL, erasing_at INTEGER) STRICT`],
     [`CREATE TABLE pulse (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL, back_to INTEGER, back_at INTEGER) STRICT`],
+    [
+      `CREATE TABLE catalog_entries (kind TEXT NOT NULL, key TEXT NOT NULL, entry TEXT, found TEXT, found_at INTEGER, declined_at INTEGER, PRIMARY KEY (kind, key)) STRICT`,
+      `CREATE TABLE catalog_state (id INTEGER PRIMARY KEY CHECK (id = 1), checked_at INTEGER, failure TEXT, failed_at INTEGER, missing TEXT, unreadable TEXT) STRICT`,
+      `ALTER TABLE admin_log ADD COLUMN subject TEXT`,
+    ],
   ];
 
   test('済んだ直しは、書き換えない（一覧が、写しと、同じ）', () => {
     expect(MIGRATIONS).toStrictEqual(APPLIED);
   });
 
-  test('どの表も、週ごとの写しに、入れるか・入れないかが、書いてある（SHARED_TABLES。DK-0084）。入れないのは、ログインの行と、その確かめと、戻ったことに気づくための印だけ', async () => {
+  test('どの表も、週ごとの写しに、入れるか・入れないかが、書いてある（SHARED_TABLES。DK-0084）。入れないのは、ログインの行と、その確かめと、戻ったことに気づくための印と、ゲームの表の取得元の様子だけ', async () => {
     await migrate(db, MIGRATIONS);
     // 表を足したら、SHARED_TABLES に書く。`take` なら、recovery/backup-rebuild.test.ts に、行も足す。
     expect(Object.keys(SHARED_TABLES).sort()).toStrictEqual(await tables());
-    expect(Object.entries(SHARED_TABLES).filter(([, how]) => how === 'skip').map(([name]) => name)).toStrictEqual(['sessions', 'admin_checks', 'pulse']);
+    expect(Object.entries(SHARED_TABLES).filter(([, how]) => how === 'skip').map(([name]) => name)).toStrictEqual(['sessions', 'admin_checks', 'pulse', 'catalog_state']);
     // 写しに入れる表を指す・入れない表を指す、の両方を見る：入れない表を指す表は、入れない（組み直すとき、指す先が無い）。
     for (const [name, how] of Object.entries(SHARED_TABLES)) {
       const { results } = await db.prepare(`SELECT "table" AS target FROM pragma_foreign_key_list(?)`).bind(name).all<{ target: string }>();

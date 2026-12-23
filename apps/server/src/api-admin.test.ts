@@ -124,7 +124,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** 管理の道の全部（方法・道・本文）。パスキーの確かめの3つと、管理の操作の23（相手の入れ物に届く6つの、通ったあとは、api-admin-copies.test.ts）。 */
+/** 管理の道の全部（方法・道・本文）。パスキーの確かめの3つと、管理の操作の32（相手の入れ物に届く6つの、通ったあとは、api-admin-copies.test.ts）。 */
 const CHECK_ROUTES: readonly (readonly [string, string, unknown])[] = [
   ['POST', '/api/admin/passkey/challenge', undefined],
   ['POST', '/api/admin/passkey/verify', { id: 'x', clientDataJSON: 'x', authenticatorData: 'x', signature: 'x' }],
@@ -145,6 +145,12 @@ const OPERATION_ROUTES: readonly (readonly [string, string, unknown])[] = [
   ['POST', '/api/admin/accounts/sign-out', { accountId: 'acc-member' }],
   ['GET', '/api/admin/withdrawals', undefined],
   ['POST', '/api/admin/withdrawals/cancel', { accountId: 'acc-member' }],
+  ['GET', '/api/admin/catalog', undefined],
+  ['POST', '/api/admin/catalog/approve', { kind: 'weapon', key: '11999', foundAt: 1, cost: null }],
+  ['POST', '/api/admin/catalog/decline', { kind: 'weapon', key: '11999', foundAt: 1 }],
+  ['POST', '/api/admin/catalog/withdraw', { kind: 'weapon', key: '11999' }],
+  ['POST', '/api/admin/catalog/cost', { kind: 'character', key: '10000089', cost: 'standard5' }],
+  ['POST', '/api/admin/catalog/check', undefined],
   ['GET', '/api/admin/log', undefined],
   ['POST', '/api/admin/recovery/look', {}],
   ['POST', '/api/admin/recovery/prepare', { to: 1 }],
@@ -576,9 +582,9 @@ describe('措置の道と、履歴の道（/api/admin/suspensions・accounts/sig
     expect(await json(await get('/api/session', env, tokens.member))).toStrictEqual({ id: 'acc-member', admitted: true, suspended: false, withdrawing: null });
     expect(await json(await get('/api/admin/log', env, tokens.admin))).toStrictEqual({
       entries: [
-        { id: expect.any(Number), at: expect.any(Number), actor: 'acc-admin', action: 'lift', accountId: null, discordId: MEMBER_ID, endsAt: null },
-        { id: expect.any(Number), at: expect.any(Number), actor: 'acc-admin', action: 'suspend', accountId: null, discordId: '300000000000000008', endsAt: null },
-        { id: expect.any(Number), at: expect.any(Number), actor: 'acc-admin', action: 'suspend', accountId: null, discordId: MEMBER_ID, endsAt: until },
+        { id: expect.any(Number), at: expect.any(Number), actor: 'acc-admin', action: 'lift', accountId: null, discordId: MEMBER_ID, endsAt: null, subject: null },
+        { id: expect.any(Number), at: expect.any(Number), actor: 'acc-admin', action: 'suspend', accountId: null, discordId: '300000000000000008', endsAt: null, subject: null },
+        { id: expect.any(Number), at: expect.any(Number), actor: 'acc-admin', action: 'suspend', accountId: null, discordId: MEMBER_ID, endsAt: until, subject: null },
       ],
       total: 3,
     });
@@ -844,7 +850,7 @@ test('画面の窓口に見える型：管理の道の答え（断りは、型�
   expectTypeOf<Json<typeof client.api.admin.suspensions.remove.$post>>().toEqualTypeOf<{ lifted: boolean }>();
   expectTypeOf<Json<(typeof client.api.admin.accounts)['sign-out']['$post']>>().toEqualTypeOf<{ signedOut: boolean }>();
   expectTypeOf<Json<typeof client.api.admin.log.$get>>().toEqualTypeOf<{
-    readonly entries: readonly { readonly id: number; readonly at: number; readonly actor: string; readonly action: string; readonly accountId: string | null; readonly discordId: string | null; readonly endsAt: number | null }[];
+    readonly entries: readonly { readonly id: number; readonly at: number; readonly actor: string; readonly action: string; readonly accountId: string | null; readonly discordId: string | null; readonly endsAt: number | null; readonly subject: string | null }[];
     readonly total: number;
   }>();
 });

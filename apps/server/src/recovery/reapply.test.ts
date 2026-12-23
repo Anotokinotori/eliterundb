@@ -224,8 +224,8 @@ describe('当てないとき・落ちたとき', () => {
     await account('a', 1);
     await mustNote(env, [cut('withdraw', 'a', NOW - 5, NOW)]);
     // 退会の予約の表（版 5）が、まだ無い版に戻す。
-    expect(MIGRATIONS.length).toBe(6);
-    await db.batch([db.prepare(`DROP TABLE withdrawals`), db.prepare(`DROP TABLE pulse`), db.prepare(`DELETE FROM schema_versions WHERE version >= 5`)]);
+    expect(MIGRATIONS.length).toBe(7);
+    await db.batch([db.prepare(`DROP TABLE withdrawals`), db.prepare(`DROP TABLE pulse`), db.prepare(`DROP TABLE catalog_entries`), db.prepare(`DROP TABLE catalog_state`), db.prepare(`ALTER TABLE admin_log DROP COLUMN subject`), db.prepare(`DELETE FROM schema_versions WHERE version >= 5`)]);
     expect((await apply({ ...HALTED, DB }, NOW))?.changed).toStrictEqual(changed({ withdraw: 1 }));
     expect(sent.findIndex((sql) => sql.startsWith('CREATE TABLE withdrawals'))).toBeLessThan(sent.findIndex((sql) => sql.startsWith('INSERT INTO withdrawals')));
     expect(await leaving()).toStrictEqual([['a', NOW - 5, LATER, null]]);

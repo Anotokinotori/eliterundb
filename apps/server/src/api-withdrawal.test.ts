@@ -6,6 +6,7 @@ import { hc, type InferResponseType } from 'hono/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 import { cancellingHalted, WITHDRAW_WAIT_MS } from './account/withdrawal.ts';
 import { api, type Bindings } from './api.ts';
+import { QUIET_WATCH } from './catalog/fake-source.ts';
 import { entryOf } from './entry.ts';
 import { haltedAs, haltOf } from './halt.ts';
 import { API_HEADERS } from './headers.ts';
@@ -49,6 +50,7 @@ function watching(rest: Bindings = {}) {
     USER: workerEnv.USER,
     CUTS: workerEnv.CUTS,
     BACKUPS: workerEnv.BACKUPS,
+    ...QUIET_WATCH,
     SESSION_EPOCH: EPOCH,
     ADMIN_DISCORD_ID: ADMIN_ID,
     ADMIN_PASSKEYS: FAKE_PASSKEYS,

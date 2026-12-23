@@ -68,7 +68,7 @@ export const MIGRATIONS: readonly Migration[] = [
   // - admin_log：管理の操作1つに、1行。入れるだけ（行を消す文は、無い。書き換えるのは、保存期間の過ぎた行の `discord_id` を、空にするときだけ。
   //   admin/log.ts の `forgetNumbers`）。`actor` は、操作した管理者の、アカウントの番号。
   //   `action` は、操作の名前（admin/log.ts の `ADMIN_ACTIONS`）。相手は、アカウントの番号（`account_id`）か、Discord の番号
-  //   （`discord_id`）の、どちらか。相手の無い操作（`recovery-apply`・`recovery-restore`。DK-0083・DK-0091）では、どちらも、NULL。`ends_at` は、止めたときの期限（ほかの操作では、NULL）。
+  //   （`discord_id`）の、どちらか。相手の無い操作（`recovery-apply`・`recovery-restore`。DK-0083・DK-0091）と、ゲームの表の操作（版 7 の `subject`）では、どちらも、NULL。`ends_at` は、止めたときの期限（ほかの操作では、NULL）。
   [
     `CREATE TABLE suspensions (discord_id TEXT NOT NULL PRIMARY KEY, suspended_at INTEGER NOT NULL, ends_at INTEGER) STRICT`,
     `CREATE TABLE admin_log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, account_id TEXT, discord_id TEXT, ends_at INTEGER) STRICT`,
@@ -81,6 +81,17 @@ export const MIGRATIONS: readonly Migration[] = [
   // - pulse：1行だけ。`at` は、時刻で動く処理が、1時間ごとに進める時刻。`back_to`・`back_at` は、この共有のデータを、最後に、前の時点に
   //   戻したときの、戻した先と、戻した時刻（戻したことが無ければ、どちらも NULL）。
   [`CREATE TABLE pulse (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL, back_to INTEGER, back_at INTEGER) STRICT`],
+  // 版 7：ゲームの中のもの（キャラ・武器・聖遺物のセット）の表の、はじめの表に重ねる分（DK-0099・DK-0101）。
+  // - catalog_entries：もの1つに、1行（`kind` は種類、`key` は名前）。置くのは、はじめの表と違うものだけ。`entry` は、承認した中身（JSON。
+  //   無ければ、NULL）。`found` は、取得元で見つけた、承認した中身と違う中身（JSON。無ければ、NULL）と、`found_at` は、見つけた時刻。
+  //   `declined_at` は、`found` を断った時刻（断っていなければ、NULL）。
+  // - catalog_state：1行だけ。取得元の様子（catalog/watch.ts）。
+  // - admin_log の `subject`：表の操作の、相手（種類と、名前と、選んだ分け）。ほかの操作では、NULL。
+  [
+    `CREATE TABLE catalog_entries (kind TEXT NOT NULL, key TEXT NOT NULL, entry TEXT, found TEXT, found_at INTEGER, declined_at INTEGER, PRIMARY KEY (kind, key)) STRICT`,
+    `CREATE TABLE catalog_state (id INTEGER PRIMARY KEY CHECK (id = 1), checked_at INTEGER, failure TEXT, failed_at INTEGER, missing TEXT, unreadable TEXT) STRICT`,
+    `ALTER TABLE admin_log ADD COLUMN subject TEXT`,
+  ],
 ];
 
 /**
@@ -89,6 +100,7 @@ export const MIGRATIONS: readonly Migration[] = [
  * - `sessions`・`admin_checks` は、入れない：戻したあとの当て直し（recovery/reapply.ts）が、ログインの行を、全部消す。
  *   全員が、ログインし直す。
  * - `pulse` は、入れない：写しから戻す所（recovery/rebuild.ts）が、戻した時刻で、書き直す。
+ * - `catalog_state` は、入れない：次に取得元を見たときに、書き直す。
  */
 export const SHARED_TABLES: Readonly<Record<string, 'take' | 'skip'>> = {
   schema_versions: 'take',
@@ -101,6 +113,8 @@ export const SHARED_TABLES: Readonly<Record<string, 'take' | 'skip'>> = {
   admin_log: 'take',
   withdrawals: 'take',
   pulse: 'skip',
+  catalog_entries: 'take',
+  catalog_state: 'skip',
 };
 
 /**
@@ -113,8 +127,9 @@ export const SHARED_COLUMNS: Readonly<Record<string, Readonly<Record<string, num
   applications: { account_id: 2, discord_name: 2, applied_at: 2 },
   invitations: { discord_id: 3, invited_at: 3 },
   suspensions: { discord_id: 4, suspended_at: 4, ends_at: 4 },
-  admin_log: { id: 4, at: 4, actor: 4, action: 4, account_id: 4, discord_id: 4, ends_at: 4 },
+  admin_log: { id: 4, at: 4, actor: 4, action: 4, account_id: 4, discord_id: 4, ends_at: 4, subject: 7 },
   withdrawals: { account_id: 5, requested_at: 5, due_at: 5, erasing_at: 5 },
+  catalog_entries: { kind: 7, key: 7, entry: 7, found: 7, found_at: 7, declined_at: 7 },
 };
 
 /** 版の表を作る文と、当てた版を書く文（写しから戻す所〔recovery/rebuild.ts〕も使う）。 */

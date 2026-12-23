@@ -8,16 +8,20 @@
 //   続けて送られる要求の上限・数える）。
 //   本文のある道は、次に `body`（本文を、そのまま、利用者ごとの入れ物へ渡す道は、`rawBody`）。断りは、決まった形で返す（DK-0064）。
 import { ENTRANCE, loginReturn, REFUSALS } from '@eliterundb/api-contract';
+import { catalogKindSchema, COST_CLASSES } from '@eliterundb/domain';
 import { deviceNameSchema, type SyncRequest, type SyncResponse } from '@eliterundb/sync';
 import { Hono, type TypedResponse } from 'hono';
 import { z } from 'zod';
 import { cancelWithdrawal, requestWithdrawal } from './account/withdrawal.ts';
 import { grant, invite, listApplications, listInvitations, listMembers, refuse, revoke, uninvite } from './admin/admission.ts';
+import { approveFound, declineFound, reviewCatalog, setCost, withdrawEntry } from './admin/catalog.ts';
 import { eraseCopyOf, holdSyncOf, keepCopyOf, listDevicesOf, lookAtCopyOf, releaseSyncOf, rewindCopyOf, unlinkDeviceOf } from './admin/copies.ts';
 import { listLog } from './admin/log.ts';
 import { lift, listSuspensions, signOut, suspend } from './admin/measures.ts';
 import { cancelWithdrawalOf, listWithdrawals } from './admin/withdrawals.ts';
 import { body, rawBody } from './body.ts';
+import { approvedCatalog } from './catalog/entries.ts';
+import { type CatalogBindings, checkNow } from './catalog/watch.ts';
 import { entry, type EntryBindings, passedEntry } from './entry.ts';
 import { haltOf } from './halt.ts';
 import { ADMIN_CHALLENGE_MS, adminState, beginCheck, endCheck, finishCheck } from './login/admin.ts';
@@ -40,7 +44,8 @@ export type Bindings = EntryBindings &
   DiscordBindings &
   UserBindings &
   CutBindings &
-  BackupBindings & {
+  BackupBindings &
+  CatalogBindings & {
   /** 載せた版の番号（Git のコミット。40桁）。載せる道具が渡す。手元と試験では、無い。 */
   COMMIT?: string;
 };
@@ -87,6 +92,15 @@ const APPLY_BODY = z.object({ anyway: z.boolean().optional() });
 const RESTORE_BODY = z.object({ takenAt: TIME, anyway: z.boolean().optional() });
 /** 相手の写しを、前の時点に戻す道（DK-0094）の本文。`to`：戻す先の時刻。`undo`：前の復元の番号（その、戻す前へ、戻る）。どちらか1つ。 */
 const COPY_RESTORE_BODY = z.union([z.strictObject({ accountId: ACCOUNT_BODY.shape.accountId, to: TIME }), z.strictObject({ accountId: ACCOUNT_BODY.shape.accountId, undo: TIME })]);
+
+/** ゲームの表のものを、1つ指す（種類と、名前）。 */
+const ITEM = { kind: catalogKindSchema, key: z.string().min(1).max(64) };
+const ITEM_BODY = z.object(ITEM);
+/** 見つけた中身を断る本文。`foundAt`：見たときの、見つけた時刻。 */
+const FOUND_BODY = z.object({ ...ITEM, foundAt: TIME });
+/** 見つけた中身を承認する本文。`cost`：金数の分け（選ばないものは、null と書く。欄を省いた本文は、受けない）。 */
+const APPROVE_BODY = z.object({ ...ITEM, foundAt: TIME, cost: z.enum(COST_CLASSES).nullable() });
+const COST_BODY = z.object({ ...ITEM, cost: z.enum(COST_CLASSES) });
 
 /**
  * 同期の受け口の、本文の上限（バイト）。入れ物が受ける1件の上限（user/sync-store.ts の `SYNC_QUOTA.itemBytes`）の、2 倍（試験が、比べる）。
@@ -171,6 +185,9 @@ export const api = new Hono<{ Bindings: Bindings }>()
     return c.json({ withdrawing });
   })
   .post('/withdrawal/cancel', entry({ feature: 'withdrawal', who: 'signed-in', unlimited: true }), async (c) => c.json({ cancelled: await cancelWithdrawal(c.env, await shared.open(c.env), c.var.account, Date.now()) }))
+  // ゲームの中のもの（キャラ・武器・聖遺物のセット）の表の、承認した分と、表の版（DK-0099）。画面は、自分の持つ、はじめの表に重ねる。
+  // 休んでいても・止めていても、画面は、覚えている表で動く（`later`）。
+  .get('/catalog', entry({ feature: 'catalog', who: 'reader', later: true }), async (c) => c.json(await approvedCatalog(await shared.open(c.env))))
   // 入口の鍵を見る（DK-0070・DK-0071）。画面が、鍵を持って来た人を、Discord へ送る前に、鍵が合うかを聞く。
   // 答えは、合うかどうかだけ（合っても・合わなくても、200）。何度、間違えても、止めない（GTM-DEC-0007）。共有のデータは、読まない。
   // 合うと答えても、何も付かない（中を見せるかは、入口の、ログインと入室の確かめが決める）。
@@ -264,6 +281,30 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .post('/admin/withdrawals/cancel', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
     c.json({ cancelled: await cancelWithdrawalOf(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
   )
+  // ゲームの中のもの（キャラ・武器・聖遺物のセット）の表を、管理者が確かめる道（DK-0101。admin/catalog.ts）。
+  // - 一覧：確認待ち・断ったもの・承認したもの・取得元の様子。
+  // - 承認・断る：`foundAt` は、一覧で見た時刻。見たあとに、中身が変わっていれば、何も変えずに false。
+  // - 外す：承認した中身を外す。分けを直す：表にあるものの、金数の分けを替える。
+  // - 今すぐ見に行く：`failure` は、並べなかった訳（並べられたら、null）。
+  .get('/admin/catalog', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await reviewCatalog(await shared.open(c.env), c.var.admin, Date.now())))
+  .post('/admin/catalog/approve', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(APPROVE_BODY, ADMIN_BODY_BYTES), async (c) => {
+    const { foundAt, cost, ...item } = c.req.valid('json');
+    const approved = await approveFound(await shared.open(c.env), c.var.admin, item, foundAt, cost, Date.now());
+    return approved === 'cost' ? (refusal('bad-request') as never) : c.json({ approved });
+  })
+  .post('/admin/catalog/decline', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(FOUND_BODY, ADMIN_BODY_BYTES), async (c) => {
+    const { foundAt, ...item } = c.req.valid('json');
+    return c.json({ declined: await declineFound(await shared.open(c.env), c.var.admin, item, foundAt, Date.now()) });
+  })
+  .post('/admin/catalog/withdraw', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ITEM_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json({ withdrawn: await withdrawEntry(await shared.open(c.env), c.var.admin, c.req.valid('json'), Date.now()) }),
+  )
+  .post('/admin/catalog/cost', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(COST_BODY, ADMIN_BODY_BYTES), async (c) => {
+    const { cost, ...item } = c.req.valid('json');
+    const changed = await setCost(await shared.open(c.env), c.var.admin, item, cost, Date.now());
+    return changed === 'cost' ? (refusal('bad-request') as never) : c.json({ changed });
+  })
+  .post('/admin/catalog/check', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json({ failure: await checkNow(c.env, c.var.admin, Date.now()) }))
   // 管理者の操作の履歴（DK-0075）。新しい順。読むだけ。
   .get('/admin/log', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listLog(await shared.open(c.env), c.var.admin)))
   // 共有のデータを、前の時点に戻す（DK-0083・DK-0084・DK-0090〜DK-0092。順は、決め事の手順。口の中身は、recovery/restore.ts と recovery/reapply.ts）。

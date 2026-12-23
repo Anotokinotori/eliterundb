@@ -55,7 +55,7 @@ function newerCode(name: string, factory: InstanceType<typeof IDBFactory>): Loca
   class Upgraded extends LocalDb {
     constructor() {
       super(name, { indexedDB: factory, IDBKeyRange });
-      this.version(5).stores({ extra: 'k' });
+      this.version(6).stores({ extra: 'k' });
     }
   }
   return new Upgraded();
@@ -139,12 +139,13 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     expect(erase.mock.calls).toEqual([['route', 'none', clock.now()]]);
   });
 
-  it('つながった（online）・画面に出た（visibilitychange で、visible）を、つなぎの wake に、つないである。裏に回った知らせでは、呼ばない', async () => {
+  it('つながった（online）・画面に出た（visibilitychange で、visible）を、つなぎと、ゲームの中のものの表の wake に、つないである。裏に回った知らせでは、呼ばない', async () => {
     const { cloud, tab, advance } = bench();
     const { device, page, frame } = tab();
     expect(await device.sync.connect()).toEqual({ type: 'linked' });
     await advance();
     const wake = vi.spyOn(device.sync, 'wake');
+    const stale = vi.spyOn(device.catalog, 'wake');
     frame.dispatchEvent(new Event('online'));
     expect(wake).toHaveBeenCalledTimes(1);
     page.visibilityState = 'hidden';
@@ -153,6 +154,7 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     page.visibilityState = 'visible';
     page.dispatchEvent(new Event('visibilitychange'));
     expect(wake).toHaveBeenCalledTimes(2);
+    expect(stale).toHaveBeenCalledTimes(2);
     wake.mockRestore();
 
     // ログインが切れて、止まったあと：間が過ぎてから、つながると、始め直す。
@@ -166,6 +168,30 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     frame.dispatchEvent(new Event('online'));
     await advance();
     expect(device.sync.status().sync).toMatchObject({ state: 'ready' });
+  });
+
+  it('ゲームの中のものの表は、同期を選んでいなくても、open すれば、取りに行く。閉じたあとは、要求を出さない', async () => {
+    const { cloud, tab, advance } = bench();
+    const asked: string[] = [];
+    const client = createApiClient({
+      fetch: (input, init) => {
+        const { pathname } = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+        if (pathname !== '/api/catalog') return cloud.fetch(input, init);
+        asked.push(pathname);
+        return Response.json({ version: 'v1', entries: [] });
+      },
+    });
+    const { device, frame } = tab({ client });
+    frame.dispatchEvent(new Event('online'));
+    await advance();
+    expect(asked).toEqual([]);
+    await device.catalog.open();
+    expect([asked.length, device.catalog.shown().version, cloud.calls]).toEqual([1, 'v1', []]);
+    device.close();
+    await advance(DAY);
+    frame.dispatchEvent(new Event('online'));
+    await advance();
+    expect(asked).toHaveLength(1);
   });
 
   it('タブを1つにする仕掛けと、タブのあいだの知らせは、保存の名前から作った名前で、求める。画面に出ているタブは、順番を引き取り、裏のタブは、待つ（画面に出ているかは、渡した画面で見る）', async () => {

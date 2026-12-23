@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { NEW_CHARACTER } from '../catalog/fake-source.ts';
 import { createAccount } from '../login/accounts.ts';
 import type { Admin, AdminLogin } from '../login/admin.ts';
 import { checkedAdmin } from '../login/fake-admin.ts';
@@ -10,6 +11,7 @@ import { reapplyCuts } from '../recovery/reapply.ts';
 import { restoreBackup } from '../recovery/restore.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { grant, invite, refuse, revoke, uninvite } from './admission.ts';
+import { approveFound, declineFound, setCost, withdrawEntry } from './catalog.ts';
 import { eraseCopyOf, holdSyncOf, keepCopyOf, releaseSyncOf, rewindCopyOf, unlinkDeviceOf } from './copies.ts';
 import { ADMIN_ACTIONS, forgetNumbers, LIST_MAX, listLog, LOG_NUMBER_KEEP_MS } from './log.ts';
 import { lift, signOut, suspend } from './measures.ts';
@@ -45,8 +47,8 @@ beforeEach(async () => {
   await db.prepare(`DELETE FROM admin_log`).run();
 });
 
-test('履歴に残す操作の名前は、17（足したら、ここで見える。前からある名前は、変えない）', () => {
-  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore']);
+test('履歴に残す操作の名前は、21（足したら、ここで見える。前からある名前は、変えない）', () => {
+  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost']);
 });
 
 describe('入室の操作（DK-0073）が、履歴に入れる行', () => {
@@ -107,7 +109,7 @@ describe('入室の操作（DK-0073）が、履歴に入れる行', () => {
     const all = (await db.prepare(`SELECT * FROM admin_log ORDER BY id`).all()).results;
     expect(all).toHaveLength(2);
     expect(JSON.stringify(all)).not.toContain('runner');
-    expect(Object.keys(all[0] ?? {}).sort()).toStrictEqual(['account_id', 'action', 'actor', 'at', 'discord_id', 'ends_at', 'id']);
+    expect(Object.keys(all[0] ?? {}).sort()).toStrictEqual(['account_id', 'action', 'actor', 'at', 'discord_id', 'ends_at', 'id', 'subject']);
   });
 });
 
@@ -144,27 +146,39 @@ describe('履歴を読む（listLog）', () => {
     // 相手の写しを、前の時点に戻した（DK-0094）。手元の実行環境では、入れ物で落ちて、行だけが残る。
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await expect((async () => rewindCopyOf(env, db, checked, one, { to: NOW + 18 }, NOW + 19))()).rejects.toThrow('failed');
+    // ゲームの表の操作（DK-0101）。相手は、人でなく、表のもの。
+    await db.prepare(`DELETE FROM catalog_entries`).run();
+    await db.prepare(`INSERT INTO catalog_entries (kind, key, found, found_at) VALUES ('character', '10000999', ?, ?)`).bind(JSON.stringify(NEW_CHARACTER), NOW).run();
+    const character = { kind: 'character', key: '10000999' } as const;
+    await declineFound(db, BY, character, NOW, NOW + 20);
+    await approveFound(db, BY, character, NOW, 'limited5', NOW + 21);
+    await setCost(db, BY, character, 'standard5', NOW + 22);
+    await withdrawEntry(db, BY, character, NOW + 23);
     const listed = await listLog(db, BY);
-    expect(listed.total).toBe(17);
+    expect(listed.total).toBe(21);
     expect(listed.entries.map((entry) => entry.id)).toStrictEqual(listed.entries.map((entry) => entry.id).sort((a, b) => b - a));
     expect(listed.entries.map(({ id: _id, ...rest }) => rest)).toStrictEqual([
-      { at: NOW + 19, actor: 'acc-admin', action: 'copy-restore', accountId: one, discordId: null, endsAt: null },
-      { at: NOW + 18, actor: 'acc-admin', action: 'recovery-restore', accountId: null, discordId: null, endsAt: null },
-      { at: NOW + 15, actor: 'acc-admin', action: 'recovery-apply', accountId: null, discordId: null, endsAt: null },
-      { at: NOW + 14, actor: 'acc-admin', action: 'withdrawal-cancel', accountId: one, discordId: null, endsAt: null },
-      { at: NOW + 13, actor: 'acc-admin', action: 'sync-release', accountId: one, discordId: null, endsAt: null },
-      { at: NOW + 12, actor: 'acc-admin', action: 'sync-hold', accountId: one, discordId: null, endsAt: null },
-      { at: NOW + 11, actor: 'acc-admin', action: 'copy-keep', accountId: one, discordId: null, endsAt: null },
-      { at: NOW + 10, actor: 'acc-admin', action: 'copy-erase', accountId: one, discordId: null, endsAt: null },
-      { at: NOW + 9, actor: 'acc-admin', action: 'device-unlink', accountId: one, discordId: null, endsAt: null },
-      { at: NOW + 8, actor: 'acc-admin', action: 'sign-out', accountId: one, discordId: null, endsAt: null },
-      { at: NOW + 7, actor: 'acc-admin', action: 'lift', accountId: null, discordId: TWO.discordId, endsAt: null },
-      { at: NOW + 6, actor: 'acc-admin', action: 'suspend', accountId: null, discordId: TWO.discordId, endsAt: NOW + 9000 },
-      { at: NOW + 5, actor: 'acc-admin', action: 'revoke', accountId: one, discordId: null, endsAt: null },
-      { at: NOW + 4, actor: 'acc-admin', action: 'grant', accountId: one, discordId: null, endsAt: null },
-      { at: NOW + 3, actor: 'acc-admin', action: 'refuse', accountId: two, discordId: null, endsAt: null },
-      { at: NOW + 2, actor: 'acc-admin', action: 'uninvite', accountId: null, discordId: ONE.discordId, endsAt: null },
-      { at: NOW + 1, actor: 'acc-admin', action: 'invite', accountId: null, discordId: ONE.discordId, endsAt: null },
+      { at: NOW + 23, actor: 'acc-admin', action: 'catalog-withdraw', accountId: null, discordId: null, endsAt: null, subject: 'character:10000999' },
+      { at: NOW + 22, actor: 'acc-admin', action: 'catalog-cost', accountId: null, discordId: null, endsAt: null, subject: 'character:10000999:standard5' },
+      { at: NOW + 21, actor: 'acc-admin', action: 'catalog-approve', accountId: null, discordId: null, endsAt: null, subject: 'character:10000999:limited5' },
+      { at: NOW + 20, actor: 'acc-admin', action: 'catalog-decline', accountId: null, discordId: null, endsAt: null, subject: 'character:10000999' },
+      { at: NOW + 19, actor: 'acc-admin', action: 'copy-restore', accountId: one, discordId: null, endsAt: null, subject: null },
+      { at: NOW + 18, actor: 'acc-admin', action: 'recovery-restore', accountId: null, discordId: null, endsAt: null, subject: null },
+      { at: NOW + 15, actor: 'acc-admin', action: 'recovery-apply', accountId: null, discordId: null, endsAt: null, subject: null },
+      { at: NOW + 14, actor: 'acc-admin', action: 'withdrawal-cancel', accountId: one, discordId: null, endsAt: null, subject: null },
+      { at: NOW + 13, actor: 'acc-admin', action: 'sync-release', accountId: one, discordId: null, endsAt: null, subject: null },
+      { at: NOW + 12, actor: 'acc-admin', action: 'sync-hold', accountId: one, discordId: null, endsAt: null, subject: null },
+      { at: NOW + 11, actor: 'acc-admin', action: 'copy-keep', accountId: one, discordId: null, endsAt: null, subject: null },
+      { at: NOW + 10, actor: 'acc-admin', action: 'copy-erase', accountId: one, discordId: null, endsAt: null, subject: null },
+      { at: NOW + 9, actor: 'acc-admin', action: 'device-unlink', accountId: one, discordId: null, endsAt: null, subject: null },
+      { at: NOW + 8, actor: 'acc-admin', action: 'sign-out', accountId: one, discordId: null, endsAt: null, subject: null },
+      { at: NOW + 7, actor: 'acc-admin', action: 'lift', accountId: null, discordId: TWO.discordId, endsAt: null, subject: null },
+      { at: NOW + 6, actor: 'acc-admin', action: 'suspend', accountId: null, discordId: TWO.discordId, endsAt: NOW + 9000, subject: null },
+      { at: NOW + 5, actor: 'acc-admin', action: 'revoke', accountId: one, discordId: null, endsAt: null, subject: null },
+      { at: NOW + 4, actor: 'acc-admin', action: 'grant', accountId: one, discordId: null, endsAt: null, subject: null },
+      { at: NOW + 3, actor: 'acc-admin', action: 'refuse', accountId: two, discordId: null, endsAt: null, subject: null },
+      { at: NOW + 2, actor: 'acc-admin', action: 'uninvite', accountId: null, discordId: ONE.discordId, endsAt: null, subject: null },
+      { at: NOW + 1, actor: 'acc-admin', action: 'invite', accountId: null, discordId: ONE.discordId, endsAt: null, subject: null },
     ]);
     // 入った名前は、決めた一覧の、全部（どの操作も、入れている・一覧に無い名前を、入れていない）。
     expect([...new Set(listed.entries.map((entry) => entry.action))].sort()).toStrictEqual([...ADMIN_ACTIONS].sort());

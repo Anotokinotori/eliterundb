@@ -4,6 +4,7 @@ import { requestWithdrawal, WITHDRAW_WAIT_MS } from '../account/withdrawal.ts';
 import { grant, revoke } from '../admin/admission.ts';
 import { lift, suspend } from '../admin/measures.ts';
 import { cancelWithdrawalOf } from '../admin/withdrawals.ts';
+import { QUIET_WATCH } from '../catalog/fake-source.ts';
 import type { Admin } from '../login/admin.ts';
 import { readSession, startSession } from '../login/session.ts';
 import { runScheduled, type ScheduledBindings } from '../scheduled.ts';
@@ -29,7 +30,7 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 /** 時刻で動く処理を、何度も回す試験の、待ち時間の上限。 */
 const LONG_MS = 30_000;
-const OPEN: ScheduledBindings = { DB: env.DB, USER: env.USER, CUTS: env.CUTS, BACKUPS: env.BACKUPS };
+const OPEN: ScheduledBindings = { DB: env.DB, USER: env.USER, CUTS: env.CUTS, BACKUPS: env.BACKUPS, ...QUIET_WATCH };
 const HALTED = { ...OPEN, HALT: 'site' };
 let run = 0;
 let SUNDAY = 0;

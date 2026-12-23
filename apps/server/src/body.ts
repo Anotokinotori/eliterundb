@@ -64,7 +64,7 @@ export function parseJson(bytes: Uint8Array): { readonly value: unknown } | null
 }
 
 /** 流れを、`maxBytes` バイトまで読む。越えたら、読むのをやめて、null。 */
-async function readBytes(stream: ReadableStream<Uint8Array> | null, maxBytes: number): Promise<Uint8Array | null> {
+export async function readBytes(stream: ReadableStream<Uint8Array> | null, maxBytes: number): Promise<Uint8Array | null> {
   if (stream === null) return new Uint8Array(0);
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];

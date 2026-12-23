@@ -1,6 +1,6 @@
 // 時刻で動く処理（wrangler.jsonc の triggers.crons。1時間ごと）。Worker の入口（index.ts の `scheduled`）が呼ぶ。
 //
-// - することは、7つ。0〜5 は、この順で行う。6 は、始めに声をかけ、0〜5 と並べて進み、答えは、終わりに見る。
+// - することは、8つ。0〜5 と 7 は、この順で行う。6 は、始めに声をかけ、ほかと並べて進み、答えは、終わりに見る。
 //   0. 共有のデータの印を進め、前の時点に戻っていないかを見る（recovery/pulse.ts の `beat`。DK-0090）。待つ長さに、上限がある。
 //   1. 期限の来た、退会の予約を片付ける（DK-0082）：消し始めたことを、切ったもの・消したものの記録に入れ、その人の入れ物を消し、
 //      共有のデータの行を消す（順と、落ちたときは、account/withdrawal.ts）。記録に書けなければ、だれも消さずに、次の回に回す（返らなければ、
@@ -10,16 +10,18 @@
 //      null のあいだは、何もしない）。
 //   4. 切ったもの・消したものの記録に、書けなかった分を、共有のデータから入れ直す（recovery/cuts.ts の `refillCuts`。DK-0083）。足すだけ。
 //   5. 残す長さの過ぎた記録を消す（同じ所の `sweepCuts`）。
-//   4 と 5 は、いちばん後ろ：ここで、記録の入れ物が返らなくても、2 と 3 は、済んでいる。
+//   4 と 5 は、2 と 3 の後ろ：ここで、記録の入れ物が返らなくても、2 と 3 は、済んでいる（7 は、次の回）。
 //   6. 週ごとの写しの入れ物に、声をかける（recovery/backups.ts の `visitBackups`。DK-0084）。取る・消すのは、入れ物の側。
 //   先に声をかけるので、0〜5 のどれかが返らなくても、写しは取れる。待つのは終わりで、長さに上限があるので、写しが
-//   返らなくても、0〜5 は、済んでいる。
+//   返らなくても、ほかは、済んでいる。
+//   7. ゲームの表の取得元を見に行く入れ物に、声をかける（catalog/watch.ts の `visitCatalog`。DK-0101）。見に行く間隔・休む切り替えも、
+//   そこ。待つ長さに、上限がある。取得元の側で落ちたことは、共有のデータに残すだけで、この回の失敗には、しない。
 // - 0 で、共有のデータが、前の時点に戻っている（中身を失っている）と分かったとき：サイトを止めていれば、戻している途中（下の、止まって
 //   いる回と、同じことをする）。止めていなければ、記録を当て直さずに、開けている：予約の、消す時刻を、後ろへずらし、4 を行って、
 //   失敗として投げる（当て直すまで、毎回。だれも消さず、行も消さない）。
 // - 道の入口を通らないので、止める切り替え（DK-0065）は、ここが、始める前に、1回だけ見る。本人が、退会の予約を取り消す道の、どれかが
 //   止まる値なら、先に、予約の、消す時刻を、後ろへずらし（account/withdrawal.ts の `postponeWithdrawals`）、そのあと、0 と 4 だけを
-//   行う（サイトを止めたまま切ったものも、記録に残す）。1・2・3・5 は、行わない。
+//   行う（サイトを止めたまま切ったものも、記録に残す）。1・2・3・5・7 は、行わない。
 //   6 は、別の決まり（`all`・`site` で止まっていれば、取らない。recovery/backups.ts）で、いつも声をかける。
 //   見るのは、ここに渡された値だけ。見に来なかったあいだに、止めて、解いた分は、知らない。始めたあとに入れた切り替えは、次の回から効く。
 // - 何回動いても、重なって動いても、同じ結果になる。動かなかった回の分は、次の回が片付ける（期限を過ぎているかだけを見る）。
@@ -29,6 +31,7 @@
 import { cancellingHalted, eraseAccount, postponeWithdrawals, takeDue } from './account/withdrawal.ts';
 import { forgetNumbers } from './admin/log.ts';
 import { sweepSuspensions } from './admin/measures.ts';
+import { type CatalogBindings, visitCatalog } from './catalog/watch.ts';
 import { type HaltBindings, haltOf } from './halt.ts';
 import { type BackupBindings, visitBackups, within } from './recovery/backups.ts';
 import { type CutBindings, mustNote, refillCuts, sweepCuts } from './recovery/cuts.ts';
@@ -38,7 +41,7 @@ import { shared, type SharedBindings } from './shared/db.ts';
 import { type UserBindings, userStoreOfLeaving } from './user/stores.ts';
 
 /** Worker に渡される値のうち、ここで使う分。 */
-export type ScheduledBindings = SharedBindings & UserBindings & CutBindings & BackupBindings & HaltBindings;
+export type ScheduledBindings = SharedBindings & UserBindings & CutBindings & BackupBindings & CatalogBindings & HaltBindings;
 
 /** 共有のデータの印を進めるのを、待つ長さの上限（ミリ秒）。過ぎたら、確かめられなかったものとして、だれも消さずに、残りを行う。 */
 export const PULSE_WAIT_MS = 10_000;
@@ -104,6 +107,7 @@ export async function runScheduled(env: ScheduledBindings | undefined, now: numb
     await step(() => forgetNumbers(db, now));
     await step(() => refillCuts(env, db, now));
     await step(() => sweepCuts(env, now));
+    await step(() => visitCatalog(env, now));
   });
   await step(async () => {
     const failed = await visited;

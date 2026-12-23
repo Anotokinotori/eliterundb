@@ -109,7 +109,7 @@ describe('字の並びにして、もとに戻す', () => {
 
 describe('形が、その版の形と違う（misfitOf。DK-0091）', () => {
   const row = (name: string) => Object.fromEntries(Object.keys(SHARED_COLUMNS[name] ?? {}).map((column) => [column, 1]));
-  const whole: SharedCopy = { version: 5, tables: Object.keys(SHARED_COLUMNS).map((name) => ({ name, rows: [row(name), row(name)] })) };
+  const whole: SharedCopy = { version: MIGRATIONS.length, tables: Object.keys(SHARED_COLUMNS).map((name) => ({ name, rows: [row(name), row(name)] })) };
   const swap = (name: string, change: (rows: Record<string, unknown>[]) => Record<string, unknown>[]): SharedCopy => ({ ...whole, tables: whole.tables.map((table) => (table.name === name ? { name, rows: change([...table.rows]) } : table)) });
 
   test('表が無い・まだ無いはずの表がある・列が足りない・余る・名前が違う。1行だけ違っても。どの表でも', () => {
@@ -124,7 +124,8 @@ describe('形が、その版の形と違う（misfitOf。DK-0091）', () => {
       // 行が無ければ、列は、見ない（失うものが無い）。
       expect(misfitOf(swap(name, () => [])), name).toStrictEqual([]);
     }
-    expect(misfitOf({ ...whole, version: 4 })).toStrictEqual(['withdrawals']);
+    expect(misfitOf({ ...whole, version: 6 })).toStrictEqual(['admin_log', 'catalog_entries']);
+    expect(misfitOf({ ...whole, version: 4 })).toStrictEqual(['admin_log', 'withdrawals', 'catalog_entries']);
   });
 
   test('このコードの知らない、新しい版の写しは、余る列だけを、数えない', () => {
@@ -149,7 +150,7 @@ describe('共有のデータを読む', () => {
     await db.prepare(`INSERT INTO unknown_to_code VALUES (1)`).run();
     const { version, tables } = await readShared(db);
     expect(version).toBe(MIGRATIONS.length);
-    expect(tables.map(({ name }) => name)).toStrictEqual(['accounts', 'admin_log', 'applications', 'invitations', 'schema_versions', 'suspensions', 'unknown_to_code', 'withdrawals']);
+    expect(tables.map(({ name }) => name)).toStrictEqual(['accounts', 'admin_log', 'applications', 'catalog_entries', 'invitations', 'schema_versions', 'suspensions', 'unknown_to_code', 'withdrawals']);
     expect(tables.find(({ name }) => name === 'unknown_to_code')?.rows).toStrictEqual([{ id: 1 }]);
   });
 
@@ -181,7 +182,7 @@ describe('共有のデータを読む', () => {
     };
     const names = (await readShared(holding)).tables.map(({ name }) => name);
     expect(listed).toBe(2);
-    expect(names).toStrictEqual(['accounts', 'admin_log', 'applications', 'counted', 'invitations', 'schema_versions', 'sqliteish', 'suspensions', 'withdrawals', 'xcf_a']);
+    expect(names).toStrictEqual(['accounts', 'admin_log', 'applications', 'catalog_entries', 'counted', 'invitations', 'schema_versions', 'sqliteish', 'suspensions', 'withdrawals', 'xcf_a']);
   });
 
   test('読むのは、1つの batch（1つの取引）。その前に読むのは、表の名前だけ', async () => {
@@ -198,7 +199,7 @@ describe('共有のデータを読む', () => {
     };
     await readShared(seen);
     expect(sent[0]).toMatch(/^SELECT name FROM sqlite_master/);
-    expect(sent.at(-1)).toBe('batch 15');
+    expect(sent.at(-1)).toBe('batch 17');
     expect(sent.filter((what) => what.startsWith('batch'))).toHaveLength(1);
   });
 
