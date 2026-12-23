@@ -5,7 +5,7 @@ import { factsText } from './entries.ts';
 import { type FakeData, fakeData } from './fake-source.ts';
 import { readSource, type SourceData } from './source.ts';
 
-// 取得元の中身を、表の形に読む（DK-0099）。取得元は、作り物（fake-source.ts）。本物を読む確かめは、tools/game-data/make-base.mjs。
+// 取得元の中身を、表の形に読む（DK-0099）。取得元は、作り物（fake-source.ts）。本物を読むのは、tools/game-data/make-base.mjs（手元で走らせる）。
 
 const FURINA = '10000089';
 const SWORD = '11512';
@@ -65,6 +65,34 @@ describe('1つだけ、形が違う：その1つだけが、読めないもの�
     });
     expect(unreadable).toStrictEqual(['character:10000089-8902', `character:${'x'.repeat(32)}`, 'weapon:11999', 'artifactSet:15999']);
     expect(facts).toHaveLength(CATALOG_BASE.length);
+  });
+
+  test('番号の形でない鍵は、ほかの欄がそろっていても、どの種類でも、読めない。様子に出す番号に、改行や記号は、残らない', () => {
+    const odd = [['999', '999'], ['111111111', '111111111'], ['011512', '011512'], ['abc-DEF_9', 'abc-DEF_9'], ['11512 ', '11512?'], ['11512-502', '11512-502'], ['1\n確認待ち：0', '1??????0']] as const;
+    const { facts, unreadable } = readAfter((data) => {
+      for (const [i, [id]] of odd.entries()) {
+        data.avatars[id] = { ...data.avatars[FURINA] };
+        data.weapons[id] = { ...data.weapons[SWORD] };
+        data.relics.Sets[id] = { ...data.relics.Sets[SET] };
+        data.relics.Items[`9${i}`] = { SetId: id, EquipType: 4, Icon: '/ui/UI_RelicIcon_15001_4.png' };
+      }
+    });
+    expect(facts).toHaveLength(CATALOG_BASE.length);
+    expect(unreadable).toStrictEqual(['character', 'weapon', 'artifactSet'].flatMap((kind) => odd.map(([, shown]) => `${kind}:${shown}`)));
+  });
+
+  test('キャラの番号も、うしろの番号も、先頭に 0 が付いた形は、読めない', () => {
+    const { facts, unreadable } = readAfter(({ avatars }) => {
+      for (const id of ['00000089', '10000005-0502', '10000005-0', '10000005-']) avatars[id] = { ...avatars['10000005-502'] };
+    });
+    expect([facts.length, unreadable]).toStrictEqual([CATALOG_BASE.length, ['character:00000089', 'character:10000005-0502', 'character:10000005-0', 'character:10000005-']]);
+  });
+
+  test('番号の桁が、今より1つ少なくても・多くても、読める', () => {
+    const { ids, unreadable } = readAfter((data) => {
+      for (const id of ['9999', '100001', '99999999']) data.weapons[id] = { ...data.weapons[SWORD] };
+    });
+    expect([ids.has('weapon:9999'), ids.has('weapon:100001'), ids.has('weapon:99999999'), unreadable]).toStrictEqual([true, true, true, []]);
   });
 });
 

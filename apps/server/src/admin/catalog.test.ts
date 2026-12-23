@@ -40,7 +40,8 @@ beforeEach(async () => {
 
 describe('一覧', () => {
   test('まだ見に行っていない：空。取得元は、遅れている', async () => {
-    expect(await reviewCatalog(db, BY, NOW)).toStrictEqual({ waiting: [], waitingTotal: 0, declined: [], declinedTotal: 0, approved: [], approvedTotal: 0, source: { checkedAt: null, late: true, failure: null, failedAt: null, missing: [], unreadable: [] } });
+    const { fiveStars: _fiveStars, ...review } = await reviewCatalog(db, BY, NOW);
+    expect(review).toStrictEqual({ waiting: [], waitingTotal: 0, declined: [], declinedTotal: 0, approved: [], approvedTotal: 0, source: { checkedAt: null, late: true, failure: null, failedAt: null, missing: [], unreadable: [] } });
   });
 
   test('新しいものと、変わったもの（今の中身と、並べて）。見つけた順', async () => {
@@ -62,6 +63,21 @@ describe('一覧', () => {
     const { approved, approvedTotal, waitingTotal } = await reviewCatalog(db, BY, NOW);
     expect(approved).toStrictEqual([entries[2], entries[0], entries[1]]);
     expect([approvedTotal, waitingTotal]).toStrictEqual([3, 1]);
+  });
+
+  test('分けを選べるもの：表にある、★5 の、キャラと武器の全部。承認したものも、直した分けで載る。待っているものは、載らない', async () => {
+    const inTable = async () => (await reviewCatalog(db, BY, NOW)).fiveStars;
+    const base = (['character', 'weapon'] as const).flatMap((kind) => CATALOG_BASE.filter((entry) => entry.kind === kind && entry.rarity === 5));
+    expect(await inTable()).toStrictEqual(base);
+    await lookAt(NOW, NEW_CHARACTER, NEW_WEAPON, NEW_SET);
+    expect(await inTable()).toStrictEqual(base);
+    await approveFound(db, BY, CHARACTER, NOW, 'standard5', NOW);
+    await approveFound(db, BY, WEAPON, NOW, null, NOW);
+    await approveFound(db, BY, SET, NOW, null, NOW);
+    await setCost(db, BY, FURINA, 'other', NOW);
+    const after = await inTable();
+    expect(after).toHaveLength(base.length + 1);
+    expect(after.filter((entry) => !base.includes(entry) && !base.some((one) => JSON.stringify(one) === JSON.stringify(entry)))).toMatchObject([{ key: FURINA.key, cost: 'other' }, { key: CHARACTER.key, cost: 'standard5' }]);
   });
 
   test('取得元の様子：落ちた訳・落ち始めた時刻・消えたもの・読めなかったもの。長く見終えていなければ、遅れている', async () => {

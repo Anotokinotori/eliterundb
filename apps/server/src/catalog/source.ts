@@ -1,7 +1,7 @@
 // 公開の一覧（取得元）の中身を、表の形に読む（DK-0099。UI-DEC-0069）。取ってくるのは、catalog-watch.ts。はじめの表を作る道具
 // （tools/game-data/make-base.mjs）も、ここで読む。
 //
-// - 1つずつ、形を確かめる。読めないもの（名前が無い・知らない元素・知らない形の絵の名前など）は、落とさずに、番号を `unreadable` に並べる。
+// - 1つずつ、形を確かめる。読めないもの（名前が無い・知らない元素・番号でない鍵・知らない形の絵の名前など）は、落とさずに、番号を `unreadable` に並べる。
 // - 金数の分け（限定・恒常）は、取得元に無い。ここでは、付けない。
 import { type CatalogFacts, catalogFactsSchema, type CatalogKind, characterKeyOf, type Element, isBranched, type WeaponType } from '@eliterundb/domain';
 
@@ -11,7 +11,7 @@ export type SourceFile = (typeof SOURCE_FILES)[number];
 /** 4つのファイルの中身（JSON を読んだまま。形は、確かめていない）。 */
 export type SourceData = Readonly<Record<SourceFile, unknown>>;
 
-/** 読んだ結果。`unreadable`：読めなかったものの、種類と、取得元での番号（`character:10000005-502` の形）。 */
+/** 読んだ結果。`unreadable`：読めなかったものの、種類と、取得元での番号（`character:10000005-502` の形。番号に使わない字は、`?`）。 */
 export type SourceRead = { readonly facts: readonly CatalogFacts[]; readonly unreadable: readonly string[] };
 
 type Fields = Readonly<Record<string, unknown>>;
@@ -22,6 +22,8 @@ const own = (fields: Fields | null, key: unknown): unknown => fields?.[String(ke
 const ELEMENT_WORDS: Readonly<Record<string, Element | null>> = { Fire: 'pyro', Water: 'hydro', Wind: 'anemo', Electric: 'electro', Grass: 'dendro', Ice: 'cryo', Rock: 'geo', None: null };
 const WEAPON_WORDS: Readonly<Record<string, WeaponType>> = { WEAPON_SWORD_ONE_HAND: 'sword', WEAPON_CLAYMORE: 'claymore', WEAPON_POLE: 'polearm', WEAPON_BOW: 'bow', WEAPON_CATALYST: 'catalyst' };
 const WEAPON_NUMBERS: Readonly<Record<string, WeaponType>> = { 1: 'sword', 2: 'claymore', 3: 'bow', 4: 'polearm', 5: 'catalyst' };
+/** 武器とセットの番号（数字だけ。先頭に 0 を付けない）。残るデータの名前になるので、ほかの形は、読まない。 */
+const NUMBER = /^[1-9]\d{3,7}$/;
 const QUALITIES: Readonly<Record<string, number>> = { QUALITY_ORANGE: 5, QUALITY_ORANGE_SP: 5, QUALITY_PURPLE: 4 };
 
 /** 取得元での、絵の場所（`/ui/<名前>.png`）から、名前だけを取り出す。 */
@@ -36,23 +38,25 @@ export function readSource({ avatars, weapons, relics, locs }: SourceData): Sour
   const add = (kind: CatalogKind, id: string, made: object | null): void => {
     const read = catalogFactsSchema.safeParse({ kind, ...made });
     if (made !== null && read.success) facts.set(`${kind}:${read.data.key}`, read.data);
-    else unreadable.add(`${kind}:${id.slice(0, 32)}`);
+    // 管理者の画面に、そのまま出るので、改行などを、残さない。
+    else unreadable.add(`${kind}:${id.slice(0, 32).replace(/[^\w-]/g, '?')}`);
   };
   const nameOf = (number: unknown) => ({ ja: own(ja, number), en: own(en, number) });
 
   for (const [id, value] of Object.entries(characters)) add('character', id, characterOf(id, fieldsOf(value), nameOf));
   for (const [id, value] of Object.entries(arms)) {
     const row = fieldsOf(value);
-    add('weapon', id, { key: id, name: nameOf(own(row, 'NameTextMapHash')), rarity: own(row, 'Rarity'), weaponType: own(WEAPON_NUMBERS, own(row, 'WeaponType')), icon: iconOf(own(row, 'Icon')) });
+    const facts = { key: id, name: nameOf(own(row, 'NameTextMapHash')), rarity: own(row, 'Rarity'), weaponType: own(WEAPON_NUMBERS, own(row, 'WeaponType')), icon: iconOf(own(row, 'Icon')) };
+    add('weapon', id, NUMBER.test(id) ? facts : null);
   }
   const icons = setIcons(items);
-  for (const [id, value] of Object.entries(sets)) add('artifactSet', id, { key: id, name: nameOf(own(fieldsOf(value), 'Name')), icon: icons.get(id) });
+  for (const [id, value] of Object.entries(sets)) add('artifactSet', id, NUMBER.test(id) ? { key: id, name: nameOf(own(fieldsOf(value), 'Name')), icon: icons.get(id) } : null);
   return { facts: [...facts.values()], unreadable: [...unreadable] };
 }
 
 /** キャラ1つ。番号の形が違う・知らない元素や武器の語・枝番の付くはずのないキャラの枝番は、読めない（null）。 */
 function characterOf(id: string, row: Fields | null, nameOf: (number: unknown) => object): object | null {
-  const [, avatar, depot] = /^(\d{8})(?:-(\d{1,8}))?$/.exec(id) ?? [];
+  const [, avatar, depot] = /^([1-9]\d{7})(?:-([1-9]\d{0,7}))?$/.exec(id) ?? [];
   if (avatar === undefined || (depot !== undefined && !isBranched(Number(avatar)))) return null;
   const weapon = own(row, 'WeaponType');
   const element = own(ELEMENT_WORDS, own(row, 'Element'));

@@ -17,7 +17,7 @@ const WEAPON = { kind: 'weapon', key: '11999', name: { ja: '試験の剣', en: '
 const SET = { kind: 'artifactSet', key: '15999', name: { ja: '試験のセット', en: 'Test Set' }, icon: 'UI_RelicIcon_15999_4' };
 const isNew = (found, foundAt = T) => ({ foundAt, found, current: null });
 const FINE = { checkedAt: T, late: false, failure: null, failedAt: null, missing: [], unreadable: [] };
-const listing = ({ waiting = [], declined = [], approved = [], source = FINE } = {}) => ({ waiting, waitingTotal: waiting.length, declined, declinedTotal: declined.length, approved, approvedTotal: approved.length, source });
+const listing = ({ waiting = [], declined = [], approved = [], fiveStars = [], source = FINE } = {}) => ({ waiting, waitingTotal: waiting.length, declined, declinedTotal: declined.length, approved, approvedTotal: approved.length, fiveStars, source });
 const settle = async () => {
   for (let turn = 0; turn < 30; turn++) await new Promise((done) => setImmediate(done));
 };
@@ -121,6 +121,23 @@ test('見る：落ちている・遅れている・読めなかったものは�
   assert.deepEqual([never.seen.lines[1], never.seen.errors], ['取得元：まだ、1度も、見終えていません。', []]);
 });
 
+test('見る・決める：取得元から消えた確認待ちのものは、その行と、聞くときに、そう出る。表のものだけが、別の行に出る', async () => {
+  const source = { ...FINE, missing: ['weapon:11999', 'artifactSet:15999', 'character:10000003'] };
+  const { seen } = await run({ typed: ['2', '', ''], answers: { GET: [listing({ waiting: [isNew(WEAPON), isNew(CHARACTER)], declined: [isNew(SET)], source })] } });
+  const GONE = '。取得元から、消えています（取り下げられたのかもしれません）';
+  assert.deepEqual(seen.lines.slice(2, 8), [
+    '表にあって、取得元に無いもの（表には、残してあります）：character:10000003',
+    '確認待ち：2',
+    `1：武器 ★4 片手剣 「試験の剣」（Test Sword・11999）。新しいもの${GONE}`,
+    '2：キャラ ★5 岩 長柄武器 「試験の人」（Test Person・10000999）。新しいもの',
+    '載せないと決めたもの：1',
+    `1：聖遺物のセット 「試験のセット」（Test Set・15999）。新しいもの${GONE}`,
+  ]);
+  assert.deepEqual(seen.prompts.slice(1).map((prompt) => prompt.includes(GONE)), [true, false]);
+  const none = await run({ typed: ['1'], answers: { GET: [listing({ waiting: [isNew(WEAPON)], source: { ...FINE, missing: ['weapon:11999'] } })] } });
+  assert.ok(!none.seen.lines.some((line) => line.startsWith('表にあって')));
+});
+
 test('決める：★5 は分けを選んで、ほかは、そのまま承認する。空なら、あとで。番号が無ければ、そのまま次へ', async () => {
   const waiting = [isNew(CHARACTER, T + 1), isNew(WEAPON, T + 2), isNew(SET, T + 3), isNew({ ...WEAPON, key: '11998' }), isNew({ ...WEAPON, key: '11997' })];
   const { seen, asked } = await run({ typed: ['2', '１', '1', '2', '', '9'], answers: { GET: [listing({ waiting })], approve: [{ approved: true }, { approved: true }], decline: [{ declined: true }] } });
@@ -165,33 +182,63 @@ test('決め直す：載せないと決めたものから、選んで、承認�
   }
 });
 
-test('直す：承認したものを、番号で選んで、分けを直す・外す。はじめの表のものは、種類と番号で、分けだけ', async () => {
-  const approved = [{ ...CHARACTER, cost: 'limited5' }, { ...WEAPON, cost: 'other' }, SET];
+// 直せるもの：承認したもの3つ（1つは、★5 の一覧にも出る）と、はじめの表の ★5。
+const FALCON = { kind: 'weapon', key: '11501', name: { ja: '風鷹剣', en: 'Aquila Favonia' }, rarity: 5, weaponType: 'sword', icon: 'UI_EquipIcon_Sword_Falcon', cost: 'standard5' };
+const TRAVELER = { kind: 'character', key: '10000005', name: { ja: '旅人', en: 'Traveler' }, rarity: 5, element: null, weaponType: null, icon: 'UI_AvatarIcon_PlayerBoy', cost: 'other' };
+const PYRO = { ...TRAVELER, key: '10000005-502', element: 'pyro', weaponType: 'sword' };
+const APPROVED = [{ ...CHARACTER, cost: 'limited5' }, { ...WEAPON, cost: 'other' }, SET];
+const MENDABLE = { approved: APPROVED, fiveStars: [TRAVELER, PYRO, APPROVED[0], FALCON] };
+
+test('直す：名前（一部でも・英語でも・全角でも）か、番号で探す。1つに決まったら、名前と今の分けを見せて、できることだけを聞く', async () => {
   const cases = [
-    [['1', '2'], 'cost', { changed: true }, { kind: 'character', key: '10000999', cost: 'standard5' }],
-    [['1', '4'], 'withdraw', { withdrawn: true }, { kind: 'character', key: '10000999' }],
-    [['2', '1'], 'withdraw', { withdrawn: true }, { kind: 'weapon', key: '11999' }],
-    [['3', '1'], 'withdraw', { withdrawn: true }, { kind: 'artifactSet', key: '15999' }],
-    [['character:10000999', '4'], 'withdraw', { withdrawn: true }, { kind: 'character', key: '10000999' }],
-    [['ｗｅａｐｏｎ：11501', '3'], 'cost', { changed: true }, { kind: 'weapon', key: '11501', cost: 'other' }],
-    [['character:10000005-502', '3'], 'cost', { changed: true }, { kind: 'character', key: '10000005-502', cost: 'other' }],
+    [['試験の人', '1'], 'cost', { changed: true }, { kind: 'character', key: '10000999', cost: 'standard5' }],
+    [['ｔｅｓｔ　ｐｅｒｓｏｎ', '2'], 'cost', { changed: true }, { kind: 'character', key: '10000999', cost: 'other' }],
+    [['10000999', '3'], 'withdraw', { withdrawn: true }, { kind: 'character', key: '10000999' }],
+    [['の剣', '1'], 'withdraw', { withdrawn: true }, { kind: 'weapon', key: '11999' }],
+    [['「試験のセット」', '1'], 'withdraw', { withdrawn: true }, { kind: 'artifactSet', key: '15999' }],
+    [['風鷹', '１'], 'cost', { changed: true }, { kind: 'weapon', key: '11501', cost: 'limited5' }],
+    [['aquila', '2'], 'cost', { changed: true }, { kind: 'weapon', key: '11501', cost: 'other' }],
+    [['10000005-502', '1'], 'cost', { changed: true }, { kind: 'character', key: '10000005-502', cost: 'limited5' }],
   ];
   for (const [typed, path, answer, body] of cases) {
-    const { seen, asked } = await run({ typed: ['4', ...typed], answers: { GET: [listing({ approved })], [path]: [answer] } });
+    const { seen, asked } = await run({ typed: ['4', ...typed], answers: { GET: [listing(MENDABLE)], [path]: [answer] } });
     assert.deepEqual(asked().at(-1), [`POST /${path}`, body], typed.join());
-    assert.deepEqual(seen.errors, []);
+    assert.deepEqual([seen.errors, seen.prompts.length], [[], 3], typed.join());
     assert.ok(seen.lines.at(-2).startsWith('直しました：'), seen.lines.at(-2));
   }
+  const { seen } = await run({ typed: ['4', '風鷹剣'], answers: { GET: [listing(MENDABLE)] } });
+  assert.equal(seen.prompts[2], '武器 ★5 片手剣 「風鷹剣」（Aquila Favonia・11501） 恒常\n\n1：分けを、「限定」にする\n2：分けを、「数えない」にする');
 });
 
-test('直す：やめる・無い番号・はじめの表のままのセットでは、何も送らない。変わらなければ、そう言う', async () => {
-  const answers = () => ({ GET: [listing({ approved: [SET] })] });
-  for (const typed of [[], [''], ['9'], ['artifactSet:15001'], ['1'], ['1', '9'], ['character:10000003']]) {
-    const { asked } = await run({ typed: ['4', ...typed], answers: answers() });
-    assert.equal(asked().length, 1, typed.join());
+test('直す：2つ以上あれば、並べて選ばせる。そのままの名前があれば、それだけ。多すぎれば、はじめの 20 と、残りの数', async () => {
+  const two = await run({ typed: ['4', '旅人', '2', '1'], answers: { GET: [listing(MENDABLE)], cost: [{ changed: true }] } });
+  assert.equal(two.seen.prompts[2], 'どれですか。番号を、入れてください。\n1：キャラ ★5 「旅人」（Traveler・10000005） 数えない\n2：キャラ ★5 炎 片手剣 「旅人」（Traveler・10000005-502） 数えない');
+  assert.deepEqual(two.asked().at(-1), ['POST /cost', { kind: 'character', key: '10000005-502', cost: 'limited5' }]);
+  const longer = { ...FALCON, key: '11599', name: { ja: '風鷹剣・改', en: 'Aquila Favonia II' } };
+  const exact = await run({ typed: ['4', '風鷹剣'], answers: { GET: [listing({ fiveStars: [longer, FALCON] })] } });
+  assert.ok(exact.seen.prompts[2].startsWith('武器 ★5 片手剣 「風鷹剣」（Aquila Favonia・11501）'), exact.seen.prompts[2]);
+  const fiveStars = Array.from({ length: 23 }, (_, i) => ({ ...FALCON, key: `${11600 + i}`, name: { ja: `剣の${i}`, en: `Blade ${i}` } }));
+  const many = await run({ typed: ['4', '剣の', '21'], answers: { GET: [listing({ fiveStars })] } });
+  assert.ok(many.seen.prompts[2].includes('\n20：武器 ★5 片手剣 「剣の19」') && !many.seen.prompts[2].includes('剣の20'));
+  assert.ok(many.seen.prompts[2].endsWith('（ほかに、3。ここに無ければ、キャンセルして、名前を、もっと長く入れます）'));
+  assert.equal(many.asked().length, 1);
+});
+
+test('直す：やめる・見つからない・無い番号では、何も送らない。変わらなければ、そう言う。通らない本文なら、同じことをくり返させない', async () => {
+  // 数は、出た問いの数（することを聞く問いを、入れる）。空や、記号だけなら、探さずに、やめる。
+  for (const [prompts, ...typed] of [[2], [2, ''], [2, '・'], [3, '旅人'], [3, '旅人', '3'], [3, '試験の人'], [3, '試験の人', '9']]) {
+    const { seen, asked } = await run({ typed: ['4', ...typed], answers: { GET: [listing(MENDABLE)] } });
+    assert.deepEqual([asked().length, seen.prompts.length, seen.errors, seen.lines.at(-2)], [1, prompts, [], 'やめました。何も、変えていません。'], typed.join());
   }
-  const same = await run({ typed: ['4', 'weapon:1', '1'], answers: { ...answers(), cost: [{ changed: false }] } });
+  const none = await run({ typed: ['4', '白鉄の大剣'], answers: { GET: [listing(MENDABLE)] } });
+  assert.deepEqual([none.asked().length, none.seen.prompts.length], [1, 2]);
+  assert.match(none.seen.errors[0], /^「白鉄の大剣」は、直せるものの中に、ありません（★4 以下のものと、聖遺物のセットは、承認したものだけです）。何も、変えていません。$/);
+  const same = await run({ typed: ['4', '風鷹剣', '1'], answers: { GET: [listing(MENDABLE)], cost: [{ changed: false }] } });
   assert.match(same.seen.errors[0], /^変わりませんでした（表に無いか/);
+  const refused = await run({ typed: ['4', '風鷹剣', '1'], answers: { GET: [listing(MENDABLE)], cost: [{ status: 400, error: 'bad-request' }] } });
+  assert.match(refused.seen.errors[0], /^できませんでした（bad-request）。.*何度しても、通りません。AI に伝えます。$/);
+  const failed = await run({ typed: ['4', '風鷹剣', '1'], answers: { GET: [listing(MENDABLE)], cost: [{ status: 500, error: 'failed' }] } });
+  assert.match(failed.seen.errors[0], /^できませんでした（failed）。「1」で、今の様子を見てから、同じことを、もう1度して、よいです。$/);
 });
 
 test('今すぐ見に行く：見に行ってから、一覧を出す。落ちたら、訳を出す。答えが返らなければ、見直すように言う', async () => {

@@ -9,7 +9,7 @@
 //   そのままなので、もう1度承認すれば、前と同じに出る。
 // - 金数の分けを選ぶのは、★5 の、キャラと武器だけ（ほかは、いつも `other`。選んでいれば、断る）。
 // - 何かを変えるときは、同じ取引で、操作の履歴に、1行入れる（admin/log.ts）。
-import { type CatalogEntry, catalogEntrySchema, type CatalogFacts, catalogId, type CatalogKind, type CostClass } from '@eliterundb/domain';
+import { type CatalogEntry, catalogEntrySchema, type CatalogFacts, catalogId, type CatalogKind, catalogOf, type CostClass } from '@eliterundb/domain';
 import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';
 import { entryOf, factsOf, factsText } from '../catalog/entries.ts';
 import { CATALOG_LATE_MS, type CatalogFailure } from '../catalog/watch.ts';
@@ -39,7 +39,7 @@ export type SourceState = {
   /** 今、落ち続けている訳と、落ち始めた時刻（落ちていなければ、null）。 */
   readonly failure: CatalogFailure | null;
   readonly failedAt: number | null;
-  /** さいごに読めたとき、表にあるのに、取得元に無かったもの・取得元で、読めなかったもの（はじめの、いくつか）。 */
+  /** さいごに読めたとき、表か確認待ちにあるのに、取得元に無かったもの（確認待ちのものが、先）・取得元で、読めなかったもの（はじめの、いくつか）。 */
   readonly missing: readonly string[];
   readonly unreadable: readonly string[];
 };
@@ -52,6 +52,8 @@ export type CatalogReview = {
   /** 承認した中身（はじめの表と違うもの）。種類ごとに、番号の大きい順（新しいものが、先）。 */
   readonly approved: readonly CatalogEntry[];
   readonly approvedTotal: number;
+  /** 表にある、★5 の、キャラと武器の全部（金数の分けを選べるもの。承認したものも、はじめの表のものも）。それぞれ、番号の順。 */
+  readonly fiveStars: readonly CatalogEntry[];
   readonly source: SourceState;
 };
 
@@ -80,7 +82,7 @@ const COST = `INSERT INTO catalog_entries (kind, key, entry) SELECT ?1, ?2, ?4 W
 
 const idsOf = (text: string | null | undefined): readonly string[] => (text === null || text === undefined ? [] : (JSON.parse(text) as readonly string[]));
 
-/** 確認待ちと、断ったもの（どちらも、見つけた順）と、承認したものと、取得元の様子。 */
+/** 確認待ちと、断ったもの（どちらも、見つけた順）と、承認したものと、分けを選べるものと、取得元の様子。 */
 export async function reviewCatalog(db: SharedDb, _by: Admin, now: number): Promise<CatalogReview> {
   const [table, states] = await db.batch([db.prepare(ROWS), db.prepare(STATE)]);
   const rows = rowsOf<EntryRow>(table);
@@ -94,6 +96,7 @@ export async function reviewCatalog(db: SharedDb, _by: Admin, now: number): Prom
     return [{ declined: row.declined_at !== null, item: { foundAt: row.found_at, found: facts, current } }];
   });
   const [waiting, declined] = [false, true].map((which) => items.filter((one) => one.declined === which).map(({ item }) => item)) as [FoundItem[], FoundItem[]];
+  const { characters, weapons } = catalogOf(CATALOG_BASE, approved);
   const state = rowsOf<StateRow>(states)[0];
   const checkedAt = state?.checked_at ?? null;
   return {
@@ -103,6 +106,7 @@ export async function reviewCatalog(db: SharedDb, _by: Admin, now: number): Prom
     declinedTotal: declined.length,
     approved: approved.slice(0, LIST_MAX),
     approvedTotal: approved.length,
+    fiveStars: [...characters, ...weapons].filter(({ rarity }) => rarity === 5),
     source: {
       checkedAt,
       late: checkedAt === null || now - checkedAt > CATALOG_LATE_MS,

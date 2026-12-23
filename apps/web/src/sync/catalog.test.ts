@@ -204,6 +204,41 @@ describe('うまくいかないとき', () => {
     expect([asked.length, shelf.shown().version, heard.mock.calls.length]).toStrictEqual([3, 'v3', 2]);
   });
 
+  it('届かずに終わったあとは、つながったら（wake）、間を置かずに、取りに行く。表に無い名前（seek）では、間を置く', async () => {
+    const { asked, server, tab, later } = bench();
+    const { shelf } = tab();
+    const reach = server.answer;
+    server.answer = () => Promise.reject(new TypeError('Failed to fetch'));
+    await shelf.open();
+    later(1000);
+    await shelf.seek();
+    expect(asked).toHaveLength(1);
+    server.answer = reach;
+    await Promise.all([shelf.wake(), shelf.wake()]);
+    expect([asked.length, nameOf(shelf)]).toStrictEqual([2, '試験の人']);
+  });
+
+  it('届かないまま、待っているあいだに、何度画面に戻っても、あと1回だけ、試す。断られた（届いた）あとは、間を置く', async () => {
+    const { asked, server, tab, later } = bench();
+    const { shelf } = tab();
+    let fail = (_error: Error): void => {};
+    server.answer = () => new Promise((_resolve, reject) => (fail = reject));
+    const opening = shelf.open();
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    later(1000);
+    const woken = [shelf.wake(), shelf.wake(), shelf.wake()];
+    server.answer = () => Promise.reject(new TypeError('Failed to fetch'));
+    fail(new TypeError('Failed to fetch'));
+    await Promise.all([opening, ...woken]);
+    expect(asked).toHaveLength(2);
+    server.answer = () => Response.json(refusalBody('feature-resting'), { status: REFUSALS['feature-resting'] });
+    later(1);
+    await shelf.wake();
+    later(1);
+    await shelf.wake();
+    expect(asked).toHaveLength(3);
+  });
+
   it('答えが返らなければ、時間の上限でやめる。そのあとは、また、取りに行ける', async () => {
     const { asked, server, tab, clock, later } = bench();
     const { shelf } = tab();

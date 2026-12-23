@@ -1,6 +1,6 @@
 // ゲームの中のものの表（DK-0097）。
 import { describe, expect, it, test } from 'vitest';
-import { catalogEntrySchema, catalogFactsSchema, catalogId, catalogOf, characterKeyOf, type CatalogEntry } from './catalog.ts';
+import { catalogEntrySchema, catalogFactsSchema, catalogId, catalogOf, characterKeyOf, type CatalogEntry, type CharacterEntry, type WeaponEntry } from './catalog.ts';
 import { CATALOG_BASE } from './catalogBase.ts';
 import { teamCost } from './cost.ts';
 import { artifactSetKeySchema, characterKeySchema, weaponKeySchema } from './game.ts';
@@ -110,6 +110,13 @@ describe('はじめの表', () => {
     const { characters, weapons } = catalogOf(CATALOG_BASE);
     const outside = [...characters, ...weapons].filter(({ rarity, cost }) => rarity === 5 && cost === 'other');
     expect([...new Set(outside.map(({ key }) => key.split('-')[0]))]).toStrictEqual(['10000005', '10000007', '10000062', '10000117', '10000118', '11521']);
+  });
+
+  test('恒常の ★5 は、これだけ。ほかの ★5 は、限定か、数えないもの', () => {
+    const { characters, weapons } = catalogOf(CATALOG_BASE);
+    const standard = (entries: readonly (CharacterEntry | WeaponEntry)[]) => entries.filter(({ cost }) => cost === 'standard5').map(({ name }) => name.ja);
+    expect(standard(characters)).toStrictEqual(['ジン', 'ディルック', '七七', 'モナ', '刻晴', 'ティナリ', 'ディシア', '夢見月瑞希']);
+    expect(standard(weapons)).toStrictEqual(['風鷹剣', '天空の刃', '天空の傲', '狼の末路', '天空の脊', '和璞鳶', '天空の巻', '四風原典', '天空の翼', 'アモスの弓']);
   });
 
   test('番号から作った名前で、引ける（旅人の、どの元素も。ふつうのキャラも）', () => {

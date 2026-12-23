@@ -4,6 +4,7 @@
 // - つながらない・サーバーが休んでいる・保存が使えないときも、引ける（覚えている分まで。覚えが無ければ、はじめの表だけ）。どの口も、投げない。
 // - 取りに行くのは、覚えが `CATALOG_STALE_MS` より古いとき（`open`・`wake`）と、表に無い名前や、違う版に会ったとき（`seek`）。
 //   どちらも、前に取りに行ってから `CATALOG_GAP_MS` のあいだは、行かない（表に無い名前が、いくつ並んでも、要求は1つ）。
+//   前のが、届かずに終わったあとの `wake` だけは、間を置かない（つながったことは、1度しか知らされない）。
 // - 同期を選んでいない人も、使う（本人のデータは、送らない）。
 // - 覚えるのは、サーバーが答えたままの行。読めない行（この画面の知らない形）は、引くときに飛ばすので、画面が新しくなれば、読める。
 import { type Catalog, catalogEntrySchema, catalogOf } from '@eliterundb/domain';
@@ -42,9 +43,10 @@ export class CatalogShelf {
   readonly #options: CatalogShelfOptions;
   readonly #heard = new Set<() => void>();
   #shown: CatalogShown = { version: null, catalog: catalogOf(CATALOG_BASE) };
-  /** 今の中身を、サーバーに聞いた時刻と、さいごに取りに行った時刻（うまくいかなかった分も）。 */
+  /** 今の中身を、サーバーに聞いた時刻と、さいごに取りに行った時刻（うまくいかなかった分も）と、それが、届かずに終わったか。 */
   #at: number | null = null;
   #tried: number | null = null;
+  #unreached = false;
   #opened = false;
   #tail: Promise<void> = Promise.resolve();
 
@@ -68,37 +70,40 @@ export class CatalogShelf {
   };
 
   /** 画面に戻った・つながった。使い始めていれば、古いときに、取りに行く。 */
-  readonly wake = (): Promise<void> => (this.#opened ? this.#queue(CATALOG_STALE_MS) : Promise.resolve());
+  readonly wake = (): Promise<void> => (this.#opened ? this.#queue(CATALOG_STALE_MS, this.#options.clock.now()) : Promise.resolve());
 
   /** 表に無い名前か、持っている版と違う版（サーバーの計算した答えに添えたもの）に会った。覚えが古くなくても、取りに行く。 */
   readonly seek = (): Promise<void> => this.#queue(CATALOG_GAP_MS);
 
-  /** 1つずつ、順に済ませる。 */
-  #queue(staleMs: number): Promise<void> {
-    this.#tail = this.#tail.then(() => this.#step(staleMs));
+  /** 1つずつ、順に済ませる。`wokenAt`：`wake` を呼ばれた時刻。 */
+  #queue(staleMs: number, wokenAt?: number): Promise<void> {
+    this.#tail = this.#tail.then(() => this.#step(staleMs, wokenAt));
     return this.#tail;
   }
 
   /** 取りに行く時か。先の時刻は（時計が戻った）、古いものとして扱う。 */
-  #due(staleMs: number): boolean {
+  #due(staleMs: number, wokenAt?: number): boolean {
     const now = this.#options.clock.now();
     const within = (at: number | null, ms: number): boolean => at !== null && at <= now && now - at < ms;
-    return !within(this.#at, staleMs) && !within(this.#tried, CATALOG_GAP_MS);
+    // 届かずに終わった分は、呼ばれたあとに始めたものでなければ、間に数えない（待っているあいだに、何度呼ばれても、あと1回で済む）。
+    const again = wokenAt !== undefined && this.#unreached && this.#tried !== null && this.#tried < wokenAt;
+    return !within(this.#at, staleMs) && (again || !within(this.#tried, CATALOG_GAP_MS));
   }
 
-  async #step(staleMs: number): Promise<void> {
-    if (!this.#due(staleMs)) return;
+  async #step(staleMs: number, wokenAt?: number): Promise<void> {
+    if (!this.#due(staleMs, wokenAt)) return;
     const { db, client, clock } = this.#options;
     // ほかのタブが、取り終えているかもしれない。
     const held = await db.catalog.get(CATALOG).catch(() => undefined);
     if (held !== undefined && isAnswer(held) && (this.#at === null || held.at > this.#at)) this.#show(held);
-    if (!this.#due(staleMs)) return;
+    if (!this.#due(staleMs, wokenAt)) return;
 
     const at = clock.now();
     this.#tried = at;
     const flight = new AbortController();
     const cancel = clock.after(CATALOG_TIMEOUT_MS, () => flight.abort());
     const reply = await ask(() => client.api.catalog.$get(undefined, { init: { signal: flight.signal } })).finally(cancel);
+    this.#unreached = reply.type === 'offline';
     const body: unknown = reply.type === 'ok' ? reply.body : null;
     if (!isAnswer(body)) return;
     const row: CatalogRow = { name: CATALOG, at, version: body.version, entries: body.entries };

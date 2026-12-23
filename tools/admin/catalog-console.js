@@ -57,11 +57,13 @@
     if (res.status === 200 && res.body !== null) return res.body;
     const name = nameOf(res);
     if (name === 'signed-out' || name === 'passkey-needed') console.error(`ログインか、管理の確かめが、切れています（${name}）。${AGAIN}`);
+    else if (res.status === 400) console.error(`できませんでした（${name}）。この文が、今のサイトと、合っていないようです。何度しても、通りません。AI に伝えます。`);
     else console.error(`できませんでした（${name}）。「1」で、今の様子を見てから、同じことを、もう1度して、よいです。`);
     return null;
   }
 
   const idOf = ({ kind, key }) => ({ kind, key });
+  const idText = ({ kind, key }) => `${kind}:${key}`;
   /** 1つを、1行で。 */
   const lineOf = (one) =>
     [labelOf(KINDS, one.kind), one.rarity === undefined ? '' : `★${one.rarity}`, one.element ? labelOf(ELEMENTS, one.element) : '', one.weaponType ? labelOf(WEAPON_TYPES, one.weaponType) : '', `「${one.name.ja}」（${one.name.en}・${one.key}）`, one.cost === undefined || one.rarity !== 5 ? '' : labelOf(COSTS, one.cost)]
@@ -74,6 +76,8 @@
     const [now, next] = [plain(current), plain(found)];
     return `変わるところ：${Object.keys(now).filter((name) => now[name] !== next[name]).map((name) => `${name} ${now[name] ?? 'なし'} → ${next[name] ?? 'なし'}`).join('、')}`;
   }
+  /** 確認待ち（か、載せないと決めたもの）が、取得元から消えていれば、そう言う。 */
+  const goneOf = ({ source }, { found }) => (source.missing.includes(idText(found)) ? '。取得元から、消えています（取り下げられたのかもしれません）' : '');
   const isCounted = (one) => one.kind !== 'artifactSet' && one.rarity === 5;
   /** 打たれた番号（全角も読む）で、選ぶ。無い番号なら、undefined。 */
   const pick = (list, typed) => list[Number(typed.normalize('NFKC').trim()) - 1];
@@ -86,24 +90,27 @@
     console.log(source.checkedAt === null ? '取得元：まだ、1度も、見終えていません。' : `取得元：${when(source.checkedAt)} に、見終えました（6時間ごとに、見ます）。`);
     if (source.failure !== null) console.error(`${when(source.failedAt)} から、落ちています：${labelOf(FAILURES, source.failure)}表は、前のまま、動いています。`);
     if (source.late && source.checkedAt !== null) console.error('2日より長く、見終えていません。AI に伝えます。');
-    if (source.missing.length > 0) console.log(`表にあって、取得元に無いもの（表には、残してあります）：${source.missing.join('・')}`);
+    // 確認待ちのものは、下の、それぞれの行に出す。
+    const listed = [...waiting, ...declined].map(({ found }) => idText(found));
+    const missing = source.missing.filter((id) => !listed.includes(id));
+    if (missing.length > 0) console.log(`表にあって、取得元に無いもの（表には、残してあります）：${missing.join('・')}`);
     if (source.unreadable.length > 0) console.error(`取得元で、読めなかったもの（AI に伝えます）：${source.unreadable.join('・')}`);
     console.log(`確認待ち：${waitingTotal}`);
-    waiting.forEach((one, i) => console.log(`${i + 1}：${lineOf(one.found)}。${changesOf(one)}`));
+    waiting.forEach((one, i) => console.log(`${i + 1}：${lineOf(one.found)}。${changesOf(one)}${goneOf(seen, one)}`));
     console.log(`載せないと決めたもの：${declinedTotal}`);
-    declined.forEach((one, i) => console.log(`${i + 1}：${lineOf(one.found)}。${changesOf(one)}`));
+    declined.forEach((one, i) => console.log(`${i + 1}：${lineOf(one.found)}。${changesOf(one)}${goneOf(seen, one)}`));
     console.log(`承認したもの：${approvedTotal}（はじめの表にあって、そのままのものは、入りません）`);
     return seen;
   }
 
   /** 1つを、どうするか聞いて、送る。返すのは、続けるか（やめる・通らなかった、なら false）。 */
-  async function decide(one, rest) {
+  async function decide(seen, one, rest) {
     const { found, current, foundAt } = one;
     const costs = isCounted(found) ? Object.keys(COSTS) : [null];
     const choices = [...costs.map((cost) => ({ label: cost === null ? '承認する' : `承認する（${COSTS[cost]}）`, path: '/approve', body: { ...idOf(found), foundAt, cost }, key: 'approved', done: '承認しました' })), { label: '載せない', path: '/decline', body: { ...idOf(found), foundAt }, key: 'declined', done: '載せないと決めました' }];
     // 表にあるものは、今の分けを、はじめから入れておく。
     const first = current !== null && isCounted(found) && current.cost !== undefined ? String(costs.indexOf(current.cost) + 1) : '';
-    const typed = prompt(`${lineOf(found)}\n${changesOf(one)}\n\n${choices.map(({ label }, i) => `${i + 1}：${label}`).join('\n')}\n空のまま：あとで決める（次へ）\n（キャンセルで、終わる。残り ${rest}）`, first);
+    const typed = prompt(`${lineOf(found)}\n${changesOf(one)}${goneOf(seen, one)}\n\n${choices.map(({ label }, i) => `${i + 1}：${label}`).join('\n')}\n空のまま：あとで決める（次へ）\n（キャンセルで、終わる。残り ${rest}）`, first);
     if (typed === null) return false;
     if (typed.trim() === '') return true;
     const chosen = pick(choices, typed);
@@ -122,25 +129,37 @@
     const seen = await look();
     if (seen === null) return;
     if (seen[list].length === 0) return console.log(none);
-    for (const [i, one] of seen[list].entries()) if (!(await decide(one, seen[list].length - i - 1))) return;
+    for (const [i, one] of seen[list].entries()) if (!(await decide(seen, one, seen[list].length - i - 1))) return;
     console.log('さいごまで、見ました。');
   };
 
-  /** 4：承認したものを外す・分けを直す。 */
+  /** 名前を探すときに、幅・大文字と小文字・空白・記号を、そろえる。 */
+  const plain = (name) => name.normalize('NFKC').toLowerCase().replace(/[\p{P}\p{S}\p{Z}]/gu, '');
+  /** 打たれた名前（一部でも）か番号の、もの。そのままの名前か番号があれば、それだけ。 */
+  function search(list, typed) {
+    const words = (one) => [one.key, one.name.ja, one.name.en].map(plain);
+    const same = list.filter((one) => words(one).includes(plain(typed)));
+    return same.length > 0 ? same : list.filter((one) => words(one).some((word) => word.includes(plain(typed))));
+  }
+  const SHOWN_MAX = 20;
+
+  /** 4：承認したものを外す・分けを直す。名前で1つに決めてから、そのものに、できることだけを聞く。 */
   async function mend() {
     const seen = await admin('GET', '');
     if (seen === null) return;
-    const typed = prompt(`どれを、直しますか。承認したものの番号か、はじめの表のものなら、種類と番号（例：character:10000003・weapon:11501）を、入れてください。\n${seen.approved.map((one, i) => `${i + 1}：${lineOf(one)}`).join('\n')}`);
-    if (typed === null || typed.trim() === '') return console.log('やめました。何も、変えていません。');
-    const parts = /^(character|weapon|artifactSet):([\d-]+)$/.exec(typed.normalize('NFKC').trim());
-    const approved = parts === null ? pick(seen.approved, typed) : seen.approved.find((one) => one.kind === parts[1] && one.key === parts[2]);
-    if (approved === undefined && parts === null) return console.error('その番号は、ありません。何も、変えていません。');
-    const item = approved === undefined ? { kind: parts[1], key: parts[2] } : idOf(approved);
-    const label = approved === undefined ? `${KINDS[item.kind]} ${item.key}` : lineOf(approved);
-    const costs = item.kind !== 'artifactSet' && (approved === undefined || isCounted(approved)) ? Object.keys(COSTS) : [];
-    const choices = [...costs.map((cost) => ({ label: `分けを、「${COSTS[cost]}」にする`, path: '/cost', body: { ...item, cost }, key: 'changed' })), ...(approved === undefined ? [] : [{ label: '承認を外す（はじめの表にあるものは、はじめの中身に戻る。ほかは、画面に名前が出なくなり、確認待ちに戻る）', path: '/withdraw', body: item, key: 'withdrawn' }])];
-    if (choices.length === 0) return console.error('はじめの表のままの、聖遺物のセットです。直すところが、ありません。');
-    const how = prompt(`${label}\n\n${choices.map((one, i) => `${i + 1}：${one.label}`).join('\n')}`);
+    const isApproved = (one) => seen.approved.some((other) => idText(other) === idText(one));
+    const typed = prompt('どれを、直しますか。名前（日本語か英語。一部だけでも、よい）か、番号を、入れてください。\n直せるのは、★5 の、キャラと武器の、金数の分けと、承認したものの、承認です。');
+    if (typed === null || plain(typed) === '') return console.log('やめました。何も、変えていません。');
+    const hits = search([...seen.approved, ...seen.fiveStars.filter((one) => !isApproved(one))], typed);
+    if (hits.length === 0) return console.error(`「${typed}」は、直せるものの中に、ありません（★4 以下のものと、聖遺物のセットは、承認したものだけです）。何も、変えていません。`);
+    const shown = hits.slice(0, SHOWN_MAX);
+    const which = hits.length === 1 ? '1' : prompt(`どれですか。番号を、入れてください。\n${shown.map((one, i) => `${i + 1}：${lineOf(one)}`).join('\n')}${hits.length > SHOWN_MAX ? `\n（ほかに、${hits.length - SHOWN_MAX}。ここに無ければ、キャンセルして、名前を、もっと長く入れます）` : ''}`);
+    const one = which === null ? undefined : pick(shown, which);
+    if (one === undefined) return console.log('やめました。何も、変えていません。');
+    const label = lineOf(one);
+    const costs = isCounted(one) ? Object.keys(COSTS).filter((cost) => cost !== one.cost) : [];
+    const choices = [...costs.map((cost) => ({ label: `分けを、「${COSTS[cost]}」にする`, path: '/cost', body: { ...idOf(one), cost }, key: 'changed' })), ...(isApproved(one) ? [{ label: '承認を外す（はじめの表にあるものは、はじめの中身に戻る。ほかは、画面に名前が出なくなり、確認待ちに戻る）', path: '/withdraw', body: idOf(one), key: 'withdrawn' }] : [])];
+    const how = prompt(`${label}\n\n${choices.map((choice, i) => `${i + 1}：${choice.label}`).join('\n')}`);
     const chosen = how === null ? undefined : pick(choices, how);
     if (chosen === undefined) return console.log('やめました。何も、変えていません。');
     const answer = await admin('POST', chosen.path, chosen.body);

@@ -145,6 +145,40 @@ describe('取得元がおかしいとき：何も並べず、表は前のまま�
     expect([catalog.character('10000089' as never)?.name.ja, catalog.artifactSet('15001' as never)?.name.ja]).toStrictEqual(['フリーナ', '剣闘士のフィナーレ']);
   });
 
+  test('確認待ちのものと、断ったものが、取得元から消えても、残す。番号は、表のものより先に、様子に出る。消えた数には、数えない', async () => {
+    await lookAt(NOW, NEW_CHARACTER, NEW_WEAPON, NEW_SET);
+    await db.prepare(`UPDATE catalog_entries SET declined_at = ? WHERE kind = 'weapon'`).bind(NOW + 1).run();
+    const before = await rows();
+    const data = fakeData(NEW_SET);
+    delete data.avatars['10000089'];
+    expect(await look(db, fakeSource(data).get, NOW + 2)).toBeNull();
+    expect(await rows()).toStrictEqual(before);
+    expect(await state()).toStrictEqual(seenAt(NOW + 2, { missing: '["character:10000999","weapon:11999","character:10000089"]' }));
+    // 種類のどれかが、全部消えても（jump）、同じに出る。戻れば、消える。
+    const setless = fakeData(NEW_CHARACTER, NEW_WEAPON);
+    setless.relics.Sets = {};
+    expect(await look(db, fakeSource(setless).get, NOW + 3)).toBe('jump');
+    expect(JSON.parse(String((await state())?.['missing'])).slice(0, 2)).toStrictEqual(['artifactSet:15999', 'artifactSet:10001']);
+    await lookAt(NOW + 4, NEW_CHARACTER, NEW_WEAPON, NEW_SET);
+    expect(await state()).toStrictEqual(seenAt(NOW + 4));
+  });
+
+  test('表にあって、変わりを待っているものが、消えても、番号は、1度だけ出る', async () => {
+    await lookAt(NOW, renamed('10000089', '別の名前'));
+    expect(await rows()).toHaveLength(1);
+    const gone = fakeData();
+    delete gone.avatars['10000089'];
+    expect(await look(db, fakeSource(gone).get, NOW + 1)).toBeNull();
+    expect((await state())?.['missing']).toBe('["character:10000089"]');
+  });
+
+  test('消えた確認待ちのものが、どれだけ多くても、jump にしない（表のものは、消えていない）', async () => {
+    const many = Array.from({ length: CHANGES_MAX }, (_, i) => ({ ...NEW_SET, key: `${16000 + i}`, name: { ja: `組${i}`, en: `Set ${i}` } }) as unknown as CatalogFacts);
+    await lookAt(NOW, ...many);
+    expect(await lookAt(NOW + 1)).toBeNull();
+    expect([(await rows()).length, JSON.parse(String((await state())?.['missing'])).length]).toStrictEqual([CHANGES_MAX, 50]);
+  });
+
   test('消えてよいのは、種類ごとに、ちょうど1割まで。様子に残す番号は、50 まで', async () => {
     const sets = CATALOG_BASE.filter(({ kind }) => kind === 'artifactSet');
     const without = (count: number) => {

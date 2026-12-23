@@ -6,7 +6,7 @@
 // - するのは、並べることだけ。表（承認した分）は、変えない。表に載るのは、管理者が承認したとき（admin/catalog.ts）。
 //   新しいもの・名前や絵や★が変わったものは、`found` に置く。承認するまで、前の中身のまま。取得元が、表と同じ中身に戻ったら、外す。
 //   断ったものは、中身が変わったときだけ、もう1度、並べる。
-// - 取得元から消えたものは、表からも、確認待ちからも、消さない（数えて、様子に出すだけ）。
+// - 取得元から消えたものは、表からも、確認待ちからも、消さない（様子に、番号を出すだけ。確認待ちのものを、先に出す）。
 // - 取得元がおかしいときは、何も並べずに、様子（`catalog_state`）に残す：
 //   `unreachable`（届かない・200 でない・大きすぎる）、`broken`（JSON でない・上の作りが違う）、
 //   `jump`（表にあるものの、種類ごとに 1割より多くが、無いか読めない。または、並べるものが `CHANGES_MAX` より多い）。
@@ -128,6 +128,9 @@ export async function look(db: SharedDb, get: Get, now: number): Promise<Catalog
   const approved = new Map<string, CatalogEntry>([...CATALOG_BASE, ...results.flatMap((row) => entryOf(row.entry) ?? [])].map((entry) => [catalogId(entry), entry]));
   const seen = new Set(read.facts.map(catalogId));
   const missing = [...approved.keys()].filter((id) => !seen.has(id));
+  // 表に無い、確認待ちのもの（と、断ったもの）で、消えたもの。取得元が、取り下げたのかもしれない。
+  const dropped = [...rows].filter(([id, { found }]) => found !== null && !approved.has(id) && !seen.has(id)).map(([id]) => id);
+  const gone = noted([...dropped, ...missing]);
   const changes = read.facts.flatMap((facts): (readonly (string | null)[])[] => {
     const [entry, text, before] = [approved.get(catalogId(facts)), factsText(facts), rows.get(catalogId(facts))?.found ?? null];
     if (entry !== undefined && factsText(entry) === text) return before === null ? [] : [[facts.kind, facts.key, null]];
@@ -140,9 +143,9 @@ export async function look(db: SharedDb, get: Get, now: number): Promise<Catalog
     return of(missing) * 10 > of(approved.keys());
   });
   if (lost || changes.length > CHANGES_MAX) {
-    await db.prepare(FAILED).bind('jump', now, noted(missing), noted(read.unreadable)).run();
+    await db.prepare(FAILED).bind('jump', now, gone, noted(read.unreadable)).run();
     return 'jump';
   }
-  await db.batch([db.prepare(PUT).bind(JSON.stringify(changes), now), db.prepare(SWEEP), db.prepare(SEEN).bind(now, noted(missing), noted(read.unreadable))]);
+  await db.batch([db.prepare(PUT).bind(JSON.stringify(changes), now), db.prepare(SWEEP), db.prepare(SEEN).bind(now, gone, noted(read.unreadable))]);
   return null;
 }

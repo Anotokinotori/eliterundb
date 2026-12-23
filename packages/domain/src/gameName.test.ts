@@ -93,6 +93,13 @@ describe('同じにならない', () => {
     expect(from('キヤラ', ['キュラ', 'キャラ'])).toStrictEqual(['キャラ', 'キュラ']);
   });
 
+  it('候補に入れる違いは、長いほうの字の数の、3 分の 1 まで。短い名前でも、1 字は許す', () => {
+    const name = '一二三四五六七八九';
+    expect([from('一二三四五六あいう', [name]), from('一二三四五あいうえ', [name])]).toStrictEqual([[name], []]);
+    expect([from('一二三四五六', [name]), from('一二三四五', [name])]).toStrictEqual([[name], []]);
+    expect([from('甲乙', ['甲丙']), from('甲乙', ['丙丁']), from('甲乙丙丁戊', ['甲乙丙己庚'])]).toStrictEqual([['甲丙'], [], []]);
+  });
+
   it('候補は、上限の数まで。読む文字の長さも、上限まで', () => {
     expect(from('剣', ['い', 'ろ', 'は', 'に', 'ほ', 'へ', 'と'].map((one) => `剣${one}`))).toStrictEqual(['剣い', '剣ろ', '剣は', '剣に', '剣ほ']);
     const [longest, longer] = ['あ'.repeat(READ_NAME_MAX), 'あ'.repeat(READ_NAME_MAX + 1)];

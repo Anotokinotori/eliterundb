@@ -1,4 +1,4 @@
-// はじめの表（DK-0097）。tools/game-data/make-base.mjs が作る。手で直さない（直すのは、管理者の承認。表の上に重なる）。
+// はじめの表（DK-0097）。tools/game-data/make-base.mjs が書く。手で直さない（直すのは、管理者の承認。表の上に重なる）。
 //
 // ゲームの中の名前は、ゲームの権利者のもの（LICENSING.md の「外の素材」）。このリポジトリのライセンスの対象ではない。
 import type { CatalogEntry, Element, WeaponType } from './catalog.ts';
@@ -447,7 +447,6 @@ const ARTIFACT_SETS: readonly ArtifactSetRow[] = [
   ['15001', '剣闘士のフィナーレ', 'Gladiator\'s Finale', 'UI_RelicIcon_15001_4'],
   ['15002', '翠緑の影', 'Viridescent Venerer', 'UI_RelicIcon_15002_4'],
   ['15003', '大地を流浪する楽団', 'Wanderer\'s Troupe', 'UI_RelicIcon_15003_4'],
-  ['15004', '氷の川と雪の砂', 'Glacier and Snowfield', 'UI_RelicIcon_15004_4'],
   ['15005', '雷のような怒り', 'Thundering Fury', 'UI_RelicIcon_15005_4'],
   ['15006', '燃え盛る炎の魔女', 'Crimson Witch of Flames', 'UI_RelicIcon_15006_4'],
   ['15007', '旧貴族のしつけ', 'Noblesse Oblige', 'UI_RelicIcon_15007_4'],
@@ -455,7 +454,6 @@ const ARTIFACT_SETS: readonly ArtifactSetRow[] = [
   ['15009', '火祭りの人', 'Prayers for Illumination', 'UI_RelicIcon_15009_3'],
   ['15010', '水祭りの人', 'Prayers for Destiny', 'UI_RelicIcon_15010_3'],
   ['15011', '雷祭りの人', 'Prayers for Wisdom', 'UI_RelicIcon_15011_3'],
-  ['15012', '風祭りの人', 'Prayers to the Firmament', 'UI_RelicIcon_15012_3'],
   ['15013', '氷祭りの人', 'Prayers to Springtime', 'UI_RelicIcon_15013_3'],
   ['15014', '悠久の磐岩', 'Archaic Petra', 'UI_RelicIcon_15014_4'],
   ['15015', '逆飛びの流星', 'Retracing Bolide', 'UI_RelicIcon_15015_4'],
