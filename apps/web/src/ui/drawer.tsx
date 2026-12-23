@@ -39,9 +39,8 @@ export function Drawer({ open, onClose, children, size = 'm', behind: asked = 'c
     if (!open || !swap) return;
     const outside = (event: Event) => {
       const at = event.target instanceof Element ? event.target : null;
-      if (at === null || at.closest('[data-drawer-pick]') !== null) return false;
-      // 画面の外に重ねた物（この入れ物・中から開いた吹き出し・知らせ）は、そのまま。画面の中身が短いとき、その下は、body か html に届く。
-      return at.closest('#root') !== null || at.contains(document.body);
+      // 画面の外に重ねた物（この入れ物・中から開いた吹き出し・知らせ）は、そのまま。中の字を選び取って、外で放すと、click は body に届くので、それも、そのまま。
+      return at !== null && at.closest('#root') !== null && at.closest('[data-drawer-pick]') === null;
     };
     const hold = (event: Event) => {
       if (!outside(event)) return;
@@ -49,10 +48,11 @@ export function Drawer({ open, onClose, children, size = 'm', behind: asked = 'c
       event.stopPropagation();
       if (event.type === 'click') close.current();
     };
+    // window で受けて、document で受ける借りた部品にも渡さない。document で止めると、借りた部品が押した所に付けた聞き手だけが残り、次にそこを押したとき、もう無い面を閉じようとする。
     const types = ['pointerdown', 'mousedown', 'click'];
-    for (const type of types) document.addEventListener(type, hold, true);
+    for (const type of types) window.addEventListener(type, hold, true);
     return () => {
-      for (const type of types) document.removeEventListener(type, hold, true);
+      for (const type of types) window.removeEventListener(type, hold, true);
     };
   }, [open, swap]);
 

@@ -134,7 +134,7 @@ async function changed(page, before, after) {
 }
 const openAt = (name) => `${HOME}?open=${name}`;
 /** 見本の入れ物が、閉じると知らせた回数。 */
-const closes = (page) => page.evaluate(() => Number(document.documentElement.dataset.closes ?? 0));
+const closes = (page, name = 'closes') => page.evaluate((key) => Number(document.documentElement.dataset[key] ?? 0), name);
 /** 指で押せる広さが 44px に足りない物。 */
 const tooNarrow = (page, scope) =>
   page.evaluate((within) => {
@@ -701,18 +701,41 @@ const CHECKS = {
     await page.keyboard.press('Enter');
     same('中のボタンで中身を替えても、焦点が中に残る', [await detail.getByRole('heading').textContent(), await focusIn(page, '[role=dialog]')], ['Charlie の詳細', true]);
     const other = list.getByRole('button', { name: /候補でないボタン/ });
+    // 押し始めだけで動く物（選ぶ欄など）もあるので、押した所に、何も届かないことを見る。
+    await other.evaluate((el) => ['pointerdown', 'mousedown', 'click'].forEach((type) => el.addEventListener(type, () => el.setAttribute('data-got', type))));
     await other.click({ force: true });
     await detail.waitFor({ state: 'detached' });
-    same('候補でない所を押すと閉じて、その所の操作はしない', await other.textContent(), '候補でないボタン 0');
+    same('候補でない所を押すと閉じて、その所の操作はしない', [await other.textContent(), await other.getAttribute('data-got')], ['候補でないボタン 0', null]);
     await other.click();
     same('閉じたあとは、ふつうに押せる', await other.textContent(), '候補でないボタン 1');
     await list.getByRole('button', { name: 'Alpha' }).click();
     await detail.waitFor();
     await still(page);
-    await page.evaluate(() => Object.assign(document.querySelector('#root').style, { height: '300px', overflow: 'hidden' }));
+    // 面を重ねたまま、候補と候補のすき間を押して、2つとも閉じる。そのあと、開き直して、別の候補を押す。
+    const card = await list.getByRole('button', { name: 'Alpha' }).boundingBox();
+    await detail.getByRole('button', { name: '走った狩りを見る' }).click();
+    await page.getByRole('dialog', { name: '11月15日の狩り' }).waitFor();
+    await still(page);
+    await page.mouse.click(card.x + card.width + 6, card.y + 20);
+    await until(() => page.getByRole('dialog').count(), 0);
+    await list.getByRole('button', { name: 'Alpha' }).click();
+    await detail.waitFor();
+    await still(page);
+    await list.getByRole('button', { name: 'Bravo' }).click();
+    await until(() => detail.getByRole('heading').textContent(), 'Bravo の詳細');
+    same('面ごと閉じて、開き直しても、もう無い面が、閉じると知らせない', await closes(page, 'layerCloses'), 0);
+    const from = await detail.getByRole('heading').boundingBox();
+    await page.mouse.move(from.x + 4, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(100, 700, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    same('中の字を選び取って、外で放しても、閉じない', await detail.count(), 1);
+    // 中身の短い画面にする。
+    await page.evaluate(() => [...document.querySelector('#root').children].forEach((el) => el.style.setProperty('display', 'none')));
     await page.mouse.click(100, 700);
     same('画面の中身が短くても、その下を押すと閉じる', await until(() => detail.count(), 0), 0);
-    await page.evaluate(() => document.querySelector('#root').removeAttribute('style'));
+    await page.evaluate(() => [...document.querySelector('#root').children].forEach((el) => el.style.removeProperty('display')));
 
     await page.setViewportSize({ width: 390, height: 844 });
     await list.getByRole('button', { name: 'Charlie' }).click();

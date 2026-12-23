@@ -437,6 +437,12 @@ function Images() {
 
 const PEOPLE = ['Alpha', 'Bravo', 'Charlie', 'Delta'];
 
+/** 部品が、閉じると知らせた回数。撮る道具が、余分に知らせないかを見る。 */
+function countClose(name: 'closes' | 'layerCloses') {
+  const { dataset } = document.documentElement;
+  dataset[name] = String(Number(dataset[name] ?? 0) + 1);
+}
+
 /** 開いている入れ物の名前を、URL に持つ（戻る操作で閉じる形の見本。撮る道具も、?open= で開く）。 */
 function useOpen() {
   const read = () => new URLSearchParams(location.search).get('open');
@@ -481,7 +487,10 @@ function Detail({ who, onNext }: { who: string; onNext: () => void }) {
       <Button className="mt-6">いちばん下の操作</Button>
       <DrawerLayer
         open={runs}
-        onClose={() => setRuns(false)}
+        onClose={() => {
+          countClose('layerCloses');
+          setRuns(false);
+        }}
         title="11月15日の狩り"
         foot={
           <a href="#runs" className={buttonClass()}>
@@ -570,9 +579,7 @@ function Overlays() {
   const [wish, setWish] = useState('');
   const [other, setOther] = useState(0);
   const close = () => {
-    // 閉じると知らせた回数。撮る道具が、1回だけかを見る。
-    const { dataset } = document.documentElement;
-    dataset.closes = String(Number(dataset.closes ?? 0) + 1);
+    countClose('closes');
     setOpen(null);
   };
   const who = PEOPLE[picked] ?? '';
@@ -627,7 +634,8 @@ function Overlays() {
         ))}
       </ul>
 
-      <Drawer open={open === 'detail'} onClose={close} title={`${who} の詳細`} size="l" behind="swap" contentKey={who}>
+      {/* 選んだ候補を URL に持つ画面と同じに、閉じると、中身の印が無くなる形。 */}
+      <Drawer open={open === 'detail'} onClose={close} title={`${who} の詳細`} size="l" behind="swap" contentKey={open === 'detail' ? who : ''}>
         <Detail who={who} onNext={() => setPicked((i) => (i + 1) % PEOPLE.length)} />
       </Drawer>
       <Drawer open={open === 'peek'} onClose={close} title="聖遺物の詳細">
