@@ -7,8 +7,9 @@
 // - 一覧のほかは、名前に中身の印が入っている。ブラウザが、控えから返すので、2度めは、通信が出ない。
 // - つながらないときは、一覧も、ブラウザの控えから読む（期限が切れていても。`force-cache`）。控えに無いものは、`offline`。
 // - 無い、と返ってきたら（一覧が、古い。載せた直後の、短いあいだの 404 も）、控えを使わずに、もう1度だけ頼む（ブラウザが、404 も控えるため）。
-//   それでも無ければ、一覧を取り直して、中身が同じでも、`subscribe` で知らせる（引き直せば、届くかもしれない）。無いままなら、間を、2倍ずつ
-//   あける。
+//   それでも無ければ、`missing`。
+// - `missing` か `offline` のあとは、間をあけて、一覧を取り直し、中身が同じでも、`subscribe` で知らせる（引き直せば、届くかもしれない）。まだ
+//   引けなければ、間を、2倍ずつあける。画面に戻った・つながった・地図を開き直したときは、待たずに知らせる。
 // - 配信を止めていれば（materials.ts の `map`）、何も取りに行かず、手元にあるものも、返さない。止めたら、読んだものを忘れて、戻ったときに、
 //   取り直す（止めているあいだに、直したものを載せ直しているかもしれない）。
 // - 止まっているのを見た端末では、戻ったあとも、置き場所から新しい一覧が届くまで、何も返さない（ブラウザの控えにあるのは、一覧も絵も、
@@ -19,7 +20,7 @@ import type { Clock } from './runner.ts';
 
 /** 一覧が、これより古ければ、画面に戻ったときに、取り直す。 */
 export const MAPS_STALE_MS = 60 * 60_000;
-/** 無いものに会って、一覧を取り直すときの、いちばん短い間。 */
+/** 引けなかったあと、一覧を取り直すときの、はじめの（いちばん短い）間。 */
 export const MAPS_GAP_MS = 60_000;
 /** 1回の通信の、時間の上限。 */
 export const MAPS_TIMEOUT_MS = 30_000;
@@ -28,8 +29,8 @@ export const MAPS_TIMEOUT_MS = 30_000;
 export type MapsShown = { readonly state: 'ready'; readonly maps: MapIndex['maps'] } | { readonly state: 'waiting' | 'offline' | 'stopped' };
 
 /**
- * 引いた答え。`missing`：置き場所に、無い（一覧を取り直したら知らせるので、今の一覧で引き直す）。`offline`：届かない（止めたあと、新しい一覧が
- * 届く前に、前の一覧の道で引いたときも）。`cancelled`：呼んだ側が、やめた。
+ * 引いた答え。`missing`：置き場所に、無い。`offline`：届かない（止めたあと、新しい一覧が届く前に、前の一覧の道で引いたときも）。どちらも、
+ * `subscribe` の知らせが来たら、今の一覧で引き直す。`cancelled`：呼んだ側が、やめた。
  */
 export type MapGot<T> = { readonly type: 'ok'; readonly value: T } | { readonly type: 'stopped' | 'missing' | 'offline' | 'cancelled' };
 
@@ -63,10 +64,14 @@ export class Maps {
   #tried: number | null = null;
   #asking: Promise<void> | null = null;
   #opened = false;
-  /** 無いものに会ったので、一覧を取り直して、知らせるところか。 */
-  #missed = false;
-  /** 無いものに会ったとき、前に一覧を取りに行ってから、あける間。 */
+  /** 引けなかったものがあって、まだ知らせていないか。 */
+  #owed = false;
+  /** 間があくのを待っている、取り直しの予定を、取り消す。 */
+  #unplan: (() => void) | null = null;
+  /** 引けなかったとき、前に一覧を取りに行ってから、あける間。引けないものが続くあいだは、2倍ずつ（`MAPS_STALE_MS` まで）。 */
   #gap = MAPS_GAP_MS;
+  /** 引いている途中の数。 */
+  #flying = 0;
   /** 止まっているのを見てから、新しい一覧が、まだ届いていないか。 */
   #past: boolean;
 
@@ -83,6 +88,8 @@ export class Maps {
         this.#lost = false;
         this.#at = null;
         this.#asking = null;
+        this.#owed = false;
+        this.#unplan?.();
         this.#data.clear();
         this.#past = true;
         this.#note.set(true);
@@ -111,11 +118,20 @@ export class Maps {
   /** 使い始める（地図を出す画面を開いたとき。何度呼んでもよい）。使うまでは、要求を出さない。 */
   readonly open = (): Promise<void> => {
     this.#opened = true;
-    return this.#due(MAPS_STALE_MS, this.#at) ? this.#ask() : Promise.resolve();
+    return this.wake();
   };
 
-  /** 画面に戻った・つながった。使い始めていて、一覧が古いか、まだ届いていなければ、取り直す。 */
-  readonly wake = (): Promise<void> => (this.#opened ? this.open() : Promise.resolve());
+  /** 画面に戻った・つながった。使い始めていて、一覧が古いか、まだ届いていなければ、取り直す。引けなかったものがあれば、間を待たずに、知らせる。 */
+  readonly wake = async (): Promise<void> => {
+    if (!this.#opened) return;
+    this.#gap = MAPS_GAP_MS;
+    const stale = (): boolean => this.#due(MAPS_STALE_MS, this.#at);
+    // 返っていない問いは、つながる前に出したものかもしれない。届かずに終われば、もう1度聞く。
+    if (stale() && this.#asking !== null) await this.#asking;
+    if (stale()) await this.#ask();
+    // 一覧が変わっていれば、もう知らせてある。
+    if (this.#owed) this.#tell();
+  };
 
   readonly floors = (map: MapEntry): Promise<MapGot<MapFloors>> => this.#json(map.floors, mapFloorsSchema);
   readonly warps = (map: MapEntry): Promise<MapGot<MapWarps>> => this.#json(map.warps, mapWarpsSchema);
@@ -127,13 +143,14 @@ export class Maps {
 
   async #json<T>(path: string, schema: Parser<T>): Promise<MapGot<T>> {
     if (this.#options.materials.on('map') && this.#data.has(path)) return { type: 'ok', value: this.#data.get(path) as T };
-    const got = await this.#get(path, (response) => response.json() as Promise<unknown>);
-    if (got.type !== 'ok') return got;
-    const read = schema.safeParse(got.value);
-    // 読めない中身は、途中の何か（つなぐ前の案内のページなど）が、代わりに答えたもの。
-    if (!read.success) return { type: 'offline' };
-    this.#data.set(path, read.data);
-    return { type: 'ok', value: read.data as T };
+    const got = await this.#get(path, async (response) => {
+      const read = schema.safeParse(await response.json());
+      // 読めない中身は、途中の何か（つなぐ前の案内のページなど）が、代わりに答えたもの。届かなかったのと、同じに扱う。
+      if (!read.success) throw new TypeError(path);
+      return read.data as T;
+    });
+    if (got.type === 'ok') this.#data.set(path, got.value);
+    return got;
   }
 
   async #get<T>(path: string, read: (response: Response) => Promise<T>, signal?: AbortSignal): Promise<MapGot<T>> {
@@ -141,32 +158,46 @@ export class Maps {
     const first = off();
     if (first !== null) return first;
     if (this.#origin === null) return { type: 'offline' };
-    for (const cache of ['default', 'reload'] as const) {
-      const got = await this.#once(path, cache, read, signal);
-      // 待っているあいだに、止まったか・要らなくなったかもしれない。
-      const now = off();
-      if (now !== null) return now;
-      if (got !== 'missing') return got === null ? { type: 'offline' } : { type: 'ok', value: got.value };
+    this.#flying++;
+    try {
+      for (const cache of ['default', 'reload'] as const) {
+        const got = await this.#once(path, cache, read, signal);
+        // 待っているあいだに、止まったか・要らなくなったかもしれない。
+        const now = off();
+        if (now !== null) return now;
+        if (got === 'missing') continue;
+        if (got !== null) return { type: 'ok', value: got.value };
+        this.#again();
+        return { type: 'offline' };
+      }
+      this.#again();
+      return { type: 'missing' };
+    } finally {
+      this.#flying--;
+      // 引けないものが、無くなった。
+      if (this.#flying === 0 && !this.#owed) this.#gap = MAPS_GAP_MS;
     }
-    this.#again();
-    return { type: 'missing' };
   }
 
   /**
-   * 無いものに会った。一覧を取り直して、中身が同じでも、知らせる（載せた直後の、短いあいだの 404 なら、引き直せば、届く）。前に取りに行ってから、
-   * 間が短ければ、間があくまで待つ。待っているあいだに、また会っても、1度だけ。取り直しても、一覧が変わらなければ、次の間は、2倍（`MAPS_STALE_MS` まで）。
+   * 引けなかった。一覧を取り直して、中身が同じでも、知らせる（載せた直後の、短いあいだの 404 や、通信切れなら、引き直せば、届く）。前に取りに
+   * 行ってから、間が短ければ、間があくまで待つ。待っているあいだに、また会っても、1度だけ。
    */
   #again(): void {
-    if (this.#missed) return;
-    this.#missed = true;
+    if (this.#owed) return;
+    this.#owed = true;
     const again = async (): Promise<void> => {
-      this.#gap = Math.min(2 * this.#gap, MAPS_STALE_MS);
       await this.#ask();
-      this.#missed = false;
-      this.#tell();
+      // 一覧が変わったか、そのあいだに画面に戻っていれば、もう知らせてある。
+      if (this.#owed) this.#tell();
     };
     if (this.#due(this.#gap, this.#tried)) void again();
-    else this.#options.clock.after(this.#gap - (this.#options.clock.now() - (this.#tried ?? 0)), () => void again());
+    else {
+      this.#unplan = this.#options.clock.after(this.#gap - (this.#options.clock.now() - (this.#tried ?? 0)), () => {
+        this.#gap = Math.min(2 * this.#gap, MAPS_STALE_MS);
+        void again();
+      });
+    }
   }
 
   /** 1回だけ頼む。届かない・おかしな答えは、null。 */
@@ -195,6 +226,8 @@ export class Maps {
 
   #ask(): Promise<void> {
     if (this.#asking !== null) return this.#asking;
+    // 止まっているあいだは、取りに行かない（戻ったときに、取る）。
+    if (!this.#options.materials.on('map')) return Promise.resolve();
     const asking: Promise<void> = this.#read(() => this.#asking === asking).finally(() => {
       if (this.#asking === asking) this.#asking = null;
     });
@@ -204,8 +237,8 @@ export class Maps {
 
   /** 一覧を取り直す。`wanted`：まだ要るか（頼んだあとに止められたら、答えを使わない）。 */
   async #read(wanted: () => boolean): Promise<void> {
-    if (!this.#options.materials.on('map') || this.#origin === null) {
-      if (this.#origin === null) this.#set(null);
+    if (this.#origin === null) {
+      this.#set(null);
       return;
     }
     const now = this.#options.clock.now();
@@ -243,6 +276,8 @@ export class Maps {
   }
 
   #tell(): void {
+    this.#owed = false;
+    this.#unplan?.();
     for (const heard of this.#heard) {
       // 聞き手の誤りで、ほかの聞き手を、止めない。
       try {

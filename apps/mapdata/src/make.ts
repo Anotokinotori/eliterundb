@@ -139,7 +139,7 @@ export async function make(options: MakeOptions): Promise<Made> {
   const live = await liveIndex();
   if (live === null && !first) throw new Error('置き場所に、一覧がありません。はじめて載せるときだけ、--first を付けます。');
   const written = live === null ? null : await fromStore(RECORD);
-  // 記録が無い・読めないときは、全部を取り直す（一覧と、比べる確かめは、そのまま使える）。
+  // 記録が無い・読めないときは、全部を取り直す。一覧と、比べる確かめは、そのまま使える（絵の入れ替わりだけは、見ない。`notSwapped`）。
   const kept = recordSchema.safeParse(written === null ? null : jsonOf(written)).data ?? null;
   const usable = kept?.form === FORM ? kept : null;
   // 敵の種類の、前の区分は、記録のほかの欄が読めなくても、使う（忘れると、出さないと決めた種類が、公式の区分の外れた週に、出てしまう）。
@@ -204,7 +204,7 @@ export async function make(options: MakeOptions): Promise<Made> {
   };
   /** 絵が、前と、まとめて入れ替わっていれば、`PartError`。置いてある画像も消す（公式が直っても、次に走らせたとき、同じものを読んで、また落ちるため）。 */
   const notSwapped = async (what: string, was: Drawn, is: Drawn, urls: Iterable<string>): Promise<void> => {
-    // 直し方が変わった回は、同じ絵でも、中身の印が変わる。
+    // 直し方が変わった回は、同じ絵でも、中身の印が変わる。記録が無い・読めない回は、変わったかどうかが、分からない。
     if (usable === null) return;
     try {
       compareDrawn(what, was, is);
