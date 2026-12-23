@@ -1848,15 +1848,18 @@ const CHECKS = {
       for (const [name, open] of [['浮く板', first.locator('button[aria-haspopup=dialog]')], ['右から出る入れ物', first.getByRole('button', { name: '入れ物で1つ' })]]) for (const key of ['Space', 'Enter']) {
         // 2度めは、閉じる途中に押す。閉じる動きは、長くしておく。それでも、PC が重くてコマが空くと、動きが始まる前に面が外れて、
         // 2度めが、開いたボタンに届くことがある（また開く）。そのときは、2度めを押さずに、開くところからやり直す。
+        // 閉じる途中かは、面そのものの移りで見る。長さの値を替えると、終わっていた動き（中身やタブの面の、出る動き）も、また動いていることになる。
+        // やり直しの前には、値を戻す（戻さないと、その動きが終わるまで、20 秒ずつ待つ）。
         let began = '';
         for (let i = 0; i < 5 && began !== '閉じる途中'; i++) {
+          await page.evaluate(() => document.documentElement.style.removeProperty('--transition-duration-exit'));
           await open.click();
           await box.waitFor();
           await still(page);
           await list.getByRole('option').nth(2).focus();
           await page.evaluate(() => { document.documentElement.dataset.picks = '0'; document.documentElement.style.setProperty('--transition-duration-exit', '20s'); });
           await page.keyboard.press(key);
-          const seen = await page.waitForFunction(() => { const at = document.querySelector('[role=dialog]'); return at === null ? '外れた' : at.matches('[data-closed]') && at.getAnimations({ subtree: true }).some((a) => a.playState === 'running') && '閉じる途中'; });
+          const seen = await page.waitForFunction(() => { const at = document.querySelector('[role=dialog]'); return at === null ? '外れた' : at.matches('[data-closed]') && at.getAnimations().some((a) => a.transitionProperty && a.playState === 'running') && '閉じる途中'; });
           began = await seen.jsonValue();
         }
         const closing = await page.evaluate(() => document.activeElement.closest('[role=dialog][data-closed]') !== null); // 焦点は、まだ中にある（ここで外に出ていると、下の1回は、守りを見ていない）
