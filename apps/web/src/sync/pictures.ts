@@ -59,11 +59,15 @@ export class Pictures {
     this.#options = options;
     this.#origin = picturesOriginOf(options.hostname);
     this.#note = noteIn(options.memory, 'eliterundb:picture-list', 'past');
-    this.#past = this.#note.on();
+    // 前の画面が見た「止まっている」が、まだ残っているときも、同じに扱う（戻ったと聞いたときに、覚える）。
+    this.#past = this.#note.on() || !options.materials.on('pictures');
     // 画面が閉じていても効くように、`subscribe` を待たない（ほかの聞き手より、先に呼ばれる）。
     options.materials.subscribe(() => {
-      if (options.materials.on('pictures')) this.#start();
-      else {
+      if (options.materials.on('pictures')) {
+        // ほかのタブが、先に確かめて、覚えを消していても、この画面が確かめ終えるまでは、覚えておく。
+        if (this.#past) this.#note.set(true);
+        this.#start();
+      } else {
         this.#past = true;
         this.#note.set(true);
         this.#asking = null;
@@ -124,7 +128,7 @@ export class Pictures {
     if (this.#asking !== asking) return;
     this.#asking = null;
     this.#unreached = got === 'offline';
-    if (got !== 'same') {
+    if (got !== 'same' && got !== 'unkept') {
       this.#unplan = this.#options.clock.after(this.#gap, () => {
         this.#unplan = null;
         this.#start();
@@ -134,7 +138,8 @@ export class Pictures {
     }
     this.#cancel();
     this.#past = false;
-    this.#note.set(false);
+    // 端末に、表を覚えられなかったら、開き直した画面には、古い表が残っているかもしれないので、また確かめる。
+    if (got === 'same') this.#note.set(false);
     for (const heard of this.#heard) {
       // 聞き手の誤りで、ほかの聞き手を、止めない。
       try {

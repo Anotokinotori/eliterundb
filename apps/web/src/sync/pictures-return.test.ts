@@ -62,7 +62,7 @@ function bench() {
     await Promise.all([catalog.open(), materials.open()]);
     await settle();
     const src = () => [ADDED, AYAKA].map((of) => pictures.shown().src(of, 'small'));
-    return { catalog, materials, pictures, heard, src };
+    return { db, catalog, materials, pictures, heard, src };
   };
   /** 時刻を `ms` 進めて、期限の来た予定を走らせる。 */
   const later = async (ms: number): Promise<void> => {
@@ -189,6 +189,67 @@ describe('止めているあいだに外した画像は、戻ったあとも、�
     unaware.pictures.wake();
     await settle();
     expect([unaware.src(), one.src(), made.kept.size]).toStrictEqual([BOTH, ['', ''], 1]);
+  });
+
+  it('届いたが、画面のコードが違うときは、画面に戻っても、間があくまで、取り直さない', async () => {
+    const made = bench();
+    const one = await made.tab();
+    await turned(made, one, () => (made.server.base = CATALOG_BASE.filter(({ key }) => key !== AYAKA.key)));
+    await settle();
+    made.server.asked = 0;
+    one.pictures.wake();
+    await settle();
+    expect(made.server.asked).toBe(0);
+    await made.later(PICTURES_GAP_MS);
+    expect(made.server.asked).toBe(1);
+  });
+
+  it('止まっているのを見た覚えだけがある端末（表の覚えが無い）でも、確かめるまでは、出さない。確かめ終える前に閉じても、続く', async () => {
+    const made = bench();
+    const { server, kept, clock } = made;
+    const one = await made.tab();
+    server.on = false;
+    clock.set(clock.now() + MATERIALS_GAP_MS);
+    await one.materials.wake();
+    // ほかのタブが、表の覚えを消した。
+    expect([kept.delete('eliterundb:picture-list'), [...kept.keys()]]).toStrictEqual([true, ['eliterundb:pictures']]);
+    server.entries = [];
+    server.on = true;
+    server.down = true;
+    const again = await made.tab();
+    expect([again.src(), [...kept.keys()]]).toStrictEqual([['', ''], ['eliterundb:picture-list']]);
+    // 戻った、と聞いたときも。
+    kept.clear();
+    server.on = false;
+    clock.set(clock.now() + MATERIALS_GAP_MS);
+    await again.materials.wake();
+    kept.delete('eliterundb:picture-list');
+    server.on = true;
+    clock.set(clock.now() + MATERIALS_GAP_MS);
+    await again.materials.wake();
+    await settle();
+    expect([again.src(), [...kept.keys()]]).toStrictEqual([['', ''], ['eliterundb:picture-list']]);
+    server.down = false;
+    const fresh = await made.tab();
+    expect([fresh.src(), kept.size]).toStrictEqual([['', BOTH[1]], 0]);
+  });
+
+  it('届いた表を、端末に覚えられなければ、この画面では出すが、開き直した画面では、また確かめる', async () => {
+    const made = bench();
+    const { server, kept } = made;
+    const one = await made.tab();
+    const put = vi.spyOn(one.db.catalog, 'put').mockImplementation(() => Promise.reject(new Error('書けない')) as never);
+    await turned(made, one, () => (server.entries = []));
+    await settle();
+    expect([one.src(), [...kept.keys()], put.mock.calls.length]).toStrictEqual([['', BOTH[1]], ['eliterundb:picture-list'], 1]);
+    // 開き直した画面が覚えているのは、外す前の表。
+    server.down = true;
+    const again = await made.tab();
+    expect(again.src()).toStrictEqual(['', '']);
+    server.down = false;
+    again.pictures.wake();
+    await settle();
+    expect([again.src(), kept.size]).toStrictEqual([['', BOTH[1]], 0]);
   });
 
   it('やめたら、取り直す予定も、残らない', async () => {

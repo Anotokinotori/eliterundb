@@ -97,7 +97,7 @@ function world() {
     state.kinds = { at, kinds: Object.fromEntries(Object.entries(classes).map(([id, said]) => [id, { name: kindName(Number(id)), class: said }])) };
   };
   /** 道具の記録。 */
-  const record = () => JSON.parse(textOf('/make.json')) as { extra: ApprovedKinds; noticed: string[] | null; classes: Record<string, string> };
+  const record = () => JSON.parse(textOf('/make.json')) as { extra: ApprovedKinds; noticed: string[] | null; classes: Record<string, string>; lapsed: string[] };
   /** 公式に頼んだ画像の数。 */
   const images = () => asked.filter((url) => /\.(?:png|webp)$/.test(url) && !url.startsWith(STORE)).length;
   return { state, asked, said, slept, get, run, publish, textOf, index, entry, change, approve, record, images };
@@ -438,6 +438,7 @@ describe('公式が、おかしいとき：その部品だけ、前のまま', (
     const { approve, change, run, publish, said, textOf } = await settled();
     const { enemies } = fakeMap();
     const known = () => (JSON.parse(textOf('/make.json')) as { classes: object }).classes;
+    const lapsed = () => (JSON.parse(textOf('/make.json')) as { lapsed: unknown }).lapsed;
     expect(known()).toStrictEqual({ 149: 'elite', 55: 'normal', 700: 'boss' });
     // 隠す種類が増えただけの週も、覚えるために、1度だけ、載せ直す。
     const more = [...enemies, ...Array.from({ length: 9 }, (_, i) => ({ id: 7000 + i, label: 56, x: i, y: 9, type: 47 }))];
@@ -449,6 +450,11 @@ describe('公式が、おかしいとき：その部品だけ、前のまま', (
     change({ enemies: enemies.filter((point) => point.label !== 700) });
     expect((await run()).state).toBe('same');
     change({ enemies: untagged(more, 56) });
+    // 外れたことも、覚えるために、1度だけ、載せ直す（知らせは、毎週）。
+    const untied = await run();
+    expect(untied).toMatchObject({ state: 'changed', made: [], failed: [], dropped: ['56'] });
+    publish(untied.out);
+    expect(lapsed()).toStrictEqual(['56']);
     for (let week = 0; week < 2; week++) expect(await run()).toMatchObject({ state: 'same', failed: [], dropped: ['56'] });
     expect(said.join()).not.toContain('前の区分を忘れて');
     // ほかの印は、進む。
@@ -763,12 +769,18 @@ describe('追加の分類と、敵の種類の知らせ（DK-0117）', () => {
     made.change({ names: { 902: '別の敵' } });
     const other = await week(made);
     expect([other.failed, other.told, kindsOf(made)]).toStrictEqual([[], ['公式の名前が変わったので、追加の分類（精鋭）を、使っていない種類：902「別の敵」 印 1（地図 2 1）。前の名前は、「種類902」'], [['149', true], ['878', false], ['902', false], ['903', true]]]);
+    // また、ほかの名前になったら、また知らせる。
+    made.change({ names: { 902: 'もっと別の敵' } });
+    expect((await week(made)).told).toStrictEqual([expect.stringContaining('902「もっと別の敵」')]);
     // 903：同じ区分が付いた（知らせない）。904：違う区分が付いた。902：消えた。
     made.change({ names: {}, enemies: many.flatMap((point) => (point.label === 902 ? [] : point.label === 903 || point.label === 904 ? { ...point, type: 48 } : point)) });
     const later = await week(made);
     expect([later.failed, later.told]).toStrictEqual([[], ['公式の区分（精鋭。こちらを使います）が、追加の分類（ボス）と違う種類：904「種類904」 印 1（地図 2 1）', '追加の分類（精鋭）があるのに、公式から消えた種類：902「種類902」']]);
     expect(kindsOf(made)).toStrictEqual([['149', true], ['878', false], ['903', true], ['904', true]]);
     expect(await week(made)).toMatchObject({ state: 'same', told: [] });
+    // 公式の区分が、また別の（追加の分類と違う）区分に変わったら、また知らせる。
+    made.change({ enemies: many.flatMap((point) => (point.label === 902 ? [] : point.label === 903 ? { ...point, type: 48 } : point.label === 904 ? { ...point, type: 47 } : point)) });
+    expect((await week(made)).told).toStrictEqual([expect.stringContaining('公式の区分（普通。こちらを使います）が、追加の分類（ボス）と違う種類：904')]);
   });
 
   test('名前だけを直して承認し直した種類（分けは同じ）は、前の版との比べで、数えないものにしない。印が増えすぎれば、止まる', async () => {
@@ -784,16 +796,17 @@ describe('追加の分類と、敵の種類の知らせ（DK-0117）', () => {
     expect([(await week(made)).failed, made.record().extra.kinds['902']]).toStrictEqual([[], { name: '別の敵', class: 'elite' }]);
   });
 
-  test('敵の印を、前のままにした回は、使った承認も、知らせたことも、進めない', async () => {
+  test('敵の印を、前のままにした回は、使った承認も、知らせたことも、区分が外れた種類も、進めない', async () => {
     const made = await settled([], { enemies: many });
     made.approve({ 901: 'normal' });
+    made.change({ enemies: [...untagged(many, 55), { id: 1, label: 56, x: 0, y: 0, type: 47 }] });
     await week(made);
     const before = made.record();
     made.approve({ 901: 'normal', 902: 'elite' });
     // 印が、ほとんど消えた。ワープは、進む。
     made.change({ enemies: fakeMap().enemies.filter((point) => point.label !== 149 || point.id < 1010), warps: [...fakeMap().warps, { id: 9000, label: 3, x: 5, y: 5 }] });
     expect(await week(made)).toMatchObject({ state: 'changed', made: ['warps-2'], failed: [expect.stringContaining('enemies：')], told: [] });
-    expect([made.record().extra, made.record().noticed]).toStrictEqual([before.extra, before.noticed]);
+    expect([made.record().extra, made.record().noticed, made.record().lapsed, before.lapsed]).toStrictEqual([before.extra, before.noticed, ['55'], ['55']]);
   });
 
   test('記録に、この欄が無い・読めないときは、前に出していた種類かどうかで、新しいものを見分ける', async () => {

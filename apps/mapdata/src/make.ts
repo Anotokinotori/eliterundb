@@ -35,10 +35,11 @@ const OURS = /^\/(?:_headers|maps\.json|make\.json|tiles\/\d+-[0-9a-f]{16}\/-?\d
 
 /**
  * 道具だけが読む、記録。`tiles`：地図 → 今の組のもと（公式の版と、大きさ・原点）。`pictures`：公式の場所 → 直した絵の道。
- * `classes`：敵の種類 → さいごに見た、公式の区分（隠している種類は、配るデータに無い）。
+ * `classes`：敵の種類 → さいごに見た、公式の区分（隠している種類は、配るデータに無い）。`lapsed`：そのうち、今の公式に、
+ * 種類はあって、区分が無いもの（前の区分のまま扱う。管理者が見比べる道具が、読む）。
  * `extra`：今の印に使った、追加の分類。`noticed`：もう知らせたことの、鍵（kinds.ts）。`before`：1つ前の一覧。
  */
-const recordSchema = z.object({ form: z.int(), config: z.string(), tiles: z.record(z.string(), z.string()), pictures: z.record(z.string(), z.string()), classes: z.record(z.string(), z.enum(ENEMY_CLASSES)), extra: approvedKindsSchema.default({ at: null, kinds: {} }), noticed: z.array(z.string()).nullable().default(null), before: mapIndexSchema.nullable() });
+const recordSchema = z.object({ form: z.int(), config: z.string(), tiles: z.record(z.string(), z.string()), pictures: z.record(z.string(), z.string()), classes: z.record(z.string(), z.enum(ENEMY_CLASSES)), lapsed: z.array(z.string()).default([]), extra: approvedKindsSchema.default({ at: null, kinds: {} }), noticed: z.array(z.string()).nullable().default(null), before: mapIndexSchema.nullable() });
 type MakeRecord = z.infer<typeof recordSchema>;
 
 export interface MakeOptions {
@@ -149,6 +150,7 @@ export async function make(options: MakeOptions): Promise<Made> {
   // 敵の種類の、前の区分は、記録のほかの欄が読めなくても、使う（忘れると、出さないと決めた種類が、公式の区分の外れた週に、出てしまう）。
   const loose = written === null ? null : jsonOf(written);
   const classes = recordSchema.pick({ classes: true }).safeParse(loose).data?.classes ?? null;
+  const hadLapsed = recordSchema.pick({ lapsed: true }).safeParse(loose).data?.lapsed ?? [];
   // 前の回に使った、追加の分類と、もう知らせたこと。
   const hadExtra = recordSchema.pick({ extra: true }).safeParse(loose).data?.extra ?? { at: null, kinds: {} };
   const hadNoticed = recordSchema.pick({ noticed: true }).safeParse(loose).data?.noticed ?? null;
@@ -286,6 +288,7 @@ export async function make(options: MakeOptions): Promise<Made> {
   }
   /** 敵の種類の、さいごに見た、公式の区分。消えた種類も、残す。取り直したときは、今の公式のとおりにする。 */
   let known: Readonly<Record<string, EnemyClass>> = classes ?? {};
+  let lapsed = hadLapsed;
   let dropped: readonly string[] = [];
   /** 今の版の敵の印に使った、追加の分類と、敵の種類について、もう知らせたこと（前のままにしたら、どちらも、前のまま）。 */
   let used = hadExtra;
@@ -323,6 +326,7 @@ export async function make(options: MakeOptions): Promise<Made> {
     }
     await notSwapped('敵の種類', had, drawn, [...urls.values()].flatMap((url) => url ?? []));
     known = { ...past, ...Object.fromEntries(read.official) };
+    lapsed = Object.keys(known).filter((kind) => read.kinds.has(kind) && !read.official.has(kind));
     dropped = forget ? [] : [...read.dropped.keys()];
     used = extra;
     // 前の版に無かったものだけを、知らせる。記録が読めなければ、前に出していた種類かどうかで見る。
@@ -365,7 +369,7 @@ export async function make(options: MakeOptions): Promise<Made> {
   // 一覧が同じでも、載せ直すとき：名指しで取り直した（一覧にあるのに、置き場所に無いとき、一覧は同じになる）・ヘッダーか設定が変わった・
   // 作り方の番号か、公式の版か、隠している敵の種類か、知らせたことだけが変わった（記録を進めないと、毎週、同じタイルを取り直す・次に区分が
   // 外れても、分からない・同じ知らせを、くり返す）。
-  if (sameIndex && again.size === 0 && usable?.config === config && isDeepStrictEqual([usable.tiles, usable.classes, usable.extra, usable.noticed], [marks, known, used, noticed])) {
+  if (sameIndex && again.size === 0 && usable?.config === config && isDeepStrictEqual([usable.tiles, usable.classes, usable.lapsed, usable.extra, usable.noticed], [marks, known, lapsed, used, noticed])) {
     // 作れなかった部品があれば、取れた分を、残しておく（次に走らせたとき、公式から、取り直さない）。
     if (failed.length === 0) await clearWork(work);
     return { state: 'same', ...outcome };
@@ -411,7 +415,7 @@ export async function make(options: MakeOptions): Promise<Made> {
   }
   // 絵の控えは、載せるものに入っている絵の分だけ（前のままにした部品の絵も、次の回に、取り直さない）。
   const drawings = Object.entries({ ...usable?.pictures, ...pictures }).filter(([, path]) => files.has(path));
-  const record: MakeRecord = { form: FORM, config, tiles: marks, pictures: Object.fromEntries(drawings), classes: known, extra: used, noticed, before: past };
+  const record: MakeRecord = { form: FORM, config, tiles: marks, pictures: Object.fromEntries(drawings), classes: known, lapsed, extra: used, noticed, before: past };
   files.set(MAP_INDEX_PATH, bytesOf(text(index)));
   files.set(RECORD, bytesOf(text(record)));
   files.set('/_headers', bytesOf(headers));

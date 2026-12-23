@@ -45,6 +45,8 @@
   ];
   const choiceOf = (said) => CHOICES.find((one) => one.class === said);
   const LOOK = '/api/admin/map/kinds';
+  /** 置き場所の答えを、待つ長さ。過ぎたら、読めなかったものとして、名前だけで見比べる。 */
+  const WAIT_MS = 20_000;
 
   /** 開いているサイトの API を呼ぶ。返すのは、状態の番号と、本文（JSON でなければ、null）。 */
   async function call(method, path, body) {
@@ -76,14 +78,16 @@
     if (on.status !== 200 || on.body?.map !== true) return '地図の配信を、止めています';
     const get = async (path) => {
       if (!/^\/[a-z0-9/._-]+$/.test(path)) throw new Error('道の形が違う');
-      const res = await fetch(`${store}${path}`, { credentials: 'omit', redirect: 'error' });
+      const res = await fetch(`${store}${path}`, { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(WAIT_MS) });
       if (res.status !== 200) throw new Error(`状態 ${res.status}`);
       return res;
     };
     const json = async (path) => (await get(path)).json();
+    const isKind = (one) => typeof one?.id === 'string' && /^\d{1,20}$/.test(one.id) && typeof one.name === 'string' && typeof one.elite === 'boolean' && (one.picture === null || typeof one.picture === 'string') && Array.isArray(one.marks);
     try {
       const { maps } = await json('/maps.json');
       const [record, ...lists] = await Promise.all([json('/make.json').catch(() => null), ...maps.flatMap((map) => (map.enemies ? [json(map.enemies)] : []))]);
+      if (!lists.every((list) => Array.isArray(list?.kinds) && list.kinds.every(isKind))) throw new Error('中身の形が、違う');
       const kinds = new Map();
       for (const { id, name, elite, picture, marks } of lists.flatMap((list) => list.kinds)) {
         const before = kinds.get(id);
@@ -96,7 +100,7 @@
         canvas.getContext('2d').drawImage(image, 0, 0);
         return canvas;
       };
-      return { kinds, official: record?.classes ?? {}, used: record?.extra?.at ?? null, draw };
+      return { kinds, classes: record?.classes ?? {}, lapsed: Array.isArray(record?.lapsed) ? record.lapsed : [], used: record?.extra?.at ?? null, draw };
     } catch (error) {
       return `地図のデータの置き場所を、読めませんでした（${error instanceof Error ? error.message : 'エラー'}）`;
     }
@@ -113,18 +117,22 @@
     const leftOf = (on) => (on.elite ? '出ている（精鋭）' : '出ている（区分なし）');
     const items = seen.items.map((item) => {
       const { id, name, now, proposed, waiting } = item;
-      const [on, official] = [live?.kinds.get(id), live?.official[id]];
+      const on = live?.kinds.get(id);
+      // さいごに見た、公式の区分と、それが、今も付いているか。
+      const past = Object.hasOwn(CLASSES, live?.classes[id] ?? '') ? live.classes[id] : null;
+      const official = past === null || live.lapsed.includes(id) ? null : past;
       const renamed = on !== undefined && on.name !== name;
-      const hidden = [now?.class, official].find((said) => said === 'normal' || said === 'boss');
+      /** その分けに決めたら、地図に出るか（apps/mapdata/src/read.ts の `readEnemies` と、同じ順に見る）。 */
+      const shownAs = (said) => choiceOf(official ?? (renamed ? null : said) ?? past).shown;
+      const hidden = [official, now?.class, past].find((said) => said === 'normal' || said === 'boss');
       const left = on !== undefined ? leftOf(on) : live !== null ? (hidden === undefined ? '出ていない' : `外してある（${CLASSES[hidden]}）`) : now === null ? 'まだ決めていない（出ている）' : choiceOf(now.class).label;
       const notes = [
         ...(renamed ? [`公式の名前が、「${on.name}」に変わっています。ここで決めても、効きません（AI に伝えます）。`] : []),
-        ...(official ? [`公式の区分（さいごに見たとき）は、${CLASSES[official]}。付いているあいだは、公式のとおりになります。`] : []),
+        ...(official !== null ? [`公式の区分は、${CLASSES[official]}。付いているあいだは、公式のとおりになります。`] : past !== null ? [`公式の区分が、外れています（前は、${CLASSES[past]}）。「分けない」にすると、前の区分のままになります。`] : []),
         ...(waiting && now !== null ? [`前に決めたのは、${choiceOf(now.class).label}。`] : []),
         ...(proposed === null ? ['AI が調べて、決められなかったもの。'] : !waiting && now?.class !== proposed ? [`AI の案は、${CLASSES[proposed]}。`] : []),
       ];
-      // 選んだとおりに、地図が変わるか（公式の区分があるもの・名前が変わったものには、効かない）。
-      return { ...item, on, left, notes, shown: live === null ? now === null || choiceOf(now.class).shown : on !== undefined, works: !official && !renamed, order: waiting ? 0 : 1 };
+      return { ...item, on, left, notes, shown: live === null ? now === null || choiceOf(now.class).shown : on !== undefined, shownAs, order: waiting ? 0 : 1 };
     });
     const known = new Set(items.map(({ id }) => id));
     const others = [...(live?.kinds.values() ?? [])].filter(({ id }) => !known.has(id)).map((on) => ({ id: on.id, name: on.name, on, fixed: true, left: leftOf(on), notes: on.elite ? [] : ['まだ調べていない種類。出したままです。'], order: on.elite ? 3 : 2 }));
@@ -140,6 +148,7 @@
     const answer = await call('GET', LOOK);
     if (answer.status !== 200 || answer.body === null) return console.error(`一覧を、読めませんでした（${nameOf(answer)}）。${AGAIN}`);
     const seen = answer.body;
+    console.log('地図のデータを、読んでいます。');
     const store = await readStore();
     if (here.signal.aborted) return;
     const rows = rowsOf(seen, store);
@@ -162,8 +171,8 @@
     const refresh = () => {
       let [gone, goneMarks, back] = [0, 0, 0];
       for (const row of mine) {
-        const { shown } = chosen(row.id);
-        const [leaves, returns] = [row.works && row.shown && !shown, row.works && !row.shown && shown];
+        const shown = row.shownAs(chosen(row.id).class);
+        const [leaves, returns] = [row.shown && !shown, !row.shown && shown];
         if (leaves) [gone, goneMarks] = [gone + 1, goneMarks + (row.on?.marks ?? 0)];
         if (returns) back++;
         const { line, mark } = afters.get(row.id);

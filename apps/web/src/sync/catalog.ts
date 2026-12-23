@@ -78,14 +78,15 @@ export class CatalogShelf {
 
   /**
    * 覚えの古さも、間も見ずに、取り直す（取りに行くのは、必ず、呼ばれたあと）。`same`：届いて、サーバーの表が、この画面の表と、はじめの表まで
-   * 同じ。`old`：届いたが、この画面のコードの持つ、はじめの表が、サーバーと違う（読み込み直せば、そろう）。`offline`：届かない・読めない。
+   * 同じ。`unkept`：同じだが、端末に、覚えられなかった（前に覚えた表が、残っているかもしれない）。`old`：届いたが、この画面のコードの持つ、
+   * はじめの表が、サーバーと違う（読み込み直せば、そろう）。`offline`：届かない・読めない。
    */
-  readonly renew = (): Promise<'same' | 'old' | 'offline'> => {
+  readonly renew = (): Promise<'same' | 'unkept' | 'old' | 'offline'> => {
     const renewed = this.#tail.then(async () => {
-      const body = await this.#fetch();
-      if (body === null) return 'offline';
-      const mine = await catalogVersionOf(CATALOG_BASE, body.entries).catch(() => null);
-      return mine === body.version ? 'same' : 'old';
+      const got = await this.#fetch();
+      if (got === null) return 'offline';
+      const mine = await catalogVersionOf(CATALOG_BASE, got.row.entries).catch(() => null);
+      return mine !== got.row.version ? 'old' : got.kept ? 'same' : 'unkept';
     });
     this.#tail = renewed.then(() => undefined);
     return renewed;
@@ -114,8 +115,8 @@ export class CatalogShelf {
     if (this.#due(staleMs, wokenAt)) await this.#fetch();
   }
 
-  /** 取りに行き、差し替えて、覚える。届かない・読めないなら、null。 */
-  async #fetch(): Promise<CatalogRow | null> {
+  /** 取りに行き、差し替えて、覚える。届かない・読めないなら、null。`kept`：端末に、覚えられたか。 */
+  async #fetch(): Promise<{ readonly row: CatalogRow; readonly kept: boolean } | null> {
     const { db, client, clock } = this.#options;
     const at = clock.now();
     this.#tried = at;
@@ -128,8 +129,11 @@ export class CatalogShelf {
     const row: CatalogRow = { name: CATALOG, at, version: body.version, entries: body.entries };
     this.#show(row);
     // 覚えられなくても、このタブでは、使える。
-    await db.catalog.put(row).catch(() => undefined);
-    return row;
+    const kept = await db.catalog.put(row).then(
+      () => true,
+      () => false,
+    );
+    return { row, kept };
   }
 
   /** 中身を差し替える。版が同じなら、中身も同じなので、知らせない。 */

@@ -63,15 +63,17 @@ const storeWith = (kinds, record = { classes: {}, extra: { at: null, kinds: {} }
   '/enemies/7-b.json': { kinds: kinds.slice(0, 1).map((one) => ({ ...one, marks: [mark] })) },
 });
 
-/** 文を、作り物のブラウザで走らせ、表が開くまで進める。`reviews`：一覧の答えの並び。`decides`：決めるときの答えの並び。 */
-async function run({ reviews = [], decides = [], store = storeWith([]), map = true, hostname = 'www.some-name.workers.dev', session = 200, challenge = 200, verify = 200, typed = [], picture = true } = {}) {
-  const seen = { calls: [], store: [], lines: [], errors: [], moved: [], listeners: [], dialogs: [] };
+/** 文を、作り物のブラウザで走らせ、表が開くまで進める。`reviews`：一覧の答えの並び。`decides`：決めるときの答えの並び。`silent`：答えないままの道。 */
+async function run({ reviews = [], decides = [], store = storeWith([]), map = true, hostname = 'www.some-name.workers.dev', session = 200, challenge = 200, verify = 200, typed = [], picture = true, silent = [] } = {}) {
+  const seen = { calls: [], store: [], lines: [], errors: [], moved: [], listeners: [], dialogs: [], waits: [], ends: [] };
   const reply = (status, body) => ({ status, json: async () => structuredClone(body) });
   const fetch = async (path, init = {}) => {
     if (/^https?:/.test(path)) {
-      assert.deepEqual(init, { credentials: 'omit', redirect: 'error' });
+      const { signal, ...rest } = init;
+      assert.deepEqual(rest, { credentials: 'omit', redirect: 'error' });
       seen.store.push(path);
       const at = new URL(path);
+      if (silent.includes(at.pathname)) return new Promise((_, refuse) => signal.addEventListener('abort', () => refuse(signal.reason)));
       if (at.pathname.startsWith('/pictures/')) return picture ? { status: 200, blob: async () => at.pathname } : { status: 404 };
       const body = store?.[at.pathname];
       return body === undefined ? reply(404, null) : reply(200, body);
@@ -102,8 +104,16 @@ async function run({ reviews = [], decides = [], store = storeWith([]), map = tr
   const console = { log: (line) => void seen.lines.push(line), error: (line) => void (seen.lines.push(line), seen.errors.push(line)) };
   const location = { hostname, assign: (to) => void seen.moved.push(to) };
   const createImageBitmap = async (blob) => ({ width: 64, height: 60, blob });
+  const AbortSignal = {
+    timeout: (ms) => {
+      const one = new AbortController();
+      seen.waits.push(ms);
+      seen.ends.push(() => one.abort(new Error('時間切れ')));
+      return one.signal;
+    },
+  };
   const paste = async () => {
-    new Function('fetch', 'navigator', 'document', 'console', 'location', 'prompt', 'createImageBitmap', 'PublicKeyCredential', 'isSecureContext', CODE)(fetch, navigator, document, console, location, () => typed.shift() ?? null, createImageBitmap, class {}, true);
+    new Function('fetch', 'navigator', 'document', 'console', 'location', 'prompt', 'createImageBitmap', 'PublicKeyCredential', 'isSecureContext', 'AbortSignal', CODE)(fetch, navigator, document, console, location, () => typed.shift() ?? null, createImageBitmap, class {}, true, AbortSignal);
     await settle();
     seen.listeners.shift()?.();
     await settle();
@@ -126,7 +136,12 @@ async function run({ reviews = [], decides = [], store = storeWith([]), map = tr
   };
   const said = () => dialog().all('p').map((part) => part.textContent);
   const posts = () => seen.calls.filter(([line]) => line === 'POST /api/admin/map/kinds').map(([, body]) => body);
-  return { seen, dialog, rows, select, press, said, posts, paste };
+  /** 待つ長さが、過ぎた。 */
+  const expire = async () => {
+    for (const end of seen.ends.splice(0)) end();
+    await settle();
+  };
+  return { seen, dialog, rows, select, press, said, posts, paste, expire };
 }
 
 const KINDS = [kind('493', 10), kind('149', 5, { elite: true, name: '公式の精鋭' }), kind('495', 3), kind('844', 7), kind('900', 2, { name: '<b>新しい</b>' })];
@@ -201,9 +216,47 @@ test('公式の区分があるもの・公式の名前が変わったものは�
   const cells = rows();
   assert.match(cells[1][1], /前に決めたのは、分けない（出す）。/);
   assert.match(cells[2][1], /公式の名前が、「別の敵」に変わっています。ここで決めても、効きません/);
-  assert.match(cells[3][1], /公式の区分（さいごに見たとき）は、精鋭。/);
+  assert.match(cells[3][1], /公式の区分は、精鋭。付いているあいだは/);
   assert.deepEqual(cells.slice(1, 4).map((one) => one.at(-1)), ['外れる', '', '']);
   assert.match(said()[1], /外れる種類 1/);
+});
+
+test('公式の区分が外れた種類：決めれば、そのとおりに数える。「分けない」は、前の区分のまま', async () => {
+  // 563 は、前は精鋭で、出ている。564 は、前はボスで、外してある。498 は、今もボス。
+  const items = [item('563', { proposed: 'elite' }), item('564', { proposed: 'boss' }), item('498', { proposed: 'boss' })];
+  const record = { classes: { 498: 'boss', 563: 'elite', 564: 'boss' }, lapsed: ['563', '564'], extra: { at: null, kinds: {} } };
+  const { rows, said, select } = await run({ reviews: [review(items)], store: storeWith([kind('563', 39, { elite: true })], record) });
+  const cells = () => Object.fromEntries(rows().slice(1).map((one) => [/番号 (\d+)/.exec(one[1])[1], one]));
+  assert.match(cells()[563][1], /公式の区分が、外れています（前は、精鋭）。「分けない」にすると、前の区分のままになります。/);
+  assert.match(cells()[498][1], /公式の区分は、ボス。/);
+  assert.deepEqual(['563', '564', '498'].map((id) => [cells()[id][2], cells()[id][4]]), [['出ている（精鋭）', ''], ['外してある（ボス）', ''], ['外してある（ボス）', '']]);
+  await select('563', 'normal');
+  assert.deepEqual([cells()[563][4], /印 40 → 0（外れる種類 1）$/.test(said()[1])], ['外れる', true]);
+  // 前の区分のままなので、どちらも、変わらない。
+  for (const id of ['563', '564']) await select(id, '');
+  assert.deepEqual([cells()[563][4], cells()[564][4], /印 40 → 40（外れる種類 0）$/.test(said()[1])], ['', '', true]);
+  await select('564', 'elite');
+  // 今も付いているものは、何を選んでも、公式のとおり。
+  await select('498', 'elite');
+  assert.deepEqual([cells()[564][4], cells()[498][4]], ['また出る', '']);
+});
+
+test('置き場所が、答えないままなら、待つのをやめて、名前で見比べる。答えの形が違うときも、同じ', async () => {
+  for (const [silent, line] of [['/maps.json', '読めませんでした（時間切れ）'], ['/enemies/7-b.json', '読めませんでした（時間切れ）'], ['/make.json', null]]) {
+    const { seen, said, rows, expire } = await run({ reviews: [review(ITEMS)], store: storeWith(KINDS), silent: [silent] });
+    assert.deepEqual([seen.dialogs.length, seen.lines.at(-1)], [0, '地図のデータを、読んでいます。']);
+    await expire();
+    assert.equal(seen.dialogs.length, 1);
+    assert.ok(seen.waits.every((ms) => ms === 20_000));
+    // 道具の記録だけなら、絵と、印の数は出る。
+    if (line === null) assert.match(said()[1], /印 28 → 17/);
+    else assert.deepEqual([said()[0].includes(line), rows()[1][4]], [true, '外れる']);
+  }
+  const wrong = [{ marks: '4' }, { marks: 7 }, { id: '1e3' }, { id: 493 }, { name: null }, { elite: 'false' }, { picture: 5 }];
+  for (const over of wrong) {
+    const { said } = await run({ reviews: [review(ITEMS)], store: storeWith([...KINDS, { ...kind('901', 1), ...over }]) });
+    assert.ok(said()[0].includes('読めませんでした（中身の形が、違う）'), JSON.stringify(over));
+  }
 });
 
 test('地図を止めている・置き場所が無い・読めないときは、名前で見比べて、承認できる。絵だけが取れなくても、開く', async () => {
@@ -289,7 +342,7 @@ test('サーバーと、置き場所のコードと、食い違わない：道�
 test('文が送る先は、開いているサイトの /api/ の道だけ。置き場所からは、鍵を付けずに、読むだけ。中身を、部品として読み込まない', () => {
   assert.equal(CODE.match(/\bfetch\(/g)?.length, 2);
   assert.match(CODE, /const res = await fetch\(path, sent\);/);
-  assert.match(CODE, /const res = await fetch\(`\$\{store\}\$\{path\}`, \{ credentials: 'omit', redirect: 'error' \}\);/);
+  assert.match(CODE, /const res = await fetch\(`\$\{store\}\$\{path\}`, \{ credentials: 'omit', redirect: 'error', signal: AbortSignal\.timeout\(WAIT_MS\) \}\);/);
   for (const [, inside] of CODE.matchAll(/\bcall\(([^)]*)/g)) assert.ok(inside === 'method, path, body' || /^'(GET|POST)', (LOOK\b|'\/api\/)/.test(inside), inside);
   assert.deepEqual(CODE.match(/https?:[^'`\s]*/g), ['https://discord.com', 'http://localhost:8282', 'https://mapdata.${account}.workers.dev']);
   assert.doesNotMatch(CODE, /innerHTML|outerHTML|insertAdjacent|setAttribute\('style|XMLHttpRequest|sendBeacon|WebSocket|EventSource|import\s*\(|\.href|\.src|\.cookie|localStorage|sessionStorage|\bopen\('|credentials\.create/);
