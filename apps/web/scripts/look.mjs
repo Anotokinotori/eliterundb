@@ -63,7 +63,7 @@ async function serve() {
       emptyOutDir: true,
       assetsInlineLimit: 0,
       // domain は、読み込んだだけで何かをする部品を持たない。使う物（名前のそろえ）だけを束に入れる。全部を入れると、値を確かめる
-      // 部品（zod）が、読み込みのときにヘッダーの止める書き方を1度試し、Firefox が、それを止めたことを知らせる（DK-0117）。
+      // 部品（zod）が、読み込みのときにヘッダーの止める書き方を1度試し、Firefox が、それを止めたことを知らせる（DK-0120）。
       rolldownOptions: { input: join(WEB, 'sample/index.html'), treeshake: { moduleSideEffects: [{ test: /[\\/]packages[\\/]domain[\\/]/, sideEffects: false }] } },
     },
   });

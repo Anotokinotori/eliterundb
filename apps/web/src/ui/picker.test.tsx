@@ -1,4 +1,4 @@
-// 一覧から選ぶ部品の、動き方の決まり・探し方・選び方と、読み上げに渡す形（DK-0117）。焦点とキーは、本物のブラウザで見る（scripts/look.mjs）。
+// 一覧から選ぶ部品の、動き方の決まり・探し方・選び方と、読み上げに渡す形（DK-0120）。焦点とキーは、本物のブラウザで見る（scripts/look.mjs）。
 import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';
 import type { KeyboardEvent } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';

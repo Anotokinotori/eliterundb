@@ -1,4 +1,4 @@
-// 見本：動く使い方の説明（DK-0116）。絵は作り物。本物の場面は、使う機能が描く。
+// 見本：動く使い方の説明（DK-0119）。絵は作り物。本物の場面は、使う機能が描く。
 import { useState } from 'react';
 import { Button } from '../src/ui/button.tsx';
 import { Act, ByClock, During, Guide, type Film, type Move, type Scene } from '../src/ui/guide.tsx';

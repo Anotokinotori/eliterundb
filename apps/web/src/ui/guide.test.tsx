@@ -1,4 +1,4 @@
-// 使い方の説明の、時刻と、読み上げに渡す形（DK-0116）。止まる・動く・映像は、本物のブラウザで見る（scripts/look.mjs）。
+// 使い方の説明の、時刻と、読み上げに渡す形（DK-0119）。止まる・動く・映像は、本物のブラウザで見る（scripts/look.mjs）。
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { Act, ByClock, During, Guide } from './guide.tsx';

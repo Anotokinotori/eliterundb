@@ -77,7 +77,7 @@ function namesOf(item: PickItem) {
 }
 const sum = (groups: readonly PickGroup<PickItem>[]) => groups.reduce((n, g) => n + g.items.length, 0);
 
-/** 一覧から選ぶ部品の骨（DK-0117）。何を選ぶかは知らない。絵と、絞る札は、使う側が渡す。 */
+/** 一覧から選ぶ部品の骨（DK-0120）。何を選ぶかは知らない。絵と、絞る札は、使う側が渡す。 */
 export function Picker<T extends PickItem>(props: PickerProps<T>) {
   const { label, groups, look = 'grid', picture, detail, end, search, seats, filters, only, onClearOnly, opens = false, className } = props;
   const [text, setText] = useState('');

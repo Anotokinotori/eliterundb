@@ -1,4 +1,4 @@
-// 見本：一覧から選ぶ（DK-0117）。品は、数も名前の長さも本物に合わせた、作り物（絵の代わりに、色の面）。
+// 見本：一覧から選ぶ（DK-0120）。品は、数も名前の長さも本物に合わせた、作り物（絵の代わりに、色の面）。
 import { type CSSProperties, useMemo, useState } from 'react';
 import { BottomSheet } from '../src/ui/bottom-sheet.tsx';
 import { Button } from '../src/ui/button.tsx';
