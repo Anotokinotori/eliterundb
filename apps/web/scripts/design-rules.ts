@@ -9,7 +9,7 @@ import { compile } from 'tailwindcss';
 export type SourceFile = { path: string; text: string };
 
 /** 借りた部品が、動いているときに入れる変数（Base UI）。 */
-const FROM_PARTS = ['--available-width', '--available-height', '--anchor-width', '--anchor-height', '--transform-origin'];
+const FROM_PARTS = ['--available-width', '--available-height', '--anchor-width', '--anchor-height', '--transform-origin', '--active-tab-left', '--active-tab-top', '--active-tab-width', '--active-tab-height'];
 /** 借りた物を、じかに読んでよい場所。 */
 const BORROWED: [RegExp, RegExp, string][] = [
   [/^(?:@base-ui\/|lucide-react)/, /^src\/ui\//, 'src/ui/ の部品'],
@@ -129,14 +129,23 @@ function closing(text: string, open: number) {
   return text.length;
 }
 
-/** 前の { が、関数の中身の始まりか（if や switch の { ではなく）。 */
+/** 前の { が、関数の中身の始まりか（if や switch の { ではなく）。限り：戻り値の型に { } を書いた関数は、分からない。 */
 function opensFunction(text: string, brace: number) {
-  const head = text.slice(Math.max(text.lastIndexOf(';', brace - 1), text.lastIndexOf('{', brace - 1), text.lastIndexOf('}', brace - 1)) + 1, brace).trim();
-  if (head.endsWith('=>') || /\bfunction\b/.test(head)) return true;
-  return /\)(?:\s*:[^=]+)?$/.test(head) && !/^(?:else\s+)?(?:if|for|while|switch|catch)\b/.test(head);
+  const before = text.slice(0, brace).trimEnd();
+  if (before.endsWith('=>')) return true;
+  // 閉じかっこ（と、戻り値の型）で終わるなら、それに合う開きかっこの、前の語で見分ける。
+  const end = before.match(/\)(?:\s*:[^=;{}()]+)?$/);
+  if (!end) return false;
+  let depth = 0;
+  let open = end.index ?? 0;
+  for (; open >= 0; open--) {
+    if (')}]'.includes(text[open] ?? '')) depth++;
+    else if ('({['.includes(text[open] ?? '') && --depth === 0) break;
+  }
+  return !/\b(?:if|for|for\s+await|while|switch|catch|with)\s*$/.test(text.slice(Math.max(0, open - 20), open));
 }
 
-/** その場所を囲む、いちばん内側の関数の中身。{ } の無い形（(e) => …）も見る。関数の外なら、全部。 */
+/** その場所を囲む、いちばん内側の関数の中身。{ } の無い形（(e) => …）も見る。関数の外なら null。 */
 function functionAround(text: string, at: number) {
   let depth = 0;
   let sameStatement = true;
@@ -157,8 +166,10 @@ function functionAround(text: string, at: number) {
       return text.slice(i + 1, end);
     }
   }
-  return text;
+  return null;
 }
+/** キーを読んでいるか（e.key・取り出した key）。属性（key={…}）と、値の名前（{ key: … }）は、読む形ではない。 */
+const READS_KEY = /(?<![\w-])(?:key|code)\b(?!\s*(?::|=(?!=)))/;
 
 /** className・cx()・buttonClass() の中に書いた、クラスの名前。 */
 function classNames(text: string) {
@@ -284,12 +295,13 @@ export async function designProblems(files: SourceFile[], theme: string, base: s
         if (borrowed.test(m[2] ?? '') && !home.test(path)) say(lineAt(blanked, m.index), `${m[2]} を、じかに読んでいます。${where}を使います`);
       }
     }
-    // キーの名前としての 'Enter'（aria-keyshortcuts="Enter" のような、属性の値は除く）。受ける関数ごとに見る。
-    for (const m of blanked.matchAll(/(?<![\w-]=)(["'`])(?:Numpad)?Enter\1/g)) {
-      if (!/\bisComposing\(/.test(functionAround(blanked, m.index))) say(lineAt(blanked, m.index), 'Enter を、日本語の変換の途中かを見ずに受けています。src/ui/keys.ts の isComposing を通します');
+    // キーの名前としての 'Enter' を、受ける関数ごとに見る。キーを読まない関数と、関数の外（説明の表・型）は、受ける所ではない。
+    for (const m of blanked.matchAll(/(["'`])(?:Numpad)?Enter\1/g)) {
+      const around = functionAround(blanked, m.index);
+      if (around && READS_KEY.test(around) && !/\bisComposing\(/.test(around)) say(lineAt(blanked, m.index), 'Enter を、日本語の変換の途中かを見ずに受けています。src/ui/keys.ts の isComposing を通します');
     }
-    for (const m of path === 'src/ui/keys.ts' ? [] : blanked.matchAll(/\.(?:keyCode|charCode)\b/g)) {
-      say(lineAt(blanked, m.index), 'キーを、古い番号（keyCode）で見ています。event.key と、src/ui/keys.ts の isComposing を使います');
+    for (const m of path === 'src/ui/keys.ts' ? [] : blanked.matchAll(/\.(?:keyCode|charCode|which)\b/g)) {
+      say(lineAt(blanked, m.index), 'キーを、古い番号（keyCode・which）で見ています。event.key と、src/ui/keys.ts の isComposing を使います');
     }
   }
   return problems;

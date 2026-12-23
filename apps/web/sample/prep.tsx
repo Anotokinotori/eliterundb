@@ -5,7 +5,8 @@ import { Drawer } from '../src/ui/drawer.tsx';
 import { SelectField } from '../src/ui/field.tsx';
 import { IconButton } from '../src/ui/icon-button.tsx';
 import { AddIcon, EditIcon } from '../src/ui/icons.tsx';
-import { Segmented, Switch } from '../src/ui/toggle.tsx';
+import { Segmented } from '../src/ui/segmented.tsx';
+import { Switch } from '../src/ui/toggle.tsx';
 
 function Row({ name, children, action }: { name: string; children: ReactNode; action: ReactNode }) {
   return (

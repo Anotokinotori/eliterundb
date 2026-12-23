@@ -1,4 +1,4 @@
-/* 入り切り（チェック・スイッチ）と、切替。中身は、ブラウザの input のまま、見た目だけを描く（DK-0088）。 */
+/* 入り切り（チェック・スイッチ）。中身は、ブラウザの input のまま、見た目だけを描く（DK-0088）。 */
 @layer components {
   .row {
     display: flex;
@@ -115,101 +115,6 @@
     .check::after,
     .switch::after {
       content: none;
-    }
-  }
-
-  .group {
-    min-width: 0;
-  }
-  .groupLabel {
-    margin-bottom: 6px;
-    font-size: var(--text-ui);
-    font-weight: var(--font-weight-bold);
-    line-height: var(--leading-ui);
-  }
-  .track {
-    position: relative;
-    display: inline-grid;
-    grid-template-columns: repeat(var(--count), minmax(0, 1fr));
-    max-width: 100%;
-    padding: 4px;
-    border-radius: var(--radius-part);
-    vertical-align: top;
-    isolation: isolate;
-  }
-  .wide {
-    display: grid;
-  }
-  .option {
-    position: relative;
-    display: grid;
-    place-items: center;
-    min-height: 36px;
-    padding: 4px 14px;
-    border-radius: var(--radius-in);
-    font-size: var(--text-ui);
-    font-weight: var(--font-weight-bold);
-    line-height: var(--leading-tight);
-    text-align: center;
-    overflow-wrap: anywhere;
-    transition: color var(--transition-duration-press);
-    user-select: none;
-  }
-  /* 溝の縁まで、押すのを受ける（指で押せる 44px）。 */
-  .option::before {
-    content: '';
-    position: absolute;
-    inset: -4px 0;
-  }
-  .option > input {
-    position: absolute;
-    inset: 0;
-    appearance: none;
-    border-radius: inherit;
-  }
-  .option:has(input:disabled) {
-    opacity: 0.4;
-  }
-  /* 選んでいる所の面。選び直すと、隣へ動く。 */
-  .mark {
-    position: absolute;
-    inset-block: 4px;
-    left: 4px;
-    z-index: -1;
-    width: calc((100% - 8px) / var(--count));
-    border-radius: var(--radius-in);
-    translate: calc(100% * var(--at)) 0;
-    transition: translate var(--transition-duration-move) var(--ease-settle);
-  }
-  .quiet {
-    background-color: var(--color-tint);
-  }
-  .quiet > .mark {
-    background-color: var(--color-sheet);
-    box-shadow: var(--shadow-rest);
-  }
-  .strong {
-    background-color: var(--color-sheet);
-    box-shadow: inset 0 0 0 1px var(--color-ink);
-  }
-  .strong > .mark {
-    background-color: var(--color-ink);
-  }
-  .strong > .option:has(input:checked) {
-    color: var(--color-on-ink);
-  }
-  @media (hover: hover) {
-    .option:hover:not(:has(input:is(:checked, :disabled))) {
-      background-color: var(--color-tint);
-    }
-  }
-  @media (forced-colors: active) {
-    .track {
-      border: 1px solid ButtonBorder;
-    }
-    .option:has(input:checked) {
-      outline: 2px solid Highlight;
-      outline-offset: -2px;
     }
   }
 }

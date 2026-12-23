@@ -4,6 +4,7 @@
     z-index: var(--z-index-pop);
   }
   .popup {
+    --cell: var(--color-tint-strong);
     width: max-content;
     max-width: min(360px, var(--available-width));
     max-height: var(--available-height);

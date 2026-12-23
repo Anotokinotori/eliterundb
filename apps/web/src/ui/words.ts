@@ -3,4 +3,6 @@
 export const WORDS = {
   close: '閉じる',
   loading: '読み込み中',
+  /** 外せる札の名前の、後ろに付ける（「v2 を外す」のように読み上げる）。 */
+  remove: 'を外す',
 } as const;

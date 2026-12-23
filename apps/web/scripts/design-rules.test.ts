@@ -123,6 +123,10 @@ describe('画面', () => {
     ["(e) => ['Enter', ' '].includes(e.key) && send()", '変換の途中'],
     ["(e) => { switch (e.key) { case 'Enter': send(); } }", '変換の途中'],
     ['(e) => e.keyCode === 13 && send()', '古い番号'],
+    ['(e) => e.which === 13 && send()', '古い番号'],
+    ["({ key }) => key === 'Enter' && send()", '変換の途中'],
+    ["(e) => { for (const k of KEYS) { if (e.code === 'NumpadEnter') send(k); } }", '変換の途中'],
+    ["async (e) => { for await (const k of keys({ a: 1 })) { if (e.key === 'Enter') send(k); } }", '変換の途中'],
     // 同じファイル・同じ部品の、ほかの受け手が見ていても、だめ。
     ["{ a: (e) => e.key === 'Enter' && !isComposing(e) && send(), b: (e) => e.key === 'Enter' && send() }", '変換の途中'],
     ["() => { const a = (e) => { if (isComposing(e)) return; }; const b = (e) => { if (on) { if (e.key === 'Enter') send(); } }; return [a, b]; }", '変換の途中'],
@@ -147,6 +151,14 @@ describe('画面', () => {
     "(e) => { const next = (x) => x + 1; if (e.key === 'Enter' && !isComposing(e)) send(next); }",
     "function a(e: Key): void { if (on) { if (e.key === 'Enter' && !isComposing(e)) send(); } }",
     '<button aria-keyshortcuts="Enter" />',
+    // 変換の途中かを見る所と、受ける所の間に、関数でない { } がはさまる。
+    "(e) => { if (isComposing(e)) return; for (let i = 0; i < 2; i++) { if (e.key === 'Enter') send(i); } }",
+    "(e) => { if (isComposing(e)) return; if (has({ a: 1 })) { if (e.key === 'Enter') send(); } }",
+    "(e) => { if (isComposing(e)) return; for await (const k of keys()) { if (e.key === 'Enter') send(k); } }",
+    // キーを受けない所（説明の表・型・部品へ渡す名前）。
+    "[{ key: 'Enter', does: '送る' }]",
+    "null as 'Enter' | 'Escape' | null",
+    "() => rows.map((row) => <Key key={row.id} name={'Enter'} />)",
   ])('通す：%s', async (code) => {
     expect(await tsx(code)).toEqual([]);
   });

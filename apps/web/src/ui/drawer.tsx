@@ -1,41 +1,34 @@
 import { Dialog } from '@base-ui/react/dialog';
-import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
+import { createContext, type RefObject, useContext, useEffect, useMemo, useRef } from 'react';
 import { cx } from './cx.ts';
-import styles from './drawer.module.css';
-import { IconButton } from './icon-button.tsx';
-import { CloseIcon } from './icons.tsx';
 import { useWiderThan } from './media.ts';
-import { WORDS } from './words.ts';
+import { closing, InOverlay, OverlayPopup, type OverlayProps, Scrim } from './overlay.tsx';
+import styles from './overlay.module.css';
 
 /** 後ろの一覧の、続けて選べる候補に付ける印（behind="swap" の入れ物が開いている間、押すのを通す）。 */
 export const DRAWER_PICK = { 'data-drawer-pick': '' } as const;
 
-export type DrawerProps = {
-  open: boolean;
-  /** 閉じようとしたとき（閉じるボタン・Esc・後ろを押した）。閉じるかは、使う側が決める。 */
-  onClose: () => void;
-  title: string;
-  children: ReactNode;
-  /** 下の端に留まる操作。 */
-  foot?: ReactNode;
+export type DrawerProps = OverlayProps & {
   size?: 's' | 'm' | 'l';
   /**
    * 後ろの画面を押したとき。
    * - close：閉じる（既定）。
    * - swap（UI-DEC-0128）：候補（DRAWER_PICK）だけは、押すのを通す。ほかの所を押すと、その所の操作はせずに、閉じる。
-   *   スマホの幅では、後ろが見えないので close と同じ。
+   *   スマホの幅と、ほかの入れ物の中から開いたときは、close と同じ。
    * - stay：何もしない。入力の途中があるときに使う。
    */
   behind?: 'close' | 'swap' | 'stay';
-  /** 中身が、別の物に替わったことの印（候補の id など）。替わると、頭から見せる。中の部品にあった焦点は、入れ物に移す。 */
-  contentKey?: string;
 };
 
-/** 右から出る入れ物（UI-DEC-0052・DK-0088）。 */
-export function Drawer({ open, onClose, title, children, foot, size = 'm', behind = 'close', contentKey }: DrawerProps) {
-  const popup = useRef<HTMLDivElement>(null);
+/** 中に重ねた面が、下の入れ物について知ること。layeredRef には、面が開いているかを、面が書く。 */
+const Under = createContext<{ open: boolean; size: 's' | 'm' | 'l'; layeredRef: RefObject<boolean> } | null>(null);
+
+/** 右から出る入れ物（UI-DEC-0052・DK-0097）。 */
+export function Drawer({ open, onClose, children, size = 'm', behind: asked = 'close', ...rest }: DrawerProps) {
   const wide = useWiderThan('md');
-  const swap = behind === 'swap' && wide;
+  const inside = useContext(InOverlay);
+  const behind = asked === 'swap' && (!wide || inside) ? 'close' : asked;
+  const swap = behind === 'swap';
 
   // 開いたまま、後ろの一覧から選べる形：入れ物の外を押すのを、画面の部品より先に受けて、候補だけを通す。
   const close = useRef(onClose);
@@ -46,7 +39,7 @@ export function Drawer({ open, onClose, title, children, foot, size = 'm', behin
     if (!open || !swap) return;
     const outside = (event: Event) => {
       const at = event.target instanceof Element ? event.target : null;
-      // 画面の外に重ねた物（この入れ物・中から開いた吹き出し・知らせ）は、そのまま。
+      // 画面の外に重ねた物（この入れ物・中から開いた吹き出し・知らせ）と、body に届いた click（overlay.tsx の closing）は、そのまま。
       return at !== null && at.closest('#root') !== null && at.closest('[data-drawer-pick]') === null;
     };
     const hold = (event: Event) => {
@@ -55,54 +48,62 @@ export function Drawer({ open, onClose, title, children, foot, size = 'm', behin
       event.stopPropagation();
       if (event.type === 'click') close.current();
     };
+    // window で受けて、document で受ける借りた部品にも渡さない。document で止めると、借りた部品が押した所に付けた聞き手だけが残り、次にそこを押したとき、もう無い面を閉じようとする。
     const types = ['pointerdown', 'mousedown', 'click'];
-    for (const type of types) document.addEventListener(type, hold, true);
+    for (const type of types) window.addEventListener(type, hold, true);
     return () => {
-      for (const type of types) document.removeEventListener(type, hold, true);
+      for (const type of types) window.removeEventListener(type, hold, true);
     };
   }, [open, swap]);
 
-  // 中身が替わると、中の部品は作り直され、そこにあった焦点は、どこにも無くなる。入れ物に移して、続けてキーで使えるようにする。
-  const inside = useRef(false);
-  useLayoutEffect(() => {
-    const box = popup.current;
-    if (!box) return;
-    box.scrollTo({ top: 0 });
-    const lost = document.activeElement === null || document.activeElement === document.body;
-    if (inside.current && lost) box.focus({ preventScroll: true });
-  }, [contentKey]);
+  const layeredRef = useRef(false);
+  const under = useMemo(() => ({ open, size, layeredRef }), [open, size]);
+  return (
+    <Dialog.Root open={open} onOpenChange={closing(onClose)} modal={!swap} disablePointerDismissal={behind !== 'close'}>
+      <Dialog.Portal>
+        <Scrim
+          className={cx(swap && styles.soft)}
+          // 面を重ねている間は、借りた部品が、後ろを押したことを、下の入れ物に知らせない。面があっても、後ろを押したときのことは同じにする。
+          onClick={() => {
+            if (layeredRef.current && behind === 'close') onClose();
+          }}
+        />
+        <OverlayPopup {...rest} open={open} onClose={onClose} className={cx(styles.right, styles[size])}>
+          <Under value={under}>{children}</Under>
+        </OverlayPopup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
 
+/**
+ * 横から出る入れ物の中に、もう1枚重ねる面（UI-DEC-0129・DK-0097）。
+ * Drawer の中身（children）の中に置く。Esc と、面の外（下の入れ物の見えている所）を押すと、この面だけが閉じる。
+ * 開いているかは、Drawer の中身の部品か、URL が持つ（Drawer の外の部品が持つと、開き直したときに、面が出たままになる）。
+ */
+export function DrawerLayer({ open, onClose, ...rest }: OverlayProps) {
+  const under = useContext(Under);
+  if (!under) throw new Error('DrawerLayer は、Drawer の中に置きます。');
+  // 下の入れ物が閉じるときは、一緒に消える。
+  const shown = open && under.open;
+  const { layeredRef } = under;
+  useEffect(() => {
+    if (!shown) return;
+    layeredRef.current = true;
+    return () => {
+      layeredRef.current = false;
+    };
+  }, [shown, layeredRef]);
   return (
     <Dialog.Root
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) onClose();
-      }}
-      modal={!swap}
-      disablePointerDismissal={swap || behind === 'stay'}
+      open={shown}
+      onOpenChange={closing(onClose)}
+      // 焦点だけを、この面に留める。後ろの画面を押したときのことは、下の入れ物が決める。
+      modal="trap-focus"
     >
       <Dialog.Portal>
-        <Dialog.Backdrop className={cx(styles.backdrop, swap && styles.soft)} />
-        <Dialog.Popup
-          ref={popup}
-          initialFocus={popup}
-          onFocus={() => {
-            inside.current = true;
-          }}
-          onBlur={(event) => {
-            inside.current = event.currentTarget.contains(event.relatedTarget);
-          }}
-          className={cx(styles.popup, styles[size])}
-        >
-          <header className={styles.head}>
-            <Dialog.Title className={styles.title}>{title}</Dialog.Title>
-            <IconButton label={WORDS.close} icon={CloseIcon} onClick={onClose} />
-          </header>
-          <div key={contentKey} className={styles.body}>
-            {children}
-          </div>
-          {foot ? <footer className={styles.foot}>{foot}</footer> : null}
-        </Dialog.Popup>
+        <Scrim className={cx(styles.veil, styles[under.size])} />
+        <OverlayPopup {...rest} open={shown} onClose={onClose} className={cx(styles.layer, styles[under.size])} />
       </Dialog.Portal>
     </Dialog.Root>
   );

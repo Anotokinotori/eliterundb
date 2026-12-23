@@ -1,14 +1,18 @@
 // 部品が、名前・つながり・状態を、読み上げに渡しているか。動き（焦点・キー・重なり）は、本物のブラウザで見る（scripts/look.mjs。DK-0089）。
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, test, vi } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { Button, buttonClass } from './button.tsx';
+import { Chip, ChipGroup, OpenChip, RemoveChip, Tag } from './chip.tsx';
+import { DrawerLayer } from './drawer.tsx';
 import { SelectField, TextField } from './field.tsx';
 import { IconButton } from './icon-button.tsx';
 import { EditIcon } from './icons.tsx';
 import { Pending, Picture, Skeleton } from './image.tsx';
 import { Popover } from './popover.tsx';
 import { UiProvider } from './provider.tsx';
-import { Checkbox, Segmented, Switch } from './toggle.tsx';
+import { arrange, Segmented } from './segmented.tsx';
+import { Tabs } from './tabs.tsx';
+import { Checkbox, Switch } from './toggle.tsx';
 
 const render = (node: React.ReactNode) => renderToStaticMarkup(<UiProvider>{node}</UiProvider>);
 const attribute = (html: string, name: string) => html.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1];
@@ -94,6 +98,62 @@ test('切替は、題を持つ組で、選んでいる1つだけに印が付く'
   expect(html.match(/type="radio"/g)).toHaveLength(2);
   expect(html.match(/checked=""/g)).toHaveLength(1);
   expect(new Set([...html.matchAll(/\sname="([^"]+)"/g)].map((m) => m[1])).size).toBe(1);
+});
+
+test('切替は、名前を1回だけ読み上げる（幅を測る写しは、読み上げに出ない）', () => {
+  const html = render(<Segmented label="配置" hideLabel value="a" onChange={none} options={[{ value: 'a', label: 'ア' }, { value: 'b', label: 'イ' }]} />);
+  expect(html).toContain('<legend class="sr-only">配置</legend>');
+  expect(html.match(/>[^<]*ア[^<]*</g)).toHaveLength(1);
+});
+
+test('タブは、並びの名前と、選んでいる1つと、その中身をつなぐ', () => {
+  const html = render(
+    <Tabs label="条件の種類" value="b" onChange={none} items={[{ value: 'a', label: 'キャラ' }, { value: 'b', label: '武器' }]}>
+      中身
+    </Tabs>,
+  );
+  expect(html).toMatch(/role="tablist"[^>]*aria-label="条件の種類"|aria-label="条件の種類"[^>]*role="tablist"/);
+  expect(html.match(/role="tab"/g)).toHaveLength(2);
+  expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
+  expect(html).toMatch(/role="tabpanel"[^>]*>中身</);
+});
+
+test('押せる札は、入り切りを読み上げに伝える。選んだ札だけに、✓ が付く', () => {
+  const chip = (checked: boolean) => render(<Chip checked={checked} onChange={none}>低凸</Chip>);
+  expect(chip(true)).toContain('aria-pressed="true"');
+  expect(chip(true)).toContain('<svg');
+  expect(chip(false)).toContain('aria-pressed="false"');
+  expect(chip(false)).not.toContain('<svg');
+  expect(render(<ChipGroup label="タグ">中</ChipGroup>)).toMatch(/role="group" aria-label="タグ"/);
+});
+
+test('外す札は、することを読み上げる。開く札は、入れ物が開くことを伝える。読むだけの札は、押せない', () => {
+  expect(render(<RemoveChip onRemove={none}>v2</RemoveChip>)).toMatch(/v2<span class="sr-only">[^<]*を外す<\/span>/);
+  expect(render(<OpenChip>タグ</OpenChip>)).toContain('aria-haspopup="dialog"');
+  expect(render(<Tag tone="fix">差し戻し</Tag>)).not.toMatch(/<button|tabindex/);
+});
+
+test('中に重ねる面は、横から出る入れ物の外では使えない', () => {
+  expect(() => render(<DrawerLayer open title="面" onClose={none}>中</DrawerLayer>)).toThrow('Drawer の中');
+});
+
+describe('切替の並べ方', () => {
+  const sides = [28, 22, 14, 6];
+  test.each([
+    ['広ければ、1段で、余白も広い', [40, 40], 400, true, { columns: 2, side: 28 }],
+    ['狭くなると、先に余白を減らす', [40, 40], 171, true, { columns: 2, side: 22 }],
+    ['✓ が入らない広さでは、✓ の分を取らない', [40, 40], 140, true, { columns: 2, side: 14 }],
+    ['余白を減らしても入らなければ、段を分ける（7つは 4 と 3）', [28, 28, 28, 28, 28, 28, 28], 290, true, { columns: 4, side: 14 }],
+    ['3つは 2 と 1', [42, 42, 42], 140, true, { columns: 2, side: 6 }],
+    ['1つも並ばなければ、縦に積む', [420, 10], 300, true, { columns: 1, side: 6 }],
+  ])('%s', (_, words, room, wide, want) => {
+    expect(arrange(words, room, wide, sides)).toEqual(want);
+  });
+
+  test('広げないときは、名前の長さの合計で決まる', () => {
+    expect(arrange([80, 20], 160, false, sides)).toEqual({ columns: 2, side: 14 });
+    expect(arrange([80, 20], 160, true, sides)).not.toEqual({ columns: 2, side: 14 });
+  });
 });
 
 test('画像は、届く前から枠の大きさが決まっている。主役のほかは、近づいてから取りに行く', () => {

@@ -1,0 +1,115 @@
+/* 札（DK-0098）。押せる札は丸く、読むだけの札は角がある。 */
+@layer components {
+  .group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  /* 札が全部外れたときだけ、焦点を受ける。 */
+  .group:focus-visible {
+    outline: none;
+  }
+
+  .chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    max-width: 100%;
+    min-height: var(--spacing-control-s);
+    padding: 2px 18px;
+    border: 1px solid var(--color-edge);
+    border-radius: var(--radius-full);
+    background-color: var(--color-sheet);
+    color: var(--color-ink);
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+    word-break: keep-all;
+    overflow-wrap: break-word;
+    transition-property: border-color, scale;
+    transition-duration: var(--transition-duration-press);
+    transition-timing-function: var(--ease-settle);
+    user-select: none;
+  }
+  .chip > svg {
+    flex: none;
+  }
+  .chip > span {
+    min-width: 0;
+  }
+  .chip:active:not(:disabled) {
+    scale: var(--press-scale);
+  }
+  .chip:disabled {
+    opacity: 0.4;
+  }
+  /* 選ぶと、印の分だけ左右の余白を減らす。札の幅は変わらず、隣の札が動かない。 */
+  .chip[aria-pressed='true'] {
+    gap: 2px;
+    padding-inline: 8px 10px;
+    border-color: var(--color-ink);
+    background-image: linear-gradient(var(--color-tint-strong), var(--color-tint-strong));
+  }
+  .more {
+    padding-inline: 14px 10px;
+  }
+  @media (hover: hover) {
+    .chip:hover:not(:disabled) {
+      border-color: var(--color-ink);
+    }
+  }
+  /* 見た目は 34px。指で押すときは、44px まで受ける。並べたときに、受ける所が隣の段と重ならないように、段の間も広げる。 */
+  @media (pointer: coarse) {
+    .group {
+      row-gap: 10px;
+    }
+    .chip::after {
+      content: '';
+      position: absolute;
+      inset: min(0px, (100% - var(--spacing-control)) / 2) 0;
+    }
+  }
+  /* 色をまとめて替える設定では、選んだ札の面の色が消えるので、枠も太くする。 */
+  @media (forced-colors: active) {
+    .chip[aria-pressed='true'] {
+      outline: 1px solid ButtonBorder;
+    }
+  }
+
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    min-height: 22px;
+    padding-inline: 6px;
+    border: 1px solid var(--color-rule-strong);
+    border-radius: var(--radius-in);
+    color: var(--color-ink-soft);
+    font-size: var(--text-note);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+  .tag > span {
+    min-width: 0;
+  }
+  .fix {
+    border-color: var(--color-ink);
+    background-color: var(--color-ink);
+    color: var(--color-on-ink);
+  }
+  .none {
+    border-style: dashed;
+    border-color: var(--color-edge);
+    color: var(--color-mute);
+  }
+  /* 色をまとめて替える設定では、黒い面が消えるので、太い枠で示す。 */
+  @media (forced-colors: active) {
+    .fix {
+      border-width: 2px;
+    }
+  }
+}
