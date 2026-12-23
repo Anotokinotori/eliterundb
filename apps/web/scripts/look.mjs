@@ -1,6 +1,6 @@
 // 見本の画面を、本物のブラウザで動かして確かめ、いくつかの幅で撮る（DK-0089）。手元だけで使う。
 //
-//   npm run look -w @eliterundb/web                      3つのブラウザで動きを確かめ、画面を撮る
+//   npm run look -w @eliterundb/web                      3つのブラウザで動きを確かめ、画面を撮る（メモリの空きがあれば、同時に走らせる）
 //   npm run look -w @eliterundb/web -- chromium          1つのブラウザだけ
 //   npm run look -w @eliterundb/web -- chromium --only タブ
 //                                                        名前に「タブ」が入る確かめだけ（撮らない）
@@ -11,7 +11,9 @@
 //   本番でだけ止まる物（差し込んだスタイル・外への通信など）に、手元で気づくため。
 // - 撮ったものは .look/（Git に入らない）。並べる相手には、公開してはいけない絵が写ることがあるので、外に出さない。
 // - ブラウザは npx playwright install で入れる。
+import { fork } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { freemem } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
@@ -28,8 +30,13 @@ const HOME = `http://localhost:${PORT}/sample/`;
 /** 撮る幅（スマホ・タブレット・PC。UI-DEC-0123）と、はみ出しだけを見る幅。 */
 const SHOTS = [390, 768, 1440];
 const WIDTHS = [320, 360, 390, 720, 768, 1024, 1440, 1920];
+/** メモリの空きが、これより少なければ、ブラウザを1つずつ走らせる（3つを同時に走らせると、2.5GB ほど使う）。 */
+const ROOM = 3 * 2 ** 30;
 
 const args = process.argv.slice(2);
+/** 自分が、`apart` で起こした子か（サーバーは、親が立てている）。 */
+const served = args.at(-1) === '--served';
+if (served) args.pop();
 const onlyAt = args.indexOf('--only');
 const only = onlyAt < 0 ? '' : (args.splice(onlyAt, 2)[1] ?? '');
 
@@ -1182,6 +1189,9 @@ const CHECKS = {
     const time = part(page, 'タイム').locator('.text-fig-2xl');
     same('読み上げる文は、見える所に出ない', await time.locator('.sr-only').evaluate((el) => [el.textContent, el.offsetWidth]), ['31分42秒08', 1]);
     same('選び取って写すと、見えている字だけになる', await time.evaluate((el) => { const s = getSelection(); s.selectAllChildren(el); const t = s.toString().trim(); s.removeAllRanges(); return t; }), '31:42.08');
+    // 秒より下は、大きい字の6割。ただし、12px より小さくしない。
+    const rests = part(page, 'タイム').locator('[aria-hidden=true] > span');
+    same('秒より下の、字の大きさ', await rests.evaluateAll((all) => all.map((el) => { const [rest, main] = [el, el.parentElement].map((e) => parseFloat(getComputedStyle(e).fontSize)); return Math.abs(rest - Math.max(main * 0.6, 12)) < 0.1; })), [true, true, true, true, true]);
     // 数えているあいだ、数が替わっても、字の並びが動かない。
     const widths = await page.evaluate(() => ['voice-figure', 'voice-rank font-bold', 'voice-data'].map((voice) => {
       const el = document.querySelector('main').appendChild(Object.assign(document.createElement('span'), { className: `${voice} text-fig-l` }));
@@ -1435,6 +1445,35 @@ async function beside(browser, ours, theirs) {
   }
 }
 
+/** 1つのブラウザで、確かめて、撮る。 */
+async function run(name) {
+  engine = name;
+  const browser = await playwright[name].launch();
+  for (const [title, check] of Object.entries(CHECKS).filter(([n]) => n.includes(only))) {
+    await check(browser).catch((e) => failures.push(`${engine}：${title}：${String(e.message).split('\n')[0]}`));
+    // 開いた画面を残すと、見本の動きが裏で回り続け、メモリも、たまっていく（WebKit で 6GB を越えた）。
+    await Promise.all(browser.contexts().map((context) => context.close()));
+  }
+  if (!only) await shoot(browser);
+  await browser.close();
+}
+
+/** 1つのブラウザの分を、別のプロセスで走らせて、結果を受け取る。結果を送らずに終わったものは、合わないものとして数える。 */
+const apart = (name) =>
+  new Promise((resolve) => {
+    let result = { done: 0, failures: [`${name}：途中で止まりました`] };
+    fork(fileURLToPath(import.meta.url), [name, ...(only ? ['--only', only] : []), '--served'])
+      .on('message', (sent) => { result = sent; })
+      .on('exit', () => resolve(result));
+  });
+
+if (served) {
+  process.on('disconnect', () => process.exit(1)); // 親が止められたら、残らない。
+  await run(args[0]);
+  await new Promise((sent) => process.send({ done, failures }, sent));
+  process.exit(0);
+}
+
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 const server = await serve();
@@ -1447,13 +1486,12 @@ try {
     await beside(browser, ours, theirs);
     await browser.close();
   } else {
-    for (engine of args.length ? args : ['chromium', 'firefox', 'webkit']) {
-      const browser = await playwright[engine].launch();
-      for (const [name, check] of Object.entries(CHECKS).filter(([n]) => n.includes(only))) {
-        await check(browser).catch((e) => failures.push(`${engine}：${name}：${String(e.message).split('\n')[0]}`));
-      }
-      if (!only) await shoot(browser);
-      await browser.close();
+    const engines = args.length ? args : ['chromium', 'firefox', 'webkit'];
+    const results = freemem() < ROOM ? [] : await Promise.all(engines.map(apart));
+    for (const name of engines.slice(results.length)) results.push(await apart(name));
+    for (const result of results) {
+      done += result.done;
+      failures.push(...result.failures);
     }
   }
 } finally {
