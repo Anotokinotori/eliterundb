@@ -20,6 +20,7 @@ export * from './best.ts';
 export * from './category.ts';
 export * from './cost.ts';
 export * from './catalog.ts';
+export * from './pictures.ts';
 export * from './gameName.ts';
 export * from './video.ts';
 export * from './record.ts';

@@ -14,7 +14,8 @@
 //   6. することの番号を聞かれるので、入れる。結果が、コンソールに出る。続けるときは、また、ページを、1回、押す。
 //
 // - 送る先は、開いているサイトの `/api/…` だけ。ほかへ行くのは、ログインしていないときに、ブラウザを移す先の Discord だけ。
-// - 承認すると、みんなの画面に、名前が出る（それまでは、名前の分からないものとして出ている）。どれも、あとから直せる。
+// - 承認すると、みんなの画面に、名前と絵が出る（それまでは、名前の分からないものとして出ている）。どれも、あとから直せる。
+// - 決めるときに、そのものの絵を、ページの右上に出す（サーバーが、取得元から、その場で取る。DK-0104）。聖遺物のセットは、代表の1枚。
 // - ★5 の、キャラと武器だけ、金数の分け（限定・恒常・数えない）を選ぶ。
 // - 入れた鍵・挑戦の値・認証器の答えは、出さない。
 (() => {
@@ -103,14 +104,33 @@
     return seen;
   }
 
+  /** 絵を、ページの右上に出して、`work` を行い、片付ける。`work` には、絵が出たかを渡す。 */
+  async function withPicture(found, work) {
+    console.log(`「${found.name.ja}」の絵を、取っています（取得元が遅いと、16秒ほど、かかります）。`);
+    const img = document.createElement('img');
+    img.src = `/api/admin/catalog/picture?${new URLSearchParams(idOf(found))}`;
+    const came = await img.decode().then(() => true, () => false);
+    if (came) {
+      Object.assign(img.style, { position: 'fixed', top: '16px', right: '16px', width: '256px', background: '#777', zIndex: '2147483647' });
+      document.body.append(img);
+      // 聞く窓が出ると、ページの描き直しが止まるので、描かれるのを待つ。
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    try {
+      return await work(came);
+    } finally {
+      img.remove();
+    }
+  }
   /** 1つを、どうするか聞いて、送る。返すのは、続けるか（やめる・通らなかった、なら false）。 */
-  async function decide(seen, one, rest) {
+  const decide = (seen, one, rest) => withPicture(one.found, (came) => choose(seen, one, rest, came));
+  async function choose(seen, one, rest, came) {
     const { found, current, foundAt } = one;
     const costs = isCounted(found) ? Object.keys(COSTS) : [null];
     const choices = [...costs.map((cost) => ({ label: cost === null ? '承認する' : `承認する（${COSTS[cost]}）`, path: '/approve', body: { ...idOf(found), foundAt, cost }, key: 'approved', done: '承認しました' })), { label: '載せない', path: '/decline', body: { ...idOf(found), foundAt }, key: 'declined', done: '載せないと決めました' }];
     // 表にあるものは、今の分けを、はじめから入れておく。
     const first = current !== null && isCounted(found) && current.cost !== undefined ? String(costs.indexOf(current.cost) + 1) : '';
-    const typed = prompt(`${lineOf(found)}\n${changesOf(one)}${goneOf(seen, one)}\n\n${choices.map(({ label }, i) => `${i + 1}：${label}`).join('\n')}\n空のまま：あとで決める（次へ）\n（キャンセルで、終わる。残り ${rest}）`, first);
+    const typed = prompt(`${lineOf(found)}\n${changesOf(one)}${goneOf(seen, one)}\n絵：${came ? 'ページの右上' : '取れませんでした（取得元に、まだ無いか、届きません）'}\n\n${choices.map(({ label }, i) => `${i + 1}：${label}`).join('\n')}\n空のまま：あとで決める（次へ）\n（キャンセルで、終わる。残り ${rest}）`, first);
     if (typed === null) return false;
     if (typed.trim() === '') return true;
     const chosen = pick(choices, typed);
@@ -135,10 +155,10 @@
 
   /** 名前を探すときに、幅・大文字と小文字・空白・記号を、そろえる。 */
   const plain = (name) => name.normalize('NFKC').toLowerCase().replace(/[\p{P}\p{S}\p{Z}]/gu, '');
-  /** 打たれた名前（一部でも）か番号の、もの。そのままの名前か番号があれば、それだけ。 */
+  /** 打たれた名前（一部でも）か番号の、もの。そのままの名前か番号（「1」が出す `weapon:11501` の形でも）があれば、それだけ。 */
   function search(list, typed) {
     const words = (one) => [one.key, one.name.ja, one.name.en].map(plain);
-    const same = list.filter((one) => words(one).includes(plain(typed)));
+    const same = list.filter((one) => [...words(one), plain(idText(one))].includes(plain(typed)));
     return same.length > 0 ? same : list.filter((one) => words(one).some((word) => word.includes(plain(typed))));
   }
   const SHOWN_MAX = 20;

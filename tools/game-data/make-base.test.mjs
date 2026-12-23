@@ -47,6 +47,12 @@ test('できない名指しは、訳を投げる：取得元に無い・★5 に
   for (const [pick, reason] of bad) assert.throws(() => withPicks(CATALOG_BASE, SOURCE, ['weapon:11999', pick].slice(pick.includes('11999') ? 1 : 0)), reason, pick)
 })
 
+test('食い違う名指しは、どちらも採らずに、訳を投げる：同じものを2度・分けを2つ', () => {
+  for (const picks of [['character:10000999=limited5', 'character:10000999=other'], ['weapon:11999', 'weapon:11999'], ['character:10000999=limited5=other']]) {
+    assert.throws(() => withPicks(CATALOG_BASE, SOURCE, picks), /名指しは1度、分けは1つだけです：(character:10000999=|weapon:11999)/, picks.join(' '))
+  }
+})
+
 test('表と違うままのものは、種類と ★ によらず、全部出る。足したものは、出ない', () => {
   assert.deepEqual(differences(CATALOG_BASE, FACTS), [])
   assert.deepEqual(differences(CATALOG_BASE, SOURCE), ['character:10000089 別の名前 ★5（中身が違う）', 'character:10000999 試験の人 ★5（表に無い）', 'weapon:11999 試験の剣 ★4（表に無い）', 'artifactSet:15999 試験のセット（表に無い）'])

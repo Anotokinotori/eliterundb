@@ -1,9 +1,9 @@
 // wrangler を通す道具の約束の試験。 node --test "apps/*/scripts/*.test.mjs"（npm run test:tools に入っている）
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { FIXED_ENV, invocation, wranglerHome } from './invocation.mjs';
@@ -101,8 +101,31 @@ await test('通す道具は、根の node_modules の wrangler だけを走ら�
   assert.ok(!(missing.stdout + missing.stderr).includes('PLANTED'));
 });
 
+await test('--worker で、ほかの Worker の設定を選ぶ。知らない名前なら、走らせずに止まる', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wrap-'));
+  const scripts = join(dir, 'apps', 'server', 'scripts');
+  const home = join(dir, 'node_modules', 'wrangler');
+  for (const folder of [scripts, join(dir, 'apps', 'pictures'), join(home, 'bin')]) mkdirSync(folder, { recursive: true });
+  for (const f of ['wrangler.mjs', 'invocation.mjs']) copyFileSync(join(here, f), join(scripts, f));
+  writeFileSync(join(home, 'package.json'), JSON.stringify({ name: 'wrangler', version: '0.0.0', main: 'bin/wrangler.js' }));
+  writeFileSync(join(home, 'bin', 'wrangler.js'), 'console.log(JSON.stringify([process.cwd(), process.argv.slice(2)]));\n');
+  const run = (...args) => spawnSync(process.execPath, [join(scripts, 'wrangler.mjs'), ...args], { encoding: 'utf8' });
+  for (const { named, worker } of [{ named: ['--worker=pictures'], worker: 'pictures' }, { named: ['--worker=server'], worker: 'server' }, { named: [], worker: 'server' }]) {
+    const r = run(...named, 'deploy', '--dry-run');
+    assert.equal(r.status, 0, r.stderr);
+    const [cwd, passed] = JSON.parse(r.stdout);
+    assert.equal(basename(cwd), worker);
+    assert.deepEqual(passed, ['deploy', '--dry-run', '--config', join(realpathSync(dir), 'apps', worker, 'wrangler.jsonc')]);
+  }
+  for (const name of ['', 'other', '../server', 'pictures/..']) {
+    const r = run(`--worker=${name}`, 'deploy', '--dry-run');
+    assert.equal(r.status, 2, name);
+    assert.equal(r.stdout, '', name);
+  }
+});
+
 await test('package.json の命令は、wrangler を、通す道具を通して走らせる', () => {
-  for (const file of [join(here, '..', 'package.json'), join(here, '..', '..', '..', 'package.json')]) {
+  for (const file of [join(here, '..', 'package.json'), join(here, '..', '..', 'pictures', 'package.json'), join(here, '..', '..', '..', 'package.json')]) {
     const scripts = JSON.parse(readFileSync(file, 'utf8')).scripts ?? {};
     for (const [name, command] of Object.entries(scripts)) {
       const bare = command.replaceAll('scripts/wrangler.mjs', '');

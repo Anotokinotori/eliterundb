@@ -21,6 +21,7 @@ import { lift, listSuspensions, signOut, suspend } from './admin/measures.ts';
 import { cancelWithdrawalOf, listWithdrawals } from './admin/withdrawals.ts';
 import { body, rawBody } from './body.ts';
 import { approvedCatalog } from './catalog/entries.ts';
+import { approvedIcons, foundPicture, picturesOn } from './catalog/pictures.ts';
 import { type CatalogBindings, checkNow } from './catalog/watch.ts';
 import { entry, type EntryBindings, passedEntry } from './entry.ts';
 import { haltOf } from './halt.ts';
@@ -188,6 +189,11 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // ゲームの中のもの（キャラ・武器・聖遺物のセット）の表の、承認した分と、表の版（DK-0099）。画面は、自分の持つ、はじめの表に重ねる。
   // 休んでいても・止めていても、画面は、覚えている表で動く（`later`）。
   .get('/catalog', entry({ feature: 'catalog', who: 'reader', later: true }), async (c) => c.json(await approvedCatalog(await shared.open(c.env))))
+  // 画像（DK-0106）。画面が、画像を出してよいかを聞く道。共有のデータは、読まない。画像を止めていても、答える（止めたことを伝えるための道）。
+  .get('/pictures', entry({ feature: 'pictures', who: 'anyone', open: 'always' }), (c) => c.json({ on: picturesOn(c.env) }))
+  // 置き場所に載せるものを作る道具が、承認した分の絵の名前を聞く道（DK-0105）。鍵は、要らない：答えるのは、置き場所の一覧に、そのまま
+  // 出る名前だけ。画像を止めているあいだは、断る（道具は、載せ直さない）。
+  .get('/pictures/icons', entry({ feature: 'pictures', who: 'anyone' }), async (c) => c.json(await approvedIcons(await shared.open(c.env))))
   // 入口の鍵を見る（DK-0070・DK-0071）。画面が、鍵を持って来た人を、Discord へ送る前に、鍵が合うかを聞く。
   // 答えは、合うかどうかだけ（合っても・合わなくても、200）。何度、間違えても、止めない（GTM-DEC-0007）。共有のデータは、読まない。
   // 合うと答えても、何も付かない（中を見せるかは、入口の、ログインと入室の確かめが決める）。
@@ -303,6 +309,13 @@ export const api = new Hono<{ Bindings: Bindings }>()
     const { cost, ...item } = c.req.valid('json');
     const changed = await setCost(await shared.open(c.env), c.var.admin, item, cost, Date.now());
     return changed === 'cost' ? (refusal('bad-request') as never) : c.json({ changed });
+  })
+  // 確認待ちのものの絵（DK-0104）。答えは、うまくいけば、PNG（管理の画面が、`<img>` で出す。覚えさせない）。
+  .get('/admin/catalog/picture', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => {
+    const item = ITEM_BODY.safeParse(c.req.query());
+    if (!item.success) return refusal('bad-request') as never;
+    const png = await foundPicture(await shared.open(c.env), c.var.admin, item.data, (url, init) => fetch(url, init));
+    return png === null ? (refusal('not-found') as never) : (new Response(png, { headers: { 'Content-Type': 'image/png' } }) as never);
   })
   .post('/admin/catalog/check', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json({ failure: await checkNow(c.env, c.var.admin, Date.now()) }))
   // 管理者の操作の履歴（DK-0075）。新しい順。読むだけ。

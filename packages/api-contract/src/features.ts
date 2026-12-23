@@ -20,6 +20,8 @@ export const API_FEATURES = [
   'withdrawal',
   // ゲームの中のもの（キャラ・武器・聖遺物のセット）の表を配る・取得元を見に行く（DK-0099・DK-0101）。止めても、端末は、覚えている表で動く。
   'catalog',
+  // キャラ・武器・聖遺物の画像の配信（DK-0106）。止めると、画面は、画像を取りに行かず、文字だけになり、置き場所への載せ直しも、休む。
+  'pictures',
 ] as const;
 
 export type ApiFeature = (typeof API_FEATURES)[number];

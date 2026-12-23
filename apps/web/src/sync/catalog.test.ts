@@ -218,6 +218,19 @@ describe('うまくいかないとき', () => {
     expect([asked.length, nameOf(shelf)]).toStrictEqual([2, '試験の人']);
   });
 
+  it('届かずに開いた、いくつものタブに、つながったあとで戻っても、取りに行くのは、はじめの1つだけ。ほかは、覚えを読む', async () => {
+    const { asked, server, tab, later } = bench();
+    const tabs = [tab(), tab(), tab()];
+    const reach = server.answer;
+    server.answer = () => Promise.reject(new TypeError('Failed to fetch'));
+    for (const { shelf } of tabs) await shelf.open();
+    expect(asked).toHaveLength(3);
+    server.answer = reach;
+    later(1000);
+    for (const { shelf } of tabs) await shelf.wake();
+    expect([asked.length, ...tabs.map(({ shelf }) => nameOf(shelf))]).toStrictEqual([4, '試験の人', '試験の人', '試験の人']);
+  });
+
   it('届かないまま、待っているあいだに、何度画面に戻っても、あと1回だけ、試す。断られた（届いた）あとは、間を置く', async () => {
     const { asked, server, tab, later } = bench();
     const { shelf } = tab();

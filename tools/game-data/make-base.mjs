@@ -69,8 +69,11 @@ export const CATALOG_BASE = [
 export function withPicks(entries, facts, picks) {
   const source = new Map(facts.map((entry) => [idOf(entry), entry]))
   const table = new Map(entries.map((entry) => [idOf(entry), entry]))
+  const named = new Set()
   for (const pick of picks) {
-    const [id, given] = pick.split('=')
+    const [id, given, ...more] = pick.split('=')
+    if (named.has(id) || more.length > 0) throw new Error(`1つのものに、名指しは1度、分けは1つだけです：${pick}`)
+    named.add(id)
     const entry = source.get(id)
     if (entry === undefined) throw new Error(`取得元に、ありません：${id}`)
     if (entry.rarity !== 5 && given !== undefined) throw new Error(`金数の分けを付けられるのは、★5 の、キャラと武器だけです：${id}`)

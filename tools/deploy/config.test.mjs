@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { picturesOriginOf } from '../../packages/domain/src/pictures.ts';
 import { deployArgs } from './publish.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -172,7 +173,7 @@ test('載せるワークフロー：鍵を持つジョブは、成果物を、�
   assert.equal(text.match(/WRANGLER_OUTPUT_FILE_PATH: \$\{\{ runner\.temp \}\}\/deploy\.ndjson\n/g).length, 2);
 });
 
-/** 静的なファイルの設定（_headers）を読む：道 → { ヘッダーの名前: 値 }。注釈と空の行は外す。 */
+/** 静的なファイルの設定（_headers）を読む：道 → { ヘッダーの名前: 値 }。注釈と空の行は外す。`! 名前`（前の規則のものを外す）は、値の無い1つとして返す。 */
 export function parseHeadersFile(text) {
   const out = {};
   let current = null;
@@ -184,15 +185,20 @@ export function parseHeadersFile(text) {
       out[current] = {};
     } else {
       assert.ok(current, 'ヘッダーの行が、道より先にある');
-      const at = raw.indexOf(':');
+      const unset = /^\s+(! [A-Za-z-]+)$/.exec(raw)?.[1];
+      const at = unset === undefined ? raw.indexOf(':') : raw.length;
       assert.ok(at > 0, `ヘッダーの行の形でない：${raw}`);
-      const name = raw.slice(0, at).trim();
+      const name = unset ?? raw.slice(0, at).trim();
       assert.equal(out[current][name], undefined, `同じヘッダーが2回ある：${name}`);
       out[current][name] = raw.slice(at + 1).trim();
     }
   }
   return out;
 }
+
+/** 画面に付ける、読み込む先を絞るヘッダー。`pictures`：画像を読み込める、もう1つの所。 */
+const policy = (pictures = '') =>
+  `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'${pictures}; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 
 test('画面の静的なファイルに付ける、応答のヘッダー（DK-0034。変えるときは、決め事と一緒に）', () => {
   const text = readFileSync(join(root, 'apps/web/public/_headers'), 'utf8');
@@ -202,20 +208,29 @@ test('画面の静的なファイルに付ける、応答のヘッダー（DK-00
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'no-referrer',
-      'Content-Security-Policy':
-        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      'Content-Security-Policy': policy(),
       'Cross-Origin-Opener-Policy': 'same-origin',
       'Cross-Origin-Resource-Policy': 'same-origin',
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), midi=()',
       'Strict-Transport-Security': 'max-age=31536000',
     },
+    // ゲームの画像の置き場所（DK-0103）。足すのは、画像を読み込める所の、1つだけ。
+    'https://www.:account.workers.dev/*': { '! Content-Security-Policy': '', 'Content-Security-Policy': policy(' https://pictures.:account.workers.dev') },
+    'https://localhost/*': { '! Content-Security-Policy': '', 'Content-Security-Policy': policy(' http://localhost:8281') },
   });
   // Cloudflare が読む長さの限り（1行 2,000 字）に収まっている。
   for (const line of text.split('\n')) assert.ok(line.length < 2000);
 });
 
+test('ヘッダーが開ける画像の置き場所は、画面が作る住所・置き場所の Worker の名前とポートと、同じ（DK-0103）', () => {
+  for (const [host, place] of [['www.some-name.workers.dev', 'https://pictures.some-name.workers.dev'], ['localhost', 'http://localhost:8281']]) assert.equal(picturesOriginOf(host), place);
+  const pictures = parseJsonc(readFileSync(join(root, 'apps/pictures/wrangler.jsonc'), 'utf8'));
+  assert.deepEqual([pictures.name, pictures.dev], ['pictures', { ip: 'localhost', port: 8281 }]);
+});
+
 test('_headers の読み方（注釈・空の行・同じ名前の重なり）', () => {
   assert.deepEqual(parseHeadersFile('# 注釈\n/*\n  A: 1\n\n  B: x: y\n/api/*\n  A: 2\n'), { '/*': { A: '1', B: 'x: y' }, '/api/*': { A: '2' } });
+  assert.deepEqual(parseHeadersFile('/a\n  ! A\n  A: 1\n'), { '/a': { '! A': '', A: '1' } });
   assert.throws(() => parseHeadersFile('/*\n  A: 1\n  A: 2\n'), /同じヘッダー/);
   assert.throws(() => parseHeadersFile('/*\n  A: 1\n/*\n  B: 2\n'), /同じ道/);
   assert.throws(() => parseHeadersFile('  A: 1\n'), /道より先/);
