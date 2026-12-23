@@ -3,7 +3,7 @@
 declare namespace Cloudflare {
   interface GlobalProps {
     mainModule: typeof import('./index.ts');
-    durableNamespaces: 'UserStore' | 'CutLog' | 'BackupStore';
+    durableNamespaces: 'UserStore' | 'CutLog' | 'BackupStore' | 'CatalogWatch';
   }
   interface Env {
     /** 利用者ごとの入れ物（wrangler.jsonc の durable_objects）。 */
@@ -12,6 +12,8 @@ declare namespace Cloudflare {
     CUTS: DurableObjectNamespace<import('./recovery/cut-log.ts').CutLog>;
     /** 週ごとの写し（wrangler.jsonc の durable_objects。DK-0084）。 */
     BACKUPS: DurableObjectNamespace<import('./recovery/backup-store.ts').BackupStore>;
+    /** ゲームの表の取得元を見に行く入れ物（wrangler.jsonc の durable_objects。DK-0099）。 */
+    CATALOG: DurableObjectNamespace<import('./catalog/catalog-watch.ts').CatalogWatch>;
     /** 機能ごとに数える先（wrangler.jsonc の analytics_engine_datasets）。 */
     USAGE: AnalyticsEngineDataset;
     /** 続けて送られる要求の上限（wrangler.jsonc の ratelimits。DK-0096）。 */

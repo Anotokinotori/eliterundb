@@ -2,6 +2,8 @@ import { edit, FIRST_TIMES_ID, newMemoryDevice, outgoing, SYNC_KINDS } from '@el
 import { createExecutionContext, createScheduledController, env as workerEnv, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from 'cloudflare:test';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cancelWithdrawal, WITHDRAW_WAIT_MS, WITHDRAWALS_PER_RUN } from './account/withdrawal.ts';
+import { QUIET_WATCH } from './catalog/fake-source.ts';
+import type { CatalogBindings, CatalogFailure } from './catalog/watch.ts';
 import entrypoint from './index.ts';
 import type { Admin } from './login/admin.ts';
 import { readSession, startSession } from './login/session.ts';
@@ -80,7 +82,7 @@ function watching(rest: Partial<ScheduledBindings> = {}, failing: readonly strin
       return stub;
     },
   };
-  return { happened, env: { DB, USER, CUTS: workerEnv.CUTS, BACKUPS: workerEnv.BACKUPS, ...rest } satisfies ScheduledBindings as ScheduledBindings };
+  return { happened, env: { DB, USER, CUTS: workerEnv.CUTS, BACKUPS: workerEnv.BACKUPS, ...QUIET_WATCH, ...rest } satisfies ScheduledBindings as ScheduledBindings };
 }
 
 beforeAll(async () => {
@@ -477,6 +479,56 @@ describe('週ごとの写し（DK-0084）', () => {
       void runScheduled(watching({ CUTS: watchedCuts(workerEnv.CUTS, { note: 'hangs' }).CUTS, ...(HALT === undefined ? {} : { HALT }) }).env, at);
       await vi.waitFor(async () => expect((await taken())[0]).toBe(at), { timeout: 10_000 });
     }
+  });
+});
+
+describe('ゲームの表の取得元を、見に行く（DK-0099）', () => {
+  /** 声をかけられた時刻と、強いて見に行けと言われたかを、書き留める入れ物。 */
+  function called(answer: () => Promise<CatalogFailure | null> = () => Promise.resolve(null)) {
+    const visits: [number, boolean][] = [];
+    const visit = (now: number, force: boolean) => {
+      visits.push([now, force]);
+      return answer();
+    };
+    const CATALOG: CatalogBindings['CATALOG'] = { idFromName: (name) => name, get: () => ({ visit }) };
+    return { visits, CATALOG };
+  }
+
+  test('毎回、声をかける（見に行く時かは、入れ物が決める）。同期や管理を止めていても、かける', async () => {
+    for (const HALT of [undefined, 'sync,admin']) {
+      const { visits, CATALOG } = called();
+      await runScheduled(watching({ CATALOG, ...(HALT === undefined ? {} : { HALT }) }).env, NOW);
+      expect(visits).toStrictEqual([[NOW, false]]);
+    }
+  });
+
+  test('表を止めている・あとでよいものを休んでいる・退会を止めている・サイトを止めている・読めない値のあいだは、かけない', async () => {
+    for (const HALT of ['catalog', 'later', 'withdrawal', 'site', 'all', '???']) {
+      const { visits, CATALOG } = called();
+      await runScheduled(watching({ CATALOG, HALT }).env, NOW);
+      expect(visits, HALT).toStrictEqual([]);
+    }
+  });
+
+  test('取得元が落ちていても、この回は、失敗にしない（様子に残っている）', async () => {
+    for (const failure of ['unreachable', 'broken', 'jump'] as const) {
+      const { visits, CATALOG } = called(() => Promise.resolve(failure));
+      await runScheduled(watching({ CATALOG }).env, NOW);
+      expect(visits).toHaveLength(1);
+    }
+  });
+
+  test('入れ物が落ちる・縛りが無いときは、ほかの段を済ませて、写しも取ってから、投げる', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const [i, CATALOG] of [called(() => Promise.reject(new Error(SECRET))).CATALOG, undefined].entries()) {
+      await forgetBackups();
+      const gone = await leaver(`gone-${i}`, -1);
+      const { CATALOG: _quiet, ...rest } = watching().env;
+      await expect(runScheduled(CATALOG === undefined ? rest : { ...rest, CATALOG }, NOW)).rejects.toThrow('failed');
+      expect([await accounts(), await tablesIn(gone), (await listBackups(workerEnv, { account: 'acc-admin' } as Admin, NOW)).backups.length]).toStrictEqual([[], 0, 1]);
+    }
+    expect(error.mock.calls.map((call) => call[0] as string)).toStrictEqual(Array(2).fill('scheduled failed'));
+    expect(JSON.stringify(error.mock.calls)).not.toContain(SECRET);
   });
 });
 

@@ -2028,7 +2028,7 @@ describe('保存が、このタブでは、もう使えなくなったとき（d
       class Upgraded extends LocalDb {
         constructor() {
           super('test', { indexedDB: storage.factory, IDBKeyRange });
-          this.version(5).stores({ extra: 'k' });
+          this.version(6).stores({ extra: 'k' });
         }
       }
       const upgraded = new Upgraded();

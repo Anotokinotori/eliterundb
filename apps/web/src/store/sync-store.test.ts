@@ -2726,17 +2726,18 @@ describe('同期の入れ物（端末）：同期を選んだことの覚え（n
 
 describe('端末の保存の版', () => {
   /**
-   * 前の版の表の形（版 1：回す仕掛けの覚えの表が無い。版 2：その表を足した。版 3：ごみ箱・退避・知らせに、入れた時刻の索引を足した）。
-   * どれも、同期を選んだことの覚えの表が無い。
+   * 前の版の表の形（版 1：回す仕掛けの覚えの表が無い。版 2：その表を足した。版 3：ごみ箱・退避・知らせに、入れた時刻の索引を足した。
+   * 版 4：同期を選んだことの覚えの表を足した）。どれも、ゲームの中のものの表の覚えの表が無い。
    */
   const OLD_STORES = {
     1: { items: '[kind+id], unsent, gone', ledger: 'name', trash: '++n, [kind+id]', stash: '++n, [kind+id]', notices: '++n' },
     2: { state: 'name' },
     3: { trash: '++n, [kind+id], at', stash: '++n, [kind+id], at', notices: '++n, at' },
+    4: { link: 'name' },
   } as const;
 
-  it.each([1, 2, 3] as const)(
-    '版 %i の形で作って、中身（1件・台帳・ごみ箱・退避・知らせ）を入れた保存を、今の LocalDb（版 4）で開き直しても、中身と前からある索引は、そのまま使えて、入れた時刻の索引も使える。同期を選んだことの覚えは、無いところから始まる',
+  it.each([1, 2, 3, 4] as const)(
+    '版 %i の形で作って、中身（1件・台帳・ごみ箱・退避・知らせ）を入れた保存を、今の LocalDb（版 5）で開き直しても、中身と前からある索引は、そのまま使えて、入れた時刻の索引も使える。同期を選んだことの覚えは、無いところから始まる',
     async (from) => {
       // 今の形で、中身を作る（送った1件・消した1件・まだ送っていない1件。台帳と、ごみ箱・退避・知らせがある）。
       const source = newDevice();
@@ -2763,6 +2764,7 @@ describe('端末の保存の版', () => {
         old.version(1).stores(OLD_STORES[1]);
         if (from >= 2) old.version(2).stores(OLD_STORES[2]);
         if (from >= 3) old.version(3).stores(OLD_STORES[3]);
+        if (from >= 4) old.version(4).stores(OLD_STORES[4]);
         for (const name of tables) await old.table(name).bulkAdd(dump[name] ?? []);
         expect(old.verno).toBe(from);
         old.close();
@@ -2770,9 +2772,9 @@ describe('端末の保存の版', () => {
         // 今の LocalDb で、開き直す。
         db = new LocalDb('test', { indexedDB: factory, IDBKeyRange });
         await db.open();
-        expect(db.verno).toBe(4);
-        expect(db.backendDB().version).toBe(40);
-        expect(db.tables.map((table) => table.name).sort()).toEqual(['items', 'ledger', 'link', 'notices', 'stash', 'state', 'trash']);
+        expect(db.verno).toBe(5);
+        expect(db.backendDB().version).toBe(50);
+        expect(db.tables.map((table) => table.name).sort()).toEqual(['catalog', 'items', 'ledger', 'link', 'notices', 'stash', 'state', 'trash']);
         // 索引は、保存の側（IndexedDB）にも、できている。
         const native = db.backendDB();
         const indexes = (name: string): string[] => [...native.transaction(name).objectStore(name).indexNames].sort();
@@ -2801,6 +2803,8 @@ describe('端末の保存の版', () => {
         expect(await store.linkAs('account-1')).toBe(true);
         expect(await store.link()).toEqual({ account: 'account-1', phase: 'on' });
         expect(await store.state()).toEqual({ syncedAt: 11, held: null });
+        // ゲームの中のものの表の覚えも、無いところから始まる。
+        expect(await db.catalog.count()).toBe(0);
         // 片付けも、入れた時刻の索引で、前からある行に効く（期間を過ぎたのは、退避の行だけ）。
         await store.tidy(6 + KEEPING.ms);
         expect([await db.trash.count(), await db.stash.count(), await db.notices.count()]).toEqual([1, 0, 1]);

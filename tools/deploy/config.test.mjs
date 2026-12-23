@@ -63,15 +63,16 @@ test('手元で動かすときは、この PC の中だけで待ち受ける', (
   assert.deepEqual(config.dev, { ip: 'localhost', port: 8280 });
 });
 
-test('縛りは、Durable Object の3つ（利用者ごとの入れ物・切ったもの・消したものの記録・週ごとの写し）と、数える先（Analytics Engine）と、続けて送られる要求の上限（Rate Limiting）と、共有のデータ（D1）だけ。ほかの縛り（秘密の置き場など）は、まだ無い（足すときは、ここに書き足す）', () => {
+test('縛りは、Durable Object の4つ（利用者ごとの入れ物・切ったもの・消したものの記録・週ごとの写し・ゲームの表の取得元を見に行く所）と、数える先（Analytics Engine）と、続けて送られる要求の上限（Rate Limiting）と、共有のデータ（D1）だけ。ほかの縛り（秘密の置き場など）は、まだ無い（足すときは、ここに書き足す）', () => {
   const known = ['$schema', 'name', 'main', 'compatibility_date', 'workers_dev', 'preview_urls', 'assets', 'durable_objects', 'migrations', 'send_metrics', 'dependencies_instrumentation', 'observability', 'logpush', 'analytics_engine_datasets', 'ratelimits', 'd1_databases', 'triggers', 'keep_vars', 'upload_source_maps', 'dev'];
   assert.deepEqual(Object.keys(config).sort(), [...known].sort());
-  // 利用者ごとの入れ物（DK-0009・DK-0056）と、切ったもの・消したものの記録（DK-0083）と、週ごとの写し（DK-0084）。SQLite を持つ入れ物として作る（作ったあとでは、変えられない）。
+  // 利用者ごとの入れ物（DK-0009・DK-0056）と、切ったもの・消したものの記録（DK-0083）と、週ごとの写し（DK-0084）と、ゲームの表の取得元を見に行く所（DK-0099）。SQLite を持つ入れ物として作る（作ったあとでは、変えられない）。
   assert.deepEqual(config.durable_objects, {
     bindings: [
       { name: 'USER', class_name: 'UserStore' },
       { name: 'CUTS', class_name: 'CutLog' },
       { name: 'BACKUPS', class_name: 'BackupStore' },
+      { name: 'CATALOG', class_name: 'CatalogWatch' },
     ],
   });
   // クラスの記録は、済んだ行を書き換えない。足すときは、行を足す。
@@ -79,6 +80,7 @@ test('縛りは、Durable Object の3つ（利用者ごとの入れ物・切っ�
     { tag: 'v1', new_sqlite_classes: ['UserStore'] },
     { tag: 'v2', new_sqlite_classes: ['CutLog'] },
     { tag: 'v3', new_sqlite_classes: ['BackupStore'] },
+    { tag: 'v4', new_sqlite_classes: ['CatalogWatch'] },
   ]);
 });
 

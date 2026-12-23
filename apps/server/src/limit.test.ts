@@ -206,7 +206,7 @@ const LEAVE: Ask = ['POST', '/api/withdrawal/request'];
 const STAY: Ask = ['POST', '/api/withdrawal/cancel'];
 
 describe('道の入口で、続きすぎた人の分だけを断る（Worker の入口から）', () => {
-  test('数える道は、同期の受け口・つないだ端末の一覧・つなぐ、の3つだけ。断らないと名乗る道は、外す・写しを消す予約と、その取り消し・退会と、その取り消し、の5つだけ（足したら、ここで見える）', () => {
+  test('数える道は、ゲームの表・同期の受け口・つないだ端末の一覧・つなぐ、の4つだけ。断らないと名乗る道は、外す・写しを消す予約と、その取り消し・退会と、その取り消し、の5つだけ（足したら、ここで見える）', () => {
     const all = api.routes.flatMap((route) => {
       const found = entryOf(route.handler);
       return found === undefined ? [] : [{ route: `${route.method} ${route.path}`, ...found }];
@@ -219,7 +219,7 @@ describe('道の入口で、続きすぎた人の分だけを断る（Worker の
       'POST /api/sync/copy/keep',
     ]);
     // ログインを読まない道と、止めていても答える道（管理の道の全部を含む）は、数えない。
-    expect(all.filter((d) => d.unlimited !== true && d.who !== 'anyone' && d.open === undefined).map((d) => d.route)).toStrictEqual(['POST /api/sync', 'GET /api/sync/devices', 'POST /api/sync/devices/link']);
+    expect(all.filter((d) => d.unlimited !== true && d.who !== 'anyone' && d.open === undefined).map((d) => d.route)).toStrictEqual(['GET /api/catalog', 'POST /api/sync', 'GET /api/sync/devices', 'POST /api/sync/devices/link']);
   });
 
   test('いつも断る縛りでも、断られるのは、数える道だけ。断ったら、入れ物を呼ばず、refused・429 を1点。ほかの道は、縛りに聞かない', async () => {

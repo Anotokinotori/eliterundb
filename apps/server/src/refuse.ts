@@ -58,9 +58,10 @@ export function sealed(error: unknown): Error {
  * `user store cleanup failed`：入れ物が、答えたあとの掃除で落ちた（要求には、答えている）。`scheduled failed`：時刻で動く処理で落ちた（scheduled.ts）。
  * `cut log failed`：切ったもの・消したものの記録（recovery/）に、書けなかった・読めなかった（書けないまま、操作を進めたときも）。
  * `backup failed`：週ごとの写しの入れ物の中で落ちた（取れなかった・消せなかった・一覧を読めなかった。recovery/backup-store.ts）。
+ * `catalog failed`：ゲームの表の取得元を見に行く入れ物の中で落ちた（共有のデータの側。取得元の側で落ちたことは、共有のデータに残す。catalog/）。
  * `limit failed`：続けて送られる要求の上限を、確かめられなかった（要求は、通している。limit.ts）。
  */
-export type FailureLabel = 'api failed' | 'user store failed' | 'user store cleanup failed' | 'scheduled failed' | 'cut log failed' | 'backup failed' | 'limit failed';
+export type FailureLabel = 'api failed' | 'user store failed' | 'user store cleanup failed' | 'scheduled failed' | 'cut log failed' | 'backup failed' | 'catalog failed' | 'limit failed';
 
 /**
  * 落ちた所を、動かしている人の手元の記録（console）に出す。出すのは、例外の種類の名前と、コードの位置（8 つまで）だけ

@@ -1,6 +1,6 @@
 // 管理者の操作の履歴（DK-0075。MOD-DEC-0002・DATA-DEC-0026）。道は、api.ts。
 //
-// - 管理の操作（admin/admission.ts・admin/measures.ts・admin/withdrawals.ts・recovery/reapply.ts・recovery/rebuild.ts）は、何かを変えるときに、同じ取引（batch）の中で、ここに、1行入れる。
+// - 管理の操作（admin/admission.ts・admin/measures.ts・admin/withdrawals.ts・admin/catalog.ts・recovery/reapply.ts・recovery/rebuild.ts）は、何かを変えるときに、同じ取引（batch）の中で、ここに、1行入れる。
 //   入れる条件は、その操作が、何かを変える条件と、同じ（文の中に書く）。何も変えない操作（相手が無い、など）では、入らない。
 //   文の中に、条件が無いのは、2つ：止める操作（suspend。期限が、今より先でなければ、取引の前に、やめる。先なら、いつも、行を変える）と、
 //   復元（recovery-apply：巻き戻したあとに、記録を当て直した。recovery-restore：写しから戻した。変わった行が無くても、入れる。
@@ -8,14 +8,14 @@
 // - 利用者ごとの入れ物を相手にした操作（admin/copies.ts。DK-0080・DK-0081）は、入れ物と、共有のデータが、1つの取引にならないので、
 //   書き方が違う：入れ物を呼ぶ前に、1行入れる（相手のアカウントが、あるときだけ）。入るのは、その操作を命じたことで、
 //   入れ物が変わったかは、入らない（前から同じ・入れ物で落ちた、でも、行は、残る）。
-// - 入るのは、その6つのファイルの関数を通った操作だけ（パスキーの確かめ・載せた先の設定の変更・表を、じかに書き換える
+// - 入るのは、これらのファイルの関数を通った操作だけ（パスキーの確かめ・載せた先の設定の変更・表を、じかに書き換える
 //   手作業は、入らない）。
 // - 今のコードは、入れるだけ。別なのは、1つ：保存期間の過ぎた行の、Discord の番号の欄を、空にする文（下の `FORGET`。DATA-DEC-0039）。
 //   管理者の操作では、呼べない（呼ぶのは、時刻で動く処理〔scheduled.ts〕だけ）。ほかに、書き換える文・消す文を、書いていない
 //   （試験が、コードの中の、文の字面を見る：apps/server/scripts/sql.test.mjs）。写しから戻すとき（recovery/rebuild.ts）は、表ごと、
 //   写しの中身に入れ替わる：写したあとの行は、無くなる（無くなった数は、復元の「見る」が、答える。DK-0092）。
-// - 置くのは、いつ・だれが（管理者の、アカウントの番号）・何を（操作の名前）・だれに（アカウントの番号か、Discord の番号）と、
-//   止めたときの期限だけ。名前・訳・覚え書きは、置かない。行は、アカウントを指さない（アカウントを消しても、残る）。
+// - 置くのは、いつ・だれが（管理者の、アカウントの番号）・何を（操作の名前）・だれに（アカウントの番号か、Discord の番号）か、
+//   何に（ゲームの表の、もの）と、止めたときの期限だけ。人の名前・訳・覚え書きは、置かない。行は、アカウントを指さない（アカウントを消しても、残る）。
 // - 読めるのは、パスキーの確かめが効いている管理者（`Admin`）だけ。新しい順に、`LIST_MAX` 件まで（それより古い行を読む道は、まだ無い）。
 import type { Admin } from '../login/admin.ts';
 import type { SharedDb } from '../shared/db.ts';
@@ -24,7 +24,7 @@ import type { SharedDb } from '../shared/db.ts';
 export const LIST_MAX = 200;
 
 /** 履歴に残す、操作の名前。足すときは、ここに足す（前からある名前は、変えない。前の行が、読めなくなる）。 */
-export const ADMIN_ACTIONS = ['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore'] as const;
+export const ADMIN_ACTIONS = ['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost'] as const;
 export type AdminAction = (typeof ADMIN_ACTIONS)[number];
 
 /** 履歴の1行。 */
@@ -43,6 +43,8 @@ export type LogEntry = {
   readonly discordId: string | null;
   /** 止めたときの、期限（ミリ秒）。期限の無い止めと、ほかの操作は、null。 */
   readonly endsAt: number | null;
+  /** ゲームの表の操作（admin/catalog.ts）の、相手（種類・名前・選んだ分けを、`:` でつないだもの）。ほかの操作は、null。 */
+  readonly subject: string | null;
 };
 
 /**
@@ -53,7 +55,13 @@ export type LogEntry = {
  */
 export const logSql = (action: AdminAction, rest: string): string => `INSERT INTO admin_log (at, actor, action, account_id, discord_id, ends_at) SELECT ?1, ?2, '${action}', ${rest}`;
 
-const LOG = `SELECT id, at, actor, action, account_id, discord_id, ends_at FROM admin_log ORDER BY id DESC LIMIT ${LIST_MAX}`;
+/**
+ * ゲームの表のもの（人でない相手）への操作を、履歴に、1行入れる文。使い方は、`logSql` と同じ。
+ * `?1` は、今の時刻。`?2` は、操作した管理者の、アカウントの番号。`?3` は、相手（`subject`）。`rest` は、入れる条件（`FROM`・`WHERE`）。
+ */
+export const logItemSql = (action: AdminAction, rest: string): string => `INSERT INTO admin_log (at, actor, action, subject) SELECT ?1, ?2, '${action}', ?3 ${rest}`;
+
+const LOG = `SELECT id, at, actor, action, account_id, discord_id, ends_at, subject FROM admin_log ORDER BY id DESC LIMIT ${LIST_MAX}`;
 const LOG_TOTAL = `SELECT COUNT(*) AS total FROM admin_log`;
 
 /**
@@ -91,6 +99,6 @@ export async function listOf<R>(db: SharedDb, list: string, count: string, ...va
 
 /** 操作の履歴（新しい順）。 */
 export async function listLog(db: SharedDb, _by: Admin): Promise<{ readonly entries: readonly LogEntry[]; readonly total: number }> {
-  const { rows, total } = await listOf<{ id: number; at: number; actor: string; action: string; account_id: string | null; discord_id: string | null; ends_at: number | null }>(db, LOG, LOG_TOTAL);
-  return { entries: rows.map((row) => ({ id: row.id, at: row.at, actor: row.actor, action: row.action, accountId: row.account_id, discordId: row.discord_id, endsAt: row.ends_at })), total };
+  const { rows, total } = await listOf<{ id: number; at: number; actor: string; action: string; account_id: string | null; discord_id: string | null; ends_at: number | null; subject: string | null }>(db, LOG, LOG_TOTAL);
+  return { entries: rows.map((row) => ({ id: row.id, at: row.at, actor: row.actor, action: row.action, accountId: row.account_id, discordId: row.discord_id, endsAt: row.ends_at, subject: row.subject })), total };
 }

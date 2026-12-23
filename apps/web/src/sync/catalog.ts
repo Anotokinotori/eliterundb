@@ -1,0 +1,124 @@
+// ゲームの中のもの（キャラ・武器・聖遺物のセット）の表の、端末の側（DK-0097。UI-DEC-0069）。
+//
+// 表は、画面のコードが持つ、はじめの表に、サーバーが答える、管理者の承認した分を重ねたもの。承認した分は、端末の保存に覚える。
+// - つながらない・サーバーが休んでいる・保存が使えないときも、引ける（覚えている分まで。覚えが無ければ、はじめの表だけ）。どの口も、投げない。
+// - 取りに行くのは、覚えが `CATALOG_STALE_MS` より古いとき（`open`・`wake`）と、表に無い名前や、違う版に会ったとき（`seek`）。
+//   どちらも、前に取りに行ってから `CATALOG_GAP_MS` のあいだは、行かない（表に無い名前が、いくつ並んでも、要求は1つ）。
+// - 同期を選んでいない人も、使う（本人のデータは、送らない）。
+// - 覚えるのは、サーバーが答えたままの行。読めない行（この画面の知らない形）は、引くときに飛ばすので、画面が新しくなれば、読める。
+import { type Catalog, catalogEntrySchema, catalogOf } from '@eliterundb/domain';
+import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';
+import { ask } from '../api/ask.ts';
+import type { ApiClient } from '../api/client.ts';
+import { CATALOG, type CatalogRow, type LocalDb } from '../store/db.ts';
+import type { Clock } from './runner.ts';
+
+/** 覚えが、これより古ければ、取り直す。 */
+export const CATALOG_STALE_MS = 6 * 60 * 60_000;
+/** 取りに行ってから、次に取りに行くまでの、いちばん短い間。 */
+export const CATALOG_GAP_MS = 10 * 60_000;
+/** 1回の通信の、時間の上限。 */
+export const CATALOG_TIMEOUT_MS = 30_000;
+
+/** 今、引ける表。`version` は、サーバーの言う、表の版（まだ、1度も受け取っていなければ、null）。 */
+export interface CatalogShown {
+  readonly version: string | null;
+  readonly catalog: Catalog;
+}
+
+export interface CatalogShelfOptions {
+  readonly db: Pick<LocalDb, 'catalog'>;
+  readonly client: ApiClient;
+  readonly clock: Clock;
+}
+
+/** 受け取った答えが、表の形か（行の形は、引くときに、1つずつ見る）。 */
+function isAnswer(body: unknown): body is Pick<CatalogRow, 'version' | 'entries'> {
+  const { version, entries } = (body ?? {}) as Partial<Record<keyof CatalogRow, unknown>>;
+  return typeof version === 'string' && Array.isArray(entries);
+}
+
+export class CatalogShelf {
+  readonly #options: CatalogShelfOptions;
+  readonly #heard = new Set<() => void>();
+  #shown: CatalogShown = { version: null, catalog: catalogOf(CATALOG_BASE) };
+  /** 今の中身を、サーバーに聞いた時刻と、さいごに取りに行った時刻（うまくいかなかった分も）。 */
+  #at: number | null = null;
+  #tried: number | null = null;
+  #opened = false;
+  #tail: Promise<void> = Promise.resolve();
+
+  constructor(options: CatalogShelfOptions) {
+    this.#options = options;
+  }
+
+  /** 今、引ける表。中身が変わるまで、同じ値を返す（React の `useSyncExternalStore` に、`subscribe` と一緒に渡せる）。 */
+  readonly shown = (): CatalogShown => this.#shown;
+
+  /** 表が変わったら、呼ぶ。返す関数で、やめる。 */
+  readonly subscribe = (heard: () => void): (() => void) => {
+    this.#heard.add(heard);
+    return () => void this.#heard.delete(heard);
+  };
+
+  /** 使い始める（画面を読み込んだとき）。覚えを読み、古ければ、取りに行く。 */
+  readonly open = (): Promise<void> => {
+    this.#opened = true;
+    return this.#queue(CATALOG_STALE_MS);
+  };
+
+  /** 画面に戻った・つながった。使い始めていれば、古いときに、取りに行く。 */
+  readonly wake = (): Promise<void> => (this.#opened ? this.#queue(CATALOG_STALE_MS) : Promise.resolve());
+
+  /** 表に無い名前か、持っている版と違う版（サーバーの計算した答えに添えたもの）に会った。覚えが古くなくても、取りに行く。 */
+  readonly seek = (): Promise<void> => this.#queue(CATALOG_GAP_MS);
+
+  /** 1つずつ、順に済ませる。 */
+  #queue(staleMs: number): Promise<void> {
+    this.#tail = this.#tail.then(() => this.#step(staleMs));
+    return this.#tail;
+  }
+
+  /** 取りに行く時か。先の時刻は（時計が戻った）、古いものとして扱う。 */
+  #due(staleMs: number): boolean {
+    const now = this.#options.clock.now();
+    const within = (at: number | null, ms: number): boolean => at !== null && at <= now && now - at < ms;
+    return !within(this.#at, staleMs) && !within(this.#tried, CATALOG_GAP_MS);
+  }
+
+  async #step(staleMs: number): Promise<void> {
+    if (!this.#due(staleMs)) return;
+    const { db, client, clock } = this.#options;
+    // ほかのタブが、取り終えているかもしれない。
+    const held = await db.catalog.get(CATALOG).catch(() => undefined);
+    if (held !== undefined && isAnswer(held) && (this.#at === null || held.at > this.#at)) this.#show(held);
+    if (!this.#due(staleMs)) return;
+
+    const at = clock.now();
+    this.#tried = at;
+    const flight = new AbortController();
+    const cancel = clock.after(CATALOG_TIMEOUT_MS, () => flight.abort());
+    const reply = await ask(() => client.api.catalog.$get(undefined, { init: { signal: flight.signal } })).finally(cancel);
+    const body: unknown = reply.type === 'ok' ? reply.body : null;
+    if (!isAnswer(body)) return;
+    const row: CatalogRow = { name: CATALOG, at, version: body.version, entries: body.entries };
+    this.#show(row);
+    // 覚えられなくても、このタブでは、使える。
+    await db.catalog.put(row).catch(() => undefined);
+  }
+
+  /** 中身を差し替える。版が同じなら、中身も同じなので、知らせない。 */
+  #show({ at, version, entries }: CatalogRow): void {
+    this.#at = at;
+    if (version === this.#shown.version) return;
+    this.#shown = { version, catalog: catalogOf(CATALOG_BASE, entries.flatMap((entry) => catalogEntrySchema.safeParse(entry).data ?? [])) };
+    for (const heard of this.#heard) {
+      // 聞き手の誤りで、あとの取りに行く分を、止めない。
+      try {
+        heard();
+      } catch (error) {
+        console.error(error);
+      }
+    }
+  }
+}

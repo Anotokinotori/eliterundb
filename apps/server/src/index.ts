@@ -19,6 +19,8 @@ export { UserStore } from './user/user-store.ts';
 export { CutLog } from './recovery/cut-log.ts';
 // 週ごとの写しの入れ物（Durable Object。1つだけ。DK-0084）。
 export { BackupStore } from './recovery/backup-store.ts';
+// ゲームの中のものの表の、取得元を見に行く入れ物（Durable Object。1つだけ。DK-0099）。
+export { CatalogWatch } from './catalog/catalog-watch.ts';
 
 export default {
   fetch: async (request, env, ctx) => {

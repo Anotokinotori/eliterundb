@@ -1,10 +1,10 @@
-// 端末の保存・入れ物・読み書きの口・回す仕掛け・通信・同期のつなぎを、本物の部品で組み立てる（DK-0078）。
+// 端末の保存・入れ物・読み書きの口・回す仕掛け・通信・同期のつなぎと、ゲームの中のものの表を、本物の部品で組み立てる（DK-0078・DK-0097）。
 //
 // 画面の殻が、読み込んだときに、1回だけ呼ぶ。組み立てただけでは、保存を開かず、要求も出さない
 // （保存を開くのは、初めて読み書きしたとき。要求を出すのは、`sync.open()` が、同期を選んだことの覚えを見つけたときと、
-// 本人が、つなぐ・外す・一覧を選んだとき）。
+// 本人が、つなぐ・外す・一覧を選んだときと、`catalog.open()` を呼んだあと）。
 // - 入れ物の `changed` に、回す仕掛けの `poke` をつなぐ（機能の側が、知らせ忘れない。DK-0057）。
-// - 画面に出た（`visibilitychange`）・つながった（`online`）を、つなぎの `wake` につなぐ（DK-0058）。
+// - 画面に出た（`visibilitychange`）・つながった（`online`）を、つなぎの `wake`（DK-0058）と、表の `wake` につなぐ。
 // - 保存が、このタブでは、もう使えなくなった知らせ（`displaced`。DK-0061）を、つなぎにつなぐ（回す仕掛けを止めて、様子に出す）。
 // - タブを1つにする仕掛け・タブのあいだの知らせの名前は、保存の名前から作る（保存を分けたら、名前も、分かれる）。
 // - 保存を残してもらう依頼（`navigator.storage.persist()`。DK-0005）は、ここでは、出さない。本人に尋ねる窓を出すブラウザが
@@ -13,6 +13,7 @@ import { createApiClient, type ApiClient } from '../api/client.ts';
 import { LOCAL_DB_NAME, LocalDb, type LocalDbOptions } from '../store/db.ts';
 import { Records } from '../store/records.ts';
 import { DeviceStore } from '../store/sync-store.ts';
+import { CatalogShelf } from './catalog.ts';
 import { DeviceSync, channelLinkBell } from './device-sync.ts';
 import { SyncRunner, channelBell, systemClock, webLocksHold, type Clock } from './runner.ts';
 import { httpTransport } from './transport.ts';
@@ -44,6 +45,8 @@ export interface Device {
   readonly store: Pick<DeviceStore, 'state' | 'unsent' | 'tidy'>;
   /** 同期のつなぎ。読み込んだら、`open()` を呼ぶ。 */
   readonly sync: DeviceSync;
+  /** ゲームの中のもの（キャラ・武器・聖遺物のセット）の表。読み込んだら、`open()` を呼ぶ（同期を選んでいなくても）。 */
+  readonly catalog: CatalogShelf;
   /** 片付ける（聞くのをやめ、回す仕掛けを止めて、保存を閉じる）。このあとは、使わない。 */
   close(): void;
 }
@@ -79,11 +82,13 @@ export function assembleDevice(options: AssembleOptions = {}): Device {
   });
   const sync = new DeviceSync({ db, store, runner, client, bell: channelLinkBell(`${name}:link`), clock });
   wired.sync = sync;
-  const shown = (): void => {
-    if (page.visibilityState !== 'hidden') sync.wake();
-  };
+  const catalog = new CatalogShelf({ db, client, clock });
   const online = (): void => {
     sync.wake();
+    void catalog.wake();
+  };
+  const shown = (): void => {
+    if (page.visibilityState !== 'hidden') online();
   };
   page.addEventListener('visibilitychange', shown);
   frame.addEventListener('online', online);
@@ -91,6 +96,7 @@ export function assembleDevice(options: AssembleOptions = {}): Device {
     records: new Records(db, store, () => clock.now()),
     store,
     sync,
+    catalog,
     close: () => {
       page.removeEventListener('visibilitychange', shown);
       frame.removeEventListener('online', online);

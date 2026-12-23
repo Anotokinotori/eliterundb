@@ -1,7 +1,7 @@
 import { env, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { WITHDRAW_WAIT_MS } from '../account/withdrawal.ts';
-import { migrate, MIGRATIONS, shared, SHARED_TABLES, type SharedDb } from '../shared/db.ts';
+import { migrate, MIGRATIONS, shared, SHARED_COLUMNS, SHARED_TABLES, type SharedDb } from '../shared/db.ts';
 import { pack, PART_CHARS, readShared, type SharedCopy } from './backup-format.ts';
 import { BACKUP_USABLE_MS, type RestoreOrder } from './backups.ts';
 import { backupOf, emptyShared, forgetBackups, placeBackup } from './fake-backups.ts';
@@ -39,10 +39,11 @@ async function contents() {
 function settled(taken: Readonly<Record<string, readonly string[]>>, log = true): Record<string, string[]> {
   const rows = (name: string) => (taken[name] ?? []).map((row) => JSON.parse(row) as Row);
   const next = Math.max(0, ...rows('admin_log').map((row) => Number(row['id']))) + 1;
-  const restored = { id: next, at: AT, actor: 'acc-admin', action: 'recovery-restore', account_id: null, discord_id: null, ends_at: null };
+  const restored = { id: next, at: AT, actor: 'acc-admin', action: 'recovery-restore', account_id: null, discord_id: null, ends_at: null, subject: null };
   const changed: Record<string, Row[]> = {
     withdrawals: rows('withdrawals').map((row) => (row['erasing_at'] === null ? { ...row, due_at: Math.max(Number(row['due_at']), AT + WITHDRAW_WAIT_MS) } : row)),
-    admin_log: [...rows('admin_log'), ...(log ? [restored] : [])],
+    // 前の版の写しには、`subject` の列が無い（直したあとは、NULL）。
+    admin_log: [...rows('admin_log').map((row) => ({ subject: null, ...row })).map(({ subject, ...row }) => ({ ...row, subject })), ...(log ? [restored] : [])],
   };
   return { ...Object.fromEntries(Object.entries(taken).map(([name, all]) => [name, [...all]])), ...Object.fromEntries(Object.entries(changed).map(([name, all]) => [name, all.map((row) => JSON.stringify(row)).sort()])) };
 }
@@ -99,17 +100,22 @@ const FULL: Readonly<Record<string, readonly Row[]>> = {
     { discord_id: '8', suspended_at: 5, ends_at: 6 },
   ],
   admin_log: [
-    { id: 3, at: 7, actor: 'a1', action: 'suspend', account_id: null, discord_id: '8', ends_at: 6 },
-    { id: 10, at: 7, actor: 'a1', action: 'grant', account_id: 'a1', discord_id: null, ends_at: null },
+    { id: 3, at: 7, actor: 'a1', action: 'suspend', account_id: null, discord_id: '8', ends_at: 6, subject: null },
+    { id: 10, at: 7, actor: 'a1', action: 'grant', account_id: 'a1', discord_id: null, ends_at: null, subject: 'weapon:1' },
   ],
   withdrawals: [
     { account_id: 'a1', requested_at: 1, due_at: 2, erasing_at: null },
     { account_id: 'a2', requested_at: 1, due_at: 2, erasing_at: 3 },
   ],
   pulse: [{ id: 1, at: 1, back_to: null, back_at: null }],
+  catalog_entries: [
+    { kind: 'character', key: '1', entry: '{"name":"名前"}', found: null, found_at: null, declined_at: null },
+    { kind: 'weapon', key: '1', entry: null, found: '{}', found_at: 1, declined_at: 2 },
+  ],
+  catalog_state: [{ id: 1, checked_at: 1, failure: null, failed_at: null, missing: '[]', unreadable: null }],
 };
 /** 組み直したあとの、写しに入れない表。 */
-const SKIPPED = { sessions: [], admin_checks: [], pulse: [JSON.stringify({ id: 1, at: AT, back_to: NOW, back_at: AT })] };
+const SKIPPED = { sessions: [], admin_checks: [], pulse: [JSON.stringify({ id: 1, at: AT, back_to: NOW, back_at: AT })], catalog_state: [] };
 
 describe('写しだけから、もとのとおりに組み直せる', () => {
   test('全部の表に、行がある（NULL・空の文字・区切りに使う字・大きい整数も）。写しに入れない表は、空（印は、戻したことを持つ）', async () => {
@@ -161,11 +167,13 @@ describe('写しだけから、もとのとおりに組み直せる', () => {
   test('前の版の写しも、いまの版まで直せる（どの版でも）。取ったときにあった行は、残る。表の作りは、はじめから今の版で作ったものと、同じ', async () => {
     await migrate(db);
     const made = await shape();
-    const LATER = { applications: 2, admin_checks: 3, invitations: 3, suspensions: 4, admin_log: 4, withdrawals: 5, pulse: 6 } as Readonly<Record<string, number>>;
+    const LATER = { applications: 2, admin_checks: 3, invitations: 3, suspensions: 4, admin_log: 4, withdrawals: 5, pulse: 6, catalog_entries: 7, catalog_state: 7 } as Readonly<Record<string, number>>;
     for (let version = 1; version <= MIGRATIONS.length; version++) {
       await emptyShared(db);
       await migrate(db, MIGRATIONS.slice(0, version));
-      await fill(Object.fromEntries(Object.entries(FULL).filter(([name]) => (LATER[name] ?? 1) <= version)));
+      // その版に、まだ無い表と、列は、入れない。
+      const columns = (name: string, row: Row): Row => Object.fromEntries(Object.entries(row).filter(([column]) => (SHARED_COLUMNS[name]?.[column] ?? 1) <= version));
+      await fill(Object.fromEntries(Object.entries(FULL).flatMap(([name, rows]) => ((LATER[name] ?? 1) <= version ? [[name, rows.map((row) => columns(name, row))]] : []))));
       const before = await contents();
       await forgetBackups();
       await placeBackup(NOW, await pack(await readShared(db)));

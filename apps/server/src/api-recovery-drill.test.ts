@@ -2,6 +2,7 @@ import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env as workerEnv } from 'cloudflare:workers';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Bindings } from './api.ts';
+import { QUIET_WATCH } from './catalog/fake-source.ts';
 import entrypoint from './index.ts';
 import { type FakeAuthenticator, fakeAuthenticator } from './login/fake-authenticator.ts';
 import { type FakeDiscord, fakeDiscord } from './login/fake-discord.ts';
@@ -39,7 +40,7 @@ let cookies: Partial<Record<Person, string>> = {};
 let ids: Partial<Record<Person, string>> = {};
 
 const envOf = (): Bindings => ({
-  DB: workerEnv.DB, USER: workerEnv.USER, CUTS: workerEnv.CUTS, BACKUPS: workerEnv.BACKUPS, SESSION_EPOCH: '2026-01-01', GATE_KEY: KEY, HALT: halt,
+  DB: workerEnv.DB, USER: workerEnv.USER, CUTS: workerEnv.CUTS, BACKUPS: workerEnv.BACKUPS, ...QUIET_WATCH, SESSION_EPOCH: '2026-01-01', GATE_KEY: KEY, HALT: halt,
   DISCORD_CLIENT_ID: APP.clientId, DISCORD_CLIENT_SECRET: APP.clientSecret, ADMIN_DISCORD_ID: discordId('admin'), ADMIN_PASSKEYS: key.setting,
 });
 const call = (path: string, init: RequestInit = {}) => entrypoint.fetch(new Request(`${HERE}${path}`, init) as Parameters<typeof entrypoint.fetch>[0], envOf(), createExecutionContext());
