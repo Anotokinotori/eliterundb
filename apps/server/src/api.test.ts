@@ -397,7 +397,7 @@ describe('止める切り替え（DK-0065）', () => {
     expect(await (await call('/api/plain', {})).json()).toStrictEqual({ ran: true });
   });
 
-  test('止めても答える道（open を名乗る道）は、GET /api/health の always と、maintenance の42（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
+  test('止めても答える道（open を名乗る道）は、GET /api/health・GET /api/pictures の always と、maintenance の43（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
     const declared = api.routes.flatMap((route) => {
       const found = entryOf(route.handler);
       return found === undefined ? [] : [{ route: `${route.method} ${route.path}`, open: found.open }];
@@ -409,6 +409,8 @@ describe('止める切り替え（DK-0065）', () => {
       'GET /api/health/data maintenance',
       'GET /api/session maintenance',
       'POST /api/session/sign-out maintenance',
+      // 画像を出してよいかを聞く道（DK-0106）。止めたことを、画面に伝えるための道なので、止まらない。
+      'GET /api/pictures always',
       'POST /api/login/discord maintenance',
       'GET /api/login/discord/callback maintenance',
       // 管理の道（DK-0072・DK-0073）は、どれも、サイトを止めていても、答える（MOD-DEC-0014）。
@@ -435,6 +437,7 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/admin/catalog/decline maintenance',
       'POST /api/admin/catalog/withdraw maintenance',
       'POST /api/admin/catalog/cost maintenance',
+      'GET /api/admin/catalog/picture maintenance',
       'POST /api/admin/catalog/check maintenance',
       'GET /api/admin/log maintenance',
       // 共有のデータを、前の時点に戻す道（DK-0083・DK-0091・DK-0092）。支度・当て直す・写しから戻すのは、サイトを止めているあいだだけ、使える。
@@ -474,6 +477,9 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/withdrawal/cancel signed-in',
       // 覚えている表の、足りない分（DK-0099）。関所の形が open なら、ログインの前の人にも。
       'GET /api/catalog reader',
+      // 画像を出してよいか・承認した分の絵の名前（DK-0105・DK-0106）。どちらも、入室の前でも、置き場所を見れば、分かること。
+      'GET /api/pictures anyone',
+      'GET /api/pictures/icons anyone',
       'POST /api/login/key anyone',
       'POST /api/login/discord anyone',
       'GET /api/login/discord/callback anyone',
@@ -502,6 +508,7 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/admin/catalog/decline admin',
       'POST /api/admin/catalog/withdraw admin',
       'POST /api/admin/catalog/cost admin',
+      'GET /api/admin/catalog/picture admin',
       'POST /api/admin/catalog/check admin',
       'GET /api/admin/log admin',
       // 共有のデータを、前の時点に戻す道（DK-0083・DK-0091・DK-0092）。写しの中身は、返さない。
@@ -543,7 +550,7 @@ describe('止める切り替え（DK-0065）', () => {
       expect(found.who === 'admin' || found.who === 'admin-login', name).toBe(under);
       if (under) seen++;
     }
-    expect(seen).toBe(37);
+    expect(seen).toBe(38);
   });
 
   test('ほかのサイトから移ってくる、と名乗る道（from。DK-0071）は、Discord からの戻りの道だけ（足したら、ここで見える）', () => {

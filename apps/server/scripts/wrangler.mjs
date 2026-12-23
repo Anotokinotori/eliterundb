@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// wrangler を、この Worker の設定（wrangler.jsonc）で走らせる（DK-0031）。
+// wrangler を、このリポジトリの Worker の設定（wrangler.jsonc）で走らせる（DK-0031）。
 //
-//   node scripts/wrangler.mjs <wrangler の命令と引数>
+//   node scripts/wrangler.mjs [--worker=<名前>] <wrangler の命令と引数>
 //
 // package.json の dev・build から使う。手で走らせるときも、これを通す。
+// - `--worker` は、いちばん前に書く。省けば、本体（server）。画像の置き場所は、pictures（DK-0103）。設定は、apps/<名前>/ の下のもの。
 // - 設定のファイルを、いつも名指しする。名指しが無いと、wrangler は deploy の前に枠組みを探す処理を走らせ、その処理は、
 //   設定の send_metrics を見ずに、使い方の情報を Cloudflare へ送る（wrangler 4.169.1 で確かめた。4.171.0 も、その所のコードは同じ）。
 // - 使い方の情報を送らない（WRANGLER_SEND_METRICS）。設定の send_metrics と同じ向きで、設定を見ない処理の分も止める。
@@ -25,16 +26,25 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { invocation, wranglerHome } from './invocation.mjs';
 
-const server = join(dirname(fileURLToPath(import.meta.url)), '..');
-const root = join(server, '..', '..');
-const config = join(server, 'wrangler.jsonc');
+/** このリポジトリの Worker（apps/ の下のフォルダの名前）。 */
+const WORKERS = ['server', 'pictures'];
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const named = /^--worker=(.*)$/.exec(process.argv[2] ?? '');
+const worker = named ? named[1] : 'server';
+if (!WORKERS.includes(worker)) {
+  console.error(`--worker に書けるのは、${WORKERS.join('・')} だけです。`);
+  process.exit(2);
+}
+const app = join(root, 'apps', worker);
+const config = join(app, 'wrangler.jsonc');
 const home = wranglerHome(root);
 const bin = join(home, 'bin', 'wrangler.js');
 if (!existsSync(join(home, 'package.json')) || !existsSync(bin)) {
   console.error('wrangler が、リポジトリの根の node_modules に入っていません。部品を入れてから（npm ci）、やり直してください。');
   process.exit(1);
 }
-const args = process.argv.slice(2);
+const args = process.argv.slice(named ? 3 : 2);
 let run;
 try {
   run = invocation(args, process.env, config);
@@ -62,7 +72,7 @@ if (args[0] === 'dev') {
 }
 
 const r = spawnSync(process.execPath, [bin, ...run.args], {
-  cwd: server,
+  cwd: app,
   stdio: 'inherit',
   env: run.env,
 });

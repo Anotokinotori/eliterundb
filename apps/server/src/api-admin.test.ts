@@ -150,6 +150,7 @@ const OPERATION_ROUTES: readonly (readonly [string, string, unknown])[] = [
   ['POST', '/api/admin/catalog/decline', { kind: 'weapon', key: '11999', foundAt: 1 }],
   ['POST', '/api/admin/catalog/withdraw', { kind: 'weapon', key: '11999' }],
   ['POST', '/api/admin/catalog/cost', { kind: 'character', key: '10000089', cost: 'standard5' }],
+  ['GET', '/api/admin/catalog/picture?kind=weapon&key=11999', undefined],
   ['POST', '/api/admin/catalog/check', undefined],
   ['GET', '/api/admin/log', undefined],
   ['POST', '/api/admin/recovery/look', {}],
@@ -734,9 +735,10 @@ describe('止める切り替え（DK-0065）と、管理の道', () => {
     for (const route of [...CHECK_ROUTES.filter(([, path]) => path !== '/api/admin/leave'), ...OPERATION_ROUTES.filter(([method]) => method === 'GET')]) {
       const name = `${route[0]} ${route[1]}`;
       const site = await ask(watching({ HALT: 'site' }).env, route, tokens.admin);
-      // 確かめを終わらせる道は、作り物の答えなので、passkey-needed（入口は、通っている）。
-      expect([200, 403], name).toContain(site.status);
-      if (site.status === 403) expect(await site.json(), name).toStrictEqual({ error: 'passkey-needed' });
+      // 確かめを終わらせる道は、作り物の答えなので、passkey-needed。絵を見る道は、並んでいないものを指しているので、not-found（どちらも、入口は、通っている）。
+      const refused = { 403: 'passkey-needed', 404: 'not-found' }[site.status];
+      if (refused === undefined) expect(site.status, name).toBe(200);
+      else expect(await site.json(), name).toStrictEqual({ error: refused });
       for (const [halt, error] of [
         ['all', 'maintenance'],
         ['admin', 'feature-stopped'],

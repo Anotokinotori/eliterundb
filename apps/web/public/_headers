@@ -11,3 +11,12 @@
   Cross-Origin-Resource-Policy: same-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), midi=()
   Strict-Transport-Security: max-age=31536000
+# 画像を読み込める所に、ゲームの画像の置き場所（apps/pictures）の、1つだけを足す。置き場所の住所は、サイトの住所で違うので、住所ごとの規則で書く
+# （`:account` には、開いた住所の、その所の名前が入る）。形の合わない住所では、上の規則のまま（画像は、出ない）。住所の作り方は、
+# packages/domain/src/pictures.ts と、同じにする。規則が重なると、値が足されるので、上のものを外してから、書き直す。
+https://www.:account.workers.dev/*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' https://pictures.:account.workers.dev; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
+https://localhost/*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' http://localhost:8281; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'

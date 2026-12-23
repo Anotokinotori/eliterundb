@@ -21,13 +21,15 @@ const listing = ({ waiting = [], declined = [], approved = [], fiveStars = [], s
 const settle = async () => {
   for (let turn = 0; turn < 30; turn++) await new Promise((done) => setImmediate(done));
 };
-
 /**
  * 文を、作り物のブラウザで走らせ、管理の確かめまで進める。`answers`：道（`GET`・`approve` など）ごとの、答えの並び
  * （本文。`{ status, error }` なら断り。Error なら、返らない）。`typed`：聞かれたことへの答え。
+ * `picture`：絵の場所を受け取って、絵が届くか。
  */
-async function run({ answers = {}, typed = [], session = 200, login = { url: DISCORD_URL, keyed: true }, challenge = 200, verify = 200, enter = true } = {}) {
-  const seen = { calls: [], lines: [], errors: [], prompts: [], firsts: [], moved: [], listeners: [] };
+async function run({ picture = () => true, answers = {}, typed = [], session = 200, login = { url: DISCORD_URL, keyed: true }, challenge = 200, verify = 200, enter = true } = {}) {
+  const seen = { calls: [], lines: [], errors: [], prompts: [], firsts: [], moved: [], listeners: [], pictures: [], shown: [], held: [], waits: [] };
+  /** 絵が描かれるのを待つ所は、頼まれた間を覚えて、すぐ進める。 */
+  const soon = (done, ms) => void (seen.waits.push([ms, seen.held.length]), setImmediate(done));
   const reply = (status, body) => ({ status, json: async () => body });
   const fetch = async (path, init) => {
     const body = init.body === undefined ? undefined : JSON.parse(init.body);
@@ -46,6 +48,16 @@ async function run({ answers = {}, typed = [], session = 200, login = { url: DIS
   const buffer = new Uint8Array([1, 2]).buffer;
   const navigator = { credentials: { get: async () => ({ rawId: buffer, response: { clientDataJSON: buffer, authenticatorData: buffer, signature: buffer } }) } };
   const document = {
+    createElement: (tag) => {
+      assert.equal(tag, 'img');
+      const img = { style: {}, remove: () => void (seen.held = seen.held.filter((one) => one !== img)) };
+      img.decode = async () => {
+        seen.pictures.push(img.src);
+        if (!picture(img.src)) throw new Error('EncodingError');
+      };
+      return img;
+    },
+    body: { append: (img) => void seen.held.push(img) },
     addEventListener: (event, handler, { signal, ...how }) => {
       if (signal.aborted) return;
       const waiting = { event, handler, how };
@@ -55,10 +67,10 @@ async function run({ answers = {}, typed = [], session = 200, login = { url: DIS
   };
   const console = { log: (line) => void seen.lines.push(line), error: (line) => void (seen.lines.push(line), seen.errors.push(line)) };
   const location = { assign: (to) => void seen.moved.push(to) };
-  const prompt = (message, first) => (seen.prompts.push(message), seen.firsts.push(first), typed.length === 0 ? null : typed.shift());
+  const prompt = (message, first) => (seen.prompts.push(message), seen.firsts.push(first), seen.shown.push(seen.held.map((img) => img.src)), typed.length === 0 ? null : typed.shift());
   /** 文を、同じページに、貼る。 */
   const paste = async () => {
-    new Function('navigator', 'location', 'document', 'console', 'fetch', 'prompt', 'isSecureContext', 'PublicKeyCredential', SOURCE)(navigator, location, document, console, fetch, prompt, true, class {});
+    new Function('navigator', 'location', 'document', 'console', 'fetch', 'prompt', 'isSecureContext', 'PublicKeyCredential', 'setTimeout', SOURCE)(navigator, location, document, console, fetch, prompt, true, class {}, soon);
     await settle();
   };
   await paste();
@@ -151,6 +163,21 @@ test('決める：★5 は分けを選んで、ほかは、そのまま承認す
   assert.deepEqual(seen.firsts.slice(1, 3), ['', '']);
   assert.deepEqual(seen.errors, ['その番号は、ありません。「試験の剣」は、そのままにしました。']);
   assert.ok(seen.lines.includes('さいごまで、見ました。'));
+});
+
+test('決める：聞く前に、そのものの絵を、ページに出す。聞き終えたら、片付ける。取れなければ、そう言って、そのまま聞く', async () => {
+  const waiting = [isNew(CHARACTER), isNew(WEAPON), isNew(SET)];
+  const pathOf = ({ kind, key }) => `/api/admin/catalog/picture?kind=${kind}&key=${key}`;
+  const { seen, asked } = await run({ typed: ['2', '1', '', ''], picture: (src) => !src.includes('weapon'), answers: { GET: [listing({ waiting })], approve: [{ approved: true }] } });
+  assert.deepEqual(seen.pictures, waiting.map(({ found }) => pathOf(found)));
+  // することを聞く窓・3つの窓。絵は、いつも、聞いているものの1枚だけ。
+  assert.deepEqual(seen.shown, [[], [pathOf(CHARACTER)], [], [pathOf(SET)]]);
+  assert.deepEqual(seen.prompts.slice(1).map((message) => /\n絵：(.*)\n/.exec(message)?.[1]), ['ページの右上', '取れませんでした（取得元に、まだ無いか、届きません）', 'ページの右上']);
+  // 出した絵が、描かれるのを待ってから、聞く（聞く窓は、描き直しを止める）。
+  assert.deepEqual(seen.waits, [[100, 1], [100, 1]]);
+  assert.deepEqual([seen.held, seen.errors, asked().length], [[], [], 2]);
+  // 見るだけ・直すだけなら、絵は、取らない。
+  for (const typed of [['1'], ['4', '試験の人']]) assert.deepEqual((await run({ typed, answers: { GET: [listing({ waiting, approved: [{ ...CHARACTER, cost: 'limited5' }] })] } })).seen.pictures, []);
 });
 
 test('決める：表にあるものの変わりは、今の分けの番号が、はじめから入っている。恒常・数えないも、選べる', async () => {
@@ -292,5 +319,7 @@ test('文が送る先は、開いているサイトの /api/ の道だけ。移�
   for (const [, inside] of CODE.matchAll(/\bcall\(([^)]*)/g)) assert.ok(inside === 'method, path, body' || /^('(GET|POST)'|method), ['`]\/api\//.test(inside), inside);
   assert.deepEqual(CODE.match(/https?:[^'`\s]*/g), ['https://discord.com']);
   assert.equal(CODE.match(/location\.assign\(/g)?.length, 1);
-  assert.doesNotMatch(CODE, /XMLHttpRequest|sendBeacon|WebSocket|EventSource|import\s*\(|\bsrc\b|\.href|\.cookie|localStorage|sessionStorage|\bopen\(|credentials\.create/);
+  assert.deepEqual(CODE.match(/.*\bsrc\b.*/g), ['    img.src = `/api/admin/catalog/picture?${new URLSearchParams(idOf(found))}`;']);
+  assert.ok(read('apps/server/src/api.ts').includes(".get('/admin/catalog/picture',"));
+  assert.doesNotMatch(CODE, /XMLHttpRequest|sendBeacon|WebSocket|EventSource|import\s*\(|\.href|\.cookie|localStorage|sessionStorage|\bopen\(|credentials\.create/);
 });

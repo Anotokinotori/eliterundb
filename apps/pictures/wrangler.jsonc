@@ -1,0 +1,25 @@
+// 画像の置き場所の Worker の設定（DK-0103）。プログラムを持たず、静的なファイル（dist。src/main.ts が作る）だけを返す。
+// 手元で動かすのは、`npm run dev --workspace=@eliterundb/pictures`（wrangler は、apps/server/scripts/wrangler.mjs を通す）。
+// 検証用の環境と本番は、本体の Worker と同じに、同じ設定・同じ名前で、載せる先のアカウントだけが違う（DK-0032）。
+// 設定の大事な所は、試験が守る（src/config.test.ts）。
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // 画面は、サイトの住所と、この名前から、置き場所の住所を作る（packages/domain/src/pictures.ts の `picturesOriginOf`）。
+  "name": "pictures",
+  "compatibility_date": "2026-11-27",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "dist",
+    // 道とファイルの名前が、ぴったり合ったときだけ、返す。無い道には、本文の無い 404（どの道でも、HTML を返さない。SEC-DEC-0018 の2）。
+    "html_handling": "none",
+    "not_found_handling": "none"
+  },
+  // Cloudflare へ余分なものを送らない・要求ごとの記録を使わない（apps/server/wrangler.jsonc と同じ）。
+  "send_metrics": false,
+  "dependencies_instrumentation": { "enabled": false },
+  "observability": { "enabled": false },
+  "logpush": false,
+  // 手元で動かすポート。画面（手元）は、ここへ取りに来る。待ち受けるのは、この PC の中だけ。
+  "dev": { "ip": "localhost", "port": 8281 }
+}

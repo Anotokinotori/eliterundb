@@ -1,0 +1,14 @@
+# 画像の置き場所の、応答のヘッダー（DK-0103）。src/main.ts が、dist へ写す。変えるときは、試験（src/config.test.ts）と、DK-0103 も一緒に直す。
+# 無い道の 404 にも、同じヘッダーが付く。控えてよい時間を長くすると、載せる前に取りに来た端末が、404 を、その時間、覚え続ける。
+/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=2592000
+  Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; sandbox
+  Cross-Origin-Resource-Policy: same-site
+  Referrer-Policy: no-referrer
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  X-Robots-Tag: noindex, nofollow, noarchive
+/list.json
+  ! Cache-Control
+  Cache-Control: no-cache

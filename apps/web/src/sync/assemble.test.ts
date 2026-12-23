@@ -139,13 +139,14 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     expect(erase.mock.calls).toEqual([['route', 'none', clock.now()]]);
   });
 
-  it('つながった（online）・画面に出た（visibilitychange で、visible）を、つなぎと、ゲームの中のものの表の wake に、つないである。裏に回った知らせでは、呼ばない', async () => {
+  it('つながった（online）・画面に出た（visibilitychange で、visible）を、つなぎ・ゲームの中のものの表・画像の wake に、つないである。裏に回った知らせでは、呼ばない', async () => {
     const { cloud, tab, advance } = bench();
     const { device, page, frame } = tab();
     expect(await device.sync.connect()).toEqual({ type: 'linked' });
     await advance();
     const wake = vi.spyOn(device.sync, 'wake');
     const stale = vi.spyOn(device.catalog, 'wake');
+    const shut = vi.spyOn(device.pictures, 'wake');
     frame.dispatchEvent(new Event('online'));
     expect(wake).toHaveBeenCalledTimes(1);
     page.visibilityState = 'hidden';
@@ -155,6 +156,7 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     page.dispatchEvent(new Event('visibilitychange'));
     expect(wake).toHaveBeenCalledTimes(2);
     expect(stale).toHaveBeenCalledTimes(2);
+    expect(shut).toHaveBeenCalledTimes(2);
     wake.mockRestore();
 
     // ログインが切れて、止まったあと：間が過ぎてから、つながると、始め直す。
@@ -192,6 +194,39 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     frame.dispatchEvent(new Event('online'));
     await advance();
     expect(asked).toHaveLength(1);
+  });
+
+  it('画像の引き方は、渡したホストの名前と、覚える所と、画面を使い、その表から引く。同期を選んでいなくても、open すれば、止めているかを聞く。閉じたあとは、聞かない', async () => {
+    const { cloud, tab, advance } = bench();
+    let asked = 0;
+    const client = createApiClient({ fetch: () => ((asked += 1), Response.json({ on: false })) });
+    const kept = new Map<string, string>();
+    const memory = { getItem: (name: string) => kept.get(name) ?? null, setItem: (name: string, value: string) => void kept.set(name, value), removeItem: (name: string) => void kept.delete(name) };
+    const { device, page, frame } = tab({ client, hostname: 'www.some-name.workers.dev', memory });
+    const [first] = device.catalog.shown().catalog.characters;
+    if (first === undefined) throw new Error('empty catalog');
+    const srcOf = (one: Device) => one.pictures.shown().src({ kind: 'character', key: first.key }, 'small');
+    expect(srcOf(device)).toBe(`https://pictures.some-name.workers.dev/small/${first.icon}.webp`);
+    frame.dispatchEvent(new Event('online'));
+    await advance(DAY);
+    expect(asked).toBe(0);
+    await device.pictures.open();
+    expect([asked, srcOf(device), kept.size, cloud.calls]).toEqual([1, '', 1, []]);
+    // 裏に回っているあいだは、聞かない（渡した画面で見る）。
+    page.visibilityState = 'hidden';
+    await advance(DAY);
+    expect(asked).toBe(1);
+    page.visibilityState = 'visible';
+    page.dispatchEvent(new Event('visibilitychange'));
+    await advance();
+    expect(asked).toBe(2);
+    // 閉じると、次に聞く予定も、消える。
+    device.close();
+    page.dispatchEvent(new Event('visibilitychange'));
+    await advance(DAY);
+    expect(asked).toBe(2);
+    // 住所も覚える所も渡さなければ、ブラウザのもの（この試験の Node には、開いている住所が無いので、画像は、出ない）。
+    expect(srcOf(tab({ client }).device)).toBe('');
   });
 
   it('タブを1つにする仕掛けと、タブのあいだの知らせは、保存の名前から作った名前で、求める。画面に出ているタブは、順番を引き取り、裏のタブは、待つ（画面に出ているかは、渡した画面で見る）', async () => {
