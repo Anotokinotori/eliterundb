@@ -33,10 +33,14 @@ import { DELETED, WHOLE, itemKey } from './wire.ts';
 //    知らない端末とは、その1件を、生きたまま持っていて（サーバーに届いていた・受け取っていた）、消されたのを、まだ受け取っていない端末。
 //    手元でも消している端末（消すのを送っている途中・消してから作り直そうとしている）と、その1件を持っていない端末が、
 //    同じ名前で作るのは、別（消えているのを見たうえの変更・別のもの）。
+//    合わせるものは、消して作り直したあとも、消したときに入っていた分が、知らない端末の中身と合わさって、戻らない
+//    （足す番号を、2回は同じにしない回で見る。消した印が掃除されたあとで作り直したものは、サーバーが、消したことを覚えていないので、別）。
 // ④ だれも消していないものは、全部ある。
 
 const DEVICES = 3;
 const FIELD_KINDS = new Set(['note', 'range']);
+
+type Targets = readonly (readonly [kind: string, id: string])[];
 
 interface Model {
   readonly world: World;
@@ -58,6 +62,11 @@ interface Model {
   readonly written: Set<string>;
   readonly removed: Set<string>;
   readonly snapshots: MemoryServer[];
+  /** 書く相手（種類と ID）と、合わせるものに足す番号の幅。 */
+  readonly targets: Targets;
+  readonly entries: number;
+  /** 合わせるものが、サーバーで消されたときに、入っていた分（1件 → 持ち主・番号）。消した印が掃除されたら、外す。 */
+  readonly dead: Map<string, Set<string>>;
   restored: boolean;
   readonly log: string[];
 }
@@ -75,10 +84,10 @@ function device(model: Model, index: number): MemoryDevice {
 }
 
 function writeSomething(model: Model, index: number): void {
-  const [kind, id] = pick(model, RANDOM_TARGETS);
+  const [kind, id] = pick(model, model.targets);
   const key = itemKey(kind, id);
   const now = alive(device(model, index))[key];
-  const value = randomValue(model.rand, kind, id, now);
+  const value = randomValue(model.rand, kind, id, now, model.entries);
   if (value === null) return;
   const at = `${index}|${key}`;
 
@@ -130,6 +139,11 @@ function forget(model: Model, index: number): void {
   }
 }
 
+/** 合わせるものの、中に入っている分（持ち主・番号）。 */
+function entriesOf(value: JsonObject | null | undefined): string[] {
+  return ((value?.['entries'] ?? []) as number[]).map((entry) => `${value?.['owner'] as string}|${entry}`);
+}
+
 /** サーバーと端末が持つものは、いつも、形の確かめを通る。台帳の数も、合っている。 */
 function checkShapes(model: Model): void {
   const { world } = model;
@@ -170,6 +184,15 @@ function talk(model: Model, index: number): void {
       }
     }
   }
+  // ③ 合わせるものを消したときに入っていた分は、作り直したあとも、戻らない。
+  if (model.entries > 1000 && !model.restored) {
+    for (const [key, item] of world.server.items) {
+      if (item.kind !== 'tally') continue;
+      const dead = model.dead.get(key) ?? new Set();
+      expect(entriesOf(item.value).filter((entry) => dead.has(entry)), `back in ${key}`).toEqual([]);
+      if (item.value === null) model.dead.set(key, new Set([...dead, ...entriesOf(before.get(key)?.value)]));
+    }
+  }
   // このやりとりで消されたものを、生きたまま持っている端末（サーバーに届いていた・受け取っていた）は、消されたことを、まだ知らない。
   // 手元でも消している端末（消すのを送っている途中のもの・消してから、作り直そうとしているものも）は、消えているのを見たうえで、書いている。
   for (const [key, item] of world.server.items) {
@@ -203,6 +226,7 @@ function step(model: Model, restores: boolean): void {
     const days = 30 + int(model, 80);
     model.log.push(`pass ${days} days`);
     pass(model.world, days);
+    for (const key of model.dead.keys()) if (!model.world.server.items.has(key)) model.dead.delete(key);
   } else if (!restores) talk(model, index);
   else if (roll < 98 || model.snapshots.length === 0) {
     model.log.push('snapshot');
@@ -280,7 +304,7 @@ function dump(model: Model): string {
   return lines.join('\n');
 }
 
-function run(seed: number, steps: number, restores: boolean): void {
+function run(seed: number, steps: number, restores: boolean, targets: Targets = RANDOM_TARGETS, entries = 12): void {
   const rand = random(seed);
   const model: Model = {
     world: newWorld(DEVICES, TEST_KINDS, ROOMY),
@@ -292,6 +316,9 @@ function run(seed: number, steps: number, restores: boolean): void {
     written: new Set(),
     removed: new Set(),
     snapshots: [],
+    targets,
+    entries,
+    dead: new Map(),
     restored: false,
     log: [],
   };
@@ -310,6 +337,11 @@ const LONG = { timeout: 300_000 };
 describe('でたらめな操作', () => {
   it('書く・消す・届かない・掃除が混ざっても、4つのことが守られる', LONG, () => {
     for (let seed = 1; seed <= 400; seed++) run(seed, 140, false);
+  });
+
+  it('合わせるものを、消して、作り直すのが続いても、4つのことが守られる（消した分は、戻らない）', LONG, () => {
+    const targets = [['tally', 'p'], ['tally', 'p'], ['tally', 'q'], ['note', 'a']] as const;
+    for (let seed = 2001; seed <= 2300; seed++) run(seed, 140, false, targets, 1_000_000_000);
   });
 
   it('サーバーを前の時点に戻すことが混ざっても、①②④が守られる', LONG, () => {

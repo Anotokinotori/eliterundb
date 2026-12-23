@@ -328,8 +328,15 @@ export const RANDOM_TARGETS = [
 /**
  * でたらめな操作で書く、次の値（`now` は、手元の、いまの値）。書かないときは、null。
  * 手元では、いつも、形に合うものを書く。別々の端末の変更が合わさると、合わなくなることがある。
+ * `entries` は、合わせるものに足す番号の幅（大きくすると、同じ番号を、2回は足さない）。
  */
-export function randomValue(rand: () => number, kind: string, id: string, now: JsonObject | undefined): JsonObject | null {
+export function randomValue(
+  rand: () => number,
+  kind: string,
+  id: string,
+  now: JsonObject | undefined,
+  entries = 12,
+): JsonObject | null {
   const int = (below: number): number => Math.floor(rand() * below);
   const pick = <T>(list: readonly T[]): T => list[int(list.length)] as T;
   switch (kind) {
@@ -353,12 +360,12 @@ export function randomValue(rand: () => number, kind: string, id: string, now: J
       return { name: id, origin: 'entered', observedAt, level: int(90) };
     }
     case 'tally': {
-      const entry = 1 + int(12);
+      const entry = 1 + int(entries);
       const owner = typeof now?.['owner'] === 'string' ? now['owner'] : int(10) === 0 ? 'v' : 'u';
       // たまに、別の持ち主のものに、丸ごと替える（合わせられない）。
       if (int(20) === 0) return { pool: id, owner: owner === 'u' ? 'v' : 'u', entries: [entry] };
-      const entries = Array.isArray(now?.['entries']) ? (now['entries'] as number[]) : [];
-      return { pool: id, owner, entries: [...new Set([...entries, entry])].sort((a, b) => a - b) };
+      const held = Array.isArray(now?.['entries']) ? (now['entries'] as number[]) : [];
+      return { pool: id, owner, entries: [...new Set([...held, entry])].sort((a, b) => a - b) };
     }
     default:
       // 変えない種類。同じ ID には、いつも、同じ中身。

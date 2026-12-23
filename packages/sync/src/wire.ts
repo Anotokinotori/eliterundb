@@ -11,6 +11,8 @@ import { seqOf, type Json, type JsonObject } from './json.ts';
 export const WHOLE = '*';
 /** 自分が入れた「消す」の版の名前。 */
 export const DELETED = '-';
+/** 見た時刻を持つ種類の、その項目の名前。 */
+export const OBSERVED_AT = 'observedAt';
 
 /**
  * 大きさの決まり。
@@ -44,7 +46,10 @@ const itemIdSchema = z.string().min(1).max(100);
 const seqTableSchema = z.record(z.string().max(64), seqSchema);
 const valueSchema = z.record(z.string().max(64), z.json());
 
-/** サーバーが持つ1件。消した印は、`value` が null で、消した時刻を持つ。`fieldSeq` は、項目ごとの、最後に変わった番号。 */
+/**
+ * サーバーが持つ1件。消した印は、`value` が null で、消した時刻を持つ。`fieldSeq` は、項目ごとの、最後に変わった番号。
+ * 合わせる種類の、消した印の上に作り直した1件は、`fieldSeq` の `-` に、その印の番号を持ち続ける（消したのをまだ受け取っていない端末の中身を、合わせないため）。
+ */
 export interface ServerItem {
   readonly kind: string;
   readonly id: string;
@@ -128,8 +133,9 @@ export type SyncResult = { readonly kind: string; readonly id: string } & (
 /**
  * 形が合わない理由。`kind`：知らない種類。`shape`：形の確かめを通らない。`partial`：丸ごとが要る所に、一部だけ。
  * `frozen`：変えない種類を、変えようとした。`size`：1件が、大きすぎる。
+ * `clock`：見た時刻が、サーバーの時計より、決めた幅を越えて先（端末の時計が進んでいる）。
  */
-export type InvalidWhy = 'kind' | 'shape' | 'partial' | 'frozen' | 'size';
+export type InvalidWhy = 'kind' | 'shape' | 'partial' | 'frozen' | 'size' | 'clock';
 
 const resultHead = { kind: kindNameSchema, id: itemIdSchema };
 export const syncResultSchema: z.ZodType<SyncResult> = z.discriminatedUnion('outcome', [
@@ -148,7 +154,7 @@ export const syncResultSchema: z.ZodType<SyncResult> = z.discriminatedUnion('out
   z.strictObject({
     ...resultHead,
     outcome: z.literal('invalid'),
-    why: z.enum(['kind', 'shape', 'partial', 'frozen', 'size']),
+    why: z.enum(['kind', 'shape', 'partial', 'frozen', 'size', 'clock']),
   }),
 ]);
 
@@ -162,6 +168,7 @@ export const syncResultSchema: z.ZodType<SyncResult> = z.discriminatedUnion('out
  * - `cursor`：どの番号まで、受け取ったか。
  * - `full`：全部を受け取り直している途中か（そのあいだは、消した印が掃除済みでも、続きを返す）。
  * - `batch`：この送りの番号（端末ごとに、1つずつ増える）。送る変更が無ければ 0。
+ * - `changes`：送る変更。同じ1件は、1つの送りに、1回だけ。
  */
 export interface SyncRequest {
   readonly format: number;
@@ -190,8 +197,10 @@ export const syncRequestSchema: z.ZodType<SyncRequest> = z
     changes: z.array(changeSchema).max(SYNC_LIMITS.requestChanges),
   })
   .refine((request) => (request.batch === 0) === (request.changes.length === 0), { path: ['batch'] })
-  .refine((request) => request.epoch !== null || request.cursor === 0, { path: ['cursor'] });
-
+  .refine((request) => request.epoch !== null || request.cursor === 0, { path: ['cursor'] })
+  .refine((request) => new Set(request.changes.map((change) => itemKey(change.kind, change.id))).size === request.changes.length, {
+    path: ['changes'],
+  });
 
 /**
  * サーバーの答え。
@@ -282,11 +291,20 @@ export function itemKey(kind: string, id: string): string {
 }
 
 /**
+ * 自分が入れて、サーバーが受けた版の番号。無ければ 0。
+ * `-`（消した）には、丸ごとを入れた版も数える。その版が、消した印より後なら、消したのを見たうえで入れたか、作り直されたものと
+ * 同じ中身なので、手元に、消した分は無い（行を受け取る前でも、続けて書ける）。
+ */
+export function ownSeq(own: Readonly<Record<string, number>>, field: string): number {
+  return field === DELETED ? Math.max(seqOf(own, DELETED), seqOf(own, WHOLE)) : seqOf(own, field);
+}
+
+/**
  * 変更を作った端末が、その項目の、その番号の姿を、見ていたか（受け取った範囲か、自分が入れた版か）。
  * 見ていない変更の上には、書かない（先にサーバーへ届いた方を残す）。
  */
 export function sawField(change: Change, field: string, seq: number): boolean {
-  return seq <= Math.max(change.base, seqOf(change.own, field));
+  return seq <= Math.max(change.base, ownSeq(change.own, field));
 }
 
 /** JSON のオブジェクトから、項目を1つ読む。無ければ undefined（親から受け継いだ名前は、読まない）。 */

@@ -8,11 +8,13 @@
 // - 別々の項目は、両方を入れる。合わせた1件が、形の確かめを通らなければ、あとから届いた方を、丸ごと負けにする。
 // - 消されたことを知らない変更では、戻さない。見ていない変更があるものは、消さない。
 // - 取り込み直せるものは、あとで見た状態が、前の状態を置き換える。祈願は、合わせる。
-import { DATA_FORMAT_VERSION } from '@eliterundb/domain';
+// - 見た時刻が、サーバーの時計より、決めた幅を越えて先のものは、入れない。
+import { DATA_FORMAT_VERSION, isAheadOf } from '@eliterundb/domain';
 import { fingerprint, jsonSize, sameJson, seqOf, type Json, type JsonObject } from './json.ts';
 import { kindOf, type SyncKind, type SyncKinds } from './kinds.ts';
 import {
   DELETED,
+  OBSERVED_AT,
   SYNC_LIMITS,
   WHOLE,
   fieldOf,
@@ -126,7 +128,10 @@ export function gate(meta: ServerMeta, request: SyncRequest): SyncResponse | nul
 
 type Outcome = SyncResult extends infer Result ? (Result extends unknown ? Omit<Result, 'kind' | 'id'> : never) : never;
 
-/** 変更1つの扱い。`write` なら、`value`（null は消す）を入れ、`fields` の項目に、新しい番号を付ける。 */
+/**
+ * 変更1つの扱い。`write` なら、`value`（null は消す）を入れ、`fields` の項目に、新しい番号を付ける。
+ * `after` は、合わせる種類を、消した印の上に作り直すときの、その印の番号（1件に、残す）。
+ */
 type Plan =
   | { readonly write: false; readonly outcome: Outcome }
   | {
@@ -135,6 +140,7 @@ type Plan =
       readonly fields: readonly string[];
       readonly known: Readonly<Record<string, number>>;
       readonly lost: readonly string[];
+      readonly after?: number;
     };
 
 function refuse(why: InvalidWhy): Plan {
@@ -172,7 +178,8 @@ function planCreate(kind: SyncKind, current: ServerItem | undefined, change: Cha
   }
   if (kind.idOf(change.fields) !== change.id) return refuse('shape');
   const fields = kind.rule === 'fields' ? Object.keys(change.fields) : [WHOLE];
-  return { write: true, value: change.fields, fields, known: {}, lost: [] };
+  const step = { write: true, value: change.fields, fields, known: {}, lost: [] } as const;
+  return kind.rule === 'merged' && current !== undefined ? { ...step, after: current.seq } : step;
 }
 
 /** 丸ごとを1つの項目として、先に届いた方を残す。 */
@@ -224,8 +231,12 @@ function planFields(
   return { write: true, value, fields, known, lost };
 }
 
-function planPut(kind: SyncKind, current: ServerItem | undefined, change: Change & { op: 'put' }): Plan {
+function planPut(kind: SyncKind, current: ServerItem | undefined, change: Change & { op: 'put' }, now: number): Plan {
   if (kind.rule !== 'fields' && !change.whole) return refuse('partial');
+  // 見た時刻（手持ちのキャラ・装備・スキャン・手で入れた聖遺物が持つ）が、先に進みすぎているもの。入れると、その時刻が来るまで、
+  // あとの取り込みが、どれも負ける。
+  const observedAt = fieldOf(change.fields, OBSERVED_AT);
+  if (typeof observedAt === 'number' && isAheadOf(observedAt, now)) return refuse('clock');
   if (current === undefined || current.value === null) return planCreate(kind, current, change);
   const live = current as ServerItem & { value: JsonObject };
   if (kind.rule === 'fields') return planFields(kind, live, change);
@@ -245,13 +256,15 @@ function planPut(kind: SyncKind, current: ServerItem | undefined, change: Change
   // 合わせられない（食い違う）ときは、先に届いた方を残す。
   if (!merged.has || kind.idOf(merged.value) !== change.id) return lose;
   if (sameJson(merged.value, live.value)) return stale;
+  // 消して、作り直されている。それをまだ受け取っていない端末の中身を合わせると、消した分が、戻る。
+  if (!sawField(change, DELETED, seqOf(live.fieldSeq, DELETED))) return lose;
   return { write: true, value: merged.value, fields: [WHOLE], known: {}, lost: [] };
 }
 
-function plan(kinds: SyncKinds, current: ServerItem | undefined, change: Change): Plan {
+function plan(kinds: SyncKinds, current: ServerItem | undefined, change: Change, now: number): Plan {
   const kind = kindOf(kinds, change.kind);
   if (kind === undefined) return refuse('kind');
-  return change.op === 'delete' ? planDelete(current, change) : planPut(kind, current, change);
+  return change.op === 'delete' ? planDelete(current, change) : planPut(kind, current, change, now);
 }
 
 function sizeOf(value: JsonObject | null): number {
@@ -307,7 +320,7 @@ export function applyBatch(
     const head = { kind: change.kind, id: change.id };
     const key = itemKey(change.kind, change.id);
     const current = state.get(key);
-    const step = plan(kinds, current, change);
+    const step = plan(kinds, current, change, now);
     if (!step.write) return { ...head, ...step.outcome };
 
     const size = sizeOf(step.value);
@@ -318,6 +331,7 @@ export function applyBatch(
     seq += 1;
     bytes += grown;
     const fieldSeq: Record<string, number> = step.value === null ? {} : { ...current?.fieldSeq };
+    if (step.after !== undefined) fieldSeq[DELETED] = step.after;
     for (const field of step.fields) fieldSeq[field] = seq;
     const item: ServerItem = {
       ...head,
