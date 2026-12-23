@@ -105,12 +105,12 @@ await test('--worker で、ほかの Worker の設定を選ぶ。知らない名
   const dir = mkdtempSync(join(tmpdir(), 'wrap-'));
   const scripts = join(dir, 'apps', 'server', 'scripts');
   const home = join(dir, 'node_modules', 'wrangler');
-  for (const folder of [scripts, join(dir, 'apps', 'pictures'), join(home, 'bin')]) mkdirSync(folder, { recursive: true });
+  for (const folder of [scripts, join(dir, 'apps', 'pictures'), join(dir, 'apps', 'mapdata'), join(home, 'bin')]) mkdirSync(folder, { recursive: true });
   for (const f of ['wrangler.mjs', 'invocation.mjs']) copyFileSync(join(here, f), join(scripts, f));
   writeFileSync(join(home, 'package.json'), JSON.stringify({ name: 'wrangler', version: '0.0.0', main: 'bin/wrangler.js' }));
   writeFileSync(join(home, 'bin', 'wrangler.js'), 'console.log(JSON.stringify([process.cwd(), process.argv.slice(2)]));\n');
   const run = (...args) => spawnSync(process.execPath, [join(scripts, 'wrangler.mjs'), ...args], { encoding: 'utf8' });
-  for (const { named, worker } of [{ named: ['--worker=pictures'], worker: 'pictures' }, { named: ['--worker=server'], worker: 'server' }, { named: [], worker: 'server' }]) {
+  for (const { named, worker } of [{ named: ['--worker=pictures'], worker: 'pictures' }, { named: ['--worker=mapdata'], worker: 'mapdata' }, { named: ['--worker=server'], worker: 'server' }, { named: [], worker: 'server' }]) {
     const r = run(...named, 'deploy', '--dry-run');
     assert.equal(r.status, 0, r.stderr);
     const [cwd, passed] = JSON.parse(r.stdout);
@@ -125,7 +125,7 @@ await test('--worker で、ほかの Worker の設定を選ぶ。知らない名
 });
 
 await test('package.json の命令は、wrangler を、通す道具を通して走らせる', () => {
-  for (const file of [join(here, '..', 'package.json'), join(here, '..', '..', 'pictures', 'package.json'), join(here, '..', '..', '..', 'package.json')]) {
+  for (const file of [join(here, '..', 'package.json'), join(here, '..', '..', 'pictures', 'package.json'), join(here, '..', '..', 'mapdata', 'package.json'), join(here, '..', '..', '..', 'package.json')]) {
     const scripts = JSON.parse(readFileSync(file, 'utf8')).scripts ?? {};
     for (const [name, command] of Object.entries(scripts)) {
       const bare = command.replaceAll('scripts/wrangler.mjs', '');

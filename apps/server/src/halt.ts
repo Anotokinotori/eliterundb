@@ -27,8 +27,8 @@
 //   切り替えの値を、じかに読む）。機能の名前・`later` では、休まない。管理者が、手で取るときは、止まっていても、取る（DK-0091）。
 // - ゲームの表の取得元を見に行く所（catalog/watch.ts の `visitCatalog`。DK-0101）。表を配る道（機能の名前は `catalog`。`later: true`）と、
 //   同じ切り替えで、休む。管理者が、今すぐ見に行くときは、休まない。
-// 別のプログラムが、切り替えに従うものも、1つある：画像（機能の名前は `pictures`。DK-0106）。画像そのものは、別の置き場所が配るので、
-// 画面と、載せ直す道具が、切り替えの今を、サーバーに聞いて、自分で止まる（catalog/pictures.ts）。
+// 別のプログラムが、切り替えに従うものも、2つある：画像（機能の名前は `pictures`。DK-0106）と、地図（`map`。DK-0115）。どちらも、
+// そのものは、別の置き場所が配るので、画面と、載せ直す道具が、切り替えの今を、サーバーに聞いて、自分で止まる（`servesFrom`）。
 // 逆に、`site` のあいだだけ動く口もある：復元の、支度・当て直す・写しから戻す（recovery/restore.ts・reapply.ts。DK-0083・DK-0091）。
 import { API_FEATURES, type ApiFeature } from '@eliterundb/api-contract';
 
@@ -66,6 +66,12 @@ const UNREADABLE: Halt = Object.freeze({ all: true, site: false, later: false, f
 /** Worker に渡された値から、切り替えを読む。投げない。 */
 export function haltOf(env: { readonly HALT?: unknown } | undefined): Halt {
   return readHalt(env?.HALT);
+}
+
+/** 別の置き場所が配るもの（画像・地図）を、出してよいか。全部を止めている・切り替えが読めないときも、出さない（止めたつもりで、出ている、を作らない）。 */
+export function servesFrom(env: { readonly HALT?: unknown } | undefined, feature: 'pictures' | 'map'): boolean {
+  const { all, features } = haltOf(env);
+  return !all && !features.includes(feature);
 }
 
 /** 切り替えの値を読む。投げない。 */

@@ -22,6 +22,8 @@ export const API_FEATURES = [
   'catalog',
   // キャラ・武器・聖遺物の画像の配信（DK-0106）。止めると、画面は、画像を取りに行かず、文字だけになり、置き場所への載せ直しも、休む。
   'pictures',
+  // 地図の絵とデータの配信（DK-0115）。止めると、画面は、地図のものを取りに行かず、置き場所への載せ直しも、休む（ルートと計測は、動く）。
+  'map',
 ] as const;
 
 export type ApiFeature = (typeof API_FEATURES)[number];

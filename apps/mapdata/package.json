@@ -1,0 +1,23 @@
+{
+  "name": "@eliterundb/mapdata",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "scripts": {
+    "make": "node src/main.ts",
+    "dev": "node ../server/scripts/wrangler.mjs --worker=mapdata dev",
+    "typecheck": "tsc --project tsconfig.json",
+    "test": "vitest run",
+    "build": "node --eval \"\""
+  },
+  "dependencies": {
+    "@eliterundb/domain": "*",
+    "sharp": "0.35.5",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}

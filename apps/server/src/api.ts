@@ -21,10 +21,10 @@ import { lift, listSuspensions, signOut, suspend } from './admin/measures.ts';
 import { cancelWithdrawalOf, listWithdrawals } from './admin/withdrawals.ts';
 import { body, rawBody } from './body.ts';
 import { approvedCatalog } from './catalog/entries.ts';
-import { approvedIcons, foundPicture, picturesOn } from './catalog/pictures.ts';
+import { approvedIcons, foundPicture } from './catalog/pictures.ts';
 import { type CatalogBindings, checkNow } from './catalog/watch.ts';
 import { entry, type EntryBindings, passedEntry } from './entry.ts';
-import { haltOf } from './halt.ts';
+import { haltOf, servesFrom } from './halt.ts';
 import { ADMIN_CHALLENGE_MS, adminState, beginCheck, endCheck, finishCheck } from './login/admin.ts';
 import { type DiscordBindings, discordState } from './login/discord.ts';
 import { type GateBindings, gateState, opensGate } from './login/gate.ts';
@@ -189,11 +189,16 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // ゲームの中のもの（キャラ・武器・聖遺物のセット）の表の、承認した分と、表の版（DK-0099）。画面は、自分の持つ、はじめの表に重ねる。
   // 休んでいても・止めていても、画面は、覚えている表で動く（`later`）。
   .get('/catalog', entry({ feature: 'catalog', who: 'reader', later: true }), async (c) => c.json(await approvedCatalog(await shared.open(c.env))))
-  // 画像（DK-0106）。画面が、画像を出してよいかを聞く道。共有のデータは、読まない。画像を止めていても、答える（止めたことを伝えるための道）。
-  .get('/pictures', entry({ feature: 'pictures', who: 'anyone', open: 'always' }), (c) => c.json({ on: picturesOn(c.env) }))
+  // 別の置き場所が配るもの（画像と、地図）を、画面が、出してよいかを聞く道（DK-0106・DK-0115）。`on` は画像、`map` は地図（1回の要求で、
+  // 両方を答える）。共有のデータは、読まない。止めていても、答える（止めたことを伝えるための道）。
+  .get('/pictures', entry({ feature: 'pictures', who: 'anyone', open: 'always' }), (c) => c.json({ on: servesFrom(c.env, 'pictures'), map: servesFrom(c.env, 'map') }))
   // 置き場所に載せるものを作る道具が、承認した分の絵の名前を聞く道（DK-0105）。鍵は、要らない：答えるのは、置き場所の一覧に、そのまま
   // 出る名前だけ。画像を止めているあいだは、断る（道具は、載せ直さない）。
   .get('/pictures/icons', entry({ feature: 'pictures', who: 'anyone' }), async (c) => c.json(await approvedIcons(await shared.open(c.env))))
+  // 地図のデータを作る道具が、敵の種類の、追加の分類を聞く道（DK-0112）。種類の番号 → 精鋭・普通・ボス。鍵は、要らない：分類した結果は、
+  // だれでも読める地図のデータに出る。まだ、分類の承認が無いので、空（空のあいだ、公式の区分の無い種類は、全部出る。TIME-DEC-0025@r2）。
+  // 地図を止めているあいだは、断る（道具は、載せ直さない）。
+  .get('/map/kinds', entry({ feature: 'map', who: 'anyone' }), (c) => c.json({ kinds: {} as Readonly<Record<string, 'elite' | 'normal' | 'boss'>> }))
   // 入口の鍵を見る（DK-0070・DK-0071）。画面が、鍵を持って来た人を、Discord へ送る前に、鍵が合うかを聞く。
   // 答えは、合うかどうかだけ（合っても・合わなくても、200）。何度、間違えても、止めない（GTM-DEC-0007）。共有のデータは、読まない。
   // 合うと答えても、何も付かない（中を見せるかは、入口の、ログインと入室の確かめが決める）。

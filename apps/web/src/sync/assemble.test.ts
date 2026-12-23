@@ -139,14 +139,15 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     expect(erase.mock.calls).toEqual([['route', 'none', clock.now()]]);
   });
 
-  it('つながった（online）・画面に出た（visibilitychange で、visible）を、つなぎ・ゲームの中のものの表・画像の wake に、つないである。裏に回った知らせでは、呼ばない', async () => {
+  it('つながった（online）・画面に出た（visibilitychange で、visible）を、つなぎ・ゲームの中のものの表・出してよいか・地図の wake に、つないである。裏に回った知らせでは、呼ばない', async () => {
     const { cloud, tab, advance } = bench();
     const { device, page, frame } = tab();
     expect(await device.sync.connect()).toEqual({ type: 'linked' });
     await advance();
     const wake = vi.spyOn(device.sync, 'wake');
     const stale = vi.spyOn(device.catalog, 'wake');
-    const shut = vi.spyOn(device.pictures, 'wake');
+    const shut = vi.spyOn(device.materials, 'wake');
+    const maps = vi.spyOn(device.maps, 'wake');
     frame.dispatchEvent(new Event('online'));
     expect(wake).toHaveBeenCalledTimes(1);
     page.visibilityState = 'hidden';
@@ -157,6 +158,7 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     expect(wake).toHaveBeenCalledTimes(2);
     expect(stale).toHaveBeenCalledTimes(2);
     expect(shut).toHaveBeenCalledTimes(2);
+    expect(maps).toHaveBeenCalledTimes(2);
     wake.mockRestore();
 
     // ログインが切れて、止まったあと：間が過ぎてから、つながると、始め直す。
@@ -196,13 +198,14 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     expect(asked).toHaveLength(1);
   });
 
-  it('画像の引き方は、渡したホストの名前と、覚える所と、画面を使い、その表から引く。同期を選んでいなくても、open すれば、止めているかを聞く。閉じたあとは、聞かない', async () => {
+  it('画像と地図の引き方は、渡したホストの名前と、覚える所と、画面を使い、画像は、その表から引く。同期を選んでいなくても、open すれば、止めているかを聞く。閉じたあとは、聞かない', async () => {
     const { cloud, tab, advance } = bench();
     let asked = 0;
-    const client = createApiClient({ fetch: () => ((asked += 1), Response.json({ on: false })) });
+    const client = createApiClient({ fetch: () => ((asked += 1), Response.json({ on: false, map: false })) });
     const kept = new Map<string, string>();
     const memory = { getItem: (name: string) => kept.get(name) ?? null, setItem: (name: string, value: string) => void kept.set(name, value), removeItem: (name: string) => void kept.delete(name) };
-    const { device, page, frame } = tab({ client, hostname: 'www.some-name.workers.dev', memory });
+    const mapAsked: string[] = [];
+    const { device, page, frame } = tab({ client, hostname: 'www.some-name.workers.dev', memory, mapFetch: (url) => (mapAsked.push(url), Promise.reject(new TypeError('Failed to fetch'))) });
     const [first] = device.catalog.shown().catalog.characters;
     if (first === undefined) throw new Error('empty catalog');
     const srcOf = (one: Device) => one.pictures.shown().src({ kind: 'character', key: first.key }, 'small');
@@ -210,8 +213,12 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     frame.dispatchEvent(new Event('online'));
     await advance(DAY);
     expect(asked).toBe(0);
-    await device.pictures.open();
-    expect([asked, srcOf(device), kept.size, cloud.calls]).toEqual([1, '', 1, []]);
+    // 地図は、出す画面が open するまで、取りに行かない。
+    expect(mapAsked).toEqual([]);
+    await device.maps.open();
+    expect([mapAsked[0], device.maps.shown().state]).toEqual(['https://mapdata.some-name.workers.dev/maps.json', 'offline']);
+    await device.materials.open();
+    expect([asked, srcOf(device), device.maps.shown().state, [...kept.keys()].sort(), cloud.calls]).toEqual([1, '', 'stopped', ['eliterundb:map', 'eliterundb:map-list', 'eliterundb:pictures'], []]);
     // 裏に回っているあいだは、聞かない（渡した画面で見る）。
     page.visibilityState = 'hidden';
     await advance(DAY);

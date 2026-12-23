@@ -309,14 +309,23 @@ describe('載せてある絵を、取り直す', () => {
     expect(fetched()).toStrictEqual([SWORD]);
     publish(out);
     expect(state.live).toStrictEqual(good);
-    // 取り直しても、同じ絵なら、載せ直さない。
-    expect(await run({ again: [SWORD] })).toMatchObject({ state: 'same', made: 2 });
   });
 
   test('一覧にあるのに、置き場所に無い絵も、直せる', async () => {
     const { state, run, publish, listed } = await settled();
     const good = new Map(state.live);
-    for (const path of twoOf(SWORD)) state.live.delete(path);
+    const lose = () => {
+      for (const path of twoOf(SWORD)) state.live.delete(path);
+    };
+    // ほかに変わりが無ければ、ふつうの回は、気づかない。取り直すと、一覧は同じでも、載せ直す。
+    lose();
+    expect((await run()).state).toBe('same');
+    const { out, ...result } = await run({ again: [SWORD] });
+    expect(result).toMatchObject({ state: 'changed', made: 2 });
+    publish(out);
+    expect(state.live).toStrictEqual(good);
+    // ほかに変わりがあるとき。
+    lose();
     state.icons = [BOW];
     await expect(run()).rejects.toThrow('一覧と違います');
     publish((await run({ again: [SWORD] })).out);
@@ -373,6 +382,13 @@ describe('止めているあいだ', () => {
     const again = await run({ out });
     expect(again).toMatchObject({ state: 'changed', made: 2, files: ['/_headers', ...FACE_FILES, ...twoOf(SWORD), ...twoOf(CROWN), '/list.json'].toSorted() });
     expect(fetched()).toStrictEqual([]);
+
+    // 1つ外れて、別の1つが増えた（数は、同じ）。
+    state.icons = [BOW];
+    state.before = (url) => {
+      if (url.includes(BOW)) state.icons = [CROWN];
+    };
+    await expect(run()).rejects.toThrow('承認を外された');
 
     state.icons = [CROWN];
     state.before = (url) => {

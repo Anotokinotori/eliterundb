@@ -1,22 +1,15 @@
 // ゲームの中のものの画像の、サーバーの側（DK-0104・DK-0106）。画像そのものは、別の置き場所（apps/pictures）が配る。ここは、置かない。
 //
-// - 止める切り替え（`HALT`）に `pictures`（か `all`・読めない値）があれば、画像を出さない（`picturesOn`）。画面は、これを聞いて、文字だけになる。
+// - 止める切り替え（`HALT`）に `pictures`（か `all`・読めない値）があれば、画像を出さない（halt.ts の `servesFrom`）。画面は、これを聞いて、文字だけになる。
 // - 置き場所に載せるものを作る道具（apps/pictures/src/make.ts）に、承認した分の絵の名前を答える（`approvedIcons`）。
 // - 承認の前の絵は、置き場所に無い（だれでも開ける所に、置かない）。確かめる管理者にだけ、取得元から、その場で取って見せる（`foundPicture`）。
 import { pictureSourcesOf } from '@eliterundb/domain';
 import type { CatalogItem } from '../admin/catalog.ts';
 import { readBytes } from '../body.ts';
-import { haltOf } from '../halt.ts';
 import type { Admin } from '../login/admin.ts';
 import type { SharedDb } from '../shared/db.ts';
 import { approvedCatalog, factsOf } from './entries.ts';
 import type { Get } from './watch.ts';
-
-/** 画像を出してよいか。全部を止めている・切り替えが読めないときも、出さない（止めたつもりで、出ている、を作らない）。 */
-export function picturesOn(env: { readonly HALT?: unknown } | undefined): boolean {
-  const { all, features } = haltOf(env);
-  return !all && !features.includes('pictures');
-}
 
 /** 承認した分（はじめの表と違うもの）の、絵の名前。 */
 export async function approvedIcons(db: SharedDb): Promise<{ readonly icons: readonly string[] }> {
