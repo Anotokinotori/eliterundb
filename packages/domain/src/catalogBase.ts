@@ -1,4 +1,4 @@
-// はじめの表（DK-0097）。tools/game-data/make-base.mjs が書く。手で直さない（直すのは、管理者の承認。表の上に重なる）。
+// はじめの表（DK-0099）。tools/game-data/make-base.mjs が書く。手で直さない（直すのは、管理者の承認。表の上に重なる）。
 //
 // ゲームの中の名前は、ゲームの権利者のもの（LICENSING.md の「外の素材」）。このリポジトリのライセンスの対象ではない。
 import type { CatalogEntry, Element, WeaponType } from './catalog.ts';

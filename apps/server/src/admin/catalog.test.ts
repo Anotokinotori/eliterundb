@@ -10,7 +10,7 @@ import { migrate, type SharedDb } from '../shared/db.ts';
 import { approveFound, declineFound, reviewCatalog, setCost, withdrawEntry } from './catalog.ts';
 import { listLog } from './log.ts';
 
-// ゲームの中のものの表の、管理の操作（DK-0099）。共有のデータは、試験の実行環境の本物。取得元は、作り物。道を通した確かめは、api-catalog.test.ts。
+// ゲームの中のものの表の、管理の操作（DK-0101）。共有のデータは、試験の実行環境の本物。取得元は、作り物。道を通した確かめは、api-catalog.test.ts。
 
 const db: SharedDb = env.DB;
 const BY = { account: 'acc-admin' } as Admin;

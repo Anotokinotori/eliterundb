@@ -12,7 +12,7 @@ declare namespace Cloudflare {
     CUTS: DurableObjectNamespace<import('./recovery/cut-log.ts').CutLog>;
     /** 週ごとの写し（wrangler.jsonc の durable_objects。DK-0084）。 */
     BACKUPS: DurableObjectNamespace<import('./recovery/backup-store.ts').BackupStore>;
-    /** ゲームの表の取得元を見に行く入れ物（wrangler.jsonc の durable_objects。DK-0099）。 */
+    /** ゲームの表の取得元を見に行く入れ物（wrangler.jsonc の durable_objects。DK-0101）。 */
     CATALOG: DurableObjectNamespace<import('./catalog/catalog-watch.ts').CatalogWatch>;
     /** 機能ごとに数える先（wrangler.jsonc の analytics_engine_datasets）。 */
     USAGE: AnalyticsEngineDataset;

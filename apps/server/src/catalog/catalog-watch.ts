@@ -1,4 +1,4 @@
-// 公開の一覧（取得元）を見に行く、入れ物（Durable Object。DK-0099）。Worker に、1つだけ（名前は、watch.ts の `CATALOG_WATCH_NAME`）。
+// 公開の一覧（取得元）を見に行く、入れ物（Durable Object。DK-0101）。Worker に、1つだけ（名前は、watch.ts の `CATALOG_WATCH_NAME`）。
 //
 // - 呼べるのは、この Worker の中のコードだけ。呼ぶ所は、watch.ts の関数。
 // - ここには、何も置かない（置くのは、どれも、共有のデータ）。入れ物にするのは、一覧を読む計算が、道に許される時間を越えるから。

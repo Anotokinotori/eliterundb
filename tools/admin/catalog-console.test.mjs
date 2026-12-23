@@ -1,4 +1,4 @@
-// ゲームの表の確認待ちを決める、コンソール用の文（catalog-console.js。DK-0099）の試験。ブラウザも、サイトの答えも、作り物。
+// ゲームの表の確認待ちを決める、コンソール用の文（catalog-console.js。DK-0101）の試験。ブラウザも、サイトの答えも、作り物。
 // サーバーの側の動きは、apps/server/src/api-catalog.test.ts。ここでは、呼ぶ道・送る本文・答えの読み方・聞き方・止まり方を見る。
 // 管理の確かめ（パスキー）の中身は、passkey-check-console.js と同じ書き方で、そちらの試験が、署名まで見る。
 import assert from 'node:assert/strict';

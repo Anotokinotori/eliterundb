@@ -1,4 +1,4 @@
-// はじめの表に足す道具（make-base.mjs。DK-0097）の試験。取得元のファイルは、置いていない（作り物の行と、今の、はじめの表で見る）。
+// はじめの表に足す道具（make-base.mjs。DK-0099）の試験。取得元のファイルは、置いていない（作り物の行と、今の、はじめの表で見る）。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'

@@ -8,7 +8,7 @@ import { LocalDb } from '../store/db.ts';
 import { CATALOG_GAP_MS, CATALOG_STALE_MS, CATALOG_TIMEOUT_MS, CatalogShelf } from './catalog.ts';
 import { FakeClock, tick } from './fakes.ts';
 
-// ゲームの中のものの表の、端末の側（DK-0097）。保存は、IndexedDB の作り物。サーバーと時計は、にせもの。
+// ゲームの中のものの表の、端末の側（DK-0099）。保存は、IndexedDB の作り物。サーバーと時計は、にせもの。
 
 const START = 1_800_000_000_000;
 const NEW = { kind: 'character', key: '10000999', name: { ja: '試験の人', en: 'Test Person' }, rarity: 5, element: 'geo', weaponType: 'polearm', icon: 'UI_AvatarIcon_Test', cost: 'limited5' };

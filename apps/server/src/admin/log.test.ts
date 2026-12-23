@@ -146,7 +146,7 @@ describe('履歴を読む（listLog）', () => {
     // 相手の写しを、前の時点に戻した（DK-0094）。手元の実行環境では、入れ物で落ちて、行だけが残る。
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await expect((async () => rewindCopyOf(env, db, checked, one, { to: NOW + 18 }, NOW + 19))()).rejects.toThrow('failed');
-    // ゲームの表の操作（DK-0099）。相手は、人でなく、表のもの。
+    // ゲームの表の操作（DK-0101）。相手は、人でなく、表のもの。
     await db.prepare(`DELETE FROM catalog_entries`).run();
     await db.prepare(`INSERT INTO catalog_entries (kind, key, found, found_at) VALUES ('character', '10000999', ?, ?)`).bind(JSON.stringify(NEW_CHARACTER), NOW).run();
     const character = { kind: 'character', key: '10000999' } as const;

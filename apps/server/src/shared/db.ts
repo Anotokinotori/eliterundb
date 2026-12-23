@@ -81,7 +81,7 @@ export const MIGRATIONS: readonly Migration[] = [
   // - pulse：1行だけ。`at` は、時刻で動く処理が、1時間ごとに進める時刻。`back_to`・`back_at` は、この共有のデータを、最後に、前の時点に
   //   戻したときの、戻した先と、戻した時刻（戻したことが無ければ、どちらも NULL）。
   [`CREATE TABLE pulse (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL, back_to INTEGER, back_at INTEGER) STRICT`],
-  // 版 7：ゲームの中のもの（キャラ・武器・聖遺物のセット）の表の、はじめの表に重ねる分（DK-0097・DK-0099）。
+  // 版 7：ゲームの中のもの（キャラ・武器・聖遺物のセット）の表の、はじめの表に重ねる分（DK-0099・DK-0101）。
   // - catalog_entries：もの1つに、1行（`kind` は種類、`key` は名前）。置くのは、はじめの表と違うものだけ。`entry` は、承認した中身（JSON。
   //   無ければ、NULL）。`found` は、取得元で見つけた、承認した中身と違う中身（JSON。無ければ、NULL）と、`found_at` は、見つけた時刻。
   //   `declined_at` は、`found` を断った時刻（断っていなければ、NULL）。

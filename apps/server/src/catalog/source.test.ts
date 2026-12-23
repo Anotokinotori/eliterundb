@@ -5,7 +5,7 @@ import { factsText } from './entries.ts';
 import { type FakeData, fakeData } from './fake-source.ts';
 import { readSource, type SourceData } from './source.ts';
 
-// 取得元の中身を、表の形に読む（DK-0099）。取得元は、作り物（fake-source.ts）。本物を読むのは、tools/game-data/make-base.mjs（手元で走らせる）。
+// 取得元の中身を、表の形に読む（DK-0101）。取得元は、作り物（fake-source.ts）。本物を読むのは、tools/game-data/make-base.mjs（手元で走らせる）。
 
 const FURINA = '10000089';
 const SWORD = '11512';

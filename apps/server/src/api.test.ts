@@ -455,7 +455,7 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/admin/sync/copy/look maintenance',
       'POST /api/admin/sync/copy/restore maintenance',
     ]);
-    // あとでよい、と名乗る道（later。DK-0067）は、ゲームの表だけ（画面は、覚えている表で動く。DK-0097。足したら、ここで見える。残す機能の道が、誤って名乗らないように）。
+    // あとでよい、と名乗る道（later。DK-0067）は、ゲームの表だけ（画面は、覚えている表で動く。DK-0099。足したら、ここで見える。残す機能の道が、誤って名乗らないように）。
     expect(api.routes.filter((route) => entryOf(route.handler)?.later === true).map((route) => `${route.method} ${route.path}`)).toStrictEqual(['GET /api/catalog']);
   });
 
@@ -472,7 +472,7 @@ describe('止める切り替え（DK-0065）', () => {
       // 退会の予約を、置く・取り消す（DK-0082）のは、ログインしている人（入室の前でも・止められていても・予約があっても）。
       'POST /api/withdrawal/request signed-in',
       'POST /api/withdrawal/cancel signed-in',
-      // 覚えている表の、足りない分（DK-0097）。関所の形が open なら、ログインの前の人にも。
+      // 覚えている表の、足りない分（DK-0099）。関所の形が open なら、ログインの前の人にも。
       'GET /api/catalog reader',
       'POST /api/login/key anyone',
       'POST /api/login/discord anyone',

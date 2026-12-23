@@ -1,4 +1,4 @@
-// はじめの表（packages/domain/src/catalogBase.ts）に、公開の一覧から、名指ししたものを、足す・直す（DK-0097）。手元の PC で、人（か、開発のAI）が走らせる。
+// はじめの表（packages/domain/src/catalogBase.ts）に、公開の一覧から、名指ししたものを、足す・直す（DK-0099）。手元の PC で、人（か、開発のAI）が走らせる。
 //
 // 使い方（リポジトリの根で）：
 //   node tools/game-data/make-base.mjs <4つのファイルを置いたフォルダ> [<種類>:<番号>[=<分け>] …]
@@ -8,7 +8,7 @@
 //   名指しが無ければ、何も書かない。どちらのときも、表と違うままのものを、種類と ★ によらず、全部出す。
 //
 // - 名指ししないものは、書かない：取得元には、まだゲームに出ていないものも、載っている。
-// - ふだんの新しいものは、この道具では足さない（サーバーが見つけて、管理者が承認する。DK-0099）。
+// - ふだんの新しいものは、この道具では足さない（サーバーが見つけて、管理者が承認する。DK-0101）。
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -30,7 +30,7 @@ function rowOf({ kind, key, name, element, weaponType, icon, rarity }, cost) {
 export function baseText(entries) {
   const rows = [...entries].sort((a, b) => (a.key < b.key ? -1 : 1))
   const of = (kind) => rows.filter((entry) => entry.kind === kind).map((entry) => `  ${rowOf(entry, entry.cost)},`).join('\n')
-  return `// はじめの表（DK-0097）。tools/game-data/make-base.mjs が書く。手で直さない（直すのは、管理者の承認。表の上に重なる）。
+  return `// はじめの表（DK-0099）。tools/game-data/make-base.mjs が書く。手で直さない（直すのは、管理者の承認。表の上に重なる）。
 //
 // ゲームの中の名前は、ゲームの権利者のもの（LICENSING.md の「外の素材」）。このリポジトリのライセンスの対象ではない。
 import type { CatalogEntry, Element, WeaponType } from './catalog.ts';

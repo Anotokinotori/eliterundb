@@ -185,7 +185,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
     return c.json({ withdrawing });
   })
   .post('/withdrawal/cancel', entry({ feature: 'withdrawal', who: 'signed-in', unlimited: true }), async (c) => c.json({ cancelled: await cancelWithdrawal(c.env, await shared.open(c.env), c.var.account, Date.now()) }))
-  // ゲームの中のもの（キャラ・武器・聖遺物のセット）の表の、承認した分と、表の版（DK-0097）。画面は、自分の持つ、はじめの表に重ねる。
+  // ゲームの中のもの（キャラ・武器・聖遺物のセット）の表の、承認した分と、表の版（DK-0099）。画面は、自分の持つ、はじめの表に重ねる。
   // 休んでいても・止めていても、画面は、覚えている表で動く（`later`）。
   .get('/catalog', entry({ feature: 'catalog', who: 'reader', later: true }), async (c) => c.json(await approvedCatalog(await shared.open(c.env))))
   // 入口の鍵を見る（DK-0070・DK-0071）。画面が、鍵を持って来た人を、Discord へ送る前に、鍵が合うかを聞く。
@@ -281,7 +281,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .post('/admin/withdrawals/cancel', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
     c.json({ cancelled: await cancelWithdrawalOf(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now()) }),
   )
-  // ゲームの中のもの（キャラ・武器・聖遺物のセット）の表を、管理者が確かめる道（DK-0099。admin/catalog.ts）。
+  // ゲームの中のもの（キャラ・武器・聖遺物のセット）の表を、管理者が確かめる道（DK-0101。admin/catalog.ts）。
   // - 一覧：確認待ち・断ったもの・承認したもの・取得元の様子。
   // - 承認・断る：`foundAt` は、一覧で見た時刻。見たあとに、中身が変わっていれば、何も変えずに false。
   // - 外す：承認した中身を外す。分けを直す：表にあるものの、金数の分けを替える。

@@ -482,7 +482,7 @@ describe('週ごとの写し（DK-0084）', () => {
   });
 });
 
-describe('ゲームの表の取得元を、見に行く（DK-0099）', () => {
+describe('ゲームの表の取得元を、見に行く（DK-0101）', () => {
   /** 声をかけられた時刻と、強いて見に行けと言われたかを、書き留める入れ物。 */
   function called(answer: () => Promise<CatalogFailure | null> = () => Promise.resolve(null)) {
     const visits: [number, boolean][] = [];

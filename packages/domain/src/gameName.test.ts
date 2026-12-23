@@ -1,4 +1,4 @@
-// ゲームの中の名前を、読み取った文字から引く（DK-0098）。
+// ゲームの中の名前を、読み取った文字から引く（DK-0100）。
 import { describe, expect, it, test } from 'vitest';
 import { catalogOf } from './catalog.ts';
 import { CATALOG_BASE } from './catalogBase.ts';

@@ -8,7 +8,7 @@ import { approvedCatalog, factsText, readCatalog } from './entries.ts';
 import { fakeData, fakeSource, NEW_CHARACTER, NEW_SET, NEW_WEAPON } from './fake-source.ts';
 import { CATALOG_EVERY_MS, CATALOG_WATCH_NAME, type CatalogBindings, CHANGES_MAX, checkNow, isDue, look, SOURCE_MAX_BYTES, visitCatalog } from './watch.ts';
 
-// 取得元を見に行き、表と違うものを、確認待ちに並べる（DK-0099）。取得元は、作り物。共有のデータと、入れ物は、試験の実行環境の本物。
+// 取得元を見に行き、表と違うものを、確認待ちに並べる（DK-0101）。取得元は、作り物。共有のデータと、入れ物は、試験の実行環境の本物。
 
 const db: SharedDb = env.DB;
 const NOW = 1_800_000_000_000;

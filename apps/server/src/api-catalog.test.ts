@@ -16,7 +16,7 @@ import { checkedLogin, FAKE_PASSKEYS } from './login/fake-admin.ts';
 import { SESSION_COOKIE, startSession } from './login/session.ts';
 import { shared, type SharedDb } from './shared/db.ts';
 
-// ゲームの中のものの表の道（GET /api/catalog。DK-0097）と、管理者が確かめる道（/api/admin/catalog の下。DK-0099）を、Worker の入口（index.ts）から呼ぶ。
+// ゲームの中のものの表の道（GET /api/catalog。DK-0099）と、管理者が確かめる道（/api/admin/catalog の下。DK-0101）を、Worker の入口（index.ts）から呼ぶ。
 // 管理者でない人・ほかの出どころからの要求が、断られることは、api-admin.test.ts（管理の道の全部を回す）。操作の細かい所は、admin/catalog.test.ts。
 // 共有のデータと、取得元を見に行く入れ物は、試験の実行環境の本物。取得元（fetch）と、パスキーの確かめは、作り物。
 

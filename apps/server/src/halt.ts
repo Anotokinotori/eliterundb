@@ -25,7 +25,7 @@
 //   この2つは、本人が、予約を取り消すのに通る道の、どれかが止まっているあいだは、消さない（`haltsAny`）。
 // - 週ごとの写し（recovery/backups.ts。DK-0084）。`all`・`site` で止まっていれば、取らず、使えなくなったものだけを消す（名乗りでなく、
 //   切り替えの値を、じかに読む）。機能の名前・`later` では、休まない。管理者が、手で取るときは、止まっていても、取る（DK-0091）。
-// - ゲームの表の取得元を見に行く所（catalog/watch.ts の `visitCatalog`。DK-0099）。表を配る道（機能の名前は `catalog`。`later: true`）と、
+// - ゲームの表の取得元を見に行く所（catalog/watch.ts の `visitCatalog`。DK-0101）。表を配る道（機能の名前は `catalog`。`later: true`）と、
 //   同じ切り替えで、休む。管理者が、今すぐ見に行くときは、休まない。
 // 逆に、`site` のあいだだけ動く口もある：復元の、支度・当て直す・写しから戻す（recovery/restore.ts・reapply.ts。DK-0083・DK-0091）。
 import { API_FEATURES, type ApiFeature } from '@eliterundb/api-contract';

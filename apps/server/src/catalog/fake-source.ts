@@ -1,4 +1,4 @@
-// 試験のための、取得元の作り物（DK-0099）。表の行から、取得元の4つのファイルの形を作る（本物の写しは、リポジトリに置かない）。
+// 試験のための、取得元の作り物（DK-0101）。表の行から、取得元の4つのファイルの形を作る（本物の写しは、リポジトリに置かない）。
 // 読み込むのは、試験（`*.test.ts`）だけ（apps/server/scripts/test-only.test.mjs が見る）。
 import type { CatalogEntry, CatalogFacts } from '@eliterundb/domain';
 import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';

@@ -1,4 +1,4 @@
-// ゲームの中のものの表（DK-0097）。
+// ゲームの中のものの表（DK-0099）。
 import { describe, expect, it, test } from 'vitest';
 import { catalogEntrySchema, catalogFactsSchema, catalogId, catalogOf, characterKeyOf, type CatalogEntry, type CharacterEntry, type WeaponEntry } from './catalog.ts';
 import { CATALOG_BASE } from './catalogBase.ts';
