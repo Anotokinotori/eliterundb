@@ -1,6 +1,6 @@
 // 同期の試験が使う、にせもの（時計・Web Locks・BroadcastChannel・サーバー）。本物の待ちは、使わない。
 // 回す仕掛け（runner.test.ts）と、同期のつなぎ（device-sync.test.ts・assemble.test.ts）の試験が、同じものを使う。
-import { REFUSALS, refusalBody, type RefusalCode } from '@eliterundb/api-contract';
+import { ACCOUNT_HEADER, REFUSALS, refusalBody, type RefusalCode } from '@eliterundb/api-contract';
 import { newMemoryServer, readRequest, serve, type JsonObject, type MemoryServer, type SyncKinds } from '@eliterundb/sync';
 import { ROOMY, TEST_KINDS, stored } from '@eliterundb/sync/testing';
 import type { Bell, Clock, Hold } from './runner.ts';
@@ -275,8 +275,8 @@ export class Cloud {
   /** 予約（写しを消す・退会）を置いてから、消すまでの間（本物は、サーバーが決める。apps/server の user/erasure.ts・account/withdrawal.ts）。 */
   eraseWaitMs = 7 * 24 * 60 * 60_000;
   readonly people = new Map<string, Person>();
-  /** 届いた要求（道・本文・そのときのログイン）。 */
-  readonly calls: { readonly route: string; readonly body: unknown; readonly as: string | null }[] = [];
+  /** 届いた要求（道・本文・そのときのログイン・どのアカウントのつもりで送ったか〔書いてなければ null〕）。 */
+  readonly calls: { readonly route: string; readonly body: unknown; readonly as: string | null; readonly meant: string | null }[] = [];
   /** 道ごとの、次の答えの差し替え（1回ずつ、前から使う。サーバーには、渡さない）。 */
   readonly next: Partial<Record<Route, (() => Response | Promise<Response>)[]>> = {};
   /** 止めてある、同期の要求の数。 */
@@ -357,16 +357,25 @@ export class Cloud {
       }
     }
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
-    this.calls.push({ route, body, as: this.who?.id ?? null });
+    const meant = new Headers(init?.headers).get(ACCOUNT_HEADER);
+    this.calls.push({ route, body, as: this.who?.id ?? null, meant });
     const swapped = this.next[route]?.shift();
-    return swapped === undefined ? this.#answer(route, body) : swapped();
+    return swapped === undefined ? this.#answer(route, body, meant) : swapped();
   };
 
-  #answer(route: Route, body: unknown): Response {
+  #answer(route: Route, body: unknown, meant: string | null): Response {
     const who = this.who;
     if (who === null) return refusedWith('signed-out');
     const person = this.person(who.id);
     // ログインの今と、退会の道は、ログインしていれば、答える（入室の前でも・止められていても・退会の予約があっても）。
+    // ほかは、関所の中に入った人だけ（止められているか・退会の予約があるかを、先に見る）。
+    if (route !== SESSION && route !== WITHDRAW && route !== CANCEL) {
+      if (who.suspended) return refusedWith('suspended');
+      if (person.withdrawing !== null) return refusedWith('withdrawing');
+      if (!who.admitted) return refusedWith('not-admitted');
+    }
+    // どのアカウントのつもりで送ったかが、書いてあれば、今のログインと比べる（本物は、apps/server の entry.ts）。
+    if (meant !== null && meant !== who.id) return refusedWith('other-account');
     if (route === SESSION) return Response.json({ ...who, withdrawing: person.withdrawing });
     if (route === WITHDRAW) {
       person.withdrawing ??= { requestedAt: this.#clock.now(), dueAt: this.#clock.now() + this.eraseWaitMs };
@@ -379,10 +388,6 @@ export class Cloud {
       person.withdrawing = null;
       return Response.json({ cancelled });
     }
-    // ほかは、関所の中に入った人だけ（止められているか・退会の予約があるかを、先に見る）。
-    if (who.suspended) return refusedWith('suspended');
-    if (person.withdrawing !== null) return refusedWith('withdrawing');
-    if (!who.admitted) return refusedWith('not-admitted');
     const device = (body as { readonly device?: unknown } | undefined)?.device;
     const now = this.#clock.now();
     /**

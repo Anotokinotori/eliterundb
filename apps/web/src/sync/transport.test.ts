@@ -1,4 +1,4 @@
-import { REFUSALS, refusalBody, type ApiReply, type RefusalCode } from '@eliterundb/api-contract';
+import { ACCOUNT_HEADER, REFUSALS, refusalBody, type ApiReply, type RefusalCode } from '@eliterundb/api-contract';
 import { api } from '@eliterundb/server/api';
 import { newDeviceMeta, newMemoryServer, readRequest, requestOf, serve, type MemoryServer, type SyncRequest } from '@eliterundb/sync';
 import { ROOMY, TEST_KINDS, type Note } from '@eliterundb/sync/testing';
@@ -16,6 +16,10 @@ import { httpTransport, replyOf, SYNC_TIMEOUT_MS } from './transport.ts';
 
 const REQUEST: SyncRequest = requestOf(newDeviceMeta('device-1'));
 const never = new AbortController().signal;
+/** この保存は、account-1 の写しにつないである。 */
+const account = () => Promise.resolve('account-1');
+/** つなぎ先を読んで、通信を出すまで、待つ。 */
+const sending = () => new Promise((resolve) => setTimeout(resolve, 0));
 const JSON_TYPE = { 'content-type': 'application/json' };
 
 /** 取り消していない予定を、数えられる時計（時刻は、進めない。予定は、`fire` で走らせる）。 */
@@ -81,6 +85,7 @@ describe('答えの当て方（replyOf）', () => {
       'not-admitted': { type: 'not-admitted' },
       suspended: { type: 'suspended' },
       withdrawing: { type: 'withdrawing' },
+      'other-account': { type: 'unlinked' },
       unlinked: { type: 'unlinked' },
       'sync-held': { type: 'sync-held' },
       'not-admin': REJECTED,
@@ -110,13 +115,46 @@ describe('同期の受け口へ送る（httpTransport）', () => {
   test('POST /api/sync に、要求を JSON で送る。答えの本文を、形の確かめの前の値のまま、answer で返す', async () => {
     const body = { status: 'ok', epoch: 'e0', purged: 0, cursor: 0, more: false, results: [], rows: [], extra: '知らない欄も、そのまま' };
     const { seen, fetch } = answering(() => Response.json(body));
-    const transport = httpTransport({ client: createApiClient({ fetch }), clock: manualClock().clock });
+    const transport = httpTransport({ client: createApiClient({ fetch }), account, clock: manualClock().clock });
     expect(await transport(REQUEST, never)).toStrictEqual({ type: 'answer', body });
     expect(seen).toHaveLength(1);
     expect(seen[0]?.url).toBe('/api/sync');
     expect(seen[0]?.method).toBe('POST');
     expect(seen[0]?.headers.get('content-type')).toBe('application/json');
     expect(JSON.parse(seen[0]?.body as string)).toStrictEqual(REQUEST);
+  });
+
+  test('この保存が、どのアカウントの写しにつないであるかを、送るたびに読んで、要求に書く', async () => {
+    const { seen, fetch } = answering(() => Response.json({}));
+    let now = 'account-1';
+    const transport = httpTransport({ client: createApiClient({ fetch }), account: () => Promise.resolve(now), clock: manualClock().clock });
+    await transport(REQUEST, never);
+    now = 'account-2';
+    await transport(REQUEST, never);
+    expect(seen.map(({ headers }) => headers.get(ACCOUNT_HEADER))).toStrictEqual(['account-1', 'account-2']);
+  });
+
+  test('つないでいない・読めないときは、送らずに、offline（読めなかった訳は、記録に出す）。読んでいるあいだに、やめたときも、送らない', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { seen, fetch } = answering(() => Response.json({}));
+    const timer = manualClock();
+    const using = (account: () => Promise<string | null>) => httpTransport({ client: createApiClient({ fetch }), account, clock: timer.clock });
+    expect(await using(() => Promise.resolve(null))(REQUEST, never)).toStrictEqual({ type: 'offline' });
+    expect(error).not.toHaveBeenCalled();
+    const boom = new Error('読めない');
+    expect(await using(() => Promise.reject(boom))(REQUEST, never)).toStrictEqual({ type: 'offline' });
+    expect(error.mock.calls).toStrictEqual([[boom]]);
+    error.mockRestore();
+    const stop = new AbortController();
+    let read = (_account: string): void => {};
+    const reading = new Promise<string>((resolve) => {
+      read = resolve;
+    });
+    const sent = using(() => reading)(REQUEST, stop.signal);
+    stop.abort();
+    read('account-1');
+    expect(await sent).toStrictEqual({ type: 'offline' });
+    expect([seen.length, timer.planned.length]).toStrictEqual([0, 0]);
   });
 
   test('答えの状態と本文ごとの、通信の結果', async () => {
@@ -130,6 +168,7 @@ describe('同期の受け口へ送る（httpTransport）', () => {
       ['止められている', () => refusedWith('suspended'), { type: 'suspended' }],
       ['退会の予約がある', () => refusedWith('withdrawing'), { type: 'withdrawing' }],
       ['つないだ端末の一覧に無い', () => refusedWith('unlinked'), { type: 'unlinked' }],
+      ['今のログインが、つないだ人ではない', () => refusedWith('other-account'), { type: 'unlinked' }],
       ['管理者が、この人の同期を止めている', () => refusedWith('sync-held'), { type: 'sync-held' }],
       ['読めない要求', () => refusedWith('bad-request'), { type: 'rejected' }],
       ['大きすぎる要求', () => refusedWith('too-large'), { type: 'rejected' }],
@@ -141,7 +180,7 @@ describe('同期の受け口へ送る（httpTransport）', () => {
       ['壊れた JSON', () => new Response('{"status":', { status: 200, headers: JSON_TYPE }), { type: 'offline' }],
     ];
     for (const [name, answer, reply] of cases) {
-      const transport = httpTransport({ client: createApiClient({ fetch: answering(answer).fetch }), clock: manualClock().clock });
+      const transport = httpTransport({ client: createApiClient({ fetch: answering(answer).fetch }), account, clock: manualClock().clock });
       expect(await transport(REQUEST, never), name).toStrictEqual(reply);
     }
   });
@@ -155,7 +194,7 @@ describe('同期の受け口へ送る（httpTransport）', () => {
     ];
     for (const fetch of failures) {
       const timer = manualClock();
-      const transport = httpTransport({ client: createApiClient({ fetch }), clock: timer.clock });
+      const transport = httpTransport({ client: createApiClient({ fetch }), account, clock: timer.clock });
       expect(await transport(REQUEST, never)).toStrictEqual({ type: 'offline' });
       expect(timer.planned).toHaveLength(1);
       expect(timer.live()).toHaveLength(0);
@@ -168,7 +207,7 @@ describe('同期の受け口へ送る（httpTransport）', () => {
       [5_000, 5_000],
     ] as const) {
       const timer = manualClock();
-      const transport = httpTransport({ client: createApiClient({ fetch: answering(() => Response.json({})).fetch }), clock: timer.clock, ...(given === undefined ? {} : { timeoutMs: given }) });
+      const transport = httpTransport({ client: createApiClient({ fetch: answering(() => Response.json({})).fetch }), account, clock: timer.clock, ...(given === undefined ? {} : { timeoutMs: given }) });
       await transport(REQUEST, never);
       expect(timer.planned.map((task) => task.ms)).toStrictEqual([expected]);
       expect(timer.live()).toHaveLength(0);
@@ -190,9 +229,9 @@ describe('同期の受け口へ送る（httpTransport）', () => {
   test('時間の上限を過ぎたら、通信をやめて、offline', async () => {
     const timer = manualClock();
     const net = hanging();
-    const transport = httpTransport({ client: createApiClient({ fetch: net.fetch }), clock: timer.clock });
+    const transport = httpTransport({ client: createApiClient({ fetch: net.fetch }), account, clock: timer.clock });
     const sent = transport(REQUEST, never);
-    await Promise.resolve();
+    await sending();
     expect(net.seen).toHaveLength(1);
     expect(net.seen[0]?.signal?.aborted).toBe(false);
     timer.fire();
@@ -206,9 +245,9 @@ describe('同期の受け口へ送る（httpTransport）', () => {
     const stop = new AbortController();
     const added = vi.spyOn(stop.signal, 'addEventListener');
     const removed = vi.spyOn(stop.signal, 'removeEventListener');
-    const transport = httpTransport({ client: createApiClient({ fetch: net.fetch }), clock: timer.clock });
+    const transport = httpTransport({ client: createApiClient({ fetch: net.fetch }), account, clock: timer.clock });
     const sent = transport(REQUEST, stop.signal);
-    await Promise.resolve();
+    await sending();
     expect(net.seen[0]?.signal?.aborted).toBe(false);
     stop.abort();
     expect(net.seen[0]?.signal?.aborted).toBe(true);
@@ -222,7 +261,7 @@ describe('同期の受け口へ送る（httpTransport）', () => {
   test('済んだあとで、合図が切られても、何も起きない（聞き手は、外してある）', async () => {
     const stop = new AbortController();
     const { seen, fetch } = answering(() => Response.json({}));
-    const transport = httpTransport({ client: createApiClient({ fetch }), clock: manualClock().clock });
+    const transport = httpTransport({ client: createApiClient({ fetch }), account, clock: manualClock().clock });
     await transport(REQUEST, stop.signal);
     stop.abort();
     expect(seen[0]?.signal?.aborted).toBe(false);
@@ -233,7 +272,7 @@ describe('同期の受け口へ送る（httpTransport）', () => {
     const { seen, fetch } = answering(() => Response.json({}));
     const stop = new AbortController();
     stop.abort();
-    const transport = httpTransport({ client: createApiClient({ fetch }), clock: timer.clock });
+    const transport = httpTransport({ client: createApiClient({ fetch }), account, clock: timer.clock });
     expect(await transport(REQUEST, stop.signal)).toStrictEqual({ type: 'offline' });
     expect(seen).toHaveLength(0);
     expect(timer.planned).toHaveLength(0);
@@ -251,7 +290,7 @@ describe('同期の受け口へ送る（httpTransport）', () => {
       });
       return new Response(stream, { status: 200, headers: JSON_TYPE });
     };
-    const transport = httpTransport({ client: createApiClient({ fetch }), clock: timer.clock });
+    const transport = httpTransport({ client: createApiClient({ fetch }), account, clock: timer.clock });
     const sent = transport(REQUEST, never);
     // 頭が返って、本文を読み始めるまで、待つ。
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -266,6 +305,7 @@ describe('サーバーの API の振り分けに、直に渡す（共有のデ�
   const through = (env: Record<string, string>, headers: Record<string, string> = {}) =>
     httpTransport({
       client: createApiClient({ fetch: (input, init) => api.request(input, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), ...headers } }, env) }),
+      account,
       clock: manualClock().clock,
     });
 
@@ -319,7 +359,7 @@ describe('回す仕掛け・端末の入れ物と、つなぐ', () => {
     const statuses: SyncStatus[] = [];
     const runner = new SyncRunner({
       store,
-      transport: httpTransport({ client: createApiClient({ fetch }) }),
+      transport: httpTransport({ client: createApiClient({ fetch }), account }),
       hold: (work) => work(),
       bell: { ring: () => {}, listen: () => () => {} },
       clock: systemClock,

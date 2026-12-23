@@ -1,4 +1,4 @@
-import { readReply, REFUSALS } from '@eliterundb/api-contract';
+import { ACCOUNT_HEADER, readReply, REFUSALS } from '@eliterundb/api-contract';
 import { edit, FIRST_TIMES_ID, incoming, type MemoryDevice, newDeviceMeta, newMemoryDevice, outgoing, requestOf, SYNC_KINDS, SYNC_LIMITS, type SyncRequest, syncRequestSchema, type SyncResponse, syncResponseSchema } from '@eliterundb/sync';
 import { createExecutionContext, runInDurableObject } from 'cloudflare:test';
 import { env as workerEnv } from 'cloudflare:workers';
@@ -337,6 +337,18 @@ describe('入口の確かめ（通すのは、関所の中に入った人だけ�
       expect(request.bodyUsed, name).toBe(false);
       expect(points, name).toStrictEqual([{ indexes: ['sync'], blobs: ['refused', String(status)], doubles: [0] }]);
     }
+  });
+
+  test('ほかのアカウントのつもりで送った要求は、つないだ端末の名前でも、403 と other-account（入れ物を引かない・本文を読まない）。そのアカウントのつもりなら、通る', async () => {
+    const { env, asked, handed } = watching();
+    const change = outgoing(SYNC_KINDS, edit(SYNC_KINDS, newMemoryDevice('device-1'), 'firstTimes', FIRST_TIMES_ID, firstTimes('tour.done'))).request;
+    const res = await post(env, tokens.two, change, { ...OWN, [ACCOUNT_HEADER]: ids.one });
+    expect(res.status).toBe(403);
+    expect(await readReply(res)).toStrictEqual({ type: 'refused', code: 'other-account' });
+    expect((await post(env, tokens.two, '{', { ...OWN, [ACCOUNT_HEADER]: ids.one })).status).toBe(403);
+    expect([asked, handed]).toStrictEqual([[], []]);
+    expect((await answerOf(await post(env, tokens.two, pull(), { ...OWN, [ACCOUNT_HEADER]: ids.two }))).status).toBe('ok');
+    expect(asked).toStrictEqual([ids.two]);
   });
 
   test('ほかの出どころから・送り元を言わない POST は、cross-origin（共有のデータを、読まない。入れ物を、引かない）', async () => {

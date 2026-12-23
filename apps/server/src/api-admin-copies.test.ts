@@ -9,6 +9,7 @@ import { entryOf } from './entry.ts';
 import { API_HEADERS } from './headers.ts';
 import entrypoint from './index.ts';
 import { type FakeAuthenticator, fakeAuthenticator } from './login/fake-authenticator.ts';
+import { handedToken } from './login/fake-admin.ts';
 import { SESSION_COOKIE, startSession } from './login/session.ts';
 import { shared, type SharedDb } from './shared/db.ts';
 import { DEVICE_LIMIT } from './user/devices.ts';
@@ -170,10 +171,12 @@ async function exchange(env: Bindings, token: string, device: MemoryDevice): Pro
 const marksOf = (device: MemoryDevice) => device.items.get(`firstTimes/${FIRST_TIMES_ID}`)?.value;
 const marked = (name: string) => edit(SYNC_KINDS, newMemoryDevice(name), 'firstTimes', FIRST_TIMES_ID, { marks: ['tour.done'] });
 
-/** パスキーの確かめを、最後まで通す（管理の確かめが、そのログインに付く。効くのは、そこから 30 分）。 */
+/** パスキーの確かめを、最後まで通す（管理の確かめは、答えのクッキーの、新しい合言葉に付く。効くのは、そこから 30 分）。 */
 async function check(env: Bindings): Promise<void> {
   const { challenge, rpId } = await okOf<{ challenge: string; rpId: string }>(await post(env, tokens.admin, '/api/admin/passkey/challenge', ''));
-  expect((await post(env, tokens.admin, '/api/admin/passkey/verify', await key.answer({ challenge, origin: HERE, rpId }))).status).toBe(200);
+  const res = await post(env, tokens.admin, '/api/admin/passkey/verify', await key.answer({ challenge, origin: HERE, rpId }));
+  expect(res.status).toBe(200);
+  tokens.admin = handedToken(res);
 }
 
 /** その人の入れ物（道を通さずに、中を見る・目覚ましを鳴らす）。 */

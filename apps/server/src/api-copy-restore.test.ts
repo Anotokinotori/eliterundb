@@ -6,6 +6,7 @@ import type { CopyLook, CopyRestored, CopyRestoreRefused } from './admin/copies.
 import type { Bindings } from './api.ts';
 import entrypoint from './index.ts';
 import { type FakeAuthenticator, fakeAuthenticator } from './login/fake-authenticator.ts';
+import { handedToken } from './login/fake-admin.ts';
 import { SESSION_COOKIE, startSession } from './login/session.ts';
 import { CutLog } from './recovery/cut-log.ts';
 import { mustNote } from './recovery/cuts.ts';
@@ -69,7 +70,9 @@ async function ok<T>(answer: Promise<Response>): Promise<T> {
 async function admin(path: string, body: unknown, env = envOf()): Promise<Response> {
   tokens.admin = await startSession(db, ids.admin, EPOCH, now);
   const { challenge, rpId } = await ok<{ challenge: string; rpId: string }>(post(tokens.admin, '/api/admin/passkey/challenge', '', env));
-  await ok(post(tokens.admin, '/api/admin/passkey/verify', await key.answer({ challenge, origin: HERE, rpId }), env));
+  const res = await post(tokens.admin, '/api/admin/passkey/verify', await key.answer({ challenge, origin: HERE, rpId }), env);
+  expect(res.status).toBe(200);
+  tokens.admin = handedToken(res);
   return post(tokens.admin, path, body, env);
 }
 const look = async (accountId = ids.one) => (await ok<{ copy: CopyLook | null }>(admin(LOOK, { accountId }))).copy;

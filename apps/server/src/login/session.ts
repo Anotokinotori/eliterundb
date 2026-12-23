@@ -1,19 +1,21 @@
 // ログインの確かめ（DK-0069）。ブラウザは、クッキーで、でたらめな合言葉を持ち、サーバーは、共有のデータ（D1）に、ログインを持つ。
 //
-// - クッキーは、本体専用（SEC-DEC-0018 の2）。名前の頭の `__Host-` で、ブラウザが、この出どころが付けたものだけを受け取る
-//   （同じサイトの、ほかの Worker は、上書きも、付け足しも、できない）。ページのプログラムからは、読めない（`HttpOnly`）。
+// - クッキーは、本体専用（SEC-DEC-0018 の2）。名前の頭の `__Host-` は、この出どころが付けたものだけを受け取るよう、ブラウザに求める印。
+//   ページのプログラムからは、読めない（`HttpOnly`）。同じ名前のものが、2つ以上ある要求は、ログインしていないものとして扱う。
 // - 共有のデータに置くのは、合言葉そのものでなく、そのハッシュ。合言葉は、答えにも、記録にも、出さない。
 // - ログインは、作ってから `SESSION_MS` で切れる。使っても、延びない。
 // - 確かめるたびに、共有のデータを読む（実行環境の中に、覚えない。ログアウトと、取り消しが、すぐ効く）。
 //   クッキーが無い・形が違う要求では、読まない。確かめでは、書かない（SEC-DEC-0018 の1）。ここが書くのは、ログインしたとき
 //   （行を足す。その人の、期限の切れた行は、消す）と、ログアウトしたとき（その行を消す）だけ。
+// - ほかに、ログインの行を足すのは、管理者が、パスキーの確かめを通したとき（login/admin.ts の `finishCheck`。DK-0072）だけ：
+//   同じログインを、新しい合言葉の行に移す（切れる時刻は、変えない）。前の合言葉の行は、少しだけ残って、切れる。
 // - ほかに、ログインの行が消えるのは、管理者がその人のログインを切ったとき（admin/measures.ts）と、本人が退会を選んだとき
 //   （account/withdrawal.ts。DK-0082）。どちらも、その人の全部。アカウントの行が消えると、一緒に消える（外部キー）。
 // - 全員分のログインを、一括で切る（SEC-DEC-0014 の7）：Worker の秘密 `SESSION_EPOCH`（ログインの代）を、前と違う値に変える。
 //   ログインは、作ったときの代を覚えていて、今の代と違えば、通らない。共有のデータを書かずに、効く（SEC-DEC-0018 の1）。
 //   代が、無い・読めないときは、だれも、ログインしていないものとして扱い、新しいログインも、作らない（確かめられないときは、通さない）。
 // - 確かめられないとき（共有のデータが読めない）は、投げる（道は、落ちたときの断りを返す。ログインが切れた、とは答えない）。
-import { shared, type SharedBindings, type SharedDb } from '../shared/db.ts';
+import { shared, type SharedBindings, type SharedDb, type SharedStatement } from '../shared/db.ts';
 
 /** ログインのクッキーの名前。 */
 export const SESSION_COOKIE = '__Host-session';
@@ -113,6 +115,12 @@ async function hashOf(token: string): Promise<string> {
   return base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))));
 }
 
+/** 新しい合言葉と、そのハッシュ。ログインの行を、自分の取引の中で足す所（login/admin.ts の `finishCheck`）が、使う。 */
+export async function freshToken(): Promise<{ readonly token: string; readonly hash: string }> {
+  const token = newToken();
+  return { token, hash: await hashOf(token) };
+}
+
 /** 前後の、半角の空白とタブだけを、落とす（ほかの空白の字は、残す。`trim` は、残さない）。 */
 function unpadded(text: string): string {
   const blank = (at: number) => text[at] === ' ' || text[at] === '\t';
@@ -151,14 +159,18 @@ export function tokenOf(header: string | null | undefined): string | null {
 
 const ATTRIBUTES = 'Path=/; Secure; HttpOnly; SameSite=Strict';
 
-/** ログインのクッキーを付ける、`Set-Cookie` の値。 */
-export function sessionCookie(token: string): string {
-  return `${SESSION_COOKIE}=${token}; Max-Age=${SESSION_MS / 1000}; ${ATTRIBUTES}`;
+/**
+ * ログインのクッキーを付ける、`Set-Cookie` の値。`lastsMs` は、そのログインが切れるまでの長さ（ミリ秒。渡さなければ、作ったばかりの長さ）。
+ * 秒に直すときは、切り捨てる（ブラウザが、サーバーより先に、忘れる）。
+ */
+export function sessionCookie(token: string, lastsMs: number = SESSION_MS): string {
+  return `${SESSION_COOKIE}=${token}; Max-Age=${Math.max(0, Math.floor(lastsMs / 1000))}; ${ATTRIBUTES}`;
 }
 
 /** ログインのクッキーを消す、`Set-Cookie` の値。 */
 export const CLEARED_COOKIE = `${SESSION_COOKIE}=; Max-Age=0; ${ATTRIBUTES}`;
 
+// その人の、切れたログインの行を、消す。
 const SWEEP = `DELETE FROM sessions WHERE account_id = ? AND expires_at <= ?`;
 const START = `INSERT INTO sessions (token_hash, account_id, epoch, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`;
 // 同じ1回の読みで、その人の Discord の番号に、効いている止め（表 `suspensions`。期限が無いか、過ぎていない）があるかも読む（DK-0074）。
@@ -186,13 +198,18 @@ function verified(row: AccountRow): Account {
   return account;
 }
 
+/** その人の、切れたログインの行を消す文。ログインの行を足す取引が、一緒に送る（切れた行を、溜めない）。 */
+export function sweepOf(db: SharedDb, accountId: string, now: number): SharedStatement {
+  return db.prepare(SWEEP).bind(accountId, now);
+}
+
 /**
  * ログインを、1つ作る。返すのは、クッキーに入れる合言葉（共有のデータには、ハッシュだけが残る）。
  * `epoch` は、今の代（`readEpoch` で読めたもの。読めないときは、作らない）。同じ取引で、そのアカウントの、期限の切れたログインを消す。
  */
 export async function startSession(db: SharedDb, accountId: string, epoch: string, now: number): Promise<string> {
   const token = newToken();
-  await db.batch([db.prepare(SWEEP).bind(accountId, now), db.prepare(START).bind(await hashOf(token), accountId, epoch, now, now + SESSION_MS)]);
+  await db.batch([sweepOf(db, accountId, now), db.prepare(START).bind(await hashOf(token), accountId, epoch, now, now + SESSION_MS)]);
   return token;
 }
 

@@ -7,6 +7,7 @@ import type { Api, Bindings } from './api.ts';
 import { API_HEADERS } from './headers.ts';
 import entrypoint from './index.ts';
 import { type FakeAuthenticator, fakeAuthenticator } from './login/fake-authenticator.ts';
+import { handedToken } from './login/fake-admin.ts';
 import { CLEARED_COOKIE, SESSION_COOKIE, startSession } from './login/session.ts';
 import { type Taken, visitBackups } from './recovery/backups.ts';
 import { type Cut, listCuts } from './recovery/cuts.ts';
@@ -49,8 +50,9 @@ const signIn = (id: string) => startSession(db, id, EPOCH, Date.now());
 async function admin(env: Bindings): Promise<string> {
   const token = await signIn('acc-admin');
   const { challenge, rpId } = await ok<{ challenge: string; rpId: string }>(post('/api/admin/passkey/challenge', env, token));
-  await ok(post('/api/admin/passkey/verify', env, token, await key.answer({ challenge, origin: HERE, rpId })));
-  return token;
+  const res = await post('/api/admin/passkey/verify', env, token, await key.answer({ challenge, origin: HERE, rpId }));
+  expect(res.status).toBe(200);
+  return handedToken(res);
 }
 const kinds = async () => (await listCuts(workerEnv)).map((cut: Cut) => [cut.kind, cut.id]);
 const memberRow = () => db.prepare(`SELECT admitted_at FROM accounts WHERE id = ?`).bind(member).first<{ admitted_at: number | null }>();

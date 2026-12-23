@@ -5,6 +5,8 @@
 //   画面を開いたとき（`open`）は、その覚えが `on` のときにだけ、回し始める。ここを作っただけ・ログインしただけでは、要求を出さない。
 // - 同期を選ぶ（`connect`）：ログインの今を読む → この保存が、別のアカウントの写しに、つないだことがあれば、つながない →
 //   つなぐ道（DK-0077）を呼ぶ → 覚える → 回し始める。つなぐ道を呼ぶのは、`connect` だけ（画面は、本人の操作にだけ、つなぐ）。
+//   つなぐ道と、同期の要求（transport.ts）には、どのアカウントのつもりかを書く（@eliterundb/api-contract の account.ts）。ログインの今を
+//   読んだあとに、ほかのタブで、ログインが入れ替わったら、サーバーが断る（読んだ人と、つなぐ先が、食い違わない）。
 // - この端末を外す（`disconnect`）：回す仕掛けを止める → 外す道を呼ぶ → 覚える。端末の中身は、消さない。
 // - サーバーに、つながれていない、と断られたら（回す仕掛けの `unlinked`。外された・サーバーの写しを消す予約がある）：そう覚えて（`cut`）、止める。読み込み直しても、
 //   回し始めない。つなぎ直すのは、本人が、もう一度 `connect` を選んだときだけ（勝手には、つなぐ道を呼ばない）。
@@ -17,7 +19,7 @@
 //   サーバーの写しを消す（`eraseCopy`。DK-0079）ときも、消さない（消すのは、サーバーの側だけ。予約を置く道を呼ぶ）。
 // - ほかのタブとは、知らせ合う（`LinkBell`）。つないだ・外した・外された：覚えを読み直して、回す仕掛けを、合わせる。
 //   消す：保存を閉じて、開き直さない（DK-0061）。
-import type { ApiReply, RefusedCode } from '@eliterundb/api-contract';
+import { ACCOUNT_HEADER, type ApiReply, type RefusedCode } from '@eliterundb/api-contract';
 import { ask } from '../api/ask.ts';
 import type { ApiClient } from '../api/client.ts';
 import { wipe, type Displaced, type LocalDb } from '../store/db.ts';
@@ -142,6 +144,8 @@ const REFUSED: Readonly<Record<RefusedCode | 'unknown', Trouble>> = {
   maintenance: WAIT,
   'feature-stopped': WAIT,
   'feature-resting': WAIT,
+  // ログインの今を読んだあとに、ログインが入れ替わった。もう一度選べば、今のログインで、つなぐ。
+  'other-account': FAILED,
   // ここが呼ぶ道は、返さない名前か、同じ要求を送り直しても、通らない断り。
   'bad-request': FAILED,
   'too-large': FAILED,
@@ -312,7 +316,9 @@ export class DeviceSync {
         const device = await this.#store.name();
         // 名前を決めているあいだに、このタブが閉じた・保存が、使えなくなった。つなぐ道を、呼ばない（決めた名前は、保存に残る）。
         if (this.#unusable()) return FAILED;
-        const reply = await ask(() => this.#client.api.sync.devices.link.$post({ json: { device } }));
+        /** 今、読んだアカウントのつもりで送る。 */
+        const as = { headers: { [ACCOUNT_HEADER]: account } };
+        const reply = await ask(() => this.#client.api.sync.devices.link.$post({ json: { device } }, as));
         if (reply.type !== 'ok') return troubleOf(reply);
         const linked = flagOf(reply.body, 'linked');
         if (linked === null) return FAILED;
@@ -324,8 +330,8 @@ export class DeviceSync {
         if (this.#unusable()) return FAILED;
         if (!(await this.#store.linkAs(account))) {
           // 待っているあいだに、ほかのタブが、この保存を、別のアカウントの写しに、つないだ。今、足した行を、外す
-          // （残すと、そのタブの回す仕掛けの要求が、今のログインの人の写しに、入りうる）。
-          await ask(() => this.#client.api.sync.devices.unlink.$post({ json: { device } }));
+          // （外せなくても、そのタブの要求は、今のログインの人の写しには、入らない。どのアカウントのつもりかが、書いてある）。
+          await ask(() => this.#client.api.sync.devices.unlink.$post({ json: { device } }, as));
           return { type: 'other-account' };
         }
         // 覚えを書いているあいだに、このタブが閉じた・保存が、使えなくなった。回す仕掛けは、もう止めてある。回し始めない

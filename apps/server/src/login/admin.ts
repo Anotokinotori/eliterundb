@@ -8,15 +8,19 @@
 // - 管理の確かめは、ログイン1つごと（表 `admin_checks`。ログインの行を消すと、一緒に消える）。
 //   - 始める（`beginCheck`）：挑戦の値を作って、置く（`ADMIN_CHALLENGE_MS` で切れる）。前の値は、上書きする。
 //   - 終わらせる（`finishCheck`）：認証器の答えを確かめ、合えば、確かめが効く期限（`ADMIN_CHECK_MS` 先）を置く。挑戦の値は、
-//     合っても・合わなくても、消す。消せたのが、この呼び出しのときだけ、期限を置く（同じ文で、突き合わせる）。
+//     合っても・合わなくても、消す。置いてある値が、確かめに使った値と同じときだけ、通す（同じ取引の中で、突き合わせる）。
 //     1つの挑戦の値で、通るのは、1回まで。同時に来た要求は、どれも、入口が読んだ、同じ挑戦の値で、答えを確かめる
 //     （確かめる回数は、限らない。そのうち、期限を置けるのは、1つ）。
+//   - 確かめが付くのは、その場で作った、新しい合言葉のログイン（道が、クッキーで、ブラウザに渡す）。確かめる前からある合言葉の
+//     ログインには、付かない。ログインが切れる時刻は、変えない（確かめを通しても、延びない）。前の合言葉のログインは、
+//     `PASSED_LOGIN_MS` だけ残って、切れる（前の合言葉で、もう飛んでいる要求が、ログインが切れた、と断られないように）。
 //   - 確かめは、使っても、延びない。ログアウトか、`endCheck` で、消える。全員分の取り消し（ログインの代。DK-0069）でも、切れる。
 // - 共有のデータを書くのは、管理者としてログインした人の要求だけ（ほかの人の要求は、入口が、先に断る）。
+import { rowsOf } from '../admin/log.ts';
 import type { SharedDb } from '../shared/db.ts';
 import { randomPart } from './flow.ts';
 import { type Assertion, type Passkey, verifyAssertion } from './passkey.ts';
-import { type AdminSession, isVerified, type SecretState } from './session.ts';
+import { type AdminSession, freshToken, isVerified, type SecretState, sweepOf } from './session.ts';
 
 /** Worker に渡される値のうち、管理者の分。 */
 export type AdminBindings = {
@@ -152,9 +156,16 @@ export function adminOf(env: AdminEnv, seen: AdminSession, now: number): { reado
 }
 
 const BEGIN = `INSERT INTO admin_checks (session, challenge, challenge_expires_at, checked_until) VALUES (?, ?, ?, NULL) ON CONFLICT (session) DO UPDATE SET challenge = excluded.challenge, challenge_expires_at = excluded.challenge_expires_at`;
-// 挑戦の値を消す。消せるのは、置いてある値が、確かめに使った値と同じで、切れていないときだけ（同時に来た、もう片方は、消せない）。
-// 合わなかったときも、消すのは、確かめに使った値だけ（遅れて来た、前の値への答えは、始め直した値を、消さない）。
-const PASS = `UPDATE admin_checks SET challenge = NULL, challenge_expires_at = NULL, checked_until = ? WHERE session = ? AND challenge = ? AND challenge_expires_at > ? RETURNING session`;
+// 確かめが通ったときの文。1つの取引で、この順に送る。`?1` は、どれも、新しい合言葉の行の番号。`?2` は、前の合言葉の行の番号。
+// - RENEW：新しい合言葉の行を、前の行から作る（アカウント・代・作った時刻・切れる時刻は、前の行のもの）。作れるのは、前の行に置いてある
+//   挑戦の値が、確かめに使った値と同じで、切れていないときだけ（同時に来た、もう片方は、USED のあとなので、作れない）。
+// - ほかの3つは、新しい行が出来たときだけ、効く。PASS：新しい行に、確かめの期限を置く。USED：前の行の、挑戦の値と確かめを、消す。
+//   RETIRE：前の行の、切れる時刻を、早める（もっと早く切れるなら、そのまま）。
+const RENEW = `INSERT INTO sessions (token_hash, account_id, epoch, created_at, expires_at) SELECT ?1, s.account_id, s.epoch, s.created_at, s.expires_at FROM sessions AS s JOIN admin_checks AS k ON k.session = s.token_hash WHERE s.token_hash = ?2 AND k.challenge = ?3 AND k.challenge_expires_at > ?4 RETURNING expires_at`;
+const PASS = `INSERT INTO admin_checks (session, challenge, challenge_expires_at, checked_until) SELECT token_hash, NULL, NULL, ?2 FROM sessions WHERE token_hash = ?1`;
+const USED = `DELETE FROM admin_checks WHERE session = ?2 AND EXISTS (SELECT 1 FROM sessions WHERE token_hash = ?1)`;
+const RETIRE = `UPDATE sessions SET expires_at = MIN(expires_at, ?3) WHERE token_hash = ?2 AND EXISTS (SELECT 1 FROM sessions WHERE token_hash = ?1)`;
+// 合わなかったとき。消すのは、確かめに使った値だけ（遅れて来た、前の値への答えは、始め直した値を、消さない）。
 const FAIL = `UPDATE admin_checks SET challenge = NULL, challenge_expires_at = NULL WHERE session = ? AND challenge = ?`;
 const END = `DELETE FROM admin_checks WHERE session = ?`;
 
@@ -165,13 +176,26 @@ export async function beginCheck(db: SharedDb, admin: AdminLogin, now: number): 
   return challenge;
 }
 
+/** 前の合言葉のログインを、確かめが通ったあとに、残す長さ（ミリ秒）。確かめは、付いていない。 */
+export const PASSED_LOGIN_MS = 60 * 1000;
+
+/** 通った確かめ。`token` は、確かめの付いた、新しい合言葉（道が、クッキーで、ブラウザに渡す。答えの本文には、入れない）。 */
+export type PassedCheck = {
+  /** 確かめが効く期限（ミリ秒）。 */
+  readonly until: number;
+  readonly token: string;
+  /** そのログインが切れる時刻（ミリ秒。確かめる前と、同じ）。 */
+  readonly expiresAt: number;
+};
+
 /**
- * 管理の確かめを、終わらせる。認証器の答えが合えば、確かめが効く期限（ミリ秒）。合わなければ、null。
+ * 管理の確かめを、終わらせる。認証器の答えが合えば、通った確かめ（`PassedCheck`）。合わなければ、null。
  * `expected` は、自分の出どころと、パスキーの対象（要求の届いたアドレスから、作る）。
  * 挑戦の値は、合っても・合わなくても、消す。置いていない・切れたときは、認証器の答えを見ずに、null。
  * `admin.challenge` は、入口が、この要求の頭で読んだ値（同時に来た要求は、同じ値を持つ。期限を置けるのは、そのうち、1つ）。
+ * 確かめは、新しい合言葉のログインに付く。`admin.session`（前の合言葉のログイン）には、付かない。
  */
-export async function finishCheck(db: SharedDb, admin: AdminLogin, assertion: Assertion, expected: { readonly origin: string; readonly rpId: string }, now: number): Promise<number | null> {
+export async function finishCheck(db: SharedDb, admin: AdminLogin, assertion: Assertion, expected: { readonly origin: string; readonly rpId: string }, now: number): Promise<PassedCheck | null> {
   const { challenge } = admin;
   if (challenge === null) return null;
   if (!(await verifyAssertion(admin.passkeys, assertion, { challenge, origin: expected.origin, rpId: expected.rpId }))) {
@@ -179,8 +203,16 @@ export async function finishCheck(db: SharedDb, admin: AdminLogin, assertion: As
     return null;
   }
   const until = now + ADMIN_CHECK_MS;
-  const passed = await db.prepare(PASS).bind(until, admin.session, challenge, now).first<{ session: string }>();
-  return passed === null ? null : until;
+  const { token, hash } = await freshToken();
+  const [renewed] = await db.batch([
+    db.prepare(RENEW).bind(hash, admin.session, challenge, now),
+    db.prepare(PASS).bind(hash, until),
+    db.prepare(USED).bind(hash, admin.session),
+    db.prepare(RETIRE).bind(hash, admin.session, now + PASSED_LOGIN_MS),
+    sweepOf(db, admin.account, now),
+  ]);
+  const [row] = rowsOf<{ expires_at: number }>(renewed);
+  return row === undefined ? null : { until, token, expiresAt: row.expires_at };
 }
 
 /** 管理の確かめを、消す（管理の画面を出る）。無ければ、何もしない。 */

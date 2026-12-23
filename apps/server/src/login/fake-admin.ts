@@ -4,7 +4,7 @@
 // 読み込むのは、試験（`*.test.ts`）だけ（apps/server/scripts/test-only.test.mjs が見る）。
 import type { SharedDb } from '../shared/db.ts';
 import { type Admin, ADMIN_CHECK_MS, adminOf } from './admin.ts';
-import { readAdminSession, startSession } from './session.ts';
+import { readAdminSession, SESSION_COOKIE, startSession, tokenOf } from './session.ts';
 
 /** 設定に置く、パスキーの書き方（形だけ、合う。この鍵で、答えを確かめることは、無い）。 */
 export const FAKE_PASSKEYS = `es256.${'c'.repeat(22)}.${'k'.repeat(120)}`;
@@ -25,6 +25,14 @@ export async function checkedLogin(db: SharedDb, who: Who): Promise<{ readonly t
   const { standing, admin } = adminOf({ ADMIN_DISCORD_ID: who.discordId, ADMIN_PASSKEYS: FAKE_PASSKEYS }, seen, who.now);
   if (standing !== 'checked' || admin === null) throw new Error('fake admin: not checked');
   return { token, admin: admin as Admin };
+}
+
+/** 答えの `Set-Cookie` で渡された、ログインの合言葉（パスキーの確かめを終わらせる道が、確かめの付いた、新しい合言葉を渡す）。 */
+export function handedToken(res: Response): string {
+  const cookie = res.headers.getSetCookie().find((one) => one.startsWith(`${SESSION_COOKIE}=`));
+  const token = tokenOf(cookie?.split(';')[0]);
+  if (token === null) throw new Error('fake admin: the answer hands no login');
+  return token;
 }
 
 /** `checkedLogin` の、管理者の値だけ。 */

@@ -141,7 +141,7 @@ class Tab {
       (work) => rig.track(work),
     );
     const client = createApiClient({ fetch: rig.cloud.fetch });
-    const http = httpTransport({ client, clock: rig.clock });
+    const http = httpTransport({ client, account: async () => (await this.store.link())?.account ?? null, clock: rig.clock });
     this.runner = new SyncRunner({
       store: this.store,
       transport: (request, signal) => rig.track(http(request, signal)),
@@ -349,6 +349,8 @@ describe('同期を選ぶ（connect）', () => {
       // つなぐ道に渡した名前は、同期の要求の名前と同じ（保存の名前）。
       expect(rig.cloud.calls[1]?.body).toEqual({ device: 'phone-0' });
       expect(rig.cloud.calls[2]?.body).toMatchObject({ device: 'phone-0' });
+      // つなぐ道と、同期の要求には、どのアカウントのつもりかを書く（ログインの今は、まだ、だれのつもりでもない）。
+      expect(rig.cloud.calls.slice(0, 3).map((call) => call.meant)).toEqual([null, 'account-1', 'account-1']);
       expect(rig.cloud.linked('account-1')).toEqual(['phone-0']);
       expect(rig.cloud.stored('account-1')).toEqual({ 'note/a': N('a') });
       expect(tab.status()).toEqual({ link: 'on', account: 'account-1', sync: { state: 'ready', syncedAt: START + DAY }, displaced: null });
@@ -531,6 +533,31 @@ describe('同期を選ぶ（connect）', () => {
       }),
   );
 
+  it('ログインの今を読んだあと、つなぐ道が通る前に、ログインが、別の人に替わったら、つながない（failed。覚えず、回し始めない）。選び直すと、今のログインの人の写しに、つなぐ', () =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      await tab.store.edit('note', 'a', N('a'));
+      const gate = rig.cloud.hold(LINK);
+      const waiting = tab.sync.connect();
+      while (!gate.reached) await tick();
+      rig.cloud.who = TWO;
+      gate.open();
+      expect(await waiting).toEqual({ type: 'failed' });
+      await rig.advance(DAY);
+      expect(rig.cloud.calls.map(({ route, as, meant }) => [route, as, meant])).toEqual([
+        [SESSION, 'account-1', null],
+        [LINK, 'account-2', 'account-1'],
+      ]);
+      expect([rig.cloud.linked('account-1'), rig.cloud.linked('account-2')]).toEqual([[], []]);
+      expect(await tab.store.link()).toBeNull();
+      expect(tab.status()).toEqual({ link: 'none', account: null, sync: STOPPED, displaced: null });
+
+      expect(await tab.sync.connect()).toEqual({ type: 'linked' });
+      await rig.advance();
+      expect(tab.status()).toMatchObject({ link: 'on', account: 'account-2', sync: { state: 'ready' } });
+      expect([rig.cloud.stored('account-1'), rig.cloud.stored('account-2')]).toEqual([{}, { 'note/a': N('a') }]);
+    }));
+
   it('もう、つないである端末で、もう一度選んでも、linked（一覧は、1つのまま）', () =>
     scene(async (rig) => {
       const tab = await linked(rig);
@@ -557,7 +584,11 @@ describe('同期を選ぶ（connect）', () => {
       rig.cloud.who = ONE;
       gate.open();
       expect(await waiting).toEqual({ type: 'other-account' });
-      expect(rig.cloud.calls.filter((call) => call.as === 'account-1').map((call) => call.route)).toEqual([SESSION, LINK, UNLINK]);
+      expect(rig.cloud.calls.filter((call) => call.as === 'account-1').map((call) => [call.route, call.meant])).toEqual([
+        [SESSION, null],
+        [LINK, 'account-1'],
+        [UNLINK, 'account-1'],
+      ]);
       expect(rig.cloud.linked('account-1')).toEqual([]);
       expect(await a.store.link()).toEqual({ account: 'account-2', phase: 'on' });
     }));
@@ -736,6 +767,31 @@ describe('サーバーに、つながれていない、と断られたとき（�
       expect(after).toEqual([]);
       expect(rig.cloud.linked('account-1')).toEqual([]);
       expect(Object.keys(rig.cloud.stored('account-1'))).toEqual(['note/a']);
+    }));
+
+  it('つないだあとに、ログインが、別の人に替わったら、その人の一覧に、この端末の名前があっても、何も送り込まず・受け取らずに、止まる。つないだ人が戻って、選び直すと、続きから', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = await linked(rig, storage);
+      rig.cloud.who = TWO;
+      // 別の人の一覧にも、同じ名前がある（つなぐ途中で、外しそこねた行など）。写しには、その人の物がある。
+      const other = await linked(rig, rig.storage('tablet'));
+      await writeAndWait(rig, other, 'theirs');
+      await rig.shut(other);
+      rig.cloud.person('account-2').devices.set('phone-0', rig.clock.now());
+
+      const from = rig.cloud.calls.length;
+      await writeAndWait(rig, tab, 'mine');
+      expect(rig.cloud.calls.slice(from).map(({ route, as, meant }) => [route, as, meant])).toEqual([[SYNC, 'account-2', 'account-1']]);
+      expect(tab.status()).toEqual({ link: 'cut', account: 'account-1', sync: STOPPED, displaced: null });
+      expect(Object.keys(rig.cloud.stored('account-2'))).toEqual(['note/theirs']);
+      expect(await tab.kept()).toEqual(['note/mine']);
+
+      rig.cloud.who = ONE;
+      expect(await tab.sync.connect()).toEqual({ type: 'linked' });
+      await rig.advance();
+      expect(tab.status()).toMatchObject({ link: 'on', account: 'account-1', sync: { state: 'ready' } });
+      expect(Object.keys(rig.cloud.stored('account-1'))).toEqual(['note/mine']);
     }));
 
   it('本人が、選び直すと、つながって、外されていたあいだに書いたものが、届く', () =>

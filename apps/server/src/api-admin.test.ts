@@ -6,11 +6,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, test,
 import type { Api, Bindings } from './api.ts';
 import { API_HEADERS } from './headers.ts';
 import entrypoint from './index.ts';
-import { ADMIN_CHALLENGE_MS, ADMIN_CHECK_MS } from './login/admin.ts';
+import { ADMIN_CHALLENGE_MS, ADMIN_CHECK_MS, PASSED_LOGIN_MS } from './login/admin.ts';
+import { handedToken } from './login/fake-admin.ts';
 import { type FakeAuthenticator, fakeAuthenticator } from './login/fake-authenticator.ts';
 import { fakeDiscord } from './login/fake-discord.ts';
 import type { Assertion } from './login/passkey.ts';
-import { SESSION_COOKIE, startSession } from './login/session.ts';
+import { SESSION_COOKIE, SESSION_MS, startSession } from './login/session.ts';
 import { shared, type SharedDb } from './shared/db.ts';
 
 // 管理の道（/api/admin/…。DK-0072・DK-0073・DK-0074・DK-0075）を、Worker の入口（index.ts）から呼ぶ。
@@ -85,11 +86,17 @@ async function challengeOf(env: Bindings, token: string): Promise<Challenge> {
   return (await res.json()) as Challenge;
 }
 
-/** パスキーの確かめを、最後まで通す（管理の確かめが、そのログインに付く）。 */
-async function check(env: Bindings, token: string, key: FakeAuthenticator = made.one): Promise<void> {
+/**
+ * パスキーの確かめを、最後まで通す。返すのは、確かめの付いた、新しい合言葉（答えのクッキー）。管理者のログイン
+ * （`tokens.admin`）を通したときは、`tokens.admin` も、その合言葉に替える。
+ */
+async function check(env: Bindings, token: string, key: FakeAuthenticator = made.one): Promise<string> {
   const { challenge, rpId } = await challengeOf(env, token);
   const res = await post('/api/admin/passkey/verify', env, token, await key.answer({ challenge, origin: HERE, rpId }));
   expect(res.status).toBe(200);
+  const fresh = handedToken(res);
+  if (token === tokens.admin) tokens.admin = fresh;
+  return fresh;
 }
 
 /** 来る人のログイン。管理者（入室の前）・入室を許可された人・入室の前の人。 */
@@ -288,21 +295,46 @@ describe('パスキーの確かめ（/api/admin/passkey/…・/api/admin/leave�
     expect(((await res.json()) as Challenge).rpId).toBe('app.example');
   });
 
-  test('終わらせる：設定にあるパスキーの答えが合えば、200 と、確かめが効く期限。そのログインで、管理の操作の道が通る。ほかのログインでは、通らない', async () => {
+  test('終わらせる：設定にあるパスキーの答えが合えば、200 と、確かめが効く期限。クッキーで渡された、新しい合言葉で、管理の操作の道が通る。前の合言葉・ほかのログインでは、通らない', async () => {
     for (const key of [made.one, made.two]) {
       await db.prepare(`DELETE FROM admin_checks`).run();
       const { env, points } = watching();
-      const { challenge, rpId } = await challengeOf(env, tokens.admin);
+      const started = Date.now();
+      const old = await startSession(db, 'acc-admin', EPOCH, started);
+      const { challenge, rpId } = await challengeOf(env, old);
       const before = Date.now();
-      const res = await post('/api/admin/passkey/verify', env, tokens.admin, await key.answer({ challenge, origin: HERE, rpId }));
+      const res = await post('/api/admin/passkey/verify', env, old, await key.answer({ challenge, origin: HERE, rpId }));
       expect(res.status, key.passkey.alg).toBe(200);
       expectApiHeaders(res, 'verify');
-      const { until } = (await res.json()) as { until: number };
+      // クッキーは、1つ。合言葉は、前と違う。切れる時刻は、前のログインのまま（残りの長さを、秒で渡す）。
+      const [cookie, ...others] = res.headers.getSetCookie();
+      expect(others).toStrictEqual([]);
+      const fresh = handedToken(res);
+      expect(fresh).not.toBe(old);
+      const lasts = Number(/; Max-Age=(\d+); /.exec(cookie ?? '')?.[1]);
+      expect(cookie).toBe(`${SESSION_COOKIE}=${fresh}; Max-Age=${lasts}; Path=/; Secure; HttpOnly; SameSite=Strict`);
+      expect(lasts).toBeLessThanOrEqual((SESSION_MS - (before - started)) / 1000);
+      expect(lasts).toBeGreaterThan(SESSION_MS / 1000 - 60);
+      // 本文は、期限だけ（合言葉は、入らない）。
+      const text = await res.text();
+      const { until } = JSON.parse(text) as { until: number };
+      expect(text).toBe(`{"until":${until}}`);
       expect(until).toBeGreaterThanOrEqual(before + ADMIN_CHECK_MS);
       expect(until).toBeLessThanOrEqual(Date.now() + ADMIN_CHECK_MS);
       expect(await checks()).toStrictEqual([{ challenge: null, challenge_expires_at: null, checked_until: until }]);
       expect(points.at(-1)).toMatchObject({ indexes: ['admin'], blobs: ['ok', '200'] });
-      expect((await get('/api/admin/applications', env, tokens.admin)).status).toBe(200);
+      expect((await get('/api/admin/applications', env, fresh)).status).toBe(200);
+      // 前の合言葉には、付かない。もう飛んでいる要求のために、ログインとしては、少しのあいだ、通る。
+      expect(await (await get('/api/admin/applications', env, old)).json()).toStrictEqual({ error: 'passkey-needed' });
+      expect((await get('/api/session', env, old)).status).toBe(200);
+      vi.useFakeTimers({ now: Date.now() + PASSED_LOGIN_MS, toFake: ['Date'] });
+      try {
+        expect(await (await get('/api/session', env, old)).json()).toStrictEqual({ error: 'signed-out' });
+        expect(await (await get('/api/admin/applications', env, old)).json()).toStrictEqual({ error: 'signed-out' });
+        expect((await get('/api/admin/applications', env, fresh)).status).toBe(200);
+      } finally {
+        vi.useRealTimers();
+      }
       // 同じ管理者の、別のログインには、付かない。
       const second = await startSession(db, 'acc-admin', EPOCH, Date.now());
       expect(await (await get('/api/admin/applications', env, second)).json()).toStrictEqual({ error: 'passkey-needed' });
@@ -362,6 +394,9 @@ describe('パスキーの確かめ（/api/admin/passkey/…・/api/admin/leave�
       expect(res.status, name).toBe(403);
       expectApiHeaders(res, name);
       expect(await res.text(), name).toBe('{"error":"passkey-needed"}');
+      // クッキーは、替えない。ログインは、そのまま。
+      expect(res.headers.getSetCookie(), name).toStrictEqual([]);
+      expect((await get('/api/session', watching().env, tokens.admin)).status, name).toBe(200);
       expect(await checks(), name).toStrictEqual([{ challenge: null, challenge_expires_at: null, checked_until: null }]);
       expect(points.at(-1), name).toMatchObject({ indexes: ['admin'], blobs: ['refused', '403'] });
       // そのあとの、正しい答えも、通らない（挑戦の値を、使い切った）。
@@ -422,9 +457,11 @@ describe('パスキーの確かめ（/api/admin/passkey/…・/api/admin/leave�
     const begun = await post('/api/admin/passkey/challenge', env, tokens.admin, undefined, bare);
     expect(begun.status).toBe(200);
     const { challenge, rpId } = (await begun.json()) as Challenge;
-    expect((await post('/api/admin/passkey/verify', env, tokens.admin, await made.one.answer({ challenge, origin: HERE, rpId }))).status).toBe(200);
-    expect((await get('/api/admin/members', env, tokens.admin)).status).toBe(200);
-    expect((await post('/api/admin/leave', env, tokens.admin, undefined, bare)).status).toBe(200);
+    const passed = await post('/api/admin/passkey/verify', env, tokens.admin, await made.one.answer({ challenge, origin: HERE, rpId }));
+    expect(passed.status).toBe(200);
+    const fresh = handedToken(passed);
+    expect((await get('/api/admin/members', env, fresh)).status).toBe(200);
+    expect((await post('/api/admin/leave', env, fresh, undefined, bare)).status).toBe(200);
     expect(await checks()).toStrictEqual([]);
     // Discord でのログインを始める道は、本文が要る（道具は、鍵を出さないときも、空の入れ物を、本文の種類を付けて送る）。
     expect((await post('/api/login/discord', env, null, undefined, bare)).status).toBe(400);
@@ -808,13 +845,13 @@ describe('入口から、通しで（Discord でのログイン → 申請 → �
       const cookie = done.headers.getSetCookie().find((one) => one.startsWith(`${SESSION_COOKIE}=`)) ?? '';
       return (cookie.split(';')[0] ?? '').slice(SESSION_COOKIE.length + 1);
     };
-    const owner = await signIn({ id: ADMIN_ID, username: 'the.owner', discriminator: '0' });
+    const arrived = await signIn({ id: ADMIN_ID, username: 'the.owner', discriminator: '0' });
     const guest = await signIn({ id: '300000000000000007', username: 'guest.seven', discriminator: '0' });
-    const me = (await (await get('/api/session', env, owner)).json()) as { id: string; admitted: boolean };
+    const me = (await (await get('/api/session', env, arrived)).json()) as { id: string; admitted: boolean };
     expect(me.admitted).toBe(false);
     // ほかの人は、管理者でない。
     expect(await (await post('/api/admin/passkey/challenge', env, guest)).json()).toStrictEqual({ error: 'not-admin' });
-    await check(env, owner);
+    const owner = await check(env, arrived);
     const listed = (await (await get('/api/admin/applications', env, owner)).json()) as { applications: { accountId: string; discordId: string; discordName: string }[]; total: number };
     expect(listed.total).toBe(2);
     expect(listed.applications.map((one) => [one.discordId, one.discordName])).toStrictEqual([

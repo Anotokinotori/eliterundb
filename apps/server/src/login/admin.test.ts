@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, expectTypeOf, test } from 'vitest';
 import { migrate, type SharedDb } from '../shared/db.ts';
-import { type Admin, ADMIN_CHALLENGE_MS, ADMIN_CHECK_MS, type AdminLogin, adminOf, adminState, beginCheck, endCheck, finishCheck, isChecked } from './admin.ts';
+import { type Admin, ADMIN_CHALLENGE_MS, ADMIN_CHECK_MS, type AdminLogin, adminOf, adminState, beginCheck, endCheck, finishCheck, isChecked, PASSED_LOGIN_MS, type PassedCheck } from './admin.ts';
 import { type FakeAuthenticator, fakeAuthenticator } from './fake-authenticator.ts';
 import { type AdminSession, endSession, isVerified, readAdminSession, readSession, SESSION_MS, startSession } from './session.ts';
 
@@ -35,6 +35,21 @@ beforeEach(async () => {
 });
 
 const settings = () => ({ ADMIN_DISCORD_ID: ADMIN_ID, ADMIN_PASSKEYS: `${made.one.setting}\n${made.two.setting}` });
+
+type LoginRow = { token_hash: string; account_id: string; epoch: string; created_at: number; expires_at: number };
+const logins = async () => (await db.prepare(`SELECT token_hash, account_id, epoch, created_at, expires_at FROM sessions ORDER BY account_id, expires_at, token_hash`).all<LoginRow>()).results;
+/** そのログインの立場（ログインしていなければ、`signed-out`）。 */
+async function standingAt(token: string, now: number): Promise<string> {
+  const seen = await readAdminSession(db, token, EPOCH, now);
+  return seen === null ? 'signed-out' : adminOf(settings(), seen, now).standing;
+}
+/** パスキーの確かめを、最後まで通す（`now` に始めて、その 1 秒あとに、終わらせる）。 */
+async function pass(token: string, now: number): Promise<PassedCheck> {
+  const challenge = await beginCheck(db, await adminNow(now, token), now);
+  const passed = await finishCheck(db, await adminNow(now + 1000, token), await made.one.answer({ challenge, ...HERE }), HERE, now + 1000);
+  if (passed === null) throw new Error('not passed');
+  return passed;
+}
 
 /** 今の、管理者のログイン（入口が、道に渡すもの）。 */
 async function adminNow(now: number, token: string = tokens.admin): Promise<AdminLogin> {
@@ -251,13 +266,16 @@ describe('管理の確かめ（beginCheck・finishCheck・endCheck）', () => {
   test('設定にあるパスキーの、どれで答えても、確かめが付く（期限は、確かめてから 30 分）。挑戦の値は、消える', async () => {
     for (const one of [made.one, made.two]) {
       await db.prepare(`DELETE FROM admin_checks`).run();
-      const challenge = await beginCheck(db, await adminNow(NOW), NOW);
-      const admin = await adminNow(NOW + 1000);
+      const login = await startSession(db, 'acc-admin', EPOCH, NOW);
+      const challenge = await beginCheck(db, await adminNow(NOW, login), NOW);
+      const admin = await adminNow(NOW + 1000, login);
       expect(admin.challenge).toBe(challenge);
-      const until = await finishCheck(db, admin, await one.answer({ challenge, ...HERE }), HERE, NOW + 1000);
+      const passed = await finishCheck(db, admin, await one.answer({ challenge, ...HERE }), HERE, NOW + 1000);
+      if (passed === null) throw new Error('not passed');
+      const { until, token } = passed;
       expect(until, one.passkey.alg).toBe(NOW + 1000 + ADMIN_CHECK_MS);
-      expect(await checks(), one.passkey.alg).toStrictEqual([{ session: admin.session, challenge: null, challenge_expires_at: null, checked_until: until }]);
-      const seen = await readAdminSession(db, tokens.admin, EPOCH, NOW + 2000);
+      expect(await checks(), one.passkey.alg).toStrictEqual([{ session: (await adminNow(NOW + 1000, token)).session, challenge: null, challenge_expires_at: null, checked_until: until }]);
+      const seen = await readAdminSession(db, token, EPOCH, NOW + 2000);
       if (seen === null) throw new Error('signed out');
       expect(adminOf(settings(), seen, NOW + 2000).standing).toBe('checked');
       // 期限まで。延びない。
@@ -265,6 +283,76 @@ describe('管理の確かめ（beginCheck・finishCheck・endCheck）', () => {
       expect(adminOf(settings(), seen, NOW + 1000 + ADMIN_CHECK_MS).standing).toBe('login');
     }
   });
+
+  test('確かめが付くのは、新しい合言葉のログインだけ。アカウント・代・作った時刻・切れる時刻は、前のログインのまま。前の合言葉のログインは、確かめの無いまま、PASSED_LOGIN_MS だけ残って、切れる', async () => {
+    const [before] = (await logins()).filter((row) => row.account_id === 'acc-admin');
+    const passed = await pass(tokens.admin, NOW + 5000);
+    expect(PASSED_LOGIN_MS).toBe(60_000);
+    expect(passed.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(passed.token).not.toBe(tokens.admin);
+    expect(passed.expiresAt).toBe(NOW + SESSION_MS);
+    const { session } = await adminNow(NOW + 6000, passed.token);
+    expect((await logins()).filter((row) => row.account_id === 'acc-admin')).toStrictEqual([
+      { ...before, expires_at: NOW + 6000 + PASSED_LOGIN_MS },
+      { ...before, token_hash: session },
+    ]);
+    // 合言葉そのものは、共有のデータに、入っていない。
+    expect(JSON.stringify([await logins(), await checks()])).not.toContain(passed.token);
+    // 前の合言葉は、ログインとしてだけ、残る。
+    const end = NOW + 6000 + PASSED_LOGIN_MS;
+    expect(await standingAt(passed.token, NOW + 6000)).toBe('checked');
+    expect(await standingAt(tokens.admin, NOW + 6000)).toBe('login');
+    expect(await standingAt(tokens.admin, end - 1)).toBe('login');
+    expect(await standingAt(tokens.admin, end)).toBe('signed-out');
+    expect(await standingAt(passed.token, end)).toBe('checked');
+    // 新しい合言葉のログインも、前と同じ時刻に、切れる（確かめを通しても、延びない）。
+    expect(await standingAt(passed.token, NOW + SESSION_MS - 1)).toBe('login');
+    expect(await standingAt(passed.token, NOW + SESSION_MS)).toBe('signed-out');
+    // ログアウトは、新しい合言葉で効く。
+    await endSession(db, passed.token);
+    expect(await standingAt(passed.token, NOW + 6000)).toBe('signed-out');
+    expect(await checks()).toStrictEqual([]);
+  }, D1_HEAVY_MS);
+
+  test('もうすぐ切れるログインで確かめても、切れる時刻は、延びない（新しい合言葉も・前の合言葉も）', async () => {
+    await db.prepare(`UPDATE sessions SET expires_at = ? WHERE account_id = 'acc-admin'`).bind(NOW + 10_000).run();
+    const passed = await pass(tokens.admin, NOW);
+    expect(passed.expiresAt).toBe(NOW + 10_000);
+    expect((await logins()).filter((row) => row.account_id === 'acc-admin').map((row) => row.expires_at)).toStrictEqual([NOW + 10_000, NOW + 10_000]);
+  });
+
+  test('確かめが効いているあいだに、もう1度確かめると、確かめは、いちばん新しい合言葉にだけ、残る。切れた前のログインの行は、確かめるときに、消える（その人の分だけ）', async () => {
+    const first = await pass(tokens.admin, NOW);
+    const second = await pass(first.token, NOW + 5 * 60_000);
+    expect(second.expiresAt).toBe(NOW + SESSION_MS);
+    const at = NOW + 5 * 60_000 + 1000;
+    expect(await standingAt(second.token, at)).toBe('checked');
+    expect(await standingAt(first.token, at)).toBe('login');
+    expect(await checks()).toHaveLength(1);
+    // 1つめの確かめで残った、切れた行は、もう無い。2つめで残った行は、まだ、切れていない。
+    expect(await standingAt(tokens.admin, at)).toBe('signed-out');
+    expect((await logins()).filter((row) => row.account_id === 'acc-admin')).toHaveLength(2);
+    // ほかの人の、切れた行は、残る。
+    await db.prepare(`UPDATE sessions SET expires_at = ? WHERE account_id = 'acc-other'`).bind(NOW).run();
+    await pass(second.token, NOW + 10 * 60_000);
+    expect((await logins()).map((row) => row.account_id)).toStrictEqual(['acc-admin', 'acc-admin', 'acc-other']);
+  }, D1_HEAVY_MS);
+
+  test('通らなかった確かめは、ログインの行を、足さない・変えない（合わない答え・切れた挑戦の値・使った答え）', async () => {
+    const before = await logins();
+    const wrong = await beginCheck(db, await adminNow(NOW), NOW);
+    expect(await finishCheck(db, await adminNow(NOW + 1), await made.one.answer({ challenge: wrong, ...HERE, origin: 'https://evil.example' }), HERE, NOW + 1)).toBeNull();
+    const late = await beginCheck(db, await adminNow(NOW + 2), NOW + 2);
+    const admin = await adminNow(NOW + 3);
+    expect(await finishCheck(db, admin, await made.one.answer({ challenge: late, ...HERE }), HERE, NOW + 2 + ADMIN_CHALLENGE_MS)).toBeNull();
+    expect(await logins()).toStrictEqual(before);
+    const passed = await pass(tokens.admin, NOW + 1000);
+    const after = await logins();
+    // 使った値を読んだままの要求（答えは、正しい）。
+    expect(await finishCheck(db, { ...admin, challenge: late }, await made.one.answer({ challenge: late, ...HERE }), HERE, NOW + 3000)).toBeNull();
+    expect(await logins()).toStrictEqual(after);
+    expect(await standingAt(passed.token, NOW + 3000)).toBe('checked');
+  }, D1_HEAVY_MS);
 
   test('同じ答えは、2回、使えない（1つの挑戦の値で、通るのは、1回まで）', async () => {
     const challenge = await beginCheck(db, await adminNow(NOW), NOW);
@@ -285,7 +373,10 @@ describe('管理の確かめ（beginCheck・finishCheck・endCheck）', () => {
     const admin = await adminNow(NOW + 1);
     const answer = await made.one.answer({ challenge, ...HERE });
     const got = await Promise.all(Array.from({ length: 6 }, (_, i) => finishCheck(db, admin, answer, HERE, NOW + 10 + i)));
-    expect(got.filter((until) => until !== null)).toHaveLength(1);
+    expect(got.filter((passed) => passed !== null)).toHaveLength(1);
+    // 新しい合言葉の行も、1つだけ。
+    expect((await logins()).filter((row) => row.account_id === 'acc-admin')).toHaveLength(2);
+    expect(await checks()).toHaveLength(1);
   }, D1_HEAVY_MS);
 
   test('合わない答えでも、挑戦の値は、消える（そのあとの、正しい答えも、通らない）。確かめは、付かない', async () => {
@@ -307,16 +398,15 @@ describe('管理の確かめ（beginCheck・finishCheck・endCheck）', () => {
     expect(await finishCheck(db, before, await made.one.answer({ challenge: old, ...HERE, origin: 'https://evil.example' }), HERE, NOW + 2)).toBeNull();
     expect(await checks()).toStrictEqual([{ session: before.session, challenge: fresh, challenge_expires_at: NOW + 1 + ADMIN_CHALLENGE_MS, checked_until: null }]);
     // 始め直した値への、正しい答えは、通る。
-    expect(await finishCheck(db, await adminNow(NOW + 3), await made.one.answer({ challenge: fresh, ...HERE }), HERE, NOW + 3)).toBe(NOW + 3 + ADMIN_CHECK_MS);
+    expect((await finishCheck(db, await adminNow(NOW + 3), await made.one.answer({ challenge: fresh, ...HERE }), HERE, NOW + 3))?.until).toBe(NOW + 3 + ADMIN_CHECK_MS);
   });
 
   test('合わない答えは、前に付いた確かめを、消さない', async () => {
-    const first = await beginCheck(db, await adminNow(NOW), NOW);
-    const until = await finishCheck(db, await adminNow(NOW + 1), await made.one.answer({ challenge: first, ...HERE }), HERE, NOW + 1);
-    const second = await beginCheck(db, await adminNow(NOW + 2), NOW + 2);
-    expect((await checks())[0]).toMatchObject({ challenge: second, checked_until: until });
-    expect(await finishCheck(db, await adminNow(NOW + 3), await made.one.answer({ challenge: second, ...HERE, rpId: 'evil.example' }), HERE, NOW + 3)).toBeNull();
-    expect(await checks()).toStrictEqual([{ session: (await adminNow(NOW + 4)).session, challenge: null, challenge_expires_at: null, checked_until: until }]);
+    const { token, until } = await pass(tokens.admin, NOW);
+    const second = await beginCheck(db, await adminNow(NOW + 1002, token), NOW + 1002);
+    expect(await checks()).toStrictEqual([{ session: (await adminNow(NOW + 1002, token)).session, challenge: second, challenge_expires_at: NOW + 1002 + ADMIN_CHALLENGE_MS, checked_until: until }]);
+    expect(await finishCheck(db, await adminNow(NOW + 1003, token), await made.one.answer({ challenge: second, ...HERE, rpId: 'evil.example' }), HERE, NOW + 1003)).toBeNull();
+    expect(await checks()).toStrictEqual([{ session: (await adminNow(NOW + 1004, token)).session, challenge: null, challenge_expires_at: null, checked_until: until }]);
   });
 
   test('挑戦の値が、無い・切れた・始め直して替わったときは、通らない（答えが、正しくても）', async () => {
@@ -359,20 +449,18 @@ describe('管理の確かめ（beginCheck・finishCheck・endCheck）', () => {
   });
 
   test('やめると、このログインの確かめだけが、消える。ログアウト・アカウントを消したときも、消える', async () => {
-    const second = await startSession(db, 'acc-admin', EPOCH, NOW);
-    for (const token of [tokens.admin, second]) {
-      const challenge = await beginCheck(db, await adminNow(NOW, token), NOW);
-      expect(await finishCheck(db, await adminNow(NOW + 1, token), await made.one.answer({ challenge, ...HERE }), HERE, NOW + 1)).not.toBeNull();
-    }
+    const { token: first } = await pass(tokens.admin, NOW);
+    const { token: second } = await pass(await startSession(db, 'acc-admin', EPOCH, NOW), NOW);
     expect(await checks()).toHaveLength(2);
-    await endCheck(db, await adminNow(NOW + 2));
-    expect((await checks()).map((row) => row.session)).toStrictEqual([(await adminNow(NOW + 2, second)).session]);
-    // 無くても、落ちない。
-    await endCheck(db, await adminNow(NOW + 2));
+    await endCheck(db, await adminNow(NOW + 2000, first));
+    expect((await checks()).map((row) => row.session)).toStrictEqual([(await adminNow(NOW + 2000, second)).session]);
+    // やめても、ログインは、そのまま。無くても、落ちない。
+    expect(await standingAt(first, NOW + 2000)).toBe('login');
+    await endCheck(db, await adminNow(NOW + 2000, first));
     // ログアウトすると、行ごと、消える。
     await endSession(db, second);
     expect(await checks()).toStrictEqual([]);
-    const challenge = await beginCheck(db, await adminNow(NOW + 3), NOW + 3);
+    const challenge = await beginCheck(db, await adminNow(NOW + 3000, first), NOW + 3000);
     expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
     await db.prepare(`DELETE FROM accounts WHERE id = 'acc-admin'`).run();
     expect(await checks()).toStrictEqual([]);

@@ -1,4 +1,4 @@
-import { API_FEATURES, readReply, REFUSALS } from '@eliterundb/api-contract';
+import { ACCOUNT_HEADER, API_FEATURES, readReply, REFUSALS } from '@eliterundb/api-contract';
 import { edit, FIRST_TIMES_ID, incoming, type MemoryDevice, newDeviceMeta, newMemoryDevice, outgoing, requestOf, SYNC_KINDS, type SyncRequest, type SyncResponse, syncResponseSchema } from '@eliterundb/sync';
 import { createExecutionContext, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { env as workerEnv } from 'cloudflare:workers';
@@ -727,6 +727,17 @@ describe('入口の確かめ（通すのは、関所の中に入った人だけ�
         expect(points, name).toStrictEqual([{ indexes: ['sync'], blobs: ['refused', String(status)], doubles: [0] }]);
       }
     }
+  });
+
+  test('ほかのアカウントのつもりで送った要求：どの道も、403 と other-account（入れ物を、引かない）。一覧も、予約も、変わらない。そのアカウントのつもりなら、通る', async () => {
+    const { env, asked } = watching();
+    expect(await okOf(await post(env, tokens.two, LINK, { device: 'device-1' }))).toStrictEqual({ linked: true, erasing: false });
+    const before = await okOf(await get(env, tokens.two, LIST));
+    asked.length = 0;
+    for (const route of ROUTES) await expectRefused(await ask(env, tokens.two, route, { ...OWN, [ACCOUNT_HEADER]: ids.one }), 'other-account', route.join(' '));
+    expect(asked).toStrictEqual([]);
+    expect(await okOf(await get(env, tokens.two, LIST))).toStrictEqual(before);
+    for (const route of ROUTES) expect((await ask(env, tokens.two, route, { ...OWN, [ACCOUNT_HEADER]: ids.two })).status, route.join(' ')).toBe(200);
   });
 
   test('つなぐ・外す・写しを消す予約を置く・取り消す：ほかの出どころから・送り元を言わない POST は、cross-origin（共有のデータを、読まない。入れ物を、引かない）。一覧も、予約も、変わらない', async () => {

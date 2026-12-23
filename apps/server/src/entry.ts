@@ -13,9 +13,12 @@
 //   落ちたときの断りを返す（通さない。SEC-DEC-0014 の8）。
 //   管理の道（`admin-login`・`admin`。DK-0072）では、同じ1回の読みで、管理者かどうかと、パスキーの確かめも読み、
 //   管理者として通した印（`c.var.admin`）も、道に渡す。
+// - どのアカウントのつもりで送ったかが、要求に書いてあれば（@eliterundb/api-contract の account.ts）、今のログインと比べ、違えば、断る
+//   （`other-account`。道の中身は、走らない）。書いてなければ、比べない。だれの要求かは、いつも、ログインが決める（書いた値では、変わらない）。
+//   ログインを読まない道では、見ない。
 // - 続けて送られる要求の上限（limit.ts。DK-0096）を越えた人の要求を、断る。数えるのは、ログインと入室の確かめを通った人の要求だけ
 //   （ログインを読まない道・ログインしていない人の要求は、数えない）。`open` を名乗った道と、`unlimited` を名乗った道は、数えず、断らない。
-//   見る順は、止める切り替え → 送り元 → ログインと入室 → 続けて送られる要求の上限。
+//   見る順は、止める切り替え → 送り元 → ログインと入室 → どのアカウントのつもりか → 続けて送られる要求の上限。
 // - 読むだけの方法（GET・HEAD）の道は、何も変えない（変える道を、読むだけの方法で作らない）。
 //   読むだけの方法は、送り元を言わない要求（前のブラウザ・ブラウザでない道具・本人がアドレスを開いた）も、通すため。
 //   別なのは、4つ。
@@ -35,7 +38,7 @@
 //     （始めたブラウザだけが持つ値と、突き合わせる。login/sign-in.ts）。
 //   管理者が、相手の入れ物を起こす道（DK-0080）は、見るだけの道（つないだ端末の一覧）も、POST にしてある（入れ物の2つの例外と
 //   同じことを、相手の入れ物が書くので、読むだけの方法の道に、しない）。復元の「見る」（DK-0092）も、入れ物を起こすので、POST。
-import { type ApiFeature, ENTRANCE, type EntranceMode, REFUSALS } from '@eliterundb/api-contract';
+import { ACCOUNT_HEADER, type ApiFeature, ENTRANCE, type EntranceMode, REFUSALS } from '@eliterundb/api-contract';
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { type HaltBindings, haltedAs, haltOf, type Open } from './halt.ts';
@@ -156,6 +159,12 @@ export function entryFor(mode: EntranceMode) {
             result = 'refused';
             status = REFUSALS[refused];
             return refusal(refused);
+          }
+          const meant = c.req.header(ACCOUNT_HEADER);
+          if (meant !== undefined && meant !== account?.id) {
+            result = 'refused';
+            status = REFUSALS['other-account'];
+            return refusal('other-account');
           }
           if (account !== null && declared.open === undefined && declared.unlimited !== true && (await overLimit(c.env, account.id, readsOnly(c.req.method)))) {
             result = 'refused';

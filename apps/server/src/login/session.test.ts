@@ -12,9 +12,10 @@ const NOW = 1_800_000_000_000;
 /** 形の合った、作り物の合言葉（1字を、43 回）。 */
 const fake = (letter: string) => letter.repeat(43);
 
-/** 半角の空白とタブのほかの、空白の字：名前を挙げる4つと、JS の trim が落とす、残りの全部。 */
+/** 半角の空白とタブのほかの、空白の字：名前を挙げる4つと、JS の trim が落とす、残りの全部と、trim も落とさない、目に見えない字3つ。 */
 const NAMED_SPACES = ['\u2000', '\u00a0', '\u3000', '\ufeff'];
-const OTHER_SPACES = [...new Set([...NAMED_SPACES, ...Array.from({ length: 0x1_0000 }, (_, code) => String.fromCharCode(code)).filter((letter) => letter !== ' ' && letter !== '\t' && letter.trim() === '')])];
+const UNSEEN = ['\u0085', '\u200b', '\u2060'];
+const OTHER_SPACES = [...new Set([...NAMED_SPACES, ...UNSEEN, ...Array.from({ length: 0x1_0000 }, (_, code) => String.fromCharCode(code)).filter((letter) => letter !== ' ' && letter !== '\t' && letter.trim() === '')])];
 /** 目に見えない字を、落ちたときの文に出す形。 */
 const shown = (text: string) => JSON.stringify(text).replace(/[^ -~]/g, (letter) => `U+${letter.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
@@ -64,7 +65,7 @@ describe('バイトの並びを、URL に使える base64 で書く（base64url�
 });
 
 describe('クッキーを、名前で読む（cookieOf）', () => {
-  test('その名前の値を、そのまま返す（前後の空白は、落とす。値の中の = は、残す。空の値は、空）', () => {
+  test('その名前の値を、そのまま返す（前後の、半角の空白とタブは、落とす。値の中の = は、残す。空の値は、空）', () => {
     expect(cookieOf('a=1', 'a')).toBe('1');
     expect(cookieOf('a=1; b=2; c=3', 'b')).toBe('2');
     expect(cookieOf(' a = 1 ;b=2', 'a')).toBe('1');
@@ -79,7 +80,7 @@ describe('クッキーを、名前で読む（cookieOf）', () => {
 
   test('名前の前後から落とすのは、半角の空白とタブだけ。ほかの空白の字が付いた名前は、別の名前', () => {
     for (const header of ['a=1', ' a=1', 'a =1', '\ta=1', 'a\t=1', ' \t a \t =1', 'b=2;\t a=1']) expect(cookieOf(header, 'a'), shown(header)).toBe('1');
-    expect(OTHER_SPACES.length).toBeGreaterThan(NAMED_SPACES.length);
+    expect(OTHER_SPACES.length).toBeGreaterThan(NAMED_SPACES.length + UNSEEN.length);
     for (const letter of OTHER_SPACES) {
       for (const name of [`${letter}a`, `a${letter}`, ` ${letter}a`, `${letter} a`, `a ${letter}`, `a${letter} `, `${letter}a${letter}`]) {
         expect(cookieOf(`${name}=1`, 'a'), shown(name)).toBeNull();
@@ -220,6 +221,10 @@ describe('クッキーの書き方', () => {
     expect(SESSION_COOKIE).toBe('__Host-session');
     expect(SESSION_MS).toBe(90 * 24 * 60 * 60 * 1000);
     expect(sessionCookie(fake('a'))).toBe(`__Host-session=${fake('a')}; Max-Age=7776000; Path=/; Secure; HttpOnly; SameSite=Strict`);
+    // 残りの長さを渡せば、その秒数（切り捨て。もう切れていれば、0）。
+    expect(sessionCookie(fake('a'), 61_999)).toBe(`__Host-session=${fake('a')}; Max-Age=61; Path=/; Secure; HttpOnly; SameSite=Strict`);
+    expect(sessionCookie(fake('a'), 999)).toContain('; Max-Age=0; ');
+    expect(sessionCookie(fake('a'), -5000)).toContain('; Max-Age=0; ');
   });
 
   test('消すとき：同じ名前・同じ決まりで、値を空にして、すぐ切らす', () => {
