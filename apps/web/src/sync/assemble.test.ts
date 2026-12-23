@@ -139,7 +139,7 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     expect(erase.mock.calls).toEqual([['route', 'none', clock.now()]]);
   });
 
-  it('つながった（online）・画面に出た（visibilitychange で、visible）を、つなぎ・ゲームの中のものの表・出してよいか・地図の wake に、つないである。裏に回った知らせでは、呼ばない', async () => {
+  it('つながった（online）・画面に出た（visibilitychange で、visible）を、つなぎ・ゲームの中のものの表・出してよいか・画像・地図の wake に、つないである。裏に回った知らせでは、呼ばない', async () => {
     const { cloud, tab, advance } = bench();
     const { device, page, frame } = tab();
     expect(await device.sync.connect()).toEqual({ type: 'linked' });
@@ -147,6 +147,7 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     const wake = vi.spyOn(device.sync, 'wake');
     const stale = vi.spyOn(device.catalog, 'wake');
     const shut = vi.spyOn(device.materials, 'wake');
+    const pictures = vi.spyOn(device.pictures, 'wake');
     const maps = vi.spyOn(device.maps, 'wake');
     frame.dispatchEvent(new Event('online'));
     expect(wake).toHaveBeenCalledTimes(1);
@@ -158,6 +159,7 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     expect(wake).toHaveBeenCalledTimes(2);
     expect(stale).toHaveBeenCalledTimes(2);
     expect(shut).toHaveBeenCalledTimes(2);
+    expect(pictures).toHaveBeenCalledTimes(2);
     expect(maps).toHaveBeenCalledTimes(2);
     wake.mockRestore();
 
@@ -218,7 +220,7 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     await device.maps.open();
     expect([mapAsked[0], device.maps.shown().state]).toEqual(['https://mapdata.some-name.workers.dev/maps.json', 'offline']);
     await device.materials.open();
-    expect([asked, srcOf(device), device.maps.shown().state, [...kept.keys()].sort(), cloud.calls]).toEqual([1, '', 'stopped', ['eliterundb:map', 'eliterundb:map-list', 'eliterundb:pictures'], []]);
+    expect([asked, srcOf(device), device.maps.shown().state, [...kept.keys()].sort(), cloud.calls]).toEqual([1, '', 'stopped', ['eliterundb:map', 'eliterundb:map-list', 'eliterundb:picture-list', 'eliterundb:pictures'], []]);
     // 裏に回っているあいだは、聞かない（渡した画面で見る）。
     page.visibilityState = 'hidden';
     await advance(DAY);
@@ -228,7 +230,9 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     await advance();
     expect(asked).toBe(2);
     // 閉じると、次に聞く予定も、消える。
+    const shut = vi.spyOn(device.pictures, 'close');
     device.close();
+    expect(shut).toHaveBeenCalledTimes(1);
     page.dispatchEvent(new Event('visibilitychange'));
     await advance(DAY);
     expect(asked).toBe(2);

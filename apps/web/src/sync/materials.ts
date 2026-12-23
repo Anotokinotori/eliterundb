@@ -112,11 +112,14 @@ export class Materials {
   }
 
   #set(now: Partial<Readonly<Record<Material, boolean>>>): void {
+    // 止めている、と聞くたびに、覚え直す：このタブの見方が変わらなくても、そのあいだに、戻ったのを見たほかのタブが、覚えを消していることが
+    // ある。出してよい、と聞いて消すのは、止まったと見ていたタブだけ（知らなかったタブが消すと、ほかのタブの覚えが無くなる）。
+    for (const material of MATERIALS) if (now[material] === false) this.#note(material).set(true);
     const changed = MATERIALS.filter((material) => (now[material] ?? this.#on[material]) !== this.#on[material]);
     if (changed.length === 0) return;
     for (const material of changed) {
       this.#on[material] = !this.#on[material];
-      this.#note(material).set(!this.#on[material]);
+      if (this.#on[material]) this.#note(material).set(false);
     }
     for (const heard of this.#heard) {
       // 聞き手の誤りで、ほかの聞き手を、止めない。

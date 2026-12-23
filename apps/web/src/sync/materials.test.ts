@@ -122,6 +122,26 @@ describe('出してよいか', () => {
     }
   });
 
+  it('止まっている、と聞くたびに、覚え直す（戻ったのを見たほかのタブが、消していても）。止まっているのを知らないタブが、出してよいと聞いても、ほかのタブの覚えは、消えない', async () => {
+    const { server, clock, tab, memory } = bench();
+    const [slow, quick, unaware] = [tab(), tab(), tab()];
+    await unaware.open();
+    server.answer = stopped('pictures', 'map');
+    for (const one of [slow, quick]) await one.open();
+    // 戻ったのを見たのは、quick だけ。
+    server.answer = stopped();
+    clock.set(START + MATERIALS_GAP_MS);
+    await quick.wake();
+    expect([both(slow), both(quick), memory?.kept.size]).toStrictEqual([[false, false], [true, true], 0]);
+    // また止めた。slow の見方は、止まったまま、変わらない。
+    server.answer = stopped('pictures', 'map');
+    await slow.wake();
+    expect(both(tab())).toStrictEqual([false, false]);
+    server.answer = stopped();
+    await unaware.wake();
+    expect([both(unaware), both(tab())]).toStrictEqual([[true, true], [false, false]]);
+  });
+
   it('聞けなかったとき（つながらない・落ちた・おかしな答え）は、前のまま。次に戻ったとき、間を置かずに、聞き直す', async () => {
     const answers: readonly (() => Response | Promise<Response>)[] = [
       () => Promise.reject(new TypeError('Failed to fetch')),

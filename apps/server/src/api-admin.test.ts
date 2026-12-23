@@ -152,6 +152,8 @@ const OPERATION_ROUTES: readonly (readonly [string, string, unknown])[] = [
   ['POST', '/api/admin/catalog/cost', { kind: 'character', key: '10000089', cost: 'standard5' }],
   ['GET', '/api/admin/catalog/picture?kind=weapon&key=11999', undefined],
   ['POST', '/api/admin/catalog/check', undefined],
+  ['GET', '/api/admin/map/kinds', undefined],
+  ['POST', '/api/admin/map/kinds', { stamp: '0'.repeat(16), classes: {} }],
   ['GET', '/api/admin/log', undefined],
   ['POST', '/api/admin/recovery/look', {}],
   ['POST', '/api/admin/recovery/prepare', { to: 1 }],

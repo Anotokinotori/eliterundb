@@ -12,6 +12,7 @@ import { restoreBackup } from '../recovery/restore.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { grant, invite, refuse, revoke, uninvite } from './admission.ts';
 import { approveFound, declineFound, setCost, withdrawEntry } from './catalog.ts';
+import { decideKinds, reviewKinds } from './enemyKinds.ts';
 import { eraseCopyOf, holdSyncOf, keepCopyOf, releaseSyncOf, rewindCopyOf, unlinkDeviceOf } from './copies.ts';
 import { ADMIN_ACTIONS, forgetNumbers, LIST_MAX, listLog, LOG_NUMBER_KEEP_MS } from './log.ts';
 import { lift, signOut, suspend } from './measures.ts';
@@ -47,8 +48,8 @@ beforeEach(async () => {
   await db.prepare(`DELETE FROM admin_log`).run();
 });
 
-test('履歴に残す操作の名前は、21（足したら、ここで見える。前からある名前は、変えない）', () => {
-  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost']);
+test('履歴に残す操作の名前は、22（足したら、ここで見える。前からある名前は、変えない）', () => {
+  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds']);
 });
 
 describe('入室の操作（DK-0073）が、履歴に入れる行', () => {
@@ -154,10 +155,15 @@ describe('履歴を読む（listLog）', () => {
     await approveFound(db, BY, character, NOW, 'limited5', NOW + 21);
     await setCost(db, BY, character, 'standard5', NOW + 22);
     await withdrawEntry(db, BY, character, NOW + 23);
+    // 地図の敵の種類の分類（DK-0116）。相手は、決めた中身の行の番号。
+    await db.prepare(`DELETE FROM enemy_kind_sets`).run();
+    const { stamp, items } = await reviewKinds(db, BY);
+    expect(await decideKinds(db, BY, stamp, Object.fromEntries(items.map(({ id, proposed }) => [id, proposed])), NOW + 24)).toBe(true);
     const listed = await listLog(db, BY);
-    expect(listed.total).toBe(21);
+    expect(listed.total).toBe(22);
     expect(listed.entries.map((entry) => entry.id)).toStrictEqual(listed.entries.map((entry) => entry.id).sort((a, b) => b - a));
     expect(listed.entries.map(({ id: _id, ...rest }) => rest)).toStrictEqual([
+      { at: NOW + 24, actor: 'acc-admin', action: 'map-kinds', accountId: null, discordId: null, endsAt: null, subject: '1' },
       { at: NOW + 23, actor: 'acc-admin', action: 'catalog-withdraw', accountId: null, discordId: null, endsAt: null, subject: 'character:10000999' },
       { at: NOW + 22, actor: 'acc-admin', action: 'catalog-cost', accountId: null, discordId: null, endsAt: null, subject: 'character:10000999:standard5' },
       { at: NOW + 21, actor: 'acc-admin', action: 'catalog-approve', accountId: null, discordId: null, endsAt: null, subject: 'character:10000999:limited5' },

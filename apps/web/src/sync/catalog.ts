@@ -5,9 +5,10 @@
 // - 取りに行くのは、覚えが `CATALOG_STALE_MS` より古いとき（`open`・`wake`）と、表に無い名前や、違う版に会ったとき（`seek`）。
 //   どちらも、前に取りに行ってから `CATALOG_GAP_MS` のあいだは、行かない（表に無い名前が、いくつ並んでも、要求は1つ）。
 //   前のが、届かずに終わったあと（サーバーの不調も、ここに入る。`ask` の `offline`）の `wake` だけは、間を置かない（つながったことは、1度しか知らされない）。
+// - 画像の配信が、止まっていて戻ったとき（`renew`。pictures.ts）は、覚えが新しくても、間も見ずに、取り直す。
 // - 同期を選んでいない人も、使う（本人のデータは、送らない）。
 // - 覚えるのは、サーバーが答えたままの行。読めない行（この画面の知らない形）は、引くときに飛ばすので、画面が新しくなれば、読める。
-import { type Catalog, catalogEntrySchema, catalogOf } from '@eliterundb/domain';
+import { type Catalog, catalogEntrySchema, catalogOf, catalogVersionOf } from '@eliterundb/domain';
 import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';
 import { ask } from '../api/ask.ts';
 import type { ApiClient } from '../api/client.ts';
@@ -75,6 +76,22 @@ export class CatalogShelf {
   /** 表に無い名前か、持っている版と違う版（サーバーの計算した答えに添えたもの）に会った。覚えが古くなくても、取りに行く。 */
   readonly seek = (): Promise<void> => this.#queue(CATALOG_GAP_MS);
 
+  /**
+   * 覚えの古さも、間も見ずに、取り直す（取りに行くのは、必ず、呼ばれたあと）。`same`：届いて、サーバーの表が、この画面の表と、はじめの表まで
+   * 同じ。`unkept`：同じだが、端末に、覚えられなかった（前に覚えた表が、残っているかもしれない）。`old`：届いたが、この画面のコードの持つ、
+   * はじめの表が、サーバーと違う（読み込み直せば、そろう）。`offline`：届かない・読めない。
+   */
+  readonly renew = (): Promise<'same' | 'unkept' | 'old' | 'offline'> => {
+    const renewed = this.#tail.then(async () => {
+      const got = await this.#fetch();
+      if (got === null) return 'offline';
+      const mine = await catalogVersionOf(CATALOG_BASE, got.row.entries).catch(() => null);
+      return mine !== got.row.version ? 'old' : got.kept ? 'same' : 'unkept';
+    });
+    this.#tail = renewed.then(() => undefined);
+    return renewed;
+  };
+
   /** 1つずつ、順に済ませる。`wokenAt`：`wake` を呼ばれた時刻。 */
   #queue(staleMs: number, wokenAt?: number): Promise<void> {
     this.#tail = this.#tail.then(() => this.#step(staleMs, wokenAt));
@@ -92,12 +109,15 @@ export class CatalogShelf {
 
   async #step(staleMs: number, wokenAt?: number): Promise<void> {
     if (!this.#due(staleMs, wokenAt)) return;
-    const { db, client, clock } = this.#options;
     // ほかのタブが、取り終えているかもしれない。
-    const held = await db.catalog.get(CATALOG).catch(() => undefined);
+    const held = await this.#options.db.catalog.get(CATALOG).catch(() => undefined);
     if (held !== undefined && isAnswer(held) && (this.#at === null || held.at > this.#at)) this.#show(held);
-    if (!this.#due(staleMs, wokenAt)) return;
+    if (this.#due(staleMs, wokenAt)) await this.#fetch();
+  }
 
+  /** 取りに行き、差し替えて、覚える。届かない・読めないなら、null。`kept`：端末に、覚えられたか。 */
+  async #fetch(): Promise<{ readonly row: CatalogRow; readonly kept: boolean } | null> {
+    const { db, client, clock } = this.#options;
     const at = clock.now();
     this.#tried = at;
     const flight = new AbortController();
@@ -105,11 +125,15 @@ export class CatalogShelf {
     const reply = await ask(() => client.api.catalog.$get(undefined, { init: { signal: flight.signal } })).finally(cancel);
     this.#unreached = reply.type === 'offline';
     const body: unknown = reply.type === 'ok' ? reply.body : null;
-    if (!isAnswer(body)) return;
+    if (!isAnswer(body)) return null;
     const row: CatalogRow = { name: CATALOG, at, version: body.version, entries: body.entries };
     this.#show(row);
     // 覚えられなくても、このタブでは、使える。
-    await db.catalog.put(row).catch(() => undefined);
+    const kept = await db.catalog.put(row).then(
+      () => true,
+      () => false,
+    );
+    return { row, kept };
   }
 
   /** 中身を差し替える。版が同じなら、中身も同じなので、知らせない。 */

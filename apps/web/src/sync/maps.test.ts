@@ -478,13 +478,14 @@ describe('絵', () => {
     const first = maps.picture(PATH, caller.signal);
     await settle();
     caller.abort();
-    expect([await first, await maps.picture(PATH, caller.signal), asked.length]).toStrictEqual([{ type: 'cancelled' }, { type: 'cancelled' }, 1]);
+    // やめたものは、知らせる予定に入れない。
+    expect([await first, await maps.picture(PATH, caller.signal), asked.length, clock.planned()]).toStrictEqual([{ type: 'cancelled' }, { type: 'cancelled' }, 1, []]);
     const second = maps.picture(PATH);
     await settle();
     const task = clock.due(START + MAPS_TIMEOUT_MS);
     expect(task?.at).toBe(START + MAPS_TIMEOUT_MS);
     task?.run();
-    // やめたものは、知らせる予定に入れない。届かなかったものは、入れる。
+    // 届かなかったものは、入れる。
     expect([await second, clock.planned()]).toStrictEqual([{ type: 'offline' }, [START + MAPS_GAP_MS]]);
     paths();
     network.down = true;
@@ -597,6 +598,8 @@ describe('まとめて止める', () => {
     publish(old);
     kept.index = JSON.stringify({ maps: [old] });
     await maps.open();
+    // 画像だけが、止まって、戻った（地図は、止まっていない）。
+    turn(true);
     expect(memory.kept.size).toBe(0);
     turn(false);
     network.down = true;
@@ -623,6 +626,29 @@ describe('まとめて止める', () => {
     const later = tab();
     await later.open();
     expect(later.shown()).toStrictEqual({ state: 'ready', maps: [fixed] });
+  });
+
+  it('一覧の覚えが無くても、前の画面が見た「止まっている」が残っていれば、新しい一覧が届くまで、控えのものを出さない。届く前に閉じても、続く', async () => {
+    const { network, kept, memory, publish, tab, turn } = bench();
+    const old = entryOf('2');
+    publish(old);
+    kept.index = JSON.stringify({ maps: [old] });
+    turn(false);
+    // 戻ったのを見たほかのタブが、一覧の覚えを消したあと、また止まった。その間に、開き直した。
+    memory.kept.clear();
+    const again = tab();
+    network.down = true;
+    turn(true);
+    await again.open();
+    expect([again.shown(), await again.warps(old), [...memory.kept.keys()]]).toStrictEqual([{ state: 'offline' }, { type: 'offline' }, ['eliterundb:map-list']]);
+    const later = tab();
+    await later.open();
+    expect(later.shown()).toStrictEqual({ state: 'offline' });
+    const fixed = entryOf('9');
+    publish(fixed);
+    network.down = false;
+    await later.wake();
+    expect([later.shown(), memory.kept.size]).toStrictEqual([{ state: 'ready', maps: [fixed] }, 0]);
   });
 
   it('止まっているのを知らないタブが、前の一覧を取っても、端末の覚えは、消えない', async () => {

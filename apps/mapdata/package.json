@@ -5,6 +5,7 @@
   "license": "UNLICENSED",
   "scripts": {
     "make": "node src/main.ts",
+    "kinds": "node src/list-kinds.ts",
     "dev": "node ../server/scripts/wrangler.mjs --worker=mapdata dev",
     "typecheck": "tsc --project tsconfig.json",
     "test": "vitest run",

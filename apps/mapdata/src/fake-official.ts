@@ -23,6 +23,8 @@ export interface FakeMap {
   zooms: [number, number];
   warps: FakePoint[];
   enemies: FakePoint[];
+  /** 種類の名前を、差し替える。 */
+  names: Record<number, string>;
   groups: { id: number; floors: { id: number; name: string; short: string; url: string; box: [number, number, number, number] }[] }[];
   anchors: { name: string; box: [number, number, number, number]; children: FakeMap['anchors'] }[];
   /** 絵を描く色（ゲームの座標 → 赤・緑・青・濃さ）。 */
@@ -54,6 +56,7 @@ export function fakeMap(over: Partial<FakeMap> = {}): FakeMap {
       { id: 1200, label: 700, x: 5, y: 130, type: 49 },
       ...Array.from({ length: 4 }, (_, i) => ({ id: 1300 + i, label: 878, x: 7.26, y: 140 + i, sign: 1, floor: 372 })),
     ],
+    names: {},
     groups: [{ id: 248, floors: [{ id: 372, name: '試験の駅_B1', short: 'B1', url: pictureUrl('floor-372'), box: [-10, -20, 40, 30] }, { id: 0, name: '', short: '', url: '', box: [0, 0, 0, 0] }, { id: 373, name: '試験の駅_B2', short: '', url: '', box: [0, 0, 0, 0] }] }],
     anchors: [{ name: '広い所', box: [-50, -100, 180, 300], children: [{ name: '狭い所', box: [0, 0, 50, 50], children: [] }] }],
     ...over,
@@ -93,6 +96,8 @@ export const drawPicture = (width: number, height: number, shade = 200): Promise
 
 const kindIcon = (label: number): string => `https://act-webstatic.hoyoverse.com/map_manage/20240726/kind-${label}.png`;
 const KIND_NAMES: Record<number, string> = { 149: 'ヒルチャール試験', 55: '普通の試験', 700: 'ボスの試験', 878: '' };
+/** 敵の種類の、公式の名前。 */
+export const kindName = (label: number): string => KIND_NAMES[label] ?? `種類${label}`;
 const WARP_NAMES: Record<number, string> = { 2: '七天神像', 3: 'ワープポイント', 154: '秘境', 790: 'メモリーコア' };
 
 /** 公式の答え（道 → `data`）。 */
@@ -115,7 +120,7 @@ export function answerOf(maps: ReadonlyMap<string, FakeMap>, path: string, query
     case 'v2/map/point_group':
       return map && { list: map.groups.map((group) => ({ id: group.id, map_id: Number(id), name: NOISE, floors: group.floors.map(({ id: floor, name, short, url, box }) => ({ id: floor, floor_name: name, floor_name_short: short, point_ids: [1], overlay: { url, l_x: box[0], l_y: box[1], r_x: box[2], r_y: box[3], width: Math.abs(box[2] - box[0]) * 2, height: Math.abs(box[3] - box[1]) * 2 } })) })) };
     case 'v3/map/point/list':
-      return map && points(label === '1' ? map.warps : map.enemies, label === '1' ? WARP_NAMES : KIND_NAMES);
+      return map && points(label === '1' ? map.warps : map.enemies, label === '1' ? WARP_NAMES : { ...KIND_NAMES, ...map.names });
     case 'v1/map/map_anchor/list':
       return map && { list: map.anchors.map(anchorOf) };
     default:
