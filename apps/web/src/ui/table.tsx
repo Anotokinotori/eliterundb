@@ -34,7 +34,7 @@ export type TableProps<Row> = {
   className?: string;
 };
 
-/** 表（DK-0104）。並べ方を替えても、見出しと値のつながりは、読み上げに残る。 */
+/** 表（DK-0109）。並べ方を替えても、見出しと値のつながりは、読み上げに残る。 */
 export function Table<Row>({ label, columns, rows, rowKey, narrow = 'scroll', marked, className }: TableProps<Row>) {
   const scroller = useRef<HTMLDivElement>(null);
   const [more, setMore] = useState({ start: false, end: false });

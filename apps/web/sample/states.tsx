@@ -1,4 +1,4 @@
-// 見本：知らせと状態（DK-0102・DK-0103）。
+// 見本：知らせと状態（DK-0107・DK-0108）。
 import { type FormEvent, useState } from 'react';
 import { Button } from '../src/ui/button.tsx';
 import { Callout } from '../src/ui/callout.tsx';

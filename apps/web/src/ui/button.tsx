@@ -18,7 +18,7 @@ export function buttonClass({ tone = 'line', size = 'm', className }: ButtonLook
 
 export type ButtonProps = ButtonLook &
   Omit<ComponentPropsWithRef<'button'>, 'style'> & {
-    /** 押したあと、終わるのを待っている。名前・幅・焦点はそのままで、続けて押されても受けない（DK-0103）。待つあいだに、disabled を付けない（焦点が無くなる）。 */
+    /** 押したあと、終わるのを待っている。名前・幅・焦点はそのままで、続けて押されても受けない（DK-0108）。待つあいだに、disabled を付けない（焦点が無くなる）。 */
     pending?: boolean;
   };
 

@@ -16,7 +16,7 @@ export type SectionProps = {
   className?: string;
 };
 
-/** 節（DK-0104）。頭（見出し・補助・脇の物）と、中身。 */
+/** 節（DK-0109）。頭（見出し・補助・脇の物）と、中身。 */
 export function Section({ title, note, side, level = 2, lined = false, children, className }: SectionProps) {
   const id = useId();
   const Heading = level === 2 ? 'h2' : 'h3';

@@ -27,7 +27,7 @@ function Name({ children }: { children: string }) {
   return pieces.flatMap((piece, i) => (i ? [<wbr key={i} />, piece] : piece));
 }
 
-/** 手順の進み具合（UI-DEC-0043。DK-0103）。 */
+/** 手順の進み具合（UI-DEC-0043。DK-0108）。 */
 export function Steps({ label, steps, at, onBack, className }: StepsProps) {
   const here = useRef<HTMLLIElement>(null);
   const was = useRef(at);

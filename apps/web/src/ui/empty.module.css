@@ -1,4 +1,4 @@
-/* 空の状態（DK-0103）。点線は、値が無いときだけの形（札の none と同じ）。 */
+/* 空の状態（DK-0108）。点線は、値が無いときだけの形（札の none と同じ）。 */
 @layer components {
   .vacant {
     border: 1px dashed var(--color-edge);

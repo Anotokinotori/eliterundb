@@ -1,4 +1,4 @@
-// 見本：並べて見せる物（DK-0104）。
+// 見本：並べて見せる物（DK-0109）。
 import { type ReactNode, useState } from 'react';
 import { BigWord } from '../src/ui/big-word.tsx';
 import { Board } from '../src/ui/board.tsx';

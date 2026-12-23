@@ -8,7 +8,7 @@ import { Notices } from './notices.tsx';
  * - 借りた部品に、<style> を差し込ませない（応答のヘッダーが止める。DK-0034）。いま使っている部品は、もともと差し込まない。
  *   差し込む部品（選ぶ欄・巻き取る枠）を足したときのため。
  * - アイコンの名前の札を、隣へ移ったときは、待たせずに出す。
- * - 出て消える知らせの置き場（DK-0102）。
+ * - 出て消える知らせの置き場（DK-0107）。
  */
 export function UiProvider({ children }: { children: ReactNode }) {
   return (

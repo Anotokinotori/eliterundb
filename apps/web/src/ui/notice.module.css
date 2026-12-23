@@ -1,4 +1,4 @@
-/* 知らせ（DK-0102）。出て消えるもの（Notices）と、画面の中に残るもの（Callout）で、同じ形：左の端の印の欄と、文と、できること。 */
+/* 知らせ（DK-0107）。出て消えるもの（Notices）と、画面の中に残るもの（Callout）で、同じ形：左の端の印の欄と、文と、できること。 */
 @layer components {
   .plate {
     --cell: var(--color-tint-strong);

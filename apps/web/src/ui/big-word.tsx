@@ -20,7 +20,7 @@ export type BigWordProps = {
   className?: string;
 };
 
-/** 大きな薄い英字の帯（UI-DEC-0072。DK-0104）。 */
+/** 大きな薄い英字の帯（UI-DEC-0072。DK-0109）。 */
 export function BigWord({ word, title, size = 'm', edge = 'line', children, className }: BigWordProps) {
   return (
     <div className={cx(styles.bar, styles[size], styles[edge], className)} style={{ '--letters': word.length } as CSSProperties}>

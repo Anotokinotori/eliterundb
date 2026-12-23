@@ -21,7 +21,7 @@ export type CalloutProps = {
   className?: string;
 };
 
-/** 画面の中に残る知らせ（DK-0102）。 */
+/** 画面の中に残る知らせ（DK-0107）。 */
 export function Callout({ tone = 'info', title, children, action, onClose, say, className }: CalloutProps) {
   const self = useRef<HTMLDivElement>(null);
   useHandOff(self, '[role=dialog], main, body');

@@ -26,12 +26,12 @@ function Figure({ text, voice = 'figure', className }: { text: TimeText } & Omit
   );
 }
 
-/** タイム（DK-0104）。無いときは null を渡す。 */
+/** タイム（DK-0109）。無いときは null を渡す。 */
 export function Time({ ms, digits, ...look }: Look & { ms: number | null }) {
   return <Figure {...look} text={ms === null ? { main: '—', rest: '', said: WORDS.none } : timeText(ms, digits)} />;
 }
 
-/** 比べる相手（from）との差（UI-DEC-0089。DK-0104）。 */
+/** 比べる相手（from）との差（UI-DEC-0089。DK-0109）。 */
 export function TimeDiff({ ms, from, digits, voice = 'data', className }: Look & { ms: number; from: number }) {
   return <Figure voice={voice} {...(className !== undefined && { className })} text={diffText(ms, from, digits)} />;
 }

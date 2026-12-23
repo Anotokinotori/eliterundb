@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { cx } from './cx.ts';
 import styles from './empty.module.css';
 
-/** まだ何も無い所（UI-DEC-0040。DK-0103）。中身が入る所の大きさは、className で渡す。 */
+/** まだ何も無い所（UI-DEC-0040。DK-0108）。中身が入る所の大きさは、className で渡す。 */
 export function Empty({ children, action, className }: { children?: ReactNode; action?: ReactNode; className?: string }) {
   return (
     <div className={cx(styles.vacant, styles.empty, className)}>
