@@ -478,13 +478,14 @@ describe('絵', () => {
     const first = maps.picture(PATH, caller.signal);
     await settle();
     caller.abort();
-    expect([await first, await maps.picture(PATH, caller.signal), asked.length]).toStrictEqual([{ type: 'cancelled' }, { type: 'cancelled' }, 1]);
+    // やめたものは、知らせる予定に入れない。
+    expect([await first, await maps.picture(PATH, caller.signal), asked.length, clock.planned()]).toStrictEqual([{ type: 'cancelled' }, { type: 'cancelled' }, 1, []]);
     const second = maps.picture(PATH);
     await settle();
     const task = clock.due(START + MAPS_TIMEOUT_MS);
     expect(task?.at).toBe(START + MAPS_TIMEOUT_MS);
     task?.run();
-    // やめたものは、知らせる予定に入れない。届かなかったものは、入れる。
+    // 届かなかったものは、入れる。
     expect([await second, clock.planned()]).toStrictEqual([{ type: 'offline' }, [START + MAPS_GAP_MS]]);
     paths();
     network.down = true;
