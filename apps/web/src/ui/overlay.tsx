@@ -31,6 +31,17 @@ type PopupProps = OverlayProps & {
   describe?: boolean;
 };
 
+/**
+ * 閉じようとした知らせを、使う側に渡す（Dialog.Root の onOpenChange）。
+ * 押し始めた所と放した所が違うと、click は、両方を含む物（body など）に届く。借りた部品は、それも後ろを押したと見るので、渡さない（中の字を選び取って、外で放しても、閉じない）。
+ */
+export const closing = (onClose: () => void) => (next: boolean, details: Dialog.Root.ChangeEventDetails) => {
+  if (next) return;
+  const at = details.reason === 'outside-press' ? details.event.target : null;
+  if (at instanceof Element && at.contains(document.body)) details.cancel();
+  else onClose();
+};
+
 /** 入れ物の中に、置かれているか。中から開く入れ物は、その入れ物の `children` か `foot` に書く（外に並べて書くと、分からない）。 */
 export const InOverlay = createContext(false);
 
@@ -100,13 +111,7 @@ export type BehindProps = {
 /** 画面の全部の上に、1枚だけ出る入れ物（下から・中央）。 */
 export function PageOverlay({ behind = 'close', backdrop, ...popup }: PopupProps & BehindProps & { backdrop?: string }) {
   return (
-    <Dialog.Root
-      open={popup.open}
-      onOpenChange={(next) => {
-        if (!next) popup.onClose();
-      }}
-      disablePointerDismissal={behind === 'stay'}
-    >
+    <Dialog.Root open={popup.open} onOpenChange={closing(popup.onClose)} disablePointerDismissal={behind === 'stay'}>
       <Dialog.Portal>
         <Scrim className={backdrop} />
         <OverlayPopup {...popup} />

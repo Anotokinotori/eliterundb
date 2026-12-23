@@ -2,7 +2,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { createContext, type RefObject, useContext, useEffect, useMemo, useRef } from 'react';
 import { cx } from './cx.ts';
 import { useWiderThan } from './media.ts';
-import { InOverlay, OverlayPopup, type OverlayProps, Scrim } from './overlay.tsx';
+import { closing, InOverlay, OverlayPopup, type OverlayProps, Scrim } from './overlay.tsx';
 import styles from './overlay.module.css';
 
 /** 後ろの一覧の、続けて選べる候補に付ける印（behind="swap" の入れ物が開いている間、押すのを通す）。 */
@@ -39,7 +39,7 @@ export function Drawer({ open, onClose, children, size = 'm', behind: asked = 'c
     if (!open || !swap) return;
     const outside = (event: Event) => {
       const at = event.target instanceof Element ? event.target : null;
-      // 画面の外に重ねた物（この入れ物・中から開いた吹き出し・知らせ）は、そのまま。中の字を選び取って、外で放すと、click は body に届くので、それも、そのまま。
+      // 画面の外に重ねた物（この入れ物・中から開いた吹き出し・知らせ）と、body に届いた click（overlay.tsx の closing）は、そのまま。
       return at !== null && at.closest('#root') !== null && at.closest('[data-drawer-pick]') === null;
     };
     const hold = (event: Event) => {
@@ -59,14 +59,7 @@ export function Drawer({ open, onClose, children, size = 'm', behind: asked = 'c
   const layeredRef = useRef(false);
   const under = useMemo(() => ({ open, size, layeredRef }), [open, size]);
   return (
-    <Dialog.Root
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) onClose();
-      }}
-      modal={!swap}
-      disablePointerDismissal={behind !== 'close'}
-    >
+    <Dialog.Root open={open} onOpenChange={closing(onClose)} modal={!swap} disablePointerDismissal={behind !== 'close'}>
       <Dialog.Portal>
         <Scrim
           className={cx(swap && styles.soft)}
@@ -104,9 +97,7 @@ export function DrawerLayer({ open, onClose, ...rest }: OverlayProps) {
   return (
     <Dialog.Root
       open={shown}
-      onOpenChange={(next) => {
-        if (!next) onClose();
-      }}
+      onOpenChange={closing(onClose)}
       // 焦点だけを、この面に留める。後ろの画面を押したときのことは、下の入れ物が決める。
       modal="trap-focus"
     >

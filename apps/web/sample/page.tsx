@@ -634,7 +634,7 @@ function Overlays() {
         ))}
       </ul>
 
-      {/* 選んだ候補を URL に持つ画面と同じに、閉じると、中身の印が無くなる形。 */}
+      {/* 閉じると、中身の印（contentKey）が無くなるのは、わざと。もう無い面のことを、部品が知らせないかを見る。画面では、消え終わるまで、最後の候補のまま渡す（DK-0097）。 */}
       <Drawer open={open === 'detail'} onClose={close} title={`${who} の詳細`} size="l" behind="swap" contentKey={open === 'detail' ? who : ''}>
         <Detail who={who} onNext={() => setPicked((i) => (i + 1) % PEOPLE.length)} />
       </Drawer>

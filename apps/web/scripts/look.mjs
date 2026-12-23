@@ -135,6 +135,16 @@ async function changed(page, before, after) {
 const openAt = (name) => `${HOME}?open=${name}`;
 /** 見本の入れ物が、閉じると知らせた回数。 */
 const closes = (page, name = 'closes') => page.evaluate((key) => Number(document.documentElement.dataset[key] ?? 0), name);
+/** 入れ物の見出しの字を選び取って、外の点で放す。 */
+async function dragOut(page, box, x, y) {
+  const from = await box.getByRole('heading').first().boundingBox();
+  await page.evaluate(() => getSelection().removeAllRanges()); // 選んである字の上で押すと、その字を運ぶ操作になる
+  await page.mouse.move(from.x + 4, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+}
 /** 指で押せる広さが 44px に足りない物。 */
 const tooNarrow = (page, scope) =>
   page.evaluate((within) => {
@@ -516,6 +526,28 @@ const CHECKS = {
     same('止められた物・エラー', page.troubles, []);
   },
 
+  async '中の字を選び取って、外で放す'(browser) {
+    const page = await open(browser);
+    // 放すのは、後ろの幕の上と、入れ物より上に出る物（知らせなど）の上。
+    for (const [name, title] of [['peek', '聖遺物の詳細'], ['peek&layer', '11月15日の狩り'], ['intro', '自分の狩り'], ['stopped', 'この機能はメンテナンス中です']]) {
+      await page.goto(openAt(name));
+      const box = page.getByRole('dialog', { name: title });
+      await box.waitFor();
+      await still(page);
+      await page.evaluate(() => {
+        const over = document.createElement('div');
+        over.style.cssText = 'position: fixed; left: 0; top: 0; width: 120px; height: 120px; z-index: 2147483647';
+        document.body.append(over);
+      });
+      await dragOut(page, box, 60, 300);
+      await dragOut(page, box, 60, 60);
+      same(`${name}：閉じない`, [await box.count(), await closes(page), await closes(page, 'layerCloses')], [1, 0, 0]);
+      await page.keyboard.press('Escape');
+      same(`${name}：そのあと、Esc で閉じる`, await until(() => box.count(), 0), 0);
+    }
+    same('止められた物・エラー', page.troubles, []);
+  },
+
   async '入れ物の中に重ねる面'(browser) {
     const page = await open(browser);
     const list = part(page, '重ねる');
@@ -708,14 +740,30 @@ const CHECKS = {
     same('候補でない所を押すと閉じて、その所の操作はしない', [await other.textContent(), await other.getAttribute('data-got')], ['候補でないボタン 0', null]);
     await other.click();
     same('閉じたあとは、ふつうに押せる', await other.textContent(), '候補でないボタン 1');
+    // ブラウザが、自分で動かす物（チェック・リンク）も、動かさない。
+    await page.evaluate(() => {
+      const box = Object.assign(document.createElement('input'), { type: 'checkbox', id: 'behind' });
+      box.style.cssText = 'position: fixed; left: 20px; bottom: 20px; width: 40px; height: 40px';
+      document.querySelector('#root').append(box);
+    });
+    await list.getByRole('button', { name: 'Alpha' }).click();
+    await detail.waitFor();
+    await still(page);
+    await page.mouse.click(40, 860);
+    await detail.waitFor({ state: 'detached' });
+    same('候補でないチェックを押すと、閉じるだけで、入らない', await page.locator('#behind').isChecked(), false);
+    await page.locator('#behind').evaluate((el) => el.remove());
     await list.getByRole('button', { name: 'Alpha' }).click();
     await detail.waitFor();
     await still(page);
     // 面を重ねたまま、候補と候補のすき間を押して、2つとも閉じる。そのあと、開き直して、別の候補を押す。
     const card = await list.getByRole('button', { name: 'Alpha' }).boundingBox();
     await detail.getByRole('button', { name: '走った狩りを見る' }).click();
-    await page.getByRole('dialog', { name: '11月15日の狩り' }).waitFor();
+    const layer = page.getByRole('dialog', { name: '11月15日の狩り' });
+    await layer.waitFor();
     await still(page);
+    await dragOut(page, layer, 100, 700);
+    same('面の中の字を選び取って、外で放しても、面が閉じない', await layer.count(), 1);
     await page.mouse.click(card.x + card.width + 6, card.y + 20);
     await until(() => page.getByRole('dialog').count(), 0);
     await list.getByRole('button', { name: 'Alpha' }).click();
@@ -724,12 +772,7 @@ const CHECKS = {
     await list.getByRole('button', { name: 'Bravo' }).click();
     await until(() => detail.getByRole('heading').textContent(), 'Bravo の詳細');
     same('面ごと閉じて、開き直しても、もう無い面が、閉じると知らせない', await closes(page, 'layerCloses'), 0);
-    const from = await detail.getByRole('heading').boundingBox();
-    await page.mouse.move(from.x + 4, from.y + from.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(100, 700, { steps: 4 });
-    await page.mouse.up();
-    await page.waitForTimeout(300);
+    await dragOut(page, detail, 100, 700);
     same('中の字を選び取って、外で放しても、閉じない', await detail.count(), 1);
     // 中身の短い画面にする。
     await page.evaluate(() => [...document.querySelector('#root').children].forEach((el) => el.style.setProperty('display', 'none')));
