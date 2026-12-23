@@ -1107,6 +1107,20 @@ describe('ログインの今と、ログアウト（/api/session。DK-0069）', 
       expect((await call('/api/session', watching().env, { method: 'POST', headers: { ...OWN, ...cookieOf(tokens.admitted) } })).status).toBe(404);
     });
 
+    test('名前の前か後ろに、ほかの空白の字が付いたクッキーは、読まない（共有のデータも、読まない）。ログインのクッキーと並んでいれば、そのログインとして答える', async () => {
+      for (const letter of ['\u2000', '\u00a0', '\u3000', '\ufeff']) {
+        const code = letter.charCodeAt(0).toString(16);
+        for (const name of [`${letter}${SESSION_COOKIE}`, `${SESSION_COOKIE}${letter}`]) {
+          const { sent, env } = watching();
+          expect((await call('/api/session', env, { headers: { cookie: `${name}=${tokens.pending}` } })).status, code).toBe(401);
+          expect(sent, code).toStrictEqual([]);
+          for (const cookie of [`${name}=${tokens.pending}; ${SESSION_COOKIE}=${tokens.admitted}`, `${SESSION_COOKIE}=${tokens.admitted}; ${name}=${tokens.pending}`]) {
+            expect(await (await call('/api/session', watching().env, { headers: { cookie } })).json(), code).toMatchObject({ id: 'acc-admitted' });
+          }
+        }
+      }
+    });
+
     test('wrangler.jsonc に書いた縛りだけ（ログインの代を、渡さない）では、だれでも signed-out', async () => {
       const res = await worker.fetch('http://localhost/api/session', { headers: cookieOf(tokens.admitted) });
       expect(res.status).toBe(401);

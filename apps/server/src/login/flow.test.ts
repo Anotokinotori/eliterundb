@@ -85,6 +85,19 @@ describe('クッキーから、途中の覚えを読む（flowOf）', () => {
     for (const value of values) expect(flowOf(`${FLOW_COOKIE}=${value}`), value).toBeNull();
   });
 
+  test('名前の前か後ろに、半角の空白とタブのほかの、空白の字が付いたクッキーは、読まない。途中の覚えのクッキーと並んでいれば、途中の覚えのクッキーを読む', () => {
+    const pair = pairOf(FLOW);
+    const other = pairOf({ state: part('x'), verifier: part('y'), proof: part('z') }).slice(FLOW_COOKIE.length);
+    expect(flowOf(` \t${FLOW_COOKIE}\t ${pair.slice(FLOW_COOKIE.length)}`)).toStrictEqual(FLOW);
+    for (const letter of ['\u2000', '\u00a0', '\u3000', '\ufeff']) {
+      const code = letter.charCodeAt(0).toString(16);
+      for (const name of [`${letter}${FLOW_COOKIE}`, `${FLOW_COOKIE}${letter}`]) {
+        expect(flowOf(`${name}${other}`), code).toBeNull();
+        for (const header of [`${name}${other}; ${pair}`, `${pair}; ${name}${other}`]) expect(flowOf(header), code).toStrictEqual(FLOW);
+      }
+    }
+  });
+
   test('同じ名前のクッキーが、2つ以上あれば、null（同じ値でも・片方が、形の違う値でも）', () => {
     const pair = pairOf(FLOW);
     for (const header of [`${pair}; ${pair}`, `${pair}; ${pairOf(BARE)}`, `${FLOW_COOKIE}=x; ${pair}`, `${pair}; ${FLOW_COOKIE}=`]) expect(flowOf(header), header).toBeNull();
