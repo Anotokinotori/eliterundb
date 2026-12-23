@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { add, announce, drop, EMPTY, hold, lasts, leave, type List, type Notice, notices, visible } from './notice-list.ts';
+import { add, announce, drop, EMPTY, hold, lasts, leave, type List, type Notice, notices, notify, visible } from './notice-list.ts';
 
 const texts = (list: List) => visible(list).map((n) => n.text);
 /** 続けて出す。id は、出した順。 */
@@ -44,13 +44,15 @@ describe('うまくいかなかったことの知らせ', () => {
     expect(texts(changed)).toEqual(['B', 'A2']);
     expect(changed.fails).toHaveLength(2);
   });
-  test('消え始めたものと、同じ印・同じ文でも、新しく出す。消え終わっても、残る', () => {
-    const list = leave(show(EMPTY, fail('A', 'send'), fail('B')), 1);
+  test('消え始めたものと、同じ印なら、同じ文でも、新しいものが、その場で替わる', () => {
+    const list = leave(show(EMPTY, fail('A', 'send'), fail('B'), fail('C')), 1);
     const again = show(list, fail('A', 'send'));
-    expect(visible(again).map((n) => [n.id, n.leaving])).toEqual([[1, true], [2, undefined]]);
-    expect(visible(drop(again, 1)).map((n) => [n.id, n.text])).toEqual([[2, 'B'], [3, 'A']]);
+    // 待っているもの（C）より先に出る。押したことの答えだから。
+    expect(visible(again).map((n) => [n.id, n.text, n.leaving])).toEqual([[2, 'B', undefined], [4, 'A', undefined]]);
+    // 前のものが、あとから消え終わっても、残る。
+    expect(drop(again, 1)).toBe(again);
     // もう1度、同じことが起きても、並べない。
-    expect(show(again, fail('A', 'send')).fails.map((n) => n.id)).toEqual([1, 2, 3]);
+    expect(show(again, fail('A', 'send')).fails.map((n) => n.id)).toEqual([4, 2, 3]);
   });
   test('消え始めるのは、1度だけ。もう無いものなら、並びは変わらない', () => {
     const list = show(EMPTY, fail('A'), { text: 'B' });
@@ -61,6 +63,18 @@ describe('うまくいかなかったことの知らせ', () => {
     }
     expect(leave(list, 3)).toBe(list);
   });
+});
+
+test('知らせを出して返る関数を呼ぶと、消える。同じ失敗が続いたあとの、どの回のものでも', () => {
+  for (const which of [0, 1, 2]) {
+    const close = ['A', 'A', 'A'].map((text) => notify(fail(text, 'send')));
+    const other = notify({ text: 'B', key: 'send' });
+    expect(texts(notices.list())).toEqual(['A', 'B']);
+    close[which]?.();
+    expect(texts(notices.list())).toEqual(['B']);
+    other();
+    expect(texts(notices.list())).toEqual([]);
+  }
 });
 
 test('読み上げだけに伝える文は、同じときに2つ来ても、どちらも残り、しばらくすると外れる', () => {

@@ -74,6 +74,7 @@
     max-height: calc(100dvh - var(--above));
     padding: 24px 16px 48px;
     overflow-y: auto;
+    scroll-padding-block: 8px; /* キーで移ったボタンの、焦点の輪まで見せる */
     pointer-events: none;
   }
   .float {

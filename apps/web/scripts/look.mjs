@@ -993,13 +993,25 @@ const CHECKS = {
     await page.waitForFunction(() => document.querySelector('[data-notice][data-leaving]') !== null);
     await at.getByRole('button', { name: '取り消す', includeHidden: true }).evaluate((el) => el.click());
     same('続けて押しても、することは1回だけ', [await undone(), await until(() => at.count(), 0)], [1, 0]);
-    await page.evaluate(() => document.documentElement.style.removeProperty('--transition-duration-exit'));
 
-    // 押したことが、すぐにまた失敗する（つながっていないときの「もう一度」）。
+    // 押したことが、すぐにまた失敗する（つながっていないときの「もう一度」）。消えていくほうと並ぶと、下に出てから、上へ跳ねる。
     await page.evaluate(() => { const send = () => window.notify({ tone: 'fail', key: 'send', text: '記録を送れません', action: { label: 'もう一度送る', onClick: send } }); send(); });
+    const where = () => at.evaluateAll((all) => all.map((el) => [el.dataset.seen ?? '新しい', el.offsetTop]));
+    const [[, top0]] = await where();
+    await at.evaluate((el) => { el.dataset.seen = '前の'; });
     await at.getByRole('button', { name: 'もう一度送る' }).click();
-    await page.waitForFunction(() => document.querySelector('[data-leaving]') === null);
-    same('「もう一度」が、すぐにまた失敗しても、知らせが残る', await plates(), ['記録を送れません']);
+    same('「もう一度」が、すぐにまた失敗したら、新しい知らせが、同じ所で入れ替わる', await where(), [['新しい', top0]]);
+    // 消えていく途中の知らせには、キーでも移らない。
+    await showNotice(page, undo);
+    await opener.focus();
+    const moved = [];
+    for (const key of ['F6', 'Escape', 'F6', tab, tab]) {
+      await page.keyboard.press(key);
+      moved.push(await focusedName(page));
+    }
+    same('消えていく途中の知らせには、F6 でも Tab でも移らない', moved, ['取り消す', '済んだこと', 'もう一度送る', '閉じる', '済んだこと']);
+    await page.evaluate(() => document.documentElement.style.removeProperty('--transition-duration-exit'));
+    same('消え終わっても、残っている失敗の知らせは、そのまま', await until(plates, ['記録を送れません']), ['記録を送れません']);
     await at.getByRole('button', { name: '閉じる' }).click();
     await until(() => at.count(), 0);
 
@@ -1025,8 +1037,19 @@ const CHECKS = {
     await until(() => at.count(), 2);
     await still(page);
     await page.keyboard.press('F6');
-    const place = () => page.evaluate(() => { const r = document.activeElement.getBoundingClientRect(); return [document.activeElement.textContent, r.top >= 0 && r.bottom <= innerHeight, scrollY]; });
-    same('低い画面でも、F6 で移った先が見えて、後ろの画面は動かない', await place(), ['もう一度送る', true, 0]);
+    /** 焦点のある物が、輪まで、知らせの並びの枠の中に見えているか。 */
+    const ringSeen = () => page.evaluate(() => {
+      const el = document.activeElement;
+      const [r, frame, look] = [el.getBoundingClientRect(), document.querySelector('body > section[aria-live=polite]').getBoundingClientRect(), getComputedStyle(el)];
+      const ring = Number.parseFloat(look.outlineWidth) + Number.parseFloat(look.outlineOffset);
+      return [ring > 0 && r.top - ring >= frame.top && r.bottom + ring <= Math.min(frame.bottom, innerHeight), scrollY];
+    });
+    const stops = [];
+    for (const key of [null, `Shift+${tab}`, `Shift+${tab}`, tab, tab, tab]) {
+      if (key) await page.keyboard.press(key);
+      stops.push([await focusedName(page), ...(await ringSeen())]);
+    }
+    same('低い画面でも、F6 と Tab で移った先が、輪まで見えて、後ろの画面は動かない', stops, ['もう一度送る', '閉じる', 'もう一度送る', '閉じる', 'もう一度送る', '閉じる'].map((name) => [name, true, 0]));
     const top = () => page.evaluate(() => document.querySelector('body > section[aria-live=polite]').scrollTop > 0);
     await page.evaluate(() => document.querySelector('body > section[aria-live=polite]').scrollTo(0, 0));
     await page.mouse.move(160, 120);

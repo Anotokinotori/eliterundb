@@ -10,6 +10,8 @@ import { lasts, notices, type Shown, visible } from './notice-list.ts';
 import { WORDS } from './words.ts';
 
 const never = () => () => {};
+/** 消え始めていない知らせ。キーで移る先は、この中だけ。 */
+const STAYING = '[data-notice]:not([data-leaving])';
 const onVisibility = (tell: () => void) => {
   document.addEventListener('visibilitychange', tell);
   return () => document.removeEventListener('visibilitychange', tell);
@@ -41,7 +43,7 @@ export function Notices() {
       if (isComposing(event)) return; // Mac の日本語入力では、変換の途中の F6 は、ひらがなに直すキー
       const within = inside(event.target);
       if (event.key === 'F6' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        const newest = [...(region.current?.querySelectorAll<HTMLElement>('[data-notice]:has(button)') ?? [])].at(-1);
+        const newest = [...(region.current?.querySelectorAll<HTMLElement>(`${STAYING}:has(button)`) ?? [])].at(-1);
         if (!newest) return;
         if (within) {
           if (!giveBack(from)) (document.activeElement as HTMLElement).blur();
@@ -54,7 +56,7 @@ export function Notices() {
         [...(event.target.closest('[data-notice]')?.querySelectorAll('button') ?? [])].at(-1)?.click();
       } else if (event.key === 'Tab' && !event.ctrlKey && within && byKey.current) {
         // F6 で来たときは、端の先で、来た所へ戻る。入れ物が開いていても、後ろの画面へ出ない。
-        const all: Element[] = [...(region.current?.querySelectorAll('button') ?? [])];
+        const all: Element[] = [...(region.current?.querySelectorAll(`${STAYING} button`) ?? [])];
         const next = all[all.indexOf(event.target) + (event.shiftKey ? -1 : 1)];
         if (next instanceof HTMLElement) moveTo(next);
         else if (!giveBack(from)) return; // 戻る所が無ければ、ブラウザの順番のまま、外へ出る

@@ -8,12 +8,12 @@ export type Notice = {
   tone?: 'done' | 'fail';
   /** その場でできること（取り消す・もう一度）。押すと、知らせは消える。 */
   action?: { label: string; onClick: () => void };
-  /** 同じことの知らせの印。同じ印の fail が出ていれば、並べずに入れ替える。 */
+  /** 同じことの知らせの印。同じ印の fail が出ていれば（消えていく途中でも）、並べずに入れ替える。 */
   key?: string;
 };
 export type Shown = Notice & {
   id: number;
-  /** 消え始めた。消え終わるまでは並びに残るが、あとから来たものは、もう無いものとして扱う。 */
+  /** 消え始めた。消え終わるまでは、並びに残る。 */
   leaving?: true;
 };
 export type List = {
@@ -31,11 +31,12 @@ export const EMPTY: List = { held: false, fails: [] };
 
 export function add(list: List, item: Shown): List {
   if (item.tone !== 'fail') return list.now && list.held ? { ...list, next: item } : { ...list, now: item, next: undefined, held: false };
-  const at = item.key === undefined ? -1 : list.fails.findIndex((f) => f.key === item.key && !f.leaving);
+  const at = item.key === undefined ? -1 : list.fails.findIndex((f) => f.key === item.key);
   const old = list.fails[at];
   if (!old) return { ...list, fails: [...list.fails, item] };
   // 同じ文なら、出ているものを残す（読み上げ直さない。押しかけたボタンも、動かない）。
-  return { ...list, fails: list.fails.with(at, old.text === item.text ? { ...item, id: old.id } : item) };
+  // 消え始めたものは、同じ文でも、新しいものに替える（残すと、一緒に消える。並べると、下に出てから、上へ跳ねる）。
+  return { ...list, fails: list.fails.with(at, old.text === item.text && !old.leaving ? { ...item, id: old.id } : item) };
 }
 
 export function drop(list: List, id: number): List {
@@ -90,9 +91,12 @@ export const notices = {
 
 /** 知らせを出す。返す関数を呼ぶと、消える（もう要らなくなったとき）。 */
 export function notify(notice: Notice) {
+  const { tone, key } = notice;
   const id = ++count;
   change(add(list, { ...notice, id }));
-  return () => notices.drop(id);
+  // 同じ文の失敗がもう出ていれば、出ているほう（前の id）が、この知らせになる。
+  const same = tone === 'fail' && key !== undefined ? list.fails.find((f) => f.key === key) : undefined;
+  return () => notices.drop(same?.id ?? id);
 }
 
 function say(next: typeof said) {
