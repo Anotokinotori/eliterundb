@@ -13,6 +13,7 @@ test('伏せる：載せた先の場所・メールアドレス・32桁の番号
   assert.equal(mask('associated with the email someone@example.com.'), 'associated with the email （メールアドレス）');
   assert.equal(mask('(/accounts/0123456789abcdef0123456789abcdef/workers/scripts/www)'), '(/accounts/（番号）/workers/scripts/www)');
   assert.equal(mask("  binding 'DB' of type 'd1' references 01234567-89ab-cdef-0123-456789abcdef (01234567-89AB-CDEF-0123-456789ABCDEF)"), "  binding 'DB' of type 'd1' references （番号） (（番号）)");
+  assert.equal(mask('0123456789ABCDEF0123456789ABCDEF と 0123456789abcdef0123456789abcdef'), '（番号） と （番号）');
   // 前や後ろに、`_` や、URL の中の書き方が付いていても、伏せる。
   assert.equal(mask('id_0123456789abcdef0123456789abcdef?a=%220123456789abcdef0123456789abcdef%22'), 'id_（番号）?a=%22（番号）%22');
   assert.equal(mask('db_01234567-89ab-cdef-0123-456789abcdef_x?a=%2201234567-89ab-cdef-0123-456789abcdef%22'), 'db_（番号）_x?a=%22（番号）%22');

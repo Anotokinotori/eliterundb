@@ -20,7 +20,8 @@ export const PRODUCTION_JOB_PREFIX = '本番へ載せる｜';
 /**
  * 3：ログイン・権限・管理者の画面。だれが、何をできるかを決める所は、この場所にだけ書く（足すときは、ここと DK-0032 を一緒に直す）。
  * 画面の側の2つは、まだ無い（作るときの場所）。ほかが、今のリポジトリにあることは、試験が見る。
- * api.ts は、入れない（道を足すたびに、行が出て、見分けられなくなる）。前からある道の、通す相手や止め方が変わったときだけ、下の `routeTable` で拾う。
+ * api.ts は、入れない（道を足すたびに、行が出て、見分けられなくなる）。下の `routeTable` で、前からある道の、通す相手や止め方が変わったとき・消した道と
+ * 足した道の両方があるとき・読めない書き方の道があるときだけ、拾う。
  * tools/admin/ は、載せる物には入らない。管理者が、サイトに載っている版の、その中身を、サイトのコンソールに貼って使うので、ここに入れる。
  */
 export const AUTH_PATHS = [
@@ -50,15 +51,16 @@ export const ROUTES_FILE = 'apps/server/src/api.ts';
 const ROUTE_PATH = /^(?:\/[a-z]+(?:-[a-z]+)*)+$/;
 /** 名乗りの、今の書き方：`名前: '字'` か `名前: true` だけ。定数や展開（`...`）は、字を比べても、何を名乗ったか分からない。 */
 const ROUTE_SAID = /^[a-z]+: (?:'[a-z-]+'|true)(?:, [a-z]+: (?:'[a-z-]+'|true))*$/;
-const ROUTE_METHODS = 'get|post|put|patch|delete|options|all|on|use|route|mount';
+const ROUTE_METHODS = 'get|post|put|patch|delete|options|query|all|on|use|route|mount';
 /**
- * 道を足しうる所の、数え方：入口を呼ぶ所・行の頭で方法を呼ぶ所・道の字を渡して方法を呼ぶ所。
+ * 道を足しうる所の、数え方：入口を呼ぶ所・行の頭で方法を呼ぶ所・道の字を渡して方法を呼ぶ所（まとめて足す `route`・`use`・`mount` は、
+ * 行の途中でも、何を渡しても、数える。中の道が、ほかのファイルで入口を通っていると、試験では止まらない）。
  * 読めた道は、どの数え方にも入る。どれか1つでも、読めた道の数より多ければ、読めない書き方がある。
  */
 const ROUTE_MARKS = [
   /\bentry\(/g,
   new RegExp(`^[ \\t]*\\w*\\.(?:${ROUTE_METHODS})\\(`, 'gm'),
-  new RegExp(`\\.\\s*(?:${ROUTE_METHODS})\\(\\s*(?:\\[\\s*)?['"\`][/*]`, 'g'),
+  new RegExp(`\\.\\s*(?:(?:${ROUTE_METHODS})\\(\\s*(?:\\[\\s*)?['"\`][/*]|(?:route|use|mount)\\()`, 'g'),
 ];
 /** 注釈：`//` の行と、行の頭から始まる、まとまりの注釈。道と同じ字が書いてあっても、道ではない。 */
 const NOTES = /^[ \t]*(?:\/\/.*|\/\*[^]*?\*\/)/gm;

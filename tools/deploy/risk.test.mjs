@@ -86,10 +86,16 @@ test('3：前からある道の、通す相手か止め方が変わったら、�
   const unread = ['3 ログイン・権限・管理者の画面に触れた（道の表に、この道具が読めない所がある）'];
   const loose = "entry({ feature: 'admin', who: 'anyone' })";
   for (const row of [
-    ...['get', 'post', 'put', 'patch', 'delete', 'options', 'all', 'on', 'use', 'route', 'mount'].flatMap((method) => [`  .${method}(PATH, other)`, `  }).${method}('/x', other)`]),
+    ...['get', 'post', 'put', 'patch', 'delete', 'options', 'query', 'all', 'on', 'use', 'route', 'mount'].flatMap((method) => [`  .${method}(PATH, other)`, `  }).${method}('/x', other)`]),
+    // まとめて足す3つは、行の途中で、定数や、道の無い形で書いても、数える。
+    ...['route', 'use', 'mount'].flatMap((method) => [`  .basePath('/api').${method}(ROOT, other)`, `  }).${method}(other)`]),
+    // 道の字の、ほかの書き方（行の途中）。
+    ...["['/x', '/y']", "[ '/x' ]", "'*'", '"/x"', '`/x`', " '/x'"].map((path) => `  }).get(${path}, other)`),
+    "  }). get('/x', other)",
     'api.get(PATH, (c) => 0);',
     "  .get('/x', entry(SAID), (c) => 0)",
     "  .get('/x', entry({ ...SAID }), (c) => 0)",
+    "  .get('/x', entry({ ...SAID, who: 'member' }), (c) => 0)",
     "  .get('/x', entry({ feature: 'x', who: WHO }), (c) => 0)",
     "  .get('/x', entry({ feature: 'x', who: 'member', ...REST }), (c) => 0)",
     `  .get('/x', ${loose}, ${loose}, (c) => 0)`,
