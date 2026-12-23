@@ -60,6 +60,9 @@ export function fakeMap(over: Partial<FakeMap> = {}): FakeMap {
   };
 }
 
+/** 種類 `label` の印から、区分を外したもの。 */
+export const untagged = (points: readonly FakePoint[], label: number): FakePoint[] => points.map(({ type, ...point }) => (type === undefined || point.label === label ? point : { ...point, type }));
+
 /** 1度描いたものを、覚えておく（同じ絵を、何度も描かない）。 */
 const drawn = new Map<string, Promise<Buffer>>();
 function once(name: string, draw: () => Promise<Buffer>): Promise<Buffer> {

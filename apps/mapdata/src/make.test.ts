@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { answerOf, drawPicture, drawTile, fakeMap, type FakeMap, NOISE, pictureUrl, versionOf } from './fake-official.ts';
+import { answerOf, drawPicture, drawTile, fakeMap, type FakeMap, NOISE, pictureUrl, untagged, versionOf } from './fake-official.ts';
 import { make, type MakeOptions } from './make.ts';
 
 // 置き場所に載せるものを作る流れ（DK-0113・DK-0114）。サイト・置き場所・公式の地図は、作り物。画像は、本物の部品で直す。書く先は、一時の場所。
@@ -68,7 +68,8 @@ function world() {
       const map = state.maps.get(id);
       return map !== undefined && map.version === version ? new Response(bodyOf(await drawTile(map, sign === 'N' ? -Number(zoom) : Number(zoom), Number(x), Number(y), `${id}-${version}-${map.origin.join()}`))) : new Response(null, { status: 404 });
     }
-    if (at.pathname.endsWith('.png')) return new Response(bodyOf(at.pathname.includes('floor') ? await drawPicture(at.pathname.includes('wide') ? 120 : 100, 100) : await drawPicture(200, 200, Number(/(\d+)\.png$/.exec(at.pathname)?.[1]) % 200)));
+    const shade = Number(/(\d+)\.png$/.exec(at.pathname)?.[1] ?? 0) % 200;
+    if (at.pathname.endsWith('.png')) return new Response(bodyOf(at.pathname.includes('floor') ? await drawPicture(at.pathname.includes('wide') ? 120 : 100, 100, shade) : await drawPicture(200, 200, shade)));
     const data = answerOf(state.maps, at.pathname.replace('/common/map_user/ys_obc/', ''), at.searchParams);
     return data === undefined ? Response.json({ retcode: -1, message: 'error', data: null }) : Response.json({ retcode: 0, message: 'OK', data });
   };
@@ -92,10 +93,11 @@ function world() {
   const images = () => asked.filter((url) => /\.(?:png|webp)$/.test(url) && !url.startsWith(STORE)).length;
   return { state, asked, said, slept, get, run, publish, textOf, index, entry, change, images };
 }
-/** 地図1枚を、載せ終えた世界。 */
-async function settled(...more: string[]) {
+/** 地図1枚（か、`more` も）を、載せ終えた世界。`over`：地図 2 の、ふつうの作り物と違う所。 */
+async function settled(more: readonly string[] | string = [], over: Partial<FakeMap> = {}) {
   const made = world();
-  for (const id of more) made.change({}, id);
+  made.change(over);
+  for (const id of [more].flat()) made.change({}, id);
   const { out, state, failed } = await made.run({ first: true });
   expect([state, failed]).toStrictEqual(['changed', []]);
   made.publish(out);
@@ -107,7 +109,7 @@ describe('はじめて載せる', () => {
   test('一覧と、一覧が指すものと、道具の記録と、ヘッダーの設定だけが、出来る。続けて走らせると、することが無い', async () => {
     const { run, publish, entry, textOf, images, slept, state } = world();
     const { files, out, work, ...result } = await run({ first: true });
-    expect(result).toStrictEqual({ state: 'changed', made: ['tiles-2', 'floors-2', 'warps-2', 'enemies-2'], added: ['2'], gone: [], failed: [] });
+    expect(result).toStrictEqual({ state: 'changed', made: ['tiles-2', 'floors-2', 'warps-2', 'enemies-2'], added: ['2'], gone: [], failed: [], dropped: [] });
     // タイル5枚・階の絵1枚・敵の絵2枚を、間をあけて。
     expect([images(), slept.filter((ms) => ms === 100).length]).toStrictEqual([8, 8]);
     publish(out);
@@ -222,6 +224,10 @@ test('サイトと置き場所が、1度だけ、届かない・途中で切れ�
     expect(slept.splice(0), name).toContain(3000);
     for (const where of [/kinds/, /maps\.json/, /make\.json/, /warps/, /tiles/]) await expect(run({ get: shaky(trouble, 2, where) }), `${name} ${where}`).rejects.toThrow(/届きません|答えません/);
   }
+  // 断られた（4xx）のは、試し直さない。「無い」とも、取り違えない。
+  slept.length = 0;
+  for (const where of [/kinds/, /maps\.json/, /make\.json/, /warps/, /tiles/]) await expect(run({ get: shaky(() => new Response(null, { status: 403 }), 1, where) }), `断られる ${where}`).rejects.toThrow('答えません');
+  expect(slept).not.toContain(3000);
 });
 
 describe('週ごとの載せ直し', () => {
@@ -243,6 +249,16 @@ describe('週ごとの載せ直し', () => {
     expect([third.made, images()]).toStrictEqual([['warps-2'], 0]);
     expect(new Set(tilePaths(third.files).map((path) => path.split('/')[2]))).toStrictEqual(new Set([entry()?.tiles.set]));
     expect(third.files.filter((path) => path.startsWith('/warps/'))).toHaveLength(2);
+  });
+
+  test('絵の場所が変わって、前の絵が、置き場所から落ちたあとに、もとの場所へ戻っても、取り直して、載せる', async () => {
+    const { change, run, publish, images } = await settled();
+    for (const name of ['floor-401', 'floor-402', 'floor-372']) {
+      change({ groups: fakeMap().groups.map((group) => ({ ...group, floors: group.floors.map((floor) => (floor.url === '' ? floor : { ...floor, url: pictureUrl(name) })) })) });
+      const { state, made, failed, out } = await run();
+      expect([state, made, failed, images()], name).toStrictEqual(['changed', ['floors-2'], [], 1]);
+      publish(out);
+    }
   });
 
   test('公式に増えた地図は、そろえば、足す。そろわなければ、知らせて、次の回に。消えた地図は、前のまま残して、知らせる', async () => {
@@ -268,6 +284,10 @@ describe('週ごとの載せ直し', () => {
     expect(tilePaths(full.files, '7')).not.toHaveLength(0);
     const calm = await run();
     expect([calm.state, calm.gone, images()]).toStrictEqual(['same', ['7'], 0]);
+    // 戻ってきたら、前のもののまま（タイルも、取り直さない）。
+    change({}, '7');
+    const back = await run();
+    expect([back.state, back.gone, back.failed, images()]).toStrictEqual(['same', [], [], 0]);
   });
 
   test('知っている地図が、1つも一覧に無ければ、済まない', async () => {
@@ -360,6 +380,94 @@ describe('公式が、おかしいとき：その部品だけ、前のまま', (
     expect([next.state, next.failed, images()]).toStrictEqual(['same', [], 0]);
   });
 
+  test('答えの一部だけが、空になった（名前・地名・階の絵・階との結び）・地図の名前が変わった', async () => {
+    const kinds = Array.from({ length: 4 }, (_, i) => ({ id: 6000 + i, label: 300 + i, x: i, y: 1 }));
+    const floors = Array.from({ length: 4 }, (_, i) => ({ id: 500 + i, name: `階${i}`, short: '', url: pictureUrl(`floor-${i}`), box: [0, 0, 50, 50] as [number, number, number, number] }));
+    const more = { enemies: [...fakeMap().enemies, ...kinds], groups: [{ id: 1, floors }], warps: fakeMap().warps.map((warp, i) => (i < 8 ? { ...warp, floor: 500 } : warp)) };
+    const emptied = async (part: string, change: Parameters<typeof only>[1]) => {
+      const made = await settled([], more);
+      made.change({ version: versionOf(2) });
+      only(part, change)(made);
+      const { made: names, failed, out } = await made.run();
+      const before = made.entry();
+      made.publish(out);
+      // ほかの部品（タイルの新しい版）は、進む。
+      expect([names, made.entry()], part).toStrictEqual([[], before]);
+      return failed;
+    };
+    const points = (over: object) => ({ data }: { data: Record<string, unknown> }) => ({ retcode: 0, data: { ...data, point_list: (data.point_list as object[]).map((point) => ({ ...point, ...over })) } });
+    expect(await emptied('point/list?50', ({ data }) => ({ retcode: 0, data: { ...data, label_list: [] } }))).toStrictEqual(['enemies：名前か絵の無い敵の種類が、多すぎる（6 のうち 6）']);
+    expect(await emptied('map_anchor', () => ({ retcode: 0, data: { list: [] } }))).toStrictEqual(['warps-2：ワープの地名が、消えすぎている（33 のうち 33）']);
+    expect(await emptied('point/list?1', points({ point_group: null }))).toStrictEqual(['warps-2：ワープの階が、消えすぎている（7 のうち 7）']);
+    expect(await emptied('point_group', ({ data }) => ({ retcode: 0, data: { list: (data.list as { floors: object[] }[]).map((group) => ({ ...group, floors: group.floors.map((floor) => ({ ...floor, overlay: null })) })) } }))).toStrictEqual(['floors-2：階の枠が、消えすぎている（4 のうち 4）']);
+    const renamed = await settled();
+    renamed.change({ name: '新しい名前' });
+    const { state, failed } = await renamed.run();
+    expect([state, failed]).toStrictEqual(['same', ['tiles-2：地図の名前が、変わった（試験の地図 → 新しい名前）']]);
+    const { out } = await renamed.run({ again: ['tiles-2'] });
+    renamed.publish(out);
+    expect([renamed.entry()?.name, (await renamed.run()).state]).toStrictEqual(['新しい名前', 'same']);
+  });
+
+  test('少しの減りは、進めて、消えたものを、記録に出す（毎週、少しずつ減っても、気づける）', async () => {
+    const { change, run, said, publish } = await settled();
+    const { warps, enemies, groups } = fakeMap();
+    change({ warps: warps.filter(({ id }) => id !== 100), enemies: enemies.filter(({ id }) => id !== 1030 && id !== 1031), groups: [{ id: 248, floors: groups[0]?.floors.slice(0, 1) ?? [] }] });
+    const less = await run();
+    expect([less.made, less.failed]).toStrictEqual([['floors-2', 'warps-2', 'enemies-2'], []]);
+    expect(said.join('\n')).toMatch(/floors-2：公式から消えた階 373。[\s\S]*warps-2：公式から消えたワープ 100。動いたワープ なし。[\s\S]*enemies（地図 2）：前にあった 44 の印のうち、消えたもの 2。/);
+    publish(less.out);
+    expect((await run()).state).toBe('same');
+    expect(said.join('\n')).not.toMatch(/消えた|動いた/);
+  });
+
+  test('隠している種類の、公式の区分が外れたら、隠したまま、知らせる。見た区分は、道具の記録に残る。管理者の分類か、人の取り直しで、知らせなくなる', async () => {
+    const { state, change, run, publish, textOf } = await settled();
+    const { enemies } = fakeMap();
+    const known = () => (JSON.parse(textOf('/make.json')) as { classes: object }).classes;
+    expect(known()).toStrictEqual({ 149: 'elite', 55: 'normal', 700: 'boss' });
+    // 隠す種類が増えただけの週も、覚えるために、1度だけ、載せ直す。
+    const more = [...enemies, ...Array.from({ length: 9 }, (_, i) => ({ id: 7000 + i, label: 56, x: i, y: 9, type: 47 }))];
+    change({ enemies: more });
+    const first = await run();
+    expect([first.state, first.made]).toStrictEqual(['changed', []]);
+    publish(first.out);
+    expect((await run()).state).toBe('same');
+    change({ enemies: enemies.filter((point) => point.label !== 700) });
+    expect((await run()).state).toBe('same');
+    change({ enemies: untagged(more, 56) });
+    for (let week = 0; week < 2; week++) expect(await run()).toMatchObject({ state: 'same', failed: [], dropped: ['56'] });
+    // ほかの印は、進む。
+    change({ enemies: [...untagged(more, 56), { id: 8000, label: 878, x: 1, y: 2 }] });
+    const next = await run();
+    expect(next).toMatchObject({ state: 'changed', made: ['enemies-2'], failed: [], dropped: ['56'] });
+    publish(next.out);
+    expect(known()).toMatchObject({ 56: 'normal' });
+    state.kinds = { 56: 'normal' };
+    expect(await run()).toMatchObject({ state: 'same', failed: [], dropped: [] });
+    state.kinds = {};
+    const taken = await run({ again: ['enemies'] });
+    expect(taken).toMatchObject({ made: ['enemies-2'], failed: [], dropped: [] });
+    publish(taken.out);
+    expect(known()).toStrictEqual({ 149: 'elite', 55: 'normal', 700: 'boss' });
+    expect(await run()).toMatchObject({ state: 'same', dropped: [] });
+  });
+
+  test('1枚ずつは読めるが、合わせるとおかしいタイルは、置いておかない（公式が直ったら、同じ所で走らせても、直る）。取れなかっただけなら、取れた分は、置いておく', async () => {
+    const { state, change, run, images } = await settled();
+    const work = folder();
+    change({ version: versionOf(2), warps: [...fakeMap().warps, { id: 9000, label: 3, x: 5, y: 5 }] });
+    const other = new Uint8Array(await drawTile(fakeMap(), 0, 0, 1, 'other'));
+    state.official = (url) => (url.pathname.endsWith(`/${versionOf(2)}/0_0_P0.webp`) ? new Response(other) : null);
+    expect((await run({ work })).failed).toHaveLength(1);
+    expect(filesIn(work)).toStrictEqual([]);
+    state.official = (url) => (url.pathname.endsWith(`/${versionOf(2)}/1_1_P0.webp`) ? new Response(null, { status: 404 }) : null);
+    expect((await run({ work })).failed).toHaveLength(1);
+    expect(filesIn(work)).toHaveLength(4);
+    state.official = () => null;
+    expect([(await run({ work })).failed, images()]).toStrictEqual([[], 1]);
+  });
+
   test('敵の印：減った・区分が読めない。地図とワープは、進む', async () => {
     expect((await broken(({ change }) => change({ enemies: fakeMap().enemies.slice(6) })))[0]).toMatch(/^enemies：前にあった敵の印が、消えすぎ/);
     expect((await broken(only('label/tree', () => ({ retcode: 0, data: { tree: [] } }))))[0]).toBe('enemies：敵の区分の、読み方が、変わった');
@@ -385,6 +493,18 @@ describe('公式が、おかしいとき：その部品だけ、前のまま', (
     const next = await run();
     publish(next.out);
     expect([next.made, next.failed, kinds().at(-1)]).toStrictEqual([['floors-2', 'enemies-2'], [], ['999', true]]);
+    // 前に取れていた種類は、絵の場所が替わって、取れなくても、場所の形が変わっても、前の絵のまま。
+    const drawn = entry()?.enemies;
+    for (const icon of ['https://act-webstatic.hoyoverse.com/map_manage/20270101/kind-149.png', 'https://act-webstatic.hoyoverse.com/other/kind-149.png']) {
+      state.official = (url) => {
+        if (url.pathname.includes('20270101')) return new Response(null, { status: 404 });
+        if (!url.pathname.endsWith('point/list') || url.searchParams.get('label_ids') !== '50') return null;
+        const data = answerOf(state.maps, 'v3/map/point/list', url.searchParams) as { label_list: { id: number }[] };
+        return Response.json({ retcode: 0, data: { ...data, label_list: data.label_list.map((row) => (row.id === 149 ? { ...row, icon } : row)) } });
+      };
+      const moved = await run();
+      expect([moved.state, moved.failed.length, entry()?.enemies], icon).toStrictEqual(['same', icon.includes('2027') ? 1 : 0, drawn]);
+    }
   });
 
   test('公式が、全部落ちていれば、すぐにやめて、何も変えない。一覧だけ読めて、あとが落ちたときも', async () => {
@@ -412,9 +532,11 @@ describe('名指しで取り直す（--again）', () => {
     expect([failed, made, images()]).toStrictEqual([[], ['warps-2'], 0]);
     publish(out);
     expect(entry()?.warps).toBeDefined();
-    // 階は、絵も取り直す。
-    change({ groups: [] });
+    // 階は、絵も取り直す。1つ消えただけなら、通す。1つも残らなければ、止める。
+    change({ groups: [{ id: 248, floors: fakeMap().groups[0]?.floors.slice(0, 1) ?? [] }] });
     expect((await run()).failed).toStrictEqual([]);
+    change({ groups: [] });
+    expect((await run()).failed).toStrictEqual(['floors-2：前にあった階が、消えすぎている（2 のうち 2）']);
     const many = Array.from({ length: 4 }, (_, i) => ({ id: 500 + i, name: '', short: '', url: '', box: [0, 0, 0, 0] as [number, number, number, number] }));
     change({ groups: [{ id: 248, floors: [...(fakeMap().groups[0]?.floors ?? []), ...many] }] });
     const floors = await run({ again: ['floors-2'] });
@@ -483,11 +605,15 @@ describe('長くかかるあいだに、変わったら', () => {
 });
 
 test('作り方の番号が変わったら（道具の記録が、前の番号）、全部を、取り直して、作り直す', async () => {
-  const { state, run, publish, images } = await settled();
+  const { state, change, run, publish, images } = await settled();
   const record = JSON.parse(new TextDecoder().decode(state.live.get('/make.json'))) as { form: number };
   state.live.set('/make.json', new TextEncoder().encode(JSON.stringify({ ...record, form: record.form - 1 })));
   const { state: answer, made, out } = await run();
   expect([answer, made, images()]).toStrictEqual(['changed', [], 8]);
+  // 隠している種類の区分は、番号が変わっても、覚えている。
+  change({ enemies: [...untagged(fakeMap().enemies, 55), { id: 1, label: 56, x: 0, y: 0, type: 47 }] });
+  expect(await run()).toMatchObject({ failed: [], dropped: ['55'] });
+  change({ enemies: fakeMap().enemies });
   publish(out);
   expect([(await run()).state, images()]).toStrictEqual(['same', 0]);
 });

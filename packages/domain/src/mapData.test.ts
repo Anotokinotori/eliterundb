@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { MAP_COLOR_CELLS, mapCellAt, mapEnemiesSchema, mapEntrySchema, mapFloorsSchema, mapGridOf, mapIndexSchema, mapPixelOf, mapSpotOf, type MapTiles, mapTilesSchema, mapWarpsSchema } from './mapData.ts';
+import { MAP_COLOR_CELLS, MAP_DEPTHS, mapCellAt, mapEnemiesSchema, mapEntrySchema, mapFloorsSchema, mapGridOf, mapIndexSchema, mapPixelOf, mapSpotOf, type MapTiles, mapTilesSchema, mapWarpsSchema } from './mapData.ts';
 import { mapPositionSchema } from './map.ts';
 import { neighborOriginOf } from './neighbor.ts';
 
@@ -25,6 +25,10 @@ describe('マスを引く', () => {
     for (const [zoom, x, y] of [[0, 4, 0], [0, -1, 1], [0, 0, 2], [0, 0, -1], [1, 0, 0], [-2, 0, 0], [0, 0.5, 0], [-0.5, 0, 0], [0, Number.NaN, 0]] as const) expect(mapCellAt(TILES, zoom, x, y), `${zoom} ${x} ${y}`).toBeNull();
     expect([mapGridOf(TILES, 0), mapGridOf(TILES, -1), mapGridOf(TILES, 1), mapGridOf(TILES, -2)]).toStrictEqual([[4, 2], [2, 1], null, null]);
   });
+});
+
+test('深さの並びは、印に書いてある番号の順（敵の印は、番号で持つ）', () => {
+  expect(MAP_DEPTHS).toStrictEqual(['surface', 'underground', 'underwater', 'cave']);
 });
 
 describe('座標', () => {

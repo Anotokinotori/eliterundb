@@ -11,7 +11,8 @@
 //   分かったときに、道具が消す。
 // - 出すのは、数と、部品の名前だけ（サイトの住所は、出さない。載せる先の名前は、記録に残さない。DK-0032）。
 // - GitHub Actions の中では、次の段が読む値も書く：`state`（stopped・same・changed。載せるのは、changed のときだけ）・`failed`（作れなくて、
-//   前のままにした部品の数）・`news`（公式に増えた地図と、消えた地図の数）。`failed` か `news` が 0 でなければ、載せたあとに、知らせる。
+//   前のままにした部品の数）・`news`（公式に増えた地図・消えた地図・公式の区分が外れた敵の種類の数）。`failed` か `news` が 0 でなければ、
+//   載せたあとに、知らせる。
 // - 終了コード：0＝最後まで済んだ（前のままの部品があっても）。1＝済まなかった（載せない。全部が、前の版のまま）。
 import { appendFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,7 +28,7 @@ try {
     options: { site: { type: 'string' }, first: { type: 'boolean', default: false }, again: { type: 'string', multiple: true, default: [] }, out: { type: 'string', default: here('dist') }, work: { type: 'string', default: join(tmpdir(), 'eliterundb-mapdata') } },
   });
   if (values.site === undefined) throw new Error('--site に、サイトの出どころを書きます。');
-  const { state, made, added, gone, failed } = await make({
+  const { state, made, added, gone, failed, dropped } = await make({
     site: values.site,
     first: values.first,
     again: values.again,
@@ -42,8 +43,9 @@ try {
   console.log({ stopped: '地図の配信を止めているので、何もしていません。', same: '載せ直すものは、ありません。', changed: `載せ直すものが、出来ました（中身が変わった部品：${made.join('・') || 'なし'}）。` }[state]);
   if (added.length > 0) console.log(`公式に増えたので、足した地図：${added.join('・')}`);
   if (gone.length > 0) console.log(`公式から消えた地図（前のまま、残してあります）：${gone.join('・')}`);
+  if (dropped.length > 0) console.log(`公式の区分が外れた敵の種類（前の区分のまま、扱っています）：${dropped.join('・')}`);
   if (failed.length > 0) console.log(`作れなくて、前のままにした部品（${failed.length}。次の回で、また作ります）：\n${failed.map((line) => `- ${line}`).join('\n')}`);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `state=${state}\nfailed=${failed.length}\nnews=${added.length + gone.length}\n`);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `state=${state}\nfailed=${failed.length}\nnews=${added.length + gone.length + dropped.length}\n`);
 } catch (error) {
   console.error(error instanceof Error ? error.message : '済みませんでした。');
   process.exitCode = 1;

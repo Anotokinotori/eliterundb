@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { clearWork, eachOf, type Get, isPictureUrl, openOfficial, PartError, tileUrl } from './official.ts';
 
 // 公式の地図への行き方（DK-0114）。通信は、作り物。
@@ -45,6 +45,19 @@ describe('データ', () => {
     expect(asked[0]?.url).toBe('https://sg-public-api-static.hoyolab.com/common/map_user/ys_obc/v3/map/point/list?map_id=2&app_sn=ys_obc&lang=ja-jp&label_ids=50');
     expect(asked[0]?.init).toMatchObject({ headers: { Accept: 'application/json', 'User-Agent': 'game-map-check/1.0' }, redirect: 'error' });
     expect(slept).toStrictEqual([300]);
+  });
+
+  test('1回の要求は、20 秒まで（画像も）', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      const { official, asked } = bench(() => Response.json({ retcode: 0, data: {} }), ok());
+      await official.data('v1/map/list', '2');
+      await official.image(URL_1, textOf, false);
+      expect(timeout.mock.calls).toStrictEqual([[20_000], [20_000]]);
+      expect(asked.map(({ init }) => init.signal)).toStrictEqual(timeout.mock.results.map(({ value }) => value as AbortSignal));
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   test('断られた・データでない答えは、PartError', async () => {
@@ -118,10 +131,14 @@ test('同時に頼むのは、決めた数まで。1つが投げたら、残り�
   expect(now).toBe(0);
 });
 
-test('片付けは、この道具の置いたものだけ', async () => {
-  await bench(ok()).official.image(URL_1, textOf, false);
+test('片付けは、この道具の置いたものだけ。忘れるのは、名指ししたものだけ（置いていなくても、よい）', async () => {
+  const held = () => readdirSync(work, { recursive: true, encoding: 'utf8' }).filter((path) => path.length > 40).length;
+  const { official } = bench(ok(), ok());
+  for (const url of [URL_1, `${URL_1}?2`]) await official.image(url, textOf, false);
+  await official.forget([URL_1, `${URL_1}?3`]);
+  expect(held()).toBe(1);
   writeFileSync(join(work, 'mine.txt'), 'x');
   await clearWork(work);
-  expect([existsSync(join(work, 'mine.txt')), readdirSync(work, { recursive: true, encoding: 'utf8' }).filter((path) => path.length > 40)]).toStrictEqual([true, []]);
+  expect([existsSync(join(work, 'mine.txt')), held()]).toStrictEqual([true, 0]);
   await clearWork(join(work, 'none'));
 });

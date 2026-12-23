@@ -7,8 +7,9 @@
 // - 一覧のほかは、名前に中身の印が入っている。ブラウザが、控えから返すので、2度めは、通信が出ない。
 // - つながらないときは、一覧も、ブラウザの控えから読む（期限が切れていても。`force-cache`）。控えに無いものは、`offline`。
 // - 無い、と返ってきたら（一覧が、古い。載せた直後の、短いあいだの 404 も）、控えを使わずに、もう1度だけ頼む（ブラウザが、404 も控えるため）。
-//   それでも無ければ、一覧を取り直す。
-// - 配信を止めていれば（materials.ts の `map`）、何も取りに行かず、手元にあるものも、返さない。
+//   それでも無ければ、一覧を取り直して、中身が同じでも、`subscribe` で知らせる（引き直せば、届くかもしれない）。
+// - 配信を止めていれば（materials.ts の `map`）、何も取りに行かず、手元にあるものも、返さない。止めたら、読んだものを忘れて、戻ったときに、
+//   取り直す（止めているあいだに、直したものを載せ直しているかもしれない）。
 import { MAP_INDEX_PATH, type MapEnemies, mapEnemiesSchema, type MapEntry, type MapFloors, mapFloorsSchema, type MapIndex, mapIndexSchema, type MapWarps, mapWarpsSchema, neighborOriginOf } from '@eliterundb/domain';
 import type { Materials } from './materials.ts';
 import type { Clock } from './runner.ts';
@@ -23,7 +24,7 @@ export const MAPS_TIMEOUT_MS = 30_000;
 /** 今の一覧。`waiting`：まだ聞いていないか、答えを待っている。`offline`：届かず、控えにも無い。 */
 export type MapsShown = { readonly state: 'ready'; readonly maps: MapIndex['maps'] } | { readonly state: 'waiting' | 'offline' | 'stopped' };
 
-/** 引いた答え。`missing`：置き場所に、無い（一覧を取り直しているので、新しい一覧で引き直す）。`offline`：届かない。`cancelled`：呼んだ側が、やめた。 */
+/** 引いた答え。`missing`：置き場所に、無い（一覧を取り直したら知らせるので、今の一覧で引き直す）。`offline`：届かない。`cancelled`：呼んだ側が、やめた。 */
 export type MapGot<T> = { readonly type: 'ok'; readonly value: T } | { readonly type: 'stopped' | 'missing' | 'offline' | 'cancelled' };
 
 export interface MapsOptions {
@@ -54,11 +55,23 @@ export class Maps {
   #tried: number | null = null;
   #asking: Promise<void> | null = null;
   #opened = false;
+  /** 無いものに会ったので、一覧を取り直して、知らせるところか。 */
+  #missed = false;
 
   constructor(options: MapsOptions) {
     this.#options = options;
     this.#origin = neighborOriginOf(options.hostname, 'mapdata');
     this.#fetch = options.fetch ?? ((url, init) => globalThis.fetch(url, init));
+    // 画面を閉じていても効くように、`subscribe` を待たない（ほかの聞き手より、先に呼ばれる）。
+    options.materials.subscribe(() => {
+      if (!options.materials.on('map')) {
+        this.#index = null;
+        this.#lost = false;
+        this.#at = null;
+        this.#asking = null;
+        this.#data.clear();
+      } else if (this.#opened && this.#index === null) void this.#ask();
+    });
   }
 
   /** 今の一覧。変わるまで、同じ値を返す（React の `useSyncExternalStore` に、`subscribe` と一緒に渡せる）。 */
@@ -72,11 +85,7 @@ export class Maps {
   /** 一覧か、止めているかが変わったら、呼ぶ（変わっていないのに、呼ぶこともある。値は、同じまま）。返す関数で、やめる。 */
   readonly subscribe = (heard: () => void): (() => void) => {
     this.#heard.add(heard);
-    const forget = this.#options.materials.subscribe(() => {
-      // 止めていたのが、戻った。
-      if (this.#opened && this.#options.materials.on('map') && this.#index === null) void this.#ask();
-      heard();
-    });
+    const forget = this.#options.materials.subscribe(heard);
     return () => {
       this.#heard.delete(heard);
       forget();
@@ -123,8 +132,24 @@ export class Maps {
       if (now !== null) return now;
       if (got !== 'missing') return got === null ? { type: 'offline' } : { type: 'ok', value: got.value };
     }
-    if (this.#due(MAPS_GAP_MS, this.#tried)) void this.#ask();
+    this.#again();
     return { type: 'missing' };
+  }
+
+  /**
+   * 無いものに会った。一覧を取り直して、中身が同じでも、知らせる（載せた直後の、短いあいだの 404 なら、引き直せば、届く）。前に取りに行ってから、
+   * 間が短ければ、間があくまで待つ。待っているあいだに、また会っても、1度だけ。
+   */
+  #again(): void {
+    if (this.#missed) return;
+    this.#missed = true;
+    const again = async (): Promise<void> => {
+      await this.#ask();
+      this.#missed = false;
+      this.#tell();
+    };
+    if (this.#due(MAPS_GAP_MS, this.#tried)) void again();
+    else this.#options.clock.after(MAPS_GAP_MS - (this.#options.clock.now() - (this.#tried ?? 0)), () => void again());
   }
 
   /** 1回だけ頼む。届かない・おかしな答えは、null。 */
@@ -152,14 +177,16 @@ export class Maps {
   }
 
   #ask(): Promise<void> {
-    this.#asking ??= this.#read().finally(() => {
-      this.#asking = null;
+    if (this.#asking !== null) return this.#asking;
+    const asking: Promise<void> = this.#read(() => this.#asking === asking).finally(() => {
+      if (this.#asking === asking) this.#asking = null;
     });
-    return this.#asking;
+    this.#asking = asking;
+    return asking;
   }
 
-  /** 一覧を取り直す。 */
-  async #read(): Promise<void> {
+  /** 一覧を取り直す。`wanted`：まだ要るか（頼んだあとに止められたら、答えを使わない）。 */
+  async #read(wanted: () => boolean): Promise<void> {
     if (!this.#options.materials.on('map') || this.#origin === null) {
       if (this.#origin === null) this.#set(null);
       return;
@@ -177,9 +204,11 @@ export class Maps {
       }
     };
     const fresh = parsed(await this.#once(MAP_INDEX_PATH, 'default', text));
-    if (fresh !== null) this.#at = now;
     // 届かなければ、ブラウザの控えを、期限が切れていても、使う。
-    this.#set(fresh ?? this.#index ?? parsed(await this.#once(MAP_INDEX_PATH, 'force-cache', text)));
+    const index = fresh ?? this.#index ?? parsed(await this.#once(MAP_INDEX_PATH, 'force-cache', text));
+    if (!wanted()) return;
+    if (fresh !== null) this.#at = now;
+    this.#set(index);
   }
 
   #set(index: { readonly text: string; readonly maps: MapIndex['maps'] } | null): void {
@@ -187,6 +216,10 @@ export class Maps {
     if (lost === this.#lost && index?.text === this.#index?.text) return;
     this.#lost = lost;
     this.#index = index?.text === this.#index?.text ? this.#index : index;
+    this.#tell();
+  }
+
+  #tell(): void {
     for (const heard of this.#heard) {
       // 聞き手の誤りで、ほかの聞き手を、止めない。
       try {

@@ -203,6 +203,49 @@ describe('絵', () => {
     expect(paths()).toStrictEqual([PATH, `${PATH} reload`]);
   });
 
+  it('開いたばかりに会ったら、間があくまで待って、1度だけ取り直す。一覧が同じでも、知らせるので、引き直せる（載せた直後の、短い 404 で、穴が残らない）', async () => {
+    const { clock, maps, store, publish, paths } = bench();
+    publish(entryOf('2'));
+    const heard = vi.fn();
+    maps.subscribe(heard);
+    await maps.open();
+    clock.set(START + 1000);
+    for (let i = 0; i < 2; i++) expect((await Promise.all([maps.picture(PATH), maps.picture(PATH)])).map(({ type }) => type)).toStrictEqual(['missing', 'missing']);
+    await settle();
+    expect([paths().filter((path) => path === '/maps.json').length, heard.mock.calls.length, clock.planned()]).toStrictEqual([1, 1, [START + MAPS_GAP_MS]]);
+    const wait = async (now: number): Promise<void> => {
+      clock.set(now);
+      clock.due(now)?.run();
+      await settle();
+    };
+    await wait(START + MAPS_GAP_MS);
+    expect([paths(), heard.mock.calls.length, clock.planned()]).toStrictEqual([['/maps.json'], 2, []]);
+    // まだ無ければ、また、間をあけて。
+    expect(await bytes(await maps.picture(PATH))).toBe('missing');
+    store.set(PATH, () => new Response('picture'));
+    paths();
+    await wait(START + 2 * MAPS_GAP_MS);
+    expect([paths(), heard.mock.calls.length]).toStrictEqual([['/maps.json'], 3]);
+    expect([await bytes(await maps.picture(PATH)), clock.planned()]).toStrictEqual(['picture', []]);
+  });
+
+  it('待っているあいだに止まったら、取り直さない。戻ったあとに会っても、また取り直す', async () => {
+    const { clock, maps, publish, turn, paths } = bench();
+    publish(entryOf('2'));
+    await maps.open();
+    await maps.picture(PATH);
+    turn(false);
+    paths();
+    clock.set(START + MAPS_GAP_MS);
+    clock.due(START + MAPS_GAP_MS)?.run();
+    await settle();
+    expect(paths()).toStrictEqual([]);
+    turn(true);
+    await settle();
+    await maps.picture(PATH);
+    expect([paths(), clock.planned()]).toStrictEqual([['/maps.json', PATH, `${PATH} reload`], [START + 2 * MAPS_GAP_MS]]);
+  });
+
   it('呼んだ側がやめれば、cancelled。返らない答えは、時間で切って、offline。届かないときは、2度は頼まない', async () => {
     const { clock, asked, maps, store, network, paths } = bench();
     store.set(PATH, () => new Promise((_, reject) => { const { signal } = asked.at(-1) as { signal: AbortSignal }; signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))); }));
@@ -224,25 +267,91 @@ describe('絵', () => {
 });
 
 describe('まとめて止める', () => {
-  it('止めていれば、要求を出さず、手元にあるものも、返さない。待っているあいだに止まっても。戻すと、また引ける', async () => {
+  it('止めていれば、要求を出さず、手元にあるものも、返さない。待っているあいだに止まっても。戻すと、一覧も中身も、取り直して、引ける', async () => {
     const { maps, network, publish, turn, paths } = bench();
     const map = entryOf('2');
     publish(map);
     const heard = vi.fn();
     maps.subscribe(heard);
     await maps.open();
-    const shown = maps.shown();
     await maps.warps(map);
     paths();
     turn(false);
     expect([maps.shown(), heard.mock.calls.length]).toStrictEqual([{ state: 'stopped' }, 2]);
     await maps.open();
     expect([await maps.warps(map), await maps.floors(map), await maps.enemies(map), await maps.enemies(entryOf('7', { enemies: null })), await maps.picture('/pictures/x.webp'), paths()]).toStrictEqual([...Array.from({ length: 5 }, () => ({ type: 'stopped' })), []]);
+    // 止めているあいだに、載せ直した。戻った瞬間から、前の一覧は、見せない。
+    publish(entryOf('9'));
     turn(true);
-    expect(maps.shown()).toStrictEqual(shown);
-    expect(await maps.warps(map)).toStrictEqual({ type: 'ok', value: WARPS });
+    expect(maps.shown()).toStrictEqual({ state: 'waiting' });
+    await settle();
+    expect([paths(), maps.shown()]).toStrictEqual([['/maps.json'], { state: 'ready', maps: [entryOf('9')] }]);
+    expect([await maps.warps(map), paths()]).toStrictEqual([{ type: 'ok', value: WARPS }, [map.warps]]);
     network.before = (path) => path === map.floors && turn(false);
     expect(await maps.floors(map)).toStrictEqual({ type: 'stopped' });
+  });
+
+  it('止める前に頼んだ一覧は、戻したあとに届いても、使わない。聞いている画面が無くても、同じ', async () => {
+    const { maps, store, publish, turn, paths } = bench();
+    const answers: ((value: Response) => void)[] = [];
+    store.set('/maps.json', () => new Promise((done) => void answers.push(done)));
+    void maps.open();
+    await settle();
+    turn(false);
+    turn(true);
+    await settle();
+    expect([paths(), answers.length]).toStrictEqual([['/maps.json', '/maps.json'], 2]);
+    answers[1]?.(Response.json({ maps: [entryOf('9')] }));
+    await settle();
+    answers[0]?.(Response.json({ maps: [entryOf('2')] }));
+    await settle();
+    expect(maps.shown()).toStrictEqual({ state: 'ready', maps: [entryOf('9')] });
+    // 前の問いが終わっても、次の問いを、2つ重ねない。
+    publish(entryOf('9'));
+    paths();
+    turn(false);
+    turn(true);
+    await Promise.all([maps.open(), maps.open()]);
+    expect(paths()).toStrictEqual(['/maps.json']);
+  });
+
+  it('止める前の問いが、先に終わっても、いま待っている問いに、もう1つ重ねない', async () => {
+    const { maps, store, turn, paths } = bench();
+    const answers: ((value: Response) => void)[] = [];
+    store.set('/maps.json', () => new Promise((done) => void answers.push(done)));
+    void maps.open();
+    await settle();
+    turn(false);
+    turn(true);
+    await settle();
+    answers[0]?.(Response.json({ maps: [entryOf('2')] }));
+    await settle();
+    void maps.open();
+    await settle();
+    expect([paths(), maps.shown().state]).toStrictEqual([['/maps.json', '/maps.json'], 'waiting']);
+    answers[1]?.(Response.json({ maps: [entryOf('9')] }));
+    await settle();
+    expect(maps.shown()).toStrictEqual({ state: 'ready', maps: [entryOf('9')] });
+  });
+
+  it('戻ったときに、届かなければ、次に画面に戻ったとき、待たずに、取り直す', async () => {
+    const { maps, network, kept, publish, turn, paths } = bench();
+    publish(entryOf('2'));
+    await maps.open();
+    turn(false);
+    network.down = true;
+    turn(true);
+    await settle();
+    expect(maps.shown().state).toBe('offline');
+    // 届かないまま、もう1度、止めて、戻した：前の「届かない」は、忘れる。
+    turn(false);
+    turn(true);
+    expect(maps.shown().state).toBe('waiting');
+    await settle();
+    network.down = false;
+    paths();
+    await maps.wake();
+    expect([paths(), maps.shown().state, kept.index]).toStrictEqual([['/maps.json'], 'ready', null]);
   });
 
   it('止まっているときに使い始めたら、戻ったときに、取りに行く。使い始めていなければ、行かない', async () => {

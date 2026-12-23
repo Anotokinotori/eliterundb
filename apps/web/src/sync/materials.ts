@@ -95,18 +95,19 @@ export class Materials {
     const reply = await ask(() => client.api.pictures.$get(undefined, { init: { signal: flight.signal } })).finally(cancel);
     this.#asking = false;
     const { on, map } = ((reply.type === 'ok' ? reply.body : null) ?? {}) as { readonly on?: unknown; readonly map?: unknown };
-    this.#answered = typeof on === 'boolean' && typeof map === 'boolean';
-    if (typeof on === 'boolean' && typeof map === 'boolean') this.#set({ pictures: on, map });
+    // 分かる分だけ、受け取る（前の版のサーバーは、`map` を答えない。サイトの版を戻しても、画像は止められる）。
+    this.#answered = typeof on === 'boolean';
+    this.#set({ ...(typeof on === 'boolean' ? { pictures: on } : {}), ...(typeof map === 'boolean' ? { map } : {}) });
     if (this.#opened) this.#plan(MATERIALS_ASK_MS);
   }
 
-  #set(now: Readonly<Record<Material, boolean>>): void {
-    const changed = MATERIALS.filter((material) => now[material] !== this.#on[material]);
+  #set(now: Partial<Readonly<Record<Material, boolean>>>): void {
+    const changed = MATERIALS.filter((material) => (now[material] ?? this.#on[material]) !== this.#on[material]);
     if (changed.length === 0) return;
     for (const material of changed) {
-      this.#on[material] = now[material];
+      this.#on[material] = !this.#on[material];
       try {
-        if (now[material]) this.#options.memory?.removeItem(materialMemory(material));
+        if (this.#on[material]) this.#options.memory?.removeItem(materialMemory(material));
         else this.#options.memory?.setItem(materialMemory(material), STOPPED);
       } catch {
         // 覚えられなくても、このタブでは、効く。

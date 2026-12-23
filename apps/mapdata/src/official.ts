@@ -28,6 +28,8 @@ export type Sleep = (ms: number) => Promise<void>;
 
 /** 部品1つを、作れなかった訳。その部品だけ、前のままにする（ほかの投げ方は、道具の誤りか、この PC の不調で、全部を止める）。 */
 export class PartError extends Error {}
+/** 1枚ずつは読めるが、合わせると、おかしい（ほかの所のもの・別の版が、混ざった）。どれがおかしいかは、分からない。 */
+export class MixedError extends PartError {}
 
 /** 地図のデータの、道の名前。 */
 export type DataPath = 'v1/map/list' | 'v3/map/info' | 'v2/map/point_group' | 'v3/map/point/list' | 'v1/map/map_anchor/list' | 'v2/map/label/tree';
@@ -37,6 +39,8 @@ export interface Official {
   readonly data: (path: DataPath, map: string, labels?: string) => Promise<unknown>;
   /** 画像を1枚取って、`read` に通す。`again` なら、置いてあるものを使わない。 */
   readonly image: <T>(url: string, read: (data: Uint8Array) => Promise<T>, again: boolean) => Promise<T>;
+  /** 置いてある画像を、消す（次に、取り直す）。 */
+  readonly forget: (urls: Iterable<string>) => Promise<void>;
 }
 
 /** タイル1枚の場所。段は、0 が P0、-1 が N1。 */
@@ -62,6 +66,10 @@ export async function putFile(file: string, data: Uint8Array | string): Promise<
 
 export function openOfficial({ get, sleep, work }: { readonly get: Get; readonly sleep: Sleep; readonly work: string }): Official {
   let misses = 0;
+  const heldAt = (url: string): string => {
+    const name = createHash('sha1').update(url).digest('hex');
+    return join(work, name.slice(0, 2), name);
+  };
 
   const once = async (url: string, accept: string): Promise<Uint8Array | 'absent' | 'failed'> => {
     try {
@@ -103,8 +111,7 @@ export function openOfficial({ get, sleep, work }: { readonly get: Get; readonly
       return data;
     },
     image: async (url, read, again) => {
-      const name = createHash('sha1').update(url).digest('hex');
-      const file = join(work, name.slice(0, 2), name);
+      const file = heldAt(url);
       const held = again ? null : await readFile(file).catch(() => null);
       if (held !== null) {
         try {
@@ -119,6 +126,7 @@ export function openOfficial({ get, sleep, work }: { readonly get: Get; readonly
       await putFile(file, data);
       return made;
     },
+    forget: (urls) => eachOf(urls, AT_ONCE, (url) => rm(heldAt(url), { force: true })),
   };
 }
 

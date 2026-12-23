@@ -1,7 +1,7 @@
 // 公式の地図のデータを読んで、配る形に直す（DK-0110〜DK-0112・DK-0114。TIME-DEC-0020・0025@r2・0027）。
 //
 // - 使う欄だけを読む。ほかの欄（印を登録した人の名前・時刻など）は、ここで捨てて、どこにも残さない。
-// - 形が違えば、`PartError`。前の版との比べも、ここ。比べるのは、数でなく、中身（番号と場所）。
+// - 形が違えば、`PartError`。前の版との比べも、ここ。比べるのは、数でなく、中身（番号・場所と、配る欄の全部）。
 import { MAP_DEPTHS, MAP_TILE_SIDE, type MapEnemies, type MapFloors, type MapTiles, type MapWarps } from '@eliterundb/domain';
 import { z } from 'zod';
 import { isPictureUrl, PartError } from './official.ts';
@@ -136,8 +136,7 @@ export function readWarps(data: unknown, anchors: unknown, floors: ReadonlySet<s
   // 狭い順。初めに当たったものが、いちばん狭い。
   const named = boxes.filter((box) => box.name !== '' && area(box) > 0).toSorted((a, b) => area(a) - area(b));
   for (const [label, { name }] of WARP_LABELS) {
-    const said = label_list.find((one) => one.id === label);
-    if (said !== undefined && said.name !== name) throw new PartError(`ワープの分類が、付け替わっている（${label}）`);
+    if (point_list.some((point) => point.label_id === label) && label_list.find((one) => one.id === label)?.name !== name) throw new PartError(`ワープの分類が、付け替わっている（${label}）`);
   }
   const warps = byId(point_list).flatMap((point) => {
     const label = WARP_LABELS.get(point.label_id);
@@ -154,7 +153,10 @@ export function readWarps(data: unknown, anchors: unknown, floors: ReadonlySet<s
 // ---- 敵の印
 
 /** 敵の種類の区分。 */
-export type EnemyClass = 'elite' | 'normal' | 'boss';
+export const ENEMY_CLASSES = ['elite', 'normal', 'boss'] as const;
+export type EnemyClass = (typeof ENEMY_CLASSES)[number];
+/** 出さない区分か（区分の分からない種類は、出す）。 */
+const hides = (said: EnemyClass | undefined): boolean => said === 'normal' || said === 'boss';
 const CLASS_NAMES: ReadonlyMap<string, EnemyClass> = new Map([
   ['敵', 'normal'],
   ['敵（精鋭）', 'elite'],
@@ -179,9 +181,14 @@ export function readEnemyClasses(data: unknown): EnemyClasses {
 /** 1つの種類。絵は、まだ公式の場所のまま。 */
 export type SourceEnemies = readonly (Omit<MapEnemies['kinds'][number], 'picture'> & { readonly url: string | null })[];
 
-/** 種類ごとの区分（区分の無い種類は、入らない）と、地図ごとの、出す印。 */
 export interface EnemiesRead {
+  /** 種類 → 今の、公式の区分。 */
+  readonly official: ReadonlyMap<string, EnemyClass>;
+  /** 前は付いていた公式の区分が、1つも無くなった種類（管理者の追加の分類も無いもの） → 前の区分。前の区分のまま扱う。 */
+  readonly dropped: ReadonlyMap<string, EnemyClass>;
+  /** 種類 → 出すかを決める区分（公式、追加の分類、前の区分の順に見る）。どれも無い種類は、入らない。 */
   readonly classes: ReadonlyMap<string, EnemyClass>;
+  /** 地図ごとの、出す印。 */
   readonly maps: ReadonlyMap<string, SourceEnemies>;
 }
 
@@ -189,8 +196,10 @@ export interface EnemiesRead {
  * 敵の印を、地図の全部をまとめて読む。
  * - 種類の区分は、全部の地図の印を見て決める（地図ごとに決めると、小さな地図で、普通の敵が出る）。公式の区分が無い種類は、`extra`（管理者が
  *   承認した、追加の分類）を見る。どちらにも無い種類は、全部出す。普通とボスの種類は、出さない。
+ * - `past`：種類 → さいごに見た、公式の区分。どの印にも、区分が付いていない種類は、これのまま扱う（ボスの種類は、どれも印が1つで、公式がそれを
+ *   置き直すだけで、外れうる。人が決めるまで、隠していたものを、出さない）。
  */
-export function readEnemies(lists: ReadonlyMap<string, { readonly data: unknown; readonly floors: ReadonlySet<string> }>, how: EnemyClasses, extra: ReadonlyMap<string, EnemyClass>): EnemiesRead {
+export function readEnemies(lists: ReadonlyMap<string, { readonly data: unknown; readonly floors: ReadonlySet<string> }>, how: EnemyClasses, extra: ReadonlyMap<string, EnemyClass>, past: ReadonlyMap<string, EnemyClass>): EnemiesRead {
   const read = [...lists].map(([map, { data, floors }]) => ({ map, floors, points: parse(pointsSchema, data, '敵の印の一覧') }));
   const seen = new Map<string, Set<EnemyClass>>();
   for (const { points } of read) {
@@ -199,13 +208,15 @@ export function readEnemies(lists: ReadonlyMap<string, { readonly data: unknown;
       if (said !== undefined) seen.set(String(label_id), (seen.get(String(label_id)) ?? new Set()).add(said));
     }
   }
-  const official = [...seen].map(([kind, said]) => [kind, (['elite', 'boss', 'normal'] as const).find((one) => said.has(one)) as EnemyClass] as const);
-  const classes = new Map([...extra, ...official]);
-  if (!official.some(([, said]) => said === 'elite') || !official.some(([, said]) => said === 'normal')) throw new PartError('敵の印に、区分が付いていない');
+  const official = new Map([...seen].map(([kind, said]) => [kind, (['elite', 'boss', 'normal'] as const).find((one) => said.has(one)) as EnemyClass] as const));
+  const here = new Set(read.flatMap(({ points }) => points.point_list.map((point) => String(point.label_id))));
+  const dropped = new Map([...past].filter(([kind]) => here.has(kind) && !official.has(kind) && !extra.has(kind)));
+  const classes = new Map([...dropped, ...extra, ...official]);
+  if (![...official.values()].includes('elite') || ![...official.values()].includes('normal')) throw new PartError('敵の印に、区分が付いていない');
   const maps = read.map(({ map, floors, points }) => {
     const labels = new Map(points.label_list.map((label) => [label.id, label]));
     const kinds = Map.groupBy(points.point_list, (point) => point.label_id);
-    const shown = [...kinds].filter(([kind]) => !['normal', 'boss'].includes(classes.get(String(kind)) ?? '')).toSorted(([a], [b]) => a - b);
+    const shown = [...kinds].filter(([kind]) => !hides(classes.get(String(kind)))).toSorted(([a], [b]) => a - b);
     return [
       map,
       shown.map(([kind, some]) => {
@@ -218,21 +229,49 @@ export function readEnemies(lists: ReadonlyMap<string, { readonly data: unknown;
       }),
     ] as const;
   });
-  return { classes, maps: new Map(maps) };
+  // はじめの回は、前の版と比べられないので、ここで見る（今の公式では、76 種類のうち、名前の無いものが1つだけ）。
+  const kinds = [...new Map(maps.flatMap(([, some]) => some.map((kind) => [kind.id, kind] as const))).values()];
+  const bare = kinds.filter((kind) => kind.name === '' || kind.url === null).length;
+  if (!within(bare, kinds.length, 0.5, 2)) throw new PartError(`名前か絵の無い敵の種類が、多すぎる（${kinds.length} のうち ${bare}）`);
+  return { official, dropped, classes, maps: new Map(maps) };
 }
 
 // ---- 前の版との比べ
 //
-// 境目の訳（DK-0114）：公式の、10 週の変わり方は、ワープと階で 0 件、敵の印で 0.04%（12,610 のうち 5）。その何十倍も変わるのは、
-// ゲームの更新でなく、取得元の不調か、形の変わり。1つ2つの直しは、通す。
+// 境目の訳（DK-0114）：公式の、10 週の変わり方は、ワープで 0 件、敵の印で 0.04%（12,610 のうち 5）。階と、名前・絵・枠は、13 日で 0 件。
+// その何十倍も変わるのは、ゲームの更新でなく、取得元の不調か、形の変わり。1つ2つの直しは、通す。
 
-/** `all` のうち、`share` までか、`few` 個までなら、よい。 */
-const within = (count: number, all: number, share: number, few: number): boolean => count <= Math.max(few, all * share);
+/** `all` のうち、`share` までか、`few` 個までなら、よい。ただし、全部なら、数が少なくても、よくない（ものが少ない地図で、1つも残らないのを、通さない）。 */
+const within = (count: number, all: number, share: number, few: number): boolean => count <= Math.max(Math.min(few, all - 1), all * share);
 /** 同じ番号のワープが、これより離れたら、「動いた」（ゲームの座標）。 */
 const MOVED = 50;
 
-/** ワープの、消えたもの・動いたもの（番号）。多すぎれば、`PartError`。 */
-export function compareWarps(before: MapWarps, after: MapWarps): { readonly lost: readonly string[]; readonly moved: readonly string[] } {
+/** もの（番号か、場所）ごとの、欄の値。無い（空）か、ふつうの値（地上）なら、null。 */
+type Rows = ReadonlyMap<string, readonly (string | null)[]>;
+
+/**
+ * 前と今の両方にあるものの、欄を比べる。どれかの欄の値が、多く消えたか、多く変わっていれば、`PartError`。
+ * 番号と場所がそのままでも、名前や絵だけが、全部空になる・ほかの言葉になることがある。
+ */
+function compareFields(what: string, fields: readonly string[], before: Rows, after: Rows): void {
+  const both = [...before].flatMap(([key, was]) => {
+    const is = after.get(key);
+    return is === undefined ? [] : [{ was, is }];
+  });
+  for (const [i, field] of fields.entries()) {
+    const had = both.filter(({ was }) => was[i] !== null);
+    const lost = had.filter(({ is }) => is[i] === null).length;
+    const changed = had.filter(({ was, is }) => is[i] !== null && is[i] !== was[i]).length;
+    if (!within(lost, had.length, 0.05, 2)) throw new PartError(`${what}の${field}が、消えすぎている（${had.length} のうち ${lost}）`);
+    if (!within(changed, had.length, 0.3, 2)) throw new PartError(`${what}の${field}が、変わりすぎている（${had.length} のうち ${changed}）`);
+  }
+}
+
+/** 今もある階だけ。消えた階を指していたものは、階が「消えた」と数えない（階そのものの消えすぎは、`compareFloors` が見る）。 */
+const still = (floor: string | null | undefined, floors: ReadonlySet<string> | undefined): string | null => (floor != null && floors?.has(floor) === true ? floor : null);
+
+/** ワープの、消えたもの・動いたもの（番号）。多すぎれば、`PartError`。`floors` は、今ある階。 */
+export function compareWarps(before: MapWarps, after: MapWarps, floors: ReadonlySet<string>): { readonly lost: readonly string[]; readonly moved: readonly string[] } {
   const now = new Map(after.warps.map((warp) => [warp.id, warp]));
   const lost = before.warps.filter((warp) => !now.has(warp.id)).map((warp) => warp.id);
   const moved = before.warps.filter((warp) => { const to = now.get(warp.id); return to !== undefined && Math.hypot(to.x - warp.x, to.y - warp.y) > MOVED; }).map((warp) => warp.id);
@@ -240,6 +279,10 @@ export function compareWarps(before: MapWarps, after: MapWarps): { readonly lost
   if (!within(lost.length, all, 0.03, 2)) throw new PartError(`前にあったワープが、消えすぎている（${all} のうち ${lost.length}）`);
   if (!within(moved.length, all, 0.03, 2)) throw new PartError(`前にあったワープが、動きすぎている（${all} のうち ${moved.length}）`);
   if (after.warps.length > all * 2 + 20) throw new PartError(`ワープが、増えすぎている（${all} → ${after.warps.length}）`);
+  // 像と秘境は、ワープポイントより、ずっと少ないので、種類ごとに見る。
+  const labels = [...WARP_LABELS.values()];
+  const rows = ({ warps }: MapWarps): Rows => new Map(warps.map(({ id: warp, kind, depth, floor, place: name }) => [warp, [depth === 'surface' ? null : depth, still(floor, floors), name, ...labels.map((label) => (label.kind === kind ? 'ある' : null))]]));
+  compareFields('ワープ', ['深さ', '階', '地名', ...labels.map((label) => label.name)], rows(before), rows(after));
   return { lost, moved };
 }
 
@@ -249,24 +292,55 @@ export function compareFloors(before: MapFloors, after: SourceFloors): readonly 
   const all = before.groups.flatMap((group) => group.floors.map((floor) => floor.id as string));
   const lost = all.filter((floor) => !now.has(floor));
   if (!within(lost.length, all.length, 0.05, 2)) throw new PartError(`前にあった階が、消えすぎている（${all.length} のうち ${lost.length}）`);
+  // 枠の無い階は、絵も無い（readFloors）ので、絵が消えたことも、枠で分かる。
+  const rows = (groups: readonly { readonly id: string; readonly floors: readonly { readonly id: string; readonly name: string; readonly short: string; readonly box: readonly number[] | null }[] }[]): Rows =>
+    new Map(groups.flatMap((group) => group.floors.map(({ id: floor, name, short, box }) => [floor, [name || null, short || null, box?.join(' ') ?? null, group.id]] as const)));
+  compareFields('階', ['名前', '短い名前', '枠', 'まとまり'], rows(before.groups), rows(after));
   return lost;
 }
 
-/** 敵の印を、前の版（地図 → 中身）と比べる。おかしければ、`PartError`。 */
-export function compareEnemies(before: ReadonlyMap<string, MapEnemies>, { classes, maps }: EnemiesRead): void {
-  const elites = new Set([...before.values()].flatMap(({ kinds }) => kinds.filter((kind) => kind.elite).map((kind) => kind.id)));
-  const turned = [...elites].filter((kind) => classes.get(kind) !== 'elite');
+/** 前の版（`picture`）と、今の公式（`url`）の、どちらも。 */
+type Kinds = readonly { readonly id: string; readonly name: string; readonly picture?: string | null; readonly url?: string | null; readonly marks: MapEnemies['kinds'][number]['marks'] }[];
+const marksIn = (kinds: Kinds): number => kinds.reduce((count, { marks }) => count + marks.length, 0);
+
+/** 前の版の敵の印（地図 → 中身）と、前の回までに見た、公式の区分（種類 → さいごに付いていた区分）。隠している種類は、配るデータに無い。 */
+export interface EnemiesBefore {
+  readonly maps: ReadonlyMap<string, MapEnemies>;
+  readonly official: ReadonlyMap<string, EnemyClass>;
+}
+
+/** 敵の印の、前の版からの減り（地図ごとの、前にあった数と、消えた数）。おかしければ、`PartError`。`floors` は、地図ごとの、今ある階。 */
+export function compareEnemies(before: EnemiesBefore, { official, classes, maps }: EnemiesRead, floors: ReadonlyMap<string, ReadonlySet<string>>): readonly { readonly map: string; readonly all: number; readonly lost: number }[] {
+  const past = [...before.maps.values()].flatMap(({ kinds }) => kinds);
+  const elites = new Set(past.filter((kind) => kind.elite).map((kind) => kind.id));
+  // 管理者が、ほかの区分に決めたものは、数えない。
+  const turned = [...elites].filter((kind) => classes.get(kind) !== 'elite' && (official.has(kind) || !classes.has(kind)));
   if (!within(turned.length, elites.size, 0.1, 1)) throw new PartError(`精鋭の種類が、外れすぎている（${elites.size} のうち ${turned.length}）`);
-  const spots = (kinds: readonly { readonly marks: MapEnemies['kinds'][number]['marks'] }[]): string[] => kinds.flatMap(({ marks }) => marks.map(([x, y]) => `${x},${y}`));
+  // 普通だった種類の、印の1つに、精鋭の区分が付くと、隠していた印が、何百と出てくる。
+  const back = [...maps.values()].flat().filter((kind) => official.has(kind.id) && hides(before.official.get(kind.id)));
+  if (marksIn(back) > 5) throw new PartError(`前は出さなかった敵の印が、出てくる（種類 ${[...new Set(back.map((kind) => kind.id))].join('・')} の ${marksIn(back)}）`);
+  // 逆に、ふつうの区分が、どの印にも付くと、区分の分からない種類が、全部消える。
+  const hidden = past.filter((kind) => hides(official.get(kind.id)));
+  if (!within(marksIn(hidden), marksIn(past), 0.1, 5)) throw new PartError(`前に出した敵の印が、区分で隠れすぎている（${marksIn(past)} のうち ${marksIn(hidden)}）`);
+
+  const spots = (kinds: Kinds): string[] => kinds.flatMap(({ marks }) => marks.map(([x, y]) => `${x},${y}`));
   let [all, now] = [0, 0];
-  for (const [map, { kinds }] of before) {
+  const fallen: { map: string; all: number; lost: number }[] = [];
+  for (const [map, { kinds }] of before.maps) {
     // 区分が付いて、出さなくなった種類は、消えたと数えない。
-    const was = spots(kinds.filter((kind) => !['normal', 'boss'].includes(classes.get(kind.id) ?? '')));
-    const is = new Set(spots(maps.get(map) ?? []));
-    const lost = was.filter((spot) => !is.has(spot)).length;
-    if (!within(lost, was.length, 0.05, 5)) throw new PartError(`前にあった敵の印が、消えすぎている（地図 ${map} の ${was.length} のうち ${lost}）`);
-    all += was.length;
-    now += spots(maps.get(map) ?? []).length;
+    const was = kinds.filter((kind) => !hides(classes.get(kind.id)));
+    const is = maps.get(map) ?? [];
+    const here = new Set(spots(is));
+    const lost = spots(was).filter((spot) => !here.has(spot)).length;
+    if (!within(lost, marksIn(was), 0.05, 5)) throw new PartError(`前にあった敵の印が、消えすぎている（地図 ${map} の ${marksIn(was)} のうち ${lost}）`);
+    fallen.push({ map, all: marksIn(was), lost });
+    all += marksIn(was);
+    now += marksIn(is);
+    const places = (some: Kinds): Rows => new Map(some.flatMap(({ marks }) => marks.map(([x, y, depth, floor]) => [`${x},${y}`, [depth ? String(depth) : null, still(floor, floors.get(map))]] as const)));
+    compareFields(`敵の印（地図 ${map}）`, ['深さ', '階'], places(was), places(is));
   }
   if (now > all * 2 + 500) throw new PartError(`敵の印が、増えすぎている（${all} → ${now}）`);
+  const looks = (kinds: Kinds): Rows => new Map(kinds.map(({ id: kind, name, picture, url }) => [kind, [name || null, (picture ?? url ?? null) === null ? null : 'ある']]));
+  compareFields('敵の種類', ['名前', '絵'], looks(past), looks([...maps.values()].flat()));
+  return fallen;
 }

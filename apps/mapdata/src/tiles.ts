@@ -7,7 +7,7 @@
 import { MAP_CELL, MAP_COLOR_CELLS, MAP_TILE_SIDE, type MapTiles, mapCellAt, mapGridOf, mapTilePath } from '@eliterundb/domain';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
-import { AT_ONCE, eachOf, PartError } from './official.ts';
+import { AT_ONCE, eachOf, MixedError, PartError } from './official.ts';
 import type { Sheet } from './read.ts';
 
 /** 圧縮の強さ（WebP）。変えるときは、make.ts の `FORM` も上げる。 */
@@ -110,7 +110,7 @@ export async function buildTiles(map: string, sheet: Sheet, tile: (zoom: number,
   for (const { zoom, x, y } of spots) {
     if (zoom === zooms[0]) continue;
     const diff = stepDiff(at(zoom - 1, x >> 1, y >> 1).means, at(zoom, x, y).means, x & 1, y & 1);
-    if (diff > STEP_DIFF) throw new PartError(`粗い段と細かい段の絵が、合わない（${keyOf(zoom, x, y)}。差 ${diff.toFixed(1)}）`);
+    if (diff > STEP_DIFF) throw new MixedError(`粗い段と細かい段の絵が、合わない（${keyOf(zoom, x, y)}。差 ${diff.toFixed(1)}）`);
   }
 
   // 色の字は、出てくる順に付ける（同じ絵なら、同じ字）。今の7つの地図では、1つの地図に、多くて4色。
@@ -123,14 +123,14 @@ export async function buildTiles(map: string, sheet: Sheet, tile: (zoom: number,
       for (let x = 0; x < columns; x++) {
         const { cell, data } = at(zoom, x, y);
         if (cell.startsWith('#') && !letters.has(cell) && letters.size < MAP_COLOR_CELLS.length) letters.set(cell, MAP_COLOR_CELLS[letters.size] as string);
-        if (cell.startsWith('#') && !letters.has(cell)) throw new PartError('1色のタイルの、色の数が、多すぎる');
+        if (cell.startsWith('#') && !letters.has(cell)) throw new MixedError('1色のタイルの、色の数が、多すぎる');
         row += letters.get(cell) ?? cell;
         if (data !== null) pictures.push([keyOf(zoom, x, y), data]);
       }
     }
     cells.push(row);
   }
-  if (pictures.length === 0) throw new PartError('絵のあるタイルが、1枚も無い');
+  if (pictures.length === 0) throw new MixedError('絵のあるタイルが、1枚も無い');
   const tiles: MapTiles = { set: setNameOf(map, pictures), origin, size, zooms, colors: [...letters.keys()], cells };
   const files = new Map(pictures.map(([key, data]) => [`/tiles/${tiles.set}/${key}.webp`, data]));
   return { tiles, files };
@@ -147,6 +147,8 @@ const OVERLAY_MIN = 500;
  * 0.74。同じ絵でも、2画素ずらすと、7つの地図のどれでも 0.25 より小さく、4画素では 0.1 より小さい。
  */
 const OVERLAY_MATCH = 0.3;
+/** 絵のあるタイルの数が、前の組の、これより少なければ、「急に減った」。同じ絵でも、升目がずれるだけで、小さな地図では 22% 減る（テイワットで 7%）。 */
+const FEWEST = 0.7;
 
 /** 組の、1つの段の全部の、明るさ（赤・緑・青の和）。透けた所は、NaN。 */
 async function brightnessOf(tiles: MapTiles, zoom: number, file: (path: string) => Promise<Uint8Array>): Promise<{ readonly width: number; readonly height: number; readonly at: Float32Array }> {
@@ -168,19 +170,19 @@ async function brightnessOf(tiles: MapTiles, zoom: number, file: (path: string) 
 }
 
 /**
- * 前の組と、ゲームの座標で重ねて、模様が合わなければ、`PartError`。前の組に比べて、絵が急に減ったときも。
+ * 前の組と、ゲームの座標で重ねて、模様が合わなければ、`MixedError`。前の組に比べて、絵が急に減ったときも。
  * `file` は、組の画像1枚を読む。
  */
 export async function compareTiles(before: MapTiles, after: MapTiles, file: (path: string) => Promise<Uint8Array>): Promise<void> {
   const [was, is] = [before, after].map((tiles) => [...tilesOf(tiles)].length) as [number, number];
-  if (is < was / 2) throw new PartError(`絵のあるタイルが、急に減った（${was} → ${is}）`);
+  if (is < was * FEWEST) throw new MixedError(`絵のあるタイルが、急に減った（${was} → ${is}）`);
   const small = (tiles: MapTiles, zoom: number): boolean => {
     const grid = mapGridOf(tiles, zoom);
     return grid !== null && grid[0] * grid[1] <= OVERLAY_CELLS;
   };
   let zoom = Math.min(before.zooms[1], after.zooms[1]);
   while (zoom >= before.zooms[0] && !(small(before, zoom) && small(after, zoom))) zoom -= 1;
-  if (zoom < before.zooms[0]) throw new PartError('前の組と、比べられる段が、無い');
+  if (zoom < before.zooms[0]) throw new MixedError('前の組と、比べられる段が、無い');
 
   const [a, b] = [await brightnessOf(before, zoom, file), await brightnessOf(after, zoom, file)];
   const shift = [0, 1].map((i) => Math.round(((after.origin[i] as number) - (before.origin[i] as number)) * 2 ** zoom)) as [number, number];
@@ -201,7 +203,7 @@ export async function compareTiles(before: MapTiles, after: MapTiles, file: (pat
       }
     }
   }
-  if (count < OVERLAY_MIN) throw new PartError('前の組と、重ならない');
+  if (count < OVERLAY_MIN) throw new MixedError('前の組と、重ならない');
   const match = both / Math.sqrt(one * other);
-  if (!(match >= OVERLAY_MATCH)) throw new PartError(`前の組と重ねると、絵が合わない（段 ${zoom}。合い方 ${match.toFixed(2)}）`);
+  if (!(match >= OVERLAY_MATCH)) throw new MixedError(`前の組と重ねると、絵が合わない（段 ${zoom}。合い方 ${match.toFixed(2)}）`);
 }

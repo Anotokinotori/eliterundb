@@ -1,4 +1,4 @@
-import { mapCellAt, mapTilesSchema } from '@eliterundb/domain';
+import { mapCellAt, type MapTiles, mapTilesSchema } from '@eliterundb/domain';
 import sharp from 'sharp';
 import { describe, expect, test } from 'vitest';
 import { drawPicture, drawTile, fakeMap, type FakeMap, land, SEA, versionOf } from './fake-official.ts';
@@ -56,6 +56,13 @@ describe('組', () => {
 
   test('ほかの所のタイルが、混ざると、気づく（粗い段の絵と、合わない）', async () => {
     await expect(build(PLAIN, 'plain', (zoom, x, y) => (zoom === 0 && x === 1 && y === 0 ? [0, 0, 1] : [zoom, x, y]))).rejects.toThrow('粗い段と細かい段の絵が、合わない');
+    // 縮め方の違いで出る、少しの色の差は、通す。
+    const lit = (add: number) => {
+      const map = fakeMap({ art: (x, y) => { const [r, g, b, a] = land(x, y); return [r + add, g + add, b + add, a]; } });
+      return buildTiles('2', sheetOf(PLAIN), async (zoom, x, y) => readTile(await (zoom === 0 ? drawTile(PLAIN, zoom, x, y, 'plain') : drawTile(map, zoom, x, y, `lit ${add}`))), () => {});
+    };
+    await lit(4);
+    await expect(lit(8)).rejects.toThrow('粗い段と細かい段の絵が、合わない');
   });
 });
 
@@ -74,8 +81,30 @@ describe('前の組と重ねる', () => {
     const bright = await build(fakeMap({ art: (x, y) => { const [r, g, b, a] = land(x, y); return [r + 12, g + 12, b + 12, a]; } }), 'bright');
     await compareTiles(before.tiles, bright.tiles, async (path) => (before.files.get(path) ?? bright.files.get(path)) as Uint8Array);
     await expect(compareTiles(after.tiles, { ...before.tiles, cells: [' ', '.aaa'] }, file)).rejects.toThrow('急に減った');
+    const row = (cells: string): MapTiles => ({ ...before.tiles, size: [2560, 256], zooms: [0, 0], colors: ['#000000'], cells: [cells] });
+    const same = await drawTile(PLAIN, 0, 0, 0, 'plain');
+    await compareTiles(row('..........'), row('.......aaa'), () => Promise.resolve(same));
+    await expect(compareTiles(row('..........'), row('......aaaa'), () => Promise.resolve(same))).rejects.toThrow('急に減った（10 → 6）');
     await expect(compareTiles(before.tiles, { ...after.tiles, origin: [5000, 5000] }, file)).rejects.toThrow('重ならない');
   });
+});
+
+test('マスの多い段は、重ねない（粗い段で重ねる）。原点の動きも、その段の画素に直す', async () => {
+  // 段 0 が 420 マス、段 -1 が 110 マスの組。絵があるのは、段 -1 の、左上の 9 マスだけ。
+  const setOf = (mark: string, origin: [number, number]): MapTiles => ({ set: `2-${mark.repeat(16)}`, origin, size: [21 * 256, 20 * 256], zooms: [-1, 0], colors: [], cells: [Array.from({ length: 110 }, (_, i) => (i % 11 < 3 && i < 33 ? '.' : ' ')).join(''), ' '.repeat(420)] });
+  const [before, after] = [setOf('0', [1000, 1000]), setOf('1', [1240, 1120])];
+  const read = new Set<string>();
+  const file = async (path: string): Promise<Uint8Array> => {
+    const [, set, zoom, x, y] = /^\/tiles\/(.+)\/(-?\d)\/(\d+)_(\d+)\.webp$/.exec(path) ?? [];
+    read.add(String(zoom));
+    const { origin } = set === before.set ? before : after;
+    const pixels = Buffer.alloc(256 * 256 * 4);
+    for (let py = 0; py < 256; py++) for (let px = 0; px < 256; px++) pixels.set(land((Number(x) * 256 + px) * 2 - origin[0], (Number(y) * 256 + py) * 2 - origin[1]).map(Math.round), (py * 256 + px) * 4);
+    return sharp(pixels, { raw: { width: 256, height: 256, channels: 4 } }).webp({ lossless: true }).toBuffer();
+  };
+  await compareTiles(before, after, file);
+  await expect(compareTiles(before, { ...after, origin: [1248, 1120] }, file)).rejects.toThrow('絵が合わない（段 -1');
+  expect([...read]).toStrictEqual(['-1']);
 });
 
 describe('絵', () => {

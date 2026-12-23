@@ -113,6 +113,13 @@ describe('出してよいか', () => {
     server.answer = () => Promise.reject(new TypeError('Failed to fetch'));
     await again.open();
     expect(both(again)).toStrictEqual([false, false]);
+    // 覚えるのは、画像と地図で、別々。
+    for (const off of ['pictures', 'map'] as const) {
+      const one = bench();
+      one.server.answer = stopped(off);
+      await one.tab().open();
+      expect(both(one.tab()), off).toStrictEqual([off !== 'pictures', off !== 'map']);
+    }
   });
 
   it('聞けなかったとき（つながらない・落ちた・おかしな答え）は、前のまま。次に戻ったとき、間を置かずに、聞き直す', async () => {
@@ -122,8 +129,8 @@ describe('出してよいか', () => {
       () => Response.json(refusalBody('busy'), { status: REFUSALS.busy }),
       () => new Response('<!doctype html>', { status: 200 }),
       () => Response.json(null),
-      () => Response.json({ on: 'false', map: false }),
-      () => Response.json({ on: false }),
+      () => Response.json({ on: 'false', map: 'false' }),
+      () => Response.json({}),
     ];
     for (const was of [true, false]) {
       for (const [i, answer] of answers.entries()) {
@@ -138,6 +145,24 @@ describe('出してよいか', () => {
         await materials.wake();
         expect([asked.length, heard.mock.calls.length, both(materials)], `${i}`).toStrictEqual([3, 0, [was, was]]);
       }
+    }
+  });
+
+  it('前の版のサーバー（`map` を答えない）でも、画像は、止まる・戻る。地図は、前のまま', async () => {
+    const { asked, server, tab } = bench();
+    for (const map of [true, false]) {
+      server.answer = () => Response.json({ on: true, map });
+      const materials = tab();
+      await materials.open();
+      for (const on of [false, true]) {
+        server.answer = () => Response.json({ on });
+        await materials.open();
+        expect(both(materials)).toStrictEqual([on, map]);
+      }
+      // 答えは、返っている（間を置かずに、聞き直さない）。
+      const count = asked.length;
+      await materials.wake();
+      expect(asked).toHaveLength(count);
     }
   });
 
