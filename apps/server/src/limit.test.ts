@@ -123,7 +123,9 @@ describe('縛りに聞く（overLimit）', () => {
     expect(await run({ limit: () => new Promise((_, reject) => setTimeout(() => reject(new Error('late')), LIMIT_ANSWER_MS + 1)) }, LIMIT_ANSWER_MS + 1)).toBe(false);
     expect(await run({ limit: async () => ({ success: true }) }, 0)).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
+    // 長すぎると、縛りの不調のあいだ、全員が待つ。短すぎると、いつも間に合わずに、1度も断らない。
     expect(LIMIT_ANSWER_MS).toBeLessThanOrEqual(1_000);
+    expect(LIMIT_ANSWER_MS).toBeGreaterThanOrEqual(200);
   });
 
   test('断りの答え：429・busy・待つ秒数。呼んだ側は、その秒数だけ待つ busy と読む', async () => {
@@ -258,7 +260,12 @@ describe('道の入口で、続きすぎた人の分だけを断る（Worker の
   test('1人の分がいっぱいでも、ほかの人は通る。同じ人の、一覧と、外す・消す予約・取り消しも、通る。待って、数が戻れば、同じ端末が、そのまま通る', async () => {
     const limit = counting(3);
     const { env, points } = watching({ LIMIT: limit.LIMIT });
-    const status = async (token: string, ask: Ask) => (await call(env, token, ask)).status;
+    // 送る所の IP アドレスは、毎回、違う。それでも、同じ人なら、同じ数に入る。
+    let sent = 0;
+    const status = async (token: string, ask: Ask) => {
+      sent += 1;
+      return (await call(env, token, ask, { ...OWN, 'cf-connecting-ip': `198.51.100.${sent}` })).status;
+    };
     expect(await status(tokens.one, LINK)).toBe(200);
     expect(await status(tokens.one, SYNC)).toBe(200);
     // 断られた要求も、受けた要求も、同じ数に入る（中身は、見ない）。
