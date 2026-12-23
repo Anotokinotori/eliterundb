@@ -1,4 +1,4 @@
-// 階の地形の絵と、敵の絵（PNG）を確かめて、配る形に直す（DK-0109）。
+// 階の地形の絵と、敵の絵（PNG）を確かめて、配る形に直す（DK-0112）。
 import sharp from 'sharp';
 import { PartError } from './official.ts';
 

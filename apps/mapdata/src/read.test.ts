@@ -4,7 +4,7 @@ import { answerOf, fakeMap, type FakeMap, type FakePoint, NOISE, pictureUrl, ver
 import { PartError } from './official.ts';
 import { compareEnemies, compareFloors, compareWarps, type EnemyClass, POINT_LABELS, readEnemies, readEnemyClasses, readFloors, readMaps, readSheet, readWarps } from './read.ts';
 
-// 公式の地図のデータの、読み方と、前の版との比べ（DK-0107〜DK-0109・DK-0111）。答えは、作り物。
+// 公式の地図のデータの、読み方と、前の版との比べ（DK-0110〜DK-0112・DK-0114）。答えは、作り物。
 
 const answer = (map: Partial<FakeMap>, path: string, labels?: string, id = '2') => answerOf(new Map([[id, fakeMap(map)]]), path, new URLSearchParams({ map_id: id, ...(labels === undefined ? {} : { label_ids: labels }) }));
 const FLOORS = new Set(['372', '373']);

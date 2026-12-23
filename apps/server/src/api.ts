@@ -189,13 +189,13 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // ゲームの中のもの（キャラ・武器・聖遺物のセット）の表の、承認した分と、表の版（DK-0099）。画面は、自分の持つ、はじめの表に重ねる。
   // 休んでいても・止めていても、画面は、覚えている表で動く（`later`）。
   .get('/catalog', entry({ feature: 'catalog', who: 'reader', later: true }), async (c) => c.json(await approvedCatalog(await shared.open(c.env))))
-  // 別の置き場所が配るもの（画像と、地図）を、画面が、出してよいかを聞く道（DK-0106・DK-0112）。`on` は画像、`map` は地図（1回の要求で、
+  // 別の置き場所が配るもの（画像と、地図）を、画面が、出してよいかを聞く道（DK-0106・DK-0115）。`on` は画像、`map` は地図（1回の要求で、
   // 両方を答える）。共有のデータは、読まない。止めていても、答える（止めたことを伝えるための道）。
   .get('/pictures', entry({ feature: 'pictures', who: 'anyone', open: 'always' }), (c) => c.json({ on: servesFrom(c.env, 'pictures'), map: servesFrom(c.env, 'map') }))
   // 置き場所に載せるものを作る道具が、承認した分の絵の名前を聞く道（DK-0105）。鍵は、要らない：答えるのは、置き場所の一覧に、そのまま
   // 出る名前だけ。画像を止めているあいだは、断る（道具は、載せ直さない）。
   .get('/pictures/icons', entry({ feature: 'pictures', who: 'anyone' }), async (c) => c.json(await approvedIcons(await shared.open(c.env))))
-  // 地図のデータを作る道具が、敵の種類の、追加の分類を聞く道（DK-0109）。種類の番号 → 精鋭・普通・ボス。鍵は、要らない：分類した結果は、
+  // 地図のデータを作る道具が、敵の種類の、追加の分類を聞く道（DK-0112）。種類の番号 → 精鋭・普通・ボス。鍵は、要らない：分類した結果は、
   // だれでも読める地図のデータに出る。まだ、分類の承認が無いので、空（空のあいだ、公式の区分の無い種類は、全部出る。TIME-DEC-0025@r2）。
   // 地図を止めているあいだは、断る（道具は、載せ直さない）。
   .get('/map/kinds', entry({ feature: 'map', who: 'anyone' }), (c) => c.json({ kinds: {} as Readonly<Record<string, 'elite' | 'normal' | 'boss'>> }))

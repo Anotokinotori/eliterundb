@@ -7,7 +7,7 @@ import type { Sheet } from './read.ts';
 import { shrinkFloor, shrinkKind } from './shrink.ts';
 import { buildTiles, compareTiles, readTile, setNameOf, tilesOf } from './tiles.ts';
 
-// タイルを確かめて組にする所と、絵を直す所（DK-0109・DK-0111）。画像は、本物の部品（sharp）で作った、小さなもの。
+// タイルを確かめて組にする所と、絵を直す所（DK-0112・DK-0114）。画像は、本物の部品（sharp）で作った、小さなもの。
 
 const sheetOf = ({ name, version, origin, size, zooms }: FakeMap): Sheet => ({ name, version, origin, size, zooms });
 const build = (map: FakeMap, key: string, swap: (zoom: number, x: number, y: number) => readonly [number, number, number] = (...at) => at) =>

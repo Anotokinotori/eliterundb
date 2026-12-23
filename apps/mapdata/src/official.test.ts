@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { clearWork, eachOf, type Get, isPictureUrl, openOfficial, PartError, tileUrl } from './official.ts';
 
-// 公式の地図への行き方（DK-0111）。通信は、作り物。
+// 公式の地図への行き方（DK-0114）。通信は、作り物。
 
 const URL_1 = 'https://act-webstatic.hoyoverse.com/map_manage/map/2/0/0_0_P0.webp';
 let work = '';

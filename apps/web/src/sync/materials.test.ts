@@ -4,7 +4,7 @@ import { createApiClient } from '../api/client.ts';
 import { FakeClock, tick } from './fakes.ts';
 import { type Material, Materials, MATERIALS_ASK_MS, MATERIALS_GAP_MS, MATERIALS_TIMEOUT_MS } from './materials.ts';
 
-// 画像と地図を、出してよいかの、画面の側（DK-0106・DK-0112）。サーバー・時計・覚える所は、にせもの。
+// 画像と地図を、出してよいかの、画面の側（DK-0106・DK-0115）。サーバー・時計・覚える所は、にせもの。
 
 const START = 1_800_000_000_000;
 

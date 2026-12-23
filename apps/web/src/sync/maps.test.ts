@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakeClock, tick } from './fakes.ts';
 import { type MapGot, Maps, MAPS_GAP_MS, MAPS_STALE_MS, MAPS_TIMEOUT_MS } from './maps.ts';
 
-// 地図の絵とデータの、画面の側（DK-0110・DK-0112）。置き場所・時計・止めているかは、にせもの。
+// 地図の絵とデータの、画面の側（DK-0113・DK-0115）。置き場所・時計・止めているかは、にせもの。
 
 const START = 1_800_000_000_000;
 const PLACE = 'https://mapdata.some-name.workers.dev';

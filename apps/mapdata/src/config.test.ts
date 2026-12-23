@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
 
-// 置き場所の Worker の設定と、応答のヘッダーの、大事な所（DK-0110）。変えるときは、決め事と一緒に。
+// 置き場所の Worker の設定と、応答のヘッダーの、大事な所（DK-0113）。変えるときは、決め事と一緒に。
 
 const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 

@@ -3,7 +3,7 @@ import { MAP_COLOR_CELLS, mapCellAt, mapEnemiesSchema, mapEntrySchema, mapFloors
 import { mapPositionSchema } from './map.ts';
 import { neighborOriginOf } from './neighbor.ts';
 
-// 地図のデータの形と、座標の決まり（DK-0107〜DK-0109）。
+// 地図のデータの形と、座標の決まり（DK-0110〜DK-0112）。
 
 const SET = '2-0123456789abcdef';
 /** 段 0 が 4×2 マス、段 -1 が 2×1 マスの、小さな地図。 */

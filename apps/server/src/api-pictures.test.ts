@@ -13,7 +13,7 @@ import { SESSION_COOKIE } from './login/session.ts';
 import { shared, type SharedDb } from './shared/db.ts';
 
 // ゲームの中のものの画像の道（GET /api/pictures・/api/pictures/icons・/api/admin/catalog/picture。DK-0104・DK-0105・DK-0106）と、地図のデータの
-// 道（GET /api/pictures の `map`・/api/map/kinds。DK-0109・DK-0112）を、Worker の入口から呼ぶ。
+// 道（GET /api/pictures の `map`・/api/map/kinds。DK-0112・DK-0115）を、Worker の入口から呼ぶ。
 // 管理者でない人・ほかの出どころからの要求が、断られることは、api-admin.test.ts。共有のデータは本物、取得元（fetch）は作り物。
 
 const db: SharedDb = workerEnv.DB;

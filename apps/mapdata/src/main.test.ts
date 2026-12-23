@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Made, MakeOptions } from './make.ts';
 
-// 命令の打ち方と、次の段に渡す答え（DK-0111）。作る流れは作り物（本物は、make.test.ts で見る）。
+// 命令の打ち方と、次の段に渡す答え（DK-0114）。作る流れは作り物（本物は、make.test.ts で見る）。
 
 const { make } = vi.hoisted(() => ({ make: vi.fn<(options: MakeOptions) => Promise<Made>>() }));
 vi.mock('./make.ts', () => ({ make }));

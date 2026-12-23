@@ -214,7 +214,7 @@ test('画面の静的なファイルに付ける、応答のヘッダー（DK-00
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), midi=()',
       'Strict-Transport-Security': 'max-age=31536000',
     },
-    // ゲームの画像の置き場所（DK-0103）と、地図のデータの置き場所（DK-0110）。足すのは、画像を読み込める所と、通信できる所の、1つずつだけ。
+    // ゲームの画像の置き場所（DK-0103）と、地図のデータの置き場所（DK-0113）。足すのは、画像を読み込める所と、通信できる所の、1つずつだけ。
     'https://www.:account.workers.dev/*': { '! Content-Security-Policy': '', 'Content-Security-Policy': policy(' https://pictures.:account.workers.dev', ' https://mapdata.:account.workers.dev') },
     'https://localhost/*': { '! Content-Security-Policy': '', 'Content-Security-Policy': policy(' http://localhost:8281', ' http://localhost:8282') },
   });
@@ -222,7 +222,7 @@ test('画面の静的なファイルに付ける、応答のヘッダー（DK-00
   for (const line of text.split('\n')) assert.ok(line.length < 2000);
 });
 
-test('ヘッダーが開ける置き場所は、画面が作る住所・置き場所の Worker の名前とポートと、同じ（DK-0103・DK-0110）', () => {
+test('ヘッダーが開ける置き場所は、画面が作る住所・置き場所の Worker の名前とポートと、同じ（DK-0103・DK-0113）', () => {
   for (const [name, port] of [['pictures', 8281], ['mapdata', 8282]]) {
     for (const [host, place] of [['www.some-name.workers.dev', `https://${name}.some-name.workers.dev`], ['localhost', `http://localhost:${port}`]]) assert.equal(neighborOriginOf(host, name), place);
     const worker = parseJsonc(readFileSync(join(root, `apps/${name}/wrangler.jsonc`), 'utf8'));

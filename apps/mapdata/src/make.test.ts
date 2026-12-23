@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { answerOf, drawPicture, drawTile, fakeMap, type FakeMap, NOISE, pictureUrl, versionOf } from './fake-official.ts';
 import { make, type MakeOptions } from './make.ts';
 
-// 置き場所に載せるものを作る流れ（DK-0110・DK-0111）。サイト・置き場所・公式の地図は、作り物。画像は、本物の部品で直す。書く先は、一時の場所。
+// 置き場所に載せるものを作る流れ（DK-0113・DK-0114）。サイト・置き場所・公式の地図は、作り物。画像は、本物の部品で直す。書く先は、一時の場所。
 
 const SITE = 'https://www.some-name.workers.dev';
 const STORE = 'https://mapdata.some-name.workers.dev';
