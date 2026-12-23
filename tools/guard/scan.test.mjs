@@ -30,8 +30,9 @@ function env(extra = {}) {
   };
 }
 
-function repo() {
-  const dir = mkdtempSync(join(tmpdir(), 'guard-'));
+function repo(at) {
+  const dir = at ?? mkdtempSync(join(tmpdir(), 'guard-'));
+  mkdirSync(dir, { recursive: true });
   const g = (args, e) => execFileSync('git', args, { cwd: dir, env: env(e), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
   const tryGit = (args, e) => spawnSync('git', args, { cwd: dir, env: env(e), encoding: 'utf8' });
   g(['init', '-q', '-b', 'main']);
@@ -95,6 +96,7 @@ test('問題の無い履歴は通る', () => {
         'const csrfToken = base64UrlEncodeBytes16(bytes);',
         'tokenEndpoint: "/api/oauth2/token/refresh2",',
         '"js-tokens": "^4.0.0",',
+        'https://www.some-name.workers.dev/ と pictures.<name>.workers.dev と {account}.workers.dev',
       ].join('\n'),
     ),
   );
@@ -161,6 +163,15 @@ test('秘密を置くファイルと、公開しないフォルダは止まる',
   fails(scanOne('memo', '.local/note.md'), /\.local/);
   const hidden = scanOne('memo', `.local/${REAL_ADDR}/note.md`);
   fails(hidden, /名前を伏せたファイル/, REAL_ADDR);
+  // 大文字と小文字が違っても、同じ。
+  for (const [path, kind] of [['.ENV', /\.env/], ['apps/.Env.Local', /\.env/], ['apps/.Dev.Vars', /\.dev\.vars/], ['.LOCAL/note.md', /\.local/], ['ID_RSA', /SSH の鍵/]]) fails(scanOne('A=1', path), kind);
+  passes(scanOne('KEY=', 'apps/.ENV.Example'));
+});
+
+test('載せた先の場所（workers.dev の、見本でない名前）で止まる。値は出さない', () => {
+  const name = 'real-' + 'team';
+  for (const address of [`https://www.${name}`, `${name.toUpperCase()}`, `v1-www.${name}`]) fails(scanOne(`see ${address}.workers.dev/x`), /a\.md:1 に 載せた先の場所/, name);
+  passes(scanOne(`${name}.workers.development と、${name}-workers.dev は、別のもの`));
 });
 
 test('秘密らしい値の代入と、秘密鍵で止まる', () => {
@@ -192,6 +203,38 @@ test('公開しないファイルに書いた言葉で止まる（UTF-16 で保�
     r.g(['add', 'b.md']);
     fails(r.run(['--staged']), /b\.md:1 に 手元だけの言葉/);
   }
+});
+
+test('公開しない言葉の一覧は、上のフォルダのものも読む。手元で見つからないときは、黙って通さない（本文は止め、ほかは知らせる）', () => {
+  const outer = mkdtempSync(join(tmpdir(), 'guard-outer-'));
+  const inside = repo(join(outer, '.local', 'copy'));
+  writeFileSync(join(inside.dir, 'body.md'), 'made at quietharbor today');
+  inside.g(['add', 'body.md']);
+  const hand = { CI: '' };
+  const none = /公開しない言葉の一覧（\.local\/guard\/private-terms\.txt）が、この写しにも、その上のフォルダにもありません/;
+  // 一覧が、どこにも無い：本文は、見ずに止める（2）。コミットの前の確かめは、知らせて、続ける。
+  const text = inside.run(['--text', 'body.md'], undefined, hand);
+  assert.equal(text.status, 2, text.stdout + text.stderr);
+  assert.match(text.stderr, none);
+  const staged = inside.run(['--staged'], undefined, hand);
+  passes(staged);
+  assert.match(staged.stderr, none);
+  // CI には、いつも無い。知らせない。
+  const ci = inside.run(['--text', 'body.md']);
+  passes(ci);
+  assert.doesNotMatch(ci.stderr, none);
+  // 上のフォルダに置いた一覧を読む。
+  mkdirSync(join(outer, '.local', 'guard'));
+  writeFileSync(join(outer, '.local', 'guard', 'private-terms.txt'), 'QuietHarbor\n');
+  for (const args of [['--text', 'body.md'], ['--staged']]) {
+    const r = inside.run(args, undefined, hand);
+    fails(r, /body\.md:1 に 手元だけの言葉/, 'quietharbor');
+    assert.doesNotMatch(r.stderr, none);
+  }
+  // この写しの一覧が、先（空なら、上の一覧は読まない）。
+  mkdirSync(join(inside.dir, '.local', 'guard'), { recursive: true });
+  writeFileSync(join(inside.dir, '.local', 'guard', 'private-terms.txt'), '');
+  passes(inside.run(['--text', 'body.md'], undefined, hand));
 });
 
 test('画像などに埋め込まれた場所も見つける', () => {

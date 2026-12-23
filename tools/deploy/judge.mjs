@@ -9,7 +9,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
-import { actionPins, cargoPackages, judge, npmDirect, npmPackages } from './risk.mjs';
+import { actionPins, cargoPackages, judge, npmDirect, npmPackages, ROUTES_FILE, routeTable } from './risk.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name) => {
@@ -52,6 +52,7 @@ if (base === 'none') {
     direct: npmDirect(show(head, 'package-lock.json')),
     cargo: { base: cargoPackages(show(base, 'Cargo.lock')), head: cargoPackages(show(head, 'Cargo.lock')) },
     actions: { base: actionPins(workflows(base)), head: actionPins(workflows(head)) },
+    routes: { base: routeTable(show(base, ROUTES_FILE)), head: routeTable(show(head, ROUTES_FILE)) },
   });
 }
 

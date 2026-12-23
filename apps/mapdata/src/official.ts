@@ -20,6 +20,8 @@ const GIVE_UP = 5;
 const [DATA_GAP_MS, IMAGE_GAP_MS] = [300, 100];
 /** 1つの答えの、大きさの上限（バイト）。今の、いちばん大きいもの（データ 330 万・階の絵 380 万）の、3倍ほど。 */
 const MAX_BYTES = 12_000_000;
+/** データの、入れ子の深さの上限。今の公式の答えは、8 段まで。深すぎるものは、読む側（read.ts）が、たどりきれずに落ちる。 */
+const MAX_DEPTH = 32;
 /** 画像を取りに行く、同時の数。 */
 export const AT_ONCE = 4;
 
@@ -64,6 +66,28 @@ export async function putFile(file: string, data: Uint8Array | string): Promise<
   await rename(`${file}.part`, file);
 }
 
+/** 答えの中身。数えながら読み、`MAX_BYTES` を越えたら、そこで受け取りをやめて、null（大きさの名乗りが、無くても、違っていても）。 */
+async function bytesOf(response: Response): Promise<Uint8Array | null> {
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for await (const part of response.body ?? []) {
+    size += part.length;
+    if (size > MAX_BYTES) return null;
+    parts.push(part);
+  }
+  return Buffer.concat(parts, size);
+}
+
+/** 入れ子が、`MAX_DEPTH` 段までか。1段ずつ、横に見る（関数の呼び出しでたどると、この確かめが、先に落ちる）。 */
+function isShallow(value: unknown): boolean {
+  let level = [value];
+  for (let depth = 0; level.length > 0; depth++) {
+    if (depth === MAX_DEPTH) return false;
+    level = level.flatMap((one) => (typeof one === 'object' && one !== null ? Object.values(one) : []));
+  }
+  return true;
+}
+
 export function openOfficial({ get, sleep, work }: { readonly get: Get; readonly sleep: Sleep; readonly work: string }): Official {
   let misses = 0;
   const heldAt = (url: string): string => {
@@ -76,8 +100,7 @@ export function openOfficial({ get, sleep, work }: { readonly get: Get; readonly
       const response = await get(url, { headers: { Accept: accept, 'User-Agent': USER_AGENT }, redirect: 'error', signal: AbortSignal.timeout(WAIT_MS) });
       if (response.status === 404) return 'absent';
       if (response.status !== 200 || Number(response.headers.get('content-length') ?? 0) > MAX_BYTES) return 'failed';
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      return bytes.length <= MAX_BYTES ? bytes : 'failed';
+      return (await bytesOf(response)) ?? 'failed';
     } catch {
       return 'failed';
     }
@@ -108,6 +131,7 @@ export function openOfficial({ get, sleep, work }: { readonly get: Get; readonly
       }
       const { retcode, data } = (body ?? {}) as { readonly retcode?: unknown; readonly data?: unknown };
       if (retcode !== 0) throw new PartError(`取得元が、断った（${path}。${typeof retcode === 'number' ? retcode : '番号なし'}）`);
+      if (!isShallow(data)) throw new PartError(`答えの入れ子が、深すぎる（${path}）`);
       return data;
     },
     image: async (url, read, again) => {

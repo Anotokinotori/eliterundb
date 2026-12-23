@@ -26,6 +26,18 @@ describe('地図の一覧と、大きさ', () => {
   });
 });
 
+test('公式の名前に、制御の文字・文字の向きを変える印・前後の空白があれば、投げる（地図・階・地名・印の種類）', () => {
+  const [group] = fakeMap().groups;
+  if (group === undefined) throw new Error('empty');
+  const points = answer({}, 'v3/map/point/list', POINT_LABELS.warps) as { label_list: object[] };
+  for (const bad of ['a\u0000b', 'a\u202Eb', 'a\nb', ' a']) {
+    expect(() => readSheet(answer({ name: bad }, 'v3/map/info'), '2')).toThrow('形が、違う');
+    for (const over of [{ name: bad }, { short: bad }]) expect(() => readFloors(answer({ groups: [{ ...group, floors: group.floors.map((floor) => ({ ...floor, ...over })) }] }, 'v2/map/point_group'), '2')).toThrow('形が、違う');
+    expect(() => warpsOf({ anchors: [{ name: bad, box: [0, 0, 1, 1], children: [] }] })).toThrow('形が、違う');
+    expect(() => readWarps({ ...points, label_list: points.label_list.map((label) => ({ ...label, name: bad })) }, { list: [] }, FLOORS)).toThrow('形が、違う');
+  }
+});
+
 describe('階', () => {
   test('番号 0 の階は、持たない。絵の無い階は、枠も無い', () => {
     expect(readFloors(answer({}, 'v2/map/point_group'), '2')).toStrictEqual([

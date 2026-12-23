@@ -246,14 +246,15 @@ test('公式の区分が外れた種類：決めれば、そのとおりに数�
 test('今の地図のデータに無い種類は、何を選んでも「また出る」にしない。外してあるかは、決めた分けでなく、今の地図に使った分けで見る', async () => {
   const now = (said) => ({ name: 'x', class: said });
   // 493 は、精鋭と決めて、出ていたのに、公式から消えた。563 は、公式の区分が、精鋭のまま消えた。495 は、普通だったのを、精鋭に決め直して、まだ地図に出ていない。
-  const items = [item('493', { now: now('elite'), proposed: 'elite', waiting: false }), item('495', { now: now('elite'), proposed: 'elite', waiting: false }), item('563', { proposed: 'elite' })];
-  const record = { classes: { 563: 'elite' }, lapsed: [], extra: { at: T - 1, kinds: { 493: now('elite'), 495: now('normal') } } };
+  // 604 は、563 と同じで、ほかに、普通という分けも渡してあった（公式の区分があるので、効いていない）。
+  const items = [item('493', { now: now('elite'), proposed: 'elite', waiting: false }), item('495', { now: now('elite'), proposed: 'elite', waiting: false }), item('563', { proposed: 'elite' }), item('604', { now: now('normal'), proposed: 'normal', waiting: false })];
+  const record = { classes: { 563: 'elite', 604: 'elite' }, lapsed: [], extra: { at: T - 1, kinds: { 493: now('elite'), 495: now('normal'), 604: now('normal') } } };
   const { rows, said, select } = await run({ reviews: [review(items, { at: T, before: {} })], store: storeWith([kind('149', 1, { elite: true })], record) });
   const cells = () => Object.fromEntries(rows().filter((one) => one.length > 1).map((one) => [/番号 (\d+)/.exec(one[1])[1], one]));
-  assert.deepEqual(['493', '495', '563'].map((id) => [cells()[id][2], cells()[id][4], cells()[id][1].includes(ABSENT)]), [['出ていない', '', true], ['外してある（普通）', 'また出る', false], ['出ていない', '', true]]);
+  assert.deepEqual(['493', '495', '563', '604'].map((id) => [cells()[id][2], cells()[id][4], cells()[id][1].includes(ABSENT)]), [['出ていない', '', true], ['外してある（普通）', 'また出る', false], ['出ていない', '', true], ['出ていない', '', true]]);
   assert.match(said()[0], /まだ、地図に出ていません（左は、その前の様子）/);
   assert.match(said()[1], /また出る種類 1$/);
-  for (const id of ['493', '563']) for (const value of ['normal', 'boss', 'elite', '']) {
+  for (const id of ['493', '563', '604']) for (const value of ['normal', 'boss', 'elite', '']) {
     await select(id, value);
     assert.equal(cells()[id][4], '', `${id} ${value}`);
   }

@@ -63,6 +63,12 @@ describe('データ', () => {
   test('断られた・データでない答えは、PartError', async () => {
     for (const answer of [() => Response.json({ retcode: -1, data: {} }), () => Response.json({ data: {} }), () => Response.json(null), ok('<!doctype html>')]) await expect(bench(answer).official.data('v1/map/list', '2')).rejects.toBeInstanceOf(PartError);
   });
+
+  test('入れ子の深すぎる答えは、PartError（どんなに深くても）。32 段までは、読む', async () => {
+    const nested = (depth: number) => () => new Response(`{"retcode":0,"data":${'['.repeat(depth)}${']'.repeat(depth)}}`);
+    expect(await bench(nested(32)).official.data('v1/map/list', '2')).toHaveLength(1);
+    for (const depth of [33, 1_000_000]) await expect(bench(nested(depth)).official.data('v1/map/list', '2')).rejects.toThrow(new PartError('答えの入れ子が、深すぎる（v1/map/list）'));
+  });
 });
 
 describe('画像', () => {
@@ -75,6 +81,18 @@ describe('画像', () => {
       await expect(official.image(URL_1, textOf, false)).rejects.toBeInstanceOf(PartError);
       expect(asked).toHaveLength(count);
     }
+  });
+
+  test('大きさを名乗らない答えも、上限を越えたら、そこで受け取りをやめる', async () => {
+    const million = new Uint8Array(1_000_000);
+    let [sent, stopped] = [0, 0];
+    const endless = () => new Response(new ReadableStream({ pull: (to) => (sent++, to.enqueue(million)), cancel: () => { stopped++; } }));
+    await expect(bench(endless).official.image(URL_1, textOf, false)).rejects.toBeInstanceOf(PartError);
+    // 1200 万まで。1回につき、越えた分と、先に用意される分だけ（2回試す）。
+    expect(sent).toBeLessThanOrEqual(2 * 15);
+    expect(stopped).toBe(2);
+    const just = new Response(new ReadableStream({ start: (to) => (Array.from({ length: 12 }, () => to.enqueue(million)), to.close()) }));
+    expect(await bench(() => just).official.image(URL_1, async (data) => data.length, false)).toBe(12_000_000);
   });
 
   test('読めたものだけを、置いておく。2度めは、頼まない。壊れた残りと、again は、取り直す', async () => {

@@ -135,9 +135,9 @@
       const past = live?.classes[id] ?? null;
       const official = past === null || live.lapsed.includes(id) ? null : past;
       const renamed = on !== undefined && on.name !== name;
-      // 今の地図で、外してある訳：公式の区分か、今の地図に使った分け（記録が読めなければ、さいごに決めたもの）。
+      // 今の地図で、外してある訳：公式の区分か、今の地図に使った分け（記録が読めなければ、さいごに決めたもの）。公式の区分が付いていれば、それだけで決まる。
       const used = live?.used ? live.used.classes[id] : now?.class;
-      const hidden = [official, used, past].find((said) => said === 'normal' || said === 'boss');
+      const hidden = (official !== null ? [official] : [used, past]).find((said) => said === 'normal' || said === 'boss');
       // 出ても、外してもいない：公式の地図から無くなったか、まだ取り込んでいない。何を選んでも、今の地図は、変わらない。
       const absent = live !== null && on === undefined && hidden === undefined;
       /** その分けに決めたら、地図に出るか（apps/mapdata/src/read.ts の `readEnemies` と、同じ順に見る）。 */

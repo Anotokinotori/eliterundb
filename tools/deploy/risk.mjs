@@ -20,7 +20,7 @@ export const PRODUCTION_JOB_PREFIX = '本番へ載せる｜';
 /**
  * 3：ログイン・権限・管理者の画面。だれが、何をできるかを決める所は、この場所にだけ書く（足すときは、ここと DK-0032 を一緒に直す）。
  * 画面の側の2つは、まだ無い（作るときの場所）。ほかが、今のリポジトリにあることは、試験が見る。
- * 道ごとの、通す相手（api.ts の `who`）は、入れない（道を足すたびに、行が出て、見分けられなくなる）。
+ * api.ts は、入れない（道を足すたびに、行が出て、見分けられなくなる）。前からある道の、通す相手や止め方が変わったときだけ、下の `routeTable` で拾う。
  * tools/admin/ は、載せる物には入らない。管理者が、サイトに載っている版の、その中身を、サイトのコンソールに貼って使うので、ここに入れる。
  */
 export const AUTH_PATHS = [
@@ -29,14 +29,44 @@ export const AUTH_PATHS = [
   'apps/server/src/admin/',
   'apps/server/src/recovery/',
   'apps/server/src/entry.ts',
+  'apps/server/src/index.ts',
+  'apps/server/src/halt.ts',
+  'apps/server/src/headers.ts',
+  'apps/server/src/shared/db.ts',
   'apps/server/src/user/stores.ts',
+  'apps/server/src/user/user-store.ts',
   'packages/api-contract/src/entrance.ts',
+  'apps/web/public/_headers',
   'apps/web/src/auth/',
   'apps/web/src/admin/',
   'tools/admin/',
 ];
 /** 3 のうち、管理者が、写して貼る道具か。変わったら、写し直すので、承認の行の例に、先に出す。 */
 const isPasted = (path) => /^tools\/admin\/[^/]+\.js$/.test(path);
+
+/** 3：道の表を書いた所。 */
+export const ROUTES_FILE = 'apps/server/src/api.ts';
+/**
+ * 道の表（ROUTES_FILE の中身）から、「方法 道」→ 入口への名乗り（`entry` に渡した `{ … }` の字のまま。機能・通す相手・止め方）。
+ * 読むのは、今の書き方（1行に1つ：`.get('/道', entry({ … }), …`）だけ。ほかの書き方の道は、読まずに、数える（odd）。
+ * 同じ道が2度あるとき（先に書いたほうが、走る）と、`*` の付いた道（ほかの道を、覆いうる）も、同じに数える。
+ */
+export function routeTable(text) {
+  const routes = new Map();
+  let odd = 0;
+  for (const m of (text ?? '').matchAll(/^[ \t]*\.(get|post|put|patch|delete|options|all|on|use|route|mount)\((.*)$/gm)) {
+    const said = m[2].match(/^'([^']+)', entry\(\{ ([^{}]+) \}\)/);
+    const key = said && `${m[1].toUpperCase()} ${said[1]}`;
+    if (key && !key.includes('*') && !routes.has(key)) routes.set(key, said[2]);
+    else odd++;
+  }
+  return { routes, odd };
+}
+
+/** 道の表の違い：前からある道のうち、名乗りが変わったもの。足した道・消した道は、数えない。 */
+export function changedRoutes(base, head) {
+  return [...head.routes].filter(([key, said]) => base.routes.has(key) && base.routes.get(key) !== said).map(([key]) => key).sort();
+}
 
 /** 4：PC のアプリの、管理者権限で動く部分と、インストーラー（場所は、PC のアプリを作るときに決めて足す。それまでは、アプリの全部）。 */
 export const DESKTOP_ADMIN_PATHS = ['apps/desktop/'];
@@ -137,6 +167,7 @@ export function diffPackages(base, head) {
  * input.paths：変わったファイルの場所（名前を変えたものは、前の場所と後の場所の両方）。
  * input.npm・cargo・actions：{ base, head }（上の関数で作った、名前 → 版の集まり）。
  * input.direct：直に頼る部品の名前（例に、先に出す。無くてもよい）。
+ * input.routes：{ base, head }（`routeTable` で読んだ、道の表。無くてもよい）。
  * 返すもの：{ kinds: 当てはまった種類の短い名前, lines: 承認の画面に出す行, title: ジョブの名前に出す1行 }。
  */
 export function judge(input) {
@@ -174,9 +205,17 @@ export function judge(input) {
   }
 
   const auth = paths.filter((p) => under(p, AUTH_PATHS));
-  if (auth.length) {
+  const access = auth.length ? [count([...auth.filter(isPasted), ...auth.filter((p) => !isPasted(p))])] : [];
+  if (input.routes) {
+    const { base, head } = input.routes;
+    const changed = changedRoutes(base, head);
+    if (changed.length) access.push(`前からある道の、通す相手か止め方を変えた ${changed.length}（${sample(changed.map((key) => key.slice(key.indexOf(' ') + 1)))}）`);
+    // 読めない書き方の道があるか、表が丸ごと読めなくなったら、比べられていないと分かるように、行にする。
+    if (head.odd || (base.routes.size && !head.routes.size)) access.push('道の表に、この道具が読めない所がある');
+  }
+  if (access.length) {
     kinds.push('ログイン権限');
-    lines.push(`3 ログイン・権限・管理者の画面に触れた（${count([...auth.filter(isPasted), ...auth.filter((p) => !isPasted(p))])}）`);
+    lines.push(`3 ログイン・権限・管理者の画面に触れた（${access.join('｜')}）`);
   }
 
   const desktop = paths.filter((p) => under(p, DESKTOP_ADMIN_PATHS));

@@ -23,8 +23,15 @@ async function once(get: Get, url: string): Promise<Sourced> {
     if (response.status === 404) return 'absent';
     if (response.status !== 200 || !/^image\/png\b/i.test(response.headers.get('content-type') ?? '')) return 'failed';
     if (Number(response.headers.get('content-length') ?? 0) > MAX_BYTES) return 'failed';
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    return bytes.length <= MAX_BYTES ? bytes : 'failed';
+    // 数えながら読み、上限を越えたら、そこで受け取りをやめる（大きさの名乗りが、無くても、違っていても）。
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    for await (const part of response.body ?? []) {
+      size += part.length;
+      if (size > MAX_BYTES) return 'failed';
+      parts.push(part);
+    }
+    return Buffer.concat(parts, size);
   } catch {
     return 'failed';
   }

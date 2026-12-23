@@ -652,14 +652,15 @@ describe('まとめて止める', () => {
   });
 
   it('止まっているのを知らないタブが、前の一覧を取っても、端末の覚えは、消えない', async () => {
-    const { network, kept, publish, tab, turn } = bench();
+    const { network, kept, memory, publish, tab, turn } = bench();
     const old = entryOf('2');
     publish(old);
     kept.index = JSON.stringify({ maps: [old] });
     const unaware = tab({ materials: { on: () => true, subscribe: () => () => {} } });
     turn(false);
     await unaware.open();
-    expect(unaware.shown().state).toBe('ready');
+    // 消えていないことは、戻す前に見る（戻すと、止まっているのを知っている画面が、書き直す）。
+    expect([unaware.shown().state, [...memory.kept.keys()]]).toStrictEqual(['ready', ['eliterundb:map-list']]);
     turn(true);
     network.down = true;
     const again = tab();

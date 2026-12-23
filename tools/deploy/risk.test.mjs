@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { actionPins, AUTH_PATHS, cargoPackages, diffPackages, isMechanism, judge, npmDirect, npmPackages, PRODUCTION_JOB_PREFIX, shown } from './risk.mjs';
+import { actionPins, AUTH_PATHS, cargoPackages, diffPackages, isMechanism, judge, npmDirect, npmPackages, PRODUCTION_JOB_PREFIX, ROUTES_FILE, routeTable, shown } from './risk.mjs';
 
 const lock = (packages) => JSON.stringify({ lockfileVersion: 3, packages });
 
@@ -40,6 +40,7 @@ test('3・4：ログイン・権限・管理者の場所と、PC のアプリの
   assert.deepEqual(judge({ paths: ['apps/server/src/login/session.ts'] }).kinds, ['ログイン権限']);
   assert.deepEqual(judge({ paths: ['apps/web/src/admin/Page.tsx'] }).kinds, ['ログイン権限']);
   for (const p of ['apps/server/src/login/x.ts', 'apps/server/src/account/x.ts', 'apps/server/src/admin/x.ts', 'apps/server/src/recovery/x.ts', 'apps/server/src/entry.ts', 'apps/server/src/user/stores.ts', 'packages/api-contract/src/entrance.ts', 'apps/web/src/auth/x.tsx', 'apps/web/src/admin/x.tsx', 'tools/admin/x-console.js']) assert.deepEqual(judge({ paths: [p] }).kinds, ['ログイン権限'], p);
+  for (const p of ['apps/server/src/index.ts', 'apps/server/src/halt.ts', 'apps/server/src/headers.ts', 'apps/server/src/shared/db.ts', 'apps/server/src/user/user-store.ts', 'apps/web/public/_headers']) assert.deepEqual(judge({ paths: [p] }).kinds, ['ログイン権限'], p);
   assert.deepEqual(judge({ paths: ['apps/desktop/src-tauri/src/main.rs'] }).kinds, ['PCアプリ']);
   assert.deepEqual(judge({ paths: ['apps/server/src/logins.ts', 'apps/server/src/accounts/list.ts', 'apps/server/src/entry.test.ts', 'apps/server/src/user/devices.ts', 'apps/web/src/administer.ts', 'tools/admin.mjs', 'tools/administer/x.mjs'] }).kinds, []);
 });
@@ -54,6 +55,52 @@ test('3 の場所は、今のリポジトリにある（画面の側の2つは�
   const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
   const notYet = ['apps/web/src/auth/', 'apps/web/src/admin/'];
   assert.deepEqual(AUTH_PATHS.filter((p) => !existsSync(join(root, p))), notYet);
+});
+
+test('3：前からある道の、通す相手か止め方が変わったら、行が出る。道を足した・消した・中身を変えただけでは、出ない', () => {
+  const table = (...rows) => routeTable(['export const api = new Hono()', "  .basePath('/api')", ...rows.map(([method, path, said, rest = '(c) => c.json(1)']) => `  .${method}('${path}', entry({ ${said} }), ${rest})`), '  .notFound((c) => 0);'].join('\n'));
+  const own = ['get', '/records', "feature: 'records', who: 'member'"];
+  const all = ['post', '/admin/all', "feature: 'admin', who: 'admin', open: 'maintenance'"];
+  const base = table(own, all);
+  assert.deepEqual([...base.routes], [['GET /records', "feature: 'records', who: 'member'"], ['POST /admin/all', "feature: 'admin', who: 'admin', open: 'maintenance'"]]);
+  assert.equal(base.odd, 0);
+  const lines = (head) => judge({ paths: [ROUTES_FILE], routes: { base, head } }).lines;
+  assert.deepEqual(lines(base), []);
+  assert.deepEqual(lines(table(own, all, ['get', '/new', "feature: 'new', who: 'anyone'"])), []);
+  assert.deepEqual(lines(table(all)), []);
+  assert.deepEqual(lines(table([...own, 'body(B), async (c) => 2'], all)), []);
+  // 同じ道でも、方法が違えば、別の道。
+  assert.deepEqual(lines(table(own, all, ['post', '/records', "feature: 'records', who: 'anyone'"])), []);
+  assert.deepEqual(lines(table(['get', '/records', "feature: 'records', who: 'anyone'"], all)), ['3 ログイン・権限・管理者の画面に触れた（前からある道の、通す相手か止め方を変えた 1（/records））']);
+  assert.deepEqual(lines(table(own, ['post', '/admin/all', "feature: 'admin', who: 'admin'"])), ['3 ログイン・権限・管理者の画面に触れた（前からある道の、通す相手か止め方を変えた 1（/admin/all））']);
+  // 場所の行と、一緒になる。種類は、1つ。
+  const both = judge({ paths: ['apps/server/src/entry.ts', ROUTES_FILE], routes: { base, head: table(['get', '/records', "feature: 'records', who: 'anyone'"], all) } });
+  assert.deepEqual(both.kinds, ['ログイン権限']);
+  assert.deepEqual(both.lines, ['3 ログイン・権限・管理者の画面に触れた（1 ファイル。apps/server/src/entry.ts｜前からある道の、通す相手か止め方を変えた 1（/records））']);
+  // 読めない書き方の道・表が無くなったときは、比べられていないと、行で分かる。
+  const unread = ['3 ログイン・権限・管理者の画面に触れた（道の表に、この道具が読めない所がある）'];
+  for (const row of ["  .get('/x', entry(SAID), (c) => 0)", '  .get(PATH, entry({ who: 1 }), 0)', "  .route('/x', other)", "  .get('/x', (c) => 0)", "  .get('/x/*', entry({ who: 1 }), 0)"]) {
+    const odd = routeTable(`${row}\n`);
+    assert.equal(odd.odd, 1, row);
+    assert.deepEqual(lines({ routes: base.routes, odd: 1 }), unread, row);
+  }
+  assert.deepEqual(lines(routeTable(null)), unread);
+  // 同じ道が2度あれば、先に書いたほうが走る。あとのほうが前と同じでも、前からある道は、変わっている。
+  assert.equal(table(['get', '/records', "feature: 'records', who: 'anyone'"], own, all).odd, 1);
+  assert.equal(lines(table(['get', '/records', "feature: 'records', who: 'anyone'"], own, all)).length, 1);
+  // 道の表が、前の版に無い（まだ作っていなかった）ときは、足しただけ。
+  assert.deepEqual(judge({ paths: [ROUTES_FILE], routes: { base: routeTable(null), head: base } }).lines, []);
+});
+
+test('3：今の道の表を、全部読める（書き方を変えたら、読む側も一緒に直す）', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
+  const text = readFileSync(join(root, ROUTES_FILE), 'utf8');
+  const { routes, odd } = routeTable(text);
+  assert.equal(odd, 0);
+  // 入口を呼ぶ所の数と、読めた道の数が、同じ（読み落としが無い）。どの道も、通す相手を名乗る。
+  assert.equal(routes.size, text.match(/\bentry\(\{/g).length);
+  assert.ok(routes.size >= 50, `${routes.size}`);
+  for (const [key, said] of routes) assert.match(said, /\bwho: '[a-z-]+'/, key);
 });
 
 test('2：部品を足した・版が変わったら、行が出る。消しただけ・ワークスペースだけでは出ない', () => {
@@ -153,6 +200,8 @@ test('道具を通す：一時のリポジトリで、2つの版を比べる（�
   write('package-lock.json', lock({ '': { name: 'root' }, 'node_modules/a': { version: '1.0.0' } }));
   write('apps/server/src/login/session.ts', 'export {};\n');
   write('apps/web/src/App.tsx', 'export {};\n');
+  const routes = (who) => `export const api = new Hono()\n  .get('/records', entry({ feature: 'records', who: '${who}' }), (c) => c.json(1));\n`;
+  write(ROUTES_FILE, routes('member'));
   git('add', '-A');
   git('commit', '-q', '-m', 'one');
   const one = git('rev-parse', 'HEAD');
@@ -165,6 +214,10 @@ test('道具を通す：一時のリポジトリで、2つの版を比べる（�
   git('add', '-A');
   git('commit', '-q', '-m', 'three');
   const three = git('rev-parse', 'HEAD');
+  write(ROUTES_FILE, routes('anyone'));
+  git('add', '-A');
+  git('commit', '-q', '-m', 'four');
+  const four = git('rev-parse', 'HEAD');
 
   const tool = join(dirname(fileURLToPath(import.meta.url)), 'judge.mjs');
   const out = join(dir, 'out.txt');
@@ -179,6 +232,7 @@ test('道具を通す：一時のリポジトリで、2つの版を比べる（�
   assert.match(r, /危ない種類の変更 2：部品・ログイン権限/);
   assert.match(r, /- 2 外の部品を足した・上げた（npm：足した 1（b））/);
   assert.match(r, /- 3 ログイン・権限・管理者の画面に触れた（1 ファイル。apps\/server\/src\/login\/session\.ts）/);
+  assert.match(run(three, four), /- 3 ログイン・権限・管理者の画面に触れた（前からある道の、通す相手か止め方を変えた 1（\/records））/);
   assert.match(run('none', three), /初めて本番に載せる/);
   assert.match(readFileSync(out, 'utf8'), /^title=本番へ載せる｜危ない種類の変更：なし\ncount=0\nlines<<EOF_/);
   assert.match(readFileSync(sum, 'utf8'), /危ない種類の変更は、ありません（0行）。/);

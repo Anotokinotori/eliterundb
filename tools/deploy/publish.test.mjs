@@ -7,13 +7,16 @@ import { deployArgs, main, mask, outcome, publicLines } from './publish.mjs';
 
 const ESC = String.fromCharCode(27);
 
-test('伏せる：載せた先の場所・メールアドレス・32桁の番号', () => {
+test('伏せる：載せた先の場所・メールアドレス・32桁の番号・線で区切った番号', () => {
   assert.equal(mask('  https://www.some-name.workers.dev'), '  （載せた先）');
   assert.equal(mask('v1-www.some-name.workers.dev と WWW.Some-Name.Workers.Dev'), '（載せた先） と （載せた先）');
   assert.equal(mask('associated with the email someone@example.com.'), 'associated with the email （メールアドレス）');
   assert.equal(mask('(/accounts/0123456789abcdef0123456789abcdef/workers/scripts/www)'), '(/accounts/（番号）/workers/scripts/www)');
-  // 版の番号（UUID の形・40桁）は、伏せない。
+  assert.equal(mask("  binding 'DB' of type 'd1' references 01234567-89ab-cdef-0123-456789abcdef (01234567-89AB-CDEF-0123-456789ABCDEF)"), "  binding 'DB' of type 'd1' references （番号） (（番号）)");
+  // 載せた版の番号の行と、40桁の版は、伏せない。版の番号の行でも、ほかのものは伏せる。
   assert.equal(mask('Current Version ID: 01234567-89ab-cdef-0123-456789abcdef'), 'Current Version ID: 01234567-89ab-cdef-0123-456789abcdef');
+  assert.equal(mask(`commit ${'a1'.repeat(20)}`), `commit ${'a1'.repeat(20)}`);
+  assert.equal(mask('Current Version ID: 0123456789abcdef0123456789abcdef someone@example.com'), 'Current Version ID: （番号） （メールアドレス）');
 });
 
 test('出す行：決めた形の行だけ。ほかは、数だけ', () => {

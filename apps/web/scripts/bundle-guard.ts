@@ -1,6 +1,6 @@
 // 組み立てたものを、書き出す前に確かめる（DK-0086・DK-0089）。vite.config.ts が使い、見つけたら組み立てを止める。
 //
-// - 見本の画面（sample/）のファイルが、配る束に入っていない。
+// - 見本の画面（sample/）と、試験のための作り物（`testing.ts`・`fakes.ts`・`fake-….ts`・`….test.ts`）が、配る束に入っていない。
 // - 応答のヘッダー（public/_headers の Content-Security-Policy。DK-0034）が止める形が、CSS と HTML に無い：
 //   サイトの外の道・data: の埋め込み・HTML の中にじかに書いたスタイルとスクリプト。止まるのは載せた先でだけなので、ここで気づく。
 // 限り：JavaScript が、動いてから作る物は見ない。
@@ -8,6 +8,12 @@ import type { Plugin } from 'vite';
 
 /** 書き出す前の1つ分。ここで見る所だけ。 */
 export type BundleItem = { type: 'chunk'; moduleIds: string[] } | { type: 'asset'; source: string | Uint8Array };
+
+/** 配る束に、入ってはいけないファイル。リポジトリの中のものだけを見る（外の部品の、同じ名前のファイルは、見ない）。 */
+const KEPT_OUT: readonly (readonly [RegExp, string])[] = [
+  [/[\\/]apps[\\/]web[\\/]sample[\\/]/, '見本の画面のファイル'],
+  [/^(?!.*[\\/]node_modules[\\/]).*[\\/](?:testing|fakes?|fake-[^\\/]+|[^\\/]+\.test)\.tsx?$/, '試験のための作り物'],
+];
 
 /** 道が、サイトの中か（/ で始まる道か、相対の道。// と、http: や data: などは外）。 */
 const inside = (href: string) => !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href.trim());
@@ -45,8 +51,10 @@ export function bundleProblems(bundle: Record<string, BundleItem>) {
   const problems: string[] = [];
   for (const [name, item] of Object.entries(bundle)) {
     if (item.type === 'chunk') {
-      const sample = item.moduleIds.find((id) => /[\\/]apps[\\/]web[\\/]sample[\\/]/.test(id));
-      if (sample) problems.push(`${name}：見本の画面のファイルが入っています（${sample.split(/[\\/]/).slice(-2).join('/')}）。`);
+      for (const [kept, what] of KEPT_OUT) {
+        const found = item.moduleIds.find((id) => kept.test(id.replace(/\?.*$/, '')));
+        if (found) problems.push(`${name}：${what}が入っています（${found.split(/[\\/]/).slice(-2).join('/')}）。`);
+      }
     } else if (name.endsWith('.css')) {
       problems.push(...cssProblems(text(item.source)).map((p) => `${name}：${p}`));
     } else if (name.endsWith('.html')) {
