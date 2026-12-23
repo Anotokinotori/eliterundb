@@ -145,7 +145,7 @@ function StillFrame({ film, at }: { film: Film | undefined; at: number }) {
   return src && failed !== src ? <img src={src} alt="" className={styles.film} onError={() => setFailed(src)} /> : null;
 }
 
-/** 使い方を、動く絵と字幕で見せる面（UI-DEC-0125。DK-0110）。 */
+/** 使い方を、動く絵と字幕で見せる面（UI-DEC-0125。DK-0116）。 */
 export function Guide(props: GuideProps) {
   return useLessMotion() ? <Stills {...props} /> : <Playing {...props} />;
 }
