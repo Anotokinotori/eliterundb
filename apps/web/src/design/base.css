@@ -8,6 +8,9 @@
     --cell: var(--color-sheet);
     --cell-gap: transparent;
     --cell-rim: 0px;
+    /* 下の面の色と、上に留まっている物（ヘッダー・入れ物の頭）の高さ。中で上に留まる部品が見る。置いた面が決める。画面のヘッダーの高さは、ここ（:root）で決める：下の scroll-padding も、これを見る。 */
+    --ground: var(--color-paper);
+    --stuck: 0px;
   }
   @media (prefers-reduced-motion: reduce) {
     :root {
@@ -22,6 +25,10 @@
 }
 
 @layer base {
+  /* キーで移った先や、探して送った先が、上に留まっている物に隠れないように。 */
+  html {
+    scroll-padding-top: var(--stuck);
+  }
   /* iOS の Safari で、重ねる物の後ろの幕が、画面の全部を覆うために要る（Base UI の手引き）。 */
   body {
     position: relative;
@@ -56,6 +63,13 @@
   }
   .bg-paper {
     --cell: var(--color-sheet);
+    --ground: var(--color-paper);
+  }
+  .bg-wash {
+    --ground: var(--color-wash);
+  }
+  .bg-sheet {
+    --ground: var(--color-sheet);
   }
   .bg-wash,
   .bg-sheet {

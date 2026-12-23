@@ -8,7 +8,7 @@ import { DRAWER_PICK, Drawer, DrawerLayer } from '../src/ui/drawer.tsx';
 import { Empty } from '../src/ui/empty.tsx';
 import { SelectField, TextField } from '../src/ui/field.tsx';
 import { IconButton } from '../src/ui/icon-button.tsx';
-import { AddIcon, BackIcon, CheckIcon, CloseIcon, EditIcon, ForwardIcon, NoImageIcon, OpenBelowIcon, SearchIcon, SettingsIcon } from '../src/ui/icons.tsx';
+import { AddIcon, BackIcon, CheckIcon, CloseIcon, EditIcon, ExcludeIcon, ForwardIcon, NoImageIcon, OpenBelowIcon, PauseIcon, PlayIcon, SearchIcon, SettingsIcon } from '../src/ui/icons.tsx';
 import { Pending, Picture, Skeleton } from '../src/ui/image.tsx';
 import { Modal } from '../src/ui/modal.tsx';
 import { Popover } from '../src/ui/popover.tsx';
@@ -23,10 +23,15 @@ import one from './art/one.svg';
 import three from './art/three.svg';
 import two from './art/two.svg';
 import { BoardSamples, SectionSamples, TableSamples, TimeSamples, WordSamples } from './lists.tsx';
+import { GuideSample, GuideSwap } from './guide.tsx';
+import { PickerSamples } from './picker.tsx';
 import { PrepSheet } from './prep.tsx';
 import { EmptySamples, NoticeSamples, PendingSamples, StepSamples } from './states.tsx';
 
 const ART = [one, two, three, four];
+/** 使い方の説明の下に敷く映像（?film のときだけ。?film=one なら、場面が1つの説明にする）。映像そのものは、撮る道具が、その場で作って返す。 */
+const ASKED = new URLSearchParams(location.search).get('film');
+const FILM = ASKED === null ? undefined : { src: '/sample/film.webm', stills: [one, two, three] };
 
 function Part({ name, children }: { name: string; children: ReactNode }) {
   return (
@@ -709,7 +714,7 @@ function Overlays() {
 }
 
 function Icons() {
-  const all = { AddIcon, BackIcon, CheckIcon, CloseIcon, EditIcon, ForwardIcon, NoImageIcon, OpenBelowIcon, SearchIcon, SettingsIcon };
+  const all = { AddIcon, BackIcon, CheckIcon, CloseIcon, EditIcon, ExcludeIcon, ForwardIcon, NoImageIcon, OpenBelowIcon, PauseIcon, PlayIcon, SearchIcon, SettingsIcon };
   return (
     <ul className="flex flex-wrap gap-4">
       {Object.entries(all).map(([name, One]) => (
@@ -727,9 +732,19 @@ function Icons() {
 }
 
 export function SamplePage() {
-  // 書体が届いたことを、撮る道具が見る印。
+  // 書体が届いたことを、撮る道具が見る印。字を並べる前に聞くと、取りに行く書体がまだ無いので、すぐに「届いた」と返る。並べ直して、
+  // 次の書体を取りに行くこともある。並べさせてから聞き、続けて2コマ、取りに行くものが無くなるまで待つ。
   useEffect(() => {
-    void document.fonts.ready.then(() => document.documentElement.setAttribute('data-fonts', 'ready'));
+    const settle = async () => {
+      for (let calm = 0; calm < 2; ) {
+        document.body.getBoundingClientRect();
+        await document.fonts.ready;
+        await new Promise((done) => requestAnimationFrame(done));
+        calm = document.fonts.status === 'loaded' ? calm + 1 : 0;
+      }
+      document.documentElement.setAttribute('data-fonts', 'ready');
+    };
+    void settle();
   }, []);
   return (
     <main className="wrap-page pt-8 pb-24">
@@ -773,6 +788,14 @@ export function SamplePage() {
       </Part>
       <Part name="知らせ">
         <NoticeSamples />
+      </Part>
+      <Part name="一覧から選ぶ">
+        <PickerSamples />
+      </Part>
+      <Part name="使い方の説明">
+        <div className="max-w-drawer">
+          {ASKED === 'one' ? <GuideSwap film={FILM} /> : <GuideSample film={FILM} />}
+        </div>
       </Part>
       <Part name="手順">
         <StepSamples />

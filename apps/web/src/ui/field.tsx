@@ -1,8 +1,10 @@
-import { type ComponentPropsWithRef, type KeyboardEvent, type ReactNode, type Ref, useId } from 'react';
+import { type ComponentPropsWithRef, type KeyboardEvent, type ReactNode, type Ref, useId, useImperativeHandle, useRef, useState } from 'react';
 import { cx } from './cx.ts';
 import styles from './field.module.css';
-import { AlertIcon, OpenBelowIcon } from './icons.tsx';
+import { IconButton } from './icon-button.tsx';
+import { AlertIcon, CloseIcon, OpenBelowIcon, SearchIcon } from './icons.tsx';
 import { isComposing } from './keys.ts';
+import { WORDS } from './words.ts';
 
 type FrameProps = {
   /** 欄の名前。見せないときも、読み上げのために、必ず書く。 */
@@ -79,6 +81,72 @@ export function TextField({ label, hideLabel, hint, error, size, className, valu
         )
       }
     </Frame>
+  );
+}
+
+export type SearchFieldProps = Omit<ComponentPropsWithRef<'input'>, Handled | 'type' | 'placeholder'> & {
+  /** 何で探すか（「名前で探す」など）。欄の中にも出る。 */
+  label: string;
+  value: string;
+  /** 打つたびに呼ぶ。日本語の変換の途中では呼ばず、決まってから呼ぶ。 */
+  onChange: (value: string) => void;
+  /** Enter を押したとき。日本語の変換を決める Enter では、呼ばない。 */
+  onEnter?: () => void;
+  ref?: Ref<HTMLInputElement>;
+  className?: string;
+};
+
+/** Android は、英字をふつうに打つときも、変換の途中として知らせるキーボードがある。待つと、打っても何も起きないので、待たない（借りた部品の、探す欄と同じ）。 */
+const alwaysComposing = () => navigator.userAgent.includes('Android');
+
+/** 打つたびに、一覧を絞る欄。 */
+export function SearchField({ label, value, onChange, onEnter, onKeyDown, ref, className, ...rest }: SearchFieldProps) {
+  const input = useRef<HTMLInputElement>(null);
+  useImperativeHandle(ref, () => input.current as HTMLInputElement);
+  /** 変換の途中の字。欄にだけ出す。 */
+  const [draft, setDraft] = useState<string>();
+  return (
+    <div className={cx(styles.search, className)}>
+      <SearchIcon />
+      <input
+        autoComplete="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        enterKeyHint="search"
+        {...rest}
+        ref={input}
+        type="text"
+        aria-label={label}
+        placeholder={label}
+        className={styles.control}
+        value={draft ?? value}
+        onCompositionStart={(e) => {
+          if (!alwaysComposing()) setDraft(e.currentTarget.value);
+        }}
+        onCompositionEnd={(e) => {
+          setDraft(undefined);
+          onChange(e.currentTarget.value);
+        }}
+        onChange={(e) => (draft === undefined ? onChange(e.target.value) : setDraft(e.target.value))}
+        onKeyDown={(e) => {
+          onKeyDown?.(e);
+          if (onEnter && e.key === 'Enter' && !isComposing(e) && !e.defaultPrevented) {
+            e.preventDefault();
+            onEnter();
+          }
+        }}
+      />
+      {value ? (
+        <IconButton
+          label={WORDS.clear}
+          icon={CloseIcon}
+          onClick={() => {
+            onChange('');
+            input.current?.focus();
+          }}
+        />
+      ) : null}
+    </div>
   );
 }
 

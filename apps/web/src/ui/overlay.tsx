@@ -6,7 +6,7 @@ import { cx } from './cx.ts';
 import { falsePress } from './false-press.ts';
 import { IconButton } from './icon-button.tsx';
 import { CloseIcon } from './icons.tsx';
-import { isComposing } from './keys.ts';
+import { isPress } from './keys.ts';
 import styles from './overlay.module.css';
 import { WORDS } from './words.ts';
 
@@ -66,7 +66,7 @@ export function OverlayPopup({ className, ...props }: PopupProps) {
       }}
       onClickCapture={gone}
       onKeyDownCapture={(event) => {
-        if (event.key === 'Enter' && !isComposing(event)) gone(event); // 欄の Enter は、click にならない
+        if (isPress(event)) gone(event); // 欄の Enter と、Picker の品は、click にならない
       }}
       className={cx(styles.popup, className)}
     >
@@ -88,9 +88,18 @@ const Contents = memo(
       const lost = document.activeElement === null || document.activeElement === document.body;
       if (inside.current && lost) box.focus({ preventScroll: true });
     }, [contentKey, popup, inside]);
+    // 題が折れると、頭が高くなる。中で上に留まる部品（Picker の探す欄）が、頭の下に隠れないように、高さを知らせる。
+    const head = useRef<HTMLElement>(null);
+    useLayoutEffect(() => {
+      const el = head.current;
+      if (!el) return;
+      const watch = new ResizeObserver(() => popup.current?.style.setProperty('--stuck', `${el.offsetHeight}px`));
+      watch.observe(el);
+      return () => watch.disconnect();
+    }, [popup]);
     return (
       <>
-        <header className={styles.head}>
+        <header ref={head} className={styles.head}>
           <Dialog.Title className={styles.title}>{title}</Dialog.Title>
           {closeWord ? (
             <Button tone="ghost" size="s" onClick={() => onClose()}>

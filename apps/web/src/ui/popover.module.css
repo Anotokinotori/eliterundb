@@ -5,12 +5,13 @@
   }
   .popup {
     --cell: var(--color-tint-strong);
+    --ground: var(--color-sheet);
+    --stuck: 0px;
     width: max-content;
     max-width: min(360px, var(--available-width));
     max-height: var(--available-height);
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 16px;
     border: 1px solid var(--color-ink);
     border-radius: var(--radius-plate);
     background-color: var(--color-sheet);
@@ -19,6 +20,14 @@
     transition-property: opacity, translate;
     transition-duration: var(--transition-duration-exit);
     transition-timing-function: var(--ease-settle);
+  }
+  /* 余白は、巻き取る面でなく、中に持たせる。面に付けると、上に留まる部品が余白の下で止まり、その上を、送った中身が通って見える。 */
+  .body {
+    padding: 16px;
+  }
+  /* 中身が、置いた幅いっぱいに並ぶもの（選ぶ一覧など）のとき。中身から幅を決めると、つぶれるか、中身しだいで替わる。 */
+  .wide {
+    width: min(360px, var(--available-width));
   }
   /* 焦点は、中の部品に移るまで、入れ物にある。どこにあるかは、開いたこと自体で分かるので、輪は出さない。 */
   .popup:focus-visible {

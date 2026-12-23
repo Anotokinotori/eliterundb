@@ -81,6 +81,28 @@
     }
   }
 
+  .search {
+    position: relative;
+    min-width: 0;
+  }
+  .search > svg {
+    position: absolute;
+    inset-block: 0;
+    left: 12px;
+    margin-block: auto;
+    pointer-events: none;
+  }
+  .search > .control {
+    padding-inline: 40px 44px;
+    text-overflow: ellipsis;
+  }
+  .search > button {
+    position: absolute;
+    inset-block: 0;
+    right: 2px;
+    margin-block: auto;
+  }
+
   .pick {
     position: relative;
   }
