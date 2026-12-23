@@ -6,11 +6,13 @@ import { ARTIFACT_SLOTS, FLAT_STATS, MAIN_STATS, STAT_KEYS, characterKeySchema, 
 import { newId, type EnteredArtifactId } from './id.ts';
 import {
   ARTIFACT_SCAN_LIMIT,
+  OBSERVED_AHEAD_MS,
   artifactScanSchema,
   buildNow,
   characterEquipmentSchema,
   enteredArtifactSchema,
   equippedNow,
+  isAheadOf,
   originSchema,
   ownedCharacterSchema,
   replacesObservation,
@@ -240,6 +242,11 @@ describe('取り込んだ項目が、いまの項目を置き換えるか', () =
       return kept?.observedAt;
     };
     for (const order of [[0, 1, 2, 3, 4], [4, 3, 2, 1, 0], [2, 0, 4, 1, 3], [1, 3, 0, 4, 2]]) expect(keep(order), order.join()).toBe(T3);
+  });
+
+  it('見た時刻が、いまより先でも、10分までは、そのまま使う', () => {
+    expect(OBSERVED_AHEAD_MS).toBe(600_000);
+    expect([T1, T2, T2 + OBSERVED_AHEAD_MS, T2 + OBSERVED_AHEAD_MS + 1, T3].map((at) => isAheadOf(at, T2))).toEqual([false, false, false, true, true]);
   });
 });
 

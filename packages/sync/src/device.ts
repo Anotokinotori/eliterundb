@@ -16,6 +16,7 @@ import {
   WHOLE,
   fieldOf,
   itemKey,
+  ownSeq,
   type Change,
   type InvalidWhy,
   type ServerItem,
@@ -139,7 +140,7 @@ function names(a: JsonObject, b: JsonObject): string[] {
 
 /** その項目を、どの番号まで知っているか（受け取った範囲か、自分が入れた版）。 */
 function knows(item: DeviceItem, field: string): number {
-  return Math.max(item.seq, seqOf(item.own, field));
+  return Math.max(item.seq, ownSeq(item.own, field));
 }
 
 /** サーバーの1件に、端末が知らない変更があるか。 */
@@ -406,12 +407,15 @@ function mergeWhole(kind: SyncKind, item: DeviceItem, next: DeviceItem, mine: Js
   if (item.dirty.length === 0) return { item: taken, effects: keepsWhole(kind, mine, theirs) ? keep(item, mine, true) : [] };
   if (kind.rule === 'observed' && kind.isImport(mine)) {
     // 取り込んだものは、あとで見た状態を残す。手元のほうが新しければ、そのまま送る。
-    return only(kind.replaces(mine, theirs) ? next : taken);
+    // 手元の時刻が、先に進みすぎていて断られていたのなら、どちらがあとか分からないので、サーバーの値にする。
+    return only(item.rejected !== 'clock' && kind.replaces(mine, theirs) ? next : taken);
   }
   if (kind.rule === 'merged') {
     const merged = kind.merge(theirs, mine);
     if (merged.has && kind.idOf(merged.value) === item.id) {
-      return only({ ...next, value: merged.value, dirty: sameJson(merged.value, theirs) ? [] : [WHOLE] });
+      if (sameJson(merged.value, theirs)) return only(taken);
+      // 消して、作り直されたのを、知らなかったのなら、合わせない（消した分が、戻る）。
+      if (seqOf(row.fieldSeq, DELETED) <= knows(item, DELETED)) return only({ ...next, value: merged.value, dirty: [WHOLE] });
     }
     // 合わせられない。サーバーは、見たうえの変更かどうかを問わず、先に届いた方を残す。
     return lose(item, taken, mine, true);

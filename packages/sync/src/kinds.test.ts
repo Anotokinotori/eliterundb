@@ -10,6 +10,7 @@ import {
   firstTimesSchema,
   gameUidSchema,
   mergeWishPools,
+  OBSERVED_AHEAD_MS,
   ownedCharacterSchema,
   referenceSegmentSchema,
   routeDraftSchema,
@@ -301,6 +302,48 @@ describe('種類ごとの決まりが、本物の形で働く', () => {
     expect(exchange(world, 0)).toMatchObject({ results: [{ outcome: 'stale' }] });
     everywhere(world);
     expect(stored(world.server)['characterEquipment/char-a']).toEqual(equipment(at('2026-12-05T12:00:00'), 'imported'));
+  });
+
+  it('見た時刻を持つ種類は、どれも、サーバーの時計より、決めた幅を越えて先のものを、断る', () => {
+    const timed = SAMPLES.filter(([, , value]) => Object.hasOwn(value, 'observedAt'));
+    expect(timed.map(([kind]) => kind)).toEqual(['enteredArtifact', 'ownedCharacter', 'characterEquipment', 'artifactScan']);
+    for (const [kind, id, value] of timed) {
+      const world = newWorld(1, SYNC_KINDS);
+      const observedAt = world.now + OBSERVED_AHEAD_MS;
+      write(world, 0, kind, { ...value, observedAt: observedAt + 1 }, id);
+      expect(exchange(world, 0), kind).toMatchObject({ results: [{ outcome: 'invalid', why: 'clock' }] });
+      expect(stored(world.server)).toEqual({});
+      write(world, 0, kind, { ...value, observedAt }, id);
+      expect(exchange(world, 0), kind).toMatchObject({ results: [{ outcome: 'applied' }] });
+    }
+  });
+
+  it('手で入れた聖遺物：項目ごとの直しでも、先の時刻は断る。時刻を変えない直しは、通る', () => {
+    const world = newWorld(1, SYNC_KINDS);
+    write(world, 0, 'enteredArtifact', enteredArtifact, ID.artifact);
+    settleAll(world);
+    const piece = { ...PIECE, main: { stat: 'critDamage', value10: 622 }, subs: [{ stat: 'critRate', value10: 105 }] };
+    write(world, 0, 'enteredArtifact', { ...enteredArtifact, piece, observedAt: world.now + OBSERVED_AHEAD_MS + 1 }, ID.artifact);
+    expect(exchange(world, 0)).toMatchObject({ results: [{ outcome: 'invalid', why: 'clock' }] });
+    write(world, 0, 'enteredArtifact', { ...enteredArtifact, piece }, ID.artifact);
+    expect(exchange(world, 0)).toMatchObject({ results: [{ outcome: 'applied' }] });
+    expect(stored(world.server)[`enteredArtifact/${ID.artifact}`]).toEqual({ ...enteredArtifact, piece });
+  });
+
+  it('祈願履歴：消して、作り直したあとに、消したのをまだ受け取っていない端末が続きを取り込んでも、前の履歴は、戻らない', () => {
+    const world = newWorld(2, SYNC_KINDS);
+    write(world, 0, 'wishPool', json(firstPull), 'character');
+    settleAll(world);
+    const anew = imported(null, wishes('35', 1010));
+    remove(world, 0, 'wishPool', 'character');
+    write(world, 0, 'wishPool', json(anew), 'character');
+    exchange(world, 0);
+    exchange(world, 0);
+    write(world, 1, 'wishPool', json(secondPull), 'character');
+    expect(exchange(world, 1)).toMatchObject({ results: [{ outcome: 'conflict', lost: ['*'] }] });
+    everywhere(world);
+    expect(stored(world.server)['wishPool/character']).toEqual(json(anew));
+    expect(lost(world, 1)).toMatchObject([{ kind: 'wishPool', id: 'character', value: json(secondPull), whole: true }]);
   });
 
   it('祈願履歴：2台の取り込みが合わさる。別のアカウントのものは、合わさらずに、退避に入る', () => {

@@ -1,9 +1,9 @@
-import { DATA_FORMAT_VERSION } from '@eliterundb/domain';
+import { DATA_FORMAT_VERSION, OBSERVED_AHEAD_MS } from '@eliterundb/domain';
 import { describe, expect, it } from 'vitest';
 import { applyResponse, buildOutbox, newDeviceMeta, receive, removeLocal, requestOf, settle, writeLocal, type DeviceItem } from './device.ts';
 import { fingerprint, jsonSize, utf8Length, type Json } from './json.ts';
 import type { MemoryDevice } from './memory.ts';
-import { edit, incoming, outgoing, serve } from './memory.ts';
+import { edit, incoming, newMemoryDevice, outgoing, serve } from './memory.ts';
 import { applyBatch, gate, isPurgeable, newServerMeta } from './server.ts';
 import {
   ROOMY,
@@ -603,6 +603,254 @@ describe('取り込み直せるもの・合わせるもの・変えないもの'
     expect(item(world, 1, 'seal', 's')).toMatchObject({ rejected: null });
     sameEverywhere(world);
     expect(world.server.meta.seq).toBe(seq);
+  });
+});
+
+describe('見た時刻が、サーバーの時計より、先に進んでいるもの', () => {
+  const ahead = (world: World, ms: number): number => world.now + OBSERVED_AHEAD_MS + ms;
+
+  it('決めた幅を越えて先なら、断る（サーバーには、残らない）。時計を直して取り込み直すと、入る。幅の中なら、受ける', () => {
+    const world = newWorld(2);
+    const wrong = sight(80, ahead(world, 1));
+    write(world, 0, 'sight', wrong, 'hu');
+    expect(exchange(world, 0)).toMatchObject({ results: [{ outcome: 'invalid', why: 'clock' }] });
+    expect(stored(world.server)).toEqual({});
+    expect(item(world, 0, 'sight', 'hu')).toMatchObject({ value: wrong, dirty: ['*'], rejected: 'clock' });
+    expect(effects(world, 0, 'notice')).toEqual([{ type: 'notice', kind: 'sight', id: 'hu', what: 'rejected' }]);
+
+    write(world, 0, 'sight', sight(81, world.now), 'hu');
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'sight/hu': sight(81, world.now) });
+
+    write(world, 1, 'sight', sight(82, ahead(world, 0)), 'hu');
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'sight/hu': sight(82, ahead(world, 0)) });
+  });
+
+  it('ほかの端末の、正しい時刻の取り込みを、止めない。断られた取り込みは、それが届いたら、譲る（退避も、知らせも、しない）', () => {
+    const world = newWorld(2);
+    write(world, 0, 'sight', sight(80, ahead(world, 1)), 'hu');
+    exchange(world, 0);
+    write(world, 1, 'sight', sight(90, world.now - 5000), 'hu');
+    expect(exchange(world, 1)).toMatchObject({ results: [{ outcome: 'applied' }] });
+    exchange(world, 0);
+    expect(item(world, 0, 'sight', 'hu')).toMatchObject({ value: sight(90, world.now - 5000), dirty: [], rejected: null });
+    expect(lost(world, 0)).toEqual([]);
+    expect(effects(world, 0, 'notice')).toHaveLength(1);
+    sameEverywhere(world);
+
+    // 時計を直した端末の、あとの取り込みも、入る。
+    write(world, 0, 'sight', sight(91, world.now), 'hu');
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'sight/hu': sight(91, world.now) });
+  });
+
+  it('まだ送っていない、先の時刻の取り込みは、送って、断られるまで、手元に残る', () => {
+    const world = newWorld(2);
+    const wrong = sight(80, ahead(world, 1));
+    holdOutbox(world, 0);
+    write(world, 0, 'sight', wrong, 'hu');
+    write(world, 1, 'sight', sight(90, world.now), 'hu');
+    exchange(world, 1);
+    exchange(world, 0);
+    expect(item(world, 0, 'sight', 'hu')).toMatchObject({ value: wrong, dirty: ['*'], rejected: null });
+    expect(exchange(world, 0)).toMatchObject({ results: [{ outcome: 'invalid', why: 'clock' }] });
+    expect(stored(world.server)['sight/hu']).toEqual(sight(90, world.now));
+  });
+
+  it('手で入れた値も、断る。そのあとで、ほかの端末の値が届いたら、退避に入れて、知らせる', () => {
+    const world = newWorld(2);
+    const wrong = sight(80, ahead(world, 1), 'entered');
+    write(world, 0, 'sight', wrong, 'hu');
+    expect(exchange(world, 0)).toMatchObject({ results: [{ outcome: 'invalid', why: 'clock' }] });
+    write(world, 1, 'sight', sight(90, world.now), 'hu');
+    exchange(world, 1);
+    exchange(world, 0);
+    expect(alive(device(world, 0))).toEqual({ 'sight/hu': sight(90, world.now) });
+    expect(lost(world, 0)).toEqual([{ type: 'stash', kind: 'sight', id: 'hu', value: wrong, whole: true }]);
+    sameEverywhere(world);
+  });
+
+  it('サーバーにある値の上の書き換えも・消したものの作り直しも、同じに断る。消すのは、時刻によらない', () => {
+    const world = newWorld(1);
+    write(world, 0, 'sight', sight(80, world.now), 'hu');
+    settleAll(world);
+    write(world, 0, 'sight', sight(81, ahead(world, 1)), 'hu');
+    expect(exchange(world, 0)).toMatchObject({ results: [{ outcome: 'invalid', why: 'clock' }] });
+    expect(stored(world.server)).toEqual({ 'sight/hu': sight(80, world.now) });
+    remove(world, 0, 'sight', 'hu');
+    expect(exchange(world, 0)).toMatchObject({ results: [{ outcome: 'applied' }] });
+    write(world, 0, 'sight', sight(82, ahead(world, 1)), 'hu');
+    expect(exchange(world, 0)).toMatchObject({ results: [{ outcome: 'invalid', why: 'clock' }] });
+    expect(stored(world.server)).toEqual({});
+  });
+});
+
+describe('合わせるものを、消してから、作り直したとき', () => {
+  /** 全部の端末が [1, 2] を持っている所から、端末0が、消して、[7] で作り直した。ほかの端末は、まだ知らない。 */
+  function remade(devices = 2): World {
+    const world = newWorld(devices);
+    write(world, 0, 'tally', tally([1, 2]), 'p');
+    settleAll(world);
+    remove(world, 0, 'tally', 'p');
+    write(world, 0, 'tally', tally([7]), 'p');
+    exchange(world, 0);
+    exchange(world, 0);
+    expect(stored(world.server)).toEqual({ 'tally/p': tally([7]) });
+    return world;
+  }
+  const conflicted = (value: Tally) => ({
+    lost: [{ type: 'stash', kind: 'tally', id: 'p', value, whole: true }],
+    notices: [{ type: 'notice', kind: 'tally', id: 'p', what: 'conflict' }],
+  });
+
+  it('消したのをまだ受け取っていない端末が送ってきた中身は、合わさらない（消した分が、戻らない）。退避に入り、知らせが出る', () => {
+    const world = remade();
+    write(world, 1, 'tally', tally([1, 2, 3]), 'p');
+    expect(exchange(world, 1)).toMatchObject({ results: [{ outcome: 'conflict', fieldSeq: {}, lost: ['*'] }] });
+    expect(item(world, 1, 'tally', 'p')).toMatchObject({ value: tally([7]), dirty: [] });
+    expect(lost(world, 1)).toEqual(conflicted(tally([1, 2, 3])).lost);
+    expect(effects(world, 1, 'notice')).toEqual(conflicted(tally([1, 2, 3])).notices);
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'tally/p': tally([7]) });
+
+    // 作り直したものを受け取ったあとなら、足せる。
+    write(world, 1, 'tally', tally([7, 9]), 'p');
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'tally/p': tally([7, 9]) });
+  });
+
+  it('送る前に、作り直したものが届いたときも、手元で合わせない', () => {
+    const world = remade();
+    holdOutbox(world, 1);
+    write(world, 1, 'tally', tally([1, 2, 3]), 'p');
+    exchange(world, 1);
+    expect(item(world, 1, 'tally', 'p')).toMatchObject({ value: tally([7]), dirty: [] });
+    expect(lost(world, 1)).toEqual(conflicted(tally([1, 2, 3])).lost);
+    sameEverywhere(world);
+    expect(stored(world.server)['tally/p']).toEqual(tally([7]));
+  });
+
+  it('長く離れて、全部を受け取り直した端末でも、同じ', () => {
+    const world = remade();
+    write(world, 0, 'note', N('x'), 'x');
+    exchange(world, 0);
+    remove(world, 0, 'note', 'x');
+    exchange(world, 0);
+    write(world, 1, 'tally', tally([1, 2, 3]), 'p');
+    pass(world, 91);
+    expect(world.server.items.has('note/x')).toBe(false);
+    expect(exchange(world, 1)).toMatchObject({ status: 'resync', why: 'purged' });
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'tally/p': tally([7]) });
+    expect(lost(world, 1)).toEqual(conflicted(tally([1, 2, 3])).lost);
+  });
+
+  it('初めてつなぐ端末が、つなぐ前に持っていた中身も、合わさらない（消したことを、知らない）', () => {
+    const world = remade();
+    world.devices.push(newMemoryDevice('device-new'));
+    write(world, 2, 'tally', tally([2, 5]), 'p');
+    expect(exchange(world, 2)).toMatchObject({ results: [{ outcome: 'conflict' }] });
+    expect(lost(world, 2)).toEqual(conflicted(tally([2, 5])).lost);
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'tally/p': tally([7]) });
+  });
+
+  it('足すものが無い中身なら、消したことを知らなくても、ぶつからない（知らせも、出ない）', () => {
+    const world = remade(3);
+    write(world, 0, 'tally', tally([7, 8]), 'p');
+    exchange(world, 0);
+    write(world, 1, 'tally', tally([7]), 'p');
+    expect(exchange(world, 1)).toMatchObject({ results: [{ outcome: 'stale' }] });
+    write(world, 2, 'tally', tally([7, 8]), 'p');
+    expect(exchange(world, 2)).toMatchObject({ results: [{ outcome: 'applied' }] });
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'tally/p': tally([7, 8]) });
+    for (const index of [1, 2]) {
+      expect(lost(world, index)).toEqual([]);
+      expect(effects(world, index, 'notice')).toEqual([]);
+    }
+  });
+
+  it('消したのを見た端末どうしの取り込みは、作り直したあとも、合わさる', () => {
+    const world = newWorld(2);
+    write(world, 0, 'tally', tally([1, 2]), 'p');
+    settleAll(world);
+    remove(world, 0, 'tally', 'p');
+    exchange(world, 0);
+    exchange(world, 1);
+    write(world, 0, 'tally', tally([7]), 'p');
+    write(world, 1, 'tally', tally([5]), 'p');
+    exchange(world, 0);
+    exchange(world, 1);
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'tally/p': tally([5, 7]) });
+    for (const index of [0, 1]) expect(effects(world, index, 'notice')).toEqual([]);
+  });
+
+  it('作り直した端末は、その行を受け取る前でも、続けて足せて、また消せる', () => {
+    for (const next of ['add', 'remove'] as const) {
+      const world = newWorld(2);
+      write(world, 0, 'tally', tally([1, 2]), 'p');
+      settleAll(world);
+      remove(world, 0, 'tally', 'p');
+      write(world, 0, 'tally', tally([7]), 'p');
+      exchangeWithoutRows(world, 0);
+      exchangeWithoutRows(world, 0);
+      expect(item(world, 0, 'tally', 'p')).toMatchObject({ dirty: [], own: { '*': 3 }, seq: 1 });
+      if (next === 'add') write(world, 0, 'tally', tally([7, 8]), 'p');
+      else remove(world, 0, 'tally', 'p');
+      expect(exchange(world, 0)).toMatchObject({ results: [{ outcome: 'applied' }] });
+      sameEverywhere(world);
+      expect(stored(world.server)).toEqual(next === 'add' ? { 'tally/p': tally([7, 8]) } : {});
+      expect(effects(world, 0, 'notice')).toEqual([]);
+      expect(lost(world, 0)).toEqual([]);
+    }
+  });
+
+  it('作り直しの返事が届かなくても、送り直したあとで、続けて足せる', () => {
+    const world = newWorld(2);
+    write(world, 0, 'tally', tally([1, 2]), 'p');
+    settleAll(world);
+    remove(world, 0, 'tally', 'p');
+    write(world, 0, 'tally', tally([7]), 'p');
+    exchange(world, 0);
+    exchange(world, 0, 'response');
+    write(world, 0, 'tally', tally([7, 8]), 'p');
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'tally/p': tally([7, 8]) });
+    expect(lost(world, 0)).toEqual([]);
+    expect(effects(world, 0, 'notice')).toEqual([]);
+  });
+
+  it('もう1度、消して作り直したら、前の作り直ししか見ていない端末の中身も、合わさらない', () => {
+    const world = remade();
+    settleAll(world);
+    write(world, 1, 'tally', tally([7, 8]), 'p');
+    remove(world, 0, 'tally', 'p');
+    write(world, 0, 'tally', tally([9]), 'p');
+    exchange(world, 0);
+    exchange(world, 0);
+    expect(exchange(world, 1)).toMatchObject({ results: [{ outcome: 'conflict' }] });
+    sameEverywhere(world);
+    expect(stored(world.server)).toEqual({ 'tally/p': tally([9]) });
+    expect(lost(world, 1)).toEqual(conflicted(tally([7, 8])).lost);
+  });
+
+  it('サーバーは、作り直した1件に、消した印の番号を持つ（合わせる種類だけ）。あとで足しても、残る', () => {
+    const world = remade();
+    const marks = (key: string) => world.server.items.get(key)?.fieldSeq;
+    expect(marks('tally/p')).toEqual({ '-': 2, '*': 3 });
+    write(world, 0, 'tally', tally([7, 8]), 'p');
+    exchange(world, 0);
+    expect(marks('tally/p')).toEqual({ '-': 2, '*': 4 });
+    write(world, 0, 'sight', sight(80, 100), 'hu');
+    exchange(world, 0);
+    remove(world, 0, 'sight', 'hu');
+    exchange(world, 0);
+    write(world, 0, 'sight', sight(90, 200), 'hu');
+    exchange(world, 0);
+    expect(marks('sight/hu')).toEqual({ '*': 7 });
   });
 });
 
@@ -2238,5 +2486,13 @@ describe('受け取ったものの、深さの確かめ', () => {
       expect(readRequest(body)).toBeNull();
       expect(readResponse(body)).toBeNull();
     }
+  });
+
+  it('1つの送りに、同じ1件の変更が2つあるものは、断る（種類か ID が違えば、よい）', () => {
+    const put = (kind: string, id: string) => ({ op: 'put', kind, id, base: 0, own: {}, whole: true, fields: { id } });
+    const sending = (...changes: unknown[]): unknown => ({ ...(asking([]) as object), changes });
+    expect(readRequest(sending(put('note', 'a'), put('note', 'b'), put('range', 'a')))).not.toBeNull();
+    expect(readRequest(sending(put('note', 'a'), put('note', 'b'), put('note', 'a')))).toBeNull();
+    expect(readRequest(sending(put('note', 'a'), { op: 'delete', kind: 'note', id: 'a', base: 1, own: {} }))).toBeNull();
   });
 });
