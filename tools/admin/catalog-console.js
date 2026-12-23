@@ -135,10 +135,10 @@
 
   /** 名前を探すときに、幅・大文字と小文字・空白・記号を、そろえる。 */
   const plain = (name) => name.normalize('NFKC').toLowerCase().replace(/[\p{P}\p{S}\p{Z}]/gu, '');
-  /** 打たれた名前（一部でも）か番号の、もの。そのままの名前か番号があれば、それだけ。 */
+  /** 打たれた名前（一部でも）か番号の、もの。そのままの名前か番号（「1」が出す `weapon:11501` の形でも）があれば、それだけ。 */
   function search(list, typed) {
     const words = (one) => [one.key, one.name.ja, one.name.en].map(plain);
-    const same = list.filter((one) => words(one).includes(plain(typed)));
+    const same = list.filter((one) => [...words(one), plain(idText(one))].includes(plain(typed)));
     return same.length > 0 ? same : list.filter((one) => words(one).some((word) => word.includes(plain(typed))));
   }
   const SHOWN_MAX = 20;

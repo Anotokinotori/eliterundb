@@ -199,6 +199,8 @@ test('直す：名前（一部でも・英語でも・全角でも）か、番�
     [['風鷹', '１'], 'cost', { changed: true }, { kind: 'weapon', key: '11501', cost: 'limited5' }],
     [['aquila', '2'], 'cost', { changed: true }, { kind: 'weapon', key: '11501', cost: 'other' }],
     [['10000005-502', '1'], 'cost', { changed: true }, { kind: 'character', key: '10000005-502', cost: 'limited5' }],
+    [['weapon:11501', '1'], 'cost', { changed: true }, { kind: 'weapon', key: '11501', cost: 'limited5' }],
+    [['artifactSet:15999', '1'], 'withdraw', { withdrawn: true }, { kind: 'artifactSet', key: '15999' }],
   ];
   for (const [typed, path, answer, body] of cases) {
     const { seen, asked } = await run({ typed: ['4', ...typed], answers: { GET: [listing(MENDABLE)], [path]: [answer] } });
@@ -225,6 +227,9 @@ test('直す：2つ以上あれば、並べて選ばせる。そのままの名�
 });
 
 test('直す：やめる・見つからない・無い番号では、何も送らない。変わらなければ、そう言う。通らない本文なら、同じことをくり返させない', async () => {
+  // 種類の名前だけでは、その種類の全部を、並べない。
+  const kind = await run({ typed: ['4', 'weapon'], answers: { GET: [listing(MENDABLE)] } });
+  assert.deepEqual([kind.asked().length, kind.seen.prompts.length, kind.seen.errors.length], [1, 2, 1]);
   // 数は、出た問いの数（することを聞く問いを、入れる）。空や、記号だけなら、探さずに、やめる。
   for (const [prompts, ...typed] of [[2], [2, ''], [2, '・'], [3, '旅人'], [3, '旅人', '3'], [3, '試験の人'], [3, '試験の人', '9']]) {
     const { seen, asked } = await run({ typed: ['4', ...typed], answers: { GET: [listing(MENDABLE)] } });
