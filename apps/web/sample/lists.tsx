@@ -119,7 +119,7 @@ export function WordSamples() {
 function Panel({ children }: { children?: ReactNode }) {
   return (
     <Board label="板" className="flex w-full max-w-90 flex-col gap-4 p-5">
-      <Steps label="板の中の手順" steps={['現在', '理想', '日程']} at={1} onBack={() => {}} />
+      <Steps label="板の中の手順" steps={['現在の配置', '理想の配置', '調整スケジュール']} at={1} onBack={() => {}} />
       <p className="text-sub text-mute">補助の文字 メインルート</p>
       <Time ms={1_902_080} className="text-fig-2xl" />
       <Segmented label="配置" size="s" value="B" onChange={() => {}} options={[{ value: 'A', label: 'A' }, { value: 'B', label: 'B' }, { value: 'C', label: 'C' }]} />

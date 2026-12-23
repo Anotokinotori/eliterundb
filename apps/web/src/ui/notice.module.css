@@ -57,17 +57,23 @@
     color: var(--color-on-ink);
   }
 
-  /* 上の枠と、入れ物の頭（どちらも 56px）の、すぐ下。下の端には、主の操作・入れ物の足・ソフトのキーボードがある。 */
+  /*
+   * 上の枠と、入れ物の頭（どちらも 56px）の、すぐ下（68px から）。下の端には、主の操作・入れ物の足・ソフトのキーボードがある。
+   * 低い画面（拡大したとき・スマホの横向き）で、下に入り切らなければ、並びの中を流せる。上下の余白は、影が、その枠で切れないためのもの。
+   */
   .region {
+    --above: calc(44px + env(safe-area-inset-top, 0px));
     position: fixed;
     inset-inline: 0;
-    top: calc(68px + env(safe-area-inset-top, 0px));
+    top: var(--above);
     z-index: var(--z-index-notice);
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 8px;
-    padding-inline: 16px;
+    max-height: calc(100dvh - var(--above));
+    padding: 24px 16px 48px;
+    overflow-y: auto;
     pointer-events: none;
   }
   .float {

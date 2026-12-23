@@ -46,12 +46,16 @@ export function Table<Row>({ label, columns, rows, rowKey, narrow = 'scroll', ma
       const end = box.scrollLeft + box.clientWidth < box.scrollWidth - 1;
       setMore((was) => (was.start === start && was.end === end ? was : { start, end }));
     };
-    // キーで移った物が、左に留まる列の下に隠れていたら、見える所まで送る（scroll-padding だけでは、少しでも枠に入っている物は、送られない）。
+    // キーで移った物が、左に留まる列の下に隠れていたら、右の端で切れていたら、見える所まで送る（scroll-padding だけでは、少しでも枠に入っている物は、送られない）。
     const show = ({ target }: FocusEvent) => {
       if (!(target instanceof Element) || target === box || target.closest('th') || !target.matches(':focus-visible')) return;
       requestAnimationFrame(() => {
-        const under = (box.querySelector('th')?.getBoundingClientRect().right ?? 0) + 4 - target.getBoundingClientRect().left;
-        if (under > 0) box.scrollLeft -= under;
+        const at = target.getBoundingClientRect();
+        // 左と右に、隠れている長さ（焦点の輪の分を足す）。枠に入り切らないほど大きい物は、左から見せる。
+        const left = (box.querySelector('th')?.getBoundingClientRect().right ?? 0) + 4 - at.left;
+        const right = at.right + 4 - box.getBoundingClientRect().right;
+        if (left > 0) box.scrollLeft -= left;
+        else if (right > 0) box.scrollLeft += Math.min(right, -left);
       });
     };
     look();

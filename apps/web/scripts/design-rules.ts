@@ -296,7 +296,7 @@ export async function designProblems(files: SourceFile[], theme: string, base: s
       }
     }
     // キーの名前（'Enter' など。変換の途中でも使うもの）を、受ける関数ごとに見る。キーを読まない関数と、関数の外（説明の表・型）は、受ける所ではない。
-    for (const m of blanked.matchAll(/(["'`])((?:Numpad)?Enter|Escape|Tab|Arrow(?:Up|Down|Left|Right)|F\d{1,2})\1/g)) {
+    for (const m of blanked.matchAll(/(["'`])((?:Numpad)?Enter|Escape|Tab|Backspace|Delete|Home|End|Page(?:Up|Down)|Arrow(?:Up|Down|Left|Right)|F\d{1,2})\1/g)) {
       const around = functionAround(blanked, m.index);
       if (around && READS_KEY.test(around) && !/\bisComposing\(/.test(around)) say(lineAt(blanked, m.index), `${m[2]} を、日本語の変換の途中かを見ずに受けています。src/ui/keys.ts の isComposing を通します`);
     }

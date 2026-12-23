@@ -43,9 +43,10 @@ export function Notices() {
       if (event.key === 'F6' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
         const newest = [...(region.current?.querySelectorAll<HTMLElement>('[data-notice]:has(button)') ?? [])].at(-1);
         if (!newest) return;
-        if (within) giveBack(from);
-        else {
-          newest.querySelector('button')?.focus({ preventScroll: true });
+        if (within) {
+          if (!giveBack(from)) (document.activeElement as HTMLElement).blur();
+        } else {
+          moveTo(newest.querySelector('button'));
           byKey.current = true;
         }
       } else if (event.key === 'Escape' && within) {
@@ -55,8 +56,8 @@ export function Notices() {
         // F6 で来たときは、端の先で、来た所へ戻る。入れ物が開いていても、後ろの画面へ出ない。
         const all: Element[] = [...(region.current?.querySelectorAll('button') ?? [])];
         const next = all[all.indexOf(event.target) + (event.shiftKey ? -1 : 1)];
-        if (next instanceof HTMLElement) next.focus({ preventScroll: true });
-        else giveBack(from);
+        if (next instanceof HTMLElement) moveTo(next);
+        else if (!giveBack(from)) return; // 戻る所が無ければ、ブラウザの順番のまま、外へ出る
       } else return;
       event.preventDefault();
       event.stopPropagation();
@@ -87,32 +88,38 @@ export function Notices() {
       {visible(list).map((item) => (
         <Plate key={item.id} item={item} from={from} />
       ))}
-      {said ? (
-        <p key={said.id} className="sr-only">
-          {said.text}
+      {said.map((one) => (
+        <p key={one.id} className="sr-only">
+          {one.text}
         </p>
-      ) : null}
+      ))}
     </section>,
     document.body,
   );
 }
 
-/** 知らせに移る前の所へ、焦点を戻す。そこがもう無ければ、いちばん上の入れ物へ。 */
-function giveBack(from: RefObject<Element | null>) {
+/** 知らせのボタンに移る。画面は動かさず、知らせの並びだけを、見える所まで流す（低い画面）。 */
+function moveTo(button: HTMLElement | null) {
+  button?.focus({ preventScroll: true });
+  button?.scrollIntoView({ block: 'nearest' });
+}
+
+/** 知らせに移る前の所へ、焦点を戻す。そこがもう無ければ、いちばん上の入れ物へ。戻せたかを返す（移る前に、どこにも焦点が無かったときは、戻せない）。 */
+function giveBack(from: RefObject<Element | null>): boolean {
   for (const at of [from.current, [...document.querySelectorAll('[role=dialog]')].at(-1)]) {
     if (!(at instanceof HTMLElement) || !at.isConnected) continue;
     at.focus({ preventScroll: true });
-    if (document.activeElement === at) return;
+    if (document.activeElement === at) return true;
   }
+  return false;
 }
 
 function Plate({ item, from }: { item: Shown; from: RefObject<Element | null> }) {
   const self = useRef<HTMLDivElement>(null);
   const [over, setOver] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [leaving, setLeaving] = useState(false);
   const away = useSyncExternalStore(onVisibility, () => document.visibilityState === 'hidden', () => false);
-  const { id, text, action, tone = 'done' } = item;
+  const { id, text, action, tone = 'done', leaving = false } = item;
   const fail = tone === 'fail';
   const kept = (over || focused) && !leaving;
 
@@ -122,12 +129,12 @@ function Plate({ item, from }: { item: Shown; from: RefObject<Element | null> })
   useEffect(() => {
     if (stopped) return;
     const start = performance.now();
-    const timer = setTimeout(() => setLeaving(true), left.current);
+    const timer = setTimeout(() => notices.leave(id), left.current);
     return () => {
       clearTimeout(timer);
       left.current = Math.max(left.current - (performance.now() - start), 2000);
     };
-  }, [stopped]);
+  }, [stopped, id]);
   useEffect(() => notices.hold(id, kept), [id, kept]);
 
   // 消え終わってから外す。動きを減らす設定では、動きが無いので、すぐ外れる。
@@ -150,13 +157,10 @@ function Plate({ item, from }: { item: Shown; from: RefObject<Element | null> })
     };
   }, [from]);
 
-  /** 消え始めたら、もう受けない（続けて押されても、することは1回だけ）。 */
-  const closed = useRef(false);
+  /** 消え始めたら、もう受けない（続けて押されても、することは1回だけ）。することより先に、消え始める（することが、すぐにまた失敗して、同じ知らせを出しても、消えるほうと取り違えない）。 */
   const close = (then?: () => void) => {
-    if (closed.current || leaving) return;
-    closed.current = true;
+    if (!notices.leave(id)) return;
     if (self.current?.contains(document.activeElement)) giveBack(from);
-    setLeaving(true);
     then?.();
   };
   return (

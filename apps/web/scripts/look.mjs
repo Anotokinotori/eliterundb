@@ -113,6 +113,26 @@ const part = (page, name) => page.locator(`[data-part="${name}"]`);
 const focused = (page) => page.evaluate(() => document.activeElement?.textContent);
 /** 焦点のある物の、読み上げの名前（アイコンだけのボタンも）。 */
 const focusedName = (page) => page.evaluate(() => document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent);
+/** 画面で折れたとおりの、行ごとの字（読み上げだけの字は除く）。 */
+const lines = (at) =>
+  at.evaluate((el) => {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    const rows = [];
+    let y;
+    for (let text = walk.nextNode(); text; text = walk.nextNode()) {
+      if (text.parentElement.closest('.sr-only')) continue;
+      for (let i = 0; i < text.length; i++) {
+        range.setStart(text, i);
+        range.setEnd(text, i + 1);
+        const { top } = range.getBoundingClientRect();
+        if (y === undefined || Math.abs(top - y) > 4) rows.push('');
+        y = top;
+        rows[rows.length - 1] += text.data[i];
+      }
+    }
+    return rows;
+  });
 /** Tab を続けて送り、焦点が、ずっと入れ物（selector）の中にあるかを見る。 */
 async function tabStays(page, selector, times = 8) {
   const order = [];
@@ -673,18 +693,21 @@ const CHECKS = {
     await page.mouse.click(100, 400);
     await drawer.waitFor({ state: 'detached' });
     same('面を閉じたあとに、後ろを押すと、1回だけ知らせる', await closes(page), 1);
-    await page.goto(openAt('peek'));
-    await drawer.waitFor();
-    await still(page);
-    same('消えていく途中に、閉じるボタンをもう1度押しても、知らせない', await drawer.getByRole('button', { name: '閉じる' }).evaluate(async (el) => {
-      document.documentElement.style.setProperty('--transition-duration-exit', '3s');
-      const closed = () => document.documentElement.dataset.closes;
-      el.click();
-      while (!el.closest('[data-ending-style]')) await new Promise((r) => requestAnimationFrame(r));
-      const first = closed();
-      el.click();
-      return [el.isConnected, first, closed()];
-    }), [true, '1', '1']);
+    for (const [name, title, button] of [['peek', '聖遺物の詳細', '閉じる'], ['confirm', 'この狩りを消しますか', '消す']]) {
+      await page.goto(openAt(name));
+      const box = page.getByRole('dialog', { name: title, includeHidden: true });
+      await box.waitFor();
+      await still(page);
+      same(`${name}：消えていく途中に、「${button}」をもう1度押しても、することは1回だけ`, await box.getByRole('button', { name: button }).evaluate(async (el) => {
+        document.documentElement.style.setProperty('--transition-duration-exit', '3s');
+        const closed = () => document.documentElement.dataset.closes;
+        el.click();
+        while (!el.closest('[data-ending-style]')) await new Promise((r) => requestAnimationFrame(r));
+        const first = closed();
+        el.click();
+        return [el.isConnected, first, closed()];
+      }), [true, '1', '1']);
+    }
 
     // 閉じるボタンに焦点があり、名前の札が出ていても、Esc は1回で閉じる。
     for (const [name, box] of [['peek', '聖遺物の詳細'], ['peek&layer', '11月15日の狩り'], ['stopped', 'この機能はメンテナンス中です']]) {
@@ -921,6 +944,24 @@ const CHECKS = {
     await page.keyboard.press('F6');
     await page.keyboard.press('Enter');
     same('閉じるボタンで閉じて、元の所に戻る', [await until(() => at.count(), 0), await focused(page)], [0, '済んだこと']);
+    // 戻る所が無くても、知らせから出られる。WebKit は、ボタンをマウスで押しても、焦点を移さない。
+    await showNotice(page, undo);
+    const tab = engine === 'webkit' ? 'Alt+Tab' : 'Tab';
+    for (const [name, before, after] of [['どこにも焦点が無かった', (el) => el.blur(), () => {}], ['元の所が、押せなくなった', () => {}, (el) => { el.disabled = true; }]]) {
+      const left = [];
+      // Firefox は、画面の端の先で、1度、ブラウザの枠へ移る（そのあいだ、前の物が、焦点を持ったままに見える）。
+      for (const keys of [['F6'], [tab, tab, tab], [`Shift+${tab}`]]) {
+        await opener.evaluate((el) => { el.disabled = false; el.focus(); });
+        await opener.evaluate(before);
+        await page.keyboard.press('F6');
+        const came = await focused(page);
+        await opener.evaluate(after);
+        for (const key of keys) await page.keyboard.press(key);
+        left.push([came, await at.evaluate((el) => el.contains(document.activeElement))]);
+      }
+      same(`${name}ときも、F6 と Tab で、知らせから出られる`, left, Array(3).fill(['取り消す', false]));
+    }
+    await opener.evaluate((el) => { el.disabled = false; });
 
     // 押せる物は、消えていく途中に、もう1度押しても、1回だけ。
     await showNotice(page, undo);
@@ -929,6 +970,14 @@ const CHECKS = {
     await at.getByRole('button', { name: '取り消す', includeHidden: true }).evaluate((el) => el.click());
     same('続けて押しても、することは1回だけ', [await undone(), await until(() => at.count(), 0)], [1, 0]);
     await page.evaluate(() => document.documentElement.style.removeProperty('--transition-duration-exit'));
+
+    // 押したことが、すぐにまた失敗する（つながっていないときの「もう一度」）。
+    await page.evaluate(() => { const send = () => window.notify({ tone: 'fail', key: 'send', text: '記録を送れません', action: { label: 'もう一度送る', onClick: send } }); send(); });
+    await at.getByRole('button', { name: 'もう一度送る' }).click();
+    await page.waitForFunction(() => document.querySelector('[data-leaving]') === null);
+    same('「もう一度」が、すぐにまた失敗しても、知らせが残る', await plates(), ['記録を送れません']);
+    await at.getByRole('button', { name: '閉じる' }).click();
+    await until(() => at.count(), 0);
 
     // 失敗：同じことは並べない。1度に見せるのは2つまで。
     for (const [key, text] of [['a', 'A を送れません'], ['b', 'B を送れません'], ['c', 'C を送れません'], ['a', 'A を、まだ送れません']]) await page.evaluate((n) => window.notify({ tone: 'fail', ...n }), { key, text });
@@ -941,6 +990,18 @@ const CHECKS = {
     await page.evaluate(() => window.notify({ tone: 'fail', key: 'a', text: 'A は、もう送れません' }));
     await page.locator('[data-notice] p', { hasText: 'もう' }).waitFor();
     same('焦点のある知らせが、入れ替わって消えても、元の所に戻る', await focused(page), '済んだこと');
+
+    // 低い画面（400% に拡大したとき）で、入り切らない。
+    await page.setViewportSize({ width: 320, height: 225 });
+    await page.goto(HOME);
+    for (const key of ['a', 'b']) await page.evaluate((k) => window.notify({ tone: 'fail', key: k, text: '記録を送れませんでした。入力したものは、この端末に残っています', action: { label: 'もう一度送る', onClick() {} } }), key);
+    await until(() => at.count(), 2);
+    await still(page);
+    await page.keyboard.press('F6');
+    const place = () => page.evaluate(() => { const r = document.activeElement.getBoundingClientRect(); return [document.activeElement.textContent, r.top >= 0 && r.bottom <= innerHeight, scrollY]; });
+    same('低い画面でも、F6 で移った先が見えて、後ろの画面は動かない', await place(), ['もう一度送る', true, 0]);
+    await at.first().getByRole('button', { name: 'もう一度送る' }).click();
+    same('入り切らない知らせも、流して押せる', await until(() => at.count(), 1), 1);
     same('止められた物・エラー', page.troubles, []);
   },
 
@@ -1015,10 +1076,25 @@ const CHECKS = {
     const pop = page.getByRole('dialog', { name: '並べ替え' });
     await pop.waitFor();
     await still(page);
-    await page.mouse.click(...(await showNotice(page, undo)));
-    await at.getByRole('button', { name: '取り消す' }).click();
-    await until(() => at.count(), 0);
-    same('吹き出しも、知らせを押しても、閉じない', await pop.count(), 1);
+    const inPop = () => pop.evaluate((el) => el.contains(document.activeElement));
+    const kept = [];
+    for (const press of [async () => {}, async () => pop.getByText('並べ替え', { exact: true }).click()]) {
+      await press(); // 借りた部品は、開いてから1度でも押したかで、外を押したと見る条件を替える
+      const text = await showNotice(page, undo);
+      await page.mouse.click(...text);
+      await dragOut(page, at, 60, 700, 'p');
+      kept.push([await pop.count(), await inPop()]);
+      await at.getByRole('button', { name: '取り消す' }).click();
+      kept.push([await until(() => at.count(), 0), await pop.count(), await inPop()]);
+      for (const key of ['Enter', 'Escape']) {
+        await showNotice(page, undo);
+        await page.keyboard.press('F6');
+        await page.keyboard.press(key);
+        kept.push([await until(() => at.count(), 0), await pop.count(), await inPop()]);
+      }
+    }
+    const one = [[1, true], ...Array(3).fill([0, 1, true])];
+    same('吹き出しも、知らせを、どう押しても、閉じず、焦点が中に残る', kept, [...one, ...one]);
     await page.mouse.click(5, 500);
     same('そのあと、外を押すと、閉じる', await until(() => pop.count(), 0), 0);
 
@@ -1074,12 +1150,29 @@ const CHECKS = {
       await next();
       same(`${label}：3つめまで進む`, await until(() => now(label), [names[2], true]), [names[2], true]);
       const back = walk(label).getByRole('button', { name: `${names[1].slice(2)}に戻る` });
+      same(`${label}：前の段階の名前が長くても、戻るボタンが、1つめの丸に触れない`, await back.evaluate((el) => {
+        const name = el.lastElementChild;
+        const was = name.textContent;
+        name.textContent = '計測したタイムと、使った編成を見直す';
+        const clear = el.getBoundingClientRect().right <= el.closest('[data-steps]').querySelector('li > :nth-child(2)').getBoundingClientRect().left;
+        name.textContent = was;
+        return clear;
+      }));
       await back.focus();
       await page.keyboard.press('Enter');
       same(`${label}：戻る`, await until(() => now(label), [names[1], false]), [names[1], false]);
-      same(`${label}：戻るボタンが残っていれば、焦点もそこに残り、読み上げにだけ伝える`, [await focusedName(page), await until(() => page.locator('section[aria-live] > .sr-only').allTextContents(), [names[1].slice(2)])], [`${names[0].slice(2)}に戻る`, [names[1].slice(2)]]);
+      same(`${label}：戻るボタンが残っていれば、焦点もそこに残り、読み上げにだけ伝える`, [await focusedName(page), await until(() => page.locator('section[aria-live] > .sr-only').last().textContent(), names[1].slice(2))], [`${names[0].slice(2)}に戻る`, names[1].slice(2)]);
       await page.keyboard.press('Enter');
       same(`${label}：1つめに戻ると、戻るボタンが消えて、いまの段階に焦点が移る`, [await until(() => now(label), [names[0], true]), await walk(label).getByRole('button', { name: /に戻る/ }).count()], [[names[0], true], 0]);
+    }
+    // 狭い所（地図の上の細い板・スマホ）。
+    await page.goto(HOME);
+    const thin = walk('配置の調整');
+    await thin.getByRole('button', { name: '次へ' }).click();
+    for (const [width, want] of [[262, ['調整', 'スケジュール']], [328, ['調整', 'スケジュール']], [400, ['調整スケジュール']]]) {
+      await thin.evaluate((el, w) => { el.style.width = `${w}px`; }, width);
+      same(`幅 ${width} でも、段階の名前を、語の途中で折らない`, await until(() => lines(thin.locator('li').last().locator('> :last-child')), want), want);
+      same(`幅 ${width} でも、戻るボタンが、1つめの丸に触れない`, await thin.evaluate((el) => el.querySelector('button').getBoundingClientRect().right + 8 <= el.querySelector('li > :nth-child(2)').getBoundingClientRect().left));
     }
     same('止められた物・エラー', page.troubles, []);
   },
@@ -1111,7 +1204,7 @@ const CHECKS = {
     const send = place.getByRole('button', { name: '送る', exact: true });
     await send.focus();
     await page.keyboard.press('Enter');
-    same('送っているあいだは、欄の Enter でも、ボタンでも、もう1度送らず、焦点が残る', [await pressed('sent'), await focused(page), await page.locator('section[aria-live] > .sr-only').textContent()], [1, '送る', '送っています']);
+    same('送っているあいだは、欄の Enter でも、ボタンでも、もう1度送らず、焦点が残る', [await pressed('sent'), await focused(page), await page.locator('section[aria-live] > .sr-only').last().textContent()], [1, '送る', '送っています']);
     await until(() => send.getAttribute('aria-disabled'), null);
     await page.keyboard.press('Enter');
     same('終わると、また送れる', await pressed('sent'), 2);
@@ -1168,7 +1261,20 @@ const CHECKS = {
     await runs.getByRole('link').first().evaluate((el) => { const box = el.closest('[role=group]'); box.scrollLeft += el.getBoundingClientRect().left - box.getBoundingClientRect().left - 4; });
     if (engine === 'webkit') await runs.getByRole('link').first().focus(); // WebKit は、Tab でリンクを飛ばす
     else await page.keyboard.press('Shift+Tab');
+    const edit = runs.getByRole('button', { name: '11/15 を直す' });
     same('戻って焦点の移った物が、留まる列の下に隠れない', [await focused(page), await until(() => runs.evaluate((el) => document.activeElement.getBoundingClientRect().left >= el.querySelector('tbody th').getBoundingClientRect().right - 0.5), true)], ['メインルート', true]);
+    /** 移る先が、枠の右の端で、少しだけ見えている所で止めてから、進む。 */
+    const peep = async () => {
+      await edit.evaluate((el) => { const box = el.closest('[role=group]'); box.scrollLeft += el.getBoundingClientRect().left - box.getBoundingClientRect().right + 5; });
+      await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+    };
+    await peep();
+    same('進んで焦点の移った物が、右の端で切れない', [await focusedName(page), await until(() => edit.evaluate((el) => el.getBoundingClientRect().right <= el.closest('[role=group]').getBoundingClientRect().right + 0.5), true)], ['11/15 を直す', true]);
+    await runs.getByRole('link').first().focus();
+    await edit.evaluate((el) => { el.style.minWidth = '400px'; });
+    await peep();
+    same('見える幅より大きい物は、頭から見せる', [await focusedName(page), await until(() => edit.evaluate((el) => Math.round(el.getBoundingClientRect().left - el.closest('table').querySelector('tbody th').getBoundingClientRect().right)), 4)], ['11/15 を直す', 4]);
+    await edit.evaluate((el) => { el.style.minWidth = ''; });
 
     await box.focus();
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -1304,6 +1410,18 @@ const CHECKS = {
     same('選んだ札は、枠が太くなる', await seen(part(page, '札').getByRole('button', { name: 'No Mavuika' }), 'outline'), ['solid', '1px', true]);
     const pair = await part(page, '切替').getByRole('group', { name: '祈願' }).evaluate((el) => [...el.querySelectorAll('label')].slice(0, 2).map((n) => [getComputedStyle(n.firstElementChild).backgroundColor, getComputedStyle(n).color, getComputedStyle(n).outlineStyle]));
     same('切替の、選んだ札は、面と字の色が違い、札に枠がある', [pair[0][0] !== pair[1][0], pair[0][1] !== pair[1][1], pair[0][0] !== pair[0][1], pair[1][0] !== pair[1][1], pair[1][2]], [true, true, true, true, 'solid']);
+    // 待っているボタン：流れる帯は、背景の絵なので消える。ほかの印が要る。
+    const buttons = part(page, 'ボタン');
+    const waiting = buttons.getByRole('switch', { name: /終わるのを/ });
+    await waiting.click();
+    const handles = await buttons.locator('button[aria-disabled=true]').elementHandles();
+    const pictures = async () => { const all = []; for (const at of handles) all.push(await at.screenshot()); return all; };
+    const on = await pictures();
+    await waiting.click();
+    const off = await pictures();
+    const marks = [];
+    for (const [i, picture] of on.entries()) marks.push((await changed(page, off[i], picture)) > 100);
+    same('待っているボタンに、印が残る', marks, Array(5).fill(true));
     // 手順：済み・いま・まだ を、丸の面でも見分けられる。
     const dots = await part(page, '手順').getByRole('list', { name: '戻るの無い手順' }).evaluate((el) => [...el.querySelectorAll('li > :nth-child(2)')].map((n) => getComputedStyle(n).backgroundColor));
     same('いまの段階の丸は、塗ったまま残る', dots[0] !== dots[1]);

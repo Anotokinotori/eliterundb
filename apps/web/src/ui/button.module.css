@@ -148,4 +148,13 @@
       inset: min(0px, (100% - var(--spacing-control)) / 2);
     }
   }
+  /* 色をまとめて替える設定では、背景に引いた帯が消えるので、待っている印を、線で引く（動かない）。 */
+  @media (forced-colors: active) {
+    .pending::after {
+      content: '';
+      position: absolute;
+      inset: auto 0 0;
+      border-bottom: 3px solid ButtonText;
+    }
+  }
 }

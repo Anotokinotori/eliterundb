@@ -9,10 +9,10 @@
     display: flex;
     justify-content: center;
   }
-  /* 戻るボタンの分を、いつも左右に空けておく。段階が替わっても、丸の位置が動かない。 */
+  /* 戻るボタンの分を、いつも左右に空けておく。段階が替わっても、丸の位置が動かない。狭い所の、矢印だけの戻るは、1つめの丸の左の空きにも入るので、少しでよい。 */
   .backs {
     position: relative;
-    padding-inline: 40px;
+    padding-inline: 16px;
   }
   .back {
     position: absolute;
@@ -29,6 +29,7 @@
     }
     .back {
       left: 0;
+      min-width: 0; /* 長い名前は、折る（ボタンは、ふつうは縮まない） */
       max-width: 128px;
     }
     .back .name {
@@ -49,9 +50,9 @@
     align-items: center;
     gap: 6px;
     min-width: 0;
-    padding-inline: 4px;
+    padding-inline: 2px;
     color: var(--color-mute);
-    font-size: var(--text-sub);
+    font-size: var(--text-note); /* 地図の上の細い板（中の幅 262px）でも、「スケジュール」が1行に入る */
     font-weight: var(--font-weight-bold);
     line-height: var(--leading-tight);
     text-align: center;
@@ -63,8 +64,15 @@
   }
   .step > :last-child {
     max-width: 100%;
-    word-break: auto-phrase;
+  }
+  .name {
+    word-break: keep-all;
     overflow-wrap: anywhere;
+  }
+  @container (width >= 20rem) {
+    .step {
+      font-size: var(--text-sub);
+    }
   }
   /* 済み・いま・まだ は、丸の形でも分かる：✓・大きい丸・白抜き。 */
   .dot {
