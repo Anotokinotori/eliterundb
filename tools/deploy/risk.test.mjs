@@ -44,6 +44,11 @@ test('3・4：ログイン・権限・管理者の場所と、PC のアプリの
   assert.deepEqual(judge({ paths: ['apps/server/src/logins.ts', 'apps/server/src/accounts/list.ts', 'apps/server/src/entry.test.ts', 'apps/server/src/user/devices.ts', 'apps/web/src/administer.ts', 'tools/admin.mjs', 'tools/administer/x.mjs'] }).kinds, []);
 });
 
+test('3：管理者が貼る道具は、行の例に、先に出る（ほかの変更に、隠れない）', () => {
+  const paths = ['apps/server/src/account/a.ts', 'apps/server/src/login/a.ts', 'apps/server/src/login/b.ts', 'tools/admin/a-console.test.mjs', 'tools/admin/z-console.js'];
+  assert.deepEqual(judge({ paths }).lines, ['3 ログイン・権限・管理者の画面に触れた（5 ファイル。tools/admin/z-console.js・apps/server/src/account/a.ts・apps/server/src/login/a.ts ほか 2）']);
+});
+
 test('3 の場所は、今のリポジトリにある（画面の側の2つは、まだ無い。作ったら、下の一覧から外す）', () => {
   // 一覧の場所と、コードを書いた場所が、食い違ったままだと、行が、ずっと出ない。
   const root = join(dirname(fileURLToPath(import.meta.url)), '../..');

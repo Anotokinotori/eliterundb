@@ -35,6 +35,8 @@ export const AUTH_PATHS = [
   'apps/web/src/admin/',
   'tools/admin/',
 ];
+/** 3 のうち、管理者が、写して貼る道具か。変わったら、写し直すので、承認の行の例に、先に出す。 */
+const isPasted = (path) => /^tools\/admin\/[^/]+\.js$/.test(path);
 
 /** 4：PC のアプリの、管理者権限で動く部分と、インストーラー（場所は、PC のアプリを作るときに決めて足す。それまでは、アプリの全部）。 */
 export const DESKTOP_ADMIN_PATHS = ['apps/desktop/'];
@@ -174,7 +176,7 @@ export function judge(input) {
   const auth = paths.filter((p) => under(p, AUTH_PATHS));
   if (auth.length) {
     kinds.push('ログイン権限');
-    lines.push(`3 ログイン・権限・管理者の画面に触れた（${count(auth)}）`);
+    lines.push(`3 ログイン・権限・管理者の画面に触れた（${count([...auth.filter(isPasted), ...auth.filter((p) => !isPasted(p))])}）`);
   }
 
   const desktop = paths.filter((p) => under(p, DESKTOP_ADMIN_PATHS));

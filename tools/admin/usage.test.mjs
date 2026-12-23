@@ -6,8 +6,10 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-// コンソールに貼る道具は、どれも .js（試験は .mjs）。名前の付け方が違う道具も、拾う。
-const tools = readdirSync(here).filter((name) => name.endsWith('.js'));
+/** この置き場所の、全部のファイルとフォルダ（下のフォルダの中も）。 */
+const all = readdirSync(here, { recursive: true }).map((name) => name.replaceAll('\\', '/')).sort();
+// コンソールに貼る道具は、どれも、この置き場所のすぐ下の .js。
+const tools = all.filter((name) => name.endsWith('.js'));
 
 /** 使い方の 2。どの道具でも、ファイルの名前のほかは、同じ文。 */
 const source = (name) =>
@@ -18,19 +20,22 @@ const source = (name) =>
   ].join('\n');
 
 /** 頭の注釈（はじめの、// で始まる行の続き）。 */
-function head(name) {
-  const lines = readFileSync(join(here, name), 'utf8').split(/\r?\n/);
+function head(text) {
+  const lines = text.split('\n');
   return lines.slice(0, lines.findIndex((line) => !line.startsWith('//'))).join('\n');
 }
 
 test('道具が、ある', () => assert.ok(tools.length >= 4, tools.join('・')));
 
+test('道具と、その試験のほかは、置いていない（形の違う道具が、下の確かめから漏れない）', () => {
+  assert.deepEqual(all.filter((name) => !/^[a-z0-9-]+(?:\.js|\.test\.mjs)$/.test(name)), []);
+});
+
 for (const name of tools) {
   test(`${name}：写し元は、使うサイトに載っている版の、そのファイルだけ`, () => {
-    const usage = head(name);
-    assert.equal(usage.split(source(name)).length, 2);
-    // ほかの写し元が、残っていない。
-    const rest = usage.replace(source(name), '');
-    assert.doesNotMatch(rest, /\bmain\b|github\.com/i);
+    const text = readFileSync(join(here, name), 'utf8').replaceAll('\r\n', '\n');
+    assert.equal(head(text).split(source(name)).length, 2);
+    // ほかの写し元が、頭の残りにも、頭のあとの注釈にも、書いていない。
+    assert.doesNotMatch(text.replace(source(name), ''), /\bmain\b|github|手元の写し/i);
   });
 }
