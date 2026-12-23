@@ -206,11 +206,11 @@ export class FakeHall {
 
 // ---- にせのサーバー ----
 //
-// にせの fetch（API の窓口に渡す）。ログインの今と、1人ごとの、つないだ端末の一覧・写しを消す予約・同期を止める印・退会の予約・
+// にせの fetch（API の窓口に渡す）。今のログインと、1人ごとの、つないだ端末の一覧・写しを消す予約・同期を止める印・退会の予約・
 // 模型のサーバーを持つ。同期を止める印は、試験が、じかに変える（管理者の道は、無い）。
 // 道と、断り方は、apps/server の api.ts に合わせてある（本物の受け口は、サーバーの試験が見る）。
 
-/** ログインの今（`GET /api/session` の答え）。 */
+/** 今のログインの人。 */
 export interface Who {
   readonly id: string;
   readonly admitted: boolean;
@@ -234,7 +234,6 @@ interface Person {
 }
 
 export type Route =
-  | 'GET /api/session'
   | 'GET /api/sync/devices'
   | 'POST /api/sync/devices/link'
   | 'POST /api/sync/devices/unlink'
@@ -244,7 +243,7 @@ export type Route =
   | 'POST /api/withdrawal/request'
   | 'POST /api/withdrawal/cancel';
 
-export const SESSION: Route = 'GET /api/session';
+
 export const LIST: Route = 'GET /api/sync/devices';
 export const LINK: Route = 'POST /api/sync/devices/link';
 export const UNLINK: Route = 'POST /api/sync/devices/unlink';
@@ -367,16 +366,16 @@ export class Cloud {
     const who = this.who;
     if (who === null) return refusedWith('signed-out');
     const person = this.person(who.id);
-    // ログインの今と、退会の道は、ログインしていれば、答える（入室の前でも・止められていても・退会の予約があっても）。
+    // 退会の道は、ログインしていれば、答える（入室の前でも・止められていても・退会の予約があっても）。
     // ほかは、関所の中に入った人だけ（止められているか・退会の予約があるかを、先に見る）。
-    if (route !== SESSION && route !== WITHDRAW && route !== CANCEL) {
+    if (route !== WITHDRAW && route !== CANCEL) {
       if (who.suspended) return refusedWith('suspended');
       if (person.withdrawing !== null) return refusedWith('withdrawing');
       if (!who.admitted) return refusedWith('not-admitted');
     }
     // どのアカウントのつもりで送ったかが、書いてあれば、今のログインと比べる（本物は、apps/server の entry.ts）。
     if (meant !== null && meant !== who.id) return refusedWith('other-account');
-    if (route === SESSION) return Response.json({ ...who, withdrawing: person.withdrawing });
+
     if (route === WITHDRAW) {
       person.withdrawing ??= { requestedAt: this.#clock.now(), dueAt: this.#clock.now() + this.eraseWaitMs };
       // その人のログインは、全部切れる。

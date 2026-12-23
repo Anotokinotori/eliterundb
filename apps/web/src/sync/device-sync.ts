@@ -3,10 +3,11 @@
 //
 // - 回し始めるのは、本人が、同期を選んだあとだけ（DATA-DEC-0004）。選んだことは、端末の保存に覚える（入れ物の `link`）。
 //   画面を開いたとき（`open`）は、その覚えが `on` のときにだけ、回し始める。ここを作っただけ・ログインしただけでは、要求を出さない。
-// - 同期を選ぶ（`connect`）：ログインの今を読む → この保存が、別のアカウントの写しに、つないだことがあれば、つながない →
+// - どの要求にも、どのアカウントのつもりかを書く（@eliterundb/api-contract の account.ts）。本人の操作には、画面が、そのとき見せている
+//   アカウントの番号を渡す（この端末を外すときと、同期の要求〔transport.ts〕では、この保存を、つないだ人）。ほかのタブで、ログインが
+//   入れ替わっていたら、サーバーが断る（見せている人と、効く相手が、食い違わない）。
+// - 同期を選ぶ（`connect`）：この保存が、別のアカウントの写しに、つないだことがあれば、つながない →
 //   つなぐ道（DK-0077）を呼ぶ → 覚える → 回し始める。つなぐ道を呼ぶのは、`connect` だけ（画面は、本人の操作にだけ、つなぐ）。
-//   つなぐ道と、同期の要求（transport.ts）には、どのアカウントのつもりかを書く（@eliterundb/api-contract の account.ts）。ログインの今を
-//   読んだあとに、ほかのタブで、ログインが入れ替わったら、サーバーが断る（読んだ人と、つなぐ先が、食い違わない）。
 // - この端末を外す（`disconnect`）：回す仕掛けを止める → 外す道を呼ぶ → 覚える。端末の中身は、消さない。
 // - サーバーに、つながれていない、と断られたら（回す仕掛けの `unlinked`。外された・サーバーの写しを消す予約がある）：そう覚えて（`cut`）、止める。読み込み直しても、
 //   回し始めない。つなぎ直すのは、本人が、もう一度 `connect` を選んだときだけ（勝手には、つなぐ道を呼ばない）。
@@ -47,12 +48,14 @@ export interface LinkBell {
  * うまくいかなかった訳（つなぐ・外す・一覧で、同じ）。
  * - `signed-out`：ログインしていない（切れた）。`not-admitted`：入室を許可されていない。`suspended`：利用を、止められている。
  * - `withdrawing`：退会の予約がある（取り消すまで、通らない。DK-0082）。
+ * - `switched`：今のログインが、画面が見せている人（この端末を外すときは、この保存を、つないだ人）では、ない（ほかのタブで、ログインが
+ *   替わった）。何も、変わっていない。ログインの今を読み直して、だれの物かを、出し直す。
  * - `busy`：今は、受けない（止めている・休んでいる・その日の枠・要求が続きすぎた）。`retryAfterMs` は、言われた待ち時間（言われなければ null）。
  * - `offline`：届かなかった（あとで、やり直せる）。
  * - `failed`：そのほか（この画面か、サーバーの誤り・版の食い違い・端末の保存を、読み書きできなかった）。読み込み直しを、案内する。
  */
 export type Trouble =
-  | { readonly type: 'signed-out' | 'not-admitted' | 'suspended' | 'withdrawing' | 'offline' | 'failed' }
+  | { readonly type: 'signed-out' | 'not-admitted' | 'suspended' | 'withdrawing' | 'switched' | 'offline' | 'failed' }
   | { readonly type: 'busy'; readonly retryAfterMs: number | null };
 
 /**
@@ -71,7 +74,7 @@ export type Disconnected = { readonly type: 'unlinked' } | Trouble;
 /** 端末を外した結果（一覧の画面から）。`removed`：外す道が、答えた。`was` は、一覧にあって、外したか（もう無ければ、偽）。 */
 export type Removed = { readonly type: 'removed'; readonly was: boolean } | Trouble;
 
-/** つないだ端末の1台。`here` は、この端末か。 */
+/** つないだ端末の1台。`here` は、この端末か（この保存を、つないだ人の一覧でだけ、付く）。 */
 export interface ListedDevice {
   readonly device: string;
   readonly linkedAt: number;
@@ -144,8 +147,7 @@ const REFUSED: Readonly<Record<RefusedCode | 'unknown', Trouble>> = {
   maintenance: WAIT,
   'feature-stopped': WAIT,
   'feature-resting': WAIT,
-  // ログインの今を読んだあとに、ログインが入れ替わった。もう一度選べば、今のログインで、つなぐ。
-  'other-account': FAILED,
+  'other-account': { type: 'switched' },
   // ここが呼ぶ道は、返さない名前か、同じ要求を送り直しても、通らない断り。
   'bad-request': FAILED,
   'too-large': FAILED,
@@ -157,6 +159,11 @@ const REFUSED: Readonly<Record<RefusedCode | 'unknown', Trouble>> = {
   'sync-held': FAILED,
   unknown: FAILED,
 };
+
+/** どのアカウントのつもりで送るか。 */
+function meantFor(account: string): { readonly headers: Record<string, string> } {
+  return { headers: { [ACCOUNT_HEADER]: account } };
+}
 
 /** うまくいかなかった答えを、訳に当てる。 */
 function troubleOf(reply: Exclude<ApiReply<unknown>, { readonly type: 'ok' }>): Trouble {
@@ -170,12 +177,6 @@ function troubleOf(reply: Exclude<ApiReply<unknown>, { readonly type: 'ok' }>): 
 
 function fieldOf(body: unknown, name: string): unknown {
   return typeof body === 'object' && body !== null && Object.hasOwn(body, name) ? (body as Readonly<Record<string, unknown>>)[name] : undefined;
-}
-
-/** ログインの今の答えから、アカウントの番号。 */
-function accountOf(body: unknown): string | null {
-  const id = fieldOf(body, 'id');
-  return typeof id === 'string' && id.length > 0 ? id : null;
 }
 
 /** 真偽の欄を、1つ。 */
@@ -226,7 +227,7 @@ export interface DeviceSyncParts {
   readonly clock: Pick<Clock, 'now'>;
 }
 
-/** 端末の側の、同期のつなぎ。 */
+/** 端末の側の、同期のつなぎ。操作の `shown` は、画面が、そのとき見せているアカウントの番号（ログインの今の答えの `id`）。 */
 export class DeviceSync {
   readonly #db: LocalDb;
   readonly #store: DeviceSyncParts['store'];
@@ -295,30 +296,23 @@ export class DeviceSync {
 
   /**
    * 本人が、同期を選んだ（「このスマホをつなぐ」「バックアップする」。DATA-DEC-0004）。本人の操作にだけ、つなぐ。
-   * ログインの今を読み、この保存が、別のアカウントのものでなければ、この端末の保存の名前で、つなぐ道を呼ぶ。
-   * つながったら、覚えて、回し始める。投げない。
+   * この保存が、別のアカウントのものでなければ、この端末の保存の名前で、つなぐ道を呼ぶ。つながったら、覚えて、回し始める。投げない。
    */
-  async connect(): Promise<Connected> {
+  async connect(shown: string): Promise<Connected> {
     return this.#serial(async (): Promise<Connected> => {
       if (this.#unusable()) return FAILED;
       try {
         this.#listen();
         const before = await this.#store.link();
-        const session = await ask(() => this.#client.api.session.$get());
-        if (session.type !== 'ok') return troubleOf(session);
-        const account = accountOf(session.body);
-        if (account === null) return FAILED;
         // この保存の台帳と中身は、前に、つないだ人の写しに対するもの。別の人の写しに、つなぐと、2人のデータが、混ざる。
-        if (before !== null && before.account !== account) return { type: 'other-account' };
-        // ログインの今を待っているあいだに、このタブが閉じた・保存が、使えなくなった。名前を決めず、つなぐ道も、呼ばない。
+        if (before !== null && before.account !== shown) return { type: 'other-account' };
+        // 覚えを読んでいるあいだに、このタブが閉じた・保存が、使えなくなった。名前を決めず、つなぐ道も、呼ばない。
         if (this.#unusable()) return FAILED;
         // 保存の名前は、ここで、初めて決まる（つなぐ道に渡すので）。
         const device = await this.#store.name();
         // 名前を決めているあいだに、このタブが閉じた・保存が、使えなくなった。つなぐ道を、呼ばない（決めた名前は、保存に残る）。
         if (this.#unusable()) return FAILED;
-        /** 今、読んだアカウントのつもりで送る。 */
-        const as = { headers: { [ACCOUNT_HEADER]: account } };
-        const reply = await ask(() => this.#client.api.sync.devices.link.$post({ json: { device } }, as));
+        const reply = await ask(() => this.#client.api.sync.devices.link.$post({ json: { device } }, meantFor(shown)));
         if (reply.type !== 'ok') return troubleOf(reply);
         const linked = flagOf(reply.body, 'linked');
         if (linked === null) return FAILED;
@@ -328,16 +322,16 @@ export class DeviceSync {
         // 一覧に足した行は、残る。読み込み直して、選び直すと、保存の名前が、同じなら、その行に、つながる
         // （ほかのタブが、端末の中身を消したあとなら、名前が、新しくなり、前の行は、本人が外すまで、一覧に残る）。
         if (this.#unusable()) return FAILED;
-        if (!(await this.#store.linkAs(account))) {
+        if (!(await this.#store.linkAs(shown))) {
           // 待っているあいだに、ほかのタブが、この保存を、別のアカウントの写しに、つないだ。今、足した行を、外す
           // （外せなくても、そのタブの要求は、今のログインの人の写しには、入らない。どのアカウントのつもりかが、書いてある）。
-          await ask(() => this.#client.api.sync.devices.unlink.$post({ json: { device } }, as));
+          await ask(() => this.#client.api.sync.devices.unlink.$post({ json: { device } }, meantFor(shown)));
           return { type: 'other-account' };
         }
         // 覚えを書いているあいだに、このタブが閉じた・保存が、使えなくなった。回す仕掛けは、もう止めてある。回し始めない
         // （覚えは、書いてある。読み込み直すと、つないである端末として、回し始める）。
         if (this.#unusable()) return FAILED;
-        this.#link = { account, phase: 'on' };
+        this.#link = { account: shown, phase: 'on' };
         this.#runner.start();
         this.#publish();
         this.#bell.tell('changed');
@@ -353,6 +347,7 @@ export class DeviceSync {
   /**
    * 本人が、この端末を外す、と選んだ。回す仕掛けを止めてから、外す道を呼び、外した、と覚える。端末の中身は、残す
    * （サーバーの写しにも、触らない。DATA-DEC-0012@r2）。外せなかったら、つないであった仕掛けを、回し直して、訳を返す。投げない。
+   * 外すのは、この保存を、つないだ人の一覧から（今のログインが、その人でなければ、`switched`）。
    */
   async disconnect(): Promise<Disconnected> {
     return this.#serial(async () => this.#unlinkHere());
@@ -362,14 +357,14 @@ export class DeviceSync {
    * つないだ端末の一覧（DK-0077）。この端末の行には、`here` が付く。投げない。
    * 入れ物を、まだ持たない人が呼ぶと、サーバーに、中身の無い入れ物が出来る（DK-0077 の副作用）。いつ呼ぶかは、画面が決める。
    */
-  async devices(): Promise<Listed> {
+  async devices(shown: string): Promise<Listed> {
     if (this.#unusable()) return FAILED;
     try {
-      const reply = await ask(() => this.#client.api.sync.devices.$get());
+      const reply = await ask(() => this.#client.api.sync.devices.$get(undefined, meantFor(shown)));
       if (reply.type !== 'ok') return troubleOf(reply);
       const listing = listingOf(reply.body);
       if (listing === null) return FAILED;
-      const here = await this.#here();
+      const here = await this.#here(shown);
       return { type: 'listed', devices: listing.devices.map((row) => ({ ...row, here: row.device === here })), limit: listing.limit, erasing: listing.erasing, heldSince: listing.heldSince };
     } catch (error) {
       console.error(error);
@@ -378,20 +373,20 @@ export class DeviceSync {
   }
 
   /**
-   * 一覧の端末を、外す（同じ人の、どの端末でも）。この端末の名前なら、`disconnect` と同じ（回す仕掛けを止めて、覚える）。
+   * 一覧の端末を、外す（同じ人の、どの端末でも）。その人の写しにつないだ、この端末なら、`disconnect` と同じ（回す仕掛けを止めて、覚える）。
    * 本人の操作にだけ、つなぐ。投げない。
    */
-  async remove(device: string): Promise<Removed> {
+  async remove(shown: string, device: string): Promise<Removed> {
     return this.#serial(async (): Promise<Removed> => {
       if (this.#unusable()) return FAILED;
       try {
-        if (device === (await this.#here())) {
+        if (device === (await this.#here(shown))) {
           const done = await this.#unlinkHere();
           return done.type === 'unlinked' ? { type: 'removed', was: true } : done;
         }
         // 覚えを読んでいるあいだに、このタブが閉じた・保存が、使えなくなった。外す道を、呼ばない。
         if (this.#unusable()) return FAILED;
-        const reply = await ask(() => this.#client.api.sync.devices.unlink.$post({ json: { device } }));
+        const reply = await ask(() => this.#client.api.sync.devices.unlink.$post({ json: { device } }, meantFor(shown)));
         if (reply.type !== 'ok') return troubleOf(reply);
         const was = flagOf(reply.body, 'unlinked');
         return was === null ? FAILED : { type: 'removed', was };
@@ -410,11 +405,11 @@ export class DeviceSync {
    *   待たない）。端末の中身は、消さない。ほかの端末は、次の同期の要求が断られたときに、`cut` になる。
    * - 同期を選んでいない端末・外した端末からも、呼べる（覚えは、変えない。保存の名前も、決めない）。
    */
-  async eraseCopy(): Promise<CopyErased> {
+  async eraseCopy(shown: string): Promise<CopyErased> {
     return this.#serial(async (): Promise<CopyErased> => {
       if (this.#unusable()) return FAILED;
       this.#listen();
-      const reply = await ask(() => this.#client.api.sync.copy.erase.$post());
+      const reply = await ask(() => this.#client.api.sync.copy.erase.$post(undefined, meantFor(shown)));
       if (reply.type !== 'ok') return troubleOf(reply);
       const erasing = erasingOf(fieldOf(reply.body, 'erasing'));
       if (erasing === null || erasing === undefined) return FAILED;
@@ -436,10 +431,10 @@ export class DeviceSync {
    * 本人が、写しを消す予約を、取り消した（DK-0079）。取り消す道を呼ぶ。本人の操作にだけ、つなぐ。投げない。
    * この端末の覚えは、変えない（外された、と覚えた端末は、そのまま。つなぎ直すのは、本人が、`connect` を選んだとき）。
    */
-  async keepCopy(): Promise<CopyKept> {
+  async keepCopy(shown: string): Promise<CopyKept> {
     return this.#serial(async (): Promise<CopyKept> => {
       if (this.#unusable()) return FAILED;
-      const reply = await ask(() => this.#client.api.sync.copy.keep.$post());
+      const reply = await ask(() => this.#client.api.sync.copy.keep.$post(undefined, meantFor(shown)));
       if (reply.type !== 'ok') return troubleOf(reply);
       const kept = flagOf(reply.body, 'kept');
       return kept === null ? FAILED : { type: 'kept', was: kept };
@@ -454,10 +449,10 @@ export class DeviceSync {
    *   （入れ物の `unsent`）は、呼ぶ前に、画面が見せる。
    * - 同期を選んでいない端末からも、呼べる。
    */
-  async withdraw(): Promise<Withdrawn> {
+  async withdraw(shown: string): Promise<Withdrawn> {
     return this.#serial(async (): Promise<Withdrawn> => {
       if (this.#unusable()) return FAILED;
-      const reply = await ask(() => this.#client.api.withdrawal.request.$post());
+      const reply = await ask(() => this.#client.api.withdrawal.request.$post(undefined, meantFor(shown)));
       if (reply.type !== 'ok') return troubleOf(reply);
       const withdrawing = erasingOf(fieldOf(reply.body, 'withdrawing'));
       return withdrawing === null || withdrawing === undefined ? FAILED : { type: 'withdrawing', ...withdrawing };
@@ -470,10 +465,10 @@ export class DeviceSync {
    * やりとりの最中だったら、そのやりとりが、退会の予約がある、と断られて止まったときに、1回だけ、始め直す（取り消す前に出た要求の
    * 断りが、あとから着く。`#watch`）。また断られたら、止まる。
    */
-  async cancelWithdrawal(): Promise<WithdrawalCancelled> {
+  async cancelWithdrawal(shown: string): Promise<WithdrawalCancelled> {
     return this.#serial(async (): Promise<WithdrawalCancelled> => {
       if (this.#unusable()) return FAILED;
-      const reply = await ask(() => this.#client.api.withdrawal.cancel.$post());
+      const reply = await ask(() => this.#client.api.withdrawal.cancel.$post(undefined, meantFor(shown)));
       if (reply.type !== 'ok') return troubleOf(reply);
       const was = flagOf(reply.body, 'cancelled');
       if (was === null) return FAILED;
@@ -602,9 +597,9 @@ export class DeviceSync {
     );
   }
 
-  /** この端末の保存の名前。同期を選んだことが無ければ、null（名前を、決めない）。 */
-  async #here(): Promise<string | null> {
-    return (await this.#store.link()) === null ? null : this.#store.name();
+  /** その人の一覧での、この端末の保存の名前。この保存を、その人の写しに、つないだことが無ければ、null（名前を、決めない）。 */
+  async #here(shown: string): Promise<string | null> {
+    return (await this.#store.link())?.account === shown ? this.#store.name() : null;
   }
 
   /** 覚えを読んで、回す仕掛けを、それに合わせる。 */
@@ -636,7 +631,7 @@ export class DeviceSync {
       const device = await this.#store.name();
       // 止まるのを待っているあいだに、このタブが閉じた・保存が、使えなくなった。外す道を、呼ばない（回し直しも、しない）。
       if (this.#unusable()) return FAILED;
-      const reply = await ask(() => this.#client.api.sync.devices.unlink.$post({ json: { device } }));
+      const reply = await ask(() => this.#client.api.sync.devices.unlink.$post({ json: { device } }, meantFor(before.account)));
       if (reply.type !== 'ok') return troubleOf(reply);
       if (flagOf(reply.body, 'unlinked') === null) return FAILED;
       // 外す道は、通った。ここでは、見直さずに、覚えを書きに行く（道を呼ぶ・回し始める・消す、のどれでもない）。

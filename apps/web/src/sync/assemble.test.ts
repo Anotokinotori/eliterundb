@@ -6,7 +6,7 @@ import { LOCAL_DB_NAME, LocalDb } from '../store/db.ts';
 import { DeviceStore } from '../store/sync-store.ts';
 import { assembleDevice, type AssembleOptions, type Device } from './assemble.ts';
 import { HALT_RETRY_MS } from './device-sync.ts';
-import { Cloud, ERASE, FakeClock, LINK, SESSION, SYNC, UNLINK, tick } from './fakes.ts';
+import { Cloud, ERASE, FakeClock, LINK, ONE, SYNC, UNLINK, tick } from './fakes.ts';
 import { RUNNER_TIMING } from './runner.ts';
 
 // 本物の部品の組み立て（assemble.ts。DK-0078）の試験。部品そのものの動きは、それぞれの試験が見る。ここは、つなぎ方を見る。
@@ -120,9 +120,9 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     const { clock, cloud, tab, advance } = bench();
     const { device } = tab();
     await device.sync.open();
-    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    expect(await device.sync.connect(ONE.id)).toEqual({ type: 'linked' });
     await advance();
-    expect(cloud.routes().slice(0, 3)).toEqual([SESSION, LINK, SYNC]);
+    expect(cloud.routes().slice(0, 2)).toEqual([LINK, SYNC]);
     expect(device.sync.status()).toEqual({ link: 'on', account: 'account-1', sync: { state: 'ready', syncedAt: START }, displaced: null });
     const before = cloud.count(SYNC);
     await device.records.markOnce('tour.done');
@@ -142,7 +142,7 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
   it('つながった（online）・画面に出た（visibilitychange で、visible）を、つなぎ・ゲームの中のものの表・出してよいか・画像・地図の wake に、つないである。裏に回った知らせでは、呼ばない', async () => {
     const { cloud, tab, advance } = bench();
     const { device, page, frame } = tab();
-    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    expect(await device.sync.connect(ONE.id)).toEqual({ type: 'linked' });
     await advance();
     const wake = vi.spyOn(device.sync, 'wake');
     const stale = vi.spyOn(device.catalog, 'wake');
@@ -264,7 +264,7 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
       for (const state of ['visible', 'hidden'] as const) {
         const { device, page } = tab({ locks });
         page.visibilityState = state;
-        expect(await device.sync.connect()).toEqual({ type: 'linked' });
+        expect(await device.sync.connect(ONE.id)).toEqual({ type: 'linked' });
         await advance();
         device.close();
       }
@@ -282,7 +282,7 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
   it('保存が、このタブでは、もう使えなくなった知らせ（displaced）を、つなぎに、つないである（回す仕掛けが止まり、様子に出る）', async () => {
     const { factory, name, tab, advance } = bench();
     const { device } = tab();
-    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    expect(await device.sync.connect(ONE.id)).toEqual({ type: 'linked' });
     await advance();
     const upgraded = newerCode(name, factory);
     try {
@@ -301,7 +301,7 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { device } = tab();
     await device.sync.open();
-    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    expect(await device.sync.connect(ONE.id)).toEqual({ type: 'linked' });
     await advance();
     const gate = cloud.hold(UNLINK);
     const leaving = device.sync.disconnect();
@@ -329,7 +329,7 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     const other = tab();
     await device.sync.open();
     await other.device.sync.open();
-    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    expect(await device.sync.connect(ONE.id)).toEqual({ type: 'linked' });
     for (let spins = 0; other.device.sync.status().link !== 'on'; spins++) {
       if (spins > 5_000) throw new Error('届かない');
       await advance();
@@ -356,7 +356,7 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { device } = tab();
     await device.sync.open();
-    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    expect(await device.sync.connect(ONE.id)).toEqual({ type: 'linked' });
     await advance();
     const gate = cloud.hold(UNLINK);
     const leaving = device.sync.disconnect();
@@ -386,7 +386,7 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     b.page.visibilityState = 'hidden';
     await a.device.sync.open();
     await b.device.sync.open();
-    expect(await a.device.sync.connect()).toEqual({ type: 'linked' });
+    expect(await a.device.sync.connect(ONE.id)).toEqual({ type: 'linked' });
     for (let spins = 0; b.device.sync.status().link !== 'on'; spins++) {
       if (spins > 5_000) throw new Error('届かない');
       await advance();
@@ -417,19 +417,19 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     const { cloud, clock, tab, advance } = bench();
     const { device } = tab();
     await device.sync.open();
-    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    expect(await device.sync.connect(ONE.id)).toEqual({ type: 'linked' });
     await device.records.markOnce('tour.done');
     await advance(RUNNER_TIMING.pokeDelayMs);
     expect(Object.keys(cloud.stored('account-1'))).toEqual([`firstTimes/${FIRST_TIMES_ID}`]);
     const at = clock.now();
     const before = cloud.calls.length;
-    expect(await device.sync.eraseCopy()).toEqual({ type: 'erasing', requestedAt: at, dueAt: at + 7 * DAY });
+    expect(await device.sync.eraseCopy(ONE.id)).toEqual({ type: 'erasing', requestedAt: at, dueAt: at + 7 * DAY });
     await device.records.markOnce('tour.second');
     await advance(DAY);
     expect(cloud.routes().slice(before)).toEqual([ERASE]);
     expect(device.sync.status()).toEqual({ link: 'cut', account: 'account-1', sync: { state: 'stopped' }, displaced: null });
     expect(await device.store.unsent()).toBe(1);
-    expect(await device.sync.devices()).toMatchObject({ type: 'listed', erasing: { requestedAt: at, dueAt: at + 7 * DAY } });
+    expect(await device.sync.devices(ONE.id)).toMatchObject({ type: 'listed', erasing: { requestedAt: at, dueAt: at + 7 * DAY } });
   });
 
   it('予約を置く道を待っているあいだに、片付けると（保存も、閉じる）、道が通っても、外された、と覚えられない。それでも、予約が置いてある、と答える。読み込み直すと、要求を1つ出して、外された、になる', async () => {
@@ -437,11 +437,11 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { device } = tab();
     await device.sync.open();
-    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    expect(await device.sync.connect(ONE.id)).toEqual({ type: 'linked' });
     await advance();
     const at = clock.now();
     const gate = cloud.hold(ERASE);
-    const erasing = device.sync.eraseCopy();
+    const erasing = device.sync.eraseCopy(ONE.id);
     while (!gate.reached) await tick();
     device.close();
     gate.open();
@@ -463,7 +463,7 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     b.page.visibilityState = 'hidden';
     await a.device.sync.open();
     await b.device.sync.open();
-    expect(await a.device.sync.connect()).toEqual({ type: 'linked' });
+    expect(await a.device.sync.connect(ONE.id)).toEqual({ type: 'linked' });
     const until = async (ready: () => boolean): Promise<void> => {
       for (let spins = 0; !ready(); spins++) {
         if (spins > 5_000) throw new Error('届かない');
@@ -483,7 +483,7 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     const pageEars = counting(page);
     const frameEars = counting(frame);
     // 聞き手は、組み立てたときに、足してある（数え始める前）。外すと、-1 になる。
-    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    expect(await device.sync.connect(ONE.id)).toEqual({ type: 'linked' });
     await advance();
     const before = cloud.calls.length;
     device.close();
