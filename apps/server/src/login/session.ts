@@ -113,8 +113,19 @@ async function hashOf(token: string): Promise<string> {
   return base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))));
 }
 
+/** 前後の、半角の空白とタブだけを、落とす（ほかの空白の字は、残す。`trim` は、残さない）。 */
+function unpadded(text: string): string {
+  const blank = (at: number) => text[at] === ' ' || text[at] === '\t';
+  let from = 0;
+  let to = text.length;
+  while (from < to && blank(from)) from += 1;
+  while (from < to && blank(to - 1)) to -= 1;
+  return text.slice(from, to);
+}
+
 /**
  * 要求の `Cookie` ヘッダーから、その名前のクッキーの値を読む。無ければ、null。
+ * 名前は、前後の半角の空白とタブを落として、字のとおりに比べる（ほかの空白の字が付いたものは、別の名前）。
  * 同じ名前のクッキーが、2つ以上あるときも、null（どちらが本物かを、選ばない）。
  */
 export function cookieOf(header: string | null | undefined, name: string): string | null {
@@ -122,9 +133,9 @@ export function cookieOf(header: string | null | undefined, name: string): strin
   let found: string | null = null;
   for (const part of header.split(';')) {
     const at = part.indexOf('=');
-    if (at < 0 || part.slice(0, at).trim() !== name) continue;
+    if (at < 0 || unpadded(part.slice(0, at)) !== name) continue;
     if (found !== null) return null;
-    found = part.slice(at + 1).trim();
+    found = unpadded(part.slice(at + 1));
   }
   return found;
 }

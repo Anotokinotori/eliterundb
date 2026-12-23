@@ -21,6 +21,7 @@ export const PRODUCTION_JOB_PREFIX = '本番へ載せる｜';
  * 3：ログイン・権限・管理者の画面。だれが、何をできるかを決める所は、この場所にだけ書く（足すときは、ここと DK-0032 を一緒に直す）。
  * 画面の側の2つは、まだ無い（作るときの場所）。ほかが、今のリポジトリにあることは、試験が見る。
  * 道ごとの、通す相手（api.ts の `who`）は、入れない（道を足すたびに、行が出て、見分けられなくなる）。
+ * tools/admin/ は、載せる物には入らない。管理者が、サイトに載っている版の、その中身を、サイトのコンソールに貼って使うので、ここに入れる。
  */
 export const AUTH_PATHS = [
   'apps/server/src/login/',
@@ -32,7 +33,10 @@ export const AUTH_PATHS = [
   'packages/api-contract/src/entrance.ts',
   'apps/web/src/auth/',
   'apps/web/src/admin/',
+  'tools/admin/',
 ];
+/** 3 のうち、管理者が、写して貼る道具か。変わったら、写し直すので、承認の行の例に、先に出す。 */
+const isPasted = (path) => /^tools\/admin\/[^/]+\.js$/.test(path);
 
 /** 4：PC のアプリの、管理者権限で動く部分と、インストーラー（場所は、PC のアプリを作るときに決めて足す。それまでは、アプリの全部）。 */
 export const DESKTOP_ADMIN_PATHS = ['apps/desktop/'];
@@ -172,7 +176,7 @@ export function judge(input) {
   const auth = paths.filter((p) => under(p, AUTH_PATHS));
   if (auth.length) {
     kinds.push('ログイン権限');
-    lines.push(`3 ログイン・権限・管理者の画面に触れた（${count(auth)}）`);
+    lines.push(`3 ログイン・権限・管理者の画面に触れた（${count([...auth.filter(isPasted), ...auth.filter((p) => !isPasted(p))])}）`);
   }
 
   const desktop = paths.filter((p) => under(p, DESKTOP_ADMIN_PATHS));

@@ -12,6 +12,12 @@ const NOW = 1_800_000_000_000;
 /** 形の合った、作り物の合言葉（1字を、43 回）。 */
 const fake = (letter: string) => letter.repeat(43);
 
+/** 半角の空白とタブのほかの、空白の字：名前を挙げる4つと、JS の trim が落とす、残りの全部。 */
+const NAMED_SPACES = ['\u2000', '\u00a0', '\u3000', '\ufeff'];
+const OTHER_SPACES = [...new Set([...NAMED_SPACES, ...Array.from({ length: 0x1_0000 }, (_, code) => String.fromCharCode(code)).filter((letter) => letter !== ' ' && letter !== '\t' && letter.trim() === '')])];
+/** 目に見えない字を、落ちたときの文に出す形。 */
+const shown = (text: string) => JSON.stringify(text).replace(/[^ -~]/g, (letter) => `U+${letter.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 /** 試験の側で、別に計算した、合言葉のハッシュ。 */
 async function hashed(token: string): Promise<string> {
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)));
@@ -71,6 +77,28 @@ describe('クッキーを、名前で読む（cookieOf）', () => {
     for (const header of [null, undefined, '', ';', 'b=1', 'aa=1', 'xa=1', 'A=1', 'a', 'a;b=1', '=1']) expect(cookieOf(header, 'a'), String(header)).toBeNull();
   });
 
+  test('名前の前後から落とすのは、半角の空白とタブだけ。ほかの空白の字が付いた名前は、別の名前', () => {
+    for (const header of ['a=1', ' a=1', 'a =1', '\ta=1', 'a\t=1', ' \t a \t =1', 'b=2;\t a=1']) expect(cookieOf(header, 'a'), shown(header)).toBe('1');
+    expect(OTHER_SPACES.length).toBeGreaterThan(NAMED_SPACES.length);
+    for (const letter of OTHER_SPACES) {
+      for (const name of [`${letter}a`, `a${letter}`, ` ${letter}a`, `${letter} a`, `a ${letter}`, `a${letter} `, `${letter}a${letter}`]) {
+        expect(cookieOf(`${name}=1`, 'a'), shown(name)).toBeNull();
+        // 決めた名前のものと並んでいれば、どちらが先でも、決めた名前のものを読む。
+        for (const header of [`${name}=1; a=2`, `a=2; ${name}=1`, `${name}=1; a=2; ${name}=3`]) expect(cookieOf(header, 'a'), shown(header)).toBe('2');
+      }
+    }
+  });
+
+  test('値の前後から落とすのも、半角の空白とタブだけ。ほかの空白の字は、値の一部として残す', () => {
+    expect(cookieOf('a= \t1\t ', 'a')).toBe('1');
+    for (const letter of OTHER_SPACES) expect(cookieOf(`a= ${letter}1${letter} `, 'a'), shown(letter)).toBe(`${letter}1${letter}`);
+  });
+
+  test('長い空白の並びがあっても、字の数に見合う手間で読む', () => {
+    const wide = ' '.repeat(200_000);
+    expect(cookieOf(`x${wide}y=1; a=${wide}2${wide}3${wide}`, 'a')).toBe(`2${wide}3`);
+  }, 2000);
+
   test('同じ名前が、2つ以上あれば、null（同じ値でも・片方が空でも）', () => {
     for (const header of ['a=1; a=1', 'a=1; a=2', 'a=1; b=2; a=3', 'a=; a=1', 'a=1;a=']) expect(cookieOf(header, 'a'), header).toBeNull();
   });
@@ -99,8 +127,18 @@ describe('クッキーから、合言葉を読む（tokenOf）', () => {
     for (const name of names) expect(tokenOf(`${name}=${T}`), name).toBeNull();
   });
 
+  test('名前の前か後ろに、ほかの空白の字が付いたクッキーは、読まない。ログインのクッキーと並んでいれば、ログインのクッキーを読む', () => {
+    const U = fake('b');
+    for (const letter of OTHER_SPACES) {
+      for (const name of [`${letter}${SESSION_COOKIE}`, `${SESSION_COOKIE}${letter}`]) {
+        expect(tokenOf(`${name}=${U}`), shown(name)).toBeNull();
+        for (const header of [`${name}=${U}; ${SESSION_COOKIE}=${T}`, `${SESSION_COOKIE}=${T}; ${name}=${U}`]) expect(tokenOf(header), shown(header)).toBe(T);
+      }
+    }
+  });
+
   test('値の形が違えば、null（長さ・使えない字・引用符・空）', () => {
-    const values = ['', 'a', T.slice(1), `${T}a`, `${T}=`, `"${T}"`, `${T.slice(1)}+`, `${T.slice(1)}/`, `${T.slice(1)}.`, `${T.slice(1)}%`, `${T.slice(2)}=a`, `${T.slice(1)} a`, `${T.slice(1)}あ`, `${T.slice(1)}\n`];
+    const values = ['', 'a', T.slice(1), `${T}a`, `${T}=`, `"${T}"`, `${T.slice(1)}+`, `${T.slice(1)}/`, `${T.slice(1)}.`, `${T.slice(1)}%`, `${T.slice(2)}=a`, `${T.slice(1)} a`, `${T.slice(1)}あ`, `${T.slice(1)}\n`, ...OTHER_SPACES.flatMap((letter) => [`${letter}${T}`, `${T}${letter}`])];
     for (const value of values) expect(tokenOf(`${SESSION_COOKIE}=${value}`), JSON.stringify(value)).toBeNull();
   });
 
