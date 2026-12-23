@@ -64,10 +64,12 @@ describe('データ', () => {
     for (const answer of [() => Response.json({ retcode: -1, data: {} }), () => Response.json({ data: {} }), () => Response.json(null), ok('<!doctype html>')]) await expect(bench(answer).official.data('v1/map/list', '2')).rejects.toBeInstanceOf(PartError);
   });
 
-  test('入れ子の深すぎる答えは、PartError（どんなに深くても）。32 段までは、読む', async () => {
-    const nested = (depth: number) => () => new Response(`{"retcode":0,"data":${'['.repeat(depth)}${']'.repeat(depth)}}`);
-    expect(await bench(nested(32)).official.data('v1/map/list', '2')).toHaveLength(1);
-    for (const depth of [33, 1_000_000]) await expect(bench(nested(depth)).official.data('v1/map/list', '2')).rejects.toThrow(new PartError('答えの入れ子が、深すぎる（v1/map/list）'));
+  test('入れ子の深すぎる答えは、PartError（並びでも、名前つきの入れ物でも、どんなに深くても）。32 段までは、読む', async () => {
+    for (const [open, inner, close] of [['[', '[]', ']'], ['{"a":', '{}', '}']] as const) {
+      const nested = (depth: number) => () => new Response(`{"retcode":0,"data":${open.repeat(depth - 1)}${inner}${close.repeat(depth - 1)}}`);
+      expect(Object.keys((await bench(nested(32)).official.data('v1/map/list', '2')) as object)).toHaveLength(1);
+      for (const depth of [33, 1_000_000]) await expect(bench(nested(depth)).official.data('v1/map/list', '2')).rejects.toThrow(new PartError('答えの入れ子が、深すぎる（v1/map/list）'));
+    }
   });
 });
 
@@ -91,7 +93,7 @@ describe('画像', () => {
     // 1200 万まで。1回につき、越えた分と、先に用意される分だけ（2回試す）。
     expect(sent).toBeLessThanOrEqual(2 * 15);
     expect(stopped).toBe(2);
-    const just = new Response(new ReadableStream({ start: (to) => (Array.from({ length: 12 }, () => to.enqueue(million)), to.close()) }));
+    const just = new Response(new ReadableStream({ start: (to) => (Array.from({ length: 12 }, () => to.enqueue(million)), to.close()) }), { headers: { 'content-length': '12000000' } });
     expect(await bench(() => just).official.image(URL_1, async (data) => data.length, false)).toBe(12_000_000);
   });
 

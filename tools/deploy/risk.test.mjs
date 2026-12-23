@@ -71,25 +71,55 @@ test('3：前からある道の、通す相手か止め方が変わったら、�
   assert.deepEqual(lines(table([...own, 'body(B), async (c) => 2'], all)), []);
   // 同じ道でも、方法が違えば、別の道。
   assert.deepEqual(lines(table(own, all, ['post', '/records', "feature: 'records', who: 'anyone'"])), []);
-  assert.deepEqual(lines(table(['get', '/records', "feature: 'records', who: 'anyone'"], all)), ['3 ログイン・権限・管理者の画面に触れた（前からある道の、通す相手か止め方を変えた 1（/records））']);
-  assert.deepEqual(lines(table(own, ['post', '/admin/all', "feature: 'admin', who: 'admin'"])), ['3 ログイン・権限・管理者の画面に触れた（前からある道の、通す相手か止め方を変えた 1（/admin/all））']);
+  assert.deepEqual(lines(table(['get', '/records', "feature: 'records', who: 'anyone'"], all)), ['3 ログイン・権限・管理者の画面に触れた（前からある道の、通す相手か止め方を変えた 1（GET /records））']);
+  assert.deepEqual(lines(table(own, ['post', '/admin/all', "feature: 'admin', who: 'admin'"])), ['3 ログイン・権限・管理者の画面に触れた（前からある道の、通す相手か止め方を変えた 1（POST /admin/all））']);
+  // 同じ名前の道が2つ変わっても、方法で見分けられる。
+  const pair = (who) => table(['get', '/records', `feature: 'records', who: '${who}'`], ['post', '/records', `feature: 'records', who: '${who}'`]);
+  assert.match(judge({ paths: [ROUTES_FILE], routes: { base: pair('member'), head: pair('anyone') } }).lines[0], /を変えた 2（GET \/records・POST \/records））$/);
   // 場所の行と、一緒になる。種類は、1つ。
   const both = judge({ paths: ['apps/server/src/entry.ts', ROUTES_FILE], routes: { base, head: table(['get', '/records', "feature: 'records', who: 'anyone'"], all) } });
   assert.deepEqual(both.kinds, ['ログイン権限']);
-  assert.deepEqual(both.lines, ['3 ログイン・権限・管理者の画面に触れた（1 ファイル。apps/server/src/entry.ts｜前からある道の、通す相手か止め方を変えた 1（/records））']);
-  // 読めない書き方の道・表が無くなったときは、比べられていないと、行で分かる。
+  assert.deepEqual(both.lines, ['3 ログイン・権限・管理者の画面に触れた（1 ファイル。apps/server/src/entry.ts｜前からある道の、通す相手か止め方を変えた 1（GET /records））']);
+  // 名前と、通す相手を、一緒に変えたら、消した道と足した道で出る。
+  assert.deepEqual(lines(table(own, ['post', '/admin/some', "feature: 'admin', who: 'anyone'"])), ['3 ログイン・権限・管理者の画面に触れた（道を消して、別の道を足した。消した 1（POST /admin/all）・足した 1（POST /admin/some））']);
+  // 今の書き方のほかの道は、読まずに、数える。前の版にあっても・今の版にあっても、比べられていないと、行で分かる。
   const unread = ['3 ログイン・権限・管理者の画面に触れた（道の表に、この道具が読めない所がある）'];
-  for (const row of ["  .get('/x', entry(SAID), (c) => 0)", '  .get(PATH, entry({ who: 1 }), 0)', "  .route('/x', other)", "  .get('/x', (c) => 0)", "  .get('/x/*', entry({ who: 1 }), 0)"]) {
+  const loose = "entry({ feature: 'admin', who: 'anyone' })";
+  for (const row of [
+    ...['get', 'post', 'put', 'patch', 'delete', 'options', 'all', 'on', 'use', 'route', 'mount'].flatMap((method) => [`  .${method}(PATH, other)`, `  }).${method}('/x', other)`]),
+    'api.get(PATH, (c) => 0);',
+    "  .get('/x', entry(SAID), (c) => 0)",
+    "  .get('/x', entry({ ...SAID }), (c) => 0)",
+    "  .get('/x', entry({ feature: 'x', who: WHO }), (c) => 0)",
+    "  .get('/x', entry({ feature: 'x', who: 'member', ...REST }), (c) => 0)",
+    `  .get('/x', ${loose}, ${loose}, (c) => 0)`,
+    `  .get(PATH, ${loose}, (c) => 0)`,
+    `  .get("/x", ${loose}, (c) => 0)`,
+    `  .get<'/x'>('/x', ${loose}, (c) => 0)`,
+    `  .get(\n    '/x',\n    ${loose},\n  )`,
+    `  .get('/x/*', ${loose}, (c) => 0)`,
+    `  .get('/x/:id', ${loose}, (c) => 0)`,
+    `  .get('/:rest{.+}', ${loose}, (c) => 0)`,
+    `  .all('/x', ${loose}, (c) => 0)`,
+    `  .use('/x', ${loose})`,
+    `  .on(['GET'], ['/x'], ${loose}, (c) => 0)`,
+    "  .route('/x', other)",
+    `  }).get('/x', ${loose}, (c) => 0)`,
+    "early.get('/api/x', (c) => 0);",
+  ]) {
     const odd = routeTable(`${row}\n`);
-    assert.equal(odd.odd, 1, row);
-    assert.deepEqual(lines({ routes: base.routes, odd: 1 }), unread, row);
+    assert.ok(odd.odd > 0, row);
+    for (const [from, to] of [[base, { routes: base.routes, odd: odd.odd }], [{ routes: base.routes, odd: odd.odd }, base]]) assert.deepEqual(judge({ paths: [ROUTES_FILE], routes: { base: from, head: to } }).lines, unread, row);
   }
+  // どちらかの版で、表が丸ごと無い（ファイルを移した、など）ときも、同じ。
   assert.deepEqual(lines(routeTable(null)), unread);
+  assert.deepEqual(judge({ paths: [ROUTES_FILE], routes: { base: routeTable(null), head: base } }).lines, unread);
+  // 注釈に書いた道は、道ではない（前の道を注釈に残して、下に、相手を変えた道を書いても、見落とさない）。
+  const row = (who) => `  .get('/records', entry({ feature: 'records', who: '${who}' }), (c) => 0)\n`;
+  for (const note of [`  //${row('member')}`, `  /*\n${row('member')}  */\n`]) assert.deepEqual([[...routeTable(note + row('anyone')).routes], routeTable(note + row('anyone')).odd], [[['GET /records', "feature: 'records', who: 'anyone'"]], 0], note);
   // 同じ道が2度あれば、先に書いたほうが走る。あとのほうが前と同じでも、前からある道は、変わっている。
   assert.equal(table(['get', '/records', "feature: 'records', who: 'anyone'"], own, all).odd, 1);
-  assert.equal(lines(table(['get', '/records', "feature: 'records', who: 'anyone'"], own, all)).length, 1);
-  // 道の表が、前の版に無い（まだ作っていなかった）ときは、足しただけ。
-  assert.deepEqual(judge({ paths: [ROUTES_FILE], routes: { base: routeTable(null), head: base } }).lines, []);
+  assert.deepEqual(lines(table(['get', '/records', "feature: 'records', who: 'anyone'"], own, all)), ['3 ログイン・権限・管理者の画面に触れた（前からある道の、通す相手か止め方を変えた 1（GET /records）｜道の表に、この道具が読めない所がある）']);
 });
 
 test('3：今の道の表を、全部読める（書き方を変えたら、読む側も一緒に直す）', () => {
@@ -218,6 +248,10 @@ test('道具を通す：一時のリポジトリで、2つの版を比べる（�
   git('add', '-A');
   git('commit', '-q', '-m', 'four');
   const four = git('rev-parse', 'HEAD');
+  write(ROUTES_FILE, routes('anyone').replace('/records', '/all'));
+  git('add', '-A');
+  git('commit', '-q', '-m', 'five');
+  const five = git('rev-parse', 'HEAD');
 
   const tool = join(dirname(fileURLToPath(import.meta.url)), 'judge.mjs');
   const out = join(dir, 'out.txt');
@@ -232,7 +266,9 @@ test('道具を通す：一時のリポジトリで、2つの版を比べる（�
   assert.match(r, /危ない種類の変更 2：部品・ログイン権限/);
   assert.match(r, /- 2 外の部品を足した・上げた（npm：足した 1（b））/);
   assert.match(r, /- 3 ログイン・権限・管理者の画面に触れた（1 ファイル。apps\/server\/src\/login\/session\.ts）/);
-  assert.match(run(three, four), /- 3 ログイン・権限・管理者の画面に触れた（前からある道の、通す相手か止め方を変えた 1（\/records））/);
+  assert.match(run(three, four), /- 3 ログイン・権限・管理者の画面に触れた（前からある道の、通す相手か止め方を変えた 1（GET \/records））/);
+  // 前の版と、今の版を、取り違えていない。
+  assert.match(run(three, five), /（道を消して、別の道を足した。消した 1（GET \/records）・足した 1（GET \/all））/);
   assert.match(run('none', three), /初めて本番に載せる/);
   assert.match(readFileSync(out, 'utf8'), /^title=本番へ載せる｜危ない種類の変更：なし\ncount=0\nlines<<EOF_/);
   assert.match(readFileSync(sum, 'utf8'), /危ない種類の変更は、ありません（0行）。/);

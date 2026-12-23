@@ -38,6 +38,24 @@ test('公式の名前に、制御の文字・文字の向きを変える印・�
   }
 });
 
+test('公式の名前の長さ：地図は 40、階と地名と印の種類は 80、階の短い名前は 20 まで。1字でも越えれば、投げる', () => {
+  const [group] = fakeMap().groups;
+  if (group === undefined) throw new Error('empty');
+  const points = answer({}, 'v3/map/point/list', POINT_LABELS.warps) as { label_list: object[] };
+  const floors = (over: object) => readFloors(answer({ groups: [{ ...group, floors: group.floors.map((floor) => ({ ...floor, ...over })) }] }, 'v2/map/point_group'), '2');
+  const reads: [number, (name: string) => unknown][] = [
+    [40, (name) => readSheet(answer({ name }, 'v3/map/info'), '2')],
+    [80, (name) => floors({ name })],
+    [20, (short) => floors({ short })],
+    [80, (name) => warpsOf({ anchors: [{ name, box: [0, 0, 1, 1], children: [] }] })],
+    [80, (name) => readWarps({ ...points, label_list: [...points.label_list, { id: 999_999, name, icon: '' }] }, { list: [] }, FLOORS)],
+  ];
+  for (const [most, read] of reads) {
+    expect(() => read('あ'.repeat(most))).not.toThrow();
+    expect(() => read('あ'.repeat(most + 1))).toThrow('形が、違う');
+  }
+});
+
 describe('階', () => {
   test('番号 0 の階は、持たない。絵の無い階は、枠も無い', () => {
     expect(readFloors(answer({}, 'v2/map/point_group'), '2')).toStrictEqual([

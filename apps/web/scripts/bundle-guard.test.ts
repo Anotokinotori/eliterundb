@@ -1,5 +1,6 @@
+import { resolveConfig } from 'vite';
 import { expect, test } from 'vitest';
-import { bundleProblems } from './bundle-guard.ts';
+import { type BundleItem, bundleGuard, bundleProblems } from './bundle-guard.ts';
 
 const html = (body: string) => ({ 'index.html': { type: 'asset' as const, source: `<!doctype html><html><head>${body}</head></html>` } });
 const css = (source: string) => ({ 'assets/a.css': { type: 'asset' as const, source } });
@@ -19,6 +20,7 @@ test.each([
   ['試験の作り物（同期の部品）', { 'assets/index.js': { type: 'chunk' as const, moduleIds: ['C:\\x\\packages\\sync\\src\\testing.ts'] } }],
   ['試験の作り物（端末の側）', { 'assets/index.js': { type: 'chunk' as const, moduleIds: ['/x/apps/web/src/sync/fakes.ts?v=1'] } }],
   ['試験の作り物（作り物のデータ）', { 'assets/index.js': { type: 'chunk' as const, moduleIds: ['/x/apps/mapdata/src/fake-official.ts'] } }],
+  ['試験の作り物（1つだけのもの）', { 'assets/index.js': { type: 'chunk' as const, moduleIds: ['/x/apps/web/src/api/fake.ts'] } }],
   ['試験そのもの', { 'assets/index.js': { type: 'chunk' as const, moduleIds: ['/x/apps/web/src/App.test.tsx'] } }],
   ['見本の HTML', { 'sample/index.html': { type: 'asset' as const, source: '<html></html>' } }],
   ['data: の埋め込み', css('.a{background:url(data:image/svg+xml;base64,AA)}')],
@@ -37,4 +39,31 @@ test.each([
   ['on… の属性', html('<body onload="go()">')],
 ])('止める：%s', (_what, bundle) => {
   expect(bundleProblems(bundle)).toHaveLength(1);
+});
+
+/** 差し込む部品の、書き出す前の所を、そのまま呼ぶ。止めたら、その文を投げる。 */
+function write(options: Parameters<typeof bundleGuard>[0], bundle: Record<string, BundleItem>) {
+  const { generateBundle } = bundleGuard(options) as { generateBundle?: unknown };
+  const { handler } = generateBundle as { handler: (this: { error: (message: string) => never }, options: unknown, bundle: unknown) => void };
+  const error = (message: string): never => {
+    throw new Error(message);
+  };
+  handler.call({ error }, {}, bundle);
+}
+
+test('ページの束には、index.html が要る。別のスレッド（Worker）の束には、もともと無い。どちらも、試験の作り物は止める', () => {
+  const plain = { 'assets/a.js': { type: 'chunk' as const, moduleIds: ['/x/apps/web/src/load-detect/worker.ts'] } };
+  const fake = { 'assets/a.js': { type: 'chunk' as const, moduleIds: ['/x/packages/domain/src/testing.ts'] } };
+  expect(() => write({}, plain)).toThrow('index.html が、まだありません');
+  expect(() => write({}, { ...html(''), ...plain })).not.toThrow();
+  expect(() => write({}, { ...html(''), ...fake })).toThrow('試験のための作り物が入っています（src/testing.ts）');
+  expect(() => write({ worker: true }, plain)).not.toThrow();
+  expect(() => write({ worker: true }, fake)).toThrow('試験のための作り物が入っています（src/testing.ts）');
+});
+
+test('組み立ての設定は、ページの束にも、別のスレッドの束にも、この確かめを差し込んでいる', async () => {
+  const web = decodeURIComponent(new URL('../', import.meta.url).pathname).replace(/^\/([A-Za-z]:\/)/, '$1');
+  const config = await resolveConfig({ root: web, configFile: `${web}vite.config.ts`, logLevel: 'silent' }, 'build');
+  expect(config.plugins.map((p) => p.name)).toContain('erd-bundle-guard');
+  expect((await config.worker.plugins([])).plugins.map((p) => p.name)).toContain('erd-bundle-guard');
 });

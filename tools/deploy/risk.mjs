@@ -46,26 +46,45 @@ const isPasted = (path) => /^tools\/admin\/[^/]+\.js$/.test(path);
 
 /** 3：道の表を書いた所。 */
 export const ROUTES_FILE = 'apps/server/src/api.ts';
+/** 道の名前の、今の書き方：小文字の語だけ。値の入る所（`:id`）や `*` のある道は、ほかの道を覆いうるので、読まない。 */
+const ROUTE_PATH = /^(?:\/[a-z]+(?:-[a-z]+)*)+$/;
+/** 名乗りの、今の書き方：`名前: '字'` か `名前: true` だけ。定数や展開（`...`）は、字を比べても、何を名乗ったか分からない。 */
+const ROUTE_SAID = /^[a-z]+: (?:'[a-z-]+'|true)(?:, [a-z]+: (?:'[a-z-]+'|true))*$/;
+const ROUTE_METHODS = 'get|post|put|patch|delete|options|all|on|use|route|mount';
+/**
+ * 道を足しうる所の、数え方：入口を呼ぶ所・行の頭で方法を呼ぶ所・道の字を渡して方法を呼ぶ所。
+ * 読めた道は、どの数え方にも入る。どれか1つでも、読めた道の数より多ければ、読めない書き方がある。
+ */
+const ROUTE_MARKS = [
+  /\bentry\(/g,
+  new RegExp(`^[ \\t]*\\w*\\.(?:${ROUTE_METHODS})\\(`, 'gm'),
+  new RegExp(`\\.\\s*(?:${ROUTE_METHODS})\\(\\s*(?:\\[\\s*)?['"\`][/*]`, 'g'),
+];
+/** 注釈：`//` の行と、行の頭から始まる、まとまりの注釈。道と同じ字が書いてあっても、道ではない。 */
+const NOTES = /^[ \t]*(?:\/\/.*|\/\*[^]*?\*\/)/gm;
 /**
  * 道の表（ROUTES_FILE の中身）から、「方法 道」→ 入口への名乗り（`entry` に渡した `{ … }` の字のまま。機能・通す相手・止め方）。
- * 読むのは、今の書き方（1行に1つ：`.get('/道', entry({ … }), …`）だけ。ほかの書き方の道は、読まずに、数える（odd）。
- * 同じ道が2度あるとき（先に書いたほうが、走る）と、`*` の付いた道（ほかの道を、覆いうる）も、同じに数える。
+ * 読むのは、今の書き方（1行に1つ：`.get('/道', entry({ … }), …`）だけ。ほかの書き方の道と、同じ道の2つめ（先に書いたほうが、走る）は、
+ * 読まずに、数える（odd）。
  */
 export function routeTable(text) {
+  const code = (text ?? '').replace(NOTES, '');
   const routes = new Map();
-  let odd = 0;
-  for (const m of (text ?? '').matchAll(/^[ \t]*\.(get|post|put|patch|delete|options|all|on|use|route|mount)\((.*)$/gm)) {
-    const said = m[2].match(/^'([^']+)', entry\(\{ ([^{}]+) \}\)/);
-    const key = said && `${m[1].toUpperCase()} ${said[1]}`;
-    if (key && !key.includes('*') && !routes.has(key)) routes.set(key, said[2]);
-    else odd++;
+  for (const m of code.matchAll(/^[ \t]*\.(get|post)\('([^']+)', entry\(\{ ([^{}]+) \}\)/gm)) {
+    const key = `${m[1].toUpperCase()} ${m[2]}`;
+    if (ROUTE_PATH.test(m[2]) && ROUTE_SAID.test(m[3]) && !routes.has(key)) routes.set(key, m[3]);
   }
-  return { routes, odd };
+  return { routes, odd: Math.max(...ROUTE_MARKS.map((mark) => code.match(mark)?.length ?? 0)) - routes.size };
 }
 
-/** 道の表の違い：前からある道のうち、名乗りが変わったもの。足した道・消した道は、数えない。 */
+/**
+ * 道の表の違い。changed：前からある道のうち、名乗りが変わったもの。gone・fresh：消した道と、足した道
+ * （両方あれば、名前を替えたのかもしれない。通す相手が一緒に変わっても、changed には出ない）。
+ */
 export function changedRoutes(base, head) {
-  return [...head.routes].filter(([key, said]) => base.routes.has(key) && base.routes.get(key) !== said).map(([key]) => key).sort();
+  const only = (a, b) => [...a.routes.keys()].filter((key) => !b.routes.has(key)).sort();
+  const changed = [...head.routes].filter(([key, said]) => base.routes.has(key) && base.routes.get(key) !== said).map(([key]) => key).sort();
+  return { changed, gone: only(base, head), fresh: only(head, base) };
 }
 
 /** 4：PC のアプリの、管理者権限で動く部分と、インストーラー（場所は、PC のアプリを作るときに決めて足す。それまでは、アプリの全部）。 */
@@ -208,10 +227,12 @@ export function judge(input) {
   const access = auth.length ? [count([...auth.filter(isPasted), ...auth.filter((p) => !isPasted(p))])] : [];
   if (input.routes) {
     const { base, head } = input.routes;
-    const changed = changedRoutes(base, head);
-    if (changed.length) access.push(`前からある道の、通す相手か止め方を変えた ${changed.length}（${sample(changed.map((key) => key.slice(key.indexOf(' ') + 1)))}）`);
-    // 読めない書き方の道があるか、表が丸ごと読めなくなったら、比べられていないと分かるように、行にする。
-    if (head.odd || (base.routes.size && !head.routes.size)) access.push('道の表に、この道具が読めない所がある');
+    const { changed, gone, fresh } = changedRoutes(base, head);
+    const named = (keys) => `${keys.length}（${sample(keys, (key) => key.replace(/\S+$/, (path) => shown(path)))}）`;
+    if (changed.length) access.push(`前からある道の、通す相手か止め方を変えた ${named(changed)}`);
+    if (gone.length && fresh.length) access.push(`道を消して、別の道を足した。消した ${named(gone)}・足した ${named(fresh)}`);
+    // 読めない書き方の道があるか、どちらかの表が丸ごと読めなければ、比べられていないと分かるように、行にする。
+    if (base.odd || head.odd || !base.routes.size || !head.routes.size) access.push('道の表に、この道具が読めない所がある');
   }
   if (access.length) {
     kinds.push('ログイン権限');
@@ -234,5 +255,5 @@ const PLAIN = /^[A-Za-z0-9._/@+-]{1,200}$/;
 export const shown = (name) => (PLAIN.test(name) ? name : '（ふつうでない字を含む名前）');
 
 const count = (list) => `${list.length} ファイル。${sample(list)}`;
-const sample = (list) => (list.length <= 3 ? list.map(shown).join('・') : `${list.slice(0, 3).map(shown).join('・')} ほか ${list.length - 3}`);
+const sample = (list, name = shown) => list.slice(0, 3).map((one) => name(one)).join('・') + (list.length > 3 ? ` ほか ${list.length - 3}` : '');
 const title = (kinds) => (kinds.length ? `${PRODUCTION_JOB_PREFIX}危ない種類の変更 ${kinds.length}：${kinds.join('・')}` : `${PRODUCTION_JOB_PREFIX}危ない種類の変更：なし`);

@@ -3,6 +3,7 @@
 // - 見本の画面（sample/）と、試験のための作り物（`testing.ts`・`fakes.ts`・`fake-….ts`・`….test.ts`）が、配る束に入っていない。
 // - 応答のヘッダー（public/_headers の Content-Security-Policy。DK-0034）が止める形が、CSS と HTML に無い：
 //   サイトの外の道・data: の埋め込み・HTML の中にじかに書いたスタイルとスクリプト。止まるのは載せた先でだけなので、ここで気づく。
+// - 別のスレッド（Worker）の束は、Vite が、ページの束とは別に組み立てる。vite.config.ts の `worker.plugins` にも差し込んで、同じに見る。
 // 限り：JavaScript が、動いてから作る物は見ない。
 import type { Plugin } from 'vite';
 
@@ -65,8 +66,8 @@ export function bundleProblems(bundle: Record<string, BundleItem>) {
   return problems;
 }
 
-/** Vite に差し込む部品。 */
-export function bundleGuard(): Plugin {
+/** Vite に差し込む部品。worker：別のスレッド（Worker）の束の側に差し込むとき（HTML は、もともと無い）。 */
+export function bundleGuard({ worker = false } = {}): Plugin {
   return {
     name: 'erd-bundle-guard',
     apply: 'build',
@@ -74,7 +75,7 @@ export function bundleGuard(): Plugin {
     generateBundle: {
       order: 'post',
       handler(_options, bundle) {
-        if (!bundle['index.html']) this.error('組み立てたものの確かめ（scripts/bundle-guard.ts）：index.html が、まだありません（確かめる順番が違う）。');
+        if (!worker && !bundle['index.html']) this.error('組み立てたものの確かめ（scripts/bundle-guard.ts）：index.html が、まだありません（確かめる順番が違う）。');
         const problems = bundleProblems(bundle);
         if (problems.length) this.error(`組み立てたものの確かめ（scripts/bundle-guard.ts）：\n- ${problems.join('\n- ')}`);
       },

@@ -184,33 +184,42 @@ function readTermsFile(file) {
 }
 
 /**
- * 公開しない言葉の一覧のファイル。この写しの根から、上のフォルダへ順に探す（作業ツリーや、写しの中に置いた別の写しでも、同じ一覧を読む）。
- * 無ければ null。
+ * 公開しない言葉の一覧のファイル。この写しの根から、上のフォルダへ順に探して、見つかったものを、全部返す（作業ツリーや、写しの中に置いた
+ * 別の写しでも、もとの一覧の言葉を見る。手前に、古い一覧や、空の一覧があっても、上の一覧は隠れない）。
  */
-function termsFile(root) {
+function termsFiles(root) {
+  const files = [];
   for (let dir = resolve(root); ; dir = dirname(dir)) {
     const file = join(dir, '.local', 'guard', 'private-terms.txt');
-    if (existsSync(file)) return file;
-    if (dirname(dir) === dir) return null;
+    if (existsSync(file)) files.push(file);
+    if (dirname(dir) === dir) return files;
   }
 }
 
 const NO_TERMS =
   '公開しない言葉の一覧（.local/guard/private-terms.txt）が、この写しにも、その上のフォルダにもありません。一覧のある写しから走らせるか、この写しに作ってください（書く言葉が無ければ、空でよい）';
 
-/** この PC の利用者名・PC の名前と、公開しないファイルに書いた言葉。CI では PC の名前を見ない。 */
-function loadPrivateTerms(file) {
+const EMPTY_TERMS = '公開しない言葉の一覧（.local/guard/private-terms.txt）に、言葉が1つもありません';
+
+/** 公開しないファイルに書いた言葉。`#` で始まる行は、注釈。 */
+function listedTerms(files) {
   const terms = new Set();
-  if (!process.env.CI) {
-    for (const t of [safe(() => userInfo().username), safe(() => basename(homedir())), safe(() => hostname())]) {
-      if (t && t.length >= 4 && !GENERIC_TERM.test(t)) terms.add(t);
-    }
-  }
-  if (file) {
+  for (const file of files) {
     for (const line of readTermsFile(file).split(/\r?\n/)) {
       const t = line.trim().normalize('NFKC');
       const min = /^[\x00-\x7f]+$/.test(t) ? 3 : 2;
       if (t && !t.startsWith('#') && t.length >= min) terms.add(t);
+    }
+  }
+  return terms;
+}
+
+/** 手元だけの言葉：この PC の利用者名・PC の名前と、公開しないファイルに書いた言葉。CI では PC の名前を見ない。 */
+function loadPrivateTerms(listed) {
+  const terms = new Set(listed);
+  if (!process.env.CI) {
+    for (const t of [safe(() => userInfo().username), safe(() => basename(homedir())), safe(() => hostname())]) {
+      if (t && t.length >= 4 && !GENERIC_TERM.test(t)) terms.add(t);
     }
   }
   return [...terms].map((t) => new RegExp(`(?<![A-Za-z0-9])${escapeRe(t)}(?![A-Za-z0-9])`, 'i'));
@@ -560,13 +569,15 @@ function main() {
   if (mode === '--install' && !safe(() => repoRoot())) return console.log('git のリポジトリではないので、フックの設定は飛ばしました。');
   const root = repoRoot();
   if (mode === '--install') return modeInstall(root);
-  const list = termsFile(root);
-  // 手元で一覧が見つからないときは、黙って通さない：本文の確かめは止める（出したあとに、もう1度見る所が無い）。ほかは、知らせて続ける。CI には、いつも無い。
-  if (!list && !process.env.CI) {
-    if (mode === '--text') throw new GuardError(NO_TERMS);
-    console.error(`知らせ：${NO_TERMS}。いまは、この PC の名前だけを見ます。`);
+  const lists = termsFiles(root);
+  const listed = listedTerms(lists);
+  // 手元で一覧が見つからないときは、黙って通さない：本文の確かめは止める（出したあとに、もう1度見る所が無い）。ほかは、知らせて続ける。
+  // 一覧はあっても、言葉が1つも無いときは、どの確かめでも、知らせて続ける。CI には、いつも無い。
+  if (!listed.size && !process.env.CI) {
+    if (!lists.length && mode === '--text') throw new GuardError(NO_TERMS);
+    console.error(`知らせ：${lists.length ? EMPTY_TERMS : NO_TERMS}。いまは、この PC の名前だけを見ます。`);
   }
-  const terms = loadPrivateTerms(list);
+  const terms = loadPrivateTerms(listed);
   const findings = [];
   let summary = '';
   if (mode === '--pre-push') summary = `送るコミット ${modePrePush(arg, arg2, terms, findings)} 件`;
@@ -594,7 +605,7 @@ function main() {
     console.error(`\n${unique.length} 件あります。直してから、やり直してください（値そのものは、ここには出していません）。`);
     process.exit(1);
   }
-  console.log(`公開できないものは見つかりませんでした（${summary}）。`);
+  console.log(`公開できないものは見つかりませんでした（${summary}${process.env.CI ? '' : `。一覧の言葉 ${listed.size} 語`}）。`);
 }
 
 try {

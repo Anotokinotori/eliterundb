@@ -171,7 +171,8 @@ test('秘密を置くファイルと、公開しないフォルダは止まる',
 test('載せた先の場所（workers.dev の、見本でない名前）で止まる。値は出さない', () => {
   const name = 'real-' + 'team';
   for (const address of [`https://www.${name}`, `${name.toUpperCase()}`, `v1-www.${name}`]) fails(scanOne(`see ${address}.workers.dev/x`), /a\.md:1 に 載せた先の場所/, name);
-  passes(scanOne(`${name}.workers.development と、${name}-workers.dev は、別のもの`));
+  fails(scanOne(`see https://${name}.Workers.DEV/`), /a\.md:1 に 載せた先の場所/, name);
+  passes(scanOne(`${name}.workers.development と、${name}-workers.dev は、別のもの。見本の Example.workers.dev は、よい`));
 });
 
 test('秘密らしい値の代入と、秘密鍵で止まる', () => {
@@ -231,10 +232,25 @@ test('公開しない言葉の一覧は、上のフォルダのものも読む�
     fails(r, /body\.md:1 に 手元だけの言葉/, 'quietharbor');
     assert.doesNotMatch(r.stderr, none);
   }
-  // この写しの一覧が、先（空なら、上の一覧は読まない）。
+  // この写しにも一覧があれば、両方の言葉を見る（手前の空の一覧が、上の一覧を隠さない）。
   mkdirSync(join(inside.dir, '.local', 'guard'), { recursive: true });
-  writeFileSync(join(inside.dir, '.local', 'guard', 'private-terms.txt'), '');
-  passes(inside.run(['--text', 'body.md'], undefined, hand));
+  const near = join(inside.dir, '.local', 'guard', 'private-terms.txt');
+  writeFileSync(near, '# 注釈だけ\n');
+  fails(inside.run(['--text', 'body.md'], undefined, hand), /body\.md:1 に 手元だけの言葉/, 'quietharbor');
+  writeFileSync(near, 'NearWord\nQuietHarbor\n');
+  writeFileSync(join(inside.dir, 'near.md'), 'a nearword here');
+  fails(inside.run(['--text', 'near.md'], undefined, hand), /near\.md:1 に 手元だけの言葉/, 'nearword');
+  // いくつの言葉を見たかを、終わりの行に出す。言葉が1つも無い一覧は、知らせて、続ける（書く言葉が無い写しもある）。
+  writeFileSync(join(inside.dir, 'plain.md'), 'nothing here');
+  const seen = inside.run(['--text', 'plain.md'], undefined, hand);
+  passes(seen);
+  assert.match(seen.stdout, /（渡された文。一覧の言葉 2 語）/);
+  assert.equal(seen.stderr, '');
+  for (const file of [near, join(outer, '.local', 'guard', 'private-terms.txt')]) writeFileSync(file, '# 注釈だけ\n\n');
+  const empty = inside.run(['--text', 'plain.md'], undefined, hand);
+  passes(empty);
+  assert.match(empty.stderr, /知らせ：公開しない言葉の一覧（\.local\/guard\/private-terms\.txt）に、言葉が1つもありません/);
+  assert.match(empty.stdout, /（渡された文。一覧の言葉 0 語）/);
 });
 
 test('画像などに埋め込まれた場所も見つける', () => {

@@ -13,9 +13,14 @@ test('伏せる：載せた先の場所・メールアドレス・32桁の番号
   assert.equal(mask('associated with the email someone@example.com.'), 'associated with the email （メールアドレス）');
   assert.equal(mask('(/accounts/0123456789abcdef0123456789abcdef/workers/scripts/www)'), '(/accounts/（番号）/workers/scripts/www)');
   assert.equal(mask("  binding 'DB' of type 'd1' references 01234567-89ab-cdef-0123-456789abcdef (01234567-89AB-CDEF-0123-456789ABCDEF)"), "  binding 'DB' of type 'd1' references （番号） (（番号）)");
+  // 前や後ろに、`_` や、URL の中の書き方が付いていても、伏せる。
+  assert.equal(mask('id_0123456789abcdef0123456789abcdef?a=%220123456789abcdef0123456789abcdef%22'), 'id_（番号）?a=%22（番号）%22');
+  assert.equal(mask('db_01234567-89ab-cdef-0123-456789abcdef_x?a=%2201234567-89ab-cdef-0123-456789abcdef%22'), 'db_（番号）_x?a=%22（番号）%22');
   // 載せた版の番号の行と、40桁の版は、伏せない。版の番号の行でも、ほかのものは伏せる。
   assert.equal(mask('Current Version ID: 01234567-89ab-cdef-0123-456789abcdef'), 'Current Version ID: 01234567-89ab-cdef-0123-456789abcdef');
-  assert.equal(mask(`commit ${'a1'.repeat(20)}`), `commit ${'a1'.repeat(20)}`);
+  assert.equal(mask('not a Current Version ID: 01234567-89ab-cdef-0123-456789abcdef'), 'not a Current Version ID: （番号）');
+  assert.equal(mask('Version ID: 01234567-89ab-cdef-0123-456789abcdef'), 'Version ID: （番号）');
+  for (const said of [`commit ${'a1'.repeat(20)}`, `commit_${'a1'.repeat(20)}`, `%22${'a1'.repeat(20)}%22`]) assert.equal(mask(said), said);
   assert.equal(mask('Current Version ID: 0123456789abcdef0123456789abcdef someone@example.com'), 'Current Version ID: （番号） （メールアドレス）');
 });
 
