@@ -99,7 +99,7 @@ export function assembleDevice(options: AssembleOptions = {}): Device {
   });
   const runner = new SyncRunner({
     store,
-    transport: httpTransport({ client, clock }),
+    transport: httpTransport({ client, account: async () => (await store.link())?.account ?? null, clock }),
     hold: options.locks === undefined ? webLocksHold(`${name}:sync`) : webLocksHold(`${name}:sync`, options.locks),
     bell: channelBell(`${name}:sync`),
     clock,

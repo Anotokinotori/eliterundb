@@ -29,7 +29,7 @@ import { haltOf, servesFrom } from './halt.ts';
 import { ADMIN_CHALLENGE_MS, adminState, beginCheck, endCheck, finishCheck } from './login/admin.ts';
 import { type DiscordBindings, discordState } from './login/discord.ts';
 import { type GateBindings, gateState, opensGate } from './login/gate.ts';
-import { CLEARED_COOKIE, endSession, readEpoch, tokenOf } from './login/session.ts';
+import { CLEARED_COOKIE, endSession, readEpoch, sessionCookie, tokenOf } from './login/session.ts';
 import { beginLogin, finishLogin } from './login/sign-in.ts';
 import type { BackupBindings } from './recovery/backups.ts';
 import type { CutBindings } from './recovery/cuts.ts';
@@ -239,14 +239,17 @@ export const api = new Hono<{ Bindings: Bindings }>()
     const challenge = await beginCheck(await shared.open(c.env), c.var.admin, Date.now());
     return c.json({ challenge, rpId: new URL(c.req.url).hostname, credentialIds: c.var.admin.passkeys.map((passkey) => passkey.id), userVerification: 'required', timeoutMs: ADMIN_CHALLENGE_MS } as const);
   })
-  // パスキーの確かめを、終わらせる。認証器の答えが合えば、このログインに、管理の確かめが付く（`until` まで。延びない）。
+  // パスキーの確かめを、終わらせる。認証器の答えが合えば、管理の確かめが付く（`until` まで。延びない）。付くのは、その場で作った、
+  // 新しい合言葉のログインで、クッキーを、その合言葉に替える（ログインが切れる時刻は、変えない）。
   // 合わなければ（挑戦の値が、無い・切れた・使った。答えが、合わない）、`passkey-needed`。どこで合わなかったかは、返さない。
   .post('/admin/passkey/verify', entry({ feature: 'admin', who: 'admin-login', open: 'maintenance' }), body(ASSERTION_BODY, ADMIN_BODY_BYTES), async (c) => {
     const url = new URL(c.req.url);
-    const until = await finishCheck(await shared.open(c.env), c.var.admin, c.req.valid('json'), { origin: url.origin, rpId: url.hostname }, Date.now());
+    const now = Date.now();
+    const passed = await finishCheck(await shared.open(c.env), c.var.admin, c.req.valid('json'), { origin: url.origin, rpId: url.hostname }, now);
     // 型は、うまくいった答えだけを、画面に見せる（断りは、どの道でも、同じ形）。
-    if (until === null) return refusal('passkey-needed') as never;
-    return c.json({ until });
+    if (passed === null) return refusal('passkey-needed') as never;
+    c.header('Set-Cookie', sessionCookie(passed.token, passed.expiresAt - now));
+    return c.json({ until: passed.until });
   })
   // 管理の確かめを、やめる（管理の画面を出る）。このログインの、管理の確かめを消す（ログインは、そのまま）。
   .post('/admin/leave', entry({ feature: 'admin', who: 'admin-login', open: 'maintenance' }), async (c) => {

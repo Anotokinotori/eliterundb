@@ -1,4 +1,4 @@
-import { ENTRANCE, ENTRANCE_MODES, type EntranceMode } from '@eliterundb/api-contract';
+import { ACCOUNT_HEADER, ENTRANCE, ENTRANCE_MODES, type EntranceMode } from '@eliterundb/api-contract';
 import { env as workerEnv } from 'cloudflare:test';
 import { Hono } from 'hono';
 import { afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
@@ -342,6 +342,68 @@ describe('見る順：止める切り替え → 送り元 → ログインと入
     const own = { origin: HERE, 'sec-fetch-site': 'same-origin', ...cookieOf(tokens.admitted) };
     expect((await app.request(`${HERE}/member`, { method: 'POST', headers: own }, watching().env)).status).toBe(200);
     expect((await app.request(`${HERE}/member`, { method: 'POST', headers: { origin: HERE } }, watching().env)).status).toBe(401);
+  });
+});
+
+describe('どのアカウントのつもりで送ったか（x-account）', () => {
+  test('書いてあれば、今のログインと比べ、違えば other-account（403。道は、走らない）。同じ・書いてなければ、通る。先の断り（signed-out・not-admitted）は、変わらない。ログインを読まない道では、見ない', async () => {
+    const visitors = [
+      ['nobody', {}, null],
+      ['pending', cookieOf(tokens.pending), 'acc-pending'],
+      ['admitted', cookieOf(tokens.admitted), 'acc-admitted'],
+    ] as const;
+    const seen = { pass: 0, other: 0, before: 0 };
+    for (const mode of ENTRANCE_MODES) {
+      const { app, ran } = appFor(entryFor(mode));
+      for (const who of PLAIN) {
+        for (const [at, [visitor, cookie, id]] of visitors.entries()) {
+          for (const meant of [undefined, 'acc-admitted', 'acc-pending', 'acc-Admitted', 'acc-admitted, acc-admitted', 'null', '']) {
+            const name = `${mode} ${who} ${visitor} ${meant}`;
+            ran.length = 0;
+            const { sent, points, env } = watching();
+            const res = await app.request(`${HERE}/${who}`, { headers: { ...cookie, ...(meant === undefined ? {} : { [ACCOUNT_HEADER]: meant }) } }, env);
+            const verdict = TABLE[mode][who][at] ?? P;
+            const other = who !== 'anyone' && verdict === P && meant !== undefined && meant !== id;
+            if (verdict !== P) seen.before += 1;
+            else if (other) seen.other += 1;
+            else seen.pass += 1;
+            const code = verdict !== P ? verdict : 'other-account';
+            if (verdict === P && !other) {
+              expect(res.status, name).toBe(200);
+              expect(ran, name).toHaveLength(1);
+              continue;
+            }
+            expect(await res.json(), name).toStrictEqual({ error: code });
+            expect(res.status, name).toBe(verdict === P ? 403 : STATUS[verdict]);
+            expect(ran, name).toStrictEqual([]);
+            expect(points.map((p) => [...p.blobs, ...p.doubles]), name).toStrictEqual([['refused', String(res.status), 0]]);
+            // 比べるために、共有のデータを、読み足さない（ログインの確かめの、1回だけ）。
+            expect(sent.length, name).toBe(id === null ? 0 : 1);
+          }
+        }
+      }
+    }
+    expect([seen.pass > 0, seen.other > 0, seen.before > 0]).toStrictEqual([true, true, true]);
+  });
+
+  test('見る順：止める切り替え・送り元・利用の停止のあと。続けて送られる要求の上限の、前（数えない）', async () => {
+    const { app, ran } = appFor(entryFor('approval'));
+    const meant = { ...cookieOf(tokens.admitted), [ACCOUNT_HEADER]: 'acc-pending' };
+    const answer = async (rest: EntryBindings, headers: Record<string, string>) => {
+      const res = await app.request(`${HERE}/member`, { headers }, watching(rest).env);
+      return [res.status, await res.json()];
+    };
+    const asked: unknown[] = [];
+    const LIMIT = { limit: (options: { readonly key: string }) => (asked.push(options.key), Promise.resolve({ success: false })) };
+    expect(await answer({ HALT: 'site' }, meant)).toStrictEqual([503, { error: 'maintenance' }]);
+    expect(await answer({}, { ...meant, 'sec-fetch-site': 'cross-site' })).toStrictEqual([403, { error: 'cross-origin' }]);
+    expect(await answer({ LIMIT }, meant)).toStrictEqual([403, { error: 'other-account' }]);
+    expect(asked).toStrictEqual([]);
+    expect(await answer({ LIMIT }, { ...meant, [ACCOUNT_HEADER]: 'acc-admitted' })).toStrictEqual([429, { error: 'busy' }]);
+    expect(asked).toHaveLength(1);
+    await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('d-acc-admitted', ?, NULL)`).bind(Date.now()).run();
+    expect(await answer({}, meant)).toStrictEqual([403, { error: 'suspended' }]);
+    expect(ran).toStrictEqual([]);
   });
 });
 

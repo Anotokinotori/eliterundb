@@ -4,8 +4,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vi
 import type { Bindings } from './api.ts';
 import { QUIET_WATCH } from './catalog/fake-source.ts';
 import entrypoint from './index.ts';
+import { handedToken } from './login/fake-admin.ts';
 import { type FakeAuthenticator, fakeAuthenticator } from './login/fake-authenticator.ts';
 import { type FakeDiscord, fakeDiscord } from './login/fake-discord.ts';
+import { SESSION_COOKIE } from './login/session.ts';
 import { emptyShared, forgetBackups } from './recovery/fake-backups.ts';
 import { forgetCuts, restore, type Snapshot, snapshot } from './recovery/fake-cuts.ts';
 import type { Look } from './recovery/restore.ts';
@@ -73,7 +75,9 @@ async function enterAsAdmin(gate?: string): Promise<void> {
   expect(await login('admin', gate)).toBe('signed-in');
   ids.admin = (await mine('admin')).id;
   const { challenge, rpId } = await admin<{ challenge: string; rpId: string }>('passkey/challenge');
-  await admin('passkey/verify', await key.answer({ challenge, origin: HERE, rpId }));
+  const res = await ask('admin', '/api/admin/passkey/verify', await key.answer({ challenge, origin: HERE, rpId }));
+  expect(res.status).toBe(200);
+  cookies.admin = `${SESSION_COOKIE}=${handedToken(res)}`;
 }
 /** 手順の段：サイトを止める・開ける。ヘルスの道の答えで、確かめる。 */
 async function setHalt(value: string): Promise<void> {

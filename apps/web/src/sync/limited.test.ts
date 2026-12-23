@@ -4,7 +4,7 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApiClient } from '../api/client.ts';
 import { assembleDevice, type Device } from './assemble.ts';
-import { Cloud, ERASE, FakeClock, KEEP, LINK, LIST, ONE, refusedWith, SESSION, SYNC, tick, TWO, UNLINK, type Route } from './fakes.ts';
+import { Cloud, ERASE, FakeClock, KEEP, LINK, LIST, ONE, refusedWith, SYNC, tick, TWO, UNLINK, type Route } from './fakes.ts';
 import { RUNNER_TIMING } from './runner.ts';
 
 // 続けて送られる要求の上限（DK-0096）に当たった端末の動き。端末の側は、本物の部品（assemble.ts）。サーバーは、模型の前に、上限の模型を置く
@@ -13,7 +13,7 @@ import { RUNNER_TIMING } from './runner.ts';
 const START = 1_800_000_000_000;
 const MINUTE = 60_000;
 /** サーバーが、断らないと決めた道と、数えない道（apps/server の api.ts の名乗り）。 */
-const FREE: ReadonlySet<Route> = new Set([SESSION, UNLINK, ERASE, KEEP, 'POST /api/withdrawal/request', 'POST /api/withdrawal/cancel']);
+const FREE: ReadonlySet<Route> = new Set([UNLINK, ERASE, KEEP, 'POST /api/withdrawal/request', 'POST /api/withdrawal/cancel']);
 
 interface Sent {
   readonly at: number;
@@ -118,7 +118,7 @@ describe('続けて送られる要求の上限に当たった端末（DK-0096）
     const { clock, cloud, sent, tab, advance } = bench(3);
     const { device, frame, page } = tab();
     const ids = await write(device, 170);
-    expect(await device.sync.connect()).toEqual({ type: 'linked' });
+    expect(await device.sync.connect(ONE.id)).toEqual({ type: 'linked' });
     await advance();
     // つなぐ・同期・同期、で、3つ。次が、断られる。
     expect(sent.map((one) => one.refused)).toEqual([false, false, false, true]);
@@ -143,7 +143,7 @@ describe('続けて送られる要求の上限に当たった端末（DK-0096）
 
     const second = tab().device;
     await advance(MINUTE);
-    expect(await second.sync.connect()).toEqual({ type: 'linked' });
+    expect(await second.sync.connect(ONE.id)).toEqual({ type: 'linked' });
     for (let minutes = 0; minutes < 20 && (await idsOf(second)).length < ids.length; minutes++) await advance(MINUTE);
     expect(await idsOf(second)).toEqual(ids);
     expect(clock.odd).toEqual([]);
@@ -153,7 +153,7 @@ describe('続けて送られる要求の上限に当たった端末（DK-0096）
     for (const ahead of [0, 3 * 24 * 60 * MINUTE, -3 * 24 * 60 * MINUTE]) {
       const { cloud, sent, lose, tab, advance } = bench(2, ahead);
       const { device } = tab();
-      expect(await device.sync.connect()).toEqual({ type: 'linked' });
+      expect(await device.sync.connect(ONE.id)).toEqual({ type: 'linked' });
       await advance();
       expect(device.sync.status().sync).toMatchObject({ state: 'ready' });
       await advance(MINUTE);
@@ -168,7 +168,7 @@ describe('続けて送られる要求の上限に当たった端末（DK-0096）
       expect(device.sync.status().sync).toMatchObject({ state: 'retrying', why: 'offline' });
       // ほかの端末の分で、上限に当たる（この人の、別の端末が、同じ数を使う）。
       const other = tab().device;
-      expect(await other.sync.connect()).toEqual({ type: 'linked' });
+      expect(await other.sync.connect(ONE.id)).toEqual({ type: 'linked' });
       await advance(2 * RUNNER_TIMING.retryFirstMs);
       expect(sent.some((one) => one.refused), String(ahead)).toBe(true);
       expect(device.sync.status().sync).toMatchObject({ state: 'retrying', why: 'busy' });
@@ -189,12 +189,12 @@ describe('続けて送られる要求の上限に当たった端末（DK-0096）
     const three = [tab().device, tab().device, tab().device];
     const ids = (await Promise.all(three.map((device) => write(device, 60)))).flat().sort();
     for (const device of three) {
-      let answer = await device.sync.connect();
+      let answer = await device.sync.connect(ONE.id);
       // つなぐのも、断られうる（待つ時間を、画面に返す）。その時間のあとに、また選べば、つながる。
       while (answer.type === 'busy') {
         expect(answer).toEqual({ type: 'busy', retryAfterMs: MINUTE });
         await advance(MINUTE);
-        answer = await device.sync.connect();
+        answer = await device.sync.connect(ONE.id);
       }
       expect(answer).toEqual({ type: 'linked' });
     }
@@ -215,7 +215,7 @@ describe('続けて送られる要求の上限に当たった端末（DK-0096）
     const { cloud, sent, tab, advance } = bench(2);
     const first = tab();
     const ids = await write(first.device, 80);
-    expect(await first.device.sync.connect()).toEqual({ type: 'linked' });
+    expect(await first.device.sync.connect(ONE.id)).toEqual({ type: 'linked' });
     await advance();
     expect(sent.filter((one) => one.refused)).toHaveLength(1);
     const before = sent.length;
@@ -236,26 +236,26 @@ describe('続けて送られる要求の上限に当たった端末（DK-0096）
   it('同期が断られているあいだも、つないだ端末の一覧を読んで、ほかの端末を外せる。写しを消す予約も、置いて、取り消せる。ほかの人は、断られない', async () => {
     const { cloud, sent, tab, advance } = bench(5);
     const [loud, mine] = [tab().device, tab().device];
-    expect(await loud.sync.connect()).toEqual({ type: 'linked' });
+    expect(await loud.sync.connect(ONE.id)).toEqual({ type: 'linked' });
     await advance();
-    expect(await mine.sync.connect()).toEqual({ type: 'linked' });
+    expect(await mine.sync.connect(ONE.id)).toEqual({ type: 'linked' });
     await advance();
     // ほかの端末が、送り続けて、この人の分を、使い切る。
     await write(loud, 200);
     await advance(RUNNER_TIMING.pokeDelayMs);
     expect(sent.at(-1)).toMatchObject({ route: SYNC, refused: true });
     const count = sent.length;
-    const listed = await mine.sync.devices();
+    const listed = await mine.sync.devices(ONE.id);
     if (listed.type !== 'listed') throw new Error(listed.type);
     const other = listed.devices.find((one) => !one.here);
-    expect(await mine.sync.remove(other?.device ?? '')).toEqual({ type: 'removed', was: true });
-    expect(await mine.sync.eraseCopy()).toMatchObject({ type: 'erasing' });
-    expect(await mine.sync.keepCopy()).toEqual({ type: 'kept', was: true });
+    expect(await mine.sync.remove(ONE.id, other?.device ?? '')).toEqual({ type: 'removed', was: true });
+    expect(await mine.sync.eraseCopy(ONE.id)).toMatchObject({ type: 'erasing' });
+    expect(await mine.sync.keepCopy(ONE.id)).toEqual({ type: 'kept', was: true });
     // 数えられたのは、一覧だけ（同期とは、別の数）。
     expect(sent.slice(count).map((one) => [one.route, one.refused]).filter(([route]) => route !== SYNC)).toEqual([[LIST, false]]);
     cloud.who = TWO;
     const stranger = tab().device;
-    expect(await stranger.sync.connect()).toEqual({ type: 'linked' });
+    expect(await stranger.sync.connect(TWO.id)).toEqual({ type: 'linked' });
     await advance();
     expect(stranger.sync.status().sync).toMatchObject({ state: 'ready' });
     expect(cloud.routes().filter((route) => route === LINK)).toHaveLength(3);

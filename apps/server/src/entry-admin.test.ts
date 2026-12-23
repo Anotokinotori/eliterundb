@@ -1,4 +1,4 @@
-import { ENTRANCE_MODES } from '@eliterundb/api-contract';
+import { ACCOUNT_HEADER, ENTRANCE_MODES } from '@eliterundb/api-contract';
 import { env as workerEnv } from 'cloudflare:test';
 import { Hono } from 'hono';
 import { afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
@@ -221,6 +221,23 @@ describe('管理の道の相手（admin-login・admin）ごとの、入口の答
     const bare = await app.request(`${HERE}/admin`, { method: 'POST', headers: { cookie: `${SESSION_COOKIE}=${tokens.checked}` } }, watching().env);
     expect(await bare.json()).toStrictEqual({ error: 'cross-origin' });
     expect((await app.request(`${HERE}/admin`, { headers: { cookie: `${SESSION_COOKIE}=${tokens.checked}` } }, watching().env)).status).toBe(200);
+  });
+
+  test('どのアカウントのつもりかが書いてあれば、管理の道でも、今のログインと比べる（違えば other-account。道は、走らない）。立場の断りが、先', async () => {
+    const { app, ran } = appFor(entry);
+    const ask = async (who: string, token: string, meant: string) => {
+      const { env, points } = watching();
+      const res = await app.request(`${HERE}/${who}`, { method: 'POST', headers: { ...as(token), [ACCOUNT_HEADER]: meant } }, env);
+      return [res.status, await res.json(), points.map((p) => p.blobs)];
+    };
+    for (const who of ['admin-login', 'admin']) {
+      expect(await ask(who, tokens.checked, 'acc-admitted'), who).toStrictEqual([403, { error: 'other-account' }, [['refused', '403']]]);
+      expect(ran, who).toStrictEqual([]);
+      expect(await ask(who, tokens.checked, 'acc-admin'), who).toStrictEqual([200, { who }, [['ok', '200']]]);
+      expect(ran.splice(0), who).toHaveLength(1);
+    }
+    expect(await ask('admin', tokens.login, 'acc-admitted')).toStrictEqual([403, { error: 'passkey-needed' }, [['refused', '403']]]);
+    expect(await ask('admin', tokens.admitted, 'acc-admin')).toStrictEqual([403, { error: 'not-admin' }, [['refused', '403']]]);
   });
 
   test('共有のデータが読めないときは、落ちたときの断り（通さない。not-admin とも、signed-out とも、答えない）', async () => {
