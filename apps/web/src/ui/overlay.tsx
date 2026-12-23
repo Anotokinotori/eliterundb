@@ -1,4 +1,4 @@
-// 重ねて開く入れ物の、共通の骨（DK-0096）。画面からは使わない（使うのは、Drawer・DrawerLayer・BottomSheet・Modal）。
+// 重ねて開く入れ物の、共通の骨（DK-0097）。画面からは使わない（使うのは、Drawer・DrawerLayer・BottomSheet・Modal）。
 import { Dialog } from '@base-ui/react/dialog';
 import { createContext, type ReactNode, useLayoutEffect, useRef } from 'react';
 import { Button } from './button.tsx';

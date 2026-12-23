@@ -7,7 +7,7 @@ export type BottomSheetProps = OverlayProps &
     closeWord?: string;
   };
 
-/** 下から出る入れ物（UI-DEC-0011@r2・0052。DK-0096）。1つずつ替わる中身には、contentKey を渡す。 */
+/** 下から出る入れ物（UI-DEC-0011@r2・0052。DK-0097）。1つずつ替わる中身には、contentKey を渡す。 */
 export function BottomSheet(props: BottomSheetProps) {
   return <PageOverlay {...props} className={styles.bottom} backdrop={styles.blur} />;
 }
