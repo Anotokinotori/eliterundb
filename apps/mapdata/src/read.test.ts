@@ -2,7 +2,7 @@ import type { MapEnemies, MapFloors, MapWarps } from '@eliterundb/domain';
 import { describe, expect, test } from 'vitest';
 import { answerOf, fakeMap, type FakeMap, type FakePoint, NOISE, pictureUrl, untagged, versionOf } from './fake-official.ts';
 import { PartError } from './official.ts';
-import { compareEnemies, compareFloors, compareWarps, type EnemyClass, POINT_LABELS, readEnemies, readEnemyClasses, readFloors, readMaps, readSheet, readWarps } from './read.ts';
+import { compareDrawn, compareEnemies, compareFloors, compareWarps, type EnemyClass, POINT_LABELS, readEnemies, readEnemyClasses, readFloors, readMaps, readSheet, readWarps } from './read.ts';
 
 // 公式の地図のデータの、読み方と、前の版との比べ（DK-0110〜DK-0112・DK-0114）。答えは、作り物。
 
@@ -79,7 +79,9 @@ describe('ワープ', () => {
     const { warps } = fakeMap();
     expect(compare(before, before)).toStrictEqual({ lost: [], moved: [] });
     expect(compare(before, warpsOf({ warps: warps.slice(2) }))).toStrictEqual({ lost: ['3', '12'], moved: [] });
-    expect(compare(before, warpsOf({ warps: warps.map((warp, i) => ({ ...warp, x: warp.x - (i === 0 ? 51 : 49) })) }))).toStrictEqual({ lost: [], moved: ['3'] });
+    expect(compare(before, warpsOf({ warps: warps.map((warp, i) => ({ ...warp, x: warp.x - ([51, 49][i] ?? 0) })) }))).toStrictEqual({ lost: [], moved: ['3'] });
+    // 座標の決め方が変わって、全部が、少しだけ、同じ向きに動いた。
+    for (const shift of [0.1, 49]) expect(() => compare(before, warpsOf({ warps: warps.map((warp) => ({ ...warp, y: warp.y + shift })) })), `${shift}`).toThrow('場所が、変わりすぎ');
     expect(() => compare(before, warpsOf({ warps: warps.slice(3) }))).toThrow('消えすぎ');
     expect(() => compare(before, warpsOf({ warps: warps.map((warp) => ({ ...warp, id: warp.id + 5000 })) }))).toThrow('消えすぎ');
     expect(() => compare(before, warpsOf({ warps: warps.map((warp) => ({ ...warp, y: warp.y + 51 })) }))).toThrow('動きすぎ');
@@ -104,7 +106,7 @@ describe('ワープ', () => {
     /** 10 のワープ。はじめの `count` 個だけ、`over` にする。 */
     const ten = (count = 0, over: Partial<FakePoint> = {}, map: Partial<FakeMap> = {}) => warpsOf({ ...map, warps: Array.from({ length: 10 }, (_, i) => ({ id: i + 1, label: 3, x: i, y: 10, sign: 1, floor: 372, ...(i < count ? over : {}) })) });
     const before = ten();
-    for (const [over, some, field] of [[{ sign: 0 }, 2, '深さが、消えすぎ'], [{ floor: 0 }, 2, '階が、消えすぎ'], [{ sign: 2 }, 3, '深さが、変わりすぎ'], [{ floor: 373 }, 3, '階が、変わりすぎ']] as const) {
+    for (const [over, some, field] of [[{ sign: 0 }, 2, '深さが、消えすぎ'], [{ floor: 0 }, 2, '階が、消えすぎ'], [{ sign: 2 }, 3, '深さが、変わりすぎ'], [{ floor: 373 }, 3, '階が、変わりすぎ'], [{ x: 40 }, 3, '場所が、変わりすぎ']] as const) {
       compare(before, ten(some, over));
       expect(() => compare(before, ten(some + 1, over)), field).toThrow(field);
     }
@@ -122,6 +124,17 @@ describe('ワープ', () => {
     // 階そのものが、公式から消えたなら、指していたワープの階が無くなるのは、当たり前。
     expect(compare(before, ten(10, { floor: 0 }), new Set(['373']))).toStrictEqual({ lost: [], moved: [] });
   });
+});
+
+test('絵を、前の版と：3割より多くが、ほかの絵になったか、5% より多くが無くなったら、投げる。前に無かったものが付くのは、数えない', () => {
+  /** 10 の絵。はじめの `count` 個だけ、`path` にする。 */
+  const ten = (count = 0, path: string | null = null) => new Map<string, string | null>(Array.from({ length: 10 }, (_, i) => [`${i}`, i < count ? path : `/pictures/${i}.webp`]));
+  compareDrawn('階', ten(), ten(3, '/pictures/other.webp'));
+  expect(() => compareDrawn('階', ten(), ten(4, '/pictures/other.webp'))).toThrow('階の絵が、変わりすぎている（10 のうち 4）');
+  compareDrawn('階', ten(), ten(2));
+  expect(() => compareDrawn('階', ten(), ten(3))).toThrow('階の絵が、消えすぎている（10 のうち 3）');
+  compareDrawn('階', ten(10), ten());
+  compareDrawn('階', new Map(), ten());
 });
 
 describe('階を、前の版と', () => {

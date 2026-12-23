@@ -48,6 +48,7 @@ function world() {
   const get: MakeOptions['get'] = async (url, init) => {
     asked.push(url);
     state.before(url);
+    expect(init.redirect).toBe('error');
     const at = new URL(url);
     if (at.origin === SITE) {
       expect(at.pathname).toBe('/api/map/kinds');
@@ -103,12 +104,15 @@ async function settled(more: readonly string[] | string = [], over: Partial<Fake
   made.publish(out);
   return made;
 }
+/** 絵のある階だけのまとまり（絵の名前ごとに、1つ）。 */
+const floorsAt = (names: readonly string[]): FakeMap['groups'] => [{ id: 248, floors: names.map((name, i) => ({ id: 372 + i, name: `試験の駅_B${i}`, short: `B${i}`, url: pictureUrl(name), box: [-10, -20, 40, 30] })) }];
 const tilePaths = (paths: readonly string[], id = '2') => paths.filter((path) => path.startsWith(`/tiles/${id}-`));
 
 describe('はじめて載せる', () => {
   test('一覧と、一覧が指すものと、道具の記録と、ヘッダーの設定だけが、出来る。続けて走らせると、することが無い', async () => {
-    const { run, publish, entry, textOf, images, slept, state } = world();
+    const { run, publish, entry, textOf, images, slept, state, said } = world();
     const { files, out, work, ...result } = await run({ first: true });
+    expect(said.join()).not.toContain('道具の記録');
     expect(result).toStrictEqual({ state: 'changed', made: ['tiles-2', 'floors-2', 'warps-2', 'enemies-2'], added: ['2'], gone: [], failed: [], dropped: [] });
     // タイル5枚・階の絵1枚・敵の絵2枚を、間をあけて。
     expect([images(), slept.filter((ms) => ms === 100).length]).toStrictEqual([8, 8]);
@@ -252,9 +256,10 @@ describe('週ごとの載せ直し', () => {
   });
 
   test('絵の場所が変わって、前の絵が、置き場所から落ちたあとに、もとの場所へ戻っても、取り直して、載せる', async () => {
-    const { change, run, publish, images } = await settled();
+    const groups = (name: string) => floorsAt([name, 'floor-374', 'floor-375']);
+    const { change, run, publish, images } = await settled([], { groups: groups('floor-372') });
     for (const name of ['floor-401', 'floor-402', 'floor-372']) {
-      change({ groups: fakeMap().groups.map((group) => ({ ...group, floors: group.floors.map((floor) => (floor.url === '' ? floor : { ...floor, url: pictureUrl(name) })) })) });
+      change({ groups: groups(name) });
       const { state, made, failed, out } = await run();
       expect([state, made, failed, images()], name).toStrictEqual(['changed', ['floors-2'], [], 1]);
       publish(out);
@@ -422,7 +427,7 @@ describe('公式が、おかしいとき：その部品だけ、前のまま', (
   });
 
   test('隠している種類の、公式の区分が外れたら、隠したまま、知らせる。見た区分は、道具の記録に残る。管理者の分類か、人の取り直しで、知らせなくなる', async () => {
-    const { state, change, run, publish, textOf } = await settled();
+    const { state, change, run, publish, said, textOf } = await settled();
     const { enemies } = fakeMap();
     const known = () => (JSON.parse(textOf('/make.json')) as { classes: object }).classes;
     expect(known()).toStrictEqual({ 149: 'elite', 55: 'normal', 700: 'boss' });
@@ -437,6 +442,7 @@ describe('公式が、おかしいとき：その部品だけ、前のまま', (
     expect((await run()).state).toBe('same');
     change({ enemies: untagged(more, 56) });
     for (let week = 0; week < 2; week++) expect(await run()).toMatchObject({ state: 'same', failed: [], dropped: ['56'] });
+    expect(said.join()).not.toContain('前の区分を忘れて');
     // ほかの印は、進む。
     change({ enemies: [...untagged(more, 56), { id: 8000, label: 878, x: 1, y: 2 }] });
     const next = await run();
@@ -448,6 +454,7 @@ describe('公式が、おかしいとき：その部品だけ、前のまま', (
     state.kinds = {};
     const taken = await run({ again: ['enemies'] });
     expect(taken).toMatchObject({ made: ['enemies-2'], failed: [], dropped: [] });
+    expect(said.join('\n')).toMatch(/前の区分を忘れて、区分の無い種類として出すもの：56（前は normal）。/);
     publish(taken.out);
     expect(known()).toStrictEqual({ 149: 'elite', 55: 'normal', 700: 'boss' });
     expect(await run()).toMatchObject({ state: 'same', dropped: [] });
@@ -471,6 +478,26 @@ describe('公式が、おかしいとき：その部品だけ、前のまま', (
   test('敵の印：減った・区分が読めない。地図とワープは、進む', async () => {
     expect((await broken(({ change }) => change({ enemies: fakeMap().enemies.slice(6) })))[0]).toMatch(/^enemies：前にあった敵の印が、消えすぎ/);
     expect((await broken(only('label/tree', () => ({ retcode: 0, data: { tree: [] } }))))[0]).toBe('enemies：敵の区分の、読み方が、変わった');
+  });
+
+  test('階の絵か、敵の絵が、まとめて、ほかの絵に替わったら、前のまま。公式が直れば、同じ所で走らせても、直る。場所だけが替わって、絵が同じなら、通す', async () => {
+    const { state, change, run, images } = await settled([], { groups: floorsAt(['floor-372', 'floor-373', 'floor-374']) });
+    const work = folder();
+    // 作り物の絵は、番号を 200 で割った余りで、色が決まる（1000 を足しても、同じ絵）。
+    change({ groups: floorsAt(['floor-1372', 'floor-1373', 'floor-1374']) });
+    const other = { floor: new Uint8Array(await drawPicture(100, 100, 7)), kind: new Uint8Array(await drawPicture(200, 200, 7)) };
+    let odd = true;
+    state.official = (url) => {
+      if (odd && url.pathname.endsWith('.png')) return new Response(url.pathname.includes('floor') ? other.floor : other.kind);
+      if (!url.pathname.endsWith('point/list') || url.searchParams.get('label_ids') !== '50') return null;
+      const data = answerOf(state.maps, 'v3/map/point/list', url.searchParams) as { label_list: { icon: string }[] };
+      return Response.json({ retcode: 0, data: { ...data, label_list: data.label_list.map((row) => ({ ...row, icon: row.icon.replace('kind-', 'kind-1') })) } });
+    };
+    const swapped = await run({ work });
+    expect([swapped.state, swapped.failed]).toStrictEqual(['same', ['floors-2：階の絵が、変わりすぎている（3 のうち 3）', 'enemies：敵の種類の絵が、変わりすぎている（2 のうち 2）']]);
+    odd = false;
+    const mended = await run({ work });
+    expect([mended.state, mended.failed, images()]).toStrictEqual(['same', [], 5]);
   });
 
   test('階の絵が取れなければ、階は、前のまま。敵の絵が取れなければ、絵の無いまま出して、次の回に、また取る', async () => {
@@ -618,6 +645,15 @@ test('作り方の番号が変わったら（道具の記録が、前の番号�
   expect([(await run()).state, images()]).toStrictEqual(['same', 0]);
 });
 
+test('作り方の番号が変わった回は、直した絵が、どれも変わるので、入れ替わったとは見ない', async () => {
+  const { state, run } = await settled();
+  const record = JSON.parse(new TextDecoder().decode(state.live.get('/make.json'))) as { form: number };
+  state.live.set('/make.json', new TextEncoder().encode(JSON.stringify({ ...record, form: record.form - 1 })));
+  const other = { floor: new Uint8Array(await drawPicture(100, 100, 7)), kind: new Uint8Array(await drawPicture(200, 200, 7)) };
+  state.official = (url) => (url.pathname.endsWith('.png') ? new Response(url.pathname.includes('floor') ? other.floor : other.kind) : null);
+  expect(await run()).toMatchObject({ state: 'changed', made: ['floors-2', 'enemies-2'], failed: [] });
+});
+
 test('公式の版だけが上がって、絵が同じなら、1度だけ載せ直す（毎週、取り直さない）', async () => {
   const { change, run, publish, images } = await settled();
   change({ version: versionOf(2) });
@@ -635,11 +671,26 @@ test('サイトの答えた分類が、敵の印に効く（普通と決めた�
   expect([made, mapEnemiesSchema.parse(JSON.parse(textOf(entry()?.enemies ?? ''))).kinds.map(({ id }) => id)]).toStrictEqual([['enemies-2'], ['149']]);
 });
 
-test('道具の記録が読めなければ、全部を取り直して、直る', async () => {
-  const { state, run, publish, images } = await settled();
-  state.live.set('/make.json', new TextEncoder().encode('{}'));
-  const { state: answer, made, out } = await run();
-  expect([answer, made, images()]).toStrictEqual(['changed', [], 8]);
-  publish(out);
-  expect([(await run()).state, images()]).toStrictEqual(['same', 0]);
+test('道具の記録が読めなければ、全部を取り直して、直る。敵の種類の、前の区分が分からないことを、言う', async () => {
+  const { state, run, publish, images, said } = await settled();
+  const unknown = '前の回までの、敵の種類の区分が分からない';
+  for (const lost of ['{}', null]) {
+    if (lost === null) state.live.delete('/make.json');
+    else state.live.set('/make.json', new TextEncoder().encode(lost));
+    const { state: answer, made, out } = await run();
+    expect([answer, made, images()]).toStrictEqual(['changed', [], 8]);
+    expect(said.join()).toContain(unknown);
+    publish(out);
+    expect([(await run()).state, images()]).toStrictEqual(['same', 0]);
+    expect(said.join()).not.toContain(unknown);
+  }
+});
+
+test('道具の記録の、ほかの欄だけが読めないときは、敵の種類の、前の区分を、忘れない', async () => {
+  const { state, change, run, textOf, said } = await settled();
+  const { before: _, ...rest } = JSON.parse(textOf('/make.json')) as { before: unknown };
+  state.live.set('/make.json', new TextEncoder().encode(JSON.stringify(rest)));
+  change({ enemies: [...untagged(fakeMap().enemies, 55), { id: 1, label: 56, x: 0, y: 0, type: 47 }] });
+  expect(await run()).toMatchObject({ failed: [], dropped: ['55'] });
+  expect(said.join()).not.toContain('道具の記録が、読めません');
 });

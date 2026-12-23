@@ -17,7 +17,7 @@ import { DeviceStore } from '../store/sync-store.ts';
 import { CatalogShelf } from './catalog.ts';
 import { DeviceSync, channelLinkBell } from './device-sync.ts';
 import { Maps, type MapsOptions } from './maps.ts';
-import { Materials, type MaterialsOptions } from './materials.ts';
+import { Materials, type Memory } from './materials.ts';
 import { Pictures } from './pictures.ts';
 import { SyncRunner, channelBell, systemClock, webLocksHold, type Clock } from './runner.ts';
 import { httpTransport } from './transport.ts';
@@ -42,13 +42,13 @@ export interface AssembleOptions extends Pick<LocalDbOptions, 'indexedDB' | 'IDB
   /** 開いているサイトの、ホストの名前（画像と地図の置き場所の住所が、ここから決まる）。 */
   readonly hostname?: string;
   /** 画像と地図の配信を止めていることの、覚える所（localStorage）。null なら、覚えない。 */
-  readonly memory?: MaterialsOptions['memory'];
+  readonly memory?: Memory;
   /** 地図の置き場所との通信。 */
   readonly mapFetch?: MapsOptions['fetch'];
 }
 
 /** 覚える所。ブラウザが、使わせないとき（触れただけで投げるものがある）は、null。 */
-function browserMemory(): MaterialsOptions['memory'] {
+function browserMemory(): Memory {
   try {
     return globalThis.localStorage ?? null;
   } catch {
@@ -110,9 +110,10 @@ export function assembleDevice(options: AssembleOptions = {}): Device {
   const catalog = new CatalogShelf({ db, client, clock });
   const visible = (): boolean => page.visibilityState !== 'hidden';
   const hostname = options.hostname ?? globalThis.location?.hostname ?? '';
-  const materials = new Materials({ client, clock, visible, memory: options.memory === undefined ? browserMemory() : options.memory });
+  const memory = options.memory === undefined ? browserMemory() : options.memory;
+  const materials = new Materials({ client, clock, visible, memory });
   const pictures = new Pictures({ catalog, materials, hostname });
-  const maps = new Maps({ materials, clock, hostname, ...(options.mapFetch === undefined ? {} : { fetch: options.mapFetch }) });
+  const maps = new Maps({ materials, clock, memory, hostname, ...(options.mapFetch === undefined ? {} : { fetch: options.mapFetch }) });
   const online = (): void => {
     sync.wake();
     void catalog.wake();

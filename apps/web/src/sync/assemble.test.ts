@@ -218,7 +218,7 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     await device.maps.open();
     expect([mapAsked[0], device.maps.shown().state]).toEqual(['https://mapdata.some-name.workers.dev/maps.json', 'offline']);
     await device.materials.open();
-    expect([asked, srcOf(device), device.maps.shown().state, kept.size, cloud.calls]).toEqual([1, '', 'stopped', 2, []]);
+    expect([asked, srcOf(device), device.maps.shown().state, [...kept.keys()].sort(), cloud.calls]).toEqual([1, '', 'stopped', ['eliterundb:map', 'eliterundb:map-list', 'eliterundb:pictures'], []]);
     // 裏に回っているあいだは、聞かない（渡した画面で見る）。
     page.visibilityState = 'hidden';
     await advance(DAY);

@@ -15,19 +15,29 @@ export const MATERIALS_GAP_MS = 60_000;
 /** 1回の通信の、時間の上限。 */
 export const MATERIALS_TIMEOUT_MS = 10_000;
 
+/** 覚える所（localStorage）。ブラウザが使わせなければ、null。 */
+export type Memory = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
+
+/** 端末に覚える、1語。覚えられなくても（使わせない・いっぱい）、投げない。 */
+export function noteIn(memory: Memory, name: string, word: string): { readonly on: () => boolean; readonly set: (on: boolean) => void } {
+  const quiet = <T>(work: () => T): T | undefined => {
+    try {
+      return work();
+    } catch {
+      return undefined;
+    }
+  };
+  return { on: () => quiet(() => memory?.getItem(name)) === word, set: (on) => quiet(() => (on ? memory?.setItem(name, word) : memory?.removeItem(name))) };
+}
+
 /** 別の置き場所が配るもの。止める切り替え（`HALT`）の、機能の名前と同じ。 */
 const MATERIALS = ['pictures', 'map'] as const;
 export type Material = (typeof MATERIALS)[number];
 
-/** 覚えの名前と値（止めているあいだだけ、ある）。 */
-export const materialMemory = (material: Material): string => `eliterundb:${material}`;
-const STOPPED = 'stopped';
-
 export interface MaterialsOptions {
   readonly client: ApiClient;
   readonly clock: Clock;
-  /** 覚える所（localStorage）。使えなければ、null。 */
-  readonly memory: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
+  readonly memory: Memory;
   /** 画面に出ているか。 */
   readonly visible: () => boolean;
 }
@@ -45,7 +55,7 @@ export class Materials {
 
   constructor(options: MaterialsOptions) {
     this.#options = options;
-    this.#on = { pictures: !this.#remembered('pictures'), map: !this.#remembered('map') };
+    this.#on = { pictures: !this.#note('pictures').on(), map: !this.#note('map').on() };
   }
 
   /** 今、出してよいか。 */
@@ -106,12 +116,7 @@ export class Materials {
     if (changed.length === 0) return;
     for (const material of changed) {
       this.#on[material] = !this.#on[material];
-      try {
-        if (this.#on[material]) this.#options.memory?.removeItem(materialMemory(material));
-        else this.#options.memory?.setItem(materialMemory(material), STOPPED);
-      } catch {
-        // 覚えられなくても、このタブでは、効く。
-      }
+      this.#note(material).set(!this.#on[material]);
     }
     for (const heard of this.#heard) {
       // 聞き手の誤りで、ほかの聞き手を、止めない。
@@ -123,11 +128,7 @@ export class Materials {
     }
   }
 
-  #remembered(material: Material): boolean {
-    try {
-      return this.#options.memory?.getItem(materialMemory(material)) === STOPPED;
-    } catch {
-      return false;
-    }
+  #note(material: Material): ReturnType<typeof noteIn> {
+    return noteIn(this.#options.memory, `eliterundb:${material}`, 'stopped');
   }
 }

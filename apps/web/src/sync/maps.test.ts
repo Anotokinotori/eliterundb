@@ -1,7 +1,7 @@
 import { type MapEntry, mapCellAt, type MapTiles } from '@eliterundb/domain';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakeClock, tick } from './fakes.ts';
-import { type MapGot, Maps, MAPS_GAP_MS, MAPS_STALE_MS, MAPS_TIMEOUT_MS } from './maps.ts';
+import { type MapGot, Maps, MAPS_GAP_MS, type MapsOptions, MAPS_STALE_MS, MAPS_TIMEOUT_MS } from './maps.ts';
 
 // 地図の絵とデータの、画面の側（DK-0113・DK-0115）。置き場所・時計・止めているかは、にせもの。
 
@@ -23,6 +23,12 @@ function bench({ hostname = 'www.some-name.workers.dev' } = {}) {
   /** ブラウザの控え（一覧だけ）。 */
   const kept = { index: null as string | null };
   const switches = { on: true, heard: new Set<() => void>() };
+  /** 端末の覚え。`broken` なら、触るたびに投げる（使わせないブラウザ）。 */
+  const memory = { kept: new Map<string, string>(), broken: false };
+  const touch = <T>(work: () => T): T => {
+    if (memory.broken) throw new DOMException('denied', 'SecurityError');
+    return work();
+  };
   const publish = (...maps: MapEntry[]): void => {
     store.set('/maps.json', () => Response.json({ maps }));
     for (const { floors, warps, enemies } of maps) {
@@ -31,9 +37,14 @@ function bench({ hostname = 'www.some-name.workers.dev' } = {}) {
       if (enemies !== null) store.set(enemies, () => Response.json(ENEMIES));
     }
   };
-  const maps = new Maps({
+  const options: MapsOptions = {
     clock,
     hostname,
+    memory: {
+      getItem: (name) => touch(() => memory.kept.get(name) ?? null),
+      setItem: (name, value) => touch(() => void memory.kept.set(name, value)),
+      removeItem: (name) => touch(() => void memory.kept.delete(name)),
+    },
     materials: {
       on: () => switches.on,
       subscribe: (heard) => {
@@ -51,13 +62,16 @@ function bench({ hostname = 'www.some-name.workers.dev' } = {}) {
       if (network.down) throw new TypeError('Failed to fetch');
       return (store.get(pathname) ?? (() => new Response(null, { status: 404 })))();
     },
-  });
+  };
+  /** 同じ端末で、もう1つ開いた画面。 */
+  const tab = (over: Partial<MapsOptions> = {}) => new Maps({ ...options, ...over });
+  const maps = tab();
   const turn = (on: boolean): void => {
     switches.on = on;
     for (const heard of switches.heard) heard();
   };
   const paths = () => asked.splice(0).map(({ path, cache }) => (cache === 'default' ? path : `${path} ${cache}`));
-  return { clock, asked, store, network, kept, publish, maps, turn, paths };
+  return { clock, asked, store, network, kept, memory, publish, maps, tab, turn, paths };
 }
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 10; i++) await tick();
@@ -220,13 +234,39 @@ describe('絵', () => {
     };
     await wait(START + MAPS_GAP_MS);
     expect([paths(), heard.mock.calls.length, clock.planned()]).toStrictEqual([['/maps.json'], 2, []]);
-    // まだ無ければ、また、間をあけて。
+    // まだ無ければ、また、前の2倍の間をあけて。
     expect(await bytes(await maps.picture(PATH))).toBe('missing');
     store.set(PATH, () => new Response('picture'));
     paths();
-    await wait(START + 2 * MAPS_GAP_MS);
+    await wait(START + 3 * MAPS_GAP_MS);
     expect([paths(), heard.mock.calls.length]).toStrictEqual([['/maps.json'], 3]);
     expect([await bytes(await maps.picture(PATH)), clock.planned()]).toStrictEqual(['picture', []]);
+  });
+
+  it('無いままなら、一覧を取り直す間を、2倍ずつあける（1時間まで）。一覧が変われば、はじめの間に戻す', async () => {
+    const { clock, maps, publish } = bench();
+    publish(entryOf('2'));
+    await maps.open();
+    let at = START;
+    /** 会って、待って、取り直す。返すのは、前からあけた間（分）。 */
+    const next = async (): Promise<number> => {
+      await maps.picture(PATH);
+      const [when = 0, ...more] = clock.planned();
+      expect(more).toStrictEqual([]);
+      const gap = when - at;
+      at = when;
+      clock.set(at);
+      clock.due(at)?.run();
+      await settle();
+      return gap / 60_000;
+    };
+    const gaps: number[] = [];
+    for (let i = 0; i < 8; i++) gaps.push(await next());
+    expect(gaps).toStrictEqual([1, 2, 4, 8, 16, 32, 60, 60]);
+    // はじめの間が過ぎていても、いまの間があくまで、待つ。
+    clock.set(at + MAPS_GAP_MS);
+    publish(entryOf('9'));
+    expect([await next(), await next(), await next()]).toStrictEqual([60, 1, 2]);
   });
 
   it('待っているあいだに止まったら、取り直さない。戻ったあとに会っても、また取り直す', async () => {
@@ -352,6 +392,86 @@ describe('まとめて止める', () => {
     paths();
     await maps.wake();
     expect([paths(), maps.shown().state, kept.index]).toStrictEqual([['/maps.json'], 'ready', null]);
+  });
+
+  it('戻ったあとも、新しい一覧が届くまでは、控えのもの（一覧も絵も、直す前のものかもしれない）を、出さない。開いたままの画面でも、開き直した画面でも', async () => {
+    const { maps, network, kept, memory, publish, tab, turn, paths } = bench();
+    const old = entryOf('2');
+    publish(old);
+    kept.index = JSON.stringify({ maps: [old] });
+    await maps.open();
+    expect(memory.kept.size).toBe(0);
+    turn(false);
+    network.down = true;
+    turn(true);
+    await settle();
+    paths();
+    const again = tab();
+    for (const one of [maps, again]) {
+      await one.open();
+      expect([paths(), one.shown()]).toStrictEqual([['/maps.json'], { state: 'offline' }]);
+      // 前の一覧の道で引いても、同じ。頼みもしない。
+      expect([await one.picture('/pictures/x.webp'), await one.warps(old), paths()]).toStrictEqual([{ type: 'offline' }, { type: 'offline' }, []]);
+    }
+    const fixed = entryOf('9');
+    publish(fixed);
+    network.down = false;
+    for (const one of [maps, again]) {
+      await one.wake();
+      expect([one.shown(), await one.warps(fixed), memory.kept.size]).toStrictEqual([{ state: 'ready', maps: [fixed] }, { type: 'ok', value: WARPS }, 0]);
+    }
+    // 届いたあとは、また、控えから。
+    kept.index = JSON.stringify({ maps: [fixed] });
+    network.down = true;
+    const later = tab();
+    await later.open();
+    expect(later.shown()).toStrictEqual({ state: 'ready', maps: [fixed] });
+  });
+
+  it('止まっているのを知らないタブが、前の一覧を取っても、端末の覚えは、消えない', async () => {
+    const { network, kept, publish, tab, turn } = bench();
+    const old = entryOf('2');
+    publish(old);
+    kept.index = JSON.stringify({ maps: [old] });
+    const unaware = tab({ materials: { on: () => true, subscribe: () => () => {} } });
+    turn(false);
+    await unaware.open();
+    expect(unaware.shown().state).toBe('ready');
+    turn(true);
+    network.down = true;
+    const again = tab();
+    await again.open();
+    expect(again.shown()).toStrictEqual({ state: 'offline' });
+  });
+
+  it('待っているあいだに、止めて、戻したら、その答えは、使わない', async () => {
+    const { maps, store, publish, turn } = bench();
+    const old = entryOf('2');
+    publish(old);
+    await maps.open();
+    let answer: (value: Response) => void = () => {};
+    store.set(old.warps, () => new Promise((done) => void (answer = done)));
+    store.set('/maps.json', () => new Promise(() => {}));
+    const got = maps.warps(old);
+    await settle();
+    turn(false);
+    turn(true);
+    answer(Response.json(WARPS));
+    expect(await got).toStrictEqual({ type: 'offline' });
+  });
+
+  it('覚える所が使えなくても、そのタブでは、効く', async () => {
+    const { maps, network, kept, memory, publish, tab, turn } = bench();
+    memory.broken = true;
+    publish(entryOf('2'));
+    kept.index = JSON.stringify({ maps: [entryOf('2')] });
+    const other = tab({ memory: null });
+    for (const one of [maps, other]) await one.open();
+    network.down = true;
+    turn(false);
+    turn(true);
+    await settle();
+    expect([maps.shown(), other.shown()]).toStrictEqual([{ state: 'offline' }, { state: 'offline' }]);
   });
 
   it('止まっているときに使い始めたら、戻ったときに、取りに行く。使い始めていなければ、行かない', async () => {

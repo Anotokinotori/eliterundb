@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { clearWork, eachOf, type Get, MixedError, openOfficial, PartError, putFile, type Sleep, tileUrl } from './official.ts';
-import { compareEnemies, compareFloors, compareWarps, ENEMY_CLASSES, type EnemyClass, POINT_LABELS, readEnemies, readEnemyClasses, readFloors, readMaps, readSheet, readWarps, type Sheet } from './read.ts';
+import { compareDrawn, compareEnemies, compareFloors, compareWarps, type Drawn, ENEMY_CLASSES, type EnemyClass, POINT_LABELS, readEnemies, readEnemyClasses, readFloors, readMaps, readSheet, readWarps, type Sheet } from './read.ts';
 import { shrinkFloor, shrinkKind } from './shrink.ts';
 import { buildTiles, compareTiles, hashOf, readTile, setNameOf, tilesOf } from './tiles.ts';
 
@@ -142,6 +142,9 @@ export async function make(options: MakeOptions): Promise<Made> {
   // 記録が無い・読めないときは、全部を取り直す（一覧と、比べる確かめは、そのまま使える）。
   const kept = recordSchema.safeParse(written === null ? null : jsonOf(written)).data ?? null;
   const usable = kept?.form === FORM ? kept : null;
+  // 敵の種類の、前の区分は、記録のほかの欄が読めなくても、使う（忘れると、出さないと決めた種類が、公式の区分の外れた週に、出てしまう）。
+  const classes = recordSchema.pick({ classes: true }).safeParse(written === null ? null : jsonOf(written)).data?.classes ?? null;
+  if (live !== null && classes === null) say('道具の記録が、読めません。前の回までの、敵の種類の区分が分からないので、いま公式の区分が外れている種類は、区分の無い種類として出ます。');
 
   // ---- 中身を読む（いま作ったもの → 作る所にあるもの → 置き場所）。名前の印と、合わなければ、投げる。
   const fresh = new Map<string, Uint8Array>();
@@ -199,6 +202,17 @@ export async function make(options: MakeOptions): Promise<Made> {
     pictures[url] = path;
     return path;
   };
+  /** 絵が、前と、まとめて入れ替わっていれば、`PartError`。置いてある画像も消す（公式が直っても、次に走らせたとき、同じものを読んで、また落ちるため）。 */
+  const notSwapped = async (what: string, was: Drawn, is: Drawn, urls: Iterable<string>): Promise<void> => {
+    // 直し方が変わった回は、同じ絵でも、中身の印が変わる。
+    if (usable === null) return;
+    try {
+      compareDrawn(what, was, is);
+    } catch (error) {
+      await official.forget(urls);
+      throw error;
+    }
+  };
 
   const sheets: Record<string, string> = {};
   const found = new Map<string, { readonly tiles: MapTiles | null; readonly name: string | null; readonly floors: string | null; readonly warps: string | null }>();
@@ -209,10 +223,12 @@ export async function make(options: MakeOptions): Promise<Made> {
     const floors = await part(`floors-${id}`, async () => {
       const name = `floors-${id}`;
       const source = readFloors(await official.data('v2/map/point_group', id), id);
-      if (had !== null && !again.has(name)) for (const lost of compareFloors(await stored(had.floors, mapFloorsSchema), source)) say(`${name}：公式から消えた階 ${lost}。`);
+      const was: MapFloors = had === null || again.has(name) ? { groups: [] } : await stored(had.floors, mapFloorsSchema);
+      for (const lost of compareFloors(was, source)) say(`${name}：公式から消えた階 ${lost}。`);
       const made = new Map<string, string>();
       const urls = source.flatMap((group) => group.floors).filter((floor) => floor.url !== null);
       await eachOf(urls, 4, async ({ id: floor, url, pixels, box }) => void made.set(floor, await picture(url as string, (png) => shrinkFloor(png, pixels, box as [number, number, number, number]), again.has(name))));
+      await notSwapped('階', new Map(was.groups.flatMap((group) => group.floors.map((floor) => [floor.id, floor.picture]))), made, urls.map((floor) => floor.url as string));
       const data = mapFloorsSchema.parse({ groups: source.map((group) => ({ id: group.id, floors: group.floors.map(({ id: floor, name: full, short, box }) => ({ id: floor, name: full, short, picture: made.get(floor) ?? null, box })) })) });
       say(`${name}：${source.flatMap((group) => group.floors).length}（絵 ${made.size}）。`);
       return { path: putNew('floors', id, 'json', bytesOf(text(data))), data };
@@ -257,14 +273,17 @@ export async function make(options: MakeOptions): Promise<Made> {
     found.set(id, { tiles: drawn?.tiles ?? null, name: drawn?.name ?? null, floors: floors?.path ?? null, warps });
   }
   /** 敵の種類の、さいごに見た、公式の区分。消えた種類も、残す。取り直したときは、今の公式のとおりにする。 */
-  let known: Readonly<Record<string, EnemyClass>> = kept?.classes ?? {};
+  let known: Readonly<Record<string, EnemyClass>> = classes ?? {};
   let dropped: readonly string[] = [];
   const enemies = await part('enemies', async () => {
     const how = readEnemyClasses(await official.data('v2/map/label/tree', '2'));
     const lists = new Map<string, { data: unknown; floors: ReadonlySet<string> }>();
     for (const id of ids) lists.set(id, { data: await official.data('v3/map/point/list', id, POINT_LABELS.enemies), floors: floorIds.get(id) as ReadonlySet<string> });
-    const past = again.has('enemies') ? {} : known;
-    const read = readEnemies(lists, how, new Map(Object.entries(extra)), new Map(Object.entries(past)));
+    const forget = again.has('enemies');
+    const past = forget ? {} : known;
+    const read = readEnemies(lists, how, new Map(Object.entries(extra)), new Map(Object.entries(known)), forget);
+    // 隠していた印が、出ることがある。走らせた人が、気づけるように。
+    if (forget && read.dropped.size > 0) say(`enemies：前の区分を忘れて、区分の無い種類として出すもの：${[...read.dropped].map(([kind, was]) => `${kind}（前は ${was}）`).join('・')}。`);
     const was = new Map<string, MapEnemies>();
     if (!again.has('enemies')) {
       for (const id of ids) {
@@ -274,13 +293,16 @@ export async function make(options: MakeOptions): Promise<Made> {
       if (was.size > 0) for (const { map, all, lost } of compareEnemies({ maps: was, official: new Map(Object.entries(past)) }, read, floorIds)) if (lost > 0) say(`enemies（地図 ${map}）：前にあった ${all} の印のうち、消えたもの ${lost}。`);
     }
     // 絵が取れない種類は、前の絵のまま（前にも無ければ、絵の無いまま）出す（印は、場所と名前だけでも、使える）。次の回に、また取る。
-    const drawn = new Map([...was.values()].flatMap(({ kinds }) => kinds.map((kind) => [kind.id, kind.picture] as const)));
-    for (const [kind, url] of new Map([...read.maps.values()].flatMap((kinds) => kinds.map(({ id, url: at }) => [id, at] as const)))) {
+    const had: Drawn = new Map([...was.values()].flatMap(({ kinds }) => kinds.map((kind) => [kind.id, kind.picture] as const)));
+    const drawn = new Map(had);
+    const urls = new Map([...read.maps.values()].flatMap((kinds) => kinds.map(({ id, url }) => [id, url] as const)));
+    for (const [kind, url] of urls) {
       const path = url === null ? null : await part(`敵の絵（種類 ${kind}）`, () => picture(url, shrinkKind, again.has('enemies')));
       if (path !== null) drawn.set(kind, path);
     }
+    await notSwapped('敵の種類', had, drawn, [...urls.values()].flatMap((url) => url ?? []));
     known = { ...past, ...Object.fromEntries(read.official) };
-    dropped = [...read.dropped.keys()];
+    dropped = forget ? [] : [...read.dropped.keys()];
     return new Map([...read.maps].map(([id, kinds]) => {
       const data = mapEnemiesSchema.parse({ kinds: kinds.map(({ id: kind, name, elite, marks }) => ({ id: kind, name, elite, picture: drawn.get(kind) ?? null, marks })) });
       say(`enemies（地図 ${id}）：種類 ${data.kinds.length}（精鋭 ${data.kinds.filter((kind) => kind.elite).length}・名前 ${data.kinds.filter((kind) => kind.name !== '').length}・絵 ${data.kinds.filter((kind) => kind.picture !== null).length}）、印 ${data.kinds.reduce((count, { marks }) => count + marks.length, 0)}。`);
