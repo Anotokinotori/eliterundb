@@ -685,6 +685,7 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       `CREATE TABLE catalog_state (id INTEGER PRIMARY KEY CHECK (id = 1), checked_at INTEGER, failure TEXT, failed_at INTEGER, missing TEXT, unreadable TEXT) STRICT`,
       `ALTER TABLE admin_log ADD COLUMN subject TEXT`,
     ],
+    [`CREATE TABLE enemy_kind_sets (id INTEGER PRIMARY KEY, decided_at INTEGER NOT NULL, kinds TEXT NOT NULL) STRICT`],
   ];
 
   test('済んだ直しは、書き換えない（一覧が、写しと、同じ）', () => {

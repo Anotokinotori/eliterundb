@@ -92,6 +92,10 @@ export const MIGRATIONS: readonly Migration[] = [
     `CREATE TABLE catalog_state (id INTEGER PRIMARY KEY CHECK (id = 1), checked_at INTEGER, failure TEXT, failed_at INTEGER, missing TEXT, unreadable TEXT) STRICT`,
     `ALTER TABLE admin_log ADD COLUMN subject TEXT`,
   ],
+  // 版 8：地図の敵の種類の、追加の分類（DK-0116）。
+  // - enemy_kind_sets：管理者が決めるたびに、1行足す（書き換えない。効くのは、番号のいちばん大きい行。戻すのも、前の中身で、1行足す）。
+  //   `kinds` は、決めた中身の全部（JSON。形は、admin/enemyKinds.ts）。`decided_at` は、決めた時刻（前の行より、必ず大きい）。
+  [`CREATE TABLE enemy_kind_sets (id INTEGER PRIMARY KEY, decided_at INTEGER NOT NULL, kinds TEXT NOT NULL) STRICT`],
 ];
 
 /**
@@ -115,6 +119,7 @@ export const SHARED_TABLES: Readonly<Record<string, 'take' | 'skip'>> = {
   pulse: 'skip',
   catalog_entries: 'take',
   catalog_state: 'skip',
+  enemy_kind_sets: 'take',
 };
 
 /**
@@ -130,6 +135,7 @@ export const SHARED_COLUMNS: Readonly<Record<string, Readonly<Record<string, num
   admin_log: { id: 4, at: 4, actor: 4, action: 4, account_id: 4, discord_id: 4, ends_at: 4, subject: 7 },
   withdrawals: { account_id: 5, requested_at: 5, due_at: 5, erasing_at: 5 },
   catalog_entries: { kind: 7, key: 7, entry: 7, found: 7, found_at: 7, declined_at: 7 },
+  enemy_kind_sets: { id: 8, decided_at: 8, kinds: 8 },
 };
 
 /** 版の表を作る文と、当てた版を書く文（写しから戻す所〔recovery/rebuild.ts〕も使う）。 */

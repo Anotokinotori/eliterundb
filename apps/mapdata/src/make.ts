@@ -9,13 +9,14 @@
 //    （前の一覧を開いたままの画面のため）を、そろえる。
 //    前からあるものは、今の置き場所から運ぶ。名前に入っている中身の印で、1つずつ確かめる。
 // 5. 終わりに、もう1度、サイトと置き場所に聞く（長くかかるので、そのあいだに、止められた・分類が変わった・ほかで載せた、なら、載せない）。
-import { MAP_INDEX_PATH, type MapEnemies, mapEnemiesSchema, type MapEntry, type MapFloors, mapFloorsSchema, type MapIndex, mapIndexSchema, type MapTiles, type MapWarps, mapWarpsSchema, neighborOriginOf } from '@eliterundb/domain';
+import { type ApprovedKinds, approvedKindsSchema, ENEMY_CLASSES, type EnemyClass, MAP_INDEX_PATH, type MapEnemies, mapEnemiesSchema, type MapEntry, type MapFloors, mapFloorsSchema, type MapIndex, mapIndexSchema, type MapTiles, type MapWarps, mapWarpsSchema, neighborOriginOf } from '@eliterundb/domain';
 import { readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
+import { kindNotices } from './kinds.ts';
 import { clearWork, eachOf, type Get, MixedError, openOfficial, PartError, putFile, type Sleep, tileUrl } from './official.ts';
-import { compareDrawn, compareEnemies, compareFloors, compareWarps, type Drawn, ENEMY_CLASSES, type EnemyClass, POINT_LABELS, readEnemies, readEnemyClasses, readFloors, readMaps, readSheet, readWarps, type Sheet } from './read.ts';
+import { compareDrawn, compareEnemies, compareFloors, compareWarps, type Drawn, POINT_LABELS, readEnemies, readEnemyClasses, readFloors, readMaps, readSheet, readWarps, type Sheet } from './read.ts';
 import { shrinkFloor, shrinkKind } from './shrink.ts';
 import { buildTiles, compareTiles, hashOf, readTile, setNameOf, tilesOf } from './tiles.ts';
 
@@ -34,9 +35,10 @@ const OURS = /^\/(?:_headers|maps\.json|make\.json|tiles\/\d+-[0-9a-f]{16}\/-?\d
 
 /**
  * 道具だけが読む、記録。`tiles`：地図 → 今の組のもと（公式の版と、大きさ・原点）。`pictures`：公式の場所 → 直した絵の道。
- * `classes`：敵の種類 → さいごに見た、公式の区分（隠している種類は、配るデータに無い）。`before`：1つ前の一覧。
+ * `classes`：敵の種類 → さいごに見た、公式の区分（隠している種類は、配るデータに無い）。
+ * `extra`：今の印に使った、追加の分類。`noticed`：もう知らせたことの、鍵（kinds.ts）。`before`：1つ前の一覧。
  */
-const recordSchema = z.object({ form: z.int(), config: z.string(), tiles: z.record(z.string(), z.string()), pictures: z.record(z.string(), z.string()), classes: z.record(z.string(), z.enum(ENEMY_CLASSES)), before: mapIndexSchema.nullable() });
+const recordSchema = z.object({ form: z.int(), config: z.string(), tiles: z.record(z.string(), z.string()), pictures: z.record(z.string(), z.string()), classes: z.record(z.string(), z.enum(ENEMY_CLASSES)), extra: approvedKindsSchema.default({ at: null, kinds: {} }), noticed: z.array(z.string()).nullable().default(null), before: mapIndexSchema.nullable() });
 type MakeRecord = z.infer<typeof recordSchema>;
 
 export interface MakeOptions {
@@ -71,6 +73,8 @@ export interface Made {
   readonly failed: readonly string[];
   /** 公式の区分が外れて、前の区分のまま扱っている、敵の種類（番号）。人が、追加の分類か、取り直しで、決めるまで続く。 */
   readonly dropped: readonly string[];
+  /** 敵の種類について、今の版で、はじめて分かったこと（kinds.ts の `kindNotices`）。はじめて載せる回は、空。 */
+  readonly told: readonly string[];
 }
 
 const text = (value: unknown): string => `${JSON.stringify(value)}\n`;
@@ -113,13 +117,13 @@ export async function make(options: MakeOptions): Promise<Made> {
   };
 
   /** 敵の種類の、追加の分類。止めている・休んでいるなら、null。 */
-  const extraKinds = async (): Promise<Readonly<Record<string, EnemyClass>> | null> => {
+  const extraKinds = async (): Promise<ApprovedKinds | null> => {
     const { status, data } = await ask(new URL('/api/map/kinds', site).href);
     const body = jsonOf(data);
     if (status === 503 && z.object({ error: z.enum(['feature-stopped', 'maintenance']) }).safeParse(body).success) return null;
-    const read = z.object({ kinds: z.record(z.string(), z.enum(ENEMY_CLASSES)) }).safeParse(body);
+    const read = approvedKindsSchema.safeParse(body);
     if (status !== 200 || !read.success) throw new Error(`サイトが、敵の種類の分類を答えませんでした（状態 ${status}）。`);
-    return read.data.kinds;
+    return read.data;
   };
   /** 今の置き場所の一覧。無ければ、null。 */
   const liveIndex = async (): Promise<MapIndex | null> => {
@@ -133,9 +137,9 @@ export async function make(options: MakeOptions): Promise<Made> {
   const odd = (await pathsIn(out)).find((path) => !OURS.test(path));
   if (odd !== undefined) throw new Error(`作る所に、この道具のものでないものがあります（${odd}）。空の場所を、指してください。`);
 
-  const extra = await extraKinds();
-  const nothing = { made: [], added: [], gone: [], failed: [], dropped: [] };
-  if (extra === null) return { state: 'stopped', ...nothing };
+  const answered = await extraKinds();
+  const nothing = { made: [], added: [], gone: [], failed: [], dropped: [], told: [] };
+  if (answered === null) return { state: 'stopped', ...nothing };
   const live = await liveIndex();
   if (live === null && !first) throw new Error('置き場所に、一覧がありません。はじめて載せるときだけ、--first を付けます。');
   const written = live === null ? null : await fromStore(RECORD);
@@ -143,7 +147,15 @@ export async function make(options: MakeOptions): Promise<Made> {
   const kept = recordSchema.safeParse(written === null ? null : jsonOf(written)).data ?? null;
   const usable = kept?.form === FORM ? kept : null;
   // 敵の種類の、前の区分は、記録のほかの欄が読めなくても、使う（忘れると、出さないと決めた種類が、公式の区分の外れた週に、出てしまう）。
-  const classes = recordSchema.pick({ classes: true }).safeParse(written === null ? null : jsonOf(written)).data?.classes ?? null;
+  const loose = written === null ? null : jsonOf(written);
+  const classes = recordSchema.pick({ classes: true }).safeParse(loose).data?.classes ?? null;
+  // 前の回に使った、追加の分類と、もう知らせたこと。
+  const hadExtra = recordSchema.pick({ extra: true }).safeParse(loose).data?.extra ?? { at: null, kinds: {} };
+  const hadNoticed = recordSchema.pick({ noticed: true }).safeParse(loose).data?.noticed ?? null;
+  // サイトの答えが、前の回に使った承認より古い：サイトを前の版に戻した・共有のデータを前の時点に戻した。前の回のものを使い続ける（承認した分を、
+  // 自動の更新で失わない）。管理者が外したときは、答えの時刻が、新しくなる。
+  const isOld = hadExtra.at !== null && (answered.at === null || answered.at < hadExtra.at);
+  const extra = isOld ? hadExtra : answered;
   if (live !== null && classes === null) say('道具の記録が、読めません。前の回までの、敵の種類の区分が分からないので、いま公式の区分が外れている種類は、区分の無い種類として出ます。');
 
   // ---- 中身を読む（いま作ったもの → 作る所にあるもの → 置き場所）。名前の印と、合わなければ、投げる。
@@ -275,22 +287,31 @@ export async function make(options: MakeOptions): Promise<Made> {
   /** 敵の種類の、さいごに見た、公式の区分。消えた種類も、残す。取り直したときは、今の公式のとおりにする。 */
   let known: Readonly<Record<string, EnemyClass>> = classes ?? {};
   let dropped: readonly string[] = [];
+  /** 今の版の敵の印に使った、追加の分類と、敵の種類について、もう知らせたこと（前のままにしたら、どちらも、前のまま）。 */
+  let used = hadExtra;
+  let noticed = hadNoticed;
+  let told: readonly string[] = [];
   const enemies = await part('enemies', async () => {
     const how = readEnemyClasses(await official.data('v2/map/label/tree', '2'));
     const lists = new Map<string, { data: unknown; floors: ReadonlySet<string> }>();
     for (const id of ids) lists.set(id, { data: await official.data('v3/map/point/list', id, POINT_LABELS.enemies), floors: floorIds.get(id) as ReadonlySet<string> });
     const forget = again.has('enemies');
     const past = forget ? {} : known;
-    const read = readEnemies(lists, how, new Map(Object.entries(extra)), new Map(Object.entries(known)), forget);
+    const read = readEnemies(lists, how, extra.kinds, new Map(Object.entries(known)), forget);
     // 隠していた印が、出ることがある。走らせた人が、気づけるように。
     if (forget && read.dropped.size > 0) say(`enemies：前の区分を忘れて、区分の無い種類として出すもの：${[...read.dropped].map(([kind, was]) => `${kind}（前は ${was}）`).join('・')}。`);
+    const notices = new Map(kindNotices(read, extra.kinds));
+    if (isOld) notices.set(`old:${hadExtra.at}`, 'サイトの答えた追加の分類が、前の回に使ったものより古いので、前のものを使っています。管理者が、もう1度、決めると、新しくなります');
+    // 前の版と比べて止まっても、わけが分かるように、先に出す。
+    for (const line of notices.values()) say(`enemies：${line}。`);
     const was = new Map<string, MapEnemies>();
     if (!again.has('enemies')) {
       for (const id of ids) {
         const path = before.get(id)?.enemies;
         if (path) was.set(id, await stored(path, mapEnemiesSchema));
       }
-      if (was.size > 0) for (const { map, all, lost } of compareEnemies({ maps: was, official: new Map(Object.entries(past)) }, read, floorIds)) if (lost > 0) say(`enemies（地図 ${map}）：前にあった ${all} の印のうち、消えたもの ${lost}。`);
+      const decided = new Set([...Object.keys(hadExtra.kinds), ...Object.keys(extra.kinds)].filter((kind) => hadExtra.kinds[kind]?.class !== extra.kinds[kind]?.class));
+      if (was.size > 0) for (const { map, all, lost } of compareEnemies({ maps: was, official: new Map(Object.entries(past)), decided }, read, floorIds)) if (lost > 0) say(`enemies（地図 ${map}）：前にあった ${all} の印のうち、消えたもの ${lost}。`);
     }
     // 絵が取れない種類は、前の絵のまま（前にも無ければ、絵の無いまま）出す（印は、場所と名前だけでも、使える）。次の回に、また取る。
     const had: Drawn = new Map([...was.values()].flatMap(({ kinds }) => kinds.map((kind) => [kind.id, kind.picture] as const)));
@@ -303,6 +324,11 @@ export async function make(options: MakeOptions): Promise<Made> {
     await notSwapped('敵の種類', had, drawn, [...urls.values()].flatMap((url) => url ?? []));
     known = { ...past, ...Object.fromEntries(read.official) };
     dropped = forget ? [] : [...read.dropped.keys()];
+    used = extra;
+    // 前の版に無かったものだけを、知らせる。記録が読めなければ、前に出していた種類かどうかで見る。
+    const shownBefore = new Set([...was.values()].flatMap(({ kinds }) => kinds.map((kind) => `none:${kind.id}`)));
+    told = live === null ? [] : [...notices].filter(([key]) => (hadNoticed === null ? !shownBefore.has(key) : !hadNoticed.includes(key))).map(([, line]) => line);
+    noticed = [...notices.keys()].toSorted();
     return new Map([...read.maps].map(([id, kinds]) => {
       const data = mapEnemiesSchema.parse({ kinds: kinds.map(({ id: kind, name, elite, marks }) => ({ id: kind, name, elite, picture: drawn.get(kind) ?? null, marks })) });
       say(`enemies（地図 ${id}）：種類 ${data.kinds.length}（精鋭 ${data.kinds.filter((kind) => kind.elite).length}・名前 ${data.kinds.filter((kind) => kind.name !== '').length}・絵 ${data.kinds.filter((kind) => kind.picture !== null).length}）、印 ${data.kinds.reduce((count, { marks }) => count + marks.length, 0)}。`);
@@ -332,13 +358,14 @@ export async function make(options: MakeOptions): Promise<Made> {
     const had = before.get(id);
     return [...(text([name, tiles]) === text([had?.name, had?.tiles]) ? [] : [`tiles-${id}`]), ...(floors === had?.floors ? [] : [`floors-${id}`]), ...(warps === had?.warps ? [] : [`warps-${id}`]), ...(marks === (had?.enemies ?? null) ? [] : [`enemies-${id}`])];
   });
-  const outcome = { made, added, gone, failed, dropped };
+  const outcome = { made, added, gone, failed, dropped, told };
   const config = hashOf(text([headers, options.config]));
   const sameIndex = live !== null && text(index) === text(live);
   const marks = Object.fromEntries(maps.flatMap(({ id }) => (sheets[id] === undefined ? [] : [[id, sheets[id]]])));
   // 一覧が同じでも、載せ直すとき：名指しで取り直した（一覧にあるのに、置き場所に無いとき、一覧は同じになる）・ヘッダーか設定が変わった・
-  // 作り方の番号か、公式の版か、隠している敵の種類だけが変わった（記録を進めないと、毎週、同じタイルを取り直す・次に区分が外れても、分からない）。
-  if (sameIndex && again.size === 0 && usable?.config === config && isDeepStrictEqual([usable.tiles, usable.classes], [marks, known])) {
+  // 作り方の番号か、公式の版か、隠している敵の種類か、知らせたことだけが変わった（記録を進めないと、毎週、同じタイルを取り直す・次に区分が
+  // 外れても、分からない・同じ知らせを、くり返す）。
+  if (sameIndex && again.size === 0 && usable?.config === config && isDeepStrictEqual([usable.tiles, usable.classes, usable.extra, usable.noticed], [marks, known, used, noticed])) {
     // 作れなかった部品があれば、取れた分を、残しておく（次に走らせたとき、公式から、取り直さない）。
     if (failed.length === 0) await clearWork(work);
     return { state: 'same', ...outcome };
@@ -384,7 +411,7 @@ export async function make(options: MakeOptions): Promise<Made> {
   }
   // 絵の控えは、載せるものに入っている絵の分だけ（前のままにした部品の絵も、次の回に、取り直さない）。
   const drawings = Object.entries({ ...usable?.pictures, ...pictures }).filter(([, path]) => files.has(path));
-  const record: MakeRecord = { form: FORM, config, tiles: marks, pictures: Object.fromEntries(drawings), classes: known, before: past };
+  const record: MakeRecord = { form: FORM, config, tiles: marks, pictures: Object.fromEntries(drawings), classes: known, extra: used, noticed, before: past };
   files.set(MAP_INDEX_PATH, bytesOf(text(index)));
   files.set(RECORD, bytesOf(text(record)));
   files.set('/_headers', bytesOf(headers));
@@ -398,7 +425,7 @@ export async function make(options: MakeOptions): Promise<Made> {
   // 取っているあいだに（はじめの回は、数十分かかる）、止められた・分類が変わった・ほかで載せられた、かもしれない。
   const now = await extraKinds();
   if (now === null) return { state: 'stopped', ...nothing };
-  if (!isDeepStrictEqual(now, extra) || !isDeepStrictEqual(await liveIndex(), live)) throw new Error('作っているあいだに、敵の種類の分類か、置き場所の一覧が、変わりました。もう1度、走らせてください（取れた分は、取り直しません）。');
+  if (!isDeepStrictEqual(now, answered) || !isDeepStrictEqual(await liveIndex(), live)) throw new Error('作っているあいだに、敵の種類の分類か、置き場所の一覧が、変わりました。もう1度、走らせてください（取れた分は、取り直しません）。');
   return { state: 'changed', ...outcome };
 }
 

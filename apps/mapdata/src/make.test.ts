@@ -1,9 +1,9 @@
-import { MAP_INDEX_PATH, mapEnemiesSchema, mapFloorsSchema, type MapIndex, mapIndexSchema, mapWarpsSchema } from '@eliterundb/domain';
+import { type ApprovedKinds, type EnemyClass, MAP_INDEX_PATH, mapEnemiesSchema, mapFloorsSchema, type MapIndex, mapIndexSchema, mapWarpsSchema } from '@eliterundb/domain';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { answerOf, drawPicture, drawTile, fakeMap, type FakeMap, NOISE, pictureUrl, untagged, versionOf } from './fake-official.ts';
+import { answerOf, drawPicture, drawTile, fakeMap, type FakeMap, kindName, NOISE, pictureUrl, untagged, versionOf } from './fake-official.ts';
 import { make, type MakeOptions } from './make.ts';
 
 // 置き場所に載せるものを作る流れ（DK-0113・DK-0114）。サイト・置き場所・公式の地図は、作り物。画像は、本物の部品で直す。書く先は、一時の場所。
@@ -32,7 +32,7 @@ const stop = (error: string) => () => Response.json({ error }, { status: 503 });
 function world() {
   const state = {
     /** サイトが答える、敵の種類の、追加の分類（か、答えそのもの）。 */
-    kinds: {} as Record<string, string> | (() => Response),
+    kinds: { at: null, kinds: {} } as ApprovedKinds | (() => Response),
     /** 置き場所に、今、載っているもの（道 → 中身）。 */
     live: new Map<string, Uint8Array<ArrayBuffer>>(),
     maps: new Map<string, FakeMap>([['2', fakeMap()]]),
@@ -52,7 +52,7 @@ function world() {
     const at = new URL(url);
     if (at.origin === SITE) {
       expect(at.pathname).toBe('/api/map/kinds');
-      return typeof state.kinds === 'function' ? state.kinds() : Response.json({ kinds: state.kinds });
+      return typeof state.kinds === 'function' ? state.kinds() : Response.json(state.kinds);
     }
     if (at.origin === STORE) {
       const data = state.live.get(at.pathname);
@@ -90,9 +90,17 @@ function world() {
   const index = (): MapIndex => mapIndexSchema.parse(JSON.parse(textOf(MAP_INDEX_PATH)));
   const entry = (id = '2') => index().maps.find((map) => map.id === id);
   const change = (over: Partial<FakeMap>, id = '2'): void => void state.maps.set(id, { ...(state.maps.get(id) ?? fakeMap()), ...over });
+  let at = 0;
+  /** 管理者が、追加の分類を決める（種類 → 区分）。名前は、公式のとおり。 */
+  const approve = (classes: Record<string, EnemyClass>): void => {
+    at += 1000;
+    state.kinds = { at, kinds: Object.fromEntries(Object.entries(classes).map(([id, said]) => [id, { name: kindName(Number(id)), class: said }])) };
+  };
+  /** 道具の記録。 */
+  const record = () => JSON.parse(textOf('/make.json')) as { extra: ApprovedKinds; noticed: string[] | null; classes: Record<string, string> };
   /** 公式に頼んだ画像の数。 */
   const images = () => asked.filter((url) => /\.(?:png|webp)$/.test(url) && !url.startsWith(STORE)).length;
-  return { state, asked, said, slept, get, run, publish, textOf, index, entry, change, images };
+  return { state, asked, said, slept, get, run, publish, textOf, index, entry, change, approve, record, images };
 }
 /** 地図1枚（か、`more` も）を、載せ終えた世界。`over`：地図 2 の、ふつうの作り物と違う所。 */
 async function settled(more: readonly string[] | string = [], over: Partial<FakeMap> = {}) {
@@ -113,7 +121,7 @@ describe('はじめて載せる', () => {
     const { run, publish, entry, textOf, images, slept, state, said } = world();
     const { files, out, work, ...result } = await run({ first: true });
     expect(said.join()).not.toContain('道具の記録');
-    expect(result).toStrictEqual({ state: 'changed', made: ['tiles-2', 'floors-2', 'warps-2', 'enemies-2'], added: ['2'], gone: [], failed: [], dropped: [] });
+    expect(result).toStrictEqual({ state: 'changed', made: ['tiles-2', 'floors-2', 'warps-2', 'enemies-2'], added: ['2'], gone: [], failed: [], dropped: [], told: [] });
     // タイル5枚・階の絵1枚・敵の絵2枚を、間をあけて。
     expect([images(), slept.filter((ms) => ms === 100).length]).toStrictEqual([8, 8]);
     publish(out);
@@ -144,11 +152,11 @@ describe('はじめて載せる', () => {
       await expect(run({ out, first: true }), text).rejects.toThrow('一覧');
     }
     state.live.clear();
-    for (const answer of [() => new Response('<!doctype html>'), () => new Response(null, { status: 404 }), stop('feature-resting'), () => Response.json({ kinds: { 5: 'other' } }), () => Response.json({ kinds: {} }, { status: 500 })]) {
+    for (const answer of [() => new Response('<!doctype html>'), () => new Response(null, { status: 404 }), stop('feature-resting'), () => Response.json({ kinds: { 5: 'elite' } }), () => Response.json({ kinds: { 5: { name: '種類5', class: 'other' } } }), () => Response.json({ at: 'x', kinds: {} }), () => Response.json({ at: 1 }), () => Response.json({ kinds: {} }, { status: 500 })]) {
       state.kinds = answer;
       await expect(run({ out, first: true })).rejects.toThrow('分類を答えません');
     }
-    state.kinds = {};
+    state.kinds = { at: null, kinds: {} };
     await expect(run({ out, first: true, site: 'https://www.example.com' })).rejects.toThrow('住所');
     expect([filesIn(out), images()]).toStrictEqual([[], 0]);
   });
@@ -427,7 +435,7 @@ describe('公式が、おかしいとき：その部品だけ、前のまま', (
   });
 
   test('隠している種類の、公式の区分が外れたら、隠したまま、知らせる。見た区分は、道具の記録に残る。管理者の分類か、人の取り直しで、知らせなくなる', async () => {
-    const { state, change, run, publish, said, textOf } = await settled();
+    const { approve, change, run, publish, said, textOf } = await settled();
     const { enemies } = fakeMap();
     const known = () => (JSON.parse(textOf('/make.json')) as { classes: object }).classes;
     expect(known()).toStrictEqual({ 149: 'elite', 55: 'normal', 700: 'boss' });
@@ -449,9 +457,13 @@ describe('公式が、おかしいとき：その部品だけ、前のまま', (
     expect(next).toMatchObject({ state: 'changed', made: ['enemies-2'], failed: [], dropped: ['56'] });
     publish(next.out);
     expect(known()).toMatchObject({ 56: 'normal' });
-    state.kinds = { 56: 'normal' };
-    expect(await run()).toMatchObject({ state: 'same', failed: [], dropped: [] });
-    state.kinds = {};
+    // 分類を承認すると、前の区分を、使わなくなる。印は同じでも、使った承認を、記録に進める。
+    approve({ 56: 'normal' });
+    const approved = await run();
+    expect(approved).toMatchObject({ state: 'changed', made: [], failed: [], dropped: [] });
+    publish(approved.out);
+    expect(await run()).toMatchObject({ state: 'same', dropped: [] });
+    approve({});
     const taken = await run({ again: ['enemies'] });
     expect(taken).toMatchObject({ made: ['enemies-2'], failed: [], dropped: [] });
     expect(said.join('\n')).toMatch(/前の区分を忘れて、区分の無い種類として出すもの：56（前は normal）。/);
@@ -599,7 +611,7 @@ describe('名指しで取り直す（--again）', () => {
 
 describe('長くかかるあいだに、変わったら', () => {
   test('止められた・分類が変わった・ほかで載せられたなら、載せない', async () => {
-    const { state, change, run, publish } = await settled();
+    const { approve, state, change, run, publish } = await settled();
     change({ version: versionOf(2), warps: [...fakeMap().warps, { id: 9000, label: 3, x: 5, y: 5 }] });
     /** 公式のタイルを取り始めたら、1度だけ、何かを起こす。 */
     const during = (happen: () => void) => {
@@ -612,12 +624,11 @@ describe('長くかかるあいだに、変わったら', () => {
     };
     during(() => (state.kinds = stop('feature-stopped')));
     expect((await run()).state).toBe('stopped');
-    state.kinds = {};
-    during(() => (state.kinds = { 878: 'normal' }));
+    approve({});
+    during(() => approve({ 878: 'normal' }));
     await expect(run()).rejects.toThrow('変わりました');
     const other = await run();
     during(() => publish(other.out));
-    state.kinds = {};
     await expect(run()).rejects.toThrow('変わりました');
   });
 
@@ -664,11 +675,137 @@ test('公式の版だけが上がって、絵が同じなら、1度だけ載せ�
 });
 
 test('サイトの答えた分類が、敵の印に効く（普通と決めた種類は、出なくなる）', async () => {
-  const { state, run, publish, entry, textOf } = await settled();
-  state.kinds = { 878: 'normal' };
+  const { approve, run, publish, entry, textOf } = await settled();
+  approve({ 878: 'normal' });
   const { made, out } = await run();
   publish(out);
   expect([made, mapEnemiesSchema.parse(JSON.parse(textOf(entry()?.enemies ?? ''))).kinds.map(({ id }) => id)]).toStrictEqual([['enemies-2'], ['149']]);
+});
+
+describe('追加の分類と、敵の種類の知らせ（DK-0117）', () => {
+  const kindsOf = ({ textOf, entry }: ReturnType<typeof world>) => mapEnemiesSchema.parse(JSON.parse(textOf(entry()?.enemies ?? ''))).kinds.map(({ id, elite }) => [id, elite]);
+  const many = [...fakeMap().enemies, ...Array.from({ length: 700 }, (_, i) => ({ id: 5000 + i, label: 901, x: i, y: 7 })), ...[902, 903, 904].map((label, i) => ({ id: 6000 + i, label, x: i, y: 9 }))];
+  /** 走らせて、載せる。 */
+  const week = async (made: ReturnType<typeof world>, over: Partial<MakeOptions> = {}) => {
+    const { out, work: _work, files: _files, ...result } = await made.run(over);
+    if (result.state === 'changed') made.publish(out);
+    return result;
+  };
+
+  test('承認すると、隠れる。取り消すと、また出る（数百の印が戻っても、確かめで止まらない）。使った承認を、記録に残す', async () => {
+    const made = await settled([], { enemies: many });
+    const all = [['149', true], ['878', false], ['901', false], ['902', false], ['903', false], ['904', false]];
+    expect(kindsOf(made)).toStrictEqual(all);
+    made.approve({ 901: 'normal', 902: 'elite', 903: 'elite', 904: 'elite' });
+    expect(await week(made)).toMatchObject({ state: 'changed', made: ['enemies-2'], failed: [], told: [] });
+    expect([kindsOf(made), made.record().extra]).toStrictEqual([[['149', true], ['878', false], ['902', true], ['903', true], ['904', true]], made.state.kinds]);
+    expect((await week(made)).state).toBe('same');
+    made.approve({});
+    expect(await week(made)).toMatchObject({ state: 'changed', failed: [], told: [expect.stringContaining('901「種類901」 印 700（地図 2 700）'), expect.stringContaining('902'), expect.stringContaining('903'), expect.stringContaining('904')] });
+    expect(kindsOf(made)).toStrictEqual(all);
+    expect((await week(made)).state).toBe('same');
+  });
+
+  test('サイトの答えが、前の回に使った承認より古ければ（前の版のサイト・前の時点に戻した共有のデータ）、前の回のものを使い続けて、1度だけ知らせる。決め直せば、新しいほう', async () => {
+    const made = await settled([], { enemies: many });
+    made.approve({ 901: 'normal' });
+    const early = made.state.kinds;
+    made.approve({ 901: 'normal', 902: 'elite' });
+    const used = made.state.kinds;
+    await week(made);
+    for (const [i, answer] of [() => Response.json({ kinds: {} }), { at: null, kinds: {} }, early].entries()) {
+      made.state.kinds = answer;
+      const result = await week(made);
+      expect([result.state, result.failed, result.told.map((line) => line.slice(0, 12))], String(i)).toStrictEqual(i === 0 ? ['changed', [], ['サイトの答えた追加の分類']] : ['same', [], []]);
+      expect([kindsOf(made).map(([id]) => id), made.record().extra], String(i)).toStrictEqual([['149', '878', '902', '903', '904'], used]);
+    }
+    made.approve({});
+    expect(await week(made)).toMatchObject({ state: 'changed', failed: [] });
+    expect([kindsOf(made).length, made.record().extra.kinds]).toStrictEqual([6, {}]);
+  });
+
+  test('はじめて載せる回は、知らせない（全部が、新しい）。記録には出る', async () => {
+    const made = world();
+    expect(await week(made, { first: true })).toMatchObject({ failed: [], told: [] });
+    expect(made.said.join('\n')).toContain('区分の無い種類（そのまま、出ます）：878（名前なし） 印 4（地図 2 4）。');
+    expect(made.record().noticed).toStrictEqual(['none:878']);
+  });
+
+  test('隠していた普通の種類の番号が付け替わって、区分も無いとき、増えたことを、番号・名前・印の数・地図で知らせる。次の週は、もう知らせない', async () => {
+    const made = await settled('7');
+    const moved = fakeMap().enemies.map(({ type, ...point }) => (point.label === 55 ? { ...point, label: 955 } : type === undefined ? point : { ...point, type }));
+    for (const id of ['2', '7']) made.change({ enemies: [...moved, { id: 7000, label: 57, x: 0, y: 1, type: 47 }] }, id);
+    const { state, failed, told } = await week(made);
+    expect([state, failed, told]).toStrictEqual(['changed', [], ['区分の無い種類（そのまま、出ます）：955「種類955」 印 12（地図 2 6・地図 7 6）']]);
+    expect(await week(made)).toMatchObject({ state: 'same', told: [] });
+    // 1つの種類が、増えて、消えて、また現れたら、また知らせる。
+    const plain = made.state.maps.get('2')?.enemies ?? [];
+    for (const [enemies, count] of [[[...plain, { id: 7001, label: 956, x: 0, y: 2 }], 1], [plain, 0], [[...plain, { id: 7001, label: 956, x: 0, y: 2 }], 1]] as const) {
+      made.change({ enemies: [...enemies] });
+      expect(await week(made)).toMatchObject({ state: 'changed', failed: [], told: Array.from({ length: count }, () => expect.stringContaining('956') as string) });
+    }
+  });
+
+  test('公式の名前が変わったら、分類を使わずに出して、知らせる。公式が、あとから区分を付けたら、公式のとおりにして、違えば知らせる。公式から消えても、知らせる', async () => {
+    const made = await settled([], { enemies: many });
+    made.approve({ 901: 'normal', 902: 'elite', 903: 'elite', 904: 'boss' });
+    await week(made);
+    made.change({ names: { 901: '別の敵' } });
+    const renamed = await week(made);
+    // 数百の印が、1度に戻るなら、止めて、前のまま。わけは、記録に出る。新しい名前で承認し直せば、進む。
+    expect([renamed.state, renamed.failed, renamed.told]).toStrictEqual(['same', ['enemies：敵の印が、増えすぎている（46 → 746）'], []]);
+    expect(made.said.join('\n')).toContain('使っていない種類：901「別の敵」 印 700');
+    made.state.kinds = { at: 5000, kinds: { ...(made.state.kinds as ApprovedKinds).kinds, 901: { name: '別の敵', class: 'elite' } } };
+    expect([(await week(made)).failed, kindsOf(made)[2]]).toStrictEqual([[], ['901', true]]);
+    made.state.kinds = { at: 6000, kinds: { ...(made.state.kinds as ApprovedKinds).kinds, 901: { name: '種類901', class: 'normal' } } };
+    made.change({ names: {} });
+    expect([(await week(made)).failed, kindsOf(made).length]).toStrictEqual([[], 4]);
+    made.change({ names: { 902: '別の敵' } });
+    const other = await week(made);
+    expect([other.failed, other.told, kindsOf(made)]).toStrictEqual([[], ['公式の名前が変わったので、追加の分類（精鋭）を、使っていない種類：902「別の敵」 印 1（地図 2 1）。前の名前は、「種類902」'], [['149', true], ['878', false], ['902', false], ['903', true]]]);
+    // 903：同じ区分が付いた（知らせない）。904：違う区分が付いた。902：消えた。
+    made.change({ names: {}, enemies: many.flatMap((point) => (point.label === 902 ? [] : point.label === 903 || point.label === 904 ? { ...point, type: 48 } : point)) });
+    const later = await week(made);
+    expect([later.failed, later.told]).toStrictEqual([[], ['公式の区分（精鋭。こちらを使います）が、追加の分類（ボス）と違う種類：904「種類904」 印 1（地図 2 1）', '追加の分類（精鋭）があるのに、公式から消えた種類：902「種類902」']]);
+    expect(kindsOf(made)).toStrictEqual([['149', true], ['878', false], ['903', true], ['904', true]]);
+    expect(await week(made)).toMatchObject({ state: 'same', told: [] });
+  });
+
+  test('名前だけを直して承認し直した種類（分けは同じ）は、前の版との比べで、数えないものにしない。印が増えすぎれば、止まる', async () => {
+    const made = await settled([], { enemies: many });
+    made.approve({ 901: 'normal', 902: 'elite' });
+    await week(made);
+    const { kinds } = made.state.kinds as ApprovedKinds;
+    made.state.kinds = { at: 5000, kinds: { ...kinds, 902: { name: '別の敵', class: 'elite' } } };
+    const more = Array.from({ length: 600 }, (_, i) => ({ id: 8000 + i, label: 902, x: i, y: 11 }));
+    made.change({ names: { 902: '別の敵' }, enemies: [...many, ...more] });
+    expect((await week(made)).failed).toStrictEqual(['enemies：敵の印が、増えすぎている（47 → 647）']);
+    made.change({ names: { 902: '別の敵' }, enemies: many });
+    expect([(await week(made)).failed, made.record().extra.kinds['902']]).toStrictEqual([[], { name: '別の敵', class: 'elite' }]);
+  });
+
+  test('敵の印を、前のままにした回は、使った承認も、知らせたことも、進めない', async () => {
+    const made = await settled([], { enemies: many });
+    made.approve({ 901: 'normal' });
+    await week(made);
+    const before = made.record();
+    made.approve({ 901: 'normal', 902: 'elite' });
+    // 印が、ほとんど消えた。ワープは、進む。
+    made.change({ enemies: fakeMap().enemies.filter((point) => point.label !== 149 || point.id < 1010), warps: [...fakeMap().warps, { id: 9000, label: 3, x: 5, y: 5 }] });
+    expect(await week(made)).toMatchObject({ state: 'changed', made: ['warps-2'], failed: [expect.stringContaining('enemies：')], told: [] });
+    expect([made.record().extra, made.record().noticed]).toStrictEqual([before.extra, before.noticed]);
+  });
+
+  test('記録に、この欄が無い・読めないときは、前に出していた種類かどうかで、新しいものを見分ける', async () => {
+    const made = await settled([], { enemies: many });
+    for (const noticed of [undefined, 5]) {
+      const { extra: _extra, noticed: _noticed, ...rest } = made.record();
+      made.state.live.set('/make.json', new TextEncoder().encode(JSON.stringify({ ...rest, ...(noticed === undefined ? {} : { noticed }) })));
+      made.change({ enemies: [...many, { id: 7001, label: 905, x: 1, y: 2 }] });
+      const { out: _out, told } = await made.run();
+      expect(told, String(noticed)).toStrictEqual([expect.stringContaining('905')]);
+    }
+  });
 });
 
 test('道具の記録が読めなければ、全部を取り直して、直る。敵の種類の、前の区分が分からないことを、言う', async () => {

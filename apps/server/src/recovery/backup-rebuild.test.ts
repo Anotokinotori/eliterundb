@@ -113,6 +113,10 @@ const FULL: Readonly<Record<string, readonly Row[]>> = {
     { kind: 'weapon', key: '1', entry: null, found: '{}', found_at: 1, declined_at: 2 },
   ],
   catalog_state: [{ id: 1, checked_at: 1, failure: null, failed_at: null, missing: '[]', unreadable: null }],
+  enemy_kind_sets: [
+    { id: 1, decided_at: 1, kinds: '{}' },
+    { id: 2, decided_at: 2, kinds: '{"493":{"name":"名前","class":null,"proposed":"normal"}}' },
+  ],
 };
 /** 組み直したあとの、写しに入れない表。 */
 const SKIPPED = { sessions: [], admin_checks: [], pulse: [JSON.stringify({ id: 1, at: AT, back_to: NOW, back_at: AT })], catalog_state: [] };
@@ -167,7 +171,7 @@ describe('写しだけから、もとのとおりに組み直せる', () => {
   test('前の版の写しも、いまの版まで直せる（どの版でも）。取ったときにあった行は、残る。表の作りは、はじめから今の版で作ったものと、同じ', async () => {
     await migrate(db);
     const made = await shape();
-    const LATER = { applications: 2, admin_checks: 3, invitations: 3, suspensions: 4, admin_log: 4, withdrawals: 5, pulse: 6, catalog_entries: 7, catalog_state: 7 } as Readonly<Record<string, number>>;
+    const LATER = { applications: 2, admin_checks: 3, invitations: 3, suspensions: 4, admin_log: 4, withdrawals: 5, pulse: 6, catalog_entries: 7, catalog_state: 7, enemy_kind_sets: 8 } as Readonly<Record<string, number>>;
     for (let version = 1; version <= MIGRATIONS.length; version++) {
       await emptyShared(db);
       await migrate(db, MIGRATIONS.slice(0, version));

@@ -12,8 +12,8 @@ import { checkedLogin, FAKE_PASSKEYS } from './login/fake-admin.ts';
 import { SESSION_COOKIE } from './login/session.ts';
 import { shared, type SharedDb } from './shared/db.ts';
 
-// ゲームの中のものの画像の道（GET /api/pictures・/api/pictures/icons・/api/admin/catalog/picture。DK-0104・DK-0105・DK-0106）と、地図のデータの
-// 道（GET /api/pictures の `map`・/api/map/kinds。DK-0112・DK-0115）を、Worker の入口から呼ぶ。
+// ゲームの中のものの画像の道（GET /api/pictures・/api/pictures/icons・/api/admin/catalog/picture。DK-0104・DK-0105・DK-0106）と、地図の止まりの
+// 道（GET /api/pictures の `map`。DK-0115）を、Worker の入口から呼ぶ。敵の種類の分類の道は、api-map-kinds.test.ts。
 // 管理者でない人・ほかの出どころからの要求が、断られることは、api-admin.test.ts。共有のデータは本物、取得元（fetch）は作り物。
 
 const db: SharedDb = workerEnv.DB;
@@ -77,16 +77,6 @@ describe('画像と地図を出してよいか（GET /api/pictures）', () => {
       expect(res.headers.get('cache-control'), HALT).toBe('no-store');
       for (const [header, value] of Object.entries(API_HEADERS)) expect(res.headers.get(header), header).toBe(value);
     }
-  });
-});
-
-describe('敵の種類の、追加の分類（GET /api/map/kinds）', () => {
-  test('だれにでも答える。まだ、何も分類していない。地図を止めていれば、断る（載せ直す道具が、休む）。画像だけを止めていても、答える', async () => {
-    for (const HALT of [undefined, 'later', 'pictures']) {
-      const res = await call('/api/map/kinds', { env: HALT === undefined ? {} : { HALT } });
-      expect([res.status, await res.json()], HALT).toStrictEqual([200, { kinds: {} }]);
-    }
-    for (const [HALT, code] of [['map', 'feature-stopped'], ['all', 'maintenance'], ['site', 'maintenance'], ['nope', 'maintenance']] as const) await expectRefused(await call('/api/map/kinds', { env: envOf({ HALT }) }), code, HALT);
   });
 });
 

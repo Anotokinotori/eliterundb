@@ -8,13 +8,14 @@
 //   続けて送られる要求の上限・数える）。
 //   本文のある道は、次に `body`（本文を、そのまま、利用者ごとの入れ物へ渡す道は、`rawBody`）。断りは、決まった形で返す（DK-0064）。
 import { ENTRANCE, loginReturn, REFUSALS } from '@eliterundb/api-contract';
-import { catalogKindSchema, COST_CLASSES } from '@eliterundb/domain';
+import { catalogKindSchema, COST_CLASSES, enemyClassSchema } from '@eliterundb/domain';
 import { deviceNameSchema, type SyncRequest, type SyncResponse } from '@eliterundb/sync';
 import { Hono, type TypedResponse } from 'hono';
 import { z } from 'zod';
 import { cancelWithdrawal, requestWithdrawal } from './account/withdrawal.ts';
 import { grant, invite, listApplications, listInvitations, listMembers, refuse, revoke, uninvite } from './admin/admission.ts';
 import { approveFound, declineFound, reviewCatalog, setCost, withdrawEntry } from './admin/catalog.ts';
+import { approvedKinds, decideKinds, reviewKinds } from './admin/enemyKinds.ts';
 import { eraseCopyOf, holdSyncOf, keepCopyOf, listDevicesOf, lookAtCopyOf, releaseSyncOf, rewindCopyOf, unlinkDeviceOf } from './admin/copies.ts';
 import { listLog } from './admin/log.ts';
 import { lift, listSuspensions, signOut, suspend } from './admin/measures.ts';
@@ -102,6 +103,11 @@ const FOUND_BODY = z.object({ ...ITEM, foundAt: TIME });
 /** 見つけた中身を承認する本文。`cost`：金数の分け（選ばないものは、null と書く。欄を省いた本文は、受けない）。 */
 const APPROVE_BODY = z.object({ ...ITEM, foundAt: TIME, cost: z.enum(COST_CLASSES).nullable() });
 const COST_BODY = z.object({ ...ITEM, cost: z.enum(COST_CLASSES) });
+
+/** 敵の種類の分類を決める本文。`stamp`：見た中身の印。`classes`：種類の番号 → 区分（分けないものは、null と書く）。 */
+const KINDS_BODY = z.object({ stamp: z.string().regex(/^[0-9a-f]{16}$/), classes: z.record(z.string().regex(/^\d{1,9}$/), enemyClassSchema.nullable()) });
+/** その本文の上限（バイト）。1つ 30 バイトまでで、1,000 種類が入る。 */
+const KINDS_BODY_BYTES = 32_768;
 
 /**
  * 同期の受け口の、本文の上限（バイト）。入れ物が受ける1件の上限（user/sync-store.ts の `SYNC_QUOTA.itemBytes`）の、2 倍（試験が、比べる）。
@@ -195,10 +201,9 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // 置き場所に載せるものを作る道具が、承認した分の絵の名前を聞く道（DK-0105）。鍵は、要らない：答えるのは、置き場所の一覧に、そのまま
   // 出る名前だけ。画像を止めているあいだは、断る（道具は、載せ直さない）。
   .get('/pictures/icons', entry({ feature: 'pictures', who: 'anyone' }), async (c) => c.json(await approvedIcons(await shared.open(c.env))))
-  // 地図のデータを作る道具が、敵の種類の、追加の分類を聞く道（DK-0112）。種類の番号 → 精鋭・普通・ボス。鍵は、要らない：分類した結果は、
-  // だれでも読める地図のデータに出る。まだ、分類の承認が無いので、空（空のあいだ、公式の区分の無い種類は、全部出る。TIME-DEC-0025@r2）。
-  // 地図を止めているあいだは、断る（道具は、載せ直さない）。
-  .get('/map/kinds', entry({ feature: 'map', who: 'anyone' }), (c) => c.json({ kinds: {} as Readonly<Record<string, 'elite' | 'normal' | 'boss'>> }))
+  // 地図のデータを作る道具が、敵の種類の、追加の分類を聞く道（DK-0112・DK-0116）。管理者が承認した分だけ（案は、答えない）。鍵は、要らない：
+  // 分類した結果は、だれでも読める地図のデータに出る。地図を止めているあいだは、断る（道具は、載せ直さない）。
+  .get('/map/kinds', entry({ feature: 'map', who: 'anyone' }), async (c) => c.json(await approvedKinds(await shared.open(c.env))))
   // 入口の鍵を見る（DK-0070・DK-0071）。画面が、鍵を持って来た人を、Discord へ送る前に、鍵が合うかを聞く。
   // 答えは、合うかどうかだけ（合っても・合わなくても、200）。何度、間違えても、止めない（GTM-DEC-0007）。共有のデータは、読まない。
   // 合うと答えても、何も付かない（中を見せるかは、入口の、ログインと入室の確かめが決める）。
@@ -323,6 +328,15 @@ export const api = new Hono<{ Bindings: Bindings }>()
     return png === null ? (refusal('not-found') as never) : (new Response(png, { headers: { 'Content-Type': 'image/png' } }) as never);
   })
   .post('/admin/catalog/check', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json({ failure: await checkNow(c.env, c.var.admin, Date.now()) }))
+  // 地図の敵の種類の、追加の分類を、管理者が決める道（DK-0116。admin/enemyKinds.ts）。
+  // - 一覧：決めるものの全部（今の案と、今、決めてあるもの）と、見た中身の印（`stamp`）。
+  // - 決める：並んでいるものの全部を、1度に。見たあとに、案が変わったか、もう決めてあれば、何も変えずに false。取り消すのも、ここ（前の中身で決める）。
+  .get('/admin/map/kinds', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await reviewKinds(await shared.open(c.env), c.var.admin)))
+  .post('/admin/map/kinds', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(KINDS_BODY, KINDS_BODY_BYTES), async (c) => {
+    const { stamp, classes } = c.req.valid('json');
+    const decided = await decideKinds(await shared.open(c.env), c.var.admin, stamp, classes, Date.now());
+    return decided === 'kinds' ? (refusal('bad-request') as never) : c.json({ decided });
+  })
   // 管理者の操作の履歴（DK-0075）。新しい順。読むだけ。
   .get('/admin/log', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listLog(await shared.open(c.env), c.var.admin)))
   // 共有のデータを、前の時点に戻す（DK-0083・DK-0084・DK-0090〜DK-0092。順は、決め事の手順。口の中身は、recovery/restore.ts と recovery/reapply.ts）。
