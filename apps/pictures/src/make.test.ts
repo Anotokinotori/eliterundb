@@ -12,6 +12,12 @@ const STORE = 'https://pictures.some-name.workers.dev';
 const [FACE, SWORD, BOW, CROWN] = ['UI_AvatarIcon_Xx', 'UI_EquipIcon_Sword_Xx', 'UI_EquipIcon_Bow_Xx', 'UI_RelicIcon_99999_3'];
 const FACE_FILES = ['/large/UI_AvatarIcon_Xx.webp', '/small/UI_AvatarIcon_Xx.webp', '/tall/UI_Gacha_AvatarIcon_Xx.webp'];
 const twoOf = (icon: string) => [`/large/${icon}.webp`, `/small/${icon}.webp`];
+/** 作り物の WebP（頭に、本物と同じに、長さを書く）。 */
+const webp = (body: string): Uint8Array<ArrayBuffer> => {
+  const data = new TextEncoder().encode(`RIFF....WEBP${body}`);
+  new DataView(data.buffer).setUint32(4, data.length - 8, true);
+  return data;
+};
 
 const outs: string[] = [];
 afterEach(() => {
@@ -57,7 +63,7 @@ function world() {
     if (answer === 'down') throw new TypeError('fetch failed');
     return answer === 'absent' ? new Response(null, { status: 404 }) : new Response(name, { headers: { 'content-type': 'image/png' } });
   };
-  const shrink = async (png: Uint8Array, forms: readonly PictureForm[]) => new Map(forms.map((form) => [form, new TextEncoder().encode(`RIFF....WEBP ${form} ${new TextDecoder().decode(png)}`)] as const));
+  const shrink = async (png: Uint8Array, forms: readonly PictureForm[]) => new Map(forms.map((form) => [form, webp(` ${form} ${new TextDecoder().decode(png)}`)] as const));
   const folder = () => {
     const out = mkdtempSync(join(tmpdir(), 'pictures-'));
     outs.push(out);
@@ -66,7 +72,7 @@ function world() {
   const run = async (over: Partial<MakeOptions> = {}) => {
     const out = over.out ?? folder();
     asked.length = 0;
-    const result = await make({ site: SITE, first: false, base: [FACE, SWORD], out, headers: '/*\n', config: '{}', shrink, get, sleep: async (ms) => void slept.push(ms), say: (line) => void said.push(line), ...over });
+    const result = await make({ site: SITE, first: false, base: [FACE, SWORD], again: [], out, headers: '/*\n', config: '{}', shrink, get, sleep: async (ms) => void slept.push(ms), say: (line) => void said.push(line), ...over });
     return { ...result, out, files: filesIn(out) };
   };
   /** 作ったものを、置き場所に載せる（載せる段の代わり。設定のファイルは、配られない）。 */
@@ -122,16 +128,33 @@ describe('はじめて載せる', () => {
     let shrunk = 0;
     const broken = async (png: Uint8Array, forms: readonly PictureForm[]) => {
       if (shrunk++ === 2) return new Map<PictureForm, Uint8Array>();
-      return new Map(forms.map((form) => [form, new TextEncoder().encode(`RIFF....WEBP ${form} ${png.length}`)]));
+      return new Map(forms.map((form) => [form, webp(` ${form} ${png.length}`)]));
     };
     await expect(run({ out, first: true, shrink: broken })).rejects.toThrow('出来ていません');
     // 書きかけのもの（落ちた所の、一時の名前）と、もう要らない画像の残り。
     writeFileSync(join(out, 'small', `${SWORD}.webp.part`), 'half');
-    writeFileSync(join(out, 'small', `${BOW}.webp`), 'RIFF....WEBP old');
+    writeFileSync(join(out, 'small', `${BOW}.webp`), webp(' old'));
     const result = await run({ out, first: true });
     expect(result).toMatchObject({ state: 'changed', made: 5 });
     expect(fetched()).toStrictEqual([SWORD]);
     expect(result.files).toStrictEqual(['/_headers', ...FACE_FILES, ...twoOf(SWORD), '/list.json'].toSorted());
+  });
+
+  test('作る所に残っているものが、途中で切れている・画像でないなら、使わずに、取り直す', async () => {
+    const { run, fetched, folder } = world();
+    const whole = webp(' small and so on');
+    // 同じ入れ物（RIFF）の、画像でないもの。長さは、合っている。
+    const sound = whole.slice();
+    sound.set(new TextEncoder().encode('WAVE'), 8);
+    for (const spoiled of [sound, whole.slice(0, 20), whole.slice(0, 12), whole.slice(0, 5), new Uint8Array(), new TextEncoder().encode('<!doctype html>')]) {
+      const out = folder();
+      expect((await run({ out, first: true })).made).toBe(5);
+      const path = join(out, 'small', `${SWORD}.webp`);
+      const good = readFileSync(path);
+      writeFileSync(path, spoiled);
+      expect((await run({ out, first: true })).state).toBe('changed');
+      expect([fetched(), readFileSync(path).equals(good)]).toStrictEqual([[SWORD], true]);
+    }
   });
 
   test('作る所に、この道具のものでないものがあれば、始めない（そこのものを、消さない）', async () => {
@@ -200,6 +223,15 @@ describe('続けて載せる', () => {
     expect(said.at(-1)).toContain('取得元が落ちている');
   });
 
+  test('取れない絵が続いても、あいだに「無い」と答えた絵があれば、取得元は動いていると見て、最後まで聞く', async () => {
+    const { state, run, fetched } = await settled();
+    const names = Array.from({ length: 9 }, (_, i) => `UI_EquipIcon_Bow_No${i}`);
+    state.icons = names;
+    state.source = (name) => (name === names[4] ? 'absent' : 'down');
+    expect(await run()).toMatchObject({ state: 'same', absent: [names[4]], failed: names.filter((_, i) => i !== 4) });
+    expect(new Set(fetched())).toStrictEqual(new Set(names));
+  });
+
   test('一部だけ取れないとき・取得元に無いとき・おかしな絵のときは、取れた分だけを載せ、次の回で、また取る', async () => {
     const { state, run, fetched, publish, listed } = await settled();
     const [none, odd] = ['UI_EquipIcon_Bow_None', 'UI_EquipIcon_Bow_Odd'];
@@ -208,7 +240,7 @@ describe('続けて載せる', () => {
     const { out, ...result } = await run({
       shrink: async (png, forms) => {
         if (new TextDecoder().decode(png) === odd) throw new Error('何も、描かれていない');
-        return new Map(forms.map((form) => [form, new TextEncoder().encode(`RIFF....WEBP ${form}`)]));
+        return new Map(forms.map((form) => [form, webp(` ${form}`)]));
       },
     });
     expect(result).toMatchObject({ state: 'changed', made: 2, absent: [none], failed: [odd] });
@@ -220,7 +252,7 @@ describe('続けて載せる', () => {
 
   test('置き場所の画像が、一覧の印と違う・無いなら、投げる（まちがったものを、運ばない）', async () => {
     const [path = ''] = FACE_FILES;
-    for (const spoil of [(live: Map<string, Uint8Array<ArrayBuffer>>) => live.set(path, new TextEncoder().encode('RIFF....WEBP other')), (live: Map<string, Uint8Array<ArrayBuffer>>) => live.delete(path)]) {
+    for (const spoil of [(live: Map<string, Uint8Array<ArrayBuffer>>) => live.set(path, webp(' other')), (live: Map<string, Uint8Array<ArrayBuffer>>) => live.delete(path)]) {
       const { state, run } = await settled();
       state.icons = [BOW];
       spoil(state.live);
@@ -233,9 +265,9 @@ describe('続けて載せる', () => {
     state.icons = [BOW];
     const [path = '', other = ''] = FACE_FILES;
     const out = folder();
-    for (const [file, text] of [[path, 'RIFF....WEBP other'], [other, 'RIFF....WEBP small UI_AvatarIcon_Xx'], ['/small/UI_EquipIcon_Old.webp', 'RIFF....WEBP old']] as const) {
+    for (const [file, data] of [[path, webp(' other')], [other, webp(' small UI_AvatarIcon_Xx')], ['/small/UI_EquipIcon_Old.webp', webp(' old')]] as const) {
       mkdirSync(dirname(join(out, file)), { recursive: true });
-      writeFileSync(join(out, file), text);
+      writeFileSync(join(out, file), data);
     }
     const { state: result, files } = await run({ out });
     expect(result).toBe('changed');
@@ -249,8 +281,65 @@ describe('続けて載せる', () => {
     for (const body of ['x'.repeat(PICTURE_MAX_BYTES), null]) {
       const { state, run } = await settled();
       state.icons = [BOW];
-      await expect(run({ shrink: async (_, forms) => new Map(forms.map((form) => [form, new TextEncoder().encode(body === null ? 'text' : `RIFF....WEBP${body}`)])) })).rejects.toThrow('おかしい');
+      await expect(run({ shrink: async (_, forms) => new Map(forms.map((form) => [form, body === null ? new TextEncoder().encode('text') : webp(body)])) })).rejects.toThrow('おかしい');
     }
+  });
+});
+
+describe('載せてある絵を、取り直す', () => {
+  const odd = (icon: string) => new Map(twoOf(icon).map((path) => [path, webp(' stand-in')]));
+
+  test('名指しした絵だけを、取得元から取り直す。ほかは、置き場所から運ぶ', async () => {
+    const { state, run, fetched, publish, folder } = await settled();
+    const good = new Map(state.live);
+    // 代わりの絵が、載ってしまった。作る所にも、残っている。
+    const out = folder();
+    state.live = new Map([...state.live, ...odd(SWORD)]);
+    state.live.delete('/list.json');
+    for (const [path, data] of state.live) {
+      mkdirSync(dirname(join(out, path)), { recursive: true });
+      writeFileSync(join(out, path), data);
+    }
+    await run({ out, first: true });
+    publish(out);
+    expect(state.live.get(twoOf(SWORD)[0] ?? '')).toStrictEqual(webp(' stand-in'));
+    expect((await run()).state).toBe('same');
+    const result = await run({ out, again: [SWORD] });
+    expect(result).toMatchObject({ state: 'changed', made: 2, dropped: 2, failed: [] });
+    expect(fetched()).toStrictEqual([SWORD]);
+    publish(out);
+    expect(state.live).toStrictEqual(good);
+    // 取り直しても、同じ絵なら、載せ直さない。
+    expect(await run({ again: [SWORD] })).toMatchObject({ state: 'same', made: 2 });
+  });
+
+  test('一覧にあるのに、置き場所に無い絵も、直せる', async () => {
+    const { state, run, publish, listed } = await settled();
+    const good = new Map(state.live);
+    for (const path of twoOf(SWORD)) state.live.delete(path);
+    state.icons = [BOW];
+    await expect(run()).rejects.toThrow('一覧と違います');
+    publish((await run({ again: [SWORD] })).out);
+    expect(listed()).toStrictEqual([...FACE_FILES, ...twoOf(SWORD), ...twoOf(BOW)].toSorted());
+    for (const path of twoOf(SWORD)) expect(state.live.get(path)).toStrictEqual(good.get(path));
+  });
+
+  test('取り直せなければ、その絵は落ち、次の回で、また取る', async () => {
+    const { state, run, fetched, publish, listed } = await settled();
+    state.source = () => 'down';
+    const { out, ...result } = await run({ again: [SWORD] });
+    expect(result).toMatchObject({ state: 'changed', made: 0, dropped: 2, failed: [SWORD] });
+    publish(out);
+    expect(listed()).toStrictEqual(FACE_FILES.toSorted());
+    state.source = () => 'ok';
+    expect(await run()).toMatchObject({ state: 'changed', made: 2, dropped: 0 });
+    expect(fetched()).toStrictEqual([SWORD]);
+  });
+
+  test('表に無い名前なら、何も取らずに、投げる', async () => {
+    const { run, fetched } = await settled();
+    await expect(run({ again: [SWORD, BOW] })).rejects.toThrow(`表にありません（${BOW}）`);
+    expect(fetched()).toStrictEqual([]);
   });
 });
 
@@ -271,6 +360,25 @@ describe('止めているあいだ', () => {
       if (url.includes(BOW)) state.icons = stop('feature-stopped');
     };
     expect(await run()).toMatchObject({ state: 'stopped', made: 0 });
+  });
+
+  test('取っているあいだに、承認を外されたら、投げる。もう1度走らせれば、その絵を除いて、続きから。増えただけなら、投げない', async () => {
+    const { state, run, fetched, folder } = await settled();
+    const out = folder();
+    state.icons = [BOW, CROWN];
+    state.before = (url) => {
+      if (url.includes(BOW)) state.icons = [CROWN];
+    };
+    await expect(run({ out })).rejects.toThrow('承認を外された');
+    const again = await run({ out });
+    expect(again).toMatchObject({ state: 'changed', made: 2, files: ['/_headers', ...FACE_FILES, ...twoOf(SWORD), ...twoOf(CROWN), '/list.json'].toSorted() });
+    expect(fetched()).toStrictEqual([]);
+
+    state.icons = [CROWN];
+    state.before = (url) => {
+      if (url.includes(CROWN)) state.icons = [BOW, CROWN];
+    };
+    expect(await run()).toMatchObject({ state: 'changed', made: 2 });
   });
 
   test('サイトが、ほかの答えを返す・届かないときは、投げる（承認した分が無いもの、と読まない）', async () => {

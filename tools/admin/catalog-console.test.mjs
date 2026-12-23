@@ -27,7 +27,7 @@ const settle = async () => {
  * `picture`：絵の場所を受け取って、絵が届くか。
  */
 async function run({ picture = () => true, answers = {}, typed = [], session = 200, login = { url: DISCORD_URL, keyed: true }, challenge = 200, verify = 200, enter = true } = {}) {
-  const seen = { calls: [], lines: [], errors: [], prompts: [], firsts: [], moved: [], listeners: [], pictures: [], shown: [], held: [], waits: [] };
+  const seen = { calls: [], lines: [], errors: [], prompts: [], firsts: [], moved: [], listeners: [], pictures: [], told: [], shown: [], held: [], waits: [] };
   /** 絵が描かれるのを待つ所は、頼まれた間を覚えて、すぐ進める。 */
   const soon = (done, ms) => void (seen.waits.push([ms, seen.held.length]), setImmediate(done));
   const reply = (status, body) => ({ status, json: async () => body });
@@ -53,6 +53,7 @@ async function run({ picture = () => true, answers = {}, typed = [], session = 2
       const img = { style: {}, remove: () => void (seen.held = seen.held.filter((one) => one !== img)) };
       img.decode = async () => {
         seen.pictures.push(img.src);
+        seen.told.push(seen.lines.at(-1));
         if (!picture(img.src)) throw new Error('EncodingError');
       };
       return img;
@@ -170,6 +171,8 @@ test('決める：聞く前に、そのものの絵を、ページに出す。�
   const pathOf = ({ kind, key }) => `/api/admin/catalog/picture?kind=${kind}&key=${key}`;
   const { seen, asked } = await run({ typed: ['2', '1', '', ''], picture: (src) => !src.includes('weapon'), answers: { GET: [listing({ waiting })], approve: [{ approved: true }] } });
   assert.deepEqual(seen.pictures, waiting.map(({ found }) => pathOf(found)));
+  // 届くのを待つ前に、取っていることを、言う。
+  assert.deepEqual(seen.told, waiting.map(({ found }) => `「${found.name.ja}」の絵を、取っています（取得元が遅いと、16秒ほど、かかります）。`));
   // することを聞く窓・3つの窓。絵は、いつも、聞いているものの1枚だけ。
   assert.deepEqual(seen.shown, [[], [pathOf(CHARACTER)], [], [pathOf(SET)]]);
   assert.deepEqual(seen.prompts.slice(1).map((message) => /\n絵：(.*)\n/.exec(message)?.[1]), ['ページの右上', '取れませんでした（取得元に、まだ無いか、届きません）', 'ページの右上']);

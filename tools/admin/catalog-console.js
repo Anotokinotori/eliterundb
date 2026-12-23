@@ -106,6 +106,7 @@
 
   /** 絵を、ページの右上に出して、`work` を行い、片付ける。`work` には、絵が出たかを渡す。 */
   async function withPicture(found, work) {
+    console.log(`「${found.name.ja}」の絵を、取っています（取得元が遅いと、16秒ほど、かかります）。`);
     const img = document.createElement('img');
     img.src = `/api/admin/catalog/picture?${new URLSearchParams(idOf(found))}`;
     const came = await img.decode().then(() => true, () => false);

@@ -4,7 +4,8 @@
 // 2. はじめの表と合わせて、要る画像の一覧を作り、今の置き場所の一覧（`/list.json`）と比べる。同じなら、何もしない。
 // 3. 無いものだけを、取得元から、1つずつ、間をあけて取り、形を直す。取れなかったものは、そのまま（次の回で、また取る）。
 // 4. 前からあるものは、今の置き場所から運ぶ（取得元からは、取り直さない）。1枚でも、中身が一覧と違えば、投げる。
-// 5. 要らなくなったもの（承認を外した・絵の名前が変わった）を落とし、一覧を書いて、全部を確かめる。
+// 5. 要らなくなったもの（承認を外した・絵の名前が変わった）を落とし、一覧を書いて、全部を確かめる。終わりに、もう1度、サイトに聞く
+//    （取っているあいだに、止められた・承認を外されたなら、載せない）。
 //
 // - 途中で落ちたら、もう1度走らせる：dist にあるものは、取り直さない。
 // - 「載せ直すか」（`changed`）は、出来たものが、今の置き場所と違うかだけで決まる。取得元が全部落ちている回は、false。
@@ -27,6 +28,8 @@ export interface MakeOptions {
   readonly first: boolean;
   /** はじめの表の、絵の名前。 */
   readonly base: readonly string[];
+  /** 取得元から取り直す絵の、名前。今の置き場所にあるものは、使わない（取り直せなければ、落ちる）。 */
+  readonly again: readonly string[];
   /** 作る所（dist）。 */
   readonly out: string;
   /** 応答のヘッダー（_headers）と、Worker の設定（wrangler.jsonc）の、中身。 */
@@ -69,7 +72,11 @@ const OURS = new RegExp(`^(?:/_headers|${LIST.replace('.', '\\.')}|${PATH.source
 const HASH = /^[0-9a-f]{64}$/;
 
 const hashOf = (data: Uint8Array | string): string => createHash('sha256').update(data).digest('hex');
-const isWebp = (data: Uint8Array): boolean => /^RIFF....WEBP$/s.test(Buffer.from(data.subarray(0, 12)).toString('latin1'));
+/** WebP で、終わりまであるか（頭に書いてある長さと、合うか）。 */
+const isWebp = (data: Uint8Array): boolean => {
+  const file = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  return /^RIFF....WEBP$/s.test(file.toString('latin1', 0, 12)) && file.readUInt32LE(4) + 8 === file.length;
+};
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** 一覧の形か。 */
@@ -108,14 +115,19 @@ export async function make(options: MakeOptions): Promise<Made> {
   const answer = await ask(`${store}${LIST}`);
   const live = answer.status === 200 ? readList(await answer.json().catch(() => null)) : null;
   if (live === null && !(first && answer.status === 404)) throw new Error(`置き場所の一覧を、読めませんでした（状態 ${answer.status}）。はじめて載せるときだけ、--first を付けます。`);
-  const liveFiles = live?.files ?? {};
 
   const need = new Map<string, PictureFile>([...base, ...icons].flatMap(pictureFilesOf).map((file) => [picturePath(file), file]));
   if (need.size > FILES_MAX) throw new Error(`画像が、多すぎます（${need.size}）。`);
+  const again = new Set(options.again);
+  const known = new Set([...need.values()].map(({ name }) => name));
+  for (const name of again) if (!known.has(name)) throw new Error(`取り直す絵が、表にありません（${name}）。`);
   const config = hashOf(JSON.stringify([headers, options.config]));
-  const dropped = Object.keys(liveFiles).filter((path) => !need.has(path)).length;
-  const missing = Map.groupBy([...need].filter(([path]) => !Object.hasOwn(liveFiles, path)), ([, { name }]) => name);
-  say(`要る画像 ${need.size}。置き場所に ${Object.keys(liveFiles).length}。足りない絵 ${missing.size}。`);
+  const liveFiles = Object.entries(live?.files ?? {});
+  /** 今の置き場所から、そのまま運ぶもの。 */
+  const kept = new Map(liveFiles.filter(([path]) => need.has(path) && !again.has((need.get(path) as PictureFile).name)));
+  const dropped = liveFiles.length - kept.size;
+  const missing = Map.groupBy([...need].filter(([path]) => !kept.has(path)), ([, { name }]) => name);
+  say(`要る画像 ${need.size}。置き場所に ${liveFiles.length}。取る絵 ${missing.size}。`);
 
   const fileOf = (path: string): string => join(out, ...path.split('/'));
   /** 途中で落ちても、書きかけのものが、その名前で残らないように、別の名前で書いてから、付け替える。 */
@@ -127,15 +139,16 @@ export async function make(options: MakeOptions): Promise<Made> {
   };
   const held = async (path: string): Promise<Uint8Array | null> => readFile(fileOf(path)).catch(() => null);
 
-  const files: Record<string, string> = {};
+  /** 新しく作ったもの（道 → 中身の印）。 */
+  const fresh: Record<string, string> = {};
   const [absent, failed]: [string[], string[]] = [[], []];
   let made = 0;
   let misses = 0;
   let asked = 0;
   for (const [name, wanted] of missing) {
     const ready = await Promise.all(wanted.map(async ([path]) => [path, await held(path)] as const));
-    if (ready.every(([, data]) => data !== null && isWebp(data))) {
-      for (const [path, data] of ready) files[path] = hashOf(data as Uint8Array);
+    if (!again.has(name) && ready.every(([, data]) => data !== null && isWebp(data))) {
+      for (const [path, data] of ready) fresh[path] = hashOf(data as Uint8Array);
       made += ready.length;
       continue;
     }
@@ -169,20 +182,19 @@ export async function make(options: MakeOptions): Promise<Made> {
       const data = shrunk.get(form);
       if (data === undefined) throw new Error(`${form} の形が、出来ていません。`);
       await put(path, data);
-      files[path] = hashOf(data);
+      fresh[path] = hashOf(data);
       made += 1;
     }
   }
   if (misses >= GIVE_UP) say('続けて取れないので、取得元が落ちていると見て、残りは、次の回にします。');
 
   const outcome = { made, dropped, absent, failed };
-  if (live !== null && made === 0 && dropped === 0 && live.config === config) return { state: 'same', ...outcome };
+  const list: PictureList = { config, files: { ...Object.fromEntries(kept), ...fresh } };
+  if (live !== null && listText(list) === listText(live)) return { state: 'same', ...outcome };
   if (made === 0 && live === null) throw new Error('1枚も、取れませんでした。');
 
   // 前からあるものを、運ぶ。
-  const carried = [...need.keys()].filter((path) => Object.hasOwn(liveFiles, path));
-  const carry = async (path: string): Promise<void> => {
-    const hash = liveFiles[path] as string;
+  const carry = async (path: string, hash: string): Promise<void> => {
     const here = await held(path);
     if (here === null || hashOf(here) !== hash) {
       const response = await ask(`${store}${path}`);
@@ -190,16 +202,17 @@ export async function make(options: MakeOptions): Promise<Made> {
       if (data === null || hashOf(data) !== hash) throw new Error(`置き場所の画像が、一覧と違います（${path}）。`);
       await put(path, data);
     }
-    files[path] = hash;
   };
-  const queue = carried.values();
-  await Promise.all(Array.from({ length: CARRY_AT_ONCE }, async () => { for (const path of queue) await carry(path); }));
+  const queue = kept.entries();
+  await Promise.all(Array.from({ length: CARRY_AT_ONCE }, async () => { for (const [path, hash] of queue) await carry(path, hash); }));
 
-  await put(LIST, listText({ config, files }));
+  await put(LIST, listText(list));
   await put('/_headers', headers);
-  await tidy(out, files);
-  // 取っているあいだに、止められたかもしれない（はじめの回は、十数分かかる）。
-  if ((await approvedIcons()) === null) return { state: 'stopped', ...nothing };
+  await tidy(out, list.files);
+  // 取っているあいだに（はじめの回は、十数分かかる）、止められた・承認を外されたかもしれない。
+  const now = await approvedIcons();
+  if (now === null) return { state: 'stopped', ...nothing };
+  if (icons.some((icon) => !now.includes(icon))) throw new Error('取っているあいだに、承認を外された絵があります。もう1度、走らせてください（取れた分は、取り直しません）。');
   return { state: 'changed', ...outcome };
 }
 
