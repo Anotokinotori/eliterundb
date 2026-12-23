@@ -439,6 +439,9 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/admin/catalog/cost maintenance',
       'GET /api/admin/catalog/picture maintenance',
       'POST /api/admin/catalog/check maintenance',
+      // 地図の敵の種類の分類を決める道（DK-0116）も、同じ。
+      'GET /api/admin/map/kinds maintenance',
+      'POST /api/admin/map/kinds maintenance',
       'GET /api/admin/log maintenance',
       // 共有のデータを、前の時点に戻す道（DK-0083・DK-0091・DK-0092）。支度・当て直す・写しから戻すのは、サイトを止めているあいだだけ、使える。
       'POST /api/admin/recovery/look maintenance',
@@ -512,6 +515,9 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/admin/catalog/cost admin',
       'GET /api/admin/catalog/picture admin',
       'POST /api/admin/catalog/check admin',
+      // 地図の敵の種類の分類を決める道（DK-0116）も、同じ。
+      'GET /api/admin/map/kinds admin',
+      'POST /api/admin/map/kinds admin',
       'GET /api/admin/log admin',
       // 共有のデータを、前の時点に戻す道（DK-0083・DK-0091・DK-0092）。写しの中身は、返さない。
       'POST /api/admin/recovery/look admin',
@@ -552,7 +558,7 @@ describe('止める切り替え（DK-0065）', () => {
       expect(found.who === 'admin' || found.who === 'admin-login', name).toBe(under);
       if (under) seen++;
     }
-    expect(seen).toBe(38);
+    expect(seen).toBe(40);
   });
 
   test('ほかのサイトから移ってくる、と名乗る道（from。DK-0071）は、Discord からの戻りの道だけ（足したら、ここで見える）', () => {

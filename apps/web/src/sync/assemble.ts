@@ -5,7 +5,7 @@
 // （保存を開くのは、初めて読み書きしたとき。要求を出すのは、`sync.open()` が、同期を選んだことの覚えを見つけたときと、
 // 本人が、つなぐ・外す・一覧を選んだときと、`catalog.open()`・`materials.open()`・`maps.open()` を呼んだあと）。
 // - 入れ物の `changed` に、回す仕掛けの `poke` をつなぐ（機能の側が、知らせ忘れない。DK-0057）。
-// - 画面に出た（`visibilitychange`）・つながった（`online`）を、つなぎの `wake`（DK-0058）と、表・出してよいか・地図の `wake` につなぐ。
+// - 画面に出た（`visibilitychange`）・つながった（`online`）を、つなぎの `wake`（DK-0058）と、表・出してよいか・画像・地図の `wake` につなぐ。
 // - 保存が、このタブでは、もう使えなくなった知らせ（`displaced`。DK-0061）を、つなぎにつなぐ（回す仕掛けを止めて、様子に出す）。
 // - タブを1つにする仕掛け・タブのあいだの知らせの名前は、保存の名前から作る（保存を分けたら、名前も、分かれる）。
 // - 保存を残してもらう依頼（`navigator.storage.persist()`。DK-0005）は、ここでは、出さない。本人に尋ねる窓を出すブラウザが
@@ -112,12 +112,13 @@ export function assembleDevice(options: AssembleOptions = {}): Device {
   const hostname = options.hostname ?? globalThis.location?.hostname ?? '';
   const memory = options.memory === undefined ? browserMemory() : options.memory;
   const materials = new Materials({ client, clock, visible, memory });
-  const pictures = new Pictures({ catalog, materials, hostname });
+  const pictures = new Pictures({ catalog, materials, clock, memory, hostname });
   const maps = new Maps({ materials, clock, memory, hostname, ...(options.mapFetch === undefined ? {} : { fetch: options.mapFetch }) });
   const online = (): void => {
     sync.wake();
     void catalog.wake();
     void materials.wake();
+    pictures.wake();
     void maps.wake();
   };
   const shown = (): void => {
@@ -138,6 +139,7 @@ export function assembleDevice(options: AssembleOptions = {}): Device {
       frame.removeEventListener('online', online);
       sync.close();
       materials.close();
+      pictures.close();
       db.close();
     },
   };

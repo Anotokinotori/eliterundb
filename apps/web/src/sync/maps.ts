@@ -80,7 +80,8 @@ export class Maps {
     this.#origin = neighborOriginOf(options.hostname, 'mapdata');
     this.#fetch = options.fetch ?? ((url, init) => globalThis.fetch(url, init));
     this.#note = noteIn(options.memory, 'eliterundb:map-list', 'past');
-    this.#past = this.#note.on();
+    // 前の画面が見た「止まっている」だけが、残っているときも、同じに扱う（戻ったと聞いたときに、覚える）。
+    this.#past = this.#note.on() || !options.materials.on('map');
     // 画面を閉じていても効くように、`subscribe` を待たない（ほかの聞き手より、先に呼ばれる）。
     options.materials.subscribe(() => {
       if (!options.materials.on('map')) {
@@ -93,7 +94,11 @@ export class Maps {
         this.#data.clear();
         this.#past = true;
         this.#note.set(true);
-      } else if (this.#opened && this.#index === null) void this.#ask();
+        return;
+      }
+      // ほかのタブに、先に新しい一覧が届いて、覚えを消していても、この画面に届くまでは、覚えておく。
+      if (this.#past) this.#note.set(true);
+      if (this.#opened && this.#index === null) void this.#ask();
     });
   }
 

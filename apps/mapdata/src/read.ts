@@ -2,7 +2,7 @@
 //
 // - 使う欄だけを読む。ほかの欄（印を登録した人の名前・時刻など）は、ここで捨てて、どこにも残さない。
 // - 形が違えば、`PartError`。前の版との比べも、ここ。比べるのは、数でなく、中身（番号・場所と、配る欄の全部）。
-import { MAP_DEPTHS, MAP_TILE_SIDE, type MapEnemies, type MapFloors, type MapTiles, type MapWarps } from '@eliterundb/domain';
+import { type ApprovedKinds, type EnemyClass, MAP_DEPTHS, MAP_TILE_SIDE, type MapEnemies, type MapFloors, type MapTiles, type MapWarps } from '@eliterundb/domain';
 import { z } from 'zod';
 import { isPictureUrl, PartError } from './official.ts';
 
@@ -152,9 +152,6 @@ export function readWarps(data: unknown, anchors: unknown, floors: ReadonlySet<s
 
 // ---- 敵の印
 
-/** 敵の種類の区分。 */
-export const ENEMY_CLASSES = ['elite', 'normal', 'boss'] as const;
-export type EnemyClass = (typeof ENEMY_CLASSES)[number];
 /** 出さない区分か（区分の分からない種類は、出す）。 */
 const hides = (said: EnemyClass | undefined): boolean => said === 'normal' || said === 'boss';
 const CLASS_NAMES: ReadonlyMap<string, EnemyClass> = new Map([
@@ -181,7 +178,17 @@ export function readEnemyClasses(data: unknown): EnemyClasses {
 /** 1つの種類。絵は、まだ公式の場所のまま。 */
 export type SourceEnemies = readonly (Omit<MapEnemies['kinds'][number], 'picture'> & { readonly url: string | null })[];
 
+/** 公式にある種類、1つ（出さないものも）。 */
+export interface EnemyKind {
+  readonly name: string;
+  readonly url: string | null;
+  /** 地図 → 印の数（0 の地図は、入らない）。 */
+  readonly marks: ReadonlyMap<string, number>;
+}
+
 export interface EnemiesRead {
+  /** 公式にある種類の全部。番号の順。 */
+  readonly kinds: ReadonlyMap<string, EnemyKind>;
   /** 種類 → 今の、公式の区分。 */
   readonly official: ReadonlyMap<string, EnemyClass>;
   /** 前は付いていた公式の区分が、1つも無くなった種類（管理者の追加の分類も無いもの） → 前の区分。前の区分のまま扱う。 */
@@ -194,13 +201,14 @@ export interface EnemiesRead {
 
 /**
  * 敵の印を、地図の全部をまとめて読む。
- * - 種類の区分は、全部の地図の印から読む（区分の付いた印が、ほかの地図にしか無い種類がある）。公式の区分が無ければ、`extra`（管理者が
+ * - 種類の区分は、全部の地図の印から読む（区分の付いた印が、ほかの地図にしか無い種類がある）。公式の区分が無ければ、`approved`（管理者が
  *   承認した、追加の分類）を見る。どちらも無ければ、出す。隠すのは、普通とボス。
+ * - 公式の名前が、承認したときと違う種類には、追加の分類を使わない（番号が、ほかの敵に付け替わったのなら、精鋭を隠しかねない。DK-0117）。
  * - `forget`：`past` で分けない（`dropped` に、どれかを返すだけ）。
  * - `past`：種類 → さいごに見た、公式の区分。どの印にも、区分が付いていない種類は、これのまま扱う（ボスの種類は、どれも印が1つで、公式がそれを
  *   置き直すだけで、外れうる。人が決めるまで、隠していたものを、出さない）。
  */
-export function readEnemies(lists: ReadonlyMap<string, { readonly data: unknown; readonly floors: ReadonlySet<string> }>, how: EnemyClasses, extra: ReadonlyMap<string, EnemyClass>, past: ReadonlyMap<string, EnemyClass>, forget = false): EnemiesRead {
+export function readEnemies(lists: ReadonlyMap<string, { readonly data: unknown; readonly floors: ReadonlySet<string> }>, how: EnemyClasses, approved: ApprovedKinds['kinds'], past: ReadonlyMap<string, EnemyClass>, forget = false): EnemiesRead {
   const read = [...lists].map(([map, { data, floors }]) => ({ map, floors, points: parse(pointsSchema, data, '敵の印の一覧') }));
   const seen = new Map<string, Set<EnemyClass>>();
   for (const { points } of read) {
@@ -210,8 +218,22 @@ export function readEnemies(lists: ReadonlyMap<string, { readonly data: unknown;
     }
   }
   const official = new Map([...seen].map(([kind, said]) => [kind, (['elite', 'boss', 'normal'] as const).find((one) => said.has(one)) as EnemyClass] as const));
-  const here = new Set(read.flatMap(({ points }) => points.point_list.map((point) => String(point.label_id))));
-  const dropped = new Map([...past].filter(([kind]) => here.has(kind) && !official.has(kind) && !extra.has(kind)));
+  const found = new Map<string, { name: string; url: string | null; marks: Map<string, number> }>();
+  for (const { map, points } of read) {
+    const labels = new Map(points.label_list.map((label) => [label.id, label]));
+    for (const { label_id } of points.point_list) {
+      const label = labels.get(label_id);
+      const icon = label?.icon ?? '';
+      const kind = found.get(String(label_id)) ?? { name: '', url: null, marks: new Map<string, number>() };
+      kind.name ||= label?.name ?? '';
+      kind.url ??= isPictureUrl(icon) ? icon : null;
+      kind.marks.set(map, (kind.marks.get(map) ?? 0) + 1);
+      found.set(String(label_id), kind);
+    }
+  }
+  const all: EnemiesRead['kinds'] = new Map([...found].toSorted(([a], [b]) => Number(a) - Number(b)));
+  const extra = new Map(Object.entries(approved).flatMap(([kind, one]) => (all.get(kind)?.name === one.name ? [[kind, one.class] as const] : [])));
+  const dropped = new Map([...past].filter(([kind]) => all.has(kind) && !official.has(kind) && !extra.has(kind)));
   const classes = new Map([...(forget ? [] : dropped), ...extra, ...official]);
   if (![...official.values()].includes('elite') || ![...official.values()].includes('normal')) throw new PartError('敵の印に、区分が付いていない');
   const maps = read.map(({ map, floors, points }) => {
@@ -234,7 +256,7 @@ export function readEnemies(lists: ReadonlyMap<string, { readonly data: unknown;
   const kinds = [...new Map(maps.flatMap(([, some]) => some.map((kind) => [kind.id, kind] as const))).values()];
   const bare = kinds.filter((kind) => kind.name === '' || kind.url === null).length;
   if (!within(bare, kinds.length, 0.5, 2)) throw new PartError(`名前か絵の無い敵の種類が、多すぎる（${kinds.length} のうち ${bare}）`);
-  return { official, dropped, classes, maps: new Map(maps) };
+  return { kinds: all, official, dropped, classes, maps: new Map(maps) };
 }
 
 // ---- 前の版との比べ
@@ -317,6 +339,8 @@ const marksIn = (kinds: Kinds): number => kinds.reduce((count, { marks }) => cou
 export interface EnemiesBefore {
   readonly maps: ReadonlyMap<string, MapEnemies>;
   readonly official: ReadonlyMap<string, EnemyClass>;
+  /** 前の版のあとで、管理者が、追加の分類を替えた種類（外した・付けた・取り消した）。人が決めた変わりは、多くても、おかしくない。 */
+  readonly decided: ReadonlySet<string>;
 }
 
 /** 敵の印の、前の版からの減り（地図ごとの、前にあった数と、消えた数）。おかしければ、`PartError`。`floors` は、地図ごとの、今ある階。 */
@@ -324,7 +348,7 @@ export function compareEnemies(before: EnemiesBefore, { official, classes, maps 
   const past = [...before.maps.values()].flatMap(({ kinds }) => kinds);
   const elites = new Set(past.filter((kind) => kind.elite).map((kind) => kind.id));
   // 管理者が、ほかの区分に決めたものは、数えない。
-  const turned = [...elites].filter((kind) => classes.get(kind) !== 'elite' && (official.has(kind) || !classes.has(kind)));
+  const turned = [...elites].filter((kind) => !before.decided.has(kind) && classes.get(kind) !== 'elite' && (official.has(kind) || !classes.has(kind)));
   if (!within(turned.length, elites.size, 0.1, 1)) throw new PartError(`精鋭の種類が、外れすぎている（${elites.size} のうち ${turned.length}）`);
   // 普通だった種類の、印の1つに、精鋭の区分が付くと、隠していた印が、何百と出てくる。
   const back = [...maps.values()].flat().filter((kind) => official.has(kind.id) && hides(before.official.get(kind.id)));
@@ -345,7 +369,8 @@ export function compareEnemies(before: EnemiesBefore, { official, classes, maps 
     if (!within(lost, marksIn(was), 0.05, 5)) throw new PartError(`前にあった敵の印が、消えすぎている（地図 ${map} の ${marksIn(was)} のうち ${lost}）`);
     fallen.push({ map, all: marksIn(was), lost });
     all += marksIn(was);
-    now += marksIn(is);
+    // 管理者が、また出すことにした種類は、増えたと数えない（1度に、数千、戻ることがある）。
+    now += marksIn(is.filter((kind) => !before.decided.has(kind.id)));
     const places = (some: Kinds): Rows => new Map(some.flatMap(({ marks }) => marks.map(([x, y, depth, floor]) => [`${x},${y}`, [depth ? String(depth) : null, still(floor, floors.get(map))]] as const)));
     compareFields(`敵の印（地図 ${map}）`, ['深さ', '階'], places(was), places(is));
   }

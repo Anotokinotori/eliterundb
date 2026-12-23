@@ -2,6 +2,7 @@ import { type CatalogEntry, catalogOf } from '@eliterundb/domain';
 import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';
 import { describe, expect, it, vi } from 'vitest';
 import type { CatalogShown } from './catalog.ts';
+import { FakeClock, tick } from './fakes.ts';
 import type { Material } from './materials.ts';
 import { Pictures } from './pictures.ts';
 
@@ -30,7 +31,7 @@ function told() {
 function bench({ hostname = 'www.some-name.workers.dev' } = {}) {
   const shelf = { now: { version: null, catalog: catalogOf(CATALOG_BASE) } as CatalogShown, ...told() };
   const switches = { off: new Set<Material>(), ...told() };
-  const pictures = new Pictures({ catalog: { shown: () => shelf.now, subscribe: shelf.subscribe }, materials: { on: (material) => !switches.off.has(material), subscribe: switches.subscribe }, hostname });
+  const pictures = new Pictures({ clock: new FakeClock(0), memory: null, catalog: { shown: () => shelf.now, subscribe: shelf.subscribe, renew: () => Promise.resolve('same') }, materials: { on: (material) => !switches.off.has(material), subscribe: switches.subscribe }, hostname });
   return { shelf, switches, pictures };
 }
 
@@ -54,6 +55,7 @@ describe('場所を引く', () => {
   it('表が変わると、知らせて、新しいものも引ける。変わるまでは、同じ値を返す', () => {
     const { shelf, switches, pictures } = bench();
     const heard = vi.fn();
+    const held = switches.heard.size;
     const forget = pictures.subscribe(heard);
     const before = pictures.shown();
     expect(pictures.shown()).toBe(before);
@@ -63,11 +65,11 @@ describe('場所を引く', () => {
     expect(pictures.shown()).not.toBe(before);
     expect(pictures.shown().src(character('10000999'), 'small')).toBe(`${PLACE}/small/UI_AvatarIcon_Test.webp`);
     forget();
-    expect([shelf.heard.size, switches.heard.size]).toStrictEqual([0, 0]);
+    expect([shelf.heard.size, switches.heard.size]).toStrictEqual([0, held]);
   });
 });
 
-it('配信を止めると、知らせて、どれも空の文字。戻すと、また引ける。地図だけを止めても、画像は、出る', () => {
+it('配信を止めると、知らせて、どれも空の文字。戻すと、表を取り直してから、また引ける（pictures-return.test.ts）。地図だけを止めても、画像は、出る', async () => {
   const { switches, pictures } = bench();
   const heard = vi.fn();
   pictures.subscribe(heard);
@@ -82,6 +84,7 @@ it('配信を止めると、知らせて、どれも空の文字。戻すと、�
   expect(pictures.shown()).toBe(pictures.shown());
   switches.off.clear();
   switches.tell();
+  await tick();
   expect(all().every((src) => src.startsWith(PLACE))).toBe(true);
-  expect(heard).toHaveBeenCalledTimes(3);
+  expect(heard).toHaveBeenCalledTimes(4);
 });

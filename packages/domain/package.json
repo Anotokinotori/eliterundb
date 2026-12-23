@@ -5,7 +5,8 @@
   "license": "UNLICENSED",
   "exports": {
     ".": "./src/index.ts",
-    "./catalogBase": "./src/catalogBase.ts"
+    "./catalogBase": "./src/catalogBase.ts",
+    "./enemyProposals": "./src/enemyProposals.ts"
   },
   "scripts": {
     "typecheck": "tsc --project tsconfig.json && tsc --project tsconfig.src.json",

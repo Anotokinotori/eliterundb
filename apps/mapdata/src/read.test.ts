@@ -1,8 +1,8 @@
-import type { MapEnemies, MapFloors, MapWarps } from '@eliterundb/domain';
+import type { ApprovedKinds, EnemyClass, MapEnemies, MapFloors, MapWarps } from '@eliterundb/domain';
 import { describe, expect, test } from 'vitest';
-import { answerOf, fakeMap, type FakeMap, type FakePoint, NOISE, pictureUrl, untagged, versionOf } from './fake-official.ts';
+import { answerOf, fakeMap, type FakeMap, type FakePoint, kindName, NOISE, pictureUrl, untagged, versionOf } from './fake-official.ts';
 import { PartError } from './official.ts';
-import { compareDrawn, compareEnemies, compareFloors, compareWarps, type EnemyClass, POINT_LABELS, readEnemies, readEnemyClasses, readFloors, readMaps, readSheet, readWarps } from './read.ts';
+import { compareDrawn, compareEnemies, compareFloors, compareWarps, POINT_LABELS, readEnemies, readEnemyClasses, readFloors, readMaps, readSheet, readWarps } from './read.ts';
 
 // 公式の地図のデータの、読み方と、前の版との比べ（DK-0110〜DK-0112・DK-0114）。答えは、作り物。
 
@@ -179,12 +179,13 @@ describe('階を、前の版と', () => {
 describe('敵の印', () => {
   const HOW = readEnemyClasses(answer({}, 'v2/map/label/tree'));
   const listsOf = (maps: Record<string, Partial<FakeMap>>) => new Map(Object.entries(maps).map(([id, map]) => [id, { data: answer(map, 'v3/map/point/list', POINT_LABELS.enemies, id), floors: FLOORS }]));
-  const read = (maps: Record<string, Partial<FakeMap>> = { 2: {} }, extra: Record<string, EnemyClass> = {}, past: ReadonlyMap<string, EnemyClass> = new Map()) => readEnemies(listsOf(maps), HOW, new Map(Object.entries(extra)), past);
+  const approved = (extra: Record<string, EnemyClass>): ApprovedKinds['kinds'] => Object.fromEntries(Object.entries(extra).map(([kind, said]) => [kind, { name: kindName(Number(kind)), class: said }]));
+  const read = (maps: Record<string, Partial<FakeMap>> = { 2: {} }, extra: Record<string, EnemyClass> = {}, past: ReadonlyMap<string, EnemyClass> = new Map()) => readEnemies(listsOf(maps), HOW, approved(extra), past);
   const shownOf = (got: ReturnType<typeof read>, map = '2') => got.maps.get(map)?.map(({ id, elite, marks }) => [id, elite, marks.length]);
   const asBefore = (got: ReturnType<typeof read>) => new Map([...got.maps].map(([map, kinds]) => [map, { kinds: kinds.map(({ url, ...kind }) => ({ ...kind, picture: url })) } as unknown as MapEnemies]));
   /** 比べる。前の回までに見た区分は、省けば、作り物の地図のとおり。 */
   const KNOWN = read().official;
-  const compare = (maps: ReturnType<typeof asBefore>, now: ReturnType<typeof read>, official: ReadonlyMap<string, EnemyClass> = KNOWN, floors: ReadonlySet<string> = FLOORS) => compareEnemies({ maps, official }, now, new Map([...maps.keys()].map((map) => [map, floors])));
+  const compare = (maps: ReturnType<typeof asBefore>, now: ReturnType<typeof read>, official: ReadonlyMap<string, EnemyClass> = KNOWN, floors: ReadonlySet<string> = FLOORS, decided: readonly string[] = []) => compareEnemies({ maps, official, decided: new Set(decided) }, now, new Map([...maps.keys()].map((map) => [map, floors])));
 
   test('区分の読み方は、公式の名前から。変わったら、投げる', () => {
     expect([HOW.field, ...HOW.of]).toStrictEqual(['2', [47, 'normal'], [48, 'elite'], [49, 'boss']]);
@@ -209,6 +210,30 @@ describe('敵の印', () => {
     expect(shownOf(read({ 2: {} }, { 149: 'normal', 55: 'elite', 999: 'boss' }))).toStrictEqual(shownOf(read()));
   });
 
+  test('追加の分類：公式の名前が、承認したときと違えば、使わない。前の公式の区分があれば、そちらで見る', () => {
+    const renamed = (said: EnemyClass) => ({ 878: { name: '別の名前', class: said } });
+    for (const said of ['elite', 'normal', 'boss'] as const) expect(shownOf(readEnemies(listsOf({ 2: {} }), HOW, renamed(said), new Map()))).toStrictEqual([['149', true, 40], ['878', false, 4]]);
+    const got = readEnemies(listsOf({ 2: { names: { 878: '別の名前' } } }), HOW, renamed('normal'), new Map());
+    expect([shownOf(got), got.classes.get('878')]).toStrictEqual([[['149', true, 40]], 'normal']);
+    expect([...readEnemies(listsOf({ 2: {} }), HOW, renamed('elite'), new Map([['878', 'boss']])).dropped]).toStrictEqual([['878', 'boss']]);
+  });
+
+  test('公式にある種類の全部を、出さないものも、番号の順に、名前・絵・地図ごとの印の数で返す', () => {
+    const { kinds } = read({ 2: {}, 7: { enemies: [{ id: 1, label: 55, x: 0, y: 0 }, { id: 2, label: 149, x: 1, y: 0 }] } }, { 878: 'normal' });
+    expect([...kinds].map(([kind, { name, marks }]) => [kind, name, Object.fromEntries(marks)])).toStrictEqual([['55', '普通の試験', { 2: 6, 7: 1 }], ['149', 'ヒルチャール試験', { 2: 40, 7: 1 }], ['700', 'ボスの試験', { 2: 1 }], ['878', '', { 2: 4 }]]);
+    expect(kinds.get('700')?.url).toMatch(/^https:\/\/act-webstatic\.hoyoverse\.com\/.*kind-700\.png$/);
+  });
+
+  test('前の版と：管理者が、分類を取り消して、たくさんの印が戻っても・精鋭が減っても、投げない。決めていないのに戻れば、投げる', () => {
+    const many = [...fakeMap().enemies, ...Array.from({ length: 700 }, (_, i) => ({ id: 5000 + i, label: 901, x: i, y: 7 })), ...[902, 903, 904].map((label, i) => ({ id: 6000 + i, label, x: i, y: 9 }))];
+    const maps = { 2: { enemies: many } };
+    const before = asBefore(read(maps, { 901: 'normal', 902: 'elite', 903: 'elite', 904: 'elite' }));
+    const now = read(maps);
+    expect(compare(before, now, KNOWN, FLOORS, ['901', '902', '903', '904'])).toStrictEqual([{ map: '2', all: 47, lost: 0 }]);
+    expect(() => compare(before, now, KNOWN, FLOORS, ['902', '903', '904'])).toThrow('増えすぎている');
+    expect(() => compare(before, now, KNOWN, FLOORS, ['901'])).toThrow('精鋭の種類が、外れすぎている');
+  });
+
   test('公式の区分が、印によって違う種類は、精鋭として出す。公式の外を指す絵は、使わない', () => {
     const { enemies } = fakeMap();
     expect(shownOf(read({ 2: { enemies: [...enemies, { id: 8, label: 56, x: 0, y: 0, type: 47 }, { id: 9, label: 55, x: 0, y: 0, type: 48 }] } }))).toContainEqual(['55', true, 7]);
@@ -216,7 +241,7 @@ describe('敵の印', () => {
     expect(read({ 2: { enemies: [...enemies, { id: 8, label: 700, x: 0, y: 0, type: 47 }] } }).official.get('700')).toBe('boss');
     const [[map, { data, floors }] = ['', { data: null, floors: FLOORS }]] = listsOf({ 2: {} });
     const { label_list, ...rest } = data as { label_list: { id: number }[] };
-    const got = readEnemies(new Map([[map, { data: { ...rest, label_list: label_list.map((label) => (label.id === 878 ? { ...label, icon: 'https://evil.example/map_manage/a.png' } : label)) }, floors }]]), HOW, new Map(), new Map());
+    const got = readEnemies(new Map([[map, { data: { ...rest, label_list: label_list.map((label) => (label.id === 878 ? { ...label, icon: 'https://evil.example/map_manage/a.png' } : label)) }, floors }]]), HOW, {}, new Map());
     expect(got.maps.get('2')?.map(({ id: kind, url }) => [kind, url])).toStrictEqual([['149', expect.stringContaining('https://')], ['878', null]]);
   });
 
@@ -312,7 +337,7 @@ describe('敵の印', () => {
     const kinds = Array.from({ length: 10 }, (_, i) => ({ id: 6000 + i, label: 300 + i, x: i, y: 1, type: 48, sign: 1, floor: 372 }));
     const lists = (enemies: readonly FakePoint[], label: (row: { id: number; name: string; icon: string }) => object = () => ({})) => {
       const data = answer({ enemies: [...fakeMap().enemies, ...enemies] }, 'v3/map/point/list', POINT_LABELS.enemies) as { label_list: { id: number; name: string; icon: string }[] };
-      return readEnemies(new Map([['2', { data: { ...data, label_list: data.label_list.map((row) => ({ ...row, ...label(row) })) }, floors: FLOORS }]]), HOW, new Map(), new Map());
+      return readEnemies(new Map([['2', { data: { ...data, label_list: data.label_list.map((row) => ({ ...row, ...label(row) })) }, floors: FLOORS }]]), HOW, {}, new Map());
     };
     const before = asBefore(lists(kinds));
     /** はじめの `count` 種類だけ。 */
@@ -329,7 +354,7 @@ describe('敵の印', () => {
 
   test('出す種類の、半分より多くに、名前か絵が無ければ、投げる（はじめの回は、前の版と比べられない）', () => {
     const data = answer({ enemies: [...fakeMap().enemies, ...[1, 2, 3].map((i) => ({ id: i, label: 300 + i, x: i, y: 0 }))] }, 'v3/map/point/list', POINT_LABELS.enemies) as { label_list: { id: number }[] };
-    const from = (label_list: readonly object[]) => readEnemies(new Map([['2', { data: { ...data, label_list }, floors: FLOORS }]]), HOW, new Map(), new Map());
+    const from = (label_list: readonly object[]) => readEnemies(new Map([['2', { data: { ...data, label_list }, floors: FLOORS }]]), HOW, {}, new Map());
     // 名前の行が1つも無い・絵の場所の形が、変わった。
     for (const rows of [[], data.label_list.map((row) => ({ ...row, icon: '' }))]) expect(() => from(rows)).toThrow('名前か絵の無い敵の種類が、多すぎる（5 のうち 5）');
     // 5 のうち、名前の無いものが 2つ（878 は、もとから無い）なら、よい。3つなら、投げる。
