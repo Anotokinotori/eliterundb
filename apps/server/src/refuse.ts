@@ -1,5 +1,6 @@
 // 断りの答えを作る（DK-0064）。名前と、状態の番号は、約束事（@eliterundb/api-contract）のとおり。
-// 落ちたときの答えも、ここで作る（`failure`）。落ちたときの断りは、`failed`。共有のデータの、その日の枠が尽きたときだけ、`busy`。
+// 落ちたときの答えも、ここで作る（`failure`）。落ちたときの断りは、`failed`。共有のデータの、その日の枠が尽きたときだけ、`busy`
+// （`busy` は、続けて送られる要求の上限を越えたときにも、返す。そちらは、limit.ts）。
 import { REFUSALS, refusalBody, type RefusalCode } from '@eliterundb/api-contract';
 
 /** 断りの答え。本文は、名前だけ（訳も、サーバーの中の様子も、入れない）。 */
@@ -57,8 +58,9 @@ export function sealed(error: unknown): Error {
  * `user store cleanup failed`：入れ物が、答えたあとの掃除で落ちた（要求には、答えている）。`scheduled failed`：時刻で動く処理で落ちた（scheduled.ts）。
  * `cut log failed`：切ったもの・消したものの記録（recovery/）に、書けなかった・読めなかった（書けないまま、操作を進めたときも）。
  * `backup failed`：週ごとの写しの入れ物の中で落ちた（取れなかった・消せなかった・一覧を読めなかった。recovery/backup-store.ts）。
+ * `limit failed`：続けて送られる要求の上限を、確かめられなかった（要求は、通している。limit.ts）。
  */
-export type FailureLabel = 'api failed' | 'user store failed' | 'user store cleanup failed' | 'scheduled failed' | 'cut log failed' | 'backup failed';
+export type FailureLabel = 'api failed' | 'user store failed' | 'user store cleanup failed' | 'scheduled failed' | 'cut log failed' | 'backup failed' | 'limit failed';
 
 /**
  * 落ちた所を、動かしている人の手元の記録（console）に出す。出すのは、例外の種類の名前と、コードの位置（8 つまで）だけ

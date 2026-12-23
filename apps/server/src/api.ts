@@ -4,7 +4,8 @@
 //   静的なファイル（画面）が返る（wrangler.jsonc の assets.run_worker_first。DK-0031）。
 // - 画面のワークスペースは、このファイルを型としてだけ読み込み、型の確かめで、画面の設定のまま中身を確かめる。
 //   ここから型を辿れる所には、Workers だけにある型（バインディングの型など）を出さない（画面の型の確かめが止まる）。
-// - 道は、どれも、最初に `entry` を通す（機能の名前・通す相手・止める切り替え・送り元の確かめ・ログインと入室の確かめ・数える）。
+// - 道は、どれも、最初に `entry` を通す（機能の名前・通す相手・止める切り替え・送り元の確かめ・ログインと入室の確かめ・
+//   続けて送られる要求の上限・数える）。
 //   本文のある道は、次に `body`（本文を、そのまま、利用者ごとの入れ物へ渡す道は、`rawBody`）。断りは、決まった形で返す（DK-0064）。
 import { ENTRANCE, loginReturn, REFUSALS } from '@eliterundb/api-contract';
 import { deviceNameSchema, type SyncRequest, type SyncResponse } from '@eliterundb/sync';
@@ -156,19 +157,20 @@ export const api = new Hono<{ Bindings: Bindings }>()
   })
   // 退会（DK-0082）。予約を置く道と、取り消す道。相手は、ログインした人（入室の前の人・許可を取り消された人・利用を止められている人・
   // 管理者も。DK-0074）。どちらも、本文は、読まない（だれの退会かは、ログインから決まる）。POST なので、入口が、自分の画面から
-  // 送られた要求だけを通す。予約の今は、ログインの今の道の答え（`withdrawing`）で読む。
+  // 送られた要求だけを通す。予約の今は、ログインの今の道の答え（`withdrawing`）で読む。どちらも、その人の要求が続きすぎて、
+  // ほかの道が断っているあいだも、通す（`unlimited`。DK-0096）。
   // - 予約を置く：その場では、消さない（消すのは、`dueAt` のあと。scheduled.ts）。その人のログインを、全部切って、この端末のクッキーも
   //   消す。`withdrawing` は、置いてある予約（もう置いてあれば、時刻を変えずに、それ）。落ちたら、クッキーは、消さない。
   // - 取り消す：ログインし直して、呼ぶ。`cancelled` は、置いてあって、取り消したか（予約が無ければ・もう消し始めていれば、false）。
   //   止めていても答える範囲を、名乗らない（サイトを止めているあいだは、取り消せない。そのあいだ、時刻で動く処理は、消さずに、
   //   消す時刻を、後ろへずらす。名乗りを変えたら、account/withdrawal.ts の `CANCELLING_AS` も、同じにする。写しを消す予約〔下〕も、
   //   それを使う）。
-  .post('/withdrawal/request', entry({ feature: 'withdrawal', who: 'signed-in' }), async (c) => {
+  .post('/withdrawal/request', entry({ feature: 'withdrawal', who: 'signed-in', unlimited: true }), async (c) => {
     const withdrawing = await requestWithdrawal(c.env, await shared.open(c.env), c.var.account, Date.now());
     c.header('Set-Cookie', CLEARED_COOKIE);
     return c.json({ withdrawing });
   })
-  .post('/withdrawal/cancel', entry({ feature: 'withdrawal', who: 'signed-in' }), async (c) => c.json({ cancelled: await cancelWithdrawal(c.env, await shared.open(c.env), c.var.account, Date.now()) }))
+  .post('/withdrawal/cancel', entry({ feature: 'withdrawal', who: 'signed-in', unlimited: true }), async (c) => c.json({ cancelled: await cancelWithdrawal(c.env, await shared.open(c.env), c.var.account, Date.now()) }))
   // 入口の鍵を見る（DK-0070・DK-0071）。画面が、鍵を持って来た人を、Discord へ送る前に、鍵が合うかを聞く。
   // 答えは、合うかどうかだけ（合っても・合わなくても、200）。何度、間違えても、止めない（GTM-DEC-0007）。共有のデータは、読まない。
   // 合うと答えても、何も付かない（中を見せるかは、入口の、ログインと入室の確かめが決める）。
@@ -363,18 +365,20 @@ export const api = new Hono<{ Bindings: Bindings }>()
     return c.json({ linked: outcome === 'linked', erasing: outcome === 'erasing' });
   })
   // 外す：本文の名前の端末を、一覧から外す（どの端末からでも、同じ人の、どの端末でも、外せる）。サーバーの写しには、触らない。
-  // `unlinked` は、一覧にあって、外したか（無ければ、false）。
-  .post('/sync/devices/unlink', entry({ feature: 'sync', who: 'member' }), body(DEVICE_BODY, DEVICE_BODY_BYTES), async (c) =>
+  // `unlinked` は、一覧にあって、外したか（無ければ、false）。どれかの端末の要求が続きすぎて、つなぐ道と、同期の受け口が断っている
+  // あいだも、通す（`unlimited`。DK-0096。一覧の道は、読むだけの要求として、別に数える。limit.ts）。
+  .post('/sync/devices/unlink', entry({ feature: 'sync', who: 'member', unlimited: true }), body(DEVICE_BODY, DEVICE_BODY_BYTES), async (c) =>
     c.json({ unlinked: await userStore(c.env, c.var.account).unlinkDevice(c.req.valid('json').device) }),
   )
   // サーバーの写しを消す（DK-0079）。消す予約を置く道と、取り消す道。どちらも、本文は、読まない（だれの写しかは、ログインから決まる）。
   // POST なので、入口が、自分の画面から送られた要求だけを通す。予約の今は、一覧の道の答え（`erasing`）で読む。
+  // どちらも、要求が続きすぎて断っているあいだも、通す（`unlimited`。DK-0096）。
   // - 予約を置く：`erasing` は、置いてある予約（選んだ時刻と、消す時刻）。もう置いてあれば、何も変えずに、それを返す。
   // - 取り消す：`kept` は、置いてあって、取り消したか（予約が無ければ・もう消したあとなら、false）。
   //   入れ物は、本人が取り消すのに通る道（この道と、ログインし直す道・退会の予約を取り消す道）の、どれかが、止める切り替えで
   //   止まっているあいだは、消さない。この道の名乗りを変えたら、user/stores.ts の `ERASING_AS` も、同じにする。
-  .post('/sync/copy/erase', entry({ feature: 'sync', who: 'member' }), async (c) => c.json({ erasing: await userStore(c.env, c.var.account).eraseCopy() }))
-  .post('/sync/copy/keep', entry({ feature: 'sync', who: 'member' }), async (c) => c.json({ kept: await userStore(c.env, c.var.account).keepCopy() }))
+  .post('/sync/copy/erase', entry({ feature: 'sync', who: 'member', unlimited: true }), async (c) => c.json({ erasing: await userStore(c.env, c.var.account).eraseCopy() }))
+  .post('/sync/copy/keep', entry({ feature: 'sync', who: 'member', unlimited: true }), async (c) => c.json({ kept: await userStore(c.env, c.var.account).keepCopy() }))
   // 無い道（その方法を受けない道も）。入口を通らないので、ここで数える（DK-0066）。入口を通った要求が、だれにも答えられずに、
   // ここへ落ちたときは、入口が数える（重ねて数えない）。
   .notFound((c) => {
@@ -382,7 +386,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
     return refusal('not-found');
   })
   // 道の中で、落ちた。中身は、答えに出さない（Error でない値が投げられたときは、ここを通らず、入口〔index.ts〕が受ける）。
-  // 共有のデータの、その日の枠が尽きたときだけ、`busy`（DK-0068）。ほかは、`failed`。
+  // 落ちたときの断りは、共有のデータの、その日の枠が尽きたときだけ、`busy`（DK-0068）。ほかは、`failed`。
   .onError((error) => {
     reportFailure(error);
     return failure(error);

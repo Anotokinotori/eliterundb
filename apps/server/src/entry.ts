@@ -10,9 +10,12 @@
 // - ログインと、入室を確かめる（login/session.ts。DK-0069）。`who` が `anyone` の道では、ログインを読まない。
 //   ほかの道では、確かめたアカウントを、道に渡す（`c.var.account`）。`reader`・`member` の道には、関所の中に入った
 //   アカウントの型（`Insider`）で渡る。確かめられないとき（共有のデータが読めない）は、
-//   落ちたときの断りを返す（通さない。SEC-DEC-0014 の8）。見る順は、止める切り替え → 送り元 → ログインと入室。
+//   落ちたときの断りを返す（通さない。SEC-DEC-0014 の8）。
 //   管理の道（`admin-login`・`admin`。DK-0072）では、同じ1回の読みで、管理者かどうかと、パスキーの確かめも読み、
 //   管理者として通した印（`c.var.admin`）も、道に渡す。
+// - 続けて送られる要求の上限（limit.ts。DK-0096）を越えた人の要求を、断る。数えるのは、ログインと入室の確かめを通った人の要求だけ
+//   （ログインを読まない道・ログインしていない人の要求は、数えない）。`open` を名乗った道と、`unlimited` を名乗った道は、数えず、断らない。
+//   見る順は、止める切り替え → 送り元 → ログインと入室 → 続けて送られる要求の上限。
 // - 読むだけの方法（GET・HEAD）の道は、何も変えない（変える道を、読むだけの方法で作らない）。
 //   読むだけの方法は、送り元を言わない要求（前のブラウザ・ブラウザでない道具・本人がアドレスを開いた）も、通すため。
 //   別なのは、4つ。
@@ -36,6 +39,7 @@ import { type ApiFeature, ENTRANCE, type EntranceMode, REFUSALS } from '@eliteru
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { type HaltBindings, haltedAs, haltOf, type Open } from './halt.ts';
+import { type LimitBindings, overLimit, overLimitRefusal } from './limit.ts';
 import { type Admin, type AdminBindings, type AdminLogin, adminOf, type AdminStanding } from './login/admin.ts';
 import { forAdmin, type Insider, refusedAs, type Who } from './login/admit.ts';
 import { type Account, adminSignedIn, type SessionBindings, signedIn } from './login/session.ts';
@@ -54,6 +58,11 @@ export type Declared = {
    * `navigation`：ほかのサイトからも、ブラウザが移ってくる（`navigated`）。
    */
   readonly from?: 'navigation';
+  /**
+   * 続けて送られても、断らない道（limit.ts。DK-0096）。本人が、自分のデータと、つないだ端末を守るために使う道が、名乗る
+   * （ほかの要求が多すぎて断られているあいだも、いつでも通る）。
+   */
+  readonly unlimited?: true;
 } & (
   | {
       /** 止める切り替えが入っていても、答える範囲。書かなければ、`all` でも、`site` でも、止まる。 */
@@ -93,7 +102,7 @@ export type EntryVariables<W extends Who> = W extends 'anyone'
       : { account: W extends 'reader' ? Insider | null : W extends 'member' ? Insider : Account };
 
 /** Worker に渡される値のうち、入口が使う分。 */
-export type EntryBindings = HaltBindings & UsageBindings & SharedBindings & SessionBindings & AdminBindings;
+export type EntryBindings = HaltBindings & UsageBindings & SharedBindings & SessionBindings & AdminBindings & LimitBindings;
 
 const DECLARED = new WeakMap<object, Declared>();
 
@@ -148,6 +157,11 @@ export function entryFor(mode: EntranceMode) {
             status = REFUSALS[refused];
             return refusal(refused);
           }
+          if (account !== null && declared.open === undefined && declared.unlimited !== true && (await overLimit(c.env, account.id, readsOnly(c.req.method)))) {
+            result = 'refused';
+            status = REFUSALS.busy;
+            return overLimitRefusal();
+          }
           // `reader`・`member` の道には、ここで、関所の中に入った型になる（型は、`EntryVariables`。上で、通すと決めたあと）。
           // 管理の道には、管理者として通した印も渡す（`admin` の道には、ここで、パスキーの確かめが効いている型になる）。
           const passed = c as unknown as Context<{ Variables: { account: Account | null; admin: AdminLogin | null } }>;
@@ -184,6 +198,11 @@ export function entryOf(handler: unknown): Declared | undefined {
   return typeof handler === 'function' ? DECLARED.get(handler) : undefined;
 }
 
+/** 読むだけの方法か。 */
+function readsOnly(method: string): boolean {
+  return method === 'GET' || method === 'HEAD';
+}
+
 /**
  * 自分の画面から送られた要求か。`url` は、要求の届いたアドレス。`sent` は、ブラウザが付けた送り元（無ければ null）。
  * - `site`（`Sec-Fetch-Site`）があれば、`same-origin` だけを通す。読むだけの方法は、`none`（本人が、アドレスを開いた）も通す。
@@ -191,7 +210,7 @@ export function entryOf(handler: unknown): Declared | undefined {
  * - `origin` が無ければ、読むだけの方法だけを通す（確かめられないものは、通さない）。
  */
 export function fromOwnPage(method: string, url: string, sent: { readonly origin: string | null; readonly site: string | null }): boolean {
-  const reads = method === 'GET' || method === 'HEAD';
+  const reads = readsOnly(method);
   if (sent.site !== null && sent.site !== 'same-origin' && !(reads && sent.site === 'none')) return false;
   if (sent.origin === null) return reads;
   return sent.origin === new URL(url).origin;

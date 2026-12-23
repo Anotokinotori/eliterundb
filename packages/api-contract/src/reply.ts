@@ -36,7 +36,7 @@ const READ_5XX: ReadonlySet<number> = new Set(
  *   `withdrawing` は、退会の予約を取り消すまで。
  *   `not-admin` は、管理者でないかぎり。`passkey-needed` は、パスキーで確かめるまで。`sync-held` は、管理者が、同期を戻すまで）。
  *   `unknown` は、この版の知らない名前（サーバーのほうが、新しい）か、名前と、状態の番号が、表と合わない答え。
- * - `busy`：今は、受けない（その日の枠が尽きた、など）。`retryAfterMs` は、言われた待ち時間（言われなければ null）。
+ * - `busy`：今は、受けない（その日の枠が尽きた・その人の要求が、続きすぎた、など）。`retryAfterMs` は、言われた待ち時間（言われなければ null）。
  * - `offline`：届かなかった・サーバーか、載せた先の不調。あとで、やり直せる。
  */
 export type ApiReply<T> =
