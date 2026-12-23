@@ -190,7 +190,8 @@ export async function make(options: MakeOptions): Promise<Made> {
 
   const outcome = { made, dropped, absent, failed };
   const list: PictureList = { config, files: { ...Object.fromEntries(kept), ...fresh } };
-  if (live !== null && listText(list) === listText(live)) return { state: 'same', ...outcome };
+  // 名指しで取り直したら、同じ絵でも、載せ直す（一覧にあるのに、置き場所に無いとき、一覧は同じになる）。
+  if (live !== null && again.size === 0 && listText(list) === listText(live)) return { state: 'same', ...outcome };
   if (made === 0 && live === null) throw new Error('1枚も、取れませんでした。');
 
   // 前からあるものを、運ぶ。
