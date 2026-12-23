@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { picturesOriginOf } from '../../packages/domain/src/pictures.ts';
+import { neighborOriginOf } from '../../packages/domain/src/neighbor.ts';
 import { deployArgs } from './publish.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -196,9 +196,9 @@ export function parseHeadersFile(text) {
   return out;
 }
 
-/** 画面に付ける、読み込む先を絞るヘッダー。`pictures`：画像を読み込める、もう1つの所。 */
-const policy = (pictures = '') =>
-  `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'${pictures}; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+/** 画面に付ける、読み込む先を絞るヘッダー。`pictures`：画像を読み込める、もう1つの所。`mapdata`：通信できる、もう1つの所。 */
+const policy = (pictures = '', mapdata = '') =>
+  `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'${pictures}; font-src 'self'; connect-src 'self'${mapdata}; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 
 test('画面の静的なファイルに付ける、応答のヘッダー（DK-0034。変えるときは、決め事と一緒に）', () => {
   const text = readFileSync(join(root, 'apps/web/public/_headers'), 'utf8');
@@ -214,18 +214,20 @@ test('画面の静的なファイルに付ける、応答のヘッダー（DK-00
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), midi=()',
       'Strict-Transport-Security': 'max-age=31536000',
     },
-    // ゲームの画像の置き場所（DK-0103）。足すのは、画像を読み込める所の、1つだけ。
-    'https://www.:account.workers.dev/*': { '! Content-Security-Policy': '', 'Content-Security-Policy': policy(' https://pictures.:account.workers.dev') },
-    'https://localhost/*': { '! Content-Security-Policy': '', 'Content-Security-Policy': policy(' http://localhost:8281') },
+    // ゲームの画像の置き場所（DK-0103）と、地図のデータの置き場所（DK-0110）。足すのは、画像を読み込める所と、通信できる所の、1つずつだけ。
+    'https://www.:account.workers.dev/*': { '! Content-Security-Policy': '', 'Content-Security-Policy': policy(' https://pictures.:account.workers.dev', ' https://mapdata.:account.workers.dev') },
+    'https://localhost/*': { '! Content-Security-Policy': '', 'Content-Security-Policy': policy(' http://localhost:8281', ' http://localhost:8282') },
   });
   // Cloudflare が読む長さの限り（1行 2,000 字）に収まっている。
   for (const line of text.split('\n')) assert.ok(line.length < 2000);
 });
 
-test('ヘッダーが開ける画像の置き場所は、画面が作る住所・置き場所の Worker の名前とポートと、同じ（DK-0103）', () => {
-  for (const [host, place] of [['www.some-name.workers.dev', 'https://pictures.some-name.workers.dev'], ['localhost', 'http://localhost:8281']]) assert.equal(picturesOriginOf(host), place);
-  const pictures = parseJsonc(readFileSync(join(root, 'apps/pictures/wrangler.jsonc'), 'utf8'));
-  assert.deepEqual([pictures.name, pictures.dev], ['pictures', { ip: 'localhost', port: 8281 }]);
+test('ヘッダーが開ける置き場所は、画面が作る住所・置き場所の Worker の名前とポートと、同じ（DK-0103・DK-0110）', () => {
+  for (const [name, port] of [['pictures', 8281], ['mapdata', 8282]]) {
+    for (const [host, place] of [['www.some-name.workers.dev', `https://${name}.some-name.workers.dev`], ['localhost', `http://localhost:${port}`]]) assert.equal(neighborOriginOf(host, name), place);
+    const worker = parseJsonc(readFileSync(join(root, `apps/${name}/wrangler.jsonc`), 'utf8'));
+    assert.deepEqual([worker.name, worker.dev], [name, { ip: 'localhost', port }]);
+  }
 });
 
 test('_headers の読み方（注釈・空の行・同じ名前の重なり）', () => {

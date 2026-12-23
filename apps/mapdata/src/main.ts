@@ -1,0 +1,50 @@
+// 地図のデータの置き場所に載せるもの（dist）を作る命令（DK-0111）。
+//
+//   node src/main.ts --site <サイトの出どころ> [--first] [--again <部品>] [--out <作る所>] [--work <取った画像を置く所>]
+//
+// - `--first`：置き場所に、まだ何も載せていないとき（一覧が無い）だけ付ける。
+// - `--again`：載せてある部品が、おかしいとき（ほかの絵が載っている・一覧にあるのに、無い）と、公式の大きな変わりを、確かめが止めたが、
+//   人が公式の地図を見て、合っていると分かったときに、その部品を、公式から取り直す。前のものと比べる確かめは、しない。いくつでも付けられる。
+//   部品の名前：`tiles-<地図>`・`floors-<地図>`・`warps-<地図>`（地図は、公式の番号）・`enemies`。
+// - `--out`：作る所。省けば、dist。手元で確かめるときは、このリポジトリの外を指す（公式の絵を、写しの中に置かない）。
+// - `--work`：公式から取った画像を、置いておく所。省けば、OS の一時の場所。途中で落ちたら、続きから。載せ終えて、次に、載せ直すものが無いと
+//   分かったときに、道具が消す。
+// - 出すのは、数と、部品の名前だけ（サイトの住所は、出さない。載せる先の名前は、記録に残さない。DK-0032）。
+// - GitHub Actions の中では、次の段が読む値も書く：`state`（stopped・same・changed。載せるのは、changed のときだけ）・`failed`（作れなくて、
+//   前のままにした部品の数）・`news`（公式に増えた地図と、消えた地図の数）。`failed` か `news` が 0 でなければ、載せたあとに、知らせる。
+// - 終了コード：0＝最後まで済んだ（前のままの部品があっても）。1＝済まなかった（載せない。全部が、前の版のまま）。
+import { appendFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { make } from './make.ts';
+
+const here = (path: string): string => fileURLToPath(new URL(`../${path}`, import.meta.url));
+
+try {
+  const { values } = parseArgs({
+    options: { site: { type: 'string' }, first: { type: 'boolean', default: false }, again: { type: 'string', multiple: true, default: [] }, out: { type: 'string', default: here('dist') }, work: { type: 'string', default: join(tmpdir(), 'eliterundb-mapdata') } },
+  });
+  if (values.site === undefined) throw new Error('--site に、サイトの出どころを書きます。');
+  const { state, made, added, gone, failed } = await make({
+    site: values.site,
+    first: values.first,
+    again: values.again,
+    out: resolve(values.out),
+    work: resolve(values.work),
+    headers: readFileSync(here('_headers'), 'utf8'),
+    config: readFileSync(here('wrangler.jsonc'), 'utf8'),
+    get: (url, init) => fetch(url, init),
+    sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+    say: (line) => console.log(line),
+  });
+  console.log({ stopped: '地図の配信を止めているので、何もしていません。', same: '載せ直すものは、ありません。', changed: `載せ直すものが、出来ました（中身が変わった部品：${made.join('・') || 'なし'}）。` }[state]);
+  if (added.length > 0) console.log(`公式に増えたので、足した地図：${added.join('・')}`);
+  if (gone.length > 0) console.log(`公式から消えた地図（前のまま、残してあります）：${gone.join('・')}`);
+  if (failed.length > 0) console.log(`作れなくて、前のままにした部品（${failed.length}。次の回で、また作ります）：\n${failed.map((line) => `- ${line}`).join('\n')}`);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `state=${state}\nfailed=${failed.length}\nnews=${added.length + gone.length}\n`);
+} catch (error) {
+  console.error(error instanceof Error ? error.message : '済みませんでした。');
+  process.exitCode = 1;
+}

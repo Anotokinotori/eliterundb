@@ -409,7 +409,7 @@ describe('止める切り替え（DK-0065）', () => {
       'GET /api/health/data maintenance',
       'GET /api/session maintenance',
       'POST /api/session/sign-out maintenance',
-      // 画像を出してよいかを聞く道（DK-0106）。止めたことを、画面に伝えるための道なので、止まらない。
+      // 画像と地図を出してよいかを聞く道（DK-0106・DK-0112）。止めたことを、画面に伝えるための道なので、止まらない。
       'GET /api/pictures always',
       'POST /api/login/discord maintenance',
       'GET /api/login/discord/callback maintenance',
@@ -477,9 +477,11 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/withdrawal/cancel signed-in',
       // 覚えている表の、足りない分（DK-0099）。関所の形が open なら、ログインの前の人にも。
       'GET /api/catalog reader',
-      // 画像を出してよいか・承認した分の絵の名前（DK-0105・DK-0106）。どちらも、入室の前でも、置き場所を見れば、分かること。
+      // 画像と地図を出してよいか・承認した分の絵の名前（DK-0105・DK-0106・DK-0112）。どちらも、入室の前でも、置き場所を見れば、分かること。
       'GET /api/pictures anyone',
       'GET /api/pictures/icons anyone',
+      // 敵の種類の、追加の分類（DK-0109）。結果は、だれでも読める地図のデータに出る。
+      'GET /api/map/kinds anyone',
       'POST /api/login/key anyone',
       'POST /api/login/discord anyone',
       'GET /api/login/discord/callback anyone',

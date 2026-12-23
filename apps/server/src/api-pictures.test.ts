@@ -12,7 +12,8 @@ import { checkedLogin, FAKE_PASSKEYS } from './login/fake-admin.ts';
 import { SESSION_COOKIE } from './login/session.ts';
 import { shared, type SharedDb } from './shared/db.ts';
 
-// ゲームの中のものの画像の道（GET /api/pictures・/api/pictures/icons・/api/admin/catalog/picture。DK-0104・DK-0105・DK-0106）を、Worker の入口から呼ぶ。
+// ゲームの中のものの画像の道（GET /api/pictures・/api/pictures/icons・/api/admin/catalog/picture。DK-0104・DK-0105・DK-0106）と、地図のデータの
+// 道（GET /api/pictures の `map`・/api/map/kinds。DK-0109・DK-0112）を、Worker の入口から呼ぶ。
 // 管理者でない人・ほかの出どころからの要求が、断られることは、api-admin.test.ts。共有のデータは本物、取得元（fetch）は作り物。
 
 const db: SharedDb = workerEnv.DB;
@@ -59,22 +60,33 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('画像を出してよいか（GET /api/pictures）', () => {
-  test('だれにでも、いつでも、200 で答える。止まるのは、pictures・all・読めない値だけ。共有のデータが無くても、答える', async () => {
-    expect(API_FEATURES).toContain('pictures');
-    const others = API_FEATURES.filter((name) => name !== 'pictures');
-    const cases: readonly [string | undefined, boolean][] = [
-      [undefined, true], ['', true], ['off', true], ['site', true], ['later', true], ...others.map((name) => [name, true] as [string, boolean]),
-      ['pictures', false], ['Pictures', false], ['catalog、pictures', false], ['later pictures', false], ['site pictures', false], ['all', false], ['picture', false], ['off pictures', false],
+describe('画像と地図を出してよいか（GET /api/pictures）', () => {
+  test('だれにでも、いつでも、200 で答える。止まるのは、自分の名前・all・読めない値だけ（片方を止めても、もう片方は、出る）。共有のデータが無くても、答える', async () => {
+    const others = API_FEATURES.filter((name) => name !== 'pictures' && name !== 'map');
+    expect(others).toHaveLength(API_FEATURES.length - 2);
+    const cases: readonly [HALT: string | undefined, on: boolean, map: boolean][] = [
+      [undefined, true, true], ['', true, true], ['off', true, true], ['site', true, true], ['later', true, true], ...others.map((name): [string, boolean, boolean] => [name, true, true]),
+      ['pictures', false, true], ['Pictures', false, true], ['catalog、pictures', false, true], ['map', true, false], ['ＭＡＰ', true, false], ['later map', true, false], ['site・map', true, false],
+      ['pictures,map', false, false], ['map pictures', false, false], ['all', false, false], ['picture', false, false], ['maps', false, false], ['off map', false, false],
     ];
-    for (const [HALT, on] of cases) {
+    for (const [HALT, on, map] of cases) {
       const res = await call('/api/pictures', { env: HALT === undefined ? {} : { HALT } });
       expect(res.status, HALT).toBe(200);
-      expect(await res.json(), HALT).toStrictEqual({ on });
+      expect(await res.json(), HALT).toStrictEqual({ on, map });
       // 答えを、途中で覚えさせない（止めたことが、遅れて届かないように）。
       expect(res.headers.get('cache-control'), HALT).toBe('no-store');
       for (const [header, value] of Object.entries(API_HEADERS)) expect(res.headers.get(header), header).toBe(value);
     }
+  });
+});
+
+describe('敵の種類の、追加の分類（GET /api/map/kinds）', () => {
+  test('だれにでも答える。まだ、何も分類していない。地図を止めていれば、断る（載せ直す道具が、休む）。画像だけを止めていても、答える', async () => {
+    for (const HALT of [undefined, 'later', 'pictures']) {
+      const res = await call('/api/map/kinds', { env: HALT === undefined ? {} : { HALT } });
+      expect([res.status, await res.json()], HALT).toStrictEqual([200, { kinds: {} }]);
+    }
+    for (const [HALT, code] of [['map', 'feature-stopped'], ['all', 'maintenance'], ['site', 'maintenance'], ['nope', 'maintenance']] as const) await expectRefused(await call('/api/map/kinds', { env: envOf({ HALT }) }), code, HALT);
   });
 });
 

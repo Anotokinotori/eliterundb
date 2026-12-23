@@ -27,7 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { invocation, wranglerHome } from './invocation.mjs';
 
 /** このリポジトリの Worker（apps/ の下のフォルダの名前）。 */
-const WORKERS = ['server', 'pictures'];
+const WORKERS = ['server', 'pictures', 'mapdata'];
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const named = /^--worker=(.*)$/.exec(process.argv[2] ?? '');

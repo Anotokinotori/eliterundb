@@ -1,0 +1,275 @@
+import { type MapEntry, mapCellAt, type MapTiles } from '@eliterundb/domain';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FakeClock, tick } from './fakes.ts';
+import { type MapGot, Maps, MAPS_GAP_MS, MAPS_STALE_MS, MAPS_TIMEOUT_MS } from './maps.ts';
+
+// 地図の絵とデータの、画面の側（DK-0110・DK-0112）。置き場所・時計・止めているかは、にせもの。
+
+const START = 1_800_000_000_000;
+const PLACE = 'https://mapdata.some-name.workers.dev';
+const HASH = '0123456789abcdef';
+const TILES: MapTiles = { set: `2-${HASH}`, origin: [100, 100], size: [512, 256], zooms: [0, 0], colors: ['#296873'], cells: ['.a'] };
+const entryOf = (id: string, over: object = {}) => ({ id, name: `地図${id}`, tiles: { ...TILES, set: `${id}-${HASH}` }, floors: `/floors/${id}-${HASH}.json`, warps: `/warps/${id}-${HASH}.json`, enemies: `/enemies/${id}-${HASH}.json`, ...over }) as unknown as MapEntry;
+const WARPS = { warps: [{ id: '3', kind: 'waypoint', x: 1, y: 2, depth: 'surface', floor: null, place: null }] };
+const FLOORS = { groups: [{ id: '1', floors: [{ id: '10', name: '試験_B1', short: 'B1', picture: null, box: null }] }] };
+const ENEMIES = { kinds: [{ id: '149', name: '試験の敵', elite: true, picture: null, marks: [[1, 2]] }] };
+
+function bench({ hostname = 'www.some-name.workers.dev' } = {}) {
+  const clock = new FakeClock(START);
+  const asked: { readonly path: string; readonly cache: RequestCache | undefined; readonly signal: AbortSignal }[] = [];
+  /** 置き場所にあるもの（道 → 答え）。 */
+  const store = new Map<string, () => Response | Promise<Response>>();
+  const network = { down: false, before: (_path: string): void => {} };
+  /** ブラウザの控え（一覧だけ）。 */
+  const kept = { index: null as string | null };
+  const switches = { on: true, heard: new Set<() => void>() };
+  const publish = (...maps: MapEntry[]): void => {
+    store.set('/maps.json', () => Response.json({ maps }));
+    for (const { floors, warps, enemies } of maps) {
+      store.set(floors, () => Response.json(FLOORS));
+      store.set(warps, () => Response.json(WARPS));
+      if (enemies !== null) store.set(enemies, () => Response.json(ENEMIES));
+    }
+  };
+  const maps = new Maps({
+    clock,
+    hostname,
+    materials: {
+      on: () => switches.on,
+      subscribe: (heard) => {
+        switches.heard.add(heard);
+        return () => void switches.heard.delete(heard);
+      },
+    },
+    fetch: async (url, init) => {
+      const { origin, pathname } = new URL(url);
+      expect(origin).toBe(PLACE);
+      expect(init).toMatchObject({ credentials: 'omit', redirect: 'error' });
+      asked.push({ path: pathname, cache: init.cache, signal: init.signal as AbortSignal });
+      network.before(pathname);
+      if (init.cache === 'force-cache' && kept.index !== null) return new Response(kept.index);
+      if (network.down) throw new TypeError('Failed to fetch');
+      return (store.get(pathname) ?? (() => new Response(null, { status: 404 })))();
+    },
+  });
+  const turn = (on: boolean): void => {
+    switches.on = on;
+    for (const heard of switches.heard) heard();
+  };
+  const paths = () => asked.splice(0).map(({ path, cache }) => (cache === 'default' ? path : `${path} ${cache}`));
+  return { clock, asked, store, network, kept, publish, maps, turn, paths };
+}
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 10; i++) await tick();
+};
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('地図の一覧', () => {
+  it('使い始めるまでは、要求を出さない。使い始めると、取って、知らせる。変わるまで、同じ値を返す', async () => {
+    const { maps, publish, paths } = bench();
+    publish(entryOf('2'), entryOf('7'));
+    const heard = vi.fn();
+    maps.subscribe(heard);
+    await maps.wake();
+    expect([paths(), maps.shown()]).toStrictEqual([[], { state: 'waiting' }]);
+    await Promise.all([maps.open(), maps.open()]);
+    expect([paths(), heard.mock.calls.length]).toStrictEqual([['/maps.json'], 1]);
+    const shown = maps.shown();
+    if (shown.state !== 'ready') throw new Error(shown.state);
+    expect(shown.maps.map(({ id, name }) => [id, name])).toStrictEqual([['2', '地図2'], ['7', '地図7']]);
+    expect(maps.shown()).toBe(shown);
+    const [first] = shown.maps;
+    expect(first && mapCellAt(first.tiles, 0, 0, 0)).toStrictEqual({ kind: 'picture', path: `/tiles/2-${HASH}/0/0_0.webp` });
+  });
+
+  it('古くなるまでは、聞き直さない。古くなれば、画面に戻ったときに。中身が同じなら、知らせない。変われば、新しいもの', async () => {
+    const { clock, maps, publish, paths } = bench();
+    publish(entryOf('2'));
+    const heard = vi.fn();
+    maps.subscribe(heard);
+    await maps.open();
+    const shown = maps.shown();
+    clock.set(START + MAPS_STALE_MS - 1);
+    await maps.wake();
+    await maps.open();
+    expect(paths()).toHaveLength(1);
+    clock.set(START + MAPS_STALE_MS);
+    await maps.wake();
+    expect([paths(), heard.mock.calls.length, maps.shown() === shown]).toStrictEqual([['/maps.json'], 1, true]);
+    publish(entryOf('2'), entryOf('7'));
+    clock.set(START + MAPS_STALE_MS * 2);
+    await maps.wake();
+    expect([paths().length, heard.mock.calls.length, maps.shown()]).toMatchObject([1, 2, { state: 'ready', maps: [{ id: '2' }, { id: '7' }] }]);
+    // 端末の時計が、戻っても、聞く。
+    clock.set(START - 1);
+    await maps.wake();
+    expect(paths()).toHaveLength(1);
+  });
+
+  it('届かなければ、ブラウザの控えから。控えも無ければ、offline。つながったら、すぐ取り直す', async () => {
+    const { maps, network, kept, publish, paths } = bench();
+    publish(entryOf('2'));
+    network.down = true;
+    await maps.open();
+    expect([paths(), maps.shown()]).toStrictEqual([['/maps.json', '/maps.json force-cache'], { state: 'offline' }]);
+    kept.index = JSON.stringify({ maps: [entryOf('9')] });
+    await maps.wake();
+    expect(maps.shown()).toMatchObject({ state: 'ready', maps: [{ id: '9' }] });
+    paths();
+    network.down = false;
+    await maps.wake();
+    expect([paths(), maps.shown()]).toMatchObject([['/maps.json'], { state: 'ready', maps: [{ id: '2' }] }]);
+  });
+
+  it('おかしな答え（別のページ・形の違うもの・無い・不調）では、前の一覧のまま。はじめてなら、offline', async () => {
+    const answers = [() => new Response('<!doctype html>'), () => Response.json({ maps: [] }), () => Response.json(null), () => new Response(null, { status: 404 }), () => new Response(null, { status: 503 })];
+    for (const [i, answer] of answers.entries()) {
+      const { clock, maps, store, publish } = bench();
+      store.set('/maps.json', answer);
+      await maps.open();
+      expect(maps.shown(), `${i}`).toStrictEqual({ state: 'offline' });
+      publish(entryOf('2'));
+      await maps.wake();
+      const shown = maps.shown();
+      expect(shown.state, `${i}`).toBe('ready');
+      store.set('/maps.json', answer);
+      clock.set(START + MAPS_STALE_MS);
+      await maps.wake();
+      expect(maps.shown(), `${i}`).toBe(shown);
+    }
+  });
+
+  it('置き場所の分からない住所では、要求を出さずに、offline', async () => {
+    const { maps, asked } = bench({ hostname: 'www.example.com' });
+    await maps.open();
+    expect([maps.shown(), await maps.warps(entryOf('2')), await maps.picture('/pictures/x.webp'), asked.length]).toStrictEqual([{ state: 'offline' }, { type: 'offline' }, { type: 'offline' }, 0]);
+  });
+});
+
+describe('階・ワープ・敵の印', () => {
+  it('一覧の1枚から引く。2度めは、通信しない。敵の印をまだ組めていない地図では、空', async () => {
+    const { maps, publish, paths } = bench();
+    const [teyvat, bare] = [entryOf('2'), entryOf('7', { enemies: null })];
+    publish(teyvat, bare);
+    for (let i = 0; i < 2; i++) expect([await maps.floors(teyvat), await maps.warps(teyvat), await maps.enemies(teyvat), await maps.enemies(bare)]).toStrictEqual([{ type: 'ok', value: FLOORS }, { type: 'ok', value: WARPS }, { type: 'ok', value: ENEMIES }, { type: 'ok', value: { kinds: [] } }]);
+    expect(paths()).toStrictEqual([teyvat.floors, teyvat.warps, teyvat.enemies]);
+  });
+
+  it('届かない・途中の何かが代わりに答えた、は、offline。覚えないので、次は、取れる', async () => {
+    const { maps, store, network, publish } = bench();
+    const map = entryOf('2');
+    publish(map);
+    network.down = true;
+    expect(await maps.warps(map)).toStrictEqual({ type: 'offline' });
+    network.down = false;
+    for (const answer of [() => new Response('<!doctype html>'), () => Response.json({ warps: [{ id: 3 }] }), () => new Response(null, { status: 500 })]) {
+      store.set(map.warps, answer);
+      expect(await maps.warps(map)).toStrictEqual({ type: 'offline' });
+    }
+    publish(map);
+    expect(await maps.warps(map)).toStrictEqual({ type: 'ok', value: WARPS });
+  });
+});
+
+describe('絵', () => {
+  const PATH = `/tiles/2-${HASH}/0/0_0.webp`;
+  const bytes = async (got: MapGot<Blob>) => (got.type === 'ok' ? got.value.text() : got.type);
+
+  it('無い、と返ってきたら、控えを使わずに、もう1度。あれば、それを返す（ブラウザが、載せた直後の 404 を、控えている）', async () => {
+    const { maps, store, publish, paths } = bench();
+    publish(entryOf('2'));
+    let times = 0;
+    store.set(PATH, () => (times++ === 0 ? new Response(null, { status: 404 }) : new Response('picture')));
+    expect(await bytes(await maps.picture(PATH))).toBe('picture');
+    expect(paths()).toStrictEqual([PATH, `${PATH} reload`]);
+  });
+
+  it('2度とも無ければ、missing。一覧を取り直す（続けて会っても、間をあける）', async () => {
+    const { clock, maps, publish, paths } = bench();
+    publish(entryOf('2'));
+    await maps.open();
+    publish(entryOf('2'), entryOf('7'));
+    paths();
+    clock.set(START + MAPS_GAP_MS);
+    expect((await Promise.all([maps.picture(PATH), maps.picture(PATH)])).map(({ type }) => type)).toStrictEqual(['missing', 'missing']);
+    await settle();
+    expect(paths().filter((path) => path === '/maps.json')).toHaveLength(1);
+    expect(maps.shown()).toMatchObject({ maps: [{ id: '2' }, { id: '7' }] });
+    await maps.picture(PATH);
+    await settle();
+    expect(paths()).toStrictEqual([PATH, `${PATH} reload`]);
+  });
+
+  it('呼んだ側がやめれば、cancelled。返らない答えは、時間で切って、offline。届かないときは、2度は頼まない', async () => {
+    const { clock, asked, maps, store, network, paths } = bench();
+    store.set(PATH, () => new Promise((_, reject) => { const { signal } = asked.at(-1) as { signal: AbortSignal }; signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))); }));
+    const caller = new AbortController();
+    const first = maps.picture(PATH, caller.signal);
+    await settle();
+    caller.abort();
+    expect([await first, await maps.picture(PATH, caller.signal), asked.length]).toStrictEqual([{ type: 'cancelled' }, { type: 'cancelled' }, 1]);
+    const second = maps.picture(PATH);
+    await settle();
+    const task = clock.due(START + MAPS_TIMEOUT_MS);
+    expect(task?.at).toBe(START + MAPS_TIMEOUT_MS);
+    task?.run();
+    expect([await second, clock.planned()]).toStrictEqual([{ type: 'offline' }, []]);
+    paths();
+    network.down = true;
+    expect([await maps.picture(PATH), paths()]).toStrictEqual([{ type: 'offline' }, [PATH]]);
+  });
+});
+
+describe('まとめて止める', () => {
+  it('止めていれば、要求を出さず、手元にあるものも、返さない。待っているあいだに止まっても。戻すと、また引ける', async () => {
+    const { maps, network, publish, turn, paths } = bench();
+    const map = entryOf('2');
+    publish(map);
+    const heard = vi.fn();
+    maps.subscribe(heard);
+    await maps.open();
+    const shown = maps.shown();
+    await maps.warps(map);
+    paths();
+    turn(false);
+    expect([maps.shown(), heard.mock.calls.length]).toStrictEqual([{ state: 'stopped' }, 2]);
+    await maps.open();
+    expect([await maps.warps(map), await maps.floors(map), await maps.enemies(map), await maps.enemies(entryOf('7', { enemies: null })), await maps.picture('/pictures/x.webp'), paths()]).toStrictEqual([...Array.from({ length: 5 }, () => ({ type: 'stopped' })), []]);
+    turn(true);
+    expect(maps.shown()).toStrictEqual(shown);
+    expect(await maps.warps(map)).toStrictEqual({ type: 'ok', value: WARPS });
+    network.before = (path) => path === map.floors && turn(false);
+    expect(await maps.floors(map)).toStrictEqual({ type: 'stopped' });
+  });
+
+  it('止まっているときに使い始めたら、戻ったときに、取りに行く。使い始めていなければ、行かない', async () => {
+    for (const opened of [true, false]) {
+      const { maps, publish, turn, paths } = bench();
+      publish(entryOf('2'));
+      turn(false);
+      maps.subscribe(() => {});
+      if (opened) await maps.open();
+      expect(paths()).toStrictEqual([]);
+      turn(true);
+      await settle();
+      expect([paths(), maps.shown().state]).toStrictEqual(opened ? [['/maps.json'], 'ready'] : [[], 'waiting']);
+    }
+  });
+});
+
+it('聞き手の誤りで、ほかの聞き手は、止まらない。やめた聞き手は、呼ばない', async () => {
+  const report = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { maps, publish } = bench();
+  publish(entryOf('2'));
+  const [heard, left] = [vi.fn(), vi.fn()];
+  maps.subscribe(() => {
+    throw new Error('broken');
+  });
+  maps.subscribe(heard);
+  maps.subscribe(left)();
+  await maps.open();
+  expect([heard.mock.calls.length, left.mock.calls.length, report.mock.calls.length]).toStrictEqual([1, 0, 1]);
+});

@@ -27,4 +27,5 @@ npm run check:rust            # Rust の整形・lint・試験・WebAssembly（r
 npm run dev                   # サイトの画面を手元で開く（http://localhost:5280/）
 npm run dev:server            # 画面を組み立て、本体の Worker（画面と API）を手元で動かす（http://localhost:8280/）
 npm run dev --workspace=@eliterundb/pictures   # 画像の置き場所の Worker を手元で動かす（http://localhost:8281/。画像は Git に無い。作り方は apps/pictures/src/main.ts）
+npm run dev --workspace=@eliterundb/mapdata    # 地図のデータの置き場所の Worker を手元で動かす（http://localhost:8282/。地図の絵は Git に無い。作り方は apps/mapdata/src/main.ts）
 ```

@@ -3,8 +3,9 @@
 // - 画像は、サイトとは別の置き場所（apps/pictures の Worker）から配る。作る道具・サーバー・画面が、ここの同じ名前を使う。
 // - ファイルは、`/<形>/<絵の名前>.webp`。絵の名前は、表（catalog.ts の `icon`）から決まるので、画面は、表のほかに、何も取りに行かない。
 // - 形の作り方（大きさ・圧縮）を変えるときは、形の名前も替える（控えている画像と、前の画面が使う名前を、変えない）。
-// ほかのものを読み込まない（部品を入れていない所で動く道具も、このファイルを、じかに読む）。
+// 部品を読み込まない（部品を入れていない所で動く道具も、このファイルを、じかに読む）。
 import type { ArtifactSlot } from './game.ts';
+import { NEIGHBOR_PORTS, neighborOriginOf } from './neighbor.ts';
 
 /**
  * 画像の形と、収める大きさ（画素）。元の絵が小さければ、引き伸ばさない。
@@ -62,16 +63,7 @@ export const pictureSourcesOf = (name: string): readonly string[] => [
 ];
 
 /** 手元で動かすときの、置き場所のポート（apps/pictures/wrangler.jsonc の `dev`）。 */
-export const PICTURES_PORT = 8281;
+export const PICTURES_PORT = NEIGHBOR_PORTS.pictures;
 
-/**
- * サイトのホストの名前から、画像の置き場所の出どころ。
- * 検証用の環境と本番は、同じ組み立て物を、違うアカウントに載せる（DK-0032）ので、住所を、組み立てるときに決めずに、ここで作る：
- * サイトの Worker（`www`）と、同じアカウントの、隣の Worker（`pictures`）。
- * どちらの形でもない住所なら、null（画像を出さない）。応答のヘッダー（apps/web/public/_headers）も、同じ住所だけを開ける。
- */
-export function picturesOriginOf(hostname: string): string | null {
-  if (hostname === 'localhost') return `http://localhost:${PICTURES_PORT}`;
-  const account = /^www\.([a-z0-9-]+)\.workers\.dev$/.exec(hostname)?.[1];
-  return account === undefined ? null : `https://pictures.${account}.workers.dev`;
-}
+/** サイトのホストの名前から、画像の置き場所の出どころ。どちらの形でもない住所なら、null（画像を出さない）。 */
+export const picturesOriginOf = (hostname: string): string | null => neighborOriginOf(hostname, 'pictures');
