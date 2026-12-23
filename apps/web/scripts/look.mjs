@@ -211,6 +211,15 @@ async function showNotice(page, notice = { tone: 'fail', text: '記録を送れ�
   const box = await text.boundingBox();
   return [box.x + 10, box.y + box.height / 2];
 }
+/** 時計を止める（先に、clock.install が要る）。返すのは、時計だけを進める操作：その前に、指したことなどが、部品に届くまで待つ。 */
+async function holdClock(page) {
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000));
+  return async (ms) => {
+    await page.waitForTimeout(100);
+    await page.clock.fastForward(ms);
+    await page.waitForTimeout(100);
+  };
+}
 /** 入れ物の見出しの字を選び取って、外の点で放す。 */
 async function dragOut(page, box, x, y, what = '[role=heading], h1, h2') {
   const from = await box.locator(what).first().boundingBox();
@@ -912,13 +921,9 @@ const CHECKS = {
     const at = page.locator('[data-notice]');
     const undone = () => page.evaluate(() => Number(document.documentElement.dataset.done ?? 0));
     same('知らせの置き場は、何も出ていないときから、画面の外にある', await page.evaluate(() => { const el = document.querySelector('body > section[aria-live=polite]'); return [el !== null, el?.getAttribute('aria-label'), el?.childElementCount]; }), [true, '知らせ', 0]);
+    // 時計は、pass でだけ進む（ひとりでに進むと、消すはずの操作が効かなくても、待つうちに、読む時間が過ぎて消える）。
     await page.clock.install();
-    /** 時計だけを進める。その前に、指したことなどが、部品に届くまで待つ。 */
-    const pass = async (ms) => {
-      await page.waitForTimeout(100);
-      await page.clock.fastForward(ms);
-      await page.waitForTimeout(100);
-    };
+    const pass = await holdClock(page);
     const staying = () => page.locator('[data-notice]:not([data-leaving])').count();
 
     // 読む時間。指しているあいだ・焦点があるあいだ・別のタブを見ているあいだは、消えない。
@@ -1077,7 +1082,7 @@ const CHECKS = {
   async '入れ物の上に出る知らせ'(browser) {
     const page = await open(browser);
     const at = page.locator('[data-notice]');
-    const undo = { text: '狩りを消しました', action: '取り消す' };
+    const undo = { tone: 'fail', text: '狩りを消しました', action: '取り消す' }; // ひとりでには消えない知らせ（閉じる操作が効いたことを、見分けられる）
     const behind = () => page.locator('main').getByRole('button').count();
     for (const [name, title] of [['peek', '聖遺物の詳細'], ['peek&layer', '11月15日の狩り'], ['form', '祈願を足す'], ['intro', '自分の狩り'], ['stopped', 'この機能はメンテナンス中です'], ['confirm', 'この狩りを消しますか']]) {
       await page.goto(openAt(name));
@@ -1590,6 +1595,7 @@ const CHECKS = {
     const namesOf = (at) => at.evaluateAll((all) => all.map((el) => el.lastElementChild.textContent));
     const names = () => namesOf(list.getByRole('option'));
     const said = () => page.locator('section[aria-live] > .sr-only').allTextContents();
+    await page.clock.install(); // 本物と同じに進む。下で、1か所だけ、止める
     await field.fill('そんなに');
     same('見つからないとき、探した字を出す', await until(() => first.getByText('「そんなに」は見つかりません').count(), 1), 1);
     // 欄の字は描き直され、一覧は、まだ古い（遅い端末では、この間が長い）。
@@ -1614,14 +1620,22 @@ const CHECKS = {
     same('下のほうで打つと、見つかった物の頭を見せる', [up, await until(head, true)], [false, true]);
     await field.fill('');
     await until(() => list.getByRole('option').count(), 255);
-    // 打つたびには、読ませない。
-    await page.waitForTimeout(6000);
-    await field.pressSequentially('lamp', { delay: 60 });
+    // 打つたびには、読ませない。時計を止めて打つ（PC が重いと、1字ごとの描き直しに時間がかかり、打ち終わった、と見て、途中の数も伝える）。
+    const pass = await holdClock(page);
+    for (const ms of [2000, 6000]) await pass(ms); // 前に打った字の数を、伝え終えて、消す
+    const none = await until(said, []);
+    for (const key of 'lamp') {
+      await field.pressSequentially(key);
+      await pass(60);
+    }
     const count = await until(async () => (await names()).length, 10);
     same('英語の名前でも見つかる', count, 10);
-    await until(async () => (await said()).length > 0, true); // そろうのを待つと、余分に伝えた物が、消えたあとを見てしまう
-    await page.waitForTimeout(300);
-    same('打ち終わってから、数を1度だけ伝える', await said(), ['10件']);
+    const early = await said();
+    await pass(1000);
+    await until(async () => (await said()).length > 0, true); // そろうのを待つと、余分に伝えた物を、見落とす
+    await pass(1000);
+    same('打ち終わってから、数を1度だけ伝える', [none, early, await said()], [[], [], ['10件']]);
+    await page.clock.resume();
     await first.getByRole('button', { name: '消す', exact: true }).first().click();
     same('消すと、全部に戻り、焦点は欄に残る', [await until(() => list.getByRole('option').count(), 255), await focusIn(page, 'input'), await field.inputValue()], [255, true, '']);
 
@@ -1832,22 +1846,27 @@ const CHECKS = {
 
       // 1つ選ぶと閉じる一覧で、キーを続けて2度押しても、選んだと知らせるのは1回だけ（使う側が、閉じるのに履歴を戻すとき、戻しすぎないように）。
       for (const [name, open] of [['浮く板', first.locator('button[aria-haspopup=dialog]')], ['右から出る入れ物', first.getByRole('button', { name: '入れ物で1つ' })]]) for (const key of ['Space', 'Enter']) {
-        await open.click();
-        await box.waitFor();
-        await still(page);
-        await list.getByRole('option').nth(2).focus();
-        await page.evaluate(() => { document.documentElement.dataset.picks = '0'; });
-        // 閉じる動きを、長くしておく（PC が重いと、2度めを押す前に閉じ終わって、開いたボタンに届き、また開く）。
-        await page.evaluate(() => document.documentElement.style.setProperty('--transition-duration-exit', '5s'));
-        await page.keyboard.press(key);
+        // 2度めは、閉じる途中に押す。閉じる動きは、長くしておく。それでも、PC が重くてコマが空くと、動きが始まる前に面が外れて、
+        // 2度めが、開いたボタンに届くことがある（また開く）。そのときは、2度めを押さずに、開くところからやり直す。
+        let began = '';
+        for (let i = 0; i < 5 && began !== '閉じる途中'; i++) {
+          await open.click();
+          await box.waitFor();
+          await still(page);
+          await list.getByRole('option').nth(2).focus();
+          await page.evaluate(() => { document.documentElement.dataset.picks = '0'; document.documentElement.style.setProperty('--transition-duration-exit', '20s'); });
+          await page.keyboard.press(key);
+          const seen = await page.waitForFunction(() => { const at = document.querySelector('[role=dialog]'); return at === null ? '外れた' : at.matches('[data-closed]') && at.getAnimations({ subtree: true }).some((a) => a.playState === 'running') && '閉じる途中'; });
+          began = await seen.jsonValue();
+        }
         const closing = await page.evaluate(() => document.activeElement.closest('[role=dialog][data-closed]') !== null); // 焦点は、まだ中にある（ここで外に出ていると、下の1回は、守りを見ていない）
-        await page.keyboard.press(key);
+        if (began === '閉じる途中') await page.keyboard.press(key);
         await page.evaluate(() => {
           document.documentElement.style.removeProperty('--transition-duration-exit');
           for (const one of document.getAnimations()) if (one.effect.getTiming().iterations !== Infinity) one.finish();
         });
         await box.waitFor({ state: 'detached' });
-        same(`${size}・${name}：閉じ始めたあとの ${key} の2度めは、届かない`, [closing, await closes(page, 'picks')], [true, 1]);
+        same(`${size}・${name}：閉じ始めたあとの ${key} の2度めは、届かない`, [began, closing, await closes(page, 'picks')], ['閉じる途中', true, 1]);
       }
       same(`${size}：止められた物・エラー`, page.troubles, []);
       await page.context().close();
