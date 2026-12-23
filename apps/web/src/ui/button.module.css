@@ -32,11 +32,39 @@
   :where(td, th) .button {
     white-space: nowrap;
   }
-  .button:active:not(:disabled) {
+  .button:active:not(:disabled, .pending) {
     scale: var(--press-scale);
   }
   .button:disabled {
     opacity: 0.4;
+  }
+  /* 終わるのを待っている（DK-0108）。下の端を、細い帯が流れる。動きを減らす設定では、端の全部に、帯を引いたままにする。 */
+  .pending {
+    --band: var(--color-ink);
+    --band-at: 100%;
+    cursor: progress;
+  }
+  .pending:not(.main),
+  .pending.main::before {
+    background-image: linear-gradient(var(--band), var(--band));
+    background-position: 0 var(--band-at);
+    background-repeat: no-repeat;
+    background-size: 100% 3px;
+    animation: wait calc(var(--transition-duration-enter) * 2) linear infinite; /* 規格外：同じ速さで流れ続ける */
+  }
+  .pending.main {
+    --band: var(--color-on-ink);
+    --band-at: calc(100% - 5px);
+  }
+  @keyframes wait {
+    from {
+      background-position: -70% var(--band-at);
+      background-size: 40% 3px;
+    }
+    to {
+      background-position: 170% var(--band-at);
+      background-size: 40% 3px;
+    }
   }
 
   .small {
@@ -58,14 +86,14 @@
   }
 
   @media (hover: hover) {
-    .line:hover:not(:disabled) {
+    .line:hover:not(:disabled, .pending) {
       background-color: var(--color-ink);
       color: var(--color-on-ink);
     }
-    .quiet:hover:not(:disabled) {
+    .quiet:hover:not(:disabled, .pending) {
       border-color: var(--color-ink);
     }
-    .ghost:hover:not(:disabled) {
+    .ghost:hover:not(:disabled, .pending) {
       background-color: var(--color-tint);
     }
   }
@@ -98,7 +126,7 @@
     font-size: var(--text-ui);
   }
   @media (hover: hover) {
-    .main:hover:not(:disabled)::before {
+    .main:hover:not(:disabled, .pending)::before {
       background-color: var(--color-ink-soft);
     }
   }
@@ -118,6 +146,15 @@
       content: '';
       position: absolute;
       inset: min(0px, (100% - var(--spacing-control)) / 2);
+    }
+  }
+  /* 色をまとめて替える設定では、背景に引いた帯が消えるので、待っている印を、線で引く（動かない）。 */
+  @media (forced-colors: active) {
+    .pending::after {
+      content: '';
+      position: absolute;
+      inset: auto 0 0;
+      border-bottom: 3px solid ButtonText;
     }
   }
 }

@@ -121,6 +121,8 @@ describe('画面', () => {
     ["(e) => e.key === 'Enter' && send()", '変換の途中'],
     ["(e) => 'Enter' === e.key && send()", '変換の途中'],
     ["(e) => ['Enter', ' '].includes(e.key) && send()", '変換の途中'],
+    ...['Escape', 'Tab', 'ArrowDown', 'F6', 'Backspace', 'Delete', 'Home', 'End', 'PageUp', 'PageDown'].map((name) => [`(e) => e.key === '${name}' && move()`, '変換の途中']),
+    ["(e) => e.key.startsWith('Arrow') && move()", '変換の途中'],
     ["(e) => { switch (e.key) { case 'Enter': send(); } }", '変換の途中'],
     ['(e) => e.keyCode === 13 && send()', '古い番号'],
     ['(e) => e.which === 13 && send()', '古い番号'],
@@ -150,6 +152,7 @@ describe('画面', () => {
     "(e) => { if (isComposing(e)) return; switch (e.key) { case 'Enter': send(); } }",
     "(e) => { const next = (x) => x + 1; if (e.key === 'Enter' && !isComposing(e)) send(next); }",
     "function a(e: Key): void { if (on) { if (e.key === 'Enter' && !isComposing(e)) send(); } }",
+    "(e) => { if (isComposing(e)) return; if (e.key === 'F6') move(); else if (e.key === 'Escape') close(); }",
     '<button aria-keyshortcuts="Enter" />',
     // 変換の途中かを見る所と、受ける所の間に、関数でない { } がはさまる。
     "(e) => { if (isComposing(e)) return; for (let i = 0; i < 2; i++) { if (e.key === 'Enter') send(i); } }",

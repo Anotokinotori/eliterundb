@@ -1,0 +1,49 @@
+/* 節（DK-0109）。 */
+@layer components {
+  .section {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    min-width: 0;
+  }
+  /* 線で区切った並び：頭の下の濃い線が、1行めの上の線になる。 */
+  .lined {
+    gap: 0;
+  }
+  .lined > .head {
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--color-ink);
+  }
+  .title {
+    min-width: 0;
+    font-size: var(--text-lead);
+    font-weight: var(--font-weight-black);
+    line-height: var(--leading-tight);
+    letter-spacing: var(--tracking-wide);
+    overflow-wrap: anywhere;
+  }
+  .sub {
+    font-size: var(--text-ui);
+  }
+  .note {
+    min-width: 0;
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+    line-height: var(--leading-tight);
+    overflow-wrap: anywhere;
+  }
+  .side {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+  }
+}

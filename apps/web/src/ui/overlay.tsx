@@ -1,10 +1,12 @@
 // 重ねて開く入れ物の、共通の骨（DK-0097）。画面からは使わない（使うのは、Drawer・DrawerLayer・BottomSheet・Modal）。
 import { Dialog } from '@base-ui/react/dialog';
-import { createContext, type ReactNode, useLayoutEffect, useRef } from 'react';
+import { createContext, memo, type ReactNode, type RefObject, type SyntheticEvent, useLayoutEffect, useRef } from 'react';
 import { Button } from './button.tsx';
 import { cx } from './cx.ts';
+import { falsePress } from './false-press.ts';
 import { IconButton } from './icon-button.tsx';
 import { CloseIcon } from './icons.tsx';
+import { isComposing } from './keys.ts';
 import styles from './overlay.module.css';
 import { WORDS } from './words.ts';
 
@@ -31,14 +33,10 @@ type PopupProps = OverlayProps & {
   describe?: boolean;
 };
 
-/**
- * 閉じようとした知らせを、使う側に渡す（Dialog.Root の onOpenChange）。
- * 押し始めた所と放した所が違うと、click は、両方を含む物（body など）に届く。借りた部品は、それも後ろを押したと見るので、渡さない（中の字を選び取って、外で放しても、閉じない）。
- */
+/** 閉じようとした知らせを、使う側に渡す（Dialog.Root の onOpenChange）。 */
 export const closing = (onClose: () => void) => (next: boolean, details: Dialog.Root.ChangeEventDetails) => {
   if (next) return;
-  const at = details.reason === 'outside-press' ? details.event.target : null;
-  if (at instanceof Element && at.contains(document.body)) details.cancel();
+  if (falsePress(details)) details.cancel();
   else onClose();
 };
 
@@ -46,22 +44,16 @@ export const closing = (onClose: () => void) => (next: boolean, details: Dialog.
 export const InOverlay = createContext(false);
 
 /** 枠（頭・中・足）と、焦点。Dialog.Portal の中に置く。 */
-export function OverlayPopup({ open, onClose, title, children, foot, className, closeWord, describe, contentKey }: PopupProps) {
+export function OverlayPopup({ className, ...props }: PopupProps) {
+  const { open } = props;
   const popup = useRef<HTMLDivElement>(null);
-  // 消えていく途中に、続けて押されても、もう知らせない（2度押しで、履歴を戻しすぎないように）。
-  const close = () => {
-    if (open) onClose();
-  };
-  // 中身が替わると、中の部品は作り直され、そこにあった焦点は、どこにも無くなる。入れ物に移して、続けてキーで使えるようにする。
   const inside = useRef(false);
-  useLayoutEffect(() => {
-    const box = popup.current;
-    if (!box) return;
-    box.scrollTo({ top: 0 });
-    const lost = document.activeElement === null || document.activeElement === document.body;
-    if (inside.current && lost) box.focus({ preventScroll: true });
-  }, [contentKey]);
-
+  /** 消えていく途中に、続けて押されても、中の物に渡さない（2度押しで、することが2回走ったり、履歴を戻しすぎたりしないように）。 */
+  const gone = (event: SyntheticEvent) => {
+    if (open) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
   return (
     <Dialog.Popup
       ref={popup}
@@ -72,27 +64,53 @@ export function OverlayPopup({ open, onClose, title, children, foot, className, 
       onBlur={(event) => {
         inside.current = event.currentTarget.contains(event.relatedTarget);
       }}
+      onClickCapture={gone}
+      onKeyDownCapture={(event) => {
+        if (event.key === 'Enter' && !isComposing(event)) gone(event); // 欄の Enter は、click にならない
+      }}
       className={cx(styles.popup, className)}
     >
-      <header className={styles.head}>
-        <Dialog.Title className={styles.title}>{title}</Dialog.Title>
-        {closeWord ? (
-          <Button tone="ghost" size="s" onClick={close}>
-            {closeWord}
-          </Button>
-        ) : (
-          <IconButton label={WORDS.close} icon={CloseIcon} onClick={close} closes />
-        )}
-      </header>
-      <InOverlay value={true}>
-        <div key={contentKey} className={styles.body}>
-          {describe ? <Dialog.Description render={<div />}>{children}</Dialog.Description> : children}
-        </div>
-        {foot ? <footer className={styles.foot}>{foot}</footer> : null}
-      </InOverlay>
+      <Contents {...props} popup={popup} inside={inside} />
     </Dialog.Popup>
   );
 }
+
+type ContentsProps = Omit<PopupProps, 'className'> & { popup: RefObject<HTMLDivElement | null>; inside: RefObject<boolean> };
+
+/** 頭・中・足。閉じてから消え終わるまでは、開いていたときのまま、替えない（使う側が、閉じるのと同時に、中身を渡さなくなるため）。 */
+const Contents = memo(
+  function Contents({ onClose, title, children, foot, closeWord, describe, contentKey, popup, inside }: ContentsProps) {
+    // 中身が替わると、中の部品は作り直され、そこにあった焦点は、どこにも無くなる。入れ物に移して、続けてキーで使えるようにする。
+    useLayoutEffect(() => {
+      const box = popup.current;
+      if (!box) return;
+      box.scrollTo({ top: 0 });
+      const lost = document.activeElement === null || document.activeElement === document.body;
+      if (inside.current && lost) box.focus({ preventScroll: true });
+    }, [contentKey, popup, inside]);
+    return (
+      <>
+        <header className={styles.head}>
+          <Dialog.Title className={styles.title}>{title}</Dialog.Title>
+          {closeWord ? (
+            <Button tone="ghost" size="s" onClick={() => onClose()}>
+              {closeWord}
+            </Button>
+          ) : (
+            <IconButton label={WORDS.close} icon={CloseIcon} onClick={() => onClose()} closes />
+          )}
+        </header>
+        <InOverlay value={true}>
+          <div key={contentKey} className={styles.body}>
+            {describe ? <Dialog.Description render={<div />}>{children}</Dialog.Description> : children}
+          </div>
+          {foot ? <footer className={styles.foot}>{foot}</footer> : null}
+        </InOverlay>
+      </>
+    );
+  },
+  (_, next) => !next.open,
+);
 
 /**
  * 後ろの幕。

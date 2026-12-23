@@ -1,0 +1,26 @@
+/* 空の状態（DK-0108）。点線は、値が無いときだけの形（札の none と同じ）。 */
+@layer components {
+  .vacant {
+    border: 1px dashed var(--color-edge);
+    border-radius: var(--radius-plate);
+    background-image: repeating-linear-gradient(-76deg, transparent 0 14px, var(--color-tint) 14px 15px);
+  }
+  .empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 28px 20px;
+    color: var(--color-ink-soft);
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-ui);
+    text-align: center;
+    text-wrap: balance;
+    word-break: auto-phrase;
+  }
+  .empty > * {
+    max-width: 100%;
+  }
+}

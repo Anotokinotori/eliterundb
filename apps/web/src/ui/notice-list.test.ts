@@ -1,0 +1,88 @@
+import { describe, expect, test, vi } from 'vitest';
+import { add, announce, drop, EMPTY, hold, lasts, leave, type List, type Notice, notices, visible } from './notice-list.ts';
+
+const texts = (list: List) => visible(list).map((n) => n.text);
+/** 続けて出す。id は、出した順。 */
+const show = (list: List, ...items: Notice[]) => items.reduce((all, item) => add(all, { ...item, id: Math.max(0, ...visible(all).map((n) => n.id), ...all.fails.map((n) => n.id), all.next?.id ?? 0) + 1 }), list);
+const fail = (text: string, key?: string): Notice => ({ tone: 'fail', text, ...(key && { key }) });
+
+describe('済んだことの知らせ', () => {
+  test('新しいものが、前のものと替わる', () => {
+    expect(texts(show(EMPTY, { text: 'A' }, { text: 'B' }))).toEqual(['B']);
+  });
+  test('指しているあいだは替わらず、離れると、いちばん新しいものに替わる', () => {
+    const held = show(hold(show(EMPTY, { text: 'A' }), 1, true), { text: 'B' }, { text: 'C' });
+    expect(texts(held)).toEqual(['A']);
+    expect(texts(hold(held, 1, false))).toEqual(['C']);
+    expect(texts(drop(held, 1))).toEqual(['C']);
+    expect(hold(held, 1, false).held).toBe(false);
+  });
+  test('待っているものを、出る前に消せる', () => {
+    const held = show(hold(show(EMPTY, { text: 'A' }), 1, true), { text: 'B' });
+    expect(texts(hold(drop(held, held.next?.id ?? 0), 1, false))).toEqual(['A']);
+  });
+  test('もう出ていない知らせを離れても、いまの知らせに効かない', () => {
+    const list = show(EMPTY, { text: 'A' }, { text: 'B' });
+    expect(hold(list, 1, true)).toBe(list);
+  });
+});
+
+describe('うまくいかなかったことの知らせ', () => {
+  test('済んだことの知らせが来ても、残る。古い順に並ぶ', () => {
+    expect(texts(show(EMPTY, fail('A'), { text: 'B' }, fail('C'), { text: 'D' }))).toEqual(['A', 'C', 'D']);
+  });
+  test('見せるのは2つまで。閉じると、待っていたものが出る', () => {
+    const list = show(EMPTY, fail('A'), fail('B'), fail('C'));
+    expect(texts(list)).toEqual(['A', 'B']);
+    expect(texts(drop(list, 1))).toEqual(['B', 'C']);
+  });
+  test('同じ印のものは、並べない。文が同じなら、出ているものを残す', () => {
+    const list = show(EMPTY, fail('A', 'send'), fail('B'));
+    const again = show(list, fail('A', 'send'));
+    expect(visible(again).map((n) => n.id)).toEqual([1, 2]);
+    const changed = show(list, fail('A2', 'send'));
+    expect(texts(changed)).toEqual(['B', 'A2']);
+    expect(changed.fails).toHaveLength(2);
+  });
+  test('消え始めたものと、同じ印・同じ文でも、新しく出す。消え終わっても、残る', () => {
+    const list = leave(show(EMPTY, fail('A', 'send'), fail('B')), 1);
+    const again = show(list, fail('A', 'send'));
+    expect(visible(again).map((n) => [n.id, n.leaving])).toEqual([[1, true], [2, undefined]]);
+    expect(visible(drop(again, 1)).map((n) => [n.id, n.text])).toEqual([[2, 'B'], [3, 'A']]);
+    // もう1度、同じことが起きても、並べない。
+    expect(show(again, fail('A', 'send')).fails.map((n) => n.id)).toEqual([1, 2, 3]);
+  });
+  test('消え始めるのは、1度だけ。もう無いものなら、並びは変わらない', () => {
+    const list = show(EMPTY, fail('A'), { text: 'B' });
+    for (const id of [1, 2]) {
+      const gone = leave(list, id);
+      expect(visible(gone).map((n) => n.leaving === true)).toEqual([id === 1, id === 2]);
+      expect(leave(gone, id)).toBe(gone);
+    }
+    expect(leave(list, 3)).toBe(list);
+  });
+});
+
+test('読み上げだけに伝える文は、同じときに2つ来ても、どちらも残り、しばらくすると外れる', () => {
+  vi.useFakeTimers();
+  try {
+    const said = () => notices.said().map((one) => one.text);
+    announce('送っています');
+    announce('新しい版があります');
+    expect(said()).toEqual(['送っています', '新しい版があります']);
+    vi.advanceTimersByTime(3000);
+    announce('送っています');
+    vi.advanceTimersByTime(2000);
+    expect(said()).toEqual(['送っています']);
+    vi.advanceTimersByTime(3000);
+    expect(said()).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('出ている長さは、読む字の数と、押せる物があるかで決まる', () => {
+  expect(lasts({ text: '複製しました' })).toBe(4000);
+  expect(lasts({ text: 'あ'.repeat(40) })).toBe(7500);
+  expect(lasts({ text: '複製しました', action: { label: '取り消す', onClick: () => {} } })).toBe(8000);
+});

@@ -1,5 +1,6 @@
 import { Popover as Base } from '@base-ui/react/popover';
 import { type ReactElement, type ReactNode, useRef } from 'react';
+import { falsePress } from './false-press.ts';
 import styles from './popover.module.css';
 
 export type PopoverProps = {
@@ -20,7 +21,13 @@ export type PopoverProps = {
 export function Popover({ trigger, title, hideTitle, children, side = 'bottom', align = 'start', open, onOpenChange }: PopoverProps) {
   const popup = useRef<HTMLDivElement>(null);
   return (
-    <Base.Root open={open} onOpenChange={onOpenChange && ((next) => onOpenChange(next))}>
+    <Base.Root
+      open={open}
+      onOpenChange={(next, details) => {
+        if (falsePress(details)) details.cancel();
+        else onOpenChange?.(next);
+      }}
+    >
       <Base.Trigger render={trigger} />
       <Base.Portal>
         <Base.Positioner side={side} align={align} sideOffset={8} collisionPadding={12} className={styles.positioner}>

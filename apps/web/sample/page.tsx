@@ -1,22 +1,30 @@
 import { type ReactNode, useEffect, useState } from 'react';
+import { BigWord } from '../src/ui/big-word.tsx';
 import { BottomSheet } from '../src/ui/bottom-sheet.tsx';
 import { Button, buttonClass } from '../src/ui/button.tsx';
+import { Callout } from '../src/ui/callout.tsx';
 import { Chip, ChipGroup, OpenChip, RemoveChip, Tag } from '../src/ui/chip.tsx';
 import { DRAWER_PICK, Drawer, DrawerLayer } from '../src/ui/drawer.tsx';
+import { Empty } from '../src/ui/empty.tsx';
 import { SelectField, TextField } from '../src/ui/field.tsx';
 import { IconButton } from '../src/ui/icon-button.tsx';
 import { AddIcon, BackIcon, CheckIcon, CloseIcon, EditIcon, ForwardIcon, NoImageIcon, OpenBelowIcon, SearchIcon, SettingsIcon } from '../src/ui/icons.tsx';
 import { Pending, Picture, Skeleton } from '../src/ui/image.tsx';
 import { Modal } from '../src/ui/modal.tsx';
 import { Popover } from '../src/ui/popover.tsx';
+import { Section } from '../src/ui/section.tsx';
 import { Segmented, type SegmentedProps } from '../src/ui/segmented.tsx';
+import { Steps } from '../src/ui/steps.tsx';
+import { type Column, Table } from '../src/ui/table.tsx';
 import { Tabs } from '../src/ui/tabs.tsx';
 import { Checkbox, Switch } from '../src/ui/toggle.tsx';
 import four from './art/four.svg';
 import one from './art/one.svg';
 import three from './art/three.svg';
 import two from './art/two.svg';
+import { BoardSamples, SectionSamples, TableSamples, TimeSamples, WordSamples } from './lists.tsx';
 import { PrepSheet } from './prep.tsx';
+import { EmptySamples, NoticeSamples, PendingSamples, StepSamples } from './states.tsx';
 
 const ART = [one, two, three, four];
 
@@ -360,6 +368,11 @@ function Chips() {
 }
 
 const LONG = 'Abcdefghij'.repeat(6);
+const LONG_COLUMNS: Column<string>[] = [
+  { key: 'name', head: '名前', rowHead: true, cell: (row) => row },
+  { key: 'text', head: LONG.slice(0, 20), cell: (row) => row },
+  { key: 'count', head: '数', align: 'end', cell: () => 1 },
+];
 
 function LongWords() {
   return (
@@ -374,6 +387,18 @@ function LongWords() {
         {LONG}
       </Chip>
       <Tag>{LONG}</Tag>
+      <Callout tone="fix" title={LONG} action={<Button size="s">直す</Button>} onClose={() => {}} className="w-full">
+        {LONG}
+      </Callout>
+      <Steps label="長い名前の手順" steps={[LONG, '編成', '確認']} at={1} onBack={() => {}} />
+      <Empty className="w-full" action={<Button size="s">選ぶ</Button>}>
+        {LONG}
+      </Empty>
+      <Section title={LONG} note={LONG} side={<Button size="s">足す</Button>} className="w-full">
+        <Table label="長い名前の表" columns={LONG_COLUMNS} rows={[LONG]} rowKey={(row) => row} />
+        <Table label="長い名前の、組み替える表" columns={LONG_COLUMNS} rows={[LONG]} rowKey={(row) => row} narrow="stack" />
+      </Section>
+      <BigWord word="CHARACTERBUILDS" title="見本：長い英字" size="l" className="w-full" />
       {/* 横並びを折り返さない所と、表の中。名前は、語の途中で折れない。 */}
       <div data-testid="tight" className="flex w-full items-center gap-3">
         <p>横に長い説明の文が、隣にあります。文のほうが、先に折り返します。</p>
@@ -510,11 +535,11 @@ function Detail({ who, onNext }: { who: string; onNext: () => void }) {
 }
 
 /** 後ろを押しても閉じない入れ物に、面を重ねる形。 */
-function WishForm({ wish, onWish }: { wish: string; onWish: (wish: string) => void }) {
+function WishForm({ wish, onWish, onSave }: { wish: string; onWish: (wish: string) => void; onSave: () => void }) {
   const [party, setParty] = useState(false);
   return (
     <>
-      <TextField label="祈願の名前" value={wish} onChange={onWish} />
+      <TextField label="祈願の名前" value={wish} onChange={onWish} onEnter={onSave} />
       <p className="mt-4 text-sub text-mute">後ろを押しても、閉じません。</p>
       <Button size="s" tone="quiet" className="mt-4" onClick={() => setParty(true)}>
         編成から選ぶ
@@ -634,9 +659,9 @@ function Overlays() {
         ))}
       </ul>
 
-      {/* 閉じると、中身の印（contentKey）が無くなるのは、わざと。もう無い面のことを、部品が知らせないかを見る。画面では、消え終わるまで、最後の候補のまま渡す（DK-0097）。 */}
-      <Drawer open={open === 'detail'} onClose={close} title={`${who} の詳細`} size="l" behind="swap" contentKey={open === 'detail' ? who : ''}>
-        <Detail who={who} onNext={() => setPicked((i) => (i + 1) % PEOPLE.length)} />
+      {/* 閉じるのと同時に、渡す物が無くなる（選んだ物を URL に持つ画面と同じ）。消え終わるまでは、部品が、前の中身を見せる（DK-0097）。 */}
+      <Drawer open={open === 'detail'} onClose={close} title={open === 'detail' ? `${who} の詳細` : ''} size="l" behind="swap" contentKey={open === 'detail' ? who : ''}>
+        {open === 'detail' ? <Detail who={who} onNext={() => setPicked((i) => (i + 1) % PEOPLE.length)} /> : null}
       </Drawer>
       <Drawer open={open === 'peek'} onClose={close} title="聖遺物の詳細">
         <Detail who="Echo" onNext={() => {}} />
@@ -657,7 +682,7 @@ function Overlays() {
           </>
         }
       >
-        <WishForm wish={wish} onWish={setWish} />
+        <WishForm wish={wish} onWish={setWish} onSave={close} />
       </Drawer>
       <Intro open={open === 'intro'} onClose={close} />
       <Modal open={open === 'stopped'} onClose={close} title="この機能はメンテナンス中です" foot={<Button onClick={close}>閉じる</Button>}>
@@ -720,6 +745,7 @@ export function SamplePage() {
       </Part>
       <Part name="ボタン">
         <Buttons />
+        <PendingSamples />
       </Part>
       <Part name="入力">
         <Fields />
@@ -744,6 +770,30 @@ export function SamplePage() {
       </Part>
       <Part name="重ねる">
         <Overlays />
+      </Part>
+      <Part name="知らせ">
+        <NoticeSamples />
+      </Part>
+      <Part name="手順">
+        <StepSamples />
+      </Part>
+      <Part name="空">
+        <EmptySamples />
+      </Part>
+      <Part name="表">
+        <TableSamples />
+      </Part>
+      <Part name="節の頭">
+        <SectionSamples />
+      </Part>
+      <Part name="タイム">
+        <TimeSamples />
+      </Part>
+      <Part name="大きな薄い英字">
+        <WordSamples />
+      </Part>
+      <Part name="すりガラスの板">
+        <BoardSamples />
       </Part>
       <Part name="アイコン">
         <Icons />
