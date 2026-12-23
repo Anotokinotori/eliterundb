@@ -70,6 +70,8 @@ async function serve() {
   return preview({ root: WEB, configFile: false, appType: 'mpa', logLevel: 'warn', build: { outDir: SITE }, preview: { port: PORT, strictPort: true, headers: headers() } });
 }
 
+/** 待つ長さの限り（ミリ秒）。合えば、すぐ進む。メモリの足りない PC では、一覧の描き直しや、入れ物が開くのに、10 秒を超えることがある。 */
+const PATIENCE = 30_000;
 const failures = [];
 let engine = '';
 let done = 0;
@@ -80,11 +82,11 @@ function same(what, got, want = true) {
 }
 
 /**
- * want になるまで（長くて5秒）待って、そのときの値を返す。幅や字が替わったあとの並べ直しは、測ったあとのコマで起き、WebKit では、1秒を超えることがある。
+ * want になるまで（長くて PATIENCE）待って、そのときの値を返す。幅や字が替わったあとの並べ直しは、測ったあとのコマで起き、WebKit では、1秒を超えることがある。
  * 替わる前から want と同じなら、替わるのを待たずに通る。前と違う want になる順に並べて使う。
  */
 async function until(get, want) {
-  const end = Date.now() + 5000;
+  const end = Date.now() + PATIENCE;
   let got = await get();
   while (JSON.stringify(got) !== JSON.stringify(want) && Date.now() < end) {
     await new Promise((r) => setTimeout(r, 50));
@@ -97,7 +99,7 @@ async function until(get, want) {
 async function open(browser, { width = 1440, height = 900, url = HOME, ...options } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, locale: 'ja-JP', ...options });
   const page = await context.newPage();
-  page.setDefaultTimeout(10_000);
+  page.setDefaultTimeout(PATIENCE);
   page.troubles = [];
   page.on('pageerror', (e) => page.troubles.push(e.message));
   page.on('console', (m) => {
@@ -1544,9 +1546,13 @@ const CHECKS = {
     same('Enter で選ぶ', await until(picked, 4), 4);
     await press('Space');
     same('Space で外す。画面は送られない', [await until(picked, 3), (await room())[0]], [3, true]);
-    await press('Control+Enter', 'Alt+Enter');
-    await page.waitForTimeout(100);
-    same('ほかのキーと一緒の Enter では、選ばない', [await picked(), await at()], [3, 20]);
+    const left = []; // 1つ押すごとに数える：続けて押してから数えると、入って外れて、もとの数に戻る
+    for (const key of ['Control+Enter', 'Alt+Enter', 'Shift+Enter', 'Meta+Enter']) {
+      await press(key);
+      await page.waitForTimeout(100);
+      left.push(await picked());
+    }
+    same('ほかのキーと一緒の Enter では、選ばない', [left, await at()], [[3, 3, 3, 3], 20]);
     for (let i = 0; i < 4; i++) await page.keyboard.down('Enter'); // 偶数回：入り切りすると、もとの数に戻る
     await page.keyboard.up('Enter');
     same('Enter を押し続けても、1回だけ', await until(picked, 4), 4);
@@ -1595,8 +1601,8 @@ const CHECKS = {
       await Promise.resolve();
       return [input.value, root.textContent.includes('「らんぷ」は見つかりません')];
     }), ['らんぷ', false]);
-    const lamps = await until(async () => (await names()).every((n) => n.includes('ランプ')), true);
-    same('ひらがなで、カタカナの名前が見つかる', [lamps, (await names()).length > 3], [true, true]);
+    const lamps = async () => { const all = await names(); return [all.length > 3, all.every((n) => n.includes('ランプ'))]; }; // 一緒に見る：一覧が空の間も、every は true
+    same('ひらがなで、カタカナの名前が見つかる', await until(lamps, [true, true]), [true, true]);
     await field.fill('');
     await until(() => list.getByRole('option').count(), 255);
     // 下のほうを見ているときに打つと、見つかった物の頭を見せる。
@@ -1715,9 +1721,10 @@ const CHECKS = {
     await list.getByRole('option').nth(4).click();
     same('選ぶと、席に入る', await until(async () => (await seatNames()).length, 4), 4);
     // 上限。
+    // 揺れは短く、PC が重いと、見に行く前に終わる。動かしたことのほうを、数えておく。
+    await seats.evaluate((el) => { el.dataset.shaken = '0'; el.animate = (...how) => { el.dataset.shaken = String(Number(el.dataset.shaken) + 1); return Element.prototype.animate.apply(el, how); }; });
     await list.getByRole('option').nth(5).click();
-    const shaken = await seats.evaluate((el) => el.getAnimations().length);
-    same('数に達したあとに押すと、席が揺れて、訳を伝える。値は変わらない', [shaken, await until(said, '4つまで選べます'), (await seatNames()).length, await list.locator('[aria-selected=true]').count()], [1, '4つまで選べます', 4, 4]);
+    same('数に達したあとに押すと、席が揺れて、訳を伝える。値は変わらない', [Number(await until(() => seats.getAttribute('data-shaken'), '1')), await until(said, '4つまで選べます'), (await seatNames()).length, await until(() => list.locator('[aria-selected=true]').count(), 4)], [1, '4つまで選べます', 4, 4]);
     same('選んでも、上限に達しても、一覧の位置は動かない', await top(), was);
     // 残りの品の名前は、薄くしすぎない。
     const [name, ground, clear] = await list.getByRole('option').nth(5).evaluate((el) => {
@@ -1829,9 +1836,15 @@ const CHECKS = {
         await still(page);
         await list.getByRole('option').nth(2).focus();
         await page.evaluate(() => { document.documentElement.dataset.picks = '0'; });
+        // 閉じる動きを、長くしておく（PC が重いと、2度めを押す前に閉じ終わって、開いたボタンに届き、また開く）。
+        await page.evaluate(() => document.documentElement.style.setProperty('--transition-duration-exit', '5s'));
         await page.keyboard.press(key);
         const closing = await page.evaluate(() => document.activeElement.closest('[role=dialog][data-closed]') !== null); // 焦点は、まだ中にある（ここで外に出ていると、下の1回は、守りを見ていない）
         await page.keyboard.press(key);
+        await page.evaluate(() => {
+          document.documentElement.style.removeProperty('--transition-duration-exit');
+          for (const one of document.getAnimations()) if (one.effect.getTiming().iterations !== Infinity) one.finish();
+        });
         await box.waitFor({ state: 'detached' });
         same(`${size}・${name}：閉じ始めたあとの ${key} の2度めは、届かない`, [closing, await closes(page, 'picks')], [true, 1]);
       }
@@ -2281,7 +2294,7 @@ async function run(name) {
   engine = name;
   const browser = await playwright[name].launch();
   for (const [title, check] of Object.entries(CHECKS).filter(([n]) => n.includes(only))) {
-    await check(browser).catch((e) => failures.push(`${engine}：${title}：${String(e.message).split('\n')[0]}`));
+    await check(browser).catch((e) => failures.push(`${engine}：${title}：${String(e.message).split('\n')[0]}（${/look\.mjs:\d+/.exec(e.stack)?.[0] ?? '行は分からない'}）`));
     // 開いた画面を残すと、見本の動きが裏で回り続け、メモリも、たまっていく（WebKit で 6GB を越えた）。
     await Promise.all(browser.contexts().map((context) => context.close()));
   }
