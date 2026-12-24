@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // CI のワークフローの形を確かめる（DK-0028）。読み方と判定は、同じフォルダの workflow.mjs。
+// あわせて、承認なしで載る2つの置き場所の設定に、書いてよいものだけが書いてあるかも確かめる（DK-0121。hosting.mjs）。
 //
 //   node tools/ci/check.mjs            .github/workflows/ の中身を確かめる（npm run check と、CI の記録のジョブで走る）
 //   node tools/ci/check.mjs --remote   あわせて、main の保護が必須にしている確かめ（名前と、出どころ）を GitHub から読んで（gh。読むだけ）、道具の一覧と比べる
@@ -9,6 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hostingProblems } from './hosting.mjs';
 import { checkCi, checkOtherWorkflow, compareRequired, REQUIRED_NAMES } from './workflow.mjs';
 
 const args = process.argv.slice(2);
@@ -25,6 +27,13 @@ if (!existsSync(main)) {
 const problems = checkCi(readFileSync(main, 'utf8'));
 const others = readdirSync(dir).filter((f) => /\.ya?ml$/i.test(f) && f !== 'ci.yml').sort();
 for (const f of others) problems.push(...checkOtherWorkflow(f, readFileSync(join(dir, f), 'utf8')));
+
+// 承認なしで載る、置き場所の2つの設定。無ければ、読めないものとして止める（名前を変えて、確かめを素通りさせない）。
+const HOSTING = ['pictures', 'mapdata'];
+for (const worker of HOSTING) {
+  const file = join(root, 'apps', worker, 'wrangler.jsonc');
+  problems.push(...(existsSync(file) ? hostingProblems(worker, readFileSync(file, 'utf8')) : [`apps/${worker}/wrangler.jsonc がありません。`]));
+}
 
 let remote = '';
 if (args.includes('--remote')) {
@@ -45,4 +54,4 @@ if (problems.length) {
   for (const p of problems) console.error(`- ${p}`);
   process.exit(1);
 }
-console.log(`CI の形：ci.yml${others.length ? ` と、ほかのワークフロー ${others.length} 件` : ''}${remote}に、問題なし（必須にしてある名前 ${REQUIRED_NAMES.length} 個）`);
+console.log(`CI の形：ci.yml${others.length ? ` と、ほかのワークフロー ${others.length} 件` : ''}${remote}・置き場所の設定 ${HOSTING.length} 件に、問題なし（必須にしてある名前 ${REQUIRED_NAMES.length} 個）`);

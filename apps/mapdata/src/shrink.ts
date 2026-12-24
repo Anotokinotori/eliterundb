@@ -10,7 +10,11 @@ const FLOOR_PIXELS = 4;
 const KIND_SIDE = 128;
 const SIDE_MAX = 6000;
 
+/** 頭が、PNG の印か。違えば、画像の部品に、渡さない。 */
+const isPng = (data: Uint8Array): boolean => Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('latin1', 0, 8) === '\x89PNG\r\n\x1a\n';
+
 async function open(png: Uint8Array): Promise<{ readonly width: number; readonly height: number }> {
+  if (!isPng(png)) throw new PartError('絵が、PNG でない');
   try {
     // 大きさを、画素を読む前に、確かめる。
     const { format, width, height } = await sharp(png).metadata();

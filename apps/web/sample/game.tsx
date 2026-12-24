@@ -5,7 +5,7 @@
 //   ?game&pictures=lost   届かないとき
 //   ?game&pictures=real   本物の絵（手元の、絵の置き場所を動かしているときだけ。画面に写った物を、外に出さない）
 //   ?game=all             キャラの全部の札。切り方と、名前が入り切ることを、いちどに見る
-import { type CharacterBuild, catalogOf, type CharacterKey, type ArtifactSetKey, ARTIFACT_SLOTS, pictureFileOf, picturePath, picturesOriginOf, type WeaponKey } from '@eliterundb/domain';
+import { type CharacterBuild, catalogOf, type CharacterKey, type ArtifactSetKey, ARTIFACT_SLOTS, neighborOriginOf, pictureFileOf, picturePath, type WeaponKey } from '@eliterundb/domain';
 import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';
 import { type ReactNode, useState } from 'react';
 import { CharacterPicker } from '../src/game/character-picker.tsx';
@@ -39,7 +39,7 @@ const src: Game['src'] = (of, form, slot) => {
   const file = entry && pictureFileOf(entry.icon, form, slot);
   if (!file || PICTURES === 'halt') return '';
   if (PICTURES === 'lost') return `/lost${picturePath(file)}`;
-  if (PICTURES === 'real') return picturesOriginOf('localhost') + picturePath(file);
+  if (PICTURES === 'real') return neighborOriginOf('localhost', 'pictures') + picturePath(file);
   const drawn = of.kind === 'weapon' ? weapon : of.kind === 'artifactSet' ? artifact : form !== 'tall' ? face : Number(of.key) % 3 ? tallClear : tallFull;
   return `${drawn}?${form}-${file.name}`;
 };

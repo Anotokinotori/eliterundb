@@ -35,7 +35,10 @@ for (const name of tools) {
   test(`${name}：写し元は、使うサイトに載っている版の、そのファイルだけ`, () => {
     const text = readFileSync(join(here, name), 'utf8').replaceAll('\r\n', '\n');
     assert.equal(head(text).split(source(name)).length, 2);
-    // ほかの写し元が、頭の残りにも、頭のあとの注釈にも、書いていない。
-    assert.doesNotMatch(text.replace(source(name), ''), /\bmain\b|github|手元の写し/i);
+    // ほかの写し元が、頭の残りにも、頭のあとの注釈にも、書いていない。注釈でない所では、住所だけを見る（`main` は、画面の部品の名前にもある）。
+    const rest = text.replace(source(name), '');
+    const notes = [...rest.matchAll(/\/\/.*|\/\*[^]*?\*\//g)].map(([note]) => note).join('\n');
+    assert.doesNotMatch(notes, /\bmain\b|github|手元の写し/i);
+    assert.doesNotMatch(rest, /github/i);
   });
 }

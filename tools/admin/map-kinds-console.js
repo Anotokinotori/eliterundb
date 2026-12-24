@@ -65,11 +65,12 @@
     return made;
   }
 
-  /** 地図のデータの置き場所の住所（packages/domain/src/neighbor.ts と同じ決め方）。分からなければ、null。 */
+  /** 置き場所のアカウントの名前（packages/domain/src/neighbor.ts の `HOSTING_ACCOUNT` と同じ。試験が見る）。まだ無ければ、null。 */
+  const HOSTING = null;
+  /** 地図のデータの置き場所の住所（同じファイルの `neighborOriginOf` と、同じ決め方）。無ければ、null。 */
   function storeOf(hostname) {
     if (hostname === 'localhost') return 'http://localhost:8282';
-    const account = /^www\.([a-z0-9-]+)\.workers\.dev$/.exec(hostname)?.[1];
-    return account === undefined ? null : `https://mapdata.${account}.workers.dev`;
+    return HOSTING !== null && /^www\.[a-z0-9-]+\.workers\.dev$/.test(hostname) ? `https://mapdata.${HOSTING}.workers.dev` : null;
   }
   /**
    * 地図のデータを作る道具の記録のうち、使う分。形の違う所は、無いものとして扱う。`classes`：さいごに見た、公式の区分。`lapsed`：そのうち、
@@ -89,6 +90,7 @@
     const store = storeOf(location.hostname);
     const on = await call('GET', '/api/pictures');
     if (on.status !== 200 || on.body?.map !== true) return '地図の配信を、止めています';
+    if (store === null) return '地図のデータの置き場所が、まだありません';
     const get = async (path) => {
       if (!/^\/[a-z0-9/._-]+$/.test(path)) throw new Error('道の形が違う');
       const res = await fetch(`${store}${path}`, { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(WAIT_MS) });
@@ -135,9 +137,9 @@
       const past = live?.classes[id] ?? null;
       const official = past === null || live.lapsed.includes(id) ? null : past;
       const renamed = on !== undefined && on.name !== name;
-      // 今の地図で、外してある訳：公式の区分か、今の地図に使った分け（記録が読めなければ、さいごに決めたもの）。
+      // 今の地図で、外してある訳：公式の区分か、今の地図に使った分け（記録が読めなければ、さいごに決めたもの）。公式の区分が付いていれば、それだけで決まる。
       const used = live?.used ? live.used.classes[id] : now?.class;
-      const hidden = [official, used, past].find((said) => said === 'normal' || said === 'boss');
+      const hidden = (official !== null ? [official] : [used, past]).find((said) => said === 'normal' || said === 'boss');
       // 出ても、外してもいない：公式の地図から無くなったか、まだ取り込んでいない。何を選んでも、今の地図は、変わらない。
       const absent = live !== null && on === undefined && hidden === undefined;
       /** その分けに決めたら、地図に出るか（apps/mapdata/src/read.ts の `readEnemies` と、同じ順に見る）。 */

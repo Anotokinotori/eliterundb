@@ -8,7 +8,7 @@ import { FILES_MAX, make, type MakeOptions, PICTURE_MAX_BYTES, readList } from '
 // 置き場所に載せるものを作る流れ（DK-0105）。サイト・置き場所・取得元・形を直す所は、作り物。書く先は、一時の場所。
 
 const SITE = 'https://www.some-name.workers.dev';
-const STORE = 'https://pictures.some-name.workers.dev';
+const STORE = 'https://pictures.example.workers.dev';
 const [FACE, SWORD, BOW, CROWN] = ['UI_AvatarIcon_Xx', 'UI_EquipIcon_Sword_Xx', 'UI_EquipIcon_Bow_Xx', 'UI_RelicIcon_99999_3'];
 const FACE_FILES = ['/large/UI_AvatarIcon_Xx.webp', '/small/UI_AvatarIcon_Xx.webp', '/tall/UI_Gacha_AvatarIcon_Xx.webp'];
 const twoOf = (icon: string) => [`/large/${icon}.webp`, `/small/${icon}.webp`];
@@ -72,7 +72,7 @@ function world() {
   const run = async (over: Partial<MakeOptions> = {}) => {
     const out = over.out ?? folder();
     asked.length = 0;
-    const result = await make({ site: SITE, first: false, base: [FACE, SWORD], again: [], out, headers: '/*\n', config: '{}', shrink, get, sleep: async (ms) => void slept.push(ms), say: (line) => void said.push(line), ...over });
+    const result = await make({ site: SITE, store: STORE, first: false, base: [FACE, SWORD], again: [], republish: false, out, headers: '/*\n', config: '{}', shrink, get, sleep: async (ms) => void slept.push(ms), say: (line) => void said.push(line), ...over });
     return { ...result, out, files: filesIn(out) };
   };
   /** 作ったものを、置き場所に載せる（載せる段の代わり。設定のファイルは、配られない）。 */
@@ -82,7 +82,7 @@ function world() {
   const listed = () => Object.keys(readList(JSON.parse(new TextDecoder().decode(state.live.get('/list.json'))))?.files ?? {});
   /** 取得元に取りに行った、絵の名前。 */
   const fetched = () => asked.filter((url) => !url.startsWith(SITE) && !url.startsWith(STORE)).map((url) => /\/([^/]+)\.png$/.exec(url)?.[1]);
-  return { state, asked, slept, said, run, folder, publish, listed, fetched };
+  return { state, asked, slept, said, get, run, folder, publish, listed, fetched };
 }
 /** はじめの2つ（顔と剣）を、載せ終えた世界。 */
 async function settled() {
@@ -115,11 +115,19 @@ describe('はじめて載せる', () => {
     const { state, run, fetched, folder } = world();
     const out = folder();
     await expect(run({ out })).rejects.toThrow('--first');
-    for (const text of ['<!doctype html>', '{}', '{"config":"x","files":{"/other.html":"0"}}', `{"config":"x","files":{"/small/../UI_X.webp":"${'0'.repeat(64)}"}}`]) {
+    for (const text of ['{}', '{"config":"x","fil', '{"config":"x","files":{"/other.html":"0"}}', `{"config":"x","files":{"/small/../UI_X.webp":"${'0'.repeat(64)}"}}`]) {
       state.live.set('/list.json', new TextEncoder().encode(text));
       await expect(run({ out, first: true }), text).rejects.toThrow('一覧');
     }
     expect([filesIn(out), fetched()]).toStrictEqual([[], []]);
+  });
+
+  // 作ったばかりの Worker（ひな形の文を、どの道にも、200 で返す）。
+  test.each(['Hello World!', '<!doctype html>', ''])('置き場所に、まだ、ほかの文しか無いとき（%j）：はじめて、と名乗れば、載せられる。名乗らなければ、止まる', async (text) => {
+    const { state, run } = world();
+    state.live.set('/list.json', new TextEncoder().encode(text));
+    await expect(run()).rejects.toThrow('一覧');
+    expect((await run({ first: true })).state).toBe('changed');
   });
 
   test('途中で落ちても、もう1度走らせれば、取れた分は、取り直さずに、続きから', async () => {
@@ -352,13 +360,58 @@ describe('載せてある絵を、取り直す', () => {
   });
 });
 
+describe('中身が同じでも、載せ直す（--republish）', () => {
+  test('置き場所にあるものを、そのまま、全部そろえる。取得元には、頼まない（消えた絵も、落とさない）', async () => {
+    const { state, run, publish, fetched } = await settled();
+    const good = new Map(state.live);
+    for (const answer of ['ok', 'absent', 'down'] as const) {
+      state.source = () => answer;
+      const { out, files, ...result } = await run({ republish: true });
+      expect([result, files.length, fetched()]).toStrictEqual([{ state: 'changed', made: 0, dropped: 0, absent: [], failed: [] }, good.size + 1, []]);
+      publish(out);
+      expect(state.live).toStrictEqual(good);
+    }
+  });
+
+  test('置き場所に、無い・違うものがあれば、その場所を言って、済まない（ふつうの回は、気づかない）', async () => {
+    const { state, run } = await settled();
+    const good = new Map(state.live);
+    const [path = ''] = twoOf(SWORD);
+    for (const harm of [null, webp(' other')]) {
+      state.live = new Map(good);
+      if (harm === null) state.live.delete(path);
+      else state.live.set(path, harm);
+      expect((await run()).state).toBe('same');
+      await expect(run({ republish: true })).rejects.toThrow(`置き場所の画像が、一覧と違います（${path}）`);
+    }
+  });
+
+  test('止めている・一覧が無いときは、頼まれても、載せ直さない', async () => {
+    const { state, run } = await settled();
+    state.icons = stop('feature-stopped');
+    expect(await run({ republish: true })).toMatchObject({ state: 'stopped', files: [] });
+    state.icons = [];
+    state.live.clear();
+    await expect(run({ republish: true })).rejects.toThrow('一覧を、読めませんでした（状態 404）');
+  });
+});
+
 describe('止めているあいだ', () => {
   test('配信（か、サイト）を止めていれば、置き場所にも取得元にも聞かずに、終わる', async () => {
     for (const code of ['feature-stopped', 'maintenance']) {
       const { state, asked, run } = await settled();
       state.icons = stop(code);
       expect(await run({ first: true })).toMatchObject({ state: 'stopped', files: [] });
-      expect(asked).toStrictEqual([`${SITE}/api/pictures/icons`]);
+      // 断りは、間をあけて、もう1度だけ聞いてから、読む。
+      expect(asked).toStrictEqual([`${SITE}/api/pictures/icons`, `${SITE}/api/pictures/icons`]);
+    }
+  });
+
+  test('同じ名前の断りでも、503 でなければ、止めている、と読まない（落ちる）', async () => {
+    const { state, run } = await settled();
+    for (const status of [200, 400, 500]) {
+      state.icons = () => Response.json({ error: 'feature-stopped' }, { status });
+      await expect(run(), String(status)).rejects.toThrow('絵の名前を答えませんでした');
     }
   });
 
@@ -413,9 +466,48 @@ test('サイトの答えた名前のうち、絵の名前の形でないもの�
   expect(fetched()).toStrictEqual([]);
 });
 
-test('載せられる数を越えたら、投げる。置き場所の住所を決められないサイトでは、何もしない', async () => {
-  const { run, asked } = await settled();
+test('載せられる数を越えたら、何も取らずに、投げる', async () => {
+  const { run, fetched } = await settled();
   await expect(run({ base: Array.from({ length: FILES_MAX }, (_, i) => `UI_EquipIcon_No${i}`) })).rejects.toThrow('多すぎます');
-  await expect(run({ site: 'https://www.example.com' })).rejects.toThrow('住所');
-  expect(asked).toStrictEqual([]);
+  expect(fetched()).toStrictEqual([]);
+});
+
+describe('サイトと置き場所への、頼み直し（DK-0114 と同じ）', () => {
+  /** 当たる要求の、はじめの `times` 回だけを、`answer` に差し替える。 */
+  const failing = (made: Awaited<ReturnType<typeof settled>>, match: (url: string) => boolean, answer: () => Response, times: number) => {
+    let left = times;
+    return (over: Partial<MakeOptions> = {}) => made.run({ ...over, get: async (url, init) => (match(url) && left-- > 0 ? answer() : made.get(url, init)) });
+  };
+  const cut = () => new Response(new ReadableStream({ start: (to) => to.error(new TypeError('terminated')) }));
+  const bad: [string, () => Response][] = [['不調', () => new Response(null, { status: 502 })], ['届かない', () => { throw new TypeError('fetch failed'); }], ['途中で切れた', cut], ['大きすぎる', () => new Response(new Uint8Array(4_000_001))]];
+
+  test('1度だけなら、3秒あけて、頼み直して、進む。2度なら、投げる（どの要求でも）', async () => {
+    const targets: [string, (url: string) => boolean][] = [['サイト', (url) => url.startsWith(SITE)], ['一覧', (url) => url === `${STORE}/list.json`], ['運ぶ絵', (url) => url === `${STORE}${FACE_FILES[0]}`]];
+    for (const [what, match] of targets) {
+      for (const [how, answer] of bad) {
+        const made = await settled();
+        made.state.icons = [BOW];
+        expect(await failing(made, match, answer, 1)(), `${what} ${how}`).toMatchObject({ state: 'changed', made: 2 });
+        expect(made.slept.filter((ms) => ms === 3000), `${what} ${how}`).toHaveLength(1);
+        await expect(failing(made, match, answer, 2)(), `${what} ${how}`).rejects.toThrow(/サイト|置き場所/);
+      }
+    }
+  });
+
+  test('「無い」（404）は、頼み直さない。答えの大きさは、ちょうどまで読む', async () => {
+    const made = await settled();
+    made.state.live.delete('/list.json');
+    await expect(made.run()).rejects.toThrow('--first');
+    expect([made.asked.filter((url) => url.endsWith('/list.json')).length, made.slept]).toStrictEqual([1, []]);
+    const icons = JSON.stringify({ icons: [] });
+    expect((await failing(await settled(), (url) => url.startsWith(SITE), () => new Response(icons.padEnd(4_000_000)), 2)()).state).toBe('same');
+  });
+
+  test('答えが返らないままなら、時間で切る（どの要求にも、時間の上限が付いている）', async () => {
+    const made = await settled();
+    made.state.icons = [BOW];
+    const limited: boolean[] = [];
+    await made.run({ get: async (url, init) => (limited.push(init.signal instanceof AbortSignal), made.get(url, init)) });
+    expect([limited.length > 5, limited.every(Boolean)]).toStrictEqual([true, true]);
+  });
 });

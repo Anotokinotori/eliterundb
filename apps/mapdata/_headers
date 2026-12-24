@@ -1,10 +1,13 @@
 # 地図のデータの置き場所の、応答のヘッダー（DK-0113）。src/main.ts が、dist へ写す。変えるときは、試験（src/config.test.ts）と、DK-0113 も一緒に直す。
 # 名前に中身の印が入っているので、1年、控えたままでよい。無い道の 404 にも、同じヘッダーが付く（画面は、404 のときだけ、控えを使わずに、
 # もう1度頼む。apps/web/src/sync/maps.ts）。一覧（maps.json）と、道具の記録（make.json）だけは、使うたびに確かめさせる。
+# 置き場所は、サイトとは別のアカウントにある（DK-0121）。どのサイトの画面からも、中身を読める（JSON を読む・絵を canvas に描く。静的なヘッダー
+# では、相手を名指しできない）。
 /*
+  Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=31536000, immutable
   Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; sandbox
-  Cross-Origin-Resource-Policy: same-site
+  Cross-Origin-Resource-Policy: cross-origin
   Referrer-Policy: no-referrer
   Strict-Transport-Security: max-age=31536000
   X-Content-Type-Options: nosniff
@@ -16,9 +19,3 @@
 /make.json
   ! Cache-Control
   Cache-Control: no-cache
-# 中身を読んでよい（JSON を読む・絵を canvas に描く）のは、同じアカウントのサイトの画面だけ。`:account` には、開いた住所の、その所の名前が入る。
-https://mapdata.:account.workers.dev/*
-  Access-Control-Allow-Origin: https://www.:account.workers.dev
-# 手元（画面のポートが、いくつかある）。
-https://localhost/*
-  Access-Control-Allow-Origin: *

@@ -28,10 +28,10 @@ function told() {
   };
 }
 
-function bench({ hostname = 'www.some-name.workers.dev' } = {}) {
+function bench({ origin = PLACE }: { readonly origin?: string | null } = {}) {
   const shelf = { now: { version: null, catalog: catalogOf(CATALOG_BASE) } as CatalogShown, ...told() };
   const switches = { off: new Set<Material>(), ...told() };
-  const pictures = new Pictures({ clock: new FakeClock(0), memory: null, catalog: { shown: () => shelf.now, subscribe: shelf.subscribe, renew: () => Promise.resolve('same') }, materials: { on: (material) => !switches.off.has(material), subscribe: switches.subscribe }, hostname });
+  const pictures = new Pictures({ clock: new FakeClock(0), memory: null, catalog: { shown: () => shelf.now, subscribe: shelf.subscribe, renew: () => Promise.resolve('same') }, materials: { on: (material) => !switches.off.has(material), subscribe: switches.subscribe }, origin });
   return { shelf, switches, pictures };
 }
 
@@ -45,11 +45,10 @@ describe('場所を引く', () => {
     expect(src(artifactSet('15001'), 'small', 'circlet')).toBe(`${PLACE}/small/UI_RelicIcon_15001_3.webp`);
   });
 
-  it('表に無いもの（承認の前のもの）・作っていない形・置き場所の分からない住所では、空の文字', () => {
+  it('表に無いもの（承認の前のもの）・作っていない形・置き場所が分からないときは、空の文字', () => {
     const { src } = bench().pictures.shown();
     expect([src(character('10000999'), 'small'), src(weapon('99999'), 'small'), src(artifactSet('99999'), 'small'), src(character('10000005'), 'tall'), src(weapon('15502'), 'tall')]).toStrictEqual(['', '', '', '', '']);
-    for (const hostname of ['', 'example.com', '127.0.0.1']) expect(bench({ hostname }).pictures.shown().src(AYAKA, 'small'), hostname).toBe('');
-    expect(bench({ hostname: 'localhost' }).pictures.shown().src(AYAKA, 'small')).toBe('http://localhost:8281/small/UI_AvatarIcon_Ayaka.webp');
+    expect(bench({ origin: null }).pictures.shown().src(AYAKA, 'small')).toBe('');
   });
 
   it('表が変わると、知らせて、新しいものも引ける。変わるまでは、同じ値を返す', () => {

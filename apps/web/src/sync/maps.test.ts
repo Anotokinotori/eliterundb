@@ -1,9 +1,9 @@
 import { type MapEntry, mapCellAt, type MapTiles } from '@eliterundb/domain';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakeClock, tick } from './fakes.ts';
-import { type MapGot, Maps, MAPS_GAP_MS, type MapsOptions, MAPS_STALE_MS, MAPS_TIMEOUT_MS } from './maps.ts';
+import { type MapGot, Maps, MAPS_GAP_MS, MAPS_MAX_BYTES, type MapsOptions, MAPS_PICTURE_SIDE, MAPS_STALE_MS, MAPS_TIMEOUT_MS } from './maps.ts';
 
-// 地図の絵とデータの、画面の側（DK-0113・DK-0115）。置き場所・時計・止めているかは、にせもの。
+// 地図の絵とデータの、画面の側（DK-0113・DK-0115・DK-0122）。置き場所・時計・止めているかは、にせもの。
 
 const START = 1_800_000_000_000;
 const PLACE = 'https://mapdata.some-name.workers.dev';
@@ -14,7 +14,20 @@ const WARPS = { warps: [{ id: '3', kind: 'waypoint', x: 1, y: 2, depth: 'surface
 const FLOORS = { groups: [{ id: '1', floors: [{ id: '10', name: '試験_B1', short: 'B1', picture: null, box: null }] }] };
 const ENEMIES = { kinds: [{ id: '149', name: '試験の敵', elite: true, picture: null, marks: [[1, 2]] }] };
 
-function bench({ hostname = 'www.some-name.workers.dev' } = {}) {
+/** 縦横だけを書いた、にせの WebP（VP8L の頭と、`body`）。中は、解けない。 */
+function webp(width: number, height: number, body = 'picture', length = 25 + body.length): Uint8Array<ArrayBuffer> {
+  const data = new Uint8Array(length);
+  data.set(new TextEncoder().encode('RIFF....WEBPVP8L....'));
+  data.set(new TextEncoder().encode(body), 25);
+  const view = new DataView(data.buffer);
+  view.setUint32(4, length - 8, true);
+  view.setUint8(20, 0x2f);
+  view.setUint32(21, (width - 1) | ((height - 1) << 14), true);
+  return data;
+}
+const TILE = webp(256, 256);
+
+function bench({ origin: place = PLACE }: { readonly origin?: string | null } = {}) {
   const clock = new FakeClock(START);
   const asked: { readonly path: string; readonly cache: RequestCache | undefined; readonly signal: AbortSignal }[] = [];
   /** 置き場所にあるもの（道 → 答え）。 */
@@ -39,7 +52,7 @@ function bench({ hostname = 'www.some-name.workers.dev' } = {}) {
   };
   const options: MapsOptions = {
     clock,
-    hostname,
+    origin: place,
     memory: {
       getItem: (name) => touch(() => memory.kept.get(name) ?? null),
       setItem: (name, value) => touch(() => void memory.kept.set(name, value)),
@@ -156,8 +169,8 @@ describe('地図の一覧', () => {
     }
   });
 
-  it('置き場所の分からない住所では、要求を出さずに、offline', async () => {
-    const { maps, asked } = bench({ hostname: 'www.example.com' });
+  it('置き場所が分からなければ、要求を出さずに、offline', async () => {
+    const { maps, asked } = bench({ origin: null });
     await maps.open();
     expect([maps.shown(), await maps.warps(entryOf('2')), await maps.picture('/pictures/x.webp'), asked.length]).toStrictEqual([{ state: 'offline' }, { type: 'offline' }, { type: 'offline' }, 0]);
   });
@@ -194,13 +207,13 @@ describe('階・ワープ・敵の印', () => {
 
 describe('絵', () => {
   const PATH = `/tiles/2-${HASH}/0/0_0.webp`;
-  const bytes = async (got: MapGot<Blob>) => (got.type === 'ok' ? got.value.text() : got.type);
+  const bytes = async (got: MapGot<Blob>) => (got.type === 'ok' ? (await got.value.text()).slice(25) : got.type);
 
   it('無い、と返ってきたら、控えを使わずに、もう1度。あれば、それを返す（ブラウザが、載せた直後の 404 を、控えている）', async () => {
     const { maps, store, publish, paths } = bench();
     publish(entryOf('2'));
     let times = 0;
-    store.set(PATH, () => (times++ === 0 ? new Response(null, { status: 404 }) : new Response('picture')));
+    store.set(PATH, () => (times++ === 0 ? new Response(null, { status: 404 }) : new Response(TILE)));
     expect(await bytes(await maps.picture(PATH))).toBe('picture');
     expect(paths()).toStrictEqual([PATH, `${PATH} reload`]);
   });
@@ -242,7 +255,7 @@ describe('絵', () => {
     expect([paths(), heard.mock.calls.length, clock.planned()]).toStrictEqual([['/maps.json'], 2, []]);
     // まだ無ければ、また、前の2倍の間をあけて。
     expect(await bytes(await maps.picture(PATH))).toBe('missing');
-    store.set(PATH, () => new Response('picture'));
+    store.set(PATH, () => new Response(TILE));
     paths();
     await wait(START + 3 * MAPS_GAP_MS);
     expect([paths(), heard.mock.calls.length]).toStrictEqual([['/maps.json'], 3]);
@@ -252,7 +265,7 @@ describe('絵', () => {
   it('届かなかったあとも、間をあけて、知らせる（引き直せる）。画面に戻った・つながったときは、待たずに。引けなかったものが無ければ、知らせない', async () => {
     const { clock, maps, network, store, publish, paths } = bench();
     publish(entryOf('2'));
-    store.set(PATH, () => new Response('picture'));
+    store.set(PATH, () => new Response(TILE));
     const heard = vi.fn();
     maps.subscribe(heard);
     await maps.wake();
@@ -282,6 +295,59 @@ describe('絵', () => {
     await maps.wake();
     await settle();
     expect(heard).toHaveBeenCalledTimes(4);
+  });
+
+  it('渡すのは、WebP だけ。タイルは 256 四方、ほかの絵は 6000 画素まで。違えば、offline（引き直せる）', async () => {
+    const other = '/pictures/0123456789abcdef.webp';
+    const cases: [string, string, Uint8Array<ArrayBuffer> | string, string][] = [
+      ['タイル', PATH, TILE, 'picture'],
+      ['横が足りない', PATH, webp(255, 256), 'offline'],
+      ['縦が大きい', PATH, webp(256, 257), 'offline'],
+      ['ほかの絵', other, webp(MAPS_PICTURE_SIDE, 1), 'picture'],
+      ['横が大きすぎる', other, webp(MAPS_PICTURE_SIDE + 1, 1), 'offline'],
+      ['縦が大きすぎる', other, webp(1, MAPS_PICTURE_SIDE + 1), 'offline'],
+      ['SVG', other, '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>', 'offline'],
+      ['空', other, '', 'offline'],
+    ];
+    for (const [what, path, body, want] of cases) {
+      const { clock, maps, store } = bench();
+      store.set(path, () => new Response(body, { headers: { 'content-type': 'image/svg+xml' } }));
+      const got = await maps.picture(path);
+      expect(await bytes(got), what).toBe(want);
+      if (got.type === 'ok') expect(got.value.type, what).toBe('image/webp');
+      else await vi.waitFor(() => expect(clock.planned().length + Number(maps.shown().state === 'offline'), what).toBeGreaterThan(0));
+    }
+  });
+
+  it('大きさの上限：ちょうどまでは読み、1バイト越えたら、そこで受け取りをやめて、通信を切る（種類ごと）', async () => {
+    const map = entryOf('2');
+    const other = '/pictures/0123456789abcdef.webp';
+    const spaces = (text: string, length: number): Uint8Array<ArrayBuffer> => {
+      const data = new Uint8Array(length).fill(32);
+      data.set(new TextEncoder().encode(text));
+      return data;
+    };
+    const cases: [string, string, number, (length: number) => Uint8Array<ArrayBuffer>, (maps: Maps) => Promise<string>][] = [
+      ['一覧', '/maps.json', MAPS_MAX_BYTES.index, (length) => spaces(JSON.stringify({ maps: [map] }), length), async (maps) => (await maps.open(), maps.shown().state)],
+      ['データ', map.warps, MAPS_MAX_BYTES.data, (length) => spaces(JSON.stringify(WARPS), length), async (maps) => (await maps.warps(map)).type],
+      ['タイル', PATH, MAPS_MAX_BYTES.tile, (length) => webp(256, 256, '', length), async (maps) => (await maps.picture(PATH)).type],
+      ['ほかの絵', other, MAPS_MAX_BYTES.picture, (length) => webp(300, 200, '', length), async (maps) => (await maps.picture(other)).type],
+    ];
+    for (const [what, path, max, bodyOf, read] of cases) {
+      const exact = bench();
+      exact.store.set(path, () => new Response(bodyOf(max)));
+      expect(['ok', 'ready'], what).toContain(await read(exact.maps));
+      const over = bench();
+      let sent = 0;
+      // 終わらない答え。64 KiB ずつ、頼まれたぶんだけ送る（一覧は、控えからも読むので、1回ごとに数える）。
+      over.store.set(path, () => ((sent = 0), new Response(new ReadableStream<Uint8Array<ArrayBuffer>>({ pull: (to) => (sent++, to.enqueue(spaces('', 65_536))) }), { headers: { 'content-length': '10' } })));
+      expect(await read(over.maps), what).toBe('offline');
+      expect(sent * 65_536, what).toBeLessThan(max + 4 * 65_536);
+      expect(over.asked.find((one) => one.path === path)?.signal.aborted, what).toBe(true);
+      const one = bench();
+      one.store.set(path, () => new Response(bodyOf(max + 1)));
+      expect(await read(one.maps), what).toBe('offline');
+    }
   });
 
   it('無いままなら、一覧を取り直す間を、2倍ずつあける（1時間まで）。一覧が変われば、はじめの間に戻す', async () => {
@@ -333,19 +399,19 @@ describe('絵', () => {
     }
     // ほかの絵が、先に引けても、あとから引けても、引けないものが残っていれば、戻さない。
     const arrive: ((response: Response) => void)[] = [];
-    store.set('/pictures/quick.webp', () => new Response('picture'));
+    store.set('/pictures/quick.webp', () => new Response(TILE));
     store.set('/pictures/slow.webp', () => new Promise((done) => void arrive.push(done)));
     await tryFourTimes({ clock, maps });
     const quick = maps.picture('/pictures/quick.webp');
     const slow = maps.picture('/pictures/slow.webp');
     store.set(PATH, () => quick.then(() => new Response(null, { status: 404 })));
     expect((await maps.picture(PATH)).type).toBe('missing');
-    arrive[0]?.(new Response('picture'));
+    arrive[0]?.(new Response(TILE));
     expect([(await quick).type, (await slow).type, clock.planned()]).toStrictEqual(['ok', 'ok', [clock.now() + 16 * MAPS_GAP_MS]]);
     clock.set(clock.now() + 16 * MAPS_GAP_MS);
     clock.due(clock.now())?.run();
     await settle();
-    store.set(PATH, () => new Response('picture'));
+    store.set(PATH, () => new Response(TILE));
     expect((await maps.picture(PATH)).type).toBe('ok');
     store.delete(PATH);
     await maps.picture(PATH);
@@ -652,14 +718,15 @@ describe('まとめて止める', () => {
   });
 
   it('止まっているのを知らないタブが、前の一覧を取っても、端末の覚えは、消えない', async () => {
-    const { network, kept, publish, tab, turn } = bench();
+    const { network, kept, memory, publish, tab, turn } = bench();
     const old = entryOf('2');
     publish(old);
     kept.index = JSON.stringify({ maps: [old] });
     const unaware = tab({ materials: { on: () => true, subscribe: () => () => {} } });
     turn(false);
     await unaware.open();
-    expect(unaware.shown().state).toBe('ready');
+    // 消えていないことは、戻す前に見る（戻すと、止まっているのを知っている画面が、書き直す）。
+    expect([unaware.shown().state, [...memory.kept.keys()]]).toStrictEqual(['ready', ['eliterundb:map-list']]);
     turn(true);
     network.down = true;
     const again = tab();

@@ -18,6 +18,8 @@ const DENY = [...VITE_DEFAULT_DENY, '.dev.vars', '.dev.vars.*', '**/.wrangler/**
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), fonts(), bundleGuard()],
+  // 別のスレッド（Worker）の束は、別に組み立てられて、上の部品が効かない。束の確かめだけを、こちらにも差し込む。
+  worker: { plugins: () => [bundleGuard({ worker: true })] },
   server: { port: 5280, strictPort: true, fs: { strict: true, allow: ['.', '../../node_modules'], deny: DENY } },
   preview: { port: 4280, strictPort: true },
   // 手元のサーバーで、別のスレッド（Worker）が初めて読む部品を、先に束ねておく。あとから見つかると、Vite が束ね直して、

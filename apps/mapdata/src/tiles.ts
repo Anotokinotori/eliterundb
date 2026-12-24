@@ -38,10 +38,14 @@ interface Read {
   readonly data: Uint8Array | null;
 }
 
+/** 頭が、WebP の印か。違えば、画像の部品に、渡さない。 */
+const isWebp = (data: Uint8Array): boolean => /^RIFF....WEBP$/s.test(Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('latin1', 0, 12));
+
 const pixelsOf = async (data: Uint8Array): Promise<Buffer> => sharp(data).ensureAlpha().raw().toBuffer();
 
 /** タイル1枚を読む。`cell` は、`MAP_CELL` の字か、1色の色（#rrggbb）。 */
 export async function readTile(data: Uint8Array): Promise<Read> {
+  if (!isWebp(data)) throw new PartError('タイルが、WebP でない');
   let pixels: Buffer;
   try {
     const { format, width, height } = await sharp(data).metadata();

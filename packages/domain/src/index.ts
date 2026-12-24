@@ -31,5 +31,6 @@ export * from './record.ts';
 export * from './publicRoute.ts';
 export * from './reference.ts';
 export * from './name.ts';
+export { labelSchema } from './text.ts';
 export * from './firstTimes.ts';
 export * from './forAi.ts';

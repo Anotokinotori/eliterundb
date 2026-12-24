@@ -18,12 +18,20 @@ const ANSI = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]`, 'g');
 const KEEP = [/^Total Upload:/, /^Worker Startup Time:/, /^Uploaded /, /^Deployed /, /^Current Version ID:/, /^--dry-run: exiting now\.$/];
 const ALERT = /\[(ERROR|WARNING)\]/;
 
-/** 伏せるもの：メールアドレス・workers.dev の下の名前・32桁の番号（アカウントの番号の形）。 */
+/** 載せた版の番号の行（この番号だけは、伏せずに出す。前の版へ戻すときに、どれかを見分ける）。 */
+const VERSION_LINE = /^Current Version ID:/;
+
+/**
+ * 伏せるもの：メールアドレス・workers.dev の下の名前・32桁の番号（アカウントの番号の形）と、
+ * 同じ桁を線で区切った番号（共有のデータの入れ物の番号の形。設定の誤りを知らせる行に、入りうる）。
+ * 番号は、前に `_` や、URL の `%22` などが付いていても、伏せる。40桁の番号（Git のコミット）は、伏せない。
+ */
 export function mask(line) {
-  return line
+  const hidden = line
     .replace(/[^\s@<>()[\]"']+@[^\s@<>()[\]"']+\.[^\s@<>()[\]"']+/g, '（メールアドレス）')
     .replace(/(?:https?:\/\/)?(?:[A-Za-z0-9-]+\.)+workers\.dev\b/gi, '（載せた先）')
-    .replace(/\b[0-9a-f]{32}\b/gi, '（番号）');
+    .replace(/(?<=^|[^0-9a-f]|%[0-9a-f]{2})[0-9a-f]{32}(?![0-9a-f])/gi, '（番号）');
+  return VERSION_LINE.test(line) ? hidden : hidden.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, '（番号）');
 }
 
 /**

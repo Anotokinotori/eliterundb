@@ -168,6 +168,24 @@ test('道具：決まりが足りなければ、1 で止まり、ready=false を
   assert.match(c.err.join(), /管理者が、承認を飛ばせる/);
 });
 
+test('道具：--soft なら、環境が無くても・決まりが足りなくても、0 で終わり、ready=false。足りていれば true。読めなければ、これでも止まる', async () => {
+  const bare = good({ deployment_branch_policy: null });
+  const wide = [good(), { branch_policies: [{ name: 'main', type: 'branch' }, { name: 'dev', type: 'branch' }] }];
+  for (const [f, why] of [[fake(404, 404), 'が、まだ作られていない'], [fake(200, 200, bare), 'の決まりが、足りない'], [fake(200, 200, ...wide), 'の決まりが、足りない']]) {
+    const r = await runMain(['--environment', 'hosting', '--soft'], f, { GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: 'SUM' });
+    assert.deepEqual([r.code, r.written, r.err], [0, [['OUT', 'ready=false\n'], ['SUM', `環境（hosting）${why}ので、載せていません。\n`]], []]);
+    assert.ok(r.out.includes(`::warning::環境（hosting）${why}ので、載せない。`));
+  }
+  const ok = await runMain(['--environment', 'hosting', '--soft'], fake(200, 200));
+  assert.deepEqual([ok.code, ok.written], [0, [['OUT', 'ready=true\n']]]);
+  assert.equal((await runMain(['--environment', 'hosting', '--soft'], fake(500, 500))).code, 1);
+  // はじめの1度が済んだあとの形（--required）では、どちらも、赤。
+  for (const f of [fake(404, 404), fake(200, 200, bare)]) assert.equal((await runMain(['--environment', 'hosting', '--required'], f)).code, 1);
+  // 2つを一緒には、書けない。
+  const both = await runMain(['--environment', 'hosting', '--soft', '--required'], fake(200, 200));
+  assert.deepEqual([both.code, both.seen], [2, []]);
+});
+
 test('道具：あるとも無いとも読めなければ、1 で止まり、ready=false を書く', async () => {
   for (const f of [fake(500, 500), fake(0, 0), fake(200, 200, good(), { status: 500 })]) {
     const r = await runMain(['--environment', 'verification'], f);

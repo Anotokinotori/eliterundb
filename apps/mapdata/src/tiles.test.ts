@@ -123,5 +123,7 @@ describe('絵', () => {
     // 透けた所にだけ、色の残っている絵。
     const faint = await sharp(Buffer.from(Array.from({ length: 64 * 64 * 4 }, (_, i) => (i % 4 === 3 ? 0 : (i * 7) % 256))), { raw: { width: 64, height: 64, channels: 4 } }).png().toBuffer();
     for (const bytes of [empty, faint, png.slice(0, png.length - 60), await sharp(png).webp().toBuffer(), new TextEncoder().encode('<!doctype html>')]) await expect(shrinkKind(bytes)).rejects.toBeInstanceOf(PartError);
+    // 頭が PNG でなければ、画像の部品に渡さずに、断る。
+    for (const bytes of [new Uint8Array(), new TextEncoder().encode('<!doctype html>'), new Uint8Array([...png.slice(0, 7), 0x0b, ...png.slice(8)])]) await expect(shrinkKind(bytes)).rejects.toThrow('PNG でない');
   });
 });

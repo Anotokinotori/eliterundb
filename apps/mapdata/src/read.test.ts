@@ -1,4 +1,4 @@
-import type { ApprovedKinds, EnemyClass, MapEnemies, MapFloors, MapWarps } from '@eliterundb/domain';
+import { type ApprovedKinds, type EnemyClass, MAP_LIMITS, type MapEnemies, type MapFloors, type MapWarps } from '@eliterundb/domain';
 import { describe, expect, test } from 'vitest';
 import { answerOf, fakeMap, type FakeMap, type FakePoint, kindName, NOISE, pictureUrl, untagged, versionOf } from './fake-official.ts';
 import { PartError } from './official.ts';
@@ -23,7 +23,41 @@ describe('地図の一覧と、大きさ', () => {
     expect(() => readSheet(answer({}, 'v3/map/info', undefined, '7'), '2')).toThrow('ほかの地図');
     for (const over of [{ size: [500, 512] }, { size: [0, 512] }, { size: [200_000 * 256, 512] }, { version: 'latest' }, { zooms: [1, 0] }, { zooms: [-9, 0] }, { name: '' }, { parent: 0 }] as Partial<FakeMap>[]) expect(() => readSheet(answer(over, 'v3/map/info'), '2'), JSON.stringify(over)).toThrow(PartError);
     expect(() => readSheet(undefined, '2')).toThrow('形が、違う');
+    // 升目の数の、上限のちょうどと、1列多いもの。
+    const cells = (columns: number) => () => readSheet(answer({ size: [columns * 256, 250 * 256], zooms: [0, 0] }, 'v3/map/info'), '2');
+    expect(cells(MAP_LIMITS.cells / 250)().size).toStrictEqual([81_920, 64_000]);
+    expect(cells(MAP_LIMITS.cells / 250 + 1)).toThrow('タイルが、多すぎる（80250）');
   });
+});
+
+test('公式の名前に、制御の文字・文字の向きを変える印・前後の空白があれば、投げる（地図・階・地名・印の種類）', () => {
+  const [group] = fakeMap().groups;
+  if (group === undefined) throw new Error('empty');
+  const points = answer({}, 'v3/map/point/list', POINT_LABELS.warps) as { label_list: object[] };
+  for (const bad of ['a\u0000b', 'a\u202Eb', 'a\nb', ' a']) {
+    expect(() => readSheet(answer({ name: bad }, 'v3/map/info'), '2')).toThrow('形が、違う');
+    for (const over of [{ name: bad }, { short: bad }]) expect(() => readFloors(answer({ groups: [{ ...group, floors: group.floors.map((floor) => ({ ...floor, ...over })) }] }, 'v2/map/point_group'), '2')).toThrow('形が、違う');
+    expect(() => warpsOf({ anchors: [{ name: bad, box: [0, 0, 1, 1], children: [] }] })).toThrow('形が、違う');
+    expect(() => readWarps({ ...points, label_list: points.label_list.map((label) => ({ ...label, name: bad })) }, { list: [] }, FLOORS)).toThrow('形が、違う');
+  }
+});
+
+test('公式の名前の長さ：地図は 40、階と地名と印の種類は 80、階の短い名前は 20 まで。1字でも越えれば、投げる', () => {
+  const [group] = fakeMap().groups;
+  if (group === undefined) throw new Error('empty');
+  const points = answer({}, 'v3/map/point/list', POINT_LABELS.warps) as { label_list: object[] };
+  const floors = (over: object) => readFloors(answer({ groups: [{ ...group, floors: group.floors.map((floor) => ({ ...floor, ...over })) }] }, 'v2/map/point_group'), '2');
+  const reads: [number, (name: string) => unknown][] = [
+    [40, (name) => readSheet(answer({ name }, 'v3/map/info'), '2')],
+    [80, (name) => floors({ name })],
+    [20, (short) => floors({ short })],
+    [80, (name) => warpsOf({ anchors: [{ name, box: [0, 0, 1, 1], children: [] }] })],
+    [80, (name) => readWarps({ ...points, label_list: [...points.label_list, { id: 999_999, name, icon: '' }] }, { list: [] }, FLOORS)],
+  ];
+  for (const [most, read] of reads) {
+    expect(() => read('あ'.repeat(most))).not.toThrow();
+    expect(() => read('あ'.repeat(most + 1))).toThrow('形が、違う');
+  }
 });
 
 describe('階', () => {

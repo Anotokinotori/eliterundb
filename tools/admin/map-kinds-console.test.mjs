@@ -4,9 +4,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { HOSTING_ACCOUNT } from '../../packages/domain/src/neighbor.ts';
 
 const CODE = readFileSync(new URL('./map-kinds-console.js', import.meta.url), 'utf8').split('\n').filter((line) => !line.trimStart().startsWith('//')).join('\n');
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+/** 文に書いてある、置き場所のアカウントの名前。試験では、サイトと違う、決まった名前に置き換えて走らせる（名前が決まる前も、決まったあとも、同じに見る）。 */
+const HOSTING_LINE = /^ {2}const HOSTING = (null|'[a-z0-9-]+');$/gm;
+const codeWith = (hosting) => CODE.replace(HOSTING_LINE, `  const HOSTING = ${JSON.stringify(hosting)};`);
 const T = Date.UTC(2026, 11, 23, 3, 0);
 const DISCORD_URL = 'https://discord.com/oauth2/authorize?state=abc';
 const settle = async () => {
@@ -64,7 +68,7 @@ const storeWith = (kinds, record = { classes: {}, extra: { at: null, kinds: {} }
 });
 
 /** 文を、作り物のブラウザで走らせ、表が開くまで進める。`reviews`：一覧の答えの並び。`decides`：決めるときの答えの並び。`silent`：答えないままの道。 */
-async function run({ reviews = [], decides = [], store = storeWith([]), map = true, hostname = 'www.some-name.workers.dev', session = 200, challenge = 200, verify = 200, typed = [], picture = true, silent = [] } = {}) {
+async function run({ reviews = [], decides = [], store = storeWith([]), map = true, hostname = 'www.some-name.workers.dev', session = 200, challenge = 200, verify = 200, typed = [], picture = true, silent = [], hosting = 'example' } = {}) {
   const seen = { calls: [], store: [], lines: [], errors: [], moved: [], listeners: [], dialogs: [], waits: [], ends: [] };
   const reply = (status, body) => ({ status, json: async () => structuredClone(body) });
   const fetch = async (path, init = {}) => {
@@ -113,7 +117,7 @@ async function run({ reviews = [], decides = [], store = storeWith([]), map = tr
     },
   };
   const paste = async () => {
-    new Function('fetch', 'navigator', 'document', 'console', 'location', 'prompt', 'createImageBitmap', 'PublicKeyCredential', 'isSecureContext', 'AbortSignal', CODE)(fetch, navigator, document, console, location, () => typed.shift() ?? null, createImageBitmap, class {}, true, AbortSignal);
+    new Function('fetch', 'navigator', 'document', 'console', 'location', 'prompt', 'createImageBitmap', 'PublicKeyCredential', 'isSecureContext', 'AbortSignal', codeWith(hosting))(fetch, navigator, document, console, location, () => typed.shift() ?? null, createImageBitmap, class {}, true, AbortSignal);
     await settle();
     seen.listeners.shift()?.();
     await settle();
@@ -170,7 +174,7 @@ test('左に今の地図、右に承認したあと。外れるものは、外�
   // 絵は、置き場所から。外した行には、色が付く。
   assert.equal(dialog().all('canvas').length, 5);
   assert.deepEqual(dialog().all('canvas').map(({ width, height }) => [width, height])[0], [64, 60]);
-  assert.ok(seen.store.every((url) => url.startsWith('https://mapdata.some-name.workers.dev/')));
+  assert.ok(seen.store.every((url) => url.startsWith('https://mapdata.example.workers.dev/')));
   assert.deepEqual(dialog().all('tr').filter((line) => line.style.background).map((line) => line.textContent.includes('種類493')), [true]);
   // 選べるのは、4つ。
   assert.deepEqual(dialog().all('select')[0].all('option').map(({ value }) => value), ['elite', 'normal', 'boss', '']);
@@ -246,14 +250,15 @@ test('公式の区分が外れた種類：決めれば、そのとおりに数�
 test('今の地図のデータに無い種類は、何を選んでも「また出る」にしない。外してあるかは、決めた分けでなく、今の地図に使った分けで見る', async () => {
   const now = (said) => ({ name: 'x', class: said });
   // 493 は、精鋭と決めて、出ていたのに、公式から消えた。563 は、公式の区分が、精鋭のまま消えた。495 は、普通だったのを、精鋭に決め直して、まだ地図に出ていない。
-  const items = [item('493', { now: now('elite'), proposed: 'elite', waiting: false }), item('495', { now: now('elite'), proposed: 'elite', waiting: false }), item('563', { proposed: 'elite' })];
-  const record = { classes: { 563: 'elite' }, lapsed: [], extra: { at: T - 1, kinds: { 493: now('elite'), 495: now('normal') } } };
+  // 604 は、563 と同じで、ほかに、普通という分けも渡してあった（公式の区分があるので、効いていない）。
+  const items = [item('493', { now: now('elite'), proposed: 'elite', waiting: false }), item('495', { now: now('elite'), proposed: 'elite', waiting: false }), item('563', { proposed: 'elite' }), item('604', { now: now('normal'), proposed: 'normal', waiting: false })];
+  const record = { classes: { 563: 'elite', 604: 'elite' }, lapsed: [], extra: { at: T - 1, kinds: { 493: now('elite'), 495: now('normal'), 604: now('normal') } } };
   const { rows, said, select } = await run({ reviews: [review(items, { at: T, before: {} })], store: storeWith([kind('149', 1, { elite: true })], record) });
   const cells = () => Object.fromEntries(rows().filter((one) => one.length > 1).map((one) => [/番号 (\d+)/.exec(one[1])[1], one]));
-  assert.deepEqual(['493', '495', '563'].map((id) => [cells()[id][2], cells()[id][4], cells()[id][1].includes(ABSENT)]), [['出ていない', '', true], ['外してある（普通）', 'また出る', false], ['出ていない', '', true]]);
+  assert.deepEqual(['493', '495', '563', '604'].map((id) => [cells()[id][2], cells()[id][4], cells()[id][1].includes(ABSENT)]), [['出ていない', '', true], ['外してある（普通）', 'また出る', false], ['出ていない', '', true], ['出ていない', '', true]]);
   assert.match(said()[0], /まだ、地図に出ていません（左は、その前の様子）/);
   assert.match(said()[1], /また出る種類 1$/);
-  for (const id of ['493', '563']) for (const value of ['normal', 'boss', 'elite', '']) {
+  for (const id of ['493', '563', '604']) for (const value of ['normal', 'boss', 'elite', '']) {
     await select(id, value);
     assert.equal(cells()[id][4], '', `${id} ${value}`);
   }
@@ -307,18 +312,19 @@ test('地図を止めている・置き場所が無い・読めないときは�
   const nothing = [
     [{ map: false }, '地図の配信を、止めています。絵と'],
     [{ store: {} }, '地図のデータの置き場所を、読めませんでした（状態 404）。絵と'],
+    [{ store: storeWith(KINDS), hosting: null }, '地図のデータの置き場所が、まだありません。絵と'],
     [{ store: storeWith([], undefined), hostname: 'localhost' }, null],
   ];
-  for (const [how, line] of nothing.slice(0, 2)) {
+  for (const [how, line] of nothing.slice(0, 3)) {
     const { seen, rows, said, press, posts } = await run({ reviews: [review(items), review([])], decides: [{ decided: true }], ...how });
     assert.ok(said()[0].includes(line), said()[0]);
     assert.equal(said()[1], '外れる種類 1');
     assert.deepEqual([rows()[1], rows()[3]], [['絵なし', '種類493番号 493', 'まだ決めていない（出ている）', 'normal', '外れる'], ['絵なし', '種類495番号 495', 'ボス（外す）', 'boss', '']]);
-    if (how.map === false) assert.deepEqual(seen.store, []);
+    if (how.map === false || how.hosting === null) assert.deepEqual(seen.store, []);
     await press('承認する');
     assert.equal(posts().length, 1);
   }
-  const local = await run({ reviews: [review(items)], ...nothing[2][0] });
+  const local = await run({ reviews: [review(items)], ...nothing[3][0] });
   assert.ok(local.seen.store.every((url) => url.startsWith('http://localhost:8282/')));
   // 道具の記録だけが無い（はじめて載せる前の版）：絵と、印の数は出る。
   const { '/make.json': _record, ...older } = storeWith(KINDS);
@@ -376,7 +382,8 @@ test('サーバーと、置き場所のコードと、食い違わない：道�
   const classes = /export const ENEMY_CLASSES = \[([^\]]*)\]/.exec(read('packages/domain/src/enemyKinds.ts'))?.[1] ?? '';
   assert.deepEqual([.../const CLASSES = \{([^}]*)\}/.exec(CODE)[1].matchAll(/(\w+): '/g)].map(([, name]) => name).sort(), [...classes.matchAll(/'(\w+)'/g)].map(([, name]) => name).sort());
   const neighbor = read('packages/domain/src/neighbor.ts');
-  const pattern = '/^www\\.([a-z0-9-]+)\\.workers\\.dev$/';
+  assert.deepEqual([...CODE.matchAll(HOSTING_LINE)].map(([, name]) => name), [HOSTING_ACCOUNT === null ? 'null' : `'${HOSTING_ACCOUNT}'`]);
+  const pattern = '/^www\\.[a-z0-9-]+\\.workers\\.dev$/';
   assert.ok(neighbor.includes(pattern) && CODE.includes(pattern));
   assert.match(neighbor, /mapdata: 8282\b/);
   assert.ok(read('packages/domain/src/mapData.ts').includes("MAP_INDEX_PATH = '/maps.json'") && read('apps/mapdata/src/make.ts').includes("RECORD = '/make.json'"));
@@ -387,6 +394,6 @@ test('文が送る先は、開いているサイトの /api/ の道だけ。置�
   assert.match(CODE, /const res = await fetch\(path, sent\);/);
   assert.match(CODE, /const res = await fetch\(`\$\{store\}\$\{path\}`, \{ credentials: 'omit', redirect: 'error', signal: AbortSignal\.timeout\(WAIT_MS\) \}\);/);
   for (const [, inside] of CODE.matchAll(/\bcall\(([^)]*)/g)) assert.ok(inside === 'method, path, body' || /^'(GET|POST)', (LOOK\b|'\/api\/)/.test(inside), inside);
-  assert.deepEqual(CODE.match(/https?:[^'`\s]*/g), ['https://discord.com', 'http://localhost:8282', 'https://mapdata.${account}.workers.dev']);
+  assert.deepEqual(CODE.match(/https?:[^'`\s]*/g), ['https://discord.com', 'http://localhost:8282', 'https://mapdata.${HOSTING}.workers.dev']);
   assert.doesNotMatch(CODE, /innerHTML|outerHTML|insertAdjacent|setAttribute\('style|XMLHttpRequest|sendBeacon|WebSocket|EventSource|import\s*\(|\.href|\.src|\.cookie|localStorage|sessionStorage|\bopen\('|credentials\.create/);
 });

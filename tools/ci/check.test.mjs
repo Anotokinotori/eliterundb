@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { hostingProblems } from './hosting.mjs';
 import { checkCi, checkOtherWorkflow, compareRequired, GATE_NAME, gateJob, gateScript, GITHUB_ACTIONS_APP, readLines, REQUIRED_NAMES, SECRET_ENVIRONMENTS } from './workflow.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -285,7 +286,7 @@ test('ほかのワークフロー：秘密を使えるのは、決めた環境�
   const head = 'on:\n  push:\n    branches: [main]\njobs:\n';
   const step = "      - run: deploy\n        env:\n          TOKEN: ${{ secrets.TOKEN }}\n";
   // 環境を付けたジョブ。秘密を使わないジョブは、環境が無くてよい。
-  assert.deepEqual(checkOtherWorkflow('x.yml', `${head}  build:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: build\n  a:\n    runs-on: ubuntu-24.04\n    environment: verification\n    steps:\n${step}  b:\n    environment: production # 承認つき\n    steps:\n${step}`), []);
+  assert.deepEqual(checkOtherWorkflow('deploy.yml', `${head}  build:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: build\n  a:\n    runs-on: ubuntu-24.04\n    environment: verification\n    steps:\n${step}  b:\n    environment: production # 承認つき\n    steps:\n${step}`), []);
   const bad = [
     // 環境が無い
     `${head}  a:\n    runs-on: ubuntu-24.04\n    steps:\n${step}`,
@@ -305,8 +306,67 @@ test('ほかのワークフロー：秘密を使えるのは、決めた環境�
     `${head}  a:\n    uses: ./.github/workflows/other.yml\n    secrets: inherit\n`,
     `on:\n  push:\n    branches: [main]\nenv:\n  T: \${{ secrets.TOKEN }}\njobs:\n  a:\n    environment: production\n    steps:\n      - run: x\n`,
   ];
-  for (const text of bad) assert.ok(checkOtherWorkflow('x.yml', text).length >= 1, text);
-  assert.deepEqual(SECRET_ENVIRONMENTS, ['verification', 'production']);
+  for (const text of bad) assert.ok(checkOtherWorkflow('deploy.yml', text).length >= 1, text);
+  assert.deepEqual(SECRET_ENVIRONMENTS, { verification: 'deploy.yml', production: 'deploy.yml', hosting: 'weekly.yml' });
+});
+
+test('ほかのワークフロー：環境ごとに、使ってよいワークフローは1つ（置き場所の鍵と、サイトの鍵を、混ぜない）', () => {
+  const using = (environment) => `on:\n  workflow_dispatch:\njobs:\n  a:\n    environment: ${environment}\n    steps:\n      - run: deploy\n        env:\n          TOKEN: \${{ secrets.TOKEN }}\n`;
+  for (const environment of ['verification', 'production', 'hosting']) {
+    for (const file of ['deploy.yml', 'weekly.yml', 'x.yml']) {
+      const problems = checkOtherWorkflow(file, using(environment));
+      if (SECRET_ENVIRONMENTS[environment] === file) assert.deepEqual(problems, [], `${file} ${environment}`);
+      else assert.match(problems.join(), new RegExp(`環境「${environment}」を使ってよいのは、${SECRET_ENVIRONMENTS[environment]} だけ`), `${file} ${environment}`);
+    }
+  }
+  // 秘密を使わないジョブに付けても、止める。物の、もとからある名前（toString など）を、環境の名前と読まない。
+  assert.equal(checkOtherWorkflow('weekly.yml', 'on:\n  workflow_dispatch:\njobs:\n  a:\n    environment: production\n    steps:\n      - run: x\n').length, 1);
+  assert.match(checkOtherWorkflow('weekly.yml', using('toString')).join(), /書けるのは verification・production・hosting/);
+});
+
+/** 置き場所の設定の、今の中身（本物）。 */
+const hostingText = (worker) => readFileSync(join(root, 'apps', worker, 'wrangler.jsonc'), 'utf8').replace(/\r\n/g, '\n');
+
+test('置き場所の設定：今の2つは、通る。プログラム・結び付け・知らない欄を足すと、止まる', () => {
+  for (const worker of ['pictures', 'mapdata']) {
+    const text = hostingText(worker);
+    assert.deepEqual(hostingProblems(worker, text), []);
+    const adding = (line) => text.replace('  "name":', `  ${line},\n  "name":`);
+    for (const line of [
+      '"main": "src/index.js"',
+      '"d1_databases": [{ "binding": "DB", "database_id": "x" }]',
+      '"kv_namespaces": []',
+      '"r2_buckets": []',
+      '"services": [{ "binding": "S", "service": "www" }]',
+      '"durable_objects": { "bindings": [] }',
+      '"vars": { "A": "1" }',
+      '"secrets": { "required": [] }',
+      '"env": { "x": { "main": "a.js" } }',
+      '"routes": ["example.com/*"]',
+      '"triggers": { "crons": ["0 0 * * *"] }',
+      '"build": { "command": "x" }',
+      '"account_id": "x"',
+      '"base_dir": "."',
+      '"constructor": 1',
+    ]) {
+      assert.notEqual(adding(line), text);
+      assert.match(hostingProblems(worker, adding(line)).join(), /書けません/, line);
+    }
+    for (const [from, to, why] of [
+      ['"directory": "dist"', '"directory": "dist", "binding": "ASSETS"', /assets\.binding/],
+      ['"directory": "dist"', '"directory": "dist", "run_worker_first": true', /assets\.run_worker_first/],
+      ['"directory": "dist"', '"directory": "../web/dist"', /dist だけ/],
+      ['"directory": "dist"', '"directory": ["dist"]', /assets\.directory/],
+      ['"observability": { "enabled": false }', '"observability": { "enabled": false, "logs": { "enabled": true } }', /observability\.logs/],
+      ['"logpush": false', '"logpush": [{ "main": "x" }]', /入れ物は書けません/],
+      [`"name": "${worker}"`, '"name": "www"', /Worker の名前/],
+    ]) {
+      const changed = text.replace(from, to);
+      assert.notEqual(changed, text, from);
+      assert.match(hostingProblems(worker, changed).join(), why, to);
+    }
+    for (const odd of ['', '[]', 'null', '{ "name": "x", }', text.replace('"logpush"', '/* x */ "logpush"')]) assert.ok(hostingProblems(worker, odd).length >= 1, odd.slice(0, 20));
+  }
 });
 
 test('main の保護との比べ（名前と、出どころ）', () => {
@@ -357,7 +417,16 @@ test('命令：終了コード（0＝問題なし・1＝問題あり・2＝フ�
     assert.equal(run().status, 2);
     mkdirSync(join(dir, '.github', 'workflows'), { recursive: true });
     writeFileSync(join(dir, '.github', 'workflows', 'ci.yml'), SAMPLE);
+    // 置き場所の設定が無ければ、止まる。
+    assert.match(run().stderr, /apps\/pictures\/wrangler\.jsonc がありません/);
+    for (const worker of ['pictures', 'mapdata']) {
+      mkdirSync(join(dir, 'apps', worker), { recursive: true });
+      writeFileSync(join(dir, 'apps', worker, 'wrangler.jsonc'), hostingText(worker));
+    }
     assert.equal(run().status, 0);
+    writeFileSync(join(dir, 'apps', 'mapdata', 'wrangler.jsonc'), hostingText('mapdata').replace('  "name":', '  "main": "x.js",\n  "name":'));
+    assert.match(run().stderr, /apps\/mapdata\/wrangler\.jsonc：「main」/);
+    writeFileSync(join(dir, 'apps', 'mapdata', 'wrangler.jsonc'), hostingText('mapdata'));
     writeFileSync(join(dir, '.github', 'workflows', 'extra.yml'), 'on:\n  pull_request:\njobs:\n  a:\n    runs-on: ubuntu-24.04\n');
     const withExtra = run();
     assert.equal(withExtra.status, 1);

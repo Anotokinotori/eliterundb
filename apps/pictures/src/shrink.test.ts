@@ -40,7 +40,11 @@ describe('元の絵を、使う形に直す', () => {
   test('おかしな絵は、投げる：PNG でない・途中で切れている・大きさや縦横の比が違う・何も描かれていない', async () => {
     const png = await drawn(256, 256);
     const cases: readonly [name: string, data: Uint8Array, forms: readonly PictureForm[], why: RegExp][] = [
-      ['文字', new TextEncoder().encode('<!doctype html>'), ['small'], /./],
+      // 頭が PNG でなければ、画像の部品に渡さずに、断る（部品が読めない・読める、のどちらでも）。
+      ['文字', new TextEncoder().encode('<!doctype html>'), ['small'], /PNG でない/],
+      ['空', new Uint8Array(), ['small'], /PNG でない/],
+      ['印の終わりの1バイトが違う', new Uint8Array([...png.slice(0, 7), 0x0b, ...png.slice(8)]), ['small'], /PNG でない/],
+      ['SVG', new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="9" height="9"/></svg>'), ['small'], /PNG でない/],
       ['ほかの形式', await sharp(png).webp().toBuffer(), ['small'], /PNG でない/],
       ['途中で切れている', png.slice(0, png.length / 2), ['small'], /./],
       ['小さすぎる', await drawn(32, 32), ['small'], /大きさ/],

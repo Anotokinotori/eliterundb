@@ -7,7 +7,7 @@
 //       ただし、行を出さなくする書き換えは、道具では止まらない（判定を動かすのは、判定される版のワークフローなので。レビューで見る。DK-0032）。
 
 /** 1：本番に出す仕組み。鍵を持つジョブで動くものと、判定と承認の形を決めるもの。終わりが / のものは、その下の全部。 */
-export const MECHANISM_PATHS = ['.github/', 'tools/deploy/', 'tools/ci/', 'tools/deps/', '.npmrc', 'apps/server/wrangler.jsonc', 'apps/server/scripts/', 'apps/server/.wrangler/'];
+export const MECHANISM_PATHS = ['.github/', 'tools/deploy/', 'tools/ci/', 'tools/deps/', '.npmrc', 'apps/server/wrangler.jsonc', 'apps/server/scripts/', 'apps/server/.wrangler/', 'apps/pictures/', 'apps/mapdata/', 'packages/domain/src/neighbor.ts'];
 /** 1：どのフォルダにあっても、部品の入れ方を変えるファイルの名前（部品の確かめが止めるものも、ここで行にする）。 */
 export const MECHANISM_NAMES = ['.npmrc', 'npm-shrinkwrap.json'];
 /** 1：場所の頭で決めるもの。wrangler は、動かした場所（apps/server）の .env・.env.* を、環境変数として読む。 */
@@ -20,7 +20,8 @@ export const PRODUCTION_JOB_PREFIX = '本番へ載せる｜';
 /**
  * 3：ログイン・権限・管理者の画面。だれが、何をできるかを決める所は、この場所にだけ書く（足すときは、ここと DK-0032 を一緒に直す）。
  * 画面の側の2つは、まだ無い（作るときの場所）。ほかが、今のリポジトリにあることは、試験が見る。
- * 道ごとの、通す相手（api.ts の `who`）は、入れない（道を足すたびに、行が出て、見分けられなくなる）。
+ * api.ts は、入れない（道を足すたびに、行が出て、見分けられなくなる）。下の `routeTable` で、前からある道の、通す相手や止め方が変わったとき・消した道と
+ * 足した道の両方があるとき・読めない書き方の道があるときだけ、拾う。
  * tools/admin/ は、載せる物には入らない。管理者が、サイトに載っている版の、その中身を、サイトのコンソールに貼って使うので、ここに入れる。
  */
 export const AUTH_PATHS = [
@@ -29,14 +30,64 @@ export const AUTH_PATHS = [
   'apps/server/src/admin/',
   'apps/server/src/recovery/',
   'apps/server/src/entry.ts',
+  'apps/server/src/index.ts',
+  'apps/server/src/halt.ts',
+  'apps/server/src/headers.ts',
+  'apps/server/src/shared/db.ts',
   'apps/server/src/user/stores.ts',
+  'apps/server/src/user/user-store.ts',
   'packages/api-contract/src/entrance.ts',
+  'apps/web/public/_headers',
   'apps/web/src/auth/',
   'apps/web/src/admin/',
   'tools/admin/',
 ];
 /** 3 のうち、管理者が、写して貼る道具か。変わったら、写し直すので、承認の行の例に、先に出す。 */
 const isPasted = (path) => /^tools\/admin\/[^/]+\.js$/.test(path);
+
+/** 3：道の表を書いた所。 */
+export const ROUTES_FILE = 'apps/server/src/api.ts';
+/** 道の名前の、今の書き方：小文字の語だけ。値の入る所（`:id`）や `*` のある道は、ほかの道を覆いうるので、読まない。 */
+const ROUTE_PATH = /^(?:\/[a-z]+(?:-[a-z]+)*)+$/;
+/** 名乗りの、今の書き方：`名前: '字'` か `名前: true` だけ。定数や展開（`...`）は、字を比べても、何を名乗ったか分からない。 */
+const ROUTE_SAID = /^[a-z]+: (?:'[a-z-]+'|true)(?:, [a-z]+: (?:'[a-z-]+'|true))*$/;
+const ROUTE_METHODS = 'get|post|put|patch|delete|options|query|all|on|use|route|mount';
+/**
+ * 道を足しうる所の、数え方：入口を呼ぶ所・行の頭で方法を呼ぶ所・道の字を渡して方法を呼ぶ所（まとめて足す `route`・`use`・`mount` は、
+ * 行の途中でも、何を渡しても、数える。中の道が、ほかのファイルで入口を通っていると、試験では止まらない）。
+ * 読めた道は、どの数え方にも入る。どれか1つでも、読めた道の数より多ければ、読めない書き方がある。
+ */
+const ROUTE_MARKS = [
+  /\bentry\(/g,
+  new RegExp(`^[ \\t]*\\w*\\.(?:${ROUTE_METHODS})\\(`, 'gm'),
+  new RegExp(`\\.\\s*(?:(?:${ROUTE_METHODS})\\(\\s*(?:\\[\\s*)?['"\`][/*]|(?:route|use|mount)\\()`, 'g'),
+];
+/** 注釈：`//` の行と、行の頭から始まる、まとまりの注釈。道と同じ字が書いてあっても、道ではない。 */
+const NOTES = /^[ \t]*(?:\/\/.*|\/\*[^]*?\*\/)/gm;
+/**
+ * 道の表（ROUTES_FILE の中身）から、「方法 道」→ 入口への名乗り（`entry` に渡した `{ … }` の字のまま。機能・通す相手・止め方）。
+ * 読むのは、今の書き方（1行に1つ：`.get('/道', entry({ … }), …`）だけ。ほかの書き方の道と、同じ道の2つめ（先に書いたほうが、走る）は、
+ * 読まずに、数える（odd）。
+ */
+export function routeTable(text) {
+  const code = (text ?? '').replace(NOTES, '');
+  const routes = new Map();
+  for (const m of code.matchAll(/^[ \t]*\.(get|post)\('([^']+)', entry\(\{ ([^{}]+) \}\)/gm)) {
+    const key = `${m[1].toUpperCase()} ${m[2]}`;
+    if (ROUTE_PATH.test(m[2]) && ROUTE_SAID.test(m[3]) && !routes.has(key)) routes.set(key, m[3]);
+  }
+  return { routes, odd: Math.max(...ROUTE_MARKS.map((mark) => code.match(mark)?.length ?? 0)) - routes.size };
+}
+
+/**
+ * 道の表の違い。changed：前からある道のうち、名乗りが変わったもの。gone・fresh：消した道と、足した道
+ * （両方あれば、名前を替えたのかもしれない。通す相手が一緒に変わっても、changed には出ない）。
+ */
+export function changedRoutes(base, head) {
+  const only = (a, b) => [...a.routes.keys()].filter((key) => !b.routes.has(key)).sort();
+  const changed = [...head.routes].filter(([key, said]) => base.routes.has(key) && base.routes.get(key) !== said).map(([key]) => key).sort();
+  return { changed, gone: only(base, head), fresh: only(head, base) };
+}
 
 /** 4：PC のアプリの、管理者権限で動く部分と、インストーラー（場所は、PC のアプリを作るときに決めて足す。それまでは、アプリの全部）。 */
 export const DESKTOP_ADMIN_PATHS = ['apps/desktop/'];
@@ -137,6 +188,7 @@ export function diffPackages(base, head) {
  * input.paths：変わったファイルの場所（名前を変えたものは、前の場所と後の場所の両方）。
  * input.npm・cargo・actions：{ base, head }（上の関数で作った、名前 → 版の集まり）。
  * input.direct：直に頼る部品の名前（例に、先に出す。無くてもよい）。
+ * input.routes：{ base, head }（`routeTable` で読んだ、道の表。無くてもよい）。
  * 返すもの：{ kinds: 当てはまった種類の短い名前, lines: 承認の画面に出す行, title: ジョブの名前に出す1行 }。
  */
 export function judge(input) {
@@ -174,9 +226,19 @@ export function judge(input) {
   }
 
   const auth = paths.filter((p) => under(p, AUTH_PATHS));
-  if (auth.length) {
+  const access = auth.length ? [count([...auth.filter(isPasted), ...auth.filter((p) => !isPasted(p))])] : [];
+  if (input.routes) {
+    const { base, head } = input.routes;
+    const { changed, gone, fresh } = changedRoutes(base, head);
+    const named = (keys) => `${keys.length}（${sample(keys, (key) => key.replace(/\S+$/, (path) => shown(path)))}）`;
+    if (changed.length) access.push(`前からある道の、通す相手か止め方を変えた ${named(changed)}`);
+    if (gone.length && fresh.length) access.push(`道を消して、別の道を足した。消した ${named(gone)}・足した ${named(fresh)}`);
+    // 読めない書き方の道があるか、どちらかの表が丸ごと読めなければ、比べられていないと分かるように、行にする。
+    if (base.odd || head.odd || !base.routes.size || !head.routes.size) access.push('道の表に、この道具が読めない所がある');
+  }
+  if (access.length) {
     kinds.push('ログイン権限');
-    lines.push(`3 ログイン・権限・管理者の画面に触れた（${count([...auth.filter(isPasted), ...auth.filter((p) => !isPasted(p))])}）`);
+    lines.push(`3 ログイン・権限・管理者の画面に触れた（${access.join('｜')}）`);
   }
 
   const desktop = paths.filter((p) => under(p, DESKTOP_ADMIN_PATHS));
@@ -195,5 +257,5 @@ const PLAIN = /^[A-Za-z0-9._/@+-]{1,200}$/;
 export const shown = (name) => (PLAIN.test(name) ? name : '（ふつうでない字を含む名前）');
 
 const count = (list) => `${list.length} ファイル。${sample(list)}`;
-const sample = (list) => (list.length <= 3 ? list.map(shown).join('・') : `${list.slice(0, 3).map(shown).join('・')} ほか ${list.length - 3}`);
+const sample = (list, name = shown) => list.slice(0, 3).map((one) => name(one)).join('・') + (list.length > 3 ? ` ほか ${list.length - 3}` : '');
 const title = (kinds) => (kinds.length ? `${PRODUCTION_JOB_PREFIX}危ない種類の変更 ${kinds.length}：${kinds.join('・')}` : `${PRODUCTION_JOB_PREFIX}危ない種類の変更：なし`);

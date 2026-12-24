@@ -51,3 +51,17 @@ test('届かない・おかしな答えは、少し待って、もう1度だけ�
     expect(await run({ [ENKA]: [bad, bad], [SPARE]: [() => png()] }), name).toMatchObject({ got: '3 バイト' });
   }
 });
+
+test('上限と同じ大きさまでは、受け取る（名乗りも、中身も）', async () => {
+  const just = () => new Response(new Uint8Array(2_000_000), { headers: { 'content-type': 'image/png', 'content-length': '2000000' } });
+  expect(await run({ [ENKA]: [just] })).toMatchObject({ got: '2000000 バイト', urls: [ENKA] });
+});
+
+test('大きさを名乗らない答えも、上限を越えたら、そこで受け取りをやめる', async () => {
+  let [sent, stopped] = [0, 0];
+  const endless = () => new Response(new ReadableStream({ pull: (to) => (sent++, to.enqueue(new Uint8Array(500_000))), cancel: () => { stopped++; } }), { headers: { 'content-type': 'image/png' } });
+  expect(await run({ [ENKA]: [endless, endless], [SPARE]: [() => png()] })).toMatchObject({ got: '3 バイト', urls: [ENKA, ENKA, SPARE] });
+  // 200 万まで。1回につき、越えた分と、先に用意される分だけ。
+  expect(sent).toBeLessThanOrEqual(2 * 7);
+  expect(stopped).toBe(2);
+});

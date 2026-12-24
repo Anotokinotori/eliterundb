@@ -17,14 +17,25 @@ export type Sleep = (ms: number) => Promise<void>;
 /** 元の絵。`absent`：どの取得元にも、無い（404）。`failed`：届かない・おかしな答え。 */
 export type Sourced = Uint8Array | 'absent' | 'failed';
 
+/** 答えの中身。数えながら読み、`max` バイトを越えたら、そこで受け取りをやめて、null（大きさの名乗りが、無くても、違っていても）。 */
+export async function bytesWithin(response: Response, max: number): Promise<Uint8Array | null> {
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for await (const part of response.body ?? []) {
+    size += part.length;
+    if (size > max) return null;
+    parts.push(part);
+  }
+  return Buffer.concat(parts, size);
+}
+
 async function once(get: Get, url: string): Promise<Sourced> {
   try {
     const response = await get(url, { headers: { Accept: 'image/png', 'User-Agent': USER_AGENT }, redirect: 'error', signal: AbortSignal.timeout(WAIT_MS) });
     if (response.status === 404) return 'absent';
     if (response.status !== 200 || !/^image\/png\b/i.test(response.headers.get('content-type') ?? '')) return 'failed';
     if (Number(response.headers.get('content-length') ?? 0) > MAX_BYTES) return 'failed';
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    return bytes.length <= MAX_BYTES ? bytes : 'failed';
+    return (await bytesWithin(response, MAX_BYTES)) ?? 'failed';
   } catch {
     return 'failed';
   }

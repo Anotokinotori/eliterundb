@@ -127,3 +127,18 @@ export function answerOf(maps: ReadonlyMap<string, FakeMap>, path: string, query
       return undefined;
   }
 }
+
+/** 公式の、ふつうの答え（タイル・絵・データ）。タイルは、今の版のものだけがある。 */
+export async function officialAnswer(maps: ReadonlyMap<string, FakeMap>, at: URL): Promise<Response> {
+  const body = (data: Uint8Array): Uint8Array<ArrayBuffer> => new Uint8Array(data);
+  const tile = /^\/map_manage\/map\/(\d+)\/([0-9a-f]+)\/(\d+)_(\d+)_([NP])(\d)\.webp$/.exec(at.pathname);
+  if (tile !== null) {
+    const [, id = '', version, x, y, sign, zoom] = tile;
+    const map = maps.get(id);
+    return map !== undefined && map.version === version ? new Response(body(await drawTile(map, sign === 'N' ? -Number(zoom) : Number(zoom), Number(x), Number(y), `${id}-${version}-${map.origin.join()}`))) : new Response(null, { status: 404 });
+  }
+  const shade = Number(/(\d+)\.png$/.exec(at.pathname)?.[1] ?? 0) % 200;
+  if (at.pathname.endsWith('.png')) return new Response(body(at.pathname.includes('floor') ? await drawPicture(at.pathname.includes('wide') ? 120 : 100, 100, shade) : await drawPicture(200, 200, shade)));
+  const data = answerOf(maps, at.pathname.replace('/common/map_user/ys_obc/', ''), at.searchParams);
+  return data === undefined ? Response.json({ retcode: -1, message: 'error', data: null }) : Response.json({ retcode: 0, message: 'OK', data });
+}

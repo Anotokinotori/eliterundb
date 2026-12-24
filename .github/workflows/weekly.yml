@@ -1,0 +1,233 @@
+name: 毎週の、絵と地図
+
+# ゲームの画像（apps/pictures）と、地図のデータ（apps/mapdata）を、毎週、作り直して、置き場所へ載せる（OPS-DEC-0028・DK-0123）。人の承認は、待たない。
+# - 載せる先は、置き場所だけの、別のアカウント（DK-0121）。鍵は、環境 hosting にだけ置き、その2つの Worker にだけ届く。毎回、はじめに確かめる。
+# - 作るのと載せるのを、同じジョブでしてよいのは、鍵が、絵と地図にしか届かないから。載せる先のアカウントを分けるのを、やめるなら、この形も、やめる。
+# - 絵と地図は、別のジョブ。片方が落ちても、もう片方は進む。落ちた週は、前の版のまま。
+# - 止める：サイトの HALT（作る道具が、サイトに聞いて、何もしない）。または、リポジトリの変数 HOLD_PICTURES・HOLD_MAPDATA を置く（消すまで、保留）。
+# - 知らせる：載せられなければ、そのジョブが落ちる。人に見てほしいことがあれば、「知らせ｜…」という名前のジョブが、わざと落ちる
+#   （切れた週や、落ちた週にも出る。載せ終えた印ではない）。
+#   読み方と、直し方は、Dev_knowledge の runbook にある。
+# - 記録は、だれでも読める。公式の絵とデータを、記録・成果物・控え（cache）に、入れない（DATA-DEC-0030・DK-0032）。
+on:
+  # 金曜の 6:23（日本の時刻）。公式の版が変わるのは、水曜。毎時 0 分のあたりは、混むので、外す。
+  schedule:
+    - cron: '23 21 * * 4'
+  workflow_dispatch:
+    inputs:
+      first:
+        description: はじめて載せるとき（置き場所に、まだ何も無い）だけ、付ける
+        type: boolean
+        default: false
+      republish:
+        description: 中身が同じでも、載せ直して、見直す（載せたあとの確かめが、赤かったときに、付ける）
+        type: boolean
+        default: false
+      again_pictures:
+        description: 取り直す絵の名前（空白で区切る。ふつうは、空）
+        type: string
+        default: ''
+      again_mapdata:
+        description: 取り直す地図の部品（空白で区切る。ふつうは、空）
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: 始めてよいか（鍵なし）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      ready: ${{ steps.environment.outputs.ready == 'true' && steps.named.outputs.named == 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      # 環境が無いまま、環境を付けたジョブが動くと、GitHub が、決まりの無い環境を作ってしまう。
+      # はじめの1度が済んだら、--soft を --required に替え、上の first を消す（試験が、2つを組で見る。DK-0123）。
+      - name: 環境 hosting が、GitHub に作ってあり、出せる枝が main だけか
+        id: environment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/deploy/environment.mjs --environment hosting --soft
+      - name: 置き場所のアカウントの名前が、決まっているか
+        id: named
+        run: node tools/deploy/weekly.mjs named
+
+  pictures:
+    name: 絵を、作って載せる
+    needs: [plan]
+    if: needs.plan.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: hosting
+    # 動いているものは、取り消さない（既定）。重なったら、順に待つ。
+    concurrency:
+      group: hosting-pictures
+      queue: max
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+      state: ${{ steps.make.outputs.state || steps.hold.outputs.state }}
+      failed: ${{ steps.make.outputs.failed }}
+      failed_mark: ${{ steps.make.outputs.failed_mark }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      # 鍵の確かめは、載せるものが無い週も、保留のあいだも、する（期限が切れたことに、気づくため）。
+      - name: 鍵が、2つの置き場所にだけ届くか
+        id: key
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node tools/deploy/hosting.mjs key --worker pictures
+      - name: 保留（HOLD_PICTURES が置いてある）
+        id: hold
+        if: vars.HOLD_PICTURES != ''
+        run: echo "state=held" >> "$GITHUB_OUTPUT"
+      - name: 部品の確かめ（入れる前に）
+        if: vars.HOLD_PICTURES == ''
+        run: node tools/deps/check.mjs
+      - name: 部品を入れる（ロックファイルのとおり）
+        if: vars.HOLD_PICTURES == ''
+        run: npm ci --ignore-scripts
+      - name: 作る
+        id: make
+        if: vars.HOLD_PICTURES == ''
+        shell: bash
+        env:
+          SITE_URL: ${{ secrets.SITE_URL }}
+          FIRST: ${{ inputs.first }}
+          REPUBLISH: ${{ inputs.republish }}
+          AGAIN: ${{ inputs.again_pictures }}
+        run: |
+          set -f
+          args=(--site "$SITE_URL")
+          if [[ "$FIRST" == true ]]; then args+=(--first); fi
+          if [[ "$REPUBLISH" == true ]]; then args+=(--republish); fi
+          for one in $AGAIN; do args+=(--again "$one"); done
+          node apps/pictures/src/main.ts "${args[@]}"
+      - name: 載せる
+        if: steps.make.outputs.state == 'changed'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/pictures.ndjson
+        run: node tools/deploy/hosting.mjs deploy --worker pictures
+      - name: 載せたものが、置き場所から返るか
+        if: steps.make.outputs.state == 'changed'
+        run: node tools/deploy/hosting.mjs check --worker pictures
+
+  mapdata:
+    name: 地図を、作って載せる
+    needs: [plan]
+    if: needs.plan.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: hosting
+    concurrency:
+      group: hosting-mapdata
+      queue: max
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+      state: ${{ steps.make.outputs.state || steps.hold.outputs.state }}
+      failed: ${{ steps.make.outputs.failed }}
+      failed_mark: ${{ steps.make.outputs.failed_mark }}
+      waiting: ${{ steps.make.outputs.waiting }}
+      waiting_mark: ${{ steps.make.outputs.waiting_mark }}
+      news: ${{ steps.make.outputs.news }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: 鍵が、2つの置き場所にだけ届くか
+        id: key
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node tools/deploy/hosting.mjs key --worker mapdata
+      - name: 保留（HOLD_MAPDATA が置いてある）
+        id: hold
+        if: vars.HOLD_MAPDATA != ''
+        run: echo "state=held" >> "$GITHUB_OUTPUT"
+      - name: 部品の確かめ（入れる前に）
+        if: vars.HOLD_MAPDATA == ''
+        run: node tools/deps/check.mjs
+      - name: 部品を入れる（ロックファイルのとおり）
+        if: vars.HOLD_MAPDATA == ''
+        run: npm ci --ignore-scripts
+      - name: 作る
+        id: make
+        if: vars.HOLD_MAPDATA == ''
+        shell: bash
+        env:
+          SITE_URL: ${{ secrets.SITE_URL }}
+          FIRST: ${{ inputs.first }}
+          REPUBLISH: ${{ inputs.republish }}
+          AGAIN: ${{ inputs.again_mapdata }}
+        run: |
+          set -f
+          args=(--site "$SITE_URL" --work "$RUNNER_TEMP/mapdata")
+          if [[ "$FIRST" == true ]]; then args+=(--first); fi
+          if [[ "$REPUBLISH" == true ]]; then args+=(--republish); fi
+          for one in $AGAIN; do args+=(--again "$one"); done
+          node apps/mapdata/src/main.ts "${args[@]}"
+      - name: 載せる
+        if: steps.make.outputs.state == 'changed'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/mapdata.ndjson
+        run: node tools/deploy/hosting.mjs deploy --worker mapdata
+      - name: 載せたものが、置き場所から返るか
+        if: steps.make.outputs.state == 'changed'
+        run: node tools/deploy/hosting.mjs check --worker mapdata
+
+  # 2つのジョブの答え（数と印だけ）を、知らせに直す。上のジョブが落ちていても、動く（人が、実行ごと取り消したときだけ、動かない）。
+  tally:
+    name: 知らせることを、まとめる（鍵なし）
+    needs: [plan, pictures, mapdata]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      notify: ${{ steps.tally.outputs.notify }}
+      title: ${{ steps.tally.outputs.title }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: まとめる
+        id: tally
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/deploy/weekly.mjs tally
+
+  # わざと落ちるジョブ。名前が、知らせの中身。前に知らせたかを見るときも、この名前を読む（tools/deploy/weekly.mjs）。
+  notice:
+    name: ${{ needs.tally.outputs.title }}
+    needs: [tally]
+    if: ${{ !cancelled() && needs.tally.outputs.notify == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: 知らせる（このジョブは、わざと落ちる。直し方は、Dev_knowledge の runbook）
+        run: exit 1

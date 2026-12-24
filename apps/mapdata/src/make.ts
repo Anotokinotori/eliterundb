@@ -5,17 +5,17 @@
 // 3. 公式の地図から、部品ごとに作る：`tiles-<地図>`・`floors-<地図>`・`warps-<地図>`・`enemies`（全部の地図を、まとめて）。
 //    確かめに通らなければ、その部品だけ、前のまま。タイルは、公式の版が同じなら、取りに行かない。
 //    - 公式に増えた地図は、タイル・階・ワープがそろったら、足す（そろわなければ、次の回）。公式から消えた地図は、前のまま残して、知らせる。
-// 4. 今の一覧と同じなら（道具の記録の、作り方の番号・設定・公式の版も）、載せ直さない。違えば、一覧が指すものの全部と、前の一覧が指すもの
-//    （前の一覧を開いたままの画面のため）を、そろえる。
+// 4. 今の一覧と同じなら（道具の記録の、作り方の番号・設定・公式の版も）、載せ直さない（`republish` か、名指しで取り直したときのほか）。
+//    載せ直すなら、一覧が指すものの全部と、前の一覧が指すもの（前の一覧を開いたままの画面のため）を、そろえる。
 //    前からあるものは、今の置き場所から運ぶ。名前に入っている中身の印で、1つずつ確かめる。
 // 5. 終わりに、もう1度、サイトと置き場所に聞く（長くかかるので、そのあいだに、止められた・分類が変わった・ほかで載せた、なら、載せない）。
-import { type ApprovedKinds, approvedKindsSchema, ENEMY_CLASSES, type EnemyClass, MAP_INDEX_PATH, type MapEnemies, mapEnemiesSchema, type MapEntry, type MapFloors, mapFloorsSchema, type MapIndex, mapIndexSchema, type MapTiles, type MapWarps, mapWarpsSchema, neighborOriginOf } from '@eliterundb/domain';
+import { type ApprovedKinds, approvedKindsSchema, ENEMY_CLASSES, type EnemyClass, MAP_INDEX_PATH, type MapEnemies, mapEnemiesSchema, type MapEntry, type MapFloors, mapFloorsSchema, type MapIndex, mapIndexSchema, type MapTiles, mapWarpsSchema } from '@eliterundb/domain';
 import { readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { kindNotices } from './kinds.ts';
-import { clearWork, eachOf, type Get, MixedError, openOfficial, PartError, putFile, type Sleep, tileUrl } from './official.ts';
+import { bytesWithin, clearWork, eachOf, type Get, MixedError, openOfficial, PartError, putFile, type Sleep, tileUrl } from './official.ts';
 import { compareDrawn, compareEnemies, compareFloors, compareWarps, type Drawn, POINT_LABELS, readEnemies, readEnemyClasses, readFloors, readMaps, readSheet, readWarps, type Sheet } from './read.ts';
 import { shrinkFloor, shrinkKind } from './shrink.ts';
 import { buildTiles, compareTiles, hashOf, readTile, setNameOf, tilesOf } from './tiles.ts';
@@ -44,12 +44,16 @@ const recordSchema = z.object({ form: z.int(), config: z.string(), tiles: z.reco
 type MakeRecord = z.infer<typeof recordSchema>;
 
 export interface MakeOptions {
-  /** サイトの出どころ（置き場所の出どころは、ここから決まる）。 */
+  /** 止めているかと、承認した分を聞く、サイトの出どころ。 */
   readonly site: string;
+  /** 置き場所の出どころ（neighbor.ts の `neighborOriginOf`）。 */
+  readonly store: string;
   /** 置き場所に、まだ何も無い、はじめの回か。名乗らずに、一覧が無ければ、投げる（配信を切ってある所へ、載せ直さない）。 */
   readonly first: boolean;
   /** 公式から取り直す部品の、名前。前のものと比べる確かめも、しない（人が、公式の地図を見て、合っていると分かったとき）。 */
   readonly again: readonly string[];
+  /** 中身が、置き場所と同じでも、載せ直す（載せたものが、置き場所でそろったかを、もう1度見るとき）。ほかは、何も変えない。 */
+  readonly republish: boolean;
   /** 作る所（dist）と、公式から取った画像を置いておく所。 */
   readonly out: string;
   readonly work: string;
@@ -68,7 +72,7 @@ export interface Made {
   readonly state: 'stopped' | 'same' | 'changed';
   /** 中身が変わった部品の名前。 */
   readonly made: readonly string[];
-  /** 公式に増えて、足した地図・公式から消えた地図（前のまま、残してある）。 */
+  /** 公式に増えて、足した地図（はじめて載せる回は、空）・公式から消えた地図（前のまま、残してある）。 */
   readonly added: readonly string[];
   readonly gone: readonly string[];
   /** 作れなくて、前のままにした部品と、訳。 */
@@ -89,22 +93,33 @@ const jsonOf = (data: Uint8Array): unknown => {
     return null;
   }
 };
+/**
+ * 置き場所の一覧（どれも、`{` で始まる）らしい答えか。作ったばかりの Worker は、どの道にも、ひな形の文を 200 で返すので、はじめて載せる回
+ * （`--first`）だけ、これで「まだ何も無い」と見分ける。壊れた一覧は、`{` で始まるので、はじめて、と名乗っても、止まる。
+ */
+const isOurs = (data: Uint8Array): boolean => data[0] === 0x7b;
+/** 出来たものが、配る形か。合わなければ、その部品は、前のまま。 */
+const shaped = <T>(schema: z.ZodType<T>, value: unknown): T => {
+  const read = schema.safeParse(value);
+  if (!read.success) throw new PartError(`出来たものが、配る形に、合わない（${read.error.issues[0]?.path.join('.') ?? ''}）`);
+  return read.data;
+};
 const sameSheet = ({ version, origin, size, zooms }: Sheet): string => [version, ...origin, ...size, ...zooms].join(' ');
 
 export async function make(options: MakeOptions): Promise<Made> {
-  const { site, first, out, work, headers, get, sleep, say, filesMax = FILES_MAX } = options;
-  const store = neighborOriginOf(new URL(site).hostname, 'mapdata');
-  if (store === null) throw new Error('サイトの住所から、置き場所の住所を、決められません。');
+  const { site, store, first, out, work, headers, get, sleep, say, filesMax = FILES_MAX } = options;
   const again = new Set(options.again);
 
   /**
-   * サイトか、置き場所に頼んで、終わりまで読む。届かない・途中で切れた・向こうの不調（5xx）は、間をあけて、もう1度だけ頼む
+   * サイトか、置き場所に頼んで、終わりまで読む。届かない・途中で切れた・大きすぎる・向こうの不調（5xx）は、間をあけて、もう1度だけ頼む
    * （載せ直す回は、置き場所から、数千のファイルを運ぶ。1つの切れで、その回の全部を、落とさない）。
    */
   const ask = async (url: string): Promise<{ readonly status: number; readonly data: Uint8Array }> => {
     const once = async () => {
       const response = await get(url, { headers: { Accept: 'application/json, image/webp' }, redirect: 'error', signal: AbortSignal.timeout(ANSWER_WAIT_MS) });
-      return { status: response.status, data: new Uint8Array(await response.arrayBuffer()) };
+      const data = await bytesWithin(response);
+      if (data === null) throw new Error('大きすぎる');
+      return { status: response.status, data };
     };
     const first = await once().catch(() => null);
     if (first !== null && first.status < 500) return first;
@@ -130,7 +145,7 @@ export async function make(options: MakeOptions): Promise<Made> {
   /** 今の置き場所の一覧。無ければ、null。 */
   const liveIndex = async (): Promise<MapIndex | null> => {
     const data = await fromStore(MAP_INDEX_PATH);
-    if (data === null) return null;
+    if (data === null || (first && !isOurs(data))) return null;
     const read = mapIndexSchema.safeParse(jsonOf(data));
     if (!read.success) throw new Error('置き場所の一覧を、読めませんでした。');
     return read.data;
@@ -240,11 +255,14 @@ export async function make(options: MakeOptions): Promise<Made> {
       const source = readFloors(await official.data('v2/map/point_group', id), id);
       const was: MapFloors = had === null || again.has(name) ? { groups: [] } : await stored(had.floors, mapFloorsSchema);
       for (const lost of compareFloors(was, source)) say(`${name}：公式から消えた階 ${lost}。`);
+      // 数と形は、絵を取りに行く前に、絵の無い形で、1度見る（合わないものの絵を、公式に、何百枚も頼まない）。
+      const dataWith = (pictures: Drawn): MapFloors => shaped(mapFloorsSchema, { groups: source.map((group) => ({ id: group.id, floors: group.floors.map(({ id: floor, name: full, short, box }) => ({ id: floor, name: full, short, picture: pictures.get(floor) ?? null, box })) })) });
+      dataWith(new Map());
       const made = new Map<string, string>();
       const urls = source.flatMap((group) => group.floors).filter((floor) => floor.url !== null);
       await eachOf(urls, 4, async ({ id: floor, url, pixels, box }) => void made.set(floor, await picture(url as string, (png) => shrinkFloor(png, pixels, box as [number, number, number, number]), again.has(name))));
       await notSwapped('階', new Map(was.groups.flatMap((group) => group.floors.map((floor) => [floor.id, floor.picture]))), made, urls.map((floor) => floor.url as string));
-      const data = mapFloorsSchema.parse({ groups: source.map((group) => ({ id: group.id, floors: group.floors.map(({ id: floor, name: full, short, box }) => ({ id: floor, name: full, short, picture: made.get(floor) ?? null, box })) })) });
+      const data = dataWith(made);
       say(`${name}：${source.flatMap((group) => group.floors).length}（絵 ${made.size}）。`);
       return { path: putNew('floors', id, 'json', bytesOf(text(data))), data };
     });
@@ -258,7 +276,7 @@ export async function make(options: MakeOptions): Promise<Made> {
         if (lost.length + moved.length > 0) say(`${name}：公式から消えたワープ ${lost.join('・') || 'なし'}。動いたワープ ${moved.join('・') || 'なし'}。`);
       }
       say(`${name}：${data.warps.length}（地名 ${data.warps.filter((warp) => warp.place !== null).length}・階 ${data.warps.filter((warp) => warp.floor !== null).length}）。`);
-      return putNew('warps', id, 'json', bytesOf(text(data satisfies MapWarps)));
+      return putNew('warps', id, 'json', bytesOf(text(shaped(mapWarpsSchema, data))));
     });
     const drawn = await part(`tiles-${id}`, async () => {
       const name = `tiles-${id}`;
@@ -317,6 +335,9 @@ export async function make(options: MakeOptions): Promise<Made> {
       const decided = new Set([...Object.keys(hadExtra.kinds), ...Object.keys(extra.kinds)].filter((kind) => hadExtra.kinds[kind]?.class !== extra.kinds[kind]?.class));
       if (was.size > 0) for (const { map, all, lost } of compareEnemies({ maps: was, official: new Map(Object.entries(past)), decided }, read, floorIds)) if (lost > 0) say(`enemies（地図 ${map}）：前にあった ${all} の印のうち、消えたもの ${lost}。`);
     }
+    const shapesWith = (pictures: Drawn) => new Map([...read.maps].map(([id, kinds]) => [id, shaped(mapEnemiesSchema, { kinds: kinds.map(({ id: kind, name, elite, marks }) => ({ id: kind, name, elite, picture: pictures.get(kind) ?? null, marks })) })] as const));
+    // 階と同じに、絵を取りに行く前に、1度見る。
+    shapesWith(new Map());
     // 絵が取れない種類は、前の絵のまま（前にも無ければ、絵の無いまま）出す（印は、場所と名前だけでも、使える）。次の回に、また取る。
     const had: Drawn = new Map([...was.values()].flatMap(({ kinds }) => kinds.map((kind) => [kind.id, kind.picture] as const)));
     const drawn = new Map(had);
@@ -326,6 +347,8 @@ export async function make(options: MakeOptions): Promise<Made> {
       if (path !== null) drawn.set(kind, path);
     }
     await notSwapped('敵の種類', had, drawn, [...urls.values()].flatMap((url) => url ?? []));
+    // ここより下は、投げない（敵の印を出せなかった回に、知らせたことと、使った分類だけを、進めない）。
+    const shapes = shapesWith(drawn);
     known = { ...past, ...Object.fromEntries(read.official) };
     lapsed = Object.keys(known).filter((kind) => read.kinds.has(kind) && !read.official.has(kind));
     dropped = forget ? [] : [...read.dropped.keys()];
@@ -334,8 +357,7 @@ export async function make(options: MakeOptions): Promise<Made> {
     const shownBefore = new Set([...was.values()].flatMap(({ kinds }) => kinds.map((kind) => `none:${kind.id}`)));
     told = live === null ? [] : [...notices].filter(([key]) => (hadNoticed === null ? !shownBefore.has(key) : !hadNoticed.includes(key))).map(([, line]) => line);
     noticed = [...notices.keys()].toSorted();
-    return new Map([...read.maps].map(([id, kinds]) => {
-      const data = mapEnemiesSchema.parse({ kinds: kinds.map(({ id: kind, name, elite, marks }) => ({ id: kind, name, elite, picture: drawn.get(kind) ?? null, marks })) });
+    return new Map([...shapes].map(([id, data]) => {
       say(`enemies（地図 ${id}）：種類 ${data.kinds.length}（精鋭 ${data.kinds.filter((kind) => kind.elite).length}・名前 ${data.kinds.filter((kind) => kind.name !== '').length}・絵 ${data.kinds.filter((kind) => kind.picture !== null).length}）、印 ${data.kinds.reduce((count, { marks }) => count + marks.length, 0)}。`);
       return [id, putNew('enemies', id, 'json', bytesOf(text(data)))] as const;
     }));
@@ -350,7 +372,7 @@ export async function make(options: MakeOptions): Promise<Made> {
     const [tiles, floors, warps] = [now?.tiles ?? had?.tiles, now?.floors ?? had?.floors, now?.warps ?? had?.warps];
     if (tiles === undefined || floors === undefined || warps === undefined) continue;
     maps.push({ id: id as MapEntry['id'], name: now?.name ?? had?.name ?? '', tiles, floors, warps, enemies: enemies?.get(id) ?? had?.enemies ?? null });
-    if (had === undefined) added.push(id);
+    if (had === undefined && live !== null) added.push(id);
   }
   const gone = [...before.keys()].filter((id) => !ids.includes(id));
   for (const id of gone) {
@@ -367,10 +389,10 @@ export async function make(options: MakeOptions): Promise<Made> {
   const config = hashOf(text([headers, options.config]));
   const sameIndex = live !== null && text(index) === text(live);
   const marks = Object.fromEntries(maps.flatMap(({ id }) => (sheets[id] === undefined ? [] : [[id, sheets[id]]])));
-  // 一覧が同じでも、載せ直すとき：名指しで取り直した（一覧にあるのに、置き場所に無いとき、一覧は同じになる）・ヘッダーか設定が変わった・
+  // 一覧が同じでも、載せ直すとき：そう頼まれた・名指しで取り直した（一覧にあるのに、置き場所に無いとき、一覧は同じになる）・ヘッダーか設定が変わった・
   // 作り方の番号か、公式の版か、隠している敵の種類か、区分が外れている種類か、知らせたことだけが変わった（記録を進めないと、毎週、同じ
   // タイルを取り直す・次に区分が外れても、分からない・見比べる道具が、外れたことを知らない・同じ知らせを、くり返す）。
-  if (sameIndex && again.size === 0 && usable?.config === config && isDeepStrictEqual([usable.tiles, usable.classes, usable.lapsed, usable.extra, usable.noticed], [marks, known, lapsed, used, noticed])) {
+  if (sameIndex && again.size === 0 && !options.republish && usable?.config === config && isDeepStrictEqual([usable.tiles, usable.classes, usable.lapsed, usable.extra, usable.noticed], [marks, known, lapsed, used, noticed])) {
     // 作れなかった部品があれば、取れた分を、残しておく（次に走らせたとき、公式から、取り直さない）。
     if (failed.length === 0) await clearWork(work);
     return { state: 'same', ...outcome };

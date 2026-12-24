@@ -5,6 +5,8 @@
 // - `floors`・`warps`・`enemies`：一覧の1枚（`MapEntry`）の、階・ワープ・敵の印。
 // - `picture`：絵を1枚（タイル〔場所は `mapCellAt` で引く〕・階・敵の種類）。中身を返すので、`createImageBitmap` に渡して描ける。
 // - 一覧のほかは、名前に中身の印が入っている。ブラウザが、控えから返すので、2度めは、通信が出ない。
+// - 答えの大きさには、種類ごとに、上限がある（`MAPS_MAX_BYTES`）。数えながら読み、越えたら、そこで切る。絵は、渡す前に、頭に書いてある縦横を見る
+//   （タイルは、256 四方だけ）。上限を越えたもの・形の違うものは、届かなかったのと、同じに扱う（DK-0122）。
 // - つながらないときは、一覧も、ブラウザの控えから読む（期限が切れていても。`force-cache`）。控えに無いものは、`offline`。
 // - 無い、と返ってきたら（一覧が、古い。載せた直後の、短いあいだの 404 も）、控えを使わずに、もう1度だけ頼む（ブラウザが、404 も控えるため）。
 //   それでも無ければ、`missing`。
@@ -14,9 +16,10 @@
 //   取り直す（止めているあいだに、直したものを載せ直しているかもしれない）。
 // - 止まっているのを見た端末では、戻ったあとも、置き場所から新しい一覧が届くまで、何も返さない（ブラウザの控えにあるのは、一覧も絵も、
 //   直す前のものかもしれない）。開き直した画面にも効くように、端末に覚える。
-import { MAP_INDEX_PATH, type MapEnemies, mapEnemiesSchema, type MapEntry, type MapFloors, mapFloorsSchema, type MapIndex, mapIndexSchema, type MapWarps, mapWarpsSchema, neighborOriginOf } from '@eliterundb/domain';
+import { MAP_INDEX_PATH, type MapEnemies, mapEnemiesSchema, type MapEntry, type MapFloors, mapFloorsSchema, type MapIndex, mapIndexSchema, type MapWarps, mapWarpsSchema, MAP_TILE_SIDE } from '@eliterundb/domain';
 import { type Materials, type Memory, noteIn } from './materials.ts';
 import type { Clock } from './runner.ts';
+import { webpSizeOf } from './webp.ts';
 
 /** 一覧が、これより古ければ、画面に戻ったときに、取り直す。 */
 export const MAPS_STALE_MS = 60 * 60_000;
@@ -24,6 +27,13 @@ export const MAPS_STALE_MS = 60 * 60_000;
 export const MAPS_GAP_MS = 60_000;
 /** 1回の通信の、時間の上限。 */
 export const MAPS_TIMEOUT_MS = 30_000;
+/**
+ * 1つの答えの、大きさの上限（バイト。圧縮を解いたあと）。今の、いちばん大きいもの：一覧 2.9 万・タイル 2.5 万・階の絵 46 万。`data`（階・ワープ・
+ * 敵の印）は、1つの地図の印が、数の上限（mapData.ts の `MAP_LIMITS`）まで増えても、収まる。
+ */
+export const MAPS_MAX_BYTES = { index: 1_000_000, data: 4_000_000, tile: 300_000, picture: 3_000_000 } as const;
+/** 絵の縦横の上限（画素）。作る道具（apps/mapdata/src/shrink.ts）が受け取る、元の絵の上限と、同じ。 */
+export const MAPS_PICTURE_SIDE = 6000;
 
 /** 今の一覧。`waiting`：まだ聞いていないか、答えを待っている。`offline`：届かず、控えにも無い。 */
 export type MapsShown = { readonly state: 'ready'; readonly maps: MapIndex['maps'] } | { readonly state: 'waiting' | 'offline' | 'stopped' };
@@ -38,14 +48,47 @@ export interface MapsOptions {
   readonly materials: Pick<Materials, 'on' | 'subscribe'>;
   readonly clock: Clock;
   readonly memory: Memory;
-  /** 開いているサイトの、ホストの名前。 */
-  readonly hostname: string;
+  /** 置き場所の出どころ（neighbor.ts の `neighborOriginOf`）。null なら、何も取りに行かない。 */
+  readonly origin: string | null;
   /** 通信（省けば、ブラウザの fetch）。 */
   readonly fetch?: (url: string, init: RequestInit) => Promise<Response>;
 }
 
 interface Parser<T> {
   readonly safeParse: (value: unknown) => { readonly success: boolean; readonly data?: T | undefined };
+}
+
+/** 答えの中身。数えながら読み、`max` を越えたら、そこで受け取りをやめて、投げる（大きさの名乗りが、無くても、違っていても）。 */
+async function bytesWithin(response: Response, max: number): Promise<Uint8Array<ArrayBuffer>> {
+  const reader = response.body?.getReader();
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  for (let part = await reader?.read(); part?.value !== undefined; part = await reader?.read()) {
+    size += part.value.length;
+    if (size > max) {
+      // 投げると、呼んだ側（`#once`）が、通信を切る。
+      throw new TypeError('大きすぎる');
+    }
+    parts.push(part.value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    all.set(part, at);
+    at += part.length;
+  }
+  return all;
+}
+
+const textWithin = async (response: Response, max: number): Promise<string> => new TextDecoder().decode(await bytesWithin(response, max));
+
+/** 絵を1枚。WebP でない・縦横が、おかしいものは、投げる。 */
+async function pictureIn(response: Response, isTile: boolean): Promise<Blob> {
+  const data = await bytesWithin(response, isTile ? MAPS_MAX_BYTES.tile : MAPS_MAX_BYTES.picture);
+  const size = webpSizeOf(data);
+  const fits = size !== null && (isTile ? size.width === MAP_TILE_SIDE && size.height === MAP_TILE_SIDE : Math.max(size.width, size.height) <= MAPS_PICTURE_SIDE);
+  if (!fits) throw new TypeError('絵の形が、違う');
+  return new Blob([data], { type: 'image/webp' });
 }
 
 export class Maps {
@@ -77,7 +120,7 @@ export class Maps {
 
   constructor(options: MapsOptions) {
     this.#options = options;
-    this.#origin = neighborOriginOf(options.hostname, 'mapdata');
+    this.#origin = options.origin;
     this.#fetch = options.fetch ?? ((url, init) => globalThis.fetch(url, init));
     this.#note = noteIn(options.memory, 'eliterundb:map-list', 'past');
     // 前の画面が見た「止まっている」だけが、残っているときも、同じに扱う（戻ったと聞いたときに、覚える）。
@@ -144,12 +187,12 @@ export class Maps {
   readonly enemies = (map: MapEntry): Promise<MapGot<MapEnemies>> => (map.enemies === null ? Promise.resolve(this.#options.materials.on('map') ? { type: 'ok', value: { kinds: [] } } : { type: 'stopped' }) : this.#json(map.enemies, mapEnemiesSchema));
 
   /** 絵を1枚。`signal`：要らなくなったら（画面の外へ出た）、やめる。 */
-  readonly picture = (path: string, signal?: AbortSignal): Promise<MapGot<Blob>> => this.#get(path, (response) => response.blob(), signal);
+  readonly picture = (path: string, signal?: AbortSignal): Promise<MapGot<Blob>> => this.#get(path, (response) => pictureIn(response, path.startsWith('/tiles/')), signal);
 
   async #json<T>(path: string, schema: Parser<T>): Promise<MapGot<T>> {
     if (this.#options.materials.on('map') && this.#data.has(path)) return { type: 'ok', value: this.#data.get(path) as T };
     const got = await this.#get(path, async (response) => {
-      const read = schema.safeParse(await response.json());
+      const read = schema.safeParse(JSON.parse(await textWithin(response, MAPS_MAX_BYTES.data)));
       // 読めない中身は、途中の何か（つなぐ前の案内のページなど）が、代わりに答えたもの。届かなかったのと、同じに扱う。
       if (!read.success) throw new TypeError(path);
       return read.data as T;
@@ -219,6 +262,8 @@ export class Maps {
       return null;
     } finally {
       cancel();
+      // 読み終えていないもの（大きすぎる・おかしな答え）は、ここで切る。
+      flight.abort();
       signal?.removeEventListener('abort', stop);
     }
   }
@@ -248,7 +293,7 @@ export class Maps {
     }
     const now = this.#options.clock.now();
     this.#tried = now;
-    const text = (response: Response): Promise<string> => response.text();
+    const text = (response: Response): Promise<string> => textWithin(response, MAPS_MAX_BYTES.index);
     const parsed = (got: { readonly value: string } | 'missing' | null): { readonly text: string; readonly maps: MapIndex['maps'] } | null => {
       if (got === null || got === 'missing') return null;
       try {

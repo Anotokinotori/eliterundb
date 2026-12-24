@@ -16,7 +16,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, userInfo } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 const ZERO = /^0+$/;
 const SHA = /^[0-9a-f]{40,64}$/;
@@ -51,14 +51,21 @@ const PLACEHOLDER_USER = /^(public|default|default user|all users|runner|runnera
 /** どこにでもある名前は、手元の言葉として扱わない。 */
 const GENERIC_TERM = /^(runner|runneradmin|user|users|admin|administrator|root|owner|home|ubuntu|codespace|vscode|node|localhost|desktop|laptop|windows|public|default)$/i;
 
+/**
+ * workers.dev の下のアカウントの名前（www.some-name.workers.dev の some-name）のうち、書いてよいもの。どれも、見本。
+ * 載せた先の本物の場所は、限定公開のあいだ、公開の所に書かない。わざと書く場所ができたら、その名前だけを、ここに足す。
+ */
+const WORKERS_NAME_OK = new Set(['some-name', 'account', 'example', 'b', 'www']);
+
 // ---- 確かめの決まり -------------------------------------------------------
 
+/** 場所の決まり。大文字と小文字は分けない（Windows と macOS では、同じファイルになる）。 */
 const FORBIDDEN_PATH = [
-  [/(^|\/)\.env(\.(?!example$)[^/]*)?$/, '秘密を置くファイル（.env）'],
-  [/(^|\/)\.dev\.vars(\.(?!example$)[^/]*)?$/, '秘密を置くファイル（.dev.vars）'],
-  [/(^|\/)\.local\//, '公開しない作業用のフォルダ（.local/）'],
+  [/(^|\/)\.env(\.(?!example$)[^/]*)?$/i, '秘密を置くファイル（.env）'],
+  [/(^|\/)\.dev\.vars(\.(?!example$)[^/]*)?$/i, '秘密を置くファイル（.dev.vars）'],
+  [/(^|\/)\.local\//i, '公開しない作業用のフォルダ（.local/）'],
   [/\.(pem|pfx|p12|key|keystore|jks|ppk)$/i, '鍵のファイル'],
-  [/(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/, 'SSH の鍵'],
+  [/(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/i, 'SSH の鍵'],
 ];
 
 const SECRET_RULES = [
@@ -99,6 +106,8 @@ const ROOT_USER_DIR = /(?:^|[^A-Za-z0-9._-]|[\\/](?:mnt[\\/]+)?[A-Za-z]|\\{2,}[A
  */
 const LOCAL_DIR_PATH = /(?<![A-Za-z0-9_.-])(?<!(?:~|\$HOME|\$\{HOME\})[\\/])\.local[\\/]+(?:\.+[\\/]+)*\.*[^\s\\/`'"()[\]{}<>|,;:!?*#.、。「」『』【】〈〉《》・]/i;
 const LOCAL_DIR_KIND = '公開しない作業用のフォルダの中の場所（.local/）';
+/** workers.dev の住所。1＝アカウントの名前（<name> や {name} と書いたものは、合わない）。先頭の後読みは、上と同じ訳。 */
+const WORKERS_ADDRESS = /(?<![A-Za-z0-9-])([A-Za-z0-9-]+)\.workers\.dev(?![A-Za-z0-9-])/gi;
 
 function emailAllowed(addr) {
   const lower = addr.toLowerCase().replace(/\.+$/, '');
@@ -152,6 +161,7 @@ function scanText(raw, privateTerms) {
     if (secretLooksReal(m[3], { caps, quoted: m[2] !== '', next: m[4] })) found.add('秘密らしい値の代入');
   }
   for (const m of text.matchAll(BEARER)) if (secretLooksReal(m[1], { quoted: true })) found.add('秘密らしい値の代入');
+  for (const m of text.matchAll(WORKERS_ADDRESS)) if (!WORKERS_NAME_OK.has(m[1].toLowerCase())) found.add('載せた先の場所（workers.dev の、見本でない名前）');
   for (const re of privateTerms) if (re.test(text)) found.add('手元だけの言葉（この PC の利用者名など）');
   return [...found];
 }
@@ -173,20 +183,43 @@ function readTermsFile(file) {
   return buf.toString('utf8').replace(/^\uFEFF/, '');
 }
 
-/** この PC の利用者名・PC の名前と、公開しないファイルに書いた言葉。CI では PC の名前を見ない。 */
-function loadPrivateTerms(root) {
-  const terms = new Set();
-  if (!process.env.CI) {
-    for (const t of [safe(() => userInfo().username), safe(() => basename(homedir())), safe(() => hostname())]) {
-      if (t && t.length >= 4 && !GENERIC_TERM.test(t)) terms.add(t);
-    }
+/**
+ * 公開しない言葉の一覧のファイル。この写しの根から、上のフォルダへ順に探して、見つかったものを、全部返す（作業ツリーや、写しの中に置いた
+ * 別の写しでも、もとの一覧の言葉を見る。手前に、古い一覧や、空の一覧があっても、上の一覧は隠れない）。
+ */
+function termsFiles(root) {
+  const files = [];
+  for (let dir = resolve(root); ; dir = dirname(dir)) {
+    const file = join(dir, '.local', 'guard', 'private-terms.txt');
+    if (existsSync(file)) files.push(file);
+    if (dirname(dir) === dir) return files;
   }
-  const file = join(root, '.local', 'guard', 'private-terms.txt');
-  if (existsSync(file)) {
+}
+
+const NO_TERMS =
+  '公開しない言葉の一覧（.local/guard/private-terms.txt）が、この写しにも、その上のフォルダにもありません。一覧のある写しから走らせるか、この写しに作ってください（書く言葉が無ければ、空でよい）';
+
+const EMPTY_TERMS = '公開しない言葉の一覧（.local/guard/private-terms.txt）に、言葉が1つもありません';
+
+/** 公開しないファイルに書いた言葉。`#` で始まる行は、注釈。 */
+function listedTerms(files) {
+  const terms = new Set();
+  for (const file of files) {
     for (const line of readTermsFile(file).split(/\r?\n/)) {
       const t = line.trim().normalize('NFKC');
       const min = /^[\x00-\x7f]+$/.test(t) ? 3 : 2;
       if (t && !t.startsWith('#') && t.length >= min) terms.add(t);
+    }
+  }
+  return terms;
+}
+
+/** 手元だけの言葉：この PC の利用者名・PC の名前と、公開しないファイルに書いた言葉。CI では PC の名前を見ない。 */
+function loadPrivateTerms(listed) {
+  const terms = new Set(listed);
+  if (!process.env.CI) {
+    for (const t of [safe(() => userInfo().username), safe(() => basename(homedir())), safe(() => hostname())]) {
+      if (t && t.length >= 4 && !GENERIC_TERM.test(t)) terms.add(t);
     }
   }
   return [...terms].map((t) => new RegExp(`(?<![A-Za-z0-9])${escapeRe(t)}(?![A-Za-z0-9])`, 'i'));
@@ -536,7 +569,15 @@ function main() {
   if (mode === '--install' && !safe(() => repoRoot())) return console.log('git のリポジトリではないので、フックの設定は飛ばしました。');
   const root = repoRoot();
   if (mode === '--install') return modeInstall(root);
-  const terms = loadPrivateTerms(root);
+  const lists = termsFiles(root);
+  const listed = listedTerms(lists);
+  // 手元で一覧が見つからないときは、黙って通さない：本文の確かめは止める（出したあとに、もう1度見る所が無い）。ほかは、知らせて続ける。
+  // 一覧はあっても、言葉が1つも無いときは、どの確かめでも、知らせて続ける。CI には、いつも無い。
+  if (!listed.size && !process.env.CI) {
+    if (!lists.length && mode === '--text') throw new GuardError(NO_TERMS);
+    console.error(`知らせ：${lists.length ? EMPTY_TERMS : NO_TERMS}。いまは、この PC の名前だけを見ます。`);
+  }
+  const terms = loadPrivateTerms(listed);
   const findings = [];
   let summary = '';
   if (mode === '--pre-push') summary = `送るコミット ${modePrePush(arg, arg2, terms, findings)} 件`;
@@ -564,7 +605,7 @@ function main() {
     console.error(`\n${unique.length} 件あります。直してから、やり直してください（値そのものは、ここには出していません）。`);
     process.exit(1);
   }
-  console.log(`公開できないものは見つかりませんでした（${summary}）。`);
+  console.log(`公開できないものは見つかりませんでした（${summary}${process.env.CI ? '' : `。一覧の言葉 ${listed.size} 語`}）。`);
 }
 
 try {

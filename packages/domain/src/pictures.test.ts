@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { CATALOG_BASE } from './catalogBase.ts';
 import { ARTIFACT_SLOTS } from './game.ts';
-import { PICTURE_FORMS, pictureFileOf, pictureFilesOf, picturePath, picturesOriginOf } from './pictures.ts';
+import { PICTURE_FORMS, pictureFileOf, pictureFilesOf, picturePath } from './pictures.ts';
 
 const paths = (icon: string) => pictureFilesOf(icon).map(picturePath);
 
@@ -56,18 +56,5 @@ describe('使う形から、画像1枚を引く', () => {
     expect(pictureFileOf('UI_AvatarIcon_PlayerGirl', 'tall')).toBeNull();
     expect(pictureFileOf('UI_EquipIcon_Bow_Xx', 'tall')).toBeNull();
     expect(pictureFileOf('UI_RelicIcon_99999_3', 'small', 'flower')).toBeNull();
-  });
-});
-
-describe('置き場所の住所', () => {
-  test('サイトと同じアカウントの、隣の Worker。手元では、決めたポート', () => {
-    expect(picturesOriginOf('www.some-name.workers.dev')).toBe('https://pictures.some-name.workers.dev');
-    expect(picturesOriginOf('localhost')).toBe('http://localhost:8281');
-  });
-
-  test('ほかの住所なら、null（画像を出さない）', () => {
-    for (const hostname of ['', 'example.com', 'www.example.com', 'workers.dev', 'www.workers.dev', 'pictures.some-name.workers.dev', 'v1-www.some-name.workers.dev', 'www.a.b.workers.dev', 'www.some-name.workers.dev.example.com', '127.0.0.1', 'localhost.example.com']) {
-      expect(picturesOriginOf(hostname), hostname).toBeNull();
-    }
   });
 });
