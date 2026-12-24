@@ -781,6 +781,14 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       `CREATE TRIGGER shown_mark_catalog_entries_delete AFTER DELETE ON catalog_entries BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
       `CREATE INDEX records_published ON records (published_at, id)`,
     ],
+    [
+      `CREATE TABLE daily_limit (one INTEGER PRIMARY KEY CHECK (one = 1), since INTEGER NOT NULL) STRICT`,
+      `ALTER TABLE runners ADD COLUMN sent_on TEXT`,
+      `ALTER TABLE runners ADD COLUMN renamed_at INTEGER`,
+      `ALTER TABLE runners ADD COLUMN named_on TEXT`,
+      `ALTER TABLE runners ADD COLUMN named INTEGER`,
+      `CREATE INDEX runners_renamed ON runners (renamed_at) WHERE renamed_at IS NOT NULL`,
+    ],
   ];
 
   test('済んだ直しは、書き換えない（一覧が、写しと、同じ）', () => {

@@ -119,7 +119,7 @@ describe('消す（drop・sweep）', () => {
 test('どの種類も、事がらが決まっていて、退会の3つ・記録の取り下げの3つだけが、同じ事がら（1行を、書き換え合う）', () => {
   expect(TOPIC_OF).toStrictEqual({
     revoke: 'admission', suspend: 'suspension', withdraw: 'withdrawal', stay: 'withdrawal', erase: 'withdrawal', 'copy-erase': 'copy',
-    'record-drop': 'record-life', 'record-return': 'record-life', 'record-erase': 'record-life', 'record-hide': 'record-shown', 'record-narrow': 'record-narrow', 'record-fix': 'record-content', 'runner-erase': 'runner',
+    'record-drop': 'record-life', 'record-return': 'record-life', 'record-erase': 'record-life', 'record-hide': 'record-shown', 'record-narrow': 'record-narrow', 'record-fix': 'record-content', 'runner-erase': 'runner', 'runner-name': 'runner-name',
   });
   expect(CUT_KINDS).toStrictEqual(Object.keys(TOPIC_OF));
 });

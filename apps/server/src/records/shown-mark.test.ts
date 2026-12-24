@@ -5,10 +5,12 @@ import { approveFound, setCost } from '../admin/catalog.ts';
 import { NEW_CHARACTER } from '../catalog/fake-source.ts';
 import type { Insider } from '../login/admit.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
-import { BY, contentLike, forgetRecords, NOW, published, routeLike, runnerPerson, sent } from './fake-records.ts';
+import { setDailyLimit } from './daily.ts';
+import { BY, contentLike, forgetRecords, nameLike, NOW, published, routeLike, runnerPerson, sent } from './fake-records.ts';
 import { hideRecord } from './moderate.ts';
 import { nameRunner } from './names.ts';
 import { dropRecord, narrowRecord, returnRecord } from './published.ts';
+import { hideRecordsOf, renameRunner } from './runners.ts';
 import { shownPage } from './shown.ts';
 import { holds, nextOf, placeOf, readMark, tagOf } from './shown-mark.ts';
 
@@ -74,7 +76,7 @@ describe('引き金', () => {
       [`INSERT INTO withdrawals VALUES ('acc-1', 1, 2, NULL)`],
       [`UPDATE withdrawals SET due_at = 3`],
       [`DELETE FROM withdrawals`],
-      [`INSERT INTO runners VALUES ('other', NULL, 'x', 'X', 1, NULL, 0)`],
+      [`INSERT INTO runners (id, ja, romaji, made_at, added) VALUES ('other', 'x', 'X', 1, 0)`],
       [`UPDATE runners SET ja = 'y' WHERE id = 'other'`],
       [`INSERT INTO record_runners VALUES (?, 1, 'other')`, id],
       [`UPDATE record_runners SET seat = 2 WHERE seat = 1`],
@@ -91,17 +93,27 @@ describe('引き金', () => {
     for (const sql of [`UPDATE records SET hidden_at = 1 WHERE id = 'none'`, `DELETE FROM runners WHERE id = 'none'`, `UPDATE accounts SET created_at = 2`, `INSERT INTO invitations VALUES ('9', 1)`, `DELETE FROM invitations`]) expect(await moves(() => run(sql)), sql).toBe(false);
   });
 
-  test('操作ごとに：退会の予約・取り消し・名前・申請の承認・狭める・取り下げる・戻す・隠すで、変わる。申請を出しただけでは、変わらない', async () => {
+  test('操作ごとに：退会の予約・取り消し・名前・申請の承認・狭める・取り下げる・戻す・隠す・名前を直すで、変わる。申請を出しただけ・同じ名前を決めただけ・投稿の制限を入れただけでは、変わらない', async () => {
     const id = await published(db, me, contentLike({ route: routeLike() }));
     expect(await moves(() => sent(db, me, contentLike({ video: 'video000001' })))).toBe(false);
     expect(await moves(() => published(db, me, contentLike({ video: 'video000002' })))).toBe(true);
     expect(await moves(() => requestWithdrawal(env, db, me, NOW))).toBe(true);
     expect(await moves(() => cancelWithdrawal(env, db, me, NOW))).toBe(true);
-    expect(await moves(() => nameRunner(db, me, { ja: '新しい名', romaji: 'Newer' } as Parameters<typeof nameRunner>[2], NOW))).toBe(true);
+    expect(await moves(() => nameRunner(db, me, nameLike('Newer', '新しい名'), NOW))).toBe(true);
     expect(await moves(() => narrowRecord(env, db, me, id, ['splits'], NOW))).toBe(true);
     expect(await moves(() => dropRecord(env, db, me, id, NOW))).toBe(true);
     expect(await moves(() => returnRecord(env, db, me, id, NOW))).toBe(true);
     expect(await moves(() => hideRecord(env, db, BY, id, NOW))).toBe(true);
+    const own = (await db.prepare(`SELECT id FROM runners`).first<{ id: string }>())?.id ?? '';
+    expect(await moves(() => renameRunner(env, db, BY, { id: own, seen: nameLike('Newer', '新しい名'), name: nameLike('Fixed') }, NOW))).toBe(true);
+    expect(await moves(() => nameRunner(db, me, nameLike('Fixed'), NOW))).toBe(false);
+    expect(await moves(() => hideRecordsOf(env, db, BY, own, NOW))).toBe(true);
+    // 1件も残っていない・同じ名前なら、書かない。
+    expect(await moves(() => hideRecordsOf(env, db, BY, own, NOW))).toBe(false);
+    expect(await moves(() => renameRunner(env, db, BY, { id: own, seen: nameLike('Fixed'), name: nameLike('Fixed') }, NOW))).toBe(false);
+    expect(await moves(() => setDailyLimit(db, BY, true, NOW))).toBe(false);
+    // 制限があるあいだの申請は、出した日を、走者の行に書く。
+    expect(await moves(() => sent(db, me, contentLike({ video: 'video000003' })))).toBe(true);
   });
 
   test('見つけたキャラを承認する・分けを直すと、変わる', async () => {

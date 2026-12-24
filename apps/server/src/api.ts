@@ -35,13 +35,15 @@ import { beginLogin, finishLogin } from './login/sign-in.ts';
 import type { BackupBindings } from './recovery/backups.ts';
 import type { CutBindings } from './recovery/cuts.ts';
 import { approveRequest } from './records/approve.ts';
-import { ADD_BODY, DECLINE_BODY, FIX_BODY, ID_BODY, NAME_BODY, NARROW_BODY, RECORD_BODY_BYTES, RECORD_ID_BODY_BYTES, RESEND_BODY, REWRITE_BODY, SEEN_BODY, SEND_BODY, SHOWN_QUERY, WAITING_QUERY } from './records/bodies.ts';
+import { ADD_BODY, DAILY_BODY, DECLINE_BODY, FIX_BODY, ID_BODY, NAME_BODY, NARROW_BODY, RECORD_BODY_BYTES, RECORD_ID_BODY_BYTES, RENAME_BODY, RESEND_BODY, REWRITE_BODY, RUNNER_BODY, RUNNER_QUERY, SEEN_BODY, SEND_BODY, SHOWN_QUERY, WAITING_QUERY } from './records/bodies.ts';
+import { dailyLimit, setDailyLimit } from './records/daily.ts';
 import { amendRequest, declineRequest, eraseRecord, fixRecord, hideRecord, showRecord } from './records/moderate.ts';
 import { nameRunner } from './records/names.ts';
 import { listOwn, readOwn } from './records/own.ts';
 import { addParts, dropRecord, narrowRecord, returnRecord } from './records/published.ts';
 import { cancelRequest, resend, sendFix, sendRecord } from './records/requests.ts';
 import { listWaiting, readForReview } from './records/review.ts';
+import { hideRecordsOf, listRecordsOf, renameRunner } from './records/runners.ts';
 import { type RecordDetail, shownRecord } from './records/shown.ts';
 import { listShown } from './records/shown-list.ts';
 import { showing } from './records/showing.ts';
@@ -385,6 +387,25 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .post('/admin/records/erase', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ID_BODY, RECORD_ID_BODY_BYTES), async (c) =>
     c.json(await eraseRecord(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').id, Date.now())),
   )
+  // 1日1投稿の切り替え（DK-0148。records/daily.ts）：今の姿を見る・効かせるか外す。答えの `since` は、効かせた時刻（外してあれば、null）。
+  .get('/admin/records/daily', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await dailyLimit(await shared.open(c.env), c.var.admin)))
+  .post('/admin/records/daily', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(DAILY_BODY, RECORD_ID_BODY_BYTES), async (c) =>
+    c.json(await setDailyLimit(await shared.open(c.env), c.var.admin, c.req.valid('json').on, Date.now())),
+  )
+  // 走者1人への、管理の道（DK-0146・DK-0147。records/runners.ts）。相手は、走者の番号。
+  // - 記録の一覧（`state` は、見せている・隠してある・取り下げてある、のどれか。`after` は、前の答えの `next`）。
+  // - 今ある記録を、まとめて隠す（答えは、隠した数。見せるのは、1件ずつ）・名前を直す（見た名前と違っていれば、`changed`）。
+  .get('/admin/runners/records', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => {
+    const query = RUNNER_QUERY.safeParse(c.req.query());
+    if (!query.success) return refusal('bad-request') as never;
+    return c.json(await listRecordsOf(c.env, await shared.open(c.env), c.var.admin, { ...query.data, after: query.data.after ?? null }));
+  })
+  .post('/admin/runners/hide', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(RUNNER_BODY, RECORD_ID_BODY_BYTES), async (c) =>
+    c.json(await hideRecordsOf(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').id, Date.now())),
+  )
+  .post('/admin/runners/name', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(RENAME_BODY, RECORD_ID_BODY_BYTES), async (c) =>
+    c.json(await renameRunner(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json'), Date.now())),
+  )
   // 管理者の操作の履歴（DK-0075）。新しい順。読むだけ。
   .get('/admin/log', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listLog(await shared.open(c.env), c.var.admin)))
   // 共有のデータを、前の時点に戻す（DK-0083・DK-0084・DK-0090〜DK-0092。順は、決め事の手順。口の中身は、recovery/restore.ts と recovery/reapply.ts）。
@@ -504,7 +525,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // 受けなかった訳は、断りでなく、答えの `refused` で返す（訳の一覧は、records/rules.ts の `Refused`）。
   // - 出す側（機能は `records`。関所の中に入った人）：走者の名前を決める・申請する・出し直す・直す申請・承認なしで4項目を足す。
   .post('/records/name', entry({ feature: 'records', who: 'member' }), body(NAME_BODY, RECORD_ID_BODY_BYTES), async (c) =>
-    c.json({ runner: await nameRunner(await shared.open(c.env), c.var.account, c.req.valid('json').name, Date.now()) }),
+    c.json(await nameRunner(await shared.open(c.env), c.var.account, c.req.valid('json').name, Date.now())),
   )
   .post('/records/send', entry({ feature: 'records', who: 'member' }), body(SEND_BODY, RECORD_BODY_BYTES), async (c) => {
     const { key, ...sent } = c.req.valid('json');

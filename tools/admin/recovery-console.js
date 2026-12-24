@@ -51,7 +51,7 @@
   const NOT_HALTED = 'サイトが、止まっていません。何も、変えていません。先に、サイトを止めます（手順の、止める段）。';
   const TABLES = {
     accounts: 'アカウント', applications: '申請', invitations: '通す人の控え', suspensions: '利用を止めた人', withdrawals: '退会の予約', admin_log: '操作の履歴', catalog_entries: 'ゲームの表の承認', enemy_kind_sets: '敵の種類を決めた回数',
-    runners: '走者（公開する名前）', records: '掲載した記録', record_runners: '記録と走者のつながり', record_requests: '記録の申請', public_route_ids: '公開に使ったルートの番号', public_routes: '公開ルート', public_route_versions: '公開ルートの版',
+    runners: '走者（公開する名前）', records: '掲載した記録', record_runners: '記録と走者のつながり', record_requests: '記録の申請', public_route_ids: '公開に使ったルートの番号', public_routes: '公開ルート', public_route_versions: '公開ルートの版', daily_limit: '投稿の制限（1なら、入っています）',
   };
   const rowsOf = (tables) => tables.flatMap(({ name, rows }) => (Object.hasOwn(TABLES, name) ? [`${TABLES[name]} ${rows}`] : [])).join('・');
 
@@ -142,7 +142,7 @@
   /** 当て直した数を、出す。 */
   function applied({ records, changed, returned, requests }) {
     console.log(`記録 ${records} 件を、当て直しました。変わった数：入室の取り消し ${changed.revoke}・利用の停止 ${changed.suspend}・退会の予約 ${changed.withdraw}・退会の取り消し ${changed.stay}・消し始めた人 ${changed.erase}`);
-    console.log(`公開の記録の、変わった数：取り下げ ${changed['record-drop']}・取り下げの取り消し ${changed['record-return']}・消した記録 ${changed['record-erase']}・隠した記録 ${changed['record-hide']}・範囲を狭めた記録 ${changed['record-narrow']}・直す前の中身に戻ったので隠した記録 ${changed['record-fix']}・退会で消した名前 ${changed['runner-erase']}`);
+    console.log(`公開の記録の、変わった数：取り下げ ${changed['record-drop']}・取り下げの取り消し ${changed['record-return']}・消した記録 ${changed['record-erase']}・隠した記録 ${changed['record-hide']}・範囲を狭めた記録 ${changed['record-narrow']}・直す前の中身に戻ったので隠した記録 ${changed['record-fix']}・退会で消した名前 ${changed['runner-erase']}・直す前の名前に戻ったので隠した記録 ${changed['runner-name']}`);
     if (returned !== null) console.log(`戻した先より後に入った人を、足し直しました：${returned} 人（入室は、もう1度、通します）。`);
     if (requests !== null) console.log(`記録の申請を、入れ直しました：${requests} 件（戻した先より後に承認した記録も、申請に入っています。もう1度、承認します）。`);
     console.log(`全員のログインが、切れました。${AGAIN}そのあと、「見る」で、開ける前の確かめをします。`);

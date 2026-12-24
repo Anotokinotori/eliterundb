@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { Insider } from '../login/admit.ts';
 import type { Account } from '../login/session.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
-import { approve, BY, contentLike, everything, forgetRecords, freshKey, NOW, personOf, published, routeLike, runnerPerson, sent } from './fake-records.ts';
+import { approve, BY, contentLike, everything, forgetRecords, freshKey, named, nameLike, NOW, personOf, published, routeLike, runnerPerson, sent } from './fake-records.ts';
 import { amendRequest, declineRequest, eraseRecord, fixRecord, hideRecord, showRecord } from './moderate.ts';
 import { nameRunner } from './names.ts';
 import { listOwn, NOTICE_MAX, NOTICE_MS, readOwn } from './own.ts';
@@ -24,22 +24,22 @@ beforeEach(async () => {
   me = await personOf(db, 'acc-1', '1');
 });
 
-const name = (romaji: string) => ({ ja: `${romaji}の名`, romaji }) as Parameters<typeof nameRunner>[2];
+const name = nameLike;
 
 test('名前：決めると走者ができ、変えると、番号はそのままで、名前だけが替わる。ほかの人と、同じ名前でもよい', async () => {
   expect(await listOwn(db, me, NOW)).toStrictEqual({ runner: null, records: [], requests: [], notices: [] });
-  const first = await nameRunner(db, me, name('Aki'), NOW);
+  const first = await named(db, me, name('Aki'), NOW);
   expect(first).toStrictEqual({ id: expect.stringMatching(/^[0-9a-hjkmnp-tv-z]{12}$/), name: name('Aki') });
-  expect(await nameRunner(db, me, name('Bun'), NOW + 1)).toStrictEqual({ id: first.id, name: name('Bun') });
-  const other = await nameRunner(db, await personOf(db, 'acc-2', '2'), name('Bun'), NOW);
+  expect(await named(db, me, name('Bun'), NOW + 1)).toStrictEqual({ id: first.id, name: name('Bun') });
+  const other = await named(db, await personOf(db, 'acc-2', '2'), name('Bun'), NOW);
   expect(other.id).not.toBe(first.id);
   expect((await listOwn(db, me, NOW)).runner).toStrictEqual({ id: first.id, name: name('Bun') });
-  const answers = await Promise.all(['A', 'B', 'C'].map((one) => nameRunner(db, me, name(one), NOW)));
+  const answers = await Promise.all(['A', 'B', 'C'].map((one) => named(db, me, name(one), NOW)));
   expect(new Set(answers.map(({ id }) => id))).toStrictEqual(new Set([first.id]));
 });
 
 test('一覧：隠された・取り下げた・断られたものも、そのとおりに入る。ほかの人の分は、入らない。中身は、一覧の形', async () => {
-  await nameRunner(db, me, name('Aki'), NOW);
+  await named(db, me, name('Aki'), NOW);
   const other = await runnerPerson(db, 'acc-2', '2', 'Bun');
   await published(db, other);
   await sent(db, other, contentLike({ video: 'video000009' }));
@@ -71,7 +71,7 @@ describe('知らせ（DK-0136）', () => {
   const notices = async (account = me, now = NOW) => (await listOwn(db, account, now)).notices;
 
   test('自分の記録と申請への、管理者の操作だけが、新しい順に並ぶ。だれが・訳は、出ない。ほかの人の分・記録でない操作は、出ない。消した記録の分も、残る', async () => {
-    await nameRunner(db, me, name('Aki'), NOW);
+    await named(db, me, name('Aki'), NOW);
     const other = await runnerPerson(db, 'acc-2', '2', 'Bun');
     const [id, refused] = [await sent(db, me), await sent(db, me, contentLike({ video: 'video000001' }))];
     const theirs = await sent(db, other);
@@ -97,7 +97,7 @@ describe('知らせ（DK-0136）', () => {
   });
 
   test('本人の操作（取り下げる・戻す・狭める・足す・取り消す）は、知らせにならない', async () => {
-    await nameRunner(db, me, name('Aki'), NOW);
+    await named(db, me, name('Aki'), NOW);
     const id = await published(db, me);
     const waits = await sent(db, me, contentLike({ video: 'video000001' }));
     await dropRecord(env, db, me, id, NOW);
@@ -120,7 +120,7 @@ describe('知らせ（DK-0136）', () => {
 });
 
 test('ログインの確かめが作った値でなければ、どの操作も、投げて、何も変えない', async () => {
-  await nameRunner(db, me, name('Aki'), NOW);
+  await named(db, me, name('Aki'), NOW);
   const id = await published(db, me);
   const before = await everything(db);
   const fake = structuredClone(me) as unknown as Insider & Account;

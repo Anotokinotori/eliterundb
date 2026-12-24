@@ -7,6 +7,8 @@
 //   - 隠した（`record-hide`）は、隠れていなければ、隠す（行が、その隠しを外して見せたあとの姿なら、隠さない）。
 //   - 狭めた（`record-narrow`）：行が、その前に狭めたままなら、任意の部分を、全部外す（どの部分を狭めたかは、記録に無い）。その時刻より
 //     後に掲載した行は、狭めたあとの中身なので、変えない。
+//   - 走者の名前を直した（`runner-name`）：走者の行が、その前の名前のままなら、その走者のつながる記録を、全部隠す。その時刻より後に掲載した・
+//     見せた記録は、管理者が、今の名前を見ているので、変えない。直したあとの名前が、戻す前の写しにあれば、先に、その名前にそろう（下）。
 //   - 直した（`record-fix`）：行の中身が、その前のままなら、隠す。直したあとの中身が、戻す前の写しにあれば、直す申請として足す（下）。
 // - 足し直すもの（`recordsBefore` が、写しから選ぶ）：どれも、もう1度、管理者が承認するまで、見えない。
 //   - 走者の名前と番号（アカウントのある人だけ。もういる人の名前は、写しの値にそろえる）・公開に使ったルートと版の番号。
@@ -33,9 +35,10 @@ const HIDE = `UPDATE records SET hidden_at = j.value ->> 'at' FROM json_each(?1)
 const FIX = `UPDATE records SET hidden_at = j.value ->> 'at' FROM json_each(?1) AS j WHERE records.id = j.value ->> 'id' AND records.hidden_at IS NULL AND records.changed_at < j.value ->> 'at' RETURNING id`;
 const ALL = narrowed('records', RECORD_PARTS);
 const NARROW = `UPDATE records SET extras = ${ALL.extras}, description = ${ALL.description}, route_version = ${ALL.routeVersion}, revision = records.revision + 1, narrowed_at = j.value ->> 'at' FROM json_each(?1) AS j WHERE records.id = j.value ->> 'id' AND COALESCE(records.narrowed_at, 0) < j.value ->> 'at' AND records.published_at <= j.value ->> 'at' RETURNING id`;
+const HIDE_OLD_NAME = `UPDATE records SET hidden_at = j.value ->> 'at' FROM json_each(?1) AS j JOIN runners AS n ON n.id = j.value ->> 'id' JOIN record_runners AS t ON t.runner_id = n.id WHERE records.id = t.record_id AND COALESCE(n.renamed_at, 0) < j.value ->> 'at' AND records.hidden_at IS NULL AND records.published_at <= j.value ->> 'at' AND COALESCE(records.shown_at, 0) < j.value ->> 'at' RETURNING id`;
 const ERASE_RUNNER = `DELETE FROM runners WHERE id IN (SELECT j.value ->> 'id' FROM json_each(?1) AS j) RETURNING id`;
 
-type RecordKind = Extract<CutKind, `record-${string}` | 'runner-erase'>;
+type RecordKind = Extract<CutKind, `record-${string}` | `runner-${string}`>;
 /** 種類ごとの、当て直し方。 */
 export const RECORD_STEPS: Readonly<Record<RecordKind, (db: SharedDb, cuts: string, now: number) => SharedStatement>> = {
   'record-drop': (db, cuts, now) => db.prepare(DROP).bind(cuts, now + DROP_WAIT_MS),
@@ -45,6 +48,7 @@ export const RECORD_STEPS: Readonly<Record<RecordKind, (db: SharedDb, cuts: stri
   'record-narrow': (db, cuts) => db.prepare(NARROW).bind(cuts),
   'record-fix': (db, cuts) => db.prepare(FIX).bind(cuts),
   'runner-erase': (db, cuts) => db.prepare(ERASE_RUNNER).bind(cuts),
+  'runner-name': (db, cuts) => db.prepare(HIDE_OLD_NAME).bind(cuts),
 };
 
 /** 足し直す申請の、1つ。`before`：直す記録の中身が、この時刻より前のときだけ、足す（null なら、記録があれば、足す）。 */
@@ -109,9 +113,9 @@ function chunksOf(rows: readonly Row[], columns: readonly string[]): readonly st
   return chunks.map((chunk) => `[${chunk.join(',')}]`);
 }
 
-const RUNNER = ['id', 'account_id', 'ja', 'romaji', 'made_at', 'added_on', 'added'];
-const RETURN_RUNNERS = `INSERT INTO runners (${RUNNER.join(', ')}) SELECT ${RUNNER.map((_column, i) => `j.value ->> ${i}`).join(', ')} FROM json_each(?1) AS j JOIN accounts AS a ON a.id = j.value ->> 1 WHERE TRUE ON CONFLICT (id) DO UPDATE SET ja = excluded.ja, romaji = excluded.romaji, added_on = excluded.added_on, added = excluded.added ON CONFLICT DO NOTHING`;
-/** 走者を足し直し、もういる人の名前を、写しの値にそろえる文（切ったものの記録より、先に当てる）。 */
+const RUNNER = ['id', 'account_id', 'ja', 'romaji', 'made_at', 'added_on', 'added', 'sent_on', 'renamed_at', 'named_on', 'named'];
+const RETURN_RUNNERS = `INSERT INTO runners (${RUNNER.join(', ')}) SELECT ${RUNNER.map((_column, i) => `j.value ->> ${i}`).join(', ')} FROM json_each(?1) AS j JOIN accounts AS a ON a.id = j.value ->> 1 WHERE TRUE ON CONFLICT (id) DO UPDATE SET ${RUNNER.slice(2).map((column) => `${column} = excluded.${column}`).join(', ')} ON CONFLICT DO NOTHING`;
+/** 走者を足し直し、もういる人の名前（と、直した時刻・その日の回数）を、写しの値にそろえる文（切ったものの記録より、先に当てる）。 */
 export const returningRunners = (db: SharedDb, { runners }: RecordsBefore): readonly SharedStatement[] => chunksOf(runners, RUNNER).map((chunk) => db.prepare(RETURN_RUNNERS).bind(chunk));
 
 const FORGET_REQUESTS = `DELETE FROM record_requests`;

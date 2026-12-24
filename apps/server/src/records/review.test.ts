@@ -8,7 +8,7 @@ import { migrate, type SharedDb } from '../shared/db.ts';
 import { approve, bareLike, BY, contentLike, everything, forgetRecords, freshKey, NOW, published, routeLike, runnerPerson, sent } from './fake-records.ts';
 import { declineRequest, fixRecord, hideRecord } from './moderate.ts';
 import { listOwn, readOwn } from './own.ts';
-import { sendFix } from './requests.ts';
+import { cancelRequest, sendFix } from './requests.ts';
 import { type After, listWaiting, OTHERS_MAX, readForReview, WAITING_PER_PAGE } from './review.ts';
 
 // 管理者が、申請と記録を見る（DK-0135）。共有のデータは、試験の実行環境の D1（手元の入れ物）。
@@ -101,7 +101,7 @@ test('一覧：送られた古い順（同じ時刻なら、番号の順）に�
   expect([first.waiting.map(({ id }) => id), first.total]).toStrictEqual([order.slice(0, WAITING_PER_PAGE), WAITING_PER_PAGE + 1]);
   const last = first.waiting.at(-1);
   expect(first.next).toBe(`${last?.askedAt}:${last?.id}`);
-  const rest = await list({ askedAt: last?.askedAt ?? 0, id: last?.id ?? '' });
+  const rest = await list({ at: last?.askedAt ?? 0, id: last?.id ?? '' });
   expect([rest.waiting.map(({ id }) => id), rest.total, rest.next]).toStrictEqual([order.slice(WAITING_PER_PAGE), WAITING_PER_PAGE + 1, null]);
   // ちょうど1回分なら、続きは無い。
   await declineRequest(db, BY, { id: order[0] ?? '', revision: 1 }, 'video', NOW);
@@ -150,26 +150,30 @@ test('1件の全部：申請だけ・記録だけ・記録と、それを直す�
   const route = routeLike();
   const id = await sent(db, me, contentLike({ route }));
   const owner = { accountId: 'acc-1', runner: (await listOwn(db, me, NOW)).runner };
-  expect(await one(id)).toStrictEqual({ ...(await readOwn(db, me, id)), owner, sameVideo: [], outdated: false });
+  expect(await one(id)).toStrictEqual({ ...(await readOwn(db, me, id)), owner, sameVideo: [], outdated: false, nameOutdated: false });
   expect((await one(id))?.request?.route).toStrictEqual(route);
   await approve(db, id, 1);
-  expect(await one(id)).toStrictEqual({ ...(await readOwn(db, me, id)), owner, sameVideo: [], outdated: false });
+  expect(await one(id)).toStrictEqual({ ...(await readOwn(db, me, id)), owner, sameVideo: [], outdated: false, nameOutdated: false });
   await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion: '9.9', video: 'video000001' }), NOW);
   const theirs = await sent(db, other, contentLike({ video: 'video000001' }));
   const before = await everything(db);
   const both = await one(id);
   expect(await everything(db)).toBe(before);
-  expect(both).toStrictEqual({ ...(await readOwn(db, me, id)), owner, sameVideo: [{ kind: 'request', id: theirs }], outdated: false });
+  expect(both).toStrictEqual({ ...(await readOwn(db, me, id)), owner, sameVideo: [{ kind: 'request', id: theirs }], outdated: false, nameOutdated: false });
   expect([both?.record?.content.gameVersion, both?.request?.content.gameVersion]).toStrictEqual(['6.2', '9.9']);
   expect(await one('000000000000')).toBeNull();
   // アカウントの無い走者の記録。
   await db.prepare(`DELETE FROM record_requests`).run();
   await db.prepare(`UPDATE runners SET account_id = NULL WHERE account_id = 'acc-1'`).run();
+  const alone = { accountId: null, runner: owner.runner };
   // 自分自身は、同じ動画の、ほかの記録に入らない。
-  expect(await one(id)).toMatchObject({ owner: null, sameVideo: [] });
+  expect(await one(id)).toMatchObject({ owner: alone, sameVideo: [] });
   const twin = await sent(db, other);
-  expect(await one(id)).toMatchObject({ owner: null, sameVideo: [{ kind: 'request', id: twin }] });
+  expect(await one(id)).toMatchObject({ owner: alone, sameVideo: [{ kind: 'request', id: twin }] });
   await approve(db, twin, 1);
+  expect(await one(id)).toMatchObject({ owner: alone, sameVideo: [{ kind: 'record', id: twin }] });
+  // だれにもつながらない記録。
+  await db.prepare(`DELETE FROM record_runners WHERE record_id = ?`).bind(id).run();
   expect(await one(id)).toMatchObject({ owner: null, sameVideo: [{ kind: 'record', id: twin }] });
 });
 
@@ -188,4 +192,26 @@ test('隠れている記録が、直した記録より前の中身のとき、�
   expect(error.mock.calls.map((call) => call[0] as string)).toStrictEqual(['cut log failed']);
   await db.prepare(`UPDATE records SET hidden_at = NULL`).run();
   expect((await readForReview({}, db, BY, id))?.outdated).toBe(false);
+  // 直す申請があって、切ったものの記録を読むときも、見えている記録は、そうならない。
+  await sendFix(db, me, freshKey(), { id, revision: 2 }, contentLike({ gameVersion: '9.8' }), NOW + 3);
+  expect(await one(id)).toMatchObject({ request: { id }, outdated: false, nameOutdated: false });
+});
+
+test('出した人の名前が、直した記録より前のもののとき、隠れている記録と、申請では、そうと分かる。見えている記録だけなら、見に行かない', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const runner = (await listOwn(db, me, NOW)).runner?.id ?? '';
+  const [id, waits, theirs] = [await published(db, me), await sent(db, me, contentLike({ video: 'video000001' })), await sent(db, other, contentLike({ video: 'video000002' }))];
+  const seen = async (env_ = env as Parameters<typeof readForReview>[0]) => Promise.all([id, waits, theirs].map(async (which) => (await readForReview(env_, db, BY, which))?.nameOutdated));
+  expect(await seen()).toStrictEqual([false, false, false]);
+  await mustNote(env, [{ kind: 'runner-name', id: runner, at: NOW + 3, until: null }]);
+  expect(await seen()).toStrictEqual([false, true, false]);
+  await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion: '9.9' }), NOW);
+  expect(await one(id)).toMatchObject({ outdated: false, nameOutdated: true });
+  await cancelRequest(db, me, id);
+  await hideRecord(env, db, BY, id, NOW + 4);
+  expect(await seen()).toStrictEqual([true, true, false]);
+  expect(await seen({})).toStrictEqual([null, null, null]);
+  expect(error).toHaveBeenCalledTimes(3);
+  await db.prepare(`UPDATE runners SET renamed_at = ? WHERE id = ?`).bind(NOW + 3, runner).run();
+  expect(await seen()).toStrictEqual([false, false, false]);
 });

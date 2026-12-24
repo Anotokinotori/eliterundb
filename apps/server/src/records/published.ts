@@ -51,7 +51,7 @@ export async function addParts(db: SharedDb, account: Insider, record: { readonl
   if (row.revision !== record.revision || row.open === 0) return CHANGED;
   const change = recordChange(contentOf(row), content);
   if (change.kind !== 'scope' || change.removed.length > 0 || (change.added.includes('splits') && content.measuredBy === null)) return 'not-added';
-  if (row.some_left === 0) return { refused: 'full' };
+  if (row.some_left === 0) return { refused: 'today' };
   if (row.free === 0) return { refused: 'route' };
   const published = text === null ? [] : ADD_ROUTE.map((sql) => db.prepare(sql).bind(text, self, now, record.id, record.revision, today));
   const results = await db.batch([

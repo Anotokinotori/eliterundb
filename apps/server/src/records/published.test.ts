@@ -88,7 +88,7 @@ describe('4項目を足す', () => {
       expect(await narrowRecord(env, db, me, id, ['tsurumi'], NOW)).toStrictEqual({ narrowed: { revision: revision + 2 } });
       revision += 2;
     }
-    await unchanged(add, { refused: 'full' });
+    await unchanged(add, { refused: 'today' });
     const theirs = await published(db, other, bareLike());
     expect(await addParts(db, other, { id: theirs, revision: 1 }, bareLike({ tsurumi }), NOW)).toHaveProperty('added');
     expect(await add(NOW + DAY_MS)).toHaveProperty('added');
@@ -111,7 +111,7 @@ describe('4項目を足す', () => {
     expect(first).toStrictEqual({ added: { revision: 2 } });
     expect((await readOwn(db, me, ids[1] ?? ''))?.record?.revision).toBe(1);
     expect((await db.prepare(`SELECT id FROM public_route_versions`).all()).results).toStrictEqual([{ id: routeLike().version.id }]);
-    await unchanged(() => addParts(db, me, { id: ids[1] ?? '', revision: 1 }, bareLike({ video: 'video000001', tsurumi }), NOW), { refused: 'full' });
+    await unchanged(() => addParts(db, me, { id: ids[1] ?? '', revision: 1 }, bareLike({ video: 'video000001', tsurumi }), NOW), { refused: 'today' });
   });
 
   test('同時に2つ来ても、効くのは1つで、1回と数える。読んでから書くまでに変わっていれば、何も変えない', async () => {

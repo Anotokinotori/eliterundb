@@ -50,6 +50,7 @@ function settled(taken: Readonly<Record<string, readonly string[]>>, log = true)
     withdrawals: rows('withdrawals').map((row) => (row['erasing_at'] === null ? { ...row, due_at: Math.max(Number(row['due_at']), AT + WITHDRAW_WAIT_MS) } : row)),
     admin_log: [...rows('admin_log').map((row) => grown(row, 'subject')), ...(log ? [restored] : [])],
     records: rows('records').map((row) => grown(grown(row, 'returned_at'), 'shown_at')),
+    runners: rows('runners').map((row) => ['sent_on', 'renamed_at', 'named_on', 'named'].reduce(grown, row)),
   };
   return { ...Object.fromEntries(Object.entries(taken).map(([name, all]) => [name, [...all]])), ...Object.fromEntries(Object.entries(changed).map(([name, all]) => [name, all.map((row) => JSON.stringify(row)).sort()])) };
 }
@@ -124,13 +125,14 @@ const FULL: Readonly<Record<string, readonly Row[]>> = {
     { id: 2, decided_at: 2, kinds: '{"493":{"name":"名前","class":null,"proposed":"normal"}}' },
   ],
   runners: [
-    { id: 'r1', account_id: 'a1', ja: '名前', romaji: 'Name', made_at: 1, added_on: '2026-12-24', added: 3 },
-    { id: 'r2', account_id: null, ja: 'x', romaji: 'x', made_at: 1, added_on: null, added: 0 },
+    { id: 'r1', account_id: 'a1', ja: '名前', romaji: 'Name', made_at: 1, added_on: '2026-12-24', added: 3, sent_on: '2026-12-25', renamed_at: 4, named_on: '2026-12-26', named: 2 },
+    { id: 'r2', account_id: null, ja: 'x', romaji: 'x', made_at: 1, added_on: null, added: 0, sent_on: null, renamed_at: null, named_on: null, named: null },
   ],
   records: [
     { id: 'c1', core: '{"a":"\\n"}', extras: '{}', description: 'a\nb', link: 'https://example.com', board: 'solo', total_ms: 1, video: 'v', route_version: 'rv', hidden_at: 1, dropped_at: 2, due_at: 3, erasing_at: 4, narrowed_at: 5, revision: 6, published_at: 7, changed_at: 8, returned_at: 9, shown_at: 10 },
     { id: 'c2', core: '{}', extras: '{}', description: null, link: null, board: null, total_ms: 1, video: null, route_version: null, hidden_at: null, dropped_at: null, due_at: null, erasing_at: null, narrowed_at: null, revision: 1, published_at: 7, changed_at: 8, returned_at: null, shown_at: null },
   ],
+  daily_limit: [{ one: 1, since: 5 }],
   record_runners: [{ record_id: 'c1', seat: 0, runner_id: 'r1' }, { record_id: 'c2', seat: 0, runner_id: 'r2' }],
   record_requests: [
     { id: 'c1', fixes: 'c1', account_id: 'a1', sent_key: 'k1', core: '{}', extras: '{}', description: 'x', link: 'y', board: 'b', total_ms: 1, video: 'v', route_version: 'rv', route: '{}', bytes: 9, revision: 1, asked_at: 1, declined_at: 2, declined_for: 'video' },
@@ -197,7 +199,7 @@ describe('写しだけから、もとのとおりに組み直せる', () => {
     await migrate(db);
     const made = await shape();
     const RECORDS = { runners: 9, records: 9, record_runners: 9, record_requests: 9, public_route_ids: 9, public_routes: 9, public_route_versions: 9 };
-    const LATER = { ...RECORDS, applications: 2, admin_checks: 3, invitations: 3, suspensions: 4, admin_log: 4, withdrawals: 5, pulse: 6, catalog_entries: 7, catalog_state: 7, enemy_kind_sets: 8 } as Readonly<Record<string, number>>;
+    const LATER = { ...RECORDS, applications: 2, admin_checks: 3, invitations: 3, suspensions: 4, admin_log: 4, withdrawals: 5, pulse: 6, catalog_entries: 7, catalog_state: 7, enemy_kind_sets: 8, daily_limit: 13 } as Readonly<Record<string, number>>;
     for (let version = 1; version <= MIGRATIONS.length; version++) {
       await emptyShared(db);
       await migrate(db, MIGRATIONS.slice(0, version));

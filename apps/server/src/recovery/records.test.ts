@@ -4,13 +4,15 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vi
 import { requestWithdrawal, WITHDRAW_WAIT_MS } from '../account/withdrawal.ts';
 import { QUIET_WATCH } from '../catalog/fake-source.ts';
 import type { Insider } from '../login/admit.ts';
-import { approve, bareLike, BY, contentLike, forgetRecords, freshKey, NOW, personOf, published, racing, routeLike, runnerPerson, sent, VIDEO } from '../records/fake-records.ts';
+import { approve, bareLike, BY, contentLike, forgetRecords, freshKey, named, nameLike, NOW, personOf, published, racing, routeLike, runnerPerson, sent, VIDEO } from '../records/fake-records.ts';
 import { eraseRecord, fixRecord, hideRecord, showRecord } from '../records/moderate.ts';
 import { nameRunner } from '../records/names.ts';
 import { listOwn, readOwn } from '../records/own.ts';
+import { dailyLimit, setDailyLimit } from '../records/daily.ts';
 import { addParts, DROP_WAIT_MS, dropRecord, narrowRecord, returnRecord } from '../records/published.ts';
 import { cancelRequest, resend, type SentContent, sendFix, sendRecord } from '../records/requests.ts';
 import { readForReview } from '../records/review.ts';
+import { hideRecordsOf, listRecordsOf, renameRunner } from '../records/runners.ts';
 import { shownRecord, shownRoute, shownRunner } from '../records/shown.ts';
 import { runScheduled } from '../scheduled.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
@@ -278,6 +280,127 @@ describe('管理者の操作（DK-0135）を、前の時点へ戻す', () => {
   });
 });
 
+describe('走者1人への、管理者の操作（DK-0146・DK-0147）を、前の時点へ戻す', () => {
+  const runnerId = async (account: Insider) => (await listOwn(db, account, NOW)).runner?.id ?? '';
+  const names = async (id: string) => (await shownRecord(db, id))?.runners.map(({ name }) => name) ?? null;
+  const correct = async (at: number, seen = 'Me', name = 'Fixed') => expect(await renameRunner(env, db, BY, { id: await runnerId(me), seen: nameLike(seen), name: nameLike(name) }, at)).toHaveProperty('renamed');
+  const outdated = async () => {
+    const answer = await listRecordsOf(env, db, BY, { id: await runnerId(me), state: 'hidden', after: null });
+    return 'refused' in answer ? answer : answer.nameOutdated;
+  };
+  const again = async (at: number) => changedIn((await reapplyCuts(HALTED, BY, false, at)) as Applied);
+
+  test('まとめて隠した：隠す前へ戻しても、どれも見えない。そのあとで見せた1件と、あとで掲載した記録（申請に戻る）には、効かない', async () => {
+    const [one, two] = [await published(db, me), await published(db, me, contentLike({ video: 'aaaaaaaaaaa' }))];
+    const theirs = await published(db, other);
+    let later = '';
+    const applied = await backAfter(async () => {
+      expect(await hideRecordsOf(env, db, BY, await runnerId(me), LATER)).toStrictEqual({ hidden: 2 });
+      await show(two, LATER + 1);
+      later = await sent(db, me, contentLike({ video: 'bbbbbbbbbbb' }));
+      expect(await approve(db, later, 1, LATER + 2)).toBe(true);
+    });
+    expect([changedIn(applied), applied.requests]).toStrictEqual([{ 'record-hide': 1 }, 1]);
+    expect(await Promise.all([one, two, theirs].map(async (id) => (await shownRecord(db, id)) !== null))).toStrictEqual([false, true, true]);
+    expect(await requests(me)).toStrictEqual([later]);
+    expect(await approve(db, later, (await requested(me, later))?.revision ?? 0, BACK + 1)).toBe(true);
+    expect(await again(BACK + 2)).toStrictEqual({});
+    expect(await contentOf(later)).not.toBeNull();
+  });
+
+  test('名前を直した：直す前へ戻しても、支度の写しがあれば、直した名前で出る（隠れない）。そのあとに本人が変えていれば、その名前', async () => {
+    const id = await published(db, me);
+    const work = async () => {
+      await correct(LATER);
+      await named(db, me, nameLike('Mine'), LATER + 1);
+    };
+    expect(changedIn(await backAfter(() => correct(LATER)))).toStrictEqual({});
+    expect(await names(id)).toStrictEqual([nameLike('Fixed')]);
+    expect(await again(BACK + 1)).toStrictEqual({});
+    await forgetCuts();
+    await forgetBackups();
+    await db.prepare(`DELETE FROM pulse`).run();
+    await db.prepare(`UPDATE runners SET ja = ?, romaji = ?, renamed_at = NULL WHERE account_id = 'acc-me'`).bind(nameLike('Me').ja, 'Me').run();
+    expect(changedIn(await backAfter(work))).toStrictEqual({});
+    expect(await names(id)).toStrictEqual([nameLike('Mine')]);
+  });
+
+  // 直す前の写しから足し直すとき・写しが無いまま進めるとき。
+  test.each([['直す前の写し', false], ['写しが無い', true]])('名前を直した：%sなら、その人の記録が、全部隠れて、名前が古いと分かる。直して、1件ずつ見せると、当て直しても、見えたまま', async (_name, anyway) => {
+    const [one, two] = [await published(db, me), await published(db, me, contentLike({ video: 'aaaaaaaaaaa' }))];
+    const theirs = await published(db, other);
+    // ほかの人の記録に、つながっているときも、隠れる。
+    const joined = await published(db, other, contentLike({ video: 'bbbbbbbbbbb' }));
+    await db.prepare(`INSERT INTO record_runners VALUES (?, 1, ?)`).bind(joined, await runnerId(me)).run();
+    const work = async () => {
+      if (!anyway) expect(await takeNow(OPEN, BY, LATER)).toMatchObject({ takenAt: LATER });
+      await correct(LATER + 1);
+    };
+    const applied = await backAfter(work, { prepared: false, anyway });
+    expect(changedIn(applied)).toStrictEqual({ 'runner-name': 3 });
+    expect(applied.returned === null).toBe(anyway);
+    for (const id of [one, two, joined]) expect(await shownRecord(db, id)).toBeNull();
+    expect(await contentOf(theirs)).not.toBeNull();
+    expect(await outdated()).toBe(true);
+    // 当て直すたびに、同じ姿。
+    expect(await again(BACK + 1)).toStrictEqual({});
+    await correct(BACK + 2);
+    expect(await outdated()).toBe(false);
+    await show(one, BACK + 3);
+    expect(await names(one)).toStrictEqual([nameLike('Fixed')]);
+    expect(await again(BACK + 4)).toStrictEqual({});
+    expect([await names(one), await shownRecord(db, two)]).toStrictEqual([[nameLike('Fixed')], null]);
+  });
+
+  test('直した時刻より後に、掲載した・見せた記録は、名前の行が古いままでも、隠さない。ちょうど同じ時刻に掲載したものは、隠す', async () => {
+    const ids = await Promise.all(['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc', 'ddddddddddd'].map((video) => published(db, me, contentLike({ video }))));
+    const [before = '', same = '', after = '', reshown = ''] = ids;
+    await db.prepare(`UPDATE records SET published_at = ?1 WHERE id = ?2`).bind(LATER, same).run();
+    await db.prepare(`UPDATE records SET published_at = ?1 WHERE id = ?2`).bind(LATER + 1, after).run();
+    await db.prepare(`UPDATE records SET shown_at = ?1 WHERE id = ?2`).bind(LATER + 1, reshown).run();
+    await mustNote(env, [cut('runner-name', await runnerId(me), LATER), cut('runner-name', '000000000000', LATER)]);
+    expect(await again(BACK)).toStrictEqual({ 'runner-name': 2 });
+    expect(await Promise.all([before, same, after, reshown].map(async (id) => (await shownRecord(db, id)) === null))).toStrictEqual([true, true, false, false]);
+    expect(await rows(`SELECT DISTINCT hidden_at FROM records WHERE hidden_at IS NOT NULL`)).toStrictEqual([{ hidden_at: LATER }]);
+  });
+
+  test('直したことを、記録に書けていなくても、時刻で動く処理が入れ直したあとなら、戻しても、前の名前では出ない', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const id = await published(db, me);
+    const work = async () => {
+      expect(await renameRunner(watchedCuts(env.CUTS, { note: 'fails' }), db, BY, { id: await runnerId(me), seen: nameLike('Me'), name: nameLike('Fixed') }, LATER)).toHaveProperty('renamed');
+      expect(await listCuts(env)).toStrictEqual([]);
+      await runScheduled(OPEN, LATER + 1);
+      expect(await listCuts(env)).toStrictEqual([cut('runner-name', await runnerId(me), LATER)]);
+      await forgetBackups();
+    };
+    expect(changedIn(await backAfter(work, { prepared: false, anyway: true }))).toStrictEqual({ 'runner-name': 1 });
+    expect(await shownRecord(db, id)).toBeNull();
+  });
+});
+
+describe('1日の数と、1日1投稿の切り替え（DK-0148・DK-0149）を、前の時点へ戻す', () => {
+  test('切り替えは、戻した先の姿に戻る。その日に申請した・名前を変えた回数は、支度の写しから、足し直す', async () => {
+    await setDailyLimit(db, BY, true, NOW);
+    await backAfter(async () => {
+      await sent(db, me);
+      for (const name of ['A', 'B']) await named(db, me, nameLike(name));
+      await setDailyLimit(db, BY, false, LATER);
+    });
+    expect(await dailyLimit(db, BY)).toStrictEqual({ since: NOW });
+    expect(await rows(`SELECT sent_on, named_on, named FROM runners WHERE account_id = 'acc-me'`)).toStrictEqual([{ sent_on: '2027-01-15', named_on: '2027-01-15', named: 2 }]);
+    expect(await sendRecord(db, me, freshKey(), contentLike({ video: 'aaaaaaaaaaa' }), NOW)).toStrictEqual({ refused: 'today' });
+    for (const name of ['C', 'D', 'E']) await named(db, me, nameLike(name));
+    expect(await nameRunner(db, me, nameLike('F'), NOW)).toStrictEqual({ refused: 'today' });
+  });
+
+  test('効かせる前へ戻すと、外れている（管理者が、もう1度、効かせる）', async () => {
+    await backAfter(() => setDailyLimit(db, BY, true, LATER));
+    expect(await dailyLimit(db, BY)).toStrictEqual({ since: null });
+    expect(await setDailyLimit(db, BY, true, BACK + 1)).toStrictEqual({ since: BACK + 1 });
+  });
+});
+
 describe('戻す前の写しから、足し直すもの', () => {
   test('申請：取り消したものは、戻らず、承認できない。出し直したものは、出し直したあとの中身。待っていたものは、そのまま。断ったものは、残らない', async () => {
     const [waits, cancelled, resent, declined] = [await sent(db, me), await sent(db, me, contentLike({ video: 'aaaaaaaaaaa' })), await sent(db, me, contentLike({ video: 'bbbbbbbbbbb' })), await sent(db, other)];
@@ -363,25 +486,25 @@ describe('戻す前の写しから、足し直すもの', () => {
   test('名前：変える前の時点に戻しても、変えたあとの名前が出る。番号は、同じ。はじめて名前を決めた人も、同じ番号で戻る', async () => {
     const id = await published(db, me);
     const newcomer = await personOf(db, 'acc-late', 'discord-late');
-    let named = '';
+    let late = '';
     await backAfter(async () => {
-      await nameRunner(db, me, { ja: '新しい名', romaji: 'Newer' } as Parameters<typeof nameRunner>[2], LATER);
-      named = (await nameRunner(db, newcomer, { ja: 'あと', romaji: 'Late' } as Parameters<typeof nameRunner>[2], LATER)).id;
+      await named(db, me, nameLike('Newer', '新しい名'), LATER);
+      late = (await named(db, newcomer, nameLike('Late', 'あと'), LATER)).id;
     });
     expect((await shownRecord(db, id))?.runners.map(({ name }) => name)).toStrictEqual([{ ja: '新しい名', romaji: 'Newer' }]);
-    expect((await listOwn(db, newcomer, NOW)).runner).toStrictEqual({ id: named, name: { ja: 'あと', romaji: 'Late' } });
+    expect((await listOwn(db, newcomer, NOW)).runner).toStrictEqual({ id: late, name: { ja: 'あと', romaji: 'Late' } });
   });
 
   test('当て直す前に、別の番号で名前を決めていた人は、その番号のまま。落ちずに、進む', async () => {
     const late = await personOf(db, 'acc-late', 'discord-late');
-    const name = { ja: 'あと', romaji: 'Late' } as Parameters<typeof nameRunner>[2];
+    const name = nameLike('Late', 'あと');
     await beat(OPEN, db, THEN, true);
     const then = await snapshot(db);
-    await nameRunner(db, late, name, LATER);
+    await named(db, late, name, LATER);
     await beat(OPEN, db, READY - 1, true);
     await prepareRollback(HALTED, BY, THEN, READY);
     await restore(db, then);
-    const { id } = await nameRunner(db, late, name, READY + 1);
+    const { id } = await named(db, late, name, READY + 1);
     expect(await reapplyCuts(HALTED, BY, false, BACK)).toMatchObject({ returned: 0 });
     expect((await listOwn(db, late, NOW)).runner?.id).toBe(id);
   });
@@ -413,7 +536,7 @@ describe('戻す前の写しから、足し直すもの', () => {
     const route = routeLike();
     await published(db, me, contentLike({ route }));
     const before = await rows(`SELECT * FROM public_route_ids ORDER BY id`);
-    await backAfter(() => nameRunner(db, me, { ja: '新しい名', romaji: 'Newer' } as Parameters<typeof nameRunner>[2], LATER));
+    await backAfter(() => named(db, me, nameLike('Newer', '新しい名'), LATER));
     expect(await rows(`SELECT * FROM public_route_ids ORDER BY id`)).toStrictEqual(before);
     expect(await sendRecord(db, me, freshKey(), contentLike({ route, video: 'video000001' }), BACK)).toHaveProperty('sent');
   });

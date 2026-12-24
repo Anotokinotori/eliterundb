@@ -397,7 +397,7 @@ describe('止める切り替え（DK-0065）', () => {
     expect(await (await call('/api/plain', {})).json()).toStrictEqual({ ran: true });
   });
 
-  test('止めても答える道（open を名乗る道）は、GET /api/health・GET /api/pictures の always と、maintenance の52（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
+  test('止めても答える道（open を名乗る道）は、GET /api/health・GET /api/pictures の always と、maintenance の57（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
     const declared = api.routes.flatMap((route) => {
       const found = entryOf(route.handler);
       return found === undefined ? [] : [{ route: `${route.method} ${route.path}`, open: found.open }];
@@ -452,6 +452,11 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/admin/records/hide maintenance',
       'POST /api/admin/records/show maintenance',
       'POST /api/admin/records/erase maintenance',
+      'GET /api/admin/records/daily maintenance',
+      'POST /api/admin/records/daily maintenance',
+      'GET /api/admin/runners/records maintenance',
+      'POST /api/admin/runners/hide maintenance',
+      'POST /api/admin/runners/name maintenance',
       'GET /api/admin/log maintenance',
       // 共有のデータを、前の時点に戻す道（DK-0083・DK-0091・DK-0092）。支度・当て直す・写しから戻すのは、サイトを止めているあいだだけ、使える。
       'POST /api/admin/recovery/look maintenance',
@@ -538,6 +543,11 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/admin/records/hide admin',
       'POST /api/admin/records/show admin',
       'POST /api/admin/records/erase admin',
+      'GET /api/admin/records/daily admin',
+      'POST /api/admin/records/daily admin',
+      'GET /api/admin/runners/records admin',
+      'POST /api/admin/runners/hide admin',
+      'POST /api/admin/runners/name admin',
       'GET /api/admin/log admin',
       // 共有のデータを、前の時点に戻す道（DK-0083・DK-0091・DK-0092）。写しの中身は、返さない。
       'POST /api/admin/recovery/look admin',
@@ -592,7 +602,7 @@ describe('止める切り替え（DK-0065）', () => {
       expect(found.who === 'admin' || found.who === 'admin-login', name).toBe(under);
       if (under) seen++;
     }
-    expect(seen).toBe(49);
+    expect(seen).toBe(54);
   });
 
   test('ほかのサイトから移ってくる、と名乗る道（from。DK-0071）は、Discord からの戻りの道だけ（足したら、ここで見える）', () => {

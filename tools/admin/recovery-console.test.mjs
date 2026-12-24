@@ -18,7 +18,7 @@ const NONE = { gone: [], goneTotal: 0, back: [], backTotal: 0 };
 const SAME = { takenAt: T, accounts: NONE, members: NONE, applications: NONE, invitations: NONE, suspensions: NONE, withdrawals: NONE, records: NONE, hidden: NONE, logGone: 0 };
 const backup = (takenAt, rest = {}) => ({ takenAt, version: 6, byHand: false, tables: [{ name: 'accounts', rows: 3 }, { name: 'schema_versions', rows: 6 }], whole: true, usable: true, discarded: false, ...rest });
 const LOOK = { halted: true, standing: 'level', pulseAt: T, restores: [], backups: [backup(T + HOUR), backup(T)], late: false, tables: [{ name: 'accounts', rows: 4 }, { name: 'admin_log', rows: 2 }, { name: 'later_table', rows: 9 }], differences: null };
-const CHANGED = { revoke: 1, suspend: 2, withdraw: 3, stay: 4, erase: 5, 'copy-erase': 0, 'record-drop': 6, 'record-return': 7, 'record-erase': 8, 'record-hide': 9, 'record-narrow': 10, 'record-fix': 11, 'runner-erase': 12 };
+const CHANGED = { revoke: 1, suspend: 2, withdraw: 3, stay: 4, erase: 5, 'copy-erase': 0, 'record-drop': 6, 'record-return': 7, 'record-erase': 8, 'record-hide': 9, 'record-narrow': 10, 'record-fix': 11, 'runner-erase': 12, 'runner-name': 13 };
 const settle = async () => {
   for (let turn = 0; turn < 30; turn++) await new Promise((done) => setImmediate(done));
 };
@@ -184,7 +184,7 @@ test('当て直す：聞いてから送り、変わった数と、入り直す�
   const plain = await run({ typed: ['3'], agreed: [true], answers: { apply: [{ applied }] } });
   assert.deepEqual(plain.admin(), [['recovery/apply', { anyway: false }]]);
   assert.ok(plain.seen.lines.includes('記録 9 件を、当て直しました。変わった数：入室の取り消し 1・利用の停止 2・退会の予約 3・退会の取り消し 4・消し始めた人 5'));
-  assert.ok(plain.seen.lines.includes('公開の記録の、変わった数：取り下げ 6・取り下げの取り消し 7・消した記録 8・隠した記録 9・範囲を狭めた記録 10・直す前の中身に戻ったので隠した記録 11・退会で消した名前 12'));
+  assert.ok(plain.seen.lines.includes('公開の記録の、変わった数：取り下げ 6・取り下げの取り消し 7・消した記録 8・隠した記録 9・範囲を狭めた記録 10・直す前の中身に戻ったので隠した記録 11・退会で消した名前 12・直す前の名前に戻ったので隠した記録 13'));
   assert.ok(plain.seen.lines.some((line) => line.includes('足し直しました：2 人')));
   assert.ok(plain.seen.lines.some((line) => line.startsWith('記録の申請を、入れ直しました：3 件')));
   assert.ok(plain.seen.lines.some((line) => line.startsWith('全員のログインが、切れました。')));
