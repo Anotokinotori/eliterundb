@@ -294,6 +294,15 @@ test('ワークフロー：はじめの1度が済む前の形か、済んだあ�
   if (!first) assert.notEqual(HOSTING_ACCOUNT, null);
 });
 
+test('ワークフロー：手で走らせるときの入力は、名前・形・はじめの値の、どれも決めたとおり（触らなければ、ふつうの週と同じ）', () => {
+  const [, block] = /^ {4}inputs:\n((?: {6,}\S.*\n)+)/m.exec(plain);
+  const inputs = block.split(/^(?= {6}\S)/m).map((one) => one.trimEnd().split('\n').map((line) => line.trim()).filter((line) => !line.startsWith('description: ')));
+  const flag = ['type: boolean', 'default: false'];
+  const names = ['type: string', "default: ''"];
+  const first = /^ {6}first:$/m.test(plain) ? [['first:', ...flag]] : [];
+  assert.deepEqual(inputs, [...first, ['republish:', ...flag], ['again_pictures:', ...names], ['again_mapdata:', ...names]]);
+});
+
 test('ワークフロー：毎週1度、自動で動く。自動の実行では、はじめて・載せ直す・取り直す、を付けない', () => {
   assert.deepEqual(plain.match(/cron: .*/g), ["cron: '23 21 * * 4'"]);
   assert.match(plain, /^on:\n {2}schedule:\n {4}- cron: .*\n {2}workflow_dispatch:$/m);
