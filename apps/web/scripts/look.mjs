@@ -21,6 +21,7 @@ import react from '@vitejs/plugin-react';
 import * as playwright from 'playwright';
 import { build, preview } from 'vite';
 import { fonts } from './fonts.ts';
+import { gameChecks } from './look-game.mjs';
 
 const WEB = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(WEB, '.look');
@@ -95,6 +96,11 @@ async function until(get, want) {
   return got;
 }
 
+/**
+ * 見本の「一覧から選ぶ」の、全部の品が並んだか（その節の無い画面では、いつも true）。一覧は、はじめに見える分だけを先に出し、残りを
+ * すぐあとに足す（節の高さが 3,000px ほど替わる）。足し終わる前に送ると、WebKit では、送った位置がずれる。
+ */
+const listed = () => [284, undefined].includes(document.querySelector('[data-part="一覧から選ぶ"]')?.querySelectorAll('[data-pick]').length);
 /** 画面を開き、中身と書体が出るまで待つ。止められた物・エラーを集める。 */
 async function open(browser, { width = 1440, height = 900, url = HOME, ...options } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, locale: 'ja-JP', ...options });
@@ -111,7 +117,10 @@ async function open(browser, { width = 1440, height = 900, url = HOME, ...option
     if (!r.url().startsWith('http://localhost:') && !r.url().startsWith('blob:')) page.troubles.push(`外への通信：${r.url()}`);
   });
   await page.goto(url);
-  if (url.startsWith(HOME)) await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
+  if (url.startsWith(HOME)) {
+    await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
+    await page.waitForFunction(listed);
+  }
   return page;
 }
 
@@ -175,29 +184,30 @@ async function changed(page, before, after) {
   await blank.close();
   return count;
 }
-/** 画面のその範囲に写っている、いちばん暗い色と、いちばん明るい色の、明るさ（WCAG の相対輝度）。byRow なら、横の段ごと。 */
-async function shades(page, clip, byRow = false) {
+/** 画面のその範囲の、点ごとの明るさ（WCAG の相対輝度）。横の段ごとに並べる。 */
+async function lights(page, clip) {
   const troubles = page.troubles.length;
   const file = await page.screenshot({ clip });
   await page.waitForTimeout(50);
   page.troubles.length = troubles; // 撮る道具が差し込むスタイルを、WebKit では、ヘッダーが止める。部品のものではない
   const blank = await page.context().newPage();
-  const rows = await blank.evaluate(async ([data, split]) => {
+  const rows = await blank.evaluate(async (data) => {
     const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))]));
     const draw = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height }).getContext('2d');
     draw.drawImage(image, 0, 0);
     const { data: dots } = draw.getImageData(0, 0, image.width, image.height);
     const line = (v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
-    const all = Array.from({ length: split ? image.height : 1 }, () => [1, 0]);
-    for (let i = 0; i < dots.length; i += 4) {
-      const light = 0.2126 * line(dots[i]) + 0.7152 * line(dots[i + 1]) + 0.0722 * line(dots[i + 2]);
-      const row = all[split ? Math.floor(i / 4 / image.width) : 0];
-      [row[0], row[1]] = [Math.min(row[0], light), Math.max(row[1], light)];
-    }
-    return all;
-  }, [file.toString('base64'), byRow]);
+    const light = (i) => 0.2126 * line(dots[i]) + 0.7152 * line(dots[i + 1]) + 0.0722 * line(dots[i + 2]);
+    return Array.from({ length: image.height }, (_, y) => Array.from({ length: image.width }, (_, x) => light((y * image.width + x) * 4)));
+  }, file.toString('base64'));
   await blank.close();
-  return byRow ? rows : rows[0];
+  return rows;
+}
+/** その範囲に写っている、いちばん暗い色と、いちばん明るい色の、明るさ。byRow なら、横の段ごと。 */
+async function shades(page, clip, byRow = false) {
+  const ends = (dots) => dots.reduce(([dark, bright], light) => [Math.min(dark, light), Math.max(bright, light)], [1, 0]);
+  const rows = (await lights(page, clip)).map(ends);
+  return byRow ? rows : ends(rows.flat());
 }
 const openAt = (name) => `${HOME}?open=${name}`;
 /** 見本の入れ物が、閉じると知らせた回数。 */
@@ -1848,15 +1858,18 @@ const CHECKS = {
       for (const [name, open] of [['浮く板', first.locator('button[aria-haspopup=dialog]')], ['右から出る入れ物', first.getByRole('button', { name: '入れ物で1つ' })]]) for (const key of ['Space', 'Enter']) {
         // 2度めは、閉じる途中に押す。閉じる動きは、長くしておく。それでも、PC が重くてコマが空くと、動きが始まる前に面が外れて、
         // 2度めが、開いたボタンに届くことがある（また開く）。そのときは、2度めを押さずに、開くところからやり直す。
+        // 閉じる途中かは、面そのものの移りで見る。長さの値を替えると、終わっていた動き（中身やタブの面の、出る動き）も、また動いていることになる。
+        // やり直しの前には、値を戻す（戻さないと、その動きが終わるまで、20 秒ずつ待つ）。
         let began = '';
         for (let i = 0; i < 5 && began !== '閉じる途中'; i++) {
+          await page.evaluate(() => document.documentElement.style.removeProperty('--transition-duration-exit'));
           await open.click();
           await box.waitFor();
           await still(page);
           await list.getByRole('option').nth(2).focus();
           await page.evaluate(() => { document.documentElement.dataset.picks = '0'; document.documentElement.style.setProperty('--transition-duration-exit', '20s'); });
           await page.keyboard.press(key);
-          const seen = await page.waitForFunction(() => { const at = document.querySelector('[role=dialog]'); return at === null ? '外れた' : at.matches('[data-closed]') && at.getAnimations({ subtree: true }).some((a) => a.playState === 'running') && '閉じる途中'; });
+          const seen = await page.waitForFunction(() => { const at = document.querySelector('[role=dialog]'); return at === null ? '外れた' : at.matches('[data-closed]') && at.getAnimations().some((a) => a.transitionProperty && a.playState === 'running') && '閉じる途中'; });
           began = await seen.jsonValue();
         }
         const closing = await page.evaluate(() => document.activeElement.closest('[role=dialog][data-closed]') !== null); // 焦点は、まだ中にある（ここで外に出ていると、下の1回は、守りを見ていない）
@@ -2238,7 +2251,10 @@ const CHECKS = {
 
   async '書体が届かないとき'(browser) {
     // 切れ目の無い長い語は、どこで折れるかが書体で変わるので、数えない。表の行は、数字の書体との混ざり方の端数で、1行に 1px まで変わる。
-    const parts = async (page) => page.evaluate(() => [...document.querySelectorAll('[data-part]:not([data-part="切れ目の無い長い語"])')].map((el) => ({ high: Math.round(el.getBoundingClientRect().height), rows: el.querySelectorAll('tbody tr').length })));
+    const parts = async (page) => {
+      await page.waitForFunction(listed);
+      return page.evaluate(() => [...document.querySelectorAll('[data-part]:not([data-part="切れ目の無い長い語"])')].map((el) => ({ high: Math.round(el.getBoundingClientRect().height), rows: el.querySelectorAll('tbody tr').length })));
+    };
     // 数字の幅（英字は、2割ほど広い）。代わりの書体の幅が合っていないと、書体が届いたときに、並びが動く。
     const widths = async (page) => part(page, '字').evaluate((el) => [...el.querySelectorAll('.voice-figure, .voice-data')].filter((n) => /^[\d:,.+-]+$/.test(n.textContent)).map((n) => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect().width; }));
     // かなと漢字の幅。かなを細く組む書体が代わりに出ると、書体が届いたときに、折り返しが変わる。
@@ -2268,6 +2284,8 @@ const CHECKS = {
     const off = (await widths(page)).map((w, i) => Math.round((w / wide[i] - 1) * 100));
     same(`代わりの書体の、数字の幅が、1割より多くは違わない（${off.join('・')}%）`, Math.max(...off.map(Math.abs)) <= 10);
   },
+
+  ...gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, lights, engine: () => engine, HOME, WIDTHS }),
 };
 
 async function shoot(browser) {
@@ -2275,6 +2293,13 @@ async function shoot(browser) {
     const height = width < 720 ? 844 : 900;
     const page = await open(browser, { width, height });
     await page.screenshot({ path: join(OUT, `parts-${width}-${engine}.png`), fullPage: true, animations: 'disabled' });
+    for (const [name, query] of [['game', '?game'], ['game-halt', '?game&pictures=halt']]) {
+      const parts = await open(browser, { width, height, url: HOME + query });
+      // 選ぶ格子が、とても長い。Firefox は、32767px より高い絵を撮れないので、節ごとに撮る。
+      const all = parts.locator('[data-part]');
+      for (let i = 0; i < await all.count(); i++) await all.nth(i).screenshot({ path: join(OUT, `${name}-${i + 1}-${width}-${engine}.png`), animations: 'disabled' });
+      await parts.context().close();
+    }
     for (const name of ['prep', 'detail', 'form', 'detail&layer', 'intro', 'stopped', 'confirm']) {
       const sheet = await open(browser, { width, height, url: openAt(name) });
       await sheet.getByRole('dialog').last().waitFor();
@@ -2314,11 +2339,12 @@ async function run(name) {
   engine = name;
   const browser = await playwright[name].launch();
   for (const [title, check] of Object.entries(CHECKS).filter(([n]) => n.includes(only))) {
-    await check(browser).catch((e) => failures.push(`${engine}：${title}：${String(e.message).split('\n')[0]}（${/look\.mjs:\d+/.exec(e.stack)?.[0] ?? '行は分からない'}）`));
+    await check(browser).catch((e) => failures.push(`${engine}：${title}：${String(e.message).split('\n')[0]}（${/look[-\w]*\.mjs:\d+/.exec(e.stack)?.[0] ?? '行は分からない'}）`));
     // 開いた画面を残すと、見本の動きが裏で回り続け、メモリも、たまっていく（WebKit で 6GB を越えた）。
     await Promise.all(browser.contexts().map((context) => context.close()));
   }
-  if (!only) await shoot(browser);
+  // 撮る所で止まっても、確かめの結果は残す（PC のメモリが足りないと、画面が開かないことがある）。
+  if (!only) await shoot(browser).catch((e) => failures.push(`${engine}：撮る：${String(e.message).split('\n')[0]}`));
   await browser.close();
 }
 

@@ -1,0 +1,25 @@
+/* キャラを選ぶ所の、絞る札（DK-0131）。 */
+@layer components {
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+  }
+  .elements {
+    gap: 6px;
+  }
+  /* 元素の札は、その色の面。選ぶと、太い枠と印が付く。 */
+  .element > button {
+    width: 44px;
+    padding-inline: 0;
+    border-color: transparent;
+    background-color: var(--hue);
+  }
+  .element > button[aria-pressed='true'] {
+    padding-inline: 0;
+    border-color: var(--color-ink);
+    background-image: none;
+    outline: 1px solid var(--color-ink);
+  }
+}

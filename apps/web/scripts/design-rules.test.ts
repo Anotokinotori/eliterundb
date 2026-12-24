@@ -173,4 +173,22 @@ describe('画面', () => {
     expect(await check('src/home/page.tsx', dialog + icons)).toHaveLength(2);
     expect(await check('src/home/page.tsx', "import '@fontsource/rakkas/latin-400.css';")).toHaveLength(1);
   });
+
+  test('部品は、決まった向きにだけ読む。型だけなら、読んでよい', async () => {
+    const game = "import { Plate } from '../game/plate.tsx';";
+    const store = "import { openStore } from '../store/open.ts';";
+    expect(await check('src/ui/chip.tsx', game + store)).toHaveLength(2);
+    expect(await check('src/game/plate.tsx', store)).toHaveLength(1);
+    expect(await check('src/ui/chip.tsx', "const late = () => import('../game/plate.tsx');\nconst next = import(\n  `../sync/maps.ts`\n);")).toHaveLength(2);
+    expect(await check('src/ui/chip.tsx', "import '../store/x.ts';\nimport './chip.module.css';")).toHaveLength(1);
+    // 道の書き方・読み方が違っても、見つける。
+    for (const what of ['./../store/open.ts', '../../src/store/open.ts', '/src/store/open.ts', '../store']) expect(await check('src/ui/chip.tsx', `import { openStore } from '${what}';`), what).toHaveLength(1);
+    for (const read of ["new URL('../sync/worker.ts', import.meta.url)", "import.meta.glob('../store/*.ts')", "import.meta.glob<string>(['../api/*.ts'])"]) expect(await check('src/ui/chip.tsx', `const late = ${read};`), read).toHaveLength(1);
+    expect(await check('src/ui/chip.tsx', `export type Way = 'in' | 'out'\n${store}`)).toHaveLength(1);
+    expect(await check('src/ui/chip.tsx', `export type Way = string\n${store}`)).toHaveLength(1);
+    expect(await check('src/ui/chip.tsx', "import { api } from 'store/x';\nimport { Chip } from './../ui/chip.tsx';\nconst at = new URL('/api/session', location.origin);")).toEqual([]);
+    expect(await check('src/game/plate.tsx', "import type { PicturesShown } from '../sync/pictures.ts';import { Chip } from '../ui/chip.tsx';")).toEqual([]);
+    expect(await check('src/ui/chip.tsx', "export type { Tone } from '../game/tone.ts';\nconst late = () => import('./picker.tsx');")).toEqual([]);
+    expect(await check('src/home/page.tsx', game + store)).toEqual([]);
+  });
 });

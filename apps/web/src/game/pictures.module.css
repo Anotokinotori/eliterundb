@@ -1,0 +1,81 @@
+/* ゲームの物の、小さい絵（DK-0128）。 */
+@layer components {
+  .square {
+    position: relative;
+    display: block;
+    flex: none;
+    width: 100%;
+    aspect-ratio: 1;
+    overflow: hidden;
+    border-radius: var(--radius-in);
+    background-color: var(--hue);
+    color: var(--color-ink);
+  }
+  .round {
+    border-radius: var(--radius-full);
+  }
+  /* 武器と聖遺物。人の色と、取り違えない。 */
+  .thing {
+    background-color: var(--color-tint);
+  }
+  .square > .picture {
+    width: 100%;
+    height: 100%;
+    background-color: transparent;
+    color: inherit;
+  }
+  /* 聖遺物の絵は、枠の中で小さい（まわりが、どれも 15% ほど空いている）。 */
+  .artifact > .picture > img {
+    scale: 1.2;
+  }
+
+  /* 絵の代わりの字。枠の幅で、出す字の数を替える。端が隠れる所では、置く側が、左右を空ける（--before・--after）。 */
+  .letters {
+    position: absolute;
+    inset: 0 var(--after, 0px) 0 var(--before, 0px);
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    container-type: size;
+    color: var(--color-ink);
+  }
+  .letters > span {
+    --room: 200cqi;
+    display: none;
+    /* 規格外：絵の代わりなので、枠の幅に合わせる。いちばん小さい字（note）より、小さくしない */
+    font-size: max(var(--text-note), min(var(--room) / var(--count), 62cqi, 62cqb));
+    line-height: var(--leading-solid);
+    white-space: nowrap;
+  }
+  .letters > .kanji {
+    font-weight: var(--font-weight-black);
+  }
+  .round .letters > span {
+    --room: 160cqi;
+  }
+  .letters > :nth-child(1) {
+    display: block;
+  }
+  @container (width >= 40px) {
+    .letters > :nth-child(1) {
+      display: none;
+    }
+    .letters > :nth-child(2) {
+      display: block;
+    }
+  }
+  @container (width >= 72px) {
+    .letters > :nth-child(2) {
+      display: none;
+    }
+    .letters > :nth-child(3) {
+      display: block;
+    }
+  }
+  /* 色をまとめて替える設定では、面の色が消えるので、枠で示す。 */
+  @media (forced-colors: active) {
+    .square {
+      border: 1px solid CanvasText;
+    }
+  }
+}

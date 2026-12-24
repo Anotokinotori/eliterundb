@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BigWord } from '../src/ui/big-word.tsx';
 import { BottomSheet } from '../src/ui/bottom-sheet.tsx';
 import { Button, buttonClass } from '../src/ui/button.tsx';
@@ -24,6 +24,7 @@ import three from './art/three.svg';
 import two from './art/two.svg';
 import { BoardSamples, SectionSamples, TableSamples, TimeSamples, WordSamples } from './lists.tsx';
 import { GuideSample, GuideSwap } from './guide.tsx';
+import { Part, useSettledFonts } from './part.tsx';
 import { PickerSamples } from './picker.tsx';
 import { PrepSheet } from './prep.tsx';
 import { EmptySamples, NoticeSamples, PendingSamples, StepSamples } from './states.tsx';
@@ -32,15 +33,6 @@ const ART = [one, two, three, four];
 /** 使い方の説明の下に敷く映像（?film のときだけ。?film=one なら、場面が1つの説明にする）。映像そのものは、撮る道具が、その場で作って返す。 */
 const ASKED = new URLSearchParams(location.search).get('film');
 const FILM = ASKED === null ? undefined : { src: '/sample/film.webm', stills: [one, two, three] };
-
-function Part({ name, children }: { name: string; children: ReactNode }) {
-  return (
-    <section aria-label={name} data-part={name} className="border-t border-rule py-6">
-      <h2 className="mb-4 text-ui font-black tracking-wide">{name}</h2>
-      {children}
-    </section>
-  );
-}
 
 function Colors() {
   const grounds = ['bg-paper', 'bg-wash', 'bg-sheet', 'on-ink'];
@@ -732,20 +724,7 @@ function Icons() {
 }
 
 export function SamplePage() {
-  // 書体が届いたことを、撮る道具が見る印。字を並べる前に聞くと、取りに行く書体がまだ無いので、すぐに「届いた」と返る。並べ直して、
-  // 次の書体を取りに行くこともある。並べさせてから聞き、続けて2コマ、取りに行くものが無くなるまで待つ。
-  useEffect(() => {
-    const settle = async () => {
-      for (let calm = 0; calm < 2; ) {
-        document.body.getBoundingClientRect();
-        await document.fonts.ready;
-        await new Promise((done) => requestAnimationFrame(done));
-        calm = document.fonts.status === 'loaded' ? calm + 1 : 0;
-      }
-      document.documentElement.setAttribute('data-fonts', 'ready');
-    };
-    void settle();
-  }, []);
+  useSettledFonts();
   return (
     <main className="wrap-page pt-8 pb-24">
       <h1 className="voice-figure mb-6 text-fig-2xl text-tint-strong">PARTS</h1>
