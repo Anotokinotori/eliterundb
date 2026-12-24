@@ -40,6 +40,12 @@
     min-height: 50dvh;
     padding-block: 32px;
   }
+  /* 重ねた入れ物の中。 */
+  .within {
+    justify-content: flex-start;
+    min-height: 0;
+    padding-block: 8px;
+  }
   .bare {
     display: flex;
     flex-direction: column;

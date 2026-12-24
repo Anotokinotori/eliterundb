@@ -2,7 +2,7 @@
 //
 // 画面を足すときは、ここに1行足し、配った住所の一覧（pagesIssued.ts）にも書く。人が貼った住所・AI の答え・知らせは残るので、
 // 道や `?` の名前を替えるときは、前の道を ALIASES に足して、開けるままにする。やめた名前を、別の意味で使い直さない。
-import { type Address, addresses, type Row } from './address.ts';
+import { type Address, addresses, type Row, type SheetForm } from './address.ts';
 
 /** 枠の種類。none：枠なし。public：公開側。hunt：自分の狩り（公開側の枠の中に、4つの領域の切り替え）。admin：管理者。 */
 export type Frame = 'none' | 'public' | 'hunt' | 'admin';
@@ -83,7 +83,30 @@ export const SERVER_PATHS = ['/api/*'] as const;
 /** 画面に使わない道の頭。 */
 export const RESERVED = ['/api', '/assets', '/mcp', '/oauth', '/.well-known', '/sw.js', '/manifest.webmanifest', '/robots.txt'] as const;
 
-export const { readAddress, addressOf, changeQuery } = addresses(TABLE, { aliases: ALIASES, untouched: PROCEDURES });
+type SheetRow = SheetForm & {
+  /** 見出し（指した物の名前が分かるまでの、代わり）。画面の題と、「← 戻る」にも使う。 */
+  readonly title: string;
+  /** 出る所と、大きさ（下から出る物の大きさは、1つ。DK-0097）。 */
+  readonly side: 'right' | 'bottom';
+  readonly size?: 's' | 'm' | 'l';
+  /** 後ろを押したとき。close：閉じる（省いたとき）。swap：後ろの一覧から、続けて選べる（UI-DEC-0128）。stay：何もしない（入力の途中がある物）。 */
+  readonly behind?: 'close' | 'swap' | 'stay';
+  /** 出せる枠。省くと、公開側と自分の狩り。 */
+  readonly on?: readonly Frame[];
+};
+const SHEETS_ON: readonly Frame[] = ['public', 'hunt'];
+/**
+ * 重ねて開く入れ物の表（`?sheet=`。DK-0143）。どのページの上でも、同じ住所で、同じ物が開く。
+ * 足すときは、ここに1行・配った住所の一覧（pagesIssued.ts）に名前と段の例・中身の束（apps/web の screens/screens.ts）に1行。
+ */
+export const SHEETS: Record<string, SheetRow> = {};
+
+export const { readAddress, addressOf, changeQuery, changeSheets } = addresses(TABLE, {
+  aliases: ALIASES,
+  untouched: PROCEDURES,
+  sheets: SHEETS,
+  over: (page, sheet) => ((sheet === null ? undefined : SHEETS[sheet]?.on) ?? SHEETS_ON).includes(PAGES[page].frame),
+});
 
 export type Crumb = {
   readonly page: PageKey;

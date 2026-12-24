@@ -1,9 +1,10 @@
 import { Dialog } from '@base-ui/react/dialog';
-import { type ReactNode, useRef } from 'react';
+import { type ReactNode, useContext, useRef } from 'react';
 import { cx } from './cx.ts';
 import { IconButton } from './icon-button.tsx';
 import { CloseIcon } from './icons.tsx';
-import { closing, InOverlay, Scrim } from './overlay.tsx';
+import { InOverlay, TopSlot, useLayer } from './layers.tsx';
+import { closing, Scrim } from './overlay.tsx';
 import styles from './side-panel.module.css';
 import { WORDS } from './words.ts';
 
@@ -28,6 +29,8 @@ export type SidePanelProps = {
  */
 export function SidePanel({ open, onClose, title, children, foot, focusAfter }: SidePanelProps) {
   const popup = useRef<HTMLDivElement>(null);
+  const deep = useContext(InOverlay);
+  const layer = useLayer(open, onClose, false);
   return (
     <Dialog.Root open={open} onOpenChange={closing(onClose)}>
       <Dialog.Portal>
@@ -37,9 +40,10 @@ export function SidePanel({ open, onClose, title, children, foot, focusAfter }: 
           <div className={styles.head}>
             <IconButton label={WORDS.close} icon={CloseIcon} onClick={() => onClose()} closes className={styles.close} />
           </div>
-          <InOverlay value={true}>
+          <InOverlay value={deep + 1}>
             <div className={styles.body}>{children}</div>
             {foot ? <div className={styles.foot}>{foot}</div> : null}
+            <TopSlot layer={layer} />
           </InOverlay>
         </Dialog.Popup>
       </Dialog.Portal>

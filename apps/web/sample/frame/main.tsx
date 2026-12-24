@@ -8,20 +8,26 @@ import { createRoot } from 'react-dom/client';
 import { openApp } from '../../src/app/app.tsx';
 import { SCREENS } from '../../src/screens/screens.ts';
 import { Broken, Far, Pick, Rows, Work } from './screens.tsx';
+import { PARTS, People, Writing } from './sheets.tsx';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('画面を置く場所（#root）が、index.html にありません。');
 
 createRoot(root).render(
   <StrictMode>
-    {openApp({
-      ...SCREENS,
-      home: async () => Rows,
-      record: async () => Far,
-      bag: () => import('./late.tsx').then((m) => m.Late), // 分けた束
-      characters: async () => Broken,
-      guide: async () => Pick,
-      tsurumi: async () => Work,
-    })}
+    {openApp(
+      {
+        ...SCREENS,
+        home: async () => Rows,
+        record: async () => Far,
+        bag: () => import('./late.tsx').then((m) => m.Late), // 分けた束
+        characters: async () => Broken,
+        guide: async () => Pick,
+        tsurumi: async () => Work,
+        ai: async () => People,
+        submit: async () => Writing,
+      },
+      PARTS,
+    )}
   </StrictMode>,
 );

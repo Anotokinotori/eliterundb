@@ -6,6 +6,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { build, preview } from 'vite';
 import { fonts } from './fonts.ts';
+import { sheetChecks } from './look-sheets.mjs';
 
 const PORT = 4291;
 export const FRAME = `http://localhost:${PORT}`;
@@ -453,9 +454,11 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await menu(page).click();
       await sheet(page).waitFor();
       await page.goBack();
-      same('開いたまま、ブラウザで戻っても、住所と中身が合う', await until(() => at(page), recordAt(1)), recordAt(1));
       await closed(page);
-      same('そのときの焦点は、中身の面', await mainFocused(page));
+      same('開いたまま、ブラウザで戻ると、閉じるだけ。焦点は、開いたボタンへ', [await at(page), await until(() => focusedName(page), '総合メニュー')], [chars, '総合メニュー']);
+      await page.goBack();
+      same('もう1度戻ると、前の画面。住所と中身が合う', await until(() => at(page), recordAt(1)), recordAt(1));
+      same('そのときの焦点は、中身の面', await until(() => mainFocused(page), true));
 
       // 中に押せる物のある画面へ（面の中の、はじめの押せる物に、焦点を取られない）。
       for (const [name, path] of [['狩り履歴', '/hunt/history'], ['自分の狩り', '/hunt']]) {
@@ -465,13 +468,15 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
         await closed(page);
         same(`${name}へ移って、メニューが閉じ終わっても、焦点は、中身の面`, [await page.locator('main a').count() > 0, await mainFocused(page)], [true, true]);
       }
-      for (const [how, path] of [['goBack', '/hunt/history'], ['goForward', '/hunt']]) {
+      for (const [how, here, path] of [['goBack', '/hunt', '/hunt/history'], ['goForward', '/hunt/history', '/hunt']]) {
         await menu(page).click();
         await still(page);
         await page[how]();
-        await until(() => page.evaluate(() => location.pathname), path);
         await closed(page);
-        same(`開いたまま ${how} でも、焦点は、中身の面`, await mainFocused(page));
+        same(`開いたまま ${how} では、閉じるだけ`, await page.evaluate(() => location.pathname), here);
+        await page[how]();
+        same(`もう1度の ${how} で、移る`, await until(() => page.evaluate(() => location.pathname), path), path);
+        same(`そのとき（${how}）の焦点は、中身の面`, await until(() => mainFocused(page), true));
       }
       await page.goto(`${FRAME}/`);
       await ready(page);
@@ -481,7 +486,8 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await still(page);
       await page.goBack();
       await closed(page);
-      same('開いたまま戻っても、焦点は、押したリンクへ', await until(() => focusedName(page), '記録 5'), '記録 5');
+      await page.goBack();
+      same('メニューを閉じたあとに戻ると、焦点は、押したリンクへ', await until(() => focusedName(page), '記録 5'), '記録 5');
       quiet(page, 'メニュー');
 
       await menu(page).click();
@@ -576,11 +582,19 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
 
       page.api['login/discord'] = json(503, { error: 'feature-stopped' });
       await menu(page).click();
-      await sheet(page).getByRole('button', { name: 'ログイン' }).click();
       const box = page.getByRole('dialog', { name: 'ログインはメンテナンス中です' });
+      const most = page.evaluate(async () => {
+        let count = 0;
+        for (const start = performance.now(); performance.now() - start < 1500; ) {
+          count = Math.max(count, [...document.querySelectorAll('[role=dialog]')].filter((el) => el.textContent.startsWith('ログインはメンテナンス中です')).length);
+          await new Promise((next) => requestAnimationFrame(next));
+        }
+        return count;
+      });
+      await sheet(page).getByRole('button', { name: 'ログイン' }).click();
       await box.waitFor();
       await sheet(page).waitFor({ state: 'hidden' });
-      same('ログインを止めているときは、中央に知らせる', true);
+      same('ログインを止めているときは、中央に知らせる。メニューが消えていくあいだも、出るのは1つだけ', await most, 1);
       await page.keyboard.press('Escape');
       await box.waitFor({ state: 'hidden' });
       quiet(page, 'ログイン');
@@ -826,5 +840,6 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       }
     }
   }
+  Object.assign(checks, sheetChecks({ FRAME, open, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
   return { open, checks, shoot };
 }

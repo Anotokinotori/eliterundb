@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { addresses, count, day, item, type Kind, many, oneOf, ownId, publicId, routeId, thing, thingKey, thingOf } from './address.ts';
+import { addresses, count, day, item, many, oneOf, ownId, publicId, routeId, type SheetTo, thing, thingKey, thingOf } from './address.ts';
 import { CATALOG_BASE } from './catalogBase.ts';
 import { newId, newShortId, type RecordId, type RouteId, routeIdSchema, type RunId } from './id.ts';
 import { addressOf, readAddress } from './pages.ts';
@@ -9,30 +9,22 @@ import { addressOf, readAddress } from './pages.ts';
 // この包みの型は、ブラウザと Node.js のどちらの口も持たない（tsconfig.json）。
 const { URL } = globalThis as unknown as { URL: new (href: string, base: string) => { origin: string } };
 
-/** 重ねて開く入れ物（次の単位）の形。表に1行足すだけで、住所の決まりを直さずに足せることを、ここで見ておく。 */
-const SHEETS: Record<string, readonly Kind[]> = {
-  setup: [],
-  character: [thing, oneOf('artifacts', 'talents')],
-  run: [ownId],
-};
-const sheet: Kind = (raw) => {
-  const [name = '', ...parts] = raw.split('.');
-  const kinds = SHEETS[name];
-  if (!kinds) return null;
-  const read = parts.slice(0, kinds.length).map((part, i) => kinds[i]?.(part) ?? null);
-  return read.includes(null) ? null : [name, ...read].join('.');
-};
-
 const site = addresses(
   {
     home: { path: '/' },
     record: { path: '/records/$public' },
-    routes: { path: '/routes/$public?', query: { segment: count, sort: oneOf('time', 'new'), sheet: many(sheet, 2) } },
+    routes: { path: '/routes/$public?', query: { segment: count, sort: oneOf('time', 'new') } },
     edit: { path: '/hunt/routes/$own/edit' },
-    day: { path: '/calendar', query: { day, sheet: many(sheet, 2) } },
+    day: { path: '/calendar', query: { day } },
     guide: { path: '/guide/$item?' },
   },
-  { aliases: { '/old': '/routes' }, untouched: ['/oauth/', '/app/'] },
+  {
+    aliases: { '/old': '/routes' },
+    untouched: ['/oauth/', '/app/'],
+    sheets: { setup: { steps: ['more'] }, character: { of: 'thing', steps: ['artifacts', 'talents'] }, run: { of: 'own' } },
+    // 入口には、どれも出せない。カレンダーには、setup だけが出せない。
+    over: (page, sheet) => page !== 'guide' && !(page === 'day' && sheet === 'setup'),
+  },
 );
 const right = (href: string) => site.readAddress(href).href;
 
@@ -98,8 +90,8 @@ test('道：小文字にし、重なった / と、終わりの / を取る。�
 });
 
 test('? は、表の順に書く。1つの名前は1度だけ。, は、そのまま', () => {
-  expect(right('/routes?sheet=setup,run.7b1c2d3e4f50&segment=3')).toBe('/routes?segment=3&sheet=setup,run.7b1c2d3e4f50');
-  expect(right('/routes?sheet=setup%2Crun.7b1c2d3e4f50')).toBe('/routes?sheet=setup,run.7b1c2d3e4f50');
+  expect(right('/routes?sheet=setup,run.7b1c2d3e4f50&sort=time&segment=3')).toBe('/routes?segment=3&sort=time&sheet=setup,run.7b1c2d3e4f50');
+  expect(right('/routes?sheet=setup%2Crun.7b1c2d3e4f50&sheet=setup')).toBe('/routes?sheet=setup,run.7b1c2d3e4f50');
   expect(right('/routes?segment=3&segment=4')).toBe('/routes?segment=3');
   expect(right('/calendar?day=2026-12-24&&')).toBe('/calendar?day=2026-12-24');
   // 正しい書き方は、もう1度読んでも変わらない。
@@ -114,14 +106,56 @@ test('知らない名前と、形の違う値は、読まずに、そのまま�
   expect(site.readAddress('/routes?segment=2').strange).toBe(false);
 });
 
-test('重ねて開く入れ物：名前・番号・中の切り替え。段は、うしろに足せて、知らない段は読まない', () => {
-  const of = (href: string) => site.readAddress(href).query['sheet'];
-  expect(of('/calendar?sheet=run.7b1c2d3e4f50')).toBe('run.7b1c2d3e4f50');
-  expect(of('/routes?sheet=character.mavuika-10000106.artifacts')).toBe('character.mavuika-10000106.artifacts');
-  expect(of('/routes?sheet=character.mavuika-10000106')).toBe('character.mavuika-10000106');
-  expect(of('/routes?sheet=run.7b1c2d3e4f50.later')).toBe('run.7b1c2d3e4f50');
-  expect(of('/routes?sheet=party.1')).toBeUndefined();
-  expect(site.addressOf('day', { query: { sheet: 'setup', day: '2026-12-24' } })).toBe('/calendar?day=2026-12-24&sheet=setup');
+const RUN = { name: 'run', id: '7b1c2d3e4f50', step: null };
+const SETUP = { name: 'setup', id: null, step: null };
+const PERSON = { name: 'character', id: 'mavuika-10000106', step: null };
+
+test('重ねて開く入れ物：名前・番号・中の切り替え。知らない段は、読まない', () => {
+  const of = (href: string) => site.readAddress(href).sheets;
+  expect(of('/routes')).toEqual([]);
+  expect(of('/calendar?sheet=run.7b1c2d3e4f50')).toEqual([RUN]);
+  expect(of('/routes?sheet=character.mavuika-10000106')).toEqual([PERSON]);
+  expect(of('/routes?sheet=character.mavuika-10000106.artifacts')).toEqual([{ ...PERSON, step: 'artifacts' }]);
+  expect(of('/routes?sheet=setup.more'), '指す物の無い入れ物は、名前のすぐ後ろが、段').toEqual([{ ...SETUP, step: 'more' }]);
+  expect(right('/routes?sheet=run.7b1c2d3e4f50.later')).toBe('/routes?sheet=run.7b1c2d3e4f50');
+  expect(right('/routes?sheet=character.mavuika-10000106.later.x')).toBe('/routes?sheet=character.mavuika-10000106');
+  expect(right('/routes?sheet=run.7b1c2d3e-4f50-4abc-8abc-0123456789ab'), '自分の物の番号は、頭だけ').toBe('/routes?sheet=run.7b1c2d3e4f50');
+  // いつも、最後に書く。
+  expect(right('/routes?sheet=setup&a=1&segment=2#x')).toBe('/routes?segment=2&a=1&sheet=setup#x');
+});
+
+test('入れ物を重ねるのは、2つまで。3つ以上なら、いちばん下と、いちばん上', () => {
+  expect(site.readAddress('/routes?sheet=setup,run.7b1c2d3e4f50').sheets).toEqual([SETUP, RUN]);
+  const three = site.readAddress('/routes?sheet=setup,run.7b1c2d3e4f50,character.mavuika-10000106');
+  expect(three).toMatchObject({ sheets: [SETUP, PERSON], href: '/routes?sheet=setup,character.mavuika-10000106', strange: false });
+  expect(right('/routes?sheet=setup,a,b,run.7b1c2d3e4f50')).toBe('/routes?sheet=setup,run.7b1c2d3e4f50');
+});
+
+test('読めない入れ物は、読まずに残す（1つでも読めなければ、全部）。出せない画面では、外す', () => {
+  for (const raw of ['party.1', 'run', 'run.abc', 'character.mavuika', 'setup,party.1', 'toString', 'constructor.1', '']) {
+    expect(site.readAddress(`/routes?sheet=${raw}`), raw).toMatchObject({ sheets: [], href: `/routes?sheet=${raw}`, strange: true });
+  }
+  for (const raw of ['setup', 'party.1', 'setup,run.7b1c2d3e4f50']) expect(site.readAddress(`/guide?sheet=${raw}`), raw).toMatchObject({ sheets: [], href: '/guide', strange: false });
+  expect(site.readAddress('/calendar?sheet=setup,run.7b1c2d3e4f50')).toMatchObject({ sheets: [RUN], href: '/calendar?sheet=run.7b1c2d3e4f50', strange: false });
+  expect(site.readAddress('/nowhere?sheet=setup')).toMatchObject({ page: null, sheets: [] });
+});
+
+test('入れ物の住所を作る・替える：形が違えば、投げる', () => {
+  expect(site.addressOf('day', { query: { day: '2026-12-24' }, sheets: [{ name: 'run', id: '7b1c2d3e-4f50-4abc-8abc-0123456789ab' }] })).toBe('/calendar?day=2026-12-24&sheet=run.7b1c2d3e4f50');
+  expect(site.changeSheets('/routes?segment=2&a=1&sheet=setup#x', [SETUP, { ...PERSON, step: 'talents' }])).toBe('/routes?segment=2&a=1&sheet=setup,character.mavuika-10000106.talents#x');
+  expect(site.changeSheets('/routes?segment=2&sheet=setup', [])).toBe('/routes?segment=2');
+  expect(site.changeSheets('/routes?sheet=party.1&a=1', [SETUP]), '読めなかった入れ物の上から書いたら、読めなかったほうは、残さない').toBe('/routes?a=1&sheet=setup');
+  expect(site.changeQuery('/routes?sheet=setup', { segment: '2' }), 'ほかの条件を替えても、入れ物は残る').toBe('/routes?segment=2&sheet=setup');
+  expect(site.changeSheets('/nowhere?a=1', [SETUP])).toBe('/nowhere?a=1');
+  const bad: [string, SheetTo[]][] = [
+    ['知らない名前', [{ name: 'party' }]],
+    ['番号が無い', [{ name: 'run' }]],
+    ['番号の形', [{ name: 'run', id: 'x' }]],
+    ['知らない段', [{ ...PERSON, step: 'more' }]],
+    ['3つ', [SETUP, SETUP, SETUP]],
+  ];
+  for (const [why, sheets] of bad) expect(() => site.addressOf('routes', { sheets }), why).toThrow();
+  expect(() => site.addressOf('day', { sheets: [SETUP] }), '出せない画面').toThrow();
 });
 
 test('手続きの道は、1字も変えない', () => {
@@ -131,7 +165,7 @@ test('手続きの道は、1字も変えない', () => {
 });
 
 test('どんな字が来ても、投げずに、サイトの中の道にする', () => {
-  const inputs = ['', '/', '?', '#', '//example.com', '//example.com/routes', 'https://example.com/routes', '/\\example.com', '\\\\example.com', '/\t/example.com', '/\n/example.com', 'javascript:alert(1)', '/%', '/%E0%A4%A', '/routes?%=1&%E0%A4%A=%', '/routes?segment', '/routes?=1', '/routes?segment=%E0%A4%A', '/records/', '/records/%2e%2e', '/routes/..', '/ルート'];
+  const inputs = ['', '/', '?', '#', '//example.com', '//example.com/routes', 'https://example.com/routes', '/\\example.com', '\\\\example.com', '/\t/example.com', '/\n/example.com', 'javascript:alert(1)', '/%', '/%E0%A4%A', '/routes?%=1&%E0%A4%A=%', '/routes?segment', '/routes?=1', '/routes?segment=%E0%A4%A', '/routes?sheet', '/routes?sheet=.', '/routes?sheet=,,,', '/routes?sheet=%E0%A4%A', '/routes?sheet=__proto__.1', '/records/', '/records/%2e%2e', '/routes/..', '/ルート'];
   for (const input of inputs) {
     const at = site.readAddress(input);
     const url = new URL(at.href, 'https://site.test/routes');

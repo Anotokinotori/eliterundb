@@ -3,16 +3,20 @@
 //
 // - どの画面かを決めるのは、住所の表（packages/domain の pages.ts）だけ。ルーターの木は、同じ表から作る（合っているかは、試験が見る）。
 // - `?` は、ルーターには、1本の文字のまま持たせる（ルーターの書き方では、並びの `,` が崩れ、知らない名前の順も変わる）。
-import { crumbsOf, nameOf, PAGE_KEYS, type PageAddress, type PageKey, PAGES, readAddress } from '@eliterundb/domain';
-import { createBrowserHistory, createRootRoute, createRoute, createRouter, type HistoryLocation, type RouterHistory, RouterProvider } from '@tanstack/react-router';
+import { changeSheets, crumbsOf, cut, nameOf, PAGE_KEYS, type PageAddress, type PageKey, PAGES, readAddress, type Sheet, SHEETS } from '@eliterundb/domain';
+import { type BlockerFn, createBrowserHistory, createRootRoute, createRoute, createRouter, type HistoryLocation, type RouterHistory, RouterProvider } from '@tanstack/react-router';
 import { createContext, type ReactNode, useMemo } from 'react';
+import { closeTop } from '../ui/layers.tsx';
 import { type Fresh, withoutHash } from './fresh.ts';
-import { Spots } from './spots.ts';
+import { leaving, nowhere, rest } from './leaving.ts';
+import { SHEET_PANE, Spots } from './spots.ts';
 
 declare module '@tanstack/react-router' {
   interface HistoryState {
     /** 来た所の住所（`#` は除く）。 */
     from?: string;
+    /** 重ねた入れ物（下から）の1つずつを、開いた所の番号（`depth`）。null なら、足して開いたのではない（住所を直接開いた、など）。 */
+    over?: readonly (number | null)[];
   }
 }
 
@@ -23,14 +27,19 @@ export type Here = PageAddress & {
   /** サイトの中で、いくつ移ってきたか。0 なら、戻る先は、サイトの外か、無い。 */
   readonly depth: number;
   readonly from: string | null;
+  /** `sheets` と同じ並び。その入れ物を開いた所の番号。無ければ null。 */
+  readonly over: readonly (number | null)[];
 };
 
 type Part<Props = object> = (props: Props) => ReactNode;
 /** 画面ごとの束。 */
 export type Screens = { readonly [Page in PageKey]: () => Promise<Part> };
+/** 重ねて開く入れ物の、中身の束。名前は、住所の表（SHEETS）と同じ。 */
+export type SheetParts = Readonly<Record<string, () => Promise<Part>>>;
 
 export type SiteOptions = {
   screens: Screens;
+  sheets?: SheetParts;
   /** 枠。中に、<Screen /> を1つ置く。 */
   Frame: Part;
   /** 画面の1つずつを包む物（端末のデータの口など）。ここで落ちても、待っても、枠は残る。 */
@@ -64,7 +73,23 @@ export function placeOf({ page, id, href }: Pick<Here, 'page' | 'id' | 'href'>):
 }
 
 /** 履歴の1件から、いまの所を読む。 */
-export const hereOf = ({ href, state }: Pick<HistoryLocation, 'href' | 'state'>): Here => ({ ...readAddress(href), key: state.__TSR_key ?? '', depth: state.__TSR_index ?? 0, from: state.from ?? null });
+export function hereOf({ href, state }: Pick<HistoryLocation, 'href' | 'state'>): Here {
+  const at = readAddress(href);
+  return { ...at, key: state.__TSR_key ?? '', depth: state.__TSR_index ?? 0, from: state.from ?? null, over: at.sheets.map((_, i) => state.over?.[i] ?? null) };
+}
+
+/** 重ねた入れ物（と `#`）を除いた、住所。同じなら、違うのは、入れ物だけ。 */
+const underSheets = (href: string) => changeSheets(withoutHash(href), []);
+
+/**
+ * now から next へ替わると、中身が消えるのは、下から何枚目からか。0：画面から。1・2：入れ物。何も消えなければ Infinity。
+ * `?` の条件と、入れ物の中の切り替えでは、同じ中身のまま。
+ */
+export function lossOf(now: PageAddress, next: PageAddress): number {
+  if (cut(now.href).path !== cut(next.href).path) return 0;
+  const kept = now.sheets.findIndex(({ name, id }, i) => next.sheets[i]?.name !== name || next.sheets[i]?.id !== id);
+  return kept < 0 ? Number.POSITIVE_INFINITY : kept + 1;
+}
 
 /** 領域：ホームのすぐ下。公開記録の画面は、ホームと1つの領域。 */
 const RECORDS: readonly PageKey[] = ['home', 'records', 'record', 'submit'];
@@ -74,10 +99,12 @@ function areaOf(page: PageKey): PageKey {
   return up === undefined || up === 'home' ? page : areaOf(up);
 }
 
-/** 「← 戻る」の先。name は、ほかの領域から来たときだけ（UI-DEC-0129）。 */
-export function backOf(here: Here): { href: string; name: string | null } | null {
+/** 「← 戻る」の先。name は、ほかの領域か、重ねた入れ物から来たときだけ（UI-DEC-0129）。names：出したことのある入れ物の名前。 */
+export function backOf(here: Here, names: ReadonlyMap<string, string>): { href: string; name: string | null } | null {
   if (here.depth > 0 && here.from !== null) {
     const from = readAddress(here.from);
+    const sheet = from.sheets.at(-1);
+    if (sheet) return { href: from.href, name: names.get(from.href) ?? SHEETS[sheet.name]?.title ?? null };
     const far = from.page !== null && here.page !== null && from.page !== 'home' && areaOf(from.page) !== areaOf(here.page);
     return { href: from.href, name: far && from.page ? nameOf(from.page, from.id) : null };
   }
@@ -85,22 +112,53 @@ export function backOf(here: Here): { href: string; name: string | null } | null
   return parent === undefined ? null : { href: parent, name: null };
 }
 
+/** 書きかけ1つ。level：どこの物か（0 は画面、1・2 は入れ物）。given：消してよいと、答えてもらった。 */
+type Draft = { readonly level: number; given: boolean };
+type GoOptions = { replace?: boolean; went?: () => void };
+
+const stateOf = (from: string | null, over: Here['over']) => ({ ...(from === null ? {} : { from }), ...(over.length ? { over } : {}) });
+const focused = () => document.activeElement as HTMLElement | null;
+/** 入れ物の中の位置を、覚える名前（`data-pane`）。 */
+export const paneOf = ({ name, id }: Pick<Sheet, 'name' | 'id'>) => `${SHEET_PANE}${name}.${id ?? ''}`;
+
 export class Site {
   readonly fresh: Fresh;
   readonly spots = new Spots();
   readonly router;
+  /** 画面と、入れ物の中身の、1つずつを包む物。 */
+  readonly Inside: Part<{ children: ReactNode }>;
+  /** 出したことのある入れ物の名前（住所 → 名前）。「← 戻る」に使う。本人の付けた名前も入るので、履歴には書かない（DK-0139）。 */
+  readonly names = new Map<string, string>();
   readonly #screens: Screens;
   readonly #ready = new Map<PageKey, Part>();
+  readonly #sheets: SheetParts;
+  readonly #sheetReady = new Map<string, Part>();
+  readonly #sheetComing = new Map<string, Promise<Part>>();
+  readonly #entering: () => void;
   /** いま、画面に出ている所。住所が先に替わり、束を待っているあいだは、前の所のまま。 */
   #shown: Here | null = null;
+  /** 自分で戻し始めて、まだ着いていない。 */
   #leaving = false;
-  /** 足した1件が、まだ画面に出ていない。 */
-  #unseen = false;
+  #tired: ReturnType<typeof setTimeout> | undefined;
+  /** 着いてから、すること。 */
+  #later: (() => void)[] = [];
+  /** 戻る操作を止めた。住所は、もとのまま。 */
+  #held = false;
+  /** 足した1件が、まだ画面に出ていないとき、その1つ下の鍵。 */
+  #unseen: string | null = null;
   #asked = false;
+  readonly #drafts = new Set<Draft>();
+  /** いま押したリンク。 */
+  #pressed: HTMLElement | null = null;
+  /** 入れ物（下から1・2）を開いた物。閉じたら、焦点を戻す。 */
+  readonly #openers: (HTMLElement | null)[] = [];
 
-  constructor({ screens, Frame, Inside = ({ children }) => children, Waiting, Failed, fresh, entering, history = createBrowserHistory() }: SiteOptions) {
+  constructor({ screens, sheets = {}, Frame, Inside = ({ children }) => children, Waiting, Failed, fresh, entering = () => {}, history = createBrowserHistory() }: SiteOptions) {
     this.fresh = fresh;
+    this.Inside = Inside;
     this.#screens = screens;
+    this.#sheets = sheets;
+    this.#entering = entering;
     const root = createRootRoute({
       beforeLoad: ({ location }): { here: Here } => ({ here: hereOf(location) }),
       component: Frame,
@@ -115,7 +173,7 @@ export class Site {
         getParentRoute: () => root,
         path: routerPath(PAGES[page].path),
         loader: () => {
-          entering?.();
+          entering();
           return this.part(() => this.#load(page));
         },
         component: () => {
@@ -142,10 +200,15 @@ export class Site {
       defaultPendingMinMs: 0,
       defaultErrorComponent: ({ error }) => <Failed error={error} again={this.#again} />,
     });
-    history.subscribe(({ action }) => {
-      this.#leaving = false;
-      if (action.type !== 'REPLACE') this.#unseen = action.type === 'PUSH'; // 見ている所の置き換えは、見た物とみる
+    history.subscribe(({ action, location }) => {
+      const held = this.#held;
+      this.#held = false;
+      if (held || action.type === 'PUSH' || action.type === 'REPLACE') return;
+      this.#unseen = null;
+      if (location.state.__TSR_key === this.#shown?.key) for (const draft of this.#drafts) draft.given = false; // 移るのを、やめた
+      this.#landed();
     });
+    history.block({ blockerFn: this.#popped, enableBeforeUnload: () => this.#unsaved(0) });
   }
 
   /** 画面の束を、読む。届いていれば、すぐ終わる。 */
@@ -167,7 +230,7 @@ export class Site {
       if (asked) {
         reloading = (await this.fresh.look(true)) !== 'unknown';
         if (reloading) this.fresh.reload();
-      } else reloading = await this.fresh.reloadOnce(this.router.history.location.href, true);
+      } else reloading = !this.#unsaved(0) && (await this.fresh.reloadOnce(this.router.history.location.href, true)); // 書きかけは、消さない
       if (reloading) await new Promise((resolve) => setTimeout(resolve, RELOADING));
       throw new Unreached('束が、届きませんでした', { cause });
     }
@@ -183,10 +246,40 @@ export class Site {
     }
   };
 
+  async #loadSheet(name: string): Promise<Part> {
+    const load = this.#sheets[name];
+    if (!load) throw new Error(`入れ物の中身が、ありません（${name}）`);
+    const part = await load();
+    this.#sheetReady.set(name, part);
+    return part;
+  }
+  /** 入れ物の中身。まだ届いていなければ、待つ物（いつも同じ1つ）。 */
+  readonly sheet = (name: string): Part | Promise<Part> => {
+    const ready = this.#sheetReady.get(name);
+    if (ready) return ready;
+    const coming = this.#sheetComing.get(name) ?? this.part(() => this.#loadSheet(name));
+    this.#sheetComing.set(name, coming);
+    return coming;
+  };
+  /** 入れ物の中の「もう一度」。 */
+  readonly sheetAgain = async (name: string) => {
+    this.#entering();
+    this.#sheetComing.delete(name);
+    this.#asked = true;
+    try {
+      await this.sheet(name);
+    } catch {
+      // 訳は、描き直した所に出る
+    } finally {
+      this.#asked = false;
+    }
+  };
+
   /** 移りそうな所の束を、先に読んでおく。届かなくても、押すまでは、何もしない。 */
   readonly preload = (to: string) => {
-    const { page } = readAddress(to);
+    const { page, sheets } = readAddress(to);
     if (page) this.#load(page).catch(() => {});
+    for (const { name } of sheets) if (!this.#sheetReady.has(name)) this.#loadSheet(name).catch(() => {});
   };
 
   /** 出ている画面が、いまの住所の画面か（移っている途中ではないか）。 */
@@ -194,28 +287,198 @@ export class Site {
     return this.#shown !== null && this.#shown.key === (this.router.history.location.state.__TSR_key ?? '');
   }
 
-  readonly go = (to: string, { replace = false }: { replace?: boolean } = {}) => {
-    const { href } = readAddress(to);
-    const { history } = this.router;
-    const { location } = history;
-    if (href === location.href) {
-      if (this.#settled()) window.scrollTo(0, 0); // いまの所をもう一度押したら、頭へ
+  /** リンクを押した。閉じたとき・やめたときに、焦点を戻す。 */
+  press(link: HTMLAnchorElement) {
+    this.spots.press(link);
+    this.#pressed = link;
+    queueMicrotask(() => (this.#pressed = null));
+  }
+
+  /**
+   * 移る。重ねる入れ物だけが違う住所なら、開く（足す）・中身を替える（置き換える）・閉じる（開く前へ戻る）を、ここで見分ける。
+   * went：動き出したときに呼ぶ（書きかけがあって、やめたときは、呼ばない）。
+   */
+  readonly go = (to: string, options: GoOptions = {}) => this.#go(readAddress(to), options, this.#pressed ?? focused());
+
+  #go(next: PageAddress, { replace = false, went }: GoOptions, pressed: HTMLElement | null) {
+    if (this.#leaving) {
+      this.#later.push(() => this.#go(next, { replace, ...(went && { went }) }, pressed));
       return;
     }
+    const { location } = this.router.history;
+    if (next.href === location.href) {
+      if (this.#settled() && next.sheets.length === 0) window.scrollTo(0, 0); // いまの所をもう一度押したら、頭へ
+      went?.();
+      return;
+    }
+    this.#leave(lossOf(this.#shown ?? hereOf(location), next), pressed, () => {
+      this.#move(next, replace, pressed);
+      went?.();
+    });
+  }
+
+  #move(next: PageAddress, replace: boolean, pressed: HTMLElement | null) {
+    const { location } = this.router.history;
+    const now = this.#shown ?? hereOf(location);
+    const settled = this.#shown === null || this.#settled();
     // 前に押した行き先が、まだ画面に出ていない。見ていない画面を、履歴に残さない：もとの所なら、やめて戻る。別の所なら、置き換える。
-    if (this.#unseen && href === this.#shown?.href) history.back();
-    else if (this.#unseen || replace) history.replace(href, location.state.from === undefined ? {} : { from: location.state.from });
-    else history.push(href, { from: withoutHash(location.href) });
+    // 1つ下が、出ている画面とは限らない（ブラウザの戻るの途中で押した・置き換えの途中で押した）。
+    const below = this.#unseen === now.key;
+    if (below && next.href === now.href) {
+      this.#pop(-1);
+      return;
+    }
+    const onlySheets = underSheets(next.href) === underSheets(now.href);
+    const more = next.sheets.length - now.sheets.length;
+    const lost = lossOf(now, next);
+    if (onlySheets && next.sheets.length > 0 && (more > 0 || lost <= next.sheets.length)) this.#openers[more > 0 ? now.sheets.length + 1 : lost] = pressed;
+    if (onlySheets && settled && more < 0) {
+      this.#closeTo(next);
+      return;
+    }
+    const { state } = location;
+    if (onlySheets && next.sheets.length > 0) {
+      const known = settled || below;
+      const over = next.sheets.map((_, i) => (!known ? null : i < now.sheets.length ? (now.over[i] ?? null) : i === now.sheets.length ? now.depth : null));
+      const from = known ? now.from : (state.from ?? null);
+      if (more > 0 ? settled || this.#unseen === null : !settled && this.#unseen === null) this.#push(next.href, from, over);
+      else this.#replace(next.href, from, over);
+    } else if (this.#unseen !== null || replace) this.#replace(next.href, state.from ?? null, next.sheets.length ? (state.over ?? []) : []);
+    else this.#push(next.href, withoutHash(location.href), []);
+  }
+
+  #push(href: string, from: string | null, over: Here['over']) {
+    const { history } = this.router;
+    this.#unseen = history.location.state.__TSR_key ?? '';
+    history.push(href, stateOf(from, over), { ignoreBlocker: true });
+  }
+  #replace(href: string, from: string | null, over: Here['over']) {
+    this.router.history.replace(href, stateOf(from, over), { ignoreBlocker: true });
+  }
+  /** 自分で戻る（確かめ済み）。着くまで、ほかの移動は待たせる。 */
+  #pop(steps: number, tries = 5) {
+    if (this.#drift() !== 0 && tries > 0) {
+      setTimeout(() => this.#pop(steps, tries - 1), 100); // 止めた戻るが、まだ直っていない（#steady）。直ってから、数える
+      return;
+    }
+    this.#leaving = true;
+    clearTimeout(this.#tired);
+    this.#tired = setTimeout(() => this.#landed(), 1000);
+    if (steps === -1) this.router.history.back();
+    else this.router.history.go(steps);
+  }
+  /** ブラウザの履歴が、いまの所から、いくつずれているか。 */
+  #drift(): number {
+    this.router.history.flush(); // 足したばかりの1件が、まだブラウザに届いていないことがある
+    const here = this.router.history.location.state.__TSR_index ?? 0;
+    const real: unknown = window.history?.state?.__TSR_index;
+    return typeof real === 'number' ? here - real : 0;
+  }
+  /** 止めた戻るのあと：続けて押されると、もとの所へ戻す分が、打ち消されることがある。ずれていたら、直す。 */
+  #steady(tries = 5) {
+    setTimeout(() => {
+      const drift = this.#leaving ? 0 : this.#drift();
+      if (drift === 0) return;
+      window.history.go(drift);
+      if (tries > 1) this.#steady(tries - 1);
+    }, 100);
+  }
+  /** 戻る操作を、止める。 */
+  #hold(): true {
+    this.#held = true;
+    this.#steady();
+    return true;
+  }
+  #landed() {
+    this.#leaving = false;
+    clearTimeout(this.#tired);
+    for (const next of this.#later.splice(0)) next();
+  }
+
+  /** 入れ物を閉じて、next の形にする：開く前の所まで戻り、そこが違う形なら（直接開いた・下も入れ替えた）、置き換えて直す。 */
+  #closeTo(next: PageAddress) {
+    const { history } = this.router;
+    const now = hereOf(history.location);
+    const count = next.sheets.length;
+    const put = () => {
+      const at = hereOf(history.location);
+      if (withoutHash(at.href) !== next.href) this.#replace(next.href, at.from, at.over.slice(0, count));
+    };
+    const base = now.over.slice(count).find((depth) => depth !== null);
+    if (typeof base !== 'number') return put();
+    this.#later.unshift(put);
+    this.#pop(base - now.depth);
+  }
+
+  /** 入れ物を閉じる。level：下から何枚目から上を閉じるか（1・2）。 */
+  readonly close = (level: number) => {
+    const now = this.#shown;
+    if (this.#leaving || !now || !this.#settled()) return; // 続けて押して、戻りすぎない
+    const next = readAddress(changeSheets(withoutHash(now.href), now.sheets.slice(0, level - 1)));
+    this.#leave(level, focused(), () => this.#closeTo(next));
   };
 
   /** 「← 戻る」。サイトの中で移ってきていれば、ブラウザの戻ると同じ、1つ前へ。無ければ、意味の上の親に、置き換える。 */
   readonly back = (parent: string) => {
-    if (this.#leaving || !this.#settled()) return; // 続けて押して、2つ戻らない（サイトの外へ出てしまう）
-    if (this.#shown && this.#shown.depth > 0) {
-      this.#leaving = true;
-      setTimeout(() => (this.#leaving = false), 1000);
-      this.router.history.back();
-    } else this.go(parent, { replace: true });
+    const now = this.#shown;
+    if (this.#leaving || !now || !this.#settled()) return; // 続けて押して、2つ戻らない（サイトの外へ出てしまう）
+    const pressed = this.#pressed;
+    this.#leave(0, pressed, () => {
+      if (now.depth > 0) this.#pop(-1);
+      else this.#move(readAddress(parent), true, pressed);
+    });
+  };
+
+  /** 書きかけがあることを、覚える（unsaved.tsx の useUnsaved）。 */
+  draft(level: number): Draft & { drop: () => void } {
+    const draft: Draft = { level, given: false };
+    this.#drafts.add(draft);
+    const drop = () => {
+      this.#drafts.delete(draft);
+      const asked = leaving.shown();
+      if (asked && !this.#unsaved(asked.level)) leaving.answer(false); // 尋ねているあいだに、保存し終わった・中身が外れた
+    };
+    return Object.assign(draft, { drop });
+  }
+  /** 下から level 枚目から上に、書きかけがあるか（0 は、画面から）。 */
+  #unsaved(level: number) {
+    return [...this.#drafts].some((draft) => !draft.given && draft.level >= level);
+  }
+  /** level 枚目から上の中身を消す前に：書きかけがあれば、尋ねてから。 */
+  #leave(level: number, from: HTMLElement | null, act: () => void) {
+    if (!this.#unsaved(level)) return act();
+    leaving.ask({
+      level,
+      from,
+      go: () => {
+        for (const draft of this.#drafts) if (draft.level >= level) draft.given = true;
+        act();
+      },
+    });
+  }
+
+  /** ブラウザの戻る・進む（スマホの戻る操作も）。true を返すと、もとの所へ戻す。 */
+  readonly #popped = ({ currentLocation, nextLocation, action }: Parameters<BlockerFn>[0]): boolean => {
+    if (action === 'PUSH' || action === 'REPLACE' || this.#leaving) return false; // 自分で動いた物は、確かめ済み
+    const steps = (nextLocation.state.__TSR_index ?? 0) - (currentLocation.state.__TSR_index ?? 0);
+    if (steps === 0 || window.history.state === null) return false; // 何番目かが分からない（ページの中の `#` のリンク）。止めても、戻せない
+    if (closeTop()) return this.#hold(); // 総合メニューや知らせは、閉じるだけ（DK-0145）
+    const lost = lossOf(this.#shown ?? hereOf(currentLocation), readAddress(nextLocation.href));
+    if (!this.#unsaved(lost)) return false;
+    this.#leave(lost, focused(), () => this.#pop(steps));
+    return this.#hold();
+  };
+
+  /** 入れ物が閉じ終わったとき、焦点を置く物（部品が聞く）。false：もう置いてあるか、ここで置いた。 */
+  readonly focusAfter = (level: number): HTMLElement | false => {
+    // Safari では、後ろの候補を押すと、焦点は、候補ではなく、中身の面（<main>）に移る。それも、置いてある所とはみない。
+    const placed = !nowhere() && focused()?.tagName !== 'MAIN';
+    if (placed) return false;
+    const opener = this.#openers[level];
+    const back = opener?.isConnected && opener.checkVisibility() ? opener : this.spots.pressed();
+    if (back) return back;
+    rest();
+    return false;
   };
 
   /** 画面が替わった、すぐあと（塗る前）に、枠が呼ぶ。返すもの：別の場所に来たか。 */
@@ -223,9 +486,15 @@ export class Site {
     const before = this.#shown;
     this.#shown = here;
     if (before?.key === here.key) return false;
-    if (this.#settled()) this.#unseen = false;
+    if (this.#settled()) this.#unseen = null;
     this.router.options.defaultPendingMs = PATIENCE;
     const moved = before === null || placeOf(before) !== placeOf(here);
+    if (moved) this.#openers.length = 0;
+    // 入れ物の開け閉めだけなら、後ろの画面は、いまの位置のまま（開いているあいだに、後ろを動かせる入れ物もある）。
+    if (before !== null && underSheets(before.href) === underSheets(here.href)) {
+      this.spots.start(here.key, true, here.sheets.map(paneOf));
+      return false;
+    }
     const known = this.spots.has(here.key);
     if (!known) this.spots.start(here.key, !moved);
     if (moved && before !== null) main?.focus({ preventScroll: true });

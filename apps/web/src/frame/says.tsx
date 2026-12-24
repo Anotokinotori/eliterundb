@@ -1,9 +1,12 @@
 // 画面の中身のかわりに、枠が出す物（DK-0140）：待っている・見つからない・届かない・描けない・止めている・端末のデータを消した。
-import { addressOf } from '@eliterundb/domain';
-import { Component, type ReactNode, useEffect, useRef, useState } from 'react';
+import { addressOf, PAGES } from '@eliterundb/domain';
+import { Component, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { SheetLevel, useHere } from '../navigation/here.ts';
 import { Link } from '../navigation/link.tsx';
+import { useSheet } from '../navigation/sheet.tsx';
 import { Unreached } from '../navigation/site.tsx';
 import { Button, buttonClass } from '../ui/button.tsx';
+import { cx } from '../ui/cx.ts';
 import { useHandOff } from '../ui/hand-off.ts';
 import { announce } from '../ui/notice-list.ts';
 import { WORDS } from '../ui/words.ts';
@@ -21,10 +24,12 @@ export function Waiting() {
 type SaysProps = { title: string; children?: ReactNode; acts?: ReactNode };
 function Says({ title, children, acts }: SaysProps) {
   const self = useRef<HTMLDivElement>(null);
-  useHandOff(self, 'main');
+  const inSheet = useContext(SheetLevel) > 0;
+  useHandOff(self, inSheet ? '[role="dialog"]' : 'main');
+  const Title = inSheet ? 'h2' : 'h1'; // 入れ物には、見出しが、もうある
   return (
-    <div ref={self} className={styles.says}>
-      <h1 className={styles.title}>{title}</h1>
+    <div ref={self} className={cx(styles.says, inSheet && styles.within)}>
+      <Title className={styles.title}>{title}</Title>
       {children ? <div className={styles.more}>{children}</div> : null}
       {acts ? <div className={styles.acts}>{acts}</div> : null}
     </div>
@@ -43,9 +48,10 @@ export function Missing() {
 }
 export const MISSING = 'ページが見つかりません';
 
-/** 画面の束が届かなかった・画面が描けなかった。枠は、そのまま使える。 */
+/** 画面か、重ねた入れ物の中身の束が届かなかった・描けなかった。枠と、ほかの画面は、そのまま使える。 */
 export function Failed({ error, again }: { error: unknown; again: () => Promise<void> }) {
   const [trying, setTrying] = useState(false);
+  const inSheet = useContext(SheetLevel) > 0;
   const far = error instanceof Unreached;
   const title = far ? '読み込めませんでした' : '表示できませんでした';
   useEffect(() => {
@@ -65,13 +71,27 @@ export function Failed({ error, again }: { error: unknown; again: () => Promise<
           >
             もう一度
           </Button>
-          <Home />
+          {inSheet ? null : <Home />}
         </>
       }
     >
       <p>{far ? '電波の届く所で、もう一度、押してください。' : 'ほかの画面は、そのまま使えます。'}</p>
     </Says>
   );
+}
+
+/**
+ * 入れ物の中身が出す：指した物が、無い。
+ * 公開のページの上で、自分の物が無いときは、何も言わずに閉じる（貼られた住所を、ほかの人が開いた）。だれの物かは、どこでも言わない。
+ */
+export function SheetGone() {
+  const { close, own } = useSheet();
+  const { page } = useHere();
+  const quiet = own && page !== null && PAGES[page].frame === 'public';
+  useEffect(() => {
+    if (quiet) close();
+  });
+  return quiet ? null : <Says title={own ? 'この端末には、ありません' : '見つかりません'} />;
 }
 
 /** サイトの全部を止めている（MOD-DEC-0014）。戻る時刻は、約束しない。 */

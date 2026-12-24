@@ -1,5 +1,5 @@
-import { expect, test } from 'vitest';
-import { addressOf, ALIASES, crumbsOf, nameOf, PAGE_KEYS, PAGES, type PageKey, PROCEDURES, readAddress, RESERVED, SERVER_PATHS } from './pages.ts';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { addressOf, ALIASES, crumbsOf, nameOf, PAGE_KEYS, PAGES, type PageKey, PROCEDURES, readAddress, RESERVED, SERVER_PATHS, SHEETS } from './pages.ts';
 import { ISSUED } from './pagesIssued.ts';
 
 // 画面の表と、配った住所（DK-0137）。
@@ -28,6 +28,41 @@ test('表の全部の画面が、配った住所の一覧にある（番号の�
     for (const name of Object.keys(query ?? {})) expect(mine.some((one) => one.at.query[name] !== undefined), `${page} の ${name}`).toBe(true);
   }
   for (const old of Object.keys(ALIASES)) expect(Object.keys(ISSUED)).toContain(old);
+});
+
+/** 表の入れ物のうち、配った住所の一覧に、名前か段の例が無い物。 */
+const unissued = () => {
+  const seen = Object.keys(ISSUED).flatMap((href) => readAddress(href).sheets);
+  return Object.entries(SHEETS).flatMap(([name, { steps = [] }]) => [null, ...steps].filter((step) => !seen.some((one) => one.name === name && one.step === step)).map((step) => (step === null ? name : `${name} の ${step}`)));
+};
+test('重ねて開く入れ物も、名前と段の全部が、配った住所の一覧にある', () => {
+  expect(unissued()).toEqual([]);
+  for (const name of Object.keys(SHEETS)) expect(name).toMatch(/^[a-z]+(?:-[a-z]+)*$/);
+});
+
+describe('重ねて開く入れ物', () => {
+  beforeEach(() => {
+    SHEETS['try'] = { title: '試し', side: 'right', steps: ['more'] };
+    SHEETS['try-public'] = { title: '試し', side: 'bottom', on: ['public'] };
+  });
+  afterEach(() => {
+    for (const name of ['try', 'try-public']) delete SHEETS[name];
+  });
+
+  test('枠なし・管理者の画面には、出せない。知らない名前も、残さない', () => {
+    const at = (href: string) => readAddress(href);
+    for (const page of PAGE_KEYS) {
+      const href = addressOf(page as 'routes', { id: PAGES[page].path.includes('$') ? idOf(page) : null });
+      const can = ['public', 'hunt'].includes(PAGES[page].frame);
+      expect(at(`${href}?sheet=try`), page).toMatchObject({ page, sheets: can ? [{ name: 'try' }] : [], strange: false });
+      expect(at(`${href}?sheet=nothing`), page).toMatchObject({ page, href: can ? `${href}?sheet=nothing` : href, strange: can });
+    }
+    expect([at('/bag?sheet=try-public').href, at('/hunt?sheet=try-public').href]).toEqual(['/bag?sheet=try-public', '/hunt']);
+  });
+
+  test('一覧に書き忘れたら、気づく', () => {
+    expect(unissued()).toEqual(['try', 'try の more', 'try-public']);
+  });
 });
 
 test('表の道は、書き方の決まりどおり。取っておいた名前とも、Worker が先に受ける道とも、重ならない', () => {

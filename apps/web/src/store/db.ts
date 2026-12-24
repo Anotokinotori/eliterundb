@@ -193,16 +193,16 @@ export class LocalDb extends Dexie {
   declare readonly notices: EntityTable<NoticeRow, 'n'>;
   /** この入れ物が、保存を消した・ほかのタブに、消された（真になったら、戻らない）。 */
   readonly #gone: { yes: boolean };
-  /** 画面への知らせ（1回だけ）。 */
+  /** 画面への知らせ（1回だけ。先に、版の知らせ〔`upgraded`・`newer`〕が済んでいても、`deleted` だけは、そのあとに、もう1回）。 */
   readonly #tell: (why: Displaced) => void;
 
   /** `options` の `indexedDB`・`IDBKeyRange` は、試験が、IndexedDB の代わりを渡すときに使う。 */
   constructor(name: string = LOCAL_DB_NAME, options: LocalDbOptions = {}) {
     const { displaced, indexedDB: given, ...dexie } = options;
-    let told = false;
+    let told: Displaced | null = null;
     const tell = (why: Displaced): void => {
-      if (told) return;
-      told = true;
+      if (told === 'deleted' || (told !== null && why !== 'deleted')) return;
+      told = why;
       try {
         displaced?.(why);
       } catch (error) {
@@ -256,7 +256,8 @@ export class LocalDb extends Dexie {
   /**
    * ほかのタブが、この保存を消す、と、タブ同士の知らせで伝えてきた（DK-0061・DK-0078）。閉じて、このあと、開かない。
    * 保存の知らせ（`versionchange`）は、接続を、ブラウザに閉じられていたタブには、届かない。届かなくても、
-   * このタブの次の読み書きが、空の保存を、作り直さないようにする。画面には、`displaced` の `deleted` で知らせる（まだなら）。
+   * このタブの次の読み書きが、空の保存を、作り直さないようにする。画面には、`displaced` の `deleted` で知らせる（まだなら。
+   * 先に、版の知らせが済んでいても：消した個人のデータを、画面に残さないため）。
    */
   abandon(): void {
     this.#gone.yes = true;

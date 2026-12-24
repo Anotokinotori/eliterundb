@@ -61,6 +61,26 @@ export const many =
     return values.length <= most && values.every((one) => one !== null) ? values.join(',') : null;
   };
 
+/** 重ねて開いた入れ物の1つ。 */
+export type Sheet = {
+  readonly name: string;
+  readonly id: string | null;
+  /** 中の切り替え。ふだんの面なら null。 */
+  readonly step: string | null;
+};
+/** 開きたい入れ物。 */
+export type SheetTo = { readonly name: string; readonly id?: string | null; readonly step?: string | null };
+/** 入れ物の、指す物の種類。 */
+const IN_SHEET = { public: publicId, route: routeId, own: ownId, thing } satisfies Record<string, Kind>;
+export type SheetForm = {
+  /** 指す物の種類。省くと、指す物の無い入れ物。 */
+  readonly of?: keyof typeof IN_SHEET;
+  /** 中の切り替えの言葉。ふだんの面は、書かない（住所にも出ない）。 */
+  readonly steps?: readonly string[];
+};
+/** 画面で重ねるのは、2つまで。 */
+const MOST_SHEETS = 2;
+
 /** 道の `$名前` に入る値の種類。 */
 const IN_PATH = { public: publicId, route: routeId, own: ownId, item } satisfies Record<string, Kind>;
 
@@ -78,6 +98,8 @@ export type Address<Page extends string = string> = {
   readonly id: string | null;
   /** 読めた `?` だけ。 */
   readonly query: Readonly<Record<string, string>>;
+  /** 重ねて開いた入れ物（下から上。2つまで）。 */
+  readonly sheets: readonly Sheet[];
   /** 正しい書き方。読めなかった `?` は、そのまま、うしろに残す。 */
   readonly href: string;
   /** この版の知らない物（道・`?` の名前・決めた形でない値）がある。サイトの新しい版が出したものかもしれない。 */
@@ -85,7 +107,7 @@ export type Address<Page extends string = string> = {
 };
 
 type NeedsId<Path extends string> = Path extends `${string}$${string}?` ? { id?: string | null } : Path extends `${string}$${string}` ? { id: string } : { id?: null };
-export type Parts<R extends Row> = NeedsId<R['path']> & (R extends { query: infer Query } ? { query?: { readonly [Name in keyof Query]?: string | null } } : { query?: undefined });
+export type Parts<R extends Row> = NeedsId<R['path']> & { sheets?: readonly SheetTo[] } & (R extends { query: infer Query } ? { query?: { readonly [Name in keyof Query]?: string | null } } : { query?: undefined });
 
 /** 住所の中に、そのまま書くと、別の意味になる字（`\` は `/` と同じに読まれ、改行とタブは、読み飛ばされる）。 */
 // oxlint-disable-next-line no-control-regex -- その字を、見つけるための式。
@@ -113,8 +135,22 @@ export function cut(href: string) {
 /**
  * 表から、読む関数と書く関数を作る。
  * aliases：前に配った道 → 今の道。untouched：1字も変えない道の頭（相手の付けた `?` を持つ、手続きの道）。
+ * sheets：重ねて開く入れ物の表。over：その入れ物（null は、知らない名前）を、その画面の上に出せるか。
  */
-export function addresses<const T extends Table>(table: T, { aliases = {}, untouched = [] }: { aliases?: Readonly<Record<string, string>>; untouched?: readonly string[] } = {}) {
+export function addresses<const T extends Table>(
+  table: T,
+  {
+    aliases = {},
+    untouched = [],
+    sheets: forms = {},
+    over = () => true,
+  }: {
+    aliases?: Readonly<Record<string, string>>;
+    untouched?: readonly string[];
+    sheets?: Readonly<Record<string, SheetForm>>;
+    over?: (page: keyof T & string, sheet: string | null) => boolean;
+  } = {},
+) {
   type Page = keyof T & string;
   const rows = Object.entries(table).map(([page, row]) => {
     const segments = row.path.slice(1).split('/');
@@ -144,9 +180,27 @@ export function addresses<const T extends Table>(table: T, { aliases = {}, untou
     return null;
   }
 
-  function write(row: (typeof rows)[number], id: string | null, query: Readonly<Record<string, string>>, rest: readonly string[], hash: string) {
+  /** 入れ物の1つを読む。知らない名前・形の違う番号なら null。知らない段は、読まない。 */
+  function sheetOf(raw: string): Sheet | null {
+    const [name = '', ...parts] = raw.split('.');
+    const form = Object.hasOwn(forms, name) ? forms[name] : undefined;
+    if (!form) return null;
+    const id = form.of ? IN_SHEET[form.of](parts.shift() ?? '') : null;
+    if (form.of && id === null) return null;
+    const [step = ''] = parts;
+    return { name, id, step: form.steps?.includes(step) ? step : null };
+  }
+  const sheetText = ({ name, id, step }: SheetTo) => [name, id, step].filter((part) => part !== null && part !== undefined).join('.');
+  /** `,` で並んだ入れ物を読む。3つ以上なら、いちばん下と、いちばん上。1つでも読めなければ null（黙って減らさない）。 */
+  function sheetsOf(raw: string): Sheet[] | null {
+    const all = raw.split(',');
+    const read = (all.length > MOST_SHEETS ? [all[0], all.at(-1)] : all).map((one) => sheetOf(one ?? ''));
+    return read.every((one) => one !== null) ? read : null;
+  }
+
+  function write(row: (typeof rows)[number], id: string | null, query: Readonly<Record<string, string>>, sheets: readonly SheetTo[], rest: readonly string[], hash: string) {
     const segments = row.segments.map((s, i) => (i === row.at ? id : s)).filter((s) => s !== null);
-    const pairs = [...row.query.flatMap(([name]) => (query[name] === undefined ? [] : [`${name}=${query[name]}`])), ...rest];
+    const pairs = [...row.query.flatMap(([name]) => (query[name] === undefined ? [] : [`${name}=${query[name]}`])), ...rest, ...(sheets.length ? [`${SHEET}=${sheets.map(sheetText).join(',')}`] : [])];
     return `/${segments.join('/')}${pairs.length ? `?${pairs.join('&')}` : ''}${hash}`;
   }
 
@@ -155,7 +209,7 @@ export function addresses<const T extends Table>(table: T, { aliases = {}, untou
     const hash = calm(parts.hash);
     const words = parts.path.split('/').filter(Boolean);
     const plain = `/${words.join('/')}`;
-    const none = { page: null, id: null, query: {}, rest: [], hash, row: null };
+    const none = { page: null, id: null, query: {}, sheets: [], rest: [], hash, row: null };
     if (untouched.some((head) => plain.startsWith(head))) return { ...none, href: `${calm(plain)}${calm(parts.search)}${hash}`, strange: false };
 
     const path = decoded(plain)?.toLowerCase();
@@ -164,26 +218,35 @@ export function addresses<const T extends Table>(table: T, { aliases = {}, untou
 
     const query: Record<string, string> = {};
     const rest: string[] = [];
-    const kinds = new Map(found.row.query);
+    let sheets: Sheet[] | null = null;
+    const { row, id } = found;
+    const kinds = new Map(row.query);
     for (const pair of parts.search.slice(1).split('&')) {
       if (pair === '') continue;
       const eq = pair.indexOf('=');
       const name = decoded(eq < 0 ? pair : pair.slice(0, eq)) ?? '';
+      if (name === SHEET) {
+        if (sheets !== null || !over(row.page, null)) continue; // 出せない画面では、外す
+        sheets = sheetsOf(decoded(pair.slice(eq + 1)) ?? '');
+        if (sheets === null) rest.push(calm(pair));
+        else sheets = sheets.filter((sheet) => over(row.page, sheet.name));
+        continue;
+      }
       const kind = kinds.get(name);
       if (kind && query[name] !== undefined) continue; // 1つの名前は、1度だけ
       const value = kind?.(decoded(pair.slice(eq + 1)) ?? '') ?? null;
       if (value === null) rest.push(calm(pair));
       else query[name] = value;
     }
-    const { row, id } = found;
-    return { page: row.page, id, query, rest, hash, row, href: write(row, id, query, rest, hash), strange: rest.length > 0 };
+    sheets ??= [];
+    return { page: row.page, id, query, sheets, rest, hash, row, href: write(row, id, query, sheets, rest, hash), strange: rest.length > 0 };
   }
 
   return {
     /** 住所を読む。渡すのは、道から後ろ（`location.pathname + search + hash`）。どんな字が来ても、投げない。 */
     readAddress: (href: string): Address<Page> => {
-      const { page, id, query, href: right, strange } = read(href);
-      return { page, id, query, href: right, strange };
+      const { page, id, query, sheets, href: right, strange } = read(href);
+      return { page, id, query, sheets, href: right, strange };
     },
 
     /** 住所を作る。番号や値の形が違えば、投げる（呼ぶ側の書き間違い）。 */
@@ -193,7 +256,7 @@ export function addresses<const T extends Table>(table: T, { aliases = {}, untou
       const given = parts?.id ?? null;
       const id = given === null ? null : (row.kind?.(given) ?? null);
       if (given === null ? row.at >= 0 && !row.optional : id === null) throw new Error(`住所を作れません（${page} の番号）`);
-      return write(row, id, checked(row, parts?.query ?? {}), [], '');
+      return write(row, id, checked(row, parts?.query ?? {}), checkedSheets(row, parts?.sheets ?? []), [], '');
     },
 
     /** いまの住所の、`?` の一部だけを替える（null は、外す）。この版の知らない `?` は、残す。 */
@@ -202,9 +265,24 @@ export function addresses<const T extends Table>(table: T, { aliases = {}, untou
       if (!now.row) return now.href;
       const query = { ...now.query, ...checked(now.row, changes) };
       for (const [name, value] of Object.entries(changes)) if (value === null) delete query[name];
-      return write(now.row, now.id, query, now.rest.filter((pair) => !Object.hasOwn(changes, cutName(pair))), now.hash);
+      return write(now.row, now.id, query, now.sheets, now.rest.filter((pair) => !Object.hasOwn(changes, cutName(pair))), now.hash);
+    },
+
+    /** いまの住所の、重ねて開いた入れ物だけを替える（下から上。空なら、外す）。 */
+    changeSheets: (href: string, sheets: readonly SheetTo[]): string => {
+      const now = read(href);
+      if (!now.row) return now.href;
+      return write(now.row, now.id, now.query, checkedSheets(now.row, sheets), now.rest.filter((pair) => cutName(pair) !== SHEET), now.hash);
     },
   };
+
+  function checkedSheets(row: (typeof rows)[number], given: readonly SheetTo[]) {
+    return given.map((one) => {
+      const sheet = sheetOf(sheetText(one));
+      if (!sheet || sheet.step !== (one.step ?? null) || !over(row.page, sheet.name) || given.length > MOST_SHEETS) throw new Error(`住所を作れません（${row.page} の上の、入れ物 ${one.name}）`);
+      return sheet;
+    });
+  }
 
   function checked(row: (typeof rows)[number], given: Readonly<Record<string, string | null | undefined>>) {
     const query: Record<string, string> = {};
@@ -218,4 +296,6 @@ export function addresses<const T extends Table>(table: T, { aliases = {}, untou
   }
 }
 
+/** 重ねて開いた入れ物を書く、`?` の名前。いつも、最後に書く。 */
+const SHEET = 'sheet';
 const cutName = (pair: string) => decoded(pair.split('=')[0] ?? '') ?? '';

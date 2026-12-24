@@ -274,6 +274,32 @@ describe('端末の保存を、ほかの接続と分け合う（db.ts）', () =>
 
   const WHYS: readonly Displaced[] = ['upgraded', 'deleted', 'newer'];
 
+  it.each(WHYS)('先に %s を知らされたあとで、ほかのタブが保存を消す（abandon）：deleted は、まだなら、1回だけ届く。ほかの知らせは、もう届かず、読み書きは失敗したまま', async (why) => {
+    const factory = new IDBFactory();
+    const told: Displaced[] = [];
+    const db = opened(factory, (one) => told.push(one));
+    const others: LocalDb[] = [];
+    try {
+      await displace(why, factory, db, others);
+      await failure(() => db.open());
+      expect(told).toEqual([why]);
+      db.abandon();
+      db.abandon();
+      await closedFor(db);
+      const all = why === 'deleted' ? ['deleted'] : [why, 'deleted'];
+      expect(told).toEqual(all);
+      // 消したあとに、新しい版の保存ができていても、版の知らせは、出し直さない。
+      const upgraded = new Upgraded(factory);
+      others.push(upgraded);
+      await upgraded.open();
+      await failure(() => db.open());
+      expect(told).toEqual(all);
+    } finally {
+      db.close();
+      for (const other of others) other.close();
+    }
+  });
+
   it.each(WHYS)('displaced が投げても（%s）、接続は閉じたまま（誤りは、console.error に出す）', async (why) => {
     const factory = new IDBFactory();
     const boom = new Error('displaced の誤り');

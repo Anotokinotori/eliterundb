@@ -545,9 +545,10 @@ export class DeviceSync {
    * この保存が、このタブでは、もう使えなくなった（`LocalDb` の `displaced` を、ここにつなぐ。DK-0061）。
    * 回す仕掛けを止めて、様子に出す。このあと、つなぐ・外す・消すは、何もしない（読み込み直す）。
    * 待っている途中の操作も、このあとは、回し始めず、道を呼ばず、消さない（`#unusable`）。
+   * 1回だけ。ただし、版の知らせ（`upgraded`・`newer`）のあとに、消されたら、`deleted` に替える（画面が、中身を外すため）。
    */
   displaced(why: Displaced): void {
-    if (this.#displaced !== null) return;
+    if (this.#displaced === 'deleted' || (this.#displaced !== null && why !== 'deleted')) return;
     this.#displaced = why;
     void this.#runner.stop();
     this.#publish();

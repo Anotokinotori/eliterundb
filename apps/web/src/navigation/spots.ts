@@ -12,6 +12,8 @@ type Spot = {
   pressed?: [href: string, nth: number];
 };
 
+/** 重ねて開いた入れ物の中の位置は、この頭の名前で覚える。閉じたら、忘れる（開き直したら、頭から）。 */
+export const SHEET_PANE = 'sheet:';
 const KEY = 'erd:spots';
 const KEPT = 60;
 /** 動かなくなってから、書くまで。 */
@@ -63,51 +65,73 @@ export class Spots {
     return this.#spots.has(key);
   }
 
-  /** 押したリンクを、いまの所に覚える。重ねた入れ物（総合メニューなど）の中の物は、戻ったときには閉じているので、覚えない。 */
+  /** 押したリンクを、いまの所に覚える。住所を持たない入れ物（総合メニューなど）の中の物は、戻ったときには閉じているので、覚えない。 */
   press(link: HTMLAnchorElement) {
     const spot = this.#spot();
     const href = withoutHash(link.getAttribute('href') ?? '');
     if (!spot) return;
-    if (link.closest('[role="dialog"]')) delete spot.pressed;
+    const box = link.closest<HTMLElement>('[role="dialog"]');
+    if (box && !box.dataset['pane']?.startsWith(SHEET_PANE)) delete spot.pressed;
     else spot.pressed = [href, linksTo(href).indexOf(link)];
   }
 
-  /** 初めての所に来た。carry なら、同じ画面のまま（`?` だけが替わった）なので、位置を引き継ぐ。 */
-  start(key: string, carry: boolean) {
+  /** ここで押したリンク。いま、見えていれば。 */
+  pressed(): HTMLAnchorElement | null {
+    const [href, nth] = this.#spot()?.pressed ?? [];
+    return href === undefined || nth === undefined ? null : (linksTo(href)[nth] ?? null);
+  }
+
+  /** 初めての所に来た。carry なら、同じ画面のまま（`?` だけが替わった）なので、位置を引き継ぐ。open：開いている入れ物の、位置の名前。 */
+  start(key: string, carry: boolean, open: readonly string[] = []) {
+    const chasing = this.#stop !== null;
     this.#stop?.();
     const before = this.#spot();
+    const pressed = carry ? this.#spots.get(key)?.pressed : undefined;
     this.#now = key;
     this.#spots.delete(key);
-    this.#spots.set(key, carry && before ? { y: before.y, panes: { ...before.panes } } : { y: 0, panes: {} });
+    const panes = Object.entries(before?.panes ?? {}).filter(([name]) => !name.startsWith(SHEET_PANE) || open.includes(name));
+    this.#spots.set(key, { ...(carry && before ? { y: before.y, panes: Object.fromEntries(panes) } : { y: 0, panes: {} }), ...(pressed && { pressed }) });
     for (const old of [...this.#spots.keys()].slice(0, -KEPT)) this.#spots.delete(old);
     this.#keep();
+    if (carry && chasing) this.#chase(false); // 追っている途中で、入れ物だけが閉じた。後ろは、まだ着いていない
   }
 
   /**
-   * 前に見ていた所へ戻す。中身がまだ届いていなければ、届くまで追う。本人が触ったら、そこでやめる。
+   * 前に見ていた所へ戻す。中身がまだ届いていなければ、届くまで追う。本人が触ったら、そこでやめる（入れ物の中を触ったなら、その中だけ）。
    * focus：押したリンクへ、焦点も戻す（見つかるまでの焦点は、呼ぶ側が置く）。
    */
   restore(key: string, focus: boolean) {
     this.#stop?.();
     this.#now = key;
     this.#keep();
-    const spot = this.#spots.get(key);
+    this.#chase(focus);
+  }
+
+  #chase(focus: boolean) {
+    const spot = this.#spot();
     if (!spot) return;
+    /** 本人が触った入れ物（`data-pane`）。その中だけ、戻すのをやめる。 */
+    const touched = new Set<string>();
     let looking = focus && spot.pressed !== undefined;
     const waitingAt = document.activeElement;
     const step = () => {
       window.scrollTo(0, spot.y);
       let there = Math.abs(window.scrollY - spot.y) < 1;
       for (const [name, [left, top]] of Object.entries(spot.panes)) {
+        if (touched.has(name)) continue;
         const pane = document.querySelector(`[data-pane="${CSS.escape(name)}"]`);
         pane?.scrollTo(left, top);
         there &&= pane !== null && Math.abs(pane.scrollTop - top) < 1 && Math.abs(pane.scrollLeft - left) < 1;
       }
       if (looking && spot.pressed) {
         const link = linksTo(spot.pressed[0])[spot.pressed[1]];
-        // 待っているあいだに、焦点が別の所へ移っていたら、動かさない。
-        if (link && document.activeElement === waitingAt) link.focus({ preventScroll: true });
-        if (link) looking = false;
+        const box = link?.closest('[role="dialog"]') ?? null;
+        const now = document.activeElement;
+        // 入れ物の中のリンクは、入れ物に焦点が来てから（開くとき、部品が、入れ物に焦点を置く）。
+        if (link && (box === null || box.contains(now))) {
+          if (now === waitingAt || now === box) link.focus({ preventScroll: true }); // 待っているあいだに、別の所へ移っていたら、動かさない
+          looking = false;
+        }
       }
       return there && !looking;
     };
@@ -125,9 +149,16 @@ export class Spots {
       size.disconnect();
       parts.disconnect();
       clearTimeout(timer);
-      for (const type of TAKEN_OVER) window.removeEventListener(type, stop, true);
+      window.removeEventListener('focusin', again);
+      for (const type of TAKEN_OVER) window.removeEventListener(type, taken, true);
     };
-    for (const type of TAKEN_OVER) window.addEventListener(type, stop, { capture: true, passive: true });
+    const taken = ({ target }: Event) => {
+      const box = target instanceof Element ? target.closest<HTMLElement>('[role="dialog"]') : null;
+      if (box) touched.add(box.dataset['pane'] ?? '');
+      else stop();
+    };
+    window.addEventListener('focusin', again);
+    for (const type of TAKEN_OVER) window.addEventListener(type, taken, { capture: true, passive: true });
     this.#stop = stop;
   }
 }
