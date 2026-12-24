@@ -9,6 +9,7 @@ import { API_HEADERS } from './headers.ts';
 import entrypoint from './index.ts';
 import { SESSION_COOKIE, startSession } from './login/session.ts';
 import { RECORD_BODY_BYTES, RECORD_ID_BODY_BYTES } from './records/bodies.ts';
+import { CONTENT_COLUMNS, CONTENT_VALUES, contentValues } from './records/content.ts';
 import { approve, bareLike, contentLike, EPOCH, everything, forgetRecords, freshKey, largeLike, routeLike } from './records/fake-records.ts';
 import type { OwnList } from './records/own.ts';
 import { migrate, type SharedDb } from './shared/db.ts';
@@ -199,6 +200,17 @@ describe('本文の形と大きさ', () => {
     for (const [path, body] of bad) expect(await codeOf(await post(path, token, body)), `${path} ${JSON.stringify(body).slice(0, 80)}`).toBe('bad-request');
     for (const query of ['', '?id=', '?id=x', `?id=${id}&account=acc-2`]) expect(await codeOf(await get(`/own/one${query}`, token)), query).toBe('bad-request');
     expect(await everything(db)).toBe(before);
+  });
+
+  test('取り込んだ記録の形（日付が無い・今の決まりでない・YouTube のほかの動画）にも、足せる', async () => {
+    await json(await post('/name', token, NAME));
+    const id = await publish(token, bareLike());
+    const { content } = bareLike({ date: null, rules: { kind: 'legacy', label: 'Cost 16' } });
+    const old: typeof content = { ...content, video: { kind: 'link', url: 'https://www.twitch.tv/videos/1' } };
+    await db.prepare(`UPDATE records SET (${CONTENT_COLUMNS}) = (${CONTENT_VALUES}) WHERE id = ?9`).bind(...contentValues(old), id).run();
+    const next = { ...old, tsurumi: { cycle: 'C', layout: null } };
+    expect(await json(await post('/add', token, { id, revision: 1, content: next, route: null }))).toStrictEqual({ added: { revision: 2 } });
+    expect(await json(await get(`/own/one?id=${id}`, token))).toMatchObject({ record: { content: next } });
   });
 
   test('本物の大きさの申請（区切り 300・点 700・聖遺物つき）が、上限の中で通る。上限を越えた本文は too-large', async () => {

@@ -108,7 +108,7 @@ export const MIGRATIONS: readonly Migration[] = [
   //   `sent_key` は、送り直しを見分ける値。`route` は、中身の `route_version` の、公開する形のルート（JSON。使っていなければ NULL）。
   //   `bytes` は、中身とルートの大きさ。`declined_at`・`declined_for`：断られた時刻と、訳。
   // - public_route_ids：公開に使われた、ルートと版の番号と、使った走者。走者を指さない（走者が消えても、番号は残る）。
-  // - public_routes・public_route_versions：公開したルートの、見出しと、版。版は、作ったら変えない。
+  // - public_routes・public_route_versions：公開したルートの、見出しと、版。版は、作ったら変えない。索引は、走者を消すときに、一緒に消える行を引く。
   [
     `CREATE TABLE runners (id TEXT NOT NULL PRIMARY KEY, account_id TEXT UNIQUE REFERENCES accounts (id) ON DELETE CASCADE, ja TEXT NOT NULL, romaji TEXT NOT NULL, made_at INTEGER NOT NULL, added_on TEXT, added INTEGER NOT NULL) STRICT`,
     `CREATE TABLE records (id TEXT NOT NULL PRIMARY KEY, core TEXT NOT NULL, extras TEXT NOT NULL, description TEXT, link TEXT, board TEXT, total_ms INTEGER NOT NULL, video TEXT, route_version TEXT, hidden_at INTEGER, dropped_at INTEGER, due_at INTEGER, erasing_at INTEGER, narrowed_at INTEGER, revision INTEGER NOT NULL, published_at INTEGER NOT NULL, changed_at INTEGER NOT NULL) STRICT`,
@@ -119,7 +119,9 @@ export const MIGRATIONS: readonly Migration[] = [
     `CREATE UNIQUE INDEX record_requests_sent ON record_requests (account_id, sent_key)`,
     `CREATE TABLE public_route_ids (id TEXT NOT NULL PRIMARY KEY, runner_id TEXT) STRICT`,
     `CREATE TABLE public_routes (id TEXT NOT NULL PRIMARY KEY, runner_id TEXT NOT NULL REFERENCES runners (id) ON DELETE CASCADE, name TEXT NOT NULL, reuse INTEGER NOT NULL) STRICT`,
+    `CREATE INDEX public_routes_runner ON public_routes (runner_id)`,
     `CREATE TABLE public_route_versions (id TEXT NOT NULL PRIMARY KEY, route_id TEXT NOT NULL REFERENCES public_routes (id) ON DELETE CASCADE, stops TEXT NOT NULL, published_at INTEGER NOT NULL) STRICT`,
+    `CREATE INDEX public_route_versions_route ON public_route_versions (route_id)`,
   ],
 ];
 

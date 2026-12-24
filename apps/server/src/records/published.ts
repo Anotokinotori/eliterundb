@@ -2,7 +2,8 @@
 //
 // - 足すのは、承認なし。見た `revision` と同じで、出していて、直す申請が待っていないときだけ。1日に `ADDS_PER_DAY` 回まで。
 // - 狭める・取り下げるは、行を読まずに、文の中で書き換える。見たあとに中身が変わっていても、効く。何回行っても、同じ。
-//   狭めるのは、直す申請（断られたものも）の中身にも、同じ取引で効く。
+//   狭めるのは、直す申請（断られたものも）の中身にも、同じ取引で効く。記録か申請に、引っ込めるものがあれば、申請の `revision` が進む
+//   （前の中身を見ている画面からの出し直しが、引っ込めた部分を、申請に戻さない）。
 // - 取り下げた記録は、`DROP_WAIT_MS` のあいだ、残る。消し始める前なら、戻せる。
 import { DAY_MS, type EpochMs, recordChange, type RecordPart, runDateOf } from '@eliterundb/domain';
 import { rowsOf } from '../admin/log.ts';
@@ -61,15 +62,15 @@ const REVISION = `SELECT r.revision FROM records AS r WHERE r.id = ?1 AND ${mine
 /** 出す範囲を、狭める（選んだ部分を、引っ込める）。もう出していない部分は、そのまま。返すのは、狭めたあとの `revision`。 */
 export async function narrowRecord(db: SharedDb, account: Account, id: string, parts: readonly RecordPart[], now: number): Promise<{ readonly narrowed: { readonly revision: number } } | Refused> {
   const self = selfOf(account);
-  const [record, request] = [narrowed('records', parts), narrowed('record_requests', parts)];
+  const [record, request, seen] = [narrowed('records', parts), narrowed('record_requests', parts), narrowed('r', parts)];
   const route = parts.includes('route') ? 'NULL' : 'route';
   const bytes = ['core', request.extras, request.description, 'link', route].map((text) => `COALESCE(LENGTH(CAST(${text} AS BLOB)), 0)`).join(' + ');
-  const [, , seen] = await db.batch([
-    db.prepare(`UPDATE record_requests SET extras = ${request.extras}, description = ${request.description}, route_version = ${request.routeVersion}, route = ${route}, bytes = ${bytes}, revision = revision + 1 WHERE fixes = ?1 AND account_id = ?2 AND ${request.some}`).bind(id, self),
+  const [, , after] = await db.batch([
+    db.prepare(`UPDATE record_requests SET extras = ${request.extras}, description = ${request.description}, route_version = ${request.routeVersion}, route = ${route}, bytes = ${bytes}, revision = revision + 1 WHERE fixes = ?1 AND account_id = ?2 AND (${request.some} OR EXISTS (SELECT 1 FROM records AS r WHERE r.id = ?1 AND ${seen.some}))`).bind(id, self),
     db.prepare(`UPDATE records SET extras = ${record.extras}, description = ${record.description}, route_version = ${record.routeVersion}, revision = revision + 1, changed_at = ?3, narrowed_at = ?3 WHERE id = ?1 AND ${mine('records.id', '?2')} AND ${record.some}`).bind(id, self, now),
     db.prepare(REVISION).bind(id, self),
   ]);
-  const [row] = rowsOf<{ revision: number }>(seen);
+  const [row] = rowsOf<{ revision: number }>(after);
   return row === undefined ? GONE : { narrowed: { revision: row.revision } };
 }
 

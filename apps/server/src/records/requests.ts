@@ -2,7 +2,8 @@
 //
 // - 申請は、1つに1行（表 `record_requests`）。掲載するまで、本人と、管理者だけが見る。
 // - 書くのは、どれも、1つの文。受ける条件は、その文の中で、書くのと同時に見る。受けなかったら、何も変えずに、訳を調べて返す。
-// - 送り直し：端末が付けた、同じ `key` の申請があれば、中身を見ずに、その申請を返す（2つにならない）。
+// - 送り直し：端末が付けた、同じ `key` の申請があれば、新しく作らずに、その申請を返す（中身が同じかは、見ない）。日付・区分と、
+//   直す申請なら、直す記録の今の様子は、その前に見る（前に受けたあとで、記録が変わっていれば、`changed`）。
 // - 記録の番号は、申請を受けたときに作る。直す申請の番号は、直す記録の番号と同じ（1つの記録に、直す申請は、1つまで）。
 import { DAY_MS, type EpochMs, newShortId, recordChange, type RecordContent, recordCost, type RecordId, runDateOf } from '@eliterundb/domain';
 import { rowsOf } from '../admin/log.ts';

@@ -708,7 +708,9 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       `CREATE UNIQUE INDEX record_requests_sent ON record_requests (account_id, sent_key)`,
       `CREATE TABLE public_route_ids (id TEXT NOT NULL PRIMARY KEY, runner_id TEXT) STRICT`,
       `CREATE TABLE public_routes (id TEXT NOT NULL PRIMARY KEY, runner_id TEXT NOT NULL REFERENCES runners (id) ON DELETE CASCADE, name TEXT NOT NULL, reuse INTEGER NOT NULL) STRICT`,
+      `CREATE INDEX public_routes_runner ON public_routes (runner_id)`,
       `CREATE TABLE public_route_versions (id TEXT NOT NULL PRIMARY KEY, route_id TEXT NOT NULL REFERENCES public_routes (id) ON DELETE CASCADE, stops TEXT NOT NULL, published_at INTEGER NOT NULL) STRICT`,
+      `CREATE INDEX public_route_versions_route ON public_route_versions (route_id)`,
     ],
   ];
 

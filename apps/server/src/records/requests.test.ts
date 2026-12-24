@@ -2,7 +2,7 @@ import { DAY_MS, type EpochMs, runDateOf } from '@eliterundb/domain';
 import { env } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { Insider } from '../login/admit.ts';
-import { migrate, type SharedDb } from '../shared/db.ts';
+import { migrate, type SharedDb, type SharedStatement } from '../shared/db.ts';
 import { approve, bareLike, contentLike, everything, forgetRecords, freshKey, NOW, personOf, published, routeLike, runnerPerson, sent } from './fake-records.ts';
 import { readOwn } from './own.ts';
 import { dropRecord, narrowRecord } from './published.ts';
@@ -27,6 +27,20 @@ beforeEach(async () => {
 const video = (n: number) => `video${String(n).padStart(6, '0')}`;
 const count = async () => (await db.prepare(`SELECT COUNT(*) AS n FROM record_requests`).first<{ n: number }>())?.n;
 const decline = (id: string, at = NOW) => db.prepare(`UPDATE record_requests SET declined_at = ?, declined_for = 'video' WHERE id = ?`).bind(at, id).run();
+/** 書く文を送る直前に、1度だけ、`change` をはさむ（読んでから書くまでに、ほかの操作が済む）。 */
+function between(change: () => Promise<unknown>): SharedDb {
+  let done = false;
+  const once = async () => {
+    if (done) return;
+    done = true;
+    await change();
+  };
+  const late = (statement: SharedStatement): SharedStatement => ({ ...statement, bind: (...values) => late(statement.bind(...values)), first: async <T>() => (await once(), statement.first<T>()) });
+  return {
+    prepare: (sql) => (sql.startsWith('UPDATE record_requests') ? late(db.prepare(sql)) : db.prepare(sql)),
+    batch: async (statements) => (await once(), db.batch(statements)),
+  };
+}
 /** 何も変わらずに、その答えになる。 */
 async function unchanged(work: () => Promise<unknown>, answer: unknown): Promise<void> {
   const before = await everything(db);
@@ -159,6 +173,7 @@ describe('出し直す', () => {
     const next = bareLike({ gameVersion: '9.9' });
     expect(await resend(db, me, { id, revision: 1 }, next, NOW + 9)).toStrictEqual({ sent: { id, revision: 2 } });
     expect(await readOwn(db, me, id)).toStrictEqual({ record: null, request: { id, fixes: false, revision: 2, askedAt: NOW + 9, declined: null, ...next } });
+    expect(await db.prepare(`SELECT declined_at, declined_for FROM record_requests`).first()).toStrictEqual({ declined_at: null, declined_for: null });
   });
 
   test('見た `revision` と違えば、changed。同時に2つ来ても、効くのは1つ', async () => {
@@ -168,6 +183,20 @@ describe('出し直す', () => {
     expect(answers).toContainEqual({ refused: 'changed' });
     await unchanged(() => resend(db, me, { id, revision: 1 }, contentLike(), NOW), { refused: 'changed' });
     await unchanged(() => resend(db, me, { id, revision: 3 }, contentLike(), NOW), { refused: 'changed' });
+  });
+
+  test('読んでから書くまでに、申請が変わった・無くなった・ほかの人のものになったら、changed で、何も書かない', async () => {
+    for (const change of [`UPDATE record_requests SET revision = revision + 1`, `DELETE FROM record_requests`, `UPDATE record_requests SET account_id = 'acc-2'`]) {
+      await db.prepare(`DELETE FROM record_requests`).run();
+      const id = await sent(db, me);
+      let after = '';
+      const racing = between(async () => {
+        await db.prepare(change).run();
+        after = await everything(db);
+      });
+      expect(await resend(racing, me, { id, revision: 1 }, contentLike({ gameVersion: '9.9' }), NOW + 9), change).toStrictEqual({ refused: 'changed' });
+      expect(await everything(db), change).toBe(after);
+    }
   });
 
   test('ほかの人の申請・無い番号・取り消した申請・承認された申請は、どれも gone。送るときと、同じ確かめを通す', async () => {
@@ -213,6 +242,41 @@ describe('直す申請', () => {
     await unchanged(() => fix(me), { refused: 'changed' });
   });
 
+  test('送り直し（同じ `key`）は、前に受けた申請を返し、何も変えない。そのあとで、記録が変わっていれば、changed（申請は、残る）', async () => {
+    const id = await published(db, me);
+    const key = freshKey();
+    const again = () => sendFix(db, me, key, { id, revision: 1 }, contentLike({ gameVersion: '9.9' }), NOW);
+    const answer = { sent: { id, revision: 1 } };
+    expect(await again()).toStrictEqual(answer);
+    await unchanged(again, answer);
+    await narrowRecord(db, me, id, ['splits'], NOW);
+    await unchanged(again, { refused: 'changed' });
+    expect((await readOwn(db, me, id))?.request).toMatchObject({ revision: 2, content: { gameVersion: '9.9' } });
+  });
+
+  test('読んでから書くまでに、記録が変わった・取り下げた・ほかの人のものになった・別の直す申請が入ったら、changed で、何も書かない', async () => {
+    const id = await published(db, me);
+    const fix = (to: SharedDb, gameVersion: string) => sendFix(to, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion }), NOW);
+    const [mine, theirs] = ['acc-1', 'acc-2'].map((account) => `UPDATE record_runners SET runner_id = (SELECT id FROM runners WHERE account_id = '${account}')`);
+    const changes: readonly [string, () => Promise<unknown>, string][] = [
+      ['変わった', () => db.prepare(`UPDATE records SET revision = 2`).run(), `UPDATE records SET revision = 1`],
+      ['取り下げた', () => db.prepare(`UPDATE records SET dropped_at = 1, due_at = 2`).run(), `UPDATE records SET dropped_at = NULL, due_at = NULL`],
+      ['ほかの人のもの', () => db.prepare(theirs ?? '').run(), mine ?? ''],
+      ['別の直す申請', () => fix(db, '8.8'), `DELETE FROM record_requests`],
+    ];
+    for (const [name, change, back] of changes) {
+      let after = '';
+      const racing = between(async () => {
+        await change();
+        after = await everything(db);
+      });
+      expect(await fix(racing, '9.9'), name).toStrictEqual({ refused: 'changed' });
+      expect(await everything(db), name).toBe(after);
+      await db.prepare(back).run();
+    }
+    expect(await fix(db, '9.9')).toHaveProperty('sent');
+  });
+
   test('同じ中身・出す範囲だけを変えた中身は、直す申請ではない（出し直しでも）', async () => {
     const id = await published(db, me);
     for (const same of [contentLike(), contentLike({ description: null }), contentLike({ timing: { kind: 'total', totalMs: 600_000 }, measuredBy: null })]) {
@@ -242,6 +306,18 @@ describe('直す申請', () => {
     expect(await approve(db, id, 2)).toBe(true);
     const record = (await readOwn(db, me, id))?.record;
     expect([record?.content.timing.kind, record?.content.route, record?.content.description, record?.content.gameVersion]).toStrictEqual(['total', null, null, '9.9']);
+  });
+});
+
+describe('記録を狭めたあとの、前の画面からの出し直し', () => {
+  test('引っ込めた部分が、記録にだけあっても、待っている直す申請の `revision` が進み、前に見た `revision` での出し直しは、changed', async () => {
+    const id = await published(db, me);
+    await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion: '9.9', tsurumi: null }), NOW);
+    expect(await narrowRecord(db, me, id, ['tsurumi'], NOW)).toStrictEqual({ narrowed: { revision: 2 } });
+    await unchanged(() => resend(db, me, { id, revision: 1 }, contentLike({ gameVersion: '9.9' }), NOW), { refused: 'changed' });
+    // もう引っ込めてある部分を、もう1度狭めても、記録も、申請も、変わらない。
+    await unchanged(() => narrowRecord(db, me, id, ['tsurumi'], NOW), { narrowed: { revision: 2 } });
+    expect(await resend(db, me, { id, revision: 2 }, contentLike({ gameVersion: '9.8', tsurumi: null }), NOW)).toStrictEqual({ sent: { id, revision: 3 } });
   });
 });
 

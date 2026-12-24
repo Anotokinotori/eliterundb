@@ -4,9 +4,9 @@ import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { Insider } from '../login/admit.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { approve, bareLike, contentLike, everything, forgetRecords, freshKey, NOW, published, routeLike, runnerPerson } from './fake-records.ts';
-import { readOwn } from './own.ts';
+import { listOwn, readOwn } from './own.ts';
 import { addParts, dropRecord, DROP_WAIT_MS, narrowRecord, returnRecord } from './published.ts';
-import { sendFix } from './requests.ts';
+import { sendFix, sendRecord } from './requests.ts';
 import { ADDS_PER_DAY } from './rules.ts';
 
 // 掲載した記録への、本人の操作（DK-0126）。共有のデータは、試験の実行環境の D1（手元の入れ物）。
@@ -38,7 +38,7 @@ describe('4項目を足す', () => {
     const id = await published(db, me, bareLike());
     const next = bareLike({ tsurumi });
     expect(await addParts(db, me, { id, revision: 1 }, next, NOW + 1)).toStrictEqual({ added: { revision: 2 } });
-    expect(await contentNow(id)).toStrictEqual(next.content);
+    expect((await readOwn(db, me, id))?.record).toMatchObject({ publishedAt: NOW, changedAt: NOW + 1, content: next.content });
     expect(await added()).toStrictEqual({ added_on: '2027-01-15', added: 1 });
     // 送り直し：もう足してあるので、changed（回数も、進まない）。
     await unchanged(() => addParts(db, me, { id, revision: 1 }, next, NOW + 1), { refused: 'changed' });
@@ -125,10 +125,12 @@ describe('4項目を足す', () => {
       ['隠された', `UPDATE records SET hidden_at = 1`],
       ['取り下げた', `UPDATE records SET dropped_at = 1, due_at = 2`],
       ['ほかの人がルートの番号を使った', `INSERT INTO public_route_ids SELECT '${routeLike().route.id}', id FROM runners WHERE account_id = 'acc-2'`],
+      ['ほかの人のものになった', `UPDATE record_runners SET runner_id = (SELECT id FROM runners WHERE account_id = 'acc-2')`],
     ];
     const start = await everything(db);
     for (const [name, change] of cases) {
       await db.prepare(`UPDATE records SET hidden_at = NULL, dropped_at = NULL, due_at = NULL`).run();
+      await db.prepare(`DELETE FROM public_route_ids`).run();
       const revision = (await readOwn(db, me, id))?.record?.revision ?? 0;
       let between = '';
       const racing: SharedDb = {
@@ -162,8 +164,9 @@ describe('出す範囲を狭める', () => {
     expect(await contentNow(id)).toStrictEqual(bareLike({ team: now?.team }).content);
   });
 
-  test('隠された・取り下げた記録も、狭められる。ほかの人の記録・無い番号は gone', async () => {
+  test('隠された・取り下げた記録も、狭められる。ほかの人の記録・無い番号は gone（待っている直す申請も、変わらない）', async () => {
     const id = await published(db, me);
+    await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion: '9.9' }), NOW);
     await unchanged(() => narrowRecord(db, other, id, ['splits'], NOW), { refused: 'gone' });
     await unchanged(() => narrowRecord(db, me, '000000000000', ['splits'], NOW), { refused: 'gone' });
     await db.prepare(`UPDATE records SET hidden_at = 1, dropped_at = 1, due_at = 2`).run();
@@ -203,7 +206,7 @@ describe('取り下げる・戻す', () => {
     await unchanged(() => returnRecord(db, other, id), false);
   });
 
-  test('席 0 でない人は、出した人ではない（足す・狭める・取り下げる・戻す・直す申請の、どれも）', async () => {
+  test('席 0 でない人は、出した人ではない（足す・狭める・取り下げる・戻す・直す申請の、どれも）。一覧にも、同じ動画の数えにも、入らない', async () => {
     const id = await published(db, me, bareLike({ tsurumi }));
     await db.prepare(`INSERT INTO record_runners SELECT ?, 1, id FROM runners WHERE account_id = 'acc-2'`).bind(id).run();
     const gone = { refused: 'gone' };
@@ -212,6 +215,8 @@ describe('取り下げる・戻す', () => {
     await unchanged(() => dropRecord(db, other, id, NOW), gone);
     await unchanged(() => sendFix(db, other, freshKey(), { id, revision: 1 }, bareLike({ gameVersion: '9.9' }), NOW), gone);
     await unchanged(() => readOwn(db, other, id), null);
+    expect((await listOwn(db, other)).records).toStrictEqual([]);
+    expect(await sendRecord(db, other, freshKey(), bareLike(), NOW)).toHaveProperty('sent');
     await dropRecord(db, me, id, NOW);
     await unchanged(() => returnRecord(db, other, id), false);
   });
