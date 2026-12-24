@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:test';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { LIST_MAX } from '../admin/log.ts';
 import { QUIET_WATCH } from '../catalog/fake-source.ts';
 import type { Insider } from '../login/admit.ts';
 import { CUT_KEEP_MS, type Cut, type CutKind, listCuts, mustNote, refillCuts } from '../recovery/cuts.ts';
@@ -12,7 +13,7 @@ import { listOwn, readOwn } from './own.ts';
 import { dropRecord, returnRecord } from './published.ts';
 import { sendFix } from './requests.ts';
 import { readForReview } from './review.ts';
-import { hideRecordsOf, listRecordsOf, RECORDS_PER_PAGE, renameRunner, type RecordState } from './runners.ts';
+import { hideRecordsOf, listHiddenRunners, listRecordsOf, RECORDS_PER_PAGE, renameRunner, type RecordState } from './runners.ts';
 import { shownRecord } from './shown.ts';
 
 // 走者1人への、管理者の操作（DK-0146・DK-0147）。共有のデータと、切ったものの記録は、試験の実行環境の D1 と Durable Object（手元の入れ物）。
@@ -71,6 +72,23 @@ const showAgain = async (id: string, at: number) => {
   expect(await showRecord(env, db, BY, { id, revision }, at)).toStrictEqual({ shown: true });
 };
 const visible = async (ids: readonly string[]) => Promise.all(ids.map(async (id) => (await shownRecord(db, id)) !== null));
+/** `work` が、D1 で読む行の数。 */
+async function readBy(work: (counted: SharedDb) => Promise<unknown>): Promise<number> {
+  let total = 0;
+  const batch = async <T>(statements: D1PreparedStatement[]) => {
+    const all = await env.DB.batch<T>(statements);
+    for (const { meta } of all) total += meta.rows_read;
+    return all;
+  };
+  await work({ prepare: (sql) => db.prepare(sql), batch });
+  return total;
+}
+/** `who` の、見せている記録を、`n` 件、足す（中身は、空）。 */
+const fill = (n: number, who: string) =>
+  db.batch([
+    db.prepare(`WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1) INSERT INTO records (id, core, extras, total_ms, revision, published_at, changed_at) SELECT printf('%012d', i), '{}', '{}', 1, 1, 1, 1 FROM n`).bind(n),
+    db.prepare(`INSERT INTO record_runners SELECT id, 0, ?1 FROM records WHERE id NOT IN (SELECT record_id FROM record_runners)`).bind(who),
+  ]);
 
 describe('記録の一覧', () => {
   const list = async (state: RecordState, id = mine, bindings: typeof env | object = env) => {
@@ -174,22 +192,67 @@ describe('記録の一覧', () => {
     await publish(2);
     // 索引の、すぐ次の行（ほかの人の1件め）は、読むことがある。
     await publish(1, other);
-    const read = async () => {
-      let total = 0;
-      const batch = async <T>(statements: D1PreparedStatement[]) => {
-        const all = await env.DB.batch<T>(statements);
-        for (const { meta } of all) total += meta.rows_read;
-        return all;
-      };
-      await listRecordsOf(env, { prepare: (sql) => db.prepare(sql), batch }, BY, { id: mine, state: 'shown', after: null });
-      return total;
-    };
+    const read = () => readBy((counted) => listRecordsOf(env, counted, BY, { id: mine, state: 'shown', after: null }));
     const few = await read();
-    await db.batch([
-      db.prepare(`WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500) INSERT INTO records (id, core, extras, total_ms, revision, published_at, changed_at) SELECT printf('%012d', i), '{}', '{}', 1, 1, 1, 1 FROM n`),
-      db.prepare(`INSERT INTO record_runners SELECT id, 0, ?1 FROM records WHERE id NOT IN (SELECT record_id FROM record_runners)`).bind(theirs),
-    ]);
+    await fill(500, theirs);
     expect(await read()).toBe(few);
+  });
+});
+
+describe('隠してある記録のある人の一覧', () => {
+  const brief = async (bindings: typeof env | object = env) => {
+    const { runners, total } = await listHiddenRunners(bindings, db, BY);
+    return { total, rows: runners.map(({ runner, accountId, hidden, latest, nameOutdated }) => [runner.name.romaji, accountId, hidden, latest, nameOutdated]) };
+  };
+
+  test('1人が1行ずつ、最後に隠したのが新しい順に。数えるのは、その人が出した、隠してある記録だけ。見せれば、外れる。アカウントの無い走者も入る。読むだけ', async () => {
+    const { CUTS, happened } = watchedCuts(env.CUTS);
+    expect(await brief({ CUTS })).toStrictEqual({ total: 0, rows: [] });
+    // 隠した記録が無ければ、切ったものの記録は、見に行かない。
+    expect(happened).toStrictEqual([]);
+    const [one = '', two = '', dropped = ''] = await publish(4);
+    const [bun = ''] = await publish(1, other, 'their');
+    // ほかの席に、つながっているだけの人の数には、入らない。
+    await db.prepare(`INSERT INTO record_runners VALUES (?, 1, ?)`).bind(bun, mine).run();
+    await hideRecord(env, db, BY, one, NOW + 5);
+    await hideRecord(env, db, BY, two, NOW + 7);
+    await hideRecord(env, db, BY, dropped, NOW + 9);
+    await dropRecord(env, db, me, dropped, NOW + 9);
+    await hideRecord(env, db, BY, bun, NOW + 8);
+    await db.prepare(`UPDATE runners SET account_id = NULL WHERE id = ?`).bind(theirs).run();
+    const before = await everything(db);
+    expect(await brief()).toStrictEqual({ total: 2, rows: [['Bun', null, 1, NOW + 8, false], ['Aki', 'acc-1', 2, NOW + 7, false]] });
+    expect(await everything(db)).toBe(before);
+    await showAgain(bun, LATE);
+    await showAgain(two, LATE);
+    expect(await brief()).toStrictEqual({ total: 1, rows: [['Aki', 'acc-1', 1, NOW + 5, false]] });
+  });
+
+  test('名前が、直した記録より前のものに戻っている人は、そうと分かる。切ったものの記録が読めなければ、null', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const id of [...(await publish(1)), ...(await publish(1, other, 'their'))]) await hideRecord(env, db, BY, id, LATE);
+    await mustNote(env, [cut('runner-name', mine, LATE)]);
+    expect((await brief()).rows).toStrictEqual(expect.arrayContaining([['Aki', 'acc-1', 1, LATE, true], ['Bun', 'acc-2', 1, LATE, false]]));
+    expect((await brief(watchedCuts(env.CUTS, { list: 'fails' }))).rows.map((row) => row[4])).toStrictEqual([null, null]);
+    expect(await renameRunner(env, db, BY, { id: mine, seen: nameLike('Aki'), name: nameLike('Fixed') }, LATE + 5)).toHaveProperty('renamed');
+    expect((await brief()).rows.map((row) => row[4])).toStrictEqual([false, false]);
+  });
+
+  test('決まった人数まで。全部の数も付く。見せている記録が増えても、読む行は、増えない', async () => {
+    const [id = ''] = await publish(1);
+    await hideRecord(env, db, BY, id, LATE);
+    const read = () => readBy((counted) => listHiddenRunners(env, counted, BY));
+    const few = await read();
+    await fill(LIST_MAX, theirs);
+    expect(await read()).toBe(few);
+    // 1件ずつ、別の人のものにして、全部を隠す。
+    await db.batch([
+      db.prepare(`INSERT INTO runners (id, account_id, ja, romaji, made_at, added_on, added) SELECT id, NULL, '人', 'Hito', 1, NULL, 0 FROM records WHERE id <> ?`).bind(id),
+      db.prepare(`UPDATE record_runners SET runner_id = record_id WHERE record_id <> ?`).bind(id),
+      db.prepare(`UPDATE records SET hidden_at = 1 WHERE id <> ?`).bind(id),
+    ]);
+    const { runners, total } = await listHiddenRunners(env, db, BY);
+    expect([runners.length, total, runners[0]?.runner.id]).toStrictEqual([LIST_MAX, LIST_MAX + 1, mine]);
   });
 });
 
@@ -222,6 +285,13 @@ describe('まとめて隠す', () => {
     for (const who of [mine, theirs]) await unchanged(() => hideRecordsOf({ CUTS }, db, BY, who, LATE), { hidden: 0 });
     await unchanged(() => hideRecordsOf({ CUTS }, db, BY, NONE, LATE), { refused: 'gone' });
     expect(happened).toStrictEqual([]);
+  });
+
+  test('ほかの人の記録の、ほかの席に、つながっているだけなら、その記録は隠さず、履歴にも入らない', async () => {
+    const [joined = ''] = await publish(1, other);
+    await db.prepare(`INSERT INTO record_runners VALUES (?, 1, ?)`).bind(joined, mine).run();
+    await unchanged(() => hideRecordsOf(env, db, BY, mine, LATE), { hidden: 0 });
+    expect(await visible([joined])).toStrictEqual([true]);
   });
 
   test('あとで掲載した記録には、効かない。1件ずつ、見せられる：見せた記録は、当て直しても、見えたまま', async () => {

@@ -454,6 +454,7 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/admin/records/erase maintenance',
       'GET /api/admin/records/daily maintenance',
       'POST /api/admin/records/daily maintenance',
+      'GET /api/admin/runners/hidden maintenance',
       'GET /api/admin/runners/records maintenance',
       'POST /api/admin/runners/hide maintenance',
       'POST /api/admin/runners/name maintenance',
@@ -545,6 +546,7 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/admin/records/erase admin',
       'GET /api/admin/records/daily admin',
       'POST /api/admin/records/daily admin',
+      'GET /api/admin/runners/hidden admin',
       'GET /api/admin/runners/records admin',
       'POST /api/admin/runners/hide admin',
       'POST /api/admin/runners/name admin',
@@ -602,7 +604,7 @@ describe('止める切り替え（DK-0065）', () => {
       expect(found.who === 'admin' || found.who === 'admin-login', name).toBe(under);
       if (under) seen++;
     }
-    expect(seen).toBe(54);
+    expect(seen).toBe(55);
   });
 
   test('ほかのサイトから移ってくる、と名乗る道（from。DK-0071）は、Discord からの戻りの道だけ（足したら、ここで見える）', () => {

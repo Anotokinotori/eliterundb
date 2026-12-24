@@ -43,7 +43,7 @@ import { listOwn, readOwn } from './records/own.ts';
 import { addParts, dropRecord, narrowRecord, returnRecord } from './records/published.ts';
 import { cancelRequest, resend, sendFix, sendRecord } from './records/requests.ts';
 import { listWaiting, readForReview } from './records/review.ts';
-import { hideRecordsOf, listRecordsOf, renameRunner } from './records/runners.ts';
+import { hideRecordsOf, listHiddenRunners, listRecordsOf, renameRunner } from './records/runners.ts';
 import { type RecordDetail, shownRecord } from './records/shown.ts';
 import { listShown } from './records/shown-list.ts';
 import { showing } from './records/showing.ts';
@@ -393,8 +393,10 @@ export const api = new Hono<{ Bindings: Bindings }>()
     c.json(await setDailyLimit(await shared.open(c.env), c.var.admin, c.req.valid('json').on, Date.now())),
   )
   // 走者1人への、管理の道（DK-0146・DK-0147。records/runners.ts）。相手は、走者の番号。
-  // - 記録の一覧（`state` は、見せている・隠してある・取り下げてある、のどれか。`after` は、前の答えの `next`）。
+  // - 隠してある記録のある人の一覧（最後に隠したのが、新しい順）。
+  // - 1人の、記録の一覧（`state` は、見せている・隠してある・取り下げてある、のどれか。`after` は、前の答えの `next`）。
   // - 今ある記録を、まとめて隠す（答えは、隠した数。見せるのは、1件ずつ）・名前を直す（見た名前と違っていれば、`changed`）。
+  .get('/admin/runners/hidden', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listHiddenRunners(c.env, await shared.open(c.env), c.var.admin)))
   .get('/admin/runners/records', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => {
     const query = RUNNER_QUERY.safeParse(c.req.query());
     if (!query.success) return refusal('bad-request') as never;

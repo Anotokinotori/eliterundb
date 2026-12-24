@@ -13,7 +13,7 @@ import { contentLike, EPOCH, everything, forgetRecords, freshKey, largeLike, nam
 import type { OwnList } from './records/own.ts';
 import { sendFix } from './records/requests.ts';
 import type { ReviewedOne, WaitingList } from './records/review.ts';
-import type { RunnerRecords } from './records/runners.ts';
+import type { HiddenRunner, RunnerRecords } from './records/runners.ts';
 import { shownRecord } from './records/shown.ts';
 import { forgetCuts } from './recovery/fake-cuts.ts';
 import { migrate, type SharedDb } from './shared/db.ts';
@@ -187,7 +187,7 @@ test('本物の大きさの申請も、読めて、直せる。一覧では、1�
 const RUNNERS = '/admin/runners';
 const runnerIdOf = async (account: string) => (await db.prepare(`SELECT id FROM runners WHERE account_id = ?`).bind(account).first<{ id: string }>())?.id ?? '';
 
-test('走者1人の道を、通しで：名前を直す → 記録の一覧 → まとめて隠す → 1件見せる。本人の一覧と履歴に、1行ずつ', async () => {
+test('走者1人の道を、通しで：名前を直す → 記録の一覧 → まとめて隠す → 隠してある人の一覧 → 1件見せる。本人の一覧と履歴に、1行ずつ', async () => {
   const [id, other] = [await published(db, me), await published(db, me, contentLike({ video: 'video000001' }))];
   const who = await runnerIdOf('acc-1');
   const list = async (state: string) => (await json(await get(`${RUNNERS}/records?id=${who}&state=${state}`, admin))) as RunnerRecords;
@@ -196,6 +196,8 @@ test('走者1人の道を、通しで：名前を直す → 記録の一覧 → 
   expect(await list('shown')).toMatchObject({ runner: { id: who, name: nameLike('Fixed') }, accountId: 'acc-1', nameOutdated: false, totals: { shown: 2, hidden: 0, dropped: 0 }, next: null } satisfies { [K in keyof RunnerRecords]?: unknown });
   expect(await json(await act(`${RUNNERS}/hide`, admin, { id: who }))).toStrictEqual({ hidden: 2 });
   expect([await shownRecord(db, id), await shownRecord(db, other)]).toStrictEqual([null, null]);
+  const people = (await json(await get(`${RUNNERS}/hidden`, admin))) as { runners: HiddenRunner[]; total: number };
+  expect(people).toStrictEqual({ runners: [{ runner: { id: who, name: nameLike('Fixed') }, accountId: 'acc-1', hidden: 2, latest: expect.any(Number), nameOutdated: false }], total: 1 });
   const hidden = await list('hidden');
   expect([hidden.records.map((record) => record.id).sort(), new Set(hidden.records.map((record) => record.hiddenAt)).size]).toStrictEqual([[id, other].sort(), 1]);
   expect(await json(await post('/show', admin, { id, revision: 1 }))).toStrictEqual({ shown: true });
@@ -226,7 +228,7 @@ test('走者の道・切り替えの道：だれが通るか・要求の形・�
   const before = await everything(db);
   const [seen, name] = [nameLike('Aki'), nameLike('Fixed')];
   const good: readonly (readonly [string, unknown])[] = [[`${RUNNERS}/name`, { id: who, seen, name }], [`${RUNNERS}/hide`, { id: who }], ['/admin/records/daily', { on: true }]];
-  const reads = [`${RUNNERS}/records?id=${who}&state=shown`, '/admin/records/daily'];
+  const reads = [`${RUNNERS}/hidden`, `${RUNNERS}/records?id=${who}&state=shown`, '/admin/records/daily'];
   for (const [token, code] of [[null, 'signed-out'], [runner, 'not-admin']] as const) {
     for (const [path, body] of good) expect(await codeOf(await act(path, token, body)), path).toBe(code);
     for (const path of reads) expect(await codeOf(await get(path, token)), path).toBe(code);
@@ -258,6 +260,15 @@ test('走者の道・切り替えの道：だれが通るか・要求の形・�
   expect(await db.prepare(`SELECT romaji FROM runners WHERE id = ?`).bind(who).first()).toStrictEqual({ romaji: 'Fixed' });
 });
 
+test('名前の決まりに合わない名前（前からあるもの）も、見たとおりに送れば、直せる。直したあとの名前は、決まりのとおり', async () => {
+  const who = await runnerIdOf('acc-1');
+  const old = { ja: 'とても長い名前の、前からある走者', romaji: '' };
+  await db.prepare(`UPDATE runners SET ja = ?2, romaji = ?3 WHERE id = ?1`).bind(who, old.ja, old.romaji).run();
+  expect(await codeOf(await act(`${RUNNERS}/name`, admin, { id: who, seen: old, name: old }))).toBe('bad-request');
+  expect(await json(await act(`${RUNNERS}/name`, admin, { id: who, seen: { ...old, ja: 'とても長い名前' }, name: nameLike('Fixed') }))).toStrictEqual({ refused: 'changed' });
+  expect(await json(await act(`${RUNNERS}/name`, admin, { id: who, seen: old, name: nameLike('Fixed') }))).toStrictEqual({ renamed: { id: who, name: nameLike('Fixed') } });
+});
+
 test('走者1人の一覧は、本物の大きさの記録でも、1件が 2 KB に収まる', async () => {
   await published(db, me, largeLike());
   expect(JSON.stringify(await json(await get(`${RUNNERS}/records?id=${await runnerIdOf('acc-1')}&state=shown`, admin))).length).toBeLessThan(2_048);
@@ -271,6 +282,7 @@ test('画面の窓口に見える型：受けたときの答えと、受けな�
   expectTypeOf<Extract<InferResponseType<(typeof records.show)['$post']>, { refused: 'waiting' }>>().toEqualTypeOf<{ readonly refused: 'waiting' }>();
   expectTypeOf<InferResponseType<(typeof records.daily)['$post']>>().toEqualTypeOf<{ readonly since: number | null }>();
   expectTypeOf<Exclude<InferResponseType<(typeof runners.records)['$get']>, { refused: unknown }>['totals']>().toEqualTypeOf<{ readonly shown: number; readonly hidden: number; readonly dropped: number }>();
+  expectTypeOf<InferResponseType<(typeof runners.hidden)['$get']>['runners'][number]['nameOutdated']>().toEqualTypeOf<boolean | null>();
   expectTypeOf<InferResponseType<(typeof runners.hide)['$post']>>().toEqualTypeOf<{ readonly hidden: number } | { readonly refused: 'gone' }>();
   expectTypeOf<Extract<InferResponseType<(typeof runners.name)['$post']>, { refused: unknown }>['refused']>().toEqualTypeOf<'gone' | 'changed'>();
   expectTypeOf<Extract<InferResponseType<(typeof records.fix)['$post']>, { fixed: unknown }>>().toEqualTypeOf<{ readonly fixed: { readonly revision: number } }>();

@@ -12,7 +12,7 @@ import { dailyLimit, setDailyLimit } from '../records/daily.ts';
 import { addParts, DROP_WAIT_MS, dropRecord, narrowRecord, returnRecord } from '../records/published.ts';
 import { cancelRequest, resend, type SentContent, sendFix, sendRecord } from '../records/requests.ts';
 import { readForReview } from '../records/review.ts';
-import { hideRecordsOf, listRecordsOf, renameRunner } from '../records/runners.ts';
+import { hideRecordsOf, listHiddenRunners, listRecordsOf, renameRunner } from '../records/runners.ts';
 import { shownRecord, shownRoute, shownRunner } from '../records/shown.ts';
 import { runScheduled } from '../scheduled.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
@@ -342,6 +342,9 @@ describe('走者1人への、管理者の操作（DK-0146・DK-0147）を、前�
     for (const id of [one, two, joined]) expect(await shownRecord(db, id)).toBeNull();
     expect(await contentOf(theirs)).not.toBeNull();
     expect(await outdated()).toBe(true);
+    // だれの名前かは、隠してある記録のある人の一覧で分かる（番号を、知らなくてよい）。
+    const { runners } = await listHiddenRunners(HALTED, db, BY);
+    expect(runners.filter(({ nameOutdated }) => nameOutdated === true).map(({ runner, accountId, hidden }) => [runner.id, accountId, hidden])).toStrictEqual([[await runnerId(me), 'acc-me', 2]]);
     // 当て直すたびに、同じ姿。
     expect(await again(BACK + 1)).toStrictEqual({});
     await correct(BACK + 2);

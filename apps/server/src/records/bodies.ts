@@ -50,8 +50,8 @@ export const WAITING_QUERY = z.strictObject({ after: AFTER });
 
 export const RUNNER_BODY = z.strictObject({ id: runnerIdSchema });
 export const RUNNER_QUERY = z.strictObject({ id: runnerIdSchema, state: z.enum(RECORD_STATES), after: AFTER });
-/** 走者の名前を、管理者が直す。`seen` は、見た名前。 */
-export const RENAME_BODY = z.strictObject({ id: runnerIdSchema, seen: runnerNameSchema, name: runnerNameSchema });
+/** 走者の名前を、管理者が直す。`seen` は、見た名前。今の名前と同じかを見るだけなので、名前の決まりは、求めない（合わない名前こそ、直せるように）。 */
+export const RENAME_BODY = z.strictObject({ id: runnerIdSchema, seen: z.strictObject({ ja: z.string(), romaji: z.string() }), name: runnerNameSchema });
 /** 1日1投稿を、効かせる（true）・外す（false）。 */
 export const DAILY_BODY = z.strictObject({ on: z.boolean() });
 /** だれにでも見せる一覧の、続きの値（形は、records/shown-mark.ts の `placeOf` が見る）。 */

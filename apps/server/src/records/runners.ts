@@ -1,4 +1,5 @@
-// 走者1人への、管理者の操作（DK-0146・DK-0147。MOD-DEC-0006）：記録の一覧・載っている記録をまとめて隠す・名前を直す。道は、api.ts。
+// 走者1人への、管理者の操作（DK-0146・DK-0147。MOD-DEC-0006）：隠してある記録のある人の一覧・1人の記録の一覧・載っている記録をまとめて隠す・
+// 名前を直す。道は、api.ts。
 //
 // - 相手は、走者の番号で選ぶ（アカウントの無い走者も）。扱うのは、その走者が出した（席 0 の）記録。
 // - どちらの操作も、パスキーの確かめが効いている管理者（`Admin`）として、入口が通した道からだけ、呼ぶ。何かを変えるときは、同じ取引・同じ条件で、
@@ -9,7 +10,7 @@
 // - 名前を直すのは、見た名前と同じときだけ。切ったものの記録には、直したこと（`runner-name`）だけを、書き換える前に入れる（名前は、入れない）。
 //   直した時刻（`renamed_at`）は、1人の中で、必ず大きくなる（文の中で決める）。本人は、また変えられる。
 import type { RunnerName } from '@eliterundb/domain';
-import { logRunnerSql, rowsOf } from '../admin/log.ts';
+import { LIST_MAX, listOf, logRunnerSql, rowsOf } from '../admin/log.ts';
 import type { Admin } from '../login/admin.ts';
 import { type CutBindings, noteCut, noteCuts } from '../recovery/cuts.ts';
 import type { SharedDb } from '../shared/db.ts';
@@ -67,6 +68,24 @@ export async function listRecordsOf(env: CutBindings | undefined, db: SharedDb, 
     records: records.map((row) => ({ ...recordState(row), ...outlineOf(row), hiddenAt: row.hidden_at, fixing: row.fixing !== 0 })),
     next: last === undefined || found.length <= RECORDS_PER_PAGE ? null : `${last.published_at}:${last.id}`,
   };
+}
+
+/** 隠してある記録のある走者、1人。`hidden`：隠してある記録の数。`latest`：そのうち、最後に隠した時刻。`nameOutdated`：名前が、直す前のものに戻っているか（分からなければ、null）。 */
+export type HiddenRunner = { readonly runner: Runner; readonly accountId: string | null; readonly hidden: number; readonly latest: number; readonly nameOutdated: boolean | null };
+
+// 隠してある記録だけを、その索引で引く（見せている記録が増えても、読む行は、増えない）。
+const HIDDEN_ONES = `FROM records AS r CROSS JOIN record_runners AS s ON s.record_id = r.id AND s.seat = 0 WHERE ${IN.hidden}`;
+const HIDDEN_RUNNERS = `SELECT n.id, n.account_id, n.ja, n.romaji, n.renamed_at, h.hidden, h.latest FROM (SELECT s.runner_id, COUNT(*) AS hidden, MAX(r.hidden_at) AS latest ${HIDDEN_ONES} GROUP BY s.runner_id) AS h JOIN runners AS n ON n.id = h.runner_id ORDER BY h.latest DESC, n.id LIMIT ${LIST_MAX}`;
+const HIDDEN_TOTAL = `SELECT COUNT(DISTINCT s.runner_id) AS total ${HIDDEN_ONES}`;
+
+/**
+ * 隠してある（取り下げていない）記録のある走者を、最後に隠したのが新しい順に、`LIST_MAX` 人まで。`total` は、全部の数。操作の履歴に、もう
+ * 並ばない分も、前の時点に戻したあとの当て直しで隠れた分も、だれの記録かが、ここで分かる。
+ */
+export async function listHiddenRunners(env: CutBindings | undefined, db: SharedDb, _by: Admin): Promise<{ readonly runners: readonly HiddenRunner[]; readonly total: number }> {
+  const { rows, total } = await listOf<WhoRow & { readonly hidden: number; readonly latest: number }>(db, HIDDEN_RUNNERS, HIDDEN_TOTAL);
+  const isOld = rows.length === 0 ? () => false : await fixedAfter(env);
+  return { runners: rows.map((row) => ({ runner: runnerOf(row), accountId: row.account_id, hidden: row.hidden, latest: row.latest, nameOutdated: isOld('runner-name', row.id, row.renamed_at) })), total };
 }
 
 const VISIBLE = `SELECT r.id, r.shown_at ${THEIRS} AND r.hidden_at IS NULL`;

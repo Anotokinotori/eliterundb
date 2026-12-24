@@ -12,7 +12,7 @@ import { amendRequest, declineRequest, eraseRecord, fixRecord, hideRecord, showR
 import { nameRunner } from '../records/names.ts';
 import { addParts, DROP_WAIT_MS, dropRecord, narrowRecord, returnRecord } from '../records/published.ts';
 import { cancelRequest, DECLINED_KEEP_MS, resend, type SentContent, sendFix, sendRecord } from '../records/requests.ts';
-import { hideRecordsOf, listRecordsOf, RECORD_STATES, renameRunner } from '../records/runners.ts';
+import { hideRecordsOf, listHiddenRunners, listRecordsOf, RECORD_STATES, renameRunner } from '../records/runners.ts';
 import { publicBody, shownRecord, shownRoute, shownRunner } from '../records/shown.ts';
 import { shownList } from '../records/shown-list.ts';
 import { DAILY_HOUR, runScheduled, type ScheduledBindings } from '../scheduled.ts';
@@ -255,6 +255,23 @@ async function run(seed: number): Promise<Record<string, number>> {
     if (now - person.renamedAt < CUT_KEEP_MS - DAY_MS) expect(answer.nameOutdated).toBe(ids.hidden.length > 0 && person.behind);
   };
 
+  /** 管理者が見る、隠してある記録のある人の一覧（全員）を、比べる。消し始めた人は、次の回で消える（まだ出ていてよい）。 */
+  const checkHidden = async () => {
+    const { runners, total } = await listHiddenRunners(env, db, BY);
+    expect(total).toBe(runners.length);
+    const seen = runners.filter(({ accountId }) => present(accounts.findIndex(({ id }) => id === accountId)));
+    const wanted = new Map<string, readonly unknown[]>();
+    for (const [owner, person] of model.people.entries()) {
+      const hidden = [...model.records.values()].filter((one) => one.owner === owner && one.due === null && one.hidden).length;
+      if (person.runner !== null && hidden > 0) wanted.set(person.runner, [nameOf(person.name ?? ''), hidden]);
+    }
+    expect(sorted(new Map(seen.map(({ runner, hidden }) => [runner.id, [runner.name, hidden]])))).toStrictEqual(sorted(wanted));
+    for (const { runner, nameOutdated } of seen) {
+      const person = model.people.find((one) => one.runner === runner.id) as Person;
+      if (now - person.renamedAt < CUT_KEEP_MS - DAY_MS) expect(nameOutdated).toBe(person.behind);
+    }
+  };
+
   /** 模型と、答えの全部を比べる。 */
   const check = async () => {
     const [seen, wanted] = [await answers(), expected()];
@@ -277,6 +294,7 @@ async function run(seed: number): Promise<Record<string, number>> {
     const wantedRows = [...[...model.waiting].map(([id, one]) => [id, { ...one, at: null }] as const), ...model.declined];
     expect(sorted(asked)).toStrictEqual(sorted(new Map(wantedRows.map(([id, { fixes, sent, at }]) => [id, { fixes, sent, at }]))));
     await checkList();
+    await checkHidden();
   };
 
   /** 期限の来た記録と人と、断ってから30日の申請が、消える。 */
