@@ -16,6 +16,12 @@ const BORROWED: [RegExp, RegExp, string][] = [
   [/^@fontsource/, /^src\/design\/fonts\.ts$/, 'src/design/fonts.ts'],
 ];
 
+/** 読んではいけない向き：[読む側, 読む先, 訳]。型だけを読むのは、向きに数えない（束に入らない）。 */
+const ONE_WAY: [RegExp, RegExp, string][] = [
+  [/^src\/ui\//, /^(?:\.\.\/)+(?:game|store|sync|api)\//, 'src/ui/ は、何のデータかを知らない'],
+  [/^src\/game\//, /^(?:\.\.\/)+(?:store|sync|api)\//, 'src/game/ には、使う側が値を渡す（GameProvider と、部品の引数）'],
+];
+
 /** CSS の色の名前の全部。色をまとめて替える設定の色（CanvasText など）・currentcolor・transparent は、使ってよいので入れない。 */
 const COLOR_NAMES =
   'aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|black|blanchedalmond|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|' +
@@ -293,6 +299,16 @@ export async function designProblems(files: SourceFile[], theme: string, base: s
     for (const m of blanked.matchAll(/\b(?:from|import)\s*\(?\s*(["'])([^"']+)\1/g)) {
       for (const [borrowed, home, where] of BORROWED) {
         if (borrowed.test(m[2] ?? '') && !home.test(path)) say(lineAt(blanked, m.index), `${m[2]} を、じかに読んでいます。${where}を使います`);
+      }
+    }
+    // import … from・export … from（型だけのものは、通す）と、import('…')・import '…'。
+    const reads = [
+      ...[...blanked.matchAll(/\b(?:import|export)\b\s*(type\s)?[^;'"]*?\bfrom\s*(["'])([^"']+)\2/g)].filter((m) => !m[1]).map((m) => ({ at: m.index, what: m[3] ?? '' })),
+      ...[...blanked.matchAll(/\bimport\s*\(?\s*(["'`])([^"'`]+)\1/g)].map((m) => ({ at: m.index, what: m[2] ?? '' })),
+    ];
+    for (const { at, what } of reads) {
+      for (const [from, to, why] of ONE_WAY) {
+        if (from.test(path) && to.test(what) && !path.includes('.test.')) say(lineAt(blanked, at), `${what} を読んでいます。${why}`);
       }
     }
     // キーの名前（'Enter' など。変換の途中でも使うもの）を、受ける関数ごとに見る。キーを読まない関数と、関数の外（説明の表・型）は、受ける所ではない。

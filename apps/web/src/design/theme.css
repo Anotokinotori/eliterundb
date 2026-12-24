@@ -28,6 +28,21 @@
   --color-on-ink-soft: #e6e6e7;
   --color-on-ink-mute: #a5a5a6;
 
+  /* 個性の色（DK-0121）。上に載せる字は、どれも ink（4.5:1 以上）。字そのものの色には、使わない。 */
+  --color-pyro: #f0462c;
+  --color-hydro: #1e7ff0;
+  --color-anemo: #3da35d;
+  --color-electro: #ad56eb;
+  --color-dendro: #84ad2c;
+  --color-cryo: #4fb0dc;
+  --color-geo: #e0a500;
+  --color-no-element: #8f8f95; /* 元素の無い・分からない人 */
+  /* コスト階級。公開記録のランキングだけで使う */
+  --color-tier-unlimited: #f0462c;
+  --color-tier-high: #1e7ff0;
+  --color-tier-middle: #e0a500;
+  --color-tier-low: #ad56eb;
+
   /* ---- 書体（役割ごと。配り方は fonts.ts） ---- */
   --font-body: 'Zen Kaku Gothic New', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Meiryo', 'Noto Sans CJK JP', sans-serif; /* 代わりは、かなが全角の幅の書体だけ（Yu Gothic UI は細く、書体が届いたときに、折り返しが変わる） */
   --font-figure: 'Bebas Neue', 'Bebas Neue Fallback', sans-serif; /* タイム・大きな英字・ローマ字の走者名 */

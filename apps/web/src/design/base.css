@@ -11,6 +11,8 @@
     /* 下の面の色と、上に留まっている物（ヘッダー・入れ物の頭）の高さ。中で上に留まる部品が見る。置いた面が決める。画面のヘッダーの高さは、ここ（:root）で決める：下の scroll-padding も、これを見る。 */
     --ground: var(--color-paper);
     --stuck: 0px;
+    /* ゲームの物（src/game/）の、色の面。人ごとに、部品が決める。 */
+    --hue: var(--color-no-element);
   }
   @media (prefers-reduced-motion: reduce) {
     :root {

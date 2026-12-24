@@ -1,0 +1,86 @@
+/* 編成を選ぶ所の、4つの席（DK-0126）。 */
+@layer components {
+  .team {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+    container-type: inline-size;
+  }
+  .seats {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .seats:focus-visible {
+    outline: none;
+  }
+  .seat {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding: 10px;
+    border-radius: var(--radius-plate);
+    background-color: var(--color-sheet);
+    box-shadow: var(--shadow-rest);
+  }
+  /* 1段めは人（顔・名前・凸）、2段めは武器（絵・名前・精錬）。 */
+  .line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .name {
+    flex: 1 1 5rem;
+    min-width: 0;
+    font-size: var(--text-lead);
+    line-height: var(--leading-tight);
+    overflow-wrap: anywhere;
+  }
+  .number {
+    flex: none;
+    width: 4.75rem;
+  }
+  .out {
+    margin-inline: -4px -8px;
+  }
+  .weapon {
+    flex: 1 1 8rem;
+    width: auto;
+  }
+  /* 小さいボタンは、指で押すとき、上下 5px 外まで受ける。段の間を、その分だけ空ける。 */
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 10px 8px;
+  }
+  .vacant {
+    min-height: 60px;
+    border-radius: var(--radius-plate);
+  }
+  .unknown {
+    display: grid;
+    place-items: center;
+    background-color: var(--color-tint);
+    color: var(--color-mute);
+    font-size: var(--text-note);
+    font-weight: var(--font-weight-bold);
+  }
+  @container (width >= 36rem) {
+    .seats {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .vacant {
+      min-height: 120px;
+    }
+  }
+  @container (width >= 74rem) {
+    .seats {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+}

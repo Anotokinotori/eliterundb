@@ -21,6 +21,7 @@ import react from '@vitejs/plugin-react';
 import * as playwright from 'playwright';
 import { build, preview } from 'vite';
 import { fonts } from './fonts.ts';
+import { gameChecks } from './look-game.mjs';
 
 const WEB = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(WEB, '.look');
@@ -2271,6 +2272,8 @@ const CHECKS = {
     const off = (await widths(page)).map((w, i) => Math.round((w / wide[i] - 1) * 100));
     same(`代わりの書体の、数字の幅が、1割より多くは違わない（${off.join('・')}%）`, Math.max(...off.map(Math.abs)) <= 10);
   },
+
+  ...gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, engine: () => engine, HOME, WIDTHS }),
 };
 
 async function shoot(browser) {
@@ -2278,6 +2281,13 @@ async function shoot(browser) {
     const height = width < 720 ? 844 : 900;
     const page = await open(browser, { width, height });
     await page.screenshot({ path: join(OUT, `parts-${width}-${engine}.png`), fullPage: true, animations: 'disabled' });
+    for (const [name, query] of [['game', '?game'], ['game-halt', '?game&pictures=halt']]) {
+      const parts = await open(browser, { width, height, url: HOME + query });
+      // 選ぶ格子が、とても長い。Firefox は、32767px より高い絵を撮れないので、節ごとに撮る。
+      const all = parts.locator('[data-part]');
+      for (let i = 0; i < await all.count(); i++) await all.nth(i).screenshot({ path: join(OUT, `${name}-${i + 1}-${width}-${engine}.png`), animations: 'disabled' });
+      await parts.context().close();
+    }
     for (const name of ['prep', 'detail', 'form', 'detail&layer', 'intro', 'stopped', 'confirm']) {
       const sheet = await open(browser, { width, height, url: openAt(name) });
       await sheet.getByRole('dialog').last().waitFor();

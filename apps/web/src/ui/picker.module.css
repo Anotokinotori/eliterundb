@@ -154,14 +154,18 @@
 
   /* 格子：絵が主役。 */
   .grid {
+    --least: 4.75rem;
     margin-inline: calc(var(--edge) * -1);
+  }
+  .wide {
+    --least: 5.75rem;
   }
   .grid .heading {
     padding-inline: var(--edge);
   }
   .grid .items {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(4.75rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(var(--least), 1fr));
     row-gap: 4px;
   }
   .grid .option {

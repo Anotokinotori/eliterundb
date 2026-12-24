@@ -14,6 +14,8 @@ export type PictureProps = {
   fit?: 'cover' | 'contain';
   /** 画面の主役で、はじめから見える画像。先に取りに行く。ほかの画像は、見える所に近づいたら取りに行く。 */
   priority?: boolean;
+  /** 届かなかったときに、枠に出す物。省くと、「画像なし」の印。別の Picture を渡すと、次の画像を試す。 */
+  instead?: ReactNode;
   className?: string;
 };
 
@@ -23,7 +25,7 @@ export function Picture(props: PictureProps) {
   return <OnePicture key={props.src} {...props} />;
 }
 
-function OnePicture({ src, alt, ratio, fit = 'cover', priority, className }: PictureProps) {
+function OnePicture({ src, alt, ratio, fit = 'cover', priority, instead, className }: PictureProps) {
   const [state, setState] = useState<'waiting' | 'ready' | 'failed'>(src ? 'waiting' : 'failed');
   return (
     <span className={cx(styles.frame, fit === 'contain' && styles.contain, styles[state], className)} style={ratio ? { aspectRatio: ratio } : undefined}>
@@ -42,8 +44,8 @@ function OnePicture({ src, alt, ratio, fit = 'cover', priority, className }: Pic
         onError={() => setState('failed')}
       />
       {state === 'failed' ? (
-        <span className={styles.missing} role={alt ? 'img' : undefined} aria-label={alt || undefined}>
-          <NoImageIcon />
+        <span className={styles.missing} role={alt ? 'img' : undefined} aria-label={alt || undefined} aria-hidden={alt ? undefined : true}>
+          {instead ?? <NoImageIcon />}
         </span>
       ) : null}
     </span>

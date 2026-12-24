@@ -3,6 +3,7 @@ import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';
 import type { KeyboardEvent } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, test, vi } from 'vitest';
+import { NameBreaks } from './name-breaks.tsx';
 import { type Choice, chosenOf, isFull, press, remove } from './picker-choice.ts';
 import { nextAt } from './picker-move.ts';
 import { Picker, type PickGroup, type PickItem } from './picker.tsx';
@@ -210,4 +211,12 @@ describe('読み上げに渡す形', () => {
     expect(html).not.toContain('選んでいるもの');
     expect(options(html).map((tag) => [tag.includes('aria-current="true"'), tag.includes('data-drawer-pick')])).toEqual([[false, true], [true, true], [false, true]]);
   });
+});
+
+test('名前の、折れてよい所：かなと漢字の境目・かっこの前・中点とハイフンのあと', () => {
+  const pieces = (name: string) => renderToStaticMarkup(<NameBreaks>{name}</NameBreaks>).split(/<wbr\/?>/);
+  expect(pieces('現在の配置')).toEqual(['現在の', '配置']);
+  expect(pieces('Traveler（Lumine・水）')).toEqual(['Traveler', '（Lumine・', '水）']);
+  expect(pieces('Mountain-Bracing Bolt')).toEqual(['Mountain-', 'Bracing Bolt']);
+  expect(pieces('Raiden Shogun')).toEqual(['Raiden Shogun']);
 });

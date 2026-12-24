@@ -37,6 +37,20 @@ test('形が見えないと使えない線は、どの明るい面の上でも 3
   for (const ground of GROUNDS) expect(contrast('--color-edge', ground), ground).toBeGreaterThanOrEqual(3);
 });
 
+const ELEMENTS = ['pyro', 'hydro', 'anemo', 'electro', 'dendro', 'cryo', 'geo'].map((name) => `--color-${name}`);
+const TIERS = [...tokens.keys()].filter((name) => name.startsWith('--color-tier-'));
+test.each([...ELEMENTS, ...TIERS, '--color-no-element'])('個性の色（%s）の上の字は、4.5:1 以上', (hue) => {
+  expect(contrast('--color-ink', hue)).toBeGreaterThanOrEqual(4.5);
+});
+test('個性の色は、どれか1つだけが、明るく見えたり、沈んで見えたりしない', () => {
+  expect(TIERS).toHaveLength(4);
+  for (const group of [ELEMENTS, TIERS]) {
+    const each = group.map((hue) => contrast('--color-ink', hue));
+    expect(Math.max(...each) / Math.min(...each)).toBeLessThan(1.9);
+    expect(new Set(group.map(token)).size).toBe(group.length);
+  }
+});
+
 test('字は、どれも 12px 以上で、端末の字の大きさの設定に付いていく', () => {
   const sizes = [...tokens].filter(([name]) => /^--text-[a-z0-9-]+$/.test(name) && !name.endsWith('--line-height'));
   expect(sizes.length).toBeGreaterThan(5);

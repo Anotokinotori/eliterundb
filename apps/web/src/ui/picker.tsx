@@ -36,6 +36,10 @@ export type PickerProps<T extends PickItem> = Choice & {
   label: string;
   /** 品の全部。絞ったあとの物でなく、いつも全部を渡す（隠れていても、選んでいる物を席に出すため）。 */
   groups: readonly PickGroup<T>[];
+  /** 並びに無くても、選んでいることのある品を引く（旅人のように、並びには1つだけ出して、値は何通りもある物）。席に出すため。 */
+  find?: (id: string) => T | undefined;
+  /** 1つの品の幅。wide は、名前の長い物（武器）。grid だけ。 */
+  cell?: 'wide';
   /** grid：絵が主役（既定）。rows：名前が主役。 */
   look?: 'grid' | 'rows';
   /** 品の絵。読み上げには伝わらない（隣に名前がある）。picture・detail・end は、部品の外に書いた関数を渡す（描くたびに作ると、選ぶたびに、全部の品を描き直す）。 */
@@ -79,7 +83,7 @@ const sum = (groups: readonly PickGroup<PickItem>[]) => groups.reduce((n, g) => 
 
 /** 一覧から選ぶ部品の骨（DK-0120）。何を選ぶかは知らない。絵と、絞る札は、使う側が渡す。 */
 export function Picker<T extends PickItem>(props: PickerProps<T>) {
-  const { label, groups, look = 'grid', picture, detail, end, search, seats, filters, only, onClearOnly, opens = false, className } = props;
+  const { label, groups, find, cell, look = 'grid', picture, detail, end, search, seats, filters, only, onClearOnly, opens = false, className } = props;
   const [text, setText] = useState('');
   const [side, setSide] = useState<Mark>('in');
   /** 絞っている間の、一覧のいちばん低い高さ。一覧が短くなっても、欄が、打っている手元から動かないように。 */
@@ -200,7 +204,7 @@ export function Picker<T extends PickItem>(props: PickerProps<T>) {
               className={styles.find}
             />
           )}
-          {opens ? null : bare ? <Count ref={seated} of={chosen.filter((one) => one.mark === 'in').length} max={asks} /> : <Seats ref={seated} choice={props} chosen={chosen} groups={groups} picture={look === 'grid' ? picture : undefined} />}
+          {opens ? null : bare ? <Count ref={seated} of={chosen.filter((one) => one.mark === 'in').length} max={asks} /> : <Seats ref={seated} choice={props} chosen={chosen} groups={groups} find={find} picture={look === 'grid' ? picture : undefined} />}
         </div>
       )}
       <div ref={results} tabIndex={-1} className={styles.results} style={{ minHeight: least }}>
@@ -210,7 +214,7 @@ export function Picker<T extends PickItem>(props: PickerProps<T>) {
             aria-label={label}
             aria-multiselectable={props.pick === 'one' ? undefined : true}
             aria-describedby={asks === undefined ? undefined : hint}
-            className={cx(styles[look], full && side === 'in' && styles.full)}
+            className={cx(styles[look], cell && styles[cell], full && side === 'in' && styles.full)}
             onKeyDown={keyDown}
             onFocus={(event) => {
               inside.current = true;
@@ -349,11 +353,12 @@ type SeatsProps<T extends PickItem> = {
   choice: Choice;
   chosen: readonly Marked[];
   groups: readonly PickGroup<T>[];
+  find: ((id: string) => T | undefined) | undefined;
   picture: ((item: T) => ReactNode) | undefined;
 };
 
 /** 選んだ物の席。一覧のどこにあっても、絞って隠れていても、ここに見えていて、押すと外れる。空いた席の数が、あと選べる数。 */
-function Seats<T extends PickItem>({ ref, choice, chosen, groups, picture }: SeatsProps<T>) {
+function Seats<T extends PickItem>({ ref, choice, chosen, groups, find, picture }: SeatsProps<T>) {
   const items = useMemo(() => new Map(groups.flatMap((g) => g.items.map((item) => [item.id, item]))), [groups]);
   const max = choice.pick === 'one' ? 1 : choice.max;
   const ins = chosen.filter((one) => one.mark === 'in');
@@ -372,7 +377,7 @@ function Seats<T extends PickItem>({ ref, choice, chosen, groups, picture }: Sea
   const steady = picture !== undefined && choice.pick !== 'sides' && max !== undefined && max <= SEATS;
   const seat = ({ id, mark }: Marked) => {
     // 一覧から消えた品（取り下げられた物など）も、数には入っているので、席に出して、外せるようにする。使う側の値は、勝手に替えない。
-    const item = items.get(id);
+    const item = items.get(id) ?? find?.(id);
     const called = item?.name ?? WORDS.unlisted;
     const name = mark === 'out' && choice.pick === 'sides' ? `${called}（${choice.sides.out}）` : called;
     return picture ? (

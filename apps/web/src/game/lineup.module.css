@@ -1,0 +1,228 @@
+/* 編成の帯と、顔の並び（DK-0124）。 */
+@layer components {
+  .lineup {
+    --high: 44px;
+    display: flex;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .one {
+    position: relative;
+    display: block;
+    flex: 1 1 0;
+    min-width: 0;
+    height: 100%;
+    overflow: hidden;
+    background-color: var(--hue);
+    color: var(--color-ink);
+  }
+  .one .face,
+  .one .body {
+    position: absolute;
+    inset: 0;
+    background-color: transparent;
+    color: inherit;
+  }
+  /* 縦長の絵。目の高さ（絵の上から 31%）を、面の決まった高さに合わせる。 */
+  .tall > .one {
+    container-type: size;
+  }
+  .one .body > img {
+    inset: auto;
+    top: 45%;
+    left: 50%;
+    width: 106cqi;
+    max-width: none;
+    height: auto;
+    translate: -50% -31%;
+  }
+  /* 絵が後ろの面を隠す人でも、その色が見えるように、下の端に線を引く。 */
+  .band > .one::after,
+  .pillars > .one::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: 4px;
+    background-color: var(--hue);
+  }
+
+  /* 斜めの帯。すき間から、後ろの墨の面が見える。 */
+  .band {
+    --lean: calc(var(--high) * 0.24);
+    width: fit-content;
+    max-width: 100%;
+    border-radius: var(--radius-in);
+    background-color: var(--color-ink);
+  }
+  .band > .one {
+    flex: 0 1 auto;
+    width: calc(var(--high) * 1.2);
+    --before: 10%;
+    --after: 10%;
+    margin-left: calc(var(--lean) * -1 + 2px);
+    clip-path: polygon(var(--lean) 0, 100% 0, calc(100% - var(--lean)) 100%, 0 100%);
+  }
+  .band > .one:first-child {
+    margin-left: 0;
+    clip-path: polygon(0 0, 100% 0, calc(100% - var(--lean)) 100%, 0 100%);
+  }
+  .band > .one:last-child {
+    clip-path: polygon(var(--lean) 0, 100% 0, 100% 100%, 0 100%);
+  }
+  .band.tall > .one {
+    width: calc(var(--high) * 1.1);
+  }
+  /* 顔の絵の、目の高さ（上から 56%）を、帯のまん中に。 */
+  .band:not(.tall) .face > img {
+    inset: auto;
+    top: 50%;
+    left: 0;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
+    translate: 0 -56%;
+  }
+
+  .tiles {
+    width: fit-content;
+    max-width: 100%;
+    gap: 4px;
+    overflow: visible;
+  }
+  .tiles > .one {
+    flex: 0 1 auto;
+    width: var(--high);
+    border-radius: var(--radius-in);
+  }
+
+  .pillars {
+    width: 100%;
+    height: 100%;
+    gap: 2px;
+  }
+  .pillars > .one {
+    container-type: size;
+  }
+  /* 顔を、面の高さいっぱいに。右へ寄せて切り、左の上に、面の色を見せる。面が広くても、端は空かない。 */
+  .pillars .face > img {
+    inset: auto;
+    top: 50%;
+    left: calc(50% + 13cqb);
+    width: max(110cqb, 100cqi + 26cqb);
+    max-width: none;
+    height: auto;
+    aspect-ratio: 1;
+    translate: -50% -50%;
+  }
+
+  /* 空いている席は、点線と斜線（空の状態と同じ）。分からない人は、沈めた面に「？」。 */
+  .one.open {
+    border-color: var(--color-edge);
+    border-radius: var(--radius-in);
+    background-color: var(--color-paper);
+  }
+  .one.open::after {
+    content: none;
+  }
+  .unknown {
+    display: grid;
+    place-items: center;
+    background-color: var(--color-on-ink-soft);
+  }
+  .unknown::before {
+    content: '?';
+    color: var(--color-mute);
+    font-family: var(--font-figure);
+    font-size: var(--text-fig-s);
+    line-height: var(--leading-solid);
+  }
+  .one.unknown::after {
+    content: none;
+  }
+
+  /* 編成の記録が無い。 */
+  .none {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    padding-inline: 12px;
+    border: 1px dashed var(--color-edge);
+    border-radius: var(--radius-in);
+    color: var(--color-mute);
+    font-size: var(--text-note);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+    text-align: center;
+    text-wrap: balance;
+    word-break: auto-phrase;
+  }
+  /* まだ記録の無い部門。その階級の色を薄く敷いて、4つの席の筋だけを残す（記録のある部門より、目立たせない）。 */
+  .none.colored {
+    --thin: color-mix(in srgb, var(--hue) 16%, var(--color-sheet));
+    border: 0;
+    background-color: var(--thin);
+    background-image: repeating-linear-gradient(to right, transparent 0 calc(25% - 1px), var(--color-sheet) calc(25% - 1px) calc(25% + 1px));
+    color: var(--color-ink);
+  }
+  .none.colored > span {
+    padding: 6px;
+    background-color: var(--thin);
+  }
+
+  .faces {
+    display: inline-flex;
+    max-width: 100%;
+    padding: 2px;
+    vertical-align: middle;
+  }
+  /* 1人ずつの場所。丸より狭いので、次の丸が重なる。並べ切れない幅では、場所だけが縮んで、重なりが深くなる。 */
+  .slot {
+    position: relative;
+    z-index: 0;
+    flex: 0 1 auto;
+    width: calc(var(--size) * 0.8);
+    min-width: 0;
+    /* 絵の代わりの字は、次の丸に隠れない所に収める。 */
+    --after: 22%;
+  }
+  .slot:last-child {
+    flex: none;
+    width: var(--size);
+    --after: 0%;
+  }
+  /* 縁は、下の面の色。 */
+  .slot > * {
+    outline: 2px solid var(--ground);
+  }
+  /* 薄くするのは、中の絵と面だけ（縁まで薄いと、隣の丸が透ける）。 */
+  .off > * {
+    background-color: var(--color-rule);
+  }
+  .off > * > * {
+    filter: grayscale(1);
+    opacity: 0.45;
+  }
+  .dot {
+    display: grid;
+    place-items: center;
+    width: var(--size);
+    height: var(--size);
+    border-radius: var(--radius-full);
+  }
+  .rest {
+    background-color: var(--color-ink);
+    color: var(--color-on-ink);
+    /* 規格外：丸の大きさに合わせる。いちばん小さい字（note）より、小さくしない */
+    font-size: max(var(--text-note), var(--size) * 0.42);
+  }
+
+  @media (forced-colors: active) {
+    .one,
+    .dot,
+    .none.colored {
+      border: 1px solid CanvasText;
+    }
+  }
+}
