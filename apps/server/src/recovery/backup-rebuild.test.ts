@@ -35,6 +35,8 @@ async function contents() {
   const all = (await snapshot(db)).map(([name, rows]) => [name, rows.map((row) => JSON.stringify(row)).sort()] as const);
   return { taken: Object.fromEntries(all.filter(([name]) => SHARED_TABLES[name] !== 'skip')), skipped: Object.fromEntries(all.filter(([name]) => SHARED_TABLES[name] === 'skip')) };
 }
+/** あとの版で、表の終わりに足した列。前の版の写しには無く、直したあとは、NULL。 */
+const grown = (row: Row, column: string): Row => Object.fromEntries([...Object.entries(row).filter(([name]) => name !== column), [column, row[column] ?? null]]);
 /** 組み直すと、中身のほかに、変わるもの：消し始めていない予約の、消す時刻（今から7日あとまで、ずれる）と、操作の履歴の1行と、記録の申請（戻す前の写しが無ければ、空）。 */
 function settled(taken: Readonly<Record<string, readonly string[]>>, log = true): Record<string, string[]> {
   const rows = (name: string) => (taken[name] ?? []).map((row) => JSON.parse(row) as Row);
@@ -43,8 +45,8 @@ function settled(taken: Readonly<Record<string, readonly string[]>>, log = true)
   const changed: Record<string, Row[]> = {
     record_requests: [],
     withdrawals: rows('withdrawals').map((row) => (row['erasing_at'] === null ? { ...row, due_at: Math.max(Number(row['due_at']), AT + WITHDRAW_WAIT_MS) } : row)),
-    // 前の版の写しには、`subject` の列が無い（直したあとは、NULL）。
-    admin_log: [...rows('admin_log').map((row) => ({ subject: null, ...row })).map(({ subject, ...row }) => ({ ...row, subject })), ...(log ? [restored] : [])],
+    admin_log: [...rows('admin_log').map((row) => grown(row, 'subject')), ...(log ? [restored] : [])],
+    records: rows('records').map((row) => grown(row, 'returned_at')),
   };
   return { ...Object.fromEntries(Object.entries(taken).map(([name, all]) => [name, [...all]])), ...Object.fromEntries(Object.entries(changed).map(([name, all]) => [name, all.map((row) => JSON.stringify(row)).sort()])) };
 }
