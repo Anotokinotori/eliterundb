@@ -123,7 +123,7 @@ export const MIGRATIONS: readonly Migration[] = [
     `CREATE TABLE public_route_versions (id TEXT NOT NULL PRIMARY KEY, route_id TEXT NOT NULL REFERENCES public_routes (id) ON DELETE CASCADE, stops TEXT NOT NULL, published_at INTEGER NOT NULL) STRICT`,
     `CREATE INDEX public_route_versions_route ON public_route_versions (route_id)`,
   ],
-  // 版 10：記録の `returned_at`（本人が、取り下げを、最後に戻した時刻）と、取り下げた・戻した・隠した・狭めた行だけの索引（DK-0127）。
+  // 版 10：記録の `returned_at`（本人が、取り下げを、最後に戻した時刻）と、取り下げた・戻した・隠した・狭めた行だけの索引（DK-0133）。
   // 時刻で動く処理が、毎回、引く（records/erase.ts・recovery/cuts.ts）。
   [
     `ALTER TABLE records ADD COLUMN returned_at INTEGER`,

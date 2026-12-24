@@ -20,7 +20,7 @@
 // - 時刻で動く処理（scheduled.ts。読み方は、account/withdrawal.ts の `cancellingHalted`。DK-0082）。止まっていれば、予約の、消す時刻を
 //   後ろへずらす。共有のデータの印を進める所（DK-0090）と、切ったもの・消したものの記録に、書けなかった分を足す所（DK-0083）は、
 //   止まっていても、動く。取り下げた記録を戻す道の、どれかが止まっていれば、取り下げた記録の、消す時刻も、同じにずらす（読み方は、
-//   records/erase.ts の `returningHalted`。DK-0127）。
+//   records/erase.ts の `returningHalted`。DK-0133）。
 // - 利用者ごとの入れ物が、サーバーの写しを消す所（user/user-store.ts。読み方は、user/stores.ts の `erasureHalted`。DK-0079）。
 //   道が、その入れ物を呼ぶときは、道に渡された値で読んだ切り替えも、入れ物に渡す（user/stores.ts の `userStore`・`userStoreFor`）。
 //   この2つは、本人が、予約を取り消すのに通る道の、どれかが止まっているあいだは、消さない（`haltsAny`）。

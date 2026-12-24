@@ -13,7 +13,7 @@ import { DROP_WAIT_MS, dropRecord, returnRecord } from './published.ts';
 import { sendRecord } from './requests.ts';
 import { shownRecord, shownRoute } from './shown.ts';
 
-// 公開する記録を、消す所（DK-0127）：取り下げの期限・退会・つながりの無い記録。前の時点に戻したあとは、recovery/records.test.ts。
+// 公開する記録を、消す所（DK-0133）：取り下げの期限・退会・つながりの無い記録。前の時点に戻したあとは、recovery/records.test.ts。
 
 const db: SharedDb = workerEnv.DB;
 const HOUR = 60 * 60 * 1000;

@@ -21,7 +21,7 @@ import { forgetCuts, restore, snapshot, type Snapshot } from './fake-cuts.ts';
 import { type Applied, reapplyCuts } from './reapply.ts';
 import { prepareRollback, restoreBackup, takeNow } from './restore.ts';
 
-// 公開する記録の操作を、でたらめに並べる（種を決めて、回す。DK-0128）。3人が、名前を決める・申請する・出し直す・取り消す・直す申請を出す・
+// 公開する記録の操作を、でたらめに並べる（種を決めて、回す。DK-0134）。3人が、名前を決める・申請する・出し直す・取り消す・直す申請を出す・
 // 足す・狭める・取り下げる・戻す（同じ瞬間に、続けて押すことも）・退会の予約を置く・取り消す。管理者が、承認する・隠す・見せる（隠すと見せるの
 // 口は、まだ無いので、作り物）。
 // 時刻で動く処理が動き、共有のデータを、前の時点に戻す（支度をして巻き戻す・手で取った写しから戻す・古い写ししか無い・写しが無い）。

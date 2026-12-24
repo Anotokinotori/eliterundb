@@ -20,7 +20,7 @@ import { beat } from './pulse.ts';
 import { type Applied, reapplyCuts } from './reapply.ts';
 import { lookAt, prepareRollback, restoreBackup, takeNow } from './restore.ts';
 
-// 公開する記録を、前の時点に戻す（DK-0128）：操作する → 前の時点に戻す → 当て直す、の通しを、記録の種類ごとに。操作は、本物の口。管理者が
+// 公開する記録を、前の時点に戻す（DK-0134）：操作する → 前の時点に戻す → 当て直す、の通しを、記録の種類ごとに。操作は、本物の口。管理者が
 // する操作（隠す・直しの承認）だけは、まだ口が無いので、ここの作り物（切ったものの記録と、行の書き換え）。
 
 const db: SharedDb = env.DB;
