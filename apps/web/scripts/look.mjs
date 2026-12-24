@@ -2242,7 +2242,11 @@ const CHECKS = {
 
   async '書体が届かないとき'(browser) {
     // 切れ目の無い長い語は、どこで折れるかが書体で変わるので、数えない。表の行は、数字の書体との混ざり方の端数で、1行に 1px まで変わる。
-    const parts = async (page) => page.evaluate(() => [...document.querySelectorAll('[data-part]:not([data-part="切れ目の無い長い語"])')].map((el) => ({ high: Math.round(el.getBoundingClientRect().height), rows: el.querySelectorAll('tbody tr').length })));
+    // 一覧は、はじめに見える分だけを先に出し、残りをすぐあとに足す（節の高さが 3,000px ほど替わる）。見本の品の全部（284）が出てから測る。
+    const parts = async (page) => {
+      await page.waitForFunction(() => document.querySelectorAll('[data-part="一覧から選ぶ"] [data-pick]').length === 284);
+      return page.evaluate(() => [...document.querySelectorAll('[data-part]:not([data-part="切れ目の無い長い語"])')].map((el) => ({ high: Math.round(el.getBoundingClientRect().height), rows: el.querySelectorAll('tbody tr').length })));
+    };
     // 数字の幅（英字は、2割ほど広い）。代わりの書体の幅が合っていないと、書体が届いたときに、並びが動く。
     const widths = async (page) => part(page, '字').evaluate((el) => [...el.querySelectorAll('.voice-figure, .voice-data')].filter((n) => /^[\d:,.+-]+$/.test(n.textContent)).map((n) => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect().width; }));
     // かなと漢字の幅。かなを細く組む書体が代わりに出ると、書体が届いたときに、折り返しが変わる。
