@@ -25,10 +25,15 @@ export type SentContent = { readonly content: RecordContent; readonly route: Sen
 /** 受けた申請。 */
 export type Accepted = { readonly sent: { readonly id: string; readonly revision: number } };
 
-/** 走った日と区分から分かる、受けない訳。受けられるなら、null（走った日の分からない中身は、日付では断らない）。 */
-export async function unfitFor(db: SharedDb, content: RecordContent, now: number): Promise<Refused | null> {
+/**
+ * 走った日と区分から分かる、受けない訳。受けられるなら、null（走った日の分からない中身は、日付では断らない）。
+ * 編成が、区分に合うか決められない中身は、受けない。管理者が直す・置くときは、`from`（直す前の中身・置く中身）も決められないなら、受ける。
+ */
+export async function unfitFor(db: SharedDb, content: RecordContent, now: number, from: RecordContent | null = null): Promise<Refused | null> {
   if (content.date !== null && content.date > runDateOf((now + DAY_MS) as EpochMs)) return { refused: 'date' };
-  return recordCost(content, await readCosts(db)).fitsCategory === true ? null : { refused: 'category' };
+  const costs = await readCosts(db);
+  const fits = recordCost(content, costs).fitsCategory ?? (from !== null && recordCost(from, costs).fitsCategory === null);
+  return fits ? null : { refused: 'category' };
 }
 /** 共有のデータの、記録の表を見ずに分かる訳。受けられるなら、null。 */
 const refusedFor = async (db: SharedDb, content: RecordContent, now: number): Promise<Refused | null> => (content.date === null ? { refused: 'date' } : unfitFor(db, content, now));

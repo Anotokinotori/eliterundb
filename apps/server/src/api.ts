@@ -35,11 +35,12 @@ import { beginLogin, finishLogin } from './login/sign-in.ts';
 import type { BackupBindings } from './recovery/backups.ts';
 import type { CutBindings } from './recovery/cuts.ts';
 import { approveRequest } from './records/approve.ts';
-import { ADD_BODY, DAILY_BODY, DECLINE_BODY, FIX_BODY, ID_BODY, NAME_BODY, NARROW_BODY, RECORD_BODY_BYTES, RECORD_ID_BODY_BYTES, RENAME_BODY, RESEND_BODY, REWRITE_BODY, RUNNER_BODY, RUNNER_QUERY, SEEN_BODY, SEND_BODY, SHOWN_QUERY, WAITING_QUERY } from './records/bodies.ts';
+import { ADD_BODY, DAILY_BODY, DECLINE_BODY, FIX_BODY, ID_BODY, NAME_BODY, NARROW_BODY, PLACE_BODY, RECORD_BODY_BYTES, RECORD_ID_BODY_BYTES, RENAME_BODY, RESEND_BODY, REWRITE_BODY, RUNNER_BODY, RUNNER_QUERY, SEEN_BODY, SEND_BODY, SHOWN_QUERY, WAITING_QUERY } from './records/bodies.ts';
 import { dailyLimit, setDailyLimit } from './records/daily.ts';
 import { amendRequest, declineRequest, eraseRecord, fixRecord, hideRecord, showRecord } from './records/moderate.ts';
 import { nameRunner } from './records/names.ts';
 import { listOwn, readOwn } from './records/own.ts';
+import { eraseSeat, listSeats, placeRecord } from './records/place.ts';
 import { addParts, dropRecord, narrowRecord, returnRecord } from './records/published.ts';
 import { cancelRequest, resend, sendFix, sendRecord } from './records/requests.ts';
 import { listWaiting, readForReview } from './records/review.ts';
@@ -386,6 +387,15 @@ export const api = new Hono<{ Bindings: Bindings }>()
   )
   .post('/admin/records/erase', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ID_BODY, RECORD_ID_BODY_BYTES), async (c) =>
     c.json(await eraseRecord(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').id, Date.now())),
+  )
+  // 記録を、代わりに置く（DK-0151。records/place.ts）。置いた記録は、すぐに見える。同じ記録が、もうあれば、置かずに `twice`（送り直しても、増えない）。
+  .post('/admin/records/place', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(PLACE_BODY, RECORD_BODY_BYTES), async (c) =>
+    c.json(await placeRecord(await shared.open(c.env), c.var.admin, c.req.valid('json'), Date.now())),
+  )
+  // 席（記録を置くために作った、本人が、まだログインしていないアカウント。DK-0150）：一覧・消す（記録も申請も無いものだけ）。
+  .get('/admin/seats', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listSeats(await shared.open(c.env), c.var.admin)))
+  .post('/admin/seats/erase', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json(await eraseSeat(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now())),
   )
   // 1日1投稿の切り替え（DK-0148。records/daily.ts）：今の姿を見る・効かせるか外す。答えの `since` は、効かせた時刻（外してあれば、null）。
   .get('/admin/records/daily', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await dailyLimit(await shared.open(c.env), c.var.admin)))

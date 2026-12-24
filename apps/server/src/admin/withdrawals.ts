@@ -1,11 +1,12 @@
 // 退会の予約の、管理の操作（DK-0082。DATA-DEC-0018@r3）：予約中の人の一覧と、予約の取り消し。道は、api.ts。
 //
 // - どの操作も、パスキーの確かめが効いている管理者（`Admin`。login/admin.ts）として、入口が通した道からだけ、呼ぶ。
-// - 管理者は、予約を置けない（置くのは、本人だけ。account/withdrawal.ts）。
+// - 管理者は、予約を置けない（置くのは、本人だけ。account/withdrawal.ts）。管理者が消した席は、行が消えるまで、消し始めた予約として並ぶ。
 // - 取り消すと、同じ取引で、操作の履歴に、1行入れる（admin/log.ts）。取り消せるのは、まだ消し始めていない予約だけ。
 //   本人のログインは、予約を置いたときに切れたまま（本人が、ログインし直す）。取り消したことは、そのあとに、切ったもの・
 //   消したものの記録（recovery/cuts.ts）にも入れる（書けなくても、進める）。
 import { CANCEL } from '../account/withdrawal.ts';
+import { numberIn } from '../login/accounts.ts';
 import type { Admin } from '../login/admin.ts';
 import { type CutBindings, noteCut } from '../recovery/cuts.ts';
 import type { SharedDb } from '../shared/db.ts';
@@ -14,8 +15,8 @@ import { LIST_MAX, listOf, logSql, rowsOf } from './log.ts';
 /** 退会の予約、1つ。 */
 export type Withdrawal = {
   readonly accountId: string;
-  /** その人の、Discord の番号。 */
-  readonly discordId: string;
+  /** その人の、Discord の番号。管理者が消した席（records/place.ts）なら、null。 */
+  readonly discordId: string | null;
   /** 本人が選んだ時刻（ミリ秒）。 */
   readonly requestedAt: number;
   /** 消す時刻（ミリ秒）。 */
@@ -31,7 +32,7 @@ const CANCEL_LOG = logSql('withdrawal-cancel', `w.account_id, NULL, NULL FROM wi
 /** 退会の予約の一覧（消す時刻の、早い順）。 */
 export async function listWithdrawals(db: SharedDb, _by: Admin): Promise<{ readonly withdrawals: readonly Withdrawal[]; readonly total: number }> {
   const { rows, total } = await listOf<{ account_id: string; discord_id: string; requested_at: number; due_at: number; erasing: number }>(db, WITHDRAWALS, WITHDRAWALS_TOTAL);
-  return { withdrawals: rows.map((row) => ({ accountId: row.account_id, discordId: row.discord_id, requestedAt: row.requested_at, dueAt: row.due_at, erasing: row.erasing !== 0 })), total };
+  return { withdrawals: rows.map((row) => ({ accountId: row.account_id, discordId: numberIn(row.discord_id), requestedAt: row.requested_at, dueAt: row.due_at, erasing: row.erasing !== 0 })), total };
 }
 
 /** そのアカウントの、退会の予約を取り消す。取り消したら、true。予約が無ければ・もう消し始めていれば、何も変えずに、false。 */

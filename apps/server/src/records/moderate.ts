@@ -90,7 +90,7 @@ export async function amendRequest(db: SharedDb, by: Admin, { id, revision }: Se
   const shown = row.fixes === null ? null : await db.prepare(RECORD).bind(row.fixes).first<ContentRow>();
   if (shown !== null && recordChange(contentOf(shown), content).kind !== 'revision') return 'unfit';
   const values = contentValues(content);
-  const refused = (await unfitFor(db, content, now)) ?? (await twinOf(db, row.account_id, id, values));
+  const refused = (await unfitFor(db, content, now, contentOf(row))) ?? (await twinOf(db, row.account_id, id, values));
   if (refused !== null) return refused;
   const [, , , , board, , video, version] = values;
   const [, amended] = await db.batch([
@@ -112,7 +112,7 @@ export async function fixRecord(env: CutBindings | undefined, db: SharedDb, by: 
   if (row.revision !== revision) return CHANGED;
   if (!mayRewrite(contentOf(row), content)) return 'unfit';
   const values = contentValues(content);
-  const refused = (await unfitFor(db, content, now)) ?? (await twinOf(db, row.account_id, id, values));
+  const refused = (await unfitFor(db, content, now, contentOf(row))) ?? (await twinOf(db, row.account_id, id, values));
   if (refused !== null) return refused;
   const noted = Math.max(now, row.changed_at + 1);
   await noteCut(env, { kind: 'record-fix', id, at: noted, until: null });

@@ -129,9 +129,9 @@ describe('形が、その版の形と違う（misfitOf。DK-0091）', () => {
       // 行が無ければ、列は、見ない（失うものが無い）。
       expect(misfitOf(swap(name, () => [])), name).toStrictEqual([]);
     }
-    expect(misfitOf({ ...whole, version: 7 })).toStrictEqual(['enemy_kind_sets', ...RECORDS, ...LATER]);
-    expect(misfitOf({ ...whole, version: 6 })).toStrictEqual(['admin_log', 'catalog_entries', 'enemy_kind_sets', ...RECORDS, ...LATER]);
-    expect(misfitOf({ ...whole, version: 4 })).toStrictEqual(['admin_log', 'withdrawals', 'catalog_entries', 'enemy_kind_sets', ...RECORDS, ...LATER]);
+    expect(misfitOf({ ...whole, version: 7 })).toStrictEqual(['accounts', 'enemy_kind_sets', ...RECORDS, ...LATER]);
+    expect(misfitOf({ ...whole, version: 6 })).toStrictEqual(['accounts', 'admin_log', 'catalog_entries', 'enemy_kind_sets', ...RECORDS, ...LATER]);
+    expect(misfitOf({ ...whole, version: 4 })).toStrictEqual(['accounts', 'admin_log', 'withdrawals', 'catalog_entries', 'enemy_kind_sets', ...RECORDS, ...LATER]);
   });
 
   test('このコードの知らない、新しい版の写しは、余る列だけを、数えない', () => {

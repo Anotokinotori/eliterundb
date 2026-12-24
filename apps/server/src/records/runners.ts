@@ -11,6 +11,7 @@
 //   直した時刻（`renamed_at`）は、1人の中で、必ず大きくなる（文の中で決める）。本人は、また変えられる。
 import type { RunnerName } from '@eliterundb/domain';
 import { LIST_MAX, listOf, logRunnerSql, rowsOf } from '../admin/log.ts';
+import { seatOnly } from '../login/accounts.ts';
 import type { Admin } from '../login/admin.ts';
 import { type CutBindings, noteCut, noteCuts } from '../recovery/cuts.ts';
 import type { SharedDb } from '../shared/db.ts';
@@ -37,11 +38,12 @@ export const RECORDS_PER_PAGE = 50;
 export type RunnerRecord = Outline & OwnRecordState & { readonly hiddenAt: number | null; readonly fixing: boolean };
 /**
  * 走者1人の、記録の一覧。`totals`：分けごとの、全部の数。`records`：聞かれた分けの、掲載の新しい順。`next`：続きを読むときに渡す印（続きが
- * 無ければ、null）。`nameOutdated`：名前が、直す前のものに戻っているか（隠してある記録が無ければ、見ずに false。分からなければ、null）。
+ * 無ければ、null）。`seat`：本人は、まだログインしていない（席だけ。place.ts）。`nameOutdated`：名前が、直す前のものに戻っているか（隠してある記録が無ければ、見ずに false。分からなければ、null）。
  */
-export type RunnerRecords = { readonly runner: Runner; readonly accountId: string | null; readonly nameOutdated: boolean | null; readonly totals: Readonly<Record<RecordState, number>>; readonly records: readonly RunnerRecord[]; readonly next: string | null };
+export type RunnerRecords = { readonly runner: Runner; readonly accountId: string | null; readonly seat: boolean; readonly nameOutdated: boolean | null; readonly totals: Readonly<Record<RecordState, number>>; readonly records: readonly RunnerRecord[]; readonly next: string | null };
 
 const WHO = `SELECT id, account_id, ja, romaji, renamed_at FROM runners WHERE id = ?1`;
+const SEAT = `SELECT 1 AS seat FROM runners AS n JOIN accounts AS a ON a.id = n.account_id WHERE n.id = ?1 AND ${seatOnly('a')}`;
 type WhoRow = RunnerRow & { readonly account_id: string | null; readonly renamed_at: number | null };
 // その走者の記録だけを、つながりの索引で引く（記録の表を、並びの順に見ていかない）。
 const THEIRS = `FROM record_runners AS s CROSS JOIN records AS r ON r.id = s.record_id WHERE s.runner_id = ?1 AND s.seat = 0`;
@@ -53,7 +55,7 @@ type ListedRow = RecordRow & OutlineRow & { readonly fixing: number };
 
 /** 走者1人の記録の、`state` の分の、`after` の続き（null なら、はじめから）。その番号の走者がいなければ、`gone`。 */
 export async function listRecordsOf(env: CutBindings | undefined, db: SharedDb, _by: Admin, { id, state, after }: { readonly id: string; readonly state: RecordState; readonly after: After | null }): Promise<RunnerRecords | typeof GONE> {
-  const [whos, counts, rows] = await db.batch([db.prepare(WHO).bind(id), db.prepare(TOTALS).bind(id), db.prepare(pageOf(state)).bind(id, after?.at ?? Number.MAX_SAFE_INTEGER, after?.id ?? '')]);
+  const [whos, counts, rows, seats] = await db.batch([db.prepare(WHO).bind(id), db.prepare(TOTALS).bind(id), db.prepare(pageOf(state)).bind(id, after?.at ?? Number.MAX_SAFE_INTEGER, after?.id ?? ''), db.prepare(SEAT).bind(id)]);
   const [who] = rowsOf<WhoRow>(whos);
   const [totals] = rowsOf<Record<RecordState, number>>(counts);
   if (who === undefined || totals === undefined) return GONE;
@@ -63,6 +65,7 @@ export async function listRecordsOf(env: CutBindings | undefined, db: SharedDb, 
   return {
     runner: runnerOf(who),
     accountId: who.account_id,
+    seat: rowsOf(seats).length > 0,
     nameOutdated: totals.hidden === 0 ? false : (await fixedAfter(env))('runner-name', who.id, who.renamed_at),
     totals: { shown: totals.shown, hidden: totals.hidden, dropped: totals.dropped },
     records: records.map((row) => ({ ...recordState(row), ...outlineOf(row), hiddenAt: row.hidden_at, fixing: row.fixing !== 0 })),

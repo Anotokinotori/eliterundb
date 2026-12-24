@@ -2,7 +2,7 @@ import { env } from 'cloudflare:test';
 import { ENTRANCE_MODES, type EntranceMode } from '@eliterundb/api-contract';
 import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { migrate, type SharedDb, type SharedStatement } from '../shared/db.ts';
-import { accountOf, type Arrival, arrivalOf, arrive, createAccount } from './accounts.ts';
+import { accountOf, type Arrival, arrivalOf, arrive, createAccount, leftSeat, numberIn, reserving } from './accounts.ts';
 
 // アカウントを引く・作る（DK-0071）。共有のデータは、試験の実行環境の D1（手元の入れ物）。
 
@@ -418,5 +418,172 @@ describe('利用を止められている人（DK-0074）', () => {
     };
     expect(await arrive(watched, 'approval', ONE, { keyed: true, halted: false }, NOW)).toStrictEqual({ accountId: one });
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe('席だけの行（seatOnly。DK-0150）', () => {
+  const SEAT = 'acc-seat';
+  const seat = (discordId = ONE.discordId, id = SEAT) => db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at, reserved_at) VALUES (?, ?, ?, NULL, ?)`).bind(id, discordId, NOW - 9000, NOW - 9000).run();
+  const stop = (discordId: string) => db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES (?, ?, NULL)`).bind(discordId, NOW - 5).run();
+  const reserved = async () => (await db.prepare(`SELECT id, reserved_at FROM accounts ORDER BY id`).all<{ id: string; reserved_at: number | null }>()).results.map((row) => [row.id, row.reserved_at]);
+  /** 様子を見たあと、作る取引の前に、`work` が入る、共有のデータ。 */
+  const between = (work: () => Promise<unknown>): SharedDb => ({
+    prepare: (sql) => db.prepare(sql),
+    batch: async (statements) => {
+      await work();
+      return db.batch(statements);
+    },
+  });
+
+  beforeEach(async () => {
+    await db.prepare(`DELETE FROM suspensions`).run();
+  });
+
+  test('アカウントの無い人と、席だけの人の答えは、同じ（関所の形 × 鍵 × 止め × サイトを止めているか、の全部）。付くもの（申請・入室の欄）も、同じ', async () => {
+    const seen = async (mode: EntranceMode, keyed: boolean, halted: boolean, stopped: boolean, seated: boolean) => {
+      await db.prepare(`DELETE FROM accounts`).run();
+      await db.prepare(`DELETE FROM suspensions`).run();
+      if (seated) await seat();
+      if (stopped) await stop(ONE.discordId);
+      const got = await arrive(db, mode, ONE, { keyed, halted }, NOW);
+      const made = typeof got !== 'string';
+      const [row] = await accounts();
+      if (seated) expect(await reserved(), `${mode} ${keyed} ${halted} ${stopped}`).toStrictEqual([[SEAT, made ? null : NOW - 9000]]);
+      if (made) expect(got.accountId).toBe(row?.id);
+      return { answer: made ? 'made' : got, admitted: row?.admitted_at ?? null, applied: (await applications()).map(({ discord_name, applied_at }) => [discord_name, applied_at]) };
+    };
+    const answers = new Set<string>();
+    for (const mode of ENTRANCE_MODES) {
+      for (const keyed of [false, true]) {
+        for (const halted of [false, true]) {
+          for (const stopped of [false, true]) {
+            const bare = await seen(mode, keyed, halted, stopped, false);
+            expect(await seen(mode, keyed, halted, stopped, true), `${mode} ${keyed} ${halted} ${stopped}`).toStrictEqual(bare);
+            answers.add(bare.answer);
+          }
+        }
+      }
+    }
+    expect([...answers].sort()).toStrictEqual(['key-needed', 'made', 'maintenance', 'suspended']);
+  });
+
+  test('はじめてのログインで、アカウントの番号も、作った時刻も、変わらない。2回めからは、鍵が無くても、ログインできる', async () => {
+    for (const mode of ENTRANCE_MODES) {
+      await db.prepare(`DELETE FROM accounts`).run();
+      await seat();
+      expect(await accountOf(db, ONE.discordId), mode).toBeNull();
+      expect(await arrive(db, mode, ONE, { keyed: true, halted: false }, NOW), mode).toStrictEqual({ accountId: SEAT });
+      expect(await accountOf(db, ONE.discordId), mode).toBe(SEAT);
+      const after = [await accounts(), await applications(), await reserved()];
+      expect((await accounts())[0]?.created_at, mode).toBe(NOW - 9000);
+      expect(await arrive(db, mode, ONE, { keyed: false, halted: true }, NOW + 1), mode).toStrictEqual({ accountId: SEAT });
+      expect([await accounts(), await applications(), await reserved()], mode).toStrictEqual(after);
+    }
+  });
+
+  test('`reserved_at` があっても、入室の許可・申請・退会の予約の、どれかがあれば、席だけではない（アカウントのある人として、ログインする）', async () => {
+    const more = [
+      `UPDATE accounts SET admitted_at = 5`,
+      `INSERT INTO applications (account_id, discord_name, applied_at) VALUES ('${SEAT}', 'before', 5)`,
+      `INSERT INTO withdrawals (account_id, requested_at, due_at, erasing_at) VALUES ('${SEAT}', 5, 6, NULL)`,
+    ];
+    for (const sql of more) {
+      await db.prepare(`DELETE FROM accounts`).run();
+      await seat();
+      expect(await arrive(db, 'approval', ONE, { keyed: false, halted: false }, NOW), sql).toBe('key-needed');
+      await db.prepare(sql).run();
+      const before = JSON.stringify([await accounts(), await applications()]);
+      expect(await arrive(db, 'approval', ONE, { keyed: false, halted: false }, NOW), sql).toStrictEqual({ accountId: SEAT });
+      for (const mode of ENTRANCE_MODES) expect(await createAccount(db, mode, ONE, true, NOW), `${mode} ${sql}`).toBe(SEAT);
+      expect(JSON.stringify([await accounts(), await applications()]), sql).toBe(before);
+    }
+  });
+
+  test('見てから作るまでのあいだに、席ができても、その席が、本人のアカウントになる。席が消え始めても、新しく作る', async () => {
+    for (const mode of ENTRANCE_MODES) {
+      await db.prepare(`DELETE FROM accounts`).run();
+      expect(await arrive(between(() => seat()), mode, ONE, { keyed: true, halted: false }, NOW), mode).toStrictEqual({ accountId: SEAT });
+      expect(await reserved(), mode).toStrictEqual([[SEAT, null]]);
+      expect([(await accounts())[0]?.admitted_at, (await applications()).length], mode).toStrictEqual([mode === 'token' ? NOW : null, mode === 'approval' ? 1 : 0]);
+      await db.prepare(`DELETE FROM accounts`).run();
+      await seat();
+      const leaving = () => db.prepare(`UPDATE accounts SET discord_id = ${leftSeat('id')} WHERE id = '${SEAT}'`).run();
+      const got = await arrive(between(leaving), mode, ONE, { keyed: true, halted: false }, NOW);
+      expect(got, mode).toStrictEqual({ accountId: expect.stringMatching(UUID) });
+      expect(got, mode).toStrictEqual({ accountId: await accountOf(db, ONE.discordId) });
+      expect(await accounts(), mode).toHaveLength(2);
+    }
+  });
+
+  test('見てから作るまでのあいだに、止められたら、席だけのまま（投げる。申請も、入室の欄も、付かない）', async () => {
+    await seat();
+    for (const mode of ENTRANCE_MODES) {
+      await db.prepare(`DELETE FROM suspensions`).run();
+      await expect(arrive(between(() => stop(ONE.discordId)), mode, ONE, { keyed: true, halted: false }, NOW), mode).rejects.toThrow('the account was not created');
+      expect(await reserved(), mode).toStrictEqual([[SEAT, NOW - 9000]]);
+      expect([(await accounts())[0]?.admitted_at, await applications()], mode).toStrictEqual([null, []]);
+    }
+  });
+
+  test('同時に、いくつ来ても、どれも、同じ番号。申請は、1つ。ほかの人の席は、変わらない', async () => {
+    await seat();
+    await seat(TWO.discordId, 'acc-two');
+    const got = await Promise.all(Array.from({ length: 6 }, (_, i) => arrive(db, 'approval', ONE, { keyed: true, halted: false }, NOW + i)));
+    expect(got).toStrictEqual(Array.from({ length: 6 }, () => ({ accountId: SEAT })));
+    expect(await applications()).toHaveLength(1);
+    expect(await reserved()).toStrictEqual([
+      [SEAT, null],
+      ['acc-two', NOW - 9000],
+    ]);
+  });
+
+  test('作る取引の、どの文が落ちても、席だけのまま。やり直せば、できる', async () => {
+    for (const mode of ENTRANCE_MODES) {
+      await db.prepare(`DELETE FROM accounts`).run();
+      await seat();
+      let size = 0;
+      const breaking = (n: number): SharedDb => ({
+        prepare: (sql) => db.prepare(sql),
+        batch: (statements) => {
+          size = statements.length;
+          return db.batch(statements.map((statement, i) => (i === n ? db.prepare(`INSERT INTO accounts (id) VALUES (NULL)`) : statement)));
+        },
+      });
+      for (let n = 0; n === 0 || n < size; n++) {
+        await expect(arrive(breaking(n), mode, ONE, { keyed: true, halted: false }, NOW), `${mode} ${n}`).rejects.toThrow();
+        expect([await reserved(), await applications(), (await accounts())[0]?.admitted_at], `${mode} ${n}`).toStrictEqual([[[SEAT, NOW - 9000]], [], null]);
+      }
+      expect(size, mode).toBeGreaterThan(1);
+      expect(await arrive(db, mode, ONE, { keyed: true, halted: false }, NOW), mode).toStrictEqual({ accountId: SEAT });
+    }
+  });
+
+  test('席を作る（reserving）：控えにある番号で、止められていず、行が無いときだけ', async () => {
+    await db.prepare(`DELETE FROM invitations`).run();
+    const reserve = (discordId: string) => db.batch([reserving(db, discordId, NOW)]);
+    await reserve(ONE.discordId);
+    expect(await reserved()).toStrictEqual([]);
+    await db.prepare(`INSERT INTO invitations (discord_id, invited_at) VALUES (?, 1), (?, 1)`).bind(ONE.discordId, TWO.discordId).run();
+    await stop(TWO.discordId);
+    await reserve(TWO.discordId);
+    expect(await reserved()).toStrictEqual([]);
+    await reserve(ONE.discordId);
+    const [row] = await accounts();
+    expect(row).toStrictEqual({ id: expect.stringMatching(UUID), discord_id: ONE.discordId, created_at: NOW, admitted_at: null });
+    await reserve(ONE.discordId);
+    expect(await accounts()).toStrictEqual([row]);
+    await arrive(db, 'approval', ONE, { keyed: true, halted: false }, NOW + 1);
+    await reserve(ONE.discordId);
+    expect(await reserved()).toStrictEqual([[row?.id, null]]);
+  });
+
+  test('消し始めた席の `discord_id`：Discord の番号には、ならない（numberIn は、null）', async () => {
+    await seat();
+    await db.prepare(`UPDATE accounts SET discord_id = ${leftSeat('id')}`).run();
+    const [row] = await accounts();
+    expect(row?.discord_id).toBe(`seat:${SEAT}`);
+    expect(numberIn(row?.discord_id ?? '')).toBeNull();
+    expect(numberIn(ONE.discordId)).toBe(ONE.discordId);
+    expect(await accountOf(db, ONE.discordId)).toBeNull();
   });
 });

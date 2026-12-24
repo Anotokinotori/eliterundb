@@ -258,6 +258,7 @@ const RECORD_FILES = [
   // 管理者の道（承認・そのほかの操作・見る）。
   'records/approve.ts',
   'records/moderate.ts',
+  'records/place.ts',
   'records/review.ts',
   'records/runners.ts',
   // 本人の道。

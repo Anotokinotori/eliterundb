@@ -7,8 +7,9 @@ import { checkedAdmin } from '../login/fake-admin.ts';
 import { startSession } from '../login/session.ts';
 import { takeBackup } from '../recovery/backups.ts';
 import { setDailyLimit } from '../records/daily.ts';
-import { approve, contentLike, nameLike, runnerPerson, sent } from '../records/fake-records.ts';
+import { approve, bareLike, contentLike, nameLike, runnerPerson, sent } from '../records/fake-records.ts';
 import { amendRequest, declineRequest, eraseRecord, fixRecord, hideRecord, showRecord } from '../records/moderate.ts';
+import { eraseSeat, placeRecord } from '../records/place.ts';
 import { hideRecordsOf, renameRunner } from '../records/runners.ts';
 import type { CutBindings } from '../recovery/cuts.ts';
 import { reapplyCuts } from '../recovery/reapply.ts';
@@ -52,8 +53,8 @@ beforeEach(async () => {
   await db.prepare(`DELETE FROM admin_log`).run();
 });
 
-test('履歴に残す操作の名前は、33（足したら、ここで見える。前からある名前は、変えない）', () => {
-  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds', 'record-approve', 'record-decline', 'record-amend', 'record-fix', 'record-hide', 'record-show', 'record-erase', 'runner-hide', 'runner-rename', 'post-limit-on', 'post-limit-off']);
+test('履歴に残す操作の名前は、35（足したら、ここで見える。前からある名前は、変えない）', () => {
+  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds', 'record-approve', 'record-decline', 'record-amend', 'record-fix', 'record-hide', 'record-show', 'record-erase', 'runner-hide', 'runner-rename', 'post-limit-on', 'post-limit-off', 'record-place', 'seat-erase']);
 });
 
 describe('入室の操作（DK-0073）が、履歴に入れる行', () => {
@@ -179,10 +180,19 @@ describe('履歴を読む（listLog）', () => {
     await setDailyLimit(db, BY, true, NOW + 33);
     await setDailyLimit(db, BY, false, NOW + 34);
     await eraseRecord(CUTS, db, BY, id, NOW + 35);
+    // 代わりに置いた記録と、消した席（DK-0150・DK-0151）。相手は、出した人と、記録の番号・席のアカウント。
+    const seat = '800000000000000004';
+    await db.prepare(`INSERT INTO invitations (discord_id, invited_at) VALUES (?, ?)`).bind(seat, NOW).run();
+    const done = await placeRecord(db, BY, { discordId: seat, name: nameLike('Seat'), content: bareLike().content }, NOW + 36);
+    if (!('placed' in done)) throw new Error(done.refused);
+    await db.prepare(`DELETE FROM records`).run();
+    expect(await eraseSeat(CUTS, db, BY, done.placed.accountId, NOW + 37)).toStrictEqual({ erased: true });
     const listed = await listLog(db, BY);
-    expect(listed.total).toBe(33);
+    expect(listed.total).toBe(35);
     expect(listed.entries.map((entry) => entry.id)).toStrictEqual(listed.entries.map((entry) => entry.id).sort((a, b) => b - a));
     expect(listed.entries.map(({ id: _id, ...rest }) => rest)).toStrictEqual([
+      { at: NOW + 37, actor: 'acc-admin', action: 'seat-erase', accountId: done.placed.accountId, discordId: null, endsAt: null, subject: null },
+      { at: NOW + 36, actor: 'acc-admin', action: 'record-place', accountId: done.placed.accountId, discordId: null, endsAt: null, subject: `record:${done.placed.id}` },
       { at: NOW + 35, actor: 'acc-admin', action: 'record-erase', accountId: 'acc-runner', discordId: null, endsAt: null, subject: `record:${id}` },
       ...['post-limit-off', 'post-limit-on'].map((action, i) => ({ at: NOW + 34 - i, actor: 'acc-admin', action, accountId: null, discordId: null, endsAt: null, subject: null })),
       ...['runner-rename', 'runner-hide'].map((action, i) => ({ at: NOW + 32 - i, actor: 'acc-admin', action, accountId: 'acc-runner', discordId: null, endsAt: null, subject: `runner:${who}` })),

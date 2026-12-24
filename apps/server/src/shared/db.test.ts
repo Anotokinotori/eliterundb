@@ -789,6 +789,7 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       `ALTER TABLE runners ADD COLUMN named INTEGER`,
       `CREATE INDEX runners_renamed ON runners (renamed_at) WHERE renamed_at IS NOT NULL`,
     ],
+    [`ALTER TABLE accounts ADD COLUMN reserved_at INTEGER`],
   ];
 
   test('済んだ直しは、書き換えない（一覧が、写しと、同じ）', () => {

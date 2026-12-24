@@ -1,6 +1,9 @@
 // アカウントを引く・作る（DK-0071）。Discord で本人を確かめた人が、戻ってきたときに、呼ぶ。
 //
-// - アカウントを作る所は、`createAccount` の1つだけ（アカウントを作る前の確かめは、ここに足す）。
+// - ログインした人のアカウントを作る所は、`createAccount` の1つだけ（アカウントを作る前の確かめは、ここに足す）。ほかに行ができるのは、
+//   記録を置くために管理者が作る席（`reserving`。DK-0150）と、前の時点に戻したあとの足し直し（recovery/reapply.ts）。
+// - 席だけの行（`seatOnly`）は、アカウントが無いのと、同じに扱う。はじめてのログイン（`createAccount`）で、その行が、本人のアカウントになる
+//   （番号・走者・置いてある記録は、そのまま）。
 // - 関所があるあいだ（`approval`・`token`）は、入口の鍵を出した人にしか、アカウントを作らない（鍵を出していない、
 //   初めての人では、アカウントも、申請も、ログインも、作らない。SEC-DEC-0018 の1）。前からアカウントのある人は、鍵が無くても、ログインできる
 //   （鍵を取り替えても、入れる。DK-0070）。
@@ -18,7 +21,7 @@
 // - 退会の予約がある人（DK-0082）は、予約の無い人と、同じに扱う（ログインし直して、取り消せるように）。鍵を出して入り直した
 //   申請は、期限が来れば、アカウントと一緒に消える。消えたあとは、アカウントの無い人（初めての人と、同じ）。
 import type { EntranceMode } from '@eliterundb/api-contract';
-import type { SharedDb } from '../shared/db.ts';
+import type { SharedDb, SharedStatement } from '../shared/db.ts';
 import type { DiscordPerson } from './discord.ts';
 
 /**
@@ -28,7 +31,7 @@ import type { DiscordPerson } from './discord.ts';
 export type Arrival = 'sign-in' | 're-apply' | 'create' | 'key-needed' | 'maintenance' | 'suspended';
 
 /**
- * 戻ってきた人を、どうするかを決める。`exists`：その Discord の番号のアカウントが、あるか。`keyed`：入口の鍵を出したか。
+ * 戻ってきた人を、どうするかを決める。`exists`：その Discord の番号のアカウントが、あるか（席だけの行は、無いものとする）。`keyed`：入口の鍵を出したか。
  * `halted`：サイトを止めているか（管理者では、いつも false。上の説明）。`suspended`：その人が、利用を止められているか（DK-0074）。
  *
  * | アカウント | サイトを止めている | 止められている | 関所の形 | 鍵 | すること |
@@ -48,26 +51,50 @@ export function arrivalOf(mode: EntranceMode, at: { readonly exists: boolean; re
   return mode === 'open' || at.keyed ? 'create' : 'key-needed';
 }
 
-const FIND = `SELECT id FROM accounts WHERE discord_id = ?`;
+/**
+ * 席だけの行か（アカウントの行 `a` の、SQL の式）：管理者が、記録を置くために作って、本人は、まだログインしていない。前の時点に戻したあとは、
+ * `reserved_at` があっても、申請・入室の許可・退会の予約のどれかがある行ができる（ログインしたことのある人なので、席だけではない）。
+ * 席だけかを見る所は、どこも、この式を使う。
+ */
+export const seatOnly = (a: string): string =>
+  `(${a}.reserved_at IS NOT NULL AND ${a}.admitted_at IS NULL AND NOT EXISTS (SELECT 1 FROM applications AS p WHERE p.account_id = ${a}.id) AND NOT EXISTS (SELECT 1 FROM withdrawals AS w WHERE w.account_id = ${a}.id))`;
+
+const LEFT = 'seat:';
+/** 消し始めた席の `discord_id` に置く値（SQL の式。`id` は、アカウントの番号）。Discord の番号には、ならない：もとの番号は、すぐに、また使える。 */
+export const leftSeat = (id: string): string => `'${LEFT}' || ${id}`;
+/** アカウントの行の `discord_id` から、Discord の番号を読む。消し始めた席なら、null。 */
+export const numberIn = (discordId: string): string | null => (discordId.startsWith(LEFT) ? null : discordId);
+
+const FIND = `SELECT a.id FROM accounts AS a WHERE a.discord_id = ? AND NOT ${seatOnly('a')}`;
 /** その Discord の番号（`id`）に、今（`now`）、効いている止め（期限が無いか、過ぎていない）が、無い、という条件（DK-0074）。 */
-const notSuspended = (id: string, now: string) => `NOT EXISTS (SELECT 1 FROM suspensions AS u WHERE u.discord_id = ${id} AND (u.ends_at IS NULL OR u.ends_at > ${now}))`;
-// その人のアカウントの番号（無ければ、NULL）と、止められていないかを、1回で読む。
-const STANDING = `SELECT (SELECT id FROM accounts WHERE discord_id = ?1) AS id, ${notSuspended('?1', '?2')} AS clear`;
+export const notSuspended = (id: string, now: string) => `NOT EXISTS (SELECT 1 FROM suspensions AS u WHERE u.discord_id = ${id} AND (u.ends_at IS NULL OR u.ends_at > ${now}))`;
+// その人のアカウントの番号（無いか、席だけなら、NULL）と、止められていないかを、1回で読む。
+const STANDING = `SELECT (SELECT a.id FROM accounts AS a WHERE a.discord_id = ?1 AND NOT ${seatOnly('a')}) AS id, ${notSuspended('?1', '?2')} AS clear`;
 // 同じ人の戻りが、2つ、同時に来ても、アカウントは、1つ（あとから来たほうは、何も入れない）。止められている人には、入らない。
 const CREATE = `INSERT INTO accounts (id, discord_id, created_at, admitted_at) SELECT ?1, ?2, ?3, ?4 WHERE ${notSuspended('?2', '?3')} ON CONFLICT (discord_id) DO NOTHING`;
-// 申請は、この呼び出しが、アカウントを作れたときだけ、入る（番号が、この呼び出しのもの）。
-const APPLY = `INSERT INTO applications (account_id, discord_name, applied_at) SELECT id, ?, ? FROM accounts WHERE id = ?`;
+// 申請は、この呼び出しが、アカウントを作れた（番号が、この呼び出しのもの）か、席だけの行があるときだけ、入る。
+const APPLY = `INSERT INTO applications (account_id, discord_name, applied_at) SELECT a.id, ?1, ?2 FROM accounts AS a WHERE a.discord_id = ?3 AND (a.id = ?4 OR ${seatOnly('a')}) AND ${notSuspended('a.discord_id', '?2')}`;
+// 席を、本人のアカウントにする。`approval` では、上の文が、申請を入れたとき（もう、席だけではない）。ほかの形では、席だけの行を、そのまま。
+const SETTLE_APPLIED = `UPDATE accounts SET reserved_at = NULL WHERE discord_id = ?1 AND reserved_at IS NOT NULL AND EXISTS (SELECT 1 FROM applications AS p WHERE p.account_id = accounts.id)`;
+const SETTLE = `UPDATE accounts SET reserved_at = NULL, admitted_at = ?3 WHERE discord_id = ?1 AND ${seatOnly('accounts')} AND ${notSuspended('?1', '?2')}`;
 // 申請を、入れ直す。入るのは、入室の欄が無く、申請も無いときだけ（前の申請があれば、そのまま。時刻も、ユーザー名も、変えない）。
 // 止められている人には、入らない（見てから入れるまでのあいだに、止められた人にも）。
 const REAPPLY = `INSERT INTO applications (account_id, discord_name, applied_at) SELECT a.id, ?1, ?2 FROM accounts AS a WHERE a.id = ?3 AND a.admitted_at IS NULL AND ${notSuspended('a.discord_id', '?2')} ON CONFLICT (account_id) DO NOTHING`;
 
-/** その Discord の番号の、アカウントの番号。無ければ、null。 */
+// 席を作る。控え（`invitations`）にある番号で、止められていず、アカウントの行が無いときだけ。
+const RESERVE = `INSERT INTO accounts (id, discord_id, created_at, admitted_at, reserved_at) SELECT ?1, ?2, ?3, NULL, ?3 WHERE EXISTS (SELECT 1 FROM invitations AS i WHERE i.discord_id = ?2) AND ${notSuspended('?2', '?3')} ON CONFLICT (discord_id) DO NOTHING`;
+/** 席を作る文（records/place.ts が、記録を置くのと、同じ取引で送る）。 */
+export const reserving = (db: SharedDb, discordId: string, now: number): SharedStatement => db.prepare(RESERVE).bind(crypto.randomUUID(), discordId, now);
+
+/** その Discord の番号の、アカウントの番号。無いか、席だけなら、null。 */
 export async function accountOf(db: SharedDb, discordId: string): Promise<string | null> {
   return (await db.prepare(FIND).bind(discordId).first<{ id: string }>())?.id ?? null;
 }
 
 /**
  * アカウントを作る。返すのは、その Discord の番号の、アカウントの番号（同時に来た、もう片方が、先に作っていれば、そちらの番号）。
+ * - 席だけの行があれば（見てから作るまでに、できたときも）、新しく作らずに、その行を、本人のアカウントにする。付けるもの（入室の欄・申請）は、
+ *   作るときと、同じ。
  * - 番号は、でたらめな値（UUID）。Discord の番号から、作らない。
  * - 関所があるあいだに、鍵を出していなければ、投げる（呼ぶ側が、`arrivalOf` で、先に見る）。
  * - 入室の欄を付けるのは、`token` の形だけ。`approval` の形では、同じ取引で、申請を作る。
@@ -78,8 +105,9 @@ export async function createAccount(db: SharedDb, mode: EntranceMode, person: Di
   if (mode !== 'open' && !keyed) throw new Error('the gate key was not presented');
   const id = crypto.randomUUID();
   const statements = [db.prepare(CREATE).bind(id, person.discordId, now, mode === 'token' ? now : null)];
-  // 申請は、上の文が、アカウントを作れたときだけ、入る（止められている人には、アカウントが無いので、入らない）。
-  if (mode === 'approval') statements.push(db.prepare(APPLY).bind(person.name, now, id));
+  // 止められている人には、アカウントができず、席も、席だけのまま（どの文にも、条件がある）。
+  if (mode === 'approval') statements.push(db.prepare(APPLY).bind(person.name, now, person.discordId, id), db.prepare(SETTLE_APPLIED).bind(person.discordId));
+  else statements.push(db.prepare(SETTLE).bind(person.discordId, now, mode === 'token' ? now : null));
   await db.batch(statements);
   const made = await accountOf(db, person.discordId);
   if (made === null) throw new Error('the account was not created');
@@ -87,7 +115,7 @@ export async function createAccount(db: SharedDb, mode: EntranceMode, person: Di
 }
 
 /**
- * 戻ってきた人の、アカウントの番号（無ければ、作る）。作らないときは、その訳（`key-needed`・`maintenance`・`suspended`）。
+ * 戻ってきた人の、アカウントの番号（無いか、席だけなら、作る）。作らないときは、その訳（`key-needed`・`maintenance`・`suspended`）。
  */
 export async function arrive(
   db: SharedDb,

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { SharedCopy } from './backup-format.ts';
-import { differencesOf, peopleOf, WHO_MAX } from './compare.ts';
+import { differencesOf, peopleOf, settledIn, WHO_MAX } from './compare.ts';
 
 // 共有のデータの、2つの時点の姿を比べる（DK-0092）。姿は、じかに作る（共有のデータは、使わない）。
 
@@ -22,7 +22,7 @@ describe('足し直す人（peopleOf）', () => {
       }),
       AFTER,
     );
-    const person = (id: string, createdAt: number, name: string | null, appliedAt: number, admitted: boolean) => ({ id, discordId: `d-${id}`, createdAt, name, appliedAt, admitted });
+    const person = (id: string, createdAt: number, name: string | null, appliedAt: number, admitted: boolean) => ({ id, discordId: `d-${id}`, createdAt, reservedAt: null, name, appliedAt, admitted });
     expect(people).toStrictEqual([
       person('new', AFTER + 1, null, AFTER + 1, false),
       person('new-in', AFTER + 1, '', AFTER + 2, true),
@@ -33,6 +33,14 @@ describe('足し直す人（peopleOf）', () => {
     ]);
   });
 
+  test('席だけの人は、席を作った時刻も（前の版の写しには、列が無い）。もう席でない人は、全員、選ぶ（settledIn）', () => {
+    const reserved = (id: string, at: number | null) => ({ ...account(id, AFTER + 1), reserved_at: at });
+    const taken = copy({ accounts: [reserved('seat', AFTER + 1), reserved('came', null), account('old', 1, 2)] });
+    expect(peopleOf(taken, AFTER).map((one) => [one.id, one.reservedAt, one.name])).toStrictEqual([['seat', AFTER + 1, null], ['came', null, null]]);
+    expect(settledIn(taken)).toStrictEqual(['came', 'old']);
+    expect(settledIn(copy({}))).toStrictEqual([]);
+  });
+
   test('表が無い写し（前の版）でも、落ちない', () => {
     expect(peopleOf(copy({}), 0)).toStrictEqual([]);
     expect(peopleOf(copy({ accounts: [account('a', AFTER + 1)] }), AFTER)).toHaveLength(1);
@@ -40,6 +48,10 @@ describe('足し直す人（peopleOf）', () => {
 });
 
 describe('違いの一覧（differencesOf）', () => {
+  test('消し始めた席（DK-0150）は、Discord の番号が、空で出る', () => {
+    const left = { ...account('left', 1), discord_id: 'seat:left', reserved_at: 1 };
+    expect(differencesOf(copy({ accounts: [left] }), copy({}), { takenAt: 1, at: 2 }).accounts.gone).toStrictEqual([expect.objectContaining({ accountId: 'left', discordId: null })]);
+  });
   const none = { gone: [], goneTotal: 0, back: [], backTotal: 0 };
   const SAME = { accounts: none, members: none, applications: none, invitations: none, suspensions: none, withdrawals: none, records: none, hidden: none, logGone: 0 };
   const NOW = { takenAt: AFTER, at: AFTER };

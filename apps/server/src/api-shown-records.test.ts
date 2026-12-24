@@ -52,7 +52,7 @@ beforeEach(async () => {
   await forgetRecords(db);
   me = await runnerPerson(db, 'acc-1', '1', 'Aki');
   await personOf(db, 'acc-2', '2');
-  await db.prepare(`INSERT INTO accounts VALUES ('acc-3', '3', 1, NULL)`).run();
+  await db.prepare(`INSERT INTO accounts (id, discord_id, created_at) VALUES ('acc-3', '3', 1)`).run();
   [tokens.me, tokens.other, tokens.pending] = [await startSession(db, 'acc-1', EPOCH, Date.now()), await startSession(db, 'acc-2', EPOCH, Date.now()), await startSession(db, 'acc-3', EPOCH, Date.now())];
 });
 afterEach(() => {

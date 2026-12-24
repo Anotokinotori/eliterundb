@@ -354,5 +354,5 @@ test('画面の窓口に見える型：予約を置くと、選んだ時刻と�
   const client = hc<typeof api>(HERE);
   expectTypeOf<InferResponseType<typeof client.api.withdrawal.request.$post>>().toEqualTypeOf<{ withdrawing: { readonly requestedAt: number; readonly dueAt: number } }>();
   expectTypeOf<InferResponseType<typeof client.api.withdrawal.cancel.$post>>().toEqualTypeOf<{ cancelled: boolean }>();
-  expectTypeOf<InferResponseType<typeof client.api.admin.withdrawals.$get>['withdrawals'][number]>().toEqualTypeOf<{ readonly accountId: string; readonly discordId: string; readonly requestedAt: number; readonly dueAt: number; readonly erasing: boolean }>();
+  expectTypeOf<InferResponseType<typeof client.api.admin.withdrawals.$get>['withdrawals'][number]>().toEqualTypeOf<{ readonly accountId: string; readonly discordId: string | null; readonly requestedAt: number; readonly dueAt: number; readonly erasing: boolean }>();
 });

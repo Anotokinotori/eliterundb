@@ -16,7 +16,7 @@ import { MIGRATIONS, shared } from '../shared/db.ts';
 import { migrate } from '../user/schema.ts';
 import { misfitOf, pack, type PackedCopy, type PackedTable, readShared, type SharedCopy, unpack } from './backup-format.ts';
 import { type Backup, BACKUP_EVERY_MS, BACKUP_KEEP_MS, BACKUP_READ_WAIT_MS, BACKUP_USABLE_MS, BACKUPS_BY_HAND, type Compared, type ReapplyOrder, type RestoreOrder, type Restored, type Taken, within } from './backups.ts';
-import { differencesOf, peopleOf } from './compare.ts';
+import { differencesOf, peopleOf, settledIn } from './compare.ts';
 import { type Restore, seenOf } from './cuts.ts';
 import { isDiscarded, readPulse, standingOf } from './pulse.ts';
 import { type Applied, type Before, reapplyOnto } from './reapply.ts';
@@ -199,7 +199,7 @@ export class BackupStore extends DurableObject<Cloudflare.Env> {
    */
   #before({ row, copy }: Found, after: number, { cuts, openAt }: Pick<ReapplyOrder, 'cuts' | 'openAt'>): Before {
     const last = row.by_hand === 1 && openAt !== null && row.taken_at > openAt;
-    return { people: peopleOf(copy, after), records: recordsBefore(copy, { after, last, cuts }) };
+    return { people: peopleOf(copy, after), settled: settledIn(copy), records: recordsBefore(copy, { after, last, cuts }) };
   }
 
   #due(now: number): boolean {

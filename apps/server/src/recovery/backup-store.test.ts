@@ -225,7 +225,7 @@ describe('取る・消す', () => {
   });
 
   test('中身が空になったあとの写しも、前の写しを、押し出さない。行の数で、減ったと分かる', async () => {
-    await db.prepare(`INSERT INTO accounts VALUES ('a', '1', 1, 1), ('b', '2', 1, 1)`).run();
+    await db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES ('a', '1', 1, 1), ('b', '2', 1, 1)`).run();
     await visit(NOW);
     await db.prepare(`DELETE FROM accounts`).run();
     for (let week = 1; week < 5; week++) await visit(NOW + week * BACKUP_EVERY_MS);
@@ -321,7 +321,7 @@ describe('止める切り替え（DK-0065）', () => {
 
 describe('一覧', () => {
   test('時刻・表の版・表ごとの行の数・そろっているか・使えるか。中身は、入らない', async () => {
-    await db.prepare(`INSERT INTO accounts VALUES (?, '1', 1, 1)`).bind(SECRET).run();
+    await db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES (?, '1', 1, 1)`).bind(SECRET).run();
     await visit(NOW);
     const seen = await list(NOW);
     expect(seen).toStrictEqual({
