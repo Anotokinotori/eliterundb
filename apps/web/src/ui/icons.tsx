@@ -5,7 +5,35 @@
 // - 絵は、いつも読み上げない（aria-hidden）。名前は、アイコンだけのボタン（IconButton）か、隣の文が持つ。
 // - Lucide に無い絵は、own() で、同じ 24×24 の線画として書く。ゲームの物の絵は、アイコンではなく素材（BS07）。
 import type { ReactNode } from 'react';
-import { Ban, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, ImageOff, type LucideIcon, Pause, Pencil, Play, Plus, Search, Settings, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  Backpack,
+  Ban,
+  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  ImageOff,
+  LogOut,
+  type LucideIcon,
+  Map as MapFold,
+  Menu,
+  Monitor,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  Podium,
+  RefreshCcwDot,
+  Search,
+  Settings,
+  Sparkle,
+  Timer,
+  UserRound,
+  X,
+} from 'lucide-react';
 
 /** s：小さな字の横（16）・m：ボタンの中（20）・l：大きなボタンや、アイコンが主役の所（24）。 */
 type IconSize = 's' | 'm' | 'l';
@@ -22,15 +50,27 @@ function icon(Of: LucideIcon): Icon {
 
 export const AddIcon = /* @__PURE__ */ icon(Plus);
 export const AlertIcon = /* @__PURE__ */ icon(CircleAlert);
+export const AppIcon = /* @__PURE__ */ icon(Monitor); // PCのアプリ
 export const BackIcon = /* @__PURE__ */ icon(ChevronLeft);
+export const BagIcon = /* @__PURE__ */ icon(Backpack);
+export const CharacterIcon = /* @__PURE__ */ icon(UserRound);
 export const CheckIcon = /* @__PURE__ */ icon(Check);
 export const CloseIcon = /* @__PURE__ */ icon(X);
 export const EditIcon = /* @__PURE__ */ icon(Pencil);
 export const ExcludeIcon = /* @__PURE__ */ icon(Ban);
 export const ForwardIcon = /* @__PURE__ */ icon(ChevronRight);
+export const GuideIcon = /* @__PURE__ */ icon(BookOpen);
+export const HuntIcon = /* @__PURE__ */ icon(Timer); // 自分の狩り
+export const MenuIcon = /* @__PURE__ */ icon(Menu);
 export const NoImageIcon = /* @__PURE__ */ icon(ImageOff);
 export const OpenBelowIcon = /* @__PURE__ */ icon(ChevronDown);
 export const PauseIcon = /* @__PURE__ */ icon(Pause);
 export const PlayIcon = /* @__PURE__ */ icon(Play);
+export const RecordsIcon = /* @__PURE__ */ icon(Podium); // 公開記録（サイトのホーム）
+export const ReturnIcon = /* @__PURE__ */ icon(ArrowLeft); // 直前までいた所へ戻る（BackIcon は、並びの前へ）
+export const RouteIcon = /* @__PURE__ */ icon(MapFold);
 export const SearchIcon = /* @__PURE__ */ icon(Search);
 export const SettingsIcon = /* @__PURE__ */ icon(Settings);
+export const SignOutIcon = /* @__PURE__ */ icon(LogOut);
+export const TsurumiIcon = /* @__PURE__ */ icon(RefreshCcwDot); // 鶴観調整
+export const WishIcon = /* @__PURE__ */ icon(Sparkle);

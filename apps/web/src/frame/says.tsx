@@ -1,0 +1,117 @@
+// 画面の中身のかわりに、枠が出す物（DK-0140）：待っている・見つからない・届かない・描けない・止めている・端末のデータを消した。
+import { addressOf } from '@eliterundb/domain';
+import { Component, type ReactNode, useEffect, useRef, useState } from 'react';
+import { Link } from '../navigation/link.tsx';
+import { Unreached } from '../navigation/site.tsx';
+import { Button, buttonClass } from '../ui/button.tsx';
+import { useHandOff } from '../ui/hand-off.ts';
+import { announce } from '../ui/notice-list.ts';
+import { WORDS } from '../ui/words.ts';
+import styles from './says.module.css';
+
+/** 画面が届くのを、待っている。すぐ届くことが多いので、少したってから見える。 */
+export function Waiting() {
+  return (
+    <div role="status" className={styles.waiting}>
+      <span className="sr-only">{WORDS.loading}</span>
+    </div>
+  );
+}
+
+type SaysProps = { title: string; children?: ReactNode; acts?: ReactNode };
+function Says({ title, children, acts }: SaysProps) {
+  const self = useRef<HTMLDivElement>(null);
+  useHandOff(self, 'main');
+  return (
+    <div ref={self} className={styles.says}>
+      <h1 className={styles.title}>{title}</h1>
+      {children ? <div className={styles.more}>{children}</div> : null}
+      {acts ? <div className={styles.acts}>{acts}</div> : null}
+    </div>
+  );
+}
+
+const Home = () => (
+  <Link to={addressOf('home')} className={buttonClass({ tone: 'quiet' })}>
+    ホームへ
+  </Link>
+);
+
+/** 住所の表に無い道。 */
+export function Missing() {
+  return <Says title={MISSING} acts={<Home />} />;
+}
+export const MISSING = 'ページが見つかりません';
+
+/** 画面の束が届かなかった・画面が描けなかった。枠は、そのまま使える。 */
+export function Failed({ error, again }: { error: unknown; again: () => Promise<void> }) {
+  const [trying, setTrying] = useState(false);
+  const far = error instanceof Unreached;
+  const title = far ? '読み込めませんでした' : '表示できませんでした';
+  useEffect(() => {
+    announce(title);
+  }, [title]);
+  return (
+    <Says
+      title={title}
+      acts={
+        <>
+          <Button
+            pending={trying}
+            onClick={() => {
+              setTrying(true);
+              void again().finally(() => setTrying(false));
+            }}
+          >
+            もう一度
+          </Button>
+          <Home />
+        </>
+      }
+    >
+      <p>{far ? '電波の届く所で、もう一度、押してください。' : 'ほかの画面は、そのまま使えます。'}</p>
+    </Says>
+  );
+}
+
+/** サイトの全部を止めている（MOD-DEC-0014）。戻る時刻は、約束しない。 */
+export function Halted() {
+  return (
+    <Says title={HALTED}>
+      <p>しばらくお待ちください。この端末に保存したデータは、そのまま残っています。</p>
+    </Says>
+  );
+}
+export const HALTED = 'メンテナンス中です';
+
+/** この端末のデータを、消したあと（DK-0061）。読み込み直すまで、このタブでは、何も保存できない。 */
+export function Erased() {
+  return (
+    <Says title={ERASED} acts={<Button onClick={() => location.reload()}>読み込み直す</Button>}>
+      <p>続けて使うには、読み込み直してください。</p>
+    </Says>
+  );
+}
+export const ERASED = 'この端末のデータを消しました';
+
+/** 枠ごと描けなかったとき。ほかの部品を使わない（それが壊れているのかもしれない）。 */
+export class LastResort extends Component<{ children: ReactNode }, { fell: boolean }> {
+  override state = { fell: false };
+  static getDerivedStateFromError() {
+    return { fell: true };
+  }
+  override render() {
+    if (!this.state.fell) return this.props.children;
+    return (
+      <main className={styles.bare}>
+        <h1 className={styles.title}>表示できませんでした</h1>
+        <p className={styles.acts}>
+          {/* 規格外：ページごと読み込み直す（移る仕組みも、壊れているかもしれない） */}
+          <a href="/" className={buttonClass()}>
+            読み込み直す
+          </a>
+        </p>
+      </main>
+    );
+  }
+}

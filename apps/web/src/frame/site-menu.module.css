@@ -1,0 +1,122 @@
+/* 総合メニューの中（UI-DEC-0076・0121）。面は、ui/side-panel。 */
+@layer components {
+  .account {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 14px;
+    min-height: 74px;
+    padding-block: 6px 16px;
+    border-bottom: 1px solid color-mix(in srgb, var(--color-on-ink) 16%, transparent);
+    font-weight: var(--font-weight-bold);
+  }
+  .mine {
+    display: inline-flex;
+    flex: 1;
+    align-items: center;
+    gap: 10px;
+    min-height: var(--spacing-control-l);
+    margin-inline: -10px;
+    padding-inline: 10px;
+    border-radius: var(--radius-part);
+    font-size: var(--text-lead);
+  }
+
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    padding-block: 20px;
+  }
+  .tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 86px;
+    padding: 12px 2px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-plate);
+    background-color: color-mix(in srgb, var(--color-on-ink) 10%, transparent);
+    font-size: var(--text-note);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+    text-align: center;
+    word-break: auto-phrase;
+    transition-property: background-color, scale;
+    transition-duration: var(--transition-duration-press);
+    transition-timing-function: var(--ease-settle);
+  }
+  .tile:active {
+    scale: var(--press-scale);
+  }
+  /* いまいる所。 */
+  .tile[aria-current] {
+    border-color: var(--color-on-ink);
+  }
+
+  .more {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 10px;
+    padding-block: 10px;
+    border-top: 1px solid color-mix(in srgb, var(--color-on-ink) 16%, transparent);
+  }
+  /* 字の左の端を、上の入口とそろえる（面は、そのぶん、外へ出る）。 */
+  .item,
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    min-height: 40px;
+    margin-inline-start: -10px;
+    padding: 4px 10px;
+    border-radius: var(--radius-part);
+    color: var(--color-on-ink-soft);
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+  }
+  :is(.item, .row, .mine)[aria-current] {
+    color: var(--color-on-ink);
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 6px;
+  }
+  .rows {
+    display: grid;
+    padding-block: 10px;
+    border-top: 1px solid color-mix(in srgb, var(--color-on-ink) 16%, transparent);
+  }
+  .row {
+    min-height: var(--spacing-control);
+    margin-inline-end: -10px;
+    border: 0;
+  }
+
+  @media (hover: hover) {
+    .tile:hover {
+      background-color: color-mix(in srgb, var(--color-on-ink) 20%, transparent);
+    }
+    :is(.item, .row, .mine):hover {
+      background-color: color-mix(in srgb, var(--color-on-ink) 10%, transparent);
+      color: var(--color-on-ink);
+    }
+  }
+  @media (pointer: coarse) {
+    .item {
+      min-height: var(--spacing-control);
+    }
+  }
+  /* 透けた枠線が、どれも見えるようになるので、いまの所は、面で見分ける。 */
+  @media (forced-colors: active) {
+    .tile[aria-current] {
+      border-color: Highlight;
+      background-color: Highlight;
+      color: HighlightText;
+      forced-color-adjust: none;
+    }
+  }
+}

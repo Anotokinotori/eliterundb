@@ -1,0 +1,830 @@
+// 枠と移動（src/frame/・src/navigation/・src/app/）の、本物のブラウザでの確かめ（DK-0089・DK-0137〜）。look.mjs が、ほかの確かめと一緒に走らせる。
+//
+// 組み立てるのは sample/frame/（枠と入口の組み立ては本物、中身と API の答えは作り物）。サイトと同じく、どの道でも、同じ HTML を返す。
+import { join } from 'node:path';
+import tailwindcss from '@tailwindcss/vite';
+import react from '@vitejs/plugin-react';
+import { build, preview } from 'vite';
+import { fonts } from './fonts.ts';
+
+const PORT = 4291;
+export const FRAME = `http://localhost:${PORT}`;
+
+/** 組み立てて、配る。 */
+export async function serveFrame({ web, out, headers }) {
+  const outDir = join(out, 'frame');
+  await build({
+    root: join(web, 'sample/frame'),
+    configFile: false,
+    logLevel: 'warn',
+    publicDir: false,
+    plugins: [react(), tailwindcss(), fonts()],
+    build: { outDir, emptyOutDir: true, assetsInlineLimit: 0 },
+  });
+  return preview({ root: web, configFile: false, appType: 'spa', logLevel: 'warn', build: { outDir }, preview: { port: PORT, strictPort: true, headers } });
+}
+
+const json = (status, body, headers = {}) => ({ status, contentType: 'application/json', headers, body: JSON.stringify(body) });
+export const NOBODY = json(401, { error: 'signed-out' });
+export const SOMEONE = json(200, { id: 'a1', admitted: true, suspended: false, withdrawing: null });
+export const healthy = (halt = {}) => json(200, { status: 'ok', commit: null, login: true, halt: { all: false, site: false, later: false, features: [], readable: true, ...halt } });
+
+/** 作り物の API。返すもの：答えを差し替える入れ物（`api.session = SOMEONE` のように、途中でも替えられる。`null` なら、届かない）。 */
+async function fakeApi(context) {
+  const api = { asked: [], health: healthy(), session: NOBODY, 'session/sign-out': json(200, {}), 'login/discord': json(200, { url: 'https://discord.com/oauth2/authorize?x=1', keyed: false }) };
+  await context.route('**/api/**', async (route) => {
+    const name = new URL(route.request().url()).pathname.slice('/api/'.length);
+    api.asked.push(name);
+    const answer = name in api ? api[name] : json(404, { error: 'not-found' });
+    await (answer === null ? route.abort() : route.fulfill(answer)).catch(() => {});
+  });
+  return api;
+}
+
+export function frameChecks({ same, until, still, overflow, shownOf, focusedName, engine, PATIENCE }) {
+  /** タブを開く。look：画面の仕掛け（sample/frame/screens.tsx）。 */
+  async function open(browser, path = '/', { width = 1280, height = 800, look, api: set, before, ...options } = {}) {
+    const context = await browser.newContext({ viewport: { width, height }, locale: 'ja-JP', ...options });
+    const api = Object.assign(await fakeApi(context), set);
+    if (look) await context.addInitScript((given) => { globalThis.look = given; }, look);
+    const page = await context.newPage();
+    page.setDefaultTimeout(PATIENCE);
+    page.api = api;
+    page.troubles = [];
+    // 届かないこと・断られたことは、ブラウザが、いつもコンソールに出す（WebKit は、別の画面へ移って止まった通信も）。
+    const trouble = (text) => { if (!/Failed to load resource|download failed|due to access control checks/.test(text)) page.troubles.push(text); };
+    page.on('pageerror', (e) => trouble(e.message));
+    page.on('console', (m) => { if (m.type() === 'error') trouble(m.text()); });
+    if (before) await before(page, context);
+    await page.goto(`${FRAME}${path}`);
+    return page;
+  }
+  /** いまの、道・題・見えている見出し。3つが食い違わないかを、1度に見る。 */
+  const at = (page) => page.evaluate(() => [location.pathname + location.search, document.title, [...document.querySelectorAll('main h1')].find((el) => el.checkVisibility())?.textContent ?? null]).catch(() => null); // 読み込み直している途中
+  const record = (n) => `/records/r${String(n).padStart(11, '0')}`;
+  const HOME = ['/', 'EliteRunDB', 'ホーム'];
+  const recordAt = (n) => [record(n), `記録 ${n} - 記録の詳細 - EliteRunDB`, `記録 ${n} の詳細`];
+  const y = (page) => page.evaluate(() => Math.round(window.scrollY));
+  const steps = (page) => page.evaluate(() => history.length);
+  const stuck = (page) => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--stuck').trim());
+  /** ヘッダーの、画面の中に見えている高さ。 */
+  const headShown = (page) => page.evaluate(() => { const r = document.querySelector('header').getBoundingClientRect(); return Math.max(0, Math.round(Math.min(r.bottom, innerHeight) - Math.max(r.top, 0))); });
+  const mainFocused = (page) => page.evaluate(() => document.activeElement === document.querySelector('main'));
+  const link = (page, name) => page.getByRole('link', { name, exact: true });
+  const back = (page) => page.getByRole('main').page().locator('a', { hasText: /戻る$/ });
+  const menu = (page) => page.getByRole('button', { name: '総合メニュー' });
+  const sheet = (page) => page.getByRole('dialog', { name: '総合メニュー' });
+  /** 総合メニューが閉じ終わって、借りた部品が焦点を動かし終わるまで待つ（消えた、そのあとに動かす）。 */
+  const closed = async (page) => {
+    await sheet(page).waitFor({ state: 'detached' });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  };
+  const crumbs = (page) => page.getByRole('navigation', { name: '現在地' });
+  const ready = (page) => page.locator('[data-rows]').waitFor();
+  /** 送って、その位置が覚えられるまで待つ（送った知らせは、次のコマに届く）。 */
+  const scrollTo = async (page, top) => {
+    await page.evaluate((to) => window.scrollTo(0, to), top);
+    await until(() => y(page), top);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  };
+  /** ここから後の、ページごとの読み込みの数（住所を書き替えただけのものは、数えない）。 */
+  const loadsOf = (page) => {
+    let count = 0;
+    page.on('request', (request) => { if (request.isNavigationRequest()) count++; });
+    return () => count;
+  };
+  const quiet = (page, what) => same(`${what}：止められた物も、エラーも無い`, page.troubles, []);
+
+  const checks = {
+    async '枠：移る・戻る・進む・読み込み直す'(browser) {
+      for (const width of [1280, 390]) {
+        const page = await open(browser, '/', { width, height: 800 });
+        await ready(page);
+        same(`${width}：はじめの画面`, await until(() => at(page), HOME), HOME);
+        same(`${width}：開いただけでは、焦点を動かさない`, await page.evaluate(() => document.activeElement === document.body));
+        await scrollTo(page, 1500);
+        await link(page, '記録 45').click();
+        same(`${width}：移ると、道・題・中身が一緒に替わる`, await until(() => at(page), recordAt(45)), recordAt(45));
+        same(`${width}：移った先は、いちばん上から`, await y(page), 0);
+        same(`${width}：焦点は、中身の面`, await mainFocused(page));
+        same(`${width}：中身の面の、読み上げの名前`, await page.locator('main').getAttribute('aria-label'), '記録 45 - 記録の詳細');
+        same(`${width}：パンくずの、いまの所`, await crumbs(page).locator('[aria-current=page]').textContent(), '記録 45');
+
+        await scrollTo(page, 700);
+        await page.goBack();
+        same(`${width}：ブラウザの戻る`, await until(() => at(page), HOME), HOME);
+        same(`${width}：見ていた所に戻る`, await until(() => y(page), 1500), 1500);
+        same(`${width}：押したリンクに、焦点が戻る`, await until(() => focusedName(page), '記録 45'), '記録 45');
+        await page.goForward();
+        same(`${width}：進む`, await until(() => at(page), recordAt(45)), recordAt(45));
+        same(`${width}：進んだ先も、見ていた所`, await until(() => y(page), 700), 700);
+        await page.reload();
+        same(`${width}：読み込み直しても、同じ画面`, await until(() => at(page), recordAt(45)), recordAt(45));
+        same(`${width}：読み込み直しても、見ていた所`, await until(() => y(page), 700), 700);
+
+        const before = await steps(page);
+        await scrollTo(page, 0);
+        await back(page).click();
+        same(`${width}：「← 戻る」は、来た所へ`, await until(() => at(page), HOME), HOME);
+        same(`${width}：「← 戻る」でも、見ていた所`, await until(() => y(page), 1500), 1500);
+        same(`${width}：「← 戻る」は、履歴を足さない`, await steps(page), before);
+        await page.goForward();
+        same(`${width}：「← 戻る」のあとも、進める`, await until(() => at(page), recordAt(45)), recordAt(45));
+        if (engine() !== 'webkit') { // Playwright の WebKit は、よそのサイトとの行き来で、確かめごと落ちる
+          await page.route('https://out.test/**', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset="utf-8">外' }));
+          await scrollTo(page, 900);
+          await page.waitForTimeout(400);
+          await page.evaluate(() => { location.href = 'https://out.test/'; });
+          await page.waitForURL('https://out.test/');
+          await page.goBack();
+          same(`${width}：よそのサイトから戻っても、見ていた所`, [await until(() => at(page), recordAt(45)), await until(() => y(page), 900)], [recordAt(45), 900]);
+        }
+        quiet(page, `移る ${width}`);
+        await page.context().close();
+      }
+    },
+
+    async '枠：直接開く・来た所の名前'(browser) {
+      const page = await open(browser, record(7));
+      await until(() => at(page), recordAt(7));
+      const before = await steps(page);
+      same('直接開いたとき、「← 戻る」に、名前は付かない', (await back(page).textContent()).trim(), '戻る');
+      await back(page).click();
+      same('直接開いたとき、「← 戻る」は、上の階層へ', await until(() => at(page), HOME), HOME);
+      same('そのとき、履歴を足さない（置き換える）', await steps(page), before);
+      await link(page, '記録 3').click();
+      await until(() => at(page), recordAt(3));
+      await link(page, '次の記録').click();
+      same('同じ種類の画面へ移っても、中身も題も替わる', await until(() => at(page), recordAt(4)), recordAt(4));
+      same('番号が別の物なら、画面を作り直す（前の物の途中を、持ち越さない）', await page.locator('[data-first]').textContent(), record(4).split('/').at(-1));
+      await link(page, 'キャラを見る').click();
+      const chars = ['/characters', 'キャラ - EliteRunDB', 'キャラ'];
+      same('ほかの領域へ', await until(() => at(page), chars), chars);
+      same('ほかの領域から来たら、「← 戻る」に、来た所の名前', (await back(page).textContent()).trim(), '記録の詳細へ戻る');
+      await back(page).click();
+      same('来た所へ戻る', await until(() => at(page), recordAt(4)), recordAt(4));
+      await page.getByRole('button', { name: '終わる' }).click();
+      same('リンクでない所からも、移れる', await until(() => at(page), HOME), HOME);
+      quiet(page, '直接開く');
+
+      // 限定公開の鍵は、住所の `#` にある。
+      const keyed = await open(browser, `${record(7)}#k=secret`);
+      await until(() => at(keyed), recordAt(7));
+      await link(keyed, 'キャラを見る').click();
+      await back(keyed).waitFor();
+      await until(() => at(keyed), ['/characters', 'キャラ - EliteRunDB', 'キャラ']);
+      same('来た所の住所に、鍵を残さない', await keyed.evaluate(() => JSON.stringify(history.state).includes('secret') || document.documentElement.outerHTML.includes('secret')), false);
+      await back(keyed).click();
+      await until(() => at(keyed), recordAt(7));
+      await link(keyed, '鍵のある記録').click();
+      await until(() => at(keyed), recordAt(8));
+      await keyed.goBack();
+      await until(() => at(keyed), recordAt(7));
+      same('鍵のある住所へのリンクにも、焦点が戻る', await until(() => focusedName(keyed), '鍵のある記録'), '鍵のある記録');
+      const kept = (page, name) => page.evaluate((key) => [key in sessionStorage, JSON.stringify(sessionStorage).includes('secret')], name);
+      same('押したリンクの覚えに、鍵を残さない', await kept(keyed, 'erd:spots'), [true, false]);
+      // 束が届かずに、読み込み直したとき。
+      const lost = await open(browser, `${record(7)}#k=secret`, { before: (p) => p.route('**/assets/assemble-*.js', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' })) });
+      await lost.getByText('読み込めませんでした').first().waitFor();
+      same('読み込み直した印に、鍵を残さない。住所には、残る', [await lost.evaluate(() => location.hash), ...(await kept(lost, 'erd:reloaded'))], ['#k=secret', true, false]);
+    },
+
+    async '枠：続けて押す'(browser) {
+      const page = await open(browser);
+      await ready(page);
+      await link(page, '記録 1').click();
+      await until(() => at(page), recordAt(1));
+      await link(page, '次の記録').click();
+      await until(() => at(page), recordAt(2));
+      await back(page).evaluate((a) => { a.click(); a.click(); a.click(); });
+      same('「← 戻る」を続けて押しても、1つだけ戻る', await until(() => at(page), recordAt(1)), recordAt(1));
+      await page.waitForTimeout(600);
+      same('そのまま、動かない', await at(page), recordAt(1));
+
+      const before = await steps(page);
+      await link(page, '次の記録').evaluate((a) => { a.click(); a.click(); });
+      await until(() => at(page), recordAt(2));
+      same('同じリンクを2回押しても、履歴は1つ', (await steps(page)) - before, 0); // 進む分（1つ）が、置き換わるので、数は同じ
+      await page.goBack();
+      same('1回で、戻れる', await until(() => at(page), recordAt(1)), recordAt(1));
+
+      await page.evaluate(() => { history.back(); history.forward(); history.back(); });
+      same('戻る・進むを続けても、住所と中身が合う', await until(() => at(page), HOME), HOME);
+
+      // 束を待つ、短いあいだに、別へ移る：見ていない画面は、履歴に残さない。
+      const quick = await open(browser, '/hunt/history');
+      const runs = ['/hunt/history', '狩り履歴 - EliteRunDB', '狩り履歴'];
+      await until(() => at(quick), runs);
+      await quick.route('**/assets/late-*.js', () => {});
+      await quick.evaluate(() => { for (const name of ['バッグ', 'キャラ']) document.querySelector(`header a[aria-label="${name}"]`).click(); });
+      await until(() => at(quick), ['/characters', 'キャラ - EliteRunDB', 'キャラ']);
+      same('待つあいだに、別へ移ったら、「← 戻る」は、見ていた所の名前', (await back(quick).textContent()).trim(), '狩り履歴へ戻る');
+      await back(quick).click();
+      same('そこへ、戻る', await until(() => at(quick), runs), runs);
+      await quick.context().close();
+
+      // 分けた束が遅いあいだに、別へ移る。
+      let let_go;
+      const held = new Promise((r) => { let_go = r; });
+      await page.route('**/assets/late-*.js', async (route) => { await held; await route.continue().catch(() => {}); });
+      await link(page, 'バッグ').click();
+      await until(() => page.evaluate(() => location.pathname), '/bag');
+      same('束を待つあいだ、はじめは、題も中身も、前の画面のまま', (await at(page)).slice(1), HOME.slice(1));
+      const waiting = ['/bag', 'バッグ - EliteRunDB', null];
+      same('長くかかれば、枠と題を先に替えて、待っている印を出す', await until(() => at(page), waiting), waiting);
+      await page.getByRole('main').getByText('読み込み中').waitFor();
+      await link(page, '祈願').click();
+      const wishes = ['/wishes', '祈願 - EliteRunDB', null];
+      same('待たずに、別へ移れる', await until(() => at(page), wishes), wishes);
+      let_go();
+      await page.waitForTimeout(400);
+      same('あとから束が届いても、戻されない', await at(page), wishes);
+      await page.goBack();
+      await page.locator('[data-late]').waitFor();
+      same('束が届いた画面に、戻れる', (await at(page)).slice(0, 2), ['/bag', 'バッグ - EliteRunDB']);
+      quiet(page, '続けて押す');
+    },
+
+    async '枠：中身が遅れて届くとき'(browser) {
+      const page = await open(browser, '/', { look: { slow: 900 } });
+      await ready(page);
+      await scrollTo(page, 1500);
+      await link(page, '記録 45').click();
+      await until(() => at(page), recordAt(45));
+      await page.goBack();
+      await page.getByText('まだ').waitFor();
+      same('届くまでは、焦点を、中身の面に置く', await mainFocused(page));
+      same('届いたら、見ていた所へ', await until(() => y(page), 1500), 1500);
+      same('届いたら、押したリンクへ', await until(() => focusedName(page), '記録 45'), '記録 45');
+      await link(page, '記録 45').click();
+      await until(() => at(page), recordAt(45));
+      await page.goBack();
+      await page.getByText('まだ').waitFor();
+      await page.keyboard.press('Shift');
+      const kept = await y(page);
+      await ready(page);
+      await page.waitForTimeout(200);
+      same('待つあいだに、自分で触ったら、動かさない', [await y(page), kept < 1500], [kept, true]);
+      quiet(page, '遅い中身');
+    },
+
+    async '枠：選んだ物だけが替わる画面'(browser) {
+      const page = await open(browser, '/guide');
+      const named = (item) => [item ? `/guide/${item}` : '/guide', `${item ? 'ガイドの項目' : 'ガイド'} - EliteRunDB`, 'ガイド'];
+      await until(() => at(page), named(null));
+      await page.getByRole('button', { name: '数える 0' }).click();
+      await scrollTo(page, 600);
+      const before = await steps(page);
+      await link(page, 'item-20').click();
+      same('選ぶと、住所と題が替わる', await until(() => at(page), named('item-20')), named('item-20'));
+      same('流した所は、そのまま', await y(page), 600);
+      same('焦点は、押したリンクのまま', await focusedName(page), engine() === 'webkit' ? await focusedName(page) : 'item-20');
+      same('画面は、作り直さない', await page.getByRole('button', { name: '数える 1' }).count(), 1);
+      await link(page, 'item-21').click();
+      await until(() => at(page), named('item-21'));
+      same('別の物に替えるときは、履歴を足さない', (await steps(page)) - before, 1);
+      await page.goBack();
+      same('戻ると、選ぶ前', await until(() => at(page), named(null)), named(null));
+      same('そのときも、流した所は、そのまま', await until(() => y(page), 600), 600);
+      await scrollTo(page, 0);
+      await page.goForward();
+      await until(() => at(page), named('item-21'));
+      same('進むと、選んでいたときに見ていた所', await until(() => y(page), 600), 600);
+      await scrollTo(page, 800);
+      await until(() => headShown(page), 0);
+      await scrollTo(page, 700);
+      await until(() => headShown(page), 56);
+      await link(page, 'item-22').click();
+      await until(() => at(page), named('item-22'));
+      await still(page);
+      same('出ているヘッダーは、別の物を選んでも、隠れない', [await headShown(page), await stuck(page), await y(page)], [56, '56px', 700]);
+      quiet(page, '選んだ物');
+    },
+
+    async '枠：枠の全部のリンク'(browser) {
+      const page = await open(browser, '/', { api: { session: SOMEONE } });
+      await ready(page);
+      const hrefs = (where) => page.locator(where).evaluateAll((all) => all.map((a) => a.getAttribute('href')));
+      await menu(page).click();
+      await sheet(page).waitFor();
+      await sheet(page).getByRole('link', { name: 'アカウント・設定' }).waitFor();
+      const links = new Set(await hrefs('header a, footer a, [role=dialog] a'));
+      await page.keyboard.press('Escape');
+      for (const at of ['/hunt', '/admin/queue', record(1), '/hunt/history']) {
+        await page.goto(FRAME + at);
+        await page.locator('main h1, [role=dialog], main').first().waitFor();
+        await until(() => page.title().then((title) => title !== 'EliteRunDB'), true);
+        for (const href of await hrefs('header a, nav a')) links.add(href);
+        // Ctrl・Shift・中ボタンは、ブラウザに任せる。
+        const taken = await page.evaluate(() => {
+          const wrong = [];
+          for (const a of document.querySelectorAll('a[href^="/"]')) {
+            for (const how of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { button: 1 }]) {
+              const heard = (e) => { if (e.defaultPrevented) wrong.push(a.textContent); e.preventDefault(); };
+              window.addEventListener('click', heard, { once: true });
+              a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...how }));
+              window.removeEventListener('click', heard);
+            }
+          }
+          return wrong;
+        });
+        same(`${at}：別のタブで開く押し方を、横取りしない`, taken, []);
+      }
+      same('枠のリンクの数', links.size >= 24, true);
+      for (const href of links) {
+        await page.goto(FRAME + href);
+        same(`${href}：直接開いても、同じ住所`, await until(() => page.evaluate(() => location.pathname), href), href);
+        const title = await until(() => page.title().then((t) => (href === '/' ? t === 'EliteRunDB' : t.endsWith(' - EliteRunDB') && !/見つかりません|読み込み中/.test(t))), true);
+        same(`${href}：題が付く`, title);
+      }
+      quiet(page, '枠のリンク');
+
+      await page.goto(`${FRAME}/`);
+      await ready(page);
+      const opened = page.context().waitForEvent('page');
+      await link(page, '記録 2').click({ modifiers: ['ControlOrMeta'] });
+      const tab = await opened;
+      same('Ctrl を押しながらで、別のタブに開く', await until(() => at(tab), recordAt(2)), recordAt(2));
+      same('元のタブは、動かない', await at(page), HOME);
+      same('新しいタブの「← 戻る」は、上の階層へ', await back(tab).getAttribute('href'), '/');
+    },
+
+    async '枠：ヘッダーの出入り'(browser) {
+      for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
+        const name = `${size.width}×${size.height}`;
+        const page = await open(browser, '/', size);
+        await ready(page);
+        same(`${name}：いちばん上では、見えている`, [await headShown(page), await stuck(page)], [56, '0px']);
+        await scrollTo(page, 900);
+        same(`${name}：下へ送ると、隠れる`, [await until(() => headShown(page), 0), await stuck(page)], [0, '0px']);
+        await scrollTo(page, 894);
+        same(`${name}：少しだけ戻しても、出ない`, [await headShown(page), await stuck(page)], [0, '0px']);
+        await scrollTo(page, 860);
+        same(`${name}：上へ戻すと、出る`, [await until(() => headShown(page), 56), await stuck(page)], [56, '56px']);
+        await scrollTo(page, 865);
+        same(`${name}：少しだけ送っても、隠れない`, [await headShown(page), await stuck(page)], [56, '56px']);
+        await scrollTo(page, 1200);
+        same(`${name}：また送ると、隠れる`, [await until(() => headShown(page), 0), await stuck(page)], [0, '0px']);
+
+        // 隠れているときに、キーで、中の物へ移る。
+        await link(page, '記録 0').evaluate((el) => el.focus({ preventScroll: true }));
+        await scrollTo(page, 1300);
+        await until(() => headShown(page), 0);
+        if (engine() === 'webkit') await page.locator('header a').last().evaluate((el) => el.focus()); // WebKit は、Tab でリンクを飛ばす
+        else await page.keyboard.press('Shift+Tab');
+        same(`${name}：キーで、隠れたヘッダーの中へ移れる`, await focusedName(page), 'キャラ');
+        await until(() => headShown(page), 56);
+        await still(page);
+        same(`${name}：移ったら、すぐ全部見える`, await until(() => shownOf(page), 1), 1);
+
+        await scrollTo(page, 1400);
+        await until(() => headShown(page), 0);
+        await page.locator('header a').last().evaluate((el) => { el.blur(); el.focus({ preventScroll: true }); });
+        same(`${name}：ページが動かなくても、焦点が来たら出る`, [await until(() => headShown(page), 56), await y(page)], [56, 1400]);
+        // 隠れているあいだに、上にある物を、送って見せる（ヘッダーが、出てくる）。
+        await scrollTo(page, 1500);
+        await until(() => headShown(page), 0);
+        await link(page, '記録 30').evaluate((el) => { el.focus({ preventScroll: true }); el.scrollIntoView({ block: 'nearest' }); });
+        await until(() => headShown(page), 56);
+        await still(page);
+        same(`${name}：隠れているあいだに上へ送って見せても、出てきたヘッダーに隠れない`, await until(() => shownOf(page), 1), 1);
+
+        // 隠れているあいだに、別の画面へ移る。
+        await scrollTo(page, 1500);
+        await until(() => headShown(page), 0);
+        await link(page, '記録 45').click();
+        await until(() => at(page), recordAt(45));
+        same(`${name}：移った先では、見えている`, [await until(() => headShown(page), 56), await stuck(page)], [56, '0px']);
+        // 焦点を移したときに、ヘッダーの下に隠れない。
+        await scrollTo(page, 1200);
+        await scrollTo(page, 1100);
+        await until(() => stuck(page), '56px');
+        await link(page, '次の記録').evaluate((el) => el.focus());
+        await until(() => headShown(page), 56);
+        same(`${name}：上へ送って見せる先が、ヘッダーに隠れない`, await until(() => shownOf(page), 1), 1);
+        quiet(page, `ヘッダー ${name}`);
+        await page.context().close();
+      }
+      const work = await open(browser, '/tsurumi', { width: 1280, height: 700 });
+      await work.locator('[data-kept]').waitFor();
+      same('作業の場所：ページは流れず、ヘッダーは、いつも出ている', await work.evaluate(() => [document.documentElement.scrollHeight - innerHeight, getComputedStyle(document.documentElement).getPropertyValue('--stuck')]), [0, '56px']);
+      await work.locator('[data-pane]').evaluate((el) => el.scrollTo(0, 800));
+      await work.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await work.locator('[data-pane] a').nth(20).click();
+      await until(() => at(work), ['/wishes', '祈願 - EliteRunDB', null]);
+      same('ほかへ移ると、留めるのをやめる', await stuck(work), '0px');
+      await work.goBack();
+      same('中だけが流れる所も、見ていた所に戻る', await until(() => work.locator('[data-pane]').evaluate((el) => el.scrollTop).catch(() => -1), 800), 800);
+      const low = await open(browser, '/tsurumi', { width: 568, height: 320 });
+      await low.locator('[data-kept]').waitFor();
+      same('作業の場所：低い画面では、ページが流れる', await low.evaluate(() => document.documentElement.scrollHeight), 480);
+      quiet(work, '作業の場所');
+    },
+
+    async '枠：総合メニュー'(browser) {
+      const page = await open(browser, record(1), { api: { session: SOMEONE } });
+      await until(() => at(page), recordAt(1));
+      await menu(page).click();
+      await sheet(page).waitFor();
+      await still(page);
+      same('閉じるボタンは、開くボタンと同じ所', await page.evaluate(() => { const [a, b] = ['総合メニュー', '閉じる'].map((n) => document.querySelector(`button[aria-label="${n}"]`).getBoundingClientRect()); return [Math.abs(a.left - b.left) < 1, Math.abs(a.top - b.top) < 1, a.width === b.width]; }), [true, true, true]);
+      await page.keyboard.press('Escape');
+      await sheet(page).waitFor({ state: 'hidden' });
+      same('Esc で閉じると、焦点は、開いたボタンへ', await until(() => focusedName(page), '総合メニュー'), '総合メニュー');
+      await menu(page).click();
+      await sheet(page).waitFor();
+      await still(page);
+      await page.mouse.click(1200, 600);
+      await sheet(page).waitFor({ state: 'hidden' });
+      same('外を押しても、閉じる', await at(page), recordAt(1));
+
+      await menu(page).click();
+      await sheet(page).getByRole('link', { name: 'キャラ', exact: true }).click();
+      const chars = ['/characters', 'キャラ - EliteRunDB', 'キャラ'];
+      same('行き先を押すと、移る', await until(() => at(page), chars), chars);
+      await closed(page);
+      same('移ったあとの焦点は、中身の面', await mainFocused(page));
+      await menu(page).click();
+      await still(page);
+      same('いまの所に、印が付く', await page.evaluate(() => [...document.querySelectorAll('[role=dialog] [aria-current]')].map((a) => a.textContent)), ['キャラ']);
+      await sheet(page).getByRole('link', { name: 'キャラ', exact: true }).click();
+      await sheet(page).waitFor({ state: 'hidden' });
+      same('いまの所を押すと、閉じるだけ。焦点は、開いたボタンへ', [await at(page), await until(() => focusedName(page), '総合メニュー')], [chars, '総合メニュー']);
+      await menu(page).click();
+      await sheet(page).waitFor();
+      await page.goBack();
+      same('開いたまま、ブラウザで戻っても、住所と中身が合う', await until(() => at(page), recordAt(1)), recordAt(1));
+      await closed(page);
+      same('そのときの焦点は、中身の面', await mainFocused(page));
+
+      // 中に押せる物のある画面へ（面の中の、はじめの押せる物に、焦点を取られない）。
+      for (const [name, path] of [['狩り履歴', '/hunt/history'], ['自分の狩り', '/hunt']]) {
+        await menu(page).click();
+        await sheet(page).getByRole('link', { name, exact: true }).click();
+        await until(() => page.evaluate(() => location.pathname), path);
+        await closed(page);
+        same(`${name}へ移って、メニューが閉じ終わっても、焦点は、中身の面`, [await page.locator('main a').count() > 0, await mainFocused(page)], [true, true]);
+      }
+      for (const [how, path] of [['goBack', '/hunt/history'], ['goForward', '/hunt']]) {
+        await menu(page).click();
+        await still(page);
+        await page[how]();
+        await until(() => page.evaluate(() => location.pathname), path);
+        await closed(page);
+        same(`開いたまま ${how} でも、焦点は、中身の面`, await mainFocused(page));
+      }
+      await page.goto(`${FRAME}/`);
+      await ready(page);
+      await link(page, '記録 5').click();
+      await until(() => at(page), recordAt(5));
+      await menu(page).click();
+      await still(page);
+      await page.goBack();
+      await closed(page);
+      same('開いたまま戻っても、焦点は、押したリンクへ', await until(() => focusedName(page), '記録 5'), '記録 5');
+      quiet(page, 'メニュー');
+
+      await menu(page).click();
+      await still(page);
+      same('下の行の字の、左の端が、上の入口とそろう', await page.evaluate(() => { const left = (el) => { const r = document.createRange(); r.selectNodeContents(el); return Math.round(r.getBoundingClientRect().left); }; const [tiles, more] = document.querySelectorAll('[role=dialog] nav'); return [...document.querySelectorAll('[role=dialog] nav + div > *')].map(left).concat(left(more.querySelector('a'))).every((x) => x === Math.round(tiles.querySelector('a').getBoundingClientRect().left)); }));
+
+      const forced = await open(browser, '/bag', { forcedColors: 'active' });
+      if (await forced.evaluate(() => matchMedia('(forced-colors: active)').matches)) {
+        // 枠線は、どれにも出るので、面と字の色で見る。[いまの所か, 選んだ物の色か]
+        const marks = (css) => forced.evaluate((css) => {
+          const look = (el) => { const c = getComputedStyle(el); return `${c.backgroundColor} ${c.color}`; };
+          const chosen = document.body.appendChild(document.createElement('i'));
+          chosen.style.cssText = 'forced-color-adjust: none; background-color: Highlight; color: HighlightText';
+          const all = [...document.querySelectorAll(css)].map((el) => [el.ariaCurrent !== null, look(el) === look(chosen)]);
+          chosen.remove();
+          return all;
+        }, css);
+        const submit = 'header a[href="/submit"]';
+        await forced.locator(submit).waitFor();
+        same('色をまとめて替える設定で、ほかの所にいるときの、記録の申請', await marks(submit), [[false, false]]);
+        await menu(forced).click();
+        await still(forced);
+        same('色をまとめて替える設定でも、いまの所だけが、ほかの入口と見分けられる', await marks('[role=dialog] nav:first-of-type > *'), ['ホーム', '自分の狩り', 'ルート', '祈願', 'バッグ', 'キャラ', '鶴観調整', 'ガイド'].map((name) => [name === 'バッグ', name === 'バッグ']));
+        await forced.keyboard.press('Escape');
+        await closed(forced);
+        await forced.locator(submit).click();
+        same('色をまとめて替える設定でも、記録の申請にいることが、面で分かる', await until(() => marks(submit), [[true, true]]), [[true, true]]);
+      }
+
+      for (const size of [{ width: 320, height: 225 }, { width: 844, height: 390 }, { width: 390, height: 844 }]) {
+        const small = await open(browser, '/', { ...size, api: { session: SOMEONE } });
+        await menu(small).click();
+        const last = sheet(small).getByRole('button', { name: 'ログアウト' });
+        await last.scrollIntoViewIfNeeded();
+        await still(small);
+        same(`${size.width}×${size.height}：メニューの、最後の物まで見える`, await last.evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.left + 20, r.top + r.height / 2)); }));
+        same(`${size.width}×${size.height}：メニューの中が、横にはみ出さない`, await sheet(small).evaluate((el) => el.scrollWidth - el.clientWidth), 0);
+        await small.context().close();
+      }
+    },
+
+    async '枠：ログインの今'(browser) {
+      const page = await open(browser, '/', { api: { session: null } });
+      await menu(page).click();
+      await sheet(page).getByText('つながりません').waitFor();
+      page.api.session = NOBODY;
+      await sheet(page).getByRole('button', { name: 'もう一度' }).click();
+      await sheet(page).getByRole('button', { name: 'ログイン' }).waitFor();
+      same('届かないときは、ログアウトしたことにしない（聞き直せる）', true);
+
+      // ほかのタブで、ログインした。
+      const other = await page.context().newPage();
+      page.api.session = SOMEONE;
+      await other.goto(`${FRAME}/?login=signed-in`);
+      await other.getByText('ログインしました').waitFor();
+      same('ログインの結果は、住所から消える', await other.evaluate(() => location.href), `${FRAME}/`);
+      await sheet(page).getByRole('link', { name: 'アカウント・設定' }).waitFor();
+      same('ほかのタブのログインが、伝わる', true);
+      page.api.session = NOBODY;
+      await sheet(page).getByRole('button', { name: 'ログアウト' }).click();
+      await page.getByText('ログアウトしました').waitFor();
+      await menu(other).click();
+      await sheet(other).getByRole('button', { name: 'ログイン' }).waitFor();
+      same('ほかのタブのログアウトが、伝わる', true);
+      await other.close();
+
+      // 出かけて、戻る。
+      await page.goto(`${FRAME}${record(9)}`);
+      await until(() => at(page), recordAt(9));
+      // 外へは、出さない（Playwright の WebKit は、よそのサイトとの行き来で、確かめごと落ちる）。
+      await page.context().route('https://discord.com/**', (route) => route.abort());
+      await menu(page).click();
+      const leaving = page.waitForRequest('https://discord.com/**');
+      await sheet(page).getByRole('button', { name: 'ログイン' }).click();
+      same('ログインは、サーバーの言った所へ出かける', (await leaving).url(), 'https://discord.com/oauth2/authorize?x=1');
+      page.api.session = SOMEONE;
+      await page.goto(`${FRAME}/?login=signed-in`);
+      same('ログインして戻ると、開いていた画面', await until(() => at(page), recordAt(9)), recordAt(9));
+      page.api.session = NOBODY;
+      for (const [result, words] of [['suspended', 'このアカウントでは、利用できません。'], ['cancelled', 'ログインをやめました。']]) {
+        await page.goto(`${FRAME}/?login=${result}`);
+        await page.getByText(words).waitFor();
+        same(`${result}：訳を知らせる`, true);
+      }
+      await page.goto(`${FRAME}/?login=signed-in`);
+      await ready(page);
+      await page.waitForTimeout(400);
+      same('作られた結果の住所では、ログインしたと言わない', await page.getByText('ログインしました').count(), 0);
+      await page.goto(`${FRAME}/?login=nonsense`);
+      await ready(page);
+      same('知らない結果も、住所から消える', await page.evaluate(() => location.href), `${FRAME}/`);
+
+      page.api['login/discord'] = json(503, { error: 'feature-stopped' });
+      await menu(page).click();
+      await sheet(page).getByRole('button', { name: 'ログイン' }).click();
+      const box = page.getByRole('dialog', { name: 'ログインはメンテナンス中です' });
+      await box.waitFor();
+      await sheet(page).waitFor({ state: 'hidden' });
+      same('ログインを止めているときは、中央に知らせる', true);
+      await page.keyboard.press('Escape');
+      await box.waitFor({ state: 'hidden' });
+      quiet(page, 'ログイン');
+    },
+
+    async '枠：止めているとき・混んでいるとき'(browser) {
+      const halted = ['メンテナンス中です - EliteRunDB', 'メンテナンス中です'];
+      const page = await open(browser, record(1), { api: { health: healthy({ site: true }) } });
+      same('止めているあいだは、どの画面も、差し替わる', await until(async () => (await at(page)).slice(1), halted), halted);
+      same('そのとき、ヘッダーもメニューも無い', await page.locator('header').count(), 0);
+      await page.goto(`${FRAME}/terms`);
+      const terms = ['/terms', '利用規約 - EliteRunDB', null];
+      same('規約は、いつでも読める', await until(() => at(page), terms), terms);
+      await page.goto(`${FRAME}/admin/queue`);
+      await page.waitForTimeout(500);
+      same('管理者の画面は、開ける', (await at(page))[1], '管理者の確認待ち - EliteRunDB');
+      page.api.health = healthy({ all: true });
+      await page.reload();
+      same('全部を止めると、管理者の画面も、差し替わる', await until(async () => (await at(page)).slice(1), halted), halted);
+      page.api.health = json(429, {}, { 'retry-after': '20000' });
+      await page.goto(`${FRAME}/`);
+      await page.getByText('アクセスが集中しています').waitFor();
+      same('混んでいるとき：画面は、そのまま使える', await until(() => at(page), HOME), HOME);
+      page.api.health = null;
+      await page.reload();
+      same('止めているかが分からないときは、止めない', await until(() => at(page), HOME), HOME);
+      quiet(page, '止めているとき');
+    },
+
+    async '枠：無い道・新しい版'(browser) {
+      const missing = (path) => [path, 'ページが見つかりません - EliteRunDB', 'ページが見つかりません'];
+      const page = await open(browser, '/nothing');
+      const loads = loadsOf(page);
+      same('無い道', await until(() => at(page), missing('/nothing')), missing('/nothing'));
+      same('いまの版のままなら、読み込み直さない', loads(), 0);
+      await link(page, 'ホームへ').click();
+      same('枠は残り、ほかへ移れる', await until(() => at(page), HOME), HOME);
+
+      // 新しい版が、載ったあと：最初の HTML の、束の名前が違う。
+      const html = await (await page.request.get(`${FRAME}/`)).text();
+      await page.context().route(`${FRAME}/`, (route) => (route.request().isNavigationRequest() ? route.continue() : route.fulfill({ contentType: 'text/html', body: html.replace(/index-[\w-]+\.js/, 'index-newer.js') })));
+      const tried = loadsOf(page);
+      await page.goto(`${FRAME}/future/page`);
+      same('知らない道は、新しい版があれば、1度だけ、読み込み直す', await until(() => at(page), missing('/future/page')), missing('/future/page'));
+      await page.waitForTimeout(500);
+      same('知らない道の読み込み直しは、1度だけ', tried(), 2);
+      await page.getByText('サイトが新しくなりました').waitFor();
+      same('新しい版があると分かったら、帯で勧める', true);
+      quiet(page, '無い道');
+
+      // 開いたままのタブに、間を空けて戻ってきたとき。
+      const old = await open(browser, '/', { before: (p) => p.clock.install() });
+      await ready(old);
+      await old.context().route(`${FRAME}/`, (route) => route.fulfill({ contentType: 'text/html', body: html.replace(/index-[\w-]+\.js/, 'index-newer.js') }));
+      const come = () => old.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await come();
+      await old.waitForTimeout(300);
+      same('すぐ戻ってきたときは、見に行かない', await old.getByText('サイトが新しくなりました').count(), 0);
+      await old.clock.fastForward('31:00');
+      await come();
+      await old.getByText('サイトが新しくなりました').waitFor();
+      same('間を空けて戻ってきたら、新しい版を見に行き、帯で勧める（かってには、読み込み直さない）', await at(old), HOME);
+    },
+
+    async '枠：束が届かない・描けない'(browser) {
+      const page = await open(browser);
+      await ready(page);
+      const loads = loadsOf(page);
+      // 載せ直しで、前の版の束が消えた：載せた先は、最初の HTML を返す。
+      const gone = (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' });
+      await page.route('**/assets/late-*.js', gone);
+      await link(page, 'バッグ').click();
+      const failed = ['/bag', 'バッグ - EliteRunDB', '読み込めませんでした'];
+      same('束が消えていたら、読み込み直して、だめなら、そう出す', await until(() => at(page), failed), failed);
+      same('届かない束の読み込み直しは、1度だけ', loads(), 1);
+      same('枠は、残っている', await headShown(page), 56);
+      await page.getByRole('button', { name: 'もう一度' }).click();
+      same('「もう一度」を押したら、もう1度、ページごと読み込み直す', await until(loads, 2), 2);
+      same('まだ届かなければ、また、そう出す', await until(() => at(page), failed), failed);
+      await page.unroute('**/assets/late-*.js', gone);
+      await page.getByRole('button', { name: 'もう一度' }).click();
+      await page.locator('[data-late]').waitFor();
+      same('「もう一度」で、描ける', (await at(page)).slice(0, 2), failed.slice(0, 2));
+
+      // 電波が無い：読み込み直さない（ブラウザの「つながらない」画面に、替わってしまう）。
+      const off = await open(browser);
+      await ready(off);
+      const again = loadsOf(off);
+      await off.context().setOffline(true);
+      await link(off, 'バッグ').click();
+      same('電波が無いとき', await until(() => at(off), failed), failed);
+      await off.getByRole('button', { name: 'もう一度' }).click();
+      await off.waitForTimeout(300);
+      same('電波が無いあいだは、読み込み直さない', [again(), await at(off)], [0, failed]);
+      await link(off, 'キャラ').click();
+      const chars = ['/characters', 'キャラ - EliteRunDB', 'キャラ'];
+      same('届いている画面へは、移れる', await until(() => at(off), chars), chars);
+      await off.context().setOffline(false);
+      await link(off, 'バッグ').click();
+      await off.locator('[data-late], main h1').first().waitFor();
+      if (await off.getByRole('button', { name: 'もう一度' }).count()) await off.getByRole('button', { name: 'もう一度' }).click();
+      await off.locator('[data-late]').waitFor();
+      same('つながったあとは、描ける', true);
+
+      const bad = await open(browser, '/', { look: { broken: true } });
+      await ready(bad);
+      await link(bad, 'キャラ').click();
+      const wrong = ['/characters', 'キャラ - EliteRunDB', '表示できませんでした'];
+      same('描けないとき：枠は残り、そう出す', await until(() => at(bad), wrong), wrong);
+      same('落ちた訳が、コンソールに残る', bad.troubles.some((t) => /描けない|^Error/.test(t)));
+      await bad.evaluate(() => { globalThis.look.broken = false; });
+      await bad.getByRole('button', { name: 'もう一度' }).click();
+      await bad.locator('[data-fine]').waitFor();
+      same('「もう一度」で、描ける', await at(bad), chars);
+      await bad.evaluate(() => { globalThis.look.broken = true; });
+      await link(bad, '祈願').click();
+      await until(() => at(bad), ['/wishes', '祈願 - EliteRunDB', null]);
+      await bad.goBack();
+      await until(() => at(bad), wrong);
+      await link(bad, 'ホームへ').click();
+      same('ほかの画面へは、移れる', await until(() => at(bad), HOME), HOME);
+      same('束が届かない：ほかのエラーは無い', page.troubles.filter((t) => !/module script|Unreached|MIME|^Error$/.test(t)), []);
+    },
+
+    async '枠：端末の側の束が届かない・枠が描けない'(browser) {
+      // 開いたとき：枠は、端末の側を待たない。
+      let let_go;
+      const held = new Promise((r) => { let_go = r; });
+      const page = await open(browser, '/', { before: (p) => p.route('**/assets/assemble-*.js', async (route) => { await held; await route.continue().catch(() => {}); }) });
+      await page.getByRole('main').getByText('読み込み中').waitFor();
+      same('端末の側を待つあいだも、枠は出ている', [await headShown(page), await page.title()], [56, 'EliteRunDB']);
+      let_go();
+      await ready(page);
+      quiet(page, '端末の側');
+
+      const bad = await open(browser, '/', { before: (p) => p.route('**/assets/assemble-*.js', (route) => route.abort()) });
+      const failed = ['/', 'EliteRunDB', '読み込めませんでした'];
+      same('端末の側が届かなければ、そう出す（待ち続けない）', await until(() => at(bad), failed), failed);
+      same('そのときも、枠は出ている', await headShown(bad), 56);
+      await bad.unroute('**/assets/assemble-*.js');
+      await bad.getByRole('button', { name: 'もう一度' }).click();
+      await ready(bad);
+      same('「もう一度」で、描ける', await until(() => at(bad), HOME), HOME);
+
+      const fallen = await open(browser, '/', { before: (p) => p.addInitScript(() => Object.defineProperty(Document.prototype, 'title', { set() { throw new Error('枠が落ちた'); } })) });
+      await fallen.getByRole('heading', { name: '表示できませんでした' }).waitFor();
+      same('枠が描けなくても、何も無い画面にはしない', await fallen.getByRole('link', { name: '読み込み直す' }).count(), 1);
+    },
+
+    async '枠：端末の保存が使えなくなったとき'(browser) {
+      const page = await open(browser);
+      await ready(page);
+      await until(() => page.evaluate(async () => (await indexedDB.databases()).length > 0), true);
+      await page.evaluate(async () => {
+        for (const { name, version } of await indexedDB.databases()) await new Promise((r) => { const ask = indexedDB.open(name, version + 100); ask.onsuccess = () => { ask.result.close(); r(); }; ask.onerror = ask.onblocked = r; });
+      });
+      await page.getByText('サイトが新しくなりました。このタブで書いたことは、もう保存されません。').first().waitFor();
+      same('このタブの保存が使えなくなったら、知らせる', await page.getByRole('button', { name: '読み込み直す' }).count() > 0);
+      // 開き直しても、保存のほうが新しい（前の版に戻したサイトなど）：開けない訳を、「保存できない」と取り違えない。
+      await page.reload();
+      await ready(page);
+      await page.getByText('サイトが新しくなりました。このタブで書いたことは、もう保存されません。').first().waitFor();
+      await page.waitForTimeout(500);
+      same('保存のほうが新しいときも、そう知らせる', await page.getByText('この端末にデータを保存できません。').count(), 0);
+      quiet(page, '保存');
+
+      const wiped = await open(browser);
+      await ready(wiped);
+      await until(() => wiped.evaluate(async () => (await indexedDB.databases()).length > 0), true);
+      await link(wiped, '記録 1').focus();
+      await wiped.evaluate(async () => {
+        for (const { name } of await indexedDB.databases()) await new Promise((r) => { const ask = indexedDB.deleteDatabase(name); ask.onsuccess = ask.onerror = ask.onblocked = r; });
+      });
+      const erased = ['/', 'EliteRunDB', 'この端末のデータを消しました'];
+      same('ほかのタブで、この端末のデータを消したら、中身を外して、そう出す', [await until(() => at(wiped), erased), await wiped.locator('[data-rows]').count()], [erased, 0]);
+      same('そのとき、枠は残り、焦点は、中身の面。同じ知らせを、重ねない', [await headShown(wiped), await mainFocused(wiped), await wiped.getByText('この端末のデータを消しました').count()], [56, true, 1]);
+      await link(wiped, 'キャラ').click();
+      await until(() => wiped.evaluate(() => location.pathname), '/characters');
+      same('ほかの画面へ移っても、中身は出さない', [await until(async () => (await at(wiped))?.[2], erased[2]), await wiped.locator('[data-fine]').count()], [erased[2], 0]);
+      await wiped.getByRole('main').getByRole('button', { name: '読み込み直す' }).click();
+      await wiped.locator('[data-fine]').waitFor();
+      same('読み込み直すと、使える', (await at(wiped))[2], 'キャラ');
+      quiet(wiped, '消したあと');
+
+      const none = await open(browser, '/', { before: (p) => p.addInitScript(() => { IDBFactory.prototype.open = () => { throw new DOMException('使えない', 'InvalidStateError'); }; }) });
+      await none.getByText('この端末にデータを保存できません。').first().waitFor();
+      await ready(none);
+      same('保存を開けなくても、画面は出る', await at(none), HOME);
+    },
+
+    async '枠：キーだけで使う・はみ出さない'(browser) {
+      const page = await open(browser);
+      await ready(page);
+      const order = ['本文へ', '総合メニュー', 'EliteRunDB ホーム', '記録申請', 'ルート', '祈願', 'バッグ', 'キャラ', '記録 0'];
+      const names = [];
+      for (let i = 0; i < order.length; i++) {
+        if (engine() === 'webkit') await page.locator('a, button').nth(i).focus(); // WebKit は、Tab でリンクを飛ばす
+        else await page.keyboard.press('Tab');
+        names.push(await focusedName(page));
+        if (i === 0) same('本文への近道は、焦点が来たら見える', await until(async () => (await shownOf(page)) >= 1, true));
+      }
+      same('キーで回る順', names, order);
+      await page.locator('body').evaluate(() => document.activeElement.blur());
+      await page.evaluate(() => document.querySelector('a[href="#main"]').focus());
+      const before = await steps(page);
+      await page.keyboard.press('Enter');
+      same('本文への近道：中身へ移り、住所も履歴も替えない', [await mainFocused(page), await page.evaluate(() => location.href), await steps(page)], [true, `${FRAME}/`, before]);
+
+      for (const path of ['/', record(1), '/hunt/history', '/hunt', '/hunt/routes/7b1c2d3e4f50/edit', '/nothing', '/admin/queue', '/tsurumi/current']) {
+        const all = await open(browser, path);
+        await until(() => all.title().then((t) => t !== 'EliteRunDB' || path === '/'), true);
+        for (const width of [320, 360, 390, 720, 768, 1024, 1440, 1920]) {
+          await all.setViewportSize({ width, height: 800 });
+          same(`${path} ${width}：はみ出さない`, await until(() => overflow(all), 0), 0);
+        }
+        // 字だけを2倍にする設定。
+        await all.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+        for (const width of [390, 1280]) {
+          await all.setViewportSize({ width, height: 800 });
+          same(`${path} ${width}：字が2倍でも、はみ出さない`, await until(() => overflow(all), 0), 0);
+          const hidden = await all.locator('header').first().evaluate((el) => [...el.querySelectorAll('a, button')].filter((a) => { const r = a.getBoundingClientRect(); return r.left < -0.5 || r.right > innerWidth + 0.5 || !a.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }).map((a) => a.textContent)).catch(() => []);
+          same(`${path} ${width}：字が2倍でも、ヘッダーの中が、重ならない`, hidden, []);
+        }
+        await all.context().close();
+      }
+    },
+  };
+
+  async function shoot(browser, out) {
+    for (const width of [390, 768, 1440]) {
+      for (const [name, path] of [['home', '/'], ['record', record(1)], ['hunt', '/hunt/history'], ['work', '/tsurumi'], ['missing', '/nothing'], ['admin', '/admin/queue']]) {
+        const page = await open(browser, path, { width, height: width < 720 ? 844 : 900 });
+        await page.waitForLoadState('networkidle');
+        await still(page);
+        await page.screenshot({ path: join(out, `frame-${name}-${width}-${engine()}.png`) });
+        if (name === 'home') {
+          await menu(page).click();
+          await sheet(page).waitFor();
+          await still(page);
+          await page.screenshot({ path: join(out, `frame-menu-${width}-${engine()}.png`) });
+        }
+        await page.context().close();
+      }
+    }
+  }
+  return { open, checks, shoot };
+}

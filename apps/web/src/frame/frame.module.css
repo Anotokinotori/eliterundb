@@ -1,0 +1,405 @@
+/* サイトの枠（DK-0140）：ヘッダー・サブヘッダー・中身の面・下の表示・領域の頭。 */
+@layer components {
+  .site {
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+  }
+  .main {
+    flex: 1 0 auto;
+    min-width: 0;
+  }
+  /* 移ったあとの焦点を受ける。どこに来たかは、中身の全部が替わったことで分かるので、輪は出さない。 */
+  .main:focus-visible {
+    outline: none;
+  }
+  .page {
+    width: min(var(--container-page), 100% - 2 * var(--spacing-gutter));
+    margin-inline: auto;
+  }
+  /* 作業の場所：画面の高さに収め、中の物が、それぞれ送られる。低い画面では、これより縮めずに、ページのほうを流す。 */
+  .fits {
+    height: max(100dvh, 480px);
+  }
+  .fits > .main {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  /* 本文への近道。キーで来たときだけ見える。 */
+  .skip {
+    position: fixed;
+    top: 8px;
+    left: 8px;
+    z-index: var(--z-index-notice);
+    padding: 10px 16px;
+    border-radius: var(--radius-part);
+    background-color: var(--color-ink);
+    color: var(--color-on-ink);
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+  }
+  .skip:not(:focus-visible) {
+    clip-path: inset(50%);
+    pointer-events: none;
+  }
+
+  .bands {
+    display: grid;
+    gap: 8px;
+    padding: 8px var(--spacing-gutter);
+  }
+
+  /* ヘッダー：高さは head-move.ts の HEAD と同じ。いちばん上では、流れの中にある。
+     送ったあとは、上へ戻したときだけ、上に留まる（隠れているあいだは、画面のすぐ上にいる）。 */
+  .head {
+    position: sticky;
+    top: -56px;
+    z-index: var(--z-index-head);
+    flex: none;
+    height: 56px;
+    transition: top var(--transition-duration-exit) var(--ease-settle);
+  }
+  .out,
+  .fits > .head {
+    top: 0;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    height: 100%;
+    padding-inline: calc(var(--spacing-gutter) - 10px);
+  }
+  .menu {
+    width: 48px;
+    height: 48px;
+  }
+  .name {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    height: 44px;
+    padding: 2px 6px 0;
+    border-radius: var(--radius-part);
+    font-family: var(--font-figure);
+    font-size: clamp(14px, (54vw - 108px) / 4.4, 24px); /* 規格外：4つの入口と「＋」を並べた残りに、1行で収める */
+    letter-spacing: 0.03em; /* 規格外：サイト名だけの字の間 */
+    line-height: var(--leading-solid);
+    white-space: nowrap;
+  }
+  .entries {
+    display: flex;
+    align-items: center;
+    height: 100%;
+    margin-inline-start: auto;
+  }
+  .entry {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: clamp(36px, 11.5vw, 52px);
+    height: 100%;
+    color: var(--color-on-ink-mute);
+    transition: color var(--transition-duration-press) var(--ease-settle);
+  }
+  .entry[aria-current] {
+    color: var(--color-on-ink);
+  }
+  .entry[aria-current]::after {
+    content: '';
+    position: absolute;
+    inset-inline: 10px;
+    bottom: 0;
+    border-bottom: 2px solid currentcolor;
+  }
+  .entry:focus-visible {
+    outline-offset: -4px;
+  }
+  .submit {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 36px;
+    height: 36px;
+    border: 1px solid color-mix(in srgb, var(--color-on-ink) 34%, transparent);
+    border-radius: var(--radius-full);
+    background-color: color-mix(in srgb, var(--color-on-ink) 12%, transparent);
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    white-space: nowrap;
+    transition-property: background-color, scale;
+    transition-duration: var(--transition-duration-press);
+    transition-timing-function: var(--ease-settle);
+  }
+  .submit:active {
+    scale: var(--press-scale);
+  }
+  .submit[aria-current] {
+    border-color: var(--color-on-ink);
+  }
+  .submit:not([aria-current]) .wide {
+    color: var(--color-on-ink-soft);
+  }
+  .wide {
+    display: none;
+  }
+  @media (hover: hover) {
+    .entry:hover {
+      color: var(--color-on-ink);
+    }
+    .submit:hover {
+      background-color: color-mix(in srgb, var(--color-on-ink) 22%, transparent);
+    }
+  }
+  /* 透けた枠線が、どれも見えるようになるので、いまの所は、面で見分ける（載せたときの色より、後ろに置く）。 */
+  @media (forced-colors: active) {
+    .submit[aria-current] {
+      border-color: Highlight;
+      background-color: Highlight;
+      color: HighlightText;
+      forced-color-adjust: none;
+    }
+  }
+  /* 見た目は 36px。指で押すときは、44px まで受ける。 */
+  @media (pointer: coarse) {
+    .submit::after {
+      content: '';
+      position: absolute;
+      inset: -5px 0;
+    }
+  }
+  @media (width >= 45rem) {
+    .entries {
+      gap: 4px;
+    }
+    .submit {
+      width: auto;
+      margin-inline-end: 10px;
+      padding-inline: 12px 16px;
+    }
+    .wide {
+      display: inline;
+    }
+  }
+
+  /* サブヘッダー：「← 戻る」とパンくず。流れの中に置き、追従させない。 */
+  .sub {
+    display: flex;
+    flex: none;
+    align-items: center;
+    min-height: 46px;
+    padding: 6px var(--spacing-gutter);
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+  }
+  .back {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    max-width: 60%;
+    min-height: 34px;
+    margin-inline: -8px 4px;
+    padding-inline: 8px 10px;
+    border-radius: var(--radius-part);
+  }
+  .back > svg {
+    flex: none;
+    transition: translate var(--transition-duration-press) var(--ease-settle);
+  }
+  .where {
+    flex: 1;
+    min-width: 0;
+    container-type: inline-size;
+  }
+  .back + .where {
+    padding-inline-start: 14px;
+    border-inline-start: 1px solid var(--color-rule-strong);
+  }
+  .crumbs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    row-gap: 2px;
+  }
+  .crumbs > li {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    color: var(--color-mute);
+  }
+  .crumbs > li:last-child {
+    color: var(--color-ink);
+  }
+  .crumbs > li + li::before {
+    content: '';
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin-inline: 6px 10px;
+    border-block-start: 1.5px solid var(--color-edge);
+    border-inline-end: 1.5px solid var(--color-edge);
+    rotate: 45deg;
+  }
+  .crumbs a {
+    padding-block: 4px;
+    border-radius: var(--radius-in);
+  }
+  .dots {
+    display: none;
+  }
+  @media (hover: hover) {
+    .back:hover {
+      background-color: var(--color-tint);
+    }
+    .back:hover > svg {
+      translate: -2px 0;
+    }
+    .crumbs a:hover {
+      color: var(--color-ink);
+      text-decoration: underline;
+    }
+  }
+  @media (width < 45rem) {
+    .crumbs > .gone {
+      display: none;
+    }
+    .folded .word {
+      position: absolute;
+      clip-path: inset(50%);
+    }
+    .dots {
+      display: inline;
+      padding-inline: 4px;
+    }
+    /* 1行に収める：起点は切らず、1つ上を縮める。いまの所は、ほかの段の、いちばん短い形が入る分だけ残して、縮める。 */
+    .crumbs {
+      flex-wrap: nowrap;
+    }
+    .crumbs > :is(li:first-child, li:last-child, .folded) {
+      flex: none;
+    }
+    .crumbs > li:last-child {
+      max-width: calc(100cqi - 13em);
+    }
+    .crumbs > li:last-child:nth-child(3) {
+      max-width: calc(100cqi - 10em);
+    }
+    .crumbs > li:last-child:nth-child(-n + 2) {
+      max-width: calc(100cqi - 5em);
+    }
+    .crumbs > li:not(.folded) > :is(a, span) {
+      display: block;
+      min-width: 2.5em;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    /* それでも入らない（とても狭い・字を大きくしている）ときは、折り返す。 */
+    @container (width < 17em) {
+      .crumbs {
+        flex-wrap: wrap;
+      }
+      .crumbs > li:last-child:nth-child(n) {
+        max-width: 100%;
+      }
+    }
+  }
+
+  /* 下の表示（DATA-DEC-0029）。 */
+  .foot {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    gap: 10px 24px;
+    margin-top: 40px;
+    padding: 20px var(--spacing-gutter) 26px;
+    border-top: 1px solid var(--color-rule);
+    color: var(--color-mute);
+    font-size: var(--text-note);
+    line-height: var(--text-note--line-height);
+    word-break: auto-phrase;
+  }
+  .foot b {
+    margin-inline-end: 12px;
+    color: var(--color-ink-soft);
+    font-weight: var(--font-weight-black);
+  }
+  .about {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 16px;
+  }
+  .about a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    text-decoration: underline;
+    text-decoration-color: var(--color-rule-strong);
+    text-underline-offset: 3px;
+  }
+  @media (hover: hover) {
+    .about a:hover {
+      color: var(--color-ink);
+      text-decoration-color: currentcolor;
+    }
+  }
+  @media (pointer: coarse) {
+    .about a {
+      min-height: 36px;
+    }
+    .crumbs a {
+      padding-block: 8px;
+    }
+  }
+
+  /* 領域の頭（MY HUNT）と、管理者の頭。 */
+  .region {
+    flex: none;
+  }
+  .main:not(.page) > .region {
+    margin-inline: var(--spacing-gutter);
+  }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--spacing-control);
+    padding-inline: 12px;
+    border-radius: var(--radius-part);
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+  }
+  .tab[aria-current]::after {
+    content: '';
+    position: absolute;
+    inset-inline: 12px;
+    bottom: 4px;
+    border-bottom: 2px solid currentcolor;
+  }
+  @media (hover: hover) {
+    .tab:hover {
+      background-color: color-mix(in srgb, currentcolor 8%, transparent);
+    }
+  }
+  .admin {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 20px;
+    padding: 6px calc(var(--spacing-gutter) - 6px);
+  }
+}

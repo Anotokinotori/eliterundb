@@ -1,5 +1,6 @@
 import type { CharacterBuild, WeaponBuild } from '@eliterundb/domain';
 import type { CSSProperties, ReactNode } from 'react';
+import { Link } from '../navigation/link.tsx';
 import { cx } from '../ui/cx.ts';
 import { DRAWER_PICK } from '../ui/drawer.tsx';
 import { CheckIcon } from '../ui/icons.tsx';
@@ -19,7 +20,7 @@ export type PlateAct = {
   picked?: boolean;
   /** 押すと、詳細の入れ物が開く。開いた入れ物（behind="swap"）の後ろで、続けて押せる。 */
   opens?: boolean;
-  /** 画面を移る札。 */
+  /** 画面を移る札。サイトの中の住所（`addressOf()`）。 */
   href?: string;
 };
 type Look = PlateAct & {
@@ -49,9 +50,9 @@ function Shell({ said, off, style, look, children, onPress, picked = false, open
   return (
     <div className={cx(styles.plate, look, className)} style={style}>
       {href !== undefined ? (
-        <a href={href} className={body} aria-label={said} aria-current={picked || undefined}>
+        <Link to={href} className={body} aria-label={said} aria-current={picked || undefined}>
           {inside}
-        </a>
+        </Link>
       ) : onPress ? (
         <button type="button" className={body} aria-label={said} onClick={onPress} {...(opens ? { 'aria-haspopup': 'dialog', 'aria-current': picked || undefined, ...DRAWER_PICK } : { 'aria-pressed': picked })}>
           {inside}

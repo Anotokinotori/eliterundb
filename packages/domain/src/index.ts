@@ -36,3 +36,5 @@ export * from './name.ts';
 export { labelSchema } from './text.ts';
 export * from './firstTimes.ts';
 export * from './forAi.ts';
+export * from './address.ts';
+export * from './pages.ts';

@@ -1,0 +1,65 @@
+// ログインの、出かけと、戻り（DK-0071・DK-0140）。いちど、外（Discord）へ出て、`/?login=結果` に戻る。
+// 開いていた住所は、そのタブの覚えに置いておき、戻ったら、そこへ置き換える。
+import { isLoginResult, LOGIN_RESULT_PARAM, type LoginResult } from '@eliterundb/api-contract';
+import { PROCEDURES, readAddress } from '@eliterundb/domain';
+import { ask } from '../api/ask.ts';
+import type { ApiClient } from '../api/client.ts';
+import type { TabMemory } from '../navigation/fresh.ts';
+
+const KEY = 'erd:return';
+
+/** 戻ってよい所か：住所の表にある画面と、手続きの道だけ。ほかは、ホーム。`#` は、持って行かない（鍵が入ることがある）。 */
+export function returnTo(href: string | null): string {
+  if (href === null) return '/';
+  const at = readAddress(href.replace(/#.*$/s, ''));
+  return at.page !== null || PROCEDURES.some((head) => at.href.startsWith(head)) ? at.href : '/';
+}
+
+/** 住所から、ログインの結果を取り出す。href は、結果を消した、開く住所。 */
+export function arriveFromLogin(href: string, memory: TabMemory): { href: string; result: LoginResult | null } {
+  const [, before = '', search = '', hash = ''] = /^([^?#]*)(\?[^#]*)?(#.*)?$/s.exec(href) ?? [];
+  const pairs = search.slice(1).split('&').filter(Boolean);
+  const mine = pairs.filter((pair) => pair.split('=')[0] === LOGIN_RESULT_PARAM);
+  // 手続きの道の `?` は、相手の物（1字も変えない）。
+  if (mine.length === 0 || PROCEDURES.some((head) => before.startsWith(head))) return { href, result: null };
+  const rest = pairs.filter((pair) => !mine.includes(pair));
+  const result = mine[0]?.split('=')[1];
+  const plain = `${before}${rest.length ? `?${rest.join('&')}` : ''}${hash}`;
+  if (before !== '/' || !isLoginResult(result)) return { href: plain, result: null };
+  let kept: string | null = null;
+  try {
+    kept = memory?.getItem(KEY) ?? null;
+    memory?.removeItem(KEY);
+  } catch {
+    // 覚えが使えなければ、ホームに戻る。
+  }
+  return { href: returnTo(kept), result };
+}
+
+export type SignIn = 'leaving' | 'stopped' | 'busy' | 'failed';
+
+/** ログインを始める。うまくいけば、Discord へ移る。 */
+export async function signIn({ client, memory, here, leave, key }: { client: ApiClient; memory: TabMemory; here: string; leave: (url: string) => void; key?: string }): Promise<SignIn> {
+  const reply = await ask(() => client.api.login.discord.$post({ json: key === undefined ? {} : { key } }));
+  if (reply.type === 'busy') return 'busy';
+  if (reply.type === 'refused') return ['feature-stopped', 'maintenance'].includes(reply.code) ? 'stopped' : 'failed';
+  if (reply.type !== 'ok' || !reply.body.url.startsWith('https://')) return 'failed';
+  try {
+    memory?.setItem(KEY, returnTo(here));
+  } catch {
+    // 覚えられなければ、ホームに戻る。
+  }
+  leave(reply.body.url);
+  return 'leaving';
+}
+
+/** 戻ってきたときの、うまくいかなかった訳。 */
+export const LOGIN_TROUBLE: Record<Exclude<LoginResult, 'signed-in'>, string> = {
+  'key-needed': 'はじめての方は、もらった入口のリンクを開いてから、ログインしてください。',
+  cancelled: 'ログインをやめました。',
+  expired: 'ログインが途中で切れました。もう一度、始めてください。',
+  maintenance: 'メンテナンス中のため、はじめての方は、いまは入れません。',
+  suspended: 'このアカウントでは、利用できません。',
+  busy: 'アクセスが集中しています。時間をおいて、もう一度、始めてください。',
+  failed: 'ログインできませんでした。もう一度、始めてください。',
+};

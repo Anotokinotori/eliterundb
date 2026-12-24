@@ -163,7 +163,7 @@ describe('人の札', () => {
     expect(draw(<Plate build={build} />)).not.toContain('<button');
     expect(draw(<Plate build={build} onPress={press} picked />)).toContain('aria-pressed="true"');
     expect(draw(<Plate build={build} onPress={press} opens picked />)).toMatch(/aria-haspopup="dialog" aria-current="true" data-drawer-pick/);
-    expect(draw(<Plate build={build} href="#x" />)).toMatch(/<a href="#x"/);
+    expect(draw(<Plate build={build} href="#x" />)).toMatch(/<a [^>]*href="#x"/);
   });
 });
 

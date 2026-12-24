@@ -21,6 +21,7 @@ import react from '@vitejs/plugin-react';
 import * as playwright from 'playwright';
 import { build, preview } from 'vite';
 import { fonts } from './fonts.ts';
+import { frameChecks, serveFrame } from './look-frame.mjs';
 import { gameChecks } from './look-game.mjs';
 
 const WEB = fileURLToPath(new URL('..', import.meta.url));
@@ -280,6 +281,7 @@ const dropTwo = async (page, group) => {
   return [first, await after('Budget')];
 };
 
+const frame = frameChecks({ same, until, still, overflow, shownOf, focusedName, engine: () => engine, PATIENCE });
 const CHECKS = {
   async 'はみ出さない'(browser) {
     const page = await open(browser);
@@ -2286,6 +2288,7 @@ const CHECKS = {
   },
 
   ...gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, lights, engine: () => engine, HOME, WIDTHS }),
+  ...frame.checks,
 };
 
 async function shoot(browser) {
@@ -2309,6 +2312,7 @@ async function shoot(browser) {
     }
     await page.context().close();
   }
+  await frame.shoot(browser, OUT);
 }
 
 /** 2つの画面を、同じ幅で撮って、左右に並べる。 */
@@ -2366,7 +2370,7 @@ if (served) {
 
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
-const server = await serve();
+const servers = [await serve(), await serveFrame({ web: WEB, out: OUT, headers: headers() })];
 try {
   const besideAt = args.indexOf('--beside');
   if (besideAt >= 0) {
@@ -2385,7 +2389,7 @@ try {
     }
   }
 } finally {
-  await server.close();
+  for (const server of servers) await server.close();
 }
 console.log(`撮ったもの：${OUT}`);
 if (failures.length) {
