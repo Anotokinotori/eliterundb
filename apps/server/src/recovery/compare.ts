@@ -1,6 +1,6 @@
 // 共有のデータの、2つの時点の姿を比べる（DK-0092）。戻す前の写しから、足し直す人を選ぶ所と、戻して変わったものの一覧。
 // ここは、何も読まない・書かない（姿は、backup-format.ts の形で、受け取る）。
-import type { SharedCopy } from './backup-format.ts';
+import { rowsIn, type SharedCopy } from './backup-format.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -11,7 +11,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export type Person = { readonly id: string; readonly discordId: string; readonly createdAt: number; readonly name: string | null; readonly appliedAt: number; readonly admitted: boolean };
 
 type Row = Record<string, unknown>;
-const rowsIn = (copy: SharedCopy, name: string): readonly Row[] => copy.tables.find((table) => table.name === name)?.rows ?? [];
 const numberOr = (value: unknown, other: number): number => (typeof value === 'number' ? value : other);
 
 /**
@@ -34,8 +33,19 @@ export function peopleOf(copy: SharedCopy, after: number): readonly Person[] {
   });
 }
 
-/** 一覧の1つ。アカウントの無い相手（止め・声をかけた人）は、`accountId` が null。 */
-export type Who = { readonly accountId: string | null; readonly discordId: string | null };
+/** 記録の番号から、出した人（席 0）のアカウントの番号を引く表。 */
+export function ownersIn(copy: SharedCopy): ReadonlyMap<unknown, string> {
+  const accounts = new Map(rowsIn(copy, 'runners').map((row) => [row['id'], row['account_id']]));
+  return new Map(
+    rowsIn(copy, 'record_runners').flatMap((row) => {
+      const account = row['seat'] === 0 ? accounts.get(row['runner_id']) : null;
+      return typeof account === 'string' ? [[row['record_id'], account] as const] : [];
+    }),
+  );
+}
+
+/** 一覧の1つ。アカウントの無い相手（止め・声をかけた人）は、`accountId` が null。公開する記録なら、記録の番号と、出した人。 */
+export type Who = { readonly accountId: string | null; readonly discordId: string | null; readonly recordId?: string };
 /** 前には、あって、今は、無いもの（`gone`）と、前には、無くて、今は、あるもの（`back`）。それぞれ `WHO_MAX` 件までと、全部の数。 */
 export type Change = { readonly gone: readonly Who[]; readonly goneTotal: number; readonly back: readonly Who[]; readonly backTotal: number };
 export type Differences = {
@@ -49,6 +59,10 @@ export type Differences = {
   readonly suspensions: Change;
   /** 退会の予約（消し始めたものは、数えない）。 */
   readonly withdrawals: Change;
+  /** 公開する記録。取り下げてあったものと、出した人が、もういないものは、無くなったものに数えない。だれにもつながらない行（見えず、時刻で動く処理が消す）は、数えない。 */
+  readonly records: Change;
+  /** 隠してある、公開する記録。`back`：前には出ていて、今は隠れているもの（中身が、承認した直しより前に戻ったので、隠したものも）。 */
+  readonly hidden: Change;
   /** 前にはあって、今は無い、操作の履歴の数。 */
   readonly logGone: number;
 };
@@ -78,6 +92,18 @@ export function differencesOf(before: SharedCopy, now: SharedCopy, { takenAt, at
     const back = [...idsOf(rows.filter((row) => numberOr(row[since], 0) <= takenAt))].filter((id) => !had.has(id));
     return { gone: gone.slice(0, WHO_MAX).map(who), goneTotal: gone.length, back: back.slice(0, WHO_MAX).map(who), backTotal: back.length };
   };
+  const owners = new Map([...ownersIn(before), ...ownersIn(now)]);
+  const present = new Set(rowsIn(now, 'accounts').map((row) => row['id']));
+  const recordsOf = (rows: readonly Row[]): { readonly list: readonly Who[]; readonly total: number } => ({
+    list: rows.slice(0, WHO_MAX).map(({ id }) => ({ accountId: owners.get(id) ?? null, discordId: discordOf.get(owners.get(id)) ?? null, recordId: String(id) })),
+    total: rows.length,
+  });
+  const inRecords = (gone: readonly Row[], back: readonly Row[]): Change => {
+    const [left, came] = [recordsOf(gone), recordsOf(back)];
+    return { gone: left.list, goneTotal: left.total, back: came.list, backTotal: came.total };
+  };
+  const [hadRecords, hasRecords] = [before, now].map((copy) => new Map(rowsIn(copy, 'records').map((row) => [row['id'], row]))) as [Map<unknown, Row>, Map<unknown, Row>];
+  const isHidden = (row: Row | undefined): boolean => row !== undefined && row['hidden_at'] !== null;
   // 履歴の番号は、戻したあとに、続きから付くので、番号だけでは、同じ行か分からない。
   const line = (row: Row): string => JSON.stringify([row['id'], row['at'], row['action']]);
   const logged = new Set(rowsIn(now, 'admin_log').map(line));
@@ -88,6 +114,14 @@ export function differencesOf(before: SharedCopy, now: SharedCopy, { takenAt, at
     invitations: change('invitations', 'discord_id', 'invited_at', { except: new Set([...undone('uninvite', 'discord_id'), ...admitted]) }),
     suspensions: change('suspensions', 'discord_id', 'suspended_at', { keep: (row) => row['ends_at'] === null || numberOr(row['ends_at'], 0) > at }),
     withdrawals: change('withdrawals', 'account_id', 'requested_at', { keep: (row) => (row['erasing_at'] ?? null) === null }),
+    records: inRecords(
+      [...hadRecords.values()].filter((row) => !hasRecords.has(row['id']) && row['dropped_at'] === null && present.has(owners.get(row['id']))),
+      [...hasRecords.values()].filter((row) => !hadRecords.has(row['id']) && owners.has(row['id']) && numberOr(row['published_at'], 0) <= takenAt),
+    ),
+    hidden: inRecords(
+      [...hadRecords.values()].filter((row) => isHidden(row) && hasRecords.has(row['id']) && !isHidden(hasRecords.get(row['id']))),
+      [...hasRecords.values()].filter((row) => isHidden(row) && !isHidden(hadRecords.get(row['id'])) && numberOr(row['hidden_at'], 0) <= takenAt),
+    ),
     logGone: rowsIn(before, 'admin_log').filter((row) => !logged.has(line(row))).length,
   };
 }

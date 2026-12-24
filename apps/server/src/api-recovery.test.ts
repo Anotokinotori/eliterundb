@@ -10,7 +10,7 @@ import { type FakeAuthenticator, fakeAuthenticator } from './login/fake-authenti
 import { handedToken } from './login/fake-admin.ts';
 import { CLEARED_COOKIE, SESSION_COOKIE, startSession } from './login/session.ts';
 import { type Taken, visitBackups } from './recovery/backups.ts';
-import { type Cut, listCuts } from './recovery/cuts.ts';
+import { type Cut, CUT_KINDS, listCuts } from './recovery/cuts.ts';
 import { forgetBackups, watchedBackups } from './recovery/fake-backups.ts';
 import { forgetCuts, restore, snapshot, watchedCuts } from './recovery/fake-cuts.ts';
 import type { Applied, ApplyRefused } from './recovery/reapply.ts';
@@ -159,7 +159,8 @@ describe('記録を、当て直す道（POST /api/admin/recovery/apply）', () =
     expect(res.status).toBe(200);
     for (const [header, value] of Object.entries(API_HEADERS)) expect(res.headers.get(header), header).toBe(value);
     expect(res.headers.get('set-cookie')).toBe(CLEARED_COOKIE);
-    expect(await res.json()).toStrictEqual({ applied: { records: 3, changed: { revoke: 1, suspend: 1, withdraw: 1, stay: 0, erase: 0, 'copy-erase': 0 }, returned: null } });
+    const none = Object.fromEntries(CUT_KINDS.map((kind) => [kind, 0]));
+    expect(await res.json()).toStrictEqual({ applied: { records: 3, changed: { ...none, revoke: 1, suspend: 1, withdraw: 1 }, returned: null, requests: null } });
     expect((await memberRow())?.admitted_at).toBeNull();
     expect((await post(APPLY, halted, again, {})).status).toBe(401);
     // 入り直して、もう1度呼んでも、同じ（変わった行は、無い）。サイトを開けると、本人には、止められていて、退会の予約がある、と見える。

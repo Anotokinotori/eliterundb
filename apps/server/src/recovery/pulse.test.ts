@@ -36,11 +36,11 @@ test('前の時点に戻ると、back。何回見ても、印は進まず、気�
   await restore(db, taken);
   for (const now of [NOW + 2 * HOUR, NOW + 3 * HOUR]) {
     expect(await beat(env, db, now, true)).toBe('back');
-    expect([await readPulse(db), await seenOf(env)]).toStrictEqual([plain(NOW), { at: NOW + HOUR, restores: [] }]);
+    expect([await readPulse(db), await seenOf(env)]).toStrictEqual([plain(NOW), { at: NOW + HOUR, openAt: NOW + HOUR, restores: [] }]);
   }
   await db.prepare(RESTORED).bind(NOW + 4 * HOUR, NOW).run();
   expect(await beat(env, db, NOW + 5 * HOUR, false)).toBe('level');
-  expect(await seenOf(env)).toStrictEqual({ at: NOW + 5 * HOUR, restores: [{ to: NOW, at: NOW + 4 * HOUR, opened: false }] });
+  expect(await seenOf(env)).toStrictEqual({ at: NOW + 5 * HOUR, openAt: NOW + HOUR, restores: [{ to: NOW, at: NOW + 4 * HOUR, opened: false }] });
   expect(await beat(env, db, NOW + 6 * HOUR, true)).toBe('level');
   expect((await seenOf(env)).restores).toStrictEqual([{ to: NOW, at: NOW + 4 * HOUR, opened: true }]);
 });

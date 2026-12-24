@@ -123,6 +123,15 @@ export const MIGRATIONS: readonly Migration[] = [
     `CREATE TABLE public_route_versions (id TEXT NOT NULL PRIMARY KEY, route_id TEXT NOT NULL REFERENCES public_routes (id) ON DELETE CASCADE, stops TEXT NOT NULL, published_at INTEGER NOT NULL) STRICT`,
     `CREATE INDEX public_route_versions_route ON public_route_versions (route_id)`,
   ],
+  // 版 10：記録の `returned_at`（本人が、取り下げを、最後に戻した時刻）と、取り下げた・戻した・隠した・狭めた行だけの索引（DK-0133）。
+  // 時刻で動く処理が、毎回、引く（records/erase.ts・recovery/cuts.ts）。
+  [
+    `ALTER TABLE records ADD COLUMN returned_at INTEGER`,
+    `CREATE INDEX records_due ON records (due_at) WHERE due_at IS NOT NULL`,
+    `CREATE INDEX records_returned ON records (returned_at) WHERE returned_at IS NOT NULL`,
+    `CREATE INDEX records_hidden ON records (hidden_at) WHERE hidden_at IS NOT NULL`,
+    `CREATE INDEX records_narrowed ON records (narrowed_at) WHERE narrowed_at IS NOT NULL`,
+  ],
 ];
 
 /**
@@ -171,7 +180,7 @@ export const SHARED_COLUMNS: Readonly<Record<string, Readonly<Record<string, num
   catalog_entries: { kind: 7, key: 7, entry: 7, found: 7, found_at: 7, declined_at: 7 },
   enemy_kind_sets: { id: 8, decided_at: 8, kinds: 8 },
   runners: { id: 9, account_id: 9, ja: 9, romaji: 9, made_at: 9, added_on: 9, added: 9 },
-  records: { id: 9, core: 9, extras: 9, description: 9, link: 9, board: 9, total_ms: 9, video: 9, route_version: 9, hidden_at: 9, dropped_at: 9, due_at: 9, erasing_at: 9, narrowed_at: 9, revision: 9, published_at: 9, changed_at: 9 },
+  records: { id: 9, core: 9, extras: 9, description: 9, link: 9, board: 9, total_ms: 9, video: 9, route_version: 9, hidden_at: 9, dropped_at: 9, due_at: 9, erasing_at: 9, narrowed_at: 9, revision: 9, published_at: 9, changed_at: 9, returned_at: 10 },
   record_runners: { record_id: 9, seat: 9, runner_id: 9 },
   record_requests: { id: 9, fixes: 9, account_id: 9, sent_key: 9, core: 9, extras: 9, description: 9, link: 9, board: 9, total_ms: 9, video: 9, route_version: 9, route: 9, bytes: 9, revision: 9, asked_at: 9, declined_at: 9, declined_for: 9 },
   public_route_ids: { id: 9, runner_id: 9 },

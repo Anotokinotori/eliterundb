@@ -42,7 +42,7 @@ test('狭めたあとの中身は、どの部分の組でも、分けた中身�
   for (let bits = 0; bits < 2 ** RECORD_PARTS.length; bits++) {
     const parts: RecordPart[] = RECORD_PARTS.filter((_, i) => (bits >> i) % 2 === 1);
     await db.prepare(`UPDATE records SET extras = ?, description = ?, route_version = ?, revision = 1 WHERE id = ?`).bind(extras, description, version, id).run();
-    await narrowRecord(db, account, id, parts, NOW);
+    await narrowRecord(env, db, account, id, parts, NOW);
     const after = withoutParts(splitContent(content), parts);
     const now = await row(id);
     expect([now?.core, now?.extras, now?.description, now?.route_version], parts.join()).toStrictEqual([core, JSON.stringify(after.extras), after.description, after.extras.route?.version ?? null]);

@@ -18,7 +18,7 @@
 //   今の共有のデータとの違いの、相手の番号（`compareShared`。DK-0092）。
 import { haltOf } from '../halt.ts';
 import type { Admin } from '../login/admin.ts';
-import type { Differences, Person } from './compare.ts';
+import type { Differences } from './compare.ts';
 import { type Cut, CUT_KEEP_MS, type Restore } from './cuts.ts';
 import type { Applied } from './reapply.ts';
 
@@ -60,8 +60,13 @@ export type Backup = {
 export type Taken = { readonly takenAt: number } | { readonly refused: 'full' | 'back' | 'lost' };
 /** 今の、表ごとの行の数と、戻す前の写し（`takenAt`）との違い（比べる写しが無ければ、null）。 */
 export type Compared = { readonly tables: Backup['tables']; readonly differences: (Differences & { readonly takenAt: number }) | null };
-/** 写しから戻すときに、入れ物に渡すもの。`at` は、戻した時刻として書く値。`pulseAt` は、始める前に読んだ、共有のデータの印。 */
-export type RestoreOrder = { readonly cuts: readonly Cut[]; readonly restores: readonly Restore[]; readonly by: string; readonly at: number; readonly pulseAt: number | null };
+/**
+ * 記録を当て直すときに、入れ物に渡すもの。`at` は、戻した時刻として書く値。`pulseAt` は、始める前に読んだ、共有のデータの印（＝戻した先）。
+ * `openAt` は、サイトを開けているのを見た、いちばん新しい時刻（見たことが無ければ、null）。
+ */
+export type ReapplyOrder = { readonly cuts: readonly Cut[]; readonly by: string; readonly at: number; readonly pulseAt: number; readonly openAt: number | null };
+/** 写しから戻すときに、入れ物に渡すもの。`pulseAt` は、印が無ければ、null。 */
+export type RestoreOrder = Omit<ReapplyOrder, 'pulseAt'> & { readonly restores: readonly Restore[]; readonly pulseAt: number | null };
 /** 写しから戻した結果。`leftOut`：戻さなかった表。`peopleFrom`：足し直した人を選んだ写し（無ければ、null）。戻さなかったら、その訳。 */
 export type Restored =
   | { readonly restored: { readonly takenAt: number; readonly at: number; readonly applied: Applied; readonly leftOut: readonly string[]; readonly peopleFrom: number | null } }
@@ -75,7 +80,8 @@ export type BackupStoreStub = {
   visit(now: number, paused: boolean): Promise<void>;
   list(now: number): Promise<readonly Backup[]>;
   take(now: number): Promise<Taken>;
-  people(after: number, until: number, restores: readonly Restore[]): Promise<readonly Person[] | null>;
+  newest(after: number, until: number, restores: readonly Restore[]): Promise<number | null>;
+  reapplyFrom(takenAt: number, order: ReapplyOrder, now: number): Promise<Applied>;
   compare(now: number, against: { readonly takenAt: number } | { readonly after: number; readonly until: number } | null): Promise<Compared>;
   restoreFrom(takenAt: number, order: RestoreOrder, now: number): Promise<Restored>;
 };
@@ -125,9 +131,14 @@ export async function takeBackup(env: BackupBindings | undefined, _by: Admin, no
   return within(storeOf(env).take(now), BACKUP_VISIT_WAIT_MS);
 }
 
-/** 足し直す人（`after` より後・`until` より前の、いちばん新しい写しから）。使える写しが無ければ、null。 */
-export async function peopleAfter(env: BackupBindings | undefined, { after, until, restores }: { readonly after: number; readonly until: number; readonly restores: readonly Restore[] }): Promise<readonly Person[] | null> {
-  return within(storeOf(env).people(after, until, restores), BACKUP_VISIT_WAIT_MS);
+/** `after` より後・`until` より前に取った、足し直すもとに使える、いちばん新しい写しの時刻。無ければ、null。 */
+export async function newestBackup(env: BackupBindings | undefined, { after, until, restores }: { readonly after: number; readonly until: number; readonly restores: readonly Restore[] }): Promise<number | null> {
+  return within(storeOf(env).newest(after, until, restores), BACKUP_VISIT_WAIT_MS);
+}
+
+/** 前の時点に戻っている共有のデータに、`takenAt` の写しから足し直して、記録を当て直す（呼ぶのは、reapply.ts だけ）。答えが返らないときは、投げる。 */
+export async function reapplyShared(env: BackupBindings | undefined, takenAt: number, order: ReapplyOrder, now: number): Promise<Applied> {
+  return within(storeOf(env).reapplyFrom(takenAt, order, now), BACKUP_VISIT_WAIT_MS);
 }
 
 /** 今の共有のデータと、戻す前の写しの違い。 */

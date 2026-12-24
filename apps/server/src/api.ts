@@ -499,13 +499,13 @@ export const api = new Hono<{ Bindings: Bindings }>()
   )
   .post('/records/narrow', entry({ feature: 'own-records', who: 'signed-in', unlimited: true }), body(NARROW_BODY, RECORD_ID_BODY_BYTES), async (c) => {
     const { id, parts } = c.req.valid('json');
-    return c.json(await narrowRecord(await shared.open(c.env), c.var.account, id, parts, Date.now()));
+    return c.json(await narrowRecord(c.env, await shared.open(c.env), c.var.account, id, parts, Date.now()));
   })
   .post('/records/drop', entry({ feature: 'own-records', who: 'signed-in', unlimited: true }), body(ID_BODY, RECORD_ID_BODY_BYTES), async (c) =>
-    c.json(await dropRecord(await shared.open(c.env), c.var.account, c.req.valid('json').id, Date.now())),
+    c.json(await dropRecord(c.env, await shared.open(c.env), c.var.account, c.req.valid('json').id, Date.now())),
   )
   .post('/records/return', entry({ feature: 'own-records', who: 'signed-in' }), body(ID_BODY, RECORD_ID_BODY_BYTES), async (c) =>
-    c.json({ returned: await returnRecord(await shared.open(c.env), c.var.account, c.req.valid('json').id) }),
+    c.json({ returned: await returnRecord(c.env, await shared.open(c.env), c.var.account, c.req.valid('json').id, Date.now()) }),
   )
   // 無い道（その方法を受けない道も）。入口を通らないので、ここで数える（DK-0066）。入口を通った要求が、だれにも答えられずに、
   // ここへ落ちたときは、入口が数える（重ねて数えない）。

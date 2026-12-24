@@ -14,19 +14,25 @@
 //   途中で落ちたら、予約の行が、印の付いたまま残る。次に動いた処理が、2 からやり直す（どれも、何回行っても、同じ）。
 //   予約の行が消えるのは、いちばん後ろなので、入れ物だけが残って、だれのものか分からなくなることが、無い。
 // - 切ったもの・消したものの記録（recovery/cuts.ts。DK-0083）にも、入れる：予約を置く前（書けなくても、置く）・取り消したあと
-//   （書けなくても、取り消したまま）・消し始めて、入れ物を消す前（書けるまで、消さない。scheduled.ts）。
+//   （書けなくても、取り消したまま）・消し始めて、入れ物を消す前（書けるまで、消さない。scheduled.ts。走者の番号も、一緒に）。
+// - 公開する記録（DK-0133）：その人のほかに、つながる走者のいない記録は、3 の取引で、一緒に消す（records/erase.ts）。名前・申請・公開した
+//   ルートは、アカウントの行と一緒に消える。
 // - 残すもの：利用を止める表（`suspensions`）と、管理者の操作の履歴（`admin_log`）は、アカウントを指さないので、残る（DATA-DEC-0018@r3 の2・3）。
 import { rowsOf } from '../admin/log.ts';
 import { type DeclaredList, haltsAny } from '../halt.ts';
 import { type Account, isVerified, type Withdrawing } from '../login/session.ts';
 import { type CutBindings, noteCut } from '../recovery/cuts.ts';
+import { erasingRecordsOf } from '../records/erase.ts';
 import type { SharedDb } from '../shared/db.ts';
 
 /** 予約してから、消すまでに、空ける間（DATA-DEC-0018@r3）。取り消す道が止まっているのを見たら、そこから、数え直す。 */
 export const WITHDRAW_WAIT_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** 時刻で動く処理が、1回に消す人数の上限（無料の枠の、1回の実行で呼べる回数に収める）。残りは、次の回。 */
-export const WITHDRAWALS_PER_RUN = 10;
+/**
+ * 時刻で動く処理が、1回に消す人数の上限（無料の枠の、1回の実行で呼べる回数に収める。取引の中の文を、1つずつ数えても：DK-0133）。
+ * 残りは、次の回。
+ */
+export const WITHDRAWALS_PER_RUN = 5;
 
 /**
  * 本人が、予約を取り消すのに通る道の、名乗り（ログインは、切ってあるので、ログインし直す道も要る）：取り消す道（api.ts の
@@ -118,5 +124,5 @@ export async function takeDue(db: SharedDb, now: number, limit: number = WITHDRA
 /** 共有のデータの、その人の行を消す（1つの取引）。入れ物を消したあとに、呼ぶ。もう消えていれば、何もしない。`takeDue` が作った値でなければ、投げる。 */
 export async function eraseAccount(db: SharedDb, leaving: Leaving): Promise<void> {
   if (!isLeaving(leaving)) throw new Error('the withdrawal was not taken');
-  await db.batch([db.prepare(ERASE_INVITATION).bind(leaving.id), db.prepare(ERASE_ACCOUNT).bind(leaving.id)]);
+  await db.batch([db.prepare(ERASE_INVITATION).bind(leaving.id), ...erasingRecordsOf(db, leaving.id), db.prepare(ERASE_ACCOUNT).bind(leaving.id)]);
 }

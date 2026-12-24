@@ -8,23 +8,19 @@
 // - このコードの知らない表（`SHARED_TABLES` に無い表）が、写しにあれば、戻さずに、名前を答える（`leftOut`）。作り方を、知らない。
 // - 行は、まとめて入れる（1つの文に、`CHUNK_BYTES` まで。1つの取引の、文の数を、少なくする）。
 import { CREATE_VERSIONS, MIGRATIONS, SHARED_COLUMNS, SHARED_TABLES, type SharedDb, type SharedStatement, WRITE_VERSION } from '../shared/db.ts';
-import type { SharedCopy, TableRows } from './backup-format.ts';
-import type { Person } from './compare.ts';
+import { bytesOf, CHUNK_BYTES, type SharedCopy, type TableRows } from './backup-format.ts';
 import type { Cut } from './cuts.ts';
 import { RESTORED, stillAt } from './pulse.ts';
-import { type Applied, reapplySteps } from './reapply.ts';
-
-/** 1つの文に渡す、行の並び（JSON）の大きさの上限（UTF-8 のバイト）。D1 の、1つの値の上限（文書では 2,000,000）より、小さくする。 */
-export const CHUNK_BYTES = 1_500_000;
+import { type Applied, type Before, reapplySteps } from './reapply.ts';
 
 /** 戻した結果。`leftOut`：写しにあって、戻さなかった表。 */
 export type Rebuilt = { readonly applied: Applied; readonly leftOut: readonly string[] };
 
 /**
- * 戻すときに、一緒に使うもの。`takenAt` は、その写しを取った時刻。`at` は、戻した時刻。`pulseAt` は、始める前に読んだ印（無ければ、null。
- * 変わっていれば、落ちる）。
+ * 戻すときに、一緒に使うもの。`takenAt` は、その写しを取った時刻。`before` は、戻す前の姿から、足し直すもの（写しが無ければ、null）。
+ * `at` は、戻した時刻。`pulseAt` は、始める前に読んだ印（無ければ、null。変わっていれば、落ちる）。
  */
-export type RebuildWith = { readonly takenAt: number; readonly cuts: readonly Cut[]; readonly people: readonly Person[]; readonly by: string; readonly at: number; readonly pulseAt: number | null };
+export type RebuildWith = { readonly takenAt: number; readonly cuts: readonly Cut[]; readonly before: Before | null; readonly by: string; readonly at: number; readonly pulseAt: number | null };
 
 // D1 と SQLite が、自分のために持つ表は、除く。あとに作った表から消す（指す側の表が、先に消える）。
 const PRESENT = `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' ORDER BY rowid DESC`;
@@ -32,8 +28,6 @@ const DEFER_KEYS = `PRAGMA defer_foreign_keys = on`;
 const dropOf = (name: string): string => `DROP TABLE "${name.replaceAll('"', '""')}"`;
 // 数が違えば、取引ごと、落とす（版の表の、主キーが重なる）。
 const countOf = (name: string): string => `INSERT INTO schema_versions (version) SELECT 1 WHERE (SELECT COUNT(*) FROM ${name}) <> ?1`;
-
-const bytesOf = (text: string): number => new TextEncoder().encode(text).length;
 
 /** 表1つ分の行を、入れる文。列は、その版の列（`SHARED_COLUMNS`。写しの行の列と同じことは、呼ぶ前に、確かめてある）。 */
 function insertsOf(db: SharedDb, { name, rows }: TableRows, version: number, chunkBytes: number): SharedStatement[] {
@@ -66,11 +60,11 @@ function insertsOf(db: SharedDb, { name, rows }: TableRows, version: number, chu
 }
 
 /** 写しから、組み直す（上の説明）。写しの形と、版は、呼ぶ前に、確かめておく。`chunkBytes` は、試験が、小さくする。 */
-export async function rebuildFrom(db: SharedDb, copy: SharedCopy, { takenAt, cuts, people, by, at, pulseAt }: RebuildWith, chunkBytes: number = CHUNK_BYTES): Promise<Rebuilt> {
+export async function rebuildFrom(db: SharedDb, copy: SharedCopy, { takenAt, cuts, before, by, at, pulseAt }: RebuildWith, chunkBytes: number = CHUNK_BYTES): Promise<Rebuilt> {
   const present = (await db.prepare(PRESENT).all<{ name: string }>()).results.map((row) => row.name);
   const steps = MIGRATIONS.map((migration, i) => [db.prepare(WRITE_VERSION).bind(i + 1), ...migration.map((statement) => db.prepare(statement))]);
   const tables = copy.tables.filter(({ name }) => name !== 'schema_versions' && Object.hasOwn(SHARED_TABLES, name));
-  const before = [
+  const rebuilt = [
     stillAt(db, pulseAt),
     db.prepare(DEFER_KEYS),
     ...present.map((name) => db.prepare(dropOf(name))),
@@ -80,7 +74,7 @@ export async function rebuildFrom(db: SharedDb, copy: SharedCopy, { takenAt, cut
     ...tables.map(({ name, rows }) => db.prepare(countOf(name)).bind(rows.length)),
     ...steps.slice(copy.version).flat(),
   ];
-  const { statements, read } = reapplySteps(db, { cuts, people, by, how: 'restore' }, at);
-  const results = await db.batch([...before, ...statements, db.prepare(RESTORED).bind(at, takenAt)]);
-  return { applied: read(results.slice(before.length)), leftOut: copy.tables.map(({ name }) => name).filter((name) => !Object.hasOwn(SHARED_TABLES, name)) };
+  const { statements, read } = reapplySteps(db, { cuts, back: { before }, by, how: 'restore' }, at);
+  const results = await db.batch([...rebuilt, ...statements, db.prepare(RESTORED).bind(at, takenAt)]);
+  return { applied: read(results.slice(rebuilt.length)), leftOut: copy.tables.map(({ name }) => name).filter((name) => !Object.hasOwn(SHARED_TABLES, name)) };
 }

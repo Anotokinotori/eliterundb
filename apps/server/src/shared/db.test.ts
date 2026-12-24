@@ -325,7 +325,7 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
    *   前からある表を指す外部キーは、`REFERENCES 表 (列) ON DELETE CASCADE` の形だけ（列の決まりの、最後に書く）。
    *   ほかの形（消したときの動きを、書かない・`RESTRICT`・`SET NULL` など）は、前の版のコードが、指された行を、消せなくなりうる。
    *   指す先が、その表の主キーであることは、文の形からは見えないので、下の試験が、D1 に当てて見る。
-   * - 索引を作る。重なりを許さない索引（`UNIQUE`）は、同じ直しで作った表にだけ（前からある表に付けると、前の版のコードの
+   * - 索引を作る（1つの列に値のある行だけの索引も）。重なりを許さない索引（`UNIQUE`）は、同じ直しで作った表にだけ（前からある表に付けると、前の版のコードの
    *   書き込みが、断られうる。入っている中身によっては、直しそのものが、落ちる）。
    * - 列を足す。型と、その型に合う、決まった値の `DEFAULT` だけ（下の `DEFAULTS`）。`NOT NULL` は、空でない `DEFAULT` と
    *   一緒のときだけ（前の版のコードの書き込みには、その値が入る）。`CHECK`・`REFERENCES`・`UNIQUE` を付けない。
@@ -346,7 +346,7 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
         created.add(name);
         continue;
       }
-      const index = /^CREATE (UNIQUE )?INDEX (?!IF )\w+ ON (\w+) \([\w, ]+\)$/.exec(statement);
+      const index = /^CREATE (UNIQUE )?INDEX (?!IF )\w+ ON (\w+) \([\w, ]+\)(?: WHERE \w+ IS NOT NULL)?$/.exec(statement);
       if (index !== null) {
         if (index[1] !== undefined && !created.has(index[2] ?? '')) return false;
         continue;
@@ -389,7 +389,7 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       [`CREATE TABLE t (\n  id INTEGER PRIMARY KEY,\n  body TEXT NOT NULL CHECK (length(body) < 100),\n  UNIQUE (body)\n) STRICT`],
       // 重なりを許さない索引と、外部キーは、同じ直しで作った表になら、書ける（自分を指すものも）。
       [`CREATE TABLE p (id INTEGER PRIMARY KEY, name TEXT NOT NULL) STRICT`, `CREATE UNIQUE INDEX p_name ON p (name)`, `CREATE TABLE c (id INTEGER PRIMARY KEY, p_id INTEGER NOT NULL REFERENCES p (id), up INTEGER REFERENCES c (id)) STRICT`],
-      [`CREATE INDEX a_two ON a (body, id)`],
+      [`CREATE INDEX a_two ON a (body, id)`, `CREATE INDEX a_some ON a (body) WHERE body IS NOT NULL`],
       // 前からある表を指す外部キーは、消したときに、一緒に消える形だけ。
       [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER NOT NULL REFERENCES a (id) ON DELETE CASCADE) STRICT`],
       [`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a (id) ON DELETE CASCADE, note TEXT) STRICT`, `CREATE INDEX c_a ON c (a_id)`],
@@ -711,6 +711,13 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       `CREATE INDEX public_routes_runner ON public_routes (runner_id)`,
       `CREATE TABLE public_route_versions (id TEXT NOT NULL PRIMARY KEY, route_id TEXT NOT NULL REFERENCES public_routes (id) ON DELETE CASCADE, stops TEXT NOT NULL, published_at INTEGER NOT NULL) STRICT`,
       `CREATE INDEX public_route_versions_route ON public_route_versions (route_id)`,
+    ],
+    [
+      `ALTER TABLE records ADD COLUMN returned_at INTEGER`,
+      `CREATE INDEX records_due ON records (due_at) WHERE due_at IS NOT NULL`,
+      `CREATE INDEX records_returned ON records (returned_at) WHERE returned_at IS NOT NULL`,
+      `CREATE INDEX records_hidden ON records (hidden_at) WHERE hidden_at IS NOT NULL`,
+      `CREATE INDEX records_narrowed ON records (narrowed_at) WHERE narrowed_at IS NOT NULL`,
     ],
   ];
 

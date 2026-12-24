@@ -266,7 +266,10 @@ describe('手で、今すぐ取る（takeBackup。DK-0091）', () => {
 
 describe('足し直す人・違いを、どの写しから見るか（DK-0092）', () => {
   test('範囲の中の、いちばん新しいもの。前の復元で捨てた期間のもの・形の違うもの・壊れたものは、飛ばす。1つも無ければ、null', async () => {
-    const who = async (restores: readonly Restore[] = []) => (await store().people(NOW, NOW + 4 * HOUR, restores))?.map(({ id }) => id) ?? null;
+    const who = async (restores: readonly Restore[] = []) => {
+      const at = await store().newest(NOW, NOW + 4 * HOUR, restores);
+      return at === null ? null : (await backupOf(at)).tables.find(({ name }) => name === 'accounts')?.rows.map(({ id }) => id);
+    };
     expect(await who()).toBeNull();
     for (const n of [1, 2, 3]) {
       await db.prepare(`INSERT INTO accounts (id, discord_id, created_at) VALUES (?1, ?1, ?2)`).bind(`p${n}`, NOW).run();

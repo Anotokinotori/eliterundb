@@ -58,9 +58,9 @@ describe('見せない', () => {
     await db.prepare(`UPDATE records SET hidden_at = 1`).run();
     expect(await seen(id)).toStrictEqual(NONE);
     await db.prepare(`UPDATE records SET hidden_at = NULL`).run();
-    await dropRecord(db, me, id, NOW);
+    await dropRecord(env, db, me, id, NOW);
     expect(await seen(id)).toStrictEqual(NONE);
-    await returnRecord(db, me, id);
+    await returnRecord(env, db, me, id, NOW);
     expect(await seen(id)).toStrictEqual(ALL);
     await withdraw(me.id);
     expect(await seen(id)).toStrictEqual(NONE);
@@ -84,7 +84,7 @@ describe('見せない', () => {
   test('ルートを引っ込めると、記録は見えたまま、ルートの版が見えなくなる。ほかの記録が使っていれば、見える', async () => {
     const id = await published(db, me, contentLike({ route }));
     const second = await published(db, me, contentLike({ route, video: 'video000001' }));
-    await narrowRecord(db, me, id, ['route'], NOW);
+    await narrowRecord(env, db, me, id, ['route'], NOW);
     expect(await seen(id)).toStrictEqual(ALL);
     await db.prepare(`UPDATE records SET hidden_at = 1 WHERE id = ?`).bind(second).run();
     expect(await seen(id)).toStrictEqual([true, true, false]);
@@ -121,7 +121,7 @@ test('走者のページには、その人の、見せる記録だけが、掲�
   await published(db, other);
   for (const [n, id] of ids.entries()) await db.prepare(`UPDATE records SET published_at = ? WHERE id = ?`).bind(n, id).run();
   await db.prepare(`UPDATE records SET hidden_at = 1 WHERE id = ?`).bind(ids[1]).run();
-  await dropRecord(db, me, ids[2] ?? '', NOW);
+  await dropRecord(env, db, me, ids[2] ?? '', NOW);
   expect((await shownRunner(db, runner.id))?.records.map((record) => record.id)).toStrictEqual([ids[3], ids[0]]);
 });
 
