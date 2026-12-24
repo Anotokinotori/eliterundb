@@ -44,9 +44,9 @@ async function command(...args: string[]) {
 
 test('打ったとおりに、作る流れへ渡す。次の段が読む値と、取れなかった絵の名前を出す', async () => {
   const out = join(folder, 'dist');
-  expect(await command('--site', SITE, '--first', '--again', 'UI_X', '--again', 'UI_Y', '--out', out)).toStrictEqual({ exit: 0, output: `state=changed\nfailed=3\nfailed_mark=${markOf(['UI_A', 'UI_B', 'UI_C'])}\n` });
+  expect(await command('--site', SITE, '--first', '--republish', '--again', 'UI_X', '--again', 'UI_Y', '--out', out)).toStrictEqual({ exit: 0, output: `state=changed\nfailed=3\nfailed_mark=${markOf(['UI_A', 'UI_B', 'UI_C'])}\n` });
   const fileOf = (name: string) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
-  expect(make.mock.lastCall?.[0]).toMatchObject({ site: SITE, store: STORE, first: true, again: ['UI_X', 'UI_Y'], out, base: CATALOG_BASE.map(({ icon }) => icon), headers: fileOf('_headers'), config: fileOf('wrangler.jsonc') });
+  expect(make.mock.lastCall?.[0]).toMatchObject({ site: SITE, store: STORE, first: true, republish: true, again: ['UI_X', 'UI_Y'], out, base: CATALOG_BASE.map(({ icon }) => icon), headers: fileOf('_headers'), config: fileOf('wrangler.jsonc') });
   expect(said.join('\n')).toMatch(/作った画像 4・落とした画像 2[\s\S]*無い絵（1）：UI_A[\s\S]*取れなかった絵（2。.*）：UI_B・UI_C/);
 });
 
@@ -80,10 +80,10 @@ test('中身の印：並びが違っても同じ。1つでも替われば、違�
   expect(new Set([['UI_A', 'UI_B'], ['UI_A', 'UI_C'], ['UI_A'], ['UI_AUI_B']].map(markOf)).size).toBe(4);
 });
 
-test('付けなければ、はじめてではなく、取り直すものも無い', async () => {
+test('付けなければ、はじめてではなく、同じものを載せ直さず、取り直すものも無い', async () => {
   make.mockResolvedValue({ state: 'same', made: 0, dropped: 0, absent: [], failed: [] });
   expect(await command('--site', SITE)).toStrictEqual({ exit: 0, output: 'state=same\nfailed=0\nfailed_mark=\n' });
-  expect(make.mock.lastCall?.[0]).toMatchObject({ first: false, again: [] });
+  expect(make.mock.lastCall?.[0]).toMatchObject({ first: false, republish: false, again: [] });
 });
 
 test('済まなければ、終了コードが 1 で、次の段が読む値は、書かない（載せない）', async () => {

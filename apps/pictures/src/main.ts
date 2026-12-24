@@ -1,8 +1,10 @@
 // 画像の置き場所に載せるもの（dist）を作る命令（DK-0105）。
 //
-//   node src/main.ts --site <サイトの出どころ> [--first] [--again <絵の名前>] [--out <作る所>]
+//   node src/main.ts --site <サイトの出どころ> [--first] [--republish] [--again <絵の名前>] [--out <作る所>]
 //
 // - `--first`：置き場所に、まだ何も載せていないとき（一覧が無い）だけ付ける。
+// - `--republish`：中身が同じでも、載せ直す。前の回に、載せたものが、置き場所でそろわなかったとき、もう1度載せて、見るために付ける。
+//   取り直しは、しない。置き場所にあるものが、一覧と違えば（無ければ）、その名前を言って、済まない。
 // - `--again`：載せてある絵が、おかしいとき（代わりの絵が載っている・一覧にあるのに、無い）に、取得元から取り直す。いくつでも付けられる。
 //   取り直せなければ、その絵は落ちる（画面には、絵の無い形で出る。次の回で、また取る）。
 // - `--out`：作る所。省けば、dist。手元で確かめるときは、このリポジトリの外を指す（公式の絵を、写しの中に置かない）。
@@ -24,7 +26,7 @@ const here = (path: string): string => fileURLToPath(new URL(`../${path}`, impor
 const say = (line: string): void => console.log(oneLine(line));
 
 try {
-  const { values } = parseArgs({ options: { site: { type: 'string' }, first: { type: 'boolean', default: false }, again: { type: 'string', multiple: true, default: [] }, out: { type: 'string', default: here('dist') } } });
+  const { values } = parseArgs({ options: { site: { type: 'string' }, first: { type: 'boolean', default: false }, republish: { type: 'boolean', default: false }, again: { type: 'string', multiple: true, default: [] }, out: { type: 'string', default: here('dist') } } });
   if (values.site === undefined) throw new Error('--site に、サイトの出どころを書きます。');
   const store = neighborOriginOf(new URL(values.site).hostname, 'pictures');
   if (store === null) throw new Error('置き場所の住所が、分かりません（サイトの住所の形が違うか、置き場所のアカウントの名前が、まだ決まっていない）。');
@@ -34,6 +36,7 @@ try {
     first: values.first,
     base: CATALOG_BASE.map(({ icon }) => icon),
     again: values.again,
+    republish: values.republish,
     out: resolve(values.out),
     headers: readFileSync(here('_headers'), 'utf8'),
     config: readFileSync(here('wrangler.jsonc'), 'utf8'),

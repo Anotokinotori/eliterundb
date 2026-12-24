@@ -1,14 +1,15 @@
 // 画像の置き場所に載せるもの（dist）を作る（DK-0105）。載せるのは、別の段（ここでは、Cloudflare に触らない）。
 //
 // 1. サイトに、承認した分の絵の名前を聞く（`GET /api/pictures/icons`）。止めている・休んでいるなら、何もしない。
-// 2. はじめの表と合わせて、要る画像の一覧を作り、今の置き場所の一覧（`/list.json`）と比べる。同じなら、何もしない。
+// 2. はじめの表と合わせて、要る画像の一覧を作り、今の置き場所の一覧（`/list.json`）と比べる。同じなら、何もしない（`republish` か、名指しで取り直すときのほか）。
 // 3. 無いものだけを、取得元から、1つずつ、間をあけて取り、形を直す。取れなかったものは、そのまま（次の回で、また取る）。
 // 4. 前からあるものは、今の置き場所から運ぶ（取得元からは、取り直さない）。1枚でも、中身が一覧と違えば、投げる。
 // 5. 要らなくなったもの（承認を外した・絵の名前が変わった）を落とし、一覧を書いて、全部を確かめる。終わりに、もう1度、サイトに聞く
 //    （取っているあいだに、止められた・承認を外されたなら、載せない）。
 //
 // - 途中で落ちたら、もう1度走らせる：dist にあるものは、取り直さない。
-// - 「載せ直すか」（`changed`）は、出来たものが、今の置き場所と違うかだけで決まる。取得元が全部落ちている回は、false。
+// - 「載せ直すか」（`changed`）は、出来たものが、今の置き場所と違うかで決まる（`republish` か、名指しで取り直したときは、同じでも、載せ直す）。
+//   取得元が全部落ちている回は、`same`。
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -32,6 +33,8 @@ export interface MakeOptions {
   readonly base: readonly string[];
   /** 取得元から取り直す絵の、名前。今の置き場所にあるものは、使わない（取り直せなければ、落ちる）。 */
   readonly again: readonly string[];
+  /** 中身が、置き場所と同じでも、載せ直す（載せたものが、置き場所でそろったかを、もう1度見るとき）。ほかは、何も変えない。 */
+  readonly republish: boolean;
   /** 作る所（dist）。 */
   readonly out: string;
   /** 応答のヘッダー（_headers）と、Worker の設定（wrangler.jsonc）の、中身。 */
@@ -221,7 +224,7 @@ export async function make(options: MakeOptions): Promise<Made> {
   const outcome = { made, dropped, absent, failed };
   const list: PictureList = { config, files: { ...Object.fromEntries(kept), ...fresh } };
   // 名指しで取り直したら、同じ絵でも、載せ直す（一覧にあるのに、置き場所に無いとき、一覧は同じになる）。
-  if (live !== null && again.size === 0 && listText(list) === listText(live)) return { state: 'same', ...outcome };
+  if (live !== null && again.size === 0 && !options.republish && listText(list) === listText(live)) return { state: 'same', ...outcome };
   if (made === 0 && live === null) throw new Error('1枚も、取れませんでした。');
 
   // 前からあるものを、運ぶ。

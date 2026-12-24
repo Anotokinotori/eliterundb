@@ -69,7 +69,7 @@ function world() {
     const work = over.work ?? folder();
     asked.length = 0;
     said.length = 0;
-    const result = await make({ site: SITE, store: STORE, first: false, again: [], out, work, headers: '/*\n', config: '{}', get, sleep: async (ms) => void slept.push(ms), say: (line) => void said.push(line), ...over });
+    const result = await make({ site: SITE, store: STORE, first: false, again: [], republish: false, out, work, headers: '/*\n', config: '{}', get, sleep: async (ms) => void slept.push(ms), say: (line) => void said.push(line), ...over });
     return { ...result, out, work, files: filesIn(out) };
   };
   /** 作ったものを、置き場所に載せる（載せる段の代わり。設定のファイルは、配られない）。 */
@@ -636,6 +636,44 @@ describe('名指しで取り直す（--again）', () => {
     expect(files).toContain(tile);
     publish(out);
     expect([entry()?.tiles.set, (await run()).state]).toStrictEqual([tile.split('/')[2], 'same']);
+  });
+});
+
+describe('中身が同じでも、載せ直す（--republish）', () => {
+  test('置き場所にあるものを、そのまま、全部そろえる。公式の画像は、頼まない。前の版と比べる確かめも、1つ前の一覧も、ふだんどおり', async () => {
+    const { state, change, run, publish, images } = await settled();
+    const keeps = async () => {
+      const good = new Map(state.live);
+      const { out, ...result } = await run({ republish: true });
+      expect(images()).toBe(0);
+      publish(out);
+      expect(state.live).toStrictEqual(good);
+      return [result.state, result.made, result.failed];
+    };
+    expect(await keeps()).toStrictEqual(['changed', [], []]);
+    // 1つ前の一覧と、その中身も、持ったまま。
+    const was = state.live.size;
+    change({ warps: [...fakeMap().warps, { id: 9000, label: 3, x: 5, y: 5 }] });
+    publish((await run()).out);
+    expect(state.live.size).toBe(was + 1);
+    expect(await keeps()).toStrictEqual(['changed', [], []]);
+    // 公式が、急に減らして返しても、入れない（名指しとは、違う）。
+    change({ warps: fakeMap().warps.slice(0, 5) });
+    expect(await keeps()).toStrictEqual(['changed', [], [expect.stringMatching(/^warps-2：/)]]);
+  });
+
+  test('置き場所に無いものがあれば、取り直し方を言って、済まない。止めている・一覧が無いときは、頼まれても、載せ直さない', async () => {
+    const { state, run } = await settled();
+    const good = new Map(state.live);
+    state.live.delete([...good.keys()].find((path) => path.startsWith('/tiles/')) ?? '');
+    expect((await run()).state).toBe('same');
+    await expect(run({ republish: true })).rejects.toThrow(/置き場所(?:に|の).*--again/);
+    state.live = new Map(good);
+    state.kinds = stop('feature-stopped');
+    expect(await run({ republish: true })).toMatchObject({ state: 'stopped', files: [] });
+    state.kinds = { at: null, kinds: {} };
+    state.live.clear();
+    await expect(run({ republish: true })).rejects.toThrow('置き場所に、一覧がありません');
   });
 });
 

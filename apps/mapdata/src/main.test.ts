@@ -43,9 +43,9 @@ async function command(...args: string[]) {
 
 test('打ったとおりに、作る流れへ渡す。次の段が読む値と、前のままにした部品・増えた地図・消えた地図を出す', async () => {
   const [out, work] = [join(folder, 'dist'), join(folder, 'work')];
-  expect(await command('--site', SITE, '--first', '--again', 'tiles-2', '--again', 'enemies', '--out', out, '--work', work)).toStrictEqual({ exit: 0, output: `state=changed\nfailed=2\nfailed_mark=${markOf(['floors-7', 'enemies'])}\nwaiting=4\nwaiting_mark=${markOf(['地図 9', '種類 55', '種類 700', '種類 149'])}\nnews=3\n` });
+  expect(await command('--site', SITE, '--first', '--republish', '--again', 'tiles-2', '--again', 'enemies', '--out', out, '--work', work)).toStrictEqual({ exit: 0, output: `state=changed\nfailed=2\nfailed_mark=${markOf(['floors-7', 'enemies'])}\nwaiting=4\nwaiting_mark=${markOf(['地図 9', '種類 55', '種類 700', '種類 149'])}\nnews=3\n` });
   const fileOf = (name: string) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
-  expect(make.mock.lastCall?.[0]).toMatchObject({ site: SITE, store: STORE, first: true, again: ['tiles-2', 'enemies'], out, work, headers: fileOf('_headers'), config: fileOf('wrangler.jsonc') });
+  expect(make.mock.lastCall?.[0]).toMatchObject({ site: SITE, store: STORE, first: true, republish: true, again: ['tiles-2', 'enemies'], out, work, headers: fileOf('_headers'), config: fileOf('wrangler.jsonc') });
   expect(said.join('\n')).toMatch(/warps-2・tiles-41[\s\S]*足した地図：41[\s\S]*消えた地図.*：9[\s\S]*区分が外れた.*：55・700・149[\s\S]*はじめて分かったこと（2）：\n- 区分の無い種類：1\n- 公式から消えた種類：2\n[\s\S]*（2。.*）：\n- floors-7：形が違う\n- enemies：少ない/);
 });
 
@@ -88,10 +88,10 @@ test('前のままの部品の、訳だけが変わっても、印は同じ。�
   expect((await marks({ gone: ['7'], dropped: ['5'] }))[1]).not.toBe(waiting);
 });
 
-test('付けなければ、はじめてではなく、取り直す部品も無い。作る所は、Git が見ない dist', async () => {
+test('付けなければ、はじめてではなく、同じものを載せ直さず、取り直す部品も無い。作る所は、Git が見ない dist', async () => {
   make.mockResolvedValue({ state: 'same', made: [], added: [], gone: [], failed: [], dropped: [], told: [] });
   expect(await command('--site', SITE)).toStrictEqual({ exit: 0, output: 'state=same\nfailed=0\nfailed_mark=\nwaiting=0\nwaiting_mark=\nnews=0\n' });
-  expect(make.mock.lastCall?.[0]).toMatchObject({ first: false, again: [], out: expect.stringMatching(/apps[\\/]mapdata[\\/]dist$/) as string, work: join(tmpdir(), 'eliterundb-mapdata') });
+  expect(make.mock.lastCall?.[0]).toMatchObject({ first: false, republish: false, again: [], out: expect.stringMatching(/apps[\\/]mapdata[\\/]dist$/) as string, work: join(tmpdir(), 'eliterundb-mapdata') });
 });
 
 test('済まなければ、終了コードが 1 で、次の段が読む値は、書かない（載せない）', async () => {

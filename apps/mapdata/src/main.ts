@@ -1,8 +1,10 @@
 // 地図のデータの置き場所に載せるもの（dist）を作る命令（DK-0114）。
 //
-//   node src/main.ts --site <サイトの出どころ> [--first] [--again <部品>] [--out <作る所>] [--work <取った画像を置く所>]
+//   node src/main.ts --site <サイトの出どころ> [--first] [--republish] [--again <部品>] [--out <作る所>] [--work <取った画像を置く所>]
 //
 // - `--first`：置き場所に、まだ何も載せていないとき（一覧が無い）だけ付ける。
+// - `--republish`：中身が同じでも、載せ直す。前の回に、載せたものが、置き場所でそろわなかったとき、もう1度載せて、見るために付ける。
+//   取り直しは、しない。前の版と比べる確かめは、ふだんどおり。置き場所にあるものが、一覧と違えば（無ければ）、その名前を言って、済まない。
 // - `--again`：載せてある部品が、おかしいとき（ほかの絵が載っている・一覧にあるのに、無い）と、公式の大きな変わりを、確かめが止めたが、
 //   人が公式の地図を見て、合っていると分かったときに、その部品を、公式から取り直す。前のものと比べる確かめは、しない。いくつでも付けられる。
 //   部品の名前：`tiles-<地図>`・`floors-<地図>`・`warps-<地図>`（地図は、公式の番号）・`enemies`。
@@ -31,7 +33,7 @@ const sayAll = (title: string, lines: readonly string[]): void => [title, ...lin
 
 try {
   const { values } = parseArgs({
-    options: { site: { type: 'string' }, first: { type: 'boolean', default: false }, again: { type: 'string', multiple: true, default: [] }, out: { type: 'string', default: here('dist') }, work: { type: 'string', default: join(tmpdir(), 'eliterundb-mapdata') } },
+    options: { site: { type: 'string' }, first: { type: 'boolean', default: false }, republish: { type: 'boolean', default: false }, again: { type: 'string', multiple: true, default: [] }, out: { type: 'string', default: here('dist') }, work: { type: 'string', default: join(tmpdir(), 'eliterundb-mapdata') } },
   });
   if (values.site === undefined) throw new Error('--site に、サイトの出どころを書きます。');
   const store = neighborOriginOf(new URL(values.site).hostname, 'mapdata');
@@ -41,6 +43,7 @@ try {
     store,
     first: values.first,
     again: values.again,
+    republish: values.republish,
     out: resolve(values.out),
     work: resolve(values.work),
     headers: readFileSync(here('_headers'), 'utf8'),

@@ -5,8 +5,8 @@
 // 3. 公式の地図から、部品ごとに作る：`tiles-<地図>`・`floors-<地図>`・`warps-<地図>`・`enemies`（全部の地図を、まとめて）。
 //    確かめに通らなければ、その部品だけ、前のまま。タイルは、公式の版が同じなら、取りに行かない。
 //    - 公式に増えた地図は、タイル・階・ワープがそろったら、足す（そろわなければ、次の回）。公式から消えた地図は、前のまま残して、知らせる。
-// 4. 今の一覧と同じなら（道具の記録の、作り方の番号・設定・公式の版も）、載せ直さない。違えば、一覧が指すものの全部と、前の一覧が指すもの
-//    （前の一覧を開いたままの画面のため）を、そろえる。
+// 4. 今の一覧と同じなら（道具の記録の、作り方の番号・設定・公式の版も）、載せ直さない（`republish` か、名指しで取り直したときのほか）。
+//    載せ直すなら、一覧が指すものの全部と、前の一覧が指すもの（前の一覧を開いたままの画面のため）を、そろえる。
 //    前からあるものは、今の置き場所から運ぶ。名前に入っている中身の印で、1つずつ確かめる。
 // 5. 終わりに、もう1度、サイトと置き場所に聞く（長くかかるので、そのあいだに、止められた・分類が変わった・ほかで載せた、なら、載せない）。
 import { type ApprovedKinds, approvedKindsSchema, ENEMY_CLASSES, type EnemyClass, MAP_INDEX_PATH, type MapEnemies, mapEnemiesSchema, type MapEntry, type MapFloors, mapFloorsSchema, type MapIndex, mapIndexSchema, type MapTiles, mapWarpsSchema } from '@eliterundb/domain';
@@ -52,6 +52,8 @@ export interface MakeOptions {
   readonly first: boolean;
   /** 公式から取り直す部品の、名前。前のものと比べる確かめも、しない（人が、公式の地図を見て、合っていると分かったとき）。 */
   readonly again: readonly string[];
+  /** 中身が、置き場所と同じでも、載せ直す（載せたものが、置き場所でそろったかを、もう1度見るとき）。ほかは、何も変えない。 */
+  readonly republish: boolean;
   /** 作る所（dist）と、公式から取った画像を置いておく所。 */
   readonly out: string;
   readonly work: string;
@@ -387,10 +389,10 @@ export async function make(options: MakeOptions): Promise<Made> {
   const config = hashOf(text([headers, options.config]));
   const sameIndex = live !== null && text(index) === text(live);
   const marks = Object.fromEntries(maps.flatMap(({ id }) => (sheets[id] === undefined ? [] : [[id, sheets[id]]])));
-  // 一覧が同じでも、載せ直すとき：名指しで取り直した（一覧にあるのに、置き場所に無いとき、一覧は同じになる）・ヘッダーか設定が変わった・
+  // 一覧が同じでも、載せ直すとき：そう頼まれた・名指しで取り直した（一覧にあるのに、置き場所に無いとき、一覧は同じになる）・ヘッダーか設定が変わった・
   // 作り方の番号か、公式の版か、隠している敵の種類か、区分が外れている種類か、知らせたことだけが変わった（記録を進めないと、毎週、同じ
   // タイルを取り直す・次に区分が外れても、分からない・見比べる道具が、外れたことを知らない・同じ知らせを、くり返す）。
-  if (sameIndex && again.size === 0 && usable?.config === config && isDeepStrictEqual([usable.tiles, usable.classes, usable.lapsed, usable.extra, usable.noticed], [marks, known, lapsed, used, noticed])) {
+  if (sameIndex && again.size === 0 && !options.republish && usable?.config === config && isDeepStrictEqual([usable.tiles, usable.classes, usable.lapsed, usable.extra, usable.noticed], [marks, known, lapsed, used, noticed])) {
     // 作れなかった部品があれば、取れた分を、残しておく（次に走らせたとき、公式から、取り直さない）。
     if (failed.length === 0) await clearWork(work);
     return { state: 'same', ...outcome };

@@ -72,7 +72,7 @@ function world() {
   const run = async (over: Partial<MakeOptions> = {}) => {
     const out = over.out ?? folder();
     asked.length = 0;
-    const result = await make({ site: SITE, store: STORE, first: false, base: [FACE, SWORD], again: [], out, headers: '/*\n', config: '{}', shrink, get, sleep: async (ms) => void slept.push(ms), say: (line) => void said.push(line), ...over });
+    const result = await make({ site: SITE, store: STORE, first: false, base: [FACE, SWORD], again: [], republish: false, out, headers: '/*\n', config: '{}', shrink, get, sleep: async (ms) => void slept.push(ms), say: (line) => void said.push(line), ...over });
     return { ...result, out, files: filesIn(out) };
   };
   /** 作ったものを、置き場所に載せる（載せる段の代わり。設定のファイルは、配られない）。 */
@@ -357,6 +357,42 @@ describe('載せてある絵を、取り直す', () => {
     const { run, fetched } = await settled();
     await expect(run({ again: [SWORD, BOW] })).rejects.toThrow(`表にありません（${BOW}）`);
     expect(fetched()).toStrictEqual([]);
+  });
+});
+
+describe('中身が同じでも、載せ直す（--republish）', () => {
+  test('置き場所にあるものを、そのまま、全部そろえる。取得元には、頼まない（消えた絵も、落とさない）', async () => {
+    const { state, run, publish, fetched } = await settled();
+    const good = new Map(state.live);
+    for (const answer of ['ok', 'absent', 'down'] as const) {
+      state.source = () => answer;
+      const { out, files, ...result } = await run({ republish: true });
+      expect([result, files.length, fetched()]).toStrictEqual([{ state: 'changed', made: 0, dropped: 0, absent: [], failed: [] }, good.size + 1, []]);
+      publish(out);
+      expect(state.live).toStrictEqual(good);
+    }
+  });
+
+  test('置き場所に、無い・違うものがあれば、その場所を言って、済まない（ふつうの回は、気づかない）', async () => {
+    const { state, run } = await settled();
+    const good = new Map(state.live);
+    const [path = ''] = twoOf(SWORD);
+    for (const harm of [null, webp(' other')]) {
+      state.live = new Map(good);
+      if (harm === null) state.live.delete(path);
+      else state.live.set(path, harm);
+      expect((await run()).state).toBe('same');
+      await expect(run({ republish: true })).rejects.toThrow(`置き場所の画像が、一覧と違います（${path}）`);
+    }
+  });
+
+  test('止めている・一覧が無いときは、頼まれても、載せ直さない', async () => {
+    const { state, run } = await settled();
+    state.icons = stop('feature-stopped');
+    expect(await run({ republish: true })).toMatchObject({ state: 'stopped', files: [] });
+    state.icons = [];
+    state.live.clear();
+    await expect(run({ republish: true })).rejects.toThrow('一覧を、読めませんでした（状態 404）');
   });
 });
 
