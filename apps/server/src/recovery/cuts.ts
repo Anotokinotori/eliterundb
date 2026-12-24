@@ -223,8 +223,9 @@ export async function openCopyRestores(env: CutBindings | undefined, store: stri
 const REVOKED = `SELECT 'revoke' AS kind, r.account_id AS id, MAX(r.at) AS at, NULL AS until FROM admin_log AS r WHERE r.action = 'revoke' AND r.at > ?1 AND NOT EXISTS (SELECT 1 FROM admin_log AS g WHERE g.action = 'grant' AND g.account_id = r.account_id AND g.id > r.id) GROUP BY r.account_id`;
 const SUSPENDED = `SELECT 'suspend' AS kind, discord_id AS id, suspended_at AS at, ends_at AS until FROM suspensions WHERE suspended_at > ?1 AND (ends_at IS NULL OR ends_at > ?2)`;
 const WITHDRAWN = `SELECT 'withdraw' AS kind, account_id AS id, requested_at AS at, due_at AS until FROM withdrawals WHERE requested_at > ?1`;
-// 公開する記録の、取り下げ・隠した・狭めた跡（記録の行に、時刻がある。引くのは、その行だけの索引）。消した跡と、直した跡は、残らない。
+// 公開する記録の、取り下げ・戻した・隠した・狭めた跡（記録の行に、時刻がある。引くのは、その行だけの索引）。消した跡と、直した跡は、残らない。
 const DROPPED = `SELECT 'record-drop' AS kind, id, dropped_at AS at, NULL AS until FROM records WHERE due_at IS NOT NULL AND dropped_at > ?1`;
+const RETURNED = `SELECT 'record-return' AS kind, id, returned_at AS at, NULL AS until FROM records WHERE returned_at > ?1 AND dropped_at IS NULL`;
 const HIDDEN = `SELECT 'record-hide' AS kind, id, hidden_at AS at, NULL AS until FROM records WHERE hidden_at > ?1`;
 const NARROWED = `SELECT 'record-narrow' AS kind, id, narrowed_at AS at, NULL AS until FROM records WHERE narrowed_at > ?1`;
 
@@ -234,6 +235,6 @@ const NARROWED = `SELECT 'record-narrow' AS kind, id, narrowed_at AS at, NULL AS
  */
 export async function refillCuts(env: CutBindings | undefined, db: SharedDb, now: number): Promise<void> {
   const since = now - CUT_KEEP_MS;
-  const found = await db.batch([db.prepare(REVOKED).bind(since), db.prepare(SUSPENDED).bind(since, now), ...[WITHDRAWN, DROPPED, HIDDEN, NARROWED].map((sql) => db.prepare(sql).bind(since))]);
+  const found = await db.batch([db.prepare(REVOKED).bind(since), db.prepare(SUSPENDED).bind(since, now), ...[WITHDRAWN, DROPPED, RETURNED, HIDDEN, NARROWED].map((sql) => db.prepare(sql).bind(since))]);
   await mustNote(env, found.flatMap((rows) => rowsOf<Cut>(rows)));
 }

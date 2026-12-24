@@ -164,6 +164,23 @@ describe('出す範囲を狭める', () => {
     expect(await contentNow(id)).toStrictEqual(bareLike({ team: now?.team }).content);
   });
 
+  test('狭めた時刻は、掲載した時刻より前にも、前に狭めた時刻より前にも、ならない（時計が戻っても・同時に2つ来ても）', async () => {
+    const id = await published(db, me);
+    const at = async () => (await db.prepare(`SELECT narrowed_at FROM records`).first())?.['narrowed_at'];
+    await narrowRecord(env, db, me, id, ['tsurumi'], NOW - 5);
+    expect(await at()).toBe(NOW);
+    // 見たあと、書く前に、もう片方（時刻は、あと）が済む。
+    const racing: SharedDb = {
+      prepare: (sql) => db.prepare(sql),
+      batch: async (statements) => {
+        await narrowRecord(env, db, me, id, ['splits'], NOW + 9);
+        return db.batch(statements);
+      },
+    };
+    await narrowRecord(env, racing, me, id, ['artifacts'], NOW + 5);
+    expect(await at()).toBe(NOW + 9);
+  });
+
   test('隠された・取り下げた記録も、狭められる。ほかの人の記録・無い番号は gone（待っている直す申請も、変わらない）', async () => {
     const id = await published(db, me);
     await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion: '9.9' }), NOW);
@@ -175,7 +192,7 @@ describe('出す範囲を狭める', () => {
 });
 
 describe('取り下げる・戻す', () => {
-  test('取り下げると、7日あとの、消す時刻が付く。もう1度は、延びない。戻すと、もとのとおり', async () => {
+  test('取り下げると、7日あとの、消す時刻が付く。もう1度は、延びない。戻すと、もとのとおり（戻した時刻だけが、残る）', async () => {
     const id = await published(db, me);
     const before = await everything(db);
     const dropped = { dropped: { at: NOW, dueAt: NOW + 7 * DAY_MS } };
@@ -184,8 +201,10 @@ describe('取り下げる・戻す', () => {
     await unchanged(() => dropRecord(env, db, me, id, NOW + 1), dropped);
     expect((await readOwn(db, me, id))?.record?.dropped).toStrictEqual({ ...dropped.dropped, erasing: false });
     expect(await returnRecord(env, db, me, id, NOW)).toBe(true);
-    expect(await everything(db)).toBe(before);
     await unchanged(() => returnRecord(env, db, me, id, NOW), false);
+    expect(await db.prepare(`SELECT returned_at FROM records`).first()).toStrictEqual({ returned_at: NOW + 1 });
+    await db.prepare(`UPDATE records SET returned_at = NULL`).run();
+    expect(await everything(db)).toBe(before);
   });
 
   test('消す時刻を過ぎていても、消し始めるまでは、戻せる。消し始めたら、戻せない', async () => {

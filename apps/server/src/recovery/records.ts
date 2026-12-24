@@ -2,8 +2,8 @@
 // 足し直すもの。使うのは、reapply.ts（1つの取引で送る）。
 //
 // - 当て直し方（`RECORD_STEPS`）：時刻を比べるのは、行に、比べる時刻があるときだけ。消した記録・消した走者の行は、時刻を見ずに、消す。
-//   - 取り下げ（`record-drop`）は、まだ取り下げていなければ、付ける。消す時刻は、今から `DROP_WAIT_MS` あと。戻した（`record-return`）は、
-//     それより前の取り下げを、外す。
+//   - 取り下げ（`record-drop`）は、まだ取り下げていなければ、付ける（行が、その取り下げを戻したあとの姿なら、付けない）。消す時刻は、今から
+//     `DROP_WAIT_MS` あと。戻した（`record-return`）は、それより前の取り下げを、外す。
 //   - 狭めた（`record-narrow`）：行が、その前に狭めたままなら、任意の部分を、全部外す（どの部分を狭めたかは、記録に無い）。その時刻より
 //     後に掲載した行は、狭めたあとの中身なので、変えない。
 //   - 直した（`record-fix`）：行の中身が、その前のままなら、隠す。直したあとの中身が、戻す前の写しにあれば、直す申請として足す（下）。
@@ -24,8 +24,8 @@ import type { Cut, CutKind } from './cuts.ts';
 type Row = TableRows['rows'][number];
 
 // どの文も、`?1` は、記録の並び（JSON）。`?2` は、取り下げた記録の、消す時刻。
-const DROP = `UPDATE records SET dropped_at = j.value ->> 'at', due_at = ?2 FROM json_each(?1) AS j WHERE records.id = j.value ->> 'id' AND records.dropped_at IS NULL RETURNING id`;
-const RETURN = `UPDATE records SET dropped_at = NULL, due_at = NULL FROM json_each(?1) AS j WHERE records.id = j.value ->> 'id' AND records.dropped_at <= j.value ->> 'at' AND records.erasing_at IS NULL RETURNING id`;
+const DROP = `UPDATE records SET dropped_at = j.value ->> 'at', due_at = ?2 FROM json_each(?1) AS j WHERE records.id = j.value ->> 'id' AND records.dropped_at IS NULL AND COALESCE(records.returned_at, 0) < j.value ->> 'at' RETURNING id`;
+const RETURN = `UPDATE records SET dropped_at = NULL, due_at = NULL, returned_at = j.value ->> 'at' FROM json_each(?1) AS j WHERE records.id = j.value ->> 'id' AND records.dropped_at < j.value ->> 'at' AND records.erasing_at IS NULL RETURNING id`;
 const ERASE = `DELETE FROM records WHERE id IN (SELECT j.value ->> 'id' FROM json_each(?1) AS j) RETURNING id`;
 const HIDE = `UPDATE records SET hidden_at = j.value ->> 'at' FROM json_each(?1) AS j WHERE records.id = j.value ->> 'id' AND records.hidden_at IS NULL RETURNING id`;
 const FIX = `UPDATE records SET hidden_at = j.value ->> 'at' FROM json_each(?1) AS j WHERE records.id = j.value ->> 'id' AND records.hidden_at IS NULL AND records.changed_at < j.value ->> 'at' RETURNING id`;
@@ -78,7 +78,7 @@ export function recordsBefore(copy: SharedCopy, { after, last, cuts }: { readonl
   const isUnfixed = (row: Row): boolean => (fixes.get(row['id']) ?? 0) > Number(row['changed_at']);
   // 狭めた・直した記録より前の姿の行（止めたあとの写しなら、それが、いちばん新しい姿）。
   const isPast = (row: Row): boolean => !last && (isUnfixed(row) || (narrows.get(row['id']) ?? 0) > Math.max(Number(row['narrowed_at']), Number(row['published_at']) - 1));
-  const isPulled = (row: Row): boolean => row['dropped_at'] !== null || row['hidden_at'] !== null || [drops, erased, hides].some((cut) => cut.has(row['id']));
+  const isPulled = (row: Row): boolean => row['dropped_at'] !== null || row['hidden_at'] !== null || (drops.get(row['id']) ?? 0) > Number(row['returned_at'] ?? 0) || [erased, hides].some((cut) => cut.has(row['id']));
   return {
     runners: rowsIn(copy, 'runners').filter((row) => row['account_id'] !== null),
     routeIds: rowsIn(copy, 'public_route_ids'),

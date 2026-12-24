@@ -713,7 +713,9 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       `CREATE INDEX public_route_versions_route ON public_route_versions (route_id)`,
     ],
     [
+      `ALTER TABLE records ADD COLUMN returned_at INTEGER`,
       `CREATE INDEX records_due ON records (due_at) WHERE due_at IS NOT NULL`,
+      `CREATE INDEX records_returned ON records (returned_at) WHERE returned_at IS NOT NULL`,
       `CREATE INDEX records_hidden ON records (hidden_at) WHERE hidden_at IS NOT NULL`,
       `CREATE INDEX records_narrowed ON records (narrowed_at) WHERE narrowed_at IS NOT NULL`,
     ],

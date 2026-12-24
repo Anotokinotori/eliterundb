@@ -14,6 +14,7 @@ import { cancelRequest, resend, type SentContent, sendFix, sendRecord } from '..
 import { shownRecord, shownRoute, shownRunner } from '../records/shown.ts';
 import { DAILY_HOUR, runScheduled, type ScheduledBindings } from '../scheduled.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
+import { BACKUPS_BY_HAND, listBackups } from './backups.ts';
 import { dropCut, mustNote } from './cuts.ts';
 import { forgetBackups } from './fake-backups.ts';
 import { forgetCuts, restore, snapshot, type Snapshot } from './fake-cuts.ts';
@@ -21,7 +22,8 @@ import { type Applied, reapplyCuts } from './reapply.ts';
 import { prepareRollback, restoreBackup, takeNow } from './restore.ts';
 
 // 公開する記録の操作を、でたらめに並べる（種を決めて、回す。DK-0128）。3人が、名前を決める・申請する・出し直す・取り消す・直す申請を出す・
-// 足す・狭める・取り下げる・戻す・退会の予約を置く・取り消す。管理者が、承認する・隠す・見せる（隠すと見せるの口は、まだ無いので、作り物）。
+// 足す・狭める・取り下げる・戻す（同じ瞬間に、続けて押すことも）・退会の予約を置く・取り消す。管理者が、承認する・隠す・見せる（隠すと見せるの
+// 口は、まだ無いので、作り物）。
 // 時刻で動く処理が動き、共有のデータを、前の時点に戻す（支度をして巻き戻す・手で取った写しから戻す・古い写ししか無い・写しが無い）。
 //
 // 操作のたびに、別に持った模型（だれの・どの記録が・どの中身で、見えてよいか）と、だれにでも返す読み方の答えの全部を、比べる：
@@ -276,7 +278,9 @@ async function run(seed: number): Promise<Record<string, number>> {
   /** 前の時点へ戻して、当て直す。 */
   const goBack = async () => {
     points = points.filter(({ at }) => at > now - 25 * DAY_MS);
-    const how = pick(['ready', 'ready', 'copy', 'old', 'none'] as const) ?? 'ready';
+    // 手で取った写しが、もう上限まであれば、支度ができない（断る）。写しの無い戻し方にする（写しの入れ物は、空になる）。
+    const full = (await listBackups(env, BY, now)).backups.filter(({ byHand }) => byHand).length >= BACKUPS_BY_HAND;
+    const how = full ? 'none' : (pick(['ready', 'ready', 'copy', 'old', 'none'] as const) ?? 'ready');
     const to = pick(points.filter(({ copy, at }) => (how !== 'copy' || copy) && at < now));
     if (to === undefined) return;
     // 支度をしないと、いちばん新しい印より後へ戻したことには、気づけない。
@@ -435,6 +439,23 @@ async function run(seed: number): Promise<Record<string, number>> {
       expect(await returnRecord(env, db, accountOf(one.owner), id, now)).toBe(true);
       setRecord(id, { due: null });
     },
+    // 取り下げると戻すを、同じ瞬間に、続けて押す（時計は、少し戻ることもある）。
+    'drop and return': async () => {
+      const [id, one] = anyRecord() ?? [];
+      if (id === undefined || one === undefined) return;
+      let { due } = one;
+      for (let times = 2 + below(3); times > 0; times--) {
+        const at = now - below(4);
+        if (due === null) {
+          due = at + DROP_WAIT_MS;
+          expect(await dropRecord(env, db, accountOf(one.owner), id, at)).toMatchObject({ dropped: { dueAt: due } });
+        } else {
+          due = null;
+          expect(await returnRecord(env, db, accountOf(one.owner), id, at)).toBe(true);
+        }
+      }
+      setRecord(id, { due });
+    },
     hide: async () => {
       const [id] = anyRecord() ?? [];
       if (id === undefined) return;
@@ -476,7 +497,7 @@ async function run(seed: number): Promise<Record<string, number>> {
     },
     'go back': goBack,
   };
-  const often: Readonly<Record<string, number>> = { name: 2, send: 8, resend: 2, cancel: 2, approve: 10, 'approve what is not waiting': 1, fix: 6, add: 3, narrow: 4, drop: 5, return: 3, hide: 3, show: 2, leave: 1, stay: 1, tick: 4, 'much later': 2, 'take a copy': 2, 'go back': 6 };
+  const often: Readonly<Record<string, number>> = { name: 2, send: 8, resend: 2, cancel: 2, approve: 10, 'approve what is not waiting': 1, fix: 6, add: 3, narrow: 4, drop: 5, return: 3, 'drop and return': 3, hide: 3, show: 2, leave: 1, stay: 1, tick: 4, 'much later': 2, 'take a copy': 2, 'go back': 6 };
   const bag = Object.entries(often).flatMap(([what, times]) => Array.from({ length: times }, () => what));
 
   try {
@@ -497,9 +518,10 @@ async function run(seed: number): Promise<Record<string, number>> {
       await tick();
     }
     await check();
-    // 記録を消しても、公開したルートの見出しは、本人がいるあいだ、残る（見えない）。
+    // 記録を消しても、公開したルートの見出しは、本人がいるあいだ、残る（見えない）。同じルートを使う申請が待っていれば、その中にも、名前がある。
     const [left, besides] = [await everything(db), await everything(db, 'public_routes')];
-    const erased = (id: string | null, word: string): boolean => id !== null && !model.records.has(id) && !model.waiting.has(id) && word.startsWith('w');
+    const inUse = new Set([...model.waiting.values()].map(({ sent }) => sent.route?.route.name));
+    const erased = (id: string | null, word: string): boolean => id !== null && !model.records.has(id) && !model.waiting.has(id) && word.startsWith('w') && !inUse.has(word);
     const remains = words.filter(({ word, owner, id }) => (present(owner) ? erased(id, word) && besides.includes(word) : left.includes(word)));
     expect(remains).toStrictEqual([]);
   } catch (error) {
