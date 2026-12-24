@@ -5,6 +5,7 @@
 // - 送り直し：端末が付けた、同じ `key` の申請があれば、新しく作らずに、その申請を返す（中身が同じかは、見ない）。日付・区分と、
 //   直す申請なら、直す記録の今の様子は、その前に見る（前に受けたあとで、記録が変わっていれば、`changed`）。
 // - 記録の番号は、申請を受けたときに作る。直す申請の番号は、直す記録の番号と同じ（1つの記録に、直す申請は、1つまで）。
+// - `revision` は、新しい記録の申請は 1 から。直す申請は、受けた時刻から（番号が、その記録の前の申請と同じなので、`revision` で見分ける）。
 import { DAY_MS, type EpochMs, newShortId, recordChange, type RecordContent, recordCost, type RecordId, runDateOf } from '@eliterundb/domain';
 import { rowsOf } from '../admin/log.ts';
 import { readCosts } from '../catalog/entries.ts';
@@ -22,16 +23,18 @@ export type SentContent = { readonly content: RecordContent; readonly route: Sen
 /** 受けた申請。 */
 export type Accepted = { readonly sent: { readonly id: string; readonly revision: number } };
 
-/** 共有のデータの、記録の表を見ずに分かる訳。受けられるなら、null。 */
-async function refusedFor(db: SharedDb, content: RecordContent, now: number): Promise<Refused | null> {
-  if (content.date === null || content.date > runDateOf((now + DAY_MS) as EpochMs)) return { refused: 'date' };
+/** 走った日と区分から分かる、受けない訳。受けられるなら、null（走った日の分からない中身は、日付では断らない）。 */
+export async function unfitFor(db: SharedDb, content: RecordContent, now: number): Promise<Refused | null> {
+  if (content.date !== null && content.date > runDateOf((now + DAY_MS) as EpochMs)) return { refused: 'date' };
   return recordCost(content, await readCosts(db)).fitsCategory === true ? null : { refused: 'category' };
 }
+/** 共有のデータの、記録の表を見ずに分かる訳。受けられるなら、null。 */
+const refusedFor = async (db: SharedDb, content: RecordContent, now: number): Promise<Refused | null> => (content.date === null ? { refused: 'date' } : unfitFor(db, content, now));
 
 // 申請を書く2つの文の、値の場所：?1〜?8 は中身、?9 はルート、?10 は大きさ、?11 はアカウント、?12 は今の時刻、?13 は申請の番号。
 const CHECKED = `${named('?11')} AND NOT EXISTS (${twins({ account: '?11', board: '?5', video: '?7', except: '?13' })}) AND ${room({ account: '?11', bytes: '?10', except: '?13' })} AND ${routeFree('?9', '?11')}`;
 // ?14 は `key`、?15 は直す記録（新しい記録なら NULL）、?16 は、その記録の、見た `revision`。
-const SEND = `INSERT INTO record_requests (${CONTENT_COLUMNS}, route, bytes, account_id, asked_at, id, sent_key, fixes, revision) SELECT ${CONTENT_VALUES}, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 1 WHERE NOT EXISTS (SELECT 1 FROM record_requests AS q WHERE (q.account_id = ?11 AND q.sent_key = ?14) OR q.id = ?13) AND (?15 IS NULL OR (EXISTS (SELECT 1 FROM records AS r WHERE r.id = ?15 AND r.revision = ?16 AND r.dropped_at IS NULL) AND ${mine('?15', '?11')})) AND ${CHECKED}`;
+const SEND = `INSERT INTO record_requests (${CONTENT_COLUMNS}, route, bytes, account_id, asked_at, id, sent_key, fixes, revision) SELECT ${CONTENT_VALUES}, ?9, ?10, ?11, ?12, ?13, ?14, ?15, CASE WHEN ?15 IS NULL THEN 1 ELSE ?12 END WHERE NOT EXISTS (SELECT 1 FROM record_requests AS q WHERE (q.account_id = ?11 AND q.sent_key = ?14) OR q.id = ?13) AND (?15 IS NULL OR (EXISTS (SELECT 1 FROM records AS r WHERE r.id = ?15 AND r.revision = ?16 AND r.dropped_at IS NULL) AND ${mine('?15', '?11')})) AND ${CHECKED}`;
 const SENT = `SELECT id, revision FROM record_requests WHERE account_id = ?1 AND sent_key = ?2`;
 // ?14 は、その申請の、見た `revision`。
 const RESEND = `UPDATE record_requests SET (${CONTENT_COLUMNS}) = (${CONTENT_VALUES}), route = ?9, bytes = ?10, asked_at = ?12, revision = revision + 1, declined_at = NULL, declined_for = NULL WHERE id = ?13 AND account_id = ?11 AND revision = ?14 AND ${CHECKED} RETURNING id, revision`;

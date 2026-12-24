@@ -13,7 +13,7 @@
 //   - 入室の取り消し・利用の停止・退会の予約・公開した記録を引っ込める操作と、戻す操作は、記録を待つのを `NOTE_WAIT_MS` でやめて、進める
 //     （`noteCut`・`dropCut`。落ちたことは、決まった語で、記録に出す）。足りない分は、時刻で動く処理が、共有のデータから入れ直す
 //     （`refillCuts`）。
-//   - 退会・取り下げの期限が来て消すときと、写しを消す予約は、記録が書けるまで、進めない（`mustNote`。待つ長さに、上限は無い。時刻で動く処理が呼ぶ
+//   - 退会・取り下げの期限が来て消すとき・管理者が記録を消すときと、写しを消す予約は、記録が書けるまで、進めない（`mustNote`。待つ長さに、上限は無い。時刻で動く処理が呼ぶ
 //     `refillCuts`・`sweepCuts` にも、無い：止まるのは、その回だけで、どの回も、ほかの段のあとに呼ぶ。scheduled.ts）。
 // - 同じ入れ物が、共有のデータの印（`Seen`。前の時点に戻ったことに気づくための値と、これまでの復元）も、覚える（DK-0090。pulse.ts）。
 // - 同じ入れ物が、利用者1人分の入れ物を、前の時点に戻した分（`CopyRestore`。DK-0094）も、覚える。利用者ごとの入れ物は、起きるたびに、
@@ -31,8 +31,8 @@ import type { SharedDb } from '../shared/db.ts';
  * - `withdraw`：退会の予約を置いた（`until` は、消す時刻）。`stay`：その予約を取り消した。`erase`：期限が来て、消し始めた。
  * - `copy-erase`：サーバーの写しを消す予約を置いた。
  * - `record-drop`：公開した記録を、本人が取り下げた。`record-return`：本人が、戻した。`record-erase`：記録を、消し始めた。
- * - `record-hide`：管理者が、記録を隠した。`record-narrow`：本人が、記録の出す範囲を狭めた。`record-fix`：承認した直しで、記録の中身が
- *   変わった。
+ * - `record-hide`：管理者が、記録を隠した。`record-narrow`：本人が、記録の出す範囲を狭めた。`record-fix`：承認した直しか、管理者の直しで、
+ *   記録の中身が変わった。
  * - `runner-erase`：退会で、走者（公開する名前と番号）を、消し始めた。
  */
 export const CUT_KINDS = ['revoke', 'suspend', 'withdraw', 'stay', 'erase', 'copy-erase', 'record-drop', 'record-return', 'record-erase', 'record-hide', 'record-narrow', 'record-fix', 'runner-erase'] as const;

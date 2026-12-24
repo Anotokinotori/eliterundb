@@ -719,6 +719,13 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       `CREATE INDEX records_hidden ON records (hidden_at) WHERE hidden_at IS NOT NULL`,
       `CREATE INDEX records_narrowed ON records (narrowed_at) WHERE narrowed_at IS NOT NULL`,
     ],
+    [
+      `ALTER TABLE records ADD COLUMN shown_at INTEGER`,
+      `CREATE INDEX record_requests_asked ON record_requests (asked_at, id)`,
+      `CREATE INDEX records_video ON records (video) WHERE video IS NOT NULL`,
+      `CREATE INDEX record_requests_video ON record_requests (video) WHERE video IS NOT NULL`,
+      `CREATE INDEX admin_log_records ON admin_log (account_id, id) WHERE subject IS NOT NULL`,
+    ],
   ];
 
   test('済んだ直しは、書き換えない（一覧が、写しと、同じ）', () => {

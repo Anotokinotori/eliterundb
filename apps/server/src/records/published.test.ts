@@ -164,7 +164,7 @@ describe('出す範囲を狭める', () => {
     expect(await contentNow(id)).toStrictEqual(bareLike({ team: now?.team }).content);
   });
 
-  test('狭めた時刻は、掲載した時刻より前にも、前に狭めた時刻より前にも、ならない（時計が戻っても・同時に2つ来ても）', async () => {
+  test('狭めた時刻は、掲載した時刻より前にならず、前に狭めた時刻より、必ず大きい（時計が戻っても・同時に2つ来ても）', async () => {
     const id = await published(db, me);
     const at = async () => (await db.prepare(`SELECT narrowed_at FROM records`).first())?.['narrowed_at'];
     await narrowRecord(env, db, me, id, ['tsurumi'], NOW - 5);
@@ -178,6 +178,17 @@ describe('出す範囲を狭める', () => {
       },
     };
     await narrowRecord(env, racing, me, id, ['artifacts'], NOW + 5);
+    expect(await at()).toBe(NOW + 10);
+  });
+
+  test('中身の変わった時刻は、時計が戻っても・同じ瞬間でも、必ず進む（足す・狭める）', async () => {
+    const id = await published(db, me, bareLike());
+    const at = async () => (await db.prepare(`SELECT changed_at FROM records`).first())?.['changed_at'];
+    expect(await addParts(db, me, { id, revision: 1 }, bareLike({ tsurumi }), NOW - 5)).toHaveProperty('added');
+    expect(await at()).toBe(NOW + 1);
+    await narrowRecord(env, db, me, id, ['tsurumi'], NOW - 5);
+    expect(await at()).toBe(NOW + 2);
+    expect(await addParts(db, me, { id, revision: 3 }, bareLike({ tsurumi }), NOW + 9)).toHaveProperty('added');
     expect(await at()).toBe(NOW + 9);
   });
 
@@ -234,7 +245,7 @@ describe('取り下げる・戻す', () => {
     await unchanged(() => dropRecord(env, db, other, id, NOW), gone);
     await unchanged(() => sendFix(db, other, freshKey(), { id, revision: 1 }, bareLike({ gameVersion: '9.9' }), NOW), gone);
     await unchanged(() => readOwn(db, other, id), null);
-    expect((await listOwn(db, other)).records).toStrictEqual([]);
+    expect((await listOwn(db, other, NOW)).records).toStrictEqual([]);
     expect(await sendRecord(db, other, freshKey(), bareLike(), NOW)).toHaveProperty('sent');
     await dropRecord(env, db, me, id, NOW);
     await unchanged(() => returnRecord(env, db, other, id, NOW), false);
@@ -244,7 +255,7 @@ describe('取り下げる・戻す', () => {
     const id = await published(db, me);
     await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion: '9.9' }), NOW);
     await dropRecord(env, db, me, id, NOW);
-    expect(await approve(db, id, 1)).toBe(true);
+    expect(await approve(db, id, NOW)).toBe(true);
     const record = (await readOwn(db, me, id))?.record;
     expect([record?.content.gameVersion, record?.dropped?.at]).toStrictEqual(['9.9', NOW]);
   });

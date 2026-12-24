@@ -83,7 +83,7 @@ test('通しで：名前を決める → 申請 → 出し直す → 承認 → 
   expect(await approve(db, id, 2, Date.now())).toBe(true);
   const route = routeLike();
   expect(await json(await post('/add', token, { id, revision: 1, ...bareLike({ gameVersion: '6.3', route }) }, env))).toStrictEqual({ added: { revision: 2 } });
-  expect(await json(await post('/fix', token, { key: freshKey(), id, revision: 2, ...bareLike({ gameVersion: '6.4', route }) }, env))).toStrictEqual({ sent: { id, revision: 1 } });
+  expect(await json(await post('/fix', token, { key: freshKey(), id, revision: 2, ...bareLike({ gameVersion: '6.4', route }) }, env))).toStrictEqual({ sent: { id, revision: expect.any(Number) } });
   expect(await json(await post('/narrow', token, { id, parts: ['route'] }, env))).toStrictEqual({ narrowed: { revision: 3 } });
   const one = (await json(await get(`/own/one?id=${id}`, token, env))) as { record: { content: unknown }; request: { content: unknown; route: unknown } };
   expect(one.record.content).toStrictEqual(bareLike({ gameVersion: '6.3' }).content);

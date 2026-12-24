@@ -43,6 +43,9 @@ export const named = (account: string): string => `EXISTS (SELECT 1 FROM runners
 /** その記録を出した人（席 0）である。 */
 export const mine = (record: string, account: string): string => `EXISTS (SELECT 1 FROM record_runners AS m JOIN runners AS n ON n.id = m.runner_id WHERE m.record_id = ${record} AND m.seat = 0 AND n.account_id = ${account})`;
 
+/** その記録を出した人（席 0）の、アカウントの番号（いなければ NULL）。 */
+export const ownerOf = (record: string): string => `(SELECT n.account_id FROM record_runners AS m JOIN runners AS n ON n.id = m.runner_id WHERE m.record_id = ${record} AND m.seat = 0)`;
+
 /** 同じ人の、同じ区分・同じ動画の、記録と申請（`except` の番号のほか）。 */
 export const twins = ({ account, board, video, except }: Readonly<Record<'account' | 'board' | 'video' | 'except', string>>): string =>
   `SELECT 'record' AS kind, t.id AS id FROM records AS t JOIN record_runners AS m ON m.record_id = t.id AND m.seat = 0 JOIN runners AS n ON n.id = m.runner_id WHERE n.account_id = ${account} AND t.board = ${board} AND t.video = ${video} AND t.id <> ${except} UNION ALL SELECT 'request', t.id FROM record_requests AS t WHERE t.account_id = ${account} AND t.board = ${board} AND t.video = ${video} AND t.id <> ${except}`;

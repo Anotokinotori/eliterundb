@@ -3,28 +3,28 @@ import { env } from 'cloudflare:test';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { requestWithdrawal, WITHDRAW_WAIT_MS } from '../account/withdrawal.ts';
 import { QUIET_WATCH } from '../catalog/fake-source.ts';
-import type { Admin } from '../login/admin.ts';
 import type { Insider } from '../login/admit.ts';
-import { approve, bareLike, contentLike, forgetRecords, freshKey, NOW, personOf, published, routeLike, runnerPerson, sent, VIDEO } from '../records/fake-records.ts';
+import { approve, bareLike, BY, contentLike, forgetRecords, freshKey, NOW, personOf, published, racing, routeLike, runnerPerson, sent, VIDEO } from '../records/fake-records.ts';
+import { eraseRecord, fixRecord, hideRecord, showRecord } from '../records/moderate.ts';
 import { nameRunner } from '../records/names.ts';
 import { listOwn, readOwn } from '../records/own.ts';
 import { addParts, DROP_WAIT_MS, dropRecord, narrowRecord, returnRecord } from '../records/published.ts';
 import { cancelRequest, resend, type SentContent, sendFix, sendRecord } from '../records/requests.ts';
+import { readForReview } from '../records/review.ts';
 import { shownRecord, shownRoute, shownRunner } from '../records/shown.ts';
 import { runScheduled } from '../scheduled.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { type Cut, type CutKind, listCuts, mustNote } from './cuts.ts';
 import { forgetBackups } from './fake-backups.ts';
-import { forgetCuts, restore, snapshot, watchedCuts } from './fake-cuts.ts';
+import { forgetCuts, restore, snapshot, type Snapshot, watchedCuts } from './fake-cuts.ts';
 import { beat } from './pulse.ts';
 import { type Applied, reapplyCuts } from './reapply.ts';
 import { lookAt, prepareRollback, restoreBackup, takeNow } from './restore.ts';
 
-// 公開する記録を、前の時点に戻す（DK-0134）：操作する → 前の時点に戻す → 当て直す、の通しを、記録の種類ごとに。操作は、本物の口。管理者が
-// する操作（隠す・直しの承認）だけは、まだ口が無いので、ここの作り物（切ったものの記録と、行の書き換え）。
+// 公開する記録を、前の時点に戻す（DK-0134）：操作する → 前の時点に戻す → 当て直す、の通しを、記録の種類ごとに。操作は、本人のものも、管理者の
+// ものも、本物の口。
 
 const db: SharedDb = env.DB;
-const BY = { account: 'acc-admin' } as Admin;
 const HOUR = 60 * 60 * 1000;
 const OPEN = { DB: env.DB, USER: env.USER, CUTS: env.CUTS, BACKUPS: env.BACKUPS, ...QUIET_WATCH };
 const HALTED = { ...OPEN, HALT: 'site' };
@@ -74,18 +74,17 @@ const outlineOf = (video?: string) => ({
 /** 0 でない、変わった数。 */
 const changedIn = ({ changed }: Applied) => Object.fromEntries(Object.entries(changed).filter(([, n]) => n > 0));
 const contentOf = async (id: string) => (await shownRecord(db, id))?.content ?? null;
-const requests = async (account: Insider) => (await listOwn(db, account)).requests.map(({ id }) => id).sort();
+const requests = async (account: Insider) => (await listOwn(db, account, NOW)).requests.map(({ id }) => id).sort();
 const requested = async (account: Insider, id: string) => (await readOwn(db, account, id))?.request ?? null;
 const rows = async (sql: string) => (await db.prepare(sql).all()).results;
-/** 管理者が、隠す・直しを承認する（まだ無い口の、代わり）。 */
-async function hide(id: string, at: number): Promise<void> {
-  await mustNote(env, [cut('record-hide', id, at)]);
-  await db.prepare(`UPDATE records SET hidden_at = ? WHERE id = ?`).bind(at, id).run();
-}
+const revisionOf = async (id: string): Promise<number> => (await db.prepare(`SELECT revision FROM records WHERE id = ?`).bind(id).first<{ revision: number }>())?.revision ?? 0;
+/** 管理者が、隠す・見せる。 */
+const hide = async (id: string, at: number) => expect(await hideRecord(env, db, BY, id, at)).toStrictEqual({ hidden: true });
+const show = async (id: string, at: number) => expect(await showRecord(env, db, BY, { id, revision: await revisionOf(id) }, at)).toStrictEqual({ shown: true });
+/** 本人の直す申請を、承認する。 */
 async function fix(account: Insider, id: string, revision: number, content: SentContent, at: number): Promise<void> {
   expect(await sendFix(db, account, freshKey(), { id, revision }, content, at)).toMatchObject({ sent: { id } });
-  await mustNote(env, [cut('record-fix', id, at)]);
-  expect(await approve(db, id, 1, at)).toBe(true);
+  expect(await approve(db, id, at, at)).toBe(true);
 }
 
 describe('種類ごとの、前の時点へ戻す筋書き', () => {
@@ -93,7 +92,7 @@ describe('種類ごとの、前の時点へ戻す筋書き', () => {
     const id = await published(db, me);
     expect(changedIn(await backAfter(() => dropRecord(env, db, me, id, LATER)))).toStrictEqual({ 'record-drop': 1 });
     expect(await shownRecord(db, id)).toBeNull();
-    expect((await listOwn(db, me)).records[0]?.dropped).toStrictEqual({ at: LATER, dueAt: DUE, erasing: false });
+    expect((await listOwn(db, me, NOW)).records[0]?.dropped).toStrictEqual({ at: LATER, dueAt: DUE, erasing: false });
     expect(await returnRecord(env, db, me, id, BACK + 1)).toBe(true);
     expect(await contentOf(id)).toStrictEqual(contentLike().content);
   });
@@ -121,7 +120,7 @@ describe('種類ごとの、前の時点へ戻す筋書き', () => {
   test('隠した（record-hide）：戻しても、見えない。本人には、隠れていると見える', async () => {
     const id = await published(db, me);
     expect(changedIn(await backAfter(() => hide(id, LATER)))).toStrictEqual({ 'record-hide': 1 });
-    expect([await shownRecord(db, id), (await listOwn(db, me)).records[0]?.hidden]).toStrictEqual([null, true]);
+    expect([await shownRecord(db, id), (await listOwn(db, me, NOW)).records[0]?.hidden]).toStrictEqual([null, true]);
   });
 
   test('狭めた（record-narrow）：狭める前の時点に戻すと、任意の部分が、全部外れる。記録は、見えたまま。本人は、任意の4項目なら、承認なしで、足し直せる。足したあとに当て直しても、もう外れない', async () => {
@@ -132,7 +131,7 @@ describe('種類ごとの、前の時点へ戻す筋書き', () => {
     expect(changedIn(await backAfter(() => narrowRecord(env, db, me, id, ['splits', 'route'], LATER)))).toStrictEqual({ 'record-narrow': 1 });
     expect(await contentOf(id)).toStrictEqual(outlineOf());
     expect(await shownRoute(db, route.version.id)).toBeNull();
-    const revision = (await listOwn(db, me)).records[0]?.revision ?? 0;
+    const revision = (await listOwn(db, me, NOW)).records[0]?.revision ?? 0;
     expect(revision).toBe(2);
     const again: SentContent = { content: { ...outlineOf(), tsurumi: content.content.tsurumi } as SentContent['content'], route: null };
     expect(await addParts(db, me, { id, revision }, again, BACK + 1)).toStrictEqual({ added: { revision: 3 } });
@@ -161,9 +160,10 @@ describe('種類ごとの、前の時点へ戻す筋書き', () => {
     expect([changedIn(applied), applied.requests]).toStrictEqual([{ 'record-fix': 1 }, 1]);
     expect(await shownRecord(db, id)).toBeNull();
     expect((await requested(me, id))?.content).toStrictEqual(fixed.content);
-    expect(await approve(db, id, 1, BACK + 1)).toBe(true);
+    // 戻す前の、もう承認した申請（`LATER` のもの）とは、見分ける。
+    expect([await approve(db, id, LATER, BACK + 1), await approve(db, id, BACK, BACK + 1)]).toStrictEqual([false, true]);
     expect(await shownRecord(db, id)).toBeNull();
-    await db.prepare(`UPDATE records SET hidden_at = NULL`).run();
+    await show(id, BACK + 2);
     expect(await contentOf(id)).toStrictEqual(fixed.content);
     // もう直したあとの姿なので、当て直しても、隠れない。
     expect(changedIn((await reapplyCuts(HALTED, BY, false, BACK + 2)) as Applied)).toStrictEqual({});
@@ -173,7 +173,7 @@ describe('種類ごとの、前の時点へ戻す筋書き', () => {
   test('退会で消した（runner-erase）：戻しても、名前も、記録も、ルートも、見えない。サイトを開けたあとの処理で、アカウントも、記録も消え、使ったルートの番号は、だれも使えないまま残る', async () => {
     const route = routeLike();
     const id = await published(db, me, contentLike({ route }));
-    const runner = (await listOwn(db, me)).runner?.id ?? '';
+    const runner = (await listOwn(db, me, NOW)).runner?.id ?? '';
     expect(await shownRunner(db, runner)).not.toBeNull();
     const work = async () => {
       await requestWithdrawal(OPEN, db, me, LATER);
@@ -194,6 +194,90 @@ describe('種類ごとの、前の時点へ戻す筋書き', () => {
   });
 });
 
+describe('管理者の操作（DK-0135）を、前の時点へ戻す', () => {
+  // 隠す → 直す → 見せる、の、どこへ戻すか。直したあとの中身は、どこからでも、失われない。
+  const next = contentLike({ gameVersion: '9.9' });
+  const revise = async (id: string, at: number) => expect(await fixRecord(env, db, BY, { id, revision: await revisionOf(id) }, next.content, at)).toHaveProperty('fixed');
+  const review = (id: string) => readForReview(env, db, BY, id);
+
+  test('隠す前・隠したあとへ：隠れていて、直したあとの中身は、申請で待っている。承認するまで、見せられない。承認して、見せると、直したあとの中身', async () => {
+    for (const hiddenFirst of [false, true]) {
+      const id = await published(db, me);
+      if (hiddenFirst) await hide(id, NOW + 1);
+      const work = async () => {
+        if (!hiddenFirst) await hide(id, LATER);
+        await revise(id, LATER + 1);
+        await show(id, LATER + 2);
+        expect(await contentOf(id)).toStrictEqual(next.content);
+      };
+      expect(await backAfter(work)).toMatchObject({ requests: 1 });
+      expect(await shownRecord(db, id)).toBeNull();
+      expect(await review(id)).toMatchObject({ record: { hidden: true, content: contentLike().content }, request: { content: next.content, declined: null }, outdated: true });
+      expect(await showRecord(env, db, BY, { id, revision: 1 }, BACK + 1)).toStrictEqual({ refused: 'waiting' });
+      expect(await approve(db, id, BACK, BACK + 2)).toBe(true);
+      expect(await review(id)).toMatchObject({ request: null, outdated: false });
+      await show(id, BACK + 3);
+      expect(await contentOf(id)).toStrictEqual(next.content);
+      expect(changedIn((await reapplyCuts(HALTED, BY, false, BACK + 4)) as Applied)).toStrictEqual({});
+      expect(await contentOf(id)).toStrictEqual(next.content);
+      await eraseRecord(env, db, BY, id, BACK + 5);
+      await forgetCuts();
+      await forgetBackups();
+      await db.prepare(`DELETE FROM pulse`).run();
+    }
+  });
+
+  test('直したあとへ：隠れているだけで、申請は出来ない。そのまま、見せられる', async () => {
+    const id = await published(db, me);
+    await hide(id, NOW + 1);
+    await revise(id, NOW + 2);
+    expect(await backAfter(() => show(id, LATER))).toMatchObject({ requests: 0 });
+    expect(await review(id)).toMatchObject({ record: { hidden: true, content: next.content }, request: null, outdated: false });
+    await show(id, BACK + 1);
+    expect(await contentOf(id)).toStrictEqual(next.content);
+  });
+
+  test('隠して、見せた記録：隠す前へ戻しても、見えたまま。隠しの記録を、消せずに残していても、見せたあとの姿は、隠れない', async () => {
+    const id = await published(db, me);
+    expect(changedIn(await backAfter(async () => { await hide(id, LATER); await show(id, LATER + 1); }))).toStrictEqual({});
+    expect(await contentOf(id)).toStrictEqual(contentLike().content);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await hide(id, BACK + 1);
+    await showRecord({}, db, BY, { id, revision: 1 }, BACK + 2);
+    expect(await listCuts(env)).toContainEqual(cut('record-hide', id, BACK + 1));
+    expect(changedIn((await reapplyCuts(HALTED, BY, false, BACK + 3)) as Applied)).toStrictEqual({});
+    expect(await shownRecord(db, id)).not.toBeNull();
+  });
+
+  test('消した記録：戻しても、行ごと消える。写しからも、申請に戻らない。違いの一覧にも、出ない', async () => {
+    const id = await published(db, me);
+    const later: string[] = [];
+    const work = async () => {
+      const made = await sent(db, me, contentLike({ video: 'aaaaaaaaaaa' }));
+      expect(await approve(db, made, 1, LATER)).toBe(true);
+      later.push(made);
+      for (const one of [id, made]) expect(await eraseRecord(env, db, BY, one, LATER + 1)).toStrictEqual({ erased: true });
+    };
+    expect(await backAfter(work)).toMatchObject({ requests: 0, changed: { 'record-erase': 1 } });
+    expect([await rows(`SELECT id FROM records`), await requests(me)]).toStrictEqual([[], []]);
+    expect(later).toHaveLength(1);
+  });
+
+  test('写しのあとに、管理者が消した・見せた記録は、違いの一覧に、出ない（DK-0092）', async () => {
+    const [erased, shown] = [await published(db, me), await published(db, me, contentLike({ video: 'aaaaaaaaaaa' }))];
+    await hide(shown, NOW + 1);
+    expect(await takeNow(HALTED, BY, THEN)).toMatchObject({ takenAt: THEN });
+    await eraseRecord(env, db, BY, erased, LATER);
+    const look = async () => (await lookAt(HALTED, BY, THEN, LATER + 1)).differences;
+    // 見せた操作の行が、無ければ、出る。
+    await db.prepare(`UPDATE records SET hidden_at = NULL WHERE id = ?`).bind(shown).run();
+    expect(await look()).toMatchObject({ records: { goneTotal: 0, backTotal: 0 }, hidden: { goneTotal: 1, backTotal: 0 } });
+    await hide(shown, LATER);
+    await show(shown, LATER);
+    expect(await look()).toMatchObject({ records: { goneTotal: 0, backTotal: 0 }, hidden: { goneTotal: 0, backTotal: 0 } });
+  });
+});
+
 describe('戻す前の写しから、足し直すもの', () => {
   test('申請：取り消したものは、戻らず、承認できない。出し直したものは、出し直したあとの中身。待っていたものは、そのまま。断ったものは、残らない', async () => {
     const [waits, cancelled, resent, declined] = [await sent(db, me), await sent(db, me, contentLike({ video: 'aaaaaaaaaaa' })), await sent(db, me, contentLike({ video: 'bbbbbbbbbbb' })), await sent(db, other)];
@@ -206,11 +290,13 @@ describe('戻す前の写しから、足し直すもの', () => {
       after = await rows(`SELECT * FROM record_requests WHERE declined_at IS NULL ORDER BY id`);
     };
     expect(await backAfter(work)).toMatchObject({ requests: 2, returned: 0 });
-    // どの欄も、写しのとおり（大きさは、数え直しても、同じ）。
-    expect(await rows(`SELECT * FROM record_requests ORDER BY id`)).toStrictEqual(after);
+    // `revision` のほかは、どの欄も、写しのとおり（大きさは、数え直しても、同じ）。
+    expect(await rows(`SELECT * FROM record_requests ORDER BY id`)).toStrictEqual(after.map((row) => ({ ...row, revision: BACK })));
     expect(await requests(me)).toStrictEqual([waits, resent].sort());
     expect((await requested(me, resent))?.content).toStrictEqual(again.content);
-    expect([await approve(db, cancelled, 1, BACK), await approve(db, resent, 1, BACK), await approve(db, resent, 2, BACK)]).toStrictEqual([false, false, true]);
+    // 戻す前の `revision` とは、見分ける。
+    for (const revision of [1, BACK]) expect(await approve(db, cancelled, revision, BACK)).toBe(false);
+    expect([await approve(db, resent, 1, BACK), await approve(db, resent, 2, BACK), await approve(db, resent, BACK, BACK)]).toStrictEqual([false, false, true]);
     expect(await contentOf(resent)).toStrictEqual(again.content);
   });
 
@@ -224,12 +310,11 @@ describe('戻す前の写しから、足し直すもの', () => {
       const newcomer = await runnerPerson(db, 'acc-new', 'discord-new', 'New');
       await db.prepare(`UPDATE accounts SET created_at = ?1, admitted_at = ?1 WHERE id = 'acc-new'`).bind(LATER).run();
       theirs = await published(db, newcomer);
-      runner = (await listOwn(db, newcomer)).runner?.id ?? '';
+      runner = (await listOwn(db, newcomer, NOW)).runner?.id ?? '';
     };
     expect(await backAfter(work)).toMatchObject({ requests: 2, returned: 1 });
     expect([await shownRecord(db, mine), await shownRecord(db, theirs), await shownRoute(db, route.version.id)]).toStrictEqual([null, null, null]);
-    expect(await approve(db, mine, 1, BACK + 1)).toBe(true);
-    expect(await approve(db, theirs, 1, BACK + 1)).toBe(true);
+    for (const id of [mine, theirs]) expect([await approve(db, id, 1, BACK + 1), await approve(db, id, BACK, BACK + 1)]).toStrictEqual([false, true]);
     expect(await contentOf(mine)).toStrictEqual(content.content);
     expect((await shownRoute(db, route.version.id))?.version.stops).toStrictEqual(route.version.stops);
     expect(await shownRunner(db, runner)).toMatchObject({ id: runner, name: { ja: 'Newの名', romaji: 'New' }, records: [{ id: theirs }] });
@@ -284,7 +369,7 @@ describe('戻す前の写しから、足し直すもの', () => {
       named = (await nameRunner(db, newcomer, { ja: 'あと', romaji: 'Late' } as Parameters<typeof nameRunner>[2], LATER)).id;
     });
     expect((await shownRecord(db, id))?.runners.map(({ name }) => name)).toStrictEqual([{ ja: '新しい名', romaji: 'Newer' }]);
-    expect((await listOwn(db, newcomer)).runner).toStrictEqual({ id: named, name: { ja: 'あと', romaji: 'Late' } });
+    expect((await listOwn(db, newcomer, NOW)).runner).toStrictEqual({ id: named, name: { ja: 'あと', romaji: 'Late' } });
   });
 
   test('当て直す前に、別の番号で名前を決めていた人は、その番号のまま。落ちずに、進む', async () => {
@@ -298,7 +383,7 @@ describe('戻す前の写しから、足し直すもの', () => {
     await restore(db, then);
     const { id } = await nameRunner(db, late, name, READY + 1);
     expect(await reapplyCuts(HALTED, BY, false, BACK)).toMatchObject({ returned: 0 });
-    expect((await listOwn(db, late)).runner?.id).toBe(id);
+    expect((await listOwn(db, late, NOW)).runner?.id).toBe(id);
   });
 
   test('公開に使ったルートの番号：戻した先より後に使って、記録ごと取り下げた・退会した人のものも、残る。ほかの人は、使えない', async () => {
@@ -313,7 +398,7 @@ describe('戻す前の写しから、足し直すもの', () => {
       await runScheduled(OPEN, LATER + 1);
     };
     await backAfter(work);
-    const runner = (await listOwn(db, me)).runner?.id;
+    const runner = (await listOwn(db, me, NOW)).runner?.id;
     expect(await rows(`SELECT * FROM public_route_ids ORDER BY id`)).toStrictEqual([
       { id: kept.route.id, runner_id: runner },
       { id: left.route.id, runner_id: null },
@@ -361,6 +446,26 @@ describe('戻す前の写しから、足し直すもの', () => {
     };
     expect(await backAfter(work, { prepared: false })).toMatchObject({ requests: 1 });
     expect([await requests(other), await requests(me)]).toStrictEqual([[], [ids[2]]]);
+  });
+
+  test('開けていたあいだの写しから足し直すとき：写しのあとに隠した記録は、申請に戻らない。写しの前に見せた記録は、隠しの記録が残っていても、戻る', async () => {
+    const ids: string[] = [];
+    const work = async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      for (const video of ['aaaaaaaaaaa', 'bbbbbbbbbbb']) {
+        const id = await sent(db, me, contentLike({ video }));
+        await approve(db, id, 1, LATER);
+        ids.push(id);
+      }
+      const [later, back] = ids as [string, string];
+      await hide(back, LATER + 1);
+      expect(await showRecord({}, db, BY, { id: back, revision: 1 }, LATER + 2)).toStrictEqual({ shown: true });
+      expect(await takeNow(OPEN, BY, LATER + 3)).toStrictEqual({ takenAt: LATER + 3 });
+      await hide(later, LATER + 4);
+      expect((await listCuts(env)).map(({ kind, id }) => [kind, id])).toStrictEqual([['record-hide', back], ['record-hide', later]]);
+    };
+    expect(await backAfter(work, { prepared: false })).toMatchObject({ requests: 1 });
+    expect(await requests(me)).toStrictEqual([ids[1]]);
   });
 
   test('サイトを開けたまま取った写しは、そのあとに、開けているのを見ていなくても、戻す直前の姿ではない：写しのあとに取り消した申請は、戻らない（手で取ったもの・週ごとのもの）', async () => {
@@ -494,11 +599,9 @@ describe('切ったものの記録に、入れる（操作の側）', () => {
 
   test('取り下げる途中で、同じ人が、ほかの画面から戻しても：行が、取り下げたままなら、記録も、取り下げたほう', async () => {
     const id = await published(db, me);
-    /** 見たあと、書く前に、`work` が入る。 */
-    const racing = (work: () => Promise<unknown>): SharedDb => ({ prepare: (sql) => db.prepare(sql), batch: async (statements) => { await work(); return db.batch(statements); } });
     // 取り下げてあるのを見たあとに、戻った（記録には、まだ何も入れていない）。
     await dropRecord(env, db, me, id, NOW);
-    expect(await dropRecord(env, racing(() => returnRecord(env, db, me, id, NOW + 9)), me, id, NOW + 5)).toMatchObject({ dropped: { at: NOW + 10 } });
+    expect(await dropRecord(env, racing(db, () => returnRecord(env, db, me, id, NOW + 9)), me, id, NOW + 5)).toMatchObject({ dropped: { at: NOW + 10 } });
     expect(await listCuts(env)).toStrictEqual([cut('record-drop', id, NOW + 10)]);
     // 出ているのを見て、記録に入れたあとに、もう1つの取り下げと、戻したのが、入った。
     await returnRecord(env, db, me, id, NOW + 11);
@@ -506,10 +609,59 @@ describe('切ったものの記録に、入れる（操作の側）', () => {
       await dropRecord(env, db, me, id, NOW + 20);
       await returnRecord(env, db, me, id, NOW + 21);
     };
-    expect(await dropRecord(env, racing(work), me, id, NOW + 12)).toMatchObject({ dropped: { at: NOW + 22 } });
+    expect(await dropRecord(env, racing(db, work), me, id, NOW + 12)).toMatchObject({ dropped: { at: NOW + 22 } });
     expect(await listCuts(env)).toStrictEqual([cut('record-drop', id, NOW + 22)]);
     expect(changedIn((await reapplyCuts(HALTED, BY, false, BACK)) as Applied)).toStrictEqual({});
     expect(await shownRecord(db, id)).toBeNull();
+  });
+
+  test.each([[6, 18], [18, 6]])('同じ取り下げが、同時に2つ来ても（先に効くのが %i、あとが %i）：行の時刻は、記録の新しいほうに、そろう（消す時刻は、延びない）。そのあと戻せば、当て直しても、戻ったまま', async (first, second) => {
+    const id = await published(db, me);
+    const twice = racing(db, () => dropRecord(env, db, me, id, NOW + first));
+    expect(await dropRecord(env, twice, me, id, NOW + second)).toStrictEqual({ dropped: { at: NOW + 18, dueAt: NOW + first + DROP_WAIT_MS } });
+    expect(await listCuts(env)).toStrictEqual([cut('record-drop', id, NOW + 18)]);
+    expect(await returnRecord(env, db, me, id, NOW + 10)).toBe(true);
+    expect(await listCuts(env)).toStrictEqual([cut('record-return', id, NOW + 19)]);
+    expect(changedIn((await reapplyCuts(HALTED, BY, false, BACK)) as Applied)).toStrictEqual({});
+    expect(await shownRecord(db, id)).not.toBeNull();
+  });
+
+  test.each([[5, 9], [9, 5]])('同じ狭める操作が、同時に2つ来ても（先に効くのが %i、あとが %i）：行の時刻は、記録の新しいほうに、そろう。当て直しても、選んでいない部分は、外れない', async (first, second) => {
+    const id = await published(db, me);
+    const twice = racing(db, () => narrowRecord(env, db, me, id, ['splits'], NOW + first));
+    expect(await narrowRecord(env, twice, me, id, ['splits'], NOW + second)).toStrictEqual({ narrowed: { revision: 2 } });
+    expect(await rows(`SELECT narrowed_at, revision, changed_at FROM records`)).toStrictEqual([{ narrowed_at: NOW + 9, revision: 2, changed_at: NOW + first }]);
+    expect(await listCuts(env)).toStrictEqual([cut('record-narrow', id, NOW + 9)]);
+    const before = await contentOf(id);
+    expect(changedIn((await reapplyCuts(HALTED, BY, false, BACK)) as Applied)).toStrictEqual({});
+    expect(await contentOf(id)).toStrictEqual(before);
+    expect(before?.description).not.toBeNull();
+  });
+
+  test.each([[5, 5], [5, 9], [9, 5]])('別の部分を狭めるのが、2つ重なっても（先に効くのが %i、あとが %i）：2つのあいだの時点へ戻したとき、あとに狭めた部分も、外れたまま', async (first, second) => {
+    const id = await published(db, me);
+    const between: Snapshot[] = [];
+    const work = async () => {
+      await narrowRecord(env, db, me, id, ['splits'], NOW + first);
+      between.push(await snapshot(db));
+    };
+    expect(await narrowRecord(env, racing(db, work), me, id, ['tsurumi'], NOW + second)).toStrictEqual({ narrowed: { revision: 3 } });
+    const { narrowed_at: at } = (await rows(`SELECT narrowed_at FROM records`))[0] ?? {};
+    expect(at).toBeGreaterThan(NOW + first);
+    expect(await listCuts(env)).toStrictEqual([cut('record-narrow', id, Number(at))]);
+    for (const then of between) await restore(db, then);
+    expect((await contentOf(id))?.tsurumi).not.toBeNull();
+    expect(changedIn((await reapplyCuts(HALTED, BY, false, BACK)) as Applied)).toStrictEqual({ 'record-narrow': 1 });
+    expect((await contentOf(id))?.tsurumi).toBeNull();
+  });
+
+  test('狭める途中で、その部分が足されていた：足された分も外れ、切ったものの記録にも入る', async () => {
+    const id = await published(db, me, bareLike());
+    const tsurumi = { cycle: 'C', layout: null };
+    const work = async () => expect(await addParts(db, me, { id, revision: 1 }, bareLike({ tsurumi }), NOW + 1)).toHaveProperty('added');
+    expect(await narrowRecord(env, racing(db, work), me, id, ['tsurumi'], NOW + 2)).toStrictEqual({ narrowed: { revision: 3 } });
+    expect((await contentOf(id))?.tsurumi).toBeNull();
+    expect(await listCuts(env)).toStrictEqual([cut('record-narrow', id, NOW + 2)]);
   });
 
   test('順：引っ込めるのは、記録が先。戻すのは、記録が後。記録に書けなくても、操作は効き、時刻で動く処理が、入れ直す（取り下げ・戻した・狭めた・隠した）', async () => {

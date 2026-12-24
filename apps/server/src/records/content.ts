@@ -32,6 +32,22 @@ export const contentOf = ({ core, extras, description, link }: ContentRow): Reco
 /** その部分が、行 `row` に、出ているか（SQL の式。1 か 0）。 */
 const shows = (row: string, part: RecordPart): string => (part === 'description' ? `${row}.description IS NOT NULL` : `COALESCE(json_type(${row}.extras, '$.${RECORD_EXTRA_OF[part]}'), 'null') <> 'null'`);
 
+/** 中身に、出ている部分。 */
+export function partsIn(content: RecordContent): readonly RecordPart[] {
+  const { extras, description } = splitContent(content);
+  return RECORD_PARTS.filter((part) => (part === 'description' ? description : extras[RECORD_EXTRA_OF[part]]) !== null);
+}
+
+/** 行 `row` と行 `other` の、部分ごとの、中身が違うか（列。1 か 0）。 */
+export const differenceColumns = (row: string, other: string): string =>
+  RECORD_PARTS.map((part) => {
+    const text = (from: string) => (part === 'description' ? `${from}.description` : `${from}.extras -> '$.${RECORD_EXTRA_OF[part]}'`);
+    return `${text(row)} IS NOT ${text(other)} AS differs_${part}`;
+  }).join(', ');
+export type DifferenceRow = { readonly [Part in RecordPart as `differs_${Part}`]: number };
+/** 列から、中身の違う部分の名前を読む。 */
+export const differencesIn = (row: DifferenceRow): readonly RecordPart[] => RECORD_PARTS.filter((part) => row[`differs_${part}`] !== 0);
+
 /** 一覧に出す形（`RecordSummary`）を作るのに要る列。`extras` は、送らない（区切りの多い記録では、大きい）。 */
 export const summaryColumns = (row: string): string => [`${row}.core AS core`, ...RECORD_PARTS.map((part) => `${shows(row, part)} AS shows_${part}`)].join(', ');
 export type SummaryRow = { readonly core: string } & { readonly [Part in RecordPart as `shows_${Part}`]: number };

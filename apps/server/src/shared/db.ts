@@ -68,7 +68,7 @@ export const MIGRATIONS: readonly Migration[] = [
   // - admin_log：管理の操作1つに、1行。入れるだけ（行を消す文は、無い。書き換えるのは、保存期間の過ぎた行の `discord_id` を、空にするときだけ。
   //   admin/log.ts の `forgetNumbers`）。`actor` は、操作した管理者の、アカウントの番号。
   //   `action` は、操作の名前（admin/log.ts の `ADMIN_ACTIONS`）。相手は、アカウントの番号（`account_id`）か、Discord の番号
-  //   （`discord_id`）の、どちらか。相手の無い操作（`recovery-apply`・`recovery-restore`。DK-0083・DK-0091）と、ゲームの表の操作（版 7 の `subject`）では、どちらも、NULL。`ends_at` は、止めたときの期限（ほかの操作では、NULL）。
+  //   （`discord_id`）の、どちらか。相手の無い操作（`recovery-apply`・`recovery-restore`。DK-0083・DK-0091）と、ゲームの表の操作（版 7 の `subject`）では、どちらも、NULL。記録への操作では、記録を出した人のアカウントの番号と、`subject`。`ends_at` は、止めたときの期限（ほかの操作では、NULL）。
   [
     `CREATE TABLE suspensions (discord_id TEXT NOT NULL PRIMARY KEY, suspended_at INTEGER NOT NULL, ends_at INTEGER) STRICT`,
     `CREATE TABLE admin_log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, account_id TEXT, discord_id TEXT, ends_at INTEGER) STRICT`,
@@ -86,7 +86,7 @@ export const MIGRATIONS: readonly Migration[] = [
   //   無ければ、NULL）。`found` は、取得元で見つけた、承認した中身と違う中身（JSON。無ければ、NULL）と、`found_at` は、見つけた時刻。
   //   `declined_at` は、`found` を断った時刻（断っていなければ、NULL）。
   // - catalog_state：1行だけ。取得元の様子（catalog/watch.ts）。
-  // - admin_log の `subject`：表の操作の、相手（種類と、名前と、選んだ分け）。ほかの操作では、NULL。
+  // - admin_log の `subject`：表の操作の、相手（種類と、名前と、選んだ分け）と、記録への操作の、記録の番号。ほかの操作では、NULL。
   [
     `CREATE TABLE catalog_entries (kind TEXT NOT NULL, key TEXT NOT NULL, entry TEXT, found TEXT, found_at INTEGER, declined_at INTEGER, PRIMARY KEY (kind, key)) STRICT`,
     `CREATE TABLE catalog_state (id INTEGER PRIMARY KEY CHECK (id = 1), checked_at INTEGER, failure TEXT, failed_at INTEGER, missing TEXT, unreadable TEXT) STRICT`,
@@ -106,7 +106,7 @@ export const MIGRATIONS: readonly Migration[] = [
   // - record_runners：記録と走者のつながり。`seat` の 0 は、その記録を出した人。
   // - record_requests：申請1つに、1行。`id` は、新しい記録なら、これから掲載する番号。直す申請なら、直す記録の番号（`fixes` も同じ値）。
   //   `sent_key` は、送り直しを見分ける値。`route` は、中身の `route_version` の、公開する形のルート（JSON。使っていなければ NULL）。
-  //   `bytes` は、中身とルートの大きさ。`declined_at`・`declined_for`：断られた時刻と、訳。
+  //   `bytes` は、中身とルートの大きさ。`declined_at`・`declined_for`：断られた時刻と、訳。`revision` の始まりは、records/requests.ts。
   // - public_route_ids：公開に使われた、ルートと版の番号と、使った走者。走者を指さない（走者が消えても、番号は残る）。
   // - public_routes・public_route_versions：公開したルートの、見出しと、版。版は、作ったら変えない。索引は、走者を消すときに、一緒に消える行を引く。
   [
@@ -131,6 +131,15 @@ export const MIGRATIONS: readonly Migration[] = [
     `CREATE INDEX records_returned ON records (returned_at) WHERE returned_at IS NOT NULL`,
     `CREATE INDEX records_hidden ON records (hidden_at) WHERE hidden_at IS NOT NULL`,
     `CREATE INDEX records_narrowed ON records (narrowed_at) WHERE narrowed_at IS NOT NULL`,
+  ],
+  // 版 11：記録の `shown_at`（管理者が、隠したのを、最後に外した時刻）と、管理者が見る一覧・本人への知らせを引く索引（DK-0135・DK-0136）。
+  // - 申請（送られた順）・同じ動画の、記録と申請・記録への操作の履歴（相手のアカウントごと）。
+  [
+    `ALTER TABLE records ADD COLUMN shown_at INTEGER`,
+    `CREATE INDEX record_requests_asked ON record_requests (asked_at, id)`,
+    `CREATE INDEX records_video ON records (video) WHERE video IS NOT NULL`,
+    `CREATE INDEX record_requests_video ON record_requests (video) WHERE video IS NOT NULL`,
+    `CREATE INDEX admin_log_records ON admin_log (account_id, id) WHERE subject IS NOT NULL`,
   ],
 ];
 
@@ -180,7 +189,7 @@ export const SHARED_COLUMNS: Readonly<Record<string, Readonly<Record<string, num
   catalog_entries: { kind: 7, key: 7, entry: 7, found: 7, found_at: 7, declined_at: 7 },
   enemy_kind_sets: { id: 8, decided_at: 8, kinds: 8 },
   runners: { id: 9, account_id: 9, ja: 9, romaji: 9, made_at: 9, added_on: 9, added: 9 },
-  records: { id: 9, core: 9, extras: 9, description: 9, link: 9, board: 9, total_ms: 9, video: 9, route_version: 9, hidden_at: 9, dropped_at: 9, due_at: 9, erasing_at: 9, narrowed_at: 9, revision: 9, published_at: 9, changed_at: 9, returned_at: 10 },
+  records: { id: 9, core: 9, extras: 9, description: 9, link: 9, board: 9, total_ms: 9, video: 9, route_version: 9, hidden_at: 9, dropped_at: 9, due_at: 9, erasing_at: 9, narrowed_at: 9, revision: 9, published_at: 9, changed_at: 9, returned_at: 10, shown_at: 11 },
   record_runners: { record_id: 9, seat: 9, runner_id: 9 },
   record_requests: { id: 9, fixes: 9, account_id: 9, sent_key: 9, core: 9, extras: 9, description: 9, link: 9, board: 9, total_ms: 9, video: 9, route_version: 9, route: 9, bytes: 9, revision: 9, asked_at: 9, declined_at: 9, declined_for: 9 },
   public_route_ids: { id: 9, runner_id: 9 },

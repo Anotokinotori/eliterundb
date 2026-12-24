@@ -397,7 +397,7 @@ describe('止める切り替え（DK-0065）', () => {
     expect(await (await call('/api/plain', {})).json()).toStrictEqual({ ran: true });
   });
 
-  test('止めても答える道（open を名乗る道）は、GET /api/health・GET /api/pictures の always と、maintenance の43（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
+  test('止めても答える道（open を名乗る道）は、GET /api/health・GET /api/pictures の always と、maintenance の52（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
     const declared = api.routes.flatMap((route) => {
       const found = entryOf(route.handler);
       return found === undefined ? [] : [{ route: `${route.method} ${route.path}`, open: found.open }];
@@ -442,6 +442,16 @@ describe('止める切り替え（DK-0065）', () => {
       // 地図の敵の種類の分類を決める道（DK-0116）も、同じ。
       'GET /api/admin/map/kinds maintenance',
       'POST /api/admin/map/kinds maintenance',
+      // 公開する記録と申請の、管理の道（DK-0135）も、同じ。
+      'GET /api/admin/records/waiting maintenance',
+      'GET /api/admin/records/one maintenance',
+      'POST /api/admin/records/approve maintenance',
+      'POST /api/admin/records/decline maintenance',
+      'POST /api/admin/records/amend maintenance',
+      'POST /api/admin/records/fix maintenance',
+      'POST /api/admin/records/hide maintenance',
+      'POST /api/admin/records/show maintenance',
+      'POST /api/admin/records/erase maintenance',
       'GET /api/admin/log maintenance',
       // 共有のデータを、前の時点に戻す道（DK-0083・DK-0091・DK-0092）。支度・当て直す・写しから戻すのは、サイトを止めているあいだだけ、使える。
       'POST /api/admin/recovery/look maintenance',
@@ -518,6 +528,16 @@ describe('止める切り替え（DK-0065）', () => {
       // 地図の敵の種類の分類を決める道（DK-0116）も、同じ。
       'GET /api/admin/map/kinds admin',
       'POST /api/admin/map/kinds admin',
+      // 公開する記録と申請の、管理の道（DK-0135）。
+      'GET /api/admin/records/waiting admin',
+      'GET /api/admin/records/one admin',
+      'POST /api/admin/records/approve admin',
+      'POST /api/admin/records/decline admin',
+      'POST /api/admin/records/amend admin',
+      'POST /api/admin/records/fix admin',
+      'POST /api/admin/records/hide admin',
+      'POST /api/admin/records/show admin',
+      'POST /api/admin/records/erase admin',
       'GET /api/admin/log admin',
       // 共有のデータを、前の時点に戻す道（DK-0083・DK-0091・DK-0092）。写しの中身は、返さない。
       'POST /api/admin/recovery/look admin',
@@ -570,7 +590,7 @@ describe('止める切り替え（DK-0065）', () => {
       expect(found.who === 'admin' || found.who === 'admin-login', name).toBe(under);
       if (under) seen++;
     }
-    expect(seen).toBe(40);
+    expect(seen).toBe(49);
   });
 
   test('ほかのサイトから移ってくる、と名乗る道（from。DK-0071）は、Discord からの戻りの道だけ（足したら、ここで見える）', () => {

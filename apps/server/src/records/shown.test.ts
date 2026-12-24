@@ -22,7 +22,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await forgetRecords(db);
   me = await runnerPerson(db, 'acc-secret-1', '100000000000000777', 'Aki');
-  const own = await listOwn(db, me);
+  const own = await listOwn(db, me, NOW);
   if (own.runner === null) throw new Error('no runner');
   runner = own.runner;
 });

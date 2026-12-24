@@ -33,11 +33,14 @@ import { CLEARED_COOKIE, endSession, readEpoch, sessionCookie, tokenOf } from '.
 import { beginLogin, finishLogin } from './login/sign-in.ts';
 import type { BackupBindings } from './recovery/backups.ts';
 import type { CutBindings } from './recovery/cuts.ts';
-import { ADD_BODY, FIX_BODY, ID_BODY, NAME_BODY, NARROW_BODY, RECORD_BODY_BYTES, RECORD_ID_BODY_BYTES, RESEND_BODY, SEND_BODY } from './records/bodies.ts';
+import { approveRequest } from './records/approve.ts';
+import { ADD_BODY, DECLINE_BODY, FIX_BODY, ID_BODY, NAME_BODY, NARROW_BODY, RECORD_BODY_BYTES, RECORD_ID_BODY_BYTES, RESEND_BODY, REWRITE_BODY, SEEN_BODY, SEND_BODY, WAITING_QUERY } from './records/bodies.ts';
+import { amendRequest, declineRequest, eraseRecord, fixRecord, hideRecord, showRecord } from './records/moderate.ts';
 import { nameRunner } from './records/names.ts';
 import { listOwn, readOwn } from './records/own.ts';
 import { addParts, dropRecord, narrowRecord, returnRecord } from './records/published.ts';
 import { cancelRequest, resend, sendFix, sendRecord } from './records/requests.ts';
+import { listWaiting, readForReview } from './records/review.ts';
 import { reapplyCuts } from './recovery/reapply.ts';
 import { lookAt, prepareRollback, restoreBackup, takeNow } from './recovery/restore.ts';
 import { failure, refusal, reportFailure } from './refuse.ts';
@@ -345,6 +348,47 @@ export const api = new Hono<{ Bindings: Bindings }>()
     const decided = await decideKinds(await shared.open(c.env), c.var.admin, stamp, classes, Date.now());
     return decided === 'kinds' ? (refusal('bad-request') as never) : c.json({ decided });
   })
+  // 公開する記録と申請の、管理の道（DK-0135。records/review.ts・records/approve.ts・records/moderate.ts）。受けなかった訳は、答えの `refused`。
+  // - 確認待ちの一覧（送られた古い順。`after` は、前の答えの `next`）・1件の全部（記録と、申請）。
+  // - 申請：承認する・断る（見たあとに変わっていれば、何も変えずに false）・中身を直す（承認は、そのあとに、別にする）。
+  // - 載っている記録：中身を直す・隠す・見せる（直す申請が待っていれば、`waiting`）・消す（戻せない）。
+  .get('/admin/records/waiting', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => {
+    const query = WAITING_QUERY.safeParse(c.req.query());
+    if (!query.success) return refusal('bad-request') as never;
+    return c.json(await listWaiting(await shared.open(c.env), c.var.admin, query.data.after ?? null, Date.now()));
+  })
+  .get('/admin/records/one', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => {
+    const query = ID_BODY.safeParse(c.req.query());
+    if (!query.success) return refusal('bad-request') as never;
+    const one = await readForReview(c.env, await shared.open(c.env), c.var.admin, query.data.id);
+    return one === null ? c.json({ refused: 'gone' } as const) : c.json(one);
+  })
+  .post('/admin/records/approve', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(SEEN_BODY, RECORD_ID_BODY_BYTES), async (c) =>
+    c.json({ approved: await approveRequest(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json'), Date.now()) }),
+  )
+  .post('/admin/records/decline', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(DECLINE_BODY, RECORD_ID_BODY_BYTES), async (c) => {
+    const { why, ...request } = c.req.valid('json');
+    return c.json({ declined: await declineRequest(await shared.open(c.env), c.var.admin, request, why, Date.now()) });
+  })
+  .post('/admin/records/amend', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(REWRITE_BODY, RECORD_BODY_BYTES), async (c) => {
+    const { content, ...request } = c.req.valid('json');
+    const done = await amendRequest(await shared.open(c.env), c.var.admin, request, content, Date.now());
+    return done === 'unfit' ? (refusal('bad-request') as never) : c.json(done);
+  })
+  .post('/admin/records/fix', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(REWRITE_BODY, RECORD_BODY_BYTES), async (c) => {
+    const { content, ...record } = c.req.valid('json');
+    const done = await fixRecord(c.env, await shared.open(c.env), c.var.admin, record, content, Date.now());
+    return done === 'unfit' ? (refusal('bad-request') as never) : c.json(done);
+  })
+  .post('/admin/records/hide', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ID_BODY, RECORD_ID_BODY_BYTES), async (c) =>
+    c.json(await hideRecord(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').id, Date.now())),
+  )
+  .post('/admin/records/show', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(SEEN_BODY, RECORD_ID_BODY_BYTES), async (c) =>
+    c.json(await showRecord(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json'), Date.now())),
+  )
+  .post('/admin/records/erase', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ID_BODY, RECORD_ID_BODY_BYTES), async (c) =>
+    c.json(await eraseRecord(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').id, Date.now())),
+  )
   // 管理者の操作の履歴（DK-0075）。新しい順。読むだけ。
   .get('/admin/log', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listLog(await shared.open(c.env), c.var.admin)))
   // 共有のデータを、前の時点に戻す（DK-0083・DK-0084・DK-0090〜DK-0092。順は、決め事の手順。口の中身は、recovery/restore.ts と recovery/reapply.ts）。
@@ -487,7 +531,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   })
   // - 自分の分を見る・引っ込める側（機能は `own-records`。ログインした人。入室の前でも・止められていても・退会の予約があっても）。
   //   取り消す・狭める・取り下げるは、要求が続きすぎて断っているあいだも、通す（`unlimited`。DK-0096）。
-  .get('/records/own', entry({ feature: 'own-records', who: 'signed-in' }), async (c) => c.json(await listOwn(await shared.open(c.env), c.var.account)))
+  .get('/records/own', entry({ feature: 'own-records', who: 'signed-in' }), async (c) => c.json(await listOwn(await shared.open(c.env), c.var.account, Date.now())))
   .get('/records/own/one', entry({ feature: 'own-records', who: 'signed-in' }), async (c) => {
     const asked = ID_BODY.safeParse(c.req.query());
     if (!asked.success) return refusal('bad-request') as never;

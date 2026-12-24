@@ -6,6 +6,8 @@ import type { Admin, AdminLogin } from '../login/admin.ts';
 import { checkedAdmin } from '../login/fake-admin.ts';
 import { startSession } from '../login/session.ts';
 import { takeBackup } from '../recovery/backups.ts';
+import { approve, contentLike, runnerPerson, sent } from '../records/fake-records.ts';
+import { amendRequest, declineRequest, eraseRecord, fixRecord, hideRecord, showRecord } from '../records/moderate.ts';
 import type { CutBindings } from '../recovery/cuts.ts';
 import { reapplyCuts } from '../recovery/reapply.ts';
 import { restoreBackup } from '../recovery/restore.ts';
@@ -48,8 +50,8 @@ beforeEach(async () => {
   await db.prepare(`DELETE FROM admin_log`).run();
 });
 
-test('履歴に残す操作の名前は、22（足したら、ここで見える。前からある名前は、変えない）', () => {
-  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds']);
+test('履歴に残す操作の名前は、29（足したら、ここで見える。前からある名前は、変えない）', () => {
+  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds', 'record-approve', 'record-decline', 'record-amend', 'record-fix', 'record-hide', 'record-show', 'record-erase']);
 });
 
 describe('入室の操作（DK-0073）が、履歴に入れる行', () => {
@@ -159,10 +161,22 @@ describe('履歴を読む（listLog）', () => {
     await db.prepare(`DELETE FROM enemy_kind_sets`).run();
     const { stamp, items } = await reviewKinds(db, BY);
     expect(await decideKinds(db, BY, stamp, Object.fromEntries(items.map(({ id, proposed }) => [id, proposed])), NOW + 24)).toBe(true);
+    // 公開する記録と申請（DK-0135）。相手は、出した人と、番号。
+    const runner = await runnerPerson(db, 'acc-runner', '800000000000000003', 'Runner');
+    const [refused, id] = [await sent(db, runner, contentLike({ video: 'video000001' })), await sent(db, runner)];
+    await declineRequest(db, BY, { id: refused, revision: 1 }, 'video', NOW + 25);
+    await amendRequest(db, BY, { id, revision: 1 }, contentLike({ gameVersion: '6.3' }).content, NOW + 26);
+    await approve(db, id, 2, NOW + 27);
+    await fixRecord(CUTS, db, BY, { id, revision: 1 }, contentLike({ gameVersion: '6.4' }).content, NOW + 28);
+    await hideRecord(CUTS, db, BY, id, NOW + 29);
+    await showRecord(CUTS, db, BY, { id, revision: 2 }, NOW + 30);
+    await eraseRecord(CUTS, db, BY, id, NOW + 31);
     const listed = await listLog(db, BY);
-    expect(listed.total).toBe(22);
+    expect(listed.total).toBe(29);
     expect(listed.entries.map((entry) => entry.id)).toStrictEqual(listed.entries.map((entry) => entry.id).sort((a, b) => b - a));
     expect(listed.entries.map(({ id: _id, ...rest }) => rest)).toStrictEqual([
+      ...['record-erase', 'record-show', 'record-hide', 'record-fix', 'record-approve', 'record-amend'].map((action, i) => ({ at: NOW + 31 - i, actor: 'acc-admin', action, accountId: 'acc-runner', discordId: null, endsAt: null, subject: `record:${id}` })),
+      { at: NOW + 25, actor: 'acc-admin', action: 'record-decline', accountId: 'acc-runner', discordId: null, endsAt: null, subject: `record:${refused}` },
       { at: NOW + 24, actor: 'acc-admin', action: 'map-kinds', accountId: null, discordId: null, endsAt: null, subject: '1' },
       { at: NOW + 23, actor: 'acc-admin', action: 'catalog-withdraw', accountId: null, discordId: null, endsAt: null, subject: 'character:10000999' },
       { at: NOW + 22, actor: 'acc-admin', action: 'catalog-cost', accountId: null, discordId: null, endsAt: null, subject: 'character:10000999:standard5' },

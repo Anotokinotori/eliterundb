@@ -3,8 +3,8 @@ import { env } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { Insider } from '../login/admit.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
-import { approvalOf } from './approve.ts';
-import { approve, contentLike, everything, forgetRecords, freshKey, NOW, published, routeLike, runnerPerson, sent } from './fake-records.ts';
+import { approveRequest } from './approve.ts';
+import { approve, breaking, BY, contentLike, everything, forgetRecords, freshKey, NOW, published, routeLike, runnerPerson, sent } from './fake-records.ts';
 import { readOwn } from './own.ts';
 import { sendFix } from './requests.ts';
 
@@ -47,6 +47,7 @@ test('新しい記録：申請の中身の列が、そのまま写り、出し�
   expect(await db.prepare(`SELECT id, name, reuse FROM public_routes`).first()).toStrictEqual({ id: route.route.id, name: route.route.name, reuse: 1 });
   const version = await db.prepare(`SELECT * FROM public_route_versions`).first<{ stops: string }>();
   expect({ ...version, stops: JSON.parse(version?.stops ?? '') }).toStrictEqual({ id: route.version.id, route_id: route.route.id, stops: route.version.stops, published_at: NOW + 3 });
+  expect((await db.prepare(`SELECT at, actor, action, account_id, subject FROM admin_log`).all()).results).toStrictEqual([{ at: NOW + 3, actor: 'acc-admin', action: 'record-approve', account_id: 'acc-1', subject: `record:${id}` }]);
   // もう1度は、何も起きない。
   await refused(id, 1);
 });
@@ -93,7 +94,7 @@ describe('承認できない申請（何も変わらない）', () => {
     const id = await published(db, me);
     await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion: '9.9' }), NOW);
     await db.prepare(`UPDATE record_runners SET runner_id = (SELECT id FROM runners WHERE account_id = 'acc-2')`).run();
-    await refused(id, 1);
+    await refused(id, NOW);
   });
 });
 
@@ -102,7 +103,7 @@ test('直す申請：掲載した時刻と、席と、隠した印は、変わ�
   await db.prepare(`UPDATE records SET hidden_at = 5 WHERE id = ?`).bind(id).run();
   const before = await readOwn(db, me, second);
   await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion: '9.9', route: routeLike() }), NOW + DAY_MS);
-  expect(await approve(db, id, 1, NOW + DAY_MS)).toBe(true);
+  expect(await approve(db, id, NOW + DAY_MS, NOW + DAY_MS)).toBe(true);
   expect(await db.prepare(`SELECT revision, published_at, changed_at, hidden_at, route_version FROM records WHERE id = ?`).bind(id).first()).toStrictEqual({ revision: 2, published_at: NOW, changed_at: NOW + DAY_MS, hidden_at: 5, route_version: routeLike().version.id });
   expect((await db.prepare(`SELECT COUNT(*) AS n FROM record_runners`).first<{ n: number }>())?.n).toBe(2);
   expect(await readOwn(db, me, second)).toStrictEqual(before);
@@ -111,10 +112,10 @@ test('直す申請：掲載した時刻と、席と、隠した印は、変わ�
 test('どの文が落ちても、何も変わらない（文を1つずつ、落ちる文に替える）', async () => {
   const id = await sent(db, me, contentLike({ route: routeLike() }));
   const before = await everything(db);
-  const { statements } = approvalOf(db, { id, revision: 1 }, NOW);
-  for (let broken = 0; broken < statements.length; broken++) {
-    await expect(db.batch(statements.map((statement, i) => (i === broken ? db.prepare(`INSERT INTO no_such_table VALUES (1)`) : statement)))).rejects.toThrow();
+  // 履歴・書き換え・記録・席・ルートの3つ・申請を消す。
+  for (let broken = 0; broken < 8; broken++) {
+    await expect(approveRequest(env, breaking(db, broken), BY, { id, revision: 1 }, NOW)).rejects.toThrow();
     expect(await everything(db), String(broken)).toBe(before);
   }
-  expect(await approve(db, id, 1)).toBe(true);
+  expect(await approveRequest(env, breaking(db, 8), BY, { id, revision: 1 }, NOW)).toBe(true);
 });

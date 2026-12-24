@@ -1,5 +1,6 @@
 // 共有のデータの、2つの時点の姿を比べる（DK-0092）。戻す前の写しから、足し直す人を選ぶ所と、戻して変わったものの一覧。
 // ここは、何も読まない・書かない（姿は、backup-format.ts の形で、受け取る）。
+import { recordSubject } from '../admin/log.ts';
 import { rowsIn, type SharedCopy } from './backup-format.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -59,7 +60,7 @@ export type Differences = {
   readonly suspensions: Change;
   /** 退会の予約（消し始めたものは、数えない）。 */
   readonly withdrawals: Change;
-  /** 公開する記録。取り下げてあったものと、出した人が、もういないものは、無くなったものに数えない。だれにもつながらない行（見えず、時刻で動く処理が消す）は、数えない。 */
+  /** 公開する記録。取り下げてあったものと、出した人が、もういないものと、写しのあとに管理者が消したものは、無くなったものに数えない。だれにもつながらない行（見えず、時刻で動く処理が消す）は、数えない。 */
   readonly records: Change;
   /** 隠してある、公開する記録。`back`：前には出ていて、今は隠れているもの（中身が、承認した直しより前に戻ったので、隠したものも）。 */
   readonly hidden: Change;
@@ -73,7 +74,8 @@ export const WHO_MAX = 200;
 /**
  * 前の姿（`before`。`takenAt` に取った写し）と、今の姿の違い。`at` は、今。
  * 写しより後の、ふつうの操作は、数えない（この一覧は、開けたあとにも見る。写しが、事故の直前のものでないこともある）：写しより後に出来た行は、
- * 戻ってきたものではない。写しより後に、管理者が、入室を取り消した人・控えから外した人と、入室して控えが要らなくなった人は、無くなったものではない。
+ * 戻ってきたものではない。写しより後に、管理者が、入室を取り消した人・控えから外した人・消した記録・見せた記録と、入室して控えが要らなくなった人は、
+ * 無くなったものではない。
  * 数えると、正しく切った人を、元に戻すかを、聞くことになる。
  */
 export function differencesOf(before: SharedCopy, now: SharedCopy, { takenAt, at }: { readonly takenAt: number; readonly at: number }): Differences {
@@ -103,6 +105,7 @@ export function differencesOf(before: SharedCopy, now: SharedCopy, { takenAt, at
     return { gone: left.list, goneTotal: left.total, back: came.list, backTotal: came.total };
   };
   const [hadRecords, hasRecords] = [before, now].map((copy) => new Map(rowsIn(copy, 'records').map((row) => [row['id'], row]))) as [Map<unknown, Row>, Map<unknown, Row>];
+  const [erased, shown] = [undone('record-erase', 'subject'), undone('record-show', 'subject')];
   const isHidden = (row: Row | undefined): boolean => row !== undefined && row['hidden_at'] !== null;
   // 履歴の番号は、戻したあとに、続きから付くので、番号だけでは、同じ行か分からない。
   const line = (row: Row): string => JSON.stringify([row['id'], row['at'], row['action']]);
@@ -115,11 +118,11 @@ export function differencesOf(before: SharedCopy, now: SharedCopy, { takenAt, at
     suspensions: change('suspensions', 'discord_id', 'suspended_at', { keep: (row) => row['ends_at'] === null || numberOr(row['ends_at'], 0) > at }),
     withdrawals: change('withdrawals', 'account_id', 'requested_at', { keep: (row) => (row['erasing_at'] ?? null) === null }),
     records: inRecords(
-      [...hadRecords.values()].filter((row) => !hasRecords.has(row['id']) && row['dropped_at'] === null && present.has(owners.get(row['id']))),
+      [...hadRecords.values()].filter((row) => !hasRecords.has(row['id']) && !erased.has(recordSubject(String(row['id']))) && row['dropped_at'] === null && present.has(owners.get(row['id']))),
       [...hasRecords.values()].filter((row) => !hadRecords.has(row['id']) && owners.has(row['id']) && numberOr(row['published_at'], 0) <= takenAt),
     ),
     hidden: inRecords(
-      [...hadRecords.values()].filter((row) => isHidden(row) && hasRecords.has(row['id']) && !isHidden(hasRecords.get(row['id']))),
+      [...hadRecords.values()].filter((row) => isHidden(row) && hasRecords.has(row['id']) && !isHidden(hasRecords.get(row['id'])) && !shown.has(recordSubject(String(row['id'])))),
       [...hasRecords.values()].filter((row) => isHidden(row) && !isHidden(hadRecords.get(row['id'])) && numberOr(row['hidden_at'], 0) <= takenAt),
     ),
     logGone: rowsIn(before, 'admin_log').filter((row) => !logged.has(line(row))).length,
