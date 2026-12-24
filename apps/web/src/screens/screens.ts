@@ -1,4 +1,4 @@
-// 画面ごとの束（DK-0137）。画面を作ったら、その行を、`() => import('./….tsx').then((m) => m.…)` に替える。
+// 画面ごとの束（DK-0139）。画面を作ったら、その行を、`() => import('./….tsx').then((m) => m.…)` に替える。
 import { PAGE_KEYS, type PageKey } from '@eliterundb/domain';
 import type { Screens } from '../navigation/site.tsx';
 

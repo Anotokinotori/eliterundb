@@ -3,7 +3,7 @@ import { addresses, count, day, item, type Kind, many, oneOf, ownId, publicId, t
 import { CATALOG_BASE } from './catalogBase.ts';
 import { newId, newShortId, type RecordId, type RunId } from './id.ts';
 
-// 住所の読み書きの仕組み（DK-0133）。画面の表そのものは、pages.test.ts。
+// 住所の読み書きの仕組み（DK-0135）。画面の表そのものは、pages.test.ts。
 
 // この包みの型は、ブラウザと Node.js のどちらの口も持たない（tsconfig.json）。
 const { URL } = globalThis as unknown as { URL: new (href: string, base: string) => { origin: string } };

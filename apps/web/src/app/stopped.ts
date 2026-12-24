@@ -1,4 +1,4 @@
-// 止めている機能を、使おうとしたとき（MOD-DEC-0014。DK-0136）。枠が、画面の中央に、1つだけ出す。
+// 止めている機能を、使おうとしたとき（MOD-DEC-0014。DK-0138）。枠が、画面の中央に、1つだけ出す。
 let name: string | null = null;
 const watchers = new Set<() => void>();
 function change(next: string | null) {

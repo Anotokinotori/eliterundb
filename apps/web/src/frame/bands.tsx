@@ -1,4 +1,4 @@
-// 枠のいちばん上の帯（DK-0136）：混んでいる・新しい版がある・端末の保存が使えない。事故の知らせ・終了の知らせも、ここに足す。
+// 枠のいちばん上の帯（DK-0138）：混んでいる・新しい版がある・端末の保存が使えない。事故の知らせ・終了の知らせも、ここに足す。
 import { type ReactNode, useEffect } from 'react';
 import { useStatus } from '../app/context.tsx';
 import type { Status } from '../app/status.ts';

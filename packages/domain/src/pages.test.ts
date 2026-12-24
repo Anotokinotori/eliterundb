@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { addressOf, ALIASES, crumbsOf, nameOf, PAGE_KEYS, PAGES, type PageKey, PROCEDURES, readAddress, RESERVED, SERVER_PATHS } from './pages.ts';
 import { ISSUED } from './pagesIssued.ts';
 
-// 画面の表と、配った住所（DK-0133）。
+// 画面の表と、配った住所（DK-0135）。
 
 const IDS = { public: '0123456789ab', own: '7b1c2d3e4f50', item: 'first-run' };
 const idOf = (page: PageKey) => IDS[(/\$(\w+)/.exec(PAGES[page].path)?.[1] ?? 'public') as keyof typeof IDS];

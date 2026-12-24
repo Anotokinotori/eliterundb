@@ -20,7 +20,7 @@ import { Subheader } from './subheader.tsx';
 const NONE: readonly Crumb[] = [];
 
 /**
- * サイトの枠（DK-0136）。どの画面でも、この1つが残り、中身だけが替わる。
+ * サイトの枠（DK-0138）。どの画面でも、この1つが残り、中身だけが替わる。
  * 枠の種類・組み方・題・どこの下かは、住所の表（packages/domain の pages.ts）から引く。
  */
 export function Frame() {

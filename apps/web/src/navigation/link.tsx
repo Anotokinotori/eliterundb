@@ -13,7 +13,7 @@ export type LinkProps = Omit<ComponentProps<'a'>, 'href' | 'target'> & {
 /** 別のタブ・別の窓で開く押し方か（ブラウザに任せる）。 */
 const elsewhere = (event: MouseEvent) => event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
 
-/** サイトの中のリンク。ただの `<a>` なので、中ボタン・Ctrl・右クリックは、ブラウザのまま（DK-0134）。 */
+/** サイトの中のリンク。ただの `<a>` なので、中ボタン・Ctrl・右クリックは、ブラウザのまま（DK-0136）。 */
 export function Link({ to, replace = false, go, onClick, ...rest }: LinkProps) {
   const site = useContext(SiteContext);
   const ready = () => site?.preload(to);

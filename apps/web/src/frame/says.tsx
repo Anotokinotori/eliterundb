@@ -1,4 +1,4 @@
-// 画面の中身のかわりに、枠が出す物（DK-0136）：待っている・見つからない・届かない・描けない・止めている。
+// 画面の中身のかわりに、枠が出す物（DK-0138）：待っている・見つからない・届かない・描けない・止めている。
 import { addressOf } from '@eliterundb/domain';
 import { Component, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from '../navigation/link.tsx';

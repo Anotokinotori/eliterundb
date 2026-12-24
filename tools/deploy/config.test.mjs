@@ -49,7 +49,7 @@ test('Worker の名前と、URL の出し方', () => {
   for (const key of ['env', 'routes', 'route', 'previews']) assert.equal(config[key], undefined, key);
 });
 
-// 画面の側（住所の表と、画面が使わない道。DK-0133）は、packages/domain/src/pages.ts の SERVER_PATHS を見る。
+// 画面の側（住所の表と、画面が使わない道。DK-0135）は、packages/domain/src/pages.ts の SERVER_PATHS を見る。
 test('Worker が先に受けるのは、API の道だけ。無い道には、画面の最初の HTML を返す', () => {
   assert.deepEqual(config.assets.run_worker_first, SERVER_PATHS);
   assert.deepEqual(config.assets, { directory: '../web/dist', not_found_handling: 'single-page-application', run_worker_first: ['/api/*'] });
