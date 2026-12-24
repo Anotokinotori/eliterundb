@@ -1,4 +1,4 @@
-// 編成を選ぶ所の、値の替え方（DK-0126）。どれも、もとの値を変えずに、新しい編成を返す。
+// 編成を選ぶ所の、値の替え方（DK-0129）。どれも、もとの値を変えずに、新しい編成を返す。
 import type { CharacterBuild, CharacterKey, RecordMode, WeaponKey } from '@eliterundb/domain';
 import { personOf } from './names.ts';
 

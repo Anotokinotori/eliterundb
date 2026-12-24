@@ -1,4 +1,4 @@
-// ゲームの物の、出す名前（DK-0122。UI-DEC-0072）。キャラと武器は英語、聖遺物のセットは日本語。
+// ゲームの物の、出す名前（DK-0125。UI-DEC-0072）。キャラと武器は英語、聖遺物のセットは日本語。
 import type { ArtifactSetKey, ArtifactSlot, Catalog, CharacterEntry, CharacterKey, WeaponKey } from '@eliterundb/domain';
 import { ELEMENT_NAMES, SAYS, SLOT_NAMES } from './labels.ts';
 

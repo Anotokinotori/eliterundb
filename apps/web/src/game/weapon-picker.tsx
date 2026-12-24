@@ -31,7 +31,7 @@ export type WeaponPickerProps = WeaponChoice & Limits & { label?: string; opens?
 
 const picture = (arm: Arm) => <WeaponPicture of={arm.id} />;
 
-/** 武器を選ぶ（DK-0125）。絵が主役の格子。★ごとのまとまり。 */
+/** 武器を選ぶ（DK-0128）。絵が主役の格子。★ごとのまとまり。 */
 export function WeaponPicker(props: WeaponPickerProps) {
   const { label = SAYS.weapon, type = null, among, opens, seats, className } = props;
   const { catalog } = useGame();
