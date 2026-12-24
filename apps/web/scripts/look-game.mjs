@@ -92,7 +92,7 @@ const brokenWords = (names) =>
     }),
   );
 
-export function gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, shades, engine, HOME, WIDTHS }) {
+export function gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, lights, engine, HOME, WIDTHS }) {
   const GAME = `${HOME}?game`;
   const at = (page, id) => page.getByTestId(id);
   /** 札を、まわりも一緒に撮る（印の枠と、焦点の輪は、札の外に出る）。 */
@@ -109,6 +109,57 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
   };
   const optionNames = (list) => list.evaluate((el) => [...el.querySelectorAll('[role=option]')].map((n) => n.lastElementChild.textContent));
   const chosen = (list) => list.evaluate((el) => [...el.querySelectorAll('[aria-selected=true]')].map((n) => n.lastElementChild.textContent));
+  /**
+   * 斜めの帯の端（絵が無いときに見る。席の面が、1色になる）。いつもの位置と、半分ずらした位置で、後ろの墨が線で見える端（`lines`）と、
+   * 足りない席の点線が見えた回数（`dashes`）。線：端の前後の1点が、すぐ外と、少し内の、どちらよりも暗い。点線：濃い所と薄い所が、両方ある。
+   */
+  const rims = async (page) => {
+    const group = part(page, '編成の帯と顔の並び');
+    const [lines, dashes] = [[], { 右: 0, 上: 0, 下: 0 }];
+    for (const shift of [0, 0.5]) {
+      const boxes = await group.evaluate((el, by) => {
+        el.scrollIntoView({ block: 'start' });
+        const bands = [...el.querySelectorAll('[role=img]')].slice(0, 6);
+        for (const band of bands) Object.assign(band.style, { position: 'relative', left: `${by}px`, top: `${by}px` });
+        return bands.map((band) => { const { left, top, right, bottom } = band.getBoundingClientRect(); return { left, top, right, bottom }; });
+      }, shift);
+      const from = { x: Math.floor(Math.min(...boxes.map((b) => b.left))) - 8, y: Math.floor(Math.min(...boxes.map((b) => b.top))) - 8 };
+      const dots = await lights(page, { ...from, width: Math.ceil(Math.max(...boxes.map((b) => b.right))) + 8 - from.x, height: Math.ceil(Math.max(...boxes.map((b) => b.bottom))) + 8 - from.y });
+      const span = (a, b) => Array.from({ length: Math.round(b) - Math.round(a) }, (_, i) => Math.round(a) + i);
+      const mean = (all) => all.reduce((sum, one) => sum + one, 0) / all.length;
+      for (const [i, box] of boxes.entries()) {
+        const [left, right, top, bottom] = [box.left - from.x, box.right - from.x, box.top - from.y, box.bottom - from.y];
+        const [wide, high] = [right - left, bottom - top];
+        const rows = span(top + high / 4, bottom - high / 4);
+        const [first, last] = [span(left + 8, left + 8 + wide / 8), span(right - 8 - wide / 8, right - 8)];
+        // 端から p だけ内の、1点の幅の筋。
+        const sides = {
+          左: (p) => rows.map((y) => dots[y][Math.round(left) + p]),
+          右: (p) => rows.map((y) => dots[y][Math.round(right) - 1 - p]),
+          上: (p) => [...first, ...last].map((x) => dots[Math.round(top) + p][x]),
+          下: (p) => [...first, ...last].map((x) => dots[Math.round(bottom) - 1 - p][x]),
+        };
+        // 4人そろった帯は、四方。分からない人のいる帯は、左右だけ（白に近い面では、上下の端のぼかしも、少し暗く見える）。
+        for (const side of i < 4 ? ['左', '右', '上', '下'] : i === 5 ? ['左', '右'] : []) {
+          const dark = Math.min(...[-1, 0, 1].map((p) => mean(sides[side](p))));
+          if (dark < 0.7 * Math.min(mean(sides[side](-4)), mean(sides[side](5)))) lines.push(`${i + 1}本めの${side}（${shift}）`);
+        }
+        if (i !== 4) continue;
+        const frame = {
+          右: (p) => span(top + 8, bottom - 8).map((y) => dots[y][Math.round(right) - 1 - p]),
+          上: (p) => last.map((x) => dots[Math.round(top) + p][x]),
+          下: (p) => last.map((x) => dots[Math.round(bottom) - 1 - p][x]),
+        };
+        for (const [side, at] of Object.entries(frame)) {
+          const near = [-1, 0, 1].map(at);
+          const strip = near[0].map((_, n) => Math.min(...near.map((one) => one[n])));
+          if (Math.min(...strip) < 0.75 * Math.min(mean(at(-4)), Math.max(...strip))) dashes[side]++;
+        }
+      }
+      await group.evaluate((el) => { for (const band of el.querySelectorAll('[role=img]')) Object.assign(band.style, { position: '', left: '', top: '' }); });
+    }
+    return { lines, dashes };
+  };
   /** その中を、上から下まで見せて、近づいた絵を、全部取りに行かせる。 */
   const showAll = (page) => page.evaluate(async () => {
     for (let y = 0; y < document.documentElement.scrollHeight; y += innerHeight / 2) {
@@ -215,16 +266,10 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
         await page.setViewportSize({ width: 1440, height: 900 });
         await showAll(page);
         same(`${called}：広い画面でも、字が枠の中に収まる`, (await wrongLetters(main)).wrong, []);
-        // 絵が無ければ、帯の右の端は、その人の色だけになる（幅の端数で、後ろの墨が、線で見えることがあった）。
-        const edges = [];
-        for (const nth of [0, 1, 2, 3]) {
-          const band = part(page, '編成の帯と顔の並び').getByRole('img').nth(nth);
-          await band.evaluate((el) => el.scrollIntoView({ block: 'center' }));
-          const box = await band.boundingBox();
-          const [dark] = await shades(page, { x: Math.round(box.x + box.width) - 1, y: Math.round(box.y + box.height / 4), width: 1, height: Math.round(box.height / 2) });
-          edges.push(`${box.height}：${dark > 0.15 ? '色' : dark.toFixed(3)}`);
-        }
-        same(`${called}：斜めの帯の右の端に、後ろの墨が見えない`, edges, ['30：色', '44：色', '64：色', '104：色']);
+        const { lines, dashes } = await rims(page);
+        same(`${called}：斜めの帯の端に、後ろの墨が、線で見えない`, lines, []);
+        // Firefox は、画素比 1 の半端な位置で、点線を、帯の切り抜きの外へ出すことがある。上と下は、どちらかの位置で見えればよい。
+        same(`${called}：足りない席の点線が、隠れない`, [dashes.右, dashes.上 > 0, dashes.下 > 0], [2, true, true]);
         // 顔の並びは、次の丸が重なる。縮んでいない並びでは、字は、その手前に収まる。
         const under = await part(page, '編成の帯と顔の並び').evaluate((el) => [...el.querySelectorAll('[role=img][style*="--size"] > * + *')].flatMap((next) => {
           const letter = [...next.previousElementSibling.querySelectorAll('span[style*="--count"]')].find((n) => getComputedStyle(n).display !== 'none');

@@ -184,29 +184,30 @@ async function changed(page, before, after) {
   await blank.close();
   return count;
 }
-/** 画面のその範囲に写っている、いちばん暗い色と、いちばん明るい色の、明るさ（WCAG の相対輝度）。byRow なら、横の段ごと。 */
-async function shades(page, clip, byRow = false) {
+/** 画面のその範囲の、点ごとの明るさ（WCAG の相対輝度）。横の段ごとに並べる。 */
+async function lights(page, clip) {
   const troubles = page.troubles.length;
   const file = await page.screenshot({ clip });
   await page.waitForTimeout(50);
   page.troubles.length = troubles; // 撮る道具が差し込むスタイルを、WebKit では、ヘッダーが止める。部品のものではない
   const blank = await page.context().newPage();
-  const rows = await blank.evaluate(async ([data, split]) => {
+  const rows = await blank.evaluate(async (data) => {
     const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))]));
     const draw = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height }).getContext('2d');
     draw.drawImage(image, 0, 0);
     const { data: dots } = draw.getImageData(0, 0, image.width, image.height);
     const line = (v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
-    const all = Array.from({ length: split ? image.height : 1 }, () => [1, 0]);
-    for (let i = 0; i < dots.length; i += 4) {
-      const light = 0.2126 * line(dots[i]) + 0.7152 * line(dots[i + 1]) + 0.0722 * line(dots[i + 2]);
-      const row = all[split ? Math.floor(i / 4 / image.width) : 0];
-      [row[0], row[1]] = [Math.min(row[0], light), Math.max(row[1], light)];
-    }
-    return all;
-  }, [file.toString('base64'), byRow]);
+    const light = (i) => 0.2126 * line(dots[i]) + 0.7152 * line(dots[i + 1]) + 0.0722 * line(dots[i + 2]);
+    return Array.from({ length: image.height }, (_, y) => Array.from({ length: image.width }, (_, x) => light((y * image.width + x) * 4)));
+  }, file.toString('base64'));
   await blank.close();
-  return byRow ? rows : rows[0];
+  return rows;
+}
+/** その範囲に写っている、いちばん暗い色と、いちばん明るい色の、明るさ。byRow なら、横の段ごと。 */
+async function shades(page, clip, byRow = false) {
+  const ends = (dots) => dots.reduce(([dark, bright], light) => [Math.min(dark, light), Math.max(bright, light)], [1, 0]);
+  const rows = (await lights(page, clip)).map(ends);
+  return byRow ? rows : ends(rows.flat());
 }
 const openAt = (name) => `${HOME}?open=${name}`;
 /** 見本の入れ物が、閉じると知らせた回数。 */
@@ -2284,7 +2285,7 @@ const CHECKS = {
     same(`代わりの書体の、数字の幅が、1割より多くは違わない（${off.join('・')}%）`, Math.max(...off.map(Math.abs)) <= 10);
   },
 
-  ...gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, shades, engine: () => engine, HOME, WIDTHS }),
+  ...gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, lights, engine: () => engine, HOME, WIDTHS }),
 };
 
 async function shoot(browser) {

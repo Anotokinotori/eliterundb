@@ -48,13 +48,23 @@
     background-color: var(--hue);
   }
 
-  /* 斜めの帯。すき間から、後ろの墨の面が見える。 */
+  /*
+   * 斜めの帯。すき間から、後ろの墨が見える。墨は、席と同じ切り方（clip-path）の層にして、左右は席より内側まで。
+   * 帯の面に直に塗ると、半端な位置に置かれたとき、端に線で見える。
+   */
   .band {
     --lean: calc(var(--high) * 0.24);
+    position: relative;
     width: fit-content;
     max-width: 100%;
     border-radius: var(--radius-in);
+  }
+  .band::before {
+    content: '';
+    position: absolute;
+    inset: 0;
     background-color: var(--color-ink);
+    clip-path: inset(0 2px);
   }
   .band > .one {
     flex: 0 1 auto;
@@ -68,9 +78,7 @@
     margin-left: 0;
     clip-path: polygon(0 0, 100% 0, calc(100% - var(--lean)) 100%, 0 100%);
   }
-  /* 幅の端数で、右の端に、後ろの墨が、線で見える。外へ 2px 出して隠す（はみ出しは、帯が切る）。 */
   .band > .one:last-child {
-    margin-right: -2px;
     clip-path: polygon(var(--lean) 0, 100% 0, 100% 100%, 0 100%);
   }
   .band.tall > .one {
