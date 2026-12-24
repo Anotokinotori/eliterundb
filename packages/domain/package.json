@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "license": "UNLICENSED",
+  "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
     "./catalogBase": "./src/catalogBase.ts",

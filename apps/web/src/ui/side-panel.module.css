@@ -1,0 +1,61 @@
+/* 左から出る、黒い面（総合メニュー）。出入りの長さは、ほかの入れ物（overlay.module.css）と同じ。 */
+@layer components {
+  .panel {
+    position: fixed;
+    inset-block: 0;
+    left: 0;
+    z-index: var(--z-index-overlay);
+    display: flex;
+    flex-direction: column;
+    width: min(400px, 100% - 48px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: var(--radius-plate-l);
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+    transition-property: translate, opacity;
+    transition-duration: var(--transition-duration-move);
+    transition-timing-function: var(--ease-settle);
+  }
+  .panel:focus-visible {
+    outline: none;
+  }
+  .panel[data-starting-style],
+  .panel[data-ending-style] {
+    opacity: 0;
+    translate: -24px 0;
+  }
+  .panel[data-ending-style] {
+    transition-duration: var(--transition-duration-exit);
+  }
+  /* 開くボタンと、同じ高さ・同じ左の空き（frame.module.css の .bar）。 */
+  .head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    height: 56px;
+    padding-inline: calc(var(--spacing-gutter) - 10px);
+  }
+  .close {
+    width: 48px;
+    height: 48px;
+  }
+  .body {
+    flex: 1 0 auto;
+    padding: 0 20px 8px;
+  }
+  .foot {
+    flex: none;
+    padding: 14px 20px max(18px, env(safe-area-inset-bottom));
+    border-top: 1px solid color-mix(in srgb, var(--color-on-ink) 16%, transparent);
+    color: var(--color-on-ink-mute);
+    font-size: var(--text-note);
+    line-height: var(--text-note--line-height);
+  }
+  @media (forced-colors: active) {
+    .panel {
+      border: 1px solid CanvasText;
+    }
+  }
+}

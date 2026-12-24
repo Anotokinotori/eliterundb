@@ -1,0 +1,82 @@
+import { describe, expect, test } from 'vitest';
+import { createApiClient } from '../api/client.ts';
+import type { TabMemory } from '../navigation/fresh.ts';
+import { arriveFromLogin, returnTo, signIn } from './login.ts';
+
+const RECORD = '/records/r00000000001';
+const memoryOf = (kept?: string) => {
+  const map = new Map(kept === undefined ? [] : [['erd:return', kept]]);
+  const memory: TabMemory = { getItem: (key) => map.get(key) ?? null, setItem: (key, value) => void map.set(key, value), removeItem: (key) => void map.delete(key) };
+  return { map, memory };
+};
+
+test.each([
+  [RECORD, RECORD],
+  [`${RECORD}#k=secret`, RECORD],
+  ['/oauth/authorize?client_id=a,b&x=%2F', '/oauth/authorize?client_id=a,b&x=%2F'],
+  ['/nothing', '/'],
+  ['//evil.example/', '/'],
+  ['https://evil.example/', '/'],
+  ['/\\evil.example', '/'],
+  ['javascript:alert(1)', '/'],
+  ['', '/'],
+  [null, '/'],
+])('戻る先：%s → %s', (kept, to) => {
+  expect(returnTo(kept)).toBe(to);
+});
+
+describe('ログインから戻った住所', () => {
+  test('結果を取り出し、覚えた画面を開く。覚えは、1度で消える', () => {
+    const { map, memory } = memoryOf(RECORD);
+    expect(arriveFromLogin('/?login=signed-in', memory)).toEqual({ href: RECORD, result: 'signed-in' });
+    expect(map.size).toBe(0);
+    expect(arriveFromLogin('/?login=signed-in', memory)).toEqual({ href: '/', result: 'signed-in' });
+  });
+
+  test('ふつうの住所には、触らない。覚えも、残す', () => {
+    const { map, memory } = memoryOf(RECORD);
+    for (const href of ['/', RECORD, '/?x=1', '/hunt?loginx=signed-in#login=signed-in']) expect(arriveFromLogin(href, memory)).toEqual({ href, result: null });
+    expect(map.size).toBe(1);
+  });
+
+  test('知らない結果・ほかの画面に付いた結果は、消すだけ', () => {
+    const { memory } = memoryOf(RECORD);
+    expect(arriveFromLogin('/?login=nonsense', memory)).toEqual({ href: '/', result: null });
+    expect(arriveFromLogin('/bag?a=1&login=signed-in&b=2#x', memory)).toEqual({ href: '/bag?a=1&b=2#x', result: null });
+  });
+
+  test('手続きの道の `?` は、相手の物', () => {
+    const href = '/oauth/authorize?login=signed-in&state=1';
+    expect(arriveFromLogin(href, null)).toEqual({ href, result: null });
+  });
+});
+
+describe('ログインを始める', () => {
+  const start = async (answer: () => Response, memory: TabMemory = memoryOf().memory) => {
+    const left: string[] = [];
+    const client = createApiClient({ baseUrl: 'https://site.test', fetch: async () => answer() });
+    return { began: await signIn({ client, memory, here: `${RECORD}#k=secret`, leave: (url) => left.push(url) }), left };
+  };
+  const say = (status: number, body: unknown) => () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+  test('いまの画面を覚えて、出かける', async () => {
+    const { map, memory } = memoryOf();
+    expect(await start(say(200, { url: 'https://discord.com/oauth2/authorize?x=1', keyed: false }), memory)).toEqual({ began: 'leaving', left: ['https://discord.com/oauth2/authorize?x=1'] });
+    expect(map.get('erd:return')).toBe(RECORD);
+  });
+
+  test('覚えられなくても、出かける', async () => {
+    const full: TabMemory = { getItem: () => null, setItem: () => { throw new Error('いっぱい'); }, removeItem: () => {} };
+    for (const memory of [null, full]) expect((await start(say(200, { url: 'https://discord.com/x', keyed: false }), memory)).began).toBe('leaving');
+  });
+
+  test.each([
+    [say(503, { error: 'feature-stopped' }), 'stopped'],
+    [say(503, { error: 'maintenance' }), 'stopped'],
+    [say(429, {}), 'busy'],
+    [say(500, { error: 'failed' }), 'failed'],
+    [say(200, { url: 'javascript:alert(1)' }), 'failed'],
+  ])('始められないとき（%#）', async (answer, began) => {
+    expect(await start(answer)).toEqual({ began, left: [] });
+  });
+});

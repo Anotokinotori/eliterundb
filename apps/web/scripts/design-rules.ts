@@ -15,11 +15,13 @@ const FROM_PARTS = ['--available-width', '--available-height', '--anchor-width',
 const BORROWED: [RegExp, RegExp, string][] = [
   [/^(?:@base-ui\/|lucide-react)/, /^src\/ui\//, 'src/ui/ の部品'],
   [/^@fontsource/, /^src\/design\/fonts\.ts$/, 'src/design/fonts.ts'],
+  [/^@tanstack\//, /^src\/navigation\//, 'src/navigation/ の Link・useGo・useHere'],
 ];
 
 /** 読んではいけない向き：[読む側, 読む先, 訳]。どちらも、apps/web からの道。型だけを読むのは、向きに数えない（束に入らない）。 */
 const ONE_WAY: [RegExp, RegExp, string][] = [
   [/^src\/ui\//, /^src\/(?:game|store|sync|api)(?:\/|$)/, 'src/ui/ は、何のデータかを知らない'],
+  [/^src\/(?:ui|navigation)\//, /^src\/(?:app|frame|screens)(?:\/|$)/, 'src/ui/・src/navigation/ は、使う側（枠と画面）を知らない'],
   [/^src\/game\//, /^src\/(?:store|sync|api)(?:\/|$)/, 'src/game/ には、使う側が値を渡す（GameProvider と、部品の引数）'],
 ];
 /** 読む先を、apps/web からの道にする。部品の名前（react など）は、そのまま。 */
@@ -303,6 +305,9 @@ export async function designProblems(files: SourceFile[], theme: string, base: s
       for (const [borrowed, home, where] of BORROWED) {
         if (borrowed.test(m[2] ?? '') && !home.test(path)) say(lineAt(blanked, m.index), `${m[2]} を、じかに読んでいます。${where}を使います`);
       }
+    }
+    for (const m of path.startsWith('src/navigation/') ? [] : blanked.matchAll(/<a\b[^>]*?\shref=\{?\s*(?:["'`]\/(?!\/)|addressOf\()/g)) {
+      say(lineAt(blanked, m.index), 'サイトの中へのリンクを、じかに書いています。src/navigation/ の Link を使います（ページごと読み込み直さないため）');
     }
     // import … from・export … from（型だけのものは、通す）と、import('…')・import '…'・new URL('…')・import.meta.glob('…')。
     const reads = [

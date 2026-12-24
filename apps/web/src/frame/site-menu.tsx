@@ -1,0 +1,124 @@
+import { addressOf, type PageKey, PAGES } from '@eliterundb/domain';
+import { type ReactNode, useState } from 'react';
+import { useSession, useSignIn } from '../app/context.tsx';
+import { Link } from '../navigation/link.tsx';
+import { Button } from '../ui/button.tsx';
+import { AppIcon, GuideIcon, HuntIcon, RecordsIcon, SettingsIcon, SignOutIcon, TsurumiIcon } from '../ui/icons.tsx';
+import { notify } from '../ui/notice-list.ts';
+import { SidePanel } from '../ui/side-panel.tsx';
+import { EntryIcon } from './entry-icon.tsx';
+import { RIGHTS } from './foot.tsx';
+import { currentOf, ENTRIES } from './header.tsx';
+import styles from './site-menu.module.css';
+
+type To = { page: PageKey; label?: string };
+
+/** 主な行き先（UI-DEC-0076・0121）。ヘッダーの4つを、同じ並びで含む。 */
+const TILES: readonly (To & { icon: ReactNode })[] = [
+  { page: 'home', icon: <RecordsIcon size="l" /> },
+  { page: 'hunt', icon: <HuntIcon size="l" /> },
+  ...ENTRIES.map(({ page, icon }) => ({ page, icon: <EntryIcon of={icon} /> })),
+  { page: 'tsurumi', label: '鶴観調整', icon: <TsurumiIcon size="l" /> },
+  { page: 'guide', icon: <GuideIcon size="l" /> },
+];
+
+/** 区切り線の下：主な行き先ではない物（UI-DEC-0121）。住所のある画面だけ。画面を足した作業が、ここにも足す。 */
+const MORE: readonly To[] = [
+  { page: 'huntHistory' },
+  { page: 'huntCompare' },
+  { page: 'huntCalendar' },
+  { page: 'huntRoutes' },
+  { page: 'submit', label: '記録を申請' },
+  { page: 'wishPlan' },
+  { page: 'ai' },
+];
+
+const nameIn = ({ page, label }: To) => label ?? PAGES[page].alone ?? PAGES[page].title;
+/** 番号の要らない画面の住所。 */
+const hrefOf = (page: PageKey) => addressOf(page as 'home');
+
+type SiteMenuProps = { open: boolean; onClose: () => void; trail: readonly PageKey[]; focusAfter: () => HTMLElement | null };
+
+/** 総合メニュー。行き先を押すと、すぐ閉じる。 */
+export function SiteMenu({ open, onClose, trail, focusAfter }: SiteMenuProps) {
+  const { session, signOut } = useSession();
+  const [leaving, setLeaving] = useState(false);
+  const out = async () => {
+    setLeaving(true);
+    const done = await signOut();
+    setLeaving(false);
+    onClose();
+    if (done) notify({ text: 'ログアウトしました' });
+    else notify({ tone: 'fail', key: 'sign-out', text: 'ログアウトできませんでした。もう一度、押してください。' });
+  };
+  return (
+    <SidePanel open={open} onClose={onClose} title="総合メニュー" foot={RIGHTS} focusAfter={focusAfter}>
+      <Account onClose={onClose} trail={trail} />
+      <nav aria-label="主な行き先" className={styles.tiles}>
+        {TILES.map((tile) => (
+          <Link key={tile.page} to={hrefOf(tile.page)} onClick={onClose} className={styles.tile} aria-current={tile.page === 'home' ? currentOf('home', trail.slice(-1)) : currentOf(tile.page, trail)}>
+            {tile.icon}
+            <span>{nameIn(tile)}</span>
+          </Link>
+        ))}
+      </nav>
+      <nav aria-label="そのほか" className={styles.more}>
+        {MORE.map((item) => (
+          <Link key={item.page} to={hrefOf(item.page)} onClick={onClose} className={styles.item} aria-current={currentOf(item.page, trail.slice(-1))}>
+            {nameIn(item)}
+          </Link>
+        ))}
+      </nav>
+      <div className={styles.rows}>
+        <Link to={hrefOf('app')} onClick={onClose} className={styles.row} aria-current={currentOf('app', trail)}>
+          <AppIcon />
+          {PAGES.app.title}
+        </Link>
+        {session.state === 'in' ? (
+          <Button tone="ghost" pending={leaving} onClick={() => void out()} className={styles.row}>
+            <SignOutIcon />
+            ログアウト
+          </Button>
+        ) : null}
+      </div>
+    </SidePanel>
+  );
+}
+
+/** だれでログインしているか。名前は、ログインの答えに、まだ無い（アカウントの作業が足す）。 */
+function Account({ onClose, trail }: { onClose: () => void; trail: readonly PageKey[] }) {
+  const { session, askSession } = useSession();
+  const { start, leaving } = useSignIn();
+  const [asking, setAsking] = useState(false);
+  return (
+    <div className={styles.account}>
+      {session.state === 'in' ? (
+        <Link to={hrefOf('account')} onClick={onClose} className={styles.mine} aria-current={currentOf('account', trail)}>
+          <SettingsIcon />
+          アカウント・設定
+        </Link>
+      ) : session.state === 'out' ? (
+        <Button tone="quiet" pending={leaving} onClick={() => void start().then(onClose)}>
+          ログイン
+        </Button>
+      ) : session.state === 'unknown' ? (
+        <>
+          <span>つながりません</span>
+          <Button
+            tone="quiet"
+            size="s"
+            pending={asking}
+            onClick={() => {
+              setAsking(true);
+              void askSession().finally(() => setAsking(false));
+            }}
+          >
+            もう一度
+          </Button>
+        </>
+      ) : (
+        <span className="sr-only">ログインを確かめています</span>
+      )}
+    </div>
+  );
+}

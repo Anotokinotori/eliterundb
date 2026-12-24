@@ -172,6 +172,14 @@ describe('画面', () => {
     expect(await check('src/ui/drawer.tsx', dialog + icons)).toEqual([]);
     expect(await check('src/home/page.tsx', dialog + icons)).toHaveLength(2);
     expect(await check('src/home/page.tsx', "import '@fontsource/rakkas/latin-400.css';")).toHaveLength(1);
+    const router = "import { Link } from '@tanstack/react-router';";
+    expect(await check('src/navigation/link.tsx', router)).toEqual([]);
+    expect(await check('src/screens/home.tsx', router)).toHaveLength(1);
+  });
+
+  test('サイトの中へのリンクは、Link で書く', async () => {
+    for (const a of ['<a href="/bag">x</a>', "<a className={styles.x} href={'/bag'}>x</a>", '<a\n  href={addressOf("bag")}\n>x</a>', '<a href={`/record/${id}`}>x</a>']) expect(await check('src/screens/home.tsx', a), a).toHaveLength(1);
+    for (const a of ['<a href="#main">x</a>', '<a href="https://discord.com/">x</a>', '<a href="//example.com/">x</a>', '<Link to="/bag">x</Link>', '<a {...rest} href={to}>x</a>']) expect(await check('src/screens/home.tsx', a), a).toEqual([]);
   });
 
   test('部品は、決まった向きにだけ読む。型だけなら、読んでよい', async () => {
@@ -190,5 +198,8 @@ describe('画面', () => {
     expect(await check('src/game/plate.tsx', "import type { PicturesShown } from '../sync/pictures.ts';import { Chip } from '../ui/chip.tsx';")).toEqual([]);
     expect(await check('src/ui/chip.tsx', "export type { Tone } from '../game/tone.ts';\nconst late = () => import('./picker.tsx');")).toEqual([]);
     expect(await check('src/home/page.tsx', game + store)).toEqual([]);
+    expect(await check('src/ui/chip.tsx', "import { Frame } from '../frame/frame.tsx';")).toHaveLength(1);
+    expect(await check('src/navigation/link.tsx', "import { useStatus } from '../app/context.tsx';")).toHaveLength(1);
+    expect(await check('src/frame/header.tsx', "import { Link } from '../navigation/link.tsx';")).toEqual([]);
   });
 });

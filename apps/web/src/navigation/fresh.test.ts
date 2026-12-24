@@ -1,0 +1,93 @@
+import { describe, expect, test } from 'vitest';
+import { bundleNames, Fresh, type TabMemory } from './fresh.ts';
+
+const page = (...names: string[]) => `<!doctype html><script type="module" src="/assets/${names[0]}.js"></script>${names.slice(1).map((n) => `<link href="/assets/${n}.css">`).join('')}`;
+const OLD = page('index-a1', 'index-b1');
+const NEW = page('index-a2', 'index-b1');
+
+function setUp({ mine = OLD, answers = [OLD], memory = new Map<string, string>() }: { mine?: string; answers?: (string | number | Error)[]; memory?: Map<string, string> | null } = {}) {
+  const asked: RequestInit[] = [];
+  let now = 0;
+  let reloads = 0;
+  const kept: TabMemory = memory && { getItem: (key) => memory.get(key) ?? null, setItem: (key, value) => void memory.set(key, value), removeItem: (key) => void memory.delete(key) };
+  const fresh = new Fresh({
+    mine: bundleNames(mine),
+    fetch: async (_, init) => {
+      asked.push(init);
+      const answer = answers[Math.min(asked.length, answers.length) - 1];
+      if (answer instanceof Error) throw answer;
+      return typeof answer === 'number' ? new Response('', { status: answer }) : new Response(answer);
+    },
+    memory: kept,
+    reload: () => reloads++,
+    now: () => now,
+  });
+  return { fresh, asked, reloads: () => reloads, pass: (ms: number) => (now += ms) };
+}
+
+describe('新しい版が載ったか', () => {
+  test('束の名前が違えば、新しい版。そのことを、1度だけ知らせる', async () => {
+    const { fresh, asked } = setUp({ answers: [OLD, NEW] });
+    let heard = 0;
+    fresh.subscribe(() => heard++);
+    expect(await fresh.look()).toBe('same');
+    expect(fresh.newer()).toBe(false);
+    expect(await fresh.look(true)).toBe('newer');
+    expect([fresh.newer(), heard]).toEqual([true, 1]);
+    expect(asked[0]?.cache).toBe('no-cache');
+    // 分かったあとは、取りに行かない。
+    expect(await fresh.look()).toBe('newer');
+    expect(asked).toHaveLength(2);
+  });
+
+  test('続けて聞かれても、取りに行くのは1度。間があけば、もう一度', async () => {
+    const { fresh, asked, pass } = setUp();
+    await Promise.all([fresh.look(), fresh.look(), fresh.look()]);
+    await fresh.look();
+    expect(asked).toHaveLength(1);
+    pass(60_000);
+    await fresh.look();
+    expect(asked).toHaveLength(2);
+  });
+
+  test.each([[new Error('電波が無い')], [500], ['<html>無線のログインのページ</html>']])('分からない答えは、新しい版と読まない（%s）', async (answer) => {
+    const { fresh, reloads } = setUp({ answers: [answer] });
+    expect(await fresh.look()).toBe('unknown');
+    expect(fresh.newer()).toBe(false);
+    expect(await fresh.reloadOnce('/future', true)).toBe(false);
+    expect(reloads()).toBe(0);
+  });
+
+  test('束の名前の無い所（手元のサーバー）では、いつも同じ版', async () => {
+    const plain = '<script type="module" src="/src/main.tsx"></script>';
+    expect(await setUp({ mine: plain, answers: [plain] }).fresh.look()).toBe('same');
+  });
+});
+
+describe('読み込み直すのは、1つの版の、1つの住所で、1度だけ', () => {
+  test('新しい版があるときだけ', async () => {
+    const same = setUp();
+    expect(await same.fresh.reloadOnce('/future')).toBe(false);
+    const memory = new Map<string, string>();
+    const first = setUp({ answers: [NEW], memory });
+    expect(await first.fresh.reloadOnce('/future')).toBe(true);
+    expect(first.reloads()).toBe(1);
+    // 読み込み直したあとも、古い HTML が返った。
+    const second = setUp({ answers: [NEW], memory });
+    expect(await second.fresh.reloadOnce('/future')).toBe(false);
+    expect(await second.fresh.reloadOnce('/other')).toBe(true);
+  });
+
+  test('束が届かないときは、同じ版でも。また新しい版が載れば、もう一度', async () => {
+    const memory = new Map<string, string>();
+    expect(await setUp({ memory }).fresh.reloadOnce('/bag', true)).toBe(true);
+    expect(await setUp({ memory }).fresh.reloadOnce('/bag', true)).toBe(false);
+    expect(await setUp({ memory, answers: [NEW] }).fresh.reloadOnce('/bag', true)).toBe(true);
+  });
+
+  test('覚えが使えない・壊れているとき', async () => {
+    expect(await setUp({ memory: null }).fresh.reloadOnce('/bag', true)).toBe(false); // くり返しを止められない
+    expect(await setUp({ memory: new Map([['erd:reloaded', '{']]) }).fresh.reloadOnce('/bag', true)).toBe(false);
+    expect(await setUp({ memory: new Map([['erd:reloaded', '{}']]) }).fresh.reloadOnce('/bag', true)).toBe(true);
+  });
+});
