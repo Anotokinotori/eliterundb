@@ -1,4 +1,4 @@
-// サイトの今を、枠と画面から読む口（DK-0138）。
+// サイトの今を、枠と画面から読む口（DK-0140）。
 import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import type { SiteStatus, Status } from './status.ts';
 

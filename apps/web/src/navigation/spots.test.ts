@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { Spots } from './spots.ts';
 
-// 見ていた所を、タブの覚えに書くとき（DK-0137）。戻すほうは、本物のブラウザで見る（DK-0089）。
+// 見ていた所を、タブの覚えに書くとき（DK-0139）。戻すほうは、本物のブラウザで見る（DK-0089）。
 
 const heard = new Map<string, (event: { target: unknown }) => void>();
 const kept = new Map<string, string>();

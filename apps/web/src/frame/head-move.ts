@@ -1,4 +1,4 @@
-// ヘッダーの出入り（UI-DEC-0076。DK-0140）：下へ送ると隠れ、上へ戻すと出る。少しの動きでは、替えない。
+// ヘッダーの出入り（UI-DEC-0076。DK-0142）：下へ送ると隠れ、上へ戻すと出る。少しの動きでは、替えない。
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 /** y：いまの位置。turn：最後に向きが変わった所。out：上に留まって、出ているか。 */

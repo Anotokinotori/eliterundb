@@ -1,4 +1,4 @@
-// 端末の側（保存・同期・ゲームの表と画像。sync/assemble.ts）を、1回だけ組み立てて、画面に渡す（DK-0138）。
+// 端末の側（保存・同期・ゲームの表と画像。sync/assemble.ts）を、1回だけ組み立てて、画面に渡す（DK-0140）。
 //
 // 束が大きい（端末の保存・値の確かめ・ゲームの表）ので、枠とは別の束にし、枠が先に出る。画面は、届くのを待つ（枠は、待たない）。
 import { createContext, type ReactNode, use, useContext, useSyncExternalStore } from 'react';

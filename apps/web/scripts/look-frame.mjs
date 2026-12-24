@@ -1,4 +1,4 @@
-// 枠と移動（src/frame/・src/navigation/・src/app/）の、本物のブラウザでの確かめ（DK-0089・DK-0135〜）。look.mjs が、ほかの確かめと一緒に走らせる。
+// 枠と移動（src/frame/・src/navigation/・src/app/）の、本物のブラウザでの確かめ（DK-0089・DK-0137〜）。look.mjs が、ほかの確かめと一緒に走らせる。
 //
 // 組み立てるのは sample/frame/（枠と入口の組み立ては本物、中身と API の答えは作り物）。サイトと同じく、どの道でも、同じ HTML を返す。
 import { join } from 'node:path';

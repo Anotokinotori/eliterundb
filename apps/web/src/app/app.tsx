@@ -1,4 +1,4 @@
-// 画面の入口の組み立て（DK-0138）。順：住所を整える → 移る仕組み・サイトの今・端末の側を作る → 描く。
+// 画面の入口の組み立て（DK-0140）。順：住所を整える → 移る仕組み・サイトの今・端末の側を作る → 描く。
 import { readAddress } from '@eliterundb/domain';
 import type { ReactNode } from 'react';
 import { createApiClient } from '../api/client.ts';

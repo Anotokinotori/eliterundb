@@ -22,7 +22,7 @@ export function follow(event: MouseEvent<HTMLAnchorElement>, site: Site | null, 
   else site.go(to, { replace });
 }
 
-/** サイトの中のリンク。ただの `<a>` なので、中ボタン・Ctrl・右クリックは、ブラウザのまま（DK-0136）。 */
+/** サイトの中のリンク。ただの `<a>` なので、中ボタン・Ctrl・右クリックは、ブラウザのまま（DK-0138）。 */
 export function Link({ to, replace, go, onClick, ...rest }: LinkProps) {
   const site = useContext(SiteContext);
   const ready = () => site?.preload(to);

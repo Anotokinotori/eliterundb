@@ -1,4 +1,4 @@
-// 枠と移動の、確かめ用の画面（DK-0089・DK-0138）。入口の組み立て（src/app/app.tsx）と枠は本物で、中身だけが作り物。
+// 枠と移動の、確かめ用の画面（DK-0089・DK-0140）。入口の組み立て（src/app/app.tsx）と枠は本物で、中身だけが作り物。
 // scripts/look-frame.mjs が、サイトと同じ形（どの道でも、この HTML が返る）で配って、動かす。
 import '../../src/quiet.ts';
 import '../../src/design/index.css';

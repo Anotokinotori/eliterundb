@@ -23,7 +23,7 @@ export type SidePanelProps = {
 };
 
 /**
- * 左から出る、黒い面（総合メニュー。UI-DEC-0076・DK-0138）。閉じるボタンは、開くボタンと同じ場所（左の上）に出る。
+ * 左から出る、黒い面（総合メニュー。UI-DEC-0076・DK-0140）。閉じるボタンは、開くボタンと同じ場所（左の上）に出る。
  * 右から出る入れ物（Drawer）とは別の物：中身は、行き先の一覧だけで、見出しも、足の操作も無い。
  */
 export function SidePanel({ open, onClose, title, children, foot, focusAfter }: SidePanelProps) {

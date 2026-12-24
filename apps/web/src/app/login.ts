@@ -1,4 +1,4 @@
-// ログインの、出かけと、戻り（DK-0071・DK-0138）。いちど、外（Discord）へ出て、`/?login=結果` に戻る。
+// ログインの、出かけと、戻り（DK-0071・DK-0140）。いちど、外（Discord）へ出て、`/?login=結果` に戻る。
 // 開いていた住所は、そのタブの覚えに置いておき、戻ったら、そこへ置き換える。
 import { isLoginResult, LOGIN_RESULT_PARAM, type LoginResult } from '@eliterundb/api-contract';
 import { PROCEDURES, readAddress } from '@eliterundb/domain';
