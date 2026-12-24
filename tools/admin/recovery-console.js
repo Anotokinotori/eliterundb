@@ -49,7 +49,10 @@
   };
   const refusedOf = (code) => (Object.hasOwn(REFUSED, code) ? REFUSED[code] : `断られました（${String(code)}）。`);
   const NOT_HALTED = 'サイトが、止まっていません。何も、変えていません。先に、サイトを止めます（手順の、止める段）。';
-  const TABLES = { accounts: 'アカウント', applications: '申請', invitations: '通す人の控え', suspensions: '利用を止めた人', withdrawals: '退会の予約', admin_log: '操作の履歴', catalog_entries: 'ゲームの表の承認', enemy_kind_sets: '敵の種類を決めた回数' };
+  const TABLES = {
+    accounts: 'アカウント', applications: '申請', invitations: '通す人の控え', suspensions: '利用を止めた人', withdrawals: '退会の予約', admin_log: '操作の履歴', catalog_entries: 'ゲームの表の承認', enemy_kind_sets: '敵の種類を決めた回数',
+    runners: '走者（公開する名前）', records: '掲載した記録', record_runners: '記録と走者のつながり', record_requests: '記録の申請', public_route_ids: '公開に使ったルートの番号', public_routes: '公開ルート', public_route_versions: '公開ルートの版',
+  };
   const rowsOf = (tables) => tables.flatMap(({ name, rows }) => (Object.hasOwn(TABLES, name) ? [`${TABLES[name]} ${rows}`] : [])).join('・');
 
   /** 開いているサイトの API を呼ぶ。返すのは、状態の番号と、本文（JSON でなければ、null）。 */

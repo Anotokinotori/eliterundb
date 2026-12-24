@@ -6,6 +6,7 @@
 //      共有のデータの行を消す（順と、落ちたときは、account/withdrawal.ts）。記録に書けなければ、だれも消さずに、次の回に回す（返らなければ、
 //      その回は、ここで止まる）。0 で、戻っていないと確かめられた回だけ、行う。
 //   2. 期限の過ぎた、利用を止める行を消す（admin/measures.ts。退会した人の Discord の番号を、効いていない止めのために、残さない）。
+//      断られてから 30 日を過ぎた、記録の申請も消す（records/requests.ts の `sweepDeclined`。DK-0126）。
 //   3. 保存期間の過ぎた、操作の履歴の、Discord の番号の欄を空にする（admin/log.ts の `forgetNumbers`。残す長さが
 //      null のあいだは、何もしない）。
 //   4. 切ったもの・消したものの記録に、書けなかった分を、共有のデータから入れ直す（recovery/cuts.ts の `refillCuts`。DK-0083）。足すだけ。
@@ -33,6 +34,7 @@ import { forgetNumbers } from './admin/log.ts';
 import { sweepSuspensions } from './admin/measures.ts';
 import { type CatalogBindings, visitCatalog } from './catalog/watch.ts';
 import { type HaltBindings, haltOf } from './halt.ts';
+import { sweepDeclined } from './records/requests.ts';
 import { type BackupBindings, visitBackups, within } from './recovery/backups.ts';
 import { type CutBindings, mustNote, refillCuts, sweepCuts } from './recovery/cuts.ts';
 import { beat, type Standing } from './recovery/pulse.ts';
@@ -104,6 +106,7 @@ export async function runScheduled(env: ScheduledBindings | undefined, now: numb
       });
     }
     await step(() => sweepSuspensions(db, now));
+    await step(() => sweepDeclined(db, now));
     await step(() => forgetNumbers(db, now));
     await step(() => refillCuts(env, db, now));
     await step(() => sweepCuts(env, now));

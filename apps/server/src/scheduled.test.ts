@@ -240,6 +240,16 @@ describe('止める切り替え（DK-0065）', () => {
   });
 });
 
+test('断られてから 30 日を過ぎた、記録の申請を消す。待っている申請は、残る', async () => {
+  const day = 24 * 60 * 60 * 1000;
+  await db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES ('acc-asking', '1', 1, 1)`).run();
+  for (const [id, declinedAt] of [['old', NOW - 30 * day], ['new', NOW - 30 * day + 1], ['waiting', null]] as const) {
+    await db.prepare(`INSERT INTO record_requests (id, account_id, sent_key, core, extras, total_ms, bytes, revision, asked_at, declined_at) VALUES (?1, 'acc-asking', ?1, '{}', '{}', 1, 4, 1, 1, ?2)`).bind(id, declinedAt).run();
+  }
+  await runScheduled(watching().env, NOW);
+  expect((await db.prepare(`SELECT id FROM record_requests ORDER BY id`).all()).results).toStrictEqual([{ id: 'new' }, { id: 'waiting' }]);
+});
+
 test('期限の過ぎた、利用を止める行を消す（効いている止めは、残る）。操作の履歴の番号の欄は、残す長さが null のあいだ、空にしない', async () => {
   await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('1', 1, ?), ('2', 1, ?), ('3', 1, NULL)`).bind(NOW, NOW + 1).run();
   await db.prepare(`INSERT INTO admin_log (at, actor, action, account_id, discord_id, ends_at) VALUES (1, 'acc-admin', 'suspend', NULL, '1', 2)`).run();
@@ -277,7 +287,7 @@ describe('切ったもの・消したものの記録（DK-0083）', () => {
     await runScheduled({ ...env, CUTS: seen.CUTS }, NOW);
     expect(await cuts()).toStrictEqual(ids.map((id) => ({ kind: 'erase', id, at: NOW, until: null })));
     // 足すものは、もう無い（予約の行ごと、消えた）。
-    expect(happened).toStrictEqual(['cuts seen', 'INSERT pulse', 'cuts saw', 'UPDATE withdrawals', 'cuts note', `wipe ${ids[0]}`, 'DELETE invitations', 'DELETE accounts', `wipe ${ids[1]}`, 'DELETE invitations', 'DELETE accounts', 'DELETE suspensions', 'cuts sweep']);
+    expect(happened).toStrictEqual(['cuts seen', 'INSERT pulse', 'cuts saw', 'UPDATE withdrawals', 'cuts note', `wipe ${ids[0]}`, 'DELETE invitations', 'DELETE accounts', `wipe ${ids[1]}`, 'DELETE invitations', 'DELETE accounts', 'DELETE suspensions', 'DELETE record_requests', 'cuts sweep']);
   });
 
   test('記録に書けなければ、だれも消さない（入れ物も、共有のデータも）。ほかは続けて、終えてから投げる。書けるようになった次の回が、消す', async () => {
@@ -348,8 +358,8 @@ describe('切ったもの・消したものの記録（DK-0083）', () => {
     expect([await accounts(), await tablesIn(due), await stopped()]).toStrictEqual([[], 0, 0]);
     await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('1', 1, 2)`).run();
     const later = await leaver('later', DAY);
-    expect(await stuck('note')).toStrictEqual([...PULSE, 'UPDATE withdrawals', 'DELETE suspensions', 'cuts note']);
-    expect(await stuck('sweep')).toStrictEqual([...PULSE, 'UPDATE withdrawals', 'DELETE suspensions', 'cuts note', 'cuts sweep']);
+    expect(await stuck('note')).toStrictEqual([...PULSE, 'UPDATE withdrawals', 'DELETE suspensions', 'DELETE record_requests', 'cuts note']);
+    expect(await stuck('sweep')).toStrictEqual([...PULSE, 'UPDATE withdrawals', 'DELETE suspensions', 'DELETE record_requests', 'cuts note', 'cuts sweep']);
     expect([await accounts(), await stopped()]).toStrictEqual([[later], 0]);
   });
 });

@@ -1,0 +1,51 @@
+// 記録の中身を、共有のデータに置く形（DK-0125）。記録の表（`records`）と、申請の表（`record_requests`）は、同じ列で、中身を持つ。
+//
+// - 中身から、列の値を作るのは、`contentValues` だけ。引くための列（`board`・`total_ms`・`video`・`route_version`）も、ここで作る。
+//   承認は、申請の行の列を、そのまま写す（approve.ts）。
+// - 出す範囲を狭めるのは、行を読まずに、文の中でする（`narrowed`）。狭めたあとの中身は、domain の `withoutParts` と、同じ文字になる。
+import { joinContent, RECORD_EXTRA_OF, RECORD_PARTS, rankingKey, type RecordContent, type RecordCore, type RecordExtras, type RecordPart, type RecordSummary, splitContent } from '@eliterundb/domain';
+
+/** 中身の列（`contentValues` と、同じ順）。 */
+export const CONTENT_COLUMNS = 'core, extras, description, link, board, total_ms, video, route_version';
+/** 中身の列に入れる値。中身を書く文は、`?1`〜`?8` を、これに使う。 */
+export const CONTENT_VALUES = '?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8';
+
+/** 中身の列の値。 */
+export type ContentValues = readonly [core: string, extras: string, description: string | null, link: string | null, board: string | null, totalMs: number, video: string | null, routeVersion: string | null];
+
+/** 中身から、列の値を作る。渡すのは、形の確かめを通した中身だけ。 */
+export function contentValues(content: RecordContent): ContentValues {
+  const { core, extras, description, link } = splitContent(content);
+  return [JSON.stringify(core), JSON.stringify(extras), description, link, rankingKey(core.rules), core.totalMs, core.video.kind === 'youtube' ? core.video.id : null, extras.route?.version ?? null];
+}
+
+const bytesOf = (text: string | null): number => (text === null ? 0 : new TextEncoder().encode(text).length);
+/** 中身と、添えたルートの大きさ（UTF-8 のバイト）。 */
+export const sizeOf = ([core, extras, description, link]: ContentValues, route: string | null): number => [core, extras, description, link, route].reduce((sum, text) => sum + bytesOf(text), 0);
+
+/** 中身を読み戻すのに要る列。 */
+export type ContentRow = { readonly core: string; readonly extras: string; readonly description: string | null; readonly link: string | null };
+
+/** 列から、中身を読み戻す。 */
+export const contentOf = ({ core, extras, description, link }: ContentRow): RecordContent => joinContent({ core: JSON.parse(core) as RecordCore, extras: JSON.parse(extras) as RecordExtras, description, link });
+
+/** その部分が、行 `row` に、出ているか（SQL の式。1 か 0）。 */
+const shows = (row: string, part: RecordPart): string => (part === 'description' ? `${row}.description IS NOT NULL` : `COALESCE(json_type(${row}.extras, '$.${RECORD_EXTRA_OF[part]}'), 'null') <> 'null'`);
+
+/** 一覧に出す形（`RecordSummary`）を作るのに要る列。`extras` は、送らない（区切りの多い記録では、大きい）。 */
+export const summaryColumns = (row: string): string => [`${row}.core AS core`, ...RECORD_PARTS.map((part) => `${shows(row, part)} AS shows_${part}`)].join(', ');
+export type SummaryRow = { readonly core: string } & { readonly [Part in RecordPart as `shows_${Part}`]: number };
+
+/** 列から、一覧に出す形を作る。 */
+export const summaryOf = (row: SummaryRow): RecordSummary => ({ ...(JSON.parse(row.core) as RecordCore), shows: Object.fromEntries(RECORD_PARTS.map((part) => [part, row[`shows_${part}`] !== 0])) as Record<RecordPart, boolean> });
+
+/** 選んだ部分を引っ込める、書き換えの式。`some` は、その行に、引っ込めるものがあるか。`row` は、書き換える行の名前。 */
+export function narrowed(row: string, parts: readonly RecordPart[]): { readonly extras: string; readonly description: string; readonly routeVersion: string; readonly some: string } {
+  const paths = parts.flatMap((part) => (part === 'description' ? [] : [`'$.${RECORD_EXTRA_OF[part]}', NULL`]));
+  return {
+    extras: paths.length === 0 ? `${row}.extras` : `json_set(${row}.extras, ${paths.join(', ')})`,
+    description: parts.includes('description') ? 'NULL' : `${row}.description`,
+    routeVersion: parts.includes('route') ? 'NULL' : `${row}.route_version`,
+    some: `(${['0', ...parts.map((part) => shows(row, part))].join(' OR ')})`,
+  };
+}

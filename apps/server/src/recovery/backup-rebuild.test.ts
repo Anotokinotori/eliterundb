@@ -117,6 +117,25 @@ const FULL: Readonly<Record<string, readonly Row[]>> = {
     { id: 1, decided_at: 1, kinds: '{}' },
     { id: 2, decided_at: 2, kinds: '{"493":{"name":"名前","class":null,"proposed":"normal"}}' },
   ],
+  runners: [
+    { id: 'r1', account_id: 'a1', ja: '名前', romaji: 'Name', made_at: 1, added_on: '2026-12-24', added: 3 },
+    { id: 'r2', account_id: null, ja: 'x', romaji: 'x', made_at: 1, added_on: null, added: 0 },
+  ],
+  records: [
+    { id: 'c1', core: '{"a":"\\n"}', extras: '{}', description: 'a\nb', link: 'https://example.com', board: 'solo', total_ms: 1, video: 'v', route_version: 'rv', hidden_at: 1, dropped_at: 2, due_at: 3, erasing_at: 4, narrowed_at: 5, revision: 6, published_at: 7, changed_at: 8 },
+    { id: 'c2', core: '{}', extras: '{}', description: null, link: null, board: null, total_ms: 1, video: null, route_version: null, hidden_at: null, dropped_at: null, due_at: null, erasing_at: null, narrowed_at: null, revision: 1, published_at: 7, changed_at: 8 },
+  ],
+  record_runners: [{ record_id: 'c1', seat: 0, runner_id: 'r1' }, { record_id: 'c2', seat: 0, runner_id: 'r2' }],
+  record_requests: [
+    { id: 'c1', fixes: 'c1', account_id: 'a1', sent_key: 'k1', core: '{}', extras: '{}', description: 'x', link: 'y', board: 'b', total_ms: 1, video: 'v', route_version: 'rv', route: '{}', bytes: 9, revision: 1, asked_at: 1, declined_at: 2, declined_for: 'video' },
+    { id: 'c3', fixes: null, account_id: 'a1', sent_key: 'k2', core: '{}', extras: '{}', description: null, link: null, board: null, total_ms: 1, video: null, route_version: null, route: null, bytes: 9, revision: 1, asked_at: 1, declined_at: null, declined_for: null },
+  ],
+  public_route_ids: [
+    { id: 'rt', runner_id: 'r1' },
+    { id: 'gone', runner_id: null },
+  ],
+  public_routes: [{ id: 'rt', runner_id: 'r1', name: '名前', reuse: 1 }],
+  public_route_versions: [{ id: 'rv', route_id: 'rt', stops: '[]', published_at: 1 }],
 };
 /** 組み直したあとの、写しに入れない表。 */
 const SKIPPED = { sessions: [], admin_checks: [], pulse: [JSON.stringify({ id: 1, at: AT, back_to: NOW, back_at: AT })], catalog_state: [] };
@@ -171,7 +190,8 @@ describe('写しだけから、もとのとおりに組み直せる', () => {
   test('前の版の写しも、いまの版まで直せる（どの版でも）。取ったときにあった行は、残る。表の作りは、はじめから今の版で作ったものと、同じ', async () => {
     await migrate(db);
     const made = await shape();
-    const LATER = { applications: 2, admin_checks: 3, invitations: 3, suspensions: 4, admin_log: 4, withdrawals: 5, pulse: 6, catalog_entries: 7, catalog_state: 7, enemy_kind_sets: 8 } as Readonly<Record<string, number>>;
+    const RECORDS = { runners: 9, records: 9, record_runners: 9, record_requests: 9, public_route_ids: 9, public_routes: 9, public_route_versions: 9 };
+    const LATER = { ...RECORDS, applications: 2, admin_checks: 3, invitations: 3, suspensions: 4, admin_log: 4, withdrawals: 5, pulse: 6, catalog_entries: 7, catalog_state: 7, enemy_kind_sets: 8 } as Readonly<Record<string, number>>;
     for (let version = 1; version <= MIGRATIONS.length; version++) {
       await emptyShared(db);
       await migrate(db, MIGRATIONS.slice(0, version));

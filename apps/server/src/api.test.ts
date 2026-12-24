@@ -544,6 +544,18 @@ describe('止める切り替え（DK-0065）', () => {
       // サーバーの写しを消す予約を、置く・取り消す（DK-0079）も、同じ。
       'POST /api/sync/copy/erase member',
       'POST /api/sync/copy/keep member',
+      // 公開する記録（DK-0126）：出す側は、関所の中に入った人だけ。自分の分を見る・引っ込める側は、ログインした人（入室の前でも・止められていても・予約があっても）。
+      'POST /api/records/name member',
+      'POST /api/records/send member',
+      'POST /api/records/resend member',
+      'POST /api/records/fix member',
+      'POST /api/records/add member',
+      'GET /api/records/own signed-in',
+      'GET /api/records/own/one signed-in',
+      'POST /api/records/cancel signed-in',
+      'POST /api/records/narrow signed-in',
+      'POST /api/records/drop signed-in',
+      'POST /api/records/return signed-in',
     ]);
   });
 

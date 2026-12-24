@@ -33,6 +33,11 @@ import { CLEARED_COOKIE, endSession, readEpoch, sessionCookie, tokenOf } from '.
 import { beginLogin, finishLogin } from './login/sign-in.ts';
 import type { BackupBindings } from './recovery/backups.ts';
 import type { CutBindings } from './recovery/cuts.ts';
+import { ADD_BODY, FIX_BODY, ID_BODY, NAME_BODY, NARROW_BODY, RECORD_BODY_BYTES, RECORD_ID_BODY_BYTES, RESEND_BODY, SEND_BODY } from './records/bodies.ts';
+import { nameRunner } from './records/names.ts';
+import { listOwn, readOwn } from './records/own.ts';
+import { addParts, dropRecord, narrowRecord, returnRecord } from './records/published.ts';
+import { cancelRequest, resend, sendFix, sendRecord } from './records/requests.ts';
 import { reapplyCuts } from './recovery/reapply.ts';
 import { lookAt, prepareRollback, restoreBackup, takeNow } from './recovery/restore.ts';
 import { failure, refusal, reportFailure } from './refuse.ts';
@@ -455,6 +460,53 @@ export const api = new Hono<{ Bindings: Bindings }>()
   //   止まっているあいだは、消さない。この道の名乗りを変えたら、user/stores.ts の `ERASING_AS` も、同じにする。
   .post('/sync/copy/erase', entry({ feature: 'sync', who: 'member', unlimited: true }), async (c) => c.json({ erasing: await userStore(c.env, c.var.account).eraseCopy() }))
   .post('/sync/copy/keep', entry({ feature: 'sync', who: 'member', unlimited: true }), async (c) => c.json({ kept: await userStore(c.env, c.var.account).keepCopy() }))
+  // 公開する記録の、本人の道（DK-0126。records/ の下）。だれの記録・申請かは、ログインからだけ決まる（ほかの人の番号は、無いのと同じ答え）。
+  // 受けなかった訳は、断りでなく、答えの `refused` で返す（訳の一覧は、records/rules.ts の `Refused`）。
+  // - 出す側（機能は `records`。関所の中に入った人）：走者の名前を決める・申請する・出し直す・直す申請・承認なしで4項目を足す。
+  .post('/records/name', entry({ feature: 'records', who: 'member' }), body(NAME_BODY, RECORD_ID_BODY_BYTES), async (c) =>
+    c.json({ runner: await nameRunner(await shared.open(c.env), c.var.account, c.req.valid('json').name, Date.now()) }),
+  )
+  .post('/records/send', entry({ feature: 'records', who: 'member' }), body(SEND_BODY, RECORD_BODY_BYTES), async (c) => {
+    const { key, ...sent } = c.req.valid('json');
+    return c.json(await sendRecord(await shared.open(c.env), c.var.account, key, sent, Date.now()));
+  })
+  .post('/records/resend', entry({ feature: 'records', who: 'member' }), body(RESEND_BODY, RECORD_BODY_BYTES), async (c) => {
+    const { id, revision, ...sent } = c.req.valid('json');
+    const done = await resend(await shared.open(c.env), c.var.account, { id, revision }, sent, Date.now());
+    return done === 'not-a-fix' ? (refusal('bad-request') as never) : c.json(done);
+  })
+  .post('/records/fix', entry({ feature: 'records', who: 'member' }), body(FIX_BODY, RECORD_BODY_BYTES), async (c) => {
+    const { key, id, revision, ...sent } = c.req.valid('json');
+    const done = await sendFix(await shared.open(c.env), c.var.account, key, { id, revision }, sent, Date.now());
+    return done === 'not-a-fix' ? (refusal('bad-request') as never) : c.json(done);
+  })
+  .post('/records/add', entry({ feature: 'records', who: 'member' }), body(ADD_BODY, RECORD_BODY_BYTES), async (c) => {
+    const { id, revision, ...sent } = c.req.valid('json');
+    const done = await addParts(await shared.open(c.env), c.var.account, { id, revision }, sent, Date.now());
+    return done === 'not-added' ? (refusal('bad-request') as never) : c.json(done);
+  })
+  // - 自分の分を見る・引っ込める側（機能は `own-records`。ログインした人。入室の前でも・止められていても・退会の予約があっても）。
+  //   取り消す・狭める・取り下げるは、要求が続きすぎて断っているあいだも、通す（`unlimited`。DK-0096）。
+  .get('/records/own', entry({ feature: 'own-records', who: 'signed-in' }), async (c) => c.json(await listOwn(await shared.open(c.env), c.var.account)))
+  .get('/records/own/one', entry({ feature: 'own-records', who: 'signed-in' }), async (c) => {
+    const asked = ID_BODY.safeParse(c.req.query());
+    if (!asked.success) return refusal('bad-request') as never;
+    const one = await readOwn(await shared.open(c.env), c.var.account, asked.data.id);
+    return one === null ? c.json({ refused: 'gone' } as const) : c.json(one);
+  })
+  .post('/records/cancel', entry({ feature: 'own-records', who: 'signed-in', unlimited: true }), body(ID_BODY, RECORD_ID_BODY_BYTES), async (c) =>
+    c.json({ cancelled: await cancelRequest(await shared.open(c.env), c.var.account, c.req.valid('json').id) }),
+  )
+  .post('/records/narrow', entry({ feature: 'own-records', who: 'signed-in', unlimited: true }), body(NARROW_BODY, RECORD_ID_BODY_BYTES), async (c) => {
+    const { id, parts } = c.req.valid('json');
+    return c.json(await narrowRecord(await shared.open(c.env), c.var.account, id, parts, Date.now()));
+  })
+  .post('/records/drop', entry({ feature: 'own-records', who: 'signed-in', unlimited: true }), body(ID_BODY, RECORD_ID_BODY_BYTES), async (c) =>
+    c.json(await dropRecord(await shared.open(c.env), c.var.account, c.req.valid('json').id, Date.now())),
+  )
+  .post('/records/return', entry({ feature: 'own-records', who: 'signed-in' }), body(ID_BODY, RECORD_ID_BODY_BYTES), async (c) =>
+    c.json({ returned: await returnRecord(await shared.open(c.env), c.var.account, c.req.valid('json').id) }),
+  )
   // 無い道（その方法を受けない道も）。入口を通らないので、ここで数える（DK-0066）。入口を通った要求が、だれにも答えられずに、
   // ここへ落ちたときは、入口が数える（重ねて数えない）。
   .notFound((c) => {

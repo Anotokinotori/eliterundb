@@ -5,7 +5,7 @@
 // - 画面には、承認した分と、表の版だけを答える（はじめの表は、画面も、同じものを持つ）。サーバーの計算は、`readCatalog` で引く。
 // - 表の版（`version`）は、中身から作る（同じ中身なら、同じ値。`catalogVersionOf`）。共有のデータを前の時点に戻しても、同じ版が、違う中身を指さない。
 // - 読めない行（新しい版のコードが書いた、知らない形）は、飛ばす。
-import { type Catalog, type CatalogEntry, type CatalogFacts, catalogEntrySchema, catalogFactsSchema, catalogOf, catalogVersionOf } from '@eliterundb/domain';
+import { type Catalog, type CatalogEntry, type CatalogFacts, catalogEntrySchema, catalogFactsSchema, catalogOf, catalogVersionOf, type CostCatalog } from '@eliterundb/domain';
 import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';
 import type { SharedDb } from '../shared/db.ts';
 
@@ -30,10 +30,14 @@ export const factsOf = (text: string | null): CatalogFacts | null => catalogFact
 /** 中身を比べる・置くときの、文字。金数の分けは、入らない。同じ中身なら、同じ文字。 */
 export const factsText = (value: CatalogFacts | CatalogEntry): string => JSON.stringify(catalogFactsSchema.parse(value));
 
+async function approvedEntries(db: SharedDb): Promise<CatalogEntry[]> {
+  const { results } = await db.prepare(APPROVED).all<{ entry: string }>();
+  return results.flatMap(({ entry }) => entryOf(entry) ?? []);
+}
+
 /** 承認した分と、表の版。 */
 export async function approvedCatalog(db: SharedDb): Promise<ApprovedCatalog> {
-  const { results } = await db.prepare(APPROVED).all<{ entry: string }>();
-  const entries = results.flatMap(({ entry }) => entryOf(entry) ?? []);
+  const entries = await approvedEntries(db);
   return { version: await catalogVersionOf(CATALOG_BASE, entries), entries };
 }
 
@@ -41,4 +45,9 @@ export async function approvedCatalog(db: SharedDb): Promise<ApprovedCatalog> {
 export async function readCatalog(db: SharedDb): Promise<{ readonly version: string; readonly catalog: Catalog }> {
   const { version, entries } = await approvedCatalog(db);
   return { version, catalog: catalogOf(CATALOG_BASE, entries) };
+}
+
+/** 金数だけを引く表。版は、作らない（版を作るには、表の全部を文字にする。答えを残さない確かめには、要らない）。 */
+export async function readCosts(db: SharedDb): Promise<CostCatalog> {
+  return catalogOf(CATALOG_BASE, await approvedEntries(db)).costs;
 }
