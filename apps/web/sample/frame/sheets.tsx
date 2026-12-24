@@ -1,4 +1,4 @@
-// 重ねて開く入れ物と、書きかけの守りの、確かめ用の中身（DK-0143・DK-0144）。表への足し方・中身の書き方の見本でもある。
+// 重ねて開く入れ物と、書きかけの守りの、確かめ用の中身（DK-0150・DK-0151）。表への足し方・中身の書き方の見本でもある。
 // 表に足すのは、この見本の束の中だけ（サイトの表には、入らない）。
 import { addressOf, SHEETS, thingKey, thingOf } from '@eliterundb/domain';
 import { useState } from 'react';

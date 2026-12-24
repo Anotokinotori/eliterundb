@@ -1,4 +1,4 @@
-// 重ねて開く入れ物・書きかけの守り・戻る操作（DK-0143〜DK-0145）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
+// 重ねて開く入れ物・書きかけの守り・戻る操作（DK-0150〜DK-0152）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本の中身は sample/frame/sheets.tsx。
 
 export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }) {

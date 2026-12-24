@@ -96,7 +96,7 @@ type SheetRow = SheetForm & {
 };
 const SHEETS_ON: readonly Frame[] = ['public', 'hunt'];
 /**
- * 重ねて開く入れ物の表（`?sheet=`。DK-0143）。どのページの上でも、同じ住所で、同じ物が開く。
+ * 重ねて開く入れ物の表（`?sheet=`。DK-0150）。どのページの上でも、同じ住所で、同じ物が開く。
  * 足すときは、ここに1行・配った住所の一覧（pagesIssued.ts）に名前と段の例・中身の束（apps/web の screens/screens.ts）に1行。
  */
 export const SHEETS: Record<string, SheetRow> = {};

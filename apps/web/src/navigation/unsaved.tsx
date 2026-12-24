@@ -1,4 +1,4 @@
-// 書きかけの守り（DK-0144）。書く所がするのは、useUnsaved に、書きかけがあるかを渡すことだけ。消える前に尋ねるのは、移る仕組み（site.tsx）がする。
+// 書きかけの守り（DK-0151）。書く所がするのは、useUnsaved に、書きかけがあるかを渡すことだけ。消える前に尋ねるのは、移る仕組み（site.tsx）がする。
 import { useCallback, useContext, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { Button } from '../ui/button.tsx';
 import { Modal } from '../ui/modal.tsx';

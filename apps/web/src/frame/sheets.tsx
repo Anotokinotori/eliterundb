@@ -1,4 +1,4 @@
-// 重ねて開く入れ物（DK-0143）を、住所から出す。出る所・大きさ・後ろを押したときのことは、住所の表（packages/domain の SHEETS）。
+// 重ねて開く入れ物（DK-0150）を、住所から出す。出る所・大きさ・後ろを押したときのことは、住所の表（packages/domain の SHEETS）。
 import { type Sheet, SHEETS } from '@eliterundb/domain';
 import { Component, createContext, createElement, type ReactNode, Suspense, use, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { SheetLevel, useGivenName, useSite } from '../navigation/here.ts';

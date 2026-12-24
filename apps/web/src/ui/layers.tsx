@@ -1,4 +1,4 @@
-// いま開いている入れ物の並びと、その上に出す窓の置き場所（DK-0145）。
+// いま開いている入れ物の並びと、その上に出す窓の置き場所（DK-0152）。
 // 使うのは、入れ物の部品（overlay.tsx・side-panel.tsx）と、戻る操作を受ける所（navigation/）と、枠だけ。画面からは使わない。
 import { createContext, type ReactNode, useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 

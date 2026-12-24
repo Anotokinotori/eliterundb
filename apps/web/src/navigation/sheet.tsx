@@ -1,4 +1,4 @@
-// 重ねて開く入れ物（DK-0143）を、開く側と、中身が使う口。入れ物そのもの（枠・幕・閉じ方）は、frame/sheets.tsx が、表から出す。
+// 重ねて開く入れ物（DK-0150）を、開く側と、中身が使う口。入れ物そのもの（枠・幕・閉じ方）は、frame/sheets.tsx が、表から出す。
 import { changeSheets, type Sheet, SHEETS, type SheetTo } from '@eliterundb/domain';
 import { createContext, type ReactNode, useContext, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';

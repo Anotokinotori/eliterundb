@@ -462,7 +462,7 @@ export class Site {
     if (action === 'PUSH' || action === 'REPLACE' || this.#leaving) return false; // 自分で動いた物は、確かめ済み
     const steps = (nextLocation.state.__TSR_index ?? 0) - (currentLocation.state.__TSR_index ?? 0);
     if (steps === 0 || window.history.state === null) return false; // 何番目かが分からない（ページの中の `#` のリンク）。止めても、戻せない
-    if (closeTop()) return this.#hold(); // 総合メニューや知らせは、閉じるだけ（DK-0145）
+    if (closeTop()) return this.#hold(); // 総合メニューや知らせは、閉じるだけ（DK-0152）
     const lost = lossOf(this.#shown ?? hereOf(currentLocation), readAddress(nextLocation.href));
     if (!this.#unsaved(lost)) return false;
     this.#leave(lost, focused(), () => this.#pop(steps));

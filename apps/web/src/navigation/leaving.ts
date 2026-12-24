@@ -1,4 +1,4 @@
-// 書きかけを消す前の問い（DK-0144）と、閉じたあとの焦点の置き場所。問いを出すのは site.tsx、窓は unsaved.tsx。
+// 書きかけを消す前の問い（DK-0151）と、閉じたあとの焦点の置き場所。問いを出すのは site.tsx、窓は unsaved.tsx。
 
 /** 焦点が、どこにも無いか。 */
 export function nowhere(): boolean {
