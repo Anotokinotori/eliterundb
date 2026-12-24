@@ -24,8 +24,8 @@ export const HOSTING_WORKERS = Object.keys(NEIGHBOR_PORTS);
 const [WAIT_MS, AGAIN_MS] = [20_000, 3_000];
 /** 期限まで、この日数を切ったら、近いと知らせる（知らせは、4週に1度なので、切れる前に、2度は出る）。 */
 export const SOON_DAYS = 45;
-/** 載せたあと、中身がそろうまで、この間をあけて、この回数まで見る。 */
-const [CHECK_TRIES, CHECK_WAIT_MS] = [25, 5_000];
+/** 載せたあと、中身がそろうまで、この間をあけて、この回数まで見る（5分。前に見たときは、2分のうちに、そろった）。 */
+const [CHECK_TRIES, CHECK_WAIT_MS] = [61, 5_000];
 /** 見比べるファイルの数（一覧のほかに）。 */
 export const SAMPLES = 8;
 /** 一覧（いちばん先に見る）と、道具の記録。 */
@@ -164,20 +164,13 @@ export async function checkServed({ worker, dist, origin, fetchFn = fetch, sleep
       return '届かない';
     }
   };
-  let left = samples;
-  let why = '';
+  // 1回ぶんは、まとめて頼む（どれも返らないときも、1回は `WAIT_MS` で終わる。全部で 25 分ほど）。
+  let left = samples.map((path) => ({ path, problem: null }));
   for (let i = 0; i < tries && left.length > 0; i++) {
     if (i > 0) await sleep(CHECK_WAIT_MS);
-    const still = [];
-    for (const path of left) {
-      const problem = await wrong(path);
-      if (problem === null) continue;
-      still.push(path);
-      why = problem;
-    }
-    left = still;
+    left = (await Promise.all(left.map(async ({ path }) => ({ path, problem: await wrong(path) })))).filter(({ problem }) => problem !== null);
   }
-  if (left.length > 0) throw new Error(`載せたものが、置き場所で、そろわない（${samples.length} のうち ${left.length}。${why}）`);
+  if (left.length > 0) throw new Error(`載せたものが、置き場所で、そろわない（${samples.length} のうち ${left.length}。${left[0].problem}）`);
   return samples.length;
 }
 

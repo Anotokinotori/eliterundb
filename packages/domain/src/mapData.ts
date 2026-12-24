@@ -20,7 +20,7 @@ const pictureSchema = fileSchema('pictures', 'webp');
 
 /**
  * 1つの地図の、名前の長さ（字）・座標（ゲームの座標。原点も）・数の上限（DK-0122）。越えたものは、形が違うものとして、読まない。
- * 今の7つの地図では、いちばん多いもので、マス 24,552・階 370（全部の地図で）・ワープ 745・敵の印 4,995。作る道具（apps/mapdata/src/read.ts）も、同じ数を使う。
+ * 今の7つの地図では、いちばん多い地図で、マス 24,552（全部の段で）・階 312・ワープ 822・敵の種類 74・敵の印 4,994。作る道具（apps/mapdata/src/read.ts）も、同じ数を使う。
  */
 export const MAP_LIMITS = { mapName: 40, name: 80, shortName: 20, spot: 200_000, cells: 80_000, floors: 2_000, warps: 5_000, kinds: 1_000, marks: 50_000 } as const;
 /** 一覧に入る地図の数の上限（今は 7）。 */

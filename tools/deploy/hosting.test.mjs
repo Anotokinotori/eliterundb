@@ -273,7 +273,7 @@ test('命令 check：いつまでも、中身が違う・無い・答えない�
     const bad = await command(['check', '--worker', worker], { distOf: () => dist, sleep: async (ms) => void (slept += ms), fetchFn: fetchWith((path) => (path === index ? answer() : null)) });
     assert.equal(bad.code, 1);
     assert.match(bad.err.join(), why);
-    assert.equal(slept, 120_000);
+    assert.equal(slept, 300_000);
   }
   const { dist, fetchWith } = store('pictures', 3);
   const unnamed = await command(['check', '--worker', 'pictures'], { distOf: () => dist, hosting: null, fetchFn: fetchWith() });

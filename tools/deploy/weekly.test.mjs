@@ -38,9 +38,19 @@ test('知らせることの一覧：何も無い週は、空。1つずつの訳'
     [{ pictures: { key: 'soon' }, mapdata: { key: 'soon', state: 'held' } }, ['鍵：期限が近い', '地図：保留のまま']],
     // 落ちたジョブは、自分の赤で知らせる。もう片方の知らせは、出る。
     [{ pictures: { result: 'failure', key: 'soon' }, mapdata: { news: '1' } }, ['！地図：新しいこと 1']],
-    // 始めてよいかのジョブが、落ちた・まだ始めないと決めた。
+    // 載せ終えたあとで落ちた・切れた週も、「新しいこと」は、出る（置き場所の記録は、もう進んでいるので、次の週には出ない）。続いていることは、次の週に出る。
+    [{ mapdata: { result: 'failure', state: 'changed', failed: '1', failed_mark: 'a1b2c3', news: '2' } }, ['！地図：新しいこと 2']],
+    [{ mapdata: { result: 'cancelled', state: 'changed', waiting: '1', waiting_mark: 'ffffff', news: '2' } }, ['！地図：途中で切れた', '！地図：新しいこと 2']],
+    // 作り終える前に落ちた・切れた（答えが、まだ無い）。
+    [{ mapdata: { result: 'failure', state: '', failed: '', waiting: '', news: '' } }, []],
+    [{ mapdata: { result: 'cancelled', state: undefined, failed: undefined, waiting: undefined, news: undefined } }, ['！地図：途中で切れた']],
+    // 始めてよいかのジョブが、落ちた・まだ始めないと決めた・時間で切れた・読めない。
     [{ plan: { result: 'failure', ready: '' }, pictures: { result: 'skipped' }, mapdata: { result: 'skipped' } }, []],
     [{ plan: { ready: 'false' }, pictures: { result: 'skipped' }, mapdata: { result: 'skipped' } }, []],
+    [{ plan: { result: 'cancelled', ready: '' }, pictures: { result: 'skipped' }, mapdata: { result: 'skipped' } }, ['！始めてよいか：途中で切れた']],
+    [{ plan: { result: 'cancelled', ready: 'false' }, pictures: { result: 'skipped' }, mapdata: { result: 'skipped' } }, ['！始めてよいか：途中で切れた']],
+    [{ plan: { ready: '' }, pictures: { result: 'skipped' }, mapdata: { result: 'skipped' } }, ['！始めてよいか：結果が読めない']],
+    [{ plan: { result: 'skipped' }, pictures: { result: 'skipped' }, mapdata: { result: 'skipped' } }, ['！始めてよいか：結果が読めない']],
   ];
   for (const [over, want] of cases) assert.deepEqual(texts(over), want, JSON.stringify(over));
 });
@@ -56,6 +66,9 @@ test('答えの形が違えば、「結果が読めない」（どの欄でも�
   for (const result of ['skipped', '', undefined, 'neutral']) bad.push({ pictures: { result: result ?? null } });
   for (const over of bad) assert.deepEqual(texts(over), [`！${'pictures' in over ? '絵' : '地図'}：結果が読めない`], JSON.stringify(over));
   assert.deepEqual(itemsOf({ plan: { result: 'success', outputs: { ready: 'true' } } }).map((item) => item.text), ['絵：結果が読めない', '地図：結果が読めない']);
+  for (const none of [{}, null]) assert.deepEqual(itemsOf(none).map((item) => item.text), ['始めてよいか：結果が読めない']);
+  // 落ちたジョブの「新しいこと」が、決めた形でなければ、足さない（ジョブは、もう赤い）。
+  for (const news of odd) assert.deepEqual(texts({ mapdata: { result: 'failure', news } }), [], String(news));
 });
 
 test('知らせのジョブの名前と、そこから読む、知らせたこと', () => {
@@ -73,6 +86,7 @@ function github(runs, fail = () => null) {
   const fetchFn = async (url, init) => {
     assert.ok(init.signal instanceof AbortSignal);
     assert.equal(init.headers.authorization, 'Bearer t');
+    assert.equal(init.redirect, 'error');
     const { pathname, searchParams } = new URL(url);
     asked.push(pathname);
     const swapped = fail(pathname);
@@ -173,7 +187,7 @@ test('でたらめな週を続けても：新しいことは、その週に必�
       // ふつうは1週。ときどき、続けて手で走らせる・実行が飛ぶ・数時間ずれる。
       now += pick(7, 7, 7, 7, 7, 14, 0.1) * DAY + (random() - 0.5) * 0.05 * DAY;
       const job = (more) => pick({}, {}, { state: 'held' }, { state: 'stopped' }, { result: 'failure' }, { result: 'cancelled' }, { failed: '1', failed_mark: pick('aaaaaa', 'bbbbbb') }, { key: 'soon' }, ...more);
-      const needs = needsOf({ pictures: job([]), mapdata: job([{ news: '2', state: 'changed' }, { waiting: '1', waiting_mark: 'cccccc' }]) });
+      const needs = needsOf({ pictures: job([]), mapdata: job([{ news: '2', state: 'changed' }, { result: pick('failure', 'cancelled'), news: '2', state: 'changed' }, { waiting: '1', waiting_mark: 'cccccc' }]) });
       const { notify, title } = await tally(needs, { runs, now, env: { GITHUB_RUN_ID: String(1000 + week) } });
       const told = notify === 'true' ? toldIn(title) : [];
       for (const { text, always } of itemsOf(needs)) {
@@ -181,6 +195,8 @@ test('でたらめな週を続けても：新しいことは、その週に必�
         assert.equal(told.includes(text), always || now - before >= QUIET_MS, `種 ${seed}・${week} 週め・${text}`);
       }
       assert.ok(told.every((text) => itemsOf(needs).some((item) => item.text === text)));
+      // 新しいことは、ジョブが済んでも、落ちても、切れても、その週に出る。
+      assert.equal(told.includes('地図：新しいこと 2'), needs.mapdata.outputs.news === '2', `種 ${seed}・${week} 週め`);
       for (const text of told) last.set(text, now);
       runs.push({ id: 1000 + week, at: now, names: notify === 'true' ? [title] : [] });
       weeks++;
@@ -229,6 +245,8 @@ test('ワークフロー：ジョブと、つながり', () => {
   assert.match(jobs.tally, /^ {4}needs: \[plan, pictures, mapdata\]\n {4}if: \$\{\{ !cancelled\(\) \}\}$/m);
   assert.match(jobs.notice, /^ {4}name: \$\{\{ needs\.tally\.outputs\.title \}\}\n {4}needs: \[tally\]\n {4}if: \$\{\{ !cancelled\(\) && needs\.tally\.outputs\.notify == 'true' \}\}$/m);
   assert.match(jobs.notice, /^ {8}run: exit 1$/m);
+  // 時間の上限（分）。絵と地図は、全部を取る回（はじめの1度）でも、足りる長さ。
+  assert.deepEqual(Object.entries(jobs).map(([id, body]) => [id, ...body.matchAll(/^ {4}timeout-minutes: (\d+)$/gm).map(([, minutes]) => Number(minutes))]), [['plan', 5], ['pictures', 40], ['mapdata', 90], ['tally', 5], ['notice', 5]]);
   // 環境を持つのは、載せる2つだけ。秘密も、その中だけ。
   for (const id of ['plan', 'tally', 'notice']) assert.doesNotMatch(jobs[id], /environment: |secrets/);
   assert.doesNotMatch(plain, /cancel-in-progress|continue-on-error|always\(\)/);

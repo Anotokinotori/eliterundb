@@ -5,7 +5,7 @@
 //   node tools/deploy/weekly.mjs tally   2つのジョブの答えを、知らせに直す（notify=true|false と title を書く）
 //
 // 知らせ方：知らせることがあれば、`知らせ｜…｜…` という名前のジョブが、わざと落ちる。GitHub が、落ちた実行を、メールで知らせる。
-// - 載せられなかった週は、そのジョブが、自分で落ちる（毎週）。ここで数えるのは、ジョブは済んだが、人に見てほしいこと。
+// - 載せられなかった週は、そのジョブが、自分で落ちる（毎週）。ここで数えるのは、ジョブは済んだが、人に見てほしいこと（と、落ちた週の「新しいこと」）。
 // - 続いていることは、4週に1度だけ知らせる。前に知らせたかは、前の実行の、落ちた知らせのジョブの名前で見る（ほかに、覚える所を持たない）。
 //   知らせることごとに、別々に数える。数か、中身の印（`#` の後ろ）が変われば、新しい知らせ。前の実行を読めなければ、知らせる。
 // - ジョブから受け取るのは、決めた形の、数と印だけ。形が違えば、「結果が読めない」と知らせる。
@@ -38,21 +38,30 @@ export function itemsOf(needs) {
     if (!items.some((item) => item.text === text)) items.push({ text, always });
   };
   // 始めてよいかのジョブが落ちたら、その赤で、もう知らせになる。始めない、と決めた回は、知らせることが無い。
-  const planned = needs?.plan?.result === 'success' && needs.plan.outputs?.ready === 'true';
-  if (!planned) return items;
+  const { result: planned, outputs: { ready } = {} } = needs?.plan ?? {};
+  if (planned === 'failure' || (planned === 'success' && ready === 'false')) return items;
+  if (planned !== 'success' || ready !== 'true') {
+    add(`始めてよいか：${planned === 'cancelled' ? '途中で切れた' : '結果が読めない'}`, true);
+    return items;
+  }
   for (const [id, name] of Object.entries(JOBS)) {
     const { result, outputs = {} } = needs[id] ?? {};
-    if (result === 'failure') continue;
-    if (result === 'cancelled') {
-      add(`${name}：途中で切れた`, true);
-      continue;
-    }
     const { state, key } = outputs;
+    const addNews = (news) => {
+      if (news !== null && news.count > 0) add(`${name}：新しいこと ${news.count}`, true);
+    };
     const counted = (field) => {
       const [count, mark] = [outputs[field], outputs[`${field}_mark`] ?? ''];
       if (!COUNT.test(count ?? '') || !MARK.test(mark)) return null;
       return { count: Number(count), mark: mark === '' ? '' : ` #${mark}` };
     };
+    // 落ちたジョブは、自分の赤で知らせる。時間で切れたジョブは、ここで言う。どちらも、「新しいこと」が分かっていれば、足す：載せ終えたあと
+    // （載せたものを見る段）で落ちたのなら、置き場所の記録は、もう、知らせたあとの形なので、次の週には出ない。載せる前なら、次の週にも出る。
+    if (result === 'failure' || result === 'cancelled') {
+      if (result === 'cancelled') add(`${name}：途中で切れた`, true);
+      addNews(counted('news'));
+      continue;
+    }
     const made = state === 'same' || state === 'changed';
     const [failed, waiting, news] = made ? [counted('failed'), id === 'mapdata' ? counted('waiting') : { count: 0 }, id === 'mapdata' ? counted('news') : { count: 0 }] : [];
     const known = result === 'success' && (key === 'ok' || key === 'soon') && (made ? failed !== null && waiting !== null && news !== null : state === 'held' || state === 'stopped');
@@ -63,7 +72,7 @@ export function itemsOf(needs) {
     if (state === 'held') add(`${name}：保留のまま`);
     if (state === 'stopped') add(`${name}：止めたまま`);
     if (made) {
-      if (news.count > 0) add(`${name}：新しいこと ${news.count}`, true);
+      addNews(news);
       if (failed.count > 0) add(`${name}：取れないもの ${failed.count}${failed.mark}`);
       if (waiting.count > 0) add(`${name}：片付けを待つもの ${waiting.count}${waiting.mark}`);
     }
