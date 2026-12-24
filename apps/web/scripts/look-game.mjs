@@ -26,7 +26,7 @@ const wrongLetters = (at) =>
 const faintTexts = (at) =>
   at.evaluate((root) => {
     const dot = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
-    // 1度読んだ色は、覚えておく（字の数 × 親の数だけ読むと、Firefox で 1 回に 10 秒を超える）。
+    // 1度読んだ色は、覚えておく（字の数 × 親の数だけ読むと、PC が混んでいるとき、Firefox で 1 回に 10 秒を超えた）。
     const known = new Map();
     const read = (color) => {
       if (known.has(color)) return known.get(color);
@@ -111,11 +111,12 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
   const chosen = (list) => list.evaluate((el) => [...el.querySelectorAll('[aria-selected=true]')].map((n) => n.lastElementChild.textContent));
   /**
    * 斜めの帯の端（絵が無いときに見る。席の面が、1色になる）。いつもの位置と、半分ずらした位置で、後ろの墨が線で見える端（`lines`）と、
-   * 足りない席の点線が見えた回数（`dashes`）。線：端の前後の1点が、すぐ外と、少し内の、どちらよりも暗い。点線：濃い所と薄い所が、両方ある。
+   * 足りない席の点線が見えた回数（`dashes`）と、すき間の墨の線が3本でない帯（`seams`）。線：端の前後の1点が、すぐ外と、少し内の、どちらよりも
+   * 暗い。点線：濃い所と薄い所が、両方ある。すき間の線は、字の無い、上の端の近くの段で数える。
    */
   const rims = async (page) => {
     const group = part(page, '編成の帯と顔の並び');
-    const [lines, dashes] = [[], { 右: 0, 上: 0, 下: 0 }];
+    const [lines, seams, dashes] = [[], [], { 右: 0, 上: 0, 下: 0 }];
     for (const shift of [0, 0.5]) {
       const boxes = await group.evaluate((el, by) => {
         el.scrollIntoView({ block: 'start' });
@@ -144,6 +145,11 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
           const dark = Math.min(...[-1, 0, 1].map((p) => mean(sides[side](p))));
           if (dark < 0.7 * Math.min(mean(sides[side](-4)), mean(sides[side](5)))) lines.push(`${i + 1}本めの${side}（${shift}）`);
         }
+        if (i < 4) {
+          const dark = dots[Math.round(top) + 3].slice(Math.round(left) + 4, Math.round(right) - 4).map((light) => light < 0.1);
+          const count = dark.filter((now, x) => now && !dark[x - 1]).length;
+          if (count !== 3) seams.push(`${i + 1}本め：${count}（${shift}）`);
+        }
         if (i !== 4) continue;
         const frame = {
           右: (p) => span(top + 8, bottom - 8).map((y) => dots[y][Math.round(right) - 1 - p]),
@@ -158,7 +164,7 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
       }
       await group.evaluate((el) => { for (const band of el.querySelectorAll('[role=img]')) Object.assign(band.style, { position: '', left: '', top: '' }); });
     }
-    return { lines, dashes };
+    return { lines, seams, dashes };
   };
   /** その中を、上から下まで見せて、近づいた絵を、全部取りに行かせる。 */
   const showAll = (page) => page.evaluate(async () => {
@@ -266,8 +272,9 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
         await page.setViewportSize({ width: 1440, height: 900 });
         await showAll(page);
         same(`${called}：広い画面でも、字が枠の中に収まる`, (await wrongLetters(main)).wrong, []);
-        const { lines, dashes } = await rims(page);
+        const { lines, seams, dashes } = await rims(page);
         same(`${called}：斜めの帯の端に、後ろの墨が、線で見えない`, lines, []);
+        same(`${called}：斜めの帯のすき間に、墨の線が、3本とも見える`, seams, []);
         // Firefox は、画素比 1 の半端な位置で、点線を、帯の切り抜きの外へ出すことがある。上と下は、どちらかの位置で見えればよい。
         same(`${called}：足りない席の点線が、隠れない`, [dashes.右, dashes.上 > 0, dashes.下 > 0], [2, true, true]);
         // 顔の並びは、次の丸が重なる。縮んでいない並びでは、字は、その手前に収まる。
