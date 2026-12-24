@@ -2,21 +2,26 @@
 // 切った・消した向きへ、当て直すための控え（当て直す所は、reapply.ts）。
 //
 // - 置き場所は、1つだけの Durable Object（cut-log.ts）。共有のデータを前の時点に戻しても、一緒には戻らない。
-// - 入れるのは、種類・番号・時刻（止めの期限と、退会の消す時刻も）だけ。番号は、アカウントの番号か、止めた相手の Discord の番号。
+// - 入れるのは、種類・番号・時刻（止めの期限と、退会の消す時刻も）だけ。番号は、アカウントの番号・止めた相手の Discord の番号・
+//   公開する記録の番号・走者の番号の、どれか（種類で決まる。`Cut`）。
 //   1つの相手の、1つの事がら（`CutTopic`）に、1行。新しい時刻のものが、前の行を書き換える（cut-log.ts）。
 // - 書く順（記録と、共有のデータと、利用者ごとの入れ物は、1つの取引にならない）：
-//   - 切る・消す操作：記録が、先。途中で落ちると、記録だけが残る（当て直すと、切る・消す向きになる）。
+//   - 切る・消す操作：記録が、先。途中で落ちると、記録だけが残る（当て直すと、切る・消す向きになる）。相手が、操作した人のものかは、
+//     記録より前に見る（ほかの人のものを切る記録を、残さない）。
 //   - 戻す操作（通す・外す・取り消す）：記録が、後。途中で落ちると、前の記録が残る（同じ向き）。
 // - 書けないとき：
-//   - 入室の取り消し・利用の停止・退会の予約と、戻す操作は、記録を待つのを `NOTE_WAIT_MS` でやめて、進める（`noteCut`・`dropCut`。
-//     落ちたことは、決まった語で、記録に出す）。足りない分は、時刻で動く処理が、共有のデータから入れ直す（`refillCuts`）。
-//   - 退会の期限が来て消すときと、写しを消す予約は、記録が書けるまで、進めない（`mustNote`。待つ長さに、上限は無い。時刻で動く処理が呼ぶ
+//   - 入室の取り消し・利用の停止・退会の予約・公開した記録を引っ込める操作と、戻す操作は、記録を待つのを `NOTE_WAIT_MS` でやめて、進める
+//     （`noteCut`・`dropCut`。落ちたことは、決まった語で、記録に出す）。足りない分は、時刻で動く処理が、共有のデータから入れ直す
+//     （`refillCuts`）。
+//   - 退会・取り下げの期限が来て消すときと、写しを消す予約は、記録が書けるまで、進めない（`mustNote`。待つ長さに、上限は無い。時刻で動く処理が呼ぶ
 //     `refillCuts`・`sweepCuts` にも、無い：止まるのは、その回だけで、どの回も、ほかの段のあとに呼ぶ。scheduled.ts）。
 // - 同じ入れ物が、共有のデータの印（`Seen`。前の時点に戻ったことに気づくための値と、これまでの復元）も、覚える（DK-0090。pulse.ts）。
 // - 同じ入れ物が、利用者1人分の入れ物を、前の時点に戻した分（`CopyRestore`。DK-0094）も、覚える。利用者ごとの入れ物は、起きるたびに、
 //   自分の分を聞いて、戻ったかを知る（user/user-store.ts）。名前は、入れ物の番号の文字（アカウントの番号ではない）。
-// - 出来事を足すとき（公開記録の取り下げ・Discord の番号の付け替え・AI との接続など）：`CUT_KINDS`・`TOPIC_OF` に足し、
-//   当て直し方を、reapply.ts の `STEPS` に書く（足りないと、型の確かめで止まる）。前からある名前は、変えない。
+// - 出来事を足すとき（Discord の番号の付け替え・AI との接続など）：`CUT_KINDS`・`TOPIC_OF` に足し（ほかの種類で書き換わらないものは、
+//   `LAST_KINDS` にも）、当て直し方を、reapply.ts の `STEPS` に書く（足りないと、型の確かめで止まる）。前からある名前は、変えない。
+//   知らない種類の記録があると、当て直しは、何も変えずに落ちる：足した版を載せて、その種類を1つでも書いたあとは、前の版では、当て直せない。
+import { rowsOf } from '../admin/log.ts';
 import { reportFailure } from '../refuse.ts';
 import type { SharedDb } from '../shared/db.ts';
 
@@ -25,12 +30,16 @@ import type { SharedDb } from '../shared/db.ts';
  * - `revoke`：入室の許可を取り消した。`suspend`：利用を止めた（`until` は、期限。無ければ、null）。
  * - `withdraw`：退会の予約を置いた（`until` は、消す時刻）。`stay`：その予約を取り消した。`erase`：期限が来て、消し始めた。
  * - `copy-erase`：サーバーの写しを消す予約を置いた。
+ * - `record-drop`：公開した記録を、本人が取り下げた。`record-return`：本人が、戻した。`record-erase`：記録を、消し始めた。
+ * - `record-hide`：管理者が、記録を隠した。`record-narrow`：本人が、記録の出す範囲を狭めた。`record-fix`：承認した直しで、記録の中身が
+ *   変わった。
+ * - `runner-erase`：退会で、走者（公開する名前と番号）を、消し始めた。
  */
-export const CUT_KINDS = ['revoke', 'suspend', 'withdraw', 'stay', 'erase', 'copy-erase'] as const;
+export const CUT_KINDS = ['revoke', 'suspend', 'withdraw', 'stay', 'erase', 'copy-erase', 'record-drop', 'record-return', 'record-erase', 'record-hide', 'record-narrow', 'record-fix', 'runner-erase'] as const;
 export type CutKind = (typeof CUT_KINDS)[number];
 
 /** 事がら。1つの相手に、事がらごとに1行。 */
-export type CutTopic = 'admission' | 'suspension' | 'withdrawal' | 'copy';
+export type CutTopic = 'admission' | 'suspension' | 'withdrawal' | 'copy' | 'record-life' | 'record-shown' | 'record-narrow' | 'record-content' | 'runner';
 
 /** 種類が、どの事がらか。 */
 export const TOPIC_OF: Readonly<Record<CutKind, CutTopic>> = {
@@ -40,12 +49,22 @@ export const TOPIC_OF: Readonly<Record<CutKind, CutTopic>> = {
   stay: 'withdrawal',
   erase: 'withdrawal',
   'copy-erase': 'copy',
+  'record-drop': 'record-life',
+  'record-return': 'record-life',
+  'record-erase': 'record-life',
+  'record-hide': 'record-shown',
+  'record-narrow': 'record-narrow',
+  'record-fix': 'record-content',
+  'runner-erase': 'runner',
 };
+
+/** 事がらの、最後の種類：入ったら、ほかの種類では、書き換わらない（消したものの番号は、もう使われない）。 */
+export const LAST_KINDS = ['erase', 'record-erase', 'runner-erase'] as const satisfies readonly CutKind[];
 
 /** 記録、1つ。 */
 export type Cut = {
   readonly kind: CutKind;
-  /** 相手。`suspend` は、Discord の番号。ほかは、アカウントの番号。 */
+  /** 相手。`suspend` は、Discord の番号。`record-…` は、公開する記録の番号。`runner-erase` は、走者の番号。ほかは、アカウントの番号。 */
   readonly id: string;
   /** その操作の時刻（ミリ秒）。 */
   readonly at: number;
@@ -71,8 +90,11 @@ export const ASK_WAIT_MS = 30_000;
 export type Pulse = { readonly at: number; readonly to: number | null; readonly restoredAt: number | null };
 /** 前の時点に戻した、1回分：戻した先・戻した時刻・そのあとに、サイトを開けたか（見たのは、時刻で動く処理か、写しを取る口）。 */
 export type Restore = { readonly to: number; readonly at: number; readonly opened: boolean };
-/** 入れ物が覚えている、印のいちばん新しい値（まだ無ければ、null）と、復元の並び（新しい順。あとの復元の期間が、すっかり覆うものは、除く）。 */
-export type Seen = { readonly at: number | null; readonly restores: readonly Restore[] };
+/**
+ * 入れ物が覚えている、印のいちばん新しい値（まだ無ければ、null）と、そのうち、サイトを開けているのを見た、いちばん新しいもの（`openAt`。
+ * まだ無ければ、null）と、復元の並び（新しい順。あとの復元の期間が、すっかり覆うものは、除く）。
+ */
+export type Seen = { readonly at: number | null; readonly openAt: number | null; readonly restores: readonly Restore[] };
 
 /**
  * 戻したことの結果。`landed`：戻って、直し終えた。`broken`：戻った先の写しが、使えない（同期を、再開させない）。`stayed`：戻らなかった
@@ -201,6 +223,10 @@ export async function openCopyRestores(env: CutBindings | undefined, store: stri
 const REVOKED = `SELECT 'revoke' AS kind, r.account_id AS id, MAX(r.at) AS at, NULL AS until FROM admin_log AS r WHERE r.action = 'revoke' AND r.at > ?1 AND NOT EXISTS (SELECT 1 FROM admin_log AS g WHERE g.action = 'grant' AND g.account_id = r.account_id AND g.id > r.id) GROUP BY r.account_id`;
 const SUSPENDED = `SELECT 'suspend' AS kind, discord_id AS id, suspended_at AS at, ends_at AS until FROM suspensions WHERE suspended_at > ?1 AND (ends_at IS NULL OR ends_at > ?2)`;
 const WITHDRAWN = `SELECT 'withdraw' AS kind, account_id AS id, requested_at AS at, due_at AS until FROM withdrawals WHERE requested_at > ?1`;
+// 公開する記録の、取り下げ・隠した・狭めた跡（記録の行に、時刻がある。引くのは、その行だけの索引）。消した跡と、直した跡は、残らない。
+const DROPPED = `SELECT 'record-drop' AS kind, id, dropped_at AS at, NULL AS until FROM records WHERE due_at IS NOT NULL AND dropped_at > ?1`;
+const HIDDEN = `SELECT 'record-hide' AS kind, id, hidden_at AS at, NULL AS until FROM records WHERE hidden_at > ?1`;
+const NARROWED = `SELECT 'record-narrow' AS kind, id, narrowed_at AS at, NULL AS until FROM records WHERE narrowed_at > ?1`;
 
 /**
  * 共有のデータに跡があって、記録に無い（書けなかった）分を、入れ直す（時刻で動く処理が呼ぶ）。足すだけ：共有のデータに
@@ -208,7 +234,6 @@ const WITHDRAWN = `SELECT 'withdraw' AS kind, account_id AS id, requested_at AS 
  */
 export async function refillCuts(env: CutBindings | undefined, db: SharedDb, now: number): Promise<void> {
   const since = now - CUT_KEEP_MS;
-  const found: Cut[] = [];
-  for (const statement of [db.prepare(REVOKED).bind(since), db.prepare(SUSPENDED).bind(since, now), db.prepare(WITHDRAWN).bind(since)]) found.push(...(await statement.all<Cut>()).results);
-  await mustNote(env, found);
+  const found = await db.batch([db.prepare(REVOKED).bind(since), db.prepare(SUSPENDED).bind(since, now), ...[WITHDRAWN, DROPPED, HIDDEN, NARROWED].map((sql) => db.prepare(sql).bind(since))]);
+  await mustNote(env, found.flatMap((rows) => rowsOf<Cut>(rows)));
 }

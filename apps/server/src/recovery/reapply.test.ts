@@ -4,12 +4,12 @@ import { WITHDRAW_WAIT_MS } from '../account/withdrawal.ts';
 import type { Admin } from '../login/admin.ts';
 import { startSession } from '../login/session.ts';
 import { migrate, MIGRATIONS, type SharedDb } from '../shared/db.ts';
-import { BACKUP_USABLE_MS, takeBackup, visitBackups } from './backups.ts';
+import { BACKUP_USABLE_MS, type BackupStoreStub, takeBackup, visitBackups } from './backups.ts';
 import { type Cut, CUT_KINDS, type CutKind, listCuts, mustNote, seenOf } from './cuts.ts';
 import { forgetBackups, watchedBackups } from './fake-backups.ts';
 import { forgetCuts, restore, snapshot, watchedCuts } from './fake-cuts.ts';
 import { beat, readPulse } from './pulse.ts';
-import { type Applied, reapplyCuts } from './reapply.ts';
+import { type Applied, reapplyCuts, reapplyOnto } from './reapply.ts';
 
 // 切ったもの・消したものの記録を、当て直す（DK-0083）。共有のデータの様子（前の時点に戻したあとの姿）は、じかに作る。
 // 印（DK-0090）が、まだ無い所では、戻っていないものとして、記録だけを当てる。戻っているとき（足し直す・断る）は、終わりの組。
@@ -35,7 +35,7 @@ const stop = (id: string, at: number, until: number | null) => db.prepare(`INSER
 const leaving = async () => (await db.prepare(`SELECT account_id, requested_at, due_at, erasing_at FROM withdrawals ORDER BY account_id`).all<{ account_id: string; requested_at: number; due_at: number; erasing_at: number | null }>()).results.map((row) => [row.account_id, row.requested_at, row.due_at, row.erasing_at]);
 const leave = (id: string, at: number, due: number, erasing: number | null = null) => db.prepare(`INSERT INTO withdrawals (account_id, requested_at, due_at, erasing_at) VALUES (?, ?, ?, ?)`).bind(id, at, due, erasing).run();
 const count = async (table: string) => (await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())?.n;
-const changed = (some: Partial<Applied['changed']>): Applied['changed'] => ({ revoke: 0, suspend: 0, withdraw: 0, stay: 0, erase: 0, 'copy-erase': 0, ...some });
+const changed = (some: Partial<Applied['changed']>): Applied['changed'] => ({ ...(Object.fromEntries(CUT_KINDS.map((kind) => [kind, 0])) as Applied['changed']), ...some });
 
 beforeAll(async () => {
   await migrate(db);
@@ -59,7 +59,7 @@ describe('種類ごとの、当て直し', () => {
     await account('none', NOW - 9);
     await account('out', null);
     await mustNote(env, ['before', 'same', 'after', 'out', 'gone'].map((id) => cut('revoke', id, NOW - 5)));
-    expect(await apply(HALTED, NOW)).toStrictEqual({ records: 5, changed: changed({ revoke: 2 }), returned: null });
+    expect(await apply(HALTED, NOW)).toStrictEqual({ records: 5, changed: changed({ revoke: 2 }), returned: null, requests: null });
     expect(await admitted()).toStrictEqual({ before: null, same: null, after: NOW - 4, none: NOW - 9, out: null });
   });
 
@@ -127,7 +127,7 @@ describe('種類ごとの、当て直し', () => {
   test('写しを消す予約の記録は、共有のデータに、何も起こさない（数には、入る）', async () => {
     await account('a', 1);
     await mustNote(env, [cut('copy-erase', 'a', NOW - 5)]);
-    expect(await apply(HALTED, NOW)).toStrictEqual({ records: 1, changed: changed({}), returned: null });
+    expect(await apply(HALTED, NOW)).toStrictEqual({ records: 1, changed: changed({}), returned: null, requests: null });
     expect([await admitted(), await leaving()]).toStrictEqual([{ a: 1 }, []]);
   });
 });
@@ -136,7 +136,7 @@ test('全員のログインを切り（当て直した管理者も）、操作�
   await account('a', 1);
   await account('acc-admin', 1);
   for (const id of ['a', 'a', 'acc-admin']) await startSession(db, id, EPOCH, NOW);
-  expect(await apply(HALTED, NOW)).toStrictEqual({ records: 0, changed: changed({}), returned: null });
+  expect(await apply(HALTED, NOW)).toStrictEqual({ records: 0, changed: changed({}), returned: null, requests: null });
   expect(await count('sessions')).toBe(0);
   expect((await db.prepare(`SELECT at, actor, action, account_id, discord_id, ends_at FROM admin_log`).all()).results).toStrictEqual([{ at: NOW, actor: 'acc-admin', action: 'recovery-apply', account_id: null, discord_id: null, ends_at: null }]);
 });
@@ -189,7 +189,7 @@ describe('当てないとき・落ちたとき', () => {
     // 取引の、どの文が落ちても、全部が戻る（文を1つずつ、読めない文に替える）。
     let size = 0;
     await reapplyCutsWith((statements) => (size = statements.length));
-    expect(size).toBe(CUT_KINDS.length - 1 + 6);
+    expect(size).toBe(CUT_KINDS.length - 1 + 5);
     await db.prepare(`DELETE FROM admin_log`).run();
     for (let broken = 0; broken < size; broken++) {
       await expect(reapplyCutsWith((statements) => (statements[broken] = db.prepare(`INSERT INTO accounts (id) VALUES (NULL)`))), String(broken)).rejects.toThrow();
@@ -224,7 +224,7 @@ describe('当てないとき・落ちたとき', () => {
     await account('a', 1);
     await mustNote(env, [cut('withdraw', 'a', NOW - 5, NOW)]);
     // 退会の予約の表（版 5）が、まだ無い版に戻す。
-    expect(MIGRATIONS.length).toBe(9);
+    expect(MIGRATIONS.length).toBe(10);
     const records = ['public_route_versions', 'public_routes', 'public_route_ids', 'record_requests', 'record_runners', 'records', 'runners'];
     await db.batch([...records.map((name) => db.prepare(`DROP TABLE ${name}`)), db.prepare(`DROP TABLE withdrawals`), db.prepare(`DROP TABLE pulse`), db.prepare(`DROP TABLE catalog_entries`), db.prepare(`DROP TABLE catalog_state`), db.prepare(`DROP TABLE enemy_kind_sets`), db.prepare(`ALTER TABLE admin_log DROP COLUMN subject`), db.prepare(`DELETE FROM schema_versions WHERE version >= 5`)]);
     expect((await apply({ ...HALTED, DB }, NOW))?.changed).toStrictEqual(changed({ withdraw: 1 }));
@@ -271,7 +271,7 @@ describe('前の時点に戻っているとき（DK-0090・DK-0092）', () => {
   test('戻した先より後に出来た人を、同じ番号で、入室の許可なしで、足し直す。入室していた人・申請していた人には、申請を置く。切った・止めた・退会した人には、その記録も、当たる', async () => {
     await rolledBack();
     await mustNote(env, [cut('revoke', 'new-revoked', NOW + 7 * HOUR), cut('suspend', 'discord-new-out', NOW + 7 * HOUR), cut('withdraw', 'new-asked', NOW + 7 * HOUR, NOW + 8 * HOUR), cut('erase', 'new-in', NOW + 7 * HOUR)]);
-    expect(await apply(HALTED, T)).toStrictEqual({ records: 4, changed: changed({ suspend: 1, withdraw: 1, erase: 1 }), returned: 4 });
+    expect(await apply(HALTED, T)).toStrictEqual({ records: 4, changed: changed({ suspend: 1, withdraw: 1, erase: 1 }), returned: 4, requests: 0 });
     expect(await admitted()).toStrictEqual({ before: null, 'let-in': null, refused: null, 'new-asked': null, 'new-in': null, 'new-out': null, 'new-revoked': null });
     // 取り消した人には、置かない。戻した先に、前からある申請は、そのまま。
     expect(await applications()).toStrictEqual([['let-in', 'named', NOW - 1], ['new-asked', 'asked', NOW + HOUR], ['new-in', '', NOW + 2 * HOUR]]);
@@ -279,10 +279,10 @@ describe('前の時点に戻っているとき（DK-0090・DK-0092）', () => {
     expect(await leaving()).toStrictEqual([['new-asked', NOW + 7 * HOUR, T + WITHDRAW_WAIT_MS, null], ['new-in', NOW + 7 * HOUR, NOW + 7 * HOUR, T]]);
     // 印は、当て直しと同じ取引で、今になる。戻した先は、戻った印の値。
     expect(await readPulse(db)).toStrictEqual({ at: T, to: NOW, restoredAt: T });
-    expect(await seenOf(env)).toStrictEqual({ at: T, restores: [{ to: NOW, at: T, opened: false }] });
+    expect(await seenOf(env)).toStrictEqual({ at: T, openAt: NOW + 6 * HOUR, restores: [{ to: NOW, at: T, opened: false }] });
     // もう1度呼んでも、足し直さず、復元の並びも、変わらない。
     await db.prepare(`DELETE FROM accounts WHERE id = 'new-out'`).run();
-    expect(await apply(HALTED, T + 1)).toMatchObject({ returned: null });
+    expect(await apply(HALTED, T + 1)).toMatchObject({ returned: null, requests: null });
     expect([(await admitted())['new-out'], (await readPulse(db))?.restoredAt]).toStrictEqual([undefined, T]);
   });
 
@@ -309,7 +309,7 @@ describe('前の時点に戻っているとき（DK-0090・DK-0092）', () => {
     await rolledBack(null);
     await mustNote(env, [cut('suspend', 'x', NOW + 1)]);
     const before = JSON.stringify(await snapshot(db));
-    for (const bindings of [HALTED, { ...HALTED, BACKUPS: watchedBackups(env.BACKUPS, { people: 'fails' }) }]) expect(await reapplyCuts(bindings, BY, false, T)).toStrictEqual({ refused: 'no-copy' });
+    for (const bindings of [HALTED, { ...HALTED, BACKUPS: watchedBackups(env.BACKUPS, { newest: 'fails' }) }]) expect(await reapplyCuts(bindings, BY, false, T)).toStrictEqual({ refused: 'no-copy' });
     expect(JSON.stringify(await snapshot(db))).toBe(before);
     expect(await reapplyCuts(HALTED, BY, true, T)).toMatchObject({ returned: null, changed: { suspend: 1 } });
     expect(await readPulse(db)).toStrictEqual({ at: T, to: NOW, restoredAt: T });
@@ -350,7 +350,12 @@ describe('前の時点に戻っているとき（DK-0090・DK-0092）', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await rolledBack();
     const failing: SharedDb = { prepare: (sql) => db.prepare(sql), batch: (statements) => db.batch([...statements, db.prepare(`INSERT INTO accounts (id) VALUES (NULL)`)]) };
-    await expect(apply({ ...HALTED, DB: failing }, T)).rejects.toThrow();
+    const before = JSON.stringify(await snapshot(db));
+    // 写しからの分（入れ物の中で送る文）と、写しが無いまま進めた分（ここで送る文）の、どちらも。
+    await expect(reapplyOnto(failing, { cuts: [], by: BY.account, at: T, pulseAt: NOW, openAt: null }, { people: [], records: { runners: [], routeIds: [], requests: [] } }, T)).rejects.toThrow();
+    await expect(reapplyCuts({ ...HALTED, DB: failing, BACKUPS: watchedBackups(env.BACKUPS, { newest: 'fails' }) }, BY, true, T)).rejects.toThrow();
+    await expect(apply({ ...HALTED, BACKUPS: watchedBackups(env.BACKUPS, { reapplyFrom: 'fails' }) }, T)).rejects.toThrow();
+    expect(JSON.stringify(await snapshot(db))).toBe(before);
     expect(await readPulse(db)).toStrictEqual({ at: NOW, to: null, restoredAt: null });
     expect(await apply({ ...HALTED, ...watchedCuts(env.CUTS, { saw: 'fails' }) }, T)).toMatchObject({ returned: 4 });
     expect(error.mock.calls.map((call) => call[0] as string)).toStrictEqual(['cut log failed']);
@@ -362,15 +367,13 @@ describe('前の時点に戻っているとき（DK-0090・DK-0092）', () => {
   test('印を読んだあと、書く前に、ほかの呼び出しが先に済ませていたら（印が進んでいたら）、落ちて、何も変えない', async () => {
     await rolledBack();
     let before = '';
-    const slower: SharedDb = {
-      prepare: (sql) => db.prepare(sql),
-      batch: async (statements) => {
-        await db.prepare(`UPDATE pulse SET at = at + 1`).run();
-        before = JSON.stringify(await snapshot(db));
-        return db.batch(statements);
-      },
+    const real = watchedBackups(env.BACKUPS).get(undefined as never);
+    const reapplyFrom: BackupStoreStub['reapplyFrom'] = async (...order) => {
+      await db.prepare(`UPDATE pulse SET at = at + 1`).run();
+      before = JSON.stringify(await snapshot(db));
+      return real.reapplyFrom(...order);
     };
-    await expect(apply({ ...HALTED, DB: slower }, T)).rejects.toThrow();
+    await expect(apply({ ...HALTED, BACKUPS: { idFromName: () => null, get: () => ({ ...real, reapplyFrom }) } }, T)).rejects.toThrow();
     expect(before).not.toBe('');
     expect(JSON.stringify(await snapshot(db))).toBe(before);
   });

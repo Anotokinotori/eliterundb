@@ -120,8 +120,8 @@ export async function published(db: SharedDb, account: Insider, content: SentCon
   return id;
 }
 
-/** 記録に関わる表の、全部の行（何も変わっていないことを、見る）。 */
-export async function everything(db: SharedDb): Promise<string> {
-  const tables = ['runners', 'records', 'record_runners', 'record_requests', 'public_route_ids', 'public_routes', 'public_route_versions'];
+/** 記録に関わる表の、全部の行（何も変わっていないことを、見る）。`except` の表は、除く。 */
+export async function everything(db: SharedDb, except: string | null = null): Promise<string> {
+  const tables = ['runners', 'records', 'record_runners', 'record_requests', 'public_route_ids', 'public_routes', 'public_route_versions'].filter((table) => table !== except);
   return JSON.stringify(await Promise.all(tables.map(async (table) => (await db.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all()).results)));
 }

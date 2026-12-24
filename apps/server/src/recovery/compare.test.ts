@@ -41,7 +41,7 @@ describe('足し直す人（peopleOf）', () => {
 
 describe('違いの一覧（differencesOf）', () => {
   const none = { gone: [], goneTotal: 0, back: [], backTotal: 0 };
-  const SAME = { accounts: none, members: none, applications: none, invitations: none, suspensions: none, withdrawals: none, logGone: 0 };
+  const SAME = { accounts: none, members: none, applications: none, invitations: none, suspensions: none, withdrawals: none, records: none, hidden: none, logGone: 0 };
   const NOW = { takenAt: AFTER, at: AFTER };
   const who = (accountId: string) => ({ accountId, discordId: `d-${accountId}` });
   const change = (gone: readonly unknown[], back: readonly unknown[]) => ({ gone, goneTotal: gone.length, back, backTotal: back.length });
@@ -70,6 +70,8 @@ describe('違いの一覧（differencesOf）', () => {
       invitations: change([{ accountId: null, discordId: 'i1' }], [{ accountId: null, discordId: 'i2' }]),
       suspensions: change([{ accountId: null, discordId: 's1' }], [{ accountId: null, discordId: 's2' }]),
       withdrawals: change([who('a')], [who('b')]),
+      records: none,
+      hidden: none,
       logGone: 1,
     });
     expect(differencesOf(before, before, NOW)).toStrictEqual(SAME);
@@ -100,6 +102,8 @@ describe('違いの一覧（differencesOf）', () => {
       invitations: change([of('off')], [of('on')]),
       suspensions: change([], [of('s')]),
       withdrawals: change([], [who('stay')]),
+      records: none,
+      hidden: none,
       logGone: 0,
     });
   });
@@ -114,6 +118,41 @@ describe('違いの一覧（differencesOf）', () => {
     const before = copy({ accounts: [account('a', 1)] });
     const now = copy({ accounts: [account('a', 1)], withdrawals: [{ account_id: 'a', requested_at: 1, erasing_at: 2 }] });
     expect(differencesOf(before, now, NOW)).toStrictEqual(SAME);
+  });
+
+  describe('公開する記録', () => {
+    const record = (id: string, more: Record<string, unknown> = {}) => ({ id, dropped_at: null, hidden_at: null, published_at: 1, ...more });
+    /** 記録の行から、姿を作る。記録 `x:名前` は、アカウント `x` の走者につながる（`-` なら、走者に、アカウントが無い。`none` なら、つながらない）。 */
+    const recordsWith = (accounts: readonly string[], rows: readonly { readonly id: string; readonly [column: string]: unknown }[]) => {
+      const ownerOf = (id: string) => id.split(':')[0] ?? '';
+      const owners = [...new Set(rows.map(({ id }) => ownerOf(id)))].filter((owner) => owner !== 'none');
+      return copy({
+        accounts: accounts.map((id) => account(id, 1)),
+        runners: owners.map((owner) => ({ id: `r-${owner}`, account_id: owner === '-' ? null : owner })),
+        record_runners: rows.filter(({ id }) => ownerOf(id) !== 'none').map(({ id }) => ({ record_id: id, seat: 0, runner_id: `r-${ownerOf(id)}` })),
+        records: rows,
+      });
+    };
+    const of = (recordId: string) => ({ ...who(recordId.split(':')[0] ?? ''), recordId });
+
+    test('無くなった：前にあって、今は無いもの。取り下げてあったもの・出した人が、もういないものは、数えない', () => {
+      const before = recordsWith(['a', 'left'], [record('a:gone'), record('a:hidden', { hidden_at: 2 }), record('a:dropped', { dropped_at: 2 }), record('left:one'), record('-:one'), record('a:stays')]);
+      const now = recordsWith(['a'], [record('a:stays')]);
+      expect(differencesOf(before, now, NOW)).toStrictEqual({ ...SAME, accounts: change([who('left')], []), records: change([of('a:gone'), of('a:hidden')], []) });
+      expect(differencesOf(before, before, NOW)).toStrictEqual(SAME);
+    });
+
+    test('戻ってきた：前に無くて、今はあるもの。写しより後に掲載したもの・だれにもつながらない行は、数えない', () => {
+      const before = recordsWith(['a'], []);
+      const now = recordsWith(['a'], [record('a:back', { published_at: AFTER }), record('a:new', { published_at: AFTER + 1 }), record('none:one')]);
+      expect(differencesOf(before, now, NOW)).toStrictEqual({ ...SAME, records: change([], [of('a:back')]) });
+    });
+
+    test('隠してあるもの：前は隠れていて、今は出ている（gone）・前は出ていて、今は隠れている（back）。どちらにも無いもの・写しより後に隠したものは、数えない', () => {
+      const before = recordsWith(['a'], [record('a:open', { hidden_at: 2 }), record('a:shut'), record('a:both', { hidden_at: 2 }), record('a:later')]);
+      const now = recordsWith(['a'], [record('a:open'), record('a:shut', { hidden_at: AFTER }), record('a:both', { hidden_at: 3 }), record('a:later', { hidden_at: AFTER + 1 })]);
+      expect(differencesOf(before, now, NOW)).toStrictEqual({ ...SAME, hidden: change([of('a:open')], [of('a:shut')]) });
+    });
   });
 
   test(`並べるのは、${WHO_MAX} 件まで。数は、全部`, () => {

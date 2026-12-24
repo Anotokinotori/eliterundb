@@ -12,7 +12,7 @@ import { CUT_KEEP_MS, listCuts, mustNote } from './recovery/cuts.ts';
 import { forgetBackups, watchedBackups } from './recovery/fake-backups.ts';
 import { type Broken, forgetCuts, restore, snapshot, watchedCuts } from './recovery/fake-cuts.ts';
 import { readPulse } from './recovery/pulse.ts';
-import { PULSE_WAIT_MS, runScheduled, type ScheduledBindings } from './scheduled.ts';
+import { DAILY_HOUR, PULSE_WAIT_MS, runScheduled, type ScheduledBindings } from './scheduled.ts';
 import { shared, type SharedDb } from './shared/db.ts';
 import type { UserStores, UserStoreStub } from './user/stores.ts';
 
@@ -91,7 +91,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   run += 1;
-  NOW = Date.now();
+  // 1日に1回の段が動く時は、避ける（その段は、記録の組で、時刻を決めて見る）。
+  NOW = Date.now() - (new Date().getUTCHours() === DAILY_HOUR ? 2 * 60 * 60 * 1000 : 0);
   for (const table of ['accounts', 'invitations', 'suspensions', 'admin_log', 'pulse']) await db.prepare(`DELETE FROM ${table}`).run();
   await forgetCuts();
 });
@@ -186,7 +187,7 @@ describe('止める切り替え（DK-0065）', () => {
     for (const [i, HALT] of ['all', 'site', 'withdrawal', 'login', 'session', 'later, withdrawal', 'nope'].entries()) {
       const { env, happened } = watching({ HALT });
       await runScheduled(env, NOW + i);
-      expect(happened, HALT).toStrictEqual(['UPDATE withdrawals', 'INSERT pulse']);
+      expect(happened, HALT).toStrictEqual([...(HALT.includes('withdrawal') ? [] : ['UPDATE records']), 'UPDATE withdrawals', 'INSERT pulse']);
       expect(await rows(), HALT).toStrictEqual([{ account_id: id, due_at: NOW + i + WITHDRAW_WAIT_MS, erasing_at: null }]);
     }
     expect((await db.prepare(`SELECT discord_id FROM suspensions`).all()).results).toHaveLength(1);
@@ -287,7 +288,8 @@ describe('切ったもの・消したものの記録（DK-0083）', () => {
     await runScheduled({ ...env, CUTS: seen.CUTS }, NOW);
     expect(await cuts()).toStrictEqual(ids.map((id) => ({ kind: 'erase', id, at: NOW, until: null })));
     // 足すものは、もう無い（予約の行ごと、消えた）。
-    expect(happened).toStrictEqual(['cuts seen', 'INSERT pulse', 'cuts saw', 'UPDATE withdrawals', 'cuts note', `wipe ${ids[0]}`, 'DELETE invitations', 'DELETE accounts', `wipe ${ids[1]}`, 'DELETE invitations', 'DELETE accounts', 'DELETE suspensions', 'DELETE record_requests', 'cuts sweep']);
+    const ERASED = ['DELETE invitations', 'DELETE records', 'UPDATE public_route_ids', 'DELETE accounts'];
+    expect(happened).toStrictEqual(['cuts seen', 'INSERT pulse', 'cuts saw', 'UPDATE withdrawals', 'cuts note', `wipe ${ids[0]}`, ...ERASED, `wipe ${ids[1]}`, ...ERASED, 'DELETE suspensions', 'DELETE record_requests', 'UPDATE records', 'cuts sweep']);
   });
 
   test('記録に書けなければ、だれも消さない（入れ物も、共有のデータも）。ほかは続けて、終えてから投げる。書けるようになった次の回が、消す', async () => {
@@ -327,7 +329,7 @@ describe('切ったもの・消したものの記録（DK-0083）', () => {
 
   test('止まっているあいだに、記録の入れ物が返らなくても、消す時刻は、ずれている。開けたあとの回で、消えない。ずらした時刻が来たら、消える', async () => {
     const id = await leaver('one', -1);
-    expect(await stuck('note', { HALT: 'site' })).toStrictEqual(['UPDATE withdrawals', 'cuts seen', 'INSERT pulse', 'cuts saw', 'cuts note']);
+    expect(await stuck('note', { HALT: 'site' })).toStrictEqual(['UPDATE records', 'UPDATE withdrawals', 'cuts seen', 'INSERT pulse', 'cuts saw', 'cuts note']);
     expect(await rows()).toStrictEqual([{ account_id: id, due_at: NOW + WITHDRAW_WAIT_MS, erasing_at: null }]);
     for (const now of [NOW + 1, NOW + WITHDRAW_WAIT_MS - 1]) {
       await runScheduled(watching().env, now);
@@ -358,8 +360,8 @@ describe('切ったもの・消したものの記録（DK-0083）', () => {
     expect([await accounts(), await tablesIn(due), await stopped()]).toStrictEqual([[], 0, 0]);
     await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('1', 1, 2)`).run();
     const later = await leaver('later', DAY);
-    expect(await stuck('note')).toStrictEqual([...PULSE, 'UPDATE withdrawals', 'DELETE suspensions', 'DELETE record_requests', 'cuts note']);
-    expect(await stuck('sweep')).toStrictEqual([...PULSE, 'UPDATE withdrawals', 'DELETE suspensions', 'DELETE record_requests', 'cuts note', 'cuts sweep']);
+    expect(await stuck('note')).toStrictEqual([...PULSE, 'UPDATE withdrawals', 'DELETE suspensions', 'DELETE record_requests', 'UPDATE records', 'cuts note']);
+    expect(await stuck('sweep')).toStrictEqual([...PULSE, 'UPDATE withdrawals', 'DELETE suspensions', 'DELETE record_requests', 'UPDATE records', 'cuts note', 'cuts sweep']);
     expect([await accounts(), await stopped()]).toStrictEqual([[later], 0]);
   });
 });
@@ -391,7 +393,7 @@ describe('共有のデータの印（DK-0090）', () => {
       await restore(db, [['pulse', back]]);
       const seen = watching();
       await expect(runScheduled(seen.env, NOW)).rejects.toThrow('failed');
-      expect(seen.happened).toStrictEqual(['INSERT pulse', 'UPDATE withdrawals']);
+      expect(seen.happened).toStrictEqual(['INSERT pulse', 'UPDATE withdrawals', 'UPDATE records']);
       expect(await rows()).toStrictEqual([{ account_id: id, due_at: NOW + WITHDRAW_WAIT_MS, erasing_at: null }]);
       expect([(await listCuts(workerEnv)).map(({ kind }) => kind), await tablesIn(id) > 0, await over()]).toStrictEqual([['withdraw'], true, false]);
       await expect(runScheduled(watching({ HALT: 'withdrawal' }).env, NOW)).rejects.toThrow('failed');

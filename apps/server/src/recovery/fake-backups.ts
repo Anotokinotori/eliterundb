@@ -27,7 +27,8 @@ export function watchedBackups(real: Backups, broken: Partial<Record<keyof Backu
     visit: through('visit', (store, now, paused) => store.visit(now, paused)),
     list: through('list', (store, now) => store.list(now)),
     take: through('take', (store, now) => store.take(now)),
-    people: through('people', (store, after, until, restores) => store.people(after, until, restores)),
+    newest: through('newest', (store, after, until, restores) => store.newest(after, until, restores)),
+    reapplyFrom: through('reapplyFrom', (store, takenAt, order, now) => store.reapplyFrom(takenAt, order, now)),
     compare: through('compare', (store, now, against) => store.compare(now, against)),
     restoreFrom: through('restoreFrom', (store, takenAt, order, now) => store.restoreFrom(takenAt, order, now)),
   };

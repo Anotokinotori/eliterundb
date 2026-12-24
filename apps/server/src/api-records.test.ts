@@ -5,11 +5,13 @@ import { hc, type InferResponseType } from 'hono/client';
 import { beforeAll, beforeEach, describe, expect, expectTypeOf, test } from 'vitest';
 import { api, type Api, type Bindings } from './api.ts';
 import { entryOf } from './entry.ts';
+import { haltedAs, haltOf } from './halt.ts';
 import { API_HEADERS } from './headers.ts';
 import entrypoint from './index.ts';
 import { SESSION_COOKIE, startSession } from './login/session.ts';
 import { RECORD_BODY_BYTES, RECORD_ID_BODY_BYTES } from './records/bodies.ts';
 import { CONTENT_COLUMNS, CONTENT_VALUES, contentValues } from './records/content.ts';
+import { returningHalted } from './records/erase.ts';
 import { approve, bareLike, contentLike, EPOCH, everything, forgetRecords, freshKey, largeLike, routeLike } from './records/fake-records.ts';
 import type { OwnList } from './records/own.ts';
 import { migrate, type SharedDb } from './shared/db.ts';
@@ -236,6 +238,23 @@ describe('止める切り替え（DK-0065）', () => {
       for (const path of CUTTING) expect(await codeOf(await post(path, token, {}, env)), `${halt} ${path}`).toBe(cutting === false ? 'bad-request' : cutting);
       expect(await codeOf(await get('/own', token, env)), halt).toBe(cutting === false ? 'ok' : cutting);
     }
+  });
+
+  test('消さずにずらす値（returningHalted）は、本人が、取り下げた記録を戻すのに通る道の、どれかが断る値と、同じ', () => {
+    // ログインは、切れていることがあるので、ログインし直す道も。番号と、戻せる期限は、一覧で見る。
+    const needed = ['POST /api/records/return', 'GET /api/records/own', 'POST /api/login/discord', 'GET /api/login/discord/callback', 'GET /api/session'];
+    const entries = needed.map((name) => {
+      const found = api.routes.flatMap((route) => (`${route.method} ${route.path}` === name ? [entryOf(route.handler)] : [])).find((one) => one !== undefined);
+      if (found === undefined) throw new Error(name);
+      return found;
+    });
+    const seen: boolean[] = [];
+    for (const HALT of [undefined, 'off', 'all', 'site', 'later', 'nope', ...API_FEATURES, ...API_FEATURES.map((name) => `later, ${name}`)]) {
+      const halted = entries.some((one) => haltedAs(haltOf({ HALT }), one) !== null);
+      expect(returningHalted({ HALT }), String(HALT)).toBe(halted);
+      seen.push(halted);
+    }
+    expect(new Set(seen).size).toBe(2);
   });
 
   test('要求が続きすぎて断っているあいだも、取り消す・狭める・取り下げるは、通る（DK-0096）', () => {

@@ -48,7 +48,7 @@ test('一覧：隠された・取り下げた・断られたものも、その�
   for (const [n, id] of [hidden, dropped, plain].entries()) await db.prepare(`UPDATE records SET published_at = ? WHERE id = ?`).bind(NOW + n, id).run();
   for (const [n, id] of [declined, waiting].entries()) await db.prepare(`UPDATE record_requests SET asked_at = ? WHERE id = ?`).bind(NOW + n, id).run();
   await db.prepare(`UPDATE records SET hidden_at = 1 WHERE id = ?`).bind(hidden).run();
-  await dropRecord(db, me, dropped, NOW);
+  await dropRecord(env, db, me, dropped, NOW);
   await db.prepare(`UPDATE record_requests SET declined_at = 7, declined_for = 'video' WHERE id = ?`).bind(declined).run();
   const list = await listOwn(db, me);
   const state = { revision: 1, changedAt: NOW, hidden: false, dropped: null };
@@ -79,9 +79,9 @@ test('ログインの確かめが作った値でなければ、どの操作も�
     () => resend(db, fake, { id, revision: 1 }, what, NOW),
     () => addParts(db, fake, { id, revision: 1 }, what, NOW),
     () => cancelRequest(db, fake, id),
-    () => narrowRecord(db, fake, id, ['splits'], NOW),
-    () => dropRecord(db, fake, id, NOW),
-    () => returnRecord(db, fake, id),
+    () => narrowRecord(env, db, fake, id, ['splits'], NOW),
+    () => dropRecord(env, db, fake, id, NOW),
+    () => returnRecord(env, db, fake, id, NOW),
     () => listOwn(db, fake),
     () => readOwn(db, fake, id),
   ];

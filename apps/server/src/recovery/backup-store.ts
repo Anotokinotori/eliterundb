@@ -2,7 +2,7 @@
 //
 // - 呼べるのは、この Worker の中のコードだけ。呼ぶ所は、backups.ts の関数（間隔・残す長さ・止めているときの決まりも、そこ）。
 // - 共有のデータ（D1）は、ここが、自分の縛りで読む（写しの中身は、Worker との呼び出しを、通らない）。書くのは、この入れ物の中と、
-//   写しから戻すとき（`restoreFrom`。rebuild.ts）の、共有のデータだけ。
+//   写しから戻すとき（`restoreFrom`。rebuild.ts）・写しから足し直して、記録を当て直すとき（`reapplyFrom`。reapply.ts）の、共有のデータだけ。
 // - 前の時点に戻って、まだ、記録を当て直していない（中身を失っている）共有のデータは、写しにしない（印を見る。pulse.ts。DK-0090）：
 //   戻す前の写しと、見まちがえると、足し直す人が、抜ける。
 // - 手で取った写し（`take`）は、週の数え方に入れない。数に上限があり、いっぱいなら、断る（古いものを、押し出さない）。
@@ -15,11 +15,13 @@ import { reportFailure, sealed } from '../refuse.ts';
 import { MIGRATIONS, shared } from '../shared/db.ts';
 import { migrate } from '../user/schema.ts';
 import { misfitOf, pack, type PackedCopy, type PackedTable, readShared, type SharedCopy, unpack } from './backup-format.ts';
-import { type Backup, BACKUP_EVERY_MS, BACKUP_KEEP_MS, BACKUP_READ_WAIT_MS, BACKUP_USABLE_MS, BACKUPS_BY_HAND, type Compared, type RestoreOrder, type Restored, type Taken, within } from './backups.ts';
-import { differencesOf, peopleOf, type Person } from './compare.ts';
+import { type Backup, BACKUP_EVERY_MS, BACKUP_KEEP_MS, BACKUP_READ_WAIT_MS, BACKUP_USABLE_MS, BACKUPS_BY_HAND, type Compared, type ReapplyOrder, type RestoreOrder, type Restored, type Taken, within } from './backups.ts';
+import { differencesOf, peopleOf } from './compare.ts';
 import { type Restore, seenOf } from './cuts.ts';
 import { isDiscarded, readPulse, standingOf } from './pulse.ts';
+import { type Applied, type Before, reapplyOnto } from './reapply.ts';
 import { rebuildFrom } from './rebuild.ts';
+import { recordsBefore } from './records.ts';
 
 /** 表の形の版ごとの、当てる文（前から、1・2…。済んだ行は、書き換えない）。 */
 export const BACKUP_SCHEMA: readonly (readonly string[])[] = [
@@ -44,6 +46,8 @@ const PARTS = `SELECT body FROM parts WHERE taken_at = ? ORDER BY seq`;
 const SWEEP = `DELETE FROM backups WHERE taken_at <= ?`;
 
 type Row = { taken_at: number; version: number; tables: string; by_hand: number };
+/** 写し1つと、その中身。 */
+type Found = { readonly row: Row; readonly copy: SharedCopy };
 
 /** 戻す先・足し直すもとに、使ってよい形か：表の版が、このコードの知っているもので、形が、その版の形と、同じ。 */
 const fits = (copy: SharedCopy): boolean => copy.version <= MIGRATIONS.length && misfitOf(copy).length === 0;
@@ -95,11 +99,21 @@ export class BackupStore extends DurableObject<Cloudflare.Env> {
   }
 
   /**
-   * 足し直す人を、選ぶ：`after` より後・`until` より前に取った、いちばん新しい写しから（compare.ts の `peopleOf`）。壊れたもの・形の違うもの・
-   * 前の復元で捨てた期間のものは、飛ばす。使える写しが無ければ、null。
+   * 足し直すもとに使う写しを、選ぶ：`after` より後・`until` より前に取った、いちばん新しいもの。壊れたもの・形の違うもの・前の復元で
+   * 捨てた期間のものは、飛ばす。使える写しが無ければ、null。
    */
-  async people(after: number, until: number, restores: readonly Restore[]): Promise<readonly Person[] | null> {
-    return this.#guarded(async () => (await this.#peopleBetween(after, until, restores))?.people ?? null);
+  async newest(after: number, until: number, restores: readonly Restore[]): Promise<number | null> {
+    return this.#guarded(async () => (await this.#between(after, until, restores))?.row.taken_at ?? null);
+  }
+
+  /** 前の時点（`pulseAt`）に戻っている共有のデータに、その写しから足し直して、記録を当て直す（reapply.ts の `reapplyOnto`。1つの取引）。 */
+  async reapplyFrom(takenAt: number, order: ReapplyOrder, now: number): Promise<Applied> {
+    return this.#guarded(async () => {
+      const row = this.ctx.storage.sql.exec<Row>(ONE, takenAt).one();
+      const copy = await this.#read(row);
+      if (copy === null) throw new Error('backup is broken');
+      return reapplyOnto(await shared.open(this.env), order, this.#before({ row, copy }, order.pulseAt, order), now);
+    });
   }
 
   /**
@@ -127,17 +141,19 @@ export class BackupStore extends DurableObject<Cloudflare.Env> {
 
   /**
    * その写しから、共有のデータを、組み直す（rebuild.ts。1つの取引）。写しが無い・壊れている・古い・形が違うときは、何も変えずに、その訳。
-   * 戻した先より後の写しがあれば、そこにいる人を、足し直す。
+   * 戻した先より後の写しがあれば、そこにいる人と、公開する記録の申請などを、足し直す。
    */
-  async restoreFrom(takenAt: number, { cuts, restores, by, at, pulseAt }: RestoreOrder, now: number): Promise<Restored> {
+  async restoreFrom(takenAt: number, order: RestoreOrder, now: number): Promise<Restored> {
     return this.#guarded(async () => {
       const row = this.ctx.storage.sql.exec<Row>(ONE, takenAt).toArray()[0];
       if (row === undefined) return { refused: 'gone' } as const;
       const copy = await this.#read(row);
       if (copy === null || !fits(copy) || now - takenAt >= BACKUP_USABLE_MS) return { refused: 'unusable' } as const;
-      const later = await this.#peopleBetween(takenAt, at, restores);
-      const { applied, leftOut } = await rebuildFrom(await shared.open(this.env), copy, { takenAt, cuts, people: later?.people ?? [], by, at, pulseAt });
-      return { restored: { takenAt, at, applied, leftOut, peopleFrom: later?.takenAt ?? null } };
+      const { cuts, restores, by, at, pulseAt } = order;
+      const later = await this.#between(takenAt, at, restores);
+      const before = later === null ? null : this.#before(later, takenAt, order);
+      const { applied, leftOut } = await rebuildFrom(await shared.open(this.env), copy, { takenAt, cuts, before, by, at, pulseAt });
+      return { restored: { takenAt, at, applied, leftOut, peopleFrom: later?.row.taken_at ?? null } };
     });
   }
 
@@ -168,13 +184,22 @@ export class BackupStore extends DurableObject<Cloudflare.Env> {
     }
   }
 
-  async #peopleBetween(after: number, until: number, restores: readonly Restore[]): Promise<{ readonly takenAt: number; readonly people: readonly Person[] } | null> {
+  async #between(after: number, until: number, restores: readonly Restore[]): Promise<Found | null> {
     for (const row of this.ctx.storage.sql.exec<Row>(BETWEEN, after, until).toArray()) {
       if (isDiscarded(restores, row.taken_at)) continue;
       const copy = await this.#read(row);
-      if (copy !== null && fits(copy)) return { takenAt: row.taken_at, people: peopleOf(copy, after) };
+      if (copy !== null && fits(copy)) return { row, copy };
     }
     return null;
+  }
+
+  /**
+   * 写し（戻す前の姿）から、足し直すものを選ぶ。`after` は、戻した先。戻す直前の姿と見るのは、手で取ったもの（週ごとのものは、サイトを
+   * 止めているあいだには、取らない）で、開けているのを最後に見たのより、後のものだけ。
+   */
+  #before({ row, copy }: Found, after: number, { cuts, openAt }: Pick<ReapplyOrder, 'cuts' | 'openAt'>): Before {
+    const last = row.by_hand === 1 && openAt !== null && row.taken_at > openAt;
+    return { people: peopleOf(copy, after), records: recordsBefore(copy, { after, last, cuts }) };
   }
 
   #due(now: number): boolean {

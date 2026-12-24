@@ -41,7 +41,7 @@
     lost: '共有のデータの中身が、ありません。「写しから戻す」をします。',
     time: '戻す先の時刻が、今より先か、古すぎます。',
     discarded: '前の復元で、捨てた期間です（ここへ戻すと、そのあとに切った人が、戻ることがあります）。それより前か、開けたあとの、時点・写しを選びます。',
-    'no-copy': '戻す前の様子を写したものが、ありません（読めません）。戻した先より後に入った人を、足し直せません。',
+    'no-copy': '戻す前の様子を写したものが、ありません（読めません）。戻した先より後に入った人を、足し直せません。記録の申請は、全部、無くなり、戻した先より後に承認した記録も、戻りません。',
     gone: 'その写しは、もう、ありません。「見る」で、選び直します。',
     unusable: 'その写しは、使えません。「見る」で、ほかの写しを選びます。',
     unready: '戻す前の支度が、そろいませんでした（切った人の記録に足すのと、今の様子を写すのの、どちらかが、できません）。',
@@ -100,9 +100,12 @@
     }
     const { takenAt, logGone, ...changes } = seen.differences;
     console.log(`違い：${when(takenAt)} の写しと、今を、比べたもの`);
-    const LABELS = { accounts: 'アカウント', members: '入室の許可', applications: '申請', invitations: '通す人の控え', suspensions: '利用の停止', withdrawals: '退会の予約' };
-    const who = (people, total) => `${total}${people.length === 0 ? '' : `［${people.map((one) => `${one.accountId ?? '—'} / Discord ${one.discordId ?? '—'}`).join('、')}${total > people.length ? '、ほか' : ''}］`}`;
-    for (const [name, label] of Object.entries(LABELS)) console.log(`- ${label}：無くなった ${who(changes[name].gone, changes[name].goneTotal)}・戻ってきた ${who(changes[name].back, changes[name].backTotal)}`);
+    const LABELS = { accounts: 'アカウント', members: '入室の許可', applications: '申請', invitations: '通す人の控え', suspensions: '利用の停止', withdrawals: '退会の予約', records: '公開の記録', hidden: '隠してある、公開の記録' };
+    const who = (people, total) => `${total}${people.length === 0 ? '' : `［${people.map((one) => `${one.recordId === undefined ? '' : `記録 ${one.recordId}：`}${one.accountId ?? '—'} / Discord ${one.discordId ?? '—'}`).join('、')}${total > people.length ? '、ほか' : ''}］`}`;
+    for (const [name, label] of Object.entries(LABELS)) {
+      const [gone, back] = name === 'hidden' ? ['前は隠れていて、今は見える', '前は見えていて、今は隠れている'] : ['無くなった', '戻ってきた'];
+      console.log(`- ${label}：${gone} ${who(changes[name].gone, changes[name].goneTotal)}・${back} ${who(changes[name].back, changes[name].backTotal)}`);
+    }
     console.log(`- 操作の履歴：無くなった行 ${logGone}`);
     return seen;
   }
@@ -137,9 +140,11 @@
   }
 
   /** 当て直した数を、出す。 */
-  function applied({ records, changed, returned }) {
+  function applied({ records, changed, returned, requests }) {
     console.log(`記録 ${records} 件を、当て直しました。変わった数：入室の取り消し ${changed.revoke}・利用の停止 ${changed.suspend}・退会の予約 ${changed.withdraw}・退会の取り消し ${changed.stay}・消し始めた人 ${changed.erase}`);
+    console.log(`公開の記録の、変わった数：取り下げ ${changed['record-drop']}・取り下げの取り消し ${changed['record-return']}・消した記録 ${changed['record-erase']}・隠した記録 ${changed['record-hide']}・範囲を狭めた記録 ${changed['record-narrow']}・直す前の中身に戻ったので隠した記録 ${changed['record-fix']}・退会で消した名前 ${changed['runner-erase']}`);
     if (returned !== null) console.log(`戻した先より後に入った人を、足し直しました：${returned} 人（入室は、もう1度、通します）。`);
+    if (requests !== null) console.log(`記録の申請を、入れ直しました：${requests} 件（戻した先より後に承認した記録も、申請に入っています。もう1度、承認します）。`);
     console.log(`全員のログインが、切れました。${AGAIN}そのあと、「見る」で、開ける前の確かめをします。`);
   }
 

@@ -12,7 +12,7 @@ import { seenOf } from './cuts.ts';
 import { emptyShared, forgetBackups, watchedBackups } from './fake-backups.ts';
 import { forgetCuts, restore, snapshot, watchedCuts } from './fake-cuts.ts';
 import { beat, readPulse } from './pulse.ts';
-import { reapplyCuts } from './reapply.ts';
+import { type Applied, reapplyCuts } from './reapply.ts';
 import { lookAt, prepareRollback, restoreBackup, takeNow } from './restore.ts';
 
 // 復元の口（DK-0091・DK-0092）を、順を違えて・途中で落として・続けて、呼ぶ。ふつうの順の通しは、restore.test.ts と
@@ -145,7 +145,7 @@ describe('落ちた・答えが返らなかったとき', () => {
     const real = watchedBackups(env.BACKUPS).get(undefined as never);
     const BACKUPS: NonNullable<Parameters<typeof takeBackup>[0]>['BACKUPS'] = {
       idFromName: (name) => name,
-      get: () => ({ ...real, restoreFrom: async (takenAt, order) => ({ restored: { takenAt, at: order.at, applied: { records: 0, changed: { revoke: 0, suspend: 0, withdraw: 0, stay: 0, erase: 0, 'copy-erase': 0 }, returned: 0 }, leftOut: [], peopleFrom: null } }) }),
+      get: () => ({ ...real, restoreFrom: async (takenAt, order) => ({ restored: { takenAt, at: order.at, applied: { records: 0, changed: {} as Applied['changed'], returned: 0, requests: 0 }, leftOut: [], peopleFrom: null } }) }),
     };
     await expect(from(NOW, NOW + 2 * DAY, { BACKUPS })).rejects.toThrow('another database');
   });

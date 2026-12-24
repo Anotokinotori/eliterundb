@@ -20,7 +20,7 @@ const HEAVY_MS = 30_000;
 const store = () => env.BACKUPS.get(env.BACKUPS.idFromName('weekly'));
 /** 戻した時刻。 */
 const AT = NOW + 5;
-const ORDER: RestoreOrder = { cuts: [], restores: [], by: 'acc-admin', at: AT, pulseAt: null };
+const ORDER: RestoreOrder = { cuts: [], restores: [], openAt: null, by: 'acc-admin', at: AT, pulseAt: null };
 
 type Row = Record<string, string | number | null>;
 async function fill(rows: Readonly<Record<string, readonly Row[]>>): Promise<void> {
@@ -35,12 +35,13 @@ async function contents() {
   const all = (await snapshot(db)).map(([name, rows]) => [name, rows.map((row) => JSON.stringify(row)).sort()] as const);
   return { taken: Object.fromEntries(all.filter(([name]) => SHARED_TABLES[name] !== 'skip')), skipped: Object.fromEntries(all.filter(([name]) => SHARED_TABLES[name] === 'skip')) };
 }
-/** 組み直すと、中身のほかに、変わるもの：消し始めていない予約の、消す時刻（今から7日あとまで、ずれる）と、操作の履歴の1行。 */
+/** 組み直すと、中身のほかに、変わるもの：消し始めていない予約の、消す時刻（今から7日あとまで、ずれる）と、操作の履歴の1行と、記録の申請（戻す前の写しが無ければ、空）。 */
 function settled(taken: Readonly<Record<string, readonly string[]>>, log = true): Record<string, string[]> {
   const rows = (name: string) => (taken[name] ?? []).map((row) => JSON.parse(row) as Row);
   const next = Math.max(0, ...rows('admin_log').map((row) => Number(row['id']))) + 1;
   const restored = { id: next, at: AT, actor: 'acc-admin', action: 'recovery-restore', account_id: null, discord_id: null, ends_at: null, subject: null };
   const changed: Record<string, Row[]> = {
+    record_requests: [],
     withdrawals: rows('withdrawals').map((row) => (row['erasing_at'] === null ? { ...row, due_at: Math.max(Number(row['due_at']), AT + WITHDRAW_WAIT_MS) } : row)),
     // 前の版の写しには、`subject` の列が無い（直したあとは、NULL）。
     admin_log: [...rows('admin_log').map((row) => ({ subject: null, ...row })).map(({ subject, ...row }) => ({ ...row, subject })), ...(log ? [restored] : [])],
@@ -56,7 +57,7 @@ async function rebuilt(): Promise<void> {
   await emptyShared(db);
   expect((await snapshot(db)).length).toBe(0);
   await shared.check(env);
-  expect(await store().restoreFrom(NOW, ORDER, NOW)).toMatchObject({ restored: { takenAt: NOW, at: AT, leftOut: [], peopleFrom: null, applied: { records: 0, returned: 0 } } });
+  expect(await store().restoreFrom(NOW, ORDER, NOW)).toMatchObject({ restored: { takenAt: NOW, at: AT, leftOut: [], peopleFrom: null, applied: { records: 0, returned: null, requests: null } } });
   expect(await shared.check(env)).toBe(MIGRATIONS.length);
 }
 /** 写して、全部消して、組み直す。表の作りは、前と同じ。 */
@@ -298,7 +299,7 @@ describe('戻さないとき・落ちたとき', () => {
       const copy = await backupOf(NOW);
       await db.prepare(`DELETE FROM invitations`).run();
       const now = await everything();
-      const using = { takenAt: NOW, cuts: [], people: [], by: 'acc-admin', at: AT, pulseAt: 1 };
+      const using = { takenAt: NOW, cuts: [], before: null, by: 'acc-admin', at: AT, pulseAt: 1 };
       await expect(rebuildFrom(db, copy, { ...using, pulseAt: 2 })).rejects.toThrow();
       await expect(rebuildFrom(db, copy, { ...using, pulseAt: null })).rejects.toThrow();
       let size = 0;
@@ -324,7 +325,7 @@ describe('戻さないとき・落ちたとき', () => {
     const now = await everything();
     for (const name of Object.keys(FULL).filter((table) => SHARED_TABLES[table] === 'take')) {
       const dropping: SharedDb = { prepare: (sql) => db.prepare(sql.startsWith(`INSERT INTO ${name} (`) && sql.includes('json_each') && sql.includes('->> 0') ? `SELECT ?1` : sql), batch: (statements) => db.batch(statements) };
-      await expect(rebuildFrom(dropping, copy, { takenAt: NOW, cuts: [], people: [], by: 'acc-admin', at: AT, pulseAt: 1 }), name).rejects.toThrow();
+      await expect(rebuildFrom(dropping, copy, { takenAt: NOW, cuts: [], before: null, by: 'acc-admin', at: AT, pulseAt: 1 }), name).rejects.toThrow();
     }
     expect(await everything()).toBe(now);
   });
@@ -346,7 +347,7 @@ test('まとめて入れる大きさの、境目（1行ずつ・上限ちょう�
         return Object.assign(made, { bind: (...values: unknown[]) => (sizes.push(new TextEncoder().encode(String(values[0])).length), bind(...values)) });
       },
     };
-    await rebuildFrom(watching, copy, { takenAt: NOW, cuts: [], people: [], by: 'acc-admin', at: AT, pulseAt }, chunk);
+    await rebuildFrom(watching, copy, { takenAt: NOW, cuts: [], before: null, by: 'acc-admin', at: AT, pulseAt }, chunk);
     expect(sizes.filter((size) => size > chunk + 1), String(chunk)).toStrictEqual([]);
     expect(sizes.length > 0, String(chunk)).toBe(chunk > 1);
     expect((await contents()).taken, String(chunk)).toStrictEqual(settled(before.taken));

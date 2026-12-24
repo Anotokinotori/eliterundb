@@ -16,10 +16,14 @@
 // - 戻した先より後に出来たアカウントは、戻すと、いなくなる（利用者ごとの入れ物だけが残り、だれのものか、分からなくなる）。戻す前の写しに
 //   いる人（compare.ts の `peopleOf`）を、同じ番号で、足し直す：入室の許可は、付けない。入室していた人・申請していた人には、
 //   申請を1つ置く（管理者が、もう1度、通す）。足し直すのは、いちばん先：その人たちにも、上の記録が、当たる（DK-0092）。
+// - 公開する記録（DK-0128）：種類ごとの当て直し方と、足し直すもの（走者の名前・申請・公開に使ったルートの番号）は、records.ts。
+//   戻っているときは、戻した先にある申請を、いつも、全部消す（戻す前の写しが無ければ、空のまま）。戻っていなければ、申請には、触らない。
+// - 戻す前の写しの中身は、Worker を通さない（申請の中身が入り、大きい）。写しを使う当て直しは、写しの入れ物の中で、行う
+//   （backup-store.ts の `reapplyFrom`）。
 // - 共有のデータの印（pulse.ts）を、同じ取引で、今にする。巻き戻していれば、戻した先と、戻した時刻も書く。次のときは、何も変えずに、断る：
 //   - 印が無い（`lost`）：中身を失っている。当て直すと、空のまま、済んだことになる（先に、写しから戻す）。
 //   - 前の復元で捨てた期間の時点へ、戻っている（`discarded`）。
-//   - 戻っているのに、戻す前の写しが無い（`no-copy`）：足し直せない。`anyway` なら、足し直さずに、進む。
+//   - 戻っているのに、戻す前の写しが無い（`no-copy`）：足し直せない。`anyway` なら、足し直さずに、進む（申請は、空になる）。
 //   戻っていなければ（もう1度呼んだときなど）、足し直さずに、記録だけを当てる。
 // - ログインの行は、全員分、消す（当て直した管理者も。前の時点に戻ると、終えたはずのログインが、戻っている）。
 // - 写しを消す予約（`copy-erase`）は、当てない：利用者ごとの入れ物は、共有のデータと一緒には、戻らない。ここで当てると、消したあとに
@@ -28,12 +32,15 @@ import { POSTPONE, WITHDRAW_WAIT_MS } from '../account/withdrawal.ts';
 import { logSql, rowsOf } from '../admin/log.ts';
 import { type HaltBindings, haltOf } from '../halt.ts';
 import type { Admin } from '../login/admin.ts';
+import { POSTPONE_DROPPED } from '../records/erase.ts';
+import { DROP_WAIT_MS } from '../records/published.ts';
 import { reportFailure } from '../refuse.ts';
 import { shared, type SharedBindings, type SharedDb, type SharedStatement } from '../shared/db.ts';
-import { type BackupBindings, peopleAfter, within } from './backups.ts';
+import { type BackupBindings, newestBackup, reapplyShared, type ReapplyOrder, within } from './backups.ts';
 import type { Person } from './compare.ts';
 import { ASK_WAIT_MS, type Cut, CUT_KINDS, type CutBindings, type CutKind, listCuts, NOTE_WAIT_MS, type Pulse, saw, seenOf } from './cuts.ts';
 import { beatWith, isDiscarded, readPulse, RESTORED, standingOf, stillAt } from './pulse.ts';
+import { RECORD_STEPS, type RecordsBefore, returningRequests, returningRunners } from './records.ts';
 
 // どの文も、`?1` は、記録の並び（JSON）。
 const REVOKE = `UPDATE accounts SET admitted_at = NULL WHERE id IN (SELECT a.id FROM json_each(?1) AS j JOIN accounts AS a ON a.id = j.value ->> 'id' WHERE a.admitted_at <= j.value ->> 'at') RETURNING id`;
@@ -55,41 +62,61 @@ const STEPS: Readonly<Record<CutKind, ((db: SharedDb, cuts: string, now: number)
   stay: (db, cuts) => db.prepare(STAY).bind(cuts),
   erase: (db, cuts, now) => db.prepare(ERASE).bind(cuts, now),
   'copy-erase': null,
+  ...RECORD_STEPS,
 };
 
-/**
- * 当て直した結果。`changed` は、種類ごとの、変わった行の数（もう、そのとおりだった分は、数えない）。`returned` は、足し直した人の数
- * （足し直す所を、通らなかったときは、null）。
- */
-export type Applied = { readonly records: number; readonly changed: Readonly<Record<CutKind, number>>; readonly returned: number | null };
+/** 戻す前の姿から、足し直すもの：人と、公開する記録の側。 */
+export type Before = { readonly people: readonly Person[]; readonly records: RecordsBefore };
 
 /**
- * 当て直す文の、全部（1つの取引で送る）と、その答えの読み方。`people` は、足し直す人（null なら、足し直さない）。この版の知らない種類の
- * 記録があれば、投げる。
+ * 当て直した結果。`changed` は、種類ごとの、変わった行の数（もう、そのとおりだった分は、数えない）。`returned` は、足し直した人の数・
+ * `requests` は、入れ直した申請の数（どちらも、足し直す所を、通らなかったときは、null）。
+ */
+export type Applied = { readonly records: number; readonly changed: Readonly<Record<CutKind, number>>; readonly returned: number | null; readonly requests: number | null };
+
+/**
+ * 当て直す文の、全部（1つの取引で送る）と、その答えの読み方。`back` は、前の時点に戻ったときだけ渡す（`before` は、足し直すもの。戻す前の
+ * 写しが無ければ、null）。この版の知らない種類の記録があれば、投げる。
  */
 export function reapplySteps(
   db: SharedDb,
-  { cuts, people, by, how }: { readonly cuts: readonly Cut[]; readonly people: readonly Person[] | null; readonly by: string; readonly how: keyof typeof LOGS },
+  { cuts, back, by, how }: { readonly cuts: readonly Cut[]; readonly back: { readonly before: Before | null } | null; readonly by: string; readonly how: keyof typeof LOGS },
   now: number,
 ): { readonly statements: readonly SharedStatement[]; readonly read: (results: readonly unknown[]) => Applied } {
   if (cuts.some((cut) => !Object.hasOwn(STEPS, cut.kind))) throw new Error('unknown cut');
   const of = (kind: CutKind): string => JSON.stringify(cuts.filter((cut: Cut) => cut.kind === kind));
-  const steps = CUT_KINDS.flatMap((kind) => {
-    const step = STEPS[kind];
-    return step === null ? [] : [{ kind, statement: step(db, of(kind), now) }];
-  });
-  // 入室を取り消した記録のある人には、入室していたことだけを訳に、申請を置かない。
-  const revoked = new Set(cuts.filter((cut) => cut.kind === 'revoke').map((cut) => cut.id));
-  const returning = JSON.stringify((people ?? []).map((one) => (one.admitted && revoked.has(one.id) ? { ...one, name: null } : one)));
-  const first = [db.prepare(RETURN_ACCOUNTS).bind(returning), db.prepare(RETURN_APPLICATIONS).bind(returning)];
+  type Step = { readonly as: CutKind | 'people' | 'requests' | null; readonly statement: SharedStatement };
+  const plain = (statements: readonly SharedStatement[], as: Step['as'] = null): readonly Step[] => statements.map((statement) => ({ as, statement }));
+  const before = back?.before ?? null;
+  const steps: Step[] = [];
+  if (before !== null) {
+    // 入室を取り消した記録のある人には、入室していたことだけを訳に、申請を置かない。
+    const revoked = new Set(cuts.filter((cut) => cut.kind === 'revoke').map((cut) => cut.id));
+    const people = JSON.stringify(before.people.map((one) => (one.admitted && revoked.has(one.id) ? { ...one, name: null } : one)));
+    steps.push(...plain([db.prepare(RETURN_ACCOUNTS).bind(people)], 'people'), ...plain([db.prepare(RETURN_APPLICATIONS).bind(people), ...returningRunners(db, before.records)]));
+  }
+  for (const kind of CUT_KINDS) steps.push(...plain([STEPS[kind]?.(db, of(kind), now)].filter((statement) => statement !== undefined), kind));
+  steps.push(...plain([db.prepare(POSTPONE).bind(now + WITHDRAW_WAIT_MS), db.prepare(POSTPONE_DROPPED).bind(now + DROP_WAIT_MS)]));
+  if (back !== null) {
+    const { first, asked, rest } = returningRequests(db, before?.records ?? null);
+    steps.push(...plain(first), ...plain(asked, 'requests'), ...plain(rest));
+  }
+  steps.push(...plain([db.prepare(SIGN_OUT_ALL), db.prepare(LOGS[how]).bind(now, by)]));
   return {
-    statements: [...first, ...steps.map(({ statement }) => statement), db.prepare(POSTPONE).bind(now + WITHDRAW_WAIT_MS), db.prepare(SIGN_OUT_ALL), db.prepare(LOGS[how]).bind(now, by)],
+    statements: steps.map(({ statement }) => statement),
     read: (results) => {
-      const changed = Object.fromEntries(CUT_KINDS.map((kind) => [kind, 0])) as Record<CutKind, number>;
-      for (const [i, { kind }] of steps.entries()) changed[kind] = rowsOf(results[first.length + i]).length;
-      return { records: cuts.length, changed, returned: people === null ? null : rowsOf(results[0]).length };
+      const count = (as: Step['as']): number => steps.reduce((sum, step, i) => (step.as === as ? sum + rowsOf(results[i]).length : sum), 0);
+      const changed = Object.fromEntries(CUT_KINDS.map((kind) => [kind, count(kind)])) as Record<CutKind, number>;
+      return { records: cuts.length, changed, returned: before === null ? null : count('people'), requests: before === null ? null : count('requests') };
     },
   };
+}
+
+/** 前の時点に戻っている共有のデータに、当て直す（1つの取引）。`before` は、戻す前の写しから足し直すもの（写しが無ければ、null）。 */
+export async function reapplyOnto(db: SharedDb, { cuts, by, at, pulseAt }: ReapplyOrder, before: Before | null, now: number): Promise<Applied> {
+  const { statements, read } = reapplySteps(db, { cuts, back: { before }, by, how: 'apply' }, now);
+  const [, ...results] = await db.batch([stillAt(db, pulseAt), ...statements, db.prepare(RESTORED).bind(at, pulseAt)]);
+  return read(results);
 }
 
 /** 当て直さなかった訳（上の説明）。 */
@@ -108,18 +135,19 @@ export async function reapplyCuts(env: (SharedBindings & CutBindings & BackupBin
   const standing = standingOf(seen, pulse);
   if (standing === 'lost') return { refused: 'lost' };
   if (standing === 'level' || pulse === null || seen.at === null) {
-    const { statements, read } = reapplySteps(db, { cuts, people: null, by: by.account, how: 'apply' }, now);
+    const { statements, read } = reapplySteps(db, { cuts, back: null, by: by.account, how: 'apply' }, now);
     return read(await db.batch([...statements, beatWith(db, now, seen.at)]));
   }
   if (isDiscarded(seen.restores, pulse.at)) return { refused: 'discarded' };
   // 戻した時刻は、覚えている印より、必ずあとにする（写しと印の、前後を、取り違えない）。
   const at = Math.max(now, seen.at + 1);
   // 写しの入れ物が読めないときも、写しが無いのと同じに、断る（`anyway` で、足し直さずに進める）。
-  const people = await peopleAfter(env, { after: pulse.at, until: at, restores: seen.restores }).catch(() => null);
-  if (people === null && !anyway) return { refused: 'no-copy' };
-  const { statements, read } = reapplySteps(db, { cuts, people, by: by.account, how: 'apply' }, now);
-  const [, ...results] = await db.batch([stillAt(db, pulse.at), ...statements, db.prepare(RESTORED).bind(at, pulse.at)]);
-  const applied = read(results);
+  const from = await newestBackup(env, { after: pulse.at, until: at, restores: seen.restores }).catch(() => null);
+  if (from === null && !anyway) return { refused: 'no-copy' };
+  const order: ReapplyOrder = { cuts, by: by.account, at, pulseAt: pulse.at, openAt: seen.openAt };
+  const applied = from === null ? await reapplyOnto(db, order, null, now) : await reapplyShared(env, from, order, now);
+  // 入れ物が書いた先が、ここから見える共有のデータと、同じか（restore.ts の `restoreBackup` と同じ）。
+  if ((await readPulse(db))?.restoredAt !== at) throw new Error('another database was restored');
   await noteRestored(env, { at, to: pulse.at, restoredAt: at });
   return applied;
 }

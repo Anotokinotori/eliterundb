@@ -57,6 +57,19 @@ describe('入れる（note）', () => {
     expect(await all()).toStrictEqual([cut('withdraw', 'a', NOW + 2, NOW + 9)]);
   });
 
+  test('記録の、取り下げる・戻すは、新しいほうが残る。消し始めた（record-erase）は、時刻によらず勝ち、ほかの種類では、書き換わらない。走者を消した記録・ほかの事がらは、別の行', async () => {
+    await log.note([cut('record-drop', 'a', NOW), cut('record-hide', 'a', NOW), cut('record-narrow', 'a', NOW), cut('record-fix', 'a', NOW), cut('runner-erase', 'a', NOW)]);
+    await log.note([cut('record-return', 'a', NOW + 1)]);
+    const life = async () => (await all()).filter((one) => TOPIC_OF[one.kind] === 'record-life');
+    expect(await life()).toStrictEqual([cut('record-return', 'a', NOW + 1)]);
+    expect(await all()).toHaveLength(5);
+    await log.note([cut('record-erase', 'a', NOW - 9)]);
+    await log.note([cut('record-drop', 'a', NOW + 5), cut('record-return', 'a', NOW + 6)]);
+    expect(await life()).toStrictEqual([cut('record-erase', 'a', NOW - 9)]);
+    await log.note([cut('record-erase', 'a', NOW + 7), cut('runner-erase', 'a', NOW + 7)]);
+    expect((await all()).filter(({ at }) => at === NOW + 7).map(({ kind }) => kind).sort()).toStrictEqual(['record-erase', 'runner-erase']);
+  });
+
   test('消し始めた（erase）は、時刻によらず勝ち、ほかの種類では、書き換わらない', async () => {
     await log.note([cut('withdraw', 'a', NOW + 5, NOW + 9)]);
     await log.note([cut('erase', 'a', NOW)]);
@@ -103,9 +116,12 @@ describe('消す（drop・sweep）', () => {
   });
 });
 
-test('どの種類も、事がらが決まっていて、退会の3つだけが、同じ事がら（1行を、書き換え合う）', () => {
-  expect(CUT_KINDS).toStrictEqual(['revoke', 'suspend', 'withdraw', 'stay', 'erase', 'copy-erase']);
-  expect(CUT_KINDS.map((kind) => TOPIC_OF[kind])).toStrictEqual(['admission', 'suspension', 'withdrawal', 'withdrawal', 'withdrawal', 'copy']);
+test('どの種類も、事がらが決まっていて、退会の3つ・記録の取り下げの3つだけが、同じ事がら（1行を、書き換え合う）', () => {
+  expect(TOPIC_OF).toStrictEqual({
+    revoke: 'admission', suspend: 'suspension', withdraw: 'withdrawal', stay: 'withdrawal', erase: 'withdrawal', 'copy-erase': 'copy',
+    'record-drop': 'record-life', 'record-return': 'record-life', 'record-erase': 'record-life', 'record-hide': 'record-shown', 'record-narrow': 'record-narrow', 'record-fix': 'record-content', 'runner-erase': 'runner',
+  });
+  expect(CUT_KINDS).toStrictEqual(Object.keys(TOPIC_OF));
 });
 
 describe('共有のデータの印（seen・saw。DK-0090）', () => {
@@ -119,6 +135,18 @@ describe('共有のデータの印（seen・saw。DK-0090）', () => {
     expect(await seen()).toStrictEqual([null, []]);
     for (const at of [NOW, NOW + 5, NOW + 2]) await log.saw({ at, to: null, restoredAt: null }, true);
     expect(await seen()).toStrictEqual([NOW + 5, []]);
+  });
+
+  test('開けているのを見た時刻は、別に覚える。止めているあいだの印では、進まない。戻らない', async () => {
+    const openAt = async () => (await log.seen()).openAt;
+    expect(await openAt()).toBeNull();
+    await log.saw({ at: NOW, to: null, restoredAt: null }, false);
+    expect(await openAt()).toBeNull();
+    for (const [at, open, seenOpen] of [[NOW + 1, true, NOW + 1], [NOW + 9, false, NOW + 1], [NOW + 10, true, NOW + 10], [NOW + 5, true, NOW + 10]] as const) {
+      await log.saw({ at, to: null, restoredAt: null }, open);
+      expect(await openAt(), String(at)).toBe(seenOpen);
+    }
+    expect(await seen()).toStrictEqual([NOW + 10, []]);
   });
 
   test('復元を、1回分ずつ覚える（同じ復元は、何度見ても、1つ）。開けたのを見たら、どれも、開けたものにする。閉じても、戻らない', async () => {
@@ -199,11 +227,12 @@ describe('利用者1人分の入れ物を、前の時点に戻した分（DK-009
   });
 });
 
-test('表の形の版は、3つ（済んだ行は、書き換えない）。動き直しても、記録は残る', async () => {
+test('表の形の版は、4つ（済んだ行は、書き換えない）。動き直しても、記録は残る', async () => {
   expect(CUT_SCHEMA).toStrictEqual([
     [`CREATE TABLE cuts (topic TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, until INTEGER, PRIMARY KEY (topic, id)) STRICT, WITHOUT ROWID`],
     [`CREATE TABLE pulse (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL) STRICT`, `CREATE TABLE restores (back_at INTEGER PRIMARY KEY, back_to INTEGER NOT NULL, opened INTEGER NOT NULL) STRICT`],
     [`CREATE TABLE copy_restores (store TEXT NOT NULL, back_at INTEGER NOT NULL, back_to INTEGER NOT NULL, erased_at INTEGER, undo TEXT, outcome TEXT, opened_at INTEGER, PRIMARY KEY (store, back_at)) STRICT, WITHOUT ROWID`],
+    [`ALTER TABLE pulse ADD COLUMN open_at INTEGER`],
   ]);
   await log.note([cut('revoke', 'a', NOW)]);
   await evictDurableObject(log);

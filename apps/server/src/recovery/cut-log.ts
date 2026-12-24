@@ -2,7 +2,7 @@
 //
 // - 呼べるのは、この Worker の中のコードだけ。呼ぶ所は、cuts.ts の関数（何を・いつ書くかも、そこ）。
 // - 1つの相手の、1つの事がらに、1行。新しい時刻のものだけが、前の行を書き換える（同じ時刻・古い時刻は、何も変えない）。
-//   `erase`（消し始めた）だけは、別：時刻によらず勝ち、ほかの種類では、書き換わらない（消した人の番号は、もう使われない）。
+//   消し始めた種類（cuts.ts の `LAST_KINDS`）だけは、別：時刻によらず勝ち、ほかの種類では、書き換わらない。
 // - 共有のデータの印（pulse.ts。DK-0090）も、ここが覚える：見た、いちばん新しい値と、前の時点に戻した分の並び。
 // - 利用者1人分の入れ物を、前の時点に戻した分（DK-0094）も、ここが覚える：その入れ物の中に置くと、一緒に、前の時点へ戻る。
 // - 口は、どれも、待つ所が無い（1つの呼び出しの途中に、ほかの呼び出しは、挟まらない）。何回呼んでも、同じ。
@@ -10,7 +10,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { reportFailure, sealed } from '../refuse.ts';
 import { migrate } from '../user/schema.ts';
-import { type CopyOutcome, type CopyRestore, type Cut, CUT_KEEP_MS, type CutTopic, type Pulse, type Seen, TOPIC_OF } from './cuts.ts';
+import { type CopyOutcome, type CopyRestore, type Cut, CUT_KEEP_MS, type CutTopic, LAST_KINDS, type Pulse, type Seen, TOPIC_OF } from './cuts.ts';
 
 /** 表の形の版ごとの、当てる文（前から、1・2…。済んだ行は、書き換えない）。 */
 export const CUT_SCHEMA: readonly (readonly string[])[] = [
@@ -26,16 +26,20 @@ export const CUT_SCHEMA: readonly (readonly string[])[] = [
   [
     `CREATE TABLE copy_restores (store TEXT NOT NULL, back_at INTEGER NOT NULL, back_to INTEGER NOT NULL, erased_at INTEGER, undo TEXT, outcome TEXT, opened_at INTEGER, PRIMARY KEY (store, back_at)) STRICT, WITHOUT ROWID`,
   ],
+  // 4：共有のデータの印のうち、サイトを開けているのを見た、いちばん新しい値（まだ無ければ、NULL）。
+  [`ALTER TABLE pulse ADD COLUMN open_at INTEGER`],
 ];
 
-const NOTE = `INSERT INTO cuts (topic, id, kind, at, until) VALUES (?, ?, ?, ?, ?) ON CONFLICT (topic, id) DO UPDATE SET kind = excluded.kind, at = excluded.at, until = excluded.until WHERE CASE WHEN cuts.kind = 'erase' THEN excluded.kind = 'erase' AND excluded.at > cuts.at ELSE excluded.kind = 'erase' OR excluded.at > cuts.at END`;
+const LAST = `(${LAST_KINDS.map((kind) => `'${kind}'`).join(', ')})`;
+const NOTE = `INSERT INTO cuts (topic, id, kind, at, until) VALUES (?, ?, ?, ?, ?) ON CONFLICT (topic, id) DO UPDATE SET kind = excluded.kind, at = excluded.at, until = excluded.until WHERE CASE WHEN cuts.kind IN ${LAST} THEN excluded.kind = cuts.kind AND excluded.at > cuts.at ELSE excluded.kind IN ${LAST} OR excluded.at > cuts.at END`;
 const DROP = `DELETE FROM cuts WHERE topic = ? AND id = ? AND at <= ?`;
 const LIST = `SELECT kind, id, at, until FROM cuts ORDER BY at, topic, id`;
 const SWEEP = `DELETE FROM cuts WHERE at <= ? OR (topic = 'suspension' AND until <= ?)`;
 const SWEEP_RESTORES = `DELETE FROM restores WHERE back_at <= ?`;
-const SEEN = `SELECT at FROM pulse`;
+const SEEN = `SELECT at, open_at AS openAt FROM pulse`;
 const RESTORES = `SELECT back_to AS "to", back_at AS at, opened FROM restores ORDER BY back_at DESC`;
-const SAW = `INSERT INTO pulse (id, at) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET at = MAX(pulse.at, excluded.at)`;
+// `?2` は、サイトを開けていれば、印と同じ値、止めていれば、NULL（前の値が、残る）。
+const SAW = `INSERT INTO pulse (id, at, open_at) VALUES (1, ?1, ?2) ON CONFLICT (id) DO UPDATE SET at = MAX(pulse.at, excluded.at), open_at = MAX(COALESCE(pulse.open_at, excluded.open_at), COALESCE(excluded.open_at, pulse.open_at))`;
 const KNOWN = `SELECT 1 FROM restores WHERE back_at >= ? LIMIT 1`;
 // 選び直した：戻した先より後の、まだ開けていない復元は、無かったのと同じ。開けた復元は、残す（そのとき捨てた期間へは、戻せないまま）。
 const UNDO = `DELETE FROM restores WHERE back_at > ? AND opened = 0`;
@@ -90,14 +94,14 @@ export class CutLog extends DurableObject<Cloudflare.Env> {
   /** 覚えている印と、復元の並び（新しい順）。 */
   seen(): Seen {
     return this.#guarded((sql) => ({
-      at: sql.exec<{ at: number }>(SEEN).toArray()[0]?.at ?? null,
+      ...(sql.exec<{ at: number; openAt: number | null }>(SEEN).toArray()[0] ?? { at: null, openAt: null }),
       restores: sql.exec<{ to: number; at: number; opened: number }>(RESTORES).toArray().map(({ to, at, opened }) => ({ to, at, opened: opened === 1 })),
     }));
   }
 
   /**
    * 共有のデータの印を、覚える。値は、進むだけ。印の持つ復元が、覚えているどれよりも新しければ、足す（残す長さの過ぎたものは、足さない）。
-   * `open`（サイトを止めていない）なら、覚えている復元の、どれも、開けたものにする。
+   * `open`（サイトを止めていない）なら、覚えている復元の、どれも、開けたものにして、その値を、開けているのを見た時刻にもする。
    */
   saw({ at, to, restoredAt }: Pulse, open: boolean): void {
     this.#guarded((sql) => {
@@ -110,7 +114,7 @@ export class CutLog extends DurableObject<Cloudflare.Env> {
           sql.exec(OPENED);
           sql.exec(COVERED);
         }
-        sql.exec(SAW, at);
+        sql.exec(SAW, at, open ? at : null);
       });
     });
   }

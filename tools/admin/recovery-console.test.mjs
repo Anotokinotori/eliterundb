@@ -15,10 +15,10 @@ const HOUR = 3_600_000;
 const when = (time) => new Date(time).toLocaleString('ja-JP');
 const DISCORD_URL = 'https://discord.com/oauth2/authorize?state=abc';
 const NONE = { gone: [], goneTotal: 0, back: [], backTotal: 0 };
-const SAME = { takenAt: T, accounts: NONE, members: NONE, applications: NONE, invitations: NONE, suspensions: NONE, withdrawals: NONE, logGone: 0 };
+const SAME = { takenAt: T, accounts: NONE, members: NONE, applications: NONE, invitations: NONE, suspensions: NONE, withdrawals: NONE, records: NONE, hidden: NONE, logGone: 0 };
 const backup = (takenAt, rest = {}) => ({ takenAt, version: 6, byHand: false, tables: [{ name: 'accounts', rows: 3 }, { name: 'schema_versions', rows: 6 }], whole: true, usable: true, discarded: false, ...rest });
 const LOOK = { halted: true, standing: 'level', pulseAt: T, restores: [], backups: [backup(T + HOUR), backup(T)], late: false, tables: [{ name: 'accounts', rows: 4 }, { name: 'admin_log', rows: 2 }, { name: 'later_table', rows: 9 }], differences: null };
-const CHANGED = { revoke: 1, suspend: 2, withdraw: 3, stay: 4, erase: 5, 'copy-erase': 0 };
+const CHANGED = { revoke: 1, suspend: 2, withdraw: 3, stay: 4, erase: 5, 'copy-erase': 0, 'record-drop': 6, 'record-return': 7, 'record-erase': 8, 'record-hide': 9, 'record-narrow': 10, 'record-fix': 11, 'runner-erase': 12 };
 const settle = async () => {
   for (let turn = 0; turn < 30; turn++) await new Promise((done) => setImmediate(done));
 };
@@ -136,9 +136,9 @@ test('見る：止めているか・戻ったままか・これまでの復元�
 });
 
 test('見る：戻ったまま・中身が無い・写しが無い・遅れているときは、目立つ形（error）で出す。違いは、数と、相手の番号', async () => {
-  const back = await run({ typed: ['1'], answers: { look: [{ ...LOOK, halted: false, standing: 'back', late: true, differences: { ...SAME, members: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77' }], goneTotal: 2 }, invitations: { ...NONE, back: [{ accountId: null, discordId: '88' }], backTotal: 1 }, logGone: 3 } }] } });
+  const back = await run({ typed: ['1'], answers: { look: [{ ...LOOK, halted: false, standing: 'back', late: true, differences: { ...SAME, members: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77' }], goneTotal: 2 }, invitations: { ...NONE, back: [{ accountId: null, discordId: '88' }], backTotal: 1 }, records: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77', recordId: 'rec-1' }], goneTotal: 1 }, hidden: { ...NONE, back: [{ accountId: null, discordId: null, recordId: 'rec-2' }], backTotal: 1 }, logGone: 3 } }] } });
   assert.deepEqual(back.seen.errors, [`共有のデータ：前の時点（${when(T)} から1時間のあいだの、どこか）に、戻ったままです。まだ、当て直していません。`, '写し：1週間より前のものしか、ありません（取れていません）。']);
-  for (const line of ['サイト：開いています', '- 入室の許可：無くなった 2［acc-7 / Discord 77、ほか］・戻ってきた 0', '- 通す人の控え：無くなった 0・戻ってきた 1［— / Discord 88］', '- 操作の履歴：無くなった行 3']) assert.ok(back.seen.lines.includes(line), line);
+  for (const line of ['サイト：開いています', '- 入室の許可：無くなった 2［acc-7 / Discord 77、ほか］・戻ってきた 0', '- 通す人の控え：無くなった 0・戻ってきた 1［— / Discord 88］', '- 公開の記録：無くなった 1［記録 rec-1：acc-7 / Discord 77］・戻ってきた 0', '- 隠してある、公開の記録：前は隠れていて、今は見える 0・前は見えていて、今は隠れている 1［記録 rec-2：— / Discord —］', '- 操作の履歴：無くなった行 3']) assert.ok(back.seen.lines.includes(line), line);
   // 進んでいない印は、出さない（動いているように、見せない）。
   assert.ok(!back.seen.lines.some((line) => line.startsWith('共有のデータの印')));
   const lost = await run({ typed: ['1'], answers: { look: [{ ...LOOK, standing: 'lost', pulseAt: null, backups: [] }] } });
@@ -180,18 +180,22 @@ test('支度：そろわなければ、訳を出して聞き、それでも、�
 });
 
 test('当て直す：聞いてから送り、変わった数と、入り直すことを出す。足し直せないと断られたら、訳を出して、それでも進むかを、もう1度聞く', async () => {
-  const applied = { records: 9, changed: CHANGED, returned: 2 };
+  const applied = { records: 9, changed: CHANGED, returned: 2, requests: 3 };
   const plain = await run({ typed: ['3'], agreed: [true], answers: { apply: [{ applied }] } });
   assert.deepEqual(plain.admin(), [['recovery/apply', { anyway: false }]]);
   assert.ok(plain.seen.lines.includes('記録 9 件を、当て直しました。変わった数：入室の取り消し 1・利用の停止 2・退会の予約 3・退会の取り消し 4・消し始めた人 5'));
+  assert.ok(plain.seen.lines.includes('公開の記録の、変わった数：取り下げ 6・取り下げの取り消し 7・消した記録 8・隠した記録 9・範囲を狭めた記録 10・直す前の中身に戻ったので隠した記録 11・退会で消した名前 12'));
   assert.ok(plain.seen.lines.some((line) => line.includes('足し直しました：2 人')));
+  assert.ok(plain.seen.lines.some((line) => line.startsWith('記録の申請を、入れ直しました：3 件')));
   assert.ok(plain.seen.lines.some((line) => line.startsWith('全員のログインが、切れました。')));
   const refused = { applied: { refused: 'no-copy' } };
-  const went = await run({ typed: ['3'], agreed: [true, true], answers: { apply: [refused, { applied: { ...applied, returned: null } }] } });
+  const went = await run({ typed: ['3'], agreed: [true, true], answers: { apply: [refused, { applied: { ...applied, returned: null, requests: null } }] } });
   assert.deepEqual(went.admin(), [['recovery/apply', { anyway: false }], ['recovery/apply', { anyway: true }]]);
-  assert.ok(!went.seen.lines.some((line) => line.includes('足し直しました')));
+  assert.ok(!went.seen.lines.some((line) => /足し直しました|入れ直しました/.test(line)));
   const stopped = await run({ typed: ['3'], agreed: [true, false], answers: { apply: [refused] } });
   assert.deepEqual([stopped.admin().length, stopped.seen.errors.length], [1, 1]);
+  // 進める前に、何が戻らないかを見せる。
+  assert.ok(stopped.seen.confirms[1].includes('記録の申請は、全部、無くなり'));
   assert.deepEqual((await run({ typed: ['3'], agreed: [false] })).admin(), []);
   for (const answer of [null, { refused: 'lost' }, { refused: 'discarded' }]) {
     const { seen, admin } = await run({ typed: ['3'], agreed: [true, true], answers: { apply: [{ applied: answer }] } });
@@ -201,7 +205,7 @@ test('当て直す：聞いてから送り、変わった数と、入り直す�
 
 test('写しから戻す：選べる写しだけを、見せる。前に「見る」で出した番号のまま。聞いてから、送る。選べない番号・やめたときは、何も送らない', async () => {
   const backups = [backup(T + 2 * HOUR, { discarded: true }), backup(T + HOUR), backup(T, { usable: false })];
-  const restored = { takenAt: T + HOUR, at: T + 9 * HOUR, applied: { records: 0, changed: CHANGED, returned: null }, leftOut: [], peopleFrom: null, prepared: null };
+  const restored = { takenAt: T + HOUR, at: T + 9 * HOUR, applied: { records: 0, changed: CHANGED, returned: null, requests: null }, leftOut: [], peopleFrom: null, prepared: null };
   const { seen, press, admin } = await run({ typed: ['1', '4', '2'], agreed: [true], answers: { look: [{ ...LOOK, backups }], restore: [{ restored }] } });
   await press();
   assert.deepEqual(admin(), [['recovery/look', {}], ['recovery/restore', { takenAt: T + HOUR, anyway: false }]]);

@@ -85,7 +85,7 @@ describe('4項目を足す', () => {
     const add = (now = NOW) => addParts(db, me, { id, revision }, bareLike({ tsurumi }), now);
     for (let n = 1; n <= ADDS_PER_DAY; n++) {
       expect(await add(), String(n)).toStrictEqual({ added: { revision: revision + 1 } });
-      expect(await narrowRecord(db, me, id, ['tsurumi'], NOW)).toStrictEqual({ narrowed: { revision: revision + 2 } });
+      expect(await narrowRecord(env, db, me, id, ['tsurumi'], NOW)).toStrictEqual({ narrowed: { revision: revision + 2 } });
       revision += 2;
     }
     await unchanged(add, { refused: 'full' });
@@ -155,22 +155,22 @@ describe('出す範囲を狭める', () => {
   test('選んだ部分が、すぐに無くなり、狭めた時刻が残る。もう1度は、何も変えない。中身を見ていなくても（`revision` を言わずに）、効く', async () => {
     const route = routeLike();
     const id = await published(db, me, contentLike({ route }));
-    expect(await narrowRecord(db, me, id, ['route', 'artifacts'], NOW + 5)).toStrictEqual({ narrowed: { revision: 2 } });
+    expect(await narrowRecord(env, db, me, id, ['route', 'artifacts'], NOW + 5)).toStrictEqual({ narrowed: { revision: 2 } });
     const now = await contentNow(id);
     expect([now?.route, now?.team?.[0]?.artifacts, now?.team?.[0]?.level, now?.team?.[0]?.constellation, now?.timing.kind]).toStrictEqual([null, null, null, 0, 'splits']);
     expect(await db.prepare(`SELECT narrowed_at, changed_at, route_version FROM records`).first()).toStrictEqual({ narrowed_at: NOW + 5, changed_at: NOW + 5, route_version: null });
-    await unchanged(() => narrowRecord(db, me, id, ['route', 'artifacts'], NOW + 9), { narrowed: { revision: 2 } });
-    expect(await narrowRecord(db, me, id, RECORD_PARTS, NOW + 9)).toStrictEqual({ narrowed: { revision: 3 } });
+    await unchanged(() => narrowRecord(env, db, me, id, ['route', 'artifacts'], NOW + 9), { narrowed: { revision: 2 } });
+    expect(await narrowRecord(env, db, me, id, RECORD_PARTS, NOW + 9)).toStrictEqual({ narrowed: { revision: 3 } });
     expect(await contentNow(id)).toStrictEqual(bareLike({ team: now?.team }).content);
   });
 
   test('隠された・取り下げた記録も、狭められる。ほかの人の記録・無い番号は gone（待っている直す申請も、変わらない）', async () => {
     const id = await published(db, me);
     await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion: '9.9' }), NOW);
-    await unchanged(() => narrowRecord(db, other, id, ['splits'], NOW), { refused: 'gone' });
-    await unchanged(() => narrowRecord(db, me, '000000000000', ['splits'], NOW), { refused: 'gone' });
+    await unchanged(() => narrowRecord(env, db, other, id, ['splits'], NOW), { refused: 'gone' });
+    await unchanged(() => narrowRecord(env, db, me, '000000000000', ['splits'], NOW), { refused: 'gone' });
     await db.prepare(`UPDATE records SET hidden_at = 1, dropped_at = 1, due_at = 2`).run();
-    expect(await narrowRecord(db, me, id, ['splits'], NOW)).toStrictEqual({ narrowed: { revision: 2 } });
+    expect(await narrowRecord(env, db, me, id, ['splits'], NOW)).toStrictEqual({ narrowed: { revision: 2 } });
   });
 });
 
@@ -180,30 +180,30 @@ describe('取り下げる・戻す', () => {
     const before = await everything(db);
     const dropped = { dropped: { at: NOW, dueAt: NOW + 7 * DAY_MS } };
     expect(DROP_WAIT_MS).toBe(7 * DAY_MS);
-    expect(await dropRecord(db, me, id, NOW)).toStrictEqual(dropped);
-    await unchanged(() => dropRecord(db, me, id, NOW + 1), dropped);
+    expect(await dropRecord(env, db, me, id, NOW)).toStrictEqual(dropped);
+    await unchanged(() => dropRecord(env, db, me, id, NOW + 1), dropped);
     expect((await readOwn(db, me, id))?.record?.dropped).toStrictEqual({ ...dropped.dropped, erasing: false });
-    expect(await returnRecord(db, me, id)).toBe(true);
+    expect(await returnRecord(env, db, me, id, NOW)).toBe(true);
     expect(await everything(db)).toBe(before);
-    await unchanged(() => returnRecord(db, me, id), false);
+    await unchanged(() => returnRecord(env, db, me, id, NOW), false);
   });
 
   test('消す時刻を過ぎていても、消し始めるまでは、戻せる。消し始めたら、戻せない', async () => {
     const id = await published(db, me);
-    await dropRecord(db, me, id, NOW - 30 * DAY_MS);
-    expect(await returnRecord(db, me, id)).toBe(true);
-    await dropRecord(db, me, id, NOW);
+    await dropRecord(env, db, me, id, NOW - 30 * DAY_MS);
+    expect(await returnRecord(env, db, me, id, NOW)).toBe(true);
+    await dropRecord(env, db, me, id, NOW);
     await db.prepare(`UPDATE records SET erasing_at = 1`).run();
-    await unchanged(() => returnRecord(db, me, id), false);
+    await unchanged(() => returnRecord(env, db, me, id, NOW), false);
     expect((await readOwn(db, me, id))?.record?.dropped?.erasing).toBe(true);
   });
 
   test('ほかの人の記録・無い番号は、gone・false', async () => {
     const id = await published(db, me);
-    await unchanged(() => dropRecord(db, other, id, NOW), { refused: 'gone' });
-    await unchanged(() => dropRecord(db, me, '000000000000', NOW), { refused: 'gone' });
-    await dropRecord(db, me, id, NOW);
-    await unchanged(() => returnRecord(db, other, id), false);
+    await unchanged(() => dropRecord(env, db, other, id, NOW), { refused: 'gone' });
+    await unchanged(() => dropRecord(env, db, me, '000000000000', NOW), { refused: 'gone' });
+    await dropRecord(env, db, me, id, NOW);
+    await unchanged(() => returnRecord(env, db, other, id, NOW), false);
   });
 
   test('席 0 でない人は、出した人ではない（足す・狭める・取り下げる・戻す・直す申請の、どれも）。一覧にも、同じ動画の数えにも、入らない', async () => {
@@ -211,20 +211,20 @@ describe('取り下げる・戻す', () => {
     await db.prepare(`INSERT INTO record_runners SELECT ?, 1, id FROM runners WHERE account_id = 'acc-2'`).bind(id).run();
     const gone = { refused: 'gone' };
     await unchanged(() => addParts(db, other, { id, revision: 1 }, contentLike(), NOW), gone);
-    await unchanged(() => narrowRecord(db, other, id, ['tsurumi'], NOW), gone);
-    await unchanged(() => dropRecord(db, other, id, NOW), gone);
+    await unchanged(() => narrowRecord(env, db, other, id, ['tsurumi'], NOW), gone);
+    await unchanged(() => dropRecord(env, db, other, id, NOW), gone);
     await unchanged(() => sendFix(db, other, freshKey(), { id, revision: 1 }, bareLike({ gameVersion: '9.9' }), NOW), gone);
     await unchanged(() => readOwn(db, other, id), null);
     expect((await listOwn(db, other)).records).toStrictEqual([]);
     expect(await sendRecord(db, other, freshKey(), bareLike(), NOW)).toHaveProperty('sent');
-    await dropRecord(db, me, id, NOW);
-    await unchanged(() => returnRecord(db, other, id), false);
+    await dropRecord(env, db, me, id, NOW);
+    await unchanged(() => returnRecord(env, db, other, id, NOW), false);
   });
 
   test('取り下げた記録の直す申請を承認しても、取り下げたまま', async () => {
     const id = await published(db, me);
     await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion: '9.9' }), NOW);
-    await dropRecord(db, me, id, NOW);
+    await dropRecord(env, db, me, id, NOW);
     expect(await approve(db, id, 1)).toBe(true);
     const record = (await readOwn(db, me, id))?.record;
     expect([record?.content.gameVersion, record?.dropped?.at]).toStrictEqual(['9.9', NOW]);

@@ -19,6 +19,8 @@ export type SharedCopy = {
   readonly version: number;
   readonly tables: readonly TableRows[];
 };
+/** その名前の表の、行の全部（表が無ければ、空）。 */
+export const rowsIn = (copy: SharedCopy, name: string): TableRows['rows'] => copy.tables.find((table) => table.name === name)?.rows ?? [];
 
 /** 写しの目次の、表1つ分。`parts` は、小分けの数。`sha256` は、表の版・表の名前・小分けをつないだ字の並びを、合わせたもの（`sealOf`）。 */
 export type PackedTable = { readonly name: string; readonly rows: number; readonly parts: number; readonly sha256: string };
@@ -75,6 +77,10 @@ export function misfitOf({ version, tables }: SharedCopy): string[] {
     })
     .map(([name]) => name);
 }
+
+/** 1つの文に渡す、行の並び（JSON）の大きさの上限（UTF-8 のバイト）。D1 の、1つの値の上限（文書では 2,000,000）より、小さくする。 */
+export const CHUNK_BYTES = 1_500_000;
+export const bytesOf = (text: string): number => new TextEncoder().encode(text).length;
 
 /** 字の並びにして、もとに戻せる値か（文字・決まった数・NULL。大きすぎる整数は、D1 から読んだ時点で、ずれている）。 */
 const holds = (value: unknown): boolean => value === null || typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value)));
