@@ -77,6 +77,8 @@ const contentOf = async (id: string) => (await shownRecord(db, id))?.content ?? 
 const requests = async (account: Insider) => (await listOwn(db, account)).requests.map(({ id }) => id).sort();
 const requested = async (account: Insider, id: string) => (await readOwn(db, account, id))?.request ?? null;
 const rows = async (sql: string) => (await db.prepare(sql).all()).results;
+/** 見たあと、書く前に、`work` が入る、共有のデータ。 */
+const racing = (work: () => Promise<unknown>): SharedDb => ({ prepare: (sql) => db.prepare(sql), batch: async (statements) => { await work(); return db.batch(statements); } });
 /** 管理者が、隠す・直しを承認する（まだ無い口の、代わり）。 */
 async function hide(id: string, at: number): Promise<void> {
   await mustNote(env, [cut('record-hide', id, at)]);
@@ -494,8 +496,6 @@ describe('切ったものの記録に、入れる（操作の側）', () => {
 
   test('取り下げる途中で、同じ人が、ほかの画面から戻しても：行が、取り下げたままなら、記録も、取り下げたほう', async () => {
     const id = await published(db, me);
-    /** 見たあと、書く前に、`work` が入る。 */
-    const racing = (work: () => Promise<unknown>): SharedDb => ({ prepare: (sql) => db.prepare(sql), batch: async (statements) => { await work(); return db.batch(statements); } });
     // 取り下げてあるのを見たあとに、戻った（記録には、まだ何も入れていない）。
     await dropRecord(env, db, me, id, NOW);
     expect(await dropRecord(env, racing(() => returnRecord(env, db, me, id, NOW + 9)), me, id, NOW + 5)).toMatchObject({ dropped: { at: NOW + 10 } });
@@ -510,6 +510,29 @@ describe('切ったものの記録に、入れる（操作の側）', () => {
     expect(await listCuts(env)).toStrictEqual([cut('record-drop', id, NOW + 22)]);
     expect(changedIn((await reapplyCuts(HALTED, BY, false, BACK)) as Applied)).toStrictEqual({});
     expect(await shownRecord(db, id)).toBeNull();
+  });
+
+  test.each([[6, 18], [18, 6]])('同じ取り下げが、同時に2つ来ても（先に効くのが %i、あとが %i）：行の時刻は、記録の新しいほうに、そろう（消す時刻は、延びない）。そのあと戻せば、当て直しても、戻ったまま', async (first, second) => {
+    const id = await published(db, me);
+    const twice = racing(() => dropRecord(env, db, me, id, NOW + first));
+    expect(await dropRecord(env, twice, me, id, NOW + second)).toStrictEqual({ dropped: { at: NOW + 18, dueAt: NOW + first + DROP_WAIT_MS } });
+    expect(await listCuts(env)).toStrictEqual([cut('record-drop', id, NOW + 18)]);
+    expect(await returnRecord(env, db, me, id, NOW + 10)).toBe(true);
+    expect(await listCuts(env)).toStrictEqual([cut('record-return', id, NOW + 19)]);
+    expect(changedIn((await reapplyCuts(HALTED, BY, false, BACK)) as Applied)).toStrictEqual({});
+    expect(await shownRecord(db, id)).not.toBeNull();
+  });
+
+  test.each([[5, 9], [9, 5]])('同じ狭める操作が、同時に2つ来ても（先に効くのが %i、あとが %i）：行の時刻は、記録の新しいほうに、そろう。当て直しても、選んでいない部分は、外れない', async (first, second) => {
+    const id = await published(db, me);
+    const twice = racing(() => narrowRecord(env, db, me, id, ['splits'], NOW + first));
+    expect(await narrowRecord(env, twice, me, id, ['splits'], NOW + second)).toStrictEqual({ narrowed: { revision: 2 } });
+    expect(await rows(`SELECT narrowed_at, revision, changed_at FROM records`)).toStrictEqual([{ narrowed_at: NOW + 9, revision: 2, changed_at: NOW + first }]);
+    expect(await listCuts(env)).toStrictEqual([cut('record-narrow', id, NOW + 9)]);
+    const before = await contentOf(id);
+    expect(changedIn((await reapplyCuts(HALTED, BY, false, BACK)) as Applied)).toStrictEqual({});
+    expect(await contentOf(id)).toStrictEqual(before);
+    expect(before?.description).not.toBeNull();
   });
 
   test('順：引っ込めるのは、記録が先。戻すのは、記録が後。記録に書けなくても、操作は効き、時刻で動く処理が、入れ直す（取り下げ・戻した・狭めた・隠した）', async () => {

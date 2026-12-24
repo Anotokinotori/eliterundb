@@ -8,7 +8,8 @@
 // - 切ったもの・消したものの記録（recovery/cuts.ts。DK-0133）にも、入れる：取り下げる・狭めるは、自分の記録で、することがあると見てから、
 //   書き換える前に。戻すのは、戻したあとに。書けなくても、操作は、進める。
 // - 1つの記録の、取り下げた時刻・戻した時刻は、行った順に、必ず大きくなる（時計が戻っても・同時に来ても。文の中で決める）。
-//   狭めた時刻も、前に狭めた時刻より大きく、掲載した時刻より前にしない。記録と行の、新しさを、時刻で比べるため。
+//   狭めた時刻も、前に狭めた時刻より大きく、掲載した時刻より前にしない。記録と行の、新しさを、時刻で比べるため。同じ操作が、同時に2つ来て、
+//   あとのほうに、することが残っていなくても、記録に入れた時刻までは、行の時刻を進める（中身・`revision`・消す時刻は、変えない）。
 import { DAY_MS, type EpochMs, recordChange, type RecordPart, runDateOf } from '@eliterundb/domain';
 import { rowsOf } from '../admin/log.ts';
 import type { Insider } from '../login/admit.ts';
@@ -62,6 +63,8 @@ export async function addParts(db: SharedDb, account: Insider, record: { readonl
   return added === undefined ? CHANGED : { added: { revision: added.revision } };
 }
 
+const NARROWED_AT = `UPDATE records SET narrowed_at = ?3 WHERE id = ?1 AND COALESCE(narrowed_at, 0) < ?3 AND ${mine('records.id', '?2')}`;
+
 /** 出す範囲を、狭める（選んだ部分を、引っ込める）。もう出していない部分は、そのまま。返すのは、狭めたあとの `revision`。 */
 export async function narrowRecord(env: CutBindings | undefined, db: SharedDb, account: Account, id: string, parts: readonly RecordPart[], now: number): Promise<{ readonly narrowed: { readonly revision: number } } | Refused> {
   const self = selfOf(account);
@@ -70,7 +73,8 @@ export async function narrowRecord(env: CutBindings | undefined, db: SharedDb, a
   if (before === null) return GONE;
   const at = Math.max(now, (before.narrowed_at ?? 0) + 1, before.published_at);
   // 引っ込めるものが無ければ、記録に入れない：当て直すと、あとから足した分まで、外れる。
-  if (before.some !== 0) await noteCut(env, { kind: 'record-narrow', id, at, until: null });
+  const noted = before.some !== 0;
+  if (noted) await noteCut(env, { kind: 'record-narrow', id, at, until: null });
   const route = parts.includes('route') ? 'NULL' : 'route';
   const bytes = ['core', request.extras, request.description, 'link', route].map((text) => `COALESCE(LENGTH(CAST(${text} AS BLOB)), 0)`).join(' + ');
   // 隠れている記録では、中身の変わった時刻を、進めない：直す前の中身のまま隠れている記録（recovery/records.ts）が、直したあとの中身に見える。
@@ -78,6 +82,7 @@ export async function narrowRecord(env: CutBindings | undefined, db: SharedDb, a
     db.prepare(`UPDATE record_requests SET extras = ${request.extras}, description = ${request.description}, route_version = ${request.routeVersion}, route = ${route}, bytes = ${bytes}, revision = revision + 1 WHERE fixes = ?1 AND account_id = ?2 AND (${request.some} OR EXISTS (SELECT 1 FROM records AS r WHERE r.id = ?1 AND ${seen.some}))`).bind(id, self),
     db.prepare(`UPDATE records SET extras = ${record.extras}, description = ${record.description}, route_version = ${record.routeVersion}, revision = revision + 1, changed_at = CASE WHEN records.hidden_at IS NULL THEN ?3 ELSE records.changed_at END, narrowed_at = MAX(COALESCE(records.narrowed_at, 0), ?4) WHERE id = ?1 AND ${mine('records.id', '?2')} AND ${record.some}`).bind(id, self, now, at),
     db.prepare(`SELECT r.revision FROM records AS r WHERE r.id = ?1 AND ${mine('r.id', '?2')}`).bind(id, self),
+    ...(noted ? [db.prepare(NARROWED_AT).bind(id, self, at)] : []),
   ]);
   const [row] = rowsOf<{ revision: number }>(after);
   return row === undefined ? GONE : { narrowed: { revision: row.revision } };
@@ -86,7 +91,8 @@ export async function narrowRecord(env: CutBindings | undefined, db: SharedDb, a
 /** 取り下げた時刻と、消す時刻。 */
 export type Dropped = { readonly at: number; readonly dueAt: number };
 
-const DROP = `UPDATE records SET dropped_at = MAX(?3, COALESCE(returned_at, 0) + 1), due_at = ?4 WHERE id = ?1 AND dropped_at IS NULL AND ${mine('records.id', '?2')} RETURNING dropped_at`;
+// もう取り下げてあれば、記録に入れた時刻（`?5`。入れていなければ、NULL）のほうが新しいときだけ、取り下げた時刻を、そこまで進める。
+const DROP = `UPDATE records SET dropped_at = MAX(?3, COALESCE(returned_at, 0) + 1), due_at = COALESCE(due_at, ?4) WHERE id = ?1 AND (dropped_at IS NULL OR dropped_at < ?5) AND ${mine('records.id', '?2')} RETURNING dropped_at`;
 const DROPPED = `SELECT r.dropped_at, r.due_at, r.returned_at FROM records AS r WHERE r.id = ?1 AND ${mine('r.id', '?2')}`;
 type DroppedRow = { readonly dropped_at: number | null; readonly due_at: number | null; readonly returned_at: number | null };
 
@@ -97,7 +103,7 @@ export async function dropRecord(env: CutBindings | undefined, db: SharedDb, acc
   if (before === null) return GONE;
   const noted = before.dropped_at === null ? Math.max(now, (before.returned_at ?? 0) + 1) : null;
   if (noted !== null) await noteCut(env, { kind: 'record-drop', id, at: noted, until: null });
-  const [dropped, seen] = await db.batch([db.prepare(DROP).bind(id, self, now, now + DROP_WAIT_MS), db.prepare(DROPPED).bind(id, self)]);
+  const [dropped, seen] = await db.batch([db.prepare(DROP).bind(id, self, now, now + DROP_WAIT_MS, noted), db.prepare(DROPPED).bind(id, self)]);
   // 見てから書くまでに、戻していた：入れた記録が、無いか、戻した記録より古い。
   const [changed] = rowsOf<{ dropped_at: number }>(dropped);
   if (changed !== undefined && changed.dropped_at !== noted) await noteCut(env, { kind: 'record-drop', id, at: changed.dropped_at, until: null });
