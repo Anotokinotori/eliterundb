@@ -46,18 +46,23 @@ export type ListedRecord = {
  * 一覧の、1回の答え。
  * - `records`：掲載の新しい順。
  * - `costs`：金数の表。1回めの答えにだけ付く（続きの答えでは null）。
+ * - `after`：この答えを聞いたときの、続きの値。1回めなら null。前の答えの `next` と、同じはず。
  * - `next`：続きを聞くときに渡す値。もう無ければ null。
  */
-export type RecordListPage = { readonly records: readonly ListedRecord[]; readonly costs: CostTable | null; readonly next: string | null };
+export type RecordListPage = { readonly records: readonly ListedRecord[]; readonly costs: CostTable | null; readonly after: string | null; readonly next: string | null };
 
 declare const WHOLE: unique symbol;
 /** 全部のページをそろえた一覧。 */
 export type RecordList = { readonly records: readonly ListedRecord[]; readonly costs: CostTable; readonly [WHOLE]: true };
 
-/** 受け取ったページ（聞いた順）を、1つの一覧にする。はじめのページが無い・まだ続きがある・途中で終わっているなら、null。 */
+/**
+ * 受け取ったページ（聞いた順）を、1つの一覧にする。どのページも、前のページの続きでなければ（抜け・重なり・入れ替わり・違う一覧の混ざり）、
+ * また、はじめと終わりがそろっていなければ、null。
+ */
 export function recordListOf(pages: readonly RecordListPage[]): RecordList | null {
   const costs = pages[0]?.costs ?? null;
-  if (costs === null || !pages.every((page, at) => (page.next === null) === (at === pages.length - 1))) return null;
+  const follows = pages.every((page, at) => (at === 0 ? page.after === null : page.after !== null && page.after === pages[at - 1]?.next));
+  if (costs === null || !follows || pages.at(-1)?.next !== null) return null;
   return { records: pages.flatMap((page) => page.records), costs } as unknown as RecordList;
 }
 

@@ -23,8 +23,13 @@ export type PublicReply<T extends object, R extends PublicRefusal> = { readonly 
 /** 要求のうち、`read` に渡す分。`held` は、`If-None-Match`。 */
 export type PublicAsk = { readonly query: Record<string, string>; readonly commit: string | null; readonly held: string | null };
 
+/** 出してよい `ETag` の形（shown-mark.ts の `tagOf` が作る、要約だけ）。 */
+const TAG = /^W\/"[0-9a-f]{32}"$/;
 /** 端末に置いてよいが、使う前に、毎回、聞き直させる（`ETag` を付けた答えだけ。ほかは、headers.ts の既定で、置かせない）。 */
-const tagged = (tag: string) => ({ ETag: tag, 'Cache-Control': 'private, no-cache' });
+function tagged(tag: string) {
+  if (!TAG.test(tag)) throw new Error('the tag is not public');
+  return { ETag: tag, 'Cache-Control': 'private, no-cache' };
+}
 
 const MADE = new WeakSet<object>();
 /** `showing` が作った、道の中身か。 */

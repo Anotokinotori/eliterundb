@@ -57,7 +57,10 @@ export const summaryOf = (row: SummaryRow): RecordSummary => ({ ...(JSON.parse(r
 
 /** いつも出すものの、欄の名前（`RecordCore` の全部。足りなければ、型の確かめが止める）。 */
 const CORE_FIELDS = Object.keys({ rules: true, gameVersion: true, date: true, totalMs: true, video: true, team: true } satisfies Record<keyof RecordCore, true>);
-/** 一覧に出す形（`RecordSummary`）の JSON を、文の中で作る式。欄は、1つずつ、名前で選ぶ（置いてある字を、丸ごとは出さない）。 */
+/**
+ * 一覧に出す形（`RecordSummary`）の JSON を、文の中で作る式。いちばん上の欄は、1つずつ、名前で選ぶ（置いてある字を、丸ごとは出さない）。
+ * その中（`rules`・`video`・`team`）は、置いてあるまま出る：中に欄を足すと、一覧にも出る。
+ */
 export function summaryJson(row: string): string {
   const shown = RECORD_PARTS.map((part) => `'${part}', json(iif(${shows(row, part)}, 'true', 'false'))`);
   return `json_object(${CORE_FIELDS.map((field) => `'${field}', ${row}.core -> '$.${field}'`).join(', ')}, 'shows', json_object(${shown.join(', ')}))`;

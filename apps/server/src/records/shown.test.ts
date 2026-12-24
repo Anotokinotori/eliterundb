@@ -1,4 +1,4 @@
-import { type CharacterKey, costsOf, type RecordListPage, recordSummary, splitContent, type WeaponKey } from '@eliterundb/domain';
+import { type CharacterKey, costsOf, recordListOf, type RecordListPage, recordSummary, splitContent, type WeaponKey } from '@eliterundb/domain';
 import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';
 import { env } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
@@ -44,6 +44,14 @@ test('掲載した記録・その走者・使っているルートの版が、�
   expect(person).toStrictEqual({ ...runner, records: [{ id, summary: recordSummary(splitContent(what.content)), publishedAt: NOW }] });
   expect(shownVersion).toStrictEqual({ ...route, runner });
   expect(JSON.stringify([record, person, shownVersion])).not.toMatch(/acc-secret|777/);
+});
+
+test('1件の全部（記録・走者・ルート）は、1つの取引で読む', async () => {
+  const id = await published(db, me, contentLike({ route }));
+  const [asked, together]: [string[], number[]] = [[], []];
+  const seenBy: SharedDb = { prepare: (sql) => (asked.push(sql), db.prepare(sql)), batch: (statements) => (together.push(statements.length), db.batch(statements)) };
+  expect(await shownRecord(seenBy, id)).toStrictEqual(await shownRecord(db, id));
+  expect([asked.length, together]).toStrictEqual([3, [3]]);
 });
 
 describe('見せない', () => {
@@ -192,11 +200,14 @@ describe('一覧（DK-0143）', () => {
       expect(pages.map((page) => page.records.length), String(size)).toStrictEqual(Array.from({ length: Math.ceil(7 / size) }, (_, at) => Math.min(size, 7 - at * size)));
       expect(pages.map((page) => page.costs !== null), String(size)).toStrictEqual(pages.map((_, at) => at === 0));
       expect(pages[0]?.costs, String(size)).toStrictEqual(whole?.costs);
+      // そろえると、1つの一覧になる。どれか1つでも欠けていれば、ならない。
+      expect(recordListOf(pages)?.records, String(size)).toStrictEqual(whole?.records);
+      for (const [at] of pages.entries()) expect(recordListOf(pages.filter((_, n) => n !== at)), `${size} ${at}`).toBeNull();
     }
   });
 
   test('記録が1つも無ければ、空の並びと、金数の表', async () => {
-    expect(await listed()).toStrictEqual([{ records: [], costs: expect.anything(), next: null }]);
+    expect(await listed()).toStrictEqual([{ records: [], costs: expect.anything(), after: null, next: null }]);
   });
 
   test('走者は、席の順。退会の予約をした人は、出ない', async () => {
@@ -261,12 +272,15 @@ describe('一覧（DK-0143）', () => {
     expect((await listed())[0]?.records[0]).toMatchObject({ loadExcludedMs: null, summary: { shows: { loadExcluded: false, splits: true } } });
   });
 
-  test('いつも出すものの置き場所に、知らない欄が混ざっていても、一覧には出ない', async () => {
+  test('いつも出すものの置き場所の、いちばん上の段に、知らない欄が混ざっていても、一覧には出ない', async () => {
     await published(db, me);
     await db.prepare(`UPDATE records SET core = json_set(core, '$.himitsu', 'himitsu')`).run();
     expect(publicBody((await shownPage(db, null, 10)).page)).not.toContain('himitsu');
   });
 });
+
+/** 中の値のうち、書き換えられるもの（道の名前）。 */
+const loose = (value: unknown, at = ''): string[] => (typeof value !== 'object' || value === null ? [] : [...(Object.isFrozen(value) ? [] : [at]), ...Object.entries(value).flatMap(([key, one]) => loose(one, `${at}.${key}`))]);
 
 test('答えに出せるのは、ここで読んだ値、そのものだけ（写した値・型を名乗らせた値は、投げる）', async () => {
   const id = await published(db, me, contentLike({ route }));
@@ -280,9 +294,10 @@ test('答えに出せるのは、ここで読んだ値、そのものだけ（�
       expect(() => publicAnswer(fake as Shown<object>)).toThrow('not read as public');
       expect(() => publicBody(fake as Shown<object>)).toThrow('not read as public');
     }
-    // 読んだあとに、欄を足す・替えることは、できない。
+    // 読んだあとに、欄を足す・替えることは、できない。中の値も。
     expect(() => Object.assign(value, { note: 'x' })).toThrow(TypeError);
     expect(() => Object.assign(value, { runner: null, runners: null, id: 'x' })).toThrow(TypeError);
+    expect(loose(value)).toStrictEqual([]);
   }
   for (const value of [null, undefined, 'x', {}]) expect(isShown(value)).toBe(false);
   // 組み立てた文字も、その物だけ（文字そのもの・空の入れ物・一覧から取り出した1件は、投げる）。

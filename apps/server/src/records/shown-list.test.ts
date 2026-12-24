@@ -97,14 +97,16 @@ describe('変わっていないとき', () => {
     expect(await ask(db, { ...ASK, commit: null, held: tag })).toMatchObject({ show: expect.anything(), tag: null });
   });
 
-  test('覚えている答えは、一覧の表を読まずに、同じ文字で返る。ほかの実行環境は、自分で読む', async () => {
+  test('覚えている答えは、一覧の表を読まずに、同じ文字・同じ ETag で返る。ほかの実行環境は、自分で読む', async () => {
     const [{ db: seen, since }, ask] = [counting(), shownList(2)];
     const first = await ask(seen, ASK);
     const next = pageOf(first).next;
     const second = await ask(seen, { ...ASK, after: next });
     since();
     for (const [after, was] of [[null, first], [next, second], [null, first]] as const) {
-      expect(pageOf(await ask(seen, { ...ASK, after }))).toStrictEqual(pageOf(was));
+      const again = await ask(seen, { ...ASK, after });
+      expect([pageOf(again), tagIn(again)]).toStrictEqual([pageOf(was), await tagOf(COMMIT, await readMark(db))]);
+      expect(pageOf(again).after).toBe(after);
       expect(since()).toStrictEqual([1, 0]);
     }
     await shownList(2)(seen, ASK);

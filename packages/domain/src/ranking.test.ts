@@ -45,7 +45,7 @@ const record = (id: string, { ms = 600_000, date = '2026-12-01', at = 1, who = [
 });
 /** 書き換えると投げる、一覧。 */
 function listOf(...records: readonly ListedRecord[]): RecordList {
-  const list = recordListOf([{ records, costs: COSTS, next: null }]);
+  const list = recordListOf([{ records, costs: COSTS, after: null, next: null }]);
   if (list === null) throw new Error('no list');
   return frozen(list);
 }
@@ -71,12 +71,29 @@ describe('金数の表', () => {
 });
 
 describe('ページをそろえる', () => {
-  const page = (id: string, next: string | null, costs: CostTable | null = null): RecordListPage => ({ records: [record(id)], costs, next });
+  const page = (id: string, after: string | null, next: string | null, costs: CostTable | null = after === null ? COSTS : null): RecordListPage => ({ records: [record(id)], costs, after, next });
+  const [a, b, c, d] = [page('a', null, 'x'), page('b', 'x', 'y'), page('c', 'y', 'z'), page('d', 'z', null)] as const;
 
-  it('はじめから最後までそろったときだけ、1つの一覧になる', () => {
-    expect(recordListOf([page('a', 'x', COSTS), page('b', 'y'), page('c', null)])?.records.map((one) => one.id)).toStrictEqual(['a', 'b', 'c']);
-    expect(recordListOf([{ records: [], costs: COSTS, next: null }])?.records).toStrictEqual([]);
-    for (const [name, pages] of Object.entries({ 無い: [], まだ続きがある: [page('a', 'x', COSTS)], はじめが無い: [page('b', null)], 終わったあとにもある: [page('a', null, COSTS), page('b', null)] })) expect(recordListOf(pages), name).toBeNull();
+  it('はじめから最後まで、続きの順にそろったときだけ、1つの一覧になる', () => {
+    expect(recordListOf([a, b, c, d])?.records.map((one) => one.id)).toStrictEqual(['a', 'b', 'c', 'd']);
+    expect(recordListOf([{ records: [], costs: COSTS, after: null, next: null }])?.records).toStrictEqual([]);
+    const whole = page('w', null, null);
+    const broken: Record<string, readonly RecordListPage[]> = {
+      無い: [],
+      まだ続きがある: [a, b, c],
+      はじめが無い: [b, c, d],
+      途中が抜けている: [a, c, d],
+      '1つ前が抜けている': [a, b, d],
+      重なっている: [a, b, b, c, d],
+      はじめが2つある: [a, a, b, c, d],
+      入れ替わっている: [a, c, b, d],
+      ほかの一覧の続き: [a, page('b', 'x2', 'y'), c, d],
+      終わったあとに続きがある: [whole, page('b', 'x', null)],
+      終わったあとに頭がある: [whole, whole],
+      はじめでない頭: [page('a', 'w', 'x', COSTS), b, c, d],
+      金数の表が無い: [page('a', null, 'x', null), b, c, d],
+    };
+    for (const [name, pages] of Object.entries(broken)) expect(recordListOf(pages), name).toBeNull();
   });
 });
 

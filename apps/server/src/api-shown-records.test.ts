@@ -68,7 +68,7 @@ describe('一覧（GET /api/records/shown）', () => {
     for (const [header, value] of Object.entries(API_HEADERS)) expect(res.headers.get(header), header).toBe(value);
     const tag = res.headers.get('etag') ?? '';
     expect([tag, res.headers.get('cache-control'), res.headers.get('content-type')]).toStrictEqual([expect.stringMatching(/^W\/"[0-9a-f]{32}"$/), 'private, no-cache', 'application/json']);
-    expect(await pageOf(res)).toStrictEqual({ records: [{ id, runners: [{ id: expect.any(String), name: { ja: 'Akiの名', romaji: 'Aki' } }], publishedAt: NOW, loadExcludedMs: 598_800, summary: recordSummary(splitContent(what.content)) }], costs: expect.any(Object), next: null });
+    expect(await pageOf(res)).toStrictEqual({ records: [{ id, runners: [{ id: expect.any(String), name: { ja: 'Akiの名', romaji: 'Aki' } }], publishedAt: NOW, loadExcludedMs: 598_800, summary: recordSummary(splitContent(what.content)) }], costs: expect.any(Object), after: null, next: null });
     const again = await get(LIST, tokens.other, { env, headers: { 'if-none-match': tag } });
     expect([again.status, await again.text(), again.headers.get('etag'), again.headers.get('cache-control')]).toStrictEqual([304, '', tag, 'private, no-cache']);
     for (const [header, value] of Object.entries(API_HEADERS)) expect(again.headers.get(header), header).toBe(value);
@@ -206,6 +206,13 @@ describe('道の作り方（DK-0143）', () => {
     for (const show of [{ ...one }, structuredClone(one), one?.content, one?.runners, {}, JSON.stringify(one)]) expect(await answer(() => Promise.resolve({ show, tag: null }))).toBe('500 thrown: the value was not read as public');
     expect(await answer(() => Promise.resolve({ refused: 'hidden' }))).toBe('500 thrown: the refusal is not public');
     expect(await answer(() => Promise.resolve({ refused: 'gone', why: 'hidden' }))).toBe('200 {"refused":"gone"}');
+    // 見出しに出る `ETag` も、決めた形（要約だけ）でなければ、落ちる。
+    const tag = `W/"${'0a'.repeat(16)}"`;
+    expect(await answer(() => Promise.resolve({ show: one, tag }))).toBe(`200 ${JSON.stringify(one)}`);
+    for (const bad of ['', id, `"${'0a'.repeat(16)}"`, `${tag} ${id}`, `W/"${'0A'.repeat(16)}"`]) {
+      expect(await answer(() => Promise.resolve({ show: one, tag: bad })), bad).toBe('500 thrown: the tag is not public');
+      expect(await answer(() => Promise.resolve({ unchanged: bad })), bad).toBe('500 thrown: the tag is not public');
+    }
   });
 
   test('型：読む所の値でないものは、渡せない。窓口には、答えの形と、断りが見える', () => {

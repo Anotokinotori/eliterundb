@@ -25,8 +25,15 @@ declare const SEEN: unique symbol;
 export type Shown<T extends object> = T & { readonly [SEEN]: true };
 const MADE = new WeakSet<object>();
 function shown<T extends object>(value: T): Shown<T> {
-  MADE.add(Object.freeze(value));
+  freeze(value);
+  MADE.add(value);
   return value as Shown<T>;
+}
+/** 中の値まで、書き換えられないようにする（書き換えようとすると、投げる）。 */
+function freeze(value: unknown): void {
+  if (typeof value !== 'object' || value === null) return;
+  Object.freeze(value);
+  for (const one of Object.values(value)) freeze(one);
 }
 /** ここが作った値、そのものか（型を名乗らせた値・写して作り直した値は、違う）。 */
 export function isShown(value: unknown): value is Shown<object> {
@@ -111,7 +118,7 @@ const START: Place = { publishedAt: Number.MAX_SAFE_INTEGER, id: '' };
 
 /**
  * 一覧の1回分（`after` の続きから、`size` 件まで）と、読んだときの印。印・記録・金数の表は、1つの取引で読む。
- * 金数の表（はじめの表に、管理者が承認した分を重ねたもの）は、はじめの1回にだけ付ける。
+ * 金数の表（はじめの表に、管理者が承認した分を重ねたもの）は、はじめの1回にだけ付ける。続きの値は、2つとも、一緒に読んだ印から作る。
  */
 export async function shownPage(db: SharedDb, after: Place | null, size: number): Promise<{ readonly mark: string | null; readonly page: ShownText<RecordListPage> }> {
   const from = after ?? START;
@@ -120,7 +127,8 @@ export async function shownPage(db: SharedDb, after: Place | null, size: number)
   const found = rowsOf<{ id: string; published_at: number; record: string }>(listed);
   const rows = found.slice(0, size);
   const last = rows.at(-1);
+  const asked = after === null ? null : await nextOf(mark, after);
   const next = last === undefined || found.length === rows.length ? null : await nextOf(mark, { publishedAt: last.published_at, id: last.id });
   const costs = after === null ? costTableOf(catalogOf(CATALOG_BASE, rowsOf<{ entry: string }>(approved).flatMap(({ entry }) => entryOf(entry) ?? []))) : null;
-  return { mark, page: shownText(`{"records":[${rows.map((row) => row.record).join(',')}],"costs":${JSON.stringify(costs)},"next":${JSON.stringify(next)}}`) };
+  return { mark, page: shownText(`{"records":[${rows.map((row) => row.record).join(',')}],"costs":${JSON.stringify(costs)},"after":${JSON.stringify(asked)},"next":${JSON.stringify(next)}}`) };
 }
