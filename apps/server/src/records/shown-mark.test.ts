@@ -12,7 +12,7 @@ import { dropRecord, narrowRecord, returnRecord } from './published.ts';
 import { shownPage } from './shown.ts';
 import { holds, nextOf, placeOf, readMark, tagOf } from './shown-mark.ts';
 
-// 一覧が変わっていないことの印（DK-0138）。共有のデータは、試験の実行環境の D1（手元の入れ物）。
+// 一覧が変わっていないことの印（DK-0144）。共有のデータは、試験の実行環境の D1（手元の入れ物）。
 
 const db: SharedDb = env.DB;
 let me: Insider;

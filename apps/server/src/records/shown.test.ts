@@ -141,7 +141,7 @@ async function listed(size = 100) {
   return pages;
 }
 
-describe('一覧（DK-0137）', () => {
+describe('一覧（DK-0143）', () => {
   test('1件は、番号・走者・掲載した時刻・ロード除外タイム・いつも出すものと、部分ごとの、出ているか。任意の部分が無い記録・古い決まりの記録も', async () => {
     const full = contentLike({ route, team: [2, 3].map((n) => ({ ...contentLike().content.team?.[0], character: `1000000${n}` })) });
     const bare = bareLike({ video: 'video000001', gameVersion: null });

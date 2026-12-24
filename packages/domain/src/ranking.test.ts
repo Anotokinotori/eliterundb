@@ -6,7 +6,7 @@ import type { CharacterKey, WeaponKey } from './game.ts';
 import { type CostTable, costsOf, costTableOf, entrantsOf, type ListedRecord, numbered, onePerRunner, rankingOf, type RecordList, type RecordListPage, recordListOf, type SoloCategory, topOf } from './ranking.ts';
 import type { RecordCoreMember } from './recordParts.ts';
 
-// 公開の記録の、順位の計算（DK-0139）。
+// 公開の記録の、順位の計算（DK-0145）。
 
 const COSTS: CostTable = { characters: { limited5: ['L'], standard5: ['S'], other: ['O'] }, weapons: { limited5: ['l'], standard5: ['s'], other: ['o'] } };
 const OFF: RecordConditions = { enkanomiya: false, leyline: false, wl8: false, food: false, anything: false };

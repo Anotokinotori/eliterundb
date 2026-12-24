@@ -9,7 +9,7 @@ import { publicBody } from './shown.ts';
 import { HELD_PAGES, PAGE_SIZE, shownList } from './shown-list.ts';
 import { nextOf, readMark, tagOf } from './shown-mark.ts';
 
-// 一覧の答え（DK-0138）：変わっていないときの答え・覚え・続きの値。共有のデータは、試験の実行環境の D1（手元の入れ物）。
+// 一覧の答え（DK-0144）：変わっていないときの答え・覚え・続きの値。共有のデータは、試験の実行環境の D1（手元の入れ物）。
 
 const db: SharedDb = env.DB;
 const COMMIT = 'c'.repeat(40);

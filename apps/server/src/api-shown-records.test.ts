@@ -18,7 +18,7 @@ import { type RecordDetail, type Shown, shownRecord } from './records/shown.ts';
 import { isShowing, type PublicReply, showing } from './records/showing.ts';
 import { migrate, type SharedDb } from './shared/db.ts';
 
-// だれにでも見せる記録の道（DK-0137・DK-0138）を、Worker の入口（index.ts）から呼ぶ。読む所の中身は、records/ の下の試験。
+// だれにでも見せる記録の道（DK-0143・DK-0144）を、Worker の入口（index.ts）から呼ぶ。読む所の中身は、records/ の下の試験。
 // ここで見るのは、だれが通るか・答えとヘッダーの形・人と時計で変わらないこと・道の作り方。
 
 const db: SharedDb = workerEnv.DB;
@@ -177,7 +177,7 @@ describe('だれが聞いても・いつ聞いても、同じ答え', () => {
   });
 });
 
-describe('道の作り方（DK-0137）', () => {
+describe('道の作り方（DK-0143）', () => {
   /** だれにでも返す道のうち、公開する記録を返さないもの。足すときは、記録・走者・ルートを、返さないことを見てから。 */
   const OTHERS = ['/api/health', '/api/health/data', '/api/session/sign-out', '/api/catalog', '/api/pictures', '/api/pictures/icons', '/api/map/kinds', '/api/login/key', '/api/login/discord', '/api/login/discord/callback'];
 

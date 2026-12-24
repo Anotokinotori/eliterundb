@@ -141,7 +141,7 @@ export const MIGRATIONS: readonly Migration[] = [
     `CREATE INDEX record_requests_video ON record_requests (video) WHERE video IS NOT NULL`,
     `CREATE INDEX admin_log_records ON admin_log (account_id, id) WHERE subject IS NOT NULL`,
   ],
-  // 版 12：記録の一覧が、変わっていないことの印（DK-0138。使うのは、records/shown-mark.ts）と、一覧の並びの索引。
+  // 版 12：記録の一覧が、変わっていないことの印（DK-0144。使うのは、records/shown-mark.ts）と、一覧の並びの索引。
   // - shown_mark：1行だけ。`mark` は、でたらめな値。一覧の文が読む表の行が、足される・書き換わる・消えるたびに、引き金が、作り直す
   //   （つながりで消える行でも、動く。落ちた取引では、もとに戻る）。はじめの1行は、ここで入れる。
   // - 引き金が触るのは、印の表だけ。一覧の文が読む表を増やしたら、その表の引き金を足す（足りないと、試験が止まる）。

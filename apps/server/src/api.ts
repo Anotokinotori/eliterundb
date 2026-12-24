@@ -547,8 +547,8 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .post('/records/return', entry({ feature: 'own-records', who: 'signed-in' }), body(ID_BODY, RECORD_ID_BODY_BYTES), async (c) =>
     c.json({ returned: await returnRecord(c.env, await shared.open(c.env), c.var.account, c.req.valid('json').id, Date.now()) }),
   )
-  // - だれにでも見せる側（機能は `shown-records`。DK-0137）：見せる記録の一覧と、1件の全部。答えは、だれが聞いても同じ。道の中身は、
-  //   `showing` で作る（聞いた人は、渡らない）。一覧だけは、変わっていなければ、`ETag` で、そう答える（DK-0138）。
+  // - だれにでも見せる側（機能は `shown-records`。DK-0143）：見せる記録の一覧と、1件の全部。答えは、だれが聞いても同じ。道の中身は、
+  //   `showing` で作る（聞いた人は、渡らない）。一覧だけは、変わっていなければ、`ETag` で、そう答える（DK-0144）。
   .get('/records/shown', entry({ feature: 'shown-records', who: 'reader' }), showing<RecordListPage, 'changed'>(async (db, { query, commit, held }) => {
     const asked = SHOWN_QUERY.safeParse(query);
     return asked.success ? listShown(db, { after: asked.data.after ?? null, commit, held }) : null;
