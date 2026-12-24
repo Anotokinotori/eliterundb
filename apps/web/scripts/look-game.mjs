@@ -19,18 +19,23 @@ const wrongLetters = (at) =>
   });
 
 /**
- * その中の節（data-part）の字のうち、後ろの面に対して薄い物（4.5:1 に足りない。大きい字は 3:1）。と、見た字の数。面の色は、親の面を、
- * 下から重ねて出す。面が親でない字は、見られない：切替の札（面は、隣の input）・絵の上に載る字（この見本には無い）。押せない物の字は、
- * 数えない。
+ * その中の節（data-part）の字のうち、後ろの面に対して薄い物（4.5:1 に足りない。大きい字は 3:1）。と、見た字の数。欄に出ている値と、
+ * 案内の字も見る。面の色は、親の面を、下から重ねて出す。面が親でない字は、見られない：切替の札（面は、隣の input）・絵の上に載る字
+ * （この見本には無い）。押せない物の字は、数えない。
  */
 const faintTexts = (at) =>
   at.evaluate((root) => {
     const dot = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+    // 1度読んだ色は、覚えておく（字の数 × 親の数だけ読むと、Firefox で 1 回に 10 秒を超える）。
+    const known = new Map();
     const read = (color) => {
+      if (known.has(color)) return known.get(color);
       dot.clearRect(0, 0, 1, 1);
       dot.fillStyle = color;
       dot.fillRect(0, 0, 1, 1);
-      return dot.getImageData(0, 0, 1, 1).data;
+      const { data } = dot.getImageData(0, 0, 1, 1);
+      known.set(color, data);
+      return data;
     };
     const over = ([r, g, b, a], back, clear = 1) => [r, g, b].map((v, i) => back[i] + ((v - back[i]) * a * clear) / 255);
     const light = (color) => {
@@ -39,10 +44,9 @@ const faintTexts = (at) =>
     };
     const faint = [];
     let seen = 0;
-    const judge = (el, style, text) => {
+    const judge = (el, style, text, clear = 1) => {
       seen++;
       let back = [255, 255, 255];
-      let clear = 1;
       const parents = [];
       for (let up = el; up; up = up.parentElement) parents.unshift(getComputedStyle(up));
       for (const { backgroundColor, opacity, filter } of parents) {
@@ -58,7 +62,11 @@ const faintTexts = (at) =>
       const text = [...el.childNodes].flatMap((n) => (n.nodeType === 3 && n.data.trim() ? [n.data.trim()] : [])).join();
       if (text) judge(el, getComputedStyle(el), text);
       const before = getComputedStyle(el, '::before');
-      if (before.content === '"?"') judge(el, before, '?');
+      if (before.content === '"?"') judge(el, before, '?', Number(before.opacity));
+      if (!el.matches('select, input:not([type=checkbox])')) continue;
+      const hint = el.matches(':placeholder-shown') ? getComputedStyle(el, '::placeholder') : null;
+      if (hint) judge(el, hint, el.placeholder, Number(hint.opacity));
+      else judge(el, getComputedStyle(el), el.selectedOptions?.[0]?.text ?? el.value);
     }
     return { faint, seen };
   });
@@ -84,7 +92,7 @@ const brokenWords = (names) =>
     }),
   );
 
-export function gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, engine, HOME, WIDTHS }) {
+export function gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, shades, engine, HOME, WIDTHS }) {
   const GAME = `${HOME}?game`;
   const at = (page, id) => page.getByTestId(id);
   /** 札を、まわりも一緒に撮る（印の枠と、焦点の輪は、札の外に出る）。 */
@@ -181,9 +189,11 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
         await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
         await showAll(page);
         const main = page.locator('main');
-        // 薄くした人の、絵の代わりの字も、読める。
-        const { faint, seen } = await faintTexts(main);
-        same(`${called}：画面の字は、どれも、後ろの面に対して 4.5:1 以上（${seen}）`, [faint, seen > 800], [[], true]);
+        // 薄くした人の、絵の代わりの字も、読める。絵が無いときは、代わりの字（880 ほど）が出そろってから見る。
+        const least = state ? 1700 : 800;
+        let read;
+        await until(async () => (read = await faintTexts(main)).seen > least, true);
+        same(`${called}：画面の字は、どれも、後ろの面に対して 4.5:1 以上（${read.seen}）`, [read.faint, read.seen > least], [[], true]);
         if (!state) {
           whole = await places(page);
           same('絵があるときは、絵の代わりの字が出るのは、表に無い物だけ', await until(async () => (await part(page, '小さい絵').evaluate((el) => [...el.querySelectorAll('span[style*="--count"]')].filter((n) => getComputedStyle(n).display !== 'none').map((n) => n.textContent))), ['？', '？']), ['？', '？']);
@@ -200,10 +210,21 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
         same(`${called}：札・帯・並びの、場所と大きさは、絵があるときと同じ`, await places(page), whole);
         const list = at(page, 'pick-people').getByRole('listbox');
         await list.getByRole('option', { name: 'Nahida' }).click();
-        same(`${called}：名前で、選べる`, (await until(() => chosen(list), ['Nahida', 'Furina', 'Traveler（Lumine・水）'])).includes('Nahida'));
+        const picked = ['Furina', 'Nahida', 'Traveler（Lumine・水）'];
+        same(`${called}：名前で、選べる`, await until(() => chosen(list), picked), picked);
         await page.setViewportSize({ width: 1440, height: 900 });
         await showAll(page);
         same(`${called}：広い画面でも、字が枠の中に収まる`, (await wrongLetters(main)).wrong, []);
+        // 絵が無ければ、帯の右の端は、その人の色だけになる（幅の端数で、後ろの墨が、線で見えることがあった）。
+        const edges = [];
+        for (const nth of [0, 1, 2, 3]) {
+          const band = part(page, '編成の帯と顔の並び').getByRole('img').nth(nth);
+          await band.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+          const box = await band.boundingBox();
+          const [dark] = await shades(page, { x: Math.round(box.x + box.width) - 1, y: Math.round(box.y + box.height / 4), width: 1, height: Math.round(box.height / 2) });
+          edges.push(`${box.height}：${dark > 0.15 ? '色' : dark.toFixed(3)}`);
+        }
+        same(`${called}：斜めの帯の右の端に、後ろの墨が見えない`, edges, ['30：色', '44：色', '64：色', '104：色']);
         // 顔の並びは、次の丸が重なる。縮んでいない並びでは、字は、その手前に収まる。
         const under = await part(page, '編成の帯と顔の並び').evaluate((el) => [...el.querySelectorAll('[role=img][style*="--size"] > * + *')].flatMap((next) => {
           const letter = [...next.previousElementSibling.querySelectorAll('span[style*="--count"]')].find((n) => getComputedStyle(n).display !== 'none');
@@ -334,19 +355,31 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
       await element('雷').click();
       same('元素を2つで絞っても、選んである旅人は、その元素のまま並び、格子で外せる', await until(travelers, ['Traveler（Lumine・水）', 'Traveler（Aether）']), ['Traveler（Lumine・水）', 'Traveler（Aether）']);
       await element('雷').click();
+      await element('炎').click();
+      const owned = people.getByRole('button', { name: '持っているキャラから' });
+      const clear = people.getByRole('button', { name: /^絞り込みを外す/ });
+      await owned.click();
+      await element('草').click();
+      same('持っているキャラから、元素を1つで絞ると、選んである旅人も、その元素でなければ、並ばない（1人もいない）', await until(() => clear.count(), 1), 1);
+      await element('草').click();
+      await element('水').click();
+      const wet = ['Furina', 'Kokomi', 'Traveler（Lumine・水）'];
+      same('持っているキャラから、元素で絞ると、どちらにも当てはまる人だけが並ぶ', await until(() => optionNames(list), wet), wet);
+      await element('水').click();
+      await owned.click();
+      await element('炎').click();
       await until(travelers, ['Traveler（Lumine・炎）', 'Traveler（Aether・炎）']);
       await list.getByRole('option', { name: 'Traveler（Lumine・炎）' }).click();
       same('元素の違う同じ旅人を選ぶと、席で入れ替わる（2人にならない）', await until(seats, ['Furinaを外す', 'Traveler（Lumine・炎）を外す']), ['Furinaを外す', 'Traveler（Lumine・炎）を外す']);
       await element('炎').click();
       await until(async () => (await optionNames(list)).length, 128);
-      await people.getByRole('button', { name: '持っているキャラから' }).click();
+      await owned.click();
       const mine = ['Furina', 'Wriothesley', 'Kokomi', 'Raiden', 'Traveler（Lumine・水）'];
       same('持っているキャラだけになり、旅人は、持っている元素で並ぶ', await until(() => optionNames(list), mine), mine);
       await element('草').click();
-      const clear = people.getByRole('button', { name: /^絞り込みを外す/ });
       same('当てはまる人がいないと、外したときの数を出す', await until(() => clear.textContent().catch(() => ''), '絞り込みを外す（5件）'), '絞り込みを外す（5件）');
       await clear.click();
-      await people.getByRole('button', { name: '持っているキャラから' }).click();
+      await owned.click();
       const find = people.getByRole('textbox', { name: '名前で探す' });
       for (const { typed, want } of [
         { typed: 'lumine', want: ['Traveler（Lumine・炎）'] },
@@ -437,23 +470,24 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
 
         // Co-op：同じキャラが2人。
         const coop = at(page, 'team-coop');
+        const grid = coop.getByRole('listbox');
         same(`幅 ${width}：Co-op の残りの席は「分からない人」`, await coop.locator('[data-seats]').getByText('分からない人').count(), 3);
         await coop.getByRole('button', { name: '同じキャラをもう1人' }).click();
         same(`幅 ${width}：同じキャラを、2人にできる。読み上げの名前は、分かれる`, await until(() => members(coop), ['Raiden Shogun', 'Raiden Shogun（2人め）']), ['Raiden Shogun', 'Raiden Shogun（2人め）']);
-        await coop.getByRole('listbox').getByRole('option', { name: 'Raiden' }).click();
+        await grid.getByRole('option', { name: 'Raiden' }).click();
         same(`幅 ${width}：格子で外すと、1人だけ外れる`, await until(() => members(coop), ['Raiden Shogun']), ['Raiden Shogun']);
-        await coop.getByRole('listbox').getByRole('option', { name: 'Furina' }).click();
+        await grid.getByRole('option', { name: 'Furina' }).click();
         await until(async () => (await members(coop)).length, 2);
         same(`幅 ${width}：Co-op で選んだ人は、本人のキャラとは限らないので、状態を入れない`, await values(seat(coop, 'Furina')), ['?凸', 'R?', '武器を選ぶ']);
         // 旅人は、だれかだけを選んで、元素は、あとから席で決めることが多い。
         const element = () => coop.getByRole('group', { name: /^Traveler/ }).getByRole('combobox', { name: /元素$/ });
-        await coop.getByRole('listbox').getByRole('option', { name: 'Traveler（Lumine）' }).click();
+        await grid.getByRole('option', { name: 'Traveler（Lumine）' }).click();
         await until(async () => (await members(coop)).length, 3);
         await element().selectOption({ label: '水元素' });
         await seat(coop, traveler).waitFor();
         same(`幅 ${width}：Co-op の席で、旅人の元素を決めても、本人の状態は入らない`, await values(seat(coop, traveler)), ['?凸', '水元素', 'R?', '武器を選ぶ']);
         await coop.getByRole('button', { name: '持っているキャラから' }).click();
-        await until(() => coop.getByRole('option').count(), 5);
+        await until(() => grid.getByRole('option').count(), 5);
         await element().selectOption({ label: '炎元素' });
         await seat(coop, 'Traveler（Lumine・炎）').waitFor();
         await element().selectOption({ label: '水元素' });
@@ -461,13 +495,13 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
         same(`幅 ${width}：持っているキャラから選んでいる間は、旅人の元素を決めると、状態が入る`, await values(seat(coop, traveler)), ['6凸', '水元素', 'R5', 'Favonius Sword']);
         await coop.getByRole('button', { name: `${traveler}を外す` }).click();
         await until(async () => (await members(coop)).length, 2);
-        await coop.getByRole('listbox').getByRole('option', { name: 'Wriothesley' }).click();
+        await grid.getByRole('option', { name: 'Wriothesley' }).click();
         await until(async () => (await members(coop)).length, 3);
         same(`幅 ${width}：持っているキャラから選んだ人には、状態が入る`, await values(seat(coop, 'Wriothesley')), ['1凸', 'R1', 'Cashflow Supervision']);
         // 矢印で移った物が、上に留まる欄に隠れない。
         await coop.getByRole('button', { name: '持っているキャラから' }).click();
-        await until(() => coop.getByRole('option').count(), 128);
-        await coop.getByRole('option').nth(100).focus();
+        await until(() => grid.getByRole('option').count(), 128);
+        await grid.getByRole('option').nth(100).focus();
         const views = [];
         for (let i = 0; i < 5; i++) { await page.keyboard.press('ArrowUp'); views.push(await shownOf(page)); }
         same(`幅 ${width}：矢印で移った人が、留まった欄に隠れない`, views.every((seen) => seen > 0.97));

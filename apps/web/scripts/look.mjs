@@ -2284,7 +2284,7 @@ const CHECKS = {
     same(`代わりの書体の、数字の幅が、1割より多くは違わない（${off.join('・')}%）`, Math.max(...off.map(Math.abs)) <= 10);
   },
 
-  ...gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, engine: () => engine, HOME, WIDTHS }),
+  ...gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, shades, engine: () => engine, HOME, WIDTHS }),
 };
 
 async function shoot(browser) {
@@ -2338,11 +2338,12 @@ async function run(name) {
   engine = name;
   const browser = await playwright[name].launch();
   for (const [title, check] of Object.entries(CHECKS).filter(([n]) => n.includes(only))) {
-    await check(browser).catch((e) => failures.push(`${engine}：${title}：${String(e.message).split('\n')[0]}（${/look\.mjs:\d+/.exec(e.stack)?.[0] ?? '行は分からない'}）`));
+    await check(browser).catch((e) => failures.push(`${engine}：${title}：${String(e.message).split('\n')[0]}（${/look[-\w]*\.mjs:\d+/.exec(e.stack)?.[0] ?? '行は分からない'}）`));
     // 開いた画面を残すと、見本の動きが裏で回り続け、メモリも、たまっていく（WebKit で 6GB を越えた）。
     await Promise.all(browser.contexts().map((context) => context.close()));
   }
-  if (!only) await shoot(browser);
+  // 撮る所で止まっても、確かめの結果は残す（PC のメモリが足りないと、画面が開かないことがある）。
+  if (!only) await shoot(browser).catch((e) => failures.push(`${engine}：撮る：${String(e.message).split('\n')[0]}`));
   await browser.close();
 }
 

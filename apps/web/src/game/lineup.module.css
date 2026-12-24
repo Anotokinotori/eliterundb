@@ -68,7 +68,9 @@
     margin-left: 0;
     clip-path: polygon(0 0, 100% 0, calc(100% - var(--lean)) 100%, 0 100%);
   }
+  /* 幅の端数で、右の端に、後ろの墨が、線で見える。外へ 2px 出して隠す（はみ出しは、帯が切る）。 */
   .band > .one:last-child {
+    margin-right: -2px;
     clip-path: polygon(var(--lean) 0, 100% 0, 100% 100%, 0 100%);
   }
   .band.tall > .one {
