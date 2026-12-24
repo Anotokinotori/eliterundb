@@ -13,7 +13,7 @@ import { ELEMENT_NAMES, ELEMENTS, refinementMark, SAYS } from './labels.ts';
 import { fullName, personOf, shortName } from './names.ts';
 import { hasBranches, peopleOf } from './people.ts';
 import { CharacterFace } from './pictures.tsx';
-import { again, autoOwned, blank, canFill, type Members, type OwnedBuilds, ownedOf, picked, withCharacter, withConstellation, without, withOwned, withRefinement, withWeapon } from './team.ts';
+import { again, autoOwned, canFill, type Members, type OwnedBuilds, ownedOf, picked, withCharacter, withConstellation, without, withOwned, withRefinement, withWeapon } from './team.ts';
 import styles from './team-picker.module.css';
 import { WeaponSelect } from './weapon-picker.tsx';
 
@@ -67,7 +67,7 @@ export function TeamPicker({ value, onChange, mode, owned, aside, className }: T
         max={MOST}
         seats={false}
         value={value.map((build) => build.character)}
-        onChange={(keys) => onChange(picked(value, keys, (key) => ownedOf(auto, key) ?? blank(key)))}
+        onChange={(keys) => onChange(picked(value, keys, auto))}
         owned={mine}
         onlyOwned={onlyOwned}
         onOnlyOwned={setOnlyOwned}
@@ -84,7 +84,9 @@ function Seat({ build, at, team, onChange, owned, auto, double }: SeatProps) {
   useHandOff(self, '[data-seats]');
   const { character, weapon, constellation } = build;
   const entry = catalog.character(character);
-  const name = fullName(catalog, character);
+  /** 同じキャラの、何人めか。 */
+  const nth = team.slice(0, at + 1).filter((one) => one.character === character).length;
+  const name = fullName(catalog, character) + (nth > 1 ? `（${nth}${SAYS.nth}）` : '');
   const person = personOf(character);
   const people = peopleOf(catalog);
   const own = ownedOf(owned, character);
@@ -95,7 +97,7 @@ function Seat({ build, at, team, onChange, owned, auto, double }: SeatProps) {
     <div ref={self} role="group" aria-label={name} className={styles.seat}>
       <div className={styles.line}>
         <CharacterFace of={character} size={48} />
-        <span className={cx('voice-name', styles.name)}>{shortName(catalog, character)}</span>
+        <span className={cx(entry ? 'voice-name' : styles.plain, styles.name)}>{shortName(catalog, character)}</span>
         <SelectField size="s" hideLabel label={said(SAYS.constellation)} value={toText(constellation)} options={CONSTELLATIONS} onChange={(n) => onChange(withConstellation(team, at, toNumber(n)))} className={styles.number} />
         <IconButton label={name + SAYS.takeOut} icon={CloseIcon} onClick={() => onChange(without(team, at))} className={styles.out} />
       </div>

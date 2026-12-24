@@ -27,6 +27,8 @@ export const SAYS = {
   noTeam: '編成の記録なし',
   team: '編成',
   people: '人',
+  /** 同じキャラの、2人めから。 */
+  nth: '人め',
   constellation: '凸',
   level: 'Lv.',
   levelSaid: 'レベル',

@@ -13,11 +13,11 @@ import { elementHue, hue } from './tone.ts';
 
 type Keys = readonly CharacterKey[];
 type Sides = { in: Keys; out: Keys };
-/** 選び方。Picker と同じ3つを、キャラの名前（鍵）で受け渡す。 */
+/** 選び方。Picker と同じ3つを、キャラの名前（鍵）で受け渡す。含める・除くのは、探す条件なので、いつも、元素で分けない（whole）。 */
 export type CharacterChoice =
   | { pick: 'one'; value: CharacterKey | null; onChange: (key: CharacterKey | null) => void }
   | { pick: 'many'; value: Keys; onChange: (keys: Keys) => void; max?: number }
-  | { pick: 'sides'; value: Sides; onChange: (value: Sides) => void; sides: { in: string; out: string }; max?: number };
+  | { pick: 'sides'; whole: true; value: Sides; onChange: (value: Sides) => void; sides: { in: string; out: string }; max?: number };
 
 export type CharacterPickerProps = CharacterChoice & {
   label?: string;
@@ -86,8 +86,11 @@ export function CharacterPicker(props: CharacterPickerProps) {
   const groups = useMemo(() => [{ items }], [items]);
   const only = useMemo(() => {
     if (!elements.length) return undefined;
-    return whole ? (person: Person) => elements.some((element) => person.element === element || people.as(person.id, element)) : (person: Person) => elements.some((element) => person.element === element || (elements.length > 1 && person.element === null && people.as(personOf(person.id), element)));
-  }, [elements, whole, people]);
+    if (whole) return (person: Person) => elements.some((element) => person.element === element || people.as(person.id, element));
+    // 元素を2つ以上で絞ると、旅人は、そのどれにもなれる。選んである旅人は、別の元素でも、外せるように残す。
+    const open = (person: Person) => elements.length > 1 && (person.element === null || chosen.includes(person.id));
+    return (person: Person) => elements.some((element) => person.element === element || (open(person) && people.as(personOf(person.id), element)));
+  }, [elements, whole, people, chosen]);
 
   return (
     <Picker

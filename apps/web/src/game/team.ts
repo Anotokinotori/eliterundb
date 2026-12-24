@@ -36,14 +36,14 @@ export function withRefinement(team: Members, at: number, refinement: number | n
   return replaced(team, at, { ...was, weapon: { ...was.weapon, refinement }, stats: null });
 }
 /**
- * 旅人の元素を決める。凸も天賦も、元素ごとに別なので、持っている状態が無ければ、武器だけを残す。
+ * 旅人の元素を決める。凸と天賦は、元素ごとに別なので、持っている状態が無ければ、「分からない」に戻す。レベル・武器・聖遺物は、その人の物なので残す。
  * 持っている状態を入れるときも、手で替えた武器は残す。owned は、自分から入れてよい所（autoOwned）でだけ渡す。
  */
 export function withCharacter(team: Members, at: number, character: CharacterKey, owned?: OwnedBuilds): Members {
   const was = team[at];
   if (!was || was.character === character) return team;
   const own = owned?.get(character);
-  if (!own) return replaced(team, at, { ...blank(character), weapon: was.weapon });
+  if (!own) return replaced(team, at, { ...was, character, constellation: null, talents: NO_TALENTS, stats: null });
   // 凸も武器も分からない席は、だれか、だけを選んだまま。手で替えた物は無い。
   const untouched = (was.constellation === null && !was.weapon) || sameWeapon(was, ownedOf(owned, was.character));
   return replaced(team, at, untouched || sameWeapon(was, own) ? own : { ...own, weapon: was.weapon, stats: null });
@@ -52,14 +52,16 @@ export const withOwned = (team: Members, at: number, build: CharacterBuild): Mem
 export const without = (team: Members, at: number): Members => team.filter((_, i) => i !== at);
 export const again = (team: Members, character: CharacterKey): Members => [...team, blank(character)];
 
-/** 格子で選んだあとの編成。前からいる人の状態は、そのまま。同じキャラが2人いて、格子で外したら、後ろの1人だけを外す。 */
-export function picked(team: Members, keys: readonly CharacterKey[], fill: (key: CharacterKey) => CharacterBuild): Members {
+/** 格子で選んだあとの編成。前からいる人の状態は、そのまま。同じキャラが2人いて、格子で外したら、後ろの1人だけを外す。owned は、withCharacter と同じ。 */
+export function picked(team: Members, keys: readonly CharacterKey[], owned?: OwnedBuilds): Members {
+  // 元素の違う同じ旅人を選ぶと、席の並びはそのままで、1つの席の元素だけが替わる（addPerson）。席の欄で替えたのと、同じにする。
+  if (keys.map(personOf).join() === team.map((build) => personOf(build.character)).join()) return keys.reduce((now, key, at) => withCharacter(now, at, key, owned), team);
   const twice = team.findLastIndex((build, i) => !keys.includes(build.character) && team.findIndex((other) => other.character === build.character) < i);
   if (twice >= 0) return without(team, twice);
   const rest = [...team];
   return keys.map((key) => {
     const at = rest.findIndex((build) => build.character === key);
-    return at < 0 ? fill(key) : (rest.splice(at, 1)[0] ?? fill(key));
+    return (at < 0 ? undefined : rest.splice(at, 1)[0]) ?? ownedOf(owned, key) ?? blank(key);
   });
 }
 

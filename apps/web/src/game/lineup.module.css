@@ -133,7 +133,7 @@
   }
   .unknown::before {
     content: '?';
-    color: var(--color-mute);
+    color: var(--color-ink-soft);
     font-family: var(--font-figure);
     font-size: var(--text-fig-s);
     line-height: var(--leading-solid);
@@ -196,13 +196,12 @@
   .slot > * {
     outline: 2px solid var(--ground);
   }
-  /* 薄くするのは、中の絵と面だけ（縁まで薄いと、隣の丸が透ける）。 */
+  /* 薄くするのは、中の絵と面だけ（縁まで薄いと、隣の丸が透ける。絵の代わりの字は、薄いと読めない）。 */
   .off > * {
     background-color: var(--color-rule);
   }
-  .off > * > * {
-    filter: grayscale(1);
-    opacity: 0.45;
+  .off img {
+    filter: grayscale(1) opacity(0.45);
   }
   .dot {
     display: grid;

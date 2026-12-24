@@ -196,13 +196,12 @@
   .picked:focus-visible {
     outline-offset: 6px;
   }
-  /* 薄くする札は、色の面も沈める（残すと、薄くしたのに、いちばん目立つ）。 */
+  /* 薄くする札は、色の面も沈める（残すと、薄くしたのに、いちばん目立つ）。絵の代わりの字は、薄くしない（読めなくなる）。 */
   .off {
     --hue: var(--color-rule);
   }
-  .off .art > * {
-    filter: grayscale(1);
-    opacity: 0.45;
+  .off .art img {
+    filter: grayscale(1) opacity(0.45);
   }
   .corner {
     position: absolute;

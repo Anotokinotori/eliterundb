@@ -18,6 +18,51 @@ const wrongLetters = (at) =>
     return { wrong, seen };
   });
 
+/**
+ * その中の節（data-part）の字のうち、後ろの面に対して薄い物（4.5:1 に足りない。大きい字は 3:1）。と、見た字の数。面の色は、親の面を、
+ * 下から重ねて出す。面が親でない字は、見られない：切替の札（面は、隣の input）・絵の上に載る字（この見本には無い）。押せない物の字は、
+ * 数えない。
+ */
+const faintTexts = (at) =>
+  at.evaluate((root) => {
+    const dot = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+    const read = (color) => {
+      dot.clearRect(0, 0, 1, 1);
+      dot.fillStyle = color;
+      dot.fillRect(0, 0, 1, 1);
+      return dot.getImageData(0, 0, 1, 1).data;
+    };
+    const over = ([r, g, b, a], back, clear = 1) => [r, g, b].map((v, i) => back[i] + ((v - back[i]) * a * clear) / 255);
+    const light = (color) => {
+      const [r, g, b] = color.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const faint = [];
+    let seen = 0;
+    const judge = (el, style, text) => {
+      seen++;
+      let back = [255, 255, 255];
+      let clear = 1;
+      const parents = [];
+      for (let up = el; up; up = up.parentElement) parents.unshift(getComputedStyle(up));
+      for (const { backgroundColor, opacity, filter } of parents) {
+        back = over(read(backgroundColor), back);
+        clear *= Number(opacity) * Number(/opacity\(([\d.]+)\)/.exec(filter)?.[1] ?? 1);
+      }
+      const [low, high] = [light(back), light(over(read(style.color), back, clear))].sort((a, b) => a - b);
+      const size = parseFloat(style.fontSize);
+      if ((high + 0.05) / (low + 0.05) < (size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700) ? 3 : 4.5)) faint.push(`${text}：${((high + 0.05) / (low + 0.05)).toFixed(2)}`);
+    };
+    for (const el of root.querySelectorAll('[data-part] *')) {
+      if (!el.getClientRects().length || el.closest('.sr-only, :disabled, label:has([type=radio])')) continue;
+      const text = [...el.childNodes].flatMap((n) => (n.nodeType === 3 && n.data.trim() ? [n.data.trim()] : [])).join();
+      if (text) judge(el, getComputedStyle(el), text);
+      const before = getComputedStyle(el, '::before');
+      if (before.content === '"?"') judge(el, before, '?');
+    }
+    return { faint, seen };
+  });
+
 /** 名前の語のうち、途中で折れているか、入れ物からはみ出している物。 */
 const brokenWords = (names) =>
   names.evaluateAll((all) =>
@@ -136,6 +181,9 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
         await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
         await showAll(page);
         const main = page.locator('main');
+        // 薄くした人の、絵の代わりの字も、読める。
+        const { faint, seen } = await faintTexts(main);
+        same(`${called}：画面の字は、どれも、後ろの面に対して 4.5:1 以上（${seen}）`, [faint, seen > 800], [[], true]);
         if (!state) {
           whole = await places(page);
           same('絵があるときは、絵の代わりの字が出るのは、表に無い物だけ', await until(async () => (await part(page, '小さい絵').evaluate((el) => [...el.querySelectorAll('span[style*="--count"]')].filter((n) => getComputedStyle(n).display !== 'none').map((n) => n.textContent))), ['？', '？']), ['？', '？']);
@@ -283,6 +331,10 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
       await element('炎').click();
       same('元素で絞ると、旅人は、その元素の人になる', await until(travelers, ['Traveler（Lumine・炎）', 'Traveler（Aether・炎）']), ['Traveler（Lumine・炎）', 'Traveler（Aether・炎）']);
       same('絞っている間も、選んである人は、席に見えている', await seats(), ['Furina を外す', 'Traveler（Lumine・水） を外す'].map((n) => n.replace(' を', 'を')));
+      await element('雷').click();
+      same('元素を2つで絞っても、選んである旅人は、その元素のまま並び、格子で外せる', await until(travelers, ['Traveler（Lumine・水）', 'Traveler（Aether）']), ['Traveler（Lumine・水）', 'Traveler（Aether）']);
+      await element('雷').click();
+      await until(travelers, ['Traveler（Lumine・炎）', 'Traveler（Aether・炎）']);
       await list.getByRole('option', { name: 'Traveler（Lumine・炎）' }).click();
       same('元素の違う同じ旅人を選ぶと、席で入れ替わる（2人にならない）', await until(seats, ['Furinaを外す', 'Traveler（Lumine・炎）を外す']), ['Furinaを外す', 'Traveler（Lumine・炎）を外す']);
       await element('炎').click();
@@ -361,9 +413,17 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
         await box.getByRole('option').first().click();
         await box.waitFor({ state: 'detached' });
         same(`幅 ${width}：武器を替えると、精錬は「分からない」に戻る`, await until(() => values(seat(team, furina)), ['?凸', 'R?', 'Favonius Sword']), ['?凸', 'R?', 'Favonius Sword']);
-        // 旅人の元素。
-        await seat(team, traveler).getByRole('combobox', { name: /元素$/ }).selectOption({ label: '炎元素' });
-        same(`幅 ${width}：旅人の元素を替えられる`, await until(() => members(team), [furina, 'Traveler（Lumine・炎）', 'Raiden Shogun']), [furina, 'Traveler（Lumine・炎）', 'Raiden Shogun']);
+        // 旅人の元素。格子で替えても、席の欄で替えても、手で替えた精錬は残る。
+        const fire = 'Traveler（Lumine・炎）';
+        await seat(team, traveler).getByRole('combobox', { name: /精錬$/ }).selectOption({ label: 'R2' });
+        await team.getByRole('button', { name: '炎', exact: true }).click();
+        await list.getByRole('option', { name: fire }).click();
+        await seat(team, fire).waitFor();
+        same(`幅 ${width}：旅人の元素を、格子で替えられて、武器と精錬は残る`, [await members(team), await values(seat(team, fire))], [[furina, fire, 'Raiden Shogun'], ['?凸', '炎元素', 'R2', 'Favonius Sword']]);
+        await team.getByRole('button', { name: '炎', exact: true }).click();
+        await seat(team, fire).getByRole('combobox', { name: /元素$/ }).selectOption({ label: '水元素' });
+        await seat(team, traveler).waitFor();
+        same(`幅 ${width}：旅人の元素を、席の欄で替えられて、持っている状態に、手で替えた精錬が残る`, [await members(team), await values(seat(team, traveler))], [[furina, traveler, 'Raiden Shogun'], ['6凸', '水元素', 'R2', 'Favonius Sword']]);
         // 外す。
         await seat(team, 'Raiden Shogun').getByRole('button', { name: 'Raiden Shogunを外す' }).focus();
         await page.keyboard.press('Enter');
@@ -379,7 +439,7 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
         const coop = at(page, 'team-coop');
         same(`幅 ${width}：Co-op の残りの席は「分からない人」`, await coop.locator('[data-seats]').getByText('分からない人').count(), 3);
         await coop.getByRole('button', { name: '同じキャラをもう1人' }).click();
-        same(`幅 ${width}：同じキャラを、2人にできる`, await until(() => members(coop), ['Raiden Shogun', 'Raiden Shogun']), ['Raiden Shogun', 'Raiden Shogun']);
+        same(`幅 ${width}：同じキャラを、2人にできる。読み上げの名前は、分かれる`, await until(() => members(coop), ['Raiden Shogun', 'Raiden Shogun（2人め）']), ['Raiden Shogun', 'Raiden Shogun（2人め）']);
         await coop.getByRole('listbox').getByRole('option', { name: 'Raiden' }).click();
         same(`幅 ${width}：格子で外すと、1人だけ外れる`, await until(() => members(coop), ['Raiden Shogun']), ['Raiden Shogun']);
         await coop.getByRole('listbox').getByRole('option', { name: 'Furina' }).click();

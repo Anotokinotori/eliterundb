@@ -88,6 +88,7 @@ export type FacesProps = {
 /** 丸い顔を、少し重ねた並び（DK-0127）。人数の決まっていない、控えめな所で使う。 */
 export function Faces({ who, size = 32, most = 8, off, tone, className }: FacesProps) {
   const { catalog } = useGame();
+  if (!who.length) return null;
   const shown = who.length > most ? who.slice(0, most - 1) : who;
   return (
     <span role="img" aria-label={sayTeam(catalog, who, 0, off)} className={cx(styles.faces, className)} style={{ '--size': `${size}px` } as CSSProperties}>

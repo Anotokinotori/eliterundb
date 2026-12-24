@@ -40,6 +40,11 @@
     line-height: var(--leading-tight);
     overflow-wrap: anywhere;
   }
+  /* 表に無い人。名前の書体に、かなは無い。 */
+  .name.plain {
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+  }
   .number {
     flex: none;
     width: 4.75rem;
@@ -66,7 +71,7 @@
     display: grid;
     place-items: center;
     background-color: var(--color-tint);
-    color: var(--color-mute);
+    color: var(--color-ink-soft);
     font-size: var(--text-note);
     font-weight: var(--font-weight-bold);
   }

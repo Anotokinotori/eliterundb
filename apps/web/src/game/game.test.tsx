@@ -8,6 +8,7 @@ import type { SelectFieldProps } from '../ui/field.tsx';
 import { UiProvider } from '../ui/provider.tsx';
 import { CharacterPicker } from './character-picker.tsx';
 import { type Game, GameProvider } from './context.tsx';
+import { ELEMENTS } from './labels.ts';
 import { Faces, Lineup, sayTeam } from './lineup.tsx';
 import { artifactLetters, fullName, personLetters, personOf, setName, shortName, weaponLetters } from './names.ts';
 import { addPerson, armsOf, hasBranches, peopleOf } from './people.ts';
@@ -15,6 +16,7 @@ import { ArtifactPicture, CharacterFace, WeaponPicture } from './pictures.tsx';
 import { Plate, WeaponPlate } from './plate.tsx';
 import { again, blank, canFill, ownedOf, picked, sameAs, withCharacter, withConstellation, withOwned, withRefinement, withWeapon } from './team.ts';
 import { TeamPicker } from './team-picker.tsx';
+import { elementHue, toneHue } from './tone.ts';
 
 /** 描いた欄。試験の中で、選んだことにして、使う側に渡る値を見る。 */
 const fields = vi.hoisted((): Pick<SelectFieldProps<string>, 'label' | 'onChange'>[] => []);
@@ -126,11 +128,24 @@ describe('絵が無いとき・表に無いとき', () => {
   });
 });
 
+test('色の面は、元素か階級の、その色から取る', () => {
+  expect(ELEMENTS.map(elementHue)).toEqual(ELEMENTS.map((element) => `var(--color-${element})`));
+  const tiers = ['unlimited', 'high', 'middle', 'low'] as const;
+  expect(tiers.map((tier) => toneHue(tier, CATALOG, FURINA))).toEqual(tiers.map((tier) => `var(--color-tier-${tier})`));
+  expect([FURINA, LUMINE, NOBODY, null].map((key) => toneHue('element', CATALOG, key))).toEqual(['var(--color-hydro)', ...Array(3).fill('var(--color-no-element)')]);
+  expect(toneHue('plain', CATALOG, FURINA)).toBe('var(--color-wash)');
+});
+
 describe('人の札', () => {
   const build = { character: FURINA, constellation: 2, level: 90, weapon: { weapon: arm('11512'), level: 90, refinement: 1 } };
   test('読み上げは、1つの文になる', () => {
     expect(said(draw(<Plate build={build} />))).toEqual(['Furina、2凸、レベル90、Light of Foliar Incision、精錬1']);
     expect(said(draw(<Plate build={{ character: FURINA }} />))).toEqual(['Furina']);
+  });
+  test('縦長の絵が無い人の札は、大きい顔の絵を出す', () => {
+    const noTall: Game['src'] = (of, form, slot) => (form === 'tall' && of.kind === 'character' && hasBranches(of.key) ? '' : served(of, form, slot));
+    const pictures = (key: CharacterKey) => [...draw(<Plate build={{ character: key }} />, noTall).matchAll(/<img[^>]* src="([^"]*)"/g)].map((m) => m[1]);
+    expect([pictures(FURINA), pictures(LUMINE)]).toEqual([[`/character/tall/${FURINA}`], [`/character/large/${LUMINE}`]]);
   });
   test('薄くした札は、訳を伝え、凸などは出さない', () => {
     const html = draw(<Plate build={build} off="持っていない" />);
@@ -166,6 +181,9 @@ describe('編成の帯と、顔の並び', () => {
   });
   test('薄くした人には、読み上げに、訳を添える', () => {
     expect(said(draw(<Faces who={[FURINA, RAIDEN]} off={{ who: new Set([RAIDEN]), why: '持っていない' }} />))).toEqual(['Furina・Raiden Shogun（持っていない）']);
+  });
+  test('だれもいない並びは、何も出さない', () => {
+    expect(draw(<Faces who={[]} />)).not.toContain('role="img"');
   });
   test('並びきらない顔は、数で出す。読み上げには、全員を伝える', () => {
     const many = characters.slice(20, 31).map(({ key }) => key);
@@ -210,6 +228,8 @@ describe('キャラを選ぶ品', () => {
   test('探す条件では、旅人を元素で分けない', () => {
     const at = options(draw(<CharacterPicker pick="sides" whole sides={{ in: '入', out: '出' }} value={{ in: [], out: [] }} onChange={() => {}} among={new Set([HYDRO_LUMINE, PYRO_LUMINE])} />));
     expect(at).toEqual([LUMINE]);
+    // @ts-expect-error 含める・除く形では、whole を省けない（省くと、同じ旅人が、元素ごとに2人になる）。
+    draw(<CharacterPicker pick="sides" sides={{ in: '入', out: '出' }} value={{ in: [], out: [] }} onChange={() => {}} />);
   });
 });
 
@@ -221,15 +241,37 @@ describe('編成の替え方', () => {
   const owned = new Map([own, hydro].map((build) => [build.character, build]));
 
   test('格子で選ぶと、前からいる人の状態は残り、足した人だけが、新しく入る', () => {
-    const team = picked([own], [FURINA, RAIDEN], blank);
+    const team = picked([own], [FURINA, RAIDEN]);
     expect(team[0]).toBe(own);
     expect(team[1]).toEqual(blank(RAIDEN));
-    expect(picked(team, [RAIDEN], blank)).toEqual([blank(RAIDEN)]);
+    expect(picked(team, [RAIDEN])).toEqual([blank(RAIDEN)]);
+    expect(picked([blank(RAIDEN)], [RAIDEN, FURINA, LUMINE], owned)).toEqual([blank(RAIDEN), own, hydro]);
   });
   test('同じキャラが2人いて、格子で外したら、後ろの1人だけが外れる', () => {
     const twice = again([own, blank(RAIDEN)], FURINA);
-    expect(picked(twice, [RAIDEN], blank)).toEqual([own, blank(RAIDEN)]);
-    expect(picked([own, blank(RAIDEN)], [RAIDEN], blank)).toEqual([blank(RAIDEN)]);
+    expect(picked(twice, [RAIDEN])).toEqual([own, blank(RAIDEN)]);
+    expect(picked([own, blank(RAIDEN)], [RAIDEN])).toEqual([blank(RAIDEN)]);
+  });
+  test('格子で、旅人の元素を替えると、席の欄で替えたのと同じになる', () => {
+    const was: CharacterBuild = { ...blank(HYDRO_LUMINE), level: 70, constellation: 4, talents, weapon: { weapon: arm('11501'), level: 80, refinement: 3 }, stats, artifacts: [] as unknown as CharacterBuild['artifacts'] };
+    const pyro: CharacterBuild = { ...blank(PYRO_LUMINE), level: 70, constellation: 1, talents, weapon: own.weapon, stats };
+    // 持っている状態を入れてよい所で、その元素の人を持っている・持っていない・入れてはいけない所（Co-op など）。
+    const wants: [Parameters<typeof picked>[2], CharacterBuild][] = [
+      [new Map([[PYRO_LUMINE, pyro]]), { ...pyro, weapon: was.weapon, stats: null }],
+      [owned, { ...was, character: PYRO_LUMINE, constellation: null, talents: blank(LUMINE).talents, stats: null }],
+      [undefined, { ...was, character: PYRO_LUMINE, constellation: null, talents: blank(LUMINE).talents, stats: null }],
+    ];
+    for (const [mine, want] of wants) {
+      expect(picked([own, was], [FURINA, PYRO_LUMINE], mine)).toEqual([own, want]);
+      expect(withCharacter([own, was], 1, PYRO_LUMINE, mine)).toEqual([own, want]);
+    }
+  });
+  test('旅人が2人いるとき、格子で替わるのは、選んだ1人だけ', () => {
+    const [first, second] = [0, 6].map((constellation) => ({ ...blank(HYDRO_LUMINE), constellation })) as [CharacterBuild, CharacterBuild];
+    expect(picked([first, second], [PYRO_LUMINE, HYDRO_LUMINE])).toEqual([blank(PYRO_LUMINE), second]);
+    const anemo = { ...blank(person('10000007-704')), constellation: 2 };
+    expect(picked([first, anemo], [anemo.character])).toEqual([anemo]);
+    expect(picked([anemo, first], [PYRO_LUMINE, HYDRO_LUMINE])).toEqual([blank(PYRO_LUMINE), first]);
   });
   test('手で値を替えたら、取り込んだ能力値を外す。替わっていなければ、何もしない', () => {
     const team = [own];
@@ -239,15 +281,18 @@ describe('編成の替え方', () => {
   test('凸を、天賦が上がる境目（3・5）をまたいで替えたときだけ、天賦を「分からない」にする', () => {
     const after = [0, 1, 3, 5, null].map((n) => withConstellation([own], 0, n)[0]?.talents.skill);
     expect(after).toEqual([9, 9, null, null, null]);
+    const kept = ([from, to]: readonly [number, number]) => withConstellation([{ ...own, constellation: from }], 0, to)[0]?.talents.skill;
+    expect(([[3, 4], [4, 5], [5, 6], [5, 4], [3, 2]] as const).map(kept)).toEqual([9, null, 9, null, null]);
   });
   test('武器を替えたら、前の武器のレベルと精錬は、引き継がない', () => {
     expect(withWeapon([own], 0, arm('11401'))[0]?.weapon).toEqual({ weapon: '11401', level: null, refinement: null });
     expect(withWeapon([own], 0, null)[0]?.weapon).toBeNull();
     expect(withRefinement([blank(FURINA)], 0, 3)).toEqual([blank(FURINA)]);
   });
-  test('旅人の元素を替えると、持っている旅人なら、その状態になる。持っていなければ、武器だけを残す', () => {
+  test('旅人の元素を替えると、持っている旅人なら、その状態になる。持っていなければ、元素ごとに別な、凸と天賦だけを「分からない」にする', () => {
     expect(withCharacter([{ ...blank(LUMINE), constellation: 1 }], 0, HYDRO_LUMINE, owned)).toEqual([hydro]);
-    expect(withCharacter([{ ...blank(LUMINE), weapon: own.weapon, constellation: 1 }], 0, PYRO_LUMINE, owned)).toEqual([{ ...blank(PYRO_LUMINE), weapon: own.weapon }]);
+    const was: CharacterBuild = { ...own, character: LUMINE, artifacts: [] as unknown as CharacterBuild['artifacts'] };
+    expect(withCharacter([was], 0, PYRO_LUMINE, owned)).toEqual([{ ...was, character: PYRO_LUMINE, constellation: null, talents: blank(LUMINE).talents, stats: null }]);
   });
   test('旅人の元素を替えても、手で替えた武器と精錬は残り、合わなくなる能力値は外れる', () => {
     const held = (weapon: string, refinement: number) => ({ weapon: arm(weapon), level: 90, refinement });
@@ -278,6 +323,18 @@ describe('編成の替え方', () => {
       expect(turned(mode, blank(LUMINE))).toEqual([blank(HYDRO_LUMINE)]);
       expect(turned(mode, { ...blank(LUMINE), weapon: own.weapon })).toEqual([{ ...blank(HYDRO_LUMINE), weapon: own.weapon }]);
     }
+  });
+  test('同じキャラの席が2つあっても、読み上げの名前は、どれも違う', () => {
+    fields.length = 0;
+    const html = draw(<TeamPicker mode="coop" value={[own, blank(RAIDEN), blank(FURINA)]} onChange={() => {}} />);
+    const seats = [...html.matchAll(/role="group" aria-label="([^"]*)" class/g)].map((m) => m[1]).filter((name) => /^(?:Furina|Raiden)/.test(name ?? ''));
+    expect(seats).toEqual(['Furina', 'Raiden Shogun', 'Furina（2人め）']);
+    const labels = fields.map(({ label }) => label);
+    expect([labels.length, new Set(labels).size]).toEqual([6, 6]);
+  });
+  test('表に無い人の席は、名前の書体（かなが無い）を使わない', () => {
+    const html = draw(<TeamPicker mode="coop" value={[blank(NOBODY), blank(FURINA)]} onChange={() => {}} />);
+    expect([html.match(/voice-name[^>]*>Furina/g)?.length, /voice-name[^>]*>不明/.test(html)]).toEqual([1, false]);
   });
   test('元素の決まっていない旅人を選んだら、持っている旅人の状態を引く', () => {
     expect([ownedOf(owned, LUMINE), ownedOf(owned, PYRO_LUMINE), ownedOf(owned, FURINA), ownedOf(undefined, FURINA)]).toEqual([hydro, undefined, own, undefined]);

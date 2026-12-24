@@ -96,6 +96,11 @@ async function until(get, want) {
   return got;
 }
 
+/**
+ * 見本の「一覧から選ぶ」の、全部の品が並んだか（その節の無い画面では、いつも true）。一覧は、はじめに見える分だけを先に出し、残りを
+ * すぐあとに足す（節の高さが 3,000px ほど替わる）。足し終わる前に送ると、WebKit では、送った位置がずれる。
+ */
+const listed = () => [284, undefined].includes(document.querySelector('[data-part="一覧から選ぶ"]')?.querySelectorAll('[data-pick]').length);
 /** 画面を開き、中身と書体が出るまで待つ。止められた物・エラーを集める。 */
 async function open(browser, { width = 1440, height = 900, url = HOME, ...options } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, locale: 'ja-JP', ...options });
@@ -112,7 +117,10 @@ async function open(browser, { width = 1440, height = 900, url = HOME, ...option
     if (!r.url().startsWith('http://localhost:') && !r.url().startsWith('blob:')) page.troubles.push(`外への通信：${r.url()}`);
   });
   await page.goto(url);
-  if (url.startsWith(HOME)) await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
+  if (url.startsWith(HOME)) {
+    await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
+    await page.waitForFunction(listed);
+  }
   return page;
 }
 
@@ -2242,9 +2250,8 @@ const CHECKS = {
 
   async '書体が届かないとき'(browser) {
     // 切れ目の無い長い語は、どこで折れるかが書体で変わるので、数えない。表の行は、数字の書体との混ざり方の端数で、1行に 1px まで変わる。
-    // 一覧は、はじめに見える分だけを先に出し、残りをすぐあとに足す（節の高さが 3,000px ほど替わる）。見本の品の全部（284）が出てから測る。
     const parts = async (page) => {
-      await page.waitForFunction(() => document.querySelectorAll('[data-part="一覧から選ぶ"] [data-pick]').length === 284);
+      await page.waitForFunction(listed);
       return page.evaluate(() => [...document.querySelectorAll('[data-part]:not([data-part="切れ目の無い長い語"])')].map((el) => ({ high: Math.round(el.getBoundingClientRect().height), rows: el.querySelectorAll('tbody tr').length })));
     };
     // 数字の幅（英字は、2割ほど広い）。代わりの書体の幅が合っていないと、書体が届いたときに、並びが動く。
