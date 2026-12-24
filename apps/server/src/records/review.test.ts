@@ -165,7 +165,12 @@ test('1件の全部：申請だけ・記録だけ・記録と、それを直す�
   // アカウントの無い走者の記録。
   await db.prepare(`DELETE FROM record_requests`).run();
   await db.prepare(`UPDATE runners SET account_id = NULL WHERE account_id = 'acc-1'`).run();
-  expect((await one(id))?.owner).toBeNull();
+  // 自分自身は、同じ動画の、ほかの記録に入らない。
+  expect(await one(id)).toMatchObject({ owner: null, sameVideo: [] });
+  const twin = await sent(db, other);
+  expect(await one(id)).toMatchObject({ owner: null, sameVideo: [{ kind: 'request', id: twin }] });
+  await approve(db, twin, 1);
+  expect(await one(id)).toMatchObject({ owner: null, sameVideo: [{ kind: 'record', id: twin }] });
 });
 
 test('隠れている記録が、直した記録より前の中身のとき、そうと分かる。隠れていなければ、見に行かない。切ったものの記録が読めなければ、分からない（null）', async () => {

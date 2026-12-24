@@ -98,6 +98,8 @@ export const OTHERS_MAX = 20;
 const RECORD = `SELECT ${RECORD_STATE}, r.video, ${ownerOf('r.id')} AS account_id, ${contentColumns('r')} FROM records AS r WHERE r.id = ?1`;
 const REQUEST = `SELECT ${REQUEST_STATE}, q.video, q.account_id, ${contentColumns('q')}, q.route FROM record_requests AS q WHERE q.id = ?1`;
 const PERSON = `SELECT ?1 AS account_id, ${OWNER} FROM (SELECT 1) LEFT JOIN runners AS p ON p.account_id = ?1`;
+// 見ているもの自身（`?3`）は、除く：アカウントの無い走者の記録では、持ち主を見ても、除けない。
+const OTHERS = `SELECT o.kind, o.id FROM (${others('?1', '?2')}) AS o WHERE o.id <> ?3 LIMIT ${OTHERS_MAX}`;
 type Held = { readonly video: string | null; readonly account_id: string | null };
 
 /** 隠れている記録の中身が、切ったものの記録にある、直した時刻より、前のものか。前の時点に戻したあと、直す前の中身のことがある。 */
@@ -121,7 +123,7 @@ export async function readForReview(env: CutBindings | undefined, db: SharedDb, 
   const videos = [...new Set([record?.video, request?.video])].filter((video) => typeof video === 'string');
   const [people, ...found] = await db.batch([
     db.prepare(PERSON).bind(held.account_id),
-    ...videos.map((video) => db.prepare(`${others('?1', '?2')} LIMIT ${OTHERS_MAX}`).bind(video, held.account_id)),
+    ...videos.map((video) => db.prepare(OTHERS).bind(video, held.account_id, id)),
   ]);
   const [person] = rowsOf<OwnerRow>(people);
   return {

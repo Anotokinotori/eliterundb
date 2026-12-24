@@ -94,7 +94,7 @@ describe('承認できない申請（何も変わらない）', () => {
     const id = await published(db, me);
     await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion: '9.9' }), NOW);
     await db.prepare(`UPDATE record_runners SET runner_id = (SELECT id FROM runners WHERE account_id = 'acc-2')`).run();
-    await refused(id, 1);
+    await refused(id, NOW);
   });
 });
 
@@ -103,7 +103,7 @@ test('直す申請：掲載した時刻と、席と、隠した印は、変わ�
   await db.prepare(`UPDATE records SET hidden_at = 5 WHERE id = ?`).bind(id).run();
   const before = await readOwn(db, me, second);
   await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion: '9.9', route: routeLike() }), NOW + DAY_MS);
-  expect(await approve(db, id, 1, NOW + DAY_MS)).toBe(true);
+  expect(await approve(db, id, NOW + DAY_MS, NOW + DAY_MS)).toBe(true);
   expect(await db.prepare(`SELECT revision, published_at, changed_at, hidden_at, route_version FROM records WHERE id = ?`).bind(id).first()).toStrictEqual({ revision: 2, published_at: NOW, changed_at: NOW + DAY_MS, hidden_at: 5, route_version: routeLike().version.id });
   expect((await db.prepare(`SELECT COUNT(*) AS n FROM record_runners`).first<{ n: number }>())?.n).toBe(2);
   expect(await readOwn(db, me, second)).toStrictEqual(before);

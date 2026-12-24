@@ -11,7 +11,7 @@ export const RECORD_BODY_BYTES = 256_000;
 /** そのほかの、記録の道の、本文の上限（バイト）。入るのは、番号と、短い語だけ。 */
 export const RECORD_ID_BODY_BYTES = 1024;
 
-const REVISION = z.int().min(1).max(1_000_000_000);
+const REVISION = z.int().min(1);
 /** 送り直しを見分ける値。端末が、申請を作るときに、1つ作る。 */
 const KEY = z.uuidv4();
 /** 中身が使うルートの、公開する形。使っていなければ、null（欄を省いた本文は、受けない）。 */

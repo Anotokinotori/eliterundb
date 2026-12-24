@@ -11,7 +11,8 @@
 // - 足し直すもの（`recordsBefore` が、写しから選ぶ）：どれも、もう1度、管理者が承認するまで、見えない。
 //   - 走者の名前と番号（アカウントのある人だけ。もういる人の名前は、写しの値にそろえる）・公開に使ったルートと版の番号。
 //   - 申請は、戻した先にあったものを、全部消してから、入れ直す。待っている申請は、写しが、サイトを止めたあとに取ったものなら、写しの
-//     とおりに（それより古い写しには、取り消したもの・出し直す前のものが、入りうる）。写しが無ければ、空にする。
+//     とおりに（それより古い写しには、取り消したもの・出し直す前のものが、入りうる）。写しが無ければ、空にする。`revision` は、入れ直した
+//     時刻から（戻す前の申請と、見分ける）。
 //   - 戻した先より後に承認した記録は、同じ番号の、新しい申請に。取り下げた・隠した・消したものは、足さない。写しの行が、狭めた・直した
 //     記録より前の姿なら、それも足さない。
 import { DAY_MS, RECORD_PARTS } from '@eliterundb/domain';
@@ -74,7 +75,7 @@ export function recordsBefore(copy: SharedCopy, { after, last, cuts }: { readonl
   const owners = ownersIn(copy);
   const routeOf = routesIn(copy);
   const records = rowsIn(copy, 'records');
-  const asked = (row: Row, fixes: string | null, before: number | null): Asked => ({ ...row, fixes, account_id: owners.get(row['id']) ?? null, sent_key: row['id'], route: routeOf(row['route_version']), revision: 1, asked_at: row['changed_at'], before });
+  const asked = (row: Row, fixes: string | null, before: number | null): Asked => ({ ...row, fixes, account_id: owners.get(row['id']) ?? null, sent_key: row['id'], route: routeOf(row['route_version']), asked_at: row['changed_at'], before });
   // 直したあとの中身が、入っていない行（前の復元のあと、直す申請が、まだ待っている行も）。
   const isUnfixed = (row: Row): boolean => (fixes.get(row['id']) ?? 0) > Number(row['changed_at']);
   // 狭めた・直した記録より前の姿の行（止めたあとの写しなら、それが、いちばん新しい姿）。
@@ -114,19 +115,19 @@ const RETURN_RUNNERS = `INSERT INTO runners (${RUNNER.join(', ')}) SELECT ${RUNN
 export const returningRunners = (db: SharedDb, { runners }: RecordsBefore): readonly SharedStatement[] => chunksOf(runners, RUNNER).map((chunk) => db.prepare(RETURN_RUNNERS).bind(chunk));
 
 const FORGET_REQUESTS = `DELETE FROM record_requests`;
-const ASKED = ['id', 'fixes', 'account_id', 'sent_key', ...CONTENT_COLUMNS.split(', '), 'route', 'revision', 'asked_at'];
+const ASKED = ['id', 'fixes', 'account_id', 'sent_key', ...CONTENT_COLUMNS.split(', '), 'route', 'asked_at'];
 const MEASURED = `(${['core', 'extras', 'description', 'link', 'route'].map((column) => `COALESCE(LENGTH(CAST(j.value ->> ${ASKED.indexOf(column)} AS BLOB)), 0)`).join(' + ')})`;
 // 新しい記録の申請は、その番号の記録が、無いときだけ。直す申請は、その記録が、あって、（`before` があれば）中身がそれより前のときだけ。
-const RETURN_REQUESTS = `INSERT INTO record_requests (${ASKED.join(', ')}, bytes) SELECT ${ASKED.map((_column, i) => `j.value ->> ${i}`).join(', ')}, ${MEASURED} FROM json_each(?1) AS j JOIN accounts AS a ON a.id = j.value ->> 2 WHERE CASE WHEN j.value ->> 1 IS NULL THEN NOT EXISTS (SELECT 1 FROM records AS r WHERE r.id = j.value ->> 0) ELSE EXISTS (SELECT 1 FROM records AS r WHERE r.id = j.value ->> 1 AND (j.value ->> ${ASKED.length} IS NULL OR r.changed_at < j.value ->> ${ASKED.length})) END ON CONFLICT DO NOTHING RETURNING id`;
+const RETURN_REQUESTS = `INSERT INTO record_requests (${ASKED.join(', ')}, revision, bytes) SELECT ${ASKED.map((_column, i) => `j.value ->> ${i}`).join(', ')}, ?2, ${MEASURED} FROM json_each(?1) AS j JOIN accounts AS a ON a.id = j.value ->> 2 WHERE CASE WHEN j.value ->> 1 IS NULL THEN NOT EXISTS (SELECT 1 FROM records AS r WHERE r.id = j.value ->> 0) ELSE EXISTS (SELECT 1 FROM records AS r WHERE r.id = j.value ->> 1 AND (j.value ->> ${ASKED.length} IS NULL OR r.changed_at < j.value ->> ${ASKED.length})) END ON CONFLICT DO NOTHING RETURNING id`;
 const RETURN_ROUTE_IDS = `INSERT INTO public_route_ids (id, runner_id) SELECT j.value ->> 0, j.value ->> 1 FROM json_each(?1) AS j WHERE TRUE ON CONFLICT (id) DO NOTHING`;
 // 走者のいない番号は、だれのものでもない（だれも使えない）。
 const FREE_ROUTE_IDS = `UPDATE public_route_ids SET runner_id = NULL WHERE runner_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM runners AS n WHERE n.id = public_route_ids.runner_id)`;
 
 /** 切ったものの記録を当てたあとに送る文。`asked` は、足し直した申請の番号を返す文。写しが無ければ、申請を空にするだけ。 */
-export function returningRequests(db: SharedDb, before: RecordsBefore | null): { readonly first: readonly SharedStatement[]; readonly asked: readonly SharedStatement[]; readonly rest: readonly SharedStatement[] } {
+export function returningRequests(db: SharedDb, before: RecordsBefore | null, now: number): { readonly first: readonly SharedStatement[]; readonly asked: readonly SharedStatement[]; readonly rest: readonly SharedStatement[] } {
   return {
     first: [db.prepare(FORGET_REQUESTS)],
-    asked: chunksOf(before?.requests ?? [], [...ASKED, 'before']).map((chunk) => db.prepare(RETURN_REQUESTS).bind(chunk)),
+    asked: chunksOf(before?.requests ?? [], [...ASKED, 'before']).map((chunk) => db.prepare(RETURN_REQUESTS).bind(chunk, now)),
     rest: [...chunksOf(before?.routeIds ?? [], ['id', 'runner_id']).map((chunk) => db.prepare(RETURN_ROUTE_IDS).bind(chunk)), db.prepare(FREE_ROUTE_IDS)],
   };
 }

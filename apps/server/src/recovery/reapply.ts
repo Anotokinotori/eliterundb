@@ -98,7 +98,7 @@ export function reapplySteps(
   for (const kind of CUT_KINDS) steps.push(...plain([STEPS[kind]?.(db, of(kind), now)].filter((statement) => statement !== undefined), kind));
   steps.push(...plain([db.prepare(POSTPONE).bind(now + WITHDRAW_WAIT_MS), db.prepare(POSTPONE_DROPPED).bind(now + DROP_WAIT_MS)]));
   if (back !== null) {
-    const { first, asked, rest } = returningRequests(db, before?.records ?? null);
+    const { first, asked, rest } = returningRequests(db, before?.records ?? null, now);
     steps.push(...plain(first), ...plain(asked, 'requests'), ...plain(rest));
   }
   steps.push(...plain([db.prepare(SIGN_OUT_ALL), db.prepare(LOGS[how]).bind(now, by)]));

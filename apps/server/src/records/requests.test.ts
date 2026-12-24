@@ -217,10 +217,10 @@ describe('直す申請', () => {
   test('承認までは、前の中身のまま。承認すると、替わる。番号は、同じ', async () => {
     const id = await published(db, me);
     const next = contentLike({ gameVersion: '9.9' });
-    expect(await sendFix(db, me, freshKey(), { id, revision: 1 }, next, NOW)).toStrictEqual({ sent: { id, revision: 1 } });
+    expect(await sendFix(db, me, freshKey(), { id, revision: 1 }, next, NOW)).toStrictEqual({ sent: { id, revision: NOW } });
     const one = await readOwn(db, me, id);
     expect([one?.record?.content.gameVersion, one?.request?.content.gameVersion, one?.request?.fixes]).toStrictEqual(['6.2', '9.9', true]);
-    expect(await approve(db, id, 1, NOW + 7)).toBe(true);
+    expect(await approve(db, id, NOW, NOW + 7)).toBe(true);
     expect(await readOwn(db, me, id)).toStrictEqual({ record: { id, revision: 2, publishedAt: NOW, changedAt: NOW + 7, hidden: false, dropped: null, content: next.content }, request: null });
   });
 
@@ -233,7 +233,7 @@ describe('直す申請', () => {
     await unchanged(() => fix(me, 2), { refused: 'changed' });
     const key = freshKey();
     const answers = await Promise.all([fix(me, 1, key), fix(me, 1, key)]);
-    expect(answers).toStrictEqual([{ sent: { id, revision: 1 } }, { sent: { id, revision: 1 } }]);
+    expect(answers).toStrictEqual([{ sent: { id, revision: NOW } }, { sent: { id, revision: NOW } }]);
     await unchanged(() => fix(me), { refused: 'twice', other: { kind: 'request', id } });
     await decline(id);
     await unchanged(() => fix(me), { refused: 'twice', other: { kind: 'request', id } });
@@ -246,12 +246,12 @@ describe('直す申請', () => {
     const id = await published(db, me);
     const key = freshKey();
     const again = () => sendFix(db, me, key, { id, revision: 1 }, contentLike({ gameVersion: '9.9' }), NOW);
-    const answer = { sent: { id, revision: 1 } };
+    const answer = { sent: { id, revision: NOW } };
     expect(await again()).toStrictEqual(answer);
     await unchanged(again, answer);
     await narrowRecord(env, db, me, id, ['splits'], NOW);
     await unchanged(again, { refused: 'changed' });
-    expect((await readOwn(db, me, id))?.request).toMatchObject({ revision: 2, content: { gameVersion: '9.9' } });
+    expect((await readOwn(db, me, id))?.request).toMatchObject({ revision: NOW + 1, content: { gameVersion: '9.9' } });
   });
 
   test('読んでから書くまでに、記録が変わった・取り下げた・ほかの人のものになった・別の直す申請が入ったら、changed で、何も書かない', async () => {
@@ -283,7 +283,7 @@ describe('直す申請', () => {
       await unchanged(() => sendFix(db, me, freshKey(), { id, revision: 1 }, same, NOW), 'not-a-fix');
     }
     await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion: '9.9' }), NOW);
-    await unchanged(() => resend(db, me, { id, revision: 1 }, contentLike(), NOW), 'not-a-fix');
+    await unchanged(() => resend(db, me, { id, revision: NOW }, contentLike(), NOW), 'not-a-fix');
   });
 
   test('別の自分の記録と、同じ区分・同じ動画になる直しは、twice。自分自身は、数えない', async () => {
@@ -299,11 +299,11 @@ describe('直す申請', () => {
     await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ route, gameVersion: '9.9' }), NOW);
     expect(await narrowRecord(env, db, me, id, ['splits', 'route', 'description'], NOW)).toStrictEqual({ narrowed: { revision: 2 } });
     const request = (await readOwn(db, me, id))?.request;
-    expect([request?.revision, request?.content.timing.kind, request?.content.route, request?.route, request?.content.description, request?.content.gameVersion]).toStrictEqual([2, 'total', null, null, null, '9.9']);
+    expect([request?.revision, request?.content.timing.kind, request?.content.route, request?.route, request?.content.description, request?.content.gameVersion]).toStrictEqual([NOW + 1, 'total', null, null, null, '9.9']);
     const row = await db.prepare(`SELECT route_version, bytes, LENGTH(CAST(core AS BLOB)) + LENGTH(CAST(extras AS BLOB)) AS size FROM record_requests`).first<{ route_version: string | null; bytes: number; size: number }>();
     expect([row?.route_version, row?.bytes]).toStrictEqual([null, row?.size]);
-    expect(await approve(db, id, 1)).toBe(false);
-    expect(await approve(db, id, 2)).toBe(true);
+    expect(await approve(db, id, NOW)).toBe(false);
+    expect(await approve(db, id, NOW + 1)).toBe(true);
     const record = (await readOwn(db, me, id))?.record;
     expect([record?.content.timing.kind, record?.content.route, record?.content.description, record?.content.gameVersion]).toStrictEqual(['total', null, null, '9.9']);
   });
@@ -316,10 +316,10 @@ describe('記録を狭めたあとの、前の画面からの出し直し', () =
     await published(db, me, contentLike({ video: video(1) }));
     await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion: '9.9', tsurumi: null }), NOW);
     expect(await narrowRecord(env, db, me, id, ['tsurumi'], NOW)).toStrictEqual({ narrowed: { revision: 2 } });
-    await unchanged(() => resend(db, me, { id, revision: 1 }, contentLike({ gameVersion: '9.9' }), NOW), { refused: 'changed' });
+    await unchanged(() => resend(db, me, { id, revision: NOW }, contentLike({ gameVersion: '9.9' }), NOW), { refused: 'changed' });
     // もう引っ込めてある部分を、もう1度狭めても、記録も、申請も、変わらない。
     await unchanged(() => narrowRecord(env, db, me, id, ['tsurumi'], NOW), { narrowed: { revision: 2 } });
-    expect(await resend(db, me, { id, revision: 2 }, contentLike({ gameVersion: '9.8', tsurumi: null }), NOW)).toStrictEqual({ sent: { id, revision: 3 } });
+    expect(await resend(db, me, { id, revision: NOW + 1 }, contentLike({ gameVersion: '9.8', tsurumi: null }), NOW)).toStrictEqual({ sent: { id, revision: NOW + 2 } });
   });
 
   test('引っ込める部分が、待っている直す申請にだけあれば、申請から無くなる。前に見た `revision` では、承認できない', async () => {
@@ -328,9 +328,9 @@ describe('記録を狭めたあとの、前の画面からの出し直し', () =
     // 記録は変わらないので、記録の `revision` は、そのまま。
     expect(await narrowRecord(env, db, me, id, ['tsurumi'], NOW)).toStrictEqual({ narrowed: { revision: 1 } });
     const request = (await readOwn(db, me, id))?.request;
-    expect([request?.revision, request?.content.tsurumi, request?.content.gameVersion]).toStrictEqual([2, null, '9.9']);
-    expect(await approve(db, id, 1)).toBe(false);
-    expect(await approve(db, id, 2)).toBe(true);
+    expect([request?.revision, request?.content.tsurumi, request?.content.gameVersion]).toStrictEqual([NOW + 1, null, '9.9']);
+    expect(await approve(db, id, NOW)).toBe(false);
+    expect(await approve(db, id, NOW + 1)).toBe(true);
     const record = (await readOwn(db, me, id))?.record;
     expect([record?.content.tsurumi, record?.content.gameVersion]).toStrictEqual([null, '9.9']);
   });

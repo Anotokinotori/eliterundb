@@ -177,6 +177,9 @@ test('本物の大きさの申請も、読めて、直せる。一覧では、1�
   expect(await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike(), Date.now())).toHaveProperty('sent');
   const [asked] = ((await json(await get('/admin/records/waiting', admin))) as WaitingList).waiting;
   expect(asked).toMatchObject({ id, fixes: true, before: { summary: { gameVersion: '9.9' } } });
+  // 直す申請の `revision` は、時刻から始まる大きな数。一覧で見たまま、送り返せる。
+  expect(await json(await post('/amend', admin, { id, revision: asked?.revision, content: contentLike({ gameVersion: '9.8' }).content }))).toStrictEqual({ amended: { revision: (asked?.revision ?? 0) + 1 } });
+  expect(await json(await post('/approve', admin, { id, revision: (asked?.revision ?? 0) + 1 }))).toStrictEqual({ approved: true });
 });
 
 test('画面の窓口に見える型：受けたときの答えと、受けなかった訳', () => {

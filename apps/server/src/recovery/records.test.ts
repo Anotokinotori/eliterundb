@@ -16,7 +16,7 @@ import { runScheduled } from '../scheduled.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { type Cut, type CutKind, listCuts, mustNote } from './cuts.ts';
 import { forgetBackups } from './fake-backups.ts';
-import { forgetCuts, restore, snapshot, watchedCuts } from './fake-cuts.ts';
+import { forgetCuts, restore, snapshot, type Snapshot, watchedCuts } from './fake-cuts.ts';
 import { beat } from './pulse.ts';
 import { type Applied, reapplyCuts } from './reapply.ts';
 import { lookAt, prepareRollback, restoreBackup, takeNow } from './restore.ts';
@@ -84,7 +84,7 @@ const show = async (id: string, at: number) => expect(await showRecord(env, db, 
 /** 本人の直す申請を、承認する。 */
 async function fix(account: Insider, id: string, revision: number, content: SentContent, at: number): Promise<void> {
   expect(await sendFix(db, account, freshKey(), { id, revision }, content, at)).toMatchObject({ sent: { id } });
-  expect(await approve(db, id, 1, at)).toBe(true);
+  expect(await approve(db, id, at, at)).toBe(true);
 }
 
 describe('種類ごとの、前の時点へ戻す筋書き', () => {
@@ -160,7 +160,8 @@ describe('種類ごとの、前の時点へ戻す筋書き', () => {
     expect([changedIn(applied), applied.requests]).toStrictEqual([{ 'record-fix': 1 }, 1]);
     expect(await shownRecord(db, id)).toBeNull();
     expect((await requested(me, id))?.content).toStrictEqual(fixed.content);
-    expect(await approve(db, id, 1, BACK + 1)).toBe(true);
+    // 戻す前の、もう承認した申請（`LATER` のもの）とは、見分ける。
+    expect([await approve(db, id, LATER, BACK + 1), await approve(db, id, BACK, BACK + 1)]).toStrictEqual([false, true]);
     expect(await shownRecord(db, id)).toBeNull();
     await show(id, BACK + 2);
     expect(await contentOf(id)).toStrictEqual(fixed.content);
@@ -213,7 +214,7 @@ describe('管理者の操作（DK-0135）を、前の時点へ戻す', () => {
       expect(await shownRecord(db, id)).toBeNull();
       expect(await review(id)).toMatchObject({ record: { hidden: true, content: contentLike().content }, request: { content: next.content, declined: null }, outdated: true });
       expect(await showRecord(env, db, BY, { id, revision: 1 }, BACK + 1)).toStrictEqual({ refused: 'waiting' });
-      expect(await approve(db, id, 1, BACK + 2)).toBe(true);
+      expect(await approve(db, id, BACK, BACK + 2)).toBe(true);
       expect(await review(id)).toMatchObject({ request: null, outdated: false });
       await show(id, BACK + 3);
       expect(await contentOf(id)).toStrictEqual(next.content);
@@ -289,11 +290,13 @@ describe('戻す前の写しから、足し直すもの', () => {
       after = await rows(`SELECT * FROM record_requests WHERE declined_at IS NULL ORDER BY id`);
     };
     expect(await backAfter(work)).toMatchObject({ requests: 2, returned: 0 });
-    // どの欄も、写しのとおり（大きさは、数え直しても、同じ）。
-    expect(await rows(`SELECT * FROM record_requests ORDER BY id`)).toStrictEqual(after);
+    // `revision` のほかは、どの欄も、写しのとおり（大きさは、数え直しても、同じ）。
+    expect(await rows(`SELECT * FROM record_requests ORDER BY id`)).toStrictEqual(after.map((row) => ({ ...row, revision: BACK })));
     expect(await requests(me)).toStrictEqual([waits, resent].sort());
     expect((await requested(me, resent))?.content).toStrictEqual(again.content);
-    expect([await approve(db, cancelled, 1, BACK), await approve(db, resent, 1, BACK), await approve(db, resent, 2, BACK)]).toStrictEqual([false, false, true]);
+    // 戻す前の `revision` とは、見分ける。
+    for (const revision of [1, BACK]) expect(await approve(db, cancelled, revision, BACK)).toBe(false);
+    expect([await approve(db, resent, 1, BACK), await approve(db, resent, 2, BACK), await approve(db, resent, BACK, BACK)]).toStrictEqual([false, false, true]);
     expect(await contentOf(resent)).toStrictEqual(again.content);
   });
 
@@ -311,8 +314,7 @@ describe('戻す前の写しから、足し直すもの', () => {
     };
     expect(await backAfter(work)).toMatchObject({ requests: 2, returned: 1 });
     expect([await shownRecord(db, mine), await shownRecord(db, theirs), await shownRoute(db, route.version.id)]).toStrictEqual([null, null, null]);
-    expect(await approve(db, mine, 1, BACK + 1)).toBe(true);
-    expect(await approve(db, theirs, 1, BACK + 1)).toBe(true);
+    for (const id of [mine, theirs]) expect([await approve(db, id, 1, BACK + 1), await approve(db, id, BACK, BACK + 1)]).toStrictEqual([false, true]);
     expect(await contentOf(mine)).toStrictEqual(content.content);
     expect((await shownRoute(db, route.version.id))?.version.stops).toStrictEqual(route.version.stops);
     expect(await shownRunner(db, runner)).toMatchObject({ id: runner, name: { ja: 'Newの名', romaji: 'New' }, records: [{ id: theirs }] });
@@ -634,6 +636,32 @@ describe('切ったものの記録に、入れる（操作の側）', () => {
     expect(changedIn((await reapplyCuts(HALTED, BY, false, BACK)) as Applied)).toStrictEqual({});
     expect(await contentOf(id)).toStrictEqual(before);
     expect(before?.description).not.toBeNull();
+  });
+
+  test.each([[5, 5], [5, 9], [9, 5]])('別の部分を狭めるのが、2つ重なっても（先に効くのが %i、あとが %i）：2つのあいだの時点へ戻したとき、あとに狭めた部分も、外れたまま', async (first, second) => {
+    const id = await published(db, me);
+    const between: Snapshot[] = [];
+    const work = async () => {
+      await narrowRecord(env, db, me, id, ['splits'], NOW + first);
+      between.push(await snapshot(db));
+    };
+    expect(await narrowRecord(env, racing(db, work), me, id, ['tsurumi'], NOW + second)).toStrictEqual({ narrowed: { revision: 3 } });
+    const { narrowed_at: at } = (await rows(`SELECT narrowed_at FROM records`))[0] ?? {};
+    expect(at).toBeGreaterThan(NOW + first);
+    expect(await listCuts(env)).toStrictEqual([cut('record-narrow', id, Number(at))]);
+    for (const then of between) await restore(db, then);
+    expect((await contentOf(id))?.tsurumi).not.toBeNull();
+    expect(changedIn((await reapplyCuts(HALTED, BY, false, BACK)) as Applied)).toStrictEqual({ 'record-narrow': 1 });
+    expect((await contentOf(id))?.tsurumi).toBeNull();
+  });
+
+  test('狭める途中で、その部分が足されていた：足された分も外れ、切ったものの記録にも入る', async () => {
+    const id = await published(db, me, bareLike());
+    const tsurumi = { cycle: 'C', layout: null };
+    const work = async () => expect(await addParts(db, me, { id, revision: 1 }, bareLike({ tsurumi }), NOW + 1)).toHaveProperty('added');
+    expect(await narrowRecord(env, racing(db, work), me, id, ['tsurumi'], NOW + 2)).toStrictEqual({ narrowed: { revision: 3 } });
+    expect((await contentOf(id))?.tsurumi).toBeNull();
+    expect(await listCuts(env)).toStrictEqual([cut('record-narrow', id, NOW + 2)]);
   });
 
   test('順：引っ込めるのは、記録が先。戻すのは、記録が後。記録に書けなくても、操作は効き、時刻で動く処理が、入れ直す（取り下げ・戻した・狭めた・隠した）', async () => {

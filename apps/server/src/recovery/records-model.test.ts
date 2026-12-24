@@ -27,7 +27,8 @@ import { prepareRollback, restoreBackup, takeNow } from './restore.ts';
 //
 // 操作のたびに、別に持った模型（だれの・どの記録が・どの中身で、見えてよいか）と、だれにでも返す読み方の答えの全部を、比べる：
 // ① 見えてよいものだけが見える。見えるはずのものは、見える（中身・名前・ルートも、同じ）。
-// ② 申請は、模型の、待っている申請と同じ。取り消したもの・出し直す前のもの・断ったものは、承認できない。
+// ② 申請は、模型の、待っている申請と同じ。取り消したもの・出し直す前のもの・断ったものは、承認できない。番号と `revision` が同じ申請は、いつも、
+//    同じ中身。
 // ③ 終わりに、2日のあいだ動かすと、退会した人・消した記録の中身は、共有のデータの、どの表にも無い（公開したルートの見出しは、本人が退会するまで、残る）。
 // 古い写しから足し直したときだけは、①②を「模型の中にあるものだけ」で見て、足し直されたとおりに、模型を合わせる。
 
@@ -100,6 +101,8 @@ async function run(seed: number): Promise<Record<string, number>> {
   const [records, requests, runners, versions] = [new Set<string>(), new Set<string>(), new Set<string>(), new Set<string>()];
   /** 今までに使った、名前と中身の、見分ける言葉（持ち主と、記録の番号）。 */
   const words: { readonly word: string; readonly owner: number; readonly id: string | null }[] = [];
+  /** 今までに出てきた申請の、番号と `revision` ごとの、中身。 */
+  const looked = new Map<string, Map<number, SentContent>>();
   let points: { readonly at: number; readonly rows: Snapshot; readonly model: Model; readonly copy: boolean }[] = [];
   const done: Record<string, number> = {};
   const trail: string[] = [];
@@ -189,7 +192,13 @@ async function run(seed: number): Promise<Record<string, number>> {
     const theirs = kept.filter(({ account }) => present(accounts.findIndex(({ id }) => id === account))).map(({ id }) => id);
     expect(new Set(theirs)).toStrictEqual(new Set([...model.records].filter(([, one]) => present(one.owner)).map(([id]) => id)));
     // 消し始めた人の申請は、だれも承認できないまま、次の回で消える（行は、残っていてよい）。
-    const asked = new Map((await waitingRows()).filter((row) => present(accounts.findIndex(({ id }) => id === row.account_id))).map((row) => [row.id, { fixes: row.fixes !== null, sent: sentOf(row), at: row.declined_at }]));
+    const rows = await waitingRows();
+    for (const row of rows) {
+      const [seen, sent] = [looked.get(row.id) ?? new Map<number, SentContent>(), sentOf(row)];
+      expect(seen.get(row.revision) ?? sent, `${row.id} ${row.revision}`).toStrictEqual(sent);
+      looked.set(row.id, seen.set(row.revision, sent));
+    }
+    const asked = new Map(rows.filter((row) => present(accounts.findIndex(({ id }) => id === row.account_id))).map((row) => [row.id, { fixes: row.fixes !== null, sent: sentOf(row), at: row.declined_at }]));
     const wantedRows = [...[...model.waiting].map(([id, one]) => [id, { ...one, at: null }] as const), ...model.declined];
     expect(sorted(asked)).toStrictEqual(sorted(new Map(wantedRows.map(([id, { fixes, sent, at }]) => [id, { fixes, sent, at }]))));
   };
@@ -447,7 +456,7 @@ async function run(seed: number): Promise<Record<string, number>> {
       const id = pick([...requests]);
       if (id === undefined) return;
       const revision = await revisionOf('record_requests', id);
-      for (const other of new Set([1, 2, revision - 1, revision + 1])) if (other !== revision || model.declined.has(id)) expect(await approve(db, id, other, now)).toBe(false);
+      for (const other of new Set([1, revision - 1, revision + 1, ...(looked.get(id)?.keys() ?? [])])) if (other !== revision || model.declined.has(id)) expect(await approve(db, id, other, now)).toBe(false);
     },
     fix: async () => {
       const [id, one] = anyRecord(({ owner, due }) => active(owner) && due === null) ?? [];

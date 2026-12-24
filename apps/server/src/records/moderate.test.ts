@@ -57,7 +57,7 @@ async function settled(): Promise<void> {
   expect(applied !== null && 'changed' in applied && Object.values(applied.changed).every((n) => n === 0)).toBe(true);
   expect(await everything(db, 'admin_log')).toBe(before);
 }
-/** 直す申請を、出す。 */
+/** 直す申請を、出す（申請の `revision` は、`NOW` から）。 */
 const asks = async (id: string, revision: number, more = {}): Promise<void> => {
   expect(await sendFix(db, me, freshKey(), { id, revision }, contentLike({ gameVersion: '9.9', ...more }), NOW)).toMatchObject({ sent: { id } });
 };
@@ -161,9 +161,9 @@ describe('待っている申請の中身を直す', () => {
     const id = await published(db, me);
     await asks(id, 1);
     const { content } = contentLike();
-    await unchanged(() => amendRequest(db, BY, { id, revision: 1 }, content, LATE), 'unfit');
-    await unchanged(() => amendRequest(db, BY, { id, revision: 1 }, edited(content, { description: null }), LATE), 'unfit');
-    expect(await amendRequest(db, BY, { id, revision: 1 }, edited(content, { gameVersion: '8.8' }), LATE)).toStrictEqual({ amended: { revision: 2 } });
+    await unchanged(() => amendRequest(db, BY, { id, revision: NOW }, content, LATE), 'unfit');
+    await unchanged(() => amendRequest(db, BY, { id, revision: NOW }, edited(content, { description: null }), LATE), 'unfit');
+    expect(await amendRequest(db, BY, { id, revision: NOW }, edited(content, { gameVersion: '8.8' }), LATE)).toStrictEqual({ amended: { revision: NOW + 1 } });
     expect(await seenBy(id)).toStrictEqual(content);
   });
 
@@ -182,6 +182,37 @@ describe('待っている申請の中身を直す', () => {
       expect((await readOwn(db, me, id))?.request?.content).not.toStrictEqual(after);
       await cancelRequest(db, me, id);
     }
+  });
+});
+
+describe('見たあとに、申請が別のものに替わっていれば、何も変えない', () => {
+  /** 直す申請を出して、画面に出る番号と `revision` を返す。 */
+  const looked = async (id: string, gameVersion: string, now: number) => {
+    const one = await readOwn(db, me, id);
+    expect(await sendFix(db, me, freshKey(), { id, revision: one?.record?.revision ?? 0 }, contentLike({ gameVersion }), now)).toHaveProperty('sent');
+    return { id, revision: (await readOwn(db, me, id))?.request?.revision ?? 0 };
+  };
+
+  test.each<[string, (seen: { id: string; revision: number }) => Promise<unknown>]>([
+    ['取り消して、出し直した', ({ id }) => cancelRequest(db, me, id)],
+    ['承認されたあとに、また出した', (seen) => approveRequest(env, db, BY, seen, NOW + 1)],
+    ['記録のほうが直されたあとに、また出した', async ({ id }) => { await fixRecord(env, db, BY, { id, revision: 1 }, edited(contentLike().content, { gameVersion: '8.8' }), NOW + 1); await cancelRequest(db, me, id); }],
+  ])('直す申請を、%s（承認する・断る・直す・出し直す）', async (_name, work) => {
+    const id = await published(db, me);
+    const first = await looked(id, '9.9', NOW);
+    expect(await work(first)).not.toBe(false);
+    const second = await looked(id, '7.7', LATE);
+    const [before, next] = [await listCuts(env), edited(contentLike().content, { gameVersion: '6.6' })];
+    // 1 は、この記録を、はじめに載せたときの申請。
+    for (const old of [first, { id, revision: 1 }]) {
+      await unchanged(() => approveRequest(env, db, BY, old, LATE + 1), false);
+      await unchanged(() => declineRequest(db, BY, old, 'video', LATE + 1), false);
+      await unchanged(() => amendRequest(db, BY, old, next, LATE + 1), { refused: 'changed' });
+      await unchanged(() => resend(db, me, old, contentLike({ gameVersion: '6.6' }), LATE + 1), { refused: 'changed' });
+    }
+    expect(await listCuts(env)).toStrictEqual(before);
+    expect(await approveRequest(env, db, BY, second, LATE + 1)).toBe(true);
+    expect((await seenBy(id))?.gameVersion).toBe('7.7');
   });
 });
 
@@ -209,7 +240,7 @@ describe('載っている記録の中身を直す', () => {
     expect(await fixRecord(env, db, BY, { id, revision: 1 }, edited(contentLike().content, { gameVersion: '8.8' }), LATE)).toStrictEqual({ fixed: { revision: 2 } });
     expect(await readOwn(db, me, id)).toMatchObject({ record: { hidden: true, changedAt: LATE }, request: { declined: { at: LATE, for: 'fixed' } } });
     expect((await readOwn(db, me, waits))?.request?.declined).toBeNull();
-    await unchanged(() => approve(db, id, 1), false);
+    await unchanged(() => approve(db, id, NOW), false);
     // もう断ってある申請の、断った時刻と訳は、変わらない。
     await fixRecord(env, db, BY, { id, revision: 2 }, edited(contentLike().content, { gameVersion: '7.7' }), LATE + 1);
     expect((await readOwn(db, me, id))?.request?.declined).toStrictEqual({ at: LATE, for: 'fixed' });
@@ -282,15 +313,15 @@ describe('隠す・見せる', () => {
     await asks(id, 2, { description: null });
     await unchanged(() => showRecord(env, db, BY, { id, revision: 2 }, LATE + 2), { refused: 'waiting' });
     await unchanged(() => showRecord(env, db, BY, { id, revision: 1 }, LATE + 2), { refused: 'changed' });
-    expect(await declineRequest(db, BY, { id, revision: 1 }, 'rules', LATE + 3)).toBe(true);
+    expect(await declineRequest(db, BY, { id, revision: NOW }, 'rules', LATE + 3)).toBe(true);
     // 切ったものの記録は、隠した時刻のまま（見せていない）。
     expect(await listCuts(env)).toContainEqual(cut('record-hide', id, LATE));
     expect(await showRecord(env, db, BY, { id, revision: 2 }, LATE + 4)).toStrictEqual({ shown: true });
     expect(await seenBy(id)).toStrictEqual({ ...contentLike().content, description: null });
     // 承認すると、直した中身で、見せられる。
     await hideRecord(env, db, BY, id, LATE + 5);
-    expect(await resend(db, me, { id, revision: 1 }, contentLike({ gameVersion: '9.9' }), LATE + 6)).toHaveProperty('sent');
-    expect(await approve(db, id, 2, LATE + 7)).toBe(true);
+    expect(await resend(db, me, { id, revision: NOW }, contentLike({ gameVersion: '9.9' }), LATE + 6)).toHaveProperty('sent');
+    expect(await approve(db, id, NOW + 1, LATE + 7)).toBe(true);
     expect(await shownRecord(db, id)).toBeNull();
     expect(await showRecord(env, db, BY, { id, revision: 3 }, LATE + 8)).toStrictEqual({ shown: true });
     expect(await seenBy(id)).toStrictEqual(contentLike({ gameVersion: '9.9' }).content);
@@ -398,7 +429,7 @@ describe('中身の変わった時刻と、直した記録', () => {
     const id = await published(db, me);
     const { CUTS, happened } = watchedCuts(env.CUTS);
     await asks(id, 1);
-    expect(await approveRequest({ CUTS }, db, BY, { id, revision: 1 }, NOW - 9)).toBe(true);
+    expect(await approveRequest({ CUTS }, db, BY, { id, revision: NOW }, NOW - 9)).toBe(true);
     expect(await fixRecord({ CUTS }, db, BY, { id, revision: 2 }, edited(contentLike().content, { gameVersion: '8.8' }), NOW - 9)).toStrictEqual({ fixed: { revision: 3 } });
     expect(happened).toStrictEqual(['cuts note', 'cuts note']);
     expect(await rows(`SELECT changed_at FROM records`)).toStrictEqual([{ changed_at: NOW + 2 }]);
@@ -415,7 +446,7 @@ describe('中身の変わった時刻と、直した記録', () => {
     expect(await listCuts(env)).toStrictEqual([cut('record-fix', id, NOW + 51)]);
     await asks(id, 2);
     // 申請に関わらない操作で、時刻だけが進んだ。
-    await approveRequest(env, racing(db, () => db.prepare(`UPDATE records SET changed_at = ?`).bind(NOW + 90).run()), BY, { id, revision: 1 }, NOW + 60);
+    await approveRequest(env, racing(db, () => db.prepare(`UPDATE records SET changed_at = ?`).bind(NOW + 90).run()), BY, { id, revision: NOW }, NOW + 60);
     expect(await rows(`SELECT changed_at, revision FROM records`)).toStrictEqual([{ changed_at: NOW + 91, revision: 3 }]);
     expect(await listCuts(env)).toStrictEqual([cut('record-fix', id, NOW + 91)]);
     await settled();
@@ -426,7 +457,7 @@ describe('中身の変わった時刻と、直した記録', () => {
       const id = await published(db, me);
       if (hidden) await hideRecord(env, db, BY, id, NOW + 1);
       await asks(id, 1);
-      expect(await approveRequest(env, racing(db, async () => expect(await approve(db, id, 1, NOW + first)).toBe(true)), BY, { id, revision: 1 }, NOW + second)).toBe(false);
+      expect(await approveRequest(env, racing(db, async () => expect(await approve(db, id, NOW, NOW + first)).toBe(true)), BY, { id, revision: NOW }, NOW + second)).toBe(false);
       expect(await rows(`SELECT changed_at, revision FROM records WHERE id = '${id}'`)).toStrictEqual([{ changed_at: NOW + 18, revision: 2 }]);
       expect((await listCuts(env)).filter(({ kind }) => kind === 'record-fix')).toStrictEqual([cut('record-fix', id, NOW + 18)]);
       expect((await actions()).filter((line) => line === `record-approve acc-1 record:${id}`)).toHaveLength(2);
@@ -450,14 +481,14 @@ describe('中身の変わった時刻と、直した記録', () => {
     const id = await published(db, me);
     await asks(id, 1);
     const before = await rows(`SELECT * FROM records`);
-    expect(await approveRequest(env, racing(db, () => cancelRequest(db, me, id)), BY, { id, revision: 1 }, LATE)).toBe(false);
+    expect(await approveRequest(env, racing(db, () => cancelRequest(db, me, id)), BY, { id, revision: NOW }, LATE)).toBe(false);
     expect(await rows(`SELECT * FROM records`)).toStrictEqual(before);
     expect(await listCuts(env)).toStrictEqual([cut('record-fix', id, LATE)]);
     await forgetCuts();
     await asks(id, 1);
-    expect(await approveRequest(env, db, BY, { id, revision: 2 }, LATE)).toBe(false);
+    expect(await approveRequest(env, db, BY, { id, revision: NOW + 1 }, LATE)).toBe(false);
     await db.prepare(`INSERT INTO suspensions VALUES ('1', 1, NULL)`).run();
-    expect(await approveRequest(env, db, BY, { id, revision: 1 }, LATE)).toBe(false);
+    expect(await approveRequest(env, db, BY, { id, revision: NOW }, LATE)).toBe(false);
     expect(await listCuts(env)).toStrictEqual([]);
   });
 
@@ -523,7 +554,7 @@ test('どの文が落ちても、共有のデータは、何も変わらない�
     expect(await everything(db), String(i)).toBe(before);
   }
   // 直す申請の承認（書き換え・記録の時刻をそろえる文も）。
-  for (let broken = 0; broken < 9; broken++) await expect(approveRequest(env, breaking(db, broken), BY, { id, revision: 1 }, LATE), String(broken)).rejects.toThrow();
+  for (let broken = 0; broken < 9; broken++) await expect(approveRequest(env, breaking(db, broken), BY, { id, revision: NOW }, LATE), String(broken)).rejects.toThrow();
   expect(await everything(db)).toBe(before);
   // どの操作も、落ちる文が無ければ、効く（文の数が、合っている）。
   for (const [count, work] of works) await work(breaking(db, count));

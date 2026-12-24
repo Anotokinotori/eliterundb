@@ -106,7 +106,7 @@ export const MIGRATIONS: readonly Migration[] = [
   // - record_runners：記録と走者のつながり。`seat` の 0 は、その記録を出した人。
   // - record_requests：申請1つに、1行。`id` は、新しい記録なら、これから掲載する番号。直す申請なら、直す記録の番号（`fixes` も同じ値）。
   //   `sent_key` は、送り直しを見分ける値。`route` は、中身の `route_version` の、公開する形のルート（JSON。使っていなければ NULL）。
-  //   `bytes` は、中身とルートの大きさ。`declined_at`・`declined_for`：断られた時刻と、訳。
+  //   `bytes` は、中身とルートの大きさ。`declined_at`・`declined_for`：断られた時刻と、訳。`revision` の始まりは、records/requests.ts。
   // - public_route_ids：公開に使われた、ルートと版の番号と、使った走者。走者を指さない（走者が消えても、番号は残る）。
   // - public_routes・public_route_versions：公開したルートの、見出しと、版。版は、作ったら変えない。索引は、走者を消すときに、一緒に消える行を引く。
   [
