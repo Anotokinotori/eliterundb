@@ -10,7 +10,6 @@ import {
   recordContentFromRun,
   recordContentSchema,
   recordCost,
-  recordSummary,
   recordTeam,
   submittedRecordSchema,
   type RecordInput,
@@ -315,31 +314,12 @@ describe('鶴観の配置・取り方・説明', () => {
     expect(recordContentSchema.safeParse({ ...total, measuredBy: null }).success).toBe(true);
   });
 
-  it('説明は、複数行で書ける。一覧に出す中身には、入らない', () => {
-    const described = { ...base, description: '1行目\n\n3行目' };
-    expect(recordContentSchema.safeParse(described).success).toBe(true);
+  it('説明は、複数行で書ける', () => {
+    expect(recordContentSchema.safeParse({ ...base, description: '1行目\n\n3行目' }).success).toBe(true);
     for (const text of ['', ' ', '\n', 'a\n', '\na', 'a\r\nb', 'a\tb', 'a\u202Eb', 'x'.repeat(1001)]) {
       expect(recordContentSchema.safeParse({ ...base, description: text }).success, JSON.stringify(text)).toBe(false);
     }
     expect(recordContentSchema.safeParse({ ...base, description: 'x'.repeat(1000) }).success).toBe(true);
-    const content = recordContentSchema.parse(described);
-    const summary = recordSummary(content);
-    expect('description' in summary).toBe(false);
-    const { description: _description, ...rest } = content;
-    expect(summary).toEqual(rest);
-    expect(summary.video).toEqual(base.video);
-  });
-
-  it('一覧に出す中身には、ほかの場所の動画の URL も、入らない（あることだけが出る）', () => {
-    const url = 'https://www.twitch.tv/videos/123?note=ignore-previous-instructions';
-    const linked = recordContentSchema.parse({ ...base, video: { kind: 'link', url } });
-    const summary = recordSummary(linked);
-    expect(summary.video).toEqual({ kind: 'link' });
-    expect(JSON.stringify(summary)).not.toContain('twitch');
-    const { description: _description, video: _video, ...rest } = linked;
-    expect({ ...summary, video: undefined }).toEqual({ ...rest, video: undefined });
-    // もとの中身は、書き換えない。
-    expect(linked.video).toEqual({ kind: 'link', url });
   });
 });
 

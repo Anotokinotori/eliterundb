@@ -639,7 +639,19 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
     const { keys, problems } = await keysOf(MIGRATIONS);
     expect(problems).toStrictEqual([]);
     // 見ている外部キー（足したら、ここで見える）。
-    expect(keys).toStrictEqual(['admin_checks.session → sessions.token_hash CASCADE', 'applications.account_id → accounts.id CASCADE', 'sessions.account_id → accounts.id CASCADE', 'withdrawals.account_id → accounts.id CASCADE']);
+    expect(keys).toStrictEqual([
+      'admin_checks.session → sessions.token_hash CASCADE',
+      'applications.account_id → accounts.id CASCADE',
+      'public_route_versions.route_id → public_routes.id CASCADE',
+      'public_routes.runner_id → runners.id CASCADE',
+      'record_requests.account_id → accounts.id CASCADE',
+      'record_requests.fixes → records.id CASCADE',
+      'record_runners.record_id → records.id CASCADE',
+      'record_runners.runner_id → runners.id CASCADE',
+      'runners.account_id → accounts.id CASCADE',
+      'sessions.account_id → accounts.id CASCADE',
+      'withdrawals.account_id → accounts.id CASCADE',
+    ]);
   });
 
   /** 足すだけの形でない直しを、入れるとき：版の番号と、理由を、ここに書く（Dev_knowledge にも書く）。 */
@@ -686,6 +698,20 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       `ALTER TABLE admin_log ADD COLUMN subject TEXT`,
     ],
     [`CREATE TABLE enemy_kind_sets (id INTEGER PRIMARY KEY, decided_at INTEGER NOT NULL, kinds TEXT NOT NULL) STRICT`],
+    [
+      `CREATE TABLE runners (id TEXT NOT NULL PRIMARY KEY, account_id TEXT UNIQUE REFERENCES accounts (id) ON DELETE CASCADE, ja TEXT NOT NULL, romaji TEXT NOT NULL, made_at INTEGER NOT NULL, added_on TEXT, added INTEGER NOT NULL) STRICT`,
+      `CREATE TABLE records (id TEXT NOT NULL PRIMARY KEY, core TEXT NOT NULL, extras TEXT NOT NULL, description TEXT, link TEXT, board TEXT, total_ms INTEGER NOT NULL, video TEXT, route_version TEXT, hidden_at INTEGER, dropped_at INTEGER, due_at INTEGER, erasing_at INTEGER, narrowed_at INTEGER, revision INTEGER NOT NULL, published_at INTEGER NOT NULL, changed_at INTEGER NOT NULL) STRICT`,
+      `CREATE INDEX records_route_version ON records (route_version)`,
+      `CREATE TABLE record_runners (record_id TEXT NOT NULL REFERENCES records (id) ON DELETE CASCADE, seat INTEGER NOT NULL, runner_id TEXT NOT NULL REFERENCES runners (id) ON DELETE CASCADE, PRIMARY KEY (record_id, seat)) STRICT`,
+      `CREATE INDEX record_runners_runner ON record_runners (runner_id, record_id)`,
+      `CREATE TABLE record_requests (id TEXT NOT NULL PRIMARY KEY, fixes TEXT UNIQUE REFERENCES records (id) ON DELETE CASCADE, account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE, sent_key TEXT NOT NULL, core TEXT NOT NULL, extras TEXT NOT NULL, description TEXT, link TEXT, board TEXT, total_ms INTEGER NOT NULL, video TEXT, route_version TEXT, route TEXT, bytes INTEGER NOT NULL, revision INTEGER NOT NULL, asked_at INTEGER NOT NULL, declined_at INTEGER, declined_for TEXT) STRICT`,
+      `CREATE UNIQUE INDEX record_requests_sent ON record_requests (account_id, sent_key)`,
+      `CREATE TABLE public_route_ids (id TEXT NOT NULL PRIMARY KEY, runner_id TEXT) STRICT`,
+      `CREATE TABLE public_routes (id TEXT NOT NULL PRIMARY KEY, runner_id TEXT NOT NULL REFERENCES runners (id) ON DELETE CASCADE, name TEXT NOT NULL, reuse INTEGER NOT NULL) STRICT`,
+      `CREATE INDEX public_routes_runner ON public_routes (runner_id)`,
+      `CREATE TABLE public_route_versions (id TEXT NOT NULL PRIMARY KEY, route_id TEXT NOT NULL REFERENCES public_routes (id) ON DELETE CASCADE, stops TEXT NOT NULL, published_at INTEGER NOT NULL) STRICT`,
+      `CREATE INDEX public_route_versions_route ON public_route_versions (route_id)`,
+    ],
   ];
 
   test('済んだ直しは、書き換えない（一覧が、写しと、同じ）', () => {

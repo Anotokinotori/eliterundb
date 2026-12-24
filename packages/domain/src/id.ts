@@ -50,3 +50,27 @@ export function newId<Id extends RouteId | RouteVersionId | RouteDraftId | RunId
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}` as Id;
 }
+
+// 公開する番号（記録・走者。DK-0124）。アドレスに出て、人が書き写すことがあるので、短い、別の形にする。
+// 数字と小文字から、見まちがえやすい i・l・o・u を除いた 32 文字で、12 文字（でたらめな 60 ビット。順番や時刻の意味は、持たせない）。
+const SHORT_LETTERS = '0123456789abcdefghjkmnpqrstvwxyz';
+const SHORT_LENGTH = 12;
+const SHORT_ID = new RegExp(`^[${SHORT_LETTERS}]{${SHORT_LENGTH}}$`);
+
+function shortIdSchema<Kind extends string>() {
+  return z.string().regex(SHORT_ID).brand<Kind>();
+}
+
+/** 公開する記録の番号。サーバーが、申請を受けたときに作る。 */
+export const recordIdSchema = shortIdSchema<'RecordId'>();
+export type RecordId = z.infer<typeof recordIdSchema>;
+
+/** 走者（公開する人）の番号。アカウントの番号とは、別。 */
+export const runnerIdSchema = shortIdSchema<'RunnerId'>();
+export type RunnerId = z.infer<typeof runnerIdSchema>;
+
+/** 新しい、公開する番号を作る。種類は、受け取る側の型で決まる。 */
+export function newShortId<Id extends RecordId | RunnerId>(): Id {
+  // 1文字は 5 ビット。バイトの下の 5 ビットだけを使う（どの字も、同じ割合で出る）。
+  return Array.from(crypto.getRandomValues(new Uint8Array(SHORT_LENGTH)), (byte) => SHORT_LETTERS[byte & 31]).join('') as Id;
+}

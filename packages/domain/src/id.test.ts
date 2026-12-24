@@ -1,16 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   enteredArtifactIdSchema,
   newId,
+  newShortId,
+  recordIdSchema,
   referenceSegmentIdSchema,
   routeDraftIdSchema,
   routeIdSchema,
   routeVersionIdSchema,
   runIdSchema,
+  runnerIdSchema,
+  type RecordId,
   type RouteDraftId,
   type RouteId,
   type RouteVersionId,
   type RunId,
+  type RunnerId,
 } from './id.ts';
 
 // ID の決まり（DK-0035）：UUID の v4 だけを通す。種類の区別は、型の上だけ。
@@ -93,5 +98,28 @@ describe('newId', () => {
       seen.add(id);
     }
     expect(seen.size).toBe(500);
+  });
+});
+
+describe('公開する番号（記録・走者。DK-0124）', () => {
+  it('数字と、i・l・o・u を除いた小文字の、12 文字だけを通す', () => {
+    for (const schema of [recordIdSchema, runnerIdSchema]) {
+      for (const good of ['0123456789ab', 'cdefghjkmnpq', 'rstvwxyz0000']) expect(schema.safeParse(good).success, good).toBe(true);
+      for (const bad of ['', '0123456789a', '0123456789abc', '0123456789aB', '0123456789a-', ' 123456789ab', '0123456789ab\n', '０123456789ab', 123456789012, null, ...['i', 'l', 'o', 'u'].map((letter) => `0123456789a${letter}`), newId<RouteId>()]) {
+        expect(schema.safeParse(bad).success, String(bad)).toBe(false);
+      }
+    }
+  });
+
+  it('作った番号は、形を通り、重ならず、32 文字のどれもが、どの位置にも出る', () => {
+    const made = Array.from({ length: 4000 }, () => newShortId<RecordId>());
+    for (const id of made) expect(recordIdSchema.safeParse(id).success, id).toBe(true);
+    expect(new Set(made).size).toBe(made.length);
+    for (let at = 0; at < 12; at++) expect(new Set(made.map((id) => id[at])).size, String(at)).toBe(32);
+  });
+
+  it('記録の番号と、走者の番号は、型で分かれる', () => {
+    expectTypeOf(newShortId<RecordId>()).toEqualTypeOf<RecordId>();
+    expectTypeOf<RecordId>().not.toExtend<RunnerId>();
   });
 });

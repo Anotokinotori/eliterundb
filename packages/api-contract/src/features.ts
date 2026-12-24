@@ -24,6 +24,10 @@ export const API_FEATURES = [
   'pictures',
   // 地図の絵とデータの配信（DK-0115）。止めると、画面は、地図のものを取りに行かず、置き場所への載せ直しも、休む（ルートと計測は、動く）。
   'map',
+  // 公開する記録の申請：走者の名前・申請・直す申請・4項目を足す（DK-0126）。止めると、新しく出すことだけが、止まる。
+  'records',
+  // 自分の記録と申請を見る・申請を取り消す・出している部分を引っ込める・取り下げる・戻す（DK-0126）。
+  'own-records',
 ] as const;
 
 export type ApiFeature = (typeof API_FEATURES)[number];

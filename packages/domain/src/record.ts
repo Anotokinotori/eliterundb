@@ -7,6 +7,7 @@
 //   データが無いものを、今の値で埋めない。出さないと決めたものは、サーバーへ送らない。
 // - 金数・コストの部門・「低凸」の札は、記録に持たない。中身から、計算で出す（`recordCost`。DK-0044）。
 // - 記録の番号・走者・出どころ・掲載の状態・版の履歴（入れ物）は、ここに無い。サーバーの、記録の作業が持つ。
+// - サーバーに置くときの分け方と、一覧に出す形は、recordParts.ts。
 import { z } from 'zod';
 import { has, hasNot, type Computed } from './basis.ts';
 import { teamSchema, type Team } from './build.ts';
@@ -261,23 +262,9 @@ export function recordCost(content: Pick<RecordContent, 'rules' | 'team'>, catal
   };
 }
 
-/**
- * 一覧と検索に出す、記録の中身。本人や、外の人が、自由に書いた長い文字を、除いたもの。
- * - 説明は、入れない（1件ずつ開いたときだけ渡す）。
- * - ほかの場所の動画（`link`）は、URL を入れない（あることだけを出す）。
- */
-export type RecordSummary = Omit<RecordContent, 'description' | 'video'> & {
-  readonly video: Extract<RecordVideo, { kind: 'youtube' }> | { readonly kind: 'link' };
-};
-
-/** 一覧と検索に出す形にする。中の入れ物は、もとと同じ物を指す（書き換えない）。 */
-export function recordSummary(content: RecordContent): RecordSummary {
-  const { description: _description, video, ...summary } = content;
-  return { ...summary, video: video.kind === 'youtube' ? video : { kind: 'link' } };
-}
-
 /** 記録の中身のうち、あとから引っ込められる部分：任意の4項目と、ロード除外タイム・説明。 */
-export type RecordPart = PublishItem | 'loadExcluded' | 'description';
+export const RECORD_PARTS = [...PUBLISH_ITEMS, 'loadExcluded', 'description'] as const;
+export type RecordPart = (typeof RECORD_PARTS)[number];
 
 /**
  * 掲載している中身から、新しい中身への、変わり方。

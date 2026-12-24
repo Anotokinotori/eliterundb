@@ -96,6 +96,33 @@ export const MIGRATIONS: readonly Migration[] = [
   // - enemy_kind_sets：管理者が決めるたびに、1行足す（書き換えない。効くのは、番号のいちばん大きい行。戻すのも、前の中身で、1行足す）。
   //   `kinds` は、決めた中身の全部（JSON。形は、admin/enemyKinds.ts）。`decided_at` は、決めた時刻（前の行より、必ず大きい）。
   [`CREATE TABLE enemy_kind_sets (id INTEGER PRIMARY KEY, decided_at INTEGER NOT NULL, kinds TEXT NOT NULL) STRICT`],
+  // 版 9：公開する記録と、その申請（DK-0125）。中身の分け方は、packages/domain の recordParts.ts。書くのも読むのも、records/ の下。
+  // - runners：走者（公開する人）に、1行。`id` は、公開する番号（アカウントの番号とは、別）。`account_id` は、その人のアカウント
+  //   （アカウントを消すと、一緒に消える）。`added_on`・`added` は、承認なしで足した日と、その日の回数。
+  // - records：掲載した記録1つに、1行。`core`・`extras`・`description`・`link` が、中身。`board`（順位を分ける区分。無ければ NULL）・
+  //   `total_ms`・`video`（YouTube の動画の番号）・`route_version` は、中身から作った、引くための欄。
+  //   `hidden_at`：管理者が隠した時刻。`dropped_at`・`due_at`：本人が取り下げた時刻と、消す時刻。`erasing_at`：消し始めた時刻
+  //   （付いたら、戻せない）。`narrowed_at`：本人が、出す範囲を、最後に狭めた時刻。`revision` は、中身が変わるたびに、1つ進む。
+  // - record_runners：記録と走者のつながり。`seat` の 0 は、その記録を出した人。
+  // - record_requests：申請1つに、1行。`id` は、新しい記録なら、これから掲載する番号。直す申請なら、直す記録の番号（`fixes` も同じ値）。
+  //   `sent_key` は、送り直しを見分ける値。`route` は、中身の `route_version` の、公開する形のルート（JSON。使っていなければ NULL）。
+  //   `bytes` は、中身とルートの大きさ。`declined_at`・`declined_for`：断られた時刻と、訳。
+  // - public_route_ids：公開に使われた、ルートと版の番号と、使った走者。走者を指さない（走者が消えても、番号は残る）。
+  // - public_routes・public_route_versions：公開したルートの、見出しと、版。版は、作ったら変えない。索引は、走者を消すときに、一緒に消える行を引く。
+  [
+    `CREATE TABLE runners (id TEXT NOT NULL PRIMARY KEY, account_id TEXT UNIQUE REFERENCES accounts (id) ON DELETE CASCADE, ja TEXT NOT NULL, romaji TEXT NOT NULL, made_at INTEGER NOT NULL, added_on TEXT, added INTEGER NOT NULL) STRICT`,
+    `CREATE TABLE records (id TEXT NOT NULL PRIMARY KEY, core TEXT NOT NULL, extras TEXT NOT NULL, description TEXT, link TEXT, board TEXT, total_ms INTEGER NOT NULL, video TEXT, route_version TEXT, hidden_at INTEGER, dropped_at INTEGER, due_at INTEGER, erasing_at INTEGER, narrowed_at INTEGER, revision INTEGER NOT NULL, published_at INTEGER NOT NULL, changed_at INTEGER NOT NULL) STRICT`,
+    `CREATE INDEX records_route_version ON records (route_version)`,
+    `CREATE TABLE record_runners (record_id TEXT NOT NULL REFERENCES records (id) ON DELETE CASCADE, seat INTEGER NOT NULL, runner_id TEXT NOT NULL REFERENCES runners (id) ON DELETE CASCADE, PRIMARY KEY (record_id, seat)) STRICT`,
+    `CREATE INDEX record_runners_runner ON record_runners (runner_id, record_id)`,
+    `CREATE TABLE record_requests (id TEXT NOT NULL PRIMARY KEY, fixes TEXT UNIQUE REFERENCES records (id) ON DELETE CASCADE, account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE, sent_key TEXT NOT NULL, core TEXT NOT NULL, extras TEXT NOT NULL, description TEXT, link TEXT, board TEXT, total_ms INTEGER NOT NULL, video TEXT, route_version TEXT, route TEXT, bytes INTEGER NOT NULL, revision INTEGER NOT NULL, asked_at INTEGER NOT NULL, declined_at INTEGER, declined_for TEXT) STRICT`,
+    `CREATE UNIQUE INDEX record_requests_sent ON record_requests (account_id, sent_key)`,
+    `CREATE TABLE public_route_ids (id TEXT NOT NULL PRIMARY KEY, runner_id TEXT) STRICT`,
+    `CREATE TABLE public_routes (id TEXT NOT NULL PRIMARY KEY, runner_id TEXT NOT NULL REFERENCES runners (id) ON DELETE CASCADE, name TEXT NOT NULL, reuse INTEGER NOT NULL) STRICT`,
+    `CREATE INDEX public_routes_runner ON public_routes (runner_id)`,
+    `CREATE TABLE public_route_versions (id TEXT NOT NULL PRIMARY KEY, route_id TEXT NOT NULL REFERENCES public_routes (id) ON DELETE CASCADE, stops TEXT NOT NULL, published_at INTEGER NOT NULL) STRICT`,
+    `CREATE INDEX public_route_versions_route ON public_route_versions (route_id)`,
+  ],
 ];
 
 /**
@@ -120,6 +147,13 @@ export const SHARED_TABLES: Readonly<Record<string, 'take' | 'skip'>> = {
   catalog_entries: 'take',
   catalog_state: 'skip',
   enemy_kind_sets: 'take',
+  runners: 'take',
+  records: 'take',
+  record_runners: 'take',
+  record_requests: 'take',
+  public_route_ids: 'take',
+  public_routes: 'take',
+  public_route_versions: 'take',
 };
 
 /**
@@ -136,6 +170,13 @@ export const SHARED_COLUMNS: Readonly<Record<string, Readonly<Record<string, num
   withdrawals: { account_id: 5, requested_at: 5, due_at: 5, erasing_at: 5 },
   catalog_entries: { kind: 7, key: 7, entry: 7, found: 7, found_at: 7, declined_at: 7 },
   enemy_kind_sets: { id: 8, decided_at: 8, kinds: 8 },
+  runners: { id: 9, account_id: 9, ja: 9, romaji: 9, made_at: 9, added_on: 9, added: 9 },
+  records: { id: 9, core: 9, extras: 9, description: 9, link: 9, board: 9, total_ms: 9, video: 9, route_version: 9, hidden_at: 9, dropped_at: 9, due_at: 9, erasing_at: 9, narrowed_at: 9, revision: 9, published_at: 9, changed_at: 9 },
+  record_runners: { record_id: 9, seat: 9, runner_id: 9 },
+  record_requests: { id: 9, fixes: 9, account_id: 9, sent_key: 9, core: 9, extras: 9, description: 9, link: 9, board: 9, total_ms: 9, video: 9, route_version: 9, route: 9, bytes: 9, revision: 9, asked_at: 9, declined_at: 9, declined_for: 9 },
+  public_route_ids: { id: 9, runner_id: 9 },
+  public_routes: { id: 9, runner_id: 9, name: 9, reuse: 9 },
+  public_route_versions: { id: 9, route_id: 9, stops: 9, published_at: 9 },
 };
 
 /** 版の表を作る文と、当てた版を書く文（写しから戻す所〔recovery/rebuild.ts〕も使う）。 */

@@ -11,12 +11,17 @@
 // 入れ直す（写したあとの行は、無くなる）。表の名前を、文の字の中で、変数から入れて、書き換える・消す文は、決まった2つだけを通す
 // （下の `BUILT_IN`。字まで同じ文が、決まったファイルに、1回だけ）。
 //
+// 公開する記録の表（DK-0125）を読み書きする文は、決まったファイル（下の `RECORD_FILES`）にだけ書く。だれにでも返す答えに使う文は、
+// そのうちの records/shown.ts だけ（ほかのファイルの文は、本人か、管理者の操作のもの）。
+//
 // 見るのは、コードの中の、文の字面。見えないもの：
 // - 組み立てた文（文の字を、`+` などでつないだもの・表の名前だけでなく、`DELETE FROM` などの語も、変数から入れたもの・`logSql`・`logItemSql` に
 //   渡す続きを、変数に入れて、別の所に書いた文）。
 // - 重なったら書き換える形（`ON CONFLICT … DO UPDATE`）が、入れる文の始まりと、`;` をはさんで、離れているとき。
 // - 文の途中に、SQL の注釈（`/* … */`・`-- …`）をはさんだ文（`UPDATE /* … */ admin_log`・`REPLACE /* … */ INTO` など。
 //   語のあいだは、空白だけを見ている。上の `REPLACE` の見方も、同じ。下の試験が、見えないことを、留めている）。
+// - 公開する記録の表の名前を、`FROM` の中で、かっこで囲んだ問い合わせ・引用符で囲んだ名前・`JOIN … ON` の条件の、どれかより後ろの
+//   コンマに続けて書いた文。
 // - 表を、じかに書き換える手作業（載せた先の画面・手元の道具）。
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -238,4 +243,37 @@ await test('サーバーのコード（試験と、試験の作り物のほか�
   for (const [name, text] of Object.entries(BUILT_IN)) assert.ok(texts.some(([file, code]) => file === name && code.includes(text)), name);
   // 作り物（`fake-*`）を、サーバーのコードが読まないことは、test-only.test.mjs が見る。
   assert.deepEqual(texts.filter(([name, text]) => !/(?:^|\/)fake-/.test(name) && built(name, text)).map(([name]) => name), []);
+});
+
+/** 公開する記録の表の名前（括った形・`main.` などを、前に付けた形も）。 */
+const RECORD_TABLE = `(?:${QUOTE}\\w+${QUOTE}\\s*\\.\\s*)?${QUOTE}(?:runners|records|record_runners|record_requests|public_routes|public_route_versions|public_route_ids)(?![\\w/])`;
+/** 公開する記録の表を、読み書きする・作る・消す文（`FROM`・`JOIN`・`INTO`・`UPDATE`・`TABLE` のすぐ後ろと、`FROM` のコンマの後ろの、表の名前）。 */
+const RECORD_TABLES = new RegExp(`(?<!\\.)\\b(?:(?:FROM|JOIN)[\\s(]+|(?:INTO|UPDATE(?:\\s+OR\\s+\\w+)?|TABLE(?:\\s+IF(?:\\s+NOT)?\\s+EXISTS)?)\\s+|FROM\\s(?:[\\w\\s.]+,)+\\s*)${RECORD_TABLE}`, 'i');
+/** その文を書いてよいファイル。足すときは、だれに返す・だれが呼ぶ文かを、見てから足す。 */
+const RECORD_FILES = [
+  // 表を作る。
+  'shared/db.ts',
+  // 承認（管理者の道が呼ぶ）。
+  'records/approve.ts',
+  // 本人の道。
+  'records/names.ts',
+  'records/own.ts',
+  'records/published.ts',
+  'records/requests.ts',
+  // 書く文に入れる条件。
+  'records/rules.ts',
+  // だれにでも返す答え。
+  'records/shown.ts',
+];
+
+await test('見方が、公開する記録の表の文を見つけ、ほかの文と、名前の似た表・ファイルの読み込み・ふつうのコードは、見つけない', () => {
+  for (const text of ['SELECT id FROM records', 'select * from\n records as r', 'FROM a JOIN record_runners AS s', 'INSERT INTO runners (id)', 'UPDATE record_requests SET a = 1', 'DELETE FROM public_route_ids', 'CREATE TABLE public_routes (id)', 'FROM "records"', 'FROM main.records', 'FROM `public_route_versions`', 'FROM accounts, records', 'FROM accounts AS a, sessions AS s,\n runners AS r', 'FROM (records)', 'UPDATE OR IGNORE records SET a = 1', 'DROP TABLE IF EXISTS records', 'CREATE TABLE IF NOT EXISTS runners (id)']) assert.equal(RECORD_TABLES.test(text), true, text);
+  for (const text of ["import { listOwn } from './records/own.ts';", "from '../records/shown.ts'", 'SELECT records FROM accounts', 'FROM records_old', 'const records = rowsOf(results)', 'FROM accounts', 'FROM accounts AS a, sessions AS s', 'SELECT a FROM accounts WHERE id = 1; const [a, records] = rows', 'Array.from(records)', 'Array.from(runners, (one) => one.id)', 'update(records)']) assert.equal(RECORD_TABLES.test(text), false, text);
+});
+
+await test('公開する記録の表の文は、決まったファイルにだけある', () => {
+  const found = sources(src)
+    .filter((file) => !file.split(/[\\/]/).at(-1).startsWith('fake-') && RECORD_TABLES.test(readFileSync(file, 'utf8')))
+    .map((file) => relative(src, file).split('\\').join('/'));
+  assert.deepEqual(found.sort(), [...RECORD_FILES].sort());
 });

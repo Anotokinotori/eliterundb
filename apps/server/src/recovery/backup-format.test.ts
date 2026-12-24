@@ -107,6 +107,9 @@ describe('字の並びにして、もとに戻す', () => {
   });
 });
 
+/** 版 9 で足した表（`SHARED_COLUMNS` の順）。 */
+const RECORDS = ['runners', 'records', 'record_runners', 'record_requests', 'public_route_ids', 'public_routes', 'public_route_versions'];
+
 describe('形が、その版の形と違う（misfitOf。DK-0091）', () => {
   const row = (name: string) => Object.fromEntries(Object.keys(SHARED_COLUMNS[name] ?? {}).map((column) => [column, 1]));
   const whole: SharedCopy = { version: MIGRATIONS.length, tables: Object.keys(SHARED_COLUMNS).map((name) => ({ name, rows: [row(name), row(name)] })) };
@@ -124,9 +127,9 @@ describe('形が、その版の形と違う（misfitOf。DK-0091）', () => {
       // 行が無ければ、列は、見ない（失うものが無い）。
       expect(misfitOf(swap(name, () => [])), name).toStrictEqual([]);
     }
-    expect(misfitOf({ ...whole, version: 7 })).toStrictEqual(['enemy_kind_sets']);
-    expect(misfitOf({ ...whole, version: 6 })).toStrictEqual(['admin_log', 'catalog_entries', 'enemy_kind_sets']);
-    expect(misfitOf({ ...whole, version: 4 })).toStrictEqual(['admin_log', 'withdrawals', 'catalog_entries', 'enemy_kind_sets']);
+    expect(misfitOf({ ...whole, version: 7 })).toStrictEqual(['enemy_kind_sets', ...RECORDS]);
+    expect(misfitOf({ ...whole, version: 6 })).toStrictEqual(['admin_log', 'catalog_entries', 'enemy_kind_sets', ...RECORDS]);
+    expect(misfitOf({ ...whole, version: 4 })).toStrictEqual(['admin_log', 'withdrawals', 'catalog_entries', 'enemy_kind_sets', ...RECORDS]);
   });
 
   test('このコードの知らない、新しい版の写しは、余る列だけを、数えない', () => {
@@ -151,7 +154,7 @@ describe('共有のデータを読む', () => {
     await db.prepare(`INSERT INTO unknown_to_code VALUES (1)`).run();
     const { version, tables } = await readShared(db);
     expect(version).toBe(MIGRATIONS.length);
-    expect(tables.map(({ name }) => name)).toStrictEqual(['accounts', 'admin_log', 'applications', 'catalog_entries', 'enemy_kind_sets', 'invitations', 'schema_versions', 'suspensions', 'unknown_to_code', 'withdrawals']);
+    expect(tables.map(({ name }) => name)).toStrictEqual(['accounts', 'admin_log', 'applications', 'catalog_entries', 'enemy_kind_sets', 'invitations', 'public_route_ids', 'public_route_versions', 'public_routes', 'record_requests', 'record_runners', 'records', 'runners', 'schema_versions', 'suspensions', 'unknown_to_code', 'withdrawals']);
     expect(tables.find(({ name }) => name === 'unknown_to_code')?.rows).toStrictEqual([{ id: 1 }]);
   });
 
@@ -183,7 +186,7 @@ describe('共有のデータを読む', () => {
     };
     const names = (await readShared(holding)).tables.map(({ name }) => name);
     expect(listed).toBe(2);
-    expect(names).toStrictEqual(['accounts', 'admin_log', 'applications', 'catalog_entries', 'counted', 'enemy_kind_sets', 'invitations', 'schema_versions', 'sqliteish', 'suspensions', 'withdrawals', 'xcf_a']);
+    expect(names).toStrictEqual(['accounts', 'admin_log', 'applications', 'catalog_entries', 'counted', 'enemy_kind_sets', 'invitations', 'public_route_ids', 'public_route_versions', 'public_routes', 'record_requests', 'record_runners', 'records', 'runners', 'schema_versions', 'sqliteish', 'suspensions', 'withdrawals', 'xcf_a']);
   });
 
   test('読むのは、1つの batch（1つの取引）。その前に読むのは、表の名前だけ', async () => {
@@ -200,7 +203,7 @@ describe('共有のデータを読む', () => {
     };
     await readShared(seen);
     expect(sent[0]).toMatch(/^SELECT name FROM sqlite_master/);
-    expect(sent.at(-1)).toBe('batch 19');
+    expect(sent.at(-1)).toBe('batch 33');
     expect(sent.filter((what) => what.startsWith('batch'))).toHaveLength(1);
   });
 
