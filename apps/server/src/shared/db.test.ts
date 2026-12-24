@@ -654,19 +654,54 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
     ]);
   });
 
-  /** 足すだけの形でない直しを、入れるとき：版の番号と、理由を、ここに書く（Dev_knowledge にも書く）。 */
-  const EXCEPTIONS: Readonly<Record<number, string>> = {};
+  /**
+   * 足すだけの形でない文を、入れるとき：版の番号と、理由と、その版でだけ通す文を、ここに書く（Dev_knowledge にも書く。DK-0068）。
+   * 通すのは、書いた文だけ。同じ版の、ほかの文は、足すだけの形。
+   */
+  const EXCEPTIONS: Readonly<Record<number, { readonly reason: string; readonly also: (statement: string) => boolean }>> = {
+    12: {
+      reason: '印の表（shown_mark）の、はじめの1行と、印を作り直す引き金。引き金の体は、印の表だけを書き換える、決まった1文（前の版のコードの書き込みは、断られない）',
+      also: (statement) => {
+        if (statement === 'INSERT INTO shown_mark (one, mark) VALUES (1, hex(randomblob(16)))') return true;
+        const [, table, event = ''] = /^CREATE TRIGGER shown_mark_(\w+)_(insert|update|delete) /.exec(statement) ?? [];
+        return table !== undefined && statement === `CREATE TRIGGER shown_mark_${table}_${event} AFTER ${event.toUpperCase()} ON ${table} BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`;
+      },
+    },
+  };
 
   test('一覧の直しは、どれも、足すだけの形（ほかの形が要るときは、上の例外に、理由と一緒に書き足す）', () => {
     for (const [index, migration] of MIGRATIONS.entries()) {
-      if (EXCEPTIONS[index + 1] !== undefined) continue;
-      expect(additive(migration), `版 ${index + 1}：${migration.join(' | ')}`).toBe(true);
+      const also = EXCEPTIONS[index + 1]?.also ?? (() => false);
+      expect(additive(migration.filter((statement) => !also(statement))), `版 ${index + 1}：${migration.join(' | ')}`).toBe(true);
     }
-    // 例外は、ある版の番号で、理由が書いてある。
-    for (const [version, reason] of Object.entries(EXCEPTIONS)) {
-      expect(Number(version) >= 1 && Number(version) <= MIGRATIONS.length, version).toBe(true);
+    // 例外は、ある版の番号で、理由が書いてあり、その版に、例外の文がある。
+    for (const [version, { reason, also }] of Object.entries(EXCEPTIONS)) {
+      expect(MIGRATIONS[Number(version) - 1]?.some(also), version).toBe(true);
       expect(reason.trim().length, version).toBeGreaterThan(0);
     }
+  });
+
+  test('版 12 の例外で通すのは、決まった形だけ（ほかの表に触る・条件や列を付ける・行の値を使う・ほかの文を足した引き金と、ほかの行を入れる文は、通さない）', () => {
+    const also = EXCEPTIONS[12]?.also ?? (() => false);
+    const good = 'CREATE TRIGGER shown_mark_records_update AFTER UPDATE ON records BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END';
+    expect(also(good)).toBe(true);
+    for (const bad of [
+      good.replace('AFTER', 'BEFORE'),
+      good.replace('AFTER UPDATE', 'AFTER DELETE'),
+      good.replace('UPDATE ON', 'UPDATE OF core ON'),
+      good.replace('ON records', 'ON runners'),
+      good.replace('BEGIN', 'WHEN NEW.id = 1 BEGIN'),
+      good.replace('UPDATE shown_mark', 'UPDATE records'),
+      good.replace('hex(randomblob(16))', 'NEW.id'),
+      good.replace('; END', `; DELETE FROM records; END`),
+      good.replace('CREATE TRIGGER', 'CREATE TRIGGER IF NOT EXISTS'),
+      `${good}; DROP TABLE records`,
+      `INSERT INTO shown_mark (one, mark) VALUES (1, 'x')`,
+      'INSERT INTO records (one, mark) VALUES (1, hex(randomblob(16)))',
+      'DROP TRIGGER shown_mark_records_update',
+      'DROP TABLE shown_mark',
+    ])
+      expect(also(bad), bad).toBe(false);
   });
 
   /**
@@ -726,17 +761,37 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       `CREATE INDEX record_requests_video ON record_requests (video) WHERE video IS NOT NULL`,
       `CREATE INDEX admin_log_records ON admin_log (account_id, id) WHERE subject IS NOT NULL`,
     ],
+    [
+      `CREATE TABLE shown_mark (one INTEGER PRIMARY KEY CHECK (one = 1), mark TEXT NOT NULL) STRICT`,
+      `INSERT INTO shown_mark (one, mark) VALUES (1, hex(randomblob(16)))`,
+      `CREATE TRIGGER shown_mark_records_insert AFTER INSERT ON records BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_records_update AFTER UPDATE ON records BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_records_delete AFTER DELETE ON records BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_record_runners_insert AFTER INSERT ON record_runners BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_record_runners_update AFTER UPDATE ON record_runners BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_record_runners_delete AFTER DELETE ON record_runners BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_runners_insert AFTER INSERT ON runners BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_runners_update AFTER UPDATE ON runners BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_runners_delete AFTER DELETE ON runners BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_withdrawals_insert AFTER INSERT ON withdrawals BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_withdrawals_update AFTER UPDATE ON withdrawals BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_withdrawals_delete AFTER DELETE ON withdrawals BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_catalog_entries_insert AFTER INSERT ON catalog_entries BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_catalog_entries_update AFTER UPDATE ON catalog_entries BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_catalog_entries_delete AFTER DELETE ON catalog_entries BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE INDEX records_published ON records (published_at, id)`,
+    ],
   ];
 
   test('済んだ直しは、書き換えない（一覧が、写しと、同じ）', () => {
     expect(MIGRATIONS).toStrictEqual(APPLIED);
   });
 
-  test('どの表も、週ごとの写しに、入れるか・入れないかが、書いてある（SHARED_TABLES。DK-0084）。入れないのは、ログインの行と、その確かめと、戻ったことに気づくための印と、ゲームの表の取得元の様子だけ', async () => {
+  test('どの表も、週ごとの写しに、入れるか・入れないかが、書いてある（SHARED_TABLES。DK-0084）。入れないのは、ログインの行と、その確かめと、戻ったことに気づくための印と、ゲームの表の取得元の様子と、一覧が変わっていないことの印だけ', async () => {
     await migrate(db, MIGRATIONS);
     // 表を足したら、SHARED_TABLES に書く。`take` なら、recovery/backup-rebuild.test.ts に、行も足す。
     expect(Object.keys(SHARED_TABLES).sort()).toStrictEqual(await tables());
-    expect(Object.entries(SHARED_TABLES).filter(([, how]) => how === 'skip').map(([name]) => name)).toStrictEqual(['sessions', 'admin_checks', 'pulse', 'catalog_state']);
+    expect(Object.entries(SHARED_TABLES).filter(([, how]) => how === 'skip').map(([name]) => name)).toStrictEqual(['sessions', 'admin_checks', 'pulse', 'catalog_state', 'shown_mark']);
     // 写しに入れる表を指す・入れない表を指す、の両方を見る：入れない表を指す表は、入れない（組み直すとき、指す先が無い）。
     for (const [name, how] of Object.entries(SHARED_TABLES)) {
       const { results } = await db.prepare(`SELECT "table" AS target FROM pragma_foreign_key_list(?)`).bind(name).all<{ target: string }>();

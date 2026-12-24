@@ -28,6 +28,8 @@ export const API_FEATURES = [
   'records',
   // 自分の記録と申請を見る・申請を取り消す・出している部分を引っ込める・取り下げる・戻す（DK-0126）。
   'own-records',
+  // だれにでも見せる側：見せる記録の一覧と、1件の全部（DK-0137）。止めると、公開の記録が、だれにも見えなくなる（申請と、自分の分は、動く）。
+  'shown-records',
 ] as const;
 
 export type ApiFeature = (typeof API_FEATURES)[number];

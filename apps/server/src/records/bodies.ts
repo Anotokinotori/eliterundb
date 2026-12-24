@@ -47,3 +47,5 @@ export const WAITING_QUERY = z.strictObject({
     .pipe(z.object({ askedAt: z.int(), id: recordIdSchema }))
     .optional(),
 });
+/** だれにでも見せる一覧の、続きの値（形は、records/shown-mark.ts の `placeOf` が見る）。 */
+export const SHOWN_QUERY = z.strictObject({ after: z.string().max(64).optional() });

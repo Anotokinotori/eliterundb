@@ -576,6 +576,8 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/records/narrow signed-in',
       'POST /api/records/drop signed-in',
       'POST /api/records/return signed-in',
+      'GET /api/records/shown reader',
+      'GET /api/records/shown/one reader',
     ]);
   });
 

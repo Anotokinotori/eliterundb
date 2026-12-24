@@ -141,6 +141,19 @@ export const MIGRATIONS: readonly Migration[] = [
     `CREATE INDEX record_requests_video ON record_requests (video) WHERE video IS NOT NULL`,
     `CREATE INDEX admin_log_records ON admin_log (account_id, id) WHERE subject IS NOT NULL`,
   ],
+  // 版 12：記録の一覧が、変わっていないことの印（DK-0138。使うのは、records/shown-mark.ts）と、一覧の並びの索引。
+  // - shown_mark：1行だけ。`mark` は、でたらめな値。一覧の文が読む表の行が、足される・書き換わる・消えるたびに、引き金が、作り直す
+  //   （つながりで消える行でも、動く。落ちた取引では、もとに戻る）。はじめの1行は、ここで入れる。
+  // - 引き金が触るのは、印の表だけ。一覧の文が読む表を増やしたら、その表の引き金を足す（足りないと、試験が止まる）。
+  // - 印の表を消す直しは、作らない（引き金のある表への、書く文が、どれも落ちる）。
+  [
+    `CREATE TABLE shown_mark (one INTEGER PRIMARY KEY CHECK (one = 1), mark TEXT NOT NULL) STRICT`,
+    `INSERT INTO shown_mark (one, mark) VALUES (1, hex(randomblob(16)))`,
+    ...['records', 'record_runners', 'runners', 'withdrawals', 'catalog_entries'].flatMap((table) =>
+      ['INSERT', 'UPDATE', 'DELETE'].map((event) => `CREATE TRIGGER shown_mark_${table}_${event.toLowerCase()} AFTER ${event} ON ${table} BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`),
+    ),
+    `CREATE INDEX records_published ON records (published_at, id)`,
+  ],
 ];
 
 /**
@@ -150,6 +163,7 @@ export const MIGRATIONS: readonly Migration[] = [
  *   全員が、ログインし直す。
  * - `pulse` は、入れない：写しから戻す所（recovery/rebuild.ts）が、戻した時刻で、書き直す。
  * - `catalog_state` は、入れない：次に取得元を見たときに、書き直す。
+ * - `shown_mark` は、入れない：表の直しが、はじめの1行を入れる（値は、でたらめなので、前と同じ印には、ならない）。
  */
 export const SHARED_TABLES: Readonly<Record<string, 'take' | 'skip'>> = {
   schema_versions: 'take',
@@ -172,6 +186,7 @@ export const SHARED_TABLES: Readonly<Record<string, 'take' | 'skip'>> = {
   public_route_ids: 'take',
   public_routes: 'take',
   public_route_versions: 'take',
+  shown_mark: 'skip',
 };
 
 /**

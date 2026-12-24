@@ -231,6 +231,8 @@ describe('道の入口で、続きすぎた人の分だけを断る（Worker の
       'GET /api/records/own',
       'GET /api/records/own/one',
       'POST /api/records/return',
+      'GET /api/records/shown',
+      'GET /api/records/shown/one',
     ]);
   });
 

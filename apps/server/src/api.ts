@@ -8,7 +8,7 @@
 //   続けて送られる要求の上限・数える）。
 //   本文のある道は、次に `body`（本文を、そのまま、利用者ごとの入れ物へ渡す道は、`rawBody`）。断りは、決まった形で返す（DK-0064）。
 import { ENTRANCE, loginReturn, REFUSALS } from '@eliterundb/api-contract';
-import { catalogKindSchema, COST_CLASSES, enemyClassSchema } from '@eliterundb/domain';
+import { catalogKindSchema, COST_CLASSES, enemyClassSchema, type RecordListPage } from '@eliterundb/domain';
 import { deviceNameSchema, type SyncRequest, type SyncResponse } from '@eliterundb/sync';
 import { Hono, type TypedResponse } from 'hono';
 import { z } from 'zod';
@@ -24,6 +24,7 @@ import { body, rawBody } from './body.ts';
 import { approvedCatalog } from './catalog/entries.ts';
 import { approvedIcons, foundPicture } from './catalog/pictures.ts';
 import { type CatalogBindings, checkNow } from './catalog/watch.ts';
+import { commitOf, type CommitBindings } from './commit.ts';
 import { entry, type EntryBindings, passedEntry } from './entry.ts';
 import { haltOf, servesFrom } from './halt.ts';
 import { ADMIN_CHALLENGE_MS, adminState, beginCheck, endCheck, finishCheck } from './login/admin.ts';
@@ -34,13 +35,16 @@ import { beginLogin, finishLogin } from './login/sign-in.ts';
 import type { BackupBindings } from './recovery/backups.ts';
 import type { CutBindings } from './recovery/cuts.ts';
 import { approveRequest } from './records/approve.ts';
-import { ADD_BODY, DECLINE_BODY, FIX_BODY, ID_BODY, NAME_BODY, NARROW_BODY, RECORD_BODY_BYTES, RECORD_ID_BODY_BYTES, RESEND_BODY, REWRITE_BODY, SEEN_BODY, SEND_BODY, WAITING_QUERY } from './records/bodies.ts';
+import { ADD_BODY, DECLINE_BODY, FIX_BODY, ID_BODY, NAME_BODY, NARROW_BODY, RECORD_BODY_BYTES, RECORD_ID_BODY_BYTES, RESEND_BODY, REWRITE_BODY, SEEN_BODY, SEND_BODY, SHOWN_QUERY, WAITING_QUERY } from './records/bodies.ts';
 import { amendRequest, declineRequest, eraseRecord, fixRecord, hideRecord, showRecord } from './records/moderate.ts';
 import { nameRunner } from './records/names.ts';
 import { listOwn, readOwn } from './records/own.ts';
 import { addParts, dropRecord, narrowRecord, returnRecord } from './records/published.ts';
 import { cancelRequest, resend, sendFix, sendRecord } from './records/requests.ts';
 import { listWaiting, readForReview } from './records/review.ts';
+import { type RecordDetail, shownRecord } from './records/shown.ts';
+import { listShown } from './records/shown-list.ts';
+import { showing } from './records/showing.ts';
 import { reapplyCuts } from './recovery/reapply.ts';
 import { lookAt, prepareRollback, restoreBackup, takeNow } from './recovery/restore.ts';
 import { failure, refusal, reportFailure } from './refuse.ts';
@@ -55,16 +59,8 @@ export type Bindings = EntryBindings &
   UserBindings &
   CutBindings &
   BackupBindings &
-  CatalogBindings & {
-  /** 載せた版の番号（Git のコミット。40桁）。載せる道具が渡す。手元と試験では、無い。 */
-  COMMIT?: string;
-};
-
-/** 載せた版の番号。40桁の番号のときだけ返す（ほかの値は、出さない）。 */
-function commitOf(env: Bindings | undefined): string | null {
-  const value = env?.COMMIT;
-  return value !== undefined && /^[0-9a-f]{40}$/.test(value) ? value : null;
-}
+  CatalogBindings &
+  CommitBindings;
 
 /**
  * ログインの秘密（DK-0069・DK-0070・DK-0071・DK-0072）の、今の様子。載せた先の画面では、秘密の値が見えないので、効いたかを、ここで見る。
@@ -551,6 +547,18 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .post('/records/return', entry({ feature: 'own-records', who: 'signed-in' }), body(ID_BODY, RECORD_ID_BODY_BYTES), async (c) =>
     c.json({ returned: await returnRecord(c.env, await shared.open(c.env), c.var.account, c.req.valid('json').id, Date.now()) }),
   )
+  // - だれにでも見せる側（機能は `shown-records`。DK-0137）：見せる記録の一覧と、1件の全部。答えは、だれが聞いても同じ。道の中身は、
+  //   `showing` で作る（聞いた人は、渡らない）。一覧だけは、変わっていなければ、`ETag` で、そう答える（DK-0138）。
+  .get('/records/shown', entry({ feature: 'shown-records', who: 'reader' }), showing<RecordListPage, 'changed'>(async (db, { query, commit, held }) => {
+    const asked = SHOWN_QUERY.safeParse(query);
+    return asked.success ? listShown(db, { after: asked.data.after ?? null, commit, held }) : null;
+  }))
+  .get('/records/shown/one', entry({ feature: 'shown-records', who: 'reader' }), showing<RecordDetail, 'gone'>(async (db, { query }) => {
+    const asked = ID_BODY.safeParse(query);
+    if (!asked.success) return null;
+    const one = await shownRecord(db, asked.data.id);
+    return one === null ? { refused: 'gone' } : { show: one, tag: null };
+  }))
   // 無い道（その方法を受けない道も）。入口を通らないので、ここで数える（DK-0066）。入口を通った要求が、だれにも答えられずに、
   // ここへ落ちたときは、入口が数える（重ねて数えない）。
   .notFound((c) => {

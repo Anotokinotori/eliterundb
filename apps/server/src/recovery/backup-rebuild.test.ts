@@ -30,9 +30,12 @@ async function fill(rows: Readonly<Record<string, readonly Row[]>>): Promise<voi
   }
   await db.batch(statements);
 }
+/** 一覧の印の値（でたらめな 32 字）は、いつも違うので、形だけを見る。 */
+const MARK = 'でたらめな値';
+const shapeOnly = (name: string, row: Record<string, unknown>) => (name === 'shown_mark' && /^[0-9A-F]{32}$/.test(String(row['mark'])) ? { ...row, mark: MARK } : row);
 /** 表ごとの行。写しに入れない表は、空になるので、別に見る。行の順は、問わない。 */
 async function contents() {
-  const all = (await snapshot(db)).map(([name, rows]) => [name, rows.map((row) => JSON.stringify(row)).sort()] as const);
+  const all = (await snapshot(db)).map(([name, rows]) => [name, rows.map((row) => JSON.stringify(shapeOnly(name, row))).sort()] as const);
   return { taken: Object.fromEntries(all.filter(([name]) => SHARED_TABLES[name] !== 'skip')), skipped: Object.fromEntries(all.filter(([name]) => SHARED_TABLES[name] === 'skip')) };
 }
 /** あとの版で、表の終わりに足した列。前の版の写しには無く、直したあとは、NULL。 */
@@ -141,13 +144,13 @@ const FULL: Readonly<Record<string, readonly Row[]>> = {
   public_route_versions: [{ id: 'rv', route_id: 'rt', stops: '[]', published_at: 1 }],
 };
 /** 組み直したあとの、写しに入れない表。 */
-const SKIPPED = { sessions: [], admin_checks: [], pulse: [JSON.stringify({ id: 1, at: AT, back_to: NOW, back_at: AT })], catalog_state: [] };
+const SKIPPED = { sessions: [], admin_checks: [], pulse: [JSON.stringify({ id: 1, at: AT, back_to: NOW, back_at: AT })], catalog_state: [], shown_mark: [JSON.stringify({ one: 1, mark: MARK })] };
 
 describe('写しだけから、もとのとおりに組み直せる', () => {
   test('全部の表に、行がある（NULL・空の文字・区切りに使う字・大きい整数も）。写しに入れない表は、空（印は、戻したことを持つ）', async () => {
     await migrate(db);
-    // 表を足したら、ここにも行を足す。
-    expect(['schema_versions', ...Object.keys(FULL)].sort()).toStrictEqual(Object.keys(SHARED_TABLES).sort());
+    // 表を足したら、ここにも行を足す（版の表と、一覧の印の表には、表の直しが、行を入れている）。
+    expect(['schema_versions', 'shown_mark', ...Object.keys(FULL)].sort()).toStrictEqual(Object.keys(SHARED_TABLES).sort());
     await fill(FULL);
     const before = await contents();
     for (const [name, rows] of Object.entries({ ...before.taken, ...before.skipped })) expect(rows.length, name).toBeGreaterThan(0);
@@ -282,6 +285,16 @@ describe('戻さないとき・落ちたとき', () => {
     await runInDurableObject(store(), (_instance, state) => void state.storage.sql.exec(`UPDATE parts SET body = body || ' ' WHERE seq = 0`));
     expect(await store().restoreFrom(NOW, ORDER, NOW)).toStrictEqual({ refused: 'unusable' });
     expect(await everything()).toBe(now);
+  });
+
+  test('写しに入れない表が、写しにあっても（前の版のコードが取った写し）、入れずに、戻る', async () => {
+    const before = await taken();
+    const whole = await backupOf(NOW);
+    await forgetBackups();
+    await placeBackup(NOW, await pack({ ...whole, tables: [...whole.tables, { name: 'shown_mark', rows: [{ one: 1, mark: 'old' }] }, { name: 'sessions', rows: [] }] }));
+    expect((await store().list(NOW))[0]?.usable).toBe(true);
+    expect(await store().restoreFrom(NOW, { ...ORDER, pulseAt: 1 }, NOW)).toMatchObject({ restored: { leftOut: [] } });
+    expect(await contents()).toStrictEqual({ taken: settled(before.taken), skipped: SKIPPED });
   });
 
   test('このコードの知らない表が、写しにあれば、戻さずに、名前を答える。ほかの表は、戻る', async () => {

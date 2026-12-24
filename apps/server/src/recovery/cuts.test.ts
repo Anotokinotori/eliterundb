@@ -194,8 +194,8 @@ describe('書く順：切る操作は、記録が先。戻す操作は、記録�
     await restore(real, fine);
     await run(watchedCuts(env.CUTS, { note: 'fails', drop: 'fails' }), real);
     const got = await snapshot(real);
-    // ログインの行（合言葉が、毎回違う）と、履歴の行の番号のほかは、同じ。
-    const shape = (taken: typeof got) => taken.map(([name, rows]) => [name, name === 'sessions' ? rows.length : rows.map(({ id, ...rest }) => (name === 'admin_log' ? rest : { id, ...rest }))]);
+    // ログインの行（合言葉が、毎回違う）と、履歴の行の番号と、一覧の印（変わるたびに、でたらめな値になる）のほかは、同じ。
+    const shape = (taken: typeof got) => taken.map(([name, rows]) => [name, name === 'sessions' || name === 'shown_mark' ? rows.length : rows.map(({ id, ...rest }) => (name === 'admin_log' ? rest : { id, ...rest }))]);
     expect(shape(got)).toStrictEqual(shape(wanted));
     expect(await cuts()).toStrictEqual(kept);
     expect(error).toHaveBeenCalledTimes(1);

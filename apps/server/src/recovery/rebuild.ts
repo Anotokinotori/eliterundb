@@ -63,7 +63,7 @@ function insertsOf(db: SharedDb, { name, rows }: TableRows, version: number, chu
 export async function rebuildFrom(db: SharedDb, copy: SharedCopy, { takenAt, cuts, before, by, at, pulseAt }: RebuildWith, chunkBytes: number = CHUNK_BYTES): Promise<Rebuilt> {
   const present = (await db.prepare(PRESENT).all<{ name: string }>()).results.map((row) => row.name);
   const steps = MIGRATIONS.map((migration, i) => [db.prepare(WRITE_VERSION).bind(i + 1), ...migration.map((statement) => db.prepare(statement))]);
-  const tables = copy.tables.filter(({ name }) => name !== 'schema_versions' && Object.hasOwn(SHARED_TABLES, name));
+  const tables = copy.tables.filter(({ name }) => name !== 'schema_versions' && SHARED_TABLES[name] === 'take');
   const rebuilt = [
     stillAt(db, pulseAt),
     db.prepare(DEFER_KEYS),
