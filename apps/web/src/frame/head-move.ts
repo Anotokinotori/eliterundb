@@ -7,7 +7,7 @@ export type HeadMove = { y: number; turn: number; out: boolean };
 /** 向きが変わってから、これだけ動いたら、替える（隠すほうは、早め）。 */
 const SHOW = 14;
 const HIDE = 10;
-/** ヘッダーの高さ（frame.module.css の --head と同じ）。 */
+/** ヘッダーの高さ（frame.module.css の .head と同じ）。 */
 export const HEAD = 56;
 
 /** 1つ動いたあとの、出入り。max：いちばん下の位置（行き過ぎて跳ね返る分を、動きに数えない）。 */

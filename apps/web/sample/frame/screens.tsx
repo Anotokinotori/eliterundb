@@ -57,6 +57,9 @@ export function Far() {
         <Link to={addressOf('record', { id: idOf(n + 1) })}>次の記録</Link>
       </p>
       <p>
+        <Link to={`${addressOf('record', { id: idOf(n + 1) })}#k=secret`}>鍵のある記録</Link>
+      </p>
+      <p>
         <Link to={addressOf('characters')}>キャラを見る</Link>
       </p>
       <Button onClick={() => go(addressOf('home'))}>終わる</Button>

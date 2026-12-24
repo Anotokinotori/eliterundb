@@ -19,6 +19,7 @@ export function openApp(screens: Screens): ReactNode {
   const memory = tabMemory();
   const arrived = arriveFromLogin(`${location.pathname}${location.search}${location.hash}`, memory);
   const { href } = readAddress(arrived.href);
+  // 規格外：移る仕組みを作る前に、開いた住所を整える
   if (href !== `${location.pathname}${location.search}${location.hash}`) history.replaceState(history.state, '', href);
 
   const client = createApiClient();
@@ -33,6 +34,7 @@ export function openApp(screens: Screens): ReactNode {
   const parts: AppParts = {
     status,
     signIn: async () => {
+      // 規格外：Discord へ出かける
       const began = await signIn({ client, memory, here: `${location.pathname}${location.search}`, leave: (url) => location.assign(url) });
       if (began === 'stopped') tellStopped('ログイン');
       else if (began !== 'leaving') notify({ tone: 'fail', key: 'login', text: LOGIN_TROUBLE[began] });

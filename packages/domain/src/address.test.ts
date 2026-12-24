@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
-import { addresses, count, day, item, type Kind, many, oneOf, ownId, publicId, thing, thingKey, thingOf } from './address.ts';
+import { addresses, count, day, item, type Kind, many, oneOf, ownId, publicId, routeId, thing, thingKey, thingOf } from './address.ts';
 import { CATALOG_BASE } from './catalogBase.ts';
-import { newId, newShortId, type RecordId, type RunId } from './id.ts';
+import { newId, newShortId, type RecordId, type RouteId, routeIdSchema, type RunId } from './id.ts';
+import { addressOf, readAddress } from './pages.ts';
 
 // 住所の読み書きの仕組み（DK-0135）。画面の表そのものは、pages.test.ts。
 
@@ -46,6 +47,21 @@ test('番号の字は、番号を作る側と同じ。自分の番号は、頭�
   for (const bad of ['', '0123456789a', '0123456789abc', '0123456789aI', '0123456789ai', '0123456789al']) expect(publicId(bad), bad).toBeNull();
   // v4 でない UUID・線の場所が違うもの・大文字は、読まない。
   for (const bad of ['', '7b1c2d3e4f5', '7b1c2d3e-4f50-1abc-8abc-0123456789ab', '7B1C2D3E4F50', '7b1c2d3e4f504abc8abc0123456789ab']) expect(ownId(bad), bad).toBeNull();
+});
+
+test('公開するルートの番号は、全部を書く。頭だけの形は、読まない（端末が作る番号なので、頭の同じ物を作れる）', () => {
+  for (let i = 0; i < 50; i++) {
+    const id = newId<RouteId>();
+    expect(routeId(id)).toBe(id);
+    expect(readAddress(addressOf('routes', { id }))).toMatchObject({ page: 'routes', id, strange: false });
+  }
+  const id = '7b1c2d3e-4f50-4abc-8abc-0123456789ab';
+  for (const raw of [id, id.toUpperCase(), id.replaceAll('-', ''), id.slice(0, 13), '7b1c2d3e4f50', '0123456789ab', id.replace('-4abc', '-1abc'), `${id}0`]) expect(routeId(raw) !== null, raw).toBe(routeIdSchema.safeParse(raw).success);
+  expect(readAddress(`/routes/${id.toUpperCase()}`).href, '大文字は、直す').toBe(`/routes/${id}`);
+  for (const short of ['7b1c2d3e4f50', '7b1c2d3e', id.replaceAll('-', '')]) {
+    expect(readAddress(`/routes/${short}`), short).toMatchObject({ page: null, strange: true });
+    expect(() => addressOf('routes', { id: short }), short).toThrow();
+  }
 });
 
 test('ゲームの物：番号で決まり、読む字は飾り。表の、全部の鍵と名前から、読み直せる', () => {
@@ -148,4 +164,6 @@ test('? の一部だけを替える：ほかの条件と、知らない名前は
   expect(site.changeQuery('/routes?sort=cost', { sort: null })).toBe('/routes');
   expect(site.changeQuery('/nowhere?a=1', { sort: 'new' })).toBe('/nowhere?a=1');
   expect(() => site.changeQuery('/routes', { other: '1' })).toThrow();
+  // 知らない名前が、どの物にもある名前と、同じでも。
+  expect(site.changeQuery('/routes?toString=1&constructor=2&segment=2', { segment: '3' })).toBe('/routes?segment=3&toString=1&constructor=2');
 });

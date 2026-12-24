@@ -1,4 +1,4 @@
-// 画面の中身のかわりに、枠が出す物（DK-0138）：待っている・見つからない・届かない・描けない・止めている。
+// 画面の中身のかわりに、枠が出す物（DK-0138）：待っている・見つからない・届かない・描けない・止めている・端末のデータを消した。
 import { addressOf } from '@eliterundb/domain';
 import { Component, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from '../navigation/link.tsx';
@@ -83,6 +83,16 @@ export function Halted() {
   );
 }
 export const HALTED = 'メンテナンス中です';
+
+/** この端末のデータを、消したあと（DK-0061）。読み込み直すまで、このタブでは、何も保存できない。 */
+export function Erased() {
+  return (
+    <Says title={ERASED} acts={<Button onClick={() => location.reload()}>読み込み直す</Button>}>
+      <p>続けて使うには、読み込み直してください。</p>
+    </Says>
+  );
+}
+export const ERASED = 'この端末のデータを消しました';
 
 /** 枠ごと描けなかったとき。ほかの部品を使わない（それが壊れているのかもしれない）。 */
 export class LastResort extends Component<{ children: ReactNode }, { fell: boolean }> {

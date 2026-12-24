@@ -29,7 +29,7 @@ const TABLE = {
   home: { path: '/', title: 'ホーム', frame: 'public', bare: true },
   records: { path: '/records', title: '条件から探した記録', frame: 'public', bare: true },
   record: { path: '/records/$public', title: '記録の詳細', up: 'home', frame: 'public' },
-  routes: { path: '/routes/$public?', title: 'ルート', one: 'ルートの詳細', up: 'home', frame: 'public', layout: 'work' },
+  routes: { path: '/routes/$route?', title: 'ルート', one: 'ルートの詳細', up: 'home', frame: 'public', layout: 'work' },
   submit: { path: '/submit', title: '記録の申請', up: 'home', frame: 'public' },
 
   hunt: { path: '/hunt', title: '自分の狩り', up: 'home', frame: 'hunt', layout: 'full' },

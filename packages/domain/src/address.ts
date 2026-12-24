@@ -22,14 +22,14 @@ export const day: Kind = (raw) => {
   return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(raw) ? raw : null;
 };
 
-/** 公開する番号（id.ts の、12文字の番号と同じ字。合っているかは、試験が見る）。 */
+/** 公開する記録と走者の番号（id.ts の、12文字の番号と同じ字。合っているかは、試験が見る）。 */
 export const publicId: Kind = (raw) => (/^[0-9abcdefghjkmnpqrstvwxyz]{12}$/.test(raw) ? raw : null);
 
+/** 公開するルートの番号（UUID の v4。id.ts と同じ形）。番号は端末が作り、頭の同じ物を作れるので、縮めずに、全部を書く。 */
+export const routeId: Kind = (raw) => (/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(raw) ? raw : null);
+
 /** 自分のデータの番号（UUID の v4）。書くのは、線を除いた頭の12文字だけ。全部を書いた形も読む。 */
-export const ownId: Kind = (raw) => {
-  if (/^[0-9a-f]{12}$/.test(raw)) return raw;
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(raw) ? raw.replaceAll('-', '').slice(0, 12) : null;
-};
+export const ownId: Kind = (raw) => (/^[0-9a-f]{12}$/.test(raw) ? raw : (routeId(raw)?.replaceAll('-', '').slice(0, 12) ?? null));
 
 /** 読み物の項目の名前（英小文字の言葉）。あるかどうかは、画面が決める。 */
 export const item: Kind = (raw) => (/^[a-z](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(raw) ? raw : null);
@@ -62,10 +62,10 @@ export const many =
   };
 
 /** 道の `$名前` に入る値の種類。 */
-const IN_PATH = { public: publicId, own: ownId, item } satisfies Record<string, Kind>;
+const IN_PATH = { public: publicId, route: routeId, own: ownId, item } satisfies Record<string, Kind>;
 
 export type Row = {
-  /** 道。`$public`・`$own`・`$item` は番号（1つまで）。終わりの `?` は、無くてもよい番号。 */
+  /** 道。`$public`・`$route`・`$own`・`$item` は番号（1つまで）。終わりの `?` は、無くてもよい番号。 */
   readonly path: `/${string}`;
   /** `?` の名前と、値の種類。書く順でもある。 */
   readonly query?: Readonly<Record<string, Kind>>;
@@ -202,7 +202,7 @@ export function addresses<const T extends Table>(table: T, { aliases = {}, untou
       if (!now.row) return now.href;
       const query = { ...now.query, ...checked(now.row, changes) };
       for (const [name, value] of Object.entries(changes)) if (value === null) delete query[name];
-      return write(now.row, now.id, query, now.rest.filter((pair) => !(cutName(pair) in changes)), now.hash);
+      return write(now.row, now.id, query, now.rest.filter((pair) => !Object.hasOwn(changes, cutName(pair))), now.hash);
     },
   };
 

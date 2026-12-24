@@ -13,8 +13,17 @@ export type LinkProps = Omit<ComponentProps<'a'>, 'href' | 'target'> & {
 /** 別のタブ・別の窓で開く押し方か（ブラウザに任せる）。 */
 const elsewhere = (event: MouseEvent) => event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
 
+/** ふつうに押したときだけ、画面の中で移る。 */
+export function follow(event: MouseEvent<HTMLAnchorElement>, site: Site | null, { to, replace = false, go }: Pick<LinkProps, 'to' | 'replace' | 'go'>) {
+  if (!site || event.defaultPrevented || elsewhere(event)) return;
+  event.preventDefault();
+  site.spots.press(event.currentTarget);
+  if (go) go(site);
+  else site.go(to, { replace });
+}
+
 /** サイトの中のリンク。ただの `<a>` なので、中ボタン・Ctrl・右クリックは、ブラウザのまま（DK-0136）。 */
-export function Link({ to, replace = false, go, onClick, ...rest }: LinkProps) {
+export function Link({ to, replace, go, onClick, ...rest }: LinkProps) {
   const site = useContext(SiteContext);
   const ready = () => site?.preload(to);
   return (
@@ -31,11 +40,7 @@ export function Link({ to, replace = false, go, onClick, ...rest }: LinkProps) {
       }}
       onClick={(event) => {
         onClick?.(event);
-        if (!site || event.defaultPrevented || elsewhere(event)) return;
-        event.preventDefault();
-        site.spots.press(event.currentTarget);
-        if (go) go(site);
-        else site.go(to, { replace });
+        follow(event, site, { to, replace, go });
       }}
     />
   );

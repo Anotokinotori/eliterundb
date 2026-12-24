@@ -146,7 +146,10 @@ export class SiteStatus {
   /** ログインの答えが、このタブで替わったこと（ログインして戻ってきた）を、ほかのタブに伝える。 */
   readonly tellOthers = () => this.#options.bell?.postMessage('changed');
 
-  readonly storage = (storage: Status['storage']) => this.#set({ storage });
+  /** 端末の保存が使えない訳。`closed`（開けない）は、ほかの訳が分かっていれば、書かない（その訳で、開けなかった）。 */
+  readonly storage = (storage: Status['storage']) => {
+    if (storage !== 'closed' || this.#now.storage === null) this.#set({ storage });
+  };
 
   /** ほかの要求の答えを聞いて、断られていたら、聞き直す fetch。 */
   readonly listening =

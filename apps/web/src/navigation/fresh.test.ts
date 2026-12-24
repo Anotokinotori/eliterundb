@@ -85,6 +85,14 @@ describe('読み込み直すのは、1つの版の、1つの住所で、1度だ�
     expect(await setUp({ memory, answers: [NEW] }).fresh.reloadOnce('/bag', true)).toBe(true);
   });
 
+  test('覚えに、`#`（限定公開の鍵）を残さない。鍵だけが違う住所は、同じ住所', async () => {
+    const memory = new Map<string, string>();
+    expect(await setUp({ memory }).fresh.reloadOnce('/bag?x=1#k=secret', true)).toBe(true);
+    expect([...memory.values()].join()).toContain('/bag?x=1');
+    expect([...memory.values()].join()).not.toContain('secret');
+    expect(await setUp({ memory }).fresh.reloadOnce('/bag?x=1#k=other', true)).toBe(false);
+  });
+
   test('覚えが使えない・壊れているとき', async () => {
     expect(await setUp({ memory: null }).fresh.reloadOnce('/bag', true)).toBe(false); // くり返しを止められない
     expect(await setUp({ memory: new Map([['erd:reloaded', '{']]) }).fresh.reloadOnce('/bag', true)).toBe(false);

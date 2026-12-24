@@ -207,6 +207,15 @@ describe('止めているか・混んでいるか', () => {
   });
 });
 
+test.each(['newer', 'upgraded', 'deleted'] as const)('保存を開けない訳が、%s と分かっていれば、どの順で来ても、その訳', (why) => {
+  const { status } = setUp();
+  status.storage('closed');
+  expect(status.shown().storage).toBe('closed');
+  status.storage(why);
+  status.storage('closed');
+  expect(status.shown().storage).toBe(why);
+});
+
 test('同じ中身なら、描き直させない', async () => {
   const { status } = setUp({ session: SOMEONE() });
   await status.askSession();

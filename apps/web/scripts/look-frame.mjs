@@ -74,6 +74,11 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
   const back = (page) => page.getByRole('main').page().locator('a', { hasText: /戻る$/ });
   const menu = (page) => page.getByRole('button', { name: '総合メニュー' });
   const sheet = (page) => page.getByRole('dialog', { name: '総合メニュー' });
+  /** 総合メニューが閉じ終わって、借りた部品が焦点を動かし終わるまで待つ（消えた、そのあとに動かす）。 */
+  const closed = async (page) => {
+    await sheet(page).waitFor({ state: 'detached' });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  };
   const crumbs = (page) => page.getByRole('navigation', { name: '現在地' });
   const ready = (page) => page.locator('[data-rows]').waitFor();
   /** 送って、その位置が覚えられるまで待つ（送った知らせは、次のコマに届く）。 */
@@ -125,6 +130,15 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
         same(`${width}：「← 戻る」は、履歴を足さない`, await steps(page), before);
         await page.goForward();
         same(`${width}：「← 戻る」のあとも、進める`, await until(() => at(page), recordAt(45)), recordAt(45));
+        if (engine() !== 'webkit') { // Playwright の WebKit は、よそのサイトとの行き来で、確かめごと落ちる
+          await page.route('https://out.test/**', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset="utf-8">外' }));
+          await scrollTo(page, 900);
+          await page.waitForTimeout(400);
+          await page.evaluate(() => { location.href = 'https://out.test/'; });
+          await page.waitForURL('https://out.test/');
+          await page.goBack();
+          same(`${width}：よそのサイトから戻っても、見ていた所`, [await until(() => at(page), recordAt(45)), await until(() => y(page), 900)], [recordAt(45), 900]);
+        }
         quiet(page, `移る ${width}`);
         await page.context().close();
       }
@@ -160,6 +174,19 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await back(keyed).waitFor();
       await until(() => at(keyed), ['/characters', 'キャラ - EliteRunDB', 'キャラ']);
       same('来た所の住所に、鍵を残さない', await keyed.evaluate(() => JSON.stringify(history.state).includes('secret') || document.documentElement.outerHTML.includes('secret')), false);
+      await back(keyed).click();
+      await until(() => at(keyed), recordAt(7));
+      await link(keyed, '鍵のある記録').click();
+      await until(() => at(keyed), recordAt(8));
+      await keyed.goBack();
+      await until(() => at(keyed), recordAt(7));
+      same('鍵のある住所へのリンクにも、焦点が戻る', await until(() => focusedName(keyed), '鍵のある記録'), '鍵のある記録');
+      const kept = (page, name) => page.evaluate((key) => [key in sessionStorage, JSON.stringify(sessionStorage).includes('secret')], name);
+      same('押したリンクの覚えに、鍵を残さない', await kept(keyed, 'erd:spots'), [true, false]);
+      // 束が届かずに、読み込み直したとき。
+      const lost = await open(browser, `${record(7)}#k=secret`, { before: (p) => p.route('**/assets/assemble-*.js', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' })) });
+      await lost.getByText('読み込めませんでした').first().waitFor();
+      same('読み込み直した印に、鍵を残さない。住所には、残る', [await lost.evaluate(() => location.hash), ...(await kept(lost, 'erd:reloaded'))], ['#k=secret', true, false]);
     },
 
     async '枠：続けて押す'(browser) {
@@ -183,6 +210,18 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
 
       await page.evaluate(() => { history.back(); history.forward(); history.back(); });
       same('戻る・進むを続けても、住所と中身が合う', await until(() => at(page), HOME), HOME);
+
+      // 束を待つ、短いあいだに、別へ移る：見ていない画面は、履歴に残さない。
+      const quick = await open(browser, '/hunt/history');
+      const runs = ['/hunt/history', '狩り履歴 - EliteRunDB', '狩り履歴'];
+      await until(() => at(quick), runs);
+      await quick.route('**/assets/late-*.js', () => {});
+      await quick.evaluate(() => { for (const name of ['バッグ', 'キャラ']) document.querySelector(`header a[aria-label="${name}"]`).click(); });
+      await until(() => at(quick), ['/characters', 'キャラ - EliteRunDB', 'キャラ']);
+      same('待つあいだに、別へ移ったら、「← 戻る」は、見ていた所の名前', (await back(quick).textContent()).trim(), '狩り履歴へ戻る');
+      await back(quick).click();
+      same('そこへ、戻る', await until(() => at(quick), runs), runs);
+      await quick.context().close();
 
       // 分けた束が遅いあいだに、別へ移る。
       let let_go;
@@ -251,6 +290,14 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await page.goForward();
       await until(() => at(page), named('item-21'));
       same('進むと、選んでいたときに見ていた所', await until(() => y(page), 600), 600);
+      await scrollTo(page, 800);
+      await until(() => headShown(page), 0);
+      await scrollTo(page, 700);
+      await until(() => headShown(page), 56);
+      await link(page, 'item-22').click();
+      await until(() => at(page), named('item-22'));
+      await still(page);
+      same('出ているヘッダーは、別の物を選んでも、隠れない', [await headShown(page), await stuck(page), await y(page)], [56, '56px', 700]);
       quiet(page, '選んだ物');
     },
 
@@ -395,8 +442,8 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await sheet(page).getByRole('link', { name: 'キャラ', exact: true }).click();
       const chars = ['/characters', 'キャラ - EliteRunDB', 'キャラ'];
       same('行き先を押すと、移る', await until(() => at(page), chars), chars);
-      await sheet(page).waitFor({ state: 'hidden' });
-      same('移ったあとの焦点は、中身の面', await until(() => mainFocused(page), true));
+      await closed(page);
+      same('移ったあとの焦点は、中身の面', await mainFocused(page));
       await menu(page).click();
       await still(page);
       same('いまの所に、印が付く', await page.evaluate(() => [...document.querySelectorAll('[role=dialog] [aria-current]')].map((a) => a.textContent)), ['キャラ']);
@@ -407,9 +454,62 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await sheet(page).waitFor();
       await page.goBack();
       same('開いたまま、ブラウザで戻っても、住所と中身が合う', await until(() => at(page), recordAt(1)), recordAt(1));
-      await sheet(page).waitFor({ state: 'hidden' });
-      same('そのとき、焦点が、どこかに残る', await until(() => page.evaluate(() => document.activeElement !== document.body), true));
+      await closed(page);
+      same('そのときの焦点は、中身の面', await mainFocused(page));
+
+      // 中に押せる物のある画面へ（面の中の、はじめの押せる物に、焦点を取られない）。
+      for (const [name, path] of [['狩り履歴', '/hunt/history'], ['自分の狩り', '/hunt']]) {
+        await menu(page).click();
+        await sheet(page).getByRole('link', { name, exact: true }).click();
+        await until(() => page.evaluate(() => location.pathname), path);
+        await closed(page);
+        same(`${name}へ移って、メニューが閉じ終わっても、焦点は、中身の面`, [await page.locator('main a').count() > 0, await mainFocused(page)], [true, true]);
+      }
+      for (const [how, path] of [['goBack', '/hunt/history'], ['goForward', '/hunt']]) {
+        await menu(page).click();
+        await still(page);
+        await page[how]();
+        await until(() => page.evaluate(() => location.pathname), path);
+        await closed(page);
+        same(`開いたまま ${how} でも、焦点は、中身の面`, await mainFocused(page));
+      }
+      await page.goto(`${FRAME}/`);
+      await ready(page);
+      await link(page, '記録 5').click();
+      await until(() => at(page), recordAt(5));
+      await menu(page).click();
+      await still(page);
+      await page.goBack();
+      await closed(page);
+      same('開いたまま戻っても、焦点は、押したリンクへ', await until(() => focusedName(page), '記録 5'), '記録 5');
       quiet(page, 'メニュー');
+
+      await menu(page).click();
+      await still(page);
+      same('下の行の字の、左の端が、上の入口とそろう', await page.evaluate(() => { const left = (el) => { const r = document.createRange(); r.selectNodeContents(el); return Math.round(r.getBoundingClientRect().left); }; const [tiles, more] = document.querySelectorAll('[role=dialog] nav'); return [...document.querySelectorAll('[role=dialog] nav + div > *')].map(left).concat(left(more.querySelector('a'))).every((x) => x === Math.round(tiles.querySelector('a').getBoundingClientRect().left)); }));
+
+      const forced = await open(browser, '/bag', { forcedColors: 'active' });
+      if (await forced.evaluate(() => matchMedia('(forced-colors: active)').matches)) {
+        // 枠線は、どれにも出るので、面と字の色で見る。[いまの所か, 選んだ物の色か]
+        const marks = (css) => forced.evaluate((css) => {
+          const look = (el) => { const c = getComputedStyle(el); return `${c.backgroundColor} ${c.color}`; };
+          const chosen = document.body.appendChild(document.createElement('i'));
+          chosen.style.cssText = 'forced-color-adjust: none; background-color: Highlight; color: HighlightText';
+          const all = [...document.querySelectorAll(css)].map((el) => [el.ariaCurrent !== null, look(el) === look(chosen)]);
+          chosen.remove();
+          return all;
+        }, css);
+        const submit = 'header a[href="/submit"]';
+        await forced.locator(submit).waitFor();
+        same('色をまとめて替える設定で、ほかの所にいるときの、記録の申請', await marks(submit), [[false, false]]);
+        await menu(forced).click();
+        await still(forced);
+        same('色をまとめて替える設定でも、いまの所だけが、ほかの入口と見分けられる', await marks('[role=dialog] nav:first-of-type > *'), ['ホーム', '自分の狩り', 'ルート', '祈願', 'バッグ', 'キャラ', '鶴観調整', 'ガイド'].map((name) => [name === 'バッグ', name === 'バッグ']));
+        await forced.keyboard.press('Escape');
+        await closed(forced);
+        await forced.locator(submit).click();
+        same('色をまとめて替える設定でも、記録の申請にいることが、面で分かる', await until(() => marks(submit), [[true, true]]), [[true, true]]);
+      }
 
       for (const size of [{ width: 320, height: 225 }, { width: 844, height: 390 }, { width: 390, height: 844 }]) {
         const small = await open(browser, '/', { ...size, api: { session: SOMEONE } });
@@ -639,7 +739,32 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       });
       await page.getByText('サイトが新しくなりました。このタブで書いたことは、もう保存されません。').first().waitFor();
       same('このタブの保存が使えなくなったら、知らせる', await page.getByRole('button', { name: '読み込み直す' }).count() > 0);
+      // 開き直しても、保存のほうが新しい（前の版に戻したサイトなど）：開けない訳を、「保存できない」と取り違えない。
+      await page.reload();
+      await ready(page);
+      await page.getByText('サイトが新しくなりました。このタブで書いたことは、もう保存されません。').first().waitFor();
+      await page.waitForTimeout(500);
+      same('保存のほうが新しいときも、そう知らせる', await page.getByText('この端末にデータを保存できません。').count(), 0);
       quiet(page, '保存');
+
+      const wiped = await open(browser);
+      await ready(wiped);
+      await until(() => wiped.evaluate(async () => (await indexedDB.databases()).length > 0), true);
+      await link(wiped, '記録 1').focus();
+      await wiped.evaluate(async () => {
+        for (const { name } of await indexedDB.databases()) await new Promise((r) => { const ask = indexedDB.deleteDatabase(name); ask.onsuccess = ask.onerror = ask.onblocked = r; });
+      });
+      const erased = ['/', 'EliteRunDB', 'この端末のデータを消しました'];
+      same('ほかのタブで、この端末のデータを消したら、中身を外して、そう出す', [await until(() => at(wiped), erased), await wiped.locator('[data-rows]').count()], [erased, 0]);
+      same('そのとき、枠は残り、焦点は、中身の面。同じ知らせを、重ねない', [await headShown(wiped), await mainFocused(wiped), await wiped.getByText('この端末のデータを消しました').count()], [56, true, 1]);
+      await link(wiped, 'キャラ').click();
+      await until(() => wiped.evaluate(() => location.pathname), '/characters');
+      same('ほかの画面へ移っても、中身は出さない', [await until(async () => (await at(wiped))?.[2], erased[2]), await wiped.locator('[data-fine]').count()], [erased[2], 0]);
+      await wiped.getByRole('main').getByRole('button', { name: '読み込み直す' }).click();
+      await wiped.locator('[data-fine]').waitFor();
+      same('読み込み直すと、使える', (await at(wiped))[2], 'キャラ');
+      quiet(wiped, '消したあと');
+
       const none = await open(browser, '/', { before: (p) => p.addInitScript(() => { IDBFactory.prototype.open = () => { throw new DOMException('使えない', 'InvalidStateError'); }; }) });
       await none.getByText('この端末にデータを保存できません。').first().waitFor();
       await ready(none);

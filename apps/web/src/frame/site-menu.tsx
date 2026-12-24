@@ -5,7 +5,7 @@ import { Link } from '../navigation/link.tsx';
 import { Button } from '../ui/button.tsx';
 import { AppIcon, GuideIcon, HuntIcon, RecordsIcon, SettingsIcon, SignOutIcon, TsurumiIcon } from '../ui/icons.tsx';
 import { notify } from '../ui/notice-list.ts';
-import { SidePanel } from '../ui/side-panel.tsx';
+import { SidePanel, type SidePanelProps } from '../ui/side-panel.tsx';
 import { EntryIcon } from './entry-icon.tsx';
 import { RIGHTS } from './foot.tsx';
 import { currentOf, ENTRIES } from './header.tsx';
@@ -37,7 +37,7 @@ const nameIn = ({ page, label }: To) => label ?? PAGES[page].alone ?? PAGES[page
 /** 番号の要らない画面の住所。 */
 const hrefOf = (page: PageKey) => addressOf(page as 'home');
 
-type SiteMenuProps = { open: boolean; onClose: () => void; trail: readonly PageKey[]; focusAfter: () => HTMLElement | null };
+type SiteMenuProps = { open: boolean; onClose: () => void; trail: readonly PageKey[]; focusAfter: SidePanelProps['focusAfter'] };
 
 /** 総合メニュー。行き先を押すと、すぐ閉じる。 */
 export function SiteMenu({ open, onClose, trail, focusAfter }: SiteMenuProps) {

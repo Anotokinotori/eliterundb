@@ -12,7 +12,7 @@ export const ISSUED: Readonly<Record<string, PageKey | 'server' | 'procedure'>> 
   '/records': 'records',
   '/records/0123456789ab': 'record',
   '/routes': 'routes',
-  '/routes/0123456789ab': 'routes',
+  '/routes/7b1c2d3e-4f50-4abc-8abc-0123456789ab': 'routes',
   '/submit': 'submit',
   '/hunt': 'hunt',
   '/hunt/history': 'huntHistory',

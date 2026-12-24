@@ -15,16 +15,16 @@ const Reload = () => (
   </Button>
 );
 
-/** 端末の保存が使えないときの文。 */
-const STORAGE: Record<NonNullable<Status['storage']>, string> = {
+/** 端末の保存が使えないときの文。書いている途中の字を残すため、中身は、そのまま。消したとき（deleted）だけは、中身を外して、そこで知らせる（Erased）。 */
+const STORAGE: Record<Exclude<Status['storage'], 'deleted' | null>, string> = {
   upgraded: 'サイトが新しくなりました。このタブで書いたことは、もう保存されません。',
   newer: 'サイトが新しくなりました。このタブで書いたことは、もう保存されません。',
-  deleted: 'この端末のデータを消しました。続けて使うには、読み込み直してください。',
   closed: 'この端末にデータを保存できません。ブラウザの設定か、空き容量を確かめてください。',
 };
 
 export function Bands() {
-  const { busy, storage } = useStatus();
+  const { busy, storage: why } = useStatus();
+  const storage = why === 'deleted' ? null : why;
   const newer = useNewer();
   // 途中まで送って読んでいる人にも、すぐ分かるように、知らせでも出す（帯は、上に残る）。
   useEffect(() => {
@@ -39,6 +39,6 @@ export function Bands() {
         公開記録・ログイン・同期は、朝9時ごろに戻ります。この端末のデータは、いつもどおり使えます。
       </Callout>,
     );
-  if (newer && !storage) bands.push(<Callout key="newer" title="サイトが新しくなりました" action={<Reload />} />);
+  if (newer && !why) bands.push(<Callout key="newer" title="サイトが新しくなりました" action={<Reload />} />);
   return bands.length ? <div className={styles.bands}>{bands}</div> : null;
 }

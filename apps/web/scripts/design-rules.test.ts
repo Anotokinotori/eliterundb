@@ -178,8 +178,18 @@ describe('画面', () => {
   });
 
   test('サイトの中へのリンクは、Link で書く', async () => {
-    for (const a of ['<a href="/bag">x</a>', "<a className={styles.x} href={'/bag'}>x</a>", '<a\n  href={addressOf("bag")}\n>x</a>', '<a href={`/record/${id}`}>x</a>']) expect(await check('src/screens/home.tsx', a), a).toHaveLength(1);
-    for (const a of ['<a href="#main">x</a>', '<a href="https://discord.com/">x</a>', '<a href="//example.com/">x</a>', '<Link to="/bag">x</Link>', '<a {...rest} href={to}>x</a>']) expect(await check('src/screens/home.tsx', a), a).toEqual([]);
+    for (const a of ['<a href="/bag">x</a>', "<a className={styles.x} href={'/bag'}>x</a>", '<a\n  href={addressOf("bag")}\n>x</a>', '<a href={`/record/${id}`}>x</a>', '<a onClick={() => go()} href="/bag">x</a>', '<a title="a > b" href="/bag">x</a>', '<a {...rest} href={to}>x</a>', "<a href={far ? 'https://example.com/' : '/bag'}>x</a>"]) expect(await check('src/screens/home.tsx', a), a).toHaveLength(1);
+    for (const a of ['<a href="#main">x</a>', '<a href="https://discord.com/">x</a>', '<a href="//example.com/">x</a>', '<Link to="/bag">x</Link>', '<Link to={to} href="/bag">x</Link>', '<a id="top">x</a><Row href="/bag" />', "<a href={'mailto:a@example.com'}>x</a>", '{/* 規格外：訳 */}\n<a href="/">x</a>']) expect(await check('src/screens/home.tsx', a), a).toEqual([]);
+    expect(await check('src/navigation/link.tsx', '<a {...rest} href={to}>x</a>')).toEqual([]);
+  });
+
+  test('住所は、じかに替えない', async () => {
+    for (const code of ["location.href = '/bag';", "window.location = '/bag';", 'location.assign(url);', "location.replace('/bag');", "location.search = '';", "history.pushState(null, '', '/bag');", 'window.history.replaceState(null, "", to);', 'history.back();']) {
+      expect(await check('src/screens/home.tsx', code), code).toHaveLength(1);
+      expect(await check('src/navigation/site.tsx', code), code).toEqual([]);
+      expect(await check('src/app/login.ts', `// 規格外：訳\n${code}`), code).toEqual([]);
+    }
+    for (const code of ["if (location.href === '/bag') run();", 'const location = useHere();', 'location.reload();', 'const { href } = location;', 'site.history.back();', 'const at = history.state;']) expect(await check('src/screens/home.tsx', code), code).toEqual([]);
   });
 
   test('部品は、決まった向きにだけ読む。型だけなら、読んでよい', async () => {

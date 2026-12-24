@@ -1,36 +1,41 @@
 // 履歴の1件ごとの、見ていた所（DK-0137）：スクロールの位置と、押したリンク。戻ったとき・進んだとき・読み込み直したときに、もとの所へ。
 //
 // 位置は、動くたびに覚える。離れるときに読むと、中身が替わって短くなったあとの、詰まった値になる。
-import { tabMemory } from './fresh.ts';
+// タブの覚えに書くのは、止まったとき・移ったとき・見えなくなったとき（離れるときだけだと、ブラウザやタブの捨てられ方で、残らない）。
+import { tabMemory, withoutHash } from './fresh.ts';
 
 type Spot = {
   y: number;
   /** 中を流せる所（`data-pane` に名前を書いた物）の、位置。 */
   panes: Record<string, [left: number, top: number]>;
-  /** ここから移るときに押したリンクの、道と、同じ道のリンクのうちの何番目か。 */
+  /** ここから移るときに押したリンクの、道（`#` は除く）と、同じ道のリンクのうちの何番目か。 */
   pressed?: [href: string, nth: number];
 };
 
 const KEY = 'erd:spots';
 const KEPT = 60;
+/** 動かなくなってから、書くまで。 */
+const RESTS = 200;
 /** 中身が届くのを、追う限り。 */
 const CHASE = 20_000;
 /** 本人が、自分で動かし始めた印。 */
 const TAKEN_OVER = ['wheel', 'touchstart', 'pointerdown', 'mousedown', 'keydown'] as const;
 
 /** その道へのリンク。束を待つあいだ、前の画面が、見えない形で残るので、見えている物だけ。 */
-const linksTo = (href: string) => [...document.querySelectorAll('a')].filter((a) => a.getAttribute('href') === href && a.checkVisibility());
+const linksTo = (href: string) => [...document.querySelectorAll('a')].filter((a) => withoutHash(a.getAttribute('href') ?? '') === href && a.checkVisibility());
 
 export class Spots {
   readonly #spots: Map<string, Spot>;
   #now: string | null = null;
   #stop: (() => void) | null = null;
+  #resting: ReturnType<typeof setTimeout> | undefined;
 
   constructor() {
     this.#spots = new Map(kept());
     history.scrollRestoration = 'manual'; // ブラウザの復元は、中身が届く前に、短いページで詰まる
     window.addEventListener('scroll', this.#scrolled, { capture: true, passive: true });
     window.addEventListener('pagehide', this.#keep);
+    document.addEventListener('visibilitychange', this.#keep);
   }
 
   readonly #scrolled = (event: Event) => {
@@ -38,11 +43,13 @@ export class Spots {
     if (!spot || this.#stop) return; // 追っている途中の、詰まった位置は、覚えない
     if (event.target === document) spot.y = window.scrollY;
     else if (event.target instanceof HTMLElement && event.target.dataset['pane']) spot.panes[event.target.dataset['pane']] = [event.target.scrollLeft, event.target.scrollTop];
+    clearTimeout(this.#resting);
+    this.#resting = setTimeout(this.#keep, RESTS);
   };
 
   readonly #keep = () => {
     try {
-      tabMemory()?.setItem(KEY, JSON.stringify([...this.#spots].slice(-KEPT)));
+      tabMemory()?.setItem(KEY, JSON.stringify([...this.#spots]));
     } catch {
       // 覚えられなければ、読み込み直したときに、上から始まるだけ。
     }
@@ -56,11 +63,13 @@ export class Spots {
     return this.#spots.has(key);
   }
 
-  /** 押したリンクを、いまの所に覚える。 */
+  /** 押したリンクを、いまの所に覚える。重ねた入れ物（総合メニューなど）の中の物は、戻ったときには閉じているので、覚えない。 */
   press(link: HTMLAnchorElement) {
     const spot = this.#spot();
-    const href = link.getAttribute('href') ?? '';
-    if (spot) spot.pressed = [href, linksTo(href).indexOf(link)];
+    const href = withoutHash(link.getAttribute('href') ?? '');
+    if (!spot) return;
+    if (link.closest('[role="dialog"]')) delete spot.pressed;
+    else spot.pressed = [href, linksTo(href).indexOf(link)];
   }
 
   /** 初めての所に来た。carry なら、同じ画面のまま（`?` だけが替わった）なので、位置を引き継ぐ。 */
@@ -71,6 +80,7 @@ export class Spots {
     this.#spots.delete(key);
     this.#spots.set(key, carry && before ? { y: before.y, panes: { ...before.panes } } : { y: 0, panes: {} });
     for (const old of [...this.#spots.keys()].slice(0, -KEPT)) this.#spots.delete(old);
+    this.#keep();
   }
 
   /**
@@ -80,6 +90,7 @@ export class Spots {
   restore(key: string, focus: boolean) {
     this.#stop?.();
     this.#now = key;
+    this.#keep();
     const spot = this.#spots.get(key);
     if (!spot) return;
     let looking = focus && spot.pressed !== undefined;

@@ -9,6 +9,9 @@ export type Freshness = 'newer' | 'same' | 'unknown';
 /** HTML の中の、束の名前。 */
 export const bundleNames = (html: string) => [...new Set(html.match(/\/assets\/[\w.-]+/g) ?? [])].sort().join(' ');
 
+/** タブの覚えと履歴に書く住所からは、`#` を落とす（限定公開の鍵が入ることがある）。 */
+export const withoutHash = (href: string) => href.replace(/#.*$/s, '');
+
 /** このタブの覚え（sessionStorage）。使えなければ null。 */
 export type TabMemory = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
 export type FreshOptions = {
@@ -76,7 +79,7 @@ export class Fresh {
     const found = await this.look(evenSame);
     if (found === 'unknown' || (found === 'same' && !evenSame)) return false;
     const { memory } = this.#options;
-    const mark = `${this.#found?.names} ${href}`;
+    const mark = `${this.#found?.names} ${withoutHash(href)}`;
     try {
       if (!memory) return false; // 覚えられないなら、くり返しを止められない
       const done: unknown = JSON.parse(memory.getItem(KEY) ?? '[]');

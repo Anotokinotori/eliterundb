@@ -157,6 +157,15 @@
       background-color: color-mix(in srgb, var(--color-on-ink) 22%, transparent);
     }
   }
+  /* 透けた枠線が、どれも見えるようになるので、いまの所は、面で見分ける（載せたときの色より、後ろに置く）。 */
+  @media (forced-colors: active) {
+    .submit[aria-current] {
+      border-color: Highlight;
+      background-color: Highlight;
+      color: HighlightText;
+      forced-color-adjust: none;
+    }
+  }
   /* 見た目は 36px。指で押すときは、44px まで受ける。 */
   @media (pointer: coarse) {
     .submit::after {

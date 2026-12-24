@@ -15,8 +15,11 @@ export type SidePanelProps = {
   children: ReactNode;
   /** 下の端に、いつも見える物。 */
   foot?: ReactNode;
-  /** 閉じたあとに、焦点を置く所（開いたボタンなど）。閉じるときに聞く。WebKit は、押したボタンに焦点を移さないので、いつも名指しする。 */
-  focusAfter: () => HTMLElement | null;
+  /**
+   * 閉じたあとに、焦点を置く、押せる物（開いたボタンなど）。閉じるときに聞く。WebKit は、押したボタンに焦点を移さないので、いつも名指しする。
+   * false：もう別の所に置いてあるので、動かさない。押せない物を返すと、その中の、はじめの押せる物に移ってしまう。
+   */
+  focusAfter: () => HTMLElement | null | false;
 };
 
 /**

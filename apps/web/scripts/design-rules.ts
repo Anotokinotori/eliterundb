@@ -140,6 +140,24 @@ function closing(text: string, open: number) {
   return text.length;
 }
 
+/** タグの中の、属性の値（'…' か {…} の中身）。前の属性の中（onClick={() => …} の > など）は、飛ばす。無ければ null。 */
+function attribute(text: string, tag: number, name: string) {
+  for (let i = tag + 1; i < text.length && text[i] !== '>'; i++) {
+    const named = text.startsWith(`${name}=`, i) && /\s/.test(text[i - 1] ?? '');
+    if (named) i += name.length + 1;
+    const from = i;
+    if (text[i] === '{') i = closing(text, i);
+    else if (text[i] === '"' || text[i] === "'") i = text.indexOf(text[i] ?? '', i + 1);
+    if (i < 0) return null;
+    if (named) return text[from] === '{' ? text.slice(from + 1, i).trim() : text.slice(from, i + 1);
+  }
+  return null;
+}
+/** サイトの外か、同じページの中への住所と、読んで分かる形（文字で始まる）。 */
+const ELSEWHERE = /^["'`](?:#|\/\/|https?:|mailto:)/;
+/** 住所を、じかに替える書き方。 */
+const MOVES = /\blocation\.(?:(?:href|pathname|search|hash)\s*=(?!=)|(?:assign|replace)\()|\b(?:window|globalThis|document)\.location\s*=(?!=)|(?<!\.)\b(?:(?:window|globalThis)\.)?history\.(?:pushState|replaceState|back|forward|go)\(/g;
+
 /** 前の { が、関数の中身の始まりか（if や switch の { ではなく）。限り：戻り値の型に { } を書いた関数は、分からない。 */
 function opensFunction(text: string, brace: number) {
   const before = text.slice(0, brace).trimEnd();
@@ -306,8 +324,13 @@ export async function designProblems(files: SourceFile[], theme: string, base: s
         if (borrowed.test(m[2] ?? '') && !home.test(path)) say(lineAt(blanked, m.index), `${m[2]} を、じかに読んでいます。${where}を使います`);
       }
     }
-    for (const m of path.startsWith('src/navigation/') ? [] : blanked.matchAll(/<a\b[^>]*?\shref=\{?\s*(?:["'`]\/(?!\/)|addressOf\()/g)) {
-      say(lineAt(blanked, m.index), 'サイトの中へのリンクを、じかに書いています。src/navigation/ の Link を使います（ページごと読み込み直さないため）');
+    if (!path.startsWith('src/navigation/')) {
+      for (const m of blanked.matchAll(/<a(?=\s)/g)) {
+        const href = attribute(blanked, m.index, 'href');
+        if (href !== null && !ELSEWHERE.test(href)) say(lineAt(blanked, m.index), 'サイトの中へのリンクか、行き先の分からないリンクを、じかに書いています。src/navigation/ の Link を使います（ページごと読み込み直さないため）');
+      }
+      // 見本は、移る仕組みの無い、1枚のページ。
+      for (const m of path.startsWith('src/') ? blanked.matchAll(MOVES) : []) say(lineAt(blanked, m.index), `住所を、じかに替えています（${m[0]}）。src/navigation/ の Link か useGo を使います`);
     }
     // import … from・export … from（型だけのものは、通す）と、import('…')・import '…'・new URL('…')・import.meta.glob('…')。
     const reads = [

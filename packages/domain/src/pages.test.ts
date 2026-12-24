@@ -4,7 +4,7 @@ import { ISSUED } from './pagesIssued.ts';
 
 // 画面の表と、配った住所（DK-0135）。
 
-const IDS = { public: '0123456789ab', own: '7b1c2d3e4f50', item: 'first-run' };
+const IDS = { public: '0123456789ab', route: '7b1c2d3e-4f50-4abc-8abc-0123456789ab', own: '7b1c2d3e4f50', item: 'first-run' };
 const idOf = (page: PageKey) => IDS[(/\$(\w+)/.exec(PAGES[page].path)?.[1] ?? 'public') as keyof typeof IDS];
 const under = (path: string, head: string) => path === head || path.startsWith(`${head}/`);
 const servedFirst = (path: string) => SERVER_PATHS.some((p) => under(path, p.replace(/\/\*$/, '')));
@@ -34,7 +34,7 @@ test('表の道は、書き方の決まりどおり。取っておいた名前�
   const paths = PAGE_KEYS.map((page) => PAGES[page].path);
   expect(new Set(paths).size).toBe(paths.length);
   for (const path of paths) {
-    expect(path).toMatch(/^\/$|^(?:\/[a-z]+)+(?:\/\$(?:public|own)(?:\?$|\/[a-z]+)?|\/\$item\?)?$/);
+    expect(path).toMatch(/^\/$|^(?:\/[a-z]+)+(?:\/\$(?:public|route|own)(?:\?$|\/[a-z]+)?|\/\$item\?)?$/);
     expect(path, '使わない言葉（UI-DEC-0107）').not.toMatch(/ranking|leaderboard/);
     for (const head of RESERVED) expect(under(path, head), `${path} と ${head}`).toBe(false);
     expect(PROCEDURES.some((head) => path.startsWith(head)), path).toBe(false);
@@ -64,7 +64,7 @@ test('道のり：起点から、いまいる所まで。親は、どれも表�
   const said = (page: PageKey, id: string | null = null) => crumbsOf(page, id).map((c) => `${c.title} ${c.href}`);
   expect(said('home')).toEqual(['ホーム /']);
   expect(said('record', IDS.public)).toEqual(['ホーム /', '記録の詳細 /records/0123456789ab']);
-  expect(said('routes', IDS.public)).toEqual(['ホーム /', 'ルート /routes', 'ルートの詳細 /routes/0123456789ab']);
+  expect(said('routes', IDS.route)).toEqual(['ホーム /', 'ルート /routes', `ルートの詳細 /routes/${IDS.route}`]);
   expect(said('huntRouteEdit', IDS.own)).toEqual(['ホーム /', '自分の狩り /hunt', 'ルート /hunt/routes', 'ルートの詳細 /hunt/routes/7b1c2d3e4f50', '編集 /hunt/routes/7b1c2d3e4f50/edit']);
   expect(said('tsurumiGoal')).toEqual(['ホーム /', 'ルート /routes', '鶴観調整プランナー /tsurumi', '目標の配置 /tsurumi/goal']);
   for (const page of PAGE_KEYS) {
