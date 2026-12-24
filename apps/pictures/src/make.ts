@@ -12,8 +12,8 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { type PictureFile, type PictureForm, PICTURE_FORMS, pictureFilesOf, picturePath, picturesOriginOf } from '@eliterundb/domain';
-import { type Get, getSource, type Sleep } from './source.ts';
+import { type PictureFile, type PictureForm, PICTURE_FORMS, pictureFilesOf, picturePath } from '@eliterundb/domain';
+import { bytesWithin, type Get, getSource, type Sleep } from './source.ts';
 
 /** 置き場所に載っているものの一覧（`/list.json`）。`files`：道 → 中身の印。`config`：ヘッダーと、Worker の設定の印。 */
 export interface PictureList {
@@ -22,8 +22,10 @@ export interface PictureList {
 }
 
 export interface MakeOptions {
-  /** サイトの出どころ（置き場所の出どころは、ここから決まる）。 */
+  /** 止めているかと、承認した分を聞く、サイトの出どころ。 */
   readonly site: string;
+  /** 置き場所の出どころ（neighbor.ts の `neighborOriginOf`）。 */
+  readonly store: string;
   /** 置き場所に、まだ何も無い、はじめの回か。名乗らずに、一覧が無ければ、投げる（配信を切ってある所へ、載せ直さない）。 */
   readonly first: boolean;
   /** はじめの表の、絵の名前。 */
@@ -62,7 +64,8 @@ const CARRY_AT_ONCE = 8;
 export const FILES_MAX = 19_000;
 /** 画像1枚の、大きさの上限（バイト）。今の、いちばん大きいものの、3倍ほど。 */
 export const PICTURE_MAX_BYTES = 300_000;
-const ANSWER_WAIT_MS = 30_000;
+/** サイトと置き場所への、1回の時間の上限と、試し直すまでの間と、答えの大きさの上限（バイト。一覧に `FILES_MAX` 枚が載っても、収まる）。 */
+const [ANSWER_WAIT_MS, AGAIN_MS, ANSWER_MAX_BYTES] = [30_000, 3_000, 4_000_000];
 
 const LIST = '/list.json';
 const ICON = /^UI_[A-Za-z0-9_]{1,80}$/;
@@ -77,6 +80,19 @@ const isWebp = (data: Uint8Array): boolean => {
   const file = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
   return /^RIFF....WEBP$/s.test(file.toString('latin1', 0, 12)) && file.readUInt32LE(4) + 8 === file.length;
 };
+/**
+ * 置き場所の一覧（どれも、`{` で始まる）らしい答えか。作ったばかりの Worker は、どの道にも、ひな形の文を 200 で返すので、はじめて載せる回
+ * （`--first`）だけ、これで「まだ何も無い」と見分ける。壊れた一覧は、`{` で始まるので、はじめて、と名乗っても、止まる。
+ */
+const isOurs = (data: Uint8Array): boolean => data[0] === 0x7b;
+/** 読めなければ、null。 */
+const jsonOf = (data: Uint8Array): unknown => {
+  try {
+    return JSON.parse(new TextDecoder().decode(data));
+  } catch {
+    return null;
+  }
+};
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** 一覧の形か。 */
@@ -90,18 +106,31 @@ export function readList(value: unknown): PictureList | null {
 const listText = ({ config, files }: PictureList): string => `${JSON.stringify({ config, files: Object.fromEntries(Object.entries(files).sort(([a], [b]) => (a < b ? -1 : 1))) }, null, 1)}\n`;
 
 export async function make(options: MakeOptions): Promise<Made> {
-  const { site, first, base, out, headers, get, sleep, say } = options;
-  const store = picturesOriginOf(new URL(site).hostname);
-  if (store === null) throw new Error('サイトの住所から、置き場所の住所を、決められません。');
+  const { site, store, first, base, out, headers, get, sleep, say } = options;
 
-  const ask = async (url: string): Promise<Response> => get(url, { headers: { Accept: 'application/json, image/webp' }, redirect: 'error', signal: AbortSignal.timeout(ANSWER_WAIT_MS) }).catch(() => Promise.reject(new Error('サイトか、置き場所に、届きませんでした。')));
+  /**
+   * サイトか、置き場所に頼んで、終わりまで読む。届かない・途中で切れた・大きすぎる・向こうの不調（5xx）は、間をあけて、もう1度だけ頼む
+   * （地図の道具と同じ。DK-0114）。止めている、の断り（503）も、頼み直してから、読む。
+   */
+  const ask = async (url: string): Promise<{ readonly status: number; readonly data: Uint8Array }> => {
+    const once = async () => {
+      const response = await get(url, { headers: { Accept: 'application/json, image/webp' }, redirect: 'error', signal: AbortSignal.timeout(ANSWER_WAIT_MS) });
+      const data = await bytesWithin(response, ANSWER_MAX_BYTES);
+      if (data === null) throw new Error('大きすぎる');
+      return { status: response.status, data };
+    };
+    const answer = await once().catch(() => null);
+    if (answer !== null && answer.status < 500) return answer;
+    await sleep(AGAIN_MS);
+    return once().catch(() => Promise.reject(new Error('サイトか、置き場所に、届きませんでした。')));
+  };
 
   /** 承認した分の、絵の名前。止めている・休んでいるなら、null。 */
   const approvedIcons = async (): Promise<readonly string[] | null> => {
-    const response = await ask(new URL('/api/pictures/icons', site).href);
-    const body: unknown = await response.json().catch(() => null);
-    if (response.status === 503 && isRecord(body) && (body.error === 'feature-stopped' || body.error === 'maintenance')) return null;
-    if (response.status !== 200 || !isRecord(body) || !Array.isArray(body.icons)) throw new Error(`サイトが、絵の名前を答えませんでした（状態 ${response.status}）。`);
+    const { status, data } = await ask(new URL('/api/pictures/icons', site).href);
+    const body = jsonOf(data);
+    if (status === 503 && isRecord(body) && (body.error === 'feature-stopped' || body.error === 'maintenance')) return null;
+    if (status !== 200 || !isRecord(body) || !Array.isArray(body.icons)) throw new Error(`サイトが、絵の名前を答えませんでした（状態 ${status}）。`);
     return body.icons.filter((icon): icon is string => typeof icon === 'string' && ICON.test(icon));
   };
 
@@ -113,8 +142,9 @@ export async function make(options: MakeOptions): Promise<Made> {
   if (icons === null) return { state: 'stopped', ...nothing };
 
   const answer = await ask(`${store}${LIST}`);
-  const live = answer.status === 200 ? readList(await answer.json().catch(() => null)) : null;
-  if (live === null && !(first && answer.status === 404)) throw new Error(`置き場所の一覧を、読めませんでした（状態 ${answer.status}）。はじめて載せるときだけ、--first を付けます。`);
+  const live = answer.status === 200 ? readList(jsonOf(answer.data)) : null;
+  const isEmpty = answer.status === 404 || (answer.status === 200 && !isOurs(answer.data));
+  if (live === null && !(first && isEmpty)) throw new Error(`置き場所の一覧を、読めませんでした（状態 ${answer.status}）。はじめて載せるときだけ、--first を付けます。`);
 
   const need = new Map<string, PictureFile>([...base, ...icons].flatMap(pictureFilesOf).map((file) => [picturePath(file), file]));
   if (need.size > FILES_MAX) throw new Error(`画像が、多すぎます（${need.size}）。`);
@@ -198,9 +228,8 @@ export async function make(options: MakeOptions): Promise<Made> {
   const carry = async (path: string, hash: string): Promise<void> => {
     const here = await held(path);
     if (here === null || hashOf(here) !== hash) {
-      const response = await ask(`${store}${path}`);
-      const data = response.status === 200 ? new Uint8Array(await response.arrayBuffer()) : null;
-      if (data === null || hashOf(data) !== hash) throw new Error(`置き場所の画像が、一覧と違います（${path}）。`);
+      const { status, data } = await ask(`${store}${path}`);
+      if (status !== 200 || hashOf(data) !== hash) throw new Error(`置き場所の画像が、一覧と違います（${path}）。`);
       await put(path, data);
     }
   };

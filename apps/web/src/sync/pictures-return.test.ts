@@ -56,7 +56,7 @@ function bench() {
       renewals.push(renewed);
       return renewed;
     };
-    const pictures = new Pictures({ catalog: { shown: catalog.shown, subscribe: catalog.subscribe, renew }, materials, clock, memory, hostname: 'www.some-name.workers.dev' });
+    const pictures = new Pictures({ catalog: { shown: catalog.shown, subscribe: catalog.subscribe, renew }, materials, clock, memory, origin: 'https://pictures.some-name.workers.dev' });
     const heard = vi.fn();
     pictures.subscribe(heard);
     await Promise.all([catalog.open(), materials.open()]);

@@ -7,6 +7,7 @@
 // - 座標は、ゲームの座標（map.ts）。地図の絵の、段 0 の画素の数え方にするには、組ごとの原点を足す（`mapPixelOf`）。
 import { z } from 'zod';
 import { floorIdSchema, mapIdSchema, warpPointIdSchema } from './map.ts';
+import { labelSchema } from './text.ts';
 
 /** 地図の一覧の、置き場所の中の道。 */
 export const MAP_INDEX_PATH = '/maps.json';
@@ -16,7 +17,21 @@ export const MAP_TILE_SIDE = 256;
 const HASH = '[0-9a-f]{16}';
 const fileSchema = (folder: string, extension: string) => z.string().regex(new RegExp(`^/${folder}/(?:\\d{1,9}-)?${HASH}\\.${extension}$`));
 const pictureSchema = fileSchema('pictures', 'webp');
-const pairSchema = z.tuple([z.number(), z.number()]);
+
+/**
+ * 1つの地図の、名前の長さ（字）・座標（ゲームの座標。原点も）・数の上限（DK-0122）。越えたものは、形が違うものとして、読まない。
+ * 今の7つの地図では、いちばん多いもので、マス 24,552・階 370（全部の地図で）・ワープ 745・敵の印 4,995。作る道具（apps/mapdata/src/read.ts）も、同じ数を使う。
+ */
+export const MAP_LIMITS = { mapName: 40, name: 80, shortName: 20, spot: 200_000, cells: 80_000, floors: 2_000, warps: 5_000, kinds: 1_000, marks: 50_000 } as const;
+/** 一覧に入る地図の数の上限（今は 7）。 */
+const MAPS_MAX = 50;
+
+const spotSchema = z.number().min(-MAP_LIMITS.spot).max(MAP_LIMITS.spot);
+const pairSchema = z.tuple([spotSchema, spotSchema]);
+const nameSchema = labelSchema(MAP_LIMITS.name);
+/** 公式の番号（まとまりと、敵の種類）。 */
+const numberSchema = z.string().regex(/^\d{1,20}$/);
+const total = <T>(items: readonly T[], countOf: (item: T) => number): number => items.reduce((sum, item) => sum + countOf(item), 0);
 
 /** タイルの無いマス（地図の外。何も描かない）と、画像のあるマスの字。ほかの字は、1色のマス（`colors` の何番め）。 */
 export const MAP_CELL = { nothing: ' ', picture: '.' } as const;
@@ -42,6 +57,7 @@ export const mapTilesSchema = z
     colors: z.array(z.string().regex(/^#[0-9a-f]{6}$/)).max(MAP_COLOR_CELLS.length),
     cells: z.array(z.string()),
   })
+  .refine(({ cells }) => total(cells, (row) => row.length) <= MAP_LIMITS.cells)
   .refine(({ size, zooms: [from, to], colors, cells }) => {
     const known = new Set<string>([...Object.values(MAP_CELL), ...MAP_COLOR_CELLS.slice(0, colors.length).split('')]);
     return cells.length === to - from + 1 && cells.every((row, i) => {
@@ -54,7 +70,7 @@ export type MapTiles = z.infer<typeof mapTilesSchema>;
 /** 地図1枚。`name` は、公式の日本語の名前。`enemies` は、敵の印をまだ1度も組めていなければ null（地図は、それだけで出す。TIME-DEC-0023）。 */
 export const mapEntrySchema = z.object({
   id: mapIdSchema,
-  name: z.string().min(1),
+  name: labelSchema(MAP_LIMITS.mapName),
   tiles: mapTilesSchema,
   floors: fileSchema('floors', 'json'),
   warps: fileSchema('warps', 'json'),
@@ -63,7 +79,7 @@ export const mapEntrySchema = z.object({
 export type MapEntry = z.infer<typeof mapEntrySchema>;
 
 /** 地図の一覧。並びは、公式の並び。 */
-export const mapIndexSchema = z.object({ maps: z.array(mapEntrySchema).min(1) });
+export const mapIndexSchema = z.object({ maps: z.array(mapEntrySchema).min(1).max(MAPS_MAX) });
 export type MapIndex = z.infer<typeof mapIndexSchema>;
 
 /**
@@ -72,12 +88,14 @@ export type MapIndex = z.infer<typeof mapIndexSchema>;
  * - `picture`・`box`：地形の絵と、それを置く所（ゲームの座標の、左・上・右・下）。絵の無い階は、どちらも null。
  */
 export const mapFloorsSchema = z.object({
-  groups: z.array(
-    z.object({
-      id: z.string(),
-      floors: z.array(z.object({ id: floorIdSchema, name: z.string(), short: z.string(), picture: pictureSchema.nullable(), box: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullable() })).min(1),
-    }),
-  ),
+  groups: z
+    .array(
+      z.object({
+        id: numberSchema,
+        floors: z.array(z.object({ id: floorIdSchema, name: nameSchema.or(z.literal('')), short: labelSchema(MAP_LIMITS.shortName).or(z.literal('')), picture: pictureSchema.nullable(), box: z.tuple([spotSchema, spotSchema, spotSchema, spotSchema]).nullable() })).min(1),
+      }),
+    )
+    .refine((groups) => total(groups, ({ floors }) => floors.length) <= MAP_LIMITS.floors),
 });
 export type MapFloors = z.infer<typeof mapFloorsSchema>;
 
@@ -95,7 +113,7 @@ export const MAP_WARP_KINDS = ['waypoint', 'statue', 'domain'] as const;
  * - `place`：公式の地名のうち、この地点を含む、いちばん狭いもの（無ければ null）。公式の地図は、地点ごとの名前を持たない。
  */
 export const mapWarpsSchema = z.object({
-  warps: z.array(z.object({ id: warpPointIdSchema, kind: z.enum(MAP_WARP_KINDS), x: z.number(), y: z.number(), depth: depthSchema, floor: floorIdSchema.nullable(), place: z.string().min(1).nullable() })),
+  warps: z.array(z.object({ id: warpPointIdSchema, kind: z.enum(MAP_WARP_KINDS), x: spotSchema, y: spotSchema, depth: depthSchema, floor: floorIdSchema.nullable(), place: nameSchema.nullable() })).max(MAP_LIMITS.warps),
 });
 export type MapWarps = z.infer<typeof mapWarpsSchema>;
 export type MapWarp = MapWarps['warps'][number];
@@ -107,15 +125,18 @@ export type MapWarp = MapWarps['warps'][number];
  * - `marks`：場所。`[x, y]`か、地上でなければ `[x, y, 深さの番号, 階の名前か null]`。
  */
 export const mapEnemiesSchema = z.object({
-  kinds: z.array(
-    z.object({
-      id: z.string(),
-      name: z.string(),
-      elite: z.boolean(),
-      picture: pictureSchema.nullable(),
-      marks: z.array(z.union([pairSchema, z.tuple([z.number(), z.number(), z.int().min(0).max(MAP_DEPTHS.length - 1), floorIdSchema.nullable()])])),
-    }),
-  ),
+  kinds: z
+    .array(
+      z.object({
+        id: numberSchema,
+        name: nameSchema.or(z.literal('')),
+        elite: z.boolean(),
+        picture: pictureSchema.nullable(),
+        marks: z.array(z.union([pairSchema, z.tuple([spotSchema, spotSchema, z.int().min(0).max(MAP_DEPTHS.length - 1), floorIdSchema.nullable()])])),
+      }),
+    )
+    .max(MAP_LIMITS.kinds)
+    .refine((kinds) => total(kinds, ({ marks }) => marks.length) <= MAP_LIMITS.marks),
 });
 export type MapEnemies = z.infer<typeof mapEnemiesSchema>;
 

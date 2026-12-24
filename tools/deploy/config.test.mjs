@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { neighborOriginOf } from '../../packages/domain/src/neighbor.ts';
+import { HOSTING_ACCOUNT, neighborOriginOf } from '../../packages/domain/src/neighbor.ts';
 import { deployArgs } from './publish.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -202,29 +202,30 @@ const policy = (pictures = '', mapdata = '') =>
 
 test('画面の静的なファイルに付ける、応答のヘッダー（DK-0034。変えるときは、決め事と一緒に）', () => {
   const text = readFileSync(join(root, 'apps/web/public/_headers'), 'utf8');
+  // ゲームの画像の置き場所（DK-0103）と、地図のデータの置き場所（DK-0113）。足すのは、画像を読み込める所と、通信できる所の、1つずつだけ。
+  // ホストは、そのまま書く（DK-0121）。アカウントの名前が、まだ無いあいだは、書かない。
+  const site = HOSTING_ACCOUNT === null ? policy() : policy(` https://pictures.${HOSTING_ACCOUNT}.workers.dev`, ` https://mapdata.${HOSTING_ACCOUNT}.workers.dev`);
   assert.deepEqual(parseHeadersFile(text), {
     '/*': {
       'X-Robots-Tag': 'noindex, nofollow, noarchive',
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'no-referrer',
-      'Content-Security-Policy': policy(),
+      'Content-Security-Policy': site,
       'Cross-Origin-Opener-Policy': 'same-origin',
       'Cross-Origin-Resource-Policy': 'same-origin',
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), midi=()',
       'Strict-Transport-Security': 'max-age=31536000',
     },
-    // ゲームの画像の置き場所（DK-0103）と、地図のデータの置き場所（DK-0113）。足すのは、画像を読み込める所と、通信できる所の、1つずつだけ。
-    'https://www.:account.workers.dev/*': { '! Content-Security-Policy': '', 'Content-Security-Policy': policy(' https://pictures.:account.workers.dev', ' https://mapdata.:account.workers.dev') },
     'https://localhost/*': { '! Content-Security-Policy': '', 'Content-Security-Policy': policy(' http://localhost:8281', ' http://localhost:8282') },
   });
   // Cloudflare が読む長さの限り（1行 2,000 字）に収まっている。
   for (const line of text.split('\n')) assert.ok(line.length < 2000);
 });
 
-test('ヘッダーが開ける置き場所は、画面が作る住所・置き場所の Worker の名前とポートと、同じ（DK-0103・DK-0113）', () => {
+test('ヘッダーが開ける置き場所は、画面が作る住所・置き場所の Worker の名前とポートと、同じ（DK-0103・DK-0113・DK-0121）', () => {
   for (const [name, port] of [['pictures', 8281], ['mapdata', 8282]]) {
-    for (const [host, place] of [['www.some-name.workers.dev', `https://${name}.some-name.workers.dev`], ['localhost', `http://localhost:${port}`]]) assert.equal(neighborOriginOf(host, name), place);
+    for (const [host, place] of [['www.some-name.workers.dev', `https://${name}.example.workers.dev`], ['localhost', `http://localhost:${port}`]]) assert.equal(neighborOriginOf(host, name, 'example'), place);
     const worker = parseJsonc(readFileSync(join(root, `apps/${name}/wrangler.jsonc`), 'utf8'));
     assert.deepEqual([worker.name, worker.dev], [name, { ip: 'localhost', port }]);
   }

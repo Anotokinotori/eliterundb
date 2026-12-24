@@ -7,7 +7,7 @@
 //       ただし、行を出さなくする書き換えは、道具では止まらない（判定を動かすのは、判定される版のワークフローなので。レビューで見る。DK-0032）。
 
 /** 1：本番に出す仕組み。鍵を持つジョブで動くものと、判定と承認の形を決めるもの。終わりが / のものは、その下の全部。 */
-export const MECHANISM_PATHS = ['.github/', 'tools/deploy/', 'tools/ci/', 'tools/deps/', '.npmrc', 'apps/server/wrangler.jsonc', 'apps/server/scripts/', 'apps/server/.wrangler/'];
+export const MECHANISM_PATHS = ['.github/', 'tools/deploy/', 'tools/ci/', 'tools/deps/', '.npmrc', 'apps/server/wrangler.jsonc', 'apps/server/scripts/', 'apps/server/.wrangler/', 'apps/pictures/', 'apps/mapdata/', 'packages/domain/src/neighbor.ts'];
 /** 1：どのフォルダにあっても、部品の入れ方を変えるファイルの名前（部品の確かめが止めるものも、ここで行にする）。 */
 export const MECHANISM_NAMES = ['.npmrc', 'npm-shrinkwrap.json'];
 /** 1：場所の頭で決めるもの。wrangler は、動かした場所（apps/server）の .env・.env.* を、環境変数として読む。 */

@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { PICTURES_PORT, picturesOriginOf } from '@eliterundb/domain';
+import { NEIGHBOR_PORTS, neighborOriginOf } from '@eliterundb/domain';
 import { expect, test } from 'vitest';
 
-// 置き場所の Worker の設定と、応答のヘッダーの、大事な所（DK-0103・DK-0104）。変えるときは、決め事と一緒に。
+// 置き場所の Worker の設定と、応答のヘッダーの、大事な所（DK-0103・DK-0104・DK-0121）。変えるときは、決め事と一緒に。
 
 const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -21,19 +21,19 @@ test('Worker の設定：プログラムを持たず、名前の合ったファ�
     dependencies_instrumentation: { enabled: false },
     observability: { enabled: false },
     logpush: false,
-    dev: { ip: 'localhost', port: PICTURES_PORT },
+    dev: { ip: 'localhost', port: NEIGHBOR_PORTS.pictures },
   });
   // 名前は、画面が作る住所と、同じ。
-  expect(picturesOriginOf('www.some-name.workers.dev')).toBe(`https://${(config as { name: string }).name}.some-name.workers.dev`);
+  expect(neighborOriginOf('www.some-name.workers.dev', 'pictures', 'example')).toBe(`https://${(config as { name: string }).name}.example.workers.dev`);
 });
 
-test('応答のヘッダー：画像は1日控えてよく、一覧は毎回確かめる。どの応答も、ページとしては何も動かず、よそのサイトからは読めない', () => {
+test('応答のヘッダー：画像は1日控えてよく、一覧は毎回確かめる。どの応答も、ページとしては何も動かず、別のアカウントのサイトから、画像として出せる', () => {
   const lines = read('_headers').split('\n').filter((line) => line !== '' && !line.startsWith('#'));
   expect(lines).toStrictEqual([
     '/*',
     '  Cache-Control: public, max-age=86400, stale-while-revalidate=2592000',
     "  Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; sandbox",
-    '  Cross-Origin-Resource-Policy: same-site',
+    '  Cross-Origin-Resource-Policy: cross-origin',
     '  Referrer-Policy: no-referrer',
     '  Strict-Transport-Security: max-age=31536000',
     '  X-Content-Type-Options: nosniff',

@@ -2,7 +2,7 @@
 //
 // - 使う欄だけを読む。ほかの欄（印を登録した人の名前・時刻など）は、ここで捨てて、どこにも残さない。
 // - 形が違えば、`PartError`。前の版との比べも、ここ。比べるのは、数でなく、中身（番号・場所と、配る欄の全部）。
-import { type ApprovedKinds, type EnemyClass, labelSchema, MAP_DEPTHS, MAP_TILE_SIDE, type MapEnemies, type MapFloors, type MapTiles, type MapWarps } from '@eliterundb/domain';
+import { type ApprovedKinds, type EnemyClass, labelSchema, MAP_DEPTHS, MAP_LIMITS, MAP_TILE_SIDE, type MapEnemies, type MapFloors, type MapTiles, type MapWarps } from '@eliterundb/domain';
 import { z } from 'zod';
 import { isPictureUrl, PartError } from './official.ts';
 
@@ -15,7 +15,7 @@ function parse<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
 }
 
 const id = z.int().min(0).max(999_999_999);
-const place = z.number().min(-200_000).max(200_000);
+const place = z.number().min(-MAP_LIMITS.spot).max(MAP_LIMITS.spot);
 /** 公式の名前。通す文字は、このサイトで付ける短い名前と同じ（制御の文字・文字の向きを変える印などは、断る）。名前の無いものは、空。 */
 const named = (max: number) => labelSchema(max).or(z.literal(''));
 
@@ -53,13 +53,11 @@ export interface Sheet {
   readonly size: MapTiles['size'];
   readonly zooms: MapTiles['zooms'];
 }
-/** 1つの地図の、タイルの数の上限（段の全部で。今のいちばん多いテイワットは、24,552）。 */
-const TILES_MAX = 80_000;
 
 export function readSheet(data: unknown, map: string): Sheet {
-  const pair = z.tuple([z.number(), z.number()]);
+  const pair = z.tuple([place, place]);
   const { info } = parse(
-    z.object({ info: z.object({ id, parent_id: id, name: labelSchema(40), detail_v2: z.object({ total_size: pair, origin: pair, map_version: z.string().regex(/^[0-9a-f]{32}$/), min_zoom: z.int().min(-8).max(0), max_zoom: z.int().min(0).max(4) }) }) }),
+    z.object({ info: z.object({ id, parent_id: id, name: labelSchema(MAP_LIMITS.mapName), detail_v2: z.object({ total_size: pair, origin: pair, map_version: z.string().regex(/^[0-9a-f]{32}$/), min_zoom: z.int().min(-8).max(0), max_zoom: z.int().min(0).max(4) }) }) }),
     data,
     '地図の大きさ',
   );
@@ -68,7 +66,7 @@ export function readSheet(data: unknown, map: string): Sheet {
   if (size.some((side) => !Number.isInteger(side) || side < MAP_TILE_SIDE || side % MAP_TILE_SIDE !== 0)) throw new PartError(`大きさが、おかしい（${size.join('×')}）`);
   let count = 0;
   for (let zoom = min_zoom; zoom <= max_zoom; zoom++) count += Math.ceil((size[0] * 2 ** zoom) / MAP_TILE_SIDE) * Math.ceil((size[1] * 2 ** zoom) / MAP_TILE_SIDE);
-  if (count > TILES_MAX) throw new PartError(`タイルが、多すぎる（${count}）`);
+  if (count > MAP_LIMITS.cells) throw new PartError(`タイルが、多すぎる（${count}）`);
   return { name: info.name, version, origin, size, zooms: [min_zoom, max_zoom] };
 }
 
@@ -79,7 +77,7 @@ export type SourceFloors = readonly { readonly id: string; readonly floors: read
 
 export function readFloors(data: unknown, map: string): SourceFloors {
   const overlay = z.object({ url: z.string(), l_x: place, l_y: place, r_x: place, r_y: place, width: id, height: id });
-  const { list } = parse(z.object({ list: z.array(z.object({ id, map_id: id, floors: z.array(z.object({ id, floor_name: named(80), floor_name_short: named(20), overlay: overlay.nullable() })) })) }), data, '階の一覧');
+  const { list } = parse(z.object({ list: z.array(z.object({ id, map_id: id, floors: z.array(z.object({ id, floor_name: named(MAP_LIMITS.name), floor_name_short: named(MAP_LIMITS.shortName), overlay: overlay.nullable() })) })) }), data, '階の一覧');
   if (list.some((group) => String(group.map_id) !== map)) throw new PartError('ほかの地図の、階が、混ざっている');
   const groups = byId(list).map((group) => ({
     id: String(group.id),
@@ -101,7 +99,7 @@ export function readFloors(data: unknown, map: string): SourceFloors {
 
 const pointsSchema = z.object({
   point_list: z.array(z.object({ id, label_id: id, x_pos: place, y_pos: place, icon_sign: z.int(), point_group: z.object({ floor_id: id }).nullable(), ext_attrs_map: z.record(z.string(), z.number()) })),
-  label_list: z.array(z.object({ id, name: named(80), icon: z.string() })),
+  label_list: z.array(z.object({ id, name: named(MAP_LIMITS.name), icon: z.string() })),
 });
 type Points = z.infer<typeof pointsSchema>;
 type Point = Points['point_list'][number];
@@ -127,7 +125,7 @@ interface Anchor {
   readonly r_y: number;
   readonly children: readonly Anchor[];
 }
-const anchorSchema: z.ZodType<Anchor> = z.lazy(() => z.object({ name: named(80), l_x: place, l_y: place, r_x: place, r_y: place, children: z.array(anchorSchema) }));
+const anchorSchema: z.ZodType<Anchor> = z.lazy(() => z.object({ name: named(MAP_LIMITS.name), l_x: place, l_y: place, r_x: place, r_y: place, children: z.array(anchorSchema) }));
 
 export function readWarps(data: unknown, anchors: unknown, floors: ReadonlySet<string>): MapWarps {
   const { point_list, label_list } = parse(pointsSchema, data, 'ワープの一覧');

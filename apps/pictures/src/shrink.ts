@@ -9,8 +9,12 @@ const WEBP = { quality: 80, effort: 4 } as const;
 const SIDE_MIN = 64;
 const SIDE_MAX = 2048;
 
+/** 頭が、PNG の印か。違えば、画像の部品に、渡さない。 */
+const isPng = (data: Uint8Array): boolean => Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('latin1', 0, 8) === '\x89PNG\r\n\x1a\n';
+
 /** 元の絵が、その形の絵として、おかしければ、訳。 */
 async function problemOf(png: Uint8Array, forms: readonly PictureForm[]): Promise<string | null> {
+  if (!isPng(png)) return 'PNG でない';
   // 途中で切れている・壊れている絵は、ここか、直すときに、sharp が投げる。大きさは、画素を読む前に、確かめる。
   const image = sharp(png);
   const { format, width, height } = await image.metadata();

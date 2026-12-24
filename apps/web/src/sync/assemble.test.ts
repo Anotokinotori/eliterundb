@@ -207,18 +207,18 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     const kept = new Map<string, string>();
     const memory = { getItem: (name: string) => kept.get(name) ?? null, setItem: (name: string, value: string) => void kept.set(name, value), removeItem: (name: string) => void kept.delete(name) };
     const mapAsked: string[] = [];
-    const { device, page, frame } = tab({ client, hostname: 'www.some-name.workers.dev', memory, mapFetch: (url) => (mapAsked.push(url), Promise.reject(new TypeError('Failed to fetch'))) });
+    const { device, page, frame } = tab({ client, hostname: 'localhost', memory, mapFetch: (url) => (mapAsked.push(url), Promise.reject(new TypeError('Failed to fetch'))) });
     const [first] = device.catalog.shown().catalog.characters;
     if (first === undefined) throw new Error('empty catalog');
     const srcOf = (one: Device) => one.pictures.shown().src({ kind: 'character', key: first.key }, 'small');
-    expect(srcOf(device)).toBe(`https://pictures.some-name.workers.dev/small/${first.icon}.webp`);
+    expect(srcOf(device)).toBe(`http://localhost:8281/small/${first.icon}.webp`);
     frame.dispatchEvent(new Event('online'));
     await advance(DAY);
     expect(asked).toBe(0);
     // 地図は、出す画面が open するまで、取りに行かない。
     expect(mapAsked).toEqual([]);
     await device.maps.open();
-    expect([mapAsked[0], device.maps.shown().state]).toEqual(['https://mapdata.some-name.workers.dev/maps.json', 'offline']);
+    expect([mapAsked[0], device.maps.shown().state]).toEqual(['http://localhost:8282/maps.json', 'offline']);
     await device.materials.open();
     expect([asked, srcOf(device), device.maps.shown().state, [...kept.keys()].sort(), cloud.calls]).toEqual([1, '', 'stopped', ['eliterundb:map', 'eliterundb:map-list', 'eliterundb:picture-list', 'eliterundb:pictures'], []]);
     // 裏に回っているあいだは、聞かない（渡した画面で見る）。

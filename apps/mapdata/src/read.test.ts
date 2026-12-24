@@ -1,4 +1,4 @@
-import type { ApprovedKinds, EnemyClass, MapEnemies, MapFloors, MapWarps } from '@eliterundb/domain';
+import { type ApprovedKinds, type EnemyClass, MAP_LIMITS, type MapEnemies, type MapFloors, type MapWarps } from '@eliterundb/domain';
 import { describe, expect, test } from 'vitest';
 import { answerOf, fakeMap, type FakeMap, type FakePoint, kindName, NOISE, pictureUrl, untagged, versionOf } from './fake-official.ts';
 import { PartError } from './official.ts';
@@ -23,6 +23,10 @@ describe('地図の一覧と、大きさ', () => {
     expect(() => readSheet(answer({}, 'v3/map/info', undefined, '7'), '2')).toThrow('ほかの地図');
     for (const over of [{ size: [500, 512] }, { size: [0, 512] }, { size: [200_000 * 256, 512] }, { version: 'latest' }, { zooms: [1, 0] }, { zooms: [-9, 0] }, { name: '' }, { parent: 0 }] as Partial<FakeMap>[]) expect(() => readSheet(answer(over, 'v3/map/info'), '2'), JSON.stringify(over)).toThrow(PartError);
     expect(() => readSheet(undefined, '2')).toThrow('形が、違う');
+    // 升目の数の、上限のちょうどと、1列多いもの。
+    const cells = (columns: number) => () => readSheet(answer({ size: [columns * 256, 250 * 256], zooms: [0, 0] }, 'v3/map/info'), '2');
+    expect(cells(MAP_LIMITS.cells / 250)().size).toStrictEqual([81_920, 64_000]);
+    expect(cells(MAP_LIMITS.cells / 250 + 1)).toThrow('タイルが、多すぎる（80250）');
   });
 });
 

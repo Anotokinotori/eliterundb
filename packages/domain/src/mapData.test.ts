@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { MAP_COLOR_CELLS, MAP_DEPTHS, mapCellAt, mapEnemiesSchema, mapEntrySchema, mapFloorsSchema, mapGridOf, mapIndexSchema, mapPixelOf, mapSpotOf, type MapTiles, mapTilesSchema, mapWarpsSchema } from './mapData.ts';
+import { MAP_COLOR_CELLS, MAP_DEPTHS, mapCellAt, mapEnemiesSchema, mapEntrySchema, mapFloorsSchema, mapGridOf, mapIndexSchema, MAP_LIMITS, mapPixelOf, mapSpotOf, type MapTiles, mapTilesSchema, mapWarpsSchema } from './mapData.ts';
 import { mapPositionSchema } from './map.ts';
-import { neighborOriginOf } from './neighbor.ts';
 
 // 地図のデータの形と、座標の決まり（DK-0110〜DK-0112）。
 
@@ -82,10 +81,43 @@ describe('形', () => {
     // ルートの点の場所は、地図・階の名前と、座標を、そのまま写せる（DK-0036）。
     expect(mapPositionSchema.safeParse({ map: ENTRY.id, floor: '372', x: 3.5, y: 4 }).success).toBe(true);
   });
-});
 
-test('置き場所の住所：サイトと同じアカウントの、隣の Worker。手元では、決めたポート。ほかの住所なら、null', () => {
-  expect(neighborOriginOf('www.some-name.workers.dev', 'mapdata')).toBe('https://mapdata.some-name.workers.dev');
-  expect(neighborOriginOf('localhost', 'mapdata')).toBe('http://localhost:8282');
-  for (const hostname of ['', 'example.com', 'mapdata.some-name.workers.dev', 'www.a.b.workers.dev', '127.0.0.1']) expect(neighborOriginOf(hostname, 'mapdata'), hostname).toBeNull();
+  test('上限：ちょうどまでは通し、1つ越えたら、通さない（名前の長さ・座標・数）', () => {
+    const pass = (schema: { safeParse: (value: unknown) => { success: boolean } }, value: unknown): boolean => schema.safeParse(value).success;
+    const letters = (count: number): string => '字'.repeat(count);
+    const floorsOf = (floor: object, count = 1) => ({ groups: [{ id: '248', floors: Array.from({ length: count }, () => ({ id: '372', name: '', short: '', picture: null, box: null, ...floor })) }] });
+    const warpsOf = (warp: object, count = 1) => ({ warps: Array.from({ length: count }, () => ({ id: '3', kind: 'waypoint', x: 0, y: 0, depth: 'surface', floor: null, place: null, ...warp })) });
+    const kindOf = (over: object) => ({ id: '149', name: '', elite: true, picture: null, marks: [] as number[][], ...over });
+    const marks = (count: number): number[][] => Array.from({ length: count }, () => [0, 0]);
+    // 形は合うので、数だけで決まる（越えるほうは、縦横が整数になる、いちばん近い数）。
+    const tilesOf = (columns: number, rows: number): MapTiles => ({ ...TILES, size: [256 * columns, 256 * rows], zooms: [0, 0], cells: [' '.repeat(columns * rows)] });
+    expect([320 * 250, 291 * 275]).toStrictEqual([MAP_LIMITS.cells, MAP_LIMITS.cells + 25]);
+    const cases: [string, Parameters<typeof pass>[0], (over: 0 | 1) => unknown][] = [
+      ['地図の名前', mapEntrySchema, (over) => ({ ...ENTRY, name: letters(MAP_LIMITS.mapName + over) })],
+      ['地図の数', mapIndexSchema, (over) => ({ maps: Array.from({ length: 50 + over }, () => ENTRY) })],
+      ['原点', mapTilesSchema, (over) => ({ ...TILES, origin: [MAP_LIMITS.spot + over, -MAP_LIMITS.spot] })],
+      ['マスの数', mapTilesSchema, (over) => (over === 0 ? tilesOf(320, 250) : tilesOf(291, 275))],
+      ['階の名前', mapFloorsSchema, (over) => floorsOf({ name: letters(MAP_LIMITS.name + over) })],
+      ['階の短い名前', mapFloorsSchema, (over) => floorsOf({ short: letters(MAP_LIMITS.shortName + over) })],
+      ['階の範囲', mapFloorsSchema, (over) => floorsOf({ box: [-MAP_LIMITS.spot - over, 0, 1, 1] })],
+      ['階の範囲の終わり', mapFloorsSchema, (over) => floorsOf({ box: [0, 0, 1, MAP_LIMITS.spot + over] })],
+      ['階の数', mapFloorsSchema, (over) => floorsOf({}, MAP_LIMITS.floors + over)],
+      ['ワープの座標', mapWarpsSchema, (over) => warpsOf({ y: -MAP_LIMITS.spot - over })],
+      ['地名', mapWarpsSchema, (over) => warpsOf({ place: letters(MAP_LIMITS.name + over) })],
+      ['ワープの数', mapWarpsSchema, (over) => warpsOf({}, MAP_LIMITS.warps + over)],
+      ['敵の名前', mapEnemiesSchema, (over) => ({ kinds: [kindOf({ name: letters(MAP_LIMITS.name + over) })] })],
+      ['印の座標', mapEnemiesSchema, (over) => ({ kinds: [kindOf({ marks: [[MAP_LIMITS.spot + over, 0]] })] })],
+      ['階のある印の座標', mapEnemiesSchema, (over) => ({ kinds: [kindOf({ marks: [[0, MAP_LIMITS.spot + over, 1, '372']] })] })],
+      ['種類の数', mapEnemiesSchema, (over) => ({ kinds: Array.from({ length: MAP_LIMITS.kinds + over }, () => kindOf({})) })],
+      ['印の数（種類を合わせて）', mapEnemiesSchema, (over) => ({ kinds: [kindOf({ marks: marks(MAP_LIMITS.marks - 1) }), kindOf({ marks: marks(1 + over) })] })],
+    ];
+    for (const [what, schema, valueOf] of cases) expect([pass(schema, valueOf(0)), pass(schema, valueOf(1))], what).toStrictEqual([true, false]);
+  });
+
+  test('名前と番号：行を分ける字・文字の向きを変える字・前後の空白・数字でない番号は、通さない', () => {
+    for (const name of ['試験\nの地図', '試験\u202eの地図', ' 試験', '試験\u0000', '']) expect(mapEntrySchema.safeParse({ ...ENTRY, name }).success, JSON.stringify(name)).toBe(false);
+    const kind = { id: '149', name: '試験の敵', elite: true, picture: null, marks: [] };
+    expect(mapEnemiesSchema.safeParse({ kinds: [kind, { ...kind, id: '1'.repeat(20) }] }).success).toBe(true);
+    for (const over of [{ name: '試験\u2028の敵' }, { name: ' ' }, { id: '<b>' }, { id: '' }, { id: '1'.repeat(21) }]) expect(mapEnemiesSchema.safeParse({ kinds: [{ ...kind, ...over }] }).success, JSON.stringify(over)).toBe(false);
+  });
 });

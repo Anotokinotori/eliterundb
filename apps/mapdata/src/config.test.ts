@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
 
-// 置き場所の Worker の設定と、応答のヘッダーの、大事な所（DK-0113）。変えるときは、決め事と一緒に。
+// 置き場所の Worker の設定と、応答のヘッダーの、大事な所（DK-0113・DK-0121）。変えるときは、決め事と一緒に。
 
 const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -24,16 +24,17 @@ test('Worker の設定：プログラムを持たず、名前の合ったファ�
     dev: { ip: 'localhost', port: NEIGHBOR_PORTS.mapdata },
   });
   // 名前は、画面が作る住所と、同じ。
-  expect(neighborOriginOf('www.some-name.workers.dev', 'mapdata')).toBe(`https://${(config as { name: string }).name}.some-name.workers.dev`);
+  expect(neighborOriginOf('www.some-name.workers.dev', 'mapdata', 'example')).toBe(`https://${(config as { name: string }).name}.example.workers.dev`);
 });
 
-test('応答のヘッダー：中身の印の入った名前は1年控えてよく、一覧と記録は毎回確かめる。中身を読めるのは、同じアカウントのサイトの画面だけ', () => {
+test('応答のヘッダー：中身の印の入った名前は1年控えてよく、一覧と記録は毎回確かめる。どのサイトの画面からも、中身を読める', () => {
   const lines = read('_headers').split('\n').filter((line) => line !== '' && !line.startsWith('#'));
   expect(lines).toStrictEqual([
     '/*',
+    '  Access-Control-Allow-Origin: *',
     '  Cache-Control: public, max-age=31536000, immutable',
     "  Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; sandbox",
-    '  Cross-Origin-Resource-Policy: same-site',
+    '  Cross-Origin-Resource-Policy: cross-origin',
     '  Referrer-Policy: no-referrer',
     '  Strict-Transport-Security: max-age=31536000',
     '  X-Content-Type-Options: nosniff',
@@ -45,10 +46,6 @@ test('応答のヘッダー：中身の印の入った名前は1年控えてよ�
     '/make.json',
     '  ! Cache-Control',
     '  Cache-Control: no-cache',
-    'https://mapdata.:account.workers.dev/*',
-    '  Access-Control-Allow-Origin: https://www.:account.workers.dev',
-    'https://localhost/*',
-    '  Access-Control-Allow-Origin: *',
   ]);
 });
 

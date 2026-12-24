@@ -67,7 +67,7 @@ export async function putFile(file: string, data: Uint8Array | string): Promise<
 }
 
 /** 答えの中身。数えながら読み、`MAX_BYTES` を越えたら、そこで受け取りをやめて、null（大きさの名乗りが、無くても、違っていても）。 */
-async function bytesOf(response: Response): Promise<Uint8Array | null> {
+export async function bytesWithin(response: Response): Promise<Uint8Array | null> {
   const parts: Uint8Array[] = [];
   let size = 0;
   for await (const part of response.body ?? []) {
@@ -100,7 +100,7 @@ export function openOfficial({ get, sleep, work }: { readonly get: Get; readonly
       const response = await get(url, { headers: { Accept: accept, 'User-Agent': USER_AGENT }, redirect: 'error', signal: AbortSignal.timeout(WAIT_MS) });
       if (response.status === 404) return 'absent';
       if (response.status !== 200 || Number(response.headers.get('content-length') ?? 0) > MAX_BYTES) return 'failed';
-      return (await bytesOf(response)) ?? 'failed';
+      return (await bytesWithin(response)) ?? 'failed';
     } catch {
       return 'failed';
     }

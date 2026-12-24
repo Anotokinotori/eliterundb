@@ -1,10 +1,10 @@
 // 地図のデータの置き場所の Worker の設定（DK-0113）。プログラムを持たず、静的なファイル（dist。src/main.ts が作る）だけを返す。
 // 手元で動かすのは、`npm run dev --workspace=@eliterundb/mapdata`（wrangler は、apps/server/scripts/wrangler.mjs を通す）。
-// 検証用の環境と本番は、本体の Worker と同じに、同じ設定・同じ名前で、載せる先のアカウントだけが違う（DK-0032）。
-// 設定の大事な所は、試験が守る（src/config.test.ts）。
+// 載せる先は、サイトとは別の、置き場所だけのアカウント（DK-0121）。載せるのは、毎週の実行だけ（.github/workflows/weekly.yml。DK-0123）。
+// 書いてよいものは、決めてある（tools/ci/hosting.mjs。プログラム〔main〕と、ほかのものへの結び付けは、書けない）。値は、試験が守る（src/config.test.ts）。
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
-  // 画面は、サイトの住所と、この名前から、置き場所の住所を作る（packages/domain/src/neighbor.ts の `neighborOriginOf`）。
+  // 画面は、この名前と、置き場所のアカウントの名前から、住所を作る（packages/domain/src/neighbor.ts）。
   "name": "mapdata",
   "compatibility_date": "2026-11-27",
   "workers_dev": true,

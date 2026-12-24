@@ -10,18 +10,19 @@
 // - `--work`：公式から取った画像を、置いておく所。省けば、OS の一時の場所。途中で落ちたら、続きから。載せ終えて、次に、載せ直すものが無いと
 //   分かったときに、道具が消す。
 // - 出すのは、数と、部品の名前だけ（サイトの住所は、出さない。載せる先の名前は、記録に残さない。DK-0032）。
-// - GitHub Actions の中では、次の段が読む値も書く：`state`（stopped・same・changed。載せるのは、changed のときだけ）・`failed`（作れなくて、
-//   前のままにした部品の数）・`news`（公式に増えた地図・消えた地図・公式の区分が外れた敵の種類の数と、敵の種類について、
-//   はじめて分かったこと〔区分の無い種類が増えた・公式の名前が変わって、追加の分類が効かない、など。kinds.ts〕の数）。`failed` か `news` が 0 でなければ、
-//   載せたあとに、知らせる。
+// - GitHub Actions の中では、次の段が読む値も書く：`state`（stopped・same・changed。載せるのは、changed のときだけ）と、数を3つ。
+//   数の `…_mark` は、中身の印（数が同じでも、中身が替わったことが分かる）。知らせるかは、tools/deploy/weekly.mjs が決める。
+//   `failed`：作れなくて、前のままにした部品。`waiting`：人が片付けるまで、毎回数えるもの（公式から消えた地図・公式の区分が外れた敵の種類）。
+//   `news`：その回だけのこと（公式に増えた地図と、敵の種類について、はじめて分かったこと。kinds.ts）。
 // - 終了コード：0＝最後まで済んだ（前のままの部品があっても）。1＝済まなかった（載せない。全部が、前の版のまま）。
+import { neighborOriginOf } from '@eliterundb/domain';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { make } from './make.ts';
-import { oneLine } from './print.ts';
+import { markOf, oneLine } from './print.ts';
 
 const here = (path: string): string => fileURLToPath(new URL(`../${path}`, import.meta.url));
 const say = (line: string): void => console.log(oneLine(line));
@@ -33,8 +34,11 @@ try {
     options: { site: { type: 'string' }, first: { type: 'boolean', default: false }, again: { type: 'string', multiple: true, default: [] }, out: { type: 'string', default: here('dist') }, work: { type: 'string', default: join(tmpdir(), 'eliterundb-mapdata') } },
   });
   if (values.site === undefined) throw new Error('--site に、サイトの出どころを書きます。');
+  const store = neighborOriginOf(new URL(values.site).hostname, 'mapdata');
+  if (store === null) throw new Error('置き場所の住所が、分かりません（サイトの住所の形が違うか、置き場所のアカウントの名前が、まだ決まっていない）。');
   const { state, made, added, gone, failed, dropped, told } = await make({
     site: values.site,
+    store,
     first: values.first,
     again: values.again,
     out: resolve(values.out),
@@ -51,7 +55,11 @@ try {
   if (dropped.length > 0) say(`公式の区分が外れた敵の種類（前の区分のまま、扱っています）：${dropped.join('・')}`);
   if (told.length > 0) sayAll(`敵の種類について、はじめて分かったこと（${told.length}）：`, told);
   if (failed.length > 0) sayAll(`作れなくて、前のままにした部品（${failed.length}。次の回で、また作ります）：`, failed);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `state=${state}\nfailed=${failed.length}\nnews=${added.length + gone.length + dropped.length + told.length}\n`);
+  const waiting = [...gone.map((map) => `地図 ${map}`), ...dropped.map((kind) => `種類 ${kind}`)];
+  // 訳（「：」の後ろ）には、週ごとに変わる数が入るので、印は、部品の名前だけから作る。
+  const parts = failed.map((line) => line.replace(/：.*$/s, ''));
+  const output = { state, failed: failed.length, failed_mark: markOf(parts), waiting: waiting.length, waiting_mark: markOf(waiting), news: added.length + told.length };
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(output).map(([name, value]) => `${name}=${value}\n`).join(''));
 } catch (error) {
   console.error(oneLine(error instanceof Error ? error.message : '済みませんでした。'));
   process.exitCode = 1;

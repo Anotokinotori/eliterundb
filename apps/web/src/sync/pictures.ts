@@ -7,7 +7,7 @@
 // - 止まっているのを見た端末では、戻ったあとも、表を取り直して、この画面の表が、サーバーと同じだと分かるまで、場所を返さない（止めている
 //   あいだに外した画像が、ブラウザの控えには、残っている）。はじめの表（コードの中）が違うときは、画面を読み込み直すまで。開き直した画面に
 //   も効くように、端末に覚える。
-import { type ArtifactSetKey, type ArtifactSlot, type CharacterKey, type PictureForm, pictureFileOf, picturePath, picturesOriginOf, type WeaponKey } from '@eliterundb/domain';
+import { type ArtifactSetKey, type ArtifactSlot, type CharacterKey, type PictureForm, pictureFileOf, picturePath, type WeaponKey } from '@eliterundb/domain';
 import type { CatalogShelf } from './catalog.ts';
 import { type Materials, type Memory, noteIn } from './materials.ts';
 import type { Clock } from './runner.ts';
@@ -34,8 +34,8 @@ export interface PicturesOptions {
   readonly materials: Pick<Materials, 'on' | 'subscribe'>;
   readonly clock: Clock;
   readonly memory: Memory;
-  /** 開いているサイトの、ホストの名前。 */
-  readonly hostname: string;
+  /** 置き場所の出どころ（neighbor.ts の `neighborOriginOf`）。null なら、どの画像も出さない。 */
+  readonly origin: string | null;
 }
 
 export class Pictures {
@@ -57,7 +57,7 @@ export class Pictures {
 
   constructor(options: PicturesOptions) {
     this.#options = options;
-    this.#origin = picturesOriginOf(options.hostname);
+    this.#origin = options.origin;
     this.#note = noteIn(options.memory, 'eliterundb:picture-list', 'past');
     // 前の画面が見た「止まっている」が、まだ残っているときも、同じに扱う（戻ったと聞いたときに、覚える）。
     this.#past = this.#note.on() || !options.materials.on('pictures');

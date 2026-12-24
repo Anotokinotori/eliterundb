@@ -10,6 +10,7 @@
 // - タブを1つにする仕掛け・タブのあいだの知らせの名前は、保存の名前から作る（保存を分けたら、名前も、分かれる）。
 // - 保存を残してもらう依頼（`navigator.storage.persist()`。DK-0005）は、ここでは、出さない。本人に尋ねる窓を出すブラウザが
 //   あるので、いつ出すかは、画面の殻が決める（DK-0078 の申し送り）。
+import { neighborOriginOf } from '@eliterundb/domain';
 import { createApiClient, type ApiClient } from '../api/client.ts';
 import { LOCAL_DB_NAME, LocalDb, type LocalDbOptions } from '../store/db.ts';
 import { Records } from '../store/records.ts';
@@ -112,8 +113,8 @@ export function assembleDevice(options: AssembleOptions = {}): Device {
   const hostname = options.hostname ?? globalThis.location?.hostname ?? '';
   const memory = options.memory === undefined ? browserMemory() : options.memory;
   const materials = new Materials({ client, clock, visible, memory });
-  const pictures = new Pictures({ catalog, materials, clock, memory, hostname });
-  const maps = new Maps({ materials, clock, memory, hostname, ...(options.mapFetch === undefined ? {} : { fetch: options.mapFetch }) });
+  const pictures = new Pictures({ catalog, materials, clock, memory, origin: neighborOriginOf(hostname, 'pictures') });
+  const maps = new Maps({ materials, clock, memory, origin: neighborOriginOf(hostname, 'mapdata'), ...(options.mapFetch === undefined ? {} : { fetch: options.mapFetch }) });
   const online = (): void => {
     sync.wake();
     void catalog.wake();

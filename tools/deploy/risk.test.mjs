@@ -16,7 +16,7 @@ test('ふだんの変更は、0行', () => {
 });
 
 test('1：載せる仕組みの場所に触れたら、行が出る（似た名前の場所では出ない）', () => {
-  for (const p of ['.github/workflows/deploy.yml', '.github/workflows/ci.yml', 'tools/deploy/risk.mjs', 'tools/ci/workflow.mjs', 'tools/deps/lockfile.mjs', '.npmrc', 'apps/server/wrangler.jsonc', 'apps/server/scripts/wrangler.mjs', 'apps/server/.wrangler/deploy/config.json']) {
+  for (const p of ['.github/workflows/deploy.yml', '.github/workflows/ci.yml', 'tools/deploy/risk.mjs', 'tools/ci/workflow.mjs', 'tools/deps/lockfile.mjs', '.npmrc', 'apps/server/wrangler.jsonc', 'apps/server/scripts/wrangler.mjs', 'apps/server/.wrangler/deploy/config.json', 'apps/pictures/wrangler.jsonc', 'apps/pictures/src/make.ts', 'apps/mapdata/_headers', 'apps/mapdata/src/main.ts', 'packages/domain/src/neighbor.ts']) {
     const r = judge({ paths: [p] });
     assert.deepEqual(r.kinds, ['仕組み'], p);
     assert.match(r.lines[0], /^1 本番に出す仕組みを変えた/, p);
@@ -31,7 +31,7 @@ test('1：載せる仕組みの場所に触れたら、行が出る（似た名�
     assert.ok(isMechanism(p), p);
     assert.deepEqual(judge({ paths: [p] }).kinds, ['仕組み'], p);
   }
-  for (const p of ['tools/deployment/x.mjs', 'apps/server/wrangler.jsonc.bak', 'docs/.github/x.yml', 'apps/server/src/scripts/x.ts', 'tools/guard/scan.mjs', 'apps/server/release.txt', 'docs/npm-shrinkwrap.json.md', 'apps/web/npmrc', 'apps/server/src/.env.ts', 'apps/web/.env', 'docs/node_modules.md', 'apps/web/src/node_modules_list.ts', 'apps/web/.wrangler/x', 'apps/server/.wranglerrc']) {
+  for (const p of ['tools/deployment/x.mjs', 'apps/server/wrangler.jsonc.bak', 'docs/.github/x.yml', 'apps/server/src/scripts/x.ts', 'tools/guard/scan.mjs', 'apps/server/release.txt', 'docs/npm-shrinkwrap.json.md', 'apps/web/npmrc', 'apps/server/src/.env.ts', 'apps/web/.env', 'docs/node_modules.md', 'apps/web/src/node_modules_list.ts', 'apps/web/.wrangler/x', 'apps/server/.wranglerrc', 'apps/picture/x.ts', 'apps/mapdata.md', 'apps/web/src/sync/pictures.ts', 'packages/domain/src/neighbor.test.ts', 'packages/domain/src/mapData.ts']) {
     assert.deepEqual(judge({ paths: [p] }).lines, [], p);
   }
 });

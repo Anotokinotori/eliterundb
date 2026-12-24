@@ -30,8 +30,11 @@ const PERMISSIONS_BLOCK = ['permissions:', '  contents: read'];
 
 /** ほかのワークフローに書けるきっかけ。PR の確かめとして数えられるもの（全部の枝への push・PR の系・載せる系）は、ここに無い。 */
 const OTHER_TRIGGERS = ['workflow_dispatch', 'schedule', 'workflow_call', 'release', 'push'];
-/** 秘密（鍵）を使うジョブに付ける、GitHub の環境の名前（DK-0017・DK-0032）。環境の側で、出せる枝と承認を決める。 */
-export const SECRET_ENVIRONMENTS = ['verification', 'production'];
+/**
+ * 秘密（鍵）を使うジョブに付ける、GitHub の環境の名前 → それを使ってよい、ただ1つのワークフロー（DK-0017・DK-0032・DK-0123）。
+ * 環境の側で、出せる枝と承認を決める。hosting（置き場所だけのアカウントの鍵。承認なし）と、サイトの2つは、同じワークフローに置かない。
+ */
+export const SECRET_ENVIRONMENTS = { verification: 'deploy.yml', production: 'deploy.yml', hosting: 'weekly.yml' };
 
 /** まとめのジョブの、決まった形。needs は、ほかの全部のジョブを、書いた順に並べる。 */
 export function gateJob(ids) {
@@ -268,7 +271,7 @@ export function checkCi(text) {
 /**
  * ci.yml のほかのワークフローを確かめる。PR の確かめとして数えられるきっかけのものは、ci.yml に置く（ほかに置くと、まとめのジョブに入らない）。
  * 書けるきっかけは、手で動かす・時刻・呼ばれる・リリースと、main だけ・タグだけへの push。
- * 秘密（secrets）を使えるのは、決めた環境（SECRET_ENVIRONMENTS）を付けたジョブの中だけ。
+ * 秘密（secrets）を使えるのは、決めた環境（SECRET_ENVIRONMENTS）を付けたジョブの中だけ。環境ごとに、使ってよいワークフローも決まっている。
  */
 export function checkOtherWorkflow(file, text) {
   const { lines, problems: readProblems } = readLines(text);
@@ -319,7 +322,7 @@ export function checkOtherWorkflow(file, text) {
       if (p.branches === null && !p.tags) problems.push(`${p.n} 行め：ほかのワークフローの push は、main だけか、タグだけに絞ります（全部の枝への push は、PR の確かめとして数えられる）。`);
     }
   }
-  problems.push(...secretProblems(blocks));
+  problems.push(...secretProblems(file, blocks));
   return problems.map((p) => `${file}：${p}`);
 }
 
@@ -328,7 +331,7 @@ export function checkOtherWorkflow(file, text) {
  * （環境を付けないジョブは、どの枝から動いても秘密を読めてしまう。環境の側の決まりが効かない）。
  * 字で探すので、秘密と関わりのない文に「secrets」と書いても止まる（書かない）。
  */
-function secretProblems(blocks) {
+function secretProblems(file, blocks) {
   const problems = [];
   const uses = (l) => /secrets/i.test(l.deep ? l.body : stripComment(l.body));
   for (const [name, lines] of blocks) {
@@ -354,8 +357,10 @@ function secretProblems(blocks) {
     }
   }
   for (const j of jobs) {
-    if (j.environment && !SECRET_ENVIRONMENTS.includes(j.environment.value)) {
-      problems.push(`${j.environment.n} 行め：環境は、名前を同じ行にそのまま書きます（書けるのは ${SECRET_ENVIRONMENTS.join('・')}）。`);
+    if (j.environment && !Object.hasOwn(SECRET_ENVIRONMENTS, j.environment.value)) {
+      problems.push(`${j.environment.n} 行め：環境は、名前を同じ行にそのまま書きます（書けるのは ${Object.keys(SECRET_ENVIRONMENTS).join('・')}）。`);
+    } else if (j.environment && SECRET_ENVIRONMENTS[j.environment.value] !== file) {
+      problems.push(`${j.environment.n} 行め：環境「${j.environment.value}」を使ってよいのは、${SECRET_ENVIRONMENTS[j.environment.value]} だけです。`);
     }
     if (j.secrets.length && !j.environment) {
       problems.push(`${j.secrets[0]} 行め：秘密（secrets）を使うジョブ「${j.id ?? '?'}」に、環境（environment）が付いていません。`);
