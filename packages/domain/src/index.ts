@@ -29,6 +29,7 @@ export * from './gameName.ts';
 export * from './video.ts';
 export * from './record.ts';
 export * from './recordParts.ts';
+export * from './ranking.ts';
 export * from './publicRoute.ts';
 export * from './reference.ts';
 export * from './name.ts';

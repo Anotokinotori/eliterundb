@@ -6,8 +6,10 @@ import type { Admin, AdminLogin } from '../login/admin.ts';
 import { checkedAdmin } from '../login/fake-admin.ts';
 import { startSession } from '../login/session.ts';
 import { takeBackup } from '../recovery/backups.ts';
-import { approve, contentLike, runnerPerson, sent } from '../records/fake-records.ts';
+import { setDailyLimit } from '../records/daily.ts';
+import { approve, contentLike, nameLike, runnerPerson, sent } from '../records/fake-records.ts';
 import { amendRequest, declineRequest, eraseRecord, fixRecord, hideRecord, showRecord } from '../records/moderate.ts';
+import { hideRecordsOf, renameRunner } from '../records/runners.ts';
 import type { CutBindings } from '../recovery/cuts.ts';
 import { reapplyCuts } from '../recovery/reapply.ts';
 import { restoreBackup } from '../recovery/restore.ts';
@@ -50,8 +52,8 @@ beforeEach(async () => {
   await db.prepare(`DELETE FROM admin_log`).run();
 });
 
-test('履歴に残す操作の名前は、29（足したら、ここで見える。前からある名前は、変えない）', () => {
-  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds', 'record-approve', 'record-decline', 'record-amend', 'record-fix', 'record-hide', 'record-show', 'record-erase']);
+test('履歴に残す操作の名前は、33（足したら、ここで見える。前からある名前は、変えない）', () => {
+  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds', 'record-approve', 'record-decline', 'record-amend', 'record-fix', 'record-hide', 'record-show', 'record-erase', 'runner-hide', 'runner-rename', 'post-limit-on', 'post-limit-off']);
 });
 
 describe('入室の操作（DK-0073）が、履歴に入れる行', () => {
@@ -170,12 +172,21 @@ describe('履歴を読む（listLog）', () => {
     await fixRecord(CUTS, db, BY, { id, revision: 1 }, contentLike({ gameVersion: '6.4' }).content, NOW + 28);
     await hideRecord(CUTS, db, BY, id, NOW + 29);
     await showRecord(CUTS, db, BY, { id, revision: 2 }, NOW + 30);
-    await eraseRecord(CUTS, db, BY, id, NOW + 31);
+    // 走者と、投稿の制限（DK-0146〜DK-0148）。走者の相手は、その人のアカウントと、走者の番号。
+    const who = (await db.prepare(`SELECT id FROM runners`).first<{ id: string }>())?.id ?? '';
+    expect(await hideRecordsOf(CUTS, db, BY, who, NOW + 31)).toStrictEqual({ hidden: 1 });
+    expect(await renameRunner(CUTS, db, BY, { id: who, seen: nameLike('Runner'), name: nameLike('Fixed') }, NOW + 32)).toHaveProperty('renamed');
+    await setDailyLimit(db, BY, true, NOW + 33);
+    await setDailyLimit(db, BY, false, NOW + 34);
+    await eraseRecord(CUTS, db, BY, id, NOW + 35);
     const listed = await listLog(db, BY);
-    expect(listed.total).toBe(29);
+    expect(listed.total).toBe(33);
     expect(listed.entries.map((entry) => entry.id)).toStrictEqual(listed.entries.map((entry) => entry.id).sort((a, b) => b - a));
     expect(listed.entries.map(({ id: _id, ...rest }) => rest)).toStrictEqual([
-      ...['record-erase', 'record-show', 'record-hide', 'record-fix', 'record-approve', 'record-amend'].map((action, i) => ({ at: NOW + 31 - i, actor: 'acc-admin', action, accountId: 'acc-runner', discordId: null, endsAt: null, subject: `record:${id}` })),
+      { at: NOW + 35, actor: 'acc-admin', action: 'record-erase', accountId: 'acc-runner', discordId: null, endsAt: null, subject: `record:${id}` },
+      ...['post-limit-off', 'post-limit-on'].map((action, i) => ({ at: NOW + 34 - i, actor: 'acc-admin', action, accountId: null, discordId: null, endsAt: null, subject: null })),
+      ...['runner-rename', 'runner-hide'].map((action, i) => ({ at: NOW + 32 - i, actor: 'acc-admin', action, accountId: 'acc-runner', discordId: null, endsAt: null, subject: `runner:${who}` })),
+      ...['record-show', 'record-hide', 'record-fix', 'record-approve', 'record-amend'].map((action, i) => ({ at: NOW + 30 - i, actor: 'acc-admin', action, accountId: 'acc-runner', discordId: null, endsAt: null, subject: `record:${id}` })),
       { at: NOW + 25, actor: 'acc-admin', action: 'record-decline', accountId: 'acc-runner', discordId: null, endsAt: null, subject: `record:${refused}` },
       { at: NOW + 24, actor: 'acc-admin', action: 'map-kinds', accountId: null, discordId: null, endsAt: null, subject: '1' },
       { at: NOW + 23, actor: 'acc-admin', action: 'catalog-withdraw', accountId: null, discordId: null, endsAt: null, subject: 'character:10000999' },

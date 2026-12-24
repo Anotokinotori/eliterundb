@@ -1,13 +1,13 @@
 // 試験のための、記録の作り物（DK-0125・DK-0126）。中身とルートは、どれも、形の確かめ（`parse`）を通す。
 // 読み込むのは、試験（`*.test.ts`）だけ（apps/server/scripts/test-only.test.mjs が見る）。
-import { categoryOf, publicRouteSchema, publicRouteVersionSchema, recordContentSchema, type RecordConditions, submittedRecordSchema } from '@eliterundb/domain';
+import { categoryOf, publicRouteSchema, publicRouteVersionSchema, recordContentSchema, type RecordConditions, type RunnerName, runnerNameSchema, submittedRecordSchema } from '@eliterundb/domain';
 import { env } from 'cloudflare:test';
 import type { Admin } from '../login/admin.ts';
 import type { Insider } from '../login/admit.ts';
 import { readSession, startSession } from '../login/session.ts';
 import type { SharedDb } from '../shared/db.ts';
 import { approveRequest } from './approve.ts';
-import { nameRunner } from './names.ts';
+import { nameRunner, type Runner } from './names.ts';
 import { type SentContent, sendRecord } from './requests.ts';
 import type { SentRoute } from './rules.ts';
 
@@ -19,7 +19,7 @@ export const BY = { account: 'acc-admin' } as Admin;
 
 /** 表の行と、操作の履歴を、全部消す（アカウントを指す表は、一緒に消える）。 */
 export async function forgetRecords(db: SharedDb): Promise<void> {
-  for (const table of ['accounts', 'records', 'runners', 'public_route_ids', 'suspensions', 'admin_log']) await db.prepare(`DELETE FROM ${table}`).run();
+  for (const table of ['accounts', 'records', 'runners', 'public_route_ids', 'suspensions', 'daily_limit', 'admin_log']) await db.prepare(`DELETE FROM ${table}`).run();
 }
 
 /** 入室を許可された人を作って、ログインの確かめが作った値を返す。 */
@@ -29,10 +29,18 @@ export async function personOf(db: SharedDb, id: string, discordId: string): Pro
   if (account === null) throw new Error('fake records: not signed in');
   return account as Insider;
 }
+/** 走者の名前を、1つ作る。`romaji` は、英字。 */
+export const nameLike = (romaji: string, ja = `${romaji}の名`): RunnerName => runnerNameSchema.parse({ ja, romaji });
+/** 名前を決めて、走者を返す。 */
+export async function named(db: SharedDb, account: Insider, name: RunnerName, now: number = NOW): Promise<Runner> {
+  const done = await nameRunner(db, account, name, now);
+  if (!('runner' in done)) throw new Error(`fake records: ${done.refused}`);
+  return done.runner;
+}
 /** 名前も決めた人。`name` は、英字。 */
 export async function runnerPerson(db: SharedDb, id: string, discordId: string, name: string): Promise<Insider> {
   const account = await personOf(db, id, discordId);
-  await nameRunner(db, account, { ja: `${name}の名`, romaji: name } as Parameters<typeof nameRunner>[2], NOW);
+  await named(db, account, nameLike(name));
   return account;
 }
 
@@ -134,6 +142,6 @@ export const breaking = (db: SharedDb, n: number): SharedDb => ({ prepare: (sql)
 
 /** 記録に関わる表と、操作の履歴の、全部の行（何も変わっていないことを、見る）。`except` の表は、除く。 */
 export async function everything(db: SharedDb, except: string | null = null): Promise<string> {
-  const tables = ['runners', 'records', 'record_runners', 'record_requests', 'public_route_ids', 'public_routes', 'public_route_versions', 'admin_log'].filter((table) => table !== except);
+  const tables = ['runners', 'records', 'record_runners', 'record_requests', 'public_route_ids', 'public_routes', 'public_route_versions', 'daily_limit', 'admin_log'].filter((table) => table !== except);
   return JSON.stringify(await Promise.all(tables.map(async (table) => (await db.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all()).results)));
 }

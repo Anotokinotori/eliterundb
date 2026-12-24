@@ -141,6 +141,31 @@ export const MIGRATIONS: readonly Migration[] = [
     `CREATE INDEX record_requests_video ON record_requests (video) WHERE video IS NOT NULL`,
     `CREATE INDEX admin_log_records ON admin_log (account_id, id) WHERE subject IS NOT NULL`,
   ],
+  // 版 12：記録の一覧が、変わっていないことの印（DK-0144。使うのは、records/shown-mark.ts）と、一覧の並びの索引。
+  // - shown_mark：1行だけ。`mark` は、でたらめな値。一覧の文が読む表の行が、足される・書き換わる・消えるたびに、引き金が、作り直す
+  //   （つながりで消える行でも、動く。落ちた取引では、もとに戻る）。はじめの1行は、ここで入れる。
+  // - 引き金が触るのは、印の表だけ。一覧の文が読む表を増やしたら、その表の引き金を足す（足りないと、試験が止まる）。
+  // - 印の表を消す直しは、作らない（引き金のある表への、書く文が、どれも落ちる）。
+  [
+    `CREATE TABLE shown_mark (one INTEGER PRIMARY KEY CHECK (one = 1), mark TEXT NOT NULL) STRICT`,
+    `INSERT INTO shown_mark (one, mark) VALUES (1, hex(randomblob(16)))`,
+    ...['records', 'record_runners', 'runners', 'withdrawals', 'catalog_entries'].flatMap((table) =>
+      ['INSERT', 'UPDATE', 'DELETE'].map((event) => `CREATE TRIGGER shown_mark_${table}_${event.toLowerCase()} AFTER ${event} ON ${table} BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`),
+    ),
+    `CREATE INDEX records_published ON records (published_at, id)`,
+  ],
+  // 版 13：1日1投稿の切り替え（DK-0148。使うのは、records/daily.ts と records/rules.ts）と、走者の欄（DK-0147・DK-0149）。
+  // - daily_limit：行があるあいだ、効かせる（1行だけ。`since` は、効かせた時刻）。
+  // - runners の `sent_on`：効かせているあいだに、新しい記録を最後に申請した日。`renamed_at`：管理者が、名前を最後に直した時刻。
+  //   `named_on`・`named`：本人が、名前を最後に変えた日と、その日に変えた回数。
+  [
+    `CREATE TABLE daily_limit (one INTEGER PRIMARY KEY CHECK (one = 1), since INTEGER NOT NULL) STRICT`,
+    `ALTER TABLE runners ADD COLUMN sent_on TEXT`,
+    `ALTER TABLE runners ADD COLUMN renamed_at INTEGER`,
+    `ALTER TABLE runners ADD COLUMN named_on TEXT`,
+    `ALTER TABLE runners ADD COLUMN named INTEGER`,
+    `CREATE INDEX runners_renamed ON runners (renamed_at) WHERE renamed_at IS NOT NULL`,
+  ],
 ];
 
 /**
@@ -150,6 +175,7 @@ export const MIGRATIONS: readonly Migration[] = [
  *   全員が、ログインし直す。
  * - `pulse` は、入れない：写しから戻す所（recovery/rebuild.ts）が、戻した時刻で、書き直す。
  * - `catalog_state` は、入れない：次に取得元を見たときに、書き直す。
+ * - `shown_mark` は、入れない：表の直しが、はじめの1行を入れる（値は、でたらめなので、前と同じ印には、ならない）。
  */
 export const SHARED_TABLES: Readonly<Record<string, 'take' | 'skip'>> = {
   schema_versions: 'take',
@@ -172,6 +198,8 @@ export const SHARED_TABLES: Readonly<Record<string, 'take' | 'skip'>> = {
   public_route_ids: 'take',
   public_routes: 'take',
   public_route_versions: 'take',
+  shown_mark: 'skip',
+  daily_limit: 'take',
 };
 
 /**
@@ -188,13 +216,14 @@ export const SHARED_COLUMNS: Readonly<Record<string, Readonly<Record<string, num
   withdrawals: { account_id: 5, requested_at: 5, due_at: 5, erasing_at: 5 },
   catalog_entries: { kind: 7, key: 7, entry: 7, found: 7, found_at: 7, declined_at: 7 },
   enemy_kind_sets: { id: 8, decided_at: 8, kinds: 8 },
-  runners: { id: 9, account_id: 9, ja: 9, romaji: 9, made_at: 9, added_on: 9, added: 9 },
+  runners: { id: 9, account_id: 9, ja: 9, romaji: 9, made_at: 9, added_on: 9, added: 9, sent_on: 13, renamed_at: 13, named_on: 13, named: 13 },
   records: { id: 9, core: 9, extras: 9, description: 9, link: 9, board: 9, total_ms: 9, video: 9, route_version: 9, hidden_at: 9, dropped_at: 9, due_at: 9, erasing_at: 9, narrowed_at: 9, revision: 9, published_at: 9, changed_at: 9, returned_at: 10, shown_at: 11 },
   record_runners: { record_id: 9, seat: 9, runner_id: 9 },
   record_requests: { id: 9, fixes: 9, account_id: 9, sent_key: 9, core: 9, extras: 9, description: 9, link: 9, board: 9, total_ms: 9, video: 9, route_version: 9, route: 9, bytes: 9, revision: 9, asked_at: 9, declined_at: 9, declined_for: 9 },
   public_route_ids: { id: 9, runner_id: 9 },
   public_routes: { id: 9, runner_id: 9, name: 9, reuse: 9 },
   public_route_versions: { id: 9, route_id: 9, stops: 9, published_at: 9 },
+  daily_limit: { one: 13, since: 13 },
 };
 
 /** 版の表を作る文と、当てた版を書く文（写しから戻す所〔recovery/rebuild.ts〕も使う）。 */

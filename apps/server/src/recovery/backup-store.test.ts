@@ -335,6 +335,7 @@ describe('一覧', () => {
             { name: 'admin_log', rows: 0 },
             { name: 'applications', rows: 0 },
             { name: 'catalog_entries', rows: 0 },
+            { name: 'daily_limit', rows: 0 },
             { name: 'enemy_kind_sets', rows: 0 },
             { name: 'invitations', rows: 0 },
             { name: 'public_route_ids', rows: 0 },

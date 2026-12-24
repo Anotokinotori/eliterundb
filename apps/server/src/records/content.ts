@@ -55,6 +55,17 @@ export type SummaryRow = { readonly core: string } & { readonly [Part in RecordP
 /** 列から、一覧に出す形を作る。 */
 export const summaryOf = (row: SummaryRow): RecordSummary => ({ ...(JSON.parse(row.core) as RecordCore), shows: Object.fromEntries(RECORD_PARTS.map((part) => [part, row[`shows_${part}`] !== 0])) as Record<RecordPart, boolean> });
 
+/** いつも出すものの、欄の名前（`RecordCore` の全部。足りなければ、型の確かめが止める）。 */
+const CORE_FIELDS = Object.keys({ rules: true, gameVersion: true, date: true, totalMs: true, video: true, team: true } satisfies Record<keyof RecordCore, true>);
+/**
+ * 一覧に出す形（`RecordSummary`）の JSON を、文の中で作る式。いちばん上の欄は、1つずつ、名前で選ぶ（置いてある字を、丸ごとは出さない）。
+ * その中（`rules`・`video`・`team`）は、置いてあるまま出る：中に欄を足すと、一覧にも出る。
+ */
+export function summaryJson(row: string): string {
+  const shown = RECORD_PARTS.map((part) => `'${part}', json(iif(${shows(row, part)}, 'true', 'false'))`);
+  return `json_object(${CORE_FIELDS.map((field) => `'${field}', ${row}.core -> '$.${field}'`).join(', ')}, 'shows', json_object(${shown.join(', ')}))`;
+}
+
 /** 選んだ部分を引っ込める、書き換えの式。`some` は、その行に、引っ込めるものがあるか。`row` は、書き換える行の名前。 */
 export function narrowed(row: string, parts: readonly RecordPart[]): { readonly extras: string; readonly description: string; readonly routeVersion: string; readonly some: string } {
   const paths = parts.flatMap((part) => (part === 'description' ? [] : [`'$.${RECORD_EXTRA_OF[part]}', NULL`]));

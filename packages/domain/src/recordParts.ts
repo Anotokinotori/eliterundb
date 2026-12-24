@@ -19,7 +19,10 @@ export type RecordCoreMember = {
   readonly weapon: Pick<NonNullable<CharacterBuild['weapon']>, 'weapon' | 'refinement'> | null;
 };
 
-/** いつも出すもの。ほかの場所の動画は、あることだけ（URL は、`link`）。 */
+/**
+ * いつも出すもの。ほかの場所の動画は、あることだけ（URL は、`link`）。
+ * だれにでも見せる一覧に、そのまま出る：ここと、中のもの（`rules`・`video`・`team`）に欄を足すと、一覧にも増える。
+ */
 export type RecordCore = {
   readonly rules: RecordContent['rules'];
   readonly gameVersion: RecordContent['gameVersion'];

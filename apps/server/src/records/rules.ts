@@ -11,6 +11,8 @@ export const WAITING_MAX = 10;
 export const WAITING_BYTES = 1_000_000;
 /** 1人が、1日（日本時間の朝5時から）に、承認なしで足せる回数。 */
 export const ADDS_PER_DAY = 20;
+/** 1人が、1日（同じ）に、走者の名前を変えられる回数（はじめて決めるのは、数えない）。 */
+export const NAMES_PER_DAY = 5;
 
 /** まだ公開していないルートの、公開する形（見出しと、版）。 */
 export type SentRoute = { readonly route: z.infer<typeof publicRouteSchema>; readonly version: z.infer<typeof publicRouteVersionSchema> };
@@ -25,11 +27,12 @@ export type Twin = { readonly kind: 'record' | 'request'; readonly id: string };
  * - `category`：編成が、区分に合わない（金数の分からないキャラ・武器があって、決められないときも）。
  * - `route`：添えたルートの番号を、ほかの人が使っている・公開した版と、中身が違う。
  * - `twice`：同じ区分・同じ動画の、自分の記録か申請が、もうある（`other`）。
- * - `full`：待っている申請が、上限まである・今日は、もう足せない。
+ * - `full`：待っている申請が、上限まである。
+ * - `today`：1日の数の決まっていること（4項目を足す・1日1投稿を効かせているときの、新しい記録の申請・名前を変える）の、今日の分を、もう使った。
  * - `gone`：その番号の、自分の記録・申請が、無い。
  * - `changed`：見たあとに、変わっている（中身・取り下げ・直す申請が待っている、など）。読み直せば、分かる。
  */
-export type Refused = { readonly refused: 'no-name' | 'date' | 'category' | 'route' | 'full' | 'gone' | 'changed' } | { readonly refused: 'twice'; readonly other: Twin };
+export type Refused = { readonly refused: 'no-name' | 'date' | 'category' | 'route' | 'full' | 'today' | 'gone' | 'changed' } | { readonly refused: 'twice'; readonly other: Twin };
 
 /** そのアカウントの番号。ログインの確かめが作った値でなければ、投げる。 */
 export function selfOf(account: Account): string {
@@ -53,6 +56,10 @@ export const twins = ({ account, board, video, except }: Readonly<Record<'accoun
 /** 待っている申請が（`except` のほかに）、`bytes` を足しても、上限を越えない。 */
 export const room = ({ account, bytes, except }: Readonly<Record<'account' | 'bytes' | 'except', string>>): string =>
   `(SELECT COUNT(*) < ${WAITING_MAX} AND COALESCE(SUM(t.bytes), 0) + ${bytes} <= ${WAITING_BYTES} FROM record_requests AS t WHERE t.account_id = ${account} AND t.declined_at IS NULL AND t.id <> ${except})`;
+
+/** 1日1投稿を効かせていて（表 `daily_limit` に、行がある。daily.ts）、その人が、`today` の分を、もう申請してある。 */
+export const postedOn = ({ account, today }: Readonly<Record<'account' | 'today', string>>): string =>
+  `(EXISTS (SELECT 1 FROM daily_limit) AND EXISTS (SELECT 1 FROM runners AS n WHERE n.account_id = ${account} AND n.sent_on >= ${today}))`;
 
 /** ルート（JSON。無ければ NULL）の番号が、その人のものか、まだだれも使っていない。もう公開した版なら、同じルートの、同じ中身。 */
 export const routeFree = (route: string, account: string): string =>

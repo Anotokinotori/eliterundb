@@ -298,7 +298,8 @@ describe('隠す・見せる', () => {
     await unchanged(() => hideRecord(env, db, BY, id, LATE + 1), { hidden: true });
     expect(await listCuts(env)).toStrictEqual([cut('record-hide', id, LATE)]);
     expect(await showRecord(env, db, BY, { id, revision: 1 }, LATE + 2)).toStrictEqual({ shown: true });
-    expect(await shownRecord(db, id)).toMatchObject({ content: contentLike().content, publishedAt: NOW, changedAt: LATE + 2 });
+    expect(await shownRecord(db, id)).toMatchObject({ content: contentLike().content, publishedAt: NOW });
+    expect((await readOwn(db, me, id))?.record?.changedAt).toBe(LATE + 2);
     expect(await listCuts(env)).toStrictEqual([]);
     await unchanged(() => showRecord(env, db, BY, { id, revision: 1 }, LATE + 3), { shown: true });
     expect(await actions()).toStrictEqual([`record-hide acc-1 record:${id}`, `record-show acc-1 record:${id}`]);
@@ -334,7 +335,7 @@ describe('隠す・見せる', () => {
     await narrowRecord(env, db, me, id, ['splits'], LATE + 1);
     expect((await readOwn(db, me, id))?.record?.changedAt).toBe(NOW);
     await showRecord(env, db, BY, { id, revision: 2 }, LATE + 2);
-    expect((await shownRecord(db, id))?.changedAt).toBe(LATE + 2);
+    expect((await readOwn(db, me, id))?.record?.changedAt).toBe(LATE + 2);
   });
 
   test('時計が戻っても、続けて押しても、隠した・見せた・変わった時刻は、行った順に大きくなる。どの時点で当て直しても、変わらない', async () => {

@@ -1,7 +1,8 @@
 // 記録の道（本人の道は DK-0126、管理者の道は DK-0135）の、本文の形と、大きさの上限。
-import { publicRouteSchema, publicRouteVersionSchema, RECORD_PARTS, recordContentSchema, recordIdSchema, runnerNameSchema, submittedRecordSchema } from '@eliterundb/domain';
+import { publicRouteSchema, publicRouteVersionSchema, RECORD_PARTS, recordContentSchema, recordIdSchema, runnerIdSchema, runnerNameSchema, submittedRecordSchema } from '@eliterundb/domain';
 import { z } from 'zod';
 import { DECLINE_REASONS } from './moderate.ts';
+import { RECORD_STATES } from './runners.ts';
 
 /**
  * 記録の中身を送る道の、本文の上限（バイト）。区切り 300・点 700 の、聖遺物つきの申請が、余裕をもって入る大きさ（実際の大きさは、DK-0126）。
@@ -38,12 +39,20 @@ export const SEEN_BODY = z.strictObject(SEEN);
 export const DECLINE_BODY = z.strictObject({ ...SEEN, why: z.enum(DECLINE_REASONS) });
 /** 管理者が直す中身。ルートは、外すか、そのままなので、添えない（records/moderate.ts）。 */
 export const REWRITE_BODY = z.strictObject({ ...SEEN, content: recordContentSchema });
-/** 確認待ちの一覧の、続きの印（`<送られた時刻>:<番号>`。records/review.ts の `next`）。 */
-export const WAITING_QUERY = z.strictObject({
-  after: z
-    .string()
-    .regex(/^\d{1,15}:/)
-    .transform((text) => ({ askedAt: Number(text.slice(0, text.indexOf(':'))), id: text.slice(text.indexOf(':') + 1) }))
-    .pipe(z.object({ askedAt: z.int(), id: recordIdSchema }))
-    .optional(),
-});
+/** 管理者の一覧の、続きの印（`<並べる時刻>:<番号>`。records/review.ts と records/runners.ts の `next`）。 */
+const AFTER = z
+  .string()
+  .regex(/^\d{1,15}:/)
+  .transform((text) => ({ at: Number(text.slice(0, text.indexOf(':'))), id: text.slice(text.indexOf(':') + 1) }))
+  .pipe(z.object({ at: z.int(), id: recordIdSchema }))
+  .optional();
+export const WAITING_QUERY = z.strictObject({ after: AFTER });
+
+export const RUNNER_BODY = z.strictObject({ id: runnerIdSchema });
+export const RUNNER_QUERY = z.strictObject({ id: runnerIdSchema, state: z.enum(RECORD_STATES), after: AFTER });
+/** 走者の名前を、管理者が直す。`seen` は、見た名前。今の名前と同じかを見るだけなので、名前の決まりは、求めない（合わない名前こそ、直せるように）。 */
+export const RENAME_BODY = z.strictObject({ id: runnerIdSchema, seen: z.strictObject({ ja: z.string(), romaji: z.string() }), name: runnerNameSchema });
+/** 1日1投稿を、効かせる（true）・外す（false）。 */
+export const DAILY_BODY = z.strictObject({ on: z.boolean() });
+/** だれにでも見せる一覧の、続きの値（形は、records/shown-mark.ts の `placeOf` が見る）。 */
+export const SHOWN_QUERY = z.strictObject({ after: z.string().max(64).optional() });

@@ -33,13 +33,13 @@ import type { SharedDb } from '../shared/db.ts';
  * - `record-drop`：公開した記録を、本人が取り下げた。`record-return`：本人が、戻した。`record-erase`：記録を、消し始めた。
  * - `record-hide`：管理者が、記録を隠した。`record-narrow`：本人が、記録の出す範囲を狭めた。`record-fix`：承認した直しか、管理者の直しで、
  *   記録の中身が変わった。
- * - `runner-erase`：退会で、走者（公開する名前と番号）を、消し始めた。
+ * - `runner-erase`：退会で、走者（公開する名前と番号）を、消し始めた。`runner-name`：管理者が、走者の名前を直した。
  */
-export const CUT_KINDS = ['revoke', 'suspend', 'withdraw', 'stay', 'erase', 'copy-erase', 'record-drop', 'record-return', 'record-erase', 'record-hide', 'record-narrow', 'record-fix', 'runner-erase'] as const;
+export const CUT_KINDS = ['revoke', 'suspend', 'withdraw', 'stay', 'erase', 'copy-erase', 'record-drop', 'record-return', 'record-erase', 'record-hide', 'record-narrow', 'record-fix', 'runner-erase', 'runner-name'] as const;
 export type CutKind = (typeof CUT_KINDS)[number];
 
 /** 事がら。1つの相手に、事がらごとに1行。 */
-export type CutTopic = 'admission' | 'suspension' | 'withdrawal' | 'copy' | 'record-life' | 'record-shown' | 'record-narrow' | 'record-content' | 'runner';
+export type CutTopic = 'admission' | 'suspension' | 'withdrawal' | 'copy' | 'record-life' | 'record-shown' | 'record-narrow' | 'record-content' | 'runner' | 'runner-name';
 
 /** 種類が、どの事がらか。 */
 export const TOPIC_OF: Readonly<Record<CutKind, CutTopic>> = {
@@ -56,6 +56,7 @@ export const TOPIC_OF: Readonly<Record<CutKind, CutTopic>> = {
   'record-narrow': 'record-narrow',
   'record-fix': 'record-content',
   'runner-erase': 'runner',
+  'runner-name': 'runner-name',
 };
 
 /** 事がらの、最後の種類：入ったら、ほかの種類では、書き換わらない（消したものの番号は、もう使われない）。 */
@@ -64,7 +65,7 @@ export const LAST_KINDS = ['erase', 'record-erase', 'runner-erase'] as const sat
 /** 記録、1つ。 */
 export type Cut = {
   readonly kind: CutKind;
-  /** 相手。`suspend` は、Discord の番号。`record-…` は、公開する記録の番号。`runner-erase` は、走者の番号。ほかは、アカウントの番号。 */
+  /** 相手。`suspend` は、Discord の番号。`record-…` は、公開する記録の番号。`runner-…` は、走者の番号。ほかは、アカウントの番号。 */
   readonly id: string;
   /** その操作の時刻（ミリ秒）。 */
   readonly at: number;
@@ -163,10 +164,12 @@ export async function mustNote(env: CutBindings | undefined, cuts: readonly Cut[
   if (cuts.length > 0) await ask(env, (log) => log.note(cuts));
 }
 
-/** 記録に入れる。書けなくても、投げない（止める操作を、記録のために、止めない）。 */
-export async function noteCut(env: CutBindings | undefined, cut: Cut): Promise<void> {
-  await forgiving(mustNote(env, [cut]));
+/** 記録に入れる（いくつでも、1回の呼び出しで）。書けなくても、投げない（止める操作を、記録のために、止めない）。 */
+export async function noteCuts(env: CutBindings | undefined, cuts: readonly Cut[]): Promise<void> {
+  await forgiving(mustNote(env, cuts));
 }
+/** 記録に、1つ入れる。書けなくても、投げない。 */
+export const noteCut = (env: CutBindings | undefined, cut: Cut): Promise<void> => noteCuts(env, [cut]);
 
 /** その相手の、その事がらの記録を消す。消すのは、`upTo` までのもの（それより新しい操作の記録は、残す）。消せなくても、投げない。 */
 export async function dropCut(env: CutBindings | undefined, topic: CutTopic, id: string, upTo: number): Promise<void> {
@@ -223,11 +226,13 @@ export async function openCopyRestores(env: CutBindings | undefined, store: stri
 const REVOKED = `SELECT 'revoke' AS kind, r.account_id AS id, MAX(r.at) AS at, NULL AS until FROM admin_log AS r WHERE r.action = 'revoke' AND r.at > ?1 AND NOT EXISTS (SELECT 1 FROM admin_log AS g WHERE g.action = 'grant' AND g.account_id = r.account_id AND g.id > r.id) GROUP BY r.account_id`;
 const SUSPENDED = `SELECT 'suspend' AS kind, discord_id AS id, suspended_at AS at, ends_at AS until FROM suspensions WHERE suspended_at > ?1 AND (ends_at IS NULL OR ends_at > ?2)`;
 const WITHDRAWN = `SELECT 'withdraw' AS kind, account_id AS id, requested_at AS at, due_at AS until FROM withdrawals WHERE requested_at > ?1`;
-// 公開する記録の、取り下げ・戻した・隠した・狭めた跡（記録の行に、時刻がある。引くのは、その行だけの索引）。消した跡と、直した跡は、残らない。
+// 公開する記録の、取り下げ・戻した・隠した・狭めた跡と、走者の名前を直した跡（行に、時刻がある。引くのは、その行だけの索引）。消した跡と、
+// 記録を直した跡は、残らない。
 const DROPPED = `SELECT 'record-drop' AS kind, id, dropped_at AS at, NULL AS until FROM records WHERE due_at IS NOT NULL AND dropped_at > ?1`;
 const RETURNED = `SELECT 'record-return' AS kind, id, returned_at AS at, NULL AS until FROM records WHERE returned_at > ?1 AND dropped_at IS NULL`;
 const HIDDEN = `SELECT 'record-hide' AS kind, id, hidden_at AS at, NULL AS until FROM records WHERE hidden_at > ?1`;
 const NARROWED = `SELECT 'record-narrow' AS kind, id, narrowed_at AS at, NULL AS until FROM records WHERE narrowed_at > ?1`;
+const RENAMED = `SELECT 'runner-name' AS kind, id, renamed_at AS at, NULL AS until FROM runners WHERE renamed_at > ?1`;
 
 /**
  * 共有のデータに跡があって、記録に無い（書けなかった）分を、入れ直す（時刻で動く処理が呼ぶ）。足すだけ：共有のデータに
@@ -235,6 +240,6 @@ const NARROWED = `SELECT 'record-narrow' AS kind, id, narrowed_at AS at, NULL AS
  */
 export async function refillCuts(env: CutBindings | undefined, db: SharedDb, now: number): Promise<void> {
   const since = now - CUT_KEEP_MS;
-  const found = await db.batch([db.prepare(REVOKED).bind(since), db.prepare(SUSPENDED).bind(since, now), ...[WITHDRAWN, DROPPED, RETURNED, HIDDEN, NARROWED].map((sql) => db.prepare(sql).bind(since))]);
+  const found = await db.batch([db.prepare(REVOKED).bind(since), db.prepare(SUSPENDED).bind(since, now), ...[WITHDRAWN, DROPPED, RETURNED, HIDDEN, NARROWED, RENAMED].map((sql) => db.prepare(sql).bind(since))]);
   await mustNote(env, found.flatMap((rows) => rowsOf<Cut>(rows)));
 }

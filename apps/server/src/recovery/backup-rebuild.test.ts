@@ -30,9 +30,12 @@ async function fill(rows: Readonly<Record<string, readonly Row[]>>): Promise<voi
   }
   await db.batch(statements);
 }
+/** 一覧の印の値（でたらめな 32 字）は、いつも違うので、形だけを見る。 */
+const MARK = 'でたらめな値';
+const shapeOnly = (name: string, row: Record<string, unknown>) => (name === 'shown_mark' && /^[0-9A-F]{32}$/.test(String(row['mark'])) ? { ...row, mark: MARK } : row);
 /** 表ごとの行。写しに入れない表は、空になるので、別に見る。行の順は、問わない。 */
 async function contents() {
-  const all = (await snapshot(db)).map(([name, rows]) => [name, rows.map((row) => JSON.stringify(row)).sort()] as const);
+  const all = (await snapshot(db)).map(([name, rows]) => [name, rows.map((row) => JSON.stringify(shapeOnly(name, row))).sort()] as const);
   return { taken: Object.fromEntries(all.filter(([name]) => SHARED_TABLES[name] !== 'skip')), skipped: Object.fromEntries(all.filter(([name]) => SHARED_TABLES[name] === 'skip')) };
 }
 /** あとの版で、表の終わりに足した列。前の版の写しには無く、直したあとは、NULL。 */
@@ -47,6 +50,7 @@ function settled(taken: Readonly<Record<string, readonly string[]>>, log = true)
     withdrawals: rows('withdrawals').map((row) => (row['erasing_at'] === null ? { ...row, due_at: Math.max(Number(row['due_at']), AT + WITHDRAW_WAIT_MS) } : row)),
     admin_log: [...rows('admin_log').map((row) => grown(row, 'subject')), ...(log ? [restored] : [])],
     records: rows('records').map((row) => grown(grown(row, 'returned_at'), 'shown_at')),
+    runners: rows('runners').map((row) => ['sent_on', 'renamed_at', 'named_on', 'named'].reduce(grown, row)),
   };
   return { ...Object.fromEntries(Object.entries(taken).map(([name, all]) => [name, [...all]])), ...Object.fromEntries(Object.entries(changed).map(([name, all]) => [name, all.map((row) => JSON.stringify(row)).sort()])) };
 }
@@ -121,13 +125,14 @@ const FULL: Readonly<Record<string, readonly Row[]>> = {
     { id: 2, decided_at: 2, kinds: '{"493":{"name":"名前","class":null,"proposed":"normal"}}' },
   ],
   runners: [
-    { id: 'r1', account_id: 'a1', ja: '名前', romaji: 'Name', made_at: 1, added_on: '2026-12-24', added: 3 },
-    { id: 'r2', account_id: null, ja: 'x', romaji: 'x', made_at: 1, added_on: null, added: 0 },
+    { id: 'r1', account_id: 'a1', ja: '名前', romaji: 'Name', made_at: 1, added_on: '2026-12-24', added: 3, sent_on: '2026-12-25', renamed_at: 4, named_on: '2026-12-26', named: 2 },
+    { id: 'r2', account_id: null, ja: 'x', romaji: 'x', made_at: 1, added_on: null, added: 0, sent_on: null, renamed_at: null, named_on: null, named: null },
   ],
   records: [
     { id: 'c1', core: '{"a":"\\n"}', extras: '{}', description: 'a\nb', link: 'https://example.com', board: 'solo', total_ms: 1, video: 'v', route_version: 'rv', hidden_at: 1, dropped_at: 2, due_at: 3, erasing_at: 4, narrowed_at: 5, revision: 6, published_at: 7, changed_at: 8, returned_at: 9, shown_at: 10 },
     { id: 'c2', core: '{}', extras: '{}', description: null, link: null, board: null, total_ms: 1, video: null, route_version: null, hidden_at: null, dropped_at: null, due_at: null, erasing_at: null, narrowed_at: null, revision: 1, published_at: 7, changed_at: 8, returned_at: null, shown_at: null },
   ],
+  daily_limit: [{ one: 1, since: 5 }],
   record_runners: [{ record_id: 'c1', seat: 0, runner_id: 'r1' }, { record_id: 'c2', seat: 0, runner_id: 'r2' }],
   record_requests: [
     { id: 'c1', fixes: 'c1', account_id: 'a1', sent_key: 'k1', core: '{}', extras: '{}', description: 'x', link: 'y', board: 'b', total_ms: 1, video: 'v', route_version: 'rv', route: '{}', bytes: 9, revision: 1, asked_at: 1, declined_at: 2, declined_for: 'video' },
@@ -141,13 +146,13 @@ const FULL: Readonly<Record<string, readonly Row[]>> = {
   public_route_versions: [{ id: 'rv', route_id: 'rt', stops: '[]', published_at: 1 }],
 };
 /** 組み直したあとの、写しに入れない表。 */
-const SKIPPED = { sessions: [], admin_checks: [], pulse: [JSON.stringify({ id: 1, at: AT, back_to: NOW, back_at: AT })], catalog_state: [] };
+const SKIPPED = { sessions: [], admin_checks: [], pulse: [JSON.stringify({ id: 1, at: AT, back_to: NOW, back_at: AT })], catalog_state: [], shown_mark: [JSON.stringify({ one: 1, mark: MARK })] };
 
 describe('写しだけから、もとのとおりに組み直せる', () => {
   test('全部の表に、行がある（NULL・空の文字・区切りに使う字・大きい整数も）。写しに入れない表は、空（印は、戻したことを持つ）', async () => {
     await migrate(db);
-    // 表を足したら、ここにも行を足す。
-    expect(['schema_versions', ...Object.keys(FULL)].sort()).toStrictEqual(Object.keys(SHARED_TABLES).sort());
+    // 表を足したら、ここにも行を足す（版の表と、一覧の印の表には、表の直しが、行を入れている）。
+    expect(['schema_versions', 'shown_mark', ...Object.keys(FULL)].sort()).toStrictEqual(Object.keys(SHARED_TABLES).sort());
     await fill(FULL);
     const before = await contents();
     for (const [name, rows] of Object.entries({ ...before.taken, ...before.skipped })) expect(rows.length, name).toBeGreaterThan(0);
@@ -194,7 +199,7 @@ describe('写しだけから、もとのとおりに組み直せる', () => {
     await migrate(db);
     const made = await shape();
     const RECORDS = { runners: 9, records: 9, record_runners: 9, record_requests: 9, public_route_ids: 9, public_routes: 9, public_route_versions: 9 };
-    const LATER = { ...RECORDS, applications: 2, admin_checks: 3, invitations: 3, suspensions: 4, admin_log: 4, withdrawals: 5, pulse: 6, catalog_entries: 7, catalog_state: 7, enemy_kind_sets: 8 } as Readonly<Record<string, number>>;
+    const LATER = { ...RECORDS, applications: 2, admin_checks: 3, invitations: 3, suspensions: 4, admin_log: 4, withdrawals: 5, pulse: 6, catalog_entries: 7, catalog_state: 7, enemy_kind_sets: 8, daily_limit: 13 } as Readonly<Record<string, number>>;
     for (let version = 1; version <= MIGRATIONS.length; version++) {
       await emptyShared(db);
       await migrate(db, MIGRATIONS.slice(0, version));
@@ -282,6 +287,16 @@ describe('戻さないとき・落ちたとき', () => {
     await runInDurableObject(store(), (_instance, state) => void state.storage.sql.exec(`UPDATE parts SET body = body || ' ' WHERE seq = 0`));
     expect(await store().restoreFrom(NOW, ORDER, NOW)).toStrictEqual({ refused: 'unusable' });
     expect(await everything()).toBe(now);
+  });
+
+  test('写しに入れない表が、写しにあっても（前の版のコードが取った写し）、入れずに、戻る', async () => {
+    const before = await taken();
+    const whole = await backupOf(NOW);
+    await forgetBackups();
+    await placeBackup(NOW, await pack({ ...whole, tables: [...whole.tables, { name: 'shown_mark', rows: [{ one: 1, mark: 'old' }] }, { name: 'sessions', rows: [] }] }));
+    expect((await store().list(NOW))[0]?.usable).toBe(true);
+    expect(await store().restoreFrom(NOW, { ...ORDER, pulseAt: 1 }, NOW)).toMatchObject({ restored: { leftOut: [] } });
+    expect(await contents()).toStrictEqual({ taken: settled(before.taken), skipped: SKIPPED });
   });
 
   test('このコードの知らない表が、写しにあれば、戻さずに、名前を答える。ほかの表は、戻る', async () => {

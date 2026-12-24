@@ -2,10 +2,10 @@
 //
 // - 一覧は、いつも出すものと、どの部分が出ているかだけ（`RecordSummary`）。中身の全部は、1件ずつ読む。
 // - 自分の記録は、自分が出した人（席 0）のもの。
-// - 知らせ（`notices`）は、自分の記録と申請への、管理者の操作（操作の履歴の、自分が相手の行。DK-0136）。消した記録の分も、出る。だれが操作したかは、
+// - 知らせ（`notices`）は、自分の記録と申請と名前への、管理者の操作（操作の履歴の、自分が相手の行。DK-0136）。消した記録の分も、出る。だれが操作したかは、
 //   返さない。訳は、断った申請の `declined` にだけある。
 import { DAY_MS, type RecordContent, type RecordSummary } from '@eliterundb/domain';
-import { type AdminAction, recordSubject, rowsOf } from '../admin/log.ts';
+import { type AdminAction, rowsOf } from '../admin/log.ts';
 import type { Account } from '../login/session.ts';
 import type { SharedDb } from '../shared/db.ts';
 import { contentOf, type ContentRow, summaryColumns, summaryOf, type SummaryRow } from './content.ts';
@@ -30,7 +30,10 @@ export type OwnRequestState = {
   readonly askedAt: number;
   readonly declined: { readonly at: number; readonly for: string | null } | null;
 };
-/** 管理者がしたこと：承認した・断った・申請の中身を直した・載っている記録を直した・隠した・見せた・消した。`id` は、記録か申請の番号。 */
+/**
+ * 管理者がしたこと：承認した・断った・申請の中身を直した・載っている記録を直した・隠した・見せた・消した（`id` は、記録か申請の番号）・
+ * 載っている記録を全部隠した（`all-hidden`）・走者の名前を直した（`renamed`。どちらも、`id` は、走者の番号）。
+ */
 export type Notice = { readonly id: string; readonly what: (typeof NOTICES)[keyof typeof NOTICES]; readonly at: number };
 /** 自分の走者（名前を決めていなければ null）と、記録（掲載の新しい順）と、申請（送った順）と、知らせ（新しい順）。 */
 export type OwnList = {
@@ -51,6 +54,8 @@ const NOTICES = {
   'record-hide': 'hidden',
   'record-show': 'shown',
   'record-erase': 'erased',
+  'runner-hide': 'all-hidden',
+  'runner-rename': 'renamed',
 } as const satisfies Partial<Record<AdminAction, string>>;
 
 export type RecordRow = { id: string; revision: number; published_at: number; changed_at: number; hidden_at: number | null; dropped_at: number | null; due_at: number | null; erasing_at: number | null };
@@ -88,7 +93,7 @@ export async function listOwn(db: SharedDb, account: Account, now: number): Prom
     runner: named === undefined ? null : runnerOf(named),
     records: rowsOf<RecordRow & SummaryRow>(records).map((row) => ({ ...recordState(row), summary: summaryOf(row) })),
     requests: rowsOf<RequestRow & SummaryRow>(requests).map((row) => ({ ...requestState(row), summary: summaryOf(row) })),
-    notices: rowsOf<{ action: keyof typeof NOTICES; subject: string; at: number }>(told).map(({ action, subject, at }) => ({ id: subject.slice(recordSubject('').length), what: NOTICES[action], at })),
+    notices: rowsOf<{ action: keyof typeof NOTICES; subject: string; at: number }>(told).map(({ action, subject, at }) => ({ id: subject.slice(subject.indexOf(':') + 1), what: NOTICES[action], at })),
   };
 }
 
