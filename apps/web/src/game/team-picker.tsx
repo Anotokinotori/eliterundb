@@ -39,7 +39,7 @@ const REFINEMENTS = [{ value: none, label: refinementMark('?') }, ...numbers(1, 
 const toNumber = (value: string) => (value === none ? null : Number(value));
 const toText = (value: number | null | undefined) => (value === null || value === undefined ? none : String(value));
 
-/** 編成を選ぶ（DK-0129）。上に4つの席（凸・武器・精錬）、下に、キャラを選ぶ格子。 */
+/** 編成を選ぶ（DK-0132）。上に4つの席（凸・武器・精錬）、下に、キャラを選ぶ格子。 */
 export function TeamPicker({ value, onChange, mode, owned, aside, className }: TeamPickerProps) {
   const [onlyOwned, setOnlyOwned] = useState(false);
   const mine = useMemo(() => owned && new Set(owned.keys()), [owned]);

@@ -1,4 +1,4 @@
-// ゲームの物の部品が、自分で持つ文と、区分の呼び名（DK-0125）。画面ごとの文は、画面が渡す。
+// ゲームの物の部品が、自分で持つ文と、区分の呼び名（DK-0128）。画面ごとの文は、画面が渡す。
 import type { ArtifactSlot, CostDivision, Element, WeaponType } from '@eliterundb/domain';
 
 /** 元素。1字で通じるので、絞る札と、顔の印は、この字のまま出す。 */

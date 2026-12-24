@@ -39,7 +39,7 @@ export type LineupProps = {
 /** これより高い帯は、縦長の絵の切り抜きにする。 */
 const TALL = 72;
 
-/** 編成の帯（DK-0127）。読み上げには、1つの文で伝える。押せる物にするときは、使う側が、行や札ごと、ボタンにする。 */
+/** 編成の帯（DK-0130）。読み上げには、1つの文で伝える。押せる物にするときは、使う側が、行や札ごと、ボタンにする。 */
 export function Lineup({ who, mode, look = 'band', tone = look === 'tiles' ? 'plain' : 'element', height, none = SAYS.noTeam, priority, className }: LineupProps) {
   const { catalog, src } = useGame();
   const tall = look === 'band' && (height ?? 0) > TALL;
@@ -85,7 +85,7 @@ export type FacesProps = {
   className?: string;
 };
 
-/** 丸い顔を、少し重ねた並び（DK-0127）。人数の決まっていない、控えめな所で使う。 */
+/** 丸い顔を、少し重ねた並び（DK-0130）。人数の決まっていない、控えめな所で使う。 */
 export function Faces({ who, size = 32, most = 8, off, tone, className }: FacesProps) {
   const { catalog } = useGame();
   if (!who.length) return null;

@@ -1,4 +1,4 @@
-// キャラを選ぶ所に並べる品（DK-0128）。同じ表なら、同じ品を使い回す（選ぶたびに、全部を描き直さない）。
+// キャラを選ぶ所に並べる品（DK-0131）。同じ表なら、同じ品を使い回す（選ぶたびに、全部を描き直さない）。
 import { type Catalog, type CharacterKey, type Element, isBranched, type WeaponKey, type WeaponType } from '@eliterundb/domain';
 import type { PickGroup, PickItem } from '../ui/picker.tsx';
 import { SAYS } from './labels.ts';

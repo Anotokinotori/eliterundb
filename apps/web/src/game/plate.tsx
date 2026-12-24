@@ -74,7 +74,7 @@ const say = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).
 /** 札に出す分だけ。省いた項目は、出さない。null は、分からない（「?」）。CharacterBuild を、そのまま渡せる。 */
 export type PlateBuild = Pick<CharacterBuild, 'character'> & Partial<Pick<CharacterBuild, 'constellation' | 'level' | 'weapon'>>;
 
-/** 人の札（DK-0126）。縦長の絵・名前・凸・レベル・武器。いちばん狭い幅は 104px。 */
+/** 人の札（DK-0129）。縦長の絵・名前・凸・レベル・武器。いちばん狭い幅は 104px。 */
 export function Plate({ build, tone = 'element', off, priority, ...rest }: Look & { build: PlateBuild; tone?: Tone }) {
   const { catalog, src } = useGame();
   const { character, constellation, level, weapon } = build;

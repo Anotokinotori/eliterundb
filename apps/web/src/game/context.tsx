@@ -8,7 +8,7 @@ export type Game = { catalog: Catalog; src: PicturesShown['src'] };
 const Context = createContext<Game | null>(null);
 
 /**
- * ゲームの物の部品（src/game/）に、表と、絵の引き方を渡す（DK-0125）。画面の入口に、1つ置く。
+ * ゲームの物の部品（src/game/）に、表と、絵の引き方を渡す（DK-0128）。画面の入口に、1つ置く。
  * 部品は、名前（番号）だけを受けて、残りをここから引く。止めている・届いていない・承認の前、の違いは、`src` が空かどうかに、まとまっている。
  */
 export function GameProvider({ catalog, src, children }: Game & { children: ReactNode }) {

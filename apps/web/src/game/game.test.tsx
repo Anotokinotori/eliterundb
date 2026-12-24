@@ -1,4 +1,4 @@
-// ゲームの物の部品：名前・絵の無いとき・選ぶ品・編成の替え方を、表の全部で見る（DK-0124〜DK-0129）。見た目と操作は、本物のブラウザで見る（scripts/look.mjs）。
+// ゲームの物の部品：名前・絵の無いとき・選ぶ品・編成の替え方を、表の全部で見る（DK-0127〜DK-0132）。見た目と操作は、本物のブラウザで見る（scripts/look.mjs）。
 import { type ArtifactSetKey, ARTIFACT_SLOTS, type CatalogEntry, catalogOf, type CharacterBuild, type CharacterKey, characterKeyOf, pictureFileOf, type WeaponKey } from '@eliterundb/domain';
 import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';
 import type { ReactNode } from 'react';

@@ -52,7 +52,7 @@ function choiceOf(props: CharacterChoice): Choice {
   return { pick: 'sides', value: props.value, onChange: (value) => props.onChange({ in: as(value.in), out: as(value.out) }), sides: props.sides, ...(props.max === undefined ? {} : { max: props.max }) };
 }
 
-/** キャラを選ぶ（DK-0128）。顔が主役の格子。元素・持っているか・名前で絞る。 */
+/** キャラを選ぶ（DK-0131）。顔が主役の格子。元素・持っているか・名前で絞る。 */
 export function CharacterPicker(props: CharacterPickerProps) {
   const { label = SAYS.character, owned, among, whole = false, opens, seats, className } = props;
   const { catalog } = useGame();
