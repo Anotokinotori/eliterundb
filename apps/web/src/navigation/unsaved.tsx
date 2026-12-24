@@ -36,8 +36,8 @@ export function Leaving() {
 
 /**
  * 書きかけがあるあいだ、true を渡す。画面でも、重ねた入れ物の中でも、同じ。閉じる・戻る・進む・移る・別の候補に替える・タブを閉じる前に、尋ねる。
- * `?` の条件と、入れ物の中の切り替えでは、尋ねない（中身は、そのまま残る）。
- * 返すもの：保存し終わったときに、移る・閉じる前に呼ぶ（尋ねさせない）。
+ * `?` の条件と、入れ物の中の切り替えでは、尋ねない（中身は、そのまま残る）。住所を持たない窓（Modal）の中では、窓を閉じる前には、尋ねない。
+ * 返すもの：保存し終わったときに、移る・閉じる前に呼ぶ（尋ねさせない）。続けて書ける画面では、保存し終わったら、false を渡す（次の書きかけから、また守る）。
  */
 export function useUnsaved(dirty: boolean): () => void {
   const site = useSite();
@@ -53,6 +53,6 @@ export function useUnsaved(dirty: boolean): () => void {
     };
   }, [site, level, dirty]);
   return useCallback(() => {
-    if (mine.current) mine.current.given = true;
+    if (mine.current) mine.current.saved = true;
   }, []);
 }

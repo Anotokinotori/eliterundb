@@ -86,21 +86,21 @@ export function useArrival(main: RefObject<HTMLElement | null>, plain: string, o
   return title;
 }
 
-/** 開いた住所に、この版の知らない物があるか。新しい版があれば、読み込み直す。見終わるまで、true を返す。 */
+/** 開いた住所に、この版の知らない物があるか。新しい版があれば、読み込み直す（書きかけがあれば、しない）。見終わるまで、true を返す。 */
 export function useLooking(): boolean {
-  const { fresh } = useSite();
+  const { reloadOnce } = useSite();
   const { href, strange } = useHere();
   const [settled, setSettled] = useState<string | null>(null);
   useEffect(() => {
     if (!strange) return;
     let gone = false;
-    void fresh.reloadOnce(href).then((reloading) => {
+    void reloadOnce(href).then((reloading) => {
       if (!reloading && !gone) setSettled(href);
     });
     return () => {
       gone = true;
     };
-  }, [fresh, href, strange]);
+  }, [reloadOnce, href, strange]);
   return strange && settled !== href;
 }
 

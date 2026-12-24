@@ -9,12 +9,18 @@ const idOf = (page: PageKey) => IDS[(/\$(\w+)/.exec(PAGES[page].path)?.[1] ?? 'p
 const under = (path: string, head: string) => path === head || path.startsWith(`${head}/`);
 const servedFirst = (path: string) => SERVER_PATHS.some((p) => under(path, p.replace(/\/\*$/, '')));
 
+/** 今の表で開くと、どうなるか。重ねた入れ物は、段・番号・出せる枠が替わると、黙って落ちるので、読み直した住所も。 */
+const opened = (href: string) => {
+  const { page, strange, href: read } = readAddress(href);
+  return { page, strange, ...(href.includes('sheet=') && { read }) };
+};
+const asIssued = (href: string, page: string) => ({ page, strange: false, ...(href.includes('sheet=') && { read: href }) });
+
 test('配った住所は、どれも、今も、書いてある画面を開く', () => {
   for (const [href, page] of Object.entries(ISSUED)) {
-    const at = readAddress(href);
     if (page === 'server') expect(servedFirst(href), href).toBe(true);
     else if (page === 'procedure') expect(PROCEDURES.some((head) => href.startsWith(head)), href).toBe(true);
-    else expect({ page: at.page, strange: at.strange }, href).toEqual({ page, strange: false });
+    else expect(opened(href), href).toEqual(asIssued(href, page));
   }
 });
 
@@ -47,6 +53,20 @@ describe('重ねて開く入れ物', () => {
   });
   afterEach(() => {
     for (const name of ['try', 'try-public']) delete SHEETS[name];
+  });
+
+  test('配った住所の確かめは、入れ物の、名前・段・番号・出せる枠の、どれを替えても、気づく', () => {
+    const href = `/hunt?sheet=try.${IDS.own}.more`;
+    const row = { title: '試し', of: 'own', side: 'right', steps: ['more'] } as const;
+    const { steps: _steps, ...plain } = row;
+    const { of: _of, ...nobody } = row;
+    const kept = (now: (typeof SHEETS)[string] | null) => {
+      if (now) SHEETS['try'] = now;
+      else delete SHEETS['try'];
+      return JSON.stringify(opened(href)) === JSON.stringify(asIssued(href, 'hunt'));
+    };
+    expect([row, { ...row, size: 'l' as const }].map(kept)).toEqual([true, true]);
+    expect({ 名前: kept(null), 段の名前: kept({ ...row, steps: ['other'] }), 段をやめる: kept(plain), 番号をやめる: kept(nobody), 出せる枠: kept({ ...row, on: ['public'] }) }).toEqual({ 名前: false, 段の名前: false, 段をやめる: false, 番号をやめる: false, 出せる枠: false });
   });
 
   test('枠なし・管理者の画面には、出せない。知らない名前も、残さない', () => {

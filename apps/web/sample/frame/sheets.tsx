@@ -185,6 +185,9 @@ export function Writing() {
       <p>
         <Link to={`${addressOf('submit')}#same`}>同じ画面</Link>
       </p>
+      <p>
+        <Link to={addressOf('huntRoutes', { id: RUN })}>別の道</Link>
+      </p>
     </>
   );
 }

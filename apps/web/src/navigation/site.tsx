@@ -112,8 +112,8 @@ export function backOf(here: Here, names: ReadonlyMap<string, string>): { href: 
   return parent === undefined ? null : { href: parent, name: null };
 }
 
-/** 書きかけ1つ。level：どこの物か（0 は画面、1・2 は入れ物）。given：消してよいと、答えてもらった。 */
-type Draft = { readonly level: number; given: boolean };
+/** 書きかけ1つ。level：どこの物か（0 は画面、1・2 は入れ物）。given：消してよいと、答えてもらった（移り終わるまで）。saved：保存し終わった。 */
+type Draft = { readonly level: number; given: boolean; saved: boolean };
 type GoOptions = { replace?: boolean; went?: () => void };
 
 const stateOf = (from: string | null, over: Here['over']) => ({ ...(from === null ? {} : { from }), ...(over.length ? { over } : {}) });
@@ -201,11 +201,12 @@ export class Site {
       defaultErrorComponent: ({ error }) => <Failed error={error} again={this.#again} />,
     });
     history.subscribe(({ action, location }) => {
+      // これから出る入れ物の中身は、前に届かなかったのなら、取りに行き直す（開いたままの物は、「もう一度」）。
+      for (const { name, id } of readAddress(location.href).sheets) if (!this.#shown?.sheets.some((one) => one.name === name && one.id === id)) this.#sheetComing.delete(name);
       const held = this.#held;
       this.#held = false;
       if (held || action.type === 'PUSH' || action.type === 'REPLACE') return;
       this.#unseen = null;
-      if (location.state.__TSR_key === this.#shown?.key) for (const draft of this.#drafts) draft.given = false; // 移るのを、やめた
       this.#landed();
     });
     history.block({ blockerFn: this.#popped, enableBeforeUnload: () => this.#unsaved(0) });
@@ -230,11 +231,14 @@ export class Site {
       if (asked) {
         reloading = (await this.fresh.look(true)) !== 'unknown';
         if (reloading) this.fresh.reload();
-      } else reloading = !this.#unsaved(0) && (await this.fresh.reloadOnce(this.router.history.location.href, true)); // 書きかけは、消さない
+      } else reloading = await this.reloadOnce(this.router.history.location.href, true);
       if (reloading) await new Promise((resolve) => setTimeout(resolve, RELOADING));
       throw new Unreached('束が、届きませんでした', { cause });
     }
   };
+
+  /** その住所を、1度だけ、読み込み直す（fresh.ts）。書きかけがあれば、しない。返すもの：読み込み直し始めたか。 */
+  readonly reloadOnce = (href: string, evenSame = false) => this.fresh.reloadOnce(href, evenSame, () => !this.#unsaved(0));
 
   /** 「もう一度」：いまの画面を、束から読み直して、描き直す。 */
   readonly #again = async () => {
@@ -392,6 +396,7 @@ export class Site {
   #landed() {
     this.#leaving = false;
     clearTimeout(this.#tired);
+    if (this.#settled()) for (const draft of this.#drafts) draft.given = false; // 移らなかった（やめた・戻る動きが起きなかった）
     for (const next of this.#later.splice(0)) next();
   }
 
@@ -431,7 +436,7 @@ export class Site {
 
   /** 書きかけがあることを、覚える（unsaved.tsx の useUnsaved）。 */
   draft(level: number): Draft & { drop: () => void } {
-    const draft: Draft = { level, given: false };
+    const draft: Draft = { level, given: false, saved: false };
     this.#drafts.add(draft);
     const drop = () => {
       this.#drafts.delete(draft);
@@ -442,7 +447,7 @@ export class Site {
   }
   /** 下から level 枚目から上に、書きかけがあるか（0 は、画面から）。 */
   #unsaved(level: number) {
-    return [...this.#drafts].some((draft) => !draft.given && draft.level >= level);
+    return [...this.#drafts].some((draft) => !draft.given && !draft.saved && draft.level >= level);
   }
   /** level 枚目から上の中身を消す前に：書きかけがあれば、尋ねてから。 */
   #leave(level: number, from: HTMLElement | null, act: () => void) {
@@ -486,6 +491,8 @@ export class Site {
     const before = this.#shown;
     this.#shown = here;
     if (before?.key === here.key) return false;
+    // 移り終わっても残っている書きかけは、また守る。閉じていく入れ物の中の物は、消えるところなので、除く。
+    for (const draft of this.#drafts) if (draft.level <= here.sheets.length) draft.given = false;
     if (this.#settled()) this.#unseen = null;
     this.router.options.defaultPendingMs = PATIENCE;
     const moved = before === null || placeOf(before) !== placeOf(here);

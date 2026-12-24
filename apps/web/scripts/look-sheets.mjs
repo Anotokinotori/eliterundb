@@ -392,6 +392,12 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
       same('電波が無いあいだは、読み込み直さず、入れ物の中で伝える', again(), 0);
       await off.keyboard.press('Escape');
       await is(off, '電波が無くても、閉じられる', shut());
+      await gone(off);
+      await off.context().setOffline(false);
+      same('閉じると、押した所に焦点が戻る', await focusedName(off), '遅い物');
+      await off.keyboard.press('Enter'); // 指やマウスでは、押す前に読み始めるので、それだけで直ることがある
+      await is(off, 'つながってから、開き直す', late);
+      same('届かなかった中身を、取りに行き直して、描ける', await until(() => off.locator('[data-late-sheet]').count(), 1), 1);
 
       const bad = await open(browser, '/ai', { look: { broken: true } });
       await people(bad);
@@ -683,6 +689,42 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
       await drop(own).click();
       await is(own, '消して、進む', ['/', 'EliteRunDB', []]);
       quiet(own, '画面の書きかけ');
+
+      // 番号が、無くてもよい画面で、別の物を選ぶ：画面が残るので、消してよいと答えても、字が残る。
+      const stays = await open(browser, '/hunt/routes');
+      const left = stays.getByLabel('書く欄');
+      await left.fill('け');
+      const chosen = ['/hunt/routes/7b1c2d3e4f50', 'ルートの詳細', []];
+      await link(stays, '別の道').click();
+      await drop(stays).click();
+      await is(stays, '同じ画面の、別の物へ', chosen);
+      await gone(stays);
+      same('画面が残れば、字も残る', await left.inputValue(), 'け');
+      await link(stays, '祈願へ').click();
+      await is(stays, '残った字は、また守る', [...chosen.slice(0, 2), [ASK]]);
+      await opened(stays, ASK);
+      await keep(stays).click();
+      await is(stays, 'また、続けられる', chosen);
+      quiet(stays, '残った書きかけ');
+
+      // 知らない `?` のある住所。新しい版が載っていて、はじめの1度は、読み込み直したあと。
+      let turns;
+      const strange = await open(browser, '/submit?utm_source=x', {
+        before: async (p, context) => {
+          turns = loadsOf(p);
+          const html = await (await p.request.get(`${FRAME}/`)).text();
+          await context.route(`${FRAME}/`, (route) => route.fulfill({ contentType: 'text/html', body: html.replace(/index-[\w-]+\.js/, 'index-newer.js') }));
+        },
+      });
+      const asks = [];
+      strange.on('dialog', (dialog) => { asks.push(dialog.type()); void dialog.dismiss(); });
+      await until(() => turns(), 2);
+      await strange.getByText('サイトが新しくなりました').waitFor();
+      await strange.getByLabel('書く欄').fill('こ');
+      await link(strange, 'はじめに').click();
+      await is(strange, '知らない `?` のある住所でも、重ねて開ける', ['/submit?utm_source=x&sheet=intro', 'はじめに - 記録の申請', ['はじめに']]);
+      await strange.waitForTimeout(500);
+      same('新しい版があっても、書きかけがあるあいだは、かってに読み込み直さない', [turns(), asks, await strange.getByLabel('書く欄').inputValue()], [2, [], 'こ']);
 
       // 読み込み直す・タブを閉じる：ブラウザの尋ねる窓。書きかけが無ければ、出ない。
       const leave = await open(browser, '/submit');

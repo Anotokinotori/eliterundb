@@ -6,7 +6,7 @@ import * as layers from '../ui/layers.tsx';
 import { bundleNames, Fresh } from './fresh.ts';
 import { leaving } from './leaving.ts';
 import { follow } from './link.tsx';
-import { backOf, type Here, hereOf, lossOf, placeOf, type Screens, Site, Unreached } from './site.tsx';
+import { backOf, type Here, hereOf, lossOf, placeOf, type Screens, type SheetParts, Site, Unreached } from './site.tsx';
 
 const RECORD = '/records/0123456789ab';
 const OTHER = '/records/ab0123456789';
@@ -62,7 +62,7 @@ describe('「← 戻る」の先', () => {
 });
 
 /** ブラウザの無い所で、移る仕組みを動かす（描かない）。 */
-function setUp(at = '/', given: RouterHistory = createMemoryHistory({ initialEntries: [at] })) {
+function setUp(at = '/', given: RouterHistory = createMemoryHistory({ initialEntries: [at] }), sheets: SheetParts = {}) {
   const nothing = () => null;
   const screens = Object.fromEntries(PAGE_KEYS.map((page) => [page, async () => nothing])) as unknown as Screens;
   const kept = new Map<string, string>();
@@ -70,7 +70,7 @@ function setUp(at = '/', given: RouterHistory = createMemoryHistory({ initialEnt
   const HTML = '/assets/index-a.js';
   const memory = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) };
   const fresh = new Fresh({ mine: bundleNames(HTML), fetch: async () => new Response(HTML), memory, reload: () => reloads++, now: () => 0 });
-  const site = new Site({ screens, Frame: nothing, Waiting: nothing, Failed: nothing, fresh, history: given });
+  const site = new Site({ screens, sheets, Frame: nothing, Waiting: nothing, Failed: nothing, fresh, history: given });
   const { history } = site.router;
   const face = { focus: vi.fn() };
   /** 住所の画面が、出た。 */
@@ -396,6 +396,44 @@ describe('重ねて開く入れ物', () => {
   });
 });
 
+test('届かなかった入れ物の中身は、開き直すか、別の物を選ぶと、取りに行き直す。開いたままなら、同じ約束を待つ', async () => {
+  tryRows();
+  vi.useFakeTimers();
+  let online = false;
+  const part = () => null;
+  const load = vi.fn(async () => {
+    if (!online) throw new TypeError('届かない');
+    return part;
+  });
+  const { site, show } = setUp('/bag', undefined, { 'try-a': load });
+  const result = async () => {
+    const got = Promise.resolve(site.sheet('try-a')).catch((error: unknown) => error);
+    await vi.runAllTimersAsync();
+    return got;
+  };
+  const to = (...sheets: SheetTo[]) => {
+    site.go(on('/bag', ...sheets));
+    show();
+  };
+  try {
+    to(A);
+    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 1]);
+    to({ ...A, step: 'more' });
+    to({ ...A, step: 'more' }, C);
+    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 1]);
+    to(B);
+    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 2]);
+    online = true;
+    site.close(1);
+    show();
+    to(B);
+    expect([await result(), load.mock.calls.length]).toEqual([part, 3]);
+  } finally {
+    vi.useRealTimers();
+    noRows();
+  }
+});
+
 /** 本物と同じに、戻る・進むが、あとから届く、作り物の窓。 */
 function fakeWindow(at: string) {
   const entries: { href: string; state: unknown }[] = [{ href: at, state: null }];
@@ -621,8 +659,12 @@ describe('書きかけの守り', () => {
     expect(it.asked()).toBeNull();
     const next = it.site.draft(1);
     expect(it.win.unload()).toBe(true);
-    next.given = true;
+    next.saved = true;
     expect(it.win.unload()).toBe(false);
+    it.site.go(on('/bag', A, C)); // 閉じる前に、別の物を重ねて、閉じても
+    await it.settle();
+    it.site.close(2);
+    await it.settle();
     it.site.close(1);
     await it.settle();
     expect([it.asked(), it.win.all()[1]]).toEqual([null, 1]);
@@ -640,12 +682,69 @@ describe('書きかけの守り', () => {
     expect([it.history.location.href, it.win.unload()]).toEqual(['/bag', true]);
   });
 
-  test('書きかけがあるあいだは、束が届かなくても、かってに読み込み直さない', async () => {
+  test('消してよいと答えて、移り終わっても、書いた所が残っていれば、また守る', async () => {
+    // 番号が、無くてもよい画面で、別の物を選ぶ：画面は、作り直されない。
+    const it = await open();
+    it.site.go('/routes');
+    await it.settle();
+    it.site.draft(0);
+    it.site.go(`/routes/${ROUTE}`);
+    expect(it.asked()).toBe(0);
+    leaving.answer(true);
+    await it.settle();
+    expect([it.history.location.href, it.win.unload()]).toEqual([`/routes/${ROUTE}`, true]);
+    it.site.go('/wishes');
+    expect(it.asked()).toBe(0);
+    leaving.answer(false);
+
+    // 置き換えて移る途中に、もとの画面を押す：1度も、外れない。
+    for (const sheets of [[], [A]]) {
+      const back = await open(...sheets);
+      back.site.draft(sheets.length);
+      back.site.go('/wishes', { replace: true });
+      leaving.answer(true);
+      await vi.advanceTimersByTimeAsync(20); // まだ、画面に出ていない
+      expect([back.history.location.href, back.win.unload()]).toEqual(['/wishes', false]);
+      back.site.go(on('/bag', ...sheets));
+      await back.settle();
+      expect([back.history.location.href, back.win.unload()]).toEqual([on('/bag', ...sheets), true]);
+    }
+
+    // 戻る動きが、起きなかった。
+    const lost = await open();
+    lost.site.draft(0);
+    lost.win.lose = 1;
+    lost.site.back('/');
+    leaving.answer(true);
+    await lost.settle();
+    expect([lost.history.location.href, lost.win.unload()]).toEqual(['/bag', false]); // まだ、待っている
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([lost.history.location.href, lost.win.unload()]).toEqual(['/bag', true]);
+  });
+
+  test('消してよいと答えて閉じた入れ物の中の物は、閉じていくあいだも、もう尋ねない。残る画面の物は、守ったまま', async () => {
     const it = await open(A);
-    it.site.draft(1);
+    it.site.draft(1); // 閉じる動きが終わるまで、外れない
+    it.site.close(1);
+    leaving.answer(true);
+    await it.settle();
+    expect([it.history.location.href, it.win.unload()]).toEqual(['/bag', false]);
+    it.site.draft(0);
+    expect(it.win.unload()).toBe(true);
+  });
+
+  test('書きかけがあるあいだは、かってに読み込み直さない：束が届かなくても・知らない物のある住所でも・見に行くあいだに書き始めても', async () => {
+    const it = await open(A);
+    const draft = it.site.draft(1);
     const result = it.site.part(() => Promise.reject(new TypeError('届かない'))).catch((error: unknown) => error);
     await vi.runAllTimersAsync();
-    expect([await result, it.reloads()]).toEqual([expect.any(Unreached), 0]);
+    expect([await result, await it.site.reloadOnce('/bag?x=1', true), it.reloads()]).toEqual([expect.any(Unreached), false, 0]);
+    draft.drop();
+    const looking = it.site.reloadOnce('/bag?x=1', true);
+    const later = it.site.draft(0);
+    expect([await looking, it.reloads()]).toEqual([false, 0]);
+    later.drop();
+    expect([await it.site.reloadOnce('/bag?x=1', true), it.reloads()]).toEqual([true, 1]); // しなかった分は、1度に数えない
   });
 });
 

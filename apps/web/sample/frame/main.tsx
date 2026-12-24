@@ -26,6 +26,7 @@ createRoot(root).render(
         tsurumi: async () => Work,
         ai: async () => People,
         submit: async () => Writing,
+        huntRoutes: async () => Writing,
       },
       PARTS,
     )}
