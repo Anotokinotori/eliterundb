@@ -121,7 +121,7 @@ describe('絵が無いとき・表に無いとき', () => {
   test('表に無いものは「不明」と出し、番号は、どこにも出さない', () => {
     const html = draw(everything(NOBODY, NOTHING, '19998' as ArtifactSetKey));
     expect(html).not.toMatch(/10009999|19999|19998/);
-    expect(said(html)).toEqual(['不明なキャラ', '不明な武器', '不明なセット', '不明なキャラ、凸不明、レベル不明、不明な武器', '不明な武器', '不明なキャラ', '不明なキャラ']);
+    expect(said(html)).toEqual(['不明なキャラ', '不明な武器', '不明なセット', '不明なキャラ、凸不明、レベル不明、不明な武器、精錬不明', '不明な武器', '不明なキャラ', '不明なキャラ']);
     expect(setName(CATALOG, '19998' as ArtifactSetKey)).toBe('不明なセット');
   });
 });
@@ -138,7 +138,10 @@ describe('人の札', () => {
     expect(seen(html)).not.toContain('凸');
   });
   test('分からない値は、0 とも、1 とも読めない「?」にする', () => {
-    expect(seen(draw(<Plate build={{ character: FURINA, constellation: null, level: null, weapon: null }} />)).replace(/\s+/g, ' ')).toContain('?凸 Lv.? ?');
+    const plain = (weapon: CharacterBuild['weapon']) => seen(draw(<Plate build={{ character: FURINA, constellation: null, level: null, weapon }} />)).replace(/\s+/g, ' ');
+    expect(plain(null)).toContain('?凸 Lv.? ?');
+    // 武器は分かっていて、精錬だけが分からない。
+    expect(plain({ weapon: arm('11512'), level: null, refinement: null })).toMatch(/\?凸 Lv\.\? .*R\? /);
   });
   test('押せない札はボタンにならず、選ぶ札・開く札・移る札で、伝える形が違う', () => {
     const press = () => {};

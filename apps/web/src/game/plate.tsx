@@ -84,7 +84,7 @@ export function Plate({ build, tone = 'element', off, priority, ...rest }: Look 
     off,
     !off && constellation !== undefined && (constellation === null ? SAYS.constellation + SAYS.unknown : constellation + SAYS.constellation),
     !off && level !== undefined && SAYS.levelSaid + saidOr(level),
-    !off && weapon !== undefined && (weapon ? weaponName(catalog, weapon.weapon) + (weapon.refinement === null ? '' : `、${SAYS.refinement}${weapon.refinement}`) : SAYS.weapon + SAYS.unknown),
+    !off && weapon !== undefined && (weapon ? say(weaponName(catalog, weapon.weapon), SAYS.refinement + saidOr(weapon.refinement)) : SAYS.weapon + SAYS.unknown),
   );
   const letters = <LettersFace letters={personLetters(catalog, character)} />;
   return (
@@ -112,7 +112,7 @@ export function Plate({ build, tone = 'element', off, priority, ...rest }: Look 
           {weapon === undefined ? null : (
             <span className={styles.weapon}>
               {weapon ? <WeaponPicture of={weapon.weapon} size={26} /> : <span className={styles.lost}>?</span>}
-              {weapon?.refinement ? <span>{refinementMark(weapon.refinement)}</span> : null}
+              {weapon ? <span>{refinementMark(or(weapon.refinement))}</span> : null}
             </span>
           )}
         </span>
