@@ -275,6 +275,12 @@ test('命令 check：いつまでも、中身が違う・無い・答えない�
     assert.match(bad.err.join(), why);
     assert.equal(slept, 300_000);
   }
+  // 訳が混ざるときは、残った数と、並びのいちばん先のものの訳を言う。
+  const mixed = store('pictures', 20);
+  const [, first, second] = samplesOf('pictures', servedFiles(mixed.dist));
+  const answers = { [first]: () => new Response('other', { headers: mixed.headers }), [second]: () => new Response(null, { status: 404 }) };
+  const told = await command(['check', '--worker', 'pictures'], { distOf: () => mixed.dist, sleep: async () => {}, fetchFn: mixed.fetchWith((path) => answers[path]?.() ?? null) });
+  assert.deepEqual([told.code, told.err], [1, ['pictures：載せたものが、置き場所で、そろわない（9 のうち 2。中身が違う）。']]);
   const { dist, fetchWith } = store('pictures', 3);
   const unnamed = await command(['check', '--worker', 'pictures'], { distOf: () => dist, hosting: null, fetchFn: fetchWith() });
   assert.equal(unnamed.code, 1);
