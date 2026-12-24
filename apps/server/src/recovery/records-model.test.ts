@@ -4,31 +4,30 @@ import { isDeepStrictEqual } from 'node:util';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { cancelWithdrawal, requestWithdrawal, WITHDRAW_WAIT_MS } from '../account/withdrawal.ts';
 import { QUIET_WATCH } from '../catalog/fake-source.ts';
-import type { Admin } from '../login/admin.ts';
 import type { Insider } from '../login/admit.ts';
 import { contentOf, type ContentRow } from '../records/content.ts';
-import { approve, contentLike, everything, forgetRecords, freshKey, NOW, personOf, routeLike } from '../records/fake-records.ts';
+import { approve, BY, contentLike, everything, forgetRecords, freshKey, NOW, personOf, racing, routeLike } from '../records/fake-records.ts';
+import { amendRequest, declineRequest, eraseRecord, fixRecord, hideRecord, showRecord } from '../records/moderate.ts';
 import { nameRunner } from '../records/names.ts';
 import { addParts, DROP_WAIT_MS, dropRecord, narrowRecord, returnRecord } from '../records/published.ts';
-import { cancelRequest, resend, type SentContent, sendFix, sendRecord } from '../records/requests.ts';
+import { cancelRequest, DECLINED_KEEP_MS, resend, type SentContent, sendFix, sendRecord } from '../records/requests.ts';
 import { shownRecord, shownRoute, shownRunner } from '../records/shown.ts';
 import { DAILY_HOUR, runScheduled, type ScheduledBindings } from '../scheduled.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { BACKUPS_BY_HAND, listBackups } from './backups.ts';
-import { dropCut, mustNote } from './cuts.ts';
 import { forgetBackups } from './fake-backups.ts';
 import { forgetCuts, restore, snapshot, type Snapshot } from './fake-cuts.ts';
 import { type Applied, reapplyCuts } from './reapply.ts';
 import { prepareRollback, restoreBackup, takeNow } from './restore.ts';
 
 // 公開する記録の操作を、でたらめに並べる（種を決めて、回す。DK-0134）。3人が、名前を決める・申請する・出し直す・取り消す・直す申請を出す・
-// 足す・狭める・取り下げる・戻す（同じ瞬間に、続けて押すことも）・退会の予約を置く・取り消す。管理者が、承認する・隠す・見せる（隠すと見せるの
-// 口は、まだ無いので、作り物）。
+// 足す・狭める・取り下げる・戻す（同じ瞬間に、続けて押すことも）・退会の予約を置く・取り消す。管理者が、承認する・断る・申請と記録の中身を直す・
+// 隠す・見せる（続けて押すことも）・消す。
 // 時刻で動く処理が動き、共有のデータを、前の時点に戻す（支度をして巻き戻す・手で取った写しから戻す・古い写ししか無い・写しが無い）。
 //
 // 操作のたびに、別に持った模型（だれの・どの記録が・どの中身で、見えてよいか）と、だれにでも返す読み方の答えの全部を、比べる：
 // ① 見えてよいものだけが見える。見えるはずのものは、見える（中身・名前・ルートも、同じ）。
-// ② 申請は、模型の、待っている申請と同じ。取り消したもの・出し直す前のものは、承認できない。
+// ② 申請は、模型の、待っている申請と同じ。取り消したもの・出し直す前のもの・断ったものは、承認できない。
 // ③ 終わりに、2日のあいだ動かすと、退会した人・消した記録の中身は、共有のデータの、どの表にも無い（公開したルートの見出しは、本人が退会するまで、残る）。
 // 古い写しから足し直したときだけは、①②を「模型の中にあるものだけ」で見て、足し直されたとおりに、模型を合わせる。
 
@@ -37,7 +36,6 @@ const STEPS = 45;
 const PEOPLE = 3;
 
 const db: SharedDb = env.DB;
-const BY = { account: 'acc-admin' } as Admin;
 const HOUR = 60 * 60 * 1000;
 const OPEN: ScheduledBindings = { DB: env.DB, USER: env.USER, CUTS: env.CUTS, BACKUPS: env.BACKUPS, ...QUIET_WATCH };
 const HALTED = { ...OPEN, HALT: 'site' };
@@ -49,16 +47,17 @@ type Kept = {
   /** 取り下げたなら、消す時刻。 */
   readonly due: number | null;
   readonly hidden: boolean;
-  /** 狭めた回数・今までに承認した直しの数。 */
+  /** 狭めた回数・今までに直した回数（承認した直し・管理者の直し。直す前の中身のまま、見せたときも）。 */
   readonly narrows: number;
   readonly fixes: number;
-  /** 承認した直しの中身が、行に入っていない（前の時点に戻った・承認が効かなかった）。 */
+  /** 直したあとの中身が、行に入っていない（前の時点に戻った・承認が効かなかった）。 */
   readonly behind: boolean;
 };
 type Waiting = { readonly owner: number; readonly sent: SentContent; readonly fixes: boolean };
-/** 見えてよいものの、全部。`records` は、掲載した記録（消したものは、無い）。`waiting` は、待っている申請。 */
-type Model = { readonly people: Person[]; readonly records: Map<string, Kept>; readonly waiting: Map<string, Waiting> };
-const copied = ({ people, records, waiting }: Model): Model => ({ people: [...people], records: new Map(records), waiting: new Map(waiting) });
+type Declined = Waiting & { readonly at: number };
+/** 見えてよいものの、全部。`records` は、掲載した記録（消したものは、無い）。`waiting` は、待っている申請。`declined` は、断った申請。 */
+type Model = { readonly people: Person[]; readonly records: Map<string, Kept>; readonly waiting: Map<string, Waiting>; readonly declined: Map<string, Declined> };
+const copied = ({ people, records, waiting, declined }: Model): Model => ({ people: [...people], records: new Map(records), waiting: new Map(waiting), declined: new Map(declined) });
 
 /** 種から、同じ並びの、でたらめな数を作る。 */
 function randomFrom(seed: number): () => number {
@@ -96,7 +95,7 @@ async function run(seed: number): Promise<Record<string, number>> {
 
   let now = NOW;
   let serial = 0;
-  let model: Model = { people: accounts.map(() => ({ name: null, runner: null, leaves: null, gone: false })), records: new Map(), waiting: new Map() };
+  let model: Model = { people: accounts.map(() => ({ name: null, runner: null, leaves: null, gone: false })), records: new Map(), waiting: new Map(), declined: new Map() };
   /** 今までに出てきた、番号の全部。 */
   const [records, requests, runners, versions] = [new Set<string>(), new Set<string>(), new Set<string>(), new Set<string>()];
   /** 今までに使った、名前と中身の、見分ける言葉（持ち主と、記録の番号）。 */
@@ -129,6 +128,13 @@ async function run(seed: number): Promise<Record<string, number>> {
       route,
     });
     return without(full, RECORD_PARTS.filter((part) => !parts.includes(part)));
+  };
+  /** 管理者が直した中身：前に出ていた部分の、いくつかだけ。ルートは、そのままか、外す。 */
+  const rewritten = (owner: number, { content, route }: SentContent): SentContent => {
+    const shows = summaryIn(content).shows;
+    const next = fresh(owner, RECORD_PARTS.filter((part) => part !== 'route' && shows[part] && random() < 0.8));
+    const kept = route !== null && random() < 0.7 ? route : null;
+    return { content: { ...next.content, route: kept === null ? null : content.route }, route: kept };
   };
   /** 言葉を、記録の番号に結ぶ。 */
   const bind = (sent: SentContent, id: string) => {
@@ -168,8 +174,8 @@ async function run(seed: number): Promise<Record<string, number>> {
     return seen;
   };
   const sorted = <T>(map: ReadonlyMap<string, T>) => Object.fromEntries([...map].sort(([a], [b]) => (a < b ? -1 : 1)));
-  type RequestRow = ContentRow & { id: string; fixes: string | null; account_id: string; route: string | null; revision: number };
-  const waitingRows = async () => (await db.prepare(`SELECT id, fixes, account_id, core, extras, description, link, route, revision FROM record_requests`).all<RequestRow>()).results;
+  type RequestRow = ContentRow & { id: string; fixes: string | null; account_id: string; route: string | null; revision: number; declined_at: number | null };
+  const waitingRows = async () => (await db.prepare(`SELECT id, fixes, account_id, core, extras, description, link, route, revision, declined_at FROM record_requests`).all<RequestRow>()).results;
   const sentOf = (row: RequestRow): SentContent => ({ content: contentOf(row), route: row.route === null ? null : (JSON.parse(row.route) as SentContent['route']) });
 
   /** 模型と、答えの全部を比べる。 */
@@ -183,30 +189,32 @@ async function run(seed: number): Promise<Record<string, number>> {
     const theirs = kept.filter(({ account }) => present(accounts.findIndex(({ id }) => id === account))).map(({ id }) => id);
     expect(new Set(theirs)).toStrictEqual(new Set([...model.records].filter(([, one]) => present(one.owner)).map(([id]) => id)));
     // 消し始めた人の申請は、だれも承認できないまま、次の回で消える（行は、残っていてよい）。
-    const waiting = new Map((await waitingRows()).filter((row) => present(accounts.findIndex(({ id }) => id === row.account_id))).map((row) => [row.id, { fixes: row.fixes !== null, sent: sentOf(row) }]));
-    expect(sorted(waiting)).toStrictEqual(sorted(new Map([...model.waiting].map(([id, one]) => [id, { fixes: one.fixes, sent: one.sent }]))));
+    const asked = new Map((await waitingRows()).filter((row) => present(accounts.findIndex(({ id }) => id === row.account_id))).map((row) => [row.id, { fixes: row.fixes !== null, sent: sentOf(row), at: row.declined_at }]));
+    const wantedRows = [...[...model.waiting].map(([id, one]) => [id, { ...one, at: null }] as const), ...model.declined];
+    expect(sorted(asked)).toStrictEqual(sorted(new Map(wantedRows.map(([id, { fixes, sent, at }]) => [id, { fixes, sent, at }]))));
   };
 
-  /** 期限の来た記録と人が、消える。 */
+  /** 期限の来た記録と人と、断ってから30日の申請が、消える。 */
   const tick = async () => {
     await runScheduled(OPEN, now);
     for (const [owner, person] of model.people.entries()) if (person.leaves !== null && person.leaves <= now) erasePerson(owner);
-    for (const [id, one] of model.records) if (one.due !== null && one.due <= now) eraseRecord(id);
+    for (const [id, one] of model.records) if (one.due !== null && one.due <= now) forgetRecord(id);
+    for (const [id, one] of model.declined) if (one.at <= now - DECLINED_KEEP_MS) model.declined.delete(id);
   };
-  const eraseRecord = (id: string) => {
+  const forgetRecord = (id: string) => {
     model.records.delete(id);
-    if (model.waiting.get(id)?.fixes === true) model.waiting.delete(id);
+    for (const asked of [model.waiting, model.declined]) if (asked.get(id)?.fixes === true) asked.delete(id);
   };
   const erasePerson = (owner: number) => {
     setPerson(owner, { gone: true, name: null, runner: null });
     for (const [id, one] of model.records) if (one.owner === owner) model.records.delete(id);
-    for (const [id, one] of model.waiting) if (one.owner === owner) model.waiting.delete(id);
+    for (const asked of [model.waiting, model.declined]) for (const [id, one] of asked) if (one.owner === owner) asked.delete(id);
   };
   const point = async (copy: boolean) => void points.push({ at: now, rows: await snapshot(db), model: copied(model), copy });
 
   /** 前の時点 `then` に戻して、当て直したあとの、模型。`how`：支度の写しがある・写しが無い。 */
   const wentBack = (then: Model, how: 'ready' | 'none'): Model => {
-    const next: Model = { people: [], records: new Map(), waiting: new Map() };
+    const next: Model = { people: [], records: new Map(), waiting: new Map(), declined: new Map() };
     for (const [owner, person] of model.people.entries()) {
       const old = then.people[owner] as Person;
       const named = how === 'ready' ? person : { ...person, name: old.name, runner: old.runner };
@@ -246,7 +254,7 @@ async function run(seed: number): Promise<Record<string, number>> {
   const adopt = async (before: Model) => {
     const rows = (await db.prepare(`SELECT * FROM records`).all<ContentRow & { id: string; hidden_at: number | null; dropped_at: number | null; due_at: number | null }>()).results;
     const routes = new Map([...before.records.values(), ...before.waiting.values()].flatMap(({ sent }) => (sent.route === null ? [] : [[sent.route.version.id, sent.route] as const])));
-    const next: Model = { people: [], records: new Map(), waiting: new Map() };
+    const next: Model = { people: [], records: new Map(), waiting: new Map(), declined: new Map() };
     const named = (await db.prepare(`SELECT id, account_id, ja FROM runners`).all<{ id: string; account_id: string | null; ja: string }>()).results;
     for (const [owner, person] of before.people.entries()) {
       const runner = named.find((one) => one.account_id === accountOf(owner).id);
@@ -265,9 +273,14 @@ async function run(seed: number): Promise<Record<string, number>> {
       next.records.set(row.id, { ...one, sent: { content, route: content.route === null ? null : (routes.get(content.route.version) ?? null) }, due: row.due_at, hidden: row.hidden_at !== null, behind: one.behind || !within(content, one.sent.content) });
     }
     for (const row of await waitingRows()) {
+      expect(row.declined_at).toBeNull();
+      // 消し始めた人の申請は、次の回で消える。それまでも、承認できない。
+      if (next.people[accounts.findIndex(({ id }) => id === row.account_id)]?.gone === true) {
+        expect(await approve(db, row.id, row.revision, now)).toBe(false);
+        continue;
+      }
       const one = before.records.get(row.id);
       if (one === undefined) throw new Error(`a request came back: ${row.id}`);
-      if (next.people[one.owner]?.gone === true) continue;
       expect([one.due, row.fixes === null && one.hidden]).toStrictEqual([row.fixes === null ? null : one.due, false]);
       expect(within(contentOf(row), one.sent.content)).toBe(true);
       next.waiting.set(row.id, { owner: one.owner, sent: sentOf(row), fixes: row.fixes !== null });
@@ -322,6 +335,19 @@ async function run(seed: number): Promise<Record<string, number>> {
   const anyRecord = (keep: (one: Kept) => boolean = () => true) => pick([...model.records].filter(([, one]) => present(one.owner) && keep(one)));
   const anyWaiting = (keep: (one: Waiting) => boolean = () => true) => pick([...model.waiting].filter(([, one]) => present(one.owner) && keep(one)));
 
+  /** 記録を、隠すか、見せる。直す申請が待っていれば、見せない。直す前の中身のままでも、管理者がよいと見たなら、見せる。 */
+  const turn = async (id: string, hidden: boolean, at: number): Promise<void> => {
+    if (hidden) {
+      expect(await hideRecord(env, db, BY, id, at)).toStrictEqual({ hidden: true });
+      setRecord(id, { hidden });
+      return;
+    }
+    const one = model.records.get(id) as Kept;
+    const waits = one.hidden && model.waiting.has(id);
+    expect(await showRecord(env, db, BY, { id, revision: await revisionOf('records', id) }, at)).toStrictEqual(waits ? { refused: 'waiting' } : { shown: true });
+    if (one.hidden && !waits) setRecord(id, { hidden, behind: false, fixes: one.fixes + (one.behind ? 1 : 0) });
+  };
+
   const operations: Record<string, () => Promise<void>> = {
     name: async () => {
       const owner = below(PEOPLE);
@@ -349,42 +375,83 @@ async function run(seed: number): Promise<Record<string, number>> {
       model.waiting.set(id, { owner, sent, fixes: false });
     },
     resend: async () => {
-      const [id, one] = anyWaiting(({ owner }) => active(owner)) ?? [];
+      const [id, one] = pick([...model.waiting, ...model.declined].filter(([, { owner }]) => active(owner))) ?? [];
       if (id === undefined || one === undefined) return;
       const sent = fresh(one.owner);
       const answer = await resend(db, accountOf(one.owner), { id, revision: await revisionOf('record_requests', id) }, sent, now);
+      if (typeof answer === 'object' && 'refused' in answer) {
+        expect([answer.refused, model.declined.has(id)]).toStrictEqual(['full', true]);
+        return;
+      }
       expect(answer).toMatchObject({ sent: { id } });
       bind(sent, id);
-      model.waiting.set(id, { ...one, sent });
+      model.waiting.set(id, { owner: one.owner, sent, fixes: one.fixes });
+      model.declined.delete(id);
     },
     cancel: async () => {
-      const [id, one] = anyWaiting() ?? [];
+      const [id, one] = pick([...model.waiting, ...model.declined].filter(([, { owner }]) => present(owner))) ?? [];
       if (id === undefined || one === undefined) return;
       expect(await cancelRequest(db, accountOf(one.owner), id)).toBe(true);
       model.waiting.delete(id);
+      model.declined.delete(id);
     },
     approve: async () => {
       const [id, one] = anyWaiting() ?? [];
       if (id === undefined || one === undefined) return;
-      if (one.fixes) await mustNote(env, [{ kind: 'record-fix', id, at: now, until: null }]);
       const kept = model.records.get(id);
       const approved = await approve(db, id, await revisionOf('record_requests', id), now);
       expect(approved).toBe(active(one.owner));
-      if (one.fixes && kept !== undefined) setRecord(id, { fixes: kept.fixes + 1, behind: !approved });
       if (!approved) return;
       model.waiting.delete(id);
       if (kept === undefined) model.records.set(id, { owner: one.owner, sent: one.sent, due: null, hidden: false, narrows: 0, fixes: 0, behind: false });
-      else setRecord(id, { sent: one.sent });
+      else setRecord(id, { sent: one.sent, fixes: kept.fixes + 1, behind: false });
+    },
+    // 承認する途中で、本人が取り消す：承認は効かず、直した時刻だけが、切ったものの記録に残る。
+    'approve what is cancelled': async () => {
+      const [id, one] = anyWaiting(({ owner }) => active(owner)) ?? [];
+      if (id === undefined || one === undefined) return;
+      const revision = await revisionOf('record_requests', id);
+      expect(await approve(racing(db, () => cancelRequest(db, accountOf(one.owner), id)), id, revision, now)).toBe(false);
+      model.waiting.delete(id);
+      const kept = model.records.get(id);
+      if (one.fixes && kept !== undefined) setRecord(id, { fixes: kept.fixes + 1, behind: true });
+    },
+    decline: async () => {
+      const [id, one] = anyWaiting() ?? [];
+      if (id === undefined || one === undefined) return;
+      expect(await declineRequest(db, BY, { id, revision: await revisionOf('record_requests', id) }, 'other', now)).toBe(true);
+      model.waiting.delete(id);
+      model.declined.set(id, { ...one, at: now });
+    },
+    amend: async () => {
+      const [id, one] = anyWaiting() ?? [];
+      if (id === undefined || one === undefined) return;
+      const sent = rewritten(one.owner, one.sent);
+      expect(await amendRequest(db, BY, { id, revision: await revisionOf('record_requests', id) }, sent.content, now)).toMatchObject({ amended: {} });
+      bind(sent, id);
+      model.waiting.set(id, { ...one, sent });
+    },
+    'fix by the admin': async () => {
+      const [id, one] = anyRecord() ?? [];
+      if (id === undefined || one === undefined) return;
+      const sent = rewritten(one.owner, one.sent);
+      expect(await fixRecord(env, db, BY, { id, revision: await revisionOf('records', id) }, sent.content, now)).toMatchObject({ fixed: {} });
+      bind(sent, id);
+      setRecord(id, { sent, fixes: one.fixes + 1, behind: false });
+      const asked = model.waiting.get(id);
+      if (asked === undefined) return;
+      model.waiting.delete(id);
+      model.declined.set(id, { ...asked, at: now });
     },
     'approve what is not waiting': async () => {
       const id = pick([...requests]);
       if (id === undefined) return;
       const revision = await revisionOf('record_requests', id);
-      for (const other of new Set([1, 2, revision - 1, revision + 1])) if (other !== revision) expect(await approve(db, id, other, now)).toBe(false);
+      for (const other of new Set([1, 2, revision - 1, revision + 1])) if (other !== revision || model.declined.has(id)) expect(await approve(db, id, other, now)).toBe(false);
     },
     fix: async () => {
       const [id, one] = anyRecord(({ owner, due }) => active(owner) && due === null) ?? [];
-      if (id === undefined || one === undefined || model.waiting.has(id)) return;
+      if (id === undefined || one === undefined || model.waiting.has(id) || model.declined.has(id)) return;
       const sent = fresh(one.owner);
       const answer = await sendFix(db, accountOf(one.owner), freshKey(), { id, revision: await revisionOf('records', id) }, sent, now);
       if (typeof answer === 'object' && 'refused' in answer) {
@@ -423,8 +490,9 @@ async function run(seed: number): Promise<Record<string, number>> {
       expect(await narrowRecord(env, db, accountOf(one.owner), id, parts, now)).toMatchObject({ narrowed: {} });
       const shows = summaryIn(one.sent.content).shows;
       setRecord(id, { sent: without(one.sent, parts), narrows: one.narrows + (parts.some((part) => shows[part]) ? 1 : 0) });
-      const asked = model.waiting.get(id);
+      const [asked, declined] = [model.waiting.get(id), model.declined.get(id)];
       if (asked !== undefined) model.waiting.set(id, { ...asked, sent: without(asked.sent, parts) });
+      if (declined !== undefined) model.declined.set(id, { ...declined, sent: without(declined.sent, parts) });
     },
     drop: async () => {
       const [id, one] = anyRecord() ?? [];
@@ -458,18 +526,24 @@ async function run(seed: number): Promise<Record<string, number>> {
     },
     hide: async () => {
       const [id] = anyRecord() ?? [];
-      if (id === undefined) return;
-      await mustNote(env, [{ kind: 'record-hide', id, at: now, until: null }]);
-      await db.prepare(`UPDATE records SET hidden_at = ?2 WHERE id = ?1`).bind(id, now).run();
-      setRecord(id, { hidden: true });
+      if (id !== undefined) await turn(id, true, now);
     },
     show: async () => {
-      // 直したあとの中身が、まだ入っていない記録は、見せない。
-      const [id] = pick([...model.records].filter(([, { owner, hidden, behind }]) => present(owner) && hidden && !behind)) ?? [];
+      const [id] = anyRecord(({ hidden }) => hidden) ?? [];
+      if (id !== undefined) await turn(id, false, now);
+    },
+    // 隠すと見せるを、同じ瞬間に、続けて押す（時計は、少し戻ることもある）。
+    'hide and show': async () => {
+      const [id, one] = anyRecord() ?? [];
+      if (id === undefined || one === undefined) return;
+      let { hidden } = one;
+      for (let times = 2 + below(3); times > 0; times--) await turn(id, (hidden = !hidden), now - below(4));
+    },
+    'erase by the admin': async () => {
+      const [id] = anyRecord() ?? [];
       if (id === undefined) return;
-      await db.prepare(`UPDATE records SET hidden_at = NULL WHERE id = ?1`).bind(id).run();
-      await dropCut(env, 'record-shown', id, now);
-      setRecord(id, { hidden: false });
+      expect(await eraseRecord(env, db, BY, id, now)).toStrictEqual({ erased: true });
+      forgetRecord(id);
     },
     leave: async () => {
       const owner = below(PEOPLE);
@@ -497,7 +571,7 @@ async function run(seed: number): Promise<Record<string, number>> {
     },
     'go back': goBack,
   };
-  const often: Readonly<Record<string, number>> = { name: 2, send: 8, resend: 2, cancel: 2, approve: 10, 'approve what is not waiting': 1, fix: 6, add: 3, narrow: 4, drop: 5, return: 3, 'drop and return': 3, hide: 3, show: 2, leave: 1, stay: 1, tick: 4, 'much later': 2, 'take a copy': 2, 'go back': 6 };
+  const often: Readonly<Record<string, number>> = { name: 2, send: 8, resend: 2, cancel: 2, approve: 10, 'approve what is not waiting': 1, 'approve what is cancelled': 1, decline: 2, amend: 2, 'fix by the admin': 3, fix: 6, add: 3, narrow: 4, drop: 5, return: 3, 'drop and return': 3, hide: 3, show: 4, 'hide and show': 2, 'erase by the admin': 1, leave: 1, stay: 1, tick: 4, 'much later': 2, 'take a copy': 2, 'go back': 6 };
   const bag = Object.entries(often).flatMap(([what, times]) => Array.from({ length: times }, () => what));
 
   try {
@@ -520,8 +594,8 @@ async function run(seed: number): Promise<Record<string, number>> {
     await check();
     // 記録を消しても、公開したルートの見出しは、本人がいるあいだ、残る（見えない）。同じルートを使う申請が待っていれば、その中にも、名前がある。
     const [left, besides] = [await everything(db), await everything(db, 'public_routes')];
-    const inUse = new Set([...model.waiting.values()].map(({ sent }) => sent.route?.route.name));
-    const erased = (id: string | null, word: string): boolean => id !== null && !model.records.has(id) && !model.waiting.has(id) && word.startsWith('w') && !inUse.has(word);
+    const inUse = new Set([...model.waiting.values(), ...model.declined.values()].map(({ sent }) => sent.route?.route.name));
+    const erased = (id: string | null, word: string): boolean => id !== null && ![model.records, model.waiting, model.declined].some((kept) => kept.has(id)) && word.startsWith('w') && !inUse.has(word);
     const remains = words.filter(({ word, owner, id }) => (present(owner) ? erased(id, word) && besides.includes(word) : left.includes(word)));
     expect(remains).toStrictEqual([]);
   } catch (error) {

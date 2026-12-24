@@ -15,8 +15,8 @@
 // そのうちの records/shown.ts だけ（ほかのファイルの文は、本人か、管理者の操作のもの）。
 //
 // 見るのは、コードの中の、文の字面。見えないもの：
-// - 組み立てた文（文の字を、`+` などでつないだもの・表の名前だけでなく、`DELETE FROM` などの語も、変数から入れたもの・`logSql`・`logItemSql` に
-//   渡す続きを、変数に入れて、別の所に書いた文）。
+// - 組み立てた文（文の字を、`+` などでつないだもの・表の名前だけでなく、`DELETE FROM` などの語も、変数から入れたもの・`logSql`・`logItemSql`・
+//   `logRecordSql` に渡す続きを、変数に入れて、別の所に書いた文）。
 // - 重なったら書き換える形（`ON CONFLICT … DO UPDATE`）が、入れる文の始まりと、`;` をはさんで、離れているとき。
 // - 文の途中に、SQL の注釈（`/* … */`・`-- …`）をはさんだ文（`UPDATE /* … */ admin_log`・`REPLACE /* … */ INTO` など。
 //   語のあいだは、空白だけを見ている。上の `REPLACE` の見方も、同じ。下の試験が、見えないことを、留めている）。
@@ -70,7 +70,7 @@ const LOG_TABLE = `(?:${QUOTE}\\w+${QUOTE}\\s*\\.\\s*)?${QUOTE}admin_log(?!\\w)$
  * 操作の履歴の表を、書き換える・消す・作り直す文。
  * - `UPDATE`・`DELETE FROM`・`REPLACE INTO`（`INSERT OR REPLACE INTO` も）・`DROP TABLE`・`ALTER TABLE … RENAME / DROP`。
  * - 重なったら書き換える形（`INSERT INTO … ON CONFLICT … DO UPDATE`）。入れる文と同じ文（`;` まで）に書いたもの。
- * - 履歴に入れる文を作る関数（`logSql`・`logItemSql`）に渡す続きの中の、`ON CONFLICT`（履歴に入れる文は、重なりを、扱わない）。
+ * - 履歴に入れる文を作る関数（`logSql`・`logItemSql`・`logRecordSql`）に渡す続きの中の、`ON CONFLICT`（履歴に入れる文は、重なりを、扱わない）。
  */
 const REWRITES_LOG = new RegExp(
   [
@@ -78,7 +78,7 @@ const REWRITES_LOG = new RegExp(
     `DELETE\\s+FROM\\s+${LOG_TABLE}`,
     `REPLACE\\s+INTO\\s+${LOG_TABLE}`,
     `INSERT\\s+(?:OR\\s+\\w+\\s+)?INTO\\s+${LOG_TABLE}[^;]*?\\bDO\\s+UPDATE\\b`,
-    `log(?:Item)?Sql\\([^;]*?\\bON\\s+CONFLICT\\b`,
+    `log(?:Item|Record)?Sql\\([^;]*?\\bON\\s+CONFLICT\\b`,
     `DROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?${LOG_TABLE}`,
     `ALTER\\s+TABLE\\s+${LOG_TABLE}\\s+(?:RENAME|DROP)\\b`,
   ]
@@ -111,6 +111,7 @@ await test('見方が、操作の履歴を、書き換える・消す文を見�
     "const X = logSql('grant', `?3, NULL, NULL ON CONFLICT (id) DO UPDATE SET at = excluded.at`);",
     "logSql('grant', `?3, NULL, NULL WHERE true ON CONFLICT DO NOTHING`)",
     "const X = logItemSql('catalog-approve', `WHERE true ON CONFLICT (id) DO UPDATE SET at = excluded.at`);",
+    "const X = logRecordSql('record-hide', `q.account_id`, `FROM records AS q ON CONFLICT DO NOTHING`);",
     // 名前を括った形・前に、入れ物の名前を付けた形。
     'UPDATE "admin_log" SET at = 0',
     "UPDATE 'admin_log' SET at = 0",
@@ -253,8 +254,10 @@ const RECORD_TABLES = new RegExp(`(?<!\\.)\\b(?:(?:FROM|JOIN)[\\s(]+|(?:INTO|UPD
 const RECORD_FILES = [
   // 表を作る。
   'shared/db.ts',
-  // 承認（管理者の道が呼ぶ）。
+  // 管理者の道（承認・そのほかの操作・見る）。
   'records/approve.ts',
+  'records/moderate.ts',
+  'records/review.ts',
   // 本人の道。
   'records/names.ts',
   'records/own.ts',

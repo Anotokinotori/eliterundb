@@ -22,11 +22,13 @@ export type SentContent = { readonly content: RecordContent; readonly route: Sen
 /** 受けた申請。 */
 export type Accepted = { readonly sent: { readonly id: string; readonly revision: number } };
 
-/** 共有のデータの、記録の表を見ずに分かる訳。受けられるなら、null。 */
-async function refusedFor(db: SharedDb, content: RecordContent, now: number): Promise<Refused | null> {
-  if (content.date === null || content.date > runDateOf((now + DAY_MS) as EpochMs)) return { refused: 'date' };
+/** 走った日と区分から分かる、受けない訳。受けられるなら、null（走った日の分からない中身は、日付では断らない）。 */
+export async function unfitFor(db: SharedDb, content: RecordContent, now: number): Promise<Refused | null> {
+  if (content.date !== null && content.date > runDateOf((now + DAY_MS) as EpochMs)) return { refused: 'date' };
   return recordCost(content, await readCosts(db)).fitsCategory === true ? null : { refused: 'category' };
 }
+/** 共有のデータの、記録の表を見ずに分かる訳。受けられるなら、null。 */
+const refusedFor = async (db: SharedDb, content: RecordContent, now: number): Promise<Refused | null> => (content.date === null ? { refused: 'date' } : unfitFor(db, content, now));
 
 // 申請を書く2つの文の、値の場所：?1〜?8 は中身、?9 はルート、?10 は大きさ、?11 はアカウント、?12 は今の時刻、?13 は申請の番号。
 const CHECKED = `${named('?11')} AND NOT EXISTS (${twins({ account: '?11', board: '?5', video: '?7', except: '?13' })}) AND ${room({ account: '?11', bytes: '?10', except: '?13' })} AND ${routeFree('?9', '?11')}`;

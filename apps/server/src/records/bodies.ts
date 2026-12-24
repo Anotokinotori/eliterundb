@@ -1,6 +1,7 @@
-// 記録の道（DK-0126）の、本文の形と、大きさの上限。
+// 記録の道（本人の道は DK-0126、管理者の道は DK-0135）の、本文の形と、大きさの上限。
 import { publicRouteSchema, publicRouteVersionSchema, RECORD_PARTS, recordContentSchema, recordIdSchema, runnerNameSchema, submittedRecordSchema } from '@eliterundb/domain';
 import { z } from 'zod';
+import { DECLINE_REASONS } from './moderate.ts';
 
 /**
  * 記録の中身を送る道の、本文の上限（バイト）。区切り 300・点 700 の、聖遺物つきの申請が、余裕をもって入る大きさ（実際の大きさは、DK-0126）。
@@ -31,3 +32,18 @@ export const FIX_BODY = z.strictObject({ key: KEY, id: recordIdSchema, revision:
 export const ADD_BODY = z.strictObject({ id: recordIdSchema, revision: REVISION, content: recordContentSchema, route: ROUTE }).refine(routeMatches);
 export const NARROW_BODY = z.strictObject({ id: recordIdSchema, parts: z.array(z.enum(RECORD_PARTS)).min(1).max(RECORD_PARTS.length) });
 export const ID_BODY = z.strictObject({ id: recordIdSchema });
+
+const SEEN = { id: recordIdSchema, revision: REVISION };
+export const SEEN_BODY = z.strictObject(SEEN);
+export const DECLINE_BODY = z.strictObject({ ...SEEN, why: z.enum(DECLINE_REASONS) });
+/** 管理者が直す中身。ルートは、外すか、そのままなので、添えない（records/moderate.ts）。 */
+export const REWRITE_BODY = z.strictObject({ ...SEEN, content: recordContentSchema });
+/** 確認待ちの一覧の、続きの印（`<送られた時刻>:<番号>`。records/review.ts の `next`）。 */
+export const WAITING_QUERY = z.strictObject({
+  after: z
+    .string()
+    .regex(/^\d{1,15}:/)
+    .transform((text) => ({ askedAt: Number(text.slice(0, text.indexOf(':'))), id: text.slice(text.indexOf(':') + 1) }))
+    .pipe(z.object({ askedAt: z.int(), id: recordIdSchema }))
+    .optional(),
+});

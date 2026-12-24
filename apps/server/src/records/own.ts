@@ -2,8 +2,10 @@
 //
 // - 一覧は、いつも出すものと、どの部分が出ているかだけ（`RecordSummary`）。中身の全部は、1件ずつ読む。
 // - 自分の記録は、自分が出した人（席 0）のもの。
-import type { RecordContent, RecordSummary } from '@eliterundb/domain';
-import { rowsOf } from '../admin/log.ts';
+// - 知らせ（`notices`）は、自分の記録と申請への、管理者の操作（操作の履歴の、自分が相手の行。DK-0136）。消した記録の分も、出る。だれが操作したかは、
+//   返さない。訳は、断った申請の `declined` にだけある。
+import { DAY_MS, type RecordContent, type RecordSummary } from '@eliterundb/domain';
+import { type AdminAction, recordSubject, rowsOf } from '../admin/log.ts';
 import type { Account } from '../login/session.ts';
 import type { SharedDb } from '../shared/db.ts';
 import { contentOf, type ContentRow, summaryColumns, summaryOf, type SummaryRow } from './content.ts';
@@ -28,18 +30,34 @@ export type OwnRequestState = {
   readonly askedAt: number;
   readonly declined: { readonly at: number; readonly for: string | null } | null;
 };
-/** 自分の走者（名前を決めていなければ null）と、記録（掲載の新しい順）と、申請（送った順）。 */
+/** 管理者がしたこと：承認した・断った・申請の中身を直した・載っている記録を直した・隠した・見せた・消した。`id` は、記録か申請の番号。 */
+export type Notice = { readonly id: string; readonly what: (typeof NOTICES)[keyof typeof NOTICES]; readonly at: number };
+/** 自分の走者（名前を決めていなければ null）と、記録（掲載の新しい順）と、申請（送った順）と、知らせ（新しい順）。 */
 export type OwnList = {
   readonly runner: Runner | null;
   readonly records: readonly (OwnRecordState & { readonly summary: RecordSummary })[];
   readonly requests: readonly (OwnRequestState & { readonly summary: RecordSummary })[];
+  readonly notices: readonly Notice[];
 };
 
-type RecordRow = { id: string; revision: number; published_at: number; changed_at: number; hidden_at: number | null; dropped_at: number | null; due_at: number | null; erasing_at: number | null };
-type RequestRow = { id: string; fixes: string | null; revision: number; asked_at: number; declined_at: number | null; declined_for: string | null };
-const RECORD_STATE = `r.id, r.revision, r.published_at, r.changed_at, r.hidden_at, r.dropped_at, r.due_at, r.erasing_at`;
-const REQUEST_STATE = `q.id, q.fixes, q.revision, q.asked_at, q.declined_at, q.declined_for`;
-const recordState = (row: RecordRow): OwnRecordState => ({
+/** 知らせに出す長さと、数の上限（履歴の行は、そのあとも、残る）。 */
+export const NOTICE_MS = 90 * DAY_MS;
+export const NOTICE_MAX = 100;
+const NOTICES = {
+  'record-approve': 'approved',
+  'record-decline': 'declined',
+  'record-amend': 'amended',
+  'record-fix': 'fixed',
+  'record-hide': 'hidden',
+  'record-show': 'shown',
+  'record-erase': 'erased',
+} as const satisfies Partial<Record<AdminAction, string>>;
+
+export type RecordRow = { id: string; revision: number; published_at: number; changed_at: number; hidden_at: number | null; dropped_at: number | null; due_at: number | null; erasing_at: number | null };
+export type RequestRow = { id: string; fixes: string | null; revision: number; asked_at: number; declined_at: number | null; declined_for: string | null };
+export const RECORD_STATE = `r.id, r.revision, r.published_at, r.changed_at, r.hidden_at, r.dropped_at, r.due_at, r.erasing_at`;
+export const REQUEST_STATE = `q.id, q.fixes, q.revision, q.asked_at, q.declined_at, q.declined_for`;
+export const recordState = (row: RecordRow): OwnRecordState => ({
   id: row.id,
   revision: row.revision,
   publishedAt: row.published_at,
@@ -47,7 +65,7 @@ const recordState = (row: RecordRow): OwnRecordState => ({
   hidden: row.hidden_at !== null,
   dropped: row.dropped_at === null || row.due_at === null ? null : { at: row.dropped_at, dueAt: row.due_at, erasing: row.erasing_at !== null },
 });
-const requestState = (row: RequestRow): OwnRequestState => ({
+export const requestState = (row: RequestRow): OwnRequestState => ({
   id: row.id,
   fixes: row.fixes !== null,
   revision: row.revision,
@@ -59,15 +77,18 @@ const RUNNER = `SELECT id, ja, romaji FROM runners WHERE account_id = ?1`;
 const RECORDS = `SELECT ${RECORD_STATE}, ${summaryColumns('r')} FROM records AS r JOIN record_runners AS s ON s.record_id = r.id AND s.seat = 0 JOIN runners AS p ON p.id = s.runner_id WHERE p.account_id = ?1 ORDER BY r.published_at DESC, r.id`;
 const REQUESTS = `SELECT ${REQUEST_STATE}, ${summaryColumns('q')} FROM record_requests AS q WHERE q.account_id = ?1 ORDER BY q.asked_at, q.id`;
 
+const TOLD = `SELECT action, subject, at FROM admin_log WHERE account_id = ?1 AND subject IS NOT NULL AND action IN (${Object.keys(NOTICES).map((action) => `'${action}'`).join(', ')}) AND at > ?2 ORDER BY id DESC LIMIT ${NOTICE_MAX}`;
+
 /** 自分の記録と申請の、一覧。 */
-export async function listOwn(db: SharedDb, account: Account): Promise<OwnList> {
+export async function listOwn(db: SharedDb, account: Account, now: number): Promise<OwnList> {
   const self = selfOf(account);
-  const [runner, records, requests] = await db.batch([RUNNER, RECORDS, REQUESTS].map((sql) => db.prepare(sql).bind(self)));
+  const [runner, records, requests, told] = await db.batch([...[RUNNER, RECORDS, REQUESTS].map((sql) => db.prepare(sql).bind(self)), db.prepare(TOLD).bind(self, now - NOTICE_MS)]);
   const [named] = rowsOf<RunnerRow>(runner);
   return {
     runner: named === undefined ? null : runnerOf(named),
     records: rowsOf<RecordRow & SummaryRow>(records).map((row) => ({ ...recordState(row), summary: summaryOf(row) })),
     requests: rowsOf<RequestRow & SummaryRow>(requests).map((row) => ({ ...requestState(row), summary: summaryOf(row) })),
+    notices: rowsOf<{ action: keyof typeof NOTICES; subject: string; at: number }>(told).map(({ action, subject, at }) => ({ id: subject.slice(recordSubject('').length), what: NOTICES[action], at })),
   };
 }
 
@@ -77,18 +98,19 @@ export type OwnOne = {
   readonly request: (OwnRequestState & { readonly content: RecordContent; readonly route: SentRoute | null }) | null;
 };
 
-const CONTENT = (row: string): string => `${row}.core, ${row}.extras, ${row}.description, ${row}.link`;
-const RECORD = `SELECT ${RECORD_STATE}, ${CONTENT('r')} FROM records AS r WHERE r.id = ?1 AND ${mine('r.id', '?2')}`;
-const REQUEST = `SELECT ${REQUEST_STATE}, ${CONTENT('q')}, q.route FROM record_requests AS q WHERE q.id = ?1 AND q.account_id = ?2`;
+export const contentColumns = (row: string): string => `${row}.core, ${row}.extras, ${row}.description, ${row}.link`;
+/** 行から、1件の全部を作る。 */
+export const wholeOf = (record: (RecordRow & ContentRow) | undefined, request: (RequestRow & ContentRow & { readonly route: string | null }) | undefined): OwnOne => ({
+  record: record === undefined ? null : { ...recordState(record), content: contentOf(record) },
+  request: request === undefined ? null : { ...requestState(request), content: contentOf(request), route: request.route === null ? null : (JSON.parse(request.route) as SentRoute) },
+});
+const RECORD = `SELECT ${RECORD_STATE}, ${contentColumns('r')} FROM records AS r WHERE r.id = ?1 AND ${mine('r.id', '?2')}`;
+const REQUEST = `SELECT ${REQUEST_STATE}, ${contentColumns('q')}, q.route FROM record_requests AS q WHERE q.id = ?1 AND q.account_id = ?2`;
 
 export async function readOwn(db: SharedDb, account: Account, id: string): Promise<OwnOne | null> {
   const self = selfOf(account);
   const [records, requests] = await db.batch([RECORD, REQUEST].map((sql) => db.prepare(sql).bind(id, self)));
   const [record] = rowsOf<RecordRow & ContentRow>(records);
   const [request] = rowsOf<RequestRow & ContentRow & { route: string | null }>(requests);
-  if (record === undefined && request === undefined) return null;
-  return {
-    record: record === undefined ? null : { ...recordState(record), content: contentOf(record) },
-    request: request === undefined ? null : { ...requestState(request), content: contentOf(request), route: request.route === null ? null : (JSON.parse(request.route) as SentRoute) },
-  };
+  return record === undefined && request === undefined ? null : wholeOf(record, request);
 }

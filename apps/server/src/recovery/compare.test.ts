@@ -153,6 +153,19 @@ describe('違いの一覧（differencesOf）', () => {
       const now = recordsWith(['a'], [record('a:open'), record('a:shut', { hidden_at: AFTER }), record('a:both', { hidden_at: 3 }), record('a:later', { hidden_at: AFTER + 1 })]);
       expect(differencesOf(before, now, NOW)).toStrictEqual({ ...SAME, hidden: change([of('a:open')], [of('a:shut')]) });
     });
+
+    test('写しより後に、管理者が消した記録は、無くなったものに、見せた記録は、見えるようになったものに、数えない。写しの時刻までの操作・ほかの記録への操作は、数え方を変えない', () => {
+      const before = recordsWith(['a'], [record('a:erased'), record('a:gone'), record('a:shown', { hidden_at: 2 }), record('a:open', { hidden_at: 2 })]);
+      const line = (id: number, action: string, recordId: string, at = AFTER + 1) => ({ id, at, action, account_id: 'a', discord_id: null, subject: `record:${recordId}` });
+      const now = recordsWith(['a'], [record('a:shown'), record('a:open')]);
+      const after = (...log: readonly ReturnType<typeof line>[]) => {
+        const { records, hidden } = differencesOf(before, { ...now, tables: [...now.tables, ...copy({ admin_log: log }).tables] }, NOW);
+        return [records.gone, hidden.gone].map((list) => list.map(({ recordId }) => recordId));
+      };
+      expect(after()).toStrictEqual([['a:erased', 'a:gone'], ['a:shown', 'a:open']]);
+      expect(after(line(1, 'record-erase', 'a:erased'), line(2, 'record-show', 'a:shown'))).toStrictEqual([['a:gone'], ['a:open']]);
+      expect(after(line(1, 'record-erase', 'a:erased', AFTER), line(2, 'record-show', 'a:shown', AFTER), line(3, 'record-hide', 'a:erased'), line(4, 'record-erase', 'a:open'))).toStrictEqual([['a:erased', 'a:gone'], ['a:shown', 'a:open']]);
+    });
   });
 
   test(`並べるのは、${WHO_MAX} 件まで。数は、全部`, () => {

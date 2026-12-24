@@ -234,7 +234,7 @@ describe('取り下げる・戻す', () => {
     await unchanged(() => dropRecord(env, db, other, id, NOW), gone);
     await unchanged(() => sendFix(db, other, freshKey(), { id, revision: 1 }, bareLike({ gameVersion: '9.9' }), NOW), gone);
     await unchanged(() => readOwn(db, other, id), null);
-    expect((await listOwn(db, other)).records).toStrictEqual([]);
+    expect((await listOwn(db, other, NOW)).records).toStrictEqual([]);
     expect(await sendRecord(db, other, freshKey(), bareLike(), NOW)).toHaveProperty('sent');
     await dropRecord(env, db, me, id, NOW);
     await unchanged(() => returnRecord(env, db, other, id, NOW), false);
