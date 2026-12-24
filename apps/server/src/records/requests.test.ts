@@ -312,12 +312,27 @@ describe('直す申請', () => {
 describe('記録を狭めたあとの、前の画面からの出し直し', () => {
   test('引っ込めた部分が、記録にだけあっても、待っている直す申請の `revision` が進み、前に見た `revision` での出し直しは、changed', async () => {
     const id = await published(db, me);
+    // 同じ部分を出している、別の記録は、関わらない。
+    await published(db, me, contentLike({ video: video(1) }));
     await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion: '9.9', tsurumi: null }), NOW);
     expect(await narrowRecord(db, me, id, ['tsurumi'], NOW)).toStrictEqual({ narrowed: { revision: 2 } });
     await unchanged(() => resend(db, me, { id, revision: 1 }, contentLike({ gameVersion: '9.9' }), NOW), { refused: 'changed' });
     // もう引っ込めてある部分を、もう1度狭めても、記録も、申請も、変わらない。
     await unchanged(() => narrowRecord(db, me, id, ['tsurumi'], NOW), { narrowed: { revision: 2 } });
     expect(await resend(db, me, { id, revision: 2 }, contentLike({ gameVersion: '9.8', tsurumi: null }), NOW)).toStrictEqual({ sent: { id, revision: 3 } });
+  });
+
+  test('引っ込める部分が、待っている直す申請にだけあれば、申請から無くなる。前に見た `revision` では、承認できない', async () => {
+    const id = await published(db, me, contentLike({ tsurumi: null }));
+    await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion: '9.9' }), NOW);
+    // 記録は変わらないので、記録の `revision` は、そのまま。
+    expect(await narrowRecord(db, me, id, ['tsurumi'], NOW)).toStrictEqual({ narrowed: { revision: 1 } });
+    const request = (await readOwn(db, me, id))?.request;
+    expect([request?.revision, request?.content.tsurumi, request?.content.gameVersion]).toStrictEqual([2, null, '9.9']);
+    expect(await approve(db, id, 1)).toBe(false);
+    expect(await approve(db, id, 2)).toBe(true);
+    const record = (await readOwn(db, me, id))?.record;
+    expect([record?.content.tsurumi, record?.content.gameVersion]).toStrictEqual([null, '9.9']);
   });
 });
 
