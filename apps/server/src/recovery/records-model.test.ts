@@ -1,4 +1,4 @@
-import { DAY_MS, type EpochMs, joinContent, PUBLISH_ITEMS, RECORD_PARTS, type RecordContent, recordContentSchema, type RecordPart, type RecordListPage, type RecordSource, recordSummary, runDateOf, type RunnerName, splitContent, withoutParts } from '@eliterundb/domain';
+import { artifactSetCounts, DAY_MS, type EpochMs, joinContent, type PartsListPage, PUBLISH_ITEMS, RECORD_PARTS, type RecordContent, recordContentSchema, type RecordPart, type RecordListPage, type RecordSource, recordSummary, runDateOf, type RunnerName, splitContent, withoutParts } from '@eliterundb/domain';
 import { env } from 'cloudflare:test';
 import { isDeepStrictEqual } from 'node:util';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
@@ -22,7 +22,8 @@ import { cancelRequest, DECLINED_KEEP_MS, resend, type SentContent, sendFix, sen
 import { fakeSrc, type FakeRun, LOW, LOW_VALUES, runLike } from '../records/fake-src.ts';
 import { hideRecordsOf, listHiddenRunners, listRecordsOf, RECORD_STATES, renameRunner } from '../records/runners.ts';
 import { publicBody, shownRecord, shownRoute, shownRunner } from '../records/shown.ts';
-import { shownList } from '../records/shown-list.ts';
+import type { PublicReply } from '../records/showing.ts';
+import { type ListAsk, shownList, shownParts } from '../records/shown-list.ts';
 import { linkRunner, listSrcRunners, partRunner } from '../records/src-link.ts';
 import { type Candidate, lookAtNext, lookAtRun, placeRun, takeNext } from '../records/src-place.ts';
 import { SRC_SETTLE_MS } from '../records/src-read.ts';
@@ -51,7 +52,8 @@ import { prepareRollback, restoreBackup, takeNow } from './restore.ts';
 // ② 申請は、模型の、待っている申請と同じ。取り消したもの・出し直す前のもの・断ったものは、承認できない。番号と `revision` が同じ申請は、いつも、
 //    同じ中身。
 // ③ 終わりに、2日のあいだ動かすと、退会した人・消した記録の中身は、共有のデータの、どの表にも無い（公開したルートの見出しは、本人が退会するまで、残る）。
-// ④ 一覧（1ページ2件で、続きの値をたどる）に並ぶのは、1件ずつ読んで見えるものと、同じ記録・同じ中身。今までに出たどの `ETag` も、同じ答えにだけ付く。
+// ④ 一覧（1ページ2件で、続きの値をたどる）に並ぶのは、1件ずつ読んで見えるものと、同じ記録・同じ中身。集計に使う分も（ルートの点は、版ごとに
+//    読んで見えるものと、同じ）。今までに出たどの `ETag` も、同じ答えにだけ付く。
 //    覚えは、1とおりのあいだ、持ち続ける（覚えた古い答えが出れば、①か④で落ちる）。
 // ⑤ 管理者が見る、走者1人の記録の一覧は、模型と同じ（分け・数・名前が、直す前のものに戻っているか）。管理者が直す前の名前は、そのあとに管理者が
 //    見せた（承認した）記録のほかには、出ない。
@@ -199,8 +201,8 @@ async function run(seed: number): Promise<Record<string, number>> {
   const words: { readonly word: string; readonly owner: number; readonly id: string | null }[] = [];
   /** 今までに出てきた申請の、番号と `revision` ごとの、中身。 */
   const looked = new Map<string, Map<number, SentContent>>();
-  /** 一覧の答えを作る所と、今までに付いた `ETag` ごとの、一覧の全部。 */
-  const [ask, tagged] = [shownList(2), new Map<string, RecordListPage['records']>()];
+  /** 一覧と、集計に使う分の答えを作る所と、今までに付いた `ETag` ごとの、答えの全部。 */
+  const [asks, tagged] = [{ list: shownList(2), parts: shownParts(2) }, { list: new Map<string, unknown>(), parts: new Map<string, unknown>() }];
   let points: { readonly at: number; readonly rows: Snapshot; readonly model: Model; readonly copy: boolean }[] = [];
   /** 管理者が、直す前の名前。 */
   const replaced = new Set<string>();
@@ -323,12 +325,21 @@ async function run(seed: number): Promise<Record<string, number>> {
   const answers = async () => {
     const seen = { records: new Map<string, unknown>(), runners: new Map<string, unknown>(), routes: new Map<string, unknown>() };
     const lines: RecordListPage['records'][number][] = [];
+    const parts = { records: [] as PartsListPage['records'][number][], routes: new Map<string, unknown>() };
     await Promise.all([
       ...[...records].map(async (id) => {
         const one = await shownRecord(db, id);
         if (one === null) return;
         seen.records.set(id, { content: one.content, runners: one.runners, source: one.source });
         lines.push({ id, runners: one.runners, publishedAt: one.publishedAt, loadExcludedMs: one.content.loadExcludedMs, source: one.source, summary: summaryIn(one.content) });
+        const { team, tsurumi, route } = one.content;
+        const sets = summaryIn(one.content).shows.artifacts ? (team?.map(({ artifacts }) => (artifacts === null ? null : artifactSetCounts(artifacts))) ?? null) : null;
+        if (sets !== null || typeof tsurumi?.layout === 'string' || route !== null) parts.records.push({ id, sets, tsurumi: tsurumi?.layout ?? null, route: route?.version ?? null });
+        if (one.route !== null) {
+          const { id: version, stops } = one.route.version;
+          const groups = stops.flatMap((stop) => (stop.kind === 'enemyGroup' ? [[stop.at.map, stop.at.floor, Math.round(stop.at.x), Math.round(stop.at.y)]] : []));
+          parts.routes.set(version, { id: version, warps: stops.flatMap((stop) => (stop.kind === 'warp' ? [[stop.at.map, stop.warp]] : [])), groups });
+        }
       }),
       ...[...runners].map(async (id) => {
         const one = await shownRunner(db, id);
@@ -339,26 +350,35 @@ async function run(seed: number): Promise<Record<string, number>> {
         if (one !== null) seen.routes.set(id, { runner: one.runner.id, stops: one.version.stops });
       }),
     ]);
-    return { ...seen, lines: lines.sort((a, b) => b.publishedAt - a.publishedAt || (a.id < b.id ? 1 : -1)) };
+    lines.sort((a, b) => b.publishedAt - a.publishedAt || (a.id < b.id ? 1 : -1));
+    const order = lines.map(({ id }) => id);
+    return { ...seen, lines, parts: { records: parts.records.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)), routes: sorted(parts.routes) } };
   };
-  /** 一覧の全部。 */
-  const listed = async (): Promise<RecordListPage['records']> => {
-    const all: RecordListPage['records'][number][] = [];
+  /** 1回分ずつ答える所の、全部の回。 */
+  const paged = async <Page extends { readonly next: string | null }>(ask: (db: SharedDb, asked: ListAsk) => Promise<PublicReply<Page, 'changed'> | null>, before: Map<string, unknown>): Promise<Page[]> => {
+    const pages: Page[] = [];
     const tags = new Set<string | null>();
     let after: string | null = null;
     do {
-      const reply = await ask(db, { after, commit: 'c', held: null });
+      const reply: PublicReply<Page, 'changed'> | null = await ask(db, { after, commit: 'c', held: null });
       if (reply === null || !('show' in reply)) throw new Error(`the list was not answered: ${JSON.stringify(reply)}`);
-      const page = JSON.parse(publicBody(reply.show)) as RecordListPage;
-      all.push(...page.records);
+      const page = JSON.parse(publicBody(reply.show)) as Page;
+      pages.push(page);
       tags.add(reply.tag);
       after = page.next;
     } while (after !== null);
     const [tag = null] = tags;
     if (tags.size !== 1 || tag === null) throw new Error(`tags: ${[...tags].join(' ')}`);
-    expect(tagged.get(tag) ?? all).toStrictEqual(all);
-    tagged.set(tag, all);
-    return all;
+    expect(before.get(tag) ?? pages).toStrictEqual(pages);
+    before.set(tag, pages);
+    return pages;
+  };
+  /** 一覧の全部と、集計に使う分の全部。 */
+  const listed = async () => {
+    const [list, parts] = [await paged<RecordListPage>(asks.list, tagged.list), await paged<PartsListPage>(asks.parts, tagged.parts)];
+    const routes = new Map(parts.flatMap((page) => page.routes.map((one) => [one.id, one] as const)));
+    if (routes.size > 1) count('two routes in the parts');
+    return { lines: list.flatMap((page) => page.records), parts: { records: parts.flatMap((page) => page.records), routes: sorted(routes) } };
   };
   const expected = () => {
     const seen = { records: new Map<string, unknown>(), runners: new Map<string, { name: unknown; records: Record<string, unknown> }>(), routes: new Map<string, unknown>() };
@@ -501,7 +521,7 @@ async function run(seed: number): Promise<Record<string, number>> {
     expect(sorted(seen.records)).toStrictEqual(sorted(wanted.records));
     expect(sorted(seen.runners)).toStrictEqual(sorted(wanted.runners));
     expect(sorted(seen.routes)).toStrictEqual(sorted(wanted.routes));
-    expect(await listed()).toStrictEqual(seen.lines);
+    expect(await listed()).toStrictEqual({ lines: seen.lines, parts: seen.parts });
     // 見えない記録も：消したものは、行ごと無い（本人が、戻せない）。
     const kept = (await db.prepare(`SELECT s.record_id AS id, n.account_id AS account, n.id AS runner FROM record_runners AS s JOIN runners AS n ON n.id = s.runner_id`).all<{ id: string; account: string | null; runner: string }>()).results;
     const theirs = kept.filter(({ account, runner }) => present(whose(account, runner))).map(({ id }) => id);
@@ -1813,7 +1833,7 @@ test(
     const outside = ['a run is placed', 'a run is passed over', 'a run is left: held', 'a run is left: twin', 'a run is left: cut', 'one run is placed', 'one run is placed though it was cut', 'one run is refused: held', 'one run is refused: erased', 'a run is lost', 'a hidden run is lost', 'a runner from outside is lost', 'a runner from outside is swept', 'a name from outside is gone'];
     const linking = ['a runner is linked', 'linked to a new seat', 'link the same again', 'link linked', 'link hides the same record', 'link while the same request waits', 'link not-invited', 'link detached', 'link suspended', 'link withdrawing', 'link no-name', 'a runner is parted', 'part not-linked', 'part returns a dropped record', 'part forgets a request', 'part from someone leaving', 'part what was altered', 'a runner made for a link is forgotten', 'a run is placed for the linked person', 'leave with a linked runner', 'a runner is erased with the person it is linked to', 'a linked runner without records stays'];
     const linkedBack = ['linked again', 'parted again', 'a link is left to the admin', 'not linked to someone who left', 'hide what was linked to someone who is not here', 'not shown after the person asked to leave', 'linked before', 'linked before to someone erased', 'a lost link is parted', 'one run is refused: withdrawing', 'one run is refused: twice'];
-    for (const what of [...outside, ...linking, ...linkedBack, ...moved, ...movedBack, 'one with two hidden records', 'two people with hidden records', ...seats, ...seatsBack, 'leave while seen', 'stay and be seen', 'rename by the admin', 'hide all by the admin', 'send today', 'send after another today', 'hide what shows the old name']) expect(total[what] ?? 0, what).toBeGreaterThan(0);
+    for (const what of [...outside, ...linking, ...linkedBack, ...moved, ...movedBack, 'two routes in the parts', 'one with two hidden records', 'two people with hidden records', ...seats, ...seatsBack, 'leave while seen', 'stay and be seen', 'rename by the admin', 'hide all by the admin', 'send today', 'send after another today', 'hide what shows the old name']) expect(total[what] ?? 0, what).toBeGreaterThan(0);
   },
   240_000,
 );
