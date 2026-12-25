@@ -13,6 +13,7 @@ import { type Broken, forgetCuts, snapshot, watchedCuts } from '../recovery/fake
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { grant, invite, listApplications, listInvitations, listMembers, refuse, revoke } from './admission.ts';
 import { lift, listSuspensions, suspend } from './measures.ts';
+import { beat } from '../recovery/pulse.ts';
 import { attachNumber, detachNumber, listDetached } from './numbers.ts';
 import { cancelWithdrawalOf, listWithdrawals } from './withdrawals.ts';
 
@@ -64,8 +65,9 @@ afterEach(() => {
 });
 
 describe('外す（detachNumber）', () => {
-  test('番号が外れ、ログインが全部切れ、前の番号は、期限なしで止まる。アカウント・入室の許可・名前・記録は、そのまま。履歴に1行、切ったものの記録に2つ', async () => {
+  test('番号が外れ、ログインが全部切れ、前の番号は、期限なしで止まり、控えからも消える。アカウント・入室の許可・名前・記録は、そのまま。履歴に1行、切ったものの記録に2つ', async () => {
     const me = await runnerPerson(db, 'acc-1', ONE, 'Aki');
+    for (const number of [ONE, THREE]) await invite(db, BY, number, NOW);
     const other = await personOf(db, 'acc-2', TWO);
     const record = await published(db, me);
     const token = await startSession(db, 'acc-1', EPOCH, NOW);
@@ -74,6 +76,7 @@ describe('外す（detachNumber）', () => {
     expect(await readSession(db, token, EPOCH, NOW + 6)).toBeNull();
     expect(await all(`SELECT account_id FROM sessions`)).toStrictEqual([{ account_id: other.id }]);
     expect(await all(`SELECT * FROM suspensions`)).toStrictEqual([{ discord_id: ONE, suspended_at: NOW + 5, ends_at: null }]);
+    expect((await listInvitations(db, BY)).invitations.map((one) => one.discordId)).toStrictEqual([THREE]);
     expect(await cuts()).toStrictEqual(cutOff(NOW + 5));
     expect(await all(`SELECT at, actor, action, account_id, discord_id, ends_at FROM admin_log WHERE action = 'number-detach'`)).toStrictEqual([{ at: NOW + 5, actor: BY.account, action: 'number-detach', account_id: 'acc-1', discord_id: ONE, ends_at: null }]);
     expect((await shownRecord(db, record))?.runners.map((one) => one.name.romaji)).toStrictEqual(['Aki']);
@@ -106,6 +109,15 @@ describe('外す（detachNumber）', () => {
     expect(await cuts()).toStrictEqual(cutOff(NOW + 8));
   });
 
+  test('見てから書くまでに、ほかの操作が、その番号を、期限つきで、後の時刻で止めても、期限なしになる。止めた時刻は、そのあと（時刻で動く処理が、記録も、そろえる）', async () => {
+    await personOf(db, 'acc-1', ONE);
+    const on = racing(db, () => suspend(ENV, db, BY, ONE, NOW + HOUR, NOW + 7));
+    expect(await detach(NOW, 'acc-1', ONE, on)).toStrictEqual({ detached: { at: NOW, withdrawing: null } });
+    expect(await all(`SELECT * FROM suspensions`)).toStrictEqual([{ discord_id: ONE, suspended_at: NOW + 8, ends_at: null }]);
+    await refillCuts(env, db, NOW + 9);
+    expect(await cuts()).toStrictEqual([cut('number-detach', 'acc-1', NOW), cut('suspend', ONE, NOW + 8)]);
+  });
+
   const REFUSED: readonly { readonly why: string; readonly before: () => Promise<unknown>; readonly accountId?: string; readonly discordId?: string }[] = [
     { why: 'gone', before: () => Promise.resolve(), accountId: 'acc-none' },
     { why: 'changed', before: () => Promise.resolve(), discordId: TWO },
@@ -115,9 +127,10 @@ describe('外す（detachNumber）', () => {
     { why: 'detached', before: () => detach(NOW - 5), discordId: 'moved:acc-1' },
     { why: 'admin', before: () => personOf(db, 'acc-admin', ADMIN), accountId: 'acc-admin', discordId: ADMIN },
   ];
-  test.each(REFUSED)('$why：訳を返す。共有のデータも、記録（前から効いている止めの分も）も、変えない', async ({ why, before, accountId = 'acc-1', discordId = ONE }) => {
+  test.each(REFUSED)('$why：訳を返す。共有のデータ（控えも）も、記録（前から効いている止めの分も）も、変えない', async ({ why, before, accountId = 'acc-1', discordId = ONE }) => {
     await personOf(db, 'acc-1', ONE);
     for (const number of [ONE, TWO, ADMIN]) await suspend(ENV, db, BY, number, NOW + HOUR, NOW - 9);
+    for (const number of [ONE, TWO, ADMIN]) await invite(db, BY, number, NOW - 9);
     await before();
     await changesNothing(async () => expect(await detach(NOW, accountId, discordId)).toStrictEqual({ refused: why }));
   });
@@ -141,6 +154,7 @@ describe('外す（detachNumber）', () => {
       await detach(NOW - 100, 'acc-1', THREE);
       await attach(NOW - 80, ONE);
       await suspend(ENV, db, BY, ONE, NOW + HOUR, NOW - 50);
+      await invite(db, BY, ONE, NOW - 50);
       expect(await cuts()).toStrictEqual(TOLD);
     }
     /** 番号を替えた跡（付けた時刻）で、入れ直した記録。前の記録と、当て直しの効き方は、同じ。 */
@@ -164,7 +178,7 @@ describe('外す（detachNumber）', () => {
     test('共有のデータの、どの文が落ちても、投げて、何も変わらない。書いた記録は、残さない', async () => {
       await before();
       const data = await snapshot(db);
-      for (let n = 0; n < 5; n++) {
+      for (let n = 0; n < 6; n++) {
         await expect(off({}, breaking(db, n))).rejects.toThrow();
         expect(await snapshot(db), String(n)).toStrictEqual(data);
         expect(await cuts(), String(n)).toStrictEqual(MATCHED);
@@ -198,10 +212,24 @@ describe('外す（detachNumber）', () => {
       { name: 'アカウントが、消えていた', work: () => db.prepare(`DELETE FROM accounts`).run(), why: 'gone', left: [cut('suspend', THREE, NOW - 100), cut('suspend', ONE, NOW - 50, NOW + HOUR)] },
       { name: '止めが、外れて、アカウントも消えていた', work: async () => (await lift(ENV, db, BY, ONE, NOW), db.prepare(`DELETE FROM accounts`).run()), why: 'gone', left: [cut('suspend', THREE, NOW - 100)] },
     ];
-    test.each(MEANWHILE)('見てから書くまでに、$name：$why。書いた記録は残さず、共有のデータにある跡の分だけになる', async ({ work, why, left }) => {
+    test.each(MEANWHILE)('見てから書くまでに、$name：$why。書いた記録は残さず、共有のデータにある跡の分だけになる。そのあとに置いた控えも、消さない', async ({ work, why, left }) => {
       await before();
-      expect(await off({}, racing(db, work))).toStrictEqual({ refused: why });
+      expect(await off({}, racing(db, async () => (await work(), invite(db, BY, ONE, NOW))))).toStrictEqual({ refused: why });
       expect(await cuts()).toStrictEqual(left);
+      expect((await listInvitations(db, BY)).invitations.map((one) => one.discordId)).toStrictEqual([ONE]);
+    });
+
+    // いま書いた記録が、前からの記録を書き換えていて、共有のデータには、その跡が、もう無いことがある。
+    test.each<{ readonly name: string; readonly sql: string; readonly broken: Broken }>([
+      { name: '前の時点に戻っている', sql: `UPDATE pulse SET at = at - 1`, broken: {} },
+      { name: '中身を失っている', sql: `DELETE FROM pulse`, broken: {} },
+      { name: '戻っているかを、読めない', sql: `SELECT 1`, broken: { seen: 'fails' } },
+    ])('$name：外せなくても、書いた記録を、消さない（当て直すと、外れる）', async ({ sql, broken }) => {
+      await before();
+      await beat(ENV, db, NOW - 10, false);
+      await db.prepare(sql).run();
+      await expect(off(broken, breaking(db, 0))).rejects.toThrow();
+      expect(await cuts()).toStrictEqual([cut('suspend', THREE, NOW - 100), ...cutOff(NOW)]);
     });
 
     test('外せなかったあと、記録を合わせ直せなくても、訳を返す（残った記録は、外した向き）', async () => {

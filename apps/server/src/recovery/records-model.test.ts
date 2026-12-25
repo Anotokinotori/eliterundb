@@ -673,11 +673,14 @@ async function run(seed: number): Promise<Record<string, number>> {
     if (owner === undefined || discord === null) return;
     expect(await press(owner, 'another')).toStrictEqual({ refused: 'changed' });
     count('detach changed');
+    // 控えのある番号も、外す（外すと、控えも、消える）。
+    if (detaches === 0) await invite(db, BY, discord, now);
     const twice = random() < 0.2;
     const answer = await press(owner, discord, twice ? racing(db, () => press(owner, discord)) : db);
     if (twice) expect(answer).toStrictEqual({ refused: 'detached' });
     else expect(answer).toMatchObject({ detached: { withdrawing: leaves === null ? null : {} } });
     count(twice ? 'detach twice at once' : 'a number is detached');
+    expect(await db.prepare(`SELECT 1 FROM invitations WHERE discord_id = ?`).bind(discord).first()).toBeNull();
     setPerson(owner, { discord: null, detaches: detaches + 1 });
     model.stopped.add(discord);
     barred.set(account, new Set([...(barred.get(account) ?? []), discord]));

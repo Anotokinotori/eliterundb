@@ -138,10 +138,11 @@ describe('違いの一覧（differencesOf）', () => {
     expect(differencesOf(copy({ accounts: [{ ...account('m', 1, 1), discord_id: 'moved:m' }] }), copy({}), NOW).members.gone).toStrictEqual([{ accountId: 'm', discordId: null }]);
   });
 
-  test('写しより後に、番号を付けて、控えが要らなくなった番号は、無くなった控えに、数えない', () => {
-    const before = copy({ accounts: [account('a', 1)], invitations: [{ discord_id: '1', invited_at: 1 }, { discord_id: '2', invited_at: 1 }] });
-    const now = copy({ accounts: [account('a', 1)], admin_log: [{ id: 1, at: AFTER + 1, action: 'number-attach', account_id: 'a', discord_id: '1' }] });
-    expect(differencesOf(before, now, { takenAt: AFTER, at: AFTER + DAY }).invitations).toStrictEqual(change([{ accountId: null, discordId: '2' }], []));
+  test('写しより後に、番号を付けて、控えが要らなくなった番号と、外した番号は、無くなった控えに、数えない', () => {
+    const before = copy({ accounts: [account('a', 1)], invitations: ['1', '2', '3', '4'].map((number) => ({ discord_id: number, invited_at: 1 })) });
+    const log = (id: number, at: number, action: string, number: string) => ({ id, at, action, account_id: 'a', discord_id: number });
+    const now = copy({ accounts: [account('a', 1)], admin_log: [log(1, AFTER, 'number-detach', '4'), log(2, AFTER + 1, 'number-detach', '3'), log(3, AFTER + 2, 'number-attach', '1')] });
+    expect(differencesOf(before, now, { takenAt: AFTER, at: AFTER + DAY }).invitations).toStrictEqual(change([{ accountId: null, discordId: '2' }, { accountId: null, discordId: '4' }], []));
   });
 
   test('入室して、控えが要らなくなった人は、無くなった控えに、数えない', () => {

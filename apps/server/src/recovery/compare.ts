@@ -84,8 +84,8 @@ export const WHO_MAX = 200;
 /**
  * 前の姿（`before`。`takenAt` に取った写し）と、今の姿の違い。`at` は、今。
  * 写しより後の、ふつうの操作は、数えない（この一覧は、開けたあとにも見る。写しが、事故の直前のものでないこともある）：写しより後に出来た行は、
- * 戻ってきたものではない。写しより後に、管理者が、入室を取り消した人・控えから外した人・消した記録・見せた記録と、入室したか、番号を付けて、控えが
- * 要らなくなった人は、無くなったものではない。写しより後に、管理者が、外したか付けた番号は、変わったものではない。
+ * 戻ってきたものではない。写しより後に、管理者が、入室を取り消した人・控えから外した人・消した記録・見せた記録と、入室したか、番号を付けるか
+ * 外して、控えの消えた人は、無くなったものではない。写しより後に、管理者が、外したか付けた番号は、変わったものではない。
  * 数えると、正しく切った人を、元に戻すかを、聞くことになる。
  */
 export function differencesOf(before: SharedCopy, now: SharedCopy, { takenAt, at }: { readonly takenAt: number; readonly at: number }): Differences {
@@ -131,7 +131,7 @@ export function differencesOf(before: SharedCopy, now: SharedCopy, { takenAt, at
     numbers: { changed: renumbered.slice(0, WHO_MAX), total: renumbered.length },
     members: change('accounts', 'id', 'admitted_at', { keep: (row) => row['admitted_at'] !== null, except: undone('revoke', 'account_id') }),
     applications: change('applications', 'account_id', 'applied_at'),
-    invitations: change('invitations', 'discord_id', 'invited_at', { except: new Set([...undone('uninvite', 'discord_id'), ...undone('number-attach', 'discord_id'), ...admitted]) }),
+    invitations: change('invitations', 'discord_id', 'invited_at', { except: new Set([...['uninvite', 'number-attach', 'number-detach'].flatMap((action) => [...undone(action, 'discord_id')]), ...admitted]) }),
     suspensions: change('suspensions', 'discord_id', 'suspended_at', { keep: (row) => row['ends_at'] === null || numberOr(row['ends_at'], 0) > at }),
     withdrawals: change('withdrawals', 'account_id', 'requested_at', { keep: (row) => (row['erasing_at'] ?? null) === null }),
     records: inRecords(

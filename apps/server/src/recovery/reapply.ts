@@ -9,8 +9,8 @@
 //   - 止め（`suspend`）：行があれば、記録のほうが新しいときだけ、書き換える。行が無ければ、比べずに、入れる（期限の過ぎた止めは、入れない）。
 //   - 退会の予約（`withdraw`）：行があれば、変えない。行が無ければ、比べずに、入れる。
 //   比べずに入れるので、戻した先が、外した・取り消したあとの時点でも、その記録が残っていれば、止め・予約が、また入る。
-//   - Discord の番号を外した（`number-detach`。DK-0155）：行の、番号を替えた時刻（`renumbered_at`）が、記録より前か、無いときだけ、外す。
-//     新しい番号は、付けない（付け直すのは、管理者）。
+//   - Discord の番号を外した（`number-detach`。DK-0155）：行の、番号を替えた時刻（`renumbered_at`）が、記録より前か、無いときだけ、外す
+//     （その番号の控えも、消す）。新しい番号は、付けない（付け直すのは、管理者）。
 // - 消し始めた人（`erase`）は、ここでは消さず、消し始めた印の付いた予約を置く（本人は、もう取り消せず、入口が、中の道を断る）。Discord の番号は、
 //   ここで外す（同じ番号で来た人は、はじめての人になる）。消すのは、サイトを開けたあとの、時刻で動く処理（scheduled.ts）：入れ物と、共有のデータの行を、いつもの順で消す。
 // - まだ消し始めていない予約は、どれも、消す時刻を、今から `WITHDRAW_WAIT_MS` あとより前にしない（開けた直後に消えて、取り消せない、に
@@ -64,11 +64,13 @@ const SETTLE = `UPDATE accounts SET reserved_at = NULL WHERE reserved_at IS NOT 
 /** 1つの文で送る、番号の数の上限（1つの値の大きさの上限に、余裕をもって収まる数）。 */
 const SETTLE_AT_ONCE = 10_000;
 // Discord の番号を外す文。足し直す前にも、あとにも、この順で送る：前に送るのは、あとから、同じ番号で作った行を、足し直せるように。あとに
-// 送るのは、足し直した人にも、当たるように。
+// 送るのは、足し直した人にも、当たるように。どちらも、先に、その番号の控えを消す（外したとき・消したときと同じ。戻す前の写しに、控えが
+// あれば、違いの一覧に出る）。
 // - `RENUMBER`：管理者が、番号を外した記録（`?1`）のあるアカウント。
-// - `LEAVE`：消し始めた記録（`?1`）のあるアカウント。同じ番号で来た人が、消える行に入らないように。その番号の控えも、消す（消したときと同じ。
-//   戻す前の写しに、控えがあれば、違いの一覧に出る）。
-const RENUMBER = `UPDATE accounts SET discord_id = ${movedNumber('accounts.id')}, renumbered_at = j.value ->> 'at' FROM json_each(?1) AS j WHERE accounts.id = j.value ->> 'id' AND COALESCE(accounts.renumbered_at, 0) < j.value ->> 'at' RETURNING id`;
+// - `LEAVE`：消し始めた記録（`?1`）のあるアカウント。同じ番号で来た人が、消える行に入らないように。
+const takenOff = (account: string): string => `${account}.id = j.value ->> 'id' AND COALESCE(${account}.renumbered_at, 0) < j.value ->> 'at'`;
+const OFF_INVITATIONS = `DELETE FROM invitations WHERE discord_id IN (SELECT a.discord_id FROM json_each(?1) AS j JOIN accounts AS a ON ${takenOff('a')})`;
+const RENUMBER = `UPDATE accounts SET discord_id = ${movedNumber('accounts.id')}, renumbered_at = j.value ->> 'at' FROM json_each(?1) AS j WHERE ${takenOff('accounts')} RETURNING id`;
 const LEFT_ONES = `FROM json_each(?1) AS j JOIN accounts AS a ON a.id = j.value ->> 'id'`;
 const LEFT_INVITATIONS = `DELETE FROM invitations WHERE discord_id IN (SELECT a.discord_id ${LEFT_ONES})`;
 const LEAVE = `UPDATE accounts SET discord_id = ${leftNumber('id')} WHERE id IN (SELECT a.id ${LEFT_ONES})`;
@@ -111,7 +113,11 @@ export function reapplySteps(
   const steps: Step[] = [];
   const settled = before?.settled ?? [];
   for (let from = 0; from < settled.length; from += SETTLE_AT_ONCE) steps.push(...plain([db.prepare(SETTLE).bind(JSON.stringify(settled.slice(from, from + SETTLE_AT_ONCE)))]));
-  const leaving = () => [...plain([db.prepare(RENUMBER).bind(of('number-detach'))], 'number-detach'), ...plain([LEFT_INVITATIONS, LEAVE].map((sql) => db.prepare(sql).bind(of('erase'))))];
+  const leaving = () => [
+    ...plain([db.prepare(OFF_INVITATIONS).bind(of('number-detach'))]),
+    ...plain([db.prepare(RENUMBER).bind(of('number-detach'))], 'number-detach'),
+    ...plain([LEFT_INVITATIONS, LEAVE].map((sql) => db.prepare(sql).bind(of('erase')))),
+  ];
   steps.push(...leaving());
   if (before !== null) {
     // 入室を取り消した記録のある人には、入室していたことだけを訳に、申請を置かない。

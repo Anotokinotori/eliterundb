@@ -89,7 +89,9 @@ async function besides() {
   return placed(bareLike({ video: 'video000002' }).content, NOW, OTHER);
 }
 const seats = async () => (await listSeats(db, BY)).seats.map((seat) => [seat.accountId, seat.discordId, seat.records, seat.requests]);
-const invited = async () => (await db.prepare(`SELECT discord_id FROM invitations`).all()).results.length;
+/** 控えのある番号（どの試験でも、`SEAT` の控えは、はじめから入れてある）。 */
+const asked = async () => (await db.prepare(`SELECT discord_id FROM invitations ORDER BY discord_id`).all<{ discord_id: string }>()).results.map((one) => one.discord_id);
+const invited = async () => (await asked()).length;
 
 describe.each(WAYS)('席。戻し方：%s', (way) => {
   test('席と記録があった時点へ：席のまま。記録も、見えたまま。はじめてのログインには、鍵が要る', async () => {
@@ -322,6 +324,7 @@ describe.each(WAYS)('番号の付け替え。戻し方：%s', (way) => {
     for (const [id, number, to] of [['acc-2', TWO, next(2)], ['acc-3', THREE, next(3)]] as const) {
       await detach(number, NOW + 1, id);
       await attach(to, NOW + 2, id);
+      await invite(db, BY, to, NOW + 3);
     }
     await backAfter(way, async () => {
       await attach(next(1), LATER, 'acc-1');
@@ -329,6 +332,7 @@ describe.each(WAYS)('番号の付け替え。戻し方：%s', (way) => {
     });
     expect(await numbers()).toStrictEqual({ 'acc-1': 'moved:acc-1', 'acc-2': next(2), 'acc-3': 'moved:acc-3' });
     expect(await stopped(BACK)).toStrictEqual([ONE, TWO, THREE, next(3)]);
+    expect(await asked()).toStrictEqual([SEAT, next(2)]);
     if (knows(way)) expect(await compared()).toStrictEqual({ changed: [{ accountId: 'acc-1', before: next(1), now: null }], total: 1 });
   });
 
@@ -361,20 +365,20 @@ describe.each(WAYS)('番号の付け替え。戻し方：%s', (way) => {
     expect((await listMembers(db, BY)).total).toBe(0);
   });
 
-  test('外したあとに、退会して消えた人の、いた時点へ：外れていて、待たずに消える。前の番号の止めと、控えは、そのまま', async () => {
+  test('外したあとに、退会して消えた人の、いた時点へ：外れていて、待たずに消える。前の番号の止めは、そのまま、控えは、残らない', async () => {
     await personOf(db, 'acc-1', ONE);
     await invite(db, BY, ONE, NOW);
     await backAfter(way, async () => {
       await requestWithdrawal(OPEN, db, await accountOf('acc-1', NOW), LATER - WITHDRAW_WAIT_MS);
       await detach(ONE, LATER - 1);
       await runScheduled(OPEN, LATER);
-      expect(await numbers()).toStrictEqual({});
+      expect([await numbers(), await asked()]).toStrictEqual([{}, [SEAT]]);
     });
     expect(await off()).toStrictEqual([]);
     expect((await numbers())['acc-1'] ?? 'none').not.toBe(ONE);
     expect([await arrives(ONE, BACK, true), await stopped(BACK)]).toStrictEqual(['suspended', [ONE]]);
     await runScheduled(OPEN, BACK + HOUR);
-    expect([await numbers(), (await db.prepare(`SELECT discord_id FROM invitations WHERE discord_id = ?`).bind(ONE).all()).results]).toStrictEqual([{}, [{ discord_id: ONE }]]);
+    expect([await numbers(), await stopped(BACK + HOUR), await asked()]).toStrictEqual([{}, [ONE], [SEAT]]);
   });
 
   test('退会して消えた人の番号を、同じ人の新しいアカウント・付け替えた先のアカウントが、使っているとき：前のアカウントは、その番号を手放す', async () => {

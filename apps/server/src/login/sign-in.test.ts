@@ -208,6 +208,22 @@ describe('Discord から戻ってきた要求を、終わらせる（finishLogin
     expect(await applications()).toStrictEqual([]);
   });
 
+  test('アカウントを引いてから、ログインを作るまでに、そのアカウントの Discord の番号が替わったら、failed：ログインは、作らない', async () => {
+    for (const other of ['moved:acc-1', TWO.id]) {
+      await db.prepare(`DELETE FROM accounts`).run();
+      await addAccount('acc-1', ONE.id, NOW - 5000);
+      let starting = false;
+      const DB: SharedDb = {
+        prepare: (sql) => ((starting ||= sql.startsWith('INSERT INTO sessions')), db.prepare(sql)),
+        batch: async (statements) => (starting && (await db.prepare(`UPDATE accounts SET discord_id = ? WHERE id = 'acc-1'`).bind(other).run()), db.batch(statements)),
+      };
+      const { request } = await returned(ONE, undefined);
+      const finished = await finishLogin({ ...ENV, DB }, 'approval', request, NOW);
+      expect([finished.result, finished.cookies, await sessions()], other).toStrictEqual(['failed', [CLEARED_FLOW_COOKIE], []]);
+      expect((await accounts()).map((row) => row.discord_id), other).toStrictEqual([other]);
+    }
+  });
+
   test('鍵を出した印は、今の鍵で、確かめ直す：始めたあとで、鍵を取り替えたら・鍵を外したら、初めての人は、key-needed', async () => {
     for (const GATE_KEY of ['another-entrance-key-71e4', undefined, 'short']) {
       const { begun, request } = await returned(ONE, KEY);

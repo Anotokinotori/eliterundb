@@ -210,7 +210,7 @@ describe('当てないとき・落ちたとき', () => {
     // 取引の、どの文が落ちても、全部が戻る（文を1つずつ、読めない文に替える）。
     let size = 0;
     await reapplyCutsWith((statements) => (size = statements.length));
-    expect(size).toBe(CUT_KINDS.length - 1 + 8);
+    expect(size).toBe(CUT_KINDS.length - 1 + 9);
     await db.prepare(`DELETE FROM admin_log`).run();
     for (let broken = 0; broken < size; broken++) {
       await expect(reapplyCutsWith((statements) => (statements[broken] = db.prepare(`INSERT INTO accounts (id) VALUES (NULL)`))), String(broken)).rejects.toThrow();
