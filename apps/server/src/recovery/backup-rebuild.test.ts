@@ -50,7 +50,7 @@ function settled(taken: Readonly<Record<string, readonly string[]>>, log = true)
     record_requests: [],
     withdrawals: rows('withdrawals').map((row) => (row['erasing_at'] === null ? { ...row, due_at: Math.max(Number(row['due_at']), AT + WITHDRAW_WAIT_MS) } : row)),
     admin_log: [...rows('admin_log').map((row) => grown(row, 'subject')), ...(log ? [restored] : [])],
-    records: rows('records').map((row) => grown(grown(row, 'returned_at'), 'shown_at')),
+    records: rows('records').map((row) => ['returned_at', 'shown_at', 'source'].reduce(grown, row)),
     runners: rows('runners').map((row) => ['sent_on', 'renamed_at', 'named_on', 'named'].reduce(grown, row)),
   };
   return { ...Object.fromEntries(Object.entries(taken).map(([name, all]) => [name, [...all]])), ...Object.fromEntries(Object.entries(changed).map(([name, all]) => [name, all.map((row) => JSON.stringify(row)).sort()])) };
@@ -130,8 +130,8 @@ const FULL: Readonly<Record<string, readonly Row[]>> = {
     { id: 'r2', account_id: null, ja: 'x', romaji: 'x', made_at: 1, added_on: null, added: 0, sent_on: null, renamed_at: null, named_on: null, named: null },
   ],
   records: [
-    { id: 'c1', core: '{"a":"\\n"}', extras: '{}', description: 'a\nb', link: 'https://example.com', board: 'solo', total_ms: 1, video: 'v', route_version: 'rv', hidden_at: 1, dropped_at: 2, due_at: 3, erasing_at: 4, narrowed_at: 5, revision: 6, published_at: 7, changed_at: 8, returned_at: 9, shown_at: 10 },
-    { id: 'c2', core: '{}', extras: '{}', description: null, link: null, board: null, total_ms: 1, video: null, route_version: null, hidden_at: null, dropped_at: null, due_at: null, erasing_at: null, narrowed_at: null, revision: 1, published_at: 7, changed_at: 8, returned_at: null, shown_at: null },
+    { id: 'c1', core: '{"a":"\\n"}', extras: '{}', description: 'a\nb', link: 'https://example.com', board: 'solo', total_ms: 1, video: 'v', route_version: 'rv', hidden_at: 1, dropped_at: 2, due_at: 3, erasing_at: 4, narrowed_at: 5, revision: 6, published_at: 7, changed_at: 8, returned_at: 9, shown_at: 10, source: '{"site":"src"}' },
+    { id: 'c2', core: '{}', extras: '{}', description: null, link: null, board: null, total_ms: 1, video: null, route_version: null, hidden_at: null, dropped_at: null, due_at: null, erasing_at: null, narrowed_at: null, revision: 1, published_at: 7, changed_at: 8, returned_at: null, shown_at: null, source: null },
   ],
   daily_limit: [{ one: 1, since: 5 }],
   record_runners: [{ record_id: 'c1', seat: 0, runner_id: 'r1' }, { record_id: 'c2', seat: 0, runner_id: 'r2' }],
@@ -147,6 +147,7 @@ const FULL: Readonly<Record<string, readonly Row[]>> = {
   public_route_versions: [{ id: 'rv', route_id: 'rt', stops: '[]', published_at: 1 }],
   site_stops: [{ name: 'site', stopped_at: 1 }, { name: 'old-name', stopped_at: 2 }],
   site_notices: [{ kind: 'accident', text: '名前', set_at: 1 }],
+  src_state: [{ one: 1, seen_until: 5, position: 3 }],
 };
 /** 組み直したあとの、写しに入れない表。 */
 const SKIPPED = { sessions: [], admin_checks: [], pulse: [JSON.stringify({ id: 1, at: AT, back_to: NOW, back_at: AT })], catalog_state: [], shown_mark: [JSON.stringify({ one: 1, mark: MARK })], site_notices: [] };
@@ -202,7 +203,7 @@ describe('写しだけから、もとのとおりに組み直せる', () => {
     await migrate(db);
     const made = await shape();
     const RECORDS = { runners: 9, records: 9, record_runners: 9, record_requests: 9, public_route_ids: 9, public_routes: 9, public_route_versions: 9 };
-    const LATER = { ...RECORDS, applications: 2, admin_checks: 3, invitations: 3, suspensions: 4, admin_log: 4, withdrawals: 5, pulse: 6, catalog_entries: 7, catalog_state: 7, enemy_kind_sets: 8, daily_limit: 13, site_stops: 16, site_notices: 16 } as Readonly<Record<string, number>>;
+    const LATER = { ...RECORDS, applications: 2, admin_checks: 3, invitations: 3, suspensions: 4, admin_log: 4, withdrawals: 5, pulse: 6, catalog_entries: 7, catalog_state: 7, enemy_kind_sets: 8, daily_limit: 13, site_stops: 16, site_notices: 16, src_state: 17 } as Readonly<Record<string, number>>;
     for (let version = 1; version <= MIGRATIONS.length; version++) {
       await emptyShared(db);
       await migrate(db, MIGRATIONS.slice(0, version));

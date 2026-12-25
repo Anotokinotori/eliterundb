@@ -1,8 +1,9 @@
 // 記録の道（本人の道は DK-0126、管理者の道は DK-0135）の、本文の形と、大きさの上限。
-import { publicRouteSchema, publicRouteVersionSchema, RECORD_PARTS, recordContentSchema, recordIdSchema, runnerIdSchema, runnerNameSchema, submittedRecordSchema } from '@eliterundb/domain';
+import { publicRouteSchema, publicRouteVersionSchema, RECORD_PARTS, recordContentSchema, recordIdSchema, runnerIdSchema, runnerNameSchema, srcRunIdSchema, submittedRecordSchema } from '@eliterundb/domain';
 import { z } from 'zod';
 import { DECLINE_REASONS } from './moderate.ts';
 import { RECORD_STATES } from './runners.ts';
+import { SRC_PAGE } from './src-read.ts';
 
 /**
  * 記録の中身を送る道の、本文の上限（バイト）。区切り 300・点 700 の、聖遺物つきの申請が、余裕をもって入る大きさ（実際の大きさは、DK-0126）。
@@ -59,3 +60,11 @@ export const RENAME_BODY = z.strictObject({ id: runnerIdSchema, seen: z.strictOb
 export const DAILY_BODY = z.strictObject({ on: z.boolean() });
 /** だれにでも見せる一覧の、続きの値（形は、records/shown-mark.ts の `placeOf` が見る）。 */
 export const SHOWN_QUERY = z.strictObject({ after: z.string().max(64).optional() });
+
+/** speedrun.com の走りを見たときの印（records/src-place.ts の `stamp`）。 */
+const SRC_STAMP = z.string().regex(/^[0-9a-f]{32}$/);
+/** 見た走りのうち、選んだものを載せる。`place` は、もとの場所の番号（1つも選ばなければ、空の並び）。 */
+export const SRC_TAKE_BODY = z.strictObject({ stamp: SRC_STAMP, place: z.array(srcRunIdSchema).max(SRC_PAGE) });
+export const SRC_LOOK_BODY = z.strictObject({ id: srcRunIdSchema });
+/** 番号を指して載せる。`confirmed` は、管理者が、本人に確かめたと答えたこと。 */
+export const SRC_PLACE_BODY = z.strictObject({ id: srcRunIdSchema, stamp: SRC_STAMP, confirmed: z.literal(true) });

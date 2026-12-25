@@ -198,7 +198,7 @@ describe('一覧に出す形', () => {
   it('いつも出す編成だけから出した金数は、中身の全部から出したものと、同じ', () => {
     rounds((content, _random, round) => {
       const { core } = splitContent(content);
-      expect(recordCost({ rules: core.rules, team: coreTeam(core) }, costCatalog), round).toStrictEqual(recordCost(content, costCatalog));
+      expect(recordCost({ rules: core.rules, team: coreTeam(core) }, costCatalog, null), round).toStrictEqual(recordCost(content, costCatalog, null));
     });
   });
 });

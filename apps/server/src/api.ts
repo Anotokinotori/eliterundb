@@ -25,7 +25,7 @@ import { cancelWithdrawalOf, listWithdrawals } from './admin/withdrawals.ts';
 import { body, rawBody } from './body.ts';
 import { approvedCatalog } from './catalog/entries.ts';
 import { approvedIcons, foundPicture } from './catalog/pictures.ts';
-import { type CatalogBindings, checkNow } from './catalog/watch.ts';
+import { type CatalogBindings, checkNow, type Get } from './catalog/watch.ts';
 import { commitOf, type CommitBindings } from './commit.ts';
 import { entry, type EntryBindings, passedEntry } from './entry.ts';
 import { type Halt, haltSecretOf, servesFrom } from './halt.ts';
@@ -39,7 +39,7 @@ import { noticesOf } from './notices.ts';
 import type { BackupBindings } from './recovery/backups.ts';
 import type { CutBindings } from './recovery/cuts.ts';
 import { approveRequest } from './records/approve.ts';
-import { ADD_BODY, DAILY_BODY, DECLINE_BODY, FIX_BODY, ID_BODY, NAME_BODY, NARROW_BODY, PLACE_BODY, RECORD_BODY_BYTES, RECORD_ID_BODY_BYTES, RENAME_BODY, RESEND_BODY, REWRITE_BODY, RUNNER_BODY, RUNNER_QUERY, SEEN_BODY, SEND_BODY, SHOWN_QUERY, WAITING_QUERY } from './records/bodies.ts';
+import { ADD_BODY, DAILY_BODY, DECLINE_BODY, FIX_BODY, ID_BODY, NAME_BODY, NARROW_BODY, PLACE_BODY, RECORD_BODY_BYTES, RECORD_ID_BODY_BYTES, RENAME_BODY, RESEND_BODY, REWRITE_BODY, RUNNER_BODY, RUNNER_QUERY, SEEN_BODY, SEND_BODY, SHOWN_QUERY, SRC_LOOK_BODY, SRC_PLACE_BODY, SRC_TAKE_BODY, WAITING_QUERY } from './records/bodies.ts';
 import { dailyLimit, setDailyLimit } from './records/daily.ts';
 import { amendRequest, declineRequest, eraseRecord, fixRecord, hideRecord, showRecord } from './records/moderate.ts';
 import { nameRunner } from './records/names.ts';
@@ -52,6 +52,7 @@ import { hideRecordsOf, listHiddenRunners, listRecordsOf, renameRunner } from '.
 import { type RecordDetail, shownRecord } from './records/shown.ts';
 import { listShown } from './records/shown-list.ts';
 import { showing } from './records/showing.ts';
+import { lookAtNext, lookAtRun, placeRun, takeNext } from './records/src-place.ts';
 import { reapplyCuts } from './recovery/reapply.ts';
 import { lookAt, prepareRollback, restoreBackup, takeNow } from './recovery/restore.ts';
 import { failure, refusal, reportFailure } from './refuse.ts';
@@ -79,6 +80,9 @@ function loginOf(env: Bindings | undefined) {
   const { state, epoch } = readEpoch(env);
   return { epoch: { state, value: epoch }, gate: { state: gateState(env) }, discord: discordState(env), admin: adminState(env) } as const;
 }
+
+/** 外へ、読みに行く（行き先と、送るものは、呼ぶ側が決める）。 */
+const outside: Get = (url, init) => fetch(url, init);
 
 /** ログインを作る道の、本文の上限（バイト）。入るのは、入口の鍵が1つだけ。 */
 const LOGIN_BODY_BYTES = 1024;
@@ -365,7 +369,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .get('/admin/catalog/picture', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => {
     const item = ITEM_BODY.safeParse(c.req.query());
     if (!item.success) return refusal('bad-request') as never;
-    const png = await foundPicture(await shared.open(c.env), c.var.admin, item.data, (url, init) => fetch(url, init));
+    const png = await foundPicture(await shared.open(c.env), c.var.admin, item.data, outside);
     return png === null ? (refusal('not-found') as never) : (new Response(png, { headers: { 'Content-Type': 'image/png' } }) as never);
   })
   .post('/admin/catalog/check', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json({ failure: await checkNow(c.env, c.var.admin, Date.now()) }))
@@ -422,6 +426,20 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // 記録を、代わりに置く（DK-0154。records/place.ts）。置いた記録は、すぐに見える。同じ記録が、もうあれば、置かずに `twice`（送り直しても、増えない）。
   .post('/admin/records/place', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(PLACE_BODY, RECORD_BODY_BYTES), async (c) =>
     c.json(await placeRecord(await shared.open(c.env), c.var.admin, c.req.valid('json'), Date.now())),
+  )
+  // speedrun.com の走りを見て、選んだものを載せる（DK-0163。records/src-place.ts）。もとの場所を読めなければ、`failure`（何も変わっていない）。
+  // - 続きを見る：まだ見ていない走りを、確かめられた古い順に、1回分。`stamp` は、見た中身の印。書くものは、無い。
+  // - 載せる：`place` は、選んだ走りの、もとの場所の番号。見たときと違えば、`changed`。選ばなかった走りは、見送ったことになる。
+  // - 番号を指して見る・載せる：見送った走りを、1つずつ。載せるのは、本人に確かめたとき（`confirmed`）だけ。
+  .post('/admin/src/next', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await lookAtNext(c.env, await shared.open(c.env), c.var.admin, outside, Date.now())))
+  .post('/admin/src/take', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(SRC_TAKE_BODY, RECORD_ID_BODY_BYTES), async (c) =>
+    c.json(await takeNext(c.env, await shared.open(c.env), c.var.admin, outside, c.req.valid('json'), Date.now())),
+  )
+  .post('/admin/src/look', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(SRC_LOOK_BODY, RECORD_ID_BODY_BYTES), async (c) =>
+    c.json(await lookAtRun(c.env, await shared.open(c.env), c.var.admin, outside, c.req.valid('json').id)),
+  )
+  .post('/admin/src/place', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(SRC_PLACE_BODY, RECORD_ID_BODY_BYTES), async (c) =>
+    c.json(await placeRun(c.env, await shared.open(c.env), c.var.admin, outside, c.req.valid('json'), Date.now())),
   )
   // 席（記録を置くために作った、本人が、まだログインしていないアカウント。DK-0153）：一覧・消す（記録も申請も無いものだけ）。
   .get('/admin/seats', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listSeats(await shared.open(c.env), c.var.admin)))

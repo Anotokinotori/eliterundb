@@ -795,6 +795,7 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       `CREATE TABLE site_stops (name TEXT NOT NULL PRIMARY KEY CHECK (length(name) BETWEEN 1 AND 64), stopped_at INTEGER NOT NULL) STRICT`,
       `CREATE TABLE site_notices (kind TEXT NOT NULL PRIMARY KEY CHECK (kind IN ('accident', 'closing')), text TEXT NOT NULL, set_at INTEGER NOT NULL) STRICT`,
     ],
+    [`ALTER TABLE records ADD COLUMN source TEXT`, `CREATE TABLE src_state (one INTEGER PRIMARY KEY CHECK (one = 1), seen_until INTEGER NOT NULL, position INTEGER NOT NULL) STRICT`],
   ];
 
   test('済んだ直しは、書き換えない（一覧が、写しと、同じ）', () => {

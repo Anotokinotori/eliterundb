@@ -1,6 +1,6 @@
 // 管理者の操作の履歴（DK-0075。MOD-DEC-0002・DATA-DEC-0026）。道は、api.ts。
 //
-// - 管理の操作（admin/admission.ts・admin/measures.ts・admin/withdrawals.ts・admin/numbers.ts・admin/catalog.ts・admin/enemyKinds.ts・records/approve.ts・records/moderate.ts・records/runners.ts・records/place.ts・records/daily.ts・admin/site.ts・recovery/reapply.ts・recovery/rebuild.ts）は、何かを変えるときに、同じ取引（batch）の中で、ここに、1行入れる。
+// - 管理の操作（admin/admission.ts・admin/measures.ts・admin/withdrawals.ts・admin/numbers.ts・admin/catalog.ts・admin/enemyKinds.ts・records/approve.ts・records/moderate.ts・records/runners.ts・records/place.ts・records/src-place.ts・records/daily.ts・admin/site.ts・recovery/reapply.ts・recovery/rebuild.ts）は、何かを変えるときに、同じ取引（batch）の中で、ここに、1行入れる。
 //   入れる条件は、その操作が、何かを変える条件と、同じ（文の中に書く）。何も変えない操作（相手が無い、など）では、入らない。
 //   文の中に、条件が無いのは、2つ：止める操作（suspend。期限が、今より先でなければ、取引の前に、やめる。先なら、いつも、行を変える）と、
 //   復元（recovery-apply：巻き戻したあとに、記録を当て直した。recovery-restore：写しから戻した。変わった行が無くても、入れる。
@@ -25,7 +25,7 @@ import type { SharedDb } from '../shared/db.ts';
 export const LIST_MAX = 200;
 
 /** 履歴に残す、操作の名前。足すときは、ここに足す（前からある名前は、変えない。前の行が、読めなくなる）。 */
-export const ADMIN_ACTIONS = ['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds', 'record-approve', 'record-decline', 'record-amend', 'record-fix', 'record-hide', 'record-show', 'record-erase', 'runner-hide', 'runner-rename', 'post-limit-on', 'post-limit-off', 'record-place', 'seat-erase', 'number-detach', 'number-attach', 'site-stop', 'site-resume', 'notice-set', 'notice-clear'] as const;
+export const ADMIN_ACTIONS = ['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds', 'record-approve', 'record-decline', 'record-amend', 'record-fix', 'record-hide', 'record-show', 'record-erase', 'runner-hide', 'runner-rename', 'post-limit-on', 'post-limit-off', 'record-place', 'seat-erase', 'number-detach', 'number-attach', 'site-stop', 'site-resume', 'notice-set', 'notice-clear', 'src-place', 'src-seen'] as const;
 export type AdminAction = (typeof ADMIN_ACTIONS)[number];
 
 /** 履歴の1行。 */
@@ -44,7 +44,7 @@ export type LogEntry = {
   readonly discordId: string | null;
   /** 止めたときの、期限（ミリ秒）。期限の無い止めと、ほかの操作は、null。 */
   readonly endsAt: number | null;
-  /** ゲームの表の操作（admin/catalog.ts）の、相手（種類・名前・選んだ分けを、`:` でつないだもの）。敵の種類の分類（admin/enemyKinds.ts）では、決めた中身の行の番号。公開する記録と申請への操作では、`record:` と、その番号。走者への操作（records/runners.ts）では、`runner:` と、その番号。ボタンで止める・戻す（admin/site.ts）では、止めた物の名前、知らせでは、その種類。ほかの操作は、null。 */
+  /** ゲームの表の操作（admin/catalog.ts）の、相手（種類・名前・選んだ分けを、`:` でつないだもの）。敵の種類の分類（admin/enemyKinds.ts）では、決めた中身の行の番号。公開する記録と申請への操作では、`record:` と、その番号。走者への操作（records/runners.ts）では、`runner:` と、その番号。ボタンで止める・戻す（admin/site.ts）では、止めた物の名前、知らせでは、その種類。`src-seen`（records/src-place.ts）では、どこまで見たか（`src:` と、その走りの確かめられた時刻）。ほかの操作は、null。 */
   readonly subject: string | null;
 };
 
@@ -66,10 +66,11 @@ export const logItemSql = (action: AdminAction, rest: string): string => `INSERT
 export const recordSubject = (id: string): string => `record:${id}`;
 /**
  * 公開する記録か申請への操作を、履歴に、1行入れる文。使い方は、`logSql` と同じ。
- * 代わりに置く操作（records/place.ts）だけは、記録を入れる文より、後ろに置く（条件は、その記録が、入ったこと）。
- * `?1` は、今の時刻。`?2` は、操作した管理者の、アカウントの番号。`?3` は、記録か申請の番号。`owner` は、出した人のアカウントの番号（いなければ NULL）の式。
+ * 代わりに置く操作（records/place.ts）と、読んで載せる操作（records/src-place.ts）だけは、記録を入れる文より、後ろに置く（条件は、その記録が、入ったこと）。
+ * `?1` は、今の時刻。`?2` は、操作した管理者の、アカウントの番号。`owner` は、出した人のアカウントの番号（いなければ NULL）の式。
+ * `id` は、記録か申請の番号の式（渡さなければ、`?3`）。
  */
-export const logRecordSql = (action: AdminAction, owner: string, rest: string): string => `INSERT INTO admin_log (at, actor, action, account_id, subject) SELECT ?1, ?2, '${action}', ${owner}, '${recordSubject('')}' || ?3 ${rest}`;
+export const logRecordSql = (action: AdminAction, owner: string, rest: string, id = '?3'): string => `INSERT INTO admin_log (at, actor, action, account_id, subject) SELECT ?1, ?2, '${action}', ${owner}, '${recordSubject('')}' || ${id} ${rest}`;
 /** 走者への操作を、履歴に、1行入れる文。使い方は、`logRecordSql` と同じ（`?3` は、走者の番号）。 */
 export const logRunnerSql = (action: AdminAction, owner: string, rest: string): string => `INSERT INTO admin_log (at, actor, action, account_id, subject) SELECT ?1, ?2, '${action}', ${owner}, 'runner:' || ?3 ${rest}`;
 

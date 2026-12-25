@@ -2,6 +2,7 @@
 // ここは、何も読まない・書かない（姿は、backup-format.ts の形で、受け取る）。
 import { recordSubject } from '../admin/log.ts';
 import { isDetached, numberIn } from '../login/accounts.ts';
+import { sourceOf } from '../records/content.ts';
 import { rowsIn, type SharedCopy } from './backup-format.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -51,8 +52,14 @@ export function ownersIn(copy: SharedCopy): ReadonlyMap<unknown, string> {
   );
 }
 
-/** 一覧の1つ。アカウントの無い相手（止め・声をかけた人）は、`accountId` が null。公開する記録なら、記録の番号と、出した人。 */
-export type Who = { readonly accountId: string | null; readonly discordId: string | null; readonly recordId?: string };
+/** だれか（アカウントの無い走者も）が、席 0 につながっている記録の番号。 */
+const seatedIn = (copy: SharedCopy): ReadonlySet<unknown> => new Set(rowsIn(copy, 'record_runners').flatMap((row) => (row['seat'] === 0 ? [row['record_id']] : [])));
+
+/**
+ * 一覧の1つ。アカウントの無い相手（止め・声をかけた人）は、`accountId` が null。公開する記録なら、記録の番号と、出した人（アカウントの無い走者の
+ * 記録なら、null）。`run` は、speedrun.com から載せた記録の、もとの走りの番号（番号を指して、載せ直せる。records/src-place.ts）。
+ */
+export type Who = { readonly accountId: string | null; readonly discordId: string | null; readonly recordId?: string; readonly run?: string };
 /** 前には、あって、今は、無いもの（`gone`）と、前には、無くて、今は、あるもの（`back`）。それぞれ `WHO_MAX` 件までと、全部の数。 */
 export type Change = { readonly gone: readonly Who[]; readonly goneTotal: number; readonly back: readonly Who[]; readonly backTotal: number };
 /** Discord の番号が、前と違うアカウント。`before` は前の番号、`now` は今の番号（どちらも、外れていれば、null）。 */
@@ -106,6 +113,9 @@ export function differencesOf(before: SharedCopy, now: SharedCopy, { takenAt, at
   };
   const owners = new Map([...ownersIn(before), ...ownersIn(now)]);
   const present = new Set(rowsIn(now, 'accounts').map((row) => row['id']));
+  const [hadSeat, hasSeat] = [seatedIn(before), seatedIn(now)];
+  // 出した人が、まだいるか、アカウントの無い走者の記録。
+  const isMissed = ({ id }: Row): boolean => (owners.has(id) ? present.has(owners.get(id)) : hadSeat.has(id));
   const numbered = new Map(rowsIn(before, 'accounts').map((row) => [row['id'], String(row['discord_id'])]));
   const renumbered = rowsIn(now, 'accounts').flatMap((row): readonly Renumbered[] => {
     const [was, is] = [numbered.get(row['id']), String(row['discord_id'])];
@@ -113,7 +123,10 @@ export function differencesOf(before: SharedCopy, now: SharedCopy, { takenAt, at
     return [{ accountId: String(row['id']), before: numberIn(was), now: numberIn(is) }];
   });
   const recordsOf = (rows: readonly Row[]): { readonly list: readonly Who[]; readonly total: number } => ({
-    list: rows.slice(0, WHO_MAX).map(({ id }) => ({ accountId: owners.get(id) ?? null, discordId: discordOf.get(owners.get(id)) ?? null, recordId: String(id) })),
+    list: rows.slice(0, WHO_MAX).map(({ id, source }) => {
+      const run = sourceOf(typeof source === 'string' ? source : null)?.id;
+      return { accountId: owners.get(id) ?? null, discordId: discordOf.get(owners.get(id)) ?? null, recordId: String(id), ...(run === undefined ? {} : { run }) };
+    }),
     total: rows.length,
   });
   const inRecords = (gone: readonly Row[], back: readonly Row[]): Change => {
@@ -135,8 +148,8 @@ export function differencesOf(before: SharedCopy, now: SharedCopy, { takenAt, at
     suspensions: change('suspensions', 'discord_id', 'suspended_at', { keep: (row) => row['ends_at'] === null || numberOr(row['ends_at'], 0) > at }),
     withdrawals: change('withdrawals', 'account_id', 'requested_at', { keep: (row) => (row['erasing_at'] ?? null) === null }),
     records: inRecords(
-      [...hadRecords.values()].filter((row) => !hasRecords.has(row['id']) && !erased.has(recordSubject(String(row['id']))) && row['dropped_at'] === null && present.has(owners.get(row['id']))),
-      [...hasRecords.values()].filter((row) => !hadRecords.has(row['id']) && owners.has(row['id']) && numberOr(row['published_at'], 0) <= takenAt),
+      [...hadRecords.values()].filter((row) => !hasRecords.has(row['id']) && !erased.has(recordSubject(String(row['id']))) && row['dropped_at'] === null && isMissed(row)),
+      [...hasRecords.values()].filter((row) => !hadRecords.has(row['id']) && hasSeat.has(row['id']) && numberOr(row['published_at'], 0) <= takenAt),
     ),
     hidden: inRecords(
       [...hadRecords.values()].filter((row) => isHidden(row) && hasRecords.has(row['id']) && !isHidden(hasRecords.get(row['id'])) && !shown.has(recordSubject(String(row['id'])))),

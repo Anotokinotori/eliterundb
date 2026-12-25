@@ -7,7 +7,7 @@
 //      その回は、ここで止まる）。0 で、戻っていないと確かめられた回だけ、行う。
 //   2. 期限の過ぎた、利用を止める行を消す（admin/measures.ts。退会した人の Discord の番号を、効いていない止めのために、残さない）。
 //      断られてから 30 日を過ぎた、記録の申請も消す（records/requests.ts の `sweepDeclined`。DK-0126）。1日に1回、だれにもつながらない
-//      記録も消す（records/erase.ts の `sweepUnlinked`。DK-0133）。
+//      記録と、アカウントも記録も無い走者も消す（records/erase.ts の `sweepUnlinked`。DK-0133）。
 //   3. 保存期間の過ぎた、操作の履歴の、Discord の番号の欄を空にする（admin/log.ts の `forgetNumbers`。残す長さが
 //      null のあいだは、何もしない）。そのあと、取り下げの期限が来た、公開する記録を消す（records/erase.ts の `eraseDropped`。DK-0133。
 //      1 と同じに、記録に書けなければ、消さず、0 で確かめられた回だけ、行う。戻す道が止まっていれば、消さない）。

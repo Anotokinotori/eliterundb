@@ -8,9 +8,11 @@ import { startSession } from '../login/session.ts';
 import { takeBackup } from '../recovery/backups.ts';
 import { setDailyLimit } from '../records/daily.ts';
 import { approve, bareLike, contentLike, nameLike, runnerPerson, sent } from '../records/fake-records.ts';
+import { fakeSrc, runLike } from '../records/fake-src.ts';
 import { amendRequest, declineRequest, eraseRecord, fixRecord, hideRecord, showRecord } from '../records/moderate.ts';
 import { eraseSeat, placeRecord } from '../records/place.ts';
 import { hideRecordsOf, renameRunner } from '../records/runners.ts';
+import { lookAtNext, takeNext } from '../records/src-place.ts';
 import type { CutBindings } from '../recovery/cuts.ts';
 import { reapplyCuts } from '../recovery/reapply.ts';
 import { restoreBackup } from '../recovery/restore.ts';
@@ -55,8 +57,8 @@ beforeEach(async () => {
   await db.prepare(`DELETE FROM admin_log`).run();
 });
 
-test('履歴に残す操作の名前は、41（足したら、ここで見える。前からある名前は、変えない）', () => {
-  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds', 'record-approve', 'record-decline', 'record-amend', 'record-fix', 'record-hide', 'record-show', 'record-erase', 'runner-hide', 'runner-rename', 'post-limit-on', 'post-limit-off', 'record-place', 'seat-erase', 'number-detach', 'number-attach', 'site-stop', 'site-resume', 'notice-set', 'notice-clear']);
+test('履歴に残す操作の名前は、43（足したら、ここで見える。前からある名前は、変えない）', () => {
+  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds', 'record-approve', 'record-decline', 'record-amend', 'record-fix', 'record-hide', 'record-show', 'record-erase', 'runner-hide', 'runner-rename', 'post-limit-on', 'post-limit-off', 'record-place', 'seat-erase', 'number-detach', 'number-attach', 'site-stop', 'site-resume', 'notice-set', 'notice-clear', 'src-place', 'src-seen']);
 });
 
 describe('入室の操作（DK-0073）が、履歴に入れる行', () => {
@@ -197,10 +199,16 @@ describe('履歴を読む（listLog）', () => {
     expect(await resumeSite(CUTS, db, BY, 'records', NOW + 41)).toStrictEqual({ resumed: true });
     await setNotice(db, BY, 'accident', 'the sync is slow', NOW + 42);
     await setNotice(db, BY, 'accident', null, NOW + 43);
+    const site = fakeSrc([runLike(1, NOW - 9_000_000)]);
+    const looked = await lookAtNext(CUTS, db, BY, site.get, NOW + 44);
+    const [run] = 'runs' in looked ? looked.runs : [];
+    expect(await takeNext(CUTS, db, BY, site.get, { stamp: 'stamp' in looked ? looked.stamp : '', place: [run?.id ?? ''] }, NOW + 44)).toMatchObject({ placed: [{ id: run?.id }], left: [] });
     const listed = await listLog(db, BY);
-    expect(listed.total).toBe(41);
+    expect(listed.total).toBe(43);
     expect(listed.entries.map((entry) => entry.id)).toStrictEqual(listed.entries.map((entry) => entry.id).sort((a, b) => b - a));
     expect(listed.entries.map(({ id: _id, ...rest }) => rest)).toStrictEqual([
+      { at: NOW + 44, actor: 'acc-admin', action: 'src-seen', accountId: null, discordId: null, endsAt: null, subject: `src:${NOW - 9_000_000}` },
+      { at: NOW + 44, actor: 'acc-admin', action: 'src-place', accountId: null, discordId: null, endsAt: null, subject: `record:${run !== undefined && 'record' in run.read ? run.read.record : ''}` },
       { at: NOW + 43, actor: 'acc-admin', action: 'notice-clear', accountId: null, discordId: null, endsAt: null, subject: 'accident' },
       { at: NOW + 42, actor: 'acc-admin', action: 'notice-set', accountId: null, discordId: null, endsAt: null, subject: 'accident' },
       { at: NOW + 41, actor: 'acc-admin', action: 'site-resume', accountId: null, discordId: null, endsAt: null, subject: 'records' },

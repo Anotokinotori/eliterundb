@@ -150,16 +150,16 @@ test('1件の全部：申請だけ・記録だけ・記録と、それを直す�
   const route = routeLike();
   const id = await sent(db, me, contentLike({ route }));
   const owner = { accountId: 'acc-1', runner: (await listOwn(db, me, NOW)).runner };
-  expect(await one(id)).toStrictEqual({ ...(await readOwn(db, me, id)), owner, sameVideo: [], outdated: false, nameOutdated: false });
+  expect(await one(id)).toStrictEqual({ ...(await readOwn(db, me, id)), owner, source: null, sameVideo: [], outdated: false, nameOutdated: false });
   expect((await one(id))?.request?.route).toStrictEqual(route);
   await approve(db, id, 1);
-  expect(await one(id)).toStrictEqual({ ...(await readOwn(db, me, id)), owner, sameVideo: [], outdated: false, nameOutdated: false });
+  expect(await one(id)).toStrictEqual({ ...(await readOwn(db, me, id)), owner, source: null, sameVideo: [], outdated: false, nameOutdated: false });
   await sendFix(db, me, freshKey(), { id, revision: 1 }, contentLike({ gameVersion: '9.9', video: 'video000001' }), NOW);
   const theirs = await sent(db, other, contentLike({ video: 'video000001' }));
   const before = await everything(db);
   const both = await one(id);
   expect(await everything(db)).toBe(before);
-  expect(both).toStrictEqual({ ...(await readOwn(db, me, id)), owner, sameVideo: [{ kind: 'request', id: theirs }], outdated: false, nameOutdated: false });
+  expect(both).toStrictEqual({ ...(await readOwn(db, me, id)), owner, source: null, sameVideo: [{ kind: 'request', id: theirs }], outdated: false, nameOutdated: false });
   expect([both?.record?.content.gameVersion, both?.request?.content.gameVersion]).toStrictEqual(['6.2', '9.9']);
   expect(await one('000000000000')).toBeNull();
   // アカウントの無い走者の記録。

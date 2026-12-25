@@ -3,7 +3,7 @@
 // - 中身から、列の値を作るのは、`contentValues` だけ。引くための列（`board`・`total_ms`・`video`・`route_version`）も、ここで作る。
 //   承認は、申請の行の列を、そのまま写す（approve.ts）。
 // - 出す範囲を狭めるのは、行を読まずに、文の中でする（`narrowed`）。狭めたあとの中身は、domain の `withoutParts` と、同じ文字になる。
-import { joinContent, RECORD_EXTRA_OF, RECORD_PARTS, rankingKey, type RecordContent, type RecordCore, type RecordExtras, type RecordPart, type RecordSummary, splitContent } from '@eliterundb/domain';
+import { joinContent, RECORD_EXTRA_OF, RECORD_PARTS, rankingKey, type RecordContent, type RecordCore, type RecordExtras, type RecordPart, type RecordSource, type RecordSummary, splitContent } from '@eliterundb/domain';
 
 /** 中身の列（`contentValues` と、同じ順）。 */
 export const CONTENT_COLUMNS = 'core, extras, description, link, board, total_ms, video, route_version';
@@ -65,6 +65,13 @@ export function summaryJson(row: string): string {
   const shown = RECORD_PARTS.map((part) => `'${part}', json(iif(${shows(row, part)}, 'true', 'false'))`);
   return `json_object(${CORE_FIELDS.map((field) => `'${field}', ${row}.core -> '$.${field}'`).join(', ')}, 'shows', json_object(${shown.join(', ')}))`;
 }
+
+/** 出どころの、欄の名前（`RecordSource` の全部。足りなければ、型の確かめが止める）。 */
+const SOURCE_FIELDS = Object.keys({ site: true, id: true, low: true, mavuika: true } satisfies Record<keyof RecordSource, true>);
+/** 行 `row` の出どころ（列 `source`。無ければ null）の JSON を、文の中で作る式。欄は、1つずつ、名前で選ぶ。 */
+export const sourceJson = (row: string): string => `json(CASE WHEN ${row}.source IS NOT NULL THEN json_object(${SOURCE_FIELDS.map((field) => `'${field}', ${row}.source -> '$.${field}'`).join(', ')}) END)`;
+/** 列 `sourceJson` から、出どころを読む。 */
+export const sourceOf = (text: string | null): RecordSource | null => (text === null ? null : (JSON.parse(text) as RecordSource));
 
 /** 選んだ部分を引っ込める、書き換えの式。`some` は、その行に、引っ込めるものがあるか。`row` は、書き換える行の名前。 */
 export function narrowed(row: string, parts: readonly RecordPart[]): { readonly extras: string; readonly description: string; readonly routeVersion: string; readonly some: string } {

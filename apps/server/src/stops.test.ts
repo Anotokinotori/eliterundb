@@ -94,7 +94,7 @@ describe('止める物を読む（readStops・stopsOf）', () => {
   test('表が、まだ無い（載せた直後）でも、作ってから読む', async () => {
     const { sharedData } = await import('./shared/db.ts');
     // この実行環境の入口（`shared`）は、もう作り終えている。はじめての入口を、作り直して、同じ道筋（open → 読む文）で見る。
-    await db.batch([db.prepare(`DROP TABLE site_stops`), db.prepare(`DROP TABLE site_notices`), db.prepare(`DELETE FROM schema_versions WHERE version = 16`)]);
+    await db.batch([db.prepare(`DROP TABLE site_stops`), db.prepare(`DROP TABLE site_notices`), db.prepare(`DROP TABLE src_state`), db.prepare(`ALTER TABLE records DROP COLUMN source`), db.prepare(`DELETE FROM schema_versions WHERE version >= 16`)]);
     const { results } = await (await sharedData().open({ DB: db })).prepare(`SELECT name FROM site_stops`).all();
     expect(results).toStrictEqual([]);
     const open = vi.spyOn(shared, 'open');

@@ -6,7 +6,7 @@
 // - 任意の4項目（区間タイム・ルート・鶴観の配置・聖遺物）は、出すと決めて、その実走にデータがあるときだけ入る。
 //   データが無いものを、今の値で埋めない。出さないと決めたものは、サーバーへ送らない。
 // - 金数・コストの部門・「低凸」の札は、記録に持たない。中身から、計算で出す（`recordCost`。DK-0044）。
-// - 記録の番号・走者・出どころ・掲載の状態・版の履歴（入れ物）は、ここに無い。サーバーの、記録の作業が持つ。
+// - 記録の番号・走者・出どころ（source.ts）・掲載の状態・版の履歴（入れ物）は、ここに無い。サーバーの、記録の作業が持つ。
 // - サーバーに置くときの分け方と、一覧に出す形は、recordParts.ts。
 import { z } from 'zod';
 import { has, hasNot, type Computed } from './basis.ts';
@@ -16,6 +16,7 @@ import { loadExcludedMs } from './compute.ts';
 import { costDivisions, hasLowConstellationTag, teamCost, teamFitsCategory, type CostCatalog, type CostDivision, type TeamCost } from './cost.ts';
 import { routeVersionRefSchema, type RouteVersion } from './route.ts';
 import { RUN_LIMITS, runTimingSchema, type Run } from './run.ts';
+import type { RecordSource } from './source.ts';
 import { labelSchema, noteSchema } from './text.ts';
 import { durationMsSchema, runDateSchema } from './time.ts';
 import { tsurumiLayoutSchema } from './tsurumi.ts';
@@ -250,13 +251,17 @@ export interface RecordCost {
 /**
  * 記録の金数と、そこから決まるもの。記録から金数を出す所は、どこも、ここを通す（遊び方の取り方を、1か所にする）。
  * 遊び方は、記録の決まりの区分から取る。古い決まりの記録は、遊び方が分からないものとして数える。
+ * `source` は、記録の出どころ（無ければ null）：編成からは低凸かが決まらない記録で、もとの場所の低凸の区分に入っていれば、低凸として扱う。
+ * 低凸の編成の金数は、いちばん多くても、キャラ 8・武器 8 なので、部門は `high` から上に並ぶ。`team`（数えた金数）は、変えない。
  */
-export function recordCost(content: Pick<RecordContent, 'rules' | 'team'>, catalog: CostCatalog): RecordCost {
+export function recordCost(content: Pick<RecordContent, 'rules' | 'team'>, catalog: CostCatalog, source: Pick<RecordSource, 'low'> | null): RecordCost {
   const category = content.rules.kind === 'current' ? content.rules.category : null;
-  const team = teamCost(content.team, category === null ? null : category.mode, catalog);
+  const counted = teamCost(content.team, category === null ? null : category.mode, catalog);
+  const isLow = category !== null && counted.lowConstellation === null && source?.low === true;
+  const team = isLow ? { ...counted, lowConstellation: true } : counted;
   return {
     team,
-    divisions: costDivisions(team),
+    divisions: isLow ? ['high', 'unlimited'] : costDivisions(team),
     fitsCategory: category === null ? true : teamFitsCategory(category, team),
     lowConstellationTag: category === null ? false : hasLowConstellationTag(category, team),
   };
