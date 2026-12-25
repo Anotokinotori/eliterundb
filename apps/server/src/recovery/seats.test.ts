@@ -286,6 +286,18 @@ const compared = async () => {
   return seen.differences === null ? null : seen.differences.numbers;
 };
 
+test('居なかった時点へ、番号を外す前の写しから：足し直した人からも、番号が外れ、前の番号の控えも、残らない', async () => {
+  for (const number of [ONE, TWO]) await invite(db, BY, number, NOW);
+  expect(await beat(OPEN, db, THEN, true)).toBe('level');
+  const then = await snapshot(db);
+  await joins('acc-1', ONE);
+  expect(await takeNow(OPEN, BY, LATER)).toHaveProperty('takenAt');
+  await detach(ONE, LATER + 1);
+  await restore(db, then);
+  expect(await reapplyCuts(HALTED, BY, false, BACK)).toMatchObject({ returned: 1, changed: { 'number-detach': 1, suspend: 1 } });
+  expect([await numbers(), await stopped(BACK), await asked()]).toStrictEqual([{ 'acc-1': 'moved:acc-1' }, [ONE], [SEAT, TWO]]);
+});
+
 describe.each(WAYS)('番号の付け替え。戻し方：%s', (way) => {
   test('外す前へ：外れる。前の番号の人は、入れない。記録は、見えたまま。待っている申請は、承認できない。付ければ、入れて、承認できる', async () => {
     const me = await runnerPerson(db, 'acc-1', ONE, 'Aki');

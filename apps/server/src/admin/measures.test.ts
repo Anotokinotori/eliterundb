@@ -2,7 +2,8 @@ import { env } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { Admin, AdminLogin } from '../login/admin.ts';
 import { readSession, SESSION_MS, startSession } from '../login/session.ts';
-import type { CutBindings } from '../recovery/cuts.ts';
+import { type CutBindings, listCuts, refillCuts } from '../recovery/cuts.ts';
+import { forgetCuts } from '../recovery/fake-cuts.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { LIST_MAX } from './log.ts';
 import { lift, listSuspensions, signOut, suspend, sweepSuspensions } from './measures.ts';
@@ -64,6 +65,18 @@ describe('利用を止める（suspend）', () => {
       ['suspend', null],
       ['suspend', NOW + 5000],
     ]);
+  });
+
+  test.each([
+    ['小さい時刻', NOW - 3],
+    ['同じ時刻', NOW],
+  ])('前の止めより%sで、もう1度止めても（時計が戻った・止めるのが重なった）：期限は、あとから書いたほう。止めた時刻は、前の止めより、あと。切ったものの記録も、足し込みで、そろう', async (_name, at) => {
+    await forgetCuts();
+    await suspend(CUTS, db, BY, ONE, NOW + 1000, NOW);
+    expect(await suspend(CUTS, db, BY, ONE, null, at)).toBe(true);
+    expect(await rows()).toStrictEqual([{ discord_id: ONE, suspended_at: NOW + 1, ends_at: null }]);
+    await refillCuts(CUTS, db, NOW + 2);
+    expect(await listCuts(CUTS)).toStrictEqual([{ kind: 'suspend', id: ONE, at: NOW + 1, until: null }]);
   });
 
   test('期限が、今より先でなければ（今ちょうど・過ぎた時刻）、何も変えずに、false。履歴にも、入らない。前からの止めも、そのまま', async () => {

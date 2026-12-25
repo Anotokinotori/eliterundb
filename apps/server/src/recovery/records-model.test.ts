@@ -1001,7 +1001,8 @@ async function run(seed: number): Promise<Record<string, number>> {
       bind(more, id);
       const answer = await addParts(db, accountOf(one.owner), { id, revision: await revisionOf('records', id) }, sent, now);
       expect(answer).toMatchObject({ added: {} });
-      setRecord(id, { sent });
+      // 中身の変わった時刻が進むので、行われなかった直しの記録より、新しくなる。
+      setRecord(id, { sent, behind: false });
     },
     narrow: async () => {
       const [id, one] = anyRecord((one) => own(one.owner)) ?? [];
@@ -1009,7 +1010,8 @@ async function run(seed: number): Promise<Record<string, number>> {
       const parts = RECORD_PARTS.filter(() => random() < 0.4);
       expect(await narrowRecord(env, db, accountOf(one.owner), id, parts, now)).toMatchObject({ narrowed: {} });
       const shows = summaryIn(one.sent.content).shows;
-      setRecord(id, { sent: without(one.sent, parts), narrows: one.narrows + (parts.some((part) => shows[part]) ? 1 : 0) });
+      const some = parts.some((part) => shows[part]);
+      setRecord(id, { sent: without(one.sent, parts), narrows: one.narrows + (some ? 1 : 0), behind: one.behind && (one.hidden || !some) });
       const [asked, declined] = [model.waiting.get(id), model.declined.get(id)];
       if (asked !== undefined) model.waiting.set(id, { ...asked, sent: without(asked.sent, parts) });
       if (declined !== undefined) model.declined.set(id, { ...declined, sent: without(declined.sent, parts) });

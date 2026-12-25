@@ -118,6 +118,14 @@ describe('外す（detachNumber）', () => {
     expect(await cuts()).toStrictEqual([cut('number-detach', 'acc-1', NOW), cut('suspend', ONE, NOW + 8)]);
   });
 
+  test('期限つきで止める操作が、記録に書いてから、共有のデータに書くまでに、外しても：期限は、あとから書いたほうになり、記録も、足し込みで、そろう', async () => {
+    await personOf(db, 'acc-1', ONE);
+    await suspend(ENV, racing(db, () => detach(NOW + 2)), BY, ONE, NOW + HOUR, NOW + 1);
+    expect([(await row())?.discord_id, await all(`SELECT * FROM suspensions`)]).toStrictEqual(['moved:acc-1', [{ discord_id: ONE, suspended_at: NOW + 3, ends_at: NOW + HOUR }]]);
+    await refillCuts(env, db, NOW + 9);
+    expect(await cuts()).toStrictEqual([cut('number-detach', 'acc-1', NOW + 2), cut('suspend', ONE, NOW + 3, NOW + HOUR)]);
+  });
+
   const REFUSED: readonly { readonly why: string; readonly before: () => Promise<unknown>; readonly accountId?: string; readonly discordId?: string }[] = [
     { why: 'gone', before: () => Promise.resolve(), accountId: 'acc-none' },
     { why: 'changed', before: () => Promise.resolve(), discordId: TWO },
@@ -208,6 +216,7 @@ describe('外す（detachNumber）', () => {
       { name: 'ほかの操作が、外して、止めを外し、もっと後の時刻で、同じ番号を付け直していた', work: async () => (await detach(NOW - 9), await lift(ENV, db, BY, ONE, NOW), attach(NOW + 5, ONE)), why: 'changed', left: [cut('suspend', THREE, NOW - 100), cut('number-detach', 'acc-1', NOW + 5)] },
       { name: '席だけになっていた', work: () => db.prepare(`UPDATE accounts SET reserved_at = 1, admitted_at = NULL`).run(), why: 'seat', left: MATCHED },
       { name: '消し始めた', work: () => erasing(), why: 'erasing', left: MATCHED },
+      { name: '同じ時刻に、別の期限で止めて、消し始めた', work: async () => (await suspend(ENV, db, BY, ONE, NOW + 2 * HOUR, NOW), erasing()), why: 'erasing', left: [...MATCHED.slice(0, 2), cut('suspend', ONE, NOW, NOW + 2 * HOUR)] },
       { name: '消し始めて、止めの期限も過ぎた', work: async () => (await erasing(), db.prepare(`UPDATE suspensions SET ends_at = ? WHERE discord_id = ?`).bind(NOW - 1, ONE).run()), why: 'erasing', left: MATCHED.slice(0, 2) },
       { name: 'アカウントが、消えていた', work: () => db.prepare(`DELETE FROM accounts`).run(), why: 'gone', left: [cut('suspend', THREE, NOW - 100), cut('suspend', ONE, NOW - 50, NOW + HOUR)] },
       { name: '止めが、外れて、アカウントも消えていた', work: async () => (await lift(ENV, db, BY, ONE, NOW), db.prepare(`DELETE FROM accounts`).run()), why: 'gone', left: [cut('suspend', THREE, NOW - 100)] },

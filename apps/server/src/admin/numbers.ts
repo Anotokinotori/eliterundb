@@ -20,6 +20,7 @@ import { readPulse, standingOf } from '../recovery/pulse.ts';
 import { reportFailure } from '../refuse.ts';
 import type { SharedDb } from '../shared/db.ts';
 import { LIST_MAX, listOf, logSql, rowsOf } from './log.ts';
+import { STOP_AGAIN } from './measures.ts';
 
 /** アカウントの番号と、Discord の番号（外すときは、画面で見た、今の番号。付けるときは、新しい番号）。 */
 export type Numbered = { readonly accountId: string; readonly discordId: string };
@@ -64,8 +65,7 @@ const uninviting = (when: string): string => `DELETE FROM invitations WHERE disc
 const held = (account: string, number: string, at: string): string => `a.id = ${account} AND a.discord_id = ${number} AND COALESCE(a.renumbered_at, 0) < ${at} AND NOT ${seatOnly('a')} AND ${NOT_ERASING}`;
 const DETACH_LOG = logSql('number-detach', `a.id, a.discord_id, NULL FROM accounts AS a WHERE ${held('?3', '?4', '?1')}`);
 // どの文も、`?1` はアカウントの番号、`?2` は見た番号、`?3` は今度の時刻。番号を替えるのは、いちばん後ろ。
-// 止めた時刻は、見てから書くまでに、ほかの操作が止めていれば、それよりあとにする：記録には、その止めが残り、時刻で動く処理が、新しいほうを入れる。
-const STOP = `INSERT INTO suspensions (discord_id, suspended_at, ends_at) SELECT a.discord_id, ?3, NULL FROM accounts AS a WHERE ${held('?1', '?2', '?3')} ON CONFLICT (discord_id) DO UPDATE SET suspended_at = MAX(excluded.suspended_at, suspensions.suspended_at + 1), ends_at = excluded.ends_at`;
+const STOP = `INSERT INTO suspensions (discord_id, suspended_at, ends_at) SELECT a.discord_id, ?3, NULL FROM accounts AS a WHERE ${held('?1', '?2', '?3')} ${STOP_AGAIN}`;
 const SIGN_OUT = `DELETE FROM sessions WHERE account_id IN (SELECT a.id FROM accounts AS a WHERE ${held('?1', '?2', '?3')})`;
 const FORGET = uninviting(held('?1', '?2', '?3'));
 const DETACH = `UPDATE accounts AS a SET discord_id = ${movedNumber('a.id')}, renumbered_at = ?3 WHERE ${held('?1', '?2', '?3')} RETURNING id`;
@@ -93,7 +93,7 @@ async function matchCuts(env: CutBindings | undefined, db: SharedDb, noted: read
     const { results: traces } = await db.prepare(TRACES).bind(accountId, discordId, now).all<Cut>();
     // 入っている記録が、先に入れたものと、同じときだけ、消す（入らなかったのに消すと、前からの記録が、無くなる）。
     const held = standingOf(await seenOf(env), await readPulse(db)) === 'level' ? await listCuts(env) : [];
-    const has = (list: readonly Cut[], { kind, id, at }: Cut) => list.some((one) => one.kind === kind && one.id === id && one.at === at);
+    const has = (list: readonly Cut[], { kind, id, at, until }: Cut) => list.some((one) => one.kind === kind && one.id === id && one.at === at && one.until === until);
     for (const cut of noted) if (has(held, cut) && !has(traces, cut)) await dropCut(env, TOPIC_OF[cut.kind], cut.id, cut.at);
     await noteCuts(env, traces);
   } catch (error) {
