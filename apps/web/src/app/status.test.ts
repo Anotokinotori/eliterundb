@@ -172,6 +172,22 @@ describe('止めているか・混んでいるか', () => {
     expect(count('health')).toBe(asked);
   });
 
+  test('stopped が分からないあと、聞き直しが届かなくても・落ちた答えでも、5分ごとに聞き続ける。分かったら、そのとおりに', async () => {
+    const { status, answers, count } = setUp({ health: healthy({}, { stopped: null }) });
+    await status.askHealth();
+    answers.health = null;
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    answers.health = { status: 500, body: { error: 'failed' } };
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect([count('health'), status.shown().halted]).toEqual([3, null]);
+    answers.health = healthy({}, { stopped: { all: false, site: true, features: [] } });
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect([count('health'), status.shown().halted]).toEqual([4, 'site']);
+    answers.health = healthy();
+    await vi.advanceTimersByTimeAsync(65 * MINUTE);
+    expect([count('health'), status.shown().halted]).toEqual([5, null]);
+  });
+
   test('知らせ：答えのとおりに。同じなら、描き直させない', async () => {
     const notices = [{ kind: 'accident', text: '直しています', at: 1 }, { kind: 'closing', text: '終わります', at: 2 }];
     const { status, answers } = setUp({ health: healthy({}, { notices }) });

@@ -54,6 +54,8 @@ export class SiteStatus {
   #lastAsked = -Infinity;
   /** 枠が戻る時刻。言われなければ null（サーバーがまた答えるまで）。 */
   #busyUntil: number | null = 0;
+  /** 止まっているかを、サーバーが読めなかった。次に答えるまで、そのまま（あいだの聞き直しが、届かなくても）。 */
+  #unsure = false;
   #asking: { health: Promise<void> | null; session: Promise<void> | null } = { health: null, session: null };
   /** ログアウトや、ほかのタブの知らせで、進む。前に聞き始めた答えを、あとから上に書かない。 */
   #turn = 0;
@@ -100,12 +102,11 @@ export class SiteStatus {
     this.#asking.health ??= (async () => {
       const reply = await ask(() => this.#options.client.api.health.$get());
       this.#asking.health = null;
-      let unsure = false;
       if (reply.type === 'busy') this.#full(reply.retryAfterMs);
       else if (reply.type === 'ok') {
         const { halt, notices } = reply.body;
         const stops = reply.body.stopped ?? null;
-        unsure = stops === null;
+        this.#unsure = stops === null;
         const { halted, features } = this.#now;
         const of = ({ all, site }: { all: boolean; site: boolean }) => (all ? 'all' : site ? 'site' : null);
         // サーバーが答えても、共有のデータの枠が、まだ戻っていないことがある。
@@ -117,7 +118,7 @@ export class SiteStatus {
         });
       }
       clearTimeout(this.#timer);
-      if (this.#now.busy || this.#now.halted || unsure) {
+      if (this.#now.busy || this.#now.halted || this.#unsure) {
         this.#timer = setTimeout(() => {
           if (this.#options.visible()) void this.askHealth();
           else this.#lastAsked = -Infinity; // 戻ってきたら、すぐ聞く
