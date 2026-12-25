@@ -573,9 +573,12 @@ function main() {
   const listed = listedTerms(lists);
   // 手元で一覧が見つからないときは、黙って通さない：本文の確かめは止める（出したあとに、もう1度見る所が無い）。ほかは、知らせて続ける。
   // 一覧はあっても、言葉が1つも無いときは、どの確かめでも、知らせて続ける。CI には、いつも無い。
+  // クラウドの作業の場所（CLAUDE_CODE_REMOTE）では、一覧は、環境の設定が置く。言葉が無いのは、設定が効いていないときなので、送るのも、本文も、止める。
   if (!listed.size && !process.env.CI) {
-    if (!lists.length && mode === '--text') throw new GuardError(NO_TERMS);
-    console.error(`知らせ：${lists.length ? EMPTY_TERMS : NO_TERMS}。いまは、この PC の名前だけを見ます。`);
+    const why = lists.length ? EMPTY_TERMS : NO_TERMS;
+    const cloud = process.env.CLAUDE_CODE_REMOTE === 'true';
+    if ((mode === '--text' && !lists.length) || (cloud && ['--text', '--pre-push'].includes(mode))) throw new GuardError(why);
+    console.error(`知らせ：${why}。いまは、この PC の名前だけを見ます。`);
   }
   const terms = loadPrivateTerms(listed);
   const findings = [];
