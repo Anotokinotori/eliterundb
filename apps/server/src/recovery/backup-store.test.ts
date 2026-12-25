@@ -1,5 +1,6 @@
 import { env, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { stopsBy } from '../fake-stops.ts';
 import type { Admin } from '../login/admin.ts';
 import { migrate, MIGRATIONS, type SharedDb, type SharedStatement } from '../shared/db.ts';
 import { pack } from './backup-format.ts';
@@ -22,7 +23,7 @@ const SECRET = 'secret-4b1d';
 const HEAVY_MS = 30_000;
 const store = () => env.BACKUPS.get(env.BACKUPS.idFromName('weekly'));
 const quiet = () => vi.spyOn(console, 'error').mockImplementation(() => undefined);
-const visit = (now: number, HALT?: string) => visitBackups({ BACKUPS: env.BACKUPS, ...(HALT === undefined ? {} : { HALT }) }, now);
+const visit = (now: number, HALT?: string) => visitBackups({ BACKUPS: env.BACKUPS }, stopsBy(HALT), now);
 const list = (now: number) => listBackups(env, BY, now);
 const times = async (now = NOW) => (await list(now)).backups.map(({ takenAt }) => takenAt);
 const sql = (run: (sql: SqlStorage) => unknown) => runInDurableObject(store(), (_instance, state) => void run(state.storage.sql));
@@ -127,7 +128,7 @@ describe('取る・消す', () => {
   test('入れ物が返らなければ、呼ぶ側も、決めた長さで、投げる', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     let ended: unknown = null;
-    const waiting = visitBackups({ BACKUPS: watchedBackups(env.BACKUPS, { visit: 'hangs' }) }, NOW).catch((error: unknown) => (ended = error));
+    const waiting = visitBackups({ BACKUPS: watchedBackups(env.BACKUPS, { visit: 'hangs' }) }, stopsBy(), NOW).catch((error: unknown) => (ended = error));
     await vi.advanceTimersByTimeAsync(BACKUP_VISIT_WAIT_MS - 1);
     expect(ended).toBeNull();
     await vi.advanceTimersByTimeAsync(1);
@@ -135,7 +136,7 @@ describe('取る・消す', () => {
     expect(String(ended)).toContain('timed out');
     // 間に合ったときは、時計を、残さない。
     const real = watchedBackups(env.BACKUPS).get(undefined as never);
-    await visitBackups({ BACKUPS: { idFromName: (name) => name, get: () => ({ ...real, visit: () => Promise.resolve() }) } }, NOW);
+    await visitBackups({ BACKUPS: { idFromName: (name) => name, get: () => ({ ...real, visit: () => Promise.resolve() }) } }, stopsBy(), NOW);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -346,6 +347,7 @@ describe('一覧', () => {
             { name: 'records', rows: 0 },
             { name: 'runners', rows: 0 },
             { name: 'schema_versions', rows: MIGRATIONS.length },
+            { name: 'site_stops', rows: 0 },
             { name: 'suspensions', rows: 0 },
             { name: 'withdrawals', rows: 0 },
           ],
@@ -392,7 +394,7 @@ describe('一覧', () => {
     const none: BackupBindings = {};
     for (const bindings of [undefined, none, { BACKUPS: watchedBackups(env.BACKUPS, { list: 'fails', visit: 'fails' }) }]) {
       await expect(listBackups(bindings, BY, NOW)).rejects.toThrow();
-      await expect(visitBackups(bindings, NOW)).rejects.toThrow();
+      await expect(visitBackups(bindings, stopsBy(), NOW)).rejects.toThrow();
     }
   });
 });

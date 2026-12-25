@@ -6,6 +6,7 @@ import { hc, type InferRequestType, type InferResponseType } from 'hono/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 import { type Api, api, type Bindings, SYNC_BODY_BYTES } from './api.ts';
 import { entryOf } from './entry.ts';
+import { RUNNING } from './fake-stops.ts';
 import { API_HEADERS } from './headers.ts';
 import entrypoint from './index.ts';
 import { SESSION_COOKIE, startSession } from './login/session.ts';
@@ -127,7 +128,7 @@ beforeEach(async () => {
   // 受け口は、つないだ端末の要求だけを受ける（DK-0077。確かめは、api-devices.test.ts）。ここの試験が使う端末を、先に、つないでおく。
   for (const id of [ids.one, ids.two]) {
     const stub = workerEnv.USER.get(workerEnv.USER.idFromName(id));
-    for (const device of DEVICES) expect(await stub.linkDevice(device)).toBe('linked');
+    for (const device of DEVICES) expect(await stub.linkDevice(device, RUNNING)).toBe('linked');
   }
   // この試験から、外へ、要求を出さない。
   vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.reject(new Error('the tests do not reach the network')));

@@ -171,6 +171,13 @@ export const MIGRATIONS: readonly Migration[] = [
   [`ALTER TABLE accounts ADD COLUMN reserved_at INTEGER`],
   // 版 15：アカウントの Discord の番号を、管理者が、最後に外したか、付けた時刻（DK-0155）。まだなら、空。
   [`ALTER TABLE accounts ADD COLUMN renumbered_at INTEGER`, `CREATE INDEX accounts_renumbered ON accounts (renumbered_at) WHERE renumbered_at IS NOT NULL`],
+  // 版 16：管理の画面のボタンで止めている物（DK-0156）と、サイト全体への知らせ（DK-0157）。書く所は、admin/site.ts。
+  // - site_stops：止めている物1つに、1行（行があるあいだ、止める）。`name` は、`site` か、機能の名前（読む所は、stops.ts）。`stopped_at` は、止めた時刻。
+  // - site_notices：知らせの種類ごとに、1行まで。`set_at` は、その文にした時刻。
+  [
+    `CREATE TABLE site_stops (name TEXT NOT NULL PRIMARY KEY CHECK (length(name) BETWEEN 1 AND 64), stopped_at INTEGER NOT NULL) STRICT`,
+    `CREATE TABLE site_notices (kind TEXT NOT NULL PRIMARY KEY CHECK (kind IN ('accident', 'closing')), text TEXT NOT NULL, set_at INTEGER NOT NULL) STRICT`,
+  ],
 ];
 
 /**
@@ -181,6 +188,7 @@ export const MIGRATIONS: readonly Migration[] = [
  * - `pulse` は、入れない：写しから戻す所（recovery/rebuild.ts）が、戻した時刻で、書き直す。
  * - `catalog_state` は、入れない：次に取得元を見たときに、書き直す。
  * - `shown_mark` は、入れない：表の直しが、はじめの1行を入れる（値は、でたらめなので、前と同じ印には、ならない）。
+ * - `site_notices` は、入れない：前の知らせは、戻したあとの今に、合わない。
  */
 export const SHARED_TABLES: Readonly<Record<string, 'take' | 'skip'>> = {
   schema_versions: 'take',
@@ -205,6 +213,8 @@ export const SHARED_TABLES: Readonly<Record<string, 'take' | 'skip'>> = {
   public_route_versions: 'take',
   shown_mark: 'skip',
   daily_limit: 'take',
+  site_stops: 'take',
+  site_notices: 'skip',
 };
 
 /**
@@ -229,6 +239,7 @@ export const SHARED_COLUMNS: Readonly<Record<string, Readonly<Record<string, num
   public_routes: { id: 9, runner_id: 9, name: 9, reuse: 9 },
   public_route_versions: { id: 9, route_id: 9, stops: 9, published_at: 9 },
   daily_limit: { one: 13, since: 13 },
+  site_stops: { name: 16, stopped_at: 16 },
 };
 
 /** 版の表を作る文と、当てた版を書く文（写しから戻す所〔recovery/rebuild.ts〕も使う）。 */

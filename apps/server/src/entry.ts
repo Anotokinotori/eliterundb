@@ -2,7 +2,10 @@
 //
 // - 道は、機能の名前を名乗る（数える・止めるときの単位。@eliterundb/api-contract の features.ts）。
 // - 道は、通す相手（`who`）を名乗る（login/admit.ts。DK-0070）。書かないと、型の確かめで止まる。
-// - 止める切り替え（halt.ts。DK-0065）が入っていれば、断る。送り元の確かめより、先に見る。
+// - 止める切り替え（halt.ts。DK-0065・DK-0156）が入っていれば、断る。見るのは、2度：載せた先の秘密 `HALT` は、送り元の確かめより先
+//   （共有のデータは、読まない）。管理の画面のボタンの分は、送り元の確かめのあとに、共有のデータから読む（stops.ts）。ボタンの分が
+//   分からないときは、落ちたときの断りを返す（通さない）。`open` を名乗った道は、ボタンでは止まらないので、読まない。
+//   読んだ値は、道にも渡す（`c.var.stops`。`HALT` と、合わせた値）。
 // - 要求1つにつき、1点を数える（usage.ts。DK-0066）。入口が断ったときも、道が落ちたときも、数える。
 // - 送り元を確かめる（SEC-DEC-0018 の2）。自分の画面から送られた要求だけを、通す。
 //   ほかのサイトから、ブラウザが移ってくる道（Discord からの戻り。DK-0071）だけは、そう名乗って（`from: 'navigation'`）、
@@ -18,7 +21,8 @@
 //   ログインを読まない道では、見ない。
 // - 続けて送られる要求の上限（limit.ts。DK-0096）を越えた人の要求を、断る。数えるのは、ログインと入室の確かめを通った人の要求だけ
 //   （ログインを読まない道・ログインしていない人の要求は、数えない）。`open` を名乗った道と、`unlimited` を名乗った道は、数えず、断らない。
-//   見る順は、止める切り替え → 送り元 → ログインと入室 → どのアカウントのつもりか → 続けて送られる要求の上限。
+//   見る順は、`HALT` → 送り元 → ボタンの分 → ログインと入室 → どのアカウントのつもりか → 続けて送られる要求の上限。
+//   ボタンの分と、ログインは、並べて読み始めるが、断りの名前は、この順で決まる。
 // - 読むだけの方法（GET・HEAD）の道は、何も変えない（変える道を、読むだけの方法で作らない）。
 //   読むだけの方法は、送り元を言わない要求（前のブラウザ・ブラウザでない道具・本人がアドレスを開いた）も、通すため。
 //   別なのは、4つ。
@@ -41,13 +45,13 @@
 import { ACCOUNT_HEADER, type ApiFeature, ENTRANCE, type EntranceMode, REFUSALS } from '@eliterundb/api-contract';
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
-import { type HaltBindings, haltedAs, haltOf, type Open } from './halt.ts';
+import { haltedAs, haltedBySecret, type Open, type Stops } from './halt.ts';
 import { type LimitBindings, overLimit, overLimitRefusal } from './limit.ts';
 import { type Admin, type AdminBindings, type AdminLogin, adminOf, type AdminStanding } from './login/admin.ts';
 import { forAdmin, type Insider, refusedAs, type Who } from './login/admit.ts';
 import { type Account, adminSignedIn, type SessionBindings, signedIn } from './login/session.ts';
 import { failure, failureOf, refusal, reportFailure } from './refuse.ts';
-import type { SharedBindings } from './shared/db.ts';
+import { readStops, type StopBindings } from './stops.ts';
 import { count, resultOf, type UsageBindings, type UsageResult } from './usage.ts';
 
 /** 入口が覚える、道の名乗り（`entryOf` で読む形）。`open` と `later` は、一緒に名乗れない（型が止める）。 */
@@ -68,7 +72,7 @@ export type Declared = {
   readonly unlimited?: true;
 } & (
   | {
-      /** 止める切り替えが入っていても、答える範囲。書かなければ、`all` でも、`site` でも、止まる。 */
+      /** 止める切り替えが入っていても、答える範囲。書かなければ、`all` でも、`site` でも、止まる。書いた道は、ボタンでは、止まらない。 */
       readonly open?: Open;
       readonly later?: never;
     }
@@ -104,18 +108,35 @@ export type EntryVariables<W extends Who> = W extends 'anyone'
       ? { account: Account; admin: AdminLogin }
       : { account: W extends 'reader' ? Insider | null : W extends 'member' ? Insider : Account };
 
+/** 入口が読んだ、止める物（`HALT` と、ボタンの分を、合わせた値）。`open` を名乗らない道にだけ、渡る（名乗った道では、入口は読まない）。 */
+export type StopVariables<O extends Open | undefined> = [O] extends [undefined] ? { stops: Stops } : object;
+
 /** Worker に渡される値のうち、入口が使う分。 */
-export type EntryBindings = HaltBindings & UsageBindings & SharedBindings & SessionBindings & AdminBindings & LimitBindings;
+export type EntryBindings = StopBindings & UsageBindings & SessionBindings & AdminBindings & LimitBindings;
 
 const DECLARED = new WeakMap<object, Declared>();
 
 /** 入口を通った要求（数えるのは、入口。無い道の受け止めと、Worker の入口が、重ねて数えないために、見る）。 */
 const ENTERED = new WeakSet<Request>();
 
+/** ログインの今と、管理者としての今を読む。`cookie` は、要求のクッキー。 */
+async function signInOf(env: EntryBindings | undefined, who: Who, cookie: string | undefined, now: number): Promise<{ readonly account: Account | null; readonly standing: AdminStanding; readonly admin: AdminLogin | null }> {
+  if (!forAdmin(who)) return { account: await signedIn(env, cookie, now), standing: 'none', admin: null };
+  const seen = await adminSignedIn(env, cookie, now);
+  return seen === null ? { account: null, standing: 'none', admin: null } : { account: seen.account, ...adminOf(env, seen, now) };
+}
+
+/** 落ちたことも、値にして受ける（待たなくても、落ちた約束が、宙に残らない）。 */
+const caught = <T>(work: Promise<T>): Promise<{ readonly value: T } | { readonly error: unknown }> =>
+  work.then(
+    (value) => ({ value }),
+    (error: unknown) => ({ error }),
+  );
+
 /** 道の入口を、関所の形を決めて、作る（試験は、形ごとに作る）。 */
 export function entryFor(mode: EntranceMode) {
-  return function entry<const W extends Who>(declared: Entry<W>) {
-    const gate = createMiddleware<{ Bindings: EntryBindings; Variables: EntryVariables<W> }>(async (c, next) => {
+  return function entry<const W extends Who, const O extends Open | undefined = undefined>(declared: Entry<W> & { readonly open?: O }) {
+    const gate = createMiddleware<{ Bindings: EntryBindings; Variables: EntryVariables<W> & StopVariables<O> }>(async (c, next) => {
       const started = Date.now();
       ENTERED.add(c.req.raw);
       // 数えるのは、ここを出る所の、1か所だけ（どこから出ても、1点。断る所を足しても、数え忘れない）。
@@ -124,36 +145,40 @@ export function entryFor(mode: EntranceMode) {
       let status: number = REFUSALS.failed;
       let handed = false;
       try {
-        const halted = haltedAs(haltOf(c.env), declared);
-        if (halted !== null) {
+        const halt = (halted: NonNullable<ReturnType<typeof haltedAs>>) => {
           result = 'halted';
           status = REFUSALS[halted];
           return refusal(halted);
-        }
+        };
+        // 確かめられない。通さない（ログインが切れた、とも、止まっている、とも答えない）。結果は、初めの値（failed）のまま。
+        const unsure = (error: unknown) => {
+          reportFailure(error);
+          status = REFUSALS[failureOf(error)];
+          return failure(error, started);
+        };
+        const bySecret = haltedBySecret(c.env, declared);
+        if (bySecret !== null) return halt(bySecret);
         const sent = { origin: c.req.header('origin') ?? null, site: c.req.header('sec-fetch-site') ?? null, mode: c.req.header('sec-fetch-mode') ?? null, dest: c.req.header('sec-fetch-dest') ?? null };
         if (!(declared.from === 'navigation' ? navigated(c.req.method, c.req.url, sent) : fromOwnPage(c.req.method, c.req.url, sent))) {
           result = 'refused';
           status = REFUSALS['cross-origin'];
           return refusal('cross-origin');
         }
-        if (declared.who !== 'anyone') {
-          let account: Account | null;
-          let standing: AdminStanding = 'none';
-          let admin: AdminLogin | null = null;
-          try {
-            if (forAdmin(declared.who)) {
-              const seen = await adminSignedIn(c.env, c.req.header('cookie'), started);
-              account = seen?.account ?? null;
-              if (seen !== null) ({ standing, admin } = adminOf(c.env, seen, started));
-            } else {
-              account = await signedIn(c.env, c.req.header('cookie'), started);
-            }
-          } catch (error) {
-            // 確かめられない。通さない（ログインが切れた、とも答えない）。結果は、初めの値（failed）のまま。
-            reportFailure(error);
-            status = REFUSALS[failureOf(error)];
-            return failure(error, started);
-          }
+        const passed = c as unknown as Context<{ Variables: { stops: Stops; account: Account | null; admin: AdminLogin | null } }>;
+        // 2つを、並べて読み始める。止まっていて、ログインの答えを待たずに断るときも、落ちた答えが、宙に残らないように、包んでおく。
+        const reading = declared.open === undefined ? caught(readStops(c.env)) : null;
+        const signing = declared.who === 'anyone' ? null : caught(signInOf(c.env, declared.who, c.req.header('cookie'), started));
+        if (reading !== null) {
+          const read = await reading;
+          if ('error' in read) return unsure(read.error);
+          const halted = haltedAs(read.value, declared);
+          if (halted !== null) return halt(halted);
+          passed.set('stops', read.value);
+        }
+        if (signing !== null) {
+          const signed = await signing;
+          if ('error' in signed) return unsure(signed.error);
+          const { account, standing, admin } = signed.value;
           const refused = refusedAs(mode, declared.who, account, standing);
           if (refused !== null) {
             result = 'refused';
@@ -173,7 +198,6 @@ export function entryFor(mode: EntranceMode) {
           }
           // `reader`・`member` の道には、ここで、関所の中に入った型になる（型は、`EntryVariables`。上で、通すと決めたあと）。
           // 管理の道には、管理者として通した印も渡す（`admin` の道には、ここで、パスキーの確かめが効いている型になる）。
-          const passed = c as unknown as Context<{ Variables: { account: Account | null; admin: AdminLogin | null } }>;
           passed.set('account', account);
           if (forAdmin(declared.who)) passed.set('admin', admin);
         }

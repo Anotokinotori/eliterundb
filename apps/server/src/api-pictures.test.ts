@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vi
 import type { CatalogReview } from './admin/catalog.ts';
 import type { Bindings } from './api.ts';
 import { fakeData, fakeSource, NEW_CHARACTER, NEW_SET, NEW_WEAPON } from './catalog/fake-source.ts';
+import { QUIET, stoppedDb } from './fake-stops.ts';
 import { API_HEADERS } from './headers.ts';
 import entrypoint from './index.ts';
 import { checkedLogin, FAKE_PASSKEYS } from './login/fake-admin.ts';
@@ -61,7 +62,7 @@ afterEach(() => {
 });
 
 describe('画像と地図を出してよいか（GET /api/pictures）', () => {
-  test('だれにでも、いつでも、200 で答える。止まるのは、自分の名前・all・読めない値だけ（片方を止めても、もう片方は、出る）。共有のデータが無くても、答える', async () => {
+  test('だれにでも、いつでも、200 で答える。止まるのは、自分の名前・all・読めない値だけ（片方を止めても、もう片方は、出る）。HALT で止めても・ボタンで止めても、同じ', async () => {
     const others = API_FEATURES.filter((name) => name !== 'pictures' && name !== 'map');
     expect(others).toHaveLength(API_FEATURES.length - 2);
     const cases: readonly [HALT: string | undefined, on: boolean, map: boolean][] = [
@@ -70,12 +71,29 @@ describe('画像と地図を出してよいか（GET /api/pictures）', () => {
       ['pictures,map', false, false], ['map pictures', false, false], ['all', false, false], ['picture', false, false], ['maps', false, false], ['off map', false, false],
     ];
     for (const [HALT, on, map] of cases) {
-      const res = await call('/api/pictures', { env: HALT === undefined ? {} : { HALT } });
+      const res = await call('/api/pictures', { env: { ...QUIET, ...(HALT === undefined ? {} : { HALT }) } });
       expect(res.status, HALT).toBe(200);
       expect(await res.json(), HALT).toStrictEqual({ on, map });
       // 答えを、途中で覚えさせない（止めたことが、遅れて届かないように）。
       expect(res.headers.get('cache-control'), HALT).toBe('no-store');
       for (const [header, value] of Object.entries(API_HEADERS)) expect(res.headers.get(header), header).toBe(value);
+    }
+    // ボタンで止めた分（`site` と、`site` として読む知らない名前では、止まらない）。
+    const buttons: readonly [HALT: string, names: readonly string[], on: boolean, map: boolean][] = [
+      ['', ['pictures'], false, true], ['', ['map'], true, false], ['map', ['pictures'], false, false], ['', ['site'], true, true], ['', ['records', 'later'], true, true], ['', ['nope'], true, true], ['all', ['pictures'], false, false],
+    ];
+    for (const [HALT, names, on, map] of buttons) {
+      const res = await call('/api/pictures', { env: { HALT, DB: stoppedDb(db, { answer: names }).DB } });
+      expect([res.status, await res.json()], names.join()).toStrictEqual([200, { on, map }]);
+    }
+  });
+
+  test('止めている物が分からなければ、落ちたときの断り（出してよいとも、止めたとも、答えない）。HALT だけで両方が決まるときは、答える', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const down = stoppedDb(db, { answer: 'fails' }).DB;
+    for (const env of [{}, { DB: down }] as Bindings[]) {
+      for (const HALT of [undefined, 'site', 'pictures', 'map']) await expectRefused(await call('/api/pictures', { env: { ...env, ...(HALT === undefined ? {} : { HALT }) } }), 'failed', String(HALT));
+      for (const HALT of ['all', 'nope', 'map pictures']) expect(await (await call('/api/pictures', { env: { ...env, HALT } })).json(), HALT).toStrictEqual({ on: false, map: false });
     }
   });
 });

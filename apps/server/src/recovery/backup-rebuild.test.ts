@@ -145,9 +145,11 @@ const FULL: Readonly<Record<string, readonly Row[]>> = {
   ],
   public_routes: [{ id: 'rt', runner_id: 'r1', name: '名前', reuse: 1 }],
   public_route_versions: [{ id: 'rv', route_id: 'rt', stops: '[]', published_at: 1 }],
+  site_stops: [{ name: 'site', stopped_at: 1 }, { name: 'old-name', stopped_at: 2 }],
+  site_notices: [{ kind: 'accident', text: '名前', set_at: 1 }],
 };
 /** 組み直したあとの、写しに入れない表。 */
-const SKIPPED = { sessions: [], admin_checks: [], pulse: [JSON.stringify({ id: 1, at: AT, back_to: NOW, back_at: AT })], catalog_state: [], shown_mark: [JSON.stringify({ one: 1, mark: MARK })] };
+const SKIPPED = { sessions: [], admin_checks: [], pulse: [JSON.stringify({ id: 1, at: AT, back_to: NOW, back_at: AT })], catalog_state: [], shown_mark: [JSON.stringify({ one: 1, mark: MARK })], site_notices: [] };
 
 describe('写しだけから、もとのとおりに組み直せる', () => {
   test('全部の表に、行がある（NULL・空の文字・区切りに使う字・大きい整数も）。写しに入れない表は、空（印は、戻したことを持つ）', async () => {
@@ -200,7 +202,7 @@ describe('写しだけから、もとのとおりに組み直せる', () => {
     await migrate(db);
     const made = await shape();
     const RECORDS = { runners: 9, records: 9, record_runners: 9, record_requests: 9, public_route_ids: 9, public_routes: 9, public_route_versions: 9 };
-    const LATER = { ...RECORDS, applications: 2, admin_checks: 3, invitations: 3, suspensions: 4, admin_log: 4, withdrawals: 5, pulse: 6, catalog_entries: 7, catalog_state: 7, enemy_kind_sets: 8, daily_limit: 13 } as Readonly<Record<string, number>>;
+    const LATER = { ...RECORDS, applications: 2, admin_checks: 3, invitations: 3, suspensions: 4, admin_log: 4, withdrawals: 5, pulse: 6, catalog_entries: 7, catalog_state: 7, enemy_kind_sets: 8, daily_limit: 13, site_stops: 16, site_notices: 16 } as Readonly<Record<string, number>>;
     for (let version = 1; version <= MIGRATIONS.length; version++) {
       await emptyShared(db);
       await migrate(db, MIGRATIONS.slice(0, version));

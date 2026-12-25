@@ -51,7 +51,7 @@
   const NOT_HALTED = 'サイトが、止まっていません。何も、変えていません。先に、サイトを止めます（手順の、止める段）。';
   const TABLES = {
     accounts: 'アカウント', applications: '申請', invitations: '通す人の控え', suspensions: '利用を止めた人', withdrawals: '退会の予約', admin_log: '操作の履歴', catalog_entries: 'ゲームの表の承認', enemy_kind_sets: '敵の種類を決めた回数',
-    runners: '走者（公開する名前）', records: '掲載した記録', record_runners: '記録と走者のつながり', record_requests: '記録の申請', public_route_ids: '公開に使ったルートの番号', public_routes: '公開ルート', public_route_versions: '公開ルートの版', daily_limit: '投稿の制限（1なら、入っています）',
+    runners: '走者（公開する名前）', records: '掲載した記録', record_runners: '記録と走者のつながり', record_requests: '記録の申請', public_route_ids: '公開に使ったルートの番号', public_routes: '公開ルート', public_route_versions: '公開ルートの版', daily_limit: '投稿の制限（1なら、入っています）', site_stops: 'ボタンで止めている物',
   };
   const rowsOf = (tables) => tables.flatMap(({ name, rows }) => (Object.hasOwn(TABLES, name) ? [`${TABLES[name]} ${rows}`] : [])).join('・');
 
@@ -94,7 +94,7 @@
     const seen = await admin('recovery/look', against === undefined ? {} : { against });
     if (seen === null) return null;
     last = seen;
-    console.log(`サイト：${seen.halted ? '止めています' : '開いています'}`);
+    console.log(`サイト：${seen.halted ? 'HALT で、止めています' : 'HALT では、止めていません'}`);
     if (seen.standing === 'back') console.error(`共有のデータ：前の時点（${when(seen.pulseAt)} から1時間のあいだの、どこか）に、戻ったままです。まだ、当て直していません。`);
     else if (seen.standing === 'lost') console.error('共有のデータ：中身が、ありません（空か、古すぎる時点に戻っています）。写しから戻します。');
     else console.log('共有のデータ：戻ったままでは、ありません。');

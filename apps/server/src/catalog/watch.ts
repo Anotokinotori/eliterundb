@@ -14,7 +14,7 @@
 import { CATALOG_KINDS, type CatalogEntry, catalogId } from '@eliterundb/domain';
 import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';
 import { parseJson, readBytes } from '../body.ts';
-import { haltedAs, haltOf } from '../halt.ts';
+import { haltsAny, type Reading } from '../halt.ts';
 import type { Admin } from '../login/admin.ts';
 import { within } from '../recovery/backups.ts';
 import type { SharedDb } from '../shared/db.ts';
@@ -61,9 +61,9 @@ function watchOf(env: CatalogBindings | undefined): CatalogWatchStub {
   return watch.get(watch.idFromName(CATALOG_WATCH_NAME) as never);
 }
 
-/** 入れ物に、声をかける（時刻で動く処理が呼ぶ）。`catalog` の道が休むとき（止める・あとでよいものを休む）は、何もしない。 */
-export async function visitCatalog(env: (CatalogBindings & { readonly HALT?: unknown }) | undefined, now: number): Promise<void> {
-  if (haltedAs(haltOf(env), { feature: 'catalog', later: true }) !== null) return;
+/** 入れ物に、声をかける（時刻で動く処理が呼ぶ）。`catalog` の道が休むとき（止める・あとでよいものを休む）と、それが分からないときは、何もしない。 */
+export async function visitCatalog(env: CatalogBindings | undefined, stops: Reading, now: number): Promise<void> {
+  if (haltsAny(stops, [{ feature: 'catalog', later: true }]) !== 'running') return;
   await within(watchOf(env).visit(now, false), CATALOG_VISIT_WAIT_MS);
 }
 

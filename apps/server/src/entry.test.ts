@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, expectTypeOf, test, vi } from 
 import { z } from 'zod';
 import { body } from './body.ts';
 import { entry, entryOf, fromOwnPage, passedEntry } from './entry.ts';
+import { QUIET } from './fake-stops.ts';
 import type { HaltBindings } from './halt.ts';
 import { refusal, reportFailure } from './refuse.ts';
+import type { StopBindings } from './stops.ts';
 import { USAGE_RESULTS, type UsageBindings, type UsageResult } from './usage.ts';
 
 // 道の入口（DK-0064）。送り元の確かめ（SEC-DEC-0018 の2）と、道の名乗りと、止める切り替え（DK-0065）と、数える（DK-0066）。
@@ -118,7 +120,7 @@ describe('道の入口を通した道（entry）', () => {
       ran.push('POST');
       return c.json({ ran: true });
     });
-  const ask = (method: string, headers: Record<string, string>) => app.request(`${HERE}/r`, { method, headers });
+  const ask = (method: string, headers: Record<string, string>) => app.request(`${HERE}/r`, { method, headers }, QUIET);
 
   test('断るときは、道の中身が走らない。断りは、cross-origin の形', async () => {
     const refused: [string, Record<string, string>][] = [
@@ -222,7 +224,7 @@ describe('止める切り替え（entry。DK-0065）', () => {
       reportFailure(error);
       return refusal('failed');
     });
-  const ask = (path: string, init: RequestInit = {}, halt?: string) => app.request(`${HERE}${path}`, init, halt === undefined ? {} : { HALT: halt });
+  const ask = (path: string, init: RequestInit = {}, halt?: string) => app.request(`${HERE}${path}`, init, { ...QUIET, ...(halt === undefined ? {} : { HALT: halt }) });
 
   const ROUTES = ['plain', 'maintenance', 'always', 'other'] as const;
   type Outcome = 'ran' | 'maintenance' | 'feature-stopped';
@@ -326,15 +328,20 @@ describe('止める切り替え（entry。DK-0065）', () => {
     await expectHalted(post, M, 'POST 送り元なし');
   });
 
-  test('Worker に渡される値が無いときは（c.env が無い）、今までどおり', async () => {
+  test('Worker に渡される値が無いときは（c.env が無い）、止めても答える道だけが、答える。ほかの道は、止まっているかが分からないので、落ちたときの断り', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     for (const route of ROUTES) {
       ran.length = 0;
+      const open = route === 'maintenance' || route === 'always';
       const res = await app.request(`${HERE}/${route}`);
-      expect(res.status, route).toBe(200);
-      expect(ran, route).toEqual([route]);
+      expect(res.status, route).toBe(open ? 200 : 500);
+      if (!open) expect(await res.json(), route).toStrictEqual({ error: 'failed' });
+      expect(ran, route).toEqual(open ? [route] : []);
     }
+    expect(error.mock.calls.map((call) => call[0])).toStrictEqual(['api failed', 'api failed']);
+    error.mockRestore();
     expect((await app.request(`${HERE}/plain`, { headers: { 'sec-fetch-site': 'cross-site' } })).status).toBe(403);
-    expect((await app.request(`${HERE}/plain`, {}, { OTHER: 'x' })).status).toBe(200);
+    expect((await app.request(`${HERE}/plain`, {}, { ...QUIET, OTHER: 'x' })).status).toBe(200);
   });
 
   test('無い道は、止めていても、not-found', async () => {
@@ -358,11 +365,11 @@ describe('止める切り替え（entry。DK-0065）', () => {
       expectTypeOf(c.env.OTHER).toEqualTypeOf<string>();
       return c.json({ other: c.env.OTHER });
     });
-    expect(await (await other.request(`${HERE}/x`, {}, { OTHER: 'o' })).json()).toStrictEqual({ other: 'o' });
+    expect(await (await other.request(`${HERE}/x`, {}, { ...QUIET, OTHER: 'o' })).json()).toStrictEqual({ other: 'o' });
     const withHalt: { OTHER: string } = Object.assign({ OTHER: 'o' }, { HALT: 'all' });
     expect((await other.request(`${HERE}/x`, {}, withHalt)).status).toBe(503);
     const bare = new Hono().get('/x', entry({ feature: 'health', who: 'anyone' }), (c) => c.json({ ran: true }));
-    expect((await bare.request(`${HERE}/x`)).status).toBe(200);
+    expect((await bare.request(`${HERE}/x`, {}, QUIET)).status).toBe(200);
     expect((await bare.request(`${HERE}/x`, {}, { HALT: 'site' })).status).toBe(503);
   });
 
@@ -379,7 +386,7 @@ describe('止める切り替え（entry。DK-0065）', () => {
         const expected = row[i] ?? 'ran';
         for (const headers of [{}, FOREIGN]) {
           const points: unknown[] = [];
-          const env = { ...(halt === undefined ? {} : { HALT: halt }), USAGE: { writeDataPoint: (point: unknown) => void points.push(structuredClone(point)) } };
+          const env = { ...QUIET, ...(halt === undefined ? {} : { HALT: halt }), USAGE: { writeDataPoint: (point: unknown) => void points.push(structuredClone(point)) } };
           ran.length = 0;
           const res = await app.request(`${HERE}/${route}`, { headers }, env);
           const name = `HALT=${JSON.stringify(halt)} /${route} ${JSON.stringify(headers)}`;
@@ -478,13 +485,11 @@ describe('数える（entry。DK-0066）', () => {
 
   /**
    * 数える先の種類。`record`：ためる。`throw`・`throw-value`：書くと投げる。`throw-read`：縛りを読むと投げる。`none`：無い。
-   * `no-env`：Worker に渡される値が無い。
    */
-  type Sink = 'record' | 'throw' | 'throw-value' | 'throw-read' | 'none' | 'no-env';
-  const SINKS: readonly Sink[] = ['record', 'throw', 'throw-value', 'throw-read', 'none', 'no-env'];
-  function envOf(halt: string | undefined, sink: Sink, points: Point[]): (HaltBindings & UsageBindings) | undefined {
-    if (sink === 'no-env') return undefined;
-    const base: HaltBindings = halt === undefined ? {} : { HALT: halt };
+  type Sink = 'record' | 'throw' | 'throw-value' | 'throw-read' | 'none';
+  const SINKS: readonly Sink[] = ['record', 'throw', 'throw-value', 'throw-read', 'none'];
+  function envOf(halt: string | undefined, sink: Sink, points: Point[]): StopBindings & UsageBindings {
+    const base: StopBindings = { ...QUIET, ...(halt === undefined ? {} : { HALT: halt }) };
     if (sink === 'none') return base;
     if (sink === 'throw-read') {
       return Object.defineProperty(base, 'USAGE', {
@@ -589,7 +594,7 @@ describe('数える（entry。DK-0066）', () => {
     const values: readonly unknown[] = [new Error(MARK), MARK];
     for (const thrown of values) {
       const points: Point[] = [];
-      const env = Object.defineProperty(envOf(undefined, 'record', points) ?? {}, 'HALT', {
+      const env = Object.defineProperty(envOf(undefined, 'record', points), 'HALT', {
         get() {
           throw thrown;
         },
@@ -647,12 +652,11 @@ describe('数える（entry。DK-0066）', () => {
     }
   });
 
-  test('数える先が投げても・縛りを読むと投げても・無くても・Worker に渡される値が無くても、答え（状態・種類・本文）と、落ちたときの記録は、同じ', async () => {
+  test('数える先が投げても・縛りを読むと投げても・無くても、答え（状態・種類・本文）と、落ちたときの記録は、同じ', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     for (const c of CASES) {
-      const sinks = c.halt === undefined ? SINKS : SINKS.filter((sink) => sink !== 'no-env');
       const seen = new Set<string>();
-      for (const sink of sinks) {
+      for (const sink of SINKS) {
         error.mockClear();
         const { res } = await ask(c.path, c.init, c.halt, sink);
         expect(res.status, `${c.name} ${sink}`).toBe(c.status);
@@ -723,11 +727,11 @@ describe('入口を通った要求か（passedEntry。DK-0066）', () => {
     for (const [request, status] of cases) {
       const name = `${request.method} ${request.url}`;
       expect(passedEntry(request), name).toBe(false);
-      expect((await app.fetch(request)).status, name).toBe(status);
+      expect((await app.fetch(request, QUIET)).status, name).toBe(status);
       expect(passedEntry(request), name).toBe(true);
     }
     const thrown = ask('/throw-value');
-    await expect(app.fetch(thrown)).rejects.toBe('x');
+    await expect(app.fetch(thrown, QUIET)).rejects.toBe('x');
     expect(passedEntry(thrown)).toBe(true);
   });
 
@@ -767,13 +771,13 @@ describe('入口を通った要求か（passedEntry。DK-0066）', () => {
     const copy = request.clone();
     const wrapped = new Request(request);
     const twin = ask('/ok', init);
-    expect((await app.fetch(request)).status).toBe(200);
+    expect((await app.fetch(request, QUIET)).status).toBe(200);
     expect(passedEntry(request)).toBe(true);
     expect(passedEntry(copy)).toBe(false);
     expect(passedEntry(wrapped)).toBe(false);
     expect(passedEntry(twin)).toBe(false);
     // 別の要求は、送れば、それで true になる（前の要求とは、かかわりなく）。
-    expect((await app.fetch(twin)).status).toBe(200);
+    expect((await app.fetch(twin, QUIET)).status).toBe(200);
     expect(passedEntry(twin)).toBe(true);
     expect(passedEntry(copy)).toBe(false);
   });
@@ -810,7 +814,7 @@ describe('あとでよい道（entry の later。DK-0067）', () => {
         expect(res.status, halt).toBe(503);
         if (init.method !== 'HEAD') expect(await res.json(), halt).toStrictEqual({ error: 'feature-resting' });
       }
-      for (const path of ['/plain', '/admin', '/always']) expect((await app.request(`${HERE}${path}`, {}, { HALT: halt })).status, path).toBe(200);
+      for (const path of ['/plain', '/admin', '/always']) expect((await app.request(`${HERE}${path}`, {}, { ...QUIET, HALT: halt })).status, path).toBe(200);
     }
     expect(ran).toStrictEqual(Array.from({ length: 4 }, () => 'plain'));
   });
@@ -830,7 +834,7 @@ describe('あとでよい道（entry の later。DK-0067）', () => {
       ['later nope', 503, 'maintenance'],
     ];
     for (const [halt, status, error] of rows) {
-      const res = await app.request(`${HERE}/later`, {}, halt === undefined ? {} : { HALT: halt });
+      const res = await app.request(`${HERE}/later`, {}, { ...QUIET, ...(halt === undefined ? {} : { HALT: halt }) });
       expect(res.status, String(halt)).toBe(status);
       expect(await res.json(), String(halt)).toStrictEqual(error === null ? { ran: 'later' } : { error });
     }
@@ -840,6 +844,7 @@ describe('あとでよい道（entry の later。DK-0067）', () => {
   test('休んだ要求も、1点を数える（halted・503・待った時間 0）。休むかは、送り元の確かめより、先', async () => {
     const points: Point[] = [];
     const env = {
+      ...QUIET,
       HALT: 'later',
       USAGE: {
         writeDataPoint(point: Point) {
@@ -863,8 +868,7 @@ describe('あとでよい道（entry の later。DK-0067）', () => {
 
   test('名乗りは、entryOf で読める。open と later は、一緒に名乗れない（型が止める）。later は、true だけ', () => {
     expect(entryOf(entry({ feature: 'health', who: 'anyone', later: true }))).toStrictEqual({ feature: 'health', who: 'anyone', later: true });
-    expectTypeOf(entry).toBeCallableWith({ feature: 'health', who: 'anyone', later: true });
-    expectTypeOf(entry).toBeCallableWith({ feature: 'health', who: 'anyone', open: 'maintenance' });
+    entry({ feature: 'health', who: 'anyone', open: 'maintenance' });
     // @ts-expect-error open と later は、一緒に名乗れない。
     entry({ feature: 'health', who: 'anyone', open: 'always', later: true });
     // @ts-expect-error open と later は、一緒に名乗れない。

@@ -4,6 +4,7 @@ import { cancelWithdrawal, requestWithdrawal, WITHDRAW_WAIT_MS } from '../accoun
 import { grant, revoke } from '../admin/admission.ts';
 import { lift, suspend } from '../admin/measures.ts';
 import { cancelWithdrawalOf } from '../admin/withdrawals.ts';
+import { stopsBy } from '../fake-stops.ts';
 import type { Admin } from '../login/admin.ts';
 import type { Insider } from '../login/admit.ts';
 import { readSession, startSession } from '../login/session.ts';
@@ -258,7 +259,7 @@ describe('サーバーの写しを消す予約（user/stores.ts）', () => {
 
   test('置く：記録が、先。取り消す：予約を取り消したあとに、記録を消す', async () => {
     const me = await insider();
-    const store = userStore(env, me);
+    const store = userStore(env, me, stopsBy());
     const { requestedAt } = await store.eraseCopy();
     const [noted, ...rest] = await cuts();
     expect(rest).toStrictEqual([]);
@@ -271,7 +272,7 @@ describe('サーバーの写しを消す予約（user/stores.ts）', () => {
 
   test('もう予約があるときに、もう1度置いても、記録は、その予約の時刻。取り消せば、残らない', async () => {
     const me = await insider();
-    const store = userStore(env, me);
+    const store = userStore(env, me, stopsBy());
     const start = Date.now();
     const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
     const first = await store.eraseCopy();
@@ -300,7 +301,7 @@ describe('サーバーの写しを消す予約（user/stores.ts）', () => {
           return reservation(placed);
         },
       };
-      return userStore({ ...env, USER: { idFromName: (name: string) => name, get: () => stub as unknown as ReturnType<UserStores['get']> } }, me);
+      return userStore({ ...env, USER: { idFromName: (name: string) => name, get: () => stub as unknown as ReturnType<UserStores['get']> } }, me, stopsBy());
     };
     // 無いのを見たあとに、別の所から、20 に置かれていた。
     expect((await between(null, start + 20, () => Promise.resolve()).eraseCopy()).requestedAt).toBe(start + 20);
@@ -312,23 +313,23 @@ describe('サーバーの写しを消す予約（user/stores.ts）', () => {
 
   test('記録に書けなければ、投げて、予約を置かない。書けるようになったら、置ける', async () => {
     const me = await insider();
-    await expect(userStore({ ...env, ...watchedCuts(env.CUTS, { note: 'fails' }) }, me).eraseCopy()).rejects.toThrow();
-    expect((await userStore(env, me).listDevices()).erasing).toBeNull();
-    expect((await userStore(env, me).eraseCopy()).dueAt).toBeGreaterThan(Date.now());
+    await expect(userStore({ ...env, ...watchedCuts(env.CUTS, { note: 'fails' }) }, me, stopsBy()).eraseCopy()).rejects.toThrow();
+    expect((await userStore(env, me, stopsBy()).listDevices()).erasing).toBeNull();
+    expect((await userStore(env, me, stopsBy()).eraseCopy()).dueAt).toBeGreaterThan(Date.now());
   });
 
   test('取り消しは、記録を消せなくても、効く（記録は、残る）。別の所から置き直した予約の記録は、消さない', async () => {
     const error = quiet();
     const me = await insider();
-    await userStore(env, me).eraseCopy();
-    expect(await userStore({ ...env, ...watchedCuts(env.CUTS, { drop: 'fails' }) }, me).keepCopy()).toBe(true);
+    await userStore(env, me, stopsBy()).eraseCopy();
+    expect(await userStore({ ...env, ...watchedCuts(env.CUTS, { drop: 'fails' }) }, me, stopsBy()).keepCopy()).toBe(true);
     expect(error).toHaveBeenCalledTimes(1);
-    expect((await userStore(env, me).listDevices()).erasing).toBeNull();
+    expect((await userStore(env, me, stopsBy()).listDevices()).erasing).toBeNull();
     expect(await cuts()).toHaveLength(1);
-    await userStore(env, me).eraseCopy();
+    await userStore(env, me, stopsBy()).eraseCopy();
     const later = cut('copy-erase', me.id, Date.now() + 60_000);
     await mustNote(env, [later]);
-    expect(await userStore(env, me).keepCopy()).toBe(true);
+    expect(await userStore(env, me, stopsBy()).keepCopy()).toBe(true);
     expect(await cuts()).toStrictEqual([later]);
   });
 
@@ -338,7 +339,7 @@ describe('サーバーの写しを消す予約（user/stores.ts）', () => {
     await mustNote(env, [noted]);
     const erasing = { requestedAt: NOW, dueAt: NOW + 1 };
     const USER = { idFromName: (name: string) => name, get: () => ({ listDevices: () => Promise.resolve({ devices: [], limit: 0, erasing, heldSince: null }), keepCopy: () => Promise.resolve(false) }) as unknown as ReturnType<UserStores['get']> };
-    expect(await userStore({ ...env, USER }, me).keepCopy()).toBe(false);
+    expect(await userStore({ ...env, USER }, me, stopsBy()).keepCopy()).toBe(false);
     expect(await cuts()).toStrictEqual([noted]);
   });
 
@@ -349,7 +350,7 @@ describe('サーバーの写しを消す予約（user/stores.ts）', () => {
     const USER = { idFromName: (name: string) => name, get: () => ({ listDevices: () => Promise.resolve({ devices: [], limit: 0, erasing, heldSince: null }), keepCopy: () => Promise.resolve(true) }) as unknown as ReturnType<UserStores['get']> };
     for (const [at, left] of [[requestedAt, 0], [requestedAt + 1, 1]] as const) {
       await mustNote(env, [cut('copy-erase', me.id, at)]);
-      expect(await userStore({ ...env, USER }, me).keepCopy()).toBe(true);
+      expect(await userStore({ ...env, USER }, me, stopsBy()).keepCopy()).toBe(true);
       expect(await cuts()).toHaveLength(left);
     }
   });

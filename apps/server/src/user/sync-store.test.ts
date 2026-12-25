@@ -20,6 +20,7 @@ import {
 import { ROOMY, TEST_KINDS, exchange, newWorld, pass, remove, scramble, settleAll, write, type Trace, type World } from '@eliterundb/sync/testing';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RUNNING } from '../fake-stops.ts';
 import { SyncStore } from './sync-store.ts';
 
 // 同期の入れ物（Durable Object の SQLite）が、模型（`@eliterundb/sync` の `memory.ts`）と同じ結果になることを確かめる（DK-0056）。
@@ -1029,9 +1030,9 @@ describe('利用者ごとの入れ物（Durable Object）', () => {
     const first = env.USER.get(env.USER.idFromName('user-a'));
     const second = env.USER.get(env.USER.idFromName('user-b'));
     // 入れ物は、つないだ端末の要求だけを受ける（DK-0077。確かめは、user/devices.test.ts と api-devices.test.ts）。先に、つなぐ。
-    for (const stub of [first, second]) for (const device of ['device-1', 'device-2']) expect(await stub.linkDevice(device)).toBe('linked');
+    for (const stub of [first, second]) for (const device of ['device-1', 'device-2']) expect(await stub.linkDevice(device, RUNNING)).toBe('linked');
     const ask = async (stub: typeof first, body: unknown): Promise<SyncResponse | null> => {
-      const reply = await stub.sync(new TextEncoder().encode(JSON.stringify(body)));
+      const reply = await stub.sync(new TextEncoder().encode(JSON.stringify(body)), RUNNING);
       return reply.ok ? syncResponseSchema.parse(JSON.parse(reply.text)) : null;
     };
     // 本物の種類の表で、確かめる。形に合わない中身は、断られる（入れ物は、何も入れない）。
@@ -1051,9 +1052,9 @@ describe('利用者ごとの入れ物（Durable Object）', () => {
 
   it('答えたあとで、期限の過ぎた、消した印を掃除する（その答えには、まだ、印が載る）', async () => {
     const stub = env.USER.get(env.USER.idFromName('user-purge'));
-    expect(await stub.linkDevice('device-1')).toBe('linked');
+    expect(await stub.linkDevice('device-1', RUNNING)).toBe('linked');
     const ask = async (body: unknown): Promise<SyncResponse | null> => {
-      const reply = await stub.sync(new TextEncoder().encode(JSON.stringify(body)));
+      const reply = await stub.sync(new TextEncoder().encode(JSON.stringify(body)), RUNNING);
       return reply.ok ? syncResponseSchema.parse(JSON.parse(reply.text)) : null;
     };
     const first = await ask({ format: FORMAT, device: 'device-1', epoch: null, cursor: 0, full: false, batch: 0, changes: [] });
@@ -1080,9 +1081,9 @@ describe('利用者ごとの入れ物（Durable Object）', () => {
   it('掃除で落ちても、答えは返す（変更は、入っている）。記録には、掃除の頭の語で、種類の名前と、位置だけ。直れば、次の要求で、掃除する', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const stub = env.USER.get(env.USER.idFromName('user-purge-broken'));
-    expect(await stub.linkDevice('device-1')).toBe('linked');
+    expect(await stub.linkDevice('device-1', RUNNING)).toBe('linked');
     const send = async (body: unknown): Promise<string | null> => {
-      const reply = await stub.sync(new TextEncoder().encode(JSON.stringify(body)));
+      const reply = await stub.sync(new TextEncoder().encode(JSON.stringify(body)), RUNNING);
       return reply.ok ? reply.text : null;
     };
     const read = (text: string | null): SyncResponse | null => (text === null ? null : syncResponseSchema.parse(JSON.parse(text)));

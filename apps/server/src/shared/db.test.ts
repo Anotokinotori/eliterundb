@@ -791,6 +791,10 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
     ],
     [`ALTER TABLE accounts ADD COLUMN reserved_at INTEGER`],
     [`ALTER TABLE accounts ADD COLUMN renumbered_at INTEGER`, `CREATE INDEX accounts_renumbered ON accounts (renumbered_at) WHERE renumbered_at IS NOT NULL`],
+    [
+      `CREATE TABLE site_stops (name TEXT NOT NULL PRIMARY KEY CHECK (length(name) BETWEEN 1 AND 64), stopped_at INTEGER NOT NULL) STRICT`,
+      `CREATE TABLE site_notices (kind TEXT NOT NULL PRIMARY KEY CHECK (kind IN ('accident', 'closing')), text TEXT NOT NULL, set_at INTEGER NOT NULL) STRICT`,
+    ],
   ];
 
   test('済んだ直しは、書き換えない（一覧が、写しと、同じ）', () => {
@@ -801,7 +805,7 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
     await migrate(db, MIGRATIONS);
     // 表を足したら、SHARED_TABLES に書く。`take` なら、recovery/backup-rebuild.test.ts に、行も足す。
     expect(Object.keys(SHARED_TABLES).sort()).toStrictEqual(await tables());
-    expect(Object.entries(SHARED_TABLES).filter(([, how]) => how === 'skip').map(([name]) => name)).toStrictEqual(['sessions', 'admin_checks', 'pulse', 'catalog_state', 'shown_mark']);
+    expect(Object.entries(SHARED_TABLES).filter(([, how]) => how === 'skip').map(([name]) => name)).toStrictEqual(['sessions', 'admin_checks', 'pulse', 'catalog_state', 'shown_mark', 'site_notices']);
     // 写しに入れる表を指す・入れない表を指す、の両方を見る：入れない表を指す表は、入れない（組み直すとき、指す先が無い）。
     for (const [name, how] of Object.entries(SHARED_TABLES)) {
       const { results } = await db.prepare(`SELECT "table" AS target FROM pragma_foreign_key_list(?)`).bind(name).all<{ target: string }>();

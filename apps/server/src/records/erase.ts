@@ -7,7 +7,7 @@
 // - 退会（`erasingRecordsOf`。account/withdrawal.ts の `eraseAccount` の取引に入る）：その人のほかに、つながる走者のいない記録を消し、
 //   公開に使った番号の、使った走者の欄を空にする（番号は残り、だれも使えない）。ほかの表は、アカウントの行と一緒に消える。
 import { rowsOf } from '../admin/log.ts';
-import { type DeclaredList, haltsAny } from '../halt.ts';
+import { type DeclaredList, type Halting, haltsAny, type Reading } from '../halt.ts';
 import { type CutBindings, mustNote } from '../recovery/cuts.ts';
 import type { SharedDb, SharedStatement } from '../shared/db.ts';
 import { DROP_WAIT_MS } from './published.ts';
@@ -18,10 +18,8 @@ export const RECORDS_PER_RUN = 100;
 /** 本人が、取り下げた記録を戻すのに通る道の、名乗り（ログインし直す道も。試験が、道の名乗りと比べる。api-records.test.ts）。 */
 export const RETURNING_AS: DeclaredList = [{ feature: 'own-records' }, { feature: 'login', open: 'maintenance' }, { feature: 'session', open: 'maintenance' }];
 
-/** 渡された値が、本人が取り下げた記録を戻す道の、どれかを止める値か。 */
-export function returningHalted(env: { readonly HALT?: unknown } | undefined): boolean {
-  return haltsAny(env, RETURNING_AS);
-}
+/** 本人が取り下げた記録を戻す道の、どれかが、止まっているか。 */
+export const returningHalted = (stops: Reading): Halting => haltsAny(stops, RETURNING_AS);
 
 /** まだ消し始めていない、取り下げた記録の、消す時刻を、`?1` より前にならないようにする。記録の当て直し（recovery/reapply.ts）も、この文を使う。 */
 export const POSTPONE_DROPPED = `UPDATE records SET due_at = ?1 WHERE due_at < ?1 AND erasing_at IS NULL`;

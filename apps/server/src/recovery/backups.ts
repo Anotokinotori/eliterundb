@@ -11,12 +11,12 @@
 // - 残すのは、取った時刻から数えて `BACKUP_KEEP_MS`。回数では、消さない（中身の減った共有のデータの写しが、前の写しを、押し出さない）。
 //   取れない週が続けば、古いものから無くなる（それより長く残しても、記録〔cuts.ts〕が覆わず、切ったものを、当て直せない）。
 // - 使えるのは、取ってから `BACKUP_USABLE_MS` まで。消すのが遅れても、それより古いものは、使えない、と答える。
-// - サイトを止めているあいだ（`HALT` の `all`・`site`・読めない値）は、取らない（戻している途中の姿を、写しにしない）。
+// - サイトを止めているあいだ（halt.ts の `siteHalting`）は、取らない（戻している途中の姿を、写しにしない）。
 //   `BACKUP_KEEP_MS` では消さず、使えなくなったものだけを消す（どれに戻すかを、選んでいるあいだに、減らさない）。
-//   ほかの切り替え（`later`・機能の名前）では、休まない。
+//   ほかの切り替え（`later`・機能の名前）では、休まない。止めているかが、分からない回は、声をかけない（取りも、消しもしない）。
 // - 写しの中身（行）を、そのまま返す道は、無い。管理者に見せるのは、時刻・表の版・表ごとの行の数・そろっているか・使えるか（`listBackups`）と、
 //   今の共有のデータとの違いの、相手の番号（`compareShared`。DK-0092）。
-import { haltOf } from '../halt.ts';
+import { type Reading, siteHalting } from '../halt.ts';
 import type { Admin } from '../login/admin.ts';
 import type { Differences } from './compare.ts';
 import { type Cut, CUT_KEEP_MS, type Restore } from './cuts.ts';
@@ -114,9 +114,10 @@ export async function within<T>(work: Promise<T>, limitMs: number): Promise<T> {
 }
 
 /** 入れ物に、声をかける（時刻で動く処理が、1時間ごとに呼ぶ）。取れなかった・消せなかった・答えが返らないときは、投げる。 */
-export async function visitBackups(env: (BackupBindings & { readonly HALT?: unknown }) | undefined, now: number): Promise<void> {
-  const halt = haltOf(env);
-  await within(storeOf(env).visit(now, halt.all || halt.site), BACKUP_VISIT_WAIT_MS);
+export async function visitBackups(env: BackupBindings | undefined, stops: Reading, now: number): Promise<void> {
+  const halting = siteHalting(stops);
+  if (halting === 'unknown') return;
+  await within(storeOf(env).visit(now, halting === 'halted'), BACKUP_VISIT_WAIT_MS);
 }
 
 /** 写しの一覧（新しい順）。どれも、中身を読んで、そろっているかを確かめてから、答える。 */

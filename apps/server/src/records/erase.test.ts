@@ -2,6 +2,7 @@ import { env as workerEnv, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { eraseAccount, requestWithdrawal, takeDue } from '../account/withdrawal.ts';
 import { QUIET_WATCH } from '../catalog/fake-source.ts';
+import { stopsBy } from '../fake-stops.ts';
 import type { Insider } from '../login/admit.ts';
 import { listCuts } from '../recovery/cuts.ts';
 import { forgetCuts, watchedCuts } from '../recovery/fake-cuts.ts';
@@ -109,7 +110,7 @@ describe('取り下げの期限が来た記録（時刻で動く処理）', () =
     await db.prepare(`UPDATE records SET erasing_at = 1 WHERE id = ?`).bind(erasing).run();
     const dueOf = async () => new Map((await rows(`SELECT id, due_at FROM records`)).map((row) => [row['id'], row['due_at']]));
     for (const [i, HALT] of ['own-records', 'login', 'session', 'site', 'all', 'nope', 'later, own-records'].entries()) {
-      expect(returningHalted({ HALT }), HALT).toBe(true);
+      expect(returningHalted(stopsBy(HALT)), HALT).toBe('halted');
       await runScheduled({ ...OPEN, HALT }, T + i);
       expect(await dueOf(), HALT).toStrictEqual(new Map<unknown, unknown>([[near, T + i + DROP_WAIT_MS], [far, T + 2 * DROP_WAIT_MS], [erasing, T]]));
     }
@@ -120,7 +121,7 @@ describe('取り下げの期限が来た記録（時刻で動く処理）', () =
     expect(await recordIds()).toStrictEqual([near, far].sort());
     await runScheduled(OPEN, T + 6 + DROP_WAIT_MS);
     expect(await recordIds()).toStrictEqual([far]);
-    for (const HALT of [undefined, '', 'later', 'records', 'admin', 'sync', 'withdrawal']) expect(returningHalted({ HALT }), String(HALT)).toBe(false);
+    for (const HALT of [undefined, '', 'later', 'records', 'admin', 'sync', 'withdrawal']) expect(returningHalted(stopsBy(HALT)), String(HALT)).toBe('running');
   });
 
   test('ずらす所だけ、機能を止めたときは、ほかの段は、いつもどおり（退会した人は、消える）', async () => {

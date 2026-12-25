@@ -4,11 +4,13 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vi
 import { cancelWithdrawal, WITHDRAW_WAIT_MS, WITHDRAWALS_PER_RUN } from './account/withdrawal.ts';
 import { QUIET_WATCH } from './catalog/fake-source.ts';
 import type { CatalogBindings, CatalogFailure } from './catalog/watch.ts';
+import { type FakeStops, RUNNING, stoppedDb } from './fake-stops.ts';
 import entrypoint from './index.ts';
 import type { Admin } from './login/admin.ts';
 import { readSession, startSession } from './login/session.ts';
+import { forgetRecords, published, runnerPerson } from './records/fake-records.ts';
 import { listBackups } from './recovery/backups.ts';
-import { CUT_KEEP_MS, listCuts, mustNote } from './recovery/cuts.ts';
+import { CUT_KEEP_MS, listCuts, mustNote, seenOf } from './recovery/cuts.ts';
 import { forgetBackups, watchedBackups } from './recovery/fake-backups.ts';
 import { type Broken, forgetCuts, restore, snapshot, watchedCuts } from './recovery/fake-cuts.ts';
 import { readPulse } from './recovery/pulse.ts';
@@ -41,9 +43,9 @@ async function leaver(name: string, dueIn: number, erasingAt: number | null = nu
   await db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES (?, ?, ?, ?)`).bind(id, `discord-${id}`, NOW, NOW).run();
   await db.prepare(`INSERT INTO withdrawals (account_id, requested_at, due_at, erasing_at) VALUES (?, ?, ?, ?)`).bind(id, NOW - 7 * DAY, NOW + dueIn, erasingAt).run();
   const stub = storeOf(id);
-  await stub.linkDevice('device-1');
+  await stub.linkDevice('device-1', RUNNING);
   const { request } = outgoing(SYNC_KINDS, edit(SYNC_KINDS, newMemoryDevice('device-1'), 'firstTimes', FIRST_TIMES_ID, { marks: ['a'] }));
-  expect(await stub.sync(new TextEncoder().encode(JSON.stringify(request)))).toMatchObject({ ok: true });
+  expect(await stub.sync(new TextEncoder().encode(JSON.stringify(request)), RUNNING)).toMatchObject({ ok: true });
   return id;
 }
 
@@ -210,7 +212,7 @@ describe('止める切り替え（DK-0065）', () => {
     for (const HALT of ['login', 'withdrawal', 'session', 'site']) {
       const id = await leaver(`both-${HALT}`, -1);
       const stub = storeOf(id);
-      await stub.eraseCopy();
+      await stub.eraseCopy(RUNNING);
       /** 入れ物に渡された値の、止める切り替えを、差し替える。 */
       const halting = (value: unknown) =>
         runInDurableObject(stub, (instance) => {
@@ -227,8 +229,8 @@ describe('止める切り替え（DK-0065）', () => {
       const account = await readSession(db, await startSession(db, id, EPOCH, NOW), EPOCH, NOW);
       if (account === null) throw new Error('not signed in');
       expect(await cancelWithdrawal({ CUTS: workerEnv.CUTS }, db, account, NOW), HALT).toBe(true);
-      expect(await stub.keepCopy(), HALT).toBe(true);
-      expect((await stub.listDevices()).devices, HALT).toHaveLength(1);
+      expect(await stub.keepCopy(RUNNING), HALT).toBe(true);
+      expect((await stub.listDevices(RUNNING)).devices, HALT).toHaveLength(1);
     }
   });
 
@@ -541,6 +543,109 @@ describe('ゲームの表の取得元を、見に行く（DK-0101）', () => {
     }
     expect(error.mock.calls.map((call) => call[0] as string)).toStrictEqual(Array(2).fill('scheduled failed'));
     expect(JSON.stringify(error.mock.calls)).not.toContain(SECRET);
+  });
+});
+
+describe('ボタンの分（DK-0156）', () => {
+  const visits = async () => (await listBackups(workerEnv, { account: 'acc-admin' } as Admin, NOW)).backups.length;
+  const openAt = async () => (await seenOf(workerEnv)).openAt;
+  const at = async () => (await readPulse(db))?.at;
+  /** 取り下げて、消す時刻が過ぎた記録を、1つ置く。 */
+  const dropped = async () => {
+    await forgetRecords(db);
+    const id = await published(db, await runnerPerson(db, 'acc-dropper', 'discord-dropper', 'Aki'));
+    await db.prepare(`UPDATE records SET dropped_at = ?1, due_at = ?2 WHERE id = ?3`).bind(NOW - 8 * DAY, NOW - 1, id).run();
+  };
+  const dues = async () => (await db.prepare(`SELECT due_at FROM records`).all<{ due_at: number }>()).results.map((row) => row.due_at);
+  beforeEach(async () => {
+    await forgetBackups();
+  });
+  afterEach(async () => {
+    await forgetRecords(db);
+  });
+  /** 止める物を読む文だけを、差し替えた縛り。 */
+  const buttons = (answer: FakeStops['answer'], rest: Partial<ScheduledBindings> = {}) => {
+    const happened: string[] = [];
+    const watched = watching({ BACKUPS: watchedBackups(workerEnv.BACKUPS, {}, happened), CUTS: watchedCuts(workerEnv.CUTS, {}, happened).CUTS, ...rest });
+    const fake = stoppedDb(watched.env.DB ?? db, { answer });
+    return { reads: fake.reads, happened, changed: watched.happened, env: { ...watched.env, DB: fake.DB } };
+  };
+
+  test('ボタンで止めていれば、HALT と同じに、消さずに、消す時刻をずらす。退会に関わらない機能なら、いつもどおり。読むのは、1回だけ', async () => {
+    for (const [name, erases, postponed] of [['site', false, true], ['withdrawal', false, true], ['nope', false, true], ['records', true, false], ['sync', true, false]] as const) {
+      const id = await leaver(`button-${name}`, -1);
+      const { env, reads } = buttons([name]);
+      await runScheduled(env, NOW);
+      expect(reads(), name).toBe(1);
+      expect((await accounts()).includes(id), name).toBe(!erases);
+      if (postponed) expect(await rows(), name).toStrictEqual([{ account_id: id, due_at: NOW + WITHDRAW_WAIT_MS, erasing_at: null }]);
+      await db.prepare(`DELETE FROM accounts`).run();
+      await db.prepare(`DELETE FROM withdrawals`).run();
+    }
+    // 本物の表でも。
+    const id = await leaver('real', -1);
+    await db.prepare(`INSERT INTO site_stops (name, stopped_at) VALUES ('site', ?)`).bind(NOW).run();
+    await runScheduled(watching().env, NOW);
+    expect([await accounts(), await rows(), await visits()]).toStrictEqual([[id], [{ account_id: id, due_at: NOW + WITHDRAW_WAIT_MS, erasing_at: null }], 1]);
+    expect((await listCuts(workerEnv)).map(({ kind, id: name }) => [kind, name])).toContainEqual(['site-stop', 'site']);
+    await db.prepare(`DELETE FROM site_stops`).run();
+  });
+
+  test('取り下げた記録だけを戻せないあいだは、その記録だけを残して、消す時刻をずらす', async () => {
+    await dropped();
+    const id = await leaver('one', -1);
+    await runScheduled(buttons(['own-records']).env, NOW);
+    expect(await accounts()).not.toContain(id);
+    expect((await dues()).every((due) => due > NOW)).toBe(true);
+    expect(await dues()).toHaveLength(1);
+  });
+
+  test('分からない回（落ちる・返らない）は、印と、入れ直しだけ。だれも消さず、消す時刻も動かさず、写しにも、取得元にも声をかけず、開けているとも覚えない。失敗として投げる。読めた次の回が、消す', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await dropped();
+    const id = await leaver('one', -1);
+    await db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES ('1', 1, 2)`).run();
+    const asked: unknown[] = [];
+    const CATALOG: CatalogBindings['CATALOG'] = { idFromName: (name) => name, get: () => ({ visit: (...args: unknown[]) => (asked.push(args), Promise.resolve(null)) }) };
+    for (const [i, answer] of (['fails', 'hangs'] as const).entries()) {
+      error.mockClear();
+      const { env, reads, happened, changed } = buttons(answer, { CATALOG });
+      await expect(runScheduled(env, NOW + i), answer).rejects.toThrow('failed');
+      expect(reads(), answer).toBe(1);
+      expect(happened, answer).toStrictEqual(['cuts seen', 'cuts saw', 'cuts note']);
+      expect(changed, answer).toStrictEqual(['INSERT pulse']);
+      expect([(await accounts()).includes(id), await rows(), (await tablesIn(id)) > 0], answer).toStrictEqual([true, [{ account_id: id, due_at: NOW - 1, erasing_at: null }], true]);
+      expect([await dues(), await at(), await openAt(), await visits(), asked], answer).toStrictEqual([[NOW - 1], NOW + i, null, 0, []]);
+      expect((await db.prepare(`SELECT discord_id FROM suspensions`).all()).results, answer).toHaveLength(1);
+      expect(error.mock.calls.map((call) => call[0] as string), answer).toStrictEqual(['stops failed']);
+    }
+    await runScheduled(buttons([]).env, NOW + 2);
+    expect(await accounts()).not.toContain(id);
+    expect([await dues(), await openAt(), await visits()]).toStrictEqual([[], NOW + 2, 1]);
+  });
+
+  test('ボタンの分が分からなくても、HALT だけで止まると分かる分は、ずらす（退会・取り下げた記録）', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await dropped();
+    const id = await leaver('one', -1);
+    await expect(runScheduled(buttons('fails', { HALT: 'own-records' }).env, NOW)).rejects.toThrow('failed');
+    expect((await dues())[0]).toBeGreaterThan(NOW);
+    expect(await rows()).toStrictEqual([{ account_id: id, due_at: NOW - 1, erasing_at: null }]);
+    await expect(runScheduled(buttons('fails', { HALT: 'withdrawal' }).env, NOW)).rejects.toThrow('failed');
+    expect(await rows()).toStrictEqual([{ account_id: id, due_at: NOW + WITHDRAW_WAIT_MS, erasing_at: null }]);
+    // HALT が全部を止めていれば、分からないことは無い（失敗にも、ならない）。
+    await runScheduled(buttons('fails', { HALT: 'all' }).env, NOW);
+    expect(await accounts()).toContain(id);
+  });
+
+  test('前の時点に戻っていても、分からない回は、「当て直さずに開けた」とは決めない（失敗は、読めなかったことの1つだけ）', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await runScheduled(buttons([]).env, NOW - DAY);
+    const then = await snapshot(db);
+    await runScheduled(buttons([]).env, NOW - DAY + 1);
+    await restore(db, then.filter(([name]) => name === 'pulse'));
+    await expect(runScheduled(buttons('fails').env, NOW)).rejects.toThrow('failed');
+    expect(error.mock.calls.map((call) => call[0] as string)).toStrictEqual(['stops failed']);
   });
 });
 

@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { describe, expect, expectTypeOf, test } from 'vitest';
 import { entry, type EntryBindings, entryOf, navigated } from './entry.ts';
+import { QUIET } from './fake-stops.ts';
 import type { Who } from './login/admit.ts';
 
 // ほかのサイトから、ブラウザが移ってくる道（入口の `from: 'navigation'`。DK-0064・DK-0071）。
@@ -130,9 +131,9 @@ describe('ほかのサイトから移ってくる、と名乗った道（entry �
     .get('/own', entry({ feature: 'health', who: 'anyone' }), () => mark('own'));
   const watching = (rest: EntryBindings = {}) => {
     const points: Point[] = [];
-    return { points, env: { USAGE: { writeDataPoint: (point: Point) => void points.push(structuredClone(point)) }, ...rest } as EntryBindings };
+    return { points, env: { ...QUIET, USAGE: { writeDataPoint: (point: Point) => void points.push(structuredClone(point)) }, ...rest } as EntryBindings };
   };
-  const ask = (path: string, init: RequestInit, env: EntryBindings = {}) => app.request(`${HERE}${path}`, init, env);
+  const ask = (path: string, init: RequestInit, env: EntryBindings = {}) => app.request(`${HERE}${path}`, init, { ...QUIET, ...env });
   const CROSS_NAVIGATION = { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
 
   test('ほかのサイトからの、ページの移動を、通す（名乗っていない道は、同じ要求を、cross-origin で断る）', async () => {

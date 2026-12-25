@@ -263,6 +263,7 @@ const RECORD_FILES = [
   'records/review.ts',
   'records/runners.ts',
   // 本人の道。
+  'login/self.ts',
   'records/names.ts',
   'records/own.ts',
   'records/published.ts',

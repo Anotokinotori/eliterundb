@@ -4,6 +4,7 @@ import { env as workerEnv } from 'cloudflare:workers';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { CopyLook, CopyRestored, CopyRestoreRefused } from './admin/copies.ts';
 import type { Bindings } from './api.ts';
+import { RUNNING } from './fake-stops.ts';
 import entrypoint from './index.ts';
 import { type FakeAuthenticator, fakeAuthenticator } from './login/fake-authenticator.ts';
 import { handedToken } from './login/fake-admin.ts';
@@ -344,7 +345,7 @@ describe('落ちたとき・ほかの人', () => {
 
   test('ほかの人の入れ物は、変わらない。サイトを止めていても、戻せる', async () => {
     const { good } = await damaged();
-    await storeOf(ids.two).linkDevice('other');
+    await storeOf(ids.two).linkDevice('other', RUNNING);
     const before = await look(ids.two);
     const env = envOf({ HALT: 'site' });
     expect(await ok(admin(RESTORE, { accountId: ids.one, to: good }, env))).toMatchObject({ restored: { outcome: 'landed' } });

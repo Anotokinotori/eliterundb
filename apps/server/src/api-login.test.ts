@@ -3,8 +3,10 @@ import { createExecutionContext } from 'cloudflare:test';
 import { env as workerEnv } from 'cloudflare:workers';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Bindings } from './api.ts';
+import { type FakeStops, stoppedDb } from './fake-stops.ts';
 import { API_HEADERS } from './headers.ts';
 import entrypoint from './index.ts';
+import { FAKE_PASSKEYS } from './login/fake-admin.ts';
 import { type FakeDiscord, fakeDiscord } from './login/fake-discord.ts';
 import { CLEARED_FLOW_COOKIE, FLOW_COOKIE, flowOf } from './login/flow.ts';
 import { SESSION_COOKIE, startSession } from './login/session.ts';
@@ -96,13 +98,13 @@ test('機能の名前に、login がある。login を止めても、ログイ�
   const { env } = watching({ HALT: 'login' });
   const session = await call('/api/session', env, { headers: { cookie: `${SESSION_COOKIE}=${token}` } });
   expect(session.status).toBe(200);
-  expect(await session.json()).toStrictEqual({ id: 'acc-old', admitted: true, suspended: false, withdrawing: null });
+  expect(await session.json()).toStrictEqual({ id: 'acc-old', admitted: true, suspended: false, withdrawing: null, name: null, admin: false });
   expect((await call('/api/session/sign-out', env, { method: 'POST', headers: { ...OWN, cookie: `${SESSION_COOKIE}=${token}` } })).status).toBe(200);
   expect((await call('/api/health', env)).status).toBe(200);
 });
 
 describe('POST /api/login/key（入口の鍵を見る）', () => {
-  test('合えば opens: true、合わなければ false（どちらも 200）。答えは、それだけ。共有のデータも、Discord も、使わない', async () => {
+  test('合えば opens: true、合わなければ false（どちらも 200）。答えは、それだけ。共有のデータから読むのは、止めている物だけ。Discord は、使わない', async () => {
     for (const [key, opens] of [
       [KEY, true],
       [`${KEY}x`, false],
@@ -119,7 +121,7 @@ describe('POST /api/login/key（入口の鍵を見る）', () => {
       expect(text, key).toBe(JSON.stringify({ opens }));
       expect(res.headers.get('set-cookie'), key).toBeNull();
       expectApiHeaders(res, 'login/key');
-      expect(sent, key).toStrictEqual([]);
+      expect(sent, key).toStrictEqual(['SELECT name FROM site_stops']);
       expect(points, key).toStrictEqual([{ indexes: ['login'], blobs: ['ok', '200'], doubles: [expect.any(Number)] }]);
     }
     expect(discord.calls).toStrictEqual([]);
@@ -328,7 +330,7 @@ describe('GET /api/login/discord/callback（Discord からの戻り）', () => {
     // 確認中を読む道は、ログインの今（入室は、まだ）。
     const session = await call('/api/session', env, { headers: { cookie: pairOf(cookies[1] ?? '') } });
     expect(session.status).toBe(200);
-    expect(await session.json()).toStrictEqual({ id: account?.id, admitted: false, suspended: false, withdrawing: null });
+    expect(await session.json()).toStrictEqual({ id: account?.id, admitted: false, suspended: false, withdrawing: null, name: null, admin: false });
   });
 
   test('鍵を出していない、初めての人：?login=key-needed。Discord で確かめたあとでも、共有のデータを、変えない。ログインのクッキーは、付けない', async () => {
@@ -352,7 +354,7 @@ describe('GET /api/login/discord/callback（Discord からの戻り）', () => {
     const res = await comeBack(env, await returned(TWO, undefined, env));
     expect(res.headers.get('location')).toBe('http://localhost/?login=signed-in');
     const session = await call('/api/session', env, { headers: { cookie: pairOf(res.headers.getSetCookie()[1] ?? '') } });
-    expect(await session.json()).toStrictEqual({ id: 'acc-admitted', admitted: true, suspended: false, withdrawing: null });
+    expect(await session.json()).toStrictEqual({ id: 'acc-admitted', admitted: true, suspended: false, withdrawing: null, name: null, admin: false });
     // 変えるのは、ログインの表だけ（切れたログインを消して、1行を足す。login/session.ts）。
     expect(writes(sent).map((sql) => sql.trim().split(/\s+/).slice(0, 3).join(' '))).toStrictEqual(['DELETE FROM sessions', 'INSERT INTO sessions']);
     expect(await applications()).toStrictEqual([]);
@@ -445,7 +447,8 @@ describe('GET /api/login/discord/callback（Discord からの戻り）', () => {
     expect(res.headers.get('location')).toBe('http://localhost/?login=busy');
     expect(res.headers.get('retry-after')).toBeNull();
     expect(points).toStrictEqual([{ indexes: ['login'], blobs: ['failed', '302'], doubles: [expect.any(Number)] }]);
-    expect(error.mock.calls[0]?.slice(0, 3)).toStrictEqual(['api failed', 'Error', 'daily-limit']);
+    // 止めている物が読めなかったことと、道が落ちたことの、2つ。
+    expect(error.mock.calls.map((line) => line.slice(0, 3))).toStrictEqual([['stops failed', 'Error', 'daily-limit'], ['api failed', 'Error', 'daily-limit']]);
   });
 
   test('移す先は、いつも、自分の出どころの、決めた道と、決めた名前だけ（戻りのアドレスの中身を、写さない）', async () => {
@@ -532,7 +535,7 @@ describe('GET /api/login/discord/callback（Discord からの戻り）', () => {
     expect(old.headers.get('location')).toBe('http://localhost/?login=signed-in');
     // 止めたまま、ログインの今も、読める。
     const session = await call('/api/session', env, { headers: { cookie: pairOf(old.headers.getSetCookie()[1] ?? '') } });
-    expect(await session.json()).toStrictEqual({ id: 'acc-old', admitted: true, suspended: false, withdrawing: null });
+    expect(await session.json()).toStrictEqual({ id: 'acc-old', admitted: true, suspended: false, withdrawing: null, name: null, admin: false });
     sent.length = 0;
     const fresh = await comeBack(env, await returned(ONE, KEY, env));
     expect(fresh.status).toBe(302);
@@ -541,6 +544,25 @@ describe('GET /api/login/discord/callback（Discord からの戻り）', () => {
     expect(writes(sent)).toStrictEqual([]);
     expect((await accounts()).map((row) => row.id)).toStrictEqual(['acc-old']);
   });
+
+  test('ボタンでサイトを止めているあいだ・止めているかが分からないとき（落ちる・返らない）も、同じ：前からの人は、入れる。初めての人のアカウントは、作らない（設定の番号の管理者のほかは）。機能だけを止めているなら、作る', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES ('acc-old', ?, 1, 2)`).bind(TWO.id).run();
+    const at = async (who: Parameters<typeof returned>[0], key: string | undefined, answer: FakeStops['answer'], rest: Bindings = {}) => {
+      const env = { ...watching().env, ...rest };
+      const back = await returned(who, key, env);
+      return (await comeBack({ ...env, DB: stoppedDb(db, { answer }).DB }, back)).headers.get('location');
+    };
+    for (const answer of [['site'], ['nope'], 'fails', 'hangs'] as const) {
+      expect(await at(TWO, undefined, answer), String(answer)).toBe('http://localhost/?login=signed-in');
+      expect(await at(ONE, KEY, answer), String(answer)).toBe('http://localhost/?login=maintenance');
+      expect((await accounts()).map((row) => row.id), String(answer)).toStrictEqual(['acc-old']);
+      expect(await at(ONE, KEY, answer, { ADMIN_DISCORD_ID: ONE.id, ADMIN_PASSKEYS: FAKE_PASSKEYS }), String(answer)).toBe('http://localhost/?login=signed-in');
+      await db.prepare(`DELETE FROM accounts WHERE id <> 'acc-old'`).run();
+    }
+    expect(await at(ONE, KEY, ['records', 'sync'])).toBe('http://localhost/?login=signed-in');
+    expect(await accounts()).toHaveLength(2);
+  }, 20_000);
 
   test('ログインの秘密を、渡していないとき（wrangler.jsonc に書いた縛りだけ）：始める道は、failed。鍵を見る道は、false。戻りの道は、?login=expired（Discord に、つながない）', async () => {
     const bound: Bindings = { DB: workerEnv.DB, USAGE: workerEnv.USAGE };

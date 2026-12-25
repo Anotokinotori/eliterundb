@@ -1,8 +1,11 @@
 // サイトの今（DK-0140）：だれがログインしているか・止めている物・混んでいるか・端末の保存が使えるか。枠が見せて、画面が読む。
 //
 // - ログインの答えは、ここの1つだけ。画面に出すアカウントの番号は、どれも、ここから取る（DK-0078）。
-// - 聞くのは、開いたとき・画面に戻ったとき・ほかの要求が断られたとき（`listening` で包んだ fetch）。止めているあいだは、間を空けて聞き直す。
-import { type ApiFeature, readReply } from '@eliterundb/api-contract';
+// - 聞くのは、開いたとき・画面に戻ったとき・ほかの要求が断られたとき（`listening` で包んだ fetch）。止めているあいだと、止めているかが
+//   分からないあいだは、間を空けて聞き直す。
+// - 止めている物は、`stopped`（載せた先の切り替えと、管理の画面のボタンを、合わせたもの。DK-0156）を読む。サーバーが読めなかったとき（null）は、
+//   前の答えに、`halt`（切り替えの分）を足す。
+import { API_FEATURES, type ApiFeature, type Notice, readReply } from '@eliterundb/api-contract';
 import { ask } from '../api/ask.ts';
 import type { ApiClient } from '../api/client.ts';
 import type { Displaced } from '../store/db.ts';
@@ -19,6 +22,8 @@ export type Status = {
   readonly halted: 'all' | 'site' | null;
   /** 1つずつ止めている機能。 */
   readonly features: readonly ApiFeature[];
+  /** 全体への知らせ（DK-0157）。サーバーが読めなかったとき・まだ聞いていないときは、前の答え（はじめは、空）。 */
+  readonly notices: readonly Notice[];
   /** 1日の枠が尽きて、サーバーか、共有のデータが、答えない。 */
   readonly busy: boolean;
   /** 端末の保存：このタブでは、もう使えない（DK-0061）・はじめから開けない。 */
@@ -37,7 +42,7 @@ export type StatusOptions = {
 
 /** 画面に戻っても、これより短い間では、聞き直さない。 */
 const REST = 60_000;
-/** 止めている・混んでいるあいだに、聞き直す間。 */
+/** 止めている・混んでいる・分からないあいだに、聞き直す間。 */
 const POLL = 5 * 60_000;
 /** 429 に書いてある待ち時間が、これより短ければ、その人の要求が続きすぎただけ（1日の枠が尽きたのではない）。 */
 const BRIEF = 5 * 60_000;
@@ -45,7 +50,7 @@ const BRIEF = 5 * 60_000;
 export class SiteStatus {
   readonly #options: StatusOptions;
   readonly #heard = new Set<() => void>();
-  #now: Status = { session: { state: 'asking' }, halted: null, features: [], busy: false, storage: null };
+  #now: Status = { session: { state: 'asking' }, halted: null, features: [], notices: [], busy: false, storage: null };
   #lastAsked = -Infinity;
   /** 枠が戻る時刻。言われなければ null（サーバーがまた答えるまで）。 */
   #busyUntil: number | null = 0;
@@ -95,15 +100,24 @@ export class SiteStatus {
     this.#asking.health ??= (async () => {
       const reply = await ask(() => this.#options.client.api.health.$get());
       this.#asking.health = null;
+      let unsure = false;
       if (reply.type === 'busy') this.#full(reply.retryAfterMs);
       else if (reply.type === 'ok') {
-        const { halt } = reply.body;
+        const { halt, notices } = reply.body;
+        const stops = reply.body.stopped ?? null;
+        unsure = stops === null;
+        const { halted, features } = this.#now;
+        const of = ({ all, site }: { all: boolean; site: boolean }) => (all ? 'all' : site ? 'site' : null);
         // サーバーが答えても、共有のデータの枠が、まだ戻っていないことがある。
         const busy = this.#busyUntil !== null && this.#options.now() < this.#busyUntil;
-        this.#set({ busy, halted: halt.all ? 'all' : halt.site ? 'site' : null, features: halt.features });
+        this.#set({
+          busy,
+          ...(stops === null ? { halted: of(halt) ?? halted, features: API_FEATURES.filter((name) => features.includes(name) || halt.features.includes(name)) } : { halted: of(stops), features: stops.features }),
+          notices: notices ?? this.#now.notices,
+        });
       }
       clearTimeout(this.#timer);
-      if (this.#now.busy || this.#now.halted) {
+      if (this.#now.busy || this.#now.halted || unsure) {
         this.#timer = setTimeout(() => {
           if (this.#options.visible()) void this.askHealth();
           else this.#lastAsked = -Infinity; // 戻ってきたら、すぐ聞く

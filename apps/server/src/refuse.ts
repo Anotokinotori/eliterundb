@@ -60,8 +60,9 @@ export function sealed(error: unknown): Error {
  * `backup failed`：週ごとの写しの入れ物の中で落ちた（取れなかった・消せなかった・一覧を読めなかった。recovery/backup-store.ts）。
  * `catalog failed`：ゲームの表の取得元を見に行く入れ物の中で落ちた（共有のデータの側。取得元の側で落ちたことは、共有のデータに残す。catalog/）。
  * `limit failed`：続けて送られる要求の上限を、確かめられなかった（要求は、通している。limit.ts）。
+ * `stops failed`：ボタンで止めている物か、知らせを、読めなかった（答えた・ほかの仕事を続けた所だけ。入口で断ったときは、`api failed`。stops.ts）。
  */
-export type FailureLabel = 'api failed' | 'user store failed' | 'user store cleanup failed' | 'scheduled failed' | 'cut log failed' | 'backup failed' | 'catalog failed' | 'limit failed';
+export type FailureLabel = 'api failed' | 'user store failed' | 'user store cleanup failed' | 'scheduled failed' | 'cut log failed' | 'backup failed' | 'catalog failed' | 'limit failed' | 'stops failed';
 
 /**
  * 落ちた所を、動かしている人の手元の記録（console）に出す。出すのは、例外の種類の名前と、コードの位置（8 つまで）だけ

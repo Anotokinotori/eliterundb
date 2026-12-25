@@ -126,7 +126,7 @@ test('見る：止めているか・戻ったままか・これまでの復元�
   const backups = [backup(T + 2 * HOUR, { byHand: true }), backup(T + HOUR, { discarded: true }), backup(T, { usable: false, whole: false, tables: [] })];
   const { seen } = await run({ typed: ['1'], answers: { look: [{ ...LOOK, restores, backups }] } });
   assert.deepEqual(seen.lines.slice(1), [
-    'サイト：止めています',
+    'サイト：HALT で、止めています',
     '共有のデータ：戻ったままでは、ありません。',
     `共有のデータの印：${when(T)}（時刻で動く処理が、1時間ごとに進めます。2時間より古ければ、動いていません）`,
     '今の行の数：アカウント 4・操作の履歴 2',
@@ -142,7 +142,7 @@ test('見る：止めているか・戻ったままか・これまでの復元�
 test('見る：戻ったまま・中身が無い・写しが無い・遅れているときは、目立つ形（error）で出す。違いは、数と、相手の番号', async () => {
   const back = await run({ typed: ['1'], answers: { look: [{ ...LOOK, halted: false, standing: 'back', late: true, differences: { ...SAME, members: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77' }], goneTotal: 2 }, invitations: { ...NONE, back: [{ accountId: null, discordId: '88' }], backTotal: 1 }, records: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77', recordId: 'rec-1' }], goneTotal: 1 }, hidden: { ...NONE, back: [{ accountId: null, discordId: null, recordId: 'rec-2' }], backTotal: 1 }, numbers: { changed: [{ accountId: 'acc-7', before: '77', now: null }, { accountId: 'acc-6', before: null, now: '66' }], total: 3 }, logGone: 3 } }] } });
   assert.deepEqual(back.seen.errors, [`共有のデータ：前の時点（${when(T)} から1時間のあいだの、どこか）に、戻ったままです。まだ、当て直していません。`, '写し：1週間より前のものしか、ありません（取れていません）。']);
-  for (const line of ['サイト：開いています', '- 入室の許可：無くなった 2［acc-7 / Discord 77、ほか］・戻ってきた 0', '- 通す人の控え：無くなった 0・戻ってきた 1［— / Discord 88］', '- 公開の記録：無くなった 1［記録 rec-1：acc-7 / Discord 77］・戻ってきた 0', '- 隠してある、公開の記録：前は隠れていて、今は見える 0・前は見えていて、今は隠れている 1［記録 rec-2：— / Discord —］', '- Discord の番号：変わったアカウント 3［acc-7：前 77・今 —（外れている）、acc-6：前 —（外れていた）・今 66、ほか］', '- 操作の履歴：無くなった行 3']) assert.ok(back.seen.lines.includes(line), line);
+  for (const line of ['サイト：HALT では、止めていません', '- 入室の許可：無くなった 2［acc-7 / Discord 77、ほか］・戻ってきた 0', '- 通す人の控え：無くなった 0・戻ってきた 1［— / Discord 88］', '- 公開の記録：無くなった 1［記録 rec-1：acc-7 / Discord 77］・戻ってきた 0', '- 隠してある、公開の記録：前は隠れていて、今は見える 0・前は見えていて、今は隠れている 1［記録 rec-2：— / Discord —］', '- Discord の番号：変わったアカウント 3［acc-7：前 77・今 —（外れている）、acc-6：前 —（外れていた）・今 66、ほか］', '- 操作の履歴：無くなった行 3']) assert.ok(back.seen.lines.includes(line), line);
   // 進んでいない印は、出さない（動いているように、見せない）。
   assert.ok(!back.seen.lines.some((line) => line.startsWith('共有のデータの印')));
   const lost = await run({ typed: ['1'], answers: { look: [{ ...LOOK, standing: 'lost', pulseAt: null, backups: [] }] } });

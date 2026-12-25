@@ -5,7 +5,7 @@
 // - 予約があるあいだ、同期の受け口は、どの端末の要求も受けず、つなぐ道は、端末を足さない。期限が来たかを見て、消すのも、
 //   入れ物の口（見る所は、user-store.ts）。ここは、予約の行と、消す文だけを持つ。
 // - 入れ物の口が、止める切り替え（DK-0065）で、本人が取り消すのに通る道の、どれかが止まっているのを見たら、消さずに、消す時刻を、
-//   後ろへずらす（`postpone`。見る所は、user-store.ts。どの道かは、stores.ts の `ERASING_AS`）。
+//   後ろへずらす（`postpone`。見る所は、user-store.ts。どの道かは、stores.ts の `ERASING_AS`）。分からなければ、消さず、ずらしもしない。
 // - 消すのは、`ERASED_TABLES` の表の行の全部（1回の書き込み）。予約の行も、一緒に消える。表そのものと、表の形の版と、
 //   管理者が置いた、同期を止める印（hold.ts。DK-0081）は、残す。
 //   消したあとに、つなぎ直した端末の要求には、新しい世代の台帳が出来る（端末は、見比べ直して、手元の全部を、送り直す。DK-0053）。
@@ -24,9 +24,13 @@ export const ERASE_WAIT_MS = 7 * 24 * 60 * 60 * 1000;
 /** 予約があるあいだ、目覚ましが、止める切り替えを見に来る間隔（期限のほうが近ければ、期限に来る）。 */
 export const ERASE_WATCH_MS = 60 * 60 * 1000;
 
-/** 次に、目覚ましを鳴らす時刻：期限か、今から `ERASE_WATCH_MS` あとの、早いほう。 */
+/**
+ * 次に、目覚ましを鳴らす時刻：期限か、今から `ERASE_WATCH_MS` あとの、早いほう。期限を過ぎて残っている予約（止まっているかが分からずに、
+ * 消さなかった）は、今から `ERASE_WATCH_MS` あと（過ぎた時刻には、掛けない）。
+ */
 export function ringAt(erasing: Erasing, now: number): number {
-  return Math.min(erasing.dueAt, now + ERASE_WATCH_MS);
+  const next = now + ERASE_WATCH_MS;
+  return erasing.dueAt > now ? Math.min(erasing.dueAt, next) : next;
 }
 
 /**

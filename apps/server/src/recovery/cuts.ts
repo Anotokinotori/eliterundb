@@ -3,14 +3,15 @@
 //
 // - 置き場所は、1つだけの Durable Object（cut-log.ts）。共有のデータを前の時点に戻しても、一緒には戻らない。
 // - 入れるのは、種類・番号・時刻（止めの期限と、退会の消す時刻も）だけ。番号は、アカウントの番号・止めた相手の Discord の番号・
-//   公開する記録の番号・走者の番号の、どれか（種類で決まる。`Cut`）。
+//   公開する記録の番号・走者の番号の、どれか（種類で決まる。`Cut`）。ボタンで止めた物（`site-stop`）だけは、番号でなく、その名前。
 //   1つの相手の、1つの事がら（`CutTopic`）に、1行。新しい時刻のものが、前の行を書き換える（cut-log.ts）。
 // - 書く順（記録と、共有のデータと、利用者ごとの入れ物は、1つの取引にならない）：
 //   - 切る・消す操作：記録が、先。途中で落ちると、記録だけが残る（当て直すと、切る・消す向きになる）。相手が、操作した人のものかは、
 //     記録より前に見る（ほかの人のものを切る記録を、残さない）。
 //   - 戻す操作（通す・外す・取り消す）：記録が、後。途中で落ちると、前の記録が残る（同じ向き）。
+//   - ボタンで止める操作（admin/site.ts）だけは、記録が、後：共有のデータに書けなかった（効かなかった）止めを、記録に残さない。
 // - 書けないとき：
-//   - 入室の取り消し・利用の停止・退会の予約・公開した記録を引っ込める操作と、戻す操作は、記録を待つのを `NOTE_WAIT_MS` でやめて、進める
+//   - 入室の取り消し・利用の停止・退会の予約・公開した記録を引っ込める操作・ボタンで止める操作と、戻す操作は、記録を待つのを `NOTE_WAIT_MS` でやめて、進める
 //     （`noteCut`・`dropCut`。落ちたことは、決まった語で、記録に出す）。足りない分は、時刻で動く処理が、共有のデータから入れ直す
 //     （`refillCuts`）。
 //   - 退会・取り下げの期限が来て消すとき・管理者が記録を消すとき・Discord の番号を外すときと、写しを消す予約は、記録が書けるまで、進めない（`mustNote`。待つ長さに、上限は無い。時刻で動く処理が呼ぶ
@@ -35,12 +36,13 @@ import type { SharedDb } from '../shared/db.ts';
  *   記録の中身が変わった。
  * - `runner-erase`：退会で、走者（公開する名前と番号）を、消し始めた。`runner-name`：管理者が、走者の名前を直した。
  * - `number-detach`：管理者が、アカウントから、Discord の番号を外した（番号は、入れない。止めた番号は、同じ時刻の `suspend` にある）。
+ * - `site-stop`：管理者が、ボタンで、サイトか機能を止めた（admin/site.ts。DK-0156）。戻したら、消す。
  */
-export const CUT_KINDS = ['revoke', 'suspend', 'withdraw', 'stay', 'erase', 'copy-erase', 'record-drop', 'record-return', 'record-erase', 'record-hide', 'record-narrow', 'record-fix', 'runner-erase', 'runner-name', 'number-detach'] as const;
+export const CUT_KINDS = ['revoke', 'suspend', 'withdraw', 'stay', 'erase', 'copy-erase', 'record-drop', 'record-return', 'record-erase', 'record-hide', 'record-narrow', 'record-fix', 'runner-erase', 'runner-name', 'number-detach', 'site-stop'] as const;
 export type CutKind = (typeof CUT_KINDS)[number];
 
 /** 事がら。1つの相手に、事がらごとに1行。 */
-export type CutTopic = 'admission' | 'suspension' | 'withdrawal' | 'copy' | 'record-life' | 'record-shown' | 'record-narrow' | 'record-content' | 'runner' | 'runner-name' | 'number';
+export type CutTopic = 'admission' | 'suspension' | 'withdrawal' | 'copy' | 'record-life' | 'record-shown' | 'record-narrow' | 'record-content' | 'runner' | 'runner-name' | 'number' | 'site';
 
 /** 種類が、どの事がらか。 */
 export const TOPIC_OF: Readonly<Record<CutKind, CutTopic>> = {
@@ -59,6 +61,7 @@ export const TOPIC_OF: Readonly<Record<CutKind, CutTopic>> = {
   'runner-erase': 'runner',
   'runner-name': 'runner-name',
   'number-detach': 'number',
+  'site-stop': 'site',
 };
 
 /** 事がらの、最後の種類：入ったら、ほかの種類では、書き換わらない（消したものの番号は、もう使われない）。 */
@@ -67,7 +70,7 @@ export const LAST_KINDS = ['erase', 'record-erase', 'runner-erase'] as const sat
 /** 記録、1つ。 */
 export type Cut = {
   readonly kind: CutKind;
-  /** 相手。`suspend` は、Discord の番号。`record-…` は、公開する記録の番号。`runner-…` は、走者の番号。ほかは、アカウントの番号。 */
+  /** 相手。`suspend` は、Discord の番号。`record-…` は、公開する記録の番号。`runner-…` は、走者の番号。`site-stop` は、止めた物の名前。ほかは、アカウントの番号。 */
   readonly id: string;
   /** その操作の時刻（ミリ秒）。 */
   readonly at: number;
@@ -237,6 +240,7 @@ const NARROWED = `SELECT 'record-narrow' AS kind, id, narrowed_at AS at, NULL AS
 const RENAMED = `SELECT 'runner-name' AS kind, id, renamed_at AS at, NULL AS until FROM runners WHERE renamed_at > ?1`;
 // Discord の番号を外したか、付けた跡。付けた時刻でも、同じに効く：それより前の時点に戻したら、外す（付け直すのは、管理者）。
 const RENUMBERED = `SELECT 'number-detach' AS kind, id, renumbered_at AS at, NULL AS until FROM accounts WHERE renumbered_at > ?1`;
+const STOPPED = `SELECT 'site-stop' AS kind, name AS id, stopped_at AS at, NULL AS until FROM site_stops WHERE stopped_at > ?1`;
 
 /**
  * 共有のデータに跡があって、記録に無い（書けなかった）分を、入れ直す（時刻で動く処理が呼ぶ）。足すだけ：共有のデータに
@@ -244,6 +248,6 @@ const RENUMBERED = `SELECT 'number-detach' AS kind, id, renumbered_at AS at, NUL
  */
 export async function refillCuts(env: CutBindings | undefined, db: SharedDb, now: number): Promise<void> {
   const since = now - CUT_KEEP_MS;
-  const found = await db.batch([db.prepare(REVOKED).bind(since), db.prepare(SUSPENDED).bind(since, now), ...[WITHDRAWN, DROPPED, RETURNED, HIDDEN, NARROWED, RENAMED, RENUMBERED].map((sql) => db.prepare(sql).bind(since))]);
+  const found = await db.batch([db.prepare(REVOKED).bind(since), db.prepare(SUSPENDED).bind(since, now), ...[WITHDRAWN, DROPPED, RETURNED, HIDDEN, NARROWED, RENAMED, RENUMBERED, STOPPED].map((sql) => db.prepare(sql).bind(since))]);
   await mustNote(env, found.flatMap((rows) => rowsOf<Cut>(rows)));
 }

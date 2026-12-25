@@ -7,8 +7,8 @@
 // - 道は、どれも、最初に `entry` を通す（機能の名前・通す相手・止める切り替え・送り元の確かめ・ログインと入室の確かめ・
 //   続けて送られる要求の上限・数える）。
 //   本文のある道は、次に `body`（本文を、そのまま、利用者ごとの入れ物へ渡す道は、`rawBody`）。断りは、決まった形で返す（DK-0064）。
-import { ENTRANCE, loginReturn, REFUSALS } from '@eliterundb/api-contract';
-import { catalogKindSchema, COST_CLASSES, enemyClassSchema, type RecordListPage } from '@eliterundb/domain';
+import { ENTRANCE, loginReturn, type Notice, NOTICE_KINDS, NOTICE_LENGTH, REFUSALS, STOP_NAMES } from '@eliterundb/api-contract';
+import { catalogKindSchema, COST_CLASSES, enemyClassSchema, labelSchema, type RecordListPage } from '@eliterundb/domain';
 import { deviceNameSchema, type SyncRequest, type SyncResponse } from '@eliterundb/sync';
 import { Hono, type TypedResponse } from 'hono';
 import { z } from 'zod';
@@ -20,6 +20,7 @@ import { eraseCopyOf, holdSyncOf, keepCopyOf, listDevicesOf, lookAtCopyOf, relea
 import { listLog } from './admin/log.ts';
 import { lift, listSuspensions, signOut, suspend } from './admin/measures.ts';
 import { attachNumber, detachNumber, listDetached } from './admin/numbers.ts';
+import { resumeSite, setNotice, siteNow, stopSite } from './admin/site.ts';
 import { cancelWithdrawalOf, listWithdrawals } from './admin/withdrawals.ts';
 import { body, rawBody } from './body.ts';
 import { approvedCatalog } from './catalog/entries.ts';
@@ -27,12 +28,14 @@ import { approvedIcons, foundPicture } from './catalog/pictures.ts';
 import { type CatalogBindings, checkNow } from './catalog/watch.ts';
 import { commitOf, type CommitBindings } from './commit.ts';
 import { entry, type EntryBindings, passedEntry } from './entry.ts';
-import { haltOf, servesFrom } from './halt.ts';
+import { type Halt, haltSecretOf, servesFrom } from './halt.ts';
 import { ADMIN_CHALLENGE_MS, adminState, beginCheck, endCheck, finishCheck } from './login/admin.ts';
 import { type DiscordBindings, discordState } from './login/discord.ts';
 import { type GateBindings, gateState, opensGate } from './login/gate.ts';
+import { selfIn } from './login/self.ts';
 import { CLEARED_COOKIE, endSession, readEpoch, sessionCookie, tokenOf } from './login/session.ts';
 import { beginLogin, finishLogin } from './login/sign-in.ts';
+import { noticesOf } from './notices.ts';
 import type { BackupBindings } from './recovery/backups.ts';
 import type { CutBindings } from './recovery/cuts.ts';
 import { approveRequest } from './records/approve.ts';
@@ -53,6 +56,7 @@ import { reapplyCuts } from './recovery/reapply.ts';
 import { lookAt, prepareRollback, restoreBackup, takeNow } from './recovery/restore.ts';
 import { failure, refusal, reportFailure } from './refuse.ts';
 import { shared } from './shared/db.ts';
+import { stopsOf } from './stops.ts';
 import { count, NO_ROUTE } from './usage.ts';
 import { type UserBindings, userStore } from './user/stores.ts';
 
@@ -78,6 +82,15 @@ function loginOf(env: Bindings | undefined) {
 
 /** ログインを作る道の、本文の上限（バイト）。入るのは、入口の鍵が1つだけ。 */
 const LOGIN_BODY_BYTES = 1024;
+/**
+ * だれにでも見せる、サイトの今。止めている物は、`HALT` と、ボタンの分を、合わせたもの（`all`・`site`・`features` だけ）。知らせは、出している全部。
+ * どちらも、分からなければ、null（並べて読み、それぞれ、`STOPS_WAIT_MS` まで待つ）。
+ */
+async function siteOf(env: Bindings | undefined): Promise<{ readonly stopped: Pick<Halt, 'all' | 'site' | 'features'> | null; readonly notices: readonly Notice[] | null }> {
+  const [reading, notices] = await Promise.all([stopsOf(env), noticesOf(env)]);
+  return { stopped: 'secret' in reading ? null : { all: reading.all, site: reading.site, features: reading.features }, notices };
+}
+
 /** 入口の鍵として、受ける文字の長さの上限（鍵の書き方〔login/gate.ts〕より、長い値は、形の確かめで断る）。 */
 const KEY_TEXT = z.string().max(256);
 const KEY_BODY = z.object({ key: KEY_TEXT });
@@ -102,6 +115,11 @@ const LOOK_BODY = z.object({ against: TIME.optional() });
 const PREPARE_BODY = z.object({ to: TIME });
 const APPLY_BODY = z.object({ anyway: z.boolean().optional() });
 const RESTORE_BODY = z.object({ takenAt: TIME, anyway: z.boolean().optional() });
+/** 止める・戻す道（DK-0156）の本文。戻すほうは、表にある名前なら、どれでも（止められる名前の外も）受ける。 */
+const STOP_BODY = z.strictObject({ name: z.enum(STOP_NAMES) });
+const RESUME_BODY = z.strictObject({ name: z.string().min(1).max(64) });
+/** 知らせの本文（DK-0157）。`text`：1行の文。消すときは、null と書く（欄を省いた本文は、受けない）。 */
+const NOTICE_BODY = z.strictObject({ kind: z.enum(NOTICE_KINDS), text: labelSchema(NOTICE_LENGTH).nullable() });
 /** 相手の写しを、前の時点に戻す道（DK-0094）の本文。`to`：戻す先の時刻。`undo`：前の復元の番号（その、戻す前へ、戻る）。どちらか1つ。 */
 const COPY_RESTORE_BODY = z.union([z.strictObject({ accountId: ACCOUNT_BODY.shape.accountId, to: TIME }), z.strictObject({ accountId: ACCOUNT_BODY.shape.accountId, undo: TIME })]);
 
@@ -149,11 +167,14 @@ function jsonText<T>(text: string): Response & TypedResponse<T, 200, 'json'> {
 /** API の全部の道。 */
 export const api = new Hono<{ Bindings: Bindings }>()
   .basePath('/api')
-  // 動いていることが分かる口。秘密でも個人の情報でもない、決まった値と、載せた版の番号と、止める切り替えの今と、
+  // 動いていることが分かる口。秘密でも個人の情報でもない、決まった値と、載せた版の番号と、止めている物と、知らせと、
   // ログインの秘密の今だけを返す（載せた先が、載せた版で答えているかを、載せる道具が読む。リポジトリは公開なので、番号は秘密ではない）。
-  // 止めていても、答える（止めたまま、直した版を載せて、確かめる。切り替えの値は、載せた先の画面では見えないので、ここで見る）。
-  .get('/health', entry({ feature: 'health', who: 'anyone', open: 'always' }), (c) =>
-    c.json({ status: 'ok', commit: commitOf(c.env), halt: haltOf(c.env), login: loginOf(c.env) } as const),
+  // 止めていても・共有のデータが読めなくても、答える（止めたまま、直した版を載せて、確かめる）。
+  // - `halt`：載せた先の秘密 `HALT` だけ（値は、載せた先の画面では見えないので、効いたかを、ここで見る。ボタンの分は、入らない）。
+  // - `stopped`：`HALT` と、管理の画面のボタン（DK-0156）を合わせた、今の止め。画面は、こちらを読む。`notices`：全体への知らせ（DK-0157）。
+  //   どちらも、共有のデータから、待つ長さを決めて読む。分からなければ、null。
+  .get('/health', entry({ feature: 'health', who: 'anyone', open: 'always' }), async (c) =>
+    c.json({ status: 'ok', commit: commitOf(c.env), halt: haltSecretOf(c.env), ...(await siteOf(c.env)), login: loginOf(c.env) } as const),
   )
   // 共有のデータ（D1）が、読めて、表が、このコードの求める版まで来ていることが分かる口（DK-0068）。返すのは、表の版だけ。
   // 載せたあとの確かめ（tools/deploy/smoke.mjs）が読む。サイトを止めていても、答える（止めたまま、直した版を載せて、確かめる）。
@@ -161,10 +182,11 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .get('/health/data', entry({ feature: 'health', who: 'anyone', open: 'maintenance' }), async (c) => c.json({ status: 'ok', schema: await shared.check(c.env) } as const))
   // ログインの今（DK-0069）。ログインしていなければ、入口が `signed-out` で断る。返すのは、自分のアカウントの番号と、入室を
   // 許可されているか・利用を止められているか（DK-0074）と、退会の予約（`withdrawing`。選んだ時刻と、消す時刻。無ければ、null。
-  // DK-0082）だけ。サイトを止めていても、答える（管理者が、止めたまま入るときに、自分がだれかを、画面が知る。DK-0065）。
-  .get('/session', entry({ feature: 'session', who: 'signed-in', open: 'maintenance' }), (c) => {
+  // DK-0082）と、自分の走者の名前・管理者か（`name`・`admin`。DK-0158）だけ。サイトを止めていても、答える（管理者が、止めたまま入るときに、
+  // 自分がだれかを、画面が知る。DK-0065）。
+  .get('/session', entry({ feature: 'session', who: 'signed-in', open: 'maintenance' }), async (c) => {
     const { id, admitted, suspended, withdrawing } = c.var.account;
-    return c.json({ id, admitted, suspended, withdrawing });
+    return c.json({ id, admitted, suspended, withdrawing, ...(await selfIn(c.env, await shared.open(c.env), id)) });
   })
   // ログアウト（DK-0069）。ログインが切れていても、受ける。この端末のクッキーは、いつも消す（共有のデータから消せなかったときも。
   // そのときは、クッキーを消したうえで、落ちたときの断りを返す）。サイトを止めていても、受ける。
@@ -206,8 +228,14 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // 休んでいても・止めていても、画面は、覚えている表で動く（`later`）。
   .get('/catalog', entry({ feature: 'catalog', who: 'reader', later: true }), async (c) => c.json(await approvedCatalog(await shared.open(c.env))))
   // 別の置き場所が配るもの（画像と、地図）を、画面が、出してよいかを聞く道（DK-0106・DK-0115）。`on` は画像、`map` は地図（1回の要求で、
-  // 両方を答える）。共有のデータは、読まない。止めていても、答える（止めたことを伝えるための道）。
-  .get('/pictures', entry({ feature: 'pictures', who: 'anyone', open: 'always' }), (c) => c.json({ on: servesFrom(c.env, 'pictures'), map: servesFrom(c.env, 'map') }))
+  // 両方を答える）。止めていても、答える（止めたことを伝えるための道）。どちらかが分からなければ、落ちたときの断り（画面は、前に聞いた答えのまま）。
+  .get('/pictures', entry({ feature: 'pictures', who: 'anyone', open: 'always' }), async (c) => {
+    const reading = await stopsOf(c.env);
+    const on = servesFrom(reading, 'pictures');
+    const map = servesFrom(reading, 'map');
+    if (on === null || map === null) throw 'error' in reading ? reading.error : new Error('the stops are unknown');
+    return c.json({ on, map });
+  })
   // 置き場所に載せるものを作る道具が、承認した分の絵の名前を聞く道（DK-0105）。鍵は、要らない：答えるのは、置き場所の一覧に、そのまま
   // 出る名前だけ。画像を止めているあいだは、断る（道具は、載せ直さない）。
   .get('/pictures/icons', entry({ feature: 'pictures', who: 'anyone' }), async (c) => c.json(await approvedIcons(await shared.open(c.env))))
@@ -215,7 +243,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // 分類した結果は、だれでも読める地図のデータに出る。地図を止めているあいだは、断る（道具は、載せ直さない）。
   .get('/map/kinds', entry({ feature: 'map', who: 'anyone' }), async (c) => c.json(await approvedKinds(await shared.open(c.env))))
   // 入口の鍵を見る（DK-0070・DK-0071）。画面が、鍵を持って来た人を、Discord へ送る前に、鍵が合うかを聞く。
-  // 答えは、合うかどうかだけ（合っても・合わなくても、200）。何度、間違えても、止めない（GTM-DEC-0007）。共有のデータは、読まない。
+  // 答えは、合うかどうかだけ（合っても・合わなくても、200）。何度、間違えても、止めない（GTM-DEC-0007）。共有のデータを読むのは、入口だけ。
   // 合うと答えても、何も付かない（中を見せるかは、入口の、ログインと入室の確かめが決める）。
   .post('/login/key', entry({ feature: 'login', who: 'anyone' }), body(KEY_BODY, LOGIN_BODY_BYTES), async (c) => c.json({ opens: await opensGate(c.env, c.req.valid('json').key) }))
   // Discord でのログインを、始める（DK-0071）。画面は、返ってきたアドレス（Discord）へ、ブラウザを移す。
@@ -432,6 +460,21 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .post('/admin/runners/name', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(RENAME_BODY, RECORD_ID_BODY_BYTES), async (c) =>
     c.json(await renameRunner(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json'), Date.now())),
   )
+  // サイトと機能を、ボタンで止める・戻す（DK-0156）と、サイト全体への知らせ（DK-0157）。admin/site.ts。どれも、もうそのとおりなら、何も変えない。
+  // - 今：`halt` は、`HALT` で止めている物（ボタンでは、外せない）。`stops` は、ボタンで止めている名前と時刻。`notices` は、出している知らせ。
+  // - 止める：`name` は、`site` か、止められる機能（`STOP_NAMES`）。次に始まる要求から、効く。戻す：`resumed` は、止めてあって、戻したか。
+  // - 知らせ：種類ごとに、1つ。`text` が null なら、消す。答えは、そのあとの知らせの全部。
+  .get('/admin/site', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await siteNow(c.env, await shared.open(c.env), c.var.admin)))
+  .post('/admin/site/stop', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(STOP_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json(await stopSite(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').name, Date.now())),
+  )
+  .post('/admin/site/resume', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(RESUME_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json(await resumeSite(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').name, Date.now())),
+  )
+  .post('/admin/site/notice', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(NOTICE_BODY, ADMIN_BODY_BYTES), async (c) => {
+    const { kind, text } = c.req.valid('json');
+    return c.json(await setNotice(await shared.open(c.env), c.var.admin, kind, text, Date.now()));
+  })
   // 管理者の操作の履歴（DK-0075）。新しい順。読むだけ。
   .get('/admin/log', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listLog(await shared.open(c.env), c.var.admin)))
   // 共有のデータを、前の時点に戻す（DK-0083・DK-0084・DK-0090〜DK-0092。順は、決め事の手順。口の中身は、recovery/restore.ts と recovery/reapply.ts）。
@@ -464,7 +507,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // 相手は、本文のアカウントの番号。
   // その番号のアカウントが無ければ、入れ物を呼ばない。どれも、POST（入口が、自分の画面から送られた要求だけを通す）。
   // ほかの管理の道と同じに、サイトを止めていても、答える。そのあいだに呼んでも、入れ物は、写しを消さない（入れ物への道が、
-  // ここに渡された値で読んだ、止める切り替えを、入れ物に渡す。user/stores.ts）。
+  // 止める物を1度読んで、入れ物に渡す。user/stores.ts）。
   // - 一覧：`listing` は、その人の、つないだ端末・つないでおける数・写しを消す予約・同期を止めた時刻（アカウントが無ければ、null）。
   //   見るだけの道だが、POST にした：相手の入れ物を起こすので、入れ物が書くことがある（表を作る・目覚ましを掛け直す・
   //   期限の来た予約を片付ける）。読むだけの方法の道の例外（entry.ts）を、増やさない。操作の履歴には、入れない。
@@ -512,7 +555,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // つないだ端末の一覧に無ければ `unlinked`（DK-0077）。管理者が、その人の同期を止めていれば `sync-held`（DK-0081）。受けたら、入れ物の答え（JSON の文字）を、そのまま返す。
   // 入れ物が投げたら、ほかの道と同じに、落ちたときの断り（中身は、出さない）。サイトを止めているあいだは、受けない。
   .post('/sync', entry({ feature: 'sync', who: 'member' }), rawBody<SyncRequest>(SYNC_BODY_BYTES), async (c) => {
-    const answer = await userStore(c.env, c.var.account).sync(c.var.body);
+    const answer = await userStore(c.env, c.var.account, c.var.stops).sync(c.var.body);
     // 型は、うまくいった答えだけを、画面に見せる（断りは、どの道でも、同じ形）。
     if (!answer.ok) return refusal(answer.code) as never;
     return jsonText<SyncResponse>(answer.text);
@@ -524,19 +567,19 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // 表を作って書く（entry.ts の例外。user/schema.ts）。写しを消す予約があるあいだも、入れ物が書く（目覚ましを掛け直す。
   // 期限が来ていれば、消す。入れ物が、止める切り替えを見ていれば、消さずに、消す時刻を、後ろへずらす。entry.ts の例外。
   // user/user-store.ts）。
-  .get('/sync/devices', entry({ feature: 'sync', who: 'member' }), async (c) => c.json(await userStore(c.env, c.var.account).listDevices()))
+  .get('/sync/devices', entry({ feature: 'sync', who: 'member' }), async (c) => c.json(await userStore(c.env, c.var.account, c.var.stops).listDevices()))
   // つなぐ：本文の名前の端末を、一覧に足す。足すのは、この道だけ（ログインしただけ・同期の要求を送っただけでは、足されない）。
   // POST なので、入口が、自分の画面から送られた要求だけを通す。`linked` は、一覧にあるか（もう、あったときも、true）。
   // 一覧が、いっぱいで、足せなければ、false。写しを消す予約があって、足さなかったときは、`linked` が false で、`erasing` が true（DK-0079）。
   .post('/sync/devices/link', entry({ feature: 'sync', who: 'member' }), body(DEVICE_BODY, DEVICE_BODY_BYTES), async (c) => {
-    const outcome = await userStore(c.env, c.var.account).linkDevice(c.req.valid('json').device);
+    const outcome = await userStore(c.env, c.var.account, c.var.stops).linkDevice(c.req.valid('json').device);
     return c.json({ linked: outcome === 'linked', erasing: outcome === 'erasing' });
   })
   // 外す：本文の名前の端末を、一覧から外す（どの端末からでも、同じ人の、どの端末でも、外せる）。サーバーの写しには、触らない。
   // `unlinked` は、一覧にあって、外したか（無ければ、false）。どれかの端末の要求が続きすぎて、つなぐ道と、同期の受け口が断っている
   // あいだも、通す（`unlimited`。DK-0096。一覧の道は、読むだけの要求として、別に数える。limit.ts）。
   .post('/sync/devices/unlink', entry({ feature: 'sync', who: 'member', unlimited: true }), body(DEVICE_BODY, DEVICE_BODY_BYTES), async (c) =>
-    c.json({ unlinked: await userStore(c.env, c.var.account).unlinkDevice(c.req.valid('json').device) }),
+    c.json({ unlinked: await userStore(c.env, c.var.account, c.var.stops).unlinkDevice(c.req.valid('json').device) }),
   )
   // サーバーの写しを消す（DK-0079）。消す予約を置く道と、取り消す道。どちらも、本文は、読まない（だれの写しかは、ログインから決まる）。
   // POST なので、入口が、自分の画面から送られた要求だけを通す。予約の今は、一覧の道の答え（`erasing`）で読む。
@@ -545,8 +588,8 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // - 取り消す：`kept` は、置いてあって、取り消したか（予約が無ければ・もう消したあとなら、false）。
   //   入れ物は、本人が取り消すのに通る道（この道と、ログインし直す道・退会の予約を取り消す道）の、どれかが、止める切り替えで
   //   止まっているあいだは、消さない。この道の名乗りを変えたら、user/stores.ts の `ERASING_AS` も、同じにする。
-  .post('/sync/copy/erase', entry({ feature: 'sync', who: 'member', unlimited: true }), async (c) => c.json({ erasing: await userStore(c.env, c.var.account).eraseCopy() }))
-  .post('/sync/copy/keep', entry({ feature: 'sync', who: 'member', unlimited: true }), async (c) => c.json({ kept: await userStore(c.env, c.var.account).keepCopy() }))
+  .post('/sync/copy/erase', entry({ feature: 'sync', who: 'member', unlimited: true }), async (c) => c.json({ erasing: await userStore(c.env, c.var.account, c.var.stops).eraseCopy() }))
+  .post('/sync/copy/keep', entry({ feature: 'sync', who: 'member', unlimited: true }), async (c) => c.json({ kept: await userStore(c.env, c.var.account, c.var.stops).keepCopy() }))
   // 公開する記録の、本人の道（DK-0126。records/ の下）。だれの記録・申請かは、ログインからだけ決まる（ほかの人の番号は、無いのと同じ答え）。
   // 受けなかった訳は、断りでなく、答えの `refused` で返す（訳の一覧は、records/rules.ts の `Refused`）。
   // - 出す側（機能は `records`。関所の中に入った人）：走者の名前を決める・申請する・出し直す・直す申請・承認なしで4項目を足す。

@@ -7,10 +7,11 @@
 // - 写しから戻す（`restoreBackup`）：支度・戻す・当て直しを、1回で行う。
 // - 今すぐ写しを取る（`takeNow`）：いつでも。
 // 支度・当て直す・写しから戻すのは、サイトを止めているあいだだけ（`HALT` に `site`）。止めていなければ、何も変えずに、null。
-import { type HaltBindings, haltOf } from '../halt.ts';
+import { type HaltBindings, haltSecretOf, siteHalting } from '../halt.ts';
 import type { Admin } from '../login/admin.ts';
 import { reportFailure } from '../refuse.ts';
 import { shared, type SharedBindings, type SharedDb } from '../shared/db.ts';
+import { stopsOf } from '../stops.ts';
 import { type Backup, BACKUP_USABLE_MS, type BackupBindings, type BackupList, type Compared, compareShared, listBackups, type Restored, restoreShared, type Taken, takeBackup, within } from './backups.ts';
 import { ASK_WAIT_MS, type CutBindings, listCuts, refillCuts, type Restore, type Seen, seenOf } from './cuts.ts';
 import { beat, isDiscarded, readPulse, type Standing, standingOf } from './pulse.ts';
@@ -20,7 +21,7 @@ type RestoreBindings = SharedBindings & CutBindings & BackupBindings & HaltBindi
 
 /** 今の様子。 */
 export type Look = {
-  /** サイトを止めているか（`all`・`site`・読めない値）。 */
+  /** `HALT` で、サイトを止めているか（`all`・`site`・読めない値）。ボタンの分は、入らない（下の3つの口は、`HALT` で止めているあいだだけ動く）。 */
   readonly halted: boolean;
   /** 共有のデータが、前の時点に戻っていて、まだ当て直していないか（`back`）・中身を失っているか（`lost`）・どちらでもないか（`level`）。 */
   readonly standing: Standing;
@@ -47,7 +48,7 @@ export async function lookAt(env: RestoreBindings | undefined, by: Admin, agains
   const standing = standingOf(seen, pulse);
   const range = against === undefined ? rangeOf(standing, pulse?.at ?? null, seen.restores, now) : { takenAt: against };
   const [list, compared] = await Promise.all([listBackups(env, by, now), compareShared(env, by, range, now)]);
-  const halt = haltOf(env);
+  const halt = haltSecretOf(env);
   return {
     halted: halt.all || halt.site,
     standing,
@@ -82,7 +83,7 @@ async function readyFor(env: RestoreBindings | undefined, db: SharedDb, by: Admi
 
 /** 巻き戻す前の、支度。`to` は、戻す先の時刻。 */
 export async function prepareRollback(env: RestoreBindings | undefined, by: Admin, to: number, now: number): Promise<Prepared | PrepareRefused | null> {
-  if (!haltOf(env).site) return null;
+  if (!haltSecretOf(env).site) return null;
   if (to >= now || to <= now - BACKUP_USABLE_MS) return { refused: 'time' };
   await shared.check(env);
   const db = await shared.open(env);
@@ -105,7 +106,7 @@ export type RestoredShared = Extract<Restored, { restored: unknown }>['restored'
  * 共有のデータが、もう戻っている・中身を失っているときは、支度をしない（今の姿は、戻す前の姿でない）。
  */
 export async function restoreBackup(env: RestoreBindings | undefined, by: Admin, { takenAt, anyway }: { readonly takenAt: number; readonly anyway: boolean }, now: number): Promise<RestoredShared | RestoreRefused | null> {
-  if (!haltOf(env).site) return null;
+  if (!haltSecretOf(env).site) return null;
   await shared.check(env);
   const db = await shared.open(env);
   const standing = await within(beat(env, db, now, false), ASK_WAIT_MS);
@@ -124,11 +125,14 @@ export async function restoreBackup(env: RestoreBindings | undefined, by: Admin,
   return { ...done.restored, prepared };
 }
 
-/** 今すぐ、写しを取る。サイトを止めていなければ、前の復元を、開けたものとして覚える（その前の期間へは、もう戻さない）。 */
+/**
+ * 今すぐ、写しを取る。サイトを止めていなければ、前の復元を、開けたものとして覚える（その前の期間へは、もう戻さない）。ボタンで止めているときと、
+ * 止めているかが分からないときは、覚えない。
+ */
 export async function takeNow(env: RestoreBindings | undefined, by: Admin, now: number): Promise<Taken> {
   await shared.check(env);
-  const halt = haltOf(env);
-  await within(beat(env, await shared.open(env), now, !(halt.all || halt.site)), ASK_WAIT_MS);
+  const open = siteHalting(await stopsOf(env)) === 'running';
+  await within(beat(env, await shared.open(env), now, open), ASK_WAIT_MS);
   // 前の時点に戻ったまま・中身を失っているときは、入れ物が、断る。
   return takeBackup(env, by, now);
 }

@@ -5,7 +5,12 @@ import { SiteStatus, stopped } from './status.ts';
 type Answer = { status: number; body?: unknown; retryAfter?: number } | null;
 const SOMEONE = (id = 'a1'): Answer => ({ status: 200, body: { id, admitted: true, suspended: false, withdrawing: null } });
 const NOBODY: Answer = { status: 401, body: { error: 'signed-out' } };
-const healthy = (halt = {}): Answer => ({ status: 200, body: { status: 'ok', commit: null, login: true, halt: { all: false, site: false, later: false, features: [], readable: true, ...halt } } });
+const HALT = { all: false, site: false, later: false, features: [], readable: true };
+/** `rest` は、答えの、ほかの欄（`stopped`・`notices`）。無ければ、`stopped` は、`halt` と同じ。 */
+const healthy = (halt: object = {}, rest: object = {}): Answer => {
+  const { all, site, features } = { ...HALT, ...halt };
+  return { status: 200, body: { status: 'ok', commit: null, login: true, halt: { ...HALT, ...halt }, stopped: { all, site, features }, notices: [], ...rest } };
+};
 const MINUTE = 60_000;
 
 beforeEach(() => void vi.useFakeTimers({ now: 1_000_000_000 }));
@@ -127,6 +132,61 @@ describe('止めているか・混んでいるか', () => {
     answers.health = null;
     await status.askHealth();
     expect(status.shown().halted).toBe('all'); // 届かなかっただけで、戻ったことにしない
+  });
+
+  test('ボタンで止めた分（stopped）を読む。HALT の分だけでは、決めない', async () => {
+    const { status, answers } = setUp({ health: healthy({}, { stopped: { all: false, site: true, features: ['records'] } }) });
+    await status.askHealth();
+    expect(status.shown()).toMatchObject({ halted: 'site', features: ['records'] });
+    answers.health = healthy({ features: ['sync'] }, { stopped: { all: false, site: false, features: ['sync', 'records'] } });
+    await status.askHealth();
+    expect(status.shown()).toMatchObject({ halted: null, features: ['sync', 'records'] });
+    answers.health = healthy();
+    await status.askHealth();
+    expect(status.shown()).toMatchObject({ halted: null, features: [] });
+  });
+
+  test.each([['読めなかった', null], ['欄が無い（前の版のサーバー）', undefined]])('stopped が分からないとき（%s）：前の答えに、HALT の分を足す。戻ったことにはしない。5分ごとに聞き直す', async (_, none) => {
+    const unsure = (halt = {}) => healthy(halt, { stopped: none, notices: none });
+    const { status, answers, count } = setUp({ health: unsure() });
+    await status.askHealth();
+    expect(status.shown()).toMatchObject({ halted: null, features: [], notices: [] });
+    answers.health = unsure({ site: true, features: ['sync'] });
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(count('health')).toBe(2);
+    expect(status.shown()).toMatchObject({ halted: 'site', features: ['sync'] });
+    const notices = [{ kind: 'accident', text: '直しています', at: 1 }];
+    answers.health = healthy({}, { stopped: { all: false, site: true, features: ['records'] }, notices });
+    await status.askHealth();
+    answers.health = unsure({ features: ['sync'] });
+    await status.askHealth();
+    expect(status.shown()).toMatchObject({ halted: 'site', features: ['sync', 'records'], notices });
+    answers.health = unsure({ all: true });
+    await status.askHealth();
+    expect(status.shown().halted).toBe('all');
+    answers.health = healthy();
+    await status.askHealth();
+    expect(status.shown()).toMatchObject({ halted: null, features: [], notices: [] });
+    const asked = count('health');
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+    expect(count('health')).toBe(asked);
+  });
+
+  test('知らせ：答えのとおりに。同じなら、描き直させない', async () => {
+    const notices = [{ kind: 'accident', text: '直しています', at: 1 }, { kind: 'closing', text: '終わります', at: 2 }];
+    const { status, answers } = setUp({ health: healthy({}, { notices }) });
+    expect(status.shown().notices).toEqual([]);
+    await status.askHealth();
+    const before = status.shown();
+    expect(before.notices).toEqual(notices);
+    await status.askHealth();
+    expect(status.shown()).toBe(before);
+    answers.health = null;
+    await status.askHealth();
+    expect(status.shown().notices).toEqual(notices);
+    answers.health = healthy();
+    await status.askHealth();
+    expect(status.shown().notices).toEqual([]);
   });
 
   test('止めているあいだは、5分ごとに聞き、戻ったら、やめる', async () => {
