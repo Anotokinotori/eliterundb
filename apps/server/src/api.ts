@@ -39,7 +39,7 @@ import { noticesOf } from './notices.ts';
 import type { BackupBindings } from './recovery/backups.ts';
 import type { CutBindings } from './recovery/cuts.ts';
 import { approveRequest } from './records/approve.ts';
-import { ADD_BODY, DAILY_BODY, DECLINE_BODY, FIX_BODY, ID_BODY, NAME_BODY, NARROW_BODY, PLACE_BODY, RECORD_BODY_BYTES, RECORD_ID_BODY_BYTES, RENAME_BODY, RESEND_BODY, REWRITE_BODY, RUNNER_BODY, RUNNER_QUERY, SEEN_BODY, SEND_BODY, SHOWN_QUERY, SRC_LOOK_BODY, SRC_PLACE_BODY, SRC_TAKE_BODY, WAITING_QUERY } from './records/bodies.ts';
+import { ADD_BODY, DAILY_BODY, DECLINE_BODY, FIX_BODY, ID_BODY, LINK_BODY, NAME_BODY, NARROW_BODY, PART_BODY, PLACE_BODY, RECORD_BODY_BYTES, RECORD_ID_BODY_BYTES, RENAME_BODY, RESEND_BODY, REWRITE_BODY, RUNNER_BODY, RUNNER_QUERY, SEEN_BODY, SEND_BODY, SHOWN_QUERY, SRC_LOOK_BODY, SRC_PLACE_BODY, SRC_RUNNERS_QUERY, SRC_TAKE_BODY, WAITING_QUERY } from './records/bodies.ts';
 import { dailyLimit, setDailyLimit } from './records/daily.ts';
 import { amendRequest, declineRequest, eraseRecord, fixRecord, hideRecord, showRecord } from './records/moderate.ts';
 import { nameRunner } from './records/names.ts';
@@ -52,6 +52,7 @@ import { hideRecordsOf, listHiddenRunners, listRecordsOf, renameRunner } from '.
 import { type RecordDetail, shownRecord } from './records/shown.ts';
 import { listShown } from './records/shown-list.ts';
 import { showing } from './records/showing.ts';
+import { linkRunner, listSrcRunners, partRunner } from './records/src-link.ts';
 import { lookAtNext, lookAtRun, placeRun, takeNext } from './records/src-place.ts';
 import { reapplyCuts } from './recovery/reapply.ts';
 import { lookAt, prepareRollback, restoreBackup, takeNow } from './recovery/restore.ts';
@@ -440,6 +441,21 @@ export const api = new Hono<{ Bindings: Bindings }>()
   )
   .post('/admin/src/place', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(SRC_PLACE_BODY, RECORD_ID_BODY_BYTES), async (c) =>
     c.json(await placeRun(c.env, await shared.open(c.env), c.var.admin, outside, c.req.valid('json'), Date.now())),
+  )
+  // speedrun.com の走者を、本人のアカウントに結び付ける・外す（DK-0164。records/src-link.ts）。受けなかった訳は、答えの `refused`。
+  // - 一覧：speedrun.com の走者と、結び付いた先（`account` を渡せば、そのアカウントに結び付いた分だけ）。続きは、答えの `next` を、`after` に。
+  // - 結び付ける：相手は、アカウントの番号か、Discord の番号（アカウントが無ければ、席を作る）。本人に確かめたとき（`confirmed`）だけ。
+  // - 外す：`accountId` は、画面で見た、結び付いている先（違えば、何も変えない）。
+  .get('/admin/src/runners', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => {
+    const query = SRC_RUNNERS_QUERY.safeParse(c.req.query());
+    if (!query.success) return refusal('bad-request') as never;
+    return c.json(await listSrcRunners(c.env, await shared.open(c.env), c.var.admin, { accountId: query.data.account ?? null, after: query.data.after ?? null }));
+  })
+  .post('/admin/src/runners/link', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(LINK_BODY, RECORD_ID_BODY_BYTES), async (c) =>
+    c.json(await linkRunner(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json'), Date.now())),
+  )
+  .post('/admin/src/runners/part', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(PART_BODY, RECORD_ID_BODY_BYTES), async (c) =>
+    c.json(await partRunner(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json'), Date.now())),
   )
   // 席（記録を置くために作った、本人が、まだログインしていないアカウント。DK-0153）：一覧・消す（記録も申請も無いものだけ）。
   .get('/admin/seats', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listSeats(await shared.open(c.env), c.var.admin)))

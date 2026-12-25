@@ -98,9 +98,14 @@ const SETTLE = `UPDATE accounts SET reserved_at = NULL, admitted_at = ?3 WHERE d
 const REAPPLY = `INSERT INTO applications (account_id, discord_name, applied_at) SELECT a.id, ?1, ?2 FROM accounts AS a WHERE a.id = ?3 AND a.discord_id = ?4 AND a.admitted_at IS NULL AND ${notSuspended('a.discord_id', '?2')} ON CONFLICT (account_id) DO NOTHING`;
 
 // 席を作る。控え（`invitations`）にある番号で、止められていず、アカウントの行が無いときだけ。
-const RESERVE = `INSERT INTO accounts (id, discord_id, created_at, admitted_at, reserved_at) SELECT ?1, ?2, ?3, NULL, ?3 WHERE EXISTS (SELECT 1 FROM invitations AS i WHERE i.discord_id = ?2) AND ${notSuspended('?2', '?3')} ON CONFLICT (discord_id) DO NOTHING`;
-/** 席を作る文（records/place.ts が、記録を置くのと、同じ取引で送る）。 */
-export const reserving = (db: SharedDb, discordId: string, now: number): SharedStatement => db.prepare(RESERVE).bind(crypto.randomUUID(), discordId, now);
+const reserve = (only: string): string =>
+  `INSERT INTO accounts (id, discord_id, created_at, admitted_at, reserved_at) SELECT ?1, ?2, ?3, NULL, ?3 WHERE EXISTS (SELECT 1 FROM invitations AS i WHERE i.discord_id = ?2) AND ${notSuspended('?2', '?3')} AND ${only} ON CONFLICT (discord_id) DO NOTHING`;
+/**
+ * 席を作る文（records/place.ts と records/src-link.ts が、記録を置く・走者を結び付けるのと、同じ取引で送る）。`only` は、ほかの条件（SQL の式。
+ * 値の場所は、`?4` から）と、その値。
+ */
+export const reserving = (db: SharedDb, discordId: string, now: number, only: { readonly sql: string; readonly values: readonly unknown[] } = { sql: 'TRUE', values: [] }): SharedStatement =>
+  db.prepare(reserve(only.sql)).bind(crypto.randomUUID(), discordId, now, ...only.values);
 
 /** その Discord の番号の、アカウントの番号。無いか、席だけなら、null。 */
 export async function accountOf(db: SharedDb, discordId: string): Promise<string | null> {

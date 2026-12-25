@@ -45,13 +45,15 @@ function settled(taken: Readonly<Record<string, readonly string[]>>, log = true)
   const rows = (name: string) => (taken[name] ?? []).map((row) => JSON.parse(row) as Row);
   const next = Math.max(0, ...rows('admin_log').map((row) => Number(row['id']))) + 1;
   const restored = { id: next, at: AT, actor: 'acc-admin', action: 'recovery-restore', account_id: null, discord_id: null, ends_at: null, subject: null };
+  // 版 18 が、読んで載せた記録の、載せたときの走者を、出した人（席 0）から埋める。
+  const placedAs = (row: Row): Row => ('placed_as' in row || (row['source'] ?? null) === null ? row : { ...row, placed_as: rows('record_runners').find((one) => one['record_id'] === row['id'] && one['seat'] === 0)?.['runner_id'] ?? null });
   const changed: Record<string, Row[]> = {
     accounts: rows('accounts').map((row) => grown(grown(row, 'reserved_at'), 'renumbered_at')),
     record_requests: [],
     withdrawals: rows('withdrawals').map((row) => (row['erasing_at'] === null ? { ...row, due_at: Math.max(Number(row['due_at']), AT + WITHDRAW_WAIT_MS) } : row)),
     admin_log: [...rows('admin_log').map((row) => grown(row, 'subject')), ...(log ? [restored] : [])],
-    records: rows('records').map((row) => ['returned_at', 'shown_at', 'source'].reduce(grown, row)),
-    runners: rows('runners').map((row) => ['sent_on', 'renamed_at', 'named_on', 'named'].reduce(grown, row)),
+    records: rows('records').map(placedAs).map((row) => ['returned_at', 'shown_at', 'source', 'placed_as'].reduce(grown, row)),
+    runners: rows('runners').map((row) => ['sent_on', 'renamed_at', 'named_on', 'named', 'linked_to', 'linked_at'].reduce(grown, row)),
   };
   return { ...Object.fromEntries(Object.entries(taken).map(([name, all]) => [name, [...all]])), ...Object.fromEntries(Object.entries(changed).map(([name, all]) => [name, all.map((row) => JSON.stringify(row)).sort()])) };
 }
@@ -126,12 +128,12 @@ const FULL: Readonly<Record<string, readonly Row[]>> = {
     { id: 2, decided_at: 2, kinds: '{"493":{"name":"名前","class":null,"proposed":"normal"}}' },
   ],
   runners: [
-    { id: 'r1', account_id: 'a1', ja: '名前', romaji: 'Name', made_at: 1, added_on: '2026-12-24', added: 3, sent_on: '2026-12-25', renamed_at: 4, named_on: '2026-12-26', named: 2 },
-    { id: 'r2', account_id: null, ja: 'x', romaji: 'x', made_at: 1, added_on: null, added: 0, sent_on: null, renamed_at: null, named_on: null, named: null },
+    { id: 'r1', account_id: 'a1', ja: '名前', romaji: 'Name', made_at: 1, added_on: '2026-12-24', added: 3, sent_on: '2026-12-25', renamed_at: 4, named_on: '2026-12-26', named: 2, linked_to: null, linked_at: null },
+    { id: 'r2', account_id: null, ja: 'x', romaji: 'x', made_at: 1, added_on: null, added: 0, sent_on: null, renamed_at: null, named_on: null, named: null, linked_to: 'a1', linked_at: 5 },
   ],
   records: [
-    { id: 'c1', core: '{"a":"\\n"}', extras: '{}', description: 'a\nb', link: 'https://example.com', board: 'solo', total_ms: 1, video: 'v', route_version: 'rv', hidden_at: 1, dropped_at: 2, due_at: 3, erasing_at: 4, narrowed_at: 5, revision: 6, published_at: 7, changed_at: 8, returned_at: 9, shown_at: 10, source: '{"site":"src"}' },
-    { id: 'c2', core: '{}', extras: '{}', description: null, link: null, board: null, total_ms: 1, video: null, route_version: null, hidden_at: null, dropped_at: null, due_at: null, erasing_at: null, narrowed_at: null, revision: 1, published_at: 7, changed_at: 8, returned_at: null, shown_at: null, source: null },
+    { id: 'c1', core: '{"a":"\\n"}', extras: '{}', description: 'a\nb', link: 'https://example.com', board: 'solo', total_ms: 1, video: 'v', route_version: 'rv', hidden_at: 1, dropped_at: 2, due_at: 3, erasing_at: 4, narrowed_at: 5, revision: 6, published_at: 7, changed_at: 8, returned_at: 9, shown_at: 10, source: '{"site":"src"}', placed_as: 'r1' },
+    { id: 'c2', core: '{}', extras: '{}', description: null, link: null, board: null, total_ms: 1, video: null, route_version: null, hidden_at: null, dropped_at: null, due_at: null, erasing_at: null, narrowed_at: null, revision: 1, published_at: 7, changed_at: 8, returned_at: null, shown_at: null, source: null, placed_as: null },
   ],
   daily_limit: [{ one: 1, since: 5 }],
   record_runners: [{ record_id: 'c1', seat: 0, runner_id: 'r1' }, { record_id: 'c2', seat: 0, runner_id: 'r2' }],

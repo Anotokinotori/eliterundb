@@ -85,7 +85,7 @@ describe('引き金', () => {
       [`INSERT INTO catalog_entries (kind, key) VALUES ('character', '1')`],
       [`UPDATE catalog_entries SET declined_at = 1`],
       [`DELETE FROM catalog_entries`],
-      [`INSERT INTO records SELECT 'copy', core, extras, description, link, board, total_ms, video, route_version, hidden_at, dropped_at, due_at, erasing_at, narrowed_at, revision, published_at, changed_at, returned_at, shown_at, source FROM records`],
+      [`INSERT INTO records SELECT 'copy', core, extras, description, link, board, total_ms, video, route_version, hidden_at, dropped_at, due_at, erasing_at, narrowed_at, revision, published_at, changed_at, returned_at, shown_at, source, placed_as FROM records`],
       [`UPDATE records SET hidden_at = 1 WHERE id = 'copy'`],
       [`DELETE FROM records WHERE id = 'copy'`],
     ];

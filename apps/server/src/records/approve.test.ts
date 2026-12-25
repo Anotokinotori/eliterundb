@@ -38,7 +38,7 @@ test('新しい記録：申請の中身の列が、そのまま写り、出し�
   const asked = await db.prepare(`SELECT ${columns} FROM record_requests`).first();
   expect(await approve(db, id, 1, NOW + 3)).toBe(true);
   expect(await db.prepare(`SELECT ${columns} FROM records`).first()).toStrictEqual(asked);
-  expect(await readOwn(db, me, id)).toStrictEqual({ record: { id, revision: 1, publishedAt: NOW + 3, changedAt: NOW + 3, hidden: false, dropped: null, content: what.content }, request: null });
+  expect(await readOwn(db, me, id)).toStrictEqual({ source: null, record: { id, revision: 1, publishedAt: NOW + 3, changedAt: NOW + 3, hidden: false, dropped: null, content: what.content }, request: null });
   expect((await db.prepare(`SELECT s.record_id, s.seat, n.account_id FROM record_runners AS s JOIN runners AS n ON n.id = s.runner_id`).all()).results).toStrictEqual([{ record_id: id, seat: 0, account_id: 'acc-1' }]);
   expect((await db.prepare(`SELECT i.id, n.account_id FROM public_route_ids AS i JOIN runners AS n ON n.id = i.runner_id ORDER BY i.id`).all()).results).toStrictEqual([
     { id: route.route.id, account_id: 'acc-1' },

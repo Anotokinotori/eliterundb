@@ -49,8 +49,10 @@ const AFTER = z
   .optional();
 export const WAITING_QUERY = z.strictObject({ after: AFTER });
 
+const DISCORD = z.string().regex(/^\d{15,20}$/);
+const ACCOUNT = z.string().min(1).max(64);
 /** 記録を、代わりに置く。`name` は、走者の名前が、まだ無いときに使う（渡さないときは、null と書く）。中身に、ルートは、付けられない。 */
-export const PLACE_BODY = z.strictObject({ discordId: z.string().regex(/^\d{15,20}$/), name: runnerNameSchema.nullable(), content: recordContentSchema.refine(({ route }) => route === null) });
+export const PLACE_BODY = z.strictObject({ discordId: DISCORD, name: runnerNameSchema.nullable(), content: recordContentSchema.refine(({ route }) => route === null) });
 
 export const RUNNER_BODY = z.strictObject({ id: runnerIdSchema });
 export const RUNNER_QUERY = z.strictObject({ id: runnerIdSchema, state: z.enum(RECORD_STATES), after: AFTER });
@@ -60,6 +62,16 @@ export const RENAME_BODY = z.strictObject({ id: runnerIdSchema, seen: z.strictOb
 export const DAILY_BODY = z.strictObject({ on: z.boolean() });
 /** だれにでも見せる一覧の、続きの値（形は、records/shown-mark.ts の `placeOf` が見る）。 */
 export const SHOWN_QUERY = z.strictObject({ after: z.string().max(64).optional() });
+
+/**
+ * speedrun.com の走者（`id`）を、アカウントに結び付ける。相手は、アカウントの番号か、Discord の番号。`name` は、その人の走者の名前が、まだ無いときに使う
+ * （渡さないときは、null と書く）。`confirmed` は、管理者が、本人に確かめたと答えたこと。
+ */
+export const LINK_BODY = z.strictObject({ id: runnerIdSchema, to: z.union([z.strictObject({ accountId: ACCOUNT }), z.strictObject({ discordId: DISCORD })]), name: runnerNameSchema.nullable(), confirmed: z.literal(true) });
+/** 外す。`accountId` は、見た、結び付いている先。 */
+export const PART_BODY = z.strictObject({ id: runnerIdSchema, accountId: ACCOUNT });
+/** 走者の一覧。`account` は、そのアカウントに結び付いた分だけ。`after` は、前の答えの `next`。 */
+export const SRC_RUNNERS_QUERY = z.strictObject({ account: ACCOUNT.optional(), after: runnerIdSchema.optional() });
 
 /** speedrun.com の走りを見たときの印（records/src-place.ts の `stamp`）。 */
 const SRC_STAMP = z.string().regex(/^[0-9a-f]{32}$/);

@@ -53,7 +53,7 @@ describe('申請する', () => {
     const what = contentLike({ route: routeLike() });
     const id = await sent(db, me, what);
     expect(id).toMatch(/^[0-9a-hjkmnp-tv-z]{12}$/);
-    expect(await readOwn(db, me, id)).toStrictEqual({ record: null, request: { id, fixes: false, revision: 1, askedAt: NOW, declined: null, ...what } });
+    expect(await readOwn(db, me, id)).toStrictEqual({ source: null, record: null, request: { id, fixes: false, revision: 1, askedAt: NOW, declined: null, ...what } });
     expect(await readOwn(db, other, id)).toBeNull();
   });
 
@@ -172,7 +172,7 @@ describe('出し直す', () => {
     expect((await readOwn(db, me, id))?.request?.declined).toStrictEqual({ at: NOW, for: 'video' });
     const next = bareLike({ gameVersion: '9.9' });
     expect(await resend(db, me, { id, revision: 1 }, next, NOW + 9)).toStrictEqual({ sent: { id, revision: 2 } });
-    expect(await readOwn(db, me, id)).toStrictEqual({ record: null, request: { id, fixes: false, revision: 2, askedAt: NOW + 9, declined: null, ...next } });
+    expect(await readOwn(db, me, id)).toStrictEqual({ source: null, record: null, request: { id, fixes: false, revision: 2, askedAt: NOW + 9, declined: null, ...next } });
     expect(await db.prepare(`SELECT declined_at, declined_for FROM record_requests`).first()).toStrictEqual({ declined_at: null, declined_for: null });
   });
 
@@ -221,7 +221,7 @@ describe('直す申請', () => {
     const one = await readOwn(db, me, id);
     expect([one?.record?.content.gameVersion, one?.request?.content.gameVersion, one?.request?.fixes]).toStrictEqual(['6.2', '9.9', true]);
     expect(await approve(db, id, NOW, NOW + 7)).toBe(true);
-    expect(await readOwn(db, me, id)).toStrictEqual({ record: { id, revision: 2, publishedAt: NOW, changedAt: NOW + 7, hidden: false, dropped: null, content: next.content }, request: null });
+    expect(await readOwn(db, me, id)).toStrictEqual({ source: null, record: { id, revision: 2, publishedAt: NOW, changedAt: NOW + 7, hidden: false, dropped: null, content: next.content }, request: null });
   });
 
   test('ほかの人の記録・無い番号は gone。見た `revision` と違う・取り下げてあるは changed。待っているものがあれば twice（同じ `key` なら、同じ申請）', async () => {

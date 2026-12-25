@@ -15,10 +15,10 @@ const HOUR = 3_600_000;
 const when = (time) => new Date(time).toLocaleString('ja-JP');
 const DISCORD_URL = 'https://discord.com/oauth2/authorize?state=abc';
 const NONE = { gone: [], goneTotal: 0, back: [], backTotal: 0 };
-const SAME = { takenAt: T, accounts: NONE, members: NONE, applications: NONE, invitations: NONE, suspensions: NONE, withdrawals: NONE, records: NONE, hidden: NONE, numbers: { changed: [], total: 0 }, logGone: 0 };
+const SAME = { takenAt: T, accounts: NONE, members: NONE, applications: NONE, invitations: NONE, suspensions: NONE, withdrawals: NONE, records: NONE, hidden: NONE, links: NONE, numbers: { changed: [], total: 0 }, logGone: 0 };
 const backup = (takenAt, rest = {}) => ({ takenAt, version: 6, byHand: false, tables: [{ name: 'accounts', rows: 3 }, { name: 'schema_versions', rows: 6 }], whole: true, usable: true, discarded: false, ...rest });
 const LOOK = { halted: true, standing: 'level', pulseAt: T, restores: [], backups: [backup(T + HOUR), backup(T)], late: false, tables: [{ name: 'accounts', rows: 4 }, { name: 'admin_log', rows: 2 }, { name: 'later_table', rows: 9 }], differences: null };
-const CHANGED = { revoke: 1, suspend: 2, withdraw: 3, stay: 4, erase: 5, 'copy-erase': 0, 'record-drop': 6, 'record-return': 7, 'record-erase': 8, 'record-hide': 9, 'record-narrow': 10, 'record-fix': 11, 'runner-erase': 12, 'runner-name': 13, 'number-detach': 14 };
+const CHANGED = { revoke: 1, suspend: 2, withdraw: 3, stay: 4, erase: 5, 'copy-erase': 0, 'record-drop': 6, 'record-return': 7, 'record-erase': 8, 'record-hide': 9, 'record-narrow': 10, 'record-fix': 11, 'runner-erase': 12, 'runner-name': 13, 'number-detach': 14, 'runner-link': 15, 'runner-part': 16 };
 const DETACHED = 'GET /api/admin/numbers/detached';
 const off = (accountId, runner = null) => ({ accountId, runner, detachedAt: T, withdrawing: null });
 const settle = async () => {
@@ -140,9 +140,14 @@ test('見る：止めているか・戻ったままか・これまでの復元�
 });
 
 test('見る：戻ったまま・中身が無い・写しが無い・遅れているときは、目立つ形（error）で出す。違いは、数と、相手の番号', async () => {
-  const back = await run({ typed: ['1'], answers: { look: [{ ...LOOK, halted: false, standing: 'back', late: true, differences: { ...SAME, members: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77' }], goneTotal: 2 }, invitations: { ...NONE, back: [{ accountId: null, discordId: '88' }], backTotal: 1 }, records: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77', recordId: 'rec-1' }, { accountId: null, discordId: null, recordId: 'rec-2', run: 'run-2' }], goneTotal: 2 }, hidden: { ...NONE, back: [{ accountId: null, discordId: null, recordId: 'rec-2' }], backTotal: 1 }, numbers: { changed: [{ accountId: 'acc-7', before: '77', now: null }, { accountId: 'acc-6', before: null, now: '66' }], total: 3 }, logGone: 3 } }] } });
+  const back = await run({ typed: ['1'], answers: { look: [{ ...LOOK, halted: false, standing: 'back', late: true, differences: { ...SAME, members: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77' }], goneTotal: 2 }, invitations: { ...NONE, back: [{ accountId: null, discordId: '88' }], backTotal: 1 }, records: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77', recordId: 'rec-1' }, { accountId: null, discordId: null, recordId: 'rec-2', run: 'run-2' }], goneTotal: 2 }, hidden: { ...NONE, back: [{ accountId: null, discordId: null, recordId: 'rec-2' }], backTotal: 1 }, links: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77', runnerId: 'run-p' }], goneTotal: 1 }, numbers: { changed: [{ accountId: 'acc-7', before: '77', now: null }, { accountId: 'acc-6', before: null, now: '66' }], total: 3 }, logGone: 3 } }] } });
   assert.deepEqual(back.seen.errors, [`共有のデータ：前の時点（${when(T)} から1時間のあいだの、どこか）に、戻ったままです。まだ、当て直していません。`, '写し：1週間より前のものしか、ありません（取れていません）。']);
-  for (const line of ['サイト：HALT では、止めていません', '- 入室の許可：無くなった 2［acc-7 / Discord 77、ほか］・戻ってきた 0', '- 通す人の控え：無くなった 0・戻ってきた 1［— / Discord 88］', '- 公開の記録：無くなった 2［記録 rec-1：acc-7 / Discord 77、記録 rec-2（speedrun.com の run-2）：— / Discord —］・戻ってきた 0', '- 隠してある、公開の記録：前は隠れていて、今は見える 0・前は見えていて、今は隠れている 1［記録 rec-2：— / Discord —］', '- Discord の番号：変わったアカウント 3［acc-7：前 77・今 —（外れている）、acc-6：前 —（外れていた）・今 66、ほか］', '- 操作の履歴：無くなった行 3']) assert.ok(back.seen.lines.includes(line), line);
+  for (const line of ['サイト：HALT では、止めていません', '- 入室の許可：無くなった 2［acc-7 / Discord 77、ほか］・戻ってきた 0', '- 通す人の控え：無くなった 0・戻ってきた 1［— / Discord 88］', '- 公開の記録：無くなった 2［記録 rec-1：acc-7 / Discord 77、記録 rec-2（speedrun.com の run-2）：— / Discord —］・戻ってきた 0', '- 隠してある、公開の記録：前は隠れていて、今は見える 0・前は見えていて、今は隠れている 1［記録 rec-2：— / Discord —］', '- speedrun.com の走者の結び付き：無くなった 1［走者 run-p：acc-7 / Discord 77］・戻ってきた 0', '- Discord の番号：変わったアカウント 3［acc-7：前 77・今 —（外れている）、acc-6：前 —（外れていた）・今 66、ほか］', '- 操作の履歴：無くなった行 3']) assert.ok(back.seen.lines.includes(line), line);
+  // 前の版のサーバーの答え（結び付きの違いが、無い）でも、ほかは、そのまま出る。
+  const { links: _links, ...before } = SAME;
+  const older = await run({ typed: ['1'], answers: { look: [{ ...LOOK, standing: 'back', differences: before }] } });
+  assert.ok(older.seen.lines.includes('- 操作の履歴：無くなった行 0'));
+  assert.ok(!older.seen.lines.some((line) => line.includes('結び付き')));
   // 進んでいない印は、出さない（動いているように、見せない）。
   assert.ok(!back.seen.lines.some((line) => line.startsWith('共有のデータの印')));
   const lost = await run({ typed: ['1'], answers: { look: [{ ...LOOK, standing: 'lost', pulseAt: null, backups: [] }] } });
@@ -188,7 +193,7 @@ test('当て直す：聞いてから送り、変わった数と、入り直す�
   const plain = await run({ typed: ['3'], agreed: [true], answers: { apply: [{ applied }] } });
   assert.deepEqual(plain.admin(), [['recovery/apply', { anyway: false }]]);
   assert.ok(plain.seen.lines.includes('記録 9 件を、当て直しました。変わった数：入室の取り消し 1・利用の停止 2・退会の予約 3・退会の取り消し 4・消し始めた人 5・Discord の番号を外したアカウント 14'));
-  assert.ok(plain.seen.lines.includes('公開の記録の、変わった数：取り下げ 6・取り下げの取り消し 7・消した記録 8・隠した記録 9・範囲を狭めた記録 10・直す前の中身に戻ったので隠した記録 11・退会で消した名前 12・直す前の名前に戻ったので隠した記録 13'));
+  assert.ok(plain.seen.lines.includes('公開の記録の、変わった数：取り下げ 6・取り下げの取り消し 7・消した記録 8・隠した記録 9・範囲を狭めた記録 10・直す前の中身に戻ったので隠した記録 11・退会で消した名前 12・直す前の名前に戻ったので隠した記録 13・speedrun.com の走者の結び付き（そのために隠した記録も、数える） 31'));
   assert.ok(plain.seen.lines.some((line) => line.includes('足し直しました：2 人')));
   assert.ok(plain.seen.lines.some((line) => line.startsWith('記録の申請を、入れ直しました：3 件')));
   assert.ok(plain.seen.lines.some((line) => line.startsWith('全員のログインが、切れました。')));

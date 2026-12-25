@@ -58,7 +58,7 @@ describe('違いの一覧（differencesOf）', () => {
     expect(differencesOf(copy({ accounts: [left] }), copy({}), { takenAt: 1, at: 2 }).accounts.gone).toStrictEqual([expect.objectContaining({ accountId: 'left', discordId: null })]);
   });
   const none = { gone: [], goneTotal: 0, back: [], backTotal: 0 };
-  const SAME = { accounts: none, numbers: { changed: [], total: 0 }, members: none, applications: none, invitations: none, suspensions: none, withdrawals: none, records: none, hidden: none, logGone: 0 };
+  const SAME = { accounts: none, numbers: { changed: [], total: 0 }, members: none, applications: none, invitations: none, suspensions: none, withdrawals: none, records: none, hidden: none, links: none, logGone: 0 };
   const NOW = { takenAt: AFTER, at: AFTER };
   const who = (accountId: string) => ({ accountId, discordId: `d-${accountId}` });
   const change = (gone: readonly unknown[], back: readonly unknown[]) => ({ gone, goneTotal: gone.length, back, backTotal: back.length });
@@ -90,6 +90,7 @@ describe('違いの一覧（differencesOf）', () => {
       withdrawals: change([who('a')], [who('b')]),
       records: none,
       hidden: none,
+      links: none,
       logGone: 1,
     });
     expect(differencesOf(before, before, NOW)).toStrictEqual(SAME);
@@ -123,6 +124,7 @@ describe('違いの一覧（differencesOf）', () => {
       withdrawals: change([], [who('stay')]),
       records: none,
       hidden: none,
+      links: none,
       logGone: 0,
     });
   });
@@ -206,9 +208,26 @@ describe('違いの一覧（differencesOf）', () => {
     });
   });
 
+  test('speedrun.com の走者の結び付き：無くなった・ほかの先に変わった（前の先が gone、今の先が back）。写しより後の結び付け・外しと、その先のアカウントが、もういないもの・行の無い列（前の版の写し）は、数えない', () => {
+    const runner = (id: string, to: string | null, linkedAt = 1) => ({ id, account_id: null, linked_to: to, linked_at: linkedAt });
+    const people = ['a', 'b'].map((id) => account(id, 1));
+    const of = (runnerId: string, accountId: string) => ({ ...who(accountId), runnerId });
+    const before = copy({ accounts: [...people, account('left', 1)], runners: [runner('same', 'a'), runner('lost', 'a'), runner('moved', 'a'), runner('gone', 'b'), runner('of-left', 'left'), runner('never', null), { id: 'r-a', account_id: 'a', linked_to: null, linked_at: null }] });
+    const after = [runner('same', 'a'), runner('lost', null, 2), runner('moved', 'b', AFTER), runner('of-left', null), runner('never', 'b', AFTER)];
+    const now = copy({ accounts: people, runners: after });
+    expect(differencesOf(before, now, NOW)).toStrictEqual({ ...SAME, accounts: change([who('left')], []), links: change([of('lost', 'a'), of('moved', 'a'), of('gone', 'b')], [of('moved', 'b'), of('never', 'b')]) });
+    // 写しより後に結び付けたもの（時刻で）と、管理者が、写しより後に結び付けたか外したもの（履歴で）。
+    const late = copy({ accounts: people, runners: after.map((row) => (row.id === 'never' ? { ...row, linked_at: AFTER + 1 } : row)), admin_log: [{ id: 1, at: AFTER + 1, action: 'runner-part', account_id: 'a', subject: 'runner:lost' }, { id: 2, at: AFTER + 1, action: 'runner-link', account_id: 'b', subject: 'runner:moved' }, { id: 3, at: AFTER, action: 'runner-part', account_id: 'b', subject: 'runner:gone' }] });
+    expect(differencesOf(before, late, NOW).links).toStrictEqual(change([of('gone', 'b')], []));
+    expect(differencesOf(copy({ accounts: people, runners: [{ id: 'lost', account_id: null }] }), copy({ accounts: people, runners: [runner('lost', null)] }), NOW).links).toStrictEqual(none);
+  });
+
   test(`並べるのは、${WHO_MAX} 件まで。数は、全部`, () => {
     const many = copy({ accounts: Array.from({ length: WHO_MAX + 5 }, (_, i) => account(`a${i}`, 1)) });
     const { accounts } = differencesOf(many, copy({ accounts: [] }), NOW);
     expect([accounts.gone.length, accounts.goneTotal]).toStrictEqual([WHO_MAX, WHO_MAX + 5]);
+    const linked = Array.from({ length: WHO_MAX + 5 }, (_, i) => ({ id: `p${i}`, account_id: null, linked_to: 'a', linked_at: 1 }));
+    const { links } = differencesOf(copy({ accounts: [account('a', 1)], runners: linked }), copy({ accounts: [account('a', 1)] }), NOW);
+    expect([links.gone.length, links.goneTotal]).toStrictEqual([WHO_MAX, WHO_MAX + 5]);
   });
 });

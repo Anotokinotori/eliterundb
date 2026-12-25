@@ -112,9 +112,11 @@
     }
     const { takenAt, logGone, numbers, ...changes } = seen.differences;
     console.log(`違い：${when(takenAt)} の写しと、今を、比べたもの`);
-    const LABELS = { accounts: 'アカウント', members: '入室の許可', applications: '申請', invitations: '通す人の控え', suspensions: '利用の停止', withdrawals: '退会の予約', records: '公開の記録', hidden: '隠してある、公開の記録' };
-    const who = (people, total) => `${total}${people.length === 0 ? '' : `［${people.map((one) => `${one.recordId === undefined ? '' : `記録 ${one.recordId}${one.run === undefined ? '' : `（speedrun.com の ${one.run}）`}：`}${one.accountId ?? '—'} / Discord ${one.discordId ?? '—'}`).join('、')}${total > people.length ? '、ほか' : ''}］`}`;
+    const LABELS = { accounts: 'アカウント', members: '入室の許可', applications: '申請', invitations: '通す人の控え', suspensions: '利用の停止', withdrawals: '退会の予約', records: '公開の記録', hidden: '隠してある、公開の記録', links: 'speedrun.com の走者の結び付き' };
+    const who = (people, total) => `${total}${people.length === 0 ? '' : `［${people.map((one) => `${one.runnerId === undefined ? '' : `走者 ${one.runnerId}：`}${one.recordId === undefined ? '' : `記録 ${one.recordId}${one.run === undefined ? '' : `（speedrun.com の ${one.run}）`}：`}${one.accountId ?? '—'} / Discord ${one.discordId ?? '—'}`).join('、')}${total > people.length ? '、ほか' : ''}］`}`;
     for (const [name, label] of Object.entries(LABELS)) {
+      // 前の版のサーバーの答えには、無いことがある。
+      if (changes[name] === undefined) continue;
       const [gone, back] = name === 'hidden' ? ['前は隠れていて、今は見える', '前は見えていて、今は隠れている'] : ['無くなった', '戻ってきた'];
       console.log(`- ${label}：${gone} ${who(changes[name].gone, changes[name].goneTotal)}・${back} ${who(changes[name].back, changes[name].backTotal)}`);
     }
@@ -155,7 +157,7 @@
   /** 当て直した数を、出す。 */
   function applied({ records, changed, returned, requests }) {
     console.log(`記録 ${records} 件を、当て直しました。変わった数：入室の取り消し ${changed.revoke}・利用の停止 ${changed.suspend}・退会の予約 ${changed.withdraw}・退会の取り消し ${changed.stay}・消し始めた人 ${changed.erase}・Discord の番号を外したアカウント ${changed['number-detach']}`);
-    console.log(`公開の記録の、変わった数：取り下げ ${changed['record-drop']}・取り下げの取り消し ${changed['record-return']}・消した記録 ${changed['record-erase']}・隠した記録 ${changed['record-hide']}・範囲を狭めた記録 ${changed['record-narrow']}・直す前の中身に戻ったので隠した記録 ${changed['record-fix']}・退会で消した名前 ${changed['runner-erase']}・直す前の名前に戻ったので隠した記録 ${changed['runner-name']}`);
+    console.log(`公開の記録の、変わった数：取り下げ ${changed['record-drop']}・取り下げの取り消し ${changed['record-return']}・消した記録 ${changed['record-erase']}・隠した記録 ${changed['record-hide']}・範囲を狭めた記録 ${changed['record-narrow']}・直す前の中身に戻ったので隠した記録 ${changed['record-fix']}・退会で消した名前 ${changed['runner-erase']}・直す前の名前に戻ったので隠した記録 ${changed['runner-name']}・speedrun.com の走者の結び付き（そのために隠した記録も、数える） ${(changed['runner-link'] ?? 0) + (changed['runner-part'] ?? 0)}`);
     if (returned !== null) console.log(`戻した先より後に入った人を、足し直しました：${returned} 人（入室は、もう1度、通します）。`);
     if (requests !== null) console.log(`記録の申請を、入れ直しました：${requests} 件（戻した先より後に承認した記録も、申請に入っています。もう1度、承認します）。`);
     console.log(`全員のログインが、切れました。${AGAIN}そのあと、「見る」で、開ける前の確かめをします。`);

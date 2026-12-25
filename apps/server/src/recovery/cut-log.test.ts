@@ -26,12 +26,17 @@ test('Worker の設定の縛り（CUTS）が、この入れ物のクラス。名
 });
 
 describe('入れる（note）', () => {
-  test('種類・番号・時刻・期限だけが、残る。事がらごとに、1行（同じ番号でも、事がらが違えば、別の行）', async () => {
-    const cuts = [cut('revoke', 'a', NOW), cut('withdraw', 'a', NOW + 1, NOW + 9), cut('copy-erase', 'a', NOW + 2), cut('suspend', 'a', NOW + 3, NOW + 8), cut('suspend', 'b', NOW + 4)];
+  test('種類・番号・時刻・期限（走者の結び付きだけは、相手も）が、残る。事がらごとに、1行（同じ番号でも、事がらが違えば、別の行）', async () => {
+    const cuts = [cut('revoke', 'a', NOW), cut('withdraw', 'a', NOW + 1, NOW + 9), cut('copy-erase', 'a', NOW + 2), cut('suspend', 'a', NOW + 3, NOW + 8), cut('suspend', 'b', NOW + 4), { ...cut('runner-link', 'p', NOW + 5), other: 'a' }];
     await log.note(cuts);
     expect(await all()).toStrictEqual(cuts);
     const columns = await runInDurableObject(log, (_instance, state) => state.storage.sql.exec<{ name: string }>(`SELECT name FROM pragma_table_info('cuts')`).toArray().map((column) => column.name));
-    expect(columns).toStrictEqual(['topic', 'id', 'kind', 'at', 'until']);
+    expect(columns).toStrictEqual(['topic', 'id', 'kind', 'at', 'until', 'other']);
+    // 相手も、時刻の新しいほうに、置き換わる（外したときは、無くなる）。
+    await log.note([{ ...cut('runner-link', 'p', NOW + 4), other: 'b' }]);
+    expect((await all()).find((one) => one.id === 'p')?.other).toBe('a');
+    await log.note([cut('runner-part', 'p', NOW + 6)]);
+    expect((await all()).find((one) => one.id === 'p')).toStrictEqual(cut('runner-part', 'p', NOW + 6));
   });
 
   test('新しい時刻のものだけが、書き換える。同じ時刻・古い時刻は、何も変えない（何回入れても・順が入れ替わっても、同じ）', async () => {
@@ -116,10 +121,10 @@ describe('消す（drop・sweep）', () => {
   });
 });
 
-test('どの種類も、事がらが決まっていて、退会の3つ・記録の取り下げの3つだけが、同じ事がら（1行を、書き換え合う）', () => {
+test('どの種類も、事がらが決まっていて、退会の3つ・記録の取り下げの3つ・走者の結び付きの2つだけが、同じ事がら（1行を、書き換え合う）', () => {
   expect(TOPIC_OF).toStrictEqual({
     revoke: 'admission', suspend: 'suspension', withdraw: 'withdrawal', stay: 'withdrawal', erase: 'withdrawal', 'copy-erase': 'copy',
-    'record-drop': 'record-life', 'record-return': 'record-life', 'record-erase': 'record-life', 'record-hide': 'record-shown', 'record-narrow': 'record-narrow', 'record-fix': 'record-content', 'runner-erase': 'runner', 'runner-name': 'runner-name', 'number-detach': 'number', 'site-stop': 'site',
+    'record-drop': 'record-life', 'record-return': 'record-life', 'record-erase': 'record-life', 'record-hide': 'record-shown', 'record-narrow': 'record-narrow', 'record-fix': 'record-content', 'runner-link': 'runner-link', 'runner-part': 'runner-link', 'runner-erase': 'runner', 'runner-name': 'runner-name', 'number-detach': 'number', 'site-stop': 'site',
   });
   expect(CUT_KINDS).toStrictEqual(Object.keys(TOPIC_OF));
 });
@@ -227,12 +232,13 @@ describe('利用者1人分の入れ物を、前の時点に戻した分（DK-009
   });
 });
 
-test('表の形の版は、4つ（済んだ行は、書き換えない）。動き直しても、記録は残る', async () => {
+test('表の形の版は、5つ（済んだ行は、書き換えない）。動き直しても、記録は残る', async () => {
   expect(CUT_SCHEMA).toStrictEqual([
     [`CREATE TABLE cuts (topic TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, until INTEGER, PRIMARY KEY (topic, id)) STRICT, WITHOUT ROWID`],
     [`CREATE TABLE pulse (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL) STRICT`, `CREATE TABLE restores (back_at INTEGER PRIMARY KEY, back_to INTEGER NOT NULL, opened INTEGER NOT NULL) STRICT`],
     [`CREATE TABLE copy_restores (store TEXT NOT NULL, back_at INTEGER NOT NULL, back_to INTEGER NOT NULL, erased_at INTEGER, undo TEXT, outcome TEXT, opened_at INTEGER, PRIMARY KEY (store, back_at)) STRICT, WITHOUT ROWID`],
     [`ALTER TABLE pulse ADD COLUMN open_at INTEGER`],
+    [`ALTER TABLE cuts ADD COLUMN other TEXT`],
   ]);
   await log.note([cut('revoke', 'a', NOW)]);
   await evictDurableObject(log);

@@ -52,7 +52,7 @@ test('一覧：隠された・取り下げた・断られたものも、その�
   await dropRecord(env, db, me, dropped, NOW);
   await db.prepare(`UPDATE record_requests SET declined_at = 7, declined_for = 'video' WHERE id = ?`).bind(declined).run();
   const list = await listOwn(db, me, NOW);
-  const state = { revision: 1, changedAt: NOW, hidden: false, dropped: null };
+  const state = { revision: 1, changedAt: NOW, hidden: false, dropped: null, source: null };
   const summary = (n: number) => recordSummary(splitContent(what(n).content));
   expect(list.records).toStrictEqual([
     { ...state, id: plain, publishedAt: NOW + 2, summary: summary(3) },

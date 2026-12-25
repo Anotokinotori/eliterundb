@@ -183,6 +183,19 @@ export const MIGRATIONS: readonly Migration[] = [
   // - src_state：どこまで見たか（1行だけ。まだ見ていなければ、行が無い）。`seen_until`：この時刻までの走りは、見終えている。
   //   `position`：もとの場所の一覧（確かめられた古い順）での、次に見る場所。
   [`ALTER TABLE records ADD COLUMN source TEXT`, `CREATE TABLE src_state (one INTEGER PRIMARY KEY CHECK (one = 1), seen_until INTEGER NOT NULL, position INTEGER NOT NULL) STRICT`],
+  // 版 18：speedrun.com の走者を、アカウントに結び付ける（DK-0164。書く所は、records/src-link.ts）。
+  // - runners の `linked_to`：アカウントの無い走者を、結び付けた先のアカウント（アカウントを消すと、一緒に消える。結び付いていなければ、空）。
+  //   `linked_at`：結び付けたか、外した、最後の時刻（1人の中で、必ず大きくなる）。
+  // - records の `placed_as`：ほかの場所から読んで載せたときの走者（変えない）。前からある行は、出した人（席 0）から埋める。
+  [
+    `ALTER TABLE runners ADD COLUMN linked_to TEXT REFERENCES accounts (id) ON DELETE CASCADE`,
+    `ALTER TABLE runners ADD COLUMN linked_at INTEGER`,
+    `ALTER TABLE records ADD COLUMN placed_as TEXT`,
+    `UPDATE records SET placed_as = (SELECT s.runner_id FROM record_runners AS s WHERE s.record_id = records.id AND s.seat = 0) WHERE source IS NOT NULL`,
+    `CREATE INDEX runners_linked_to ON runners (linked_to) WHERE linked_to IS NOT NULL`,
+    `CREATE INDEX runners_linked_at ON runners (linked_at) WHERE linked_at IS NOT NULL`,
+    `CREATE INDEX records_placed_as ON records (placed_as) WHERE placed_as IS NOT NULL`,
+  ],
 ];
 
 /**
@@ -237,8 +250,8 @@ export const SHARED_COLUMNS: Readonly<Record<string, Readonly<Record<string, num
   withdrawals: { account_id: 5, requested_at: 5, due_at: 5, erasing_at: 5 },
   catalog_entries: { kind: 7, key: 7, entry: 7, found: 7, found_at: 7, declined_at: 7 },
   enemy_kind_sets: { id: 8, decided_at: 8, kinds: 8 },
-  runners: { id: 9, account_id: 9, ja: 9, romaji: 9, made_at: 9, added_on: 9, added: 9, sent_on: 13, renamed_at: 13, named_on: 13, named: 13 },
-  records: { id: 9, core: 9, extras: 9, description: 9, link: 9, board: 9, total_ms: 9, video: 9, route_version: 9, hidden_at: 9, dropped_at: 9, due_at: 9, erasing_at: 9, narrowed_at: 9, revision: 9, published_at: 9, changed_at: 9, returned_at: 10, shown_at: 11, source: 17 },
+  runners: { id: 9, account_id: 9, ja: 9, romaji: 9, made_at: 9, added_on: 9, added: 9, sent_on: 13, renamed_at: 13, named_on: 13, named: 13, linked_to: 18, linked_at: 18 },
+  records: { id: 9, core: 9, extras: 9, description: 9, link: 9, board: 9, total_ms: 9, video: 9, route_version: 9, hidden_at: 9, dropped_at: 9, due_at: 9, erasing_at: 9, narrowed_at: 9, revision: 9, published_at: 9, changed_at: 9, returned_at: 10, shown_at: 11, source: 17, placed_as: 18 },
   record_runners: { record_id: 9, seat: 9, runner_id: 9 },
   record_requests: { id: 9, fixes: 9, account_id: 9, sent_key: 9, core: 9, extras: 9, description: 9, link: 9, board: 9, total_ms: 9, video: 9, route_version: 9, route: 9, bytes: 9, revision: 9, asked_at: 9, declined_at: 9, declined_for: 9 },
   public_route_ids: { id: 9, runner_id: 9 },

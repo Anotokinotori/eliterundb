@@ -3,13 +3,14 @@
 //
 // - 置き場所は、1つだけの Durable Object（cut-log.ts）。共有のデータを前の時点に戻しても、一緒には戻らない。
 // - 入れるのは、種類・番号・時刻（止めの期限と、退会の消す時刻も）だけ。番号は、アカウントの番号・止めた相手の Discord の番号・
-//   公開する記録の番号・走者の番号の、どれか（種類で決まる。`Cut`）。ボタンで止めた物（`site-stop`）だけは、番号でなく、その名前。
+//   公開する記録の番号・走者の番号の、どれか（種類で決まる。`Cut`。走者の結び付け〔`runner-link`〕だけは、2つ）。ボタンで止めた物（`site-stop`）だけは、番号でなく、その名前。
 //   1つの相手の、1つの事がら（`CutTopic`）に、1行。新しい時刻のものが、前の行を書き換える（cut-log.ts）。
 // - 書く順（記録と、共有のデータと、利用者ごとの入れ物は、1つの取引にならない）：
 //   - 切る・消す操作：記録が、先。途中で落ちると、記録だけが残る（当て直すと、切る・消す向きになる）。相手が、操作した人のものかは、
 //     記録より前に見る（ほかの人のものを切る記録を、残さない）。
 //   - 戻す操作（通す・外す・取り消す）：記録が、後。途中で落ちると、前の記録が残る（同じ向き）。
-//   - ボタンで止める操作（admin/site.ts）だけは、記録が、後：共有のデータに書けなかった（効かなかった）止めを、記録に残さない。
+//   - ボタンで止める操作（admin/site.ts）と、走者を結び付ける・外す操作（records/src-link.ts。DK-0164）だけは、記録が、後：共有のデータに
+//     書けなかった（効かなかった）操作を、記録に残さない。
 // - 書けないとき：
 //   - 入室の取り消し・利用の停止・退会の予約・公開した記録を引っ込める操作・ボタンで止める操作と、戻す操作は、記録を待つのを `NOTE_WAIT_MS` でやめて、進める
 //     （`noteCut`・`dropCut`。落ちたことは、決まった語で、記録に出す）。足りない分は、時刻で動く処理が、共有のデータから入れ直す
@@ -37,12 +38,13 @@ import type { SharedDb } from '../shared/db.ts';
  * - `runner-erase`：退会で、走者（公開する名前と番号）を、消し始めた。`runner-name`：管理者が、走者の名前を直した。
  * - `number-detach`：管理者が、アカウントから、Discord の番号を外した（番号は、入れない。止めた番号は、同じ時刻の `suspend` にある）。
  * - `site-stop`：管理者が、ボタンで、サイトか機能を止めた（admin/site.ts。DK-0159）。戻したら、消す。
+ * - `runner-link`：管理者が、speedrun.com の走者を、アカウントに結び付けた（`other` は、そのアカウント）。`runner-part`：外した（records/src-link.ts。DK-0164）。
  */
-export const CUT_KINDS = ['revoke', 'suspend', 'withdraw', 'stay', 'erase', 'copy-erase', 'record-drop', 'record-return', 'record-erase', 'record-hide', 'record-narrow', 'record-fix', 'runner-erase', 'runner-name', 'number-detach', 'site-stop'] as const;
+export const CUT_KINDS = ['revoke', 'suspend', 'withdraw', 'stay', 'erase', 'copy-erase', 'record-drop', 'record-return', 'record-erase', 'record-hide', 'record-narrow', 'record-fix', 'runner-link', 'runner-part', 'runner-erase', 'runner-name', 'number-detach', 'site-stop'] as const;
 export type CutKind = (typeof CUT_KINDS)[number];
 
 /** 事がら。1つの相手に、事がらごとに1行。 */
-export type CutTopic = 'admission' | 'suspension' | 'withdrawal' | 'copy' | 'record-life' | 'record-shown' | 'record-narrow' | 'record-content' | 'runner' | 'runner-name' | 'number' | 'site';
+export type CutTopic = 'admission' | 'suspension' | 'withdrawal' | 'copy' | 'record-life' | 'record-shown' | 'record-narrow' | 'record-content' | 'runner-link' | 'runner' | 'runner-name' | 'number' | 'site';
 
 /** 種類が、どの事がらか。 */
 export const TOPIC_OF: Readonly<Record<CutKind, CutTopic>> = {
@@ -58,6 +60,8 @@ export const TOPIC_OF: Readonly<Record<CutKind, CutTopic>> = {
   'record-hide': 'record-shown',
   'record-narrow': 'record-narrow',
   'record-fix': 'record-content',
+  'runner-link': 'runner-link',
+  'runner-part': 'runner-link',
   'runner-erase': 'runner',
   'runner-name': 'runner-name',
   'number-detach': 'number',
@@ -76,6 +80,8 @@ export type Cut = {
   readonly at: number;
   /** 止めの期限か、退会の消す時刻（ミリ秒）。ほかの種類と、期限の無い止めは、null。 */
   readonly until: number | null;
+  /** `runner-link` の、結び付けた先のアカウントの番号。ほかの種類では、無い。 */
+  readonly other?: string;
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -240,6 +246,8 @@ const NARROWED = `SELECT 'record-narrow' AS kind, id, narrowed_at AS at, NULL AS
 const RENAMED = `SELECT 'runner-name' AS kind, id, renamed_at AS at, NULL AS until FROM runners WHERE renamed_at > ?1`;
 // Discord の番号を外したか、付けた跡。付けた時刻でも、同じに効く：それより前の時点に戻したら、外す（付け直すのは、管理者）。
 const RENUMBERED = `SELECT 'number-detach' AS kind, id, renumbered_at AS at, NULL AS until FROM accounts WHERE renumbered_at > ?1`;
+// 走者を結び付けたか、外した跡（行にあるのは、最後のものだけ）。
+const LINKED = `SELECT CASE WHEN linked_to IS NULL THEN 'runner-part' ELSE 'runner-link' END AS kind, id, linked_at AS at, NULL AS until, linked_to AS other FROM runners WHERE linked_at > ?1`;
 const STOPPED = `SELECT 'site-stop' AS kind, name AS id, stopped_at AS at, NULL AS until FROM site_stops WHERE stopped_at > ?1`;
 
 /**
@@ -248,6 +256,6 @@ const STOPPED = `SELECT 'site-stop' AS kind, name AS id, stopped_at AS at, NULL 
  */
 export async function refillCuts(env: CutBindings | undefined, db: SharedDb, now: number): Promise<void> {
   const since = now - CUT_KEEP_MS;
-  const found = await db.batch([db.prepare(REVOKED).bind(since), db.prepare(SUSPENDED).bind(since, now), ...[WITHDRAWN, DROPPED, RETURNED, HIDDEN, NARROWED, RENAMED, RENUMBERED, STOPPED].map((sql) => db.prepare(sql).bind(since))]);
+  const found = await db.batch([db.prepare(REVOKED).bind(since), db.prepare(SUSPENDED).bind(since, now), ...[WITHDRAWN, DROPPED, RETURNED, HIDDEN, NARROWED, RENAMED, LINKED, RENUMBERED, STOPPED].map((sql) => db.prepare(sql).bind(since))]);
   await mustNote(env, found.flatMap((rows) => rowsOf<Cut>(rows)));
 }

@@ -467,6 +467,10 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/admin/src/take maintenance',
       'POST /api/admin/src/look maintenance',
       'POST /api/admin/src/place maintenance',
+      // speedrun.com の走者を、アカウントに結び付ける・外す道（DK-0164）も、同じ。
+      'GET /api/admin/src/runners maintenance',
+      'POST /api/admin/src/runners/link maintenance',
+      'POST /api/admin/src/runners/part maintenance',
       'GET /api/admin/seats maintenance',
       'POST /api/admin/seats/erase maintenance',
       // アカウントの Discord の番号を付け替える道（DK-0155）も、同じ。
@@ -576,6 +580,10 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/admin/src/take admin',
       'POST /api/admin/src/look admin',
       'POST /api/admin/src/place admin',
+      // speedrun.com の走者を、アカウントに結び付ける・外す道（DK-0164）。
+      'GET /api/admin/src/runners admin',
+      'POST /api/admin/src/runners/link admin',
+      'POST /api/admin/src/runners/part admin',
       'GET /api/admin/seats admin',
       'POST /api/admin/seats/erase admin',
       'GET /api/admin/numbers/detached admin',
@@ -645,7 +653,7 @@ describe('止める切り替え（DK-0065）', () => {
       expect(found.who === 'admin' || found.who === 'admin-login', name).toBe(under);
       if (under) seen++;
     }
-    expect(seen).toBe(69);
+    expect(seen).toBe(72);
   });
 
   test('ほかのサイトから移ってくる、と名乗る道（from。DK-0071）は、Discord からの戻りの道だけ（足したら、ここで見える）', () => {

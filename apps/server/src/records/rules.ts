@@ -9,8 +9,8 @@ import { type Account, isVerified } from '../login/session.ts';
 /** 1人の、待っている申請（断られたものは、数えない）の上限：数と、大きさの合計（バイト）。 */
 export const WAITING_MAX = 10;
 export const WAITING_BYTES = 1_000_000;
-/** 1人が、1日（日本時間の朝5時から）に、承認なしで足せる回数。 */
-export const ADDS_PER_DAY = 20;
+/** 1人が、1日（日本時間の朝5時から）に、承認なしで足せる回数。結び付いた日に、その人の記録の全部に足せる数（DK-0126）。 */
+export const ADDS_PER_DAY = 50;
 /** 1人が、1日（同じ）に、走者の名前を変えられる回数（はじめて決めるのは、数えない）。 */
 export const NAMES_PER_DAY = 5;
 
@@ -54,9 +54,25 @@ const theirs = (account: string, same: string): string =>
   `SELECT 'record' AS kind, t.id AS id FROM records AS t JOIN record_runners AS m ON m.record_id = t.id AND m.seat = 0 JOIN runners AS n ON n.id = m.runner_id WHERE n.account_id = ${account} AND ${same} UNION ALL SELECT 'request', t.id FROM record_requests AS t WHERE t.account_id = ${account} AND ${same}`;
 /** 同じ人の、同じ区分・同じ動画の、記録と申請（`except` の番号のほか）。区分の無い記録（古い決まり）と、YouTube でない動画の記録には、当たらない。 */
 export const twins = ({ account, board, video, except }: Readonly<Record<'account' | 'board' | 'video' | 'except', string>>): string => theirs(account, `t.board = ${board} AND t.video = ${video} AND t.id <> ${except}`);
-/** 同じ人の、同じ決まり・同じ動画の、記録と申請。古い決まりなら、その呼び名も同じもの。YouTube でない動画なら、URL が同じもの。 */
-export const sameRun = ({ account, core, link, board, video }: Readonly<Record<'account' | 'core' | 'link' | 'board' | 'video', string>>): string =>
-  theirs(account, `(t.board = ${board} OR (t.board IS NULL AND ${board} IS NULL AND t.core -> '$.rules' = ${core} -> '$.rules')) AND (t.video = ${video} OR t.link = ${link})`);
+type Run = Readonly<Record<'core' | 'link' | 'board' | 'video', string>>;
+/** 記録か申請（行 `t`）が、その走りと、同じ決まり・同じ動画。古い決まりなら、その呼び名も同じもの。YouTube でない動画なら、URL が同じもの。 */
+const same = ({ core, link, board, video }: Run): string => `(t.board = ${board} OR (t.board IS NULL AND ${board} IS NULL AND t.core -> '$.rules' = ${core} -> '$.rules')) AND (t.video = ${video} OR t.link = ${link})`;
+/** 同じ人の、同じ決まり・同じ動画の、記録と申請。 */
+export const sameRun = ({ account, ...run }: Run & { readonly account: string }): string => theirs(account, same(run));
+/** そのうち、本人が出したもの（ほかの場所から読んで載せた記録と、直す申請を、除く）。 */
+export const ownRun = ({ account, ...run }: Run & { readonly account: string }): string =>
+  `SELECT o.kind, o.id FROM (${theirs(account, same(run))}) AS o WHERE NOT EXISTS (SELECT 1 FROM records AS x WHERE x.id = o.id AND (o.kind = 'request' OR x.source IS NOT NULL))`;
+
+/**
+ * 読んで載せた記録（records の `placed_as`）の、出した人（席 0）を決める文（DK-0164）：載せたときの走者が、アカウントに結び付いていれば、その人の走者、
+ * いなければ、載せたときの走者。書く所は、どれも、この2つを使う。
+ * - `SEATED`：載せたときの走者（`p`）につなげて引く、出した人の番号。`seatedOf` は、その引き方。
+ * - `reseating`：`runners`（番号を返す問い合わせ）の走者が載せた記録の席 0 を、いまの結び付きに合わせる。もう合っている行は、書き換えない。
+ */
+export const SEATED = `COALESCE(o.id, p.id)`;
+export const seatedOf = (runner: string): string => `runners AS p ON p.id = ${runner} LEFT JOIN runners AS o ON o.account_id = p.linked_to`;
+export const reseating = (runners: string): string =>
+  `UPDATE record_runners SET runner_id = b.runner FROM (SELECT r.id, ${SEATED} AS runner FROM records AS r JOIN ${seatedOf('r.placed_as')} WHERE r.placed_as IN (${runners})) AS b WHERE record_runners.record_id = b.id AND record_runners.seat = 0 AND record_runners.runner_id <> b.runner`;
 
 /** 待っている申請が（`except` のほかに）、`bytes` を足しても、上限を越えない。 */
 export const room = ({ account, bytes, except }: Readonly<Record<'account' | 'bytes' | 'except', string>>): string =>
