@@ -99,6 +99,22 @@ function areaOf(page: PageKey): PageKey {
   return up === undefined || up === 'home' ? page : areaOf(up);
 }
 
+/**
+ * いまの所に、どう着いたか（UI-DEC-0098。DK-0153）。画面を移る動きは、これで選ぶ。
+ * - open：開いたときの、はじめの画面。back：戻る・進むで、前に見ていた所。
+ * - called：英字の付いた固定のボタン（`data-calls`）を押した。着いた先の大きな英字が、押した言葉を受ける。
+ * - within：同じ領域の中。other：ほかの領域から。
+ */
+export type Came = 'open' | 'back' | 'called' | 'within' | 'other';
+
+/** before から here への、着き方。again：前に見ていた所か。called：固定のボタンを押したか。 */
+export function cameOf(before: Here | null, here: Here, { again, called }: { again: boolean; called: boolean }): Came {
+  if (before === null) return 'open';
+  if (again) return 'back';
+  if (called) return 'called';
+  return before.page !== null && here.page !== null && areaOf(before.page) === areaOf(here.page) ? 'within' : 'other';
+}
+
 /** 「← 戻る」の先。name は、ほかの領域か、重ねた入れ物から来たときだけ（UI-DEC-0129）。names：出したことのある入れ物の名前。 */
 export function backOf(here: Here, names: ReadonlyMap<string, string>): { href: string; name: string | null } | null {
   if (here.depth > 0 && here.from !== null) {
@@ -147,6 +163,10 @@ export class Site {
   /** 足した1件が、まだ画面に出ていないとき、その1つ下の鍵。 */
   #unseen: string | null = null;
   #asked = false;
+  /** 出ている画面に、どう着いたか。 */
+  #came: Came = 'open';
+  /** いまの移動は、固定のボタンを押したものか。 */
+  #called = false;
   readonly #drafts = new Set<Draft>();
   /** いま押したリンク。 */
   #pressed: HTMLElement | null = null;
@@ -323,6 +343,7 @@ export class Site {
 
   #move(next: PageAddress, replace: boolean, pressed: HTMLElement | null) {
     const { location } = this.router.history;
+    this.#called = pressed?.dataset['calls'] !== undefined;
     const now = this.#shown ?? hereOf(location);
     const settled = this.#shown === null || this.#settled();
     // 前に押した行き先が、まだ画面に出ていない。見ていない画面を、履歴に残さない：もとの所なら、やめて戻る。別の所なら、置き換える。
@@ -486,9 +507,17 @@ export class Site {
     return false;
   };
 
+  /** here に、どう着いたか。描いている途中（着く前）に聞いても、着いたあとに聞いても、同じ。 */
+  readonly came = (here: Here): Came => {
+    const before = this.#shown;
+    if (before !== null && placeOf(before) === placeOf(here)) return this.#came;
+    return cameOf(before, here, { again: this.spots.has(here.key), called: this.#called });
+  };
+
   /** 画面が替わった、すぐあと（塗る前）に、枠が呼ぶ。返すもの：別の場所に来たか。 */
   arrive(here: Here, main: HTMLElement | null): boolean {
     const before = this.#shown;
+    this.#came = this.came(here);
     this.#shown = here;
     if (before?.key === here.key) return false;
     // 移り終わっても残っている書きかけは、また守る（閉じていく入れ物の中の物は、もう外れている。unsaved.tsx）。

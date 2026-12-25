@@ -32,6 +32,8 @@
      隠れているヘッダーも、上へ送ると出てくるので、ヘッダーのある枠（--head を書く）では、いつも、その高さを空ける。 */
   html {
     scroll-padding-top: var(--head, var(--stuck));
+    /* 画面の右下と下の端に留まる物（src/frame/dock.tsx）にも、隠れないように。24px は、少しでも入っている物を送らないブラウザ（Firefox）でも、半分より多く見えるように。 */
+    scroll-padding-bottom: calc(var(--dock-h, 0px) + var(--lift, 0px) + 24px);
   }
   /* iOS の Safari で、重ねる物の後ろの幕が、画面の全部を覆うために要る（Base UI の手引き）。 */
   body {

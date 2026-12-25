@@ -1,46 +1,24 @@
 import { addressOf } from '@eliterundb/domain';
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useDevice } from '../../src/app/device.tsx';
-import { useHere, useName } from '../../src/navigation/here.ts';
+import { useAbove } from '../../src/frame/dock.tsx';
+import { useCame, useHere, useName } from '../../src/navigation/here.ts';
 import { Link, useGo } from '../../src/navigation/link.tsx';
+import type { Records } from '../../src/store/records.ts';
 import { Button } from '../../src/ui/button.tsx';
+import { TextField } from '../../src/ui/field.tsx';
 
 /** 確かめが、ページを開く前に置く、仕掛け。 */
 declare global {
-  var look: { slow?: number; broken?: boolean } | undefined;
+  var look: { slow?: number; broken?: boolean; ai?: 'on' | 'off' } | undefined;
+  /** 確かめが、端末の保存に書く口。 */
+  var records: Records | undefined;
 }
 
 /** 指で押せる高さ。クラスは、src/ にある物だけが効くので、ここには書かない。 */
-const TALL = { display: 'flex', alignItems: 'center', minHeight: 44 };
+export const TALL = { display: 'flex', alignItems: 'center', minHeight: 44 };
 
-const idOf = (n: number) => `r${String(n).padStart(11, '0')}`;
-
-/** 長い一覧。`slow` なら、中身が、あとから届く（はじめは、少しだけ流れる、短いページ）。 */
-export function Rows() {
-  const [ready, setReady] = useState(!globalThis.look?.slow);
-  useEffect(() => {
-    const timer = setTimeout(() => setReady(true), globalThis.look?.slow ?? 0);
-    return () => clearTimeout(timer);
-  }, []);
-  return (
-    <>
-      <h1 className="sr-only">ホーム</h1>
-      {ready ? (
-        <ol data-rows>
-          {Array.from({ length: 80 }, (_, i) => (
-            <li key={idOf(i)}>
-              <Link to={addressOf('record', { id: idOf(i) })} style={TALL}>
-                記録 {i}
-              </Link>
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <p style={{ height: 1400 }}>まだ</p>
-      )}
-    </>
-  );
-}
+export const idOf = (n: number) => `r${String(n).padStart(11, '0')}`;
 
 /** 名前が、中身で決まる画面。 */
 export function Far() {
@@ -66,6 +44,40 @@ export function Far() {
       <div style={{ height: 2000 }} />
       <p>終わりの行</p>
     </div>
+  );
+}
+
+/** 自分の狩りの画面の代わり。どう着いたかを、字で出す。 */
+export function Hunt() {
+  const came = useCame();
+  const { page } = useHere();
+  return (
+    <div style={{ minHeight: 1200 }}>
+      <p data-came>{came}</p>
+      <p>
+        <Link to={`${addressOf(page as 'hunt')}?x=1`} replace>
+          条件だけ
+        </Link>
+      </p>
+      <Link to={addressOf('huntCalendar')}>カレンダーへ</Link>
+    </div>
+  );
+}
+
+/** 下の端に、いつも出ている操作のある画面。 */
+export function Bottom() {
+  const bar = useRef<HTMLDivElement>(null);
+  useAbove(bar);
+  return (
+    <>
+      <h1 className="sr-only">計画</h1>
+      {Array.from({ length: 12 }, (_, i) => (
+        <TextField key={i} label={`欄 ${i}`} value="" onChange={() => {}} />
+      ))}
+      <div ref={bar} data-bar style={{ position: 'fixed', insetInline: 0, bottom: 0, height: 72 }}>
+        <Button tone="main">計測を始める</Button>
+      </div>
+    </>
   );
 }
 

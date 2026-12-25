@@ -187,6 +187,85 @@ describe('「← 戻る」を押す', () => {
   });
 });
 
+describe('どう着いたか（DK-0153）', () => {
+  // 戻ると、押したリンクを探して、しばらく待つ（ここには、画面が無い）。
+  beforeEach(() => {
+    vi.useFakeTimers();
+    for (const name of ['ResizeObserver', 'MutationObserver']) vi.stubGlobal(name, class { observe() {} disconnect() {} });
+  });
+  afterEach(() => void vi.useRealTimers());
+
+  /** 固定のボタン（data-calls）か、ただのリンクを押して、移る。 */
+  const press = (site: Site, to: string, calls = false) => {
+    site.press({ getAttribute: () => null, closest: () => null, dataset: calls ? { calls: '' } : {} } as unknown as HTMLAnchorElement);
+    site.go(to);
+  };
+
+  test.each([
+    ['/hunt', '/hunt/history', 'within'],
+    ['/hunt/calendar', '/hunt/routes/7b1c2d3e4f50/edit', 'within'],
+    ['/', RECORD, 'within'],
+    [RECORD, OTHER, 'within'],
+    ['/routes', '/tsurumi/plan', 'within'],
+    ['/', '/hunt', 'other'],
+    ['/hunt/routes', '/routes', 'other'],
+    [RECORD, '/characters', 'other'],
+    ['/bag', '/nothing', 'other'],
+    ['/nothing', '/other', 'other'],
+  ])('%s から %s', (from, to, came) => {
+    const { site, history, show } = setUp(from);
+    const now = () => site.came(hereOf(history.location));
+    expect(now()).toBe('open');
+    press(site, to);
+    // 描いている途中（着く前）も、着いたあとも、同じ。
+    expect(now()).toBe(came);
+    show();
+    expect(now()).toBe(came);
+    history.back();
+    expect(now()).toBe('back');
+    show();
+    history.forward();
+    expect([now(), show(), now()]).toEqual(['back', true, 'back']);
+  });
+
+  test('固定のボタンを押して着いたときだけ、英字が受ける', () => {
+    const { site, history, show } = setUp('/');
+    const now = () => site.came(hereOf(history.location));
+    press(site, '/hunt', true);
+    expect([now(), show(), now()]).toEqual(['called', true, 'called']);
+    press(site, '/hunt/history');
+    expect([now(), show(), now()]).toEqual(['within', true, 'within']);
+    history.back();
+    show();
+    expect(now()).toBe('back');
+    // 着く前に、別の所を押した。
+    press(site, '/');
+    show();
+    press(site, '/hunt', true);
+    press(site, '/bag');
+    expect([now(), show(), now()]).toEqual(['other', true, 'other']);
+    // 前に、固定のボタンで着いた所へ、ただのリンクから。
+    press(site, '/hunt');
+    expect([now(), show(), now()]).toEqual(['other', true, 'other']);
+  });
+
+  test('同じ画面にいるあいだは、替わらない（条件・入れ物）', () => {
+    tryRows();
+    try {
+      const { site, history, show } = setUp('/');
+      press(site, '/hunt', true);
+      show();
+      for (const to of ['/hunt?x=1', on('/hunt?x=1', C)]) {
+        site.go(to);
+        show();
+        expect(site.came(hereOf(history.location))).toBe('called');
+      }
+    } finally {
+      noRows();
+    }
+  });
+});
+
 // ---- 重ねて開く入れ物（DK-0150）と、書きかけの守り（DK-0151） ----
 const A = { name: 'try-a', id: '7b1c2d3e4f50' };
 const B = { name: 'try-a', id: '8c1c2d3e4f50' };
@@ -370,7 +449,7 @@ describe('重ねて開く入れ物', () => {
     const { site, face, show } = setUp('/bag');
     const doc = { activeElement: null as unknown, body: {}, querySelectorAll: () => [], querySelector: () => face };
     vi.stubGlobal('document', doc);
-    const opener = { getAttribute: () => null, closest: () => null, isConnected: true, checkVisibility: () => true };
+    const opener = { getAttribute: () => null, closest: () => null, dataset: {}, isConnected: true, checkVisibility: () => true };
     site.press(opener as unknown as HTMLAnchorElement);
     site.go(on('/bag', A));
     show();

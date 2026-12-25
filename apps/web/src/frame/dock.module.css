@@ -1,0 +1,165 @@
+/* 画面の右下（DK-0155）。モックの .g-ai と .home-cta。広い幅は上下、狭い幅と低い画面は横に並べる。 */
+@layer components {
+  .dock {
+    position: fixed;
+    inset-inline: 0;
+    bottom: calc(var(--lift, 0px) + env(safe-area-inset-bottom, 0px));
+    z-index: var(--z-index-dock);
+    display: flex;
+    justify-content: flex-end;
+    padding: 0 calc(24px + var(--gone, 0px)) 24px 24px;
+    container-type: inline-size;
+    pointer-events: none;
+  }
+  .row {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 10px;
+    max-width: 100%;
+  }
+  .slot {
+    display: contents;
+  }
+
+  /* どちらも、黒い地図や、黒いボタンの上でも形が分かるように、細い明るい縁を付ける。 */
+  .pill,
+  .fixed {
+    --focus: var(--color-ink);
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    min-height: 48px;
+    border: 1px solid color-mix(in srgb, var(--color-on-ink) 28%, transparent);
+    background-color: var(--color-ink);
+    color: var(--color-on-ink);
+    box-shadow: var(--shadow-float);
+    font-weight: var(--font-weight-black);
+    line-height: var(--leading-solid);
+    white-space: nowrap;
+    pointer-events: auto;
+    transition-property: background-color, translate, scale;
+    transition-duration: var(--transition-duration-press);
+    transition-timing-function: var(--ease-settle);
+    user-select: none;
+  }
+  .pill:active,
+  .fixed:active {
+    scale: var(--press-scale);
+  }
+  @media (hover: hover) {
+    .pill:hover,
+    .fixed:hover {
+      background-color: var(--color-ink-soft);
+    }
+  }
+  .pill:focus-visible,
+  .fixed:focus-visible {
+    box-shadow: 0 0 0 2px var(--color-on-ink); /* 規格外：黒い地図の上でも、焦点の輪が見えるように、内側に明るい輪を足す */
+  }
+
+  .pill {
+    gap: 10px;
+    padding-inline: 16px 18px;
+    border-radius: var(--radius-full);
+    font-size: var(--text-ui);
+  }
+  /* 丸は、線だけで描く（色をまとめて替える設定でも、塗ったかどうかが残る）。 */
+  .dot {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border: 2px solid currentcolor;
+    border-radius: var(--radius-full);
+  }
+  .linked {
+    border-width: 5px;
+  }
+
+  .fixed {
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 236px;
+    padding-inline: 14px;
+    font-size: var(--text-body);
+  }
+  .fixed > svg {
+    flex: none;
+    opacity: 0.7;
+  }
+  .badge {
+    flex: none;
+    padding: 6px 8px;
+    border: 1px solid color-mix(in srgb, var(--color-on-ink) 36%, transparent);
+    color: var(--color-on-ink-soft);
+    font-family: var(--font-data);
+    font-size: var(--text-note);
+    font-weight: var(--font-weight-bold);
+  }
+  /* 出たときに1度だけ、文の上を、光が通る（モックの固定ボタン。くり返すと、読むあいだも動き続け、止める所が要る。WCAG 2.2.2）。 */
+  .word {
+    position: relative;
+    padding-block: 2px;
+    overflow: clip;
+    color: var(--color-on-ink-soft);
+  }
+  .word::after {
+    content: '';
+    position: absolute;
+    inset: 0 -30%;
+    background-image: linear-gradient(105deg, transparent 42%, color-mix(in srgb, var(--color-on-ink) 90%, transparent) 49%, color-mix(in srgb, var(--color-on-ink) 28%, transparent) 54%, transparent 62%);
+    translate: -100% 0;
+    animation: shine calc(var(--transition-duration-enter) * 2) var(--transition-duration-move) ease-in-out; /* 規格外：着いた動きのあとに、ゆっくり通る */
+  }
+  @keyframes shine {
+    to {
+      translate: 100% 0;
+    }
+  }
+
+  /* 規格外：横向きのスマホ。上下に重ねると、低い画面の3割を隠す */
+  @media (width < 45rem), (height < 30rem) {
+    .dock {
+      padding: 0 calc(12px + var(--gone, 0px)) 12px 12px;
+    }
+    .row {
+      flex-flow: row wrap;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    .pill,
+    .fixed {
+      min-height: 46px;
+    }
+    .pill {
+      padding-inline: 12px 14px;
+    }
+    .fixed {
+      min-width: 196px;
+      padding-inline: 10px;
+      font-size: var(--text-ui);
+    }
+  }
+  /* いちばん狭い画面でも、2つを横に並べる。 */
+  @container (width < 20em) {
+    .fixed {
+      gap: 4px;
+      min-width: 0;
+      padding-inline: 8px;
+    }
+    .badge {
+      padding-inline: 4px;
+    }
+  }
+  /* 字を大きくしていて、横に入らないとき。 */
+  @container (width < 17em) {
+    .badge {
+      display: none;
+    }
+  }
+  @media (forced-colors: active) {
+    .word::after {
+      content: none;
+    }
+  }
+}

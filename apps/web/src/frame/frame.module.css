@@ -13,15 +13,23 @@
   .main:focus-visible {
     outline: none;
   }
-  .page {
-    width: min(var(--container-page), 100% - 2 * var(--spacing-gutter));
+  /* 左右の余白のあいだの、真ん中の列。スクロールバーの出ない画面では、その幅（--gone。steady.ts）だけ右を空けて、出る画面と、同じ所に置く。 */
+  .lane {
+    position: relative;
+    inset-inline-start: calc(var(--gone, 0px) / -2);
+    width: min(var(--lane, var(--container-page)), 100% - var(--gone, 0px) - 2 * var(--spacing-gutter));
     margin-inline: auto;
+  }
+  /* 自分の狩りは、地図・比べる・一覧の画面が並ぶ。どの画面でも、領域の頭と中身を、同じ幅にそろえる。 */
+  .site[data-frame='hunt'] {
+    --lane: var(--container-wide);
   }
   /* 作業の場所：画面の高さに収め、中の物が、それぞれ送られる。低い画面では、これより縮めずに、ページのほうを流す。 */
   .fits {
     height: max(100dvh, 480px);
   }
-  .fits > .main {
+  .fits > .main,
+  .fits > .main > .body {
     display: flex;
     flex: 1 1 0;
     flex-direction: column;
@@ -70,7 +78,7 @@
     display: flex;
     align-items: center;
     height: 100%;
-    padding-inline: calc(var(--spacing-gutter) - 10px);
+    padding-inline: calc(var(--spacing-gutter) - 10px) calc(var(--spacing-gutter) - 10px + var(--gone, 0px));
   }
   .menu {
     width: 48px;
@@ -319,13 +327,21 @@
     flex: none;
     flex-wrap: wrap;
     gap: 10px 24px;
+    align-content: flex-start;
     margin-top: 40px;
-    padding: 20px var(--spacing-gutter) 26px;
+    /* 右下に留まる物（dock.tsx）に、いちばん下まで送ったときの中身も、ここの文も、隠れないように。 */
+    min-height: calc(var(--dock-h, 0px) + var(--lift, 0px));
+    padding: 20px calc(var(--spacing-gutter) + var(--dock-w, 0px) + 8px) calc(26px + var(--lift, 0px)) var(--spacing-gutter);
     border-top: 1px solid var(--color-rule);
     color: var(--color-mute);
     font-size: var(--text-note);
     line-height: var(--text-note--line-height);
     word-break: auto-phrase;
+  }
+  @media (width < 45rem) {
+    .foot {
+      padding: 20px var(--spacing-gutter) calc(26px + var(--dock-h, 0px) + var(--lift, 0px));
+    }
   }
   .foot b {
     margin-inline-end: 12px;
@@ -360,13 +376,7 @@
     }
   }
 
-  /* 領域の頭（MY HUNT）と、管理者の頭。 */
-  .region {
-    flex: none;
-  }
-  .main:not(.page) > .region {
-    margin-inline: var(--spacing-gutter);
-  }
+  /* 管理者の頭。 */
   .tabs {
     display: flex;
     flex-wrap: wrap;

@@ -1,4 +1,5 @@
 // サイトの今を、枠と画面から読む口（DK-0140）。
+import type { PageKey } from '@eliterundb/domain';
 import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import type { SiteStatus, Status } from './status.ts';
 
@@ -6,6 +7,8 @@ export type AppParts = {
   status: SiteStatus;
   /** ログインを始める。返すもの：Discord へ移り始めたか。 */
   signIn: () => Promise<boolean>;
+  /** その画面が、もう作られているか。 */
+  made: (page: PageKey) => boolean;
 };
 export const AppContext = createContext<AppParts | null>(null);
 function useParts() {
@@ -24,6 +27,9 @@ export function useSession() {
   const { status } = useParts();
   return { session: useStatus().session, askSession: () => status.askSession(), signOut: () => status.signOut() };
 }
+
+/** 画面が、もう作られているかを見る口（まだ無い画面への入口を、出さないため）。 */
+export const useMade = () => useParts().made;
 
 /** ログインを始める。leaving：Discord へ移っている途中（戻ってくるまで、続けて押させない）。 */
 export function useSignIn() {
