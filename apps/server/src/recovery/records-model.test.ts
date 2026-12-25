@@ -69,6 +69,8 @@ import { prepareRollback, restoreBackup, takeNow } from './restore.ts';
 // 古い写しから足し直したときだけは、①②を「模型の中にあるものだけ」で見て、足し直されたとおりに、模型を合わせる。
 
 const RUNS = 20;
+/** いつもの種（1〜`RUNS`）に出ない場面を見る種。1309：見えている記録の、ルートの持ち主だけが、いない（か、退会の予約をしている）。 */
+const RARE = [1309];
 const STEPS = 50;
 const PEOPLE = 3;
 const SEATS = 2;
@@ -394,6 +396,7 @@ async function run(seed: number): Promise<Record<string, number>> {
       const { version = null } = one.sent.route ?? {};
       const holder = version === null ? -1 : (routeOwner.get(version.id) ?? -1);
       if (version !== null && holder !== one.owner) count('a route of someone else');
+      if (version !== null && !open(holder)) count('a shown record whose route is gone');
       if (version !== null && open(holder)) seen.routes.set(version.id, { runner: model.people[holder]?.runner ?? '', stops: version.stops });
     }
     return seen;
@@ -1819,11 +1822,15 @@ async function run(seed: number): Promise<Record<string, number>> {
 }
 
 test(
-  `でたらめな操作を ${STEPS} 回ずつ、${RUNS} とおり：見えてよいものだけが見え、一覧も同じで、待っている申請だけが承認でき、消したものは残らない`,
+  `でたらめな操作を ${STEPS} 回ずつ、${RUNS + RARE.length} とおり：見えてよいものだけが見え、一覧も同じで、待っている申請だけが承認でき、消したものは残らない`,
   async () => {
     const total: Record<string, number> = {};
-    for (let seed = 1; seed <= RUNS; seed++) for (const [what, n] of Object.entries(await run(seed))) total[what] = (total[what] ?? 0) + n;
+    const add = async (seed: number): Promise<void> => {
+      for (const [what, n] of Object.entries(await run(seed))) total[what] = (total[what] ?? 0) + n;
+    };
+    for (let seed = 1; seed <= RUNS; seed++) await add(seed);
     // 見方が、空振りしていない（どの戻し方も、見える記録のある人の退会の予約と、その取り消しも、通っている）。
+    for (const seed of RARE) await add(seed);
     for (const how of ['ready', 'copy', 'old', 'none']) expect(total[`back ${how}`] ?? 0, how).toBeGreaterThan(0);
     // 1人に隠した記録が2件以上ある・隠した記録のある人が2人以上いる・席がある・席の人が来た、の、どれも、出ている。
     const seats = ['with a seat', 'a new seat', 'a seat again', 'place twice', 'place legacy', 'place dateless', 'place link', 'place teamless', 'place withdrawing', 'place no-name', 'come without a seat', 'come to a seat approval', 'come to a seat token', 'come to a seat open'];
@@ -1833,7 +1840,7 @@ test(
     const outside = ['a run is placed', 'a run is passed over', 'a run is left: held', 'a run is left: twin', 'a run is left: cut', 'one run is placed', 'one run is placed though it was cut', 'one run is refused: held', 'one run is refused: erased', 'a run is lost', 'a hidden run is lost', 'a runner from outside is lost', 'a runner from outside is swept', 'a name from outside is gone'];
     const linking = ['a runner is linked', 'linked to a new seat', 'link the same again', 'link linked', 'link hides the same record', 'link while the same request waits', 'link not-invited', 'link detached', 'link suspended', 'link withdrawing', 'link no-name', 'a runner is parted', 'part not-linked', 'part returns a dropped record', 'part forgets a request', 'part from someone leaving', 'part what was altered', 'a runner made for a link is forgotten', 'a run is placed for the linked person', 'leave with a linked runner', 'a runner is erased with the person it is linked to', 'a linked runner without records stays'];
     const linkedBack = ['linked again', 'parted again', 'a link is left to the admin', 'not linked to someone who left', 'hide what was linked to someone who is not here', 'not shown after the person asked to leave', 'linked before', 'linked before to someone erased', 'a lost link is parted', 'one run is refused: withdrawing', 'one run is refused: twice'];
-    for (const what of [...outside, ...linking, ...linkedBack, ...moved, ...movedBack, 'two routes in the parts', 'one with two hidden records', 'two people with hidden records', ...seats, ...seatsBack, 'leave while seen', 'stay and be seen', 'rename by the admin', 'hide all by the admin', 'send today', 'send after another today', 'hide what shows the old name']) expect(total[what] ?? 0, what).toBeGreaterThan(0);
+    for (const what of [...outside, ...linking, ...linkedBack, ...moved, ...movedBack, 'two routes in the parts', 'a shown record whose route is gone', 'one with two hidden records', 'two people with hidden records', ...seats, ...seatsBack, 'leave while seen', 'stay and be seen', 'rename by the admin', 'hide all by the admin', 'send today', 'send after another today', 'hide what shows the old name']) expect(total[what] ?? 0, what).toBeGreaterThan(0);
   },
   240_000,
 );

@@ -109,8 +109,24 @@ describe('重みと、人', () => {
     expect(characters(listOf(['A'], ['A'], ['A', { days: 168 }]))).toStrictEqual(['A 1 3']);
     expect(characters(listOf(['A', { who: 'x' }], ['B', { who: 'x' }], ['A', { who: 'y' }]))).toBe('few');
     expect(characters(listOf())).toBe('few');
-    // 何十年も前の記録しか無い人は、人の数にも入らない。
+    // 何十年も前の記録しか無い人は、並びにも入らない。
     expect(characterTrend(listOf(['A'], ['A'], ['A'], ['B', { days: 9_000 }]), NOW)).toStrictEqual({ has: true, value: { people: 3, uses: [{ what: 'A', share: 1, people: 3 }] } });
+    // 見るのは、いちばん新しい記録。古い記録が、いくつあっても、足りるようにはならない。
+    expect(characters(listOf(['A'], ['A'], ...Array.from({ length: 10 }, () => ['A', { who: 'x', days: 200 }] as const)))).toBe('few');
+  });
+
+  it('人の数は、このごろ（168 日より新しい記録で）走っている人・使った人。昔の人は、割合には、軽く入る', () => {
+    const old = Array.from({ length: 100 }, () => ['A', { days: 1_095 }] as const);
+    expect(characterTrend(listOf(...old, ['B'], ['B'], ['B']), NOW)).toStrictEqual({ has: true, value: { people: 3, uses: [{ what: 'B', share: 0.996046, people: 3 }, { what: 'A', share: 0.003954, people: 0 }] } });
+    // いまも走っている人が、昔だけ使った物も、同じ。168 日は入り、169 日は入らない。
+    const x = { who: 'x' };
+    expect(characters(listOf(['A', x], ['B', { ...x, days: 168 }], ['C', { ...x, days: 169 }], ['A'], ['A']))).toStrictEqual(['A 0.889194 3', 'B 0.055632 1', 'C 0.055175 0']);
+  });
+
+  it('1人の中で、ほかの記録に比べて軽すぎる記録（全体の 0 になるもの）は、並びに入らない', () => {
+    const { list, parts } = given([using('new', { who: 'x' }), using('new', { who: 'x' }), using('new', { who: 'x' }), using('old', { who: 'x', days: 2_520 }), using('new'), using('new')], [route('old', ['2:1'], [0, 0]), route('new', ['2:2'], [500, 0])]);
+    expect(lines(warpTrend(list, parts, NOW, TEYVAT))).toStrictEqual(['2 1 3']);
+    expect(lines(placeTrend(list, parts, NOW, TEYVAT), ({ x, y }) => `${x},${y}`)).toStrictEqual(['500,0 1 3']);
   });
 
   it('2人の記録は、2人それぞれの1件。片方がほかでも走っていれば、その人の中で分け合う', () => {
@@ -205,6 +221,11 @@ describe('地図の側', () => {
     expect(lines(placeTrend(list, parts, NOW, ENKA))).toBe('few');
   });
 
+  it('敵群の近さ：25 までは同じ場所。26 は、別の場所', () => {
+    const { list, parts } = given([using('r1'), using('r2'), using('r3')], [route('r1', [], [0, 0]), route('r2', [], [25, 0]), route('r3', [], [51, 0])]);
+    expect(lines(placeTrend(list, parts, NOW, TEYVAT), ({ x }) => String(x))).toStrictEqual(['13 0.666667 2', '51 0.333333 1']);
+  });
+
   it('同じ人が、ルートを直したあとは、前の版の場所が、だんだん減る', () => {
     const { list, parts } = given([using('old', { who: 'x', days: 84 }), using('new', { who: 'x' }), using('new'), using('new')], [route('old', ['2:1'], [0, 0]), route('new', ['2:2'], [500, 0])]);
     // x の中では、new が 1 ÷ 1.5、old が 0.5 ÷ 1.5。
@@ -215,16 +236,40 @@ describe('地図の側', () => {
 
 describe('鶴観', () => {
   const layouts = (...all: readonly (string | null)[]) => given(all.map((layout) => [null, { use: { tsurumi: layout as TsurumiLayout | null } }]));
-  it('地点ごとに、いちばん使われている種類。並んでいれば null。配置を出していない人は、数えない', () => {
-    const { list, parts } = layouts('AAAAAAAAAA', 'ABAAAAAAAA', 'BBAAAAAAAC', 'CBAAAAAAAB', null);
+  const answered = ({ list, parts }: ReturnType<typeof given>) => {
     const trend = tsurumiTrend(list, parts, NOW);
     if (!trend.has) throw new Error(trend.why);
-    expect(trend.value.people).toBe(4);
-    expect(TSURUMI_SPOTS.map((spot) => trend.value.spots[spot].most ?? '-').join('')).toBe('ABAAAAAAAA');
-    expect(trend.value.spots.A.uses).toStrictEqual([{ what: 'A', share: 0.5, people: 2 }, { what: 'B', share: 0.25, people: 1 }, { what: 'C', share: 0.25, people: 1 }]);
-    const even = layouts('AAAAAAAAAA', 'BBBBBBBBBB', 'CCCCCCCCCC');
-    const none = tsurumiTrend(even.list, even.parts, NOW);
-    expect(none.has && TSURUMI_SPOTS.map((spot) => none.value.spots[spot].most)).toStrictEqual(TSURUMI_SPOTS.map(() => null));
+    return trend.value;
+  };
+  const spotsOf = ({ spots }: ReturnType<typeof answered>) => TSURUMI_SPOTS.map((spot) => spots[spot].most ?? '-').join('');
+
+  it('配置の全部：いちばん使われているもの。地点ごとの種類を並べたものとは、違うことがある', () => {
+    // 地点 A〜E は B の4人、F〜J は A の3人が、いちばん多い。地点ごとに並べた BBBBBAAAAA は、だれも使っていない。
+    const camps = answered(layouts('AAAAAAAAAA', 'AAAAAAAAAA', 'AAAAAAAAAA', 'BBBBBCCCCC', 'BBBBBCCCCC', 'BBBBBBBBBB', 'BBBBBBBBBB'));
+    expect(camps.layout).toStrictEqual({ most: 'AAAAAAAAAA', uses: [{ what: 'AAAAAAAAAA', share: 0.428571, people: 3 }, { what: 'BBBBBBBBBB', share: 0.285714, people: 2 }, { what: 'BBBBBCCCCC', share: 0.285714, people: 2 }] });
+    expect(spotsOf(camps)).toBe('BBBBBAAAAA');
+  });
+
+  it('このごろ使った人が、1人だけのもの・並んでいるものは、いちばんとしない', () => {
+    // どの配置も1人ずつ。いちばん新しい1人が、少しだけ重い。
+    const alone = answered(given(['AAAAAAAAAA', 'BBBBBAAAAA', 'CCCCCAAAAA'].map((layout, days) => [null, { days, use: { tsurumi: layout as TsurumiLayout } }])));
+    expect(alone.layout.uses.map(({ people }) => people)).toStrictEqual([1, 1, 1]);
+    expect([alone.layout.most, spotsOf(alone)]).toStrictEqual([null, '-----AAAAA']);
+    // 昔の人が、いくらいても、1人と数えたまま。
+    const old = Array.from({ length: 40 }, () => [null, { days: 200, use: { tsurumi: 'BBBBBAAAAA' as TsurumiLayout } }] as const);
+    const faded = answered(given([...old, ...['AAAAAAAAAA', 'BBBBBAAAAA', 'CCCCCAAAAA'].map((layout) => [null, { use: { tsurumi: layout as TsurumiLayout } }] as const)]));
+    expect(faded.layout.uses[0]).toMatchObject({ what: 'BBBBBAAAAA', people: 1 });
+    expect(faded.layout.most).toBeNull();
+    const even = answered(layouts('AAAAAAAAAA', 'AAAAAAAAAA', 'BBBBBBBBBB', 'BBBBBBBBBB'));
+    expect([even.layout.most, spotsOf(even)]).toStrictEqual([null, '----------']);
+  });
+
+  it('地点ごとに、いちばん使われている種類。配置を出していない人は、数えない', () => {
+    const { list, parts } = layouts('AAAAAAAAAA', 'ABAAAAAAAA', 'BBAAAAAAAC', 'CBAAAAAAAB', null);
+    const value = answered({ list, parts });
+    expect(value.people).toBe(4);
+    expect(spotsOf(value)).toBe('ABAAAAAAAA');
+    expect(value.spots.A.uses).toStrictEqual([{ what: 'A', share: 0.5, people: 2 }, { what: 'B', share: 0.25, people: 1 }, { what: 'C', share: 0.25, people: 1 }]);
     expect(tsurumiTrend(layouts('AAAAAAAAAA', 'AAAAAAAAAA').list, parts, NOW).has).toBe(false);
   });
 });
@@ -291,9 +336,13 @@ describe('でたらめな一覧', () => {
       const people = [...new Set(counted.map(({ runners }) => runners[0]?.id))].map((one) => counted.filter(({ runners }) => runners[0]?.id === one));
       const sum = (values: readonly number[]) => values.reduce((all, value) => all + value, 0);
       const latest = (own: readonly ListedRecord[]) => Math.max(...own.map(weight));
-      for (const { what, share } of trend.value.uses) {
-        const used = (own: readonly ListedRecord[]) => sum(own.filter(({ summary }) => summary.team?.some(({ character }) => character === what)).map(weight)) / sum(own.map(weight));
+      const lately = (record: ListedRecord) => weight(record) >= 0.25;
+      expect(trend.value.people).toBe(people.filter((own) => own.some(lately)).length);
+      for (const { what, share, people: users } of trend.value.uses) {
+        const using = ({ summary }: ListedRecord) => summary.team?.some(({ character }) => character === what) === true;
+        const used = (own: readonly ListedRecord[]) => sum(own.filter(using).map(weight)) / sum(own.map(weight));
         expect(share).toBeCloseTo(sum(people.map((own) => latest(own) * used(own))) / sum(people.map(latest)), 5);
+        expect(users).toBe(people.filter((own) => own.some((record) => lately(record) && using(record))).length);
       }
     }
     expect(answered).toBeGreaterThan(20);

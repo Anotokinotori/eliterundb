@@ -110,10 +110,10 @@ describe('中身', () => {
     const at = (x: number, y: number, floor: string | null = null, map = '2') => ({ map, floor, x, y });
     const used = {
       ...route,
-      version: { ...route.version, stops: [{ kind: 'warp', warp: '10', at: at(1, 2), name: '名' }, { kind: 'via', at: at(3, 4) }, { kind: 'enemyGroup', at: at(-4_321.4, 87.6), name: '名', plannedCount: 3 }, { kind: 'enemyGroup', at: at(0.2, -0.2, '372', '7'), name: null, plannedCount: null }, { kind: 'warp', warp: '10', at: at(1, 2, null, '7'), name: null }] },
+      version: { ...route.version, stops: [{ kind: 'warp', warp: '10', at: at(1, 2), name: '名' }, { kind: 'via', at: at(3, 4) }, { kind: 'enemyGroup', at: at(-4_321.6, 87.6), name: '名', plannedCount: 3 }, { kind: 'enemyGroup', at: at(0.2, -0.2, '372', '7'), name: null, plannedCount: null }, { kind: 'warp', warp: '10', at: at(1, 2, null, '7'), name: null }] },
     } as unknown as SentRoute;
     await published(db, me, contentLike({ route: used }));
-    expect((await whole()).routes).toStrictEqual([{ id: route.version.id, warps: [['2', '10'], ['7', '10']], groups: [['2', null, -4_321, 88], ['7', '372', 0, 0]] }]);
+    expect((await whole()).routes).toStrictEqual([{ id: route.version.id, warps: [['2', '10'], ['7', '10']], groups: [['2', null, -4_322, 88], ['7', '372', 0, 0]] }]);
   });
 
   test('同じ版を使った記録がいくつあっても、版は、1回の中に1つ。版が違えば、別', async () => {

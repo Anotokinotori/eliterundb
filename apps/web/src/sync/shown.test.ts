@@ -3,7 +3,7 @@ import { type PartsList, type PartsListPage, type RecordList, type RecordListPag
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { createApiClient } from '../api/client.ts';
 import { FakeClock, tick } from './fakes.ts';
-import { readList, readParts, SHOWN_TIMEOUT_MS, TRIES } from './shown.ts';
+import { MOST_PAGES, readList, readParts, SHOWN_TIMEOUT_MS, TRIES } from './shown.ts';
 
 // 記録の一覧と、集計に使う分を、端末が受け取る所（DK-0168）。サーバーと時計は、にせもの。
 
@@ -74,11 +74,21 @@ describe('全部をそろえる', () => {
   });
 
   it('知らない形の答えは、投げずに、届かないのと同じ。聞き直さない', async () => {
-    for (const body of [null, 1, 'x', [], {}, { records: {}, next: null }, { records: [] }, { records: [], next: 3 }, { refused: 'later' }]) {
+    const [one, end] = [{ records: [], routes: [] }, { after: null, next: null }];
+    const bodies = [null, 1, 'x', [], {}, { ...end }, { ...one }, { ...one, after: null, next: 3 }, { ...one, next: null }, { ...one, after: 3, next: null }, { refused: 'later' }, { records: [], ...end }, ...[null, {}, [null], [1], [{}], [{ id: 1 }]].flatMap((all) => [{ ...one, ...end, records: all }, { ...one, ...end, routes: all }])];
+    for (const body of bodies) {
       const { asked, from } = bench(...json(body));
       expect(await readParts(from), JSON.stringify(body)).toStrictEqual({ type: 'offline' });
       expect(asked).toHaveLength(1);
     }
+    for (const records of [undefined, null, {}, [null], [{}]]) expect(await readList(bench(...json({ ...listed('a', null, null), records })).from), JSON.stringify(records)).toStrictEqual({ type: 'offline' });
+  });
+
+  it('続きが終わらない答えでは、決めた回数で、やめる', async () => {
+    let n = 0;
+    const { asked, from } = bench(() => Response.json(part(`r${n}`, n === 0 ? null : `x${n - 1}`, `x${n++}`)));
+    expect(await readParts(from)).toStrictEqual({ type: 'offline' });
+    expect(asked).toHaveLength(MOST_PAGES);
   });
 
   it('1回ごとに、時間の上限で、やめる', async () => {

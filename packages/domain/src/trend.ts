@@ -7,7 +7,8 @@
 // - 記録の重みは、走った日からの日数で決まり、`HALF_LIFE_DAYS` ごとに半分になる。走った日の無い記録は、数えない。
 // - 1人の中では、記録の重みで分け合う（何回走っても、1人ぶん）。人の重みは、その人の、いちばん新しい記録の重み。
 //   割合 ＝ Σ（人の重み × その人の、使った記録の重みの和 ÷ 全部の重みの和）÷ Σ（人の重み）
-// - 重みが `RECENT_WEIGHT` 以上の人が、`ENOUGH_PEOPLE` より少なければ、割合を出さずに、`few` を返す。
+// - 重みが `RECENT_WEIGHT` 以上の記録が、「このごろ」の記録。このごろの記録のある人が、`ENOUGH_PEOPLE` より少なければ、割合を出さずに、
+//   `few` を返す。答えに付ける人の数（`people`）も、このごろの記録で数える。
 // - 時刻は、外から渡す。渡したものは、書き換えない。投げない。重みを整数で持つので、記録を並べる順では、答えが変わらない。
 import { has, hasNot, type Computed } from './basis.ts';
 import type { ArtifactSetCount } from './build.ts';
@@ -25,7 +26,7 @@ const USUAL_DAYS = 84;
 /** 重みが半分になる日数。物ごとに持つ。 */
 export const HALF_LIFE_DAYS = { characters: USUAL_DAYS, teams: USUAL_DAYS, pairs: USUAL_DAYS, weapons: USUAL_DAYS, sets: USUAL_DAYS, warps: USUAL_DAYS, places: USUAL_DAYS, tsurumi: USUAL_DAYS } as const;
 type Kind = keyof typeof HALF_LIFE_DAYS;
-/** 「このごろ走っている人」と数える、重みの下限（半減期の2つ分）。 */
+/** 「このごろ」とする、記録の重みの下限（半減期の2つ分）。 */
 export const RECENT_WEIGHT = 1 / 4;
 /** 割合を出すのに要る、このごろ走っている人の数。 */
 export const ENOUGH_PEOPLE = 3;
@@ -68,7 +69,10 @@ export function partsListOf(pages: readonly PartsListPage[]): PartsList | null {
 }
 
 declare const FOR_AI: unique symbol;
-/** AI に渡す集計の、もと：ほかの場所から読んだ記録（`source`）を除いた一覧。 */
+/**
+ * AI に渡す集計の、もと：ほかの場所から読んだ記録（`source`）を除いた一覧。
+ * 型が止めるのは、除く前の一覧の、渡し間違いだけ。この型の値を広げて `records` を差し替えた物も、型には合うので、一覧は、ここを通した物をそのまま渡す。
+ */
 export type RecordListForAi = RecordList & { readonly [FOR_AI]: true };
 export const recordListForAi = (list: RecordList): RecordListForAi => ({ ...list, records: list.records.filter(({ source }) => source === null) }) as unknown as RecordListForAi;
 
@@ -78,48 +82,51 @@ export type Trend<Answer, From extends RecordList = RecordList> = Computed<Answe
 /** AI に渡してよい答え。`recordListForAi` を通した一覧から計算したものだけが、この型になる。 */
 export type TrendForAi<Answer> = Trend<Answer, RecordListForAi>;
 
-/** 使われている物の1つ。`share` は、使っている人の割合（0〜1）。`people` は、使った人の数（重みは、見ない）。 */
+/** 使われている物の1つ。`share` は、使っている人の割合（0〜1）。`people` は、このごろの記録で使った人の数（昔の記録にしか無い物は、0）。 */
 export type Use<What> = { readonly what: What; readonly share: number; readonly people: number };
-/** 使われている物の並び（割合の大きい順）。`people` は、もとにした人の数。 */
+/** 使われている物の並び（割合の大きい順）。`people` は、もとにした人のうち、このごろの記録のある人の数。 */
 export type Uses<What> = { readonly people: number; readonly uses: readonly Use<What>[] };
 
 /** 重みの 1。 */
 const ONE = 2 ** 30;
-/** もとにする記録と、人の数。`weight` は、その記録が、全体の中で持つ重み。 */
-type Crowd = { readonly runs: readonly { readonly record: ListedRecord; readonly weight: number }[]; readonly people: number };
+const isRecent = (weight: number): boolean => weight >= ONE * RECENT_WEIGHT;
+/** もとにする記録と、このごろの記録のある人の数。`weight` は、その記録が、全体の中で持つ重み（1 以上。0 になるほど軽い記録は、入らない）。 */
+type Crowd = { readonly runs: readonly { readonly record: ListedRecord; readonly weight: number; readonly recent: boolean }[]; readonly people: number };
 
 function crowdOf(records: readonly ListedRecord[], now: EpochMs, kind: Kind): Crowd | null {
   const today = Date.parse(runDateOf(now));
-  const people = new Map<string, { all: number; latest: number }>();
+  const weights = new Map<string, { all: number; latest: number }>();
   const runs = records.flatMap((record) => {
     if (record.summary.date === null) return [];
     const days = Math.max(0, today - Date.parse(record.summary.date)) / DAY_MS;
     const own = Math.round(ONE * 2 ** (-days / HALF_LIFE_DAYS[kind]));
     if (own === 0) return [];
     for (const { id } of record.runners) {
-      const { all, latest } = people.get(id) ?? { all: 0, latest: 0 };
-      people.set(id, { all: all + own, latest: Math.max(latest, own) });
+      const { all, latest } = weights.get(id) ?? { all: 0, latest: 0 };
+      weights.set(id, { all: all + own, latest: Math.max(latest, own) });
     }
     return [{ record, own }];
   });
-  if ([...people.values()].filter(({ latest }) => latest >= ONE * RECENT_WEIGHT).length < ENOUGH_PEOPLE) return null;
+  const people = [...weights.values()].filter(({ latest }) => isRecent(latest)).length;
+  if (people < ENOUGH_PEOPLE) return null;
   const weightOf = (own: number, id: string): number => {
-    const { all, latest } = people.get(id) ?? { all: 1, latest: 0 };
+    const { all, latest } = weights.get(id) ?? { all: 1, latest: 0 };
     return Math.round((latest * own) / all);
   };
-  return { runs: runs.map(({ record, own }) => ({ record, weight: record.runners.reduce((sum, { id }) => sum + weightOf(own, id), 0) })), people: people.size };
+  const weighed = runs.map(({ record, own }) => ({ record, weight: record.runners.reduce((sum, { id }) => sum + weightOf(own, id), 0), recent: isRecent(own) }));
+  return { runs: weighed.filter(({ weight }) => weight > 0), people };
 }
 
-/** 記録ごとに使った物（`usedIn`。名前と、物）から、割合を出す。並びは、割合 → 使った人の数 → 名前。 */
+/** 記録ごとに使った物（`usedIn`。名前と、物）から、割合を出す。並びは、割合 → このごろ使った人の数 → 名前。 */
 function usesOf<What>({ runs, people }: Crowd, usedIn: (record: ListedRecord) => Iterable<readonly [name: string, what: What]>): Uses<What> {
   const found = new Map<string, { readonly what: What; weight: number; readonly who: Set<string> }>();
   let all = 0;
-  for (const { record, weight } of runs) {
+  for (const { record, weight, recent } of runs) {
     all += weight;
     for (const [name, what] of new Map(usedIn(record))) {
       const one = found.get(name) ?? { what, weight: 0, who: new Set<string>() };
       one.weight += weight;
-      for (const { id } of record.runners) one.who.add(id);
+      if (recent) for (const { id } of record.runners) one.who.add(id);
       found.set(name, one);
     }
   }
@@ -204,7 +211,7 @@ export const placeTrend = <From extends RecordList>(list: From, parts: PartsList
     const routes = new Map<RouteMarks, { readonly of: number; weight: number; readonly places: [name: string, at: MapPosition][] }>();
     for (const { record, weight } of crowd.runs) {
       const marks = marksOf(parts, record);
-      if (marks === null || weight === 0) continue;
+      if (marks === null) continue;
       const route = routes.get(marks) ?? { of: routes.size, weight: 0, places: [] };
       route.weight += weight;
       routes.set(marks, route);
@@ -227,21 +234,25 @@ export const placeTrend = <From extends RecordList>(list: From, parts: PartsList
     });
   });
 
-/** 鶴観の、地点ごとの、配置の種類。`most` は、いちばん使われている種類（並んでいれば null）。 */
-export type TsurumiTrend = { readonly people: number; readonly spots: Readonly<Record<TsurumiSpot, { readonly most: TsurumiPattern | null; readonly uses: readonly Use<TsurumiPattern>[] }>> };
+/** 使われている物の並びと、いちばん使われている物（`most`。このごろ使った人が1人だけか、次の物と割合が並んでいれば、null）。 */
+type Most<What> = { readonly most: What | null; readonly uses: readonly Use<What>[] };
+/** 鶴観の配置。`layout` は、10 の地点の全部が同じ配置を、1つの物と数えたもの。`spots` は、地点ごとの、配置の種類。 */
+export type TsurumiTrend = { readonly people: number; readonly layout: Most<TsurumiLayout>; readonly spots: Readonly<Record<TsurumiSpot, Most<TsurumiPattern>>> };
 /** 鶴観の配置。もとは、配置を出している記録のある人（決まりは、問わない）。 */
 export function tsurumiTrend<From extends RecordList>(list: From, parts: PartsList, now: EpochMs): Trend<TsurumiTrend, From> {
   const layoutOf = ({ id }: ListedRecord): TsurumiLayout | null => parts.records.get(id)?.tsurumi ?? null;
   return answer(crowdOf(list.records.filter((record) => layoutOf(record) !== null), now, 'tsurumi'), (crowd) => {
-    const spotOf = (spot: TsurumiSpot) => {
-      const found = usesOf(crowd, (record): (readonly [TsurumiPattern, TsurumiPattern])[] => {
+    const mostOf = <What extends string>(partOf: (layout: TsurumiLayout) => What): Most<What> => {
+      const { uses } = usesOf(crowd, (record): (readonly [What, What])[] => {
         const layout = layoutOf(record);
-        const pattern = layout === null ? null : tsurumiPatternAt(layout, spot);
-        return pattern === null ? [] : [[pattern, pattern]];
-      }).uses;
-      const [first, second] = found;
-      return { most: first === undefined || first.share === second?.share ? null : first.what, uses: found };
+        if (layout === null) return [];
+        const part = partOf(layout);
+        return [[part, part]];
+      });
+      const [first, second] = uses;
+      return { most: first === undefined || first.people < 2 || first.share === second?.share ? null : first.what, uses };
     };
-    return { people: crowd.people, spots: Object.fromEntries(TSURUMI_SPOTS.map((spot) => [spot, spotOf(spot)])) as TsurumiTrend['spots'] };
+    const spots = Object.fromEntries(TSURUMI_SPOTS.map((spot) => [spot, mostOf((layout) => tsurumiPatternAt(layout, spot))])) as TsurumiTrend['spots'];
+    return { people: crowd.people, layout: mostOf((layout) => layout), spots };
   });
 }
