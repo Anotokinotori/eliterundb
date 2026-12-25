@@ -172,20 +172,31 @@ describe('止めているか・混んでいるか', () => {
     expect(count('health')).toBe(asked);
   });
 
-  test('stopped が分からないあと、聞き直しが届かなくても・落ちた答えでも、5分ごとに聞き続ける。分かったら、そのとおりに', async () => {
+  test('stopped が分からないあと、聞き直しが届かなくても・落ちた答えでも・少し待つように断られても、5分ごとに聞き続ける。分かったら、そのとおりに', async () => {
     const { status, answers, count } = setUp({ health: healthy({}, { stopped: null }) });
     await status.askHealth();
     answers.health = null;
     await vi.advanceTimersByTimeAsync(5 * MINUTE);
     answers.health = { status: 500, body: { error: 'failed' } };
     await vi.advanceTimersByTimeAsync(5 * MINUTE);
-    expect([count('health'), status.shown().halted]).toEqual([3, null]);
+    answers.health = { status: 429, body: { error: 'busy' }, retryAfter: 30 };
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect([count('health'), status.shown().halted, status.shown().busy]).toEqual([4, null, false]);
     answers.health = healthy({}, { stopped: { all: false, site: true, features: [] } });
     await vi.advanceTimersByTimeAsync(5 * MINUTE);
-    expect([count('health'), status.shown().halted]).toEqual([4, 'site']);
+    expect([count('health'), status.shown().halted]).toEqual([5, 'site']);
     answers.health = healthy();
     await vi.advanceTimersByTimeAsync(65 * MINUTE);
-    expect([count('health'), status.shown().halted]).toEqual([5, null]);
+    expect([count('health'), status.shown().halted]).toEqual([6, null]);
+  });
+
+  test('はじめの答えが届かないだけなら、聞き続けない（画面に戻ったときに聞く）', async () => {
+    const { status, count } = setUp({ health: null });
+    await status.askHealth();
+    await vi.advanceTimersByTimeAsync(65 * MINUTE);
+    expect(count('health')).toBe(1);
+    status.wake();
+    expect(count('health')).toBe(2);
   });
 
   test('知らせ：答えのとおりに。同じなら、描き直させない', async () => {
