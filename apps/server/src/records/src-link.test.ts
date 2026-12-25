@@ -524,6 +524,16 @@ describe('結び付いたあとに載せる', () => {
     expect((await seats())[(await readOf(later)).record]).toBe(p);
   });
 
+  test('前の先が、消えていく途中（予約の行も、まだある）：もういない人として、載せない', async () => {
+    await noteCuts(CUTS, [{ kind: 'runner-link', id: p, at: T, until: null, other: 'acc-1' }]);
+    await requestWithdrawal(CUTS, db, me, T);
+    await noteCuts(CUTS, [{ kind: 'erase', id: 'acc-1', at: T + 1, until: null }]);
+    const found = await lookOne(later);
+    expect(found.standing).toMatchObject({ linkedBefore: { accountId: 'acc-1', withdrawing: true, erased: true } });
+    await same(() => found.place(), { refused: 'erased' });
+    expect((await place([later], LATER)).left).toStrictEqual([{ id: later.id, why: 'cut' }]);
+  });
+
   test.each([
     ['退会して、消えた', 'erase', true],
     ['退会を選んだまま、戻して、アカウントごと無くなった', 'withdraw', true],
