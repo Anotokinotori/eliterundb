@@ -1,7 +1,7 @@
-// 公開の記録から、何が、どのくらい使われているかを出す計算（DK-0167。ECO-DEC-0003・0004、TIME-DEC-0017@r2、UI-DEC-0053@r2、AI-DEC-0004@r2、
+// 公開の記録から、何が、どのくらい使われているかを出す計算（DK-0170。ECO-DEC-0003・0004、TIME-DEC-0017@r2、UI-DEC-0053@r2、AI-DEC-0004@r2、
 // DATA-DEC-0020、OPS-DEC-0019@r2）。
 //
-// - もとは、サーバーの一覧の答え（ranking.ts の `RecordList`）と、集計に使う分の答え（`PartsList`。DK-0168）だけ。画面と、AI との接続は、同じ
+// - もとは、サーバーの一覧の答え（ranking.ts の `RecordList`）と、集計に使う分の答え（`PartsList`。DK-0171）だけ。画面と、AI との接続は、同じ
 //   ここの計算を使う。サーバーは、結果を持たない。
 // - 出すのは、使っている人の割合。使いやすさ・速さのことは、何も言わない。
 // - 記録の重みは、走った日からの日数で決まり、`HALF_LIFE_DAYS` ごとに半分になる。走った日の無い記録は、数えない。
@@ -21,7 +21,7 @@ import type { RouteVersionId } from './id.ts';
 import { DAY_MS, type EpochMs, runDateOf } from './time.ts';
 import { TSURUMI_SPOTS, tsurumiPatternAt, type TsurumiLayout, type TsurumiPattern, type TsurumiSpot } from './tsurumi.ts';
 
-// 数の決め方は、DK-0167。どれも、あとから替えられる。
+// 数の決め方は、DK-0170。どれも、あとから替えられる。
 const USUAL_DAYS = 84;
 /** 重みが半分になる日数。物ごとに持つ。 */
 export const HALF_LIFE_DAYS = { characters: USUAL_DAYS, teams: USUAL_DAYS, pairs: USUAL_DAYS, weapons: USUAL_DAYS, sets: USUAL_DAYS, warps: USUAL_DAYS, places: USUAL_DAYS, tsurumi: USUAL_DAYS } as const;

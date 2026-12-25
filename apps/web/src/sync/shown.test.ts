@@ -5,7 +5,7 @@ import { createApiClient } from '../api/client.ts';
 import { FakeClock, tick } from './fakes.ts';
 import { MOST_PAGES, readList, readParts, SHOWN_TIMEOUT_MS, TRIES } from './shown.ts';
 
-// 記録の一覧と、集計に使う分を、端末が受け取る所（DK-0168）。サーバーと時計は、にせもの。
+// 記録の一覧と、集計に使う分を、端末が受け取る所（DK-0171）。サーバーと時計は、にせもの。
 
 const START = 1_800_000_000_000;
 const CHANGED = { refused: 'changed' };

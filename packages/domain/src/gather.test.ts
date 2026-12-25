@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { gather, type Gathered, type Mark } from './gather.ts';
 
-// 点を、近いものどうしまとめる計算（DK-0167）。
+// 点を、近いものどうしまとめる計算（DK-0170）。
 
 const R = 30;
 const at = (of: number, x: number, y: number): Mark => ({ x, y, of });

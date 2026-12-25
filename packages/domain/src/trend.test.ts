@@ -13,7 +13,7 @@ import {
 } from './trend.ts';
 import { TSURUMI_SPOTS, type TsurumiLayout } from './tsurumi.ts';
 
-// 使われている割合の計算（DK-0167）。割合は、手で計算した値と比べる。
+// 使われている割合の計算（DK-0170）。割合は、手で計算した値と比べる。
 
 const NOW = jst('2026-12-26T12:00:00');
 const COSTS: CostTable = { characters: { limited5: [], standard5: [], other: [] }, weapons: { limited5: [], standard5: [], other: [] } };

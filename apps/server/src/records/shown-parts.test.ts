@@ -12,7 +12,7 @@ import { partsPage, publicBody, shownPage } from './shown.ts';
 import { PARTS_PAGE_SIZE, shownParts } from './shown-list.ts';
 import { type Place, placeOf } from './shown-mark.ts';
 
-// 集計に使う分（DK-0168）：一覧に無い、聖遺物のセットの数・鶴観の配置・ルートの点。共有のデータは、試験の実行環境の D1（手元の入れ物）。
+// 集計に使う分（DK-0171）：一覧に無い、聖遺物のセットの数・鶴観の配置・ルートの点。共有のデータは、試験の実行環境の D1（手元の入れ物）。
 
 const db: SharedDb = env.DB;
 const route = routeLike();
