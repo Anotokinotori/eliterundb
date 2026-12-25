@@ -37,6 +37,9 @@ export const isTop = (id: string) => open.at(-1)?.id === id;
 /** いくつの入れ物の中に、置かれているか。中から開く入れ物は、その入れ物の `children` か `foot` に書く（外に並べて書くと、分からない）。 */
 export const InOverlay = createContext(0);
 
+/** 閉じていく入れ物の中か。消え終わるまで、中身は前のまま残るが、もう無い物とみる（書きかけの守りが、使う）。 */
+export const InClosing = createContext(false);
+
 const Windows = createContext<ReactNode>(null);
 const InWindow = createContext(false);
 

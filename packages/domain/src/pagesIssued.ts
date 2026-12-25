@@ -3,8 +3,8 @@ import type { PageKey } from './pages.ts';
 /**
  * 配った住所の一覧（DK-0137）。試験だけが読む。ここにある住所は、いつまでも、書いてある画面を開く。
  *
- * 画面・`?` の名前・`sheet` の名前と段・Worker が先に受ける道・アプリの受け口・マニフェストの `start_url` を足したら、
- * それを使った住所を、1つ足す。替えるときは、前の行を残し、pages.ts の ALIASES に、別名を足す。
+ * 画面・`?` の名前・`sheet` の名前と段（出せる枠ごとに）・Worker が先に受ける道・アプリの受け口・マニフェストの `start_url` を
+ * 足したら、それを使った住所を、1つ足す。替えるときは、前の行を残し、pages.ts の ALIASES に、別名を足す。
  * 人に配り始めるまで（サイトを見せる前まで）は、行を直してよい。配り始めたら、行を消さない・書き替えない。
  */
 export const ISSUED: Readonly<Record<string, PageKey | 'server' | 'procedure'>> = {

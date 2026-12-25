@@ -7,7 +7,7 @@ import { falsePress } from './false-press.ts';
 import { IconButton } from './icon-button.tsx';
 import { CloseIcon } from './icons.tsx';
 import { isPress } from './keys.ts';
-import { InOverlay, isTop, TopSlot, useLayer } from './layers.tsx';
+import { InClosing, InOverlay, isTop, TopSlot, useLayer } from './layers.tsx';
 import styles from './overlay.module.css';
 import { WORDS } from './words.ts';
 
@@ -52,6 +52,7 @@ export const closing = (onClose: () => void) => (next: boolean, details: Dialog.
 export function OverlayPopup({ className, focusAfter, pane, ...props }: PopupProps) {
   const { open } = props;
   const layer = useLayer(open, props.onClose, pane !== undefined);
+  const leaving = useContext(InClosing) || !open;
   const popup = useRef<HTMLDivElement>(null);
   const inside = useRef(false);
   /** 消えていく途中に、続けて押されても、中の物に渡さない（2度押しで、することが2回走ったり、履歴を戻しすぎたりしないように）。 */
@@ -78,7 +79,9 @@ export function OverlayPopup({ className, focusAfter, pane, ...props }: PopupPro
       }}
       className={cx(styles.popup, className)}
     >
-      <Contents {...props} popup={popup} inside={inside} layer={layer} />
+      <InClosing value={leaving}>
+        <Contents {...props} popup={popup} inside={inside} layer={layer} />
+      </InClosing>
     </Dialog.Popup>
   );
 }

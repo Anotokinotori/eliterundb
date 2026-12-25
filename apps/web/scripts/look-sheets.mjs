@@ -632,6 +632,35 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
       await is(page, '上の書きかけが無くなったら、下は、尋ねずに閉じる', shut());
       quiet(page, '重ねた上の書きかけ');
 
+      // 右の書きかけを消して、下から出る物に替える。右の物は、消えていくあいだも、まだ画面にある。
+      const swift = await open(browser, '/ai');
+      await people(swift);
+      await swift.evaluate(() => document.documentElement.style.setProperty('--transition-duration-exit', '3s'));
+      const note = swift.getByLabel('メモ');
+      const write = async () => { await link(swift, '書く').click(); await opened(swift, '書く'); await note.fill('さ'); };
+      await write();
+      await swift.locator('[data-people] + ul a', { hasText: 'はじめに' }).evaluate((el) => el.click()); // 後ろの一覧の候補の代わり
+      await drop(swift).click();
+      await is(swift, '右の書きかけを消して、下から出る物へ', shown(['intro'], ['はじめに']));
+      await opened(swift, 'はじめに');
+      const fading = await note.count();
+      await swift.keyboard.press('Escape');
+      await is(swift, '消えていく物のことは、もう尋ねない', shut());
+      same('そのとき、書いた所は、まだ消えていく途中', fading, 1);
+      await gone(swift);
+      await write();
+      await close(swift, '書く').click();
+      await drop(swift).click();
+      await is(swift, '消して閉じる', shut());
+      await swift.goForward();
+      await is(swift, '消えきる前に、開き直す', shown(['write'], ['書く']));
+      await opened(swift, '書く');
+      const back2 = await note.inputValue();
+      await swift.keyboard.press('Escape');
+      await is(swift, '字が残っていれば、また尋ねる', [...shown(['write'], ['書く']).slice(0, 2), ['書く', ASK]]);
+      same('そのとき、字は、残っていた', back2, 'さ');
+      quiet(swift, '消えていく書きかけ');
+
       // 画面そのものの書きかけ。
       const own = await open(browser, '/wishes');
       await until(() => over(own), ['/wishes', '祈願', []]);

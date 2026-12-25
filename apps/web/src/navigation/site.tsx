@@ -174,7 +174,7 @@ export class Site {
         path: routerPath(PAGES[page].path),
         loader: () => {
           entering();
-          return this.part(() => this.#load(page));
+          return this.part(`page.${page}`, () => this.#load(page));
         },
         component: () => {
           const Screen = this.#ready.get(page);
@@ -218,11 +218,11 @@ export class Site {
   }
 
   /**
-   * あとから読む束を、読む。届かなければ、サイトにつながるかぎり、その住所を1度だけ、読み込み直す：新しい版が載って、
+   * あとから読む束を、読む。届かなければ、サイトにつながるかぎり、1つの束（name）で1度だけ、ページを読み込み直す：新しい版が載って、
    * 前の版の束が消えたのなら、今の版が届く（ブラウザは、1度届かなかった束を、覚えたままにすることがあるので、同じ版でも、読み込み直す）。
    * 本人が「もう一度」を押したときは、何度でも。
    */
-  readonly part = async <T,>(load: () => Promise<T>): Promise<T> => {
+  readonly part = async <T,>(name: string, load: () => Promise<T>): Promise<T> => {
     const asked = this.#asked;
     try {
       return await load();
@@ -231,14 +231,14 @@ export class Site {
       if (asked) {
         reloading = (await this.fresh.look(true)) !== 'unknown';
         if (reloading) this.fresh.reload();
-      } else reloading = await this.reloadOnce(this.router.history.location.href, true);
+      } else reloading = await this.reloadOnce(name, true);
       if (reloading) await new Promise((resolve) => setTimeout(resolve, RELOADING));
       throw new Unreached('束が、届きませんでした', { cause });
     }
   };
 
-  /** その住所を、1度だけ、読み込み直す（fresh.ts）。書きかけがあれば、しない。返すもの：読み込み直し始めたか。 */
-  readonly reloadOnce = (href: string, evenSame = false) => this.fresh.reloadOnce(href, evenSame, () => !this.#unsaved(0));
+  /** ページを、1度だけ、読み込み直す（fresh.ts）。書きかけがあれば、しない。返すもの：読み込み直し始めたか。 */
+  readonly reloadOnce = (what: string, evenSame = false) => this.fresh.reloadOnce(what, evenSame, () => !this.#unsaved(0));
 
   /** 「もう一度」：いまの画面を、束から読み直して、描き直す。 */
   readonly #again = async () => {
@@ -261,7 +261,7 @@ export class Site {
   readonly sheet = (name: string): Part | Promise<Part> => {
     const ready = this.#sheetReady.get(name);
     if (ready) return ready;
-    const coming = this.#sheetComing.get(name) ?? this.part(() => this.#loadSheet(name));
+    const coming = this.#sheetComing.get(name) ?? this.part(`sheet.${name}`, () => this.#loadSheet(name));
     this.#sheetComing.set(name, coming);
     return coming;
   };
@@ -491,8 +491,8 @@ export class Site {
     const before = this.#shown;
     this.#shown = here;
     if (before?.key === here.key) return false;
-    // 移り終わっても残っている書きかけは、また守る。閉じていく入れ物の中の物は、消えるところなので、除く。
-    for (const draft of this.#drafts) if (draft.level <= here.sheets.length) draft.given = false;
+    // 移り終わっても残っている書きかけは、また守る（閉じていく入れ物の中の物は、もう外れている。unsaved.tsx）。
+    for (const draft of this.#drafts) draft.given = false;
     if (this.#settled()) this.#unseen = null;
     this.router.options.defaultPendingMs = PATIENCE;
     const moved = before === null || placeOf(before) !== placeOf(here);

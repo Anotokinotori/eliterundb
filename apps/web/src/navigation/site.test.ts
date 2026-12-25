@@ -405,7 +405,7 @@ test('届かなかった入れ物の中身は、開き直すか、別の物を�
     if (!online) throw new TypeError('届かない');
     return part;
   });
-  const { site, show } = setUp('/bag', undefined, { 'try-a': load });
+  const { site, show, reloads } = setUp('/bag', undefined, { 'try-a': load });
   const result = async () => {
     const got = Promise.resolve(site.sheet('try-a')).catch((error: unknown) => error);
     await vi.runAllTimersAsync();
@@ -422,7 +422,7 @@ test('届かなかった入れ物の中身は、開き直すか、別の物を�
     to({ ...A, step: 'more' }, C);
     expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 1]);
     to(B);
-    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 2]);
+    expect([await result(), load.mock.calls.length, reloads()]).toEqual([expect.any(Unreached), 2, 1]); // 読み込み直すのは、選び替えても、1度だけ
     online = true;
     site.close(1);
     show();
@@ -722,21 +722,10 @@ describe('書きかけの守り', () => {
     expect([lost.history.location.href, lost.win.unload()]).toEqual(['/bag', true]);
   });
 
-  test('消してよいと答えて閉じた入れ物の中の物は、閉じていくあいだも、もう尋ねない。残る画面の物は、守ったまま', async () => {
-    const it = await open(A);
-    it.site.draft(1); // 閉じる動きが終わるまで、外れない
-    it.site.close(1);
-    leaving.answer(true);
-    await it.settle();
-    expect([it.history.location.href, it.win.unload()]).toEqual(['/bag', false]);
-    it.site.draft(0);
-    expect(it.win.unload()).toBe(true);
-  });
-
   test('書きかけがあるあいだは、かってに読み込み直さない：束が届かなくても・知らない物のある住所でも・見に行くあいだに書き始めても', async () => {
     const it = await open(A);
     const draft = it.site.draft(1);
-    const result = it.site.part(() => Promise.reject(new TypeError('届かない'))).catch((error: unknown) => error);
+    const result = it.site.part('a', () => Promise.reject(new TypeError('届かない'))).catch((error: unknown) => error);
     await vi.runAllTimersAsync();
     expect([await result, await it.site.reloadOnce('/bag?x=1', true), it.reloads()]).toEqual([expect.any(Unreached), false, 0]);
     draft.drop();
@@ -770,17 +759,24 @@ describe('リンクの押し方', () => {
   });
 });
 
-test('束が届かないとき：1度だけ読み込み直し、それでも届かなければ、訳を渡す。覚えに、鍵を残さない', async () => {
+test('束が届かないとき：1つの束で1度だけ読み込み直し、それでも届かなければ、訳を渡す。住所が替わっても、くり返さない。覚えに、鍵を残さない', async () => {
   vi.useFakeTimers();
-  const { site, kept, reloads } = setUp(`${RECORD}#k=secret`);
-  const lost = () => Promise.reject(new TypeError('届かない'));
-  for (let i = 0; i < 2; i++) {
-    const result = site.part(lost).catch((error: unknown) => error);
+  const { site, kept, show, reloads } = setUp(`${RECORD}#k=secret`);
+  const lost = async (name: string) => {
+    const result = site.part(name, () => Promise.reject(new TypeError('届かない'))).catch((error: unknown) => error);
     await vi.runAllTimersAsync();
     expect(await result).toBeInstanceOf(Unreached);
+    return reloads();
+  };
+  try {
+    expect([await lost('a'), await lost('a')]).toEqual([1, 1]);
+    site.go('/bag');
+    show();
+    expect([await lost('a'), await lost('b'), await lost('b')]).toEqual([1, 2, 2]);
+    expect([...kept.values()].join()).not.toContain('secret');
+  } finally {
+    vi.useRealTimers();
   }
-  expect([reloads(), [...kept.values()].join().includes('secret')]).toEqual([1, false]);
-  vi.useRealTimers();
 });
 
 describe('ルーターの木', () => {

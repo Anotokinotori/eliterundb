@@ -30,18 +30,25 @@ test('表の全部の画面が、配った住所の一覧にある（番号の�
     const mine = issued.filter((one) => one.page === page);
     const { path, query } = PAGES[page];
     if (!path.includes('$') || path.endsWith('?')) expect(mine.some((one) => one.at.id === null), `${page}（番号なし）`).toBe(true);
-    if (path.includes('$')) expect(mine.some((one) => one.at.id !== null), `${page}（番号）`).toBe(true);
+    if (path.includes('$')) expect(mine.some((one) => one.at.id === idOf(page)), `${page}（番号）`).toBe(true); // 種類ごとに違う番号なので、種類を替えても気づく
     for (const name of Object.keys(query ?? {})) expect(mine.some((one) => one.at.query[name] !== undefined), `${page} の ${name}`).toBe(true);
   }
   for (const old of Object.keys(ALIASES)) expect(Object.keys(ISSUED)).toContain(old);
 });
 
-/** 表の入れ物のうち、配った住所の一覧に、名前か段の例が無い物。 */
-const unissued = () => {
-  const seen = Object.keys(ISSUED).flatMap((href) => readAddress(href).sheets);
-  return Object.entries(SHEETS).flatMap(([name, { steps = [] }]) => [null, ...steps].filter((step) => !seen.some((one) => one.name === name && one.step === step)).map((step) => (step === null ? name : `${name} の ${step}`)));
+/** 表の入れ物のうち、住所の一覧に、名前・段・出せる枠・指す物の種類の、どれかの例が無い物。 */
+const unissued = (list: Readonly<Record<string, string>> = ISSUED) => {
+  const seen = Object.entries(list).flatMap(([href, page]) => readAddress(href).sheets.map((one) => ({ ...one, frame: PAGES[page as PageKey]?.frame })));
+  return Object.entries(SHEETS).flatMap(([name, { of, on = ['public', 'hunt'], steps = [] }]) => {
+    const mine = seen.filter((one) => one.name === name);
+    const has: Record<string, boolean> = { [name]: mine.some((one) => one.step === null) };
+    for (const step of steps) has[`${name} の ${step}`] = mine.some((one) => one.step === step);
+    for (const frame of on) has[`${name}（${frame}）`] = mine.some((one) => one.frame === frame);
+    if (of && of !== 'thing') has[`${name} の番号`] = mine.some((one) => one.id === IDS[of]);
+    return Object.keys(has).filter((what) => !has[what]);
+  });
 };
-test('重ねて開く入れ物も、名前と段の全部が、配った住所の一覧にある', () => {
+test('重ねて開く入れ物も、名前・段・出せる枠・指す物の種類の全部が、配った住所の一覧にある', () => {
   expect(unissued()).toEqual([]);
   for (const name of Object.keys(SHEETS)) expect(name).toMatch(/^[a-z]+(?:-[a-z]+)*$/);
 });
@@ -81,7 +88,14 @@ describe('重ねて開く入れ物', () => {
   });
 
   test('一覧に書き忘れたら、気づく', () => {
-    expect(unissued()).toEqual(['try', 'try の more', 'try-public']);
+    expect(unissued()).toEqual(['try', 'try の more', 'try（public）', 'try（hunt）', 'try-public', 'try-public（public）']);
+    SHEETS['try'] = { title: '試し', of: 'own', side: 'right' };
+    const list = { [`/bag?sheet=try.${IDS.own}`]: 'bag', '/bag?sheet=try-public': 'bag' };
+    expect(unissued(list)).toEqual(['try（hunt）']);
+    const both = { ...list, [`/hunt?sheet=try.${IDS.own}`]: 'hunt' };
+    expect(unissued(both)).toEqual([]);
+    SHEETS['try'] = { title: '試し', of: 'public', side: 'right' };
+    expect(unissued(both)).toEqual(['try の番号']);
   });
 });
 

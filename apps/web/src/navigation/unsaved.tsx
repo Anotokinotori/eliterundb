@@ -1,6 +1,7 @@
 // 書きかけの守り（DK-0151）。書く所がするのは、useUnsaved に、書きかけがあるかを渡すことだけ。消える前に尋ねるのは、移る仕組み（site.tsx）がする。
 import { useCallback, useContext, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { Button } from '../ui/button.tsx';
+import { InClosing } from '../ui/layers.tsx';
 import { Modal } from '../ui/modal.tsx';
 import { SheetLevel, useSite } from './here.ts';
 import { leaving } from './leaving.ts';
@@ -42,16 +43,17 @@ export function Leaving() {
 export function useUnsaved(dirty: boolean): () => void {
   const site = useSite();
   const level = useContext(SheetLevel);
+  const guarded = !useContext(InClosing) && dirty; // 閉じていく入れ物の中の物は、消えるところなので、もう尋ねない
   const mine = useRef<ReturnType<typeof site.draft> | null>(null);
   useLayoutEffect(() => {
-    if (!dirty) return;
+    if (!guarded) return;
     const draft = site.draft(level);
     mine.current = draft;
     return () => {
       mine.current = null;
       draft.drop();
     };
-  }, [site, level, dirty]);
+  }, [site, level, guarded]);
   return useCallback(() => {
     if (mine.current) mine.current.saved = true;
   }, []);
