@@ -1,4 +1,4 @@
-// 画面の右下（UI-DEC-0051・0009。DK-0157）：AI 相談の入口と、画面が置く固定のボタン。置くのは、この2つだけ。
+// 画面の右下（UI-DEC-0051・0009。DK-0158）：AI 相談の入口と、画面が置く固定のボタン。置くのは、この2つだけ。
 import { addressOf } from '@eliterundb/domain';
 import { createContext, type ReactNode, type RefCallback, useContext, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';

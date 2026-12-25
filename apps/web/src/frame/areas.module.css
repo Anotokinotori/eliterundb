@@ -1,6 +1,6 @@
-/* 領域の頭（areas.tsx。DK-0156）。管理者の頭は、frame.module.css。 */
+/* 領域の頭（areas.tsx。DK-0157）。管理者の頭は、frame.module.css。 */
 @layer components {
-  /* 領域の頭（MY HUNT。DK-0156）：左に大きな薄い英字、右に4つ。 */
+  /* 領域の頭（MY HUNT。DK-0157）：左に大きな薄い英字、右に4つ。 */
   .region {
     flex: none;
   }

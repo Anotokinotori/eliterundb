@@ -27,7 +27,7 @@ type HuntHeadProps = {
   answers: boolean;
 };
 
-/** 自分の狩りの頭（UI-DEC-0080@r2。DK-0156）。4つの画面のあいだでは、この1つが残り、選んだ印だけが動く。 */
+/** 自分の狩りの頭（UI-DEC-0080@r2。DK-0157）。4つの画面のあいだでは、この1つが残り、選んだ印だけが動く。 */
 export function HuntHead({ title, trail, covered, answers }: HuntHeadProps) {
   // カレンダーなど、4つに無い画面は、ホームの下（UI-DEC-0038@r5）。
   const at = Math.max(

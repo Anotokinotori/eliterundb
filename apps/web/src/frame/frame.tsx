@@ -29,7 +29,7 @@ const NO_SHEETS: readonly Sheet[] = [];
 const NO_NAMES: ReadonlyMap<string, string> = new Map();
 
 /**
- * 着いた画面を、短く出す（UI-DEC-0098。DK-0155）。枠と領域の頭は動かさない。濃さだけを替えるので、押せる所も、戻す位置も、はじめから終わりの形。
+ * 着いた画面を、短く出す（UI-DEC-0098。DK-0156）。枠と領域の頭は動かさない。濃さだけを替えるので、押せる所も、戻す位置も、はじめから終わりの形。
  * 戻ったときは、動かさない（見ていた所を、そのまま見せる）。
  */
 function comeIn(body: HTMLElement, came: Came): Animation | null {
