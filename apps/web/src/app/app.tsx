@@ -6,6 +6,7 @@ import { Failed, LastResort, Waiting } from '../frame/says.tsx';
 import { Frame } from '../frame/frame.tsx';
 import { pageFresh, tabMemory } from '../navigation/fresh.ts';
 import { type Screens, type SheetParts, Site, SiteView } from '../navigation/site.tsx';
+import { place } from '../screens/screens.ts';
 import { notify } from '../ui/notice-list.ts';
 import { UiProvider } from '../ui/provider.tsx';
 import { AppContext, type AppParts } from './context.tsx';
@@ -33,6 +34,7 @@ export function openApp(screens: Screens, sheets: SheetParts): ReactNode {
   const door = new DeviceDoor(status, site.part);
   const parts: AppParts = {
     status,
+    made: (page) => screens[page] !== place,
     signIn: async () => {
       // 規格外：Discord へ出かける
       const began = await signIn({ client, memory, here: `${location.pathname}${location.search}`, leave: (url) => location.assign(url) });

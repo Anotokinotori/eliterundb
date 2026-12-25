@@ -3,9 +3,9 @@ import { type Sheet, SHEETS } from '@eliterundb/domain';
 import { Outlet, useRouteContext } from '@tanstack/react-router';
 import { createContext, type RefObject, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { withoutHash } from './fresh.ts';
-import { type Here, SiteContext } from './site.tsx';
+import { type Came, type Here, SiteContext } from './site.tsx';
 
-export type { Here };
+export type { Came, Here };
 
 /** 枠の中で、画面が入る所。 */
 export const Screen = Outlet;
@@ -18,6 +18,9 @@ export function useSite() {
   if (!site) throw new Error('移る仕組みは、SiteView の中で使います。');
   return site;
 }
+
+/** いまの画面に、どう着いたか（DK-0156）。同じ画面にいるあいだは、替わらない（条件・入れ物・選んだ物が替わっても）。 */
+export const useCame = (): Came => useSite().came(useHere());
 
 /** いま描いている所：0 は画面、1・2 は、重ねた入れ物（下から）。 */
 export const SheetLevel = createContext(0);

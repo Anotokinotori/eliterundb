@@ -5,20 +5,25 @@ import '../../src/design/index.css';
 import '../../src/design/fonts.ts';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { aiLink } from '../../src/app/ai.ts';
 import { openApp } from '../../src/app/app.tsx';
 import { SCREENS } from '../../src/screens/screens.ts';
-import { Broken, Far, Pick, Rows, Work } from './screens.tsx';
+import { Bottom, Broken, Far, Hunt, Pick, Work } from './screens.tsx';
 import { PARTS, People, Writing } from './sheets.tsx';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('画面を置く場所（#root）が、index.html にありません。');
+
+// AI 相談の入口は、行き先の画面があるときだけ出る：off で準備の画面を足し、on でつながっていることにする。
+const { ai } = globalThis.look ?? {};
+aiLink.tell(ai === 'on');
 
 createRoot(root).render(
   <StrictMode>
     {openApp(
       {
         ...SCREENS,
-        home: async () => Rows,
+        home: () => import('./home.tsx').then((m) => m.Rows),
         record: async () => Far,
         bag: () => import('./late.tsx').then((m) => m.Late), // 分けた束
         characters: async () => Broken,
@@ -27,6 +32,10 @@ createRoot(root).render(
         ai: async () => People,
         submit: async () => Writing,
         huntRoutes: async () => Writing,
+        hunt: async () => Hunt,
+        huntHistory: async () => Hunt,
+        wishPlan: async () => Bottom,
+        ...(ai === 'off' && { aiSetup: async () => Broken }),
       },
       PARTS,
     )}

@@ -2,7 +2,8 @@
 import { PAGE_KEYS, type PageKey } from '@eliterundb/domain';
 import type { Screens, SheetParts } from '../navigation/site.tsx';
 
-const place = () => import('./place.tsx').then((m) => m.Place);
+/** まだ作られていない画面。 */
+export const place = () => import('./place.tsx').then((m) => m.Place);
 
 const MADE: Partial<Screens> = {};
 

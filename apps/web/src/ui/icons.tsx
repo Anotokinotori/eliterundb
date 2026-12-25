@@ -15,6 +15,8 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleAlert,
+  History,
+  House,
   ImageOff,
   LogOut,
   type LucideIcon,
@@ -27,11 +29,13 @@ import {
   Plus,
   Podium,
   RefreshCcwDot,
+  Route,
   Search,
   Settings,
   Sparkle,
   Timer,
   UserRound,
+  Video,
   X,
 } from 'lucide-react';
 
@@ -56,13 +60,17 @@ export const BagIcon = /* @__PURE__ */ icon(Backpack);
 export const CharacterIcon = /* @__PURE__ */ icon(UserRound);
 export const CheckIcon = /* @__PURE__ */ icon(Check);
 export const CloseIcon = /* @__PURE__ */ icon(X);
+export const CompareIcon = /* @__PURE__ */ icon(Video); // 動画比較
 export const EditIcon = /* @__PURE__ */ icon(Pencil);
 export const ExcludeIcon = /* @__PURE__ */ icon(Ban);
 export const ForwardIcon = /* @__PURE__ */ icon(ChevronRight);
 export const GuideIcon = /* @__PURE__ */ icon(BookOpen);
+export const HistoryIcon = /* @__PURE__ */ icon(History); // 狩り履歴
+export const HuntHomeIcon = /* @__PURE__ */ icon(House); // 自分の狩りのホーム（サイトのホームには使わない。UI-DEC-0098）
 export const HuntIcon = /* @__PURE__ */ icon(Timer); // 自分の狩り
 export const MenuIcon = /* @__PURE__ */ icon(Menu);
 export const NoImageIcon = /* @__PURE__ */ icon(ImageOff);
+export const OwnRouteIcon = /* @__PURE__ */ icon(Route); // 自分のルート
 export const OpenBelowIcon = /* @__PURE__ */ icon(ChevronDown);
 export const PauseIcon = /* @__PURE__ */ icon(Pause);
 export const PlayIcon = /* @__PURE__ */ icon(Play);

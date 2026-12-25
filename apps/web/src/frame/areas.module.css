@@ -1,0 +1,91 @@
+/* 領域の頭（areas.tsx。DK-0157）。管理者の頭は、frame.module.css。 */
+@layer components {
+  /* 領域の頭（MY HUNT。DK-0157）：左に大きな薄い英字、右に4つ。 */
+  .region {
+    flex: none;
+  }
+  /* 同じ幅の4列。選んだ印の黒い面だけが、名前の後ろを、隣へ滑る。溝や、下に敷く面は置かない。 */
+  .ways {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    align-self: center;
+    margin-block: 0 -8px; /* 英字の、見えている高さの真ん中に */
+    isolation: isolate;
+  }
+  .ways::before {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    z-index: -1;
+    width: 25%;
+    border-radius: var(--radius-part);
+    background-color: var(--color-ink);
+    translate: calc(var(--at) * 100%) 0;
+    transition: translate var(--transition-duration-move) var(--ease-settle);
+  }
+  .way {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: var(--spacing-control);
+    padding-inline: 16px;
+    border-radius: var(--radius-part);
+    color: var(--color-ink-soft);
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+    text-align: center;
+    white-space: nowrap;
+    transition-property: background-color, color;
+    transition-duration: var(--transition-duration-press);
+    transition-timing-function: var(--ease-settle);
+  }
+  .way > svg {
+    flex: none;
+  }
+  .way[aria-current] {
+    color: var(--color-on-ink);
+  }
+  @media (hover: hover) {
+    .way:not([aria-current]):hover {
+      background-color: var(--color-tint);
+      color: var(--color-ink);
+    }
+  }
+  /* 狭いとき：英字の下に、4つを横いっぱいに。名前だけを見せる。 */
+  @container (width < 45rem) {
+    .ways {
+      flex: 1;
+      margin-block: 0;
+    }
+    .way {
+      padding-inline: 4px;
+      font-size: var(--text-sub);
+    }
+    .way > svg {
+      display: none;
+    }
+  }
+  /* 字を大きくしていて、1列に入らないとき。 */
+  @container (width < 17em) {
+    .ways {
+      grid-template-columns: repeat(2, 1fr);
+    }
+    .ways::before {
+      width: 50%;
+      height: 50%;
+      translate: calc(var(--col) * 100%) calc(var(--row) * 100%);
+    }
+  }
+  @media (forced-colors: active) {
+    .ways::before,
+    .way[aria-current] {
+      background-color: Highlight;
+      color: HighlightText;
+      forced-color-adjust: none;
+    }
+  }
+}

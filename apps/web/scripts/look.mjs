@@ -2070,10 +2070,10 @@ const CHECKS = {
       const tall = await bar.locator('span').evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize) * 0.7);
       return [ink.filter(Boolean).length / tall, ink[Math.round(box.height) - 3]];
     };
-    for (const [word, share] of [['WISHES', 0.8], ['MY HUNT', 0.8], ['ROUTE', 0.8], ['LEADERBOARD', 1]]) {
+    for (const [word, share] of [['WISHES', 0.8], ['MY HUNT', 0.87], ['ROUTE', 0.87], ['LEADERBOARD', 1]]) {
       const [got, cut] = await shown(word);
       // 丸い字は、上と下に少しはみ出すので、数 % 多めに出る。
-      same(`${word}：${share < 1 ? '下の2割が切れて、8割が見える' : '切れずに、全部が見える'}（${got.toFixed(2)}）`, [Math.abs(got - share) < 0.07, cut], [true, share < 1]);
+      same(`${word}：${share < 1 ? `下の端だけが切れて、${share * 100}% が見える` : '切れずに、全部が見える'}（${got.toFixed(2)}）`, [Math.abs(got - share) < 0.05, cut], [true, share < 1]);
     }
     const act = part(page, '大きな薄い英字').getByRole('button', { name: 'ホーム' });
     /** 英字と、上に重ねる物の、上下の重なり。 */

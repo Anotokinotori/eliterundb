@@ -1,5 +1,6 @@
 /* 大きな薄い英字（UI-DEC-0072・0088・0140。DK-0109）。
-   Bebas Neue の大文字の高さは 0.7em。下の2割（0.14em）を切り、8割（0.56em）を見せる。 */
+   Bebas Neue の大文字の高さは 0.7em。下の2割（0.14em）を切り、8割（0.56em）を見せる。
+   U は、下の丸みまで見えないと II に読めるので、U のある語（MY HUNT・ROUTE）は、87%（0.61em）を見せる。 */
 @layer components {
   .bar {
     --show: 0.56;
@@ -16,6 +17,9 @@
   }
   .l {
     --word: clamp(96px, 17.5vw, 268px);
+  }
+  .round {
+    --show: 0.61;
   }
   .whole {
     --show: 0.75;
@@ -46,6 +50,14 @@
     white-space: nowrap;
     /* 字の下の端は、行の箱の下の端から 0.05em 上。 */
     translate: 0 calc(0.75em - var(--show) * 1em);
+  }
+  .answers .word {
+    animation: settle calc(var(--transition-duration-enter) * 2) var(--ease-settle) backwards; /* 規格外：読み取れるだけの長さ。操作は待たせない */
+  }
+  @keyframes settle {
+    from {
+      color: var(--color-mute);
+    }
   }
   .over {
     position: relative;
