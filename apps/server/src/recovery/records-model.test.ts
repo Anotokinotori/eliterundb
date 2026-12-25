@@ -655,8 +655,12 @@ async function run(seed: number): Promise<Record<string, number>> {
       insiders.set(accountId, (await readSession(db, await startSession(db, accountId, EPOCH, now), EPOCH, now)) as Insider);
       if (random() < 0.25) await leave(ownerOf(accountId));
     },
-    // 記録を置いた番号の、来た人の、入室の許可を取り消す。許可のある人がいなければ、申請を断る。
+    // 記録を置いた番号の、来た人の、入室の許可を取り消す。許可のある人がいなければ、申請を断る。まだ来ていない人（席）に押しても、何も変わらない。
     'turn away': async () => {
+      for (const owner of [...model.people.keys()].filter(seated)) {
+        expect(await revoke(OPEN, db, BY, model.people[owner]?.account ?? '', now)).toBe(false);
+        count('a seat is not turned away');
+      }
       const came = [...model.people.keys()].filter((one) => own(one) && numbers.includes(model.people[one]?.discord ?? ''));
       const admitted = pick(await admittedOnes(came));
       if (admitted === undefined) {
@@ -1024,7 +1028,7 @@ test(
     for (const how of ['ready', 'copy', 'old', 'none']) expect(total[`back ${how}`] ?? 0, how).toBeGreaterThan(0);
     // 1人に隠した記録が2件以上ある・隠した記録のある人が2人以上いる・席がある・席の人が来た、の、どれも、出ている。
     const seats = ['with a seat', 'a new seat', 'a seat again', 'place twice', 'place legacy', 'place dateless', 'place link', 'place teamless', 'place withdrawing', 'place no-name', 'come without a seat', 'come to a seat approval', 'come to a seat token', 'come to a seat open'];
-    const seatsBack = ['a seat is erased', 'erase a seat in-use', 'a seat stays', 'a seat returns', 'a person is lost', 'came, then back to a seat ready', 'came, then back to a seat none', 'left, then back to a seat none', 'an application is refused', 'an admission is taken back', 'revoked, then back to a seat none'];
+    const seatsBack = ['a seat is erased', 'erase a seat in-use', 'a seat stays', 'a seat returns', 'a person is lost', 'came, then back to a seat ready', 'came, then back to a seat none', 'left, then back to a seat none', 'an application is refused', 'an admission is taken back', 'a seat is not turned away', 'revoked, then back to a seat none'];
     for (const what of ['one with two hidden records', 'two people with hidden records', ...seats, ...seatsBack, 'leave while seen', 'stay and be seen', 'rename by the admin', 'hide all by the admin', 'send today', 'send after another today', 'hide what shows the old name']) expect(total[what] ?? 0, what).toBeGreaterThan(0);
   },
   120_000,

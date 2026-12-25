@@ -136,6 +136,13 @@ describe.each(WAYS)('戻し方：%s', (way) => {
     expect((await db.prepare(`SELECT admitted_at FROM accounts`).all()).results).toStrictEqual([{ admitted_at: null }, { admitted_at: null }]);
   });
 
+  test('席だけの行に、許可の取り消しを押しても、何も変わらない。戻したあとも、席のまま（はじめてのログインには、鍵が要る）', async () => {
+    const one = await placed();
+    await backAfter(way, async () => expect(await revoke(OPEN, db, BY, one.accountId, LATER)).toBe(false));
+    expect(await seats()).toStrictEqual([[one.accountId, SEAT, 1, 0]]);
+    expect(await comes(false, BACK + 1)).toBe('key-needed');
+  });
+
   test('席だった時点へ、本人が、ログインして、退会を選んだあとから：写しが無くても、席に戻さない。取り消したあとも、鍵なしで入れる', async () => {
     const one = await placed();
     const accountOf = async (now: number) => (await readSession(db, await startSession(db, one.accountId, EPOCH, now), EPOCH, now)) as Account;

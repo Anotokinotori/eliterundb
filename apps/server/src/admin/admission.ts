@@ -9,10 +9,12 @@
 //   申請が、入り直る（login/accounts.ts の `re-apply`）。
 // - 許可の取り消しは、入室の欄を消すだけ（GTM-DEC-0010）。その人のログインも、データも、消さない。
 // - 取り消したことは、共有のデータを変える前に、切ったもの・消したものの記録（recovery/cuts.ts。DK-0083）にも入れる。通したら、
-//   共有のデータを変えたあとに、その記録を消す。記録に書けなくても、操作は、進める。
+//   共有のデータを変えたあとに、その記録を消す。記録に書けなくても、操作は、進める。席だけの行（本人が、まだログインしていない）では、
+//   記録に入れずに、終わる：取り消したことの記録は、本人が来たことの印になる（recovery/reapply.ts）。
 // - 一覧は、古い順に、`LIST_MAX` 件まで。全部の数（`total`）も返す。
 // - 声をかけた人の控え（`invitations`。SEC-DEC-0018 の5）：管理者が、先に入れておく、Discord の番号。申請の一覧で、
 //   番号が合えば、`invited` が true。名前は、置かない。
+import { isSeat } from '../login/accounts.ts';
 import type { Admin } from '../login/admin.ts';
 import { type CutBindings, dropCut, noteCut } from '../recovery/cuts.ts';
 import type { SharedDb } from '../shared/db.ts';
@@ -91,8 +93,9 @@ export async function listMembers(db: SharedDb, _by: Admin): Promise<{ readonly 
   return { members: rows.map((row) => ({ accountId: row.account_id, discordId: row.discord_id, admittedAt: row.admitted_at })), total };
 }
 
-/** 入室の許可を、取り消す。許可されていなければ（アカウントが無いときも）、false。 */
+/** 入室の許可を、取り消す。許可されていなければ（席だけの行・アカウントが無いときも）、false。 */
 export async function revoke(env: CutBindings | undefined, db: SharedDb, by: Admin, accountId: string, now: number): Promise<boolean> {
+  if (await isSeat(db, accountId)) return false;
   await noteCut(env, { kind: 'revoke', id: accountId, at: now, until: null });
   return logged(db, by, REVOKE_LOG, REVOKE, accountId, now, accountId);
 }

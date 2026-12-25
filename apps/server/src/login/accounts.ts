@@ -59,6 +59,10 @@ export function arrivalOf(mode: EntranceMode, at: { readonly exists: boolean; re
 export const seatOnly = (a: string): string =>
   `(${a}.reserved_at IS NOT NULL AND ${a}.admitted_at IS NULL AND NOT EXISTS (SELECT 1 FROM applications AS p WHERE p.account_id = ${a}.id) AND NOT EXISTS (SELECT 1 FROM withdrawals AS w WHERE w.account_id = ${a}.id))`;
 
+const SEAT = `SELECT 1 AS seat FROM accounts AS a WHERE a.id = ? AND ${seatOnly('a')}`;
+/** そのアカウントの行は、席だけか（行が無ければ、false）。 */
+export const isSeat = async (db: SharedDb, accountId: string): Promise<boolean> => (await db.prepare(SEAT).bind(accountId).first()) !== null;
+
 const LEFT = 'seat:';
 /** 消し始めた席の `discord_id` に置く値（SQL の式。`id` は、アカウントの番号）。Discord の番号には、ならない：もとの番号は、すぐに、また使える。 */
 export const leftSeat = (id: string): string => `'${LEFT}' || ${id}`;
