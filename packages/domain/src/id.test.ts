@@ -10,6 +10,7 @@ import {
   routeVersionIdSchema,
   runIdSchema,
   runnerIdSchema,
+  shortIdFrom,
   type RecordId,
   type RouteDraftId,
   type RouteId,
@@ -116,6 +117,14 @@ describe('公開する番号（記録・走者。DK-0124）', () => {
     for (const id of made) expect(recordIdSchema.safeParse(id).success, id).toBe(true);
     expect(new Set(made).size).toBe(made.length);
     for (let at = 0; at < 12; at++) expect(new Set(made.map((id) => id[at])).size, String(at)).toBe(32);
+  });
+
+  it('同じバイトの並びからは、同じ番号。使うのは、はじめの 12 個の、下の 5 ビットだけ。足りなければ、投げる', () => {
+    const bytes = Uint8Array.from({ length: 32 }, (_, i) => i * 7);
+    expect(shortIdFrom<RecordId>(bytes)).toBe('07enw3ahrz6d');
+    expect(shortIdFrom<RecordId>(bytes.map((byte, i) => (i < 12 ? byte ^ 0xe0 : 0)))).toBe('07enw3ahrz6d');
+    expect(shortIdFrom<RecordId>(bytes.map((byte, i) => (i === 11 ? byte ^ 1 : byte)))).not.toBe('07enw3ahrz6d');
+    expect(() => shortIdFrom<RecordId>(bytes.subarray(0, 11))).toThrow();
   });
 
   it('記録の番号と、走者の番号は、型で分かれる', () => {

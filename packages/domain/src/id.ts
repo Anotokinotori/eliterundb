@@ -71,6 +71,12 @@ export type RunnerId = z.infer<typeof runnerIdSchema>;
 
 /** 新しい、公開する番号を作る。種類は、受け取る側の型で決まる。 */
 export function newShortId<Id extends RecordId | RunnerId>(): Id {
+  return shortIdFrom(crypto.getRandomValues(new Uint8Array(SHORT_LENGTH)));
+}
+
+/** バイトの並び（`SHORT_LENGTH` 個より多くてよい）から、公開する番号を作る。同じ並びなら、同じ番号。 */
+export function shortIdFrom<Id extends RecordId | RunnerId>(bytes: Uint8Array): Id {
+  if (bytes.length < SHORT_LENGTH) throw new Error('too few bytes for an id');
   // 1文字は 5 ビット。バイトの下の 5 ビットだけを使う（どの字も、同じ割合で出る）。
-  return Array.from(crypto.getRandomValues(new Uint8Array(SHORT_LENGTH)), (byte) => SHORT_LETTERS[byte & 31]).join('') as Id;
+  return Array.from(bytes.subarray(0, SHORT_LENGTH), (byte) => SHORT_LETTERS[byte & 31]).join('') as Id;
 }

@@ -68,7 +68,7 @@ describe('一覧（GET /api/records/shown）', () => {
     for (const [header, value] of Object.entries(API_HEADERS)) expect(res.headers.get(header), header).toBe(value);
     const tag = res.headers.get('etag') ?? '';
     expect([tag, res.headers.get('cache-control'), res.headers.get('content-type')]).toStrictEqual([expect.stringMatching(/^W\/"[0-9a-f]{32}"$/), 'private, no-cache', 'application/json']);
-    expect(await pageOf(res)).toStrictEqual({ records: [{ id, runners: [{ id: expect.any(String), name: { ja: 'Akiの名', romaji: 'Aki' } }], publishedAt: NOW, loadExcludedMs: 598_800, summary: recordSummary(splitContent(what.content)) }], costs: expect.any(Object), after: null, next: null });
+    expect(await pageOf(res)).toStrictEqual({ records: [{ id, runners: [{ id: expect.any(String), name: { ja: 'Akiの名', romaji: 'Aki' } }], publishedAt: NOW, loadExcludedMs: 598_800, source: null, summary: recordSummary(splitContent(what.content)) }], costs: expect.any(Object), after: null, next: null });
     const again = await get(LIST, tokens.other, { env, headers: { 'if-none-match': tag } });
     expect([again.status, await again.text(), again.headers.get('etag'), again.headers.get('cache-control')]).toStrictEqual([304, '', tag, 'private, no-cache']);
     for (const [header, value] of Object.entries(API_HEADERS)) expect(again.headers.get(header), header).toBe(value);
@@ -104,7 +104,7 @@ describe('一覧（GET /api/records/shown）', () => {
     const list = recordListOf([await pageOf(await get(LIST, tokens.me))]);
     const { rules } = what.content;
     if (list === null || rules.kind !== 'current' || rules.category.mode !== 'solo') throw new Error('no list');
-    const cost = recordCost(what.content, await readCosts(db));
+    const cost = recordCost(what.content, await readCosts(db), null);
     expect(rankingOf(list, rules.category, 'unlimited').map((one) => [one.rank, one.record.id, one.cost])).toStrictEqual([[1, id, cost]]);
     expect(topOf(list, { ...rules.category, mode: 'solo' })[cost.divisions[0] ?? 'unlimited']?.record.id).toBe(id);
   });
@@ -118,7 +118,7 @@ describe('1件の全部（GET /api/records/shown/one）', () => {
     const res = await get(`${ONE}?id=${id}`, tokens.other);
     expect([res.headers.get('etag'), res.headers.get('cache-control')]).toStrictEqual([null, 'no-store']);
     const runner = { id: expect.any(String), name: { ja: 'Akiの名', romaji: 'Aki' } };
-    expect(await res.json()).toStrictEqual({ id, content: what.content, runners: [runner], publishedAt: NOW, route: { ...route, runner } });
+    expect(await res.json()).toStrictEqual({ id, content: what.content, runners: [runner], publishedAt: NOW, source: null, route: { ...route, runner } });
   });
 
   test('見せない記録は、訳にかかわらず、無い番号と、同じ答え（状態・見出し・文字）', async () => {

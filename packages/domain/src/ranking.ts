@@ -10,6 +10,7 @@ import type { Catalog } from './catalog.ts';
 import { COST_CLASSES, COST_DIVISIONS, type CostCatalog, type CostClass, type CostDivision } from './cost.ts';
 import { recordCost, type RecordCost } from './record.ts';
 import { coreTeam, type RecordSummary } from './recordParts.ts';
+import type { RecordSource } from './source.ts';
 
 /** 送れる形の、金数の表：分けごとの、名前（鍵）の並び。 */
 export type CostTable = { readonly [Kind in 'characters' | 'weapons']: Readonly<Record<CostClass, readonly string[]>> };
@@ -32,6 +33,7 @@ export function costsOf(table: CostTable): CostCatalog {
  * - `runners`：走者の、公開する番号と名前（席の順）。
  * - `publishedAt`：掲載した時刻。
  * - `loadExcludedMs`：ロード除外タイム（参考の値）。出していなければ null。
+ * - `source`：出どころ。ほかの場所から読んだ記録でなければ null。
  * - `summary`：いつも出すものと、引っ込められる部分の、どれが出ているか。
  */
 export type ListedRecord = {
@@ -39,6 +41,7 @@ export type ListedRecord = {
   readonly runners: readonly { readonly id: string; readonly name: { readonly ja: string; readonly romaji: string } }[];
   readonly publishedAt: number;
   readonly loadExcludedMs: number | null;
+  readonly source: RecordSource | null;
   readonly summary: RecordSummary;
 };
 
@@ -84,7 +87,7 @@ function inCategory(list: RecordList, category: RecordCategory): Entrant[] {
   const costs = costsOf(list.costs);
   return list.records
     .filter(({ summary }) => rankingKey(summary.rules) === key)
-    .map((record) => ({ record, cost: recordCost({ rules: record.summary.rules, team: coreTeam(record.summary) }, costs) }))
+    .map((record) => ({ record, cost: recordCost({ rules: record.summary.rules, team: coreTeam(record.summary) }, costs, record.source) }))
     .sort(inOrder);
 }
 

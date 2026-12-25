@@ -336,57 +336,86 @@ describe('記録の金数と、そこから決まるもの', () => {
   const all = ['low', 'middle', 'high', 'unlimited'];
 
   it('遊び方は、記録の決まりから取る', () => {
-    expect(recordCost({ rules: rules('solo'), team: three }, costCatalog)).toEqual({
+    expect(recordCost({ rules: rules('solo'), team: three }, costCatalog, null)).toEqual({
       team: { character: 1, weapon: 0, exact: true, limitedC6: 0, lowConstellation: true },
       divisions: all,
       fitsCategory: true,
       lowConstellationTag: true,
     });
     // Co-op は、4人。3人しか残っていなければ、全部は分かっていない。
-    expect(recordCost({ rules: rules('coop'), team: three }, costCatalog)).toEqual({
+    expect(recordCost({ rules: rules('coop'), team: three }, costCatalog, null)).toEqual({
       team: { character: 1, weapon: 0, exact: false, limitedC6: 0, lowConstellation: null },
       divisions: ['unlimited'],
       fitsCategory: true,
       lowConstellationTag: false,
     });
-    expect(recordCost({ rules: rules('coop'), team: four }, costCatalog).divisions).toEqual(all);
+    expect(recordCost({ rules: rules('coop'), team: four }, costCatalog, null).divisions).toEqual(all);
   });
 
   it('古い決まりの記録は、遊び方が分からないものとして数える。区分には、いつも合う。札は、付けない', () => {
-    expect(recordCost({ rules: legacy, team: three }, costCatalog)).toEqual({
+    expect(recordCost({ rules: legacy, team: three }, costCatalog, null)).toEqual({
       team: { character: 1, weapon: 0, exact: false, limitedC6: 0, lowConstellation: null },
       divisions: ['unlimited'],
       fitsCategory: true,
       lowConstellationTag: false,
     });
-    expect(recordCost({ rules: legacy, team: four }, costCatalog)).toEqual({
+    expect(recordCost({ rules: legacy, team: four }, costCatalog, null)).toEqual({
       team: { character: 4, weapon: 1, exact: true, limitedC6: 0, lowConstellation: true },
       divisions: all,
       fitsCategory: true,
       lowConstellationTag: false,
     });
     // 低凸の条件を外れた編成でも、区分には合う（合わせる区分が、無い）。
-    expect(recordCost({ rules: legacy, team: teamOf('L3/F1') }, costCatalog)).toMatchObject({ fitsCategory: true, lowConstellationTag: false });
+    expect(recordCost({ rules: legacy, team: teamOf('L3/F1') }, costCatalog, null)).toMatchObject({ fitsCategory: true, lowConstellationTag: false });
   });
 
   it('「飯あり」の区分に合うか・「低凸」の札は、区分と編成の両方で決まる', () => {
     const high = teamOf('L3/F1');
     const unknown = teamOf('L?/F1');
-    expect(recordCost({ rules: rules('solo', 'food'), team: three }, costCatalog)).toMatchObject({ fitsCategory: true, lowConstellationTag: true });
-    expect(recordCost({ rules: rules('solo', 'food'), team: high }, costCatalog)).toMatchObject({ fitsCategory: false, lowConstellationTag: false });
-    expect(recordCost({ rules: rules('solo', 'food'), team: unknown }, costCatalog)).toMatchObject({ fitsCategory: null, lowConstellationTag: null });
-    expect(recordCost({ rules: rules('solo'), team: high }, costCatalog)).toMatchObject({ fitsCategory: true, lowConstellationTag: false });
-    expect(recordCost({ rules: rules('solo', 'anything'), team: three }, costCatalog)).toMatchObject({ fitsCategory: true, lowConstellationTag: false });
+    expect(recordCost({ rules: rules('solo', 'food'), team: three }, costCatalog, null)).toMatchObject({ fitsCategory: true, lowConstellationTag: true });
+    expect(recordCost({ rules: rules('solo', 'food'), team: high }, costCatalog, null)).toMatchObject({ fitsCategory: false, lowConstellationTag: false });
+    expect(recordCost({ rules: rules('solo', 'food'), team: unknown }, costCatalog, null)).toMatchObject({ fitsCategory: null, lowConstellationTag: null });
+    expect(recordCost({ rules: rules('solo'), team: high }, costCatalog, null)).toMatchObject({ fitsCategory: true, lowConstellationTag: false });
+    expect(recordCost({ rules: rules('solo', 'anything'), team: three }, costCatalog, null)).toMatchObject({ fitsCategory: true, lowConstellationTag: false });
   });
 
   it('編成の無い記録は、上限なしにだけ並ぶ。札は、決まらない', () => {
-    expect(recordCost({ rules: rules('solo'), team: null }, costCatalog)).toEqual({
+    expect(recordCost({ rules: rules('solo'), team: null }, costCatalog, null)).toEqual({
       team: { character: 0, weapon: 0, exact: false, limitedC6: 0, lowConstellation: null },
       divisions: ['unlimited'],
       fitsCategory: true,
       lowConstellationTag: null,
     });
-    expect(recordCost({ rules: rules('solo', 'food'), team: null }, costCatalog).fitsCategory).toBeNull();
+    expect(recordCost({ rules: rules('solo', 'food'), team: null }, costCatalog, null).fitsCategory).toBeNull();
+  });
+
+  describe('もとの場所で、低凸の区分に入っている記録', () => {
+    const low = { low: true };
+    it('編成から決まらなければ、低凸として扱う：札が付き、High から上に並び、「飯あり」に合う。数えた金数は、変わらない', () => {
+      for (const team of [null, teamOf('L?/F1'), teamOf('L2/L?')]) {
+        const without = recordCost({ rules: rules('solo'), team }, costCatalog, null);
+        expect(without).toMatchObject({ divisions: ['unlimited'], lowConstellationTag: null });
+        expect(recordCost({ rules: rules('solo'), team }, costCatalog, low)).toEqual({ team: { ...without.team, lowConstellation: true }, divisions: ['high', 'unlimited'], fitsCategory: true, lowConstellationTag: true });
+      }
+      expect(recordCost({ rules: rules('solo', 'food'), team: null }, costCatalog, low)).toMatchObject({ fitsCategory: true, lowConstellationTag: true });
+    });
+
+    it('編成から決まるなら、編成のとおり', () => {
+      // 分かった分だけで、もう外れている編成も。
+      for (const team of [three, teamOf('L3/F1'), teamOf('L3/L?')]) expect(recordCost({ rules: rules('solo'), team }, costCatalog, low)).toEqual(recordCost({ rules: rules('solo'), team }, costCatalog, null));
+      expect(recordCost({ rules: rules('solo', 'food'), team: teamOf('L3/F1') }, costCatalog, low).fitsCategory).toBe(false);
+    });
+
+    it('「なんでもあり」には、札を付けない。古い決まりは、変わらない。低凸の区分でなければ、無いのと同じ', () => {
+      expect(recordCost({ rules: rules('solo', 'anything'), team: null }, costCatalog, low).lowConstellationTag).toBe(false);
+      expect(recordCost({ rules: legacy, team: null }, costCatalog, low)).toEqual(recordCost({ rules: legacy, team: null }, costCatalog, null));
+      expect(recordCost({ rules: rules('solo'), team: null }, costCatalog, { low: false })).toEqual(recordCost({ rules: rules('solo'), team: null }, costCatalog, null));
+    });
+
+    it('低凸の編成は、いちばん重くても、High に入る。Middle には、入らないものがある', () => {
+      const heaviest = teamOf('L2/L2', 'L2/L2', 'L0/L2', 'L0/L2');
+      expect(recordCost({ rules: rules('solo'), team: heaviest }, costCatalog, null)).toEqual({ team: { character: 8, weapon: 8, exact: true, limitedC6: 0, lowConstellation: true }, divisions: ['high', 'unlimited'], fitsCategory: true, lowConstellationTag: true });
+    });
   });
 });
 

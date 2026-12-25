@@ -40,8 +40,8 @@ test('掲載した記録・その走者・使っているルートの版が、�
   const what = contentLike({ route });
   const id = await published(db, me, what);
   const [record, person, shownVersion] = [await shownRecord(db, id), await shownRunner(db, runner.id), await shownRoute(db, route.version.id)];
-  expect(record).toStrictEqual({ id, content: what.content, runners: [runner], publishedAt: NOW, route: { ...route, runner } });
-  expect(person).toStrictEqual({ ...runner, records: [{ id, summary: recordSummary(splitContent(what.content)), publishedAt: NOW }] });
+  expect(record).toStrictEqual({ id, content: what.content, runners: [runner], publishedAt: NOW, source: null, route: { ...route, runner } });
+  expect(person).toStrictEqual({ ...runner, records: [{ id, summary: recordSummary(splitContent(what.content)), publishedAt: NOW, source: null }] });
   expect(shownVersion).toStrictEqual({ ...route, runner });
   expect(JSON.stringify([record, person, shownVersion])).not.toMatch(/acc-secret|777/);
 });
@@ -170,7 +170,7 @@ describe('一覧（DK-0143）', () => {
     expect(more).toStrictEqual([]);
     expect(page?.next).toBeNull();
     expect(page?.records).toStrictEqual(
-      [splitContent(full.content), splitContent(bare.content), parts, elsewhere].map((one, n) => ({ id: ids[n], runners: [runner], publishedAt: NOW - n, loadExcludedMs: one.extras.loadExcludedMs, summary: recordSummary(one) })),
+      [splitContent(full.content), splitContent(bare.content), parts, elsewhere].map((one, n) => ({ id: ids[n], runners: [runner], publishedAt: NOW - n, loadExcludedMs: one.extras.loadExcludedMs, source: null, summary: recordSummary(one) })),
     );
     expect(page?.records.map((one) => one.loadExcludedMs)).toStrictEqual([598_800, null, null, null]);
   });

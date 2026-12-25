@@ -51,7 +51,7 @@
   const NOT_HALTED = 'サイトが、止まっていません。何も、変えていません。先に、サイトを止めます（手順の、止める段）。';
   const TABLES = {
     accounts: 'アカウント', applications: '申請', invitations: '通す人の控え', suspensions: '利用を止めた人', withdrawals: '退会の予約', admin_log: '操作の履歴', catalog_entries: 'ゲームの表の承認', enemy_kind_sets: '敵の種類を決めた回数',
-    runners: '走者（公開する名前）', records: '掲載した記録', record_runners: '記録と走者のつながり', record_requests: '記録の申請', public_route_ids: '公開に使ったルートの番号', public_routes: '公開ルート', public_route_versions: '公開ルートの版', daily_limit: '投稿の制限（1なら、入っています）', site_stops: 'ボタンで止めている物',
+    runners: '走者（公開する名前）', records: '掲載した記録', record_runners: '記録と走者のつながり', record_requests: '記録の申請', public_route_ids: '公開に使ったルートの番号', public_routes: '公開ルート', public_route_versions: '公開ルートの版', daily_limit: '投稿の制限（1なら、入っています）', site_stops: 'ボタンで止めている物', src_state: 'speedrun.com の、見終えた所',
   };
   const rowsOf = (tables) => tables.flatMap(({ name, rows }) => (Object.hasOwn(TABLES, name) ? [`${TABLES[name]} ${rows}`] : [])).join('・');
 
@@ -113,7 +113,7 @@
     const { takenAt, logGone, numbers, ...changes } = seen.differences;
     console.log(`違い：${when(takenAt)} の写しと、今を、比べたもの`);
     const LABELS = { accounts: 'アカウント', members: '入室の許可', applications: '申請', invitations: '通す人の控え', suspensions: '利用の停止', withdrawals: '退会の予約', records: '公開の記録', hidden: '隠してある、公開の記録' };
-    const who = (people, total) => `${total}${people.length === 0 ? '' : `［${people.map((one) => `${one.recordId === undefined ? '' : `記録 ${one.recordId}：`}${one.accountId ?? '—'} / Discord ${one.discordId ?? '—'}`).join('、')}${total > people.length ? '、ほか' : ''}］`}`;
+    const who = (people, total) => `${total}${people.length === 0 ? '' : `［${people.map((one) => `${one.recordId === undefined ? '' : `記録 ${one.recordId}${one.run === undefined ? '' : `（speedrun.com の ${one.run}）`}：`}${one.accountId ?? '—'} / Discord ${one.discordId ?? '—'}`).join('、')}${total > people.length ? '、ほか' : ''}］`}`;
     for (const [name, label] of Object.entries(LABELS)) {
       const [gone, back] = name === 'hidden' ? ['前は隠れていて、今は見える', '前は見えていて、今は隠れている'] : ['無くなった', '戻ってきた'];
       console.log(`- ${label}：${gone} ${who(changes[name].gone, changes[name].goneTotal)}・${back} ${who(changes[name].back, changes[name].backTotal)}`);

@@ -19,7 +19,7 @@ export const BY = { account: 'acc-admin' } as Admin;
 
 /** 表の行と、操作の履歴を、全部消す（アカウントを指す表は、一緒に消える）。 */
 export async function forgetRecords(db: SharedDb): Promise<void> {
-  for (const table of ['accounts', 'records', 'runners', 'public_route_ids', 'suspensions', 'daily_limit', 'admin_log']) await db.prepare(`DELETE FROM ${table}`).run();
+  for (const table of ['accounts', 'records', 'runners', 'public_route_ids', 'suspensions', 'daily_limit', 'src_state', 'admin_log']) await db.prepare(`DELETE FROM ${table}`).run();
 }
 
 /** 入室を許可された人を作って、ログインの確かめが作った値を返す。 */
@@ -142,6 +142,6 @@ export const breaking = (db: SharedDb, n: number): SharedDb => ({ prepare: (sql)
 
 /** 記録に関わる表と、操作の履歴の、全部の行（何も変わっていないことを、見る）。`except` の表は、除く。 */
 export async function everything(db: SharedDb, except: string | null = null): Promise<string> {
-  const tables = ['runners', 'records', 'record_runners', 'record_requests', 'public_route_ids', 'public_routes', 'public_route_versions', 'daily_limit', 'admin_log'].filter((table) => table !== except);
+  const tables = ['runners', 'records', 'record_runners', 'record_requests', 'public_route_ids', 'public_routes', 'public_route_versions', 'daily_limit', 'src_state', 'admin_log'].filter((table) => table !== except);
   return JSON.stringify(await Promise.all(tables.map(async (table) => (await db.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all()).results)));
 }

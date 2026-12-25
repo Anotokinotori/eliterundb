@@ -172,17 +172,18 @@ describe('違いの一覧（differencesOf）', () => {
     };
     const of = (recordId: string) => ({ ...who(recordId.split(':')[0] ?? ''), recordId });
 
-    test('無くなった：前にあって、今は無いもの。取り下げてあったもの・出した人が、もういないものは、数えない', () => {
-      const before = recordsWith(['a', 'left'], [record('a:gone'), record('a:hidden', { hidden_at: 2 }), record('a:dropped', { dropped_at: 2 }), record('left:one'), record('-:one'), record('a:stays')]);
+    test('無くなった：前にあって、今は無いもの（アカウントの無い走者の記録も）。取り下げてあったもの・出した人が、もういないもの・だれにもつながらない行は、数えない', () => {
+      const source = JSON.stringify({ site: 'src', id: 'abcd1234', low: false, mavuika: true });
+      const before = recordsWith(['a', 'left'], [record('a:gone'), record('a:hidden', { hidden_at: 2 }), record('a:dropped', { dropped_at: 2 }), record('left:one'), record('-:one', { source }), record('none:two', { source }), record('a:stays')]);
       const now = recordsWith(['a'], [record('a:stays')]);
-      expect(differencesOf(before, now, NOW)).toStrictEqual({ ...SAME, accounts: change([who('left')], []), records: change([of('a:gone'), of('a:hidden')], []) });
+      expect(differencesOf(before, now, NOW)).toStrictEqual({ ...SAME, accounts: change([who('left')], []), records: change([of('a:gone'), of('a:hidden'), { accountId: null, discordId: null, recordId: '-:one', run: 'abcd1234' }], []) });
       expect(differencesOf(before, before, NOW)).toStrictEqual(SAME);
     });
 
-    test('戻ってきた：前に無くて、今はあるもの。写しより後に掲載したもの・だれにもつながらない行は、数えない', () => {
+    test('戻ってきた：前に無くて、今はあるもの（アカウントの無い走者の記録も）。写しより後に掲載したもの・だれにもつながらない行は、数えない', () => {
       const before = recordsWith(['a'], []);
-      const now = recordsWith(['a'], [record('a:back', { published_at: AFTER }), record('a:new', { published_at: AFTER + 1 }), record('none:one')]);
-      expect(differencesOf(before, now, NOW)).toStrictEqual({ ...SAME, records: change([], [of('a:back')]) });
+      const now = recordsWith(['a'], [record('a:back', { published_at: AFTER }), record('a:new', { published_at: AFTER + 1 }), record('none:one'), record('-:back')]);
+      expect(differencesOf(before, now, NOW)).toStrictEqual({ ...SAME, records: change([], [of('a:back'), { accountId: null, discordId: null, recordId: '-:back' }]) });
     });
 
     test('隠してあるもの：前は隠れていて、今は出ている（gone）・前は出ていて、今は隠れている（back）。どちらにも無いもの・写しより後に隠したものは、数えない', () => {

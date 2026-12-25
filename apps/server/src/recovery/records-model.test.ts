@@ -1,4 +1,4 @@
-import { DAY_MS, type EpochMs, joinContent, PUBLISH_ITEMS, RECORD_PARTS, type RecordContent, recordContentSchema, type RecordPart, type RecordListPage, recordSummary, runDateOf, type RunnerName, splitContent, withoutParts } from '@eliterundb/domain';
+import { DAY_MS, type EpochMs, joinContent, PUBLISH_ITEMS, RECORD_PARTS, type RecordContent, recordContentSchema, type RecordPart, type RecordListPage, type RecordSource, recordSummary, runDateOf, type RunnerName, splitContent, withoutParts } from '@eliterundb/domain';
 import { env } from 'cloudflare:test';
 import { isDeepStrictEqual } from 'node:util';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
@@ -19,14 +19,18 @@ import { nameRunner } from '../records/names.ts';
 import { eraseSeat, listSeats, placeRecord } from '../records/place.ts';
 import { addParts, DROP_WAIT_MS, dropRecord, narrowRecord, returnRecord } from '../records/published.ts';
 import { cancelRequest, DECLINED_KEEP_MS, resend, type SentContent, sendFix, sendRecord } from '../records/requests.ts';
+import { fakeSrc, type FakeRun, LOW, LOW_VALUES, runLike } from '../records/fake-src.ts';
 import { hideRecordsOf, listHiddenRunners, listRecordsOf, RECORD_STATES, renameRunner } from '../records/runners.ts';
 import { publicBody, shownRecord, shownRoute, shownRunner } from '../records/shown.ts';
 import { shownList } from '../records/shown-list.ts';
+import { type Candidate, lookAtNext, lookAtRun, placeRun, takeNext } from '../records/src-place.ts';
+import { SRC_SETTLE_MS } from '../records/src-read.ts';
+import { isReadable, type Readable } from '../records/src-rules.ts';
 import { DAILY_HOUR, runScheduled, type ScheduledBindings } from '../scheduled.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { BACKUPS_BY_HAND, listBackups } from './backups.ts';
 import { forgetBackups } from './fake-backups.ts';
-import { CUT_KEEP_MS } from './cuts.ts';
+import { CUT_KEEP_MS, listCuts } from './cuts.ts';
 import { forgetCuts, restore, snapshot, type Snapshot } from './fake-cuts.ts';
 import { type Applied, reapplyCuts } from './reapply.ts';
 import { prepareRollback, restoreBackup, takeNow } from './restore.ts';
@@ -36,6 +40,8 @@ import { prepareRollback, restoreBackup, takeNow } from './restore.ts';
 // 隠す・見せる（続けて押すことも）・消す・1人の記録をまとめて隠す・走者の名前を直す・1日1投稿を切り替える・
 // 記録を代わりに置く（まだアカウントの無い Discord の番号にも。DK-0154）・席を消す・来た人の申請を断る・入室の許可を取り消す。その番号の人が、
 // はじめてログインする（関所の形と、鍵を出すかは、でたらめ）。管理者が、アカウントの Discord の番号を外す・付ける・前の番号の止めを外す（DK-0155）。
+// speedrun.com に、走りが増える・消える・人の名前が変わる。管理者が、続きを見て、選んだ走りを載せる・番号を指して載せる（DK-0163）。載せた記録と走者には、
+// 管理者の操作（直す・隠す・見せる・消す・まとめて隠す・名前を直す）が、ほかの記録と同じに、当たる。
 // 時刻で動く処理が動き、共有のデータを、前の時点に戻す（支度をして巻き戻す・手で取った写しから戻す・古い写ししか無い・写しが無い）。
 //
 // 操作のたびに、別に持った模型（だれの・どの記録が・どの中身で、見えてよいか）と、だれにでも返す読み方の答えの全部を、比べる：
@@ -50,6 +56,9 @@ import { prepareRollback, restoreBackup, takeNow } from './restore.ts';
 // ⑥ 席の一覧は、模型と同じ（人・記録の数・待っている申請の数）。どの番号の人も、鍵を出さずに来て入れるのは、本人が、前にログインしたことのある番号だけ。
 // ⑦ 番号の外れたアカウントの一覧は、模型と同じ。外した番号の人は、付け直すまで、どこへ戻しても、そのアカウントに入れない。外れているあいだ、その人の
 //    待っている申請は、承認できない。
+// ⑧ speedrun.com の走りは、まだ見ていないものだけが、確かめられた順に、漏れなく並ぶ（前の時点に戻したら、戻した先から）。まとめて載るのは、記録も・同じ
+//    動画のものも・切ったものの記録も無い走りだけ。戻して無くなった記録のうち、隠れていたもの・消したものには、切ったものの記録がある。
+// ⑨ 載せた記録には、いつも、もとの走りの出どころが付く。ほかの記録には、付かない。
 // 古い写しから足し直したときだけは、①②を「模型の中にあるものだけ」で見て、足し直されたとおりに、模型を合わせる。
 
 const RUNS = 16;
@@ -88,6 +97,8 @@ type Person = {
   readonly behind: boolean;
   /** 1日1投稿を効かせているあいだに、新しい記録を申請した日。 */
   readonly sentOn: string | null;
+  /** speedrun.com の人（アカウントは、無い）。 */
+  readonly outside: boolean;
 };
 type Kept = {
   readonly owner: number;
@@ -102,14 +113,16 @@ type Kept = {
   readonly behind: boolean;
   /** 掲載したか、見せたときの、その人の `renames`（管理者は、そこまでの名前を、見ている）。 */
   readonly vetted: number;
+  /** speedrun.com から載せた記録の、出どころ。 */
+  readonly source?: RecordSource;
 };
 type Waiting = { readonly owner: number; readonly sent: SentContent; readonly fixes: boolean };
 type Declined = Waiting & { readonly at: number };
-/** 見えてよいものの、全部。`records` は、掲載した記録（消したものは、無い）。`waiting` は、待っている申請。`declined` は、断った申請。`stopped` は、利用を止めている番号。 */
-type Model = { limit: boolean; readonly people: Person[]; readonly records: Map<string, Kept>; readonly waiting: Map<string, Waiting>; readonly declined: Map<string, Declined>; readonly stopped: Set<string> };
-const copied = ({ limit, people, records, waiting, declined, stopped }: Model): Model => ({ limit, people: [...people], records: new Map(records), waiting: new Map(waiting), declined: new Map(declined), stopped: new Set(stopped) });
+/** 見えてよいものの、全部。`records` は、掲載した記録（消したものは、無い）。`waiting` は、待っている申請。`declined` は、断った申請。`stopped` は、利用を止めている番号。`seen` は、speedrun.com の走りを、どこまで見たか。 */
+type Model = { limit: boolean; seen: number; readonly people: Person[]; readonly records: Map<string, Kept>; readonly waiting: Map<string, Waiting>; readonly declined: Map<string, Declined>; readonly stopped: Set<string> };
+const copied = ({ limit, seen, people, records, waiting, declined, stopped }: Model): Model => ({ limit, seen, people: [...people], records: new Map(records), waiting: new Map(waiting), declined: new Map(declined), stopped: new Set(stopped) });
 
-const nobody = (account: string, discord: string, seat: boolean): Person => ({ account, discord, detaches: 0, seat, came: !seat, left: false, revoked: false, name: null, runner: null, leaves: null, gone: false, renames: 0, renamedAt: 0, behind: false, sentOn: null });
+const nobody = (account: string, discord: string, seat: boolean): Person => ({ account, discord, detaches: 0, seat, came: !seat, left: false, revoked: false, name: null, runner: null, leaves: null, gone: false, renames: 0, renamedAt: 0, behind: false, sentOn: null, outside: false });
 /** 本人が来たことが、切ったものの記録から分かる（戻す前の写しが無くても、席に戻らない）。 */
 const traced = ({ left, revoked, detaches }: Person): boolean => left || revoked || detaches > 0;
 /** 2つめの取引（見たあとの、書く取引）の前に、`work` が入る、共有のデータ。 */
@@ -156,11 +169,13 @@ async function run(seed: number): Promise<Record<string, number>> {
 
   let now = NOW;
   let serial = 0;
-  let model: Model = { limit: false, people: [...insiders.keys()].map((id, i) => nobody(id, `discord-${seed}-${i}`, false)), records: new Map(), waiting: new Map(), declined: new Map(), stopped: new Set() };
+  let model: Model = { limit: false, seen: 0, people: [...insiders.keys()].map((id, i) => nobody(id, `discord-${seed}-${i}`, false)), records: new Map(), waiting: new Map(), declined: new Map(), stopped: new Set() };
   /** 外してから、付け直していない、アカウントと番号（前の時点に戻しても、変わらない）。 */
   const barred = new Map<string, Set<string>>();
   /** 今までに出てきた、番号の全部。 */
   const [records, requests, runners, versions] = [new Set<string>(), new Set<string>(), new Set<string>(), new Set<string>()];
+  /** speedrun.com から載せた記録の、走者の番号。 */
+  const runnerOfRecord = new Map<string, string>();
   /** 今までに使った、名前と中身の、見分ける言葉（持ち主と、記録の番号）。 */
   const words: { readonly word: string; readonly owner: number; readonly id: string | null }[] = [];
   /** 今までに出てきた申請の、番号と `revision` ごとの、中身。 */
@@ -170,6 +185,15 @@ async function run(seed: number): Promise<Record<string, number>> {
   let points: { readonly at: number; readonly rows: Snapshot; readonly model: Model; readonly copy: boolean }[] = [];
   /** 管理者が、直す前の名前。 */
   const replaced = new Set<string>();
+  /** speedrun.com（作り物。前の時点に戻しても、戻らない）と、そこにいる人。 */
+  const site = fakeSrc([]);
+  const outsiders = Array.from({ length: PEOPLE }, (_, i) => ({ rel: 'user', id: `u${i}`, names: { international: `s${seed}o${i}z` } }));
+  /** speedrun.com の人の、名前を直した回数・最後の時刻・そのときの名前（走者の番号ごと。前の時点に戻しても、変わらない）。 */
+  const renamedOutside = new Map<string, { readonly renames: number; readonly renamedAt: number; readonly word: string }>();
+  /** speedrun.com の人が、ここで使った名前（もとの場所の人ごと）。 */
+  const namesOutside = new Map<string, Set<string>>();
+  /** speedrun.com の人の番号 → 走者の番号（消えたあとに、また載せると、同じ走者の、別の人として足す）。 */
+  const runnerOutside = new Map<number, string>();
   let [looks, sender] = [0, 0];
   const done: Record<string, number> = {};
   const trail: string[] = [];
@@ -185,18 +209,20 @@ async function run(seed: number): Promise<Record<string, number>> {
   const present = (owner: number): boolean => model.people[owner]?.gone === false;
   /** いて、退会の予約をしていない。 */
   const open = (owner: number): boolean => present(owner) && model.people[owner]?.leaves === null;
+  /** 席 0 が、その走者の記録の人（アカウントが無ければ、走者の番号で見る）。 */
+  const whose = (account: string | null, runner: string): number => (account === null ? model.people.findIndex((one) => one.outside && !one.gone && one.runner === runner) : ownerOf(account));
   /** 席だけの人。 */
   const seated = (owner: number): boolean => open(owner) && model.people[owner]?.seat === true;
   /** 番号が外れている。 */
-  const off = (owner: number): boolean => present(owner) && model.people[owner]?.discord === null;
+  const off = (owner: number): boolean => present(owner) && model.people[owner]?.outside === false && model.people[owner]?.discord === null;
   /** 今の番号の利用が、止まっている。 */
   const halted = (owner: number): boolean => model.stopped.has(model.people[owner]?.discord ?? '');
   /** 本人が、操作できる。`own` は、退会の予約をしていても。`entered` は、操作できなくても（ログインしたことが、あるだけ）。 */
-  const entered = (owner: number): boolean => present(owner) && !seated(owner);
+  const entered = (owner: number): boolean => present(owner) && model.people[owner]?.outside === false && !seated(owner);
   const own = (owner: number): boolean => entered(owner) && !off(owner) && !halted(owner);
   const active = (owner: number): boolean => open(owner) && own(owner);
   /** その人の申請を、承認できる。 */
-  const reachable = (owner: number): boolean => open(owner) && !off(owner) && !halted(owner);
+  const reachable = (owner: number): boolean => open(owner) && model.people[owner]?.outside === false && !off(owner) && !halted(owner);
   /** そのうちの、入室の許可がある人。 */
   const admittedOnes = async (owners: readonly number[]): Promise<readonly number[]> => {
     const ids = new Set((await db.prepare(`SELECT id FROM accounts WHERE admitted_at IS NOT NULL`).all<{ id: string }>()).results.map(({ id }) => id));
@@ -265,12 +291,12 @@ async function run(seed: number): Promise<Record<string, number>> {
       ...[...records].map(async (id) => {
         const one = await shownRecord(db, id);
         if (one === null) return;
-        seen.records.set(id, { content: one.content, runners: one.runners });
-        lines.push({ id, runners: one.runners, publishedAt: one.publishedAt, loadExcludedMs: one.content.loadExcludedMs, summary: summaryIn(one.content) });
+        seen.records.set(id, { content: one.content, runners: one.runners, source: one.source });
+        lines.push({ id, runners: one.runners, publishedAt: one.publishedAt, loadExcludedMs: one.content.loadExcludedMs, source: one.source, summary: summaryIn(one.content) });
       }),
       ...[...runners].map(async (id) => {
         const one = await shownRunner(db, id);
-        if (one !== null) seen.runners.set(id, { name: one.name, records: Object.fromEntries(one.records.map((row) => [row.id, row.summary])) });
+        if (one !== null) seen.runners.set(id, { name: one.name, records: Object.fromEntries(one.records.map((row) => [row.id, { ...row.summary, source: row.source }])) });
       }),
       ...[...versions].map(async (id) => {
         const one = await shownRoute(db, id);
@@ -305,9 +331,9 @@ async function run(seed: number): Promise<Record<string, number>> {
       const person = model.people[one.owner] as Person;
       const name = nameOf(person.name ?? '');
       const runner = person.runner ?? '';
-      seen.records.set(id, { content: one.sent.content, runners: [{ id: runner, name }] });
+      seen.records.set(id, { content: one.sent.content, runners: [{ id: runner, name }], source: one.source ?? null });
       const page = seen.runners.get(runner) ?? { name, records: {} };
-      seen.runners.set(runner, { ...page, records: { ...page.records, [id]: summaryIn(one.sent.content) } });
+      seen.runners.set(runner, { ...page, records: { ...page.records, [id]: { ...summaryIn(one.sent.content), source: one.source ?? null } } });
       if (one.sent.route !== null) seen.routes.set(one.sent.route.version.id, { runner, stops: one.sent.route.version.stops });
     }
     return seen;
@@ -331,7 +357,7 @@ async function run(seed: number): Promise<Record<string, number>> {
     expect(answer.totals).toStrictEqual({ shown: ids.shown.length, hidden: ids.hidden.length, dropped: ids.dropped.length });
     expect(answer.records.map(({ id }) => id).sort()).toStrictEqual(ids[state].map(([id]) => id).sort());
     expect(answer.runner.name).toStrictEqual(nameOf(person.name ?? ''));
-    expect([answer.accountId, answer.seat]).toStrictEqual([person.account, seated(owner)]);
+    expect([answer.accountId, answer.seat]).toStrictEqual([person.outside ? null : person.account, seated(owner)]);
     // 切ったものの記録は、残す長さを過ぎると、消える。
     if (now - person.renamedAt < CUT_KEEP_MS - DAY_MS) expect(answer.nameOutdated).toBe(ids.hidden.length > 0 && person.behind);
   };
@@ -340,7 +366,7 @@ async function run(seed: number): Promise<Record<string, number>> {
   const checkHidden = async () => {
     const { runners, total } = await listHiddenRunners(env, db, BY);
     expect(total).toBe(runners.length);
-    const seen = runners.filter(({ accountId }) => present(ownerOf(accountId)));
+    const seen = runners.filter(({ accountId, runner }) => present(whose(accountId, runner.id)));
     const wanted = new Map<string, readonly unknown[]>();
     for (const [owner, person] of model.people.entries()) {
       const hidden = [...model.records.values()].filter((one) => one.owner === owner && one.due === null && one.hidden).length;
@@ -396,8 +422,8 @@ async function run(seed: number): Promise<Record<string, number>> {
     expect(sorted(seen.routes)).toStrictEqual(sorted(wanted.routes));
     expect(await listed()).toStrictEqual(seen.lines);
     // 見えない記録も：消したものは、行ごと無い（本人が、戻せない）。
-    const kept = (await db.prepare(`SELECT s.record_id AS id, n.account_id AS account FROM record_runners AS s JOIN runners AS n ON n.id = s.runner_id`).all<{ id: string; account: string }>()).results;
-    const theirs = kept.filter(({ account }) => present(ownerOf(account))).map(({ id }) => id);
+    const kept = (await db.prepare(`SELECT s.record_id AS id, n.account_id AS account, n.id AS runner FROM record_runners AS s JOIN runners AS n ON n.id = s.runner_id`).all<{ id: string; account: string | null; runner: string }>()).results;
+    const theirs = kept.filter(({ account, runner }) => present(whose(account, runner))).map(({ id }) => id);
     expect(new Set(theirs)).toStrictEqual(new Set([...model.records].filter(([, one]) => present(one.owner)).map(([id]) => id)));
     // 消し始めた人の申請は、だれも承認できないまま、次の回で消える（行は、残っていてよい）。
     const rows = await waitingRows();
@@ -421,6 +447,13 @@ async function run(seed: number): Promise<Record<string, number>> {
     for (const [owner, person] of model.people.entries()) if (person.leaves !== null && person.leaves <= now) erasePerson(owner);
     for (const [id, one] of model.records) if (one.due !== null && one.due <= now) forgetRecord(id);
     for (const [id, one] of model.declined) if (one.at <= now - DECLINED_KEEP_MS) model.declined.delete(id);
+    // 1日に1回、記録の無くなった、speedrun.com の人の走者が、消える。
+    if (new Date(now).getUTCHours() !== DAILY_HOUR) return;
+    for (const [owner, { outside }] of model.people.entries()) {
+      if (!outside || !present(owner) || [...model.records.values()].some((one) => one.owner === owner)) continue;
+      count('a runner from outside is swept');
+      erasePerson(owner);
+    }
   };
   const forgetRecord = (id: string) => {
     model.records.delete(id);
@@ -436,20 +469,21 @@ async function run(seed: number): Promise<Record<string, number>> {
   /** 前の時点 `then` に戻して、当て直したあとの、模型。`how`：支度の写しがある・写しが無い。 */
   const wentBack = (then: Model, how: 'ready' | 'none'): Model => {
     // 外したあとの止めも、戻って来る。
-    const next: Model = { limit: then.limit, people: [], records: new Map(), waiting: new Map(), declined: new Map(), stopped: new Set([...then.stopped, ...model.stopped]) };
+    const next: Model = { limit: then.limit, seen: then.seen, people: [], records: new Map(), waiting: new Map(), declined: new Map(), stopped: new Set([...then.stopped, ...model.stopped]) };
     for (const [owner, person] of model.people.entries()) {
       const old = then.people[owner];
       // 戻した先より後に出来た人は、戻す前の写しが無ければ、いなくなる。
-      if (person.gone || (old === undefined && how === 'none')) {
+      // speedrun.com の人は、写しがあっても、足し直されない（また載せれば、出来る）。
+      if (person.gone || (old === undefined && (how === 'none' || person.outside))) {
         next.people.push({ ...person, gone: true, name: null, runner: null });
-        if (!person.gone) count('a person is lost');
+        if (!person.gone) count(person.outside ? 'a runner from outside is lost' : 'a person is lost');
         continue;
       }
       if (old === undefined) count(person.seat ? 'a seat returns' : 'a person returns');
       else if (old.seat) count(person.seat ? 'a seat stays' : `${person.left ? 'left' : person.revoked ? 'revoked' : person.detaches > 0 ? 'detached' : 'came'}, then back to a seat ${how}`);
       if (old !== undefined && old.discord !== null && person.detaches > old.detaches) count(person.discord === null ? 'detached again' : 'detached, though it was attached');
       if (model.people.some((one, i) => i < owner && one.gone && then.people[i]?.gone === false && one.discord !== null && one.discord === person.discord)) count(`the number of someone who left ${how}`);
-      const named = how === 'ready' || old === undefined ? person : { ...person, seat: old.seat && !traced(person), name: old.name, runner: old.runner, sentOn: old.sentOn, behind: old.runner !== null && (person.renames > old.renames || old.behind) };
+      const named = (how === 'ready' && !person.outside) || old === undefined ? person : { ...person, seat: old.seat && !traced(person), name: old.name, runner: old.runner, sentOn: old.sentOn, behind: old.runner !== null && (person.renames > old.renames || old.behind) };
       // 付け直すのは、管理者。
       const discord = old === undefined ? person.discord : person.detaches > old.detaches ? null : old.discord;
       next.people.push({ ...named, discord, leaves: person.leaves === null ? null : Math.max(person.leaves, now + WITHDRAW_WAIT_MS) });
@@ -472,7 +506,7 @@ async function run(seed: number): Promise<Record<string, number>> {
     if (how === 'none') return next;
     for (const [id, one] of model.waiting) if (!one.fixes || next.records.has(id)) next.waiting.set(id, one);
     for (const [id, one] of model.records) {
-      if (gone(one.owner)) continue;
+      if (gone(one.owner) || model.people[one.owner]?.outside === true) continue;
       const old = then.records.get(id);
       if (old === undefined && one.due === null && !one.hidden) next.waiting.set(id, { owner: one.owner, sent: one.sent, fixes: false });
       // 直したあとの中身。それが、まだ行に入っていなければ、待っている申請のほうが残る。
@@ -493,11 +527,18 @@ async function run(seed: number): Promise<Record<string, number>> {
     const limit = (await db.prepare(`SELECT since FROM daily_limit`).first()) !== null;
     const stopped = (await db.prepare(`SELECT discord_id FROM suspensions`).all<{ discord_id: string }>()).results.map((one) => one.discord_id);
     expect([...before.stopped].filter((one) => !stopped.includes(one))).toStrictEqual([]);
-    const next: Model = { limit, people: [], records: new Map(), waiting: new Map(), declined: new Map(), stopped: new Set(stopped) };
+    const seen = (await db.prepare(`SELECT seen_until FROM src_state`).first<{ seen_until: number }>())?.seen_until ?? 0;
+    expect(seen).toBeLessThanOrEqual(before.seen);
+    const next: Model = { limit, seen, people: [], records: new Map(), waiting: new Map(), declined: new Map(), stopped: new Set(stopped) };
     const named = (await db.prepare(`SELECT id, account_id, ja, renamed_at, sent_on FROM runners`).all<{ id: string; account_id: string | null; ja: string; renamed_at: number | null; sent_on: string | null }>()).results;
     const seats = new Set((await listSeats(db, BY)).seats.map((one) => one.accountId));
     const kept = new Map((await db.prepare(`SELECT id, discord_id FROM accounts`).all<{ id: string; discord_id: string }>()).results.map((one) => [one.id, isDetached(one.discord_id) ? null : one.discord_id]));
     for (const person of before.people) {
+      if (person.outside) {
+        const row = person.gone ? undefined : named.find((one) => one.account_id === null && one.id === person.runner);
+        next.people.push(row === undefined ? { ...person, gone: true, name: null, runner: null } : { ...person, name: row.ja, behind: (row.renamed_at ?? 0) < person.renamedAt });
+        continue;
+      }
       const runner = named.find((one) => one.account_id === person.account);
       const discord = kept.get(person.account);
       if (person.gone || discord === undefined) {
@@ -574,10 +615,18 @@ async function run(seed: number): Promise<Record<string, number>> {
     }
     count(`back ${how}`);
     if (applied.changed['runner-name'] > 0) count('hide what shows the old name');
+    const lost = [...model.records];
     trail.push(`back ${how} to ${to.at - NOW} ${JSON.stringify(applied)}`);
     if (how === 'old' && applied.requests !== null) await adopt(model);
     else model = wentBack(to.model, applied.requests === null ? 'none' : 'ready');
     points = points.filter(({ at, copy }) => at <= to.at && (how !== 'none' || !copy));
+    // 戻して無くなった、speedrun.com の記録：隠れていたものには、切ったものの記録がある（まとめては、載らない）。
+    const cut = new Set((await listCuts(env)).map(({ id }) => id));
+    for (const [id, one] of lost) {
+      if (one.source === undefined || model.records.has(id)) continue;
+      count(one.hidden ? 'a hidden run is lost' : 'a run is lost');
+      if (one.hidden) expect([cut.has(id), cut.has(runnerOfRecord.get(id) ?? '')], id).toContain(true);
+    }
     await check();
     // もう1度当てても、同じ（消す時刻だけは、今から数え直す）。
     if (random() < 0.3) {
@@ -590,7 +639,12 @@ async function run(seed: number): Promise<Record<string, number>> {
   };
 
   const revisionOf = async (table: 'records' | 'record_requests', id: string): Promise<number> => (await db.prepare(`SELECT revision FROM ${table} WHERE id = ?`).bind(id).first<{ revision: number }>())?.revision ?? 0;
-  const anyRecord = (keep: (one: Kept) => boolean = () => true) => pick([...model.records].filter(([, one]) => present(one.owner) && keep(one)));
+  /** 決めてあれば、次に選ぶ記録（と、その人）。 */
+  let only: readonly [string, Kept] | null = null;
+  const anyRecord = (keep: (one: Kept) => boolean = () => true) => {
+    const chosen = only === null ? undefined : model.records.get(only[0]);
+    return only !== null && chosen !== undefined && keep(chosen) ? ([only[0], chosen] as const) : pick([...model.records].filter(([, one]) => present(one.owner) && keep(one)));
+  };
   const anyWaiting = (keep: (one: Waiting) => boolean = () => true) => pick([...model.waiting].filter(([, one]) => present(one.owner) && keep(one)));
 
   /** 記録を、隠すか、見せる。直す申請が待っていれば、見せない。直す前の中身のままでも、管理者がよいと見たなら、見せる。 */
@@ -613,7 +667,7 @@ async function run(seed: number): Promise<Record<string, number>> {
   };
 
   /** だれか1人。見える記録のある人を、多めに。 */
-  const someone = (): number => (random() < 0.7 ? pick([...model.records.values()].filter(seenBy))?.owner : undefined) ?? anyone();
+  const someone = (): number => only?.[1].owner ?? (random() < 0.7 ? pick([...model.records.values()].filter(seenBy))?.owner : undefined) ?? anyone();
 
   /** 1人の、今ある記録を、まとめて隠す。見てから書くまでに、1件を見せていることもある。 */
   const hideAll = async (owner: number) => {
@@ -624,6 +678,102 @@ async function run(seed: number): Promise<Record<string, number>> {
     const answer = await hideRecordsOf(env, beforeWriting(db, async () => { if (hidden !== undefined) await turn(hidden, false, now); }), BY, runner, now);
     expect(answer).toStrictEqual({ hidden: theirs().filter(([, one]) => !one.hidden).length });
     for (const [id] of theirs()) setRecord(id, { hidden: true });
+  };
+
+  /** speedrun.com に、走りを足す。動画が、ここの記録や、ほかの走りと、同じことも。 */
+  const addRuns = (many: number) => {
+    for (let i = 0; i < many; i++) {
+      const last = site.runs.at(-1)?.status['verify-date'];
+      const at = Math.max(last === undefined ? 0 : Date.parse(last) + 1_000, Math.floor((now - below(30 * 60_000)) / 1_000) * 1_000);
+      if (at > now) return;
+      const n = (serial += 1);
+      const video = random() < 0.15 ? pick([...model.records.values()])?.sent.content.video : undefined;
+      const who = pick(outsiders);
+      site.runs.push(runLike((seed % 900) * 10_000 + n, at, {
+        players: { data: [who] },
+        times: { realtime_t: 600 + n },
+        ...(random() < 0.4 ? { category: LOW, values: LOW_VALUES } : {}),
+        ...(video === undefined ? {} : { videos: { links: [{ uri: video.kind === 'youtube' ? `https://youtu.be/${video.id}` : video.url }] } }),
+      }));
+    }
+  };
+  /** 候補の印（記録がある・同じ動画のもの・切ったものの記録・もういる走者）が、模型と、切ったものの記録のとおりか。 */
+  const checkStanding = async ({ read, standing }: Candidate): Promise<Readable> => {
+    if (!isReadable(read) || standing === null) throw new Error('the run is not readable');
+    expect(standing.held).toBe(model.records.has(read.record));
+    // 消し始めた人の、断られた申請と、だれにもつながらなくなった記録は、時刻で動く処理が消すまで、行が残っている。
+    const leaving = (await db.prepare(`SELECT q.id, COALESCE(q.video, q.link) AS video FROM record_requests AS q JOIN withdrawals AS w ON w.account_id = q.account_id WHERE w.erasing_at IS NOT NULL UNION ALL SELECT r.id, COALESCE(r.video, r.link) FROM records AS r WHERE NOT EXISTS (SELECT 1 FROM record_runners AS s WHERE s.record_id = r.id)`).all<{ id: string; video: string }>()).results;
+    const same = [
+      ...[...model.records, ...model.waiting, ...model.declined].filter(([id, one]) => id !== read.record && videoOf(one.sent.content) === videoOf(read.content)).map(([id]) => id),
+      ...leaving.filter(({ video }) => video === videoOf(read.content)).map(({ id }) => id),
+    ];
+    if (!standing.held) expect(standing.twin === null ? same : same.includes(standing.twin.id)).toStrictEqual(standing.twin === null ? [] : true);
+    expect(standing.cuts).toStrictEqual((await listCuts(env)).filter(({ id }) => id === read.record || id === read.runner).map(({ kind }) => kind).sort());
+    const owner = whose(null, read.runner);
+    if (owner >= 0) expect(standing.runner).toStrictEqual({ id: read.runner, name: nameOf(model.people[owner]?.name ?? '') });
+    if (standing.runner === null) expect(owner).toBe(-1);
+    return read;
+  };
+  const videoOf = ({ video }: RecordContent): string => (video.kind === 'youtube' ? video.id : video.url);
+  /** 載った走りを、模型に入れる。 */
+  const keepRun = ({ record, runner, name, content, source }: Readable, standing: Candidate['standing']) => {
+    let owner = whose(null, runner);
+    if (owner < 0) {
+      const [before, now] = [renamedOutside.get(runner), standing?.runner?.name.ja ?? name];
+      owner = model.people.length;
+      model.people.push({ ...nobody(`outside ${owner}`, '', false), discord: null, came: false, outside: true, name: now, runner, renames: before?.renames ?? 0, renamedAt: before?.renamedAt ?? 0, behind: before !== undefined && before.word !== now });
+      runners.add(runner);
+      runnerOutside.set(owner, runner);
+      namesOutside.set(runner, (namesOutside.get(runner) ?? new Set()).add(name).add(now));
+    }
+    records.add(record);
+    runnerOfRecord.set(record, runner);
+    model.records.set(record, { owner, sent: { content, route: null }, due: null, hidden: false, narrows: 0, fixes: 0, behind: false, vetted: model.people[owner]?.renames ?? 0, source });
+  };
+  /** speedrun.com が動き、続きを見て、選んだ走りを載せる。 */
+  const loadRuns = async (more = 1 + below(5)) => {
+    addRuns(more);
+    if (random() < 0.2) site.runs.splice(below(site.runs.length), 1);
+    const who = pick(outsiders);
+    if (random() < 0.2 && who !== undefined) who.names.international = `s${seed}o${(serial += 1)}z`;
+    const looked = await lookAtNext(env, db, BY, site.get, now);
+    if ('failure' in looked) throw new Error(looked.failure);
+    const at = (run: FakeRun) => Date.parse(run.status['verify-date']);
+    const fresh = site.runs.filter((run) => at(run) > model.seen && at(run) <= now - SRC_SETTLE_MS).map(({ id }) => id);
+    expect(looked.runs.map(({ id }) => id)).toStrictEqual(fresh.slice(0, looked.runs.length));
+    if (!looked.more) expect(looked.runs.length).toBe(fresh.length);
+    for (const run of looked.runs) await checkStanding(run);
+    const chosen = looked.runs.filter(() => random() < 0.8);
+    const taken = await takeNext(env, db, BY, site.get, { stamp: looked.stamp, place: chosen.map(({ id }) => id) }, now);
+    if (!('placed' in taken)) throw new Error(JSON.stringify(taken));
+    const [placed, left] = [new Set(taken.placed.map(({ id }) => id)), new Map(taken.left.map(({ id, why }) => [id, why]))];
+    const videos = new Set<string>();
+    for (const { id, read, standing } of chosen) {
+      if (!isReadable(read) || standing === null) throw new Error('the run is not readable');
+      const video = videoOf(read.content);
+      const why = standing.held ? 'held' : standing.twin !== null || videos.has(video) ? 'twin' : standing.cuts.length > 0 ? 'cut' : undefined;
+      expect([left.get(id), placed.has(id)], id).toStrictEqual([why, why === undefined]);
+      count(why === undefined ? 'a run is placed' : `a run is left: ${why}`);
+      if (why !== undefined) continue;
+      videos.add(video);
+      keepRun(read, standing);
+    }
+    if (chosen.length < looked.runs.length) count('a run is passed over');
+    model.seen = looked.runs.at(-1)?.at ?? model.seen;
+  };
+  /** 番号を指して、1つを載せる。ここの記録になっていない走りを、多めに。 */
+  const loadOne = async () => {
+    const run = pick(random() < 0.8 ? site.runs.filter(({ id }) => ![...model.records.values()].some((one) => one.source?.id === id)) : site.runs);
+    if (run === undefined) return;
+    const looked = await lookAtRun(env, db, BY, site.get, run.id);
+    if (!('run' in looked)) throw new Error(JSON.stringify(looked));
+    const read = await checkStanding(looked.run);
+    const { held = false, cuts = [] } = looked.run.standing ?? {};
+    const refused = held ? 'held' : cuts.includes('record-erase') ? 'erased' : null;
+    const answer = await placeRun(env, db, BY, site.get, { id: run.id, stamp: looked.stamp }, now);
+    expect(answer).toStrictEqual(refused === null ? { placed: { id: run.id, record: read.record } } : { refused });
+    count(refused === null ? (cuts.length > 0 ? 'one run is placed though it was cut' : 'one run is placed') : `one run is refused: ${refused}`);
+    if (refused === null) keepRun(read, looked.run.standing);
   };
 
   /** 番号の人に、記録を1つ、代わりに置く。置けたら、その人。 */
@@ -693,10 +843,10 @@ async function run(seed: number): Promise<Record<string, number>> {
   /** 番号の外れたアカウントに、番号を付ける：新しい番号・前の番号・記録を置く番号。先に、付けられない番号も、試す。 */
   const attach = async (whose?: number, number?: string | null) => {
     const owner = whose ?? pick([...model.people.keys()].filter(off)) ?? anyone();
-    const { account } = model.people[owner] as Person;
+    const { account, outside } = model.people[owner] as Person;
     const press = async (discordId: string): Promise<boolean> => {
       const other = holder(discordId);
-      const refused = !present(owner) ? 'gone' : !off(owner) ? 'not-detached' : other >= 0 ? (seated(other) ? 'seat' : 'taken') : model.stopped.has(discordId) ? 'suspended' : null;
+      const refused = !present(owner) || outside ? 'gone' : !off(owner) ? 'not-detached' : other >= 0 ? (seated(other) ? 'seat' : 'taken') : model.stopped.has(discordId) ? 'suspended' : null;
       const answer = await attachNumber(db, BY, { accountId: account, discordId }, now);
       if (refused === null) {
         expect(answer).toHaveProperty('attached');
@@ -836,6 +986,27 @@ async function run(seed: number): Promise<Record<string, number>> {
         if (random() < 0.5) await place(person.discord);
       }
     },
+    'load runs': () => loadRuns(),
+    'load one run': () => loadOne(),
+    // 走りを載せ、見てから、少し前へ戻す。そのあいだに、直す・隠す・消す・名前を直すことも。戻したあと、また、続きを見る。
+    'load runs and go back': async () => {
+      await operations[random() < 0.3 ? 'take a copy' : 'tick']?.();
+      now += 1 + below(HOUR);
+      await loadRuns();
+      for (const what of ['hide', 'erase by the admin', 'fix by the admin', 'rename by the admin', 'show']) {
+        now += 1 + below(HOUR);
+        const target = random() < 0.4 ? pick([...model.records].filter(([, one]) => one.source !== undefined)) : undefined;
+        if (target === undefined) continue;
+        only = target;
+        await operations[what]?.();
+        only = null;
+      }
+      now += 1 + below(HOUR);
+      await goBack(1);
+      now += 1 + below(HOUR);
+      await loadRuns(0);
+      await loadOne();
+    },
     detach: () => detach(),
     attach: () => attach(),
     // 外した番号の止めを、外す。その番号の人が、また来られる（鍵を出せば、別のアカウントになる）。
@@ -879,7 +1050,10 @@ async function run(seed: number): Promise<Record<string, number>> {
       };
       const answer = await renameRunner(env, racing(db, work), BY, { id: runner, seen: nameOf(name), name: nameOf(word) }, now);
       expect(answer).toStrictEqual(changed ? { refused: 'changed' } : { renamed: { id: runner, name: nameOf(word) } });
-      if (!changed) replaced.add(name);
+      const { outside } = model.people[owner] as Person;
+      if (outside) renamedOutside.set(runner, { renames: renames + 1, renamedAt: now, word });
+      // speedrun.com の人は、走者が消えたあと、また載せると、もとの場所の名前で出来る。
+      else if (!changed) replaced.add(name);
       setPerson(owner, { name: changed ? theirs : word, renames: renames + 1, renamedAt: now, behind: false });
     },
     'hide all by the admin': () => hideAll(someone()),
@@ -1071,6 +1245,18 @@ async function run(seed: number): Promise<Record<string, number>> {
       expect(await eraseRecord(env, db, BY, id, now)).toStrictEqual({ erased: true });
       forgetRecord(id);
     },
+    // speedrun.com の人の記録を、全部消す。そのまま、1日に1回の段まで進むことも。
+    'erase someone outside': async () => {
+      const owner = anyRecord((one) => model.people[one.owner]?.outside === true)?.[1].owner;
+      if (owner === undefined) return;
+      for (const id of [...model.records].filter(([, one]) => one.owner === owner).map(([kept]) => kept)) {
+        expect(await eraseRecord(env, db, BY, id, now)).toStrictEqual({ erased: true });
+        forgetRecord(id);
+      }
+      if (random() < 0.5) return;
+      now = Math.floor(now / DAY_MS + 1) * DAY_MS + DAILY_HOUR * HOUR;
+      await tick();
+    },
     // 見える記録のある人を、先に選ぶ（予約と、その取り消しで、一覧が変わる）。
     leave: async () => {
       const seen = [...model.records.values()].filter(seenBy);
@@ -1167,7 +1353,7 @@ async function run(seed: number): Promise<Record<string, number>> {
       await goBack(1);
     },
   };
-  const often: Readonly<Record<string, number>> = { place: 9, 'place again': 3, arrive: 8, 'erase a seat': 5, 'turn away': 3, 'change seats and go back': 10, detach: 3, attach: 5, lift: 2, 'change numbers and go back': 5, name: 2, 'rename by the admin': 3, 'hide all by the admin': 1, 'switch the daily limit': 2, 'correct and go back': 4, 'send in turn': 4, send: 6, resend: 2, cancel: 2, approve: 10, 'approve what is not waiting': 1, 'approve what is cancelled': 1, decline: 2, amend: 2, 'fix by the admin': 3, fix: 6, add: 3, narrow: 4, drop: 5, return: 3, 'drop and return': 3, hide: 4, show: 4, 'hide and show': 2, 'erase by the admin': 1, leave: 8, stay: 10, tick: 4, 'much later': 2, 'take a copy': 2, 'go back': 6 };
+  const often: Readonly<Record<string, number>> = { place: 9, 'place again': 3, arrive: 8, 'erase a seat': 5, 'turn away': 3, 'change seats and go back': 10, detach: 3, attach: 5, lift: 2, 'change numbers and go back': 5, name: 2, 'rename by the admin': 3, 'hide all by the admin': 1, 'switch the daily limit': 2, 'correct and go back': 4, 'send in turn': 4, send: 6, resend: 2, cancel: 2, approve: 10, 'approve what is not waiting': 1, 'approve what is cancelled': 1, decline: 2, amend: 2, 'fix by the admin': 3, fix: 6, add: 3, narrow: 4, drop: 5, return: 3, 'drop and return': 3, hide: 4, show: 4, 'hide and show': 2, 'erase by the admin': 1, leave: 8, stay: 10, tick: 4, 'much later': 2, 'take a copy': 2, 'go back': 6, 'load runs': 8, 'load one run': 4, 'load runs and go back': 6, 'erase someone outside': 2 };
   const bag = Object.entries(often).flatMap(([what, times]) => Array.from({ length: times }, () => what));
 
   try {
@@ -1192,8 +1378,14 @@ async function run(seed: number): Promise<Record<string, number>> {
     const [left, besides] = [await everything(db), await everything(db, 'public_routes')];
     const inUse = new Set([...model.waiting.values(), ...model.declined.values()].map(({ sent }) => sent.route?.route.name));
     const erased = (id: string | null, word: string): boolean => id !== null && ![model.records, model.waiting, model.declined].some((kept) => kept.has(id)) && word.startsWith('w') && !inUse.has(word);
-    const remains = words.filter(({ word, owner, id }) => (present(owner) ? erased(id, word) && besides.includes(word) : left.includes(word)));
+    // speedrun.com の人は、同じ走者が、また載っていれば、いる。
+    const stays = (owner: number): boolean => present(owner) || present(whose(null, runnerOutside.get(owner) ?? ''));
+    const remains = words.filter(({ word, owner, id }) => (stays(owner) ? erased(id, word) && besides.includes(word) : left.includes(word)));
     expect(remains).toStrictEqual([]);
+    // 記録の無い、speedrun.com の人の走者は、残らない（名前も）。
+    const names = [...namesOutside].flatMap(([runner, all]) => (present(whose(null, runner)) ? [] : [...all]));
+    expect(names.filter((name) => left.includes(name))).toStrictEqual([]);
+    if (names.length > 0) count('a name from outside is gone');
   } catch (error) {
     throw new Error(`種 ${seed}：\n${trail.slice(-25).join('\n')}\n${String((error as Error).message)}`, { cause: error });
   }
@@ -1212,7 +1404,8 @@ test(
     const seatsBack = ['a seat is erased', 'erase a seat in-use', 'a seat stays', 'a seat returns', 'a person is lost', 'came, then back to a seat ready', 'came, then back to a seat none', 'left, then back to a seat none', 'an application is refused', 'an admission is taken back', 'a seat is not turned away', 'revoked, then back to a seat none'];
     const moved = ['a number is detached', 'detach twice at once', 'detach detached', 'detach seat', 'detach changed', 'a number is attached', 'the former number is attached', 'attach taken', 'attach seat', 'attach suspended', 'attach not-detached', 'a stop is lifted', 'come with a stopped number', 'come with a former number', 'with a detached account', 'a request of a detached account waits', 'place suspended'];
     const movedBack = ['detached again', 'detached, though it was attached', 'detached, then back to a seat none', 'the number of someone who left ready'];
-    for (const what of [...moved, ...movedBack, 'one with two hidden records', 'two people with hidden records', ...seats, ...seatsBack, 'leave while seen', 'stay and be seen', 'rename by the admin', 'hide all by the admin', 'send today', 'send after another today', 'hide what shows the old name']) expect(total[what] ?? 0, what).toBeGreaterThan(0);
+    const outside = ['a run is placed', 'a run is passed over', 'a run is left: held', 'a run is left: twin', 'a run is left: cut', 'one run is placed', 'one run is placed though it was cut', 'one run is refused: held', 'one run is refused: erased', 'a run is lost', 'a hidden run is lost', 'a runner from outside is lost', 'a runner from outside is swept', 'a name from outside is gone'];
+    for (const what of [...outside, ...moved, ...movedBack, 'one with two hidden records', 'two people with hidden records', ...seats, ...seatsBack, 'leave while seen', 'stay and be seen', 'rename by the admin', 'hide all by the admin', 'send today', 'send after another today', 'hide what shows the old name']) expect(total[what] ?? 0, what).toBeGreaterThan(0);
   },
-  120_000,
+  240_000,
 );

@@ -6,14 +6,14 @@
 // - 一覧は、いつも出すもの・説明・動画の URL と、どの部分が出ているか・変わったかだけ。区切り・ルート・聖遺物の中身は、送らない
 //   （1件で、数十 KB になる）。1件ずつ、全部を読んでから、承認する。
 // - 時刻は、ほかの確認待ち（ゲームの表の `foundAt`・敵の種類）と同じ、ミリ秒。
-import { type RecordPart, type RecordSummary } from '@eliterundb/domain';
+import type { RecordPart, RecordSource, RecordSummary } from '@eliterundb/domain';
 import { rowsOf } from '../admin/log.ts';
 import type { Admin } from '../login/admin.ts';
 import { type Cut, type CutBindings, type CutKind, listCuts } from '../recovery/cuts.ts';
 import { reportFailure } from '../refuse.ts';
 import type { SharedDb } from '../shared/db.ts';
 import { inReach, SOUND } from './approve.ts';
-import { type ContentRow, differenceColumns, type DifferenceRow, differencesIn, summaryColumns, summaryOf, type SummaryRow } from './content.ts';
+import { type ContentRow, differenceColumns, type DifferenceRow, differencesIn, sourceJson, sourceOf, summaryColumns, summaryOf, type SummaryRow } from './content.ts';
 import { type Runner, runnerOf } from './names.ts';
 import { contentColumns, type OwnOne, RECORD_STATE, type RecordRow, REQUEST_STATE, type RequestRow, wholeOf } from './own.ts';
 import { mine, type Twin } from './rules.ts';
@@ -90,14 +90,14 @@ export async function listWaiting(db: SharedDb, _by: Admin, after: After | null,
 }
 
 /**
- * 記録か申請の、1件の全部（番号が同じなら、両方）。`owner`：出した人（だれにもつながらない記録なら、null）。`sameVideo`：同じ動画の、ほかの人の
+ * 記録か申請の、1件の全部（番号が同じなら、両方）。`owner`：出した人（だれにもつながらない記録なら、null）。`source`：載っている記録の、出どころ（ほかの場所から読んだ記録でなければ、null）。`sameVideo`：同じ動画の、ほかの人の
  * 記録と申請（`OTHERS_MAX` 件まで）。`outdated`：隠れている記録の中身が、直す前のものに戻っているか（分からなければ、null。隠れていなければ、false）。
  * `nameOutdated`：出した人の名前が、同じか（隠れている記録か、申請があるときだけ見る。どちらも、これから見せるもの）。
  */
-export type ReviewedOne = OwnOne & { readonly owner: Owner | null; readonly sameVideo: readonly Twin[]; readonly outdated: boolean | null; readonly nameOutdated: boolean | null };
+export type ReviewedOne = OwnOne & { readonly owner: Owner | null; readonly source: RecordSource | null; readonly sameVideo: readonly Twin[]; readonly outdated: boolean | null; readonly nameOutdated: boolean | null };
 export const OTHERS_MAX = 20;
 
-const RECORD = `SELECT ${RECORD_STATE}, r.video, p.account_id, ${OWNER}, p.renamed_at, ${contentColumns('r')} FROM records AS r LEFT JOIN record_runners AS s ON s.record_id = r.id AND s.seat = 0 LEFT JOIN runners AS p ON p.id = s.runner_id WHERE r.id = ?1`;
+const RECORD = `SELECT ${RECORD_STATE}, r.video, ${sourceJson('r')} AS source, p.account_id, ${OWNER}, p.renamed_at, ${contentColumns('r')} FROM records AS r LEFT JOIN record_runners AS s ON s.record_id = r.id AND s.seat = 0 LEFT JOIN runners AS p ON p.id = s.runner_id WHERE r.id = ?1`;
 const REQUEST = `SELECT ${REQUEST_STATE}, q.video, q.account_id, ${OWNER}, p.renamed_at, ${contentColumns('q')}, q.route FROM record_requests AS q LEFT JOIN runners AS p ON p.account_id = q.account_id WHERE q.id = ?1`;
 // 見ているもの自身（`?3`）は、除く：アカウントの無い走者の記録では、持ち主を見ても、除けない。
 const OTHERS = `SELECT o.kind, o.id FROM (${others('?1', '?2')}) AS o WHERE o.id <> ?3 LIMIT ${OTHERS_MAX}`;
@@ -118,7 +118,7 @@ export async function fixedAfter(env: CutBindings | undefined): Promise<(kind: C
 /** 記録か申請の、1件の全部。どちらも無ければ、null。 */
 export async function readForReview(env: CutBindings | undefined, db: SharedDb, _by: Admin, id: string): Promise<ReviewedOne | null> {
   const [records, requests] = await db.batch([RECORD, REQUEST].map((sql) => db.prepare(sql).bind(id)));
-  const [record] = rowsOf<RecordRow & ContentRow & Held>(records);
+  const [record] = rowsOf<RecordRow & ContentRow & Held & { source: string | null }>(records);
   const [request] = rowsOf<RequestRow & ContentRow & Held & { route: string | null }>(requests);
   const held = request ?? record;
   if (held === undefined) return null;
@@ -129,6 +129,7 @@ export async function readForReview(env: CutBindings | undefined, db: SharedDb, 
   return {
     ...wholeOf(record, request),
     owner: held.account_id === null && held.runner_id === null ? null : ownerIn(held),
+    source: sourceOf(record?.source ?? null),
     sameVideo: found.flatMap((rows) => rowsOf<Twin>(rows)).slice(0, OTHERS_MAX),
     outdated: hidden ? isOld('record-fix', record.id, record.changed_at) : false,
     nameOutdated: held.runner_id === null ? false : isOld('runner-name', held.runner_id, held.renamed_at),

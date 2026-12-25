@@ -348,6 +348,7 @@ describe('一覧', () => {
             { name: 'runners', rows: 0 },
             { name: 'schema_versions', rows: MIGRATIONS.length },
             { name: 'site_stops', rows: 0 },
+            { name: 'src_state', rows: 0 },
             { name: 'suspensions', rows: 0 },
             { name: 'withdrawals', rows: 0 },
           ],

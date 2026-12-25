@@ -26,13 +26,14 @@ const TEAMS: Readonly<Record<CostDivision, readonly RecordCoreMember[]>> = {
   unlimited: [member('L', 6), member('L', 6)],
 };
 
-type Like = { readonly ms?: number; readonly date?: string | null; readonly at?: number; readonly who?: readonly string[]; readonly team?: readonly RecordCoreMember[] | null; readonly category?: RecordCategory | null };
-/** 一覧の1件。`category` が null なら、古い決まり。 */
-const record = (id: string, { ms = 600_000, date = '2026-12-01', at = 1, who = ['r1'], team = TEAMS.low, category: of = FRONT }: Like = {}): ListedRecord => ({
+type Like = { readonly ms?: number; readonly date?: string | null; readonly at?: number; readonly who?: readonly string[]; readonly team?: readonly RecordCoreMember[] | null; readonly category?: RecordCategory | null; readonly low?: boolean };
+/** 一覧の1件。`category` が null なら、古い決まり。`low` を渡すと、ほかの場所から読んだ記録（渡した値は、そこで低凸の区分か）。 */
+const record = (id: string, { ms = 600_000, date = '2026-12-01', at = 1, who = ['r1'], team = TEAMS.low, category: of = FRONT, low }: Like = {}): ListedRecord => ({
   id,
   runners: who.map((one) => ({ id: one, name: { ja: one, romaji: one } })),
   publishedAt: at,
   loadExcludedMs: null,
+  source: low === undefined ? null : { site: 'src', id: 'abcd1234', low, mavuika: false },
   summary: {
     rules: of === null ? { kind: 'legacy', label: '古い決まり' } : { kind: 'current', category: of, tools: null, blessing: null },
     gameVersion: null,
@@ -121,6 +122,13 @@ describe('順位', () => {
   it('金数の全部は分からない記録は、上限なしにだけ並ぶ（編成が無い・表に無いキャラ・凸や精錬や武器が分からない）', () => {
     const unknown = { 編成が無い: null, 表に無いキャラ: [member('?')], 表に無い武器: [member('O', 0, '?')], 凸: [member('L', null)], 精錬: [member('O', 0, 'l', null)], 武器: [member('O', 0, null)] };
     for (const [name, team] of Object.entries(unknown)) expect(COST_DIVISIONS.filter((division) => places(listOf(record('a', { team })), division).length > 0), name).toStrictEqual(['unlimited']);
+  });
+
+  it('編成の無い記録も、もとの場所で低凸の区分に入っていれば、High と上限なしに並ぶ。TOP では、High', () => {
+    const list = listOf(record('low', { team: null, low: true }), record('other', { team: null, low: false }));
+    expect(COST_DIVISIONS.map((division) => places(list, division))).toStrictEqual([[], [], ['1 low'], ['1 low', '1 other']]);
+    expect(entrantsOf(list, FRONT, 'high').map(({ cost }) => cost.lowConstellationTag)).toStrictEqual([true]);
+    expect(topOf(list, FRONT)).toMatchObject({ low: null, middle: null, high: { record: { id: 'low' } }, unlimited: { record: { id: 'other' } } });
   });
 
   it('区分が、ちょうど同じ記録だけ。古い決まりの記録は、どこにも並ばない', () => {

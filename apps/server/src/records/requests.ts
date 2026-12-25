@@ -32,7 +32,8 @@ export type Accepted = { readonly sent: { readonly id: string; readonly revision
 export async function unfitFor(db: SharedDb, content: RecordContent, now: number, from: RecordContent | null = null): Promise<Refused | null> {
   if (content.date !== null && content.date > runDateOf((now + DAY_MS) as EpochMs)) return { refused: 'date' };
   const costs = await readCosts(db);
-  const fits = recordCost(content, costs).fitsCategory ?? (from !== null && recordCost(from, costs).fitsCategory === null);
+  // 出どころは、見ない（本人の申請には、無い。管理者が直すときは、直す前も決められないので、受ける）。
+  const fits = recordCost(content, costs, null).fitsCategory ?? (from !== null && recordCost(from, costs, null).fitsCategory === null);
   return fits ? null : { refused: 'category' };
 }
 /** 共有のデータの、記録の表を見ずに分かる訳。受けられるなら、null。 */

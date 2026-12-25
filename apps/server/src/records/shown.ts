@@ -6,12 +6,12 @@
 // - 答えは、だれが聞いても同じ、いつ聞いても同じ：聞いた人・ログインの有無・時計・環境の値を、ここでは受け取らない。変わるのは、
 //   共有のデータと、コードが変わったときだけ。
 // - ここが作った値は、覚えておく（`isShown`）。答えに出す所は、`publicBody` を通す（道は、showing.ts で作る）。
-import { catalogOf, costTableOf, type PublicRoute, type PublicRouteVersion, type RecordContent, type RecordListPage, type RecordSummary } from '@eliterundb/domain';
+import { catalogOf, costTableOf, type PublicRoute, type PublicRouteVersion, type RecordContent, type RecordListPage, type RecordSource, type RecordSummary } from '@eliterundb/domain';
 import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';
 import { rowsOf } from '../admin/log.ts';
 import { entryOf } from '../catalog/entries.ts';
 import type { SharedDb } from '../shared/db.ts';
-import { contentOf, type ContentRow, summaryColumns, summaryJson, summaryOf, type SummaryRow } from './content.ts';
+import { contentOf, type ContentRow, sourceJson, sourceOf, summaryColumns, summaryJson, summaryOf, type SummaryRow } from './content.ts';
 import { type Runner, runnerOf, type RunnerRow } from './names.ts';
 import { MARK, type MarkRow, nextOf, type Place } from './shown-mark.ts';
 
@@ -58,15 +58,15 @@ export const publicBody = (value: Shown<object> | ShownText<unknown>): string =>
 
 /** 公開ルートの版と、その見出し・持ち主。 */
 export type RouteInUse = { readonly route: PublicRoute; readonly version: PublicRouteVersion; readonly runner: Runner };
-/** 見せる記録、1件の全部。`runners` は、席の順。`route` は、使った公開ルートの版（使っていない・見せないなら null）。 */
-export type RecordDetail = { readonly id: string; readonly content: RecordContent; readonly runners: readonly Runner[]; readonly publishedAt: number; readonly route: RouteInUse | null };
+/** 見せる記録、1件の全部。`runners` は、席の順。`source` は、出どころ（ほかの場所から読んだ記録でなければ null）。`route` は、使った公開ルートの版（使っていない・見せないなら null）。 */
+export type RecordDetail = { readonly id: string; readonly content: RecordContent; readonly runners: readonly Runner[]; readonly publishedAt: number; readonly source: RecordSource | null; readonly route: RouteInUse | null };
 export type ShownRecord = Shown<RecordDetail>;
 /** 見せる走者と、その見せる記録（掲載の新しい順）。 */
-export type ShownRunner = Shown<Runner & { readonly records: readonly { readonly id: string; readonly summary: RecordSummary; readonly publishedAt: number }[] }>;
+export type ShownRunner = Shown<Runner & { readonly records: readonly { readonly id: string; readonly summary: RecordSummary; readonly publishedAt: number; readonly source: RecordSource | null }[] }>;
 /** 見せる、公開ルートの版。 */
 export type ShownRoute = Shown<RouteInUse>;
 
-const RECORD = `SELECT r.id, r.core, r.extras, r.description, r.link, r.published_at FROM records AS r WHERE r.id = ?1 AND ${SHOWN}`;
+const RECORD = `SELECT r.id, r.core, r.extras, r.description, r.link, r.published_at, ${sourceJson('r')} AS source FROM records AS r WHERE r.id = ?1 AND ${SHOWN}`;
 const RUNNERS = `SELECT p.id, p.ja, p.romaji FROM record_runners AS t JOIN runners AS p ON p.id = t.runner_id WHERE t.record_id = ?1 AND ${HERE} ORDER BY t.seat`;
 
 /** 公開ルートの版（番号は、式 `version`）。 */
@@ -84,21 +84,21 @@ const ROUTE_OF = routeSql(`(SELECT q.route_version FROM records AS q WHERE q.id 
 /** 見せる記録、1件の全部。記録・走者・ルートの版は、1つの取引で読む。 */
 export async function shownRecord(db: SharedDb, id: string): Promise<ShownRecord | null> {
   const [records, runners, routes] = await db.batch([RECORD, RUNNERS, ROUTE_OF].map((sql) => db.prepare(sql).bind(id)));
-  const [row] = rowsOf<ContentRow & { id: string; published_at: number }>(records);
+  const [row] = rowsOf<ContentRow & { id: string; published_at: number; source: string | null }>(records);
   if (row === undefined) return null;
   const [route] = rowsOf<RouteRow>(routes);
-  return shown({ id: row.id, content: contentOf(row), runners: rowsOf<RunnerRow>(runners).map(runnerOf), publishedAt: row.published_at, route: route === undefined ? null : routeOf(route) });
+  return shown({ id: row.id, content: contentOf(row), runners: rowsOf<RunnerRow>(runners).map(runnerOf), publishedAt: row.published_at, source: sourceOf(row.source), route: route === undefined ? null : routeOf(route) });
 }
 
 const RUNNER = `SELECT p.id, p.ja, p.romaji FROM runners AS p WHERE p.id = ?1 AND ${HERE}`;
-const RECORDS_OF = `SELECT r.id, r.published_at, ${summaryColumns('r')} FROM record_runners AS t JOIN records AS r ON r.id = t.record_id WHERE t.runner_id = ?1 AND ${SHOWN} ORDER BY r.published_at DESC, r.id`;
+const RECORDS_OF = `SELECT r.id, r.published_at, ${sourceJson('r')} AS source, ${summaryColumns('r')} FROM record_runners AS t JOIN records AS r ON r.id = t.record_id WHERE t.runner_id = ?1 AND ${SHOWN} ORDER BY r.published_at DESC, r.id`;
 
 export async function shownRunner(db: SharedDb, id: string): Promise<ShownRunner | null> {
   const [runners, records] = await db.batch([RUNNER, RECORDS_OF].map((sql) => db.prepare(sql).bind(id)));
   const [runner] = rowsOf<RunnerRow>(runners);
-  const rows = rowsOf<SummaryRow & { id: string; published_at: number }>(records);
+  const rows = rowsOf<SummaryRow & { id: string; published_at: number; source: string | null }>(records);
   if (runner === undefined || rows.length === 0) return null;
-  return shown({ ...runnerOf(runner), records: rows.map((row) => ({ id: row.id, summary: summaryOf(row), publishedAt: row.published_at })) });
+  return shown({ ...runnerOf(runner), records: rows.map((row) => ({ id: row.id, summary: summaryOf(row), publishedAt: row.published_at, source: sourceOf(row.source) })) });
 }
 
 const ROUTE = routeSql('?1');
@@ -109,7 +109,7 @@ export async function shownRoute(db: SharedDb, version: string): Promise<ShownRo
 }
 
 /** 一覧の1件（domain の `ListedRecord`）の JSON を、文の中で作る。走者は、席の順。 */
-const LISTED = `json_object('id', r.id, 'runners', json((SELECT json_group_array(json_object('id', p.id, 'name', json_object('ja', p.ja, 'romaji', p.romaji)) ORDER BY t.seat) FROM record_runners AS t JOIN runners AS p ON p.id = t.runner_id WHERE t.record_id = r.id AND ${HERE})), 'publishedAt', r.published_at, 'loadExcludedMs', r.extras -> '$.loadExcludedMs', 'summary', ${summaryJson('r')})`;
+const LISTED = `json_object('id', r.id, 'runners', json((SELECT json_group_array(json_object('id', p.id, 'name', json_object('ja', p.ja, 'romaji', p.romaji)) ORDER BY t.seat) FROM record_runners AS t JOIN runners AS p ON p.id = t.runner_id WHERE t.record_id = r.id AND ${HERE})), 'publishedAt', r.published_at, 'loadExcludedMs', r.extras -> '$.loadExcludedMs', 'source', ${sourceJson('r')}, 'summary', ${summaryJson('r')})`;
 /** 見せる記録を、掲載の新しい順に。`?1`・`?2` は、続きの場所。`?3` は、件数。 */
 const LIST = `SELECT r.id, r.published_at, ${LISTED} AS record FROM records AS r WHERE (r.published_at, r.id) < (?1, ?2) AND ${SHOWN} ORDER BY r.published_at DESC, r.id DESC LIMIT ?3`;
 const APPROVED = `SELECT entry FROM catalog_entries WHERE entry IS NOT NULL`;

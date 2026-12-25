@@ -178,6 +178,11 @@ export const MIGRATIONS: readonly Migration[] = [
     `CREATE TABLE site_stops (name TEXT NOT NULL PRIMARY KEY CHECK (length(name) BETWEEN 1 AND 64), stopped_at INTEGER NOT NULL) STRICT`,
     `CREATE TABLE site_notices (kind TEXT NOT NULL PRIMARY KEY CHECK (kind IN ('accident', 'closing')), text TEXT NOT NULL, set_at INTEGER NOT NULL) STRICT`,
   ],
+  // 版 17：speedrun.com から読んで載せる記録（DK-0162・DK-0163。書く所は、records/src-place.ts）。
+  // - records の `source`：記録の出どころ（JSON。domain の `RecordSource`）。ほかの場所から読んだ記録でなければ、空。
+  // - src_state：どこまで見たか（1行だけ。まだ見ていなければ、行が無い）。`seen_until`：この時刻までの走りは、見終えている。
+  //   `position`：もとの場所の一覧（確かめられた古い順）での、次に見る場所。
+  [`ALTER TABLE records ADD COLUMN source TEXT`, `CREATE TABLE src_state (one INTEGER PRIMARY KEY CHECK (one = 1), seen_until INTEGER NOT NULL, position INTEGER NOT NULL) STRICT`],
 ];
 
 /**
@@ -215,6 +220,7 @@ export const SHARED_TABLES: Readonly<Record<string, 'take' | 'skip'>> = {
   daily_limit: 'take',
   site_stops: 'take',
   site_notices: 'skip',
+  src_state: 'take',
 };
 
 /**
@@ -232,7 +238,7 @@ export const SHARED_COLUMNS: Readonly<Record<string, Readonly<Record<string, num
   catalog_entries: { kind: 7, key: 7, entry: 7, found: 7, found_at: 7, declined_at: 7 },
   enemy_kind_sets: { id: 8, decided_at: 8, kinds: 8 },
   runners: { id: 9, account_id: 9, ja: 9, romaji: 9, made_at: 9, added_on: 9, added: 9, sent_on: 13, renamed_at: 13, named_on: 13, named: 13 },
-  records: { id: 9, core: 9, extras: 9, description: 9, link: 9, board: 9, total_ms: 9, video: 9, route_version: 9, hidden_at: 9, dropped_at: 9, due_at: 9, erasing_at: 9, narrowed_at: 9, revision: 9, published_at: 9, changed_at: 9, returned_at: 10, shown_at: 11 },
+  records: { id: 9, core: 9, extras: 9, description: 9, link: 9, board: 9, total_ms: 9, video: 9, route_version: 9, hidden_at: 9, dropped_at: 9, due_at: 9, erasing_at: 9, narrowed_at: 9, revision: 9, published_at: 9, changed_at: 9, returned_at: 10, shown_at: 11, source: 17 },
   record_runners: { record_id: 9, seat: 9, runner_id: 9 },
   record_requests: { id: 9, fixes: 9, account_id: 9, sent_key: 9, core: 9, extras: 9, description: 9, link: 9, board: 9, total_ms: 9, video: 9, route_version: 9, route: 9, bytes: 9, revision: 9, asked_at: 9, declined_at: 9, declined_for: 9 },
   public_route_ids: { id: 9, runner_id: 9 },
@@ -240,6 +246,7 @@ export const SHARED_COLUMNS: Readonly<Record<string, Readonly<Record<string, num
   public_route_versions: { id: 9, route_id: 9, stops: 9, published_at: 9 },
   daily_limit: { one: 13, since: 13 },
   site_stops: { name: 16, stopped_at: 16 },
+  src_state: { one: 17, seen_until: 17, position: 17 },
 };
 
 /** 版の表を作る文と、当てた版を書く文（写しから戻す所〔recovery/rebuild.ts〕も使う）。 */

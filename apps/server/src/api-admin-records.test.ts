@@ -70,7 +70,7 @@ test('通しで：一覧 → 1件 → 申請を直す → 承認 → 記録を�
   const [id, refused] = [await sent(db, me, what), await sent(db, me, contentLike({ video: 'video000001' }))];
   const list = (await json(await get('/admin/records/waiting', admin))) as WaitingList;
   expect([list.total, list.next, list.waiting.map((one) => one.id).sort()]).toStrictEqual([2, null, [id, refused].sort()]);
-  expect(await json(await get(`/admin/records/one?id=${id}`, admin))).toMatchObject({ record: null, request: { content: what.content, route: what.route, revision: 1 }, owner: { accountId: 'acc-1' }, sameVideo: [], outdated: false, nameOutdated: false } satisfies { [K in keyof ReviewedOne]: unknown });
+  expect(await json(await get(`/admin/records/one?id=${id}`, admin))).toMatchObject({ record: null, request: { content: what.content, route: what.route, revision: 1 }, owner: { accountId: 'acc-1' }, source: null, sameVideo: [], outdated: false, nameOutdated: false } satisfies { [K in keyof ReviewedOne]: unknown });
   const [first, second] = [contentLike({ gameVersion: '6.3' }).content, contentLike({ gameVersion: '6.4' }).content];
   expect(await json(await post('/amend', admin, { id, revision: 1, content: first }))).toStrictEqual({ amended: { revision: 2 } });
   expect(await json(await post('/approve', admin, { id, revision: 1 }))).toStrictEqual({ approved: false });
