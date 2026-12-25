@@ -36,7 +36,7 @@ import type { SharedDb } from '../shared/db.ts';
  *   記録の中身が変わった。
  * - `runner-erase`：退会で、走者（公開する名前と番号）を、消し始めた。`runner-name`：管理者が、走者の名前を直した。
  * - `number-detach`：管理者が、アカウントから、Discord の番号を外した（番号は、入れない。止めた番号は、同じ時刻の `suspend` にある）。
- * - `site-stop`：管理者が、ボタンで、サイトか機能を止めた（admin/site.ts。DK-0156）。戻したら、消す。
+ * - `site-stop`：管理者が、ボタンで、サイトか機能を止めた（admin/site.ts。DK-0159）。戻したら、消す。
  */
 export const CUT_KINDS = ['revoke', 'suspend', 'withdraw', 'stay', 'erase', 'copy-erase', 'record-drop', 'record-return', 'record-erase', 'record-hide', 'record-narrow', 'record-fix', 'runner-erase', 'runner-name', 'number-detach', 'site-stop'] as const;
 export type CutKind = (typeof CUT_KINDS)[number];

@@ -747,7 +747,7 @@ describe('入れ物の口（UserStore）：呼ぶ側が、止まっているの�
   });
 });
 
-describe('目覚まし：止める物を、共有のデータから読む（DK-0156）', () => {
+describe('目覚まし：止める物を、共有のデータから読む（DK-0159）', () => {
   /** 入れ物に渡された値の、共有のデータの、止める物を読む文だけを、差し替える。 */
   const reading = async (stub: Stub, stops: FakeStops, HALT?: string) => {
     const fake = stoppedDb(env.DB, stops);

@@ -192,7 +192,7 @@ describe('履歴を読む（listLog）', () => {
     // 番号の付け替え（DK-0155）。相手は、アカウントと、外した番号・付けた番号。
     expect(await detachNumber(CUTS, db, BY, { accountId: 'acc-runner', discordId: '800000000000000003' }, NOW + 38)).toHaveProperty('detached');
     expect(await attachNumber(db, BY, { accountId: 'acc-runner', discordId: '800000000000000005' }, NOW + 39)).toHaveProperty('attached');
-    // サイトの停止と、知らせ（DK-0156・DK-0157）。相手は、止めた物の名前・知らせの種類（文は、入れない）。
+    // サイトの停止と、知らせ（DK-0159・DK-0160）。相手は、止めた物の名前・知らせの種類（文は、入れない）。
     await stopSite(CUTS, db, BY, 'records', NOW + 40);
     expect(await resumeSite(CUTS, db, BY, 'records', NOW + 41)).toStrictEqual({ resumed: true });
     await setNotice(db, BY, 'accident', 'the sync is slow', NOW + 42);

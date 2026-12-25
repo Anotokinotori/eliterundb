@@ -171,7 +171,7 @@ export const MIGRATIONS: readonly Migration[] = [
   [`ALTER TABLE accounts ADD COLUMN reserved_at INTEGER`],
   // 版 15：アカウントの Discord の番号を、管理者が、最後に外したか、付けた時刻（DK-0155）。まだなら、空。
   [`ALTER TABLE accounts ADD COLUMN renumbered_at INTEGER`, `CREATE INDEX accounts_renumbered ON accounts (renumbered_at) WHERE renumbered_at IS NOT NULL`],
-  // 版 16：管理の画面のボタンで止めている物（DK-0156）と、サイト全体への知らせ（DK-0157）。書く所は、admin/site.ts。
+  // 版 16：管理の画面のボタンで止めている物（DK-0159）と、サイト全体への知らせ（DK-0160）。書く所は、admin/site.ts。
   // - site_stops：止めている物1つに、1行（行があるあいだ、止める）。`name` は、`site` か、機能の名前（読む所は、stops.ts）。`stopped_at` は、止めた時刻。
   // - site_notices：知らせの種類ごとに、1行まで。`set_at` は、その文にした時刻。
   [

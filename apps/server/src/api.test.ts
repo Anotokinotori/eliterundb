@@ -31,7 +31,7 @@ const worker = {
 /** 止める切り替えが、無いときの `halt`。 */
 const NO_HALT = { all: false, site: false, later: false, features: [], readable: true };
 
-/** 止めている物も、知らせも、無いときの、`/api/health` の2つの欄（DK-0156・DK-0157）。 */
+/** 止めている物も、知らせも、無いときの、`/api/health` の2つの欄（DK-0159・DK-0160）。 */
 const QUIET_SITE = { stopped: { all: false, site: false, features: [] }, notices: [] };
 
 /** 共有のデータが読めない（縛りが無い）ときの、2つの欄。`stopped` は、`HALT` が全部を止めていれば、それだけで決まる。 */
@@ -474,7 +474,7 @@ describe('止める切り替え（DK-0065）', () => {
       'GET /api/admin/runners/records maintenance',
       'POST /api/admin/runners/hide maintenance',
       'POST /api/admin/runners/name maintenance',
-      // サイトと機能を止める・戻す道と、知らせの道（DK-0156・DK-0157）も、同じ。
+      // サイトと機能を止める・戻す道と、知らせの道（DK-0159・DK-0160）も、同じ。
       'GET /api/admin/site maintenance',
       'POST /api/admin/site/stop maintenance',
       'POST /api/admin/site/resume maintenance',

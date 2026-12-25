@@ -1,4 +1,4 @@
-// 試験のための、止める物の作り物（DK-0156）。読み込むのは、試験（`*.test.ts`）だけ（apps/server/scripts/test-only.test.mjs が見る）。
+// 試験のための、止める物の作り物（DK-0159）。読み込むのは、試験（`*.test.ts`）だけ（apps/server/scripts/test-only.test.mjs が見る）。
 import { env } from 'cloudflare:test';
 import { mergeStops, readHalt, type Stops, type Unsure } from './halt.ts';
 import type { SharedDb, SharedStatement } from './shared/db.ts';

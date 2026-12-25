@@ -3,7 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vi
 import { NOTICES, noticesOf } from './notices.ts';
 import { shared, type SharedDb, type SharedStatement } from './shared/db.ts';
 
-// 全体への知らせを読む所（DK-0157）。出す・消すは、admin/site.test.ts。配る道は、api-site.test.ts。
+// 全体への知らせを読む所（DK-0160）。出す・消すは、admin/site.test.ts。配る道は、api-site.test.ts。
 
 const db: SharedDb = workerEnv.DB;
 

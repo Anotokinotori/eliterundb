@@ -15,7 +15,7 @@ import { listCuts } from './recovery/cuts.ts';
 import { forgetCuts, snapshot } from './recovery/fake-cuts.ts';
 import { migrate, type SharedDb } from './shared/db.ts';
 
-// サイトと機能をボタンで止める・戻す道と、全体への知らせの道（DK-0156・DK-0157）、ログインの今の名前と管理者か（DK-0158）を、Worker の入口（index.ts）
+// サイトと機能をボタンで止める・戻す道と、全体への知らせの道（DK-0159・DK-0160）、ログインの今の名前と管理者か（DK-0161）を、Worker の入口（index.ts）
 // から呼ぶ。操作ごとの中身は、admin/site.test.ts。止める物の読み方と、入口の順は、stops.test.ts。
 
 const db: SharedDb = workerEnv.DB;

@@ -11,7 +11,7 @@ import { failure, reportFailure } from './refuse.ts';
 import { shared, type SharedDb } from './shared/db.ts';
 import { readStops, STOPS_WAIT_MS, stopsOf } from './stops.ts';
 
-// 止める物を読む所（DK-0156）と、入口が、それで断る順。共有のデータは、試験の実行環境の D1（手元の入れ物）。
+// 止める物を読む所（DK-0159）と、入口が、それで断る順。共有のデータは、試験の実行環境の D1（手元の入れ物）。
 // 期待は、決めたことから、ここで書き起こす（本体の式を写さない）。
 
 const db: SharedDb = workerEnv.DB;

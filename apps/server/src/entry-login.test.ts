@@ -21,7 +21,7 @@ const db: SharedDb = workerEnv.DB;
 
 type Point = { indexes: string[]; blobs: string[]; doubles: number[] };
 
-/** ボタンで止めている物を読む文（DK-0156）。 */
+/** ボタンで止めている物を読む文（DK-0159）。 */
 const STOPS = 'SELECT name FROM site_stops';
 /** 共有のデータに送った文（ボタンで止めている物を読んだ分は、分けて、`stops` に）と、数えた点を、書き留める。 */
 function watching(rest: EntryBindings = {}) {

@@ -8,7 +8,7 @@ import { migrate, type SharedDb } from '../shared/db.ts';
 import { stopsOf } from '../stops.ts';
 import { resumeSite, setNotice, siteNow, stopSite } from './site.ts';
 
-// ボタンで止める・戻すこと（DK-0156）と、全体への知らせ（DK-0157）。共有のデータは、試験の実行環境の D1、切ったものの記録は、本物の入れ物。
+// ボタンで止める・戻すこと（DK-0159）と、全体への知らせ（DK-0160）。共有のデータは、試験の実行環境の D1、切ったものの記録は、本物の入れ物。
 // 管理者の印（`Admin`）は、型だけなので、ここでは、名乗らせて渡す（入口が渡す所は、api-site.test.ts）。
 
 const db: SharedDb = env.DB;

@@ -3,7 +3,7 @@
 // - ログインの答えは、ここの1つだけ。画面に出すアカウントの番号は、どれも、ここから取る（DK-0078）。
 // - 聞くのは、開いたとき・画面に戻ったとき・ほかの要求が断られたとき（`listening` で包んだ fetch）。止めているあいだと、止めているかが
 //   分からないあいだは、間を空けて聞き直す。
-// - 止めている物は、`stopped`（載せた先の切り替えと、管理の画面のボタンを、合わせたもの。DK-0156）を読む。サーバーが読めなかったとき（null）は、
+// - 止めている物は、`stopped`（載せた先の切り替えと、管理の画面のボタンを、合わせたもの。DK-0159）を読む。サーバーが読めなかったとき（null）は、
 //   前の答えに、`halt`（切り替えの分）を足す。
 import { API_FEATURES, type ApiFeature, type Notice, readReply } from '@eliterundb/api-contract';
 import { ask } from '../api/ask.ts';
@@ -22,7 +22,7 @@ export type Status = {
   readonly halted: 'all' | 'site' | null;
   /** 1つずつ止めている機能。 */
   readonly features: readonly ApiFeature[];
-  /** 全体への知らせ（DK-0157）。サーバーが読めなかったとき・まだ聞いていないときは、前の答え（はじめは、空）。 */
+  /** 全体への知らせ（DK-0160）。サーバーが読めなかったとき・まだ聞いていないときは、前の答え（はじめは、空）。 */
   readonly notices: readonly Notice[];
   /** 1日の枠が尽きて、サーバーか、共有のデータが、答えない。 */
   readonly busy: boolean;

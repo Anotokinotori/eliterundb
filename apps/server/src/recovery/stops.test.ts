@@ -12,7 +12,7 @@ import { forgetCuts, restore, snapshot, watchedCuts } from './fake-cuts.ts';
 import { reapplyCuts } from './reapply.ts';
 import { lookAt, prepareRollback, restoreBackup, takeNow } from './restore.ts';
 
-// ボタンで止めた物（DK-0156）と、共有のデータの復元（DK-0083・DK-0091）。共有のデータ・記録・写しは、試験の実行環境の、本物。
+// ボタンで止めた物（DK-0159）と、共有のデータの復元（DK-0083・DK-0091）。共有のデータ・記録・写しは、試験の実行環境の、本物。
 
 const db: SharedDb = env.DB;
 const BY = { account: 'acc-admin' } as Admin;

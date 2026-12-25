@@ -1,4 +1,4 @@
-// サイト全体への知らせ（DK-0157）を読む。どの画面にも出す分なので、`/api/health`（止めていても答える。api.ts）が、だれにでも返す。
+// サイト全体への知らせ（DK-0160）を読む。どの画面にも出す分なので、`/api/health`（止めていても答える。api.ts）が、だれにでも返す。
 // 書くのは、admin/site.ts。種類ごとに、1つまで（並びは、`NOTICE_KINDS` の順）。
 import { type Notice, NOTICE_KINDS } from '@eliterundb/api-contract';
 import { within } from './recovery/backups.ts';

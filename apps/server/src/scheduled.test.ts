@@ -546,7 +546,7 @@ describe('ゲームの表の取得元を、見に行く（DK-0101）', () => {
   });
 });
 
-describe('ボタンの分（DK-0156）', () => {
+describe('ボタンの分（DK-0159）', () => {
   const visits = async () => (await listBackups(workerEnv, { account: 'acc-admin' } as Admin, NOW)).backups.length;
   const openAt = async () => (await seenOf(workerEnv)).openAt;
   const at = async () => (await readPulse(db))?.at;

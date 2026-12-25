@@ -115,10 +115,10 @@ const LOOK_BODY = z.object({ against: TIME.optional() });
 const PREPARE_BODY = z.object({ to: TIME });
 const APPLY_BODY = z.object({ anyway: z.boolean().optional() });
 const RESTORE_BODY = z.object({ takenAt: TIME, anyway: z.boolean().optional() });
-/** 止める・戻す道（DK-0156）の本文。戻すほうは、表にある名前なら、どれでも（止められる名前の外も）受ける。 */
+/** 止める・戻す道（DK-0159）の本文。戻すほうは、表にある名前なら、どれでも（止められる名前の外も）受ける。 */
 const STOP_BODY = z.strictObject({ name: z.enum(STOP_NAMES) });
 const RESUME_BODY = z.strictObject({ name: z.string().min(1).max(64) });
-/** 知らせの本文（DK-0157）。`text`：1行の文。消すときは、null と書く（欄を省いた本文は、受けない）。 */
+/** 知らせの本文（DK-0160）。`text`：1行の文。消すときは、null と書く（欄を省いた本文は、受けない）。 */
 const NOTICE_BODY = z.strictObject({ kind: z.enum(NOTICE_KINDS), text: labelSchema(NOTICE_LENGTH).nullable() });
 /** 相手の写しを、前の時点に戻す道（DK-0094）の本文。`to`：戻す先の時刻。`undo`：前の復元の番号（その、戻す前へ、戻る）。どちらか1つ。 */
 const COPY_RESTORE_BODY = z.union([z.strictObject({ accountId: ACCOUNT_BODY.shape.accountId, to: TIME }), z.strictObject({ accountId: ACCOUNT_BODY.shape.accountId, undo: TIME })]);
@@ -171,7 +171,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // ログインの秘密の今だけを返す（載せた先が、載せた版で答えているかを、載せる道具が読む。リポジトリは公開なので、番号は秘密ではない）。
   // 止めていても・共有のデータが読めなくても、答える（止めたまま、直した版を載せて、確かめる）。
   // - `halt`：載せた先の秘密 `HALT` だけ（値は、載せた先の画面では見えないので、効いたかを、ここで見る。ボタンの分は、入らない）。
-  // - `stopped`：`HALT` と、管理の画面のボタン（DK-0156）を合わせた、今の止め。画面は、こちらを読む。`notices`：全体への知らせ（DK-0157）。
+  // - `stopped`：`HALT` と、管理の画面のボタン（DK-0159）を合わせた、今の止め。画面は、こちらを読む。`notices`：全体への知らせ（DK-0160）。
   //   どちらも、共有のデータから、待つ長さを決めて読む。分からなければ、null。
   .get('/health', entry({ feature: 'health', who: 'anyone', open: 'always' }), async (c) =>
     c.json({ status: 'ok', commit: commitOf(c.env), halt: haltSecretOf(c.env), ...(await siteOf(c.env)), login: loginOf(c.env) } as const),
@@ -182,7 +182,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .get('/health/data', entry({ feature: 'health', who: 'anyone', open: 'maintenance' }), async (c) => c.json({ status: 'ok', schema: await shared.check(c.env) } as const))
   // ログインの今（DK-0069）。ログインしていなければ、入口が `signed-out` で断る。返すのは、自分のアカウントの番号と、入室を
   // 許可されているか・利用を止められているか（DK-0074）と、退会の予約（`withdrawing`。選んだ時刻と、消す時刻。無ければ、null。
-  // DK-0082）と、自分の走者の名前・管理者か（`name`・`admin`。DK-0158）だけ。サイトを止めていても、答える（管理者が、止めたまま入るときに、
+  // DK-0082）と、自分の走者の名前・管理者か（`name`・`admin`。DK-0161）だけ。サイトを止めていても、答える（管理者が、止めたまま入るときに、
   // 自分がだれかを、画面が知る。DK-0065）。
   .get('/session', entry({ feature: 'session', who: 'signed-in', open: 'maintenance' }), async (c) => {
     const { id, admitted, suspended, withdrawing } = c.var.account;
@@ -460,7 +460,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .post('/admin/runners/name', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(RENAME_BODY, RECORD_ID_BODY_BYTES), async (c) =>
     c.json(await renameRunner(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json'), Date.now())),
   )
-  // サイトと機能を、ボタンで止める・戻す（DK-0156）と、サイト全体への知らせ（DK-0157）。admin/site.ts。どれも、もうそのとおりなら、何も変えない。
+  // サイトと機能を、ボタンで止める・戻す（DK-0159）と、サイト全体への知らせ（DK-0160）。admin/site.ts。どれも、もうそのとおりなら、何も変えない。
   // - 今：`halt` は、`HALT` で止めている物（ボタンでは、外せない）。`stops` は、ボタンで止めている名前と時刻。`notices` は、出している知らせ。
   // - 止める：`name` は、`site` か、止められる機能（`STOP_NAMES`）。次に始まる要求から、効く。戻す：`resumed` は、止めてあって、戻したか。
   // - 知らせ：種類ごとに、1つ。`text` が null なら、消す。答えは、そのあとの知らせの全部。

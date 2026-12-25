@@ -457,7 +457,7 @@ describe('並べた名乗りの、どれかを止めるか（haltsAny）', () =>
   });
 });
 
-describe('ボタンの分を合わせる（mergeStops。DK-0156）', () => {
+describe('ボタンの分を合わせる（mergeStops。DK-0159）', () => {
   const plain = ({ all, site, later, features, readable }: Halt): Halt => ({ all, site, later, features, readable });
 
   test('ボタンで止められる機能の名前は、その機能を止める。ほかの名前は、どれも、サイトを止める。`HALT` の分は、残る', () => {

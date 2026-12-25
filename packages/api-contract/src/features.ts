@@ -34,7 +34,7 @@ export const API_FEATURES = [
 
 export type ApiFeature = (typeof API_FEATURES)[number];
 
-/** 管理の画面のボタンでは、止められない機能（DK-0156）。止めても答える道のある機能の全部（試験が、道の名乗りと比べる）。 */
+/** 管理の画面のボタンでは、止められない機能（DK-0159）。止めても答える道のある機能の全部（試験が、道の名乗りと比べる）。 */
 const NEVER_STOPPED = ['health', 'session', 'login', 'admin'] as const satisfies readonly ApiFeature[];
 /** ボタンで止められる機能。 */
 export type StoppableFeature = Exclude<ApiFeature, (typeof NEVER_STOPPED)[number]>;
