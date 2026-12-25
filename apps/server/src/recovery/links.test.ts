@@ -27,7 +27,7 @@ import { beat } from './pulse.ts';
 import { type Applied, reapplyCuts } from './reapply.ts';
 import { lookAt, prepareRollback, restoreBackup, takeNow } from './restore.ts';
 
-// 走者の結び付き（DK-0164）を、前の時点に戻す：外したことは、戻らない。結び付けたことは、管理者が、もう1度する（退会の予約をしている人だけは、
+// 走者の結び付き（DK-0166）を、前の時点に戻す：外したことは、戻らない。結び付けたことは、管理者が、もう1度する（退会の予約をしている人だけは、
 // 当て直しで結び付く）。どの戻し方でも、退会した・退会の予約をした人の記録は、もとの走者の名前で、見えるようにならない。
 
 const db: SharedDb = env.DB;

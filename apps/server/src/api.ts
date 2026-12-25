@@ -442,7 +442,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .post('/admin/src/place', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(SRC_PLACE_BODY, RECORD_ID_BODY_BYTES), async (c) =>
     c.json(await placeRun(c.env, await shared.open(c.env), c.var.admin, outside, c.req.valid('json'), Date.now())),
   )
-  // speedrun.com の走者を、本人のアカウントに結び付ける・外す（DK-0164。records/src-link.ts）。受けなかった訳は、答えの `refused`。
+  // speedrun.com の走者を、本人のアカウントに結び付ける・外す（DK-0166。records/src-link.ts）。受けなかった訳は、答えの `refused`。
   // - 一覧：speedrun.com の走者と、結び付いた先（`account` を渡せば、そのアカウントに結び付いた分だけ）。続きは、答えの `next` を、`after` に。
   // - 結び付ける：相手は、アカウントの番号か、Discord の番号（アカウントが無ければ、席を作る）。本人に確かめたとき（`confirmed`）だけ。
   // - 外す：`accountId` は、画面で見た、結び付いている先（違えば、何も変えない）。

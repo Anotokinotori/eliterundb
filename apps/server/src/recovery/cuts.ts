@@ -9,7 +9,7 @@
 //   - 切る・消す操作：記録が、先。途中で落ちると、記録だけが残る（当て直すと、切る・消す向きになる）。相手が、操作した人のものかは、
 //     記録より前に見る（ほかの人のものを切る記録を、残さない）。
 //   - 戻す操作（通す・外す・取り消す）：記録が、後。途中で落ちると、前の記録が残る（同じ向き）。
-//   - ボタンで止める操作（admin/site.ts）と、走者を結び付ける・外す操作（records/src-link.ts。DK-0164）だけは、記録が、後：共有のデータに
+//   - ボタンで止める操作（admin/site.ts）と、走者を結び付ける・外す操作（records/src-link.ts。DK-0166）だけは、記録が、後：共有のデータに
 //     書けなかった（効かなかった）操作を、記録に残さない。
 // - 書けないとき：
 //   - 入室の取り消し・利用の停止・退会の予約・公開した記録を引っ込める操作・ボタンで止める操作と、戻す操作は、記録を待つのを `NOTE_WAIT_MS` でやめて、進める
@@ -38,7 +38,7 @@ import type { SharedDb } from '../shared/db.ts';
  * - `runner-erase`：退会で、走者（公開する名前と番号）を、消し始めた。`runner-name`：管理者が、走者の名前を直した。
  * - `number-detach`：管理者が、アカウントから、Discord の番号を外した（番号は、入れない。止めた番号は、同じ時刻の `suspend` にある）。
  * - `site-stop`：管理者が、ボタンで、サイトか機能を止めた（admin/site.ts。DK-0159）。戻したら、消す。
- * - `runner-link`：管理者が、speedrun.com の走者を、アカウントに結び付けた（`other` は、そのアカウント）。`runner-part`：外した（records/src-link.ts。DK-0164）。
+ * - `runner-link`：管理者が、speedrun.com の走者を、アカウントに結び付けた（`other` は、そのアカウント）。`runner-part`：外した（records/src-link.ts。DK-0166）。
  */
 export const CUT_KINDS = ['revoke', 'suspend', 'withdraw', 'stay', 'erase', 'copy-erase', 'record-drop', 'record-return', 'record-erase', 'record-hide', 'record-narrow', 'record-fix', 'runner-link', 'runner-part', 'runner-erase', 'runner-name', 'number-detach', 'site-stop'] as const;
 export type CutKind = (typeof CUT_KINDS)[number];

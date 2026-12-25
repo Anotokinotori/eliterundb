@@ -183,7 +183,7 @@ export const MIGRATIONS: readonly Migration[] = [
   // - src_state：どこまで見たか（1行だけ。まだ見ていなければ、行が無い）。`seen_until`：この時刻までの走りは、見終えている。
   //   `position`：もとの場所の一覧（確かめられた古い順）での、次に見る場所。
   [`ALTER TABLE records ADD COLUMN source TEXT`, `CREATE TABLE src_state (one INTEGER PRIMARY KEY CHECK (one = 1), seen_until INTEGER NOT NULL, position INTEGER NOT NULL) STRICT`],
-  // 版 18：speedrun.com の走者を、アカウントに結び付ける（DK-0164。書く所は、records/src-link.ts）。
+  // 版 18：speedrun.com の走者を、アカウントに結び付ける（DK-0166。書く所は、records/src-link.ts）。
   // - runners の `linked_to`：アカウントの無い走者を、結び付けた先のアカウント（アカウントを消すと、一緒に消える。結び付いていなければ、空）。
   //   `linked_at`：結び付けたか、外した、最後の時刻（1人の中で、必ず大きくなる）。
   // - records の `placed_as`：ほかの場所から読んで載せたときの走者（変えない）。前からある行は、出した人（席 0）から埋める。

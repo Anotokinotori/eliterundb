@@ -26,7 +26,7 @@ import { type Linking, linkRunner, listSrcRunners, partRunner } from './src-link
 import { lookAtNext, lookAtRun, placeRun, takeNext } from './src-place.ts';
 import { isReadable, type Readable, srcRunOf } from './src-rules.ts';
 
-// speedrun.com の走者を、本人のアカウントに結び付ける・外す（DK-0164）。もとの場所は作り物、共有のデータと、切ったものの記録は、試験の実行環境のもの。
+// speedrun.com の走者を、本人のアカウントに結び付ける・外す（DK-0166）。もとの場所は作り物、共有のデータと、切ったものの記録は、試験の実行環境のもの。
 
 const db: SharedDb = env.DB;
 const CUTS = { CUTS: env.CUTS };

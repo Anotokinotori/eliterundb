@@ -467,7 +467,7 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/admin/src/take maintenance',
       'POST /api/admin/src/look maintenance',
       'POST /api/admin/src/place maintenance',
-      // speedrun.com の走者を、アカウントに結び付ける・外す道（DK-0164）も、同じ。
+      // speedrun.com の走者を、アカウントに結び付ける・外す道（DK-0166）も、同じ。
       'GET /api/admin/src/runners maintenance',
       'POST /api/admin/src/runners/link maintenance',
       'POST /api/admin/src/runners/part maintenance',
@@ -580,7 +580,7 @@ describe('止める切り替え（DK-0065）', () => {
       'POST /api/admin/src/take admin',
       'POST /api/admin/src/look admin',
       'POST /api/admin/src/place admin',
-      // speedrun.com の走者を、アカウントに結び付ける・外す道（DK-0164）。
+      // speedrun.com の走者を、アカウントに結び付ける・外す道（DK-0166）。
       'GET /api/admin/src/runners admin',
       'POST /api/admin/src/runners/link admin',
       'POST /api/admin/src/runners/part admin',

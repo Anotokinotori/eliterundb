@@ -64,7 +64,7 @@ export const ownRun = ({ account, ...run }: Run & { readonly account: string }):
   `SELECT o.kind, o.id FROM (${theirs(account, same(run))}) AS o WHERE NOT EXISTS (SELECT 1 FROM records AS x WHERE x.id = o.id AND (o.kind = 'request' OR x.source IS NOT NULL))`;
 
 /**
- * 読んで載せた記録（records の `placed_as`）の、出した人（席 0）を決める文（DK-0164）：載せたときの走者が、アカウントに結び付いていれば、その人の走者、
+ * 読んで載せた記録（records の `placed_as`）の、出した人（席 0）を決める文（DK-0166）：載せたときの走者が、アカウントに結び付いていれば、その人の走者、
  * いなければ、載せたときの走者。書く所は、どれも、この2つを使う。
  * - `SEATED`：載せたときの走者（`p`）につなげて引く、出した人の番号。`seatedOf` は、その引き方。
  * - `reseating`：`runners`（番号を返す問い合わせ）の走者が載せた記録の席 0 を、いまの結び付きに合わせる。もう合っている行は、書き換えない。

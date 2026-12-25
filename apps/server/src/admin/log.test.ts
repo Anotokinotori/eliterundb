@@ -204,7 +204,7 @@ describe('履歴を読む（listLog）', () => {
     const looked = await lookAtNext(CUTS, db, BY, site.get, NOW + 44);
     const [run] = 'runs' in looked ? looked.runs : [];
     expect(await takeNext(CUTS, db, BY, site.get, { stamp: 'stamp' in looked ? looked.stamp : '', place: [run?.id ?? ''] }, NOW + 44)).toMatchObject({ placed: [{ id: run?.id }], left: [] });
-    // speedrun.com の走者を、結び付けた・外した（DK-0164）。相手は、結び付いた先のアカウントと、走者の番号。
+    // speedrun.com の走者を、結び付けた・外した（DK-0166）。相手は、結び付いた先のアカウントと、走者の番号。
     const outside = run !== undefined && 'record' in run.read ? run.read.runner : '';
     expect(await linkRunner(CUTS, db, BY, { id: outside, to: { accountId: 'acc-runner' }, name: null }, NOW + 45)).toHaveProperty('linked');
     expect(await partRunner(CUTS, db, BY, { id: outside, accountId: 'acc-runner' }, NOW + 46)).toHaveProperty('parted');

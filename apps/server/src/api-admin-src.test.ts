@@ -19,7 +19,7 @@ import { SRC_PAGE, SRC_RUNS_URL, type SrcFailure } from './records/src-read.ts';
 import { forgetCuts } from './recovery/fake-cuts.ts';
 import { migrate, type SharedDb } from './shared/db.ts';
 
-// speedrun.com の走りを見て、載せる管理者の道（DK-0163）と、走者を、アカウントに結び付ける・外す道（DK-0164）を、Worker の入口（index.ts）から呼ぶ。
+// speedrun.com の走りを見て、載せる管理者の道（DK-0163）と、走者を、アカウントに結び付ける・外す道（DK-0166）を、Worker の入口（index.ts）から呼ぶ。
 // 操作ごとの中身は、records/src-place.test.ts・records/src-link.test.ts。
 // ここで見るのは、だれが通るか・本文の形と大きさ・答えの形・読みに行く先。
 
