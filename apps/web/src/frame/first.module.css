@@ -1,0 +1,66 @@
+/* 初めて開いた画面の吹き出し（DK-0162）。いまの所の名前（パンくずの終わり）が話している形にする。 */
+@layer components {
+  .note {
+    /* 尾の先の、左からの所（first.tsx が測って替える）。 */
+    --tail: 16px;
+    position: relative;
+    display: flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 4px;
+    min-height: 34px;
+    margin-block: -8px; /* 同じ行にあるあいだは、行を高くしない（出入りで、中身を上下させない） */
+    margin-inline-start: 16px;
+    padding: 4px 2px 4px 14px;
+    border: 1.5px solid var(--color-ink);
+    border-radius: var(--radius-plate-s);
+    background-color: var(--color-sheet);
+    color: var(--color-ink);
+    font-size: var(--text-sub);
+    line-height: var(--leading-tight);
+    word-break: auto-phrase;
+    transform-origin: 0 50%;
+    animation: say var(--transition-duration-move) var(--ease-settle);
+  }
+  @keyframes say {
+    from {
+      opacity: 0;
+      scale: 0.94;
+    }
+  }
+  /* 尾。面と同じ色の、小さな四角を、枠の線の上に、角で立てる。 */
+  .note::before {
+    content: '';
+    position: absolute;
+    inset-block-start: calc(50% - 5px);
+    inset-inline-start: -6.5px;
+    width: 10px;
+    height: 10px;
+    border: solid var(--color-ink);
+    border-width: 0 0 1.5px 1.5px;
+    background-color: var(--color-sheet);
+    rotate: 45deg;
+  }
+  .shut {
+    width: 30px;
+    height: 30px;
+  }
+  /* 次の行に落ちたとき（first.tsx が測る）：尾は、上を向く。 */
+  .note[data-below] {
+    margin-block: 8px 4px;
+    transform-origin: 0 0;
+  }
+  .note[data-below]::before {
+    inset-block-start: -6.5px;
+    inset-inline-start: calc(var(--tail) - 5px);
+    border-width: 1.5px 0 0 1.5px;
+  }
+  /* 狭いとき：いつも、パンくずの下の1行に。 */
+  @media (width < 45rem) {
+    .note {
+      flex: 0 1 100%;
+      justify-content: space-between;
+      margin-inline-start: 0;
+    }
+  }
+}

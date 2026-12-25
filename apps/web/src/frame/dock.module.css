@@ -26,6 +26,7 @@
   .pill,
   .fixed {
     --focus: var(--color-ink);
+    position: relative;
     display: inline-flex;
     align-items: center;
     max-width: 100%;
@@ -74,6 +75,16 @@
   }
   .linked {
     border-width: 5px;
+  }
+
+  /* 初回発見の印を、縁の上に。地の上に出た側は、黒い縁で形を見せる。 */
+  .first {
+    --mark: var(--color-on-ink);
+    inset: -5px -5px auto auto;
+    outline: 2px solid var(--color-ink);
+  }
+  .pill .first {
+    inset: 2px 2px auto auto;
   }
 
   .fixed {

@@ -1,12 +1,14 @@
 import { addressOf, type PageKey, PAGES } from '@eliterundb/domain';
 import { type ReactNode, useState } from 'react';
-import { useSession, useSignIn } from '../app/context.tsx';
+import { useFirsts, useSession, useSignIn } from '../app/context.tsx';
+import type { FirstKey } from '../app/firsts.ts';
 import { Link } from '../navigation/link.tsx';
 import { Button } from '../ui/button.tsx';
 import { AppIcon, GuideIcon, HuntIcon, RecordsIcon, SettingsIcon, SignOutIcon, TsurumiIcon } from '../ui/icons.tsx';
 import { notify } from '../ui/notice-list.ts';
 import { SidePanel, type SidePanelProps } from '../ui/side-panel.tsx';
 import { EntryIcon } from './entry-icon.tsx';
+import { First } from './first.tsx';
 import { RIGHTS } from './foot.tsx';
 import { currentOf, ENTRIES } from './header.tsx';
 import styles from './site-menu.module.css';
@@ -32,6 +34,13 @@ const MORE: readonly To[] = [
   { page: 'wishPlan' },
   { page: 'ai' },
 ];
+
+/** 主な入口のうち、ヘッダーに無く、このメニューを開かないと見えない物。どれかに印があるあいだは、メニューのボタンにも付ける。 */
+const HERE_ONLY: readonly FirstKey[] = ['login', 'app', ...TILES.map(({ page }) => page).filter((page) => !ENTRIES.some((entry) => entry.page === page))];
+export function useMenuFirst(): boolean {
+  const { fresh } = useFirsts();
+  return HERE_ONLY.some((key) => fresh.has(key));
+}
 
 const nameIn = ({ page, label }: To) => label ?? PAGES[page].alone ?? PAGES[page].title;
 /** 番号の要らない画面の住所。 */
@@ -59,6 +68,7 @@ export function SiteMenu({ open, onClose, trail, focusAfter }: SiteMenuProps) {
           <Link key={tile.page} to={hrefOf(tile.page)} went={onClose} className={styles.tile} aria-current={tile.page === 'home' ? currentOf('home', trail.slice(-1)) : currentOf(tile.page, trail)}>
             {tile.icon}
             <span>{nameIn(tile)}</span>
+            <First of={tile.page} />
           </Link>
         ))}
       </nav>
@@ -66,6 +76,7 @@ export function SiteMenu({ open, onClose, trail, focusAfter }: SiteMenuProps) {
         {MORE.map((item) => (
           <Link key={item.page} to={hrefOf(item.page)} went={onClose} className={styles.item} aria-current={currentOf(item.page, trail.slice(-1))}>
             {nameIn(item)}
+            <First of={item.page} className={styles.beside} />
           </Link>
         ))}
       </nav>
@@ -73,6 +84,7 @@ export function SiteMenu({ open, onClose, trail, focusAfter }: SiteMenuProps) {
         <Link to={hrefOf('app')} went={onClose} className={styles.row} aria-current={currentOf('app', trail)}>
           <AppIcon />
           {PAGES.app.title}
+          <First of="app" className={styles.beside} />
         </Link>
         {session.state === 'in' ? (
           <Button tone="ghost" pending={leaving} onClick={() => void out()} className={styles.row}>
@@ -96,10 +108,12 @@ function Account({ onClose, trail }: { onClose: () => void; trail: readonly Page
         <Link to={hrefOf('account')} went={onClose} className={styles.mine} aria-current={currentOf('account', trail)}>
           <SettingsIcon />
           アカウント・設定
+          <First of="account" className={styles.beside} />
         </Link>
       ) : session.state === 'out' ? (
         <Button tone="quiet" pending={leaving} onClick={() => void start().then(onClose)}>
           ログイン
+          <First of="login" className={styles.onWhite} />
         </Button>
       ) : session.state === 'unknown' ? (
         <>

@@ -11,6 +11,7 @@
     font-weight: var(--font-weight-bold);
   }
   .mine {
+    position: relative;
     display: inline-flex;
     flex: 1;
     align-items: center;
@@ -29,6 +30,7 @@
     padding-block: 20px;
   }
   .tile {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -67,6 +69,7 @@
   /* 字の左の端を、上の入口とそろえる（面は、そのぶん、外へ出る）。 */
   .item,
   .row {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: flex-start;
@@ -79,6 +82,13 @@
     font-size: var(--text-ui);
     font-weight: var(--font-weight-bold);
     line-height: var(--leading-tight);
+  }
+  /* 印は、名前の左の余白に置く（右の端だと、隣の列の物に見える）。 */
+  .beside {
+    inset: calc(50% - 4px) auto auto -5px;
+  }
+  .onWhite {
+    --mark: var(--color-ink);
   }
   :is(.item, .row, .mine)[aria-current] {
     color: var(--color-on-ink);

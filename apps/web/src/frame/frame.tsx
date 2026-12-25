@@ -1,14 +1,13 @@
 import { type Crumb, crumbsOf, nameOf, PAGES, type Sheet } from '@eliterundb/domain';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStatus } from '../app/context.tsx';
-import { stoppedFeature } from '../app/stopped.ts';
+import { gate } from '../app/gate.ts';
 import { stopped } from '../app/status.ts';
 import { type Came, Screen, useArrival, useCame, useHere, useLooking, useSite, useTopTitle } from '../navigation/here.ts';
 import { placeOf } from '../navigation/site.tsx';
 import { Leaving } from '../navigation/unsaved.tsx';
 import { cx } from '../ui/cx.ts';
 import { OnTop } from '../ui/layers.tsx';
-import { Modal } from '../ui/modal.tsx';
 import { motionOf } from '../ui/motion.ts';
 import { WORDS } from '../ui/words.ts';
 import { AdminHead, HuntHead } from './areas.tsx';
@@ -16,11 +15,12 @@ import { Bands } from './bands.tsx';
 import { Dock, DockSlot } from './dock.tsx';
 import { Foot } from './foot.tsx';
 import styles from './frame.module.css';
+import { GateWindow } from './gate.tsx';
 import { useHeadMove } from './head-move.ts';
 import { Header } from './header.tsx';
 import { ERASED, Erased, HALTED, Halted, Missing, MISSING, Waiting } from './says.tsx';
 import { Sheets } from './sheets.tsx';
-import { SiteMenu } from './site-menu.tsx';
+import { SiteMenu, useMenuFirst } from './site-menu.tsx';
 import { useSteady } from './steady.ts';
 import { Subheader } from './subheader.tsx';
 
@@ -54,6 +54,7 @@ export function Frame() {
   const coming = useRef<Animation>(null);
   const head = useRef<HTMLElement>(null);
   const [menu, setMenu] = useState(false);
+  const menuFirst = useMenuFirst();
   const menuButton = useRef<HTMLButtonElement>(null);
   /** メニューを開いてから、別の場所に来たか（焦点は、来たときに置いてある。閉じたときに、動かさない）。 */
   const came = useRef(false);
@@ -88,7 +89,7 @@ export function Frame() {
     if (!erased) return;
     // 中身の全部が替わった。開いている物は、どれも閉じて（総合メニューと、重ねた入れ物は、上で外れる）、焦点を、後ろに置き残さない。
     came.current = true;
-    stoppedFeature.close();
+    gate.close();
     main.current?.focus({ preventScroll: true });
   }, [erased]);
 
@@ -112,6 +113,7 @@ export function Frame() {
             out={out}
             trail={trail}
             menuOpen={menu}
+            menuFirst={menuFirst}
             menuButton={menuButton}
             onMenu={() => {
               came.current = false;
@@ -139,17 +141,7 @@ export function Frame() {
 /** 枠が、いちばん上に出す窓。 */
 const WINDOWS = (
   <>
-    <Stopped />
+    <GateWindow />
     <Leaving />
   </>
 );
-
-/** 止めている機能を、使おうとした（MOD-DEC-0014）。 */
-function Stopped() {
-  const name = useSyncExternalStore(stoppedFeature.subscribe, stoppedFeature.shown);
-  return (
-    <Modal open={name !== null} onClose={stoppedFeature.close} title={`${name ?? ''}はメンテナンス中です`}>
-      ほかの機能は、ふだんどおり使えます。
-    </Modal>
-  );
-}

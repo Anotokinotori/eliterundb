@@ -5,6 +5,7 @@ import { Link } from '../navigation/link.tsx';
 import { BigWord } from '../ui/big-word.tsx';
 import { cx } from '../ui/cx.ts';
 import { CompareIcon, HistoryIcon, HuntHomeIcon, type Icon, OwnRouteIcon } from '../ui/icons.tsx';
+import { First } from './first.tsx';
 import { currentOf } from './header.tsx';
 import hunt from './areas.module.css';
 import styles from './frame.module.css';
@@ -40,7 +41,10 @@ export function HuntHead({ title, trail, covered, answers }: HuntHeadProps) {
         {HUNT.map(({ page, label, Icon }, i) => (
           <Link key={page} to={addressOf(page as 'hunt')} className={hunt.way} aria-current={i === at ? currentOf(page, trail) : undefined}>
             <Icon size="s" />
-            {label}
+            <span className={hunt.name}>
+              {label}
+              <First of={page} className={hunt.first} />
+            </span>
           </Link>
         ))}
       </nav>

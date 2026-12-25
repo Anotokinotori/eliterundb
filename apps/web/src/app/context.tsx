@@ -1,6 +1,8 @@
 // サイトの今を、枠と画面から読む口（DK-0140）。
 import type { PageKey } from '@eliterundb/domain';
-import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import type { Firsts } from './firsts.ts';
+import { tellLogin } from './gate.ts';
 import type { SiteStatus, Status } from './status.ts';
 
 export type AppParts = {
@@ -9,6 +11,7 @@ export type AppParts = {
   signIn: () => Promise<boolean>;
   /** その画面が、もう作られているか。 */
   made: (page: PageKey) => boolean;
+  firsts: Firsts;
 };
 export const AppContext = createContext<AppParts | null>(null);
 function useParts() {
@@ -31,16 +34,49 @@ export function useSession() {
 /** 画面が、もう作られているかを見る口（まだ無い画面への入口を、出さないため）。 */
 export const useMade = () => useParts().made;
 
+/** ログインの要ることを、押したとき：`if (needLogin('記録の申請')) …`。入っていなければ、その場で案内を出して、false を返す。
+ *  まだ分からないあいだは、通す（サーバーに断られたら、tellLogin）。リンクなら、onClick で、false のときに preventDefault() する。 */
+export function useNeedLogin() {
+  const { status } = useParts();
+  return (what: string): boolean => {
+    if (status.shown().session.state !== 'out') return true;
+    tellLogin(what);
+    return false;
+  };
+}
+
+/** まだ開いていない入口（fresh）と、いま出している吹き出し（note。DK-0162）。 */
+export function useFirsts() {
+  const { firsts } = useParts();
+  return { ...useSyncExternalStore(firsts.subscribe, firsts.shown), close: firsts.close };
+}
+/** 画面を開いたことを、伝える（device.tsx の Inside だけが呼ぶ）。 */
+export function useFirstArrival(page: PageKey | undefined) {
+  const { firsts } = useParts();
+  useLayoutEffect(() => {
+    if (page) firsts.arrive(page);
+  }, [firsts, page]);
+}
+
+/** 出かけ始めて、これだけたってもまだ居るなら、また押せるようにする。 */
+const STILL_HERE = 6_000;
+
 /** ログインを始める。leaving：Discord へ移っている途中（戻ってくるまで、続けて押させない）。 */
 export function useSignIn() {
   const parts = useParts();
   const [leaving, setLeaving] = useState(false);
-  // 移りかけて、ブラウザの戻るで戻ると、このページが、そのまま生き返ることがある。
   useEffect(() => {
+    if (!leaving) return;
     const back = () => setLeaving(false);
+    // 移りかけて、ブラウザの戻るで戻ると、このページが、そのまま生き返ることがある。
     window.addEventListener('pageshow', back);
-    return () => window.removeEventListener('pageshow', back);
-  }, []);
+    // 出かけている途中で、ブラウザの「中止」を押したことは、知らされない。
+    const timer = setTimeout(back, STILL_HERE);
+    return () => {
+      window.removeEventListener('pageshow', back);
+      clearTimeout(timer);
+    };
+  }, [leaving]);
   return {
     leaving,
     start: async () => {

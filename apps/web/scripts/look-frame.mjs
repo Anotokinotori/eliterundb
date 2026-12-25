@@ -6,6 +6,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { build, preview } from 'vite';
 import { fonts } from './fonts.ts';
+import { firstChecks } from './look-firsts.mjs';
 import { moveChecks } from './look-moves.mjs';
 import { sheetChecks } from './look-sheets.mjs';
 
@@ -186,7 +187,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       const kept = (page, name) => page.evaluate((key) => [key in sessionStorage, JSON.stringify(sessionStorage).includes('secret')], name);
       same('押したリンクの覚えに、鍵を残さない', await kept(keyed, 'erd:spots'), [true, false]);
       // 束が届かずに、読み込み直したとき。
-      const lost = await open(browser, `${record(7)}#k=secret`, { before: (p) => p.route('**/assets/assemble-*.js', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' })) });
+      const lost = await open(browser, `${record(7)}#k=secret`, { before: (p) => p.route('**/assets/device-side-*.js', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' })) });
       await lost.getByText('読み込めませんでした').first().waitFor();
       same('読み込み直した印に、鍵を残さない。住所には、残る', [await lost.evaluate(() => location.hash), ...(await kept(lost, 'erd:reloaded'))], ['#k=secret', true, false]);
     },
@@ -724,18 +725,18 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       // 開いたとき：枠は、端末の側を待たない。
       let let_go;
       const held = new Promise((r) => { let_go = r; });
-      const page = await open(browser, '/', { before: (p) => p.route('**/assets/assemble-*.js', async (route) => { await held; await route.continue().catch(() => {}); }) });
+      const page = await open(browser, '/', { before: (p) => p.route('**/assets/device-side-*.js', async (route) => { await held; await route.continue().catch(() => {}); }) });
       await page.getByRole('main').getByText('読み込み中').waitFor();
       same('端末の側を待つあいだも、枠は出ている', [await headShown(page), await page.title()], [56, 'EliteRunDB']);
       let_go();
       await ready(page);
       quiet(page, '端末の側');
 
-      const bad = await open(browser, '/', { before: (p) => p.route('**/assets/assemble-*.js', (route) => route.abort()) });
+      const bad = await open(browser, '/', { before: (p) => p.route('**/assets/device-side-*.js', (route) => route.abort()) });
       const failed = ['/', 'EliteRunDB', '読み込めませんでした'];
       same('端末の側が届かなければ、そう出す（待ち続けない）', await until(() => at(bad), failed), failed);
       same('そのときも、枠は出ている', await headShown(bad), 56);
-      await bad.unroute('**/assets/assemble-*.js');
+      await bad.unroute('**/assets/device-side-*.js');
       await bad.getByRole('button', { name: 'もう一度' }).click();
       await ready(bad);
       same('「もう一度」で、描ける', await until(() => at(bad), HOME), HOME);
@@ -843,5 +844,6 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
   }
   Object.assign(checks, sheetChecks({ FRAME, open, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
   Object.assign(checks, moveChecks({ FRAME, open, same, until, still, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }));
+  Object.assign(checks, firstChecks({ FRAME, open, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
   return { open, checks, shoot };
 }

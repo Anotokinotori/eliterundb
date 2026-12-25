@@ -33,6 +33,12 @@ describe('ログインから戻った住所', () => {
     expect(arriveFromLogin('/?login=signed-in', memory)).toEqual({ href: '/', result: 'signed-in' });
   });
 
+  test('出かける前に見ていた、履歴の1件の鍵も、返す', () => {
+    const { memory } = memoryOf(`${RECORD} k1`);
+    expect(arriveFromLogin('/?login=cancelled', memory)).toEqual({ href: RECORD, result: 'cancelled', at: 'k1' });
+    expect(arriveFromLogin('/?login=signed-in', memoryOf('/nothing k1').memory)).toEqual({ href: '/', result: 'signed-in' });
+  });
+
   test('ふつうの住所には、触らない。覚えも、残す', () => {
     const { map, memory } = memoryOf(RECORD);
     for (const href of ['/', RECORD, '/?x=1', '/hunt?loginx=signed-in#login=signed-in']) expect(arriveFromLogin(href, memory)).toEqual({ href, result: null });
@@ -55,7 +61,7 @@ describe('ログインを始める', () => {
   const start = async (answer: () => Response, memory: TabMemory = memoryOf().memory) => {
     const left: string[] = [];
     const client = createApiClient({ baseUrl: 'https://site.test', fetch: async () => answer() });
-    return { began: await signIn({ client, memory, here: `${RECORD}#k=secret`, leave: (url) => left.push(url) }), left };
+    return { began: await signIn({ client, memory, here: `${RECORD}#k=secret`, leave: (url) => left.push(url) > 0 }), left };
   };
   const say = (status: number, body: unknown) => () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -63,6 +69,13 @@ describe('ログインを始める', () => {
     const { map, memory } = memoryOf();
     expect(await start(say(200, { url: 'https://discord.com/oauth2/authorize?x=1', keyed: false }), memory)).toEqual({ began: 'leaving', left: ['https://discord.com/oauth2/authorize?x=1'] });
     expect(map.get('erd:return')).toBe(RECORD);
+  });
+
+  test('履歴の1件の鍵も、覚える', async () => {
+    const { map, memory } = memoryOf();
+    const client = createApiClient({ baseUrl: 'https://site.test', fetch: async () => say(200, { url: 'https://discord.com/x', keyed: false })() });
+    await signIn({ client, memory, here: '/bag?x=1', at: 'k1', leave: () => true });
+    expect(map.get('erd:return')).toBe('/bag?x=1 k1');
   });
 
   test('覚えられなくても、出かける', async () => {

@@ -1,39 +1,31 @@
-// 端末の保存を読み、変わるたびに読み直す（同期で届いたとき・ほかのタブが書いたときも。DK-0158）。
-// Dexie が入るので、画面の束からだけ使う（枠からは使わない）。
+// 端末の保存を、画面から読む（DK-0158）。Dexie が入るので、画面の束からだけ使う（枠からは使わない）。
 import { hasMark, RUN_SAVED_MARK } from '@eliterundb/domain';
-import { Dexie, liveQuery } from 'dexie';
+import { Dexie } from 'dexie';
 import { useCallback, useEffect, useState } from 'react';
 import type { Records } from '../store/records.ts';
 import { useDevice } from './device.tsx';
+import { watchLive } from './watch.ts';
 
-/** 読めなかったとき、見張り直すまでの間。 */
-const AGAIN_MS = 5_000;
-
-/** read：読む関数（描き直しても、同じ物を渡す）。failed：はじめから読めなかったときの値（あとで読めなくなったら、前の値のまま。間をあけて、また読む）。まだ読めていなければ undefined。 */
+/**
+ * read：読む関数（同じ物を読むあいだは、描き直しても、同じ関数を渡す）。別の関数を渡したら、それが読めるまで undefined（前の関数の値は、出さない）。
+ * failed：その関数で、はじめから読めなかったときの値（あとで読めなくなったら、前の値のまま。間をあけて、また読む）。
+ */
 export function useLive<T>(read: () => Promise<T>, failed: T): T | undefined {
-  // 保存の仕組みが無いブラウザでは、liveQuery は、読みに行かない。
-  const [value, setValue] = useState<T | undefined>(() => (Dexie.dependencies.indexedDB ? undefined : failed));
-  const [turn, setTurn] = useState(0);
-  useEffect(() => {
-    let wait: ReturnType<typeof setTimeout> | undefined;
-    // 読めなかったことは、ここで受ける。保存を開けないとき、liveQuery は、値も誤りも、知らせない。
-    const watching = liveQuery(() =>
-      read().then(
-        (now) => ({ now }),
-        () => null,
+  const [held, setHeld] = useState<{ readonly read: typeof read; readonly value: T } | null>(null);
+  useEffect(
+    () =>
+      watchLive(read, (got) =>
+        setHeld((before) => {
+          const mine = before?.read === read ? before : null;
+          if (!got) return mine ?? { read, value: failed };
+          return mine && Object.is(mine.value, got.now) ? mine : { read, value: got.now };
+        }),
       ),
-    ).subscribe((got) => {
-      setValue((before) => (got ? got.now : before === undefined ? failed : before));
-      // 1度読めなかった見張りは、そのあと何が書かれても、読み直さない。
-      clearTimeout(wait);
-      if (!got) wait = setTimeout(() => setTurn((n) => n + 1), AGAIN_MS);
-    });
-    return () => {
-      clearTimeout(wait);
-      watching.unsubscribe();
-    };
-  }, [read, failed, turn]);
-  return value;
+    [read, failed],
+  );
+  if (held?.read === read) return held.value;
+  // 保存の仕組みが無いブラウザでは、見張りは、読みに行かない。
+  return Dexie.dependencies.indexedDB ? undefined : failed;
 }
 
 /** 1走でも残したことがあるか（中断も数える）。消したあとも、覚えている。受け取りの途中の端末では、印より先に、実走が届く（DK-0063）。 */

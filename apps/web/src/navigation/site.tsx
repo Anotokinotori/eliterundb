@@ -43,7 +43,7 @@ export type SiteOptions = {
   /** 枠。中に、<Screen /> を1つ置く。 */
   Frame: Part;
   /** 画面の1つずつを包む物（端末のデータの口など）。ここで落ちても、待っても、枠は残る。 */
-  Inside?: Part<{ children: ReactNode }>;
+  Inside?: Part<{ page?: PageKey; children: ReactNode }>;
   /** 画面の束が届くのを、待っているあいだ。 */
   Waiting: Part;
   /** 画面の束が届かなかった（Unreached）か、画面が描けなかったとき。 */
@@ -142,7 +142,7 @@ export class Site {
   readonly spots = new Spots();
   readonly router;
   /** 画面と、入れ物の中身の、1つずつを包む物。 */
-  readonly Inside: Part<{ children: ReactNode }>;
+  readonly Inside: Part<{ page?: PageKey; children: ReactNode }>;
   /** 出したことのある入れ物の名前（住所 → 名前）。「← 戻る」に使う。本人の付けた名前も入るので、履歴には書かない（DK-0139）。 */
   readonly names = new Map<string, string>();
   readonly #screens: Screens;
@@ -199,7 +199,7 @@ export class Site {
         component: () => {
           const Screen = this.#ready.get(page);
           return Screen ? (
-            <Inside>
+            <Inside page={page}>
               <Screen />
             </Inside>
           ) : null;
@@ -483,6 +483,23 @@ export class Site {
     });
   }
 
+  /** サイトの外（ログイン）へ出かける。書きかけがあれば、尋ねてから（ブラウザの尋ねる窓には任せない：WebKit は、よそのサイトへ移るとき、尋ねないことがある）。
+   *  asking：尋ねる前に呼ぶ。返すもの：やめたとき、焦点を戻す所。away が返すもの：もう出かけたか。 */
+  readonly away = (act: () => void, asking: () => HTMLElement | null): boolean => {
+    if (!this.#unsaved(0)) {
+      act();
+      return true;
+    }
+    this.#leave(0, asking(), () => {
+      act();
+      // 出かける途中で止めた・戻ってきたなら、書きかけは、まだある。また守る。
+      setTimeout(() => {
+        for (const draft of this.#drafts) draft.given = false;
+      }, 1000);
+    });
+    return false;
+  };
+
   /** ブラウザの戻る・進む（スマホの戻る操作も）。true を返すと、もとの所へ戻す。 */
   readonly #popped = ({ currentLocation, nextLocation, action }: Parameters<BlockerFn>[0]): boolean => {
     if (action === 'PUSH' || action === 'REPLACE' || this.#leaving) return false; // 自分で動いた物は、確かめ済み
@@ -506,6 +523,9 @@ export class Site {
     rest();
     return false;
   };
+
+  /** 出ている所の、履歴の1件の鍵。 */
+  readonly key = () => this.#shown?.key ?? '';
 
   /** here に、どう着いたか。描いている途中（着く前）に聞いても、着いたあとに聞いても、同じ。 */
   readonly came = (here: Here): Came => {
@@ -539,6 +559,9 @@ export class Site {
     return moved;
   }
 }
+
+/** 前に見ていた1件（`site.key()`）として開くための、履歴の中身。外へ出かけて戻ったときに、位置を戻す。 */
+export const resumed = (key: string) => ({ key, __TSR_key: key, __TSR_index: 0 });
 
 export const SiteContext = createContext<Site | null>(null);
 

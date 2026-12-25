@@ -32,4 +32,6 @@ export const WORDS = {
   notFound: 'は見つかりません',
   noMatch: '当てはまるものがありません',
   clearFilters: '絞り込みを外す',
+  /** 入口の名前の、後ろに付ける（FirstMark の、読み上げ）。 */
+  unopened: '（まだ開いていません）',
 } as const;

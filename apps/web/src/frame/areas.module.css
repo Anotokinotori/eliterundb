@@ -26,6 +26,7 @@
     transition: translate var(--transition-duration-move) var(--ease-settle);
   }
   .way {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -45,6 +46,12 @@
   }
   .way > svg {
     flex: none;
+  }
+  .name {
+    position: relative;
+  }
+  .first {
+    inset: -6px -10px auto auto;
   }
   .way[aria-current] {
     color: var(--color-on-ink);

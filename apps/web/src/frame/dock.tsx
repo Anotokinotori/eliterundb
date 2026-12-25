@@ -1,13 +1,16 @@
 // 画面の右下（UI-DEC-0051・0009。DK-0158）：AI 相談の入口と、画面が置く固定のボタン。置くのは、この2つだけ。
-import { addressOf } from '@eliterundb/domain';
+import { addressOf, readAddress } from '@eliterundb/domain';
 import { createContext, type ReactNode, type RefCallback, useContext, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { aiEntry, aiLink } from '../app/ai.ts';
-import { useMade } from '../app/context.tsx';
+import { useFirsts, useMade } from '../app/context.tsx';
 import { Link } from '../navigation/link.tsx';
 import { cx } from '../ui/cx.ts';
+import { FirstMark } from '../ui/first-mark.tsx';
 import { ForwardIcon } from '../ui/icons.tsx';
+import { WORDS } from '../ui/words.ts';
 import styles from './dock.module.css';
+import { First } from './first.tsx';
 import { watchSize } from './size.ts';
 
 /** 固定のボタンが入る所（枠が渡す）。 */
@@ -44,11 +47,14 @@ export function Dock({ ai, slot }: { ai: boolean; slot: (at: HTMLElement | null)
 function AiPill() {
   const linked = useSyncExternalStore(aiLink.subscribe, aiLink.shown);
   const page = aiEntry(linked, useMade());
+  const { fresh } = useFirsts();
   if (page === null) return null;
+  const first = fresh.has(page);
   return (
-    <Link to={addressOf(page)} className={styles.pill} aria-label={`AI相談（${linked ? '接続中' : '未接続'}）`}>
+    <Link to={addressOf(page)} className={styles.pill} aria-label={`AI相談（${linked ? '接続中' : '未接続'}）${first ? WORDS.unopened : ''}`}>
       <span aria-hidden="true" className={cx(styles.dot, linked && styles.linked)} />
       AI相談
+      {first ? <FirstMark className={styles.first} /> : null}
     </Link>
   );
 }
@@ -66,25 +72,36 @@ type FixedLinkProps = {
 export function FixedLink({ badge, children, ...link }: FixedLinkProps) {
   const at = useContext(DockSlot);
   if (!at) return null;
+  const { page } = readAddress(link.to);
   return createPortal(
     <Link {...link} data-calls="" className={styles.fixed}>
       <span aria-hidden="true" className={styles.badge}>
         {badge}
       </span>
       <span className={styles.word}>{children}</span>
+      {page ? <First of={page} className={styles.first} /> : null}
       <ForwardIcon size="s" />
     </Link>,
     at,
   );
 }
 
-/** 画面の下の端に、いつも出ている操作（計測の開始など）の面に、`ref={liftDock}` と渡す。その面が出ているあいだ（あとから出ても）、右下の物を、その上に上げる。 */
+/** いま出ている、下の端の面。 */
+const bars = new Set<HTMLElement>();
+function lift() {
+  const { style } = document.documentElement;
+  if (bars.size === 0) style.removeProperty('--lift');
+  else style.setProperty('--lift', `${Math.max(...[...bars].map((bar) => bar.offsetHeight))}px`);
+}
+/** 画面の下の端に、いつも出ている操作（計測の開始など）の面に、`ref={liftDock}` と渡す。その面が出ているあいだ（あとから出ても）、右下の物を、その上に上げる。2つ以上なら、いちばん高い面の上。 */
 export const liftDock: RefCallback<HTMLElement> = (bar) => {
   if (!bar) return;
-  const { style } = document.documentElement;
-  const stop = watchSize(bar, () => style.setProperty('--lift', `${bar.offsetHeight}px`));
+  bars.add(bar);
+  lift(); // 面を入れ替えたときに、間の1コマだけ下りて見えないように、その場で書く
+  const stop = watchSize(bar, lift);
   return () => {
     stop();
-    style.removeProperty('--lift');
+    bars.delete(bar);
+    lift();
   };
 };
