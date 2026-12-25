@@ -1,10 +1,12 @@
-import { addressOf, PAGE_KEYS, type PageKey, PAGES, readAddress } from '@eliterundb/domain';
-import { createMemoryHistory } from '@tanstack/react-router';
+import { addressOf, changeSheets, PAGE_KEYS, type PageKey, PAGES, readAddress, SHEETS, type SheetTo } from '@eliterundb/domain';
+import { createBrowserHistory, createMemoryHistory, type RouterHistory } from '@tanstack/react-router';
 import type { MouseEvent } from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import * as layers from '../ui/layers.tsx';
 import { bundleNames, Fresh } from './fresh.ts';
+import { leaving } from './leaving.ts';
 import { follow } from './link.tsx';
-import { backOf, type Here, hereOf, placeOf, type Screens, Site, Unreached } from './site.tsx';
+import { backOf, type Here, hereOf, lossOf, placeOf, type Screens, type SheetParts, Site, Unreached } from './site.tsx';
 
 const RECORD = '/records/0123456789ab';
 const OTHER = '/records/ab0123456789';
@@ -15,7 +17,8 @@ const all = PAGE_KEYS.flatMap((page) => (IDS[page] ?? ['']).map((id) => ({ page,
 
 const pathOf = (page: PageKey) => PAGES[page].path;
 
-const here = (href: string, from: string | null = null, depth = from === null ? 0 : 1): Here => ({ ...readAddress(href), key: href, depth, from });
+const here = (href: string, from: string | null = null, depth = from === null ? 0 : 1): Here => ({ ...readAddress(href), key: href, depth, from, over: [] });
+const NO_NAMES = new Map<string, string>();
 
 test.each([
   ['/bag', '/characters', false],
@@ -50,16 +53,16 @@ describe('「← 戻る」の先', () => {
     ['/bag', '/nothing', { href: '/nothing', name: null }],
     ['/nothing', '/bag', { href: '/bag', name: null }],
   ])('%s（来た所：%s）', (href, from, to) => {
-    expect(backOf(here(href, from))).toEqual(to);
+    expect(backOf(here(href, from), NO_NAMES)).toEqual(to);
   });
 
   test('戻った先から見て、サイトの外なら、来た所を使わない', () => {
-    expect(backOf(here('/bag', '/hunt', 0))).toEqual({ href: '/', name: null });
+    expect(backOf(here('/bag', '/hunt', 0), NO_NAMES)).toEqual({ href: '/', name: null });
   });
 });
 
 /** ブラウザの無い所で、移る仕組みを動かす（描かない）。 */
-function setUp(at = '/') {
+function setUp(at = '/', given: RouterHistory = createMemoryHistory({ initialEntries: [at] }), sheets: SheetParts = {}) {
   const nothing = () => null;
   const screens = Object.fromEntries(PAGE_KEYS.map((page) => [page, async () => nothing])) as unknown as Screens;
   const kept = new Map<string, string>();
@@ -67,7 +70,7 @@ function setUp(at = '/') {
   const HTML = '/assets/index-a.js';
   const memory = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) };
   const fresh = new Fresh({ mine: bundleNames(HTML), fetch: async () => new Response(HTML), memory, reload: () => reloads++, now: () => 0 });
-  const site = new Site({ screens, Frame: nothing, Waiting: nothing, Failed: nothing, fresh, history: createMemoryHistory({ initialEntries: [at] }) });
+  const site = new Site({ screens, sheets, Frame: nothing, Waiting: nothing, Failed: nothing, fresh, history: given });
   const { history } = site.router;
   const face = { focus: vi.fn() };
   /** 住所の画面が、出た。 */
@@ -125,6 +128,23 @@ describe('移る', () => {
     expect(where()).toEqual(['/bag', 1, '/hunt/history']);
   });
 
+  test('1つ下が、出ている画面でないときに、もとの所を押しても、別の画面へは行かない', () => {
+    // 戻る途中（束を待っている）で別を押し、続けて、出ている画面を押す。
+    const { site, history, show, where } = setUp('/bag');
+    site.go('/routes');
+    show();
+    history.back();
+    site.go('/wishes');
+    site.go('/routes');
+    expect(where()).toEqual(['/routes', 1, '/bag']);
+    show();
+    // 出ている画面を、遅い画面に置き換える途中で別を押し、続けて、出ている画面を押す。
+    site.go('/characters', { replace: true });
+    site.go('/wishes');
+    site.go('/routes');
+    expect(where()).toEqual(['/routes', 2, '/characters']);
+  });
+
   test('戻る途中・見ている所を置き換えた途中で移っても、それは残る', () => {
     const { site, history, show, where } = setUp('/bag');
     site.go('/characters');
@@ -167,17 +187,567 @@ describe('「← 戻る」を押す', () => {
   });
 });
 
+// ---- 重ねて開く入れ物（DK-0150）と、書きかけの守り（DK-0151） ----
+const A = { name: 'try-a', id: '7b1c2d3e4f50' };
+const B = { name: 'try-a', id: '8c1c2d3e4f50' };
+const C = { name: 'try-c' };
+const E = { name: 'try-e' };
+const on = (page: string, ...sheets: SheetTo[]) => changeSheets(page, sheets);
+const tryRows = () => {
+  SHEETS['try-a'] = { title: '試しの詳細', of: 'own', side: 'right', steps: ['more'] };
+  SHEETS['try-c'] = { title: '試しの一覧', side: 'bottom' };
+  SHEETS['try-e'] = { title: '試しの紹介', side: 'bottom' };
+};
+const noRows = () => {
+  for (const name of ['try-a', 'try-c', 'try-e']) delete SHEETS[name];
+};
+
+describe('重ねて開く入れ物', () => {
+  beforeEach(tryRows);
+  afterEach(noRows);
+  const over = ({ history }: { history: RouterHistory }) => [history.location.href, history.location.state.__TSR_index, history.location.state.over ?? null];
+
+  test.each([
+    [['/bag'], ['/characters'], 0],
+    [['/bag'], ['/bag', A], Infinity],
+    [['/bag', A], ['/bag'], 1],
+    [['/bag', A], ['/bag', B], 1],
+    [['/bag', A], ['/bag', { ...A, step: 'more' }], Infinity],
+    [['/bag', A, C], ['/bag', A], 2],
+    [['/bag', A, C], ['/bag', A, B], 2],
+    [['/bag', A, C], ['/bag', C], 1],
+    [['/bag', C], ['/bag', E], 1],
+    [['/bag', A], ['/characters', A], 0],
+    [['/bag?x=1', A], ['/bag', A], Infinity],
+    [['/guide/first-run'], ['/guide'], 0],
+  ] as [[string, ...SheetTo[]], [string, ...SheetTo[]], number][])('%j から %j へ替わると、消えるのは、下から %d 枚目から', (now, next, level) => {
+    expect(lossOf(readAddress(on(...now)), readAddress(on(...next)))).toBe(level);
+  });
+
+  test('開くと、履歴を1つ足し、閉じると、1つ戻る。「← 戻る」の先は、後ろの画面のまま', () => {
+    const it = setUp('/hunt');
+    const { site, show, history } = it;
+    site.go('/bag');
+    show();
+    site.go(on('/bag', A));
+    expect(over(it)).toEqual([on('/bag', A), 2, [1]]);
+    show();
+    expect(backOf(hereOf(history.location), NO_NAMES)).toEqual({ href: '/hunt', name: '自分の狩り' });
+    for (let i = 0; i < 3; i++) site.close(1);
+    expect(over(it)).toEqual(['/bag', 1, null]);
+    show();
+    site.close(1);
+    expect(over(it)).toEqual(['/bag', 1, null]);
+    history.forward();
+    expect(over(it)).toEqual([on('/bag', A), 2, [1]]);
+  });
+
+  test('重ねた2つは、上だけでも、2つともでも、閉じられる', () => {
+    for (const [level, to] of [[2, [on('/bag', A), 1, [0]]], [1, ['/bag', 0, null]]] as const) {
+      const it = setUp('/bag');
+      for (const sheets of [[A], [A, C]]) {
+        it.site.go(on('/bag', ...sheets));
+        it.show();
+      }
+      expect(over(it)).toEqual([on('/bag', A, C), 2, [0, 1]]);
+      it.site.close(level);
+      expect(over(it)).toEqual(to);
+    }
+  });
+
+  test('直接開いたら、外した住所に置き換える（サイトの外へ出ない）', () => {
+    const one = setUp(`${on('/bag', A)}#x`);
+    one.site.close(1);
+    expect(over(one)).toEqual(['/bag', 0, null]);
+
+    const two = setUp(on('/bag', A, C));
+    two.site.close(2);
+    expect(over(two)).toEqual([on('/bag', A), 0, [null]]);
+    // 直接開いた物の上に、開き足した。2つとも閉じると、戻ってから、外す。
+    two.show();
+    two.site.go(on('/bag', A, C));
+    two.show();
+    expect(over(two)).toEqual([on('/bag', A, C), 1, [null, 0]]);
+    two.site.close(1);
+    expect(over(two)).toEqual(['/bag', 0, null]);
+  });
+
+  test('開いたまま別の物・中の切り替え・3つめは、置き換える', () => {
+    const it = setUp('/bag');
+    const { site, show } = it;
+    site.go(on('/bag', A));
+    show();
+    site.go(on('/bag', { ...A, step: 'more' }));
+    expect(over(it)).toEqual([on('/bag', { ...A, step: 'more' }), 1, [0]]);
+    show();
+    site.go(on('/bag', B));
+    expect(over(it)).toEqual([on('/bag', B), 1, [0]]);
+    show();
+    site.go(on('/bag', B, C));
+    show();
+    site.go(on('/bag', B, A));
+    expect(over(it)).toEqual([on('/bag', B, A), 2, [0, 1]]);
+    show();
+    // 2つ重ねた形で、一覧から、ほかの候補を選ぶ：上を閉じて、下を替える。
+    site.go(on('/bag', A));
+    expect(over(it)).toEqual([on('/bag', A), 1, [0]]);
+    show();
+    site.close(1);
+    expect(over(it)).toEqual(['/bag', 0, null]);
+  });
+
+  test('いちどに2つ開いても、上から1つずつ閉じられる', () => {
+    const it = setUp('/bag');
+    it.site.go(on('/bag', A, C));
+    it.show();
+    it.site.close(2);
+    expect(over(it)).toEqual([on('/bag', A), 1, [0]]);
+    it.show();
+    it.site.close(1);
+    expect(over(it)).toEqual(['/bag', 0, null]);
+  });
+
+  test('束を待つあいだに開いたら、見ていない画面は残さず、閉じれば、見ていた画面', () => {
+    const it = setUp('/bag');
+    it.site.go('/wishes');
+    it.site.go(on('/bag', A));
+    expect(over(it)).toEqual([on('/bag', A), 1, [0]]);
+    it.show();
+    it.site.close(1);
+    expect(over(it)).toEqual(['/bag', 0, null]);
+    // 1つ下が、出ている画面でないときは、外した住所に置き換える。
+    it.show();
+    it.site.go('/wishes', { replace: true });
+    it.site.go(on('/bag', A));
+    it.show();
+    it.site.close(1);
+    expect(over(it)).toEqual(['/bag', 1, null]);
+  });
+
+  test('入れ物の中から移ると、来た所は、入れ物の名前。戻ると、開いた形', () => {
+    const it = setUp('/bag');
+    const { site, show, history } = it;
+    site.go(on('/bag', A));
+    show();
+    site.go('/hunt/history');
+    show();
+    const at = () => backOf(hereOf(history.location), site.names);
+    expect(at()).toEqual({ href: on('/bag', A), name: '試しの詳細' });
+    site.names.set(on('/bag', A), 'Mavuika の詳細');
+    expect(at()?.name).toBe('Mavuika の詳細');
+    site.back('/');
+    expect(over(it)).toEqual([on('/bag', A), 1, [0]]);
+    show();
+    site.close(1);
+    expect(over(it)).toEqual(['/bag', 0, null]);
+  });
+
+  test('重ねた2つのまま、束を待っているときに、上だけを閉じた形を押しても、そのあと、開く前まで戻れる', () => {
+    const it = setUp('/bag');
+    for (const sheets of [[A], [A, C]]) {
+      it.site.go(on('/bag', ...sheets));
+      it.show();
+    }
+    it.site.go('/wishes');
+    it.site.go(on('/bag', A));
+    expect(over(it)).toEqual([on('/bag', A), 3, [0]]);
+    it.show();
+    it.site.close(1);
+    expect(over(it)).toEqual(['/bag', 0, null]);
+  });
+
+  test('開いている形と同じ住所を押しても、後ろは動かさない', () => {
+    const { site, show } = setUp('/bag');
+    site.go('/bag');
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    site.go(on('/bag', A));
+    show();
+    site.go(on('/bag', A));
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+  });
+
+  test('閉じたら、開いた物へ、焦点を戻す。別の画面へ移って閉じたときは、前の画面の物を、使わない', () => {
+    const { site, face, show } = setUp('/bag');
+    const doc = { activeElement: null as unknown, body: {}, querySelectorAll: () => [], querySelector: () => face };
+    vi.stubGlobal('document', doc);
+    const opener = { getAttribute: () => null, closest: () => null, isConnected: true, checkVisibility: () => true };
+    site.press(opener as unknown as HTMLAnchorElement);
+    site.go(on('/bag', A));
+    show();
+    expect(site.focusAfter(1)).toBe(opener);
+    // Safari は、押した候補ではなく、中身の面に、焦点を移す。
+    doc.activeElement = { tagName: 'MAIN' };
+    expect(site.focusAfter(1)).toBe(opener);
+    doc.activeElement = { tagName: 'INPUT' };
+    expect(site.focusAfter(1)).toBe(false);
+    doc.activeElement = null;
+    site.go('/wishes');
+    show();
+    face.focus.mockClear();
+    expect([site.focusAfter(1), face.focus.mock.calls.length]).toEqual([false, 1]);
+  });
+
+  test('開け閉めでは、焦点も頭送りも、しない', () => {
+    const { site, face, show } = setUp('/bag');
+    site.go(on('/bag', A));
+    expect(show()).toBe(false);
+    site.close(1);
+    expect([show(), face.focus.mock.calls.length, scrollTo.mock.calls.length]).toEqual([false, 0, 0]);
+  });
+});
+
+test('届かなかった入れ物の中身は、開き直すか、別の物を選ぶと、取りに行き直す。開いたままなら、同じ約束を待つ', async () => {
+  tryRows();
+  vi.useFakeTimers();
+  let online = false;
+  const part = () => null;
+  const load = vi.fn(async () => {
+    if (!online) throw new TypeError('届かない');
+    return part;
+  });
+  const { site, show, reloads } = setUp('/bag', undefined, { 'try-a': load });
+  const result = async () => {
+    const got = Promise.resolve(site.sheet('try-a')).catch((error: unknown) => error);
+    await vi.runAllTimersAsync();
+    return got;
+  };
+  const to = (...sheets: SheetTo[]) => {
+    site.go(on('/bag', ...sheets));
+    show();
+  };
+  try {
+    to(A);
+    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 1]);
+    to({ ...A, step: 'more' });
+    to({ ...A, step: 'more' }, C);
+    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 1]);
+    to(B);
+    expect([await result(), load.mock.calls.length, reloads()]).toEqual([expect.any(Unreached), 2, 1]); // 読み込み直すのは、選び替えても、1度だけ
+    online = true;
+    site.close(1);
+    show();
+    to(B);
+    expect([await result(), load.mock.calls.length]).toEqual([part, 3]);
+  } finally {
+    vi.useRealTimers();
+    noRows();
+  }
+});
+
+/** 本物と同じに、戻る・進むが、あとから届く、作り物の窓。 */
+function fakeWindow(at: string) {
+  const entries: { href: string; state: unknown }[] = [{ href: at, state: null }];
+  let now = 0;
+  const heard = new Map<string, (event: object) => void>();
+  const go = (n: number) => {
+    if (win.lose > 0) {
+      win.lose--;
+      return;
+    }
+    setTimeout(() => {
+      if (!entries[now + n]) return void (win.left = true);
+      now += n;
+      heard.get('popstate')?.({});
+    }, 1);
+  };
+  const win = {
+    left: false,
+    /** 次に、いくつか進む・戻る動きを、起きなかったことにする。 */
+    lose: 0,
+    addEventListener: (type: string, run: (event: object) => void) => void heard.set(type, run),
+    removeEventListener: () => {},
+    scrollTo,
+    scrollY: 0,
+    get location() {
+      const [pathname = '', search = ''] = (entries[now]?.href ?? '').split(/(?=\?)/);
+      return { pathname, search, hash: '' };
+    },
+    history: {
+      get state() {
+        return entries[now]?.state;
+      },
+      get length() {
+        return entries.length;
+      },
+      pushState: (state: unknown, _: string, href: string) => void entries.splice(++now, Infinity, { href, state }),
+      replaceState: (state: unknown, _: string, href?: string) => void (entries[now] = { href: href || (entries[now]?.href ?? ''), state }),
+      go,
+      back: () => go(-1),
+      forward: () => go(1),
+    },
+    /** 履歴の全部と、いまの所。 */
+    all: () => [entries.map((one) => one.href), now],
+    unload: () => {
+      const event = { preventDefault: vi.fn() };
+      heard.get('beforeunload')?.(event);
+      return event.preventDefault.mock.calls.length > 0;
+    },
+  };
+  return win;
+}
+
+describe('書きかけの守り', () => {
+  beforeEach(() => {
+    tryRows();
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    noRows();
+    leaving.answer(false);
+    vi.useRealTimers();
+  });
+  /** /hunt → /bag → 入れ物、と移った所。戻る・進むは、画面に出るまで進める。 */
+  async function open(...sheets: SheetTo[]) {
+    const win = fakeWindow('/hunt');
+    vi.stubGlobal('window', win);
+    vi.stubGlobal('document', { addEventListener: () => {}, removeEventListener: () => {}, querySelector: () => null, querySelectorAll: () => [], activeElement: null });
+    const it = setUp('/hunt', createBrowserHistory({ window: win }));
+    const settle = async () => {
+      await vi.advanceTimersByTimeAsync(20);
+      it.show();
+    };
+    it.site.go('/bag');
+    await settle();
+    for (const [i] of sheets.entries()) {
+      it.site.go(on('/bag', ...sheets.slice(0, i + 1)));
+      await settle();
+    }
+    return { ...it, win, settle, asked: () => leaving.shown()?.level ?? null };
+  }
+
+  test('無ければ、尋ねない。消えない動きでも、尋ねない', async () => {
+    const it = await open(A);
+    const draft = it.site.draft(1);
+    it.site.go(on('/bag', { ...A, step: 'more' }));
+    await it.settle();
+    it.site.go(on('/bag', { ...A, step: 'more' }, C));
+    await it.settle();
+    it.site.close(2);
+    await it.settle();
+    expect([it.asked(), it.win.all()]).toEqual([null, [['/hunt', '/bag', on('/bag', { ...A, step: 'more' }), on('/bag', { ...A, step: 'more' }, C)], 2]]);
+    draft.drop();
+    it.site.close(1);
+    await it.settle();
+    expect([it.asked(), it.win.all()[1]]).toEqual([null, 1]);
+  });
+
+  const ways: [string, number, (it: Awaited<ReturnType<typeof open>>) => void, () => string][] = [
+    ['閉じる', 1, ({ site }) => site.close(1), () => '/bag'],
+    ['ブラウザの戻る', 1, ({ win }) => win.history.back(), () => '/bag'],
+    ['2つ戻る', 0, ({ win }) => win.history.go(-2), () => '/hunt'],
+    ['別の候補', 1, ({ site }) => site.go(on('/bag', B)), () => on('/bag', B)],
+    ['別の画面', 0, ({ site }) => site.go('/wishes'), () => '/wishes'],
+  ];
+  test.each(ways)('%s：続けるなら、何も変わらない。消すなら、そのとおりに動く', async (_, level, act, to) => {
+    const it = await open(A);
+    it.site.draft(1);
+    const before = it.win.all();
+    act(it);
+    await vi.advanceTimersByTimeAsync(20);
+    expect([it.asked(), it.win.all()]).toEqual([level, before]);
+    leaving.answer(false);
+    await it.settle();
+    expect([it.asked(), it.win.all(), it.win.unload()]).toEqual([null, before, true]);
+
+    act(it);
+    await vi.advanceTimersByTimeAsync(20);
+    leaving.answer(true);
+    await it.settle();
+    expect([it.asked(), it.history.location.href, it.win.left]).toEqual([null, to(), false]);
+  });
+
+  test('戻り終わる前に、続けて閉じても、1つしか戻らない。別の画面へ移っている途中なら、閉じない', async () => {
+    const it = await open(A);
+    for (let i = 0; i < 3; i++) it.site.close(1);
+    await it.settle();
+    expect(it.win.all()[1]).toBe(1);
+    it.win.history.forward();
+    await it.settle();
+    it.site.go('/wishes');
+    it.site.close(1);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(it.history.location.href).toBe('/wishes');
+  });
+
+  test('住所を持たない窓が、いちばん上にあれば、ブラウザの戻るは、それを閉じるだけ。自分で閉じるときは、窓があっても、戻る', async () => {
+    const it = await open(A);
+    const closeTop = vi.spyOn(layers, 'closeTop').mockReturnValue(true);
+    it.win.history.back();
+    await vi.advanceTimersByTimeAsync(500);
+    expect([it.win.all()[1], it.history.location.href, closeTop.mock.calls.length]).toEqual([2, on('/bag', A), 1]);
+    it.site.close(1); // 入れ物の中の窓で「はい」を押して、窓が消え終わる前に、入れ物を閉じる、など
+    await it.settle();
+    expect([it.win.all()[1], it.history.location.href, closeTop.mock.calls.length]).toEqual([1, '/bag', 1]);
+    closeTop.mockRestore();
+  });
+
+  test('進むでも、尋ねる', async () => {
+    const it = await open();
+    it.site.go('/wishes');
+    await it.settle();
+    it.win.history.back();
+    await it.settle();
+    it.site.draft(0);
+    it.win.history.forward();
+    await vi.advanceTimersByTimeAsync(20);
+    expect([it.asked(), it.win.all()[1]]).toEqual([0, 1]);
+    leaving.answer(true);
+    await it.settle();
+    expect(it.win.all()[1]).toBe(2);
+  });
+
+  test('重ねた上だけに、書きかけがあるとき：上が消える動きだけ', async () => {
+    const it = await open(A, C);
+    it.site.draft(2);
+    it.site.close(2);
+    expect(it.asked()).toBe(2);
+    leaving.answer(false);
+    it.site.close(1);
+    expect(it.asked()).toBe(1);
+    leaving.answer(true);
+    await it.settle();
+    expect(it.win.all()[1]).toBe(1);
+  });
+
+  test('続けて戻っても、動かず、サイトの外へも出ない', async () => {
+    const it = await open(A);
+    it.site.draft(1);
+    const before = it.win.all();
+    it.win.history.back();
+    it.win.history.back();
+    await vi.advanceTimersByTimeAsync(40);
+    expect([it.asked(), it.win.all(), it.win.left]).toEqual([1, before, false]);
+  });
+
+  test('続けて押して、もとの所へ戻す分が打ち消されても、直す。そのあいだに消してよいと答えても、行き先は同じ', async () => {
+    for (const [early, lose] of [[false, 1], [false, 3], [true, 1]] as const) {
+      const it = await open(A);
+      it.site.draft(1);
+      const before = it.win.all();
+      it.win.history.back();
+      it.win.lose = lose;
+      await vi.advanceTimersByTimeAsync(20);
+      expect([it.asked(), it.win.all()[1]]).toEqual([1, 1]);
+      if (early) leaving.answer(true);
+      await vi.advanceTimersByTimeAsync(500);
+      it.show();
+      expect(it.win.all()).toEqual(early ? [before[0], 1] : before);
+      expect(it.history.location.href).toBe(early ? '/bag' : on('/bag', A));
+      leaving.answer(false);
+    }
+  });
+
+  test('止めた戻るは、まだ見ていない行き先の扱いを、変えない', async () => {
+    const it = await open(A);
+    it.site.draft(1);
+    it.site.go(on('/bag', A, C)); // まだ、画面に出ていない
+    it.win.history.go(-2);
+    await vi.advanceTimersByTimeAsync(20);
+    expect([it.asked(), it.win.all()[1]]).toEqual([1, 3]);
+    leaving.answer(false);
+    it.site.go(on('/bag', A));
+    await it.settle();
+    expect(it.win.all()[1]).toBe(2);
+  });
+
+  test('保存し終わったら、尋ねない。尋ねているあいだに終わったら、問いを下げる', async () => {
+    const it = await open(A);
+    const draft = it.site.draft(1);
+    it.site.close(1);
+    expect(it.asked()).toBe(1);
+    draft.drop();
+    expect(it.asked()).toBeNull();
+    const next = it.site.draft(1);
+    expect(it.win.unload()).toBe(true);
+    next.saved = true;
+    expect(it.win.unload()).toBe(false);
+    it.site.go(on('/bag', A, C)); // 閉じる前に、別の物を重ねて、閉じても
+    await it.settle();
+    it.site.close(2);
+    await it.settle();
+    it.site.close(1);
+    await it.settle();
+    expect([it.asked(), it.win.all()[1]]).toEqual([null, 1]);
+  });
+
+  test('消してよいと答えたあと、移るのをやめて戻ったら、また守る', async () => {
+    const it = await open();
+    it.site.draft(0);
+    it.site.go('/wishes');
+    leaving.answer(true);
+    await vi.advanceTimersByTimeAsync(20); // まだ、画面に出ていない
+    expect([it.history.location.href, it.win.unload()]).toEqual(['/wishes', false]);
+    it.win.history.back();
+    await it.settle();
+    expect([it.history.location.href, it.win.unload()]).toEqual(['/bag', true]);
+  });
+
+  test('消してよいと答えて、移り終わっても、書いた所が残っていれば、また守る', async () => {
+    // 番号が、無くてもよい画面で、別の物を選ぶ：画面は、作り直されない。
+    const it = await open();
+    it.site.go('/routes');
+    await it.settle();
+    it.site.draft(0);
+    it.site.go(`/routes/${ROUTE}`);
+    expect(it.asked()).toBe(0);
+    leaving.answer(true);
+    await it.settle();
+    expect([it.history.location.href, it.win.unload()]).toEqual([`/routes/${ROUTE}`, true]);
+    it.site.go('/wishes');
+    expect(it.asked()).toBe(0);
+    leaving.answer(false);
+
+    // 置き換えて移る途中に、もとの画面を押す：1度も、外れない。
+    for (const sheets of [[], [A]]) {
+      const back = await open(...sheets);
+      back.site.draft(sheets.length);
+      back.site.go('/wishes', { replace: true });
+      leaving.answer(true);
+      await vi.advanceTimersByTimeAsync(20); // まだ、画面に出ていない
+      expect([back.history.location.href, back.win.unload()]).toEqual(['/wishes', false]);
+      back.site.go(on('/bag', ...sheets));
+      await back.settle();
+      expect([back.history.location.href, back.win.unload()]).toEqual([on('/bag', ...sheets), true]);
+    }
+
+    // 戻る動きが、起きなかった。
+    const lost = await open();
+    lost.site.draft(0);
+    lost.win.lose = 1;
+    lost.site.back('/');
+    leaving.answer(true);
+    await lost.settle();
+    expect([lost.history.location.href, lost.win.unload()]).toEqual(['/bag', false]); // まだ、待っている
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([lost.history.location.href, lost.win.unload()]).toEqual(['/bag', true]);
+  });
+
+  test('書きかけがあるあいだは、かってに読み込み直さない：束が届かなくても・知らない物のある住所でも・見に行くあいだに書き始めても', async () => {
+    const it = await open(A);
+    const draft = it.site.draft(1);
+    const result = it.site.part('a', () => Promise.reject(new TypeError('届かない'))).catch((error: unknown) => error);
+    await vi.runAllTimersAsync();
+    expect([await result, await it.site.reloadOnce('/bag?x=1', true), it.reloads()]).toEqual([expect.any(Unreached), false, 0]);
+    draft.drop();
+    const looking = it.site.reloadOnce('/bag?x=1', true);
+    const later = it.site.draft(0);
+    expect([await looking, it.reloads()]).toEqual([false, 0]);
+    later.drop();
+    expect([await it.site.reloadOnce('/bag?x=1', true), it.reloads()]).toEqual([true, 1]); // しなかった分は、1度に数えない
+  });
+});
+
 describe('リンクの押し方', () => {
   const press = (how: object = {}) => {
     const event = { button: 0, defaultPrevented: false, preventDefault: vi.fn(), currentTarget: 'a', ...how };
-    const site = { go: vi.fn(), back: vi.fn(), spots: { press: vi.fn() } };
+    const site = { go: vi.fn(), back: vi.fn(), press: vi.fn() };
     return { event: event as unknown as MouseEvent<HTMLAnchorElement> & typeof event, site, on: site as unknown as Site };
   };
 
   test('ふつうに押したら、画面の中で移り、押したリンクを覚える', () => {
     const { event, site, on } = press();
     follow(event, on, { to: '/bag', replace: true });
-    expect([event.preventDefault.mock.calls.length, site.go.mock.calls, site.spots.press.mock.calls]).toEqual([1, [['/bag', { replace: true }]], [['a']]]);
+    expect([event.preventDefault.mock.calls.length, site.go.mock.calls, site.press.mock.calls]).toEqual([1, [['/bag', { replace: true }]], [['a']]]);
     follow(event, on, { to: '/bag', go: (given) => given.back('/') });
     expect([site.go.mock.calls.length, site.back.mock.calls]).toEqual([1, [['/']]]);
   });
@@ -185,21 +755,28 @@ describe('リンクの押し方', () => {
   test.each([{ button: 1 }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { defaultPrevented: true }])('%o は、ブラウザ（か、先に受けた物）に任せる', (how) => {
     const { event, site, on } = press(how);
     follow(event, on, { to: '/bag' });
-    expect([event.preventDefault.mock.calls.length, site.go.mock.calls.length]).toEqual([0, 0]);
+    expect([event.preventDefault.mock.calls.length, site.go.mock.calls.length, site.press.mock.calls.length]).toEqual([0, 0, 0]);
   });
 });
 
-test('束が届かないとき：1度だけ読み込み直し、それでも届かなければ、訳を渡す。覚えに、鍵を残さない', async () => {
+test('束が届かないとき：1つの束で1度だけ読み込み直し、それでも届かなければ、訳を渡す。住所が替わっても、くり返さない。覚えに、鍵を残さない', async () => {
   vi.useFakeTimers();
-  const { site, kept, reloads } = setUp(`${RECORD}#k=secret`);
-  const lost = () => Promise.reject(new TypeError('届かない'));
-  for (let i = 0; i < 2; i++) {
-    const result = site.part(lost).catch((error: unknown) => error);
+  const { site, kept, show, reloads } = setUp(`${RECORD}#k=secret`);
+  const lost = async (name: string) => {
+    const result = site.part(name, () => Promise.reject(new TypeError('届かない'))).catch((error: unknown) => error);
     await vi.runAllTimersAsync();
     expect(await result).toBeInstanceOf(Unreached);
+    return reloads();
+  };
+  try {
+    expect([await lost('a'), await lost('a')]).toEqual([1, 1]);
+    site.go('/bag');
+    show();
+    expect([await lost('a'), await lost('b'), await lost('b')]).toEqual([1, 2, 2]);
+    expect([...kept.values()].join()).not.toContain('secret');
+  } finally {
+    vi.useRealTimers();
   }
-  expect([reloads(), [...kept.values()].join().includes('secret')]).toEqual([1, false]);
-  vi.useRealTimers();
 });
 
 describe('ルーターの木', () => {

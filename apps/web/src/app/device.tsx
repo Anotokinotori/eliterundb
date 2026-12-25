@@ -37,7 +37,7 @@ export class DeviceDoor {
   };
 
   async #assemble(): Promise<Device> {
-    const { assembleDevice } = await this.#part(() => import('../sync/assemble.ts'));
+    const { assembleDevice } = await this.#part('device', () => import('../sync/assemble.ts'));
     const status = this.#status;
     const device = assembleDevice({ client: createApiClient({ fetch: status.listening((input, init) => fetch(input, init)) }) });
     device.sync.subscribe(({ displaced }) => {

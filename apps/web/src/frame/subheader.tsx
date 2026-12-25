@@ -7,8 +7,8 @@ import { ReturnIcon } from '../ui/icons.tsx';
 import styles from './frame.module.css';
 
 /** 「← 戻る」と、パンくず（UI-DEC-0038@r5）。追従させない。 */
-export function Subheader({ here, crumbs, lost }: { here: Here; crumbs: readonly Crumb[]; lost: string }) {
-  const back = backOf(here);
+export function Subheader({ here, crumbs, lost, names }: { here: Here; crumbs: readonly Crumb[]; lost: string; names: ReadonlyMap<string, string> }) {
+  const back = backOf(here, names);
   const name = useGivenName();
   // 名前が中身で決まるのは、番号で選んだ所。その下の画面（編集など）では、1つ上の段。
   const at = crumbs.findIndex((crumb) => crumb.one);

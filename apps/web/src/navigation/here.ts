@@ -1,6 +1,8 @@
 // いまの所（DK-0138・DK-0139）。枠と画面が使う。
+import { type Sheet, SHEETS } from '@eliterundb/domain';
 import { Outlet, useRouteContext } from '@tanstack/react-router';
-import { type RefObject, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createContext, type RefObject, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { withoutHash } from './fresh.ts';
 import { type Here, SiteContext } from './site.tsx';
 
 export type { Here };
@@ -17,8 +19,11 @@ export function useSite() {
   return site;
 }
 
-// ---- 名前が、中身で決まる画面の、題 ----
-let given: { name: string; owner: symbol } | null = null;
+/** いま描いている所：0 は画面、1・2 は、重ねた入れ物（下から）。 */
+export const SheetLevel = createContext(0);
+
+// ---- 名前が、中身で決まる画面と入れ物の、題 ----
+const given = new Map<number, { name: string; owner: symbol }>();
 const watchers = new Set<() => void>();
 const tell = () => {
   for (const heard of watchers) heard();
@@ -28,29 +33,40 @@ const watch = (heard: () => void) => {
   return () => void watchers.delete(heard);
 };
 
-/** 番号で選んだ物の名前を、パンくずと題に出す（画面が、名前が分かったら呼ぶ。分からないあいだは null）。住所と履歴には、入れない。 */
+/**
+ * 番号で選んだ物の名前を、パンくずと題に出す（画面が、名前が分かったら呼ぶ。分からないあいだは null）。住所と履歴には、入れない。
+ * 重ねた入れ物の中で呼ぶと、その入れ物の見出しの全部になる（「Mavuika の詳細」）。
+ */
 export function useName(name: string | null) {
+  const level = useContext(SheetLevel);
   useLayoutEffect(() => {
     if (name === null) return;
     const owner = Symbol('name');
-    given = { name, owner };
+    given.set(level, { name, owner });
     tell();
     return () => {
-      if (given?.owner !== owner) return;
-      given = null;
+      if (given.get(level)?.owner !== owner) return;
+      given.delete(level);
       tell();
     };
-  }, [name]);
+  }, [name, level]);
 }
-export const useGivenName = () => useSyncExternalStore(watch, () => given?.name ?? null);
+export const useGivenName = (level = 0) => useSyncExternalStore(watch, () => given.get(level)?.name ?? null);
+
+/** いちばん上の入れ物の、見出し。無ければ null。 */
+export function useTopTitle(sheets: readonly Sheet[]): string | null {
+  const name = useGivenName(sheets.length);
+  const top = sheets.at(-1);
+  return top ? (name ?? SHEETS[top.name]?.title ?? null) : null;
+}
 
 const SITE = 'EliteRunDB';
 
 /**
  * 枠が呼ぶ：移ったときの、題・焦点・スクロール。plain：画面の名前（番号で選んだ物の名前が分かれば、頭に付ける）。
- * moved：別の場所に来たときに呼ぶ。返すもの：題（中身の面に、読み上げの名前として付ける）。
+ * over：重ねた入れ物の見出し（ブラウザの題の、頭に付ける）。moved：別の場所に来たときに呼ぶ。返すもの：題（中身の面に、読み上げの名前として付ける）。
  */
-export function useArrival(main: RefObject<HTMLElement | null>, plain: string, moved: () => void) {
+export function useArrival(main: RefObject<HTMLElement | null>, plain: string, over: string | null, moved: () => void) {
   const site = useSite();
   const here = useHere();
   const name = useGivenName();
@@ -64,26 +80,27 @@ export function useArrival(main: RefObject<HTMLElement | null>, plain: string, m
     if (site.arrive(here, main.current)) told.current();
   }, [site, here, main]);
   useEffect(() => {
-    document.title = here.page === 'home' ? SITE : `${title} - ${SITE}`;
-  }, [here.page, title]);
+    document.title = [over, here.page === 'home' ? null : title, SITE].filter((part) => part !== null).join(' - ');
+    if (over !== null) site.names.set(withoutHash(here.href), over);
+  }, [site, here, title, over]);
   return title;
 }
 
-/** 開いた住所に、この版の知らない物があるか。新しい版があれば、読み込み直す。見終わるまで、true を返す。 */
+/** 開いた住所に、この版の知らない物があるか。新しい版があれば、読み込み直す（書きかけがあれば、しない）。見終わるまで、true を返す。 */
 export function useLooking(): boolean {
-  const { fresh } = useSite();
+  const { reloadOnce } = useSite();
   const { href, strange } = useHere();
   const [settled, setSettled] = useState<string | null>(null);
   useEffect(() => {
     if (!strange) return;
     let gone = false;
-    void fresh.reloadOnce(href).then((reloading) => {
+    void reloadOnce(href).then((reloading) => {
       if (!reloading && !gone) setSettled(href);
     });
     return () => {
       gone = true;
     };
-  }, [fresh, href, strange]);
+  }, [reloadOnce, href, strange]);
   return strange && settled !== href;
 }
 

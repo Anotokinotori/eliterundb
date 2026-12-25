@@ -62,10 +62,37 @@ test('移ったとき・戻ったときにも、書く。押したリンクの�
   all.restore('a', false);
   expect([spots().get('b')?.y, page.scrollY]).toEqual([300, 500]);
   // 重ねた入れ物の中のリンクは、戻ったときには無い。前に押した物も、忘れる。
-  link.closest = () => ({});
+  link.closest = () => ({ dataset: {} });
   all.press(link as unknown as HTMLAnchorElement);
   all.start('c', false);
   expect(spots().get('a')).toEqual({ y: 500, panes: {} });
+});
+
+test('住所で開いた入れ物の中のリンクは、覚える。中の位置は、開いているあいだだけ覚え、開き直したら、頭から', () => {
+  const link = { getAttribute: () => '/bag', checkVisibility: () => true, closest: () => ({ dataset: { pane: 'sheet:run.1' } }) };
+  links = [link];
+  const all = new Spots();
+  all.start('a', false);
+  all.press(link as unknown as HTMLAnchorElement);
+  all.start('b', true, ['sheet:run.1']);
+  expect([spots().get('a')?.pressed, all.pressed()]).toEqual([['/bag', 0], null]);
+  class Box {
+    dataset: { pane: string };
+    scrollLeft = 0;
+    scrollTop = 40;
+    constructor(pane: string) {
+      this.dataset = { pane };
+    }
+  }
+  vi.stubGlobal('HTMLElement', Box);
+  for (const pane of ['sheet:run.1', 'list']) heard.get('scroll')?.({ target: new Box(pane) });
+  all.start('c', true, ['sheet:run.1', 'sheet:setup.']);
+  expect(spots().get('c')).toMatchObject({ panes: { 'sheet:run.1': [0, 40], list: [0, 40] } });
+  // 閉じて、前の所に戻った：押したリンクは、そのまま。閉じた入れ物の位置は、忘れる。
+  scroll(120);
+  all.start('a', true);
+  expect(spots().get('a')).toEqual({ y: 120, panes: { list: [0, 40] }, pressed: ['/bag', 0] });
+  expect(all.pressed()).toBe(link);
 });
 
 test('読み込み直しても、続きから。60 件まで', () => {

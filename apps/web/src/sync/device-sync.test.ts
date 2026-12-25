@@ -2106,13 +2106,19 @@ describe('画面が見せている人と、今のログイン', () => {
 });
 
 describe('保存が、このタブでは、もう使えなくなったとき（displaced）', () => {
-  it('回す仕掛けを止めて、様子に出す（1回だけ）。そのあとは、つなぐ・外すは、何もしない', () =>
+  it.each([
+    { given: ['upgraded', 'newer'], shown: 'upgraded' },
+    { given: ['newer', 'upgraded'], shown: 'newer' },
+    // 消されたことだけは、あとからでも届く。そのあとは、替わらない。
+    { given: ['upgraded', 'deleted', 'upgraded'], shown: 'deleted' },
+    { given: ['newer', 'deleted', 'newer'], shown: 'deleted' },
+    { given: ['deleted', 'upgraded'], shown: 'deleted' },
+  ] as const)('回す仕掛けを止めて、様子に出す（$given → $shown）。そのあとは、つなぐ・外すは、何もしない', ({ given, shown }) =>
     scene(async (rig) => {
       const tab = await linked(rig);
-      tab.sync.displaced('upgraded');
-      tab.sync.displaced('deleted');
+      for (const why of given) tab.sync.displaced(why);
       await rig.advance();
-      expect(tab.status()).toEqual({ link: 'on', account: 'account-1', sync: STOPPED, displaced: 'upgraded' });
+      expect(tab.status()).toEqual({ link: 'on', account: 'account-1', sync: STOPPED, displaced: shown });
       const routes = await during(rig, async () => {
         expect(await tab.sync.connect(ONE.id)).toEqual({ type: 'failed' });
         expect(await tab.sync.disconnect()).toEqual({ type: 'failed' });
@@ -2121,6 +2127,20 @@ describe('保存が、このタブでは、もう使えなくなったとき（d
         await rig.advance(DAY);
       });
       expect(routes).toEqual([]);
+    }));
+
+  it('版を上げられたと知ったあとで、ほかのタブが、この端末の中身を消すと、様子は deleted に替わる', () =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const tab = await linked(rig, storage);
+      const other = rig.tab(storage, false);
+      await other.sync.open();
+      tab.sync.displaced('upgraded');
+      await rig.advance();
+      expect(tab.status().displaced).toBe('upgraded');
+      await other.sync.erase();
+      await rig.advance();
+      expect(tab.status().displaced).toBe('deleted');
     }));
 
   it('保存の知らせ（新しい版のコードが、版を上げる）が、つなぎに届く', () =>

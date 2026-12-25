@@ -56,7 +56,7 @@ export function SiteMenu({ open, onClose, trail, focusAfter }: SiteMenuProps) {
       <Account onClose={onClose} trail={trail} />
       <nav aria-label="主な行き先" className={styles.tiles}>
         {TILES.map((tile) => (
-          <Link key={tile.page} to={hrefOf(tile.page)} onClick={onClose} className={styles.tile} aria-current={tile.page === 'home' ? currentOf('home', trail.slice(-1)) : currentOf(tile.page, trail)}>
+          <Link key={tile.page} to={hrefOf(tile.page)} went={onClose} className={styles.tile} aria-current={tile.page === 'home' ? currentOf('home', trail.slice(-1)) : currentOf(tile.page, trail)}>
             {tile.icon}
             <span>{nameIn(tile)}</span>
           </Link>
@@ -64,13 +64,13 @@ export function SiteMenu({ open, onClose, trail, focusAfter }: SiteMenuProps) {
       </nav>
       <nav aria-label="そのほか" className={styles.more}>
         {MORE.map((item) => (
-          <Link key={item.page} to={hrefOf(item.page)} onClick={onClose} className={styles.item} aria-current={currentOf(item.page, trail.slice(-1))}>
+          <Link key={item.page} to={hrefOf(item.page)} went={onClose} className={styles.item} aria-current={currentOf(item.page, trail.slice(-1))}>
             {nameIn(item)}
           </Link>
         ))}
       </nav>
       <div className={styles.rows}>
-        <Link to={hrefOf('app')} onClick={onClose} className={styles.row} aria-current={currentOf('app', trail)}>
+        <Link to={hrefOf('app')} went={onClose} className={styles.row} aria-current={currentOf('app', trail)}>
           <AppIcon />
           {PAGES.app.title}
         </Link>
@@ -93,7 +93,7 @@ function Account({ onClose, trail }: { onClose: () => void; trail: readonly Page
   return (
     <div className={styles.account}>
       {session.state === 'in' ? (
-        <Link to={hrefOf('account')} onClick={onClose} className={styles.mine} aria-current={currentOf('account', trail)}>
+        <Link to={hrefOf('account')} went={onClose} className={styles.mine} aria-current={currentOf('account', trail)}>
           <SettingsIcon />
           アカウント・設定
         </Link>

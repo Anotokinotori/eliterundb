@@ -5,7 +5,7 @@ import { createApiClient } from '../api/client.ts';
 import { Failed, LastResort, Waiting } from '../frame/says.tsx';
 import { Frame } from '../frame/frame.tsx';
 import { pageFresh, tabMemory } from '../navigation/fresh.ts';
-import { type Screens, Site, SiteView } from '../navigation/site.tsx';
+import { type Screens, type SheetParts, Site, SiteView } from '../navigation/site.tsx';
 import { notify } from '../ui/notice-list.ts';
 import { UiProvider } from '../ui/provider.tsx';
 import { AppContext, type AppParts } from './context.tsx';
@@ -14,8 +14,8 @@ import { arriveFromLogin, LOGIN_TROUBLE, signIn } from './login.ts';
 import { SiteStatus } from './status.ts';
 import { tellStopped } from './stopped.ts';
 
-/** 1回だけ呼ぶ（main.tsx）。返すもの：描く物。 */
-export function openApp(screens: Screens): ReactNode {
+/** 1回だけ呼ぶ（main.tsx）。sheets：重ねて開く入れ物の中身。返すもの：描く物。 */
+export function openApp(screens: Screens, sheets: SheetParts): ReactNode {
   const memory = tabMemory();
   const arrived = arriveFromLogin(`${location.pathname}${location.search}${location.hash}`, memory);
   const { href } = readAddress(arrived.href);
@@ -29,7 +29,7 @@ export function openApp(screens: Screens): ReactNode {
     now: () => Date.now(),
     visible: () => document.visibilityState !== 'hidden',
   });
-  const site: Site = new Site({ screens, Frame, Inside, Waiting, Failed, fresh: pageFresh(), entering: () => door.begin() });
+  const site: Site = new Site({ screens, sheets, Frame, Inside, Waiting, Failed, fresh: pageFresh(), entering: () => door.begin() });
   const door = new DeviceDoor(status, site.part);
   const parts: AppParts = {
     status,

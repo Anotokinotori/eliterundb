@@ -1,8 +1,9 @@
 import { Dialog } from '@base-ui/react/dialog';
 import { createContext, type RefObject, useContext, useEffect, useMemo, useRef } from 'react';
 import { cx } from './cx.ts';
+import { InOverlay } from './layers.tsx';
 import { useWiderThan } from './media.ts';
-import { closing, InOverlay, OverlayPopup, type OverlayProps, Scrim } from './overlay.tsx';
+import { closing, OverlayPopup, type OverlayProps, Scrim } from './overlay.tsx';
 import styles from './overlay.module.css';
 
 /** 後ろの一覧の、続けて選べる候補に付ける印（behind="swap" の入れ物が開いている間、押すのを通す）。 */
@@ -26,7 +27,7 @@ const Under = createContext<{ open: boolean; size: 's' | 'm' | 'l'; layeredRef: 
 /** 右から出る入れ物（UI-DEC-0052・DK-0097）。 */
 export function Drawer({ open, onClose, size = 'm', behind: asked = 'close', ...rest }: DrawerProps) {
   const wide = useWiderThan('md');
-  const inside = useContext(InOverlay);
+  const inside = useContext(InOverlay) > 0;
   const behind = asked === 'swap' && (!wide || inside) ? 'close' : asked;
   const swap = behind === 'swap';
 

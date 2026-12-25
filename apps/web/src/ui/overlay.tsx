@@ -1,12 +1,13 @@
 // 重ねて開く入れ物の、共通の骨（DK-0097）。画面からは使わない（使うのは、Drawer・DrawerLayer・BottomSheet・Modal）。
 import { Dialog } from '@base-ui/react/dialog';
-import { createContext, memo, type ReactNode, type RefObject, type SyntheticEvent, useLayoutEffect, useRef } from 'react';
+import { memo, type ReactNode, type RefObject, type SyntheticEvent, useContext, useLayoutEffect, useRef } from 'react';
 import { Button } from './button.tsx';
 import { cx } from './cx.ts';
 import { falsePress } from './false-press.ts';
 import { IconButton } from './icon-button.tsx';
 import { CloseIcon } from './icons.tsx';
 import { isPress } from './keys.ts';
+import { InClosing, InOverlay, isTop, TopSlot, useLayer } from './layers.tsx';
 import styles from './overlay.module.css';
 import { WORDS } from './words.ts';
 
@@ -23,6 +24,13 @@ export type OverlayProps = {
   foot?: ReactNode;
   /** 中身が、別の物に替わったことの印（候補の id・案内の番号など）。替わると、頭から見せる。中の部品にあった焦点は、入れ物に移す。 */
   contentKey?: string;
+  /**
+   * 閉じ終わったあとに、焦点を置く、押せる物。省くと、開く前に焦点のあった所。
+   * false：もう別の所に置いてあるので、動かさない。押せない物を返すと、その中の、はじめの押せる物に移ってしまう。
+   */
+  focusAfter?: () => HTMLElement | null | false;
+  /** 住所で開いた入れ物だけ（frame/sheets.tsx）：中の位置を覚える名前（`data-pane`）。戻る操作は、住所の側が受ける。 */
+  pane?: string;
 };
 
 type PopupProps = OverlayProps & {
@@ -40,12 +48,11 @@ export const closing = (onClose: () => void) => (next: boolean, details: Dialog.
   else onClose();
 };
 
-/** 入れ物の中に、置かれているか。中から開く入れ物は、その入れ物の `children` か `foot` に書く（外に並べて書くと、分からない）。 */
-export const InOverlay = createContext(false);
-
 /** 枠（頭・中・足）と、焦点。Dialog.Portal の中に置く。 */
-export function OverlayPopup({ className, ...props }: PopupProps) {
+export function OverlayPopup({ className, focusAfter, pane, ...props }: PopupProps) {
   const { open } = props;
+  const layer = useLayer(open, props.onClose, pane !== undefined);
+  const leaving = useContext(InClosing) || !open;
   const popup = useRef<HTMLDivElement>(null);
   const inside = useRef(false);
   /** 消えていく途中に、続けて押されても、中の物に渡さない（2度押しで、することが2回走ったり、履歴を戻しすぎたりしないように）。 */
@@ -57,7 +64,9 @@ export function OverlayPopup({ className, ...props }: PopupProps) {
   return (
     <Dialog.Popup
       ref={popup}
-      initialFocus={popup}
+      initialFocus={() => (isTop(layer) ? popup.current : false)}
+      {...(focusAfter ? { finalFocus: () => focusAfter() ?? true } : {})}
+      data-pane={pane}
       onFocus={() => {
         inside.current = true;
       }}
@@ -70,16 +79,19 @@ export function OverlayPopup({ className, ...props }: PopupProps) {
       }}
       className={cx(styles.popup, className)}
     >
-      <Contents {...props} popup={popup} inside={inside} />
+      <InClosing value={leaving}>
+        <Contents {...props} popup={popup} inside={inside} layer={layer} />
+      </InClosing>
     </Dialog.Popup>
   );
 }
 
-type ContentsProps = Omit<PopupProps, 'className'> & { popup: RefObject<HTMLDivElement | null>; inside: RefObject<boolean> };
+type ContentsProps = Omit<PopupProps, 'className' | 'focusAfter' | 'pane'> & { popup: RefObject<HTMLDivElement | null>; inside: RefObject<boolean>; layer: string };
 
 /** 頭・中・足。閉じてから消え終わるまでは、開いていたときのまま、替えない（使う側が、閉じるのと同時に、中身を渡さなくなるため）。 */
 const Contents = memo(
-  function Contents({ onClose, title, children, foot, closeWord, describe, contentKey, popup, inside }: ContentsProps) {
+  function Contents({ onClose, title, children, foot, closeWord, describe, contentKey, popup, inside, layer }: ContentsProps) {
+    const deep = useContext(InOverlay);
     // 中身が替わると、中の部品は作り直され、そこにあった焦点は、どこにも無くなる。入れ物に移して、続けてキーで使えるようにする。
     useLayoutEffect(() => {
       const box = popup.current;
@@ -109,11 +121,12 @@ const Contents = memo(
             <IconButton label={WORDS.close} icon={CloseIcon} onClick={() => onClose()} closes />
           )}
         </header>
-        <InOverlay value={true}>
+        <InOverlay value={deep + 1}>
           <div key={contentKey} className={styles.body}>
             {describe ? <Dialog.Description render={<div />}>{children}</Dialog.Description> : children}
           </div>
           {foot ? <footer className={styles.foot}>{foot}</footer> : null}
+          <TopSlot layer={layer} />
         </InOverlay>
       </>
     );
