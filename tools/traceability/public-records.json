@@ -1,5 +1,5 @@
 {
- "knowledgeCommit": "debd29cd89d25e5b472143bcb3adbdc21a346383",
+ "knowledgeCommit": "6cbbc014d195f03803c11cf1bd0ddbfdd1e8ceed",
  "ids": [
   "GOAL-DEC-0001",
   "GOAL-DEC-0002@r2",
@@ -394,7 +394,7 @@
   "SEC-DEC-0020@r2",
   "SEC-DEC-0021",
   "SEC-DEC-0022",
-  "SEC-DEC-0023@r2",
+  "SEC-DEC-0023@r3",
   "GOV-DEC-0001",
   "DEV-DEC-0002",
   "DEV-DEC-0003@r2",
@@ -477,6 +477,7 @@
   "DEV-DEC-0082",
   "DEV-DEC-0083@r5",
   "DEV-DEC-0084@r2",
+  "DEV-DEC-0085",
   "P0-DEC-0001",
   "P0-DEC-0002",
   "P0-DEC-0003",
@@ -628,7 +629,7 @@
   "DK-0123",
   "DK-0124",
   "DK-0125",
-  "DK-0126",
+  "DK-0126@r2",
   "DK-0127",
   "DK-0128",
   "DK-0129",
@@ -669,7 +670,9 @@
   "DK-0164",
   "DK-0165",
   "DK-0166",
-  "DK-0167"
+  "DK-0167",
+  "DK-0168",
+  "DK-0169"
  ],
  "units": {
   "units": [
@@ -4964,7 +4967,7 @@
     ],
     "role": "工程"
    },
-   "SEC-DEC-0023@r2": {
+   "SEC-DEC-0023@r3": {
     "units": [
      "BS08",
      "BS09",
@@ -5760,6 +5763,15 @@
    },
    "DEV-DEC-0084@r2": {
     "units": [
+     "PC01",
+     "ALL-AI"
+    ],
+    "role": "工程"
+   },
+   "DEV-DEC-0085": {
+    "units": [
+     "BS08",
+     "BS09",
      "PC01",
      "ALL-AI"
     ],

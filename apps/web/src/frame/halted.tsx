@@ -1,4 +1,4 @@
-// サイトの全部を止めているあいだの画面（MOD-DEC-0014。DK-0166）。戻る時刻は、約束しない。
+// サイトの全部を止めているあいだの画面（MOD-DEC-0014。DK-0168）。戻る時刻は、約束しない。
 import { addressOf } from '@eliterundb/domain';
 import { useRef } from 'react';
 import { useMade, useStatus } from '../app/context.tsx';

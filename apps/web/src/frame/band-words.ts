@@ -1,4 +1,4 @@
-// 枠の帯の言葉（DK-0166）。
+// 枠の帯の言葉（DK-0168）。
 import type { PageKey } from '@eliterundb/domain';
 import type { Busy, BusyPart } from '../app/status.ts';
 

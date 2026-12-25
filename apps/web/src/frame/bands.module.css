@@ -1,4 +1,4 @@
-/* 枠のいちばん上の帯（DK-0166）。1つずつの形は、ui/callout。 */
+/* 枠のいちばん上の帯（DK-0168）。1つずつの形は、ui/callout。 */
 @layer components {
   .bands,
   .inner:not([hidden]) {

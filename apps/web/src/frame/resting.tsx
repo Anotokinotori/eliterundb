@@ -1,4 +1,4 @@
-// 画面の一部だけが、止まっている・休んでいるとき、その場所に出す小さな知らせ（DK-0166）。画面の、ほかの所は、そのまま使える。
+// 画面の一部だけが、止まっている・休んでいるとき、その場所に出す小さな知らせ（DK-0168）。画面の、ほかの所は、そのまま使える。
 import type { ApiReply } from '@eliterundb/api-contract';
 import { useStatus } from '../app/context.tsx';
 import { dayOver } from '../app/status.ts';
