@@ -18,7 +18,7 @@ import type { SharedDb, SharedStatement } from '../shared/db.ts';
 import { CONTENT_COLUMNS, contentValues } from './content.ts';
 import { type Runner, runnerOf, type RunnerRow } from './names.ts';
 import { ownRun, SEATED, seatedOf, type Twin } from './rules.ts';
-import { linkedBefore } from './src-link.ts';
+import { leftBefore, linkedBefore } from './src-link.ts';
 import { readNext, readRunBy, type SrcFailure, type SrcPlace, type SrcReading } from './src-read.ts';
 import { isReadable, type Readable, type SrcRun } from './src-rules.ts';
 
@@ -29,7 +29,8 @@ import { isReadable, type Readable, type SrcRun } from './src-rules.ts';
  * - `cuts`：その記録か走者の、切ったものの記録の種類（前に載せて、隠した・消した、など。走者を結び付けた・外したことは、入れない）。
  * - `runner`：もういる走者（名前は、ここでの今の名前）。まだいなければ、null（載せると、もとの場所の名前で作る）。
  * - `linked`：その走者を、結び付けた先のアカウントと、その人の走者（載せると、その人の記録になる）。`own`：その人が出した、同じ記録か申請。
- * - `linkedBefore`：いまは結び付いていないが、前に結び付けてあった先（前の時点に戻したあと）。`withdrawing`：その人は、退会の予約をしている。
+ * - `linkedBefore`：いまは結び付いていないが、前に結び付けてあった先（前の時点に戻したあと）。`withdrawing`：その人は、退会の予約をしている。`erased`：もういない
+ *   （src-link.ts の `leftBefore`）。
  */
 export type Standing = {
   readonly held: boolean;
@@ -38,11 +39,11 @@ export type Standing = {
   readonly runner: Runner | null;
   readonly linked: { readonly accountId: string; readonly owner: Runner } | null;
   readonly own: Twin | null;
-  readonly linkedBefore: { readonly accountId: string; readonly withdrawing: boolean } | null;
+  readonly linkedBefore: { readonly accountId: string; readonly withdrawing: boolean; readonly erased: boolean } | null;
 };
 /** 候補、1つ。載せられない形の走りは、`standing` が null。 */
 export type Candidate = SrcRun & { readonly standing: Standing | null };
-/** 載せなかった訳：載せられない形・もうある・同じ動画のものがある・切ったものの記録がある・前に結び付けてあった人が、退会の予約をしている・書くまでのあいだに変わった。 */
+/** 載せなかった訳：載せられない形・もうある・同じ動画のものがある・切ったものの記録がある（前に結び付けてあった人が、もういないときも）・その人が、退会の予約をしている・書くまでのあいだに変わった。 */
 export type LeftFor = 'unfit' | 'held' | 'twin' | 'cut' | 'withdrawing' | 'changed';
 
 /** 文に渡す、1つの走りの値の並び（番号は、下の `COLUMNS` の順）。`known`：見たとき、その走者が、もういた。 */
@@ -75,6 +76,7 @@ async function candidatesOf(env: CutBindings | undefined, db: SharedDb, runs: re
     }),
   );
   const withdrawing = new Set(before.size === 0 ? [] : rowsOf<{ id: string }>(await db.prepare(WITHDRAWING).bind(JSON.stringify([...before.values()])).all()).map((row) => row.id));
+  const left = await leftBefore(db, cuts, [...before.values()]);
   const standings = new Map(
     readable.map((read, i): [Readable, Standing] => {
       const row = found[i];
@@ -90,7 +92,7 @@ async function candidatesOf(env: CutBindings | undefined, db: SharedDb, runs: re
           runner: row.id === null ? null : runnerOf(row as RunnerRow),
           linked: row.linked_to === null ? null : { accountId: row.linked_to, owner: runnerOf({ id: row.owner_id, ja: row.owner_ja, romaji: row.owner_romaji }) },
           own: row.held !== 0 || row.own === null ? null : (JSON.parse(row.own) as Twin),
-          linkedBefore: last === undefined ? null : { accountId: last, withdrawing: withdrawing.has(last) },
+          linkedBefore: last === undefined ? null : { accountId: last, withdrawing: withdrawing.has(last), erased: left.has(last) },
         },
       ];
     }),
@@ -161,7 +163,7 @@ function leftFor({ read, standing }: Candidate, videos: Set<string>): LeftFor | 
   const { video } = read.content;
   const key = video.kind === 'youtube' ? video.id : video.url;
   if (standing.twin !== null || videos.has(key)) return 'twin';
-  if (standing.cuts.length > 0) return 'cut';
+  if (standing.cuts.length > 0 || standing.linkedBefore?.erased === true) return 'cut';
   if (standing.linkedBefore?.withdrawing === true) return 'withdrawing';
   videos.add(key);
   return null;
@@ -212,8 +214,8 @@ const ERASED: readonly CutKind[] = ['record-erase', 'runner-erase'];
 
 /**
  * 番号を指して、1つの走りを載せる。見た所は、進めない。見たあとに変わっていれば（ここにあるものも）、`changed`。同じ動画のもの・切ったものの
- * 記録があっても、載せる（見たうえで、決めている）。載せないのは：消したことが残っているあいだ（`erased`）・結び付いた先の人が、同じ記録か申請を、もう
- * 出している（`twice`）・前に結び付けてあった人が、退会の予約をしている（`withdrawing`）。
+ * 記録があっても、載せる（見たうえで、決めている）。載せないのは：消したことが残っているあいだ（`erased`。前に結び付けてあった人が、もういないときも）・
+ * 結び付いた先の人が、同じ記録か申請を、もう出している（`twice`）・前に結び付けてあった人が、退会の予約をしている（`withdrawing`）。
  */
 export async function placeRun(env: CutBindings | undefined, db: SharedDb, by: Admin, get: Get, { id, stamp }: { readonly id: string; readonly stamp: string }, now: number): Promise<{ readonly placed: SrcPlaced } | { readonly refused: 'gone' | 'changed' | 'unfit' | 'held' | 'erased' | 'withdrawing' } | { readonly refused: 'twice'; readonly other: Twin } | { readonly failure: SrcFailure }> {
   const looked = await lookAtRun(env, db, by, get, id);
@@ -222,7 +224,7 @@ export async function placeRun(env: CutBindings | undefined, db: SharedDb, by: A
   if (looked.stamp !== stamp) return { refused: 'changed' };
   if (!isReadable(read) || standing === null) return { refused: 'unfit' };
   if (standing.held) return { refused: 'held' };
-  if (standing.cuts.some((kind) => ERASED.includes(kind))) return { refused: 'erased' };
+  if (standing.cuts.some((kind) => ERASED.includes(kind)) || standing.linkedBefore?.erased === true) return { refused: 'erased' };
   if (standing.linkedBefore?.withdrawing === true) return { refused: 'withdrawing' };
   if (standing.own !== null) return { refused: 'twice', other: standing.own };
   const [, added] = await db.batch([...adding(db, by, [{ read, known: standing.runner !== null }], null, now)]);

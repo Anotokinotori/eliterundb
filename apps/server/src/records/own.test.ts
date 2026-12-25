@@ -49,14 +49,14 @@ test('一覧：隠された・取り下げた・断られたものも、その�
   for (const [n, id] of [hidden, dropped, plain].entries()) await db.prepare(`UPDATE records SET published_at = ? WHERE id = ?`).bind(NOW + n, id).run();
   for (const [n, id] of [declined, waiting].entries()) await db.prepare(`UPDATE record_requests SET asked_at = ? WHERE id = ?`).bind(NOW + n, id).run();
   await db.prepare(`UPDATE records SET hidden_at = 1 WHERE id = ?`).bind(hidden).run();
-  await dropRecord(env, db, me, dropped, NOW);
+  await dropRecord(env, db, me, dropped, NOW + 1);
   await db.prepare(`UPDATE record_requests SET declined_at = 7, declined_for = 'video' WHERE id = ?`).bind(declined).run();
   const list = await listOwn(db, me, NOW);
   const state = { revision: 1, changedAt: NOW, hidden: false, dropped: null, source: null };
   const summary = (n: number) => recordSummary(splitContent(what(n).content));
   expect(list.records).toStrictEqual([
     { ...state, id: plain, publishedAt: NOW + 2, summary: summary(3) },
-    { ...state, id: dropped, publishedAt: NOW + 1, dropped: { at: NOW, dueAt: NOW + 7 * 86_400_000, erasing: false }, summary: summary(2) },
+    { ...state, id: dropped, publishedAt: NOW + 1, dropped: { at: NOW + 1, dueAt: NOW + 1 + 7 * 86_400_000, erasing: false }, summary: summary(2) },
     { ...state, id: hidden, publishedAt: NOW, hidden: true, summary: summary(1) },
   ]);
   expect(list.requests).toStrictEqual([

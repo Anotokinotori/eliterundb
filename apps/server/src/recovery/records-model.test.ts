@@ -467,6 +467,9 @@ async function run(seed: number): Promise<Record<string, number>> {
     return cut === undefined || (from !== undefined && (from.to !== null || (from.linkedAt ?? 0) > cut.at)) ? null : cut.account;
   };
 
+  /** そのアカウントの人は、もういないか：退会して消えた・席を消された（消し始めた人も）か、退会を選んだまま、戻して無くなった。 */
+  const leftBefore = (account: string): boolean => erasedAccounts.has(account) || model.people.some((one) => one.account === account && one.gone && one.leaves !== null);
+
   /** 載せた記録の、行のつながりと、走者の一覧を、比べる。 */
   const checkLinks = async () => {
     const tied = (await db.prepare(`SELECT r.id, r.source IS NOT NULL AS sourced, r.placed_as, p.id AS placer, p.linked_to, o.id AS linked_runner, s.runner_id FROM records AS r LEFT JOIN record_runners AS s ON s.record_id = r.id AND s.seat = 0 LEFT JOIN runners AS p ON p.id = r.placed_as LEFT JOIN runners AS o ON o.account_id = p.linked_to`).all<{ id: string; sourced: number; placed_as: string | null; placer: string | null; linked_to: string | null; linked_runner: string | null; runner_id: string | null }>()).results;
@@ -483,12 +486,13 @@ async function run(seed: number): Promise<Record<string, number>> {
       if (!one.outside || !present(from)) return [];
       const to = model.people[one.to ?? -1];
       const last = linkedBefore(cuts, one.runner ?? '');
-      return [[one.runner ?? '', [nameOf(one.name ?? ''), placedBy(from).length, to === undefined ? null : [to.account, to.discord, nameOf(to.name ?? ''), to.seat, to.leaves !== null, one.linkedAt], last === null ? null : { accountId: last, erased: erasedAccounts.has(last) }]] as const];
+      return [[one.runner ?? '', [nameOf(one.name ?? ''), placedBy(from).length, to === undefined ? null : [to.account, to.discord, nameOf(to.name ?? ''), to.seat, to.leaves !== null, one.linkedAt], last === null ? null : { accountId: last, erased: leftBefore(last) }]] as const];
     });
     const seen = answer.runners.filter(({ runner }) => present(whose(null, runner.id))).map(({ runner, records: many, linked, linkedBefore: before }) => [runner.id, [runner.name, many, linked === null ? null : [linked.accountId, linked.discordId, linked.owner.name, linked.seat, linked.withdrawing, linked.at], before]] as const);
     expect(sorted(new Map(seen))).toStrictEqual(sorted(new Map(wanted)));
     if (wanted.some(([, [, , , before]]) => before !== null)) count('linked before');
     if (wanted.some(([, [, , , before]]) => before?.erased === true)) count('linked before to someone erased');
+    if (wanted.some(([, [, , , before]]) => before?.erased === true && !erasedAccounts.has(before.accountId))) count('linked before to someone lost while leaving');
   };
 
   /** 模型と、答えの全部を比べる。 */
@@ -870,7 +874,7 @@ async function run(seed: number): Promise<Record<string, number>> {
     expect(theirs.length === 0 ? standing.own === null : standing.own !== null && theirs.includes(standing.own.id), read.record).toBe(true);
     const last = linkedBefore(await linkCuts(), read.runner);
     const former = model.people.find(({ account }) => account === last);
-    if (owner >= 0 || standing.runner === null) expect(standing.linkedBefore).toStrictEqual(last === null ? null : { accountId: last, withdrawing: former?.gone === false ? former.leaves !== null : (expect.any(Boolean) as boolean) });
+    if (owner >= 0 || standing.runner === null) expect(standing.linkedBefore).toStrictEqual(last === null ? null : { accountId: last, withdrawing: former?.gone === false ? former.leaves !== null : (expect.any(Boolean) as boolean), erased: leftBefore(last) });
     if (owner >= 0) expect(standing.runner).toStrictEqual({ id: read.runner, name: nameOf(model.people[owner]?.name ?? '') });
     if (standing.runner === null) expect(owner).toBe(-1);
     return read;
@@ -925,7 +929,7 @@ async function run(seed: number): Promise<Record<string, number>> {
     for (const { id, read, standing } of chosen) {
       if (!isReadable(read) || standing === null) throw new Error('the run is not readable');
       const video = videoOf(read.content);
-      const why = standing.held ? 'held' : standing.twin !== null || videos.has(video) ? 'twin' : standing.cuts.length > 0 ? 'cut' : standing.linkedBefore?.withdrawing === true ? 'withdrawing' : undefined;
+      const why = standing.held ? 'held' : standing.twin !== null || videos.has(video) ? 'twin' : standing.cuts.length > 0 || standing.linkedBefore?.erased === true ? 'cut' : standing.linkedBefore?.withdrawing === true ? 'withdrawing' : undefined;
       expect([left.get(id), placed.has(id)], id).toStrictEqual([why, why === undefined]);
       count(why === undefined ? 'a run is placed' : `a run is left: ${why}`);
       if (why !== undefined) continue;
@@ -951,7 +955,8 @@ async function run(seed: number): Promise<Record<string, number>> {
       await checkStanding((looked = again).run);
     }
     const { held = false, cuts = [], linkedBefore: last = null, own: other = null } = looked.run.standing ?? {};
-    const refused = held ? 'held' : cuts.includes('record-erase') || cuts.includes('runner-erase') ? 'erased' : last?.withdrawing === true ? 'withdrawing' : other !== null ? 'twice' : null;
+    const refused = held ? 'held' : cuts.includes('record-erase') || cuts.includes('runner-erase') || last?.erased === true ? 'erased' : last?.withdrawing === true ? 'withdrawing' : other !== null ? 'twice' : null;
+    if (!held && last?.erased === true && !cuts.includes('record-erase') && !cuts.includes('runner-erase')) count('one run of someone who left is refused');
     const answer = await placeRun(env, db, BY, site.get, { id: run.id, stamp: looked.stamp }, now);
     expect(answer).toStrictEqual(refused === null ? { placed: { id: run.id, record: read.record } } : refused === 'twice' ? { refused, other } : { refused });
     count(refused === null ? (cuts.length > 0 ? 'one run is placed though it was cut' : 'one run is placed') : `one run is refused: ${refused}`);
