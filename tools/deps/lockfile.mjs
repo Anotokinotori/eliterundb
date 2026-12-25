@@ -35,8 +35,8 @@ const EXACT = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const SHA512 = /^sha512-[A-Za-z0-9+/]+={0,2}$/;
 /** 部品の名前（範囲つきも）。場所の組み立てに使うので、道の区切りや「..」になる形を通さない。 */
 const PACKAGE_NAME = /^(?:@[A-Za-z0-9][A-Za-z0-9._~-]*\/)?[A-Za-z0-9][A-Za-z0-9._~-]*$/;
-/** 根の .npmrc に書いてよい設定（どちらも、入れる場所を変えない）。 */
-export const NPMRC_OK = ['save-exact', 'engine-strict'];
+/** 根の .npmrc に書いてよい行（どれも、入れる場所を変えない）。`yes` は、npx が、入れていない部品を尋ねずに取るのを、断る向きだけ。 */
+export const NPMRC_OK = ['save-exact=true', 'save-exact=false', 'engine-strict=true', 'engine-strict=false', 'yes=false'];
 /** ワークスペースの場所（根の package.json の workspaces で読める形）。 */
 const WORKSPACE_PATH = /^(?:apps|packages)\/(?!\.+$)[A-Za-z0-9._-]+$/;
 /**
@@ -224,18 +224,18 @@ export function checkLock(lock, manifests) {
 }
 
 /**
- * .npmrc の中身を確かめる。書いてよい設定（NPMRC_OK）の「名前=true」か「名前=false」の行と、注釈と、空の行のほかは止める。
+ * .npmrc の中身を確かめる。書いてよい行（NPMRC_OK。= の前後の空白1つは、あってよい）と、注釈と、空の行のほかは止める。
  * 登録所や、取ってくる場所の読み替えを書くと、ロックファイルに書いた場所とは別の所から入るため。
  * 行は、npm と同じく、CR だけでも区切る（LF だけで区切ると、CR のあとに書いた設定を読み落とす）。
  */
 export function checkNpmrc(path, text) {
   const problems = [];
-  const allowed = new RegExp(`^(?:${NPMRC_OK.join('|')}) ?= ?(?:true|false)$`);
+
   text.split(/\r\n|\r|\n/).forEach((raw, i) => {
     const line = raw.trim();
     if (line === '' || line.startsWith('#') || line.startsWith(';')) return;
-    if (!allowed.test(line)) {
-      problems.push(`${path} の ${i + 1} 行め：この行は、書けるものの一覧にありません（書けるのは ${NPMRC_OK.map((k) => `${k}=true`).join('・')} の形）。入れる場所を変えない設定だと確かめてから、tools/deps/lockfile.mjs の NPMRC_OK に足します（DK-0018）：${line}`);
+    if (!NPMRC_OK.includes(line.replace(/ ?= ?/, '='))) {
+      problems.push(`${path} の ${i + 1} 行め：この行は、書けるものの一覧にありません（書けるのは ${NPMRC_OK.join('・')}）。入れる場所を変えない設定だと確かめてから、tools/deps/lockfile.mjs の NPMRC_OK に足します（DK-0018）：${line}`);
     }
   });
   return problems;
