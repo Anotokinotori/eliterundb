@@ -1,4 +1,4 @@
-/* 画面の右下（DK-0155）。モックの .g-ai と .home-cta。広い幅は上下、狭い幅と低い画面は横に並べる。 */
+/* 画面の右下（DK-0157）。モックの .g-ai と .home-cta。広い幅は上下、狭い幅と低い画面は横に並べる。 */
 @layer components {
   .dock {
     position: fixed;

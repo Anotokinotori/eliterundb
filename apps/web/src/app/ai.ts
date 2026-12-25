@@ -1,4 +1,4 @@
-// AI 相談のつなぎの今と、入口の行き先（AI-DEC-0002。DK-0155）。サーバーに聞いて `tell` で書くのは、AI 相談の画面の作業。
+// AI 相談のつなぎの今と、入口の行き先（AI-DEC-0002。DK-0157）。サーバーに聞いて `tell` で書くのは、AI 相談の画面の作業。
 import type { PageKey } from '@eliterundb/domain';
 
 let connected = false;

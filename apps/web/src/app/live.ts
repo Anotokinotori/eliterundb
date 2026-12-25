@@ -1,4 +1,4 @@
-// 端末の保存を読み、変わるたびに読み直す（同期で届いたとき・ほかのタブが書いたときも。DK-0155）。
+// 端末の保存を読み、変わるたびに読み直す（同期で届いたとき・ほかのタブが書いたときも。DK-0157）。
 // Dexie が入るので、画面の束からだけ使う（枠からは使わない）。
 import { hasMark, RUN_SAVED_MARK } from '@eliterundb/domain';
 import { liveQuery } from 'dexie';
