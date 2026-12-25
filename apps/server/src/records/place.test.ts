@@ -20,7 +20,7 @@ import { sendRecord } from './requests.ts';
 import { listRecordsOf } from './runners.ts';
 import { shownRecord, shownRunner } from './shown.ts';
 
-// 記録を、代わりに置く・席の一覧・席を消す（DK-0150・DK-0151）。共有のデータと、切ったものの記録は、試験の実行環境の D1 と Durable Object（手元の入れ物）。
+// 記録を、代わりに置く・席の一覧・席を消す（DK-0153・DK-0154）。共有のデータと、切ったものの記録は、試験の実行環境の D1 と Durable Object（手元の入れ物）。
 
 const db: SharedDb = env.DB;
 const CUTS = { CUTS: env.CUTS };

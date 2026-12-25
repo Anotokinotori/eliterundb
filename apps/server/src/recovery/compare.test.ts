@@ -48,7 +48,7 @@ describe('足し直す人（peopleOf）', () => {
 });
 
 describe('違いの一覧（differencesOf）', () => {
-  test('消し始めた席（DK-0150）は、Discord の番号が、空で出る', () => {
+  test('消し始めた席（DK-0153）は、Discord の番号が、空で出る', () => {
     const left = { ...account('left', 1), discord_id: 'seat:left', reserved_at: 1 };
     expect(differencesOf(copy({ accounts: [left] }), copy({}), { takenAt: 1, at: 2 }).accounts.gone).toStrictEqual([expect.objectContaining({ accountId: 'left', discordId: null })]);
   });

@@ -388,11 +388,11 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .post('/admin/records/erase', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ID_BODY, RECORD_ID_BODY_BYTES), async (c) =>
     c.json(await eraseRecord(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').id, Date.now())),
   )
-  // 記録を、代わりに置く（DK-0151。records/place.ts）。置いた記録は、すぐに見える。同じ記録が、もうあれば、置かずに `twice`（送り直しても、増えない）。
+  // 記録を、代わりに置く（DK-0154。records/place.ts）。置いた記録は、すぐに見える。同じ記録が、もうあれば、置かずに `twice`（送り直しても、増えない）。
   .post('/admin/records/place', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(PLACE_BODY, RECORD_BODY_BYTES), async (c) =>
     c.json(await placeRecord(await shared.open(c.env), c.var.admin, c.req.valid('json'), Date.now())),
   )
-  // 席（記録を置くために作った、本人が、まだログインしていないアカウント。DK-0150）：一覧・消す（記録も申請も無いものだけ）。
+  // 席（記録を置くために作った、本人が、まだログインしていないアカウント。DK-0153）：一覧・消す（記録も申請も無いものだけ）。
   .get('/admin/seats', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listSeats(await shared.open(c.env), c.var.admin)))
   .post('/admin/seats/erase', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
     c.json(await eraseSeat(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now())),

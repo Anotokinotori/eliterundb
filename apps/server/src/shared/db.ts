@@ -166,7 +166,7 @@ export const MIGRATIONS: readonly Migration[] = [
     `ALTER TABLE runners ADD COLUMN named INTEGER`,
     `CREATE INDEX runners_renamed ON runners (renamed_at) WHERE renamed_at IS NOT NULL`,
   ],
-  // 版 14：管理者が、記録を置くために作ったアカウントの行（席。DK-0150）の、作った時刻。本人が、はじめてログインすると、空になる。
+  // 版 14：管理者が、記録を置くために作ったアカウントの行（席。DK-0153）の、作った時刻。本人が、はじめてログインすると、空になる。
   // 席だけの行かは、この列だけでは決めない（login/accounts.ts の `seatOnly`）。
   [`ALTER TABLE accounts ADD COLUMN reserved_at INTEGER`],
 ];

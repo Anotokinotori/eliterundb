@@ -421,7 +421,7 @@ describe('利用を止められている人（DK-0074）', () => {
   });
 });
 
-describe('席だけの行（seatOnly。DK-0150）', () => {
+describe('席だけの行（seatOnly。DK-0153）', () => {
   const SEAT = 'acc-seat';
   const seat = (discordId = ONE.discordId, id = SEAT) => db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at, reserved_at) VALUES (?, ?, ?, NULL, ?)`).bind(id, discordId, NOW - 9000, NOW - 9000).run();
   const stop = (discordId: string) => db.prepare(`INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES (?, ?, NULL)`).bind(discordId, NOW - 5).run();

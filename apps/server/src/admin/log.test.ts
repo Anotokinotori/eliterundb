@@ -180,7 +180,7 @@ describe('履歴を読む（listLog）', () => {
     await setDailyLimit(db, BY, true, NOW + 33);
     await setDailyLimit(db, BY, false, NOW + 34);
     await eraseRecord(CUTS, db, BY, id, NOW + 35);
-    // 代わりに置いた記録と、消した席（DK-0150・DK-0151）。相手は、出した人と、記録の番号・席のアカウント。
+    // 代わりに置いた記録と、消した席（DK-0153・DK-0154）。相手は、出した人と、記録の番号・席のアカウント。
     const seat = '800000000000000004';
     await db.prepare(`INSERT INTO invitations (discord_id, invited_at) VALUES (?, ?)`).bind(seat, NOW).run();
     const done = await placeRecord(db, BY, { discordId: seat, name: nameLike('Seat'), content: bareLike().content }, NOW + 36);

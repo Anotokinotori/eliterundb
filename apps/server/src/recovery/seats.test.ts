@@ -20,7 +20,7 @@ import { beat } from './pulse.ts';
 import { type Applied, reapplyCuts } from './reapply.ts';
 import { prepareRollback, restoreBackup, takeNow } from './restore.ts';
 
-// 席と、代わりに置いた記録（DK-0150・DK-0151）を、前の時点に戻す：操作する → 戻す → 当て直す、の通し。戻し方は、4つ
+// 席と、代わりに置いた記録（DK-0153・DK-0154）を、前の時点に戻す：操作する → 戻す → 当て直す、の通し。戻し方は、4つ
 // （巻き戻す・戻す前の写し無しで巻き戻す・週ごとの写しから・中身を失ったあとに写しから）。
 
 const db: SharedDb = env.DB;
