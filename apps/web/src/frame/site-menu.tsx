@@ -62,7 +62,7 @@ export function SiteMenu({ open, onClose, trail, focusAfter }: SiteMenuProps) {
   };
   return (
     <SidePanel open={open} onClose={onClose} title="総合メニュー" foot={RIGHTS} focusAfter={focusAfter}>
-      <Account onClose={onClose} trail={trail} />
+      <Account open={open} onClose={onClose} trail={trail} />
       <nav aria-label="主な行き先" className={styles.tiles}>
         {TILES.map((tile) => (
           <Link key={tile.page} to={hrefOf(tile.page)} went={onClose} className={styles.tile} aria-current={tile.page === 'home' ? currentOf('home', trail.slice(-1)) : currentOf(tile.page, trail)}>
@@ -98,9 +98,9 @@ export function SiteMenu({ open, onClose, trail, focusAfter }: SiteMenuProps) {
 }
 
 /** だれでログインしているか。名前は、ログインの答えに、まだ無い（アカウントの作業が足す）。 */
-function Account({ onClose, trail }: { onClose: () => void; trail: readonly PageKey[] }) {
+function Account({ open, onClose, trail }: Pick<SiteMenuProps, 'open' | 'onClose' | 'trail'>) {
   const { session, askSession } = useSession();
-  const { start, leaving } = useSignIn();
+  const { start, leaving } = useSignIn(open);
   const [asking, setAsking] = useState(false);
   return (
     <div className={styles.account}>
@@ -111,7 +111,8 @@ function Account({ onClose, trail }: { onClose: () => void; trail: readonly Page
           <First of="account" className={styles.beside} />
         </Link>
       ) : session.state === 'out' ? (
-        <Button tone="quiet" pending={leaving} onClick={() => void start().then(onClose)}>
+        // メニューは閉じない：止めている知らせ・書きかけを尋ねる窓が、この上に出て、閉じると、このボタンに戻る。
+        <Button tone="quiet" pending={leaving} onClick={() => void start()}>
           ログイン
           <First of="login" className={styles.onWhite} />
         </Button>

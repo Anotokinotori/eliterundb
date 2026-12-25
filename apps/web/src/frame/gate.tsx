@@ -16,7 +16,7 @@ export function GateWindow() {
   const now = useSyncExternalStore(gate.subscribe, gate.shown);
   const { session, askSession } = useSession();
   const { features } = useStatus();
-  const { start, leaving } = useSignIn();
+  const { start, leaving } = useSignIn(now);
   const made = useMade();
   const touchOnly = useTouchOnly();
   const [asking, setAsking] = useState(false);

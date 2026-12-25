@@ -12,6 +12,7 @@ export function Use() {
   const needLogin = useNeedLogin();
   const [saved, setSaved] = useState(0);
   const [memo, setMemo] = useState('');
+  const [title, setTitle] = useState('');
   useUnsaved(memo !== '');
   return (
     <div>
@@ -31,6 +32,15 @@ export function Use() {
           申請へ
         </Link>
       </p>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          needLogin('記録の申請');
+        }}
+      >
+        <TextField label="題" value={title} onChange={setTitle} />
+        <Button type="submit">送る</Button>
+      </form>
       <p data-saved>{saved}</p>
       <TextField label="メモ" value={memo} onChange={setMemo} />
       <div style={{ height: 1000 }} />

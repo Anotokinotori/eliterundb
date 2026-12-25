@@ -839,6 +839,24 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
         await page.goBack();
         await is(page, `${width}：その次の戻るで、入れ物が閉じる`, shut());
 
+        // 知らせを出すのと一緒に、下の入れ物が閉じる：知らせは、残った所へ移る。
+        await link(page, '人 1').click();
+        await opened(page, '人 1 の詳細');
+        const most = page.evaluate(async (title) => {
+          let count = 0;
+          for (const start = performance.now(); performance.now() - start < 1500; ) {
+            count = Math.max(count, [...document.querySelectorAll('[role=dialog]')].filter((el) => el.textContent.startsWith(title)).length);
+            await new Promise((next) => requestAnimationFrame(next));
+          }
+          return count;
+        }, STOPPED);
+        await page.getByRole('button', { name: '断られたら閉じる' }).click();
+        await box(page, '人 1 の詳細').waitFor({ state: 'detached' });
+        same(`${width}：下の入れ物が閉じても、知らせは残る。消えていくあいだも、出るのは1つだけ`, [await most, await box(page, STOPPED).count()], [1, 1]);
+        await page.keyboard.press('Escape');
+        await is(page, `${width}：そのあと、知らせも閉じられる`, shut());
+        await gone(page);
+
         // 重ねた2つの上で出た窓も、窓だけが閉じる。いちどに2つ開いたときも（上が、先に開く）。
         const both = shown([person(1), `hunted.${RUN}`], ['人 1 の詳細', '狩りの詳細']);
         for (const [how, begin] of Object.entries({

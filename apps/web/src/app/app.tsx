@@ -7,6 +7,7 @@ import { Frame } from '../frame/frame.tsx';
 import { pageFresh, tabMemory } from '../navigation/fresh.ts';
 import { resumed, type Screens, type SheetParts, Site, SiteView } from '../navigation/site.tsx';
 import { place } from '../screens/screens.ts';
+import { pressed } from '../ui/false-press.ts';
 import { notify } from '../ui/notice-list.ts';
 import { UiProvider } from '../ui/provider.tsx';
 import { AppContext, type AppParts } from './context.tsx';
@@ -38,15 +39,15 @@ export function openApp(screens: Screens, sheets: SheetParts, table: FirstTable)
     status,
     made: (page) => screens[page] !== place,
     firsts,
-    signIn: async () => {
+    signIn: async (wanted) => {
       /** 書きかけを尋ねる窓と、案内を、重ねない。 */
       const asking = () => {
-        const from = gate.shown() && gate.from();
+        const from = gate.shown() ? gate.from() : pressed();
         gate.close();
         return from;
       };
       const leave = (url: string) => site.away(() => location.assign(url), asking); // 規格外：Discord へ出かける
-      const began = await signIn({ client, memory, here: `${location.pathname}${location.search}`, at: site.key(), leave });
+      const began = await signIn({ client, memory, here: `${location.pathname}${location.search}`, at: site.key(), leave, wanted });
       if (began === 'stopped') tellStopped('ログイン');
       else if (began === 'busy' || began === 'failed') notify({ tone: 'fail', key: 'login', text: LOGIN_TROUBLE[began] });
       return began === 'leaving';

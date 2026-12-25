@@ -636,6 +636,9 @@ function Overlays() {
       <Button tone="ghost" onClick={() => setOther((n) => n + 1)}>
         候補でないボタン {other}
       </Button>
+      <Button tone="ghost" onClick={() => setOpen('detail')}>
+        一覧の外から開く
+      </Button>
       <ul className="grid w-full grid-cols-4 gap-3 md:max-w-drawer-s">
         {PEOPLE.map((name, i) => (
           <li key={name}>

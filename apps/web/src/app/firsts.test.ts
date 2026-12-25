@@ -12,7 +12,7 @@ const TABLE: FirstTable = {
 };
 
 function setUp({ session = OUT, marks, linked = true, table = TABLE }: { session?: Session; marks?: string[]; linked?: boolean; table?: FirstTable } = {}) {
-  let status = { session, halted: null, features: [], busy: false, storage: null } as unknown as Status;
+  let status = { session, halted: null, features: [], stops: 'known', busy: false, storage: null } as unknown as Status;
   const heard = new Set<() => void>();
   const firsts = new Firsts(table, { shown: () => status, subscribe: (one) => (heard.add(one), () => void heard.delete(one)) });
   const keep = vi.fn(async (_mark: string) => {});
@@ -63,6 +63,30 @@ describe('印', () => {
     one.set({ storage: 'closed' });
     expect(one.fresh()).toEqual([]);
     expect(setUp().fresh()).toEqual([]);
+  });
+
+  test('止めている物を聞けるまでは、付けない。聞けなかったら、いつでも使える入口だけ', () => {
+    const { fresh, set } = setUp({ session: IN, marks: ['open.login'] });
+    set({ stops: 'asking' });
+    expect(fresh()).toEqual([]);
+    set({ stops: 'unknown' });
+    expect(fresh()).toEqual(['bag', 'characters']);
+    set({ stops: 'known' });
+    expect(fresh()).toEqual(['account', 'bag', 'characters']);
+  });
+
+  test('サイトの全部を止めているあいだは、開ける画面と、ログインの入口だけ。ログインも止まる `all` では、ログインの入口にも付けない', () => {
+    const table: FirstTable = { ...TABLE, terms: { mark: 'open.terms' }, adminOps: { mark: 'open.admin-ops' } };
+    const { fresh, set } = setUp({ session: IN, marks: [], table });
+    set({ halted: 'site' });
+    expect(fresh()).toEqual(['adminOps', 'terms']);
+    set({ halted: 'all' });
+    expect(fresh()).toEqual(['terms']);
+    const out = setUp({ marks: [], table });
+    out.set({ halted: 'site' });
+    expect(out.fresh()).toEqual(['login']);
+    out.set({ halted: 'all' });
+    expect(out.fresh()).toEqual([]);
   });
 
   test('ほかの端末・ほかのタブで開いた分は、届いたら消える', () => {
@@ -140,6 +164,54 @@ describe('初めて開いた画面', () => {
     firsts.arrive('bag');
     firsts.heard({ marks: ['open.login'] });
     expect(kept()).toEqual(['open.bag']);
+  });
+
+  test.each([
+    ['見つからない画面', null],
+    ['描けない画面', 'bag'],
+  ] as const)('%sへ移ると、消える。戻っても、もう出さない', (_, page) => {
+    const { firsts, says, kept } = setUp({ marks: [] });
+    firsts.arrive('characters');
+    firsts.moved('characters'); // 枠が、着いたことを、あとから伝える
+    expect(says()).toBe('キャラの文');
+    firsts.moved(page);
+    expect(says()).toBe(null);
+    firsts.arrive('characters');
+    expect([says(), kept()]).toEqual([null, ['open.characters']]);
+  });
+
+  test('使えないあいだに開いて、見つからない画面へ移ったら、そこで使えるようになっても、数えない', () => {
+    const { firsts, says, kept, set } = setUp({ marks: ['open.login'] });
+    firsts.arrive('account');
+    firsts.moved(null);
+    set({ session: IN });
+    expect([says(), kept()]).toEqual([null, []]);
+    firsts.arrive('account');
+    expect([says(), kept()]).toEqual(['アカウントの文', ['open.account']]);
+  });
+
+  test('止めている物を聞けるまでは、数えず、出さない。止まっていれば、使えるようになってから', () => {
+    const records: FirstTable = { submit: { mark: 'open.submit', says: '申請の文', usable: ({ features }) => !features.includes('records') } };
+    for (const stop of [{ features: ['records'] }, { halted: 'site' }] satisfies Partial<Status>[]) {
+      const { firsts, says, kept, set } = setUp({ marks: [], table: records });
+      set({ stops: 'asking' });
+      firsts.arrive('submit');
+      expect([says(), kept()]).toEqual([null, []]);
+      set({ stops: 'known', ...stop });
+      expect([says(), kept()]).toEqual([null, []]);
+      set({ features: [], halted: null });
+      expect([says(), kept()]).toEqual(['申請の文', ['open.submit']]);
+    }
+  });
+
+  test('出しているあいだに使えなくなったら、消える。また使えるようになっても、出さない', () => {
+    const { firsts, says, set } = setUp({ session: IN, marks: [] });
+    firsts.arrive('account');
+    expect(says()).toBe('アカウントの文');
+    set({ session: OUT });
+    expect(says()).toBe(null);
+    set({ session: IN });
+    expect(says()).toBe(null);
   });
 
   test('書けなくても、このタブでは、もう出さない。書く口が後から来たら、書く', async () => {

@@ -30,7 +30,11 @@ export async function serveFrame({ web, out, headers }) {
 const json = (status, body, headers = {}) => ({ status, contentType: 'application/json', headers, body: JSON.stringify(body) });
 export const NOBODY = json(401, { error: 'signed-out' });
 export const SOMEONE = json(200, { id: 'a1', admitted: true, suspended: false, withdrawing: null });
-export const healthy = (halt = {}) => json(200, { status: 'ok', commit: null, login: true, halt: { all: false, site: false, later: false, features: [], readable: true, ...halt } });
+/** 止めている物の答え。`stopped`（ボタンの分も合わせたもの）は、`halt` と同じ。 */
+export const healthy = (halt = {}) => {
+  const stopped = { all: false, site: false, features: [], ...halt };
+  return json(200, { status: 'ok', commit: null, login: true, halt: { ...stopped, later: false, readable: true }, stopped, notices: [] });
+};
 
 /** 作り物の API。返すもの：答えを差し替える入れ物（`api.session = SOMEONE` のように、途中でも替えられる。`null` なら、届かない）。 */
 async function fakeApi(context) {
@@ -585,20 +589,13 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       page.api['login/discord'] = json(503, { error: 'feature-stopped' });
       await menu(page).click();
       const box = page.getByRole('dialog', { name: 'ログインはメンテナンス中です' });
-      const most = page.evaluate(async () => {
-        let count = 0;
-        for (const start = performance.now(); performance.now() - start < 1500; ) {
-          count = Math.max(count, [...document.querySelectorAll('[role=dialog]')].filter((el) => el.textContent.startsWith('ログインはメンテナンス中です')).length);
-          await new Promise((next) => requestAnimationFrame(next));
-        }
-        return count;
-      });
       await sheet(page).getByRole('button', { name: 'ログイン' }).click();
       await box.waitFor();
-      await sheet(page).waitFor({ state: 'hidden' });
-      same('ログインを止めているときは、中央に知らせる。メニューが消えていくあいだも、出るのは1つだけ', await most, 1);
+      await page.waitForTimeout(400);
+      same('ログインを止めているときは、メニューの上の、中央に知らせる。焦点は、その中のまま', [await box.count(), await box.evaluate((el) => el.contains(document.activeElement))], [1, true]);
       await page.keyboard.press('Escape');
-      await box.waitFor({ state: 'hidden' });
+      await box.waitFor({ state: 'detached' });
+      same('閉じると、メニューの、押したボタンへ', [await until(() => focusedName(page), 'ログイン'), await sheet(page).count()], ['ログイン', 1]);
       quiet(page, 'ログイン');
     },
 

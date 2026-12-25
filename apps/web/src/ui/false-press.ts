@@ -8,10 +8,13 @@ let at: HTMLElement | null = null;
 if (typeof window !== 'undefined') {
   window.addEventListener(
     'click',
-    ({ timeStamp, clientX, clientY, target }) => {
+    ({ timeStamp, clientX, clientY, detail, target }) => {
       before = last;
       last = { timeStamp, clientX, clientY };
-      at = target instanceof Element ? target.closest<HTMLElement>('a, button') : null;
+      const { activeElement } = document;
+      // 欄で Enter を押すと、ブラウザが、送るボタンを押したことにする（detail は 0）。焦点は、欄のまま。
+      const typed = detail === 0 && activeElement instanceof HTMLInputElement ? activeElement : null;
+      at = typed ?? (target instanceof Element ? target.closest<HTMLElement>('a, button') : null);
     },
     true,
   );
@@ -20,7 +23,7 @@ if (typeof window !== 'undefined') {
   });
 }
 
-/** いちばん後に押したリンクかボタン（キーで押したときも）。そのあと焦点がほかへ移っていれば、null。
+/** いちばん後に押したリンクかボタン（キーで押したときも）。欄で Enter を押したときは、その欄。そのあと焦点がほかへ移っていれば、null。
  *  窓を閉じたとき、焦点を戻す先に使う：WebKit は、押したリンク（Mac では、ボタンも）に、焦点を置かない。 */
 export const pressed = () => at;
 

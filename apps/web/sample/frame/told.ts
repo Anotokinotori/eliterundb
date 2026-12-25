@@ -2,7 +2,7 @@ import { type FirstTable, loggedIn } from '../../src/app/firsts.ts';
 
 /** 見本の画面の、初回発見の印。本物の表は src/screens/firsts.ts。 */
 export const TOLD: FirstTable = {
-  submit: { mark: 'look.submit', usable: loggedIn },
+  submit: { mark: 'look.submit', says: '残した記録を、確認に出せます', usable: (status) => loggedIn(status) && !status.features.includes('records') },
   routes: { mark: 'look.routes', says: 'ほかの人のルートを、地図で見られます' },
   bag: { mark: 'look.bag', says: '聖遺物を取り込むと、キャラの装備と評価が出ます' },
   characters: { mark: 'look.characters', says: '手持ちを登録すると、組める記録を探せます' },

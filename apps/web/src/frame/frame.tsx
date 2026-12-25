@@ -1,6 +1,6 @@
 import { type Crumb, crumbsOf, nameOf, PAGES, type Sheet } from '@eliterundb/domain';
 import { useEffect, useRef, useState } from 'react';
-import { useStatus } from '../app/context.tsx';
+import { useFirstMove, useStatus } from '../app/context.tsx';
 import { gate } from '../app/gate.ts';
 import { stopped } from '../app/status.ts';
 import { type Came, Screen, useArrival, useCame, useHere, useLooking, useSite, useTopTitle } from '../navigation/here.ts';
@@ -60,7 +60,8 @@ export function Frame() {
   const came = useRef(false);
 
   const row = here.page === null ? null : PAGES[here.page];
-  const halt = stopped(halted, { open: row?.open ?? false, admin: row?.frame === 'admin' });
+  const halt = stopped(halted, here.page);
+  useFirstMove(here.page);
   // ほかのタブで、この端末のデータを消した。前の中身（個人のデータ）は、画面にも残さない。
   const erased = storage === 'deleted';
   const [closed, setClosed] = useState(false);

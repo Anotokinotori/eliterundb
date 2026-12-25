@@ -38,7 +38,8 @@ export function FirstNote({ says, onClose }: { says: string; onClose: () => void
     el.style.setProperty('--tail', `${Math.max(16, Math.min(name.left + name.width / 2 - box.left, box.width - 28))}px`);
   };
   useLayoutEffect(point);
-  useLayoutEffect(() => (self.current ? watchSize(self.current, point) : undefined), []);
+  // 見張るのは、行のほう：窓の幅が変わると、自分の大きさは同じまま、次の行へ落ちることがある。
+  useLayoutEffect(() => (self.current?.parentElement ? watchSize(self.current.parentElement, point) : undefined), []);
   return (
     <div ref={self} role="note" className={styles.note}>
       <p>{says}</p>

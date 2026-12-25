@@ -1,9 +1,9 @@
 // 初回発見の印（UI-DEC-0008。DK-0162）：まだ開いていない入口はどれか・初めて開いた画面で、短く何を言うか。表は screens/firsts.ts。
 //
 // - 済んだことの覚えは、端末の保存の印（DK-0063）。ここは Dexie を読まない：届いた印を heard で受け、書く口を connect で受ける（つなぐのは device-side.ts）。
-// - 分からないあいだ（保存を読む前・読めない・ログインを聞いている途中）は、何も出さない。出してすぐ消える印を、見せないため。
+// - 分からないあいだ（保存を読む前・読めない・ログインと、止めている物を聞いている途中）は、何も出さない。出してすぐ消える印を、見せないため。
 import type { FirstTimes, OnceMark, PageKey } from '@eliterundb/domain';
-import type { SiteStatus, Status } from './status.ts';
+import { type SiteStatus, type Status, stopped } from './status.ts';
 
 /** 入口：その画面の名前か、ログイン。 */
 export type FirstKey = PageKey | 'login';
@@ -12,7 +12,7 @@ export type FirstRow = {
   readonly mark: OnceMark;
   /** 初めて開いた画面で出す、短い1文。できることだけを言う（次にすることを、勧めない）。 */
   readonly says?: string;
-  /** いま使えるか。使えないあいだは、印を付けず、開いても数えない。省くと、いつでも使える。 */
+  /** いま使えるか。使えないあいだは、印を付けず、開いても数えない。省くと、いつでも使える。止めている物が分かるまでは、聞かれない（使えないとみる）。サイトの全部を止めているかは、書かなくてよい。 */
   readonly usable?: (status: Status) => boolean;
 };
 export type FirstTable = { readonly [Key in FirstKey]?: FirstRow };
@@ -37,7 +37,7 @@ export class Firsts {
   readonly #done = new Set<OnceMark>();
   readonly #kept = new Set<OnceMark>();
   #keep: ((mark: OnceMark) => Promise<void>) | null = null;
-  /** 出ている画面。counted：開いたことを、もう数えたか。 */
+  /** 描けて、いまも出ている画面。counted：開いたことを、もう数えたか。 */
   #here: { readonly page: PageKey; counted: boolean } | null = null;
   #shown: Shown = { fresh: new Set(), note: null };
 
@@ -66,19 +66,29 @@ export class Firsts {
 
   /** 画面が描けたときに呼ぶ（束が届かない・描けない画面は、開いたと数えない）。 */
   arrive(page: PageKey) {
-    const left = this.#here;
-    if (left?.page === page) return;
-    if (left && !left.counted && this.#usable(left.page)) this.#finish(left.page); // 印を読む前に、もう次へ移った
+    this.moved(page);
+    if (this.#here) return; // 選んだ物だけが替わった
     this.#here = { page, counted: false };
+    this.#look(null);
+  }
+  /** 住所の画面が替わったときに呼ぶ（見つからない画面なら null）。描けない画面・見つからない画面は、arrive に来ないので、前の画面から離れたことを、これで知る。 */
+  moved(page: PageKey | null) {
+    const left = this.#here;
+    if (left === null || left.page === page) return;
+    if (!left.counted && this.#usable(left.page)) this.#finish(left.page); // 印を読む前に、もう次へ移った
+    this.#here = null;
     this.#look(null);
   }
   /** 吹き出しを閉じる。 */
   readonly close = () => this.#look(null);
 
+  /** いま使えるか。分からなければ、使えないとみる。 */
   #usable(key: FirstKey): boolean {
     const row = this.#table[key];
     const status = this.#status.shown();
-    return row !== undefined && status.storage === null && (row.usable?.(status) ?? true);
+    if (row === undefined || status.storage !== null || status.stops === 'asking') return false;
+    if (key === 'login' ? status.halted === 'all' : stopped(status.halted, key)) return false; // ログインの道は、`site` では止まらない（DK-0065）
+    return row.usable === undefined || (status.stops === 'known' && row.usable(status));
   }
   #opened(mark: OnceMark) {
     return this.#done.has(mark) || (this.#marks?.includes(mark) ?? false);
@@ -91,7 +101,7 @@ export class Firsts {
   readonly #look = (note = this.#shown.note) => {
     const status = this.#status.shown();
     const marks = this.#marks;
-    let says = status.storage === null ? note : null;
+    let says = note && this.#usable(note.page) ? note : null;
     // ログインの入口は、出かけただけでは済んだことにしない。入れたときに、済む。
     if (status.session.state === 'in') this.#finish('login');
     const here = this.#here;

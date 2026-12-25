@@ -38,8 +38,8 @@ export function arriveFromLogin(href: string, memory: TabMemory): { href: string
   return { href: to, result, ...(at && to === away && { at }) };
 }
 
-/** asking：出かける前に、書きかけを消してよいかを、尋ねている。 */
-export type SignIn = 'leaving' | 'asking' | 'stopped' | 'busy' | 'failed';
+/** asking：出かける前に、書きかけを消してよいかを、尋ねている。dropped：答えを待つあいだに、やめた。 */
+export type SignIn = 'leaving' | 'asking' | 'dropped' | 'stopped' | 'busy' | 'failed';
 
 type SignInParts = {
   client: ApiClient;
@@ -49,11 +49,14 @@ type SignInParts = {
   at?: string;
   /** その住所へ出かける。すぐには出かけず、尋ねているなら false。 */
   leave: (url: string) => boolean;
+  /** 答えを待つあいだに、やめていないか。 */
+  wanted: () => boolean;
   key?: string;
 };
 /** ログインを始める。うまくいけば、Discord へ移る。 */
-export async function signIn({ client, memory, here, at = '', leave, key }: SignInParts): Promise<SignIn> {
+export async function signIn({ client, memory, here, at = '', leave, wanted, key }: SignInParts): Promise<SignIn> {
   const reply = await ask(() => client.api.login.discord.$post({ json: key === undefined ? {} : { key } }));
+  if (!wanted()) return 'dropped';
   if (reply.type === 'busy') return 'busy';
   if (reply.type === 'refused') return ['feature-stopped', 'maintenance'].includes(reply.code) ? 'stopped' : 'failed';
   if (reply.type !== 'ok' || !reply.body.url.startsWith('https://')) return 'failed';

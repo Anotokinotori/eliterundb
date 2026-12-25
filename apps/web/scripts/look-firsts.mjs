@@ -23,6 +23,25 @@ export function firstChecks({ FRAME, open, same, until, still, link, menu, sheet
   /** ログインの今を、聞き直させる（ほかのタブで替わったときと同じ道）。 */
   const session = async (page, answer) => { page.api.session = answer; await page.evaluate(() => { const bell = new BroadcastChannel('erd:session'); bell.postMessage('changed'); bell.close(); }); };
   const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  /** ページを開く前に頼む：delayed の答えを遅らせ、ヘッダーの印と文の数の移り変わりを、`counts` に書き留める。 */
+  const late = (delayed) => async (p) => {
+    await p.route(delayed, async (route) => { await new Promise((r) => setTimeout(r, 900)); await route.fallback(); });
+    await p.addInitScript(() => {
+      globalThis.counts = [];
+      const count = () => { const n = document.querySelectorAll('header [aria-label*="まだ開いて"], [role=note]').length; if (globalThis.counts.at(-1) !== n) globalThis.counts.push(n); requestAnimationFrame(count); };
+      count();
+    });
+  };
+  const counts = (page) => page.evaluate(() => globalThis.counts);
+  /** 吹き出しの尾の先が、いまの所の名前を向いているか。 */
+  const aimed = (page) => page.evaluate(() => {
+    const el = document.querySelector('[role=note]');
+    const name = document.querySelector('[aria-label="現在地"] [aria-current]').getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    if (!el.hasAttribute('data-below')) return r.left >= name.right && Math.abs((r.top + r.bottom) / 2 - (name.top + name.bottom) / 2) < 12;
+    const tail = r.left + Number.parseFloat(getComputedStyle(el).getPropertyValue('--tail'));
+    return r.top >= name.bottom && tail >= name.left - 1 && tail <= Math.max(name.right, r.left + 17) + 1;
+  });
 
   // ---- 案内 ----
   const dialog = (page, name) => page.getByRole('dialog', { name, exact: true });
@@ -87,7 +106,20 @@ export function firstChecks({ FRAME, open, same, until, still, link, menu, sheet
       await until(() => lost.evaluate(() => location.pathname), '/nothing');
       await lost.waitForTimeout(200);
       same('無い画面には、前の画面の文を持ち越さない', await note(lost).count(), 0);
+      await lost.goForward();
+      await lost.locator('[data-fine]').waitFor();
+      await lost.waitForTimeout(200);
+      same('無い画面を挟んで戻っても、もう出さない', await note(lost).count(), 0);
       await lost.context().close();
+      const fell = await open(browser, '/ai', { look: { ...look, broken: true }, api: IN });
+      await note(fell).waitFor();
+      await link(fell, `キャラ${NEW}`).click();
+      await fell.getByText('表示できませんでした').first().waitFor();
+      await fell.goBack();
+      await link(fell, '人 1').waitFor();
+      await fell.waitForTimeout(200);
+      same('描けない画面を挟んで戻っても、もう出さない', await note(fell).count(), 0);
+      await fell.context().close();
 
       // 自分の狩りの4つは、1つずつ。
       await page.goto(`${FRAME}/hunt`);
@@ -122,6 +154,21 @@ export function firstChecks({ FRAME, open, same, until, still, link, menu, sheet
       await halted.waitForTimeout(400);
       same('ログインを止めているあいだは、ログインの入口にも付けない', await marked(halted), []);
       await halted.context().close();
+
+      // 止めていることが、遅れて分かる。分かるまで、付けず、出さず、開いたと数えない。
+      for (const [what, path, halt, given, says_] of [
+        ['ログイン', '/', { features: ['login'] }, NOBODY, null],
+        ['その画面の機能', '/submit', { features: ['records'] }, SOMEONE, '残した記録を、確認に出せます'],
+        ['サイトの全部', '/characters', { site: true }, SOMEONE, '手持ちを登録すると、組める記録を探せます'],
+      ]) {
+        const slow = await open(browser, path, { look, api: { session: given, health: healthy(halt) }, before: late('**/api/health') });
+        await slow.waitForTimeout(1700);
+        same(`${what}を止めていることが遅れて分かっても、出てすぐ消える物が無い`, [(await counts(slow)).every((n, i, all) => i === 0 || n > all[i - 1]), await note(slow).count(), (await marked(slow)).includes('総合メニュー')], [true, 0, path === '/submit']);
+        slow.api.health = healthy();
+        await slow.reload();
+        same(`${what}：使えるようになってから、はじめて出る`, says_ === null ? await until(() => marked(slow), ['総合メニュー']) : await until(() => says(slow), says_), says_ ?? ['総合メニュー']);
+        await slow.context().close();
+      }
     },
 
     async '枠・印：ほかのタブ・保存なし・遅い端末'(browser) {
@@ -144,22 +191,15 @@ export function firstChecks({ FRAME, open, same, until, still, link, menu, sheet
       same('メニューのボタンの印は、中にしか無い入口の分だけ', await until(() => marked(page, 'header'), outside), outside);
       await page.context().close();
 
-      // 端末の側の束が遅い・ログインの答えが遅い：分かるまで、何も出さない。出たあとは、減らない。
-      for (const [what, delayed] of [['端末の側', '**/assets/device-side-*.js'], ['ログインの答え', '**/api/session']]) {
-        const slow = await open(browser, '/characters', { look, api: IN, before: async (p) => {
-          await p.route(delayed, async (route) => { await new Promise((r) => setTimeout(r, 900)); await route.fallback(); });
-          await p.addInitScript(() => {
-            globalThis.counts = [];
-            const count = () => { const n = document.querySelectorAll('header [aria-label*="まだ開いていません"], [role=note]').length; if (globalThis.counts.at(-1) !== n) globalThis.counts.push(n); requestAnimationFrame(count); };
-            count();
-          });
-        } });
+      // 端末の側の束・ログインの答え・止めている物の答えが遅い：分かるまで、何も出さない。出たあとは、減らない。
+      for (const [what, delayed] of [['端末の側', '**/assets/device-side-*.js'], ['ログインの答え', '**/api/session'], ['止めている物の答え', '**/api/health']]) {
+        const slow = await open(browser, '/characters', { look, api: IN, before: late(delayed) });
         await slow.locator('[data-fine]').waitFor();
         await until(() => says(slow), '手持ちを登録すると、組める記録を探せます');
         await until(() => marked(slow, 'header'), HEAD.slice(0, 4));
         await slow.waitForTimeout(300);
-        const counts = await slow.evaluate(() => globalThis.counts);
-        same(`${what}が遅い：何も無い所から、増えるだけ`, [counts[0], counts.every((n, i) => i === 0 || n > counts[i - 1]), counts.at(-1)], [0, true, 4]);
+        const seen = await counts(slow);
+        same(`${what}が遅い：何も無い所から、増えるだけ`, [seen[0], seen.every((n, i) => i === 0 || n > seen[i - 1]), seen.at(-1)], [0, true, 5]);
         quiet(slow, what);
         await slow.context().close();
       }
@@ -232,6 +272,13 @@ export function firstChecks({ FRAME, open, same, until, still, link, menu, sheet
       }
     },
 
+    async '枠・印：名前を付けた、固定のボタン'(browser) {
+      const page = await open(browser, '/tsurumi/goal', { look, api: IN });
+      const mine = async () => (await marked(page)).filter((name) => name.startsWith('使い方'));
+      same('文がまだ決まらないあいだも、名前と印が合う', await until(mine, ['使い方']), ['使い方']);
+      await page.context().close();
+    },
+
     async '枠・印：吹き出し'(browser) {
       const text = 'ルートの版ごとに、タイムを比べられます';
       for (const [width, height, size] of [[1440, 900], [1024, 768], [768, 900], [390, 844], [320, 640], [844, 390], [390, 844, '200%'], [1280, 800, '200%']]) {
@@ -251,16 +298,7 @@ export function firstChecks({ FRAME, open, same, until, still, link, menu, sheet
           return [over, mine[0] >= 0 && mine[0] + mine[2] <= width, await overflow(page)];
         };
         same(`${at}：本文にも、枠の物にも、右下の入口にも、重ならない`, await until(placed, [[], true, 0]), [[], true, 0]);
-        // 尾の先が、いまの所の名前を向く。
-        const aim = async () => page.evaluate(() => {
-          const el = document.querySelector('[role=note]');
-          const name = document.querySelector('[aria-label="現在地"] [aria-current]').getBoundingClientRect();
-          const r = el.getBoundingClientRect();
-          if (!el.hasAttribute('data-below')) return r.left >= name.right && Math.abs((r.top + r.bottom) / 2 - (name.top + name.bottom) / 2) < 12;
-          const tail = r.left + Number.parseFloat(getComputedStyle(el).getPropertyValue('--tail'));
-          return r.top >= name.bottom && tail >= name.left - 1 && tail <= Math.max(name.right, r.left + 17) + 1;
-        });
-        same(`${at}：尾が、いまの所の名前を向く`, await until(aim, true), true);
+        same(`${at}：尾が、いまの所の名前を向く`, await until(() => aimed(page), true), true);
         if (!size) same(`${at}：狭い幅では、下の行。広い幅では、同じ行`, await note(page).evaluate((el) => el.hasAttribute('data-below')), width < 720);
         if (width < 720) same(`${at}：狭い幅では、行いっぱい`, await note(page).evaluate((el) => { const css = getComputedStyle(el.parentElement); return Math.abs(el.parentElement.clientWidth - Number.parseFloat(css.paddingLeft) - Number.parseFloat(css.paddingRight) - el.offsetWidth) <= 1; }));
         same(`${at}：文が、切れない`, await note(page).locator('p').evaluate((el) => [el.textContent, el.scrollWidth <= el.clientWidth + 1]), [text, true]);
@@ -279,6 +317,16 @@ export function firstChecks({ FRAME, open, same, until, still, link, menu, sheet
         quiet(page, `吹き出し ${at}`);
         await page.context().close();
       }
+
+      // 出したまま、窓の幅が変わって、次の行へ落ちても、戻っても、尾が合う。
+      const wide = await open(browser, '/hunt/routes', { width: 1600, height: 900, look, api: IN });
+      await note(wide).waitFor();
+      await wide.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+      for (const [width, below] of [[1600, false], [800, true], [1600, false]]) {
+        await wide.setViewportSize({ width, height: 900 });
+        same(`幅が ${width} に変わったあとも、尾が、いまの所の名前を向く`, [await until(() => note(wide).evaluate((el) => el.hasAttribute('data-below')), below), await until(() => aimed(wide), true)], [below, true]);
+      }
+      await wide.context().close();
 
       // 時間では消えない。入れ物・総合メニューの下になり、閉じると、まだある。
       const page = await open(browser, '/ai', { width: 390, height: 800, look, api: IN });
@@ -356,6 +404,12 @@ export function firstChecks({ FRAME, open, same, until, still, link, menu, sheet
         await page.keyboard.press('Escape');
         await none(page);
         same(`${width}：リンクは、移らずに、案内を出す`, [await page.evaluate(() => location.pathname), await steps(page), await focusedName(page)], ['/account', before[0], '申請へ']);
+        // 欄で Enter を押して、送る。
+        await page.getByLabel('題', { exact: true }).press('Enter');
+        await inside(dialog(page, '記録の申請には、ログインが要ります'));
+        await page.keyboard.press('Escape');
+        await none(page);
+        same(`${width}：欄で Enter を押したなら、閉じると、その欄へ`, await until(() => page.getByLabel('題', { exact: true }).evaluate((el) => el === document.activeElement), true), true);
         // 開いたまま、別のタブでログインが済む。
         await button(page, '同期する').click();
         await inside(dialog(page, LOGIN));
@@ -432,6 +486,62 @@ export function firstChecks({ FRAME, open, same, until, still, link, menu, sheet
       same('始められなければ、知らせて、もう一度押せる', [await dialog(halted, LOGIN).count(), await until(() => ready(halted), true)], [1, true]);
       await halted.context().close();
 
+      // 答えを待つあいだに、やめる。あとから答えが来ても、出かけず、何も言わない。
+      const quits = await open(browser, '/', { api: IN });
+      await menu(quits).click();
+      await sheet(quits).getByRole('link', { name: 'アカウント・設定' }).click();
+      await button(quits, '同期する').waitFor();
+      await session(quits, NOBODY);
+      await quits.waitForTimeout(300);
+      await quits.context().route('https://discord.com/**', (route) => route.abort());
+      let gone = 0;
+      quits.on('request', (request) => { if (request.url().startsWith('https://discord.com/')) gone++; });
+      /** 答えを待たせてある要求。 */
+      const waits = [];
+      await quits.route('**/api/login/discord', async (route) => { await new Promise((let_go) => { waits.push(let_go); }); await route.fallback(); });
+      const go = quits.api['login/discord'];
+      const asked = (count = 1) => until(() => waits.length, count);
+      const replied = async () => { waits.shift()(); await quits.waitForTimeout(400); };
+      const said = () => quits.locator('[role=dialog], [data-notice]').count();
+      for (const [how, act] of Object.entries({ あとで: () => dialog(quits, LOGIN).getByRole('button', { name: 'あとで' }).click(), Esc: () => quits.keyboard.press('Escape'), 戻る操作: () => quits.goBack() })) {
+        for (const reply of [go, json(503, { error: 'feature-stopped' }), json(500, { error: 'failed' })]) {
+          quits.api['login/discord'] = reply;
+          await button(quits, '同期する').click();
+          await inside(dialog(quits, LOGIN));
+          await dialog(quits, LOGIN).getByRole('button', { name: 'ログイン' }).click();
+          await asked();
+          await act();
+          await none(quits);
+          await replied();
+          same(`答えを待つあいだに${how}（${reply.status}）：出かけず、何も言わず、押した所のまま`, [gone, await said(), await focusedName(quits), await quits.evaluate(() => location.pathname)], [0, 0, '同期する', '/account']);
+        }
+      }
+      quits.api['login/discord'] = go;
+      const inMenu = sheet(quits).getByRole('button', { name: 'ログイン' });
+      for (const [when, wait] of Object.entries({ 消えていく途中に: async () => {}, 閉じ終わってから: () => none(quits) })) {
+        await menu(quits).click();
+        await inMenu.click();
+        await asked();
+        await quits.keyboard.press('Escape');
+        await wait();
+        await replied();
+        same(`答えを待つあいだに総合メニューを閉じ、${when}答えが来た：出かけず、何も言わない`, [gone, await said(), await focusedName(quits)], [0, 0, '総合メニュー']);
+      }
+      // やめたあとで、また押す。案内の部品は、閉じても外れないので、待ちの形も、前の回と混ざりうる。
+      const inGate = dialog(quits, LOGIN).getByRole('button', { name: 'ログイン' });
+      for (const count of [1, 2]) {
+        await button(quits, '同期する').click();
+        await inside(dialog(quits, LOGIN));
+        await inGate.click();
+        await asked(count);
+        if (count === 1) { await quits.keyboard.press('Escape'); await none(quits); }
+      }
+      await replied();
+      same('やめた分の答えが来ても、あとから押した分を、待ったまま', [gone, await inGate.getAttribute('aria-disabled')], [0, 'true']);
+      await replied();
+      same('あとから押した分の答えで、出かける', await until(() => gone, 1), 1);
+      await quits.context().close();
+
       const far = await open(browser, '/account', { api: { session: null } });
       await button(far, '断られた').waitFor();
       await far.waitForTimeout(300);
@@ -470,6 +580,18 @@ export function firstChecks({ FRAME, open, same, until, still, link, menu, sheet
         draft.off('request', count);
       }
       await draft.context().close();
+      // 総合メニューから：尋ねる窓は、メニューの上に出て、焦点を持ったまま。続けるなら、メニューの、押したボタンへ戻る。
+      const above = await open(browser, '/account');
+      await above.getByLabel('メモ').fill('あ');
+      await menu(above).click();
+      await sheet(above).getByRole('button', { name: 'ログイン' }).click();
+      await inside(dialog(above, ASK));
+      await above.waitForTimeout(400);
+      same('書きかけがあって、総合メニューから：尋ねる窓が、焦点を持ったまま', await dialog(above, ASK).evaluate((el) => el.contains(document.activeElement)), true);
+      await dialog(above, ASK).getByRole('button', { name: '入力を続ける' }).click();
+      await dialog(above, ASK).waitFor({ state: 'detached' });
+      same('続けるなら、メニューの、押したボタンへ。書いた物も、残る', [await until(() => focusedName(above), 'ログイン'), await sheet(above).count(), await above.getByLabel('メモ').inputValue()], ['ログイン', 1, 'あ']);
+      await above.context().close();
 
       // 出かけている途中で、ブラウザの「中止」を押した。Chromium は、移っている途中のページを、外から読めないので、中で書き留める。
       const stays = await open(browser, '/account');

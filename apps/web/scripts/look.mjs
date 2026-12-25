@@ -862,6 +862,12 @@ const CHECKS = {
     same('候補でない所を押すと閉じて、その所の操作はしない', [await other.textContent(), await other.getAttribute('data-got')], ['候補でないボタン 0', null]);
     await other.click();
     same('閉じたあとは、ふつうに押せる', await other.textContent(), '候補でないボタン 1');
+    const outside = list.getByRole('button', { name: '一覧の外から開く' });
+    await outside.dblclick();
+    await page.waitForTimeout(600);
+    same('候補でないボタンを続けて2度押して開いても、開いたまま', await detail.count(), 1);
+    await outside.click({ force: true });
+    same('間をおいてなら、同じ所を押すと、閉じる', await until(() => detail.count(), 0), 0);
     // ブラウザが、自分で動かす物（チェック・リンク）も、動かさない。
     await page.evaluate(() => {
       const box = Object.assign(document.createElement('input'), { type: 'checkbox', id: 'behind' });
@@ -898,6 +904,7 @@ const CHECKS = {
     same('中の字を選び取って、外で放しても、閉じない', await detail.count(), 1);
     // 中身の短い画面にする。
     await page.evaluate(() => [...document.querySelector('#root').children].forEach((el) => el.style.setProperty('display', 'none')));
+    await page.waitForTimeout(600); // 字を選んで放した所を、すぐ押すと、続けて2度押したとみる
     await page.mouse.click(100, 700);
     same('画面の中身が短くても、その下を押すと閉じる', await until(() => detail.count(), 0), 0);
     await page.evaluate(() => [...document.querySelector('#root').children].forEach((el) => el.style.removeProperty('display')));

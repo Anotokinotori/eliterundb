@@ -1,14 +1,14 @@
 // サイトの今を、枠と画面から読む口（DK-0140）。
 import type { PageKey } from '@eliterundb/domain';
-import { createContext, useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Firsts } from './firsts.ts';
 import { tellLogin } from './gate.ts';
 import type { SiteStatus, Status } from './status.ts';
 
 export type AppParts = {
   status: SiteStatus;
-  /** ログインを始める。返すもの：Discord へ移り始めたか。 */
-  signIn: () => Promise<boolean>;
+  /** ログインを始める。wanted：答えを待つあいだに、やめていないか。返すもの：Discord へ移り始めたか。 */
+  signIn: (wanted: () => boolean) => Promise<boolean>;
   /** その画面が、もう作られているか。 */
   made: (page: PageKey) => boolean;
   firsts: Firsts;
@@ -58,13 +58,31 @@ export function useFirstArrival(page: PageKey | undefined) {
   }, [firsts, page]);
 }
 
-/** 出かけ始めて、これだけたってもまだ居るなら、また押せるようにする。 */
+/** 住所の画面が替わったことを、伝える（枠だけが呼ぶ）。 */
+export function useFirstMove(page: PageKey | null) {
+  const { firsts } = useParts();
+  useLayoutEffect(() => firsts.moved(page), [firsts, page]);
+}
+
+/** 押してから、これだけたってもまだ居るなら、また押せるようにする。 */
 const STILL_HERE = 6_000;
 
-/** ログインを始める。leaving：Discord へ移っている途中（戻ってくるまで、続けて押させない）。 */
-export function useSignIn() {
+/**
+ * ログインを始める。leaving：Discord へ移っている途中（戻ってくるまで、続けて押させない）。
+ * place：押した所が出ているあいだは、替わらない値。答えを待つあいだに、これが替わるか、押した所ごと外れたら（閉じた・画面を移った）、やめたとみて、出かけない。
+ */
+export function useSignIn(place: unknown) {
   const parts = useParts();
   const [leaving, setLeaving] = useState(false);
+  /** いちばん後に押した回。 */
+  const turn = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      turn.current += 1;
+      setLeaving(false);
+    },
+    [place],
+  );
   useEffect(() => {
     if (!leaving) return;
     const back = () => setLeaving(false);
@@ -80,8 +98,10 @@ export function useSignIn() {
   return {
     leaving,
     start: async () => {
+      const mine = (turn.current += 1);
+      const wanted = () => turn.current === mine;
       setLeaving(true);
-      if (!(await parts.signIn())) setLeaving(false);
+      if (!(await parts.signIn(wanted)) && wanted()) setLeaving(false);
     },
   };
 }

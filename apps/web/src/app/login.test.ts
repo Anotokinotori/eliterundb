@@ -58,10 +58,11 @@ describe('ログインから戻った住所', () => {
 });
 
 describe('ログインを始める', () => {
-  const start = async (answer: () => Response, memory: TabMemory = memoryOf().memory) => {
+  const start = async (answer: () => Response, memory: TabMemory = memoryOf().memory, { goes = true, wanted = (): boolean => true } = {}) => {
     const left: string[] = [];
     const client = createApiClient({ baseUrl: 'https://site.test', fetch: async () => answer() });
-    return { began: await signIn({ client, memory, here: `${RECORD}#k=secret`, leave: (url) => left.push(url) > 0 }), left };
+    const leave = (url: string) => (left.push(url), goes);
+    return { began: await signIn({ client, memory, here: `${RECORD}#k=secret`, leave, wanted }), left };
   };
   const say = (status: number, body: unknown) => () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -74,13 +75,27 @@ describe('ログインを始める', () => {
   test('履歴の1件の鍵も、覚える', async () => {
     const { map, memory } = memoryOf();
     const client = createApiClient({ baseUrl: 'https://site.test', fetch: async () => say(200, { url: 'https://discord.com/x', keyed: false })() });
-    await signIn({ client, memory, here: '/bag?x=1', at: 'k1', leave: () => true });
+    await signIn({ client, memory, here: '/bag?x=1', at: 'k1', leave: () => true, wanted: () => true });
     expect(map.get('erd:return')).toBe('/bag?x=1 k1');
   });
 
   test('覚えられなくても、出かける', async () => {
     const full: TabMemory = { getItem: () => null, setItem: () => { throw new Error('いっぱい'); }, removeItem: () => {} };
     for (const memory of [null, full]) expect((await start(say(200, { url: 'https://discord.com/x', keyed: false }), memory)).began).toBe('leaving');
+  });
+
+  test('書きかけを消してよいかを尋ねているあいだは、まだ出かけていない', async () => {
+    expect((await start(say(200, { url: 'https://discord.com/x', keyed: false }), null, { goes: false })).began).toBe('asking');
+  });
+
+  test('答えを待つあいだにやめたら、出かけず、覚えず、うまくいかなかったことも言わない', async () => {
+    for (const answer of [say(200, { url: 'https://discord.com/x', keyed: false }), say(503, { error: 'feature-stopped' }), say(429, {}), say(500, { error: 'failed' })]) {
+      const { map, memory } = memoryOf();
+      let wanted = true;
+      const quits = () => ((wanted = false), answer()); // 尋ねたあと、答えの前に
+      expect(await start(quits, memory, { wanted: () => wanted })).toEqual({ began: 'dropped', left: [] });
+      expect(map.size).toBe(0);
+    }
   });
 
   test.each([

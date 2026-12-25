@@ -69,12 +69,14 @@ type FixedLinkProps = {
 };
 
 /** 画面の右下に固定する、行き先のボタン。1つの画面に1つ。画面の、どこに書いてもよい。 */
-export function FixedLink({ badge, children, ...link }: FixedLinkProps) {
+export function FixedLink({ badge, children, 'aria-label': label, ...link }: FixedLinkProps) {
   const at = useContext(DockSlot);
+  const { fresh } = useFirsts();
   if (!at) return null;
   const { page } = readAddress(link.to);
+  const named = label !== undefined && { 'aria-label': `${label}${page && fresh.has(page) ? WORDS.unopened : ''}` };
   return createPortal(
-    <Link {...link} data-calls="" className={styles.fixed}>
+    <Link {...link} {...named} data-calls="" className={styles.fixed}>
       <span aria-hidden="true" className={styles.badge}>
         {badge}
       </span>
