@@ -385,7 +385,7 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
       same('ほかのタブが印を足すと、読み直す。離れたあとは、読みに行かない', [again, await reads()], [true, 0]);
       await later.context().close();
 
-      const none = await open(browser, '/', { before: async (p, context) => { await watch(p, context); await p.addInitScript(() => Object.defineProperty(globalThis, 'indexedDB', { value: undefined, configurable: true })); } });
+      const none = await open(browser, '/', { before: async (p, context) => { await watch(p, context); await p.addInitScript(() => { for (const name of ['indexedDB', 'webkitIndexedDB']) Object.defineProperty(globalThis, name, { value: undefined, configurable: true }); }); } });
       same('保存の仕組みが無いブラウザでも、文が出る', await until(() => words(none), [MINE]), [MINE]);
       await none.context().close();
     },
