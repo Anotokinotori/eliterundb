@@ -2,7 +2,7 @@ import { type RecordContent, recordContentSchema } from '@eliterundb/domain';
 import { env } from 'cloudflare:test';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cancelWithdrawal, requestWithdrawal, WITHDRAW_WAIT_MS } from '../account/withdrawal.ts';
-import { invite, refuse } from '../admin/admission.ts';
+import { invite, refuse, revoke } from '../admin/admission.ts';
 import { QUIET_WATCH } from '../catalog/fake-source.ts';
 import { arrive } from '../login/accounts.ts';
 import type { Account } from '../login/session.ts';
@@ -28,7 +28,7 @@ const HOUR = 60 * 60 * 1000;
 const OPEN = { DB: env.DB, USER: env.USER, CUTS: env.CUTS, BACKUPS: env.BACKUPS, ...QUIET_WATCH };
 const HALTED = { ...OPEN, HALT: 'site' };
 const [THEN, LATER, READY, BACK] = [NOW + HOUR, NOW + 2 * HOUR, NOW + 5 * HOUR, NOW + 6 * HOUR];
-const SEAT = '300000000000000001';
+const [SEAT, OTHER] = ['300000000000000001', '300000000000000002'];
 /** 取り込む記録の、広い形：古い決まり・走った日なし・YouTube でない動画・編成なし。 */
 const WIDE: RecordContent = recordContentSchema.parse({ ...bareLike().content, rules: { kind: 'legacy', label: 'NMG' }, gameVersion: null, date: null, video: { kind: 'link', url: 'https://clips.twitch.tv/one' } });
 
@@ -74,12 +74,17 @@ async function backAfter(way: Way, work: () => Promise<unknown>): Promise<Applie
   if (applied === null || 'refused' in applied) throw new Error(`not applied: ${JSON.stringify(applied)}`);
   return applied;
 }
-async function placed(content: RecordContent = bareLike().content, now = NOW) {
-  const done = await placeRecord(db, BY, { discordId: SEAT, name: nameLike('Aki'), content }, now);
+async function placed(content: RecordContent = bareLike().content, now = NOW, discordId = SEAT) {
+  const done = await placeRecord(db, BY, { discordId, name: nameLike('Aki'), content }, now);
   if (!('placed' in done)) throw new Error(done.refused);
   return done.placed;
 }
-const comes = (keyed: boolean, now: number) => arrive(db, 'approval', { discordId: SEAT, name: 'someone' }, { keyed, halted: false }, now);
+const comes = (keyed: boolean, now: number, discordId = SEAT) => arrive(db, 'approval', { discordId, name: 'someone' }, { keyed, halted: false }, now);
+/** 席を、もう1つ作る（別の人の、別の記録）。 */
+async function besides() {
+  await invite(db, BY, OTHER, NOW);
+  return placed(bareLike({ video: 'video000002' }).content, NOW, OTHER);
+}
 const seats = async () => (await listSeats(db, BY)).seats.map((seat) => [seat.accountId, seat.discordId, seat.records, seat.requests]);
 const invited = async () => (await db.prepare(`SELECT discord_id FROM invitations`).all()).results.length;
 
@@ -102,14 +107,33 @@ describe.each(WAYS)('戻し方：%s', (way) => {
     expect(await shownRecord(db, one.id)).not.toBeNull();
   });
 
-  test('席だった時点へ、本人が、ログインして、断られたあとから：戻す前の写しがあれば、席に戻さない。無ければ、席のまま', async () => {
-    const one = await placed();
+  test('席だった時点へ、2人が、ログインして、断られたあとから：戻す前の写しがあれば、どちらも、席に戻さない。無ければ、席のまま', async () => {
+    const both = [[SEAT, await placed()], [OTHER, await besides()]] as const;
     await backAfter(way, async () => {
-      await comes(true, LATER);
-      expect(await refuse(db, BY, one.accountId, LATER)).toBe(true);
+      for (const [discordId, { accountId }] of both) {
+        await comes(true, LATER, discordId);
+        expect(await refuse(db, BY, accountId, LATER)).toBe(true);
+      }
     });
-    expect(await seats()).toStrictEqual(knows(way) ? [] : [[one.accountId, SEAT, 1, 0]]);
-    expect(await comes(false, BACK + 1)).toStrictEqual(knows(way) ? { accountId: one.accountId } : 'key-needed');
+    expect(new Set(await seats())).toStrictEqual(new Set(knows(way) ? [] : both.map(([discordId, { accountId }]) => [accountId, discordId, 1, 0])));
+    for (const [discordId, { accountId }] of both) expect(await comes(false, BACK + 1, discordId)).toStrictEqual(knows(way) ? { accountId } : 'key-needed');
+  });
+
+  test('席だった時点へ、2人が、入ったあとに、許可を取り消されてから：写しが無くても、どちらも、席に戻さない。鍵を出しても、許可は、付かない', async () => {
+    const both = [[SEAT, await placed()], [OTHER, await besides()]] as const;
+    const enters = (discordId: string, now: number) => arrive(db, 'token', { discordId, name: 'someone' }, { keyed: true, halted: false }, now);
+    await backAfter(way, async () => {
+      for (const [discordId, { accountId }] of both) {
+        await enters(discordId, LATER);
+        expect(await revoke(OPEN, db, BY, accountId, LATER + 1)).toBe(true);
+      }
+    });
+    expect(await seats()).toStrictEqual([]);
+    for (const [discordId, { accountId, id }] of both) {
+      expect(await enters(discordId, BACK + 1)).toStrictEqual({ accountId });
+      expect(await shownRecord(db, id)).not.toBeNull();
+    }
+    expect((await db.prepare(`SELECT admitted_at FROM accounts`).all()).results).toStrictEqual([{ admitted_at: null }, { admitted_at: null }]);
   });
 
   test('席だった時点へ、本人が、ログインして、退会を選んだあとから：写しが無くても、席に戻さない。取り消したあとも、鍵なしで入れる', async () => {

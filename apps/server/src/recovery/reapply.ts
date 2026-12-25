@@ -17,7 +17,7 @@
 //   いる人（compare.ts の `peopleOf`）を、同じ番号で、足し直す：入室の許可は、付けない。入室していた人・申請していた人には、
 //   申請を1つ置く（管理者が、もう1度、通す）。足し直すのは、いちばん先：その人たちにも、上の記録が、当たる（DK-0092）。
 // - 席（記録を置くために管理者が作った、本人が、まだログインしていない行。DK-0150）は、席のまま足し直す。写しで、もうログインした人が、戻した先で
-//   席のままなら、席でなくする。退会の予約を置いたことの記録（`withdraw`・`stay`）がある人も、同じ（写しが無くても）。どちらも無ければ、席のまま：本人は、
+//   席のままなら、席でなくする。入室を取り消した・退会の予約を置いたことの記録（`revoke`・`withdraw`・`stay`）がある人も、同じ（写しが無くても）。どちらも無ければ、席のまま：本人は、
 //   もう1度、はじめてのログインから。
 // - 公開する記録（DK-0134）：種類ごとの当て直し方と、足し直すもの（走者の名前・申請・公開に使ったルートの番号）は、records.ts。
 //   戻っているときは、戻した先にある申請を、いつも、全部消す（戻す前の写しが無ければ、空のまま）。戻っていなければ、申請には、触らない。
@@ -113,8 +113,9 @@ export function reapplySteps(
     const people = JSON.stringify(before.people.map((one) => (one.admitted && revoked.has(one.id) ? { ...one, name: null } : one)));
     steps.push(...plain([db.prepare(RETURN_ACCOUNTS).bind(people)], 'people'), ...leaving(), ...plain([db.prepare(RETURN_APPLICATIONS).bind(people), ...returningRunners(db, before.records)]));
   }
-  // 退会の予約は、ログインした本人しか置けない。予約を取り消したあとも、席には戻さない。
-  steps.push(...plain([db.prepare(SETTLE).bind(JSON.stringify(cuts.filter((cut) => cut.kind === 'withdraw' || cut.kind === 'stay').map((cut) => cut.id)))]));
+  // 入室の許可も、退会の予約も、ログインした人にしか無い。取り消したあとも、席には戻さない（席に戻すと、入口の鍵で、また入室が付くことがある）。
+  const came: readonly CutKind[] = ['revoke', 'withdraw', 'stay'];
+  steps.push(...plain([db.prepare(SETTLE).bind(JSON.stringify(cuts.filter((cut) => came.includes(cut.kind)).map((cut) => cut.id)))]));
   for (const kind of CUT_KINDS) steps.push(...plain([STEPS[kind]?.(db, of(kind), now)].filter((statement) => statement !== undefined), kind));
   steps.push(...plain([db.prepare(POSTPONE).bind(now + WITHDRAW_WAIT_MS), db.prepare(POSTPONE_DROPPED).bind(now + DROP_WAIT_MS)]));
   if (back !== null) {

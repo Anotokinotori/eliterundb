@@ -3,7 +3,7 @@ import { env } from 'cloudflare:test';
 import { isDeepStrictEqual } from 'node:util';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { cancelWithdrawal, requestWithdrawal, WITHDRAW_WAIT_MS } from '../account/withdrawal.ts';
-import { grant, invite } from '../admin/admission.ts';
+import { grant, invite, refuse, revoke } from '../admin/admission.ts';
 import { QUIET_WATCH } from '../catalog/fake-source.ts';
 import { arrive } from '../login/accounts.ts';
 import type { Insider } from '../login/admit.ts';
@@ -31,7 +31,8 @@ import { prepareRollback, restoreBackup, takeNow } from './restore.ts';
 // 公開する記録の操作を、でたらめに並べる（種を決めて、回す。DK-0134）。はじめからいる3人と、あとから来る人（下）が、名前を決める・申請する・出し直す・取り消す・直す申請を出す・
 // 足す・狭める・取り下げる・戻す（同じ瞬間に、続けて押すことも）・退会の予約を置く・取り消す。管理者が、承認する・断る・申請と記録の中身を直す・
 // 隠す・見せる（続けて押すことも）・消す・1人の記録をまとめて隠す・走者の名前を直す・1日1投稿を切り替える・
-// 記録を代わりに置く（まだアカウントの無い Discord の番号にも。DK-0151）・席を消す。その番号の人が、はじめてログインする（関所の形と、鍵を出すかは、でたらめ）。
+// 記録を代わりに置く（まだアカウントの無い Discord の番号にも。DK-0151）・席を消す・来た人の申請を断る・入室の許可を取り消す。その番号の人が、
+// はじめてログインする（関所の形と、鍵を出すかは、でたらめ）。
 // 時刻で動く処理が動き、共有のデータを、前の時点に戻す（支度をして巻き戻す・手で取った写しから戻す・古い写ししか無い・写しが無い）。
 //
 // 操作のたびに、別に持った模型（だれの・どの記録が・どの中身で、見えてよいか）と、だれにでも返す読み方の答えの全部を、比べる：
@@ -46,7 +47,7 @@ import { prepareRollback, restoreBackup, takeNow } from './restore.ts';
 // ⑥ 席の一覧は、模型と同じ（人・記録の数・待っている申請の数）。どの番号の人も、鍵を出さずに来て入れるのは、本人が、前にログインしたことのある番号だけ。
 // 古い写しから足し直したときだけは、①②を「模型の中にあるものだけ」で見て、足し直されたとおりに、模型を合わせる。
 
-const RUNS = 12;
+const RUNS = 16;
 const STEPS = 50;
 const PEOPLE = 3;
 const SEATS = 2;
@@ -66,6 +67,8 @@ type Person = {
   readonly came: boolean;
   /** 本人が、退会の予約を置いたことがある（取り消しても、前の時点に戻しても、変わらない）。 */
   readonly left: boolean;
+  /** 管理者が、入室の許可を取り消したことがある（前の時点に戻しても、変わらない）。 */
+  readonly revoked: boolean;
   readonly name: string | null;
   readonly runner: string | null;
   readonly leaves: number | null;
@@ -98,7 +101,9 @@ type Declined = Waiting & { readonly at: number };
 type Model = { limit: boolean; readonly people: Person[]; readonly records: Map<string, Kept>; readonly waiting: Map<string, Waiting>; readonly declined: Map<string, Declined> };
 const copied = ({ limit, people, records, waiting, declined }: Model): Model => ({ limit, people: [...people], records: new Map(records), waiting: new Map(waiting), declined: new Map(declined) });
 
-const nobody = (account: string, discord: string, seat: boolean): Person => ({ account, discord, seat, came: !seat, left: false, name: null, runner: null, leaves: null, gone: false, renames: 0, renamedAt: 0, behind: false, sentOn: null });
+const nobody = (account: string, discord: string, seat: boolean): Person => ({ account, discord, seat, came: !seat, left: false, revoked: false, name: null, runner: null, leaves: null, gone: false, renames: 0, renamedAt: 0, behind: false, sentOn: null });
+/** 本人が来たことが、切ったものの記録から分かる（戻す前の写しが無くても、席に戻らない）。 */
+const traced = ({ left, revoked }: Person): boolean => left || revoked;
 /** 2つめの取引（見たあとの、書く取引）の前に、`work` が入る、共有のデータ。 */
 function beforeWriting(db: SharedDb, work: () => Promise<unknown>): SharedDb {
   let turns = 0;
@@ -175,6 +180,11 @@ async function run(seed: number): Promise<Record<string, number>> {
   /** 本人が、操作できる。`own` は、退会の予約をしていても。 */
   const own = (owner: number): boolean => present(owner) && !seated(owner);
   const active = (owner: number): boolean => open(owner) && !seated(owner);
+  /** そのうちの、入室の許可がある人。 */
+  const admittedOnes = async (owners: readonly number[]): Promise<readonly number[]> => {
+    const ids = new Set((await db.prepare(`SELECT id FROM accounts WHERE admitted_at IS NOT NULL`).all<{ id: string }>()).results.map(({ id }) => id));
+    return owners.filter((owner) => ids.has(model.people[owner]?.account ?? ''));
+  };
   const setPerson = (owner: number, change: Partial<Person>) => void (model.people[owner] = { ...(model.people[owner] as Person), ...change });
   const setRecord = (id: string, change: Partial<Kept>) => void model.records.set(id, { ...(model.records.get(id) as Kept), ...change });
   const leave = async (owner: number) => {
@@ -337,6 +347,8 @@ async function run(seed: number): Promise<Record<string, number>> {
     );
     expect(sorted(new Map(seats.map((one) => [one.accountId, [one.discordId, one.runner?.name.ja ?? null, one.records, one.requests]])))).toStrictEqual(sorted(new Map(wanted)));
     if (seats.length > 0) count('with a seat');
+    // 入室の許可を取り消した人は、前の時点に戻しても、許可の無いまま。
+    expect(await admittedOnes([...model.people.keys()].filter((owner) => model.people[owner]?.revoked === true))).toStrictEqual([]);
     for (const discordId of new Set([...numbers, ...model.people.map((one) => one.discord)])) {
       const answer = await arrive(db, 'approval', { discordId, name: 'x' }, { keyed: false, halted: false }, now);
       const owner = model.people.findIndex((one, i) => one.discord === discordId && present(i));
@@ -404,8 +416,8 @@ async function run(seed: number): Promise<Record<string, number>> {
         continue;
       }
       if (old === undefined) count(person.seat ? 'a seat returns' : 'a person returns');
-      else if (old.seat) count(person.seat ? 'a seat stays' : person.left ? `left, then back to a seat ${how}` : `came, then back to a seat ${how}`);
-      const named = how === 'ready' || old === undefined ? person : { ...person, seat: old.seat && !person.left, name: old.name, runner: old.runner, sentOn: old.sentOn, behind: old.runner !== null && (person.renames > old.renames || old.behind) };
+      else if (old.seat) count(person.seat ? 'a seat stays' : `${person.left ? 'left' : person.revoked ? 'revoked' : 'came'}, then back to a seat ${how}`);
+      const named = how === 'ready' || old === undefined ? person : { ...person, seat: old.seat && !traced(person), name: old.name, runner: old.runner, sentOn: old.sentOn, behind: old.runner !== null && (person.renames > old.renames || old.behind) };
       next.people.push({ ...named, leaves: person.leaves === null ? null : Math.max(person.leaves, now + WITHDRAW_WAIT_MS) });
     }
     const gone = (owner: number): boolean => next.people[owner]?.gone === true;
@@ -458,7 +470,7 @@ async function run(seed: number): Promise<Record<string, number>> {
         continue;
       }
       const seat = seats.has(person.account);
-      if (person.seat || person.left) expect(seat).toBe(person.seat);
+      if (person.seat || traced(person)) expect(seat).toBe(person.seat);
       const behind = runner !== undefined && (runner.renamed_at ?? 0) < person.renamedAt;
       if (runner !== undefined && replaced.has(runner.ja)) expect(behind).toBe(true);
       next.people.push({ ...person, seat, name: runner?.ja ?? null, runner: runner?.id ?? null, sentOn: runner?.sent_on ?? null, behind, leaves: person.leaves === null ? null : Math.max(person.leaves, now + WITHDRAW_WAIT_MS) });
@@ -642,6 +654,19 @@ async function run(seed: number): Promise<Record<string, number>> {
       if (mode === 'approval' && random() < 0.7) expect(await grant(OPEN, db, BY, accountId, now)).toBe(true);
       insiders.set(accountId, (await readSession(db, await startSession(db, accountId, EPOCH, now), EPOCH, now)) as Insider);
       if (random() < 0.25) await leave(ownerOf(accountId));
+    },
+    // 記録を置いた番号の、来た人の、入室の許可を取り消す。許可のある人がいなければ、申請を断る。
+    'turn away': async () => {
+      const came = [...model.people.keys()].filter((one) => own(one) && numbers.includes(model.people[one]?.discord ?? ''));
+      const admitted = pick(await admittedOnes(came));
+      if (admitted === undefined) {
+        const { account } = model.people[pick(came) ?? -1] ?? {};
+        if (account !== undefined && (await refuse(db, BY, account, now))) count('an application is refused');
+        return;
+      }
+      expect(await revoke(OPEN, db, BY, model.people[admitted]?.account ?? '', now)).toBe(true);
+      count('an admission is taken back');
+      setPerson(admitted, { revoked: true });
     },
     // 席を消す。先に、記録と申請を片づけることも。すぐに、同じ番号へ、また置くことも。
     'erase a seat': async () => {
@@ -945,18 +970,19 @@ async function run(seed: number): Promise<Record<string, number>> {
       now += 1 + below(HOUR);
       await goBack(true);
     },
-    // 席を作り、そのあとに、本人が来る・席を消す・ほかの席を作ってから、少し前へ戻す。
+    // 席を作り、そのあとに、本人が来る（断られる・許可を取り消されることも）・席を消す・ほかの席を作ってから、少し前へ戻す。
     'change seats and go back': async () => {
       if (![...model.people.keys()].some(seated)) await place(pick(numbers) ?? '');
       await operations[random() < 0.3 ? 'take a copy' : 'tick']?.();
       now += 1 + below(HOUR);
       await operations[random() < 0.7 ? 'arrive' : 'erase a seat']?.();
+      if (random() < 0.6) await operations['turn away']?.();
       if (random() < 0.7) for (const discordId of numbers) if (!model.people.some((one, i) => one.discord === discordId && present(i))) await place(discordId);
       now += 1 + below(HOUR);
       await goBack(true);
     },
   };
-  const often: Readonly<Record<string, number>> = { place: 9, 'place again': 2, arrive: 8, 'erase a seat': 5, 'change seats and go back': 6, name: 2, 'rename by the admin': 3, 'hide all by the admin': 1, 'switch the daily limit': 2, 'correct and go back': 3, 'send in turn': 2, send: 6, resend: 2, cancel: 2, approve: 10, 'approve what is not waiting': 1, 'approve what is cancelled': 1, decline: 2, amend: 2, 'fix by the admin': 3, fix: 6, add: 3, narrow: 4, drop: 5, return: 3, 'drop and return': 3, hide: 3, show: 4, 'hide and show': 2, 'erase by the admin': 1, leave: 6, stay: 10, tick: 4, 'much later': 2, 'take a copy': 2, 'go back': 6 };
+  const often: Readonly<Record<string, number>> = { place: 9, 'place again': 2, arrive: 8, 'erase a seat': 5, 'turn away': 2, 'change seats and go back': 9, name: 2, 'rename by the admin': 3, 'hide all by the admin': 1, 'switch the daily limit': 2, 'correct and go back': 3, 'send in turn': 3, send: 6, resend: 2, cancel: 2, approve: 10, 'approve what is not waiting': 1, 'approve what is cancelled': 1, decline: 2, amend: 2, 'fix by the admin': 3, fix: 6, add: 3, narrow: 4, drop: 5, return: 3, 'drop and return': 3, hide: 3, show: 4, 'hide and show': 2, 'erase by the admin': 1, leave: 6, stay: 10, tick: 4, 'much later': 2, 'take a copy': 2, 'go back': 6 };
   const bag = Object.entries(often).flatMap(([what, times]) => Array.from({ length: times }, () => what));
 
   try {
@@ -998,7 +1024,7 @@ test(
     for (const how of ['ready', 'copy', 'old', 'none']) expect(total[`back ${how}`] ?? 0, how).toBeGreaterThan(0);
     // 1人に隠した記録が2件以上ある・隠した記録のある人が2人以上いる・席がある・席の人が来た、の、どれも、出ている。
     const seats = ['with a seat', 'a new seat', 'a seat again', 'place twice', 'place legacy', 'place dateless', 'place link', 'place teamless', 'place withdrawing', 'place no-name', 'come without a seat', 'come to a seat approval', 'come to a seat token', 'come to a seat open'];
-    const seatsBack = ['a seat is erased', 'erase a seat in-use', 'a seat stays', 'a seat returns', 'a person is lost', 'came, then back to a seat ready', 'came, then back to a seat none', 'left, then back to a seat none'];
+    const seatsBack = ['a seat is erased', 'erase a seat in-use', 'a seat stays', 'a seat returns', 'a person is lost', 'came, then back to a seat ready', 'came, then back to a seat none', 'left, then back to a seat none', 'an application is refused', 'an admission is taken back', 'revoked, then back to a seat none'];
     for (const what of ['one with two hidden records', 'two people with hidden records', ...seats, ...seatsBack, 'leave while seen', 'stay and be seen', 'rename by the admin', 'hide all by the admin', 'send today', 'send after another today', 'hide what shows the old name']) expect(total[what] ?? 0, what).toBeGreaterThan(0);
   },
   120_000,
