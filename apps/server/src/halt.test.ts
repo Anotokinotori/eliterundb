@@ -1,7 +1,8 @@
 import { API_FEATURES, type ApiFeature } from '@eliterundb/api-contract';
 import { describe, expect, test } from 'vitest';
 import type { Bindings } from './api.ts';
-import { type Halt, HALT_WORDS, haltedAs, haltOf, haltsAny, type Open, readHalt } from './halt.ts';
+import { stopsBy, unsureBy } from './fake-stops.ts';
+import { type Halt, HALT_WORDS, haltedAs, haltedBySecret, type Halting, haltsAny, haltSecretOf, mergeStops, type Open, readHalt, servesFrom, siteHalting, type Stops } from './halt.ts';
 
 // 止める切り替え（DK-0065）。期待は、決めた書き方から、ここで別に書き起こす（本体の式を写さない）。
 
@@ -308,25 +309,25 @@ describe('切り替えの値を読む（readHalt）', () => {
   });
 });
 
-describe('Worker に渡された値から読む（haltOf）', () => {
+describe('Worker に渡された値から読む（haltSecretOf）', () => {
   test('値の入れ物が無い・切り替えが無ければ、何も止めない', () => {
-    expect(haltOf(undefined)).toStrictEqual(NONE);
-    expect(haltOf({})).toStrictEqual(NONE);
-    expect(haltOf({ HALT: undefined })).toStrictEqual(NONE);
+    expect(haltSecretOf(undefined)).toStrictEqual(NONE);
+    expect(haltSecretOf({})).toStrictEqual(NONE);
+    expect(haltSecretOf({ HALT: undefined })).toStrictEqual(NONE);
     // ほかの値（載せた版の番号など）は、見ない。
     const env: Bindings = { COMMIT: 'all' };
-    expect(haltOf(env)).toStrictEqual(NONE);
+    expect(haltSecretOf(env)).toStrictEqual(NONE);
   });
 
   test('切り替えがあれば、その値を読む', () => {
-    expect(haltOf({ HALT: 'all' })).toStrictEqual(ALL);
-    expect(haltOf({ HALT: 'site' })).toStrictEqual(SITE);
-    expect(haltOf({ HALT: 'health' })).toStrictEqual(HEALTH);
-    expect(haltOf({ HALT: 'off' })).toStrictEqual(NONE);
-    expect(haltOf({ HALT: '' })).toStrictEqual(NONE);
-    expect(haltOf({ HALT: 'nope' })).toStrictEqual(UNREADABLE);
-    expect(haltOf({ HALT: null })).toStrictEqual(UNREADABLE);
-    expect(haltOf({ HALT: 1 })).toStrictEqual(UNREADABLE);
+    expect(haltSecretOf({ HALT: 'all' })).toStrictEqual(ALL);
+    expect(haltSecretOf({ HALT: 'site' })).toStrictEqual(SITE);
+    expect(haltSecretOf({ HALT: 'health' })).toStrictEqual(HEALTH);
+    expect(haltSecretOf({ HALT: 'off' })).toStrictEqual(NONE);
+    expect(haltSecretOf({ HALT: '' })).toStrictEqual(NONE);
+    expect(haltSecretOf({ HALT: 'nope' })).toStrictEqual(UNREADABLE);
+    expect(haltSecretOf({ HALT: null })).toStrictEqual(UNREADABLE);
+    expect(haltSecretOf({ HALT: 1 })).toStrictEqual(UNREADABLE);
   });
 });
 
@@ -362,7 +363,7 @@ describe('この道を止めるか（haltedAs）', () => {
       OPENS.forEach((open, i) => {
         const declared = open === undefined ? { feature } : { feature, open };
         seen.add(verdicts[i] ?? null);
-        expect(haltedAs(halt, declared), `${name} / open=${String(open)} / ${feature}`).toBe(verdicts[i]);
+        expect(haltedAs(mergeStops(halt, []), declared), `${name} / open=${String(open)} / ${feature}`).toBe(verdicts[i]);
       });
     }
     // 表は、3つの答えの全部を含む（片方に偏っていない）。
@@ -394,21 +395,21 @@ describe('この道を止めるか（haltedAs）', () => {
       ['later と、ほかの機能 / あとでよい道', { ...L, features: [OTHER] }, { later: true }, R],
       ['読めない値 / あとでよい道', UNREADABLE, { later: true }, M],
     ];
-    for (const [name, halt, said, expected] of rows) expect(haltedAs(halt, { feature: 'health', ...said }), name).toBe(expected);
+    for (const [name, halt, said, expected] of rows) expect(haltedAs(mergeStops(halt, []), { feature: 'health', ...said }), name).toBe(expected);
   });
 
   test('later が入っていないあいだ、あとでよい道は、ふつうの道と同じ（上の表の、全部の行）', () => {
-    for (const [name, halt, feature, verdicts] of TABLE) expect(haltedAs(halt, { feature, later: true }), name).toBe(verdicts[0]);
+    for (const [name, halt, feature, verdicts] of TABLE) expect(haltedAs(mergeStops(halt, []), { feature, later: true }), name).toBe(verdicts[0]);
   });
 
   test('読んだ値から通しても、同じ（later）', () => {
-    expect(haltedAs(readHalt('later'), { feature: 'health', later: true })).toBe(R);
-    expect(haltedAs(readHalt('later health'), { feature: 'health', later: true })).toBe(F);
-    expect(haltedAs(readHalt('later'), { feature: 'health' })).toBeNull();
-    expect(haltedAs(readHalt('LATER, site'), { feature: 'health', later: true })).toBe(M);
-    expect(haltedAs(readHalt('later'), { feature: 'health', open: 'always' })).toBeNull();
-    expect(haltedAs(readHalt('site'), { feature: 'health', later: true })).toBe(M);
-    expect(haltedAs(readHalt('off'), { feature: 'health', later: true })).toBeNull();
+    expect(haltedAs(stopsBy('later'), { feature: 'health', later: true })).toBe(R);
+    expect(haltedAs(stopsBy('later health'), { feature: 'health', later: true })).toBe(F);
+    expect(haltedAs(stopsBy('later'), { feature: 'health' })).toBeNull();
+    expect(haltedAs(stopsBy('LATER, site'), { feature: 'health', later: true })).toBe(M);
+    expect(haltedAs(stopsBy('later'), { feature: 'health', open: 'always' })).toBeNull();
+    expect(haltedAs(stopsBy('site'), { feature: 'health', later: true })).toBe(M);
+    expect(haltedAs(stopsBy('off'), { feature: 'health', later: true })).toBeNull();
   });
 
   test('読んだ値から通しても、同じ（読む・決めるの、つなぎ目）', () => {
@@ -430,13 +431,13 @@ describe('この道を止めるか（haltedAs）', () => {
     ];
     for (const [value, open, expected] of cases) {
       const declared = open === undefined ? { feature: 'health' as const } : { feature: 'health' as const, open };
-      expect(haltedAs(readHalt(value), declared), `${String(value)} / ${String(open)}`).toBe(expected);
+      expect(haltedAs(stopsBy(value), declared), `${String(value)} / ${String(open)}`).toBe(expected);
     }
   });
 });
 
 describe('並べた名乗りの、どれかを止めるか（haltsAny）', () => {
-  test('どれか1つでも、止まるなら、true（どの位置でも）。どれも、止まらないなら・並びが空なら、false', () => {
+  test('どれか1つでも、止まるなら、halted（どの位置でも）。どれも、止まらないなら・並びが空なら、running', () => {
     const list = [{ feature: 'sync' }, { feature: 'login', open: 'maintenance' }, { feature: 'session', open: 'always' }] as const;
     const cases: readonly [halt: unknown, stops: boolean][] = [
       ['sync', true],
@@ -449,11 +450,93 @@ describe('並べた名乗りの、どれかを止めるか（haltsAny）', () =>
       ['health', false],
       [undefined, false],
     ];
-    for (const [HALT, stops] of cases) expect(haltsAny({ HALT }, list), String(HALT)).toBe(stops);
+    for (const [HALT, stops] of cases) expect(haltsAny(stopsBy(HALT), list), String(HALT)).toBe(stops ? 'halted' : 'running');
     // `site` で止まらない名乗りだけなら、止まらない。
-    expect(haltsAny({ HALT: 'site' }, list.slice(1))).toBe(false);
-    expect(haltsAny({ HALT: 'all' }, [])).toBe(false);
-    expect(haltsAny(undefined, list)).toBe(false);
+    expect(haltsAny(stopsBy('site'), list.slice(1))).toBe('running');
+    expect(haltsAny(stopsBy('all'), [])).toBe('running');
+  });
+});
+
+describe('ボタンの分を合わせる（mergeStops。DK-0159）', () => {
+  const plain = ({ all, site, later, features, readable }: Halt): Halt => ({ all, site, later, features, readable });
+
+  test('ボタンで止められる機能の名前は、その機能を止める。ほかの名前は、どれも、サイトを止める。`HALT` の分は、残る', () => {
+    const cases: readonly (readonly [secret: unknown, names: readonly string[], merged: Halt])[] = [
+      [undefined, [], NONE],
+      [undefined, ['site'], SITE],
+      [undefined, ['records'], { ...NONE, features: ['records'] }],
+      // 一覧の順に並ぶ。重なっても、1つ。
+      ['sync login', ['records', 'map', 'sync'], { ...NONE, features: API_FEATURES.filter((feature) => ['login', 'sync', 'records', 'map'].includes(feature)) }],
+      // ボタンでは止められない機能・知らない名前・空・大文字。
+      ...['health', 'session', 'login', 'admin', 'all', 'later', 'off', 'nope', '', 'RECORDS', ' records'].map((name) => [undefined, [name], SITE] as const),
+      [undefined, ['records', 'nope'], { ...SITE, features: ['records'] }],
+      ['health', ['site'], SITE_HEALTH],
+      ['health', [], HEALTH],
+      ['later', ['records'], { ...LATER, features: ['records'] }],
+      ['all', ['site'], ALL_SITE],
+      ['?', ['records'], { ...UNREADABLE, features: ['records'] }],
+    ];
+    for (const [secret, names, merged] of cases) expect(plain(mergeStops(readHalt(secret), names)), JSON.stringify([secret, names])).toStrictEqual(merged);
+  });
+
+  test('合わせても、もとの値は、変わらない', () => {
+    const secret = readHalt('later sync');
+    const before = structuredClone(secret);
+    mergeStops(secret, ['site', 'records']);
+    expect(secret).toStrictEqual(before);
+    mergeStops(readHalt(undefined), ['site', 'records']);
+    expect(readHalt(undefined)).toStrictEqual(NONE);
+  });
+});
+
+describe('読んだ結果から、答える（分からないときも）', () => {
+  /** `HALT` の値・ボタンの名前（null なら、分からない）→ サイト・同期の道・地図。 */
+  const TABLE: readonly [secret: unknown, names: readonly string[] | null, site: Halting, sync: Halting, map: boolean | null][] = [
+    [undefined, [], 'running', 'running', true],
+    [undefined, ['site'], 'halted', 'halted', true],
+    [undefined, ['nope'], 'halted', 'halted', true],
+    [undefined, ['sync'], 'running', 'halted', true],
+    [undefined, ['map'], 'running', 'running', false],
+    ['site', [], 'halted', 'halted', true],
+    ['all', [], 'halted', 'halted', false],
+    ['?', [], 'halted', 'halted', false],
+    ['later', [], 'running', 'running', true],
+    ['sync', ['map'], 'running', 'halted', false],
+    // 分からなくても、`HALT` だけで止まると分かれば、止まっている。
+    [undefined, null, 'unknown', 'unknown', null],
+    ['later', null, 'unknown', 'unknown', null],
+    ['site', null, 'halted', 'halted', null],
+    ['sync', null, 'unknown', 'halted', null],
+    ['map', null, 'unknown', 'unknown', false],
+    ['all', null, 'halted', 'halted', false],
+    ['?', null, 'halted', 'halted', false],
+  ];
+
+  test('サイト（siteHalting）・並べた道（haltsAny）・配るもの（servesFrom）', () => {
+    for (const [secret, names, site, sync, map] of TABLE) {
+      const reading = names === null ? unsureBy(secret) : stopsBy(secret, names);
+      expect([siteHalting(reading), haltsAny(reading, [{ feature: 'sync' }]), servesFrom(reading, 'map')], JSON.stringify([secret, names])).toStrictEqual([site, sync, map]);
+    }
+  });
+
+  test('並びが空なら、止まらない。分からなければ、分からない', () => {
+    expect([haltsAny(stopsBy('all'), []), haltsAny(unsureBy('all'), [])]).toStrictEqual(['running', 'unknown']);
+  });
+
+  test('`HALT` だけで止まるか（haltedBySecret）：渡された値の、`HALT` だけを見る', () => {
+    expect(haltedBySecret(undefined, { feature: 'sync' })).toBeNull();
+    expect(haltedBySecret({}, { feature: 'sync' })).toBeNull();
+    expect(haltedBySecret({ HALT: 'site' }, { feature: 'sync' })).toBe('maintenance');
+    expect(haltedBySecret({ HALT: 'site' }, { feature: 'sync', open: 'maintenance' })).toBeNull();
+    expect(haltedBySecret({ HALT: 'sync' }, { feature: 'sync' })).toBe('feature-stopped');
+    expect(haltedBySecret({ HALT: 'later' }, { feature: 'sync', later: true })).toBe('feature-resting');
+    expect(haltedBySecret({ HALT: 1 }, { feature: 'sync' })).toBe('maintenance');
+  });
+
+  test('合わせた値の型は、`HALT` だけを読んだ値では、作れない', () => {
+    // @ts-expect-error -- 印の無い値。
+    const merged: Stops = readHalt(undefined);
+    expect(haltedAs(merged, { feature: 'sync' })).toBeNull();
   });
 });
 

@@ -6,10 +6,13 @@ import { hc, type InferResponseType } from 'hono/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 import { api, type Bindings } from './api.ts';
 import { entry, entryOf, passedEntry } from './entry.ts';
+import { QUIET, stoppedDb } from './fake-stops.ts';
+import type { Halt } from './halt.ts';
 import { API_HEADERS, withApiHeaders } from './headers.ts';
 import entrypoint from './index.ts';
 import { CLEARED_COOKIE, SESSION_COOKIE, startSession } from './login/session.ts';
 import { MIGRATIONS, shared, type SharedDb } from './shared/db.ts';
+import { STOPS_WAIT_MS } from './stops.ts';
 import { NO_ROUTE, USAGE_RESULTS } from './usage.ts';
 
 // 試験の実行環境が動かしている Worker（wrangler.jsonc の main）。受け取る縛りは、wrangler.jsonc のものと、手元の秘密の
@@ -27,6 +30,12 @@ const worker = {
 
 /** 止める切り替えが、無いときの `halt`。 */
 const NO_HALT = { all: false, site: false, later: false, features: [], readable: true };
+
+/** 止めている物も、知らせも、無いときの、`/api/health` の2つの欄（DK-0159・DK-0160）。 */
+const QUIET_SITE = { stopped: { all: false, site: false, features: [] }, notices: [] };
+
+/** 共有のデータが読めない（縛りが無い）ときの、2つの欄。`stopped` は、`HALT` が全部を止めていれば、それだけで決まる。 */
+const UNKNOWN_SITE = { stopped: null, notices: null };
 
 /** Discord のアプリの番号・秘密が、無いときの `login.discord`。 */
 const NO_DISCORD = { id: 'missing', secret: 'missing' };
@@ -51,7 +60,7 @@ test('動いていることが分かる口は、決まった値を JSON で返�
   expect(res.status).toBe(200);
   expect(res.headers.get('content-type')).toMatch(/^application\/json/);
   // 載せた版の番号と、止める切り替えと、ログインの秘密を、渡していないとき。
-  expect(await res.json()).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT, login: NO_LOGIN });
+  expect(await res.json()).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT, ...QUIET_SITE, login: NO_LOGIN });
 });
 
 test('試験の実行環境が動かしている Worker（wrangler.jsonc の main）も、同じ入口に届く（手元の値で変わらない所だけを、見る）', async () => {
@@ -61,7 +70,7 @@ test('試験の実行環境が動かしている Worker（wrangler.jsonc の mai
   expectApiHeaders(res, 'health');
   const body: unknown = await res.json();
   expect(body).toMatchObject({ status: 'ok' });
-  expect(Object.keys(body as object).sort()).toStrictEqual(['commit', 'halt', 'login', 'status']);
+  expect(Object.keys(body as object).sort()).toStrictEqual(['commit', 'halt', 'login', 'notices', 'status', 'stopped']);
   const none = await running.fetch('http://localhost/api/nope');
   expect(none.status).toBe(404);
   expect(await none.json()).toStrictEqual({ error: 'not-found' });
@@ -70,12 +79,12 @@ test('試験の実行環境が動かしている Worker（wrangler.jsonc の mai
 
 test('載せた版の番号は、渡された 40桁の番号のときだけ返す', async () => {
   const sha = '0123456789abcdef0123456789abcdef01234567';
-  const ask = async (env: { COMMIT?: string }) => (await api.fetch(new Request('http://localhost/api/health'), env)).json();
-  expect(await ask({ COMMIT: sha })).toStrictEqual({ status: 'ok', commit: sha, halt: NO_HALT, login: NO_LOGIN });
+  const ask = async (env: { COMMIT?: string }) => (await api.fetch(new Request('http://localhost/api/health'), { ...QUIET, ...env })).json();
+  expect(await ask({ COMMIT: sha })).toStrictEqual({ status: 'ok', commit: sha, halt: NO_HALT, ...QUIET_SITE, login: NO_LOGIN });
   for (const bad of ['', 'main', sha.slice(1), `${sha}0`, sha.toUpperCase(), '<script>']) {
-    expect(await ask({ COMMIT: bad }), bad).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT, login: NO_LOGIN });
+    expect(await ask({ COMMIT: bad }), bad).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT, ...QUIET_SITE, login: NO_LOGIN });
   }
-  expect(await ask({})).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT, login: NO_LOGIN });
+  expect(await ask({})).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT, ...QUIET_SITE, login: NO_LOGIN });
 });
 
 test('API の下の無い道は、Worker が 404 を返す（画面の HTML を返さない）', async () => {
@@ -212,7 +221,7 @@ describe('/api/health の送り元', () => {
     for (const headers of [{ 'sec-fetch-site': 'none' }, {}, { 'sec-fetch-site': 'same-origin' }, { origin: 'http://localhost', 'sec-fetch-site': 'same-origin' }] as Record<string, string>[]) {
       const res = await worker.fetch('http://localhost/api/health', { headers });
       expect(res.status, JSON.stringify(headers)).toBe(200);
-      expect(await res.json()).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT, login: NO_LOGIN });
+      expect(await res.json()).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT, ...QUIET_SITE, login: NO_LOGIN });
     }
   });
 });
@@ -290,7 +299,7 @@ describe('止める切り替え（DK-0065）', () => {
   /** Worker の入口（index.ts）を、渡す値を決めて呼ぶ。 */
   const call = (path: string, env: Bindings, init: RequestInit = {}) => entrypoint.fetch(new Request(`http://localhost${path}`, init) as Parameters<typeof entrypoint.fetch>[0], env, createExecutionContext());
   // 切り替えの値 → /api/health の答えの halt（決めたことから、ここで書き起こす）。
-  const READ: readonly [string | undefined, unknown][] = [
+  const READ: readonly [string | undefined, Halt][] = [
     [undefined, NO_HALT],
     ['', NO_HALT],
     ['off', NO_HALT],
@@ -305,13 +314,13 @@ describe('止める切り替え（DK-0065）', () => {
   ];
   const envOf = (halt: string | undefined, rest: Bindings = {}): Bindings => (halt === undefined ? rest : { ...rest, HALT: halt });
 
-  test('/api/health は、切り替えが何でも、200 と status: ok。halt に、読んだ切り替え（値そのものは出さない）', async () => {
+  test('/api/health は、切り替えが何でも、200 と status: ok。halt に、読んだ切り替え（値そのものは出さない）。stopped にも、同じ止めが入る', async () => {
     for (const [halt, read] of READ) {
-      const res = await api.fetch(new Request('http://localhost/api/health'), envOf(halt));
+      const res = await api.fetch(new Request('http://localhost/api/health'), envOf(halt, { ...QUIET }));
       const name = JSON.stringify(halt);
       expect(res.status, name).toBe(200);
       expect(res.headers.get('content-type'), name).toMatch(/^application\/json/);
-      expect(await res.json(), name).toStrictEqual({ status: 'ok', commit: null, halt: read, login: NO_LOGIN });
+      expect(await res.json(), name).toStrictEqual({ status: 'ok', commit: null, halt: read, stopped: { all: read.all, site: read.site, features: read.features }, notices: [], login: NO_LOGIN });
     }
   });
 
@@ -394,10 +403,10 @@ describe('止める切り替え（DK-0065）', () => {
       expectApiHeaders(res, name);
     }
     // 差し替えが、空振りしていない（止めなければ、道が答える）。
-    expect(await (await call('/api/plain', {})).json()).toStrictEqual({ ran: true });
+    expect(await (await call('/api/plain', { ...QUIET })).json()).toStrictEqual({ ran: true });
   });
 
-  test('止めても答える道（open を名乗る道）は、GET /api/health・GET /api/pictures の always と、maintenance の63（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
+  test('止めても答える道（open を名乗る道）は、GET /api/health・GET /api/pictures の always と、maintenance の70（共有のデータの口・ログインの今・ログアウト・Discord でのログインを始める道と、戻りの道・管理の道の全部）だけ（足したら、ここで見える）', () => {
     const declared = api.routes.flatMap((route) => {
       const found = entryOf(route.handler);
       return found === undefined ? [] : [{ route: `${route.method} ${route.path}`, open: found.open }];
@@ -465,6 +474,11 @@ describe('止める切り替え（DK-0065）', () => {
       'GET /api/admin/runners/records maintenance',
       'POST /api/admin/runners/hide maintenance',
       'POST /api/admin/runners/name maintenance',
+      // サイトと機能を止める・戻す道と、知らせの道（DK-0159・DK-0160）も、同じ。
+      'GET /api/admin/site maintenance',
+      'POST /api/admin/site/stop maintenance',
+      'POST /api/admin/site/resume maintenance',
+      'POST /api/admin/site/notice maintenance',
       'GET /api/admin/log maintenance',
       // 共有のデータを、前の時点に戻す道（DK-0083・DK-0091・DK-0092）。支度・当て直す・写しから戻すのは、サイトを止めているあいだだけ、使える。
       'POST /api/admin/recovery/look maintenance',
@@ -563,6 +577,10 @@ describe('止める切り替え（DK-0065）', () => {
       'GET /api/admin/runners/records admin',
       'POST /api/admin/runners/hide admin',
       'POST /api/admin/runners/name admin',
+      'GET /api/admin/site admin',
+      'POST /api/admin/site/stop admin',
+      'POST /api/admin/site/resume admin',
+      'POST /api/admin/site/notice admin',
       'GET /api/admin/log admin',
       // 共有のデータを、前の時点に戻す道（DK-0083・DK-0091・DK-0092）。写しの中身は、返さない。
       'POST /api/admin/recovery/look admin',
@@ -617,7 +635,7 @@ describe('止める切り替え（DK-0065）', () => {
       expect(found.who === 'admin' || found.who === 'admin-login', name).toBe(under);
       if (under) seen++;
     }
-    expect(seen).toBe(61);
+    expect(seen).toBe(65);
   });
 
   test('ほかのサイトから移ってくる、と名乗る道（from。DK-0071）は、Discord からの戻りの道だけ（足したら、ここで見える）', () => {
@@ -639,6 +657,7 @@ describe('数える（DK-0066）', () => {
   /** 渡す値に、点をためる数える先を足す（渡す値は、そのまま使う。読むと投げる値を、読まずに済ませる）。 */
   function recording(base: Bindings = {}) {
     const points: Point[] = [];
+    base.DB ??= QUIET.DB;
     base.USAGE = {
       writeDataPoint(point) {
         points.push(structuredClone(point));
@@ -992,30 +1011,38 @@ describe('共有のデータが読めることが分かる口（/api/health/data
     }
   });
 
-  test('/api/health は、共有のデータに、触らない（縛りが無くても・読めなくても、答える）', async () => {
-    const sent: string[] = [];
+  test('/api/health は、共有のデータの縛りが無くても・読めなくても、200 と status: ok。止めている物と、知らせは、分からない（null）', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const DB: SharedDb = {
-      prepare: (sql) => {
-        sent.push(sql);
-        throw new Error('must not be used');
+      prepare: () => {
+        throw new Error('secret detail: D1 is down');
       },
-      batch: async () => {
-        sent.push('batch');
-        throw new Error('must not be used');
-      },
+      batch: () => Promise.reject(new Error('secret detail: D1 is down')),
     };
     for (const env of [{}, { DB }] as Bindings[]) {
       const res = await call(env, {}, '/api/health');
       expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ status: 'ok' });
+      expect(await res.json()).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT, ...UNKNOWN_SITE, login: NO_LOGIN });
+      // HALT が全部を止めていれば、共有のデータが読めなくても、止めている物は、分かる。
+      expect(await (await call({ ...env, HALT: 'all' }, {}, '/api/health')).json()).toMatchObject({ stopped: { all: true, site: false, features: [] }, notices: null });
+      // site・機能の名前だけでは、ボタンの分が残るので、分からない。
+      expect(await (await call({ ...env, HALT: 'site records' }, {}, '/api/health')).json()).toMatchObject({ halt: { site: true, features: ['records'] }, stopped: null });
     }
-    expect(sent).toStrictEqual([]);
+  });
+
+  test('/api/health は、共有のデータが返らなくても、決めた長さで答える', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const hung: SharedDb = stoppedDb(workerEnv.DB, { answer: 'hangs' }).DB;
+    const started = Date.now();
+    const res = await call({ DB: hung }, {}, '/api/health');
+    expect(await res.json()).toStrictEqual({ status: 'ok', commit: null, halt: NO_HALT, stopped: null, notices: [], login: NO_LOGIN });
+    expect(Date.now() - started).toBeLessThan(STOPS_WAIT_MS + 1_500);
   });
 });
 
 describe('ログインの秘密の今（/api/health の login。DK-0069・DK-0070・DK-0071・DK-0072）', () => {
   const KEY = 'entrance-key-for-the-tests';
-  const ask = async (env: Bindings) => ((await (await api.fetch(new Request('http://localhost/api/health'), env)).json()) as { login?: unknown }).login;
+  const ask = async (env: Bindings) => ((await (await api.fetch(new Request('http://localhost/api/health'), { ...QUIET, ...env })).json()) as { login?: unknown }).login;
 
   test('ログインの代：読めれば、ready と、その値。無ければ、missing。読めなければ、unreadable（値は、出さない）', async () => {
     const cases: readonly [unknown, unknown][] = [
@@ -1039,7 +1066,7 @@ describe('ログインの秘密の今（/api/health の login。DK-0069・DK-007
       ['short-mark-71e4', 'unreadable'],
       [`${KEY}!`, 'unreadable'],
     ] as const) {
-      const res = await api.fetch(new Request('http://localhost/api/health'), { GATE_KEY: key, SESSION_EPOCH: '2026-12-19' } as Bindings);
+      const res = await api.fetch(new Request('http://localhost/api/health'), { ...QUIET, GATE_KEY: key, SESSION_EPOCH: '2026-12-19' } as Bindings);
       const text = await res.text();
       expect(JSON.parse(text).login, String(key)).toStrictEqual({ epoch: { state: 'ready', value: '2026-12-19' }, gate: { state }, discord: NO_DISCORD, admin: NO_ADMIN });
       if (key !== undefined) expect(text, key).not.toContain(key);
@@ -1061,7 +1088,7 @@ describe('ログインの秘密の今（/api/health の login。DK-0069・DK-007
       [71004, null, { id: 'unreadable', secret: 'unreadable' }],
     ];
     for (const [id, secret, discord] of cases) {
-      const res = await api.fetch(new Request('http://localhost/api/health'), { DISCORD_CLIENT_ID: id, DISCORD_CLIENT_SECRET: secret } as Bindings);
+      const res = await api.fetch(new Request('http://localhost/api/health'), { ...QUIET, DISCORD_CLIENT_ID: id, DISCORD_CLIENT_SECRET: secret } as Bindings);
       const text = await res.text();
       expect(JSON.parse(text).login, `${String(id)} ${String(secret)}`).toStrictEqual({ epoch: { state: 'missing', value: null }, gate: { state: 'missing' }, discord, admin: NO_ADMIN });
       expect(text).not.toMatch(/71004|71e4|app-secret/);
@@ -1087,7 +1114,7 @@ describe('ログインの秘密の今（/api/health の login。DK-0069・DK-007
       [72001, null, { id: 'unreadable', passkeys: 'unreadable' }],
     ];
     for (const [id, passkeys, admin] of cases) {
-      const res = await api.fetch(new Request('http://localhost/api/health'), { ADMIN_DISCORD_ID: id, ADMIN_PASSKEYS: passkeys } as Bindings);
+      const res = await api.fetch(new Request('http://localhost/api/health'), { ...QUIET, ADMIN_DISCORD_ID: id, ADMIN_PASSKEYS: passkeys } as Bindings);
       const text = await res.text();
       expect(JSON.parse(text).login, `${String(id)} ${String(passkeys)}`).toStrictEqual({ epoch: { state: 'missing', value: null }, gate: { state: 'missing' }, discord: NO_DISCORD, admin });
       expect(text).not.toMatch(/72001|71e4|cccc|kkkk|qqqq/);
@@ -1138,10 +1165,10 @@ describe('ログインの今と、ログアウト（/api/session。DK-0069）', 
   });
 
   describe('GET /api/session', () => {
-    test('ログインしていれば、自分のアカウントの番号と、入室を許可されているか、だけ。決めたヘッダーが付く', async () => {
+    test('ログインしていれば、自分のアカウントの番号・入室を許可されているか・止められているか・退会の予約・走者の名前・管理者か、だけ。決めたヘッダーが付く', async () => {
       for (const [token, body] of [
-        [tokens.pending, { id: 'acc-pending', admitted: false, suspended: false, withdrawing: null }],
-        [tokens.admitted, { id: 'acc-admitted', admitted: true, suspended: false, withdrawing: null }],
+        [tokens.pending, { id: 'acc-pending', admitted: false, suspended: false, withdrawing: null, name: null, admin: false }],
+        [tokens.admitted, { id: 'acc-admitted', admitted: true, suspended: false, withdrawing: null, name: null, admin: false }],
       ] as const) {
         const { points, env } = watching();
         const res = await call('/api/session', env, { headers: cookieOf(token) });
@@ -1188,9 +1215,9 @@ describe('ログインの今と、ログアウト（/api/session。DK-0069）', 
 
     test('止める切り替え：サイトを止めていても、答える。all・機能の名前（session）・読めない値では、断る。health を止めても、止まらない', async () => {
       const cases: readonly [string, number, unknown][] = [
-        ['site', 200, { id: 'acc-admitted', admitted: true, suspended: false, withdrawing: null }],
-        ['later', 200, { id: 'acc-admitted', admitted: true, suspended: false, withdrawing: null }],
-        ['health', 200, { id: 'acc-admitted', admitted: true, suspended: false, withdrawing: null }],
+        ['site', 200, { id: 'acc-admitted', admitted: true, suspended: false, withdrawing: null, name: null, admin: false }],
+        ['later', 200, { id: 'acc-admitted', admitted: true, suspended: false, withdrawing: null, name: null, admin: false }],
+        ['health', 200, { id: 'acc-admitted', admitted: true, suspended: false, withdrawing: null, name: null, admin: false }],
         ['all', 503, { error: 'maintenance' }],
         ['session', 503, { error: 'feature-stopped' }],
         ['site session', 503, { error: 'feature-stopped' }],
@@ -1340,9 +1367,9 @@ describe('ログインの今と、ログアウト（/api/session。DK-0069）', 
     });
   });
 
-  test('画面の窓口に見える型：ログインの今は、番号と、入室の欄と、止めの欄と、退会の予約。ログアウトは、空の入れ物（落ちたときの断りは、型に出ない）', () => {
+  test('画面の窓口に見える型：ログインの今は、番号と、入室の欄と、止めの欄と、退会の予約と、走者の名前と、管理者か。ログアウトは、空の入れ物（落ちたときの断りは、型に出ない）', () => {
     const client = hc<typeof api>('http://localhost');
-    expectTypeOf<InferResponseType<typeof client.api.session.$get>>().toEqualTypeOf<{ id: string; admitted: boolean; suspended: boolean; withdrawing: { readonly requestedAt: number; readonly dueAt: number } | null }>();
+    expectTypeOf<InferResponseType<typeof client.api.session.$get>>().toEqualTypeOf<{ id: string; admitted: boolean; suspended: boolean; withdrawing: { readonly requestedAt: number; readonly dueAt: number } | null; name: { ja: string; romaji: string } | null; admin: boolean }>();
     // oxlint-disable-next-line typescript/no-empty-object-type -- 空の入れ物の型を、そのまま比べる。
     expectTypeOf<InferResponseType<(typeof client.api.session)['sign-out']['$post']>>().toEqualTypeOf<{}>();
   });

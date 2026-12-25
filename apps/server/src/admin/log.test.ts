@@ -22,6 +22,7 @@ import { eraseCopyOf, holdSyncOf, keepCopyOf, releaseSyncOf, rewindCopyOf, unlin
 import { ADMIN_ACTIONS, forgetNumbers, LIST_MAX, listLog, LOG_NUMBER_KEEP_MS } from './log.ts';
 import { lift, signOut, suspend } from './measures.ts';
 import { attachNumber, detachNumber } from './numbers.ts';
+import { resumeSite, setNotice, stopSite } from './site.ts';
 import { cancelWithdrawalOf } from './withdrawals.ts';
 
 // 管理者の操作の履歴（DK-0075）。共有のデータは、試験の実行環境の D1（手元の入れ物）。
@@ -54,8 +55,8 @@ beforeEach(async () => {
   await db.prepare(`DELETE FROM admin_log`).run();
 });
 
-test('履歴に残す操作の名前は、37（足したら、ここで見える。前からある名前は、変えない）', () => {
-  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds', 'record-approve', 'record-decline', 'record-amend', 'record-fix', 'record-hide', 'record-show', 'record-erase', 'runner-hide', 'runner-rename', 'post-limit-on', 'post-limit-off', 'record-place', 'seat-erase', 'number-detach', 'number-attach']);
+test('履歴に残す操作の名前は、41（足したら、ここで見える。前からある名前は、変えない）', () => {
+  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds', 'record-approve', 'record-decline', 'record-amend', 'record-fix', 'record-hide', 'record-show', 'record-erase', 'runner-hide', 'runner-rename', 'post-limit-on', 'post-limit-off', 'record-place', 'seat-erase', 'number-detach', 'number-attach', 'site-stop', 'site-resume', 'notice-set', 'notice-clear']);
 });
 
 describe('入室の操作（DK-0073）が、履歴に入れる行', () => {
@@ -191,10 +192,19 @@ describe('履歴を読む（listLog）', () => {
     // 番号の付け替え（DK-0155）。相手は、アカウントと、外した番号・付けた番号。
     expect(await detachNumber(CUTS, db, BY, { accountId: 'acc-runner', discordId: '800000000000000003' }, NOW + 38)).toHaveProperty('detached');
     expect(await attachNumber(db, BY, { accountId: 'acc-runner', discordId: '800000000000000005' }, NOW + 39)).toHaveProperty('attached');
+    // サイトの停止と、知らせ（DK-0159・DK-0160）。相手は、止めた物の名前・知らせの種類（文は、入れない）。
+    await stopSite(CUTS, db, BY, 'records', NOW + 40);
+    expect(await resumeSite(CUTS, db, BY, 'records', NOW + 41)).toStrictEqual({ resumed: true });
+    await setNotice(db, BY, 'accident', 'the sync is slow', NOW + 42);
+    await setNotice(db, BY, 'accident', null, NOW + 43);
     const listed = await listLog(db, BY);
-    expect(listed.total).toBe(37);
+    expect(listed.total).toBe(41);
     expect(listed.entries.map((entry) => entry.id)).toStrictEqual(listed.entries.map((entry) => entry.id).sort((a, b) => b - a));
     expect(listed.entries.map(({ id: _id, ...rest }) => rest)).toStrictEqual([
+      { at: NOW + 43, actor: 'acc-admin', action: 'notice-clear', accountId: null, discordId: null, endsAt: null, subject: 'accident' },
+      { at: NOW + 42, actor: 'acc-admin', action: 'notice-set', accountId: null, discordId: null, endsAt: null, subject: 'accident' },
+      { at: NOW + 41, actor: 'acc-admin', action: 'site-resume', accountId: null, discordId: null, endsAt: null, subject: 'records' },
+      { at: NOW + 40, actor: 'acc-admin', action: 'site-stop', accountId: null, discordId: null, endsAt: null, subject: 'records' },
       { at: NOW + 39, actor: 'acc-admin', action: 'number-attach', accountId: 'acc-runner', discordId: '800000000000000005', endsAt: null, subject: null },
       { at: NOW + 38, actor: 'acc-admin', action: 'number-detach', accountId: 'acc-runner', discordId: '800000000000000003', endsAt: null, subject: null },
       { at: NOW + 37, actor: 'acc-admin', action: 'seat-erase', accountId: done.placed.accountId, discordId: null, endsAt: null, subject: null },

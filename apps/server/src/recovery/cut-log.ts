@@ -14,7 +14,7 @@ import { type CopyOutcome, type CopyRestore, type Cut, CUT_KEEP_MS, type CutTopi
 
 /** 表の形の版ごとの、当てる文（前から、1・2…。済んだ行は、書き換えない）。 */
 export const CUT_SCHEMA: readonly (readonly string[])[] = [
-  // 1：記録。`id` は、アカウントの番号か、Discord の番号。`at`・`until` は、1970 年からのミリ秒。
+  // 1：記録。`id` は、相手の番号（ボタンで止めた物は、その名前。cuts.ts の `Cut`）。`at`・`until` は、1970 年からのミリ秒。
   [`CREATE TABLE cuts (topic TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, until INTEGER, PRIMARY KEY (topic, id)) STRICT, WITHOUT ROWID`],
   // 2：共有のデータの印。`pulse` は、見た、いちばん新しい値（1行だけ）。`restores` は、前の時点に戻した分に、1行（`back_to`・`back_at` は、
   //    戻した先と、戻した時刻。`opened` は、そのあとに、サイトを開けたか）。

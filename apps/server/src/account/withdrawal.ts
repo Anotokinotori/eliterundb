@@ -21,7 +21,7 @@
 //   ではないので、声をかけた人の控えは、残る。
 // - 残すもの：利用を止める表（`suspensions`）と、管理者の操作の履歴（`admin_log`）は、アカウントを指さないので、残る（DATA-DEC-0018@r3 の2・3）。
 import { rowsOf } from '../admin/log.ts';
-import { type DeclaredList, haltsAny } from '../halt.ts';
+import { type DeclaredList, type Halting, haltsAny, type Reading } from '../halt.ts';
 import { type Account, isVerified, type Withdrawing } from '../login/session.ts';
 import { type CutBindings, noteCut } from '../recovery/cuts.ts';
 import { erasingRecordsOf } from '../records/erase.ts';
@@ -48,10 +48,8 @@ export const CANCELLING_AS: DeclaredList = [
   { feature: 'session', open: 'maintenance' },
 ];
 
-/** 渡された値が、本人が予約を取り消す道の、どれかを止める値か。入口（entry.ts）と、同じ読み方（halt.ts）で読む。 */
-export function cancellingHalted(env: { readonly HALT?: unknown } | undefined): boolean {
-  return haltsAny(env, CANCELLING_AS);
-}
+/** 本人が予約を取り消す道の、どれかが、止まっているか。入口（entry.ts）と、同じ決まり（halt.ts）で見る。 */
+export const cancellingHalted = (stops: Reading): Halting => haltsAny(stops, CANCELLING_AS);
 
 const REQUEST = `INSERT INTO withdrawals (account_id, requested_at, due_at, erasing_at) SELECT id, ?2, ?3, NULL FROM accounts WHERE id = ?1 ON CONFLICT (account_id) DO NOTHING`;
 const SIGN_OUT = `DELETE FROM sessions WHERE account_id = ?1`;

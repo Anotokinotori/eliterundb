@@ -22,8 +22,9 @@
 //   - 返すのは、管理者が呼べる口だけ（一覧・外す・写しを消す予約を置く・取り消す・同期を止める・戻す・写しの様子を見る・前の時点に
 //     戻す・その復元の一覧）。同期の要求と、つなぐ口は、返さない。同期を止める・戻す口（DK-0081）と、写しを戻す口（DK-0094）は、逆に、
 //     本人の道が受け取る型（`OwnStore`）に、無い。
-// - 本人の道も、管理者の道も、呼ぶたびに、呼ぶ側（Worker）に渡された値で読んだ、止める切り替えを、入れ物に渡す（`HaltSeen`）。
-//   入れ物は、それと、自分に渡された値の、どちらかが、本人が予約を取り消すのに通る道の、どれかを止める値なら、消さない（user-store.ts）。
+// - 本人の道も、管理者の道も、呼ぶたびに、呼ぶ側（Worker）が読んだ、止める物から作った答えを、入れ物に渡す（`HaltSeen`）。
+//   入れ物は、それと、自分に渡された `HALT` の、どちらかで、本人が予約を取り消すのに通る道の、どれかが止まっているか、分からなければ、
+//   消さない（user-store.ts）。
 // - 退会の期限が来た人の入れ物を消す道は、もう1つの、別の関数（`userStoreOfLeaving`。DK-0082）。受けるのは、期限の来た予約に、
 //   消し始めた印を付けた所（account/withdrawal.ts の `takeDue`）が作った値だけ。動かしたときにも、その値そのものか（`isLeaving`）を見て、
 //   違えば、投げる。返すのは、入れ物ごと消す口だけ（ほかの2つの関数が返す型には、この口は、無い）。呼ぶのは、時刻で動く処理
@@ -31,11 +32,12 @@
 // - 写しを消す予約を置く・取り消す口は、本人の道のものも、管理者の道のものも、切ったもの・消したものの記録（recovery/cuts.ts。DK-0083）を
 //   添えて、入れ物を呼ぶ（下の `copyCalls`）。入れ物そのものは、記録を知らない。
 import { CANCELLING_AS, isLeaving, type Leaving } from '../account/withdrawal.ts';
-import { type DeclaredList, haltsAny } from '../halt.ts';
+import { type DeclaredList, type Halting, haltsAny, type Reading, type Stops } from '../halt.ts';
 import { type Admin, isChecked } from '../login/admin.ts';
 import type { Insider } from '../login/admit.ts';
 import { isVerified } from '../login/session.ts';
 import { type CopyOutcome, type CopyRestore, copyRestoresOf, type CutBindings, dropCut, mustNote } from '../recovery/cuts.ts';
+import { type StopBindings, stopsOf } from '../stops.ts';
 import type { RewindRefusal, RewindTarget } from './rewind.ts';
 
 /**
@@ -74,19 +76,23 @@ export type LinkOutcome = 'linked' | 'full' | 'erasing';
 export const ERASING_AS: DeclaredList = [{ feature: 'sync' }, ...CANCELLING_AS];
 
 /**
- * 渡された値（Worker に渡された値か、入れ物に渡された値）が、本人が写しを消す予約を取り消すのに通る道の、どれかを止める値か
- * （`all`・`site`・機能 `sync`・`withdrawal`・`login`・`session`・読めない値。`later` では、止まらない）。入口（entry.ts）と、
- * 同じ読み方（halt.ts）で読む。
+ * 本人が写しを消す予約を取り消すのに通る道の、どれかが、止まっているか（`all`・`site`・機能 `sync`・`withdrawal`・`login`・`session`・
+ * 読めない `HALT`。`later` では、止まらない）。入口（entry.ts）と、同じ決まり（halt.ts）で見る。
  */
-export function erasureHalted(env: { readonly HALT?: unknown } | undefined): boolean {
-  return haltsAny(env, ERASING_AS);
-}
+export const erasureHalted = (stops: Reading): Halting => haltsAny(stops, ERASING_AS);
 
 /**
- * 入れ物の口を呼ぶ側が、自分に渡された値で読んだ、止める切り替え（DK-0080）。`halted` は、`erasureHalted` の答え。
- * 本人の道も、渡す：機能 `login` などだけを止めているあいだ、本人の道（機能 `sync`）は、入口を通る。
+ * 入れ物の口を呼ぶ側が見た、`erasureHalted` の答え（DK-0080）：止まっていれば true、動いていれば false、分からなければ null。
+ * 入れ物が、期限の来た写しを消すのは、false のときだけ。
+ * 本人の道も、渡す：機能 `withdrawal` などだけを止めているあいだ、本人の道（機能 `sync`）は、入口を通る。
  */
-export type HaltSeen = { readonly halted: boolean };
+export type HaltSeen = { readonly halted: boolean | null };
+
+/** 止める物を読んだ結果から、入れ物に渡す値を作る。 */
+export function haltSeenIn(stops: Reading): HaltSeen {
+  const halting = erasureHalted(stops);
+  return { halted: halting === 'unknown' ? null : halting === 'halted' };
+}
 
 /**
  * 写しの様子（中身は、出さない。DK-0094）。`whole`：台帳が読めて、一覧・目次・中身が合い、同じ1件が、1か所だけにあるか。
@@ -144,7 +150,7 @@ export type UserStoreStub = {
 };
 
 /**
- * 本人の道が、自分の入れ物に、呼べる口。どれも、入れ物の同じ名前の口を、呼ぶ側が読んだ、止める切り替えを付けて、呼ぶ。
+ * 本人の道が、自分の入れ物に、呼べる口。どれも、入れ物の同じ名前の口を、呼ぶ側が読んだ、止める物の答えを付けて、呼ぶ。
  * 同期を止める・戻す口（本人が、自分で、止めを外す道を、書けないように。DK-0081）と、入れ物ごと消す口（退会の予約を通らずに、
  * 消す道を、書けないように。DK-0082）は、無い。
  */
@@ -206,12 +212,13 @@ export type UserBindings = {
  * - 取り消す：置いてある予約の時刻を、先に読んでおき、取り消せたら、その時刻までの記録を消す。同じときに、別の所から置き直した
  *   予約の記録は、時刻が新しいので、残る（置く2つと、取り消す1つが重なると、残らないことがある。DK-0083）。
  */
-function copyCalls(env: CutBindings | undefined, accountId: string, stub: UserStoreStub, seen: HaltSeen): Pick<OwnStore, 'eraseCopy' | 'keepCopy'> {
+function copyCalls(env: CutBindings | undefined, accountId: string, stub: UserStoreStub, seeing: HaltSeen | Promise<HaltSeen>): Pick<OwnStore, 'eraseCopy' | 'keepCopy'> {
   const note = (at: number) => mustNote(env, [{ kind: 'copy-erase', id: accountId, at, until: null }]);
   return {
     eraseCopy: async () => {
       // 時計は、予約を読む前に見る：読んだあとに、別の所から予約が置かれても、記録が、その予約より新しくならない。
       const now = Date.now();
+      const seen = await seeing;
       const { erasing } = await stub.listDevices(seen);
       await note(erasing?.requestedAt ?? now);
       const placed = await stub.eraseCopy(seen);
@@ -220,6 +227,7 @@ function copyCalls(env: CutBindings | undefined, accountId: string, stub: UserSt
       return placed;
     },
     keepCopy: async () => {
+      const seen = await seeing;
       const { erasing } = await stub.listDevices(seen);
       const kept = await stub.keepCopy(seen);
       if (kept && erasing !== null) await dropCut(env, 'copy', accountId, erasing.requestedAt);
@@ -230,14 +238,14 @@ function copyCalls(env: CutBindings | undefined, accountId: string, stub: UserSt
 
 /**
  * そのアカウントの入れ物。ログインの確かめが作って、覚えた値（`isVerified`）でなければ、投げる。縛りが無ければ、
- * 投げる（確かめられないときは、通さない）。返す口は、どれも、ここで読んだ、止める切り替え（`env` の値）を、入れ物に渡す。
+ * 投げる（確かめられないときは、通さない）。返す口は、どれも、`stops`（入口が読んだ、止める物。`c.var.stops`）から作った答えを、入れ物に渡す。
  */
-export function userStore(env: (UserBindings & CutBindings & { readonly HALT?: unknown }) | undefined, account: Insider): OwnStore {
+export function userStore(env: (UserBindings & CutBindings) | undefined, account: Insider, stops: Stops): OwnStore {
   if (!isVerified(account)) throw new Error('account is not verified');
   const stores = env?.USER;
   if (stores === undefined) throw new Error('user stores are not bound');
   const stub = stores.get(stores.idFromName(account.id) as never);
-  const seen: HaltSeen = { halted: erasureHalted(env) };
+  const seen = haltSeenIn(stops);
   return {
     sync: (body) => stub.sync(body, seen),
     linkDevice: (device) => stub.linkDevice(device, seen),
@@ -251,31 +259,31 @@ export function userStore(env: (UserBindings & CutBindings & { readonly HALT?: u
  * 管理者が、相手の入れ物を引く（DK-0080）。`by` が、パスキーの確かめが効いている、と入口が決めて作った値（`isChecked`）で
  * なければ、投げる。`accountId` は、相手のアカウントの番号（入れ物の名前）。その番号の人が、いるかは、見ない（呼ぶ側が、
  * 先に見る。無い番号で、返した口を呼ぶと、中身の無い入れ物が出来る）。縛りが無ければ、投げる。
- * 返す口は、どれも、ここで読んだ、止める切り替え（`env` の値）を、入れ物に渡す。
+ * 管理の道では、入口が、ボタンの分を読まないので、ここで1度読んで、返す口の、どれもが、それを入れ物に渡す。
  */
-export function userStoreFor(env: (UserBindings & CutBindings & { readonly HALT?: unknown }) | undefined, by: Admin, accountId: string): AdminStore {
+export function userStoreFor(env: (UserBindings & CutBindings & StopBindings) | undefined, by: Admin, accountId: string): AdminStore {
   if (!isChecked(by)) throw new Error('admin is not checked');
   const stores = env?.USER;
   if (stores === undefined) throw new Error('user stores are not bound');
   const id = stores.idFromName(accountId);
   const stub = stores.get(id as never);
-  const seen: HaltSeen = { halted: erasureHalted(env) };
+  const seeing = stopsOf(env).then(haltSeenIn);
   const copyState = async (left: number): Promise<CopyState> => {
     try {
-      return await stores.get(id as never).copyState(seen);
+      return await stores.get(id as never).copyState(await seeing);
     } catch (error) {
       if (left === 0) throw error;
       return copyState(left - 1);
     }
   };
   return {
-    listDevices: () => stub.listDevices(seen),
-    unlinkDevice: (device) => stub.unlinkDevice(device, seen),
-    ...copyCalls(env, accountId, stub, seen),
-    holdSync: () => stub.holdSync(seen),
-    releaseSync: () => stub.releaseSync(seen),
+    listDevices: async () => stub.listDevices(await seeing),
+    unlinkDevice: async (device) => stub.unlinkDevice(device, await seeing),
+    ...copyCalls(env, accountId, stub, seeing),
+    holdSync: async () => stub.holdSync(await seeing),
+    releaseSync: async () => stub.releaseSync(await seeing),
     copyState: () => copyState(2),
-    rewindCopy: (target, floor) => stub.rewindCopy(target, floor, seen),
+    rewindCopy: async (target, floor) => stub.rewindCopy(target, floor, await seeing),
     copyRestores: () => copyRestoresOf(env, String(id)),
   };
 }

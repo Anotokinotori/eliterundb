@@ -20,19 +20,22 @@ const made: { key: FakeAuthenticator } = {} as never;
 
 type Point = { indexes: string[]; blobs: string[]; doubles: number[] };
 
-/** 共有のデータに送った文と、数えた点を、書き留める。 */
+/** ボタンで止めている物を読む文（DK-0159）。 */
+const STOPS = 'SELECT name FROM site_stops';
+/** 共有のデータに送った文（ボタンで止めている物を読んだ分は、分けて、`stops` に）と、数えた点を、書き留める。 */
 function watching(rest: EntryBindings = {}) {
   const sent: string[] = [];
+  const stops: string[] = [];
   const points: Point[] = [];
   const DB: SharedDb = {
     prepare: (sql) => {
-      sent.push(sql);
+      (sql === STOPS ? stops : sent).push(sql);
       return db.prepare(sql);
     },
     batch: (statements) => db.batch(statements),
   };
   const env: EntryBindings = { DB, SESSION_EPOCH: EPOCH, ADMIN_DISCORD_ID: ADMIN_ID, ADMIN_PASSKEYS: made.key.setting, USAGE: { writeDataPoint: (point) => void points.push(structuredClone(point)) }, ...rest };
-  return { sent, points, env };
+  return { sent, stops, points, env };
 }
 
 /** 2つの相手の道を持つ、試しの振り分け。道の中身は、渡されたものを、書き留める。 */
@@ -212,11 +215,11 @@ describe('管理の道の相手（admin-login・admin）ごとの、入口の答
     const halted = watching({ HALT: 'all' });
     const stopped = await app.request(`${HERE}/admin`, { method: 'POST', headers: { cookie: `${SESSION_COOKIE}=${tokens.checked}`, origin: 'https://evil.example' } }, halted.env);
     expect(await stopped.json()).toStrictEqual({ error: 'maintenance' });
-    expect(halted.sent).toStrictEqual([]);
+    expect([...halted.sent, ...halted.stops]).toStrictEqual([]);
     const foreign = watching();
     const crossed = await app.request(`${HERE}/admin`, { method: 'POST', headers: { cookie: `${SESSION_COOKIE}=${tokens.checked}`, origin: 'https://evil.example' } }, foreign.env);
     expect(await crossed.json()).toStrictEqual({ error: 'cross-origin' });
-    expect(foreign.sent).toStrictEqual([]);
+    expect([...foreign.sent, ...foreign.stops]).toStrictEqual([]);
     // 送り元を言わない POST も、断る。読むだけの方法は、送り元を言わなくても、通す（ログインのクッキーは、要る）。
     const bare = await app.request(`${HERE}/admin`, { method: 'POST', headers: { cookie: `${SESSION_COOKIE}=${tokens.checked}` } }, watching().env);
     expect(await bare.json()).toStrictEqual({ error: 'cross-origin' });

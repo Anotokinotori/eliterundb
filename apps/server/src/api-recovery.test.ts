@@ -4,6 +4,7 @@ import { hc, type InferResponseType } from 'hono/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 import { WITHDRAW_WAIT_MS } from './account/withdrawal.ts';
 import type { Api, Bindings } from './api.ts';
+import { stopsBy } from './fake-stops.ts';
 import { API_HEADERS } from './headers.ts';
 import entrypoint from './index.ts';
 import { type FakeAuthenticator, fakeAuthenticator } from './login/fake-authenticator.ts';
@@ -203,7 +204,7 @@ describe('見る道（POST /api/admin/recovery/look。DK-0092）', () => {
     const token = await admin(env);
     expect(await ok(post(LOOK, env, token, {}))).toStrictEqual({ halted: false, standing: 'level', pulseAt: null, restores: [], backups: [], late: true, tables: expect.any(Array), differences: null });
     const now = Date.now();
-    await visitBackups(env, now);
+    await visitBackups(env, stopsBy(), now);
     for (const HALT of ['', 'site', 'later']) {
       const res = await post(LOOK, envOf({ HALT }), token, {});
       const text = await res.clone().text();
@@ -229,7 +230,7 @@ describe('見る道（POST /api/admin/recovery/look。DK-0092）', () => {
     const DAY = 24 * 60 * 60 * 1000;
     for (const [days, usable, late] of [[7, true, false], [9, true, true], [40, true, true], [42, false, true]] as const) {
       await forgetBackups();
-      await visitBackups(env, Date.now() - days * DAY);
+      await visitBackups(env, stopsBy(), Date.now() - days * DAY);
       const seen = await ok<Look>(post(LOOK, env, token, {}));
       expect([seen.backups.map((backup) => [backup.whole, backup.usable]), seen.late], `${days} 日前`).toStrictEqual([[[true, usable]], late]);
     }

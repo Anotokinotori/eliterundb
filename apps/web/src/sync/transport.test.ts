@@ -301,7 +301,7 @@ describe('同期の受け口へ送る（httpTransport）', () => {
 });
 
 describe('サーバーの API の振り分けに、直に渡す（共有のデータの要らない断り）', () => {
-  // 入口は、止める切り替え → 送り元の確かめ → ログイン、の順に見る。前の2つと、合言葉の無い要求には、共有のデータが無くても、答える。
+  // 入口は、`HALT` → 送り元の確かめ → 管理の画面のボタンの分 → ログイン、の順に見る。前の2つには、共有のデータが無くても、答える。
   const through = (env: Record<string, string>, headers: Record<string, string> = {}) =>
     httpTransport({
       client: createApiClient({ fetch: (input, init) => api.request(input, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), ...headers } }, env) }),
@@ -319,9 +319,9 @@ describe('サーバーの API の振り分けに、直に渡す（共有のデ�
     expect(await through({})(REQUEST, never)).toStrictEqual({ type: 'rejected' });
   });
 
-  test('自分の出どころからの要求でも、ログインしていなければ（合言葉を、送っていない）、signed-out', async () => {
+  test('共有のデータが読めなければ、止まっているかが分からないので、落ちたときの断り（offline。signed-out とは、読まない）', async () => {
     const own = { origin: 'http://localhost', 'sec-fetch-site': 'same-origin' };
-    expect(await through({}, own)(REQUEST, never)).toStrictEqual({ type: 'signed-out' });
+    expect(await through({}, own)(REQUEST, never)).toStrictEqual({ type: 'offline' });
   });
 });
 

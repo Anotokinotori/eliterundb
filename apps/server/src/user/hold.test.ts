@@ -1,6 +1,7 @@
 import { edit, FIRST_TIMES_ID, incoming, type MemoryDevice, newMemoryDevice, outgoing, SYNC_KINDS, type SyncResponse, syncResponseSchema } from '@eliterundb/sync';
 import { env, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { RUNNING } from '../fake-stops.ts';
 import { DEVICE_LIMIT } from './devices.ts';
 import { ERASE_WAIT_MS, ERASE_WATCH_MS } from './erasure.ts';
 import { Hold } from './hold.ts';
@@ -41,7 +42,7 @@ const answerOf = (reply: SyncReply): SyncResponse => {
 /** 模型の端末で、1往復する（要求を作る → 入れ物 → 答えを当てる）。 */
 async function exchange(stub: Stub, device: MemoryDevice): Promise<{ device: MemoryDevice; response: SyncResponse }> {
   const out = outgoing(SYNC_KINDS, device);
-  const response = answerOf(await stub.sync(bytesOf(out.request)));
+  const response = answerOf(await stub.sync(bytesOf(out.request), RUNNING));
   return { device: incoming(SYNC_KINDS, out.device, out.request, response), response };
 }
 const marks = (device: MemoryDevice, ...names: string[]) => edit(SYNC_KINDS, device, 'firstTimes', FIRST_TIMES_ID, { marks: names });
@@ -68,7 +69,7 @@ const halting = (stub: Stub, value: unknown) =>
 async function synced(): Promise<{ stub: Stub; device: MemoryDevice }> {
   const stub = fresh();
   await halting(stub, undefined);
-  expect(await stub.linkDevice('device-1')).toBe('linked');
+  expect(await stub.linkDevice('device-1', RUNNING)).toBe('linked');
   const { device, response } = await exchange(stub, marks(newMemoryDevice('device-1'), 'tour.done'));
   expect(response).toMatchObject({ status: 'ok', cursor: 1 });
   return { stub, device };
@@ -99,24 +100,24 @@ describe('入れ物の口（UserStore）：同期を止める・戻す', () => {
     const { stub, device } = await synced();
     const before = await insideOf(stub);
     now = T0 + 5;
-    expect(await stub.holdSync()).toBe(T0 + 5);
+    expect(await stub.holdSync(RUNNING)).toBe(T0 + 5);
     now = T0 + 9;
-    expect(await stub.holdSync()).toBe(T0 + 5);
+    expect(await stub.holdSync(RUNNING)).toBe(T0 + 5);
     const more = marks(device, 'tour.done', 'tour.second');
-    expect(await stub.sync(bytesOf(outgoing(SYNC_KINDS, device).request))).toStrictEqual(HELD);
-    expect(await stub.sync(bytesOf(outgoing(SYNC_KINDS, more).request))).toStrictEqual(HELD);
+    expect(await stub.sync(bytesOf(outgoing(SYNC_KINDS, device).request), RUNNING)).toStrictEqual(HELD);
+    expect(await stub.sync(bytesOf(outgoing(SYNC_KINDS, more).request), RUNNING)).toStrictEqual(HELD);
     expect(await insideOf(stub)).toStrictEqual({ ...before, hold: [{ id: 1, held_at: T0 + 5 }] });
-    expect(await stub.listDevices()).toMatchObject({ devices: [{ device: 'device-1' }], erasing: null, heldSince: T0 + 5 });
-    expect(await stub.releaseSync()).toBe(true);
-    expect(await stub.releaseSync()).toBe(false);
+    expect(await stub.listDevices(RUNNING)).toMatchObject({ devices: [{ device: 'device-1' }], erasing: null, heldSince: T0 + 5 });
+    expect(await stub.releaseSync(RUNNING)).toBe(true);
+    expect(await stub.releaseSync(RUNNING)).toBe(false);
     expect(await insideOf(stub)).toStrictEqual(before);
     expect((await exchange(stub, more)).response).toMatchObject({ status: 'ok', cursor: 2, results: [{ outcome: 'applied' }] });
-    expect((await stub.listDevices()).heldSince).toBeNull();
+    expect((await stub.listDevices(RUNNING)).heldSince).toBeNull();
   });
 
   test('止めているあいだの要求で出す文は、予約・一覧・止める印を見る、3つだけ（同期の表に、文を出さない。書かない。掃除も、しない）', async () => {
     const { stub, device } = await synced();
-    await stub.holdSync();
+    await stub.holdSync(RUNNING);
     const queries: string[] = [];
     await runInDurableObject(stub, (_instance, state) => {
       const real = state.storage.sql.exec.bind(state.storage.sql);
@@ -125,7 +126,7 @@ describe('入れ物の口（UserStore）：同期を止める・戻す', () => {
         return real(query, ...bindings);
       }) as typeof state.storage.sql.exec;
     });
-    expect(await stub.sync(bytesOf(outgoing(SYNC_KINDS, marks(device, 'tour.done', 'tour.second')).request))).toStrictEqual(HELD);
+    expect(await stub.sync(bytesOf(outgoing(SYNC_KINDS, marks(device, 'tour.done', 'tour.second')).request), RUNNING)).toStrictEqual(HELD);
     await runInDurableObject(stub, (_instance, state) => {
       Reflect.deleteProperty(state.storage.sql, 'exec');
     });
@@ -135,44 +136,44 @@ describe('入れ物の口（UserStore）：同期を止める・戻す', () => {
   test('見る順：読めない要求は、bad-request。写しを消す予約があれば・一覧に無い端末なら、unlinked。そのあとで、sync-held', async () => {
     const { stub, device } = await synced();
     const request = bytesOf(outgoing(SYNC_KINDS, device).request);
-    await stub.holdSync();
-    expect(await stub.sync(new TextEncoder().encode('{'))).toStrictEqual(BAD);
-    expect(await stub.sync(bytesOf(outgoing(SYNC_KINDS, newMemoryDevice('stranger')).request))).toStrictEqual(UNLINKED);
-    expect(await stub.sync(request)).toStrictEqual(HELD);
-    await stub.eraseCopy();
-    expect(await stub.sync(request)).toStrictEqual(UNLINKED);
+    await stub.holdSync(RUNNING);
+    expect(await stub.sync(new TextEncoder().encode('{'), RUNNING)).toStrictEqual(BAD);
+    expect(await stub.sync(bytesOf(outgoing(SYNC_KINDS, newMemoryDevice('stranger')).request), RUNNING)).toStrictEqual(UNLINKED);
+    expect(await stub.sync(request, RUNNING)).toStrictEqual(HELD);
+    await stub.eraseCopy(RUNNING);
+    expect(await stub.sync(request, RUNNING)).toStrictEqual(UNLINKED);
     // 予約があっても、戻せる・止められる（予約は、そのまま）。
-    expect(await stub.releaseSync()).toBe(true);
-    expect(await stub.sync(request)).toStrictEqual(UNLINKED);
-    expect(await stub.holdSync()).toBe(T0);
-    expect(await stub.keepCopy()).toBe(true);
-    expect(await stub.sync(request)).toStrictEqual(HELD);
+    expect(await stub.releaseSync(RUNNING)).toBe(true);
+    expect(await stub.sync(request, RUNNING)).toStrictEqual(UNLINKED);
+    expect(await stub.holdSync(RUNNING)).toBe(T0);
+    expect(await stub.keepCopy(RUNNING)).toBe(true);
+    expect(await stub.sync(request, RUNNING)).toStrictEqual(HELD);
   });
 
   test('ほかの口は、止めているあいだも、同じに動く（つなぐ・外す・予約を置く・取り消す）。同期したことが無い入れ物も、止められる。ほかの人の入れ物には、効かない', async () => {
     const stub = fresh();
     const other = await synced();
-    expect(await stub.holdSync()).toBe(T0);
-    expect(await stub.linkDevice('device-1')).toBe('linked');
-    expect(await stub.sync(bytesOf(outgoing(SYNC_KINDS, newMemoryDevice('device-1')).request))).toStrictEqual(HELD);
+    expect(await stub.holdSync(RUNNING)).toBe(T0);
+    expect(await stub.linkDevice('device-1', RUNNING)).toBe('linked');
+    expect(await stub.sync(bytesOf(outgoing(SYNC_KINDS, newMemoryDevice('device-1')).request), RUNNING)).toStrictEqual(HELD);
     expect((await insideOf(stub)).copy.ledger).toStrictEqual([]);
-    expect(await stub.unlinkDevice('device-1')).toBe(true);
-    expect(await stub.eraseCopy()).toStrictEqual({ requestedAt: T0, dueAt: T0 + ERASE_WAIT_MS });
-    expect(await stub.linkDevice('device-1')).toBe('erasing');
-    expect(await stub.keepCopy()).toBe(true);
+    expect(await stub.unlinkDevice('device-1', RUNNING)).toBe(true);
+    expect(await stub.eraseCopy(RUNNING)).toStrictEqual({ requestedAt: T0, dueAt: T0 + ERASE_WAIT_MS });
+    expect(await stub.linkDevice('device-1', RUNNING)).toBe('erasing');
+    expect(await stub.keepCopy(RUNNING)).toBe(true);
     expect((await exchange(other.stub, other.device)).response).toMatchObject({ status: 'ok', cursor: 1 });
   });
 
   test('止めているあいだに、写しを消す期限が来たら、写しは、消える（目覚まし）。止める印は、残る：つなぎ直した端末の要求も、sync-held', async () => {
     const { stub, device } = await synced();
-    await stub.holdSync();
-    await stub.eraseCopy();
+    await stub.holdSync(RUNNING);
+    await stub.eraseCopy(RUNNING);
     now = T0 + ERASE_WAIT_MS;
     expect(await runDurableObjectAlarm(stub)).toBe(true);
     expect(await insideOf(stub)).toStrictEqual({ copy: { ledger: [], groups: [], devices: [] }, erasure: [], hold: [{ id: 1, held_at: T0 }], alarm: null });
-    expect(await stub.listDevices()).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing: null, heldSince: T0 });
-    expect(await stub.linkDevice('device-1')).toBe('linked');
-    expect(await stub.sync(bytesOf(outgoing(SYNC_KINDS, device).request))).toStrictEqual(HELD);
+    expect(await stub.listDevices(RUNNING)).toStrictEqual({ devices: [], limit: DEVICE_LIMIT, erasing: null, heldSince: T0 });
+    expect(await stub.linkDevice('device-1', RUNNING)).toBe('linked');
+    expect(await stub.sync(bytesOf(outgoing(SYNC_KINDS, device).request), RUNNING)).toStrictEqual(HELD);
   });
 
   test('止める・戻す口も、期限の来た予約を、先に片付ける。呼ぶ側か、入れ物が、止める切り替えを見ていれば、消さずに、ずらす。目覚ましは、掛け直す', async () => {
@@ -180,7 +181,7 @@ describe('入れ物の口（UserStore）：同期を止める・戻す', () => {
       const reserved = async () => {
         now = T0;
         const { stub } = await synced();
-        await stub.eraseCopy();
+        await stub.eraseCopy(RUNNING);
         await runInDurableObject(stub, (_instance, state) => state.storage.deleteAlarm());
         now = T0 + ERASE_WAIT_MS;
         return stub;

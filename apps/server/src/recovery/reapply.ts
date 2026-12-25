@@ -11,6 +11,8 @@
 //   比べずに入れるので、戻した先が、外した・取り消したあとの時点でも、その記録が残っていれば、止め・予約が、また入る。
 //   - Discord の番号を外した（`number-detach`。DK-0155）：行の、番号を替えた時刻（`renumbered_at`）が、記録より前か、無いときだけ、外す
 //     （その番号の控えも、消す）。新しい番号は、付けない（付け直すのは、管理者）。
+//   - ボタンで止めた物（`site-stop`。DK-0159）：行が無ければ、入れる。あれば、止めた時刻を、新しいほうに。戻したことは、記録に無いので、止めて
+//     あった時点へ戻すと、また止まっている。
 // - 消し始めた人（`erase`）は、ここでは消さず、消し始めた印の付いた予約を置く（本人は、もう取り消せず、入口が、中の道を断る）。Discord の番号は、
 //   ここで外す（同じ番号で来た人は、はじめての人になる）。消すのは、サイトを開けたあとの、時刻で動く処理（scheduled.ts）：入れ物と、共有のデータの行を、いつもの順で消す。
 // - まだ消し始めていない予約は、どれも、消す時刻を、今から `WITHDRAW_WAIT_MS` あとより前にしない（開けた直後に消えて、取り消せない、に
@@ -35,7 +37,7 @@
 //   つなぎ直した人の、新しい写しを、消してしまう。使うのは、入れ物のほうを、前の時点に戻すとき（DK-0083 の申し送り）。
 import { POSTPONE, WITHDRAW_WAIT_MS } from '../account/withdrawal.ts';
 import { logSql, rowsOf } from '../admin/log.ts';
-import { type HaltBindings, haltOf } from '../halt.ts';
+import { type HaltBindings, haltSecretOf } from '../halt.ts';
 import { leftNumber, movedNumber } from '../login/accounts.ts';
 import type { Admin } from '../login/admin.ts';
 import { POSTPONE_DROPPED } from '../records/erase.ts';
@@ -54,6 +56,7 @@ const SUSPEND = `INSERT INTO suspensions (discord_id, suspended_at, ends_at) SEL
 const WITHDRAW = `INSERT INTO withdrawals (account_id, requested_at, due_at, erasing_at) SELECT a.id, j.value ->> 'at', COALESCE(j.value ->> 'until', j.value ->> 'at'), NULL FROM json_each(?1) AS j JOIN accounts AS a ON a.id = j.value ->> 'id' WHERE TRUE ON CONFLICT (account_id) DO NOTHING RETURNING account_id`;
 const STAY = `DELETE FROM withdrawals WHERE erasing_at IS NULL AND account_id IN (SELECT w.account_id FROM json_each(?1) AS j JOIN withdrawals AS w ON w.account_id = j.value ->> 'id' WHERE w.requested_at <= j.value ->> 'at') RETURNING account_id`;
 const ERASE = `INSERT INTO withdrawals (account_id, requested_at, due_at, erasing_at) SELECT a.id, j.value ->> 'at', j.value ->> 'at', ?2 FROM json_each(?1) AS j JOIN accounts AS a ON a.id = j.value ->> 'id' WHERE TRUE ON CONFLICT (account_id) DO UPDATE SET due_at = MIN(withdrawals.due_at, excluded.due_at), erasing_at = excluded.erasing_at WHERE withdrawals.erasing_at IS NULL RETURNING account_id`;
+const STOP = `INSERT INTO site_stops (name, stopped_at) SELECT j.value ->> 'id', j.value ->> 'at' FROM json_each(?1) AS j WHERE TRUE ON CONFLICT (name) DO UPDATE SET stopped_at = excluded.stopped_at WHERE excluded.stopped_at > site_stops.stopped_at RETURNING name`;
 const SIGN_OUT_ALL = `DELETE FROM sessions`;
 const LOGS = { apply: logSql('recovery-apply', `NULL, NULL, NULL`), restore: logSql('recovery-restore', `NULL, NULL, NULL`) } as const;
 // 足し直す（`?1` は、人の並び）。もういる人（番号か、Discord の番号が同じ）は、変えない。申請は、入室の欄も、申請も無い人にだけ、置く。
@@ -84,6 +87,7 @@ const STEPS: Readonly<Record<CutKind, ((db: SharedDb, cuts: string, now: number)
   erase: (db, cuts, now) => db.prepare(ERASE).bind(cuts, now),
   'copy-erase': null,
   'number-detach': null,
+  'site-stop': (db, cuts) => db.prepare(STOP).bind(cuts),
   ...RECORD_STEPS,
 };
 
@@ -160,7 +164,7 @@ export type ApplyRefused = { readonly refused: 'lost' | 'discarded' | 'no-copy' 
  * 共有のデータに書けないときは、何も変えずに、投げる。表の版が古い時点に戻していれば、先に、足りない直しを当てる（`shared.check`）。
  */
 export async function reapplyCuts(env: (SharedBindings & CutBindings & BackupBindings & HaltBindings) | undefined, by: Admin, anyway: boolean, now: number): Promise<Applied | ApplyRefused | null> {
-  if (!haltOf(env).site) return null;
+  if (!haltSecretOf(env).site) return null;
   await shared.check(env);
   const db = await shared.open(env);
   const [seen, cuts] = await within(Promise.all([seenOf(env), listCuts(env)]), ASK_WAIT_MS);

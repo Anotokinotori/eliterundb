@@ -30,7 +30,7 @@ export function noteIn(memory: Memory, name: string, word: string): { readonly o
   return { on: () => quiet(() => memory?.getItem(name)) === word, set: (on) => quiet(() => (on ? memory?.setItem(name, word) : memory?.removeItem(name))) };
 }
 
-/** 別の置き場所が配るもの。止める切り替え（`HALT`）の、機能の名前と同じ。 */
+/** 別の置き場所が配るもの。止める物（載せた先の設定 `HALT` と、管理の画面のボタン）の、機能の名前と同じ。 */
 const MATERIALS = ['pictures', 'map'] as const;
 export type Material = (typeof MATERIALS)[number];
 

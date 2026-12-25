@@ -1,6 +1,7 @@
 import { edit, erase, incoming, type JsonObject, type MemoryDevice, newMemoryDevice, outgoing, SYNC_KINDS, type SyncResponse, syncResponseSchema } from '@eliterundb/sync';
 import { env, evictDurableObject, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { RUNNING } from '../fake-stops.ts';
 import type { CopyRestore } from '../recovery/cuts.ts';
 import { forgetCuts } from '../recovery/fake-cuts.ts';
 import { CutLog } from '../recovery/cut-log.ts';
@@ -43,13 +44,13 @@ const rowsOf = async (): Promise<CopyRestore[]> => [...(await cuts().copyRestore
 /** 前の時点に戻す（2つの口を差し替えてから、呼ぶ）。返すのは、入れ物の答え。 */
 async function rewind(target: { to: number } | { undo: number }, floor: number | null = null) {
   await machine.fit(store());
-  return await store().rewindCopy(target, floor);
+  return await store().rewindCopy(target, floor, RUNNING);
 }
 /** 起き直すまで呼んで、様子を読む（管理者の道と同じ。user/stores.ts）。 */
 async function state(): Promise<CopyState> {
   for (let left = 2; ; left -= 1) {
     try {
-      return await store().copyState();
+      return await store().copyState(RUNNING);
     } catch (error) {
       if (left === 0) throw error;
     }
@@ -78,7 +79,7 @@ type Refused = { refused: string };
 /** 模型の端末で、1往復する（要求を作る → 入れ物 → 答えを当てる）。断られたら、その名前。 */
 async function exchange(device: MemoryDevice): Promise<{ device: MemoryDevice; response: SyncResponse } | Refused> {
   const out = outgoing(SYNC_KINDS, device);
-  const reply = await store().sync(new TextEncoder().encode(JSON.stringify(out.request)));
+  const reply = await store().sync(new TextEncoder().encode(JSON.stringify(out.request)), RUNNING);
   if (!reply.ok) return { refused: reply.code };
   const response = syncResponseSchema.parse(JSON.parse(reply.text));
   return { device: incoming(SYNC_KINDS, out.device, out.request, response), response };
@@ -107,7 +108,7 @@ const insideOf = () =>
 
 /** 端末を2台つないで、1つめの時点（ルート2つ）を取っておき、そのあと、書き足し・書き換え・消した入れ物。 */
 async function lived() {
-  for (const device of ['phone', 'desk']) expect(await store().linkDevice(device)).toBe('linked');
+  for (const device of ['phone', 'desk']) expect(await store().linkDevice(device, RUNNING)).toBe('linked');
   let phone = await settle(put(put(newMemoryDevice('phone'), 1, 'はじめ'), 2, '消す前'));
   let desk = await settle(newMemoryDevice('desk'));
   await keep();
@@ -124,8 +125,8 @@ async function lived() {
 const LATEST = { [R(1)]: '直した', [R(3)]: 'あとから' };
 /** 本人が、端末をつなぎ直して、管理者が、止めを外す。 */
 async function reopen(...devices: string[]) {
-  for (const device of devices) expect(await store().linkDevice(device)).toBe('linked');
-  expect(await store().releaseSync()).toBe(true);
+  for (const device of devices) expect(await store().linkDevice(device, RUNNING)).toBe('linked');
+  expect(await store().releaseSync(RUNNING)).toBe(true);
 }
 
 test('試験の作り物が要る訳：手元の実行環境の、本物の2つの口は、投げる（投げなくなったら、ここで見える）', async () => {
@@ -212,7 +213,7 @@ describe('戻す（rewindCopy）→ 起き直す → 直す', () => {
     let { phone, desk, good } = await lived();
     await rewound({ to: good });
     expect(await exchange(phone)).toStrictEqual({ refused: 'unlinked' });
-    expect(await store().linkDevice('phone')).toBe('linked');
+    expect(await store().linkDevice('phone', RUNNING)).toBe('linked');
     expect(await exchange(phone)).toStrictEqual({ refused: 'sync-held' });
     await reopen('desk');
     phone = await settle(phone);
@@ -232,7 +233,7 @@ describe('戻す（rewindCopy）→ 起き直す → 直す', () => {
     let fresh = await settle(newMemoryDevice('new-phone'));
     expect(titles(fresh)).toStrictEqual({ [R(1)]: 'はじめ', [R(2)]: '消す前' });
     fresh = await settle(put(fresh, 4, '新しい端末で'));
-    expect(await store().linkDevice('phone')).toBe('linked');
+    expect(await store().linkDevice('phone', RUNNING)).toBe('linked');
     const old = await settle(phone);
     fresh = await settle(fresh);
     expect(titles(old)).toStrictEqual({ ...LATEST, [R(4)]: '新しい端末で' });
@@ -275,7 +276,7 @@ describe('戻す（rewindCopy）→ 起き直す → 直す', () => {
 
   test('写しを消したあと：消した時より前へは、戻さない（erased）。消す予約があれば、erasing。時計が前に戻っても、番号は、必ず大きくなる', async () => {
     const { good } = await lived();
-    await store().eraseCopy();
+    await store().eraseCopy(RUNNING);
     expect(await rewind({ to: good })).toStrictEqual({ refused: 'erasing' });
     now += ERASE_WAIT_MS;
     expect(await rewind({ to: good })).toStrictEqual({ refused: 'erased' });
@@ -298,7 +299,7 @@ describe('戻す（rewindCopy）→ 起き直す → 直す', () => {
     for (let turn = 0; turn < 2; turn += 1) {
       await keep();
       const before = now;
-      await store().eraseCopy();
+      await store().eraseCopy(RUNNING);
       now += ERASE_WAIT_MS;
       expect((await state()).erasedAt).toBe(now);
       expect(await rewind({ to: before })).toStrictEqual({ refused: 'erased' });
@@ -315,7 +316,7 @@ describe('戻す（rewindCopy）→ 起き直す → 直す', () => {
     expect(await rewind({ to: good }).then(() => 'ok', String)).toBe('Error: failed');
     expect(await insideOf()).toStrictEqual(inside);
     expect(await rowsOf()).toStrictEqual([]);
-    expect((await store().listDevices()).devices).toHaveLength(2);
+    expect((await store().listDevices(RUNNING)).devices).toHaveLength(2);
   });
 });
 
@@ -344,8 +345,8 @@ describe('途中で落ちたとき', () => {
     const { at, state: stayed } = await rewound({ to: good });
     expect(stayed).toMatchObject({ devices: 2, heldSince: null, last: { at, outcome: 'stayed' } });
     // 別の訳で、同期を止めて、外しても、その行には、外した時刻が付かない。
-    await store().holdSync();
-    expect(await store().releaseSync()).toBe(true);
+    await store().holdSync(RUNNING);
+    expect(await store().releaseSync(RUNNING)).toBe(true);
     now += HOUR;
     await machine.takeEffect(store());
     expect(await state()).toMatchObject({ devices: 0, heldSince: now, last: { at, outcome: 'landed' }, shape: { kinds: { route: { live: 2, gone: 0 } } } });
@@ -374,7 +375,7 @@ describe('途中で落ちたとき', () => {
       const real = held.env.CUTS;
       held.env = { ...held.env, CUTS: { ...real, idFromName: () => 'cuts', get: () => ({ copyRestores: async () => [], startCopyRestore: async () => Promise.reject(new Error('down')) }) } } as never;
     });
-    const reply = await store().rewindCopy({ to: good }, null);
+    const reply = await store().rewindCopy({ to: good }, null, RUNNING);
     expect(reply).toHaveProperty('at');
     expect((await state()).devices).toBe(2);
     expect(await rowsOf()).toStrictEqual([]);
@@ -389,7 +390,7 @@ describe('途中で落ちたとき', () => {
     await runInDurableObject(cuts(), (_instance, { storage }) => void storage.sql.exec(`ALTER TABLE copy_restores RENAME TO away`));
     for (let turn = 0; turn < 3; turn += 1) {
       expect(await fell(() => exchange(phone))).toBe(true);
-      expect(await fell(async () => await store().linkDevice('phone'))).toBe(true);
+      expect(await fell(async () => await store().linkDevice('phone', RUNNING))).toBe(true);
     }
     await runInDurableObject(cuts(), (_instance, { storage }) => void storage.sql.exec(`ALTER TABLE away RENAME TO copy_restores`));
     expect(await exchange(phone)).toStrictEqual({ refused: 'unlinked' });
@@ -422,18 +423,18 @@ describe('途中で落ちたとき', () => {
     // 時刻から引く口が、返らない：何も変わらない。
     machine.faults.lookup = 'hangs';
     await machine.fit(store());
-    expect(await fell(async () => await store().rewindCopy({ to: good }, null))).toBe(true);
+    expect(await fell(async () => await store().rewindCopy({ to: good }, null, RUNNING))).toBe(true);
     delete machine.faults.lookup;
     expect((await state()).devices).toBe(2);
     expect(await rowsOf()).toStrictEqual([]);
     // 戻ると頼んだ返事が、返らない：起き直して、決まる。
     machine.faults.ask = 'hangs';
     await machine.fit(store());
-    expect(await store().rewindCopy({ to: good }, null)).toHaveProperty('at');
+    expect(await store().rewindCopy({ to: good }, null, RUNNING)).toHaveProperty('at');
     delete machine.faults.ask;
     // 起きるときに、記録の入れ物が、返らない：起きない。
     const asking = vi.spyOn(CutLog.prototype, 'copyRestores').mockImplementation(() => new Promise(() => undefined) as never);
-    expect(await fell(async () => await store().listDevices())).toBe(true);
+    expect(await fell(async () => await store().listDevices(RUNNING))).toBe(true);
     expect(await fell(() => exchange(phone))).toBe(true);
     asking.mockRestore();
     expect(await exchange(phone)).toStrictEqual({ refused: 'unlinked' });
@@ -454,9 +455,9 @@ describe('途中で落ちたとき', () => {
     await machine.fit(store());
     const reading = slowly('copyRestores');
     const one = store();
-    const rewinding = one.rewindCopy({ to: good }, null);
+    const rewinding = one.rewindCopy({ to: good }, null, RUNNING);
     // 支度のあいだに来た端末は、足されない（待って、起き直しに当たって、落ちる）。
-    const linking = fell(async () => await one.linkDevice('late'));
+    const linking = fell(async () => await one.linkDevice('late', RUNNING));
     expect(await rewinding).toHaveProperty('at');
     expect(await linking).toBe(true);
     reading.mockRestore();
@@ -464,8 +465,8 @@ describe('途中で落ちたとき', () => {
 
     const opening = slowly('openCopyRestores');
     const two = store();
-    const releasing = two.releaseSync();
-    const listing = two.listDevices();
+    const releasing = two.releaseSync(RUNNING);
+    const listing = two.listDevices(RUNNING);
     expect(await releasing).toBe(true);
     // 外し終えてから、読む。
     expect((await listing).heldSince).toBeNull();
@@ -475,14 +476,14 @@ describe('途中で落ちたとき', () => {
   test('止めを外すとき、記録の入れ物に書けなければ、外さない', async () => {
     const { phone, good } = await lived();
     await rewound({ to: good });
-    await store().linkDevice('phone');
+    await store().linkDevice('phone', RUNNING);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await runInDurableObject(cuts(), (_instance, { storage }) => void storage.sql.exec(`ALTER TABLE copy_restores RENAME TO away`));
-    expect(await fell(async () => await store().releaseSync())).toBe(true);
+    expect(await fell(async () => await store().releaseSync(RUNNING))).toBe(true);
     await runInDurableObject(cuts(), (_instance, { storage }) => void storage.sql.exec(`ALTER TABLE away RENAME TO copy_restores`));
     expect(await exchange(phone)).toStrictEqual({ refused: 'sync-held' });
-    expect(await store().releaseSync()).toBe(true);
-    expect(await store().releaseSync()).toBe(false);
+    expect(await store().releaseSync(RUNNING)).toBe(true);
+    expect(await store().releaseSync(RUNNING)).toBe(false);
   });
 
   test('戻す支度のあとに、入れ物ごと消す（退会の期限）が来たら、消さずに、落ちる。次は、起き直した入れ物を、消せる', async () => {
@@ -498,14 +499,14 @@ describe('途中で落ちたとき', () => {
 describe('戻った先が、思ったところでなかったとき', () => {
   test('戻った先に、写しを消す予約と、同期を止める印があった：予約は、無くす（目覚ましも）。止めた時刻は、今にする', async () => {
     const { phone } = await lived();
-    await store().holdSync();
-    await store().eraseCopy();
+    await store().holdSync(RUNNING);
+    await store().eraseCopy(RUNNING);
     now += 1;
     await keep();
     const there = now;
     now += HOUR;
-    await store().keepCopy();
-    await store().releaseSync();
+    await store().keepCopy(RUNNING);
+    await store().releaseSync(RUNNING);
     now += HOUR;
     await rewind({ to: there });
     // 目覚ましは、戻るかどうか、文書に無い。残っていたとしても、外す。
@@ -528,7 +529,7 @@ describe('戻った先が、思ったところでなかったとき', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const first = await rewound({ to: seconds + HOUR });
     expect(first.state).toMatchObject({ broken: true, last: { outcome: 'broken' }, shape: { whole: false }, devices: 0 });
-    expect(await store().releaseSync()).toBe('broken');
+    expect(await store().releaseSync(RUNNING)).toBe('broken');
     expect((await rowsOf())[0]).toMatchObject({ outcome: 'broken', openedAt: null });
     // 頼みが通らなくても、使えないことは、変わらない。
     machine.faults.ask = 'refused';
@@ -547,16 +548,16 @@ describe('戻った先が、思ったところでなかったとき', () => {
     now += HOUR;
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     expect((await rewound({ to: now - HOUR })).state.broken).toBe(true);
-    await store().eraseCopy();
+    await store().eraseCopy(RUNNING);
     now += ERASE_WAIT_MS;
     expect(await state()).toMatchObject({ broken: false, shape: { whole: true, kinds: {} }, heldSince: expect.any(Number) as number });
-    expect(await store().releaseSync()).toBe(true);
+    expect(await store().releaseSync(RUNNING)).toBe(true);
     expect(await rewind({ to: good })).toStrictEqual({ refused: 'erased' });
   });
 
   test('印が、消す前まで行きすぎたら、消した写しを、残さない（空の写しに、なる）', async () => {
     const { phone } = await lived();
-    await store().eraseCopy();
+    await store().eraseCopy(RUNNING);
     now += ERASE_WAIT_MS;
     expect((await state()).erasedAt).toBe(now);
     const erasedAt = now;
@@ -576,7 +577,7 @@ describe('戻った先が、思ったところでなかったとき', () => {
     now += HOUR;
     const { at, state: far } = await rewound({ to: now - 1 });
     expect(far).toMatchObject({ broken: true, last: { outcome: 'broken' }, shape: { whole: true } });
-    expect(await store().releaseSync()).toBe('broken');
+    expect(await store().releaseSync(RUNNING)).toBe('broken');
     expect((await rewound({ undo: at })).state).toMatchObject({ broken: false, last: { outcome: 'landed' } });
     await reopen('phone');
     expect(titles(await settle(synced))).toStrictEqual(LATEST);
@@ -663,7 +664,7 @@ test('断らずに戻すと、どうなるか：外したあとの世代を知�
   await runInDurableObject(cuts(), (_instance, { storage }) => void storage.sql.exec(`UPDATE copy_restores SET opened_at = NULL`));
   await rewound({ to: good });
   await reopen();
-  await store().linkDevice('phone');
+  await store().linkDevice('phone', RUNNING);
   mine = await settle(mine);
   expect(titles(mine)).toHaveProperty([R(2)], '消す前');
 });

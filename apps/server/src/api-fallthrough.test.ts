@@ -2,6 +2,7 @@ import { createExecutionContext } from 'cloudflare:test';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { api, type Bindings } from './api.ts';
 import { entry, passedEntry } from './entry.ts';
+import { QUIET } from './fake-stops.ts';
 import { API_HEADERS } from './headers.ts';
 import entrypoint from './index.ts';
 
@@ -32,8 +33,9 @@ afterEach(() => {
 });
 
 /** 渡す値に、点をためる数える先を足す。 */
-function recording(base: Bindings = {}) {
+function recording(rest: Bindings = {}) {
   const points: Point[] = [];
+  const base: Bindings = { ...QUIET, ...rest };
   base.USAGE = {
     writeDataPoint(point) {
       points.push(structuredClone(point));

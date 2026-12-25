@@ -5,5 +5,6 @@ export * from './account.ts';
 export * from './entrance.ts';
 export * from './features.ts';
 export * from './login.ts';
+export * from './notice.ts';
 export * from './refusals.ts';
 export * from './reply.ts';

@@ -8,7 +8,8 @@ import { cancellingHalted, WITHDRAW_WAIT_MS } from './account/withdrawal.ts';
 import { api, type Bindings } from './api.ts';
 import { QUIET_WATCH } from './catalog/fake-source.ts';
 import { entryOf } from './entry.ts';
-import { haltedAs, haltOf } from './halt.ts';
+import { RUNNING, stopsBy } from './fake-stops.ts';
+import { haltedAs } from './halt.ts';
 import { API_HEADERS } from './headers.ts';
 import entrypoint from './index.ts';
 import { checkedLogin, FAKE_PASSKEYS } from './login/fake-admin.ts';
@@ -145,13 +146,13 @@ describe('退会を選んでから、消えるまで', () => {
 
     const { token: again } = await throughDiscord(env, { id: MEMBER_ID, username: 'runner', discriminator: '0' });
     if (again === null) throw new Error('not signed in');
-    expect(await json(await get('/api/session', env, again))).toStrictEqual({ id: ids.member, admitted: true, suspended: false, withdrawing });
+    expect(await json(await get('/api/session', env, again))).toStrictEqual({ id: ids.member, admitted: true, suspended: false, withdrawing, name: null, admin: false });
     const refused = await synced(env, again);
     expect(refused.status).toBe(403);
     expect(await readReply(refused)).toStrictEqual({ type: 'refused', code: 'withdrawing' });
 
     expect(await json(await post(CANCEL, env, again))).toStrictEqual({ cancelled: true });
-    expect(await json(await get('/api/session', env, again))).toStrictEqual({ id: ids.member, admitted: true, suspended: false, withdrawing: null });
+    expect(await json(await get('/api/session', env, again))).toStrictEqual({ id: ids.member, admitted: true, suspended: false, withdrawing: null, name: null, admin: false });
     expect(await json(await get('/api/sync/devices', env, again))).toMatchObject({ devices: [{ device: 'device-1' }], erasing: null });
     await json(await synced(env, again));
     // 2回めは、もう無い。期限が過ぎても、消えない。
@@ -173,7 +174,7 @@ describe('退会を選んでから、消えるまで', () => {
     expect((await accounts()).map((row) => row.id)).toStrictEqual([ids.admin, ids.pending]);
     expect(await withdrawals()).toStrictEqual([]);
     expect((await get('/api/session', env, during)).status).toBe(401);
-    expect((await workerEnv.USER.get(workerEnv.USER.idFromName(ids.member)).listDevices()).devices).toStrictEqual([]);
+    expect((await workerEnv.USER.get(workerEnv.USER.idFromName(ids.member)).listDevices(RUNNING)).devices).toStrictEqual([]);
 
     // 鍵が無ければ、入れない（知らない人と、同じ）。鍵があれば、申請から。
     const user = { id: MEMBER_ID, username: 'runner', discriminator: '0' };
@@ -181,7 +182,7 @@ describe('退会を選んでから、消えるまで', () => {
     const { token: again } = await throughDiscord(env, user, KEY);
     if (again === null) throw new Error('not signed in');
     const session = (await json(await get('/api/session', env, again))) as { id: string };
-    expect(session).toStrictEqual({ id: expect.any(String), admitted: false, suspended: false, withdrawing: null });
+    expect(session).toStrictEqual({ id: expect.any(String), admitted: false, suspended: false, withdrawing: null, name: null, admin: false });
     expect(session.id).not.toBe(ids.member);
   });
 
@@ -306,11 +307,15 @@ describe('止める切り替え（DK-0065）', () => {
       if (found === undefined) throw new Error(name);
       return found;
     });
-    const seen: boolean[] = [];
-    for (const HALT of [undefined, 'off', 'all', 'site', 'later', 'nope', ...API_FEATURES, ...API_FEATURES.map((name) => `later, ${name}`)]) {
-      const halted = entries.some((one) => haltedAs(haltOf({ HALT }), one) !== null);
-      expect(cancellingHalted({ HALT }), String(HALT)).toBe(halted);
-      seen.push(halted);
+    const seen: string[] = [];
+    // ボタンで止めた名前（知らない名前・止められない名前も）を足しても、同じ。
+    for (const name of [null, 'site', 'nope', ...API_FEATURES]) {
+      for (const HALT of [undefined, 'off', 'all', 'site', 'later', 'nope', ...API_FEATURES, ...API_FEATURES.map((name) => `later, ${name}`)]) {
+        const stops = stopsBy(HALT, name === null ? [] : [name]);
+        const halted = entries.some((one) => haltedAs(stops, one) !== null) ? 'halted' : 'running';
+        expect(cancellingHalted(stops), `${String(HALT)} + ${String(name)}`).toBe(halted);
+        seen.push(halted);
+      }
     }
     // 見方が、空振りしていない（止まる値も、止まらない値も、ある）。
     expect(new Set(seen).size).toBe(2);

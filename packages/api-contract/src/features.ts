@@ -33,3 +33,13 @@ export const API_FEATURES = [
 ] as const;
 
 export type ApiFeature = (typeof API_FEATURES)[number];
+
+/** 管理の画面のボタンでは、止められない機能（DK-0159）。サイトを止めても答える道（`maintenance` を名乗る道）のある機能の全部（試験が、道の名乗りと比べる）。 */
+const NEVER_STOPPED = ['health', 'session', 'login', 'admin'] as const satisfies readonly ApiFeature[];
+/** ボタンで止められる機能。 */
+export type StoppableFeature = Exclude<ApiFeature, (typeof NEVER_STOPPED)[number]>;
+/** その名前は、ボタンで止められる機能か。 */
+export const isStoppable = (name: string): name is StoppableFeature => API_FEATURES.some((feature) => feature === name) && !NEVER_STOPPED.some((feature) => feature === name);
+/** ボタンで止められる物の名前：サイト（`site`）と、機能。 */
+export const STOP_NAMES: readonly ['site', ...StoppableFeature[]] = ['site', ...API_FEATURES.filter(isStoppable)];
+export type StopName = (typeof STOP_NAMES)[number];

@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { RUNNING } from '../fake-stops.ts';
 import type { Admin, AdminLogin } from '../login/admin.ts';
 import { checkedAdmin } from '../login/fake-admin.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
@@ -101,10 +102,10 @@ beforeEach(async () => {
 
 describe('一覧を見る（listDevicesOf）', () => {
   test('相手の、つないだ端末・つないでおける数・写しを消す予約。履歴には、入らない', async () => {
-    expect(await storeOf(one).linkDevice('device-1')).toBe('linked');
+    expect(await storeOf(one).linkDevice('device-1', RUNNING)).toBe('linked');
     const listing = await listDevicesOf(env, db, BY, one);
     expect(listing).toMatchObject({ devices: [{ device: 'device-1' }], erasing: null });
-    expect(listing).toStrictEqual(await storeOf(one).listDevices());
+    expect(listing).toStrictEqual(await storeOf(one).listDevices(RUNNING));
     // 入室の前の人の入れ物も、引く（空）。
     expect(await listDevicesOf(env, db, BY, two)).toMatchObject({ devices: [], erasing: null });
     expect(await logged()).toStrictEqual([]);
@@ -112,9 +113,9 @@ describe('一覧を見る（listDevicesOf）', () => {
 
   test('アカウントが無い番号は、null（入れ物の口を、呼ばない）。ある番号は、その番号の入れ物を、呼ぶ（管理者の番号では、ない）', async () => {
     const { asked, called, USER } = recording();
-    expect(await listDevicesOf({ USER }, db, BY, 'acc-none')).toBeNull();
+    expect(await listDevicesOf({ DB: env.DB, USER }, db, BY, 'acc-none')).toBeNull();
     expect(called).toStrictEqual([]);
-    expect(await listDevicesOf({ USER }, db, BY, one)).toStrictEqual({ devices: [], limit: 0, erasing: null, heldSince: null });
+    expect(await listDevicesOf({ DB: env.DB, USER }, db, BY, one)).toStrictEqual({ devices: [], limit: 0, erasing: null, heldSince: null });
     expect(called).toStrictEqual([['list', { halted: false }]]);
     expect(asked).toStrictEqual(['acc-none', one]);
   });
@@ -122,9 +123,9 @@ describe('一覧を見る（listDevicesOf）', () => {
 
 describe('変える操作（unlinkDeviceOf・eraseCopyOf・keepCopyOf・holdSyncOf・releaseSyncOf）と、履歴', () => {
   test('外す：一覧にあって、外したら、true。履歴に、1行（いつ・だれが・相手のアカウントの番号。端末の名前は、入らない）', async () => {
-    expect(await storeOf(one).linkDevice('device-1')).toBe('linked');
+    expect(await storeOf(one).linkDevice('device-1', RUNNING)).toBe('linked');
     expect(await unlinkDeviceOf(env, db, BY, one, 'device-1', NOW + 1)).toBe(true);
-    expect((await storeOf(one).listDevices()).devices).toStrictEqual([]);
+    expect((await storeOf(one).listDevices(RUNNING)).devices).toStrictEqual([]);
     expect(await logged()).toStrictEqual([row(NOW + 1, 'device-unlink', one)]);
     expect(JSON.stringify((await db.prepare(`SELECT * FROM admin_log`).all()).results)).not.toContain('device-1');
     // 一覧に無い端末：false。履歴には、命じたこととして、入る。
@@ -138,22 +139,22 @@ describe('変える操作（unlinkDeviceOf・eraseCopyOf・keepCopyOf・holdSync
     if (erasing === null) throw new Error('unexpected');
     expect(erasing.requestedAt).toBeGreaterThanOrEqual(before);
     expect(erasing.dueAt - erasing.requestedAt).toBe(ERASE_WAIT_MS);
-    expect((await storeOf(one).listDevices()).erasing).toStrictEqual(erasing);
+    expect((await storeOf(one).listDevices(RUNNING)).erasing).toStrictEqual(erasing);
     // もう一度：予約は、同じ。履歴は、もう1行。
     expect(await eraseCopyOf(env, db, BY, one, NOW + 2)).toStrictEqual(erasing);
     expect(await keepCopyOf(env, db, BY, one, NOW + 3)).toBe(true);
-    expect((await storeOf(one).listDevices()).erasing).toBeNull();
+    expect((await storeOf(one).listDevices(RUNNING)).erasing).toBeNull();
     expect(await keepCopyOf(env, db, BY, one, NOW + 4)).toBe(false);
     expect(await logged()).toStrictEqual([row(NOW + 1, 'copy-erase', one), row(NOW + 2, 'copy-erase', one), row(NOW + 3, 'copy-keep', one), row(NOW + 4, 'copy-keep', one)]);
   });
 
   test('本人が置いた予約を、取り消せる。管理者が置いた予約を、本人が、取り消せる（予約は、1人に1つで、だれが置いたかを、持たない）', async () => {
-    const own = await storeOf(one).eraseCopy();
+    const own = await storeOf(one).eraseCopy(RUNNING);
     expect(await eraseCopyOf(env, db, BY, one, NOW + 1)).toStrictEqual(own);
     expect(await keepCopyOf(env, db, BY, one, NOW + 2)).toBe(true);
     expect(await eraseCopyOf(env, db, BY, one, NOW + 3)).not.toBeNull();
-    expect(await storeOf(one).keepCopy()).toBe(true);
-    expect((await storeOf(one).listDevices()).erasing).toBeNull();
+    expect(await storeOf(one).keepCopy(RUNNING)).toBe(true);
+    expect((await storeOf(one).listDevices(RUNNING)).erasing).toBeNull();
   });
 
   test('同期を止める・戻す：止めた時刻は、入れ物の時計。もう一度止めても、前の時刻。戻したら、true。止めていなければ、false。履歴は、命じた数だけ', async () => {
@@ -163,7 +164,7 @@ describe('変える操作（unlinkDeviceOf・eraseCopyOf・keepCopyOf・holdSync
     expect(since).toBeLessThanOrEqual(Date.now());
     expect(await holdSyncOf(env, db, BY, one, NOW + 2)).toBe(since);
     expect((await listDevicesOf(env, db, BY, one))?.heldSince).toBe(since);
-    expect((await storeOf(two).listDevices()).heldSince).toBeNull();
+    expect((await storeOf(two).listDevices(RUNNING)).heldSince).toBeNull();
     expect(await releaseSyncOf(env, db, BY, one, NOW + 3)).toBe(true);
     expect((await listDevicesOf(env, db, BY, one))?.heldSince).toBeNull();
     expect(await releaseSyncOf(env, db, BY, one, NOW + 4)).toBe(false);
@@ -171,7 +172,7 @@ describe('変える操作（unlinkDeviceOf・eraseCopyOf・keepCopyOf・holdSync
   });
 
   test('入室の前の人も、相手にできる（見るのは、アカウントがあるか、だけ。入室の欄は、見ない）', async () => {
-    expect(await storeOf(two).linkDevice('device-1')).toBe('linked');
+    expect(await storeOf(two).linkDevice('device-1', RUNNING)).toBe('linked');
     expect(await unlinkDeviceOf(env, db, BY, two, 'device-1', NOW + 1)).toBe(true);
     expect(await eraseCopyOf(env, db, BY, two, NOW + 2)).not.toBeNull();
     expect(await keepCopyOf(env, db, BY, two, NOW + 3)).toBe(true);
@@ -182,22 +183,22 @@ describe('変える操作（unlinkDeviceOf・eraseCopyOf・keepCopyOf・holdSync
 
   test('アカウントが無い番号では、履歴に入らず、入れ物の口も、呼ばない（外す・取り消す・戻すは、false。予約を置く・同期を止めるは、null）', async () => {
     const { called, USER } = recording();
-    expect(await unlinkDeviceOf({ USER }, db, BY, 'acc-none', 'device-1', NOW)).toBe(false);
-    expect(await eraseCopyOf({ USER }, db, BY, 'acc-none', NOW)).toBeNull();
-    expect(await keepCopyOf({ USER }, db, BY, 'acc-none', NOW)).toBe(false);
-    expect(await holdSyncOf({ USER }, db, BY, 'acc-none', NOW)).toBeNull();
-    expect(await releaseSyncOf({ USER }, db, BY, 'acc-none', NOW)).toBe(false);
+    expect(await unlinkDeviceOf({ DB: env.DB, USER }, db, BY, 'acc-none', 'device-1', NOW)).toBe(false);
+    expect(await eraseCopyOf({ DB: env.DB, USER }, db, BY, 'acc-none', NOW)).toBeNull();
+    expect(await keepCopyOf({ DB: env.DB, USER }, db, BY, 'acc-none', NOW)).toBe(false);
+    expect(await holdSyncOf({ DB: env.DB, USER }, db, BY, 'acc-none', NOW)).toBeNull();
+    expect(await releaseSyncOf({ DB: env.DB, USER }, db, BY, 'acc-none', NOW)).toBe(false);
     expect(called).toStrictEqual([]);
     expect(await logged()).toStrictEqual([]);
   });
 
   test('相手は、渡した番号の人（管理者の番号の入れ物は、呼ばない）。履歴の「だれが」は、管理者の印の番号。入れ物の口には、渡された値で読んだ、止める切り替えが渡る', async () => {
     const { asked, called, USER } = recording();
-    expect(await unlinkDeviceOf({ USER }, db, BY, one, 'device-7', NOW + 1)).toBe(true);
-    expect(await eraseCopyOf({ USER, CUTS: env.CUTS, HALT: 'site' }, db, BY, one, NOW + 2)).toStrictEqual({ requestedAt: 1, dueAt: 2 });
-    expect(await keepCopyOf({ USER, CUTS: env.CUTS, HALT: 'later' }, db, BY, two, NOW + 3)).toBe(true);
-    expect(await holdSyncOf({ USER, HALT: 'site' }, db, BY, two, NOW + 4)).toBe(3);
-    expect(await releaseSyncOf({ USER }, db, BY, one, NOW + 5)).toBe(true);
+    expect(await unlinkDeviceOf({ DB: env.DB, USER }, db, BY, one, 'device-7', NOW + 1)).toBe(true);
+    expect(await eraseCopyOf({ DB: env.DB, USER, CUTS: env.CUTS, HALT: 'site' }, db, BY, one, NOW + 2)).toStrictEqual({ requestedAt: 1, dueAt: 2 });
+    expect(await keepCopyOf({ DB: env.DB, USER, CUTS: env.CUTS, HALT: 'later' }, db, BY, two, NOW + 3)).toBe(true);
+    expect(await holdSyncOf({ DB: env.DB, USER, HALT: 'site' }, db, BY, two, NOW + 4)).toBe(3);
+    expect(await releaseSyncOf({ DB: env.DB, USER }, db, BY, one, NOW + 5)).toBe(true);
     expect(asked).toStrictEqual([one, one, two, two, one]);
     expect(called).toStrictEqual([
       ['unlink', 'device-7', { halted: false }],
@@ -216,12 +217,12 @@ describe('変える操作（unlinkDeviceOf・eraseCopyOf・keepCopyOf・holdSync
   test('管理者の値が、入口の作った値そのものでなければ（名乗らせた値・写した値）、投げて、履歴にも、入らず、入れ物の束も、引かない', async () => {
     const { asked, called, USER } = recording();
     for (const forged of [{ account: 'acc-admin' } as Admin, { ...BY } as Admin]) {
-      await expect(listDevicesOf({ USER }, db, forged, one)).rejects.toThrow('admin is not checked');
-      await expect(unlinkDeviceOf({ USER }, db, forged, one, 'device-1', NOW)).rejects.toThrow('admin is not checked');
-      await expect(eraseCopyOf({ USER }, db, forged, one, NOW)).rejects.toThrow('admin is not checked');
-      await expect(keepCopyOf({ USER }, db, forged, one, NOW)).rejects.toThrow('admin is not checked');
-      await expect(holdSyncOf({ USER }, db, forged, one, NOW)).rejects.toThrow('admin is not checked');
-      await expect(releaseSyncOf({ USER }, db, forged, one, NOW)).rejects.toThrow('admin is not checked');
+      await expect(listDevicesOf({ DB: env.DB, USER }, db, forged, one)).rejects.toThrow('admin is not checked');
+      await expect(unlinkDeviceOf({ DB: env.DB, USER }, db, forged, one, 'device-1', NOW)).rejects.toThrow('admin is not checked');
+      await expect(eraseCopyOf({ DB: env.DB, USER }, db, forged, one, NOW)).rejects.toThrow('admin is not checked');
+      await expect(keepCopyOf({ DB: env.DB, USER }, db, forged, one, NOW)).rejects.toThrow('admin is not checked');
+      await expect(holdSyncOf({ DB: env.DB, USER }, db, forged, one, NOW)).rejects.toThrow('admin is not checked');
+      await expect(releaseSyncOf({ DB: env.DB, USER }, db, forged, one, NOW)).rejects.toThrow('admin is not checked');
     }
     expect(asked).toStrictEqual([]);
     expect(called).toStrictEqual([]);

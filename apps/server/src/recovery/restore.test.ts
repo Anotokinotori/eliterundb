@@ -5,6 +5,7 @@ import { grant, revoke } from '../admin/admission.ts';
 import { lift, suspend } from '../admin/measures.ts';
 import { cancelWithdrawalOf } from '../admin/withdrawals.ts';
 import { QUIET_WATCH } from '../catalog/fake-source.ts';
+import { RUNNING, stopsBy } from '../fake-stops.ts';
 import type { Admin } from '../login/admin.ts';
 import { readSession, startSession } from '../login/session.ts';
 import { runScheduled, type ScheduledBindings } from '../scheduled.ts';
@@ -41,7 +42,7 @@ const storeOf = (name: string) => env.USER.get(env.USER.idFromName(idOf(name)));
 /** 入室を許可された人。入れ物にも、中身がある。 */
 async function member(name: string): Promise<void> {
   await db.prepare(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES (?, ?, ?, ?)`).bind(idOf(name), discordOf(name), SUNDAY - DAY, SUNDAY - DAY).run();
-  await storeOf(name).linkDevice('device-1');
+  await storeOf(name).linkDevice('device-1', RUNNING);
 }
 async function withdraw(name: string, now: number, bindings: ScheduledBindings = OPEN): Promise<void> {
   const seen = await readSession(db, await startSession(db, idOf(name), EPOCH, now), EPOCH, now);
@@ -91,7 +92,7 @@ async function week() {
   await suspend(OPEN, db, BY, discordOf('lifted'), null, SUNDAY - DAY);
   await startSession(db, idOf('plain'), EPOCH, SUNDAY);
   const taken = await standing(SUNDAY);
-  await visitBackups(OPEN, SUNDAY);
+  await visitBackups(OPEN, stopsBy(), SUNDAY);
   const monday = SUNDAY + DAY;
   await revoke(OPEN, db, BY, idOf('revoked'), monday);
   await revoke(OPEN, db, BY, idOf('readmitted'), monday);

@@ -2,6 +2,7 @@ import { type CatalogEntry, type CatalogFacts, catalogEntrySchema, catalogOf } f
 import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { stopsBy, unsureBy } from '../fake-stops.ts';
 import type { Admin } from '../login/admin.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { approvedCatalog, factsText, readCatalog } from './entries.ts';
@@ -307,9 +308,9 @@ describe('入れ物（CatalogWatch）', () => {
   test('見に行く時だけ、取りに行く。今すぐ、なら、いつでも', async () => {
     const { asked, get } = fakeSource(fakeData(NEW_CHARACTER));
     vi.stubGlobal('fetch', get);
-    await visitCatalog(bindings, NOW);
+    await visitCatalog(bindings, stopsBy(), NOW);
     expect(asked).toHaveLength(4);
-    await visitCatalog(bindings, NOW + HOUR);
+    await visitCatalog(bindings, stopsBy(), NOW + HOUR);
     expect(asked).toHaveLength(4);
     expect(await checkNow(bindings, BY, NOW + HOUR)).toBeNull();
     expect(asked).toHaveLength(8);
@@ -318,7 +319,7 @@ describe('入れ物（CatalogWatch）', () => {
 
   test('取得元の側で落ちたら、訳を返す（投げない）。共有のデータの側で落ちたら、決まった文だけを投げる', async () => {
     vi.stubGlobal('fetch', () => Promise.reject(new Error('secret-9f3c')));
-    await visitCatalog(bindings, NOW);
+    await visitCatalog(bindings, stopsBy(), NOW);
     expect(await checkNow(bindings, BY, NOW)).toBe('unreachable');
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await db.prepare(`ALTER TABLE catalog_state RENAME TO catalog_state_away`).run();
@@ -340,10 +341,14 @@ describe('入れ物（CatalogWatch）', () => {
   test('止めているあいだ・あとでよいものを休んでいるあいだ・この機能を止めているあいだは、声をかけない。縛りが無ければ、投げる', async () => {
     const visited: string[] = [];
     const CATALOG = { idFromName: (name: string) => name, get: () => ({ visit: async () => (visited.push('visit'), null) }) };
-    for (const HALT of ['all', 'site', 'later', 'catalog', 'unreadable value']) await visitCatalog({ CATALOG, HALT }, NOW);
+    for (const HALT of ['all', 'site', 'later', 'catalog', 'unreadable value']) await visitCatalog({ CATALOG }, stopsBy(HALT), NOW);
+    for (const names of [['site'], ['catalog'], ['sync', 'catalog'], ['unknown']]) await visitCatalog({ CATALOG }, stopsBy(undefined, names), NOW);
+    // 分からない回も、声をかけない。
+    for (const HALT of [undefined, 'sync', 'site']) await visitCatalog({ CATALOG }, unsureBy(HALT), NOW);
     expect(visited).toStrictEqual([]);
-    for (const HALT of [undefined, 'off', 'sync']) await visitCatalog({ CATALOG, ...(HALT === undefined ? {} : { HALT }) }, NOW);
-    expect(visited).toHaveLength(3);
-    await expect(visitCatalog({}, NOW)).rejects.toThrow('not bound');
+    for (const HALT of [undefined, 'off', 'sync']) await visitCatalog({ CATALOG }, stopsBy(HALT), NOW);
+    await visitCatalog({ CATALOG }, stopsBy(undefined, ['sync']), NOW);
+    expect(visited).toHaveLength(4);
+    await expect(visitCatalog({}, stopsBy(), NOW)).rejects.toThrow('not bound');
   });
 });

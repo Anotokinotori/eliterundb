@@ -1,6 +1,7 @@
 import { edit, FIRST_TIMES_ID, incoming, type MemoryDevice, newMemoryDevice, outgoing, SYNC_KINDS, syncResponseSchema } from '@eliterundb/sync';
 import { env, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { RUNNING } from '../fake-stops.ts';
 import { ERASE_WATCH_MS } from './erasure.ts';
 import type { UserStore } from './user-store.ts';
 
@@ -27,7 +28,7 @@ type Stub = ReturnType<typeof fresh>;
 /** 模型の端末で、1往復する（要求を作る → 入れ物 → 答えを当てる）。 */
 async function exchange(stub: Stub, device: MemoryDevice): Promise<MemoryDevice> {
   const out = outgoing(SYNC_KINDS, device);
-  const reply = await stub.sync(new TextEncoder().encode(JSON.stringify(out.request)));
+  const reply = await stub.sync(new TextEncoder().encode(JSON.stringify(out.request)), RUNNING);
   if (!reply.ok) throw new Error(`refused: ${reply.code}`);
   return incoming(SYNC_KINDS, out.device, out.request, syncResponseSchema.parse(JSON.parse(reply.text)));
 }
@@ -35,10 +36,10 @@ async function exchange(stub: Stub, device: MemoryDevice): Promise<MemoryDevice>
 /** 中身のある入れ物：つないだ端末・送った変更・写しを消す予約（と、目覚まし）・同期を止める印。 */
 async function filled(): Promise<Stub> {
   const stub = fresh();
-  expect(await stub.linkDevice('device-1')).toBe('linked');
+  expect(await stub.linkDevice('device-1', RUNNING)).toBe('linked');
   await exchange(stub, edit(SYNC_KINDS, newMemoryDevice('device-1'), 'firstTimes', FIRST_TIMES_ID, { marks: ['a'] }));
-  await stub.holdSync();
-  await stub.eraseCopy();
+  await stub.holdSync(RUNNING);
+  await stub.eraseCopy(RUNNING);
   return stub;
 }
 
@@ -69,13 +70,13 @@ describe('入れ物ごと消す（wipe）', () => {
 
   test('消したあとに、同じ入れ物（同じ実体）が、どの口から呼ばれても、落ちずに、空の入れ物として答える', async () => {
     const calls: readonly [string, (stub: Stub) => Promise<unknown>, unknown][] = [
-      ['list', async (stub) => ({ ...(await stub.listDevices()), limit: 0 }), { devices: [], limit: 0, erasing: null, heldSince: null }],
-      ['sync', async (stub) => await stub.sync(new TextEncoder().encode(JSON.stringify(outgoing(SYNC_KINDS, newMemoryDevice('device-1')).request))), { ok: false, code: 'unlinked' }],
-      ['link', (stub) => stub.linkDevice('device-2'), 'linked'],
-      ['unlink', (stub) => stub.unlinkDevice('device-1'), false],
-      ['keep', (stub) => stub.keepCopy(), false],
-      ['release', (stub) => stub.releaseSync(), false],
-      ['hold', (stub) => stub.holdSync(), T0],
+      ['list', async (stub) => ({ ...(await stub.listDevices(RUNNING)), limit: 0 }), { devices: [], limit: 0, erasing: null, heldSince: null }],
+      ['sync', async (stub) => await stub.sync(new TextEncoder().encode(JSON.stringify(outgoing(SYNC_KINDS, newMemoryDevice('device-1')).request)), RUNNING), { ok: false, code: 'unlinked' }],
+      ['link', (stub) => stub.linkDevice('device-2', RUNNING), 'linked'],
+      ['unlink', (stub) => stub.unlinkDevice('device-1', RUNNING), false],
+      ['keep', (stub) => stub.keepCopy(RUNNING), false],
+      ['release', (stub) => stub.releaseSync(RUNNING), false],
+      ['hold', (stub) => stub.holdSync(RUNNING), T0],
     ];
     for (const [name, ask, expected] of calls) {
       const stub = await filled();
@@ -89,11 +90,11 @@ describe('入れ物ごと消す（wipe）', () => {
     await runInDurableObject<UserStore, void>(stub, async (instance) => {
       const wiping = instance.wipe();
       // 待っているあいだに、挟まる。
-      instance.listDevices();
+      instance.listDevices(RUNNING);
       await wiping;
-      expect(instance.listDevices()).toMatchObject({ devices: [], erasing: null, heldSince: null });
+      expect(instance.listDevices(RUNNING)).toMatchObject({ devices: [], erasing: null, heldSince: null });
     });
-    expect(await stub.listDevices()).toMatchObject({ devices: [], erasing: null, heldSince: null });
+    expect(await stub.listDevices(RUNNING)).toMatchObject({ devices: [], erasing: null, heldSince: null });
   });
 
   test('消えるのが、呼んだあとになっても、そのあいだに挟まった呼び出しのあとで、落ちない（作り直した表が、消えたあと、また作り直す）', async () => {
@@ -105,10 +106,10 @@ describe('入れ物ごと消す（wipe）', () => {
         await erase();
       });
       const wiping = instance.wipe();
-      expect(instance.listDevices().devices).toHaveLength(1);
+      expect(instance.listDevices(RUNNING).devices).toHaveLength(1);
       await wiping;
       spy.mockRestore();
-      expect(instance.listDevices()).toMatchObject({ devices: [], erasing: null, heldSince: null });
+      expect(instance.listDevices(RUNNING)).toMatchObject({ devices: [], erasing: null, heldSince: null });
     });
   });
 
@@ -134,6 +135,6 @@ describe('入れ物ごと消す（wipe）', () => {
     expect(error).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(error.mock.calls)).not.toContain('secret');
     expect(await insideOf(stub)).toStrictEqual(before);
-    expect((await stub.listDevices()).devices).toHaveLength(1);
+    expect((await stub.listDevices(RUNNING)).devices).toHaveLength(1);
   });
 });

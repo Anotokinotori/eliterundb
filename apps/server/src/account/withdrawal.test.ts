@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { stopsBy, unsureBy } from '../fake-stops.ts';
 import { type Account, readSession, startSession } from '../login/session.ts';
 import type { CutBindings } from '../recovery/cuts.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
@@ -229,7 +230,10 @@ test('消す時刻をずらす（postponeWithdrawals）：まだ消し始めて�
 });
 
 test('取り消す道を止める値（cancellingHalted）：all・site・withdrawal・login・session・読めない値。ほかの機能・later・値が無いときは、止まらない', () => {
-  for (const HALT of ['all', 'site', 'withdrawal', 'login', 'session', 'later, login', 'nope']) expect(cancellingHalted({ HALT }), HALT).toBe(true);
-  for (const HALT of [undefined, '', 'off', 'later', 'admin', 'sync', 'health', 'admin, sync']) expect(cancellingHalted({ HALT }), String(HALT)).toBe(false);
-  expect(cancellingHalted(undefined)).toBe(false);
+  for (const HALT of ['all', 'site', 'withdrawal', 'login', 'session', 'later, login', 'nope']) expect(cancellingHalted(stopsBy(HALT)), HALT).toBe('halted');
+  for (const HALT of [undefined, '', 'off', 'later', 'admin', 'sync', 'health', 'admin, sync']) expect(cancellingHalted(stopsBy(HALT)), String(HALT)).toBe('running');
+  // ボタンで止めた分も、同じ。分からなければ、`HALT` だけで止まると分かるもののほかは、分からない。
+  for (const name of ['site', 'withdrawal', 'login', 'unknown']) expect(cancellingHalted(stopsBy(undefined, [name])), name).toBe('halted');
+  for (const name of ['sync', 'records']) expect(cancellingHalted(stopsBy(undefined, [name])), name).toBe('running');
+  expect([cancellingHalted(unsureBy()), cancellingHalted(unsureBy('sync')), cancellingHalted(unsureBy('login'))]).toStrictEqual(['unknown', 'unknown', 'halted']);
 });

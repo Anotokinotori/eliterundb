@@ -6,6 +6,7 @@ import type { Bindings } from './api.ts';
 import { SYNC_LIMITS } from '@eliterundb/sync';
 import { body, BODY_DEPTH, parseJson, rawBody, readJson, readRaw } from './body.ts';
 import { entry } from './entry.ts';
+import { QUIET } from './fake-stops.ts';
 import { refusal, reportFailure } from './refuse.ts';
 
 // 要求の本文を読む（DK-0064）。
@@ -221,7 +222,7 @@ describe('本文の形を確かめる（body）', () => {
     return c.json({ id: c.req.param('id'), value, commit: c.env.COMMIT ?? null });
   });
   const OWN = { ...JSON_TYPE, origin: HERE, 'sec-fetch-site': 'same-origin' };
-  const send = (payload: BodyInit | null, headers: Record<string, string> = OWN) => app.request(`${HERE}/items/i1`, { method: 'POST', body: payload, headers }, { COMMIT: 'c' });
+  const send = (payload: BodyInit | null, headers: Record<string, string> = OWN) => app.request(`${HERE}/items/i1`, { method: 'POST', body: payload, headers }, { ...QUIET, COMMIT: 'c' });
 
   test('形に合えば、道は、確かめたあとの値を受け取る（既定値が入り、知らない欄は落ちる）', async () => {
     ran.length = 0;
@@ -269,7 +270,7 @@ describe('本文の形を確かめる（body）', () => {
   });
 
   test('画面の窓口には、送る形の型（形の入力の型）が渡る', async () => {
-    const client = hc<typeof app>(HERE, { fetch: (input: RequestInfo | URL, init?: RequestInit) => app.request(input, init, { COMMIT: 'c' }) });
+    const client = hc<typeof app>(HERE, { fetch: (input: RequestInfo | URL, init?: RequestInit) => app.request(input, init, { ...QUIET, COMMIT: 'c' }) });
     const post = client.items[':id'].$post;
     expectTypeOf<InferRequestType<typeof post>['json']>().toEqualTypeOf<z.input<typeof schema>>();
     expectTypeOf<InferRequestType<typeof post>['param']>().toEqualTypeOf<{ id: string }>();
@@ -307,7 +308,7 @@ describe('形の確かめが投げたとき（body）', () => {
         reportFailure(error);
         return refusal('failed');
       });
-    const send = (payload: string) => app.request(`${HERE}/x`, { method: 'POST', body: payload, headers: { ...JSON_TYPE, origin: HERE } });
+    const send = (payload: string) => app.request(`${HERE}/x`, { method: 'POST', body: payload, headers: { ...JSON_TYPE, origin: HERE } }, QUIET);
     return { ran, send };
   }
   const nested = (depth: number) => `{"a":${'['.repeat(depth)}${']'.repeat(depth)}}`;
@@ -368,7 +369,7 @@ describe('形の確かめが投げたとき（body）', () => {
         reportFailure(thrown);
         return refusal('failed');
       });
-    const res = await app.request(`${HERE}/x`, { method: 'POST', body: '{"a":"x"}', headers: { ...JSON_TYPE, origin: HERE } });
+    const res = await app.request(`${HERE}/x`, { method: 'POST', body: '{"a":"x"}', headers: { ...JSON_TYPE, origin: HERE } }, QUIET);
     expect(res.status).toBe(500);
     expect(await res.json()).toStrictEqual({ error: 'failed' });
     expect(ran).toBe(false);
@@ -471,7 +472,7 @@ describe('本文を、バイトのまま、道に渡す（rawBody）', () => {
     return c.json({ bytes: c.var.body.byteLength });
   });
   const OWN = { ...JSON_TYPE, origin: HERE, 'sec-fetch-site': 'same-origin' };
-  const send = (payload: BodyInit | null, headers: Record<string, string> = OWN) => app.request(`${HERE}/items`, { method: 'POST', body: payload, headers });
+  const send = (payload: BodyInit | null, headers: Record<string, string> = OWN) => app.request(`${HERE}/items`, { method: 'POST', body: payload, headers }, QUIET);
 
   test('道は、送られたままのバイトを受け取る（形に合わない・JSON として読めない本文でも。確かめるのは、道の先）', async () => {
     for (const payload of ['{"name":"a"}', '{"nope":true}', '{"name":', '']) {
@@ -511,7 +512,7 @@ describe('本文を、バイトのまま、道に渡す（rawBody）', () => {
   });
 
   test('画面の窓口には、名乗った、送る形の型が渡る（型だけ。ここでは、確かめない）', async () => {
-    const client = hc<typeof app>(HERE, { fetch: (input: RequestInfo | URL, init?: RequestInit) => app.request(input, init) });
+    const client = hc<typeof app>(HERE, { fetch: (input: RequestInfo | URL, init?: RequestInit) => app.request(input, init, QUIET) });
     const post = client.items.$post;
     expectTypeOf<InferRequestType<typeof post>['json']>().toEqualTypeOf<Sent>();
     ran.length = 0;
@@ -548,7 +549,7 @@ describe('本文を、バイトのまま、道に渡す（rawBody）', () => {
         reportFailure(thrown);
         return refusal('failed');
       });
-    const res = await broken.request(`${HERE}/x`, { method: 'POST', body: '{"a":"x"}', headers: { ...JSON_TYPE, origin: HERE } });
+    const res = await broken.request(`${HERE}/x`, { method: 'POST', body: '{"a":"x"}', headers: { ...JSON_TYPE, origin: HERE } }, QUIET);
     expect(res.status).toBe(500);
     expect(await res.json()).toStrictEqual({ error: 'failed' });
     expect(reached).toBe(false);

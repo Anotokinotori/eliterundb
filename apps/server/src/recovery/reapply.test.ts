@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:test';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { WITHDRAW_WAIT_MS } from '../account/withdrawal.ts';
+import { stopsBy } from '../fake-stops.ts';
 import type { Admin } from '../login/admin.ts';
 import { startSession } from '../login/session.ts';
 import { migrate, MIGRATIONS, type SharedDb } from '../shared/db.ts';
@@ -245,9 +246,9 @@ describe('当てないとき・落ちたとき', () => {
     await account('a', 1);
     await mustNote(env, [cut('withdraw', 'a', NOW - 5, NOW)]);
     // 退会の予約の表（版 5）が、まだ無い版に戻す。
-    expect(MIGRATIONS.length).toBe(15);
+    expect(MIGRATIONS.length).toBe(16);
     const records = ['public_route_versions', 'public_routes', 'public_route_ids', 'record_requests', 'record_runners', 'records', 'runners'];
-    await db.batch([...records.map((name) => db.prepare(`DROP TABLE ${name}`)), db.prepare(`DROP TABLE daily_limit`), db.prepare(`DROP TABLE shown_mark`), db.prepare(`DROP TABLE withdrawals`), db.prepare(`DROP TABLE pulse`), db.prepare(`DROP TABLE catalog_entries`), db.prepare(`DROP TABLE catalog_state`), db.prepare(`DROP TABLE enemy_kind_sets`), db.prepare(`DROP INDEX admin_log_records`), db.prepare(`ALTER TABLE admin_log DROP COLUMN subject`), db.prepare(`ALTER TABLE accounts DROP COLUMN reserved_at`), db.prepare(`DROP INDEX accounts_renumbered`), db.prepare(`ALTER TABLE accounts DROP COLUMN renumbered_at`), db.prepare(`DELETE FROM schema_versions WHERE version >= 5`)]);
+    await db.batch([...records.map((name) => db.prepare(`DROP TABLE ${name}`)), db.prepare(`DROP TABLE daily_limit`), db.prepare(`DROP TABLE site_stops`), db.prepare(`DROP TABLE site_notices`), db.prepare(`DROP TABLE shown_mark`), db.prepare(`DROP TABLE withdrawals`), db.prepare(`DROP TABLE pulse`), db.prepare(`DROP TABLE catalog_entries`), db.prepare(`DROP TABLE catalog_state`), db.prepare(`DROP TABLE enemy_kind_sets`), db.prepare(`DROP INDEX admin_log_records`), db.prepare(`ALTER TABLE admin_log DROP COLUMN subject`), db.prepare(`ALTER TABLE accounts DROP COLUMN reserved_at`), db.prepare(`DROP INDEX accounts_renumbered`), db.prepare(`ALTER TABLE accounts DROP COLUMN renumbered_at`), db.prepare(`DELETE FROM schema_versions WHERE version >= 5`)]);
     expect((await apply({ ...HALTED, DB }, NOW))?.changed).toStrictEqual(changed({ withdraw: 1 }));
     expect(sent.findIndex((sql) => sql.startsWith('CREATE TABLE withdrawals'))).toBeLessThan(sent.findIndex((sql) => sql.startsWith('INSERT INTO withdrawals')));
     expect(await leaving()).toStrictEqual([['a', NOW - 5, LATER, null]]);
@@ -352,7 +353,7 @@ describe('前の時点に戻っているとき（DK-0090・DK-0092）', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     // 写しは、戻した先より前のものだけ。
     await account('first');
-    await visitBackups(OPEN, NOW - DAY);
+    await visitBackups(OPEN, stopsBy(), NOW - DAY);
     await rolledBack(null);
     await mustNote(env, [cut('suspend', 'x', NOW + 1)]);
     const before = JSON.stringify(await snapshot(db));

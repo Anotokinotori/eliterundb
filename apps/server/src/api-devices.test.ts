@@ -6,7 +6,8 @@ import { hc, type InferRequestType, type InferResponseType } from 'hono/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 import { type Api, api, type Bindings } from './api.ts';
 import { entryOf } from './entry.ts';
-import { haltedAs, haltOf } from './halt.ts';
+import { stopsBy } from './fake-stops.ts';
+import { haltedAs } from './halt.ts';
 import { API_HEADERS } from './headers.ts';
 import entrypoint from './index.ts';
 import { SESSION_COOKIE, startSession } from './login/session.ts';
@@ -602,11 +603,15 @@ describe('サーバーの写しを消す予約（置く・取り消す）', () =
       if (found === undefined) throw new Error(name);
       return found;
     });
-    const seen: boolean[] = [];
-    for (const HALT of [undefined, 'off', 'all', 'site', 'later', 'nope', ...API_FEATURES, ...API_FEATURES.map((name) => `later, ${name}`)]) {
-      const halted = entries.some((one) => haltedAs(haltOf({ HALT }), one) !== null);
-      expect(erasureHalted({ HALT }), String(HALT)).toBe(halted);
-      seen.push(halted);
+    const seen: string[] = [];
+    // ボタンで止めた名前（知らない名前・止められない名前も）を足しても、同じ。
+    for (const name of [null, 'site', 'nope', ...API_FEATURES]) {
+      for (const HALT of [undefined, 'off', 'all', 'site', 'later', 'nope', ...API_FEATURES, ...API_FEATURES.map((name) => `later, ${name}`)]) {
+        const stops = stopsBy(HALT, name === null ? [] : [name]);
+        const halted = entries.some((one) => haltedAs(stops, one) !== null) ? 'halted' : 'running';
+        expect(erasureHalted(stops), `${String(HALT)} + ${String(name)}`).toBe(halted);
+        seen.push(halted);
+      }
     }
     expect(new Set(seen).size).toBe(2);
   });

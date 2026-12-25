@@ -21,19 +21,22 @@ const db: SharedDb = workerEnv.DB;
 
 type Point = { indexes: string[]; blobs: string[]; doubles: number[] };
 
-/** 共有のデータに送った文と、数えた点を、書き留める。 */
+/** ボタンで止めている物を読む文（DK-0159）。 */
+const STOPS = 'SELECT name FROM site_stops';
+/** 共有のデータに送った文（ボタンで止めている物を読んだ分は、分けて、`stops` に）と、数えた点を、書き留める。 */
 function watching(rest: EntryBindings = {}) {
   const sent: string[] = [];
+  const stops: string[] = [];
   const points: Point[] = [];
   const DB: SharedDb = {
     prepare: (sql) => {
-      sent.push(sql);
+      (sql === STOPS ? stops : sent).push(sql);
       return db.prepare(sql);
     },
     batch: (statements) => db.batch(statements),
   };
   const env: EntryBindings = { DB, SESSION_EPOCH: EPOCH, USAGE: { writeDataPoint: (point) => void points.push(structuredClone(point)) }, ...rest };
-  return { sent, points, env };
+  return { sent, stops, points, env };
 }
 
 /** 4つの相手の道を持つ、試しの振り分け。道の中身は、渡されたアカウントを、書き留めて、返す。 */
@@ -246,16 +249,17 @@ describe('通す相手（who）ごとの、入口の答え', () => {
 describe('共有のデータを読むのは、要るときだけ', () => {
   const READ = /^SELECT .* FROM sessions /;
 
-  test('だれでも通す道（anyone）は、ログインのクッキーがあっても、読まない', async () => {
+  test('だれでも通す道（anyone）は、ログインのクッキーがあっても、ログインを読まない（読むのは、ボタンで止めている物だけ）', async () => {
     for (const mode of ENTRANCE_MODES) {
       const { app } = appFor(entryFor(mode));
-      const { sent, env } = watching();
+      const { sent, stops, env } = watching();
       expect((await app.request(`${HERE}/anyone`, { headers: cookieOf(tokens.admitted) }, env)).status, mode).toBe(200);
       expect(sent, mode).toStrictEqual([]);
+      expect(stops, mode).toHaveLength(1);
     }
   });
 
-  test('クッキーが無い・形が違う・代が読めない要求では、読まずに、signed-out', async () => {
+  test('クッキーが無い・形が違う・代が読めない要求では、ログインを読まずに、signed-out', async () => {
     const { app } = appFor(entryFor('approval'));
     const cases: readonly [Record<string, string>, EntryBindings][] = [
       [{}, {}],
@@ -264,23 +268,24 @@ describe('共有のデータを読むのは、要るときだけ', () => {
       [cookieOf(tokens.admitted), { SESSION_EPOCH: 'nope' }],
     ];
     for (const [headers, rest] of cases) {
-      const { sent, env } = watching(rest);
+      const { sent, stops, env } = watching(rest);
       const res = await app.request(`${HERE}/member`, { headers }, env);
       expect(res.status, JSON.stringify(headers)).toBe(401);
       expect(sent, JSON.stringify(headers)).toStrictEqual([]);
+      expect(stops, JSON.stringify(headers)).toHaveLength(1);
     }
   });
 
-  test('形の合ったクッキーがあれば、1回だけ読む（通すときも、断るときも）。書かない', async () => {
+  test('形の合ったクッキーがあれば、ログインを1回だけ読む（通すときも、断るときも）。ボタンで止めている物も、1回だけ。書かない', async () => {
     const { app } = appFor(entryFor('approval'));
     for (const [headers, status] of [
       [cookieOf(tokens.admitted), 200],
       [cookieOf(tokens.pending), 403],
       [cookieOf('z'.repeat(43)), 401],
     ] as const) {
-      const { sent, env } = watching();
+      const { sent, stops, env } = watching();
       expect((await app.request(`${HERE}/member`, { headers }, env)).status).toBe(status);
-      expect(sent).toHaveLength(1);
+      expect([sent.length, stops.length]).toStrictEqual([1, 1]);
       expect(sent[0]).toMatch(READ);
     }
   });
@@ -306,11 +311,11 @@ describe('見る順：止める切り替え → 送り元 → ログインと入
         ['health', 'feature-stopped'],
         ['nope', 'maintenance'],
       ] as const) {
-        const { sent, points, env } = watching({ HALT: halt });
+        const { sent, stops, points, env } = watching({ HALT: halt });
         const res = await app.request(`${HERE}/member`, { headers }, env);
         expect(res.status, halt).toBe(503);
         expect(await res.json(), halt).toStrictEqual({ error: code });
-        expect(sent, halt).toStrictEqual([]);
+        expect([...sent, ...stops], halt).toStrictEqual([]);
         expect(points.map((p) => p.blobs), halt).toStrictEqual([['halted', '503']]);
       }
     }
@@ -328,12 +333,12 @@ describe('見る順：止める切り替え → 送り元 → ログインと入
     ];
     for (const [method, headers] of foreign) {
       for (const cookie of [{}, cookieOf(tokens.admitted)]) {
-        const { sent, points, env } = watching();
+        const { sent, stops, points, env } = watching();
         const res = await app.request(`${HERE}/member`, { method, headers: { ...headers, ...cookie } }, env);
         const name = `${method} ${JSON.stringify(headers)}`;
         expect(res.status, name).toBe(403);
         expect(await res.json(), name).toStrictEqual({ error: 'cross-origin' });
-        expect(sent, name).toStrictEqual([]);
+        expect([...sent, ...stops], name).toStrictEqual([]);
         expect(points.map((p) => p.blobs), name).toStrictEqual([['refused', '403']]);
       }
     }
@@ -453,11 +458,14 @@ describe('確かめられないときは、通さない', () => {
     expect(ran).toStrictEqual([]);
   });
 
-  test('共有のデータが読めなくても、だれでも通す道と、クッキーの無い要求は、いつもどおり', async () => {
-    const { app } = appFor(entryFor('approval'));
-    const env = () => watching({ DB: broken('down') }).env;
-    expect((await app.request(`${HERE}/anyone`, { headers: cookieOf(tokens.admitted) }, env())).status).toBe(200);
-    expect((await app.request(`${HERE}/member`, {}, env())).status).toBe(401);
+  test('共有のデータが読めなければ、だれでも通す道と、クッキーの無い要求も、failed（止まっているかが、分からない）。止めても答える道（open）の、クッキーの無い要求は、いつもどおり', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const app = appFor(entryFor('approval'))
+      .app.get('/open', entry({ feature: 'health', who: 'anyone', open: 'maintenance' }), (c) => c.json({ who: 'open' }))
+      .get('/open/signed-in', entry({ feature: 'health', who: 'signed-in', open: 'maintenance' }), (c) => c.json({ who: 'open' }));
+    const ask = async (path: string, headers: Record<string, string> = {}) => (await app.request(`${HERE}${path}`, { headers }, watching({ DB: broken('down') }).env)).status;
+    expect([await ask('/anyone'), await ask('/anyone', cookieOf(tokens.admitted)), await ask('/member')]).toStrictEqual([500, 500, 500]);
+    expect([await ask('/open'), await ask('/open/signed-in'), await ask('/open/signed-in', cookieOf(tokens.admitted))]).toStrictEqual([200, 401, 500]);
   });
 
   test('道の中で、その日の枠が尽きた誤りが投げられたら、落ちたときの受け止めの busy。数えるのは、failed・429', async () => {

@@ -5,7 +5,8 @@ import { hc, type InferResponseType } from 'hono/client';
 import { beforeAll, beforeEach, describe, expect, expectTypeOf, test } from 'vitest';
 import { api, type Api, type Bindings } from './api.ts';
 import { entryOf } from './entry.ts';
-import { haltedAs, haltOf } from './halt.ts';
+import { stopsBy } from './fake-stops.ts';
+import { haltedAs } from './halt.ts';
 import { API_HEADERS } from './headers.ts';
 import entrypoint from './index.ts';
 import { SESSION_COOKIE, startSession } from './login/session.ts';
@@ -248,11 +249,15 @@ describe('止める切り替え（DK-0065）', () => {
       if (found === undefined) throw new Error(name);
       return found;
     });
-    const seen: boolean[] = [];
-    for (const HALT of [undefined, 'off', 'all', 'site', 'later', 'nope', ...API_FEATURES, ...API_FEATURES.map((name) => `later, ${name}`)]) {
-      const halted = entries.some((one) => haltedAs(haltOf({ HALT }), one) !== null);
-      expect(returningHalted({ HALT }), String(HALT)).toBe(halted);
-      seen.push(halted);
+    const seen: string[] = [];
+    // ボタンで止めた名前（知らない名前・止められない名前も）を足しても、同じ。
+    for (const name of [null, 'site', 'nope', ...API_FEATURES]) {
+      for (const HALT of [undefined, 'off', 'all', 'site', 'later', 'nope', ...API_FEATURES, ...API_FEATURES.map((name) => `later, ${name}`)]) {
+        const stops = stopsBy(HALT, name === null ? [] : [name]);
+        const halted = entries.some((one) => haltedAs(stops, one) !== null) ? 'halted' : 'running';
+        expect(returningHalted(stops), `${String(HALT)} + ${String(name)}`).toBe(halted);
+        seen.push(halted);
+      }
     }
     expect(new Set(seen).size).toBe(2);
   });

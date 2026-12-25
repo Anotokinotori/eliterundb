@@ -9,6 +9,7 @@
 //   （読むだけの口〔一覧〕でも、受けない同期の要求でも）、表を作って、版を書く。
 // - 入れ物ごと消す口（`wipe`）・前の時点に戻す口（`rewindCopy`）・同期を戻す口（`releaseSync`）のほかは、どの口も、待つ所が無い
 //   （1つの呼び出しの途中に、ほかの呼び出しは、挟まらない）。目覚ましを掛ける・外すのも、終わるのを待たずに、続ける。
+//   目覚まし（`alarm`）は、止める物を読むあいだだけ、待つ。そのあいだに、ほかの呼び出しが挟まるので、読んだあとに、予約と時刻を、見直す。
 //   戻す2つの口が待っているあいだは、ほかの呼び出しを、待たせる（`#alone`）。
 // - 前の時点に戻す（DK-0094。印と、断る決まりは、rewind.ts）：入れ物は、起きるたびに、ほかの呼び出しを受ける前に、記録の入れ物
 //   （recovery/cuts.ts の `CopyRestore`）に、自分を戻した分を聞く（`#arrive`）。戻っていて、まだ直していなければ、1回の書き込みで：世代を変える
@@ -21,30 +22,31 @@
 //   予約があるあいだは、口が呼ばれるたびに、目覚ましを、掛け直す（目覚ましが、失われていても、次の呼び出しで、戻る）。
 //   読めない同期の要求は、予約を見ない（片付けも、掛け直しも、しない）。予約を置いたことを、切ったもの・消したものの記録に入れるのは、
 //   呼ぶ側（user/stores.ts。DK-0083）。この入れ物は、記録を知らない。
-// - 止める切り替え（halt.ts。DK-0065）：目覚ましは、道の入口を通らないので、消す所（`#settle`）が、自分で見る。
-//   この入れ物に渡された値（`this.env`）が、本人が予約を取り消すのに通る道の、どれかを止める値なら（ログインし直す道も、
-//   数える。stores.ts の `ERASING_AS`）、期限が来ていても、消さずに、消す時刻を、そこから `ERASE_WAIT_MS` あとへ、ずらす。
+// - 止める切り替え（halt.ts。DK-0065・DK-0159）：目覚ましは、道の入口を通らないので、鳴るたびに、自分で読む（予約があるときだけ）。
+//   道から呼ぶときは、本人の道も、管理者の道も、呼ぶ側（Worker）が読んだ答えを、口に渡す（`HaltSeen`）。
+//   消す所（`#settle`）は、それと、この入れ物に渡された `HALT`（`this.env`）の、どちらかで、本人が予約を取り消すのに通る道の、どれかが
+//   止まっていれば（ログインし直す道も、数える。stores.ts の `ERASING_AS`）、期限が来ていても、消さずに、消す時刻を、そこから
+//   `ERASE_WAIT_MS` あとへ、ずらす。分からなければ、消さず、ずらしもせずに、次の目覚まし（`ERASE_WATCH_MS` あと）で、見直す。
 //   見るのは、`#settle` に来たとき（目覚ましが鳴ったとき・口が呼ばれたとき）だけ。
-//   そのために、予約があるあいだ、目覚ましを、`ERASE_WATCH_MS` ごとに鳴らす。見に来なかったあいだに、止めて、解いたものは、
-//   知らない（ずらさない）。秘密を変えたあと、動いている入れ物に、新しい値が、いつ渡るかは、実行環境が決める。
-//   道から呼ぶときは、本人の道も、管理者の道も、呼ぶ側（Worker）に渡された値で読んだ切り替えを、口に渡す（`HaltSeen`）。
-//   `#settle` は、それと、この入れ物に渡された値の、どちらかが、止まる値なら、消さずに、ずらす。
+//   そのために、予約があるあいだ、目覚ましを、`ERASE_WATCH_MS` ごとに鳴らす。見に来なかったあいだ（分からなかった回も）に、止めて、
+//   解いたものは、知らない（ずらさない）。秘密を変えたあと、動いている入れ物に、新しい値が、いつ渡るかは、実行環境が決める。
 // - 同期を止める印（DK-0081）：管理者が置く。印があるあいだ、つないだ端末の、同期の要求を、`sync-held` で断る（同期の台帳も、
 //   まとまりも、読まない・書かない）。ほかの口は、印があっても、同じに動く。期限の来た写しは、印があっても、消す（印は、残る）。
 import { readRequest } from '@eliterundb/sync';
 import { DurableObject } from 'cloudflare:workers';
 import { parseJson } from '../body.ts';
-import type { HaltBindings } from '../halt.ts';
+import { type HaltBindings, haltedBySecret } from '../halt.ts';
 import { within } from '../recovery/backups.ts';
 import { type CopyOutcome, copyRestoresOf, endCopyRestore, openCopyRestores, startCopyRestore, undoOfCopyRestore } from '../recovery/cuts.ts';
 import { reportFailure, sealed } from '../refuse.ts';
+import { stopsOf } from '../stops.ts';
 import { DeviceList } from './devices.ts';
 import { ERASE_WAIT_MS, Erasure, ringAt } from './erasure.ts';
 import { Hold } from './hold.ts';
 import { arrivalOf, laterOf, overshootOf, refusalOf, type RewindTarget, wentBack } from './rewind.ts';
 import { RewindMark } from './rewind-mark.ts';
 import { migrate } from './schema.ts';
-import { type CopyState, type DeviceListing, type Erasing, erasureHalted, type HaltSeen, type LinkOutcome, type RewindReply, type SyncReply } from './stores.ts';
+import { type CopyState, type DeviceListing, type Erasing, ERASING_AS, type HaltSeen, haltSeenIn, type LinkOutcome, type RewindReply, type SyncReply } from './stores.ts';
 import { SYNC_QUOTA, SyncStore } from './sync-store.ts';
 
 const BAD_REQUEST: SyncReply = { ok: false, code: 'bad-request' };
@@ -156,9 +158,9 @@ export class UserStore extends DurableObject<StoreEnv> {
    * 答えを作ったあとで、期限の過ぎた、消した印を掃除する（先に掃除すると、長く離れていた端末が、まだ残っている印を、受け取れない）。
    * 掃除で落ちても、答えは返す（要求の分は、もう、書き終えている。ここで失敗にすると、端末は、入った変更の答えを、受け取れない）。
    * 落ちたことは、別の頭の語で、記録に出す。掃除は、次の要求で、また試す。
-   * `seen` は、呼ぶ側が読んだ、止める切り替え（`#settle`。どの口でも、同じ）。
+   * `seen` は、呼ぶ側が見た、止まっているかの答え（`#settle`。どの口でも、同じ）。
    */
-  sync(body: Uint8Array, seen?: HaltSeen): SyncReply {
+  sync(body: Uint8Array, seen: HaltSeen): SyncReply {
     const now = Date.now();
     let text: string;
     try {
@@ -188,7 +190,7 @@ export class UserStore extends DurableObject<StoreEnv> {
    * 一覧にあれば（もう、あったときも）、`linked`。一覧が、いっぱいで、足せなければ、`full`。同期の中身には、触らない。
    * 写しを消す予約があれば、一覧を見ずに、`erasing`（足さない。もう一覧にある端末でも。DK-0079）。`seen` は、`sync` と同じ。
    */
-  linkDevice(device: string, seen?: HaltSeen): LinkOutcome {
+  linkDevice(device: string, seen: HaltSeen): LinkOutcome {
     return this.#guarded(() => {
       const now = Date.now();
       if (this.#erasing(now, seen) !== null) return 'erasing';
@@ -201,7 +203,7 @@ export class UserStore extends DurableObject<StoreEnv> {
    * 外した端末の、次の同期の要求は、`unlinked` で断る。写しを消す予約があっても、外せる。
    * `seen` は、`sync` と同じ。
    */
-  unlinkDevice(device: string, seen?: HaltSeen): boolean {
+  unlinkDevice(device: string, seen: HaltSeen): boolean {
     return this.#guarded(() => {
       this.#erasing(Date.now(), seen);
       return this.#devices.unlink(device);
@@ -212,7 +214,7 @@ export class UserStore extends DurableObject<StoreEnv> {
    * つないだ端末の一覧（つないだ順）と、つないでおける数と、写しを消す予約（無ければ、null）と、同期を止めた時刻（止めていなければ、null）。
    * `seen` は、`sync` と同じ。
    */
-  listDevices(seen?: HaltSeen): DeviceListing {
+  listDevices(seen: HaltSeen): DeviceListing {
     return this.#guarded(() => {
       const erasing = this.#erasing(Date.now(), seen);
       return { ...this.#devices.list(), erasing, heldSince: this.#hold.since() };
@@ -224,7 +226,7 @@ export class UserStore extends DurableObject<StoreEnv> {
    * もう置いてあれば、何も変えずに、それを返す（期限を、延ばさない。だれが置いたかは、持たない）。ここでは、消さない
    * （消すのは、期限が来てから）。目覚ましを、掛ける（`ringAt`）。`seen` は、`sync` と同じ。
    */
-  eraseCopy(seen?: HaltSeen): Erasing {
+  eraseCopy(seen: HaltSeen): Erasing {
     return this.#guarded(() => {
       const now = Date.now();
       // 期限の来た予約は、先に片付ける（そのあとの予約は、新しい予約）。
@@ -240,7 +242,7 @@ export class UserStore extends DurableObject<StoreEnv> {
    * 取り消したら、true（写しも、一覧も、そのまま。目覚ましも、外す）。だれが置いた予約でも、取り消す。
    * 予約が無ければ、false（期限が来ていた予約は、ここで片付けて、false。消したものは、戻らない）。`seen` は、`sync` と同じ。
    */
-  keepCopy(seen?: HaltSeen): boolean {
+  keepCopy(seen: HaltSeen): boolean {
     return this.#guarded(() => {
       if (this.#settle(Date.now(), seen) === null) return false;
       this.#erasure.cancel();
@@ -254,7 +256,7 @@ export class UserStore extends DurableObject<StoreEnv> {
    * 同期の中身にも、つないだ端末の一覧にも、写しを消す予約にも、触らない（期限の来ていた予約は、ほかの口と同じに、先に片付ける）。
    * 呼ぶのは、管理者の道だけ（stores.ts の `userStoreFor`）。`seen` は、`sync` と同じ。
    */
-  holdSync(seen?: HaltSeen): number {
+  holdSync(seen: HaltSeen): number {
     return this.#guarded(() => {
       const now = Date.now();
       this.#erasing(now, seen);
@@ -268,7 +270,7 @@ export class UserStore extends DurableObject<StoreEnv> {
    * 前の時点に戻った先の写しが、使えなければ、外さずに、`broken`。外す前に、外すことを、記録の入れ物に書く（書けなければ、外さない）：
    * 外したあとの端末は、新しい世代を見るので、もう、その前の時点へは、戻さない（DK-0094）。
    */
-  async releaseSync(seen?: HaltSeen): Promise<boolean | 'broken'> {
+  async releaseSync(seen: HaltSeen): Promise<boolean | 'broken'> {
     const may = this.#guarded(() => {
       this.#erasing(Date.now(), seen);
       if (this.#hold.since() === null) return false;
@@ -282,7 +284,7 @@ export class UserStore extends DurableObject<StoreEnv> {
   }
 
   /** サーバーの写しの、今の様子（管理者に見せる。中身は、出さない。DK-0094）。`seen` は、`sync` と同じ。 */
-  copyState(seen?: HaltSeen): CopyState {
+  copyState(seen: HaltSeen): CopyState {
     return this.#guarded(() => {
       const erasing = this.#erasing(Date.now(), seen);
       const { settled, how, broken } = this.#mark.read();
@@ -296,7 +298,7 @@ export class UserStore extends DurableObject<StoreEnv> {
    * 順：戻す先の印を引く → 「離れる」印を、入れ物に書く → 記録の入れ物に行を書く → 次に起きるときに戻る、と頼む → 戻す前へ戻る印を、行に足す。
    * 「離れる」印を書いたあとは、どこで落ちても、`at` を返して、起き直す：頼みが、通ったかは、起き直さないと、分からない。
    */
-  async rewindCopy(target: RewindTarget, floor: number | null, seen?: HaltSeen): Promise<RewindReply> {
+  async rewindCopy(target: RewindTarget, floor: number | null, seen: HaltSeen): Promise<RewindReply> {
     if (this.#guarded(() => this.#erasing(Date.now(), seen)) !== null) return { refused: 'erasing' };
     return this.#alone(async () => {
       const store = this.ctx.id.toString();
@@ -350,44 +352,47 @@ export class UserStore extends DurableObject<StoreEnv> {
 
   /**
    * 目覚まし（掛けるのは、予約を置いたときと、予約があるあいだに、口が呼ばれたとき・目覚ましが鳴ったとき）。
-   * 予約があるあいだ、`ERASE_WATCH_MS` ごとに（期限のほうが近ければ、期限に）鳴って、止める切り替えを見て、期限の来た予約を、片付ける。
-   * 期限の前に鳴ったら、消さずに、掛け直す。予約が無ければ、何もしない。落ちたら、何も消さずに、投げる（鳴らし直すかは、
-   * 実行環境に任せる。鳴らなくても、期限のあとに、最初に呼ばれた口が、片付ける）。
+   * 予約があるあいだ、`ERASE_WATCH_MS` ごとに（期限のほうが近ければ、期限に）鳴って、止める物を読んで、期限の来た予約を、片付ける。
+   * 期限の前に鳴ったら・止まっているかが分からなければ、消さずに、掛け直す。予約が無ければ、読みもしない。入れ物の中で落ちたら、何も消さずに、
+   * 投げる（鳴らし直すかは、実行環境に任せる。鳴らなくても、期限のあとに、最初に呼ばれた口が、片付ける）。
    */
-  override alarm(): void {
-    this.#guarded(() => {
-      this.#erasing(Date.now());
-    });
+  override async alarm(): Promise<void> {
+    if (this.#guarded(() => this.#erasure.pending()) === null) return;
+    const seen = haltSeenIn(await stopsOf(this.env));
+    // 読むあいだに、入れ物ごと消していた：表を、作り直さない。
+    if (this.#wiped) return;
+    // 予約も、時刻も、読んだあとのものを見る（読むあいだに、取り消されたり、置き直されたりする）。
+    this.#guarded(() => this.#erasing(Date.now(), seen));
   }
 
   /**
    * 期限の来た予約があれば、写しと、つないだ端末の一覧と、予約を、1回の書き込みで消して、目覚ましを外す。
    * 返すのは、まだ消していない予約（無ければ・いま消したなら、null）。期限で消すのは、ここだけ（目覚ましも、どの口も、ここを通る。
    * ほかに消すのは、前の時点に戻って、写しを消す前に着いたとき〔`#landed`〕だけ）。
-   * この入れ物に渡された値が、本人が取り消すのに通る道の、どれかを止める値なら（`#halted`）、期限が来ていても、消さない。消す時刻を、今から
-   * `ERASE_WAIT_MS` あとより前にならないように、後ろへずらす（期限の前に見たときも。止めが解けてから、取り消せる間を、残すため）。
-   * 呼ぶ側が、止まっているのを見た、と渡したとき（`seen.halted` が true）も、同じに、消さずに、ずらす
-   * （この入れ物に渡された値が、止まる値でなくても。DK-0080）。
+   * 本人が取り消すのに通る道の、どれかが止まっていれば（呼ぶ側が見た〔`seen.halted` が true。DK-0080〕か、この入れ物に渡された `HALT` が
+   * 止める値〔`#halted`〕）、期限が来ていても、消さない。消す時刻を、今から `ERASE_WAIT_MS` あとより前にならないように、後ろへずらす
+   * （期限の前に見たときも。止めが解けてから、取り消せる間を、残すため）。
+   * 消すのは、止まっていない、と渡されたとき（`seen.halted` が false）だけ。分からなければ、期限が来ていても、予約を、そのまま返す。
    */
-  #settle(now: number, seen?: HaltSeen): Erasing | null {
+  #settle(now: number, seen: HaltSeen): Erasing | null {
     const pending = this.#erasure.pending();
     if (pending === null) return null;
-    if (seen?.halted === true || this.#halted()) return this.#erasure.postpone(now + ERASE_WAIT_MS);
-    if (now < pending.dueAt) return pending;
+    // 版の違う Worker が呼ぶと、欄が無いことがある（分からない、として扱う）。
+    const { halted } = (seen as Partial<HaltSeen> | null | undefined) ?? {};
+    if (halted === true || this.#halted()) return this.#erasure.postpone(now + ERASE_WAIT_MS);
+    if (now < pending.dueAt || halted !== false) return pending;
     this.#eraseNow(now);
     void this.ctx.storage.deleteAlarm();
     return null;
   }
 
-  /**
-   * この入れ物に渡された値が、本人が予約を取り消すのに通る道の、どれかを止める値か（止まる値は、stores.ts の `erasureHalted`）。
-   */
+  /** この入れ物に渡された `HALT` だけで、本人が予約を取り消すのに通る道の、どれかが止まるか。 */
   #halted(): boolean {
-    return erasureHalted(this.env);
+    return ERASING_AS.some((declared) => haltedBySecret(this.env, declared) !== null);
   }
 
   /** `#settle` のあと、予約が残っていれば、目覚ましを、掛け直して（`ringAt`）、予約を返す。 */
-  #erasing(now: number, seen?: HaltSeen): Erasing | null {
+  #erasing(now: number, seen: HaltSeen): Erasing | null {
     const pending = this.#settle(now, seen);
     if (pending !== null) void this.ctx.storage.setAlarm(ringAt(pending, now));
     return pending;
