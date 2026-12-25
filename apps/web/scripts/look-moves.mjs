@@ -354,7 +354,7 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
         await watch(p, context);
         // Dexie は、開いたときの `transaction` を使いつづけるので、先に差し替えておく。
         await context.addInitScript(() => {
-          const { transaction } = IDBDatabase.prototype;
+          const { value: transaction } = Object.getOwnPropertyDescriptor(IDBDatabase.prototype, 'transaction');
           IDBDatabase.prototype.transaction = function (...asked) {
             globalThis.reads = (globalThis.reads ?? 0) + 1;
             if (globalThis.broken) throw new DOMException('使えない', 'UnknownError');
