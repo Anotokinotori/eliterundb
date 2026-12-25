@@ -1,7 +1,7 @@
 import { addressOf } from '@eliterundb/domain';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useDevice } from '../../src/app/device.tsx';
-import { useAbove } from '../../src/frame/dock.tsx';
+import { liftDock } from '../../src/frame/dock.tsx';
 import { useCame, useHere, useName } from '../../src/navigation/here.ts';
 import { Link, useGo } from '../../src/navigation/link.tsx';
 import type { Records } from '../../src/store/records.ts';
@@ -66,17 +66,19 @@ export function Hunt() {
 
 /** 下の端に、いつも出ている操作のある画面。 */
 export function Bottom() {
-  const bar = useRef<HTMLDivElement>(null);
-  useAbove(bar);
+  const [bar, setBar] = useState(true);
   return (
     <>
       <h1 className="sr-only">計画</h1>
       {Array.from({ length: 12 }, (_, i) => (
         <TextField key={i} label={`欄 ${i}`} value="" onChange={() => {}} />
       ))}
-      <div ref={bar} data-bar style={{ position: 'fixed', insetInline: 0, bottom: 0, height: 72 }}>
-        <Button tone="main">計測を始める</Button>
-      </div>
+      <Button onClick={() => setBar(!bar)}>{bar ? '下の操作をしまう' : '下の操作を出す'}</Button>
+      {bar ? (
+        <div ref={liftDock} data-bar style={{ position: 'fixed', insetInline: 0, bottom: 0, height: 72 }}>
+          <Button tone="main">計測を始める</Button>
+        </div>
+      ) : null}
     </>
   );
 }

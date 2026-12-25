@@ -1,6 +1,6 @@
 // 画面の右下（UI-DEC-0051・0009。DK-0157）：AI 相談の入口と、画面が置く固定のボタン。置くのは、この2つだけ。
 import { addressOf } from '@eliterundb/domain';
-import { createContext, type ReactNode, type RefObject, useContext, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { createContext, type ReactNode, type RefCallback, useContext, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { aiEntry, aiLink } from '../app/ai.ts';
 import { useMade } from '../app/context.tsx';
@@ -78,16 +78,13 @@ export function FixedLink({ badge, children, ...link }: FixedLinkProps) {
   );
 }
 
-/** 画面の下の端に、いつも出ている操作（計測の開始など）があるとき、右下の物を、その上に上げる。bar：その操作の、下の端に付く面。 */
-export function useAbove(bar: RefObject<HTMLElement | null>) {
-  useLayoutEffect(() => {
-    const el = bar.current;
-    if (!el) return;
-    const { style } = document.documentElement;
-    const stop = watchSize(el, () => style.setProperty('--lift', `${el.offsetHeight}px`));
-    return () => {
-      stop();
-      style.removeProperty('--lift');
-    };
-  }, [bar]);
-}
+/** 画面の下の端に、いつも出ている操作（計測の開始など）の面に、`ref={liftDock}` と渡す。その面が出ているあいだ（あとから出ても）、右下の物を、その上に上げる。 */
+export const liftDock: RefCallback<HTMLElement> = (bar) => {
+  if (!bar) return;
+  const { style } = document.documentElement;
+  const stop = watchSize(bar, () => style.setProperty('--lift', `${bar.offsetHeight}px`));
+  return () => {
+    stop();
+    style.removeProperty('--lift');
+  };
+};

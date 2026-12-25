@@ -121,6 +121,27 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
       await page.goBack();
       await ways(page).waitFor();
       same('横いっぱいの中身は、端まで', await page.locator('main').evaluate((el) => el.lastElementChild.getBoundingClientRect().right), 1280);
+
+      // 送りが止まっているあいだに、窓の幅が替わる。くらべるのは、はじめから、その幅で開いたとき。
+      const fresh = await open(bars, '/hunt/history', { width: 1200, height: 200, look: { ai: 'on' } });
+      const all = async (tab) => [...(await Promise.all([...WAYS.map((name) => ways(tab).getByRole('link', { name, exact: true })), menu(tab), pill(tab)].map(boxOf))).map((b) => b.left), await tab.evaluate(() => innerWidth - document.documentElement.clientWidth > 0)];
+      await ways(fresh).waitFor();
+      await until(async () => (await all(fresh)).at(-1), true);
+      await still(fresh);
+      const want = await all(fresh);
+      await page.setViewportSize({ width: 1280, height: 200 });
+      for (const what of ['総合メニュー', '入れ物']) {
+        if (what === '入れ物') await page.goto(`${FRAME}/hunt/history?sheet=intro`);
+        else await menu(page).click();
+        await page.getByRole('dialog').waitFor();
+        await still(page);
+        await page.setViewportSize({ width: 1200, height: 200 });
+        await page.waitForTimeout(200);
+        await page.keyboard.press('Escape');
+        await page.getByRole('dialog').waitFor({ state: 'detached' });
+        same(`${what}を開いたまま窓の幅を替えても、閉じれば、その幅の所にある`, await until(() => all(page), want), want);
+        await page.setViewportSize({ width: 1280, height: 200 });
+      }
       quiet(page, 'スクロールバー');
       await bars.close();
     },
@@ -235,6 +256,32 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
       await broken.context().close();
     },
 
+    async '枠・着く：開き直しと戻るを、くり返す'(browser) {
+      if (engine() !== 'webkit') return; // 注意が出るのは、WebKit だけ
+      // 大きさの見張りの中で、測りに行ったり、ほかの物の大きさを替えたりすると、まれに注意が出る（steady.ts・size.ts）。間をずらして、くり返す。
+      const page = await open(browser, '/', { width: 719, height: 700 });
+      let turn = 0;
+      const pause = () => page.waitForTimeout((turn++ * 67) % 211);
+      const press = (path) => page.evaluate((to) => [...document.querySelectorAll('a[href]')].find((a) => a.getAttribute('href') === to && a.checkVisibility())?.click(), path).catch(() => {}); // 読み込みの途中
+      for (let round = 0; round < 14; round++) {
+        await page.goto(FRAME).catch(() => {});
+        await pause();
+        await page.evaluate(() => scrollTo(0, 1500)).catch(() => {});
+        await pause();
+        await press(record(40));
+        await pause();
+        await press('/privacy');
+        await pause();
+        await page.reload({ waitUntil: 'commit' }).catch(() => {});
+        await pause();
+        for (let i = 0; i < 2; i++) { await page.evaluate(() => history.back()).catch(() => {}); await pause(); }
+        await page.reload({ waitUntil: 'commit' }).catch(() => {});
+        await pause();
+      }
+      same('大きさの見張りが、ぶつからない', page.troubles.filter((text) => text.includes('ResizeObserver')), []);
+      await page.context().close();
+    },
+
     async '枠・右下：AI相談の入口'(browser) {
       const none = await open(browser, '/hunt');
       await ways(none).waitFor();
@@ -301,6 +348,46 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
       const shut = await open(browser, '/', { before: async (p, context) => { await watch(p, context); await p.addInitScript(() => { IDBFactory.prototype.open = () => { throw new DOMException('使えない', 'InvalidStateError'); }; }); } });
       same('端末の保存が読めなければ、始めたことのある人とみる', await until(() => words(shut), [MINE]), [MINE]);
       await shut.context().close();
+
+      // 開いているあいだに、読めなくなる。ほかのタブが書くと、読み直しに行く。
+      const later = await open(browser, '/', { before: async (p, context) => {
+        await watch(p, context);
+        // Dexie は、開いたときの `transaction` を使いつづけるので、先に差し替えておく。
+        await context.addInitScript(() => {
+          const { transaction } = IDBDatabase.prototype;
+          IDBDatabase.prototype.transaction = function (...asked) {
+            globalThis.reads = (globalThis.reads ?? 0) + 1;
+            if (globalThis.broken) throw new DOMException('使えない', 'UnknownError');
+            return transaction.apply(this, asked);
+          };
+        });
+      } });
+      await until(() => words(later), [START]);
+      const far = await later.context().newPage();
+      await far.goto(FRAME);
+      await far.waitForFunction(() => globalThis.records);
+      await later.evaluate(() => Object.assign(globalThis, { reads: 0, broken: true }) && null);
+      const reads = () => later.evaluate(() => globalThis.reads);
+      await far.evaluate((run) => globalThis.records.put('run', run), RUN);
+      same('あとで読めなくなったら、前の文のまま', [await until(async () => (await reads()) > 0, true), await words(later)], [true, [START]]);
+      await later.evaluate(() => { globalThis.broken = false; });
+      await far.evaluate((id) => globalThis.records.remove('run', id), RUN.id);
+      same('また読めるようになれば、替わる', await until(() => words(later), [START, MINE]), [START, MINE]);
+      // 残した印は、もう付いていて、書き替わらない。読み直させるために、別の印を足す。
+      const mark = async (name) => { await later.evaluate(() => { globalThis.reads = 0; }); await far.evaluate((at) => globalThis.records.markOnce(at), name); };
+      await mark('look.here');
+      const again = await until(async () => (await reads()) > 0, true);
+      await fixed(later).click();
+      await ways(later).waitFor();
+      await later.waitForTimeout(200);
+      await mark('look.left');
+      await later.waitForTimeout(500);
+      same('ほかのタブが印を足すと、読み直す。離れたあとは、読みに行かない', [again, await reads()], [true, 0]);
+      await later.context().close();
+
+      const none = await open(browser, '/', { before: async (p, context) => { await watch(p, context); await p.addInitScript(() => Object.defineProperty(globalThis, 'indexedDB', { value: undefined, configurable: true })); } });
+      same('保存の仕組みが無いブラウザでも、文が出る', await until(() => words(none), [MINE]), [MINE]);
+      await none.context().close();
     },
 
     async '枠・右下：重ならない'(browser) {
@@ -367,7 +454,14 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
         const field = page.getByLabel('欄 11');
         same(`${width}：いちばん下の欄が、どちらにも隠れない`, [hits(await boxOf(field), await boxOf(pill(page))), hits(await boxOf(field), await boxOf(bar)), await reached(field)], [false, false, true]);
         same(`${width}：下の表示も、隠れない`, hits(await boxOf(link(page, 'コード署名の方針')), await boxOf(bar)), false);
+        const middle = page.getByLabel('欄 6');
+        await middle.evaluate((el) => { window.scrollTo(0, 0); el.scrollIntoView({ block: 'end' }); });
+        same(`${width}：送って見せた欄は、右下の物の上に出る`, [(await boxOf(middle)).bottom <= (await boxOf(pill(page))).top, await reached(middle)], [true, true]);
         const low = await boxOf(pill(page));
+        await page.getByRole('button', { name: '下の操作をしまう' }).click();
+        same(`${width}：下の端の操作が無くなれば、下りる`, [await until(async () => (await boxOf(pill(page))).bottom > low.bottom, true), await bar.count()], [true, 0]);
+        await page.getByRole('button', { name: '下の操作を出す' }).click();
+        same(`${width}：あとから出ても、その上に上がる`, await until(async () => (await bar.count()) === 1 && (await boxOf(pill(page))).bottom < (await boxOf(bar)).top, true));
         await back(page).click();
         await until(() => page.evaluate(() => location.pathname), '/wishes');
         same(`${width}：離れたら、もとの高さ`, await until(async () => (await boxOf(pill(page))).bottom > low.bottom, true));
