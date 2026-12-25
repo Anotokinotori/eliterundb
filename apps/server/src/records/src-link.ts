@@ -13,6 +13,7 @@
 //   ときだけ、書く。切ったものの記録（recovery/cuts.ts）には、書いたあとに入れる（書けなければ、時刻で動く処理が、行から足す）。
 // - 前の時点に戻って、結び付きだけが無くなった走者（切ったものの記録の最後が、結び付けたこと）は、`linkedBefore` に前の先が出る。もう1度結び付けるか、
 //   まちがいだったなら、その先から外す。どちらもしないと、もう1度戻したときに、その人が退会を選んでいれば、また結び付く（recovery/records.ts）。
+//   その人が、もういなければ（`leftBefore`）、外すまで、その走者の走りは、載せられない（src-place.ts）。
 import { newShortId, type RecordSource, type RunnerId, type RunnerName } from '@eliterundb/domain';
 import { LIST_MAX, logRecordSql, logRunnerSql, rowsOf } from '../admin/log.ts';
 import { detached, notSuspended, numberIn, reserving, seatOnly } from '../login/accounts.ts';
@@ -197,11 +198,22 @@ const lostLink = (cuts: readonly Cut[], id: string, linkedAt: number | null): Cu
 /** その、結び付けた先のアカウント。 */
 export const linkedBefore = (cuts: readonly Cut[], id: string, linkedAt: number | null): string | null => lostLink(cuts, id, linkedAt)?.other ?? null;
 
+const HERE = `SELECT a.id FROM accounts AS a WHERE a.id IN (SELECT value FROM json_each(?1))`;
+/**
+ * 渡したアカウントのうち、もういない人：退会したか、席を消された（消えていく途中の人も）。退会を選んだまま、前の時点に戻って、アカウントごと無くなった人も
+ * （選んだことは、切ったものの記録に残っている）。ただ無くなっただけの人は、入れない。
+ */
+export async function leftBefore(db: SharedDb, cuts: readonly Cut[], accounts: readonly string[]): Promise<ReadonlySet<string>> {
+  const last = new Map(cuts.flatMap(({ kind, id }) => (kind === 'erase' || kind === 'withdraw' ? [[id, kind] as const] : [])));
+  const chose = accounts.filter((id) => last.get(id) === 'withdraw');
+  const here = new Set(chose.length === 0 ? [] : rowsOf<{ id: string }>(await db.prepare(HERE).bind(JSON.stringify(chose)).all()).map((row) => row.id));
+  return new Set(accounts.filter((id) => last.has(id) && !here.has(id)));
+}
+
 /**
  * speedrun.com の走者、1人。`records`：載せた記録の数。`latest`：そのうち、最後に載せた記録の、もとの走り（だれかを、もとの場所で見られる。記録が無ければ、null）。
  * `linked`：結び付いた先（いなければ、null）。`withdrawing`：退会の予約をしている（消し始めたものも）。`seat`：本人は、まだログインしていない。
- * `linkedBefore`：いまは結び付いていないが、前に結び付けてあった先のアカウント（前の時点に戻したあと。無ければ、null）。`erased`：その人は、退会したか、席を
- * 消されて、もういない（消えていく途中の人も）。
+ * `linkedBefore`：いまは結び付いていないが、前に結び付けてあった先のアカウント（前の時点に戻したあと。無ければ、null）。`erased`：その人は、もういない（`leftBefore`）。
  */
 export type SrcRunner = {
   readonly runner: Runner;
@@ -221,10 +233,14 @@ export async function listSrcRunners(env: CutBindings | undefined, db: SharedDb,
   const found = rowsOf<ListRow>(await db.prepare(LIST).bind(accountId, after ?? '').all());
   const rows = found.slice(0, LIST_MAX);
   const cuts = await listCuts(env).catch(() => null);
-  const erased = new Set((cuts ?? []).flatMap((cut) => (cut.kind === 'erase' ? [cut.id] : [])));
-  const lastOf = (row: ListRow): SrcRunner['linkedBefore'] => {
+  const before = new Map(rows.flatMap((row) => {
     const accountId = row.account_id === null ? linkedBefore(cuts ?? [], row.id, row.linked_at) : null;
-    return accountId === null ? null : { accountId, erased: erased.has(accountId) };
+    return accountId === null ? [] : [[row.id, accountId] as const];
+  }));
+  const left = await leftBefore(db, cuts ?? [], [...before.values()]);
+  const lastOf = (row: ListRow): SrcRunner['linkedBefore'] => {
+    const accountId = before.get(row.id);
+    return accountId === undefined ? null : { accountId, erased: left.has(accountId) };
   };
   return {
     runners: rows.map((row) => ({

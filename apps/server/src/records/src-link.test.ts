@@ -513,13 +513,32 @@ describe('結び付いたあとに載せる', () => {
 
   test('前に結び付けてあった先が、候補に出る：前の時点に戻って、結び付きが無くなった走者。その人が、退会の予約をしていれば、載せない', async () => {
     await noteCuts(CUTS, [{ kind: 'runner-link', id: p, at: T, until: null, other: 'acc-1' }]);
-    expect((await lookOne(later)).standing).toMatchObject({ cuts: [], linked: null, linkedBefore: { accountId: 'acc-1', withdrawing: false } });
+    expect((await lookOne(later)).standing).toMatchObject({ cuts: [], linked: null, linkedBefore: { accountId: 'acc-1', withdrawing: false, erased: false } });
     await requestWithdrawal(CUTS, db, me, T);
     const found = await lookOne(later);
-    expect(found.standing).toMatchObject({ linkedBefore: { accountId: 'acc-1', withdrawing: true } });
+    expect(found.standing).toMatchObject({ linkedBefore: { accountId: 'acc-1', withdrawing: true, erased: false } });
     await same(() => found.place(), { refused: 'withdrawing' });
     expect((await place([later], LATER)).left).toStrictEqual([{ id: later.id, why: 'withdrawing' }]);
     await db.prepare(`DELETE FROM withdrawals`).run();
+    expect((await place([later], LATER)).placed).toHaveLength(1);
+    expect((await seats())[(await readOf(later)).record]).toBe(p);
+  });
+
+  test.each([
+    ['退会して、消えた', 'erase', true],
+    ['退会を選んだまま、戻して、アカウントごと無くなった', 'withdraw', true],
+    ['退会を取り消したあとで、戻して、アカウントごと無くなった', 'stay', false],
+  ] as const)('前に結び付けてあった先の人が、いない（%s）：もういない人なら、どちらの道でも載せない。その先から外せば、載せられる', async (_name, kind, erased) => {
+    await noteCuts(CUTS, [{ kind: 'runner-link', id: p, at: T, until: null, other: 'acc-9' }, { kind, id: 'acc-9', at: T + 1, until: null }]);
+    const found = await lookOne(later);
+    expect(found.standing).toMatchObject({ cuts: [], linked: null, linkedBefore: { accountId: 'acc-9', withdrawing: false, erased } });
+    if (erased) {
+      await same(() => found.place(), { refused: 'erased' });
+      expect((await place([later], LATER)).left).toStrictEqual([{ id: later.id, why: 'cut' }]);
+      // 見たあとに、外した。
+      expect(await part(p, 'acc-9')).toHaveProperty('parted');
+      expect(await found.place()).toStrictEqual({ refused: 'changed' });
+    }
     expect((await place([later], LATER)).placed).toHaveLength(1);
     expect((await seats())[(await readOf(later)).record]).toBe(p);
   });
@@ -820,7 +839,7 @@ describe('一覧（listSrcRunners）', () => {
     expect((await list('acc-1')).runners[0]).toMatchObject({ records: 0, latest: null });
   });
 
-  test('前に結び付けてあった先：切ったものの記録だけに残っているとき。外したあと・書けなかった外しのあとは、出ない。その人が消えていれば、そうと出る。記録が読めなければ、読めなかったと答える', async () => {
+  test('前に結び付けてあった先：切ったものの記録だけに残っているとき。外したあと・書けなかった外しのあとは、出ない。その人が、もういなければ、そうと出る。記録が読めなければ、読めなかったと答える', async () => {
     const before = async (cuts = CUTS) => {
       const { runners, cutsRead } = await list(null, null, cuts);
       return [runners.find(({ runner }) => runner.id === p)?.linkedBefore, cutsRead];
@@ -829,12 +848,23 @@ describe('一覧（listSrcRunners）', () => {
     await part(p, 'acc-1');
     expect(await before()).toStrictEqual([null, true]);
     await noteCuts(CUTS, [{ kind: 'runner-link', id: p, at: LATER + 1, until: null, other: 'acc-9' }]);
-    expect(await before()).toStrictEqual([{ accountId: 'acc-9', erased: false }, true]);
-    // 外してから結び付けるまでのあいだに、同じ走者の、ほかの種類の記録があっても。その人が退会の予約をしただけ・消えたのが、ほかの人なら、消えていない。
-    await noteCuts(CUTS, [{ kind: 'runner-name', id: p, at: LATER, until: null }, { kind: 'withdraw', id: 'acc-9', at: LATER + 2, until: null }, { kind: 'erase', id: 'acc-8', at: LATER + 2, until: null }]);
-    expect(await before()).toStrictEqual([{ accountId: 'acc-9', erased: false }, true]);
-    await noteCuts(CUTS, [{ kind: 'erase', id: 'acc-9', at: LATER + 3, until: null }]);
-    expect(await before()).toStrictEqual([{ accountId: 'acc-9', erased: true }, true]);
+    // アカウントが無くなっただけなら、消えたのではない。外してから結び付けるまでのあいだに、同じ走者の、ほかの種類の記録があっても。消えたのが、ほかの人でも。
+    const [gone, here] = [[{ accountId: 'acc-9', erased: true }, true], [{ accountId: 'acc-9', erased: false }, true]];
+    expect(await before()).toStrictEqual(here);
+    await noteCuts(CUTS, [{ kind: 'runner-name', id: p, at: LATER, until: null }, { kind: 'withdraw', id: 'acc-7', at: LATER + 2, until: null }, { kind: 'erase', id: 'acc-8', at: LATER + 2, until: null }]);
+    expect(await before()).toStrictEqual(here);
+    // 退会の予約をしただけなら、まだいる。予約をしたまま、アカウントが無くなれば、もういない。取り消していれば、ただ無くなっただけ。
+    await personOf(db, 'acc-9', 'discord-9');
+    await noteCuts(CUTS, [{ kind: 'withdraw', id: 'acc-9', at: LATER + 2, until: null }]);
+    expect(await before()).toStrictEqual(here);
+    await db.prepare(`DELETE FROM accounts WHERE id = 'acc-9'`).run();
+    expect(await before()).toStrictEqual(gone);
+    await noteCuts(CUTS, [{ kind: 'stay', id: 'acc-9', at: LATER + 3, until: null }]);
+    expect(await before()).toStrictEqual(here);
+    // 消えていく途中（行は、まだある）なら、もういない。
+    await personOf(db, 'acc-9', 'discord-9');
+    await noteCuts(CUTS, [{ kind: 'erase', id: 'acc-9', at: LATER + 4, until: null }]);
+    expect(await before()).toStrictEqual(gone);
     expect(await before(watchedCuts(env.CUTS, { list: 'fails' }) as unknown as typeof CUTS)).toStrictEqual([null, false]);
     // 行のほうが新しければ、行のとおり。
     await db.prepare(`UPDATE runners SET linked_at = ? WHERE id = ?`).bind(LATER + 2, p).run();

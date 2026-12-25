@@ -9,7 +9,7 @@ import { QUIET_WATCH } from '../catalog/fake-source.ts';
 import type { Insider } from '../login/admit.ts';
 import { approve, BY, contentLike, forgetRecords, freshKey, nameLike, NOW, personOf, published, racing, runnerPerson } from '../records/fake-records.ts';
 import { type FakeRun, fakeSrc, runLike, userLike } from '../records/fake-src.ts';
-import { fixRecord, hideRecord, showRecord } from '../records/moderate.ts';
+import { eraseRecord, fixRecord, hideRecord, showRecord } from '../records/moderate.ts';
 import { readOwn } from '../records/own.ts';
 import { eraseSeat, listSeats } from '../records/place.ts';
 import { addParts, dropRecord, narrowRecord } from '../records/published.ts';
@@ -51,7 +51,7 @@ const rows = async (sql: string) => (await db.prepare(sql).all()).results;
 const seen = async (record: string) => (await shownRecord(db, record))?.runners[0]?.name.romaji ?? null;
 const seatOf = async (record: string) => (await rows(`SELECT n.account_id, n.id FROM record_runners AS s JOIN runners AS n ON n.id = s.runner_id WHERE s.record_id = '${record}'`))[0]?.['account_id'];
 const linkOf = async (id: string) => (await rows(`SELECT linked_to, linked_at FROM runners WHERE id = '${id}'`))[0] ?? null;
-const [LINKED_BEFORE, FREE] = [(accountId: string) => ({ linked: null, linkedBefore: { accountId, withdrawing: false } }), { linked: null, linkedBefore: null }];
+const [LINKED_BEFORE, FREE] = [(accountId: string) => ({ linked: null, linkedBefore: { accountId, withdrawing: false, erased: false } }), { linked: null, linkedBefore: null }];
 const standingOf = async (one: FakeRun) => {
   const looked = await lookAtRun(env, db, BY, fakeSrc([one]).get, one.id);
   return 'run' in looked ? looked.run.standing : null;
@@ -384,6 +384,36 @@ test('前の先の人が、もういない：席ごと無くなった人と、�
   expect(await showRecord(env, db, BY, { id: one, revision: 1 }, now + 1)).toStrictEqual({ shown: true });
   expect(await reapplyCuts(HALTED, BY, true, now + 2)).toMatchObject({ changed: { 'runner-link': 0, 'runner-part': 0 } });
   expect([await seen(one), await seen(two)]).toStrictEqual(['Src 1', null]);
+});
+
+test.each([
+  ['退会を選んだまま、戻して、アカウントごと無くなった', 'none', 'acc-3'],
+  ['結び付きが無いあいだに、退会して、消えた', 'ready', 'acc-1'],
+] as const)('前の先の人が、退会していた（%s）：一覧に、もういないと出て、その走者の走りは、載らない。外さずに、記録を全部消すと、走者も片付き、そのあとも載らない', async (_name, way, who) => {
+  await backAfter(way, async () => {
+    if (way === 'ready') return link(p, who, LATER);
+    const cho = await runnerPerson(db, who, '700000000000000003', 'Cho');
+    await link(p, who, LATER);
+    return requestWithdrawal(env, db, cho, LATER + 1);
+  });
+  const now = BACK + 2 + WITHDRAW_WAIT_MS;
+  if (way === 'ready') {
+    await requestWithdrawal(env, db, me, BACK + 1);
+    await runScheduled(OPEN, now - 1);
+  }
+  expect([await beforeIn(), (await rows(`SELECT id FROM accounts WHERE id = '${who}'`)).length]).toStrictEqual([{ [p]: { accountId: who, erased: true } }, 0]);
+  // 当て直しのときに、もういなかった人の記録は、隠れている。あとから退会した人の記録は、もう1度当て直すまで、もとの名前で見えたまま。
+  expect([await seen(one), await seen(two)]).toStrictEqual(way === 'none' ? [null, null] : ['Src 1', 'Src 1']);
+  const press = async (when: number) => {
+    const site = fakeSrc([run(3)]);
+    const looked = await lookAtRun(env, db, BY, site.get, run(3).id);
+    return 'run' in looked ? placeRun(env, db, BY, site.get, { id: run(3).id, stamp: looked.stamp }, when) : looked;
+  };
+  expect(await press(now)).toStrictEqual({ refused: 'erased' });
+  for (const id of [one, two]) expect(await eraseRecord(env, db, BY, id, now)).toStrictEqual({ erased: true });
+  for (let hour = 1; hour <= 24; hour++) await runScheduled(OPEN, now + hour * HOUR);
+  expect([await rows(`SELECT id FROM records`), await linkOf(p), await beforeIn()]).toStrictEqual([[], null, {}]);
+  expect(await press(now + 25 * HOUR)).toStrictEqual({ refused: 'erased' });
 });
 
 test.each([['掲載した', null, NOW], ['見せた', NOW + 7, NOW + 8]])('時計が戻っていても、結び付けた時刻は、その走者の記録を%s時刻より前にならない：席ごと無くなっても、もとの名前では、見えない', async (_name, shown, linked) => {
