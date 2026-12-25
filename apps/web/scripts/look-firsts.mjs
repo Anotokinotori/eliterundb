@@ -1,4 +1,4 @@
-// 初回発見の印と吹き出し（DK-0162）・使おうとした瞬間の案内（DK-0163）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
+// 初回発見の印と吹き出し（DK-0164）・使おうとした瞬間の案内（DK-0165）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本の表は sample/frame/told.ts（look.firsts を渡したときだけ、効く）。案内を出す画面は sample/frame/gates.tsx（/account）。
 
 export function firstChecks({ FRAME, open, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }) {

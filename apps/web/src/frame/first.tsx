@@ -1,4 +1,4 @@
-// 初回発見の印と、初めて開いた画面の吹き出し（UI-DEC-0008・0010。DK-0162）。どの入口に付けるかは app/firsts.ts が決める。
+// 初回発見の印と、初めて開いた画面の吹き出し（UI-DEC-0008・0010。DK-0164）。どの入口に付けるかは app/firsts.ts が決める。
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useFirsts } from '../app/context.tsx';
 import type { FirstKey } from '../app/firsts.ts';

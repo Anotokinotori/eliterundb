@@ -45,7 +45,7 @@ export function useNeedLogin() {
   };
 }
 
-/** まだ開いていない入口（fresh）と、いま出している吹き出し（note。DK-0162）。 */
+/** まだ開いていない入口（fresh）と、いま出している吹き出し（note。DK-0164）。 */
 export function useFirsts() {
   const { firsts } = useParts();
   return { ...useSyncExternalStore(firsts.subscribe, firsts.shown), close: firsts.close };

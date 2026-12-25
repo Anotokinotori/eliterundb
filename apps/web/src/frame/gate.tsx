@@ -1,4 +1,4 @@
-// 使おうとした、その場の案内（UI-DEC-0034・MOD-DEC-0014。DK-0163）。何を言うかは app/gate.ts。
+// 使おうとした、その場の案内（UI-DEC-0034・MOD-DEC-0014。DK-0165）。何を言うかは app/gate.ts。
 import { addressOf } from '@eliterundb/domain';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useMade, useSession, useSignIn, useStatus } from '../app/context.tsx';
