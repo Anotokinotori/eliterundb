@@ -16,6 +16,9 @@
 // - 戻した先より後に出来たアカウントは、戻すと、いなくなる（利用者ごとの入れ物だけが残り、だれのものか、分からなくなる）。戻す前の写しに
 //   いる人（compare.ts の `peopleOf`）を、同じ番号で、足し直す：入室の許可は、付けない。入室していた人・申請していた人には、
 //   申請を1つ置く（管理者が、もう1度、通す）。足し直すのは、いちばん先：その人たちにも、上の記録が、当たる（DK-0092）。
+// - 席（記録を置くために管理者が作った、本人が、まだログインしていない行。DK-0153）は、席のまま足し直す。写しで、もうログインした人が、戻した先で
+//   席のままなら、席でなくする。入室を取り消した・退会の予約を置いたことの記録（`revoke`・`withdraw`・`stay`）がある人も、同じ（写しが無くても）。どちらも無ければ、席のまま：本人は、
+//   もう1度、はじめてのログインから。
 // - 公開する記録（DK-0134）：種類ごとの当て直し方と、足し直すもの（走者の名前・申請・公開に使ったルートの番号）は、records.ts。
 //   戻っているときは、戻した先にある申請を、いつも、全部消す（戻す前の写しが無ければ、空のまま）。戻っていなければ、申請には、触らない。
 // - 戻す前の写しの中身は、Worker を通さない（申請の中身が入り、大きい）。写しを使う当て直しは、写しの入れ物の中で、行う
@@ -31,6 +34,7 @@
 import { POSTPONE, WITHDRAW_WAIT_MS } from '../account/withdrawal.ts';
 import { logSql, rowsOf } from '../admin/log.ts';
 import { type HaltBindings, haltOf } from '../halt.ts';
+import { leftSeat } from '../login/accounts.ts';
 import type { Admin } from '../login/admin.ts';
 import { POSTPONE_DROPPED } from '../records/erase.ts';
 import { DROP_WAIT_MS } from '../records/published.ts';
@@ -51,8 +55,18 @@ const ERASE = `INSERT INTO withdrawals (account_id, requested_at, due_at, erasin
 const SIGN_OUT_ALL = `DELETE FROM sessions`;
 const LOGS = { apply: logSql('recovery-apply', `NULL, NULL, NULL`), restore: logSql('recovery-restore', `NULL, NULL, NULL`) } as const;
 // 足し直す（`?1` は、人の並び）。もういる人（番号か、Discord の番号が同じ）は、変えない。申請は、入室の欄も、申請も無い人にだけ、置く。
-const RETURN_ACCOUNTS = `INSERT INTO accounts (id, discord_id, created_at, admitted_at) SELECT j.value ->> 'id', j.value ->> 'discordId', j.value ->> 'createdAt', NULL FROM json_each(?1) AS j WHERE TRUE ON CONFLICT DO NOTHING RETURNING id`;
+const RETURN_ACCOUNTS = `INSERT INTO accounts (id, discord_id, created_at, admitted_at, reserved_at) SELECT j.value ->> 'id', j.value ->> 'discordId', j.value ->> 'createdAt', NULL, j.value ->> 'reservedAt' FROM json_each(?1) AS j WHERE TRUE ON CONFLICT DO NOTHING RETURNING id`;
 const RETURN_APPLICATIONS = `INSERT INTO applications (account_id, discord_name, applied_at) SELECT a.id, j.value ->> 'name', j.value ->> 'appliedAt' FROM json_each(?1) AS j JOIN accounts AS a ON a.id = j.value ->> 'id' WHERE j.value ->> 'name' IS NOT NULL AND a.admitted_at IS NULL ON CONFLICT (account_id) DO NOTHING`;
+// 席（login/accounts.ts の `seatOnly`）を、戻す前の姿にそろえる。`SETTLE` の `?1` は、もうログインしたことのある人の番号の並び。
+const SETTLE = `UPDATE accounts SET reserved_at = NULL WHERE reserved_at IS NOT NULL AND id IN (SELECT value FROM json_each(?1))`;
+/** 1つの文で送る、番号の数の上限（1つの値の大きさの上限に、余裕をもって収まる数）。 */
+const SETTLE_AT_ONCE = 10_000;
+// 消し始めた記録（`?1`）のある席：Discord の番号を外す（足し直す前にも、足し直した人にも、送る：あとから、同じ番号で作った行を、足し直せて、
+// 本人が来ても、消える行には入らないように）。その番号の控えも、消す
+// （ログインしたあとに退会した人のことがある。戻す前の写しに控えがあれば、違いの一覧に出る）。
+const LEFT_ONES = `FROM json_each(?1) AS j JOIN accounts AS a ON a.id = j.value ->> 'id' WHERE a.reserved_at IS NOT NULL`;
+const LEFT_INVITATIONS = `DELETE FROM invitations WHERE discord_id IN (SELECT a.discord_id ${LEFT_ONES})`;
+const LEAVE = `UPDATE accounts SET discord_id = ${leftSeat('id')} WHERE id IN (SELECT a.id ${LEFT_ONES})`;
 
 /** 種類ごとの、当て直し方。null は、ここでは当てない種類。 */
 const STEPS: Readonly<Record<CutKind, ((db: SharedDb, cuts: string, now: number) => SharedStatement) | null>> = {
@@ -65,8 +79,8 @@ const STEPS: Readonly<Record<CutKind, ((db: SharedDb, cuts: string, now: number)
   ...RECORD_STEPS,
 };
 
-/** 戻す前の姿から、足し直すもの：人と、公開する記録の側。 */
-export type Before = { readonly people: readonly Person[]; readonly records: RecordsBefore };
+/** 戻す前の姿から、足し直すもの：人と、公開する記録の側。`settled` は、もう席でないアカウントの番号。 */
+export type Before = { readonly people: readonly Person[]; readonly settled: readonly string[]; readonly records: RecordsBefore };
 
 /**
  * 当て直した結果。`changed` は、種類ごとの、変わった行の数（もう、そのとおりだった分は、数えない）。`returned` は、足し直した人の数・
@@ -89,12 +103,19 @@ export function reapplySteps(
   const plain = (statements: readonly SharedStatement[], as: Step['as'] = null): readonly Step[] => statements.map((statement) => ({ as, statement }));
   const before = back?.before ?? null;
   const steps: Step[] = [];
+  const settled = before?.settled ?? [];
+  for (let from = 0; from < settled.length; from += SETTLE_AT_ONCE) steps.push(...plain([db.prepare(SETTLE).bind(JSON.stringify(settled.slice(from, from + SETTLE_AT_ONCE)))]));
+  const leaving = () => plain([LEFT_INVITATIONS, LEAVE].map((sql) => db.prepare(sql).bind(of('erase'))));
+  steps.push(...leaving());
   if (before !== null) {
     // 入室を取り消した記録のある人には、入室していたことだけを訳に、申請を置かない。
     const revoked = new Set(cuts.filter((cut) => cut.kind === 'revoke').map((cut) => cut.id));
     const people = JSON.stringify(before.people.map((one) => (one.admitted && revoked.has(one.id) ? { ...one, name: null } : one)));
-    steps.push(...plain([db.prepare(RETURN_ACCOUNTS).bind(people)], 'people'), ...plain([db.prepare(RETURN_APPLICATIONS).bind(people), ...returningRunners(db, before.records)]));
+    steps.push(...plain([db.prepare(RETURN_ACCOUNTS).bind(people)], 'people'), ...leaving(), ...plain([db.prepare(RETURN_APPLICATIONS).bind(people), ...returningRunners(db, before.records)]));
   }
+  // 入室の許可も、退会の予約も、ログインした人にしか無い。取り消したあとも、席には戻さない（席に戻すと、入口の鍵で、また入室が付くことがある）。
+  const came: readonly CutKind[] = ['revoke', 'withdraw', 'stay'];
+  steps.push(...plain([db.prepare(SETTLE).bind(JSON.stringify(cuts.filter((cut) => came.includes(cut.kind)).map((cut) => cut.id)))]));
   for (const kind of CUT_KINDS) steps.push(...plain([STEPS[kind]?.(db, of(kind), now)].filter((statement) => statement !== undefined), kind));
   steps.push(...plain([db.prepare(POSTPONE).bind(now + WITHDRAW_WAIT_MS), db.prepare(POSTPONE_DROPPED).bind(now + DROP_WAIT_MS)]));
   if (back !== null) {

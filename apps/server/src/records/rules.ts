@@ -49,9 +49,14 @@ export const mine = (record: string, account: string): string => `EXISTS (SELECT
 /** その記録を出した人（席 0）の、アカウントの番号（いなければ NULL）。 */
 export const ownerOf = (record: string): string => `(SELECT n.account_id FROM record_runners AS m JOIN runners AS n ON n.id = m.runner_id WHERE m.record_id = ${record} AND m.seat = 0)`;
 
-/** 同じ人の、同じ区分・同じ動画の、記録と申請（`except` の番号のほか）。 */
-export const twins = ({ account, board, video, except }: Readonly<Record<'account' | 'board' | 'video' | 'except', string>>): string =>
-  `SELECT 'record' AS kind, t.id AS id FROM records AS t JOIN record_runners AS m ON m.record_id = t.id AND m.seat = 0 JOIN runners AS n ON n.id = m.runner_id WHERE n.account_id = ${account} AND t.board = ${board} AND t.video = ${video} AND t.id <> ${except} UNION ALL SELECT 'request', t.id FROM record_requests AS t WHERE t.account_id = ${account} AND t.board = ${board} AND t.video = ${video} AND t.id <> ${except}`;
+/** その人の、条件 `same`（行 `t` の式）に合う、記録と申請。 */
+const theirs = (account: string, same: string): string =>
+  `SELECT 'record' AS kind, t.id AS id FROM records AS t JOIN record_runners AS m ON m.record_id = t.id AND m.seat = 0 JOIN runners AS n ON n.id = m.runner_id WHERE n.account_id = ${account} AND ${same} UNION ALL SELECT 'request', t.id FROM record_requests AS t WHERE t.account_id = ${account} AND ${same}`;
+/** 同じ人の、同じ区分・同じ動画の、記録と申請（`except` の番号のほか）。区分の無い記録（古い決まり）と、YouTube でない動画の記録には、当たらない。 */
+export const twins = ({ account, board, video, except }: Readonly<Record<'account' | 'board' | 'video' | 'except', string>>): string => theirs(account, `t.board = ${board} AND t.video = ${video} AND t.id <> ${except}`);
+/** 同じ人の、同じ決まり・同じ動画の、記録と申請。古い決まりなら、その呼び名も同じもの。YouTube でない動画なら、URL が同じもの。 */
+export const sameRun = ({ account, core, link, board, video }: Readonly<Record<'account' | 'core' | 'link' | 'board' | 'video', string>>): string =>
+  theirs(account, `(t.board = ${board} OR (t.board IS NULL AND ${board} IS NULL AND t.core -> '$.rules' = ${core} -> '$.rules')) AND (t.video = ${video} OR t.link = ${link})`);
 
 /** 待っている申請が（`except` のほかに）、`bytes` を足しても、上限を越えない。 */
 export const room = ({ account, bytes, except }: Readonly<Record<'account' | 'bytes' | 'except', string>>): string =>

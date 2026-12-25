@@ -17,6 +17,8 @@
 //   （書けなくても、取り消したまま）・消し始めて、入れ物を消す前（書けるまで、消さない。scheduled.ts。走者の番号も、一緒に）。
 // - 公開する記録（DK-0133）：その人のほかに、つながる走者のいない記録は、3 の取引で、一緒に消す（records/erase.ts）。名前・申請・公開した
 //   ルートは、アカウントの行と一緒に消える。
+// - 管理者が消した席（records/place.ts。DK-0153）は、消し始めた印の付いた予約になって来て、同じ順で消える。`discord_id` は、もう Discord の番号
+//   ではないので、声をかけた人の控えは、残る。
 // - 残すもの：利用を止める表（`suspensions`）と、管理者の操作の履歴（`admin_log`）は、アカウントを指さないので、残る（DATA-DEC-0018@r3 の2・3）。
 import { rowsOf } from '../admin/log.ts';
 import { type DeclaredList, haltsAny } from '../halt.ts';

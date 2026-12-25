@@ -48,6 +48,9 @@ const AFTER = z
   .optional();
 export const WAITING_QUERY = z.strictObject({ after: AFTER });
 
+/** 記録を、代わりに置く。`name` は、走者の名前が、まだ無いときに使う（渡さないときは、null と書く）。中身に、ルートは、付けられない。 */
+export const PLACE_BODY = z.strictObject({ discordId: z.string().regex(/^\d{15,20}$/), name: runnerNameSchema.nullable(), content: recordContentSchema.refine(({ route }) => route === null) });
+
 export const RUNNER_BODY = z.strictObject({ id: runnerIdSchema });
 export const RUNNER_QUERY = z.strictObject({ id: runnerIdSchema, state: z.enum(RECORD_STATES), after: AFTER });
 /** 走者の名前を、管理者が直す。`seen` は、見た名前。今の名前と同じかを見るだけなので、名前の決まりは、求めない（合わない名前こそ、直せるように）。 */

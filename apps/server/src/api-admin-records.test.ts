@@ -13,6 +13,7 @@ import { contentLike, EPOCH, everything, forgetRecords, freshKey, largeLike, nam
 import type { OwnList } from './records/own.ts';
 import { sendFix } from './records/requests.ts';
 import type { ReviewedOne, WaitingList } from './records/review.ts';
+import type { Refused } from './records/rules.ts';
 import type { HiddenRunner, RunnerRecords } from './records/runners.ts';
 import { shownRecord } from './records/shown.ts';
 import { forgetCuts } from './recovery/fake-cuts.ts';
@@ -222,6 +223,58 @@ test('1日1投稿の道を、通しで：外してある → 効かせる → 2�
   expect(await json(await send('video000002'))).toHaveProperty('sent');
 });
 
+const [SEATS, SEAT] = ['/admin/seats', '800000000000000001'];
+const inviteSeat = () => db.prepare(`INSERT INTO invitations (discord_id, invited_at) VALUES (?, 1) ON CONFLICT DO NOTHING`).bind(SEAT).run();
+
+test('代わりに置く道と、席の道を、通しで：置く → もう1度送る → 席の一覧 → 1人の記録の一覧 → 消せない → 記録を消す → 席を消す', async () => {
+  await inviteSeat();
+  const body = { discordId: SEAT, name: nameLike('Seat'), content: contentLike().content };
+  const { placed } = (await json(await post('/place', admin, body))) as { placed: { id: string; accountId: string; runner: { id: string } } };
+  expect(placed).toStrictEqual({ id: expect.any(String), accountId: expect.any(String), runner: { id: expect.any(String), name: nameLike('Seat') }, seat: true });
+  expect((await shownRecord(db, placed.id))?.content).toStrictEqual(body.content);
+  expect(await json(await post('/place', admin, body))).toStrictEqual({ refused: 'twice', other: { kind: 'record', id: placed.id } });
+  expect(await json(await get(SEATS, admin))).toStrictEqual({ seats: [{ accountId: placed.accountId, discordId: SEAT, runner: placed.runner, reservedAt: expect.any(Number), records: 1, requests: 0 }], total: 1 });
+  expect(await json(await get(`${RUNNERS}/records?id=${placed.runner.id}&state=shown`, admin))).toMatchObject({ seat: true, totals: { shown: 1 } });
+  expect(await json(await act(`${SEATS}/erase`, admin, { accountId: placed.accountId }))).toStrictEqual({ refused: 'in-use' });
+  expect(await json(await post('/erase', admin, { id: placed.id }))).toStrictEqual({ erased: true });
+  expect(await json(await act(`${SEATS}/erase`, admin, { accountId: placed.accountId }))).toStrictEqual({ erased: true });
+  expect(await json(await get(SEATS, admin))).toStrictEqual({ seats: [], total: 0 });
+  // アカウントのある人に置くと、本人の一覧と、知らせに出る。
+  await db.prepare(`UPDATE accounts SET discord_id = '800000000000000002' WHERE id = 'acc-1'`).run();
+  const mine = (await json(await post('/place', admin, { ...body, discordId: '800000000000000002', name: null }))) as { placed: { id: string } };
+  expect(mine).toMatchObject({ placed: { accountId: 'acc-1', seat: false } });
+  expect((await own()).records.map((one) => one.id)).toStrictEqual([mine.placed.id]);
+  expect((await own()).notices.map((one) => [one.id, one.what])).toStrictEqual([[mine.placed.id, 'placed']]);
+});
+
+test('代わりに置く道・席の道：だれが通るか・要求の形・止めているあいだ・本物の大きさの記録', async () => {
+  await inviteSeat();
+  const good = { discordId: SEAT, name: nameLike('Seat'), content: contentLike().content };
+  const before = await everything(db);
+  for (const [token, code] of [[null, 'signed-out'], [runner, 'not-admin']] as const) {
+    expect(await codeOf(await post('/place', token, good))).toBe(code);
+    expect(await codeOf(await act(`${SEATS}/erase`, token, { accountId: 'acc-1' }))).toBe(code);
+    expect(await codeOf(await get(SEATS, token))).toBe(code);
+  }
+  const { name: _name, ...nameless } = good;
+  const bad: readonly unknown[] = [nameless, { ...good, discordId: 'x' }, { ...good, discordId: 8e17 }, { ...good, discordId: `${SEAT}0000` }, { ...good, name: { ja: '', romaji: 'x' } }, { ...good, content: null }, { ...good, content: { ...good.content, team: 'x' } }, { ...good, content: contentLike({ route: routeLike() }).content }, { ...good, why: 'x' }];
+  for (const body of bad) expect(await codeOf(await post('/place', admin, body)), JSON.stringify(body).slice(0, 120)).toBe('bad-request');
+  for (const body of [{}, { accountId: '' }, { accountId: 1 }]) expect(await codeOf(await act(`${SEATS}/erase`, admin, body)), JSON.stringify(body)).toBe('bad-request');
+  expect(await codeOf(await post('/place', admin, { pad: 'x'.repeat(RECORD_BODY_BYTES) }))).toBe('too-large');
+  expect(await json(await act(`${SEATS}/erase`, admin, { accountId: 'acc-1' }))).toStrictEqual({ refused: 'gone' });
+  expect(await codeOf(await post('/place', admin, good, bindings({ HALT: 'admin' })))).toBe('feature-stopped');
+  expect(await json(await post('/place', admin, { ...good, discordId: '800000000000000003' }))).toStrictEqual({ refused: 'not-invited' });
+  expect(await everything(db)).toBe(before);
+  // サイトを止めているあいだ・切ったものの記録に届かないときも、使える。
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const { CUTS: _none, ...without } = bindings({ HALT: 'site' });
+  const large = (await json(await post('/place', admin, { ...good, content: { ...largeLike().content, route: null } }, without))) as { placed: { id: string; accountId: string } };
+  expect(large).toHaveProperty('placed');
+  await db.prepare(`DELETE FROM records`).run();
+  expect(await json(await act(`${SEATS}/erase`, admin, { accountId: large.placed.accountId }, without))).toStrictEqual({ erased: true });
+  expect((await get(SEATS, admin, without)).status).toBe(200);
+});
+
 test('走者の道・切り替えの道：だれが通るか・要求の形・無い番号・止めているあいだ', async () => {
   const id = await published(db, me);
   const who = await runnerIdOf('acc-1');
@@ -275,7 +328,12 @@ test('走者1人の一覧は、本物の大きさの記録でも、1件が 2 KB 
 });
 
 test('画面の窓口に見える型：受けたときの答えと、受けなかった訳', () => {
-  const { records, runners } = hc<Api>(HERE).api.admin;
+  const { records, runners, seats } = hc<Api>(HERE).api.admin;
+  type Placed = InferResponseType<(typeof records.place)['$post']>;
+  expectTypeOf<Extract<Placed, { refused: unknown }>['refused']>().toEqualTypeOf<Refused['refused'] | 'not-invited' | 'suspended' | 'withdrawing'>();
+  expectTypeOf<Extract<Placed, { placed: unknown }>['placed']['seat']>().toEqualTypeOf<boolean>();
+  expectTypeOf<InferResponseType<(typeof seats.erase)['$post']>>().toEqualTypeOf<{ readonly erased: true } | { readonly refused: 'gone' | 'in-use' }>();
+  expectTypeOf<InferResponseType<typeof seats.$get>['seats'][number]['discordId']>().toEqualTypeOf<string | null>();
   expectTypeOf<InferResponseType<(typeof records.waiting)['$get']>>().toHaveProperty('next');
   expectTypeOf<InferResponseType<(typeof records.approve)['$post']>>().toEqualTypeOf<{ approved: boolean }>();
   expectTypeOf<InferResponseType<(typeof records.hide)['$post']>>().toEqualTypeOf<{ readonly hidden: true } | { readonly refused: 'gone' }>();

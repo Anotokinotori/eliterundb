@@ -1,15 +1,17 @@
 // 共有のデータの、2つの時点の姿を比べる（DK-0092）。戻す前の写しから、足し直す人を選ぶ所と、戻して変わったものの一覧。
 // ここは、何も読まない・書かない（姿は、backup-format.ts の形で、受け取る）。
 import { recordSubject } from '../admin/log.ts';
+import { numberIn } from '../login/accounts.ts';
 import { rowsIn, type SharedCopy } from './backup-format.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * 足し直す人（reapply.ts）：アカウントの番号・Discord の番号・作った時刻。`name` は、申請に置く、ユーザー名（申請を置かない人は、null）。
- * `admitted`：入室していたか（申請を置く訳が、入室していたことだけの人。あとで取り消していれば、置かない）。
+ * `admitted`：入室していたか（申請を置く訳が、入室していたことだけの人。あとで取り消していれば、置かない）。`reservedAt`：席（login/accounts.ts の
+ * `seatOnly`）なら、その時刻。
  */
-export type Person = { readonly id: string; readonly discordId: string; readonly createdAt: number; readonly name: string | null; readonly appliedAt: number; readonly admitted: boolean };
+export type Person = { readonly id: string; readonly discordId: string; readonly createdAt: number; readonly reservedAt: number | null; readonly name: string | null; readonly appliedAt: number; readonly admitted: boolean };
 
 type Row = Record<string, unknown>;
 const numberOr = (value: unknown, other: number): number => (typeof value === 'number' ? value : other);
@@ -30,9 +32,13 @@ export function peopleOf(copy: SharedCopy, after: number): readonly Person[] {
     const appliedAt = numberOr(application?.['applied_at'], numberOr(admittedAt, createdAt));
     if (Math.max(createdAt, numberOr(admittedAt, 0), application === undefined ? 0 : appliedAt) <= since) return [];
     const name = application === undefined ? (admitted ? '' : null) : String(application['discord_name']);
-    return [{ id: String(row['id']), discordId: String(row['discord_id']), createdAt, name, appliedAt, admitted: application === undefined && admitted }];
+    const reservedAt = typeof row['reserved_at'] === 'number' ? row['reserved_at'] : null;
+    return [{ id: String(row['id']), discordId: String(row['discord_id']), createdAt, reservedAt, name, appliedAt, admitted: application === undefined && admitted }];
   });
 }
+
+/** 写し（戻す前の姿）で、もう本人がログインしてある（席でない）アカウントの番号。戻した先で、まだ席のままなら、席でなくする。 */
+export const settledIn = (copy: SharedCopy): readonly string[] => rowsIn(copy, 'accounts').flatMap((row) => (typeof row['reserved_at'] === 'number' ? [] : [String(row['id'])]));
 
 /** 記録の番号から、出した人（席 0）のアカウントの番号を引く表。 */
 export function ownersIn(copy: SharedCopy): ReadonlyMap<unknown, string> {
@@ -79,7 +85,7 @@ export const WHO_MAX = 200;
  * 数えると、正しく切った人を、元に戻すかを、聞くことになる。
  */
 export function differencesOf(before: SharedCopy, now: SharedCopy, { takenAt, at }: { readonly takenAt: number; readonly at: number }): Differences {
-  const discordOf = new Map([...rowsIn(before, 'accounts'), ...rowsIn(now, 'accounts')].map((row) => [row['id'], String(row['discord_id'])]));
+  const discordOf = new Map([...rowsIn(before, 'accounts'), ...rowsIn(now, 'accounts')].map((row) => [row['id'], numberIn(String(row['discord_id']))]));
   /** 写しより後に、管理者が、その操作をした相手（履歴で見る）。 */
   const undone = (action: string, key: string) => new Set(rowsIn(now, 'admin_log').filter((row) => row['action'] === action && numberOr(row['at'], 0) > takenAt).map((row) => String(row[key])));
   /** 今、入室している人の、Discord の番号（控えは、入室を許可すると、消える）。 */

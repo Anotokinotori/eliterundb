@@ -189,7 +189,7 @@ describe('当てないとき・落ちたとき', () => {
     // 取引の、どの文が落ちても、全部が戻る（文を1つずつ、読めない文に替える）。
     let size = 0;
     await reapplyCutsWith((statements) => (size = statements.length));
-    expect(size).toBe(CUT_KINDS.length - 1 + 5);
+    expect(size).toBe(CUT_KINDS.length - 1 + 8);
     await db.prepare(`DELETE FROM admin_log`).run();
     for (let broken = 0; broken < size; broken++) {
       await expect(reapplyCutsWith((statements) => (statements[broken] = db.prepare(`INSERT INTO accounts (id) VALUES (NULL)`))), String(broken)).rejects.toThrow();
@@ -224,9 +224,9 @@ describe('当てないとき・落ちたとき', () => {
     await account('a', 1);
     await mustNote(env, [cut('withdraw', 'a', NOW - 5, NOW)]);
     // 退会の予約の表（版 5）が、まだ無い版に戻す。
-    expect(MIGRATIONS.length).toBe(13);
+    expect(MIGRATIONS.length).toBe(14);
     const records = ['public_route_versions', 'public_routes', 'public_route_ids', 'record_requests', 'record_runners', 'records', 'runners'];
-    await db.batch([...records.map((name) => db.prepare(`DROP TABLE ${name}`)), db.prepare(`DROP TABLE daily_limit`), db.prepare(`DROP TABLE shown_mark`), db.prepare(`DROP TABLE withdrawals`), db.prepare(`DROP TABLE pulse`), db.prepare(`DROP TABLE catalog_entries`), db.prepare(`DROP TABLE catalog_state`), db.prepare(`DROP TABLE enemy_kind_sets`), db.prepare(`DROP INDEX admin_log_records`), db.prepare(`ALTER TABLE admin_log DROP COLUMN subject`), db.prepare(`DELETE FROM schema_versions WHERE version >= 5`)]);
+    await db.batch([...records.map((name) => db.prepare(`DROP TABLE ${name}`)), db.prepare(`DROP TABLE daily_limit`), db.prepare(`DROP TABLE shown_mark`), db.prepare(`DROP TABLE withdrawals`), db.prepare(`DROP TABLE pulse`), db.prepare(`DROP TABLE catalog_entries`), db.prepare(`DROP TABLE catalog_state`), db.prepare(`DROP TABLE enemy_kind_sets`), db.prepare(`DROP INDEX admin_log_records`), db.prepare(`ALTER TABLE admin_log DROP COLUMN subject`), db.prepare(`ALTER TABLE accounts DROP COLUMN reserved_at`), db.prepare(`DELETE FROM schema_versions WHERE version >= 5`)]);
     expect((await apply({ ...HALTED, DB }, NOW))?.changed).toStrictEqual(changed({ withdraw: 1 }));
     expect(sent.findIndex((sql) => sql.startsWith('CREATE TABLE withdrawals'))).toBeLessThan(sent.findIndex((sql) => sql.startsWith('INSERT INTO withdrawals')));
     expect(await leaving()).toStrictEqual([['a', NOW - 5, LATER, null]]);
@@ -352,7 +352,7 @@ describe('前の時点に戻っているとき（DK-0090・DK-0092）', () => {
     const failing: SharedDb = { prepare: (sql) => db.prepare(sql), batch: (statements) => db.batch([...statements, db.prepare(`INSERT INTO accounts (id) VALUES (NULL)`)]) };
     const before = JSON.stringify(await snapshot(db));
     // 写しからの分（入れ物の中で送る文）と、写しが無いまま進めた分（ここで送る文）の、どちらも。
-    await expect(reapplyOnto(failing, { cuts: [], by: BY.account, at: T, pulseAt: NOW, openAt: null }, { people: [], records: { runners: [], routeIds: [], requests: [] } }, T)).rejects.toThrow();
+    await expect(reapplyOnto(failing, { cuts: [], by: BY.account, at: T, pulseAt: NOW, openAt: null }, { people: [], settled: [], records: { runners: [], routeIds: [], requests: [] } }, T)).rejects.toThrow();
     await expect(reapplyCuts({ ...HALTED, DB: failing, BACKUPS: watchedBackups(env.BACKUPS, { newest: 'fails' }) }, BY, true, T)).rejects.toThrow();
     await expect(apply({ ...HALTED, BACKUPS: watchedBackups(env.BACKUPS, { reapplyFrom: 'fails' }) }, T)).rejects.toThrow();
     expect(JSON.stringify(await snapshot(db))).toBe(before);

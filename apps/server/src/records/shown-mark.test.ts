@@ -127,7 +127,7 @@ describe('引き金', () => {
 
   test('アカウントを消して、つながりで消える行でも、変わる（記録の無い人の、名前だけ・予約だけでも）', async () => {
     expect(await moves(() => run(`DELETE FROM accounts WHERE id = 'acc-1'`))).toBe(true);
-    await run(`INSERT INTO accounts VALUES ('acc-2', '2', 1, 1)`);
+    await run(`INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES ('acc-2', '2', 1, 1)`);
     await run(`INSERT INTO withdrawals VALUES ('acc-2', 1, 2, NULL)`);
     expect(await moves(() => run(`DELETE FROM accounts WHERE id = 'acc-2'`))).toBe(true);
   });

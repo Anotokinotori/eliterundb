@@ -32,7 +32,7 @@ export type OwnRequestState = {
 };
 /**
  * 管理者がしたこと：承認した・断った・申請の中身を直した・載っている記録を直した・隠した・見せた・消した（`id` は、記録か申請の番号）・
- * 載っている記録を全部隠した（`all-hidden`）・走者の名前を直した（`renamed`。どちらも、`id` は、走者の番号）。
+ * 載っている記録を全部隠した（`all-hidden`）・走者の名前を直した（`renamed`。どちらも、`id` は、走者の番号）・代わりに置いた（`placed`）。
  */
 export type Notice = { readonly id: string; readonly what: (typeof NOTICES)[keyof typeof NOTICES]; readonly at: number };
 /** 自分の走者（名前を決めていなければ null）と、記録（掲載の新しい順）と、申請（送った順）と、知らせ（新しい順）。 */
@@ -56,6 +56,7 @@ const NOTICES = {
   'record-erase': 'erased',
   'runner-hide': 'all-hidden',
   'runner-rename': 'renamed',
+  'record-place': 'placed',
 } as const satisfies Partial<Record<AdminAction, string>>;
 
 export type RecordRow = { id: string; revision: number; published_at: number; changed_at: number; hidden_at: number | null; dropped_at: number | null; due_at: number | null; erasing_at: number | null };

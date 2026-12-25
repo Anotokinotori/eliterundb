@@ -46,6 +46,7 @@ function settled(taken: Readonly<Record<string, readonly string[]>>, log = true)
   const next = Math.max(0, ...rows('admin_log').map((row) => Number(row['id']))) + 1;
   const restored = { id: next, at: AT, actor: 'acc-admin', action: 'recovery-restore', account_id: null, discord_id: null, ends_at: null, subject: null };
   const changed: Record<string, Row[]> = {
+    accounts: rows('accounts').map((row) => grown(row, 'reserved_at')),
     record_requests: [],
     withdrawals: rows('withdrawals').map((row) => (row['erasing_at'] === null ? { ...row, due_at: Math.max(Number(row['due_at']), AT + WITHDRAW_WAIT_MS) } : row)),
     admin_log: [...rows('admin_log').map((row) => grown(row, 'subject')), ...(log ? [restored] : [])],
@@ -94,9 +95,9 @@ const TEXTS = ['', 'a\nb\r\n', `'"\\`, 'x\u0000y', '🚀', '\u2028\u2029', '名�
 /** 全部の表に、行がある。NULL も、NULL でない値も、どの列にもある（NULL にできる列は）。 */
 const FULL: Readonly<Record<string, readonly Row[]>> = {
   accounts: [
-    { id: 'a1', discord_id: '1', created_at: 1, admitted_at: 2 },
-    { id: 'a2', discord_id: '2', created_at: MAX, admitted_at: null },
-    ...TEXTS.map((text, i) => ({ id: `t${i}${text}`, discord_id: `t${i}`, created_at: 0, admitted_at: null })),
+    { id: 'a1', discord_id: '1', created_at: 1, admitted_at: 2, reserved_at: null },
+    { id: 'a2', discord_id: '2', created_at: MAX, admitted_at: null, reserved_at: 3 },
+    ...TEXTS.map((text, i) => ({ id: `t${i}${text}`, discord_id: `t${i}`, created_at: 0, admitted_at: null, reserved_at: null })),
   ],
   sessions: [{ token_hash: 'h1', account_id: 'a1', epoch: 'e', created_at: 1, expires_at: 2 }],
   applications: [{ account_id: 'a2', discord_name: '', applied_at: 3 }, ...TEXTS.map((text, i) => ({ account_id: `t${i}${text}`, discord_name: text, applied_at: i }))],
@@ -181,7 +182,7 @@ describe('写しだけから、もとのとおりに組み直せる', () => {
         await db.prepare(`DELETE FROM accounts`).run();
         await forgetBackups();
         // 1つの文に、行をまとめる（6,000 行）。
-        await db.prepare(`WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 6000) INSERT INTO accounts SELECT printf('acc-%06d-%s', i, hex(zeroblob(64))), printf('%d', i), i, CASE WHEN i % 2 THEN i END FROM n`).run();
+        await db.prepare(`WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 6000) INSERT INTO accounts (id, discord_id, created_at, admitted_at) SELECT printf('acc-%06d-%s', i, hex(zeroblob(64))), printf('%d', i), i, CASE WHEN i % 2 THEN i END FROM n`).run();
         await db.prepare(`INSERT INTO applications VALUES ('acc-000001-' || hex(zeroblob(64)), ?, 1)`).bind(long).run();
         const before = await contents();
         await lost();
@@ -235,7 +236,7 @@ async function taken(): Promise<Awaited<ReturnType<typeof contents>>> {
 
 describe('戻す先の、今の姿に、頼らない（DK-0091）', () => {
   test.each([
-    ['行が増えた・減った・変わった', [`DELETE FROM accounts WHERE id = 'a1'`, `INSERT INTO accounts VALUES ('later', 'later', 9, 9)`, `UPDATE suspensions SET ends_at = 7`]],
+    ['行が増えた・減った・変わった', [`DELETE FROM accounts WHERE id = 'a1'`, `INSERT INTO accounts (id, discord_id, created_at, admitted_at) VALUES ('later', 'later', 9, 9)`, `UPDATE suspensions SET ends_at = 7`]],
     ['表が足りない', [`DROP TABLE withdrawals`, `DROP TABLE invitations`]],
     ['知らない表が余る（ほかの表を指すものも・名前に、括る字があるものも）', [`CREATE TABLE extra (id TEXT PRIMARY KEY REFERENCES accounts (id)) STRICT`, `INSERT INTO extra VALUES ('a1')`, `CREATE TABLE "odd ""name" (id INTEGER)`]],
     ['列が足された・名前が替わった・消えた', [`ALTER TABLE invitations ADD COLUMN note TEXT NOT NULL DEFAULT 'x'`, `ALTER TABLE accounts RENAME COLUMN admitted_at TO let_in`, `ALTER TABLE admin_log DROP COLUMN ends_at`]],
