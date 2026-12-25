@@ -5,10 +5,13 @@ export function nowhere(): boolean {
   const at = document.activeElement;
   return at === null || at === document.body;
 }
+const OPEN = '[role="dialog"]:not([data-closed])';
+const last = (boxes: string) => [...document.querySelectorAll<HTMLElement>(boxes)].at(-1);
+/** 画面の全部を覆う1枚を除いて、いちばん上の、開いている入れ物。 */
+export const topBox = () => last(`${OPEN}:not([data-cover])`);
 /** 焦点を、いちばん上の開いている入れ物か、無ければ、中身の面に置く。 */
 export function rest() {
-  const boxes = [...document.querySelectorAll<HTMLElement>('[role="dialog"]:not([data-closed])')];
-  (boxes.at(-1) ?? document.querySelector('main'))?.focus({ preventScroll: true });
+  (last(OPEN) ?? document.querySelector('main'))?.focus({ preventScroll: true });
 }
 
 /** 閉じていく入れ物が消え終わってから、焦点がどこにも無ければ、at（無ければ、rest と同じ所）に置く。消えるまでは、後ろの物が、焦点を受けないことがある。 */

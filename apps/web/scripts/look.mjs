@@ -125,8 +125,8 @@ async function open(browser, { width = 1440, height = 900, url = HOME, ...option
   return page;
 }
 
-/** 動きが終わるまで待つ。終わりの無い動き（使い方の説明）は、待たない。 */
-const still = (page) => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect.getTiming().iterations === Infinity));
+/** 動きが終わるまで待つ（出はじめて、まだ動いていない物も）。出きる前に閉じると、消える動きは、出た分だけになる。終わりの無い動き（使い方の説明）は、待たない。 */
+const still = (page) => page.waitForFunction(() => document.querySelector('[data-starting-style]') === null && document.getAnimations().every((a) => a.playState !== 'running' || a.effect.getTiming().iterations === Infinity));
 /** 焦点のある物の、上から下までのうち、ほかの物に隠れずに見えている割合。 */
 const shownOf = (page) => page.evaluate(() => { const at = document.activeElement; const r = at.getBoundingClientRect(); let seen = 0; for (let y = Math.ceil(r.top) + 1; y < r.bottom - 1; y++) if (at.contains(document.elementFromPoint(r.left + r.width / 2, y))) seen++; return seen / (r.height - 2); });
 const focusIn = (page, selector) => page.evaluate((s) => document.activeElement?.closest(s) !== null && document.activeElement !== document.body, selector);

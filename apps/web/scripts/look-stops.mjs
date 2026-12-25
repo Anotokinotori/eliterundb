@@ -261,6 +261,14 @@ export function stopChecks({ FRAME, open, same, until, still, at, link, menu, sh
       await resume(over);
       same('戻したら、いまの住所の形（入れ物は、無い）', await until(() => over.getByRole('dialog').count(), 0), 0);
       same('そのとき、焦点は、どこかにある', await until(() => over.evaluate(() => document.activeElement !== document.body), true), true);
+      // 後ろのリンクに焦点があるときに覆い、覆っているあいだに、入れ物が開いた。
+      await link(over, '人 1').focus();
+      await stop(over);
+      await over.goForward();
+      await until(() => over.evaluate(() => location.search !== ''), true);
+      await over.waitForTimeout(400);
+      await resume(over);
+      same('覆っているあいだに開いた入れ物があれば、焦点は、後ろへ戻さず、その面', [await person.count(), await on(over, person)], [1, true]);
       quiet(over, '入れ物と覆い');
 
       // 束を待っている途中。

@@ -4,7 +4,7 @@ import { useFirstMove, usePageFeatures, useStatus } from '../app/context.tsx';
 import { gate, tellShut } from '../app/gate.ts';
 import { stopped } from '../app/status.ts';
 import { type Came, Screen, useArrival, useCame, useHere, useLooking, useSite, useTopTitle } from '../navigation/here.ts';
-import { leaving, restSoon } from '../navigation/leaving.ts';
+import { leaving, restSoon, topBox } from '../navigation/leaving.ts';
 import { backOf, placeOf } from '../navigation/site.tsx';
 import { Leaving } from '../navigation/unsaved.tsx';
 import { Cover } from '../ui/cover.tsx';
@@ -124,11 +124,17 @@ export function Frame() {
     gate.forget();
     main.current?.focus({ preventScroll: true });
   }, [erased]);
-  // 覆いが外れたら、覆う前に焦点のあった所へ。その物がもう無ければ、いちばん上の入れ物か、中身の面へ。
+  // 覆いが外れたら、覆う前に焦点のあった所へ。その物がもう無いか、覆っているあいだに開いた入れ物の後ろなら、いちばん上の入れ物か、中身の面へ。
   useLayoutEffect(() => {
     if (!covered) return;
     const from = document.activeElement;
-    return () => restSoon(() => (from instanceof HTMLElement ? from : null));
+    const box = topBox();
+    return () =>
+      restSoon(() => {
+        const now = topBox();
+        const behind = now !== undefined && now !== box && !now.contains(from);
+        return from instanceof HTMLElement && !behind ? from : null;
+      });
   }, [covered]);
   // 覆う前に、住所を持たない窓は、下げる（総合メニューは、上で閉じる。下に隠れたまま、戻る操作や、次の問いを受けてしまう）。
   useLayoutEffect(() => {

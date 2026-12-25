@@ -515,26 +515,25 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
       const inMenu = sheet(quits).getByRole('button', { name: 'ログイン' });
       for (const [when, wait] of Object.entries({ 消えていく途中に: async () => {}, 閉じ終わってから: () => none(quits) })) {
         const going = when === '消えていく途中に';
-        let left = -1;
-        // 消えるまでを長くして、答えを、その途中に届ける。PC が重いと、借りた部品が、動きを待たずに外すことがあるので、途中に届いた回が出るまで、くり返す。
-        for (let tries = 0; tries < 4 && left !== Number(going); tries++) {
-          await menu(quits).click();
-          await inMenu.click();
-          await asked();
-          if (going) await quits.evaluate(() => document.documentElement.style.setProperty('--transition-duration-exit', '20s'));
-          await quits.keyboard.press('Escape');
-          await wait();
-          const came = quits.waitForResponse('**/api/login/discord');
-          waits.shift()();
-          await came;
-          left = await sheet(quits).count();
-          await quits.waitForTimeout(400);
-          await quits.evaluate(() => {
-            document.documentElement.style.removeProperty('--transition-duration-exit');
-            for (const moving of document.getAnimations()) if (moving.effect?.getComputedTiming().endTime !== Infinity) moving.finish();
-          });
-          await none(quits);
-        }
+        // 消えるまでを長くして、答えを、その途中に届ける。
+        await menu(quits).click();
+        await sheet(quits).waitFor();
+        await still(quits);
+        await inMenu.click();
+        await asked();
+        if (going) await quits.evaluate(() => document.documentElement.style.setProperty('--transition-duration-exit', '20s'));
+        await quits.keyboard.press('Escape');
+        await wait();
+        const came = quits.waitForResponse('**/api/login/discord');
+        waits.shift()();
+        await came;
+        const left = await sheet(quits).count();
+        await quits.waitForTimeout(400);
+        await quits.evaluate(() => {
+          document.documentElement.style.removeProperty('--transition-duration-exit');
+          for (const moving of document.getAnimations()) if (moving.effect?.getComputedTiming().endTime !== Infinity) moving.finish();
+        });
+        await none(quits);
         same(`総合メニューを閉じ、${when}答えが来た：そのとき、メニューは、まだ見えているか`, left, Number(going));
         same(`答えを待つあいだに総合メニューを閉じ、${when}答えが来た：出かけず、何も言わない`, [gone, await said(), await until(() => focusedName(quits), '総合メニュー')], [0, 0, '総合メニュー']);
       }
