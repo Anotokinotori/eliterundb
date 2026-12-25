@@ -1,23 +1,28 @@
-// 端末の側（保存・同期・ゲームの表と画像。sync/assemble.ts）を、1回だけ組み立てて、画面に渡す（DK-0140）。
+// 端末の側（保存・同期・ゲームの表と画像。device-side.ts）を、1回だけ組み立てて、画面に渡す（DK-0140）。
 //
 // 束が大きい（端末の保存・値の確かめ・ゲームの表）ので、枠とは別の束にし、枠が先に出る。画面は、届くのを待つ（枠は、待たない）。
+import type { PageKey } from '@eliterundb/domain';
 import { createContext, type ReactNode, use, useContext, useSyncExternalStore } from 'react';
 import { createApiClient } from '../api/client.ts';
 import { GameProvider } from '../game/context.tsx';
 import type { Site } from '../navigation/site.tsx';
 import type { Device } from '../sync/assemble.ts';
+import { useFirstArrival } from './context.tsx';
+import type { Firsts } from './firsts.ts';
 import type { SiteStatus } from './status.ts';
 
 /** 端末の側を、1つだけ開いておく物。 */
 export class DeviceDoor {
   readonly #status: SiteStatus;
   readonly #part: Site['part'];
+  readonly #firsts: Firsts;
   #device: Promise<Device> | null = null;
   #failed = false;
 
-  constructor(status: SiteStatus, part: Site['part']) {
+  constructor(status: SiteStatus, part: Site['part'], firsts: Firsts) {
     this.#status = status;
     this.#part = part;
+    this.#firsts = firsts;
   }
 
   /** 開き始める。前に届かなかったなら、始めからやり直す。画面に入るたびに呼ぶ。 */
@@ -37,14 +42,17 @@ export class DeviceDoor {
   };
 
   async #assemble(): Promise<Device> {
-    const { assembleDevice } = await this.#part('device', () => import('../sync/assemble.ts'));
+    const { assembleDevice, connectFirsts } = await this.#part('device', () => import('./device-side.ts'));
     const status = this.#status;
     const device = assembleDevice({ client: createApiClient({ fetch: status.listening((input, init) => fetch(input, init)) }) });
     device.sync.subscribe(({ displaced }) => {
       if (displaced) status.storage(displaced);
     });
     device.sync.open().then(
-      () => void device.store.tidy(Date.now()).catch(() => {}), // 片付けは、次に開いたときに、やり直せる
+      () => {
+        connectFirsts(device, this.#firsts);
+        device.store.tidy(Date.now()).catch(() => {}); // 片付けは、次に開いたときに、やり直せる
+      },
       () => status.storage('closed'),
     );
     void device.catalog.open();
@@ -68,8 +76,9 @@ function useDoor() {
 /** 端末の側。届くまでは、待つ（使った画面のかわりに、枠が、待っている印を出す）。 */
 export const useDevice = (): Device => use(useDoor().open());
 
-/** 画面の1つずつを包む：ゲームの物の部品に、いまの表と、絵の引き方を渡す。 */
-export function Inside({ children }: { children: ReactNode }) {
+/** 画面の1つずつを包む：ゲームの物の部品に、いまの表と、絵の引き方を渡す。page：画面なら、その名前（重ねた入れ物の中身では、無い）。 */
+export function Inside({ page, children }: { page?: PageKey; children: ReactNode }) {
+  useFirstArrival(page);
   const { catalog, pictures } = useDevice();
   const shown = useSyncExternalStore(catalog.subscribe, catalog.shown);
   const { src } = useSyncExternalStore(pictures.subscribe, pictures.shown);

@@ -7,7 +7,10 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { aiLink } from '../../src/app/ai.ts';
 import { openApp } from '../../src/app/app.tsx';
+import { FIRSTS } from '../../src/screens/firsts.ts';
 import { SCREENS } from '../../src/screens/screens.ts';
+import { Use } from './gates.tsx';
+import { TOLD } from './told.ts';
 import { Bottom, Broken, Far, Hunt, Pick, Work } from './screens.tsx';
 import { PARTS, People, Writing } from './sheets.tsx';
 
@@ -15,7 +18,7 @@ const root = document.getElementById('root');
 if (!root) throw new Error('画面を置く場所（#root）が、index.html にありません。');
 
 // AI 相談の入口は、行き先の画面があるときだけ出る：off で準備の画面を足し、on でつながっていることにする。
-const { ai } = globalThis.look ?? {};
+const { ai, app, firsts } = globalThis.look ?? {};
 aiLink.tell(ai === 'on');
 
 createRoot(root).render(
@@ -35,9 +38,13 @@ createRoot(root).render(
         hunt: async () => Hunt,
         huntHistory: async () => Hunt,
         wishPlan: async () => Bottom,
+        tsurumiGoal: () => import('./swap.tsx').then((m) => m.Swap),
+        account: async () => Use,
         ...(ai === 'off' && { aiSetup: async () => Broken }),
+        ...(app && { app: async () => Broken }),
       },
       PARTS,
+      firsts ? { ...FIRSTS, ...TOLD } : {},
     )}
   </StrictMode>,
 );

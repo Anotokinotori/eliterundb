@@ -1,0 +1,13 @@
+/* まだ開いていない入口の印：小さなひし形。丸は、つながり（AI 相談）と新着の数に使うので、形で分ける（DK-0164）。 */
+@layer components {
+  /* 線だけで描く（色をまとめて替える設定でも残る）。 */
+  .mark {
+    position: absolute;
+    inset: 7px 7px auto auto;
+    width: 8px;
+    height: 8px;
+    border: 4px solid var(--mark, var(--focus));
+    rotate: 45deg;
+    pointer-events: none;
+  }
+}

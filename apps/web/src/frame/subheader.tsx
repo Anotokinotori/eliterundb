@@ -1,21 +1,26 @@
 import type { Crumb } from '@eliterundb/domain';
 import { Fragment } from 'react';
+import { useFirsts } from '../app/context.tsx';
 import { type Here, useGivenName } from '../navigation/here.ts';
 import { Link } from '../navigation/link.tsx';
 import { backOf } from '../navigation/site.tsx';
+import { cx } from '../ui/cx.ts';
 import { ReturnIcon } from '../ui/icons.tsx';
+import { FirstNote } from './first.tsx';
 import styles from './frame.module.css';
 
-/** 「← 戻る」と、パンくず（UI-DEC-0038@r5）。追従させない。 */
+/** 「← 戻る」と、パンくず（UI-DEC-0038@r5）と、初めて開いた画面の吹き出し。追従させない。 */
 export function Subheader({ here, crumbs, lost, names }: { here: Here; crumbs: readonly Crumb[]; lost: string; names: ReadonlyMap<string, string> }) {
   const back = backOf(here, names);
   const name = useGivenName();
+  const { note, close } = useFirsts();
+  const says = note?.page === here.page ? note.says : null;
   // 名前が中身で決まるのは、番号で選んだ所。その下の画面（編集など）では、1つ上の段。
   const at = crumbs.findIndex((crumb) => crumb.one);
   const named = at >= 0 ? at : here.id === null ? -1 : crumbs.length - 1;
   const steps = here.page === null ? [{ href: '', title: lost }] : crumbs.map((crumb, i) => ({ href: crumb.href, title: i === named ? (name ?? crumb.title) : crumb.title }));
   return (
-    <div className={styles.sub}>
+    <div className={cx(styles.sub, says !== null && styles.saying)}>
       {back ? (
         <Link to={back.href} go={(site) => site.back(back.href)} className={styles.back}>
           <ReturnIcon size="s" />
@@ -51,6 +56,7 @@ export function Subheader({ here, crumbs, lost, names }: { here: Here; crumbs: r
           })}
         </ol>
       </nav>
+      {says === null ? null : <FirstNote says={says} onClose={close} />}
     </div>
   );
 }

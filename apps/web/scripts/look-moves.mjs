@@ -108,7 +108,8 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
       const bar = () => page.evaluate(() => innerWidth - document.documentElement.clientWidth);
       await until(async () => (await bar()) > 0, true);
       const first = await places();
-      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.locator('[data-came]').waitFor(); // 中身が届いてからの高さで見る
+      await page.setViewportSize({ width: 1280, height: 1600 });
       same('バーの出る高さと、出ない高さの、両方を見ている', [(await bar()) > 0, await page.evaluate(() => document.documentElement.scrollHeight > innerHeight)], [false, false]);
       same('バーが消えても、枠の物は、横に動かない', await until(places, first), first);
       await ways(page).getByRole('link', { name: 'ルート', exact: true }).click();
@@ -376,18 +377,71 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
       // 残した印は、もう付いていて、書き替わらない。読み直させるために、別の印を足す。
       const mark = async (name) => { await later.evaluate(() => { globalThis.reads = 0; }); await far.evaluate((at) => globalThis.records.markOnce(at), name); };
       await mark('look.here');
-      const again = await until(async () => (await reads()) > 0, true);
+      await later.waitForTimeout(500);
+      const again = await reads();
       await fixed(later).click();
       await ways(later).waitFor();
       await later.waitForTimeout(200);
       await mark('look.left');
       await later.waitForTimeout(500);
-      same('ほかのタブが印を足すと、読み直す。離れたあとは、読みに行かない', [again, await reads()], [true, 0]);
+      const rest = await reads(); // 初回発見の印（app/firsts.ts）は、どの画面でも、読み直す
+      same('ほかのタブが印を足すと、読み直す。離れたあとは、ボタンの分は、読みに行かない', [again > rest, rest > 0], [true, true]);
       await later.context().close();
 
       const none = await open(browser, '/', { before: async (p, context) => { await watch(p, context); await p.addInitScript(() => { for (const name of ['indexedDB', 'webkitIndexedDB']) Object.defineProperty(globalThis, name, { value: undefined, configurable: true }); }); } });
       same('保存の仕組みが無いブラウザでも、文が出る', await until(() => words(none), [MINE]), [MINE]);
       await none.context().close();
+    },
+
+    async '枠・右下：下の端の操作が、入れ替わる・2つある'(browser) {
+      const page = await open(browser, '/wishes/plan', { width: 390, height: 700, look: { ai: 'on' } });
+      const lift = () => page.evaluate(() => document.documentElement.style.getPropertyValue('--lift'));
+      same('はじめの高さ', await until(lift, '72px'), '72px');
+      // 描く1コマごとに、いまの高さを書き留める。
+      await page.evaluate(() => {
+        globalThis.lifts = [];
+        const look = () => { const now = document.documentElement.style.getPropertyValue('--lift'); if (globalThis.lifts.at(-1) !== now) globalThis.lifts.push(now); requestAnimationFrame(look); };
+        look();
+      });
+      for (const [bars, want] of [['120', '120px'], ['72', '72px'], ['72と120', '120px'], ['72', '72px'], ['72と120', '120px'], ['120', '120px']]) {
+        await page.getByRole('button', { name: `下の操作を ${bars} に`, exact: true }).click();
+        await page.waitForTimeout(120);
+        same(`${bars}：いちばん高い面に合わせる`, await until(lift, want), want);
+      }
+      same('入れ替えのあいだも、1コマも抜けない', await page.evaluate(() => globalThis.lifts), ['72px', '120px', '72px', '120px', '72px', '120px']);
+      await page.getByRole('button', { name: '下の操作をしまう' }).click();
+      same('全部無くなれば、下りる', await until(lift, ''), '');
+      await page.getByRole('button', { name: '下の操作を 120と72 に', exact: true }).click();
+      same('低い面が、あとから付いても、いちばん高い面に合わせる', await until(lift, '120px'), '120px');
+      quiet(page, '下の端の操作の入れ替え');
+      await page.context().close();
+    },
+
+    async '枠・端末の保存を読む口：読む関数が替わる'(browser) {
+      const page = await open(browser, '/tsurumi/goal');
+      const drawn = async () => (await page.evaluate(() => globalThis.drawn ?? [])).filter((now, i, all) => now !== all[i - 1]);
+      const show = (name) => page.getByRole('button', { name, exact: true }).click();
+      const seen = ['甲：まだ', '甲：甲の前'];
+      same('読めるまでは、まだ', await until(drawn, seen), seen);
+      for (const name of ['乙', '甲']) {
+        await show(name);
+        seen.push(`${name}：まだ`, `${name}：${name}の前`);
+        same(`${name}に替えると、前の関数の値を出さず、読めてから替わる`, await until(drawn, seen), seen);
+      }
+      const count = () => page.evaluate(() => globalThis.drawn.length);
+      const other = async (n) => { await page.evaluate((i) => globalThis.records.markOnce(`look.other-${i}`), n); await page.waitForTimeout(300); };
+      await other(1); // React は、値が替わったあとの1度だけは、同じ値でも、描いてから捨てる
+      const before = await count();
+      await other(2);
+      same('読み直しても、同じ値なら、描き直さない', await count(), before);
+      await page.evaluate(() => globalThis.records.markOnce('look.swap'));
+      seen.push('甲：甲の後');
+      same('値が変われば、替わる', await until(drawn, seen), seen);
+      await show('読めない');
+      seen.push('読めない：まだ', '読めない：だめ');
+      same('はじめから読めない関数なら、読めないときの値', await until(drawn, seen), seen);
+      quiet(page, '読む関数が替わる');
+      await page.context().close();
     },
 
     async '枠・右下：重ならない'(browser) {

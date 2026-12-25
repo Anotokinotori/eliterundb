@@ -6,6 +6,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { build, preview } from 'vite';
 import { fonts } from './fonts.ts';
+import { firstChecks } from './look-firsts.mjs';
 import { moveChecks } from './look-moves.mjs';
 import { sheetChecks } from './look-sheets.mjs';
 
@@ -29,7 +30,11 @@ export async function serveFrame({ web, out, headers }) {
 const json = (status, body, headers = {}) => ({ status, contentType: 'application/json', headers, body: JSON.stringify(body) });
 export const NOBODY = json(401, { error: 'signed-out' });
 export const SOMEONE = json(200, { id: 'a1', admitted: true, suspended: false, withdrawing: null });
-export const healthy = (halt = {}) => json(200, { status: 'ok', commit: null, login: true, halt: { all: false, site: false, later: false, features: [], readable: true, ...halt } });
+/** 止めている物の答え。`stopped`（ボタンの分も合わせたもの）は、`halt` と同じ。 */
+export const healthy = (halt = {}) => {
+  const stopped = { all: false, site: false, features: [], ...halt };
+  return json(200, { status: 'ok', commit: null, login: true, halt: { ...stopped, later: false, readable: true }, stopped, notices: [] });
+};
 
 /** 作り物の API。返すもの：答えを差し替える入れ物（`api.session = SOMEONE` のように、途中でも替えられる。`null` なら、届かない）。 */
 async function fakeApi(context) {
@@ -186,7 +191,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       const kept = (page, name) => page.evaluate((key) => [key in sessionStorage, JSON.stringify(sessionStorage).includes('secret')], name);
       same('押したリンクの覚えに、鍵を残さない', await kept(keyed, 'erd:spots'), [true, false]);
       // 束が届かずに、読み込み直したとき。
-      const lost = await open(browser, `${record(7)}#k=secret`, { before: (p) => p.route('**/assets/assemble-*.js', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' })) });
+      const lost = await open(browser, `${record(7)}#k=secret`, { before: (p) => p.route('**/assets/device-side-*.js', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' })) });
       await lost.getByText('読み込めませんでした').first().waitFor();
       same('読み込み直した印に、鍵を残さない。住所には、残る', [await lost.evaluate(() => location.hash), ...(await kept(lost, 'erd:reloaded'))], ['#k=secret', true, false]);
     },
@@ -584,20 +589,13 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       page.api['login/discord'] = json(503, { error: 'feature-stopped' });
       await menu(page).click();
       const box = page.getByRole('dialog', { name: 'ログインはメンテナンス中です' });
-      const most = page.evaluate(async () => {
-        let count = 0;
-        for (const start = performance.now(); performance.now() - start < 1500; ) {
-          count = Math.max(count, [...document.querySelectorAll('[role=dialog]')].filter((el) => el.textContent.startsWith('ログインはメンテナンス中です')).length);
-          await new Promise((next) => requestAnimationFrame(next));
-        }
-        return count;
-      });
       await sheet(page).getByRole('button', { name: 'ログイン' }).click();
       await box.waitFor();
-      await sheet(page).waitFor({ state: 'hidden' });
-      same('ログインを止めているときは、中央に知らせる。メニューが消えていくあいだも、出るのは1つだけ', await most, 1);
+      await page.waitForTimeout(400);
+      same('ログインを止めているときは、メニューの上の、中央に知らせる。焦点は、その中のまま', [await box.count(), await box.evaluate((el) => el.contains(document.activeElement))], [1, true]);
       await page.keyboard.press('Escape');
-      await box.waitFor({ state: 'hidden' });
+      await box.waitFor({ state: 'detached' });
+      same('閉じると、メニューの、押したボタンへ', [await until(() => focusedName(page), 'ログイン'), await sheet(page).count()], ['ログイン', 1]);
       quiet(page, 'ログイン');
     },
 
@@ -724,18 +722,18 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       // 開いたとき：枠は、端末の側を待たない。
       let let_go;
       const held = new Promise((r) => { let_go = r; });
-      const page = await open(browser, '/', { before: (p) => p.route('**/assets/assemble-*.js', async (route) => { await held; await route.continue().catch(() => {}); }) });
+      const page = await open(browser, '/', { before: (p) => p.route('**/assets/device-side-*.js', async (route) => { await held; await route.continue().catch(() => {}); }) });
       await page.getByRole('main').getByText('読み込み中').waitFor();
       same('端末の側を待つあいだも、枠は出ている', [await headShown(page), await page.title()], [56, 'EliteRunDB']);
       let_go();
       await ready(page);
       quiet(page, '端末の側');
 
-      const bad = await open(browser, '/', { before: (p) => p.route('**/assets/assemble-*.js', (route) => route.abort()) });
+      const bad = await open(browser, '/', { before: (p) => p.route('**/assets/device-side-*.js', (route) => route.abort()) });
       const failed = ['/', 'EliteRunDB', '読み込めませんでした'];
       same('端末の側が届かなければ、そう出す（待ち続けない）', await until(() => at(bad), failed), failed);
       same('そのときも、枠は出ている', await headShown(bad), 56);
-      await bad.unroute('**/assets/assemble-*.js');
+      await bad.unroute('**/assets/device-side-*.js');
       await bad.getByRole('button', { name: 'もう一度' }).click();
       await ready(bad);
       same('「もう一度」で、描ける', await until(() => at(bad), HOME), HOME);
@@ -843,5 +841,6 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
   }
   Object.assign(checks, sheetChecks({ FRAME, open, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
   Object.assign(checks, moveChecks({ FRAME, open, same, until, still, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }));
+  Object.assign(checks, firstChecks({ FRAME, open, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
   return { open, checks, shoot };
 }

@@ -29,16 +29,19 @@ export function useWiderThan(at: Breakpoint) {
   );
 }
 
-const LESS = '(prefers-reduced-motion: reduce)';
-/** 動きを減らす設定か。長さは base.css が 0 にする。これを使うのは、動く物の代わりに、止めた物を並べるなど、形が変わるときだけ。 */
-export function useLessMotion() {
-  return useSyncExternalStore(
+const useMedia = (query: string) =>
+  useSyncExternalStore(
     (changed) => {
-      const media = window.matchMedia(LESS);
+      const media = window.matchMedia(query);
       media.addEventListener('change', changed);
       return () => media.removeEventListener('change', changed);
     },
-    () => window.matchMedia(LESS).matches,
+    () => window.matchMedia(query).matches,
     () => false,
   );
-}
+
+/** 動きを減らす設定か。長さは base.css が 0 にする。これを使うのは、動く物の代わりに、止めた物を並べるなど、形が変わるときだけ。 */
+export const useLessMotion = () => useMedia('(prefers-reduced-motion: reduce)');
+
+/** 指だけで使う端末か（スマホとタブレット）。画面の並びは、これでなく、幅で決める。使うのは、その端末では出来ないことを、言い分けるときだけ。 */
+export const useTouchOnly = () => useMedia('(hover: none) and (pointer: coarse)');

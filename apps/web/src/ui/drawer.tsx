@@ -1,6 +1,7 @@
 import { Dialog } from '@base-ui/react/dialog';
 import { createContext, type RefObject, useContext, useEffect, useMemo, useRef } from 'react';
 import { cx } from './cx.ts';
+import { falsePress } from './false-press.ts';
 import { InOverlay } from './layers.tsx';
 import { useWiderThan } from './media.ts';
 import { closing, OverlayPopup, type OverlayProps, Scrim } from './overlay.tsx';
@@ -47,7 +48,7 @@ export function Drawer({ open, onClose, size = 'm', behind: asked = 'close', ...
       if (!outside(event)) return;
       event.preventDefault();
       event.stopPropagation();
-      if (event.type === 'click') close.current();
+      if (event.type === 'click' && !falsePress({ reason: 'outside-press', event })) close.current();
     };
     // window で受けて、document で受ける借りた部品にも渡さない。document で止めると、借りた部品が押した所に付けた聞き手だけが残り、次にそこを押したとき、もう無い面を閉じようとする。
     const types = ['pointerdown', 'mousedown', 'click'];
@@ -65,6 +66,7 @@ export function Drawer({ open, onClose, size = 'm', behind: asked = 'close', ...
         <Scrim
           className={cx(swap && styles.soft)}
           // 面を重ねている間は、借りた部品が、後ろを押したことを、下の入れ物に知らせない。面があっても、後ろを押したときのことは同じにする。
+          // 2度押しは、見なくてよい：面を開くボタンは、この入れ物の中にあるので、続けて押しても、この幕には当たらない。
           onClick={() => {
             if (layeredRef.current && behind === 'close') onClose();
           }}

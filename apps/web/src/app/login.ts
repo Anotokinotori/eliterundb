@@ -15,8 +15,8 @@ export function returnTo(href: string | null): string {
   return at.page !== null || PROCEDURES.some((head) => at.href.startsWith(head)) ? at.href : '/';
 }
 
-/** 住所から、ログインの結果を取り出す。href は、結果を消した、開く住所。 */
-export function arriveFromLogin(href: string, memory: TabMemory): { href: string; result: LoginResult | null } {
+/** 住所から、ログインの結果を取り出す。href は、結果を消した、開く住所。at：出かける前に見ていた、履歴の1件の鍵（位置を戻すため）。 */
+export function arriveFromLogin(href: string, memory: TabMemory): { href: string; result: LoginResult | null; at?: string } {
   const [, before = '', search = '', hash = ''] = /^([^?#]*)(\?[^#]*)?(#.*)?$/s.exec(href) ?? [];
   const pairs = search.slice(1).split('&').filter(Boolean);
   const mine = pairs.filter((pair) => pair.split('=')[0] === LOGIN_RESULT_PARAM);
@@ -33,24 +33,39 @@ export function arriveFromLogin(href: string, memory: TabMemory): { href: string
   } catch {
     // 覚えが使えなければ、ホームに戻る。
   }
-  return { href: returnTo(kept), result };
+  const [away = null, at] = kept?.split(' ') ?? [];
+  const to = returnTo(away);
+  return { href: to, result, ...(at && to === away && { at }) };
 }
 
-export type SignIn = 'leaving' | 'stopped' | 'busy' | 'failed';
+/** asking：出かける前に、書きかけを消してよいかを、尋ねている。dropped：答えを待つあいだに、やめた。 */
+export type SignIn = 'leaving' | 'asking' | 'dropped' | 'stopped' | 'busy' | 'failed';
 
+type SignInParts = {
+  client: ApiClient;
+  memory: TabMemory;
+  /** いまの住所と、履歴の1件の鍵。 */
+  here: string;
+  at?: string;
+  /** その住所へ出かける。すぐには出かけず、尋ねているなら false。 */
+  leave: (url: string) => boolean;
+  /** 答えを待つあいだに、やめていないか。 */
+  wanted: () => boolean;
+  key?: string;
+};
 /** ログインを始める。うまくいけば、Discord へ移る。 */
-export async function signIn({ client, memory, here, leave, key }: { client: ApiClient; memory: TabMemory; here: string; leave: (url: string) => void; key?: string }): Promise<SignIn> {
+export async function signIn({ client, memory, here, at = '', leave, wanted, key }: SignInParts): Promise<SignIn> {
   const reply = await ask(() => client.api.login.discord.$post({ json: key === undefined ? {} : { key } }));
+  if (!wanted()) return 'dropped';
   if (reply.type === 'busy') return 'busy';
   if (reply.type === 'refused') return ['feature-stopped', 'maintenance'].includes(reply.code) ? 'stopped' : 'failed';
   if (reply.type !== 'ok' || !reply.body.url.startsWith('https://')) return 'failed';
   try {
-    memory?.setItem(KEY, returnTo(here));
+    memory?.setItem(KEY, `${returnTo(here)} ${at}`.trim()); // 住所に、空白は入らない
   } catch {
     // 覚えられなければ、ホームに戻る。
   }
-  leave(reply.body.url);
-  return 'leaving';
+  return leave(reply.body.url) ? 'leaving' : 'asking';
 }
 
 /** 戻ってきたときの、うまくいかなかった訳。 */

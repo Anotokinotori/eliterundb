@@ -10,7 +10,7 @@ import { TextField } from '../../src/ui/field.tsx';
 
 /** 確かめが、ページを開く前に置く、仕掛け。 */
 declare global {
-  var look: { slow?: number; broken?: boolean; ai?: 'on' | 'off' } | undefined;
+  var look: { slow?: number; broken?: boolean; ai?: 'on' | 'off'; firsts?: boolean; app?: boolean } | undefined;
   /** 確かめが、端末の保存に書く口。 */
   var records: Records | undefined;
 }
@@ -64,21 +64,26 @@ export function Hunt() {
   );
 }
 
-/** 下の端に、いつも出ている操作のある画面。 */
+/** 下の端に、いつも出ている操作のある画面。操作の面は、しまう・高い物に入れ替える・もう1つ重ねる。 */
 export function Bottom() {
-  const [bar, setBar] = useState(true);
+  const [bars, setBars] = useState([72]);
   return (
     <>
       <h1 className="sr-only">計画</h1>
       {Array.from({ length: 12 }, (_, i) => (
         <TextField key={i} label={`欄 ${i}`} value="" onChange={() => {}} />
       ))}
-      <Button onClick={() => setBar(!bar)}>{bar ? '下の操作をしまう' : '下の操作を出す'}</Button>
-      {bar ? (
-        <div ref={liftDock} data-bar style={{ position: 'fixed', insetInline: 0, bottom: 0, height: 72 }}>
+      <Button onClick={() => setBars(bars.length ? [] : [72])}>{bars.length ? '下の操作をしまう' : '下の操作を出す'}</Button>
+      {[[72], [120], [72, 120], [120, 72]].map((next) => (
+        <Button key={next.join('と')} onClick={() => setBars(next)}>
+          下の操作を {next.join('と')} に
+        </Button>
+      ))}
+      {bars.map((height) => (
+        <div key={height} ref={liftDock} data-bar style={{ position: 'fixed', insetInline: 0, bottom: 0, height }}>
           <Button tone="main">計測を始める</Button>
         </div>
-      ) : null}
+      ))}
     </>
   );
 }

@@ -3,7 +3,7 @@
 import { addressOf, SHEETS, thingKey, thingOf } from '@eliterundb/domain';
 import { useState } from 'react';
 import { useDevice } from '../../src/app/device.tsx';
-import { tellStopped } from '../../src/app/stopped.ts';
+import { tellLogin, tellStopped } from '../../src/app/gate.ts';
 import { SheetGone } from '../../src/frame/says.tsx';
 import { useHere, useName } from '../../src/navigation/here.ts';
 import { Link, useGo } from '../../src/navigation/link.tsx';
@@ -93,6 +93,15 @@ function Person() {
         <Link to={over({ name: 'intro' })}>この上に、はじめに</Link>
       </p>
       <Button onClick={() => tellStopped('比べる')}>止めている機能</Button>
+      <Button onClick={() => tellLogin('ほかの端末との同期')}>入れ物の中の同期</Button>
+      <Button
+        onClick={() => {
+          tellStopped('比べる');
+          close();
+        }}
+      >
+        断られたら閉じる
+      </Button>
       <SheetFoot>
         <Button tone="ghost" onClick={close}>
           閉じておく

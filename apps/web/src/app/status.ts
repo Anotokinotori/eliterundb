@@ -6,6 +6,7 @@
 // - 止めている物は、`stopped`（載せた先の切り替えと、管理の画面のボタンを、合わせたもの。DK-0159）を読む。サーバーが読めなかったとき（null）は、
 //   前の答えに、`halt`（切り替えの分）を足す。
 import { API_FEATURES, type ApiFeature, type Notice, readReply } from '@eliterundb/api-contract';
+import { type PageKey, PAGES } from '@eliterundb/domain';
 import { ask } from '../api/ask.ts';
 import type { ApiClient } from '../api/client.ts';
 import type { Displaced } from '../store/db.ts';
@@ -22,6 +23,8 @@ export type Status = {
   readonly halted: 'all' | 'site' | null;
   /** 1つずつ止めている機能。 */
   readonly features: readonly ApiFeature[];
+  /** 止めている物（上の2つ）を、聞けたか。asking：はじめの答えを待っている。unknown：まだ1度も聞けていない（上の2つは、分かった分だけ）。 */
+  readonly stops: 'asking' | 'unknown' | 'known';
   /** 全体への知らせ（DK-0160）。サーバーが読めなかったとき・まだ聞いていないときは、前の答え（はじめは、空）。 */
   readonly notices: readonly Notice[];
   /** 1日の枠が尽きて、サーバーか、共有のデータが、答えない。 */
@@ -50,7 +53,7 @@ const BRIEF = 5 * 60_000;
 export class SiteStatus {
   readonly #options: StatusOptions;
   readonly #heard = new Set<() => void>();
-  #now: Status = { session: { state: 'asking' }, halted: null, features: [], notices: [], busy: false, storage: null };
+  #now: Status = { session: { state: 'asking' }, halted: null, features: [], stops: 'asking', notices: [], busy: false, storage: null };
   #lastAsked = -Infinity;
   /** 枠が戻る時刻。言われなければ null（サーバーがまた答えるまで）。 */
   #busyUntil: number | null = 0;
@@ -113,10 +116,11 @@ export class SiteStatus {
         const busy = this.#busyUntil !== null && this.#options.now() < this.#busyUntil;
         this.#set({
           busy,
-          ...(stops === null ? { halted: of(halt) ?? halted, features: API_FEATURES.filter((name) => features.includes(name) || halt.features.includes(name)) } : { halted: of(stops), features: stops.features }),
+          ...(stops === null ? { halted: of(halt) ?? halted, features: API_FEATURES.filter((name) => features.includes(name) || halt.features.includes(name)) } : { halted: of(stops), features: stops.features, stops: 'known' }),
           notices: notices ?? this.#now.notices,
         });
       }
+      if (this.#now.stops === 'asking') this.#set({ stops: 'unknown' });
       clearTimeout(this.#timer);
       if (this.#now.busy || this.#now.halted || this.#unsure) {
         this.#timer = setTimeout(() => {
@@ -182,5 +186,9 @@ export class SiteStatus {
     };
 }
 
-/** この住所は、止めているあいだ、出さないか。open：いつでも読める画面。admin：管理者の画面。 */
-export const stopped = (halted: Status['halted'], { open, admin }: { open: boolean; admin: boolean }) => halted !== null && !open && !(admin && halted === 'site');
+/** この画面（見つからなければ null）は、止めているあいだ、出さないか。いつでも読める画面と、`site` のときの管理者の画面は、出す。 */
+export function stopped(halted: Status['halted'], page: PageKey | null): boolean {
+  if (halted === null) return false;
+  const row = page === null ? null : PAGES[page];
+  return !row?.open && !(row?.frame === 'admin' && halted === 'site');
+}

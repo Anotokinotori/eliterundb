@@ -113,6 +113,7 @@
     margin: auto;
     border-radius: var(--radius-plate-l);
     box-shadow: var(--shadow-float);
+    word-break: auto-phrase;
   }
   .center[data-starting-style],
   .center[data-ending-style] {

@@ -113,6 +113,14 @@
     color: var(--color-on-ink-mute);
     transition: color var(--transition-duration-press) var(--ease-settle);
   }
+  /* 初回発見の印を、絵の右の肩に。丸いボタンでは、縁の上に。 */
+  .onIcon {
+    inset: 13px calc(50% - 17px) auto auto;
+  }
+  .onRound {
+    inset: 0 0 auto auto;
+    outline: 2px solid var(--color-ink);
+  }
   .entry[aria-current] {
     color: var(--color-on-ink);
   }
@@ -226,6 +234,16 @@
     flex: 1;
     min-width: 0;
     container-type: inline-size;
+  }
+  /* 初めて開いた画面の吹き出し（first.module.css）は、パンくずのすぐ後ろ。入らなければ、次の行。 */
+  .saying {
+    flex-wrap: wrap;
+  }
+  @media (width >= 45rem) {
+    .saying > .where {
+      flex: 0 1 auto;
+      container-type: normal;
+    }
   }
   .back + .where {
     padding-inline-start: 14px;

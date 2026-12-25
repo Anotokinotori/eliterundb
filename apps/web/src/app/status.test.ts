@@ -283,14 +283,31 @@ describe('止めているか・混んでいるか', () => {
   });
 
   test.each([
-    [null, { open: false, admin: false }, false],
-    ['site', { open: false, admin: false }, true],
-    ['site', { open: true, admin: false }, false],
-    ['site', { open: false, admin: true }, false],
-    ['all', { open: false, admin: true }, true],
-    ['all', { open: true, admin: false }, false],
-  ] as const)('差し替えるか：%s %o', (halted, page, is) => {
+    [null, 'home', false],
+    ['site', 'home', true],
+    ['site', 'terms', false],
+    ['site', 'adminOps', false],
+    ['site', null, true],
+    ['all', 'adminOps', true],
+    ['all', 'terms', false],
+    ['all', null, true],
+  ] as const)('差し替えるか：%s %s', (halted, page, is) => {
     expect(stopped(halted, page)).toBe(is);
+  });
+
+  test('止めている物を、聞けたか：1度聞けたら、そのまま', async () => {
+    for (const none of [null, { status: 429, retryAfter: 60 }, healthy({}, { stopped: null })]) {
+      const { status, answers } = setUp({ health: none });
+      expect(status.shown().stops).toBe('asking');
+      await status.askHealth();
+      expect(status.shown().stops).toBe('unknown');
+      answers.health = healthy();
+      await status.askHealth();
+      expect(status.shown().stops).toBe('known');
+      answers.health = none;
+      await status.askHealth();
+      expect(status.shown().stops).toBe('known');
+    }
   });
 });
 

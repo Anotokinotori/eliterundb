@@ -648,6 +648,22 @@ describe('書きかけの守り', () => {
     expect(it.history.location.href).toBe('/wishes');
   });
 
+  test('サイトの外へ出かける前にも、尋ねる。出かけられなければ、また守る', async () => {
+    const it = await open();
+    const act = vi.fn();
+    const asking = vi.fn(() => null);
+    expect([it.site.away(act, asking), act.mock.calls.length, asking.mock.calls.length]).toEqual([true, 1, 0]);
+    it.site.draft(0);
+    expect([it.site.away(act, asking), it.asked(), act.mock.calls.length, asking.mock.calls.length]).toEqual([false, 0, 1, 1]);
+    leaving.answer(false);
+    expect([act.mock.calls.length, it.win.unload()]).toEqual([1, true]);
+    it.site.away(act, asking);
+    leaving.answer(true);
+    expect([act.mock.calls.length, it.win.unload()]).toEqual([2, false]); // ブラウザには、もう尋ねさせない
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(it.win.unload()).toBe(true);
+  });
+
   test('住所を持たない窓が、いちばん上にあれば、ブラウザの戻るは、それを閉じるだけ。自分で閉じるときは、窓があっても、戻る', async () => {
     const it = await open(A);
     const closeTop = vi.spyOn(layers, 'closeTop').mockReturnValue(true);

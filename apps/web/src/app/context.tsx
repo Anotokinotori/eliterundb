@@ -1,14 +1,17 @@
 // サイトの今を、枠と画面から読む口（DK-0140）。
 import type { PageKey } from '@eliterundb/domain';
-import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { Firsts } from './firsts.ts';
+import { tellLogin } from './gate.ts';
 import type { SiteStatus, Status } from './status.ts';
 
 export type AppParts = {
   status: SiteStatus;
-  /** ログインを始める。返すもの：Discord へ移り始めたか。 */
-  signIn: () => Promise<boolean>;
+  /** ログインを始める。wanted：答えを待つあいだに、やめていないか。返すもの：Discord へ移り始めたか。 */
+  signIn: (wanted: () => boolean) => Promise<boolean>;
   /** その画面が、もう作られているか。 */
   made: (page: PageKey) => boolean;
+  firsts: Firsts;
 };
 export const AppContext = createContext<AppParts | null>(null);
 function useParts() {
@@ -31,21 +34,74 @@ export function useSession() {
 /** 画面が、もう作られているかを見る口（まだ無い画面への入口を、出さないため）。 */
 export const useMade = () => useParts().made;
 
-/** ログインを始める。leaving：Discord へ移っている途中（戻ってくるまで、続けて押させない）。 */
-export function useSignIn() {
+/** ログインの要ることを、押したとき：`if (needLogin('記録の申請')) …`。入っていなければ、その場で案内を出して、false を返す。
+ *  まだ分からないあいだは、通す（サーバーに断られたら、tellLogin）。リンクなら、onClick で、false のときに preventDefault() する。 */
+export function useNeedLogin() {
+  const { status } = useParts();
+  return (what: string): boolean => {
+    if (status.shown().session.state !== 'out') return true;
+    tellLogin(what);
+    return false;
+  };
+}
+
+/** まだ開いていない入口（fresh）と、いま出している吹き出し（note。DK-0164）。 */
+export function useFirsts() {
+  const { firsts } = useParts();
+  return { ...useSyncExternalStore(firsts.subscribe, firsts.shown), close: firsts.close };
+}
+/** 画面を開いたことを、伝える（device.tsx の Inside だけが呼ぶ）。 */
+export function useFirstArrival(page: PageKey | undefined) {
+  const { firsts } = useParts();
+  useLayoutEffect(() => {
+    if (page) firsts.arrive(page);
+  }, [firsts, page]);
+}
+
+/** 住所の画面が替わったことを、伝える（枠だけが呼ぶ）。 */
+export function useFirstMove(page: PageKey | null) {
+  const { firsts } = useParts();
+  useLayoutEffect(() => firsts.moved(page), [firsts, page]);
+}
+
+/** 押してから、これだけたってもまだ居るなら、また押せるようにする。 */
+const STILL_HERE = 6_000;
+
+/**
+ * ログインを始める。leaving：Discord へ移っている途中（戻ってくるまで、続けて押させない）。
+ * place：押した所が出ているあいだは、替わらない値。答えを待つあいだに、これが替わるか、押した所ごと外れたら（閉じた・画面を移った）、やめたとみて、出かけない。
+ */
+export function useSignIn(place: unknown) {
   const parts = useParts();
   const [leaving, setLeaving] = useState(false);
-  // 移りかけて、ブラウザの戻るで戻ると、このページが、そのまま生き返ることがある。
+  /** いちばん後に押した回。 */
+  const turn = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      turn.current += 1;
+      setLeaving(false);
+    },
+    [place],
+  );
   useEffect(() => {
+    if (!leaving) return;
     const back = () => setLeaving(false);
+    // 移りかけて、ブラウザの戻るで戻ると、このページが、そのまま生き返ることがある。
     window.addEventListener('pageshow', back);
-    return () => window.removeEventListener('pageshow', back);
-  }, []);
+    // 出かけている途中で、ブラウザの「中止」を押したことは、知らされない。
+    const timer = setTimeout(back, STILL_HERE);
+    return () => {
+      window.removeEventListener('pageshow', back);
+      clearTimeout(timer);
+    };
+  }, [leaving]);
   return {
     leaving,
     start: async () => {
+      const mine = (turn.current += 1);
+      const wanted = () => turn.current === mine;
       setLeaving(true);
-      if (!(await parts.signIn())) setLeaving(false);
+      if (!(await parts.signIn(wanted)) && wanted()) setLeaving(false);
     },
   };
 }
