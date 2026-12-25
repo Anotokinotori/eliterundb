@@ -1,6 +1,6 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { type FakeRun, fakeSrc, runLike } from './fake-src.ts';
-import { readNext, readRunBy, SRC_MAX_BYTES, SRC_PAGE, SRC_READS_MAX, SRC_RUNS_URL, SRC_SETTLE_MS, type SrcPlace, type SrcReading } from './src-read.ts';
+import { readNext, readRunBy, SRC_MAX_BYTES, SRC_PAGE, SRC_READS_MAX, SRC_RUNS_URL, SRC_SETTLE_MS, SRC_WAIT_MS, type SrcPlace, type SrcReading } from './src-read.ts';
 
 // speedrun.com の順位表を読みに行く所（DK-0163）。もとの場所は、作り物（fake-src.ts）。
 
@@ -190,6 +190,34 @@ describe('読めない・形の違う答え', () => {
   test('1つの走りの中身が違うだけなら、その1つに訳が付いて、ほかは読める', async () => {
     const reading = await read(fakeSrc([...good, runLike(3, at(3), { category: 'zzzzzzzz' }), runLike(4, at(4))]), START);
     expect(reading.runs.map(({ read: one }) => ('why' in one ? one.why : 'ok'))).toStrictEqual(['ok', 'ok', 'category', 'ok']);
+  });
+});
+
+describe('待つ長さ', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  test('何回読みに行っても、合わせて、決めた長さまで。過ぎたら、`unreachable`', async () => {
+    const late = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(late.signal);
+    // 前に見た走りが、たくさん消えた：戻りながら、何回か読みに行く。3回めの答えが、来ない。
+    let turn = 0;
+    const slow = fakeSrc(runs(60), () => ((turn += 1) === 3 ? new Promise<never>((_, reject) => late.signal.addEventListener('abort', () => reject(late.signal.reason as Error))) : null));
+    const from: SrcPlace = { seenUntil: at(5), position: 60 };
+    const reading = readNext(slow.get, from, NOW);
+    await vi.waitFor(() => expect(turn).toBe(3));
+    late.abort(new DOMException('late', 'TimeoutError'));
+    expect(await reading).toBe('unreachable');
+    expect(slow.asked.map(({ init }) => init?.signal)).toStrictEqual([late.signal, late.signal, late.signal]);
+    expect(timeout.mock.calls).toStrictEqual([[SRC_WAIT_MS]]);
+  });
+
+  test('番号を指して読むときも、同じ長さまで', async () => {
+    const late = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(late.signal);
+    const site = fakeSrc(runs(1));
+    await readRunBy(site.get, 'r0000001');
+    expect(site.asked[0]?.init?.signal).toBe(late.signal);
+    expect(timeout.mock.calls).toStrictEqual([[SRC_WAIT_MS]]);
   });
 });
 

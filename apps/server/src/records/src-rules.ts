@@ -5,8 +5,9 @@
 // - 直せない走りは、訳（`Unfit`）を付けて返す。ほかの走りには、影響しない。
 // - 走者の名前は、もとの場所の字のまま。見えない字・向きを変える字と、長さだけを見る。
 // - 使うのは、ここに書いた欄だけ（走りへの一言・審査した人・走者の国などは、読まない）。
+// - 走った日は、確かめられた時刻の1日後より先なら、打ち間違い（走ってから、確かめられる）：分からない、とする。
 // - 番号は、もとの番号から作る（同じ走りは、いつも同じ記録の番号・同じ人は、いつも同じ走者の番号）。大文字と小文字だけ違うゲストは、別の人。
-import { categoryOf, labelSchema, type PickupRule, type RecordContent, recordContentSchema, type RecordId, type RecordSource, recordSourceSchema, type RunnerId, shortIdFrom, srcRunIdSchema, type ToolRule, youtubeIdOf } from '@eliterundb/domain';
+import { categoryOf, DAY_MS, type EpochMs, labelSchema, type PickupRule, type RecordContent, recordContentSchema, type RecordId, type RecordSource, recordSourceSchema, runDateOf, type RunnerId, shortIdFrom, srcRunIdSchema, type ToolRule, youtubeIdOf } from '@eliterundb/domain';
 import { z } from 'zod';
 
 /** もとの場所での、このゲームの順位表の番号。 */
@@ -189,7 +190,7 @@ const milliseconds = (seconds: number): number => Math.round(seconds * 1000);
 /** 番号を、もとの番号から作る（要約〔SHA-256〕の、はじめの所）。 */
 const idFrom = async <Id extends RecordId | RunnerId>(key: string): Promise<Id> => shortIdFrom<Id>(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))));
 
-async function readRun(id: string, raw: unknown): Promise<Readable | Unfit> {
+async function readRun(id: string, at: number, raw: unknown): Promise<Readable | Unfit> {
   const body = BODY.safeParse(raw);
   if (!body.success) return unfit('shape');
   const { category: which, level, values, players, date, times, videos } = body.data;
@@ -221,9 +222,10 @@ async function readRun(id: string, raw: unknown): Promise<Readable | Unfit> {
     description: null,
   } satisfies Record<keyof RecordContent, unknown>);
   if (!content.success) return unfit(WHERE[String(content.error.issues[0]?.path[0])] ?? 'shape');
+  const early = content.data.date === null || content.data.date <= runDateOf((at + DAY_MS) as EpochMs);
   const source = recordSourceSchema.parse({ site: 'src', id, low: category.low === true, mavuika: told.mavuika === true });
   const [record, runner] = await Promise.all([idFrom<RecordId>(`src:run:${id}`), idFrom<RunnerId>(key)]);
-  return { record, runner, name, guest, content: content.data, source };
+  return { record, runner, name, guest, content: early ? content.data : { ...content.data, date: null }, source };
 }
 /** 記録の中身の欄 → 訳。 */
 const WHERE: Readonly<Record<string, Unfit['why']>> = { date: 'date', timing: 'time', loadExcludedMs: 'time', video: 'video' };
@@ -233,5 +235,6 @@ export async function srcRunOf(raw: unknown): Promise<SrcRun | null> {
   const head = HEAD.safeParse(raw);
   if (!head.success) return null;
   const { id, status } = head.data;
-  return { id, at: Date.parse(status['verify-date']), read: await readRun(id, raw) };
+  const at = Date.parse(status['verify-date']);
+  return { id, at, read: await readRun(id, at, raw) };
 }

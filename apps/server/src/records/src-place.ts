@@ -47,8 +47,9 @@ const STANDING = `SELECT ${HELD} AS held, ${TWIN_RECORD} AS twin_record, ${TWIN_
 async function candidatesOf(env: CutBindings | undefined, db: SharedDb, runs: readonly SrcRun[]): Promise<readonly Candidate[]> {
   const readable = runs.flatMap(({ read }) => (isReadable(read) ? [read] : []));
   if (readable.length === 0) return runs.map((run) => ({ ...run, standing: null }));
-  const cuts = await listCuts(env);
   const found = rowsOf<{ held: number; twin_record: string | null; twin_request: string | null; id: string | null; ja: string; romaji: string }>(await db.prepare(STANDING).bind(JSON.stringify(readable.map(rowOf))).all());
+  // 切ったものの記録は、あとに読む：消す操作は、記録に付けてから、行を消す。先に読むと、あいだに消えた記録が、どちらにも見えない。
+  const cuts = await listCuts(env);
   const standings = new Map(
     readable.map((read, i): [Readable, Standing] => {
       const row = found[i];

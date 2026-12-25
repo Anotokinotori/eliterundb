@@ -345,6 +345,24 @@ describe('まとめては、載せないもの', () => {
     expect(await through(site)).toMatchObject({ placed: [{ id: idOf(2) }], left: [{ id: idOf(1), why: 'cut' }] });
   });
 
+  test.each(['ここにあるもの', '切ったものの記録'])('調べているあいだに、消す操作が終わっても、載せない（先に読んだのが、%s）', async (first) => {
+    const site = fakeSrc(runs(2));
+    expect(await placeOne(site, 1, (await lookOne(site, 1)).stamp)).toHaveProperty('placed');
+    const [one, two] = [await readOf(runLike(1, at(1))), await readOf(runLike(2, at(2)))];
+    const { stamp } = await look(site);
+    // 片方の答えのあとに、消し終える。
+    const then = async <T>(answer: Promise<T>): Promise<T> => {
+      const value = await answer;
+      expect(await eraseRecord(CUTS, db, BY, one.record, LATER)).toStrictEqual({ erased: true });
+      return value;
+    };
+    const watched = (statement: SharedStatement): SharedStatement => ({ bind: (...values) => watched(statement.bind(...values)), first: () => statement.first(), all: <T>() => then(statement.all<T>()), run: () => statement.run() });
+    const on: SharedDb = { prepare: (sql) => (first === 'ここにあるもの' && sql.includes('twin_record') ? watched(db.prepare(sql)) : db.prepare(sql)), batch: (statements) => db.batch(statements) };
+    const cuts = first === 'ここにあるもの' ? CUTS : ({ CUTS: { ...watchedCuts(env.CUTS).CUTS, get: () => ({ list: () => then(listCuts(CUTS)) }) } } as unknown as typeof CUTS);
+    expect(await take(site, stamp, [1, 2].map(idOf), { on, cuts })).toMatchObject({ placed: [{ id: idOf(2) }], left: [{ id: idOf(1), why: 'held' }] });
+    expect(await recordIds()).toStrictEqual([two.record]);
+  });
+
   test('切ったものの記録が読めなければ、投げる（何も載せない・進まない）', async () => {
     const site = fakeSrc(runs(2));
     const { stamp } = await look(site);

@@ -1,4 +1,4 @@
-import { type RecordConditions, recordContentSchema, recordIdSchema, runnerIdSchema } from '@eliterundb/domain';
+import { DAY_MS, type EpochMs, type RecordConditions, recordContentSchema, recordIdSchema, runDateOf, runnerIdSchema } from '@eliterundb/domain';
 import { describe, expect, test } from 'vitest';
 import { EVERY, guestLike, LOW, LOW_VALUES, NPUI, NPUI_VALUES, runLike, userLike } from './fake-src.ts';
 import { isReadable, type Readable, SRC_NAME_MAX, srcRunOf, type Unfit } from './src-rules.ts';
@@ -172,6 +172,11 @@ describe('直した中身', () => {
     const videos = (...uris: string[]) => ({ videos: { links: uris.map((uri) => ({ uri })) } });
     expect((await good(videos('https://www.youtube.com/watch?v=aaaaaaaaaaa&t=5', 'https://youtu.be/bbbbbbbbbbb'))).content.video).toStrictEqual({ kind: 'youtube', id: 'aaaaaaaaaaa', startMs: null });
     expect((await good(videos('https://www.twitch.tv/videos/123'))).content.video).toStrictEqual({ kind: 'link', url: 'https://www.twitch.tv/videos/123' });
+  });
+
+  test('走った日は、確かめられた時刻の1日後まで。それより先なら、分からない、とする（走りは、載せられる）', async () => {
+    const day = (days: number) => runDateOf((AT + days * DAY_MS) as EpochMs);
+    for (const [date, kept] of [['2020-09-28', '2020-09-28'], [day(0), day(0)], [day(1), day(1)], [day(2), null], ['2999-12-31', null]] as const) expect((await good({ date })).content.date, date).toBe(kept);
   });
 
   test('番号は、もとの番号から決まる：同じ走り・同じ人なら同じ。名前が変わっても同じ。登録した人と、同じ字のゲスト・大文字と小文字だけ違うゲストは、別の人', async () => {
