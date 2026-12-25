@@ -1,17 +1,18 @@
 import type { RecordContent } from '@eliterundb/domain';
 import { env, evictDurableObject, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
-import { requestWithdrawal, WITHDRAW_WAIT_MS } from '../account/withdrawal.ts';
+import { requestWithdrawal, takeDue, WITHDRAW_WAIT_MS } from '../account/withdrawal.ts';
 import { invite } from '../admin/admission.ts';
+import { listLog } from '../admin/log.ts';
 import { cancelWithdrawalOf } from '../admin/withdrawals.ts';
 import { QUIET_WATCH } from '../catalog/fake-source.ts';
 import type { Insider } from '../login/admit.ts';
-import { approve, BY, contentLike, forgetRecords, freshKey, nameLike, NOW, personOf, published, runnerPerson } from '../records/fake-records.ts';
+import { approve, BY, contentLike, forgetRecords, freshKey, nameLike, NOW, personOf, published, racing, runnerPerson } from '../records/fake-records.ts';
 import { type FakeRun, fakeSrc, runLike, userLike } from '../records/fake-src.ts';
 import { fixRecord, hideRecord, showRecord } from '../records/moderate.ts';
 import { readOwn } from '../records/own.ts';
 import { eraseSeat, listSeats } from '../records/place.ts';
-import { dropRecord } from '../records/published.ts';
+import { addParts, dropRecord, narrowRecord } from '../records/published.ts';
 import { sendFix } from '../records/requests.ts';
 import { shownRecord } from '../records/shown.ts';
 import { linkRunner, listSrcRunners, partRunner } from '../records/src-link.ts';
@@ -20,7 +21,7 @@ import { isReadable, type Readable, srcRunOf } from '../records/src-rules.ts';
 import { runScheduled } from '../scheduled.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { CUT_SCHEMA } from './cut-log.ts';
-import { CUT_KEEP_MS, CUT_LOG_NAME, type Cut, listCuts, refillCuts } from './cuts.ts';
+import { CUT_KEEP_MS, CUT_LOG_NAME, type Cut, listCuts, noteCuts, refillCuts } from './cuts.ts';
 import { forgetBackups } from './fake-backups.ts';
 import { forgetCuts, restore, snapshot, watchedCuts } from './fake-cuts.ts';
 import { beat } from './pulse.ts';
@@ -28,7 +29,8 @@ import { type Applied, reapplyCuts } from './reapply.ts';
 import { lookAt, prepareRollback, restoreBackup, takeNow } from './restore.ts';
 
 // 走者の結び付き（DK-0166）を、前の時点に戻す：外したことは、戻らない。結び付けたことは、管理者が、もう1度する（退会の予約をしている人だけは、
-// 当て直しで結び付く）。どの戻し方でも、退会した・退会の予約をした人の記録は、もとの走者の名前で、見えるようにならない。
+// 当て直しで結び付く）。まちがいだった結び付きは、前の先から外せば、もう戻らない。どの戻し方でも、退会した・退会の予約をした人の記録は、もとの走者の
+// 名前で、見えるようにならない。
 
 const db: SharedDb = env.DB;
 const HOUR = 60 * 60 * 1000;
@@ -89,6 +91,8 @@ async function link(id: string, to: string, now: number): Promise<void> {
 async function part(id: string, from: string, now: number): Promise<void> {
   expect(await partRunner(env, db, BY, { id, accountId: from }, now)).toHaveProperty('parted');
 }
+/** 一覧の、走者ごとの、前に結び付けてあった先。 */
+const beforeIn = async () => Object.fromEntries((await listSrcRunners(env, db, BY, { accountId: null, after: null })).runners.map(({ runner, linkedBefore }) => [runner.id, linkedBefore]));
 
 let me: Insider;
 let [p, one, two] = ['', '', ''];
@@ -117,12 +121,32 @@ describe.each(WAYS)('戻し方：%s', (way) => {
     expect(applied.changed).toMatchObject({ 'runner-link': 0, 'runner-part': 0 });
     expect([await linkOf(p), await seen(one), await seen(two)]).toStrictEqual([{ linked_to: null, linked_at: null }, 'Src 1', 'Src 1']);
     expect(await standingOf(run(3))).toMatchObject({ cuts: [], ...LINKED_BEFORE('acc-1') });
-    expect((await listSrcRunners(env, db, BY, { accountId: null, after: null })).runners.map(({ linked, linkedBefore }) => [linked, linkedBefore])).toStrictEqual([[null, 'acc-1']]);
+    expect((await listSrcRunners(env, db, BY, { accountId: null, after: null })).runners.map(({ linked, linkedBefore }) => [linked, linkedBefore])).toStrictEqual([[null, { accountId: 'acc-1', erased: false }]]);
     // 前の先が分かっていても、続きは、まとめて載る（もとの走者の記録になる）。
     await place([run(3)], BACK + 1);
     await link(p, 'acc-1', BACK + 2);
     expect(await Promise.all([one, two, (await readOf(run(3))).record].map(seen))).toStrictEqual(['Aki', 'Aki', 'Aki']);
     expect(await standingOf(run(4))).toMatchObject({ linked: { accountId: 'acc-1' }, linkedBefore: null });
+  });
+
+  test('戻して無くなった、まちがいの結び付きを、前の先から外す：もう1度戻しても、その人が退会しても、結び付かない。記録は、もとの名前で残る', async () => {
+    await backAfter(way, () => link(p, 'acc-1', LATER));
+    const then = await snapshot(db);
+    const press = (accountId: string, now: number) => partRunner(env, db, BY, { id: p, accountId }, now);
+    expect(await press('acc-2', BACK + 1)).toStrictEqual({ refused: 'not-linked' });
+    expect(await beforeIn()).toStrictEqual({ [p]: { accountId: 'acc-1', erased: false } });
+    // 時計が戻っていても、結び付けた時刻より、あと。
+    expect(await press('acc-1', LATER - 1)).toStrictEqual({ parted: { runner: { id: p, name: { ja: 'Src 1', romaji: 'Src 1' } }, records: 2, returned: [], altered: [], requests: 0, withdrawing: false } });
+    expect([await linkOf(p), await beforeIn(), await seen(one)]).toStrictEqual([{ linked_to: null, linked_at: LATER + 1 }, { [p]: null }, 'Src 1']);
+    expect((await listCuts(env)).filter(({ id }) => id === p)).toStrictEqual([{ kind: 'runner-part', id: p, at: LATER + 1, until: null }]);
+    expect((await listLog(db, BY)).entries[0]).toMatchObject({ at: LATER - 1, action: 'runner-part', accountId: 'acc-1', subject: `runner:${p}` });
+    expect(await press('acc-1', BACK + 2)).toStrictEqual({ refused: 'not-linked' });
+    await requestWithdrawal(env, db, me, BACK + 3);
+    await restore(db, then);
+    expect(await reapplyCuts(HALTED, BY, true, BACK + 4)).toMatchObject({ changed: { withdraw: 1, 'runner-link': 0, 'runner-part': 0 } });
+    expect([await linkOf(p), await seen(one), await beforeIn()]).toStrictEqual([{ linked_to: null, linked_at: null }, 'Src 1', { [p]: null }]);
+    for (let hour = 1; hour <= 3; hour++) await runScheduled(OPEN, BACK + WITHDRAW_WAIT_MS + hour * HOUR);
+    expect([await rows(`SELECT id FROM accounts`), await seen(one), await seen(two)]).toStrictEqual([[{ id: 'acc-2' }], 'Src 1', 'Src 1']);
   });
 
   test('戻した先より後に、外した：外れる。席 0 も、もとの走者に戻る。取り下げてあった記録は、戻って、隠れる。直す申請は、入らない', async () => {
@@ -244,7 +268,7 @@ describe.each(WAYS)('戻し方：%s', (way) => {
     await link(p, 'acc-1', NOW + 5);
     await part(p, 'acc-1', NOW + 6);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const broken = { CUTS: watchedCuts(env.CUTS, { note: 'fails' }) } as unknown as typeof env;
+    const broken = watchedCuts(env.CUTS, { note: 'fails' }) as unknown as typeof env;
     expect(await linkRunner(broken, db, BY, { id: p, to: { accountId: 'acc-1' }, name: null }, NOW + 7)).toHaveProperty('linked');
     await backAfter(way, () => Promise.resolve());
     expect([await linkOf(p), await seen(one)]).toStrictEqual([{ linked_to: 'acc-1', linked_at: NOW + 7 }, 'Aki']);
@@ -253,7 +277,7 @@ describe.each(WAYS)('戻し方：%s', (way) => {
   test('外したことが、切ったものの記録に書けなかった：その人が、退会の予約をしても、結び付かず、隠れない', async () => {
     await link(p, 'acc-1', NOW);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const broken = { CUTS: watchedCuts(env.CUTS, { note: 'fails' }) } as unknown as typeof env;
+    const broken = watchedCuts(env.CUTS, { note: 'fails' }) as unknown as typeof env;
     expect(await partRunner(broken, db, BY, { id: p, accountId: 'acc-1' }, NOW + 1)).toHaveProperty('parted');
     await backAfter(way, () => requestWithdrawal(env, db, me, LATER));
     expect([await linkOf(p), await seen(one)]).toStrictEqual([{ linked_to: null, linked_at: NOW + 1 }, 'Src 1']);
@@ -285,6 +309,99 @@ describe.each(WAYS)('戻し方：%s', (way) => {
     expect(await reapplyCuts(HALTED, BY, true, BACK + 1)).toMatchObject({ changed: { 'runner-link': 0, 'runner-part': 0 } });
     expect(JSON.stringify(await rows(`SELECT * FROM runners ORDER BY id`))).toBe(before);
   });
+});
+
+test('無くなった結び付きを、前の先から外す：その人が取り下げた記録は、戻って、隠れる。狭めた記録は、答えに出る。結び付けるより前に直した記録は、出ない', async () => {
+  await place([run(3)], NOW);
+  const three = (await readOf(run(3))).record;
+  const content = (await shownRecord(db, three))?.content as RecordContent;
+  await fixRecord(env, db, BY, { id: three, revision: 1 }, { ...content, date: '2026-11-19' as never }, NOW + 1);
+  await backAfter('none', async () => {
+    await link(p, 'acc-1', LATER);
+    await dropRecord(env, db, me, one, LATER + 1);
+    const base = (await readOwn(db, me, two))?.record?.content as RecordContent;
+    expect(await addParts(db, me, { id: two, revision: 1 }, { content: { ...base, tsurumi: contentLike().content.tsurumi }, route: null }, LATER + 1)).toHaveProperty('added');
+    expect(await narrowRecord(env, db, me, two, ['tsurumi'], LATER + 2)).toHaveProperty('narrowed');
+  });
+  expect([await seen(one), await seen(two)]).toStrictEqual([null, 'Src 1']);
+  expect(await partRunner(env, db, BY, { id: p, accountId: 'acc-1' }, BACK + 1)).toMatchObject({ parted: { records: 3, returned: [one], altered: [two], requests: 0 } });
+  expect(await rows(`SELECT dropped_at, due_at, hidden_at FROM records WHERE id = '${one}'`)).toStrictEqual([{ dropped_at: null, due_at: null, hidden_at: BACK + 1 }]);
+  expect(new Map((await listCuts(env)).filter(({ id }) => id === one).map(({ kind, at: when }) => [kind, when]))).toStrictEqual(new Map([['record-hide', BACK + 1], ['record-return', BACK + 1]]));
+});
+
+test('前に外してから、結び付けたのが、戻して無くなった：その先から、外せる。見てから書くまでに、もう外された・結び付けられたときは、断る', async () => {
+  await link(p, 'acc-1', NOW + 5);
+  await part(p, 'acc-1', NOW + 6);
+  await backAfter('none', () => link(p, 'acc-2', LATER));
+  expect([await linkOf(p), await beforeIn()]).toStrictEqual([{ linked_to: null, linked_at: NOW + 6 }, { [p]: { accountId: 'acc-2', erased: false } }]);
+  const press = (on: SharedDb, now: number) => partRunner(env, on, BY, { id: p, accountId: 'acc-2' }, now);
+  const then = await snapshot(db);
+  const cutsThen = await listCuts(env);
+  expect(await press(racing(db, () => part(p, 'acc-2', BACK + 1)), BACK + 2)).toStrictEqual({ refused: 'not-linked' });
+  expect((await listLog(db, BY)).entries.filter(({ action, at: when }) => action === 'runner-part' && when > LATER)).toHaveLength(1);
+  await restore(db, then);
+  await forgetCuts();
+  await noteCuts(env, cutsThen);
+  expect(await press(racing(db, () => link(p, 'acc-2', BACK + 1)), BACK + 2)).toStrictEqual({ refused: 'changed' });
+  expect([await linkOf(p), await seen(one)]).toStrictEqual([{ linked_to: 'acc-2', linked_at: BACK + 1 }, 'Bun']);
+});
+
+test('無くなった結び付きを外したことが、切ったものの記録に書けなかった：時刻で動く処理が、行から足す', async () => {
+  await backAfter('none', () => link(p, 'acc-1', LATER));
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const broken = watchedCuts(env.CUTS, { note: 'fails' }) as unknown as typeof env;
+  expect(await partRunner(broken, db, BY, { id: p, accountId: 'acc-1' }, BACK + 1)).toHaveProperty('parted');
+  // 記録には、結び付けたことが残っていても、行のほうが新しければ、行のとおり。
+  expect(await beforeIn()).toStrictEqual({ [p]: null });
+  await refillCuts(env, db, BACK + 2);
+  expect((await listCuts(env)).filter(({ id }) => id === p)).toStrictEqual([{ kind: 'runner-part', id: p, at: BACK + 1, until: null }]);
+});
+
+test('前の先の人が、もういない：席ごと無くなった人と、退会した人は、一覧で見分けられる。どちらも、外せる（消していく途中のあいだは、断る）。隠れた記録は、管理者が見せるまで、隠れたまま', async () => {
+  const number = '700000000000000009';
+  let seat = '';
+  await invite(db, BY, number, NOW);
+  await place([run(5, 2)], NOW);
+  const other = await readOf(run(5, 2));
+  await backAfter('none', async () => {
+    const done = await linkRunner(env, db, BY, { id: p, to: { discordId: number }, name: nameLike('Cho') }, LATER);
+    if (!('linked' in done)) throw new Error(JSON.stringify(done));
+    seat = done.linked.accountId;
+    await link(other.runner, 'acc-1', LATER);
+  });
+  await requestWithdrawal(env, db, me, BACK + 1);
+  await takeDue(db, BACK + 1 + WITHDRAW_WAIT_MS);
+  expect(await partRunner(env, db, BY, { id: other.runner, accountId: 'acc-1' }, BACK + 2 + WITHDRAW_WAIT_MS)).toStrictEqual({ refused: 'erasing' });
+  expect((await linkOf(other.runner))?.['linked_at']).toBeNull();
+  for (let hour = 1; hour <= 2; hour++) await runScheduled(OPEN, BACK + WITHDRAW_WAIT_MS + hour * HOUR);
+  expect(await rows(`SELECT id FROM accounts`)).toStrictEqual([{ id: 'acc-2' }]);
+  expect(await reapplyCuts(HALTED, BY, true, BACK + WITHDRAW_WAIT_MS + 3 * HOUR)).toMatchObject({ changed: { 'runner-link': 1 } });
+  expect(await beforeIn()).toStrictEqual({ [p]: { accountId: seat, erased: false }, [other.runner]: { accountId: 'acc-1', erased: true } });
+  const now = BACK + WITHDRAW_WAIT_MS + 4 * HOUR;
+  await part(p, seat, now);
+  await part(other.runner, 'acc-1', now);
+  expect([await beforeIn(), await seen(one), await seen(other.record)]).toStrictEqual([{ [p]: null, [other.runner]: null }, null, null]);
+  expect(await showRecord(env, db, BY, { id: one, revision: 1 }, now + 1)).toStrictEqual({ shown: true });
+  expect(await reapplyCuts(HALTED, BY, true, now + 2)).toMatchObject({ changed: { 'runner-link': 0, 'runner-part': 0 } });
+  expect([await seen(one), await seen(two)]).toStrictEqual(['Src 1', null]);
+});
+
+test.each([['掲載した', null, NOW], ['見せた', NOW + 7, NOW + 8]])('時計が戻っていても、結び付けた時刻は、その走者の記録を%s時刻より前にならない：席ごと無くなっても、もとの名前では、見えない', async (_name, shown, linked) => {
+  const number = '700000000000000009';
+  await invite(db, BY, number, NOW);
+  await place([run(5, 2)], NOW);
+  await hideRecord(env, db, BY, two, NOW);
+  if (shown !== null) {
+    await hideRecord(env, db, BY, one, shown - 1);
+    expect(await showRecord(env, db, BY, { id: one, revision: 1 }, shown)).toStrictEqual({ shown: true });
+  }
+  // ほかの走者の記録の時刻は、見ない。
+  await db.prepare(`UPDATE records SET shown_at = ? WHERE placed_as <> ?`).bind(LATER, p).run();
+  await backAfter('none', async () => {
+    expect(await linkRunner(env, db, BY, { id: p, to: { discordId: number }, name: nameLike('Cho') }, NOW - 5)).toHaveProperty('linked');
+    expect((await listCuts(env)).filter(({ kind }) => kind === 'runner-link').map(({ at: when }) => when)).toStrictEqual([linked]);
+  });
+  expect(await seen(one)).toBeNull();
 });
 
 test('戻した先より後に載せた、結び付いた人の記録は、申請にならない（続きから、載せ直す）', async () => {

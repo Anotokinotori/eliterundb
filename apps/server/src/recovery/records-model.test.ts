@@ -62,7 +62,8 @@ import { prepareRollback, restoreBackup, takeNow } from './restore.ts';
 //    動画のものも・切ったものの記録も無い走りだけ。戻して無くなった記録のうち、隠れていたもの・消したものには、切ったものの記録がある。
 // ⑨ 載せた記録には、いつも、もとの走りの出どころと、載せたときの走者が付く。ほかの記録には、付かない。
 // ⑩ 載せた記録の出した人は、載せたときの走者が結び付いていれば、そのアカウントの人の走者、いなければ、その走者。外した人は、もう、その記録を動かせない。
-//    前の時点に戻しても、外した先に、また結び付いていることは無い。結び付けた先の人が、退会の予約をしているか、もういなければ、それより前の記録は、見えない。
+//    前の時点に戻しても、外した先に、また結び付いていることは無い（戻して無くなった結び付きを、前の先から外したときも）。結び付けた先の人が、退会の予約を
+//    しているか、もういなければ、それより前の記録は、見えない。
 // 古い写しから足し直したときだけは、①②を「模型の中にあるものだけ」で見て、足し直されたとおりに、模型を合わせる。
 
 const RUNS = 20;
@@ -216,6 +217,8 @@ async function run(seed: number): Promise<Record<string, number>> {
   const userOf = new Map<string, unknown>();
   /** 走者の番号ごとの、最後に、結び付けたか、外した操作（前の時点に戻しても、変わらない）。`account` は、結び付けた先（外したら、null）。 */
   const lastLinks = new Map<string, { readonly account: string | null; readonly at: number }>();
+  /** 退会したか、席を消されて、消えたアカウント（前の時点に戻しても、変わらない）。 */
+  const erasedAccounts = new Set<string>();
   /** 結び付けで作って、外したときに消した走者。前の時点に戻すと、行が、また、ある。 */
   const forgotten = new Set<string>();
   /** 公開に使ったルートの版の、持ち主。 */
@@ -479,11 +482,13 @@ async function run(seed: number): Promise<Record<string, number>> {
     const wanted = [...model.people.entries()].flatMap(([from, one]) => {
       if (!one.outside || !present(from)) return [];
       const to = model.people[one.to ?? -1];
-      return [[one.runner ?? '', [nameOf(one.name ?? ''), placedBy(from).length, to === undefined ? null : [to.account, to.discord, nameOf(to.name ?? ''), to.seat, to.leaves !== null, one.linkedAt], linkedBefore(cuts, one.runner ?? '')]] as const];
+      const last = linkedBefore(cuts, one.runner ?? '');
+      return [[one.runner ?? '', [nameOf(one.name ?? ''), placedBy(from).length, to === undefined ? null : [to.account, to.discord, nameOf(to.name ?? ''), to.seat, to.leaves !== null, one.linkedAt], last === null ? null : { accountId: last, erased: erasedAccounts.has(last) }]] as const];
     });
     const seen = answer.runners.filter(({ runner }) => present(whose(null, runner.id))).map(({ runner, records: many, linked, linkedBefore: before }) => [runner.id, [runner.name, many, linked === null ? null : [linked.accountId, linked.discordId, linked.owner.name, linked.seat, linked.withdrawing, linked.at], before]] as const);
     expect(sorted(new Map(seen))).toStrictEqual(sorted(new Map(wanted)));
     if (wanted.some(([, [, , , before]]) => before !== null)) count('linked before');
+    if (wanted.some(([, [, , , before]]) => before?.erased === true)) count('linked before to someone erased');
   };
 
   /** 模型と、答えの全部を比べる。 */
@@ -543,6 +548,7 @@ async function run(seed: number): Promise<Record<string, number>> {
       setPerson(from, { gone: true, name: null, runner: null, to: null });
       count('a runner is erased with the person it is linked to');
     }
+    if (model.people[owner]?.outside === false) erasedAccounts.add(model.people[owner].account);
     setPerson(owner, { gone: true, name: null, runner: null, to: null });
     for (const [id, one] of model.records) if (one.owner === owner) model.records.delete(id);
     for (const asked of [model.waiting, model.declined]) for (const [id, one] of asked) if (one.owner === owner) asked.delete(id);
@@ -1052,8 +1058,9 @@ async function run(seed: number): Promise<Record<string, number>> {
       runners.add(owner.id);
     }
     if (to === null) {
-      // 時刻は、前に、結び付けたか、外した時刻より、必ずあと。
-      const at = Math.max(now, (linkedAt ?? 0) + 1);
+      // 時刻は、前に、結び付けたか、外した時刻と、その走者の記録を見せた時刻より、必ずあと（同じ時刻に見せて、結び付けることがある）。
+      const vetted = await db.prepare(`SELECT MAX(shown_at) AS shown FROM records WHERE placed_as = ?`).bind(runner).first<{ shown: number | null }>();
+      const at = Math.max(now, (linkedAt ?? 0) + 1, (vetted?.shown ?? 0) + 1);
       lastLinks.set(runner, { account: accountId, at });
       setPerson(from, { to: one, linkedAt: at });
       for (const [id, kept] of placedBy(from)) {
@@ -1083,7 +1090,7 @@ async function run(seed: number): Promise<Record<string, number>> {
     only = null;
   };
 
-  /** speedrun.com の走者を、アカウントから外す。先に、外せない押し方も、試す。 */
+  /** speedrun.com の走者を、アカウントから外す。先に、外せない押し方も、試す。`whose` が、結び付いていなければ、前の時点に戻って無くなった結び付きを、前の先から外す。 */
   const part = async (whose?: number) => {
     const press = (from: number, accountId: string) => partRunner(env, db, BY, { id: model.people[from]?.runner ?? '', accountId }, now);
     const outside = [...model.people.keys()].filter((one) => present(one) && model.people[one]?.outside === true);
@@ -1093,19 +1100,27 @@ async function run(seed: number): Promise<Record<string, number>> {
       count('part not-linked');
     }
     const from = whose ?? pick(outside.filter((one) => model.people[one]?.to !== null));
-    const { to = null, runner = null, name = null, linkedAt = null } = model.people[from ?? -1] ?? {};
+    const lost = from !== undefined && model.people[from]?.to === null ? linkedBefore(await linkCuts(), model.people[from]?.runner ?? '') : null;
+    const { runner = null, name = null, linkedAt = null } = model.people[from ?? -1] ?? {};
+    const to = lost === null ? (model.people[from ?? -1]?.to ?? null) : ownerOf(lost);
     const aim = model.people[to ?? -1];
     if (from === undefined || to === null || aim === undefined || runner === null) return;
-    expect(await press(from, 'another')).toStrictEqual({ refused: 'changed' });
+    expect(await press(from, 'another')).toStrictEqual({ refused: lost === null ? 'changed' : 'not-linked' });
     const [theirs, ids] = [placedBy(from), new Set(placedBy(from).map(([id]) => id))];
     const answer = await press(from, aim.account);
+    if (lost !== null && 'refused' in answer) {
+      // 前の先の人が、消えていく途中のあいだは、外せない。
+      expect([answer, aim.gone, await db.prepare(`SELECT COUNT(*) AS n FROM withdrawals WHERE account_id = ? AND erasing_at IS NOT NULL`).bind(lost).first<{ n: number }>()]).toStrictEqual([{ refused: 'erasing' }, true, { n: 1 }]);
+      return count('part erasing');
+    }
     if (!('parted' in answer)) throw new Error(JSON.stringify(answer));
     const dropped = theirs.filter(([, one]) => one.due !== null).map(([id]) => id);
     const asked = [model.waiting, model.declined].flatMap((some) => [...some].filter(([id]) => ids.has(id)).map(([id]) => [some, id] as const));
-    expect({ ...answer.parted, returned: new Set(answer.parted.returned), altered: answer.parted.altered.filter((id) => !ids.has(id)) }).toStrictEqual({ runner: { id: runner, name: nameOf(name ?? '') }, records: theirs.length, returned: new Set(dropped), altered: [], requests: asked.length, withdrawing: aim.leaves !== null });
+    expect({ ...answer.parted, returned: new Set(answer.parted.returned), altered: answer.parted.altered.filter((id) => !ids.has(id)) }).toStrictEqual({ runner: { id: runner, name: nameOf(name ?? '') }, records: theirs.length, returned: new Set(dropped), altered: [], requests: asked.length, withdrawing: !aim.gone && aim.leaves !== null });
     for (const [what, is] of Object.entries({ 'part returns a dropped record': dropped.length > 0, 'part forgets a request': asked.length > 0, 'part from someone leaving': aim.leaves !== null, 'part what was altered': answer.parted.altered.length > 0 })) if (is) count(what);
-    count('a runner is parted');
-    const at = Math.max(now, (linkedAt ?? 0) + 1);
+    count(lost === null ? 'a runner is parted' : 'a lost link is parted');
+    // 時刻は、結び付けた時刻より、必ずあと。
+    const at = Math.max(now, ((lost === null ? linkedAt : lastLinks.get(runner)?.at) ?? 0) + 1);
     lastLinks.set(runner, { account: null, at });
     setPerson(from, { to: null, linkedAt: at });
     // 取り下げてあった記録は、戻して、隠す。直す申請は、消える。
@@ -1113,10 +1128,10 @@ async function run(seed: number): Promise<Record<string, number>> {
     for (const [some, id] of asked) some.delete(id);
     // 結び付けたときに出来た走者は、ほかに使っていなければ、消える。
     const used = [...model.records.values(), ...model.waiting.values(), ...model.declined.values()].some((one) => one.owner === to) || linkedTo(to).length > 0;
-    if ((await db.prepare(`SELECT 1 FROM runners WHERE account_id = ?`).bind(aim.account).first()) === null) {
+    if (aim.runner !== null && (await db.prepare(`SELECT 1 FROM runners WHERE account_id = ?`).bind(aim.account).first()) === null) {
       expect([aim.linkMade, used]).toStrictEqual([true, false]);
       setPerson(to, { name: null, runner: null, behind: false, linkMade: false });
-      if (aim.runner !== null) forgotten.add(aim.runner);
+      forgotten.add(aim.runner);
       count('a runner made for a link is forgotten');
     }
     // 外した人は、もう、その記録を動かせない。
@@ -1320,7 +1335,7 @@ async function run(seed: number): Promise<Record<string, number>> {
       await part(from);
     },
     // 結び付けるか、外すかして（続けて、もう1度も。本人が、その記録を直す・狭める・取り下げる・足す、退会の予約を置く・消えることも）から、少し前へ戻す。
-    // 戻したあと、また載せて、前に結び付けてあった先へ、結び付ける。
+    // 戻したあと、また載せて、前に結び付けてあった先へ、結び付けるか、その先から外す。
     'link and go back': async () => {
       const shown = () => [...model.people.keys()].filter((one) => present(one) && placedBy(one).some(([, kept]) => !kept.hidden));
       for (let tries = 0; tries < 3 && shown().length === 0; tries++) await loadRuns();
@@ -1353,6 +1368,7 @@ async function run(seed: number): Promise<Record<string, number>> {
       const [last, there] = [lastLinks.get(model.people[from]?.runner ?? ''), model.people[from]?.to === null];
       const aim = ownerOf(last?.account ?? null);
       if (present(from) && there && present(aim) && random() < 0.6) await link(from, aim);
+      else if (present(from) && there) await part(from);
     },
     'load runs': () => loadRuns(),
     'load one run': () => loadOne(),
@@ -1791,7 +1807,7 @@ test(
     const movedBack = ['detached again', 'detached, though it was attached', 'detached, then back to a seat none', 'the number of someone who left ready'];
     const outside = ['a run is placed', 'a run is passed over', 'a run is left: held', 'a run is left: twin', 'a run is left: cut', 'one run is placed', 'one run is placed though it was cut', 'one run is refused: held', 'one run is refused: erased', 'a run is lost', 'a hidden run is lost', 'a runner from outside is lost', 'a runner from outside is swept', 'a name from outside is gone'];
     const linking = ['a runner is linked', 'linked to a new seat', 'link the same again', 'link linked', 'link hides the same record', 'link while the same request waits', 'link not-invited', 'link detached', 'link suspended', 'link withdrawing', 'link no-name', 'a runner is parted', 'part not-linked', 'part returns a dropped record', 'part forgets a request', 'part from someone leaving', 'part what was altered', 'a runner made for a link is forgotten', 'a run is placed for the linked person', 'leave with a linked runner', 'a runner is erased with the person it is linked to', 'a linked runner without records stays'];
-    const linkedBack = ['linked again', 'parted again', 'a link is left to the admin', 'not linked to someone who left', 'hide what was linked to someone who is not here', 'not shown after the person asked to leave', 'linked before', 'one run is refused: withdrawing', 'one run is refused: twice'];
+    const linkedBack = ['linked again', 'parted again', 'a link is left to the admin', 'not linked to someone who left', 'hide what was linked to someone who is not here', 'not shown after the person asked to leave', 'linked before', 'linked before to someone erased', 'a lost link is parted', 'one run is refused: withdrawing', 'one run is refused: twice'];
     for (const what of [...outside, ...linking, ...linkedBack, ...moved, ...movedBack, 'one with two hidden records', 'two people with hidden records', ...seats, ...seatsBack, 'leave while seen', 'stay and be seen', 'rename by the admin', 'hide all by the admin', 'send today', 'send after another today', 'hide what shows the old name']) expect(total[what] ?? 0, what).toBeGreaterThan(0);
   },
   240_000,

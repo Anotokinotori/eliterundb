@@ -9,8 +9,10 @@
 // - 結び付けるときに、本人が、同じ記録を、もう出していれば、読んで載せたほうを隠す（moderate.ts の `hideRecord` と同じ姿。本人の記録には、触らない）。
 // - 外すときに、取り下げてあった記録（まだ消し始めていないもの）は、戻して、隠す（published.ts の戻すと、moderate.ts の隠すと、同じ姿）。その記録を
 //   直す申請は、消す。結び付けたときに作った走者が、ほかに何にも使われていなければ、それも消す。
-// - 時刻（`linked_at`）は、見た行の時刻より、必ず大きくして、行が見たときのままのときだけ、書く。切ったものの記録（recovery/cuts.ts）には、書いたあとに
-//   入れる（書けなければ、時刻で動く処理が、行から足す）。
+// - 時刻（`linked_at`）は、見た行の時刻より、必ず大きくして（結び付けるときは、その走者の記録を掲載した・見せた時刻より前にもしない）、行が見たときのままの
+//   ときだけ、書く。切ったものの記録（recovery/cuts.ts）には、書いたあとに入れる（書けなければ、時刻で動く処理が、行から足す）。
+// - 前の時点に戻って、結び付きだけが無くなった走者（切ったものの記録の最後が、結び付けたこと）は、`linkedBefore` に前の先が出る。もう1度結び付けるか、
+//   まちがいだったなら、その先から外す。どちらもしないと、もう1度戻したときに、その人が退会を選んでいれば、また結び付く（recovery/records.ts）。
 import { newShortId, type RecordSource, type RunnerId, type RunnerName } from '@eliterundb/domain';
 import { LIST_MAX, logRecordSql, logRunnerSql, rowsOf } from '../admin/log.ts';
 import { detached, notSuspended, numberIn, reserving, seatOnly } from '../login/accounts.ts';
@@ -19,7 +21,7 @@ import { type Cut, type CutBindings, listCuts, noteCuts } from '../recovery/cuts
 import type { SharedDb } from '../shared/db.ts';
 import { sourceJson, sourceOf } from './content.ts';
 import { type Runner, runnerOf, type RunnerRow } from './names.ts';
-import { named, ownRun, reseating } from './rules.ts';
+import { named, ownRun, reseating, sinceShown } from './rules.ts';
 
 const GONE = { refused: 'gone' } as const;
 
@@ -27,7 +29,7 @@ const GONE = { refused: 'gone' } as const;
 export type Linking = { readonly id: string; readonly to: { readonly accountId: string } | { readonly discordId: string }; readonly name: RunnerName | null };
 /**
  * 結び付いた姿。`runner`：結び付けた走者。`owner`：その人の走者（名前は、今の名前）。`seat`：本人は、まだログインしていない（席だけ）。`records`：その走者が
- * 載せた記録の数。`hidden`：そのうち、本人が、同じ記録を、もう出しているので、隠れているもの。`waiting`：同じ記録の、本人の新しい申請。
+ * 載せた記録の数。`hidden`：そのうち、本人が、同じ記録を、もう出しているので、隠れているもの。`waiting`：同じ記録の、本人の新しい申請（断ったものも）。
  */
 export type Linked = { readonly linked: { readonly runner: Runner; readonly accountId: string; readonly seat: boolean; readonly owner: Runner; readonly records: number; readonly hidden: readonly string[]; readonly waiting: readonly string[] } };
 /**
@@ -55,7 +57,7 @@ const NAME = `INSERT INTO runners (id, account_id, ja, romaji, made_at, added_on
 const LINK_LOG = logRunnerSql('runner-link', 'a.id', linkable(LOGGED, OWNER));
 const HIDE_LOG = logRecordSql('record-hide', 'a.id', linkable(LOGGED, TO_HIDE), 'r.id');
 const HIDE = `UPDATE records SET hidden_at = MAX(?4, COALESCE(shown_at, 0) + 1) WHERE id IN (SELECT r.id ${linkable(WRITTEN, TO_HIDE)}) RETURNING id, hidden_at`;
-const LINK = `UPDATE runners SET linked_to = b.id, linked_at = ?6 FROM (SELECT a.id ${linkable(WRITTEN, OWNER)}) AS b WHERE runners.id = ?1`;
+const LINK = `UPDATE runners SET linked_to = b.id, linked_at = MAX(?6, ${sinceShown('FROM records AS r WHERE r.placed_as = ?1')}) FROM (SELECT a.id ${linkable(WRITTEN, OWNER)}) AS b WHERE runners.id = ?1`;
 const RESEAT = reseating('?1');
 
 const WHO = `SELECT p.id, p.ja, p.romaji, p.linked_to, p.linked_at FROM runners AS p WHERE p.id = ?1 AND p.account_id IS NULL`;
@@ -123,16 +125,16 @@ async function whyNot(db: SharedDb, to: Linking['to'], name: RunnerName | null, 
  * 変わったもの（変わったまま）。`requests`：消した、直す申請の数。`withdrawing`：その人は、退会の予約をしている（見えなかった記録が、また見える）。
  */
 export type Parted = { readonly parted: { readonly runner: Runner; readonly records: number; readonly returned: readonly string[]; readonly altered: readonly string[]; readonly requests: number; readonly withdrawing: boolean } };
-/** 外さなかった訳。`gone`：その走者が、いない。`not-linked`：結び付いていない（もう外してある）。`changed`：ほかのアカウントに結び付いている・見たあとに変わった。`erasing`：その人は、退会で、消し始めている。 */
+/** 外さなかった訳。`gone`：その走者が、いない。`not-linked`：結び付いていない（もう外してある。前に結び付けてあった先も、そのアカウントでない）。`changed`：ほかのアカウントに結び付いている・見たあとに変わった。`erasing`：その人は、退会で、消し始めている。 */
 export type Unparted = { readonly refused: 'gone' | 'not-linked' | 'changed' | 'erasing' };
 
 // どの文も、外す前は `partable`、外したあとは `PARTED` のときだけ、書く。`linked_at` は、結び付けるか外すたびに、必ず大きくなるので、見たときのままなら、
 // 結び付いた先も、見たときのまま。
 const partable = (id: string, account: string, seen: string): string =>
-  `EXISTS (SELECT 1 FROM runners AS p WHERE p.id = ${id} AND p.linked_at = ${seen}) AND NOT EXISTS (SELECT 1 FROM withdrawals AS w WHERE w.account_id = ${account} AND w.erasing_at IS NOT NULL)`;
+  `EXISTS (SELECT 1 FROM runners AS p WHERE p.id = ${id} AND p.linked_at IS ${seen}) AND NOT EXISTS (SELECT 1 FROM withdrawals AS w WHERE w.account_id = ${account} AND w.erasing_at IS NOT NULL)`;
 const PARTABLE = partable('?1', '?2', '?3');
 const PARTED = `EXISTS (SELECT 1 FROM runners AS p WHERE p.id = ?1 AND p.linked_to IS NULL AND p.linked_at = ?3)`;
-const ALTERED = `SELECT r.id FROM records AS r WHERE r.placed_as = ?1 AND r.revision > 1 AND (r.changed_at >= ?3 OR r.narrowed_at >= ?3) AND ${PARTABLE} ORDER BY r.published_at DESC, r.id`;
+const ALTERED = `SELECT r.id FROM records AS r WHERE r.placed_as = ?1 AND r.revision > 1 AND (r.changed_at >= ?4 OR r.narrowed_at >= ?4) AND ${PARTABLE} ORDER BY r.published_at DESC, r.id`;
 const PART_LOG = logRunnerSql('runner-part', '?4', `WHERE ${partable('?3', '?4', '?5')}`);
 const HIDE_RETURNED_LOG = logRecordSql('record-hide', 'NULL', `FROM records AS r WHERE r.placed_as = ?3 AND r.dropped_at IS NOT NULL AND r.erasing_at IS NULL AND r.hidden_at IS NULL AND ${partable('?3', '?4', '?5')}`, 'r.id');
 const RETURN = `UPDATE records SET returned_at = MAX(?4, dropped_at + 1), dropped_at = NULL, due_at = NULL, hidden_at = COALESCE(hidden_at, MAX(?4, COALESCE(shown_at, 0) + 1)) WHERE placed_as = ?1 AND dropped_at IS NOT NULL AND erasing_at IS NULL AND ${PARTABLE} RETURNING id, returned_at, hidden_at`;
@@ -142,16 +144,22 @@ const PART = `UPDATE runners SET linked_to = NULL, linked_at = ?4 WHERE id = ?1 
 const FORGET_OWNER = `DELETE FROM runners AS n WHERE n.account_id = ?2 AND n.renamed_at IS NULL AND n.named_on IS NULL AND n.sent_on IS NULL AND n.added_on IS NULL AND ${PARTED} AND EXISTS (SELECT 1 FROM admin_log AS g WHERE g.account_id = ?2 AND g.subject IS NOT NULL AND g.action = 'runner-link' AND g.at = n.made_at) AND NOT EXISTS (SELECT 1 FROM record_runners AS t WHERE t.runner_id = n.id) AND NOT EXISTS (SELECT 1 FROM record_requests AS q WHERE q.account_id = ?2) AND NOT EXISTS (SELECT 1 FROM runners AS o WHERE o.linked_to = ?2) AND NOT EXISTS (SELECT 1 FROM public_route_ids AS i WHERE i.runner_id = n.id)`;
 const LEFT = `SELECT p.id, p.ja, p.romaji, p.linked_to, p.linked_at, (SELECT COUNT(*) FROM records AS r WHERE r.placed_as = p.id) AS records, EXISTS (SELECT 1 FROM withdrawals AS w WHERE w.account_id = ?2) AS withdrawing FROM runners AS p WHERE p.id = ?1 AND p.account_id IS NULL`;
 
-/** 外す（`accountId` は、画面で見た、結び付いている先）。外せなければ、何も変えずに、訳を返す。 */
+/**
+ * 外す（`accountId` は、画面で見た、結び付いている先。結び付きが、前の時点に戻って無くなった走者なら、前の先〔`linkedBefore`〕）。外せなければ、何も変えずに、
+ * 訳を返す。
+ */
 export async function partRunner(env: CutBindings | undefined, db: SharedDb, by: Admin, { id, accountId }: { readonly id: string; readonly accountId: string }, now: number): Promise<Parted | Unparted> {
   const before = await db.prepare(WHO).bind(id).first<WhoRow>();
   if (before === null) return GONE;
-  if (before.linked_to === null) return { refused: 'not-linked' };
-  if (before.linked_to !== accountId) return { refused: 'changed' };
-  const seen = before.linked_at ?? 0;
-  const at = Math.max(now, seen + 1);
+  const lost = before.linked_to === null ? lostLink(await listCuts(env), id, before.linked_at) : undefined;
+  if (before.linked_to === null && lost?.other !== accountId) return { refused: 'not-linked' };
+  if (before.linked_to !== null && before.linked_to !== accountId) return { refused: 'changed' };
+  const seen = before.linked_at;
+  // 結び付けた時刻。
+  const since = lost?.at ?? seen ?? 0;
+  const at = Math.max(now, since + 1);
   const [altered, , , returns, forgotten, done, , , lefts] = await db.batch([
-    db.prepare(ALTERED).bind(id, accountId, seen),
+    db.prepare(ALTERED).bind(id, accountId, seen, since),
     db.prepare(PART_LOG).bind(now, by.account, id, accountId, seen),
     db.prepare(HIDE_RETURNED_LOG).bind(now, by.account, id, accountId, seen),
     db.prepare(RETURN).bind(id, accountId, seen, now),
@@ -163,7 +171,7 @@ export async function partRunner(env: CutBindings | undefined, db: SharedDb, by:
   ]);
   const [left] = rowsOf<WhoRow & { records: number; withdrawing: number }>(lefts);
   if (left === undefined) return GONE;
-  if (rowsOf(done).length === 0) return { refused: left.linked_to === accountId && left.linked_at === seen ? 'erasing' : left.linked_to === null ? 'not-linked' : 'changed' };
+  if (rowsOf(done).length === 0) return { refused: left.linked_to === before.linked_to && left.linked_at === seen ? 'erasing' : left.linked_to === null ? 'not-linked' : 'changed' };
   const returned = rowsOf<{ id: string; returned_at: number; hidden_at: number }>(returns);
   await noteCuts(env, [
     { kind: 'runner-part', id, at, until: null },
@@ -184,21 +192,23 @@ export async function partRunner(env: CutBindings | undefined, db: SharedDb, by:
   };
 }
 
-/** 切ったものの記録では、最後にしたのが、結び付けることだった走者の、結び付けた先（`linkedAt` は、その行の `linked_at`）。結び付いていない走者にだけ使う：前の時点に戻って、結び付きが無くなった走者。 */
-export const linkedBefore = (cuts: readonly Cut[], id: string, linkedAt: number | null): string | null =>
-  cuts.find((cut) => cut.kind === 'runner-link' && cut.id === id && cut.at >= (linkedAt ?? 0))?.other ?? null;
+/** 切ったものの記録では、最後にしたのが、結び付けることだった走者の、その記録（`linkedAt` は、その行の `linked_at`）。結び付いていない走者にだけ使う：前の時点に戻って、結び付きが無くなった走者。 */
+const lostLink = (cuts: readonly Cut[], id: string, linkedAt: number | null): Cut | undefined => cuts.find((cut) => cut.kind === 'runner-link' && cut.id === id && cut.at >= (linkedAt ?? 0));
+/** その、結び付けた先のアカウント。 */
+export const linkedBefore = (cuts: readonly Cut[], id: string, linkedAt: number | null): string | null => lostLink(cuts, id, linkedAt)?.other ?? null;
 
 /**
  * speedrun.com の走者、1人。`records`：載せた記録の数。`latest`：そのうち、最後に載せた記録の、もとの走り（だれかを、もとの場所で見られる。記録が無ければ、null）。
  * `linked`：結び付いた先（いなければ、null）。`withdrawing`：退会の予約をしている（消し始めたものも）。`seat`：本人は、まだログインしていない。
- * `linkedBefore`：いまは結び付いていないが、前に結び付けてあった先のアカウント（前の時点に戻したあと。無ければ、null）。
+ * `linkedBefore`：いまは結び付いていないが、前に結び付けてあった先のアカウント（前の時点に戻したあと。無ければ、null）。`erased`：その人は、退会したか、席を
+ * 消されて、もういない（消えていく途中の人も）。
  */
 export type SrcRunner = {
   readonly runner: Runner;
   readonly records: number;
   readonly latest: RecordSource | null;
   readonly linked: { readonly accountId: string; readonly discordId: string | null; readonly owner: Runner; readonly seat: boolean; readonly withdrawing: boolean; readonly at: number } | null;
-  readonly linkedBefore: string | null;
+  readonly linkedBefore: { readonly accountId: string; readonly erased: boolean } | null;
 };
 /** `next`：続きがあれば、最後に並んだ番号。`cutsRead`：切ったものの記録を読めた（読めなければ、`linkedBefore` は、どれも null）。 */
 export type SrcRunners = { readonly runners: readonly SrcRunner[]; readonly next: string | null; readonly cutsRead: boolean };
@@ -211,13 +221,18 @@ export async function listSrcRunners(env: CutBindings | undefined, db: SharedDb,
   const found = rowsOf<ListRow>(await db.prepare(LIST).bind(accountId, after ?? '').all());
   const rows = found.slice(0, LIST_MAX);
   const cuts = await listCuts(env).catch(() => null);
+  const erased = new Set((cuts ?? []).flatMap((cut) => (cut.kind === 'erase' ? [cut.id] : [])));
+  const lastOf = (row: ListRow): SrcRunner['linkedBefore'] => {
+    const accountId = row.account_id === null ? linkedBefore(cuts ?? [], row.id, row.linked_at) : null;
+    return accountId === null ? null : { accountId, erased: erased.has(accountId) };
+  };
   return {
     runners: rows.map((row) => ({
       runner: runnerOf(row),
       records: row.records,
       latest: sourceOf(row.latest),
       linked: row.account_id === null ? null : { accountId: row.account_id, discordId: numberIn(row.discord_id), owner: runnerOf({ id: row.owner_id, ja: row.owner_ja, romaji: row.owner_romaji }), seat: row.seat === 1, withdrawing: row.withdrawing === 1, at: row.linked_at ?? 0 },
-      linkedBefore: row.account_id === null ? linkedBefore(cuts ?? [], row.id, row.linked_at) : null,
+      linkedBefore: lastOf(row),
     })),
     next: found.length > LIST_MAX ? (rows.at(-1)?.id ?? null) : null,
     cutsRead: cuts !== null,

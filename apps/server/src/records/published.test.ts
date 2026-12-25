@@ -79,7 +79,7 @@ describe('4項目を足す', () => {
     expect(await add()).toHaveProperty('added');
   });
 
-  test('1日に 20 回まで。日（日本時間の朝5時から）が変われば、また足せる。ほかの人の分は、数えない', async () => {
+  test(`1日に ${ADDS_PER_DAY} 回まで。日（日本時間の朝5時から）が変われば、また足せる。ほかの人の分は、数えない`, async () => {
     const id = await published(db, me, bareLike());
     let revision = 1;
     const add = (now = NOW) => addParts(db, me, { id, revision }, bareLike({ tsurumi }), now);

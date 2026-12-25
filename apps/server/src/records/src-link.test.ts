@@ -645,6 +645,14 @@ describe('外す', () => {
     await same(() => part(p, 'acc-2'), { refused: 'changed' });
   });
 
+  test('結び付いていない走者で、切ったものの記録が読めなければ、投げる（外したことにしない）。結び付いていれば、読まずに、外れる', async () => {
+    const unread = watchedCuts(env.CUTS, { list: 'fails' }) as unknown as typeof CUTS;
+    expect(await part(p, 'acc-1', { cuts: unread })).toHaveProperty('parted');
+    const before = [await everything(db), await listCuts(CUTS)];
+    await expect(part(p, 'acc-1', { cuts: unread, now: LATER + 1 })).rejects.toThrow();
+    expect([await everything(db), await listCuts(CUTS)]).toStrictEqual(before);
+  });
+
   test('どの文が落ちても、何も変わらない。切ったものの記録に書けなくても、外れる', async () => {
     await dropRecord(CUTS, db, me, r(one), T + 1);
     for (let n = 0; n < 9; n++) {
@@ -812,7 +820,7 @@ describe('一覧（listSrcRunners）', () => {
     expect((await list('acc-1')).runners[0]).toMatchObject({ records: 0, latest: null });
   });
 
-  test('前に結び付けてあった先：切ったものの記録だけに残っているとき。外したあと・書けなかった外しのあとは、出ない。記録が読めなければ、読めなかったと答える', async () => {
+  test('前に結び付けてあった先：切ったものの記録だけに残っているとき。外したあと・書けなかった外しのあとは、出ない。その人が消えていれば、そうと出る。記録が読めなければ、読めなかったと答える', async () => {
     const before = async (cuts = CUTS) => {
       const { runners, cutsRead } = await list(null, null, cuts);
       return [runners.find(({ runner }) => runner.id === p)?.linkedBefore, cutsRead];
@@ -821,10 +829,12 @@ describe('一覧（listSrcRunners）', () => {
     await part(p, 'acc-1');
     expect(await before()).toStrictEqual([null, true]);
     await noteCuts(CUTS, [{ kind: 'runner-link', id: p, at: LATER + 1, until: null, other: 'acc-9' }]);
-    expect(await before()).toStrictEqual(['acc-9', true]);
-    // 外してから結び付けるまでのあいだに、同じ走者の、ほかの種類の記録があっても。
-    await noteCuts(CUTS, [{ kind: 'runner-name', id: p, at: LATER, until: null }]);
-    expect(await before()).toStrictEqual(['acc-9', true]);
+    expect(await before()).toStrictEqual([{ accountId: 'acc-9', erased: false }, true]);
+    // 外してから結び付けるまでのあいだに、同じ走者の、ほかの種類の記録があっても。その人が退会の予約をしただけ・消えたのが、ほかの人なら、消えていない。
+    await noteCuts(CUTS, [{ kind: 'runner-name', id: p, at: LATER, until: null }, { kind: 'withdraw', id: 'acc-9', at: LATER + 2, until: null }, { kind: 'erase', id: 'acc-8', at: LATER + 2, until: null }]);
+    expect(await before()).toStrictEqual([{ accountId: 'acc-9', erased: false }, true]);
+    await noteCuts(CUTS, [{ kind: 'erase', id: 'acc-9', at: LATER + 3, until: null }]);
+    expect(await before()).toStrictEqual([{ accountId: 'acc-9', erased: true }, true]);
     expect(await before(watchedCuts(env.CUTS, { list: 'fails' }) as unknown as typeof CUTS)).toStrictEqual([null, false]);
     // 行のほうが新しければ、行のとおり。
     await db.prepare(`UPDATE runners SET linked_at = ? WHERE id = ?`).bind(LATER + 2, p).run();

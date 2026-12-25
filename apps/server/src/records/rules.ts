@@ -74,6 +74,12 @@ export const seatedOf = (runner: string): string => `runners AS p ON p.id = ${ru
 export const reseating = (runners: string): string =>
   `UPDATE record_runners SET runner_id = b.runner FROM (SELECT r.id, ${SEATED} AS runner FROM records AS r JOIN ${seatedOf('r.placed_as')} WHERE r.placed_as IN (${runners})) AS b WHERE record_runners.record_id = b.id AND record_runners.seat = 0 AND record_runners.runner_id <> b.runner`;
 
+/**
+ * `from` で引いた記録（行 `r`）のどれを掲載した・見せた時刻よりも、前にならない時刻（記録が無ければ、0）。走者への操作（結び付ける・名前を直す）の時刻は、
+ * これより前にしない：前の時点に戻したあとの当て直しは、その操作より後に掲載した・見せた記録には、触らない（recovery/records.ts）。
+ */
+export const sinceShown = (from: string): string => `(SELECT COALESCE(MAX(MAX(r.published_at, COALESCE(r.shown_at, -1) + 1)), 0) ${from})`;
+
 /** 待っている申請が（`except` のほかに）、`bytes` を足しても、上限を越えない。 */
 export const room = ({ account, bytes, except }: Readonly<Record<'account' | 'bytes' | 'except', string>>): string =>
   `(SELECT COUNT(*) < ${WAITING_MAX} AND COALESCE(SUM(t.bytes), 0) + ${bytes} <= ${WAITING_BYTES} FROM record_requests AS t WHERE t.account_id = ${account} AND t.declined_at IS NULL AND t.id <> ${except})`;

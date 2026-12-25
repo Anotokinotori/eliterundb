@@ -325,6 +325,20 @@ describe('走者1人への、管理者の操作（DK-0146・DK-0147）を、前�
     expect(await names(id)).toStrictEqual([nameLike('Mine')]);
   });
 
+  test.each([['掲載した', null, NOW], ['見せた', NOW + 7, NOW + 8]])('時計が戻っていても、名前を直した時刻は、その人の記録を%s時刻より前にならない：写しが無いまま戻しても、直す前の名前では、見えない', async (_name, shown, renamed) => {
+    const id = await published(db, me);
+    await published(db, other, contentLike({ video: 'aaaaaaaaaaa' }));
+    if (shown !== null) {
+      await hide(id, shown - 1);
+      await show(id, shown);
+    }
+    // ほかの人の記録の時刻は、見ない。
+    await db.prepare(`UPDATE records SET shown_at = ? WHERE id <> ?`).bind(LATER, id).run();
+    const applied = await backAfter(() => correct(NOW - 5), { prepared: false, anyway: true });
+    expect((await listCuts(env)).filter(({ kind }) => kind === 'runner-name')).toStrictEqual([cut('runner-name', await runnerId(me), renamed)]);
+    expect([changedIn(applied), await names(id)]).toStrictEqual([{ 'runner-name': 1 }, null]);
+  });
+
   // 直す前の写しから足し直すとき・写しが無いまま進めるとき。
   test.each([['直す前の写し', false], ['写しが無い', true]])('名前を直した：%sなら、その人の記録が、全部隠れて、名前が古いと分かる。直して、1件ずつ見せると、当て直しても、見えたまま', async (_name, anyway) => {
     const [one, two] = [await published(db, me), await published(db, me, contentLike({ video: 'aaaaaaaaaaa' }))];
@@ -721,6 +735,16 @@ describe('切ったものの記録に、入れる（操作の側）', () => {
     expect(await listCuts(env)).toStrictEqual([cut('record-narrow', id, NOW + 1), cut('record-drop', id, NOW + 4)]);
     await reapplyCuts(HALTED, BY, false, BACK);
     expect(await shownRecord(db, id)).toBeNull();
+  });
+
+  test('時計が戻っていても、取り下げた時刻は、掲載した時刻より前にしない（書く前に入れるときから）：前の時点に戻しても、見えない', async () => {
+    const id = await published(db, me);
+    const { CUTS, happened } = watchedCuts(env.CUTS);
+    const applied = await backAfter(async () => {
+      expect(await dropRecord({ CUTS }, db, me, id, NOW - 5)).toMatchObject({ dropped: { at: NOW } });
+      expect([happened, await listCuts(env)]).toStrictEqual([['cuts note'], [cut('record-drop', id, NOW)]]);
+    });
+    expect([changedIn(applied), await shownRecord(db, id)]).toStrictEqual([{ 'record-drop': 1 }, null]);
   });
 
   test('取り下げる途中で、同じ人が、ほかの画面から戻しても：行が、取り下げたままなら、記録も、取り下げたほう', async () => {
