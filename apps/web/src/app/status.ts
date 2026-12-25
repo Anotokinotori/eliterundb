@@ -38,7 +38,7 @@ const PART_OF: readonly (readonly [string, BusyPart])[] = [
   ['/api/records/shown', 'shown'],
   ['/api/records', 'submit'],
 ];
-/** at：それが分かった時刻。back：枠が戻る見込みの時刻。parts：止まっている使い道。 */
+/** at：まだ止まっていると、いちばん後に見た時刻。back：枠が戻る見込みの時刻。parts：止まっている使い道。 */
 export type Busy = { readonly at: number; readonly back: number; readonly parts: readonly BusyPart[] };
 
 export type Status = {
@@ -49,7 +49,7 @@ export type Status = {
   readonly before: 'all' | 'site' | null;
   /** 1つずつ止めている機能。 */
   readonly features: readonly ApiFeature[];
-  /** 止めている物（上の2つ）を、聞けたか。asking：はじめの答えを待っている。unknown：まだ1度も聞けていない（上の2つは、分かった分だけ）。 */
+  /** 止めている物（上の2つ）を、聞けたか。asking：はじめの答えを待っている（長くて10秒）。unknown：まだ1度も聞けていない（上の2つは、分かった分だけ）。 */
   readonly stops: 'asking' | 'unknown' | 'known';
   /** 全体への知らせ（DK-0160）。サーバーが読めなかったとき・まだ聞いていないときは、前の答え（この端末で、前に聞けた分も）。 */
   readonly notices: readonly Notice[];
@@ -74,6 +74,8 @@ export type StatusOptions = {
   memory: DeviceMemory;
 };
 
+/** はじめの答えを、待つ限り（ミリ秒）。つながりにくい所で、待っている印だけの画面を、続けない。過ぎても、答えは使う。 */
+const WAIT = 10_000;
 /** 画面に戻っても、これより短い間では、聞き直さない。 */
 const REST = 60_000;
 /** 見えているあいだ、聞き直す間：ふだんと、止めている・混んでいる・分からないあいだ。 */
@@ -95,8 +97,8 @@ function keptIn(memory: DeviceMemory, now: number): Kept | null {
     return null;
   }
 }
-/** 429 に書いてある待ち時間が、これより短ければ、その人の要求が続きすぎただけ（1日の枠が尽きたのではない）。 */
-const BRIEF = 5 * 60_000;
+/** 429 が返ったのは、1日の枠が尽きたからか。書いてある待ち時間が短ければ、その人の要求が続きすぎただけ。 */
+export const dayOver = (retryAfterMs: number | null) => retryAfterMs === null || retryAfterMs >= 5 * 60_000;
 
 export class SiteStatus {
   readonly #options: StatusOptions;
@@ -147,7 +149,7 @@ export class SiteStatus {
 
   /** 429 が返った。part：断られた使い道（止めている物を聞いた答えなら、whole）。返すもの：1日の枠が尽きたのか。 */
   #ranOut(retryAfterMs: number | null, part: BusyPart | 'whole' | null): boolean {
-    if (retryAfterMs !== null && retryAfterMs < BRIEF) return false;
+    if (!dayOver(retryAfterMs)) return false;
     const now = this.#options.now();
     const until = retryAfterMs === null ? null : now + retryAfterMs;
     // 時刻を言わずに 429 を返すのは、載せた先（要求の数の、1日の枠）。戻るのは、次の UTC 0時（DK-0067）。
@@ -168,7 +170,11 @@ export class SiteStatus {
   askHealth(): Promise<void> {
     this.#lastAsked = this.#options.now();
     this.#asking.health ??= (async () => {
+      const limit = setTimeout(() => {
+        if (this.#now.stops === 'asking') this.#set({ stops: 'unknown' });
+      }, WAIT);
       const reply = await ask(() => this.#options.client.api.health.$get());
+      clearTimeout(limit);
       this.#asking.health = null;
       const now = this.#options.now();
       let told = false;
@@ -179,21 +185,22 @@ export class SiteStatus {
         this.#unsure = stops === null;
         const { halted, features } = this.#now;
         const of = ({ all, site }: { all: boolean; site: boolean }): Status['halted'] => (all ? 'all' : site ? 'site' : null);
-        if (this.#full) {
-          const { until } = this.#full;
-          // サーバーは答えても、共有のデータの枠は、まだ戻っていないことがある（そのときは、止めている物を読めない）。読めているなら、止まっているのは、断られた使い道だけ。
-          this.#full = until !== null && now < until ? { ...this.#full, whole: stops === null } : null;
-        }
+        // サーバーは答えても、共有のデータの枠は、まだ戻っていないことがある（そのときは、止めている物を読めない）。読めているなら、止まっているのは、断られた使い道だけ。
+        if (this.#full) this.#full = this.#full.until === null ? null : { ...this.#full, whole: stops === null };
         const next: Partial<Status> = stops === null ? { halted: of(halt) ?? halted, features: API_FEATURES.filter((name) => features.includes(name) || halt.features.includes(name)) } : { halted: of(stops), features: stops.features, stops: 'known' };
         told = Boolean(notices);
         this.#set({ ...next, notices: notices ?? this.#now.notices });
       }
+      // 答えが読めなくても、見た時刻は進める（日付をまたぐと、「あすの」が外れる）。戻る見込みを過ぎたら、下げる：まだ尽きていれば、次に断られたときに、また出る。
+      if (this.#full) this.#full = now < this.#full.back ? { ...this.#full, at: now } : null;
       if (told) this.#told = now;
       // 聞き直せないまま、古くなった事故の知らせは、下げる。終了の予告は、日付の決まった話なので、残す。
       else if (now - this.#told > OLD) this.#set({ notices: this.#now.notices.filter(({ kind }) => kind !== 'accident') });
       this.#set({ busy: this.#busy() });
       if (reply.type === 'ok') {
-        const kept: Kept = { halted: this.#now.halted, notices: this.#now.notices, told: this.#told };
+        const { halted, before, stops, notices } = this.#now;
+        // まだ1度も読めていなければ、前の覚えを残す（読めなかっただけで、「止まっていない」と書き替えない）。
+        const kept: Kept = { halted: stops === 'known' ? halted : (halted ?? before), notices, told: this.#told };
         this.#options.memory.set(KEPT, JSON.stringify(kept));
       }
       if (this.#now.stops === 'asking') this.#set({ stops: 'unknown' });

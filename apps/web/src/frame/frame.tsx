@@ -13,7 +13,7 @@ import { OnTop } from '../ui/layers.tsx';
 import { motionOf } from '../ui/motion.ts';
 import { WORDS } from '../ui/words.ts';
 import { AdminHead, HuntHead } from './areas.tsx';
-import { BandList, Bands, useBandVoice } from './bands.tsx';
+import { BandList, Bands, useBandVoice, useFold } from './bands.tsx';
 import { Dock, DockSlot } from './dock.tsx';
 import { Foot } from './foot.tsx';
 import styles from './frame.module.css';
@@ -85,6 +85,7 @@ export function Frame() {
   const held = wait && !halt && !used;
   useFirstMove(here.page);
   useBandVoice();
+  const fold = useFold();
   // ほかのタブで、この端末のデータを消した。前の中身（個人のデータ）は、画面にも残さない。
   const erased = storage === 'deleted';
   const [closed, setClosed] = useState(false);
@@ -123,6 +124,12 @@ export function Frame() {
     gate.forget();
     main.current?.focus({ preventScroll: true });
   }, [erased]);
+  // 覆いが外れたら、覆う前に焦点のあった所へ。その物がもう無ければ、いちばん上の入れ物か、中身の面へ。
+  useLayoutEffect(() => {
+    if (!covered) return;
+    const from = document.activeElement;
+    return () => restSoon(() => (from instanceof HTMLElement ? from : null));
+  }, [covered]);
   // 覆う前に、住所を持たない窓は、下げる（総合メニューは、上で閉じる。下に隠れたまま、戻る操作や、次の問いを受けてしまう）。
   useLayoutEffect(() => {
     if (!halt) return;
@@ -130,8 +137,6 @@ export function Frame() {
     gate.forget();
     leaving.answer(false);
   }, [halt]);
-  // 覆いが外れたら、覆う前の所へ（借りた部品が戻す）。その物がもう無ければ、いちばん上の入れ物か、中身の面へ。
-  useEffect(() => (covered ? () => restSoon() : undefined), [covered]);
   const parent = backOf(here, site.names)?.href ?? '/';
   const what = mine?.what ?? '';
   useEffect(() => (shut ? tellShut(what, () => site.back(parent)) : undefined), [shut, what, parent, site]);
@@ -140,7 +145,7 @@ export function Frame() {
     <OnTop
       windows={
         <Cover open={covered} title={HALTED} windows={WINDOWS}>
-          <BandList />
+          <BandList fold={fold} />
           <Halted over />
           <Foot />
         </Cover>
@@ -157,7 +162,7 @@ export function Frame() {
         >
           本文へ
         </a>
-        <Bands />
+        <Bands fold={fold} />
         {headed ? (
           <Header
             head={head}

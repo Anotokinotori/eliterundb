@@ -33,6 +33,7 @@
     font-weight: var(--font-weight-bold);
     line-height: var(--leading-ui);
     word-break: auto-phrase;
+    overflow-wrap: anywhere; /* 切れ目の無い長い語（リンク先の字など）で、置いた所の幅を広げない */
   }
   .more {
     color: var(--color-ink-soft);

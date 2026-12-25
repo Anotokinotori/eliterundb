@@ -36,7 +36,8 @@ const noticeOf = ({ notices }: Status, kind: Status['notices'][number]['kind']) 
 /** 帯のうち、あとから起きたことを、送って読んでいる人と、読み上げで使う人にも伝える。枠が、1度だけ呼ぶ。 */
 export function useBandVoice() {
   const status = useStatus();
-  const storage = storageOf(status);
+  // サイトの全部を止めているあいだは、下げておく（止めている画面は、タブを開いたままにと言う）。
+  const storage = status.halted ? null : storageOf(status);
   useEffect(() => {
     if (storage) return notify({ tone: 'fail', key: 'storage', text: storage, action: { label: '読み込み直す', onClick: reload } });
   }, [storage]);
@@ -98,19 +99,22 @@ type Band = {
 };
 /** 終了の予告を、たたんだ印（その文の時刻）。文が替わったら、また全部出す。 */
 const CLOSING = 'erd:closing';
+/** 帯は、枠と、覆い（Cover）の中の2か所に出るので、たたんだ印は、枠が1つ持って、両方に渡す。 */
+export const useFold = () => useState(() => deviceMemory.get(CLOSING));
+type Fold = { fold: ReturnType<typeof useFold> };
 
 /** 帯。流れの中に、いつも置いておく（無ければ、高さ 0）。 */
-export function Bands() {
+export function Bands({ fold }: Fold) {
   const self = useRef<HTMLDivElement>(null);
   useLead(self);
   return (
     <div ref={self}>
-      <BandList />
+      <BandList fold={fold} />
     </div>
   );
 }
 
-export function BandList() {
+export function BandList({ fold: [put, setPut] }: Fold) {
   const status = useStatus();
   const { busy, halted } = status;
   const made = useMade();
@@ -118,7 +122,13 @@ export function BandList() {
   const wide = useWiderThan('md');
   const id = useId();
   const [open, setOpen] = useState(false);
-  const [put, setPut] = useState(() => deviceMemory.get(CLOSING));
+  // ［たたむ］は、押すと消える。焦点は、たたんだ先の、まとめた行へ（ほかの物へ移ると、続けて押したときに、それが動く）。
+  const row = useRef<HTMLButtonElement>(null);
+  const folded = useRef(false);
+  useLayoutEffect(() => {
+    if (folded.current) row.current?.focus({ preventScroll: true });
+    folded.current = false;
+  }, [put]);
 
   const bands: Band[] = [];
   const accident = noticeOf(status, 'accident');
@@ -154,6 +164,7 @@ export function BandList() {
   const away = closing !== undefined && put === String(closing.at);
   if (closing) {
     const fold = () => {
+      folded.current = true;
       deviceMemory.set(CLOSING, String(closing.at));
       setPut(String(closing.at));
     };
@@ -192,7 +203,7 @@ export function BandList() {
       ))}
       {rest.length ? (
         <>
-          <button type="button" className={styles.rest} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+          <button ref={row} type="button" className={styles.rest} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
             <span>{rest.map(({ short }) => short).join('・')}</span>
             <OpenBelowIcon size="s" className={cx(styles.arrow, open && styles.up)} />
           </button>

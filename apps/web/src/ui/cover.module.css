@@ -1,5 +1,10 @@
 /* 画面の全部を覆う1枚。出るのも消えるのも、すぐ（下の画面を、透かして見せない）。 */
 @layer components {
+  /* 覆いと、その上に出す窓の、ひとまとまり。下で開いたままの入れ物・吹き出し・名前の札より、上に出す（中の順は、この中だけで決まる）。 */
+  .stack {
+    position: relative;
+    z-index: var(--z-index-cover);
+  }
   .cover {
     position: fixed;
     inset: 0;

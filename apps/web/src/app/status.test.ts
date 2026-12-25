@@ -305,6 +305,44 @@ describe('止めているか・混んでいるか', () => {
     for (const broken of ['{', '[]', 'null', '{"told":1,"notices":[null]}', '{"told":1,"halted":"x","notices":[{"kind":"other","text":"a","at":1},{"kind":"closing","text":1,"at":1}]}']) expect(setUp({}, memoryOf({ 'erd:site': broken })).status.shown()).toMatchObject({ before: null, notices: [] });
   });
 
+  test('端末の時計が戻って、覚えが先の時刻になったとき：1日より離れていれば、事故は出さない', () => {
+    const notices = [{ kind: 'accident', text: '直しています', at: 1 }, { kind: 'closing', text: '終わります', at: 2 }];
+    const kept = (told: number) => setUp({}, memoryOf({ 'erd:site': JSON.stringify({ told, halted: null, notices }) })).status.shown().notices;
+    expect(kept(Date.now() + 23 * 60 * MINUTE)).toEqual(notices);
+    expect(kept(Date.now() + 25 * 60 * MINUTE)).toEqual([notices[1]]);
+  });
+
+  test('止まっているかを読めない答えでは、覚えを書き替えない。読めたら、書き替える', async () => {
+    const memory = memoryOf();
+    await setUp({ health: healthy({ site: true }) }, memory).status.askHealth();
+    const later = setUp({ health: healthy({}, { stopped: null }) }, memory);
+    await later.status.askHealth();
+    expect(later.status.shown()).toMatchObject({ halted: null, before: 'site', stops: 'unknown' });
+    expect(setUp({}, memory).status.shown().before).toBe('site');
+    later.answers.health = healthy();
+    await later.status.askHealth();
+    later.answers.health = healthy({}, { stopped: null });
+    await later.status.askHealth(); // 読めたあとは、前の答えのまま
+    expect(setUp({}, memory).status.shown().before).toBeNull();
+    const cut = memoryOf({ 'erd:site': '{"told":1,"notices":[],"halted":"site"}' });
+    await setUp({ health: healthy({}, { stopped: null, halt: { all: true, site: false, features: [] } }) }, cut).status.askHealth();
+    expect(setUp({}, cut).status.shown().before).toBe('all'); // 切り替えの分は、読めている
+  });
+
+  test('はじめの答えが来ないとき：待つのは、長くて10秒。あとから来た答えも、使う', async () => {
+    const { status, held } = setUp({ health: healthy({ site: true }) });
+    let answer = () => {};
+    held.set('health', new Promise((done) => (answer = done)));
+    const asked = status.askHealth();
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(status.shown().stops).toBe('asking');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(status.shown()).toMatchObject({ stops: 'unknown', halted: null });
+    answer();
+    await asked;
+    expect(status.shown()).toMatchObject({ stops: 'known', halted: 'site' });
+  });
+
   test('知らせ：答えのとおりに。同じなら、描き直させない', async () => {
     const notices = [{ kind: 'accident', text: '直しています', at: 1 }, { kind: 'closing', text: '終わります', at: 2 }];
     const { status, answers } = setUp({ health: healthy({}, { notices }) });
@@ -372,7 +410,7 @@ describe('止めているか・混んでいるか', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(status.shown().busy).toEqual({ at, back: at + 120 * MINUTE, parts: ALL });
     await vi.advanceTimersByTimeAsync(115 * MINUTE);
-    expect(status.shown().busy).not.toBeNull();
+    expect(status.shown().busy).toEqual({ at: Date.now(), back: at + 120 * MINUTE, parts: ALL }); // 聞き直すたびに、見た時刻が進む（日付をまたぐと、「あすの」が外れる）
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
     expect(status.shown().busy).toBeNull();
   });
@@ -402,6 +440,28 @@ describe('止めているか・混んでいるか', () => {
     await status.listening(full('7200'))('/api/records/send');
     await vi.advanceTimersByTimeAsync(0);
     expect(status.shown().busy?.parts).toEqual(['submit']);
+  });
+
+  test('時刻を言わずに断られても、サーバーがすぐに答えたら、混んでいることにしない', async () => {
+    const { status } = setUp();
+    await status.listening(full(null))('/api/sync');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status.shown().busy).toBeNull();
+  });
+
+  test.each([
+    ['つながらない', null],
+    ['その人の要求が、続きすぎた', { status: 429, body: { error: 'busy' }, retryAfter: 60 }],
+  ])('混んでいるあいだに、答えが読めなくなっても、見た時刻は進む。戻る見込みを過ぎたら、下げる（%s）', async (_, answer) => {
+    const { status, answers } = setUp();
+    const back = Date.now() + 120 * MINUTE;
+    await status.listening(full('7200'))('/api/sync');
+    await vi.advanceTimersByTimeAsync(0);
+    answers.health = answer;
+    await vi.advanceTimersByTimeAsync(115 * MINUTE);
+    expect(status.shown().busy).toEqual({ at: Date.now(), back, parts: ['sync'] });
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(status.shown().busy).toBeNull();
   });
 
   test('その人の要求が、続きすぎただけなら、混んでいることにしない', async () => {

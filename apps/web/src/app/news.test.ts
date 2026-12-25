@@ -12,9 +12,11 @@ function setUp({ entry = ENTRY as typeof ENTRY | null, session = IN(), kept = {}
   const heard = new Set<() => void>();
   let now = 1_000_000_000;
   let asked = 0;
+  const meant: (string | null)[] = [];
   const server = { told };
-  const send = async () => {
+  const send = async (_input: unknown, init?: RequestInit) => {
     asked++;
+    meant.push(new Headers(init?.headers).get('x-account'));
     if (asked > 20) return new Promise<Response>(() => {}); // 聞き続ける誤りがあっても、試験が終わるように
     if (server.told === null) throw new TypeError('届かない');
     return new Response(JSON.stringify({ runner: null, records: [], requests: [], notices: server.told.map((at) => ({ id: 'r1', what: 'approved', at })) }), { headers: { 'content-type': 'application/json' } });
@@ -30,6 +32,7 @@ function setUp({ entry = ENTRY as typeof ENTRY | null, session = IN(), kept = {}
     server,
     kept,
     count: () => asked,
+    meant,
     pass: (ms: number) => (now += ms),
     look: async () => (news.look(), await settle(), news.fresh()),
     set: async (next: Partial<Status>) => {
@@ -100,6 +103,12 @@ test.each([
   expect([await look(), count()]).toEqual([false, 2]);
 });
 
+test('端末の時計が戻って、聞いた時刻が先になっていても、聞く', async () => {
+  const kept = { 'erd:news': JSON.stringify({ id: 'a1', newest: 5, seen: 5, asked: 1_000_000_000 + 31 * MINUTE }) };
+  const { look, count } = setUp({ kept });
+  expect([await look(), count()]).toEqual([true, 1]);
+});
+
 test('届かなかったら、1分あとから、また聞ける', async () => {
   const { look, server, count, pass } = setUp({ told: null });
   expect(await look()).toBe(false);
@@ -133,6 +142,13 @@ test('ほかのアカウントの覚えは、使わない。ログアウトし�
   expect([news.fresh(), count()]).toEqual([true, 2]);
   await set({ session: { state: 'out' } });
   expect(news.fresh()).toBe(false);
+});
+
+test('だれのつもりで聞いているかを、要求に書く', async () => {
+  const { look, set, meant } = setUp();
+  await look();
+  await set({ session: IN('b2') });
+  expect(meant).toEqual(['a1', 'b2']);
 });
 
 test('この端末のデータを消したら、覚えも消す', async () => {

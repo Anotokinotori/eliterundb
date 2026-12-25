@@ -6,6 +6,8 @@ import { Link } from '../../src/navigation/link.tsx';
 import { useUnsaved } from '../../src/navigation/unsaved.tsx';
 import { Button } from '../../src/ui/button.tsx';
 import { TextField } from '../../src/ui/field.tsx';
+import { notify } from '../../src/ui/notice-list.ts';
+import { Popover } from '../../src/ui/popover.tsx';
 
 /** ログインや、PCのアプリの要ることを、押す画面。 */
 export function Use() {
@@ -13,6 +15,7 @@ export function Use() {
   const [saved, setSaved] = useState(0);
   const [memo, setMemo] = useState('');
   const [title, setTitle] = useState('');
+  const [small, setSmall] = useState('');
   useUnsaved(memo !== '');
   return (
     <div>
@@ -43,6 +46,10 @@ export function Use() {
       </form>
       <p data-saved>{saved}</p>
       <TextField label="メモ" value={memo} onChange={setMemo} />
+      <Popover trigger={<Button>小窓</Button>} title="小窓の題">
+        <TextField label="小窓の欄" value={small} onChange={setSmall} />
+      </Popover>
+      <Button onClick={() => notify({ tone: 'fail', key: 'sample', text: '送れませんでした' })}>送れない</Button>
       <div style={{ height: 1000 }} />
     </div>
   );

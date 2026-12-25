@@ -25,6 +25,10 @@ export function stopChecks({ FRAME, open, same, until, still, at, link, menu, sh
   const held = (page) => until(() => page.evaluate(() => document.activeElement?.closest('[data-cover]') !== null), true);
   /** 画面のどこを押しても、覆いの中か。 */
   const whole = (page) => page.evaluate(() => [0.02, 0.5, 0.98].flatMap((a) => [0.02, 0.5, 0.98].map((b) => document.elementFromPoint(innerWidth * a, innerHeight * b))).every((el) => el?.closest('[data-cover]')));
+  /** その物の真ん中を押しても、覆いの中か。 */
+  const under = (at) => at.evaluate((el) => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('[data-cover]') != null; });
+  /** 焦点のある物が、これか（遅れて動くことがあるので、2コマおいて見る）。 */
+  const on = async (page, at) => { await frames(page); return until(() => at.evaluate((el) => el === document.activeElement), true); };
   /** 総合メニューから、書く欄のある画面へ（読み込み直さずに移る）。 */
   const account = async (page) => { await menu(page).click(); await sheet(page).getByRole('link', { name: 'アカウント・設定' }).click(); await page.getByLabel('メモ').waitFor(); await sheet(page).waitFor({ state: 'detached' }); };
   const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -120,10 +124,10 @@ export function stopChecks({ FRAME, open, same, until, still, at, link, menu, sh
         await until(async () => (await at(page))?.[0], record(45));
         await stop(page);
         await page.goBack();
-        same(`${width}：覆っているあいだに戻っても、止めている画面のまま`, [await until(async () => (await at(page))?.[0], '/'), await halted(page), await page.locator('[data-rows]').count()], ['/', HALTED, 0]);
+        same(`${width}：覆っているあいだに戻っても、止めている画面のまま`, [await until(async () => (await at(page))?.[0], '/'), await until(() => cover(page).count(), 0), await halted(page), await page.locator('[data-rows]').count()], ['/', 0, HALTED, 0]);
         await page.goForward();
         await until(async () => (await at(page))?.[0], record(45));
-        same(`${width}：また進んでも、使っていた画面としては、扱わない（作り直さない）`, [await halted(page), await cover(page).count()], [HALTED, 0]);
+        same(`${width}：また進んでも、使っていた画面としては、扱わない（作り直さない）`, [await halted(page), await until(() => cover(page).count(), 0)], [HALTED, 0]);
         await page.goBack();
         await until(async () => (await at(page))?.[0], '/');
         await turn(page, healthy());
@@ -143,6 +147,48 @@ export function stopChecks({ FRAME, open, same, until, still, at, link, menu, sh
       await resume(page);
       same('書いた字も、焦点も、位置も、そのまま', [await memo.inputValue(), await until(() => memo.evaluate((el) => el === document.activeElement), true), await top(memo)], ['書きかけ', true, where]);
       quiet(page, '書きかけ');
+
+      // 焦点が、押せない物にあるとき。小さな窓・残る知らせを、出したままのとき。
+      const plain = await open(browser, '/', { api: { session: SOMEONE } });
+      await ready(plain);
+      await account(plain);
+      const face = plain.getByRole('main');
+      same('移ったすぐあと、焦点は、中身の面', await on(plain, face), true);
+      await stop(plain);
+      await resume(plain);
+      same('戻したときも、中身の面（中の、はじめの押せる物へ、移さない）', await on(plain, face), true);
+      await plain.getByRole('button', { name: '小窓', exact: true }).click();
+      const small = plain.getByLabel('小窓の欄');
+      await small.fill('途中');
+      await stop(plain);
+      same('小さな窓の上も、覆う', [await under(small), await held(plain)], [true, true]);
+      await resume(plain);
+      same('戻したら、小さな窓は開いたまま、字も、焦点も、そのまま', [await small.inputValue(), await on(plain, small)], ['途中', true]);
+      await plain.keyboard.press('Escape');
+      await small.waitFor({ state: 'detached' });
+      await plain.getByRole('button', { name: '送れない', exact: true }).click();
+      const fail = plain.locator('[data-notice=fail]');
+      await fail.waitFor();
+      await stop(plain);
+      same('うまくいかなかった知らせは、覆いの上に残り、閉じられる', [await fail.count(), await held(plain)], [1, true]);
+      await fail.getByRole('button', { name: '閉じる' }).click();
+      same('閉じても、覆いと、その中の焦点は、そのまま', [await until(() => fail.count(), 0), await cover(plain).count(), await held(plain)], [0, 1, true]);
+      quiet(plain, '焦点と小さな窓');
+
+      // 端末の保存が使えないとき。
+      const stale = await open(browser);
+      await ready(stale);
+      await until(() => stale.evaluate(async () => (await indexedDB.databases()).length > 0), true);
+      await stale.evaluate(async () => {
+        for (const { name, version } of await indexedDB.databases()) await new Promise((r) => { const ask = indexedDB.open(name, version + 100); ask.onsuccess = () => { ask.result.close(); r(); }; ask.onerror = ask.onblocked = r; });
+      });
+      const reload = stale.locator('[data-notice=fail]');
+      await reload.waitFor();
+      await stop(stale);
+      same('止めているあいだは、読み込み直すことを勧めない', await until(() => reload.count(), 0), 0);
+      await resume(stale);
+      same('戻したら、また勧める', await until(() => reload.count(), 1), 1);
+      quiet(stale, '保存と覆い');
 
       // 総合メニューを開いたまま。
       const moved = await open(browser, '/', { api: { session: SOMEONE } });
@@ -193,11 +239,14 @@ export function stopChecks({ FRAME, open, same, until, still, at, link, menu, sh
       await link(over, '人 1').click();
       const person = dialog(over, '人 1 の詳細');
       await person.waitFor();
-      await until(() => person.evaluate((el) => el.contains(document.activeElement)), true);
+      await until(() => person.evaluate((el) => el === document.activeElement), true);
       await stop(over);
       same('入れ物の上も、全部を覆う', [await whole(over), await held(over)], [true, true]);
+      await over.keyboard.press('Escape');
+      await over.mouse.click(5, 5);
+      await over.waitForTimeout(400);
       await resume(over);
-      same('戻したら、入れ物は開いたまま、焦点は、その中', [await person.count(), await until(() => person.evaluate((el) => el.contains(document.activeElement)), true)], [1, true]);
+      same('Esc や、外を押したことは、下の入れ物にも届かない。戻したら、入れ物は開いたまま、焦点は、その面', [await person.count(), await over.evaluate(() => location.search !== ''), await on(over, person)], [1, true, true]);
       await stop(over);
       await over.goBack();
       await until(() => over.evaluate(() => location.search), '');
@@ -318,6 +367,9 @@ export function stopChecks({ FRAME, open, same, until, still, at, link, menu, sh
         same(`${width}：押すと、全部`, [await until(async () => (await bands(page))[0], ['accident', 'busy', 'closing']), await more.getAttribute('aria-expanded')], [['accident', 'busy', 'closing'], 'true']);
         same(`${width}：混んでいる帯は、止まっている物と、使える物を分ける。まだ無い物のことは、言わない`, (await page.locator('[data-band=busy] dl').textContent()).replace(/（.*?時ごろに戻ります）/, '（X）'), '止まっている公開記録・ログイン・同期・記録の申請・AI相談（X）いまも使えるこの端末のデータ');
         same(`${width}：はみ出さない`, await overflow(page), 0);
+        await turn(page, healthy({}, [accident(`くわしくは https://example.com/${'0123456789'.repeat(12)} を見てください。`)]));
+        await page.locator('[data-band=accident]').getByText('くわしくは').waitFor();
+        same(`${width}：切れ目の無い長い語でも、はみ出さない`, await overflow(page), 0);
         quiet(page, `帯 ${width}`);
         await page.context().close();
       }
@@ -338,12 +390,28 @@ export function stopChecks({ FRAME, open, same, until, still, at, link, menu, sh
       await fold.focus(); // WebKit は、押しただけでは、ボタンに焦点を置かない
       await page.keyboard.press('Enter');
       same('終了の予告は、たためる。消えはしない', await until(() => bands(page), [[], '終了のお知らせ']), [[], '終了のお知らせ']);
-      same('たたんだあと、焦点は、どこかにある', await until(() => page.evaluate(() => document.activeElement !== document.body), true), true);
+      const row = page.getByRole('button', { name: '終了のお知らせ' });
+      same('たたんだあと、焦点は、まとめた行', await on(page, row), true);
       await page.reload();
       await ready(page);
       same('開き直しても、たたんだまま', await until(() => bands(page), [[], '終了のお知らせ']), [[], '終了のお知らせ']);
       await turn(page, healthy({}, [closing(2000)]));
       same('文が替わったら、また全部', await until(() => bands(page), [['closing'], null]), [['closing'], null]);
+      await turn(page, healthy({ site: true }, [closing(2000)]));
+      await cover(page).getByRole('button', { name: 'たたむ' }).click();
+      await turn(page, healthy({}, [closing(2000)]));
+      await cover(page).waitFor({ state: 'detached' });
+      same('止めている画面でたたんだら、戻したあとも、たたんだまま', await until(() => bands(page), [[], '終了のお知らせ']), [[], '終了のお知らせ']);
+      // まとめた中で、たたんだとき（押したボタンだけが、消える）。
+      await turn(page, healthy({}, [accident(), closing(3000)]));
+      await page.setViewportSize({ width: 390, height: 800 });
+      await row.click();
+      await fold.focus();
+      await page.keyboard.press('Enter');
+      same('まとめた中でたたんでも、焦点は、まとめた行', [await until(() => fold.count(), 0), await on(page, row)], [0, true]);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await turn(page, healthy({}, [closing(3000)]));
+      await until(async () => (await bands(page))[0].length, 0);
 
       // 読み上げ：あとから出た事故だけ。
       const said = () => page.locator('section[aria-live] > .sr-only').allTextContents();
@@ -391,6 +459,19 @@ export function stopChecks({ FRAME, open, same, until, still, at, link, menu, sh
         quiet(read, `読んでいる所 ${where}`);
         await read.context().close();
       }
+
+      // 帯があるとき、いちばん下で中身が短くなって位置が詰まっても、本人が戻したとはみない（隠れたヘッダーは、出てこない）。
+      const low = await open(browser, '/', { api: { health: healthy({}, [accident()]) } });
+      await ready(low);
+      await until(async () => (await bands(low))[0].length, 1);
+      const room = (more) => low.getByRole('main').evaluate((el, px) => { el.style.paddingBottom = px ? `calc(${getComputedStyle(el).paddingBottom} + ${px}px)` : ''; }, more);
+      await room(30);
+      const end = await low.evaluate(() => { window.scrollTo(0, 1e6); return window.scrollY; });
+      await frames(low);
+      await room(0);
+      await frames(low);
+      same('帯があるとき、中身が短くなって位置が詰まっても、ヘッダーは出てこない', await low.evaluate((from) => [Math.round(from - window.scrollY), getComputedStyle(document.documentElement).getPropertyValue('--stuck').trim()], end), [30, '0px']);
+      quiet(low, '詰まる');
 
       // 開き直したとき：前の知らせを、はじめから出す（あとから押し下げない）。
       const again = await open(browser, '/', { api: { health: healthy({}, [accident()]) } });
