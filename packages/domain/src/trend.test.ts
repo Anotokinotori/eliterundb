@@ -250,18 +250,32 @@ describe('鶴観', () => {
     expect(spotsOf(camps)).toBe('BBBBBAAAAA');
   });
 
-  it('このごろ使った人が、1人だけのもの・並んでいるものは、いちばんとしない', () => {
-    // どの配置も1人ずつ。いちばん新しい1人が、少しだけ重い。
-    const alone = answered(given(['AAAAAAAAAA', 'BBBBBAAAAA', 'CCCCCAAAAA'].map((layout, days) => [null, { days, use: { tsurumi: layout as TsurumiLayout } }])));
-    expect(alone.layout.uses.map(({ people }) => people)).toStrictEqual([1, 1, 1]);
-    expect([alone.layout.most, spotsOf(alone)]).toStrictEqual([null, '-----AAAAA']);
-    // 昔の人が、いくらいても、1人と数えたまま。
-    const old = Array.from({ length: 40 }, () => [null, { days: 200, use: { tsurumi: 'BBBBBAAAAA' as TsurumiLayout } }] as const);
-    const faded = answered(given([...old, ...['AAAAAAAAAA', 'BBBBBAAAAA', 'CCCCCAAAAA'].map((layout) => [null, { use: { tsurumi: layout as TsurumiLayout } }] as const)]));
-    expect(faded.layout.uses[0]).toMatchObject({ what: 'BBBBBAAAAA', people: 1 });
-    expect(faded.layout.most).toBeNull();
+  const used = (layout: string, like: Like = {}): Run => [null, { ...like, use: { tsurumi: layout as TsurumiLayout } }];
+  it('使った人が1人だけのもの・並んでいるものは、いちばんとしない', () => {
+    // どの配置も1人ずつ。いちばん新しい1人が、少しだけ重い。その1人が、前にも何度も使っていても、同じ。
+    for (const before of [[], [30, 200, 400]]) {
+      const alone = answered(given([...before.map((days) => used('AAAAAAAAAA', { days, who: 'p' })), used('AAAAAAAAAA', { who: 'p' }), used('BBBBBAAAAA', { days: 1 }), used('CCCCCAAAAA', { days: 2 })]));
+      expect(alone.layout.uses.map(({ what, people }) => `${what} ${people}`)).toStrictEqual(['AAAAAAAAAA 1', 'BBBBBAAAAA 1', 'CCCCCAAAAA 1']);
+      expect([alone.layout.most, spotsOf(alone)]).toStrictEqual([null, '-----AAAAA']);
+    }
+    // 2人の記録1件は、2人。
+    const pair = answered(given([used('AAAAAAAAAA', { who: ['p', 'q'] }), used('BBBBBAAAAA', { days: 1 }), used('CCCCCAAAAA', { days: 2 })]));
+    expect([pair.layout.most, spotsOf(pair)]).toStrictEqual(['AAAAAAAAAA', 'AAAAAAAAAA']);
     const even = answered(layouts('AAAAAAAAAA', 'AAAAAAAAAA', 'BBBBBBBBBB', 'BBBBBBBBBB'));
     expect([even.layout.most, spotsOf(even)]).toStrictEqual([null, '----------']);
+  });
+
+  it('いちばん使われているものは、割合で決める：前の記録で使った人の分も、軽くなったまま入る', () => {
+    // 15 人が前に A、3 人が今日 B。168 日を過ぎた日にも、いちばんは替わらない（人の数だけが、このごろの人になる）。
+    for (const [days, people] of [[168, 18], [169, 3]] as const) {
+      const old = answered(given([...Array.from({ length: 15 }, () => used('AAAAAAAAAA', { days })), ...Array.from({ length: 3 }, () => used('BBBBBBBBBB'))]));
+      expect(old.people).toBe(people);
+      expect([old.layout.most, spotsOf(old)]).toStrictEqual(['AAAAAAAAAA', 'AAAAAAAAAA']);
+      expect(old.layout.uses.map((use) => use.people)).toStrictEqual([people - 3, 3]);
+    }
+    // もっと前なら、今日の 3 人が、いちばん。
+    const faded = answered(given([...Array.from({ length: 15 }, () => used('AAAAAAAAAA', { days: 252 })), ...Array.from({ length: 3 }, () => used('BBBBBBBBBB'))]));
+    expect([faded.layout.most, spotsOf(faded)]).toStrictEqual(['BBBBBBBBBB', 'BBBBBBBBBB']);
   });
 
   it('地点ごとに、いちばん使われている種類。配置を出していない人は、数えない', () => {

@@ -234,7 +234,7 @@ export const placeTrend = <From extends RecordList>(list: From, parts: PartsList
     });
   });
 
-/** 使われている物の並びと、いちばん使われている物（`most`。このごろ使った人が1人だけか、次の物と割合が並んでいれば、null）。 */
+/** 使われている物の並びと、いちばん使われている物（`most`。割合のいちばん大きい物。使った人が、前の記録の人も数えて1人だけか、次の物と割合が並んでいれば、null）。 */
 type Most<What> = { readonly most: What | null; readonly uses: readonly Use<What>[] };
 /** 鶴観の配置。`layout` は、10 の地点の全部が同じ配置を、1つの物と数えたもの。`spots` は、地点ごとの、配置の種類。 */
 export type TsurumiTrend = { readonly people: number; readonly layout: Most<TsurumiLayout>; readonly spots: Readonly<Record<TsurumiSpot, Most<TsurumiPattern>>> };
@@ -243,14 +243,18 @@ export function tsurumiTrend<From extends RecordList>(list: From, parts: PartsLi
   const layoutOf = ({ id }: ListedRecord): TsurumiLayout | null => parts.records.get(id)?.tsurumi ?? null;
   return answer(crowdOf(list.records.filter((record) => layoutOf(record) !== null), now, 'tsurumi'), (crowd) => {
     const mostOf = <What extends string>(partOf: (layout: TsurumiLayout) => What): Most<What> => {
-      const { uses } = usesOf(crowd, (record): (readonly [What, What])[] => {
+      const partIn = (record: ListedRecord): What | null => {
         const layout = layoutOf(record);
-        if (layout === null) return [];
-        const part = partOf(layout);
-        return [[part, part]];
+        return layout === null ? null : partOf(layout);
+      };
+      const { uses } = usesOf(crowd, (record) => {
+        const part = partIn(record);
+        return part === null ? [] : [[part, part] as const];
       });
       const [first, second] = uses;
-      return { most: first === undefined || first.people < 2 || first.share === second?.share ? null : first.what, uses };
+      if (first === undefined || first.share === second?.share) return { most: null, uses };
+      const users = new Set(crowd.runs.flatMap(({ record }) => (partIn(record) === first.what ? record.runners.map(({ id }) => id) : [])));
+      return { most: users.size > 1 ? first.what : null, uses };
     };
     const spots = Object.fromEntries(TSURUMI_SPOTS.map((spot) => [spot, mostOf((layout) => tsurumiPatternAt(layout, spot))])) as TsurumiTrend['spots'];
     return { people: crowd.people, layout: mostOf((layout) => layout), spots };
