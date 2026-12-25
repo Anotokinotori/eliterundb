@@ -43,15 +43,15 @@ export async function eraseDropped(env: CutBindings | undefined, db: SharedDb, n
 
 /** つながる走者が、1人もいない記録を消す文（だれにも見えず、だれも操作できない。退会の後始末）。 */
 const SWEEP_UNLINKED = `DELETE FROM records WHERE id IN (SELECT r.id FROM records AS r WHERE NOT EXISTS (SELECT 1 FROM record_runners AS t WHERE t.record_id = r.id) LIMIT ?1)`;
-// どの記録にも付いていない、アカウントの無い走者（src-place.ts が作る）。
-const SWEEP_RUNNERS = `DELETE FROM runners WHERE id IN (SELECT n.id FROM runners AS n WHERE n.account_id IS NULL AND NOT EXISTS (SELECT 1 FROM record_runners AS t WHERE t.runner_id = n.id) LIMIT ?1)`;
+// どの記録にも付いていない、アカウントの無い走者（src-place.ts が作る）。アカウントに結び付いた走者（src-link.ts）は、記録が無くても、残す。
+const SWEEP_RUNNERS = `DELETE FROM runners WHERE id IN (SELECT n.id FROM runners AS n WHERE n.account_id IS NULL AND n.linked_to IS NULL AND NOT EXISTS (SELECT 1 FROM record_runners AS t WHERE t.runner_id = n.id) LIMIT ?1)`;
 /** つながりの無い記録と、アカウントも記録も無い走者を、消す（それぞれ `limit` 件まで。時刻で動く処理が呼ぶ）。つながりの表のほうが壊れたときも、1度に全部は、消えない。 */
 export async function sweepUnlinked(db: SharedDb, limit: number = RECORDS_PER_RUN): Promise<void> {
   await db.batch([SWEEP_UNLINKED, SWEEP_RUNNERS].map((sql) => db.prepare(sql).bind(limit)));
 }
 
-const RUNNERS_OF = `SELECT id FROM runners WHERE account_id IN (SELECT value FROM json_each(?1))`;
-/** そのアカウントの人たちの、走者の番号。 */
+const RUNNERS_OF = `SELECT id FROM runners WHERE account_id IN (SELECT value FROM json_each(?1)) OR linked_to IN (SELECT value FROM json_each(?1))`;
+/** そのアカウントの人たちの、走者の番号（結び付いた走者も。アカウントの行を消すと、どれも、一緒に消える）。 */
 export async function runnersOf(db: SharedDb, accounts: readonly string[]): Promise<readonly string[]> {
   return rowsOf<{ id: string }>(await db.prepare(RUNNERS_OF).bind(JSON.stringify(accounts)).all()).map((row) => row.id);
 }

@@ -318,6 +318,8 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       .map(([type, value]) => (value === null ? `${type}(?: DEFAULT NULL)?` : `${type}(?:(?: NOT NULL)? DEFAULT (?:${value})| DEFAULT NULL)?`))
       .join('|')})$`,
   );
+  /** 前からある表を指す外部キーの付いた、足す列。値の無い行ができるので、`NOT NULL` と `DEFAULT` は、書かない。 */
+  const KEY_COLUMN = new RegExp(`^ALTER TABLE \\w+ ADD COLUMN \\w+ (?:${Object.keys(DEFAULTS).join('|')}) REFERENCES \\w+ \\(\\w+\\) ON DELETE CASCADE$`);
 
   /**
    * 直し1つ分が、足すだけの形か（前の版のコードが、直したあとの表で、読み書きできる。入っている中身によって、落ちない）。
@@ -328,7 +330,8 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
    * - 索引を作る（1つの列に値のある行だけの索引も）。重なりを許さない索引（`UNIQUE`）は、同じ直しで作った表にだけ（前からある表に付けると、前の版のコードの
    *   書き込みが、断られうる。入っている中身によっては、直しそのものが、落ちる）。
    * - 列を足す。型と、その型に合う、決まった値の `DEFAULT` だけ（下の `DEFAULTS`）。`NOT NULL` は、空でない `DEFAULT` と
-   *   一緒のときだけ（前の版のコードの書き込みには、その値が入る）。`CHECK`・`REFERENCES`・`UNIQUE` を付けない。
+   *   一緒のときだけ（前の版のコードの書き込みには、その値が入る）。`CHECK`・`UNIQUE` を付けない。
+   *   外部キーは、`REFERENCES 表 (列) ON DELETE CASCADE` の形だけ（`NOT NULL`・`DEFAULT` とは、一緒に書かない）。
    * - `IF NOT EXISTS` を付けない。1つの文字列に、文は1つ。名前を、引用符で囲まない。版の表に、触らない。
    */
   const additive = (migration: Migration): boolean => {
@@ -351,7 +354,7 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
         if (index[1] !== undefined && !created.has(index[2] ?? '')) return false;
         continue;
       }
-      if (COLUMN.test(statement)) continue;
+      if (COLUMN.test(statement) || KEY_COLUMN.test(statement)) continue;
       return false;
     }
     return true;
@@ -396,6 +399,7 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       [`CREATE TABLE c (\n  id INTEGER PRIMARY KEY,\n  a_id INTEGER NOT NULL REFERENCES a (id) ON DELETE CASCADE,\n  b_id INTEGER NOT NULL REFERENCES b (id) ON DELETE CASCADE\n) STRICT`],
       [`CREATE TABLE p (id INTEGER PRIMARY KEY) STRICT`, `CREATE TABLE c (id INTEGER PRIMARY KEY, p_id INTEGER REFERENCES p (id), a_id INTEGER REFERENCES a (id) ON DELETE CASCADE) STRICT`],
       [`ALTER TABLE a ADD COLUMN n INTEGER DEFAULT 0`, `ALTER TABLE a ADD COLUMN s TEXT DEFAULT ''`, `ALTER TABLE a ADD COLUMN r REAL DEFAULT -1.5`, `ALTER TABLE a ADD COLUMN z BLOB DEFAULT NULL`],
+      [`ALTER TABLE a ADD COLUMN b_id INTEGER REFERENCES b (id) ON DELETE CASCADE`, `ALTER TABLE a ADD COLUMN up INTEGER REFERENCES a (id) ON DELETE CASCADE`],
       [`ALTER TABLE a ADD COLUMN f INTEGER NOT NULL DEFAULT 0`, `ALTER TABLE a ADD COLUMN t TEXT NOT NULL DEFAULT ''`],
     ];
     for (const migration of fine) expect(additive(migration), migration.join(' | ')).toBe(true);
@@ -435,6 +439,11 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       [`ALTER TABLE a ADD COLUMN must TEXT DEFAULT '' NOT NULL`],
       [`ALTER TABLE a ADD COLUMN m TEXT CHECK (m <> '')`],
       [`ALTER TABLE a ADD COLUMN b_id INTEGER REFERENCES b (id)`],
+      [`ALTER TABLE a ADD COLUMN b_id INTEGER REFERENCES b (id) ON DELETE SET NULL`],
+      [`ALTER TABLE a ADD COLUMN b_id INTEGER REFERENCES b (id) ON DELETE CASCADE ON UPDATE CASCADE`],
+      [`ALTER TABLE a ADD COLUMN b_id INTEGER REFERENCES b (id) ON DELETE CASCADE NOT NULL`],
+      [`ALTER TABLE a ADD COLUMN b_id INTEGER NOT NULL REFERENCES b (id) ON DELETE CASCADE`],
+      [`ALTER TABLE a ADD COLUMN b_id INTEGER DEFAULT 1 REFERENCES b (id) ON DELETE CASCADE`],
       [`ALTER TABLE a ADD COLUMN u TEXT UNIQUE`],
       [`ALTER TABLE a ADD COLUMN t TEXT DEFAULT (datetime('now'))`],
       [`ALTER TABLE a ADD COLUMN t`],
@@ -521,15 +530,21 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
   });
 
   /**
-   * 前からある表 `a`（行あり）を指す表 `c` を足して、D1 に当てて見る。`column` は、`c` の、指す列の決まり（列の型のあと）。
+   * 前からある表 `a`（行あり）を指す表 `c` を足して、D1 に当てて見る。`column` は、`c` の、指す列の決まり（列の型のあと）。`grown` なら、その列を、
+   * もうある表 `c`（行あり）に、あとから足す。
    * `c` に、`a` の行を指す行を入れてから、前の版のコードの書き込み（`a` に、入れる・書き換える・消す）を試す。
    * 返すのは、それぞれが通ったかと、消した行を指していた行・ほかの行が、残っているか。
    */
-  const tryKey = async (column: string) => {
+  const tryKey = async (column: string, grown = false) => {
     await dropAll();
     await db.prepare(`CREATE TABLE a (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT`).run();
     await db.prepare(`INSERT INTO a (id, body) VALUES (1, 'old'), (2, 'other')`).run();
-    await db.prepare(`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER ${column}) STRICT`).run();
+    if (grown) {
+      await db.prepare(`CREATE TABLE c (id INTEGER PRIMARY KEY) STRICT`).run();
+      await db.prepare(`INSERT INTO c (id) VALUES (3)`).run();
+      await db.prepare(`ALTER TABLE c ADD COLUMN a_id INTEGER ${column}`).run();
+      await db.prepare(`DELETE FROM c WHERE a_id IS NULL`).run();
+    } else await db.prepare(`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER ${column}) STRICT`).run();
     const passes = async (sql: string): Promise<boolean> => {
       try {
         await db.prepare(sql).run();
@@ -551,6 +566,10 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       expect(additive([`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER ${column}) STRICT`]), column).toBe(true);
       expect(await tryKey(column), column).toStrictEqual({ child: true, insert: true, update: true, remove: true, left: [2] });
     }
+    // あとから足した列でも、同じ。
+    const later = `REFERENCES a (id) ON DELETE CASCADE`;
+    expect(additive([`ALTER TABLE c ADD COLUMN a_id INTEGER ${later}`])).toBe(true);
+    expect(await tryKey(later, true)).toStrictEqual({ child: true, insert: true, update: true, remove: true, left: [2] });
   });
 
   // 決めた形でない外部キーが、あぶない理由：直しは通り、前の版のコードが、指された行を消すところで、初めて落ちる。
@@ -560,6 +579,9 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       expect(additive([`CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER ${column}) STRICT`]), column).toBe(false);
       expect(await tryKey(column), column).toStrictEqual({ child: true, insert: true, update: true, remove: false, left: [1, 2] });
     }
+    const later = `REFERENCES a (id)`;
+    expect(additive([`ALTER TABLE c ADD COLUMN a_id INTEGER ${later}`])).toBe(false);
+    expect(await tryKey(later, true)).toStrictEqual({ child: true, insert: true, update: true, remove: false, left: [1, 2] });
   });
 
   test('`REPLACE` は、重なった行を、消してから入れるので、その行を指す行が、一緒に消える（共有のデータを書くコードでは、使わない）。`ON CONFLICT … DO UPDATE` なら、残る', async () => {
@@ -649,6 +671,7 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       'record_runners.record_id → records.id CASCADE',
       'record_runners.runner_id → runners.id CASCADE',
       'runners.account_id → accounts.id CASCADE',
+      'runners.linked_to → accounts.id CASCADE',
       'sessions.account_id → accounts.id CASCADE',
       'withdrawals.account_id → accounts.id CASCADE',
     ]);
@@ -667,6 +690,10 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
         return table !== undefined && statement === `CREATE TRIGGER shown_mark_${table}_${event} AFTER ${event.toUpperCase()} ON ${table} BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`;
       },
     },
+    18: {
+      reason: '読んで載せた記録の、載せたときの走者（placed_as）を、前からある行にも入れる。同じ版で足した列にだけ書くので、前の版のコードの読み書きは、変わらない。値は、出した人（席 0）の番号か、空で、入っている中身によって、落ちない',
+      also: (statement) => statement === 'UPDATE records SET placed_as = (SELECT s.runner_id FROM record_runners AS s WHERE s.record_id = records.id AND s.seat = 0) WHERE source IS NOT NULL',
+    },
   };
 
   test('一覧の直しは、どれも、足すだけの形（ほかの形が要るときは、上の例外に、理由と一緒に書き足す）', () => {
@@ -679,6 +706,13 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       expect(MIGRATIONS[Number(version) - 1]?.some(also), version).toBe(true);
       expect(reason.trim().length, version).toBeGreaterThan(0);
     }
+  });
+
+  test('版 18 の例外で通すのは、決まった1文だけ', () => {
+    const also = EXCEPTIONS[18]?.also ?? (() => false);
+    const good = MIGRATIONS[17]?.find(also) ?? '';
+    expect(good).toMatch(/^UPDATE records SET placed_as = /);
+    for (const bad of [good.replace(' WHERE source IS NOT NULL', ''), good.replace('placed_as', 'source'), good.replace('UPDATE records', 'UPDATE runners'), `${good}; DROP TABLE records`]) expect(also(bad), bad).toBe(false);
   });
 
   test('版 12 の例外で通すのは、決まった形だけ（ほかの表に触る・条件や列を付ける・行の値を使う・ほかの文を足した引き金と、ほかの行を入れる文は、通さない）', () => {
@@ -796,6 +830,15 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       `CREATE TABLE site_notices (kind TEXT NOT NULL PRIMARY KEY CHECK (kind IN ('accident', 'closing')), text TEXT NOT NULL, set_at INTEGER NOT NULL) STRICT`,
     ],
     [`ALTER TABLE records ADD COLUMN source TEXT`, `CREATE TABLE src_state (one INTEGER PRIMARY KEY CHECK (one = 1), seen_until INTEGER NOT NULL, position INTEGER NOT NULL) STRICT`],
+    [
+      `ALTER TABLE runners ADD COLUMN linked_to TEXT REFERENCES accounts (id) ON DELETE CASCADE`,
+      `ALTER TABLE runners ADD COLUMN linked_at INTEGER`,
+      `ALTER TABLE records ADD COLUMN placed_as TEXT`,
+      `UPDATE records SET placed_as = (SELECT s.runner_id FROM record_runners AS s WHERE s.record_id = records.id AND s.seat = 0) WHERE source IS NOT NULL`,
+      `CREATE INDEX runners_linked_to ON runners (linked_to) WHERE linked_to IS NOT NULL`,
+      `CREATE INDEX runners_linked_at ON runners (linked_at) WHERE linked_at IS NOT NULL`,
+      `CREATE INDEX records_placed_as ON records (placed_as) WHERE placed_as IS NOT NULL`,
+    ],
   ];
 
   test('済んだ直しは、書き換えない（一覧が、写しと、同じ）', () => {

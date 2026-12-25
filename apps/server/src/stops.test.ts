@@ -7,8 +7,9 @@ import { entry, type EntryBindings, entryOf } from './entry.ts';
 import { type FakeStops, stoppedDb } from './fake-stops.ts';
 import { haltedAs, haltedBySecret, type Stops } from './halt.ts';
 import { SESSION_COOKIE, startSession } from './login/session.ts';
+import { emptyShared } from './recovery/fake-backups.ts';
 import { failure, reportFailure } from './refuse.ts';
-import { shared, type SharedDb } from './shared/db.ts';
+import { migrate, MIGRATIONS, shared, type SharedDb } from './shared/db.ts';
 import { readStops, STOPS_WAIT_MS, stopsOf } from './stops.ts';
 
 // 止める物を読む所（DK-0159）と、入口が、それで断る順。共有のデータは、試験の実行環境の D1（手元の入れ物）。
@@ -94,7 +95,8 @@ describe('止める物を読む（readStops・stopsOf）', () => {
   test('表が、まだ無い（載せた直後）でも、作ってから読む', async () => {
     const { sharedData } = await import('./shared/db.ts');
     // この実行環境の入口（`shared`）は、もう作り終えている。はじめての入口を、作り直して、同じ道筋（open → 読む文）で見る。
-    await db.batch([db.prepare(`DROP TABLE site_stops`), db.prepare(`DROP TABLE site_notices`), db.prepare(`DROP TABLE src_state`), db.prepare(`ALTER TABLE records DROP COLUMN source`), db.prepare(`DELETE FROM schema_versions WHERE version >= 16`)]);
+    await emptyShared(db);
+    await migrate(db, MIGRATIONS.slice(0, 15));
     const { results } = await (await sharedData().open({ DB: db })).prepare(`SELECT name FROM site_stops`).all();
     expect(results).toStrictEqual([]);
     const open = vi.spyOn(shared, 'open');

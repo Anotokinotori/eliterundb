@@ -79,7 +79,7 @@ const LEFT_INVITATIONS = `DELETE FROM invitations WHERE discord_id IN (SELECT a.
 const LEAVE = `UPDATE accounts SET discord_id = ${leftNumber('id')} WHERE id IN (SELECT a.id ${LEFT_ONES})`;
 
 /** 種類ごとの、当て直し方。null は、ここでは当てない種類（`number-detach` は、`RENUMBER` で、先に当てる）。 */
-const STEPS: Readonly<Record<CutKind, ((db: SharedDb, cuts: string, now: number) => SharedStatement) | null>> = {
+const STEPS: Readonly<Record<CutKind, ((db: SharedDb, cuts: string, now: number) => SharedStatement | readonly SharedStatement[]) | null>> = {
   revoke: (db, cuts) => db.prepare(REVOKE).bind(cuts),
   suspend: (db, cuts, now) => db.prepare(SUSPEND).bind(cuts, now),
   withdraw: (db, cuts) => db.prepare(WITHDRAW).bind(cuts),
@@ -132,7 +132,7 @@ export function reapplySteps(
   // 入室の許可も、退会の予約も、番号を外すのも、ログインした人にしか無い。取り消したあとも、席には戻さない（席に戻すと、入口の鍵で、また入室が付くことがある）。
   const came: readonly CutKind[] = ['revoke', 'withdraw', 'stay', 'number-detach'];
   steps.push(...plain([db.prepare(SETTLE).bind(JSON.stringify(cuts.filter((cut) => came.includes(cut.kind)).map((cut) => cut.id)))]));
-  for (const kind of CUT_KINDS) steps.push(...plain([STEPS[kind]?.(db, of(kind), now)].filter((statement) => statement !== undefined), kind));
+  for (const kind of CUT_KINDS) steps.push(...plain([STEPS[kind]?.(db, of(kind), now) ?? []].flat(), kind));
   steps.push(...plain([db.prepare(POSTPONE).bind(now + WITHDRAW_WAIT_MS), db.prepare(POSTPONE_DROPPED).bind(now + DROP_WAIT_MS)]));
   if (back !== null) {
     const { first, asked, rest } = returningRequests(db, before?.records ?? null, now);

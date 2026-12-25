@@ -95,16 +95,19 @@ export async function narrowRecord(env: CutBindings | undefined, db: SharedDb, a
 export type Dropped = { readonly at: number; readonly dueAt: number };
 
 // もう取り下げてあれば、記録に入れた時刻（`?5`。入れていなければ、NULL）のほうが新しいときだけ、取り下げた時刻を、そこまで進める。
-const DROP = `UPDATE records SET dropped_at = MAX(?3, COALESCE(returned_at, 0) + 1), due_at = COALESCE(due_at, ?4) WHERE id = ?1 AND (dropped_at IS NULL OR dropped_at < ?5) AND ${mine('records.id', '?2')} RETURNING dropped_at`;
-const DROPPED = `SELECT r.dropped_at, r.due_at, r.returned_at FROM records AS r WHERE r.id = ?1 AND ${mine('r.id', '?2')}`;
-type DroppedRow = { readonly dropped_at: number | null; readonly due_at: number | null; readonly returned_at: number | null };
+const DROP = `UPDATE records SET dropped_at = MAX(?3, COALESCE(returned_at, 0) + 1, published_at), due_at = COALESCE(due_at, ?4) WHERE id = ?1 AND (dropped_at IS NULL OR dropped_at < ?5) AND ${mine('records.id', '?2')} RETURNING dropped_at`;
+const DROPPED = `SELECT r.dropped_at, r.due_at, r.returned_at, r.published_at FROM records AS r WHERE r.id = ?1 AND ${mine('r.id', '?2')}`;
+type DroppedRow = { readonly dropped_at: number | null; readonly due_at: number | null; readonly returned_at: number | null; readonly published_at: number };
 
-/** 取り下げる（すぐに、見えなくなる）。もう取り下げてあれば、そのまま（消す時刻は、延びない）。 */
+/**
+ * 取り下げる（すぐに、見えなくなる）。もう取り下げてあれば、そのまま（消す時刻は、延びない）。取り下げた時刻は、時計が戻っていても、戻した時刻・掲載した
+ * 時刻より前にしない（前だと、当て直しても、付かない。recovery/records.ts）。
+ */
 export async function dropRecord(env: CutBindings | undefined, db: SharedDb, account: Account, id: string, now: number): Promise<{ readonly dropped: Dropped } | Refused> {
   const self = selfOf(account);
   const before = await db.prepare(DROPPED).bind(id, self).first<DroppedRow>();
   if (before === null) return GONE;
-  const noted = before.dropped_at === null ? Math.max(now, (before.returned_at ?? 0) + 1) : null;
+  const noted = before.dropped_at === null ? Math.max(now, (before.returned_at ?? 0) + 1, before.published_at) : null;
   if (noted !== null) await noteCut(env, { kind: 'record-drop', id, at: noted, until: null });
   const [dropped, seen] = await db.batch([db.prepare(DROP).bind(id, self, now, now + DROP_WAIT_MS, noted), db.prepare(DROPPED).bind(id, self)]);
   // 見てから書くまでに、戻していた：入れた記録が、無いか、戻した記録より古い。

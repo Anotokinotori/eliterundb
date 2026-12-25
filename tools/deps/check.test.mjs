@@ -221,7 +221,7 @@ test('名前が読めない部品は止める（場所の組み立てに、名�
 });
 
 test('.npmrc に書けるのは、入れる場所を変えない設定だけ', () => {
-  assert.deepEqual(checkNpmrc('.npmrc', '# 注釈\n; 注釈\n\nsave-exact=true\r\nengine-strict = false\n'), []);
+  assert.deepEqual(checkNpmrc('.npmrc', '# 注釈\n; 注釈\n\nsave-exact=true\r\nengine-strict = false\nyes=false\n'), []);
   for (const line of [
     'registry=http://127.0.0.1:5991/',
     '@s:registry=https://example.com/',
@@ -235,6 +235,8 @@ test('.npmrc に書けるのは、入れる場所を変えない設定だけ', (
     'save-exact=true registry=http://127.0.0.1:5991/',
     'save-exact[]=true',
     'xsave-exact=true',
+    'yes=true', // 尋ねずに、取って走らせる
+    'yes=',
   ]) {
     assert.match(checkNpmrc('.npmrc', `save-exact=true\r\n${line}\n`).join('\n'), /2 行め：この行/, line);
   }

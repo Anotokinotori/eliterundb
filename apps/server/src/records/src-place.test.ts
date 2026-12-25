@@ -84,7 +84,7 @@ describe('続きを見て、選んだものを載せる', () => {
     expect(await everything(db)).toBe(before);
     expect(looked).toStrictEqual({ stamp: expect.stringMatching(/^[0-9a-f]{32}$/), seenUntil: null, runs: expect.any(Array), more: false });
     const reads = await Promise.all(site.runs.map(readOf));
-    expect(looked.runs).toStrictEqual(reads.map((read, i) => ({ id: idOf(i + 1), at: at(i + 1), read, standing: { held: false, twin: null, cuts: [], runner: null } })));
+    expect(looked.runs).toStrictEqual(reads.map((read, i) => ({ id: idOf(i + 1), at: at(i + 1), read, standing: { held: false, twin: null, cuts: [], runner: null, linked: null, own: null, linkedBefore: null } })));
 
     expect(await take(site, looked.stamp, [1, 2, 4].map(idOf))).toStrictEqual({ placed: [1, 2, 4].map((n) => ({ id: idOf(n), record: reads[n - 1]?.record })), left: [] });
     expect(await state()).toStrictEqual({ seen_until: at(4), position: 4 });
@@ -430,12 +430,12 @@ describe('番号を指して、1つずつ載せる', () => {
     expect(await placeOne(site, 1, stamp)).toMatchObject({ placed: { record: read.record } });
     const [shown, cuts] = [await shownRecord(db, read.record), await listCuts(CUTS)];
     expect(shown?.content).toStrictEqual(read.content);
-    await db.batch(kinds.map((kind) => RECORD_STEPS[kind as keyof typeof RECORD_STEPS](db, JSON.stringify(cuts.filter((cut) => cut.kind === kind)), LATER)));
+    await db.batch(kinds.flatMap((kind) => RECORD_STEPS[kind as keyof typeof RECORD_STEPS](db, JSON.stringify(cuts.filter((cut) => cut.kind === kind)), LATER)));
     expect(await shownRecord(db, read.record)).toStrictEqual(shown);
     // そのあとに隠した分は、隠れる。
     await hideRecord(CUTS, db, BY, read.record, LATER + 5);
     await db.prepare(`UPDATE records SET hidden_at = NULL`).run();
-    await db.batch([RECORD_STEPS['record-hide'](db, JSON.stringify((await listCuts(CUTS)).filter((cut) => cut.kind === 'record-hide')), LATER + 9)]);
+    await db.batch([RECORD_STEPS['record-hide'](db, JSON.stringify((await listCuts(CUTS)).filter((cut) => cut.kind === 'record-hide')), LATER + 9)].flat());
     expect(await shownRecord(db, read.record)).toBeNull();
   });
 

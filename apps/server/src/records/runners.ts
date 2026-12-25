@@ -8,7 +8,7 @@
 //   1回の呼び出しで入れる。だから、そのあとで1件を見せるのも、前の時点に戻したあとの当て直しも、1件ずつ隠したときと同じ。
 //   隠すのは、今ある記録だけ（これから掲載する記録には、効かない）。
 // - 名前を直すのは、見た名前と同じときだけ。切ったものの記録には、直したこと（`runner-name`）だけを、書き換える前に入れる（名前は、入れない）。
-//   直した時刻（`renamed_at`）は、1人の中で、必ず大きくなる（文の中で決める）。本人は、また変えられる。
+//   直した時刻（`renamed_at`）は、1人の中で、必ず大きくなり、その人の記録を掲載した・見せた時刻より前にならない（文の中で決める）。本人は、また変えられる。
 import type { RunnerName } from '@eliterundb/domain';
 import { LIST_MAX, listOf, logRunnerSql, rowsOf } from '../admin/log.ts';
 import { seatOnly } from '../login/accounts.ts';
@@ -19,6 +19,7 @@ import { summaryColumns } from './content.ts';
 import { type Runner, runnerOf, type RunnerRow } from './names.ts';
 import { type OwnRecordState, RECORD_STATE, type RecordRow, recordState } from './own.ts';
 import { type After, fixedAfter, type Outline, outlineOf, type OutlineRow } from './review.ts';
+import { sinceShown } from './rules.ts';
 
 const GONE = { refused: 'gone' } as const;
 
@@ -115,7 +116,7 @@ export async function hideRecordsOf(env: CutBindings | undefined, db: SharedDb, 
 }
 
 const RENAME_LOG = logRunnerSql('runner-rename', 'n.account_id', `FROM runners AS n WHERE n.id = ?3 AND n.ja = ?4 AND n.romaji = ?5`);
-const RENAME = `UPDATE runners SET ja = ?4, romaji = ?5, renamed_at = MAX(?6, COALESCE(renamed_at, 0) + 1) WHERE id = ?1 AND ja = ?2 AND romaji = ?3 RETURNING id, ja, romaji, renamed_at`;
+const RENAME = `UPDATE runners SET ja = ?4, romaji = ?5, renamed_at = MAX(?6, COALESCE(renamed_at, 0) + 1, ${sinceShown('FROM record_runners AS t JOIN records AS r ON r.id = t.record_id WHERE t.runner_id = ?1')}) WHERE id = ?1 AND ja = ?2 AND romaji = ?3 RETURNING id, ja, romaji, renamed_at`;
 // 直せなかったとき：入れた記録の時刻まで、行の時刻だけを進める（行にある名前は、その時刻の、今の名前）。
 const CAUGHT_UP = `UPDATE runners SET renamed_at = ?2 WHERE id = ?1 AND COALESCE(renamed_at, 0) < ?2`;
 

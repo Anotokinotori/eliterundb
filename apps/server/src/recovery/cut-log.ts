@@ -28,12 +28,14 @@ export const CUT_SCHEMA: readonly (readonly string[])[] = [
   ],
   // 4：共有のデータの印のうち、サイトを開けているのを見た、いちばん新しい値（まだ無ければ、NULL）。
   [`ALTER TABLE pulse ADD COLUMN open_at INTEGER`],
+  // 5：記録の、2つめの番号（cuts.ts の `Cut` の `other`。無い種類では、NULL）。前の版のコードは、この列を、読まず、書かない。
+  [`ALTER TABLE cuts ADD COLUMN other TEXT`],
 ];
 
 const LAST = `(${LAST_KINDS.map((kind) => `'${kind}'`).join(', ')})`;
-const NOTE = `INSERT INTO cuts (topic, id, kind, at, until) VALUES (?, ?, ?, ?, ?) ON CONFLICT (topic, id) DO UPDATE SET kind = excluded.kind, at = excluded.at, until = excluded.until WHERE CASE WHEN cuts.kind IN ${LAST} THEN excluded.kind = cuts.kind AND excluded.at > cuts.at ELSE excluded.kind IN ${LAST} OR excluded.at > cuts.at END`;
+const NOTE = `INSERT INTO cuts (topic, id, kind, at, until, other) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (topic, id) DO UPDATE SET kind = excluded.kind, at = excluded.at, until = excluded.until, other = excluded.other WHERE CASE WHEN cuts.kind IN ${LAST} THEN excluded.kind = cuts.kind AND excluded.at > cuts.at ELSE excluded.kind IN ${LAST} OR excluded.at > cuts.at END`;
 const DROP = `DELETE FROM cuts WHERE topic = ? AND id = ? AND at <= ?`;
-const LIST = `SELECT kind, id, at, until FROM cuts ORDER BY at, topic, id`;
+const LIST = `SELECT kind, id, at, until, other FROM cuts ORDER BY at, topic, id`;
 const SWEEP = `DELETE FROM cuts WHERE at <= ? OR (topic = 'suspension' AND until <= ?)`;
 const SWEEP_RESTORES = `DELETE FROM restores WHERE back_at <= ?`;
 const SEEN = `SELECT at, open_at AS openAt FROM pulse`;
@@ -67,7 +69,7 @@ export class CutLog extends DurableObject<Cloudflare.Env> {
   note(cuts: readonly Cut[]): void {
     this.#guarded((sql) => {
       this.ctx.storage.transactionSync(() => {
-        for (const { kind, id, at, until } of cuts) sql.exec(NOTE, TOPIC_OF[kind], id, kind, at, until);
+        for (const { kind, id, at, until, other } of cuts) sql.exec(NOTE, TOPIC_OF[kind], id, kind, at, until, other ?? null);
       });
     });
   }
@@ -79,7 +81,7 @@ export class CutLog extends DurableObject<Cloudflare.Env> {
 
   /** 記録の、全部（古い順）。 */
   list(): readonly Cut[] {
-    return this.#guarded((sql) => sql.exec<Cut>(LIST).toArray());
+    return this.#guarded((sql) => sql.exec<Omit<Cut, 'other'> & { other: string | null }>(LIST).toArray().map(({ other, ...cut }) => (other === null ? cut : { ...cut, other })));
   }
 
   /** 時刻が `before` までの記録・復元と、期限が `now` までの止めの記録を、消す。 */

@@ -10,7 +10,7 @@
 // - 取得元がおかしいときは、何も並べずに、様子（`catalog_state`）に残す：
 //   `unreachable`（届かない・200 でない・大きすぎる）、`broken`（JSON でない・上の作りが違う）、
 //   `jump`（表にあるものの、種類ごとに 1割より多くが、無いか読めない。または、並べるものが `CHANGES_MAX` より多い）。
-// - 取得元に送るのは、決まったアドレスと、決まった User-Agent だけ（利用者の値も、連絡先も、送らない）。
+// - ここで要求に入れる字は、決まったアドレスと、決まった欄（Accept・User-Agent）だけ（利用者の値も、連絡先も、入れない）。
 import { CATALOG_KINDS, type CatalogEntry, catalogId } from '@eliterundb/domain';
 import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';
 import { parseJson, readBytes } from '../body.ts';

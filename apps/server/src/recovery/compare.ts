@@ -1,6 +1,6 @@
 // 共有のデータの、2つの時点の姿を比べる（DK-0092）。戻す前の写しから、足し直す人を選ぶ所と、戻して変わったものの一覧。
 // ここは、何も読まない・書かない（姿は、backup-format.ts の形で、受け取る）。
-import { recordSubject } from '../admin/log.ts';
+import { recordSubject, runnerSubject } from '../admin/log.ts';
 import { isDetached, numberIn } from '../login/accounts.ts';
 import { sourceOf } from '../records/content.ts';
 import { rowsIn, type SharedCopy } from './backup-format.ts';
@@ -58,8 +58,9 @@ const seatedIn = (copy: SharedCopy): ReadonlySet<unknown> => new Set(rowsIn(copy
 /**
  * 一覧の1つ。アカウントの無い相手（止め・声をかけた人）は、`accountId` が null。公開する記録なら、記録の番号と、出した人（アカウントの無い走者の
  * 記録なら、null）。`run` は、speedrun.com から載せた記録の、もとの走りの番号（番号を指して、載せ直せる。records/src-place.ts）。
+ * `runnerId` は、結び付いた、speedrun.com の走者の番号（`links` だけ）。
  */
-export type Who = { readonly accountId: string | null; readonly discordId: string | null; readonly recordId?: string; readonly run?: string };
+export type Who = { readonly accountId: string | null; readonly discordId: string | null; readonly recordId?: string; readonly run?: string; readonly runnerId?: string };
 /** 前には、あって、今は、無いもの（`gone`）と、前には、無くて、今は、あるもの（`back`）。それぞれ `WHO_MAX` 件までと、全部の数。 */
 export type Change = { readonly gone: readonly Who[]; readonly goneTotal: number; readonly back: readonly Who[]; readonly backTotal: number };
 /** Discord の番号が、前と違うアカウント。`before` は前の番号、`now` は今の番号（どちらも、外れていれば、null）。 */
@@ -81,6 +82,8 @@ export type Differences = {
   readonly records: Change;
   /** 隠してある、公開する記録。`back`：前には出ていて、今は隠れているもの（中身が、承認した直しより前に戻ったので、隠したものも）。 */
   readonly hidden: Change;
+  /** speedrun.com の走者の結び付き（相手は、結び付いた先のアカウント）。その先のアカウントが、もういないものは、無くなったものに数えない。`gone` は、管理者が、もう1度、結び付ける。 */
+  readonly links: Change;
   /** 前にはあって、今は無い、操作の履歴の数。 */
   readonly logGone: number;
 };
@@ -91,7 +94,7 @@ export const WHO_MAX = 200;
 /**
  * 前の姿（`before`。`takenAt` に取った写し）と、今の姿の違い。`at` は、今。
  * 写しより後の、ふつうの操作は、数えない（この一覧は、開けたあとにも見る。写しが、事故の直前のものでないこともある）：写しより後に出来た行は、
- * 戻ってきたものではない。写しより後に、管理者が、入室を取り消した人・控えから外した人・消した記録・見せた記録と、入室したか、番号を付けるか
+ * 戻ってきたものではない。写しより後に、管理者が、入室を取り消した人・控えから外した人・消した記録・見せた記録・結び付けたか外した走者と、入室したか、番号を付けるか
  * 外して、控えの消えた人は、無くなったものではない。写しより後に、管理者が、外したか付けた番号は、変わったものではない。
  * 数えると、正しく切った人を、元に戻すかを、聞くことになる。
  */
@@ -136,6 +139,12 @@ export function differencesOf(before: SharedCopy, now: SharedCopy, { takenAt, at
   const [hadRecords, hasRecords] = [before, now].map((copy) => new Map(rowsIn(copy, 'records').map((row) => [row['id'], row]))) as [Map<unknown, Row>, Map<unknown, Row>];
   const [erased, shown] = [undone('record-erase', 'subject'), undone('record-show', 'subject')];
   const isHidden = (row: Row | undefined): boolean => row !== undefined && row['hidden_at'] !== null;
+  const relinked = new Set(['runner-link', 'runner-part'].flatMap((action) => [...undone(action, 'subject')]));
+  const linksIn = (copy: SharedCopy) => new Map(rowsIn(copy, 'runners').flatMap((row) => (typeof row['linked_to'] === 'string' && !relinked.has(runnerSubject(String(row['id']))) ? [[String(row['id']), { to: row['linked_to'], at: numberOr(row['linked_at'], 0) }] as const] : [])));
+  const [hadLinks, hasLinks] = [linksIn(before), linksIn(now)];
+  const leftLinks = [...hadLinks].filter(([id, { to }]) => hasLinks.get(id)?.to !== to && present.has(to));
+  const newLinks = [...hasLinks].filter(([id, { to, at: linkedAt }]) => hadLinks.get(id)?.to !== to && linkedAt <= takenAt);
+  const linksOf = (links: typeof leftLinks): readonly Who[] => links.slice(0, WHO_MAX).map(([runnerId, { to }]) => ({ accountId: to, discordId: discordOf.get(to) ?? null, runnerId }));
   // 履歴の番号は、戻したあとに、続きから付くので、番号だけでは、同じ行か分からない。
   const line = (row: Row): string => JSON.stringify([row['id'], row['at'], row['action']]);
   const logged = new Set(rowsIn(now, 'admin_log').map(line));
@@ -155,6 +164,7 @@ export function differencesOf(before: SharedCopy, now: SharedCopy, { takenAt, at
       [...hadRecords.values()].filter((row) => isHidden(row) && hasRecords.has(row['id']) && !isHidden(hasRecords.get(row['id'])) && !shown.has(recordSubject(String(row['id'])))),
       [...hasRecords.values()].filter((row) => isHidden(row) && !isHidden(hadRecords.get(row['id'])) && numberOr(row['hidden_at'], 0) <= takenAt),
     ),
+    links: { gone: linksOf(leftLinks), goneTotal: leftLinks.length, back: linksOf(newLinks), backTotal: newLinks.length },
     logGone: rowsIn(before, 'admin_log').filter((row) => !logged.has(line(row))).length,
   };
 }

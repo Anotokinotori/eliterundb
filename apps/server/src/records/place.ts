@@ -6,7 +6,7 @@
 //   入れられなければ、何も変えずに、訳を調べて返す。
 // - 置いた記録は、掲載した記録と、同じもの（出した人は、席 0 の、その走者）。隠す・直す・消す・取り下げるのも、ほかの記録と、同じ道。
 // - 送り直し：同じ人の、同じ決まり・同じ動画の記録か申請があれば、置かずに、それを返す（`twice`）。
-// - 席を消すのは、記録も、待っている申請も無い、席だけの行だけ。行は、消し始めた印の付いた退会の予約（account/withdrawal.ts）を付けて、時刻で動く処理に
+// - 席を消すのは、記録も、待っている申請も、結び付いた走者も無い、席だけの行だけ。行は、消し始めた印の付いた退会の予約（account/withdrawal.ts）を付けて、時刻で動く処理に
 //   渡す。Discord の番号は、すぐに外す（控えは残り、同じ番号に、また席を作れる。本人が来ても、消える行には、入らない）。
 import { newShortId, type RecordContent, type RecordId, type RunnerId, type RunnerName } from '@eliterundb/domain';
 import { LIST_MAX, listOf, logRecordSql, logSql, rowsOf } from '../admin/log.ts';
@@ -91,14 +91,14 @@ export async function listSeats(db: SharedDb, _by: Admin): Promise<{ readonly se
   };
 }
 
-// 消せる席：席だけで、つながる記録も、待っている申請も無い。
-const EMPTY = `${seatOnly('a')} AND NOT EXISTS (SELECT 1 ${RECORDS_OF}) AND NOT EXISTS (SELECT 1 ${REQUESTS_OF})`;
+// 消せる席：席だけで、つながる記録も、待っている申請も、結び付いた走者（src-link.ts）も無い。
+const EMPTY = `${seatOnly('a')} AND NOT EXISTS (SELECT 1 ${RECORDS_OF}) AND NOT EXISTS (SELECT 1 ${REQUESTS_OF}) AND NOT EXISTS (SELECT 1 FROM runners AS l WHERE l.linked_to = a.id)`;
 const ERASE_LOG = logSql('seat-erase', `a.id, NULL, NULL FROM accounts AS a WHERE a.id = ?3 AND ${EMPTY}`);
 const LEAVE = `UPDATE accounts AS a SET discord_id = ${leftNumber('a.id')} WHERE a.id = ?1 AND ${EMPTY}`;
 const MARK = `INSERT INTO withdrawals (account_id, requested_at, due_at, erasing_at) SELECT a.id, ?2, ?2, ?2 FROM accounts AS a WHERE a.id = ?1 AND ${EMPTY} RETURNING account_id`;
 const STILL = `SELECT 1 AS seat FROM accounts AS a WHERE a.id = ?1 AND ${seatOnly('a')}`;
 
-/** 席を消す（戻せない。行が消えるのは、時刻で動く処理の、次の回）。`in-use`：記録か、申請がある。`gone`：席だけの行でない・もう消し始めた。 */
+/** 席を消す（戻せない。行が消えるのは、時刻で動く処理の、次の回）。`in-use`：記録か、申請か、結び付いた走者がある。`gone`：席だけの行でない・もう消し始めた。 */
 export async function eraseSeat(env: CutBindings | undefined, db: SharedDb, by: Admin, accountId: string, now: number): Promise<{ readonly erased: true } | { readonly refused: 'gone' | 'in-use' }> {
   const [, , marked, still] = await db.batch([db.prepare(ERASE_LOG).bind(now, by.account, accountId), db.prepare(LEAVE).bind(accountId), db.prepare(MARK).bind(accountId, now), db.prepare(STILL).bind(accountId)]);
   if (rowsOf(marked).length === 0) return { refused: rowsOf(still).length === 0 ? 'gone' : 'in-use' };
