@@ -34,4 +34,6 @@ export const WORDS = {
   clearFilters: '絞り込みを外す',
   /** 入口の名前の、後ろに付ける（FirstMark の、読み上げ）。 */
   unopened: '（まだ開いていません）',
+  /** 本人への知らせの入口の名前の、後ろに付ける（NewsMark の、読み上げ）。 */
+  news: '（新しい知らせがあります）',
 } as const;

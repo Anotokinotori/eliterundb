@@ -9,6 +9,7 @@ import { fonts } from './fonts.ts';
 import { firstChecks } from './look-firsts.mjs';
 import { moveChecks } from './look-moves.mjs';
 import { sheetChecks } from './look-sheets.mjs';
+import { stopChecks } from './look-stops.mjs';
 
 const PORT = 4291;
 export const FRAME = `http://localhost:${PORT}`;
@@ -30,10 +31,10 @@ export async function serveFrame({ web, out, headers }) {
 const json = (status, body, headers = {}) => ({ status, contentType: 'application/json', headers, body: JSON.stringify(body) });
 export const NOBODY = json(401, { error: 'signed-out' });
 export const SOMEONE = json(200, { id: 'a1', admitted: true, suspended: false, withdrawing: null });
-/** 止めている物の答え。`stopped`（ボタンの分も合わせたもの）は、`halt` と同じ。 */
-export const healthy = (halt = {}) => {
+/** 止めている物の答え。`stopped`（ボタンの分も合わせたもの）は、`halt` と同じ。notices：全体への知らせ。 */
+export const healthy = (halt = {}, notices = []) => {
   const stopped = { all: false, site: false, features: [], ...halt };
-  return json(200, { status: 'ok', commit: null, login: true, halt: { ...stopped, later: false, readable: true }, stopped, notices: [] });
+  return json(200, { status: 'ok', commit: null, login: true, halt: { ...stopped, later: false, readable: true }, stopped, notices });
 };
 
 /** 作り物の API。返すもの：答えを差し替える入れ物（`api.session = SOMEONE` のように、途中でも替えられる。`null` なら、届かない）。 */
@@ -67,7 +68,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
     return page;
   }
   /** いまの、道・題・見えている見出し。3つが食い違わないかを、1度に見る。 */
-  const at = (page) => page.evaluate(() => [location.pathname + location.search, document.title, [...document.querySelectorAll('main h1')].find((el) => el.checkVisibility())?.textContent ?? null]).catch(() => null); // 読み込み直している途中
+  const at = (page) => page.evaluate(() => [location.pathname + location.search, document.title, [...document.querySelectorAll(document.querySelector('[data-cover]') ? '[data-cover] h1' : 'main h1')].find((el) => el.checkVisibility())?.textContent ?? null]).catch(() => null); // 読み込み直している途中
   const record = (n) => `/records/r${String(n).padStart(11, '0')}`;
   const HOME = ['/', 'EliteRunDB', 'ホーム'];
   const recordAt = (n) => [record(n), `記録 ${n} - 記録の詳細 - EliteRunDB`, `記録 ${n} の詳細`];
@@ -99,6 +100,19 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
     let count = 0;
     page.on('request', (request) => { if (request.isNavigationRequest()) count++; });
     return () => count;
+  };
+  /**
+   * ログインを押して、出かけ終わるまで。返すもの：出かけた先への要求。
+   * 外へは、出さない（Playwright の WebKit は、よそのサイトとの行き来で、確かめごと落ちる）。中身の無い答えを返すので、画面は替わらない
+   * （取りやめると、次に開く住所とぶつかって、確かめごと落ちることがある）。
+   */
+  const depart = async (page, button) => {
+    await page.context().route('https://discord.com/**', (route) => route.fulfill({ status: 204 }));
+    const away = page.waitForRequest('https://discord.com/**');
+    await button.click();
+    const request = await away;
+    await page.waitForTimeout(300); // 答えが届いたことの知らせ方は、ブラウザごとに違う
+    return request;
   };
   const quiet = (page, what) => same(`${what}：止められた物も、エラーも無い`, page.troubles, []);
 
@@ -563,12 +577,8 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       // 出かけて、戻る。
       await page.goto(`${FRAME}${record(9)}`);
       await until(() => at(page), recordAt(9));
-      // 外へは、出さない（Playwright の WebKit は、よそのサイトとの行き来で、確かめごと落ちる）。
-      await page.context().route('https://discord.com/**', (route) => route.abort());
       await menu(page).click();
-      const leaving = page.waitForRequest('https://discord.com/**');
-      await sheet(page).getByRole('button', { name: 'ログイン' }).click();
-      same('ログインは、サーバーの言った所へ出かける', (await leaving).url(), 'https://discord.com/oauth2/authorize?x=1');
+      same('ログインは、サーバーの言った所へ出かける', (await depart(page, sheet(page).getByRole('button', { name: 'ログイン' }))).url(), 'https://discord.com/oauth2/authorize?x=1');
       page.api.session = SOMEONE;
       await page.goto(`${FRAME}/?login=signed-in`);
       same('ログインして戻ると、開いていた画面', await until(() => at(page), recordAt(9)), recordAt(9));
@@ -603,7 +613,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       const halted = ['メンテナンス中です - EliteRunDB', 'メンテナンス中です'];
       const page = await open(browser, record(1), { api: { health: healthy({ site: true }) } });
       same('止めているあいだは、どの画面も、差し替わる', await until(async () => (await at(page)).slice(1), halted), halted);
-      same('そのとき、ヘッダーもメニューも無い', await page.locator('header').count(), 0);
+      same('そのとき、ヘッダーもメニューも、使えない', await page.getByRole('banner').count(), 0);
       await page.goto(`${FRAME}/terms`);
       const terms = ['/terms', '利用規約 - EliteRunDB', null];
       same('規約は、いつでも読める', await until(() => at(page), terms), terms);
@@ -841,6 +851,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
   }
   Object.assign(checks, sheetChecks({ FRAME, open, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
   Object.assign(checks, moveChecks({ FRAME, open, same, until, still, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }));
-  Object.assign(checks, firstChecks({ FRAME, open, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
+  Object.assign(checks, firstChecks({ FRAME, open, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
+  Object.assign(checks, stopChecks({ FRAME, open, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
   return { open, checks, shoot };
 }

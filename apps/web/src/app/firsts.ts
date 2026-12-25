@@ -3,7 +3,7 @@
 // - 済んだことの覚えは、端末の保存の印（DK-0063）。ここは Dexie を読まない：届いた印を heard で受け、書く口を connect で受ける（つなぐのは device-side.ts）。
 // - 分からないあいだ（保存を読む前・読めない・ログインと、止めている物を聞いている途中）は、何も出さない。出してすぐ消える印を、見せないため。
 import type { FirstTimes, OnceMark, PageKey } from '@eliterundb/domain';
-import { type SiteStatus, type Status, stopped } from './status.ts';
+import { type PageFeatures, type SiteStatus, type Status, stopped } from './status.ts';
 
 /** 入口：その画面の名前か、ログイン。 */
 export type FirstKey = PageKey | 'login';
@@ -30,6 +30,7 @@ type Shown = {
 export class Firsts {
   readonly #table: FirstTable;
   readonly #status: Pick<SiteStatus, 'shown' | 'subscribe'>;
+  readonly #features: PageFeatures;
   readonly #heard = new Set<() => void>();
   /** 端末にある印。null：まだ分からない。 */
   #marks: readonly OnceMark[] | null = null;
@@ -41,9 +42,11 @@ export class Firsts {
   #here: { readonly page: PageKey; counted: boolean } | null = null;
   #shown: Shown = { fresh: new Set(), note: null };
 
-  constructor(table: FirstTable, status: Pick<SiteStatus, 'shown' | 'subscribe'>) {
+  /** features：まるごと、1つの機能のものである画面。止めているあいだは、使えないとみる（表の行に、書かなくてよい）。 */
+  constructor(table: FirstTable, status: Pick<SiteStatus, 'shown' | 'subscribe'>, features: PageFeatures = {}) {
     this.#table = table;
     this.#status = status;
+    this.#features = features;
     status.subscribe(this.#look);
   }
 
@@ -88,6 +91,8 @@ export class Firsts {
     const status = this.#status.shown();
     if (row === undefined || status.storage !== null || status.stops === 'asking') return false;
     if (key === 'login' ? status.halted === 'all' : stopped(status.halted, key)) return false; // ログインの道は、`site` では止まらない（DK-0065）
+    const mine = key === 'login' ? undefined : this.#features[key];
+    if (mine && status.features.includes(mine.feature)) return false;
     return row.usable === undefined || (status.stops === 'known' && row.usable(status));
   }
   #opened(mark: OnceMark) {

@@ -1,0 +1,17 @@
+/* 画面の全部を覆う1枚。出るのも消えるのも、すぐ（下の画面を、透かして見せない）。 */
+@layer components {
+  .cover {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-index-overlay);
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background-color: var(--color-paper);
+  }
+  /* 焦点は、開いたときに、この面に置く。どこにあるかは、全部が替わったことで分かる。 */
+  .cover:focus-visible {
+    outline: none;
+  }
+}

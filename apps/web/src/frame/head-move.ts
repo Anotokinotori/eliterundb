@@ -1,5 +1,6 @@
 // ヘッダーの出入り（UI-DEC-0076。DK-0142）：下へ送ると隠れ、上へ戻すと出る。少しの動きでは、替えない。
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { contentY, leadHeight } from '../navigation/lead.ts';
 
 /** y：いまの位置。turn：最後に向きが変わった所。out：上に留まって、出ているか。 */
 export type HeadMove = { y: number; turn: number; out: boolean };
@@ -37,20 +38,20 @@ export function useHeadMove(head: RefObject<HTMLElement | null>, { shown, scroll
   useEffect(() => {
     if (!shown || !scrolls) return;
     const start = () => {
-      move.current = { y: window.scrollY, turn: window.scrollY, out: false };
+      move.current = { y: contentY(), turn: contentY(), out: false };
       setOut(false);
     };
     start();
     // 戻ったときは、もとの所まで送ってから（spots.ts）、数え始める。
     const first = requestAnimationFrame(start);
     const scrolled = () => {
-      move.current = moveHead(move.current, window.scrollY, document.documentElement.scrollHeight - window.innerHeight);
+      move.current = moveHead(move.current, contentY(), document.documentElement.scrollHeight - window.innerHeight - leadHeight());
       setOut(move.current.out);
     };
     // 隠れているヘッダーに、キーで焦点が来たら、すぐ出す。
     const focused = () => {
-      if (window.scrollY <= 0 || !head.current?.contains(document.activeElement)) return;
-      move.current = { y: window.scrollY, turn: window.scrollY, out: true };
+      if (contentY() <= 0 || !head.current?.contains(document.activeElement)) return;
+      move.current = { y: contentY(), turn: contentY(), out: true };
       setOut(true);
     };
     const bar = head.current;

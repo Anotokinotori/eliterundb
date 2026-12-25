@@ -1,7 +1,9 @@
 import { addressOf } from '@eliterundb/domain';
 import { useState } from 'react';
 import { useDevice } from '../../src/app/device.tsx';
+import { useNews } from '../../src/app/context.tsx';
 import { liftDock } from '../../src/frame/dock.tsx';
+import { Resting } from '../../src/frame/resting.tsx';
 import { useCame, useHere, useName } from '../../src/navigation/here.ts';
 import { Link, useGo } from '../../src/navigation/link.tsx';
 import type { Records } from '../../src/store/records.ts';
@@ -10,7 +12,7 @@ import { TextField } from '../../src/ui/field.tsx';
 
 /** 確かめが、ページを開く前に置く、仕掛け。 */
 declare global {
-  var look: { slow?: number; broken?: boolean; ai?: 'on' | 'off'; firsts?: boolean; app?: boolean } | undefined;
+  var look: { slow?: number; broken?: boolean; ai?: 'on' | 'off'; firsts?: boolean; app?: boolean; whole?: boolean; news?: boolean; admin?: boolean } | undefined;
   /** 確かめが、端末の保存に書く口。 */
   var records: Records | undefined;
 }
@@ -84,6 +86,30 @@ export function Bottom() {
           <Button tone="main">計測を始める</Button>
         </div>
       ))}
+    </>
+  );
+}
+
+/** 一部だけが休んでいる画面。 */
+export function Rests() {
+  return (
+    <div style={{ overflowY: 'auto' }}>
+      <h1>一部が休んでいる</h1>
+      <Resting what="公開記録の一覧" why="resting" />
+      <Resting what="記録の申請" why="stopped" />
+      <Resting what="みんなの使う編成" why="busy" />
+      <p>ほかの中身</p>
+    </div>
+  );
+}
+
+/** 本人への知らせを見せる画面。 */
+export function Told() {
+  const { read } = useNews();
+  return (
+    <>
+      <h1>申請の状況</h1>
+      <Button onClick={() => read([{ at: 200 }, { at: 100 }])}>知らせを見た</Button>
     </>
   );
 }

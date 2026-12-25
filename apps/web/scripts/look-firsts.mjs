@@ -1,7 +1,7 @@
 // 初回発見の印と吹き出し（DK-0164）・使おうとした瞬間の案内（DK-0165）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本の表は sample/frame/told.ts（look.firsts を渡したときだけ、効く）。案内を出す画面は sample/frame/gates.tsx（/account）。
 
-export function firstChecks({ FRAME, open, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }) {
+export function firstChecks({ FRAME, open, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }) {
   const NEW = '（まだ開いていません）';
   const HAS = '（まだ開いていない入口があります）';
   const IN = { session: SOMEONE };
@@ -63,10 +63,7 @@ export function firstChecks({ FRAME, open, same, until, still, link, menu, sheet
       same('メニューの中では、ログインのボタンだけ', await until(() => marked(page, '[role=dialog]'), ['ログイン']), ['ログイン']);
 
       // ログインに出かけただけでは、済んだことにしない。
-      await page.context().route('https://discord.com/**', (route) => route.abort());
-      const away = page.waitForRequest('https://discord.com/**');
-      await sheet(page).getByRole('button', { name: /^ログイン/ }).click();
-      await away;
+      await depart(page, sheet(page).getByRole('button', { name: /^ログイン/ }));
       await page.goto(`${FRAME}/?login=cancelled`);
       await page.getByText('ログインをやめました。').waitFor();
       same('出かけて、やめて戻っても、残っている', await until(() => marked(page), ['総合メニュー']), ['総合メニュー']);
@@ -163,7 +160,8 @@ export function firstChecks({ FRAME, open, same, until, still, link, menu, sheet
       ]) {
         const slow = await open(browser, path, { look, api: { session: given, health: healthy(halt) }, before: late('**/api/health') });
         await slow.waitForTimeout(1700);
-        same(`${what}を止めていることが遅れて分かっても、出てすぐ消える物が無い`, [(await counts(slow)).every((n, i, all) => i === 0 || n > all[i - 1]), await note(slow).count(), (await marked(slow)).includes('総合メニュー')], [true, 0, path === '/submit']);
+        const settled = await until(async () => (await marked(slow)).includes('総合メニュー'), path === '/submit'); // PC が重いと、付くのが、もっと遅れる
+        same(`${what}を止めていることが遅れて分かっても、出てすぐ消える物が無い`, [(await counts(slow)).every((n, i, all) => i === 0 || n > all[i - 1]), await note(slow).count(), settled], [true, 0, path === '/submit']);
         slow.api.health = healthy();
         await slow.reload();
         same(`${what}：使えるようになってから、はじめて出る`, says_ === null ? await until(() => marked(slow), ['総合メニュー']) : await until(() => says(slow), says_), says_ ?? ['総合メニュー']);
@@ -433,16 +431,13 @@ export function firstChecks({ FRAME, open, same, until, still, link, menu, sheet
 
     async '枠・案内：ログインに出かけて、戻る'(browser) {
       const page = await open(browser, '/', { height: 700 });
-      await page.context().route('https://discord.com/**', (route) => route.abort());
       await page.locator('[data-rows]').waitFor();
       await page.goto(`${FRAME}/account`);
       await button(page, '同期する').waitFor();
       await scrollTo(page, 650);
       await button(page, '同期する').click();
       await inside(dialog(page, LOGIN));
-      const away = page.waitForRequest('https://discord.com/**');
-      await dialog(page, LOGIN).getByRole('button', { name: 'ログイン' }).click();
-      await away;
+      await depart(page, dialog(page, LOGIN).getByRole('button', { name: 'ログイン' }));
       for (const [result, answer] of [['signed-in', SOMEONE]]) {
         page.api.session = answer;
         await page.goto(`${FRAME}/?login=${result}`);
@@ -519,19 +514,36 @@ export function firstChecks({ FRAME, open, same, until, still, link, menu, sheet
       quits.api['login/discord'] = go;
       const inMenu = sheet(quits).getByRole('button', { name: 'ログイン' });
       for (const [when, wait] of Object.entries({ 消えていく途中に: async () => {}, 閉じ終わってから: () => none(quits) })) {
-        await menu(quits).click();
-        await inMenu.click();
-        await asked();
-        await quits.keyboard.press('Escape');
-        await wait();
-        await replied();
-        same(`答えを待つあいだに総合メニューを閉じ、${when}答えが来た：出かけず、何も言わない`, [gone, await said(), await focusedName(quits)], [0, 0, '総合メニュー']);
+        const going = when === '消えていく途中に';
+        let left = -1;
+        // 消えるまでを長くして、答えを、その途中に届ける。PC が重いと、借りた部品が、動きを待たずに外すことがあるので、途中に届いた回が出るまで、くり返す。
+        for (let tries = 0; tries < 4 && left !== Number(going); tries++) {
+          await menu(quits).click();
+          await inMenu.click();
+          await asked();
+          if (going) await quits.evaluate(() => document.documentElement.style.setProperty('--transition-duration-exit', '20s'));
+          await quits.keyboard.press('Escape');
+          await wait();
+          const came = quits.waitForResponse('**/api/login/discord');
+          waits.shift()();
+          await came;
+          left = await sheet(quits).count();
+          await quits.waitForTimeout(400);
+          await quits.evaluate(() => {
+            document.documentElement.style.removeProperty('--transition-duration-exit');
+            for (const moving of document.getAnimations()) if (moving.effect?.getComputedTiming().endTime !== Infinity) moving.finish();
+          });
+          await none(quits);
+        }
+        same(`総合メニューを閉じ、${when}答えが来た：そのとき、メニューは、まだ見えているか`, left, Number(going));
+        same(`答えを待つあいだに総合メニューを閉じ、${when}答えが来た：出かけず、何も言わない`, [gone, await said(), await until(() => focusedName(quits), '総合メニュー')], [0, 0, '総合メニュー']);
       }
       // やめたあとで、また押す。案内の部品は、閉じても外れないので、待ちの形も、前の回と混ざりうる。
       const inGate = dialog(quits, LOGIN).getByRole('button', { name: 'ログイン' });
       for (const count of [1, 2]) {
         await button(quits, '同期する').click();
         await inside(dialog(quits, LOGIN));
+        same(`${count}回め：開いた直後から、押せる`, await inGate.getAttribute('aria-disabled'), null);
         await inGate.click();
         await asked(count);
         if (count === 1) { await quits.keyboard.press('Escape'); await none(quits); }
@@ -622,6 +634,78 @@ export function firstChecks({ FRAME, open, same, until, still, link, menu, sheet
         same(`入れ物の中：${how}で、案内だけが閉じる`, [await dialog(over, '人 1 の詳細').count(), await until(() => focusedName(over), '入れ物の中の同期')], [1, '入れ物の中の同期']);
       }
       await over.context().close();
+    },
+
+    async '枠・案内：総合メニューの上で、下の側が替わる'(browser) {
+      const STOPPED = 'ログインはメンテナンス中です';
+      const stop = { api: { 'login/discord': json(503, { error: 'feature-stopped' }) } };
+      /** 総合メニューの「ログイン」から、止めている知らせを、メニューの上に出す。 */
+      const told = async (page) => {
+        await menu(page).click();
+        await sheet(page).getByRole('button', { name: 'ログイン' }).click();
+        await inside(dialog(page, STOPPED));
+        await page.waitForTimeout(300);
+      };
+      const wiped = await open(browser, '/account', stop);
+      await wiped.waitForFunction(async () => (await indexedDB.databases()).length > 0);
+      await told(wiped);
+      const other = await wiped.context().newPage();
+      await other.goto(`${FRAME}/bag`);
+      await other.evaluate(async () => { for (const { name } of await indexedDB.databases()) await new Promise((r) => { const it = indexedDB.deleteDatabase(name); it.onsuccess = it.onerror = it.onblocked = r; }); });
+      await until(() => wiped.locator('main h1').textContent(), 'この端末のデータを消しました');
+      await none(wiped);
+      await wiped.waitForTimeout(400); // 消え終わったあとに、焦点を戻すことがある
+      same('知らせを出したまま、ほかのタブで端末のデータを消す：どちらも閉じて、焦点は、中身の面', [await wiped.getByRole('dialog').count(), await mainFocused(wiped)], [0, true]);
+      await wiped.context().close();
+
+      const came = await open(browser, '/account', stop);
+      await told(came);
+      await session(came, SOMEONE);
+      await came.getByText('アカウント・設定').waitFor(); // 知らせの下なので、役割では探せない
+      await came.keyboard.press('Escape');
+      await dialog(came, STOPPED).waitFor({ state: 'detached' });
+      await came.waitForTimeout(400);
+      same('知らせを出したまま、ほかのタブで入る：閉じると、焦点は、メニューの中', await sheet(came).evaluate((el) => el.contains(document.activeElement)), true);
+      await came.keyboard.press('Escape');
+      await none(came);
+      same('もう1度 Esc で、メニューが閉じる', await until(() => focusedName(came), '総合メニュー'), '総合メニュー');
+      await came.context().close();
+
+      // 答えを待つあいだに、ほかのことをした。
+      const waits = [];
+      let gone = 0;
+      const held = async (path) => {
+        const page = await open(browser, path);
+        page.on('request', (request) => { if (request.url().startsWith('https://discord.com/')) gone++; });
+        await page.context().route('https://discord.com/**', (route) => route.abort());
+        await page.route('**/api/login/discord', async (route) => { await new Promise((go) => { waits.push(go); }); await route.fallback(); });
+        return page;
+      };
+      const press = async (page) => {
+        await menu(page).click();
+        await sheet(page).getByRole('button', { name: 'ログイン' }).click();
+        await until(() => waits.length, 1);
+      };
+      const replied = async (page) => { waits.shift()(); await page.waitForTimeout(400); };
+      const ASK = '入力の途中です';
+      const draft = await held('/account');
+      await draft.getByLabel('メモ').fill('あ');
+      await press(draft);
+      await sheet(draft).getByRole('link', { name: 'ルート', exact: true }).click();
+      await inside(dialog(draft, ASK));
+      await replied(draft);
+      same('待つあいだに行き先を押し、消してよいかを尋ねている：尋ねる窓は、そのまま', [await dialog(draft, ASK).count(), gone], [1, 0]);
+      await dialog(draft, ASK).getByRole('button', { name: '消して移る' }).click();
+      same('「消して移る」は、押した行き先へ', [await until(() => draft.evaluate(() => location.pathname), '/routes'), gone], ['/routes', 0]);
+      await draft.context().close();
+
+      const already = await held('/account');
+      await press(already);
+      await session(already, SOMEONE);
+      await sheet(already).getByRole('link', { name: 'アカウント・設定' }).waitFor();
+      await replied(already);
+      same('待つあいだに、ほかのタブで入った：出かけない', [gone, await sheet(already).count(), await already.evaluate(() => location.pathname)], [0, 1, '/account']);
+      await already.context().close();
     },
 
     async '枠・案内：PCのアプリが要る'(browser) {

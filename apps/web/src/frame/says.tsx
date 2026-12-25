@@ -1,4 +1,4 @@
-// 画面の中身のかわりに、枠が出す物（DK-0140）：待っている・見つからない・届かない・描けない・止めている・端末のデータを消した。
+// 画面の中身のかわりに、枠が出す物（DK-0140）：待っている・見つからない・届かない・描けない・端末のデータを消した。
 import { addressOf, PAGES } from '@eliterundb/domain';
 import { Component, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import { SheetLevel, useHere } from '../navigation/here.ts';
@@ -94,14 +94,7 @@ export function SheetGone() {
   return quiet ? null : <Says title={own ? 'この端末には、ありません' : '見つかりません'} />;
 }
 
-/** サイトの全部を止めている（MOD-DEC-0014）。戻る時刻は、約束しない。 */
-export function Halted() {
-  return (
-    <Says title={HALTED}>
-      <p>しばらくお待ちください。この端末に保存したデータは、そのまま残っています。</p>
-    </Says>
-  );
-}
+/** サイトの全部を止めているあいだの、題（中身は halted.tsx）。 */
 export const HALTED = 'メンテナンス中です';
 
 /** この端末のデータを、消したあと（DK-0061）。読み込み直すまで、このタブでは、何も保存できない。 */

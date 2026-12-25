@@ -1,6 +1,6 @@
 import { addressOf, type PageKey, PAGES } from '@eliterundb/domain';
 import type { RefObject } from 'react';
-import { useFirsts } from '../app/context.tsx';
+import { useFirsts, useNews } from '../app/context.tsx';
 import { Link } from '../navigation/link.tsx';
 import { cx } from '../ui/cx.ts';
 import { FirstMark } from '../ui/first-mark.tsx';
@@ -41,11 +41,12 @@ type HeaderProps = {
 /** サイトのヘッダー（UI-DEC-0075@r2・0076）。 */
 export function Header({ head, out, trail, onMenu, menuOpen, menuFirst, menuButton }: HeaderProps) {
   const { fresh } = useFirsts();
+  const news = useNews();
   const named = (page: PageKey, label: string) => `${label}${fresh.has(page) ? WORDS.unopened : ''}`;
   return (
     <header ref={head} className={cx('on-ink', styles.head, out && styles.out)}>
       <div className={styles.bar}>
-        <IconButton ref={menuButton} label="総合メニュー" first={menuFirst ? MENU_FIRST : ''} icon={MenuIcon} onClick={onMenu} aria-haspopup="dialog" aria-expanded={menuOpen} className={styles.menu} />
+        <IconButton ref={menuButton} label="総合メニュー" first={menuFirst ? MENU_FIRST : ''} news={news.fresh} icon={MenuIcon} onClick={onMenu} aria-haspopup="dialog" aria-expanded={menuOpen} className={styles.menu} />
         <Link to={addressOf('home')} className={styles.name} aria-label="EliteRunDB ホーム" aria-current={currentOf('home', trail.slice(-1))}>
           ELITERUNDB
         </Link>

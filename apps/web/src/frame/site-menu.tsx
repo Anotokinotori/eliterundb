@@ -1,12 +1,14 @@
 import { addressOf, type PageKey, PAGES } from '@eliterundb/domain';
 import { type ReactNode, useState } from 'react';
-import { useFirsts, useSession, useSignIn } from '../app/context.tsx';
+import { useFirsts, useMade, useNews, useSession, useSignIn } from '../app/context.tsx';
 import type { FirstKey } from '../app/firsts.ts';
 import { Link } from '../navigation/link.tsx';
 import { Button } from '../ui/button.tsx';
-import { AppIcon, GuideIcon, HuntIcon, RecordsIcon, SettingsIcon, SignOutIcon, TsurumiIcon } from '../ui/icons.tsx';
+import { AdminIcon, AppIcon, GuideIcon, HuntIcon, RecordsIcon, SettingsIcon, SignOutIcon, TsurumiIcon } from '../ui/icons.tsx';
+import { NewsMark } from '../ui/news-mark.tsx';
 import { notify } from '../ui/notice-list.ts';
 import { SidePanel, type SidePanelProps } from '../ui/side-panel.tsx';
+import { WORDS } from '../ui/words.ts';
 import { EntryIcon } from './entry-icon.tsx';
 import { First } from './first.tsx';
 import { RIGHTS } from './foot.tsx';
@@ -51,6 +53,7 @@ type SiteMenuProps = { open: boolean; onClose: () => void; trail: readonly PageK
 /** 総合メニュー。行き先を押すと、すぐ閉じる。 */
 export function SiteMenu({ open, onClose, trail, focusAfter }: SiteMenuProps) {
   const { session, signOut } = useSession();
+  const made = useMade();
   const [leaving, setLeaving] = useState(false);
   const out = async () => {
     setLeaving(true);
@@ -86,6 +89,12 @@ export function SiteMenu({ open, onClose, trail, focusAfter }: SiteMenuProps) {
           {PAGES.app.title}
           <First of="app" className={styles.beside} />
         </Link>
+        {session.state === 'in' && session.admin && made('adminQueue') ? (
+          <Link to={hrefOf('adminQueue')} went={onClose} className={styles.row}>
+            <AdminIcon />
+            管理者の画面
+          </Link>
+        ) : null}
         {session.state === 'in' ? (
           <Button tone="ghost" pending={leaving} onClick={() => void out()} className={styles.row}>
             <SignOutIcon />
@@ -97,19 +106,42 @@ export function SiteMenu({ open, onClose, trail, focusAfter }: SiteMenuProps) {
   );
 }
 
-/** だれでログインしているか。名前は、ログインの答えに、まだ無い（アカウントの作業が足す）。 */
+/** だれでログインしているかと、本人への知らせ。名前を決めていない人には、入口の名前だけを出す。 */
 function Account({ open, onClose, trail }: Pick<SiteMenuProps, 'open' | 'onClose' | 'trail'>) {
   const { session, askSession } = useSession();
-  const { start, leaving } = useSignIn(open);
+  const news = useNews();
+  const { start, leaving } = useSignIn(open && session.state === 'out'); // 待つあいだに、ほかのタブで入ったら、出かけない
   const [asking, setAsking] = useState(false);
   return (
     <div className={styles.account}>
       {session.state === 'in' ? (
-        <Link to={hrefOf('account')} went={onClose} className={styles.mine} aria-current={currentOf('account', trail)}>
-          <SettingsIcon />
-          アカウント・設定
-          <First of="account" className={styles.beside} />
-        </Link>
+        <>
+          <Link to={hrefOf('account')} went={onClose} className={styles.mine} aria-current={currentOf('account', trail)}>
+            <SettingsIcon />
+            {session.name === null ? (
+              'アカウント・設定'
+            ) : (
+              <span className={styles.who}>
+                <span>{session.name.ja}</span> <small>アカウント・設定</small>
+              </span>
+            )}
+            <First of="account" className={styles.beside} />
+          </Link>
+          {news.entry === null ? null : (
+            <Link to={news.entry.to} went={onClose} className={styles.news}>
+              {news.entry.label}
+              {news.fresh ? (
+                <>
+                  <span className="sr-only">{WORDS.news}</span>
+                  <span aria-hidden="true" className={styles.arrived}>
+                    新しい知らせ
+                    <NewsMark className={styles.dot} />
+                  </span>
+                </>
+              ) : null}
+            </Link>
+          )}
+        </>
       ) : session.state === 'out' ? (
         // メニューは閉じない：止めている知らせ・書きかけを尋ねる窓が、この上に出て、閉じると、このボタンに戻る。
         <Button tone="quiet" pending={leaving} onClick={() => void start()}>

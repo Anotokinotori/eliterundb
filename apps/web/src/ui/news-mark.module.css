@@ -1,0 +1,13 @@
+/* 本人への知らせの印：丸。まだ開いていない入口の印（ひし形。first-mark）と、形と大きさで分ける。 */
+@layer components {
+  /* 線だけで描く（色をまとめて替える設定でも残る）。 */
+  .mark {
+    position: absolute;
+    inset: 6px 6px auto auto;
+    width: 12px;
+    height: 12px;
+    border: 6px solid var(--mark, var(--focus));
+    border-radius: var(--radius-full);
+    pointer-events: none;
+  }
+}

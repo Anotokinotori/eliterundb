@@ -1,9 +1,9 @@
 import { describe, expect, test, vi } from 'vitest';
 import { type FirstTable, Firsts, loggedIn } from './firsts.ts';
-import type { Session, Status } from './status.ts';
+import type { PageFeatures, Session, Status } from './status.ts';
 
 const OUT: Session = { state: 'out' };
-const IN: Session = { state: 'in', id: 'a1', admitted: true, suspended: false, withdrawing: false };
+const IN: Session = { state: 'in', id: 'a1', admitted: true, suspended: false, withdrawing: false, name: null, admin: false };
 const TABLE: FirstTable = {
   login: { mark: 'open.login', usable: ({ features }) => !features.includes('login') },
   characters: { mark: 'open.characters', says: 'キャラの文' },
@@ -11,10 +11,10 @@ const TABLE: FirstTable = {
   account: { mark: 'open.account', says: 'アカウントの文', usable: loggedIn },
 };
 
-function setUp({ session = OUT, marks, linked = true, table = TABLE }: { session?: Session; marks?: string[]; linked?: boolean; table?: FirstTable } = {}) {
-  let status = { session, halted: null, features: [], stops: 'known', busy: false, storage: null } as unknown as Status;
+function setUp({ session = OUT, marks, linked = true, table = TABLE, features }: { session?: Session; marks?: string[]; linked?: boolean; table?: FirstTable; features?: PageFeatures } = {}) {
+  let status = { session, halted: null, features: [], stops: 'known', busy: null, storage: null } as unknown as Status;
   const heard = new Set<() => void>();
-  const firsts = new Firsts(table, { shown: () => status, subscribe: (one) => (heard.add(one), () => void heard.delete(one)) });
+  const firsts = new Firsts(table, { shown: () => status, subscribe: (one) => (heard.add(one), () => void heard.delete(one)) }, features);
   const keep = vi.fn(async (_mark: string) => {});
   const told = vi.fn();
   firsts.subscribe(told);
@@ -100,7 +100,7 @@ describe('印', () => {
     const before = firsts.shown();
     told.mockClear();
     firsts.heard({ marks: ['run.saved'] });
-    set({ busy: true });
+    set({ busy: { at: 0, back: 1, parts: ['sync'] } });
     expect(told).not.toHaveBeenCalled();
     expect(firsts.shown()).toBe(before);
   });
@@ -223,6 +223,17 @@ describe('初めて開いた画面', () => {
     await new Promise((done) => setTimeout(done)); // 受けていない誤りがあれば、ここで、試験が落ちる
     firsts.heard({ marks: ['open.login'] });
     expect([fresh(), wrote]).toEqual([['account', 'characters'], ['open.bag']]);
+  });
+
+  test('まるごと1つの機能のものである画面は、その機能を止めているあいだ、付かない。表の行には、書かなくてよい', () => {
+    const { fresh, set } = setUp({ marks: [], table: { bag: { mark: 'open.bag' }, submit: { mark: 'open.submit' } }, features: { submit: { feature: 'records', what: '記録の申請' } } });
+    expect(fresh()).toEqual([]);
+    set({ session: IN });
+    expect(fresh()).toEqual(['bag', 'submit']);
+    set({ features: ['records'] });
+    expect(fresh()).toEqual(['bag']);
+    set({ features: ['sync'] });
+    expect(fresh()).toEqual(['bag', 'submit']);
   });
 
   test('保存が使えなくなったら、吹き出しも消える', () => {

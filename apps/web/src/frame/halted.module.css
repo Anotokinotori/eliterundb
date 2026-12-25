@@ -1,0 +1,66 @@
+/* サイトの全部を止めているあいだの画面。枠が無いので、題を主役に、左にそろえて、縦の中央に置く。 */
+@layer components {
+  .halted {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+    justify-content: center;
+    width: min(100% - 56px, 640px); /* 規格外：枠の無い、この画面だけの列 */
+    min-height: 76dvh; /* 規格外：枠の無い画面の、縦の中央 */
+    margin-inline: auto;
+    padding-block: 48px;
+  }
+  .brand {
+    font-family: var(--font-figure);
+    font-size: var(--text-fig-s);
+    letter-spacing: 0.03em; /* 規格外：サイト名だけの字の間（ヘッダーと同じ） */
+    line-height: var(--leading-solid);
+  }
+  .title {
+    margin-top: 20px;
+    font-size: clamp(28px, 6vw, 44px); /* 規格外：この画面の、ただ1つの主役 */
+    font-weight: var(--font-weight-black);
+    line-height: var(--text-head--line-height);
+    word-break: auto-phrase;
+  }
+  .wait {
+    margin-top: 10px;
+    font-size: var(--text-title);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--text-title--line-height);
+  }
+  .kept {
+    margin-top: 14px;
+    color: var(--color-ink-soft);
+    word-break: auto-phrase;
+  }
+  .split {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
+    margin-top: 28px;
+    padding-top: 20px;
+    border-top: 1px solid var(--color-rule-strong);
+    word-break: auto-phrase;
+  }
+  .split dt {
+    color: var(--color-mute);
+    font-size: var(--text-note);
+    font-weight: var(--font-weight-bold);
+  }
+  .split dd {
+    margin-top: 4px;
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+  }
+  .admin {
+    align-self: flex-start;
+    margin-top: 24px;
+    padding-block: 12px;
+    border-radius: var(--radius-in);
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+}

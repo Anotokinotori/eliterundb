@@ -3,8 +3,10 @@
 // 位置は、動くたびに覚える。離れるときに読むと、中身が替わって短くなったあとの、詰まった値になる。
 // タブの覚えに書くのは、止まったとき・移ったとき・見えなくなったとき（離れるときだけだと、ブラウザやタブの捨てられ方で、残らない）。
 import { tabMemory, withoutHash } from './fresh.ts';
+import { contentY, scrollOf } from './lead.ts';
 
 type Spot = {
+  /** 帯の分を除いた位置（lead.ts）。 */
   y: number;
   /** 中を流せる所（`data-pane` に名前を書いた物）の、位置。 */
   panes: Record<string, [left: number, top: number]>;
@@ -43,7 +45,7 @@ export class Spots {
   readonly #scrolled = (event: Event) => {
     const spot = this.#spot();
     if (!spot || this.#stop) return; // 追っている途中の、詰まった位置は、覚えない
-    if (event.target === document) spot.y = window.scrollY;
+    if (event.target === document) spot.y = contentY();
     else if (event.target instanceof HTMLElement && event.target.dataset['pane']) spot.panes[event.target.dataset['pane']] = [event.target.scrollLeft, event.target.scrollTop];
     clearTimeout(this.#resting);
     this.#resting = setTimeout(this.#keep, RESTS);
@@ -115,8 +117,9 @@ export class Spots {
     let looking = focus && spot.pressed !== undefined;
     const waitingAt = document.activeElement;
     const step = () => {
-      window.scrollTo(0, spot.y);
-      let there = Math.abs(window.scrollY - spot.y) < 1;
+      const to = scrollOf(spot.y);
+      window.scrollTo(0, to);
+      let there = Math.abs(window.scrollY - to) < 1;
       for (const [name, [left, top]] of Object.entries(spot.panes)) {
         if (touched.has(name)) continue;
         const pane = document.querySelector(`[data-pane="${CSS.escape(name)}"]`);

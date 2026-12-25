@@ -11,6 +11,17 @@ export function rest() {
   (boxes.at(-1) ?? document.querySelector('main'))?.focus({ preventScroll: true });
 }
 
+/** 閉じていく入れ物が消え終わってから、焦点がどこにも無ければ、at（無ければ、rest と同じ所）に置く。消えるまでは、後ろの物が、焦点を受けないことがある。 */
+export function restSoon(at: () => HTMLElement | null = () => null, tries = 120) {
+  requestAnimationFrame(() => {
+    if (tries > 0 && document.querySelector('[role="dialog"][data-closed]')) restSoon(at, tries - 1);
+    else if (nowhere()) {
+      at()?.focus({ preventScroll: true });
+      if (nowhere()) rest();
+    }
+  });
+}
+
 type Question = {
   /** 下から何枚目から上の中身が、消えるか（0 は、画面から）。 */
   level: number;

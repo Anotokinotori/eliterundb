@@ -22,6 +22,46 @@
     border-radius: var(--radius-part);
     font-size: var(--text-lead);
   }
+  .who {
+    display: grid;
+    min-width: 0;
+    line-height: var(--leading-tight);
+  }
+  .who > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .who > small {
+    color: var(--color-on-ink-mute);
+    font-size: var(--text-note);
+  }
+  /* 本人への知らせの行。印には、何の印かを、字で添える。 */
+  .news {
+    position: relative;
+    display: flex;
+    flex: 1 0 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: var(--spacing-control);
+    margin: -10px -10px 0;
+    padding-inline: 10px;
+    border-radius: var(--radius-part);
+    color: var(--color-on-ink-soft);
+    font-size: var(--text-ui);
+  }
+  .arrived {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    color: var(--color-on-ink);
+    font-size: var(--text-note);
+  }
+  .dot {
+    position: static;
+  }
 
   .tiles {
     display: grid;
@@ -111,7 +151,7 @@
     .tile:hover {
       background-color: color-mix(in srgb, var(--color-on-ink) 20%, transparent);
     }
-    :is(.item, .row, .mine):hover {
+    :is(.item, .row, .mine, .news):hover {
       background-color: color-mix(in srgb, var(--color-on-ink) 10%, transparent);
       color: var(--color-on-ink);
     }

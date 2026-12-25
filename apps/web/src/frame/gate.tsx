@@ -3,7 +3,7 @@ import { addressOf } from '@eliterundb/domain';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useMade, useSession, useSignIn, useStatus } from '../app/context.tsx';
 import { gate } from '../app/gate.ts';
-import { leaving as question } from '../navigation/leaving.ts';
+import { leaving as question, restSoon } from '../navigation/leaving.ts';
 import { Link } from '../navigation/link.tsx';
 import { Button, buttonClass } from '../ui/button.tsx';
 import { useTouchOnly } from '../ui/media.ts';
@@ -23,7 +23,7 @@ export function GateWindow() {
   // 案内を出しているあいだに、ログインが済んだ（ほかのタブで）。
   const inside = session.state === 'in';
   useEffect(() => {
-    if (inside && gate.shown()?.why === 'login') gate.close();
+    if (inside && gate.shown()?.why === 'login') gate.drop();
   }, [inside]);
 
   /** 案内から、画面を移った。 */
@@ -83,7 +83,7 @@ export function GateWindow() {
         <>
           {later}
           {/* 先に閉じる：書きかけがあれば、消してよいかを尋ねる窓が、このあとに出る。 */}
-          <Link to={addressOf('app')} onClick={gate.close} went={() => (went.current = true)} className={buttonClass()}>
+          <Link to={addressOf('app')} onClick={gate.drop} went={() => (went.current = true)} className={buttonClass()}>
             入れ方を見る
           </Link>
         </>
@@ -102,7 +102,11 @@ export function GateWindow() {
         // 閉じる動きが終わってから呼ばれることがある（Firefox で起きた）。着いた画面・書きかけを尋ねる窓に置いた焦点を、奪わない。
         const placed = went.current || question.shown() !== null;
         went.current = false;
-        return placed ? false : gate.from();
+        if (placed) return false;
+        const from = gate.from();
+        if (from) return from;
+        restSoon(); // 借りた部品に任せると、下に残っている入れ物の、後ろの物を選ぶことがある
+        return false;
       }}
     >
       {body}

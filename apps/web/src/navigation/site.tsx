@@ -466,6 +466,8 @@ export class Site {
     };
     return Object.assign(draft, { drop });
   }
+  /** 書きかけがあるか。 */
+  readonly writing = () => this.#unsaved(0);
   /** 下から level 枚目から上に、書きかけがあるか（0 は、画面から）。 */
   #unsaved(level: number) {
     return [...this.#drafts].some((draft) => !draft.given && !draft.saved && draft.level >= level);

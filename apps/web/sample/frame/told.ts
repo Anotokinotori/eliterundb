@@ -1,4 +1,5 @@
 import { type FirstTable, loggedIn } from '../../src/app/firsts.ts';
+import type { PageFeatures } from '../../src/app/status.ts';
 
 /** 見本の画面の、初回発見の印。本物の表は src/screens/firsts.ts。 */
 export const TOLD: FirstTable = {
@@ -17,3 +18,6 @@ export const TOLD: FirstTable = {
   aiSetup: { mark: 'look.ai-setup' },
   app: { mark: 'look.app' },
 };
+
+/** 見本の、まるごと1つの機能のものである画面。本物の表は src/screens/features.ts。 */
+export const WHOLE: PageFeatures = { submit: { feature: 'records', what: '記録の申請' }, record: { feature: 'records', what: '記録の詳細' } };
