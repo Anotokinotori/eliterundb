@@ -10,7 +10,7 @@ disallowedTools: Agent
 
 ## 始めるとき
 
-- 渡された Issue を読む（`gh issue view <番号>`）。効く決定は番号だけなので、本文は `Knowledge/` で読む。番号は、`node tools/traceability/check.mjs --issue <単位>` で出し直して、今の版のものを使う（DK-0023）。
+- 渡された Issue を読む（`gh issue view <番号>`。クラウドでは、代わりに `node Knowledge/Dev_knowledge/tools/github.mjs issue <番号> <本文を書き出す先>`）。効く決定は番号だけなので、本文は `Knowledge/` で読む。番号は、`node tools/traceability/check.mjs --issue <単位>` で出し直して、今の版のものを使う（DK-0023）。
 - 親が挙げた決め事とファイルから読む。足りなければ、Issue の「関係する決め事」と `Knowledge/Dev_knowledge/register.md` から探す。
 - 目指すものは Knowledge にある。作り方と確かめ方は、自分で決める（DEV-DEC-0052）。
 

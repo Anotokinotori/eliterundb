@@ -430,9 +430,9 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
       page.api.health = healthy({ site: true });
       page.api.session = { status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'site-halted' }) };
       await page.evaluate(() => { const at = Date.now(); Date.now = () => at + 120_000; document.dispatchEvent(new Event('visibilitychange')); });
-      await is(page, '開いたまま、サイトを止める：入れ物も外れ、住所は替えない', [on('/ai', person(1)), 'メンテナンス中です', []]);
-      await gone(page);
-      same('そのとき、焦点は、中身の面', await until(() => mainFocused(page), true));
+      const under = [on('/ai', person(1)), 'メンテナンス中です', ['人 1 の詳細', undefined]];
+      await is(page, '開いたまま、サイトを止める：入れ物の上を覆い、題は、止めていることだけ。住所は替えない', under);
+      same('そのとき、焦点は、覆っている面', await until(() => page.evaluate(() => document.activeElement.matches('[data-cover]')), true), true);
       page.api.health = healthy();
       await page.reload();
       await is(page, '戻ったら、また開いた形', shown([person(1)], ['人 1 の詳細']));
@@ -482,30 +482,32 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
 
       // 指す物が無い。
       const none = await open(browser, on('/ai', 'hunted.000000000000'));
+      /** 届き終わってから、次を開く。途中で離れると、WebKit は、前の画面の束を取りやめて、それを誤りとして残す。 */
+      const go = async (path) => { await none.waitForLoadState('networkidle'); await none.goto(`${FRAME}${path}`); };
       await is(none, '公開のページの上で、自分の物が無ければ、黙って外す', shut());
       same('そのとき、何も言わない', await none.getByText('ありません').count(), 0);
-      await none.goto(`${FRAME}${on('/hunt/history', 'hunted.000000000000')}`);
+      await go(on('/hunt/history', 'hunted.000000000000'));
       await box(none, '狩りの詳細').getByText('この端末には、ありません').waitFor();
       same('自分のページの上なら、無いと言う', true);
-      await none.goto(`${FRAME}${on('/ai', 'gone.0123456789ab')}`);
+      await go(on('/ai', 'gone.0123456789ab'));
       await box(none, '公開の物').getByText('見つかりません').waitFor();
       await close(none, '公開の物').click();
       await is(none, '公開の物が無いときは、そう言って、閉じられる', shut());
       // 出せない所・知らない名前・形の違う値。
-      await none.goto(`${FRAME}/admin/queue?sheet=intro`);
+      await go('/admin/queue?sheet=intro');
       await is(none, '管理者の画面では、外して置き換える', ['/admin/queue', '管理者の確認待ち', []]);
-      await none.goto(`${FRAME}/about?sheet=intro`);
+      await go('/about?sheet=intro');
       await is(none, '枠の無い画面でも', ['/about', 'EliteRunDB の紹介', []]);
       const loads = loadsOf(none);
       for (const raw of ['nothing.1', 'person', 'intro,nothing', 'hunted.x']) {
-        await none.goto(`${FRAME}/ai?sheet=${raw}`);
+        await go(`/ai?sheet=${raw}`);
         await is(none, `読めない入れ物（${raw}）は、開かずに、住所に残す`, shut(`/ai?sheet=${raw}`));
       }
       await none.waitForTimeout(400);
       same('いまの版のままなら、読み込み直さない', loads(), 4);
       await link(none, '人 1').click();
       await is(none, '読めない物の上から開いたら、読めないほうは、残さない', shown([person(1)], ['人 1 の詳細']));
-      await none.goto(`${FRAME}${on('/ai', 'person.hito-10000002.later')}`);
+      await go(on('/ai', 'person.hito-10000002.later'));
       await is(none, '知らない面は、ふだんの面', shown([person(1)], ['人 1 の詳細']));
       quiet(none, '指す物が無い');
     },

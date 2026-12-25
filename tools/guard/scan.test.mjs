@@ -20,6 +20,7 @@ function env(extra = {}) {
   return {
     ...process.env,
     CI: '1', // この PC の利用者名は、試験では見ない
+    CLAUDE_CODE_REMOTE: '', // クラウドの作業の場所で走らせても、同じ結果にする
     GIT_CONFIG_GLOBAL: emptyConfig,
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_AUTHOR_NAME: 'dev',
@@ -251,6 +252,42 @@ test('公開しない言葉の一覧は、上のフォルダのものも読む�
   passes(empty);
   assert.match(empty.stderr, /知らせ：公開しない言葉の一覧（\.local\/guard\/private-terms\.txt）に、言葉が1つもありません/);
   assert.match(empty.stdout, /（渡された文。一覧の言葉 0 語）/);
+});
+
+test('クラウドの作業の場所では、公開しない言葉が1つも無ければ、送るのも、本文も、止める', () => {
+  const outer = mkdtempSync(join(tmpdir(), 'guard-cloud-'));
+  const r = repo(join(outer, 'work', 'copy'));
+  const url = r.remote();
+  const sha = r.commit({ 'a.md': 'made at quietharbor today' });
+  const push = (e) => r.run(['--pre-push', 'origin', url], `refs/heads/main ${sha} refs/heads/main ${ZERO}\n`, e);
+  const text = (e) => r.run(['--text', 'a.md'], undefined, e);
+  const cloud = { CI: '', CLAUDE_CODE_REMOTE: 'true' };
+  const stops = (one, why) => {
+    assert.equal(one.status, 2, one.stdout + one.stderr);
+    assert.match(one.stderr, why);
+  };
+  // 一覧が、どこにも無い。ほかの場所では、送るのは、知らせて続ける。コミットの前は、クラウドでも、知らせて続ける。
+  const none = /にもありません/;
+  stops(push(cloud), none);
+  stops(text(cloud), none);
+  passes(push({ CI: '' }));
+  passes(r.run(['--staged'], undefined, cloud));
+  // 一覧はあっても、言葉が1つも無い（環境の設定に、見本の行のまま貼った）。
+  mkdirSync(join(outer, '.local', 'guard'), { recursive: true });
+  const list = join(outer, '.local', 'guard', 'private-terms.txt');
+  writeFileSync(list, '# 注釈だけ\n');
+  stops(push(cloud), /言葉が1つもありません/);
+  stops(text(cloud), /言葉が1つもありません/);
+  passes(push({ CI: '' }));
+  // 言葉があれば、その言葉を見る。
+  writeFileSync(list, 'QuietHarbor\n');
+  fails(push(cloud), /手元だけの言葉/, 'quietharbor');
+  writeFileSync(list, 'OtherWord\n');
+  passes(push(cloud));
+  passes(text(cloud));
+  // CI では、いつも見ない。
+  writeFileSync(list, '# 注釈だけ\n');
+  passes(push({ CLAUDE_CODE_REMOTE: 'true' }));
 });
 
 test('画像などに埋め込まれた場所も見つける', () => {

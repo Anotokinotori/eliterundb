@@ -5,6 +5,7 @@ import { createApiClient } from '../api/client.ts';
 import { Failed, LastResort, Waiting } from '../frame/says.tsx';
 import { Frame } from '../frame/frame.tsx';
 import { pageFresh, tabMemory } from '../navigation/fresh.ts';
+import { leaving } from '../navigation/leaving.ts';
 import { resumed, type Screens, type SheetParts, Site, SiteView } from '../navigation/site.tsx';
 import { place } from '../screens/screens.ts';
 import { pressed } from '../ui/false-press.ts';
@@ -15,10 +16,24 @@ import { DeviceDoor, DeviceProvider, Inside } from './device.tsx';
 import { type FirstTable, Firsts } from './firsts.ts';
 import { gate, tellStopped } from './gate.ts';
 import { arriveFromLogin, LOGIN_TROUBLE, signIn } from './login.ts';
-import { SiteStatus } from './status.ts';
+import { deviceMemory } from './memory.ts';
+import { News, type NewsEntry } from './news.ts';
+import { type PageFeatures, SiteStatus } from './status.ts';
 
-/** 1回だけ呼ぶ（main.tsx）。sheets：重ねて開く入れ物の中身。table：初回発見の印の表。返すもの：描く物。 */
-export function openApp(screens: Screens, sheets: SheetParts, table: FirstTable): ReactNode {
+/** 画面のほうが決める表。 */
+export type Tables = {
+  /** 重ねて開く入れ物の中身。 */
+  sheets: SheetParts;
+  /** 初回発見の印。 */
+  firsts: FirstTable;
+  /** まるごと、1つの機能のものである画面。 */
+  features: PageFeatures;
+  /** 本人への知らせの中身を見せる所。無いあいだは、null（知らせを、聞きに行かない）。 */
+  news: NewsEntry | null;
+};
+
+/** 1回だけ呼ぶ（main.tsx）。返すもの：描く物。 */
+export function openApp(screens: Screens, { sheets, firsts: table, features, news: entry }: Tables): ReactNode {
   const memory = tabMemory();
   const arrived = arriveFromLogin(`${location.pathname}${location.search}${location.hash}`, memory);
   const { href } = readAddress(arrived.href);
@@ -31,23 +46,31 @@ export function openApp(screens: Screens, sheets: SheetParts, table: FirstTable)
     bell: typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('erd:session'),
     now: () => Date.now(),
     visible: () => document.visibilityState !== 'hidden',
+    memory: deviceMemory,
   });
+  /** 断られたら、サイトの今を聞き直す窓口（ログインを始める・本人への知らせを聞く）。 */
+  const heard = createApiClient({ fetch: status.listening((input, init) => fetch(input, init)) });
   const site: Site = new Site({ screens, sheets, Frame, Inside, Waiting, Failed, fresh: pageFresh(), entering: () => door.begin() });
-  const firsts = new Firsts(table, status);
+  const firsts = new Firsts(table, status, features);
+  const news = new News({ entry, status, client: heard, memory: deviceMemory, now: () => Date.now() });
   const door = new DeviceDoor(status, site.part, firsts);
   const parts: AppParts = {
     status,
     made: (page) => screens[page] !== place,
     firsts,
+    features,
+    news,
     signIn: async (wanted) => {
       /** 書きかけを尋ねる窓と、案内を、重ねない。 */
       const asking = () => {
         const from = gate.shown() ? gate.from() : pressed();
-        gate.close();
+        gate.drop();
         return from;
       };
       const leave = (url: string) => site.away(() => location.assign(url), asking); // 規格外：Discord へ出かける
-      const began = await signIn({ client, memory, here: `${location.pathname}${location.search}`, at: site.key(), leave, wanted });
+      // 答えを待つあいだに、ほかの行き先を押して、書きかけを消してよいかを尋ねているなら、そちらが、いましたいこと。
+      const still = () => wanted() && leaving.shown() === null;
+      const began = await signIn({ client: heard, memory, here: `${location.pathname}${location.search}`, at: site.key(), leave, wanted: still });
       if (began === 'stopped') tellStopped('ログイン');
       else if (began === 'busy' || began === 'failed') notify({ tone: 'fail', key: 'login', text: LOGIN_TROUBLE[began] });
       return began === 'leaving';
@@ -63,8 +86,11 @@ export function openApp(screens: Screens, sheets: SheetParts, table: FirstTable)
     if (inside && arrived.result === 'signed-in') notify({ text: 'ログインしました' });
     else if (!inside && arrived.result !== 'signed-in') notify({ tone: 'fail', key: 'login', text: LOGIN_TROUBLE[arrived.result] });
   });
-  document.addEventListener('visibilitychange', status.wake);
-  window.addEventListener('online', status.wake);
+  for (const wake of [status.wake, news.look]) {
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('online', wake);
+  }
+  window.addEventListener('storage', news.look); // ほかのタブで、聞いた・見た
 
   return (
     <LastResort>

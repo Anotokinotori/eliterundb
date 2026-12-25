@@ -6,10 +6,11 @@ import './design/fonts.ts';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { openApp } from './app/app.tsx';
+import { NEWS, PAGE_FEATURES } from './screens/features.ts';
 import { FIRSTS } from './screens/firsts.ts';
 import { SCREENS, SHEET_PARTS } from './screens/screens.ts';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('画面を置く場所（#root）が、index.html にありません。');
 
-createRoot(root).render(<StrictMode>{openApp(SCREENS, SHEET_PARTS, FIRSTS)}</StrictMode>);
+createRoot(root).render(<StrictMode>{openApp(SCREENS, { sheets: SHEET_PARTS, firsts: FIRSTS, features: PAGE_FEATURES, news: NEWS })}</StrictMode>);

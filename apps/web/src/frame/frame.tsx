@@ -1,24 +1,27 @@
 import { type Crumb, crumbsOf, nameOf, PAGES, type Sheet } from '@eliterundb/domain';
-import { useEffect, useRef, useState } from 'react';
-import { useFirstMove, useStatus } from '../app/context.tsx';
-import { gate } from '../app/gate.ts';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useFirstMove, usePageFeatures, useStatus } from '../app/context.tsx';
+import { gate, tellShut } from '../app/gate.ts';
 import { stopped } from '../app/status.ts';
 import { type Came, Screen, useArrival, useCame, useHere, useLooking, useSite, useTopTitle } from '../navigation/here.ts';
-import { placeOf } from '../navigation/site.tsx';
+import { leaving, restSoon } from '../navigation/leaving.ts';
+import { backOf, placeOf } from '../navigation/site.tsx';
 import { Leaving } from '../navigation/unsaved.tsx';
+import { Cover } from '../ui/cover.tsx';
 import { cx } from '../ui/cx.ts';
 import { OnTop } from '../ui/layers.tsx';
 import { motionOf } from '../ui/motion.ts';
 import { WORDS } from '../ui/words.ts';
 import { AdminHead, HuntHead } from './areas.tsx';
-import { Bands } from './bands.tsx';
+import { BandList, Bands, useBandVoice, useFold } from './bands.tsx';
 import { Dock, DockSlot } from './dock.tsx';
 import { Foot } from './foot.tsx';
 import styles from './frame.module.css';
 import { GateWindow } from './gate.tsx';
+import { Halted } from './halted.tsx';
 import { useHeadMove } from './head-move.ts';
 import { Header } from './header.tsx';
-import { ERASED, Erased, HALTED, Halted, Missing, MISSING, Waiting } from './says.tsx';
+import { ERASED, Erased, HALTED, Missing, MISSING, Waiting } from './says.tsx';
 import { Sheets } from './sheets.tsx';
 import { SiteMenu, useMenuFirst } from './site-menu.tsx';
 import { useSteady } from './steady.ts';
@@ -41,11 +44,15 @@ function comeIn(body: HTMLElement, came: Came): Animation | null {
 /**
  * サイトの枠（DK-0140）。どの画面でも、この1つが残り、中身だけが替わる。
  * 枠の種類・組み方・題・どこの下かは、住所の表（packages/domain の pages.ts）から引く。
+ *
+ * 止めているあいだ（DK-0168）：まだ中身を出していない画面は、出さない（全部なら、枠ごと替える。その画面の機能だけなら、窓で知らせて、前へ戻す）。
+ * もう使っている画面は、外さない（全部なら、上から覆う。機能だけなら、そのまま。使おうとした所が、断られて知らせる）。
  */
 export function Frame() {
   const site = useSite();
   const here = useHere();
-  const { halted, storage } = useStatus();
+  const { halted, storage, stops, features, before } = useStatus();
+  const pageFeatures = usePageFeatures();
   const looking = useLooking();
   const main = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -61,7 +68,24 @@ export function Frame() {
 
   const row = here.page === null ? null : PAGES[here.page];
   const halt = stopped(halted, here.page);
+  const mine = here.page === null ? undefined : pageFeatures[here.page];
+  const off = mine !== undefined && features.includes(mine.feature);
+  /** 止めているかを、まだ聞けていない。前に開いたとき止まっていた画面と、機能1つの画面は、答えを待つ（見せてから、替えない）。 */
+  const guess = stops === 'asking' && stopped(before, here.page);
+  const wait = guess || (stops === 'asking' && mine !== undefined);
+  /** いま中身を出している場所。無ければ、null。 */
+  const [lit, setLit] = useState<string | null>(null);
+  const place = placeOf(here);
+  const used = lit === place;
+  const next = used || !(halt || off || wait) ? place : null;
+  if (lit !== next) setLit(next);
+  const covered = halt && used;
+  const blank = halt && !used;
+  const shut = off && !halt && !used;
+  const held = wait && !halt && !used;
   useFirstMove(here.page);
+  useBandVoice();
+  const fold = useFold();
   // ほかのタブで、この端末のデータを消した。前の中身（個人のデータ）は、画面にも残さない。
   const erased = storage === 'deleted';
   const [closed, setClosed] = useState(false);
@@ -69,33 +93,64 @@ export function Frame() {
     setClosed(true);
     setMenu(false);
   }
-  const kind = halt ? 'none' : (row?.frame ?? 'public');
-  const layout = halt || erased ? 'page' : (row?.layout ?? 'page');
+  const [halting, setHalting] = useState(halt);
+  if (halt !== halting) {
+    setHalting(halt);
+    if (halt) setMenu(false);
+  }
+  const bare = blank || (held && guess);
+  const kind = bare ? 'none' : (row?.frame ?? 'public');
+  const layout = bare || erased ? 'page' : (row?.layout ?? 'page');
   const crumbs = here.page === null ? NONE : crumbsOf(here.page, here.id);
   const trail = crumbs.map((crumb) => crumb.page);
   const plain = halt ? HALTED : erased ? ERASED : here.page !== null ? nameOf(here.page, here.id) : looking ? WORDS.loading : MISSING;
   // 中身を外しているあいだは、重ねた入れ物も出さない（住所は、替えない。また出せるようになったら、また出る）。
-  const sheets = halt || erased ? NO_SHEETS : here.sheets;
+  // 覆っているあいだは、覆いの下で、住所のとおりに開け閉めする。
+  const sheets = blank || shut || held || erased ? NO_SHEETS : here.sheets;
   const title = useArrival(main, plain, useTopTitle(sheets), () => {
     came.current = true;
     setMenu(false);
     coming.current?.cancel();
     coming.current = body.current && comeIn(body.current, how);
-  });
+  }, halt);
   useSteady();
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const headed = kind === 'public' || kind === 'hunt';
-  const out = useHeadMove(head, { scrolls: layout !== 'work', shown: headed, place: placeOf(here) });
+  const out = useHeadMove(head, { scrolls: layout !== 'work', shown: headed, place });
   useEffect(() => {
     if (!erased) return;
     // 中身の全部が替わった。開いている物は、どれも閉じて（総合メニューと、重ねた入れ物は、上で外れる）、焦点を、後ろに置き残さない。
     came.current = true;
-    gate.close();
+    gate.forget();
     main.current?.focus({ preventScroll: true });
   }, [erased]);
+  // 覆いが外れたら、覆う前に焦点のあった所へ。その物がもう無ければ、いちばん上の入れ物か、中身の面へ。
+  useLayoutEffect(() => {
+    if (!covered) return;
+    const from = document.activeElement;
+    return () => restSoon(() => (from instanceof HTMLElement ? from : null));
+  }, [covered]);
+  // 覆う前に、住所を持たない窓は、下げる（総合メニューは、上で閉じる。下に隠れたまま、戻る操作や、次の問いを受けてしまう）。
+  useLayoutEffect(() => {
+    if (!halt) return;
+    came.current = true;
+    gate.forget();
+    leaving.answer(false);
+  }, [halt]);
+  const parent = backOf(here, site.names)?.href ?? '/';
+  const what = mine?.what ?? '';
+  useEffect(() => (shut ? tellShut(what, () => site.back(parent)) : undefined), [shut, what, parent, site]);
 
   return (
-    <OnTop windows={WINDOWS}>
+    <OnTop
+      windows={
+        <Cover open={covered} title={HALTED} windows={WINDOWS}>
+          <BandList fold={fold} />
+          <Halted over />
+          <Foot />
+        </Cover>
+      }
+    >
       <div className={cx(styles.site, layout === 'work' && styles.fits)} data-frame={kind} data-layout={layout}>
         <a
           href="#main"
@@ -107,7 +162,7 @@ export function Frame() {
         >
           本文へ
         </a>
-        <Bands />
+        <Bands fold={fold} />
         {headed ? (
           <Header
             head={head}
@@ -127,7 +182,9 @@ export function Frame() {
         <main ref={main} id="main" tabIndex={-1} aria-label={title} className={styles.main}>
           {kind === 'hunt' && !erased ? <HuntHead title={title} trail={trail} covered={layout !== 'page'} answers={how === 'called'} /> : null}
           <div ref={body} className={cx(styles.body, layout === 'page' && styles.lane)}>
-            <DockSlot value={slot}>{halt ? <Halted /> : erased ? <Erased /> : here.page !== null ? <Screen /> : looking ? <Waiting /> : <Missing />}</DockSlot>
+            <DockSlot value={slot}>
+              {blank ? <Halted /> : erased ? <Erased /> : held ? <Waiting /> : shut ? null : here.page !== null ? <Screen /> : looking ? <Waiting /> : <Missing />}
+            </DockSlot>
           </div>
         </main>
         <Dock ai={headed && !trail.includes('ai')} slot={setSlot} />

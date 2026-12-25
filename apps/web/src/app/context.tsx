@@ -3,7 +3,8 @@ import type { PageKey } from '@eliterundb/domain';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Firsts } from './firsts.ts';
 import { tellLogin } from './gate.ts';
-import type { SiteStatus, Status } from './status.ts';
+import type { News } from './news.ts';
+import type { PageFeatures, SiteStatus, Status } from './status.ts';
 
 export type AppParts = {
   status: SiteStatus;
@@ -12,6 +13,8 @@ export type AppParts = {
   /** その画面が、もう作られているか。 */
   made: (page: PageKey) => boolean;
   firsts: Firsts;
+  features: PageFeatures;
+  news: News;
 };
 export const AppContext = createContext<AppParts | null>(null);
 function useParts() {
@@ -25,10 +28,18 @@ export function useStatus(): Status {
   const { status } = useParts();
   return useSyncExternalStore(status.subscribe, status.shown);
 }
-/** ログインのことで、枠と画面が、することの口。signOut が返すもの：できたか。 */
+/** ログインのことで、枠と画面が、することの口。signOut が返すもの：できたか。changed：名前を変えた・退会を予約したなど、ログインの答えが替わることのあとに、画面が呼ぶ。 */
 export function useSession() {
   const { status } = useParts();
-  return { session: useStatus().session, askSession: () => status.askSession(), signOut: () => status.signOut() };
+  return { session: useStatus().session, askSession: () => status.askSession(), signOut: () => status.signOut(), changed: status.changed };
+}
+/** まるごと、1つの機能のものである画面の表（枠が使う）。 */
+export const usePageFeatures = () => useParts().features;
+
+/** 本人への知らせ。fresh：まだ見ていない物があるか。entry：見せる所（まだ無ければ null）。read：見せた画面が、見せた並びを渡して呼ぶ。 */
+export function useNews() {
+  const { news } = useParts();
+  return { fresh: useSyncExternalStore(news.subscribe, news.fresh), entry: news.entry, read: news.read };
 }
 
 /** 画面が、もう作られているかを見る口（まだ無い画面への入口を、出さないため）。 */

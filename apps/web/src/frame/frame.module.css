@@ -26,7 +26,7 @@
   }
   /* 作業の場所：画面の高さに収め、中の物が、それぞれ送られる。低い画面では、これより縮めずに、ページのほうを流す。 */
   .fits {
-    height: max(100dvh, 480px);
+    height: max(100dvh, 480px + var(--lead, 0px)); /* 上の帯が高いときも、中身の高さを残す */
   }
   .fits > .main,
   .fits > .main > .body {
@@ -52,12 +52,6 @@
   .skip:not(:focus-visible) {
     clip-path: inset(50%);
     pointer-events: none;
-  }
-
-  .bands {
-    display: grid;
-    gap: 8px;
-    padding: 8px var(--spacing-gutter);
   }
 
   /* ヘッダー：高さは head-move.ts の HEAD と同じ。いちばん上では、流れの中にある。

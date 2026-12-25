@@ -1,37 +1,66 @@
 // サイトの今（DK-0140）：だれがログインしているか・止めている物・混んでいるか・端末の保存が使えるか。枠が見せて、画面が読む。
 //
 // - ログインの答えは、ここの1つだけ。画面に出すアカウントの番号は、どれも、ここから取る（DK-0078）。
-// - 聞くのは、開いたとき・画面に戻ったとき・ほかの要求が断られたとき（`listening` で包んだ fetch）。止めているあいだと、止めているかが
-//   分からないあいだは、間を空けて聞き直す。
+// - 聞くのは、開いたとき・画面に戻ったとき・ほかの要求が断られたとき（`listening` で包んだ fetch）と、見えているあいだ、間を空けて。
+//   止めている・混んでいる・分からないあいだは、短い間で。
 // - 止めている物は、`stopped`（載せた先の切り替えと、管理の画面のボタンを、合わせたもの。DK-0159）を読む。サーバーが読めなかったとき（null）は、
 //   前の答えに、`halt`（切り替えの分）を足す。
-import { API_FEATURES, type ApiFeature, type Notice, readReply } from '@eliterundb/api-contract';
-import { type PageKey, PAGES } from '@eliterundb/domain';
+import { API_FEATURES, type ApiFeature, type Notice, NOTICE_KINDS, readReply } from '@eliterundb/api-contract';
+import { type PageKey, PAGES, type RunnerName } from '@eliterundb/domain';
 import { ask } from '../api/ask.ts';
 import type { ApiClient } from '../api/client.ts';
 import type { Displaced } from '../store/db.ts';
+import type { DeviceMemory } from './memory.ts';
 
 export type Session =
   /** 聞いている途中・届かなかった（前の答えが無いときだけ）。 */
   | { readonly state: 'asking' | 'unknown' }
   | { readonly state: 'out' }
-  | { readonly state: 'in'; readonly id: string; readonly admitted: boolean; readonly suspended: boolean; readonly withdrawing: boolean };
+  | {
+      readonly state: 'in';
+      readonly id: string;
+      readonly admitted: boolean;
+      readonly suspended: boolean;
+      readonly withdrawing: boolean;
+      /** 走者の名前。決めていないか、変えたあとの名前を、まだ聞けていなければ、null。 */
+      readonly name: RunnerName | null;
+      /** 管理者か。見せ方にだけ使う（通すかは、サーバーが決める。DK-0161）。 */
+      readonly admin: boolean;
+    };
+
+/** 1日の枠が尽きて止まる、使い道の1つ。`shown`：公開記録を見る。`submit`：記録の申請。 */
+export type BusyPart = 'shown' | 'login' | 'sync' | 'submit' | 'ai';
+const BUSY_PARTS: readonly BusyPart[] = ['shown', 'login', 'sync', 'submit', 'ai'];
+/** API の道の頭 → 使い道。ほかの道（表や絵など）は、覚えている物で動くので、書かない。 */
+const PART_OF: readonly (readonly [string, BusyPart])[] = [
+  ['/api/sync', 'sync'],
+  ['/api/login', 'login'],
+  ['/api/records/shown', 'shown'],
+  ['/api/records', 'submit'],
+];
+/** at：まだ止まっていると、いちばん後に見た時刻。back：枠が戻る見込みの時刻。parts：止まっている使い道。 */
+export type Busy = { readonly at: number; readonly back: number; readonly parts: readonly BusyPart[] };
 
 export type Status = {
   readonly session: Session;
   /** all：全部を止めている。site：管理者の画面のほかを止めている。null：止めていない（か、まだ分からない）。 */
   readonly halted: 'all' | 'site' | null;
+  /** この端末で、前に聞けたときの `halted`。はじめの答えを待つあいだに、止めている画面の中身を見せないため。 */
+  readonly before: 'all' | 'site' | null;
   /** 1つずつ止めている機能。 */
   readonly features: readonly ApiFeature[];
-  /** 止めている物（上の2つ）を、聞けたか。asking：はじめの答えを待っている。unknown：まだ1度も聞けていない（上の2つは、分かった分だけ）。 */
+  /** 止めている物（上の2つ）を、聞けたか。asking：はじめの答えを待っている（長くて10秒）。unknown：まだ1度も聞けていない（上の2つは、分かった分だけ）。 */
   readonly stops: 'asking' | 'unknown' | 'known';
-  /** 全体への知らせ（DK-0160）。サーバーが読めなかったとき・まだ聞いていないときは、前の答え（はじめは、空）。 */
+  /** 全体への知らせ（DK-0160）。サーバーが読めなかったとき・まだ聞いていないときは、前の答え（この端末で、前に聞けた分も）。 */
   readonly notices: readonly Notice[];
-  /** 1日の枠が尽きて、サーバーか、共有のデータが、答えない。 */
-  readonly busy: boolean;
+  /** 1日の枠が尽きて、止まっている使い道がある。 */
+  readonly busy: Busy | null;
   /** 端末の保存：このタブでは、もう使えない（DK-0061）・はじめから開けない。 */
   readonly storage: Displaced | 'closed' | null;
 };
+
+/** まるごと、1つの機能のものである画面：止めているあいだは、開いたときに知らせて、前の画面へ戻す。what：利用者に見せる、機能の名前。 */
+export type PageFeatures = { readonly [Page in PageKey]?: { readonly feature: ApiFeature; readonly what: string } };
 
 /** ほかのタブに、ログインが替わったことを伝える口（BroadcastChannel）。 */
 type Bell = { postMessage(message: string): void; addEventListener(type: 'message', heard: () => void): void };
@@ -41,22 +70,47 @@ export type StatusOptions = {
   bell: Bell | null;
   now: () => number;
   visible: () => boolean;
+  /** この端末の覚え。 */
+  memory: DeviceMemory;
 };
 
+/** はじめの答えを、待つ限り（ミリ秒）。つながりにくい所で、待っている印だけの画面を、続けない。過ぎても、答えは使う。 */
+const WAIT = 10_000;
 /** 画面に戻っても、これより短い間では、聞き直さない。 */
 const REST = 60_000;
-/** 止めている・混んでいる・分からないあいだに、聞き直す間。 */
+/** 見えているあいだ、聞き直す間：ふだんと、止めている・混んでいる・分からないあいだ。 */
+const LOOK = 10 * 60_000;
 const POLL = 5 * 60_000;
-/** 429 に書いてある待ち時間が、これより短ければ、その人の要求が続きすぎただけ（1日の枠が尽きたのではない）。 */
-const BRIEF = 5 * 60_000;
+const DAY = 24 * 60 * 60_000;
+/** 事故の知らせを、聞き直せないまま、出しておく限り。1日の枠が尽きると、これだけ答えないことがある。 */
+const OLD = DAY;
+/** この端末に覚えておく物：前に聞けた答えのうち、開いてすぐ使うもの（はじめの答えを待つあいだに、違う画面を見せない・帯が、あとから出て、中身を押し下げない）。 */
+type Kept = Pick<Status, 'halted' | 'notices'> & { readonly told: number };
+const KEPT = 'erd:site';
+function keptIn(memory: DeviceMemory, now: number): Kept | null {
+  try {
+    const { halted, notices, told }: Partial<Kept> = JSON.parse(memory.get(KEPT) ?? '{}');
+    if (typeof told !== 'number' || !Array.isArray(notices)) return null;
+    const sound = notices.filter(({ kind, text, at }) => NOTICE_KINDS.includes(kind) && typeof text === 'string' && typeof at === 'number' && (kind !== 'accident' || Math.abs(now - told) <= OLD));
+    return { halted: halted === 'all' || halted === 'site' ? halted : null, notices: sound, told };
+  } catch {
+    return null;
+  }
+}
+/** 429 が返ったのは、1日の枠が尽きたからか。書いてある待ち時間が短ければ、その人の要求が続きすぎただけ。 */
+export const dayOver = (retryAfterMs: number | null) => retryAfterMs === null || retryAfterMs >= 5 * 60_000;
 
 export class SiteStatus {
   readonly #options: StatusOptions;
   readonly #heard = new Set<() => void>();
-  #now: Status = { session: { state: 'asking' }, halted: null, features: [], stops: 'asking', notices: [], busy: false, storage: null };
+  #now: Status = { session: { state: 'asking' }, halted: null, features: [], stops: 'asking', notices: [], busy: null, storage: null, before: null };
   #lastAsked = -Infinity;
-  /** 枠が戻る時刻。言われなければ null（サーバーがまた答えるまで）。 */
-  #busyUntil: number | null = 0;
+  /** 尽きた枠。until：戻る時刻（言われなければ null。サーバーがまた答えるまで）。whole：サーバーか、共有のデータの全部。parts：断られた使い道。 */
+  #full: { at: number; until: number | null; back: number; whole: boolean; parts: Set<BusyPart> } | null = null;
+  /** 全体への知らせを、いちばん後に聞けた時刻。 */
+  #told = 0;
+  /** 名前などを変えたあと、まだ聞き直せていない。 */
+  #changed = false;
   /** 止まっているかを、サーバーが読めなかった。次に答えるまで、そのまま（あいだの聞き直しが、届かなくても）。 */
   #unsure = false;
   #asking: { health: Promise<void> | null; session: Promise<void> | null } = { health: null, session: null };
@@ -66,11 +120,12 @@ export class SiteStatus {
 
   constructor(options: StatusOptions) {
     this.#options = options;
-    options.bell?.addEventListener('message', () => {
-      this.#turn++;
-      this.#asking.session = null;
-      void this.askSession();
-    });
+    const kept = keptIn(options.memory, options.now());
+    if (kept) {
+      this.#now = { ...this.#now, before: kept.halted, notices: kept.notices };
+      this.#told = kept.told;
+    }
+    options.bell?.addEventListener('message', () => void this.#afresh());
   }
 
   readonly shown = () => this.#now;
@@ -92,42 +147,71 @@ export class SiteStatus {
     void this.askSession();
   };
 
-  /** 429 が返った。 */
-  #full(retryAfterMs: number | null) {
-    if (retryAfterMs !== null && retryAfterMs < BRIEF) return;
-    this.#busyUntil = retryAfterMs === null ? null : this.#options.now() + retryAfterMs;
-    this.#set({ busy: true });
+  /** 429 が返った。part：断られた使い道（止めている物を聞いた答えなら、whole）。返すもの：1日の枠が尽きたのか。 */
+  #ranOut(retryAfterMs: number | null, part: BusyPart | 'whole' | null): boolean {
+    if (!dayOver(retryAfterMs)) return false;
+    const now = this.#options.now();
+    const until = retryAfterMs === null ? null : now + retryAfterMs;
+    // 時刻を言わずに 429 を返すのは、載せた先（要求の数の、1日の枠）。戻るのは、次の UTC 0時（DK-0067）。
+    const back = until ?? (Math.floor(now / DAY) + 1) * DAY;
+    const parts = this.#full?.parts ?? new Set();
+    if (part !== null && part !== 'whole') parts.add(part);
+    this.#full = { at: now, until, back, whole: part === 'whole' || (this.#full?.whole ?? false), parts };
+    return true;
+  }
+  #busy(): Busy | null {
+    if (this.#full === null) return null;
+    const { at, back, whole, parts } = this.#full;
+    const stopped = BUSY_PARTS.filter((part) => whole || parts.has(part));
+    return stopped.length ? { at, back, parts: stopped } : null;
   }
 
-  /** 止めている物を、聞く。 */
+  /** 止めている物と、全体への知らせを、聞く。 */
   askHealth(): Promise<void> {
     this.#lastAsked = this.#options.now();
     this.#asking.health ??= (async () => {
+      const limit = setTimeout(() => {
+        if (this.#now.stops === 'asking') this.#set({ stops: 'unknown' });
+      }, WAIT);
       const reply = await ask(() => this.#options.client.api.health.$get());
+      clearTimeout(limit);
       this.#asking.health = null;
-      if (reply.type === 'busy') this.#full(reply.retryAfterMs);
+      const now = this.#options.now();
+      let told = false;
+      if (reply.type === 'busy') this.#ranOut(reply.retryAfterMs, 'whole');
       else if (reply.type === 'ok') {
         const { halt, notices } = reply.body;
         const stops = reply.body.stopped ?? null;
         this.#unsure = stops === null;
         const { halted, features } = this.#now;
-        const of = ({ all, site }: { all: boolean; site: boolean }) => (all ? 'all' : site ? 'site' : null);
-        // サーバーが答えても、共有のデータの枠が、まだ戻っていないことがある。
-        const busy = this.#busyUntil !== null && this.#options.now() < this.#busyUntil;
-        this.#set({
-          busy,
-          ...(stops === null ? { halted: of(halt) ?? halted, features: API_FEATURES.filter((name) => features.includes(name) || halt.features.includes(name)) } : { halted: of(stops), features: stops.features, stops: 'known' }),
-          notices: notices ?? this.#now.notices,
-        });
+        const of = ({ all, site }: { all: boolean; site: boolean }): Status['halted'] => (all ? 'all' : site ? 'site' : null);
+        // サーバーは答えても、共有のデータの枠は、まだ戻っていないことがある（そのときは、止めている物を読めない）。読めているなら、止まっているのは、断られた使い道だけ。
+        if (this.#full) this.#full = this.#full.until === null ? null : { ...this.#full, whole: stops === null };
+        const next: Partial<Status> = stops === null ? { halted: of(halt) ?? halted, features: API_FEATURES.filter((name) => features.includes(name) || halt.features.includes(name)) } : { halted: of(stops), features: stops.features, stops: 'known' };
+        told = Boolean(notices);
+        this.#set({ ...next, notices: notices ?? this.#now.notices });
+      }
+      // 答えが読めなくても、見た時刻は進める（日付をまたぐと、「あすの」が外れる）。戻る見込みを過ぎたら、下げる：まだ尽きていれば、次に断られたときに、また出る。
+      if (this.#full) this.#full = now < this.#full.back ? { ...this.#full, at: now } : null;
+      if (told) this.#told = now;
+      // 聞き直せないまま、古くなった事故の知らせは、下げる。終了の予告は、日付の決まった話なので、残す。
+      else if (now - this.#told > OLD) this.#set({ notices: this.#now.notices.filter(({ kind }) => kind !== 'accident') });
+      this.#set({ busy: this.#busy() });
+      if (reply.type === 'ok') {
+        const { halted, before, stops, notices } = this.#now;
+        // まだ1度も読めていなければ、前の覚えを残す（読めなかっただけで、「止まっていない」と書き替えない）。
+        const kept: Kept = { halted: stops === 'known' ? halted : (halted ?? before), notices, told: this.#told };
+        this.#options.memory.set(KEPT, JSON.stringify(kept));
       }
       if (this.#now.stops === 'asking') this.#set({ stops: 'unknown' });
       clearTimeout(this.#timer);
-      if (this.#now.busy || this.#now.halted || this.#unsure) {
-        this.#timer = setTimeout(() => {
+      this.#timer = setTimeout(
+        () => {
           if (this.#options.visible()) void this.askHealth();
           else this.#lastAsked = -Infinity; // 戻ってきたら、すぐ聞く
-        }, POLL);
-      }
+        },
+        this.#full || this.#now.halted || this.#unsure ? POLL : LOOK,
+      );
     })();
     return this.#asking.health;
   }
@@ -139,15 +223,31 @@ export class SiteStatus {
       const reply = await ask(() => this.#options.client.api.session.$get());
       if (turn !== this.#turn) return;
       this.#asking.session = null;
+      const { session } = this.#now;
       if (reply.type === 'ok') {
         const { id, admitted, suspended, withdrawing } = reply.body;
-        this.#set({ session: { state: 'in', id, admitted, suspended, withdrawing: withdrawing !== null } });
+        const { name = null, admin = false } = reply.body as Partial<typeof reply.body>; // 前の版のサーバーの答えには、無い
+        this.#changed = false;
+        this.#set({ session: { state: 'in', id, admitted, suspended, withdrawing: withdrawing !== null, name, admin } });
       } else if (reply.type === 'refused' && reply.code === 'signed-out') this.#set({ session: { state: 'out' } });
-      // 届かなかったときは、前の答えのまま（つながっていないだけで、ログアウトしたことにしない）。
-      else if (this.#now.session.state === 'asking') this.#set({ session: { state: 'unknown' } });
+      // 届かなかったときは、前の答えのまま（つながっていないだけで、ログアウトしたことにしない）。変えたと分かっている名前だけは、出さない。
+      else if (session.state === 'asking') this.#set({ session: { state: 'unknown' } });
+      else if (session.state === 'in' && this.#changed) this.#set({ session: { ...session, name: null } });
     })();
     return this.#asking.session;
   }
+  /** 前に聞き始めた答えを捨てて、聞き直す。 */
+  #afresh(): Promise<void> {
+    this.#turn++;
+    this.#asking.session = null;
+    this.#changed = true;
+    return this.askSession();
+  }
+  /** ログインの答えが替わること（名前を決めた・変えた、退会を予約した・取り消した など）が、済んだあとに呼ぶ。ほかのタブにも伝える。 */
+  readonly changed = (): Promise<void> => {
+    this.tellOthers();
+    return this.#afresh();
+  };
 
   /** ログアウトする。返すもの：できたか。 */
   async signOut(): Promise<boolean> {
@@ -179,8 +279,9 @@ export class SiteStatus {
       if (response.status === 503) void this.askHealth();
       if (response.status === 429) {
         const reply = await readReply(response.clone());
-        if (reply.type === 'busy') this.#full(reply.retryAfterMs);
-        void this.askHealth();
+        const { pathname } = new URL(typeof input === 'string' ? input : 'href' in input ? input.href : input.url, 'https://site.invalid');
+        if (reply.type === 'busy') this.#ranOut(reply.retryAfterMs, PART_OF.find(([head]) => pathname.startsWith(head))?.[1] ?? null);
+        void this.askHealth(); // どこまで止まっているかは、この答えで分かる
       }
       return response;
     };

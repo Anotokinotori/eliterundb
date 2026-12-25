@@ -67,13 +67,14 @@ const SITE = 'EliteRunDB';
 
 /**
  * 枠が呼ぶ：移ったときの、題・焦点・スクロール。plain：画面の名前（番号で選んだ物の名前が分かれば、頭に付ける）。
- * over：重ねた入れ物の見出し（ブラウザの題の、頭に付ける）。moved：別の場所に来たときに呼ぶ。返すもの：題（中身の面に、読み上げの名前として付ける）。
+ * over：重ねた入れ物の見出し（ブラウザの題の、頭に付ける）。moved：別の場所に来たときに呼ぶ。
+ * alone：画面のかわりの物を見せている（題は plain だけにし、残っている画面と入れ物の名前を、付けない）。返すもの：題（中身の面に、読み上げの名前として付ける）。
  */
-export function useArrival(main: RefObject<HTMLElement | null>, plain: string, over: string | null, moved: () => void) {
+export function useArrival(main: RefObject<HTMLElement | null>, plain: string, over: string | null, moved: () => void, alone: boolean) {
   const site = useSite();
   const here = useHere();
   const name = useGivenName();
-  const title = name === null ? plain : `${name} - ${plain}`;
+  const title = name === null || alone ? plain : `${name} - ${plain}`;
   const told = useRef(moved);
   useLayoutEffect(() => {
     told.current = moved;
@@ -83,9 +84,9 @@ export function useArrival(main: RefObject<HTMLElement | null>, plain: string, o
     if (site.arrive(here, main.current)) told.current();
   }, [site, here, main]);
   useEffect(() => {
-    document.title = [over, here.page === 'home' ? null : title, SITE].filter((part) => part !== null).join(' - ');
+    document.title = (alone ? [title, SITE] : [over, here.page === 'home' ? null : title, SITE]).filter((part) => part !== null).join(' - ');
     if (over !== null) site.names.set(withoutHash(here.href), over);
-  }, [site, here, title, over]);
+  }, [site, here, title, over, alone]);
   return title;
 }
 

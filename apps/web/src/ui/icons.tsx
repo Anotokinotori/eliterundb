@@ -32,6 +32,7 @@ import {
   Route,
   Search,
   Settings,
+  ShieldUser,
   Sparkle,
   Timer,
   UserRound,
@@ -53,6 +54,7 @@ function icon(Of: LucideIcon): Icon {
 }
 
 export const AddIcon = /* @__PURE__ */ icon(Plus);
+export const AdminIcon = /* @__PURE__ */ icon(ShieldUser); // 管理者の画面
 export const AlertIcon = /* @__PURE__ */ icon(CircleAlert);
 export const AppIcon = /* @__PURE__ */ icon(Monitor); // PCのアプリ
 export const BackIcon = /* @__PURE__ */ icon(ChevronLeft);
