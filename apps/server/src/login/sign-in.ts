@@ -94,7 +94,7 @@ export async function finishLogin(
     const halted = (halt.all || halt.site) && !isAdminDiscordId(env, person.discordId);
     const arrived = await arrive(db, mode, person, { keyed, halted }, now);
     if (typeof arrived === 'string') return { result: arrived, cookies };
-    return { result: 'signed-in', cookies: [...cookies, sessionCookie(await startSession(db, arrived.accountId, epoch, now))] };
+    return { result: 'signed-in', cookies: [...cookies, sessionCookie(await startSession(db, arrived.accountId, epoch, now, person.discordId))] };
   } catch (error) {
     return { result: failureOf(error) === 'busy' ? 'busy' : 'failed', cookies, error: error instanceof Error ? error : new Error('login failed') };
   }

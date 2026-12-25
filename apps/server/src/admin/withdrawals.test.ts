@@ -40,9 +40,9 @@ describe('退会の予約の一覧（listWithdrawals）', () => {
     await place('acc-c', NOW - 1, NOW);
     expect(await listWithdrawals(db, BY)).toStrictEqual({
       withdrawals: [
-        { accountId: 'acc-c', discordId: 'd-acc-c', requestedAt: NOW - 5, dueAt: NOW - 1, erasing: true },
-        { accountId: 'acc-b', discordId: 'd-acc-b', requestedAt: NOW - 5, dueAt: NOW + 2, erasing: false },
-        { accountId: 'acc-a', discordId: 'd-acc-a', requestedAt: NOW - 5, dueAt: NOW + 9, erasing: false },
+        { accountId: 'acc-c', discordId: 'd-acc-c', detached: false, requestedAt: NOW - 5, dueAt: NOW - 1, erasing: true },
+        { accountId: 'acc-b', discordId: 'd-acc-b', detached: false, requestedAt: NOW - 5, dueAt: NOW + 2, erasing: false },
+        { accountId: 'acc-a', discordId: 'd-acc-a', detached: false, requestedAt: NOW - 5, dueAt: NOW + 9, erasing: false },
       ],
       total: 3,
     });

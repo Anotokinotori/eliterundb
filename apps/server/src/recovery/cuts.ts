@@ -13,12 +13,12 @@
 //   - 入室の取り消し・利用の停止・退会の予約・公開した記録を引っ込める操作と、戻す操作は、記録を待つのを `NOTE_WAIT_MS` でやめて、進める
 //     （`noteCut`・`dropCut`。落ちたことは、決まった語で、記録に出す）。足りない分は、時刻で動く処理が、共有のデータから入れ直す
 //     （`refillCuts`）。
-//   - 退会・取り下げの期限が来て消すとき・管理者が記録を消すときと、写しを消す予約は、記録が書けるまで、進めない（`mustNote`。待つ長さに、上限は無い。時刻で動く処理が呼ぶ
+//   - 退会・取り下げの期限が来て消すとき・管理者が記録を消すとき・Discord の番号を外すときと、写しを消す予約は、記録が書けるまで、進めない（`mustNote`。待つ長さに、上限は無い。時刻で動く処理が呼ぶ
 //     `refillCuts`・`sweepCuts` にも、無い：止まるのは、その回だけで、どの回も、ほかの段のあとに呼ぶ。scheduled.ts）。
 // - 同じ入れ物が、共有のデータの印（`Seen`。前の時点に戻ったことに気づくための値と、これまでの復元）も、覚える（DK-0090。pulse.ts）。
 // - 同じ入れ物が、利用者1人分の入れ物を、前の時点に戻した分（`CopyRestore`。DK-0094）も、覚える。利用者ごとの入れ物は、起きるたびに、
 //   自分の分を聞いて、戻ったかを知る（user/user-store.ts）。名前は、入れ物の番号の文字（アカウントの番号ではない）。
-// - 出来事を足すとき（Discord の番号の付け替え・AI との接続など）：`CUT_KINDS`・`TOPIC_OF` に足し（ほかの種類で書き換わらないものは、
+// - 出来事を足すとき（AI との接続など）：`CUT_KINDS`・`TOPIC_OF` に足し（ほかの種類で書き換わらないものは、
 //   `LAST_KINDS` にも）、当て直し方を、reapply.ts の `STEPS` に書く（足りないと、型の確かめで止まる）。前からある名前は、変えない。
 //   知らない種類の記録があると、当て直しは、何も変えずに落ちる：足した版を載せて、その種類を1つでも書いたあとは、前の版では、当て直せない。
 import { rowsOf } from '../admin/log.ts';
@@ -34,12 +34,13 @@ import type { SharedDb } from '../shared/db.ts';
  * - `record-hide`：管理者が、記録を隠した。`record-narrow`：本人が、記録の出す範囲を狭めた。`record-fix`：承認した直しか、管理者の直しで、
  *   記録の中身が変わった。
  * - `runner-erase`：退会で、走者（公開する名前と番号）を、消し始めた。`runner-name`：管理者が、走者の名前を直した。
+ * - `number-detach`：管理者が、アカウントから、Discord の番号を外した（番号は、入れない。止めた番号は、同じ時刻の `suspend` にある）。
  */
-export const CUT_KINDS = ['revoke', 'suspend', 'withdraw', 'stay', 'erase', 'copy-erase', 'record-drop', 'record-return', 'record-erase', 'record-hide', 'record-narrow', 'record-fix', 'runner-erase', 'runner-name'] as const;
+export const CUT_KINDS = ['revoke', 'suspend', 'withdraw', 'stay', 'erase', 'copy-erase', 'record-drop', 'record-return', 'record-erase', 'record-hide', 'record-narrow', 'record-fix', 'runner-erase', 'runner-name', 'number-detach'] as const;
 export type CutKind = (typeof CUT_KINDS)[number];
 
 /** 事がら。1つの相手に、事がらごとに1行。 */
-export type CutTopic = 'admission' | 'suspension' | 'withdrawal' | 'copy' | 'record-life' | 'record-shown' | 'record-narrow' | 'record-content' | 'runner' | 'runner-name';
+export type CutTopic = 'admission' | 'suspension' | 'withdrawal' | 'copy' | 'record-life' | 'record-shown' | 'record-narrow' | 'record-content' | 'runner' | 'runner-name' | 'number';
 
 /** 種類が、どの事がらか。 */
 export const TOPIC_OF: Readonly<Record<CutKind, CutTopic>> = {
@@ -57,6 +58,7 @@ export const TOPIC_OF: Readonly<Record<CutKind, CutTopic>> = {
   'record-fix': 'record-content',
   'runner-erase': 'runner',
   'runner-name': 'runner-name',
+  'number-detach': 'number',
 };
 
 /** 事がらの、最後の種類：入ったら、ほかの種類では、書き換わらない（消したものの番号は、もう使われない）。 */
@@ -233,6 +235,8 @@ const RETURNED = `SELECT 'record-return' AS kind, id, returned_at AS at, NULL AS
 const HIDDEN = `SELECT 'record-hide' AS kind, id, hidden_at AS at, NULL AS until FROM records WHERE hidden_at > ?1`;
 const NARROWED = `SELECT 'record-narrow' AS kind, id, narrowed_at AS at, NULL AS until FROM records WHERE narrowed_at > ?1`;
 const RENAMED = `SELECT 'runner-name' AS kind, id, renamed_at AS at, NULL AS until FROM runners WHERE renamed_at > ?1`;
+// Discord の番号を外したか、付けた跡。付けた時刻でも、同じに効く：それより前の時点に戻したら、外す（付け直すのは、管理者）。
+const RENUMBERED = `SELECT 'number-detach' AS kind, id, renumbered_at AS at, NULL AS until FROM accounts WHERE renumbered_at > ?1`;
 
 /**
  * 共有のデータに跡があって、記録に無い（書けなかった）分を、入れ直す（時刻で動く処理が呼ぶ）。足すだけ：共有のデータに
@@ -240,6 +244,6 @@ const RENAMED = `SELECT 'runner-name' AS kind, id, renamed_at AS at, NULL AS unt
  */
 export async function refillCuts(env: CutBindings | undefined, db: SharedDb, now: number): Promise<void> {
   const since = now - CUT_KEEP_MS;
-  const found = await db.batch([db.prepare(REVOKED).bind(since), db.prepare(SUSPENDED).bind(since, now), ...[WITHDRAWN, DROPPED, RETURNED, HIDDEN, NARROWED, RENAMED].map((sql) => db.prepare(sql).bind(since))]);
+  const found = await db.batch([db.prepare(REVOKED).bind(since), db.prepare(SUSPENDED).bind(since, now), ...[WITHDRAWN, DROPPED, RETURNED, HIDDEN, NARROWED, RENAMED, RENUMBERED].map((sql) => db.prepare(sql).bind(since))]);
   await mustNote(env, found.flatMap((rows) => rowsOf<Cut>(rows)));
 }

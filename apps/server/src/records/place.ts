@@ -10,7 +10,7 @@
 //   渡す。Discord の番号は、すぐに外す（控えは残り、同じ番号に、また席を作れる。本人が来ても、消える行には、入らない）。
 import { newShortId, type RecordContent, type RecordId, type RunnerId, type RunnerName } from '@eliterundb/domain';
 import { LIST_MAX, listOf, logRecordSql, logSql, rowsOf } from '../admin/log.ts';
-import { leftSeat, notSuspended, numberIn, reserving, seatOnly } from '../login/accounts.ts';
+import { leftNumber, notSuspended, numberIn, reserving, seatOnly } from '../login/accounts.ts';
 import type { Admin } from '../login/admin.ts';
 import { type CutBindings, noteCut } from '../recovery/cuts.ts';
 import type { SharedDb } from '../shared/db.ts';
@@ -94,7 +94,7 @@ export async function listSeats(db: SharedDb, _by: Admin): Promise<{ readonly se
 // 消せる席：席だけで、つながる記録も、待っている申請も無い。
 const EMPTY = `${seatOnly('a')} AND NOT EXISTS (SELECT 1 ${RECORDS_OF}) AND NOT EXISTS (SELECT 1 ${REQUESTS_OF})`;
 const ERASE_LOG = logSql('seat-erase', `a.id, NULL, NULL FROM accounts AS a WHERE a.id = ?3 AND ${EMPTY}`);
-const LEAVE = `UPDATE accounts AS a SET discord_id = ${leftSeat('a.id')} WHERE a.id = ?1 AND ${EMPTY}`;
+const LEAVE = `UPDATE accounts AS a SET discord_id = ${leftNumber('a.id')} WHERE a.id = ?1 AND ${EMPTY}`;
 const MARK = `INSERT INTO withdrawals (account_id, requested_at, due_at, erasing_at) SELECT a.id, ?2, ?2, ?2 FROM accounts AS a WHERE a.id = ?1 AND ${EMPTY} RETURNING account_id`;
 const STILL = `SELECT 1 AS seat FROM accounts AS a WHERE a.id = ?1 AND ${seatOnly('a')}`;
 

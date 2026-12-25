@@ -21,6 +21,7 @@ import { decideKinds, reviewKinds } from './enemyKinds.ts';
 import { eraseCopyOf, holdSyncOf, keepCopyOf, releaseSyncOf, rewindCopyOf, unlinkDeviceOf } from './copies.ts';
 import { ADMIN_ACTIONS, forgetNumbers, LIST_MAX, listLog, LOG_NUMBER_KEEP_MS } from './log.ts';
 import { lift, signOut, suspend } from './measures.ts';
+import { attachNumber, detachNumber } from './numbers.ts';
 import { cancelWithdrawalOf } from './withdrawals.ts';
 
 // 管理者の操作の履歴（DK-0075）。共有のデータは、試験の実行環境の D1（手元の入れ物）。
@@ -53,8 +54,8 @@ beforeEach(async () => {
   await db.prepare(`DELETE FROM admin_log`).run();
 });
 
-test('履歴に残す操作の名前は、35（足したら、ここで見える。前からある名前は、変えない）', () => {
-  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds', 'record-approve', 'record-decline', 'record-amend', 'record-fix', 'record-hide', 'record-show', 'record-erase', 'runner-hide', 'runner-rename', 'post-limit-on', 'post-limit-off', 'record-place', 'seat-erase']);
+test('履歴に残す操作の名前は、37（足したら、ここで見える。前からある名前は、変えない）', () => {
+  expect(ADMIN_ACTIONS).toStrictEqual(['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds', 'record-approve', 'record-decline', 'record-amend', 'record-fix', 'record-hide', 'record-show', 'record-erase', 'runner-hide', 'runner-rename', 'post-limit-on', 'post-limit-off', 'record-place', 'seat-erase', 'number-detach', 'number-attach']);
 });
 
 describe('入室の操作（DK-0073）が、履歴に入れる行', () => {
@@ -187,10 +188,15 @@ describe('履歴を読む（listLog）', () => {
     if (!('placed' in done)) throw new Error(done.refused);
     await db.prepare(`DELETE FROM records`).run();
     expect(await eraseSeat(CUTS, db, BY, done.placed.accountId, NOW + 37)).toStrictEqual({ erased: true });
+    // 番号の付け替え（DK-0155）。相手は、アカウントと、外した番号・付けた番号。
+    expect(await detachNumber(CUTS, db, BY, { accountId: 'acc-runner', discordId: '800000000000000003' }, NOW + 38)).toHaveProperty('detached');
+    expect(await attachNumber(db, BY, { accountId: 'acc-runner', discordId: '800000000000000005' }, NOW + 39)).toHaveProperty('attached');
     const listed = await listLog(db, BY);
-    expect(listed.total).toBe(35);
+    expect(listed.total).toBe(37);
     expect(listed.entries.map((entry) => entry.id)).toStrictEqual(listed.entries.map((entry) => entry.id).sort((a, b) => b - a));
     expect(listed.entries.map(({ id: _id, ...rest }) => rest)).toStrictEqual([
+      { at: NOW + 39, actor: 'acc-admin', action: 'number-attach', accountId: 'acc-runner', discordId: '800000000000000005', endsAt: null, subject: null },
+      { at: NOW + 38, actor: 'acc-admin', action: 'number-detach', accountId: 'acc-runner', discordId: '800000000000000003', endsAt: null, subject: null },
       { at: NOW + 37, actor: 'acc-admin', action: 'seat-erase', accountId: done.placed.accountId, discordId: null, endsAt: null, subject: null },
       { at: NOW + 36, actor: 'acc-admin', action: 'record-place', accountId: done.placed.accountId, discordId: null, endsAt: null, subject: `record:${done.placed.id}` },
       { at: NOW + 35, actor: 'acc-admin', action: 'record-erase', accountId: 'acc-runner', discordId: null, endsAt: null, subject: `record:${id}` },

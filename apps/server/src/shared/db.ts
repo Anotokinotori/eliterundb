@@ -169,6 +169,8 @@ export const MIGRATIONS: readonly Migration[] = [
   // 版 14：管理者が、記録を置くために作ったアカウントの行（席。DK-0153）の、作った時刻。本人が、はじめてログインすると、空になる。
   // 席だけの行かは、この列だけでは決めない（login/accounts.ts の `seatOnly`）。
   [`ALTER TABLE accounts ADD COLUMN reserved_at INTEGER`],
+  // 版 15：アカウントの Discord の番号を、管理者が、最後に外したか、付けた時刻（DK-0155）。まだなら、空。
+  [`ALTER TABLE accounts ADD COLUMN renumbered_at INTEGER`, `CREATE INDEX accounts_renumbered ON accounts (renumbered_at) WHERE renumbered_at IS NOT NULL`],
 ];
 
 /**
@@ -211,7 +213,7 @@ export const SHARED_TABLES: Readonly<Record<string, 'take' | 'skip'>> = {
  */
 export const SHARED_COLUMNS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
   schema_versions: { version: 1 },
-  accounts: { id: 1, discord_id: 1, created_at: 1, admitted_at: 1, reserved_at: 14 },
+  accounts: { id: 1, discord_id: 1, created_at: 1, admitted_at: 1, reserved_at: 14, renumbered_at: 15 },
   applications: { account_id: 2, discord_name: 2, applied_at: 2 },
   invitations: { discord_id: 3, invited_at: 3 },
   suspensions: { discord_id: 4, suspended_at: 4, ends_at: 4 },

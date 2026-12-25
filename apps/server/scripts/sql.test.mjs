@@ -255,7 +255,8 @@ const RECORD_TABLES = new RegExp(`(?<!\\.)\\b(?:(?:FROM|JOIN)[\\s(]+|(?:INTO|UPD
 const RECORD_FILES = [
   // 表を作る。
   'shared/db.ts',
-  // 管理者の道（承認・そのほかの操作・見る）。
+  // 管理者の道（承認・そのほかの操作・見る・番号の外れた人の一覧〔走者の名前〕）。
+  'admin/numbers.ts',
   'records/approve.ts',
   'records/moderate.ts',
   'records/place.ts',

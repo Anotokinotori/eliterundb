@@ -9,12 +9,13 @@
 //   （行を足す。その人の、期限の切れた行は、消す）と、ログアウトしたとき（その行を消す）だけ。
 // - ほかに、ログインの行を足すのは、管理者が、パスキーの確かめを通したとき（login/admin.ts の `finishCheck`。DK-0072）だけ：
 //   同じログインを、新しい合言葉の行に移す（切れる時刻は、変えない）。前の合言葉の行は、少しだけ残って、切れる。
-// - ほかに、ログインの行が消えるのは、管理者がその人のログインを切ったとき（admin/measures.ts）と、本人が退会を選んだとき
-//   （account/withdrawal.ts。DK-0082）。どちらも、その人の全部。アカウントの行が消えると、一緒に消える（外部キー）。
+// - ほかに、ログインの行が消えるのは、管理者がその人のログインを切ったとき（admin/measures.ts）・その人の Discord の番号を外したとき
+//   （admin/numbers.ts。DK-0155）と、本人が退会を選んだとき（account/withdrawal.ts。DK-0082）。どれも、その人の全部。アカウントの行が消えると、一緒に消える（外部キー）。
 // - 全員分のログインを、一括で切る（SEC-DEC-0014 の7）：Worker の秘密 `SESSION_EPOCH`（ログインの代）を、前と違う値に変える。
 //   ログインは、作ったときの代を覚えていて、今の代と違えば、通らない。共有のデータを書かずに、効く（SEC-DEC-0018 の1）。
 //   代が、無い・読めないときは、だれも、ログインしていないものとして扱い、新しいログインも、作らない（確かめられないときは、通さない）。
 // - 確かめられないとき（共有のデータが読めない）は、投げる（道は、落ちたときの断りを返す。ログインが切れた、とは答えない）。
+import { rowsOf } from '../admin/log.ts';
 import { shared, type SharedBindings, type SharedDb, type SharedStatement } from '../shared/db.ts';
 
 /** ログインのクッキーの名前。 */
@@ -172,7 +173,8 @@ export const CLEARED_COOKIE = `${SESSION_COOKIE}=; Max-Age=0; ${ATTRIBUTES}`;
 
 // その人の、切れたログインの行を、消す。
 const SWEEP = `DELETE FROM sessions WHERE account_id = ? AND expires_at <= ?`;
-const START = `INSERT INTO sessions (token_hash, account_id, epoch, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`;
+// `?6` は、ログインした人の、Discord の番号：アカウントの番号が、もう替わっていれば、入らない（NULL なら、見ない）。
+const START = `INSERT INTO sessions (token_hash, account_id, epoch, created_at, expires_at) SELECT ?1, a.id, ?3, ?4, ?5 FROM accounts AS a WHERE a.id = ?2 AND (?6 IS NULL OR a.discord_id = ?6) RETURNING account_id`;
 // 同じ1回の読みで、その人の Discord の番号に、効いている止め（表 `suspensions`。期限が無いか、過ぎていない）があるかも読む（DK-0074）。
 // `?3` は、今の時刻（ログインの期限と、止めの期限を、同じ時刻で見る）。
 const SUSPENDED = `LEFT JOIN suspensions AS u ON u.discord_id = a.discord_id AND (u.ends_at IS NULL OR u.ends_at > ?3)`;
@@ -206,10 +208,13 @@ export function sweepOf(db: SharedDb, accountId: string, now: number): SharedSta
 /**
  * ログインを、1つ作る。返すのは、クッキーに入れる合言葉（共有のデータには、ハッシュだけが残る）。
  * `epoch` は、今の代（`readEpoch` で読めたもの。読めないときは、作らない）。同じ取引で、そのアカウントの、期限の切れたログインを消す。
+ * `discordId` は、Discord で確かめた、その人の番号（ログインの道は、いつも渡す）：アカウントを引いてから、ここまでのあいだに、番号が外れたか、
+ * 替わっていれば、ログインを作らずに、投げる。アカウントが無いときも、投げる。
  */
-export async function startSession(db: SharedDb, accountId: string, epoch: string, now: number): Promise<string> {
+export async function startSession(db: SharedDb, accountId: string, epoch: string, now: number, discordId: string | null = null): Promise<string> {
   const token = newToken();
-  await db.batch([sweepOf(db, accountId, now), db.prepare(START).bind(await hashOf(token), accountId, epoch, now, now + SESSION_MS)]);
+  const [, started] = await db.batch([sweepOf(db, accountId, now), db.prepare(START).bind(await hashOf(token), accountId, epoch, now, now + SESSION_MS, discordId)]);
+  if (rowsOf(started).length !== 1) throw new Error('the session was not started');
   return token;
 }
 

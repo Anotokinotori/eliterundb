@@ -1,7 +1,7 @@
 // 共有のデータの、2つの時点の姿を比べる（DK-0092）。戻す前の写しから、足し直す人を選ぶ所と、戻して変わったものの一覧。
 // ここは、何も読まない・書かない（姿は、backup-format.ts の形で、受け取る）。
 import { recordSubject } from '../admin/log.ts';
-import { numberIn } from '../login/accounts.ts';
+import { isDetached, numberIn } from '../login/accounts.ts';
 import { rowsIn, type SharedCopy } from './backup-format.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -9,9 +9,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * 足し直す人（reapply.ts）：アカウントの番号・Discord の番号・作った時刻。`name` は、申請に置く、ユーザー名（申請を置かない人は、null）。
  * `admitted`：入室していたか（申請を置く訳が、入室していたことだけの人。あとで取り消していれば、置かない）。`reservedAt`：席（login/accounts.ts の
- * `seatOnly`）なら、その時刻。
+ * `seatOnly`）なら、その時刻。`renumberedAt`：管理者が、番号を最後に外したか、付けた時刻（無ければ、null。admin/numbers.ts）。
  */
-export type Person = { readonly id: string; readonly discordId: string; readonly createdAt: number; readonly reservedAt: number | null; readonly name: string | null; readonly appliedAt: number; readonly admitted: boolean };
+export type Person = { readonly id: string; readonly discordId: string; readonly createdAt: number; readonly reservedAt: number | null; readonly renumberedAt: number | null; readonly name: string | null; readonly appliedAt: number; readonly admitted: boolean };
 
 type Row = Record<string, unknown>;
 const numberOr = (value: unknown, other: number): number => (typeof value === 'number' ? value : other);
@@ -32,8 +32,8 @@ export function peopleOf(copy: SharedCopy, after: number): readonly Person[] {
     const appliedAt = numberOr(application?.['applied_at'], numberOr(admittedAt, createdAt));
     if (Math.max(createdAt, numberOr(admittedAt, 0), application === undefined ? 0 : appliedAt) <= since) return [];
     const name = application === undefined ? (admitted ? '' : null) : String(application['discord_name']);
-    const reservedAt = typeof row['reserved_at'] === 'number' ? row['reserved_at'] : null;
-    return [{ id: String(row['id']), discordId: String(row['discord_id']), createdAt, reservedAt, name, appliedAt, admitted: application === undefined && admitted }];
+    const [reservedAt, renumberedAt] = [row['reserved_at'], row['renumbered_at']].map((time) => (typeof time === 'number' ? time : null)) as [number | null, number | null];
+    return [{ id: String(row['id']), discordId: String(row['discord_id']), createdAt, reservedAt, renumberedAt, name, appliedAt, admitted: application === undefined && admitted }];
   });
 }
 
@@ -55,9 +55,13 @@ export function ownersIn(copy: SharedCopy): ReadonlyMap<unknown, string> {
 export type Who = { readonly accountId: string | null; readonly discordId: string | null; readonly recordId?: string };
 /** 前には、あって、今は、無いもの（`gone`）と、前には、無くて、今は、あるもの（`back`）。それぞれ `WHO_MAX` 件までと、全部の数。 */
 export type Change = { readonly gone: readonly Who[]; readonly goneTotal: number; readonly back: readonly Who[]; readonly backTotal: number };
+/** Discord の番号が、前と違うアカウント。`before` は前の番号、`now` は今の番号（どちらも、外れていれば、null）。 */
+export type Renumbered = { readonly accountId: string; readonly before: string | null; readonly now: string | null };
 export type Differences = {
   /** アカウント。 */
   readonly accounts: Change;
+  /** Discord の番号が変わったアカウント（消し始めたものは、数えない）。`WHO_MAX` 件までと、全部の数。 */
+  readonly numbers: { readonly changed: readonly Renumbered[]; readonly total: number };
   /** 入室している人。 */
   readonly members: Change;
   readonly applications: Change;
@@ -80,8 +84,8 @@ export const WHO_MAX = 200;
 /**
  * 前の姿（`before`。`takenAt` に取った写し）と、今の姿の違い。`at` は、今。
  * 写しより後の、ふつうの操作は、数えない（この一覧は、開けたあとにも見る。写しが、事故の直前のものでないこともある）：写しより後に出来た行は、
- * 戻ってきたものではない。写しより後に、管理者が、入室を取り消した人・控えから外した人・消した記録・見せた記録と、入室して控えが要らなくなった人は、
- * 無くなったものではない。
+ * 戻ってきたものではない。写しより後に、管理者が、入室を取り消した人・控えから外した人・消した記録・見せた記録と、入室したか、番号を付けて、控えが
+ * 要らなくなった人は、無くなったものではない。写しより後に、管理者が、外したか付けた番号は、変わったものではない。
  * 数えると、正しく切った人を、元に戻すかを、聞くことになる。
  */
 export function differencesOf(before: SharedCopy, now: SharedCopy, { takenAt, at }: { readonly takenAt: number; readonly at: number }): Differences {
@@ -102,6 +106,12 @@ export function differencesOf(before: SharedCopy, now: SharedCopy, { takenAt, at
   };
   const owners = new Map([...ownersIn(before), ...ownersIn(now)]);
   const present = new Set(rowsIn(now, 'accounts').map((row) => row['id']));
+  const numbered = new Map(rowsIn(before, 'accounts').map((row) => [row['id'], String(row['discord_id'])]));
+  const renumbered = rowsIn(now, 'accounts').flatMap((row): readonly Renumbered[] => {
+    const [was, is] = [numbered.get(row['id']), String(row['discord_id'])];
+    if (was === undefined || was === is || numberOr(row['renumbered_at'], 0) > takenAt || (numberIn(is) === null && !isDetached(is))) return [];
+    return [{ accountId: String(row['id']), before: numberIn(was), now: numberIn(is) }];
+  });
   const recordsOf = (rows: readonly Row[]): { readonly list: readonly Who[]; readonly total: number } => ({
     list: rows.slice(0, WHO_MAX).map(({ id }) => ({ accountId: owners.get(id) ?? null, discordId: discordOf.get(owners.get(id)) ?? null, recordId: String(id) })),
     total: rows.length,
@@ -118,9 +128,10 @@ export function differencesOf(before: SharedCopy, now: SharedCopy, { takenAt, at
   const logged = new Set(rowsIn(now, 'admin_log').map(line));
   return {
     accounts: change('accounts', 'id', 'created_at'),
+    numbers: { changed: renumbered.slice(0, WHO_MAX), total: renumbered.length },
     members: change('accounts', 'id', 'admitted_at', { keep: (row) => row['admitted_at'] !== null, except: undone('revoke', 'account_id') }),
     applications: change('applications', 'account_id', 'applied_at'),
-    invitations: change('invitations', 'discord_id', 'invited_at', { except: new Set([...undone('uninvite', 'discord_id'), ...admitted]) }),
+    invitations: change('invitations', 'discord_id', 'invited_at', { except: new Set([...undone('uninvite', 'discord_id'), ...undone('number-attach', 'discord_id'), ...admitted]) }),
     suspensions: change('suspensions', 'discord_id', 'suspended_at', { keep: (row) => row['ends_at'] === null || numberOr(row['ends_at'], 0) > at }),
     withdrawals: change('withdrawals', 'account_id', 'requested_at', { keep: (row) => (row['erasing_at'] ?? null) === null }),
     records: inRecords(

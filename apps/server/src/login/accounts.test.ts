@@ -2,7 +2,7 @@ import { env } from 'cloudflare:test';
 import { ENTRANCE_MODES, type EntranceMode } from '@eliterundb/api-contract';
 import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { migrate, type SharedDb, type SharedStatement } from '../shared/db.ts';
-import { accountOf, type Arrival, arrivalOf, arrive, createAccount, leftSeat, numberIn, reserving } from './accounts.ts';
+import { accountOf, type Arrival, arrivalOf, arrive, createAccount, leftNumber, numberIn, reserving } from './accounts.ts';
 
 // アカウントを引く・作る（DK-0071）。共有のデータは、試験の実行環境の D1（手元の入れ物）。
 
@@ -507,7 +507,7 @@ describe('席だけの行（seatOnly。DK-0153）', () => {
       expect([(await accounts())[0]?.admitted_at, (await applications()).length], mode).toStrictEqual([mode === 'token' ? NOW : null, mode === 'approval' ? 1 : 0]);
       await db.prepare(`DELETE FROM accounts`).run();
       await seat();
-      const leaving = () => db.prepare(`UPDATE accounts SET discord_id = ${leftSeat('id')} WHERE id = '${SEAT}'`).run();
+      const leaving = () => db.prepare(`UPDATE accounts SET discord_id = ${leftNumber('id')} WHERE id = '${SEAT}'`).run();
       const got = await arrive(between(leaving), mode, ONE, { keyed: true, halted: false }, NOW);
       expect(got, mode).toStrictEqual({ accountId: expect.stringMatching(UUID) });
       expect(got, mode).toStrictEqual({ accountId: await accountOf(db, ONE.discordId) });
@@ -579,7 +579,7 @@ describe('席だけの行（seatOnly。DK-0153）', () => {
 
   test('消し始めた席の `discord_id`：Discord の番号には、ならない（numberIn は、null）', async () => {
     await seat();
-    await db.prepare(`UPDATE accounts SET discord_id = ${leftSeat('id')}`).run();
+    await db.prepare(`UPDATE accounts SET discord_id = ${leftNumber('id')}`).run();
     const [row] = await accounts();
     expect(row?.discord_id).toBe(`seat:${SEAT}`);
     expect(numberIn(row?.discord_id ?? '')).toBeNull();

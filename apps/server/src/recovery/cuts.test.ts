@@ -391,6 +391,14 @@ describe('入れ直す（refillCuts）', () => {
     expect(await cuts()).toStrictEqual([cut('revoke', 'a', NOW + 3)]);
   });
 
+  test('番号を外した・付けた跡も、足す（その時刻で）。先に入っている、新しい記録は、変えない。残す長さより前のものは、入れない', async () => {
+    for (const [id, number] of [['a', ONE], ['b', '2'], ['c', '3'], ['d', '4']] as const) await account(id, number, 1);
+    for (const [id, at] of [['a', NOW], ['b', NOW + 1], ['c', NOW + 4 - CUT_KEEP_MS]] as const) await real.prepare(`UPDATE accounts SET renumbered_at = ? WHERE id = ?`).bind(at, id).run();
+    await mustNote(env, [cut('number-detach', 'b', NOW + 2)]);
+    await refillCuts(env, real, NOW + 4);
+    expect(await cuts()).toStrictEqual([cut('number-detach', 'a', NOW), cut('number-detach', 'b', NOW + 2)]);
+  });
+
   test('ほかの人を通しても、取り消した人の分は、入る。取り消した跡が、2つあれば、あとの時刻で、1行', async () => {
     await account('a', ONE, 1);
     await account('b', '2', null);

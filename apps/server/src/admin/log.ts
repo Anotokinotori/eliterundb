@@ -1,6 +1,6 @@
 // 管理者の操作の履歴（DK-0075。MOD-DEC-0002・DATA-DEC-0026）。道は、api.ts。
 //
-// - 管理の操作（admin/admission.ts・admin/measures.ts・admin/withdrawals.ts・admin/catalog.ts・admin/enemyKinds.ts・records/approve.ts・records/moderate.ts・records/runners.ts・records/place.ts・records/daily.ts・recovery/reapply.ts・recovery/rebuild.ts）は、何かを変えるときに、同じ取引（batch）の中で、ここに、1行入れる。
+// - 管理の操作（admin/admission.ts・admin/measures.ts・admin/withdrawals.ts・admin/numbers.ts・admin/catalog.ts・admin/enemyKinds.ts・records/approve.ts・records/moderate.ts・records/runners.ts・records/place.ts・records/daily.ts・recovery/reapply.ts・recovery/rebuild.ts）は、何かを変えるときに、同じ取引（batch）の中で、ここに、1行入れる。
 //   入れる条件は、その操作が、何かを変える条件と、同じ（文の中に書く）。何も変えない操作（相手が無い、など）では、入らない。
 //   文の中に、条件が無いのは、2つ：止める操作（suspend。期限が、今より先でなければ、取引の前に、やめる。先なら、いつも、行を変える）と、
 //   復元（recovery-apply：巻き戻したあとに、記録を当て直した。recovery-restore：写しから戻した。変わった行が無くても、入れる。
@@ -25,7 +25,7 @@ import type { SharedDb } from '../shared/db.ts';
 export const LIST_MAX = 200;
 
 /** 履歴に残す、操作の名前。足すときは、ここに足す（前からある名前は、変えない。前の行が、読めなくなる）。 */
-export const ADMIN_ACTIONS = ['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds', 'record-approve', 'record-decline', 'record-amend', 'record-fix', 'record-hide', 'record-show', 'record-erase', 'runner-hide', 'runner-rename', 'post-limit-on', 'post-limit-off', 'record-place', 'seat-erase'] as const;
+export const ADMIN_ACTIONS = ['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds', 'record-approve', 'record-decline', 'record-amend', 'record-fix', 'record-hide', 'record-show', 'record-erase', 'runner-hide', 'runner-rename', 'post-limit-on', 'post-limit-off', 'record-place', 'seat-erase', 'number-detach', 'number-attach'] as const;
 export type AdminAction = (typeof ADMIN_ACTIONS)[number];
 
 /** 履歴の1行。 */
@@ -40,7 +40,7 @@ export type LogEntry = {
   readonly action: string;
   /** 相手の、アカウントの番号（アカウントを相手にした操作・公開する記録と申請への操作では、出した人）。ほかは、null。 */
   readonly accountId: string | null;
-  /** 相手の、Discord の番号（番号を相手にした操作）。ほかは、null（保存期間が過ぎて、空にした行も。`forgetNumbers`）。 */
+  /** 相手の、Discord の番号（番号を相手にした操作。`number-detach` は、外した番号、`number-attach` は、付けた番号）。ほかは、null（保存期間が過ぎて、空にした行も。`forgetNumbers`）。 */
   readonly discordId: string | null;
   /** 止めたときの、期限（ミリ秒）。期限の無い止めと、ほかの操作は、null。 */
   readonly endsAt: number | null;

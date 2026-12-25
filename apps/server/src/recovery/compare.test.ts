@@ -22,7 +22,7 @@ describe('足し直す人（peopleOf）', () => {
       }),
       AFTER,
     );
-    const person = (id: string, createdAt: number, name: string | null, appliedAt: number, admitted: boolean) => ({ id, discordId: `d-${id}`, createdAt, reservedAt: null, name, appliedAt, admitted });
+    const person = (id: string, createdAt: number, name: string | null, appliedAt: number, admitted: boolean) => ({ id, discordId: `d-${id}`, createdAt, reservedAt: null, renumberedAt: null, name, appliedAt, admitted });
     expect(people).toStrictEqual([
       person('new', AFTER + 1, null, AFTER + 1, false),
       person('new-in', AFTER + 1, '', AFTER + 2, true),
@@ -41,6 +41,11 @@ describe('足し直す人（peopleOf）', () => {
     expect(settledIn(copy({}))).toStrictEqual([]);
   });
 
+  test('番号を替えた人は、替えた時刻も', () => {
+    const taken = copy({ accounts: [{ ...account('a', AFTER + 1), discord_id: 'moved:a', renumbered_at: AFTER + 2 }] });
+    expect(peopleOf(taken, AFTER).map((one) => [one.id, one.discordId, one.renumberedAt])).toStrictEqual([['a', 'moved:a', AFTER + 2]]);
+  });
+
   test('表が無い写し（前の版）でも、落ちない', () => {
     expect(peopleOf(copy({}), 0)).toStrictEqual([]);
     expect(peopleOf(copy({ accounts: [account('a', AFTER + 1)] }), AFTER)).toHaveLength(1);
@@ -53,7 +58,7 @@ describe('違いの一覧（differencesOf）', () => {
     expect(differencesOf(copy({ accounts: [left] }), copy({}), { takenAt: 1, at: 2 }).accounts.gone).toStrictEqual([expect.objectContaining({ accountId: 'left', discordId: null })]);
   });
   const none = { gone: [], goneTotal: 0, back: [], backTotal: 0 };
-  const SAME = { accounts: none, members: none, applications: none, invitations: none, suspensions: none, withdrawals: none, records: none, hidden: none, logGone: 0 };
+  const SAME = { accounts: none, numbers: { changed: [], total: 0 }, members: none, applications: none, invitations: none, suspensions: none, withdrawals: none, records: none, hidden: none, logGone: 0 };
   const NOW = { takenAt: AFTER, at: AFTER };
   const who = (accountId: string) => ({ accountId, discordId: `d-${accountId}` });
   const change = (gone: readonly unknown[], back: readonly unknown[]) => ({ gone, goneTotal: gone.length, back, backTotal: back.length });
@@ -77,6 +82,7 @@ describe('違いの一覧（differencesOf）', () => {
     });
     expect(differencesOf(before, now, NOW)).toStrictEqual({
       accounts: change([who('c')], [who('x')]),
+      numbers: { changed: [], total: 0 },
       members: change([who('a')], [who('x')]),
       applications: change([who('c')], []),
       invitations: change([{ accountId: null, discordId: 'i1' }], [{ accountId: null, discordId: 'i2' }]),
@@ -109,6 +115,7 @@ describe('違いの一覧（differencesOf）', () => {
     const of = (discordId: string) => ({ accountId: null, discordId });
     expect(differencesOf(before, nowWith(AFTER), { takenAt: AFTER, at: AFTER + DAY })).toStrictEqual({
       accounts: change([], [who('new')]),
+      numbers: { changed: [], total: 0 },
       members: change([who('cut'), who('lost')], [who('new'), who('late')]),
       applications: change([], [who('cut')]),
       invitations: change([of('off')], [of('on')]),
@@ -118,6 +125,23 @@ describe('違いの一覧（differencesOf）', () => {
       hidden: none,
       logGone: 0,
     });
+  });
+
+  test('番号が変わったアカウント：前の番号と、今の番号（外れていれば、null）。写しより後に、替えたものと、消し始めた席・人は、数えない', () => {
+    const numbered = (id: string, discordId: string, at: number | null = null) => ({ ...account(id, 1), discord_id: discordId, renumbered_at: at });
+    const before = copy({ accounts: [numbered('same', '1'), numbered('off', '2'), numbered('on', 'moved:on', 5), numbered('other', '4'), numbered('late', '5'), numbered('left', '6'), numbered('still', 'moved:still', 5), numbered('gone', '8')] });
+    const now = copy({ accounts: [numbered('same', '1'), numbered('off', 'moved:off', 9), numbered('on', '3'), numbered('other', '44', AFTER), numbered('late', 'moved:late', AFTER + 1), numbered('left', 'seat:left'), numbered('still', 'moved:still', 5), numbered('new', '9', 9)] });
+    expect(differencesOf(before, now, NOW).numbers).toStrictEqual({ changed: [{ accountId: 'off', before: '2', now: null }, { accountId: 'on', before: null, now: '3' }, { accountId: 'other', before: '4', now: '44' }], total: 3 });
+    // 番号を替えた時刻の列が無い写し（前の版）でも、落ちない。
+    expect(differencesOf(copy({ accounts: [account('a', 1)] }), copy({ accounts: [{ ...account('a', 1), discord_id: 'moved:a' }] }), NOW).numbers).toStrictEqual({ changed: [{ accountId: 'a', before: 'd-a', now: null }], total: 1 });
+    // 外れている人は、ほかの一覧でも、番号が、空で出る。
+    expect(differencesOf(copy({ accounts: [{ ...account('m', 1, 1), discord_id: 'moved:m' }] }), copy({}), NOW).members.gone).toStrictEqual([{ accountId: 'm', discordId: null }]);
+  });
+
+  test('写しより後に、番号を付けて、控えが要らなくなった番号は、無くなった控えに、数えない', () => {
+    const before = copy({ accounts: [account('a', 1)], invitations: [{ discord_id: '1', invited_at: 1 }, { discord_id: '2', invited_at: 1 }] });
+    const now = copy({ accounts: [account('a', 1)], admin_log: [{ id: 1, at: AFTER + 1, action: 'number-attach', account_id: 'a', discord_id: '1' }] });
+    expect(differencesOf(before, now, { takenAt: AFTER, at: AFTER + DAY }).invitations).toStrictEqual(change([{ accountId: null, discordId: '2' }], []));
   });
 
   test('入室して、控えが要らなくなった人は、無くなった控えに、数えない', () => {

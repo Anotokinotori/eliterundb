@@ -4,8 +4,11 @@ import { isDeepStrictEqual } from 'node:util';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { cancelWithdrawal, requestWithdrawal, WITHDRAW_WAIT_MS } from '../account/withdrawal.ts';
 import { grant, invite, refuse, revoke } from '../admin/admission.ts';
+import { lift } from '../admin/measures.ts';
+import { attachNumber, detachNumber, listDetached } from '../admin/numbers.ts';
+import { cancelWithdrawalOf } from '../admin/withdrawals.ts';
 import { QUIET_WATCH } from '../catalog/fake-source.ts';
-import { arrive } from '../login/accounts.ts';
+import { arrive, isDetached } from '../login/accounts.ts';
 import type { Insider } from '../login/admit.ts';
 import { readSession, startSession } from '../login/session.ts';
 import { contentOf, type ContentRow } from '../records/content.ts';
@@ -32,7 +35,7 @@ import { prepareRollback, restoreBackup, takeNow } from './restore.ts';
 // 足す・狭める・取り下げる・戻す（同じ瞬間に、続けて押すことも）・退会の予約を置く・取り消す。管理者が、承認する・断る・申請と記録の中身を直す・
 // 隠す・見せる（続けて押すことも）・消す・1人の記録をまとめて隠す・走者の名前を直す・1日1投稿を切り替える・
 // 記録を代わりに置く（まだアカウントの無い Discord の番号にも。DK-0154）・席を消す・来た人の申請を断る・入室の許可を取り消す。その番号の人が、
-// はじめてログインする（関所の形と、鍵を出すかは、でたらめ）。
+// はじめてログインする（関所の形と、鍵を出すかは、でたらめ）。管理者が、アカウントの Discord の番号を外す・付ける・前の番号の止めを外す（DK-0155）。
 // 時刻で動く処理が動き、共有のデータを、前の時点に戻す（支度をして巻き戻す・手で取った写しから戻す・古い写ししか無い・写しが無い）。
 //
 // 操作のたびに、別に持った模型（だれの・どの記録が・どの中身で、見えてよいか）と、だれにでも返す読み方の答えの全部を、比べる：
@@ -45,6 +48,8 @@ import { prepareRollback, restoreBackup, takeNow } from './restore.ts';
 // ⑤ 管理者が見る、走者1人の記録の一覧は、模型と同じ（分け・数・名前が、直す前のものに戻っているか）。管理者が直す前の名前は、そのあとに管理者が
 //    見せた（承認した）記録のほかには、出ない。
 // ⑥ 席の一覧は、模型と同じ（人・記録の数・待っている申請の数）。どの番号の人も、鍵を出さずに来て入れるのは、本人が、前にログインしたことのある番号だけ。
+// ⑦ 番号の外れたアカウントの一覧は、模型と同じ。外した番号の人は、付け直すまで、どこへ戻しても、そのアカウントに入れない。外れているあいだ、その人の
+//    待っている申請は、承認できない。
 // 古い写しから足し直したときだけは、①②を「模型の中にあるものだけ」で見て、足し直されたとおりに、模型を合わせる。
 
 const RUNS = 16;
@@ -60,7 +65,10 @@ const HALTED = { ...OPEN, HALT: 'site' };
 /** 人（アカウントの、一生）。同じ Discord の番号でも、アカウントが作り直されたら、別の人として、並びの後ろに足す。 */
 type Person = {
   readonly account: string;
-  readonly discord: string;
+  /** Discord の番号。外れていれば、null。 */
+  readonly discord: string | null;
+  /** 番号を外した回数（前の時点に戻しても、減らない）。 */
+  readonly detaches: number;
   /** 管理者が作って、本人は、まだログインしていない。 */
   readonly seat: boolean;
   /** 本人が、ログインしたことがある（前の時点に戻しても、変わらない）。 */
@@ -97,13 +105,13 @@ type Kept = {
 };
 type Waiting = { readonly owner: number; readonly sent: SentContent; readonly fixes: boolean };
 type Declined = Waiting & { readonly at: number };
-/** 見えてよいものの、全部。`records` は、掲載した記録（消したものは、無い）。`waiting` は、待っている申請。`declined` は、断った申請。 */
-type Model = { limit: boolean; readonly people: Person[]; readonly records: Map<string, Kept>; readonly waiting: Map<string, Waiting>; readonly declined: Map<string, Declined> };
-const copied = ({ limit, people, records, waiting, declined }: Model): Model => ({ limit, people: [...people], records: new Map(records), waiting: new Map(waiting), declined: new Map(declined) });
+/** 見えてよいものの、全部。`records` は、掲載した記録（消したものは、無い）。`waiting` は、待っている申請。`declined` は、断った申請。`stopped` は、利用を止めている番号。 */
+type Model = { limit: boolean; readonly people: Person[]; readonly records: Map<string, Kept>; readonly waiting: Map<string, Waiting>; readonly declined: Map<string, Declined>; readonly stopped: Set<string> };
+const copied = ({ limit, people, records, waiting, declined, stopped }: Model): Model => ({ limit, people: [...people], records: new Map(records), waiting: new Map(waiting), declined: new Map(declined), stopped: new Set(stopped) });
 
-const nobody = (account: string, discord: string, seat: boolean): Person => ({ account, discord, seat, came: !seat, left: false, revoked: false, name: null, runner: null, leaves: null, gone: false, renames: 0, renamedAt: 0, behind: false, sentOn: null });
+const nobody = (account: string, discord: string, seat: boolean): Person => ({ account, discord, detaches: 0, seat, came: !seat, left: false, revoked: false, name: null, runner: null, leaves: null, gone: false, renames: 0, renamedAt: 0, behind: false, sentOn: null });
 /** 本人が来たことが、切ったものの記録から分かる（戻す前の写しが無くても、席に戻らない）。 */
-const traced = ({ left, revoked }: Person): boolean => left || revoked;
+const traced = ({ left, revoked, detaches }: Person): boolean => left || revoked || detaches > 0;
 /** 2つめの取引（見たあとの、書く取引）の前に、`work` が入る、共有のデータ。 */
 function beforeWriting(db: SharedDb, work: () => Promise<unknown>): SharedDb {
   let turns = 0;
@@ -143,12 +151,14 @@ async function run(seed: number): Promise<Record<string, number>> {
   /** ログインした人（アカウントの番号ごと）。 */
   const insiders = new Map<string, Insider>();
   for (let i = 0; i < PEOPLE; i++) insiders.set(`acc-${seed}-${i}`, await personOf(db, `acc-${seed}-${i}`, `discord-${seed}-${i}`));
-  /** 管理者が記録を置く、Discord の番号。本人が退会したら、新しい番号に替える。 */
-  let numbers = Array.from({ length: SEATS }, (_, i) => `seat-${seed}-${i}`);
+  /** 管理者が記録を置く、Discord の番号。本人が退会しても・別のアカウントから外しても、また使う。 */
+  const numbers = Array.from({ length: SEATS }, (_, i) => `seat-${seed}-${i}`);
 
   let now = NOW;
   let serial = 0;
-  let model: Model = { limit: false, people: [...insiders.keys()].map((id, i) => nobody(id, `discord-${seed}-${i}`, false)), records: new Map(), waiting: new Map(), declined: new Map() };
+  let model: Model = { limit: false, people: [...insiders.keys()].map((id, i) => nobody(id, `discord-${seed}-${i}`, false)), records: new Map(), waiting: new Map(), declined: new Map(), stopped: new Set() };
+  /** 外してから、付け直していない、アカウントと番号（前の時点に戻しても、変わらない）。 */
+  const barred = new Map<string, Set<string>>();
   /** 今までに出てきた、番号の全部。 */
   const [records, requests, runners, versions] = [new Set<string>(), new Set<string>(), new Set<string>(), new Set<string>()];
   /** 今までに使った、名前と中身の、見分ける言葉（持ち主と、記録の番号）。 */
@@ -177,9 +187,16 @@ async function run(seed: number): Promise<Record<string, number>> {
   const open = (owner: number): boolean => present(owner) && model.people[owner]?.leaves === null;
   /** 席だけの人。 */
   const seated = (owner: number): boolean => open(owner) && model.people[owner]?.seat === true;
-  /** 本人が、操作できる。`own` は、退会の予約をしていても。 */
-  const own = (owner: number): boolean => present(owner) && !seated(owner);
-  const active = (owner: number): boolean => open(owner) && !seated(owner);
+  /** 番号が外れている。 */
+  const off = (owner: number): boolean => present(owner) && model.people[owner]?.discord === null;
+  /** 今の番号の利用が、止まっている。 */
+  const halted = (owner: number): boolean => model.stopped.has(model.people[owner]?.discord ?? '');
+  /** 本人が、操作できる。`own` は、退会の予約をしていても。`entered` は、操作できなくても（ログインしたことが、あるだけ）。 */
+  const entered = (owner: number): boolean => present(owner) && !seated(owner);
+  const own = (owner: number): boolean => entered(owner) && !off(owner) && !halted(owner);
+  const active = (owner: number): boolean => open(owner) && own(owner);
+  /** その人の申請を、承認できる。 */
+  const reachable = (owner: number): boolean => open(owner) && !off(owner) && !halted(owner);
   /** そのうちの、入室の許可がある人。 */
   const admittedOnes = async (owners: readonly number[]): Promise<readonly number[]> => {
     const ids = new Set((await db.prepare(`SELECT id FROM accounts WHERE admitted_at IS NOT NULL`).all<{ id: string }>()).results.map(({ id }) => id));
@@ -349,12 +366,25 @@ async function run(seed: number): Promise<Record<string, number>> {
     if (seats.length > 0) count('with a seat');
     // 入室の許可を取り消した人は、前の時点に戻しても、許可の無いまま。
     expect(await admittedOnes([...model.people.keys()].filter((owner) => model.people[owner]?.revoked === true))).toStrictEqual([]);
-    for (const discordId of new Set([...numbers, ...model.people.map((one) => one.discord)])) {
+    for (const discordId of new Set([...numbers, ...model.stopped, ...[...barred.values()].flatMap((some) => [...some]), ...model.people.flatMap((one) => one.discord ?? [])])) {
       const answer = await arrive(db, 'approval', { discordId, name: 'x' }, { keyed: false, halted: false }, now);
-      const owner = model.people.findIndex((one, i) => one.discord === discordId && present(i));
-      if (typeof answer === 'string') expect([answer, own(owner)], discordId).toStrictEqual(['key-needed', false]);
-      // 消し始めた人（次の回で消える）は、ログインできてよい。
-      else expect([model.people[ownerOf(answer.accountId)]?.came, own(owner) || model.people[ownerOf(answer.accountId)]?.gone], discordId).toStrictEqual([true, true]);
+      const owner = holder(discordId);
+      if (typeof answer === 'string') expect([answer, entered(owner)], discordId).toStrictEqual([model.stopped.has(discordId) ? 'suspended' : 'key-needed', false]);
+      else expect([ownerOf(answer.accountId), model.people[owner]?.came, barred.get(answer.accountId)?.has(discordId) ?? false], discordId).toStrictEqual([owner, true, false]);
+    }
+  };
+  /** その番号の人（いなければ、-1）。 */
+  const holder = (discordId: string): number => model.people.findIndex((one, i) => one.discord === discordId && present(i));
+
+  /** 番号の外れたアカウントの一覧を、比べる。その人たちの申請は、承認できない。 */
+  const checkNumbers = async () => {
+    const outs = [...model.people.keys()].filter(off);
+    expect((await listDetached(db, BY)).detached.map((one) => one.accountId).sort()).toStrictEqual(outs.flatMap((owner) => model.people[owner]?.account ?? []).sort());
+    if (outs.length > 0) count('with a detached account');
+    for (const [id, { owner }] of model.waiting) {
+      if (!off(owner)) continue;
+      expect(await approve(db, id, await revisionOf('record_requests', id), now)).toBe(false);
+      count('a request of a detached account waits');
     }
   };
 
@@ -382,6 +412,7 @@ async function run(seed: number): Promise<Record<string, number>> {
     await checkList();
     await checkHidden();
     await checkSeats();
+    await checkNumbers();
   };
 
   /** 期限の来た記録と人と、断ってから30日の申請が、消える。 */
@@ -396,8 +427,6 @@ async function run(seed: number): Promise<Record<string, number>> {
     for (const asked of [model.waiting, model.declined]) if (asked.get(id)?.fixes === true) asked.delete(id);
   };
   const erasePerson = (owner: number) => {
-    // 退会した人の番号には、もう置かない。
-    numbers = numbers.map((one, i) => (one === model.people[owner]?.discord && model.people[owner]?.seat === false ? `seat-${seed}-${i}-${(serial += 1)}` : one));
     setPerson(owner, { gone: true, name: null, runner: null });
     for (const [id, one] of model.records) if (one.owner === owner) model.records.delete(id);
     for (const asked of [model.waiting, model.declined]) for (const [id, one] of asked) if (one.owner === owner) asked.delete(id);
@@ -406,7 +435,8 @@ async function run(seed: number): Promise<Record<string, number>> {
 
   /** 前の時点 `then` に戻して、当て直したあとの、模型。`how`：支度の写しがある・写しが無い。 */
   const wentBack = (then: Model, how: 'ready' | 'none'): Model => {
-    const next: Model = { limit: then.limit, people: [], records: new Map(), waiting: new Map(), declined: new Map() };
+    // 外したあとの止めも、戻って来る。
+    const next: Model = { limit: then.limit, people: [], records: new Map(), waiting: new Map(), declined: new Map(), stopped: new Set([...then.stopped, ...model.stopped]) };
     for (const [owner, person] of model.people.entries()) {
       const old = then.people[owner];
       // 戻した先より後に出来た人は、戻す前の写しが無ければ、いなくなる。
@@ -416,9 +446,13 @@ async function run(seed: number): Promise<Record<string, number>> {
         continue;
       }
       if (old === undefined) count(person.seat ? 'a seat returns' : 'a person returns');
-      else if (old.seat) count(person.seat ? 'a seat stays' : `${person.left ? 'left' : person.revoked ? 'revoked' : 'came'}, then back to a seat ${how}`);
+      else if (old.seat) count(person.seat ? 'a seat stays' : `${person.left ? 'left' : person.revoked ? 'revoked' : person.detaches > 0 ? 'detached' : 'came'}, then back to a seat ${how}`);
+      if (old !== undefined && old.discord !== null && person.detaches > old.detaches) count(person.discord === null ? 'detached again' : 'detached, though it was attached');
+      if (model.people.some((one, i) => i < owner && one.gone && then.people[i]?.gone === false && one.discord !== null && one.discord === person.discord)) count(`the number of someone who left ${how}`);
       const named = how === 'ready' || old === undefined ? person : { ...person, seat: old.seat && !traced(person), name: old.name, runner: old.runner, sentOn: old.sentOn, behind: old.runner !== null && (person.renames > old.renames || old.behind) };
-      next.people.push({ ...named, leaves: person.leaves === null ? null : Math.max(person.leaves, now + WITHDRAW_WAIT_MS) });
+      // 付け直すのは、管理者。
+      const discord = old === undefined ? person.discord : person.detaches > old.detaches ? null : old.discord;
+      next.people.push({ ...named, discord, leaves: person.leaves === null ? null : Math.max(person.leaves, now + WITHDRAW_WAIT_MS) });
     }
     const gone = (owner: number): boolean => next.people[owner]?.gone === true;
     for (const [id, old] of then.records) {
@@ -457,13 +491,16 @@ async function run(seed: number): Promise<Record<string, number>> {
     const rows = (await db.prepare(`SELECT * FROM records`).all<ContentRow & { id: string; published_at: number; shown_at: number | null; hidden_at: number | null; dropped_at: number | null; due_at: number | null }>()).results;
     const routes = new Map([...before.records.values(), ...before.waiting.values()].flatMap(({ sent }) => (sent.route === null ? [] : [[sent.route.version.id, sent.route] as const])));
     const limit = (await db.prepare(`SELECT since FROM daily_limit`).first()) !== null;
-    const next: Model = { limit, people: [], records: new Map(), waiting: new Map(), declined: new Map() };
+    const stopped = (await db.prepare(`SELECT discord_id FROM suspensions`).all<{ discord_id: string }>()).results.map((one) => one.discord_id);
+    expect([...before.stopped].filter((one) => !stopped.includes(one))).toStrictEqual([]);
+    const next: Model = { limit, people: [], records: new Map(), waiting: new Map(), declined: new Map(), stopped: new Set(stopped) };
     const named = (await db.prepare(`SELECT id, account_id, ja, renamed_at, sent_on FROM runners`).all<{ id: string; account_id: string | null; ja: string; renamed_at: number | null; sent_on: string | null }>()).results;
     const seats = new Set((await listSeats(db, BY)).seats.map((one) => one.accountId));
-    const kept = new Set((await db.prepare(`SELECT id FROM accounts`).all<{ id: string }>()).results.map((one) => one.id));
+    const kept = new Map((await db.prepare(`SELECT id, discord_id FROM accounts`).all<{ id: string; discord_id: string }>()).results.map((one) => [one.id, isDetached(one.discord_id) ? null : one.discord_id]));
     for (const person of before.people) {
       const runner = named.find((one) => one.account_id === person.account);
-      if (person.gone || !kept.has(person.account)) {
+      const discord = kept.get(person.account);
+      if (person.gone || discord === undefined) {
         // 消した席の行は、次の回で消える（それまで、名前の行も、残っている）。
         if (person.came) expect(runner).toBeUndefined();
         next.people.push({ ...person, gone: true, name: null, runner: null });
@@ -471,9 +508,11 @@ async function run(seed: number): Promise<Record<string, number>> {
       }
       const seat = seats.has(person.account);
       if (person.seat || traced(person)) expect(seat).toBe(person.seat);
+      // 番号は、前のままか、外れている。
+      if (discord !== null) expect(discord).toBe(person.discord);
       const behind = runner !== undefined && (runner.renamed_at ?? 0) < person.renamedAt;
       if (runner !== undefined && replaced.has(runner.ja)) expect(behind).toBe(true);
-      next.people.push({ ...person, seat, name: runner?.ja ?? null, runner: runner?.id ?? null, sentOn: runner?.sent_on ?? null, behind, leaves: person.leaves === null ? null : Math.max(person.leaves, now + WITHDRAW_WAIT_MS) });
+      next.people.push({ ...person, discord, seat, name: runner?.ja ?? null, runner: runner?.id ?? null, sentOn: runner?.sent_on ?? null, behind, leaves: person.leaves === null ? null : Math.max(person.leaves, now + WITHDRAW_WAIT_MS) });
     }
     for (const row of rows) {
       const one = before.records.get(row.id);
@@ -505,14 +544,14 @@ async function run(seed: number): Promise<Record<string, number>> {
     model = next;
   };
 
-  /** 前の時点へ戻して、当て直す。 */
-  const goBack = async (nearest = false) => {
+  /** 前の時点へ戻して、当て直す。`nearest` が 0 でなければ、いちばん近い時点へ（写しの無い戻し方を、その分、多めに）。 */
+  const goBack = async (nearest = 0) => {
     points = points.filter(({ at }) => at > now - 25 * DAY_MS);
     // 手で取った写しが、もう上限まであれば、支度ができない（断る）。写しの無い戻し方にする（写しの入れ物は、空になる）。
     const full = (await listBackups(env, BY, now)).backups.filter(({ byHand }) => byHand).length >= BACKUPS_BY_HAND;
-    const how = full ? 'none' : (pick(['ready', 'ready', 'copy', 'old', 'none'] as const) ?? 'ready');
+    const how = full ? 'none' : (pick([...(['ready', 'ready', 'copy', 'old', 'none'] as const), ...Array.from({ length: nearest }, () => 'none' as const)]) ?? 'ready');
     const fits = points.filter(({ copy, at }) => (how !== 'copy' || copy) && at < now);
-    const to = nearest ? fits.at(-1) : pick(fits);
+    const to = nearest > 0 ? fits.at(-1) : pick(fits);
     if (to === undefined) return;
     // 支度をしないと、いちばん新しい印より後へ戻したことには、気づけない。
     if (how === 'old' || how === 'none') await tick();
@@ -588,18 +627,17 @@ async function run(seed: number): Promise<Record<string, number>> {
   };
 
   /** 番号の人に、記録を1つ、代わりに置く。置けたら、その人。 */
-  const place = async (discordId: string): Promise<number | null> => {
-    const found = model.people.findIndex((one, i) => one.discord === discordId && present(i));
+  const place = async (discordId: string | null | undefined): Promise<number | null> => {
+    if (discordId === null || discordId === undefined) return null;
+    const found = holder(discordId);
     const person = model.people[found];
-    // 消し始めた人（次の回で消える）が、まだ、その番号を持っている。
-    const lingers = person === undefined && (await db.prepare(`SELECT 1 FROM accounts WHERE discord_id = ?`).bind(discordId).first()) !== null;
-    if (person === undefined && !lingers && random() < 0.9) await invite(db, BY, discordId, now);
+    if (person === undefined && random() < 0.9) await invite(db, BY, discordId, now);
     const invited = (await db.prepare(`SELECT 1 FROM invitations WHERE discord_id = ?`).bind(discordId).first()) !== null;
     // 新しい人は、並びの後ろに足す。
     const owner = person === undefined ? model.people.length : found;
-    const word = random() < 0.9 ? newName(owner) : null;
+    const word = random() < 0.8 ? newName(owner) : null;
     const sent = broad(owner);
-    const refused = lingers || (person !== undefined && person.leaves !== null) ? 'withdrawing' : person === undefined && !invited ? 'not-invited' : (person?.name ?? word) === null ? 'no-name' : null;
+    const refused = person === undefined && !invited ? 'not-invited' : model.stopped.has(discordId) ? 'suspended' : person !== undefined && person.leaves !== null ? 'withdrawing' : (person?.name ?? word) === null ? 'no-name' : null;
     const answer = await placeRecord(db, BY, { discordId, name: word === null ? null : nameOf(word), content: sent.content }, now);
     if ('refused' in answer) {
       expect(answer.refused).toBe(refused);
@@ -622,61 +660,163 @@ async function run(seed: number): Promise<Record<string, number>> {
     return owner;
   };
 
+  /** 番号を外す。待っている申請のある人を、多めに。先に、外せない押し方（席・違う番号・もう外れている）も、試す。同じ操作が、2つ重なることもある。 */
+  const detach = async (whose?: number) => {
+    const press = (owner: number, seen: string | null | undefined, on: SharedDb = db) => detachNumber(OPEN, on, BY, { accountId: model.people[owner]?.account ?? '', discordId: seen ?? '' }, now);
+    const [seat, out] = [seated, off].map((is) => pick([...model.people.keys()].filter(is)));
+    if (seat !== undefined) expect(await press(seat, model.people[seat]?.discord)).toStrictEqual({ refused: 'seat' });
+    if (out !== undefined) expect(await press(out, pick([...(barred.get(model.people[out]?.account ?? '') ?? [])]))).toStrictEqual({ refused: 'detached' });
+    for (const [what, is] of Object.entries({ seat, detached: out })) if (is !== undefined) count(`detach ${what}`);
+    const ones = [...model.people.keys()].filter((one) => entered(one) && !off(one));
+    const owner = whose ?? (random() < 0.5 ? pick(ones.filter((one) => [...model.waiting.values()].some((asked) => asked.owner === one))) : undefined) ?? pick(ones);
+    const { account = '', discord = null, detaches = 0, leaves = null } = model.people[owner ?? -1] ?? {};
+    if (owner === undefined || discord === null) return;
+    expect(await press(owner, 'another')).toStrictEqual({ refused: 'changed' });
+    count('detach changed');
+    const twice = random() < 0.2;
+    const answer = await press(owner, discord, twice ? racing(db, () => press(owner, discord)) : db);
+    if (twice) expect(answer).toStrictEqual({ refused: 'detached' });
+    else expect(answer).toMatchObject({ detached: { withdrawing: leaves === null ? null : {} } });
+    count(twice ? 'detach twice at once' : 'a number is detached');
+    setPerson(owner, { discord: null, detaches: detaches + 1 });
+    model.stopped.add(discord);
+    barred.set(account, new Set([...(barred.get(account) ?? []), discord]));
+    if (random() < 0.5) {
+      expect(await arrive(db, pick(['approval', 'token', 'open'] as const) ?? 'approval', { discordId: discord, name: 'x' }, { keyed: true, halted: false }, now)).toBe('suspended');
+      count('come with a stopped number');
+    }
+  };
+
+  /** 番号の外れたアカウントに、番号を付ける：新しい番号・前の番号・記録を置く番号。先に、付けられない番号も、試す。 */
+  const attach = async (whose?: number, number?: string | null) => {
+    const owner = whose ?? pick([...model.people.keys()].filter(off)) ?? anyone();
+    const { account } = model.people[owner] as Person;
+    const press = async (discordId: string): Promise<boolean> => {
+      const other = holder(discordId);
+      const refused = !present(owner) ? 'gone' : !off(owner) ? 'not-detached' : other >= 0 ? (seated(other) ? 'seat' : 'taken') : model.stopped.has(discordId) ? 'suspended' : null;
+      const answer = await attachNumber(db, BY, { accountId: account, discordId }, now);
+      if (refused === null) {
+        expect(answer).toHaveProperty('attached');
+        return true;
+      }
+      // 消し始めた人（次の回で消える）の行は、まだ、あることがある。
+      expect(answer).toStrictEqual({ refused: refused === 'gone' ? expect.stringMatching(/^(gone|erasing)$/) : refused });
+      count(`attach ${refused}`);
+      return false;
+    };
+    const [someones, seats] = [entered, seated].map((is) => pick([...model.people.keys()].filter((one) => one !== owner && is(one)).flatMap((one) => model.people[one]?.discord ?? [])));
+    for (const taken of [someones, seats, pick([...model.stopped])]) if (taken !== undefined) expect(await press(taken)).toBe(false);
+    const former = [...(barred.get(account) ?? [])].filter((one) => holder(one) < 0 && !model.stopped.has(one));
+    const discordId = number ?? (random() < 0.7 ? pick(former) : undefined) ?? (random() < 0.2 ? pick(numbers) : undefined) ?? `next-${seed}-${(serial += 1)}`;
+    if (random() < 0.3) await invite(db, BY, discordId, now);
+    if (!(await press(discordId))) return;
+    expect(await db.prepare(`SELECT 1 FROM invitations WHERE discord_id = ?`).bind(discordId).first()).toBeNull();
+    count(former.includes(discordId) ? 'the former number is attached' : 'a number is attached');
+    setPerson(owner, { discord: discordId });
+    barred.get(account)?.delete(discordId);
+  };
+
+  /** 新しい記録を申請する。続けて同じ人が申請することも、多くする（1日1投稿に、当たるように）。 */
+  const send = async (whose?: number) => {
+    const owner = whose ?? (random() < 0.5 ? sender : anyone());
+    if (!active(owner)) return;
+    const sent = fresh(owner);
+    const { name, sentOn } = model.people[owner] as Person;
+    const today = runDateOf(now as EpochMs);
+    const posted = model.limit && sentOn !== null && sentOn >= today;
+    const answer = await sendRecord(db, accountOf(owner), freshKey(), sent, now);
+    if (!('sent' in answer)) {
+      expect(answer.refused).toBe(name === null ? 'no-name' : posted ? 'today' : 'full');
+      return count(`send ${answer.refused}`);
+    }
+    expect([name === null, posted]).toStrictEqual([false, false]);
+    if (model.limit && model.people.some((one, i) => i !== owner && one.sentOn === today)) count('send after another today');
+    if (model.limit) setPerson(owner, { sentOn: today });
+    sender = owner;
+    const { id } = answer.sent;
+    records.add(id);
+    requests.add(id);
+    bind(sent, id);
+    model.waiting.set(id, { owner, sent, fixes: false });
+  };
+
+  /** その番号の人が来る（アカウントが無くても、席だけでも、同じ答え）。来た人は、入室を許可されることも、されないことも。 */
+  const comeIn = async (number?: string | null, by?: 'token' | 'approval') => {
+    const discordId = number ?? (random() < 0.7 ? model.people[pick([...model.people.keys()].filter(seated)) ?? -1]?.discord : undefined) ?? pick(numbers) ?? '';
+    const owner = holder(discordId);
+    if (entered(owner)) return;
+    if (owner < 0 && random() < 0.5) return;
+    const [mode, keyed] = [by ?? pick(['approval', 'token', 'open'] as const) ?? 'approval', number !== undefined || random() < 0.8];
+    const answer = await arrive(db, mode, { discordId, name: 'x' }, { keyed, halted: false }, now);
+    if (model.stopped.has(discordId)) {
+      count('come with a stopped number');
+      return expect(answer).toBe('suspended');
+    }
+    if (mode !== 'open' && !keyed) return expect(answer).toBe('key-needed');
+    if (typeof answer === 'string') throw new Error(answer);
+    const { accountId } = answer;
+    count(owner < 0 ? 'come without a seat' : `come to a seat ${mode}`);
+    if (owner < 0) model.people.push(nobody(accountId, discordId, false));
+    else expect(accountId).toBe(model.people[owner]?.account);
+    setPerson(ownerOf(accountId), { seat: false, came: true });
+    if (mode === 'approval' && by === undefined && random() < 0.7) expect(await grant(OPEN, db, BY, accountId, now)).toBe(true);
+    insiders.set(accountId, (await readSession(db, await startSession(db, accountId, EPOCH, now), EPOCH, now)) as Insider);
+    if (random() < 0.25) await leave(ownerOf(accountId));
+  };
+
+  /** まだ来ていない人（席）に、入室の許可の取り消しを押す。何も変わらない。 */
+  const keepSeat = async (owner: number) => {
+    expect(await revoke(OPEN, db, BY, model.people[owner]?.account ?? '', now)).toBe(false);
+    count('a seat is not turned away');
+  };
+  /** 来た人の、入室の許可を取り消す。許可が無ければ、申請を断る。 */
+  const turnAway = async (owner?: number) => {
+    const account = model.people[owner ?? -1]?.account;
+    if (owner === undefined || account === undefined) return;
+    if ((await admittedOnes([owner])).length === 0) {
+      if (await refuse(db, BY, account, now)) count('an application is refused');
+      return;
+    }
+    expect(await revoke(OPEN, db, BY, account, now)).toBe(true);
+    count('an admission is taken back');
+    setPerson(owner, { revoked: true });
+  };
+
   const operations: Record<string, () => Promise<void>> = {
     // 記録を、代わりに置く。はじめからいる人・来たことのある人に置くことも。
     place: async () => {
-      await place((random() < 0.6 ? pick(numbers) : undefined) ?? model.people[anyone()]?.discord ?? '');
+      const leaving = pick([...model.people.keys()].filter((one) => present(one) && !open(one)));
+      await place((random() < 0.6 ? pick(numbers) : undefined) ?? model.people[(random() < 0.3 ? leaving : undefined) ?? anyone()]?.discord);
     },
     // もう1度、同じものを置く：前の記録か申請の番号が、返る。
     'place again': async () => {
-      const all = [...model.records, ...model.waiting, ...model.declined].filter(([, one]) => open(one.owner));
+      const all = [...model.records, ...model.waiting, ...model.declined].filter(([, one]) => reachable(one.owner));
       const [id, one] = pick(all) ?? [];
       if (id === undefined || one === undefined) return;
       const answer = await placeRecord(db, BY, { discordId: model.people[one.owner]?.discord ?? '', name: null, content: { ...one.sent.content, route: null } }, now);
       expect(answer).toMatchObject({ refused: 'twice', other: { id } });
       count('place twice');
     },
-    // その番号の人が来る（アカウントが無くても、席だけでも、同じ答え）。来た人は、入室を許可されることも、されないことも。
-    arrive: async () => {
-      const discordId = (random() < 0.7 ? model.people[pick([...model.people.keys()].filter(seated)) ?? -1]?.discord : undefined) ?? pick(numbers) ?? '';
-      const owner = model.people.findIndex((one, i) => one.discord === discordId && present(i));
-      if (own(owner)) return;
-      if (owner < 0 && (random() < 0.5 || (await db.prepare(`SELECT 1 FROM accounts WHERE discord_id = ?`).bind(discordId).first()) !== null)) return;
-      const [mode, keyed] = [pick(['approval', 'token', 'open'] as const) ?? 'approval', random() < 0.8];
-      const answer = await arrive(db, mode, { discordId, name: 'x' }, { keyed, halted: false }, now);
-      if (mode !== 'open' && !keyed) return expect(answer).toBe('key-needed');
-      if (typeof answer === 'string') throw new Error(answer);
-      const { accountId } = answer;
-      count(owner < 0 ? 'come without a seat' : `come to a seat ${mode}`);
-      if (owner < 0) model.people.push(nobody(accountId, discordId, false));
-      else expect(accountId).toBe(model.people[owner]?.account);
-      setPerson(ownerOf(accountId), { seat: false, came: true });
-      if (mode === 'approval' && random() < 0.7) expect(await grant(OPEN, db, BY, accountId, now)).toBe(true);
-      insiders.set(accountId, (await readSession(db, await startSession(db, accountId, EPOCH, now), EPOCH, now)) as Insider);
-      if (random() < 0.25) await leave(ownerOf(accountId));
-    },
+    arrive: () => comeIn(),
     // 記録を置いた番号の、来た人の、入室の許可を取り消す。許可のある人がいなければ、申請を断る。まだ来ていない人（席）に押しても、何も変わらない。
     'turn away': async () => {
-      for (const owner of [...model.people.keys()].filter(seated)) {
-        expect(await revoke(OPEN, db, BY, model.people[owner]?.account ?? '', now)).toBe(false);
-        count('a seat is not turned away');
-      }
-      const came = [...model.people.keys()].filter((one) => own(one) && numbers.includes(model.people[one]?.discord ?? ''));
-      const admitted = pick(await admittedOnes(came));
-      if (admitted === undefined) {
-        const { account } = model.people[pick(came) ?? -1] ?? {};
-        if (account !== undefined && (await refuse(db, BY, account, now))) count('an application is refused');
-        return;
-      }
-      expect(await revoke(OPEN, db, BY, model.people[admitted]?.account ?? '', now)).toBe(true);
-      count('an admission is taken back');
-      setPerson(admitted, { revoked: true });
+      for (const owner of [...model.people.keys()].filter(seated)) await keepSeat(owner);
+      await turnAway(pick([...model.people.keys()].filter((one) => entered(one) && numbers.includes(model.people[one]?.discord ?? ''))));
     },
     // 席を消す。先に、記録と申請を片づけることも。すぐに、同じ番号へ、また置くことも。
     'erase a seat': async () => {
       const owner = pick([...model.people.keys()].filter(seated)) ?? anyone();
       const person = model.people[owner] as Person;
-      if (seated(owner) && random() < 0.7) {
+      const press = async (): Promise<boolean> => {
+        const used = [...model.records.values(), ...model.waiting.values()].some((one) => one.owner === owner);
+        const answer = await eraseSeat(env, db, BY, person.account, now);
+        expect(answer).toStrictEqual(!seated(owner) ? { refused: 'gone' } : used ? { refused: 'in-use' } : { erased: true });
+        count('refused' in answer ? `erase a seat ${answer.refused}` : 'a seat is erased');
+        return !('refused' in answer);
+      };
+      if (await press()) return erasePerson(owner);
+      // 断られたら、待っている申請と、記録を消してから、もう1度。
+      if (seated(owner) && random() < 0.6) {
         for (const [id, one] of model.waiting) {
           if (one.owner !== owner) continue;
           expect(await declineRequest(db, BY, { id, revision: await revisionOf('record_requests', id) }, 'other', now)).toBe(true);
@@ -688,14 +828,31 @@ async function run(seed: number): Promise<Record<string, number>> {
           expect(await eraseRecord(env, db, BY, id, now)).toStrictEqual({ erased: true });
           forgetRecord(id);
         }
+        expect(await press()).toBe(true);
+        erasePerson(owner);
+        if (random() < 0.5) await place(person.discord);
       }
-      const used = [...model.records.values(), ...model.waiting.values()].some((one) => one.owner === owner);
-      const answer = await eraseSeat(env, db, BY, person.account, now);
-      expect(answer).toStrictEqual(!seated(owner) ? { refused: 'gone' } : used ? { refused: 'in-use' } : { erased: true });
-      count('refused' in answer ? `erase a seat ${answer.refused}` : 'a seat is erased');
-      if ('refused' in answer) return;
-      erasePerson(owner);
-      if (random() < 0.5) await place(person.discord);
+    },
+    detach: () => detach(),
+    attach: () => attach(),
+    // 外した番号の止めを、外す。その番号の人が、また来られる（鍵を出せば、別のアカウントになる）。
+    lift: async () => {
+      const discordId = pick([...model.stopped]);
+      if (discordId === undefined) return;
+      expect(await lift(OPEN, db, BY, discordId, now)).toBe(true);
+      model.stopped.delete(discordId);
+      count('a stop is lifted');
+      if (holder(discordId) >= 0) return;
+      // まちがえて外した番号を、付け直すか、その番号の人が来る。
+      const from = [...model.people.keys()].find((one) => off(one) && barred.get(model.people[one]?.account ?? '')?.has(discordId) === true);
+      if (from !== undefined && random() < 0.5) return attach(from, discordId);
+      if (random() < 0.5) return;
+      const answer = await arrive(db, 'approval', { discordId, name: 'x' }, { keyed: true, halted: false }, now);
+      if (typeof answer === 'string') throw new Error(answer);
+      expect(ownerOf(answer.accountId)).toBe(-1);
+      count('come with a former number');
+      model.people.push(nobody(answer.accountId, discordId, false));
+      insiders.set(answer.accountId, (await readSession(db, await startSession(db, answer.accountId, EPOCH, now), EPOCH, now)) as Insider);
     },
     name: async () => {
       const owner = anyone();
@@ -727,33 +884,12 @@ async function run(seed: number): Promise<Record<string, number>> {
       model.limit = !model.limit;
       expect((await setDailyLimit(db, BY, model.limit, now)).since !== null).toBe(model.limit);
     },
-    // 続けて同じ人が申請することも、多くする（1日1投稿に、当たるように）。
-    send: async () => {
-      const owner = random() < 0.5 ? sender : anyone();
-      if (!active(owner)) return;
-      const sent = fresh(owner);
-      const { name, sentOn } = model.people[owner] as Person;
-      const today = runDateOf(now as EpochMs);
-      const posted = model.limit && sentOn !== null && sentOn >= today;
-      const answer = await sendRecord(db, accountOf(owner), freshKey(), sent, now);
-      if (!('sent' in answer)) {
-        expect(answer.refused).toBe(name === null ? 'no-name' : posted ? 'today' : 'full');
-        return count(`send ${answer.refused}`);
-      }
-      expect([name === null, posted]).toStrictEqual([false, false]);
-      if (model.limit && model.people.some((one, i) => i !== owner && one.sentOn === today)) count('send after another today');
-      if (model.limit) setPerson(owner, { sentOn: today });
-      sender = owner;
-      const { id } = answer.sent;
-      records.add(id);
-      requests.add(id);
-      bind(sent, id);
-      model.waiting.set(id, { owner, sent, fixes: false });
-    },
+    send: () => send(),
     // 何人かが、続けて申請する。1日1投稿を、先に効かせることも。
     'send in turn': async () => {
       if (!model.limit && random() < 0.5) await operations['switch the daily limit']?.();
-      for (let times = 0; times < PEOPLE; times++) await operations['send']?.();
+      for (const owner of [...model.people.keys()].filter((one) => active(one) && model.people[one]?.name !== null).slice(-PEOPLE)) await send(owner);
+      await send();
     },
     resend: async () => {
       const [id, one] = pick([...model.waiting, ...model.declined].filter(([, { owner }]) => active(owner))) ?? [];
@@ -781,7 +917,7 @@ async function run(seed: number): Promise<Record<string, number>> {
       if (id === undefined || one === undefined) return;
       const kept = model.records.get(id);
       const approved = await approve(db, id, await revisionOf('record_requests', id), now);
-      expect(approved).toBe(open(one.owner));
+      expect(approved).toBe(reachable(one.owner));
       if (!approved) return;
       model.waiting.delete(id);
       if (kept === undefined) model.records.set(id, { owner: one.owner, sent: one.sent, due: null, hidden: false, narrows: 0, fixes: 0, behind: false, vetted: model.people[one.owner]?.renames ?? 0 });
@@ -905,9 +1041,13 @@ async function run(seed: number): Promise<Record<string, number>> {
       }
       setRecord(id, { due });
     },
+    // 1件を隠す。同じ人の、ほかの記録も、続けて隠すことも。
     hide: async () => {
-      const [id] = anyRecord() ?? [];
-      if (id !== undefined) await turn(id, true, now);
+      const [id, one] = anyRecord() ?? [];
+      if (id === undefined || one === undefined) return;
+      await turn(id, true, now);
+      const [other] = anyRecord((another) => another.owner === one.owner && !another.hidden) ?? [];
+      if (other !== undefined && random() < 0.6) await turn(other, true, now);
     },
     show: async () => {
       const [id] = anyRecord(({ hidden }) => hidden) ?? [];
@@ -939,7 +1079,8 @@ async function run(seed: number): Promise<Record<string, number>> {
       const owner = pick(back)?.owner ?? anyone();
       if (!present(owner) || open(owner)) return;
       if (back.length > 0) count('stay and be seen');
-      expect(await cancelWithdrawal(OPEN, db, accountOf(owner), now)).toBe(true);
+      // 番号の外れた人・止められた人の予約は、管理者が取り消す。
+      expect(await (own(owner) ? cancelWithdrawal(OPEN, db, accountOf(owner), now) : cancelWithdrawalOf(OPEN, db, BY, model.people[owner]?.account ?? '', now))).toBe(true);
       setPerson(owner, { leaves: null });
     },
     tick: async () => {
@@ -965,28 +1106,63 @@ async function run(seed: number): Promise<Record<string, number>> {
       } else {
         // 2件以上が見えるようにしてから、まとめて隠す。
         const owner = someone();
-        const discordId = model.people[owner]?.discord ?? '';
+        const discordId = model.people[owner]?.discord;
         for (let tries = 0; tries < 3 && open(owner) && [...model.records.values()].filter((one) => one.owner === owner && seenBy(one)).length < 2; tries++) await place(discordId);
         await hideAll(owner);
         if (random() < 0.5) await hideAll(pick([...model.records.values()].filter((one) => one.owner !== owner && seenBy(one)))?.owner ?? owner);
       }
       if (random() < 0.3) await operations['send']?.();
       now += 1 + below(HOUR);
-      await goBack(true);
+      await goBack(1);
     },
     // 席を作り、そのあとに、本人が来る（断られる・許可を取り消されることも）・席を消す・ほかの席を作ってから、少し前へ戻す。
     'change seats and go back': async () => {
-      if (![...model.people.keys()].some(seated)) await place(pick(numbers) ?? '');
+      for (const discordId of numbers) if (holder(discordId) < 0) await place(discordId);
       await operations[random() < 0.3 ? 'take a copy' : 'tick']?.();
       now += 1 + below(HOUR);
-      await operations[random() < 0.7 ? 'arrive' : 'erase a seat']?.();
-      if (random() < 0.6) await operations['turn away']?.();
-      if (random() < 0.7) for (const discordId of numbers) if (!model.people.some((one, i) => one.discord === discordId && present(i))) await place(discordId);
+      if (random() < 0.3) await operations['erase a seat']?.();
+      for (const owner of [...model.people.keys()].filter(seated)) {
+        if (random() < 0.2) {
+          await keepSeat(owner);
+          continue;
+        }
+        // 来たあとに、退会の予約を置くか、断られるか、許可を取り消されるか、番号を外されるか、そのまま。
+        const next = pick(['leave', 'refuse', 'revoke', 'detach', 'stay']);
+        await comeIn(model.people[owner]?.discord, { refuse: 'approval' as const, revoke: 'token' as const }[next ?? '']);
+        if (!active(owner)) continue;
+        if (next === 'leave') await leave(owner);
+        if (next === 'refuse' || next === 'revoke') await turnAway(owner);
+        if (next === 'detach') await detach(owner);
+      }
+      if (random() < 0.7) for (const discordId of numbers) if (holder(discordId) < 0) await place(discordId);
       now += 1 + below(HOUR);
-      await goBack(true);
+      await goBack(3);
+    },
+    // 番号を外し、そのあとに、付ける・止めを外す・もう1度外す・その番号に置いてから、少し前へ戻す。
+    'change numbers and go back': async () => {
+      if (random() < 0.4) await operations['detach']?.();
+      await operations[random() < 0.3 ? 'take a copy' : 'tick']?.();
+      const leaver = random() < 0.5 ? pick([...model.people.keys()].filter(active)) : undefined;
+      if (leaver !== undefined) {
+        // だれかが退会して、消える。その番号を、ほかのアカウントに付けるか、その番号に置く。
+        const discordId = model.people[leaver]?.discord;
+        await leave(leaver);
+        now += WITHDRAW_WAIT_MS + HOUR;
+        await tick();
+        const out = pick([...model.people.keys()].filter(off));
+        if (out !== undefined && random() < 0.5) await attach(out, discordId);
+        else await place(discordId);
+      }
+      for (const what of ['detach', 'attach', 'lift', 'arrive', 'detach']) {
+        now += 1 + below(HOUR);
+        if (random() < 0.7) await operations[what]?.();
+      }
+      if (random() < 0.3) for (const discordId of numbers) if (holder(discordId) < 0) await place(discordId);
+      now += 1 + below(HOUR);
+      await goBack(1);
     },
   };
-  const often: Readonly<Record<string, number>> = { place: 9, 'place again': 2, arrive: 8, 'erase a seat': 5, 'turn away': 2, 'change seats and go back': 9, name: 2, 'rename by the admin': 3, 'hide all by the admin': 1, 'switch the daily limit': 2, 'correct and go back': 3, 'send in turn': 3, send: 6, resend: 2, cancel: 2, approve: 10, 'approve what is not waiting': 1, 'approve what is cancelled': 1, decline: 2, amend: 2, 'fix by the admin': 3, fix: 6, add: 3, narrow: 4, drop: 5, return: 3, 'drop and return': 3, hide: 3, show: 4, 'hide and show': 2, 'erase by the admin': 1, leave: 6, stay: 10, tick: 4, 'much later': 2, 'take a copy': 2, 'go back': 6 };
+  const often: Readonly<Record<string, number>> = { place: 9, 'place again': 3, arrive: 8, 'erase a seat': 5, 'turn away': 3, 'change seats and go back': 10, detach: 3, attach: 5, lift: 2, 'change numbers and go back': 5, name: 2, 'rename by the admin': 3, 'hide all by the admin': 1, 'switch the daily limit': 2, 'correct and go back': 4, 'send in turn': 4, send: 6, resend: 2, cancel: 2, approve: 10, 'approve what is not waiting': 1, 'approve what is cancelled': 1, decline: 2, amend: 2, 'fix by the admin': 3, fix: 6, add: 3, narrow: 4, drop: 5, return: 3, 'drop and return': 3, hide: 4, show: 4, 'hide and show': 2, 'erase by the admin': 1, leave: 8, stay: 10, tick: 4, 'much later': 2, 'take a copy': 2, 'go back': 6 };
   const bag = Object.entries(often).flatMap(([what, times]) => Array.from({ length: times }, () => what));
 
   try {
@@ -1029,7 +1205,9 @@ test(
     // 1人に隠した記録が2件以上ある・隠した記録のある人が2人以上いる・席がある・席の人が来た、の、どれも、出ている。
     const seats = ['with a seat', 'a new seat', 'a seat again', 'place twice', 'place legacy', 'place dateless', 'place link', 'place teamless', 'place withdrawing', 'place no-name', 'come without a seat', 'come to a seat approval', 'come to a seat token', 'come to a seat open'];
     const seatsBack = ['a seat is erased', 'erase a seat in-use', 'a seat stays', 'a seat returns', 'a person is lost', 'came, then back to a seat ready', 'came, then back to a seat none', 'left, then back to a seat none', 'an application is refused', 'an admission is taken back', 'a seat is not turned away', 'revoked, then back to a seat none'];
-    for (const what of ['one with two hidden records', 'two people with hidden records', ...seats, ...seatsBack, 'leave while seen', 'stay and be seen', 'rename by the admin', 'hide all by the admin', 'send today', 'send after another today', 'hide what shows the old name']) expect(total[what] ?? 0, what).toBeGreaterThan(0);
+    const moved = ['a number is detached', 'detach twice at once', 'detach detached', 'detach seat', 'detach changed', 'a number is attached', 'the former number is attached', 'attach taken', 'attach seat', 'attach suspended', 'attach not-detached', 'a stop is lifted', 'come with a stopped number', 'come with a former number', 'with a detached account', 'a request of a detached account waits', 'place suspended'];
+    const movedBack = ['detached again', 'detached, though it was attached', 'detached, then back to a seat none', 'the number of someone who left ready'];
+    for (const what of [...moved, ...movedBack, 'one with two hidden records', 'two people with hidden records', ...seats, ...seatsBack, 'leave while seen', 'stay and be seen', 'rename by the admin', 'hide all by the admin', 'send today', 'send after another today', 'hide what shows the old name']) expect(total[what] ?? 0, what).toBeGreaterThan(0);
   },
   120_000,
 );

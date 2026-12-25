@@ -18,7 +18,7 @@
 // - 送る先は、開いているサイトの `/api/…` だけ。ほかへ行くのは、ログインしていないときに、ブラウザを移す先の Discord だけ。
 // - サイトを止める・開けること、事業者の巻き戻しは、ここからは、できない。
 // - 変える前に、何をするかを出して、聞く。当て直す・写しから戻すと、全員のログインが切れる（自分も。もう1度、貼って、入り直す）。
-// - 「見る」は、違いのあった人の、アカウントの番号と、Discord の番号を出す。出したものを、写して、ほかへ貼らない。
+// - 「見る」は、違いのあった人と、Discord の番号が外れた人の、アカウントの番号・Discord の番号・公開する名前を出す。出したものを、写して、ほかへ貼らない。
 // - 7〜10 は、サイトを止めずに使う。相手の1人だけに効く。写しの中身（名前・メモなど）は、出ない（相手の番号と、数だけ）。
 // - 入れた鍵・挑戦の値・認証器の答えは、出さない。
 (() => {
@@ -78,6 +78,16 @@
     return null;
   }
 
+  /** Discord の番号が、外れたままのアカウント（一覧に出る分）。読めなければ、訳を出して、空。 */
+  async function detachedNow() {
+    const res = await call('GET', '/api/admin/numbers/detached');
+    if (res.status !== 200 || res.body === null) return explain(res, 'Discord の番号が外れたアカウントを、読めませんでした', '「見る」で、もう1度、見ます。') ?? [];
+    const { detached, total } = res.body;
+    console.log(`Discord の番号が、外れたままのアカウント：${total}${detached.length === 0 ? '' : `［${detached.map((one) => `${offOf(one)}、${when(one.detachedAt)}`).join('／')}${total > detached.length ? '／ほか' : ''}］`}`);
+    return detached;
+  }
+  const offOf = ({ accountId, runner }) => `${accountId}（${runner === null ? '走者の名前は、まだ、ありません' : `${runner.name.ja} / ${runner.name.romaji}`}）`;
+
   /** 1：見る。最後に見たものを、覚えておく（写しの番号・直す人を、選ぶため）。 */
   let last = null;
   async function look(against) {
@@ -94,11 +104,13 @@
     if (seen.late) console.error('写し：1週間より前のものしか、ありません（取れていません）。');
     seen.backups.forEach((one, i) => console.log(`写し ${i + 1}：${when(one.takenAt)}（${one.byHand ? '手で取った' : '週ごと'}）${one.discarded ? '選べない（前の復元で、捨てた期間）' : one.usable ? '選べる' : '選べない（古いか、壊れている）'}。${rowsOf(one.tables)}`));
     if (seen.backups.length === 0) console.error('写し：1つも、ありません。');
+    // 戻したあとは、番号の外れたアカウントも見る（写しが無くても、分かる）。当て直すまでは、まだ、外れていない。
+    seen.detached = seen.standing === 'level' && seen.restores.length > 0 ? await detachedNow() : [];
     if (seen.differences === null) {
       if (seen.standing === 'back' || (seen.standing === 'level' && seen.restores[0]?.opened === false)) console.error('違い：戻す前の写しが、ありません（支度をせずに巻き戻したとき・写せないまま進めたとき・データベースを作り直したとき）。元に戻った分は、ここには、出ません。');
       return seen;
     }
-    const { takenAt, logGone, ...changes } = seen.differences;
+    const { takenAt, logGone, numbers, ...changes } = seen.differences;
     console.log(`違い：${when(takenAt)} の写しと、今を、比べたもの`);
     const LABELS = { accounts: 'アカウント', members: '入室の許可', applications: '申請', invitations: '通す人の控え', suspensions: '利用の停止', withdrawals: '退会の予約', records: '公開の記録', hidden: '隠してある、公開の記録' };
     const who = (people, total) => `${total}${people.length === 0 ? '' : `［${people.map((one) => `${one.recordId === undefined ? '' : `記録 ${one.recordId}：`}${one.accountId ?? '—'} / Discord ${one.discordId ?? '—'}`).join('、')}${total > people.length ? '、ほか' : ''}］`}`;
@@ -106,6 +118,7 @@
       const [gone, back] = name === 'hidden' ? ['前は隠れていて、今は見える', '前は見えていて、今は隠れている'] : ['無くなった', '戻ってきた'];
       console.log(`- ${label}：${gone} ${who(changes[name].gone, changes[name].goneTotal)}・${back} ${who(changes[name].back, changes[name].backTotal)}`);
     }
+    console.log(`- Discord の番号：変わったアカウント ${numbers.total}${numbers.changed.length === 0 ? '' : `［${numbers.changed.map((one) => `${one.accountId}：前 ${one.before ?? '—（外れていた）'}・今 ${one.now ?? '—（外れている）'}`).join('、')}${numbers.total > numbers.changed.length ? '、ほか' : ''}］`}`);
     console.log(`- 操作の履歴：無くなった行 ${logGone}`);
     return seen;
   }
@@ -141,7 +154,7 @@
 
   /** 当て直した数を、出す。 */
   function applied({ records, changed, returned, requests }) {
-    console.log(`記録 ${records} 件を、当て直しました。変わった数：入室の取り消し ${changed.revoke}・利用の停止 ${changed.suspend}・退会の予約 ${changed.withdraw}・退会の取り消し ${changed.stay}・消し始めた人 ${changed.erase}`);
+    console.log(`記録 ${records} 件を、当て直しました。変わった数：入室の取り消し ${changed.revoke}・利用の停止 ${changed.suspend}・退会の予約 ${changed.withdraw}・退会の取り消し ${changed.stay}・消し始めた人 ${changed.erase}・Discord の番号を外したアカウント ${changed['number-detach']}`);
     console.log(`公開の記録の、変わった数：取り下げ ${changed['record-drop']}・取り下げの取り消し ${changed['record-return']}・消した記録 ${changed['record-erase']}・隠した記録 ${changed['record-hide']}・範囲を狭めた記録 ${changed['record-narrow']}・直す前の中身に戻ったので隠した記録 ${changed['record-fix']}・退会で消した名前 ${changed['runner-erase']}・直す前の名前に戻ったので隠した記録 ${changed['runner-name']}`);
     if (returned !== null) console.log(`戻した先より後に入った人を、足し直しました：${returned} 人（入室は、もう1度、通します）。`);
     if (requests !== null) console.log(`記録の申請を、入れ直しました：${requests} 件（戻した先より後に承認した記録も、申請に入っています。もう1度、承認します）。`);
@@ -189,20 +202,65 @@
     applied(restored.applied);
   }
 
-  /** 5：違いを見て、直す（入室を、もう1度通す・外したはずの停止を外す・取り消したはずの退会の予約を取り消す・通す人の控えに入れ直す）。 */
+  /** 番号を、付けられなかった訳。 */
+  const ATTACH_REFUSED = {
+    gone: 'そのアカウントは、もう、ありません。',
+    erasing: 'そのアカウントは、退会の期限が来て、消えるところです。',
+    'not-detached': '番号は、もう、付いています。',
+    taken: 'その番号の人は、いま、別のアカウントを持っています（どちらを使うかを、本人に聞きます）。',
+    seat: 'その番号には、記録を代わりに置いた席があります。',
+    suspended: 'その番号は、利用を止めています（外したときの、前の番号のことがあります）。',
+  };
+  /** 番号の外れたアカウントに、番号を付ける。付いたら true、断られたら false、呼べなければ null。 */
+  async function attach(accountId, discordId) {
+    const answer = await admin('numbers/attach', { accountId, discordId });
+    if (answer === null) return null;
+    if (answer.attached === undefined) console.error(`番号を、付けていません：${Object.hasOwn(ATTACH_REFUSED, answer.refused) ? ATTACH_REFUSED[answer.refused] : `断られました（${String(answer.refused)}）。`}アカウント ${accountId}`);
+    else if (answer.attached.withdrawing !== null) console.error(`アカウント ${accountId} には、退会の予約があります（${when(answer.attached.withdrawing.dueAt)} に消えます）。本人に、聞きます。`);
+    return answer.attached !== undefined;
+  }
+  /**
+   * 番号の外れたアカウントに、1つずつ、付け直す：戻す前の写しで、付いていた番号が分かれば（`known`）、それでよいかを聞く。分からなければ、
+   * 番号を聞く。返すのは、終わりまで行ったか（道が通らなければ、途中でやめて、false）。
+   */
+  async function reattach(detached, known) {
+    let done = 0;
+    for (const one of detached) {
+      const before = known.get(one.accountId);
+      const typed = before === undefined
+        ? prompt(`Discord の番号が、外れています。本人と確かめてある番号が、分かれば、入れてください（15〜20 桁の数字）。\nアカウント ${offOf(one)}\n外した時刻 ${when(one.detachedAt)}\n\n（空か、キャンセルなら、外れたままにして、次へ）`)
+        : confirm(`Discord の番号が、外れています。戻す前に付いていた番号を、付け直しますか。\nアカウント ${offOf(one)}\nDiscord ${before}\n\n（「キャンセル」なら、外れたままにして、次へ）`) ? before : null;
+      const discordId = typed?.normalize('NFKC').trim() ?? '';
+      if (discordId === '') continue;
+      if (!/^\d{15,20}$/.test(discordId)) {
+        console.error(`番号の形では、ありません。付けていません：アカウント ${one.accountId}`);
+        continue;
+      }
+      const attached = await attach(one.accountId, discordId);
+      if (attached === null) return false;
+      if (attached) done++;
+    }
+    if (detached.length > 0) console.log(`番号の外れたアカウント ${detached.length} のうち、${done} に、付けました。`);
+    return true;
+  }
+
+  /** 5：違いを見て、直す（番号の外れたアカウントに、番号を付け直す・入室を、もう1度通す・外したはずの停止を外す・取り消したはずの退会の予約を取り消す・通す人の控えに入れ直す）。 */
   async function mend() {
     const seen = await look();
     if (seen === null) return;
     if (seen.standing !== 'level') return console.error('先に、戻すのを、終わらせます。');
     if (seen.differences === null && seen.restores.length === 0) return console.log('戻したことが、ありません。比べるものは、ありません。');
-    if (seen.differences === null) return console.error('比べる写しが無いので、1人ずつは、聞けません。元に戻った分は、覚えている分を、管理者の操作で直します（手順の、開ける前に見る段）。');
+    // 番号が、先：外れているあいだは、入室を通せない。
+    const known = new Map((seen.differences?.numbers.changed ?? []).flatMap(({ accountId, before, now }) => (before !== null && now === null ? [[accountId, before]] : [])));
+    if (!(await reattach(seen.detached, known))) return;
+    if (seen.differences === null) return console.error('比べる写しが無いので、番号のほかは、1人ずつは、聞けません。元に戻った分は、覚えている分を、管理者の操作で直します（手順の、開ける前に見る段）。');
     const { takenAt, accounts, members, suspensions, withdrawals, invitations } = seen.differences;
     // アカウントごと、いなくなった人は、通せない。
     const left = new Set(accounts.gone.map(({ accountId }) => accountId));
     const TASKS = [
-      ...members.gone.flatMap(({ accountId, discordId }) => (accountId === null || left.has(accountId) ? [] : [[`入室の許可が、無くなっています。もう1度、通しますか。\nアカウント ${accountId}\nDiscord ${discordId}`, 'applications/grant', { accountId }, 'granted']])),
+      ...members.gone.flatMap(({ accountId, discordId }) => (accountId === null || left.has(accountId) ? [] : [[`入室の許可が、無くなっています。もう1度、通しますか。\nアカウント ${accountId}\nDiscord ${discordId ?? '—'}`, 'applications/grant', { accountId }, 'granted']])),
       ...suspensions.back.flatMap(({ discordId }) => (discordId === null ? [] : [[`外したはずの、利用の停止が、戻っています。もう1度、外しますか。\nDiscord ${discordId}`, 'suspensions/remove', { discordId }, 'lifted']])),
-      ...withdrawals.back.flatMap(({ accountId, discordId }) => (accountId === null ? [] : [[`取り消したはずの、退会の予約が、戻っています。もう1度、取り消しますか（このままだと、7日たつと、消えます）。\nアカウント ${accountId}\nDiscord ${discordId}`, 'withdrawals/cancel', { accountId }, 'cancelled']])),
+      ...withdrawals.back.flatMap(({ accountId, discordId }) => (accountId === null ? [] : [[`取り消したはずの、退会の予約が、戻っています。もう1度、取り消しますか（このままだと、7日たつと、消えます）。\nアカウント ${accountId}\nDiscord ${discordId ?? '—'}`, 'withdrawals/cancel', { accountId }, 'cancelled']])),
       ...invitations.gone.flatMap(({ discordId }) => (discordId === null ? [] : [[`通す人の控えが、無くなっています。もう1度、入れますか。\nDiscord ${discordId}`, 'invitations/add', { discordId }, 'added']])),
     ];
     if (TASKS.length === 0) return console.log(`上の「違い」の中には、ここで直せるものが、ありません。${when(takenAt)} の写しより後に変えた分は、元に戻っていても、「違い」に出ません。覚えている分があれば、管理者の操作で直します（手順の、開ける前に見る段）。`);

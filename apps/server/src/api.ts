@@ -19,6 +19,7 @@ import { approvedKinds, decideKinds, reviewKinds } from './admin/enemyKinds.ts';
 import { eraseCopyOf, holdSyncOf, keepCopyOf, listDevicesOf, lookAtCopyOf, releaseSyncOf, rewindCopyOf, unlinkDeviceOf } from './admin/copies.ts';
 import { listLog } from './admin/log.ts';
 import { lift, listSuspensions, signOut, suspend } from './admin/measures.ts';
+import { attachNumber, detachNumber, listDetached } from './admin/numbers.ts';
 import { cancelWithdrawalOf, listWithdrawals } from './admin/withdrawals.ts';
 import { body, rawBody } from './body.ts';
 import { approvedCatalog } from './catalog/entries.ts';
@@ -90,6 +91,8 @@ const ASSERTION_BODY = z.object({ id: z.string().max(1364), clientDataJSON: z.st
 const ACCOUNT_BODY = z.object({ accountId: z.string().min(1).max(64) });
 /** Discord の番号を、1つ（数字 15〜20 桁）。 */
 const DISCORD_ID_BODY = z.object({ discordId: z.string().regex(/^\d{15,20}$/) });
+/** アカウントの番号と、Discord の番号を、1つずつ。 */
+const NUMBER_BODY = z.object({ ...ACCOUNT_BODY.shape, ...DISCORD_ID_BODY.shape });
 /** 利用を止める本文。`until` は、期限（1970 年からのミリ秒）。期限が無いときは、null と書く（欄を省いた本文は、受けない）。 */
 const SUSPEND_BODY = z.object({ discordId: z.string().regex(/^\d{15,20}$/), until: z.number().int().min(1).max(9_999_999_999_999).nullable() });
 /** 時刻を、1つ（1970 年からのミリ秒）。 */
@@ -396,6 +399,17 @@ export const api = new Hono<{ Bindings: Bindings }>()
   .get('/admin/seats', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listSeats(await shared.open(c.env), c.var.admin)))
   .post('/admin/seats/erase', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(ACCOUNT_BODY, ADMIN_BODY_BYTES), async (c) =>
     c.json(await eraseSeat(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json').accountId, Date.now())),
+  )
+  // アカウントの Discord の番号を、付け替える（DK-0155。admin/numbers.ts）。本文は、アカウントの番号と、Discord の番号。受けなかった訳は、答えの `refused`。
+  // - 外す：`discordId` は、画面で見た、今の番号（違えば、何も変えない）。その人のログインを全部切り、その番号の利用を止める。答えに、退会の予約があれば、出す。
+  // - 付ける：外れているアカウントに、新しい番号を。その番号の人は、次のログインから、このアカウントに入る。
+  // - 一覧：番号が外れたままのアカウント（外した順）。
+  .get('/admin/numbers/detached', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listDetached(await shared.open(c.env), c.var.admin)))
+  .post('/admin/numbers/detach', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(NUMBER_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json(await detachNumber(c.env, await shared.open(c.env), c.var.admin, c.req.valid('json'), Date.now())),
+  )
+  .post('/admin/numbers/attach', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), body(NUMBER_BODY, ADMIN_BODY_BYTES), async (c) =>
+    c.json(await attachNumber(await shared.open(c.env), c.var.admin, c.req.valid('json'), Date.now())),
   )
   // 1日1投稿の切り替え（DK-0148。records/daily.ts）：今の姿を見る・効かせるか外す。答えの `since` は、効かせた時刻（外してあれば、null）。
   .get('/admin/records/daily', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await dailyLimit(await shared.open(c.env), c.var.admin)))
