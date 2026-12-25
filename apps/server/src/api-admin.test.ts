@@ -131,7 +131,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** 管理の道の全部（方法・道・本文）。パスキーの確かめの3つと、管理の操作の32（相手の入れ物に届く6つの、通ったあとは、api-admin-copies.test.ts）。 */
+/** 管理の道の全部（方法・道・本文）。パスキーの確かめの3つと、管理の操作の38（相手の入れ物に届く6つの、通ったあとは、api-admin-copies.test.ts）。 */
 const CHECK_ROUTES: readonly (readonly [string, string, unknown])[] = [
   ['POST', '/api/admin/passkey/challenge', undefined],
   ['POST', '/api/admin/passkey/verify', { id: 'x', clientDataJSON: 'x', authenticatorData: 'x', signature: 'x' }],
@@ -161,6 +161,9 @@ const OPERATION_ROUTES: readonly (readonly [string, string, unknown])[] = [
   ['POST', '/api/admin/catalog/check', undefined],
   ['GET', '/api/admin/map/kinds', undefined],
   ['POST', '/api/admin/map/kinds', { stamp: '0'.repeat(16), classes: {} }],
+  ['GET', '/api/admin/numbers/detached', undefined],
+  ['POST', '/api/admin/numbers/detach', { accountId: 'acc-member', discordId: '300000000000000002' }],
+  ['POST', '/api/admin/numbers/attach', { accountId: 'acc-member', discordId: '300000000000000009' }],
   ['GET', '/api/admin/log', undefined],
   ['POST', '/api/admin/recovery/look', {}],
   ['POST', '/api/admin/recovery/prepare', { to: 1 }],
@@ -505,8 +508,8 @@ describe('入室を許可する道（/api/admin/applications・members・invitat
     expect(await json(await post('/api/admin/invitations/remove', env, tokens.admin, { discordId: '300000000000000009' }))).toStrictEqual({ removed: false });
     expect(await json(await get('/api/admin/applications', env, tokens.admin))).toStrictEqual({
       applications: [
-        { accountId: 'acc-admin', discordId: ADMIN_ID, discordName: 'the.owner', appliedAt: expect.any(Number), invited: false },
-        { accountId: 'acc-pending', discordId: '300000000000000003', discordName: 'runner.three', appliedAt: expect.any(Number), invited: true },
+        { accountId: 'acc-admin', discordId: ADMIN_ID, detached: false, discordName: 'the.owner', appliedAt: expect.any(Number), invited: false },
+        { accountId: 'acc-pending', discordId: '300000000000000003', detached: false, discordName: 'runner.three', appliedAt: expect.any(Number), invited: true },
       ],
       total: 2,
     });
@@ -522,8 +525,8 @@ describe('入室を許可する道（/api/admin/applications・members・invitat
     expect(await json(await get('/api/admin/invitations', env, tokens.admin))).toStrictEqual({ invitations: [], total: 0 });
     expect(await json(await get('/api/admin/members', env, tokens.admin))).toStrictEqual({
       members: [
-        { accountId: 'acc-member', discordId: '300000000000000002', admittedAt: expect.any(Number) },
-        { accountId: 'acc-pending', discordId: '300000000000000003', admittedAt: expect.any(Number) },
+        { accountId: 'acc-member', discordId: '300000000000000002', detached: false, admittedAt: expect.any(Number) },
+        { accountId: 'acc-pending', discordId: '300000000000000003', detached: false, admittedAt: expect.any(Number) },
       ],
       total: 2,
     });
@@ -873,12 +876,12 @@ test('画面の窓口に見える型：管理の道の答え（断りは、型�
   expectTypeOf<Json<typeof client.api.admin.passkey.verify.$post>>().toEqualTypeOf<{ until: number }>();
   expectTypeOf<Json<typeof client.api.admin.leave.$post>>().toEqualTypeOf<{}>();
   expectTypeOf<Json<typeof client.api.admin.applications.$get>>().toEqualTypeOf<{
-    readonly applications: readonly { readonly accountId: string; readonly discordId: string; readonly discordName: string; readonly appliedAt: number; readonly invited: boolean }[];
+    readonly applications: readonly { readonly accountId: string; readonly discordId: string | null; readonly detached: boolean; readonly discordName: string; readonly appliedAt: number; readonly invited: boolean }[];
     readonly total: number;
   }>();
   expectTypeOf<Json<typeof client.api.admin.applications.grant.$post>>().toEqualTypeOf<{ granted: boolean }>();
   expectTypeOf<Json<typeof client.api.admin.applications.refuse.$post>>().toEqualTypeOf<{ refused: boolean }>();
-  expectTypeOf<Json<typeof client.api.admin.members.$get>>().toEqualTypeOf<{ readonly members: readonly { readonly accountId: string; readonly discordId: string; readonly admittedAt: number }[]; readonly total: number }>();
+  expectTypeOf<Json<typeof client.api.admin.members.$get>>().toEqualTypeOf<{ readonly members: readonly { readonly accountId: string; readonly discordId: string | null; readonly detached: boolean; readonly admittedAt: number }[]; readonly total: number }>();
   expectTypeOf<Json<typeof client.api.admin.members.revoke.$post>>().toEqualTypeOf<{ revoked: boolean }>();
   expectTypeOf<Json<typeof client.api.admin.invitations.$get>>().toEqualTypeOf<{ readonly invitations: readonly { readonly discordId: string; readonly invitedAt: number }[]; readonly total: number }>();
   expectTypeOf<Json<typeof client.api.admin.invitations.add.$post>>().toEqualTypeOf<{ added: boolean }>();

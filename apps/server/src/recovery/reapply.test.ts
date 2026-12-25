@@ -124,6 +124,21 @@ describe('種類ごとの、当て直し', () => {
     expect(Object.keys(await admitted())).toStrictEqual(['due', 'erasing', 'has', 'none', 'other']);
   });
 
+  test('番号を外した記録：番号を替えた時刻が、無い・記録より前の人は、外れて、記録の時刻になる。ちょうど・あとに替えた人は、そのまま。居ない人の記録は、何も起こさない', async () => {
+    for (const id of ['none', 'before', 'same', 'after', 'other']) await account(id, 1);
+    for (const [id, at] of [['before', NOW - 6], ['same', NOW - 5], ['after', NOW - 4]] as const) await db.prepare(`UPDATE accounts SET renumbered_at = ? WHERE id = ?`).bind(at, id).run();
+    await mustNote(env, ['none', 'before', 'same', 'after', 'gone'].map((id) => cut('number-detach', id, NOW - 5)));
+    expect((await apply(HALTED, NOW))?.changed).toStrictEqual(changed({ 'number-detach': 2 }));
+    expect((await db.prepare(`SELECT id, discord_id, renumbered_at FROM accounts ORDER BY id`).all<Record<string, unknown>>()).results.map((row) => Object.values(row))).toStrictEqual([
+      ['after', 'discord-after', NOW - 4],
+      ['before', 'moved:before', NOW - 5],
+      ['none', 'moved:none', NOW - 5],
+      ['other', 'discord-other', null],
+      ['same', 'discord-same', NOW - 5],
+    ]);
+    expect(await stopped()).toStrictEqual([]);
+  });
+
   test('写しを消す予約の記録は、共有のデータに、何も起こさない（数には、入る）', async () => {
     await account('a', 1);
     await mustNote(env, [cut('copy-erase', 'a', NOW - 5)]);
@@ -143,17 +158,23 @@ test('全員のログインを切り（当て直した管理者も）、操作�
 
 /** どの種類も、1つずつある様子。 */
 async function everyKind(): Promise<void> {
-  for (const id of ['revoked', 'leaving', 'stays', 'erased']) await account(id, 1);
+  for (const id of ['revoked', 'leaving', 'stays', 'erased', 'moved']) await account(id, 1);
   await leave('stays', NOW - 9, NOW + 1);
-  await mustNote(env, [cut('revoke', 'revoked', NOW - 5), cut('suspend', 'stopped', NOW - 5), cut('withdraw', 'leaving', NOW - 5, NOW + 2), cut('stay', 'stays', NOW - 5), cut('erase', 'erased', NOW - 5), cut('copy-erase', 'revoked', NOW - 5)]);
+  await mustNote(env, [cut('revoke', 'revoked', NOW - 5), cut('suspend', 'stopped', NOW - 5), cut('withdraw', 'leaving', NOW - 5, NOW + 2), cut('stay', 'stays', NOW - 5), cut('erase', 'erased', NOW - 5), cut('copy-erase', 'revoked', NOW - 5), cut('number-detach', 'moved', NOW - 5)]);
 }
-const shape = async () => [await admitted(), await stopped(), await leaving()];
+const numbers = async () => Object.fromEntries((await db.prepare(`SELECT id, discord_id FROM accounts ORDER BY id`).all<{ id: string; discord_id: string }>()).results.map((row) => [row.id, row.discord_id]));
+const shape = async () => [await admitted(), await stopped(), await leaving(), await numbers()];
 
 test('2回当てても、同じ（2回めは、変わった行が、無い。予約の消す時刻だけは、今から数え直す）。重なって呼んでも、同じ', async () => {
   await everyKind();
-  expect((await apply(HALTED, NOW))?.changed).toStrictEqual(changed({ revoke: 1, suspend: 1, withdraw: 1, stay: 1, erase: 1 }));
+  expect((await apply(HALTED, NOW))?.changed).toStrictEqual(changed({ revoke: 1, suspend: 1, withdraw: 1, stay: 1, erase: 1, 'number-detach': 1 }));
   const first = await shape();
-  expect(first).toStrictEqual([{ revoked: null, leaving: 1, stays: 1, erased: 1 }, [['stopped', NOW - 5, null]], [['erased', NOW - 5, NOW - 5, NOW], ['leaving', NOW - 5, LATER, null]]]);
+  expect(first).toStrictEqual([
+    { revoked: null, leaving: 1, stays: 1, erased: 1, moved: 1 },
+    [['stopped', NOW - 5, null]],
+    [['erased', NOW - 5, NOW - 5, NOW], ['leaving', NOW - 5, LATER, null]],
+    { revoked: 'discord-revoked', leaving: 'discord-leaving', stays: 'discord-stays', erased: 'seat:erased', moved: 'moved:moved' },
+  ]);
   expect((await apply(HALTED, NOW))?.changed).toStrictEqual(changed({}));
   expect(await shape()).toStrictEqual(first);
   await Promise.all([apply(HALTED, NOW), apply(HALTED, NOW)]);
@@ -189,7 +210,7 @@ describe('当てないとき・落ちたとき', () => {
     // 取引の、どの文が落ちても、全部が戻る（文を1つずつ、読めない文に替える）。
     let size = 0;
     await reapplyCutsWith((statements) => (size = statements.length));
-    expect(size).toBe(CUT_KINDS.length - 1 + 8);
+    expect(size).toBe(CUT_KINDS.length - 1 + 9);
     await db.prepare(`DELETE FROM admin_log`).run();
     for (let broken = 0; broken < size; broken++) {
       await expect(reapplyCutsWith((statements) => (statements[broken] = db.prepare(`INSERT INTO accounts (id) VALUES (NULL)`))), String(broken)).rejects.toThrow();
@@ -224,9 +245,9 @@ describe('当てないとき・落ちたとき', () => {
     await account('a', 1);
     await mustNote(env, [cut('withdraw', 'a', NOW - 5, NOW)]);
     // 退会の予約の表（版 5）が、まだ無い版に戻す。
-    expect(MIGRATIONS.length).toBe(14);
+    expect(MIGRATIONS.length).toBe(15);
     const records = ['public_route_versions', 'public_routes', 'public_route_ids', 'record_requests', 'record_runners', 'records', 'runners'];
-    await db.batch([...records.map((name) => db.prepare(`DROP TABLE ${name}`)), db.prepare(`DROP TABLE daily_limit`), db.prepare(`DROP TABLE shown_mark`), db.prepare(`DROP TABLE withdrawals`), db.prepare(`DROP TABLE pulse`), db.prepare(`DROP TABLE catalog_entries`), db.prepare(`DROP TABLE catalog_state`), db.prepare(`DROP TABLE enemy_kind_sets`), db.prepare(`DROP INDEX admin_log_records`), db.prepare(`ALTER TABLE admin_log DROP COLUMN subject`), db.prepare(`ALTER TABLE accounts DROP COLUMN reserved_at`), db.prepare(`DELETE FROM schema_versions WHERE version >= 5`)]);
+    await db.batch([...records.map((name) => db.prepare(`DROP TABLE ${name}`)), db.prepare(`DROP TABLE daily_limit`), db.prepare(`DROP TABLE shown_mark`), db.prepare(`DROP TABLE withdrawals`), db.prepare(`DROP TABLE pulse`), db.prepare(`DROP TABLE catalog_entries`), db.prepare(`DROP TABLE catalog_state`), db.prepare(`DROP TABLE enemy_kind_sets`), db.prepare(`DROP INDEX admin_log_records`), db.prepare(`ALTER TABLE admin_log DROP COLUMN subject`), db.prepare(`ALTER TABLE accounts DROP COLUMN reserved_at`), db.prepare(`DROP INDEX accounts_renumbered`), db.prepare(`ALTER TABLE accounts DROP COLUMN renumbered_at`), db.prepare(`DELETE FROM schema_versions WHERE version >= 5`)]);
     expect((await apply({ ...HALTED, DB }, NOW))?.changed).toStrictEqual(changed({ withdraw: 1 }));
     expect(sent.findIndex((sql) => sql.startsWith('CREATE TABLE withdrawals'))).toBeLessThan(sent.findIndex((sql) => sql.startsWith('INSERT INTO withdrawals')));
     expect(await leaving()).toStrictEqual([['a', NOW - 5, LATER, null]]);
@@ -299,6 +320,32 @@ describe('前の時点に戻っているとき（DK-0090・DK-0092）', () => {
     await restore(db, then);
     expect(await apply(HALTED, T)).toMatchObject({ returned: 0 });
     expect([await admitted(), await applications()]).toStrictEqual([{ in: NOW - 9, stays: NOW - 9 }, []]);
+  });
+
+  test('外す前に取った写しから、足し直した人も、外れる', async () => {
+    await beat(OPEN, db, NOW, true);
+    const then = await snapshot(db);
+    await join('first', NOW + HOUR);
+    await beat(OPEN, db, NOW + 2 * HOUR, true);
+    expect(await takeBackup(OPEN, BY, NOW + 2 * HOUR)).toStrictEqual({ takenAt: NOW + 2 * HOUR });
+    await restore(db, then);
+    await mustNote(env, [cut('number-detach', 'first', NOW + 3 * HOUR)]);
+    expect(await apply(HALTED, T)).toMatchObject({ returned: 1, changed: { 'number-detach': 1 } });
+    expect(await numbers()).toStrictEqual({ first: 'moved:first' });
+  });
+
+  test('戻した先の人の番号を、あとから来た人が使っていても、前の人の番号を外した記録があれば、あとの人を、その番号で足し直す', async () => {
+    for (const id of ['moved', 'erased']) await account(id, NOW - 9);
+    await beat(OPEN, db, NOW, true);
+    const then = await snapshot(db);
+    await db.prepare(`DELETE FROM accounts`).run();
+    for (const id of ['moved', 'erased']) await db.prepare(`INSERT INTO accounts (id, discord_id, created_at) VALUES ('next-' || ?1, 'discord-' || ?1, ?2)`).bind(id, NOW + HOUR).run();
+    await beat(OPEN, db, NOW + 2 * HOUR, true);
+    await takeBackup(OPEN, BY, NOW + 2 * HOUR);
+    await restore(db, then);
+    await mustNote(env, [cut('number-detach', 'moved', NOW + HOUR), cut('erase', 'erased', NOW + HOUR)]);
+    expect(await apply(HALTED, T)).toMatchObject({ returned: 2 });
+    expect(await numbers()).toStrictEqual({ moved: 'moved:moved', erased: 'seat:erased', 'next-moved': 'discord-moved', 'next-erased': 'discord-erased' });
   });
 
   test('戻す前の写しが無い・読めないときは、何も変えずに、断る（no-copy）。それでも、と言えば、足し直さずに、当てる', async () => {

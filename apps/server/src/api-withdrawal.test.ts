@@ -331,7 +331,7 @@ describe('管理者の道', () => {
     const { env, points } = watching();
     const { withdrawing } = (await json(await post(REQUEST, env, await login(ids.member)))) as { withdrawing: { requestedAt: number; dueAt: number } };
     const admin = await adminToken();
-    expect(await json(await get(LIST, env, admin))).toStrictEqual({ withdrawals: [{ accountId: ids.member, discordId: MEMBER_ID, ...withdrawing, erasing: false }], total: 1 });
+    expect(await json(await get(LIST, env, admin))).toStrictEqual({ withdrawals: [{ accountId: ids.member, discordId: MEMBER_ID, detached: false, ...withdrawing, erasing: false }], total: 1 });
     expect(await json(await post(ADMIN_CANCEL, env, admin, { accountId: ids.member }))).toStrictEqual({ cancelled: true });
     expect(await json(await post(ADMIN_CANCEL, env, admin, { accountId: ids.member }))).toStrictEqual({ cancelled: false });
     expect(await json(await get(LIST, env, admin))).toStrictEqual({ withdrawals: [], total: 0 });
@@ -354,5 +354,5 @@ test('画面の窓口に見える型：予約を置くと、選んだ時刻と�
   const client = hc<typeof api>(HERE);
   expectTypeOf<InferResponseType<typeof client.api.withdrawal.request.$post>>().toEqualTypeOf<{ withdrawing: { readonly requestedAt: number; readonly dueAt: number } }>();
   expectTypeOf<InferResponseType<typeof client.api.withdrawal.cancel.$post>>().toEqualTypeOf<{ cancelled: boolean }>();
-  expectTypeOf<InferResponseType<typeof client.api.admin.withdrawals.$get>['withdrawals'][number]>().toEqualTypeOf<{ readonly accountId: string; readonly discordId: string | null; readonly requestedAt: number; readonly dueAt: number; readonly erasing: boolean }>();
+  expectTypeOf<InferResponseType<typeof client.api.admin.withdrawals.$get>['withdrawals'][number]>().toEqualTypeOf<{ readonly accountId: string; readonly discordId: string | null; readonly detached: boolean; readonly requestedAt: number; readonly dueAt: number; readonly erasing: boolean }>();
 });

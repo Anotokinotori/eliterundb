@@ -6,7 +6,7 @@
 //   本人のログインは、予約を置いたときに切れたまま（本人が、ログインし直す）。取り消したことは、そのあとに、切ったもの・
 //   消したものの記録（recovery/cuts.ts）にも入れる（書けなくても、進める）。
 import { CANCEL } from '../account/withdrawal.ts';
-import { numberIn } from '../login/accounts.ts';
+import { isDetached, numberIn } from '../login/accounts.ts';
 import type { Admin } from '../login/admin.ts';
 import { type CutBindings, noteCut } from '../recovery/cuts.ts';
 import type { SharedDb } from '../shared/db.ts';
@@ -15,8 +15,10 @@ import { LIST_MAX, listOf, logSql, rowsOf } from './log.ts';
 /** 退会の予約、1つ。 */
 export type Withdrawal = {
   readonly accountId: string;
-  /** その人の、Discord の番号。管理者が消した席（records/place.ts）なら、null。 */
+  /** その人の、Discord の番号。外れているか、管理者が消した席（records/place.ts）か、前の時点に戻したら戻ってきた、もう消した人なら、null。 */
   readonly discordId: string | null;
+  /** 管理者が、Discord の番号を外していて、まだ、新しい番号が付いていない（admin/numbers.ts。DK-0155）。 */
+  readonly detached: boolean;
   /** 本人が選んだ時刻（ミリ秒）。 */
   readonly requestedAt: number;
   /** 消す時刻（ミリ秒）。 */
@@ -32,7 +34,7 @@ const CANCEL_LOG = logSql('withdrawal-cancel', `w.account_id, NULL, NULL FROM wi
 /** 退会の予約の一覧（消す時刻の、早い順）。 */
 export async function listWithdrawals(db: SharedDb, _by: Admin): Promise<{ readonly withdrawals: readonly Withdrawal[]; readonly total: number }> {
   const { rows, total } = await listOf<{ account_id: string; discord_id: string; requested_at: number; due_at: number; erasing: number }>(db, WITHDRAWALS, WITHDRAWALS_TOTAL);
-  return { withdrawals: rows.map((row) => ({ accountId: row.account_id, discordId: numberIn(row.discord_id), requestedAt: row.requested_at, dueAt: row.due_at, erasing: row.erasing !== 0 })), total };
+  return { withdrawals: rows.map((row) => ({ accountId: row.account_id, discordId: numberIn(row.discord_id), detached: isDetached(row.discord_id), requestedAt: row.requested_at, dueAt: row.due_at, erasing: row.erasing !== 0 })), total };
 }
 
 /** そのアカウントの、退会の予約を取り消す。取り消したら、true。予約が無ければ・もう消し始めていれば、何も変えずに、false。 */

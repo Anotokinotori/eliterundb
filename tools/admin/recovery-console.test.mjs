@@ -15,10 +15,12 @@ const HOUR = 3_600_000;
 const when = (time) => new Date(time).toLocaleString('ja-JP');
 const DISCORD_URL = 'https://discord.com/oauth2/authorize?state=abc';
 const NONE = { gone: [], goneTotal: 0, back: [], backTotal: 0 };
-const SAME = { takenAt: T, accounts: NONE, members: NONE, applications: NONE, invitations: NONE, suspensions: NONE, withdrawals: NONE, records: NONE, hidden: NONE, logGone: 0 };
+const SAME = { takenAt: T, accounts: NONE, members: NONE, applications: NONE, invitations: NONE, suspensions: NONE, withdrawals: NONE, records: NONE, hidden: NONE, numbers: { changed: [], total: 0 }, logGone: 0 };
 const backup = (takenAt, rest = {}) => ({ takenAt, version: 6, byHand: false, tables: [{ name: 'accounts', rows: 3 }, { name: 'schema_versions', rows: 6 }], whole: true, usable: true, discarded: false, ...rest });
 const LOOK = { halted: true, standing: 'level', pulseAt: T, restores: [], backups: [backup(T + HOUR), backup(T)], late: false, tables: [{ name: 'accounts', rows: 4 }, { name: 'admin_log', rows: 2 }, { name: 'later_table', rows: 9 }], differences: null };
-const CHANGED = { revoke: 1, suspend: 2, withdraw: 3, stay: 4, erase: 5, 'copy-erase': 0, 'record-drop': 6, 'record-return': 7, 'record-erase': 8, 'record-hide': 9, 'record-narrow': 10, 'record-fix': 11, 'runner-erase': 12, 'runner-name': 13 };
+const CHANGED = { revoke: 1, suspend: 2, withdraw: 3, stay: 4, erase: 5, 'copy-erase': 0, 'record-drop': 6, 'record-return': 7, 'record-erase': 8, 'record-hide': 9, 'record-narrow': 10, 'record-fix': 11, 'runner-erase': 12, 'runner-name': 13, 'number-detach': 14 };
+const DETACHED = 'GET /api/admin/numbers/detached';
+const off = (accountId, runner = null) => ({ accountId, runner, detachedAt: T, withdrawing: null });
 const settle = async () => {
   for (let turn = 0; turn < 30; turn++) await new Promise((done) => setImmediate(done));
 };
@@ -44,7 +46,8 @@ async function run({ answers = {}, typed = [], agreed = [], session = 200, login
     if (path === '/api/admin/passkey/verify') return reply(verify, verify === 200 ? { until: 1 } : { error: 'passkey-needed' });
     const name = path.replace('/api/admin/', '').replace('recovery/', '');
     if (lost[name]?.shift()) throw new TypeError('Failed to fetch');
-    const next = left[name]?.shift();
+    // 番号の外れたアカウントの一覧は、答えを用意していなければ、空。
+    const next = left[name]?.shift() ?? (name === 'numbers/detached' ? { detached: [], total: 0 } : undefined);
     assert.ok(next !== undefined, `答えを用意していない道：${path}`);
     return next.error === undefined ? reply(200, next) : reply(next.status, { error: next.error });
   };
@@ -131,14 +134,15 @@ test('見る：止めているか・戻ったままか・これまでの復元�
     `写し 1：${when(T + 2 * HOUR)}（手で取った）選べる。アカウント 3`,
     `写し 2：${when(T + HOUR)}（週ごと）選べない（前の復元で、捨てた期間）。アカウント 3`,
     `写し 3：${when(T)}（週ごと）選べない（古いか、壊れている）。`,
+    'Discord の番号が、外れたままのアカウント：0',
     '続けるときは、ページのどこかを、1回、押してください。',
   ]);
 });
 
 test('見る：戻ったまま・中身が無い・写しが無い・遅れているときは、目立つ形（error）で出す。違いは、数と、相手の番号', async () => {
-  const back = await run({ typed: ['1'], answers: { look: [{ ...LOOK, halted: false, standing: 'back', late: true, differences: { ...SAME, members: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77' }], goneTotal: 2 }, invitations: { ...NONE, back: [{ accountId: null, discordId: '88' }], backTotal: 1 }, records: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77', recordId: 'rec-1' }], goneTotal: 1 }, hidden: { ...NONE, back: [{ accountId: null, discordId: null, recordId: 'rec-2' }], backTotal: 1 }, logGone: 3 } }] } });
+  const back = await run({ typed: ['1'], answers: { look: [{ ...LOOK, halted: false, standing: 'back', late: true, differences: { ...SAME, members: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77' }], goneTotal: 2 }, invitations: { ...NONE, back: [{ accountId: null, discordId: '88' }], backTotal: 1 }, records: { ...NONE, gone: [{ accountId: 'acc-7', discordId: '77', recordId: 'rec-1' }], goneTotal: 1 }, hidden: { ...NONE, back: [{ accountId: null, discordId: null, recordId: 'rec-2' }], backTotal: 1 }, numbers: { changed: [{ accountId: 'acc-7', before: '77', now: null }, { accountId: 'acc-6', before: null, now: '66' }], total: 3 }, logGone: 3 } }] } });
   assert.deepEqual(back.seen.errors, [`共有のデータ：前の時点（${when(T)} から1時間のあいだの、どこか）に、戻ったままです。まだ、当て直していません。`, '写し：1週間より前のものしか、ありません（取れていません）。']);
-  for (const line of ['サイト：開いています', '- 入室の許可：無くなった 2［acc-7 / Discord 77、ほか］・戻ってきた 0', '- 通す人の控え：無くなった 0・戻ってきた 1［— / Discord 88］', '- 公開の記録：無くなった 1［記録 rec-1：acc-7 / Discord 77］・戻ってきた 0', '- 隠してある、公開の記録：前は隠れていて、今は見える 0・前は見えていて、今は隠れている 1［記録 rec-2：— / Discord —］', '- 操作の履歴：無くなった行 3']) assert.ok(back.seen.lines.includes(line), line);
+  for (const line of ['サイト：開いています', '- 入室の許可：無くなった 2［acc-7 / Discord 77、ほか］・戻ってきた 0', '- 通す人の控え：無くなった 0・戻ってきた 1［— / Discord 88］', '- 公開の記録：無くなった 1［記録 rec-1：acc-7 / Discord 77］・戻ってきた 0', '- 隠してある、公開の記録：前は隠れていて、今は見える 0・前は見えていて、今は隠れている 1［記録 rec-2：— / Discord —］', '- Discord の番号：変わったアカウント 3［acc-7：前 77・今 —（外れている）、acc-6：前 —（外れていた）・今 66、ほか］', '- 操作の履歴：無くなった行 3']) assert.ok(back.seen.lines.includes(line), line);
   // 進んでいない印は、出さない（動いているように、見せない）。
   assert.ok(!back.seen.lines.some((line) => line.startsWith('共有のデータの印')));
   const lost = await run({ typed: ['1'], answers: { look: [{ ...LOOK, standing: 'lost', pulseAt: null, backups: [] }] } });
@@ -183,7 +187,7 @@ test('当て直す：聞いてから送り、変わった数と、入り直す�
   const applied = { records: 9, changed: CHANGED, returned: 2, requests: 3 };
   const plain = await run({ typed: ['3'], agreed: [true], answers: { apply: [{ applied }] } });
   assert.deepEqual(plain.admin(), [['recovery/apply', { anyway: false }]]);
-  assert.ok(plain.seen.lines.includes('記録 9 件を、当て直しました。変わった数：入室の取り消し 1・利用の停止 2・退会の予約 3・退会の取り消し 4・消し始めた人 5'));
+  assert.ok(plain.seen.lines.includes('記録 9 件を、当て直しました。変わった数：入室の取り消し 1・利用の停止 2・退会の予約 3・退会の取り消し 4・消し始めた人 5・Discord の番号を外したアカウント 14'));
   assert.ok(plain.seen.lines.includes('公開の記録の、変わった数：取り下げ 6・取り下げの取り消し 7・消した記録 8・隠した記録 9・範囲を狭めた記録 10・直す前の中身に戻ったので隠した記録 11・退会で消した名前 12・直す前の名前に戻ったので隠した記録 13'));
   assert.ok(plain.seen.lines.some((line) => line.includes('足し直しました：2 人')));
   assert.ok(plain.seen.lines.some((line) => line.startsWith('記録の申請を、入れ直しました：3 件')));
@@ -245,10 +249,50 @@ test('違いを見て、直す：入室の許可が無くなった人・停止�
   assert.ok(!none.seen.lines.some((line) => line.includes('直すことは、ありません')));
 });
 
+test('違いを見て、直す：番号の外れたアカウントは、先に。戻す前に付いていた番号が分かれば、それでよいかを、分からなければ、番号を聞く。付かなければ、訳を出して、次へ', async () => {
+  const restores = [{ to: T, at: T + 5 * HOUR, opened: false }];
+  const aki = { id: 'r', name: { ja: '亜紀', romaji: 'Aki' } };
+  const detached = { detached: [off('acc-1', aki), off('acc-2'), off('acc-3'), off('acc-4'), off('acc-5')], total: 5 };
+  const differences = { ...SAME, numbers: { changed: [{ accountId: 'acc-1', before: '100000000000000001', now: null }, { accountId: 'acc-2', before: '100000000000000002', now: null }, { accountId: 'acc-9', before: null, now: '100000000000000009' }], total: 3 }, members: { ...NONE, gone: [{ accountId: 'acc-1', discordId: null }], goneTotal: 1 } };
+  const answers = {
+    look: [{ ...LOOK, restores, differences }], 'numbers/detached': [detached],
+    'numbers/attach': [{ attached: { at: T, withdrawing: null } }, { attached: { at: T, withdrawing: { requestedAt: T, dueAt: T + HOUR } } }, { refused: 'suspended' }],
+    'applications/grant': [{ granted: true }],
+  };
+  const { seen, admin } = await run({ typed: ['5', '１00000000000000003 ', '100000000000000004', ''], agreed: [true, false, true], answers });
+  assert.deepEqual(admin().slice(1), [
+    [DETACHED, undefined],
+    ['numbers/attach', { accountId: 'acc-1', discordId: '100000000000000001' }],
+    ['numbers/attach', { accountId: 'acc-3', discordId: '100000000000000003' }],
+    ['numbers/attach', { accountId: 'acc-4', discordId: '100000000000000004' }],
+    ['applications/grant', { accountId: 'acc-1' }],
+  ]);
+  assert.ok(seen.lines.some((line) => line.startsWith(`Discord の番号が、外れたままのアカウント：5［acc-1（亜紀 / Aki）、${when(T)}／acc-2（走者の名前は、まだ、ありません）、`)));
+  assert.ok(seen.confirms[0].includes('acc-1（亜紀 / Aki）') && seen.confirms[0].includes('100000000000000001'));
+  assert.ok(seen.prompts[1].includes('acc-3') && seen.prompts[1].includes(when(T)));
+  assert.deepEqual(seen.errors, [`アカウント acc-3 には、退会の予約があります（${when(T + HOUR)} に消えます）。本人に、聞きます。`, '番号を、付けていません：その番号は、利用を止めています（外したときの、前の番号のことがあります）。アカウント acc-4']);
+  assert.ok(seen.lines.includes('番号の外れたアカウント 5 のうち、2 に、付けました。'));
+  assert.ok(seen.lines.includes('1 件のうち、1 件を、直しました。'));
+  // 比べる写しが無くても、番号は、聞ける。形の違う番号は、送らない。
+  const bare = await run({ typed: ['5', '12', '100000000000000002'], answers: { look: [{ ...LOOK, restores }], 'numbers/detached': [{ detached: [off('acc-1'), off('acc-2')], total: 300 }], 'numbers/attach': [{ refused: 'later' }] } });
+  assert.deepEqual(bare.admin().slice(2), [['numbers/attach', { accountId: 'acc-2', discordId: '100000000000000002' }]]);
+  assert.deepEqual(bare.seen.errors.slice(1).map((line) => line.split('。')[0]), ['番号の形では、ありません', '番号を、付けていません：断られました（later）', '比べる写しが無いので、番号のほかは、1人ずつは、聞けません']);
+  assert.ok(bare.seen.lines.some((line) => line.endsWith('／ほか］')));
+  // 道が通らなければ、そこで、やめる。一覧を読めなければ、訳を出して、ほかの違いへ進む。
+  const cut = await run({ typed: ['5', '100000000000000001', '100000000000000002'], answers: { ...answers, 'numbers/attach': [{ status: 403, error: 'passkey-needed' }] }, agreed: [true] });
+  assert.deepEqual([cut.admin().length, cut.seen.errors.length], [3, 1]);
+  const unread = await run({ typed: ['5'], agreed: [true], answers: { ...answers, 'numbers/detached': [{ status: 500, error: 'failed' }] } });
+  assert.ok(unread.seen.errors[0].startsWith('Discord の番号が外れたアカウントを、読めませんでした（failed）'));
+  assert.deepEqual(unread.admin().slice(2), [['applications/grant', { accountId: 'acc-1' }]]);
+  // 戻ったままのあいだ・戻したことが無いときは、読まない。
+  for (const look of [{ ...LOOK, standing: 'back', restores }, LOOK]) assert.ok(!(await run({ typed: ['1'], answers: { look: [look] } })).admin().some(([route]) => route === DETACHED));
+});
+
 test('戻す前の写しが無ければ、直すことが無いとは言わない（見る・直すの、どちらも）。戻したことが無いとき・開けたあとに見るだけのときは、何も言わない', async () => {
   const restored = (opened) => [{ to: T, at: T + 5 * HOUR, opened }];
   const errorsOf = async (typed, look) => (await run({ typed: [typed], answers: { look: [{ ...LOOK, ...look }] } })).seen.errors.map((line) => line.split('。')[0]);
-  const [SEEN, MEND] = ['違い：戻す前の写しが、ありません（支度をせずに巻き戻したとき・写せないまま進めたとき・データベースを作り直したとき）', '比べる写しが無いので、1人ずつは、聞けません'];
+  // 戻したあとは、番号の外れたアカウントも読む。
+  const [SEEN, MEND] = ['違い：戻す前の写しが、ありません（支度をせずに巻き戻したとき・写せないまま進めたとき・データベースを作り直したとき）', '比べる写しが無いので、番号のほかは、1人ずつは、聞けません'];
   assert.deepEqual(await errorsOf('1', { restores: restored(false) }), [SEEN]);
   assert.deepEqual((await errorsOf('1', { standing: 'back' })).slice(1), [SEEN]);
   assert.equal((await errorsOf('1', { standing: 'lost', restores: restored(false) })).includes(SEEN), false);
@@ -440,7 +484,7 @@ test('ログインしていなければ、入口の鍵を聞いて、Discord へ
 test('呼ぶ道は、サーバーに、その方法で、ある。断りの訳は、サーバーの断りの、全部にある。読む欄の名前も、サーバーと同じ', () => {
   const called = [...CODE.matchAll(/call\('(GET|POST)', '([^']+)'/g)].map(([, method, path]) => `${method} ${path}`);
   const admin = [...CODE.matchAll(/admin\('([^']+)'/g)].map(([, path]) => `POST /api/admin/${path}`);
-  assert.deepEqual([...new Set(admin)], [...['look', 'prepare', 'apply', 'restore', 'take'].map((name) => `POST /api/admin/recovery/${name}`), ...['copy/look', 'copy/restore', 'release', 'copy/keep', 'copy/erase'].map((name) => `POST /api/admin/sync/${name}`)]);
+  assert.deepEqual([...new Set(admin)], [...['look', 'prepare', 'apply', 'restore'].map((name) => `POST /api/admin/recovery/${name}`), 'POST /api/admin/numbers/attach', 'POST /api/admin/recovery/take', ...['copy/look', 'copy/restore', 'release', 'copy/keep', 'copy/erase'].map((name) => `POST /api/admin/sync/${name}`)]);
   // 直すときに呼ぶ道は、並びに、そのまま書いてある。
   const mending = ['applications/grant', 'suspensions/remove', 'withdrawals/cancel', 'invitations/add'];
   for (const path of mending) assert.ok(CODE.includes(`'${path}'`), path);
@@ -457,6 +501,8 @@ test('呼ぶ道は、サーバーに、その方法で、ある。断りの訳�
   const refusals = [/export type CopyRestoreRefused = [^;]*;/.exec(server('admin/copies.ts'))?.[0], /export type RewindRefusal = [^;]*;/.exec(server('user/rewind.ts'))?.[0]].join();
   const keysOf = (name) => [...(new RegExp(`const ${name} = \\{([\\s\\S]*?)\\};`).exec(CODE)?.[1] ?? '').matchAll(/(\w+): '/g)].map(([, key]) => key).sort();
   assert.deepEqual(keysOf('COPY_REFUSED'), [...refusals.matchAll(/'([a-z-]+)'/g)].map(([, code]) => code).sort());
+  const attaching = /export type NotAttached = [^;]*;/.exec(server('admin/numbers.ts'))?.[0] ?? '';
+  assert.deepEqual([...(/const ATTACH_REFUSED = \{([\s\S]*?)\};/.exec(CODE)?.[1] ?? '').matchAll(/^ {4}'?([a-z-]+)'?:/gm)].map(([, code]) => code).sort(), [...attaching.matchAll(/'([a-z-]+)'/g)].map(([, code]) => code).sort());
   const kinds = /export const SYNC_KINDS = \{([\s\S]*?)\n\} as const/.exec(readFileSync(new URL('../../packages/sync/src/kinds.ts', import.meta.url), 'utf8'))?.[1] ?? '';
   assert.deepEqual(keysOf('KINDS'), [...kinds.matchAll(/^ {2}(\w+): /gm)].map(([, name]) => name).sort());
   // 行の数を出す表の名前は、サーバーが、写しに入れる表（版の表のほか）。

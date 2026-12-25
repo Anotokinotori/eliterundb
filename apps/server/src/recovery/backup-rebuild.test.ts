@@ -46,7 +46,7 @@ function settled(taken: Readonly<Record<string, readonly string[]>>, log = true)
   const next = Math.max(0, ...rows('admin_log').map((row) => Number(row['id']))) + 1;
   const restored = { id: next, at: AT, actor: 'acc-admin', action: 'recovery-restore', account_id: null, discord_id: null, ends_at: null, subject: null };
   const changed: Record<string, Row[]> = {
-    accounts: rows('accounts').map((row) => grown(row, 'reserved_at')),
+    accounts: rows('accounts').map((row) => grown(grown(row, 'reserved_at'), 'renumbered_at')),
     record_requests: [],
     withdrawals: rows('withdrawals').map((row) => (row['erasing_at'] === null ? { ...row, due_at: Math.max(Number(row['due_at']), AT + WITHDRAW_WAIT_MS) } : row)),
     admin_log: [...rows('admin_log').map((row) => grown(row, 'subject')), ...(log ? [restored] : [])],
@@ -95,9 +95,9 @@ const TEXTS = ['', 'a\nb\r\n', `'"\\`, 'x\u0000y', '🚀', '\u2028\u2029', '名�
 /** 全部の表に、行がある。NULL も、NULL でない値も、どの列にもある（NULL にできる列は）。 */
 const FULL: Readonly<Record<string, readonly Row[]>> = {
   accounts: [
-    { id: 'a1', discord_id: '1', created_at: 1, admitted_at: 2, reserved_at: null },
-    { id: 'a2', discord_id: '2', created_at: MAX, admitted_at: null, reserved_at: 3 },
-    ...TEXTS.map((text, i) => ({ id: `t${i}${text}`, discord_id: `t${i}`, created_at: 0, admitted_at: null, reserved_at: null })),
+    { id: 'a1', discord_id: '1', created_at: 1, admitted_at: 2, reserved_at: null, renumbered_at: 4 },
+    { id: 'a2', discord_id: '2', created_at: MAX, admitted_at: null, reserved_at: 3, renumbered_at: null },
+    ...TEXTS.map((text, i) => ({ id: `t${i}${text}`, discord_id: `t${i}`, created_at: 0, admitted_at: null, reserved_at: null, renumbered_at: null })),
   ],
   sessions: [{ token_hash: 'h1', account_id: 'a1', epoch: 'e', created_at: 1, expires_at: 2 }],
   applications: [{ account_id: 'a2', discord_name: '', applied_at: 3 }, ...TEXTS.map((text, i) => ({ account_id: `t${i}${text}`, discord_name: text, applied_at: i }))],

@@ -7,6 +7,7 @@
 // - 中身の変わった時刻（`changed_at`）は、1つの記録の中で、必ず大きくなる（文の中で決める）。先に入れた記録の時刻と違ったら、行の時刻で、
 //   もう1度、入れる。ほかの書き換えが先に済んでいて、ここですることが残っていなければ、入れた記録の時刻まで、行の時刻だけを進める（`CAUGHT_UP`）。
 import { logRecordSql, rowsOf } from '../admin/log.ts';
+import { detached } from '../login/accounts.ts';
 import type { Admin } from '../login/admin.ts';
 import { type CutBindings, noteCut } from '../recovery/cuts.ts';
 import type { SharedDb } from '../shared/db.ts';
@@ -16,9 +17,9 @@ import { mine, named, publishRoute, routeFree } from './rules.ts';
 /** 見た申請か、記録：番号と、そのときの `revision`。 */
 export type Seen = { readonly id: string; readonly revision: number };
 
-/** 申請（`q`）を出した人が、退会の予約をしていず、利用も止められていない。`now` は、今の時刻。 */
+/** 申請（`q`）を出した人が、退会の予約をしていず、利用も止められていず、Discord の番号も外れていない。`now` は、今の時刻。 */
 export const inReach = (now: string): string =>
-  `NOT EXISTS (SELECT 1 FROM withdrawals AS w WHERE w.account_id = q.account_id) AND NOT EXISTS (SELECT 1 FROM suspensions AS x JOIN accounts AS a ON a.discord_id = x.discord_id WHERE a.id = q.account_id AND (x.ends_at IS NULL OR x.ends_at > ${now}))`;
+  `NOT EXISTS (SELECT 1 FROM withdrawals AS w WHERE w.account_id = q.account_id) AND NOT EXISTS (SELECT 1 FROM suspensions AS x JOIN accounts AS a ON a.discord_id = x.discord_id WHERE a.id = q.account_id AND (x.ends_at IS NULL OR x.ends_at > ${now})) AND NOT EXISTS (SELECT 1 FROM accounts AS d WHERE d.id = q.account_id AND ${detached('d')})`;
 /** 申請（`q`）の、残りの条件：名前を決めてある・直す申請なら、今も、その記録を出した人である・ルートの番号が、その人のものか、まだだれも使っていない。 */
 export const SOUND = `${named('q.account_id')} AND (q.fixes IS NULL OR ${mine('q.fixes', 'q.account_id')}) AND ${routeFree('q.route', 'q.account_id')}`;
 /** 承認できる申請（`q`）の条件。値の場所は、申請の番号・見た `revision`・今の時刻。 */

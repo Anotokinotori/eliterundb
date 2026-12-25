@@ -47,9 +47,9 @@ describe('申請の一覧（listApplications）', () => {
     await invite(db, BY, '400000000000000009', NOW);
     expect(await listApplications(db, BY)).toStrictEqual({
       applications: [
-        { accountId: one, discordId: ONE.discordId, discordName: 'runner.one', appliedAt: NOW + 1, invited: false },
-        { accountId: two, discordId: TWO.discordId, discordName: 'Nelly#1337', appliedAt: NOW + 2, invited: true },
-        { accountId: three, discordId: THREE.discordId, discordName: '', appliedAt: NOW + 3, invited: false },
+        { accountId: one, discordId: ONE.discordId, detached: false, discordName: 'runner.one', appliedAt: NOW + 1, invited: false },
+        { accountId: two, discordId: TWO.discordId, detached: false, discordName: 'Nelly#1337', appliedAt: NOW + 2, invited: true },
+        { accountId: three, discordId: THREE.discordId, detached: false, discordName: '', appliedAt: NOW + 3, invited: false },
       ],
       total: 3,
     });
@@ -161,7 +161,7 @@ describe('申請を、断る（refuse）', () => {
     await arrive(db, 'approval', ONE, { keyed: false, halted: false }, NOW + 2);
     expect(await listApplications(db, BY)).toStrictEqual({ applications: [], total: 0 });
     await arrive(db, 'approval', { ...ONE, name: 'renamed.one' }, { keyed: true, halted: false }, NOW + 3);
-    expect(await listApplications(db, BY)).toStrictEqual({ applications: [{ accountId: one, discordId: ONE.discordId, discordName: 'renamed.one', appliedAt: NOW + 3, invited: false }], total: 1 });
+    expect(await listApplications(db, BY)).toStrictEqual({ applications: [{ accountId: one, discordId: ONE.discordId, detached: false, discordName: 'renamed.one', appliedAt: NOW + 3, invited: false }], total: 1 });
     expect(await grant(CUTS, db, BY, one, NOW + 4)).toBe(true);
     expect((await accounts())[0]?.admitted_at).toBe(NOW + 4);
   });
@@ -177,8 +177,8 @@ describe('入室を許可された人と、取り消し（listMembers・revoke�
     await grant(CUTS, db, BY, one, NOW + 20);
     expect(await listMembers(db, BY)).toStrictEqual({
       members: [
-        { accountId: two, discordId: TWO.discordId, admittedAt: NOW + 10 },
-        { accountId: one, discordId: ONE.discordId, admittedAt: NOW + 20 },
+        { accountId: two, discordId: TWO.discordId, detached: false, admittedAt: NOW + 10 },
+        { accountId: one, discordId: ONE.discordId, detached: false, admittedAt: NOW + 20 },
       ],
       total: 2,
     });

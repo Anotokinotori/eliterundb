@@ -18,6 +18,8 @@
 // - 利用を止められている人（その Discord の番号に、効いている止めがある。DK-0074）には、アカウントも、申請も、作らない
 //   （退会して、アカウントが消えたあとも、作り直せない。DATA-DEC-0018@r3）。前からアカウントのある人は、ログインは、できる
 //   （ログインの今を見る道は、開けてある。中の道は、入口が断る）。申請は、入れ直さない。
+// - 管理者が、Discord の番号を外したアカウント（admin/numbers.ts。DK-0155）の `discord_id` は、番号ではない値（`moved:` で始まる）。だれが
+//   ログインしても、当たらない。新しい番号が付くと、その番号の人の、前からあるアカウントになる。
 // - 退会の予約がある人（DK-0082）は、予約の無い人と、同じに扱う（ログインし直して、取り消せるように）。鍵を出して入り直した
 //   申請は、期限が来れば、アカウントと一緒に消える。消えたあとは、アカウントの無い人（初めての人と、同じ）。
 import type { EntranceMode } from '@eliterundb/api-contract';
@@ -64,10 +66,20 @@ const SEAT = `SELECT 1 AS seat FROM accounts AS a WHERE a.id = ? AND ${seatOnly(
 export const isSeat = async (db: SharedDb, accountId: string): Promise<boolean> => (await db.prepare(SEAT).bind(accountId).first()) !== null;
 
 const LEFT = 'seat:';
-/** 消し始めた席の `discord_id` に置く値（SQL の式。`id` は、アカウントの番号）。Discord の番号には、ならない：もとの番号は、すぐに、また使える。 */
-export const leftSeat = (id: string): string => `'${LEFT}' || ${id}`;
-/** アカウントの行の `discord_id` から、Discord の番号を読む。消し始めた席なら、null。 */
-export const numberIn = (discordId: string): string | null => (discordId.startsWith(LEFT) ? null : discordId);
+/**
+ * 消し始めた行の `discord_id` に置く値（SQL の式。`id` は、アカウントの番号）：管理者が消した席と、前の時点に戻したら戻ってきた、もう消した人。
+ * Discord の番号には、ならない：もとの番号は、すぐに、また使える。
+ */
+export const leftNumber = (id: string): string => `'${LEFT}' || ${id}`;
+const MOVED = 'moved:';
+/** 管理者が Discord の番号を外したアカウントの、`discord_id` に置く値（SQL の式。`id` は、アカウントの番号）。Discord の番号には、ならない。 */
+export const movedNumber = (id: string): string => `'${MOVED}' || ${id}`;
+/** 番号が外れているか（アカウントの行 `a` の、SQL の式）。新しい番号が付くまで、だれも、このアカウントに入れない。 */
+export const detached = (a: string): string => `${a}.discord_id GLOB '${MOVED}*'`;
+/** 番号が外れているか（読んだ `discord_id` から）。 */
+export const isDetached = (discordId: string): boolean => discordId.startsWith(MOVED);
+/** アカウントの行の `discord_id` から、Discord の番号を読む。番号が外れている・消し始めた行なら、null。 */
+export const numberIn = (discordId: string): string | null => (discordId.startsWith(LEFT) || isDetached(discordId) ? null : discordId);
 
 const FIND = `SELECT a.id FROM accounts AS a WHERE a.discord_id = ? AND NOT ${seatOnly('a')}`;
 /** その Discord の番号（`id`）に、今（`now`）、効いている止め（期限が無いか、過ぎていない）が、無い、という条件（DK-0074）。 */
@@ -82,8 +94,8 @@ const APPLY = `INSERT INTO applications (account_id, discord_name, applied_at) S
 const SETTLE_APPLIED = `UPDATE accounts SET reserved_at = NULL WHERE discord_id = ?1 AND reserved_at IS NOT NULL AND EXISTS (SELECT 1 FROM applications AS p WHERE p.account_id = accounts.id)`;
 const SETTLE = `UPDATE accounts SET reserved_at = NULL, admitted_at = ?3 WHERE discord_id = ?1 AND ${seatOnly('accounts')} AND ${notSuspended('?1', '?2')}`;
 // 申請を、入れ直す。入るのは、入室の欄が無く、申請も無いときだけ（前の申請があれば、そのまま。時刻も、ユーザー名も、変えない）。
-// 止められている人には、入らない（見てから入れるまでのあいだに、止められた人にも）。
-const REAPPLY = `INSERT INTO applications (account_id, discord_name, applied_at) SELECT a.id, ?1, ?2 FROM accounts AS a WHERE a.id = ?3 AND a.admitted_at IS NULL AND ${notSuspended('a.discord_id', '?2')} ON CONFLICT (account_id) DO NOTHING`;
+// 止められている人には、入らない（見てから入れるまでのあいだに、止められた人にも）。番号が、もうその人のものでないアカウントにも、入らない。
+const REAPPLY = `INSERT INTO applications (account_id, discord_name, applied_at) SELECT a.id, ?1, ?2 FROM accounts AS a WHERE a.id = ?3 AND a.discord_id = ?4 AND a.admitted_at IS NULL AND ${notSuspended('a.discord_id', '?2')} ON CONFLICT (account_id) DO NOTHING`;
 
 // 席を作る。控え（`invitations`）にある番号で、止められていず、アカウントの行が無いときだけ。
 const RESERVE = `INSERT INTO accounts (id, discord_id, created_at, admitted_at, reserved_at) SELECT ?1, ?2, ?3, NULL, ?3 WHERE EXISTS (SELECT 1 FROM invitations AS i WHERE i.discord_id = ?2) AND ${notSuspended('?2', '?3')} ON CONFLICT (discord_id) DO NOTHING`;
@@ -135,7 +147,7 @@ export async function arrive(
   const arrival = arrivalOf(mode, { exists: found !== null, keyed: at.keyed, halted: at.halted, suspended: seen.clear !== 1 });
   if (arrival === 'key-needed' || arrival === 'maintenance' || arrival === 'suspended') return arrival;
   if (found !== null && arrival !== 'create') {
-    if (arrival === 're-apply') await db.prepare(REAPPLY).bind(person.name, now, found).run();
+    if (arrival === 're-apply') await db.prepare(REAPPLY).bind(person.name, now, found, person.discordId).run();
     return { accountId: found };
   }
   return { accountId: await createAccount(db, mode, person, at.keyed, now) };

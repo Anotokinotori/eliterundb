@@ -4,7 +4,7 @@
 // - 止める相手は、Discord の番号（表 `suspensions`）。アカウントを、指さない：アカウントの無い番号も、止められる。
 //   アカウントを消しても、行は、残る（止めた人が、退会して、作り直すことを、防ぐ。DATA-DEC-0018@r3）。
 // - 期限（`endsAt`）があれば、一時停止（過ぎたら、効かない）。null なら、期限が無い（BAN）。同じ番号を、もう1度止めると、
-//   期限と、止めた時刻を、書き換える（行は、番号に、1つ）。
+//   期限と、止めた時刻を、書き換える（行は、番号に、1つ。時刻は、必ず、前の止めよりあと）。
 // - 効かせる所は、入口（login/session.ts の読みと、login/admit.ts の表）と、アカウントを作る所・申請を入れ直す所
 //   （login/accounts.ts）。ここは、行を、入れる・消すだけ。止めても、その人のログインは、切らない（切るのは、下の `signOut`）。
 // - 期限の過ぎた行は、止める・外す操作のついでと、時刻で動く処理（scheduled.ts）が、消す（効いていない番号を、置いたままにしない）。
@@ -35,7 +35,12 @@ const SUSPENSIONS_TOTAL = `SELECT COUNT(*) AS total FROM suspensions AS u WHERE 
 // 期限の過ぎた行を消す。
 const SWEEP = `DELETE FROM suspensions WHERE ends_at IS NOT NULL AND ends_at <= ?1`;
 const SUSPEND_LOG = logSql('suspend', `NULL, ?3, ?4`);
-const SUSPEND = `INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES (?1, ?2, ?3) ON CONFLICT (discord_id) DO UPDATE SET suspended_at = excluded.suspended_at, ends_at = excluded.ends_at`;
+/**
+ * 前からある止めを、書き換える所。期限は、あとから書いたほうにし、時刻は、前の止めより、必ずあとにする（時計が戻っていても・止めるのが重なっても）。
+ * 切ったものの記録には、先に入れた、別の止めが残っていることがある：時刻で動く処理が、新しいほうの、この行を、入れ直す。
+ */
+export const STOP_AGAIN = `ON CONFLICT (discord_id) DO UPDATE SET suspended_at = MAX(excluded.suspended_at, suspensions.suspended_at + 1), ends_at = excluded.ends_at`;
+const SUSPEND = `INSERT INTO suspensions (discord_id, suspended_at, ends_at) VALUES (?1, ?2, ?3) ${STOP_AGAIN}`;
 // 外す。履歴に入るのも、行が消えるのも、効いている止めが、あるときだけ。
 const LIFT_LOG = logSql('lift', `NULL, u.discord_id, NULL FROM suspensions AS u WHERE u.discord_id = ?3 AND (u.ends_at IS NULL OR u.ends_at > ?1)`);
 const LIFT = `DELETE FROM suspensions WHERE discord_id = ?1 AND (ends_at IS NULL OR ends_at > ?2) RETURNING suspended_at`;

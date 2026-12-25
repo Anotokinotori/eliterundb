@@ -11,10 +11,11 @@
 // - 取り消したことは、共有のデータを変える前に、切ったもの・消したものの記録（recovery/cuts.ts。DK-0083）にも入れる。通したら、
 //   共有のデータを変えたあとに、その記録を消す。記録に書けなくても、操作は、進める。席だけの行（本人が、まだログインしていない）では、
 //   記録に入れずに、終わる：取り消したことの記録は、本人が来たことの印になる（recovery/reapply.ts）。
+// - Discord の番号が外れているアカウント（admin/numbers.ts。DK-0155）の申請は、通さない（断ることは、できる）。一覧には、`detached` を付けて出す。
 // - 一覧は、古い順に、`LIST_MAX` 件まで。全部の数（`total`）も返す。
 // - 声をかけた人の控え（`invitations`。SEC-DEC-0018 の5）：管理者が、先に入れておく、Discord の番号。申請の一覧で、
 //   番号が合えば、`invited` が true。名前は、置かない。
-import { isSeat } from '../login/accounts.ts';
+import { detached, isDetached, isSeat, numberIn } from '../login/accounts.ts';
 import type { Admin } from '../login/admin.ts';
 import { type CutBindings, dropCut, noteCut } from '../recovery/cuts.ts';
 import type { SharedDb } from '../shared/db.ts';
@@ -26,8 +27,10 @@ export { LIST_MAX };
 export type Application = {
   /** 申請した人の、アカウントの番号。 */
   readonly accountId: string;
-  /** その人の、Discord の番号（変えられない番号）。 */
-  readonly discordId: string;
+  /** その人の、Discord の番号（変えられない番号）。外れているか、消し始めたアカウントなら、null。 */
+  readonly discordId: string | null;
+  /** 管理者が、Discord の番号を外していて、まだ、新しい番号が付いていない。 */
+  readonly detached: boolean;
   /** 申請したときの、Discord のユーザー名（受け取れなかったときは、空）。 */
   readonly discordName: string;
   /** 申請した時刻（ミリ秒）。 */
@@ -36,19 +39,20 @@ export type Application = {
   readonly invited: boolean;
 };
 
-/** 入室を許可された人、1人。 */
-export type Member = { readonly accountId: string; readonly discordId: string; readonly admittedAt: number };
+/** 入室を許可された人、1人（`discordId`・`detached` は、`Application` と同じ）。 */
+export type Member = { readonly accountId: string; readonly discordId: string | null; readonly detached: boolean; readonly admittedAt: number };
 
 /** 声をかけた人の控え、1つ。 */
 export type Invitation = { readonly discordId: string; readonly invitedAt: number };
 
 const APPLICATIONS = `SELECT p.account_id AS account_id, a.discord_id AS discord_id, p.discord_name AS discord_name, p.applied_at AS applied_at, i.discord_id IS NOT NULL AS invited FROM applications AS p JOIN accounts AS a ON a.id = p.account_id LEFT JOIN invitations AS i ON i.discord_id = a.discord_id ORDER BY p.applied_at, p.account_id LIMIT ${LIST_MAX}`;
 const APPLICATIONS_TOTAL = `SELECT COUNT(*) AS total FROM applications`;
-// 通す。履歴の文と、3つの文は、1つの取引。入室の欄が付くのも、履歴に入るのも、申請の行があるときだけ（前から付いている時刻は、変えない）。
-const GRANT_LOG = logSql('grant', `p.account_id, NULL, NULL FROM applications AS p WHERE p.account_id = ?3`);
+// 通す。履歴の文と、3つの文は、1つの取引。入室の欄が付くのも、履歴に入るのも、申請の行があって、番号が外れていないときだけ
+// （前から付いている時刻は、変えない）。
+const GRANT_LOG = logSql('grant', `p.account_id, NULL, NULL FROM applications AS p JOIN accounts AS a ON a.id = p.account_id WHERE p.account_id = ?3 AND NOT ${detached('a')}`);
 const GRANT_INVITATION = `DELETE FROM invitations WHERE discord_id IN (SELECT a.discord_id FROM accounts AS a JOIN applications AS p ON p.account_id = a.id WHERE a.id = ?)`;
-const GRANT = `UPDATE accounts SET admitted_at = COALESCE(admitted_at, ?) WHERE id = ? AND EXISTS (SELECT 1 FROM applications WHERE account_id = accounts.id) RETURNING id`;
-const GRANT_APPLICATION = `DELETE FROM applications WHERE account_id = ?`;
+const GRANT = `UPDATE accounts SET admitted_at = COALESCE(admitted_at, ?) WHERE id = ? AND EXISTS (SELECT 1 FROM applications WHERE account_id = accounts.id) AND NOT ${detached('accounts')} RETURNING id`;
+const GRANT_APPLICATION = `DELETE FROM applications WHERE account_id IN (SELECT a.id FROM accounts AS a WHERE a.id = ? AND NOT ${detached('a')})`;
 const REFUSE_LOG = logSql('refuse', `p.account_id, NULL, NULL FROM applications AS p WHERE p.account_id = ?3`);
 const REFUSE = `DELETE FROM applications WHERE account_id = ? RETURNING account_id`;
 const MEMBERS = `SELECT id AS account_id, discord_id, admitted_at FROM accounts WHERE admitted_at IS NOT NULL ORDER BY admitted_at, id LIMIT ${LIST_MAX}`;
@@ -71,10 +75,10 @@ async function logged(db: SharedDb, by: Admin, log: string, change: string, targ
 /** 申請の一覧（古い順）。 */
 export async function listApplications(db: SharedDb, _by: Admin): Promise<{ readonly applications: readonly Application[]; readonly total: number }> {
   const { rows, total } = await listOf<{ account_id: string; discord_id: string; discord_name: string; applied_at: number; invited: number }>(db, APPLICATIONS, APPLICATIONS_TOTAL);
-  return { applications: rows.map((row) => ({ accountId: row.account_id, discordId: row.discord_id, discordName: row.discord_name, appliedAt: row.applied_at, invited: row.invited === 1 })), total };
+  return { applications: rows.map((row) => ({ accountId: row.account_id, discordId: numberIn(row.discord_id), detached: isDetached(row.discord_id), discordName: row.discord_name, appliedAt: row.applied_at, invited: row.invited === 1 })), total };
 }
 
-/** 申請を、通す。入室の欄を付けて、申請の行と、その人の控えを消す。申請が無ければ、何も変えずに、false。 */
+/** 申請を、通す。入室の欄を付けて、申請の行と、その人の控えを消す。申請が無ければ・Discord の番号が外れていれば、何も変えずに、false。 */
 export async function grant(env: CutBindings | undefined, db: SharedDb, by: Admin, accountId: string, now: number): Promise<boolean> {
   const [, , granted] = await db.batch([db.prepare(GRANT_LOG).bind(now, by.account, accountId), db.prepare(GRANT_INVITATION).bind(accountId), db.prepare(GRANT).bind(now, accountId), db.prepare(GRANT_APPLICATION).bind(accountId)]);
   if (rowsOf(granted).length !== 1) return false;
@@ -90,7 +94,7 @@ export async function refuse(db: SharedDb, by: Admin, accountId: string, now: nu
 /** 入室を許可された人の一覧（許可の古い順）。 */
 export async function listMembers(db: SharedDb, _by: Admin): Promise<{ readonly members: readonly Member[]; readonly total: number }> {
   const { rows, total } = await listOf<{ account_id: string; discord_id: string; admitted_at: number }>(db, MEMBERS, MEMBERS_TOTAL);
-  return { members: rows.map((row) => ({ accountId: row.account_id, discordId: row.discord_id, admittedAt: row.admitted_at })), total };
+  return { members: rows.map((row) => ({ accountId: row.account_id, discordId: numberIn(row.discord_id), detached: isDetached(row.discord_id), admittedAt: row.admitted_at })), total };
 }
 
 /** 入室の許可を、取り消す。許可されていなければ（席だけの行・アカウントが無いときも）、false。 */
