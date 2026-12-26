@@ -21,7 +21,9 @@ import {
   LogOut,
   type LucideIcon,
   Map as MapFold,
+  Maximize,
   Menu,
+  Minus,
   Monitor,
   Pause,
   Pencil,
@@ -83,4 +85,7 @@ export const SearchIcon = /* @__PURE__ */ icon(Search);
 export const SettingsIcon = /* @__PURE__ */ icon(Settings);
 export const SignOutIcon = /* @__PURE__ */ icon(LogOut);
 export const TsurumiIcon = /* @__PURE__ */ icon(RefreshCcwDot); // 鶴観調整
+export const WholeIcon = /* @__PURE__ */ icon(Maximize); // 地図の全体を見る
 export const WishIcon = /* @__PURE__ */ icon(Sparkle);
+export const ZoomInIcon = /* @__PURE__ */ icon(Plus); // 地図で寄る
+export const ZoomOutIcon = /* @__PURE__ */ icon(Minus);

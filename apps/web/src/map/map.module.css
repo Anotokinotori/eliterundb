@@ -1,0 +1,145 @@
+/* 地図の面と、その上の道具（DK-0174・DK-0177）。 */
+@layer components {
+  .root {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: clip;
+    isolation: isolate;
+  }
+  .field {
+    position: absolute;
+    inset: 0;
+    overflow: clip;
+    /* 規格外：地図の絵の外の色。公式の絵の、陸の無い所の色に、近いもの */
+    background-color: #10171f;
+    cursor: grab;
+    outline: none;
+    touch-action: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .inPage {
+    touch-action: pan-x pan-y;
+  }
+  /* 地面と、その上の層。 */
+  .canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .canvas + .canvas {
+    pointer-events: none;
+  }
+  /* 焦点の輪は、面の中に出す（外は、切れるか、隣の物に隠れる）。どんな絵の上でも見えるように、白と黒の2重。 */
+  .field:focus-visible::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border: 3px solid var(--color-ink);
+    outline: 2px solid var(--color-sheet);
+    outline-offset: -5px;
+    pointer-events: none;
+  }
+  .pin {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: max-content;
+    will-change: transform;
+  }
+  .root:not([data-map='ready']) > .pin {
+    visibility: hidden;
+  }
+
+  /* 出せないとき。板に隠れていない所の、真ん中に出す。 */
+  .status:empty {
+    display: none;
+  }
+  .status {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .says {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    padding: calc(var(--map-top, 0px) + 16px) calc(var(--map-right, 0px) + 16px) calc(var(--map-bottom, 0px) + 16px) calc(var(--map-left, 0px) + 16px);
+    background-color: var(--color-paper);
+  }
+  .empty {
+    min-width: min(320px, 100%);
+    pointer-events: auto;
+  }
+  /* すぐ届くことが多いので、少したってから見える（枠の「待っている」と、同じ帯）。 */
+  .waiting {
+    position: relative;
+    width: 160px;
+    height: 3px;
+    overflow: clip;
+  }
+  .waiting::before {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    width: 30%;
+    background-color: var(--color-ink);
+    animation: pass calc(var(--transition-duration-enter) * 2) var(--transition-duration-move) linear infinite backwards; /* 規格外：同じ速さで流れ続ける */
+  }
+  @keyframes pass {
+    from {
+      left: -30%;
+    }
+    to {
+      left: 100%;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .waiting::before {
+      width: 100%;
+      animation: none;
+    }
+  }
+
+  .passing {
+    display: contents;
+  }
+  .tools {
+    display: flex;
+    flex-direction: column;
+    width: max-content;
+    border-radius: var(--radius-part);
+  }
+  .tools > .tool {
+    width: var(--spacing-control);
+    height: var(--spacing-control);
+  }
+  .tool[aria-disabled='true'] > svg {
+    opacity: 0.35;
+  }
+  .select {
+    width: max-content;
+    max-width: 100%;
+    border-radius: var(--radius-part);
+    background-color: var(--color-sheet);
+    box-shadow: var(--shadow-float);
+  }
+  /* 階が多ければ、置いた所の幅で折り返す（max-content だと、包む箱ごと、画面の外へ伸びる）。 */
+  .floors {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: fit-content;
+    padding: 10px 12px 12px;
+    border-radius: var(--radius-part);
+  }
+  .place {
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+  }
+}

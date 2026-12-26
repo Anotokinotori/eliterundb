@@ -10,11 +10,11 @@ import { accountChecks } from './look-account.mjs';
 import { enterChecks } from './look-enter.mjs';
 import { firstChecks } from './look-firsts.mjs';
 import { moveChecks } from './look-moves.mjs';
+import { PORTS } from './look-port.mjs';
 import { sheetChecks } from './look-sheets.mjs';
 import { stopChecks } from './look-stops.mjs';
 
-const PORT = 4291;
-export const FRAME = `http://localhost:${PORT}`;
+export const FRAME = `http://localhost:${PORTS.frame}`;
 
 /** 組み立てて、配る。 */
 export async function serveFrame({ web, out, headers }) {
@@ -27,7 +27,7 @@ export async function serveFrame({ web, out, headers }) {
     plugins: [react(), tailwindcss(), fonts()],
     build: { outDir, emptyOutDir: true, assetsInlineLimit: 0 },
   });
-  return preview({ root: web, configFile: false, appType: 'spa', logLevel: 'warn', build: { outDir }, preview: { port: PORT, strictPort: true, headers } });
+  return preview({ root: web, configFile: false, appType: 'spa', logLevel: 'warn', build: { outDir }, preview: { port: PORTS.frame, strictPort: true, headers } });
 }
 
 const json = (status, body, headers = {}) => ({ status, contentType: 'application/json', headers, body: JSON.stringify(body) });
@@ -611,6 +611,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       for (const [result, words] of [['suspended', 'このアカウントでは、利用できません。'], ['cancelled', 'ログインをやめました。']]) {
         await page.goto(`${FRAME}/?login=${result}`);
         await page.getByText(words).waitFor();
+        await ready(page); // 束が届く前に離れると、WebKit が、届かなかったと知らせる
         same(`${result}：訳を知らせる`, true);
       }
       await page.goto(`${FRAME}/?login=signed-in`);
