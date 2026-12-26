@@ -2,16 +2,18 @@
 //
 // 絵は、その場で作った模様（段と、マスの番号が読める）。ゲームの絵は使わない。大きさの違う7つの地図と、階がある。
 // - `?map=real`：手元の、本物の置き場所（apps/mapdata。http://localhost:8282）から引く。
-// - `&heavy`：印 5,000 と線を足す。`&glass`：大きなすりガラスの板を重ねる。`&page`：ページの一部として置く。
+// - `&marks`：本物の印の層（map-marks.tsx。敵の印 5,000・ワープ 822・採用率。`&only=waypoint,uses` で、はじめに出すものを選ぶ）。`&glass`：大きなすりガラスの板を重ねる。`&page`：ページの一部として置く。
 // - `&slow=ミリ秒`：絵を遅らせる。`&at=地図の番号`：はじめの地図。
 // 動きと重さを見る道具（scripts/look-map.mjs）は、`window.sampleMap` から触る。
 import { mapGridOf, type MapEntry, type MapFloors, MAP_CELL, MAP_COLOR_CELLS, MAP_TILE_SIDE } from '@eliterundb/domain';
 import { Suspense, use, useEffect, useState } from 'react';
-import { MapFloors as FloorSwitch, type MapLayer, MapPin, type MapPress, MapSelect, MapStage, MapView, MapZoom, useCover } from '../src/map/index.ts';
+import { MapFloors as FloorSwitch, type MapLayer, MapMarks, MapPin, type MapPress, MapSelect, MapStage, MapView, MapZoom, useCover } from '../src/map/index.ts';
+import type { MarkSource } from '../src/map/map-marks.ts';
 import type { MapSource } from '../src/map/stage.ts';
 import type { MapGot, MapsShown } from '../src/sync/maps.ts';
 import { Board } from '../src/ui/board.tsx';
 import { Button } from '../src/ui/button.tsx';
+import { enemiesOf, iconOf, MarkPanel, warpsOf } from './map-marks.tsx';
 import { useSettledFonts } from './part.tsx';
 
 const HASH = '0123456789abcdef';
@@ -31,7 +33,7 @@ function mapOf([width, height]: readonly [number, number], at: number): MapEntry
     }).join('');
   });
   const file = `${at + 1}-${HASH}`;
-  return { id: String(at + 1), name: `見本の地図${at + 1}`, tiles: { set: file, origin: [width / 2, height / 4], size, zooms, colors: COLORS, cells }, floors: `/floors/${file}.json`, warps: `/warps/${file}.json`, enemies: null } as unknown as MapEntry;
+  return { id: String(at + 1), name: `見本の地図${at + 1}`, tiles: { set: file, origin: [width / 2, height / 4], size, zooms, colors: COLORS, cells }, floors: `/floors/${file}.json`, warps: `/warps/${file}.json`, enemies: at === 0 ? `/enemies/${file}.json` : null } as unknown as MapEntry;
 }
 /** 階のある場所。1つめは、絵の無い階を含み、`version` が上がると、階が増える。2つめは、名前が無い。あとの2つは、階が多いか、名前が長い。 */
 const floorsOf = (version: number) =>
@@ -51,17 +53,23 @@ async function drawing(path: string): Promise<Blob> {
   const isTile = path.startsWith('/tiles/');
   [canvas.width, canvas.height] = isTile ? [MAP_TILE_SIDE, MAP_TILE_SIDE] : [1200, 900];
   const pen = canvas.getContext('2d') as CanvasRenderingContext2D;
+  const blob = (): Promise<Blob> => new Promise((done, fail) => canvas.toBlob((made) => (made === null ? fail(new Error('絵を作れない')) : done(made)), 'image/png'));
+  const icon = iconOf(path);
+  if (icon !== null) {
+    icon(pen);
+    return blob();
+  }
   const [x = 0, y = 0] = cell.split(/[_.]/).map(Number);
   pen.fillStyle = isTile ? `hsl(${190 + Number(level) * 25} 30% ${(x + y) % 2 ? 34 : 40}%)` : 'hsl(30 45% 55%)'; /* 規格外：見本の絵 */
   pen.fillRect(0, 0, canvas.width, canvas.height);
   pen.fillStyle = 'white'; /* 規格外：見本の絵 */
   pen.font = '28px sans-serif';
   pen.fillText(isTile ? `${level} / ${x}, ${y}` : `階の絵 ${cell.slice(0, 1)}`, 20, 48);
-  return new Promise((done, fail) => canvas.toBlob((blob) => (blob === null ? fail(new Error('絵を作れない')) : done(blob)), 'image/png'));
+  return blob();
 }
 
 /** にせの、地図のデータ。止まる・届かない・遅い・欠けるを、外から替える。 */
-class SampleMaps implements MapSource {
+class SampleMaps implements MapSource, MarkSource {
   state: MapsShown['state'] = 'ready';
   slow: number;
   /** 取れない絵か（階のデータも）。 */
@@ -96,6 +104,14 @@ class SampleMaps implements MapSource {
     this.tell();
   }
   readonly floors = (map: MapEntry): Promise<MapGot<MapFloors>> => Promise.resolve(this.loses(map.floors) ? { type: 'offline' } : { type: 'ok', value: map.id === '1' ? floorsOf(this.#version) : { groups: [] } });
+  readonly warps = (map: MapEntry) => this.#data(map.warps, () => (map.id === '1' ? warpsOf() : { warps: [] }));
+  readonly enemies = (map: MapEntry) => this.#data(map.enemies ?? '', enemiesOf);
+  async #data<T>(path: string, make: () => T): Promise<MapGot<T>> {
+    this.asked.push(path);
+    if (this.slow > 0) await new Promise((done) => setTimeout(done, this.slow));
+    if (this.state !== 'ready') return { type: 'stopped' };
+    return this.loses(path) ? { type: 'offline' } : { type: 'ok', value: make() };
+  }
   readonly picture = async (path: string, signal?: AbortSignal): Promise<MapGot<Blob>> => {
     this.asked.push(path);
     if (this.slow > 0) await new Promise((done) => setTimeout(done, this.slow));
@@ -106,8 +122,8 @@ class SampleMaps implements MapSource {
   };
 }
 
-/** 作り物の印（`count` 個）と、線。印は、先に1枚の小さな絵にしておく。 */
-function marks(count: number, [left, top, right, bottom]: readonly [number, number, number, number]): MapLayer {
+/** 作り物の層：印（`count` 個）と、線。層の口の確かめに使う。 */
+function dots(count: number, [left, top, right, bottom]: readonly [number, number, number, number]): MapLayer {
   const spots = Array.from({ length: count }, (_, i) => ({ x: left + ((i * 0.618034) % 1) * (right - left), y: top + ((i * 0.754878) % 1) * (bottom - top) }));
   const dot = document.createElement('canvas');
   dot.width = dot.height = 48;
@@ -141,7 +157,7 @@ function marks(count: number, [left, top, right, bottom]: readonly [number, numb
 
 const QUERY = new URLSearchParams(location.search);
 /** 本物の置き場所を引く口。値を確かめる部品（zod）が付いてくるので、使うときだけ読む。 */
-async function realMaps(): Promise<MapSource> {
+async function realMaps(): Promise<MapSource & MarkSource> {
   const { Maps } = await import('../src/sync/maps.ts');
   const after = (ms: number, act: () => void) => {
     const id = setTimeout(act, ms);
@@ -149,8 +165,14 @@ async function realMaps(): Promise<MapSource> {
   };
   return new Maps({ materials: { on: () => true, subscribe: () => () => undefined }, clock: { now: () => Date.now(), after }, memory: sessionStorage, origin: 'http://localhost:8282' });
 }
-let source: Promise<MapSource> | null = null;
-const sourceOf = (): Promise<MapSource> => (source ??= QUERY.get('map') === 'real' ? realMaps() : Promise.resolve(new SampleMaps(Number(QUERY.get('slow') ?? 0))));
+let source: Promise<MapSource & MarkSource> | null = null;
+const sourceOf = (): Promise<MapSource & MarkSource> => (source ??= QUERY.get('map') === 'real' ? realMaps() : Promise.resolve(new SampleMaps(Number(QUERY.get('slow') ?? 0))));
+
+function marksOn(stage: MapStage, maps: MarkSource): MapMarks {
+  const only = QUERY.get('only')?.split(',');
+  const isOn = (what: string): boolean => only === undefined || only.includes(what);
+  return new MapMarks(stage, maps, { waypoint: isOn('waypoint'), statue: isOn('statue'), domain: isOn('domain'), enemies: isOn('enemies'), places: isOn('places'), uses: isOn('uses') });
+}
 
 export const MapPage = () => (
   <Suspense>
@@ -162,17 +184,15 @@ function Page() {
   useSettledFonts();
   const maps = use(sourceOf());
   const [stage] = useState(() => new MapStage(maps, QUERY.has('at') ? { map: QUERY.get('at') ?? '' } : {}));
+  const [marks] = useState(() => (QUERY.has('marks') ? marksOn(stage, maps) : null));
   const [isOpen, setOpen] = useState(QUERY.has('glass'));
   const [isShown, setShown] = useState(true);
   const [press, setPress] = useState<MapPress | null>(null);
   const [turns, setTurns] = useState(0);
   const cover = useCover(stage, 'left');
   useEffect(() => stage.onPress(setPress), [stage]);
-  useEffect(() => {
-    const box = QUERY.get('map') === 'real' ? ([-7000, -6000, 14000, 12000] as const) : ([-7000, -3000, 7000, 10000] as const);
-    return stage.add(marks(QUERY.has('heavy') ? 5000 : 12, QUERY.has('heavy') ? box : [-400, -200, 800, 700]));
-  }, [stage]);
-  useEffect(() => void Object.assign(window, { sampleMap: { stage, maps, again: () => setTurns((n) => n + 1), show: setShown } }), [stage, maps]);
+  useEffect(() => (QUERY.has('marks') ? undefined : stage.add(dots(12, [-400, -200, 800, 700]))), [stage]);
+  useEffect(() => void Object.assign(window, { sampleMap: { stage, maps, marks, again: () => setTurns((n) => n + 1), show: setShown } }), [stage, maps, marks]);
   const map = (
     <MapView stage={stage} inPage={QUERY.has('page')}>
       <MapPin stage={stage} x={0} y={0}>
@@ -188,6 +208,7 @@ function Page() {
           </Board>
         </div>
       ) : null}
+      {marks === null ? null : <MarkPanel stage={stage} maps={maps} marks={marks} />}
       <div className="absolute right-0 top-0 flex max-w-full flex-col items-end gap-3 p-3">
         <MapSelect stage={stage} />
         <MapZoom stage={stage} />

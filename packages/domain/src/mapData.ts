@@ -106,13 +106,16 @@ export type MapDepth = (typeof MAP_DEPTHS)[number];
 
 /** ワープできる地点の種類：ワープポイント・七天神像・秘境。どれを出すかは、使う画面が決める。 */
 export const MAP_WARP_KINDS = ['waypoint', 'statue', 'domain'] as const;
+export type MapWarpKind = (typeof MAP_WARP_KINDS)[number];
 
 /**
  * ワープできる地点。
  * - `floor`：属する階（無い・どの階か分からなければ null）。
  * - `place`：公式の地名のうち、この地点を含む、いちばん狭いもの（無ければ null）。公式の地図は、地点ごとの名前を持たない。
+ * - `pictures`：種類ごとの絵（取れていなければ null）。この欄が無かったころのデータも、読む。
  */
 export const mapWarpsSchema = z.object({
+  pictures: z.object({ waypoint: pictureSchema.nullable(), statue: pictureSchema.nullable(), domain: pictureSchema.nullable() } satisfies Record<MapWarpKind, unknown>).optional(),
   warps: z.array(z.object({ id: warpPointIdSchema, kind: z.enum(MAP_WARP_KINDS), x: spotSchema, y: spotSchema, depth: depthSchema, floor: floorIdSchema.nullable(), place: nameSchema.nullable() })).max(MAP_LIMITS.warps),
 });
 export type MapWarps = z.infer<typeof mapWarpsSchema>;

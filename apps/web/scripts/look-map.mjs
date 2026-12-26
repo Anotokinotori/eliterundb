@@ -5,9 +5,9 @@
 const FIELD = '[role=application]';
 const PC = [900, 500];
 /** 画面の中の台（window.sampleMap）を使う。 */
-const inside = (page, act, arg) => page.evaluate(`(${act})(window.sampleMap, ${JSON.stringify(arg) ?? 'undefined'})`);
+export const inside = (page, act, arg) => page.evaluate(`(${act})(window.sampleMap, ${JSON.stringify(arg) ?? 'undefined'})`);
 /** いま見ている所（丸めたもの）。 */
-const look = (page) =>
+export const look = (page) =>
   inside(page, ({ stage }) => {
     const seen = stage.look();
     return seen === null ? null : { map: seen.map, floor: seen.floor, x: Math.round(seen.x), y: Math.round(seen.y), zoom: Math.round(seen.zoom * 100) / 100 };
@@ -33,7 +33,7 @@ const slip = async (page, before, point) => {
 };
 const stateOf = (page) => page.locator('[data-map]').getAttribute('data-map');
 /** 動き（ページの送りも）が止まり、頼んだ絵が届いて、描き終わるまで待つ。描いたこまで数える（時計だけで数えると、重い機械では、次のこまを描く前に、止まったと思う）。 */
-const calm = (page) =>
+export const calm = (page) =>
   inside(page, async ({ stage, maps }) => {
     const end = Date.now() + 60_000;
     for (let same = 0, last = ''; same < 15; ) {
@@ -45,14 +45,21 @@ const calm = (page) =>
     }
   });
 /** 送った操作が、画面に届いて、描かれるまで待つ（指の動きは、こまごとに、まとめて届く）。 */
-const drawn = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+export const drawn = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
 /** 地図の面の、その点の色。 */
-const colorAt = (page, [x, y]) =>
+export const colorAt = (page, [x, y]) =>
   page.evaluate(([px, py]) => {
     const canvas = document.querySelector('canvas');
     const ratio = canvas.width / canvas.clientWidth;
     return [...canvas.getContext('2d').getImageData(px * ratio, py * ratio, 1, 1).data].slice(0, 3);
   }, [x, y]);
+
+/** 指（Chromium の道具で）。`fingers`：いま触っている点の並び。 */
+export const touching = async (page) => {
+  const tool = await page.context().newCDPSession(page);
+  return (type, fingers) => tool.send('Input.dispatchTouchEvent', { type, touchPoints: fingers.map(([x, y], id) => ({ x, y, id })) });
+};
+export const PHONE = { width: 390, height: 844, hasTouch: true, isMobile: true, deviceScaleFactor: 3 };
 
 export function mapChecks({ same, until, open, engine, HOME }) {
   const start = async (browser, query = '', options = {}) => {
@@ -61,13 +68,6 @@ export function mapChecks({ same, until, open, engine, HOME }) {
     await calm(page);
     return page;
   };
-  /** 指（Chromium の道具で）。`fingers`：いま触っている点の並び。 */
-  const touching = async (page) => {
-    const tool = await page.context().newCDPSession(page);
-    return (type, fingers) => tool.send('Input.dispatchTouchEvent', { type, touchPoints: fingers.map(([x, y], id) => ({ x, y, id })) });
-  };
-  const phone = { width: 390, height: 844, hasTouch: true, isMobile: true, deviceScaleFactor: 3 };
-
   return {
     async '地図：引っ張る・車輪・押す'(browser) {
       const page = await start(browser);
@@ -245,7 +245,7 @@ export function mapChecks({ same, until, open, engine, HOME }) {
     async '地図：指'(browser) {
       // 指の動きを作れるのは、Chromium の道具だけ。
       if (engine() !== 'chromium') return;
-      const page = await start(browser, '', phone);
+      const page = await start(browser, '', PHONE);
       const touch = await touching(page);
       await inside(page, ({ stage }) => stage.go({ spot: { x: 2000, y: 2500 }, zoom: -2 }));
       await calm(page);
@@ -291,7 +291,7 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       same('送って離すと、滑ってから、止まる', (await slip(page, at, [150, 600])) > 40);
       same('エラーが無い', page.troubles, []);
 
-      const inPage = await start(browser, '&page', phone);
+      const inPage = await start(browser, '&page', PHONE);
       const finger = await touching(inPage);
       const seen = await look(inPage);
       await finger('touchStart', [[200, 700]]);
@@ -346,7 +346,7 @@ export function mapChecks({ same, until, open, engine, HOME }) {
 
     async '地図：道具'(browser) {
       for (const width of [320, 390, 1440]) {
-        const page = await start(browser, '', width < 720 ? { ...phone, width, isMobile: engine() === 'chromium' ? true : undefined } : {});
+        const page = await start(browser, '', width < 720 ? { ...PHONE, width, isMobile: engine() === 'chromium' ? true : undefined } : {});
         const button = (name) => page.getByRole('button', { name, exact: true });
         const select = page.getByRole('combobox', { name: '地図' });
         same(`${width}：地図の名前が、公式の順に、全部ある`, await select.locator('option').allTextContents(), [1, 2, 3, 4, 5, 6, 7].map((n) => `見本の地図${n}`));

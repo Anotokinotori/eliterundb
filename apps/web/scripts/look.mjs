@@ -25,6 +25,7 @@ import { fonts } from './fonts.ts';
 import { frameChecks, serveFrame } from './look-frame.mjs';
 import { gameChecks } from './look-game.mjs';
 import { mapChecks } from './look-map.mjs';
+import { markChecks } from './look-marks.mjs';
 import { PORTS } from './look-port.mjs';
 
 const WEB = fileURLToPath(new URL('..', import.meta.url));
@@ -2336,6 +2337,7 @@ const CHECKS = {
 
   ...gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, lights, engine: () => engine, HOME, WIDTHS }),
   ...mapChecks({ same, until, open, engine: () => engine, HOME }),
+  ...markChecks({ same, until, open, engine: () => engine, HOME, overflow }),
   ...frame.checks,
 };
 
