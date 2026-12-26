@@ -5,7 +5,7 @@
   }
   .table {
     display: grid;
-    grid-template-columns: 58px minmax(0, 1fr);
+    grid-template-columns: minmax(58px, max-content) minmax(0, 1fr);
     column-gap: 14px;
   }
   .line {
@@ -55,7 +55,7 @@
     gap: 2px 10px;
   }
   .figure {
-    font-size: var(--text-fig-m);
+    font-size: min(var(--text-fig-m), 10cqi); /* 規格外：狭い画面で字を2倍にしても、4けたの順位の右に、いちばん長いタイムが入る */
     font-weight: var(--font-weight-bold);
   }
   .excluded {
@@ -82,7 +82,7 @@
 
   @container (width >= 40rem) {
     .table {
-      grid-template-columns: 74px 236px auto minmax(0, 1fr); /* 規格外：編成の4人が、縮まずに並ぶ幅 */
+      grid-template-columns: minmax(74px, max-content) 236px auto minmax(0, 1fr); /* 規格外：編成の4人が、縮まずに並ぶ幅 */
       column-gap: 20px;
     }
     .line {

@@ -319,7 +319,7 @@ function Unreached() {
 /** はじめての名前決め（UI-DEC-0050）。書きかけは、札の外（app/entrance.ts）に持つので、止めているあいだも、ログインし直しても、残る。 */
 function Naming({ enter }: { enter: (open: () => void) => void }) {
   const { draft, entrance } = useEntrance();
-  const { session, named, changed } = useSession();
+  const { session, naming, changed } = useSession();
   const client = useClient();
   const [sending, setSending] = useState(false);
   const [trouble, setTrouble] = useState<string | null>(null);
@@ -328,14 +328,14 @@ function Naming({ enter }: { enter: (open: () => void) => void }) {
   const send = async () => {
     if (name === null || sending || session.state !== 'in') return;
     setSending(true);
+    const told = naming();
     // だれのつもりで決めるかを書く：ほかのタブでログインが替わっていれば、サーバーが断る。
     const reply = await ask((init) => client.api.records.name.$post({ json: { name } }, { init, headers: { [ACCOUNT_HEADER]: session.id } }), REPLY_WAIT);
     setSending(false);
     setRest(restOf(reply));
     setTrouble(null);
     if (reply.type === 'ok' && 'runner' in reply.body) {
-      const { runner } = reply.body;
-      enter(() => named(runner.name));
+      told(reply.body.runner.name, enter);
     } else if (reply.type === 'ok') {
       // 名前は、もうある（ほかの端末で決めて、きょう、何度も変えた）。
       notify({ tone: 'fail', key: 'name', text: '名前を変えられるのは、1日5回までです。' });

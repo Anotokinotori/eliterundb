@@ -33,10 +33,10 @@ export function Account() {
 function Mine({ session }: { session: Extract<Session, { state: 'in' }> }) {
   const site = useSite();
   const { leaving, out } = useSignOut();
-  const foot = useRef<HTMLDivElement>(null);
-  useHandOff(foot, 'main');
+  const self = useRef<HTMLDivElement>(null);
+  useHandOff(self, 'main'); // ログアウトしても、別の人に替わっても、焦点は画面の中に残る
   return (
-    <>
+    <div ref={self}>
       <NameHero session={session} />
       <Part title="連携">
         <p className={styles.line}>
@@ -46,12 +46,12 @@ function Mine({ session }: { session: Extract<Session, { state: 'in' }> }) {
       <Part title="申請で最初から公開するもの">
         <Publish />
       </Part>
-      <div ref={foot} className={styles.foot}>
+      <div className={styles.foot}>
         <Button pending={leaving} onClick={() => void site.away(out, pressed)}>
           ログアウト
         </Button>
       </div>
-    </>
+    </div>
   );
 }
 

@@ -1,5 +1,5 @@
 // 自分の記録が、公開の記録の一覧に、どう載っているか（UI-DEC-0111。DK-0175）。何も読みに行かない（読むのは use-listing.ts）。
-import { type CostDivision, isFrontCategory, type ListedRecord, rankingOf, type RecordList, type RecordSource, type RecordSummary, type RunnerName } from '@eliterundb/domain';
+import { type CostDivision, isFrontCategory, type ListedRecord, type Ranked, rankingOf, type RecordCategory, type RecordList, type RecordSource, type RecordSummary, type RunnerName } from '@eliterundb/domain';
 
 /** 自分の記録と申請を見る道（`/api/records/own`）の答えのうち、ここが使う分。 */
 export type Own = {
@@ -31,9 +31,17 @@ export function listingOf(own: Own, list: RecordList | null): Listing | null {
   const ids = new Set(mine.map(({ id }) => id));
   const runners = own.runner === null ? [] : [own.runner];
   const found = list === null ? mine.map((record) => ({ ...record, runners, loadExcludedMs: null })) : list.records.filter(({ id }) => ids.has(id));
+  /** 順位は、区分ごとに1度だけ数える（一覧の全部を並べるので、記録の多い人では、その数だけ重くなる）。 */
+  const counted = new Map<string, readonly Ranked[]>();
+  const rankingIn = (all: RecordList, category: RecordCategory) => {
+    const key = JSON.stringify(category);
+    const ranking = counted.get(key) ?? rankingOf(all, category, DIVISION);
+    counted.set(key, ranking);
+    return ranking;
+  };
   const rows = found.map(({ id, runners, loadExcludedMs, source, summary }): Listing => {
     const { rules } = summary;
-    const ranked = list === null || rules.kind === 'legacy' ? undefined : rankingOf(list, rules.category, DIVISION).find(({ record }) => record.id === id);
+    const ranked = list === null || rules.kind === 'legacy' ? undefined : rankingIn(list, rules.category).find(({ record }) => record.id === id);
     return { id, runners, loadExcludedMs, source, summary, rank: ranked?.rank ?? null, low: ranked?.cost.lowConstellationTag ?? false };
   });
   return rows.reduce<Listing | null>((top, row) => (top === null || best(row, top) < 0 ? row : top), null);

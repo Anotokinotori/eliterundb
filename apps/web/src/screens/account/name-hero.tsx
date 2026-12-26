@@ -31,7 +31,7 @@ const NONE: Readonly<Record<NoneWhy, string>> = {
 };
 
 export function NameHero({ session }: { session: Extract<Session, { state: 'in' }> }) {
-  const { named, askSession } = useSession();
+  const { naming, askSession } = useSession();
   const client = useClient();
   const { name } = session;
   /** 書きかけ。まだ触っていなければ、null（ほかのタブで名前が変わったら、欄も、それに替わる）。 */
@@ -65,16 +65,17 @@ export function NameHero({ session }: { session: Extract<Session, { state: 'in' 
   const send = async () => {
     if (next === null || !fresh || sending) return;
     setSending(true);
+    const told = naming();
     // だれのつもりで変えるかを書く：ほかのタブでログインが替わっていれば、サーバーが断る。
     const reply = await ask((init) => client.api.records.name.$post({ json: { name: next } }, { init, headers: { [ACCOUNT_HEADER]: session.id } }), REPLY_WAIT);
     setSending(false);
     setRest(restOf(reply));
     setTrouble(null);
     if (reply.type === 'ok' && 'runner' in reply.body) {
-      named(reply.body.runner.name);
+      const isShown = told(reply.body.runner.name);
       setDraft((now) => (now === draft ? null : now)); // 待つあいだに、また打っていたら、続きから
       close();
-      notify({ text: session.named ? '名前を変えました' : '名前を決めました' });
+      if (isShown) notify({ text: session.named ? '名前を変えました' : '名前を決めました' });
     } else if (reply.type === 'ok') setTrouble('名前を変えられるのは、1日5回までです。');
     else if (reply.type === 'offline') setTrouble('つながりませんでした。もう一度、押してください。');
     else if (reply.type === 'refused' && reply.code === 'other-account') notify({ tone: 'fail', key: 'name', text: 'ほかのタブでログインが替わったので、名前は変えていません。' });
