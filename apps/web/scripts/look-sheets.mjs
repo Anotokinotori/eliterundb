@@ -14,12 +14,12 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
   const shut = (path = '/ai', title = AI) => [path, title, []];
   const shown = (sheets, titles, path = '/ai', title = AI) => [on(path, ...sheets), `${titles.at(-1)} - ${title}`, titles];
   const is = async (page, what, want) => same(what, await until(() => over(page), want), want);
-  /** どれに落ち着くかが、速さで替わる所：`goals` のどれかに落ち着く（続けて2度見て、同じ）まで待つ。落ち着かなければ、さいごに見たもの。 */
+  /** どれに落ち着くかが、速さで替わる所：`goals` のどれかに落ち着く（1秒あけて2度見て、同じ）まで待つ。落ち着かなければ、さいごに見たもの。 */
   const settled = async (page, goals) => {
     let now = null;
     await until(async () => {
       const before = JSON.stringify(await over(page));
-      await page.waitForTimeout(500);
+      await page.waitForTimeout(1000);
       now = await over(page);
       return JSON.stringify(now) === before && goals.some((goal) => JSON.stringify(goal) === before);
     }, true);
@@ -38,6 +38,8 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
    * （字が、行の中で 1px 動くため。面の位置は、替わらない）。その 1px だけは、同じとみる。
    */
   const about = async (page, top) => { const at = await y(page); return engine() === 'firefox' && Math.abs(at - top) === 1 ? top : at; };
+  /** 入れ物の中身が届くまで待つ。届くと、下から出る入れ物は背が伸び、✕ が上へ動く。ちょうどその時に押すと、押したことが消える。 */
+  const filled = (page) => page.waitForFunction(() => document.querySelector('[role="dialog"]') && !document.querySelector('[role="dialog"] [role="status"]'));
   const nowhere = (page) => page.evaluate(() => document.activeElement === document.body || document.activeElement === null);
   const close = (page, name) => box(page, name).getByRole('button', { name: '閉じる', exact: true });
   const people = (page) => page.locator('[data-people]').waitFor();
@@ -82,6 +84,7 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
           await is(page, `${at}：読み込み直しても、開いたまま`, shown([path], [title]));
           await opened(page, title);
           same(`${at}：読み込み直しても、後ろは、見ていた所`, await until(() => about(page, top), top), top);
+          await filled(page);
           await close(page, title).click();
           await is(page, `${at}：読み込み直したあとの ✕ も、1つ前へ`, shut());
           await gone(page);
@@ -93,6 +96,7 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
           await is(direct, `${at}：直接開く`, shown([path], [title]));
           await opened(direct, title);
           const alone = await steps(direct);
+          await filled(direct);
           await close(direct, title).click();
           await is(direct, `${at}：直接開いた物を閉じると、外した住所`, shut());
           await gone(direct);
@@ -134,6 +138,7 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
           await page.reload();
           await is(page, `${at}：読み込み直しても、2つとも`, both);
           await opened(page, bTitle);
+          await filled(page);
           await close(page, bTitle).click();
           await is(page, `${at}：読み込み直しても、上だけを閉じられる`, shown([a], [aTitle]));
           await gone(page);

@@ -512,15 +512,20 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
         await closed(page);
         same(`${name}へ移って、メニューが閉じ終わっても、焦点は、中身の面`, [await page.locator('main a').count() > 0, await mainFocused(page)], [true, true]);
       }
-      for (const [how, here, path] of [['goBack', '/hunt', '/hunt/history'], ['goForward', '/hunt/history', '/hunt']]) {
-        await menu(page).click();
-        await still(page);
-        await page[how]();
-        await closed(page);
-        same(`開いたまま ${how} では、閉じるだけ`, await page.evaluate(() => location.pathname), here);
-        await page[how]();
-        same(`もう1度の ${how} で、移る`, await until(() => page.evaluate(() => location.pathname), path), path);
-        same(`そのとき（${how}）の焦点は、中身の面`, await until(() => mainFocused(page), true));
+      for (const when of ['', '遅い端末：']) {
+        // 遅い端末のまね：止めた分を、もとの所へ戻す動きが、0.3 秒あとに届く。
+        if (when) await page.evaluate(() => { const go = history.go.bind(history); history.go = (n) => void setTimeout(() => go(n), 300); });
+        for (const [how, here, path] of [['goBack', '/hunt', '/hunt/history'], ['goForward', '/hunt/history', '/hunt']]) {
+          await menu(page).click();
+          await still(page);
+          await page[how]();
+          await closed(page);
+          if (when) await page.waitForTimeout(1500); // 行きすぎるなら、もう行きすぎている
+          same(`${when}開いたまま ${how} では、閉じるだけ`, await until(() => page.evaluate(() => location.pathname), here), here);
+          await page[how]();
+          same(`${when}もう1度の ${how} で、移る`, await until(() => page.evaluate(() => location.pathname), path), path);
+          same(`${when}そのとき（${how}）の焦点は、中身の面`, await until(() => mainFocused(page), true));
+        }
       }
       await page.goto(`${FRAME}/`);
       await ready(page);
