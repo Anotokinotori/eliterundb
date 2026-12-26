@@ -1,4 +1,4 @@
-// 入口・名前決め・入室していない人に入口だけを見せる関所（DK-0170・DK-0171）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
+// 入口・名前決め・入室していない人に入口だけを見せる関所（DK-0172・DK-0173）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // ほかの確かめは、関所の無い形（look.mode の既定が `open`）で動く。ここだけが、形を替える。
 
 export function enterChecks({ FRAME, open, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet: noTrouble, overflow, healthy, record, json, NOBODY }) {

@@ -38,7 +38,7 @@ export function useSession() {
   const { status } = useParts();
   return { session: useStatus().session, askSession: () => status.askSession(), signOut: () => status.signOut(), changed: status.changed, named: status.named };
 }
-/** 入口の今（枠と、入口の画面が使う。DK-0170）。 */
+/** 入口の今（枠と、入口の画面が使う。DK-0172）。 */
 export function useEntrance() {
   const { entrance } = useParts();
   return { ...useSyncExternalStore(entrance.subscribe, entrance.shown), entrance };

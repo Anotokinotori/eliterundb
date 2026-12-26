@@ -39,7 +39,7 @@ export type Tables = {
 /** 1回だけ呼ぶ（main.tsx）。返すもの：描く物。 */
 export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: table, features, news: entry }: Tables): ReactNode {
   const memory = tabMemory();
-  // 入口の鍵を、いちばん先に、住所から消す（DK-0171）。
+  // 入口の鍵を、いちばん先に、住所から消す（DK-0173）。
   const { key, tried, href: opened } = takeKey(`${location.pathname}${location.search}${location.hash}`, memory);
   const arrived = arriveFromLogin(opened, memory);
   const { href } = readAddress(arrived.href);

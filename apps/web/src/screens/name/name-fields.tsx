@@ -1,4 +1,4 @@
-// 走者の名前を入れる欄と、ランキングの1行での見え方（UI-DEC-0050。DK-0171）。はじめの名前決めと、アカウントの画面が使う。
+// 走者の名前を入れる欄と、ランキングの1行での見え方（UI-DEC-0050。DK-0173）。はじめの名前決めと、アカウントの画面が使う。
 import { Component, type ReactNode, Suspense } from 'react';
 import { useGame } from '../../game/context.tsx';
 import { Lineup } from '../../game/lineup.tsx';

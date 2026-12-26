@@ -1,4 +1,4 @@
-// サイトの入口（GTM-DEC-0005〜0010・UI-DEC-0050。DK-0170・DK-0171）。手続きの画面なので、ごく普通の形（UI-DEC-0042）：まん中の札1枚と、進み具合だけ。
+// サイトの入口（GTM-DEC-0005〜0010・UI-DEC-0050。DK-0172・DK-0173）。手続きの画面なので、ごく普通の形（UI-DEC-0042）：まん中の札1枚と、進み具合だけ。
 // 枠が、入室していない人に、どの住所でも、これを出す（frame/entry.tsx）。段は、サーバーの答えだけで決まる（app/entrance.ts）。
 import { ACCOUNT_HEADER } from '@eliterundb/api-contract';
 import { addressOf, type PageKey } from '@eliterundb/domain';

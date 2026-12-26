@@ -1,4 +1,4 @@
-// 入口の画面を、いまの住所のまま、中の画面のかわりに出す（DK-0170）。束は、入口を見せるときだけ、読む。
+// 入口の画面を、いまの住所のまま、中の画面のかわりに出す（DK-0172）。束は、入口を見せるときだけ、読む。
 import { createElement, Suspense, use } from 'react';
 import { ENTRY } from '../app/entrance.ts';
 import { useSite } from '../navigation/here.ts';

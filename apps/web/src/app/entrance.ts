@@ -1,8 +1,8 @@
-// 入室していない人に、入口だけを見せる（GTM-DEC-0005〜0010。DK-0170）。
+// 入室していない人に、入口だけを見せる（GTM-DEC-0005〜0010。DK-0172）。
 //
 // - ここが決めるのは、見せ方だけ。中のものを出すかは、サーバーが、道ごとに決める（DK-0070）。
 // - 段は、サーバーの答えから決める。戻ってきた住所の `?login=` の名前からは、決めない（だれでも付けられる。DK-0071）。
-// - 入口の鍵は、このタブのメモリだけに持つ。Discord へ出かけるあいだだけ、タブの覚えに置き、戻ったら、読んですぐ消す（DK-0171）。
+// - 入口の鍵は、このタブのメモリだけに持つ。Discord へ出かけるあいだだけ、タブの覚えに置き、戻ったら、読んですぐ消す（DK-0173）。
 import type { ApiReply, EntranceMode, LoginResult } from '@eliterundb/api-contract';
 import { type PageKey, PAGES } from '@eliterundb/domain';
 import { ask } from '../api/ask.ts';
