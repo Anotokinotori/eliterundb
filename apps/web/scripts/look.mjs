@@ -6,6 +6,7 @@
 //                                                        名前に「タブ」が入る確かめだけ（撮らない）。撮るだけなら「撮る」
 //   npm run look -w @eliterundb/web -- --beside <見本の道> <並べる画面の URL>
 //                                                        2つを同じ幅で撮り、左右に並べた1枚にする（左が、いま作っているもの）
+//   LOOK_AT_ONCE=1 npm run look …                       起こすプロセスの数を、ここまでにする。ほかの写しの確かめと、同時に走らせるとき
 //
 // - 見本の画面を、配る束と同じ組み立て方で別の場所に組み立て、応答のヘッダー（public/_headers）を付けて配る。
 //   本番でだけ止まる物（差し込んだスタイル・外への通信など）に、手元で気づくため。
@@ -24,12 +25,12 @@ import { fonts } from './fonts.ts';
 import { frameChecks, serveFrame } from './look-frame.mjs';
 import { gameChecks } from './look-game.mjs';
 import { mapChecks } from './look-map.mjs';
+import { PORTS } from './look-port.mjs';
 
 const WEB = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(WEB, '.look');
 const SITE = join(OUT, 'site');
-const PORT = 4290;
-const HOME = `http://localhost:${PORT}/sample/`;
+const HOME = `http://localhost:${PORTS.sample}/sample/`;
 /** 撮る幅（スマホ・タブレット・PC。UI-DEC-0123）と、はみ出しだけを見る幅。 */
 const SHOTS = [390, 768, 1440];
 const WIDTHS = [320, 360, 390, 720, 768, 1024, 1440, 1920];
@@ -70,7 +71,7 @@ async function serve() {
       rolldownOptions: { input: join(WEB, 'sample/index.html'), treeshake: { moduleSideEffects: [{ test: /[\\/]packages[\\/]domain[\\/]/, sideEffects: false }] } },
     },
   });
-  return preview({ root: WEB, configFile: false, appType: 'mpa', logLevel: 'warn', build: { outDir: SITE }, preview: { port: PORT, strictPort: true, headers: headers() } });
+  return preview({ root: WEB, configFile: false, appType: 'mpa', logLevel: 'warn', build: { outDir: SITE }, preview: { port: PORTS.sample, strictPort: true, headers: headers() } });
 }
 
 /** 待つ長さの限り（ミリ秒）。合えば、すぐ進む。メモリの足りない PC では、一覧の描き直しや、入れ物が開くのに、10 秒を超えることがある。 */
@@ -2393,8 +2394,13 @@ if (served) {
   process.on('disconnect', () => process.exit(1)); // 親が止められたら、残らない。
   engine = args[0];
   const browser = await playwright[engine].launch();
+  let isOver = false;
+  browser.on('disconnected', () => {
+    if (!isOver) process.exit(1); // ブラウザだけが落ちた。残りは、次のプロセスがする。
+  });
   process.on('message', async (/** @type {string | null} */ title) => {
     if (title === null) {
+      isOver = true;
       await browser.close();
       process.exit(0);
     }
@@ -2409,6 +2415,8 @@ if (served) {
   await new Promise(() => {}); // 親が、終わりを言うまで
 }
 
+/** 1つの仕事に許す長さ（ミリ秒）。いちばん長いものでも、2分に届かない。越えたら、終わらないものとして、止める（番を持ち続けないように）。 */
+const LIMIT = 5 * 60_000;
 /** 仕事ごとの、かかった秒。終わりに `.look/times.txt` に、長い順に書く。 */
 const times = [];
 
@@ -2417,9 +2425,12 @@ const feed = (name, jobs) =>
   new Promise((resolve) => {
     let now = null;
     let from = 0;
+    let bell;
+    let isLate = false;
     let isReady = false;
     const child = fork(fileURLToPath(import.meta.url), [name, ...(only ? ['--only', only] : []), '--served']);
     child.on('message', (sent) => {
+      clearTimeout(bell);
       isReady = true;
       if (now !== null) {
         done += sent.done;
@@ -2430,10 +2441,15 @@ const feed = (name, jobs) =>
       const title = jobs.shift();
       now = title ?? null;
       from = Date.now();
-      child.send(title ?? null);
+      bell = setTimeout(() => {
+        isLate = true;
+        child.kill();
+      }, LIMIT);
+      child.send(title ?? null, () => {}); // 落ちた直後なら、届かない（終わったことは、exit で分かる）
     });
     child.on('exit', () => {
-      if (now !== null) failures.push(`${name}：${now}：途中で止まりました`);
+      clearTimeout(bell);
+      if (now !== null) failures.push(`${name}：${now}：${isLate ? '5分で終わりませんでした' : '途中で止まりました'}`);
       if (!isReady) failures.push(`${name}：ブラウザを起こせませんでした（残り ${jobs.splice(0).length}）`);
       resolve();
     });
@@ -2449,7 +2465,7 @@ async function share(engines) {
   const lane = async (name) => {
     for (let at = name; left.get(at).length > 0; at = most()) await feed(at, left.get(at));
   };
-  const lanes = Math.max(1, Math.min(availableParallelism(), Math.floor(freemem() / ROOM)));
+  const lanes = Math.max(1, Math.min(Number(process.env.LOOK_AT_ONCE) || availableParallelism(), Math.floor(freemem() / ROOM)));
   await Promise.all(Array.from({ length: lanes }, (_, i) => lane(engines[i % engines.length])));
 }
 
@@ -2465,6 +2481,7 @@ try {
     await beside(browser, ours, theirs);
     await browser.close();
   } else {
+    if (Object.keys(JOBS).length === 0) throw new Error(`「${only}」が題に入った確かめが、ありません。`);
     const engines = args.length ? args : ['chromium', 'firefox', 'webkit'];
     await share(engines);
     writeFileSync(join(OUT, 'times.txt'), times.toSorted(([a], [b]) => b - a).map((one) => `${one.join(' 秒　')}\n`).join(''));
