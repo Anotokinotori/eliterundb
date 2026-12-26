@@ -23,6 +23,7 @@ import { build, preview } from 'vite';
 import { fonts } from './fonts.ts';
 import { frameChecks, serveFrame } from './look-frame.mjs';
 import { gameChecks } from './look-game.mjs';
+import { mapChecks } from './look-map.mjs';
 
 const WEB = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(WEB, '.look');
@@ -2295,6 +2296,7 @@ const CHECKS = {
   },
 
   ...gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, lights, engine: () => engine, HOME, WIDTHS }),
+  ...mapChecks({ same, until, open, engine: () => engine, HOME }),
   ...frame.checks,
 };
 
