@@ -147,7 +147,7 @@ export type PublishChoices = z.infer<typeof publishChoicesSchema>;
 export const DEFAULT_PUBLISH_CHOICES: PublishChoices = { splits: true, route: true, tsurumi: true, artifacts: true };
 
 /**
- * 「申請で最初から出すもの」のうち、本人が選んだことのある項目だけ（1人に1つ。同期の1件。DK-0174）。
+ * 「申請で最初から出すもの」のうち、本人が選んだことのある項目だけ（1人に1つ。同期の1件。DK-0178）。
  * 項目は、省ける：書いていない項目は「まだ選んでいない」で、読むときに、初めの値で埋める（`publishChoicesOf`）。
  * 1つも選んでいないなら、この1件は無い（空の形は、通さない）。
  */

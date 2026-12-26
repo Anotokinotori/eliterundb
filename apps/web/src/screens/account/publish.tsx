@@ -9,7 +9,7 @@ import styles from './account.module.css';
 
 const NAMES: Readonly<Record<PublishItem, string>> = { splits: '区間タイム', route: 'ルート', tsurumi: '鶴観の配置', artifacts: '聖遺物' };
 
-/** 申請で、最初から公開するもの（REC-DEC-0004。DK-0174）。押したら、すぐ端末に残す。前に出した申請と記録は、変わらない。 */
+/** 申請で、最初から公開するもの（REC-DEC-0004。DK-0178）。押したら、すぐ端末に残す。前に出した申請と記録は、変わらない。 */
 export function Publish() {
   const { records } = useDevice();
   const kept = useLive(

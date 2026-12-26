@@ -1,4 +1,4 @@
-// 自分の記録が、公開の記録の一覧に、どう載っているか（UI-DEC-0111。DK-0175）。何も読みに行かない（読むのは use-listing.ts）。
+// 自分の記録が、公開の記録の一覧に、どう載っているか（UI-DEC-0111。DK-0179）。何も読みに行かない（読むのは use-listing.ts）。
 import { type CostDivision, isFrontCategory, type ListedRecord, type Ranked, rankingOf, type RecordCategory, type RecordList, type RecordSource, type RecordSummary, type RunnerName } from '@eliterundb/domain';
 
 /** 自分の記録と申請を見る道（`/api/records/own`）の答えのうち、ここが使う分。 */

@@ -1254,7 +1254,7 @@ describe('初めて済ませたことの印を、読む・足す口（Records �
   });
 });
 
-describe('申請で最初から出すものを、読む・選ぶ口（Records の publishChoices・choosePublish。DK-0174）', () => {
+describe('申請で最初から出すものを、読む・選ぶ口（Records の publishChoices・choosePublish。DK-0178）', () => {
   const ALL = { splits: true, route: true, tsurumi: true, artifacts: true };
 
   it('まだ選んでいなければ、全部オン（1件は、無い）。選んだ項目だけを、1件に持つ。同じ値なら、何も書かない', async () => {

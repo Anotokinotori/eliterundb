@@ -9,7 +9,7 @@
 // - 1件ごとの、同期の印（届いていない・上限で入らなかった・断られた）も、ここから読む。
 // - 初めて済ませたことの印（DK-0063）は、足す口（`markOnce`）からだけ、書く（丸ごと書く口・消す口は、この種類を、断る。印が、減らないように）。
 //   実走を書くと、同じ書き込みで、「実走を残した」印も付く（完走なら、「完走した実走を残した」印も）。
-// - 申請で最初から出すものの選び（DK-0174）は、項目を1つずつ選ぶ口（`choosePublish`）で書く（丸ごと書くと、書かなかった項目は、選んでいないことになる）。
+// - 申請で最初から出すものの選び（DK-0178）は、項目を1つずつ選ぶ口（`choosePublish`）で書く（丸ごと書くと、書かなかった項目は、選んでいないことになる）。
 // 何が残り、何が負けるか・いつ送るかは、ここでは決めない（入れ物と、回す仕掛け）。
 import {
   RUN_FINISHED_MARK,
@@ -200,7 +200,7 @@ export class Records {
     await this.#store.write([marking(mark)]);
   }
 
-  /** 申請で、最初から出すもの（DK-0174）。まだ選んでいない項目は、初めの値。 */
+  /** 申請で、最初から出すもの（DK-0178）。まだ選んでいない項目は、初めの値。 */
   async publishChoices(): Promise<PublishChoices> {
     return publishChoicesOf((await this.get('publishChoices', PUBLISH_CHOICES_ID)) ?? null);
   }

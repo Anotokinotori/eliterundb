@@ -1,4 +1,4 @@
-// アカウントの画面（DK-0174・DK-0175）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
+// アカウントの画面（DK-0178・DK-0179）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 画面は本物（見本の旗 look.own）。サーバーの答えだけが、作り物。
 
 export function accountChecks({ FRAME, open, same, until, still, link, menu, sheet, quiet: noTrouble, overflow, shownOf, json, NOBODY, engine }) {

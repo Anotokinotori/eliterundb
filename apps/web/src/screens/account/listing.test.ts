@@ -5,7 +5,7 @@ import { FakeClock } from '../../sync/fakes.ts';
 import { listingOf, noneWhy, onShow, type Own } from './listing.ts';
 import { readListing } from './use-listing.ts';
 
-// 自分の記録が、一覧にどう載っているか（DK-0175）。
+// 自分の記録が、一覧にどう載っているか（DK-0179）。
 
 const COSTS = { characters: { limited5: ['L'], standard5: [], other: ['O'] }, weapons: { limited5: [], standard5: [], other: ['o'] } };
 type Like = { ms?: number; who?: string; mode?: RecordMode; on?: RecordCondition; legacy?: boolean; seats?: number };

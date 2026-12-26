@@ -218,7 +218,7 @@ describe('本人の作業データの種類', () => {
       1: BEFORE_FIRST_TIMES,
       // 印は、いちばん先に送る（送る側で、実走を残した印が、その実走より、あとの送りにならないように）。
       2: ['firstTimes', ...BEFORE_FIRST_TIMES],
-      // 申請で最初から出すものの選び（DK-0174）。
+      // 申請で最初から出すものの選び（DK-0178）。
       3: ['firstTimes', 'publishChoices', ...BEFORE_FIRST_TIMES],
     };
     expect(Object.keys(SYNC_KINDS)).toEqual(KINDS_BY_FORMAT[DATA_FORMAT_VERSION]);
@@ -621,7 +621,7 @@ describe('初めて済ませたことの印（DK-0063）が、本物の形で働
   });
 });
 
-describe('申請で最初から出すものの選び（DK-0174）が、本物の形で働く', () => {
+describe('申請で最初から出すものの選び（DK-0178）が、本物の形で働く', () => {
   const KEY = `publishChoices/${PUBLISH_CHOICES_ID}`;
   /** 端末 `index` が、1つの項目を選ぶ（選ぶ口〔Records の `choosePublish`〕と同じく、手元の今の値に、その項目だけを足す）。 */
   const choose = (world: World, index: number, publish: PublishItem, on: boolean): void => {

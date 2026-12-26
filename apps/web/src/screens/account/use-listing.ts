@@ -1,4 +1,4 @@
-// 自分の記録と、一覧の中の順位を、読みに行く所（DK-0175）。一覧の全部を読むのは、出ている記録があるときだけ。
+// 自分の記録と、一覧の中の順位を、読みに行く所（DK-0179）。一覧の全部を読むのは、出ている記録があるときだけ。
 import { ACCOUNT_HEADER } from '@eliterundb/api-contract';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ask, REPLY_WAIT } from '../../api/ask.ts';

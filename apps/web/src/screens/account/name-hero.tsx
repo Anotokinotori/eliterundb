@@ -1,4 +1,4 @@
-// アカウントの画面の主役（UI-DEC-0111。DK-0175）：公開の記録に、自分の名前がどう載っているか。
+// アカウントの画面の主役（UI-DEC-0111。DK-0179）：公開の記録に、自分の名前がどう載っているか。
 // 名前は、鉛筆で、その場で直す（UI-DEC-0113）。打っているあいだ、下の1行の走者名が、その場で変わる。
 import { ACCOUNT_HEADER } from '@eliterundb/api-contract';
 import { useLayoutEffect, useRef, useState } from 'react';

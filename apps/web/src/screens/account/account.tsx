@@ -1,4 +1,4 @@
-// アカウントの画面（UI-DEC-0111・0106・0112・0113。DK-0175）。主役は、公開の記録に、自分の名前がどう載っているか（name-hero.tsx）。
+// アカウントの画面（UI-DEC-0111・0106・0112・0113。DK-0179）。主役は、公開の記録に、自分の名前がどう載っているか（name-hero.tsx）。
 // ほかは、左に節の名前・右に項目を、整列と余白だけで並べる。節を増やす作業は、Part を1つ足す。
 import { type ReactNode, useId, useRef, useState } from 'react';
 import { useEntrance, useSession, useSignIn } from '../../app/context.tsx';
