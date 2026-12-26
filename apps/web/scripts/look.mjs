@@ -1108,13 +1108,23 @@ const CHECKS = {
     const high = (height) => page.setViewportSize({ width: 844, height });
     const letters = (size) => page.evaluate((to) => { document.documentElement.style.fontSize = to; }, size);
     const ends = () => at.evaluateAll((all) => all.map((el) => { const r = el.getBoundingClientRect(); return [r.top, r.bottom]; }));
+    /** 1つめの札の、左・上・右。欠けても、欠けなくても、同じ所に出る。 */
+    const place = () => at.first().evaluate((el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right].map(Math.round); });
     await high(600);
     await settled();
     const foot = Math.ceil((await ends())[0][1]);
+    await high(foot - 20);
+    await covers('下が大きく欠けても、流せる', [[422, 60]], [true]);
+    same('下が欠けているときの、札の場所', await place(), [182, 68, 662]);
     await high(foot - 3);
     await covers('1つでも、下が欠ければ、流せる', [[422, 60]], [true]);
     await high(foot);
     await covers('1つが、ちょうど入り切れば、上を押せる', [[422, 60]], [false]);
+    same('入り切っているときの、札の場所', await place(), [182, 68, 662]);
+    await page.mouse.move(422, 100);
+    await page.mouse.wheel(0, 60);
+    same('入り切っていれば、札の上で回しても、札は動かず、後ろの画面が流れる', [await until(() => page.evaluate(() => scrollY > 0), true), await place()], [true, [182, 68, 662]]);
+    await page.evaluate(() => scrollTo(0, 0));
     await letters('200%');
     await covers('字だけが大きくなって、下が欠ければ、流せる', [[422, 60]], [true]);
     await letters('');
