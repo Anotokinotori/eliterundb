@@ -2,6 +2,7 @@ import {
   addWishes,
   artifactScanSchema,
   characterEquipmentSchema,
+  chosenToPublishSchema,
   DATA_FORMAT_VERSION,
   enteredArtifactSchema,
   epochMsSchema,
@@ -12,6 +13,7 @@ import {
   mergeWishPools,
   OBSERVED_AHEAD_MS,
   ownedCharacterSchema,
+  PUBLISH_ITEMS,
   referenceSegmentSchema,
   routeDraftSchema,
   routeSchema,
@@ -21,10 +23,12 @@ import {
   wishPoolSchema,
   type ArtifactScan,
   type CharacterEquipment,
+  type ChosenToPublish,
   type EnteredArtifact,
   type FetchedWish,
   type FirstTimes,
   type OwnedCharacter,
+  type PublishItem,
   type ReferenceSegment,
   type Route,
   type RouteDraft,
@@ -37,6 +41,7 @@ import type { JsonObject } from './json.ts';
 import {
   ARTIFACT_SCAN_ID,
   FIRST_TIMES_ID,
+  PUBLISH_CHOICES_ID,
   SYNC_KINDS,
   kindOf,
   merged,
@@ -47,9 +52,9 @@ import {
   type SyncValues,
   type Typed,
 } from './kinds.ts';
-import type { MemoryDevice } from './memory.ts';
+import { newMemoryDevice, type MemoryDevice } from './memory.ts';
 import { SYNC_LIMITS } from './wire.ts';
-import { alive, effects, exchange, item, lost, newWorld, random, remove, settleAll, stored, write, type World } from './testing.ts';
+import { alive, effects, exchange, item, lost, newWorld, random, remove, restore, settleAll, stored, write, type World } from './testing.ts';
 
 // 本物の種類の表（`SYNC_KINDS`）を、本物の形で通す（DK-0052）。決まりの細かい所は、試験の種類の表で確かめてある（`sync.test.ts`）。
 const ID = {
@@ -162,6 +167,7 @@ const SAMPLES: readonly (readonly [keyof typeof SYNC_KINDS, string, JsonObject])
   ['artifactScan', ARTIFACT_SCAN_ID, artifactScan],
   ['wishPool', 'character', json(firstPull)],
   ['firstTimes', FIRST_TIMES_ID, firstTimes(RUN_SAVED_MARK, 'tour.done')],
+  ['publishChoices', PUBLISH_CHOICES_ID, json(chosenToPublishSchema.parse({ route: false }))],
 ];
 
 const device = (world: World, index: number): MemoryDevice => world.devices[index] as MemoryDevice;
@@ -184,6 +190,7 @@ describe('本人の作業データの種類', () => {
       artifactScan: 'observed',
       wishPool: 'merged',
       firstTimes: 'merged',
+      publishChoices: 'fields',
     });
     expect(SAMPLES.map(([name]) => name).sort()).toEqual(Object.keys(SYNC_KINDS).sort());
     // 並べた順は、送る順。指される種類が、指す種類より、先。
@@ -211,6 +218,8 @@ describe('本人の作業データの種類', () => {
       1: BEFORE_FIRST_TIMES,
       // 印は、いちばん先に送る（送る側で、実走を残した印が、その実走より、あとの送りにならないように）。
       2: ['firstTimes', ...BEFORE_FIRST_TIMES],
+      // 申請で最初から出すものの選び（DK-0174）。
+      3: ['firstTimes', 'publishChoices', ...BEFORE_FIRST_TIMES],
     };
     expect(Object.keys(SYNC_KINDS)).toEqual(KINDS_BY_FORMAT[DATA_FORMAT_VERSION]);
   });
@@ -612,6 +621,98 @@ describe('初めて済ませたことの印（DK-0063）が、本物の形で働
   });
 });
 
+describe('申請で最初から出すものの選び（DK-0174）が、本物の形で働く', () => {
+  const KEY = `publishChoices/${PUBLISH_CHOICES_ID}`;
+  /** 端末 `index` が、1つの項目を選ぶ（選ぶ口〔Records の `choosePublish`〕と同じく、手元の今の値に、その項目だけを足す）。 */
+  const choose = (world: World, index: number, publish: PublishItem, on: boolean): void => {
+    write(world, index, 'publishChoices', { ...alive(device(world, index))[KEY], [publish]: on }, PUBLISH_CHOICES_ID);
+  };
+
+  it('ID は、いつも同じ（1人に1つ）。保存とサーバーに残る名前なので、変えない', () => {
+    expect(PUBLISH_CHOICES_ID).toBe('own');
+    for (const value of [{ splits: true }, { route: false, artifacts: true }]) expect(SYNC_KINDS.publishChoices.idOf(value)).toBe(PUBLISH_CHOICES_ID);
+    for (const value of [{}, { splits: null }, { description: true }]) expect(SYNC_KINDS.publishChoices.idOf(value as JsonObject)).toBeNull();
+  });
+
+  it('まだ何も選んでいない2台が、それぞれ別の項目を変えても、両方が残る。負けた扱い（退避・知らせ）にならない', () => {
+    for (const first of [0, 1]) {
+      const world = newWorld(2, SYNC_KINDS);
+      choose(world, 0, 'route', false);
+      choose(world, 1, 'artifacts', false);
+      exchange(world, first);
+      exchange(world, 1 - first);
+      everywhere(world);
+      expect(stored(world.server)[KEY]).toEqual({ route: false, artifacts: false });
+      for (const index of [0, 1]) {
+        expect(alive(device(world, index))[KEY], `端末 ${index}`).toEqual({ route: false, artifacts: false });
+        for (const type of ['trash', 'stash', 'notice'] as const) expect(effects(world, index, type), `端末 ${index}：${type}`).toEqual([]);
+        expect(item(world, index, 'publishChoices', PUBLISH_CHOICES_ID)).toMatchObject({ dirty: [], rejected: null, over: false });
+      }
+    }
+  });
+
+  it('同じ項目を、2台が別々に選んだら、先に届いた方。あとの端末には、変わったことが知らされる', () => {
+    const world = newWorld(2, SYNC_KINDS);
+    choose(world, 0, 'splits', false);
+    settleAll(world);
+    choose(world, 0, 'splits', true);
+    choose(world, 1, 'splits', false);
+    choose(world, 1, 'route', false);
+    choose(world, 0, 'route', true);
+    exchange(world, 1);
+    everywhere(world);
+    expect(stored(world.server)[KEY]).toEqual({ splits: true, route: false });
+    expect(lost(world, 0)).toMatchObject([{ value: { route: true }, whole: false }]);
+  });
+
+  it('手元の記録を消した端末・新しい端末にも、選びが届く。サーバーが前の時点に戻っても、あとの選びは残る', () => {
+    const world = newWorld(2, SYNC_KINDS);
+    choose(world, 0, 'tsurumi', false);
+    settleAll(world);
+    world.devices[1] = newMemoryDevice('device-1-anew');
+    everywhere(world);
+    expect(alive(device(world, 1))[KEY]).toEqual({ tsurumi: false });
+    const before = world.server;
+    choose(world, 1, 'splits', false);
+    settleAll(world);
+    restore(world, before);
+    everywhere(world);
+    expect(stored(world.server)[KEY]).toEqual({ tsurumi: false, splits: false });
+  });
+
+  it('でたらめに選んで、やりとりしても（要求や返事が、届かないことも）、1台だけが変えた項目は、その端末が最後に選んだとおり。選んだ項目は、どれも残る', () => {
+    const seed = 0x5eed_0174;
+    const rand = random(seed);
+    const int = (below: number): number => Math.floor(rand() * below);
+    let alone = 0;
+    for (let round = 0; round < 120; round++) {
+      const world = newWorld(3, SYNC_KINDS);
+      const last = new Map<PublishItem, Map<number, boolean>>();
+      for (let step = 0; step < 24; step++) {
+        const index = int(3);
+        if (int(10) < 4) {
+          const publish = PUBLISH_ITEMS[int(PUBLISH_ITEMS.length)] as PublishItem;
+          const on = int(2) === 0;
+          choose(world, index, publish, on);
+          last.set(publish, (last.get(publish) ?? new Map<number, boolean>()).set(index, on));
+        } else {
+          const lost = int(10);
+          exchange(world, index, lost === 0 ? 'request' : lost === 1 ? 'response' : null);
+        }
+      }
+      everywhere(world);
+      const value = stored(world.server)[KEY] ?? {};
+      expect(Object.keys(value).sort(), `種 ${seed}・${round} 回め`).toEqual([...last.keys()].sort());
+      for (const [publish, by] of last) {
+        if (by.size !== 1) continue;
+        alone += 1;
+        expect(value[publish], `種 ${seed}・${round} 回め・${publish}`).toBe([...by.values()][0]);
+      }
+    }
+    expect(alone).toBeGreaterThan(100);
+  });
+});
+
 describe('種類の値の型（SyncKindName・SyncValues）', () => {
   it('種類の名前は、SYNC_KINDS の名前だけ', () => {
     expectTypeOf<SyncKindName>().toEqualTypeOf<
@@ -626,6 +727,7 @@ describe('種類の値の型（SyncKindName・SyncValues）', () => {
       | 'artifactScan'
       | 'wishPool'
       | 'firstTimes'
+      | 'publishChoices'
     >();
     expectTypeOf<keyof SyncValues>().toEqualTypeOf<SyncKindName>();
     const names: readonly SyncKindName[] = SAMPLES.map(([name]) => name);
@@ -644,6 +746,7 @@ describe('種類の値の型（SyncKindName・SyncValues）', () => {
     expectTypeOf<SyncValues['artifactScan']>().toEqualTypeOf<ArtifactScan>();
     expectTypeOf<SyncValues['wishPool']>().toEqualTypeOf<WishPool>();
     expectTypeOf<SyncValues['firstTimes']>().toEqualTypeOf<FirstTimes>();
+    expectTypeOf<SyncValues['publishChoices']>().toEqualTypeOf<ChosenToPublish>();
     // ほかの種類の型とは、違う（どれも any・unknown になっていない）。
     expectTypeOf<SyncValues['route']>().not.toEqualTypeOf<Run>();
     expectTypeOf<SyncValues['run']>().not.toBeAny();

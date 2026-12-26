@@ -1,6 +1,7 @@
-import { NO_FIRST_TIMES, RUN_FINISHED_MARK, RUN_SAVED_MARK, type FirstTimes, type OnceMark } from '@eliterundb/domain';
+import { NO_FIRST_TIMES, PUBLISH_ITEMS, RUN_FINISHED_MARK, RUN_SAVED_MARK, type FirstTimes, type OnceMark } from '@eliterundb/domain';
 import {
   FIRST_TIMES_ID,
+  PUBLISH_CHOICES_ID,
   SYNC_KINDS,
   SYNC_LIMITS,
   costOf,
@@ -1249,6 +1250,51 @@ describe('初めて済ませたことの印を、読む・足す口（Records �
     } finally {
       one.close();
       two.close();
+    }
+  });
+});
+
+describe('申請で最初から出すものを、読む・選ぶ口（Records の publishChoices・choosePublish。DK-0174）', () => {
+  const ALL = { splits: true, route: true, tsurumi: true, artifacts: true };
+
+  it('まだ選んでいなければ、全部オン（1件は、無い）。選んだ項目だけを、1件に持つ。同じ値なら、何も書かない', async () => {
+    const { records, db, store, runner, close } = bench();
+    try {
+      expect(await records.publishChoices()).toEqual(ALL);
+      expect(await db.items.count()).toBe(0);
+      await records.choosePublish('route', false);
+      await records.choosePublish('splits', false);
+      await records.choosePublish('splits', true);
+      expect(await records.publishChoices()).toEqual({ ...ALL, route: false });
+      expect((await db.items.toArray()).map((row) => [row.kind, row.id, row.value])).toEqual([['publishChoices', PUBLISH_CHOICES_ID, { route: false, splits: true }]]);
+      expect(runner.poke).toHaveBeenCalledTimes(3);
+      await records.choosePublish('route', false);
+      expect(runner.poke).toHaveBeenCalledTimes(3);
+      expect(await store.unsent()).toBe(1);
+    } finally {
+      close();
+    }
+  });
+
+  it('2つのタブが、別々の項目を、同時に変えても、どちらも残る', async () => {
+    const factory = new IDBFactory();
+    const tabs = [bench('device-0', factory), bench('device-0', factory)] as const;
+    try {
+      await Promise.all([tabs[0].records.choosePublish('route', false), tabs[1].records.choosePublish('artifacts', false), tabs[0].records.choosePublish('splits', false)]);
+      for (const tab of tabs) expect(await tab.records.publishChoices()).toEqual({ splits: false, route: false, tsurumi: true, artifacts: false });
+    } finally {
+      for (const tab of tabs) tab.close();
+    }
+  });
+
+  it('書いたものは、種類の形の確かめを通る（サーバーが、断らない）', async () => {
+    const { records, close } = bench();
+    try {
+      for (const item of PUBLISH_ITEMS) await records.choosePublish(item, false);
+      const value = await records.get('publishChoices', PUBLISH_CHOICES_ID);
+      expect(SYNC_KINDS.publishChoices.idOf(value as JsonObject)).toBe(PUBLISH_CHOICES_ID);
+    } finally {
+      close();
     }
   });
 });

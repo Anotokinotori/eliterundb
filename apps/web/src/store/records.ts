@@ -9,6 +9,7 @@
 // - 1件ごとの、同期の印（届いていない・上限で入らなかった・断られた）も、ここから読む。
 // - 初めて済ませたことの印（DK-0063）は、足す口（`markOnce`）からだけ、書く（丸ごと書く口・消す口は、この種類を、断る。印が、減らないように）。
 //   実走を書くと、同じ書き込みで、「実走を残した」印も付く（完走なら、「完走した実走を残した」印も）。
+// - 申請で最初から出すものの選び（DK-0174）は、項目を1つずつ選ぶ口（`choosePublish`）で書く（丸ごと書くと、書かなかった項目は、選んでいないことになる）。
 // 何が残り、何が負けるか・いつ送るかは、ここでは決めない（入れ物と、回す仕掛け）。
 import {
   RUN_FINISHED_MARK,
@@ -16,12 +17,17 @@ import {
   firstTimesSchema,
   NO_FIRST_TIMES,
   onceMarkSchema,
+  publishChoicesOf,
   withMark,
+  type ChosenToPublish,
   type FirstTimes,
   type OnceMark,
+  type PublishChoices,
+  type PublishItem,
 } from '@eliterundb/domain';
 import {
   FIRST_TIMES_ID,
+  PUBLISH_CHOICES_ID,
   kindOf,
   SYNC_KINDS,
   type InvalidWhy,
@@ -192,6 +198,17 @@ export class Records {
   async markOnce(mark: OnceMark): Promise<void> {
     if (!onceMarkSchema.safeParse(mark).success) throw new InvalidRecordError('firstTimes');
     await this.#store.write([marking(mark)]);
+  }
+
+  /** 申請で、最初から出すもの（DK-0174）。まだ選んでいない項目は、初めの値。 */
+  async publishChoices(): Promise<PublishChoices> {
+    return publishChoicesOf((await this.get('publishChoices', PUBLISH_CHOICES_ID)) ?? null);
+  }
+
+  /** そのうちの1つを、出す・出さないに決める。ほかのタブが、同時に、別の項目を変えても、どちらも残る。 */
+  async choosePublish(item: PublishItem, on: boolean): Promise<void> {
+    const next = (current: JsonObject | null) => ({ ...current, [item]: on }) satisfies ChosenToPublish;
+    await this.#store.write([{ kind: 'publishChoices' satisfies SyncKindName, id: PUBLISH_CHOICES_ID, next }]);
   }
 
   /** 1件を消す（中身は、ごみ箱へ）。無ければ、何もしない。初めて済ませたことの印は、消せない（型を外して呼べば、`AddOnlyKindError`）。 */
