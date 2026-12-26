@@ -17,6 +17,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, freemem } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import * as playwright from 'playwright';
@@ -97,6 +98,13 @@ async function until(get, want) {
     got = await get();
   }
   return got;
+}
+
+/** 誤りの1行め。待ちきれずに止まったのなら、そのとき何をしていたか（Playwright の記録の、終わりの3つ。やり直しの行を除く）も。 */
+function brief(error) {
+  const [first, ...log] = stripVTControlCharacters(String(error.message)).split('\n');
+  const steps = new Set(log.map((line) => line.replace(/^[\s-]+(\d+ × )?/, '')).filter((line) => line !== '' && !/^(Call log:|=|waiting \d+ms|retrying )/.test(line)));
+  return [first, ...[...steps].slice(-3)].join(' → ');
 }
 
 /**
@@ -2416,7 +2424,7 @@ if (served) {
     }
     done = 0;
     failures.length = 0;
-    await JOBS[title](browser).catch((e) => failures.push(`${engine}：${title}：${String(e.message).split('\n')[0]}（${/look[-\w]*\.mjs:\d+/.exec(e.stack)?.[0] ?? '行は分からない'}）`));
+    await JOBS[title](browser).catch((e) => failures.push(`${engine}：${title}：${brief(e)}（${/look[-\w]*\.mjs:\d+/.exec(e.stack)?.[0] ?? '行は分からない'}）`));
     // 開いた画面を残すと、見本の動きが裏で回り続け、メモリも、たまっていく（WebKit で 6GB を越えた）。
     await Promise.all(browser.contexts().map((context) => context.close()));
     process.send({ done, failures });
@@ -2429,9 +2437,15 @@ if (served) {
 const LIMIT = 5 * 60_000;
 /** 仕事ごとの、かかった秒。終わりに `.look/times.txt` に、長い順に書く。 */
 const times = [];
+/**
+ * 待ちきれずに止まった仕事（ブラウザごと）。混んだ機械では、WebKit が、頁を開く所や押す所で、まれに固まる。ほかの仕事が全部終わってから、1つずつ、
+ * もう1度だけ走らせる。2度めも止まったら、合わないものに数える。値が合わなかった仕事と、`--only` のとき（壊す試しなど）は、やり直さない。
+ */
+const again = new Map();
+const isStuck = (all) => all.length > 0 && all.every((one) => /Timeout \d+ms exceeded/.test(one));
 
 /** プロセスを1つ起こし、jobs が尽きるまで、1つずつ渡す。途中で止まったら、その仕事を、合わないものに数える（残りは、次のプロセスがする）。 */
-const feed = (name, jobs) =>
+const feed = (name, jobs, isLast = false) =>
   new Promise((resolve) => {
     let now = null;
     let from = 0;
@@ -2443,10 +2457,15 @@ const feed = (name, jobs) =>
       clearTimeout(bell);
       isReady = true;
       if (now !== null) {
-        done += sent.done;
-        failures.push(...sent.failures);
-        for (const one of sent.failures) console.error(`合わない：${one}`);
         times.push([Math.round((Date.now() - from) / 1000), `${name}：${now}`]);
+        if (!only && !isLast && isStuck(sent.failures)) {
+          again.set(name, [...(again.get(name) ?? []), now]);
+          for (const one of sent.failures) console.error(`止まった（あとで、もう1度）：${one}`);
+        } else {
+          done += sent.done;
+          failures.push(...sent.failures);
+          for (const one of sent.failures) console.error(`合わない：${one}`);
+        }
       }
       const title = jobs.shift();
       now = title ?? null;
@@ -2478,10 +2497,22 @@ async function share(engines) {
   };
   const lanes = Math.max(1, Math.min(Number(process.env.LOOK_AT_ONCE) || availableParallelism(), Math.floor(freemem() / ROOM)));
   await Promise.all(Array.from({ length: lanes }, (_, i) => lane(engines[i % engines.length])));
+  for (const [name, jobs] of again) for (const left = [...jobs]; left.length > 0; ) await feed(name, left, true);
 }
 
+// 同じ写しで2つ走ると、出力のフォルダを消し合い、関わりのない確かめが落ちる。あとのほうを、断る。
+const RUNNING = join(OUT, 'pid');
+try {
+  const other = Number(readFileSync(RUNNING, 'utf8'));
+  process.kill(other, 0); // 居なければ、投げる
+  console.error(`この写しでは、もう1つ走っています（${other}）。終わってから、もう1度。`);
+  process.exit(1);
+} catch {
+  // 走っていない。
+}
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
+writeFileSync(RUNNING, String(process.pid));
 const servers = [await serve(), await serveFrame({ web: WEB, out: OUT, headers: headers() })];
 try {
   const besideAt = args.indexOf('--beside');
@@ -2505,4 +2536,4 @@ if (failures.length) {
   console.error(`確かめ ${done} のうち、合わないもの ${failures.length}：\n- ${failures.join('\n- ')}`);
   process.exit(1);
 }
-if (done) console.log(`確かめ ${done}：全部通りました。`);
+if (done) console.log(`確かめ ${done}：全部通りました${again.size ? `（1度めは止まり、2度めで通った：${[...again].flatMap(([name, jobs]) => jobs.map((one) => `${name}：${one}`)).join('・')}）` : ''}。`);
