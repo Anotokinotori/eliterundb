@@ -79,6 +79,7 @@ describe('絵の棚', () => {
     expect(changed).toHaveBeenCalledTimes(1);
     expect(shelf.take('c', 100)?.age).toBe(0);
     expect(shelf.take('c', 130)?.age).toBe(30);
+    expect(shelf.take('c', 95)?.age, '時刻が、少し戻っても、0 より小さくしない').toBe(0);
     expect(shelf.take('a', 130)).toBeNull();
     shelf.want(all);
     expect(asked).toHaveLength(9);

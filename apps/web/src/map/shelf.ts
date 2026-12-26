@@ -54,7 +54,7 @@ export class Shelf<T extends Bitmap> {
     item.since ??= now;
     this.#items.delete(key);
     this.#items.set(key, item);
-    return { bitmap: item.bitmap, age: now - item.since };
+    return { bitmap: item.bitmap, age: Math.max(0, now - item.since) }; // こまの始まりの時刻は、前に描いたときより、少し前のことがある
   }
 
   /** 要る絵の全部を、取る順に渡す。 */

@@ -2444,6 +2444,7 @@ const feed = (name, jobs) =>
       bell = setTimeout(() => {
         isLate = true;
         child.kill();
+        setTimeout(() => child.kill('SIGKILL'), 10_000).unref(); // 台本そのものが回り続けていると、上では終わらない
       }, LIMIT);
       child.send(title ?? null, () => {}); // 落ちた直後なら、届かない（終わったことは、exit で分かる）
     });
