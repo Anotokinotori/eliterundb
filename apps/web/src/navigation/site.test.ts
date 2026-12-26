@@ -947,6 +947,18 @@ test('入室の前は、中の画面の束を、開いても・触れても、�
   await vi.waitFor(() => expect(got).toEqual(['terms', 'characters']));
   site.preload('/wishes?sheet=try');
   await vi.waitFor(() => expect(got).toEqual(['terms', 'characters', 'wishes', '+try']));
+
+  // 外れたら、読みに行かない。届いている束は、番号だけが違う所へ移っても、渡す（覆いの下の画面が、外れないように）。
+  const shown = () => site.router.state.matches.at(-1)?.loaderData;
+  site.go('/guide');
+  await site.router.load();
+  inside = false;
+  site.go('/guide/first-run');
+  await site.router.load();
+  expect([got.at(-1), got.length, shown()]).toEqual(['guide', 5, nothing]);
+  site.go('/bag');
+  await site.router.load();
+  expect([got.length, shown()]).toEqual([5, undefined]);
 });
 
 describe('ルーターの木', () => {

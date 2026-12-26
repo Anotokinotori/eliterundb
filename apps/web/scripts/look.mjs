@@ -17,6 +17,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, freemem } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import * as playwright from 'playwright';
@@ -97,6 +98,13 @@ async function until(get, want) {
     got = await get();
   }
   return got;
+}
+
+/** 誤りの1行め。待ちきれずに止まったのなら、そのとき何をしていたか（Playwright の記録の、終わりの3つ。やり直しの行を除く）も。 */
+function brief(error) {
+  const [first, ...log] = stripVTControlCharacters(String(error.message)).split('\n');
+  const steps = new Set(log.map((line) => line.replace(/^[\s-]+(\d+ × )?/, '')).filter((line) => line !== '' && !/^(Call log:|=|waiting \d+ms|retrying )/.test(line)));
+  return [first, ...[...steps].slice(-3)].join(' → ');
 }
 
 /**
@@ -2416,7 +2424,7 @@ if (served) {
     }
     done = 0;
     failures.length = 0;
-    await JOBS[title](browser).catch((e) => failures.push(`${engine}：${title}：${String(e.message).split('\n')[0]}（${/look[-\w]*\.mjs:\d+/.exec(e.stack)?.[0] ?? '行は分からない'}）`));
+    await JOBS[title](browser).catch((e) => failures.push(`${engine}：${title}：${brief(e)}（${/look[-\w]*\.mjs:\d+/.exec(e.stack)?.[0] ?? '行は分からない'}）`));
     // 開いた画面を残すと、見本の動きが裏で回り続け、メモリも、たまっていく（WebKit で 6GB を越えた）。
     await Promise.all(browser.contexts().map((context) => context.close()));
     process.send({ done, failures });
@@ -2492,8 +2500,19 @@ async function share(engines) {
   for (const [name, jobs] of again) for (const left = [...jobs]; left.length > 0; ) await feed(name, left, true);
 }
 
+// 同じ写しで2つ走ると、出力のフォルダを消し合い、関わりのない確かめが落ちる。あとのほうを、断る。
+const RUNNING = join(OUT, 'pid');
+try {
+  const other = Number(readFileSync(RUNNING, 'utf8'));
+  process.kill(other, 0); // 居なければ、投げる
+  console.error(`この写しでは、もう1つ走っています（${other}）。終わってから、もう1度。`);
+  process.exit(1);
+} catch {
+  // 走っていない。
+}
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
+writeFileSync(RUNNING, String(process.pid));
 const servers = [await serve(), await serveFrame({ web: WEB, out: OUT, headers: headers() })];
 try {
   const besideAt = args.indexOf('--beside');

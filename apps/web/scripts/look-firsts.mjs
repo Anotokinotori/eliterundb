@@ -612,7 +612,7 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
       await stays.evaluate(() => {
         globalThis.seen = [];
         setInterval(() => { const now = [...document.querySelectorAll('[role=dialog] button')].at(-1)?.getAttribute('aria-disabled') === 'true'; if (globalThis.seen.at(-1) !== now) globalThis.seen.push(now); }, 50);
-        setTimeout(() => window.stop(), 1500);
+        addEventListener('beforeunload', () => setTimeout(() => window.stop(), 1500)); // 移り始めてから。押すより先に止めると、そのあとの移動は、終わらない
       });
       await dialog(stays, LOGIN).getByRole('button', { name: 'ログイン' }).click();
       await stays.waitForTimeout(8000);
