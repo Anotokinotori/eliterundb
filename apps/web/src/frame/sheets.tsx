@@ -113,7 +113,8 @@ function Loaded({ name }: { name: string }) {
   return createElement(part instanceof Promise ? use(part) : part);
 }
 
-class Caught extends Component<{ again: () => Promise<void>; children: ReactNode }, { fell: { error: unknown } | null }> {
+/** 中の束が届かない・描けないときに、訳と「もう一度」を出す。 */
+export class Caught extends Component<{ again: () => Promise<void>; children: ReactNode }, { fell: { error: unknown } | null }> {
   override state: { fell: { error: unknown } | null } = { fell: null };
   static getDerivedStateFromError(error: unknown) {
     return { fell: { error } };

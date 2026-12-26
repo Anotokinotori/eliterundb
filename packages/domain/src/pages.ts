@@ -21,8 +21,10 @@ type PageRow = Row & {
   readonly layout?: Layout;
   /** サブヘッダーを出さない（UI-DEC-0038@r5）。 */
   readonly bare?: true;
-  /** ログインの前にも、サイトを止めているあいだも、読める。 */
+  /** ログインの前にも、サイトを止めているあいだも、読める。端末のデータ（`useDevice`）は、使えない。 */
   readonly open?: true;
+  /** 入室の前でも読める（GTM-DEC-0006）。サイトを止めているあいだは、出さない。端末のデータは、使えない。 */
+  readonly guest?: true;
 };
 
 const TABLE = {
@@ -57,7 +59,7 @@ const TABLE = {
   privacy: { path: '/privacy', title: 'プライバシーポリシー', up: 'home', frame: 'public', open: true },
   credits: { path: '/credits', title: '権利の表示', up: 'home', frame: 'public', open: true },
 
-  about: { path: '/about', title: 'EliteRunDB の紹介', frame: 'none' },
+  about: { path: '/about', title: 'EliteRunDB の紹介', frame: 'none', guest: true },
   enter: { path: '/enter', title: '入口', frame: 'none', open: true },
 
   adminQueue: { path: '/admin/queue', title: '確認待ち', alone: '管理者の確認待ち', frame: 'admin' },

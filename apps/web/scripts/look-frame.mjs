@@ -6,6 +6,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { build, preview } from 'vite';
 import { fonts } from './fonts.ts';
+import { enterChecks } from './look-enter.mjs';
 import { firstChecks } from './look-firsts.mjs';
 import { moveChecks } from './look-moves.mjs';
 import { sheetChecks } from './look-sheets.mjs';
@@ -853,5 +854,6 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
   Object.assign(checks, moveChecks({ FRAME, open, same, until, still, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }));
   Object.assign(checks, firstChecks({ FRAME, open, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
   Object.assign(checks, stopChecks({ FRAME, open, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
+  Object.assign(checks, enterChecks({ FRAME, open, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY }));
   return { open, checks, shoot };
 }

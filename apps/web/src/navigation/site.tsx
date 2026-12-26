@@ -51,6 +51,8 @@ export type SiteOptions = {
   fresh: Fresh;
   /** 画面に入るとき（「もう一度」も）に、先に始めておくこと。 */
   entering?: () => void;
+  /** その画面の束を、読んでよいか（入室の前は、中の画面を読まない）。null：重ねた入れ物の中身。だめだった画面は、`admit` が読む。 */
+  may?: (page: PageKey | null) => boolean;
   history?: RouterHistory;
 };
 
@@ -151,6 +153,7 @@ export class Site {
   readonly #sheetReady = new Map<string, Part>();
   readonly #sheetComing = new Map<string, Promise<Part>>();
   readonly #entering: () => void;
+  readonly #may: (page: PageKey | null) => boolean;
   /** いま、画面に出ている所。住所が先に替わり、束を待っているあいだは、前の所のまま。 */
   #shown: Here | null = null;
   /** 自分で戻し始めて、まだ着いていない。 */
@@ -173,12 +176,13 @@ export class Site {
   /** 入れ物（下から1・2）を開いた物。閉じたら、焦点を戻す。 */
   readonly #openers: (HTMLElement | null)[] = [];
 
-  constructor({ screens, sheets = {}, Frame, Inside = ({ children }) => children, Waiting, Failed, fresh, entering = () => {}, history = createBrowserHistory() }: SiteOptions) {
+  constructor({ screens, sheets = {}, Frame, Inside = ({ children }) => children, Waiting, Failed, fresh, entering = () => {}, may = () => true, history = createBrowserHistory() }: SiteOptions) {
     this.fresh = fresh;
     this.Inside = Inside;
     this.#screens = screens;
     this.#sheets = sheets;
     this.#entering = entering;
+    this.#may = may;
     const root = createRootRoute({
       beforeLoad: ({ location }): { here: Here } => ({ here: hereOf(location) }),
       component: Frame,
@@ -194,7 +198,7 @@ export class Site {
         path: routerPath(PAGES[page].path),
         loader: () => {
           entering();
-          return this.part(`page.${page}`, () => this.#load(page));
+          return may(page) ? this.part(`page.${page}`, () => this.#load(page)) : undefined;
         },
         component: () => {
           const Screen = this.#ready.get(page);
@@ -270,6 +274,9 @@ export class Site {
     }
   };
 
+  /** 中に入れるようになった：いまの住所の画面に、入り直す（束を読む。もう届いている画面は、作り直されない）。 */
+  readonly admit = () => void this.router.invalidate({ forcePending: true });
+
   async #loadSheet(name: string): Promise<Part> {
     const load = this.#sheets[name];
     if (!load) throw new Error(`入れ物の中身が、ありません（${name}）`);
@@ -302,8 +309,8 @@ export class Site {
   /** 移りそうな所の束を、先に読んでおく。届かなくても、押すまでは、何もしない。 */
   readonly preload = (to: string) => {
     const { page, sheets } = readAddress(to);
-    if (page) this.#load(page).catch(() => {});
-    for (const { name } of sheets) if (!this.#sheetReady.has(name)) this.#loadSheet(name).catch(() => {});
+    if (page && this.#may(page)) this.#load(page).catch(() => {});
+    if (this.#may(null)) for (const { name } of sheets) if (!this.#sheetReady.has(name)) this.#loadSheet(name).catch(() => {});
   };
 
   /** 出ている画面が、いまの住所の画面か（移っている途中ではないか）。 */

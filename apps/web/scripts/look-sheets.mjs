@@ -22,6 +22,11 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
   };
   /** 開いて、入れ物に焦点が来るまで待つ。 */
   const opened = (page, name) => until(() => box(page, name).evaluate((el) => el.contains(document.activeElement)).catch(() => false), true);
+  /**
+   * 読み込み直したあとの、送った位置。Firefox は、位置を戻したあとに書体が届くと、読んでいる字が動かないように、1px だけ送ることがある
+   * （字が、行の中で 1px 動くため。面の位置は、替わらない）。その 1px だけは、同じとみる。
+   */
+  const about = async (page, top) => { const at = await y(page); return engine() === 'firefox' && Math.abs(at - top) === 1 ? top : at; };
   const nowhere = (page) => page.evaluate(() => document.activeElement === document.body || document.activeElement === null);
   const close = (page, name) => box(page, name).getByRole('button', { name: '閉じる', exact: true });
   const people = (page) => page.locator('[data-people]').waitFor();
@@ -65,11 +70,11 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
           await page.reload();
           await is(page, `${at}：読み込み直しても、開いたまま`, shown([path], [title]));
           await opened(page, title);
-          same(`${at}：読み込み直しても、後ろは、見ていた所`, await until(() => y(page), top), top);
+          same(`${at}：読み込み直しても、後ろは、見ていた所`, await until(() => about(page, top), top), top);
           await close(page, title).click();
           await is(page, `${at}：読み込み直したあとの ✕ も、1つ前へ`, shut());
           await gone(page);
-          same(`${at}：読み込み直したあとに閉じても、押した所に焦点が戻る`, [await focusedName(page), await y(page)], [name, top]);
+          same(`${at}：読み込み直したあとに閉じても、押した所に焦点が戻る`, [await focusedName(page), await about(page, top)], [name, top]);
           same(`${at}：足した履歴は、増えも減りもしない`, await steps(page), before + 1);
           quiet(page, at);
 

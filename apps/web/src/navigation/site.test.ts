@@ -1,7 +1,7 @@
 import { addressOf, changeSheets, PAGE_KEYS, type PageKey, PAGES, readAddress, SHEETS, type SheetTo } from '@eliterundb/domain';
 import { createBrowserHistory, createMemoryHistory, type RouterHistory } from '@tanstack/react-router';
 import type { MouseEvent } from 'react';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import * as layers from '../ui/layers.tsx';
 import { bundleNames, Fresh } from './fresh.ts';
 import { leaving } from './leaving.ts';
@@ -872,6 +872,38 @@ test('束が届かないとき：1つの束で1度だけ読み込み直し、そ
   } finally {
     vi.useRealTimers();
   }
+});
+
+test('入室の前は、中の画面の束を、開いても・触れても、読まない。入れるようになったら、いまの住所の分だけを読む', async () => {
+  SHEETS['try'] = { title: '試し', side: 'right' };
+  onTestFinished(() => { delete SHEETS['try']; });
+  let inside = false;
+  const got: string[] = [];
+  const entering = vi.fn();
+  const nothing = () => null;
+  const screens = Object.fromEntries(PAGE_KEYS.map((page) => [page, async () => (got.push(page), nothing)])) as unknown as Screens;
+  const fresh = new Fresh({ mine: '', fetch: async () => new Response(''), memory: null, reload: () => {}, now: () => 0 });
+  const site = new Site({ screens, sheets: { try: async () => (got.push('+try'), nothing) }, Frame: nothing, Waiting: nothing, Failed: nothing, fresh, entering, may: (page) => inside || page === 'terms', history: createMemoryHistory({ initialEntries: ['/bag'] }) });
+  await site.router.load();
+  for (const to of ['/hunt', '/wishes?sheet=try']) site.preload(to);
+  expect(got).toEqual([]);
+  site.preload('/terms');
+  site.go('/terms');
+  await site.router.load();
+  expect(got).toEqual(['terms']);
+  entering.mockClear();
+  site.admit();
+  await vi.waitFor(() => expect(entering, '端末の側は、始める').toHaveBeenCalled());
+  await vi.waitFor(() => expect(site.router.state.status).toBe('idle'));
+  expect(got).toEqual(['terms']);
+
+  site.go('/characters');
+  await site.router.load();
+  inside = true;
+  site.admit();
+  await vi.waitFor(() => expect(got).toEqual(['terms', 'characters']));
+  site.preload('/wishes?sheet=try');
+  await vi.waitFor(() => expect(got).toEqual(['terms', 'characters', 'wishes', '+try']));
 });
 
 describe('ルーターの木', () => {

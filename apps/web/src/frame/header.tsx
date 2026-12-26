@@ -36,12 +36,25 @@ type HeaderProps = {
   /** 総合メニューの中にしか無い、まだ開いていない入口があるか。 */
   menuFirst: boolean;
   menuButton: RefObject<HTMLButtonElement | null>;
+  /** 入室していない人に見せるか：サイトの名前（入口へ戻る）だけにする。 */
+  outside: boolean;
 };
 
 /** サイトのヘッダー（UI-DEC-0075@r2・0076）。 */
-export function Header({ head, out, trail, onMenu, menuOpen, menuFirst, menuButton }: HeaderProps) {
+export function Header({ head, out, trail, onMenu, menuOpen, menuFirst, menuButton, outside }: HeaderProps) {
   const { fresh } = useFirsts();
   const news = useNews();
+  if (outside) {
+    return (
+      <header ref={head} className={cx('on-ink', styles.head, out && styles.out)}>
+        <div className={styles.bar}>
+          <Link to={addressOf('enter')} className={cx(styles.name, styles.alone)} aria-label="EliteRunDB の入口">
+            ELITERUNDB
+          </Link>
+        </div>
+      </header>
+    );
+  }
   const named = (page: PageKey, label: string) => `${label}${fresh.has(page) ? WORDS.unopened : ''}`;
   return (
     <header ref={head} className={cx('on-ink', styles.head, out && styles.out)}>

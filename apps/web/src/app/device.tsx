@@ -8,6 +8,7 @@ import { GameProvider } from '../game/context.tsx';
 import type { Site } from '../navigation/site.tsx';
 import type { Device } from '../sync/assemble.ts';
 import { useFirstArrival } from './context.tsx';
+import { freeToRead } from './entrance.ts';
 import type { Firsts } from './firsts.ts';
 import type { SiteStatus } from './status.ts';
 
@@ -76,9 +77,15 @@ function useDoor() {
 /** 端末の側。届くまでは、待つ（使った画面のかわりに、枠が、待っている印を出す）。 */
 export const useDevice = (): Device => use(useDoor().open());
 
-/** 画面の1つずつを包む：ゲームの物の部品に、いまの表と、絵の引き方を渡す。page：画面なら、その名前（重ねた入れ物の中身では、無い）。 */
+/**
+ * 画面の1つずつを包む：ゲームの物の部品に、いまの表と、絵の引き方を渡す。page：画面なら、その名前（重ねた入れ物の中身では、無い）。
+ * 入室の前でも読める画面は、端末の側を待たない（読みに行かない）。
+ */
 export function Inside({ page, children }: { page?: PageKey; children: ReactNode }) {
   useFirstArrival(page);
+  return freeToRead(page ?? null) ? children : <WithDevice>{children}</WithDevice>;
+}
+function WithDevice({ children }: { children: ReactNode }) {
   const { catalog, pictures } = useDevice();
   const shown = useSyncExternalStore(catalog.subscribe, catalog.shown);
   const { src } = useSyncExternalStore(pictures.subscribe, pictures.shown);

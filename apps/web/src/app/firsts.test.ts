@@ -3,7 +3,7 @@ import { type FirstTable, Firsts, loggedIn } from './firsts.ts';
 import type { PageFeatures, Session, Status } from './status.ts';
 
 const OUT: Session = { state: 'out' };
-const IN: Session = { state: 'in', id: 'a1', admitted: true, suspended: false, withdrawing: false, name: null, admin: false };
+const IN: Session = { state: 'in', id: 'a1', admitted: true, suspended: false, withdrawing: null, name: null, named: true, admin: false };
 const TABLE: FirstTable = {
   login: { mark: 'open.login', usable: ({ features }) => !features.includes('login') },
   characters: { mark: 'open.characters', says: 'キャラの文' },

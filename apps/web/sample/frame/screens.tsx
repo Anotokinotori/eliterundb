@@ -1,3 +1,4 @@
+import type { EntranceMode } from '@eliterundb/api-contract';
 import { addressOf } from '@eliterundb/domain';
 import { useState } from 'react';
 import { useDevice } from '../../src/app/device.tsx';
@@ -12,7 +13,7 @@ import { TextField } from '../../src/ui/field.tsx';
 
 /** 確かめが、ページを開く前に置く、仕掛け。 */
 declare global {
-  var look: { slow?: number; broken?: boolean; ai?: 'on' | 'off'; firsts?: boolean; app?: boolean; whole?: boolean; news?: boolean; admin?: boolean } | undefined;
+  var look: { slow?: number; broken?: boolean; ai?: 'on' | 'off'; firsts?: boolean; app?: boolean; whole?: boolean; news?: boolean; admin?: boolean; about?: boolean; mode?: EntranceMode } | undefined;
   /** 確かめが、端末の保存に書く口。 */
   var records: Records | undefined;
 }

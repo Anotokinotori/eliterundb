@@ -4,7 +4,7 @@ import { News } from './news.ts';
 import type { Session, Status } from './status.ts';
 
 const MINUTE = 60_000;
-const IN = (id = 'a1', more: object = {}): Session => ({ state: 'in', id, admitted: true, suspended: false, withdrawing: false, name: null, admin: false, ...more });
+const IN = (id = 'a1', more: object = {}): Session => ({ state: 'in', id, admitted: true, suspended: false, withdrawing: null, name: null, named: true, admin: false, ...more });
 const ENTRY = { to: '/hunt/calendar', label: '申請の状況' };
 
 function setUp({ entry = ENTRY as typeof ENTRY | null, session = IN(), kept = {} as Record<string, string>, told = [100] as number[] | null, get = null as (() => string | null) | null } = {}) {

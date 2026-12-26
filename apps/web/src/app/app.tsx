@@ -1,5 +1,6 @@
 // 画面の入口の組み立て（DK-0140）。順：住所を整える → 移る仕組み・サイトの今・端末の側を作る → 描く。
-import { readAddress } from '@eliterundb/domain';
+import { ENTRANCE, type EntranceMode } from '@eliterundb/api-contract';
+import { addressOf, readAddress } from '@eliterundb/domain';
 import type { ReactNode } from 'react';
 import { createApiClient } from '../api/client.ts';
 import { Failed, LastResort, Waiting } from '../frame/says.tsx';
@@ -13,6 +14,7 @@ import { notify } from '../ui/notice-list.ts';
 import { UiProvider } from '../ui/provider.tsx';
 import { AppContext, type AppParts } from './context.tsx';
 import { DeviceDoor, DeviceProvider, Inside } from './device.tsx';
+import { carryKey, Entrance, ENTRY, freeToRead, takeKey } from './entrance.ts';
 import { type FirstTable, Firsts } from './firsts.ts';
 import { gate, tellStopped } from './gate.ts';
 import { arriveFromLogin, LOGIN_TROUBLE, signIn } from './login.ts';
@@ -22,6 +24,8 @@ import { type PageFeatures, SiteStatus } from './status.ts';
 
 /** 画面のほうが決める表。 */
 export type Tables = {
+  /** 関所の形。書かなければ、サーバーと同じ、今の形（見本だけが、替える）。 */
+  mode?: EntranceMode;
   /** 重ねて開く入れ物の中身。 */
   sheets: SheetParts;
   /** 初回発見の印。 */
@@ -33,9 +37,11 @@ export type Tables = {
 };
 
 /** 1回だけ呼ぶ（main.tsx）。返すもの：描く物。 */
-export function openApp(screens: Screens, { sheets, firsts: table, features, news: entry }: Tables): ReactNode {
+export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: table, features, news: entry }: Tables): ReactNode {
   const memory = tabMemory();
-  const arrived = arriveFromLogin(`${location.pathname}${location.search}${location.hash}`, memory);
+  // 入口の鍵を、いちばん先に、住所から消す（DK-0171）。
+  const { key, tried, href: opened } = takeKey(`${location.pathname}${location.search}${location.hash}`, memory);
+  const arrived = arriveFromLogin(opened, memory);
   const { href } = readAddress(arrived.href);
   // 規格外：移る仕組みを作る前に、開いた住所を整える
   if (href !== `${location.pathname}${location.search}${location.hash}`) history.replaceState(arrived.at ? resumed(arrived.at) : history.state, '', href);
@@ -50,7 +56,19 @@ export function openApp(screens: Screens, { sheets, firsts: table, features, new
   });
   /** 断られたら、サイトの今を聞き直す窓口（ログインを始める・本人への知らせを聞く）。 */
   const heard = createApiClient({ fetch: status.listening((input, init) => fetch(input, init)) });
-  const site: Site = new Site({ screens, sheets, Frame, Inside, Waiting, Failed, fresh: pageFresh(), entering: () => door.begin() });
+  const entrance = new Entrance({ mode, status, client: heard, memory: deviceMemory, result: arrived.result });
+  const site: Site = new Site({
+    screens,
+    sheets: { ...sheets, [ENTRY]: screens.enter },
+    Frame,
+    Inside,
+    Waiting,
+    Failed,
+    fresh: pageFresh(),
+    entering: () => entrance.ready() && door.begin(),
+    // 入室の前は、中の画面の束を、読みに行かない。入口の束は、枠が読む。
+    may: (page) => page !== ENTRY && (entrance.ready() || freeToRead(page)),
+  });
   const firsts = new Firsts(table, status, features);
   const news = new News({ entry, status, client: heard, memory: deviceMemory, now: () => Date.now() });
   const door = new DeviceDoor(status, site.part, firsts);
@@ -60,22 +78,46 @@ export function openApp(screens: Screens, { sheets, firsts: table, features, new
     firsts,
     features,
     news,
-    signIn: async (wanted) => {
+    entrance,
+    client: heard,
+    signIn: async (wanted, applying) => {
       /** 書きかけを尋ねる窓と、案内を、重ねない。 */
       const asking = () => {
         const from = gate.shown() ? gate.from() : pressed();
         gate.drop();
         return from;
       };
-      const leave = (url: string) => site.away(() => location.assign(url), asking); // 規格外：Discord へ出かける
+      const go = (url: string) => {
+        if (applying !== undefined) carryKey(memory, applying);
+        location.assign(url); // 規格外：Discord へ出かける
+      };
+      const leave = (url: string) => site.away(() => go(url), asking);
       // 答えを待つあいだに、ほかの行き先を押して、書きかけを消してよいかを尋ねているなら、そちらが、いましたいこと。
       const still = () => wanted() && leaving.shown() === null;
-      const began = await signIn({ client: heard, memory, here: `${location.pathname}${location.search}`, at: site.key(), leave, wanted: still });
-      if (began === 'stopped') tellStopped('ログイン');
+      const began = await signIn({ client: heard, memory, here: `${location.pathname}${location.search}`, at: site.key(), leave, wanted: still, ...(applying !== undefined && { key: applying }) });
+      if (began === 'wrong-key') entrance.refuse();
+      else if (began === 'stopped') tellStopped('ログイン');
       else if (began === 'busy' || began === 'failed') notify({ tone: 'fail', key: 'login', text: LOGIN_TROUBLE[began] });
       return began === 'leaving';
     },
   };
+
+  let ready = entrance.ready();
+  entrance.subscribe(() => {
+    if (ready === entrance.ready()) return;
+    ready = !ready;
+    if (ready) site.admit();
+  });
+  if (key !== null && tried) entrance.retake(key, arrived.result === 'key-needed');
+  else if (key !== null) void entrance.check(key, true);
+  // 開いたままの入口に、リンクを貼った。
+  window.addEventListener('hashchange', () => {
+    const linked = takeKey(`${location.pathname}${location.search}${location.hash}`, null);
+    if (linked.key === null) return;
+    site.go(addressOf('enter'), { replace: true });
+    if (status.shown().session.state !== 'in') void entrance.check(linked.key, true);
+  });
+  window.addEventListener('pageshow', ({ persisted }) => persisted && carryKey(memory, null));
 
   void status.askHealth();
   void status.askSession().then(() => {
@@ -83,7 +125,9 @@ export function openApp(screens: Screens, { sheets, firsts: table, features, new
     const inside = status.shown().session.state === 'in';
     if (arrived.result === null) return;
     if (inside) status.tellOthers();
-    if (inside && arrived.result === 'signed-in') notify({ text: 'ログインしました' });
+    if (inside && arrived.result === 'signed-in') {
+      if (entrance.shown().door === 'inside') notify({ text: 'ログインしました' }); // 入口では、段が替わる
+    } else if (!inside && arrived.result === 'key-needed' && mode !== 'open') entrance.needKey();
     else if (!inside && arrived.result !== 'signed-in') notify({ tone: 'fail', key: 'login', text: LOGIN_TROUBLE[arrived.result] });
   });
   for (const wake of [status.wake, news.look]) {

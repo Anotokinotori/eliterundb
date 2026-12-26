@@ -10,7 +10,8 @@ const LINKS: readonly { page: PageKey; label: string }[] = [
   { page: 'app', label: 'コード署名の方針' }, // SEC-DEC-0011
 ];
 
-export function Foot() {
+/** outside：入室していない人に見せるか（中の画面へのリンクを、出さない）。 */
+export function Foot({ outside = false }: { outside?: boolean }) {
   return (
     <footer className={styles.foot}>
       <p>
@@ -18,7 +19,7 @@ export function Foot() {
         {RIGHTS}
       </p>
       <nav aria-label="このサイトについて" className={styles.about}>
-        {LINKS.map(({ page, label }) => (
+        {LINKS.filter(({ page }) => !outside || PAGES[page].open).map(({ page, label }) => (
           <Link key={page} to={addressOf(page as 'terms')}>
             {label}
           </Link>

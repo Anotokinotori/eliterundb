@@ -1,6 +1,8 @@
 // サイトの今を、枠と画面から読む口（DK-0140）。
 import type { PageKey } from '@eliterundb/domain';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { ApiClient } from '../api/client.ts';
+import type { Entrance } from './entrance.ts';
 import type { Firsts } from './firsts.ts';
 import { tellLogin } from './gate.ts';
 import type { News } from './news.ts';
@@ -8,8 +10,11 @@ import type { PageFeatures, SiteStatus, Status } from './status.ts';
 
 export type AppParts = {
   status: SiteStatus;
-  /** ログインを始める。wanted：答えを待つあいだに、やめていないか。返すもの：Discord へ移り始めたか。 */
-  signIn: (wanted: () => boolean) => Promise<boolean>;
+  /** ログインを始める。wanted：答えを待つあいだに、やめていないか。key：入口の鍵（申請するとき）。返すもの：Discord へ移り始めたか。 */
+  signIn: (wanted: () => boolean, key?: string) => Promise<boolean>;
+  entrance: Entrance;
+  /** 断られたら、サイトの今を聞き直す窓口。 */
+  client: ApiClient;
   /** その画面が、もう作られているか。 */
   made: (page: PageKey) => boolean;
   firsts: Firsts;
@@ -28,11 +33,19 @@ export function useStatus(): Status {
   const { status } = useParts();
   return useSyncExternalStore(status.subscribe, status.shown);
 }
-/** ログインのことで、枠と画面が、することの口。signOut が返すもの：できたか。changed：名前を変えた・退会を予約したなど、ログインの答えが替わることのあとに、画面が呼ぶ。 */
+/** ログインのことで、枠と画面が、することの口。signOut が返すもの：できたか。named：名前を決めた・変えたあとに、サーバーが返した名前を渡す。changed：退会を予約したなど、ログインの答えが替わることのあとに、呼ぶ。 */
 export function useSession() {
   const { status } = useParts();
-  return { session: useStatus().session, askSession: () => status.askSession(), signOut: () => status.signOut(), changed: status.changed };
+  return { session: useStatus().session, askSession: () => status.askSession(), signOut: () => status.signOut(), changed: status.changed, named: status.named };
 }
+/** 入口の今（枠と、入口の画面が使う。DK-0170）。 */
+export function useEntrance() {
+  const { entrance } = useParts();
+  return { ...useSyncExternalStore(entrance.subscribe, entrance.shown), entrance };
+}
+/** 端末の側の束を待たずに、API を呼ぶ窓口（入口の画面が使う）。 */
+export const useClient = () => useParts().client;
+
 /** まるごと、1つの機能のものである画面の表（枠が使う）。 */
 export const usePageFeatures = () => useParts().features;
 
@@ -108,11 +121,11 @@ export function useSignIn(place: unknown) {
   }, [leaving]);
   return {
     leaving,
-    start: async () => {
+    start: async (key?: string) => {
       const mine = (turn.current += 1);
       const wanted = () => turn.current === mine;
       setLeaving(true);
-      if (!(await parts.signIn(wanted)) && wanted()) setLeaving(false);
+      if (!(await parts.signIn(wanted, key)) && wanted()) setLeaving(false);
     },
   };
 }

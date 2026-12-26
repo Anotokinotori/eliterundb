@@ -72,6 +72,18 @@ describe('ログインを始める', () => {
     expect(map.get('erd:return')).toBe(RECORD);
   });
 
+  test('入口の鍵を渡して、もう合わなければ、出かけない', async () => {
+    for (const [keyed, key, want] of [[true, 'k', 'leaving'], [false, 'k', 'wrong-key'], [false, undefined, 'leaving']] as const) {
+      const { map, memory } = memoryOf();
+      const sent: unknown[] = [];
+      const client = createApiClient({ baseUrl: 'https://site.test', fetch: async (_, init) => (sent.push(JSON.parse(init?.body as string)), say(200, { url: 'https://discord.com/x', keyed })()) });
+      const left: string[] = [];
+      expect(await signIn({ client, memory, here: '/enter', leave: (url) => (left.push(url), true), wanted: () => true, ...(key !== undefined && { key }) })).toBe(want);
+      expect([sent, left.length, map.size], '鍵は、この覚えに書かない').toEqual([[key === undefined ? {} : { key }], want === 'leaving' ? 1 : 0, want === 'leaving' ? 1 : 0]);
+      expect([...map.values()].join()).toBe(want === 'leaving' ? '/enter' : '');
+    }
+  });
+
   test('履歴の1件の鍵も、覚える', async () => {
     const { map, memory } = memoryOf();
     const client = createApiClient({ baseUrl: 'https://site.test', fetch: async () => say(200, { url: 'https://discord.com/x', keyed: false })() });

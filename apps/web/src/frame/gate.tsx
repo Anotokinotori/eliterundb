@@ -1,7 +1,7 @@
 // 使おうとした、その場の案内（UI-DEC-0034・MOD-DEC-0014。DK-0165）。何を言うかは app/gate.ts。
 import { addressOf } from '@eliterundb/domain';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { useMade, useSession, useSignIn, useStatus } from '../app/context.tsx';
+import { useEntrance, useMade, useSession, useSignIn, useStatus } from '../app/context.tsx';
 import { gate } from '../app/gate.ts';
 import { leaving as question, restSoon } from '../navigation/leaving.ts';
 import { Link } from '../navigation/link.tsx';
@@ -16,15 +16,16 @@ export function GateWindow() {
   const now = useSyncExternalStore(gate.subscribe, gate.shown);
   const { session, askSession } = useSession();
   const { features } = useStatus();
+  const inside = useEntrance().door === 'inside';
   const { start, leaving } = useSignIn(now);
   const made = useMade();
   const touchOnly = useTouchOnly();
   const [asking, setAsking] = useState(false);
   // 案内を出しているあいだに、ログインが済んだ（ほかのタブで）。
-  const inside = session.state === 'in';
+  const loggedIn = session.state === 'in';
   useEffect(() => {
-    if (inside && gate.shown()?.why === 'login') gate.drop();
-  }, [inside]);
+    if (loggedIn && gate.shown()?.why === 'login') gate.drop();
+  }, [loggedIn]);
 
   /** 案内から、画面を移った。 */
   const went = useRef(false);
@@ -38,7 +39,7 @@ export function GateWindow() {
   const words = (): Words => {
     if (now === null) return { title: '', body: null };
     const { why, what } = now;
-    if (why === 'stopped') return { title: `${what}はメンテナンス中です`, body: 'ほかの機能は、ふだんどおり使えます。' };
+    if (why === 'stopped') return { title: `${what}はメンテナンス中です`, body: inside ? 'ほかの機能は、ふだんどおり使えます。' : '時間をおいて、もう一度、押してください。' };
     if (why === 'login') {
       const title = `${what}には、ログインが要ります`;
       if (features.includes('login')) return { title, body: 'ログインは、いまメンテナンス中です。', foot: shut };

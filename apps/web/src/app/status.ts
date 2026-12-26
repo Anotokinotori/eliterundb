@@ -13,17 +13,21 @@ import type { Displaced } from '../store/db.ts';
 import type { DeviceMemory } from './memory.ts';
 
 export type Session =
-  /** 聞いている途中・届かなかった（前の答えが無いときだけ）。 */
+  /** 聞いている途中（長くて5秒）・届かなかった（前の答えが無いときだけ）。 */
   | { readonly state: 'asking' | 'unknown' }
-  | { readonly state: 'out' }
+  /** left：このタブで、本人がログアウトした。 */
+  | { readonly state: 'out'; readonly left?: true }
   | {
       readonly state: 'in';
       readonly id: string;
       readonly admitted: boolean;
       readonly suspended: boolean;
-      readonly withdrawing: boolean;
+      /** 退会の予約があれば、消す時刻。 */
+      readonly withdrawing: { readonly dueAt: number } | null;
       /** 走者の名前。決めていないか、変えたあとの名前を、まだ聞けていなければ、null。 */
       readonly name: RunnerName | null;
+      /** 名前を決めてあるか。 */
+      readonly named: boolean;
       /** 管理者か。見せ方にだけ使う（通すかは、サーバーが決める。DK-0161）。 */
       readonly admin: boolean;
     };
@@ -76,6 +80,8 @@ export type StatusOptions = {
 
 /** はじめの答えを、待つ限り（ミリ秒）。つながりにくい所で、待っている印だけの画面を、続けない。過ぎても、答えは使う。 */
 const WAIT = 10_000;
+/** ログインの答えを、待つ限り。前に入れた人は、これを過ぎたら、中を使える（DK-0170）。過ぎても、答えは使う。 */
+const SESSION_WAIT = 5_000;
 /** 画面に戻っても、これより短い間では、聞き直さない。 */
 const REST = 60_000;
 /** 見えているあいだ、聞き直す間：ふだんと、止めている・混んでいる・分からないあいだ。 */
@@ -220,16 +226,22 @@ export class SiteStatus {
   askSession(): Promise<void> {
     const turn = this.#turn;
     this.#asking.session ??= (async () => {
+      const limit = setTimeout(() => {
+        if (this.#now.session.state === 'asking') this.#set({ session: { state: 'unknown' } });
+      }, SESSION_WAIT);
       const reply = await ask(() => this.#options.client.api.session.$get());
+      clearTimeout(limit);
       if (turn !== this.#turn) return;
       this.#asking.session = null;
       const { session } = this.#now;
       if (reply.type === 'ok') {
         const { id, admitted, suspended, withdrawing } = reply.body;
-        const { name = null, admin = false } = reply.body as Partial<typeof reply.body>; // 前の版のサーバーの答えには、無い
+        const { name, admin = false } = reply.body as Partial<typeof reply.body>; // 前の版のサーバーの答えには、無い
         this.#changed = false;
-        this.#set({ session: { state: 'in', id, admitted, suspended, withdrawing: withdrawing !== null, name, admin } });
-      } else if (reply.type === 'refused' && reply.code === 'signed-out') this.#set({ session: { state: 'out' } });
+        this.#set({ session: { state: 'in', id, admitted, suspended, withdrawing: withdrawing && { dueAt: withdrawing.dueAt }, name: name ?? null, named: name !== null, admin } });
+      } else if (reply.type === 'refused' && reply.code === 'signed-out') {
+        if (session.state !== 'out') this.#set({ session: { state: 'out' } });
+      }
       // 届かなかったときは、前の答えのまま（つながっていないだけで、ログアウトしたことにしない）。変えたと分かっている名前だけは、出さない。
       else if (session.state === 'asking') this.#set({ session: { state: 'unknown' } });
       else if (session.state === 'in' && this.#changed) this.#set({ session: { ...session, name: null } });
@@ -249,6 +261,17 @@ export class SiteStatus {
     return this.#afresh();
   };
 
+  /** 自分の名前を、決めたか、変えた（サーバーが返した名前）。聞き直さずに、すぐ映し、ほかのタブにも伝える。 */
+  readonly named = (name: RunnerName) => {
+    const { session } = this.#now;
+    if (session.state !== 'in') return;
+    this.#turn++; // 決める前に聞き始めた答えを、上に書かない
+    this.#asking.session = null;
+    this.#changed = false;
+    this.#set({ session: { ...session, name, named: true } });
+    this.tellOthers();
+  };
+
   /** ログアウトする。返すもの：できたか。 */
   async signOut(): Promise<boolean> {
     const reply = await ask(() => this.#options.client.api.session['sign-out'].$post());
@@ -256,7 +279,7 @@ export class SiteStatus {
     if (out) {
       this.#turn++;
       this.#asking.session = null;
-      this.#set({ session: { state: 'out' } });
+      this.#set({ session: { state: 'out', left: true } });
       this.#options.bell?.postMessage('changed');
     }
     return out;

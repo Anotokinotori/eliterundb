@@ -1,0 +1,90 @@
+/* 走者の名前の欄と、ランキングの1行での見え方（UI-DEC-0050）。 */
+@layer components {
+  .fields {
+    display: grid;
+    gap: 16px;
+    align-items: start;
+  }
+  .ja input,
+  .romaji input {
+    height: 64px; /* 規格外：この画面の主役の欄 */
+  }
+  /* 例は、入れた字と見分けられるように、薄く。 */
+  .ja input::placeholder,
+  .romaji input::placeholder {
+    color: var(--color-edge);
+  }
+  .ja input {
+    font-size: var(--text-title);
+    font-weight: var(--font-weight-black);
+  }
+  /* ランキングと同じ書体と、大文字で見せる（入る字は、打ったまま）。 */
+  .romaji input {
+    padding-top: 10px;
+    font-family: var(--font-figure);
+    font-size: var(--text-fig-l);
+    letter-spacing: var(--tracking-wide);
+    text-transform: uppercase;
+  }
+
+  .preview {
+    display: grid;
+    grid-template-columns: auto 72px auto minmax(0, 1fr);
+    column-gap: 8px;
+    margin-top: 22px;
+    border-block: 1px solid var(--color-ink);
+    border-bottom-color: var(--color-rule);
+  }
+  .line {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+  }
+  .heads {
+    padding-block: 8px 6px;
+    color: var(--color-mute);
+    font-family: var(--font-data);
+    font-size: var(--text-note);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+  }
+  .row {
+    min-height: 64px; /* 規格外：ランキングの1行の高さ */
+    border-top: 1px solid var(--color-rule);
+  }
+  .line > :first-child {
+    text-align: center;
+  }
+  .team {
+    width: 100%;
+    min-height: 24px;
+  }
+  .figure,
+  .who {
+    font-size: var(--text-fig-s);
+  }
+  .who {
+    overflow: clip;
+    line-height: var(--leading-tight);
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .none {
+    color: var(--color-edge);
+  }
+  @media (width >= 45rem) {
+    .fields {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    }
+    .preview {
+      grid-template-columns: auto 150px auto minmax(0, 1fr);
+      column-gap: 14px;
+    }
+    .figure,
+    .who {
+      font-size: var(--text-fig-m);
+    }
+  }
+}

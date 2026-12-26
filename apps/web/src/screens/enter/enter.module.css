@@ -1,0 +1,132 @@
+/* サイトの入口。枠の無い手続きの画面：まん中の札1枚と、上に進み具合だけ（UI-DEC-0042・0043）。色を使わない。強いのは、入れる欄とボタン。 */
+@layer components {
+  .root {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+    align-items: center;
+    padding: 32px 0 56px;
+  }
+  .brand {
+    margin-bottom: 24px;
+    font-family: var(--font-figure);
+    font-size: var(--text-head);
+    letter-spacing: 0.06em; /* 規格外：サイト名だけの字の間 */
+    line-height: var(--leading-solid);
+  }
+  .steps {
+    max-width: 560px; /* 規格外：3つの段の、この画面だけの幅 */
+    margin-bottom: 28px;
+  }
+  .card {
+    width: min(440px, 100%); /* 規格外：この画面だけの札の幅 */
+    padding: 28px 20px 24px;
+    border: 1px solid var(--color-rule);
+    border-radius: var(--radius-plate);
+    background-color: var(--color-sheet);
+  }
+  .wide {
+    width: min(560px, 100%); /* 規格外：名前の欄を2つ並べる札の幅 */
+  }
+  @media (width >= 45rem) {
+    .root {
+      padding: 56px 0 72px;
+    }
+    .brand {
+      margin-bottom: 36px;
+    }
+    .card {
+      padding: 34px 32px 30px;
+    }
+  }
+
+  .title {
+    margin-bottom: 20px;
+    font-size: var(--text-title);
+    font-weight: var(--font-weight-black);
+    line-height: var(--text-title--line-height);
+  }
+  /* 札が替わったときに、焦点を受ける。 */
+  .title:focus-visible {
+    outline: none;
+  }
+  .text {
+    margin-bottom: 20px;
+    word-break: auto-phrase;
+  }
+  .text + .note {
+    margin-top: -8px;
+  }
+  .note,
+  .terms {
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+    line-height: var(--leading-text);
+    word-break: auto-phrase;
+  }
+  .terms {
+    margin-top: 20px;
+  }
+  .terms a {
+    color: var(--color-ink);
+    font-weight: var(--font-weight-bold);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  /* 読み違えない字で、30字ほどを1行に。 */
+  .token input {
+    min-height: var(--spacing-control-l);
+    font-family: var(--font-data);
+    font-weight: var(--font-weight-data);
+  }
+  .go,
+  .later {
+    width: 100%;
+    margin-top: 22px;
+  }
+  .text + .go {
+    margin-top: 0;
+  }
+  .later {
+    margin-top: 8px;
+  }
+  .discord {
+    position: relative;
+    width: 100%;
+    min-height: var(--spacing-control-l);
+    padding-inline: 44px;
+  }
+  .discord > svg {
+    position: absolute;
+    left: 18px;
+  }
+  .rest {
+    margin-top: 20px;
+  }
+  .trouble {
+    margin-top: 20px;
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+  }
+
+  .other {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    margin-top: 22px;
+    padding-top: 12px;
+    border-top: 1px solid var(--color-rule);
+  }
+  .other > .note:first-child {
+    margin-top: 6px;
+  }
+  .link {
+    min-height: var(--spacing-control);
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    text-align: start;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+}

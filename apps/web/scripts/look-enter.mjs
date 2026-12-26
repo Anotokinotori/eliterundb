@@ -1,0 +1,477 @@
+// 入口・名前決め・入室していない人に入口だけを見せる関所（DK-0170・DK-0171）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
+// ほかの確かめは、関所の無い形（look.mode の既定が `open`）で動く。ここだけが、形を替える。
+
+export function enterChecks({ FRAME, open, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet: noTrouble, overflow, healthy, record, json, NOBODY }) {
+  const KEY = 'sample-token-0000000000001'; // 作り物
+  /** 見本の応答のヘッダーは、どの環境でも同じ行だけなので、環境ごとに決める、ゲームの画像の置き場所を、読めない。名前決めの見え方が、頭文字で出る。 */
+  const quiet = (page, what) => noTrouble({ troubles: page.troubles.filter((text) => !text.includes('localhost:8281')) }, what);
+  const WHO = (more = {}) => json(200, { id: 'a1', admitted: true, suspended: false, withdrawing: null, name: { ja: '走者', romaji: 'Runner' }, admin: false, ...more });
+  const NEW = WHO({ name: null });
+  const WAITING = WHO({ admitted: false, name: null });
+  const card = (page) => page.locator('[data-stage]');
+  const title = (page) => page.evaluate(() => [...document.querySelectorAll('[data-stage] h1')].find((el) => el.checkVisibility())?.textContent ?? null).catch(() => null);
+  const titled = (page, want) => until(() => title(page), want);
+  const path = (page) => page.evaluate(() => location.pathname + location.search + location.hash);
+  const button = (page, name) => page.getByRole('button', { name, exact: true });
+  const field = (page, name) => page.getByRole('textbox', { name, exact: true });
+  const cover = (page) => page.locator('[data-cover]');
+  const token = (page) => field(page, 'アクセストークン');
+  const inside = (page) => page.evaluate(() => localStorage.getItem('erd:inside'));
+  /** 関所のある形で、開く。got：読みに行った束の名前。said：コンソールに出た字。 */
+  async function enter(browser, href, { session = NOBODY, mode = 'approval', look, api, before, ...options } = {}) {
+    const got = [];
+    const said = [];
+    const page = await open(browser, href, {
+      ...options,
+      look: { mode, ...look },
+      api: { session, 'login/key': json(200, { opens: true }), 'login/discord': json(200, { url: 'https://discord.com/oauth2/authorize?x=1', keyed: true }), ...api },
+      before: async (p, context) => {
+        p.on('request', (r) => { const name = /\/assets\/([a-z-]+?)-[\w-]{8}\.js/.exec(r.url())?.[1]; if (name) got.push(name); });
+        p.on('console', (m) => said.push(m.text()));
+        await before?.(p, context);
+      },
+    });
+    return Object.assign(page, { got, said });
+  }
+  /** 中の束（ホームの画面・分けた画面・端末の側）を、読みに行ったか。 */
+  const deep = (page) => page.got.filter((name) => ['home', 'late', 'device-side'].includes(name));
+  /** 要求の本文を、集める。 */
+  const bodies = (page, name) => { const all = []; page.on('request', (r) => { if (new URL(r.url()).pathname === `/api/${name}`) all.push({ body: r.postDataJSON(), account: r.headers()['x-account'] ?? null }); }); return all; };
+  /** 画面に戻ったことにして、聞き直させる。 */
+  const wake = async (page, session) => {
+    if (session !== undefined) page.api.session = session;
+    await page.evaluate(() => {
+      globalThis.realNow ??= Date.now.bind(Date);
+      globalThis.shift = (globalThis.shift ?? 0) + 120_000;
+      Date.now = () => globalThis.realNow() + globalThis.shift;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  };
+  /** ほかのタブで、ログインが替わったことにする。 */
+  const ring = async (page, session) => { page.api.session = session; await page.evaluate(() => { const bell = new BroadcastChannel('erd:session'); bell.postMessage('changed'); bell.close(); }); };
+  /** 焦点が、札の題にあるか（WebKit は、押したボタンでなく、中身の面に焦点を置く。面に残っていれば、そのまま）。 */
+  const rested = (page) => page.evaluate(() => ['H1', 'MAIN'].includes(document.activeElement?.tagName ?? ''));
+  /** 出てはいけない物が、1コマでも出たか。 */
+  const watch = (selector) => (p) => p.addInitScript((wanted) => { globalThis.seen = 0; const look = () => { if (document.querySelector(wanted)) globalThis.seen++; requestAnimationFrame(look); }; look(); }, selector);
+  const seen = (page) => page.evaluate(() => globalThis.seen);
+  const slow = (page, name, ms) => page.route(`**/api/${name}`, async (route) => { await new Promise((r) => setTimeout(r, ms)); await route.fallback(); });
+  const kept = (value) => (_, context) => context.addInitScript((v) => { if (!sessionStorage.getItem('set')) { localStorage.setItem('erd:inside', v); sessionStorage.setItem('set', '1'); } }, value);
+  const both = (...all) => async (...given) => { for (const one of all) await one(...given); };
+  /** 鍵が、残っていてよい所（入力の欄・要求の本文）のほかに、無いか。 */
+  const traces = (page) => page.evaluate((key) => ({ url: location.href.includes(key), state: JSON.stringify(history.state)?.includes(key) ?? false, local: JSON.stringify(Object.entries(localStorage)).includes(key), tab: JSON.stringify(Object.entries(sessionStorage)).includes(key), title: document.title.includes(key), cookie: document.cookie.includes(key) }), KEY);
+  const CLEAN = { url: false, state: false, local: false, tab: false, title: false, cookie: false };
+  const name = async (page, ja = 'かなで', romaji = 'Kanade') => { await field(page, '日本語名').fill(ja); await field(page, 'ローマ字').fill(romaji); };
+  const HOME = ['/', 'EliteRunDB', 'ホーム'];
+
+  return {
+    async '入口：どの住所を開いても、入口だけ'(browser) {
+      const states = [
+        ['ログインしていない', NOBODY, 'アクセストークン'],
+        ['確認中', WAITING, '確認中'],
+        ['許可を取り消された', WHO({ admitted: false }), '確認中'],
+        ['許可が出て、名前がまだ', NEW, '入れるようになりました'],
+        ['止められている', WHO({ suspended: true }), '利用できません'],
+        ['退会の予約', WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }), '退会の手続き中です'],
+        ['つながらない', null, 'つながりません'],
+      ];
+      for (const [what, session, want] of states) {
+        const page = await enter(browser, '/', { session });
+        for (const href of ['/', record(1), '/hunt', '/tsurumi', '/bag', '/admin/queue', '/nothing', '/ai?sheet=intro', '/enter']) {
+          await page.goto(`${FRAME}${href}`);
+          same(`${what} ${href}：入口`, [await titled(page, want), await page.title(), await path(page)], [want, '入口 - EliteRunDB', href]);
+          same(`${what} ${href}：枠も、入れ物も、無い`, [await page.getByRole('banner').count(), await page.getByRole('dialog').count(), await page.getByRole('navigation', { name: '現在地' }).count()], [0, 0, 0]);
+        }
+        same(`${what}：中の束を、読みに行かない`, deep(page), []);
+        same(`${what}：下の表示は、入室の前に読める画面だけ`, await page.getByRole('contentinfo').getByRole('link').allTextContents(), ['利用規約', 'プライバシーポリシー', '権利の表示']);
+        for (const href of ['/terms?sheet=intro', '/privacy', '/credits', '/about']) {
+          await page.goto(`${FRAME}${href}`);
+          await until(() => page.getByRole('main').evaluate((el) => el.textContent !== '読み込み中'), true);
+          same(`${what} ${href}：入室の前でも、読める。中へ進む入口は、出ない`, [await card(page).count(), await menu(page).count(), await page.getByRole('navigation', { name: 'おもな入口' }).count(), await page.getByRole('dialog').count()], [0, 0, 0, 0]);
+        }
+        await page.goto(`${FRAME}/terms`);
+        await link(page, 'EliteRunDB の入口').click();
+        same(`${what}：サイトの名前は、入口へ戻る`, [await titled(page, want), await path(page)], [want, '/enter']);
+        same(`${what}：読める画面でも、中の束を、読みに行かない`, deep(page), []);
+        await page.goto(`${FRAME}/terms`);
+        await page.locator('main .min-h-100').waitFor();
+        await page.evaluate(() => { const text = () => document.querySelector('main .min-h-100'); text().kept = true; globalThis.lost = 0; new MutationObserver(() => { if (!text()?.kept) globalThis.lost++; }).observe(document.body, { childList: true, subtree: true }); });
+        await ring(page, WHO());
+        await menu(page).waitFor();
+        await until(() => deep(page).includes('device-side'), true);
+        await page.waitForTimeout(300);
+        same(`${what}：読んでいるあいだに入れるようになったら、枠だけが替わる`, [await page.evaluate(() => globalThis.lost), deep(page)], [0, ['device-side']]);
+        quiet(page, what);
+        await page.context().close();
+      }
+    },
+
+    async '入口：見送り・取り消しと、待っている人の画面は、同じ'(browser) {
+      const looks = [];
+      for (const session of [WAITING, WHO({ admitted: false }), WHO({ admitted: false, id: 'a9', name: { ja: 'ほか', romaji: 'Other' } })]) {
+        const page = await enter(browser, '/', { session });
+        await titled(page, '確認中');
+        looks.push(await page.evaluate(() => document.body.innerHTML));
+        await page.context().close();
+      }
+      same('画面の中身が、1字も違わない', [looks[1] === looks[0], looks[2] === looks[0], looks[0].includes('申請を受け付けました')], [true, true, true]);
+    },
+
+    async '入口：鍵のリンク'(browser) {
+      const page = await enter(browser, `/enter#${KEY}`);
+      const sent = bodies(page, 'login/discord');
+      same('開くだけで、申請の段へ。鍵は、どこにも残らない', [await titled(page, '入室を申請する'), await path(page), await traces(page), page.said.join().includes(KEY)], ['入室を申請する', '/enter', CLEAN, false]);
+      await link(page, '利用規約').first().click();
+      await until(() => path(page), '/terms');
+      await page.goBack();
+      same('規約を読んで戻っても、続きから。戻った住所にも、鍵は無い', [await titled(page, '入室を申請する'), await path(page), await traces(page)], ['入室を申請する', '/enter', CLEAN]);
+      const away = await depart(page, button(page, 'Discordでログインして申請'));
+      same('申請：鍵は、本文だけで渡す', [sent.map(({ body }) => body), away.url().includes(KEY), away.headers()['referer'] ?? null], [[{ key: KEY }], false, null]);
+      same('出かけるあいだだけ、このタブの覚えにある', await traces(page), { ...CLEAN, tab: true });
+      await page.goto(`${FRAME}/?login=cancelled`);
+      same('やめて戻ると、申請の段から。覚えは、もう無い', [await titled(page, '入室を申請する'), await path(page), await traces(page), await page.getByText('ログインをやめました。').count() > 0], ['入室を申請する', '/enter', CLEAN, true]);
+      await page.reload();
+      same('読み込み直すと、鍵は消える', [await titled(page, 'アクセストークン'), await token(page).inputValue(), await traces(page)], ['アクセストークン', '', CLEAN]);
+      // 開いたままの入口に、リンクを貼る。
+      await page.evaluate((key) => { location.hash = key; }, KEY);
+      same('開いたままの入口に貼っても、同じ', [await titled(page, '入室を申請する'), await until(() => path(page), '/enter'), await traces(page)], ['入室を申請する', '/enter', CLEAN]);
+      await page.goBack();
+      same('戻っても、鍵の付いた住所は無い', [await until(() => path(page), '/enter'), await traces(page)], ['/enter', CLEAN]);
+      quiet(page, '鍵のリンク');
+
+      const wrong = await enter(browser, `/enter#${KEY}`, { api: { 'login/key': json(200, { opens: false }) } });
+      same('違う鍵のリンク：その場で言い、直せる', [await titled(wrong, 'アクセストークン'), await wrong.getByText('トークンが違います').count(), await token(wrong).inputValue(), await path(wrong)], ['アクセストークン', 1, KEY, '/enter']);
+      const known = await enter(browser, `/enter#${KEY}`, { session: WAITING });
+      same('もう申請した人が、リンクをもう一度開いた', [await titled(known, '確認中'), await traces(known)], ['確認中', CLEAN]);
+      const member = await enter(browser, `/enter#${KEY}`, { session: WHO() });
+      await ready(member);
+      same('入れる人が開いたら、ホームへ', [await until(() => at(member), HOME), await traces(member)], [HOME, CLEAN]);
+      for (const one of [wrong, known, member]) quiet(one, '鍵のリンク（ほかの人）');
+    },
+
+    async '入口：鍵を入れる・Discord で入る'(browser) {
+      const page = await enter(browser, record(1));
+      const asked = bodies(page, 'login/key');
+      const sent = bodies(page, 'login/discord');
+      await titled(page, 'アクセストークン');
+      same('空のままでは、進めない', await button(page, '次へ').isDisabled());
+      page.api['login/key'] = json(200, { opens: false });
+      for (let i = 0; i < 3; i++) {
+        await token(page).fill(`${KEY}${i}`);
+        await token(page).press('Enter');
+        await until(() => asked.length, i + 1);
+        await page.getByText('トークンが違います').waitFor();
+      }
+      await token(page).fill('x');
+      same('何度でも入れ直せる。書き直すと、誤りは消える', await until(() => page.getByText('トークンが違います').count(), 0), 0);
+      page.api['login/key'] = null;
+      await button(page, '次へ').click();
+      same('届かない：字は残る', [await until(() => page.getByText('つながりませんでした。もう一度、押してください。').count(), 1), await token(page).inputValue()], [1, 'x']);
+      page.api['login/key'] = json(200, { opens: true });
+      await token(page).fill(` ${KEY} `);
+      await button(page, '次へ').click();
+      same('合えば、申請の段へ。住所は、開いたときのまま', [await titled(page, '入室を申請する'), await path(page), asked.at(-1).body], ['入室を申請する', record(1), { key: KEY }]);
+      same('段が替わったら、焦点は、いまの段に', await until(() => page.evaluate(() => document.activeElement?.textContent), '02Discordで申請'), '02Discordで申請');
+      await button(page, 'トークンに戻る').click();
+      same('前の段へ戻れる。字は残る', [await titled(page, 'アクセストークン'), await token(page).inputValue()], ['アクセストークン', KEY]);
+      await button(page, '次へ').click();
+      await titled(page, '入室を申請する');
+      // 始めたら、鍵が、もう替わっていた。
+      page.api['login/discord'] = json(200, { url: 'https://discord.com/oauth2/authorize?x=1', keyed: false });
+      await button(page, 'Discordでログインして申請').click();
+      same('鍵が替わっていたら、出かけずに、その場で言う', [await titled(page, 'アクセストークン'), await page.getByText('トークンが違います').count(), new URL(page.url()).origin], ['アクセストークン', 1, FRAME]);
+      page.api['login/discord'] = json(200, { url: 'https://discord.com/oauth2/authorize?x=1', keyed: false });
+      // 許可された人は、鍵なしで。
+      const enterBy = button(page, '許可された人は、Discordでログイン');
+      await depart(page, enterBy);
+      same('許可された人は、鍵を渡さずに、ログインする', [sent.at(-1).body, await traces(page)], [{}, CLEAN]);
+      await page.goto(`${FRAME}/?login=key-needed`);
+      same('アカウントが無ければ、鍵の段で言う。住所は、開いていた所', [await titled(page, 'アクセストークン'), await until(() => page.getByRole('status').getByText('はじめての方は、トークンを入れて、申請してください。').count(), 1), await path(page)], ['アクセストークン', 1, record(1)]);
+      for (const [result, text] of [['busy', 'アクセスが集中しています。時間をおいて、もう一度、始めてください。'], ['failed', 'ログインできませんでした。もう一度、始めてください。'], ['suspended', 'このアカウントでは、利用できません。']]) {
+        await page.goto(`${FRAME}/?login=${result}`);
+        same(`${result}：訳を言い、入口のまま`, [await until(async () => (await page.getByText(text).count()) > 0, true), await titled(page, 'アクセストークン')], [true, 'アクセストークン']);
+      }
+      await page.goto(`${FRAME}/?login=signed-in`);
+      await titled(page, 'アクセストークン');
+      await page.waitForTimeout(300);
+      same('住所の結果だけで、「ログインしました」と言わない', await page.getByText('ログインしました').count(), 0);
+      quiet(page, '鍵を入れる');
+      same('ここまで、中の束を、読みに行っていない', deep(page), []);
+    },
+
+    async '入口：待っているあいだに、許可が出る → 名前 → 中へ'(browser) {
+      for (const [about, first] of [[false, HOME], [true, ['/about', 'EliteRunDB の紹介 - EliteRunDB', 'キャラ']]]) {
+        const page = await enter(browser, '/bag', { session: WAITING, look: { about }, before: watch('[data-rows]') });
+        const sent = bodies(page, 'records/name');
+        await titled(page, '確認中');
+        await wake(page, NEW);
+        same('許可されたら、その場で次へ', [await titled(page, '入れるようになりました'), await path(page)], ['入れるようになりました', '/bag']);
+        await button(page, 'はじめる').click();
+        await titled(page, '名前を決める');
+        same('名前決めでも、焦点は、札の題に', await until(() => rested(page), true));
+        same('まだ書いていないので、決められない', await button(page, 'はじめる').isDisabled());
+        for (const [ja, romaji, text] of [['か'.repeat(13), 'K', '12文字までにしてください'], ['か', 'かなで', '半角の英字で入れてください'], ['か', 'K'.repeat(17), '16文字までにしてください']]) {
+          await name(page, ja, romaji);
+          same(`${text}：その場で言う`, [await until(() => page.getByText(text).count(), 1), await button(page, 'はじめる').isDisabled()], [1, true]);
+        }
+        await name(page, ' かなで ', 'Kanade');
+        same('ランキングの1行での見え方', await until(() => page.getByRole('img', { name: 'ランキングでの見え方：1位 Kanade' }).count(), 1), 1);
+        const before = page.got.length;
+        page.api['records/name'] = json(200, { runner: { id: 'w1', name: { ja: 'かなで', romaji: 'Kanade' } } });
+        page.api.session = WHO({ name: { ja: 'かなで', romaji: 'Kanade' } });
+        await field(page, 'ローマ字').press('Enter');
+        same('決めたら、入る前の住所ではなく、決まった行き先へ', await until(() => at(page), first), first);
+        same('だれの名前かを書いて、前後の空白を落として送る', sent, [{ body: { name: { ja: 'かなで', romaji: 'Kanade' } }, account: 'a1' }]);
+        same('入る前の住所の画面を、読みに行かない', page.got.slice(before).includes('late'), false);
+        await page.goto(`${FRAME}/`);
+        await ready(page);
+        await menu(page).click();
+        same('名前は、総合メニューにも、すぐ出る', await sheet(page).getByText('かなで').count(), 1);
+        same('入れたことを覚える', await inside(page), 'in');
+        await page.goto(`${FRAME}/enter`);
+        same('2回目からは、入口を開いても、ホーム', await until(() => at(page), HOME), HOME);
+        quiet(page, '許可が出る');
+        await page.context().close();
+      }
+      // Discord から戻ったところ：中に入れた人にだけ、ログインしたことを言う（入口では、段が替わって分かる）。
+      for (const [session, want, times] of [[WAITING, '確認中', 0], [NEW, '入れるようになりました', 0], [WHO(), 'ホーム', 1]]) {
+        const page = await enter(browser, '/?login=signed-in', { session });
+        await until(async () => (await title(page)) ?? (await at(page))?.[2], want);
+        await page.waitForTimeout(200);
+        same(`戻ったところ（${want}）：住所から結果を消し、「ログインしました」と言うのは、中でだけ`, [await path(page), await page.getByText('ログインしました').count() > 0], ['/', times > 0]);
+        quiet(page, `戻ったところ（${want}）`);
+        await page.context().close();
+      }
+      // 名前のある人（いちど取り消されて、また許可された）は、開いていた画面へ。
+      const back = await enter(browser, record(1), { session: WHO({ admitted: false }) });
+      await titled(back, '確認中');
+      await wake(back, WHO());
+      const RECORD = [record(1), '記録 1 - 記録の詳細 - EliteRunDB', '記録 1 の詳細'];
+      same('名前のある人は、開いていた住所の画面へ', await until(() => at(back), RECORD), RECORD);
+      quiet(back, 'また許可された');
+    },
+
+    async '入口：名前を決められないとき'(browser) {
+      const page = await enter(browser, '/', { session: NEW });
+      await button(page, 'はじめる').click();
+      await name(page);
+      const go = button(page, 'はじめる');
+      const texts = async () => [await field(page, '日本語名').inputValue(), await field(page, 'ローマ字').inputValue()];
+      page.api['records/name'] = null;
+      await go.click();
+      same('届かない：書いた字は残る', [await until(() => page.getByText('つながりませんでした。もう一度、押してください。').count(), 1), await texts()], [1, ['かなで', 'Kanade']]);
+      // 止めているあいだと、ログインが切れているあいだも。
+      page.api.health = healthy({ site: true });
+      await wake(page);
+      await page.getByRole('heading', { name: 'メンテナンス中です' }).waitFor();
+      page.api.health = healthy();
+      await wake(page);
+      await titled(page, '入れるようになりました');
+      await go.click();
+      same('サイトを止めて、戻しても、書いた字は残る', await texts(), ['かなで', 'Kanade']);
+      await ring(page, NOBODY);
+      await titled(page, 'アクセストークン');
+      await ring(page, NEW);
+      await titled(page, '名前を決める');
+      same('ログインが切れて、別のタブで入り直しても、残る', await texts(), ['かなで', 'Kanade']);
+      page.api['records/name'] = json(503, { error: 'feature-stopped' });
+      await go.click();
+      const later = button(page, '名前は、あとで決める');
+      same('記録の機能を止めている：決めずに入る道を出す', [await until(() => later.count(), 1), await page.getByText('名前の登録は、メンテナンス中です').count(), await texts()], [1, 1, ['かなで', 'Kanade']]);
+      await later.click();
+      same('決めずに入る', await until(() => at(page), HOME), HOME);
+      same('次に開いたら、また聞く', [await inside(page), await page.reload().then(() => titled(page, '入れるようになりました'))], [null, '入れるようになりました']);
+      await go.click();
+      await name(page);
+      page.api['records/name'] = json(200, { refused: 'today' });
+      page.api.session = WHO();
+      await go.click();
+      same('もう名前があって、きょうは変えられない：訳を言って、中へ', [await until(() => at(page), HOME), await page.getByText('名前を変えられるのは、1日5回までです。').count() > 0], [HOME, true]);
+      quiet(page, '名前を決められない');
+
+      const other = await enter(browser, record(1), { session: NEW });
+      await button(other, 'はじめる').click();
+      await titled(other, '名前を決める');
+      await ring(other, WHO());
+      same('別のタブで先に決めた：そのまま、開いていた画面へ', await until(async () => (await at(other))?.[2], '記録 1 の詳細'), '記録 1 の詳細');
+      quiet(other, '別のタブで先に決めた');
+    },
+
+    async '入口：使っている途中で、外れる'(browser) {
+      for (const [what, session, want] of [['ログインが切れた', NOBODY, 'ログインが切れました'], ['取り消された', WHO({ admitted: false }), '確認中'], ['止められた', WHO({ suspended: true }), '利用できません']]) {
+        const page = await enter(browser, '/', { session: WHO() });
+        await ready(page);
+        await scrollTo(page, 1500);
+        await link(page, '記録 45').focus();
+        await wake(page, session);
+        await cover(page).waitFor();
+        same(`${what}：画面を替えずに、上から覆って、伝える`, [await titled(page, want), await page.locator('[data-rows]').count(), await page.getByRole('banner').count(), await until(() => page.evaluate(() => document.activeElement?.closest('[data-cover]') !== null), true)], [want, 1, 0, true]);
+        await wake(page, WHO());
+        await cover(page).waitFor({ state: 'detached' });
+        same(`${what}：戻れば、見ていた所も、焦点も、そのまま`, [await y(page), await until(() => page.evaluate(() => document.activeElement?.textContent), '記録 45')], [1500, '記録 45']);
+        await wake(page, session);
+        await cover(page).waitFor();
+        await page.goto(`${FRAME}${record(2)}`);
+        same(`${what}：次に開いた画面は、はじめから入口`, [await until(async () => (await title(page)) !== null, true), await cover(page).count(), await page.getByText('記録 2').count()], [true, 0, 0]);
+        quiet(page, what);
+        await page.context().close();
+      }
+      // 書いている途中：消さずに、別のタブで入り直せる。
+      const page = await enter(browser, '/account', { session: WHO() });
+      const memo = page.getByLabel('メモ');
+      await memo.fill('書きかけ');
+      await ring(page, NOBODY);
+      await cover(page).waitFor();
+      same('書きかけがあれば、別のタブで入り直すように言う', await until(() => cover(page).getByText('入力の途中のものは、このタブに残っています。').count(), 1), 1);
+      const [tab] = await Promise.all([page.context().waitForEvent('page'), link(page, '新しいタブでログイン').click()]);
+      same('別のタブで、入口が開く。前に入れた人には、ログインを先に出す', [await titled(tab, 'ログイン'), await path(tab)], ['ログイン', '/enter']);
+      page.api.session = WHO();
+      await tab.goto(`${FRAME}/?login=signed-in`);
+      await ready(tab);
+      await cover(page).waitFor({ state: 'detached' });
+      same('そこで入り直すと、もとのタブの覆いが外れ、書いた字も、焦点も、そのまま', [await memo.inputValue(), await until(() => memo.evaluate((el) => el === document.activeElement), true)], ['書きかけ', true]);
+      await tab.close();
+      // 入室の前でも読める画面で、総合メニューを開いているときに、外れた。
+      const reads = await enter(browser, '/terms', { session: WHO() });
+      await menu(reads).click();
+      await sheet(reads).waitFor();
+      await ring(reads, NOBODY);
+      same('読める画面は、覆わず、中へ進む物だけが外れる', [await until(() => reads.getByRole('dialog').count(), 0), await until(() => link(reads, 'EliteRunDB の入口').count(), 1), await menu(reads).count(), await cover(reads).count(), await path(reads)], [0, 1, 0, 0, '/terms']);
+      quiet(reads, '読める画面で外れた');
+      await reads.context().close();
+      // 自分でログアウト：書きかけがあれば尋ね、覆わずに、入口へ。
+      await menu(page).click();
+      await sheet(page).getByRole('button', { name: 'ログアウト' }).click();
+      await button(page, '入力を続ける').click();
+      same('やめれば、書きかけも、ログインも、そのまま', [await memo.inputValue(), page.api.asked.includes('session/sign-out')], ['書きかけ', false]);
+      await sheet(page).getByRole('button', { name: 'ログアウト' }).click();
+      await button(page, '消して移る').click();
+      same('自分でログアウトしたら、使っていた画面を残さず、入口へ', [await titled(page, 'ログイン'), await cover(page).count(), await page.getByLabel('メモ').count(), await path(page), await inside(page)], ['ログイン', 0, 0, '/account', 'left']);
+      await button(page, 'はじめての方は、トークンで申請').click();
+      same('別の人は、トークンの段へ。押したボタンが消えるので、焦点は、札の題に', [await titled(page, 'アクセストークン'), await until(() => rested(page), true)], ['アクセストークン', true]);
+      quiet(page, '書きかけ');
+    },
+
+    async '入口：前に入れた人・つながらないとき・答えが遅いとき'(browser) {
+      const shown = 'header, [data-rows]';
+      const first = await enter(browser, '/', { session: WHO(), before: async (p) => { await watch('[data-stage]:not([data-stage=wait])')(p); await slow(p, 'session', 500); } });
+      await ready(first);
+      same('はじめての端末：答えを待つあいだに、入口を、1コマも見せない', await seen(first), 0);
+      // 2度めからは、枠を先に出し、入口の束は、読みにも行かない。
+      const again = first.got.length;
+      await first.reload({ waitUntil: 'commit' });
+      await menu(first).waitFor();
+      same('前に入れた人：答えを待つあいだに、枠が出る。中身は、まだ', [await first.locator('[data-rows]').count(), await first.locator('[data-stage]').count()], [0, 0]);
+      await ready(first);
+      same('前に入れた人には、入口の束を読まない', first.got.slice(again).includes('enter'), false);
+      first.api.session = null;
+      await first.reload();
+      await ready(first);
+      same('つながらなくても、前に入れた人は、中を使える', await until(() => at(first), HOME), HOME);
+      same('そのあいだに、入口を見せていない', await seen(first), 0);
+      quiet(first, '前に入れた人');
+
+      const late = await enter(browser, '/', { session: NOBODY, before: async (p) => { await watch(shown)(p); await slow(p, 'session', 500); } });
+      await titled(late, 'アクセストークン');
+      same('入ったことの無い人：答えを待つあいだに、中の枠も、中身も、1コマも見せない', await seen(late), 0);
+
+      const lost = await enter(browser, '/', { session: NOBODY, before: async (p, context) => { await both(kept('in'), watch('[data-rows], [data-cover]'))(p, context); await slow(p, 'session', 1500); } });
+      same('ログインが切れていた：中身は見せず、ログインの札へ', [await titled(lost, 'ログイン'), await seen(lost), await inside(lost)], ['ログイン', 0, 'was']);
+      lost.api.session = null;
+      await lost.reload();
+      await ready(lost);
+      same('切れていても、つながらないあいだは、この端末のデータを使える', await until(() => at(lost), HOME), HOME);
+      await wake(lost, NOBODY);
+      same('つながったら、覆って伝える', [await titled(lost, 'ログインが切れました'), await cover(lost).count()], ['ログインが切れました', 1]);
+      quiet(lost, '切れていた');
+
+      const far = await enter(browser, record(1), { session: null });
+      await titled(far, 'つながりません');
+      far.api.session = WHO();
+      await button(far, 'もう一度').click();
+      same('はじめての端末で、つながらなかった：もう一度で、開いていた画面へ', await until(async () => (await at(far))?.[2], '記録 1 の詳細'), '記録 1 の詳細');
+      quiet(far, 'つながらない');
+    },
+
+    async '入口：退会の取り消し・ログアウト'(browser) {
+      const page = await enter(browser, '/', { session: WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }), api: { 'withdrawal/cancel': null } });
+      await page.getByText('1月2日に、サーバーのデータを消します。それまでは、取り消せます。').waitFor();
+      await button(page, '退会を取り消す').click();
+      same('届かなければ、そのまま', [await until(async () => (await page.getByText('取り消せませんでした。もう一度、押してください。').count()) > 0, true), await title(page)], [true, '退会の手続き中です']);
+      Object.assign(page.api, { 'withdrawal/cancel': json(200, { cancelled: true }), session: WHO() });
+      await button(page, '退会を取り消す').click();
+      same('取り消すと、中へ', await until(() => at(page), HOME), HOME);
+      quiet(page, '退会の取り消し');
+
+      const out = await enter(browser, '/', { session: WAITING });
+      await titled(out, '確認中');
+      out.api.session = NOBODY;
+      await button(out, 'ログアウト').click();
+      same('別のアカウントでやり直せる（トークンの段から）', [await titled(out, 'アクセストークン'), out.api.asked.includes('session/sign-out')], ['アクセストークン', true]);
+      quiet(out, 'ログアウト');
+    },
+
+    async '入口：止まっているとき'(browser) {
+      const page = await enter(browser, '/enter', { api: { health: healthy({ features: ['login'] }) } });
+      same('ログインを止めている', await until(() => card(page).getByText('ログインは、メンテナンス中です').count(), 1), 1);
+      page.api.health = healthy();
+      await wake(page);
+      await token(page).fill(KEY);
+      page.api['login/key'] = json(503, { error: 'feature-stopped' });
+      page.api.health = healthy({ features: ['login'] });
+      await button(page, '次へ').click();
+      await card(page).getByText('ログインは、メンテナンス中です').waitFor();
+      page.api.health = healthy();
+      await wake(page);
+      same('戻したら、入れた字は、そのまま', await token(page).inputValue(), KEY);
+      page.api['login/key'] = json(503, { error: 'maintenance' });
+      page.api.health = healthy({ site: true });
+      await wake(page);
+      same('サイトを止めている：入口の住所だけは開き、はじめての人は入れないと言う', await until(() => page.getByText('いまはメンテナンス中です。はじめての方は、終わってから、もう一度、開いてください。').count(), 1), 1);
+      await button(page, '次へ').click();
+      same('鍵を確かめられなくても、申請の段へ進める（管理者が、止めたまま入る）', await titled(page, '入室を申請する'), '入室を申請する');
+      await page.goto(`${FRAME}/`);
+      same('ほかの住所は、止めている画面', await until(() => page.getByRole('heading', { name: 'メンテナンス中です' }).count(), 1), 1);
+      quiet(page, '止まっているとき');
+    },
+
+    async '入口：ほかの関所の形'(browser) {
+      const page = await enter(browser, `/enter#${KEY}`, { mode: 'token' });
+      same('トークンだけの形：2つの段', [await titled(page, 'ログイン'), await page.getByRole('list', { name: '入室の手順' }).getByRole('listitem').count(), await button(page, 'Discordでログイン').count(), await page.getByText('申請').count()], ['ログイン', 2, 1, 0]);
+      await wake(page, NEW);
+      same('ログインしたら、すぐ名前決め', await titled(page, '名前を決める'), '名前を決める');
+      const free = await enter(browser, '/', { mode: 'open' });
+      await ready(free);
+      same('関所の無い形：だれでも、中を見られる', await until(() => at(free), HOME), HOME);
+      await free.goto(`${FRAME}/enter`);
+      same('入口の住所は、ホームへ', await until(() => at(free), HOME), HOME);
+      const named = await enter(browser, '/?login=signed-in', { mode: 'open', session: NEW, before: async (p) => { await watch('[data-rows]')(p); await slow(p, 'session', 300); } });
+      same('はじめてログインしたら、名前決め。中を見せてから替えない', [await titled(named, '名前を決める'), await seen(named)], ['名前を決める', 0]);
+      for (const one of [page, free, named]) quiet(one, 'ほかの関所の形');
+    },
+
+    async '入口：幅・字の大きさ・低い画面・動きを減らす・色をまとめて替える'(browser) {
+      const cards = [['アクセストークン', NOBODY, '/enter'], ['入室を申請する', NOBODY, `/enter#${KEY}`], ['確認中', WAITING, '/'], ['名前を決める', NEW, '/'], ['退会の手続き中です', WHO({ withdrawing: { requestedAt: 0, dueAt: 1 } }), '/']];
+      /** @type {[string, object, boolean?][]} */
+      const sizes = [['PC', { width: 1280 }], ['スマホ', { width: 390, height: 780 }], ['320px', { width: 320, height: 640 }], ['字が2倍', { width: 390, height: 780 }, true], ['横向き', { width: 740, height: 340 }], ['動きを減らす', { width: 390, height: 780, reducedMotion: 'reduce' }], ['色をまとめて替える', { width: 390, height: 780, forcedColors: 'active' }]];
+      for (const [what, options, large] of sizes) {
+        for (const [want, session, href] of cards) {
+          const page = await enter(browser, href, { session, ...options });
+          if (want === '名前を決める') {
+            await button(page, 'はじめる').click();
+            await name(page, 'か'.repeat(12), 'W'.repeat(16));
+          }
+          if (want === 'アクセストークン') await token(page).fill('W'.repeat(128));
+          if (large) await page.addStyleTag({ content: 'html { font-size: 200% }' }).catch(() => page.evaluate(() => { document.documentElement.style.fontSize = '200%'; }));
+          await titled(page, want);
+          await still(page);
+          same(`${what} ${want}：横に、はみ出さない`, await until(() => overflow(page), 0), 0);
+          const small = await page.evaluate(() => [...document.querySelectorAll('[data-stage] button, [data-stage] input, [data-stage] a')].filter((el) => el.checkVisibility() && !el.closest('p') && el.getBoundingClientRect().height < 34).map((el) => el.textContent));
+          same(`${what} ${want}：押せる物は、低くならない`, small, []);
+          const cutOff = await page.evaluate(() => [...document.querySelectorAll('[data-stage] button, [data-stage] h1, [data-stage] p, [data-stage] label')].filter((el) => el.checkVisibility() && !el.classList.contains('sr-only') && el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
+          same(`${what} ${want}：字が、切れない`, cutOff, []);
+          await page.context().close();
+        }
+      }
+    },
+  };
+}

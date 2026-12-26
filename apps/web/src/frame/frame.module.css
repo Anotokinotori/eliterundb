@@ -91,6 +91,10 @@
     line-height: var(--leading-solid);
     white-space: nowrap;
   }
+  /* メニューの無いヘッダー：名前を、本文の左の端にそろえる。 */
+  .alone {
+    margin-inline-start: 4px;
+  }
   .entries {
     display: flex;
     align-items: center;

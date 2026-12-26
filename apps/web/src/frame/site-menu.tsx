@@ -1,18 +1,20 @@
 import { addressOf, type PageKey, PAGES } from '@eliterundb/domain';
 import { type ReactNode, useState } from 'react';
-import { useFirsts, useMade, useNews, useSession, useSignIn } from '../app/context.tsx';
+import { useEntrance, useFirsts, useMade, useNews, useSession, useSignIn } from '../app/context.tsx';
 import type { FirstKey } from '../app/firsts.ts';
+import { useSite } from '../navigation/here.ts';
 import { Link } from '../navigation/link.tsx';
 import { Button } from '../ui/button.tsx';
+import { pressed } from '../ui/false-press.ts';
 import { AdminIcon, AppIcon, GuideIcon, HuntIcon, RecordsIcon, SettingsIcon, SignOutIcon, TsurumiIcon } from '../ui/icons.tsx';
 import { NewsMark } from '../ui/news-mark.tsx';
-import { notify } from '../ui/notice-list.ts';
 import { SidePanel, type SidePanelProps } from '../ui/side-panel.tsx';
 import { WORDS } from '../ui/words.ts';
 import { EntryIcon } from './entry-icon.tsx';
 import { First } from './first.tsx';
 import { RIGHTS } from './foot.tsx';
 import { currentOf, ENTRIES } from './header.tsx';
+import { useSignOut } from './sign-out.ts';
 import styles from './site-menu.module.css';
 
 type To = { page: PageKey; label?: string };
@@ -52,17 +54,13 @@ type SiteMenuProps = { open: boolean; onClose: () => void; trail: readonly PageK
 
 /** 総合メニュー。行き先を押すと、すぐ閉じる。 */
 export function SiteMenu({ open, onClose, trail, focusAfter }: SiteMenuProps) {
-  const { session, signOut } = useSession();
+  const { session } = useSession();
+  const { entrance } = useEntrance();
+  const site = useSite();
   const made = useMade();
-  const [leaving, setLeaving] = useState(false);
-  const out = async () => {
-    setLeaving(true);
-    const done = await signOut();
-    setLeaving(false);
-    onClose();
-    if (done) notify({ text: 'ログアウトしました' });
-    else notify({ tone: 'fail', key: 'sign-out', text: 'ログアウトできませんでした。もう一度、押してください。' });
-  };
+  const { leaving, out } = useSignOut(onClose);
+  // 関所があるあいだは、ログアウトすると、使っていた画面が、入口に替わる。書きかけがあれば、尋ねてから。
+  const askOut = () => (entrance.mode === 'open' ? out() : void site.away(out, pressed));
   return (
     <SidePanel open={open} onClose={onClose} title="総合メニュー" foot={RIGHTS} focusAfter={focusAfter}>
       <Account open={open} onClose={onClose} trail={trail} />
@@ -96,7 +94,7 @@ export function SiteMenu({ open, onClose, trail, focusAfter }: SiteMenuProps) {
           </Link>
         ) : null}
         {session.state === 'in' ? (
-          <Button tone="ghost" pending={leaving} onClick={() => void out()} className={styles.row}>
+          <Button tone="ghost" pending={leaving} onClick={askOut} className={styles.row}>
             <SignOutIcon />
             ログアウト
           </Button>

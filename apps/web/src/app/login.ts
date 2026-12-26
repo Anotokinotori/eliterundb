@@ -38,8 +38,8 @@ export function arriveFromLogin(href: string, memory: TabMemory): { href: string
   return { href: to, result, ...(at && to === away && { at }) };
 }
 
-/** asking：出かける前に、書きかけを消してよいかを、尋ねている。dropped：答えを待つあいだに、やめた。 */
-export type SignIn = 'leaving' | 'asking' | 'dropped' | 'stopped' | 'busy' | 'failed';
+/** asking：出かける前に、書きかけを消してよいかを、尋ねている。dropped：答えを待つあいだに、やめた。wrong-key：渡した鍵が、合わない（出かけていない）。 */
+export type SignIn = 'leaving' | 'asking' | 'dropped' | 'stopped' | 'busy' | 'failed' | 'wrong-key';
 
 type SignInParts = {
   client: ApiClient;
@@ -51,6 +51,7 @@ type SignInParts = {
   leave: (url: string) => boolean;
   /** 答えを待つあいだに、やめていないか。 */
   wanted: () => boolean;
+  /** 入口の鍵（申請するとき）。 */
   key?: string;
 };
 /** ログインを始める。うまくいけば、Discord へ移る。 */
@@ -60,6 +61,7 @@ export async function signIn({ client, memory, here, at = '', leave, wanted, key
   if (reply.type === 'busy') return 'busy';
   if (reply.type === 'refused') return ['feature-stopped', 'maintenance'].includes(reply.code) ? 'stopped' : 'failed';
   if (reply.type !== 'ok' || !reply.body.url.startsWith('https://')) return 'failed';
+  if (key !== undefined && !reply.body.keyed) return 'wrong-key';
   try {
     memory?.setItem(KEY, `${returnTo(here)} ${at}`.trim()); // 住所に、空白は入らない
   } catch {
@@ -70,7 +72,7 @@ export async function signIn({ client, memory, here, at = '', leave, wanted, key
 
 /** 戻ってきたときの、うまくいかなかった訳。 */
 export const LOGIN_TROUBLE: Record<Exclude<LoginResult, 'signed-in'>, string> = {
-  'key-needed': 'はじめての方は、もらった入口のリンクを開いてから、ログインしてください。',
+  'key-needed': 'はじめての方は、トークンを入れて、申請してください。',
   cancelled: 'ログインをやめました。',
   expired: 'ログインが途中で切れました。もう一度、始めてください。',
   maintenance: 'メンテナンス中のため、はじめての方は、いまは入れません。',
