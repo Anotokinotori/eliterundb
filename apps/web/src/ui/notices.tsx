@@ -73,6 +73,17 @@ export function Notices() {
     };
   }, []);
 
+  // 並びが、画面の高さに入り切っているか。入り切らないあいだだけ、並びの枠を、押せる物にする（notice.module.css）。
+  useLayoutEffect(() => {
+    const el = region.current;
+    if (!el) return;
+    const fit = () => void el.toggleAttribute('data-full', el.scrollHeight > el.clientHeight + 1);
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [here, list]);
+
   if (!here) return null;
   return createPortal(
     <section

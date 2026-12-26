@@ -1071,7 +1071,8 @@ const CHECKS = {
     // 低い画面（400% に拡大したとき）で、入り切らない。
     await page.setViewportSize({ width: 320, height: 225 });
     await page.goto(HOME);
-    for (const key of ['a', 'b']) await page.evaluate((k) => window.notify({ tone: 'fail', key: k, text: '記録を送れませんでした。入力したものは、この端末に残っています', action: { label: 'もう一度送る', onClick() {} } }), key);
+    const tell = (key) => page.evaluate((k) => window.notify({ tone: 'fail', key: k, text: '記録を送れませんでした。入力したものは、この端末に残っています', action: { label: 'もう一度送る', onClick() {} } }), key);
+    for (const key of ['a', 'b']) await tell(key);
     await until(() => at.count(), 2);
     await still(page);
     await page.keyboard.press('F6');
@@ -1093,8 +1094,30 @@ const CHECKS = {
     await page.mouse.move(160, 120);
     await page.mouse.wheel(0, 60);
     same('入り切らない知らせは、その上で回すと、流れる', await until(top, true));
+    // 知らせのほかの所は、後ろの画面のもの。入り切らないあいだだけ、並びの列が、知らせのものになる（そうしないと、WebKit は、その上で回しても流さない）。
+    const ours = (points) => page.evaluate((all) => all.map(([x, y]) => document.querySelector('body > section[aria-live=polite]').contains(document.elementFromPoint(x, y))), points);
+    const covers = async (name, points, want) => same(name, await until(() => ours(points), want), want);
+    await page.evaluate(() => document.querySelector('body > section[aria-live=polite]').scrollTo(0, 0));
+    await covers('入り切らないときも、上の枠と、入れ物の頭のボタンの所には、かからない', [[160, 49], [160, 60]], [false, true]);
     await at.first().getByRole('button', { name: 'もう一度送る' }).click();
     same('入り切らない知らせも、押せる', await until(() => at.count(), 1), 1);
+    const settled = () => until(() => at.evaluateAll((all) => all.every((el) => el.getAnimations().length === 0)), true); // 出てくる動きが終わるまで
+    // 幅のある、低い画面（スマホの横向き）。1つなら入り切り、2つだと入り切らない。はじめは、1つがちょうど入る高さ（2つめが来ても、並びの枠の大きさは変わらない）。
+    await page.setViewportSize({ width: 844, height: 600 });
+    await settled();
+    await page.setViewportSize({ width: 844, height: await page.evaluate(() => document.querySelector('body > section[aria-live=polite]').getBoundingClientRect().bottom) });
+    await covers('1つなら入り切るので、上を押せる', [[422, 60]], [false]);
+    await tell('c');
+    await until(() => at.count(), 2);
+    await covers('2つで入り切らなくても、並びの左右は押せる', [[140, 120], [422, 60], [704, 120]], [false, true, false]);
+    await page.setViewportSize({ width: 844, height: 600 });
+    await settled();
+    const [a, b] = await at.evaluateAll((all) => all.map((el) => { const r = el.getBoundingClientRect(); return [r.top, r.bottom]; }));
+    await covers('画面が高くなって、入り切れば、上・あいだ・下を押せる', [[422, a[0] - 6], [422, (a[1] + b[0]) / 2], [422, b[1] + 6]], [false, false, false]);
+    await page.setViewportSize({ width: 844, height: 225 });
+    await covers('また低くなれば、また流せる', [[422, 60]], [true]);
+    await at.first().getByRole('button', { name: '閉じる' }).click();
+    await covers('1つ閉じて、入り切れば、また、上を押せる', [[422, 60]], [false]);
     same('止められた物・エラー', page.troubles, []);
   },
 

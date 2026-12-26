@@ -61,11 +61,13 @@
   /*
    * 上の枠と、入れ物の頭（どちらも 56px）の、すぐ下（68px から）。下の端には、主の操作・入れ物の足・ソフトのキーボードがある。
    * 低い画面（拡大したとき・スマホの横向き）で、下に入り切らなければ、並びの中を流せる。上下の余白は、影が、その枠で切れないためのもの。
+   * 並びの枠は、いつもは押せない（知らせのほかの所は、後ろの画面のもの）。入り切らないあいだ（data-full）だけ、押せる物にする：
+   * 押せない枠の中を、WebKit は、上の知らせの上で回しても、流さない。そのとき塞ぐのは、並びの列だけ：左右はスクロールバーの分まで、上は、枠のボタンの下の端（50px）から。
    */
   .region {
-    --above: calc(44px + env(safe-area-inset-top, 0px));
+    --above: calc(50px + env(safe-area-inset-top, 0px));
     position: fixed;
-    inset-inline: 0;
+    inset-inline: max(0px, (100% - 544px) / 2);
     top: var(--above);
     z-index: var(--z-index-notice);
     display: flex;
@@ -73,10 +75,13 @@
     align-items: center;
     gap: 8px;
     max-height: calc(100dvh - var(--above));
-    padding: 24px 16px 48px;
+    padding: 18px 16px 48px;
     overflow-y: auto;
     scroll-padding-block: 8px; /* キーで移ったボタンの、焦点の輪まで見せる */
     pointer-events: none;
+  }
+  .region[data-full] {
+    pointer-events: auto;
   }
   .float {
     width: min(100%, 480px); /* 文の長さで変えない。短い文でも、押せる物が下の段に落ちない */
