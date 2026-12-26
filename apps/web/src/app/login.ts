@@ -53,11 +53,13 @@ type SignInParts = {
   wanted: () => boolean;
   /** 入口の鍵（申請するとき）。 */
   key?: string;
+  /** やめる合図。 */
+  stop?: AbortSignal;
 };
 /** ログインを始める。うまくいけば、Discord へ移る。 */
-export async function signIn({ client, memory, here, at = '', leave, wanted, key }: SignInParts): Promise<SignIn> {
-  const reply = await ask((init) => client.api.login.discord.$post({ json: key === undefined ? {} : { key } }, { init }), REPLY_WAIT);
-  if (!wanted()) return 'dropped';
+export async function signIn({ client, memory, here, at = '', leave, wanted, key, stop }: SignInParts): Promise<SignIn> {
+  const reply = await ask((init) => client.api.login.discord.$post({ json: key === undefined ? {} : { key } }, { init }), REPLY_WAIT, stop);
+  if (stop?.aborted || !wanted()) return 'dropped';
   if (reply.type === 'busy') return 'busy';
   if (reply.type === 'refused') return ['feature-stopped', 'maintenance'].includes(reply.code) ? 'stopped' : 'failed';
   if (reply.type !== 'ok' || !reply.body.url.startsWith('https://')) return 'failed';

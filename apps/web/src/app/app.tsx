@@ -14,10 +14,10 @@ import { notify } from '../ui/notice-list.ts';
 import { UiProvider } from '../ui/provider.tsx';
 import { AppContext, type AppParts } from './context.tsx';
 import { DeviceDoor, DeviceProvider, Inside } from './device.tsx';
-import { carryKey, Entrance, ENTRY, freeToRead, takeKey } from './entrance.ts';
+import { Entrance, ENTRY, freeToRead, takeKey } from './entrance.ts';
 import { type FirstTable, Firsts } from './firsts.ts';
 import { gate, tellStopped } from './gate.ts';
-import { arriveFromLogin, LOGIN_TROUBLE, signIn, STILL_HERE } from './login.ts';
+import { arriveFromLogin, LOGIN_TROUBLE, signIn } from './login.ts';
 import { deviceMemory } from './memory.ts';
 import { News, type NewsEntry } from './news.ts';
 import { type PageFeatures, SiteStatus } from './status.ts';
@@ -56,7 +56,7 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
   });
   /** 断られたら、サイトの今を聞き直す窓口（ログインを始める・本人への知らせを聞く）。 */
   const heard = createApiClient({ fetch: status.listening((input, init) => fetch(input, init)) });
-  const entrance = new Entrance({ mode, status, client: heard, memory: deviceMemory, result: arrived.result });
+  const entrance = new Entrance({ mode, status, client: heard, memory: deviceMemory, tab: memory, result: arrived.result });
   const site: Site = new Site({
     screens,
     sheets: { ...sheets, [ENTRY]: screens.enter },
@@ -72,8 +72,8 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
   const firsts = new Firsts(table, status, features);
   const news = new News({ entry, status, client: heard, memory: deviceMemory, now: () => Date.now() });
   const door = new DeviceDoor(status, site.part, firsts);
-  /** 鍵を渡して、Discord へ出かけ始めた時刻。 */
-  let applied = -Infinity;
+  /** ログインを始める要求は、1つだけ。次を始めたら、前の分は、やめる：あとから届いた答えのクッキーが、いま始めた分を、上書きしない。 */
+  let starting = new AbortController();
   const parts: AppParts = {
     status,
     made: (page) => screens[page] !== place,
@@ -83,6 +83,8 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
     entrance,
     client: heard,
     signIn: async (wanted, applying) => {
+      starting.abort();
+      const { signal } = (starting = new AbortController());
       /** 書きかけを尋ねる窓と、案内を、重ねない。 */
       const asking = () => {
         const from = gate.shown() ? gate.from() : pressed();
@@ -90,13 +92,13 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
         return from;
       };
       const go = (url: string) => {
-        if (applying !== undefined) applied = Date.now();
+        if (applying !== undefined) entrance.lend(applying);
         location.assign(url); // 規格外：Discord へ出かける
       };
       const leave = (url: string) => site.away(() => go(url), asking);
       // 答えを待つあいだに、ほかの行き先を押して、書きかけを消してよいかを尋ねているなら、そちらが、いましたいこと。
       const still = () => wanted() && leaving.shown() === null;
-      const began = await signIn({ client: heard, memory, here: `${location.pathname}${location.search}`, at: site.key(), leave, wanted: still, ...(applying !== undefined && { key: applying }) });
+      const began = await signIn({ client: heard, memory, here: `${location.pathname}${location.search}`, at: site.key(), leave, wanted: still, stop: signal, ...(applying !== undefined && { key: applying }) });
       if (began === 'wrong-key') entrance.refuse();
       else if (began === 'stopped') tellStopped('ログイン');
       else if (began === 'busy' || began === 'failed') notify({ tone: 'fail', key: 'login', text: LOGIN_TROUBLE[began] });
@@ -119,12 +121,8 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
     site.go(addressOf('enter'), { replace: true });
     if (status.shown().session.state !== 'in') void entrance.check(linked.key, true);
   });
-  // 鍵を預けるのは、ページを離れる、その時だけ：出かけ始めても、ページが残ることがある（残れば、鍵は、メモリの中だけ）。
-  window.addEventListener('pagehide', () => {
-    const { key } = entrance.shown();
-    if (key.at === 'open' && Date.now() - applied < STILL_HERE) carryKey(memory, key.text);
-  });
-  window.addEventListener('pageshow', ({ persisted }) => persisted && carryKey(memory, null));
+  // 出かけたページが、ブラウザの「戻る」で、そのまま生き返った。
+  window.addEventListener('pageshow', ({ persisted }) => persisted && entrance.settle());
 
   // ログインから戻ったところ。結果の名前は、だれでも付けられる。ログインしたかは、サーバーの答えが来てから、それで決める（DK-0071）。
   const { result } = arrived;

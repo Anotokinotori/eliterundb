@@ -90,24 +90,24 @@ export function useFirstMove(page: PageKey | null) {
 }
 
 /**
- * ログインを始める。leaving：Discord へ移っている途中（戻ってくるまで、続けて押させない）。
+ * ログインを始める。leaving：始める答えを待っているか、Discord へ移っている途中（続けて押させない）。
  * place：押した所が出ているあいだは、替わらない値。答えを待つあいだに、これが替わるか、押した所ごと外れたら（閉じた・画面を移った）、やめたとみて、出かけない。
  */
 export function useSignIn(place: unknown) {
   const parts = useParts();
-  const [leaving, setLeaving] = useState(false);
+  const [at, setAt] = useState<'here' | 'asking' | 'gone'>('here');
   /** いちばん後に押した回。 */
   const turn = useRef(0);
   useLayoutEffect(
     () => () => {
       turn.current += 1;
-      setLeaving(false);
+      setAt('here');
     },
     [place],
   );
   useEffect(() => {
-    if (!leaving) return;
-    const back = () => setLeaving(false);
+    if (at !== 'gone') return;
+    const back = () => setAt('here');
     // 移りかけて、ブラウザの戻るで戻ると、このページが、そのまま生き返ることがある。
     window.addEventListener('pageshow', back);
     const timer = setTimeout(back, STILL_HERE);
@@ -115,14 +115,15 @@ export function useSignIn(place: unknown) {
       window.removeEventListener('pageshow', back);
       clearTimeout(timer);
     };
-  }, [leaving]);
+  }, [at]);
   return {
-    leaving,
+    leaving: at !== 'here',
     start: async (key?: string) => {
       const mine = (turn.current += 1);
       const wanted = () => turn.current === mine;
-      setLeaving(true);
-      if (!(await parts.signIn(wanted, key)) && wanted()) setLeaving(false);
+      setAt('asking'); // 答えを待つ限りは、向こうが持つ
+      const gone = await parts.signIn(wanted, key);
+      if (wanted()) setAt(gone ? 'gone' : 'here');
     },
   };
 }

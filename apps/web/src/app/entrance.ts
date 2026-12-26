@@ -9,6 +9,7 @@ import { ask } from '../api/ask.ts';
 import { ANSWER_WAIT, Asker } from '../api/asker.ts';
 import type { ApiClient } from '../api/client.ts';
 import type { TabMemory } from '../navigation/fresh.ts';
+import { STILL_HERE } from './login.ts';
 import type { DeviceMemory } from './memory.ts';
 import type { Session, SiteStatus } from './status.ts';
 
@@ -91,21 +92,12 @@ export function takeKey(href: string, memory: TabMemory): { href: string; key: s
   const key = hash.slice(1).trim();
   return { href: `${path}${search}`, key: key === '' ? kept : key, tried: key === '' && kept !== null };
 }
-/** Discord へ出かけるときに、鍵を預ける。覚えられなければ、戻ったときに、もう一度、入れてもらう。null：預けた物を消す（出かけたページが、そのまま生き返った）。 */
-export function carryKey(memory: TabMemory, key: string | null) {
-  try {
-    if (key === null) memory?.removeItem(TRIP);
-    else memory?.setItem(TRIP, key);
-  } catch {
-    // 上のとおり。
-  }
-}
-
 export type EntranceOptions = {
   mode: EntranceMode;
   status: Pick<SiteStatus, 'shown' | 'subscribe'>;
   client: ApiClient;
   memory: DeviceMemory;
+  tab: TabMemory;
   /** ログインから戻ったなら、その結果。 */
   result: LoginResult | null;
 };
@@ -119,6 +111,8 @@ export class Entrance {
   #later = false;
   /** 書きかけの名前の、持ち主。 */
   #owner: string | null = null;
+  /** 預けた鍵を、消す時計。 */
+  #lent: ReturnType<typeof setTimeout> | undefined;
   /** いま入れてある鍵を、確かめる。 */
   readonly #keys = new Asker({
     send: () => ask(() => this.#options.client.api.login.key.$post({ json: { key: this.#now.key.text } })),
@@ -174,6 +168,7 @@ export class Entrance {
   }
   #dropKey() {
     this.#keys.drop();
+    this.settle();
     if (this.#now.key !== NO_KEY || this.#now.keyNeeded) this.#set({ key: NO_KEY, keyNeeded: false });
   }
 
@@ -203,6 +198,30 @@ export class Entrance {
     this.#keys.drop();
     this.#tell('wrong');
   };
+  /**
+   * 鍵を渡して、Discord へ出かける：タブの覚えに預ける。覚えられなければ、戻ったときに、もう一度、入れてもらう。
+   * 出かけられずに、ページが残っても、知らされないので、しばらくして、まだ居れば、消す。離れる時（pagehide）に預けると、Firefox では残らない：
+   * `Cross-Origin-Opener-Policy` のあるページから、よそのサイトへ出る時に、ページの入れ物ごと替わる。
+   */
+  readonly lend = (key: string) => {
+    this.#carry(key);
+    clearTimeout(this.#lent);
+    this.#lent = setTimeout(this.settle, STILL_HERE);
+  };
+  /** 預けた鍵を、消す。 */
+  readonly settle = () => {
+    clearTimeout(this.#lent);
+    this.#carry(null);
+  };
+  #carry(key: string | null) {
+    const { tab } = this.#options;
+    try {
+      if (key === null) tab?.removeItem(TRIP);
+      else tab?.setItem(TRIP, key);
+    } catch {
+      // 上のとおり。
+    }
+  }
   /** 申請から、鍵の段へ戻る。入れた字は、残す。 */
   readonly back = () => this.type(this.#now.key.text);
   readonly needKey = () => this.#set({ keyNeeded: true });

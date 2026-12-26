@@ -1,8 +1,9 @@
 import { ENTRANCE_MODES, type EntranceMode } from '@eliterundb/api-contract';
 import { PAGE_KEYS } from '@eliterundb/domain';
-import { describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createApiClient } from '../api/client.ts';
-import { carryKey, type Door, doorOf, Entrance, freeToRead, takeKey } from './entrance.ts';
+import { type Door, doorOf, Entrance, freeToRead, takeKey } from './entrance.ts';
+import { STILL_HERE } from './login.ts';
 import type { Session } from './status.ts';
 
 const IN = (more: object = {}): Session => ({ state: 'in', id: 'a1', admitted: true, suspended: false, withdrawing: null, name: null, named: true, admin: false, ...more });
@@ -20,6 +21,8 @@ const memoryOf = (kept: Record<string, string> = {}) => ({
     else kept[name] = value;
   },
 });
+afterEach(() => void vi.useRealTimers());
+
 const tabOf = (kept: Record<string, string> = {}) => ({ kept, getItem: (name: string) => kept[name] ?? null, setItem: (name: string, value: string) => void (kept[name] = value), removeItem: (name: string) => { delete kept[name]; } });
 
 describe('どこにいるか', () => {
@@ -84,27 +87,45 @@ describe('鍵を、住所と覚えから取り出す', () => {
   });
 
   test('Discord へ出かけるあいだだけ、タブの覚えに置く。戻ったら、読んですぐ消す', () => {
-    const tab = tabOf();
-    carryKey(tab, KEY);
+    const { entrance, tab } = setUp();
+    entrance.lend(KEY);
     expect(Object.values(tab.kept)).toEqual([KEY]);
     expect(takeKey('/?login=cancelled', tab)).toEqual({ href: '/?login=cancelled', key: KEY, tried: true });
     expect([tab.kept, takeKey('/', tab).key]).toEqual([{}, null]);
     // 新しいリンクを開いたら、そちらを使い、前の物は消す。
-    carryKey(tab, KEY);
+    entrance.lend(KEY);
     expect([takeKey('/enter#new', tab), tab.kept]).toEqual([{ href: '/enter', key: 'new', tried: false }, {}]);
-    carryKey(tab, KEY);
-    carryKey(tab, null);
-    expect(tab.kept).toEqual({});
+  });
+  test('出かけ始めても、ページが残っていれば、預けた鍵を消す', () => {
+    vi.useFakeTimers();
+    const { entrance, tab, become } = setUp({ session: OUT });
+    const lent = () => Object.values(tab.kept);
+    entrance.lend(KEY);
+    vi.advanceTimersByTime(STILL_HERE - 1);
+    expect(lent()).toEqual([KEY]);
+    entrance.lend('second'); // もう一度、出かける。前の回の時計では、消さない
+    vi.advanceTimersByTime(STILL_HERE - 1);
+    expect(lent()).toEqual(['second']);
+    vi.advanceTimersByTime(1);
+    expect(lent()).toEqual([]);
+    // 出かけたページが、そのまま生き返った。ほかのタブで、ログインできた。
+    for (const done of [entrance.settle, () => become(IN({ admitted: false }))]) {
+      entrance.lend(KEY);
+      done();
+      expect(lent()).toEqual([]);
+    }
   });
   test('覚えが使えなくても、落ちない', () => {
     const broken = { getItem: () => { throw new Error('x'); }, setItem: () => { throw new Error('x'); }, removeItem: () => { throw new Error('x'); } };
-    carryKey(broken, KEY);
+    const { entrance } = setUp({ tab: broken });
+    entrance.lend(KEY);
+    entrance.settle();
     expect(takeKey('/enter', broken)).toEqual({ href: '/enter', key: null, tried: false });
   });
 });
 
 type Answer = { status: number; body: unknown; retry?: number } | null;
-function setUp({ mode = 'approval' as EntranceMode, kept = {}, session = ASKING as Session, result = null as 'signed-in' | null } = {}) {
+function setUp({ mode = 'approval' as EntranceMode, kept = {}, session = ASKING as Session, result = null as 'signed-in' | null, tab = tabOf() as Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> & { kept?: Record<string, string> } } = {}) {
   const heard = new Set<() => void>();
   let now = session;
   const status = { shown: () => ({ session: now }) as never, subscribe: (one: () => void) => (heard.add(one), () => void heard.delete(one)) };
@@ -121,8 +142,8 @@ function setUp({ mode = 'approval' as EntranceMode, kept = {}, session = ASKING 
     },
   });
   const memory = memoryOf(kept);
-  const entrance = new Entrance({ mode, status, client, memory, result });
-  return { entrance, memory, sent, next, become: (one: Session) => { now = one; for (const tell of heard) tell(); }, door: () => entrance.shown().door };
+  const entrance = new Entrance({ mode, status, client, memory, tab, result });
+  return { entrance, memory, tab: { kept: {}, ...tab }, sent, next, become: (one: Session) => { now = one; for (const tell of heard) tell(); }, door: () => entrance.shown().door };
 }
 
 describe('前に入れたことの覚え', () => {

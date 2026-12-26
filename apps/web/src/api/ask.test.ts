@@ -54,6 +54,16 @@ describe('届かない', () => {
       vi.useRealTimers();
     }
   });
+
+  test('やめる合図でも、offline。要求も、やめる', async () => {
+    const stop = new AbortController();
+    let signal: RequestInit['signal'];
+    const reply = ask((init) => new Promise<Response>(() => (signal = init.signal)), undefined, stop.signal);
+    expect(signal?.aborted).toBe(false);
+    stop.abort();
+    await expect(reply).resolves.toStrictEqual({ type: 'offline' });
+    expect(signal?.aborted).toBe(true);
+  });
 });
 
 test('サーバーの API の振り分けに直に渡すと、ok と、サーバーの道が返す型の本文', async () => {

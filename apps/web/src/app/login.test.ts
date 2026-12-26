@@ -110,6 +110,16 @@ describe('ログインを始める', () => {
     }
   });
 
+  test('やめる合図が来たら、要求もやめて、うまくいかなかったとは言わない', async () => {
+    let signal: RequestInit['signal'];
+    const client = createApiClient({ baseUrl: 'https://site.test', fetch: (_input, init) => new Promise(() => (signal = init?.signal)) });
+    const stop = new AbortController();
+    const began = signIn({ client, memory: null, here: '/', leave: () => true, wanted: () => true, stop: stop.signal });
+    await vi.waitFor(() => expect(signal?.aborted).toBe(false));
+    stop.abort();
+    expect([await began, signal?.aborted]).toEqual(['dropped', true]);
+  });
+
   test('答えが来ないまま止まったら、10秒で、始められなかったと言う。あとから来ても、出かけない', async () => {
     vi.useFakeTimers();
     try {

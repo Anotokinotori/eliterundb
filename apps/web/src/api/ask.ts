@@ -16,8 +16,9 @@ export const REPLY_WAIT = 10_000;
  * `ok` の本文の型は、サーバーの道が返す型。値は、確かめていない（確かめが要る所は、受け取った側で、形に通す）。
  * within：これだけ待っても答えが無ければ、`offline`（ミリ秒）。届いてはいたかもしれないので、もう一度送ってもよい要求にだけ、付ける。
  *   call は、渡された init を、窓口に渡す：そのとき、要求もやめる（あとから届いて、次に送った分を、上書きしない）。
+ * stop：限りの前に、やめる合図。同じに `offline`。
  */
-export function ask<R extends ReplySource>(call: (init: RequestInit) => Promise<R>, within?: number): Promise<ApiReply<OkBody<R>>> {
+export function ask<R extends ReplySource>(call: (init: RequestInit) => Promise<R>, within?: number, stop?: AbortSignal): Promise<ApiReply<OkBody<R>>> {
   const flight = new AbortController();
   return new Promise((done) => {
     const giveUp = () => {
@@ -25,6 +26,7 @@ export function ask<R extends ReplySource>(call: (init: RequestInit) => Promise<
       flight.abort();
     };
     const limit = within === undefined ? undefined : setTimeout(giveUp, within);
+    stop?.addEventListener('abort', giveUp, { once: true });
     void answerOf(() => call({ signal: flight.signal })).then((reply) => {
       clearTimeout(limit);
       done(reply);

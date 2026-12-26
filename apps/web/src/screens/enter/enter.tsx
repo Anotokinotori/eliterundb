@@ -299,7 +299,7 @@ function Withdrawing() {
 function Unreached() {
   const { askSession } = useSession();
   const { key, entrance } = useEntrance();
-  const { busy } = useStatus();
+  const { busy, halted } = useStatus();
   const [asking, setAsking] = useState(false);
   const again = () => {
     setAsking(true);
@@ -308,7 +308,7 @@ function Unreached() {
   };
   return (
     <>
-      <p className={styles.text}>{busy === null ? '電波の届く所で、もう一度、押してください。' : KEY_TROUBLE.busy}</p>
+      <p className={styles.text}>{halted === 'all' ? KEY_TROUBLE.stopped : busy !== null ? KEY_TROUBLE.busy : '電波の届く所で、もう一度、押してください。'}</p>
       <Button className={styles.go} pending={asking} onClick={again}>
         もう一度
       </Button>
