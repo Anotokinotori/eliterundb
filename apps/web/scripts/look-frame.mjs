@@ -113,9 +113,8 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
    */
   const depart = async (page, button) => {
     await page.context().route('https://discord.com/**', (route) => route.fulfill({ status: 204 }));
-    const away = page.waitForRequest('https://discord.com/**');
-    await button.click();
-    const request = await away;
+    // 押せないまま待ったときは、出かける要求より先に、押すほうが時間切れになる：何を待っていたかが、誤りの文に残る。
+    const [request] = await Promise.all([page.waitForRequest('https://discord.com/**'), button.click({ timeout: 20_000 })]);
     await page.waitForTimeout(300); // 答えが届いたことの知らせ方は、ブラウザごとに違う
     return request;
   };
