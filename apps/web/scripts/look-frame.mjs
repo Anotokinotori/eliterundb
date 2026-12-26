@@ -119,6 +119,8 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
     return request;
   };
   const quiet = (page, what) => same(`${what}：止められた物も、エラーも無い`, page.troubles, []);
+  /** 画面の束が、届くまで待つ。 */
+  const arrived = (page) => until(() => page.getByRole('main').getByText('読み込み中').count(), 0);
 
   const checks = {
     async '枠：移る・戻る・進む・読み込み直す'(browser) {
@@ -291,6 +293,19 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await page.waitForTimeout(200);
       same('待つあいだに、自分で触ったら、動かさない', [await y(page), kept < 1500], [kept, true]);
       quiet(page, '遅い中身');
+
+      // 見た目（CSS）が、束より遅れて届く。WebKit は、CSS を待たずに、束を走らせる（ほかの2つは、待つ）。
+      let send;
+      const late = new Promise((f) => { send = f; });
+      const bare = await open(browser, '/', { waitUntil: 'commit', before: (p) => p.route('**/assets/*.css', async (route) => { await late; await route.continue(); }) });
+      await bare.waitForTimeout(1000);
+      same('見た目が届くまで、何も描かない', await bare.evaluate(() => document.getElementById('root')?.childElementCount), 0);
+      send();
+      same('見た目が届いたら、いつもどおり', await until(() => at(bare).catch(() => null), HOME), HOME);
+      quiet(bare, '遅い見た目');
+      const plain = await open(browser, '/', { before: (p) => p.route('**/assets/*.css', (route) => route.abort()) });
+      await plain.getByRole('link', { name: '読み込み直す' }).waitFor();
+      same('見た目が届かなくても、何も無い画面にはしない', true);
     },
 
     async '枠：選んだ物だけが替わる画面'(browser) {
@@ -339,6 +354,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
         await page.goto(FRAME + at);
         await page.locator('main h1, [role=dialog], main').first().waitFor();
         await until(() => page.title().then((title) => title !== 'EliteRunDB'), true);
+        await arrived(page);
         for (const href of await hrefs('header a, nav a')) links.add(href);
         // Ctrl・Shift・中ボタンは、ブラウザに任せる。
         const taken = await page.evaluate(() => {
@@ -361,6 +377,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
         same(`${href}：直接開いても、同じ住所`, await until(() => page.evaluate(() => location.pathname), href), href);
         const title = await until(() => page.title().then((t) => (href === '/' ? t === 'EliteRunDB' : t.endsWith(' - EliteRunDB') && !/見つかりません|読み込み中/.test(t))), true);
         same(`${href}：題が付く`, title);
+        await arrived(page); // 束が届く前に、次を開くと、WebKit は、届かなかったことにする
       }
       quiet(page, '枠のリンク');
 
@@ -512,15 +529,20 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
         await closed(page);
         same(`${name}へ移って、メニューが閉じ終わっても、焦点は、中身の面`, [await page.locator('main a').count() > 0, await mainFocused(page)], [true, true]);
       }
-      for (const [how, here, path] of [['goBack', '/hunt', '/hunt/history'], ['goForward', '/hunt/history', '/hunt']]) {
-        await menu(page).click();
-        await still(page);
-        await page[how]();
-        await closed(page);
-        same(`開いたまま ${how} では、閉じるだけ`, await page.evaluate(() => location.pathname), here);
-        await page[how]();
-        same(`もう1度の ${how} で、移る`, await until(() => page.evaluate(() => location.pathname), path), path);
-        same(`そのとき（${how}）の焦点は、中身の面`, await until(() => mainFocused(page), true));
+      for (const when of ['', '遅い端末：']) {
+        // 遅い端末のまね：止めた分を、もとの所へ戻す動きが、0.3 秒あとに届く。
+        if (when) await page.evaluate(() => { const go = history.go.bind(history); history.go = (n) => void setTimeout(() => go(n), 300); });
+        for (const [how, here, path] of [['goBack', '/hunt', '/hunt/history'], ['goForward', '/hunt/history', '/hunt']]) {
+          await menu(page).click();
+          await still(page);
+          await page[how]();
+          await closed(page);
+          if (when) await page.waitForTimeout(1500); // 行きすぎるなら、もう行きすぎている
+          same(`${when}開いたまま ${how} では、閉じるだけ`, await until(() => page.evaluate(() => location.pathname), here), here);
+          await page[how]();
+          same(`${when}もう1度の ${how} で、移る`, await until(() => page.evaluate(() => location.pathname), path), path);
+          same(`${when}そのとき（${how}）の焦点は、中身の面`, await until(() => mainFocused(page), true));
+        }
       }
       await page.goto(`${FRAME}/`);
       await ready(page);
@@ -712,6 +734,23 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await page.getByRole('button', { name: 'もう一度' }).click();
       await page.locator('[data-late]').waitFor();
       same('「もう一度」で、描ける', (await at(page)).slice(0, 2), failed.slice(0, 2));
+
+      // 「もう一度」は、消える前に、隠れる。隠れた物が、まだ焦点を持っているうちに、次のこまが来ることがある（Chromium で、20 回に1回ほど）。
+      const quick = await open(browser, '/bag', { before: (p) => p.route('**/assets/late-*.js', (route) => route.abort()) });
+      await until(() => at(quick), failed);
+      await quick.route('**/assets/late-*.js', async (route) => { await new Promise((f) => setTimeout(f, 500)); await route.continue(); });
+      await quick.evaluate(() => {
+        const later = globalThis.requestAnimationFrame;
+        let left = 20;
+        globalThis.requestAnimationFrame = (f) => {
+          if (document.activeElement?.textContent !== 'もう一度' || left-- <= 0) return later(f);
+          queueMicrotask(() => f(performance.now()));
+          return 0;
+        };
+      });
+      await quick.getByRole('button', { name: 'もう一度' }).click();
+      await quick.locator('[data-late]').waitFor();
+      same('押した「もう一度」が消えたら、焦点は、中身の面', await until(() => mainFocused(quick), true));
 
       // 電波が無い：読み込み直さない（ブラウザの「つながらない」画面に、替わってしまう）。
       const off = await open(browser);
