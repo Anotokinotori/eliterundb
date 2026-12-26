@@ -4,7 +4,7 @@
 // - どの画面かを決めるのは、住所の表（packages/domain の pages.ts）だけ。ルーターの木は、同じ表から作る（合っているかは、試験が見る）。
 // - `?` は、ルーターには、1本の文字のまま持たせる（ルーターの書き方では、並びの `,` が崩れ、知らない名前の順も変わる）。
 import { changeSheets, crumbsOf, cut, nameOf, PAGE_KEYS, type PageAddress, type PageKey, PAGES, readAddress, type Sheet, SHEETS } from '@eliterundb/domain';
-import { type BlockerFn, createBrowserHistory, createRootRoute, createRoute, createRouter, type HistoryLocation, type RouterHistory, RouterProvider, useLoaderData } from '@tanstack/react-router';
+import { type BlockerFn, createBrowserHistory, createRootRoute, createRoute, createRouter, type HistoryLocation, rootRouteId, type RouterHistory, RouterProvider, useLoaderData } from '@tanstack/react-router';
 import { createContext, type ReactNode, useMemo } from 'react';
 import { closeTop } from '../ui/layers.tsx';
 import { type Fresh, withoutHash } from './fresh.ts';
@@ -198,7 +198,8 @@ export class Site {
         path: routerPath(PAGES[page].path),
         loader: () => {
           entering();
-          return may(page) ? this.part(`page.${page}`, () => this.#load(page)) : undefined;
+          // 読んではいけないあいだも、もう届いている束は渡す：覆っているあいだに、番号だけが違う所へ戻っても、下の画面は外れない。
+          return may(page) ? this.part(`page.${page}`, () => this.#load(page)) : this.#ready.get(page);
         },
         component: function Page() {
           // 束は、ルーターから受け取る。じかに `#ready` を見ると、届く前に1度描かれたとき（入れるようになった、その時）、届いても、描き直されない。
@@ -277,8 +278,8 @@ export class Site {
     }
   };
 
-  /** 中に入れるようになった：いまの住所の画面に、入り直す（束を読む。もう届いている画面は、作り直されない）。 */
-  readonly admit = () => void this.router.invalidate({ forcePending: true });
+  /** 中に入れるようになった：いまの住所の画面に、入り直す（束を読む。もう届いている画面は、作り直されない）。枠まで入り直すと、束が届くまで、枠ごと隠れる。 */
+  readonly admit = () => void this.router.invalidate({ forcePending: true, filter: ({ routeId }) => routeId !== rootRouteId });
 
   async #loadSheet(name: string): Promise<Part> {
     const load = this.#sheets[name];

@@ -57,6 +57,13 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
   const bodies = (page, name) => { const all = []; page.on('request', (r) => { if (new URL(r.url()).pathname === `/api/${name}`) all.push({ body: r.postDataJSON(), account: r.headers()['x-account'] ?? null }); }); return all; };
   /** ほかのタブで、ログインか名前が替わったことにする。 */
   const ring = async (page, session) => { page.api.session = session; await page.evaluate(() => { const bell = new BroadcastChannel('erd:session'); bell.postMessage('changed'); bell.close(); }); };
+  /** この種類の物が、端末の保存に入るまで待つ。画面には、書き終わる前に出るので、待たずに読み込み直すと、無かったことになる。 */
+  const kept = (page, kind) => until(() => page.evaluate(async (want) => {
+    const asked = (one) => new Promise((yes, no) => { one.onsuccess = () => yes(one.result); one.onerror = () => no(one.error); });
+    const [{ name }] = await indexedDB.databases();
+    const saves = await asked(indexedDB.open(name));
+    try { return (await asked(saves.transaction('items').objectStore('items').getAllKeys())).some(([one]) => one === want); } finally { saves.close(); }
+  }, kind).catch(() => false), true);
   const focused = (page) => page.evaluate(() => { const at = document.activeElement; return at.getAttribute('aria-label') ?? at.labels?.[0]?.textContent ?? at.textContent; });
   const named = (ja, romaji) => json(200, { runner: { id: 'me', name: { ja, romaji } } });
   const edit = async (page, ja, romaji) => { await button(page, '名前を変える').click(); if (ja !== undefined) await field(page, '日本語名').fill(ja); if (romaji !== undefined) await field(page, 'ローマ字').fill(romaji); };
@@ -382,6 +389,7 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       await box(full, 'ルート').click();
       const ONE = [true, false, true, true];
       await until(() => checked(full), ONE);
+      await kept(full, 'publishChoices');
       await full.reload();
       same('残せるようになったら、残る', await until(() => checked(full).catch(() => null), ONE), ONE);
       await full.context().close();
@@ -415,6 +423,7 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       const TOLD = '名前と、申請で公開するものを、ここで変えられます';
       same('初めて開いたら、できることを1文で言う', await until(async () => (await first.getByText(TOLD).count()) > 0, true));
       await until(() => read(first), line('4位'));
+      await kept(first, 'firstTimes');
       await first.reload();
       await until(() => read(first), line('4位'));
       // 出る物は、画面と同じコマで出る（あとから出ることは無い）。
