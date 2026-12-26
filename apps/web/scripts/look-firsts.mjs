@@ -614,11 +614,11 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
         setInterval(() => { const now = [...document.querySelectorAll('[role=dialog] button')].at(-1)?.getAttribute('aria-disabled') === 'true'; if (globalThis.seen.at(-1) !== now) globalThis.seen.push(now); }, 50);
         addEventListener('beforeunload', () => setTimeout(() => window.stop(), 1500)); // 移り始めてから。押すより先に止めると、そのあとの移動は、終わらない
       });
-      await dialog(stays, LOGIN).getByRole('button', { name: 'ログイン' }).click();
+      // 移動の終わりを、待たない：押し終わる前に移り始めると（遅い機械）、WebKit では、止めても、終わったと知らされない。
+      await dialog(stays, LOGIN).getByRole('button', { name: 'ログイン' }).click({ noWaitAfter: true });
       await stays.waitForTimeout(8000);
       same('出かけている途中は、押せない。まだ居るなら、また押せる', await stays.evaluate(() => globalThis.seen), [false, true, false]);
-      await stays.context().unrouteAll({ behavior: 'ignoreErrors' });
-      await stays.context().close();
+      await stays.context().close(); // 受け口（route）を先に外すと、止めてある移動が、本物の Discord へ出る
 
       // 重ねた入れ物の中で押す。
       const over = await open(browser, '/ai');

@@ -201,6 +201,63 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
       quiet(page, '重ねる');
     },
 
+    // 試し（main に入れない）：読み込み直したあと、画面が出ないことがあるか。止まったら、中の様子を書き出す。
+    ...Object.fromEntries((process.env.ONLY ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : []).map((lane) => [`枠・試し：読み直し ${lane}`, async (browser) => {
+      let bad = 0;
+      const N = Number(process.env.TRY ?? 45);
+      for (let k = 0; k < N && bad < 3; k++) {
+        const heard = [];
+        let from = Date.now();
+        const note = (text) => heard.push(`${Date.now() - from} ${text}`);
+        const page = await open(browser, '/ai', { before: (page) => {
+          page.on('request', (r) => note(`→ ${r.resourceType()} ${r.url().slice(-60)}`));
+          page.on('requestfinished', (r) => note(`済 ${r.url().slice(-60)}`));
+          page.on('requestfailed', (r) => note(`× ${r.url().slice(-60)} ${r.failure()?.errorText}`));
+          page.on('console', (m) => note(`言 ${m.type()} ${m.text().slice(0, 200)}`));
+          page.on('pageerror', (e) => note(`誤 ${e.message.slice(0, 200)}`));
+          page.on('framenavigated', (f) => note(`移 ${f.url().slice(-60)}`));
+          page.on('load', () => note('load'));
+          page.on('domcontentloaded', () => note('dom'));
+        } });
+        await people(page);
+        await link(page, '人 5').click();
+        await opened(page, '人 5 の詳細');
+        await link(page, '人 7').click();
+        await is(page, '試し', shown([person(7)], ['人 7 の詳細']));
+        await box(page, '人 7 の詳細').getByRole('radio', { name: 'くわしく' }).click();
+        await is(page, '試し', shown([`${person(7)}.more`], ['人 7 の詳細']));
+        note('---- 読み直す');
+        const at = heard.length;
+        from = Date.now();
+        await page.reload();
+        note('reload が返った');
+        const ok = await page.locator('[data-step]').waitFor({ timeout: 12_000 }).then(() => true, () => false);
+        if (!ok) {
+          bad++;
+          const inside = await Promise.race([
+            page.evaluate(async () => ({
+              state: document.readyState, title: document.title, html: document.documentElement.outerHTML.slice(0, 1200), shown: document.visibilityState,
+              nav: performance.getEntriesByType('navigation').map((n) => [n.type, Math.round(n.duration)]),
+              files: performance.getEntriesByType('resource').map((r) => [r.name.slice(-50), Math.round(r.startTime), Math.round(r.duration), r.responseStatus]),
+              raf: await Promise.race([new Promise((f) => requestAnimationFrame(() => f('来る'))), new Promise((f) => setTimeout(f, 1000, '来ない'))]),
+              locks: await Promise.race([navigator.locks?.query().then((q) => JSON.stringify(q)), new Promise((f) => setTimeout(f, 1000, '答えない'))]),
+              db: await Promise.race([indexedDB.databases().then((d) => JSON.stringify(d)), new Promise((f) => setTimeout(f, 2000, '答えない'))]),
+            })),
+            new Promise((f) => setTimeout(f, 8000, '中を読めない')),
+          ]);
+          console.log(`試し：止まった（${lane} の ${k + 1} 回め）：${JSON.stringify(inside)}`);
+          console.log(`試し：音：${JSON.stringify(heard.slice(at))}`);
+          const later = await page.locator('[data-step]').waitFor({ timeout: 25_000 }).then(() => '出た', () => 'まだ出ない');
+          console.log(`試し：さらに 25 秒待つと：${later}`);
+          await page.reload();
+          console.log(`試し：もう1度読み直すと：${await page.locator('[data-step]').waitFor({ timeout: 12_000 }).then(() => '出た', () => 'まだ出ない')}`);
+        }
+        await page.context().close();
+      }
+      console.log(`試し：${lane}：${N} 回のうち、止まった ${bad}`);
+      same('試し：止まらない', bad, 0);
+    }])),
+
     async '枠・入れ物：一覧の別の候補・中の切り替え'(browser) {
       const page = await open(browser, '/ai');
       await people(page);

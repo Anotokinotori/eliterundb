@@ -2434,7 +2434,7 @@ if (served) {
 }
 
 /** 1つの仕事に許す長さ（ミリ秒）。いちばん長いものでも、2分に届かない。越えたら、終わらないものとして、止める（番を持ち続けないように）。 */
-const LIMIT = 5 * 60_000;
+const LIMIT = 12 * 60_000;
 /** 仕事ごとの、かかった秒。終わりに `.look/times.txt` に、長い順に書く。 */
 const times = [];
 /**
@@ -2503,7 +2503,7 @@ async function share(engines) {
 // 同じ写しで2つ走ると、出力のフォルダを消し合い、関わりのない確かめが落ちる。あとのほうを、断る。
 const RUNNING = join(OUT, 'pid');
 try {
-  const other = Number(readFileSync(RUNNING, 'utf8'));
+  const other = Number(readFileSync(RUNNING, 'utf8')) || NaN; // 空のファイルの 0 は、自分のことになる
   process.kill(other, 0); // 居なければ、投げる
   console.error(`この写しでは、もう1つ走っています（${other}）。終わってから、もう1度。`);
   process.exit(1);
