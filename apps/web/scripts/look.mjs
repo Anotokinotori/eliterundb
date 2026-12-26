@@ -2429,9 +2429,15 @@ if (served) {
 const LIMIT = 5 * 60_000;
 /** 仕事ごとの、かかった秒。終わりに `.look/times.txt` に、長い順に書く。 */
 const times = [];
+/**
+ * 待ちきれずに止まった仕事（ブラウザごと）。混んだ機械では、WebKit が、頁を開く所や押す所で、まれに固まる。ほかの仕事が全部終わってから、1つずつ、
+ * もう1度だけ走らせる。2度めも止まったら、合わないものに数える。値が合わなかった仕事と、`--only` のとき（壊す試しなど）は、やり直さない。
+ */
+const again = new Map();
+const isStuck = (all) => all.length > 0 && all.every((one) => /Timeout \d+ms exceeded/.test(one));
 
 /** プロセスを1つ起こし、jobs が尽きるまで、1つずつ渡す。途中で止まったら、その仕事を、合わないものに数える（残りは、次のプロセスがする）。 */
-const feed = (name, jobs) =>
+const feed = (name, jobs, isLast = false) =>
   new Promise((resolve) => {
     let now = null;
     let from = 0;
@@ -2443,10 +2449,15 @@ const feed = (name, jobs) =>
       clearTimeout(bell);
       isReady = true;
       if (now !== null) {
-        done += sent.done;
-        failures.push(...sent.failures);
-        for (const one of sent.failures) console.error(`合わない：${one}`);
         times.push([Math.round((Date.now() - from) / 1000), `${name}：${now}`]);
+        if (!only && !isLast && isStuck(sent.failures)) {
+          again.set(name, [...(again.get(name) ?? []), now]);
+          for (const one of sent.failures) console.error(`止まった（あとで、もう1度）：${one}`);
+        } else {
+          done += sent.done;
+          failures.push(...sent.failures);
+          for (const one of sent.failures) console.error(`合わない：${one}`);
+        }
       }
       const title = jobs.shift();
       now = title ?? null;
@@ -2478,6 +2489,7 @@ async function share(engines) {
   };
   const lanes = Math.max(1, Math.min(Number(process.env.LOOK_AT_ONCE) || availableParallelism(), Math.floor(freemem() / ROOM)));
   await Promise.all(Array.from({ length: lanes }, (_, i) => lane(engines[i % engines.length])));
+  for (const [name, jobs] of again) for (const left = [...jobs]; left.length > 0; ) await feed(name, left, true);
 }
 
 rmSync(OUT, { recursive: true, force: true });
@@ -2505,4 +2517,4 @@ if (failures.length) {
   console.error(`確かめ ${done} のうち、合わないもの ${failures.length}：\n- ${failures.join('\n- ')}`);
   process.exit(1);
 }
-if (done) console.log(`確かめ ${done}：全部通りました。`);
+if (done) console.log(`確かめ ${done}：全部通りました${again.size ? `（1度めは止まり、2度めで通った：${[...again].flatMap(([name, jobs]) => jobs.map((one) => `${name}：${one}`)).join('・')}）` : ''}。`);
