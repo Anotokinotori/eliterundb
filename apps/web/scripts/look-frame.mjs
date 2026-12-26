@@ -742,7 +742,11 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await quick.evaluate(() => {
         const later = globalThis.requestAnimationFrame;
         let left = 20;
-        globalThis.requestAnimationFrame = (f) => (document.activeElement?.textContent === 'もう一度' && left-- > 0 ? void queueMicrotask(() => f(performance.now())) : later(f));
+        globalThis.requestAnimationFrame = (f) => {
+          if (document.activeElement?.textContent !== 'もう一度' || left-- <= 0) return later(f);
+          queueMicrotask(() => f(performance.now()));
+          return 0;
+        };
       });
       await quick.getByRole('button', { name: 'もう一度' }).click();
       await quick.locator('[data-late]').waitFor();
