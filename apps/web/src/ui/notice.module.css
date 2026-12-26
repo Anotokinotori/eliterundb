@@ -60,12 +60,11 @@
 
   /*
    * 上の枠と、入れ物の頭（どちらも 56px）の、すぐ下（68px から）。下の端には、主の操作・入れ物の足・ソフトのキーボードがある。
-   * 低い画面（拡大したとき・スマホの横向き）で、下に入り切らなければ、並びの中を流せる。上下の余白は、影が、その枠で切れないためのもの。
-   * 並びの枠は、いつもは押せない（知らせのほかの所は、後ろの画面のもの）。入り切らないあいだ（data-full）だけ、押せる物にする：
-   * 押せない枠の中を、WebKit は、上の知らせの上で回しても、流さない。そのとき塞ぐのは、並びの列だけ：左右はスクロールバーの分まで、上は、枠のボタンの下の端（50px）から。
+   * 並びの枠は、いつもは押せない（知らせのほかの所は、後ろの画面のもの）。上下の余白は、影が、枠で切れないためのもの。
    */
   .region {
-    --above: calc(50px + env(safe-area-inset-top, 0px));
+    --shade: 18px;
+    --above: calc(68px - var(--shade) + env(safe-area-inset-top, 0px));
     position: fixed;
     inset-inline: max(0px, (100% - 544px) / 2);
     top: var(--above);
@@ -75,12 +74,18 @@
     align-items: center;
     gap: 8px;
     max-height: calc(100dvh - var(--above));
-    padding: 18px 16px 48px;
-    overflow-y: auto;
-    scroll-padding-block: 8px; /* キーで移ったボタンの、焦点の輪まで見せる */
+    padding: var(--shade) 16px 48px;
+    overflow: hidden;
     pointer-events: none;
   }
+  /*
+   * 低い画面（拡大したとき・スマホの横向き）で、いちばん下の知らせが欠けるあいだ：並びの中を流せる。
+   * 枠も押せる物にする：押せない枠の中を、WebKit は、知らせの上で回しても、流さない。塞ぐのは、並びの列だけ（左右はスクロールバーの分まで。上は、上の枠の下の端から）。
+   */
   .region[data-full] {
+    --shade: 12px;
+    overflow-y: auto;
+    scroll-padding-block: 8px; /* キーで移ったボタンの、焦点の輪まで見せる */
     pointer-events: auto;
   }
   .float {

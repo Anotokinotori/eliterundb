@@ -8,10 +8,10 @@ import { Link } from '../navigation/link.tsx';
 import { cx } from '../ui/cx.ts';
 import { FirstMark } from '../ui/first-mark.tsx';
 import { ForwardIcon } from '../ui/icons.tsx';
+import { watchSize } from '../ui/size.ts';
 import { WORDS } from '../ui/words.ts';
 import styles from './dock.module.css';
 import { First } from './first.tsx';
-import { watchSize } from './size.ts';
 
 /** 固定のボタンが入る所（枠が渡す）。 */
 export const DockSlot = createContext<HTMLElement | null>(null);
@@ -23,7 +23,7 @@ export function Dock({ ai, slot }: { ai: boolean; slot: (at: HTMLElement | null)
     const el = row.current;
     if (!el) return;
     const { style } = document.documentElement;
-    const stop = watchSize(el, () => {
+    const stop = watchSize([el], () => {
       style.setProperty('--dock-w', `${el.offsetWidth}px`);
       style.setProperty('--dock-h', `${el.offsetHeight}px`);
     });
@@ -100,7 +100,7 @@ export const liftDock: RefCallback<HTMLElement> = (bar) => {
   if (!bar) return;
   bars.add(bar);
   lift(); // 面を入れ替えたときに、間の1コマだけ下りて見えないように、その場で書く
-  const stop = watchSize(bar, lift);
+  const stop = watchSize([bar], lift);
   return () => {
     stop();
     bars.delete(bar);
