@@ -51,8 +51,11 @@ async function fakeApi(context) {
 }
 
 export function frameChecks({ same, until, still, overflow, shownOf, focusedName, engine, PATIENCE }) {
-  /** タブを開く。look：画面の仕掛け（sample/frame/screens.tsx）。 */
-  async function open(browser, path = '/', { width = 1280, height = 800, look, api: set, before, ...options } = {}) {
+  /**
+   * タブを開く。look：画面の仕掛け（sample/frame/screens.tsx）。waitUntil：どこまで待って返すか。束を止めたままにする確かめでは、`commit` にする
+   * （止めた束を待つあいだは、WebKit が、読み終わりを知らせないことがある。そのまま待つと、束を放す所まで、進まない）。
+   */
+  async function open(browser, path = '/', { width = 1280, height = 800, look, api: set, before, waitUntil = 'load', ...options } = {}) {
     const context = await browser.newContext({ viewport: { width, height }, locale: 'ja-JP', ...options });
     const api = Object.assign(await fakeApi(context), set);
     if (look) await context.addInitScript((given) => { globalThis.look = given; }, look);
@@ -65,7 +68,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
     page.on('pageerror', (e) => trouble(e.message));
     page.on('console', (m) => { if (m.type() === 'error') trouble(m.text()); });
     if (before) await before(page, context);
-    await page.goto(`${FRAME}${path}`);
+    await page.goto(`${FRAME}${path}`, { waitUntil });
     return page;
   }
   /** いまの、道・題・見えている見出し。3つが食い違わないかを、1度に見る。 */
@@ -733,7 +736,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       // 開いたとき：枠は、端末の側を待たない。
       let let_go;
       const held = new Promise((r) => { let_go = r; });
-      const page = await open(browser, '/', { before: (p) => p.route('**/assets/device-side-*.js', async (route) => { await held; await route.continue().catch(() => {}); }) });
+      const page = await open(browser, '/', { waitUntil: 'commit', before: (p) => p.route('**/assets/device-side-*.js', async (route) => { await held; await route.continue().catch(() => {}); }) });
       await page.getByRole('main').getByText('読み込み中').waitFor();
       same('端末の側を待つあいだも、枠は出ている', [await headShown(page), await page.title()], [56, 'EliteRunDB']);
       let_go();

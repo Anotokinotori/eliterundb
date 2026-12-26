@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,22 @@ const WIN_HOME = 'C:' + '\\Users\\' + 'taroy';
 const ZERO = '0'.repeat(40);
 const emptyConfig = join(mkdtempSync(join(tmpdir(), 'guard-cfg-')), 'gitconfig');
 writeFileSync(emptyConfig, '');
+
+// 走らせるマシンによっては、試しの場所より上のフォルダに、本物の一覧がある。どこで走らせても同じ結果になるように、その一覧だけを、
+// 呼ぶ道具に、無いものとして見せる（道具の側には、一覧を見なくする口を作らない）。
+const outside = [];
+for (let dir = realpathSync(tmpdir()); ; dir = dirname(dir)) {
+  const file = join(dir, '.local', 'guard', 'private-terms.txt');
+  if (existsSync(file)) outside.push(file);
+  if (dirname(dir) === dir) break;
+}
+const HIDE = `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const hidden = new Set(${JSON.stringify(outside)});
+const real = fs.existsSync;
+fs.existsSync = (path) => !hidden.has(path) && real(path);
+syncBuiltinESMExports();`;
+const hide = outside.length ? ['--import', `data:text/javascript,${encodeURIComponent(HIDE)}`] : [];
 
 function env(extra = {}) {
   return {
@@ -47,7 +63,7 @@ function repo(at) {
     g(['commit', '-q', '--no-verify', '-m', message], e);
     return g(['rev-parse', 'HEAD']).trim();
   };
-  const run = (args, input, e) => spawnSync('node', [scan, ...args], { cwd: dir, env: env(e), encoding: 'utf8', input });
+  const run = (args, input, e) => spawnSync('node', [...hide, scan, ...args], { cwd: dir, env: env(e), encoding: 'utf8', input });
   /** 送り先（中身の無いリポジトリ）を作って、origin にする。 */
   const remote = () => {
     const url = mkdtempSync(join(tmpdir(), 'guard-remote-'));
