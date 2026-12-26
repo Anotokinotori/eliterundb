@@ -3,7 +3,8 @@
 // - 流れの中（ヘッダーの上）に置く。増えても減っても、送って読んでいる所は動かさない（useLead）。
 // - いちばん上の1つだけを、全部見せる。ほかは、1行にまとめ、押すと出す（広い画面で2つなら、そのまま並べる）。事故の知らせは、まとめない。
 import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { useMade, useStatus } from '../app/context.tsx';
+import { useEntrance, useMade, useStatus } from '../app/context.tsx';
+import { isOutside } from '../app/entrance.ts';
 import { deviceMemory } from '../app/memory.ts';
 import type { Status } from '../app/status.ts';
 import { useNewer } from '../navigation/here.ts';
@@ -118,6 +119,7 @@ export function Bands({ fold }: Fold) {
 export function BandList({ fold: [put, setPut] }: Fold) {
   const status = useStatus();
   const { busy, halted } = status;
+  const outside = isOutside(useEntrance().door);
   const made = useMade();
   const newer = useNewer();
   const wide = useWiderThan('md');
@@ -151,10 +153,12 @@ export function BandList({ fold: [put, setPut] }: Fold) {
                 {parts}（{backWord(busy, busy.at)}に戻ります）
               </dd>
             </div>
-            <div>
-              <dt>いまも使える</dt>
-              <dd>この端末のデータ{made('app') ? '・計測（PCのアプリ）' : ''}</dd>
-            </div>
+            {outside ? null : (
+              <div>
+                <dt>いまも使える</dt>
+                <dd>この端末のデータ{made('app') ? '・計測（PCのアプリ）' : ''}</dd>
+              </div>
+            )}
           </dl>
         </Callout>
       ),

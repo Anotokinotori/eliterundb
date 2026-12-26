@@ -3,7 +3,7 @@
 import { ACCOUNT_HEADER } from '@eliterundb/api-contract';
 import { addressOf, type PageKey } from '@eliterundb/domain';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { ask } from '../../api/ask.ts';
+import { ask, REPLY_WAIT } from '../../api/ask.ts';
 import { useClient, useEntrance, useMade, useSession, useSignIn, useStatus } from '../../app/context.tsx';
 import { LOGIN_TROUBLE } from '../../app/login.ts';
 import type { EntryProps } from '../../frame/entry.tsx';
@@ -70,7 +70,7 @@ export function Enter({ over = false }: EntryProps) {
   const closed = door === 'out' && (halted === 'all' || features.includes('login'));
   const cards: Record<Exclude<Stage, 'wait'>, () => ReactNode> = {
     again: () => <Again over={over} toKey={() => setToKey(true)} />,
-    key: () => <KeyCard />,
+    key: () => <KeyCard approval={approval} />,
     apply: () => <Apply approval={approval} />,
     waiting: () => <InReview />,
     admitted: () => (
@@ -170,7 +170,7 @@ const KEY_TROUBLE = {
   stopped: 'いまはメンテナンス中です。時間をおいて、もう一度、押してください。',
 } as const;
 
-function KeyCard() {
+function KeyCard({ approval }: { approval: boolean }) {
   const { key, keyNeeded, entrance } = useEntrance();
   const { start, leaving } = useSignIn('key');
   const trouble = key.at === 'none' || key.at === 'asking' || key.at === 'open' ? null : KEY_TROUBLE[key.at];
@@ -184,7 +184,7 @@ function KeyCard() {
       </Button>
       <div className={styles.other}>
         <button type="button" className={styles.link} aria-disabled={leaving} onClick={() => leaving || void start()}>
-          許可された人は、Discordでログイン
+          {approval ? '許可された' : '前に入った'}人は、Discordでログイン
         </button>
         {keyNeeded ? (
           <p role="status" className={styles.note}>
@@ -279,7 +279,7 @@ function Withdrawing() {
   const dueAt = session.state === 'in' ? session.withdrawing?.dueAt : undefined;
   const cancel = async () => {
     setAsking(true);
-    const reply = await ask(() => client.api.withdrawal.cancel.$post());
+    const reply = await ask((init) => client.api.withdrawal.cancel.$post({}, { init }), REPLY_WAIT);
     // もう無かった（ほかの端末で、先に取り消した）ときも、いまを聞き直せば、合う。
     if (reply.type === 'ok') await changed();
     else notify({ tone: 'fail', key: 'withdrawal', text: '取り消せませんでした。もう一度、押してください。' });
@@ -298,18 +298,18 @@ function Withdrawing() {
 
 function Unreached() {
   const { askSession } = useSession();
+  const { key, entrance } = useEntrance();
+  const { busy } = useStatus();
   const [asking, setAsking] = useState(false);
+  const again = () => {
+    setAsking(true);
+    void askSession().finally(() => setAsking(false));
+    if (key.at === 'far') void entrance.check(key.text, true); // リンクで来た鍵も、届いていない
+  };
   return (
     <>
-      <p className={styles.text}>電波の届く所で、もう一度、押してください。</p>
-      <Button
-        className={styles.go}
-        pending={asking}
-        onClick={() => {
-          setAsking(true);
-          void askSession().finally(() => setAsking(false));
-        }}
-      >
+      <p className={styles.text}>{busy === null ? '電波の届く所で、もう一度、押してください。' : KEY_TROUBLE.busy}</p>
+      <Button className={styles.go} pending={asking} onClick={again}>
         もう一度
       </Button>
     </>
@@ -329,7 +329,7 @@ function Naming({ enter }: { enter: (open: () => void) => void }) {
     if (name === null || sending || session.state !== 'in') return;
     setSending(true);
     // だれのつもりで決めるかを書く：ほかのタブでログインが替わっていれば、サーバーが断る。
-    const reply = await ask(() => client.api.records.name.$post({ json: { name } }, { headers: { [ACCOUNT_HEADER]: session.id } }));
+    const reply = await ask((init) => client.api.records.name.$post({ json: { name } }, { init, headers: { [ACCOUNT_HEADER]: session.id } }), REPLY_WAIT);
     setSending(false);
     setRest(restOf(reply));
     setTrouble(null);

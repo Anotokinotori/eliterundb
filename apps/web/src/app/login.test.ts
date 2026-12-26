@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { createApiClient } from '../api/client.ts';
 import type { TabMemory } from '../navigation/fresh.ts';
 import { arriveFromLogin, returnTo, signIn } from './login.ts';
@@ -107,6 +107,27 @@ describe('ログインを始める', () => {
       const quits = () => ((wanted = false), answer()); // 尋ねたあと、答えの前に
       expect(await start(quits, memory, { wanted: () => wanted })).toEqual({ began: 'dropped', left: [] });
       expect(map.size).toBe(0);
+    }
+  });
+
+  test('答えが来ないまま止まったら、10秒で、始められなかったと言う。あとから来ても、出かけない', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: (response: Response) => void = () => {};
+      let signal: RequestInit['signal'];
+      const left: string[] = [];
+      const said: string[] = [];
+      const client = createApiClient({ baseUrl: 'https://site.test', fetch: (_input, init) => new Promise((done) => ((answer = done), (signal = init?.signal))) });
+      void signIn({ client, memory: null, here: '/', leave: (url) => (left.push(url), true), wanted: () => true }).then((began) => said.push(began));
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect([said, signal?.aborted]).toEqual([[], false]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signal?.aborted, '前の答えのクッキーが、次に始めた分を、上書きしない').toBe(true);
+      answer(say(200, { url: 'https://discord.com/x', keyed: false })());
+      await vi.advanceTimersByTimeAsync(0);
+      expect([said, left]).toEqual([['failed'], []]);
+    } finally {
+      vi.useRealTimers();
     }
   });
 

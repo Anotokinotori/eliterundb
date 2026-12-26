@@ -28,12 +28,15 @@
   }
 
   .preview {
-    display: grid;
-    grid-template-columns: auto 72px auto minmax(0, 1fr);
-    column-gap: 8px;
+    container-type: inline-size;
     margin-top: 22px;
     border-block: 1px solid var(--color-ink);
     border-bottom-color: var(--color-rule);
+  }
+  .table {
+    display: grid;
+    grid-template-columns: auto 72px auto minmax(0, 1fr);
+    column-gap: 8px;
   }
   .line {
     display: grid;
@@ -74,17 +77,32 @@
   .none {
     color: var(--color-edge);
   }
-  @media (width >= 45rem) {
-    .fields {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-    }
-    .preview {
+  @container (width >= 28rem) {
+    .table {
       grid-template-columns: auto 150px auto minmax(0, 1fr);
       column-gap: 14px;
     }
     .figure,
     .who {
       font-size: var(--text-fig-m);
+    }
+  }
+  /* 字を大きくしている人：名前が見えるように、見本の編成を外して、名前だけの行を作る。 */
+  @container (width < 14rem) {
+    .table {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+    .line > :nth-child(2) {
+      display: none;
+    }
+    .line > :last-child {
+      grid-column: 1 / -1;
+      padding-block: 6px;
+    }
+  }
+  @media (width >= 45rem) {
+    .fields {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
     }
   }
 }

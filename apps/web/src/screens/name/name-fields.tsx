@@ -29,24 +29,26 @@ export function NamePreview({ romaji }: { romaji: string }) {
   const shown = romajiTrouble(romaji) === null ? romaji.trim() : '';
   const empty = <span className={styles.team} />;
   return (
-    <div role="img" aria-label={`ランキングでの見え方${shown && `：${SAMPLE.rank}位 ${shown}`}`} className={styles.preview}>
-      <div className={cx(styles.line, styles.heads)}>
-        <span>Rank</span>
-        <span>Team</span>
-        <span>Time</span>
-        <span>Runner</span>
-      </div>
-      <div className={cx(styles.line, styles.row)}>
-        <span className={cx('voice-rank', styles.figure)}>{SAMPLE.rank}</span>
-        <Quiet instead={empty}>
-          <Suspense fallback={empty}>
-            <Inside>
-              <Team />
-            </Inside>
-          </Suspense>
-        </Quiet>
-        <Time ms={SAMPLE.ms} digits={2} voice="rank" className={styles.figure} />
-        <span className={cx('voice-figure', styles.who, shown === '' && styles.none)}>{shown || 'ROMAJI'}</span>
+    <div role="img" aria-label={`ホームでの見え方${shown && `：${SAMPLE.rank}位 ${shown}`}`} className={styles.preview}>
+      <div className={styles.table}>
+        <div className={cx(styles.line, styles.heads)}>
+          <span>Rank</span>
+          <span>Team</span>
+          <span>Time</span>
+          <span>Runner</span>
+        </div>
+        <div className={cx(styles.line, styles.row)}>
+          <span className={cx('voice-rank', styles.figure)}>{SAMPLE.rank}</span>
+          <Quiet instead={empty}>
+            <Suspense fallback={empty}>
+              <Inside>
+                <Team />
+              </Inside>
+            </Suspense>
+          </Quiet>
+          <Time ms={SAMPLE.ms} digits={2} voice="rank" className={styles.figure} />
+          <span className={cx('voice-figure', styles.who, shown === '' && styles.none)}>{shown || 'ROMAJI'}</span>
+        </div>
       </div>
     </div>
   );

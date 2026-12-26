@@ -1,6 +1,7 @@
-import type { Crumb } from '@eliterundb/domain';
+import { addressOf, type Crumb, PAGES, readAddress } from '@eliterundb/domain';
 import { Fragment } from 'react';
 import { useFirsts } from '../app/context.tsx';
+import { ENTRY, freeToRead } from '../app/entrance.ts';
 import { type Here, useGivenName } from '../navigation/here.ts';
 import { Link } from '../navigation/link.tsx';
 import { backOf } from '../navigation/site.tsx';
@@ -9,9 +10,25 @@ import { ReturnIcon } from '../ui/icons.tsx';
 import { FirstNote } from './first.tsx';
 import styles from './frame.module.css';
 
+/** 入室していない人には、ホームも、ほかの中の画面も、入口になる（DK-0172）。 */
+const DOORSTEP: Crumb = { page: ENTRY, href: addressOf(ENTRY), title: PAGES[ENTRY].title, one: false };
+function leadToDoor(here: Here, back: ReturnType<typeof backOf>): typeof back {
+  if (back === null || freeToRead(readAddress(back.href).page)) return back;
+  return here.depth > 0 && here.from !== null ? { href: back.href, name: DOORSTEP.title } : { href: DOORSTEP.href, name: null };
+}
+
+type SubheaderProps = {
+  here: Here;
+  crumbs: readonly Crumb[];
+  lost: string;
+  names: ReadonlyMap<string, string>;
+  /** 入室していない人に見せている。 */
+  outside: boolean;
+};
 /** 「← 戻る」と、パンくず（UI-DEC-0038@r5）と、初めて開いた画面の吹き出し。追従させない。 */
-export function Subheader({ here, crumbs, lost, names }: { here: Here; crumbs: readonly Crumb[]; lost: string; names: ReadonlyMap<string, string> }) {
-  const back = backOf(here, names);
+export function Subheader({ here, crumbs: all, lost, names, outside }: SubheaderProps) {
+  const back = outside ? leadToDoor(here, backOf(here, names)) : backOf(here, names);
+  const crumbs = outside ? all.map((crumb) => (crumb.page === 'home' ? DOORSTEP : crumb)) : all;
   const name = useGivenName();
   const { note, close } = useFirsts();
   const says = note?.page === here.page ? note.says : null;

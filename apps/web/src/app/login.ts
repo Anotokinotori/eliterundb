@@ -2,7 +2,7 @@
 // 開いていた住所は、そのタブの覚えに置いておき、戻ったら、そこへ置き換える。
 import { isLoginResult, LOGIN_RESULT_PARAM, type LoginResult } from '@eliterundb/api-contract';
 import { PROCEDURES, readAddress } from '@eliterundb/domain';
-import { ask } from '../api/ask.ts';
+import { ask, REPLY_WAIT } from '../api/ask.ts';
 import type { ApiClient } from '../api/client.ts';
 import type { TabMemory } from '../navigation/fresh.ts';
 
@@ -56,7 +56,7 @@ type SignInParts = {
 };
 /** ログインを始める。うまくいけば、Discord へ移る。 */
 export async function signIn({ client, memory, here, at = '', leave, wanted, key }: SignInParts): Promise<SignIn> {
-  const reply = await ask(() => client.api.login.discord.$post({ json: key === undefined ? {} : { key } }));
+  const reply = await ask((init) => client.api.login.discord.$post({ json: key === undefined ? {} : { key } }, { init }), REPLY_WAIT);
   if (!wanted()) return 'dropped';
   if (reply.type === 'busy') return 'busy';
   if (reply.type === 'refused') return ['feature-stopped', 'maintenance'].includes(reply.code) ? 'stopped' : 'failed';
@@ -70,9 +70,12 @@ export async function signIn({ client, memory, here, at = '', leave, wanted, key
   return leave(reply.body.url) ? 'leaving' : 'asking';
 }
 
+/** 出かけ始めてから、これだけたってもまだ居るなら、出かけなかったとみる（ミリ秒）。ブラウザの「中止」や、スマホで Discord のアプリに替わったことは、知らされない。 */
+export const STILL_HERE = 6_000;
+
 /** 戻ってきたときの、うまくいかなかった訳。 */
 export const LOGIN_TROUBLE: Record<Exclude<LoginResult, 'signed-in'>, string> = {
-  'key-needed': 'はじめての方は、トークンを入れて、申請してください。',
+  'key-needed': 'はじめての方は、先にトークンを入れてください。',
   cancelled: 'ログインをやめました。',
   expired: 'ログインが途中で切れました。もう一度、始めてください。',
   maintenance: 'メンテナンス中のため、はじめての方は、いまは入れません。',

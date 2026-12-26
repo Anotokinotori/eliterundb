@@ -4,8 +4,9 @@
 // - 段は、サーバーの答えから決める。戻ってきた住所の `?login=` の名前からは、決めない（だれでも付けられる。DK-0071）。
 // - 入口の鍵は、このタブのメモリだけに持つ。Discord へ出かけるあいだだけ、タブの覚えに置き、戻ったら、読んですぐ消す（DK-0173）。
 import type { ApiReply, EntranceMode, LoginResult } from '@eliterundb/api-contract';
-import { type PageKey, PAGES } from '@eliterundb/domain';
+import { cut, type PageKey, PAGES, readAddress } from '@eliterundb/domain';
 import { ask } from '../api/ask.ts';
+import { ANSWER_WAIT, Asker } from '../api/asker.ts';
 import type { ApiClient } from '../api/client.ts';
 import type { TabMemory } from '../navigation/fresh.ts';
 import type { DeviceMemory } from './memory.ts';
@@ -18,6 +19,8 @@ import type { Session, SiteStatus } from './status.ts';
  * - out：ログインしていない（鍵 → 申請）。waiting：確認中（見送り・取り消しも、同じ。GTM-DEC-0008・0010）。naming：名前を決めていない。
  */
 export type Door = 'inside' | 'soon' | 'asking' | 'unreached' | 'out' | 'waiting' | 'naming' | 'suspended' | 'withdrawing';
+/** 中の画面（枠も）を、使えないか。 */
+export const isOutside = (door: Door) => door !== 'inside' && door !== 'soon';
 
 /** この端末で、前に入れたか。in：入れていた。was：入れていたが、ログインが切れた。left：入れていて、自分でログアウトした。 */
 type Before = 'in' | 'was' | 'left' | null;
@@ -72,7 +75,7 @@ const NO_KEY: EntranceNow['key'] = { text: '', at: 'none' };
 const NO_NAME: EntranceNow['draft'] = { ja: '', romaji: '' };
 
 /**
- * 開いた住所（`/enter#鍵`）と、タブの覚えから、鍵を取り出す。どちらからも、消す。
+ * 開いた住所（`/enter#鍵`。大文字などの、入口に直る書き方でも）と、タブの覚えから、鍵を取り出す。どちらからも、消す。
  * href は、鍵を消した住所。tried：前に合っていた鍵を持って、Discord から戻った。
  */
 export function takeKey(href: string, memory: TabMemory): { href: string; key: string | null; tried: boolean } {
@@ -83,12 +86,12 @@ export function takeKey(href: string, memory: TabMemory): { href: string; key: s
   } catch {
     // 覚えが使えなければ、もう一度、入れてもらう。
   }
-  const linked = /^(\/enter\/?(?:\?[^#]*)?)#(.*)$/s.exec(href);
-  if (!linked) return { href, key: kept, tried: kept !== null };
-  const key = linked[2]?.trim() ?? '';
-  return { href: linked[1] ?? '/enter', key: key === '' ? kept : key, tried: key === '' && kept !== null };
+  const { path, search, hash } = cut(href);
+  if (hash === '' || readAddress(path).page !== ENTRY) return { href, key: kept, tried: kept !== null };
+  const key = hash.slice(1).trim();
+  return { href: `${path}${search}`, key: key === '' ? kept : key, tried: key === '' && kept !== null };
 }
-/** Discord へ出かけるあいだ、鍵を預ける。覚えられなければ、戻ったときに、もう一度、入れてもらう。null：預けた物を消す（出かけたページが、そのまま生き返った）。 */
+/** Discord へ出かけるときに、鍵を預ける。覚えられなければ、戻ったときに、もう一度、入れてもらう。null：預けた物を消す（出かけたページが、そのまま生き返った）。 */
 export function carryKey(memory: TabMemory, key: string | null) {
   try {
     if (key === null) memory?.removeItem(TRIP);
@@ -116,8 +119,13 @@ export class Entrance {
   #later = false;
   /** 書きかけの名前の、持ち主。 */
   #owner: string | null = null;
-  /** 鍵を書き替える・使い終わると進む。前に聞いた答えを、あとから上に書かない。 */
-  #turn = 0;
+  /** いま入れてある鍵を、確かめる。 */
+  readonly #keys = new Asker({
+    send: () => ask(() => this.#options.client.api.login.key.$post({ json: { key: this.#now.key.text } })),
+    wait: ANSWER_WAIT,
+    late: () => this.#tell('far'),
+    heard: (reply) => this.#tell(keyAnswer(reply)),
+  });
 
   constructor(options: EntranceOptions) {
     this.#options = options;
@@ -165,32 +173,36 @@ export class Entrance {
     this.#options.memory.set(INSIDE, before);
   }
   #dropKey() {
-    this.#turn++;
+    this.#keys.drop();
     if (this.#now.key !== NO_KEY || this.#now.keyNeeded) this.#set({ key: NO_KEY, keyNeeded: false });
   }
 
   /** 中を見せてよいか（束を読んでよいか）。 */
-  readonly ready = () => this.#now.door === 'inside' || this.#now.door === 'soon';
+  readonly ready = () => !isOutside(this.#now.door);
 
   /** 鍵の欄に、字を入れた。 */
   readonly type = (text: string) => {
-    this.#turn++;
+    this.#keys.drop();
     this.#set({ key: { text, at: 'none' } });
   };
   /** 鍵を確かめる。何度でも（GTM-DEC-0007）。 */
   readonly check = async (text = this.#now.key.text, linked = false): Promise<void> => {
     const key = text.trim();
     if (key === '') return;
-    const turn = ++this.#turn;
+    if (key !== this.#now.key.text) this.#keys.drop();
     this.#set({ key: { text: key, at: 'asking', ...(linked && { linked }) } });
-    const reply = await ask(() => this.#options.client.api.login.key.$post({ json: { key } }));
-    if (turn !== this.#turn) return;
-    this.#set({ key: { text: key, at: keyAnswer(reply) } });
+    await this.#keys.ask();
   };
+  #tell(at: KeyAnswer) {
+    this.#set({ key: { text: this.#now.key.text, at } });
+  }
   /** 前に合っていた鍵を持って、戻ってきた。gone：もう合わない。 */
   readonly retake = (key: string, gone: boolean) => this.#set({ key: { text: key, at: gone ? 'wrong' : 'open' } });
   /** ログインを始めたら、鍵が、もう合わなかった。 */
-  readonly refuse = () => this.#set({ key: { text: this.#now.key.text, at: 'wrong' } });
+  readonly refuse = () => {
+    this.#keys.drop();
+    this.#tell('wrong');
+  };
   /** 申請から、鍵の段へ戻る。入れた字は、残す。 */
   readonly back = () => this.type(this.#now.key.text);
   readonly needKey = () => this.#set({ keyNeeded: true });

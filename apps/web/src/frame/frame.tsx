@@ -1,7 +1,7 @@
 import { addressOf, type Crumb, crumbsOf, nameOf, PAGES, type Sheet } from '@eliterundb/domain';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useEntrance, useFirstMove, usePageFeatures, useStatus } from '../app/context.tsx';
-import { ENTRY, freeToRead } from '../app/entrance.ts';
+import { ENTRY, freeToRead, isOutside } from '../app/entrance.ts';
 import { gate, tellShut } from '../app/gate.ts';
 import { stopped } from '../app/status.ts';
 import { type Came, Screen, useArrival, useCame, useHere, useLooking, useSite, useTopTitle } from '../navigation/here.ts';
@@ -96,7 +96,7 @@ export function Frame() {
   const soon = barred && !used && !held && !atDoor;
   const shut = off && !halt && !used && !barred;
   /** 入室していない人に見せる枠。覆っているあいだは、下の枠を、そのまま残す。 */
-  const outside = !covered && door !== 'inside' && door !== 'soon';
+  const outside = !covered && isOutside(door);
   // 入れる人が、入口の住所を開いた。
   const past = here.page === ENTRY && door === 'inside';
   useEffect(() => {
@@ -206,7 +206,7 @@ export function Frame() {
           />
         ) : null}
         {kind === 'admin' ? <AdminHead trail={trail} /> : null}
-        {headed && !row?.bare ? <Subheader here={here} crumbs={crumbs} lost={plain} names={erased ? NO_NAMES : site.names} /> : null}
+        {headed && !row?.bare ? <Subheader here={here} crumbs={crumbs} lost={plain} names={erased ? NO_NAMES : site.names} outside={outside} /> : null}
         <main ref={main} id="main" tabIndex={-1} aria-label={title} className={styles.main}>
           {kind === 'hunt' && !erased ? <HuntHead title={title} trail={trail} covered={layout !== 'page'} answers={how === 'called'} /> : null}
           <div ref={body} className={cx(styles.body, layout === 'page' && styles.lane)}>

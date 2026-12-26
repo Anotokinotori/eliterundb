@@ -1,6 +1,6 @@
 import { ENTRANCE_MODES, type EntranceMode } from '@eliterundb/api-contract';
 import { PAGE_KEYS } from '@eliterundb/domain';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { createApiClient } from '../api/client.ts';
 import { carryKey, type Door, doorOf, Entrance, freeToRead, takeKey } from './entrance.ts';
 import type { Session } from './status.ts';
@@ -71,6 +71,9 @@ describe('鍵を、住所と覚えから取り出す', () => {
     [`/enter/#${KEY}`, '/enter/', KEY],
     [`/enter?login=cancelled#${KEY}`, '/enter?login=cancelled', KEY],
     [`/enter# ${KEY} `, '/enter', KEY],
+    [`/Enter#${KEY}`, '/Enter', KEY],
+    [`//enter#${KEY}`, '//enter', KEY],
+    [`/%65nter?a#${KEY}`, '/%65nter?a', KEY],
     ['/enter#', '/enter', null],
     ['/enter', '/enter', null],
     [`/#${KEY}`, `/#${KEY}`, null],
@@ -201,6 +204,56 @@ describe('入口の鍵', () => {
     go();
     await second;
     expect(entrance.shown()).toMatchObject({ door: 'waiting', key: { text: '', at: 'none' } });
+  });
+
+  test('確かめている途中で、別の鍵のリンクを開いた：新しいほうを送り、前の鍵の答えを、使わない。もう合わないと分かったあとも', async () => {
+    const { entrance, next, sent } = setUp({ session: OUT });
+    let go = () => {};
+    next.held = new Promise((done) => (go = done));
+    const first = entrance.check('前の鍵', true);
+    Object.assign(next, { held: null, answer: { status: 200, body: { opens: false } } });
+    await entrance.check(KEY, true);
+    expect([sent, entrance.shown().key]).toEqual([[{ key: '前の鍵' }, { key: KEY }], { text: KEY, at: 'wrong' }]);
+    go();
+    await first;
+    expect(entrance.shown().key).toEqual({ text: KEY, at: 'wrong' });
+
+    Object.assign(next, { held: new Promise<void>((done) => (go = done)), answer: { status: 200, body: { opens: true } } });
+    const last = entrance.check(KEY);
+    entrance.refuse();
+    go();
+    await last;
+    expect(entrance.shown().key).toEqual({ text: KEY, at: 'wrong' });
+  });
+
+  test('答えが来ないまま止まったら、届かなかったと言う。もう一度で、新しく送る。遅れて来た答えも、使う', async () => {
+    vi.useFakeTimers();
+    try {
+      const { entrance, next, sent } = setUp({ session: OUT });
+      const at = () => entrance.shown().key;
+      let go = () => {};
+      next.held = new Promise((done) => (go = done));
+      void entrance.check(KEY, true);
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(at()).toEqual({ text: KEY, at: 'asking', linked: true });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(at()).toEqual({ text: KEY, at: 'far' });
+      const again = entrance.check();
+      expect([sent.length, at()]).toEqual([2, { text: KEY, at: 'asking' }]);
+      go();
+      await again;
+      expect(at()).toEqual({ text: KEY, at: 'open' });
+
+      next.held = new Promise((done) => (go = done));
+      void entrance.check(KEY);
+      await vi.advanceTimersByTimeAsync(5_000);
+      entrance.type('別の字');
+      go();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(at(), '書き替えたら、前の字の答えは、使わない').toEqual({ text: '別の字', at: 'none' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('戻る・もう合わない・鍵なしで断られた。ログインしたら、忘れる', () => {

@@ -7,7 +7,8 @@
 //   前の答えに、`halt`（切り替えの分）を足す。
 import { API_FEATURES, type ApiFeature, type Notice, NOTICE_KINDS, readReply } from '@eliterundb/api-contract';
 import { type PageKey, PAGES, type RunnerName } from '@eliterundb/domain';
-import { ask } from '../api/ask.ts';
+import { ask, REPLY_WAIT } from '../api/ask.ts';
+import { ANSWER_WAIT, Asker } from '../api/asker.ts';
 import type { ApiClient } from '../api/client.ts';
 import type { Displaced } from '../store/db.ts';
 import type { DeviceMemory } from './memory.ts';
@@ -80,8 +81,6 @@ export type StatusOptions = {
 
 /** はじめの答えを、待つ限り（ミリ秒）。つながりにくい所で、待っている印だけの画面を、続けない。過ぎても、答えは使う。 */
 const WAIT = 10_000;
-/** ログインの答えを、待つ限り。前に入れた人は、これを過ぎたら、中を使える（DK-0172）。過ぎても、答えは使う。 */
-const SESSION_WAIT = 5_000;
 /** 画面に戻っても、これより短い間では、聞き直さない。 */
 const REST = 60_000;
 /** 見えているあいだ、聞き直す間：ふだんと、止めている・混んでいる・分からないあいだ。 */
@@ -119,9 +118,6 @@ export class SiteStatus {
   #changed = false;
   /** 止まっているかを、サーバーが読めなかった。次に答えるまで、そのまま（あいだの聞き直しが、届かなくても）。 */
   #unsure = false;
-  #asking: { health: Promise<void> | null; session: Promise<void> | null } = { health: null, session: null };
-  /** ログアウトや、ほかのタブの知らせで、進む。前に聞き始めた答えを、あとから上に書かない。 */
-  #turn = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(options: StatusOptions) {
@@ -175,13 +171,16 @@ export class SiteStatus {
   /** 止めている物と、全体への知らせを、聞く。 */
   askHealth(): Promise<void> {
     this.#lastAsked = this.#options.now();
-    this.#asking.health ??= (async () => {
-      const limit = setTimeout(() => {
-        if (this.#now.stops === 'asking') this.#set({ stops: 'unknown' });
-      }, WAIT);
-      const reply = await ask(() => this.#options.client.api.health.$get());
-      clearTimeout(limit);
-      this.#asking.health = null;
+    return this.#health.ask();
+  }
+  readonly #health = new Asker({
+    send: () => ask(() => this.#options.client.api.health.$get()),
+    wait: WAIT,
+    late: () => {
+      if (this.#now.stops === 'asking') this.#set({ stops: 'unknown' });
+      this.#later();
+    },
+    heard: (reply) => {
       const now = this.#options.now();
       let told = false;
       if (reply.type === 'busy') this.#ranOut(reply.retryAfterMs, 'whole');
@@ -210,29 +209,33 @@ export class SiteStatus {
         this.#options.memory.set(KEPT, JSON.stringify(kept));
       }
       if (this.#now.stops === 'asking') this.#set({ stops: 'unknown' });
-      clearTimeout(this.#timer);
-      this.#timer = setTimeout(
-        () => {
-          if (this.#options.visible()) void this.askHealth();
-          else this.#lastAsked = -Infinity; // 戻ってきたら、すぐ聞く
-        },
-        this.#full || this.#now.halted || this.#unsure ? POLL : LOOK,
-      );
-    })();
-    return this.#asking.health;
+      this.#later();
+    },
+  });
+  /** 見えているあいだ、間をおいて、聞き続ける。 */
+  #later() {
+    clearTimeout(this.#timer);
+    this.#timer = setTimeout(
+      () => {
+        if (this.#options.visible()) void this.askHealth();
+        else this.#lastAsked = -Infinity; // 戻ってきたら、すぐ聞く
+      },
+      this.#full || this.#now.halted || this.#unsure ? POLL : LOOK,
+    );
   }
 
-  /** だれがログインしているかを、聞く。 */
+  /** だれがログインしているかを、聞く。返すもの：答えを映し終わるか、待つ限り（5秒）を過ぎたら、済む。 */
   askSession(): Promise<void> {
-    const turn = this.#turn;
-    this.#asking.session ??= (async () => {
-      const limit = setTimeout(() => {
-        if (this.#now.session.state === 'asking') this.#set({ session: { state: 'unknown' } });
-      }, SESSION_WAIT);
-      const reply = await ask(() => this.#options.client.api.session.$get());
-      clearTimeout(limit);
-      if (turn !== this.#turn) return;
-      this.#asking.session = null;
+    return this.#session.ask();
+  }
+  readonly #session = new Asker({
+    send: () => ask(() => this.#options.client.api.session.$get()),
+    // 過ぎたら、前に入れた人は、中を使える（DK-0172）。
+    wait: ANSWER_WAIT,
+    late: () => {
+      if (this.#now.session.state === 'asking') this.#set({ session: { state: 'unknown' } });
+    },
+    heard: (reply) => {
       const { session } = this.#now;
       if (reply.type === 'ok') {
         const { id, admitted, suspended, withdrawing } = reply.body;
@@ -245,13 +248,13 @@ export class SiteStatus {
       // 届かなかったときは、前の答えのまま（つながっていないだけで、ログアウトしたことにしない）。変えたと分かっている名前だけは、出さない。
       else if (session.state === 'asking') this.#set({ session: { state: 'unknown' } });
       else if (session.state === 'in' && this.#changed) this.#set({ session: { ...session, name: null } });
-    })();
-    return this.#asking.session;
-  }
+      // 1日の枠が尽きている。どこまで止まっているかは、次の答えで分かる。
+      if (reply.type === 'busy' && this.#ranOut(reply.retryAfterMs, 'login')) void this.askHealth();
+    },
+  });
   /** 前に聞き始めた答えを捨てて、聞き直す。 */
   #afresh(): Promise<void> {
-    this.#turn++;
-    this.#asking.session = null;
+    this.#session.drop();
     this.#changed = true;
     return this.askSession();
   }
@@ -265,8 +268,7 @@ export class SiteStatus {
   readonly named = (name: RunnerName) => {
     const { session } = this.#now;
     if (session.state !== 'in') return;
-    this.#turn++; // 決める前に聞き始めた答えを、上に書かない
-    this.#asking.session = null;
+    this.#session.drop(); // 決める前に聞き始めた答えを、上に書かない
     this.#changed = false;
     this.#set({ session: { ...session, name, named: true } });
     this.tellOthers();
@@ -274,11 +276,10 @@ export class SiteStatus {
 
   /** ログアウトする。返すもの：できたか。 */
   async signOut(): Promise<boolean> {
-    const reply = await ask(() => this.#options.client.api.session['sign-out'].$post());
+    const reply = await ask((init) => this.#options.client.api.session['sign-out'].$post({}, { init }), REPLY_WAIT);
     const out = reply.type === 'ok' || (reply.type === 'refused' && reply.code === 'signed-out');
     if (out) {
-      this.#turn++;
-      this.#asking.session = null;
+      this.#session.drop();
       this.#set({ session: { state: 'out', left: true } });
       this.#options.bell?.postMessage('changed');
     }

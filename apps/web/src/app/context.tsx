@@ -5,6 +5,7 @@ import type { ApiClient } from '../api/client.ts';
 import type { Entrance } from './entrance.ts';
 import type { Firsts } from './firsts.ts';
 import { tellLogin } from './gate.ts';
+import { STILL_HERE } from './login.ts';
 import type { News } from './news.ts';
 import type { PageFeatures, SiteStatus, Status } from './status.ts';
 
@@ -88,9 +89,6 @@ export function useFirstMove(page: PageKey | null) {
   useLayoutEffect(() => firsts.moved(page), [firsts, page]);
 }
 
-/** 押してから、これだけたってもまだ居るなら、また押せるようにする。 */
-const STILL_HERE = 6_000;
-
 /**
  * ログインを始める。leaving：Discord へ移っている途中（戻ってくるまで、続けて押させない）。
  * place：押した所が出ているあいだは、替わらない値。答えを待つあいだに、これが替わるか、押した所ごと外れたら（閉じた・画面を移った）、やめたとみて、出かけない。
@@ -112,7 +110,6 @@ export function useSignIn(place: unknown) {
     const back = () => setLeaving(false);
     // 移りかけて、ブラウザの戻るで戻ると、このページが、そのまま生き返ることがある。
     window.addEventListener('pageshow', back);
-    // 出かけている途中で、ブラウザの「中止」を押したことは、知らされない。
     const timer = setTimeout(back, STILL_HERE);
     return () => {
       window.removeEventListener('pageshow', back);

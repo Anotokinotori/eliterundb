@@ -3,7 +3,7 @@
 // - 「どこまで見たか」は、知らせの時刻1つで、この端末に覚える（同期しない）。サーバーの付けた時刻どうしを比べる（端末の時計は、使わない）。
 // - 聞くのは、見せる画面があり、使えるアカウントで入っているときだけ。前に聞いてから REST たつまでは、聞かない：開くたび・タブごとに、要求を増やさない。
 import { ACCOUNT_HEADER } from '@eliterundb/api-contract';
-import { ask } from '../api/ask.ts';
+import { ask, REPLY_WAIT } from '../api/ask.ts';
 import type { ApiClient } from '../api/client.ts';
 import { loggedIn } from './firsts.ts';
 import type { DeviceMemory } from './memory.ts';
@@ -79,7 +79,7 @@ export class News {
     this.#asking = true;
     this.#keep(id, { asked: now }); // 先に書く：いっしょに開いたほかのタブが、重ねて聞かない
     // だれのつもりで聞くかを書く：ほかのタブでログインが替わっていれば、サーバーが断る（この人の印に、ほかの人の知らせを使わない）。
-    void ask(() => this.#options.client.api.records.own.$get({}, { headers: { [ACCOUNT_HEADER]: id } })).then((reply) => {
+    void ask((init) => this.#options.client.api.records.own.$get({}, { init, headers: { [ACCOUNT_HEADER]: id } }), REPLY_WAIT).then((reply) => {
       this.#asking = false;
       if (reply.type === 'ok') this.#keep(id, { newest: latest(reply.body.notices) });
       else if (reply.type === 'offline') this.#keep(id, { asked: now - REST + MINUTE }); // 届かなかっただけなら、次に戻ったときに

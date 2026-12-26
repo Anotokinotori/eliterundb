@@ -55,11 +55,16 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
   const watch = (selector) => (p) => p.addInitScript((wanted) => { globalThis.seen = 0; const look = () => { if (document.querySelector(wanted)) globalThis.seen++; requestAnimationFrame(look); }; look(); }, selector);
   const seen = (page) => page.evaluate(() => globalThis.seen);
   const slow = (page, name, ms) => page.route(`**/api/${name}`, async (route) => { await new Promise((r) => setTimeout(r, ms)); await route.fallback(); });
+  /** はじめの1回だけ、答えも、誤りも返さない（電波の切れた所で出した要求）。 */
+  const hang = (page, name) => { let first = true; return page.route(`**/api/${name}`, (route) => { if (!first) return route.fallback(); first = false; }); };
   const kept = (value) => (_, context) => context.addInitScript((v) => { if (!sessionStorage.getItem('set')) { localStorage.setItem('erd:inside', v); sessionStorage.setItem('set', '1'); } }, value);
   const both = (...all) => async (...given) => { for (const one of all) await one(...given); };
   /** 鍵が、残っていてよい所（入力の欄・要求の本文）のほかに、無いか。 */
   const traces = (page) => page.evaluate((key) => ({ url: location.href.includes(key), state: JSON.stringify(history.state)?.includes(key) ?? false, local: JSON.stringify(Object.entries(localStorage)).includes(key), tab: JSON.stringify(Object.entries(sessionStorage)).includes(key), title: document.title.includes(key), cookie: document.cookie.includes(key) }), KEY);
   const CLEAN = { url: false, state: false, local: false, tab: false, title: false, cookie: false };
+  /** 前のページが、このタブの覚えに預けた鍵を、サイトが読む前に、控える。 */
+  const watchCarried = (page) => page.addInitScript(() => { globalThis.carried = sessionStorage.getItem('erd:key'); });
+  const carried = (page) => page.evaluate(() => globalThis.carried);
   const name = async (page, ja = 'かなで', romaji = 'Kanade') => { await field(page, '日本語名').fill(ja); await field(page, 'ローマ字').fill(romaji); };
   const HOME = ['/', 'EliteRunDB', 'ホーム'];
 
@@ -87,7 +92,16 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
           await page.goto(`${FRAME}${href}`);
           await until(() => page.getByRole('main').evaluate((el) => el.textContent !== '読み込み中'), true);
           same(`${what} ${href}：入室の前でも、読める。中へ進む入口は、出ない`, [await card(page).count(), await menu(page).count(), await page.getByRole('navigation', { name: 'おもな入口' }).count(), await page.getByRole('dialog').count()], [0, 0, 0, 0]);
+          const linked = await page.evaluate(() => [...document.querySelectorAll('a[href]')].map((el) => new URL(el.href)).filter((url) => url.origin === location.origin).map((url) => url.pathname));
+          same(`${what} ${href}：まだ読めない画面へのリンクは、1つも無い`, [linked.length > 0, linked.filter((to) => !['/enter', '/terms', '/privacy', '/credits', '/about'].includes(to))], [true, []]);
+          if (href !== '/about') same(`${what} ${href}：パンくずの起点は、入口`, await page.getByRole('navigation', { name: '現在地' }).getByRole('link').allTextContents(), ['入口']);
         }
+        // 開いていた住所には、名前を出さずに戻る。
+        await page.goto(`${FRAME}/bag`);
+        await link(page, '利用規約').first().click();
+        await until(() => path(page), '/terms');
+        await link(page, '入口へ戻る').click();
+        same(`${what}：規約から戻ると、開いていた住所の入口`, [await until(() => path(page), '/bag'), await titled(page, want)], ['/bag', want]);
         await page.goto(`${FRAME}/terms`);
         await link(page, 'EliteRunDB の入口').click();
         same(`${what}：サイトの名前は、入口へ戻る`, [await titled(page, want), await path(page)], [want, '/enter']);
@@ -100,6 +114,7 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
         await until(() => deep(page).includes('device-side'), true);
         await page.waitForTimeout(300);
         same(`${what}：読んでいるあいだに入れるようになったら、枠だけが替わる`, [await page.evaluate(() => globalThis.lost), deep(page)], [0, ['device-side']]);
+        same(`${what}：入れたら、パンくずの起点は、ホーム`, await page.getByRole('navigation', { name: '現在地' }).getByRole('link').first().textContent(), 'ホーム');
         quiet(page, what);
         await page.context().close();
       }
@@ -117,7 +132,7 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
     },
 
     async '入口：鍵のリンク'(browser) {
-      const page = await enter(browser, `/enter#${KEY}`);
+      const page = await enter(browser, `/enter#${KEY}`, { before: watchCarried });
       const sent = bodies(page, 'login/discord');
       same('開くだけで、申請の段へ。鍵は、どこにも残らない', [await titled(page, '入室を申請する'), await path(page), await traces(page), page.said.join().includes(KEY)], ['入室を申請する', '/enter', CLEAN, false]);
       await link(page, '利用規約').first().click();
@@ -126,17 +141,38 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
       same('規約を読んで戻っても、続きから。戻った住所にも、鍵は無い', [await titled(page, '入室を申請する'), await path(page), await traces(page)], ['入室を申請する', '/enter', CLEAN]);
       const away = await depart(page, button(page, 'Discordでログインして申請'));
       same('申請：鍵は、本文だけで渡す', [sent.map(({ body }) => body), away.url().includes(KEY), away.headers()['referer'] ?? null], [[{ key: KEY }], false, null]);
-      same('出かけるあいだだけ、このタブの覚えにある', await traces(page), { ...CLEAN, tab: true });
+      same('出かけ始めても、ページが残っていれば、鍵は、どこにも残らない', await traces(page), CLEAN);
       await page.goto(`${FRAME}/?login=cancelled`);
-      same('やめて戻ると、申請の段から。覚えは、もう無い', [await titled(page, '入室を申請する'), await path(page), await traces(page), await page.getByText('ログインをやめました。').count() > 0], ['入室を申請する', '/enter', CLEAN, true]);
+      same('離れる時に、このタブに預ける。やめて戻ると、申請の段から。預けた物は、もう無い', [await titled(page, '入室を申請する'), await path(page), await carried(page), await traces(page), await page.getByText('ログインをやめました。').count() > 0], ['入室を申請する', '/enter', KEY, CLEAN, true]);
       await page.reload();
-      same('読み込み直すと、鍵は消える', [await titled(page, 'アクセストークン'), await token(page).inputValue(), await traces(page)], ['アクセストークン', '', CLEAN]);
+      await page.evaluate((key) => { sessionStorage.setItem('erd:key', key); window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); }, KEY);
+      same('出かけたページが、そのまま生き返ったら、預けた鍵を消す', await traces(page), CLEAN);
+      await page.reload();
+      same('読み込み直すと、鍵は消える', [await titled(page, 'アクセストークン'), await carried(page), await token(page).inputValue(), await traces(page)], ['アクセストークン', null, '', CLEAN]);
       // 開いたままの入口に、リンクを貼る。
       await page.evaluate((key) => { location.hash = key; }, KEY);
       same('開いたままの入口に貼っても、同じ', [await titled(page, '入室を申請する'), await until(() => path(page), '/enter'), await traces(page)], ['入室を申請する', '/enter', CLEAN]);
       await page.goBack();
       same('戻っても、鍵の付いた住所は無い', [await until(() => path(page), '/enter'), await traces(page)], ['/enter', CLEAN]);
       quiet(page, '鍵のリンク');
+
+      // 出かけ始めたのに、ページが残った（ブラウザの「中止」・Discord のアプリに替わった）。
+      for (const what of ['そのまま、時間がたった', 'ほかのタブで、ログインできた']) {
+        const kept = await enter(browser, `/enter#${KEY}`, { before: watchCarried });
+        await titled(kept, '入室を申請する');
+        await depart(kept, button(kept, 'Discordでログインして申請'));
+        if (what.startsWith('ほか')) {
+          await ring(kept, WAITING);
+          await titled(kept, '確認中');
+        } else await kept.evaluate(() => { const now = Date.now.bind(Date); Date.now = () => now() + 6_000; });
+        await kept.goto(`${FRAME}/terms`);
+        same(`${what}：あとで離れても、鍵を預けない`, [await carried(kept), await traces(kept)], [null, CLEAN]);
+        quiet(kept, what);
+        await kept.context().close();
+      }
+
+      const loose = await enter(browser, `/Enter#${KEY}`);
+      same('入口に直る書き方のリンクでも、同じ', [await titled(loose, '入室を申請する'), await path(loose), await traces(loose)], ['入室を申請する', '/enter', CLEAN]);
 
       const wrong = await enter(browser, `/enter#${KEY}`, { api: { 'login/key': json(200, { opens: false }) } });
       same('違う鍵のリンク：その場で言い、直せる', [await titled(wrong, 'アクセストークン'), await wrong.getByText('トークンが違います').count(), await token(wrong).inputValue(), await path(wrong)], ['アクセストークン', 1, KEY, '/enter']);
@@ -145,7 +181,7 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
       const member = await enter(browser, `/enter#${KEY}`, { session: WHO() });
       await ready(member);
       same('入れる人が開いたら、ホームへ', [await until(() => at(member), HOME), await traces(member)], [HOME, CLEAN]);
-      for (const one of [wrong, known, member]) quiet(one, '鍵のリンク（ほかの人）');
+      for (const one of [loose, wrong, known, member]) quiet(one, '鍵のリンク（ほかの人）');
     },
 
     async '入口：鍵を入れる・Discord で入る'(browser) {
@@ -185,7 +221,7 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
       await depart(page, enterBy);
       same('許可された人は、鍵を渡さずに、ログインする', [sent.at(-1).body, await traces(page)], [{}, CLEAN]);
       await page.goto(`${FRAME}/?login=key-needed`);
-      same('アカウントが無ければ、鍵の段で言う。住所は、開いていた所', [await titled(page, 'アクセストークン'), await until(() => page.getByRole('status').getByText('はじめての方は、トークンを入れて、申請してください。').count(), 1), await path(page)], ['アクセストークン', 1, record(1)]);
+      same('アカウントが無ければ、鍵の段で言う。住所は、開いていた所', [await titled(page, 'アクセストークン'), await until(() => page.getByRole('status').getByText('はじめての方は、先にトークンを入れてください。').count(), 1), await path(page)], ['アクセストークン', 1, record(1)]);
       for (const [result, text] of [['busy', 'アクセスが集中しています。時間をおいて、もう一度、始めてください。'], ['failed', 'ログインできませんでした。もう一度、始めてください。'], ['suspended', 'このアカウントでは、利用できません。']]) {
         await page.goto(`${FRAME}/?login=${result}`);
         same(`${result}：訳を言い、入口のまま`, [await until(async () => (await page.getByText(text).count()) > 0, true), await titled(page, 'アクセストークン')], [true, 'アクセストークン']);
@@ -214,7 +250,7 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
           same(`${text}：その場で言う`, [await until(() => page.getByText(text).count(), 1), await button(page, 'はじめる').isDisabled()], [1, true]);
         }
         await name(page, ' かなで ', 'Kanade');
-        same('ランキングの1行での見え方', await until(() => page.getByRole('img', { name: 'ランキングでの見え方：1位 Kanade' }).count(), 1), 1);
+        same('ホームの1行での見え方', await until(() => page.getByRole('img', { name: 'ホームでの見え方：1位 Kanade' }).count(), 1), 1);
         const before = page.got.length;
         page.api['records/name'] = json(200, { runner: { id: 'w1', name: { ja: 'かなで', romaji: 'Kanade' } } });
         page.api.session = WHO({ name: { ja: 'かなで', romaji: 'Kanade' } });
@@ -390,6 +426,54 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
       await button(far, 'もう一度').click();
       same('はじめての端末で、つながらなかった：もう一度で、開いていた画面へ', await until(async () => (await at(far))?.[2], '記録 1 の詳細'), '記録 1 の詳細');
       quiet(far, 'つながらない');
+
+      // 送ったまま、答えも誤りも返らない。リンクで来た鍵も、一緒に。
+      const held = await enter(browser, `/enter#${KEY}`, { before: async (p) => { await hang(p, 'session'); await hang(p, 'login/key'); } });
+      same('答えが返らないまま止まっても、待ち続けない', await titled(held, 'つながりません'), 'つながりません');
+      await button(held, 'もう一度').click();
+      same('もう一度で、どちらも、聞き直す', [await titled(held, '入室を申請する'), await traces(held)], ['入室を申請する', CLEAN]);
+      quiet(held, '答えが返らない');
+      const half = await enter(browser, `/enter#${KEY}`, { before: (p) => hang(p, 'login/key') });
+      same('鍵の答えだけが返らない：入れた形で、確かめ直せる', [await titled(half, 'アクセストークン'), await until(() => half.getByText('つながりませんでした。もう一度、押してください。').count(), 1), await token(half).inputValue()], ['アクセストークン', 1, KEY]);
+      await button(half, '次へ').click();
+      same('次へで、申請の段へ', await titled(half, '入室を申請する'), '入室を申請する');
+      quiet(half, '鍵の答えが返らない');
+    },
+
+    async '入口：時計を進めて見る（許可を待つあいだの聞き直し・答えの返らない要求）'(browser) {
+      const page = await enter(browser, '/', { session: WAITING, before: (p) => p.clock.install() });
+      await titled(page, '確認中');
+      const asked = () => page.api.asked.filter((one) => one === 'session').length;
+      const see = (state) => page.evaluate((now) => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => now }), state);
+      const first = asked();
+      await page.clock.fastForward('10:00');
+      same('見えているあいだは、10分ごとに聞く', await until(asked, first + 1), first + 1);
+      await see('hidden');
+      await page.clock.fastForward('10:00');
+      await page.clock.fastForward('10:00');
+      await page.waitForTimeout(300);
+      same('隠れているあいだは、聞かない', asked(), first + 1);
+      await see('visible');
+      page.api.session = NEW;
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      same('戻ってきたら、すぐ聞く。許可が出ていれば、その場で次へ', await titled(page, '入れるようになりました'), '入れるようになりました');
+      /** 押したまま、答えが返らない：10秒で、届かなかったと言い、要求もやめて、また押せる。 */
+      const giveUp = async (what, api, label, text) => {
+        await hang(page, api);
+        await button(page, label).click();
+        await until(() => button(page, label).getAttribute('aria-disabled'), 'true');
+        const stopped = page.waitForEvent('requestfailed', { predicate: (one) => one.url().endsWith(`/api/${api}`) }).then(() => true, () => false);
+        await page.clock.fastForward('00:10');
+        same(`${what}：答えが返らなければ、10秒で言い、また押せる`, [await until(async () => (await page.getByText(text).count()) > 0, true), await until(() => button(page, label).getAttribute('aria-disabled'), null), await stopped], [true, null, true]);
+      };
+      await button(page, 'はじめる').click();
+      await name(page);
+      await giveUp('名前を決める', 'records/name', 'はじめる', 'つながりませんでした。もう一度、押してください。');
+      same('書いた字は、残る', [await field(page, '日本語名').inputValue(), await field(page, 'ローマ字').inputValue()], ['かなで', 'Kanade']);
+      await ring(page, WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }));
+      await titled(page, '退会の手続き中です');
+      await giveUp('退会を取り消す', 'withdrawal/cancel', '退会を取り消す', '取り消せませんでした。もう一度、押してください。');
+      quiet(page, '時計を進める');
     },
 
     async '入口：退会の取り消し・ログアウト'(browser) {
@@ -432,11 +516,23 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
       await page.goto(`${FRAME}/`);
       same('ほかの住所は、止めている画面', await until(() => page.getByRole('heading', { name: 'メンテナンス中です' }).count(), 1), 1);
       quiet(page, '止まっているとき');
+
+      const FULL = json(429, {}, { 'retry-after': '20000' });
+      const full = await enter(browser, '/', { session: FULL, api: { health: FULL } });
+      same('1日の枠が尽きている：電波のせいにしない', [await titled(full, 'つながりません'), await until(() => card(full).getByText('アクセスが集中しています。時間をおいて、もう一度、押してください。').count(), 1), await card(full).getByText('電波').count()], ['つながりません', 1, 0]);
+      same('帯は、まだ入れない人に、「いまも使える」と言わない', [await full.locator('[data-band=busy]').count(), await full.getByText('いまも使える').count()], [1, 0]);
+      full.api.session = NOBODY;
+      full.api.health = healthy();
+      await button(full, 'もう一度').click();
+      same('戻れば、先へ進める', await titled(full, 'アクセストークン'), 'アクセストークン');
+      quiet(full, '枠が尽きている');
     },
 
     async '入口：ほかの関所の形'(browser) {
       const page = await enter(browser, `/enter#${KEY}`, { mode: 'token' });
       same('トークンだけの形：2つの段', [await titled(page, 'ログイン'), await page.getByRole('list', { name: '入室の手順' }).getByRole('listitem').count(), await button(page, 'Discordでログイン').count(), await page.getByText('申請').count()], ['ログイン', 2, 1, 0]);
+      await button(page, 'トークンに戻る').click();
+      same('はじめの段でも、許可や申請のことは、言わない', [await titled(page, 'アクセストークン'), await button(page, '前に入った人は、Discordでログイン').count(), await page.getByText(/申請|許可/).count()], ['アクセストークン', 1, 0]);
       await wake(page, NEW);
       same('ログインしたら、すぐ名前決め', await titled(page, '名前を決める'), '名前を決める');
       const free = await enter(browser, '/', { mode: 'open' });
@@ -452,7 +548,7 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
     async '入口：幅・字の大きさ・低い画面・動きを減らす・色をまとめて替える'(browser) {
       const cards = [['アクセストークン', NOBODY, '/enter'], ['入室を申請する', NOBODY, `/enter#${KEY}`], ['確認中', WAITING, '/'], ['名前を決める', NEW, '/'], ['退会の手続き中です', WHO({ withdrawing: { requestedAt: 0, dueAt: 1 } }), '/']];
       /** @type {[string, object, boolean?][]} */
-      const sizes = [['PC', { width: 1280 }], ['スマホ', { width: 390, height: 780 }], ['320px', { width: 320, height: 640 }], ['字が2倍', { width: 390, height: 780 }, true], ['横向き', { width: 740, height: 340 }], ['動きを減らす', { width: 390, height: 780, reducedMotion: 'reduce' }], ['色をまとめて替える', { width: 390, height: 780, forcedColors: 'active' }]];
+      const sizes = [['PC', { width: 1280 }], ['スマホ', { width: 390, height: 780 }], ['320px', { width: 320, height: 640 }], ['字が2倍', { width: 390, height: 780 }, true], ['PCで、字が2倍', { width: 1280 }, true], ['横向き', { width: 740, height: 340 }], ['動きを減らす', { width: 390, height: 780, reducedMotion: 'reduce' }], ['色をまとめて替える', { width: 390, height: 780, forcedColors: 'active' }]];
       for (const [what, options, large] of sizes) {
         for (const [want, session, href] of cards) {
           const page = await enter(browser, href, { session, ...options });
@@ -469,6 +565,11 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
           same(`${what} ${want}：押せる物は、低くならない`, small, []);
           const cutOff = await page.evaluate(() => [...document.querySelectorAll('[data-stage] button, [data-stage] h1, [data-stage] p, [data-stage] label')].filter((el) => el.checkVisibility() && !el.classList.contains('sr-only') && el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
           same(`${what} ${want}：字が、切れない`, cutOff, []);
+          if (want === '名前を決める') {
+            await name(page);
+            const row = () => page.evaluate(() => { const spans = [...document.querySelectorAll('[data-stage] [role=img] span')].filter((el) => el.checkVisibility() && el.children.length === 0); const heads = spans.filter((el) => /^(Rank|Team|Time|Runner)$/.test(el.textContent)); const shown = spans.find((el) => el.textContent === 'Kanade'); return [shown ? shown.scrollWidth <= shown.clientWidth : null, heads.every((el) => el.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth + 1)]; });
+            same(`${what}：見え方の名前と見出しが、切れない`, await until(row, [true, true]), [true, true]);
+          }
           await page.context().close();
         }
       }

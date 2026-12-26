@@ -17,7 +17,7 @@ import { DeviceDoor, DeviceProvider, Inside } from './device.tsx';
 import { carryKey, Entrance, ENTRY, freeToRead, takeKey } from './entrance.ts';
 import { type FirstTable, Firsts } from './firsts.ts';
 import { gate, tellStopped } from './gate.ts';
-import { arriveFromLogin, LOGIN_TROUBLE, signIn } from './login.ts';
+import { arriveFromLogin, LOGIN_TROUBLE, signIn, STILL_HERE } from './login.ts';
 import { deviceMemory } from './memory.ts';
 import { News, type NewsEntry } from './news.ts';
 import { type PageFeatures, SiteStatus } from './status.ts';
@@ -72,6 +72,8 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
   const firsts = new Firsts(table, status, features);
   const news = new News({ entry, status, client: heard, memory: deviceMemory, now: () => Date.now() });
   const door = new DeviceDoor(status, site.part, firsts);
+  /** 鍵を渡して、Discord へ出かけ始めた時刻。 */
+  let applied = -Infinity;
   const parts: AppParts = {
     status,
     made: (page) => screens[page] !== place,
@@ -88,7 +90,7 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
         return from;
       };
       const go = (url: string) => {
-        if (applying !== undefined) carryKey(memory, applying);
+        if (applying !== undefined) applied = Date.now();
         location.assign(url); // 規格外：Discord へ出かける
       };
       const leave = (url: string) => site.away(() => go(url), asking);
@@ -117,19 +119,29 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
     site.go(addressOf('enter'), { replace: true });
     if (status.shown().session.state !== 'in') void entrance.check(linked.key, true);
   });
+  // 鍵を預けるのは、ページを離れる、その時だけ：出かけ始めても、ページが残ることがある（残れば、鍵は、メモリの中だけ）。
+  window.addEventListener('pagehide', () => {
+    const { key } = entrance.shown();
+    if (key.at === 'open' && Date.now() - applied < STILL_HERE) carryKey(memory, key.text);
+  });
   window.addEventListener('pageshow', ({ persisted }) => persisted && carryKey(memory, null));
 
+  // ログインから戻ったところ。結果の名前は、だれでも付けられる。ログインしたかは、サーバーの答えが来てから、それで決める（DK-0071）。
+  const { result } = arrived;
+  if (result !== null) {
+    const stop = status.subscribe(() => {
+      const { state } = status.shown().session;
+      if (state !== 'in' && state !== 'out') return;
+      stop();
+      if (state === 'in') status.tellOthers();
+      if (state === 'in' && result === 'signed-in') {
+        if (entrance.shown().door === 'inside') notify({ text: 'ログインしました' }); // 入口では、段が替わる
+      } else if (state === 'out' && result === 'key-needed' && mode !== 'open') entrance.needKey();
+      else if (state === 'out' && result !== 'signed-in') notify({ tone: 'fail', key: 'login', text: LOGIN_TROUBLE[result] });
+    });
+  }
   void status.askHealth();
-  void status.askSession().then(() => {
-    // 結果の名前は、だれでも付けられる。ログインしたかは、サーバーの答えで決める（DK-0071）。
-    const inside = status.shown().session.state === 'in';
-    if (arrived.result === null) return;
-    if (inside) status.tellOthers();
-    if (inside && arrived.result === 'signed-in') {
-      if (entrance.shown().door === 'inside') notify({ text: 'ログインしました' }); // 入口では、段が替わる
-    } else if (!inside && arrived.result === 'key-needed' && mode !== 'open') entrance.needKey();
-    else if (!inside && arrived.result !== 'signed-in') notify({ tone: 'fail', key: 'login', text: LOGIN_TROUBLE[arrived.result] });
-  });
+  void status.askSession();
   for (const wake of [status.wake, news.look]) {
     document.addEventListener('visibilitychange', wake);
     window.addEventListener('online', wake);

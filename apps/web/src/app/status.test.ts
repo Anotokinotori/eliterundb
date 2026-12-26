@@ -26,12 +26,15 @@ const memoryOf = (kept: Record<string, string> = {}) => ({ kept, get: (name: str
 function setUp(first: Record<string, Answer> = {}, memory = memoryOf()) {
   const answers: Record<string, Answer> = { health: healthy(), session: NOBODY, 'session/sign-out': { status: 200, body: {} }, ...first };
   const asked: string[] = [];
+  /** 待つのをやめて、取りやめた要求。 */
+  const cut: string[] = [];
   /** 答えるのを、止めておく道。 */
   const held = new Map<string, Promise<void>>();
-  const send = async (input: RequestInfo | URL) => {
+  const send = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     const name = new URL(url).pathname.slice('/api/'.length);
     asked.push(name);
+    init?.signal?.addEventListener('abort', () => cut.push(name));
     const answer = answers[name];
     await held.get(name);
     if (!answer) throw new TypeError('届かない');
@@ -47,7 +50,7 @@ function setUp(first: Record<string, Answer> = {}, memory = memoryOf()) {
     visible: () => visible,
     memory,
   });
-  return { status, answers, asked, held, rung, ring: () => ring(), see: (seen: boolean) => (visible = seen), count: (name: string) => asked.filter((one) => one === name).length };
+  return { status, answers, asked, cut, held, rung, ring: () => ring(), see: (seen: boolean) => (visible = seen), count: (name: string) => asked.filter((one) => one === name).length };
 }
 
 describe('だれがログインしているか', () => {
@@ -152,9 +155,49 @@ describe('だれがログインしているか', () => {
     expect(status.shown().session).toEqual({ state: 'asking' });
     await vi.advanceTimersByTimeAsync(200);
     expect(status.shown().session).toEqual({ state: 'unknown' });
-    go();
     await asked;
+    go();
+    await vi.advanceTimersByTimeAsync(0);
     expect(status.shown().session).toMatchObject({ state: 'in', id: 'a1' });
+  });
+
+  test('答えが来ないまま止まっても、もう一度聞けば、新しく送る。止まったままの物が、あとで届かなくても、変えない', async () => {
+    const { status, answers, held, count } = setUp();
+    let go = () => {};
+    held.set('session', new Promise((done) => (go = done)));
+    answers.session = null;
+    void status.askSession();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(status.shown().session).toEqual({ state: 'unknown' });
+    held.clear();
+    answers.session = SOMEONE();
+    await status.askSession();
+    expect([count('session'), status.shown().session]).toEqual([2, expect.objectContaining({ state: 'in', id: 'a1' })]);
+    go();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status.shown().session).toMatchObject({ state: 'in', id: 'a1' });
+  });
+
+  test('1日の枠が尽きていて、だれかを答えられない：混んでいると分かる。続けて送りすぎただけなら、言わない', async () => {
+    const { status, answers, count } = setUp({ session: { status: 429, retryAfter: 60 }, health: healthy({}, { stopped: null }) });
+    await status.askSession();
+    expect([status.shown().session, status.shown().busy, count('health')]).toEqual([{ state: 'unknown' }, null, 0]);
+    answers.session = { status: 429, retryAfter: 3600 };
+    await status.askSession();
+    await vi.waitFor(() => expect(status.shown().busy?.parts).toContain('login'));
+    expect(status.shown().session).toEqual({ state: 'unknown' });
+  });
+
+  test('ログアウトの答えが来ないまま止まったら、10秒で、できなかったと言う', async () => {
+    const { status, held, cut } = setUp({ session: SOMEONE() });
+    await status.askSession();
+    held.set('session/sign-out', new Promise(() => {}));
+    const said: boolean[] = [];
+    void status.signOut().then((out) => said.push(out));
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(said).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([said, status.shown().session, cut]).toEqual([[false], expect.objectContaining({ state: 'in' }), ['session/sign-out']]);
   });
 
   test('名前を決めた：聞き直さずに映し、ほかのタブに伝え、前に聞き始めた答えで、戻さない', async () => {
@@ -371,14 +414,31 @@ describe('止めているか・混んでいるか', () => {
     const { status, held } = setUp({ health: healthy({ site: true }) });
     let answer = () => {};
     held.set('health', new Promise((done) => (answer = done)));
-    const asked = status.askHealth();
+    void status.askHealth();
     await vi.advanceTimersByTimeAsync(9999);
     expect(status.shown().stops).toBe('asking');
     await vi.advanceTimersByTimeAsync(1);
     expect(status.shown()).toMatchObject({ stops: 'unknown', halted: null });
     answer();
-    await asked;
+    await vi.advanceTimersByTimeAsync(0);
     expect(status.shown()).toMatchObject({ stops: 'known', halted: 'site' });
+  });
+
+  test('答えが来ないまま止まっても、聞き続ける。待つ限りを過ぎたら、押して聞き直せる', async () => {
+    const { status, held, answers, count } = setUp();
+    held.set('health', new Promise(() => {}));
+    void status.askHealth();
+    await vi.advanceTimersByTimeAsync(10 * MINUTE + 9_999);
+    expect(count('health')).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(count('health'), '待つ限りから、10分').toBe(2);
+    held.clear();
+    answers.health = healthy({ site: true });
+    void status.askHealth();
+    expect(count('health'), '待っているあいだは、もう1つ送らない').toBe(2);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await status.askHealth();
+    expect([count('health'), status.shown().halted]).toEqual([3, 'site']);
   });
 
   test('知らせ：答えのとおりに。同じなら、描き直させない', async () => {

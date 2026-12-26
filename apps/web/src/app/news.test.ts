@@ -109,6 +109,28 @@ test('端末の時計が戻って、聞いた時刻が先になっていても�
   expect([await look(), count()]).toEqual([true, 1]);
 });
 
+test('答えが来ないまま止まっても、10秒で待つのをやめ、1分あとから、また聞ける', async () => {
+  vi.useFakeTimers();
+  try {
+    let sent = 0;
+    let signal: RequestInit['signal'];
+    const client = createApiClient({ baseUrl: 'https://site.test', fetch: (_input, init) => (sent++, (signal = init?.signal), new Promise<Response>(() => {})) });
+    const status = { session: IN(), halted: null, features: [], stops: 'known', busy: null, storage: null } as unknown as Status;
+    const kept: Record<string, string> = {};
+    const memory = { get: (name: string) => kept[name] ?? null, set: (name: string, value: string | null) => void (kept[name] = value ?? '') };
+    const news = new News({ entry: ENTRY, status: { shown: () => status, subscribe: () => () => {} }, client, memory, now: () => Date.now() });
+    news.look();
+    await vi.advanceTimersByTimeAsync(10_000);
+    news.look();
+    expect([sent, signal?.aborted]).toEqual([1, true]);
+    await vi.advanceTimersByTimeAsync(51_000);
+    news.look();
+    expect(sent).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('届かなかったら、1分あとから、また聞ける', async () => {
   const { look, server, count, pass } = setUp({ told: null });
   expect(await look()).toBe(false);

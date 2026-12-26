@@ -2,7 +2,7 @@ import { REFUSALS, refusalBody, type ApiReply } from '@eliterundb/api-contract';
 import { api } from '@eliterundb/server/api';
 import { Hono } from 'hono';
 import { hc } from 'hono/client';
-import { describe, expect, expectTypeOf, test } from 'vitest';
+import { describe, expect, expectTypeOf, test, vi } from 'vitest';
 import { ask, type OkBody } from './ask.ts';
 import { createApiClient } from './client.ts';
 
@@ -26,6 +26,33 @@ describe('届かない', () => {
     await expect(ask(() => client.api.health.$get())).resolves.toStrictEqual({ type: 'offline' });
     const aborted = createApiClient({ fetch: () => Promise.reject(new DOMException('aborted', 'AbortError')) });
     await expect(ask(() => aborted.api.health.$get())).resolves.toStrictEqual({ type: 'offline' });
+  });
+
+  test('待つ限りを付けたら、答えが来ないまま止まっても、offline。付けなければ、待つ', async () => {
+    vi.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const signals: RequestInit['signal'][] = [];
+      let answer: (response: Response) => void = () => {};
+      const call = ({ signal }: RequestInit) => new Promise<Response>((done) => (signals.push(signal), (answer = done)));
+      void ask(call, 10_000).then(({ type }) => said.push(type));
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect([said, signals[0]?.aborted]).toEqual([[], false]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect([said, signals[0]?.aborted], '要求も、やめる').toEqual([['offline'], true]);
+      void ask(call, 10_000).then(({ type }) => said.push(type));
+      answer(Response.json({}));
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect([said, signals[1]?.aborted]).toEqual([['offline', 'ok'], false]);
+      void ask(call).then(({ type }) => said.push(type));
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(said).toHaveLength(2);
+      answer(Response.json({}));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(said).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
