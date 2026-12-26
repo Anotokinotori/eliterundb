@@ -735,6 +735,19 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await page.locator('[data-late]').waitFor();
       same('「もう一度」で、描ける', (await at(page)).slice(0, 2), failed.slice(0, 2));
 
+      // 「もう一度」は、消える前に、隠れる。隠れた物が、まだ焦点を持っているうちに、次のこまが来ることがある（Chromium で、20 回に1回ほど）。
+      const quick = await open(browser, '/bag', { before: (p) => p.route('**/assets/late-*.js', (route) => route.abort()) });
+      await until(() => at(quick), failed);
+      await quick.route('**/assets/late-*.js', async (route) => { await new Promise((f) => setTimeout(f, 500)); await route.continue(); });
+      await quick.evaluate(() => {
+        const later = globalThis.requestAnimationFrame;
+        let left = 20;
+        globalThis.requestAnimationFrame = (f) => (document.activeElement?.textContent === 'もう一度' && left-- > 0 ? void queueMicrotask(() => f(performance.now())) : later(f));
+      });
+      await quick.getByRole('button', { name: 'もう一度' }).click();
+      await quick.locator('[data-late]').waitFor();
+      same('押した「もう一度」が消えたら、焦点は、中身の面', await until(() => mainFocused(quick), true));
+
       // 電波が無い：読み込み直さない（ブラウザの「つながらない」画面に、替わってしまう）。
       const off = await open(browser);
       await ready(off);

@@ -115,10 +115,6 @@ jobs:
         browser: [chromium, firefox, webkit]
         round: [1, 2, 3]
         only: ['']
-        include:
-          - { browser: webkit, round: 1, only: 枠・試し }
-          - { browser: webkit, round: 2, only: 枠・試し }
-          - { browser: webkit, round: 3, only: 枠・試し }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
