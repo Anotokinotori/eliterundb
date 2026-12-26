@@ -15,5 +15,4 @@ const root = document.getElementById('root');
 if (!root) throw new Error('画面を置く場所（#root）が、index.html にありません。');
 
 const app = openApp(SCREENS, { sheets: SHEET_PARTS, firsts: FIRSTS, features: PAGE_FEATURES, news: NEWS }); // サイトの今は、見た目を待たずに、聞き始める
-await styled();
-createRoot(root).render(<StrictMode>{app}</StrictMode>);
+void styled().then(() => createRoot(root).render(<StrictMode>{app}</StrictMode>));

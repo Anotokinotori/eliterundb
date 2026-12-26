@@ -16,11 +16,11 @@ const root = document.getElementById('root');
 if (!root) throw new Error('画面を置く場所（#root）が、sample/index.html にありません。');
 const query = new URLSearchParams(location.search);
 
-await styled();
-createRoot(root).render(
+const page = (
   <StrictMode>
     <UiProvider>
       {query.has('map') ? <MapPage /> : query.has('game') ? <GamePage /> : <SamplePage />}
     </UiProvider>
-  </StrictMode>,
+  </StrictMode>
 );
+void styled().then(() => createRoot(root).render(page));

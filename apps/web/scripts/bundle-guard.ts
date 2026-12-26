@@ -3,6 +3,7 @@
 // - 見本の画面（sample/）と、試験のための作り物（`testing.ts`・`fakes.ts`・`fake-….ts`・`….test.ts`）が、配る束に入っていない。
 // - 応答のヘッダー（public/_headers の Content-Security-Policy。DK-0034）が止める形が、CSS と HTML に無い：
 //   サイトの外の道・data: の埋め込み・HTML の中にじかに書いたスタイルとスクリプト。止まるのは載せた先でだけなので、ここで気づく。
+// - ページが読む CSS の、層の順が、design/index.css の決めた順のまま（束の分け方が変わると、部品の CSS が先に来て、見た目の全部が崩れる）。
 // - 別のスレッド（Worker）の束は、Vite が、ページの束とは別に組み立てる。vite.config.ts の `worker.plugins` にも差し込んで、同じに見る。
 // 限り：JavaScript が、動いてから作る物は見ない。
 import type { Plugin } from 'vite';
@@ -15,6 +16,9 @@ const KEPT_OUT: readonly (readonly [RegExp, string])[] = [
   [/[\\/]apps[\\/]web[\\/]sample[\\/]/, '見本の画面のファイル'],
   [/^(?!.*[\\/]node_modules[\\/]).*[\\/](?:testing|fakes?|fake-[^\\/]+|[^\\/]+\.test)\.tsx?$/, '試験のための作り物'],
 ];
+
+/** CSS の層の順（design/index.css の頭）。強さは、はじめに出た順で決まる。 */
+const LAYERS = ['theme', 'base', 'components', 'utilities'];
 
 /** 道が、サイトの中か（/ で始まる道か、相対の道。// と、http: や data: などは外）。 */
 const inside = (href: string) => !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href.trim());
@@ -47,6 +51,17 @@ function htmlProblems(source: string) {
   return problems;
 }
 
+function layerProblems(html: string, bundle: Record<string, BundleItem>) {
+  const read = [...html.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*>/gi)].map(([link]) => {
+    const item = bundle[/\bhref="\/([^"]*)"/i.exec(link)?.[1] ?? ''];
+    return item?.type === 'asset' ? text(item.source) : '';
+  });
+  const names = [...read.join('\n').matchAll(/@layer\s+([^{;]+)/g)].flatMap((m) => (m[1] ?? '').split(',').map((name) => name.trim()));
+  const met = [...new Set(names)].filter((name) => LAYERS.includes(name));
+  const right = LAYERS.filter((name) => met.includes(name));
+  return met.join() === right.join() ? [] : [`CSS の層の順が変わっています（${met.join('、')}。はずは ${right.join('、')}）。入口より先に、部品の CSS が読まれています。`];
+}
+
 /** bundle：書き出す前の一覧（名前 → 中身）。返すもの：問題の文の一覧。 */
 export function bundleProblems(bundle: Record<string, BundleItem>) {
   const problems: string[] = [];
@@ -60,7 +75,7 @@ export function bundleProblems(bundle: Record<string, BundleItem>) {
       problems.push(...cssProblems(text(item.source)).map((p) => `${name}：${p}`));
     } else if (name.endsWith('.html')) {
       if (name !== 'index.html') problems.push(`${name}：配る HTML は、index.html だけです。`);
-      problems.push(...htmlProblems(text(item.source)).map((p) => `${name}：${p}`));
+      problems.push(...[...htmlProblems(text(item.source)), ...layerProblems(text(item.source), bundle)].map((p) => `${name}：${p}`));
     }
   }
   return problems;
