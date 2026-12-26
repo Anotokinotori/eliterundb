@@ -130,7 +130,11 @@ export class MapStage {
   #isTopUsed = false;
   #turn: number | null = null;
   #isDirty = false;
+  /** さいごに描いたときの視点。動きを減らしている人では、途中の1こまも無く、これだけが替わる。 */
+  #drawn: { readonly view: View; readonly middle: Point } | null = null;
   #isSeen = true;
+  /** しまってある（大きさが 0）。 */
+  #isShut = false;
   /** いまの地図の絵を、1度でも描いたか（描くまでは、動きを見せずに合わせる）。 */
   #isPainted = false;
   #wanted = '';
@@ -257,7 +261,11 @@ export class MapStage {
     // 別の細かさの画面へ移した・ページの倍率を替えた。
     const watchRatio = (): void => {
       if (signal.aborted) return;
-      matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => (this.#fit(this.#camera.size), watchRatio()), { once: true, signal });
+      const changed = (): void => {
+        if (!this.#isShut) this.#fit(this.#camera.size);
+        watchRatio();
+      };
+      matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', changed, { once: true, signal });
     };
     watchRatio();
     for (const one of [canvas, top.canvas]) one.addEventListener('contextrestored', redraw, { signal });
@@ -267,8 +275,7 @@ export class MapStage {
       this.#shelf.retry();
     });
     const { clientWidth: width, clientHeight: height } = field;
-    // しまってある所に付けたら、出てくるまで休む。
-    this.#isSeen = width > 0 && height > 0;
+    this.#isSeen = true;
     this.#fit({ width, height });
     this.#measure();
     this.#read();
@@ -380,8 +387,9 @@ export class MapStage {
   }
 
   #fit({ width, height }: Size): void {
-    // しまってある（大きさが 0 の）あいだは、前の大きさのまま、休む。
-    if (this.#el === null || width === 0 || height === 0) return;
+    // しまってあるあいだは、前の大きさのまま、休む（見えているかの見張りは、大きさが 0 でも、見えていると言うことがある）。
+    this.#isShut = width === 0 || height === 0;
+    if (this.#el === null || this.#isShut) return;
     const most = Math.min(devicePixelRatio, Math.sqrt(PIXELS / (width * height)));
     this.#ratio = { ground: Math.min(most, RATIO.ground), layers: Math.min(most, RATIO.layers) };
     const isApart = this.#ratio.layers > this.#ratio.ground;
@@ -418,7 +426,7 @@ export class MapStage {
   }
 
   #ask(): void {
-    if (this.#el !== null && this.#isSeen) this.#turn ??= requestAnimationFrame((now) => this.#step(now));
+    if (this.#el !== null && this.#isSeen && !this.#isShut) this.#turn ??= requestAnimationFrame((now) => this.#step(now));
   }
   #step(now: number): void {
     this.#turn = null;
@@ -426,7 +434,7 @@ export class MapStage {
     const goesOn = this.#camera.step(now);
     // 場所の見えない所で止まったら、選んだ階を忘れる（戻っても、地上から）。
     if (!this.#camera.isMoving && this.#floor() === null) this.#picked = null;
-    if (wasMoving || this.#isDirty) {
+    if (wasMoving || this.#isDirty || this.#drawn?.view !== this.#camera.view || this.#drawn.middle !== this.#camera.middle) {
       this.#draw(now);
       this.#tell();
     }
@@ -453,7 +461,9 @@ export class MapStage {
 
   #draw(now: number): void {
     if (this.#el === null || this.#camera.size.width === 0) return;
+    const { view, middle } = this.#camera;
     this.#isDirty = false;
+    this.#drawn = { view, middle };
     const { pen, top, outside } = this.#el;
     pen.fillStyle = outside;
     pen.fillRect(0, 0, pen.canvas.width, pen.canvas.height);
@@ -462,7 +472,7 @@ export class MapStage {
     this.#isTopUsed = this.#layers.length > 0;
     const map = this.#map;
     if (map === null) return;
-    const [{ ground: ratio, layers: fine }, { view, middle }] = [this.#ratio, this.#camera];
+    const { ground: ratio, layers: fine } = this.#ratio;
     this.#want(map);
     const frame = this.#frame(map, now);
     const ground = { tiles: map.tiles, shelf: this.#shelf, view, middle, ratio, level: levelFor(map.tiles, view.zoom, ratio), box: frame.box, now, fade: this.#still?.matches === true ? 0 : FADE_MS };

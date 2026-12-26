@@ -13,6 +13,10 @@ const look = (page) =>
     return seen === null ? null : { map: seen.map, floor: seen.floor, x: Math.round(seen.x), y: Math.round(seen.y), zoom: Math.round(seen.zoom * 100) / 100 };
   });
 const zoomOf = async (page) => (await look(page)).zoom;
+/** 見ている所と、さいごに描いた所（丸めない）。先に `watchPaint` を呼んでおく。 */
+const eyeOf = (page) => inside(page, ({ stage }) => (({ x, y, zoom }) => [x, y, zoom])(stage.look()));
+const paintOf = (page) => page.evaluate(() => [window.painted.x, window.painted.y, window.painted.zoom]);
+const watchPaint = (page) => inside(page, ({ stage }) => void stage.add({ order: 99, draw: (_, { view }) => (window.painted = view) }));
 /** ブラウザの窓の点の下にある、ゲームの場所。板に隠れる分は、CSS の変数から読む。 */
 const under = (page, [x, y]) =>
   inside(page, ({ stage }, [px, py]) => {
@@ -31,7 +35,9 @@ const stateOf = (page) => page.locator('[data-map]').getAttribute('data-map');
 /** 動き（ページの送りも）が止まり、頼んだ絵が届いて、描き終わるまで待つ。描いたこまで数える（時計だけで数えると、重い機械では、次のこまを描く前に、止まったと思う）。 */
 const calm = (page) =>
   inside(page, async ({ stage, maps }) => {
+    const end = Date.now() + 60_000;
     for (let same = 0, last = ''; same < 15; ) {
+      if (Date.now() > end) throw new Error('1分たっても、止まりません');
       await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 20)));
       const next = JSON.stringify([stage.look(), maps.asked?.length, scrollY]);
       same = next === last ? same + 1 : 0;
@@ -552,19 +558,26 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       await inside(page, ({ show }) => show(false));
       await page.waitForTimeout(800);
       same('外すと、解いた絵が、1枚も残らない', await until(held, 0), 0);
-      // しまってある所に出しても、見えるまでは、頼まない。
-      const kept = await inside(page, async ({ maps, show }) => {
-        document.body.style.display = 'none';
-        const asked = maps.asked.length;
-        show(true);
-        await new Promise((done) => setTimeout(done, 300));
-        const hidden = maps.asked.length - asked;
-        show(false);
-        document.body.style.display = '';
-        await new Promise((done) => setTimeout(done, 100));
-        return hidden;
-      });
-      same('しまってある所に出したときは、絵を頼まない', kept, 0);
+      // しまってある所に出しても、見えるまでは、頼まない（大きさだけが 0 の所は、ブラウザが、見えていると言う）。
+      const hidden = (css) =>
+        inside(page, async ({ maps, show }, rule) => {
+          const nap = (ms) => new Promise((done) => setTimeout(done, ms));
+          const sheet = new CSSStyleSheet();
+          sheet.replaceSync(`[data-map] { ${rule} }`);
+          document.adoptedStyleSheets.push(sheet);
+          const from = maps.asked.length;
+          show(true);
+          await nap(300);
+          const asked = maps.asked.length - from;
+          document.adoptedStyleSheets.pop();
+          await nap(300);
+          const later = maps.asked.length - from;
+          show(false);
+          await nap(100);
+          return [asked, later > 0];
+        }, css);
+      same('しまってある所に出したときは、出てくるまで、絵を頼まない', await hidden('display: none !important'), [0, true]);
+      same('大きさが 0 の所に出したときも', await hidden('width: 0 !important; height: 0 !important'), [0, true]);
       await inside(page, ({ show }) => show(true));
       await until(() => stateOf(page), 'ready');
       await calm(page);
@@ -647,7 +660,66 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       same('エラーが無い', page.troubles, []);
     },
 
-    async '地図：大きさ・細かさ・動きを減らす・でたらめ'(browser) {
+    async '地図：移った所が、描いてある'(browser) {
+      // 動きを減らす設定と、次のこまの前に離したときは、動いている途中のこまが無い。
+      for (const [name, reducedMotion] of [['', 'no-preference'], ['動きを減らす設定で、', 'reduce']]) {
+        const page = await start(browser, '', { reducedMotion });
+        if (reducedMotion === 'reduce') {
+          const jumped = await inside(page, ({ stage }) => {
+            stage.go({ spot: { x: 5000, y: 5000 }, zoom: 0 });
+            const { x, zoom } = stage.look();
+            stage.zoom(-1);
+            return [x, zoom, stage.look().zoom];
+          });
+          same(`${name}途中を見せずに移る`, jumped, [5000, 0, -1]);
+        }
+        await watchPaint(page);
+        await inside(page, ({ stage }) => stage.whole());
+        await calm(page);
+        const { mouse, keyboard } = page;
+        const button = (label) => page.getByRole('button', { name: label, exact: true });
+        const acts = {
+          拡大: () => button('拡大').click(),
+          'もう一度、拡大': () => button('拡大').click(),
+          矢印: () => page.locator(FIELD).press('ArrowRight'),
+          車輪: () => mouse.move(500, 300).then(() => mouse.wheel(0, 100)),
+          '2度押し': () => mouse.dblclick(500, 300),
+          止めてから少し動かして離す: async () => {
+            await mouse.down();
+            await mouse.move(400, 350, { steps: 4 });
+            await page.waitForTimeout(250);
+            await mouse.move(370, 350);
+            await mouse.up();
+          },
+          全体: () => keyboard.press('0'),
+        };
+        for (const [what, act] of Object.entries(acts)) {
+          const before = JSON.stringify(await eyeOf(page));
+          await act();
+          same(`${name}${what}：見ている所が替わる`, await until(async () => JSON.stringify(await eyeOf(page)) !== before, true));
+          await calm(page);
+          same(`${name}${what}：その所が、描いてある`, await paintOf(page), await eyeOf(page));
+        }
+        await inside(page, ({ stage }) => stage.go({ spot: { x: 1e6, y: 1e6 } }));
+        await calm(page);
+        const edge = await eyeOf(page);
+        await mouse.move(700, 450);
+        await mouse.down();
+        await mouse.move(400, 300, { steps: 4 });
+        same(`${name}端の外へ引っ張ると、付いてくる`, await until(async () => (await eyeOf(page))[0] > edge[0], true));
+        await drawn(page);
+        await mouse.up();
+        same(`${name}離すと、端へ戻る`, await until(() => eyeOf(page), edge), edge);
+        await calm(page);
+        same(`${name}端へ戻った所が、描いてある`, await paintOf(page), edge);
+        await inside(page, ({ stage }) => stage.zoom(99));
+        same(`${name}いちばん寄ると、拡大の道具も、そう言う`, await until(() => button('拡大').getAttribute('aria-disabled'), 'true'), 'true');
+        same('エラーが無い', page.troubles, []);
+        await page.context().close();
+      }
+    },
+
+    async '地図：大きさ・細かさ・でたらめ'(browser) {
       for (const [ratio, want] of [[1, 1], [1.5, 1.5], [3, 2]]) {
         const page = await start(browser, '', { width: 801, height: 601, deviceScaleFactor: ratio });
         const size = () => page.evaluate(() => [document.querySelector('canvas').width, document.querySelector('canvas').height]);
@@ -690,15 +762,9 @@ export function mapChecks({ same, until, open, engine, HOME }) {
         same('エラーが無い', page.troubles, []);
         await page.context().close();
       }
-      const slow = await start(browser, '', { reducedMotion: 'reduce' });
-      const jumped = await inside(slow, async ({ stage }) => {
-        stage.go({ spot: { x: 5000, y: 5000 }, zoom: 0 });
-        const { x, zoom } = stage.look();
-        stage.zoom(-1);
-        return [x, zoom, stage.look().zoom];
-      });
-      same('動きを減らす設定では、途中を見せずに移る', jumped, [5000, 0, -1]);
       // でたらめに触っても、形が崩れない。
+      const slow = await start(browser, '', { reducedMotion: 'reduce' });
+      await watchPaint(slow);
       const { mouse } = slow;
       let seed = 7;
       const next = (n) => (seed = (seed * 48271) % 2147483647) % n;
@@ -711,6 +777,7 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       const { zoom, ...rest } = await look(slow);
       same('でたらめに触ったあとも、見ている所が、数になっている', [zoom, rest.x, rest.y].every(Number.isFinite));
       same('そのあとも、出ている', await stateOf(slow), 'ready');
+      same('見ている所が、描いてある', await paintOf(slow), await eyeOf(slow));
       same('エラーが無い', slow.troubles, []);
     },
   };
