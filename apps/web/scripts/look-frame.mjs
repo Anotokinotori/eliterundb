@@ -293,6 +293,19 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await page.waitForTimeout(200);
       same('待つあいだに、自分で触ったら、動かさない', [await y(page), kept < 1500], [kept, true]);
       quiet(page, '遅い中身');
+
+      // 見た目（CSS）が、束より遅れて届く。WebKit は、CSS を待たずに、束を走らせる（ほかの2つは、待つ）。
+      let send;
+      const late = new Promise((f) => { send = f; });
+      const bare = await open(browser, '/', { waitUntil: 'commit', before: (p) => p.route('**/assets/*.css', async (route) => { await late; await route.continue(); }) });
+      await bare.waitForTimeout(1000);
+      same('見た目が届くまで、何も描かない', await bare.evaluate(() => document.getElementById('root')?.childElementCount), 0);
+      send();
+      same('見た目が届いたら、いつもどおり', await until(() => at(bare).catch(() => null), HOME), HOME);
+      quiet(bare, '遅い見た目');
+      const plain = await open(browser, '/', { before: (p) => p.route('**/assets/*.css', (route) => route.abort()) });
+      await plain.getByRole('link', { name: '読み込み直す' }).waitFor();
+      same('見た目が届かなくても、何も無い画面にはしない', true);
     },
 
     async '枠：選んだ物だけが替わる画面'(browser) {

@@ -7,6 +7,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { aiLink } from '../../src/app/ai.ts';
 import { openApp } from '../../src/app/app.tsx';
+import { styled } from '../../src/design/styled.ts';
 import { FIRSTS } from '../../src/screens/firsts.ts';
 import { SCREENS } from '../../src/screens/screens.ts';
 import { notify } from '../../src/ui/notice-list.ts';
@@ -23,6 +24,7 @@ if (!root) throw new Error('画面を置く場所（#root）が、index.html に
 const { ai, app, firsts, whole, news, admin, about, own, mode = 'open' } = globalThis.look ?? {};
 aiLink.tell(ai === 'on');
 
+await styled();
 createRoot(root).render(
   <StrictMode>
     {openApp(
