@@ -13,7 +13,7 @@
 //   ときだけ、書く。切ったものの記録（recovery/cuts.ts）には、書いたあとに入れる（書けなければ、時刻で動く処理が、行から足す）。
 // - 前の時点に戻って、結び付きだけが無くなった走者（切ったものの記録の最後が、結び付けたこと）は、`linkedBefore` に前の先が出る。もう1度結び付けるか、
 //   まちがいだったなら、その先から外す。どちらもしないと、もう1度戻したときに、その人が退会を選んでいれば、また結び付く（recovery/records.ts）。
-//   その人が、もういなければ（`leftBefore`）、外すまで、その走者の走りは、載せられない（src-place.ts）。
+//   その人が、もういなければ（`leftBefore`）、外すまで（長くて、結び付けてから 42 日）、その走者の走りは、載せられない（src-place.ts）。
 import { newShortId, type RecordSource, type RunnerId, type RunnerName } from '@eliterundb/domain';
 import { LIST_MAX, logRecordSql, logRunnerSql, rowsOf } from '../admin/log.ts';
 import { detached, notSuspended, numberIn, reserving, seatOnly } from '../login/accounts.ts';

@@ -30,7 +30,7 @@ export type ContentRow = { readonly core: string; readonly extras: string; reado
 export const contentOf = ({ core, extras, description, link }: ContentRow): RecordContent => joinContent({ core: JSON.parse(core) as RecordCore, extras: JSON.parse(extras) as RecordExtras, description, link });
 
 /** その部分が、行 `row` に、出ているか（SQL の式。1 か 0）。 */
-const shows = (row: string, part: RecordPart): string => (part === 'description' ? `${row}.description IS NOT NULL` : `COALESCE(json_type(${row}.extras, '$.${RECORD_EXTRA_OF[part]}'), 'null') <> 'null'`);
+export const shows = (row: string, part: RecordPart): string => (part === 'description' ? `${row}.description IS NOT NULL` : `COALESCE(json_type(${row}.extras, '$.${RECORD_EXTRA_OF[part]}'), 'null') <> 'null'`);
 
 /** 中身に、出ている部分。 */
 export function partsIn(content: RecordContent): readonly RecordPart[] {
@@ -72,6 +72,13 @@ const SOURCE_FIELDS = Object.keys({ site: true, id: true, low: true, mavuika: tr
 export const sourceJson = (row: string): string => `json(CASE WHEN ${row}.source IS NOT NULL THEN json_object(${SOURCE_FIELDS.map((field) => `'${field}', ${row}.source -> '$.${field}'`).join(', ')}) END)`;
 /** 列 `sourceJson` から、出どころを読む。 */
 export const sourceOf = (text: string | null): RecordSource | null => (text === null ? null : (JSON.parse(text) as RecordSource));
+
+/**
+ * 聖遺物の、セットごとの数（domain の `ListedParts` の `sets`）の JSON を、文の中で作る式。出していなければ NULL。部位ごとに置いたものは、
+ * 数えてまとめる。中は、名前で選ぶ（部位・能力値は、出ない）。
+ */
+export const setsJson = (row: string): string =>
+  `CASE WHEN ${shows(row, 'artifacts')} THEN (SELECT json_group_array(json(CASE WHEN b.value ->> '$.artifacts' IS NOT NULL THEN (SELECT json_group_array(json_object('set', s.name, 'count', s.count) ORDER BY s.name) FROM (SELECT a.value ->> '$.set' AS name, sum(COALESCE(a.value ->> '$.count', 1)) AS count FROM json_each(COALESCE(b.value -> '$.artifacts.pieces', b.value -> '$.artifacts.sets')) AS a GROUP BY name) AS s) END) ORDER BY b.key) FROM json_each(${row}.extras, '$.${RECORD_EXTRA_OF.artifacts}') AS b) END`;
 
 /** 選んだ部分を引っ込める、書き換えの式。`some` は、その行に、引っ込めるものがあるか。`row` は、書き換える行の名前。 */
 export function narrowed(row: string, parts: readonly RecordPart[]): { readonly extras: string; readonly description: string; readonly routeVersion: string; readonly some: string } {

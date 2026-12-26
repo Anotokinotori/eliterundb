@@ -1,5 +1,5 @@
 import { API_FEATURES, readReply } from '@eliterundb/api-contract';
-import { recordCost, recordListOf, type RecordListPage, rankingOf, recordSummary, splitContent, topOf } from '@eliterundb/domain';
+import { type PartsListPage, recordCost, recordListOf, type RecordListPage, rankingOf, recordSummary, splitContent, topOf } from '@eliterundb/domain';
 import { createExecutionContext } from 'cloudflare:test';
 import { env as workerEnv } from 'cloudflare:workers';
 import { Hono } from 'hono';
@@ -25,6 +25,7 @@ const db: SharedDb = workerEnv.DB;
 const HERE = 'http://localhost';
 const COMMIT = 'a'.repeat(40);
 const LIST = '/api/records/shown';
+const PARTS = `${LIST}/parts`;
 const ONE = `${LIST}/one`;
 let me: Insider;
 const tokens = { me: '', other: '', pending: '' };
@@ -110,6 +111,25 @@ describe('一覧（GET /api/records/shown）', () => {
   });
 });
 
+describe('集計に使う分（GET /api/records/shown/parts）', () => {
+  test('入室した人に答える。ETag・聞き直させるヘッダー・304・`changed`・bad-request は、一覧と同じ形', async () => {
+    const route = routeLike();
+    const id = await published(db, me, contentLike({ route }));
+    const { env, points } = watching();
+    const res = await get(PARTS, tokens.other, { env });
+    for (const [header, value] of Object.entries(API_HEADERS)) expect(res.headers.get(header), header).toBe(value);
+    const tag = res.headers.get('etag') ?? '';
+    expect([res.status, tag, res.headers.get('cache-control'), res.headers.get('content-type')]).toStrictEqual([200, expect.stringMatching(/^W\/"[0-9a-f]{32}"$/), 'private, no-cache', 'application/json']);
+    expect(await res.json()).toMatchObject({ records: [{ id, tsurumi: 'CBCCCBCCCB', route: route.version.id }], routes: [{ id: route.version.id }], after: null, next: null });
+    const again = await get(PARTS, tokens.me, { env, headers: { 'if-none-match': tag } });
+    expect([again.status, await again.text(), again.headers.get('etag'), again.headers.get('cache-control')]).toStrictEqual([304, '', tag, 'private, no-cache']);
+    expect(points).toStrictEqual(['shown-records ok 200', 'shown-records ok 304']);
+    const old = await get(`${PARTS}?after=${NOW}.000000000000.${'0'.repeat(32)}`, tokens.me);
+    expect([old.status, await old.json(), old.headers.get('etag'), old.headers.get('cache-control')]).toStrictEqual([200, { refused: 'changed' }, null, 'no-store']);
+    for (const query of ['after=', 'after=x', `after=${'1'.repeat(65)}`, `id=${id}`]) expect(await codeOf(await get(`${PARTS}?${query}`, tokens.me)), query).toBe('bad-request');
+  });
+});
+
 describe('1件の全部（GET /api/records/shown/one）', () => {
   test('中身・走者・掲載した時刻・使ったルートの版。端末に置かせない', async () => {
     const route = routeLike();
@@ -146,31 +166,31 @@ describe('1件の全部（GET /api/records/shown/one）', () => {
 });
 
 describe('だれが聞いても・いつ聞いても、同じ答え', () => {
-  test('本人・ほかの人・ちがう時刻で、一覧も、1件も、文字まで同じ', async () => {
+  test('本人・ほかの人・ちがう時刻で、一覧も、集計に使う分も、1件も、文字まで同じ', async () => {
     const id = await published(db, me, contentLike({ route: routeLike() }));
     const answers = async () => {
       const seen = new Set<string>();
-      for (const token of [tokens.me, tokens.other]) for (const path of [LIST, `${ONE}?id=${id}`]) seen.add(`${path} ${await (await get(path, token)).text()}`);
+      for (const token of [tokens.me, tokens.other]) for (const path of [LIST, PARTS, `${ONE}?id=${id}`]) seen.add(`${path} ${await (await get(path, token)).text()}`);
       return seen;
     };
     const now = await answers();
-    expect(now.size).toBe(2);
+    expect(now.size).toBe(3);
     // ログインが切れない範囲で、時計だけを進める・戻す。
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 5 * 86_400_000 });
     expect(await answers()).toStrictEqual(now);
   });
 
   test('ログインしていない人・入室の前の人は、入口で断る（関所のあるあいだ）', async () => {
-    for (const path of [LIST, `${ONE}?id=000000000000`]) {
+    for (const path of [LIST, PARTS, `${ONE}?id=000000000000`]) {
       expect(await codeOf(await get(path, null)), path).toBe('signed-out');
       expect(await codeOf(await get(path, tokens.pending)), path).toBe('not-admitted');
       expect(await codeOf(await get(path, tokens.me, { headers: { 'sec-fetch-site': 'cross-site' } })), path).toBe('cross-origin');
     }
   });
 
-  test('`shown-records` を止めると、両方が止まる。あとでよいものを休んでいるあいだも・申請の側を止めても、答える', async () => {
+  test('`shown-records` を止めると、どれも止まる。あとでよいものを休んでいるあいだも・申請の側を止めても、答える', async () => {
     expect(API_FEATURES).toContain('shown-records');
-    for (const path of [LIST, `${ONE}?id=000000000000`]) {
+    for (const path of [LIST, PARTS, `${ONE}?id=000000000000`]) {
       for (const [HALT, code] of [['shown-records', 'feature-stopped'], ['site', 'maintenance'], ['all', 'maintenance']] as const) expect(await codeOf(await get(path, tokens.me, { env: watching({ HALT }).env })), `${HALT} ${path}`).toBe(code);
       expect((await get(path, tokens.me, { env: watching({ HALT: 'later, records, own-records, catalog' }).env })).status, path).toBe(200);
     }
@@ -186,7 +206,7 @@ describe('道の作り方（DK-0143）', () => {
     for (const { method, path, handler } of api.routes) paths.set(`${method} ${path}`, [...(paths.get(`${method} ${path}`) ?? []), handler]);
     const open = [...paths].filter(([, handlers]) => handlers.some((handler) => ['reader', 'anyone'].includes(entryOf(handler)?.who ?? '')));
     const made = open.filter(([, handlers]) => isShowing(handlers.at(-1))).map(([name]) => name);
-    expect(made).toStrictEqual([`GET ${LIST}`, `GET ${ONE}`]);
+    expect(made).toStrictEqual([`GET ${LIST}`, `GET ${PARTS}`, `GET ${ONE}`]);
     expect(open.map(([name]) => name).filter((name) => !made.includes(name)).map((name) => name.split(' ')[1])).toStrictEqual(OTHERS);
     // 記録を見せる機能の道は、どれも、`showing` で作ってある。入口と、中身のほかに、はさまるものは無い。
     for (const [name, handlers] of paths) if (handlers.some((handler) => entryOf(handler)?.feature === 'shown-records')) expect([name, handlers.length, isShowing(handlers.at(-1))]).toStrictEqual([name, 2, true]);
@@ -224,6 +244,9 @@ describe('道の作り方（DK-0143）', () => {
     type List = InferResponseType<typeof client.api.records.shown.$get>;
     expectTypeOf<Extract<List, { records: unknown }>>().toEqualTypeOf<RecordListPage>();
     expectTypeOf<Extract<List, { refused: unknown }>['refused']>().toEqualTypeOf<'changed'>();
+    type Parts = InferResponseType<typeof client.api.records.shown.parts.$get>;
+    expectTypeOf<Extract<Parts, { records: unknown }>>().toEqualTypeOf<PartsListPage>();
+    expectTypeOf<Extract<Parts, { refused: unknown }>['refused']>().toEqualTypeOf<'changed'>();
     type One = InferResponseType<typeof client.api.records.shown.one.$get>;
     expectTypeOf<Extract<One, { content: unknown }>>().toEqualTypeOf<RecordDetail>();
     expectTypeOf<Extract<One, { refused: unknown }>['refused']>().toEqualTypeOf<'gone'>();

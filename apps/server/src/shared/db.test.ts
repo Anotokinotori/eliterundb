@@ -677,6 +677,11 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
     ]);
   });
 
+  /** 印（DK-0144）を作り直す引き金の、決まった形か。 */
+  const isMarkTrigger = (statement: string): boolean => {
+    const [, table, event = ''] = /^CREATE TRIGGER shown_mark_(\w+)_(insert|update|delete) /.exec(statement) ?? [];
+    return table !== undefined && statement === `CREATE TRIGGER shown_mark_${table}_${event} AFTER ${event.toUpperCase()} ON ${table} BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`;
+  };
   /**
    * 足すだけの形でない文を、入れるとき：版の番号と、理由と、その版でだけ通す文を、ここに書く（Dev_knowledge にも書く。DK-0068）。
    * 通すのは、書いた文だけ。同じ版の、ほかの文は、足すだけの形。
@@ -684,16 +689,13 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
   const EXCEPTIONS: Readonly<Record<number, { readonly reason: string; readonly also: (statement: string) => boolean }>> = {
     12: {
       reason: '印の表（shown_mark）の、はじめの1行と、印を作り直す引き金。引き金の体は、印の表だけを書き換える、決まった1文（前の版のコードの書き込みは、断られない）',
-      also: (statement) => {
-        if (statement === 'INSERT INTO shown_mark (one, mark) VALUES (1, hex(randomblob(16)))') return true;
-        const [, table, event = ''] = /^CREATE TRIGGER shown_mark_(\w+)_(insert|update|delete) /.exec(statement) ?? [];
-        return table !== undefined && statement === `CREATE TRIGGER shown_mark_${table}_${event} AFTER ${event.toUpperCase()} ON ${table} BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`;
-      },
+      also: (statement) => statement === 'INSERT INTO shown_mark (one, mark) VALUES (1, hex(randomblob(16)))' || isMarkTrigger(statement),
     },
     18: {
       reason: '読んで載せた記録の、載せたときの走者（placed_as）を、前からある行にも入れる。同じ版で足した列にだけ書くので、前の版のコードの読み書きは、変わらない。値は、出した人（席 0）の番号か、空で、入っている中身によって、落ちない',
       also: (statement) => statement === 'UPDATE records SET placed_as = (SELECT s.runner_id FROM record_runners AS s WHERE s.record_id = records.id AND s.seat = 0) WHERE source IS NOT NULL',
     },
+    19: { reason: '印を作り直す引き金を、ルートの2つの表にも足す。引き金の形は、版 12 と同じ', also: isMarkTrigger },
   };
 
   test('一覧の直しは、どれも、足すだけの形（ほかの形が要るときは、上の例外に、理由と一緒に書き足す）', () => {
@@ -838,6 +840,14 @@ describe('表の直しの一覧（MIGRATIONS）の決まり', () => {
       `CREATE INDEX runners_linked_to ON runners (linked_to) WHERE linked_to IS NOT NULL`,
       `CREATE INDEX runners_linked_at ON runners (linked_at) WHERE linked_at IS NOT NULL`,
       `CREATE INDEX records_placed_as ON records (placed_as) WHERE placed_as IS NOT NULL`,
+    ],
+    [
+      `CREATE TRIGGER shown_mark_public_routes_insert AFTER INSERT ON public_routes BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_public_routes_update AFTER UPDATE ON public_routes BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_public_routes_delete AFTER DELETE ON public_routes BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_public_route_versions_insert AFTER INSERT ON public_route_versions BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_public_route_versions_update AFTER UPDATE ON public_route_versions BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
+      `CREATE TRIGGER shown_mark_public_route_versions_delete AFTER DELETE ON public_route_versions BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`,
     ],
   ];
 

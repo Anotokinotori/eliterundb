@@ -58,14 +58,14 @@ declare const WHOLE: unique symbol;
 /** 全部のページをそろえた一覧。 */
 export type RecordList = { readonly records: readonly ListedRecord[]; readonly costs: CostTable; readonly [WHOLE]: true };
 
-/**
- * 受け取ったページ（聞いた順）を、1つの一覧にする。どのページも、前のページの続きでなければ（抜け・重なり・入れ替わり・違う一覧の混ざり）、
- * また、はじめと終わりがそろっていなければ、null。
- */
+/** 受け取ったページ（聞いた順）が、はじめから終わりまで、続きの順にそろっているか（どのページも、前のページの続き）。 */
+export const isWhole = (pages: readonly Pick<RecordListPage, 'after' | 'next'>[]): boolean =>
+  pages.at(-1)?.next === null && pages.every((page, at) => (at === 0 ? page.after === null : page.after !== null && page.after === pages[at - 1]?.next));
+
+/** 受け取ったページを、1つの一覧にする。そろっていない（`isWhole`。抜け・重なり・入れ替わり・違う一覧の混ざり）か、金数の表が無ければ、null。 */
 export function recordListOf(pages: readonly RecordListPage[]): RecordList | null {
   const costs = pages[0]?.costs ?? null;
-  const follows = pages.every((page, at) => (at === 0 ? page.after === null : page.after !== null && page.after === pages[at - 1]?.next));
-  if (costs === null || !follows || pages.at(-1)?.next !== null) return null;
+  if (costs === null || !isWhole(pages)) return null;
   return { records: pages.flatMap((page) => page.records), costs } as unknown as RecordList;
 }
 

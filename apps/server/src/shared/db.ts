@@ -196,6 +196,10 @@ export const MIGRATIONS: readonly Migration[] = [
     `CREATE INDEX runners_linked_at ON runners (linked_at) WHERE linked_at IS NOT NULL`,
     `CREATE INDEX records_placed_as ON records (placed_as) WHERE placed_as IS NOT NULL`,
   ],
+  // 版 19：集計に使う分の文（DK-0171。records/shown.ts）が読む、ルートの2つの表でも、印（版 12）を作り直す。
+  ['public_routes', 'public_route_versions'].flatMap((table) =>
+    ['INSERT', 'UPDATE', 'DELETE'].map((event) => `CREATE TRIGGER shown_mark_${table}_${event.toLowerCase()} AFTER ${event} ON ${table} BEGIN UPDATE shown_mark SET mark = hex(randomblob(16)); END`),
+  ),
 ];
 
 /**

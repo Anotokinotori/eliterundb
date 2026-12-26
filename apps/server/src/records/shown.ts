@@ -6,12 +6,12 @@
 // - 答えは、だれが聞いても同じ、いつ聞いても同じ：聞いた人・ログインの有無・時計・環境の値を、ここでは受け取らない。変わるのは、
 //   共有のデータと、コードが変わったときだけ。
 // - ここが作った値は、覚えておく（`isShown`）。答えに出す所は、`publicBody` を通す（道は、showing.ts で作る）。
-import { catalogOf, costTableOf, type PublicRoute, type PublicRouteVersion, type RecordContent, type RecordListPage, type RecordSource, type RecordSummary } from '@eliterundb/domain';
+import { catalogOf, costTableOf, type PartsListPage, type PublicRoute, type PublicRouteVersion, type RecordContent, type RecordListPage, type RecordSource, type RecordSummary } from '@eliterundb/domain';
 import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';
 import { rowsOf } from '../admin/log.ts';
 import { entryOf } from '../catalog/entries.ts';
 import type { SharedDb } from '../shared/db.ts';
-import { contentOf, type ContentRow, sourceJson, sourceOf, summaryColumns, summaryJson, summaryOf, type SummaryRow } from './content.ts';
+import { contentOf, type ContentRow, setsJson, shows, sourceJson, sourceOf, summaryColumns, summaryJson, summaryOf, type SummaryRow } from './content.ts';
 import { type Runner, runnerOf, type RunnerRow } from './names.ts';
 import { MARK, type MarkRow, nextOf, type Place } from './shown-mark.ts';
 
@@ -110,25 +110,46 @@ export async function shownRoute(db: SharedDb, version: string): Promise<ShownRo
 
 /** 一覧の1件（domain の `ListedRecord`）の JSON を、文の中で作る。走者は、席の順。 */
 const LISTED = `json_object('id', r.id, 'runners', json((SELECT json_group_array(json_object('id', p.id, 'name', json_object('ja', p.ja, 'romaji', p.romaji)) ORDER BY t.seat) FROM record_runners AS t JOIN runners AS p ON p.id = t.runner_id WHERE t.record_id = r.id AND ${HERE})), 'publishedAt', r.published_at, 'loadExcludedMs', r.extras -> '$.loadExcludedMs', 'source', ${sourceJson('r')}, 'summary', ${summaryJson('r')})`;
-/** 見せる記録を、掲載の新しい順に。`?1`・`?2` は、続きの場所。`?3` は、件数。 */
-const LIST = `SELECT r.id, r.published_at, ${LISTED} AS record FROM records AS r WHERE (r.published_at, r.id) < (?1, ?2) AND ${SHOWN} ORDER BY r.published_at DESC, r.id DESC LIMIT ?3`;
+/** 1回分の、見せる記録（`r`）。掲載の新しい順。`?1`・`?2` は、続きの場所。`?3` は、件数。 */
+const PAGE = `FROM records AS r WHERE (r.published_at, r.id) < (?1, ?2) AND ${SHOWN} ORDER BY r.published_at DESC, r.id DESC LIMIT ?3`;
+const LIST = `SELECT r.id, r.published_at, ${LISTED} AS record ${PAGE}`;
 const APPROVED = `SELECT entry FROM catalog_entries WHERE entry IS NOT NULL`;
 /** どの記録よりも前の場所。 */
 const START: Place = { publishedAt: Number.MAX_SAFE_INTEGER, id: '' };
 
+/** 1回分（`found`。`size` より1件多く読んだもの）の、前と後ろの、続きの値。2つとも、一緒に読んだ印から作る。後ろが無ければ、`next` は null。 */
+async function aroundOf(mark: string | null, after: Place | null, found: readonly { readonly id: string; readonly published_at: number }[], size: number): Promise<{ readonly asked: string | null; readonly next: string | null }> {
+  const last = found.length > size ? found[size - 1] : undefined;
+  return { asked: after === null ? null : await nextOf(mark, after), next: last === undefined ? null : await nextOf(mark, { publishedAt: last.published_at, id: last.id }) };
+}
+
 /**
  * 一覧の1回分（`after` の続きから、`size` 件まで）と、読んだときの印。印・記録・金数の表は、1つの取引で読む。
- * 金数の表（はじめの表に、管理者が承認した分を重ねたもの）は、はじめの1回にだけ付ける。続きの値は、2つとも、一緒に読んだ印から作る。
+ * 金数の表（はじめの表に、管理者が承認した分を重ねたもの）は、はじめの1回にだけ付ける。
  */
 export async function shownPage(db: SharedDb, after: Place | null, size: number): Promise<{ readonly mark: string | null; readonly page: ShownText<RecordListPage> }> {
   const from = after ?? START;
   const [marks, listed, approved] = await db.batch([db.prepare(MARK), db.prepare(LIST).bind(from.publishedAt, from.id, size + 1), ...(after === null ? [db.prepare(APPROVED)] : [])]);
   const mark = rowsOf<MarkRow>(marks)[0]?.mark ?? null;
   const found = rowsOf<{ id: string; published_at: number; record: string }>(listed);
-  const rows = found.slice(0, size);
-  const last = rows.at(-1);
-  const asked = after === null ? null : await nextOf(mark, after);
-  const next = last === undefined || found.length === rows.length ? null : await nextOf(mark, { publishedAt: last.published_at, id: last.id });
+  const { asked, next } = await aroundOf(mark, after, found, size);
   const costs = after === null ? costTableOf(catalogOf(CATALOG_BASE, rowsOf<{ entry: string }>(approved).flatMap(({ entry }) => entryOf(entry) ?? []))) : null;
-  return { mark, page: shownText(`{"records":[${rows.map((row) => row.record).join(',')}],"costs":${JSON.stringify(costs)},"after":${JSON.stringify(asked)},"next":${JSON.stringify(next)}}`) };
+  return { mark, page: shownText(`{"records":[${found.slice(0, size).map((row) => row.record).join(',')}],"costs":${JSON.stringify(costs)},"after":${JSON.stringify(asked)},"next":${JSON.stringify(next)}}`) };
+}
+
+const LAYOUT = `r.extras ->> '$.tsurumi.layout'`;
+/** 集計に使う分（domain の `ListedParts`）の JSON。どれも出していなければ、NULL。 */
+const PARTS = `SELECT r.id, r.published_at, CASE WHEN ${shows('r', 'artifacts')} OR ${LAYOUT} IS NOT NULL OR r.route_version IS NOT NULL THEN json_object('id', r.id, 'sets', json(${setsJson('r')}), 'tsurumi', ${LAYOUT}, 'route', r.route_version) END AS parts ${PAGE}`;
+/** その記録が使った、見せる版の、点（domain の `RouteMarks`）の JSON。点は、版ごとに、1度だけ読む。 */
+const MARKS = `SELECT (SELECT json_object('id', v.id, 'warps', json_group_array(json_array(s.value ->> '$.at.map', s.value ->> '$.warp')) FILTER (WHERE s.value ->> '$.kind' = 'warp'), 'groups', json_group_array(json_array(s.value ->> '$.at.map', s.value ->> '$.at.floor', CAST(round(s.value ->> '$.at.x') AS INTEGER), CAST(round(s.value ->> '$.at.y') AS INTEGER))) FILTER (WHERE s.value ->> '$.kind' = 'enemyGroup')) FROM json_each(v.stops) AS s) AS marks FROM public_route_versions AS v JOIN public_routes AS o ON o.id = v.route_id JOIN runners AS p ON p.id = o.runner_id WHERE v.id IN (SELECT q.route_version FROM (SELECT r.route_version ${PAGE}) AS q) AND ${HERE} ORDER BY v.id`;
+
+/** 集計に使う分の1回分（`after` の続きから、`size` 件の記録の分）と、読んだときの印。1つの取引で読む。続きの値は、`shownPage` と同じ形。 */
+export async function partsPage(db: SharedDb, after: Place | null, size: number): Promise<{ readonly mark: string | null; readonly page: ShownText<PartsListPage> }> {
+  const from = after ?? START;
+  const [marks, listed, routes] = await db.batch([db.prepare(MARK), db.prepare(PARTS).bind(from.publishedAt, from.id, size + 1), db.prepare(MARKS).bind(from.publishedAt, from.id, size)]);
+  const mark = rowsOf<MarkRow>(marks)[0]?.mark ?? null;
+  const found = rowsOf<{ id: string; published_at: number; parts: string | null }>(listed);
+  const records = found.slice(0, size).flatMap(({ parts }) => parts ?? []);
+  const { asked, next } = await aroundOf(mark, after, found, size);
+  return { mark, page: shownText(`{"records":[${records.join(',')}],"routes":[${rowsOf<{ marks: string }>(routes).map((row) => row.marks).join(',')}],"after":${JSON.stringify(asked)},"next":${JSON.stringify(next)}}`) };
 }

@@ -6,12 +6,13 @@ import { NEW_CHARACTER } from '../catalog/fake-source.ts';
 import type { Insider } from '../login/admit.ts';
 import { migrate, type SharedDb } from '../shared/db.ts';
 import { setDailyLimit } from './daily.ts';
-import { BY, contentLike, forgetRecords, nameLike, NOW, published, routeLike, runnerPerson, sent } from './fake-records.ts';
+import { approve, BY, contentLike, forgetRecords, freshKey, nameLike, NOW, published, routeLike, runnerPerson, sent } from './fake-records.ts';
 import { hideRecord } from './moderate.ts';
 import { nameRunner } from './names.ts';
 import { dropRecord, narrowRecord, returnRecord } from './published.ts';
+import { sendFix } from './requests.ts';
 import { hideRecordsOf, renameRunner } from './runners.ts';
-import { shownPage } from './shown.ts';
+import { partsPage, shownPage } from './shown.ts';
 import { holds, nextOf, placeOf, readMark, tagOf } from './shown-mark.ts';
 
 // 一覧が変わっていないことの印（DK-0144）。共有のデータは、試験の実行環境の D1（手元の入れ物）。
@@ -38,7 +39,7 @@ async function moves(work: () => Promise<unknown>): Promise<boolean> {
 const run = (sql: string, ...values: unknown[]) => db.prepare(sql).bind(...values).run();
 
 describe('引き金', () => {
-  test('一覧の文が読む表の、どれにも、足す・書き換える・消すの3つがある（文は、動かして集める。表は、SQLite が開くもので見る）', async () => {
+  test('一覧と、集計に使う分の文が読む表の、どれにも、足す・書き換える・消すの3つがある（文は、動かして集める。表は、SQLite が開くもので見る）', async () => {
     const asked: [sql: string, values: unknown[]][] = [];
     const spy: SharedDb = {
       prepare: (sql) => {
@@ -49,8 +50,10 @@ describe('引き金', () => {
       },
       batch: (statements) => db.batch(statements),
     };
-    await shownPage(spy, null, 10);
-    await shownPage(spy, { publishedAt: NOW, id: '000000000000' }, 10);
+    for (const read of [shownPage, partsPage]) {
+      await read(spy, null, 10);
+      await read(spy, { publishedAt: NOW, id: '000000000000' }, 10);
+    }
     const { results: roots } = await db.prepare(`SELECT rootpage, tbl_name FROM sqlite_master WHERE rootpage > 0`).all<{ rootpage: number; tbl_name: string }>();
     const read = new Set<string>();
     for (const [sql, values] of asked) {
@@ -58,7 +61,7 @@ describe('引き金', () => {
       for (const { p2 } of results.filter(({ opcode }) => /^(?:OpenRead|ReopenIdx)$/.test(opcode))) read.add(roots.find(({ rootpage }) => rootpage === p2)?.tbl_name ?? `root ${p2}`);
     }
     const tables = [...read].filter((table) => table !== 'shown_mark').sort();
-    expect(tables).toStrictEqual(['catalog_entries', 'record_runners', 'records', 'runners', 'withdrawals']);
+    expect(tables).toStrictEqual(['catalog_entries', 'public_route_versions', 'public_routes', 'record_runners', 'records', 'runners', 'withdrawals']);
     const { results: triggers } = await db.prepare(`SELECT tbl_name, sql FROM sqlite_master WHERE type = 'trigger'`).all<{ tbl_name: string; sql: string }>();
     for (const table of tables) {
       for (const event of ['INSERT', 'UPDATE', 'DELETE']) {
@@ -70,7 +73,7 @@ describe('引き金', () => {
     expect(triggers).toHaveLength(tables.length * 3);
   });
 
-  test('一覧の文が読む表の行を、足す・書き換える・消すと、印が変わる。1行も変わらなかった文では、変わらない', async () => {
+  test('一覧と、集計に使う分の文が読む表の行を、足す・書き換える・消すと、印が変わる。1行も変わらなかった文では、変わらない', async () => {
     const id = await published(db, me);
     const steps: readonly (readonly [string, ...unknown[]])[] = [
       [`INSERT INTO withdrawals VALUES ('acc-1', 1, 2, NULL)`],
@@ -88,6 +91,12 @@ describe('引き金', () => {
       [`INSERT INTO records SELECT 'copy', core, extras, description, link, board, total_ms, video, route_version, hidden_at, dropped_at, due_at, erasing_at, narrowed_at, revision, published_at, changed_at, returned_at, shown_at, source, placed_as FROM records`],
       [`UPDATE records SET hidden_at = 1 WHERE id = 'copy'`],
       [`DELETE FROM records WHERE id = 'copy'`],
+      [`INSERT INTO public_routes SELECT 'route', id, 'x', 0 FROM runners`],
+      [`UPDATE public_routes SET name = 'y'`],
+      [`INSERT INTO public_route_versions VALUES ('version', 'route', '[]', 1)`],
+      [`UPDATE public_route_versions SET stops = '[1]'`],
+      [`DELETE FROM public_route_versions`],
+      [`DELETE FROM public_routes`],
     ];
     for (const [sql, ...values] of steps) expect(await moves(() => run(sql, ...values)), sql).toBe(true);
     for (const sql of [`UPDATE records SET hidden_at = 1 WHERE id = 'none'`, `DELETE FROM runners WHERE id = 'none'`, `UPDATE accounts SET created_at = 2`, `INSERT INTO invitations VALUES ('9', 1)`, `DELETE FROM invitations`]) expect(await moves(() => run(sql)), sql).toBe(false);
@@ -114,6 +123,18 @@ describe('引き金', () => {
     expect(await moves(() => setDailyLimit(db, BY, true, NOW))).toBe(false);
     // 制限があるあいだの申請は、出した日を、走者の行に書く。
     expect(await moves(() => sent(db, me, contentLike({ video: 'video000003' })))).toBe(true);
+  });
+
+  test('集計に使う分の3つ（聖遺物・鶴観の配置・ルート）は、どれを直しても・引っ込めても、変わる', async () => {
+    const id = await published(db, me, contentLike({ route: routeLike() }));
+    const [member] = contentLike().content.team ?? [];
+    for (const [revision, change] of [{ team: [{ ...member, artifacts: { kind: 'sets', sets: [{ set: '14002', count: 4 }] } }] }, { tsurumi: { cycle: null, layout: 'AAAAAAAAAA' } }, { route: routeLike({ version: 2 }) }].entries()) {
+      const { content, route } = contentLike({ route: routeLike(), ...change });
+      const done = await sendFix(db, me, freshKey(), { id, revision: revision + 1 }, { content, route }, NOW);
+      if (typeof done === 'string' || !('sent' in done)) throw new Error(JSON.stringify(done));
+      expect(await moves(() => approve(db, done.sent.id, done.sent.revision)), String(revision)).toBe(true);
+    }
+    for (const part of ['artifacts', 'tsurumi', 'route'] as const) expect(await moves(() => narrowRecord(env, db, me, id, [part], NOW)), part).toBe(true);
   });
 
   test('見つけたキャラを承認する・分けを直すと、変わる', async () => {
