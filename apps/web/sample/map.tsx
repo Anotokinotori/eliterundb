@@ -188,7 +188,7 @@ function Page() {
           </Board>
         </div>
       ) : null}
-      <div className="absolute right-3 top-3 flex max-w-[calc(100%-1.5rem)] flex-col items-end gap-3">
+      <div className="absolute right-0 top-0 flex max-w-full flex-col items-end gap-3 p-3">
         <MapSelect stage={stage} />
         <MapZoom stage={stage} />
         <FloorSwitch stage={stage} />

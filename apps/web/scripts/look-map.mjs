@@ -28,11 +28,11 @@ const slip = async (page, before, point) => {
   return Math.round(Math.hypot(now.x - before.x, now.y - before.y) * now.scale);
 };
 const stateOf = (page) => page.locator('[data-map]').getAttribute('data-map');
-/** 動き（ページの送りも）が止まり、頼んだ絵が届いて、描き終わるまで待つ。 */
+/** 動き（ページの送りも）が止まり、頼んだ絵が届いて、描き終わるまで待つ。描いたこまで数える（時計だけで数えると、重い機械では、次のこまを描く前に、止まったと思う）。 */
 const calm = (page) =>
   inside(page, async ({ stage, maps }) => {
     for (let same = 0, last = ''; same < 15; ) {
-      await new Promise((done) => setTimeout(done, 20));
+      await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 20)));
       const next = JSON.stringify([stage.look(), maps.asked?.length, scrollY]);
       same = next === last ? same + 1 : 0;
       last = next;
@@ -219,23 +219,20 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       // 見えない所では、描かない・頼まない。
       await page.evaluate(() => scrollTo(0, 5000));
       await page.waitForTimeout(300);
-      const draws = await page.evaluate(async () => {
-        let count = 0;
+      await page.evaluate(() => {
+        window.drawn = { count: 0, asked: window.sampleMap.maps.asked.length };
         const fillRect = Reflect.get(CanvasRenderingContext2D.prototype, 'fillRect');
         CanvasRenderingContext2D.prototype.fillRect = function (...all) {
-          count++;
+          window.drawn.count++;
           return fillRect.apply(this, all);
         };
-        const { stage, maps } = window.sampleMap;
-        const asked = maps.asked.length;
-        stage.go({ spot: { x: 3000, y: 3000 }, zoom: 0 });
-        await new Promise((done) => setTimeout(done, 400));
-        const hidden = [count, maps.asked.length - asked];
-        scrollTo(0, 300);
-        await new Promise((done) => setTimeout(done, 600));
-        return { hidden, seen: count > 0 && maps.asked.length > asked };
+        window.sampleMap.stage.go({ spot: { x: 3000, y: 3000 }, zoom: 0 });
       });
-      same('見えない所では、描かず、絵も頼まない。戻ると、描く', draws, { hidden: [0, 0], seen: true });
+      await page.waitForTimeout(400);
+      const work = () => page.evaluate(() => [window.drawn.count, window.sampleMap.maps.asked.length - window.drawn.asked]);
+      same('見えない所では、描かず、絵も頼まない', await work(), [0, 0]);
+      await page.evaluate(() => scrollTo(0, 300));
+      same('戻ると、描く', await until(async () => (await work()).every((one) => one > 0), true));
       same('エラーが無い', page.troubles, []);
     },
 
@@ -535,25 +532,26 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       same('細かい絵が届くまで、粗い絵を敷く', holes, 0);
       await calm(page);
       // 途中で、地図を替える・外す：残りを、やめる。
-      const stopped = await inside(page, async ({ stage, maps, show }) => {
-        const [before, count] = [maps.cancelled, maps.asked.length];
-        stage.go({ spot: { x: -5000, y: 6000 }, zoom: 0 });
-        await new Promise((done) => setTimeout(done, 1300));
-        const flying = maps.asked.length - count;
-        // まず、一覧に無い地図へ。残りを、頼まない。
-        stage.show('99');
-        const asked = maps.asked.length;
-        await new Promise((done) => setTimeout(done, 500));
-        const more = maps.asked.length - asked;
-        stage.show('2');
-        await new Promise((done) => setTimeout(done, 500));
-        const left = maps.cancelled - before;
-        await new Promise((done) => setTimeout(done, 1500));
-        show(false);
-        await new Promise((done) => setTimeout(done, 800));
-        return { some: flying > 8, more, left: left > 0, open: window.bitmaps.made - window.bitmaps.closed };
-      });
-      same('地図を替えると、取りかけの絵を、やめる。外すと、解いた絵が、1枚も残らない', stopped, { some: true, more: 0, left: true, open: 0 });
+      const counts = () => inside(page, ({ maps }) => [maps.asked.length, maps.cancelled]);
+      const held = () => page.evaluate(() => window.bitmaps.made - window.bitmaps.closed);
+      const [count, before] = await counts();
+      await inside(page, ({ stage }) => stage.go({ spot: { x: -5000, y: 6000 }, zoom: 0 }));
+      same('届いたら、次を頼む', await until(async () => (await counts())[0] > count + 8, true));
+      // 一覧に無い地図へ。
+      const last = await inside(page, ({ stage, maps }) => (stage.show('99'), maps.asked.length));
+      same('地図を替えると、取りかけの絵を、やめる', await until(async () => (await counts())[1] > before, true));
+      await calm(page);
+      same('残りの絵も、頼まない', (await counts())[0], last);
+      await inside(page, ({ stage }) => stage.show('2'));
+      await calm(page);
+      same('出ているあいだは、解いた絵を持つ', (await held()) > 0);
+      // 取りかけがあるうちに外す。あとから解けた絵も、残らない。
+      const [so] = await counts();
+      await inside(page, ({ stage }) => stage.zoom(3));
+      await until(async () => (await counts())[0] > so, true);
+      await inside(page, ({ show }) => show(false));
+      await page.waitForTimeout(800);
+      same('外すと、解いた絵が、1枚も残らない', await until(held, 0), 0);
       // しまってある所に出しても、見えるまでは、頼まない。
       const kept = await inside(page, async ({ maps, show }) => {
         document.body.style.display = 'none';
@@ -571,7 +569,6 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       await until(() => stateOf(page), 'ready');
       await calm(page);
       same('もう1度出すと、前に見ていた地図', (await look(page)).map, '2');
-      const held = () => page.evaluate(() => window.bitmaps.made - window.bitmaps.closed);
       const had = await held();
       await inside(page, ({ maps }) => maps.tell('stopped'));
       same('止めたら、解いた絵を、1枚も持たない', [had > 0, await until(held, 0)], [true, 0]);
@@ -580,20 +577,24 @@ export function mapChecks({ same, until, open, engine, HOME }) {
 
     async '地図：取れない絵'(browser) {
       const page = await start(browser);
-      const lost = await inside(page, async ({ stage, maps }) => {
+      const fine = () => inside(page, ({ maps }) => maps.asked.filter((path) => path.includes('/0/')).length);
+      await inside(page, ({ stage, maps }) => {
         maps.loses = (path) => path.includes('/0/');
         stage.go({ spot: { x: 0, y: 2000 }, zoom: 0 });
-        await new Promise((done) => setTimeout(done, 1800));
-        const asked = maps.asked.filter((path) => path.includes('/0/')).length;
+      });
+      same('細かい絵を頼む', await until(async () => (await fine()) > 0, true));
+      await calm(page);
+      const asked = await fine();
+      await inside(page, ({ stage }) => {
         for (let i = 0; i < 5; i++) stage.go({ spot: { x: i, y: 2000 } });
-        await new Promise((done) => setTimeout(done, 600));
-        const again = maps.asked.filter((path) => path.includes('/0/')).length - asked;
+      });
+      await calm(page);
+      same('取れなかった絵は、頼み直さない。粗い絵のまま、使える', [await fine(), await stateOf(page)], [asked, 'ready']);
+      await inside(page, ({ maps }) => {
         maps.loses = () => false;
         maps.tell();
-        await new Promise((done) => setTimeout(done, 600));
-        return { again, told: maps.asked.filter((path) => path.includes('/0/')).length >= 2 * asked, state: stage.shown().state };
       });
-      same('取れなかった絵は、知らせが来るまで、頼み直さない。粗い絵のまま、使える', lost, { again: 0, told: true, state: 'ready' });
+      same('知らせが来たら、頼み直す', await until(async () => (await fine()) >= 2 * asked, true));
 
       // 一覧はあるが、粗い絵が、1枚も取れない。
       const bare = await start(browser);
