@@ -95,13 +95,42 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       same('窓の外で離したあとは、動かしても、付いてこない', await look(page), after);
       same('引っ張ったのは、押したことにしない', await presses(), []);
       same('引っ張っても、字を選ばない', await page.evaluate(() => String(getSelection())), '');
+      // 引っ張りながら右も押し、左だけを離す（右だけを先に押したあとだと、WebKit は、離したことを、別の形で知らせる）。
+      await mouse.move(...PC);
+      await mouse.down();
+      await mouse.move(840, 460, { steps: 4 });
+      await drawn(page);
+      await mouse.down({ button: 'right' });
+      await drawn(page);
+      await mouse.up();
+      await drawn(page);
+      const freed = await look(page);
+      await mouse.move(500, 300, { steps: 4 });
+      await calm(page);
+      same('引っ張れて、左を離せば、右を押したままでも、付いてこない', [await look(page), freed.x > after.x], [freed, true]);
+      await mouse.up({ button: 'right' });
+      await calm(page);
       // 右のボタンでは、動かない。
       await mouse.move(...PC);
       await mouse.down({ button: 'right' });
       await mouse.move(600, 300, { steps: 3 });
       await mouse.up({ button: 'right' });
-      same('右のボタンでは、動かない', await look(page), after);
+      same('右のボタンでは、動かない', await look(page), freed);
       await page.keyboard.press('Escape');
+      // 引っ張っている途中で、地図が替わる。
+      await mouse.move(...PC);
+      await mouse.down();
+      await mouse.move(840, 460, { steps: 4 });
+      await inside(page, ({ stage }) => stage.show('2', { spot: { x: 500, y: 700 }, zoom: -1 }));
+      await calm(page);
+      const other = await look(page);
+      await mouse.move(500, 300, { steps: 4 });
+      await calm(page);
+      same('引っ張っている途中で替わった地図は、前の手に、付いてこない', [await look(page), other.map], [other, '2']);
+      await mouse.up();
+      await inside(page, ({ stage }) => stage.show('1'));
+      await calm(page);
+      same('前の地図へ、戻れる', (await look(page)).map, '1');
       // 車輪：指した場所を中心に寄る。
       await mouse.move(...PC);
       const aimed = await under(page, PC);
@@ -126,6 +155,10 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       same('押せる物の上では、指の形', await until(() => page.locator('canvas').first().evaluate((el) => el.style.cursor), 'pointer'), 'pointer');
       await mouse.click(720, 450);
       same('層の物を押すと、その物が届く', (await until(async () => (await presses()).at(-1), 0)), 0);
+      await page.waitForTimeout(600);
+      await mouse.dblclick(720, 450);
+      await calm(page);
+      same('層の物は、2度押しても、寄らない', await zoomOf(page), 0);
       same('エラーが無い', page.troubles, []);
     },
 
@@ -353,9 +386,101 @@ export function mapChecks({ same, until, open, engine, HOME }) {
         await inside(page, ({ stage }) => stage.go({ spot: { x: 1000, y: 1000 }, zoom: 0 }));
         await calm(page);
         same(`${width}：離れると、地上に戻り、隣の場所の階になる`, [(await look(page)).floor, await page.getByRole('radio').count()], [null, 2]);
+        same(`${width}：名前の無い場所の階`, await page.getByRole('group', { name: '階', exact: true }).count(), 1);
+        // 階が多くても、名前が長くても、どの札も、画面の中で押せる。置く側が、幅を限っていても、いなくても。
+        for (const room of ['', 'none']) {
+          await page.locator('[data-map] fieldset').evaluate((el, to) => (el.closest('.absolute').style.maxWidth = to), room);
+          for (const [y, count] of [[3200, 13], [5200, 7]]) {
+            await inside(page, ({ stage }, to) => stage.go({ spot: { x: 3300, y: to }, zoom: -1 }), y);
+            await calm(page);
+            const outside = await page.locator('[data-map] fieldset label').evaluateAll((all) => {
+              const word = document.createRange();
+              const out = all.filter((el) => {
+                const plate = el.getBoundingClientRect();
+                word.selectNodeContents(el.querySelector('[data-word]').firstChild);
+                const name = word.getBoundingClientRect();
+                return plate.left < 0 || plate.right > innerWidth || plate.top < 0 || plate.bottom > innerHeight || name.left < plate.left - 0.5 || name.right > plate.right + 0.5;
+              });
+              return [all.length, out.length];
+            });
+            same(`${width}：階が ${count - 1} あっても、札が画面から、名前が札から、出ない（${room || '幅を限る'}）`, outside, [count, 0]);
+          }
+        }
         same(`${width}：エラーが無い`, page.troubles, []);
         await page.context().close();
       }
+    },
+
+    async '地図：階を選んで、離れる'(browser) {
+      const page = await start(browser);
+      const { mouse, keyboard } = page;
+      await inside(page, ({ stage }) => {
+        window.floors = {};
+        stage.onRest(({ floor }) => (window.floors.rest = floor));
+        stage.add({ order: 9, draw: (_pen, { floor }) => (window.floors.drawn = floor?.id ?? null) });
+      });
+      /** 出している階：見ている所・止まったときの知らせ・層に渡したもの・道具で選んである札。 */
+      const floors = () => page.evaluate(() => [window.sampleMap.stage.look().floor, window.floors.rest, window.floors.drawn, document.querySelector('[data-map] input:checked')?.parentElement.textContent ?? null]);
+      const go = async (x) => {
+        await inside(page, ({ stage }, to) => stage.go({ spot: { x: to, y: 250 }, zoom: 0 }), x);
+        await calm(page);
+      };
+      const HERE = -100;
+      const AWAY = 5000;
+      const pick = async () => {
+        await go(HERE);
+        await page.getByRole('radio', { name: 'B1' }).click();
+        await calm(page);
+      };
+      // 絵が届くたびに描き直すので、先に、両方の絵をそろえておく。
+      await go(AWAY);
+      await pick();
+      same('選んだ階が、どこにも届く', await floors(), ['10', '10', '10', 'B1']);
+      await go(AWAY);
+      same('離れた所へ飛ぶと、どこにも、地上と届く', await floors(), [null, null, null, null]);
+      await go(HERE);
+      same('戻っても、地上', await floors(), [null, null, null, '地上']);
+      await pick();
+      await mouse.move(1300, 700);
+      await mouse.down();
+      await mouse.move(60, 700, { steps: 5 });
+      await drawn(page);
+      same('引っ張って、場所が見えなくなると、離す前でも、地上（止まった知らせだけは、まだ）', await floors(), [null, '10', null, null]);
+      await mouse.move(900, 700, { steps: 5 });
+      await drawn(page);
+      same('離さずに戻せば、選んだ階のまま', await floors(), ['10', '10', '10', 'B1']);
+      await mouse.move(60, 700, { steps: 5 });
+      await page.waitForTimeout(200);
+      await mouse.up();
+      await calm(page);
+      same('見えない所で、止めてから離すと、どこにも、地上と届く', await floors(), [null, null, null, null]);
+      await go(HERE);
+      same('そのあと戻っても、地上', await floors(), [null, null, null, '地上']);
+      // 引いてから、キーで地上に戻すと、階の道具ごと消える。
+      await pick();
+      await inside(page, ({ stage }) => stage.zoom(-3));
+      await calm(page);
+      await page.getByRole('radio', { name: 'B1' }).focus();
+      await keyboard.press('ArrowLeft');
+      await calm(page);
+      same('道具が消えても、焦点は、地図の中に残る', [await page.getByRole('radio').count(), await page.evaluate(() => document.activeElement.closest('[data-map]') !== null)], [0, true]);
+      // 新しい版の一覧が来た。階のデータは、1度、届かない。
+      await pick();
+      const labels = () => page.locator('[data-map] fieldset label').allInnerTexts();
+      await inside(page, ({ maps }) => {
+        maps.loses = (path) => path.startsWith('/floors/');
+        maps.renew();
+      });
+      await calm(page);
+      same('新しい版の階が届くまで、前の階を出す', [await labels(), (await look(page)).floor], [['地上', 'B1', 'B2', 'B3'], '10']);
+      await inside(page, ({ maps }) => {
+        maps.loses = () => false;
+        maps.tell();
+      });
+      same('知らせが来たら、階を引き直す', await until(labels, ['地上', 'B1', 'B2', 'B3', 'B4']), ['地上', 'B1', 'B2', 'B3', 'B4']);
+      await calm(page);
+      same('選んだ階は、そのまま', (await look(page)).floor, '10');
+      same('エラーが無い', page.troubles, []);
     },
 
     async '地図：絵の取り方と、片付け'(browser) {
@@ -415,19 +540,41 @@ export function mapChecks({ same, until, open, engine, HOME }) {
         stage.go({ spot: { x: -5000, y: 6000 }, zoom: 0 });
         await new Promise((done) => setTimeout(done, 1300));
         const flying = maps.asked.length - count;
+        // まず、一覧に無い地図へ。残りを、頼まない。
+        stage.show('99');
+        const asked = maps.asked.length;
+        await new Promise((done) => setTimeout(done, 500));
+        const more = maps.asked.length - asked;
         stage.show('2');
         await new Promise((done) => setTimeout(done, 500));
         const left = maps.cancelled - before;
         await new Promise((done) => setTimeout(done, 1500));
         show(false);
         await new Promise((done) => setTimeout(done, 800));
-        return { some: flying > 8, left: left > 0, open: window.bitmaps.made - window.bitmaps.closed };
+        return { some: flying > 8, more, left: left > 0, open: window.bitmaps.made - window.bitmaps.closed };
       });
-      same('地図を替えると、取りかけの絵を、やめる。外すと、解いた絵が、1枚も残らない', stopped, { some: true, left: true, open: 0 });
+      same('地図を替えると、取りかけの絵を、やめる。外すと、解いた絵が、1枚も残らない', stopped, { some: true, more: 0, left: true, open: 0 });
+      // しまってある所に出しても、見えるまでは、頼まない。
+      const kept = await inside(page, async ({ maps, show }) => {
+        document.body.style.display = 'none';
+        const asked = maps.asked.length;
+        show(true);
+        await new Promise((done) => setTimeout(done, 300));
+        const hidden = maps.asked.length - asked;
+        show(false);
+        document.body.style.display = '';
+        await new Promise((done) => setTimeout(done, 100));
+        return hidden;
+      });
+      same('しまってある所に出したときは、絵を頼まない', kept, 0);
       await inside(page, ({ show }) => show(true));
       await until(() => stateOf(page), 'ready');
       await calm(page);
       same('もう1度出すと、前に見ていた地図', (await look(page)).map, '2');
+      const held = () => page.evaluate(() => window.bitmaps.made - window.bitmaps.closed);
+      const had = await held();
+      await inside(page, ({ maps }) => maps.tell('stopped'));
+      same('止めたら、解いた絵を、1枚も持たない', [had > 0, await until(held, 0)], [true, 0]);
       same('エラーが無い', page.troubles, []);
     },
 
@@ -468,14 +615,23 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       await inside(page, ({ stage }) => (stage.show('2'), stage.go({ spot: { x: 500, y: 700 }, zoom: -1 })));
       await calm(page);
       const seen = await look(page);
+      // 台を持ったまま、外して、出し直す（そのあとも、言うことが、板に隠れない）。
+      await inside(page, async ({ show }) => {
+        show(false);
+        await new Promise((done) => setTimeout(done, 100));
+        show(true);
+      });
+      await calm(page);
+      await page.getByRole('combobox', { name: '地図' }).focus();
       const says = page.locator('[data-map] [role=status]');
       for (const [state, text] of [['stopped', '地図は、メンテナンス中です'], ['offline', '地図を読み込めませんでした'], ['waiting', '読み込み中']]) {
         await inside(page, ({ maps }, to) => maps.tell(to), state);
         same(`${state}：言うこと`, await until(async () => (await says.textContent()).replace('もう一度', ''), text), text);
+        same(`${state}：使っていた道具が消えても、焦点は、地図の中に残る`, await until(() => page.evaluate(() => document.activeElement.closest('[data-map]') !== null), true));
         const bar = await page.getByTestId('board').boundingBox();
         const said = await says.locator('p, span').first().boundingBox();
         same(`${state}：場所に留めた部品も、出さない`, await page.getByTestId('pin').isVisible(), false);
-        same(`${state}：板に隠れない`, said.x > bar.x + bar.width);
+        same(`${state}：板に隠れていない所の、真ん中で言う`, Math.abs(said.x + said.width / 2 - (bar.x + bar.width + 1440) / 2) <= 1);
         same(`${state}：地図の絵を、見せない`, await page.evaluate(() => document.elementFromPoint(900, 300).closest('[role=application]') === null || getComputedStyle(document.querySelector('[data-map] [role=status] > div')).backgroundColor !== 'rgba(0, 0, 0, 0)'));
         await page.getByTestId('board').locator('section').evaluate((el) => (el.scrollTop = 40));
       }

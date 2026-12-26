@@ -2,7 +2,7 @@
 //
 // - マスの絵がまだ無い所は、1つ細かい段の絵か、粗い段の絵を引き伸ばしたものを敷く。色だけのマスは、その色で塗る。
 // - マスの端は、画面の画素にそろえる（となりとの間に、すきまの線が出ない）。
-// - 絵の色は変えない（暗くしない・ぼかさない）。
+// - 絵の色の扱いは、UI-DEC-0079@r3。
 import { mapCellAt, type MapTiles, MAP_TILE_SIDE } from '@eliterundb/domain';
 import { cellsIn } from './cells.ts';
 import type { Shelf } from './shelf.ts';

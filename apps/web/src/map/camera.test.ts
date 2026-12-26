@@ -172,6 +172,42 @@ describe('視点を動かす', () => {
     camera.release({ x: 3, y: 0 });
     expect(camera.isMoving).toBe(false);
   });
+  it('板が開くと、収めた範囲は、動いて収め直す', () => {
+    camera.go({ fit: [0, 0, 900, 500] }, true);
+    const { zoom } = camera.view;
+    camera.hide(BOARD, false);
+    camera.step((now += 16));
+    expect(camera.view.zoom).toBeLessThan(zoom);
+    expect(camera.view.zoom).toBeGreaterThan(camera.goal.zoom);
+  });
+  it('新しい版の地図が届いても、いまの動きのまま、行き先に着く。外に出る分だけ、収め直す', () => {
+    const goal = { x: 2500, y: 2000, zoom: 0.5 };
+    camera.go({ spot: goal, zoom: goal.zoom });
+    camera.step((now += 60));
+    const { view } = camera;
+    camera.reground(GROUND);
+    expect(camera.view).toEqual(view);
+    settle();
+    expect(camera.view).toEqual(goal);
+    // 狭くなった版。収めた範囲も、収め直す。
+    const small = groundOf(tilesOf({ size: [1024, 1024], origin: [0, 0], zooms: [-3, -1] }));
+    camera.reground(small);
+    settle();
+    expect(camera.view).toEqual({ x: 1024, y: 1024, zoom: small.max });
+    camera.go({ fit: [0, 0, 100, 100] }, true);
+    camera.reground(GROUND);
+    settle();
+    expect(camera.view.zoom).toBe(GROUND.max);
+    // 手で持っているあいだは、動かさない。離したら、収まる。
+    camera.go({ spot: goal }, true);
+    camera.grab();
+    const held = camera.view;
+    camera.reground(small);
+    expect(camera.view).toEqual(held);
+    camera.release(null);
+    settle();
+    expect(isInside(small.whole, camera.view)).toBe(true);
+  });
   it('前に見ていた所から、開ける', () => {
     camera.open(groundOf(tilesOf({ size: [1000, 1000], origin: [0, 0] })), { x: 300, y: 5000, zoom: 0.5 });
     expect(camera.view).toEqual({ x: 300, y: 1000, zoom: 0.5 });
@@ -268,12 +304,31 @@ describe('指', () => {
     expect(settle().every((view) => isInside(GROUND.whole, view))).toBe(true);
     expect(camera.view.x).toBe(GROUND.whole[2]);
   });
-  it('動いている地図に触ったときは、止めるだけ', () => {
+  it('動いている地図に触ったときは、止めるだけ。そのまま、少しでも動かせば、付いてくる', () => {
     camera.go({ spot: { x: 2500, y: 2000 } });
     camera.step((now += 40));
     hands.down(1, { x: 500, y: 400 }, 8);
     hands.up(1, now);
     expect(pressed).not.toHaveBeenCalled();
+    expect(camera.isMoving).toBe(false);
+    camera.go({ spot: { x: 2500, y: 2000 } });
+    camera.step((now += 40));
+    hands.down(1, { x: 500, y: 400 }, 8);
+    const spot = under(500, 400);
+    hands.move(1, { x: 502, y: 401 }, now);
+    expect(pointOf(camera.view, camera.middle, spot)).toEqual({ x: expect.closeTo(502, 6), y: expect.closeTo(401, 6) });
+  });
+  it('2本の指で送ってから、1本ずつ離しても、離した拍子に、滑らない', () => {
+    hands.down(1, { x: 500, y: 400 }, 8);
+    hands.down(2, { x: 700, y: 400 }, 8);
+    for (let i = 1; i <= 4; i++) {
+      now += 16;
+      hands.move(1, { x: 500 - i * 20, y: 400 }, now);
+      hands.move(2, { x: 700 - i * 20, y: 400 }, now);
+    }
+    hands.up(1, now);
+    hands.move(2, { x: 620, y: 400 }, (now += 4));
+    hands.up(2, now);
     expect(camera.isMoving).toBe(false);
   });
 });

@@ -14,11 +14,11 @@ import { type FloorPlace, type MapFloor, placeNear, placesOf } from './floors.ts
 import { Hands } from './hands.ts';
 import { listen } from './listen.ts';
 import { Shelf } from './shelf.ts';
-import { type Aim, type Box, boxOf, type Ground, groundOf, middleOf, type Point, pointOf, type Size, type Spot, spotOf, type View } from './view.ts';
+import { type Aim, type Box, boxOf, type Ground, groundOf, middleOf, overlaps, type Point, pointOf, type Size, type Spot, spotOf, type View } from './view.ts';
 
 /** 台が使う、地図のデータの口。 */
 export type MapSource = Pick<Maps, 'open' | 'shown' | 'subscribe' | 'floors' | 'picture'>;
-/** はじめに見せる所。`map` を省くか、一覧に無ければ、一覧のはじめの地図。`aim` を省けば、全体。 */
+/** はじめに見せる所。`map` を省けば、一覧のはじめの地図（一覧に無い番号なら、`none` になる）。`aim` を省けば、全体。 */
 export interface MapStart {
   readonly map?: string;
   readonly aim?: Aim;
@@ -92,6 +92,9 @@ async function decode(blob: Blob, side: number | undefined): Promise<ImageBitmap
   }
 }
 
+/** 階の絵。無い階（と、地上）なら null。 */
+const pictureOf = (floor: MapFloor | null): (Wanted & { readonly box: Box }) | null => (floor === null || floor.picture === null || floor.box === null ? null : { key: floor.picture, path: floor.picture, side: FLOOR_SIDE, box: floor.box });
+
 const EMPTY: MapShown = { state: 'waiting', maps: [], map: null, place: null, floor: null, canZoomIn: false, canZoomOut: false };
 
 export class MapStage {
@@ -115,6 +118,9 @@ export class MapStage {
   #coarse: readonly string[] = [];
   #isMissing = false;
   #places: readonly FloorPlace[] = [];
+  /** 階を読み終えた版。 */
+  #placesOf: MapEntry | null = null;
+  /** 選んだ階。場所が見えていないあいだは、出さない（`#floor`）。 */
   #picked: { readonly place: FloorPlace; readonly floor: MapFloor } | null = null;
   #shown: MapShown = EMPTY;
   /** `pen` は地面、`top` は層の筆。`outside` は、地図の外の色。 */
@@ -150,8 +156,7 @@ export class MapStage {
   /** いま見ている所。まだ地図が無ければ null。 */
   look(): MapLook | null {
     if (this.#map === null) return null;
-    const { view, size, sides } = this.#camera;
-    return { ...view, map: this.#map.id, floor: this.#picked?.floor.id ?? null, box: boxOf(view, middleOf(size, sides), size, sides) };
+    return { ...this.#camera.view, map: this.#map.id, floor: this.#floor()?.id ?? null, box: this.#open() };
   }
 
   /** 地図を替える。`aim` を省けば、前に見ていた所（はじめてなら、全体）。 */
@@ -261,7 +266,10 @@ export class MapStage {
       this.#read();
       this.#shelf.retry();
     });
-    this.#fit({ width: field.clientWidth, height: field.clientHeight });
+    const { clientWidth: width, clientHeight: height } = field;
+    // しまってある所に付けたら、出てくるまで休む。
+    this.#isSeen = width > 0 && height > 0;
+    this.#fit({ width, height });
     this.#measure();
     this.#read();
     void this.#maps.open();
@@ -284,6 +292,16 @@ export class MapStage {
   #listen<T>(all: Set<T>, one: T): () => void {
     all.add(one);
     return () => void all.delete(one);
+  }
+
+  /** 板に隠れずに、見えている範囲。 */
+  #open(): Box {
+    const { view, size, sides } = this.#camera;
+    return boxOf(view, middleOf(size, sides), size, sides);
+  }
+  /** いま出している階。選んだ場所が、少しも見えていなければ、地上（null）。 */
+  #floor(): MapFloor | null {
+    return this.#picked !== null && overlaps(this.#picked.place.box, this.#open()) ? this.#picked.floor : null;
   }
 
   /** 一覧を見て、出す地図を決める。 */
@@ -314,7 +332,7 @@ export class MapStage {
     } else if (map !== this.#map) {
       // 同じ地図の、新しい版。
       this.#camera.reground(this.#use(map));
-    } else if (this.#places.length === 0) void this.#readFloors(map);
+    } else if (this.#placesOf !== map) void this.#readFloors(map);
     this.redraw();
     this.#tell();
   }
@@ -342,8 +360,12 @@ export class MapStage {
     this.#before.set(this.#map.id, this.#camera.goal);
     this.#map = null;
     this.#places = [];
+    this.#placesOf = null;
     this.#picked = null;
     this.#isPainted = false;
+    // 取りかけの絵を、やめる。
+    this.#wanted = '';
+    this.#shelf.want([]);
     this.redraw();
   }
 
@@ -351,6 +373,7 @@ export class MapStage {
     const got = await this.#maps.floors(map);
     if (got.type !== 'ok' || this.#map !== map) return;
     this.#places = placesOf(got.value);
+    this.#placesOf = map;
     // 階の番号は、版が替わっても、同じ。
     if (this.#picked !== null) this.pick(this.#picked.floor.id);
     this.#tell();
@@ -386,9 +409,10 @@ export class MapStage {
       const hidden = { top: top + el.offsetHeight, right: width - left, bottom: height - top, left: left + el.offsetWidth };
       sides[side] = Math.max(sides[side], hidden[side]);
     }
+    // 数が同じでも、書く（台を持ったまま、付け直した所には、まだ無い）。
+    for (const [side, px] of Object.entries(sides)) (root as HTMLElement).style.setProperty(`--map-${side}`, `${px}px`);
     const was = this.#camera.sides;
     if (was.top === sides.top && was.right === sides.right && was.bottom === sides.bottom && was.left === sides.left) return;
-    for (const [side, px] of Object.entries(sides)) (root as HTMLElement).style.setProperty(`--map-${side}`, `${px}px`);
     this.#camera.hide(sides, !this.#isPainted);
     this.redraw();
   }
@@ -400,6 +424,8 @@ export class MapStage {
     this.#turn = null;
     const wasMoving = this.#camera.isMoving;
     const goesOn = this.#camera.step(now);
+    // 場所の見えない所で止まったら、選んだ階を忘れる（戻っても、地上から）。
+    if (!this.#camera.isMoving && this.#floor() === null) this.#picked = null;
     if (wasMoving || this.#isDirty) {
       this.#draw(now);
       this.#tell();
@@ -422,7 +448,7 @@ export class MapStage {
 
   #frame(map: MapEntry, now: number): MapFrame {
     const { view, middle, size } = this.#camera;
-    return { map, floor: this.#picked?.floor ?? null, view, box: boxOf(view, middle, size), size, now, place: (spot) => pointOf(view, middle, spot), again: () => this.redraw() };
+    return { map, floor: this.#floor(), view, box: boxOf(view, middle, size), size, now, place: (spot) => pointOf(view, middle, spot), again: () => this.redraw() };
   }
 
   #draw(now: number): void {
@@ -441,7 +467,7 @@ export class MapStage {
     const frame = this.#frame(map, now);
     const ground = { tiles: map.tiles, shelf: this.#shelf, view, middle, ratio, level: levelFor(map.tiles, view.zoom, ratio), box: frame.box, now, fade: this.#still?.matches === true ? 0 : FADE_MS };
     let isFading = paintGround(pen, ground);
-    const floor = this.#floorPicture();
+    const floor = pictureOf(frame.floor);
     if (floor !== null) isFading = paintFloor(pen, ground, floor.key, floor.box) || isFading;
     this.#isPainted ||= this.#coarse.length === 0 || this.#shelf.stateOf(this.#coarse) === 'ready';
     const brush = isApart ? top : pen;
@@ -458,18 +484,14 @@ export class MapStage {
     if (isFading) this.redraw();
   }
 
-  #floorPicture(): (Wanted & { readonly box: Box }) | null {
-    const floor = this.#picked?.floor;
-    return floor === undefined || floor.picture === null || floor.box === null ? null : { key: floor.picture, path: floor.picture, side: FLOOR_SIDE, box: floor.box };
-  }
-
   /** 要る絵を、棚に伝える。段・マスの範囲・階が、替わったときだけ。 */
   #want(map: MapEntry): void {
     const { goal, size, sides } = this.#camera;
     const box = boxOf(goal, middleOf(size, sides), size);
     const level = levelFor(map.tiles, goal.zoom, this.#ratio.ground);
     const { left, top, right, bottom } = cellsIn(map.tiles, level, box);
-    const floor = this.#floorPicture();
+    // 選んだ階の絵は、その場所へ向かっている途中から、頼んでおく。
+    const floor = pictureOf(this.#picked !== null && overlaps(this.#picked.place.box, box) ? this.#picked.floor : null);
     const key = [map.tiles.set, level, left, top, right, bottom, floor?.key].join(' ');
     if (key === this.#wanted) return;
     this.#wanted = key;
@@ -508,19 +530,14 @@ export class MapStage {
   #tell(): void {
     const list = this.#maps.shown();
     const maps = list.state === 'ready' ? list.maps : [];
-    const { view, goal, limits, size, sides, isMoving } = this.#camera;
-    let place: FloorPlace | null = null;
-    if (this.#map !== null && size.width > 0) {
-      place = placeNear(this.#places, view, boxOf(view, middleOf(size, sides), size, sides), this.#picked?.place ?? null);
-      // 階を選んだ場所が、見えなくなった。
-      if (this.#picked !== null && place !== this.#picked.place && !isMoving) this.#picked = null;
-    }
+    const { view, goal, limits, size } = this.#camera;
+    const place = this.#map === null || size.width === 0 ? null : placeNear(this.#places, view, this.#open(), this.#picked?.place ?? null);
     const next: MapShown = {
       state: list.state !== 'ready' ? list.state : this.#isMissing ? 'none' : this.#map === null ? 'waiting' : this.#isPainted ? 'ready' : this.#shelf.stateOf(this.#coarse) === 'lost' ? 'offline' : 'waiting',
       maps,
       map: this.#map,
       place,
-      floor: this.#picked?.floor ?? null,
+      floor: this.#floor(),
       canZoomIn: this.#map !== null && goal.zoom < limits.max - 1e-6,
       canZoomOut: this.#map !== null && goal.zoom > limits.min + 1e-6,
     };

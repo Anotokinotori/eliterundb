@@ -77,11 +77,10 @@ export class Camera {
     else this.go(aim, true);
   }
 
-  /** 同じ地図の、新しい版。見ていた所は、そのまま。 */
+  /** 同じ地図の、新しい版。見ていた所と、いまの動きは、そのまま。広さが替わって、外に出る分だけ、収め直す。 */
   reground(ground: Ground): void {
     this.#ground = ground;
-    this.#move = null;
-    this.#view = this.#kept(this.#view);
+    this.#again(false);
   }
 
   resize(size: Size): void {
@@ -237,7 +236,7 @@ export class Camera {
     this.#slide = null;
   }
 
-  /** 大きさか板が替わった。収めた範囲があれば、収め直す。無ければ、限りの中に収めるだけ。 */
+  /** 大きさ・板・動ける広さが替わった。収めた範囲があれば、収め直す。無ければ、限りの中に収めるだけ。 */
   #again(now: boolean): void {
     if (this.#isHeld) return;
     const to = this.#aim === null ? this.#kept(this.goal) : aimed(this.#aim, this.goal, this.#ground, this.#size, this.#sides);

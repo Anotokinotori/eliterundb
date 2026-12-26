@@ -54,8 +54,8 @@ export function listen(field: HTMLElement, { camera, hands, inPage, signal, move
   });
   on<PointerEvent>('pointermove', (event) => {
     if (hands.has(event.pointerId)) {
-      // 離したことが、届かなかった（右ボタンの一覧が出た・窓が替わった）。
-      if (event.buttons === 0) hands.cancel(event.pointerId);
+      // 離したことが、届かなかった（右ボタンの一覧が出た・窓が替わった・ほかのボタンを押したまま、左だけを離した）。
+      if ((event.buttons & 1) === 0) hands.cancel(event.pointerId);
       else hands.move(event.pointerId, pointOf(event), event.timeStamp);
       moved();
     }

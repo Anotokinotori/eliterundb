@@ -105,6 +105,9 @@
     }
   }
 
+  .passing {
+    display: contents;
+  }
   .tools {
     display: flex;
     flex-direction: column;
@@ -125,12 +128,12 @@
     background-color: var(--color-sheet);
     box-shadow: var(--shadow-float);
   }
+  /* 階が多ければ、置いた所の幅で折り返す（max-content だと、包む箱ごと、画面の外へ伸びる）。 */
   .floors {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    width: max-content;
-    max-width: 100%;
+    width: fit-content;
     padding: 10px 12px 12px;
     border-radius: var(--radius-part);
   }

@@ -33,13 +33,16 @@ function mapOf([width, height]: readonly [number, number], at: number): MapEntry
   const file = `${at + 1}-${HASH}`;
   return { id: String(at + 1), name: `見本の地図${at + 1}`, tiles: { set: file, origin: [width / 2, height / 4], size, zooms, colors: COLORS, cells }, floors: `/floors/${file}.json`, warps: `/warps/${file}.json`, enemies: null } as unknown as MapEntry;
 }
-/** 階のある場所を2つ。1つめは、絵の無い階を含む。 */
-const FLOORS = {
-  groups: [
-    { id: '1', floors: ['B1', 'B2', 'B3'].map((short, i) => ({ id: `1${i}`, name: `試験の遺跡_${short}`, short, picture: i === 2 ? null : `/pictures/${i}-${HASH}.webp`, box: i === 2 ? null : [-300, 100, 100 + i * 50, 400] })) },
-    { id: '2', floors: [{ id: '20', name: '', short: '', picture: null, box: [900, 900, 1100, 1100] }] },
-  ],
-} as unknown as MapFloors;
+/** 階のある場所。1つめは、絵の無い階を含み、`version` が上がると、階が増える。2つめは、名前が無い。あとの2つは、階が多いか、名前が長い。 */
+const floorsOf = (version: number) =>
+  ({
+    groups: [
+      { id: '1', floors: ['B1', 'B2', 'B3', 'B4'].slice(0, 2 + version).map((short, i) => ({ id: `1${i}`, name: `試験の遺跡_${short}`, short, picture: i > 1 ? null : `/pictures/${i}-${HASH}.webp`, box: i > 1 ? null : [-300, 100, 100 + i * 50, 400] })) },
+      { id: '2', floors: [{ id: '20', name: '', short: '', picture: null, box: [900, 900, 1100, 1100] }] },
+      { id: '3', floors: Array.from({ length: 12 }, (_, i) => ({ id: `3${i}`, name: `試験の塔_${12 - i}F`, short: `${12 - i}F`, picture: null, box: [3000, 3000, 3600, 3400] })) },
+      { id: '4', floors: Array.from({ length: 6 }, (_, i) => ({ id: `4${i}`, name: `短い名前の無い、試験の洞窟の${i + 1}つめの階`, short: '', picture: null, box: [3000, 5000, 3600, 5400] })) },
+    ],
+  }) as unknown as MapFloors;
 
 /** 段と番号の読める、模様の絵。 */
 async function drawing(path: string): Promise<Blob> {
@@ -61,10 +64,11 @@ async function drawing(path: string): Promise<Blob> {
 class SampleMaps implements MapSource {
   state: MapsShown['state'] = 'ready';
   slow: number;
-  /** 取れない絵か。 */
+  /** 取れない絵か（階のデータも）。 */
   loses: (path: string) => boolean = () => false;
   readonly asked: string[] = [];
   cancelled = 0;
+  #version = 1;
   #maps = SIZES.map(mapOf);
   #shown: MapsShown = { state: 'ready', maps: this.#maps };
   readonly #heard = new Set<() => void>();
@@ -84,7 +88,14 @@ class SampleMaps implements MapSource {
     this.state = state;
     for (const heard of this.#heard) heard();
   }
-  readonly floors = (map: MapEntry): Promise<MapGot<MapFloors>> => Promise.resolve({ type: 'ok', value: map.id === '1' ? FLOORS : { groups: [] } });
+  /** 新しい版の一覧が届いた。 */
+  renew(): void {
+    this.#version++;
+    this.#maps = SIZES.map(mapOf);
+    this.#shown = { state: 'ready', maps: this.#maps };
+    this.tell();
+  }
+  readonly floors = (map: MapEntry): Promise<MapGot<MapFloors>> => Promise.resolve(this.loses(map.floors) ? { type: 'offline' } : { type: 'ok', value: map.id === '1' ? floorsOf(this.#version) : { groups: [] } });
   readonly picture = async (path: string, signal?: AbortSignal): Promise<MapGot<Blob>> => {
     this.asked.push(path);
     if (this.slow > 0) await new Promise((done) => setTimeout(done, this.slow));
@@ -177,7 +188,7 @@ function Page() {
           </Board>
         </div>
       ) : null}
-      <div className="absolute right-3 top-3 flex flex-col items-end gap-3">
+      <div className="absolute right-3 top-3 flex max-w-[calc(100%-1.5rem)] flex-col items-end gap-3">
         <MapSelect stage={stage} />
         <MapZoom stage={stage} />
         <FloorSwitch stage={stage} />
