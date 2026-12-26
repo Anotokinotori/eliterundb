@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const scan = join(dirname(fileURLToPath(import.meta.url)), 'scan.mjs');
@@ -24,13 +24,19 @@ for (let dir = realpathSync(tmpdir()); ; dir = dirname(dir)) {
   if (existsSync(file)) outside.push(file);
   if (dirname(dir) === dir) break;
 }
-const HIDE = `import fs from 'node:fs';
+/** 呼ぶ道具に渡す引数。shown：あるものとして見せる一覧（場所と中身）。試しの場所より上へは、本当に書かないで済む。 */
+const lists = (shown = {}) => {
+  if (!outside.length && !Object.keys(shown).length) return [];
+  const code = `import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 const hidden = new Set(${JSON.stringify(outside)});
-const real = fs.existsSync;
-fs.existsSync = (path) => !hidden.has(path) && real(path);
+const shown = new Map(Object.entries(${JSON.stringify(shown)}));
+const { existsSync, readFileSync } = fs;
+fs.existsSync = (path) => shown.has(path) || (!hidden.has(path) && existsSync(path));
+fs.readFileSync = (path, ...rest) => (shown.has(path) ? Buffer.from(shown.get(path)) : readFileSync(path, ...rest));
 syncBuiltinESMExports();`;
-const hide = outside.length ? ['--import', `data:text/javascript,${encodeURIComponent(HIDE)}`] : [];
+  return ['--import', `data:text/javascript,${encodeURIComponent(code)}`];
+};
 
 function env(extra = {}) {
   return {
@@ -63,7 +69,7 @@ function repo(at) {
     g(['commit', '-q', '--no-verify', '-m', message], e);
     return g(['rev-parse', 'HEAD']).trim();
   };
-  const run = (args, input, e) => spawnSync('node', [...hide, scan, ...args], { cwd: dir, env: env(e), encoding: 'utf8', input });
+  const run = (args, input, e, shown) => spawnSync('node', [...lists(shown), scan, ...args], { cwd: dir, env: env(e), encoding: 'utf8', input });
   /** 送り先（中身の無いリポジトリ）を作って、origin にする。 */
   const remote = () => {
     const url = mkdtempSync(join(tmpdir(), 'guard-remote-'));
@@ -268,6 +274,15 @@ test('公開しない言葉の一覧は、上のフォルダのものも読む�
   passes(empty);
   assert.match(empty.stderr, /知らせ：公開しない言葉の一覧（\.local\/guard\/private-terms\.txt）に、言葉が1つもありません/);
   assert.match(empty.stdout, /（渡された文。一覧の言葉 0 語）/);
+});
+
+test('公開しない言葉の一覧を、いちばん上のフォルダからも読む', () => {
+  const r = repo();
+  writeFileSync(join(r.dir, 'body.md'), 'made at quietharbor today');
+  const top = join(parse(realpathSync(r.dir)).root, '.local', 'guard', 'private-terms.txt');
+  const hand = { CI: '' };
+  fails(r.run(['--text', 'body.md'], undefined, hand, { [top]: 'QuietHarbor\n' }), /body\.md:1 に 手元だけの言葉/, 'quietharbor');
+  passes(r.run(['--text', 'body.md'], undefined, hand, { [top]: 'OtherWord\n' }));
 });
 
 test('クラウドの作業の場所では、公開しない言葉が1つも無ければ、送るのも、本文も、止める', () => {
