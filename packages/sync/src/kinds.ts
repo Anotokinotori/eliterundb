@@ -9,6 +9,7 @@
 import {
   artifactScanSchema,
   characterEquipmentSchema,
+  chosenToPublishSchema,
   enteredArtifactSchema,
   firstTimesSchema,
   mergeFirstTimes,
@@ -118,17 +119,22 @@ export const ARTIFACT_SCAN_ID = 'scan';
 /** 初めて済ませたことの印は、1人に1つ。その ID。 */
 export const FIRST_TIMES_ID = 'own';
 
+/** 申請で最初から出すものの選びは、1人に1つ。その ID。 */
+export const PUBLISH_CHOICES_ID = 'own';
+
 /**
- * 本人の作業データの種類（DK-0036・0037・0041・0043・0048 の「同期の1件」と、DK-0063 の印）。
+ * 本人の作業データの種類（DK-0036・0037・0041・0043・0048 の「同期の1件」と、DK-0063 の印と、DK-0178 の選び）。
  * ID は、中身から決まる（自分の ID を持つものは、それ。キャラごと・祈願の種類ごとに1つのものは、その名前。1人に1つのものは、決まった文字）。
  *
  * 並べた順は、端末が送る順（`buildOutbox`）。指される種類を、指す種類より先に置く
  * （ルートの版 ← ルート・下書き・実走・参考区間。手で入れた聖遺物 ← キャラの装備）。
  * 初めて済ませたことの印は、いちばん先（送る側で、実走を残した印が、その実走より、あとの送りにならないように。
  * 1回に送る数には、限りがある）。受け取る側の順は、サーバーが変えた順で、ここでは決まらない（DK-0063）。
+ * 申請で最初から出すものの選びは、その次（作業データが多くて送り切れない端末でも、選んだことが、先に届くように）。
  */
 export const SYNC_KINDS = {
   firstTimes: merged(firstTimesSchema, () => FIRST_TIMES_ID, mergeFirstTimes),
+  publishChoices: written(chosenToPublishSchema, () => PUBLISH_CHOICES_ID, 'fields'),
   routeVersion: written(routeVersionSchema, (version) => version.id, 'frozen'),
   route: written(routeSchema, (route) => route.id, 'fields'),
   routeDraft: written(routeDraftSchema, (draft) => draft.id, 'fields'),

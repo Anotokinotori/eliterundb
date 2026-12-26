@@ -116,6 +116,8 @@ export class SiteStatus {
   #told = 0;
   /** 名前などを変えたあと、まだ聞き直せていない。 */
   #changed = false;
+  /** ログインの答えが替わったと、分かった回数。 */
+  #turns = 0;
   /** 止まっているかを、サーバーが読めなかった。次に答えるまで、そのまま（あいだの聞き直しが、届かなくても）。 */
   #unsure = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -254,6 +256,7 @@ export class SiteStatus {
   });
   /** 前に聞き始めた答えを捨てて、聞き直す。 */
   #afresh(): Promise<void> {
+    this.#turns += 1;
     this.#session.drop();
     this.#changed = true;
     return this.askSession();
@@ -264,14 +267,29 @@ export class SiteStatus {
     return this.#afresh();
   };
 
-  /** 自分の名前を、決めたか、変えた（サーバーが返した名前）。聞き直さずに、すぐ映し、ほかのタブにも伝える。 */
-  readonly named = (name: RunnerName) => {
-    const { session } = this.#now;
-    if (session.state !== 'in') return;
-    this.#session.drop(); // 決める前に聞き始めた答えを、上に書かない
-    this.#changed = false;
-    this.#set({ session: { ...session, name, named: true } });
-    this.tellOthers();
+  /**
+   * 自分の名前を、決める・変える。送る前に呼び、サーバーが返した名前を、返った関数に渡す：すぐ映し、ほかのタブにも伝える。
+   * 待つあいだに、ログインの答えが替わっていたら（別の人・ログアウト・ほかのタブで変えた名前）、映さずに聞き直して、false を返す。
+   * show：映す前にすることがあれば、済ませてから put を呼ぶ。
+   */
+  readonly naming = () => {
+    const { session: before } = this.#now;
+    const turns = this.#turns;
+    return (name: RunnerName, show: (put: () => void) => void = (put) => put()): boolean => {
+      const { session } = this.#now;
+      if (session.state !== 'in' || before.state !== 'in' || session.id !== before.id || this.#turns !== turns) {
+        void this.changed();
+        return false;
+      }
+      show(() => {
+        const wasAsking = this.#session.drop(); // 決める前に聞き始めた答えを、上に書かない
+        this.#changed = false;
+        this.#set({ session: { ...session, name, named: true } });
+        this.tellOthers();
+        if (wasAsking) void this.askSession(); // 捨てた答えが、ほかのことも言うはずだったかもしれない
+      });
+      return true;
+    };
   };
 
   /** ログアウトする。返すもの：できたか。 */

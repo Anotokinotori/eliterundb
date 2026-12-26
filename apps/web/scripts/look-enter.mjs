@@ -300,6 +300,32 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
       const RECORD = [record(1), '記録 1 - 記録の詳細 - EliteRunDB', '記録 1 の詳細'];
       same('名前のある人は、開いていた住所の画面へ', await until(() => at(back), RECORD), RECORD);
       quiet(back, 'また許可された');
+      // 書きかけや鍵を消して、中を開けるときも、中身が出る（画面が、束より先に描かれても、空のままにならない）。
+      for (const [what, session, write] of [
+        ['名前を書きかけて', NEW, async (page) => { await button(page, 'はじめる').click(); await titled(page, '名前を決める'); await name(page); }],
+        ['トークンを打ちかけて', NOBODY, (page) => field(page, 'アクセストークン').fill('abc')],
+      ]) {
+        const page = await enter(browser, record(1), { session });
+        await until(async () => (await title(page)) !== undefined, true);
+        await write(page);
+        await ring(page, WHO({ id: 'a2' }));
+        same(`${what}いるあいだに、ほかのタブで、名前のある人に替わったら、開いていた住所の画面へ`, await until(() => at(page), RECORD), RECORD);
+        quiet(page, `${what}いるあいだに替わった`);
+      }
+      // 名前の答えを待つあいだに、ほかのタブで、名前がまだの、別の人に替わる。
+      const late = await enter(browser, '/bag', { session: NEW });
+      await button(late, 'はじめる').click();
+      await titled(late, '名前を決める');
+      await name(late, 'かなで', 'Kanade');
+      await slow(late, 'records/name', 1_500);
+      late.api['records/name'] = json(200, { runner: { id: 'w1', name: { ja: 'かなで', romaji: 'Kanade' } } });
+      const reply = late.waitForResponse('**/api/records/name');
+      await button(late, 'はじめる').click();
+      await ring(late, WHO({ id: 'a2', name: null }));
+      await reply;
+      await still(late);
+      same('前の人の名前では、中に入れない。その人の名前決めから', [await title(late), await path(late), await field(late, '日本語名').inputValue()], ['名前を決める', '/bag', '']);
+      quiet(late, '別の人に替わった');
     },
 
     async '入口：名前を決められないとき'(browser) {

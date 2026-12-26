@@ -4,7 +4,7 @@
 // - どの画面かを決めるのは、住所の表（packages/domain の pages.ts）だけ。ルーターの木は、同じ表から作る（合っているかは、試験が見る）。
 // - `?` は、ルーターには、1本の文字のまま持たせる（ルーターの書き方では、並びの `,` が崩れ、知らない名前の順も変わる）。
 import { changeSheets, crumbsOf, cut, nameOf, PAGE_KEYS, type PageAddress, type PageKey, PAGES, readAddress, type Sheet, SHEETS } from '@eliterundb/domain';
-import { type BlockerFn, createBrowserHistory, createRootRoute, createRoute, createRouter, type HistoryLocation, type RouterHistory, RouterProvider } from '@tanstack/react-router';
+import { type BlockerFn, createBrowserHistory, createRootRoute, createRoute, createRouter, type HistoryLocation, type RouterHistory, RouterProvider, useLoaderData } from '@tanstack/react-router';
 import { createContext, type ReactNode, useMemo } from 'react';
 import { closeTop } from '../ui/layers.tsx';
 import { type Fresh, withoutHash } from './fresh.ts';
@@ -200,8 +200,9 @@ export class Site {
           entering();
           return may(page) ? this.part(`page.${page}`, () => this.#load(page)) : undefined;
         },
-        component: () => {
-          const Screen = this.#ready.get(page);
+        component: function Page() {
+          // 束は、ルーターから受け取る。じかに `#ready` を見ると、届く前に1度描かれたとき（入れるようになった、その時）、届いても、描き直されない。
+          const Screen: Part | undefined = useLoaderData({ strict: false });
           return Screen ? (
             <Inside page={page}>
               <Screen />
@@ -237,8 +238,10 @@ export class Site {
   }
 
   /** 画面の束を、読む。届いていれば、すぐ終わる。 */
-  async #load(page: PageKey) {
-    if (!this.#ready.has(page)) this.#ready.set(page, await this.#screens[page]());
+  async #load(page: PageKey): Promise<Part> {
+    const part = this.#ready.get(page) ?? (await this.#screens[page]());
+    this.#ready.set(page, part);
+    return part;
   }
 
   /**

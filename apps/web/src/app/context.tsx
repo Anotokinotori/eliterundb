@@ -34,10 +34,10 @@ export function useStatus(): Status {
   const { status } = useParts();
   return useSyncExternalStore(status.subscribe, status.shown);
 }
-/** ログインのことで、枠と画面が、することの口。signOut が返すもの：できたか。named：名前を決めた・変えたあとに、サーバーが返した名前を渡す。changed：退会を予約したなど、ログインの答えが替わることのあとに、呼ぶ。 */
+/** ログインのことで、枠と画面が、することの口。signOut が返すもの：できたか。naming：名前を決める・変える前に呼ぶ（status.ts）。changed：退会を予約したなど、ログインの答えが替わることのあとに、呼ぶ。 */
 export function useSession() {
   const { status } = useParts();
-  return { session: useStatus().session, askSession: () => status.askSession(), signOut: () => status.signOut(), changed: status.changed, named: status.named };
+  return { session: useStatus().session, askSession: () => status.askSession(), signOut: () => status.signOut(), changed: status.changed, naming: status.naming };
 }
 /** 入口の今（枠と、入口の画面が使う。DK-0172）。 */
 export function useEntrance() {

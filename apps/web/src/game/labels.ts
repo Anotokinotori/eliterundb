@@ -1,5 +1,5 @@
 // ゲームの物の部品が、自分で持つ文と、区分の呼び名（DK-0128）。画面ごとの文は、画面が渡す。
-import type { ArtifactSlot, CostDivision, Element, WeaponType } from '@eliterundb/domain';
+import type { ArtifactSlot, CostDivision, Element, PickupRule, RecordCondition, RecordMode, WeaponType } from '@eliterundb/domain';
 
 /** 元素。1字で通じるので、絞る札と、顔の印は、この字のまま出す。 */
 export const ELEMENT_NAMES: Readonly<Record<Element, string>> = { pyro: '炎', hydro: '水', anemo: '風', electro: '雷', dendro: '草', cryo: '氷', geo: '岩' };
@@ -13,6 +13,10 @@ export const SLOT_NAMES: Readonly<Record<ArtifactSlot, readonly [mark: string, n
   circlet: ['冠', '理の冠'],
 };
 export const DIVISION_NAMES: Readonly<Record<CostDivision, string>> = { unlimited: 'Unlimited', high: 'High', middle: 'Middle', low: 'Low' };
+/** 記録の区分の、呼び名の元（1つの文にするのは、category-name.ts）。 */
+export const PICKUP_NAMES: Readonly<Record<PickupRule, string>> = { npui: 'NPuI', pua: 'PuA', pui: 'PuI' };
+export const MODE_NAMES: Readonly<Record<RecordMode, string>> = { solo: 'Solo', coop: 'Co-op' };
+export const CONDITION_NAMES: Readonly<Record<RecordCondition, string>> = { enkanomiya: '淵下宮', leyline: '地脈あり', wl8: 'WL8', food: '飯あり', anything: 'なんでもあり' };
 
 export const ELEMENTS = Object.keys(ELEMENT_NAMES) as Element[];
 export const WEAPON_TYPES = Object.keys(WEAPON_TYPE_NAMES) as WeaponType[];
