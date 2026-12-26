@@ -446,6 +446,26 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       quiet(work, '作業の場所');
     },
 
+    async '枠：下が欠ける知らせは、上の枠に掛からない'(browser) {
+      for (const [width, height] of [[320, 225], [390, 240], [844, 160]]) {
+        const page = await open(browser, '/', { width, height });
+        await ready(page);
+        for (const key of ['a', 'b']) await page.evaluate((k) => window.notify({ tone: 'fail', key: k, text: '記録を送れませんでした。入力したものは、この端末に残っています', action: { label: 'もう一度送る', onClick() {} } }), key);
+        const list = page.locator('body > section[aria-live=polite]');
+        const now = () => list.evaluate((el) => [el.querySelectorAll('[data-notice]').length, getComputedStyle(el).pointerEvents]);
+        same(`${width}×${height}：下が欠けて、並びを流せる`, await until(now, [2, 'auto']), [2, 'auto']);
+        // 押せる物ごとに、真ん中の縦の線を、1px ずつ見る。入口は、枠の高さいっぱいまで押せる。点は、端数の無い所に置く（端数は、丸めるブラウザがある）。
+        const heads = await page.locator('header a, header button').evaluateAll((all) => all.map((el) => {
+          const r = el.getBoundingClientRect();
+          const top = Math.ceil(r.top);
+          return Array.from({ length: Math.ceil(r.bottom) - top }, (_, i) => top + i).every((at) => el.contains(document.elementFromPoint(r.left + r.width / 2, at)));
+        }));
+        same(`${width}×${height}：それでも、上の枠の、総合メニュー・サイト名・5つの入口は、端まで押せる`, heads, Array(7).fill(true));
+        quiet(page, `${width}×${height}`);
+        await page.context().close();
+      }
+    },
+
     async '枠：総合メニュー'(browser) {
       const page = await open(browser, record(1), { api: { session: SOMEONE } });
       await until(() => at(page), recordAt(1));

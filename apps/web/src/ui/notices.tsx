@@ -7,6 +7,7 @@ import { AlertIcon, CheckIcon, CloseIcon } from './icons.tsx';
 import { isComposing } from './keys.ts';
 import styles from './notice.module.css';
 import { lasts, notices, type Shown, visible } from './notice-list.ts';
+import { watchSize } from './size.ts';
 import { WORDS } from './words.ts';
 
 const never = () => () => {};
@@ -72,6 +73,19 @@ export function Notices() {
       window.removeEventListener('keydown', key, true);
     };
   }, []);
+
+  // いちばん下の知らせが、画面の下で欠けるか。欠けるあいだだけ、並びを流せるようにする（notice.module.css）。
+  useLayoutEffect(() => {
+    const el = region.current;
+    if (!el) return;
+    const plates = [...el.querySelectorAll<HTMLElement>('[data-notice]')];
+    return watchSize([el, ...plates], () => {
+      const last = plates.at(-1);
+      const full = last !== undefined && last.offsetTop + last.offsetHeight > el.clientHeight;
+      el.toggleAttribute('data-full', full);
+      if (!full) el.scrollTop = 0; // 流したまま入り切ると、下の余白の分だけ、上の枠に重なって残る
+    });
+  }, [here, list]);
 
   if (!here) return null;
   return createPortal(

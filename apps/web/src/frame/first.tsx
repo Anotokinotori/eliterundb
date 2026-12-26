@@ -7,9 +7,9 @@ import { useHandOff } from '../ui/hand-off.ts';
 import { IconButton } from '../ui/icon-button.tsx';
 import { CloseIcon } from '../ui/icons.tsx';
 import { announce } from '../ui/notice-list.ts';
+import { watchSize } from '../ui/size.ts';
 import { WORDS } from '../ui/words.ts';
 import styles from './first.module.css';
-import { watchSize } from './size.ts';
 
 /** 入口の中（名前の文の、すぐ後ろ）に置く。まだ開いていなければ、印と、読み上げの言葉を出す。名前を `aria-label` で付ける入口では、useFirsts と FirstMark を使う。 */
 export function First({ of, className }: { of: FirstKey; className?: string | undefined }) {
@@ -39,7 +39,7 @@ export function FirstNote({ says, onClose }: { says: string; onClose: () => void
   };
   useLayoutEffect(point);
   // 見張るのは、行のほう：窓の幅が変わると、自分の大きさは同じまま、次の行へ落ちることがある。
-  useLayoutEffect(() => (self.current?.parentElement ? watchSize(self.current.parentElement, point) : undefined), []);
+  useLayoutEffect(() => (self.current?.parentElement ? watchSize([self.current.parentElement], point) : undefined), []);
   return (
     <div ref={self} role="note" className={styles.note}>
       <p>{says}</p>

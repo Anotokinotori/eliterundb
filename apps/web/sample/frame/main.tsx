@@ -9,11 +9,13 @@ import { aiLink } from '../../src/app/ai.ts';
 import { openApp } from '../../src/app/app.tsx';
 import { FIRSTS } from '../../src/screens/firsts.ts';
 import { SCREENS } from '../../src/screens/screens.ts';
+import { notify } from '../../src/ui/notice-list.ts';
 import { Use } from './gates.tsx';
 import { TOLD, WHOLE } from './told.ts';
 import { Bottom, Broken, Far, Hunt, Pick, Rests, Told, Work } from './screens.tsx';
 import { PARTS, People, Writing } from './sheets.tsx';
 
+Object.assign(window, { notify });
 const root = document.getElementById('root');
 if (!root) throw new Error('画面を置く場所（#root）が、index.html にありません。');
 

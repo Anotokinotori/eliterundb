@@ -6,7 +6,7 @@
 // - 絵は、いまの動きが終わったときに見える所の分だけを頼む。取れなかった絵は、`Maps` の知らせが来たら、頼み直す。
 import type { MapEntry } from '@eliterundb/domain';
 import type { Maps } from '../sync/maps.ts';
-import { watchSize } from '../frame/size.ts';
+import { watchSize } from '../ui/size.ts';
 import { Camera } from './camera.ts';
 import { cellsIn, levelFor, picturesIn, type Wanted, wantedFor } from './cells.ts';
 import { FADE_MS, paintFloor, paintGround } from './paint.ts';
@@ -224,7 +224,7 @@ export class MapStage {
   /** 地図の端を隠す板（`side` の端に付いているもの）。大きさが替わるたびに、測り直す。返す関数で、外す。 */
   cover(el: HTMLElement, side: 'top' | 'right' | 'bottom' | 'left'): () => void {
     this.#covers.set(el, side);
-    const stop = watchSize(el, () => this.#measure());
+    const stop = watchSize([el], () => this.#measure());
     this.#measure();
     return () => {
       stop();
@@ -248,7 +248,7 @@ export class MapStage {
       if (entry !== undefined) this.#fit(entry.contentRect);
     });
     size.observe(field);
-    const measured = watchSize(field, () => this.#measure());
+    const measured = watchSize([field], () => this.#measure());
     const seen = new IntersectionObserver(([entry]) => {
       this.#isSeen = entry?.isIntersecting ?? true;
       this.redraw();
