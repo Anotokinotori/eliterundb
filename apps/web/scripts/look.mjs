@@ -3,7 +3,7 @@
 //   npm run look -w @eliterundb/web                      3つのブラウザで動きを確かめ、画面を撮る（メモリの空きがあれば、同時に走らせる）
 //   npm run look -w @eliterundb/web -- chromium          1つのブラウザだけ
 //   npm run look -w @eliterundb/web -- chromium --only タブ
-//                                                        名前に「タブ」が入る確かめだけ（撮らない）
+//                                                        名前に「タブ」が入る確かめだけ（撮らない）。撮るだけなら「撮る」
 //   npm run look -w @eliterundb/web -- --beside <見本の道> <並べる画面の URL>
 //                                                        2つを同じ幅で撮り、左右に並べた1枚にする（左が、いま作っているもの）
 //
@@ -12,8 +12,8 @@
 // - 撮ったものは .look/（Git に入らない）。並べる相手には、公開してはいけない絵が写ることがあるので、外に出さない。
 // - ブラウザは npx playwright install で入れる。
 import { fork } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { freemem } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { availableParallelism, freemem } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
@@ -33,11 +33,11 @@ const HOME = `http://localhost:${PORT}/sample/`;
 /** 撮る幅（スマホ・タブレット・PC。UI-DEC-0123）と、はみ出しだけを見る幅。 */
 const SHOTS = [390, 768, 1440];
 const WIDTHS = [320, 360, 390, 720, 768, 1024, 1440, 1920];
-/** メモリの空きが、これより少なければ、ブラウザを1つずつ走らせる（3つを同時に走らせると、2.5GB ほど使う）。 */
-const ROOM = 3 * 2 ** 30;
+/** 1つのブラウザが使うメモリ（多いとき。4つを同時に走らせて測った）。 */
+const ROOM = 2 ** 30;
 
 const args = process.argv.slice(2);
-/** 自分が、`apart` で起こした子か（サーバーは、親が立てている）。 */
+/** 自分が、`feed` で起こした子か（サーバーは、親が立てている）。 */
 const served = args.at(-1) === '--served';
 if (served) args.pop();
 const onlyAt = args.indexOf('--only');
@@ -2385,34 +2385,72 @@ async function beside(browser, ours, theirs) {
   }
 }
 
-/** 1つのブラウザで、確かめて、撮る。 */
-async function run(name) {
-  engine = name;
-  const browser = await playwright[name].launch();
-  for (const [title, check] of Object.entries(CHECKS).filter(([n]) => n.includes(only))) {
-    await check(browser).catch((e) => failures.push(`${engine}：${title}：${String(e.message).split('\n')[0]}（${/look[-\w]*\.mjs:\d+/.exec(e.stack)?.[0] ?? '行は分からない'}）`));
-    // 開いた画面を残すと、見本の動きが裏で回り続け、メモリも、たまっていく（WebKit で 6GB を越えた）。
-    await Promise.all(browser.contexts().map((context) => context.close()));
-  }
-  // 撮る所で止まっても、確かめの結果は残す（PC のメモリが足りないと、画面が開かないことがある）。
-  if (!only) await shoot(browser).catch((e) => failures.push(`${engine}：撮る：${String(e.message).split('\n')[0]}`));
-  await browser.close();
-}
+/** 仕事：確かめの1つずつと、撮ること（時間がかかるので、先に）。`--only` では、「撮る」のほかは、撮らない。 */
+const JOBS = { ...(only && only !== '撮る' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only))) };
 
-/** 1つのブラウザの分を、別のプロセスで走らせて、結果を受け取る。結果を送らずに終わったものは、合わないものとして数える。 */
-const apart = (name) =>
-  new Promise((resolve) => {
-    let result = { done: 0, failures: [`${name}：途中で止まりました`] };
-    fork(fileURLToPath(import.meta.url), [name, ...(only ? ['--only', only] : []), '--served'])
-      .on('message', (sent) => { result = sent; })
-      .on('exit', () => resolve(result));
-  });
-
+/** 子：1つのブラウザを持ち続けて、渡された仕事を、1つずつする。 */
 if (served) {
   process.on('disconnect', () => process.exit(1)); // 親が止められたら、残らない。
-  await run(args[0]);
-  await new Promise((sent) => process.send({ done, failures }, sent));
-  process.exit(0);
+  engine = args[0];
+  const browser = await playwright[engine].launch();
+  process.on('message', async (/** @type {string | null} */ title) => {
+    if (title === null) {
+      await browser.close();
+      process.exit(0);
+    }
+    done = 0;
+    failures.length = 0;
+    await JOBS[title](browser).catch((e) => failures.push(`${engine}：${title}：${String(e.message).split('\n')[0]}（${/look[-\w]*\.mjs:\d+/.exec(e.stack)?.[0] ?? '行は分からない'}）`));
+    // 開いた画面を残すと、見本の動きが裏で回り続け、メモリも、たまっていく（WebKit で 6GB を越えた）。
+    await Promise.all(browser.contexts().map((context) => context.close()));
+    process.send({ done, failures });
+  });
+  process.send('ready');
+  await new Promise(() => {}); // 親が、終わりを言うまで
+}
+
+/** 仕事ごとの、かかった秒。終わりに `.look/times.txt` に、長い順に書く。 */
+const times = [];
+
+/** プロセスを1つ起こし、jobs が尽きるまで、1つずつ渡す。途中で止まったら、その仕事を、合わないものに数える（残りは、次のプロセスがする）。 */
+const feed = (name, jobs) =>
+  new Promise((resolve) => {
+    let now = null;
+    let from = 0;
+    let isReady = false;
+    const child = fork(fileURLToPath(import.meta.url), [name, ...(only ? ['--only', only] : []), '--served']);
+    child.on('message', (sent) => {
+      isReady = true;
+      if (now !== null) {
+        done += sent.done;
+        failures.push(...sent.failures);
+        for (const one of sent.failures) console.error(`合わない：${one}`);
+        times.push([Math.round((Date.now() - from) / 1000), `${name}：${now}`]);
+      }
+      const title = jobs.shift();
+      now = title ?? null;
+      from = Date.now();
+      child.send(title ?? null);
+    });
+    child.on('exit', () => {
+      if (now !== null) failures.push(`${name}：${now}：途中で止まりました`);
+      if (!isReady) failures.push(`${name}：ブラウザを起こせませんでした（残り ${jobs.splice(0).length}）`);
+      resolve();
+    });
+  });
+
+/**
+ * 仕事を分け合う。受け持つブラウザの分が尽きたら、残りのいちばん多いブラウザを手伝う。同時に走らせるのは、メモリの空きに入る分だけで、CPU の数
+ * まで（越えると、機械が埋まって、待ちきれずに落ちる確かめが出る）。
+ */
+async function share(engines) {
+  const left = new Map(engines.map((name) => [name, Object.keys(JOBS)]));
+  const most = () => engines.toSorted((a, b) => left.get(b).length - left.get(a).length)[0];
+  const lane = async (name) => {
+    for (let at = name; left.get(at).length > 0; at = most()) await feed(at, left.get(at));
+  };
+  const lanes = Math.max(1, Math.min(availableParallelism(), Math.floor(freemem() / ROOM)));
+  await Promise.all(Array.from({ length: lanes }, (_, i) => lane(engines[i % engines.length])));
 }
 
 rmSync(OUT, { recursive: true, force: true });
@@ -2428,17 +2466,13 @@ try {
     await browser.close();
   } else {
     const engines = args.length ? args : ['chromium', 'firefox', 'webkit'];
-    const results = freemem() < ROOM ? [] : await Promise.all(engines.map(apart));
-    for (const name of engines.slice(results.length)) results.push(await apart(name));
-    for (const result of results) {
-      done += result.done;
-      failures.push(...result.failures);
-    }
+    await share(engines);
+    writeFileSync(join(OUT, 'times.txt'), times.toSorted(([a], [b]) => b - a).map((one) => `${one.join(' 秒　')}\n`).join(''));
   }
 } finally {
   for (const server of servers) await server.close();
 }
-console.log(`撮ったもの：${OUT}`);
+console.log(`撮ったものと、かかった時間（times.txt）：${OUT}`);
 if (failures.length) {
   console.error(`確かめ ${done} のうち、合わないもの ${failures.length}：\n- ${failures.join('\n- ')}`);
   process.exit(1);

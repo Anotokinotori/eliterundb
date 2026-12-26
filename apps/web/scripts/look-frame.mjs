@@ -610,6 +610,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       for (const [result, words] of [['suspended', 'このアカウントでは、利用できません。'], ['cancelled', 'ログインをやめました。']]) {
         await page.goto(`${FRAME}/?login=${result}`);
         await page.getByText(words).waitFor();
+        await ready(page); // 束が届く前に離れると、WebKit が、届かなかったと知らせる
         same(`${result}：訳を知らせる`, true);
       }
       await page.goto(`${FRAME}/?login=signed-in`);
