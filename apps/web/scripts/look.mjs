@@ -155,7 +155,7 @@ async function open(browser, { width = 1440, height = 900, url = HOME, ...option
   page.on('request', (r) => {
     if (!r.url().startsWith('http://localhost:') && !r.url().startsWith('blob:')) page.troubles.push(`外への通信：${r.url()}`);
   });
-  /** 書体と、あとから足す一覧が届くまでは、下の物が動く。動いている間に押すと、押した物が外れることがある。開くときは、いつも待つ。 */
+  /** 書体と、あとから足す一覧が届くまでは、下の物が動く。動いている間に押すと、押した物が外れることがある。開くときは、いつも待つ（時計を止めてあるときだけ、待たない：`hurry`）。 */
   const settled = async () => {
     if (!page.url().startsWith(HOME)) return;
     await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
@@ -163,10 +163,9 @@ async function open(browser, { width = 1440, height = 900, url = HOME, ...option
   };
   await firstGoto(page, url);
   await settled();
-  for (const name of ['goto', 'reload']) {
-    const go = page[name].bind(page);
-    page[name] = async (...all) => { const reply = await go(...all); await settled(); return reply; };
-  }
+  const [go, again] = [page.goto.bind(page), page.reload.bind(page)];
+  page.goto = async (to, { hurry = false, ...options } = {}) => { const reply = await go(to, options); if (!hurry) await settled(); return reply; };
+  page.reload = async (options) => { const reply = await again(options); await settled(); return reply; };
   return page;
 }
 
@@ -505,11 +504,12 @@ const CHECKS = {
       return [Math.abs(Math.max(m.left + slant, rail.left) - on.left) < 1, Math.abs(Math.min(m.right - slant, rail.right) - on.right) < 1];
     });
     for (const name of ['NPuI', 'PuA', 'PuI', '淵下宮']) {
-      const slid = await pick('競技', name).evaluate(async (el) => {
+      const slid = await pick('競技', name).evaluate((el) => new Promise((done) => {
+        // いま動いているかでは、見ない：遅い機械では、見る前に、滑り終わっている。
+        el.closest('fieldset').querySelector('label').previousElementSibling.firstElementChild.addEventListener('transitionrun', () => done(true), { once: true });
+        setTimeout(() => done(false), 3000);
         el.click();
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        return el.closest('fieldset').querySelector('label').previousElementSibling.firstElementChild.getAnimations().length > 0;
-      });
+      }));
       await still(page);
       same(`${name} を選ぶと、黒い面が滑って、札に重なる`, [slid, ...(await under())], [true, true, true]);
     }
@@ -1140,7 +1140,7 @@ const CHECKS = {
 
     // 低い画面（400% に拡大したとき）で、入り切らない。ここからの知らせは、時間では消えない。
     await page.setViewportSize({ width: 320, height: 225 });
-    await page.goto(HOME);
+    await page.goto(HOME, { hurry: true }); // 時計を止めてあるので、書体の印（こまを数えて付く）は、出ない
     const tell = (key) => page.evaluate((k) => window.notify({ tone: 'fail', key: k, text: '記録を送れませんでした。入力したものは、この端末に残っています', action: { label: 'もう一度送る', onClick() {} } }), key);
     for (const key of ['a', 'b']) await tell(key);
     await until(() => at.count(), 2);
