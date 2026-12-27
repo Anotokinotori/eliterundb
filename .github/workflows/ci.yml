@@ -133,6 +133,8 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk
           npx --no-install playwright install --with-deps ${{ matrix.browser }}
       - name: 見本の画面を動かして確かめる
+        env:
+          LOOK_PICTURES: 'off'
         run: npm run look -w @eliterundb/web -- ${{ matrix.browser }} ${{ matrix.kind }}
 
   # ほかの全部のジョブの結果を、1つにまとめる。main の保護は、このジョブの名前を必須にしている（DK-0028）。
