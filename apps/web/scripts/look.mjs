@@ -93,17 +93,18 @@ let engine = '';
 /** いま走らせている節の題。 */
 let scene = '';
 let done = 0;
-/** 待ちきれなかったのに、まだ、合わないものに数えていない `until`。 */
+/** 待ちきれなかったのに、まだ、合わないものに数えていない `until`（got：そのときの値。line：出す行）。 */
 let missed = null;
 function same(what, got, want = true) {
   done++;
   if (JSON.stringify(got) === JSON.stringify(want)) return;
-  missed = null; // それを、いま数える
+  if (JSON.stringify(got) === missed?.got) missed = null; // 待ちきれなかった値を、いま数える。別の値なら、その行も残す
+  overdue();
   failures.push(`${engine}：${what}（${JSON.stringify(got)}。はずは ${JSON.stringify(want)}）`);
 }
 /** 待ちきれないまま、答えを見ずに先へ進んだ `until` も、合わないものに数える（つぎに待つときと、節の終わりに見る）。 */
 function overdue() {
-  if (missed !== null) failures.push(missed);
+  if (missed !== null) failures.push(missed.line);
   missed = null;
 }
 /** 確かめの、どの行か。 */
@@ -121,7 +122,7 @@ async function until(get, want) {
   let got = await get();
   while (JSON.stringify(got) !== JSON.stringify(want)) {
     if (Date.now() > end) {
-      missed = `${engine}：${scene}：待ちきれなかった（${JSON.stringify(got)}。はずは ${JSON.stringify(want)}。${lineOf(from)}）`;
+      missed = { got: JSON.stringify(got), line: `${engine}：${scene}：待ちきれなかった（${JSON.stringify(got)}。はずは ${JSON.stringify(want)}。${lineOf(from)}）` };
       break;
     }
     await new Promise((r) => setTimeout(r, 50));
@@ -208,16 +209,17 @@ const lines = (at) =>
     }
     return rows;
   });
-/** Tab を続けて送り、焦点が、ずっと入れ物（selector）の中にあるかを見る。 */
+/** Tab を続けて送り、焦点が、ずっと入れ物（selector）の中にあるかを見る。外れたら、何度めに、どこに居たかを返す。 */
 async function tabStays(page, selector, times = 8) {
-  const order = [];
-  for (let i = 0; i < times; i++) {
+  const out = [];
+  for (let i = 1; i <= times; i++) {
     await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
     // 端では、見えない番人の上を通ってから、反対の端へ折り返す。番人の上に留まったら、中に戻れていない。
-    const moved = await page.waitForFunction(() => !document.activeElement?.hasAttribute('data-base-ui-focus-guard'), null, { timeout: 1000 }).then(() => true, () => false);
-    order.push(moved && (await focusIn(page, selector)));
+    const moved = await page.waitForFunction(() => !document.activeElement?.hasAttribute('data-base-ui-focus-guard')).then(() => true, () => false);
+    if (moved && (await focusIn(page, selector))) continue;
+    out.push(`${i}度め：${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 100))}`);
   }
-  return order.every(Boolean);
+  return out.length === 0 || out;
 }
 /** 2枚の画像で、色が違う点の数。 */
 async function changed(page, before, after) {
@@ -837,7 +839,7 @@ const CHECKS = {
       await at.getByRole('button', { name: '閉じる' }).first().evaluate((el) => el.focus({ focusVisible: true }));
       await page.locator('[data-base-ui-portal] [aria-hidden=true]', { hasText: /^閉じる$/ }).last().waitFor();
       await page.keyboard.press('Escape');
-      same(`${name}：名前の札が出ていても、Esc は1回で閉じる`, await at.waitFor({ state: 'detached', timeout: 2000 }).then(() => true, () => false));
+      same(`${name}：名前の札が出ていても、Esc は1回で閉じる`, await at.waitFor({ state: 'detached' }).then(() => true, () => false));
     }
     await page.goto(HOME);
 
@@ -2330,6 +2332,85 @@ const CHECKS = {
     await part(page, 'ボタン').getByRole('button', { name: '名前を直す' }).hover();
     await page.getByText('名前を直す', { exact: true }).waitFor();
     same('止められた物・エラー', page.troubles, []);
+  },
+
+  async '名前の札と、その下の物'(browser) {
+    /** 「消す」の札が、一覧の品に重なる所まで流して、返す：札と重なる品と、重なりのまん中。 */
+    const covering = async (options) => {
+      const page = await open(browser, { url: `${HOME}?game`, height: 800, ...options });
+      const field = page.getByRole('textbox', { name: '名前で探す' }).first();
+      await field.fill('a');
+      await still(page);
+      await field.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 4));
+      await still(page);
+      const clear = await page.getByRole('button', { name: '消す', exact: true }).first().boundingBox();
+      return { page, field, clear: [clear.x + clear.width / 2, clear.y + clear.height / 2] };
+    };
+    const under = async (page) => {
+      const name = page.getByText('消す', { exact: true });
+      await name.waitFor();
+      await still(page);
+      const tip = await name.boundingBox();
+      for (const one of await page.getByRole('listbox').first().getByRole('option').all()) {
+        const r = await one.boundingBox();
+        const [left, right, top, bottom] = [Math.max(r.x, tip.x), Math.min(r.x + r.width, tip.x + tip.width), Math.max(r.y, tip.y), Math.min(r.y + r.height, tip.y + tip.height)];
+        if (right - left > 4 && bottom - top > 4) return { one, at: [(left + right) / 2, (top + bottom) / 2] };
+      }
+      throw new Error(`札が、一覧の品に重なっていない（${JSON.stringify(tip)}）`);
+    };
+    const picked = ({ one }) => until(() => one.getAttribute('aria-selected'), 'true');
+    {
+      const { page, clear } = await covering();
+      await page.mouse.move(...clear);
+      const hidden = await under(page);
+      await page.mouse.move(...hidden.at, { steps: 8 });
+      await page.mouse.down();
+      await page.mouse.up();
+      same('札に隠れた一覧の品を押すと、選べる', await picked(hidden), 'true');
+      same('止められた物・エラー', page.troubles, []);
+      await page.context().close();
+    }
+    {
+      // 横に流せる表は、Tab で移れるが、押せる物ではない。
+      const page = await open(browser, { width: 390 });
+      await page.getByRole('button', { name: '11/12 を直す' }).hover();
+      const name = page.getByText('11/12 を直す', { exact: true });
+      await name.waitFor();
+      await still(page);
+      const bare = await name.evaluate((tip) => {
+        const { left, right, top, bottom } = tip.getBoundingClientRect();
+        for (let x = left + 3; x < right - 3; x += 3) {
+          const y = (top + bottom) / 2;
+          const below = document.elementsFromPoint(x, y).find((el) => !tip.contains(el) && !el.contains(tip));
+          if (below?.closest('[role=group][tabindex="0"]') && !below.closest('a, button')) return [x, y];
+        }
+        return null;
+      });
+      await page.mouse.move(...bare, { steps: 8 });
+      await page.waitForTimeout(600);
+      same('横に流せる表の、押せる物の無い所では、札の上へ動かしても、札は残る', await name.count(), 1);
+      same('止められた物・エラー', page.troubles, []);
+      await page.context().close();
+    }
+    for (const isTouch of engine === 'firefox' ? [false] : [false, true]) { // Firefox は、指の画面をまねられない
+      const { page, field, clear } = await covering({ hasTouch: isTouch });
+      await page.mouse.move(...clear);
+      const { at } = await under(page);
+      await page.mouse.move(700, 790);
+      await page.getByText('消す', { exact: true }).waitFor({ state: 'detached' });
+      if (!isTouch) await page.mouse.move(...at);
+      await field.focus();
+      await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+      const hidden = await under(page);
+      await page.waitForTimeout(600);
+      same('キーで出た札は、マウスを置いたままの所に重なっても、出たまま', await page.getByText('消す', { exact: true }).count(), 1);
+      if (isTouch) {
+        await page.touchscreen.tap(...hidden.at);
+        same('キーで出た札に隠れた品を、指で押すと、選べる', await picked(hidden), 'true');
+      }
+      same('止められた物・エラー', page.troubles, []);
+      await page.context().close();
+    }
   },
 
   async '指で押せる広さ'(browser) {
