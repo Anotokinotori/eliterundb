@@ -1,7 +1,7 @@
 // 重ねて開く入れ物・書きかけの守り・戻る操作（DK-0150〜DK-0152）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本の中身は sample/frame/sheets.tsx。
 
-export function sheetChecks({ FRAME, open, hold, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }) {
+export function sheetChecks({ FRAME, open, hold, serve, askAgain, answered, reloaded, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }) {
   const RUN = '7b1c2d3e4f50';
   const person = (n) => `person.hito-${10000001 + n}`;
   const on = (path, ...sheets) => (sheets.length ? `${path}?sheet=${sheets.join(',')}` : path);
@@ -31,8 +31,15 @@ export function sheetChecks({ FRAME, open, hold, same, until, still, link, menu,
     await page.waitForFunction(() => !document.querySelector('[role="dialog"][data-closed]'));
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   };
-  /** 開いて、入れ物に焦点が来るまで待つ。 */
-  const opened = (page, name) => until(() => box(page, name).evaluate((el) => el.contains(document.activeElement)).catch(() => false), true);
+  /**
+   * 開いて、入れ物に焦点が来て、出る動きが終わるまで待つ。返すもの：焦点が来たか。
+   * 動き出す前（人には、まだ見えない）に中のリンクを押すと、押しているあいだに動き出して、押した物が外れることがある（下から出る物は、24px 上がる）。
+   */
+  const opened = async (page, name) => {
+    const has = await until(() => box(page, name).evaluate((el) => el.contains(document.activeElement)).catch(() => false), true);
+    await until(() => box(page, name).evaluate((el) => !el.hasAttribute('data-starting-style') && el.getAnimations().every(({ playState }) => playState !== 'running')).catch(() => false), true);
+    return has;
+  };
   /**
    * 読み込み直したあとの、送った位置。Firefox は、位置を戻したあとに書体が届くと、読んでいる字が動かないように、1px だけ送ることがある
    * （字が、行の中で 1px 動くため。面の位置は、替わらない）。その 1px だけは、同じとみる。
@@ -397,7 +404,7 @@ export function sheetChecks({ FRAME, open, hold, same, until, still, link, menu,
       const loads = loadsOf(page);
       const lost = (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' });
       await page.route('**/assets/late-sheet-*.js', lost);
-      await link(page, '遅い物').click();
+      await reloaded(page, () => link(page, '遅い物').click());
       const late = shown(['late'], ['遅い物']);
       await box(page, '遅い物').getByText('読み込めませんでした').waitFor();
       await is(page, '束が届かないと、入れ物の中だけで伝える', late);
@@ -417,7 +424,7 @@ export function sheetChecks({ FRAME, open, hold, same, until, still, link, menu,
       await link(off, '遅い物').click();
       await box(off, '遅い物').getByText('読み込めませんでした').waitFor();
       await box(off, '遅い物').getByRole('button', { name: 'もう一度' }).click();
-      await box(off, '遅い物').getByText('読み込み中').waitFor();
+      await off.waitForTimeout(500); // 読み込み直すなら、もう読み込み直している
       await box(off, '遅い物').getByText('読み込めませんでした').waitFor();
       same('電波が無いあいだは、読み込み直さず、入れ物の中で伝える', again(), 0);
       await off.keyboard.press('Escape');
@@ -457,13 +464,11 @@ export function sheetChecks({ FRAME, open, hold, same, until, still, link, menu,
       await people(page);
       await link(page, '人 1').click();
       await opened(page, '人 1 の詳細');
-      page.api.health = healthy({ site: true });
-      page.api.session = { status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'site-halted' }) };
-      await page.evaluate(() => { const at = Date.now(); Date.now = () => at + 120_000; document.dispatchEvent(new Event('visibilitychange')); });
+      await askAgain(page, { health: healthy({ site: true }), session: { status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'site-halted' }) } });
       const under = [on('/ai', person(1)), 'メンテナンス中です', ['人 1 の詳細', undefined]];
       await is(page, '開いたまま、サイトを止める：入れ物の上を覆い、題は、止めていることだけ。住所は替えない', under);
       same('そのとき、焦点は、覆っている面', await until(() => page.evaluate(() => document.activeElement.matches('[data-cover]')), true), true);
-      page.api.health = healthy();
+      await serve(page, { health: healthy() });
       await page.reload();
       await is(page, '戻ったら、また開いた形', shown([person(1)], ['人 1 の詳細']));
 
@@ -500,11 +505,8 @@ export function sheetChecks({ FRAME, open, hold, same, until, still, link, menu,
       // 開いたまま、ほかのタブでログアウトした・サーバーに断られた。
       const signed = await open(browser, on('/ai', person(1), `hunted.${RUN}`), { api: { session: { status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'a1', admitted: true, suspended: false, withdrawing: null }) } } });
       await opened(signed, '狩りの詳細');
-      signed.api.session = { status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'signed-out' }) };
-      const heard = signed.api.asked.length;
-      await signed.evaluate(() => { const at = Date.now(); Date.now = () => at + 120_000; document.dispatchEvent(new Event('visibilitychange')); });
-      await until(() => signed.api.asked.slice(heard).includes('session'), true);
-      await signed.waitForTimeout(300);
+      await askAgain(signed, { session: { status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'signed-out' }) } });
+      await answered(signed);
       await is(signed, 'ログインが切れても、開いたまま（この端末の物は、読める）', shown([person(1), `hunted.${RUN}`], ['人 1 の詳細', '狩りの詳細']));
       await signed.keyboard.press('Escape');
       await is(signed, 'そのあとも、閉じられる', shown([person(1)], ['人 1 の詳細']));
@@ -663,7 +665,7 @@ export function sheetChecks({ FRAME, open, hold, same, until, still, link, menu,
       await pick(page, 2).click();
       await drop(page).click();
       await is(page, '消して、別の候補へ', shown([person(2)], ['人 2 の詳細']));
-      await opened(page, '人 2 の詳細');
+      await until(() => focusedName(page), '人 2'); // 一覧から続けて選ぶ入れ物なので、焦点は、押した候補に残る
       await page.keyboard.press('Escape');
       await is(page, '上の書きかけが無くなったら、下は、尋ねずに閉じる', shut());
       quiet(page, '重ねた上の書きかけ');
@@ -851,6 +853,7 @@ export function sheetChecks({ FRAME, open, hold, same, until, still, link, menu,
         await page.evaluate(() => { history.back(); });
         await until(() => over(page), wishes);
         await gone(page);
+        await page.mouse.move(width / 2, 400); // メニューのボタンの上に置いたままだと、名前の札が出て、下の「← 戻る」が隠れていることがある。人と同じに、動かしてから押す
         await back(page).click();
         await is(page, `${width}：そのあとの「← 戻る」は、1つ前`, hunts);
         await gone(page);

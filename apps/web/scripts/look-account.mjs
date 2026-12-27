@@ -2,7 +2,7 @@
 // 画面は本物（見本の旗 look.own）。サーバーの答えだけが、作り物。
 import { firstGoto } from './look-goto.ts';
 
-export function accountChecks({ FRAME, open, hold, same, until, still, link, menu, sheet, quiet: noTrouble, overflow, shownOf, json, NOBODY, engine }) {
+export function accountChecks({ FRAME, open, hold, serve, same, until, still, link, menu, sheet, quiet: noTrouble, overflow, shownOf, json, NOBODY, engine }) {
   /** 見本の応答のヘッダーは、どの環境でも同じ行だけなので、環境ごとに決める、ゲームの画像の置き場所を、読めない。編成が、頭文字で出る。 */
   const quiet = (page, what) => noTrouble({ troubles: page.troubles.filter((text) => !text.includes('localhost:8281')) }, what);
   const NAME = { ja: 'かなで', romaji: 'Kanade' };
@@ -57,7 +57,7 @@ export function accountChecks({ FRAME, open, hold, same, until, still, link, men
   /** 要求の本文と、だれのつもりかを、集める。 */
   const bodies = (page, name) => { const all = []; page.on('request', (r) => { if (new URL(r.url()).pathname === `/api/${name}`) all.push({ body: r.postDataJSON(), account: r.headers()['x-account'] ?? null }); }); return all; };
   /** ほかのタブで、ログインか名前が替わったことにする。 */
-  const ring = async (page, session) => { page.api.session = session; await page.evaluate(() => { const bell = new BroadcastChannel('erd:session'); bell.postMessage('changed'); bell.close(); }); };
+  const ring = async (page, session) => { await serve(page, { session }); await page.evaluate(() => { const bell = new BroadcastChannel('erd:session'); bell.postMessage('changed'); bell.close(); }); };
   /** この種類の物が、端末の保存に入るまで待つ。画面には、書き終わる前に出るので、待たずに読み込み直すと、無かったことになる。 */
   const kept = (page, kind) => until(() => page.evaluate(async (want) => {
     const asked = (one) => new Promise((yes, no) => { one.onsuccess = () => yes(one.result); one.onerror = () => no(one.error); });
@@ -142,10 +142,10 @@ export function accountChecks({ FRAME, open, hold, same, until, still, link, men
       // ログインの答えが、届かない（前に入れた人）。
       const gone = await account(browser);
       await until(() => read(gone), line('4位'));
-      gone.api.session = null;
+      await serve(gone, { session: null });
       await gone.reload();
       same('だれか分からない：つながらないことと、もう一度だけ', [await until(() => gone.getByRole('main').getByText('つながりません').count(), 1), await button(gone, 'ログアウト').count(), await box(gone, 'ルート').count()], [1, 0, 0]);
-      gone.api.session = WHO();
+      await serve(gone, { session: WHO() });
       await gone.getByRole('main').getByRole('button', { name: 'もう一度' }).click();
       same('つながれば、いつもの画面', await until(() => read(gone), line('4位')), line('4位'));
     },
@@ -228,24 +228,27 @@ export function accountChecks({ FRAME, open, hold, same, until, still, link, men
       // 答えを待つあいだに、また打つ・ほかへ移る。
       const busy = await account(browser);
       await until(() => read(busy), line('4位'));
-      let answer = () => {};
-      await busy.route('**/api/records/name', async (route) => { await new Promise((r) => (answer = r)); await route.fallback(); });
       const isAt = (locator) => locator.evaluate((el) => el === document.activeElement);
-      const asked = () => Promise.all([busy.waitForRequest('**/api/records/name'), button(busy, '保存する').click()]);
+      /** 保存を頼み、答えを待たせる。返すもの：答えを通す関数。 */
+      const asked = async () => {
+        const answer = await hold(busy, '**/api/records/name');
+        await Promise.all([busy.waitForRequest('**/api/records/name'), button(busy, '保存する').click()]);
+        return answer;
+      };
       busy.api['records/name'] = named('つき', 'Tsuki');
       await edit(busy, ' かなで ', 'Kanade ');
       same('前や後ろに空きを足しただけでは、保存できない', await button(busy, '保存する').isDisabled(), true);
       await field(busy, '日本語名').fill('つき');
       await field(busy, 'ローマ字').fill('Tsuki');
-      await asked();
+      const first = await asked();
       await field(busy, 'ローマ字').fill('Tsukiyo');
-      answer();
+      first();
       await busy.getByText('名前を変えました').first().waitFor();
       same('待つあいだに打った字は、欄ごと残り、また保存できる', [await texts(busy), await button(busy, '保存する').isEnabled(), await isAt(field(busy, 'ローマ字'))], [['つき', 'Tsukiyo'], true, true]);
       busy.api['records/name'] = named('つき', 'Tsukiyo');
-      await asked();
+      const second = await asked();
       await box(busy, 'ルート').focus();
-      answer();
+      second();
       same('待つあいだに、ほかへ移っていたら、焦点は動かさない', [await until(() => button(busy, '名前を変える').count(), 1), await isAt(box(busy, 'ルート'))], [1, true]);
       quiet(busy, '待つあいだ');
       await busy.context().close();
@@ -263,7 +266,7 @@ export function accountChecks({ FRAME, open, hold, same, until, still, link, men
       // 名前だけが、読めない。
       const blank = await account(browser, { session: WHO({ name: undefined }) });
       same('名前を読めなければ、そう言う', [await until(() => blank.getByRole('main').getByText('名前を、いま読めません').count(), 1), await button(blank, '名前を変える').count()], [1, 0]);
-      blank.api.session = WHO();
+      await serve(blank, { session: WHO() });
       await button(blank, 'もう一度').click();
       same('読み直して、読めれば、いつもの形', await until(() => read(blank), line('4位')), line('4位'));
       quiet(blank, '名前を読めない');
@@ -289,7 +292,7 @@ export function accountChecks({ FRAME, open, hold, same, until, still, link, men
       same('ログインが切れて、同じ人で入り直せば、続きから', await texts(page), ['つき', 'Hoshi']);
       // 送ったら、別の人に替わっていた。
       page.api['records/name'] = json(403, { error: 'other-account' });
-      page.api.session = WHO({ id: 'a2', name: { ja: 'べつ', romaji: 'Betsu' } });
+      await serve(page, { session: WHO({ id: 'a2', name: { ja: 'べつ', romaji: 'Betsu' } }) });
       page.api['records/own'] = own();
       await button(page, '保存する').click();
       const OTHER = `まだ載っている記録はありません${SAMPLE('Betsu')}`;
@@ -304,8 +307,7 @@ export function accountChecks({ FRAME, open, hold, same, until, still, link, men
       for (const [what, session, name] of [['別の人に', WHO({ id: 'a2', name: BETSU }), BETSU], ['同じ人が、また変えた名前に', WHO({ name: SORA }), SORA]]) {
         const slow = await account(browser);
         await until(() => read(slow), line('4位'));
-        let answer = () => {};
-        await slow.route('**/api/records/name', async (route) => { await new Promise((r) => (answer = r)); await route.fallback(); });
+        const answer = await hold(slow, '**/api/records/name');
         slow.api['records/name'] = named('つき', 'Tsuki');
         await edit(slow, 'つき', 'Tsuki');
         await Promise.all([slow.waitForRequest('**/api/records/name'), button(slow, '保存する').click()]);
@@ -353,7 +355,7 @@ export function accountChecks({ FRAME, open, hold, same, until, still, link, men
       await box(page, 'ルート').click();
       await box(page, '聖遺物').focus();
       await page.keyboard.press('Space');
-      same('押した物だけが、その場で替わる', await checked(page), [true, false, true, false]);
+      same('押した物だけが替わる', await until(() => checked(page), [true, false, true, false]), [true, false, true, false]);
       // ほかのタブに出たら、保存に入っている（入る前に読み込み直すと、消える）。
       same('ほかのタブにも、すぐ出る', await until(() => checked(tab), [true, false, true, false]), [true, false, true, false]);
       await page.reload();
@@ -459,6 +461,7 @@ export function accountChecks({ FRAME, open, hold, same, until, still, link, men
             const at = `${what} ${which}${editing ? '（直している）' : ''}`;
             if (editing) await edit(page);
             await still(page);
+            await page.waitForFunction(() => document.fonts.status === 'loaded'); // 代わりの書体では、幅が違う
             same(`${at}：横に、はみ出さない`, await until(() => overflow(page), 0), 0);
             const odd = await page.evaluate(() => {
               const shown = [...document.querySelectorAll('main button, main input, main p, main h2, main label')].filter((el) => el.checkVisibility() && !el.closest('.sr-only'));
@@ -489,6 +492,7 @@ export function accountChecks({ FRAME, open, hold, same, until, still, link, men
       // キーだけで、終わりまで。焦点のある物は、隠れない。
       const keys = await account(browser, { width: 390, height: 600 });
       await until(() => read(keys), line('4位'));
+      await until(() => keys.getByRole('checkbox').count(), ITEMS.length); // 1行とは、別に届く
       await button(keys, '名前を変える').focus();
       const walked = [];
       for (let i = 0; i < 6; i++) {

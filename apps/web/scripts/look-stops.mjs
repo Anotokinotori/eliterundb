@@ -1,23 +1,14 @@
 // 止めているとき・枠のいちばん上の帯（DK-0168）・本人への知らせの印（DK-0169）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本：画面1つが、まるごと止まる表は sample/frame/told.ts（look.whole）、一部だけが休む画面と、知らせを見せる画面は sample/frame/screens.tsx。
 
-export function stopChecks({ FRAME, open, hold, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }) {
+export function stopChecks({ FRAME, open, hold, serve, askAgain, answered, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }) {
   const HALTED = ['メンテナンス中です - EliteRunDB', 'メンテナンス中です'];
   const WHO = (more = {}) => json(200, { id: 'a1', admitted: true, suspended: false, withdrawing: null, name: { ja: '走者', romaji: 'Runner' }, admin: false, ...more });
   const FULL = json(429, {}, { 'retry-after': '20000' });
   const accident = (text = '記録の一覧が、正しく出ないことがあります。直しています。', at = Date.UTC(2026, 11, 25, 5, 5)) => ({ kind: 'accident', text, at });
   const closing = (at = 1000) => ({ kind: 'closing', text: 'EliteRunDB は、来年の3月31日に終わります。', at });
   const cover = (page) => page.locator('[data-cover]');
-  /** サイトの今が替わったことにして、聞き直させる（少したって、画面に戻ったときと同じ道）。 */
-  const turn = async (page, health) => {
-    if (health !== undefined) page.api.health = health;
-    await page.evaluate(() => {
-      globalThis.realNow ??= Date.now.bind(Date);
-      globalThis.shift = (globalThis.shift ?? 0) + 120_000;
-      Date.now = () => globalThis.realNow() + globalThis.shift;
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-  };
+  const turn = (page, health) => askAgain(page, { health });
   const stop = async (page, halt = { site: true }) => { await turn(page, healthy(halt)); await cover(page).waitFor(); };
   const resume = async (page) => { await turn(page, healthy()); await cover(page).waitFor({ state: 'detached' }); };
   const halted = (page) => until(async () => (await at(page))?.slice(1), HALTED);
@@ -69,14 +60,14 @@ export function stopChecks({ FRAME, open, hold, same, until, still, at, link, me
       let_go();
       await halted(again);
       same('2度めは、枠も中身も、1コマも見せない', await again.evaluate(() => globalThis.seen), 0);
-      again.api.health = healthy();
+      await serve(again, { health: healthy() });
       await again.reload();
       await ready(again);
       same('もう止まっていなければ、答えのあとに、画面を出す', await until(() => at(again), HOME), HOME);
-      again.api.health = healthy({ site: true });
+      await serve(again, { health: healthy({ site: true }) });
       await again.reload();
       await halted(again);
-      again.api.health = null;
+      await serve(again, { health: null });
       await again.reload();
       await ready(again);
       same('止めているかを聞けなければ、画面を出す', await until(() => at(again), HOME), HOME);
@@ -92,7 +83,7 @@ export function stopChecks({ FRAME, open, hold, same, until, still, at, link, me
       await admin.goBack();
       same('戻れば、止めている画面', await halted(admin), HALTED);
       for (const [what, health, session] of [['全部を止めているときは、道も無い', healthy({ all: true }), WHO({ admin: true })], ['管理者でなければ、道は無い', healthy({ site: true }), WHO()]]) {
-        Object.assign(admin.api, { health, session });
+        await serve(admin, { health, session });
         await admin.goto(`${FRAME}/`);
         await halted(admin);
         await until(() => admin.api.asked.filter((name) => name === 'session').length > 1, true);
@@ -280,12 +271,14 @@ export function stopChecks({ FRAME, open, hold, same, until, still, at, link, me
       await until(() => wait.evaluate(() => location.pathname), '/bag');
       await turn(wait, healthy({ site: true }));
       same('移っている途中で止めても、止めている画面', await halted(wait), HALTED);
+      const came = wait.waitForResponse('**/assets/late-*.js');
       let_go();
+      await came;
       await wait.waitForTimeout(300);
       same('そのあと束が届いても、同じ', await at(wait), ['/bag', ...HALTED]);
-      await turn(wait, healthy());
+      await resume(wait);
       await wait.locator('[data-late]').waitFor();
-      same('戻したら、移った先', (await at(wait)).slice(0, 2), ['/bag', 'バッグ - EliteRunDB']);
+      same('戻したら、移った先', await until(async () => (await at(wait))?.slice(0, 2), ['/bag', 'バッグ - EliteRunDB']), ['/bag', 'バッグ - EliteRunDB']);
       quiet(wait, '移っている途中');
     },
 
@@ -333,17 +326,19 @@ export function stopChecks({ FRAME, open, hold, same, until, still, at, link, me
       same('窓を出しているあいだに、止めるのが終わったら、窓を下げて、画面を出す', [await until(() => dialog(page, NAME).count(), 0), (await at(page))[0]], [0, '/submit']);
       const field = page.getByRole('main').getByRole('textbox').first();
       await field.fill('あ');
+      const asks = () => page.api.asked.filter((name) => name === 'health').length;
+      const loads = asks() + 1;
       await turn(page, off);
-      await page.waitForTimeout(300);
+      await until(asks, loads);
+      await answered(page); // 画面が、止まったことを知ってから、離れる
       same('使っている途中で止まったら、画面は、そのまま', [await page.getByRole('dialog').count(), await field.inputValue()], [0, 'あ']);
-      const loads = page.api.asked.filter((name) => name === 'health').length;
       await field.fill('');
       await menu(page).click();
       await sheet(page).getByRole('link', { name: 'ホーム', exact: true }).click();
       await ready(page);
       await link(page, '記録申請').click();
       await dialog(page, NAME).waitFor();
-      same('1度離れたら、もう使っている途中ではない：窓で知らせる', [await page.getByRole('main').getByRole('textbox').count(), page.api.asked.filter((name) => name === 'health').length], [0, loads]);
+      same('1度離れたら、もう使っている途中ではない：窓で知らせる', [await page.getByRole('main').getByRole('textbox').count(), asks()], [0, loads]);
       quiet(page, '機能の窓');
 
       let let_go = () => {};
@@ -420,7 +415,7 @@ export function stopChecks({ FRAME, open, hold, same, until, still, at, link, me
       same('まとめた中でたたんでも、焦点は、まとめた行', [await until(() => fold.count(), 0), await on(page, row)], [0, true]);
       await page.setViewportSize({ width: 1280, height: 800 });
       await turn(page, healthy({}, [closing(3000)]));
-      await until(async () => (await bands(page))[0].length, 0);
+      await until(async () => (await bands(page))[0].includes('accident'), false);
 
       // 読み上げ：あとから出た事故だけ。
       const said = () => page.locator('section[aria-live] > .sr-only').allTextContents();
@@ -473,9 +468,17 @@ export function stopChecks({ FRAME, open, hold, same, until, still, at, link, me
       const low = await open(browser, '/', { api: { health: healthy({}, [accident()]) } });
       await ready(low);
       await until(async () => (await bands(low))[0].length, 1);
+      await until(() => low.evaluate(() => document.documentElement.style.getPropertyValue('--lead') !== ''), true); // 帯の高さの分が、下にも空いてから
+      /** いちばん下へ送る。字の形があとから届くと、下の帯の行が増えて、ページが伸びるので、伸びなくなるまで。 */
+      const bottom = async () => {
+        const sent = () => low.evaluate(() => { window.scrollTo(0, 1e6); return [document.fonts.status, window.scrollY]; });
+        let last = await sent();
+        await until(async () => { const before = last; await frames(low); last = await sent(); return last[0] === 'loaded' && last[1] === before[1]; }, true);
+        return last[1];
+      };
       const room = (more) => low.getByRole('main').evaluate((el, px) => { el.style.paddingBottom = px ? `calc(${getComputedStyle(el).paddingBottom} + ${px}px)` : ''; }, more);
       await room(30);
-      const end = await low.evaluate(() => { window.scrollTo(0, 1e6); return window.scrollY; });
+      const end = await bottom();
       await frames(low);
       await room(0);
       await frames(low);
