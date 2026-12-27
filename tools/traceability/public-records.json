@@ -1,5 +1,5 @@
 {
- "knowledgeCommit": "ec94914e4debca18f0159155a1e5df8f609aadac",
+ "knowledgeCommit": "846b6249be50610f19e7e35526187a7016836ae9",
  "ids": [
   "GOAL-DEC-0001",
   "GOAL-DEC-0002@r2",
@@ -682,7 +682,10 @@
   "DK-0176",
   "DK-0177",
   "DK-0178",
-  "DK-0179"
+  "DK-0179",
+  "DK-0180",
+  "DK-0181",
+  "DK-0182"
  ],
  "units": {
   "units": [

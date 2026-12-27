@@ -2,7 +2,7 @@ import { edit, FIRST_TIMES_ID, incoming, type MemoryDevice, newDeviceMeta, newMe
 import { env, runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { RUNNING } from '../fake-stops.ts';
-import { DEVICE_LIMIT, DEVICE_TABLES, DeviceList } from './devices.ts';
+import { DEVICE_LIMIT, DEVICE_TABLES, DEVICE_TRAIT_TABLES, DeviceList } from './devices.ts';
 import { ERASURE_TABLES } from './erasure.ts';
 import { HOLD_TABLES } from './hold.ts';
 import { REWIND_TABLES } from './rewind-mark.ts';
@@ -160,7 +160,7 @@ describe('つないだ端末の一覧（DeviceList）', () => {
     });
   });
 
-  test('読む行・書く行の数：一覧にあるかを見るのは、1行まで（表を、端から読まない）。つなぐのは、書く行が1つ。外すのも、1つ', async () => {
+  test('読む行・書く行の数：一覧にあるかを見るのは、1行まで（表を、端から読まない）。つなぐのは、書く行が1つ（手がかりを言えば、2つ）。外すのも、同じ', async () => {
     await inList((list, _sql, probe) => {
       for (let i = 0; i < 10; i++) list.link(`device-${i}`, i);
       rowsOf(probe);
@@ -176,12 +176,12 @@ describe('つないだ端末の一覧（DeviceList）', () => {
       // もう一覧にある端末を、つないでも、書かない。
       expect(list.link('device-5', 99)).toBe(true);
       expect(rowsOf(probe)).toStrictEqual({ read: 1, written: 0 });
-      // 新しい端末：あるかを見る（1行まで）・数える（10 行）・足す（書く行が、1つ。索引の行を、別に書かない）。
+      // 新しい端末：あるかを見る（1行まで）・数える（10 行）・残った手がかりを片付ける・足す（書く行が、1つ。索引の行を、別に書かない）。
       expect(list.link('device-new', 99)).toBe(true);
       const linked = rowsOf(probe);
       expect(linked.written).toBe(1);
       expect(linked.read).toBeGreaterThanOrEqual(10);
-      expect(linked.read).toBeLessThanOrEqual(11);
+      expect(linked.read).toBeLessThanOrEqual(12);
       expect(list.unlink('device-new')).toBe(true);
       const unlinked = rowsOf(probe);
       expect(unlinked.written).toBe(1);
@@ -190,9 +190,75 @@ describe('つないだ端末の一覧（DeviceList）', () => {
       const missing = rowsOf(probe);
       expect(missing.written).toBe(0);
       expect(missing.read).toBeLessThanOrEqual(1);
+      // 一覧：端末の 10 行と、手がかりの表（空でも、1 と数える）。
       expect(list.list().devices).toHaveLength(10);
-      expect(rowsOf(probe)).toStrictEqual({ read: 10, written: 0 });
+      expect(rowsOf(probe)).toStrictEqual({ read: 11, written: 0 });
+      list.link('device-new', 99, { kind: 'pc', system: null, browser: null });
+      expect(rowsOf(probe).written).toBe(2);
+      list.unlink('device-new');
+      expect(rowsOf(probe).written).toBe(2);
     });
+  });
+});
+
+describe('つないだ端末の、手がかり（DK-0180）', () => {
+  const PHONE = { kind: 'phone', system: 'android', browser: 'chrome' } as const;
+  const PC = { kind: 'pc', system: null, browser: 'other' } as const;
+  const traitsIn = (sql: SqlStorage) => sql.exec<{ name: string }>('SELECT name, kind, system, browser FROM sync_device_traits ORDER BY name').toArray();
+
+  test('言った端末にだけ、一覧に付く。つなぎ直したときに言えば、合わせる。言わなければ、前のまま（つないだ時刻は、変わらない）', async () => {
+    await inList((list) => {
+      list.link('a', 1, PHONE);
+      list.link('b', 2);
+      expect(list.list().devices).toStrictEqual([{ device: 'a', linkedAt: 1, traits: PHONE }, { device: 'b', linkedAt: 2 }]);
+      list.link('a', 8, PC);
+      list.link('b', 9, PHONE);
+      const both = [{ device: 'a', linkedAt: 1, traits: PC }, { device: 'b', linkedAt: 2, traits: PHONE }];
+      expect(list.list().devices).toStrictEqual(both);
+      list.link('a', 10);
+      expect(list.list().devices).toStrictEqual(both);
+    });
+  });
+
+  test('外すと、手がかりも消える（その端末だけ）。いっぱいで足せなければ、手がかりも残さない。全部を外せば、全部が消える', async () => {
+    await inList((list, sql) => {
+      list.link('a', 1, PHONE);
+      list.link('b', 2, PC);
+      expect(list.link('c', 3, PC)).toBe(false);
+      expect(traitsIn(sql).map((row) => row.name)).toStrictEqual(['a', 'b']);
+      expect(list.unlink('a')).toBe(true);
+      expect(traitsIn(sql)).toStrictEqual([{ name: 'b', ...PC }]);
+      list.clear();
+      expect([list.list().devices, traitsIn(sql)]).toStrictEqual([[], []]);
+    }, 2);
+  });
+
+  test('前の版のコードが外した端末の手がかりは、一覧に出ない。次に端末を足すときに、片付く（言わずにつなぎ直した端末にも、前の分は付かない）', async () => {
+    await inList((list, sql) => {
+      for (const name of ['a', 'b', 'c']) list.link(name, 1, PHONE);
+      sql.exec(`DELETE FROM sync_devices WHERE name IN ('a', 'b')`);
+      expect(list.list().devices).toStrictEqual([{ device: 'c', linkedAt: 1, traits: PHONE }]);
+      list.link('a', 5);
+      expect(list.list().devices).toStrictEqual([{ device: 'c', linkedAt: 1, traits: PHONE }, { device: 'a', linkedAt: 5 }]);
+      expect(traitsIn(sql).map((row) => row.name)).toStrictEqual(['c']);
+    });
+  });
+
+  test('あとの版のコードが書いた、知らない言葉は、その欄だけが分からない。ぜんぶ知らなければ、付けない', async () => {
+    await inList((list, sql) => {
+      list.link('a', 1);
+      list.link('b', 2);
+      sql.exec(`INSERT INTO sync_device_traits (name, kind, system, browser) VALUES ('a', 'watch', 'android', NULL), ('b', 'watch', NULL, NULL)`);
+      expect(list.list().devices).toStrictEqual([{ device: 'a', linkedAt: 1, traits: { kind: null, system: 'android', browser: null } }, { device: 'b', linkedAt: 2 }]);
+    });
+  });
+
+  test('入れ物の口：載せ替えの途中の、前の版の受け口が、手がかりを渡さずに呼んでも、つながる。渡せば、一覧に付く', async () => {
+    const stub = fresh();
+    expect(await (stub.linkDevice as (device: string, seen: typeof RUNNING) => Promise<string>)('device-1', RUNNING)).toBe('linked');
+    expect(await stub.linkDevice('device-2', RUNNING, PHONE)).toBe('linked');
+    const { devices } = await stub.listDevices(RUNNING);
+    expect(devices.map(({ device, traits }) => [device, traits])).toStrictEqual([['device-1', undefined], ['device-2', PHONE]]);
   });
 });
 
@@ -204,8 +270,8 @@ describe('表の形の版（migrate）', () => {
       .toArray()
       .map((row) => row.name);
 
-  test('版ごとの文は、決めたとおり（1：同期の台帳と、まとまり。2：つないだ端末。3：写しを消す予約。4：同期を止める印。5：前の時点に戻した印と、写しを消した時刻）。もう当てた版は、書き換えない（変えたら、ここで見える）', () => {
-    expect(USER_SCHEMA).toStrictEqual([SYNC_TABLES, DEVICE_TABLES, ERASURE_TABLES, HOLD_TABLES, REWIND_TABLES]);
+  test('版ごとの文は、決めたとおり（1：同期の台帳と、まとまり。2：つないだ端末。3：写しを消す予約。4：同期を止める印。5：前の時点に戻した印と、写しを消した時刻。6：つないだ端末の手がかり）。もう当てた版は、書き換えない（変えたら、ここで見える）', () => {
+    expect(USER_SCHEMA).toStrictEqual([SYNC_TABLES, DEVICE_TABLES, ERASURE_TABLES, HOLD_TABLES, REWIND_TABLES, DEVICE_TRAIT_TABLES]);
     expect(USER_SCHEMA).toStrictEqual([
       [
         'CREATE TABLE sync_ledger (id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL) STRICT',
@@ -218,6 +284,7 @@ describe('表の形の版（migrate）', () => {
         'CREATE TABLE copy_mark (id INTEGER PRIMARY KEY CHECK (id = 1), settled INTEGER NOT NULL, how TEXT NOT NULL, broken INTEGER NOT NULL, leaving INTEGER) STRICT',
         'CREATE TABLE copy_erased (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL) STRICT',
       ],
+      ['CREATE TABLE sync_device_traits (name TEXT PRIMARY KEY, kind TEXT, system TEXT, browser TEXT) STRICT, WITHOUT ROWID'],
     ]);
   });
 
@@ -243,7 +310,7 @@ describe('表の形の版（migrate）', () => {
   };
   const NEW_TABLE = 'CREATE TABLE extra_one (id INTEGER PRIMARY KEY) STRICT';
   /** 入れ物を、初めて起こしたときに、`migrate` が、読む行・書く行（手元の実行環境〔workerd〕が数えた数）。 */
-  const FIRST_WAKE = { read: 10, written: 17 };
+  const FIRST_WAKE = { read: 11, written: 19 };
 
   test('決めた一覧（USER_SCHEMA）は、新しい表を作る文だけ（前の版のコードに戻しても、そのまま読み書きできる形）', () => {
     expect(onlyNewTables(USER_SCHEMA)).toBe(true);
@@ -310,11 +377,11 @@ describe('表の形の版（migrate）', () => {
       expect(tablesOf(sql)).toStrictEqual([]);
       const probe: Probe = { cursors: [] };
       migrate(watched(state.storage, probe));
-      // 出す文は、10 個（版の表を作る・版を読む・表を作る 7 つ・版を書く）。書く行の数は、手元の実行環境が数えたもの。
-      expect(probe.cursors).toHaveLength(10);
+      // 出す文は、11 個（版の表を作る・版を読む・表を作る 8 つ・版を書く）。書く行の数は、手元の実行環境が数えたもの。
+      expect(probe.cursors).toHaveLength(11);
       expect(rowsOf(probe)).toStrictEqual({ read: FIRST_WAKE.read, written: FIRST_WAKE.written });
-      expect(tablesOf(sql)).toStrictEqual(['copy_erased', 'copy_erasure', 'copy_mark', 'schema_version', 'sync_devices', 'sync_groups', 'sync_hold', 'sync_ledger']);
-      expect(versionOf(sql)).toStrictEqual([{ version: 5 }]);
+      expect(tablesOf(sql)).toStrictEqual(['copy_erased', 'copy_erasure', 'copy_mark', 'schema_version', 'sync_device_traits', 'sync_devices', 'sync_groups', 'sync_hold', 'sync_ledger']);
+      expect(versionOf(sql)).toStrictEqual([{ version: 6 }]);
       // 2回めからは、版の表が、あるかを見て、版を読むだけ。
       migrate(watched(state.storage, probe));
       expect(probe.cursors).toHaveLength(2);
@@ -333,8 +400,8 @@ describe('表の形の版（migrate）', () => {
       await wake(stub);
       await runInDurableObject(stub, (_instance, state) => {
         const sql = state.storage.sql;
-        expect(tablesOf(sql)).toStrictEqual(['copy_erased', 'copy_erasure', 'copy_mark', 'schema_version', 'sync_devices', 'sync_groups', 'sync_hold', 'sync_ledger']);
-        expect(versionOf(sql)).toStrictEqual([{ version: 5 }]);
+        expect(tablesOf(sql)).toStrictEqual(['copy_erased', 'copy_erasure', 'copy_mark', 'schema_version', 'sync_device_traits', 'sync_devices', 'sync_groups', 'sync_hold', 'sync_ledger']);
+        expect(versionOf(sql)).toStrictEqual([{ version: 6 }]);
         expect(sql.exec('SELECT id FROM sync_ledger').toArray()).toStrictEqual([]);
         expect(rowsIn(sql)).toStrictEqual([]);
       });
@@ -343,8 +410,8 @@ describe('表の形の版（migrate）', () => {
 
   test('新しい入れ物は、動き始めたときに、いまの版（5）まで進んでいる。表は、8つ', async () => {
     await runInDurableObject(fresh(), (_instance, state) => {
-      expect(versionOf(state.storage.sql)).toStrictEqual([{ version: 5 }]);
-      expect(tablesOf(state.storage.sql)).toStrictEqual(['copy_erased', 'copy_erasure', 'copy_mark', 'schema_version', 'sync_devices', 'sync_groups', 'sync_hold', 'sync_ledger']);
+      expect(versionOf(state.storage.sql)).toStrictEqual([{ version: 6 }]);
+      expect(tablesOf(state.storage.sql)).toStrictEqual(['copy_erased', 'copy_erasure', 'copy_mark', 'schema_version', 'sync_device_traits', 'sync_devices', 'sync_groups', 'sync_hold', 'sync_ledger']);
     });
   });
 
@@ -372,7 +439,7 @@ describe('表の形の版（migrate）', () => {
     });
   });
 
-  test('1つめの版の入れ物（同期の表だけ）は、いまの版（5）まで進む。同期の中身は、変わらない。つないだ端末は、空。写しを消す予約も、同期を止める印も、無い', async () => {
+  test('1つめの版の入れ物（同期の表だけ）は、いまの版（6）まで進む。同期の中身は、変わらない。つないだ端末は、空。写しを消す予約も、同期を止める印も、無い', async () => {
     const stub = fresh();
     expect(await stub.linkDevice('device-1', RUNNING)).toBe('linked');
     expect((await stub.sync(bytesOf(requestOf(newDeviceMeta('device-1'))), RUNNING)).ok).toBe(true);
@@ -380,6 +447,7 @@ describe('表の形の版（migrate）', () => {
       const sql = state.storage.sql;
       // 1つめの版の形に、戻す（あとの版で足した表が、まだ無い）。
       sql.exec('DROP TABLE sync_devices');
+      sql.exec('DROP TABLE sync_device_traits');
       sql.exec('DROP TABLE copy_erasure');
       sql.exec('DROP TABLE sync_hold');
       sql.exec('DROP TABLE copy_mark');
@@ -388,8 +456,8 @@ describe('表の形の版（migrate）', () => {
       const ledger = sql.exec('SELECT id, body FROM sync_ledger').toArray();
       expect(ledger).toHaveLength(1);
       migrate(state.storage);
-      expect(versionOf(sql)).toStrictEqual([{ version: 5 }]);
-      expect(tablesOf(sql)).toStrictEqual(['copy_erased', 'copy_erasure', 'copy_mark', 'schema_version', 'sync_devices', 'sync_groups', 'sync_hold', 'sync_ledger']);
+      expect(versionOf(sql)).toStrictEqual([{ version: 6 }]);
+      expect(tablesOf(sql)).toStrictEqual(['copy_erased', 'copy_erasure', 'copy_mark', 'schema_version', 'sync_device_traits', 'sync_devices', 'sync_groups', 'sync_hold', 'sync_ledger']);
       expect(sql.exec('SELECT id, body FROM sync_ledger').toArray()).toStrictEqual(ledger);
       expect(rowsIn(sql)).toStrictEqual([]);
       expect(sql.exec('SELECT id FROM copy_erasure').toArray()).toStrictEqual([]);
@@ -400,10 +468,11 @@ describe('表の形の版（migrate）', () => {
   });
 
   test.each([
-    ['2つめの版の入れ物（同期の表と、つないだ端末）', 2, ['copy_erasure', 'sync_hold', 'copy_mark', 'copy_erased'], 9],
-    ['3つめの版の入れ物（同期の表と、つないだ端末と、写しを消す予約）', 3, ['sync_hold', 'copy_mark', 'copy_erased'], 7],
-    ['4つめの版の入れ物（同期を止める印まで）', 4, ['copy_mark', 'copy_erased'], 5],
-  ] as const)('%sは、いまの版（5）に進む。同期の中身も、つないだ端末も、変わらない（端末は、続きから、同期できる）', async (_name, version, missing, written) => {
+    ['2つめの版の入れ物（同期の表と、つないだ端末）', 2, ['copy_erasure', 'sync_hold', 'copy_mark', 'copy_erased', 'sync_device_traits'], 11],
+    ['3つめの版の入れ物（同期の表と、つないだ端末と、写しを消す予約）', 3, ['sync_hold', 'copy_mark', 'copy_erased', 'sync_device_traits'], 9],
+    ['4つめの版の入れ物（同期を止める印まで）', 4, ['copy_mark', 'copy_erased', 'sync_device_traits'], 7],
+    ['5つめの版の入れ物（前の時点に戻した印まで）', 5, ['sync_device_traits'], 3],
+  ] as const)('%sは、いまの版（6）に進む。同期の中身も、つないだ端末も、変わらない（端末は、続きから、同期できる）', async (_name, version, missing, written) => {
     const stub = fresh();
     expect(await stub.linkDevice('device-1', RUNNING)).toBe('linked');
     expect((await stub.sync(bytesOf(requestOf(newDeviceMeta('device-1'))), RUNNING)).ok).toBe(true);
@@ -418,10 +487,10 @@ describe('表の形の版（migrate）', () => {
       // 進めるのに、書く行は、手元の実行環境が数えた数：足す表1つに 2・版を書くのに 1。
       const probe: Probe = { cursors: [] };
       migrate(watched(state.storage, probe));
-      expect(versionOf(sql)).toStrictEqual([{ version: 5 }]);
-      expect(tablesOf(sql)).toStrictEqual(['copy_erased', 'copy_erasure', 'copy_mark', 'schema_version', 'sync_devices', 'sync_groups', 'sync_hold', 'sync_ledger']);
+      expect(versionOf(sql)).toStrictEqual([{ version: 6 }]);
+      expect(tablesOf(sql)).toStrictEqual(['copy_erased', 'copy_erasure', 'copy_mark', 'schema_version', 'sync_device_traits', 'sync_devices', 'sync_groups', 'sync_hold', 'sync_ledger']);
       expect({ ledger: sql.exec('SELECT id, body FROM sync_ledger').toArray(), groups: sql.exec('SELECT n, toc, body FROM sync_groups').toArray(), devices: rowsIn(sql) }).toStrictEqual(before);
-      for (const table of missing) expect(sql.exec(`SELECT id FROM ${table}`).toArray(), table).toStrictEqual([]);
+      for (const table of missing) expect(sql.exec(`SELECT * FROM ${table}`).toArray(), table).toStrictEqual([]);
       expect(rowsOf(probe).written).toBe(written);
     });
     // 進んだあとも、つないだ端末の要求は、通る。予約も、止める印も、無い。
@@ -434,15 +503,15 @@ describe('表の形の版（migrate）', () => {
       const sql = state.storage.sql;
       const broken = [...USER_SCHEMA, ['CREATE TABLE extra_one (id INTEGER PRIMARY KEY) STRICT', 'CREATE TABLE extra_one (id INTEGER PRIMARY KEY) STRICT']];
       expect(() => migrate(state.storage, broken)).toThrow();
-      expect(versionOf(sql)).toStrictEqual([{ version: 5 }]);
+      expect(versionOf(sql)).toStrictEqual([{ version: 6 }]);
       expect(tablesOf(sql)).not.toContain('extra_one');
       const fixed = [...USER_SCHEMA, ['CREATE TABLE extra_one (id INTEGER PRIMARY KEY) STRICT'], ['CREATE TABLE extra_two (id INTEGER PRIMARY KEY) STRICT']];
       migrate(state.storage, fixed);
-      expect(versionOf(sql)).toStrictEqual([{ version: 7 }]);
-      expect(tablesOf(sql)).toStrictEqual(['copy_erased', 'copy_erasure', 'copy_mark', 'extra_one', 'extra_two', 'schema_version', 'sync_devices', 'sync_groups', 'sync_hold', 'sync_ledger']);
+      expect(versionOf(sql)).toStrictEqual([{ version: 8 }]);
+      expect(tablesOf(sql)).toStrictEqual(['copy_erased', 'copy_erasure', 'copy_mark', 'extra_one', 'extra_two', 'schema_version', 'sync_device_traits', 'sync_devices', 'sync_groups', 'sync_hold', 'sync_ledger']);
       // 入れ物の版のほうが、新しいとき（前の版のコードが、動いた）：何もしない（投げない・版を、戻さない）。
       migrate(state.storage);
-      expect(versionOf(sql)).toStrictEqual([{ version: 7 }]);
+      expect(versionOf(sql)).toStrictEqual([{ version: 8 }]);
     });
   });
 
@@ -456,14 +525,14 @@ describe('表の形の版（migrate）', () => {
       // 次の版のコードが、動いたことにする（表を2つ足して、中身も入れる）。
       migrate(state.storage, newer);
       sql.exec('INSERT INTO extra_one (id) VALUES (7)');
-      expect(versionOf(sql)).toStrictEqual([{ version: 7 }]);
-      // 前の版のコード（ここの `USER_SCHEMA` は、5つめの版まで）が、動き始める：投げない・書かない・版を、戻さない。
+      expect(versionOf(sql)).toStrictEqual([{ version: 8 }]);
+      // 前の版のコード（ここの `USER_SCHEMA` は、6つめの版まで）が、動き始める：投げない・書かない・版を、戻さない。
       const probe: Probe = { cursors: [] };
       migrate(watched(state.storage, probe));
       expect(rowsOf(probe).written).toBe(0);
-      expect(versionOf(sql)).toStrictEqual([{ version: 7 }]);
+      expect(versionOf(sql)).toStrictEqual([{ version: 8 }]);
     });
-    // 前の版のコードの読み書き（入れ物の口は、5つめの版までしか知らない、今のコード）は、前と同じに通る。
+    // 前の版のコードの読み書き（入れ物の口は、6つめの版までしか知らない、今のコード）は、前と同じに通る。
     expect((await stub.listDevices(RUNNING)).devices.map((row) => row.device)).toStrictEqual(['device-1']);
     expect(await stub.linkDevice('device-2', RUNNING)).toBe('linked');
     const push = outgoing(SYNC_KINDS, edit(SYNC_KINDS, newMemoryDevice('device-1'), 'firstTimes', FIRST_TIMES_ID, { marks: ['tour.done'] })).request;
@@ -480,8 +549,8 @@ describe('表の形の版（migrate）', () => {
       const probe: Probe = { cursors: [] };
       migrate(watched(state.storage, probe), newer);
       expect(rowsOf(probe).written).toBe(0);
-      expect(versionOf(sql)).toStrictEqual([{ version: 7 }]);
-      expect(tablesOf(sql)).toStrictEqual(['copy_erased', 'copy_erasure', 'copy_mark', 'extra_one', 'extra_two', 'schema_version', 'sync_devices', 'sync_groups', 'sync_hold', 'sync_ledger']);
+      expect(versionOf(sql)).toStrictEqual([{ version: 8 }]);
+      expect(tablesOf(sql)).toStrictEqual(['copy_erased', 'copy_erasure', 'copy_mark', 'extra_one', 'extra_two', 'schema_version', 'sync_device_traits', 'sync_devices', 'sync_groups', 'sync_hold', 'sync_ledger']);
     });
   });
 

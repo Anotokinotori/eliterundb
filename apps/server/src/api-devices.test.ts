@@ -1,4 +1,4 @@
-import { ACCOUNT_HEADER, API_FEATURES, readReply, REFUSALS } from '@eliterundb/api-contract';
+import { ACCOUNT_HEADER, API_FEATURES, type DeviceTraits, readReply, REFUSALS } from '@eliterundb/api-contract';
 import { edit, FIRST_TIMES_ID, incoming, type MemoryDevice, newDeviceMeta, newMemoryDevice, outgoing, requestOf, SYNC_KINDS, type SyncRequest, type SyncResponse, syncResponseSchema } from '@eliterundb/sync';
 import { createExecutionContext, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { env as workerEnv } from 'cloudflare:workers';
@@ -65,9 +65,9 @@ function watching(rest: Bindings = {}) {
           note('sync', seen);
           return stub.sync(body, seen);
         },
-        linkDevice: (device, seen) => {
+        linkDevice: (device, seen, traits) => {
           note(`link ${device}`, seen);
-          return stub.linkDevice(device, seen);
+          return stub.linkDevice(device, seen, traits);
         },
         unlinkDevice: (device, seen) => {
           note(`unlink ${device}`, seen);
@@ -240,6 +240,35 @@ describe('つなぐ・一覧・外す', () => {
     expect(called).toStrictEqual(['link device-1', 'list', 'link device-1', 'list', 'link device-2', 'list', 'unlink device-1', 'unlink device-1', 'unlink never', 'list']);
     expect(points.map((p) => p.blobs.join(' '))).toStrictEqual(called.map(() => 'ok 200'));
     expect(new Set(points.map((p) => p.indexes.join()))).toStrictEqual(new Set(['sync']));
+  });
+
+  test('つなぐときに言った手がかりが、一覧に付く。知らない言葉・自由な文字は残らず、つなぐことも断られない。言わなければ、付かない', async () => {
+    const { env } = watching();
+    const said = [
+      ['device-1', { kind: 'phone', system: 'android', browser: 'chrome' }],
+      ['device-2', { kind: 'tablet', system: 'ipados', browser: 'わたしのブラウザ', name: '居間の端末' }],
+      ['device-3', 'phone'],
+      ['device-4', null],
+      ['device-5', undefined],
+    ] as const;
+    for (const [device, traits] of said) expect(await okOf(await post(env, tokens.one, LINK, { device, traits })), device).toStrictEqual({ linked: true, erasing: false });
+    const { devices } = await okOf<DeviceListing>(await get(env, tokens.one, LIST));
+    expect(Object.fromEntries(devices.map(({ device, traits }) => [device, traits]))).toStrictEqual({
+      'device-1': { kind: 'phone', system: 'android', browser: 'chrome' },
+      'device-2': { kind: 'tablet', system: 'ipados', browser: null },
+      'device-3': undefined,
+      'device-4': undefined,
+      'device-5': undefined,
+    });
+    // 入れ物の表にも、決めた言葉だけが入る。
+    const kept = await runInDurableObject(workerEnv.USER.get(workerEnv.USER.idFromName(ids.one)), (_instance, state) => state.storage.sql.exec(`SELECT * FROM sync_device_traits ORDER BY name`).toArray());
+    expect(kept).toStrictEqual([
+      { name: 'device-1', kind: 'phone', system: 'android', browser: 'chrome' },
+      { name: 'device-2', kind: 'tablet', system: 'ipados', browser: null },
+    ]);
+    // 外す道は、手がかりを受けない（欄は、読まない）。
+    expect(await okOf(await post(env, tokens.one, UNLINK, { device: 'device-1', traits: { kind: 'pc' } }))).toStrictEqual({ unlinked: true });
+    expect(JSON.stringify(await okOf(await get(env, tokens.one, LIST)))).not.toMatch(/わたしの|居間|android/);
   });
 
   test('一覧は、人ごと。同じ名前の端末を、ほかの人が送ってきても、その人の一覧に無ければ、同期は unlinked', async () => {
@@ -851,12 +880,12 @@ test('画面の窓口に見える型：一覧・つなぐ・外す・写しを�
   const client = hc<Api>(HERE);
   const devices = client.api.sync.devices;
   expectTypeOf<InferResponseType<typeof devices.$get>>().toEqualTypeOf<{
-    readonly devices: readonly { readonly device: string; readonly linkedAt: number }[];
+    readonly devices: readonly { readonly device: string; readonly linkedAt: number; readonly traits?: DeviceTraits }[];
     readonly limit: number;
     readonly erasing: { readonly requestedAt: number; readonly dueAt: number } | null;
     readonly heldSince: number | null;
   }>();
-  expectTypeOf<InferRequestType<typeof devices.link.$post>>().toEqualTypeOf<{ json: { device: string } }>();
+  expectTypeOf<InferRequestType<typeof devices.link.$post>>().toEqualTypeOf<{ json: { device: string; traits?: DeviceTraits | undefined } }>();
   expectTypeOf<InferResponseType<typeof devices.link.$post>>().toEqualTypeOf<{ linked: boolean; erasing: boolean }>();
   expectTypeOf<InferRequestType<typeof devices.unlink.$post>>().toEqualTypeOf<{ json: { device: string } }>();
   expectTypeOf<InferResponseType<typeof devices.unlink.$post>>().toEqualTypeOf<{ unlinked: boolean }>();

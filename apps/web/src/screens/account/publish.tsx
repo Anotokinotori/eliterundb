@@ -6,8 +6,7 @@ import { cx } from '../../ui/cx.ts';
 import { notify } from '../../ui/notice-list.ts';
 import { Checkbox } from '../../ui/toggle.tsx';
 import styles from './account.module.css';
-
-const NAMES: Readonly<Record<PublishItem, string>> = { splits: '区間タイム', route: 'ルート', tsurumi: '鶴観の配置', artifacts: '聖遺物' };
+import { PUBLISH_NAMES } from './publish-names.ts';
 
 /** 申請で、最初から公開するもの（REC-DEC-0004。DK-0178）。押したら、すぐ端末に残す。前に出した申請と記録は、変わらない。 */
 export function Publish() {
@@ -32,7 +31,7 @@ export function Publish() {
   return (
     <div className={cx(styles.checks, kept === undefined && 'invisible')}>
       {PUBLISH_ITEMS.map((item) => (
-        <Checkbox key={item} label={NAMES[item]} checked={mine.chosen[item] ?? kept?.[item] ?? true} onChange={(on) => void choose(item, on)} />
+        <Checkbox key={item} label={PUBLISH_NAMES[item]} checked={mine.chosen[item] ?? kept?.[item] ?? true} onChange={(on) => void choose(item, on)} />
       ))}
     </div>
   );

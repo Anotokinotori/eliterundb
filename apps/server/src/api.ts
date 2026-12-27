@@ -7,7 +7,7 @@
 // - 道は、どれも、最初に `entry` を通す（機能の名前・通す相手・止める切り替え・送り元の確かめ・ログインと入室の確かめ・
 //   続けて送られる要求の上限・数える）。
 //   本文のある道は、次に `body`（本文を、そのまま、利用者ごとの入れ物へ渡す道は、`rawBody`）。断りは、決まった形で返す（DK-0064）。
-import { ENTRANCE, loginReturn, type Notice, NOTICE_KINDS, NOTICE_LENGTH, REFUSALS, STOP_NAMES } from '@eliterundb/api-contract';
+import { type DeviceTraits, deviceTraitsOf, ENTRANCE, loginReturn, type Notice, NOTICE_KINDS, NOTICE_LENGTH, REFUSALS, STOP_NAMES } from '@eliterundb/api-contract';
 import { catalogKindSchema, COST_CLASSES, enemyClassSchema, labelSchema, type PartsListPage, type RecordListPage } from '@eliterundb/domain';
 import { deviceNameSchema, type SyncRequest, type SyncResponse } from '@eliterundb/sync';
 import { Hono, type TypedResponse } from 'hono';
@@ -154,10 +154,12 @@ const KINDS_BODY_BYTES = 32_768;
  */
 export const SYNC_BODY_BYTES = 2_000_000;
 
-/** 端末をつなぐ・外す道の、本文の上限（バイト）。入るのは、端末の保存の名前が1つだけ。 */
+/** 端末をつなぐ・外す道の、本文の上限（バイト）。入るのは、端末の保存の名前が1つと、つなぐときの手がかりだけ。 */
 const DEVICE_BODY_BYTES = 1024;
 /** 端末の保存の名前を、1つ（形は、同期の要求の `device` と同じ）。 */
 const DEVICE_BODY = z.object({ device: deviceNameSchema });
+/** つなぐ道は、端末の手がかりも受ける（無くてもよい。DK-0180）。どんな値が来ても、断らない：読めない欄だけが、分からない。 */
+const CONNECT_BODY = DEVICE_BODY.extend({ traits: z.custom<DeviceTraits>(() => true).transform(deviceTraitsOf).optional() });
 /** アカウントの番号と、その人の、端末の保存の名前を、1つずつ（管理者が、相手の端末を外す道。DK-0080）。 */
 const ACCOUNT_DEVICE_BODY = z.object({ accountId: z.string().min(1).max(64), device: deviceNameSchema });
 
@@ -595,7 +597,7 @@ export const api = new Hono<{ Bindings: Bindings }>()
     return jsonText<SyncResponse>(answer.text);
   })
   // つないだ端末（DK-0077）。同期の受け口と同じ相手（`member`）・同じ機能（`sync`）。だれの一覧かは、入口が通したアカウントからだけ決まる。
-  // 一覧：その人の、つないだ端末（端末の保存の名前と、つないだ時刻。つないだ順）と、つないでおける数と、写しを消す予約
+  // 一覧：その人の、つないだ端末（端末の保存の名前と、つないだ時刻と、分かっていれば手がかり〔`traits`〕。つないだ順）と、つないでおける数と、写しを消す予約
   // （`erasing`。無ければ、null。DK-0079）と、管理者が、その人の同期を止めた時刻（`heldSince`。止めていなければ、null。DK-0081）。
   // 読むだけの方法の道だが、その人の入れ物を、初めて起こしたときと、当てていない表の形の版があるときは、入れ物が、
   // 表を作って書く（entry.ts の例外。user/schema.ts）。写しを消す予約があるあいだも、入れ物が書く（目覚ましを掛け直す。
@@ -605,8 +607,9 @@ export const api = new Hono<{ Bindings: Bindings }>()
   // つなぐ：本文の名前の端末を、一覧に足す。足すのは、この道だけ（ログインしただけ・同期の要求を送っただけでは、足されない）。
   // POST なので、入口が、自分の画面から送られた要求だけを通す。`linked` は、一覧にあるか（もう、あったときも、true）。
   // 一覧が、いっぱいで、足せなければ、false。写しを消す予約があって、足さなかったときは、`linked` が false で、`erasing` が true（DK-0079）。
-  .post('/sync/devices/link', entry({ feature: 'sync', who: 'member' }), body(DEVICE_BODY, DEVICE_BODY_BYTES), async (c) => {
-    const outcome = await userStore(c.env, c.var.account, c.var.stops).linkDevice(c.req.valid('json').device);
+  .post('/sync/devices/link', entry({ feature: 'sync', who: 'member' }), body(CONNECT_BODY, DEVICE_BODY_BYTES), async (c) => {
+    const { device, traits } = c.req.valid('json');
+    const outcome = await userStore(c.env, c.var.account, c.var.stops).linkDevice(device, traits ?? null);
     return c.json({ linked: outcome === 'linked', erasing: outcome === 'erasing' });
   })
   // 外す：本文の名前の端末を、一覧から外す（どの端末からでも、同じ人の、どの端末でも、外せる）。サーバーの写しには、触らない。

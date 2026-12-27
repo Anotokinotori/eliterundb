@@ -1,6 +1,7 @@
 import { TEST_KINDS, type Note } from '@eliterundb/sync/testing';
 import { forceCloseDatabase, IDBFactory, IDBKeyRange } from 'fake-indexeddb';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { REPLY_WAIT } from '../api/ask.ts';
 import { createApiClient } from '../api/client.ts';
 import { LocalDb, type Displaced } from '../store/db.ts';
 import { DeviceStore } from '../store/sync-store.ts';
@@ -1621,7 +1622,7 @@ describe('サーバーの写しを消す（eraseCopy・keepCopy）', () => {
       expect(await tab.sync.eraseCopy(ONE.id)).toEqual({ type: 'erasing', requestedAt: at, dueAt: at + WEEK });
       expect(await tab.sync.devices(ONE.id)).toEqual({
         type: 'listed',
-        devices: [{ device: 'phone-0', linkedAt: START, here: true }],
+        devices: [{ device: 'phone-0', linkedAt: START, here: true, traits: null }],
         limit: 3,
         erasing: { requestedAt: at, dueAt: at + WEEK },
         heldSince: null,
@@ -1963,7 +1964,81 @@ describe('タブのあいだ', () => {
     }));
 });
 
+describe('答えが来ないとき（待つのは、REPLY_WAIT まで）', () => {
+  const PHONE = { kind: 'phone', system: 'ios', browser: 'safari' } as const;
+  /** サーバーには届いて、答えだけが来ない（`reached` は、届いたときにすること）。 */
+  const silent = (rig: Rig, route: Route, reached: () => void = () => {}): void => {
+    rig.cloud.answer(route, () => {
+      reached();
+      return new Promise<Response>(() => {});
+    });
+  };
+  /** 待つ限りの、1ミリ秒前までは待ち、過ぎたら `offline`。 */
+  const givesUp = async (rig: Rig, work: Promise<unknown>): Promise<void> => {
+    let done: unknown = 'まだ';
+    void work.then((result) => (done = result));
+    await rig.settle();
+    vi.advanceTimersByTime(REPLY_WAIT - 1);
+    await rig.settle();
+    expect(done).toBe('まだ');
+    vi.advanceTimersByTime(1);
+    await rig.settle();
+    expect(done).toEqual({ type: 'offline' });
+  };
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }));
+  afterEach(() => void vi.useRealTimers());
+
+  it.each<[string, Route, (tab: Tab) => Promise<unknown>]>([
+    ['一覧', LIST, (tab) => tab.sync.devices(ONE.id)],
+    ['ほかの端末を外す', UNLINK, (tab) => tab.sync.remove(ONE.id, 'tablet-9')],
+    ['写しを消す予約を取り消す', KEEP, (tab) => tab.sync.keepCopy(ONE.id)],
+    ['退会の予約を取り消す', CANCEL, (tab) => tab.sync.cancelWithdrawal(ONE.id)],
+  ])('%s：届かなかったとして、終わる。つないだままで、次の操作は通る', (_what, route, act) =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      silent(rig, route);
+      await givesUp(rig, act(tab));
+      expect(tab.status().link).toBe('on');
+      expect(await tab.sync.disconnect()).toEqual({ type: 'unlinked' });
+    }));
+
+  it('つなぐ：届いていて、答えだけが無ければ、まだつながず、押し直せば、つながる（一覧の行は、増えない）', () =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      await tab.sync.open();
+      silent(rig, LINK, () => rig.cloud.person('account-1').devices.set('phone-0', 7));
+      await givesUp(rig, tab.sync.connect(ONE.id, PHONE));
+      expect(tab.status().link).toBe('none');
+      expect(await tab.sync.connect(ONE.id, PHONE)).toEqual({ type: 'linked' });
+      await rig.advance();
+      expect([tab.status().link, rig.cloud.linked('account-1')]).toEqual(['on', ['phone-0']]);
+    }));
+
+  it('外す：届いていて、答えだけが無ければ、回し直して、次の要求で、外れていると分かる', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      silent(rig, UNLINK, () => rig.cloud.person('account-1').devices.delete('phone-0'));
+      await givesUp(rig, tab.sync.disconnect());
+      await rig.advance();
+      expect(tab.status()).toMatchObject({ link: 'cut', sync: STOPPED });
+    }));
+});
+
 describe('つないだ端末の一覧（devices・remove）', () => {
+  it('つなぐときに言った手がかりを、一覧で受け取る。知らない言葉・言わなかった端末は、分からない', () =>
+    scene(async (rig) => {
+      const tab = rig.tab(rig.storage());
+      expect(await tab.sync.connect(ONE.id, { kind: 'pc', system: null, browser: 'edge' })).toEqual({ type: 'linked' });
+      expect(rig.cloud.calls[0]).toMatchObject({ route: LINK, body: { device: 'phone-0', traits: { kind: 'pc', system: null, browser: 'edge' } } });
+      rig.cloud.person('account-1').traits.set('old', { kind: 'watch', system: 'BeOS' });
+      for (const name of ['old', 'silent']) rig.cloud.person('account-1').devices.set(name, 5);
+      expect(await tab.sync.devices(ONE.id)).toMatchObject({ devices: [{ traits: null }, { traits: null }, { here: true, traits: { kind: 'pc', system: null, browser: 'edge' } }] });
+      rig.cloud.person('account-1').devices.clear();
+      const plain = rig.tab(rig.storage('desk'));
+      await plain.sync.connect(ONE.id);
+      expect(rig.cloud.calls.findLast((call) => call.route === LINK)?.body).toEqual({ device: 'desk-0' });
+    }));
+
   it('一覧を、つないだ順に返す。この端末の行に、here が付く', () =>
     scene(async (rig) => {
       rig.cloud.person('account-1').devices.set('tablet-9', 5);
@@ -1971,8 +2046,8 @@ describe('つないだ端末の一覧（devices・remove）', () => {
       expect(await tab.sync.devices(ONE.id)).toEqual({
         type: 'listed',
         devices: [
-          { device: 'tablet-9', linkedAt: 5, here: false },
-          { device: 'phone-0', linkedAt: START, here: true },
+          { device: 'tablet-9', linkedAt: 5, here: false, traits: null },
+          { device: 'phone-0', linkedAt: START, here: true, traits: null },
         ],
         limit: 3,
         erasing: null,
@@ -1984,7 +2059,7 @@ describe('つないだ端末の一覧（devices・remove）', () => {
     scene(async (rig) => {
       rig.cloud.person('account-1').devices.set('tablet-9', 5);
       const tab = rig.tab(rig.storage());
-      expect(await tab.sync.devices(ONE.id)).toEqual({ type: 'listed', devices: [{ device: 'tablet-9', linkedAt: 5, here: false }], limit: 3, erasing: null, heldSince: null });
+      expect(await tab.sync.devices(ONE.id)).toEqual({ type: 'listed', devices: [{ device: 'tablet-9', linkedAt: 5, here: false, traits: null }], limit: 3, erasing: null, heldSince: null });
       expect(rig.cloud.routes()).toEqual([LIST]);
       expect(await tab.db.ledger.count()).toBe(0);
       expect(tab.status().link).toBe('none');

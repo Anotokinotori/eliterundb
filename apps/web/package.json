@@ -25,6 +25,7 @@
     "@tanstack/react-router": "1.171.0",
     "dexie": "4.4.7",
     "hono": "4.13.23",
+    "lean-qr": "2.7.4",
     "lucide-react": "1.88.0",
     "mediabunny": "1.66.5",
     "react": "19.3.1",

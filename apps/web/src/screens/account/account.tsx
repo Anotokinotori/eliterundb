@@ -1,7 +1,9 @@
 // アカウントの画面（UI-DEC-0111・0106・0112・0113。DK-0179）。主役は、公開の記録に、自分の名前がどう載っているか（name-hero.tsx）。
 // ほかは、左に節の名前・右に項目を、整列と余白だけで並べる。節を増やす作業は、Part を1つ足す。
-import { type ReactNode, useId, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useId, useRef, useState } from 'react';
 import { useEntrance, useSession, useSignIn } from '../../app/context.tsx';
+import { useDevice } from '../../app/device.tsx';
+import { useLive } from '../../app/live.ts';
 import type { Session } from '../../app/status.ts';
 import { Waiting } from '../../frame/says.tsx';
 import { useSignOut } from '../../frame/sign-out.ts';
@@ -14,6 +16,8 @@ import styles from './account.module.css';
 import { Again } from './again.tsx';
 import { NameHero } from './name-hero.tsx';
 import { Publish } from './publish.tsx';
+import { Restore, useLeftovers } from './restore.tsx';
+import { SyncPart } from './sync-part.tsx';
 
 export function Account() {
   const { session } = useSession();
@@ -26,6 +30,7 @@ export function Account() {
     <div className={styles.page}>
       <h1 className="sr-only">アカウント</h1>
       {now.state === 'in' ? <Mine key={now.id} session={now} /> : now.state === 'out' ? <SignIn /> : now.state === 'unknown' ? <Far /> : <Waiting />}
+      {now.state === 'out' || now.state === 'unknown' ? <Restores /> : null}
     </div>
   );
 }
@@ -43,6 +48,10 @@ function Mine({ session }: { session: Extract<Session, { state: 'in' }> }) {
           Discord <span>ログインに使っています</span>
         </p>
       </Part>
+      <Part title="同期">
+        <SyncPart session={session} />
+      </Part>
+      <Restores always />
       <Part title="申請で最初から公開するもの">
         <Publish />
       </Part>
@@ -53,6 +62,18 @@ function Mine({ session }: { session: Extract<Session, { state: 'in' }> }) {
       </div>
     </div>
   );
+}
+
+/** 戻すの節（AUTH-DEC-0007）。always でなければ、戻せる物があるときだけ出す（1度出したら、全部戻しても、そのまま）。 */
+function Restores({ always = false }: { always?: boolean }) {
+  const left = useLeftovers();
+  const [shown, setShown] = useState(always);
+  if (!shown && left && left.trash.length + left.stash.length > 0) setShown(true);
+  return shown ? (
+    <Part title="戻す">
+      <Restore left={left} />
+    </Part>
+  ) : null;
 }
 
 /** 設定の節。広い所では、左に名前・右に項目。 */
@@ -71,6 +92,11 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
 /** だれでも見られる形のサイトで、ログインしていない。 */
 function SignIn() {
   const { start, leaving } = useSignIn(null);
+  const { records } = useDevice();
+  const linked = useLive(
+    useCallback(async () => (await records.link()) !== null, [records]),
+    false,
+  );
   return (
     <Empty
       className={styles.empty}
@@ -80,7 +106,7 @@ function SignIn() {
         </Button>
       }
     >
-      ログインすると、公開の記録に出る名前を決められます
+      {linked ? 'この端末のデータは、残っています。ログインすると、続きから同期します' : 'ログインすると、公開の記録に出る名前を決められます'}
     </Empty>
   );
 }

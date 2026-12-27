@@ -32,6 +32,7 @@
 //   解いたものは、知らない（ずらさない）。秘密を変えたあと、動いている入れ物に、新しい値が、いつ渡るかは、実行環境が決める。
 // - 同期を止める印（DK-0081）：管理者が置く。印があるあいだ、つないだ端末の、同期の要求を、`sync-held` で断る（同期の台帳も、
 //   まとまりも、読まない・書かない）。ほかの口は、印があっても、同じに動く。期限の来た写しは、印があっても、消す（印は、残る）。
+import type { DeviceTraits } from '@eliterundb/api-contract';
 import { readRequest } from '@eliterundb/sync';
 import { DurableObject } from 'cloudflare:workers';
 import { parseJson } from '../body.ts';
@@ -189,12 +190,13 @@ export class UserStore extends DurableObject<StoreEnv> {
    * 端末を、つないだ端末の一覧に足す（DK-0077）。`device` は、端末の保存の名前（形は、道が、先に確かめる）。
    * 一覧にあれば（もう、あったときも）、`linked`。一覧が、いっぱいで、足せなければ、`full`。同期の中身には、触らない。
    * 写しを消す予約があれば、一覧を見ずに、`erasing`（足さない。もう一覧にある端末でも。DK-0079）。`seen` は、`sync` と同じ。
+   * `traits` は、端末が言った手がかり（DK-0180）。終わりに置き、無くてもよくする：載せ替えの途中は、前の版の受け口が、これを渡さずに呼ぶ。
    */
-  linkDevice(device: string, seen: HaltSeen): LinkOutcome {
+  linkDevice(device: string, seen: HaltSeen, traits: DeviceTraits | null = null): LinkOutcome {
     return this.#guarded(() => {
       const now = Date.now();
       if (this.#erasing(now, seen) !== null) return 'erasing';
-      return this.#devices.link(device, now) ? 'linked' : 'full';
+      return this.#devices.link(device, now, traits) ? 'linked' : 'full';
     });
   }
 

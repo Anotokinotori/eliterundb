@@ -37,8 +37,8 @@ import {
   type SyncValues,
 } from '@eliterundb/sync';
 import { Dexie } from 'dexie';
-import type { LocalDb, NoticeRow, StashRow, TrashRow } from './db.ts';
-import type { DeviceStore, LocalWrite, Restored } from './sync-store.ts';
+import type { ItemRow, LocalDb, NoticeRow, StashRow, TrashRow } from './db.ts';
+import type { DeviceStore, Link, LocalWrite, Restored } from './sync-store.ts';
 
 // 初めて済ませたことの印の、種類の名前（丸ごと書く口・消す口が、断る種類）。
 const FIRST_TIMES: string = 'firstTimes' satisfies SyncKindName;
@@ -60,7 +60,7 @@ function marking(...marks: readonly OnceMark[]): LocalWrite {
 }
 
 /** 入れ物のうち、ここが使う口。 */
-type Store = Pick<DeviceStore, 'write' | 'erase' | 'restoreTrash' | 'restoreStash' | 'discard'>;
+type Store = Pick<DeviceStore, 'write' | 'erase' | 'restoreTrash' | 'restoreStash' | 'discard' | 'link' | 'unsent' | 'state'>;
 
 /** 丸ごと書ける種類（初めて済ませたことの印は、`markOnce` で足す）。 */
 export type PutKindName = Exclude<SyncKindName, 'firstTimes'>;
@@ -85,6 +85,14 @@ export type StashEntry = {
     );
 }[SyncKindName];
 
+/** 行に添える、その1件の、いまの値（無い・消してあるなら null）。 */
+type Beside = { readonly now: JsonObject | null };
+/** 戻せる物の全部（どちらも、新しい順）。 */
+export interface Leftovers {
+  readonly trash: readonly (TrashEntry & Beside)[];
+  readonly stash: readonly (StashEntry & Beside)[];
+}
+
 /** 知らせの1行。`what`：`conflict` 先に変えられていた・`gone` 消されていた・`kept` 消すのを取りやめた・`rejected` サーバーが断った。 */
 export type NoticeEntry = Omit<NoticeRow, 'kind'> & { readonly kind: SyncKindName };
 
@@ -102,6 +110,29 @@ export interface RecordMark {
 
 /** まだ届いていない1件。`removed` が真なら、消したことが、まだ届いていない。 */
 export type PendingEntry = RecordMark & { readonly kind: SyncKindName; readonly id: string; readonly removed: boolean };
+
+/** 種類ごとの件数。 */
+export type KindCounts = readonly { readonly kind: SyncKindName; readonly count: number }[];
+
+/**
+ * 同期の、端末の側の今。`unsent` まだ届いていない数・`syncedAt` 最後に済んだ時刻。
+ * `lists`：`over` 保存量の上限で入らなかった物・`rejected` サーバーが断った物（多い順）・`heavy` 場所を取っている物（大きい順。`over` があるときだけ）。
+ */
+export interface SyncGlance {
+  readonly unsent: number;
+  readonly syncedAt: number | null;
+  readonly lists: { readonly over: KindCounts; readonly rejected: KindCounts; readonly heavy: KindCounts } | null;
+}
+
+/** 種類ごとに数えて、`weight` の合計が大きい順に並べる（渡さなければ、件数の多い順）。 */
+function tally(rows: readonly ItemRow[], weight: (row: ItemRow) => number = () => 1): KindCounts {
+  const sums = new Map<string, { count: number; weight: number }>();
+  for (const row of rows) {
+    const sum = sums.get(row.kind) ?? { count: 0, weight: 0 };
+    sums.set(row.kind, { count: sum.count + 1, weight: sum.weight + weight(row) });
+  }
+  return [...sums].sort(([, a], [, b]) => b.weight - a.weight).map(([kind, { count }]) => ({ kind: kind as SyncKindName, count }));
+}
 
 // 今の種類の表にある名前か（無くなった種類の行は、一覧に出さない。期間を過ぎれば、消える）。
 function known(row: { readonly kind: string }): boolean {
@@ -239,6 +270,30 @@ export class Records {
     }));
   }
 
+  /**
+   * 同期の節（screens/account/sync-part.tsx）が見せる、端末の側の今。`deep` が偽なら、数だけ（`lists` は null）。
+   * 真なら、届いていない行の中身も読む（入らなかった物があれば、生きている行の全部も）。回っているあいだは、呼ばない。
+   * 1つの取引で読む：同じ時の答えになり、見張り（app/watch.ts）が、どの表の変化にも気づく。
+   */
+  async syncing(deep: boolean): Promise<SyncGlance> {
+    const db = this.#db;
+    return db.transaction('r', [db.items, db.state], async () => {
+      const unsent = await this.#store.unsent();
+      const { syncedAt } = await this.#store.state();
+      if (!deep) return { unsent, syncedAt, lists: null };
+      const rows = unsent > 0 ? (await db.items.where('unsent').equals(1).toArray()).filter(known) : [];
+      const over = tally(rows.filter((row) => row.over));
+      const rejected = tally(rows.filter((row) => row.rejected !== null));
+      const heavy = over.length > 0 ? tally((await db.items.toArray()).filter((row) => row.value !== null && known(row)), (row) => JSON.stringify(row.value).length) : [];
+      return { unsent, syncedAt, lists: { over, rejected, heavy } };
+    });
+  }
+
+  /** 同期を選んだことの覚え（選んでいなければ、null）。つなぎの様子（sync/device-sync.ts）は、覚えを読む前も「選んでいない」と言う。 */
+  async link(): Promise<Link | null> {
+    return this.#store.link();
+  }
+
   /** ごみ箱の中身（新しい順）。値は、入れたときの形のまま（読むときは、確かめ直さない。戻すときに、確かめる）。 */
   async trash(): Promise<TrashEntry[]> {
     const rows = await this.#db.trash.toCollection().reverse().toArray();
@@ -249,6 +304,18 @@ export class Records {
   async stash(): Promise<StashEntry[]> {
     const rows = await this.#db.stash.toCollection().reverse().toArray();
     return rows.filter(known) as unknown as StashEntry[];
+  }
+
+  /** ごみ箱と退避の中身に、いまの値を添える（`now`）。1つの取引で読む訳は、`syncing` と同じ。 */
+  async leftovers(): Promise<Leftovers> {
+    const db = this.#db;
+    return db.transaction('r', [db.trash, db.stash, db.items], async () => {
+      const beside = async <Row extends { readonly kind: string; readonly id: string }>(rows: readonly Row[]) => {
+        const items = await db.items.bulkGet(rows.map(({ kind, id }) => [kind, id]));
+        return rows.map((row, at) => ({ ...row, now: items[at]?.value ?? null }));
+      };
+      return { trash: await beside(await this.trash()), stash: await beside(await this.stash()) };
+    });
   }
 
   /** 本人への知らせ（新しい順）。読んだら、`discard` で消す。 */

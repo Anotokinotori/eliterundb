@@ -1,4 +1,4 @@
-import type { EntranceMode } from '@eliterundb/api-contract';
+import type { DeviceTraits, EntranceMode } from '@eliterundb/api-contract';
 import { newDeviceMeta, requestOf, syncResponseSchema } from '@eliterundb/sync';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { Hono } from 'hono';
@@ -44,6 +44,8 @@ async function enter(token: string, mode: EntranceMode = 'approval'): Promise<In
 
 /** 入室を許可されたアカウントを作り、関所の中に入ったアカウントとして受け取る。 */
 const insiderOf = async (id: string) => enter(await signIn(id));
+
+const PHONE: DeviceTraits = { kind: 'phone', system: 'android', browser: 'chrome' };
 
 /** 入れ物の束の代わり。引かれた名前と、呼ばれた口・渡された値を、書き留める。 */
 function noting() {
@@ -148,7 +150,7 @@ const bytesOf = (value: unknown): Uint8Array => new TextEncoder().encode(JSON.st
  * 入れ物は、つないだ端末の要求だけを受ける（DK-0077）ので、先に、つなぐ（もう、つないであれば、何も変わらない）。
  */
 async function epochOf(stub: Pick<OwnStore, 'linkDevice' | 'sync'>): Promise<string> {
-  expect(await stub.linkDevice('device-1')).toBe('linked');
+  expect(await stub.linkDevice('device-1', null)).toBe('linked');
   const reply = await stub.sync(bytesOf(requestOf(newDeviceMeta('device-1'))));
   if (!reply.ok) throw new Error(`refused: ${reply.code}`);
   const answer = syncResponseSchema.parse(JSON.parse(reply.text));
@@ -198,7 +200,7 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
       const { called, USER } = noting();
       const store = userStore({ USER, CUTS: env.CUTS }, account, stopsBy(halt, names));
       expect(await store.sync(body)).toStrictEqual({ ok: false, code: 'bad-request' });
-      expect(await store.linkDevice('device-1')).toBe('full');
+      expect(await store.linkDevice('device-1', PHONE)).toBe('full');
       expect(await store.unlinkDevice('device-2')).toBe(true);
       expect(await store.listDevices()).toStrictEqual({ devices: [], limit: 7, erasing: null, heldSince: null });
       expect(await store.eraseCopy()).toStrictEqual({ requestedAt: 1, dueAt: 2 });
@@ -206,7 +208,7 @@ describe('利用者ごとの入れ物への道（userStore）', () => {
       const seen: HaltSeen = { halted };
       expect(called, String(halt)).toStrictEqual([
         ['sync', body, seen],
-        ['link', 'device-1', seen],
+        ['link', 'device-1', seen, PHONE],
         ['unlink', 'device-2', seen],
         ['list', seen],
         // 予約を置く前と、取り消す前に、置いてある予約の時刻を、一覧で読む（DK-0083）。
@@ -403,7 +405,7 @@ describe('管理者が、相手の入れ物を引く道（userStoreFor。DK-0080
     expect(called.map((one) => one[0])).toStrictEqual(['list', 'unlink', 'list', 'erase', 'list', 'keep', 'hold', 'release', 'state', 'rewind']);
     // 本物の束でも、その番号の名前で引いた入れ物（本人の道が引くのと、同じ入れ物）。ほかの番号では、別の入れ物。
     const account = await insiderOf('acc-for-1');
-    expect(await userStore(env, account, stopsBy()).linkDevice('device-1')).toBe('linked');
+    expect(await userStore(env, account, stopsBy()).linkDevice('device-1', null)).toBe('linked');
     expect((await userStoreFor(env, by, 'acc-for-1').listDevices()).devices.map((d) => d.device)).toStrictEqual(['device-1']);
     expect((await userStoreFor(env, by, 'acc-for-2').listDevices()).devices).toStrictEqual([]);
   });

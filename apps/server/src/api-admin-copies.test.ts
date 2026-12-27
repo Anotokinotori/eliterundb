@@ -1,4 +1,4 @@
-import { readReply, REFUSALS } from '@eliterundb/api-contract';
+import { type DeviceTraits, readReply, REFUSALS } from '@eliterundb/api-contract';
 import { edit, FIRST_TIMES_ID, incoming, type MemoryDevice, newMemoryDevice, outgoing, SYNC_KINDS, type SyncResponse, syncResponseSchema } from '@eliterundb/sync';
 import { createExecutionContext, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { env as workerEnv } from 'cloudflare:workers';
@@ -76,9 +76,9 @@ function watching(rest: Bindings = {}) {
           note('sync', seen);
           return stub.sync(body, seen);
         },
-        linkDevice: (device, seen) => {
+        linkDevice: (device, seen, traits) => {
           note(`link ${device}`, seen);
-          return stub.linkDevice(device, seen);
+          return stub.linkDevice(device, seen, traits);
         },
         unlinkDevice: (device, seen) => {
           note(`unlink ${device}`, seen);
@@ -902,7 +902,7 @@ test('画面の窓口に見える型：相手の入れ物に届く、管理の�
   type Json<T extends (...args: never[]) => unknown> = InferResponseType<T>;
   const sync = client.api.admin.sync;
   expectTypeOf<Json<typeof sync.devices.$post>>().toEqualTypeOf<{
-    listing: { readonly devices: readonly { readonly device: string; readonly linkedAt: number }[]; readonly limit: number; readonly erasing: { readonly requestedAt: number; readonly dueAt: number } | null; readonly heldSince: number | null } | null;
+    listing: { readonly devices: readonly { readonly device: string; readonly linkedAt: number; readonly traits?: DeviceTraits }[]; readonly limit: number; readonly erasing: { readonly requestedAt: number; readonly dueAt: number } | null; readonly heldSince: number | null } | null;
   }>();
   expectTypeOf<Json<typeof sync.devices.unlink.$post>>().toEqualTypeOf<{ unlinked: boolean }>();
   expectTypeOf<Json<typeof sync.copy.erase.$post>>().toEqualTypeOf<{ erasing: { readonly requestedAt: number; readonly dueAt: number } | null }>();

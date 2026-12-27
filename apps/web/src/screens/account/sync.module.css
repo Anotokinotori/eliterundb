@@ -1,0 +1,102 @@
+/* アカウントの画面の、同期の節（DK-0181）と、戻すの節（DK-0182）。左に、いまのこと。右に、そのとき要る操作。 */
+@layer components {
+  .here {
+    border-radius: var(--radius-part);
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    min-height: var(--spacing-control);
+    padding-block: 6px;
+    border-radius: var(--radius-part);
+  }
+  .text {
+    flex: 1 1 14rem;
+    min-width: 0;
+    line-height: var(--leading-ui);
+    word-break: auto-phrase;
+    overflow-wrap: anywhere;
+  }
+  .says {
+    font-weight: var(--font-weight-bold);
+  }
+  .more {
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+    line-height: var(--leading-ui);
+    word-break: auto-phrase;
+  }
+  /* 空きは、前の語の後ろに持つ：説明が2行めに折れても、字下げが残らない。 */
+  .name {
+    margin-inline-end: 8px;
+  }
+  .what {
+    display: inline-block;
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+  }
+  /* いくつも並ぶ行では、説明を、いつも2行めに揃える。 */
+  .below {
+    display: block;
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+  }
+  .stuck {
+    color: var(--color-ink);
+    font-weight: var(--font-weight-bold);
+  }
+  .off {
+    opacity: 0.4;
+  }
+  .arrow {
+    transition: rotate var(--transition-duration-press) var(--ease-settle);
+  }
+  .up {
+    rotate: 180deg;
+  }
+  /* 中の行が、開いた行の仲間に見えないように、下げる。 */
+  .inner {
+    padding: 2px 0 14px 16px;
+  }
+  .devices {
+    border-radius: var(--radius-part);
+  }
+
+  .guide {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px 24px;
+  }
+  /* 読み取れるように、色を替える設定でも、白地に黒のまま。 */
+  .qr {
+    flex: none;
+    width: 168px;
+    border: 1px solid var(--color-rule);
+    border-radius: var(--radius-in);
+    background-color: var(--color-sheet);
+    fill: var(--color-ink);
+    forced-color-adjust: none;
+    shape-rendering: crispEdges;
+  }
+  .steps {
+    flex: 1 1 14rem;
+    display: grid;
+    gap: 8px;
+    padding-inline-start: 1.5em;
+    line-height: var(--leading-ui);
+    list-style: decimal;
+    word-break: auto-phrase;
+  }
+  .address {
+    display: block;
+    color: var(--color-mute);
+    font-family: var(--font-data);
+    font-size: var(--text-sub);
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+}

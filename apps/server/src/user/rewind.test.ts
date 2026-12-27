@@ -103,12 +103,12 @@ const titles = (device: MemoryDevice) => Object.fromEntries([...device.items.val
 /** 入れ物の表の中身の全部（表の名前ごと）。 */
 const insideOf = () =>
   runInDurableObject(store(), (_instance, { storage }) =>
-    Object.fromEntries(['sync_ledger', 'sync_groups', 'sync_devices', 'copy_erasure', 'sync_hold', 'copy_mark', 'copy_erased'].map((table) => [table, storage.sql.exec(`SELECT * FROM ${table}`).toArray()])),
+    Object.fromEntries(['sync_ledger', 'sync_groups', 'sync_devices', 'sync_device_traits', 'copy_erasure', 'sync_hold', 'copy_mark', 'copy_erased'].map((table) => [table, storage.sql.exec(`SELECT * FROM ${table}`).toArray()])),
   );
 
 /** 端末を2台つないで、1つめの時点（ルート2つ）を取っておき、そのあと、書き足し・書き換え・消した入れ物。 */
 async function lived() {
-  for (const device of ['phone', 'desk']) expect(await store().linkDevice(device, RUNNING)).toBe('linked');
+  for (const device of ['phone', 'desk']) expect(await store().linkDevice(device, RUNNING, { kind: 'pc', system: null, browser: null })).toBe('linked');
   let phone = await settle(put(put(newMemoryDevice('phone'), 1, 'はじめ'), 2, '消す前'));
   let desk = await settle(newMemoryDevice('desk'));
   await keep();
@@ -199,6 +199,7 @@ describe('戻す（rewindCopy）→ 起き直す → 直す', () => {
     const { at, state: after } = await rewound({ to: good });
     expect(after).toStrictEqual({ shape: { whole: true, kinds: { route: { live: 2, gone: 0, odd: 0 } }, bytes: after.shape.bytes, stray: 0, changedAt: T0 }, devices: 0, erasing: null, heldSince: now, erasedAt: null, broken: false, last: { at, outcome: 'landed' } });
     const inside = await insideOf();
+    expect([before['sync_device_traits'], inside['sync_device_traits']]).toMatchObject([[{ kind: 'pc' }, { kind: 'pc' }], []]);
     const epochOf = (rows: unknown) => (JSON.parse((rows as { body: string }[])[0]?.body ?? '') as { meta: { epoch: string; lineage: object } }).meta;
     const [old, fresh] = [epochOf(before['sync_ledger']), epochOf(inside['sync_ledger'])];
     expect(fresh.epoch).not.toBe(old.epoch);

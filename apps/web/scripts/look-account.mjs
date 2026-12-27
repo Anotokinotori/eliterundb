@@ -1,6 +1,10 @@
 // アカウントの画面（DK-0178・DK-0179）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 画面は本物（見本の旗 look.own）。サーバーの答えだけが、作り物。
 
+import { SYNC_KINDS } from '@eliterundb/sync';
+import { Cloud, KEEP, LINK, LIST, refusedWith, SYNC, UNLINK } from '../src/sync/fakes.ts';
+import { healthy } from './look-frame.mjs'; // 使うのは、呼ばれてから（look-frame.mjs も、この束を読む）
+
 export function accountChecks({ FRAME, open, same, until, still, link, menu, sheet, quiet: noTrouble, overflow, shownOf, json, NOBODY, engine }) {
   /** 見本の応答のヘッダーは、どの環境でも同じ行だけなので、環境ごとに決める、ゲームの画像の置き場所を、読めない。編成が、頭文字で出る。 */
   const quiet = (page, what) => noTrouble({ troubles: page.troubles.filter((text) => !text.includes('localhost:8281')) }, what);
@@ -44,13 +48,13 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
   const ALL_FOUR = '[Mavuika・Chasca・Citlali・Xilonen]';
   const line = (rank, name = 'Kanade', where = '400EE NPuI · Solo') => `${HOLD}${where}${rank}${ALL_FOUR}32分46秒21ロードを除くと(30分43秒40)${name}`;
   const SAMPLE = (name) => `見本[ホームでの見え方：1位 ${name}]`;
-  /** いまから、読み上げに伝えた文のうち、読めないと言ったものを、集める。 */
-  const hearing = async (page) => {
+  /** いまから、読み上げに伝えた文のうち、word の入ったものを、集める。 */
+  const hearing = async (page, word = '読めません') => {
     await page.evaluate(() => {
       window.heard = [];
       new MutationObserver((all) => window.heard.push(...all.flatMap(({ addedNodes }) => [...addedNodes].map((one) => one.textContent)))).observe(document.querySelector('section[aria-live]'), { childList: true });
     });
-    return () => page.evaluate(() => window.heard.filter((text) => text.includes('読めません')));
+    return () => page.evaluate((of) => window.heard.filter((text) => text.includes(of)), word);
   };
   const askedFor = (page, name) => page.api.asked.filter((one) => one === name).length;
   /** 要求の本文と、だれのつもりかを、集める。 */
@@ -73,11 +77,626 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
   const box = (page, name) => page.getByRole('checkbox', { name, exact: true });
   const checked = (page) => Promise.all(ITEMS.map((name) => box(page, name).isChecked()));
 
+  // ---- 同期 ----
+  const UA = {
+    pc: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36' },
+    phone: { userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36', width: 390, height: 780 },
+    tablet: { userAgent: 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/604.1', width: 820 },
+  };
+  /** 同期のサーバー（src/sync/fakes.ts）。いくつもの入れ物（端末）から、同じ人の写しにつなげる。down：つながらない。 */
+  const cloudOf = () => Object.assign(new Cloud({ now: () => Date.now() }, SYNC_KINDS), { who: { id: 'a1', admitted: true, suspended: false }, down: false });
+  const device = (browser, cloud, options = {}) =>
+    account(browser, {
+      ...UA.pc,
+      ...options,
+      before: async (page, context) => {
+        await context.route(/\/api\/(sync|withdrawal)/, async (route) => {
+          const asked = route.request();
+          const answer = cloud.down ? null : await cloud.fetch(new URL(asked.url()).pathname, { method: asked.method(), headers: asked.headers(), body: asked.postData() ?? undefined }).catch(() => null);
+          await (answer === null ? route.abort() : route.fulfill({ status: answer.status, headers: Object.fromEntries(answer.headers), body: await answer.text() })).catch(() => {});
+        });
+        await context.addInitScript(() => {
+          // 時計を進める分（ミリ秒）。said：同期の節が、これまでに見せた1行めの全部。
+          Object.assign(globalThis, { skew: 0, said: [] });
+          const now = Date.now;
+          Date.now = () => now() + globalThis.skew;
+          new MutationObserver(() => {
+            const says = document.querySelector('[data-says] [role=status]');
+            if (says?.checkVisibility({ visibilityProperty: true }) && globalThis.said.at(-1) !== says.textContent) globalThis.said.push(says.textContent);
+          }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+        });
+        await options.before?.(page, context);
+      },
+    });
+  /** 同期の節の、いまの1行・補足・操作（時刻は「時刻」に替える）。まだ出していなければ、null。 */
+  const syncing = (page) => page.evaluate(() => {
+    const row = document.querySelector('[data-says]');
+    if (!row?.checkVisibility({ visibilityProperty: true })) return null;
+    return [...row.querySelectorAll('p, button')].map((el) => el.textContent.replace(/(\d+月\d+日 )?\d+:\d\d/g, '時刻'));
+  }).catch(() => null);
+  const SAFE = 'データは、この端末に残っています。';
+  const alone = (here) => [`${here}のデータは、${here}だけにあります`, 'つなぐと、「かなで」（Kanade）のアカウントに写しが残り、ほかの端末でも使えます。なくしても、同じDiscordで入り直せば戻ります。', here === 'このPC' ? 'バックアップする' : `${here}をつなぐ`];
+  const FINE = ['同期しています', '最後に同期：時刻'];
+  const CUT = ['このPCは、同期から外れています', SAFE, 'つなぎ直す'];
+  const PUT_AWAY = ['このPCは、外してあります', `${SAFE}いまからの変更は、ほかの端末に届きません。`, 'もう一度つなぐ'];
+  /** つないで、落ち着いた所から始める。 */
+  const linked = async (browser, cloud, options) => {
+    const page = await device(browser, cloud, options);
+    await part(page).getByRole('button', { name: /^(バックアップする|この.*をつなぐ)$/ }).click();
+    await until(() => syncing(page), FINE);
+    return page;
+  };
+  /** 同期の節。見出しから探す：getByRole('region') で何度も探すと、Playwright の Firefox（159.0）が、節の中身が替わったときに落ちる。 */
+  const part = (page) => page.locator('section', { has: page.locator('h2', { hasText: /^同期$/ }) });
+  /** 替わったばかりの操作は、受けない間がある。 */
+  const settled = (page) => page.waitForTimeout(600);
+  /** サーバーの写しにある、公開の選び。 */
+  const choices = (cloud) => cloud.stored('a1')['publishChoices/own'] ?? null;
+  const where = (page) => page.evaluate(() => { const at = document.activeElement; return at.dataset.says === '' ? '1行' : at.dataset.here === '' ? 'この端末' : at.dataset.devices === '' ? '一覧' : (at.getAttribute('aria-label') ?? at.textContent); });
+  const rows = (page) => part(page).getByRole('listitem').evaluateAll((all) => all.map((el) => el.textContent.replace(/\d+月\d+日 \d+:\d\d/, '時刻')));
+  // ---- 戻す ----
+  const RESTORE = 'section:has([data-left])';
+  /** 端末の保存へ、じかに書く・消す（画面には知らせない。見せるには、読み込み直す）。rows：表の名前 → 足す行。gone：消す行の番号。 */
+  const stored = (page, rows, gone = {}) => page.evaluate(async ([adding, removing]) => {
+    const asked = (one) => new Promise((yes, no) => { one.onsuccess = () => yes(one.result); one.onerror = () => no(one.error); });
+    const [{ name }] = await indexedDB.databases();
+    const saves = await asked(indexedDB.open(name));
+    try {
+      const tables = saves.transaction([...new Set([...Object.keys(adding), ...Object.keys(removing)])], 'readwrite');
+      for (const [table, all] of Object.entries(adding)) for (const one of all) tables.objectStore(table).put(one);
+      for (const [table, all] of Object.entries(removing)) for (const n of all) tables.objectStore(table).delete(n);
+      await new Promise((yes, no) => { tables.oncomplete = yes; tables.onerror = () => no(tables.error); });
+    } finally { saves.close(); }
+  }, [rows, gone]);
+  /** 残っている物のある端末で、開く。 */
+  const leftOn = async (browser, rows, options) => {
+    const page = await account(browser, { ...UA.pc, ...options });
+    await until(() => page.evaluate(async () => (await indexedDB.databases()).length), 1);
+    await stored(page, rows);
+    await page.reload();
+    await until(() => page.locator(RESTORE).count(), 1);
+    return page;
+  };
+  const uuid = (i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+  const item = (kind, id, value) => ({ kind, id, value, seq: 0, own: {}, dirty: ['*'], known: false, rejected: null, over: false, pass: 0, unsent: 1, ...(value === null && { gone: 1 }) });
+  const WAS = Date.parse('2026-12-01T12:00:00+09:00');
+  const route = (i, name = `ルート${i}`) => ({ id: uuid(i), name, currentVersion: uuid(900), createdAt: WAS });
+  const left = (kind, id, value, more) => ({ kind, id, value, at: Date.now() - 60_000, why: 'here', ...more });
+  /** isFull のあいだ、端末に残せない。 */
+  const FILLING = { before: (p) => p.addInitScript(() => {
+    for (const name of ['put', 'add']) {
+      const write = IDBObjectStore.prototype[name];
+      IDBObjectStore.prototype[name] = function (...all) { if (globalThis.isFull) throw new DOMException('いっぱい', 'QuotaExceededError'); return write.apply(this, all); };
+    }
+  }) };
+  /** 節の、2つの行（名前と、開かなくても分かること）。まだ出していなければ、null。 */
+  const bins = (page) => page.evaluate(() => {
+    const all = [...document.querySelectorAll('[data-left]')];
+    return all.length === 0 || !all[0].checkVisibility({ visibilityProperty: true }) ? null : all.map((el) => el.querySelector('p').textContent);
+  }).catch(() => null);
+  const EMPTY = ['この端末のごみ箱 空です', '書き換わる前のもの ありません'];
+  /** 中の1件ずつ。 */
+  const lines = (page, from) => page.locator(`[data-left=${from}] li p`).evaluateAll((all) => all.map((el) => el.textContent.replace(/\d+月\d+日 \d+:\d\d/g, '時刻')));
+  const show = async (page, from) => { await page.getByRole('button', { name: `${from === 'trash' ? 'この端末のごみ箱' : '書き換わる前のもの'}を見る`, exact: true }).click(); return until(async () => (await lines(page, from)).length > 0, true); };
+  /** その行の、操作。 */
+  const act = (page, from, at = 0) => page.locator(`[data-left=${from}] li`).nth(at).getByRole('button');
+  /** 続けて2度押す。2度めは、画面が替わった、その瞬間に、同じ所へ。 */
+  const twice = (page, from, at) => page.evaluate(async ([which, n]) => {
+    const row = () => document.querySelectorAll(`[data-left=${which}] li`)[n];
+    const seen = row().textContent;
+    row().querySelector('button').click();
+    while (row()?.textContent === seen) await new Promise(requestAnimationFrame);
+    row()?.querySelector('button').click();
+  }, [from, at]);
+  /** 保存にある、その種類の中身。 */
+  const values = (page, kind) => page.evaluate(async (want) => {
+    const asked = (one) => new Promise((yes, no) => { one.onsuccess = () => yes(one.result); one.onerror = () => no(one.error); });
+    const [{ name }] = await indexedDB.databases();
+    const saves = await asked(indexedDB.open(name));
+    try { return Object.fromEntries((await asked(saves.transaction('items').objectStore('items').getAll())).filter(({ kind: one }) => one === want).map(({ id, value }) => [id, value])); } finally { saves.close(); }
+  }, kind);
+
+  /** 幅と、見え方の設定。large：字が2倍。 */
+  const WIDTHS = [
+    { what: 'PC', width: 1280 },
+    { what: '320px', width: 320, height: 640 },
+    { what: '字が2倍', width: 390, large: true },
+    { what: '横向きのスマホ', width: 740, height: 360 },
+    { what: '動きを減らす', reducedMotion: 'reduce' },
+    { what: '色をまとめて替える', forcedColors: 'active' },
+  ];
+  const failure = (page, text) => until(async () => (await page.getByText(text).count()) > 0, true);
+
   return {
+    async 'アカウント：同期をつなぐ・外す・2台で使う'(browser) {
+      const cloud = cloudOf();
+      const pc = await device(browser, cloud);
+      same('PC：この端末だけにあること・つなぐ先のアカウント・操作', await until(() => syncing(pc), alone('このPC')), alone('このPC'));
+      same('開いただけでは、要求を出さない', cloud.routes(), []);
+      await button(pc, 'バックアップする').dblclick();
+      same('つないだ。焦点は、その行へ', [await until(() => syncing(pc), FINE), await until(() => where(pc), '1行')], [FINE, '1行']);
+      const { body, meant } = cloud.calls.find(({ route }) => route === LINK);
+      same('つなぐ先と、手がかりを送る。続けて押しても、1度', [cloud.count(LINK), cloud.count(UNLINK), meant, body.traits], [1, 0, 'a1', { kind: 'pc', system: 'windows', browser: 'chrome' }]);
+      same('この端末の手がかりを見せる', await part(pc).getByText('PC · Windows · Chrome').count(), 1);
+      await box(pc, 'ルート').click();
+      same('替えたものが、サーバーの写しに届く', await until(() => choices(cloud), { route: false }), { route: false });
+
+      const phone = await device(browser, cloud, UA.phone);
+      same('スマホの言葉', await until(() => syncing(phone), alone('このスマホ')), alone('このスマホ'));
+      same('スマホには、スマホをつなぐ手順を出さない', await button(phone, 'スマホをつなぐ').count(), 0);
+      await button(phone, 'このスマホをつなぐ').click();
+      same('もう1台に、届く', [await until(() => syncing(phone), FINE), await until(() => box(phone, 'ルート').isChecked(), false)], [FINE, false]);
+
+      same('一覧は、開くまで読まない', cloud.count(LIST), 0);
+      await button(pc, 'つないだ端末を見る').click();
+      same('ほかの端末だけを見せる', await until(() => rows(pc), ['スマホ · Android · Chrome 時刻 につないだ外す']), ['スマホ · Android · Chrome 時刻 につないだ外す']);
+      await part(pc).getByRole('button', { name: /^スマホ · Android · Chrome（.*）を外す$/ }).press('Enter');
+      same('ほかの端末を外す。焦点は、一覧へ', [await until(() => part(pc).getByText('ほかにつないだ端末は、ありません').count(), 1), await until(() => where(pc), '一覧'), cloud.linked('a1').length], [1, '一覧', 1]);
+      await box(phone, '聖遺物').click();
+      const PHONE_CUT = ['このスマホは、同期から外れています', ...CUT.slice(1)];
+      same('外された端末は、次に送るときに分かる。勝手には、つなぎ直さない', [await until(() => syncing(phone), PHONE_CUT), choices(cloud), cloud.linked('a1').length], [PHONE_CUT, { route: false }, 1]);
+      await settled(phone);
+      await button(phone, 'つなぎ直す').click();
+      same('つなぎ直せば、外れていたあいだの分も届く', [await until(() => syncing(phone), FINE), await until(() => choices(cloud), { route: false, artifacts: false })], [FINE, { route: false, artifacts: false }]);
+      quiet(phone, 'もう1台');
+
+      // 自分で外す。ほかのタブも、同じになる。
+      const tab = await pc.context().newPage();
+      await tab.goto(`${FRAME}/account`);
+      same('ほかのタブも、同期している', (await until(async () => (await syncing(tab))?.[0], FINE[0])), FINE[0]);
+      await pc.evaluate(() => { globalThis.said = []; });
+      await button(pc, 'この端末を外す').press('Enter');
+      same('外した。焦点は、続けて押しても何も起きない所へ', [await until(() => syncing(pc), PUT_AWAY), await until(() => where(pc), 'この端末'), await button(pc, 'この端末を外す').count()], [PUT_AWAY, 'この端末', 0]);
+      same('外す途中で、ほかのことを言わない', await pc.evaluate(() => globalThis.said), [FINE[0], PUT_AWAY[0]]);
+      same('ほかのタブも、外れる', await until(() => syncing(tab), PUT_AWAY), PUT_AWAY);
+      const sent = cloud.count(SYNC);
+      await box(pc, '区間タイム').click();
+      await pc.waitForTimeout(3000);
+      same('外したあとの変更は、送らない', [cloud.count(SYNC), choices(cloud)], [sent, { route: false, artifacts: false }]);
+      await pc.reload();
+      same('読み込み直しても、外したまま。覚えを読む前に、ほかのことを言わない', [await until(() => syncing(pc), PUT_AWAY), cloud.count(SYNC), await pc.evaluate(() => globalThis.said)], [PUT_AWAY, sent, [PUT_AWAY[0]]]);
+      await button(pc, 'もう一度つなぐ').click();
+      const ALL = { route: false, artifacts: false, splits: false };
+      same('つなげば、外していたあいだの分も届く', [await until(() => syncing(pc), FINE), await until(() => choices(cloud), ALL)], [FINE, ALL]);
+      same('ほかのタブも、つながる', await until(async () => (await syncing(tab))?.[0], FINE[0]), FINE[0]);
+      await tab.close();
+
+      // 開いたままのタブ：画面を開いたら、受け取りに行く。
+      await link(pc, 'ホーム').first().click();
+      await until(() => syncing(pc), null);
+      await box(phone, '鶴観の配置').click();
+      await until(() => Object.keys(choices(cloud)).length, 4);
+      await pc.evaluate(() => { globalThis.skew = 6 * 60_000; });
+      await pc.goBack();
+      same('画面を開いたら、ほかの端末の変更を受け取る', await until(() => checked(pc).catch(() => null), [false, false, false, false]), [false, false, false, false]);
+      quiet(pc, '2台で使う');
+    },
+
+    async 'アカウント：同期の様子を言い分ける'(browser) {
+      const cloud = cloudOf();
+      const page = await linked(browser, cloud);
+      const LEFT = 'この端末には保存済み。ほかの端末には、まだです';
+      const heard = () => page.evaluate(() => [...document.querySelectorAll('section[aria-live]')].map((el) => el.textContent).join(' '));
+      cloud.down = true;
+      await box(page, 'ルート').click();
+      const FAR = [LEFT, 'つながりません。あと1件。まもなく、もう一度試します。', 'もう一度試す'];
+      same('届かない：端末には保存済みで、ほかの端末には、まだ。届いていない数', await until(() => syncing(page), FAR), FAR);
+      const gate = cloud.hold(SYNC);
+      cloud.down = false;
+      await settled(page);
+      await button(page, 'もう一度試す').click();
+      const TRY = [LEFT, 'もう一度、試しています。あと1件。', 'もう一度試す'];
+      same('試し直しているあいだは、押せない', [await until(() => syncing(page), TRY), await button(page, 'もう一度試す').getAttribute('aria-disabled'), (await until(async () => (await heard()).includes('もう一度、試しています'), true))], [TRY, 'true', true]);
+      gate.open();
+      same('届いたら、もとに戻る。焦点は、その行へ', [await until(() => syncing(page), FINE), await until(() => where(page), '1行'), choices(cloud)], [FINE, '1行', { route: false }]);
+      cloud.down = true;
+      await box(page, 'ルート').click();
+      await until(() => syncing(page), FAR);
+      await settled(page);
+      await button(page, 'もう一度試す').press('Enter');
+      same('また届かなければ、読み上げに、もう一度伝える', await until(async () => (await heard()).includes(LEFT), true));
+      cloud.down = false;
+      await button(page, 'もう一度試す').click().catch(() => {}); // 自分で試し直して、先に消えることがある
+      await until(() => syncing(page), FINE);
+
+      const STUCK = 'いま、同期できていません';
+      const RETRY = 'もう一度試す';
+      const poke = () => box(page, 'ルート').click();
+      const refuse = (code, headers) => () => refusedWith(code, headers);
+      /** @type {[string, () => Response, string[]][]} */
+      const cases = [
+        ['混んでいる', refuse('busy', { 'retry-after': '3600' }), [LEFT, '混んでいます。あと1件。時刻ごろ、もう一度試します。', RETRY]],
+        ['進まない', refuse('bad-request'), [LEFT, 'うまく進みません。あと1件。時刻ごろ、もう一度試します。', RETRY]],
+        ['ログインが切れた', refuse('signed-out'), [STUCK, `ログインを確かめられませんでした。${SAFE}`, RETRY]],
+        ['入室の許可が無い', refuse('not-admitted'), [STUCK, SAFE, RETRY]],
+        ['運営が、同期だけを止めている', refuse('sync-held'), ['運営が、同期を止めています', SAFE, RETRY]],
+      ];
+      for (const [what, answer, want] of cases) {
+        cloud.answer(SYNC, answer);
+        await poke();
+        same(what, await until(() => syncing(page), want), want);
+        await settled(page);
+        await button(page, RETRY).click();
+        same(`${what}：もう一度試せば、すぐ戻る`, await until(() => syncing(page), FINE), FINE);
+      }
+
+      cloud.quota = { ...cloud.quota, totalBytes: 1 };
+      await box(page, '区間タイム').click(); // 前より大きくなる変更だけが、入らない
+      const FULL = ['サーバーの写しが、いっぱいです', '入らなかったもの：公開する項目の選び 1件。場所を取っているもの：公開する項目の選び 1件。使わないものを消すと、送れます。'];
+      same('いっぱい：入らなかったものと、場所を取っているもの', await until(() => syncing(page), FULL), FULL);
+      cloud.quota = cloudOf().quota;
+      await poke();
+      same('空けば、戻る', await until(() => syncing(page), FINE), FINE);
+      quiet(page, '同期の様子');
+
+      cloud.answer(SYNC, () => Response.json({ status: 'reload' }));
+      await poke();
+      const OLD = ['この画面が古いので、同期できません', SAFE, '読み込み直す'];
+      same('画面が古い', await until(() => syncing(page), OLD), OLD);
+      await settled(page);
+      await Promise.all([page.waitForEvent('load'), button(page, '読み込み直す').click()]);
+      same('読み込み直せば、続きから', await until(() => syncing(page), FINE), FINE);
+
+      // 順番を取り上げられたあと、並び直せず、この画面の同期だけが止まる。
+      await page.evaluate(() => {
+        const taken = navigator.locks.request('eliterundb:sync', { steal: true }, () => {});
+        LockManager.prototype.request = () => Promise.reject(new DOMException('使えない', 'SecurityError'));
+        return taken;
+      });
+      const STILL = ['いま、同期できていません', 'この画面では、同期が止まっています。', '読み込み直す'];
+      same('この画面だけ止まったら、同期しているとは言わない', await until(() => syncing(page), STILL), STILL);
+      await page.reload();
+      await until(() => syncing(page), FINE);
+
+      // 止めている機能・退会の予約・利用の停止は、サイトの今から言う。
+      page.api.health = healthy({ features: ['sync'] });
+      await page.reload();
+      await until(() => syncing(page), FINE);
+      cloud.answer(SYNC, refuse('feature-stopped'));
+      await poke();
+      same('止めている', (await until(async () => (await syncing(page))?.[1].startsWith('メンテナンス中です。あと1件。'), true)), true);
+      await page.context().close();
+
+      const free = cloudOf();
+      const due = Date.now() + 3 * 86_400_000;
+      const day = `${new Date(due).getMonth() + 1}月${new Date(due).getDate()}日`;
+      free.person('a1').withdrawing = { requestedAt: Date.now(), dueAt: due };
+      const leaving = await device(browser, free, { session: WHO({ withdrawing: { dueAt: due } }), look: { mode: 'open' } });
+      const GOING = [`${day}に、サーバーのデータを消します`, `退会の予約があります。${SAFE}`, '退会を取り消す'];
+      same('退会の予約がある：消す日と、取り消し', [await until(() => syncing(leaving), GOING), await button(leaving, 'つないだ端末を見る').count()], [GOING, 0]);
+      leaving.api.session = WHO();
+      await button(leaving, '退会を取り消す').click();
+      same('取り消せば、いつもの形', await until(() => syncing(leaving), alone('このPC')), alone('このPC'));
+      await ring(leaving, WHO({ suspended: true }));
+      same('利用を止められている', await until(() => syncing(leaving), ['このアカウントでは、同期を使えません', SAFE]), ['このアカウントでは、同期を使えません', SAFE]);
+      quiet(leaving, 'サイトの今から言う');
+      await leaving.context().close();
+
+      // だれでも見られる形で、ログアウトした。
+      const out = await linked(browser, cloudOf(), { look: { mode: 'open' } });
+      await button(out, 'ログアウト').click();
+      same('ログアウトしても、この端末のデータが残っていることを言う', await until(() => out.getByText('この端末のデータは、残っています。ログインすると、続きから同期します').count(), 1), 1);
+      await out.context().close();
+
+      const none = await device(browser, cloudOf(), { before: (p) => p.addInitScript(() => { IDBFactory.prototype.open = () => { throw new DOMException('開けない', 'SecurityError'); }; }) });
+      same('保存が使えなければ、そう言い、操作を出さない', [await until(() => syncing(none), ['端末の保存を使えないので、同期できません']), await part(none).getByRole('button').count()], [['端末の保存を使えないので、同期できません'], 0]);
+      same('戻すの節も', await until(() => none.getByText('端末の保存を使えないので、読めません').count(), 1), 1);
+      await none.context().close();
+    },
+
+    async 'アカウント：つなげないとき・途中で替わる・答えが来ない'(browser) {
+      const cloud = cloudOf();
+      const page = await device(browser, cloud);
+      await until(() => syncing(page), alone('このPC'));
+      const press = () => button(page, 'バックアップする').click();
+      // 台数がいっぱい。
+      const { devices, traits } = cloud.person('a1');
+      for (const [i, one] of [{ kind: 'pc', system: 'mac', browser: 'safari' }, null, { kind: 'tablet', system: 'ipados', browser: null }].entries()) {
+        devices.set(`d${i}`, Date.now() + i);
+        if (one) traits.set(`d${i}`, one);
+      }
+      await press();
+      const MANY = ['つないでいる端末が、いっぱいです', '「ほかの端末」で、使っていないものを外すと、つなげます。', 'バックアップする'];
+      const THREE = ['PC · Mac · Safari', '種類の分からない端末', 'タブレット · iPadOS'].map((name) => `${name} 時刻 につないだ外す`);
+      same('いっぱい：一覧が開く', [await until(() => syncing(page), MANY), await until(() => rows(page), THREE)], [MANY, THREE]);
+      cloud.down = true;
+      await part(page).getByRole('button', { name: /^種類の分からない端末/ }).click();
+      same('外せなければ、そう言う。行は、残る', [await failure(page, '外せませんでした。つながりません。もう一度、押してください。'), (await rows(page)).length], [true, 3]);
+      cloud.down = false;
+      await part(page).getByRole('button', { name: /^種類の分からない端末/ }).click();
+      same('1台を外せば、つなげる形に戻る', [await until(() => syncing(page), alone('このPC')), (await until(() => rows(page), [THREE[0], THREE[2]])).length], [alone('このPC'), 2]);
+
+      // 届かない・混んでいる。
+      cloud.down = true;
+      await press();
+      same('届かない', await failure(page, 'つなげませんでした。つながりません。もう一度、押してください。'), true);
+      cloud.down = false;
+      cloud.answer(LINK, () => refusedWith('busy', { 'retry-after': '5' }));
+      await press();
+      same('混んでいる', await failure(page, 'つなげませんでした。いま混んでいます。少し待って、もう一度、押してください。'), true);
+
+      // サーバーには届いて、答えだけが来ない。10秒でやめ、押し直せば、つながる。
+      cloud.answer(LINK, () => { devices.set(cloud.calls.at(-1).body.device, Date.now()); return new Promise(() => {}); });
+      await press();
+      same('答えが来なければ、10秒で、届かなかったとする', [await failure(page, 'つなげませんでした。つながりません。もう一度、押してください。'), await syncing(page)], [true, alone('このPC')]);
+      await press();
+      same('押し直せば、つながる。一覧の行は、増えない', [await until(() => syncing(page), FINE), devices.size], [FINE, 3]);
+
+      // 写しを消す予約。
+      const due = Date.now() + 3 * 86_400_000;
+      const day = `${new Date(due).getMonth() + 1}月${new Date(due).getDate()}日`;
+      cloud.person('a1').erasing = { requestedAt: Date.now(), dueAt: due };
+      await box(page, 'ルート').click();
+      const ERASING = ['サーバーの写しを消す予約があります', `${day}に消えます。${SAFE}`, '取り消して、つなぐ'];
+      same('写しを消す予約で外れた：その訳と、消える日', await until(() => syncing(page), ERASING), ERASING);
+      await settled(page);
+      await button(page, '取り消して、つなぐ').click();
+      same('取り消して、つなぐ', [await until(() => syncing(page), FINE), cloud.count(KEEP), await until(() => choices(cloud), { route: false })], [FINE, 1, { route: false }]);
+      await settled(page);
+      await button(page, 'この端末を外す').click();
+      same('つながったあとは、前の訳を言わない', await until(() => syncing(page), PUT_AWAY), PUT_AWAY);
+      await settled(page);
+      await button(page, 'もう一度つなぐ').click();
+      await until(() => syncing(page), FINE);
+
+      // 写しが消えて、つないだ端末が、1台も無い。
+      devices.clear();
+      await box(page, 'ルート').click();
+      const EMPTY = [CUT[0], `${SAFE}いくつもの端末で使っていたときは、最後に使った端末から先に、つないでください。`, CUT[2]];
+      same('1台もつながっていない', await until(() => syncing(page), EMPTY), EMPTY);
+      cloud.person('a1').erasing = { requestedAt: Date.now(), dueAt: due };
+      await settled(page);
+      await button(page, 'つなぎ直す').click();
+      same('つなごうとして、予約が分かる', await until(() => syncing(page), ERASING), ERASING);
+      // 続けて押した2度めが、替わったばかりの操作に当たらない。
+      await button(page, '取り消して、つなぐ').click();
+      await still(page);
+      same('替わったばかりの操作は、受けない', cloud.count(KEEP), 1);
+      cloud.person('a1').erasing = null;
+      quiet(page, 'つなげないとき');
+
+      // つなごうとしたら、ほかのタブで、別の人に替わっていた。
+      cloud.who = { id: 'a2', admitted: true, suspended: false };
+      page.api.session = WHO({ id: 'a2', name: { ja: 'べつ', romaji: 'Betsu' } });
+      await settled(page);
+      await button(page, '取り消して、つなぐ').click();
+      const OTHERS_DATA = ['このPCのデータは、前につないだ別のアカウントのものです', 'ここでは、このまま使えます。続きを同期するには、そのアカウントで入り直してください。'];
+      same('何も変えず、替わったことを言い、いまの人の画面へ', [await failure(page, 'ほかのタブでログインが替わったので、何も変えていません。'), await until(() => syncing(page), OTHERS_DATA), cloud.linked('a2')], [true, OTHERS_DATA, []]);
+      same('別のアカウントの物には、つなぐ操作も、外す操作も出さない', [await button(page, 'この端末を外す').count(), await button(page, 'スマホをつなぐ').count()], [0, 0]);
+      cloud.who = { id: 'a1', admitted: true, suspended: false };
+      await ring(page, WHO());
+      same('もとの人で入り直せば、もとの形', await until(() => syncing(page), EMPTY), EMPTY);
+      await page.context().close();
+
+      // ほかのタブで、別の人に替わって、その人がつないだ。このタブは、まだ前の人を見せている。
+      const shop = cloudOf();
+      const first = await device(browser, shop);
+      await until(() => syncing(first), alone('このPC'));
+      shop.who = { id: 'a2', admitted: true, suspended: false };
+      first.api.session = WHO({ id: 'a2' });
+      const second = await first.context().newPage();
+      await second.goto(`${FRAME}/account`);
+      await until(() => syncing(second), alone('このPC'));
+      await button(second, 'バックアップする').click();
+      same('だれの物かを言う前に、ログインの今を聞き直す', [await until(() => syncing(first), FINE), (await first.evaluate(() => globalThis.said)).includes(OTHERS_DATA[0])], [FINE, false]);
+      await first.context().close();
+    },
+
+    async 'アカウント：スマホをつなぐ手順・同期の節の幅'(browser) {
+      const cloud = cloudOf();
+      const many = cloud.person('a1');
+      for (let i = 0; i < 2; i++) many.devices.set(`d${i}`, Date.now());
+      many.traits.set('d0', { kind: 'pc', system: 'windows', browser: 'other' });
+      for (const { what, large = false, ...options } of WIDTHS) {
+        cloud.limit = 9;
+        const page = await device(browser, cloud, options);
+        if (large) await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+        await until(() => syncing(page), alone('このPC'));
+        const guide = button(page, 'スマホをつなぐ');
+        await guide.press('Enter');
+        await button(page, 'つないだ端末を見る').click();
+        await until(async () => (await rows(page)).some((text) => text.includes('そのほかのブラウザ')), true);
+        same(`${what}：開いたことが、読み上げで分かる`, await guide.getAttribute('aria-expanded'), 'true');
+        const steps = await part(page).locator('ol > li').allTextContents();
+        same(`${what}：つないでいないPCには、先にPCをつなぐことを言う。住所は、鍵も番号も無い`, steps, ['先に、このPCをつなぐ', `スマホで、QRコードを読んで開く${new URL(FRAME).host}/account`, 'このPCと同じDiscordでログインする', '「このスマホをつなぐ」を押す']);
+        await still(page);
+        same(`${what}：横に、はみ出さない`, await until(() => overflow(page), 0), 0);
+        const odd = await page.evaluate(() => {
+          const shown = [...document.querySelectorAll('main button, main p, main li, main svg[role=img]')].filter((el) => el.checkVisibility());
+          return {
+            small: shown.filter((el) => el.matches('button') && el.getBoundingClientRect().height < 34).map((el) => el.textContent),
+            cut: shown.filter((el) => el.matches('p, button, li') && el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
+            qr: shown.filter((el) => el.matches('svg')).map((el) => [Math.round(el.getBoundingClientRect().width) >= 160, getComputedStyle(el).fill, getComputedStyle(el).backgroundColor]),
+          };
+        });
+        same(`${what}：押せる物は低くならず、字は切れず、QRは、白地に黒`, odd, { small: [], cut: [], qr: [[true, 'rgb(17, 17, 22)', 'rgb(255, 255, 255)']] });
+        await guide.press('Enter');
+        same(`${what}：たためる`, [await guide.getAttribute('aria-expanded'), await part(page).locator('ol').count()], ['false', 0]);
+        quiet(page, `同期の節 ${what}`);
+        await page.context().close();
+      }
+      const tablet = await device(browser, cloudOf(), UA.tablet);
+      same('タブレットの言葉', await until(() => syncing(tablet), alone('このタブレット')), alone('このタブレット'));
+      await tablet.context().close();
+
+      const page = await device(browser, cloudOf());
+      page.api.pictures = json(200, { pictures: true, map: true });
+      await page.route('**/api/sync/devices', (route) => route.fulfill(STOPPED));
+      await button(page, 'つないだ端末を見る').click();
+      same('一覧を、止めている', await until(() => part(page).getByText(/^つないだ端末の一覧は、/).count(), 1), 1);
+      await button(page, 'つないだ端末を見る').click();
+      await page.unroute('**/api/sync/devices');
+      await page.route('**/api/sync/devices', (route) => route.abort());
+      await button(page, 'つないだ端末を見る').click();
+      same('一覧が、届かない', await until(() => part(page).getByText('つないだ端末を、いま読めません').count(), 1), 1);
+      await page.unroute('**/api/sync/devices');
+      await part(page).getByRole('button', { name: 'もう一度', exact: true }).click();
+      same('読み直せる', await until(() => part(page).getByText('ほかにつないだ端末は、ありません').count(), 1), 1);
+      quiet(page, '一覧を読めない');
+      await page.context().close();
+    },
+
+    async 'アカウント：戻す'(browser) {
+      const none = await account(browser);
+      same('何も無い', [await until(() => bins(none), EMPTY), await none.locator(`${RESTORE} button`).count()], [EMPTY, 0]);
+      quiet(none, '戻す物が無い');
+      await none.context().close();
+
+      const page = await leftOn(browser, { trash: [1, 2, 3].map((i) => left('route', uuid(i), route(i), { at: Date.now() - (5 - i) * 60_000 })), items: [item('route', uuid(3), route(3))] }, FILLING);
+      const TRASH = ['この端末のごみ箱 3件', EMPTY[1]];
+      same('開かなくても、件数が分かる', await until(() => bins(page), TRASH), TRASH);
+      await show(page, 'trash');
+      same('何を・いつ・なぜ。新しい順', await lines(page, 'trash'), ['ルート3 ルート · 時刻 に消した。いまも、残っている', 'ルート2 ルート · 時刻 に消した', 'ルート1 ルート · 時刻 に消した']);
+      same('いつ消えるか', await page.getByText('30日たつと、消えます。').count(), 1);
+      same('読み上げで、どれを戻すかが分かる', (await act(page, 'trash', 1).getAttribute('aria-label')).replace(/\d+月\d+日 \d+:\d\d/, '時刻'), 'ルート2（ルート · 時刻 に消した）を戻す');
+      await page.evaluate(() => { globalThis.isFull = true; });
+      await act(page, 'trash', 1).click();
+      same('端末に残せなければ、そう言って、行はそのまま', [await failure(page, '戻せませんでした。もう一度、押してください。'), (await lines(page, 'trash')).length], [true, 3]);
+      await page.evaluate(() => { globalThis.isFull = false; });
+      await page.waitForTimeout(600);
+      await twice(page, 'trash', 1);
+      same('戻した。2度押しても、戻すのは1件', [await failure(page, 'ルート2を戻しました'), await until(async () => (await lines(page, 'trash')).length, 2), Object.keys(await values(page, 'route')).length], [true, 2, 2]);
+      await page.waitForTimeout(600);
+      same('そのあとも、1件だけ', (await lines(page, 'trash')).length, 2);
+      same('焦点は、次の行へ', await until(async () => (await focused(page))?.startsWith('ルート1（'), true), true);
+      await page.keyboard.press('Enter');
+      await until(async () => (await lines(page, 'trash')).length, 1);
+      await page.waitForTimeout(600);
+      await act(page, 'trash').press('Enter');
+      same('全部戻した。焦点は、その行に残る', [await until(() => bins(page), EMPTY), await until(() => page.evaluate(() => document.activeElement.dataset.left), 'trash')], [EMPTY, 'trash']);
+      quiet(page, 'ごみ箱から戻す');
+      await page.context().close();
+
+      // 戻すと、書き換わった値が、また退避に残る。
+      const over = await leftOn(browser, { items: [item('route', uuid(1), route(1, 'いまの名前'))], stash: [left('route', uuid(1), { name: '前の名前' }, { why: 'lost', whole: false }), left('route', uuid(1), route(1, '最初の名前'), { why: 'replaced', whole: true, at: Date.now() - 120_000 })] });
+      const STASH = [EMPTY[0], '書き換わる前のもの 2件（入らなかった変更 1件）'];
+      same('入らなかった変更の数を、開かなくても言う', await until(() => bins(over), STASH), STASH);
+      await show(over, 'stash');
+      same('なぜ残っているか', await lines(over, 'stash'), ['最初の名前 ルート · 時刻 に、ほかの端末で書き換わる前の中身', '前の名前 ルートの一部 · 時刻 に、ほかの端末の変更と重なって、入らなかった']);
+      await act(over, 'stash', 1).click();
+      const AGAIN = ['いまの名前 ルート · 時刻 に、戻して書き換わる前の中身', '最初の名前 ルート · 時刻 に、ほかの端末で書き換わる前の中身'];
+      same('負けた項目だけが戻る。戻す前の値が残る', [await until(() => lines(over, 'stash'), AGAIN), (await values(over, 'route'))[uuid(1)]], [AGAIN, route(1, '前の名前')]);
+      await over.waitForTimeout(600);
+      await act(over, 'stash', 0).click();
+      same('戻したことを、やり直せる', await until(async () => (await values(over, 'route'))[uuid(1)].name, 'いまの名前'), 'いまの名前');
+      quiet(over, '退避から戻す');
+      await over.context().close();
+    },
+
+    async 'アカウント：戻せない訳・ログインの前・本物のぶつかり'(browser) {
+      const VERSION = { id: uuid(5), route: uuid(1), parent: null, createdAt: WAS, stops: [] };
+      const SCAN = (observedAt) => ({ observedAt, pieces: [] });
+      const page = await leftOn(browser, {
+        items: [item('artifactScan', 'scan', SCAN(WAS + 9)), item('routeVersion', uuid(5), VERSION), item('route', uuid(2), null)],
+        trash: [left('route', uuid(2), route(2)), left('run', uuid(4), { date: 5 }), left('artifactScan', 'scan', SCAN(WAS)), left('routeVersion', uuid(5), { ...VERSION, createdAt: WAS + 1 })],
+        stash: [left('route', uuid(2), { name: '前の名前' }, { why: 'lost', whole: false })],
+      });
+      await until(() => bins(page).then((all) => all?.length), 2);
+      await show(page, 'trash');
+      await show(page, 'stash');
+      const told = await hearing(page, '戻');
+      const stuck = async (from, at, says, next) => {
+        await page.waitForTimeout(600);
+        await twice(page, from, at);
+        const row = page.locator(`[data-left=${from}] li`).nth(at);
+        same(says, [await until(() => row.getByText(says).count(), 1), await until(async () => (await told()).includes(says), true), await row.getByRole('button').textContent()], [1, true, next]);
+      };
+      await stuck('stash', 0, 'もとの1件が消えています。ごみ箱にあれば、先に戻してください。', '戻す');
+      await stuck('trash', 0, 'いまのデータと入れ替えられないので、戻せません。', '捨てる');
+      await stuck('trash', 1, 'いまのデータのほうが新しいので、戻せません。', '捨てる');
+      await stuck('trash', 2, '前の形のデータなので、戻せません。', '捨てる');
+      await page.waitForTimeout(600);
+      same('続けて押しても、捨てない', (await lines(page, 'trash')).length, 4);
+      const before = await values(page, 'routeVersion');
+      await act(page, 'trash', 0).click();
+      same('戻せない物は、捨てられる。いまのデータは、そのまま', [await until(async () => (await lines(page, 'trash')).length, 3), await values(page, 'routeVersion')], [3, before]);
+      await page.waitForTimeout(600);
+      await act(page, 'trash', 2).click();
+      await failure(page, 'ルート2を戻しました');
+      await page.waitForTimeout(600);
+      await act(page, 'stash', 0).click();
+      same('先にごみ箱から戻せば、重ねられる', await until(async () => (await values(page, 'route'))[uuid(2)]?.name, '前の名前'), '前の名前');
+      // ほかの所で、先に無くなった行。
+      const left3 = await lines(page, 'trash');
+      await stored(page, {}, { trash: [2, 3] });
+      await page.waitForTimeout(600);
+      await page.getByRole('button', { name: /を捨てる$/ }).first().click();
+      await failure(page, '捨てました');
+      quiet(page, '戻せない物');
+      await page.context().close();
+      same('残っていたのは、2件', left3.length, 2);
+
+      // ログインしていない人。
+      const rows = { trash: [left('route', uuid(1), route(1))] };
+      const out = await leftOn(browser, rows, { session: NOBODY, look: { mode: 'open' } });
+      await until(() => bins(out).then((all) => all?.length), 2);
+      same('ログインしていなくても、入口の下に出る', [await button(out, 'Discordでログイン').count(), await bins(out)], [1, ['この端末のごみ箱 1件', EMPTY[1]]]);
+      await show(out, 'trash');
+      await stored(out, {}, { trash: [1] });
+      await act(out, 'trash').click();
+      same('もう無い物は、戻したと言わない', [await until(() => out.getByText('もう、戻してあるか、消えています').count(), 1), await out.getByText('ルート1を戻しました').count(), await values(out, 'route')], [1, 0, {}]);
+      await stored(out, { trash: [{ ...rows.trash[0], n: 1 }] });
+      await out.waitForTimeout(600);
+      await act(out, 'trash').click();
+      same('戻せる。戻し終えても、節は残る', [await until(() => bins(out), EMPTY), Object.keys(await values(out, 'route'))], [EMPTY, [uuid(1)]]);
+      quiet(out, 'ログインしていない');
+      await out.context().close();
+      const empty = await account(browser, { session: NOBODY, look: { mode: 'open' } });
+      await until(() => button(empty, 'Discordでログイン').count(), 1);
+      await empty.waitForTimeout(500);
+      same('戻す物が無ければ、ログインの入口だけ', await empty.locator(RESTORE).count(), 0);
+      await empty.context().close();
+
+      // 2台で、同じ項目を変えた。先に届いたほうが残り、あとのほうは、その端末の退避に入る。
+      const cloud = cloudOf();
+      const pc = await linked(browser, cloud);
+      const phone = await linked(browser, cloud, UA.phone);
+      await pc.route('**/api/sync', (route) => route.abort()); // 1台だけ、つながらない
+      await box(pc, 'ルート').click();
+      await until(async () => (await values(pc, 'publishChoices')).own?.route, false);
+      await box(pc, 'ルート').click();
+      await box(phone, 'ルート').click();
+      await until(() => choices(cloud)?.route, false);
+      await pc.unroute('**/api/sync');
+      await until(async () => { await button(pc, 'もう一度試す').click({ timeout: 500 }).catch(() => {}); return syncing(pc); }, FINE);
+      const LOST = [EMPTY[0], '書き換わる前のもの 1件（入らなかった変更 1件）'];
+      same('先に届いたほうに合い、入らなかった変更が、残る', [await until(() => bins(pc), LOST), await box(pc, 'ルート').isChecked()], [LOST, false]);
+      await show(pc, 'stash');
+      same('何が入らなかったか', await lines(pc, 'stash'), ['ルート 公開する項目の選び · 時刻 に、ほかの端末の変更と重なって、入らなかった']);
+      await act(pc, 'stash').click();
+      same('戻せば、もう1台にも届く', [await until(() => box(pc, 'ルート').isChecked(), true), await until(() => choices(cloud)?.route, true)], [true, true]);
+      quiet(pc, 'ぶつかった');
+    },
+
+    async 'アカウント：戻す物が多い・長い・幅'(browser) {
+      const LONG = '長'.repeat(60);
+      const rows = { trash: Array.from({ length: 121 }, (_, i) => left('route', uuid(i + 1), route(i + 1, i === 120 ? LONG : undefined))), stash: [left('route', uuid(1), { name: 'W'.repeat(60) }, { why: 'lost', whole: false })] };
+      for (const { what, large = false, ...options } of WIDTHS) {
+        const page = await leftOn(browser, rows, options);
+        if (large) await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+        await until(() => bins(page).then((all) => all?.length), 2);
+        await show(page, 'trash');
+        await show(page, 'stash');
+        same(`${what}：はじめは20件`, (await lines(page, 'trash')).length, 20);
+        await button(page, '残りの101件を見る').press('Enter');
+        same(`${what}：100件ずつ足す。焦点は、足した最初の行へ`, [await until(async () => (await lines(page, 'trash')).length, 120), await until(async () => (await focused(page))?.startsWith('ルート101（'), true), await button(page, '残りの1件を見る').count()], [120, true, 1]);
+        await act(page, 'trash').click(); // 戻せた知らせが、長い名前でも、はみ出さない
+        await until(async () => (await lines(page, 'trash')).length, 120);
+        await still(page);
+        same(`${what}：横に、はみ出さない`, await until(() => overflow(page), 0), 0);
+        same(`${what}：押せる物は低くならず、字は切れない`, await page.evaluate(() => {
+          const shown = [...document.querySelectorAll('[data-left] button, [data-left] p, [data-left] li')].filter((el) => el.checkVisibility());
+          return [shown.filter((el) => el.matches('button') && el.getBoundingClientRect().height < 34).map((el) => el.textContent), shown.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent)];
+        }), [[], []]);
+        quiet(page, `戻すの節 ${what}`);
+        await page.context().close();
+      }
+    },
+
     async 'アカウント：公開の記録に載っている1行'(browser) {
       const page = await account(browser);
       same('順位・編成・タイム・走者を、読み上げでも、そのまま読める', await until(() => read(page), line('4位')), line('4位'));
-      same('自分の記録と、一覧を、1度ずつ読む。同期の道は、呼ばない', [askedFor(page, 'records/own'), askedFor(page, 'records/shown'), page.api.asked.filter((name) => name.startsWith('sync'))], [1, 1, []]);
+      same('自分の記録と、一覧を、1度ずつ読む。つないでいない端末では、同期の道は、呼ばない', [askedFor(page, 'records/own'), askedFor(page, 'records/shown'), page.api.asked.filter((name) => name.startsWith('sync'))], [1, 1, []]);
       quiet(page, 'ふつうの1行');
       await page.context().close();
 
@@ -374,12 +993,7 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       await page.context().close();
 
       // 端末に残せない。
-      const full = await account(browser, { before: (p) => p.addInitScript(() => {
-        for (const name of ['put', 'add']) {
-          const write = IDBObjectStore.prototype[name];
-          IDBObjectStore.prototype[name] = function (...all) { if (globalThis.isFull) throw new DOMException('いっぱい', 'QuotaExceededError'); return write.apply(this, all); };
-        }
-      }) });
+      const full = await account(browser, FILLING);
       const ALL = [true, true, true, true];
       await until(() => checked(full), ALL);
       await full.evaluate(() => { globalThis.isFull = true; });
@@ -485,15 +1099,16 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
         }
       }
       // キーだけで、終わりまで。焦点のある物は、隠れない。
-      const keys = await account(browser, { width: 390, height: 600 });
+      const keys = await account(browser, { ...UA.pc, width: 390, height: 600 });
       await until(() => read(keys), line('4位'));
       await button(keys, '名前を変える').focus();
       const walked = [];
-      for (let i = 0; i < 6; i++) {
+      const SYNCED = ['バックアップする', 'スマホをつなぐ', 'つないだ端末を見る'];
+      for (let i = 0; i < 6 + SYNCED.length; i++) {
         walked.push([await focused(keys), (await shownOf(keys)) > 0.9]);
         await keys.keyboard.press(engine() === 'webkit' ? 'Alt+Tab' : 'Tab');
       }
-      same('キーで、上から順に回れる', walked, [['名前を変える', true], ...ITEMS.map((name) => [name, true]), ['ログアウト', true]]);
+      same('キーで、上から順に回れる', walked, [['名前を変える', true], ...SYNCED.map((name) => [name, true]), ...ITEMS.map((name) => [name, true]), ['ログアウト', true]]);
     },
   };
 }
