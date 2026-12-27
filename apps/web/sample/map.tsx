@@ -79,6 +79,8 @@ class SampleMaps implements MapSource, MarkSource {
   /** 答えを、いつまで握っておくか（省けば、`slow` のとおり）。階のほか。 */
   waits: (path: string, nth: number) => Promise<unknown> | null = () => null;
   readonly asked: string[] = [];
+  /** まだ答えていない絵の数。 */
+  flying = 0;
   cancelled = 0;
   #version = 1;
   #maps = SIZES.map((size, at) => mapOf(size, at, this.#version));
@@ -124,12 +126,20 @@ class SampleMaps implements MapSource, MarkSource {
     return isLost ? { type: 'offline' } : { type: 'ok', value: make() };
   }
   readonly picture = async (path: string, signal?: AbortSignal): Promise<MapGot<Blob>> => {
+    this.flying++;
+    try {
+      return await this.#drawn(path, signal);
+    } finally {
+      this.flying--;
+    }
+  };
+  async #drawn(path: string, signal?: AbortSignal): Promise<MapGot<Blob>> {
     const isLost = await this.#ask(path);
     if (signal?.aborted === true) this.cancelled++;
     if (signal?.aborted === true) return { type: 'cancelled' };
     if (this.state !== 'ready') return { type: 'stopped' };
     return isLost ? { type: 'offline' } : { type: 'ok', value: await drawing(path) };
-  };
+  }
 }
 
 /** 作り物の層：印（`count` 個）と、線。層の口の確かめに使う。 */

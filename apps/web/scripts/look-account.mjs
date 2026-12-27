@@ -1,7 +1,8 @@
 // アカウントの画面（DK-0178・DK-0179）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 画面は本物（見本の旗 look.own）。サーバーの答えだけが、作り物。
+import { firstGoto } from './look-goto.ts';
 
-export function accountChecks({ FRAME, open, same, until, still, link, menu, sheet, quiet: noTrouble, overflow, shownOf, json, NOBODY, engine }) {
+export function accountChecks({ FRAME, open, hold, same, until, still, link, menu, sheet, quiet: noTrouble, overflow, shownOf, json, NOBODY, engine }) {
   /** 見本の応答のヘッダーは、どの環境でも同じ行だけなので、環境ごとに決める、ゲームの画像の置き場所を、読めない。編成が、頭文字で出る。 */
   const quiet = (page, what) => noTrouble({ troubles: page.troubles.filter((text) => !text.includes('localhost:8281')) }, what);
   const NAME = { ja: 'かなで', romaji: 'Kanade' };
@@ -196,12 +197,13 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
         same(`${what}：やめて、また開けば、前の訳は無い`, await told(), [[], []]);
       }
       // 続けて2度押しても、要求は1つ。
-      await page.route('**/api/records/name', async (route) => { await new Promise((r) => setTimeout(r, 400)); await route.fallback(); });
+      const let_go = await hold(page, '**/api/records/name');
       page.api['records/name'] = named('つき', 'Tsuki');
       sent.length = 0;
       await field(page, 'ローマ字').press('Enter');
       await field(page, 'ローマ字').press('Enter');
       await save.evaluate((el) => el.click());
+      let_go();
       same('変わったら、大きな名前も、1行の名前も、すぐ替わる。焦点は、鉛筆へ', [await until(() => read(page), line('4位', 'Tsuki')), await until(() => page.locator('main p.voice-figure').first().textContent(), 'Tsuki'), await until(() => focused(page), '名前を変える')], [line('4位', 'Tsuki'), 'Tsuki', '名前を変える']);
       same('だれのつもりかを書いて、1度だけ送る', sent, [{ body: { name: { ja: 'つき', romaji: 'Tsuki' } }, account: 'a1' }]);
       same('済んだことを、知らせる', await until(async () => (await page.getByText('名前を変えました').count()) > 0, true));
@@ -226,24 +228,27 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       // 答えを待つあいだに、また打つ・ほかへ移る。
       const busy = await account(browser);
       await until(() => read(busy), line('4位'));
-      let answer = () => {};
-      await busy.route('**/api/records/name', async (route) => { await new Promise((r) => (answer = r)); await route.fallback(); });
       const isAt = (locator) => locator.evaluate((el) => el === document.activeElement);
-      const asked = () => Promise.all([busy.waitForRequest('**/api/records/name'), button(busy, '保存する').click()]);
+      /** 保存を頼み、答えを待たせる。返すもの：答えを通す関数。 */
+      const asked = async () => {
+        const answer = await hold(busy, '**/api/records/name');
+        await Promise.all([busy.waitForRequest('**/api/records/name'), button(busy, '保存する').click()]);
+        return answer;
+      };
       busy.api['records/name'] = named('つき', 'Tsuki');
       await edit(busy, ' かなで ', 'Kanade ');
       same('前や後ろに空きを足しただけでは、保存できない', await button(busy, '保存する').isDisabled(), true);
       await field(busy, '日本語名').fill('つき');
       await field(busy, 'ローマ字').fill('Tsuki');
-      await asked();
+      const first = await asked();
       await field(busy, 'ローマ字').fill('Tsukiyo');
-      answer();
+      first();
       await busy.getByText('名前を変えました').first().waitFor();
       same('待つあいだに打った字は、欄ごと残り、また保存できる', [await texts(busy), await button(busy, '保存する').isEnabled(), await isAt(field(busy, 'ローマ字'))], [['つき', 'Tsukiyo'], true, true]);
       busy.api['records/name'] = named('つき', 'Tsukiyo');
-      await asked();
+      const second = await asked();
       await box(busy, 'ルート').focus();
-      answer();
+      second();
       same('待つあいだに、ほかへ移っていたら、焦点は動かさない', [await until(() => button(busy, '名前を変える').count(), 1), await isAt(box(busy, 'ルート'))], [1, true]);
       quiet(busy, '待つあいだ');
       await busy.context().close();
@@ -302,8 +307,7 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       for (const [what, session, name] of [['別の人に', WHO({ id: 'a2', name: BETSU }), BETSU], ['同じ人が、また変えた名前に', WHO({ name: SORA }), SORA]]) {
         const slow = await account(browser);
         await until(() => read(slow), line('4位'));
-        let answer = () => {};
-        await slow.route('**/api/records/name', async (route) => { await new Promise((r) => (answer = r)); await route.fallback(); });
+        const answer = await hold(slow, '**/api/records/name');
         slow.api['records/name'] = named('つき', 'Tsuki');
         await edit(slow, 'つき', 'Tsuki');
         await Promise.all([slow.waitForRequest('**/api/records/name'), button(slow, '保存する').click()]);
@@ -346,7 +350,7 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       await group.waitFor();
       same('はじめは、4つとも、公開する', [await until(() => checked(page), [true, true, true, true]), await group.getByRole('checkbox').count()], [[true, true, true, true], 4]);
       const tab = await page.context().newPage();
-      await tab.goto(`${FRAME}/account`);
+      await firstGoto(tab, `${FRAME}/account`);
       await until(() => checked(tab), [true, true, true, true]);
       await box(page, 'ルート').click();
       await box(page, '聖遺物').focus();
@@ -457,6 +461,7 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
             const at = `${what} ${which}${editing ? '（直している）' : ''}`;
             if (editing) await edit(page);
             await still(page);
+            await page.waitForFunction(() => document.fonts.status === 'loaded'); // 代わりの書体では、幅が違う
             same(`${at}：横に、はみ出さない`, await until(() => overflow(page), 0), 0);
             const odd = await page.evaluate(() => {
               const shown = [...document.querySelectorAll('main button, main input, main p, main h2, main label')].filter((el) => el.checkVisibility() && !el.closest('.sr-only'));
@@ -487,6 +492,7 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       // キーだけで、終わりまで。焦点のある物は、隠れない。
       const keys = await account(browser, { width: 390, height: 600 });
       await until(() => read(keys), line('4位'));
+      await until(() => keys.getByRole('checkbox').count(), ITEMS.length); // 1行とは、別に届く
       await button(keys, '名前を変える').focus();
       const walked = [];
       for (let i = 0; i < 6; i++) {

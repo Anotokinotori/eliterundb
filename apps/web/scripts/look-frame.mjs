@@ -9,6 +9,7 @@ import { fonts } from './fonts.ts';
 import { accountChecks } from './look-account.mjs';
 import { enterChecks } from './look-enter.mjs';
 import { firstChecks } from './look-firsts.mjs';
+import { firstGoto } from './look-goto.ts';
 import { moveChecks } from './look-moves.mjs';
 import { PORTS } from './look-port.mjs';
 import { sheetChecks } from './look-sheets.mjs';
@@ -51,7 +52,7 @@ async function fakeApi(context) {
   return api;
 }
 
-export function frameChecks({ same, until, still, overflow, shownOf, focusedName, engine, PATIENCE }) {
+export function frameChecks({ same, until, still, flushed, overflow, shownOf, focusedName, engine, PATIENCE }) {
   /**
    * タブを開く。look：画面の仕掛け（sample/frame/screens.tsx）。waitUntil：どこまで待って返すか。束を止めたままにする確かめでは、`commit` にする
    * （止めた束を待つあいだは、WebKit が、読み終わりを知らせないことがある。そのまま待つと、束を放す所まで、進まない）。
@@ -63,13 +64,20 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
     const page = await context.newPage();
     page.setDefaultTimeout(PATIENCE);
     page.api = api;
+    // 答えを待っている、サイトの今（止めている物・ログイン）の問い合わせ。
+    page.asking = new Set();
+    page.on('request', (one) => {
+      if (one.isNavigationRequest()) page.asking.clear();
+      else if (/\/api\/(?:health|session)$/.test(one.url())) page.asking.add(one);
+    });
+    for (const over of ['requestfinished', 'requestfailed']) page.on(over, (one) => page.asking.delete(one));
     page.troubles = [];
     // 届かないこと・断られたことは、ブラウザが、いつもコンソールに出す（WebKit は、別の画面へ移って止まった通信も）。
     const trouble = (text) => { if (!/Failed to load resource|download failed|due to access control checks/.test(text)) page.troubles.push(text); };
     page.on('pageerror', (e) => trouble(e.message));
     page.on('console', (m) => { if (m.type() === 'error') trouble(m.text()); });
     if (before) await before(page, context);
-    await page.goto(`${FRAME}${path}`, { waitUntil });
+    await firstGoto(page, `${FRAME}${path}`, waitUntil);
     return page;
   }
   /** いまの、道・題・見えている見出し。3つが食い違わないかを、1度に見る。 */
@@ -118,7 +126,35 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
     await page.waitForTimeout(300); // 答えが届いたことの知らせ方は、ブラウザごとに違う
     return request;
   };
+  /**
+   * 答えや束を、止めておく。返すもの：放す関数。届く前の画面を見る所は、いつも、これで止めて、見終わってから放す
+   * （決めた時間だけおくらせると、遅い機械では、見る前に届いて、待っている印が、もう無い）。
+   */
+  const hold = async (page, what) => {
+    let let_go = () => {};
+    const held = new Promise((r) => { let_go = r; });
+    await page.route(what, async (route) => { await held; await route.fallback().catch(() => {}); });
+    return let_go;
+  };
+  /** サイトの今の問い合わせに、全部、答え終わるまで。聞いている途中には、もう1つは送らないので、替える前に待つ。 */
+  const answered = async (page) => { await until(() => page.asking.size, 0); await flushed(page); };
+  /** サイトの今（next）が替わったことにして、聞き直させる（少したって、画面に戻ったときと同じ道）。 */
+  const askAgain = async (page, next = {}) => {
+    await answered(page);
+    Object.assign(page.api, next);
+    await page.evaluate(() => {
+      globalThis.realNow ??= Date.now.bind(Date);
+      globalThis.shift = (globalThis.shift ?? 0) + 120_000;
+      Date.now = () => globalThis.realNow() + globalThis.shift;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  };
   const quiet = (page, what) => same(`${what}：止められた物も、エラーも無い`, page.troubles, []);
+  /**
+   * 画面が描けるまで待つ。題は、束より先に付き、`/` の題は、配る HTML の題と同じなので、題だけでは分からない。描く前の中身の所は、空か「読み込み中」
+   * （まだ作っていない画面にも、置き場所の1枚は、ある）。
+   */
+  const arrived = (page) => until(() => page.evaluate(() => { const box = document.querySelector('main')?.lastElementChild; return box?.childElementCount > 0 && !box.textContent.includes('読み込み中'); }), true);
 
   const checks = {
     async '枠：移る・戻る・進む・読み込み直す'(browser) {
@@ -249,9 +285,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await quick.context().close();
 
       // 分けた束が遅いあいだに、別へ移る。
-      let let_go;
-      const held = new Promise((r) => { let_go = r; });
-      await page.route('**/assets/late-*.js', async (route) => { await held; await route.continue().catch(() => {}); });
+      const let_go = await hold(page, '**/assets/late-*.js');
       await link(page, 'バッグ').click();
       await until(() => page.evaluate(() => location.pathname), '/bag');
       same('束を待つあいだ、はじめは、題も中身も、前の画面のまま', (await at(page)).slice(1), HOME.slice(1));
@@ -291,6 +325,18 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await page.waitForTimeout(200);
       same('待つあいだに、自分で触ったら、動かさない', [await y(page), kept < 1500], [kept, true]);
       quiet(page, '遅い中身');
+
+      // 見た目（CSS）が、束より遅れて届く。WebKit は、CSS を待たずに、束を走らせる（ほかの2つは、待つ）。
+      let send = () => {};
+      const bare = await open(browser, '/', { waitUntil: 'commit', before: async (p) => { send = await hold(p, '**/assets/*.css'); } });
+      await bare.waitForTimeout(1000);
+      same('見た目が届くまで、何も描かない', await bare.evaluate(() => document.getElementById('root')?.childElementCount), 0);
+      send();
+      same('見た目が届いたら、いつもどおり', await until(() => at(bare).catch(() => null), HOME), HOME);
+      quiet(bare, '遅い見た目');
+      const plain = await open(browser, '/', { before: (p) => p.route('**/assets/*.css', (route) => route.abort()) });
+      await plain.getByRole('link', { name: '読み込み直す' }).waitFor();
+      same('見た目が届かなくても、何も無い画面にはしない', true);
     },
 
     async '枠：選んだ物だけが替わる画面'(browser) {
@@ -339,6 +385,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
         await page.goto(FRAME + at);
         await page.locator('main h1, [role=dialog], main').first().waitFor();
         await until(() => page.title().then((title) => title !== 'EliteRunDB'), true);
+        await arrived(page);
         for (const href of await hrefs('header a, nav a')) links.add(href);
         // Ctrl・Shift・中ボタンは、ブラウザに任せる。
         const taken = await page.evaluate(() => {
@@ -361,6 +408,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
         same(`${href}：直接開いても、同じ住所`, await until(() => page.evaluate(() => location.pathname), href), href);
         const title = await until(() => page.title().then((t) => (href === '/' ? t === 'EliteRunDB' : t.endsWith(' - EliteRunDB') && !/見つかりません|読み込み中/.test(t))), true);
         same(`${href}：題が付く`, title);
+        await arrived(page); // 束が届く前に、次を開くと、WebKit は、届かなかったことにする
       }
       quiet(page, '枠のリンク');
 
@@ -437,7 +485,8 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await work.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       await work.locator('[data-pane] a').nth(20).click();
       await until(() => at(work), ['/wishes', '祈願 - EliteRunDB', null]);
-      same('ほかへ移ると、留めるのをやめる', await stuck(work), '0px');
+      await arrived(work); // 待っているあいだに戻ると、前の画面が、そのまま出る（位置を戻す所を、通らない）
+      same('ほかへ移ると、留めるのをやめる', await until(() => stuck(work), '0px'), '0px');
       await work.goBack();
       same('中だけが流れる所も、見ていた所に戻る', await until(() => work.locator('[data-pane]').evaluate((el) => el.scrollTop).catch(() => -1), 800), 800);
       const low = await open(browser, '/tsurumi', { width: 568, height: 320 });
@@ -512,15 +561,20 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
         await closed(page);
         same(`${name}へ移って、メニューが閉じ終わっても、焦点は、中身の面`, [await page.locator('main a').count() > 0, await mainFocused(page)], [true, true]);
       }
-      for (const [how, here, path] of [['goBack', '/hunt', '/hunt/history'], ['goForward', '/hunt/history', '/hunt']]) {
-        await menu(page).click();
-        await still(page);
-        await page[how]();
-        await closed(page);
-        same(`開いたまま ${how} では、閉じるだけ`, await page.evaluate(() => location.pathname), here);
-        await page[how]();
-        same(`もう1度の ${how} で、移る`, await until(() => page.evaluate(() => location.pathname), path), path);
-        same(`そのとき（${how}）の焦点は、中身の面`, await until(() => mainFocused(page), true));
+      for (const when of ['', '遅い端末：']) {
+        // 遅い端末のまね：止めた分を、もとの所へ戻す動きが、0.3 秒あとに届く。
+        if (when) await page.evaluate(() => { const go = history.go.bind(history); history.go = (n) => void setTimeout(() => go(n), 300); });
+        for (const [how, here, path] of [['goBack', '/hunt', '/hunt/history'], ['goForward', '/hunt/history', '/hunt']]) {
+          await menu(page).click();
+          await still(page);
+          await page[how]();
+          await closed(page);
+          if (when) await page.waitForTimeout(1500); // 行きすぎるなら、もう行きすぎている
+          same(`${when}開いたまま ${how} では、閉じるだけ`, await until(() => page.evaluate(() => location.pathname), here), here);
+          await page[how]();
+          same(`${when}もう1度の ${how} で、移る`, await until(() => page.evaluate(() => location.pathname), path), path);
+          same(`${when}そのとき（${how}）の焦点は、中身の面`, await until(() => mainFocused(page), true));
+        }
       }
       await page.goto(`${FRAME}/`);
       await ready(page);
@@ -573,6 +627,52 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       }
     },
 
+    async '枠：止めた戻るのあとに押す'(browser) {
+      // メニューを閉じるだけにした戻るの、もとの所へ戻す分が、まだ届いていないうちに押す。履歴が、出ている画面とずれたまま足すと、
+      // 見ていた画面が履歴から消え、次の戻るで、住所だけが替わる。
+      const chars = ['/characters', 'キャラ - EliteRunDB', 'キャラ'];
+      const matched = (page) => until(async () => { const now = await at(page); const n = /^\/records\/r0*(\d+)$/.exec(now?.[0] ?? '')?.[1]; return JSON.stringify(now) === JSON.stringify(n ? recordAt(Number(n)) : HOME); }, true);
+      for (const { form, late, steps } of [
+        { form: '戻す分が遅い端末で、すぐにリンク', late: 300, steps: [[0, 'back'], [100, 'キャラ']] },
+        { form: '戻す分が遅い端末で、「← 戻る」、リンク', late: 300, steps: [[0, 'back'], [100, '戻る'], [100, 'キャラ']] },
+        { form: '同じ瞬間に2度戻って、リンク', late: 0, steps: [[0, 'back'], [0, 'back'], [200, 'キャラ']] },
+        { form: '同じ瞬間に2度戻って、「← 戻る」、リンク', late: 0, steps: [[0, 'back'], [0, 'back'], [200, '戻る'], [300, 'キャラ']] },
+        { form: '同じ瞬間に2度進んで、リンク', late: 0, steps: [[0, 'forward'], [0, 'forward'], [200, 'キャラ']] },
+      ]) {
+        const page = await open(browser, '/', { api: { session: SOMEONE } });
+        await ready(page);
+        await link(page, '記録 5').click();
+        for (const n of [5, 6]) {
+          await until(() => at(page), recordAt(n));
+          await link(page, '次の記録').click();
+        }
+        await until(() => at(page), recordAt(7));
+        await page.goBack();
+        await until(() => at(page), recordAt(6)); // 前にも、後ろにも、1つより多くある
+        await menu(page).click();
+        await still(page);
+        await page.evaluate(async ([late, steps]) => {
+          const go = history.go.bind(history);
+          if (late) history.go = (n) => void setTimeout(() => go(n), late);
+          for (const [wait, what] of steps) {
+            if (wait) await new Promise((done) => setTimeout(done, wait));
+            if (what === 'back' || what === 'forward') history[what]();
+            else if (what === '戻る') [...document.querySelectorAll('a')].find((a) => a.textContent.endsWith('戻る'))?.click(); // 2度めが通って、ホームまで戻るブラウザでは、無い
+            else document.querySelector('header a[href="/characters"]').click();
+          }
+        }, [late, steps]);
+        await until(() => at(page), chars);
+        await page.waitForTimeout(2500); // あとから動く物があるなら、もう動いている
+        same(`${form}：さいごに押した所に、居る`, await at(page), chars);
+        for (const n of [1, 2]) {
+          await page.goBack();
+          same(`${form}：そのあと${n}つ戻っても、住所と中身が合う`, await matched(page), true);
+        }
+        quiet(page, form);
+        await page.context().close();
+      }
+    },
+
     async '枠：ログインの今'(browser) {
       const page = await open(browser, '/', { api: { session: null } });
       await menu(page).click();
@@ -585,7 +685,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       // ほかのタブで、ログインした。
       const other = await page.context().newPage();
       page.api.session = SOMEONE;
-      await other.goto(`${FRAME}/?login=signed-in`);
+      await firstGoto(other, `${FRAME}/?login=signed-in`);
       await other.getByText('ログインしました').waitFor();
       same('ログインの結果は、住所から消える', await other.evaluate(() => location.href), `${FRAME}/`);
       await sheet(page).getByRole('link', { name: 'アカウント・設定' }).waitFor();
@@ -644,7 +744,8 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       same('規約は、いつでも読める', await until(() => at(page), terms), terms);
       await page.goto(`${FRAME}/admin/queue`);
       await page.waitForTimeout(500);
-      same('管理者の画面は、開ける', (await at(page))[1], '管理者の確認待ち - EliteRunDB');
+      const queue = '管理者の確認待ち - EliteRunDB';
+      same('管理者の画面は、開ける', await until(async () => (await at(page))[1], queue), queue);
       page.api.health = healthy({ all: true });
       await page.reload();
       same('全部を止めると、管理者の画面も、差し替わる', await until(async () => (await at(page)).slice(1), halted), halted);
@@ -713,6 +814,23 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await page.locator('[data-late]').waitFor();
       same('「もう一度」で、描ける', (await at(page)).slice(0, 2), failed.slice(0, 2));
 
+      // 「もう一度」は、消える前に、隠れる。隠れた物が、まだ焦点を持っているうちに、次のこまが来ることがある（Chromium で、20 回に1回ほど）。
+      const quick = await open(browser, '/bag', { before: (p) => p.route('**/assets/late-*.js', (route) => route.abort()) });
+      await until(() => at(quick), failed);
+      await quick.route('**/assets/late-*.js', async (route) => { await new Promise((f) => setTimeout(f, 500)); await route.continue(); });
+      await quick.evaluate(() => {
+        const later = globalThis.requestAnimationFrame;
+        let left = 20;
+        globalThis.requestAnimationFrame = (f) => {
+          if (document.activeElement?.textContent !== 'もう一度' || left-- <= 0) return later(f);
+          queueMicrotask(() => f(performance.now()));
+          return 0;
+        };
+      });
+      await quick.getByRole('button', { name: 'もう一度' }).click();
+      await quick.locator('[data-late]').waitFor();
+      same('押した「もう一度」が消えたら、焦点は、中身の面', await until(() => mainFocused(quick), true));
+
       // 電波が無い：読み込み直さない（ブラウザの「つながらない」画面に、替わってしまう）。
       const off = await open(browser);
       await ready(off);
@@ -722,7 +840,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       same('電波が無いとき', await until(() => at(off), failed), failed);
       await off.getByRole('button', { name: 'もう一度' }).click();
       await off.waitForTimeout(300);
-      same('電波が無いあいだは、読み込み直さない', [again(), await at(off)], [0, failed]);
+      same('電波が無いあいだは、読み込み直さない', [await until(() => at(off), failed), again()], [failed, 0]);
       await link(off, 'キャラ').click();
       const chars = ['/characters', 'キャラ - EliteRunDB', 'キャラ'];
       same('届いている画面へは、移れる', await until(() => at(off), chars), chars);
@@ -744,8 +862,8 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await bad.locator('[data-fine]').waitFor();
       same('「もう一度」で、描ける', await at(bad), chars);
       await bad.evaluate(() => { globalThis.look.broken = true; });
-      await link(bad, '祈願').click();
-      await until(() => at(bad), ['/wishes', '祈願 - EliteRunDB', null]);
+      await link(bad, 'バッグ').click();
+      await bad.locator('[data-late]').waitFor(); // 待っているあいだに戻ると、前の画面は、描き直されずに、そのまま出る
       await bad.goBack();
       await until(() => at(bad), wrong);
       await link(bad, 'ホームへ').click();
@@ -753,11 +871,34 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       same('束が届かない：ほかのエラーは無い', page.troubles.filter((t) => !/module script|Unreached|MIME|^Error$/.test(t)), []);
     },
 
+    // 出かけ始めると、Firefox と Safari は、読みかけの束を取りやめる。届かなかったと見て読み込み直すと、出かけるのを、止めてしまう。
+    async '枠：束を読む途中で、よそへ出かける'(browser) {
+      for (const how of ['リンク', 'ブラウザの戻る']) {
+        const page = await open(browser, '/', {
+          before: async (p) => {
+            await p.route('**/away', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<title>よそ</title>' }));
+            await p.route('**/assets/late-*.js', () => {}); // 束は、届かないまま
+            await firstGoto(p, `${FRAME}/away`);
+          },
+        });
+        await ready(page);
+        const let_go = await hold(page, '**/away');
+        await link(page, 'バッグ').click();
+        await until(() => at(page), ['/bag', 'バッグ - EliteRunDB', null]);
+        const loads = loadsOf(page);
+        await page.evaluate((back) => void setTimeout(() => (back ? history.go(-2) : location.assign('/away')), 0), how === 'ブラウザの戻る');
+        await page.waitForTimeout(2000); // 読み込み直すなら、もう始めている
+        let_go();
+        same(`${how}：行き先に着く`, await until(() => page.title().catch(() => null), 'よそ'), 'よそ');
+        same(`${how}：読み込み直さない`, loads(), 1);
+        quiet(page, `${how}で出かける`); // 行き先を待つあいだ、「読み込めませんでした」も出さない
+      }
+    },
+
     async '枠：端末の側の束が届かない・枠が描けない'(browser) {
       // 開いたとき：枠は、端末の側を待たない。
-      let let_go;
-      const held = new Promise((r) => { let_go = r; });
-      const page = await open(browser, '/', { waitUntil: 'commit', before: (p) => p.route('**/assets/device-side-*.js', async (route) => { await held; await route.continue().catch(() => {}); }) });
+      let let_go = () => {};
+      const page = await open(browser, '/', { waitUntil: 'commit', before: async (p) => { let_go = await hold(p, '**/assets/device-side-*.js'); } });
       await page.getByRole('main').getByText('読み込み中').waitFor();
       same('端末の側を待つあいだも、枠は出ている', [await headShown(page), await page.title()], [56, 'EliteRunDB']);
       let_go();
@@ -839,7 +980,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
 
       for (const path of ['/', record(1), '/hunt/history', '/hunt', '/hunt/routes/7b1c2d3e4f50/edit', '/nothing', '/admin/queue', '/tsurumi/current']) {
         const all = await open(browser, path);
-        await until(() => all.title().then((t) => t !== 'EliteRunDB' || path === '/'), true);
+        await arrived(all);
         for (const width of [320, 360, 390, 720, 768, 1024, 1440, 1920]) {
           await all.setViewportSize({ width, height: 800 });
           same(`${path} ${width}：はみ出さない`, await until(() => overflow(all), 0), 0);
@@ -874,11 +1015,11 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       }
     }
   }
-  Object.assign(checks, sheetChecks({ FRAME, open, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
-  Object.assign(checks, moveChecks({ FRAME, open, same, until, still, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }));
+  Object.assign(checks, sheetChecks({ FRAME, open, hold, askAgain, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
+  Object.assign(checks, moveChecks({ FRAME, open, same, until, still, flushed, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }));
   Object.assign(checks, firstChecks({ FRAME, open, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
-  Object.assign(checks, stopChecks({ FRAME, open, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
-  Object.assign(checks, enterChecks({ FRAME, open, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine }));
-  Object.assign(checks, accountChecks({ FRAME, open, same, until, still, link, menu, sheet, quiet, overflow, shownOf, json, NOBODY, engine }));
+  Object.assign(checks, stopChecks({ FRAME, open, hold, askAgain, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
+  Object.assign(checks, enterChecks({ FRAME, open, hold, answered, askAgain, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine }));
+  Object.assign(checks, accountChecks({ FRAME, open, hold, same, until, still, link, menu, sheet, quiet, overflow, shownOf, json, NOBODY, engine }));
   return { open, checks, shoot };
 }
