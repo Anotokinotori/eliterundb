@@ -1,5 +1,6 @@
 // 自分の狩りの4つの切り替え・画面を移る動き・右下の2つ（DK-0156〜DK-0158）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本の画面は sample/frame/screens.tsx。AI 相談の入口は、look.ai を渡したときだけ出る。
+import { firstGoto } from './look-goto.ts';
 
 const ROUTE = '7b1c2d3e-4f50-4abc-8abc-0123456789ab';
 const RUN = {
@@ -15,7 +16,7 @@ const RUN = {
   team: null,
 };
 
-export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }) {
+export function moveChecks({ FRAME, open, same, until, still, flushed, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }) {
   const ways = (page) => page.getByRole('navigation', { name: '自分の狩り' });
   const WAYS = ['ホーム', '狩り履歴', 'ルート', '動画比較'];
   const pill = (page) => page.getByRole('link', { name: /^AI相談（/ });
@@ -171,8 +172,10 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
         const word = less ? [] : [['英字', 'MY HUNT']];
         await fixed(page).click();
         await ways(page).waitFor();
-        await page.waitForTimeout(100);
-        same(`固定のボタンから：着いた先の英字が受ける${less ? '（動きを減らす設定）' : ''}`, [await came(page), sorted(await took(page))], ['called', sorted([...FADE(ms(360)), ...word])]);
+        const called = sorted([...FADE(ms(360)), ...word]);
+        await until(() => page.evaluate(() => globalThis.moved.length), called.length);
+        await page.waitForTimeout(100); // ほかに動く物があるなら、もう動き始めている
+        same(`固定のボタンから：着いた先の英字が受ける${less ? '（動きを減らす設定）' : ''}`, [await came(page), sorted(await took(page))], ['called', called]);
         await ways(page).evaluate((el) => { globalThis.kept = el; });
         await link(page, '狩り履歴').click();
         await until(() => came(page), 'within');
@@ -260,7 +263,7 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
     async '枠・着く：開き直しと戻るを、くり返す'(browser) {
       if (engine() !== 'webkit') return; // 注意が出るのは、WebKit だけ
       // 大きさの見張りの中で、測りに行ったり、ほかの物の大きさを替えたりすると、まれに注意が出る（steady.ts・size.ts）。間をずらして、くり返す。
-      const page = await open(browser, '/', { width: 719, height: 700 });
+      const page = await open(browser, '/', { width: 719, height: 700, hurry: true });
       let turn = 0;
       const pause = () => page.waitForTimeout((turn++ * 67) % 211);
       const press = (path) => page.evaluate((to) => [...document.querySelectorAll('a[href]')].find((a) => a.getAttribute('href') === to && a.checkVisibility())?.click(), path).catch(() => {}); // 読み込みの途中
@@ -330,7 +333,7 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
       const words = async (tab) => (await tab.evaluate(() => globalThis.words)).filter(Boolean);
       same('実走を残したことが無い人には、始めることを言う', [await until(() => words(page), [START]), await fixed(page).getAttribute('href')], [[START], '/hunt']);
       const other = await page.context().newPage();
-      await other.goto(FRAME);
+      await firstGoto(other, FRAME);
       await until(() => words(other), [START]);
       await page.waitForFunction(() => globalThis.records);
       await page.evaluate((run) => globalThis.records.put('run', run), RUN);
@@ -365,7 +368,7 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
       } });
       await until(() => words(later), [START]);
       const far = await later.context().newPage();
-      await far.goto(FRAME);
+      await firstGoto(far, FRAME);
       await far.waitForFunction(() => globalThis.records);
       await later.evaluate(() => Object.assign(globalThis, { reads: 0, broken: true }) && null);
       const reads = () => later.evaluate(() => globalThis.reads);
@@ -375,16 +378,18 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
       await far.evaluate((id) => globalThis.records.remove('run', id), RUN.id);
       same('また読めるようになれば、替わる', await until(() => words(later), [START, MINE]), [START, MINE]);
       // 残した印は、もう付いていて、書き替わらない。読み直させるために、別の印を足す。
-      const mark = async (name) => { await later.evaluate(() => { globalThis.reads = 0; }); await far.evaluate((at) => globalThis.records.markOnce(at), name); };
-      await mark('look.here');
-      await later.waitForTimeout(500);
-      const again = await reads();
+      const mark = async (name) => {
+        await later.evaluate(() => { globalThis.reads = 0; });
+        await far.evaluate((at) => globalThis.records.markOnce(at), name);
+        await until(async () => (await reads()) > 0, true);
+        await later.waitForTimeout(500); // ほかに読む所があるなら、もう読んでいる
+        return reads();
+      };
+      const again = await mark('look.here');
       await fixed(later).click();
       await ways(later).waitFor();
       await later.waitForTimeout(200);
-      await mark('look.left');
-      await later.waitForTimeout(500);
-      const rest = await reads(); // 初回発見の印（app/firsts.ts）は、どの画面でも、読み直す
+      const rest = await mark('look.left'); // 初回発見の印（app/firsts.ts）は、どの画面でも、読み直す
       same('ほかのタブが印を足すと、読み直す。離れたあとは、ボタンの分は、読みに行かない', [again > rest, rest > 0], [true, true]);
       await later.context().close();
 
@@ -429,7 +434,7 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
         same(`${name}に替えると、前の関数の値を出さず、読めてから替わる`, await until(drawn, seen), seen);
       }
       const count = () => page.evaluate(() => globalThis.drawn.length);
-      const other = async (n) => { await page.evaluate((i) => globalThis.records.markOnce(`look.other-${i}`), n); await page.waitForTimeout(300); };
+      const other = async (n) => { await page.evaluate((i) => globalThis.records.markOnce(`look.other-${i}`), n); await page.waitForTimeout(300); await flushed(page); };
       await other(1); // React は、値が替わったあとの1度だけは、同じ値でも、描いてから捨てる
       const before = await count();
       await other(2);
@@ -452,9 +457,10 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
         if (size) await page.evaluate((s) => { document.documentElement.style.fontSize = s; }, size);
         await page.setViewportSize({ width, height });
         await until(() => fixed(page).count(), 1);
-        await page.waitForTimeout(100);
-        const [a, b] = [await boxOf(pill(page)), await boxOf(fixed(page))];
-        same(`${at}：2つは、重ならず、画面の中にある`, [hits(a, b), [a, b].map((r) => r.left >= 0 && r.right <= width && r.bottom <= height)], [false, [true, true]]);
+        const pair = async () => [await boxOf(pill(page)), await boxOf(fixed(page))];
+        const apart = async () => { const [one, two] = await pair(); return [hits(one, two), [one, two].map((r) => r.left >= 0 && r.right <= width && r.bottom <= height)]; };
+        same(`${at}：2つは、重ならず、画面の中にある`, await until(apart, [false, [true, true]]), [false, [true, true]]);
+        const [a, b] = await pair();
         same(`${at}：押せる広さ`, [a.height >= 44, b.height >= 44, await reached(pill(page)), await reached(fixed(page))], [true, true, true, true]);
         same(`${at}：横の、何も無い所は、後ろの物を押せる`, await page.evaluate(() => { const r = document.querySelector('a[data-calls]').getBoundingClientRect(); return document.elementFromPoint(4, r.top + r.height / 2)?.closest('main, footer') !== null; }));
         const stacked = width >= 720 && height >= 480 && !size;
@@ -504,9 +510,9 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
         await bar.waitFor();
         same(`${width}：下の端の操作の、上に上がる`, await until(async () => (await boxOf(pill(page))).bottom < (await boxOf(bar)).top, true));
         await page.evaluate(() => window.scrollTo(0, 1e6));
-        await page.waitForTimeout(100);
         const field = page.getByLabel('欄 11');
-        same(`${width}：いちばん下の欄が、どちらにも隠れない`, [hits(await boxOf(field), await boxOf(pill(page))), hits(await boxOf(field), await boxOf(bar)), await reached(field)], [false, false, true]);
+        const clear = async () => [hits(await boxOf(field), await boxOf(pill(page))), hits(await boxOf(field), await boxOf(bar)), await reached(field)];
+        same(`${width}：いちばん下の欄が、どちらにも隠れない`, await until(clear, [false, false, true]), [false, false, true]);
         same(`${width}：下の表示も、隠れない`, hits(await boxOf(link(page, 'コード署名の方針')), await boxOf(bar)), false);
         const middle = page.getByLabel('欄 6');
         await middle.evaluate((el) => { window.scrollTo(0, 0); el.scrollIntoView({ block: 'end' }); });
