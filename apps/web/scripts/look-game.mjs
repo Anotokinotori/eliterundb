@@ -249,7 +249,11 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
         // 薄くした人の、絵の代わりの字も、読める。絵が無いときは、代わりの字（880 ほど）が出そろってから見る。
         const least = state ? 1700 : 800;
         let read;
-        await until(async () => (read = await faintTexts(main)).seen > least, true);
+        await until(async () => {
+          read = await faintTexts(main);
+          if (read.seen <= least) await showAll(page); // 見える所へ来たときに取る絵が、流したときに、まだ無かった
+          return read.seen > least;
+        }, true);
         same(`${called}：画面の字は、どれも、後ろの面に対して 4.5:1 以上（${read.seen}）`, [read.faint, read.seen > least], [[], true]);
         if (!state) {
           whole = await places(page);

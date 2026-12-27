@@ -64,6 +64,8 @@ export class Unreached extends Error {
 /** この長さより早く届けば、前の画面のまま待つ（待っている印を、一瞬だけ出さない）。 */
 const PATIENCE = 400;
 const RELOADING = 8000;
+/** 頼んだ「戻る・進む」が、遅い端末でも、もう届いているはずの時間（ms）。 */
+const SLOW = 1000;
 
 /** 表の道を、ルーターの書き方に（`$public?` → `{-$public}`）。 */
 const routerPath = (path: string) => path.replace(/\$(\w+)\?$/, '{-$$$1}');
@@ -159,7 +161,11 @@ export class Site {
   /** 自分で戻し始めて、まだ着いていない。 */
   #leaving = false;
   #tired: ReturnType<typeof setTimeout> | undefined;
-  /** 着いてから、すること。 */
+  /** 止めた戻るのずれを、見に行く（#steady）。 */
+  #calm: ReturnType<typeof setTimeout> | undefined;
+  /** 自分で動く前に、そのずれが直るのを待っている（#straight）。 */
+  #turn: ReturnType<typeof setTimeout> | undefined;
+  /** 着いてから・待ち終わってから、すること。 */
   #later: (() => void)[] = [];
   /** 戻る操作を止めた。住所は、もとのまま。 */
   #held = false;
@@ -336,7 +342,7 @@ export class Site {
   readonly go = (to: string, options: GoOptions = {}) => this.#go(readAddress(to), options, this.#pressed ?? focused());
 
   #go(next: PageAddress, { replace = false, went }: GoOptions, pressed: HTMLElement | null) {
-    if (this.#leaving) {
+    if (this.#leaving || this.#turn !== undefined) {
       this.#later.push(() => this.#go(next, { replace, ...(went && { went }) }, pressed));
       return;
     }
@@ -392,14 +398,10 @@ export class Site {
     this.router.history.replace(href, stateOf(from, over), { ignoreBlocker: true });
   }
   /** 自分で戻る（確かめ済み）。着くまで、ほかの移動は待たせる。 */
-  #pop(steps: number, tries = 5) {
-    if (this.#drift() !== 0 && tries > 0) {
-      setTimeout(() => this.#pop(steps, tries - 1), 100); // 止めた戻るが、まだ直っていない（#steady）。直ってから、数える
-      return;
-    }
+  #pop(steps: number) {
     this.#leaving = true;
     clearTimeout(this.#tired);
-    this.#tired = setTimeout(() => this.#landed(), 1000);
+    this.#tired = setTimeout(() => this.#landed(), SLOW);
     if (steps === -1) this.router.history.back();
     else this.router.history.go(steps);
   }
@@ -410,14 +412,35 @@ export class Site {
     const real: unknown = window.history?.state?.__TSR_index;
     return typeof real === 'number' ? here - real : 0;
   }
-  /** 止めた戻るのあと：続けて押されると、もとの所へ戻す分が、打ち消されることがある。ずれていたら、直す。 */
+  /**
+   * 止めた戻るのあと：続けて押されると、もとの所へ戻す分が、打ち消されることがある。ずれていたら、直す。
+   * 戻す分は、遅い端末では、届くまでにかかる。届く前にもう1つ出すと、行きすぎて、別の画面へ移るので、間を置いてから見る。
+   */
   #steady(tries = 5) {
-    setTimeout(() => {
+    clearTimeout(this.#calm);
+    this.#calm = setTimeout(() => {
       const drift = this.#leaving ? 0 : this.#drift();
       if (drift === 0) return;
       window.history.go(drift);
       if (tries > 1) this.#steady(tries - 1);
-    }, 100);
+    }, SLOW);
+  }
+  /**
+   * 履歴に触るのは、止めた戻るのずれが、直ってから（#steady）。ずれたまま戻ると、行きすぎる。ずれたまま足すと、見ていた画面が履歴から消えて、
+   * 次の「戻る」で、住所だけが替わる。待つあいだに頼まれた移動は、そのあとに。
+   */
+  #straight(act: () => void, tries = 50) {
+    clearTimeout(this.#turn);
+    if (this.#drift() !== 0 && tries > 0) {
+      this.#turn = setTimeout(() => this.#straight(act, tries - 1), 100);
+      return;
+    }
+    this.#turn = undefined;
+    act();
+    if (!this.#leaving) this.#next();
+  }
+  #next() {
+    for (const next of this.#later.splice(0)) next();
   }
   /** 戻る操作を、止める。 */
   #hold(): true {
@@ -428,8 +451,9 @@ export class Site {
   #landed() {
     this.#leaving = false;
     clearTimeout(this.#tired);
+    if (this.#turn !== undefined) return; // 待っていたずれが、直っただけ。動くのは、これから
     if (this.#settled()) for (const draft of this.#drafts) draft.given = false; // 移らなかった（やめた・戻る動きが起きなかった）
-    for (const next of this.#later.splice(0)) next();
+    this.#next();
   }
 
   /** 入れ物を閉じて、next の形にする：開く前の所まで戻り、そこが違う形なら（直接開いた・下も入れ替えた）、置き換えて直す。 */
@@ -450,7 +474,7 @@ export class Site {
   /** 入れ物を閉じる。level：下から何枚目から上を閉じるか（1・2）。 */
   readonly close = (level: number) => {
     const now = this.#shown;
-    if (this.#leaving || !now || !this.#settled()) return; // 続けて押して、戻りすぎない
+    if (this.#leaving || this.#turn !== undefined || !now || !this.#settled()) return; // 続けて押して、戻りすぎない
     const next = readAddress(changeSheets(withoutHash(now.href), now.sheets.slice(0, level - 1)));
     this.#leave(level, focused(), () => this.#closeTo(next));
   };
@@ -458,7 +482,7 @@ export class Site {
   /** 「← 戻る」。サイトの中で移ってきていれば、ブラウザの戻ると同じ、1つ前へ。無ければ、意味の上の親に、置き換える。 */
   readonly back = (parent: string) => {
     const now = this.#shown;
-    if (this.#leaving || !now || !this.#settled()) return; // 続けて押して、2つ戻らない（サイトの外へ出てしまう）
+    if (this.#leaving || this.#turn !== undefined || !now || !this.#settled()) return; // 続けて押して、2つ戻らない（サイトの外へ出てしまう）
     const pressed = this.#pressed;
     this.#leave(0, pressed, () => {
       if (now.depth > 0) this.#pop(-1);
@@ -485,13 +509,13 @@ export class Site {
   }
   /** level 枚目から上の中身を消す前に：書きかけがあれば、尋ねてから。 */
   #leave(level: number, from: HTMLElement | null, act: () => void) {
-    if (!this.#unsaved(level)) return act();
+    if (!this.#unsaved(level)) return this.#straight(act);
     leaving.ask({
       level,
       from,
       go: () => {
         for (const draft of this.#drafts) if (draft.level >= level) draft.given = true;
-        act();
+        this.#straight(act);
       },
     });
   }

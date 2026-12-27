@@ -6,6 +6,7 @@ import './sample.css';
 import '../src/design/fonts.ts';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { styled } from '../src/design/styled.ts';
 import { UiProvider } from '../src/ui/provider.tsx';
 import { GamePage } from './game.tsx';
 import { MapPage } from './map.tsx';
@@ -15,10 +16,11 @@ const root = document.getElementById('root');
 if (!root) throw new Error('画面を置く場所（#root）が、sample/index.html にありません。');
 const query = new URLSearchParams(location.search);
 
-createRoot(root).render(
+const page = (
   <StrictMode>
     <UiProvider>
       {query.has('map') ? <MapPage /> : query.has('game') ? <GamePage /> : <SamplePage />}
     </UiProvider>
-  </StrictMode>,
+  </StrictMode>
 );
+void styled().then(() => createRoot(root).render(page));

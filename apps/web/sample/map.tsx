@@ -67,6 +67,8 @@ class SampleMaps implements MapSource {
   /** 取れない絵か（階のデータも）。 */
   loses: (path: string) => boolean = () => false;
   readonly asked: string[] = [];
+  /** まだ答えていない絵の数。 */
+  flying = 0;
   cancelled = 0;
   #version = 1;
   #maps = SIZES.map(mapOf);
@@ -98,12 +100,21 @@ class SampleMaps implements MapSource {
   readonly floors = (map: MapEntry): Promise<MapGot<MapFloors>> => Promise.resolve(this.loses(map.floors) ? { type: 'offline' } : { type: 'ok', value: map.id === '1' ? floorsOf(this.#version) : { groups: [] } });
   readonly picture = async (path: string, signal?: AbortSignal): Promise<MapGot<Blob>> => {
     this.asked.push(path);
-    if (this.slow > 0) await new Promise((done) => setTimeout(done, this.slow));
+    this.flying++;
+    try {
+      return await this.#answer(path, signal);
+    } finally {
+      this.flying--;
+    }
+  };
+  async #answer(path: string, signal?: AbortSignal): Promise<MapGot<Blob>> {
+    // やめたら、すぐ終わる（本物の要求と、同じ）。
+    if (this.slow > 0) await new Promise((done) => { setTimeout(done, this.slow); signal?.addEventListener('abort', done); });
     if (signal?.aborted === true) this.cancelled++;
     if (signal?.aborted === true) return { type: 'cancelled' };
     if (this.state !== 'ready') return { type: 'stopped' };
     return this.loses(path) ? { type: 'offline' } : { type: 'ok', value: await drawing(path) };
-  };
+  }
 }
 
 /** 作り物の印（`count` 個）と、線。印は、先に1枚の小さな絵にしておく。 */

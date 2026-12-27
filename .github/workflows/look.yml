@@ -1,0 +1,40 @@
+name: 画面の確かめ
+
+# 見本の画面を、3つのブラウザで動かして確かめる（npm run look の全部の節。DK-0089）。手で起こす。
+# - PR の確かめ（ci.yml）には入れない：時計と描画を待つ確かめで、続けて通ることを、まだ見きっていない（DK-0089）。
+# - 秘密も、環境も、使わない。撮った画像は、成果物に出さない。
+# - 起こせるのは、このファイルが main にも、その枝にもあるとき。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    name: 画面の確かめ
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: 部品の確かめ（入れる前に）
+        run: node tools/deps/check.mjs
+      - name: 部品を入れる（ロックファイルのとおり）
+        run: npm ci --ignore-scripts
+      # 代わりの書体（theme.css の --font-body）が1つも無いと、「書体が届かないとき」の確かめが合わない。
+      - name: ブラウザと、代わりの書体を入れる
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk
+          npx --no -- playwright install --with-deps ${{ matrix.browser }}
+      - name: 見本の画面を動かして確かめる
+        run: npm run look -w @eliterundb/web -- ${{ matrix.browser }}
