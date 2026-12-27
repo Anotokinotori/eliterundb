@@ -108,10 +108,10 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, reloaded, same
       }
     },
 
-    async '試し：重ねる押し方'(browser) {
+    ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((turn) => [`試し：重ねる押し方 ${turn}`, async (browser) => {
       let lost = 0;
       let moved = 0;
-      const N = 60;
+      const N = 30;
       for (let i = 0; i < N; i++) {
         const page = await open(browser, '/ai', { width: i % 2 ? 390 : 1280, height: 800 });
         await people(page);
@@ -136,15 +136,15 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, reloaded, same
         await link(page, 'はじめの狩り').click();
         const done = await Promise.race([page.waitForFunction(() => location.search.includes('hunted'), null, { timeout: 6000 }).then(() => true, () => false)]);
         const wrote = await page.evaluate(() => globalThis.wrote);
-        const tops = new Set(wrote.filter(([type]) => ['pointerdown', 'mousedown', 'mouseup', 'click'].includes(type)).map((one) => JSON.stringify(one[3])));
+        const tops = new Set(wrote.filter(([type]) => ['pointerdown', 'mousedown', 'mouseup', 'click'].includes(type)).slice(-4).map((one) => JSON.stringify(one[3])));
         if (tops.size > 1) moved++;
         if (!done) lost++;
-        if (!done || tops.size > 1 || i < 2) console.log('PROBE', i, done, JSON.stringify(wrote.slice(-14)));
+        if (!done ) console.log('PROBE', turn, i, done, JSON.stringify(wrote.slice(-14)));
         await page.context().close();
       }
       console.log(`PROBE 押したことが消えた ${lost}/${N}・押しているあいだに動いた ${moved}/${N}`);
       same('試し', 1, 1);
-    },
+    }])),
 
     async '枠・入れ物：2つ重ねる'(browser) {
       for (const width of [1280, 390]) {
