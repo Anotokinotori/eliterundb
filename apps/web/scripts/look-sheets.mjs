@@ -108,6 +108,44 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, reloaded, same
       }
     },
 
+    async '試し：重ねる押し方'(browser) {
+      let lost = 0;
+      let moved = 0;
+      const N = 60;
+      for (let i = 0; i < N; i++) {
+        const page = await open(browser, '/ai', { width: i % 2 ? 390 : 1280, height: 800 });
+        await people(page);
+        await page.evaluate(() => {
+          globalThis.wrote = [];
+          const find = () => [...document.querySelectorAll('[role=dialog] a')].find((el) => el.textContent === 'はじめの狩り');
+          let first = null;
+          const note = (type, e, more) => {
+            const one = find();
+            first ??= one ?? null;
+            const r = one?.getBoundingClientRect();
+            globalThis.wrote.push([type, Math.round(performance.now()), Math.round(e.clientY), r ? [Math.round(r.top), Math.round(r.bottom)] : null, e.target.tagName, one === e.target, one === first, document.querySelector('[data-starting-style]') !== null, ...more]);
+          };
+          for (const type of ['pointermove', 'pointerdown', 'mousedown', 'mouseup', 'click']) window.addEventListener(type, (e) => note(type, e, []), true);
+          window.addEventListener('click', (e) => note('click-end', e, [e.defaultPrevented]));
+          new MutationObserver(() => { const has = find() !== undefined; if (has !== globalThis.has) { globalThis.has = has; globalThis.wrote.push(['link', Math.round(performance.now()), has]); } }).observe(document.documentElement, { subtree: true, childList: true, attributes: true });
+        });
+        await link(page, 'はじめに').click();
+        await opened(page, 'はじめに');
+        await y(page);
+        await steps(page);
+        await link(page, 'はじめの狩り').click();
+        const done = await Promise.race([page.waitForFunction(() => location.search.includes('hunted'), null, { timeout: 6000 }).then(() => true, () => false)]);
+        const wrote = await page.evaluate(() => globalThis.wrote);
+        const tops = new Set(wrote.filter(([type]) => ['pointerdown', 'mousedown', 'mouseup', 'click'].includes(type)).map((one) => JSON.stringify(one[3])));
+        if (tops.size > 1) moved++;
+        if (!done) lost++;
+        if (!done || tops.size > 1 || i < 2) console.log('PROBE', i, done, JSON.stringify(wrote.slice(-14)));
+        await page.context().close();
+      }
+      console.log(`PROBE 押したことが消えた ${lost}/${N}・押しているあいだに動いた ${moved}/${N}`);
+      same('試し', 1, 1);
+    },
+
     async '枠・入れ物：2つ重ねる'(browser) {
       for (const width of [1280, 390]) {
         for (const [first, a, aTitle, second, b, bTitle] of [

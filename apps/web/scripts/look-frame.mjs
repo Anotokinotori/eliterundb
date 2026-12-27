@@ -82,16 +82,14 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
     page.on('framenavigated', (frame) => { if (frame === page.mainFrame()) leaving = false; });
     // 届かないこと・断られたことは、ブラウザが、いつもコンソールに出す（WebKit は、別の画面へ移って止まった通信も）。
     const trouble = (text) => { if (!(leaving && text.startsWith('Unreached')) && !/Failed to load resource|download failed|due to access control checks/.test(text)) page.troubles.push(text); };
-    page.on('request', (one) => { if (page.told && /assets\/.*js$/.test(one.url())) console.log('PROBE ask', leaving, Date.now() - page.told, one.url().split('/').pop()); });
-    page.on('pageerror', (e) => { if (e.message.includes('束が')) console.log('PROBE error', leaving, page.url()); trouble(e.message); });
-    page.on('console', (m) => { if (m.text().includes('束が')) console.log('PROBE console', leaving, Date.now() - (page.told ?? 0), page.url(), m.text().slice(0, 60)); });
+    page.on('pageerror', (e) => trouble(e.message));
     page.on('console', (m) => { if (m.type() === 'error') trouble(m.text()); });
     if (before) await before(page, context);
     await firstGoto(page, `${FRAME}${path}`, waitUntil);
     page.loaded = () => until(() => reading.size, 0);
     for (const name of hurry ? [] : ['goto', 'reload']) {
       const go = page[name].bind(page);
-      page[name] = async (...all) => { await page.loaded(); leaving = true; page.told = Date.now(); return go(...all).finally(() => { page.told = undefined; }); };
+      page[name] = async (...all) => { await page.loaded(); leaving = true; return go(...all); };
     }
     return page;
   }
