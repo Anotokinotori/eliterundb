@@ -342,6 +342,7 @@ const CHECKS = {
       const page = await context.newPage();
       page.on('request', (r) => { pending.add(r); note(`→ ${r.resourceType()} ${r.url().slice(-50)}`); });
       page.on('requestfinished', (r) => { pending.delete(r); note(`済 ${r.url().slice(-50)}`); });
+      page.on('response', (r) => { if (r.request().isNavigationRequest()) note(`答えの頭 ${r.status()} ${r.url().slice(-50)}`); });
       page.on('requestfailed', (r) => { pending.delete(r); note(`× ${r.url().slice(-50)} ${r.failure()?.errorText}`); });
       page.on('console', (m) => note(`言 ${m.type()} ${m.text().slice(0, 160)}`));
       page.on('pageerror', (e) => note(`誤 ${e.message.slice(0, 160)}`));
@@ -376,8 +377,13 @@ const CHECKS = {
         console.log(`試し：サーバーの側（変わったこと）：${JSON.stringify(said.filter(([at, line]) => at > -2000 && /来ない|止まって|読めない|終わらない/.test(line)))}`);
         console.log(`試し：つながり：${run(`ss -tanpo '( sport = :${PORTS.sample} or dport = :${PORTS.sample} )' | grep -v TIME-WAIT | head -60`)}`);
         console.log(`試し：プロセス：${run('ps -eo pid,ppid,etimes,stat,wchan:24,args | grep -i "wpe\\|minibrowser" | grep -v grep | cut -c1-150')}`);
-        for (let i = 0; i < 60 && pending.size > 0; i++) await page.waitForTimeout(1000);
-        console.log(`試し：さらに待つと：${pending.size > 0 ? 'まだ来ない' : '来た'}（${Date.now() - from}）。終わりの音：${JSON.stringify(heard.slice(-6))}`);
+        console.log(`試し：答えの頭は：${JSON.stringify(heard.filter((h) => h.includes('答えの頭')))}`);
+        const went = Date.now();
+        const twice = await page.goto(`${HOME}?${mark}&twice`, { timeout: 15_000 }).then(() => '読めた', (e) => `読めない：${e.message.split('\n')[0]}`);
+        console.log(`試し：同じ窓で、もう1度開くと：${twice}（${Date.now() - went}ms）`);
+        const beside = await context.newPage();
+        const sat = Date.now();
+        console.log(`試し：同じ窓の、別のタブで開くと：${await beside.goto(`${HOME}?${mark}&beside`, { timeout: 15_000 }).then(() => '読めた', (e) => `読めない：${e.message.split('\n')[0]}`)}（${Date.now() - sat}ms）`);
       }
       await context.close();
     }
