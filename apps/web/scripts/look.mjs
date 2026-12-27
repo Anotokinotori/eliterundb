@@ -1128,6 +1128,7 @@ const CHECKS = {
     const ends = () => at.evaluateAll((all) => all.map((el) => { const r = el.getBoundingClientRect(); return [r.top, r.bottom]; }));
     /** 1つめの札の、左・上・右。欠けても、欠けなくても、同じ所に出る。 */
     const place = () => at.first().evaluate((el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right].map(Math.round); });
+    await page.evaluate(() => document.activeElement.blur()); // 焦点が中にあると、欠けたときに、そのボタンまで流れる
     await high(600);
     await settled();
     const foot = Math.ceil((await ends())[0][1]);

@@ -65,7 +65,7 @@ export function stopChecks({ FRAME, open, hold, same, until, still, at, link, me
       const let_go = await hold(again, '**/api/health');
       await again.reload();
       await again.getByRole('main').getByText('読み込み中').waitFor();
-      await again.waitForTimeout(500);
+      await again.waitForTimeout(500); // 待つあいだに出る物があるなら、もう出ている
       let_go();
       await halted(again);
       same('2度めは、枠も中身も、1コマも見せない', await again.evaluate(() => globalThis.seen), 0);
