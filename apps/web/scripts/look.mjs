@@ -1515,8 +1515,19 @@ const CHECKS = {
     const without = await open(browser, { url });
     const guide = (page) => part(page, '使い方の説明').getByRole('group');
     same('見える所に来るまで、映像を読みに行かない', await guide(without).locator('video').count(), 0);
-    /** 見える所へ送って、動くまで。WebKit は、読み終わるときに、送った所を頭に戻すことがある。描き終わる前に送ると、上の物が伸びて、外れることもある。 */
-    const plays = (page) => until(() => guide(page).evaluate((el) => { el.scrollIntoView({ block: 'center' }); return el.querySelector('ol button > *').getAnimations()[0].playState; }), 'running');
+    /**
+     * 見える所へ送って、動くまで。WebKit は、読み終わるときに、送った所を頭に戻すことがある。描き終わる前に送ると、あとから上の物が伸びて、また外れて止まる
+     * ので、頁の高さが替わらなくなるまで、送り直す。
+     */
+    const plays = (page) => {
+      const sent = () => guide(page).evaluate((el) => { el.scrollIntoView({ block: 'center' }); return [el.querySelector('ol button > *').getAnimations()[0].playState, document.documentElement.scrollHeight]; });
+      return until(async () => {
+        const [, before] = await sent();
+        await flushed(page);
+        const [state, tall] = await sent();
+        return tall === before ? state : 'growing';
+      }, 'running');
+    };
     same('映像が届かなくても、絵は動き、映像の場所には、止めた絵がある', [await plays(without), await until(() => guide(without).locator('video').count(), 0), await guide(without).locator('img').evaluate((el) => el.complete && el.naturalWidth > 0)], ['running', 0, true]);
 
     // 開いたまま、場面の並びや字が差し替わっても、止めた絵と印が、古いまま残らない。

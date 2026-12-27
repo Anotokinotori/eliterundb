@@ -417,7 +417,7 @@ export function sheetChecks({ FRAME, open, hold, same, until, still, link, menu,
       await link(off, '遅い物').click();
       await box(off, '遅い物').getByText('読み込めませんでした').waitFor();
       await box(off, '遅い物').getByRole('button', { name: 'もう一度' }).click();
-      await box(off, '遅い物').getByText('読み込み中').waitFor();
+      await off.waitForTimeout(500); // 読み込み直すなら、もう読み込み直している
       await box(off, '遅い物').getByText('読み込めませんでした').waitFor();
       same('電波が無いあいだは、読み込み直さず、入れ物の中で伝える', again(), 0);
       await off.keyboard.press('Escape');

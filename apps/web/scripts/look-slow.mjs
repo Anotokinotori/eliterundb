@@ -41,12 +41,28 @@ function lateFrame() {
   };
 }
 
-/** 確かめが、窓やページに足す答え（route）も、遅らせる。 */
+const answers = new WeakSet();
+/** 答えを送るのを、遅らせる（ほかへ回された頼みを、2度は遅らせない）。 */
+function lateAnswer(one) {
+  if (answers.has(one)) return;
+  answers.add(one);
+  for (const name of ['fulfill', 'continue']) {
+    const send = one[name].bind(one);
+    one[name] = async (...all) => { await some(); await send(...all); };
+  }
+}
+/** 確かめが、窓やページに足す答え（route）も、遅らせる。頼みは、少しあとに、頼まれた順で受け取る。答えの届く順は、ばらばら。 */
 function lateRoutes(on) {
   const [route, unroute] = [on.route.bind(on), on.unroute.bind(on)];
   const swapped = new WeakMap();
+  let before = Promise.resolve();
   on.route = (what, act, ...rest) => {
-    swapped.set(act, async (one) => { await some(); await act(one); });
+    swapped.set(act, async (one) => {
+      before = Promise.all([before, some()]);
+      await before;
+      lateAnswer(one);
+      await act(one);
+    });
     return route(what, swapped.get(act), ...rest);
   };
   on.unroute = (what, act) => unroute(what, swapped.get(act) ?? act);
