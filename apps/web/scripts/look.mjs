@@ -4,6 +4,8 @@
 //   npm run look -w @eliterundb/web -- chromium          1つのブラウザだけ
 //   npm run look -w @eliterundb/web -- chromium --only タブ
 //                                                        名前に「タブ」が入る確かめだけ（撮らない）。撮るだけなら「撮る」
+//   npm run look -w @eliterundb/web -- firefox --slow frame
+//                                                        遅い機械のまねをして走らせる（draw・frame・reply。look-slow.mjs）
 //   npm run look -w @eliterundb/web -- --beside <見本の道> <並べる画面の URL>
 //                                                        2つを同じ幅で撮り、左右に並べた1枚にする（左が、いま作っているもの）
 //   LOOK_AT_ONCE=1 npm run look …                       起こすプロセスの数を、ここまでにする。ほかの写しの確かめと、同時に走らせるとき
@@ -26,9 +28,9 @@ import { fonts } from './fonts.ts';
 import { frameChecks, serveFrame } from './look-frame.mjs';
 import { gameChecks } from './look-game.mjs';
 import { askedAgain, firstGoto } from './look-goto.ts';
-import { crowd, slowDown } from './look-slow.mjs';
 import { mapChecks } from './look-map.mjs';
 import { PORTS } from './look-port.mjs';
+import { SLOW, slowDown } from './look-slow.mjs';
 
 const WEB = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(WEB, '.look');
@@ -44,8 +46,13 @@ const args = process.argv.slice(2);
 /** 自分が、`feed` で起こした子か（サーバーは、親が立てている）。 */
 const served = args.at(-1) === '--served';
 if (served) args.pop();
-const onlyAt = args.indexOf('--only');
-const only = onlyAt < 0 ? '' : (args.splice(onlyAt, 2)[1] ?? '');
+/** 名前のあとに書いた値を、引数から取り出す。 */
+const taken = (name) => {
+  const at = args.indexOf(name);
+  return at < 0 ? '' : (args.splice(at, 2)[1] ?? '');
+};
+const only = taken('--only');
+const slow = taken('--slow');
 
 function headers() {
   const all = {};
@@ -301,10 +308,15 @@ const lateChips = (page, group) => {
       await chip(name).focus();
       await page.keyboard.press('Enter');
     },
-    /** 外れたあとの、焦点のある所（部品が移すのは、2コマあと。借りた部品が、あとから移し直さないかも見るので、長めに待つ）。 */
+    /** 外れたあとの、焦点のある所（部品が移すのは、2コマあと。遅い機械でも足りるように、こまで数える。借りた部品が、あとから移し直さないかも見るので、長めに待つ）。 */
     after: async (name) => {
       await chip(name).waitFor({ state: 'detached' });
-      return page.evaluate(() => new Promise((r) => setTimeout(() => requestAnimationFrame(() => { const at = document.activeElement; r(at === document.body ? 'どこにも無い' : (at.getAttribute('aria-label') ?? at.textContent)); }), 150)));
+      return page.evaluate(async () => {
+        for (let i = 0; i < 4; i++) await new Promise((r) => { requestAnimationFrame(r); });
+        await new Promise((r) => { setTimeout(r, 150); });
+        const at = document.activeElement;
+        return at === document.body ? 'どこにも無い' : (at.getAttribute('aria-label') ?? at.textContent);
+      });
     },
   };
 };
@@ -1863,7 +1875,7 @@ const CHECKS = {
     for (let i = 3; i > 0; i--) {
       await page.keyboard.press('Enter');
       await until(async () => (await seatNames()).length, i - 1);
-      await page.waitForTimeout(80);
+      if (i > 1) await until(() => focusedName(page), all[i - 2]); // 焦点が隣へ移ってから、次を押す
     }
     same('全部外れても、焦点は、席の並びに残る', await until(() => focusedName(page), '選んでいるもの'), '選んでいるもの');
 
@@ -2441,7 +2453,7 @@ if (served) {
   process.on('disconnect', () => process.exit(1)); // 親が止められたら、残らない。
   engine = args[0];
   const browser = await playwright[engine].launch();
-  if (process.env.LOOK_SLOW) slowDown(browser, process.env.LOOK_SLOW);
+  if (slow) slowDown(browser, slow);
   let isOver = false;
   browser.on('disconnected', () => {
     if (!isOver) process.exit(1); // ブラウザだけが落ちた。残りは、次のプロセスがする。
@@ -2465,8 +2477,8 @@ if (served) {
   await new Promise(() => {}); // 親が、終わりを言うまで
 }
 
-/** 1つの仕事に許す長さ（ミリ秒）。いちばん長いものでも、2分に届かない。越えたら、終わらないものとして、止める（番を持ち続けないように）。 */
-const LIMIT = 15 * 60_000;
+/** 1つの仕事に許す長さ（分）。いちばん長いものでも、2分に届かない。越えたら、終わらないものとして、止める（番を持ち続けないように）。 */
+const LIMIT = slow ? 15 : 5;
 /** ブラウザが、答えを受け取りそこねて、頼み直した所（look-goto.ts）。 */
 const again = [];
 /** 仕事ごとの、かかった秒。終わりに `.look/times.txt` に、長い順に書く。 */
@@ -2480,7 +2492,7 @@ const feed = (name, jobs) =>
     let bell;
     let isLate = false;
     let isReady = false;
-    const child = fork(fileURLToPath(import.meta.url), [name, ...(only ? ['--only', only] : []), '--served']);
+    const child = fork(fileURLToPath(import.meta.url), [name, ...(only ? ['--only', only] : []), ...(slow ? ['--slow', slow] : []), '--served']);
     child.on('message', (sent) => {
       clearTimeout(bell);
       isReady = true;
@@ -2498,12 +2510,12 @@ const feed = (name, jobs) =>
         isLate = true;
         child.kill();
         setTimeout(() => child.kill('SIGKILL'), 10_000).unref(); // 台本そのものが回り続けていると、上では終わらない
-      }, LIMIT);
+      }, LIMIT * 60_000);
       child.send(title ?? null, () => {}); // 落ちた直後なら、届かない（終わったことは、exit で分かる）
     });
     child.on('exit', () => {
       clearTimeout(bell);
-      if (now !== null) failures.push(`${name}：${now}：${isLate ? '5分で終わりませんでした' : '途中で止まりました'}`);
+      if (now !== null) failures.push(`${name}：${now}：${isLate ? `${LIMIT}分で終わりませんでした` : '途中で止まりました'}`);
       if (!isReady) failures.push(`${name}：ブラウザを起こせませんでした（残り ${jobs.splice(0).length}）`);
       resolve();
     });
@@ -2554,10 +2566,9 @@ try {
     await browser.close();
   } else {
     if (Object.keys(JOBS).length === 0) throw new Error(`「${only}」が題に入った確かめが、ありません。`);
+    if (slow && !(slow in SLOW)) throw new Error(`--slow のあとに書けるのは、${Object.keys(SLOW).join('・')}。`);
     const engines = args.length ? args : ['chromium', 'firefox', 'webkit'];
-    const rest = crowd(process.env.LOOK_SLOW === 'cpu' ? 2 * availableParallelism() : 0);
     await share(engines);
-    await rest();
     writeFileSync(join(OUT, 'times.txt'), times.toSorted(([a], [b]) => b - a).map((one) => `${one.join(' 秒　')}\n`).join(''));
   }
 } finally {

@@ -663,7 +663,7 @@ export function sheetChecks({ FRAME, open, hold, same, until, still, link, menu,
       await pick(page, 2).click();
       await drop(page).click();
       await is(page, '消して、別の候補へ', shown([person(2)], ['人 2 の詳細']));
-      await opened(page, '人 2 の詳細');
+      await until(() => focusedName(page), '人 2'); // 一覧から続けて選ぶ入れ物なので、焦点は、押した候補に残る
       await page.keyboard.press('Escape');
       await is(page, '上の書きかけが無くなったら、下は、尋ねずに閉じる', shut());
       quiet(page, '重ねた上の書きかけ');

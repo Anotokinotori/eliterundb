@@ -112,9 +112,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [firefox, webkit]
-        kind: [none, cpu]
-        round: [1, 2, 3]
+        browser: [chromium, firefox, webkit]
+        kind: ['', '--slow draw', '--slow frame', '--slow reply']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -127,15 +126,13 @@ jobs:
       - name: 部品を入れる（ロックファイルのとおり）
         run: npm ci --ignore-scripts
       - name: ブラウザと、代わりの書体を入れる
+        timeout-minutes: 10
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk
           npx --no-install playwright install --with-deps ${{ matrix.browser }}
       - name: 見本の画面を動かして確かめる
-        env:
-          LOOK_SLOW: ${{ matrix.kind }}
-          LOOK_LATE: ${{ matrix.kind == 'draw' && 400 || 150 }}
-        run: for i in 1 2 3; do npm run look -w @eliterundb/web -- ${{ matrix.browser }} --only '地図：' || true; done
+        run: npm run look -w @eliterundb/web -- ${{ matrix.browser }} ${{ matrix.kind }}
 
   # ほかの全部のジョブの結果を、1つにまとめる。main の保護は、このジョブの名前を必須にしている（DK-0028）。
   # if: always() が要る：外すと、ほかのジョブが落ちたときに、このジョブは飛ばされ、GitHub は飛ばされた必須の確かめを「通った」と数える。

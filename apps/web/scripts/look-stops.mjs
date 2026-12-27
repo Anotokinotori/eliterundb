@@ -333,17 +333,19 @@ export function stopChecks({ FRAME, open, hold, same, until, still, at, link, me
       same('窓を出しているあいだに、止めるのが終わったら、窓を下げて、画面を出す', [await until(() => dialog(page, NAME).count(), 0), (await at(page))[0]], [0, '/submit']);
       const field = page.getByRole('main').getByRole('textbox').first();
       await field.fill('あ');
+      const asks = () => page.api.asked.filter((name) => name === 'health').length;
+      const loads = asks() + 1;
       await turn(page, off);
+      await until(asks, loads);
       await page.waitForTimeout(300);
       same('使っている途中で止まったら、画面は、そのまま', [await page.getByRole('dialog').count(), await field.inputValue()], [0, 'あ']);
-      const loads = page.api.asked.filter((name) => name === 'health').length;
       await field.fill('');
       await menu(page).click();
       await sheet(page).getByRole('link', { name: 'ホーム', exact: true }).click();
       await ready(page);
       await link(page, '記録申請').click();
       await dialog(page, NAME).waitFor();
-      same('1度離れたら、もう使っている途中ではない：窓で知らせる', [await page.getByRole('main').getByRole('textbox').count(), page.api.asked.filter((name) => name === 'health').length], [0, loads]);
+      same('1度離れたら、もう使っている途中ではない：窓で知らせる', [await page.getByRole('main').getByRole('textbox').count(), asks()], [0, loads]);
       quiet(page, '機能の窓');
 
       let let_go = () => {};
@@ -420,7 +422,7 @@ export function stopChecks({ FRAME, open, hold, same, until, still, at, link, me
       same('まとめた中でたたんでも、焦点は、まとめた行', [await until(() => fold.count(), 0), await on(page, row)], [0, true]);
       await page.setViewportSize({ width: 1280, height: 800 });
       await turn(page, healthy({}, [closing(3000)]));
-      await until(async () => (await bands(page))[0].length, 0);
+      await until(async () => (await bands(page))[0].includes('accident'), false);
 
       // 読み上げ：あとから出た事故だけ。
       const said = () => page.locator('section[aria-live] > .sr-only').allTextContents();
@@ -473,6 +475,7 @@ export function stopChecks({ FRAME, open, hold, same, until, still, at, link, me
       const low = await open(browser, '/', { api: { health: healthy({}, [accident()]) } });
       await ready(low);
       await until(async () => (await bands(low))[0].length, 1);
+      await until(() => low.evaluate(() => document.documentElement.style.getPropertyValue('--lead') !== ''), true); // 帯の高さの分が、下にも空いてから
       const room = (more) => low.getByRole('main').evaluate((el, px) => { el.style.paddingBottom = px ? `calc(${getComputedStyle(el).paddingBottom} + ${px}px)` : ''; }, more);
       await room(30);
       const end = await low.evaluate(() => { window.scrollTo(0, 1e6); return window.scrollY; });
