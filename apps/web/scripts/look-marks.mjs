@@ -125,6 +125,12 @@ export function markChecks({ same, until, open, engine, HOME, overflow }) {
       window.stopWarps = marks.onWarp(({ id }) => window.warps.push(id));
     });
   const heard = (page) => page.evaluate(() => window.warps.splice(0));
+  /** 押したあとに、知らされたもの。知らされないはず（want が null）なら、知らせが来るだけの間を置いてから見る。 */
+  const told = async (page, want) => {
+    if (want === null) await page.waitForTimeout(450);
+    else await until(() => page.evaluate(() => window.warps.length > 0), true);
+    return (await heard(page))[0] ?? null;
+  };
 
   return {
     async '印：描いてある所と、出し始める寄り方'(browser) {
@@ -245,26 +251,26 @@ export function markChecks({ same, until, open, engine, HOME, overflow }) {
       await inside(page, ({ marks }) => marks.show({ waypoint: true }));
       same('下のものが消えれば、戻る。また出れば、指の形', [hidden, await until(cursor, 'pointer')], [rest, 'pointer']);
       same('聞いている者がいれば、指の形', [await hover(await at(HERE)), await hover(await at(A)), await hover(await at(ENEMY))], [rest, 'pointer', rest]);
-      const presses = async (points) => {
+      /** 1つずつ押して、知らされたもの。[押す所, はず] の並び。 */
+      const presses = async (pairs) => {
         const got = [];
-        for (const point of points) {
+        for (const [point, want] of pairs) {
           await page.mouse.click(...point);
-          await page.waitForTimeout(450);
-          got.push((await heard(page))[0] ?? null);
+          got.push(await told(page, want));
         }
         return got;
       };
-      same('マウスは、見た目どおり。重なれば、近いほう', await presses([await at(A), await at(A, [7, 0]), await at(A, [9, 0]), await at(NEAR), await at(B, [13, 0]), await at(B, [16, 0]), await at(ENEMY)]), ['a', 'a', 'near', 'near', 'b', null, null]);
+      same('マウスは、見た目どおり。重なれば、近いほう', await presses([[await at(A), 'a'], [await at(A, [7, 0]), 'a'], [await at(A, [9, 0]), 'near'], [await at(NEAR), 'near'], [await at(B, [13, 0]), 'b'], [await at(B, [16, 0]), null], [await at(ENEMY), null]]), ['a', 'a', 'near', 'near', 'b', null, null]);
       await go(page, HERE, -2.4);
-      same('引いて、出ていないものには、当たらない', [await hover(await at(A)), await presses([await at(A), await at(B)])], [rest, [null, 'b']]);
+      same('引いて、出ていないものには、当たらない', [await hover(await at(A)), await presses([[await at(A), null], [await at(B), 'b']])], [rest, [null, 'b']]);
       await inside(page, ({ marks }) => marks.show({ statue: false }));
       await settled(page);
-      same('消した種類には、当たらない', await presses([await at(B)]), [null]);
+      same('消した種類には、当たらない', await presses([[await at(B), null]]), [null]);
       await go(page, HERE, 0);
       await hover(await at(A));
       const over = await until(cursor, 'pointer');
       await page.evaluate(() => window.stopWarps());
-      same('聞くのをやめれば、マウスを動かさなくても、戻る。もう、押せない', [over, await until(cursor, rest), await presses([await at(A)])], ['pointer', rest, [null]]);
+      same('聞くのをやめれば、マウスを動かさなくても、戻る。もう、押せない', [over, await until(cursor, rest), await presses([[await at(A), null]])], ['pointer', rest, [null]]);
       same('エラーが無い', page.troubles, []);
       if (engine() !== 'chromium') return;
       const small = await start(browser, '&only=waypoint,statue,domain', PHONE);
@@ -273,11 +279,10 @@ export function markChecks({ same, until, open, engine, HOME, overflow }) {
       const finger = await touching(small);
       const [x, y] = await pointOf(small, B);
       const taps = [];
-      for (const [dx, dy] of [[0, 0], [21, 0], [0, -21], [21, 21], [24, 0], [0, 24]]) {
+      for (const [dx, dy, want] of [[0, 0, 'b'], [21, 0, 'b'], [0, -21, 'b'], [21, 21, 'b'], [24, 0, null], [0, 24, null]]) {
         await finger('touchStart', [[x + dx, y + dy]]);
         await finger('touchEnd', []);
-        await small.waitForTimeout(450);
-        taps.push((await heard(small))[0] ?? null);
+        taps.push(await told(small, want));
       }
       same('指では、44px の四角で受ける', taps, ['b', 'b', 'b', 'b', null, null]);
     },
@@ -315,19 +320,18 @@ export function markChecks({ same, until, open, engine, HOME, overflow }) {
       same('地上を見ているあいだは、地下のものも、全部出る', [await all(), (await sight(page)).filter((id) => ['below', 'yard'].includes(id))], [both, ['below', 'yard']]);
       same('地上に無い印には、右下に、下向きの札', [await seen(page, CAVE_ENEMY, BADGE), await seen(page, YARD_ENEMY, BADGE), await seen(page, CAVE, WARP_BADGE), await seen(page, YARD, WARP_BADGE)], ['丸', '敵', '丸', 'ワープ']);
       await listen(page);
-      const press = async (spot) => {
+      const press = async (spot, want) => {
         await page.mouse.click(...(await pointOf(page, spot)));
-        await page.waitForTimeout(450);
-        return (await heard(page))[0] ?? null;
+        return told(page, want);
       };
-      same('地上では、どちらも押せる', [await press(CAVE), await press(YARD)], ['below', 'yard']);
+      same('地上では、どちらも押せる', [await press(CAVE, 'below'), await press(YARD, 'yard')], ['below', 'yard']);
       const pick = async (name) => {
         await page.getByRole('radio', { name }).check({ force: true });
         await settled(page);
       };
       await pick('B1');
       same('階を選ぶと、その階のものだけが出る', [await all(), await sight(page)], [mine, ['below']]);
-      same('その階のワープだけが、押せる', [await press(CAVE), await press(YARD)], ['below', null]);
+      same('その階のワープだけが、押せる', [await press(CAVE, 'below'), await press(YARD, null)], ['below', null]);
       await inside(page, ({ marks }) => marks.choose('yard'));
       await settled(page);
       same('選んだワープも、ほかの階のものなら、出ない', [await seen(page, YARD), await sight(page)], ['地面', ['below']]);
