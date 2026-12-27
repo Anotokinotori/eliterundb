@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react';
 import { useDevice } from '../../app/device.tsx';
 import { useLive } from '../../app/live.ts';
 import { cx } from '../../ui/cx.ts';
-import { notify } from '../../ui/notice-list.ts';
+import { clearFail, notify } from '../../ui/notice-list.ts';
 import { Checkbox } from '../../ui/toggle.tsx';
 import styles from './account.module.css';
 import { PUBLISH_NAMES } from './publish-names.ts';
@@ -20,6 +20,7 @@ export function Publish() {
   if (mine.writing === 0 && mine.at !== kept) setMine({ chosen: {}, writing: 0, at: kept });
   if (kept === null) return <p className={styles.line}>この端末の保存を、いま使えません</p>;
   const choose = async (item: PublishItem, on: boolean) => {
+    clearFail('publish');
     setMine((now) => ({ chosen: { ...now.chosen, [item]: on }, writing: now.writing + 1, at: now.writing === 0 ? kept : now.at }));
     const failed = await records.choosePublish(item, on).then(
       () => false,

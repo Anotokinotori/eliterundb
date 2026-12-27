@@ -11,12 +11,12 @@ import type { Connected, Trouble } from '../../sync/device-sync.ts';
 import { Button, type ButtonProps } from '../../ui/button.tsx';
 import { cx } from '../../ui/cx.ts';
 import { useHandOff } from '../../ui/hand-off.ts';
-import { announce, notify } from '../../ui/notice-list.ts';
+import { announce, clearFail, notify } from '../../ui/notice-list.ts';
 import { Devices } from './devices.tsx';
 import { useFresh } from './fresh.ts';
 import { PhoneGuide } from './phone-guide.tsx';
 import styles from './sync.module.css';
-import { type Found, type Kept, type SyncAct, type SyncSays, syncSays } from './sync-says.ts';
+import { type Found, type Kept, sameDay, type SyncAct, type SyncSays, syncSays } from './sync-says.ts';
 import { traitsOf, traitWords } from './traits.ts';
 
 const HOLD: SyncSays = { says: '同期しています', more: ' ', act: null };
@@ -26,7 +26,14 @@ export function SyncPart({ session }: { session: Extract<Session, { state: 'in' 
   const { storage, halted, features, busy } = useStatus();
   const { askSession, changed } = useSession();
   const { status, now } = useSyncExternalStore(
-    useCallback((tell) => sync.subscribe(tell), [sync]),
+    useCallback(
+      (tell) => {
+        const stop = sync.subscribe(tell);
+        const timer = setInterval(tell, 60_000); // 日が替わったか
+        return () => (clearInterval(timer), stop());
+      },
+      [sync],
+    ),
     useMemo(() => statusOf(sync), [sync]),
   );
   useEffect(() => sync.wake(), [sync]);
@@ -85,17 +92,20 @@ export function SyncPart({ session }: { session: Extract<Session, { state: 'in' 
     tried.current = null;
   }, [trying, running, says]);
 
-  const fail = (what: string, { type }: Trouble) => {
+  // できなかったと言ったあとで、つなぎが替わった（答えだけが、届いていなかった）。
+  useEffect(() => clearFail('sync'), [status.link]);
+  /** done：断られる前に、済んだこと。 */
+  const fail = (what: string, { type }: Trouble, done = '') => {
     const why = {
-      switched: 'ほかのタブでログインが替わったので、何も変えていません。', // いまの人は、断りを聞いた所（app/status.ts）が聞き直す
+      switched: `ほかのタブでログインが替わったので、${done === '' ? '何も変えて' : 'つないで'}いません。`, // いまの人は、断りを聞いた所（app/status.ts）が聞き直す
       offline: 'つながりません。もう一度、押してください。',
       busy: stopped ? 'メンテナンス中です。' : busy?.parts.includes('sync') ? `${backWord(busy, busy.at)}に戻ります。` : 'いま混んでいます。少し待って、もう一度、押してください。',
       failed: 'ページを読み込み直して、もう一度、押してください。',
     };
     const said = type === 'switched' ? why.switched : `${what}。${type in why ? why[type as keyof typeof why] : 'もう一度、押してください。'}`;
-    notify({ tone: 'fail', key: 'sync', text: said });
+    notify({ tone: 'fail', key: 'sync', text: done + said });
   };
-  const connect = async () => {
+  const connect = async (done?: string) => {
     const got = await sync.connect(session.id, traits);
     if (got.type === 'full') {
       setFound('full');
@@ -103,14 +113,15 @@ export function SyncPart({ session }: { session: Extract<Session, { state: 'in' 
     } else if (got.type === 'erasing') {
       const list = await sync.devices(session.id);
       setFound(list.type === 'listed' ? list.erasing : { dueAt: null });
-    } else if (isTrouble(got)) fail('つなげませんでした', got); // 別のアカウントの物なら、つなぎの様子が、そう言う
+    } else if (isTrouble(got)) fail('つなげませんでした', got, done); // 別のアカウントの物なら、つなぎの様子が、そう言う
   };
   const DO: Readonly<Record<SyncAct | 'leave', () => Promise<void>>> = {
-    connect,
+    connect: () => connect(),
     keep: async () => {
       const got = await sync.keepCopy(session.id);
-      if (got.type === 'kept') await connect();
-      else fail('取り消せませんでした', got);
+      if (got.type !== 'kept') return fail('取り消せませんでした', got);
+      await connect('予約は、取り消しました。');
+      setFound((then) => (then === found ? null : then)); // つなげなくても、予約は、もう無い
     },
     retry: async () => {
       tried.current = says;
@@ -130,6 +141,7 @@ export function SyncPart({ session }: { session: Extract<Session, { state: 'in' 
   };
   const press = (what: SyncAct | 'leave', at: number) => {
     if (fresh(at)) return;
+    clearFail('sync');
     setDoing(what);
     void DO[what]().finally(() => setDoing(null));
   };
@@ -175,11 +187,11 @@ export function SyncPart({ session }: { session: Extract<Session, { state: 'in' 
   );
 }
 
-/** 同期の様子と、それに替わった時刻。 */
+/** 同期の様子と、それに替わった時刻（日が替わったら、いまの時刻：「15:40」が、きのうの時刻にならないように）。 */
 function statusOf(sync: Device['sync']) {
   const look = () => ({ status: sync.status(), now: Date.now() });
   let last = look();
-  return () => (last.status === sync.status() ? last : (last = look()));
+  return () => (last.status === sync.status() && sameDay(last.now, Date.now()) ? last : (last = look()));
 }
 
 const isTrouble = (got: Connected): got is Trouble => !['linked', 'full', 'erasing', 'other-account'].includes(got.type);

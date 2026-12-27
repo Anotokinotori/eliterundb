@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { useSession } from '../app/context.tsx';
-import { notify } from '../ui/notice-list.ts';
+import { clearFail, notify } from '../ui/notice-list.ts';
 
 /** ログアウトする口（総合メニューと、入口）。done：できても、できなくても、終わったら呼ぶ。 */
 export function useSignOut(done?: () => void) {
   const { signOut } = useSession();
   const [leaving, setLeaving] = useState(false);
   const act = async () => {
+    clearFail('sign-out');
     setLeaving(true);
     const out = await signOut();
     setLeaving(false);

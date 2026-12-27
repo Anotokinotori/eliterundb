@@ -1992,6 +1992,10 @@ const CHECKS = {
     await place.getByRole('switch', { name: /終わるのを/ }).click();
     await place.getByRole('button', { name: '記録を送る' }).click();
     same('終わると、また受ける', await pressed('pressed'), 1);
+    await place.getByRole('button', { name: '記録を送る' }).focus();
+    for (let i = 0; i < 4; i++) await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    same('Enter を押したままでも、1度', [await pressed('pressed'), await focused(page)], [2, '記録を送る']);
 
     const field = place.getByRole('textbox', { name: '送る名前' });
     await field.fill('かな');

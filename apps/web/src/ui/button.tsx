@@ -22,8 +22,8 @@ export type ButtonProps = ButtonLook &
     pending?: boolean;
   };
 
-/** その場で何かをするボタン。画面を移るときは、リンクに buttonClass を付ける。 */
-export function Button({ tone, size, className, type = 'button', pending = false, onClick, ...rest }: ButtonProps) {
+/** その場で何かをするボタン。画面を移るときは、リンクに buttonClass を付ける。押したままの Enter は、1度の押しとみる（焦点が移った先のボタンも、続けて押さない）。 */
+export function Button({ tone, size, className, type = 'button', pending = false, onClick, onKeyDown, ...rest }: ButtonProps) {
   useEffect(() => {
     if (pending) announce(WORDS.sending);
   }, [pending]);
@@ -33,6 +33,10 @@ export function Button({ tone, size, className, type = 'button', pending = false
       className={buttonClass({ tone, size, className: cx(pending && styles.pending, className) })}
       {...rest}
       aria-disabled={pending || rest['aria-disabled']}
+      onKeyDown={(event) => {
+        if (event.repeat && event.key === 'Enter') event.preventDefault();
+        onKeyDown?.(event);
+      }}
       // 送るボタン（submit）と、欄の Enter での送信も、ここで止まる。
       onClick={(event) => {
         if (pending) event.preventDefault();

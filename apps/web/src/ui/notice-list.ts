@@ -8,7 +8,7 @@ export type Notice = {
   tone?: 'done' | 'fail';
   /** その場でできること（取り消す・もう一度）。押すと、知らせは消える。 */
   action?: { label: string; onClick: () => void };
-  /** 同じことの知らせの印。同じ印の fail が出ていれば（消えていく途中でも）、並べずに入れ替える。 */
+  /** 同じことの知らせの印。同じ印の fail が出ていれば（消えていく途中でも）、並べずに入れ替える。やり直せることなら、付けて、やり直すときに clearFail で下げる。 */
   key?: string;
 };
 export type Shown = Notice & {
@@ -97,6 +97,15 @@ export function notify(notice: Notice) {
   // 同じ文の失敗がもう出ていれば、出ているほう（前の id）が、この知らせになる。
   const same = tone === 'fail' && key !== undefined ? list.fails.find((f) => f.key === key) : undefined;
   return () => notices.drop(same?.id ?? id);
+}
+
+/** やり直すときに、前の失敗の知らせ（同じ印の fail）を下げる。閉じるまで残る知らせなので、下げないと、できたあとも残る。 */
+export function clearFail(key: string) {
+  const at = list.fails.findIndex((f) => f.key === key);
+  const old = list.fails[at];
+  if (!old) return;
+  if (at < FAILS) notices.leave(old.id);
+  else notices.drop(old.id); // まだ、見せていない
 }
 
 function say(next: typeof said) {

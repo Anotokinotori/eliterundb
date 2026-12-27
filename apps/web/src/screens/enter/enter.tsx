@@ -17,7 +17,7 @@ import { Button, buttonClass } from '../../ui/button.tsx';
 import { cx } from '../../ui/cx.ts';
 import { TextField } from '../../ui/field.tsx';
 import { useHandOff } from '../../ui/hand-off.ts';
-import { announce, notify } from '../../ui/notice-list.ts';
+import { announce, clearFail, notify } from '../../ui/notice-list.ts';
 import { Steps } from '../../ui/steps.tsx';
 import { NameFields, NamePreview } from '../name/name-fields.tsx';
 import { nameIn } from '../name/name-trouble.ts';
@@ -278,6 +278,7 @@ function Withdrawing() {
   const [asking, setAsking] = useState(false);
   const dueAt = session.state === 'in' ? session.withdrawing?.dueAt : undefined;
   const cancel = async () => {
+    clearFail('withdrawal');
     setAsking(true);
     const reply = await ask((init) => client.api.withdrawal.cancel.$post({}, { init }), REPLY_WAIT);
     // もう無かった（ほかの端末で、先に取り消した）ときも、いまを聞き直せば、合う。

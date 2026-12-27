@@ -12,7 +12,7 @@ import { cx } from '../../ui/cx.ts';
 import { IconButton } from '../../ui/icon-button.tsx';
 import { EditIcon } from '../../ui/icons.tsx';
 import { Pending, Skeleton } from '../../ui/image.tsx';
-import { notify } from '../../ui/notice-list.ts';
+import { clearFail, notify } from '../../ui/notice-list.ts';
 import { NameFields, NamePreview } from '../name/name-fields.tsx';
 import { type NameDraft, nameIn, romajiTrouble } from '../name/name-trouble.ts';
 import styles from './account.module.css';
@@ -64,6 +64,7 @@ export function NameHero({ session }: { session: Extract<Session, { state: 'in' 
 
   const send = async () => {
     if (next === null || !fresh || sending) return;
+    clearFail('name');
     setSending(true);
     const told = naming();
     // だれのつもりで変えるかを書く：ほかのタブでログインが替わっていれば、サーバーが断る。
