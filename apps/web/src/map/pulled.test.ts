@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import type { MapGot } from '../sync/maps.ts';
 import { Pulled } from './pulled.ts';
 
-// 地図1枚ごとのデータを引く所（DK-0182）。答えの順は、試験が決める。
+// 地図1枚ごとのデータを引く所（DK-0184）。答えの順は、試験が決める。
 
 function make() {
   const asked: { readonly path: string; readonly answer: (got: MapGot<string>) => Promise<void> }[] = [];

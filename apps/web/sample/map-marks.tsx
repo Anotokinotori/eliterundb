@@ -1,4 +1,4 @@
-// 地図の印の見本（DK-0178）：/sample/?map&marks。印 5,000・ワープ 822・割合の付いた場所。どれも、決まった種からの、でたらめ。
+// 地図の印の見本（DK-0180）：/sample/?map&marks。印 5,000・ワープ 822・割合の付いた場所。どれも、決まった種からの、でたらめ。
 // 場所の空いた所（`CLEAR`）に、確かめに使う印だけを、決まった所に置く。
 import { MAP_DEPTHS, type MapEnemies, type MapEntry, type MapWarps } from '@eliterundb/domain';
 import { useEffect } from 'react';

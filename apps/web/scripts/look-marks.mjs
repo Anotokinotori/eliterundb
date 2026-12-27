@@ -1,4 +1,4 @@
-// 地図の印（src/map/map-marks.ts）の、見本の画面（sample/map-marks.tsx）での確かめ（DK-0178〜DK-0182）。look.mjs が、ほかの確かめと一緒に走らせる。
+// 地図の印（src/map/map-marks.ts）の、見本の画面（sample/map-marks.tsx）での確かめ（DK-0180〜DK-0184）。look.mjs が、ほかの確かめと一緒に走らせる。
 //
 // 印の絵は、種類ごとに1色。「描いてある所」は、地図の面の色で見て、「言う所」は、台の `look()` から計算する。
 import { calm, drawn, inside, PHONE, touching } from './look-map.mjs';

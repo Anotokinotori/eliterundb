@@ -8,7 +8,7 @@ import { levelText, type UseLevel } from './marks.ts';
 import styles from './marks.module.css';
 import { paintInto, paintRing, paintUse, USES } from './sprites.ts';
 
-// 地図の印の、切り替えと凡例（DK-0181・DK-0182）。すりガラスの板（Board）には、入っていない：地図の上に置くなら、画面が Board で包む。
+// 地図の印の、切り替えと凡例（DK-0183・DK-0184）。すりガラスの板（Board）には、入っていない：地図の上に置くなら、画面が Board で包む。
 
 const useShown = (marks: MapMarks): MarksShown => useSyncExternalStore(marks.subscribe, marks.shown);
 /** 印を、台に載せておく。返すもの：いま出しているもの。 */

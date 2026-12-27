@@ -1,4 +1,4 @@
-// 印の出入りを、短く重ねる（DK-0179）。急に点滅させない。DOM を知らない。
+// 印の出入りを、短く重ねる（DK-0181）。急に点滅させない。DOM を知らない。
 export class Fader<T> {
   readonly #items = new Map<T, { alpha: number; isLeaving: boolean }>();
   #before = 0;

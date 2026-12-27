@@ -5,7 +5,7 @@ import { APART, bunches, circlesOf, finish, FROM, Grid, isFrom, isOnFloor, type 
 import { circleSide } from './sprites.ts';
 import { type Box, isInside, scaleOf } from './view.ts';
 
-// 地図の印の計算（DK-0178・DK-0180・DK-0181）。速いやり方の答えを、端から全部を見る、遅い手本とくらべる。
+// 地図の印の計算（DK-0180・DK-0182・DK-0183）。速いやり方の答えを、端から全部を見る、遅い手本とくらべる。
 
 const EVERYWHERE: Box = [-1e7, -1e7, 1e7, 1e7];
 const mark = (x: number, y: number, more: Partial<Mark> = {}): Mark => ({ x, y, picture: null, depth: 'surface', floor: null, ...more });

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { Fader } from './fader.ts';
 
-// 印の出入り（DK-0179）。
+// 印の出入り（DK-0181）。
 
 it('決まりが替わったときは、短く重ねて入れ替わる', () => {
   const fader = new Fader<string>();
