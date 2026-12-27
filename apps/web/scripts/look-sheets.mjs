@@ -115,34 +115,6 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, reloaded, same
       }
     },
 
-    async '試し：札の下を押す'(browser) {
-      for (const width of [1280, 390]) {
-        const page = await open(browser, '/hunt/history', { width, height: 800 });
-        await until(() => over(page), ['/hunt/history', '狩り履歴', []]);
-        await link(page, '祈願').click();
-        await until(() => over(page), ['/wishes', '祈願', []]);
-        const r = await menu(page).boundingBox();
-        await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
-        await page.waitForTimeout(1200);
-        const tipOf = () => page.evaluate(() => { const el = document.querySelector('[class*=_tip_]'); if (!el) return null; const q = el.getBoundingClientRect(); return [el.textContent, Math.round(q.left), Math.round(q.top), Math.round(q.right), Math.round(q.bottom)]; });
-        const b = await back(page).boundingBox();
-        console.log('PROBE', width, 'ボタン', JSON.stringify(r), '札', JSON.stringify(await tipOf()), '戻る', JSON.stringify(b));
-        const to = [b.x + b.width / 2, b.y + b.height / 2];
-        await page.mouse.move(...to, { steps: 10 });
-        await page.waitForTimeout(150);
-        const at = await page.evaluate(([x, y]) => { const el = document.elementFromPoint(x, y); return [el?.tagName, el?.className?.toString().slice(0, 30), el?.textContent?.slice(0, 12)]; }, to);
-        console.log('PROBE', width, '「← 戻る」の真ん中にある物', JSON.stringify(at), '札', JSON.stringify(await tipOf()));
-        for (const n of [1, 2]) {
-          await page.mouse.down();
-          await page.mouse.up();
-          await page.waitForTimeout(700);
-          console.log('PROBE', width, `${n}度めに押したあと`, JSON.stringify(await over(page)), '札', JSON.stringify(await tipOf()));
-        }
-        await page.context().close();
-      }
-      same('試し', 1, 1);
-    },
-
     async '枠・入れ物：2つ重ねる'(browser) {
       for (const width of [1280, 390]) {
         for (const [first, a, aTitle, second, b, bTitle] of [

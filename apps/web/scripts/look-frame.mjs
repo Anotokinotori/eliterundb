@@ -457,6 +457,36 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       same('新しいタブの「← 戻る」は、上の階層へ', await back(tab).getAttribute('href'), '/');
     },
 
+    async '枠：名前の札は、下の物を押すのを、じゃましない'(browser) {
+      for (const width of [1280, 390]) {
+        const page = await open(browser, '/', { width, height: 800 });
+        await ready(page);
+        await link(page, '記録 2').click();
+        await until(() => at(page), recordAt(2));
+        await still(page);
+        const tip = page.getByText('総合メニュー', { exact: true });
+        const middle = async (one) => { const r = await one.boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+        await page.mouse.move(...(await middle(menu(page))));
+        await tip.waitFor();
+        await still(page);
+        const [under, name] = [await back(page).boundingBox(), await tip.boundingBox()];
+        same(`${width}：メニューの名前の札は、「← 戻る」に重なる`, name.x < under.x + under.width && under.x < name.x + name.width && name.y < under.y + under.height && under.y < name.y + name.height);
+        if (width === 1280) { // 札の左の端の下には、押せる物が無い
+          await page.mouse.move(name.x + 6, name.y + name.height / 2, { steps: 8 });
+          await page.waitForTimeout(600);
+          same(`${width}：そのほかの所では、札の上へ動かしても、札は残る`, await tip.count(), 1);
+        }
+        // 人と同じに、動かして、すぐ押す。
+        await page.mouse.move(...(await middle(back(page))), { steps: 8 });
+        await page.mouse.down();
+        await page.mouse.up();
+        same(`${width}：札に隠れた「← 戻る」を押すと、戻る`, await until(() => at(page), HOME), HOME);
+        same(`${width}：札は、もう無い`, await until(() => tip.count(), 0), 0);
+        quiet(page, `名前の札 ${width}`);
+        await page.context().close();
+      }
+    },
+
     async '枠：ヘッダーの出入り'(browser) {
       for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
         const name = `${size.width}×${size.height}`;
