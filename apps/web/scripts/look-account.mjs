@@ -2,7 +2,7 @@
 // 画面は本物（見本の旗 look.own）。サーバーの答えだけが、作り物。
 import { firstGoto } from './look-goto.ts';
 
-export function accountChecks({ FRAME, open, same, until, still, link, menu, sheet, quiet: noTrouble, overflow, shownOf, json, NOBODY, engine }) {
+export function accountChecks({ FRAME, open, hold, same, until, still, link, menu, sheet, quiet: noTrouble, overflow, shownOf, json, NOBODY, engine }) {
   /** 見本の応答のヘッダーは、どの環境でも同じ行だけなので、環境ごとに決める、ゲームの画像の置き場所を、読めない。編成が、頭文字で出る。 */
   const quiet = (page, what) => noTrouble({ troubles: page.troubles.filter((text) => !text.includes('localhost:8281')) }, what);
   const NAME = { ja: 'かなで', romaji: 'Kanade' };
@@ -197,12 +197,13 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
         same(`${what}：やめて、また開けば、前の訳は無い`, await told(), [[], []]);
       }
       // 続けて2度押しても、要求は1つ。
-      await page.route('**/api/records/name', async (route) => { await new Promise((r) => setTimeout(r, 400)); await route.fallback(); });
+      const let_go = await hold(page, '**/api/records/name');
       page.api['records/name'] = named('つき', 'Tsuki');
       sent.length = 0;
       await field(page, 'ローマ字').press('Enter');
       await field(page, 'ローマ字').press('Enter');
       await save.evaluate((el) => el.click());
+      let_go();
       same('変わったら、大きな名前も、1行の名前も、すぐ替わる。焦点は、鉛筆へ', [await until(() => read(page), line('4位', 'Tsuki')), await until(() => page.locator('main p.voice-figure').first().textContent(), 'Tsuki'), await until(() => focused(page), '名前を変える')], [line('4位', 'Tsuki'), 'Tsuki', '名前を変える']);
       same('だれのつもりかを書いて、1度だけ送る', sent, [{ body: { name: { ja: 'つき', romaji: 'Tsuki' } }, account: 'a1' }]);
       same('済んだことを、知らせる', await until(async () => (await page.getByText('名前を変えました').count()) > 0, true));

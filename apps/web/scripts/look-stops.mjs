@@ -1,7 +1,7 @@
 // 止めているとき・枠のいちばん上の帯（DK-0168）・本人への知らせの印（DK-0169）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本：画面1つが、まるごと止まる表は sample/frame/told.ts（look.whole）、一部だけが休む画面と、知らせを見せる画面は sample/frame/screens.tsx。
 
-export function stopChecks({ FRAME, open, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }) {
+export function stopChecks({ FRAME, open, hold, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }) {
   const HALTED = ['メンテナンス中です - EliteRunDB', 'メンテナンス中です'];
   const WHO = (more = {}) => json(200, { id: 'a1', admitted: true, suspended: false, withdrawing: null, name: { ja: '走者', romaji: 'Runner' }, admin: false, ...more });
   const FULL = json(429, {}, { 'retry-after': '20000' });
@@ -42,7 +42,6 @@ export function stopChecks({ FRAME, open, same, until, still, at, link, menu, sh
     const look = () => { if (document.querySelector(wanted)) globalThis.seen++; requestAnimationFrame(look); };
     look();
   }, selector);
-  const slow = (p, ms) => p.route('**/api/health', async (route) => { await new Promise((r) => setTimeout(r, ms)); await route.fallback(); });
 
   return {
     async '枠・止まる：サイトの全部を、開いたときから'(browser) {
@@ -63,9 +62,11 @@ export function stopChecks({ FRAME, open, same, until, still, at, link, menu, sh
       // 2度め：前に止まっていたことを覚えているので、答えを待つあいだ、画面を見せない。
       const again = await open(browser, '/', { api: { health: healthy({ site: true }) }, before: watch('header, [data-rows]') });
       await halted(again);
-      await slow(again, 700);
+      const let_go = await hold(again, '**/api/health');
       await again.reload();
       await again.getByRole('main').getByText('読み込み中').waitFor();
+      await again.waitForTimeout(500);
+      let_go();
       await halted(again);
       same('2度めは、枠も中身も、1コマも見せない', await again.evaluate(() => globalThis.seen), 0);
       again.api.health = healthy();
@@ -274,9 +275,7 @@ export function stopChecks({ FRAME, open, same, until, still, at, link, menu, sh
       // 束を待っている途中。
       const wait = await open(browser);
       await ready(wait);
-      let let_go;
-      const held_ = new Promise((r) => { let_go = r; });
-      await wait.route('**/assets/late-*.js', async (route) => { await held_; await route.continue().catch(() => {}); });
+      const let_go = await hold(wait, '**/assets/late-*.js');
       await link(wait, 'バッグ').click();
       await until(() => wait.evaluate(() => location.pathname), '/bag');
       await turn(wait, healthy({ site: true }));
@@ -347,9 +346,11 @@ export function stopChecks({ FRAME, open, same, until, still, at, link, menu, sh
       same('1度離れたら、もう使っている途中ではない：窓で知らせる', [await page.getByRole('main').getByRole('textbox').count(), page.api.asked.filter((name) => name === 'health').length], [0, loads]);
       quiet(page, '機能の窓');
 
-      const late = await open(browser, '/submit', { look, before: (p) => slow(p, 700) });
+      let let_go = () => {};
+      const late = await open(browser, '/submit', { look, before: async (p) => { let_go = await hold(p, '**/api/health'); } });
       await late.getByRole('main').getByText('読み込み中').waitFor();
       same('止めているかを聞けるまでは、枠と、待っている印', await late.getByRole('banner').count(), 1);
+      let_go();
       await late.getByRole('main').getByRole('textbox').first().waitFor();
       quiet(late, '待つ');
 
@@ -484,10 +485,11 @@ export function stopChecks({ FRAME, open, same, until, still, at, link, menu, sh
       // 開き直したとき：前の知らせを、はじめから出す（あとから押し下げない）。
       const again = await open(browser, '/', { api: { health: healthy({}, [accident()]) } });
       await again.locator('[data-band=accident]').waitFor();
-      await slow(again, 2500);
+      const let_go = await hold(again, '**/api/health');
       await again.reload();
       await ready(again);
       same('開き直したとき、答えを待たずに出ている', [(await bands(again))[0], again.api.asked.filter((name) => name === 'health').length], [['accident'], 1]);
+      let_go();
       quiet(again, '開き直し');
     },
 
@@ -511,6 +513,7 @@ export function stopChecks({ FRAME, open, same, until, still, at, link, menu, sh
         same(`${width}：見せたら、消える`, [await until(async () => (await label(page)).includes(HAS), false), await menu(page).locator('[data-news]').count()], [false, 0]);
         await page.goto(`${FRAME}/`);
         await ready(page);
+        await until(() => asked(page), 1);
         await page.waitForTimeout(300);
         same(`${width}：開き直しても、消えたまま。続けては、聞かない`, [(await label(page)).includes(HAS), asked(page)], [false, 1]);
         await menu(page).click();

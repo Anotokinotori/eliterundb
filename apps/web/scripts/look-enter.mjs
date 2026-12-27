@@ -1,7 +1,7 @@
 // 入口・名前決め・入室していない人に入口だけを見せる関所（DK-0172・DK-0173）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // ほかの確かめは、関所の無い形（look.mode の既定が `open`）で動く。ここだけが、形を替える。
 
-export function enterChecks({ FRAME, open, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet: noTrouble, overflow, healthy, record, json, NOBODY, engine }) {
+export function enterChecks({ FRAME, open, hold, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet: noTrouble, overflow, healthy, record, json, NOBODY, engine }) {
   const KEY = 'sample-token-0000000000001'; // 作り物
   /** 見本の応答のヘッダーは、どの環境でも同じ行だけなので、環境ごとに決める、ゲームの画像の置き場所を、読めない。名前決めの見え方が、頭文字で出る。 */
   const quiet = (page, what) => noTrouble({ troubles: page.troubles.filter((text) => !text.includes('localhost:8281')) }, what);
@@ -289,7 +289,8 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
         const page = await enter(browser, '/?login=signed-in', { session });
         await until(async () => (await title(page)) ?? (await at(page))?.[2], want);
         await page.waitForTimeout(200);
-        same(`戻ったところ（${want}）：住所から結果を消し、「ログインしました」と言うのは、中でだけ`, [await path(page), await page.getByText('ログインしました').count() > 0], ['/', times > 0]);
+        const said = async () => [await path(page), (await page.getByText('ログインしました').count()) > 0];
+        same(`戻ったところ（${want}）：住所から結果を消し、「ログインしました」と言うのは、中でだけ`, await until(said, ['/', times > 0]), ['/', times > 0]);
         quiet(page, `戻ったところ（${want}）`);
         await page.context().close();
       }
@@ -323,9 +324,7 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
         ['名前を書きかけて、ほかのタブで替わって', NEW, async (page) => { await start(page); await ring(page, WHO({ id: 'a2' })); }],
       ]) {
         const page = await enter(browser, '/bag', { session });
-        let arrive;
-        const held = new Promise((r) => { arrive = r; });
-        await page.route('**/assets/{home,late}-*.js', async (route) => { await held; await route.continue().catch(() => {}); });
+        const arrive = await hold(page, '**/assets/{home,late}-*.js');
         await act(page);
         const shows = async () => [await page.getByRole('banner').count(), await page.getByRole('main').getByRole('status').count(), await page.locator('main :is([data-rows], [data-late])').count()];
         same(`${what}入ったら、束が届くまで、枠と、待っている印を出す`, await until(shows, [1, 1, 0]), [1, 1, 0]);
@@ -338,11 +337,13 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
       await button(late, 'はじめる').click();
       await titled(late, '名前を決める');
       await name(late, 'かなで', 'Kanade');
-      await slow(late, 'records/name', 1_500);
+      const let_go = await hold(late, '**/api/records/name');
       late.api['records/name'] = json(200, { runner: { id: 'w1', name: { ja: 'かなで', romaji: 'Kanade' } } });
       const reply = late.waitForResponse('**/api/records/name');
       await button(late, 'はじめる').click();
       await ring(late, WHO({ id: 'a2', name: null }));
+      await until(() => field(late, '日本語名').inputValue(), ''); // 替わったことが、画面に出てから、前の答えを放す
+      let_go();
       await reply;
       await still(late);
       same('前の人の名前では、中に入れない。その人の名前決めから', [await title(late), await path(late), await field(late, '日本語名').inputValue()], ['名前を決める', '/bag', '']);
@@ -472,9 +473,11 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
       same('はじめての端末：答えを待つあいだに、入口を、1コマも見せない', await seen(first), 0);
       // 2度めからは、枠を先に出し、入口の束は、読みにも行かない。
       const again = first.got.length;
+      const let_go = await hold(first, '**/api/session');
       await first.reload({ waitUntil: 'commit' });
       await menu(first).waitFor();
       same('前に入れた人：答えを待つあいだに、枠が出る。中身は、まだ', [await first.locator('[data-rows]').count(), await first.locator('[data-stage]').count()], [0, 0]);
+      let_go();
       await ready(first);
       same('前に入れた人には、入口の束を読まない', first.got.slice(again).includes('enter'), false);
       first.api.session = null;
