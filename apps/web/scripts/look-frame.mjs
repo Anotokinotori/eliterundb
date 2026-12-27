@@ -130,7 +130,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
    * （取りやめると、次に開く住所とぶつかって、確かめごと落ちることがある）。
    */
   const depart = async (page, button) => {
-    if (process.env.OLD !== '1') await page.loaded();
+    await page.loaded();
     let over = () => {};
     const answered = new Promise((done) => { over = done; });
     await page.context().route('https://discord.com/**', (route) => route.fulfill({ status: 204 }).finally(over));
@@ -167,8 +167,17 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
     });
   };
   const quiet = (page, what) => same(`${what}：止められた物も、エラーも無い`, page.troubles, []);
-  /** 束が届かず、1度だけ読み込み直した、そのあとのページになるまで待つ（読み込み直し始めたページに、「読み込めませんでした」が、一瞬出ることがある）。 */
-  const reloaded = (page) => page.waitForFunction(() => performance.getEntriesByType('navigation')[0]?.type === 'reload');
+  /**
+   * 束が届かず、読み込み直した、そのあとのページになるまで待つ（読み込み直し始めたページに、「読み込めませんでした」が、一瞬出ることがある）。
+   * act：読み込み直しになる操作。開いただけで読み込み直すなら、要らない。
+   */
+  const reloaded = async (page, act) => {
+    if (act) {
+      await page.evaluate(() => { globalThis.before = true; });
+      await act();
+    }
+    await page.waitForFunction(() => performance.getEntriesByType('navigation')[0]?.type === 'reload' && !globalThis.before);
+  };
   /**
    * 画面が描けるまで待つ。題は、束より先に付き、`/` の題は、配る HTML の題と同じなので、題だけでは分からない。描く前の中身の所は、空か「読み込み中」
    * （まだ作っていない画面にも、置き場所の1枚は、ある）。
@@ -825,13 +834,13 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       // 載せ直しで、前の版の束が消えた：載せた先は、最初の HTML を返す。
       const gone = (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' });
       await page.route('**/assets/late-*.js', gone);
-      await link(page, 'バッグ').click();
+      await reloaded(page, () => link(page, 'バッグ').click());
       const failed = ['/bag', 'バッグ - EliteRunDB', '読み込めませんでした'];
       same('束が消えていたら、読み込み直して、だめなら、そう出す', await until(() => at(page), failed), failed);
       same('届かない束の読み込み直しは、1度だけ', loads(), 1);
       same('枠は、残っている', await headShown(page), 56);
-      await page.getByRole('button', { name: 'もう一度' }).click();
-      same('「もう一度」を押したら、もう1度、ページごと読み込み直す', await until(loads, 2), 2);
+      await reloaded(page, () => page.getByRole('button', { name: 'もう一度' }).click());
+      same('「もう一度」を押したら、もう1度、ページごと読み込み直す', loads(), 2);
       same('まだ届かなければ、また、そう出す', await until(() => at(page), failed), failed);
       await page.unroute('**/assets/late-*.js', gone);
       await page.getByRole('button', { name: 'もう一度' }).click();
@@ -1018,7 +1027,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       }
     }
   }
-  Object.assign(checks, sheetChecks({ FRAME, open, hold, serve, askAgain, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
+  Object.assign(checks, sheetChecks({ FRAME, open, hold, serve, askAgain, reloaded, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
   Object.assign(checks, moveChecks({ FRAME, open, same, until, still, flushed, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }));
   Object.assign(checks, firstChecks({ FRAME, open, serve, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
   Object.assign(checks, stopChecks({ FRAME, open, hold, serve, askAgain, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
