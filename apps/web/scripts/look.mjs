@@ -638,6 +638,60 @@ const CHECKS = {
     same('止められた物・エラー', page.troubles, []);
   },
 
+  async '試し：Tab で、入れ物の外に出ないか'(browser) {
+    let bad = 0;
+    const end = Date.now() + 25 * 60_000;
+    let laps = 0;
+    while (Date.now() < end && bad < 6) {
+      const page = await open(browser);
+      await page.evaluate(() => {
+        window.trail = [];
+        const name = (el) => (el === null ? 'null' : `${el.tagName}${el.hasAttribute?.('data-base-ui-focus-guard') ? '（番人）' : ''} ${(el.getAttribute?.('aria-label') ?? el.textContent ?? '').slice(0, 14)}`);
+        const note = (what, el) => window.trail.push(`${Math.round(performance.now())} ${what} ${name(el)}`);
+        for (const type of ['focusin', 'focusout', 'keydown']) document.addEventListener(type, (e) => note(type === 'keydown' ? `key ${e.altKey ? 'Alt+' : ''}${e.key}` : type, e.target), true);
+        for (const type of ['focus', 'blur']) window.addEventListener(type, (e) => e.target === window && note(`window ${type}`, document.activeElement));
+        const next = window.requestAnimationFrame.bind(window);
+        window.frames_ = 0;
+        const tick = () => { window.frames_++; next(tick); };
+        next(tick);
+      });
+      for (const [opener, title] of [['下から出る', '自分の狩り'], ['中央の知らせ', 'この機能はメンテナンス中です'], ['中央の確かめ', 'この狩りを消しますか']]) {
+        const box = page.getByRole('dialog', { name: title });
+        for (let lap = 0; lap < 4; lap++) {
+          laps++;
+          await page.getByRole('button', { name: opener }).focus();
+          await page.keyboard.press('Enter');
+          await box.waitFor();
+          await still(page);
+          const inside = await focusIn(page, '[role=dialog]');
+          for (let i = 0; i < 8; i++) {
+            await page.evaluate(() => { window.trail.splice(0, Math.max(0, window.trail.length - 24)); window.trail.push(`${Math.round(performance.now())} --- frames ${window.frames_}`); });
+            const at = Date.now();
+            await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+            const moved = await page.waitForFunction(() => !document.activeElement?.hasAttribute('data-base-ui-focus-guard'), null, { timeout: 1000 }).then(() => true, (error) => String(error.message).split('\n')[0]);
+            const took = Date.now() - at;
+            const now = await focusIn(page, '[role=dialog]');
+            if (moved !== true || !now) {
+              bad++;
+              const seen = await page.evaluate(() => ({ trail: window.trail, frames: window.frames_, now: Math.round(performance.now()), has: document.hasFocus(), at: document.activeElement?.outerHTML.slice(0, 160) }));
+              await page.waitForTimeout(2000);
+              const later = await page.evaluate(() => ({ trail: window.trail.slice(-6), frames: window.frames_, now: Math.round(performance.now()), has: document.hasFocus(), at: document.activeElement?.outerHTML.slice(0, 160) }));
+              console.log(`外れた ${opener} 周 ${laps} 回 ${i}：開いたとき中 ${inside}・moved ${moved}・${took}ms・中 ${now}`);
+              console.log(JSON.stringify(seen));
+              console.log(`2秒後 ${JSON.stringify(later)}`);
+              break;
+            }
+          }
+          await page.keyboard.press('Escape');
+          await box.waitFor({ state: 'detached' });
+        }
+      }
+      await page.context().close();
+    }
+    console.log(`試し：${laps} 周・外れた ${bad}`);
+    same('試し：外れない', bad, 0);
+  },
+
   async '下から出る入れ物と、中央の入れ物'(browser) {
     const page = await open(browser);
     for (const [opener, title, stays] of [['下から出る', '自分の狩り', false], ['中央の知らせ', 'この機能はメンテナンス中です', false], ['中央の確かめ', 'この狩りを消しますか', true]]) {
@@ -2477,7 +2531,7 @@ async function beside(browser, ours, theirs) {
 }
 
 /** 仕事：確かめの1つずつと、撮ること（時間がかかるので、先に）。`--only` では、「撮る」のほかは、撮らない。 */
-const JOBS = { ...((only && only !== '撮る') || process.env.LOOK_PICTURES === 'off' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only))) };
+const JOBS = { ...((only && only !== '撮る') || process.env.LOOK_PICTURES === 'off' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only) && (title.startsWith('試し') === (only === '試し')))) };
 
 /** 子：1つのブラウザを持ち続けて、渡された仕事を、1つずつする。 */
 if (served) {

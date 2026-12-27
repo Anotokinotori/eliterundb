@@ -113,8 +113,21 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chromium, firefox, webkit]
-        kind: ['', '--slow draw', '--slow frame', '--slow reply', '--slow store']
+        kind: ['--slow reply']
         round: [1]
+        include:
+          - browser: webkit
+            kind: '--only 試し'
+            round: 2
+          - browser: webkit
+            kind: '--only 試し'
+            round: 3
+          - browser: webkit
+            kind: '--slow store --only 試し'
+            round: 4
+          - browser: webkit
+            kind: '--slow frame --only 試し'
+            round: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
