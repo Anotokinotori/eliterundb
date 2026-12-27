@@ -112,23 +112,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { browser: chromium, round: 1, only: '' }
-          - { browser: chromium, round: 2, only: '' }
-          - { browser: chromium, round: 3, only: '' }
-          - { browser: firefox, round: 1, only: '' }
-          - { browser: firefox, round: 2, only: '' }
-          - { browser: firefox, round: 3, only: '' }
-          - { browser: webkit, round: 1, only: '' }
-          - { browser: webkit, round: 2, only: '' }
-          - { browser: webkit, round: 3, only: '' }
-          - { browser: webkit, round: 4, only: '' }
-          - { browser: webkit, round: 5, only: '' }
-          - { browser: webkit, round: 6, only: '' }
-          - { browser: webkit, round: 7, only: '' }
-          - { browser: webkit, round: 8, only: '' }
-          - { browser: webkit, round: 9, only: '' }
-          - { browser: webkit, round: 10, only: '' }
+        browser: [chromium, firefox, webkit]
+        round: [1, 2, 3, 4, 5]
+        only: ['']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
