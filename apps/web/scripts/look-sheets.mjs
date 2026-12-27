@@ -303,6 +303,20 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
       await is(page, '閉じる動きが終わってから戻っても、2つとも開いた形', shown([person(2), `hunted.${RUN}`], ['人 2 の詳細', '狩りの詳細']));
       same('そのときも、押したリンクに、焦点が戻る', await until(() => focusedName(page), '履歴へ'), '履歴へ');
       quiet(page, '重ねた上から');
+      // 下の入れ物の中身が、まだ届かないうちに、上から移る。あとから届いた中身に、同じ所へのリンクがあっても、見失わない。
+      let come;
+      const coming = new Promise((r) => { come = r; });
+      const early = await open(browser, on('/ai', 'late', `hunted.${RUN}`), { waitUntil: 'commit', before: (p) => p.route('**/assets/late-sheet-*.js', async (route) => { await coming; await route.continue().catch(() => {}); }) });
+      await opened(early, '狩りの詳細');
+      await link(early, '履歴へ').click();
+      await is(early, '下の中身が届く前に、上から移る', hunts);
+      come();
+      await gone(early);
+      await back(early).click();
+      await is(early, 'そこから戻っても、2つとも開いた形', shown(['late', `hunted.${RUN}`], ['遅い物', '狩りの詳細']));
+      await early.locator('[data-late-sheet]').waitFor();
+      same('下に、同じ所へのリンクが増えていても、焦点は、押したリンクに戻る', await until(() => focusedName(early), '履歴へ'), '履歴へ');
+      quiet(early, '下の中身が届く前に');
     },
 
     async '枠・入れ物：続けて押す・束を待つ'(browser) {

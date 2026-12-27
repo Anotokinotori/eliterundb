@@ -28,7 +28,7 @@ const scroll = (y: number) => {
   page.scrollY = y;
   heard.get('scroll')?.({ target: doc });
 };
-const spots = () => new Map(JSON.parse(kept.get('erd:spots') ?? '[]') as [string, { y: number; pressed?: [string, number] }][]);
+const spots = () => new Map(JSON.parse(kept.get('erd:spots') ?? '[]') as [string, { y: number; pressed?: [string, number, string] }][]);
 
 test('動いているあいだは書かず、止まったら書く', () => {
   new Spots().start('a', false);
@@ -57,7 +57,7 @@ test('移ったとき・戻ったときにも、書く。押したリンクの�
   scroll(500);
   all.press(link as unknown as HTMLAnchorElement);
   all.start('b', false);
-  expect(spots().get('a')).toMatchObject({ y: 500, pressed: ['/records/0123456789ab', 0] });
+  expect(spots().get('a')).toMatchObject({ y: 500, pressed: ['/records/0123456789ab', 0, ''] });
   scroll(300);
   all.restore('a', false);
   expect([spots().get('b')?.y, page.scrollY]).toEqual([300, 500]);
@@ -75,7 +75,7 @@ test('住所で開いた入れ物の中のリンクは、覚える。中の位�
   all.start('a', false);
   all.press(link as unknown as HTMLAnchorElement);
   all.start('b', true, ['sheet:run.1']);
-  expect([spots().get('a')?.pressed, all.pressed()]).toEqual([['/bag', 0], null]);
+  expect([spots().get('a')?.pressed, all.pressed()]).toEqual([['/bag', 0, 'sheet:run.1'], null]);
   class Box {
     dataset: { pane: string };
     scrollLeft = 0;
@@ -91,8 +91,40 @@ test('住所で開いた入れ物の中のリンクは、覚える。中の位�
   // 閉じて、前の所に戻った：押したリンクは、そのまま。閉じた入れ物の位置は、忘れる。
   scroll(120);
   all.start('a', true);
-  expect(spots().get('a')).toEqual({ y: 120, panes: { list: [0, 40] }, pressed: ['/bag', 0] });
+  expect(spots().get('a')).toEqual({ y: 120, panes: { list: [0, 40] }, pressed: ['/bag', 0, 'sheet:run.1'] });
   expect(all.pressed()).toBe(link);
+});
+
+test('押したリンクは、置いてある所の中で数える。ほかの入れ物に、同じ住所のリンクが、あとから届いても、見失わない', () => {
+  const link = (box: object | null) => ({ getAttribute: () => '/hunt/history', checkVisibility: () => true, closest: () => box });
+  const sheet = (pane: string) => ({ dataset: { pane } });
+  const [behind, menu, below, above] = [link(null), link({ dataset: {} }), link(sheet('sheet:late.')), link(sheet('sheet:run.1'))];
+  const all = new Spots();
+  for (const [at, before] of [[above, [above]], [behind, [behind]], [below, [below, above]]] as const) {
+    links = [...before];
+    all.start('a', false);
+    all.press(at as unknown as HTMLAnchorElement);
+    links = [menu, behind, below, above];
+    expect(all.pressed()).toBe(at);
+  }
+  expect(spots().get('a')?.pressed).toBeUndefined(); // 書くのは、移ったとき
+  all.start('b', false);
+  expect(spots().get('a')?.pressed).toEqual(['/hunt/history', 0, 'sheet:late.']);
+});
+
+test('一覧から何度も出入りしても、一覧の位置と、押したリンクは、忘れない（捨てるのは、長く見ていない物から）', () => {
+  let focused = 0;
+  const link = { getAttribute: () => '/characters/item-1', checkVisibility: () => true, closest: (): object | null => null, focus: () => { focused += 1; } };
+  links = [link];
+  const all = new Spots();
+  all.start('list', false);
+  scroll(500);
+  for (let i = 0; i < 70; i++) {
+    all.press(link as unknown as HTMLAnchorElement);
+    all.start(String(i), false);
+    all.restore('list', true);
+  }
+  expect([spots().size, spots().get('list'), focused]).toEqual([60, { y: 500, panes: {}, pressed: ['/characters/item-1', 0, ''] }, 70]);
 });
 
 test('読み込み直しても、続きから。60 件まで', () => {

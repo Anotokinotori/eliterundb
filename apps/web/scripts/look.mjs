@@ -142,6 +142,11 @@ const shownOf = (page) => page.evaluate(() => { const at = document.activeElemen
 const focusIn = (page, selector) => page.evaluate((s) => document.activeElement?.closest(s) !== null && document.activeElement !== document.body, selector);
 const overflow = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const part = (page, name) => page.locator(`[data-part="${name}"]`);
+/**
+ * ページの上での、置き場所と大きさ（送った位置に、よらない）。動いていないかを、前と後でくらべるのに使う。
+ * WebKit は、焦点を置いたときの送りを、少しあとから行う。画面の上での場所（boundingBox）を、置いてすぐ測ると、送る前のことがある。
+ */
+const onPage = (at) => at.evaluate((el) => { const r = el.getBoundingClientRect(); return [r.x + scrollX, r.y + scrollY, r.width, r.height]; });
 const focused = (page) => page.evaluate(() => document.activeElement?.textContent);
 /** その中のボタンの、読み上げの名前。つないだ選び方（getByRole を重ねた形）で evaluateAll を使うと、そのあと、Playwright の Firefox が、ページごと落ちることがある（DK-0089）。 */
 const labelsIn = (at) => at.evaluate((el) => [...el.querySelectorAll('button')].map((n) => n.getAttribute('aria-label')));
@@ -540,10 +545,10 @@ const CHECKS = {
     const chips = part(page, '札');
     const raiden = chips.getByRole('button', { name: 'Raiden' });
     await raiden.focus();
-    const before = await chips.getByRole('button', { name: 'Ayaka' }).boundingBox();
+    const before = await onPage(chips.getByRole('button', { name: 'Ayaka' }));
     await page.keyboard.press('Space');
     same('スペースで選べて、読み上げに伝わる', await raiden.getAttribute('aria-pressed'), 'true');
-    same('選んでも、ほかの札が動かない', await chips.getByRole('button', { name: 'Ayaka' }).boundingBox(), before);
+    same('選んでも、ほかの札が動かない', await onPage(chips.getByRole('button', { name: 'Ayaka' })), before);
     await page.keyboard.press('Enter');
     same('Enter で外せる', await raiden.getAttribute('aria-pressed'), 'false');
     const remove = chips.getByRole('button', { name: 'v2 を外す' });

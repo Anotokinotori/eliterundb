@@ -524,8 +524,13 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
       const asked = () => page.api.asked.filter((one) => one === 'session').length;
       const see = (state) => page.evaluate((now) => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => now }), state);
       const first = asked();
-      await page.clock.fastForward('10:00');
-      same('見えているあいだは、10分ごとに聞く', await until(asked, first + 1), first + 1);
+      // 数え始めるのは、画面を描いた、少しあと。その前に進めた分は、数に入らないので、1分ずつ進めて、聞くまでの長さを見る。
+      let minutes = 0;
+      for (; asked() === first && minutes < 20; minutes++) {
+        await page.clock.fastForward('01:00');
+        await page.waitForTimeout(50);
+      }
+      same('見えているあいだは、10分ごとに聞く', [asked(), minutes >= 10], [first + 1, true]);
       await see('hidden');
       await page.clock.fastForward('10:00');
       await page.clock.fastForward('10:00');
