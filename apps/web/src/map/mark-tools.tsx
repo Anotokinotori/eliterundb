@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { Chip, ChipGroup } from '../ui/chip.tsx';
 import { cx } from '../ui/cx.ts';
 import type { MapMarks, MarkShow, MarksShown } from './map-marks.ts';
+import { useMapShown } from './map-view.tsx';
 import { levelText, type UseLevel } from './marks.ts';
 import styles from './marks.module.css';
 import { paintInto, paintRing, paintUse, USES } from './sprites.ts';
@@ -40,10 +41,11 @@ export function MapMarkSwitch({ marks, what = Object.keys(NAMES) as What[], clas
   );
 }
 
-/** 採用率の色の、凡例。採用率の色も、みんなの敵群も出していないときは、出ない。 */
+/** 採用率の色の、凡例。採用率の色も、みんなの敵群も出していないときと、いまの地図の割合が、まだ渡っていないあいだは、出ない。 */
 export function MapUseLegend({ marks, className }: { marks: MapMarks; className?: string }) {
   const { show, uses } = useShown(marks);
-  if (uses === null || !(show.uses || show.places)) return null;
+  const { map } = useMapShown(marks.stage);
+  if (uses === null || uses.map !== map?.id || !(show.uses || show.places)) return null;
   const { warps, places } = uses;
   return (
     <section aria-label="採用率の凡例" className={cx(styles.legend, className)}>
@@ -73,13 +75,14 @@ export function MapUseLegend({ marks, className }: { marks: MapMarks; className?
   );
 }
 
+/** 1px に描く画素の数。細かい画面で、字を大きくしても、にじまない。隠れているあいだに載っても、描ける（大きさを測らない）。 */
+const FINE = 4;
 /** 地図に出るものと、同じ絵。 */
 function Swatch({ level, isRing = false }: { level: UseLevel; isRing?: boolean }) {
   const self = useRef<HTMLCanvasElement>(null);
   const side = isRing ? USES[level].ring + 2 : USES[level].mark + 10;
   useLayoutEffect(() => {
-    const el = self.current;
-    if (el !== null) paintInto(el, side, (el.getBoundingClientRect().width / side) * devicePixelRatio, isRing ? paintRing(level) : paintUse(level));
+    if (self.current !== null) paintInto(self.current, side, FINE, isRing ? paintRing(level) : paintUse(level));
   }, [level, side, isRing]);
   return <canvas ref={self} aria-hidden="true" style={{ width: `${side / 16}rem`, height: `${side / 16}rem` }} />;
 }

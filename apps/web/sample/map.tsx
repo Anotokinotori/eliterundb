@@ -20,7 +20,8 @@ const HASH = '0123456789abcdef';
 const COLORS = ['#1c2b33', '#24424a']; /* 規格外：1色のマスの、見本の色 */
 const SIZES = [[16384, 14336], [4096, 4096], [6144, 3072], [2048, 6144], [3000, 2000], [1024, 1024], [600, 400]] as const;
 
-function mapOf([width, height]: readonly [number, number], at: number): MapEntry {
+/** `version`：印のデータの版。道に入る。 */
+function mapOf([width, height]: readonly [number, number], at: number, version: number): MapEntry {
   const zooms = [width > 5000 ? -4 : -2, at === 0 ? 1 : 0] as const;
   const size = [width, height] as const;
   const cells = Array.from({ length: zooms[1] - zooms[0] + 1 }, (_, i) => {
@@ -33,7 +34,8 @@ function mapOf([width, height]: readonly [number, number], at: number): MapEntry
     }).join('');
   });
   const file = `${at + 1}-${HASH}`;
-  return { id: String(at + 1), name: `見本の地図${at + 1}`, tiles: { set: file, origin: [width / 2, height / 4], size, zooms, colors: COLORS, cells }, floors: `/floors/${file}.json`, warps: `/warps/${file}.json`, enemies: at === 0 ? `/enemies/${file}.json` : null } as unknown as MapEntry;
+  const marks = `${at + 1}-${version}${HASH.slice(1)}.json`;
+  return { id: String(at + 1), name: `見本の地図${at + 1}`, tiles: { set: file, origin: [width / 2, height / 4], size, zooms, colors: COLORS, cells }, floors: `/floors/${file}.json`, warps: `/warps/${marks}`, enemies: at === 0 ? `/enemies/${marks}` : null } as unknown as MapEntry;
 }
 /** 階のある場所。1つめは、絵の無い階を含み、`version` が上がると、階が増える。2つめは、名前が無い。あとの2つは、階が多いか、名前が長い。 */
 const floorsOf = (version: number) =>
@@ -72,12 +74,14 @@ async function drawing(path: string): Promise<Blob> {
 class SampleMaps implements MapSource, MarkSource {
   state: MapsShown['state'] = 'ready';
   slow: number;
-  /** 取れない絵か（階のデータも）。 */
-  loses: (path: string) => boolean = () => false;
+  /** 取れないものか。`nth`：その道を頼んだのが、何度めか（1から）。 */
+  loses: (path: string, nth: number) => boolean = () => false;
+  /** 答えを、いつまで握っておくか（省けば、`slow` のとおり）。階のほか。 */
+  waits: (path: string, nth: number) => Promise<unknown> | null = () => null;
   readonly asked: string[] = [];
   cancelled = 0;
   #version = 1;
-  #maps = SIZES.map(mapOf);
+  #maps = SIZES.map((size, at) => mapOf(size, at, this.#version));
   #shown: MapsShown = { state: 'ready', maps: this.#maps };
   readonly #heard = new Set<() => void>();
   constructor(slow: number) {
@@ -99,26 +103,32 @@ class SampleMaps implements MapSource, MarkSource {
   /** 新しい版の一覧が届いた。 */
   renew(): void {
     this.#version++;
-    this.#maps = SIZES.map(mapOf);
+    this.#maps = SIZES.map((size, at) => mapOf(size, at, this.#version));
     this.#shown = { state: 'ready', maps: this.#maps };
     this.tell();
   }
-  readonly floors = (map: MapEntry): Promise<MapGot<MapFloors>> => Promise.resolve(this.loses(map.floors) ? { type: 'offline' } : { type: 'ok', value: map.id === '1' ? floorsOf(this.#version) : { groups: [] } });
-  readonly warps = (map: MapEntry) => this.#data(map.warps, () => (map.id === '1' ? warpsOf() : { warps: [] }));
-  readonly enemies = (map: MapEntry) => this.#data(map.enemies ?? '', enemiesOf);
-  async #data<T>(path: string, make: () => T): Promise<MapGot<T>> {
+  readonly floors = (map: MapEntry): Promise<MapGot<MapFloors>> => Promise.resolve(this.loses(map.floors, 1) ? { type: 'offline' } : { type: 'ok', value: map.id === '1' ? floorsOf(this.#version) : { groups: [] } });
+  readonly warps = (map: MapEntry) => this.#data(map.warps, () => warpsOf(map.id));
+  readonly enemies = (map: MapEntry) => this.#data(map.enemies ?? '', () => enemiesOf(this.#version));
+  /** 1つ頼む。返すもの：取れなかったか。 */
+  async #ask(path: string): Promise<boolean> {
     this.asked.push(path);
+    const nth = this.asked.filter((one) => one === path).length;
     if (this.slow > 0) await new Promise((done) => setTimeout(done, this.slow));
+    await this.waits(path, nth);
+    return this.loses(path, nth);
+  }
+  async #data<T>(path: string, make: () => T): Promise<MapGot<T>> {
+    const isLost = await this.#ask(path);
     if (this.state !== 'ready') return { type: 'stopped' };
-    return this.loses(path) ? { type: 'offline' } : { type: 'ok', value: make() };
+    return isLost ? { type: 'offline' } : { type: 'ok', value: make() };
   }
   readonly picture = async (path: string, signal?: AbortSignal): Promise<MapGot<Blob>> => {
-    this.asked.push(path);
-    if (this.slow > 0) await new Promise((done) => setTimeout(done, this.slow));
+    const isLost = await this.#ask(path);
     if (signal?.aborted === true) this.cancelled++;
     if (signal?.aborted === true) return { type: 'cancelled' };
     if (this.state !== 'ready') return { type: 'stopped' };
-    return this.loses(path) ? { type: 'offline' } : { type: 'ok', value: await drawing(path) };
+    return isLost ? { type: 'offline' } : { type: 'ok', value: await drawing(path) };
   };
 }
 

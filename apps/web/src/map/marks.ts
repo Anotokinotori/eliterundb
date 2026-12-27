@@ -5,7 +5,6 @@
 //   ものは、どの寄り方でも重ならない。
 // - 印の全部（数千）を1度に並べると、1こまに収まらない。並べる計算は、途中で止めて、次のこまで続けられる（`Slowly`）。
 import { MAP_DEPTHS, type MapDepth, type MapEnemies, type MapWarpKind } from '@eliterundb/domain';
-import type { MapFloor } from './floors.ts';
 import { type Box, isInside, scaleOf, type Spot } from './view.ts';
 
 /** 出し始める寄り方。これより引いたら、出さない。`icons`：敵の数の丸が、1つずつの絵に替わる所。 */
@@ -140,22 +139,21 @@ export function* bunches<T extends Spot>(items: readonly T[], reach: number): Sl
 
 // ---- 公式の敵の印
 
-/** 印1つ。`kind`：種類の、一覧の中の番号。 */
+/** 印1つ。`picture`：種類の絵の道（無ければ null）。 */
 export interface Mark extends Spot {
-  readonly kind: number;
+  readonly picture: string | null;
   readonly depth: MapDepth;
   readonly floor: string | null;
 }
-export const marksOf = ({ kinds }: MapEnemies): Mark[] => kinds.flatMap(({ marks }, kind) => marks.map(([x, y, depth = 0, floor = null]) => ({ x, y, kind, depth: MAP_DEPTHS[depth] ?? 'surface', floor })));
+export const marksOf = ({ kinds }: MapEnemies): Mark[] => kinds.flatMap(({ marks, picture }) => marks.map(([x, y, depth = 0, floor = null]) => ({ x, y, picture, depth: MAP_DEPTHS[depth] ?? 'surface', floor })));
 
-/** 階を選んでいるあいだ、弱く出すものか：その階のもの、のほか。地上を見ているときは、どれも、弱くしない。 */
-export const isAside = (item: { readonly floor: string | null }, floor: Pick<MapFloor, 'id'> | null): boolean => floor !== null && item.floor !== floor.id;
+/** 選んでいる階で、出すものか。階を選んでいるあいだは、その階のものだけ。地上（null）では、地下のものも、全部。 */
+export const isOnFloor = (item: { readonly floor: string | null }, floor: string | null): boolean => floor === null || item.floor === floor;
 
-/** 置いたもの1つ。場所は、`x`・`y` から、画面で `dx`・`dy`（px）ずれた所。`isAside`：弱く出す。 */
+/** 置いたもの1つ。場所は、`x`・`y` から、画面で `dx`・`dy`（px）ずれた所。 */
 export interface Put extends Spot {
   readonly dx: number;
   readonly dy: number;
-  readonly isAside: boolean;
 }
 /** 敵の印：数の丸（`mark` が null）か、絵。 */
 export interface Placed extends Put {
@@ -168,7 +166,7 @@ export const PLACING = { reach: 56, apart: 36, cell: 34 } as const;
 const circleOf = (bunch: readonly Placed[]): Placed => {
   const count = bunch.reduce((sum, one) => sum + one.count, 0);
   const mean = (at: 'x' | 'y'): number => bunch.reduce((sum, one) => sum + one[at] * one.count, 0) / count;
-  return { x: mean('x'), y: mean('y'), dx: 0, dy: 0, isAside: bunch[0]?.isAside ?? false, count, mark: null };
+  return { x: mean('x'), y: mean('y'), dx: 0, dy: 0, count, mark: null };
 };
 
 /**
@@ -222,11 +220,11 @@ export function* pilesOf(marks: readonly Mark[], scale: number): Slowly<Readonly
   });
   return piles;
 }
-const placedIn = ({ x, y, marks, columns, half }: Pile, aside: boolean): Placed[] =>
+const placedIn = ({ x, y, marks, columns, half }: Pile): Placed[] =>
   marks.map((mark, at) => {
     const row = Math.floor(at / columns);
     const inRow = Math.min(columns, marks.length - row * columns);
-    return { x, y, dx: ((at % columns) - (inRow - 1) / 2) * PLACING.cell, dy: (row + 0.5) * PLACING.cell - half[1], isAside: aside, count: 1, mark };
+    return { x, y, dx: ((at % columns) - (inRow - 1) / 2) * PLACING.cell, dy: (row + 0.5) * PLACING.cell - half[1], count: 1, mark };
   });
 
 /** 1つの段で置いたものの全部。`reach`：場所からの、ずれのいちばん大きいもの（px）。 */
@@ -253,13 +251,13 @@ function* layoutOf<T extends Put>(all: readonly T[], step: number): Slowly<Layou
 }
 
 /** 公式の敵の印：引いた所では、数の丸。寄った所では、1つずつの絵。 */
-export function placeEnemies(all: readonly Mark[], aside: boolean): Placing<Placed> {
+export function placeEnemies(all: readonly Mark[]): Placing<Placed> {
   const marks = all.filter(({ x, y }) => Number.isFinite(x + y));
   const circles = new Map<number, readonly Placed[]>();
   function* circlesAt(step: number): Slowly<readonly Placed[]> {
     const known = circles.get(step);
     if (known !== undefined) return known;
-    const finer = step + STEP < FROM.icons ? yield* circlesAt(step + STEP) : marks.map(({ x, y }): Placed => ({ x, y, dx: 0, dy: 0, isAside: aside, count: 1, mark: null }));
+    const finer = step + STEP < FROM.icons ? yield* circlesAt(step + STEP) : marks.map(({ x, y }): Placed => ({ x, y, dx: 0, dy: 0, count: 1, mark: null }));
     const made = yield* circlesOf(finer, scaleOf(step));
     circles.set(step, made);
     return made;
@@ -268,7 +266,7 @@ export function placeEnemies(all: readonly Mark[], aside: boolean): Placing<Plac
   const known = new Map<Mark | undefined, { readonly marks: readonly Mark[]; readonly placed: readonly Placed[] }[]>();
   const iconsOf = (pile: Pile): readonly Placed[] => {
     const same = known.get(pile.marks[0]) ?? [];
-    const found = same.find((one) => one.marks.length === pile.marks.length && one.marks.every((mark, at) => mark === pile.marks[at])) ?? { marks: pile.marks, placed: placedIn(pile, aside) };
+    const found = same.find((one) => one.marks.length === pile.marks.length && one.marks.every((mark, at) => mark === pile.marks[at])) ?? { marks: pile.marks, placed: placedIn(pile) };
     if (!same.includes(found)) known.set(pile.marks[0], [...same, found]);
     return found.placed;
   };
@@ -289,39 +287,54 @@ export function placeEnemies(all: readonly Mark[], aside: boolean): Placing<Plac
 /** 段の境目（使っている人の割合。ここから上）。 */
 export const USE_LEVELS = [0, 0.1, 0.25, 0.5] as const;
 export type UseLevel = 0 | 1 | 2 | 3;
-export const levelOf = (share: number): UseLevel => Math.max(0, USE_LEVELS.findLastIndex((from) => share >= from)) as UseLevel;
+/** 割合を、出す字のとおりの、整数の%にする。 */
+const percentOf = (share: number): number => Math.round(Math.min(1, share) * 100);
+/** 段は、字で決める（「10%」と書いて、「10%未満」の色にしない）。 */
+export const levelOf = (share: number): UseLevel => Math.max(0, USE_LEVELS.findLastIndex((from) => percentOf(share) >= percentOf(from))) as UseLevel;
 /** 割合の字。0 でないものを、0% と言わない。 */
-export const shareText = (share: number): string => (share >= 0.01 ? `${Math.round(Math.min(1, share) * 100)}%` : '1%未満');
+export const shareText = (share: number): string => (share >= 0.01 ? `${percentOf(share)}%` : '1%未満');
 export const levelText = (level: UseLevel): string => (level === 0 ? `${USE_LEVELS[1] * 100}%未満` : `${USE_LEVELS[level] * 100}%以上`);
 
-/** 重なるものを間引く：割合の大きい順に並んだものから、先に残したものと `apart` より近いものを、除く。 */
-export function* thinned<T extends Spot>(items: readonly T[], apart: number): Slowly<T[]> {
-  const kept = new Grid<T>([], apart);
-  const all: T[] = [];
-  yield* each(items, (item) => {
-    let isFree = Number.isFinite(item.x + item.y);
-    kept.near(around(item, apart), (one) => {
-      isFree &&= Math.hypot(one.x - item.x, one.y - item.y) >= apart;
-    });
-    if (!isFree) return;
-    kept.add(item);
-    all.push(item);
-  });
-  return all;
-}
 /** 割合の付いた場所。 */
-export interface Use extends Put {
+export interface Use extends Spot {
   readonly floor: string | null;
   readonly share: number;
 }
-/** 場所どうしの、少なくともあける間（px）。寄った所では、割合の字が入る。 */
-export const APART = { far: 30, near: 46 } as const;
-/** みんなの敵群。引いて重なる所では、いちばん使われているものだけを出す（場所をまたいだ割合は、足せない）。 */
-export function placeUses(all: readonly Use[], aside: boolean): Placing<Use> {
-  const uses = all.map((use) => ({ ...use, isAside: aside })).sort((a, b) => b.share - a.share);
-  const steps = (apart: number): Steps<Layout<Use>> =>
-    new Steps(function* (step) {
-      return yield* layoutOf(yield* thinned(uses, apart / scaleOf(step)), step);
+/** みんなの敵群の印。`isTag`：割合の字の札（印とは別に、出入りする）。 */
+export interface PlacedUse extends Put {
+  readonly share: number;
+  readonly isTag: boolean;
+}
+/** これより近くに、もっと使われている場所があれば、出さない間（px）：印と、字の札。 */
+export const APART = { mark: 30, tag: 46 } as const;
+/** それぞれの、自分より前に並ぶもののうち、いちばん近いものまでの長さ（ゲームの長さ。`most` より近くに無ければ Infinity）。 */
+export function* aloneOf(items: readonly Spot[], most: number): Slowly<number[]> {
+  const before = new Grid<Spot>([], most);
+  const all: number[] = [];
+  yield* each(items, (item) => {
+    let far = Infinity;
+    before.near(around(item, most), ({ x, y }) => (far = Math.min(far, Math.hypot(x - item.x, y - item.y))));
+    before.add(item);
+    all.push(far);
+  });
+  return all;
+}
+/**
+ * みんなの敵群。重なる所では、いちばん使われているものだけを出す（場所をまたいだ割合は、足せない）。割合の字は、寄った所だけ。
+ * 出すかどうかは、もっと使われている場所までの長さだけで決まる。寄るほど、離れて見えるので、増えるだけで、減らない。
+ */
+export function placeUses(all: readonly Use[]): Placing<PlacedUse> {
+  const uses = all.toSorted((a, b) => b.share - a.share);
+  // 段が替わっても、同じ物のまま（出し直すと、薄くなって見える）。
+  const [marks, tags] = [false, true].map((isTag) => uses.map(({ x, y, share }): PlacedUse => ({ x, y, dx: 0, dy: 0, share, isTag }))) as [PlacedUse[], PlacedUse[]];
+  let alone: readonly number[] | null = null;
+  const placed = (hasTags: boolean) =>
+    new Steps<Layout<PlacedUse>>(function* (step) {
+      // 字を2倍にした画面では、段が、寄り方より 1 引いた所になる。
+      const far = (alone ??= yield* aloneOf(uses, APART.mark / scaleOf(stepOf(FROM.places - 1))));
+      const out = (puts: readonly PlacedUse[], apart: number): PlacedUse[] => puts.filter((_, at) => (far[at] as number) * scaleOf(step) >= apart).reverse();
+      // 重なれば、使われているほうが上。字は、どの印よりも上。
+      return yield* layoutOf([...out(marks, APART.mark), ...(hasTags ? out(tags, APART.tag) : [])], step);
     });
-  return { far: steps(APART.far), near: steps(APART.near) };
+  return { far: placed(false), near: placed(true) };
 }

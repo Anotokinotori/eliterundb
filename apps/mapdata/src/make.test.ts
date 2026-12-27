@@ -675,6 +675,36 @@ describe('名指しで取り直す（--again）', () => {
     for (const name of ['tiles-99', 'warps', 'tiles-2 ']) await expect(run({ again: [name] }), name).rejects.toThrow('取り直す部品が、ありません');
   });
 
+  // 前の版と比べないのと、前の絵を捨てるのは、別。
+  test.each(['warps-2', 'enemies'])('絵を取り直せなければ、前の絵のまま（%s）。前の版が読めなければ、絵の無いまま', async (name) => {
+    const { state, run, publish, entry, textOf } = await settled();
+    const pathOf = (): string => (name === 'enemies' ? entry()?.enemies : entry()?.warps) ?? '';
+    const drawn = (): (string | null)[] => (name === 'enemies' ? mapEnemiesSchema.parse(JSON.parse(textOf(pathOf()))).kinds.map(({ picture }) => picture) : Object.values(mapWarpsSchema.parse(JSON.parse(textOf(pathOf()))).pictures ?? {}));
+    const had = drawn();
+    const count = name === 'enemies' ? 2 : 3;
+    expect([had.length, had.includes(null)]).toStrictEqual([count, false]);
+    const gone = (url: URL): Response | null => (/\/kind-\d+\.png$/.test(url.pathname) ? new Response(null, { status: 404 }) : null);
+    /** 公式が、1つの種類の、絵の場所を、言わない。 */
+    const nowhere = (url: URL): Response | null => {
+      if (!url.pathname.endsWith('point/list')) return null;
+      const data = answerOf(state.maps, 'v3/map/point/list', url.searchParams) as { label_list: { id: number }[] };
+      return Response.json({ retcode: 0, data: { ...data, label_list: data.label_list.map((row) => ([3, 878].includes(row.id) ? { ...row, icon: '' } : row)) } });
+    };
+    for (const [official, why, lost] of [[gone, '取得元に、無い', count], [nowhere, '絵の場所が無い', 1]] as const) {
+      state.official = official;
+      const { out, failed } = await run({ again: [name] });
+      expect(failed).toStrictEqual(Array.from({ length: lost }, () => expect.stringContaining(why) as string));
+      publish(out);
+      expect(drawn()).toStrictEqual(had);
+    }
+    state.official = gone;
+    state.live.set(pathOf(), new TextEncoder().encode('{}'));
+    const { out, failed } = await run({ again: [name] });
+    expect(failed).toHaveLength(count);
+    publish(out);
+    expect(drawn()).toStrictEqual(had.map(() => null));
+  });
+
   test('一覧にあるのに、置き場所に無い・中身が違うときは、済まない。名指しすれば、直る', async () => {
     const { state, run, publish, entry, change } = await settled();
     change({ warps: [...fakeMap().warps, { id: 9000, label: 3, x: 5, y: 5 }] });

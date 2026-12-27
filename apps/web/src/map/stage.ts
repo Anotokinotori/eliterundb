@@ -125,6 +125,8 @@ export class MapStage {
   #unit = 1;
   /** 層の canvas に、何か描いてあるか（層が無いのに、毎こま消さない）。 */
   #isTopUsed = false;
+  /** 乗っているマウスの点。 */
+  #mouse: Point | null = null;
   #turn: number | null = null;
   #isDirty = false;
   /** さいごに描いたときの視点。動きを減らしている人では、途中の1こまも無く、これだけが替わる。 */
@@ -287,7 +289,7 @@ export class MapStage {
       this.#turn = null;
       this.#hands.clear();
       this.#empty();
-      this.#el = null;
+      [this.#el, this.#mouse] = [null, null];
     };
   }
 
@@ -434,6 +436,8 @@ export class MapStage {
     if (wasMoving || this.#isDirty || this.#drawn?.view !== this.#camera.view || this.#drawn.middle !== this.#camera.middle) {
       this.#draw(now);
       this.#tell();
+      // 乗せたままのマウスの下で、物が替わったかもしれない。
+      if (this.#mouse !== null) this.#over(this.#mouse);
     }
     if (goesOn) this.#ask();
     else if (!this.#camera.isMoving) {
@@ -528,6 +532,7 @@ export class MapStage {
   }
   /** マウスを乗せている点（外なら null）。押せる物の上では、指の形にする。 */
   #over(point: Point | null): void {
+    this.#mouse = point;
     if (this.#el === null) return;
     const { style } = this.#el.pen.canvas;
     const cursor = this.#hands.isDragging ? 'grabbing' : point !== null && this.#hit(point) !== null ? 'pointer' : '';
