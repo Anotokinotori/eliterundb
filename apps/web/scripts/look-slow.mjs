@@ -79,13 +79,16 @@ function lateRoutes(on) {
   on.unroute = (what, act) => unroute(what, swapped.get(act) ?? act);
 }
 
+/** 窓ごとに、1度だけ走らせる：Playwright の WebKit は、よそのサイトへ出かけるのを取りやめるたびに、同じ窓で、もう1度走らせる（まねが、二重にかかる）。 */
+const early = (run) => (context) => context.addInitScript(`if (!globalThis.slowed) { globalThis.slowed = true; (${run})(); }`);
+
 export const SLOW = {
   /** 画面の描き直しが、いつも遅れる。 */
-  draw: (context) => context.addInitScript(lateDraw),
+  draw: early(lateDraw),
   /** 次のこまが、いつも遅れる。 */
-  frame: (context) => context.addInitScript(lateFrame),
+  frame: early(lateFrame),
   /** 端末の保存へ書く・読むのが、いつも遅れる。 */
-  store: (context) => context.addInitScript(lateStore),
+  store: early(lateStore),
   /** API の答えと、分けた束が、ばらばらに遅れて届く。 */
   reply: async (context) => {
     await context.route('**/assets/**', async (one) => { await some(); await one.continue().catch(() => {}); });

@@ -68,6 +68,7 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, same, 
       return;
     }
     await page.context().route('https://discord.com/**', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<a href="${back}">やめる</a>` }));
+    await page.loaded();
     await button(page, label).click();
     await page.waitForURL('https://discord.com/**');
     await (how === 'やめる' ? page.getByRole('link').click() : page.goBack());

@@ -43,13 +43,10 @@ export const healthy = (halt = {}, notices = []) => {
 /** 作り物の API。返すもの：答えの入れ物（途中でも替えられる：サイトの今〔`health`・`session`〕は `serve` で。ほかは、`api['records/name'] = …`。`null` なら、届かない）。 */
 async function fakeApi(context) {
   const api = { asked: [], health: healthy(), session: NOBODY, 'session/sign-out': json(200, {}), 'login/discord': json(200, { url: 'https://discord.com/oauth2/authorize?x=1', keyed: false }) };
-  let starts = 0;
   await context.route('**/api/**', async (route) => {
     const name = new URL(route.request().url()).pathname.slice('/api/'.length);
     api.asked.push(name);
-    let answer = name in api ? api[name] : json(404, { error: 'not-found' });
-    // 出かける先は、本物と同じに、始めるたびに違う。同じ住所へ続けて出かけると、Playwright の WebKit は、前の出かけの続きとみて、知らせないことがある。
-    if (name === 'login/discord' && answer !== null) answer = { ...answer, body: answer.body.replace('authorize?x=1', `authorize?x=${(starts += 1)}`) };
+    const answer = name in api ? api[name] : json(404, { error: 'not-found' });
     await (answer === null ? route.abort() : route.fulfill(answer)).catch(() => {});
   });
   return api;
@@ -59,8 +56,8 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
   /**
    * タブを開く。look：画面の仕掛け（sample/frame/screens.tsx）。waitUntil：どこまで待って返すか。束を止めたままにする確かめでは、`commit` にする
    * （止めた束を待つあいだは、WebKit が、読み終わりを知らせないことがある。そのまま待つと、束を放す所まで、進まない）。
-   * 次の住所へ移る・読み込み直す（`goto`・`reload`）のは、読んでいる途中の束が届き終わってから：途中で離れると、WebKit は、届かなかったと知らせ、
-   * Firefox は、移るほうを取りやめることがある。途中で離れることを見るなら、hurry を付ける。
+   * 次の住所へ移る・読み込み直す（`goto`・`reload`）のは、読んでいる途中の束が届き終わってから（`loaded`）：途中で離れると、WebKit は、届かなかったと知らせ、
+   * Firefox は、移るほうを取りやめることがある。途中で離れることを見るなら、hurry を付ける。押して、よそへ出かける所も、先に `loaded` を待つ。
    */
   async function open(browser, path = '/', { width = 1280, height = 800, look, api: set, before, waitUntil = 'load', hurry = false, ...options } = {}) {
     const context = await browser.newContext({ viewport: { width, height }, locale: 'ja-JP', ...options });
@@ -86,9 +83,10 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
     page.on('console', (m) => { if (m.type() === 'error') trouble(m.text()); });
     if (before) await before(page, context);
     await firstGoto(page, `${FRAME}${path}`, waitUntil);
+    page.loaded = () => until(() => reading.size, 0);
     for (const name of hurry ? [] : ['goto', 'reload']) {
       const go = page[name].bind(page);
-      page[name] = async (...all) => { await until(() => reading.size, 0); return go(...all); };
+      page[name] = async (...all) => { await page.loaded(); return go(...all); };
     }
     return page;
   }
@@ -132,6 +130,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
    * （取りやめると、次に開く住所とぶつかって、確かめごと落ちることがある）。
    */
   const depart = async (page, button) => {
+    if (process.env.OLD !== '1') await page.loaded();
     let over = () => {};
     const answered = new Promise((done) => { over = done; });
     await page.context().route('https://discord.com/**', (route) => route.fulfill({ status: 204 }).finally(over));
