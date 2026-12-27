@@ -31,8 +31,15 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, reloaded, same
     await page.waitForFunction(() => !document.querySelector('[role="dialog"][data-closed]'));
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   };
-  /** 開いて、入れ物に焦点が来るまで待つ。 */
-  const opened = (page, name) => until(() => box(page, name).evaluate((el) => el.contains(document.activeElement)).catch(() => false), true);
+  /**
+   * 開いて、入れ物に焦点が来て、出る動きが終わるまで待つ。返すもの：焦点が来たか。
+   * 動き出す前（人には、まだ見えない）に中のリンクを押すと、押しているあいだに動き出して、押した物が外れることがある（下から出る物は、24px 上がる）。
+   */
+  const opened = async (page, name) => {
+    const has = await until(() => box(page, name).evaluate((el) => el.contains(document.activeElement)).catch(() => false), true);
+    await until(() => box(page, name).evaluate((el) => !el.hasAttribute('data-starting-style') && el.getAnimations().every(({ playState }) => playState !== 'running')).catch(() => false), true);
+    return has;
+  };
   /**
    * 読み込み直したあとの、送った位置。Firefox は、位置を戻したあとに書体が届くと、読んでいる字が動かないように、1px だけ送ることがある
    * （字が、行の中で 1px 動くため。面の位置は、替わらない）。その 1px だけは、同じとみる。
@@ -106,44 +113,6 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, reloaded, same
           await direct.context().close();
         }
       }
-    },
-
-    async '試し：重ねる押し方'(browser) {
-      let lost = 0;
-      let moved = 0;
-      const N = 60;
-      for (let i = 0; i < N; i++) {
-        const page = await open(browser, '/ai', { width: i % 2 ? 390 : 1280, height: 800 });
-        await people(page);
-        await page.evaluate(() => {
-          globalThis.wrote = [];
-          const find = () => [...document.querySelectorAll('[role=dialog] a')].find((el) => el.textContent === 'はじめの狩り');
-          let first = null;
-          const note = (type, e, more) => {
-            const one = find();
-            first ??= one ?? null;
-            const r = one?.getBoundingClientRect();
-            globalThis.wrote.push([type, Math.round(performance.now()), Math.round(e.clientY), r ? [Math.round(r.top), Math.round(r.bottom)] : null, e.target.tagName, one === e.target, one === first, document.querySelector('[data-starting-style]') !== null, ...more]);
-          };
-          for (const type of ['pointermove', 'pointerdown', 'mousedown', 'mouseup', 'click']) window.addEventListener(type, (e) => note(type, e, []), true);
-          window.addEventListener('click', (e) => note('click-end', e, [e.defaultPrevented]));
-          new MutationObserver(() => { const has = find() !== undefined; if (has !== globalThis.has) { globalThis.has = has; globalThis.wrote.push(['link', Math.round(performance.now()), has]); } }).observe(document.documentElement, { subtree: true, childList: true, attributes: true });
-        });
-        await link(page, 'はじめに').click();
-        await opened(page, 'はじめに');
-        await y(page);
-        await steps(page);
-        await link(page, 'はじめの狩り').click();
-        const done = await Promise.race([page.waitForFunction(() => location.search.includes('hunted'), null, { timeout: 6000 }).then(() => true, () => false)]);
-        const wrote = await page.evaluate(() => globalThis.wrote);
-        const tops = new Set(wrote.filter(([type]) => ['pointerdown', 'mousedown', 'mouseup', 'click'].includes(type)).map((one) => JSON.stringify(one[3])));
-        if (tops.size > 1) moved++;
-        if (!done) lost++;
-        if (!done || tops.size > 1 || i < 2) console.log('PROBE', i, done, JSON.stringify(wrote.slice(-14)));
-        await page.context().close();
-      }
-      console.log(`PROBE 押したことが消えた ${lost}/${N}・押しているあいだに動いた ${moved}/${N}`);
-      same('試し', 1, 1);
     },
 
     async '枠・入れ物：2つ重ねる'(browser) {
@@ -886,6 +855,7 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, reloaded, same
         await page.evaluate(() => { history.back(); });
         await until(() => over(page), wishes);
         await gone(page);
+        await page.mouse.move(width / 2, 400); // メニューのボタンの上に置いたままだと、名前の札が出て、下の「← 戻る」が隠れていることがある。人と同じに、動かしてから押す
         await back(page).click();
         await is(page, `${width}：そのあとの「← 戻る」は、1つ前`, hunts);
         await gone(page);
