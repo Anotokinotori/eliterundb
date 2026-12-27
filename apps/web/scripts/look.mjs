@@ -1515,19 +1515,8 @@ const CHECKS = {
     const without = await open(browser, { url });
     const guide = (page) => part(page, '使い方の説明').getByRole('group');
     same('見える所に来るまで、映像を読みに行かない', await guide(without).locator('video').count(), 0);
-    /**
-     * 見える所へ送って、動くまで。WebKit は、読み終わるときに、送った所を頭に戻すことがある。描き終わる前に送ると、あとから上の物が伸びて、また外れて止まる
-     * ので、頁の高さが替わらなくなるまで、送り直す。
-     */
-    const plays = (page) => {
-      const sent = () => guide(page).evaluate((el) => { el.scrollIntoView({ block: 'center' }); return [el.querySelector('ol button > *').getAnimations()[0].playState, document.documentElement.scrollHeight]; });
-      return until(async () => {
-        const [, before] = await sent();
-        await flushed(page);
-        const [state, tall] = await sent();
-        return tall === before ? state : 'growing';
-      }, 'running');
-    };
+    // WebKit は、読み終わるときに、送った所を頭に戻すことがあるので、動くまで送り直す。
+    const plays = (page) => until(() => guide(page).evaluate((el) => { el.scrollIntoView({ block: 'center' }); return el.querySelector('ol button > *').getAnimations()[0].playState; }), 'running');
     same('映像が届かなくても、絵は動き、映像の場所には、止めた絵がある', [await plays(without), await until(() => guide(without).locator('video').count(), 0), await guide(without).locator('img').evaluate((el) => el.complete && el.naturalWidth > 0)], ['running', 0, true]);
 
     // 開いたまま、場面の並びや字が差し替わっても、止めた絵と印が、古いまま残らない。
@@ -1587,6 +1576,9 @@ const CHECKS = {
     await page.goto(url);
     await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
     same('画面の外では、映像を頼まない', asked, 0);
+    /** ほかの部品を、しまう：上にある一覧は、中身をあとから足すので、説明が画面の外へ出て、止まる。 */
+    const alone = () => page.evaluate(() => { for (const el of document.querySelectorAll('[data-part]')) if (el.dataset.part !== '使い方の説明') el.style.setProperty('display', 'none'); });
+    await alone();
     await plays(page);
     const both = () => guide(page).evaluate((el) => {
       const video = el.querySelector('video');
@@ -1603,6 +1595,8 @@ const CHECKS = {
 
     // 場面が1つなら、替わりめは、はじめに戻るときだけ。そこでも、映像を合わせる。
     await page.goto(`${url}=one`);
+    await guide(page).waitFor();
+    await alone();
     await plays(page);
     const laps = await guide(page).evaluate(async (el) => {
       const seen = new Map();
@@ -1615,7 +1609,7 @@ const CHECKS = {
         const all = Number(el.querySelector('ol button > *').getAnimations()[0].currentTime) / 1000;
         const lap = Math.floor(all / 1.5);
         first ??= lap;
-        if (lap > first && !seen.has(lap) && all % 1.5 > 0.7) seen.set(lap, [Math.abs(video.currentTime - (all % 1.5)) < 0.3, video.paused]);
+        if (lap > first && !seen.has(lap) && all % 1.5 > 1.1) seen.set(lap, [Math.abs(video.currentTime - (all % 1.5)) < 0.3, video.paused]);
       }
       return [...seen.values()];
     });

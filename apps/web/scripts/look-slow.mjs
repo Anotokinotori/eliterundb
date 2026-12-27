@@ -4,8 +4,8 @@
 //
 // 本物の遅い機械で、起きない順番は、まねない（こまは進むのに、送りの知らせだけが遅い、など。そこで合わなくても、確かめの落ち度ではない）。
 const sleep = (ms) => new Promise((done) => { setTimeout(done, ms); });
-/** ばらばらに、0〜0.5 秒。 */
-const some = () => sleep(Math.random() * 500);
+/** くじ引きで、すぐか、0.5 秒あと。順の入れ替わりが、よく起きる。 */
+const some = () => sleep(Math.random() < 0.5 ? 0 : 500);
 
 /** ページの中で、読み込む前に走る。React は、描き直しの順番を、MessageChannel で待つ。 */
 function lateDraw() {

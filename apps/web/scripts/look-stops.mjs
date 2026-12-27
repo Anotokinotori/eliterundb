@@ -281,11 +281,12 @@ export function stopChecks({ FRAME, open, hold, same, until, still, at, link, me
       await turn(wait, healthy({ site: true }));
       same('移っている途中で止めても、止めている画面', await halted(wait), HALTED);
       let_go();
+      await wait.locator('[data-late]').waitFor({ state: 'attached' }); // 覆いの下で、描ける
       await wait.waitForTimeout(300);
       same('そのあと束が届いても、同じ', await at(wait), ['/bag', ...HALTED]);
-      await turn(wait, healthy());
+      await resume(wait);
       await wait.locator('[data-late]').waitFor();
-      same('戻したら、移った先', (await at(wait)).slice(0, 2), ['/bag', 'バッグ - EliteRunDB']);
+      same('戻したら、移った先', await until(async () => (await at(wait))?.slice(0, 2), ['/bag', 'バッグ - EliteRunDB']), ['/bag', 'バッグ - EliteRunDB']);
       quiet(wait, '移っている途中');
     },
 
