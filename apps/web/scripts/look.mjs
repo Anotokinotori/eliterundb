@@ -80,6 +80,8 @@ async function serve() {
 const PATIENCE = 30_000;
 const failures = [];
 let engine = '';
+/** いま走らせている節の題。 */
+let scene = '';
 let done = 0;
 /** 待ちきれなかったのに、まだ、合わないものに数えていない `until`。 */
 let missed = null;
@@ -109,7 +111,7 @@ async function until(get, want) {
   let got = await get();
   while (JSON.stringify(got) !== JSON.stringify(want)) {
     if (Date.now() > end) {
-      missed = `${engine}：${lineOf(from)}：待ちきれなかった（${JSON.stringify(got)}。はずは ${JSON.stringify(want)}）`;
+      missed = `${engine}：${scene}：待ちきれなかった（${JSON.stringify(got)}。はずは ${JSON.stringify(want)}。${lineOf(from)}）`;
       break;
     }
     await new Promise((r) => setTimeout(r, 50));
@@ -829,7 +831,7 @@ const CHECKS = {
     await still(page);
     await page.waitForFunction(() => document.querySelector('[role=dialog]').offsetWidth === 600);
     const said = async () => (await page.locator('main').ariaSnapshot()).split('\n').filter((l) => l.trim() && !/^\s*- (?:main|region)\b[^:]*:?$/.test(l));
-    same('狭くなると、後ろの画面の中身が、読み上げから外れる', await said(), []);
+    same('狭くなると、後ろの画面の中身が、読み上げから外れる', await until(said, []), []);
     same('狭くなっても、Tab で、焦点が後ろに出ない', await tabStays(page, '[role=dialog]', 12));
     await page.setViewportSize({ width: 1100, height: 900 });
     await list.getByRole('button', { name: 'Bravo' }).click();
@@ -2430,6 +2432,47 @@ async function beside(browser, ours, theirs) {
   }
 }
 
+/** 試し：遅い機械のまね。描き直し（draw）か、次のこま（frame）を、いつも 0.15 秒おくらせる。 */
+function slowly(kind) {
+  const wait = window.setTimeout.bind(window);
+  if (kind !== 'frame') {
+    const Channel = window.MessageChannel;
+    window.MessageChannel = class extends Channel {
+      constructor() {
+        super();
+        for (const port of [this.port1, this.port2]) {
+          const send = port.postMessage.bind(port);
+          port.postMessage = (...all) => void wait(() => send(...all), 150);
+        }
+      }
+    };
+    const Sizes = window.ResizeObserver;
+    window.ResizeObserver = class extends Sizes {
+      constructor(tell) {
+        super((...all) => void wait(() => tell(...all), 150));
+      }
+    };
+  }
+  if (kind !== 'draw') {
+    const next = window.requestAnimationFrame.bind(window);
+    const stop = window.cancelAnimationFrame.bind(window);
+    const clear = window.clearTimeout.bind(window);
+    const asked = new Map();
+    let last = 0;
+    window.requestAnimationFrame = (tell) => {
+      const id = ++last;
+      asked.set(id, { timer: wait(() => asked.set(id, { frame: next((t) => { asked.delete(id); tell(t); }) }), 150) });
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      const it = asked.get(id);
+      asked.delete(id);
+      if (it?.timer !== undefined) clear(it.timer);
+      if (it?.frame !== undefined) stop(it.frame);
+    };
+  }
+}
+
 /** 仕事：確かめの1つずつと、撮ること（時間がかかるので、先に）。`--only` では、「撮る」のほかは、撮らない。 */
 const JOBS = { ...(only && only !== '撮る' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only))) };
 
@@ -2438,6 +2481,14 @@ if (served) {
   process.on('disconnect', () => process.exit(1)); // 親が止められたら、残らない。
   engine = args[0];
   const browser = await playwright[engine].launch();
+  if (/^(draw|frame|both)$/.test(process.env.LOOK_SLOW ?? '')) {
+    const make = browser.newContext.bind(browser);
+    browser.newContext = async (...all) => {
+      const context = await make(...all);
+      await context.addInitScript(slowly, process.env.LOOK_SLOW);
+      return context;
+    };
+  }
   let isOver = false;
   browser.on('disconnected', () => {
     if (!isOver) process.exit(1); // ブラウザだけが落ちた。残りは、次のプロセスがする。
@@ -2450,6 +2501,7 @@ if (served) {
     }
     done = 0;
     failures.length = 0;
+    scene = title;
     await JOBS[title](browser).catch((e) => failures.push(`${engine}：${title}：${brief(e)}（${lineOf(e)}）`));
     overdue();
     // 開いた画面を残すと、見本の動きが裏で回り続け、メモリも、たまっていく（WebKit で 6GB を越えた）。
@@ -2461,7 +2513,7 @@ if (served) {
 }
 
 /** 1つの仕事に許す長さ（ミリ秒）。いちばん長いものでも、2分に届かない。越えたら、終わらないものとして、止める（番を持ち続けないように）。 */
-const LIMIT = 5 * 60_000;
+const LIMIT = 15 * 60_000;
 /** ブラウザが、答えを受け取りそこねて、頼み直した所（look-goto.ts）。 */
 const again = [];
 /** 仕事ごとの、かかった秒。終わりに `.look/times.txt` に、長い順に書く。 */
