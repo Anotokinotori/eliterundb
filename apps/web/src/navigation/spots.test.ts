@@ -114,7 +114,7 @@ test('押したリンクは、置いてある所の中で数える。ほかの�
 
 test('一覧から何度も出入りしても、一覧の位置と、押したリンクは、忘れない（捨てるのは、長く見ていない物から）', () => {
   let focused = 0;
-  const link = { getAttribute: () => '/characters/item-1', checkVisibility: () => true, closest: (): object | null => null, focus: () => void focused++ };
+  const link = { getAttribute: () => '/characters/item-1', checkVisibility: () => true, closest: (): object | null => null, focus: () => { focused += 1; } };
   links = [link];
   const all = new Spots();
   all.start('list', false);
