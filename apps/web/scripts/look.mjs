@@ -9,6 +9,7 @@
 //   npm run look -w @eliterundb/web -- --beside <見本の道> <並べる画面の URL>
 //                                                        2つを同じ幅で撮り、左右に並べた1枚にする（左が、いま作っているもの）
 //   LOOK_AT_ONCE=1 npm run look …                       起こすプロセスの数を、ここまでにする。ほかの写しの確かめと、同時に走らせるとき
+//   LOOK_PICTURES=off npm run look …                    撮らない（確かめだけ）。撮ったものを、だれも見ない所で
 //
 // - 見本の画面を、配る束と同じ組み立て方で別の場所に組み立て、応答のヘッダー（public/_headers）を付けて配る。
 //   本番でだけ止まる物（差し込んだスタイル・外への通信など）に、手元で気づくため。
@@ -2476,7 +2477,7 @@ async function beside(browser, ours, theirs) {
 }
 
 /** 仕事：確かめの1つずつと、撮ること（時間がかかるので、先に）。`--only` では、「撮る」のほかは、撮らない。 */
-const JOBS = { ...(only && only !== '撮る' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only))) };
+const JOBS = { ...((only && only !== '撮る') || process.env.LOOK_PICTURES === 'off' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only))) };
 
 /** 子：1つのブラウザを持ち続けて、渡された仕事を、1つずつする。 */
 if (served) {
