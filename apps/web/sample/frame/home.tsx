@@ -6,15 +6,12 @@ import { HuntButton } from '../../src/frame/hunt-button.tsx';
 import { Link } from '../../src/navigation/link.tsx';
 import { idOf, TALL } from './screens.tsx';
 
-/** 長い一覧。`slow` なら、中身が、あとから届く（はじめは、少しだけ流れる、短いページ）。 */
+/** 長い一覧。`slow` なら、中身は、globalThis.arrive() を呼ぶまで届かない（それまでは、少しだけ流れる、短いページ）。 */
 export function Rows() {
   const [ready, setReady] = useState(!globalThis.look?.slow);
   const { records } = useDevice();
   useEffect(() => void (globalThis.records = records), [records]);
-  useEffect(() => {
-    const timer = setTimeout(() => setReady(true), globalThis.look?.slow ?? 0);
-    return () => clearTimeout(timer);
-  }, []);
+  useEffect(() => void (globalThis.arrive = () => setReady(true)), []);
   return (
     <>
       <h1 className="sr-only">ホーム</h1>

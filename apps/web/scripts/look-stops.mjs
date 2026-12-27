@@ -1,7 +1,7 @@
 // 止めているとき・枠のいちばん上の帯（DK-0168）・本人への知らせの印（DK-0169）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本：画面1つが、まるごと止まる表は sample/frame/told.ts（look.whole）、一部だけが休む画面と、知らせを見せる画面は sample/frame/screens.tsx。
 
-export function stopChecks({ FRAME, open, hold, askAgain, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }) {
+export function stopChecks({ FRAME, open, hold, serve, askAgain, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }) {
   const HALTED = ['メンテナンス中です - EliteRunDB', 'メンテナンス中です'];
   const WHO = (more = {}) => json(200, { id: 'a1', admitted: true, suspended: false, withdrawing: null, name: { ja: '走者', romaji: 'Runner' }, admin: false, ...more });
   const FULL = json(429, {}, { 'retry-after': '20000' });
@@ -60,14 +60,14 @@ export function stopChecks({ FRAME, open, hold, askAgain, same, until, still, at
       let_go();
       await halted(again);
       same('2度めは、枠も中身も、1コマも見せない', await again.evaluate(() => globalThis.seen), 0);
-      again.api.health = healthy();
+      await serve(again, { health: healthy() });
       await again.reload();
       await ready(again);
       same('もう止まっていなければ、答えのあとに、画面を出す', await until(() => at(again), HOME), HOME);
-      again.api.health = healthy({ site: true });
+      await serve(again, { health: healthy({ site: true }) });
       await again.reload();
       await halted(again);
-      again.api.health = null;
+      await serve(again, { health: null });
       await again.reload();
       await ready(again);
       same('止めているかを聞けなければ、画面を出す', await until(() => at(again), HOME), HOME);
@@ -83,7 +83,7 @@ export function stopChecks({ FRAME, open, hold, askAgain, same, until, still, at
       await admin.goBack();
       same('戻れば、止めている画面', await halted(admin), HALTED);
       for (const [what, health, session] of [['全部を止めているときは、道も無い', healthy({ all: true }), WHO({ admin: true })], ['管理者でなければ、道は無い', healthy({ site: true }), WHO()]]) {
-        Object.assign(admin.api, { health, session });
+        await serve(admin, { health, session });
         await admin.goto(`${FRAME}/`);
         await halted(admin);
         await until(() => admin.api.asked.filter((name) => name === 'session').length > 1, true);

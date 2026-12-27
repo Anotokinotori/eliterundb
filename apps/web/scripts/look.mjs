@@ -616,8 +616,9 @@ const CHECKS = {
     await drop('Budget');
     same('残った札が、同時に押せなくなったら、並びに移る', await after('Budget'), '遅れて外れる条件');
     await page.reload();
+    // 外れるのは、押してから 0.3 秒後。ページの中で、押したすぐあとに外す（こちらから頼むと、重い機械では、外れたあとに届く）。
+    await late.evaluate((el) => el.addEventListener('click', () => setTimeout(() => document.activeElement.blur()), { once: true }));
     await drop('低凸');
-    await page.evaluate(() => document.activeElement.blur());
     same('待つあいだに焦点が外れていたら、移さない', await after('低凸'), 'どこにも無い');
     await late.evaluate((el) => new MutationObserver((_, seen) => { seen.disconnect(); document.querySelector('[data-part="札"] button').focus(); }).observe(el, { childList: true }));
     await drop('Budget');
@@ -2061,6 +2062,8 @@ const CHECKS = {
     await place.getByRole('button', { name: '記録を送る' }).click();
     same('終わると、また受ける', await pressed('pressed'), 1);
 
+    // 見本の送信は 1.5 秒で終わる。押し終わる前に終わらないように、終わりを、こちらで決める。
+    await page.evaluate(() => { const real = window.setTimeout.bind(window); window.setTimeout = (act, ms, ...rest) => (ms === 1500 ? ((window.end = act), 0) : real(act, ms, ...rest)); });
     const field = place.getByRole('textbox', { name: '送る名前' });
     await field.fill('かな');
     await field.press('Enter');
@@ -2069,6 +2072,7 @@ const CHECKS = {
     await send.focus();
     await page.keyboard.press('Enter');
     same('送っているあいだは、欄の Enter でも、ボタンでも、もう1度送らず、焦点が残る', [await pressed('sent'), await focused(page), await page.locator('section[aria-live] > .sr-only').last().textContent()], [1, '送る', '送っています']);
+    await page.evaluate(() => window.end());
     await until(() => send.getAttribute('aria-disabled'), null);
     await page.keyboard.press('Enter');
     same('終わると、また送れる', await pressed('sent'), 2);

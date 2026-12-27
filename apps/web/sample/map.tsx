@@ -108,7 +108,8 @@ class SampleMaps implements MapSource {
     }
   };
   async #answer(path: string, signal?: AbortSignal): Promise<MapGot<Blob>> {
-    if (this.slow > 0) await new Promise((done) => setTimeout(done, this.slow));
+    // やめたら、すぐ終わる（本物の要求と、同じ）。
+    if (this.slow > 0) await new Promise((done) => { setTimeout(done, this.slow); signal?.addEventListener('abort', done); });
     if (signal?.aborted === true) this.cancelled++;
     if (signal?.aborted === true) return { type: 'cancelled' };
     if (this.state !== 'ready') return { type: 'stopped' };
