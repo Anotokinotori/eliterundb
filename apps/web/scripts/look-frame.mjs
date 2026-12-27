@@ -819,7 +819,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       same('電波が無いとき', await until(() => at(off), failed), failed);
       await off.getByRole('button', { name: 'もう一度' }).click();
       await off.waitForTimeout(300);
-      same('電波が無いあいだは、読み込み直さない', [again(), await at(off)], [0, failed]);
+      same('電波が無いあいだは、読み込み直さない', [await until(() => at(off), failed), again()], [failed, 0]);
       await link(off, 'キャラ').click();
       const chars = ['/characters', 'キャラ - EliteRunDB', 'キャラ'];
       same('届いている画面へは、移れる', await until(() => at(off), chars), chars);
@@ -848,6 +848,30 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await link(bad, 'ホームへ').click();
       same('ほかの画面へは、移れる', await until(() => at(bad), HOME), HOME);
       same('束が届かない：ほかのエラーは無い', page.troubles.filter((t) => !/module script|Unreached|MIME|^Error$/.test(t)), []);
+    },
+
+    // 出かけ始めると、Firefox と Safari は、読みかけの束を取りやめる。届かなかったと見て読み込み直すと、出かけるのを、止めてしまう。
+    async '枠：束を読む途中で、よそへ出かける'(browser) {
+      for (const how of ['リンク', 'ブラウザの戻る']) {
+        const page = await open(browser, '/', {
+          before: async (p) => {
+            await p.route('**/away', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<title>よそ</title>' }));
+            await p.route('**/assets/late-*.js', () => {}); // 束は、届かないまま
+            await firstGoto(p, `${FRAME}/away`);
+          },
+        });
+        await ready(page);
+        const let_go = await hold(page, '**/away');
+        await link(page, 'バッグ').click();
+        await until(() => at(page), ['/bag', 'バッグ - EliteRunDB', null]);
+        const loads = loadsOf(page);
+        await page.evaluate((back) => void setTimeout(() => (back ? history.go(-2) : location.assign('/away')), 0), how === 'ブラウザの戻る');
+        await page.waitForTimeout(2000); // 読み込み直すなら、もう始めている
+        let_go();
+        same(`${how}：行き先に着く`, await until(() => page.title().catch(() => null), 'よそ'), 'よそ');
+        same(`${how}：読み込み直さない`, loads(), 1);
+        quiet(page, `${how}で出かける`); // 行き先を待つあいだ、「読み込めませんでした」も出さない
+      }
     },
 
     async '枠：端末の側の束が届かない・枠が描けない'(browser) {

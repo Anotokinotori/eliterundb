@@ -81,20 +81,37 @@ const PATIENCE = 30_000;
 const failures = [];
 let engine = '';
 let done = 0;
+/** 待ちきれなかったのに、まだ、合わないものに数えていない `until`。 */
+let missed = null;
 function same(what, got, want = true) {
   done++;
   if (JSON.stringify(got) === JSON.stringify(want)) return;
+  missed = null; // それを、いま数える
   failures.push(`${engine}：${what}（${JSON.stringify(got)}。はずは ${JSON.stringify(want)}）`);
 }
+/** 待ちきれないまま、答えを見ずに先へ進んだ `until` も、合わないものに数える（つぎに待つときと、節の終わりに見る）。 */
+function overdue() {
+  if (missed !== null) failures.push(missed);
+  missed = null;
+}
+/** 確かめの、どの行か。 */
+const lineOf = ({ stack }) => /look[-\w]*\.mjs:\d+/.exec(stack)?.[0] ?? '行は分からない';
 
 /**
  * want になるまで（長くて PATIENCE）待って、そのときの値を返す。幅や字が替わったあとの並べ直しは、測ったあとのコマで起き、WebKit では、1秒を超えることがある。
  * 替わる前から want と同じなら、替わるのを待たずに通る。前と違う want になる順に並べて使う。
  */
 async function until(get, want) {
+  overdue();
+  const from = {};
+  Error.captureStackTrace(from, until);
   const end = Date.now() + PATIENCE;
   let got = await get();
-  while (JSON.stringify(got) !== JSON.stringify(want) && Date.now() < end) {
+  while (JSON.stringify(got) !== JSON.stringify(want)) {
+    if (Date.now() > end) {
+      missed = `${engine}：${lineOf(from)}：待ちきれなかった（${JSON.stringify(got)}。はずは ${JSON.stringify(want)}）`;
+      break;
+    }
     await new Promise((r) => setTimeout(r, 50));
     got = await get();
   }
@@ -2433,7 +2450,8 @@ if (served) {
     }
     done = 0;
     failures.length = 0;
-    await JOBS[title](browser).catch((e) => failures.push(`${engine}：${title}：${brief(e)}（${/look[-\w]*\.mjs:\d+/.exec(e.stack)?.[0] ?? '行は分からない'}）`));
+    await JOBS[title](browser).catch((e) => failures.push(`${engine}：${title}：${brief(e)}（${lineOf(e)}）`));
+    overdue();
     // 開いた画面を残すと、見本の動きが裏で回り続け、メモリも、たまっていく（WebKit で 6GB を越えた）。
     await Promise.all(browser.contexts().map((context) => context.close()));
     process.send({ done, failures, again: askedAgain.splice(0) });
