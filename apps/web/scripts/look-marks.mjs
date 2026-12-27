@@ -125,10 +125,10 @@ export function markChecks({ same, until, open, engine, HOME, overflow }) {
       window.stopWarps = marks.onWarp(({ id }) => window.warps.push(id));
     });
   const heard = (page) => page.evaluate(() => window.warps.splice(0));
-  /** 押したあとに、知らされたもの。知らされないはず（want が null）なら、知らせが来るだけの間を置いてから見る。 */
+  /** 押したあとに、知らされたもの。知らされるはず（want が null でない）なら、来るまで待つ。どちらでも、続けて2度押したとみる間（src/map/hands.ts）は、空ける。 */
   const told = async (page, want) => {
-    if (want === null) await page.waitForTimeout(450);
-    else await until(() => page.evaluate(() => window.warps.length > 0), true);
+    await page.waitForTimeout(450);
+    if (want !== null) await until(() => page.evaluate(() => window.warps.length > 0), true);
     return (await heard(page))[0] ?? null;
   };
 
