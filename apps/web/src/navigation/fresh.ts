@@ -71,15 +71,13 @@ export class Fresh {
   }
 
   /**
-   * ページを、読み込み直す。1つの版の、1つの物で、1度だけ（直らないのに、くり返さない）。
+   * 新しい版があれば、ページを読み込み直す。1つの版の、1つの物で、1度だけ（直らないのに、くり返さない）。
    * what：何のためか。知らない物のある住所か、届かなかった束の名前。
-   * 読み込み直すのは、新しい版があるとき。evenSame なら、サイトにつながるときは、いつでも。
    * may：読み込み直してよいか。見に行った、そのあとに聞く（待つあいだに、書き始めることがある）。
    * 返すもの：読み込み直し始めたか。
    */
-  async reloadOnce(what: string, evenSame = false, may = () => true): Promise<boolean> {
-    const found = await this.look(evenSame);
-    if (found === 'unknown' || (found === 'same' && !evenSame) || !may()) return false;
+  async reloadOnce(what: string, may = () => true): Promise<boolean> {
+    if ((await this.look()) !== 'newer' || !may()) return false;
     const { memory } = this.#options;
     const mark = `${this.#found?.names} ${withoutHash(what)}`;
     try {

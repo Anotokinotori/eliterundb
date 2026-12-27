@@ -68,15 +68,18 @@ function setUp(at = '/', given: RouterHistory = createMemoryHistory({ initialEnt
   const kept = new Map<string, string>();
   let reloads = 0;
   const HTML = '/assets/index-a.js';
+  let served = HTML;
   const memory = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) };
-  const fresh = new Fresh({ mine: bundleNames(HTML), fetch: async () => new Response(HTML), memory, reload: () => reloads++, now: () => 0 });
+  const fresh = new Fresh({ mine: bundleNames(HTML), fetch: async () => new Response(served), memory, reload: () => reloads++, now: () => 0 });
   const site = new Site({ screens, sheets, Frame: nothing, Waiting: nothing, Failed: nothing, fresh, history: given });
   const { history } = site.router;
   const face = { focus: vi.fn() };
   /** 住所の画面が、出た。 */
   const show = () => site.arrive(hereOf(history.location), face as unknown as HTMLElement);
   show();
-  return { site, history, face, show, kept, reloads: () => reloads, where: () => [history.location.href, history.location.state.__TSR_index, history.location.state.from ?? null] };
+  /** 新しい版が載る。 */
+  const deploy = () => void (served = '/assets/index-b.js');
+  return { site, history, face, show, kept, deploy, reloads: () => reloads, where: () => [history.location.href, history.location.state.__TSR_index, history.location.state.from ?? null] };
 }
 const scrollTo = vi.fn();
 beforeEach(() => {
@@ -496,17 +499,17 @@ test('届かなかった入れ物の中身は、開き直すか、別の物を�
   };
   try {
     to(A);
-    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 2]); // 1回に、2度まで頼む
+    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 4]); // 1回に、4度まで頼む
     to({ ...A, step: 'more' });
     to({ ...A, step: 'more' }, C);
-    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 2]);
+    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 4]);
     to(B);
-    expect([await result(), load.mock.calls.length, reloads()]).toEqual([expect.any(Unreached), 4, 1]); // 読み込み直すのは、選び替えても、1度だけ
+    expect([await result(), load.mock.calls.length, reloads()]).toEqual([expect.any(Unreached), 8, 0]);
     online = true;
     site.close(1);
     show();
     to(B);
-    expect([await result(), load.mock.calls.length]).toEqual([part, 5]);
+    expect([await result(), load.mock.calls.length]).toEqual([part, 9]);
   } finally {
     vi.useRealTimers();
     noRows();
@@ -566,6 +569,8 @@ function fakeWindow(at: string) {
       tell('beforeunload', event);
       return event.preventDefault.mock.calls.length > 0;
     },
+    /** 出かけた先から戻って、ページがそのまま出る。 */
+    show: () => tell('pageshow', { persisted: true }),
   };
   return win;
 }
@@ -963,16 +968,17 @@ describe('書きかけの守り', () => {
 
   test('書きかけがあるあいだは、かってに読み込み直さない：束が届かなくても・知らない物のある住所でも・見に行くあいだに書き始めても', async () => {
     const it = await open(A);
+    it.deploy();
     const draft = it.site.draft(1);
     const result = it.site.part('a', () => Promise.reject(new TypeError('届かない'))).catch((error: unknown) => error);
     await vi.runAllTimersAsync();
-    expect([await result, await it.site.reloadOnce('/bag?x=1', true), it.reloads()]).toEqual([expect.any(Unreached), false, 0]);
+    expect([await result, await it.site.reloadOnce('/bag?x=1'), it.reloads()]).toEqual([expect.any(Unreached), false, 0]);
     draft.drop();
-    const looking = it.site.reloadOnce('/bag?x=1', true);
+    const looking = it.site.reloadOnce('/bag?x=1');
     const later = it.site.draft(0);
     expect([await looking, it.reloads()]).toEqual([false, 0]);
     later.drop();
-    expect([await it.site.reloadOnce('/bag?x=1', true), it.reloads()]).toEqual([true, 1]); // しなかった分は、1度に数えない
+    expect([await it.site.reloadOnce('/bag?x=1'), it.reloads()]).toEqual([true, 1]); // しなかった分は、1度に数えない
   });
 
   describe.each([
@@ -999,21 +1005,107 @@ describe('書きかけの守り', () => {
       await vi.advanceTimersByTimeAsync(10);
       if (when === '取りやめのすぐあと') it.win.unload();
       await vi.advanceTimersByTimeAsync(7000);
-      expect([it.asks(), it.told.mock.calls, await it.site.reloadOnce('/bag?x=1', true)]).toEqual([1, [], false]);
+      it.deploy();
+      expect([it.asks(), it.told.mock.calls, await it.site.reloadOnce('/bag?x=1')]).toEqual([1, [], false]);
       await vi.advanceTimersByTimeAsync(2000);
       it.give(2);
       await vi.advanceTimersByTimeAsync(0);
       expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([2, [['束']], 0]);
     });
 
-    test('合図が来ない：読み込み直す前に、もう1度頼む。それが取りやめになったときに、合図が来ていたら、読み込み直さない', async () => {
+    test('合図が来ない：読み込み直す前に、もう1度頼む。それも、出かけて取りやめになったら、同じに待って、頼み直す', async () => {
       const it = await reading();
       it.lose(1);
       await vi.advanceTimersByTimeAsync(200);
       it.win.unload();
       it.lose(2);
+      await vi.advanceTimersByTimeAsync(7000);
+      expect([it.asks(), it.told.mock.calls]).toEqual([2, []]);
+      await vi.advanceTimersByTimeAsync(2000);
+      it.give(3);
+      await vi.advanceTimersByTimeAsync(0);
+      expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([3, [['束']], 0]);
+    });
+
+    /** 頼んだ物が、続けて断られる。ms：断られて、頼み直すまでと、その答えを待つあいだ。 */
+    const loseAll = async (it: Awaited<ReturnType<typeof reading>>, ms: number, ...asks: number[]) => {
+      for (const n of asks) {
+        expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([n, [], 0]);
+        it.lose(n);
+        await vi.advanceTimersByTimeAsync(ms);
+      }
+    };
+
+    test.each([
+      ['すぐに', 100],
+      ['しばらくして', 800],
+    ])('合図が来ないまま、頼み直しも、%s断られる：4度まで頼み、かってには、読み込み直さない', async (_when, ms) => {
+      const it = await reading();
+      await loseAll(it, ms, 1, 2, 3, 4);
+      expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([4, asked ? [] : [[expect.any(Unreached)]], asked ? 1 : 0]);
+    });
+
+    test('出かけられずに残ったら、はじめから数え直す', async () => {
+      const it = await reading();
+      await loseAll(it, 800, 1, 2);
+      it.win.unload();
+      it.lose(3);
+      await vi.advanceTimersByTimeAsync(9000);
+      await loseAll(it, 800, 4, 5, 6, 7);
+      expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([7, asked ? [] : [[expect.any(Unreached)]], asked ? 1 : 0]);
+    });
+
+    test.each([2, 3])('合図が来ないまま、続けて%i度押す：そのたびに、頼み直しも、すぐ取りやめになる。読み込み直さず、訳も出さない', async (times) => {
+      const it = await reading();
+      await loseAll(it, 100, ...Array.from({ length: times }, (_press, i) => i + 1));
+      await vi.advanceTimersByTimeAsync(9000);
+      expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([times + 1, [], 0]);
+    });
+
+    test('サイトを見に行くのは、0.1 秒おいてから（Safari は、出かけ始めた直後だけ、新しい通信も断る）。分かったら、すぐに頼み直す', async () => {
+      const it = await reading();
+      const look = vi.spyOn(it.site.fresh, 'look');
+      it.lose(1);
+      await vi.advanceTimersByTimeAsync(90);
+      expect([look.mock.calls.length, it.asks()]).toEqual([0, 1]);
+      await vi.advanceTimersByTimeAsync(20);
+      expect([look.mock.calls.length, it.asks()]).toEqual([1, 2]);
+    });
+
+    test.each(['先に', '少しおくれて'])('サイトを見に行った答えを待つうちに、出かける。答えも取りやめになり、合図は、%s来る：つながらないとは、見ない', async (when) => {
+      const it = await reading();
+      let cut = () => {};
+      vi.spyOn(it.site.fresh, 'look').mockImplementationOnce(() => new Promise((done) => (cut = () => done('unknown'))));
+      it.lose(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      if (when === '先に') it.win.unload();
+      cut();
+      await vi.advanceTimersByTimeAsync(10);
+      if (when !== '先に') it.win.unload();
+      await vi.advanceTimersByTimeAsync(7000);
+      expect([it.asks(), it.told.mock.calls]).toEqual([1, []]);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([2, [], 0]);
+    });
+
+    test('出かけた先から戻って、ページがそのまま出たら、すぐに頼み直す', async () => {
+      const it = await reading();
+      it.win.unload();
+      it.lose(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(it.asks()).toBe(1);
+      it.win.show();
       await vi.advanceTimersByTimeAsync(200);
-      expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([2, [[expect.any(Unreached)]], 0]);
+      expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([2, [], 0]);
+    });
+
+    test('待つあいだに、時計が戻っても、待つ長さは、変わらない', async () => {
+      const it = await reading();
+      it.win.unload();
+      it.lose(1);
+      vi.setSystemTime(Date.now() - 3_600_000);
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(it.asks()).toBe(2);
     });
   });
 });
@@ -1048,7 +1140,7 @@ test.each([
 ] as const)('束が届かないとき、%s：同じ束を、もう1度は頼まない。読み込み直すのは、つながるときだけで、そのあいだは、訳を出さない', async (_, found, asked) => {
   vi.useFakeTimers();
   const { site, reloads } = setUp('/bag');
-  vi.spyOn(site.fresh, 'look').mockResolvedValue(found);
+  const look = vi.spyOn(site.fresh, 'look').mockResolvedValue(found);
   const load = vi.fn(() => Promise.reject(new TypeError('届かない')));
   const told = vi.fn();
   const read = () => void site.part('a', load).catch(told);
@@ -1059,6 +1151,7 @@ test.each([
     } else read();
     await vi.advanceTimersByTimeAsync(1000);
     expect([load.mock.calls.length, reloads(), told.mock.calls]).toEqual([1, found === 'newer' ? 1 : 0, found === 'newer' ? [] : [[expect.any(Unreached)]]]);
+    if (found === 'unknown') expect(look).toHaveBeenCalledTimes(1); // 答えない回線では、1度見るだけで、5秒待つ
     await vi.runAllTimersAsync();
     expect(told.mock.calls).toEqual([[expect.any(Unreached)]]);
   } finally {
@@ -1067,9 +1160,10 @@ test.each([
   }
 });
 
-test('束が届かないとき：1つの束で1度だけ読み込み直し、それでも届かなければ、訳を渡す。住所が替わっても、くり返さない。覚えに、鍵を残さない', async () => {
+test('新しい版が載っていて、束が届かないとき：1つの束で1度だけ読み込み直し、それでも届かなければ、訳を渡す。住所が替わっても、くり返さない。覚えに、鍵を残さない', async () => {
   vi.useFakeTimers();
-  const { site, kept, show, reloads } = setUp(`${RECORD}#k=secret`);
+  const { site, kept, show, deploy, reloads } = setUp(`${RECORD}#k=secret`);
+  deploy();
   const lost = async (name: string) => {
     const result = site.part(name, () => Promise.reject(new TypeError('届かない'))).catch((error: unknown) => error);
     await vi.runAllTimersAsync();
@@ -1082,6 +1176,21 @@ test('束が届かないとき：1つの束で1度だけ読み込み直し、そ
     show();
     expect([await lost('a'), await lost('b'), await lost('b')]).toEqual([1, 2, 2]);
     expect([...kept.values()].join()).not.toContain('secret');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('「もう一度」を押したときは、同じ束でも、そのたびに読み込み直す', async () => {
+  vi.useFakeTimers();
+  const { site, reloads } = setUp('/bag');
+  vi.spyOn(site.router, 'invalidate').mockImplementation(async () => void site.part('a', () => Promise.reject(new TypeError('届かない'))).catch(() => {}));
+  try {
+    for (let i = 0; i < 2; i++) {
+      await pressAgain(site);
+      await vi.runAllTimersAsync();
+    }
+    expect(reloads()).toBe(2);
   } finally {
     vi.useRealTimers();
   }

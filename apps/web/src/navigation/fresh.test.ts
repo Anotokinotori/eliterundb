@@ -54,7 +54,7 @@ describe('新しい版が載ったか', () => {
     const { fresh, reloads } = setUp({ answers: [answer] });
     expect(await fresh.look()).toBe('unknown');
     expect(fresh.newer()).toBe(false);
-    expect(await fresh.reloadOnce('/future', true)).toBe(false);
+    expect(await fresh.reloadOnce('/future')).toBe(false);
     expect(reloads()).toBe(0);
   });
 
@@ -65,7 +65,7 @@ describe('新しい版が載ったか', () => {
 });
 
 describe('読み込み直すのは、1つの版の、1つの住所で、1度だけ', () => {
-  test('新しい版があるときだけ', async () => {
+  test('新しい版があるときだけ。また新しい版が載れば、もう一度', async () => {
     const same = setUp();
     expect(await same.fresh.reloadOnce('/future')).toBe(false);
     const memory = new Map<string, string>();
@@ -76,26 +76,20 @@ describe('読み込み直すのは、1つの版の、1つの住所で、1度だ�
     const second = setUp({ answers: [NEW], memory });
     expect(await second.fresh.reloadOnce('/future')).toBe(false);
     expect(await second.fresh.reloadOnce('/other')).toBe(true);
-  });
-
-  test('束が届かないときは、同じ版でも。また新しい版が載れば、もう一度', async () => {
-    const memory = new Map<string, string>();
-    expect(await setUp({ memory }).fresh.reloadOnce('/bag', true)).toBe(true);
-    expect(await setUp({ memory }).fresh.reloadOnce('/bag', true)).toBe(false);
-    expect(await setUp({ memory, answers: [NEW] }).fresh.reloadOnce('/bag', true)).toBe(true);
+    expect(await setUp({ answers: [page('index-a3', 'index-b1')], memory }).fresh.reloadOnce('/future')).toBe(true);
   });
 
   test('覚えに、`#`（限定公開の鍵）を残さない。鍵だけが違う住所は、同じ住所', async () => {
     const memory = new Map<string, string>();
-    expect(await setUp({ memory }).fresh.reloadOnce('/bag?x=1#k=secret', true)).toBe(true);
+    expect(await setUp({ answers: [NEW], memory }).fresh.reloadOnce('/bag?x=1#k=secret')).toBe(true);
     expect([...memory.values()].join()).toContain('/bag?x=1');
     expect([...memory.values()].join()).not.toContain('secret');
-    expect(await setUp({ memory }).fresh.reloadOnce('/bag?x=1#k=other', true)).toBe(false);
+    expect(await setUp({ answers: [NEW], memory }).fresh.reloadOnce('/bag?x=1#k=other')).toBe(false);
   });
 
   test('覚えが使えない・壊れているとき', async () => {
-    expect(await setUp({ memory: null }).fresh.reloadOnce('/bag', true)).toBe(false); // くり返しを止められない
-    expect(await setUp({ memory: new Map([['erd:reloaded', '{']]) }).fresh.reloadOnce('/bag', true)).toBe(false);
-    expect(await setUp({ memory: new Map([['erd:reloaded', '{}']]) }).fresh.reloadOnce('/bag', true)).toBe(true);
+    expect(await setUp({ answers: [NEW], memory: null }).fresh.reloadOnce('/bag')).toBe(false); // くり返しを止められない
+    expect(await setUp({ answers: [NEW], memory: new Map([['erd:reloaded', '{']]) }).fresh.reloadOnce('/bag')).toBe(false);
+    expect(await setUp({ answers: [NEW], memory: new Map([['erd:reloaded', '{}']]) }).fresh.reloadOnce('/bag')).toBe(true);
   });
 });

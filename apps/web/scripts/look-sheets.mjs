@@ -1,7 +1,7 @@
 // 重ねて開く入れ物・書きかけの守り・戻る操作（DK-0150〜DK-0152）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本の中身は sample/frame/sheets.tsx。
 
-export function sheetChecks({ FRAME, open, hold, serve, askAgain, answered, reloaded, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }) {
+export function sheetChecks({ FRAME, open, hold, serve, askAgain, answered, renew, reloaded, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }) {
   const RUN = '7b1c2d3e4f50';
   const person = (n) => `person.hito-${10000001 + n}`;
   const on = (path, ...sheets) => (sheets.length ? `${path}?sheet=${sheets.join(',')}` : path);
@@ -403,6 +403,7 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, answered, relo
       await people(page);
       const loads = loadsOf(page);
       const lost = (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' });
+      await renew(page);
       await page.route('**/assets/late-sheet-*.js', lost);
       await reloaded(page, () => link(page, '遅い物').click());
       const late = shown(['late'], ['遅い物']);
