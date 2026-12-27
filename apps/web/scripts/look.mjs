@@ -2470,7 +2470,48 @@ async function beside(browser, ours, theirs) {
 }
 
 /** 仕事：確かめの1つずつと、撮ること（時間がかかるので、先に）。`--only` では、「撮る」のほかは、撮らない。 */
-const JOBS = { ...(only && only !== '撮る' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only))) };
+const PROBE = {};
+async function probeShoot(browser, n) {
+  const width = SHOTS[0];
+  const height = 844;
+  const from = Date.now();
+  const told = (...all) => console.log('PROBE', n, Math.round((Date.now() - from) / 100) / 10, ...all);
+  const page = await open(browser, { width, height });
+  await page.screenshot({ path: join(OUT, `parts-${n}.png`), fullPage: true, animations: 'disabled' });
+  const whole = (Date.now() - from) / 1000;
+  for (const [name, query] of [['game', '?game'], ['game-halt', '?game&pictures=halt']]) {
+    const parts = await open(browser, { width, height, url: HOME + query });
+    const all = parts.locator('[data-part]');
+    for (let i = 0; i < await all.count(); i++) {
+      const at = Date.now();
+      try {
+        await all.nth(i).screenshot({ path: join(OUT, `${name}-${i + 1}-${n}.png`), animations: 'disabled' });
+      } catch (error) {
+        told('止まった', name, i, `前の全体 ${whole}秒`, error.message.split('\n').slice(0, 12).join(' / '));
+        const within = (work, ms) => Promise.race([work.catch((e) => `誤り ${e.message.slice(0, 80)}`), new Promise((r) => setTimeout(() => r(`${ms}ms で答えない`), ms))]);
+        for (const round of [1, 2]) {
+          told(round, 'ページ', JSON.stringify(await within(parts.evaluate(() => [document.visibilityState, document.hasFocus(), Math.round(performance.now()), document.getAnimations().length]), 5000)));
+          told(round, 'こま', JSON.stringify(await within(parts.evaluate(() => new Promise((r) => { let k = 0; const t0 = performance.now(); const go = () => { k += 1; if (performance.now() - t0 > 2000) r([k, Math.round(performance.now() - t0)]); else requestAnimationFrame(go); }; requestAnimationFrame(go); setTimeout(() => r([k, 'timer']), 6000); })), 9000)));
+          told(round, 'もう1つのページのこま', JSON.stringify(await within(page.evaluate(() => new Promise((r) => { let k = 0; const t0 = performance.now(); const go = () => { k += 1; if (performance.now() - t0 > 2000) r([k, Math.round(performance.now() - t0)]); else requestAnimationFrame(go); }; requestAnimationFrame(go); setTimeout(() => r([k, 'timer']), 6000); })), 9000)));
+          told(round, 'もう1度撮る', JSON.stringify(await within(all.nth(i).screenshot({ timeout: 8000, animations: 'disabled' }).then((b) => b.length), 9000)));
+        }
+        throw error;
+      }
+      const took = Date.now() - at;
+      if (took > 4000) told('おそい', name, i, took);
+    }
+    await parts.context().close();
+  }
+  await page.context().close();
+  told('済んだ', `全体 ${whole}秒`);
+}
+for (let n = 1; n <= 40; n++) PROBE[`試し：撮る ${n}`] = (browser) => probeShoot(browser, n);
+const JOBS = only === '試し' ? (() => {
+  const others = Object.entries(CHECKS).slice(0, 12);
+  const mixed = {};
+  Object.entries(PROBE).forEach(([title, act], i) => { mixed[title] = act; const [name, check] = others[i % others.length]; mixed[`${name}#${i}`] = check; });
+  return mixed;
+})() : { ...(only && only !== '撮る' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only))) };
 
 /** 子：1つのブラウザを持ち続けて、渡された仕事を、1つずつする。 */
 if (served) {
@@ -2502,7 +2543,7 @@ if (served) {
 }
 
 /** 1つの仕事に許す長さ（分）。いちばん長いものでも、2分に届かない。越えたら、終わらないものとして、止める（番を持ち続けないように）。 */
-const LIMIT = slow ? 15 : 5;
+const LIMIT = 15;
 /** ブラウザが、答えを受け取りそこねて、頼み直した所（look-goto.ts）。 */
 const again = [];
 /** 仕事ごとの、かかった秒。終わりに `.look/times.txt` に、長い順に書く。 */

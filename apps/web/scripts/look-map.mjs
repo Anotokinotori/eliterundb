@@ -357,6 +357,19 @@ export function mapChecks({ same, until, open, engine, HOME }) {
         await calm(page);
         same(`${width}：続けて押すと、2段寄る`, Math.abs((await zoomOf(page)) - whole.zoom - 2) < 0.02);
         same(`${width}：引けるようになる`, await button('縮小').getAttribute('aria-disabled'), 'false');
+        if (width === 1440) {
+          // 縦に並び、名前の札は上に出るので、「縮小」の札が、「拡大」に重なる。人と同じに、動かして、すぐ押す。札は、押したあとは、1度離れるまで出ない。
+          const over = async (one, down) => { const r = await one.boundingBox(); return [r.x + r.width / 2, r.y + r.height * down]; };
+          await page.mouse.move(width / 2, 400);
+          await page.mouse.move(...(await over(button('縮小'), 0.5)));
+          await page.getByText('縮小', { exact: true }).waitFor();
+          await page.mouse.move(...(await over(button('拡大'), 0.7)), { steps: 8 });
+          await page.mouse.down();
+          await page.mouse.up();
+          same(`${width}：名前の札に隠れた「拡大」も、押せる`, await until(async () => Math.abs((await zoomOf(page)) - whole.zoom - 3) < 0.02, true));
+          await button('縮小').click();
+          await calm(page);
+        }
         const seen = await look(page);
         // 大きさの違う7つの地図の、どれも、全体が、はじめから見える。
         for (const id of ['2', '3', '4', '5', '6', '7']) {

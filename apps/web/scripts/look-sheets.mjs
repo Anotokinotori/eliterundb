@@ -855,6 +855,7 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, reloaded, same
         await page.evaluate(() => { history.back(); });
         await until(() => over(page), wishes);
         await gone(page);
+        await page.mouse.move(width / 2, 400); // メニューのボタンの上に置いたままだと、名前の札が出て、下の「← 戻る」が隠れていることがある。人と同じに、動かしてから押す
         await back(page).click();
         await is(page, `${width}：そのあとの「← 戻る」は、1つ前`, hunts);
         await gone(page);
