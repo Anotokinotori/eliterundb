@@ -120,8 +120,11 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
     return request;
   };
   const quiet = (page, what) => same(`${what}：止められた物も、エラーも無い`, page.troubles, []);
-  /** 画面の束が、届くまで待つ。 */
-  const arrived = (page) => until(() => page.getByRole('main').getByText('読み込み中').count(), 0);
+  /**
+   * 画面が描けるまで待つ。題は、束より先に付き、`/` の題は、配る HTML の題と同じなので、題だけでは分からない。描く前の中身の所は、空か「読み込み中」
+   * （まだ作っていない画面にも、置き場所の1枚は、ある）。
+   */
+  const arrived = (page) => until(() => page.evaluate(() => { const box = document.querySelector('main')?.lastElementChild; return box?.childElementCount > 0 && !box.textContent.includes('読み込み中'); }), true);
 
   const checks = {
     async '枠：移る・戻る・進む・読み込み直す'(browser) {
@@ -925,7 +928,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
 
       for (const path of ['/', record(1), '/hunt/history', '/hunt', '/hunt/routes/7b1c2d3e4f50/edit', '/nothing', '/admin/queue', '/tsurumi/current']) {
         const all = await open(browser, path);
-        await until(() => all.title().then((t) => t !== 'EliteRunDB' || path === '/'), true);
+        await arrived(all);
         for (const width of [320, 360, 390, 720, 768, 1024, 1440, 1920]) {
           await all.setViewportSize({ width, height: 800 });
           same(`${path} ${width}：はみ出さない`, await until(() => overflow(all), 0), 0);

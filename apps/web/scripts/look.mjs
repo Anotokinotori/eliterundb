@@ -2536,7 +2536,7 @@ try {
   for (const server of servers) await server.close();
 }
 console.log(`撮ったものと、かかった時間（times.txt）：${OUT}`);
-if (again.length) console.log(`ブラウザが、はじめの答えを受け取りそこねて、頼み直した ${again.length}：\n- ${again.join('\n- ')}`);
+if (again.length) console.log(`頼み直した ${again.length}（ブラウザが、はじめの答えを受け取りそこねた。look-goto.ts）：${again.join('、')}`);
 if (failures.length) {
   console.error(`確かめ ${done} のうち、合わないもの ${failures.length}：\n- ${failures.join('\n- ')}`);
   process.exit(1);
