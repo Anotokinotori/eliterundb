@@ -553,8 +553,11 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       same('出ているあいだは、解いた絵を持つ', (await held()) > 0);
       // 取りかけがあるうちに外す。あとから解けた絵も、残らない。
       const [so] = await counts();
+      const state = () => inside(page, ({ stage, maps }) => JSON.stringify({ at: Math.round(performance.now()), look: stage.look(), asked: maps.asked.length, last: maps.asked.slice(-3), cancelled: maps.cancelled, slow: maps.slow, bitmaps: window.bitmaps, sees: document.visibilityState }));
+      console.error('前', so, await state());
       await inside(page, ({ stage }) => stage.zoom(3));
-      await until(async () => (await counts())[0] > so, true);
+      for (let i = 0; i < 6; i++) { console.error('途中', await state()); await page.waitForTimeout(300); }
+      console.error('増えたか', await until(async () => (await counts())[0] > so, true), await state());
       await inside(page, ({ show }) => show(false));
       await page.waitForTimeout(800);
       same('外すと、解いた絵が、1枚も残らない', await until(held, 0), 0);
