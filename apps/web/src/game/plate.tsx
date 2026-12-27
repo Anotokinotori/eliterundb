@@ -5,7 +5,6 @@ import { cx } from '../ui/cx.ts';
 import { DRAWER_PICK } from '../ui/drawer.tsx';
 import { CheckIcon } from '../ui/icons.tsx';
 import { Picture } from '../ui/image.tsx';
-import { Press } from '../ui/press.tsx';
 import { useGame } from './context.tsx';
 import { refinementMark, SAYS } from './labels.ts';
 import { fullName, personLetters, shortName, weaponLetters, weaponName } from './names.ts';
@@ -55,9 +54,9 @@ function Shell({ said, off, style, look, children, onPress, picked = false, open
           {inside}
         </Link>
       ) : onPress ? (
-        <Press className={body} aria-label={said} onClick={onPress} {...(opens ? { 'aria-haspopup': 'dialog', 'aria-current': picked || undefined, ...DRAWER_PICK } : { 'aria-pressed': picked })}>
+        <button type="button" className={body} aria-label={said} onClick={onPress} {...(opens ? { 'aria-haspopup': 'dialog', 'aria-current': picked || undefined, ...DRAWER_PICK } : { 'aria-pressed': picked })}>
           {inside}
-        </Press>
+        </button>
       ) : (
         <div role="img" aria-label={said} className={body}>
           {inside}

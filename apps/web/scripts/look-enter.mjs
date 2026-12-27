@@ -575,10 +575,18 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
       await depart(starts, button(starts, 'Discordでログインして申請'));
       same('始め直したら、前の要求は、やめる', stopped, true);
       quiet(starts, 'ログインを始める');
+      const beside = await enter(browser, '/', { api: { 'login/discord': null } });
+      await titled(beside, 'アクセストークン');
+      await button(beside, '許可された人は、Discordでログイン').click();
+      await until(() => failing(beside), 1);
+      await wake(beside, WHO());
+      same('ほかのタブでログインが済んだら、中へ。できなかった知らせは、下がる', [await until(() => at(beside), HOME), await until(() => failing(beside), 0)], [HOME, 0]);
+      quiet(beside, 'ほかのタブでのログイン');
     },
 
     async '入口：退会の取り消し・ログアウト'(browser) {
-      const page = await enter(browser, '/', { session: WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }), api: { 'withdrawal/cancel': null } });
+      const going = { session: WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }), api: { 'withdrawal/cancel': null } };
+      const page = await enter(browser, '/', going);
       await page.getByText('1月2日に、サーバーのデータを消します。それまでは、取り消せます。').waitFor();
       await button(page, '退会を取り消す').click();
       same('届かなければ、そのまま', [await until(async () => (await page.getByText('取り消せませんでした。もう一度、押してください。').count()) > 0, true), await title(page)], [true, '退会の手続き中です']);
@@ -586,6 +594,12 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
       await button(page, '退会を取り消す').click();
       same('取り消すと、中へ。前の失敗の知らせは、下がる', [await until(() => at(page), HOME), await until(() => failing(page), 0)], [HOME, 0]);
       quiet(page, '退会の取り消し');
+      const beside = await enter(browser, '/', going);
+      await button(beside, '退会を取り消す').click();
+      await until(() => failing(beside), 1);
+      await wake(beside, WHO());
+      same('ほかの所で取り消しが済んだら、中へ。できなかった知らせは、下がる', [await until(() => at(beside), HOME), await until(() => failing(beside), 0)], [HOME, 0]);
+      quiet(beside, 'ほかの所での取り消し');
 
       const out = await enter(browser, '/', { session: WAITING, api: { 'session/sign-out': null } });
       await titled(out, '確認中');

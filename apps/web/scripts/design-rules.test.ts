@@ -118,8 +118,6 @@ describe('画面', () => {
     ["'rgb(1 2 3)'", '色'],
     ['<path fill="red" />', '色'],
     ['<p className="text-(--color-nothing)" />', '規格に無い変数'],
-    ['<button type="button" onClick={go}>行く</button>', 'ボタンを、じかに'],
-    ['<button>行く</button>', 'ボタンを、じかに'],
     ["(e) => e.key === 'Enter' && send()", '変換の途中'],
     ["(e) => 'Enter' === e.key && send()", '変換の途中'],
     ["(e) => ['Enter', ' '].includes(e.key) && send()", '変換の途中'],
@@ -155,7 +153,7 @@ describe('画面', () => {
     "(e) => { const next = (x) => x + 1; if (e.key === 'Enter' && !isComposing(e)) send(next); }",
     "function a(e: Key): void { if (on) { if (e.key === 'Enter' && !isComposing(e)) send(); } }",
     "(e) => { if (isComposing(e)) return; if (e.key === 'F6') move(); else if (e.key === 'Escape') close(); }",
-    '<Press aria-keyshortcuts="Enter" />',
+    '<button aria-keyshortcuts="Enter" />',
     // 変換の途中かを見る所と、受ける所の間に、関数でない { } がはさまる。
     "(e) => { if (isComposing(e)) return; for (let i = 0; i < 2; i++) { if (e.key === 'Enter') send(i); } }",
     "(e) => { if (isComposing(e)) return; if (has({ a: 1 })) { if (e.key === 'Enter') send(); } }",

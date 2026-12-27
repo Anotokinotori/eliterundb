@@ -18,7 +18,6 @@ import { cx } from '../../ui/cx.ts';
 import { TextField } from '../../ui/field.tsx';
 import { useHandOff } from '../../ui/hand-off.ts';
 import { announce, clearFail, notify } from '../../ui/notice-list.ts';
-import { Press } from '../../ui/press.tsx';
 import { Steps } from '../../ui/steps.tsx';
 import { NameFields, NamePreview } from '../name/name-fields.tsx';
 import { nameIn } from '../name/name-trouble.ts';
@@ -184,9 +183,9 @@ function KeyCard({ approval }: { approval: boolean }) {
         次へ
       </Button>
       <div className={styles.other}>
-        <Press className={styles.link} aria-disabled={leaving} onClick={() => leaving || void start()}>
+        <button type="button" className={styles.link} aria-disabled={leaving} onClick={() => leaving || void start()}>
           {approval ? '許可された' : '前に入った'}人は、Discordでログイン
-        </Press>
+        </button>
         {keyNeeded ? (
           <p role="status" className={styles.note}>
             {LOGIN_TROUBLE['key-needed']}
@@ -233,9 +232,9 @@ function Again({ over, toKey }: { over: boolean; toKey: () => void }) {
       )}
       {over ? null : (
         <div className={styles.other}>
-          <Press className={styles.link} onClick={toKey}>
+          <button type="button" className={styles.link} onClick={toKey}>
             はじめての方は、トークンで申請
-          </Press>
+          </button>
         </div>
       )}
     </>
@@ -264,9 +263,9 @@ function Out({ children }: { children?: ReactNode }) {
   return (
     <div className={styles.other}>
       {children ? <p className={styles.note}>{children}</p> : null}
-      <Press className={styles.link} aria-disabled={leaving} onClick={() => leaving || out()}>
+      <button type="button" className={styles.link} aria-disabled={leaving} onClick={() => leaving || out()}>
         ログアウト
-      </Press>
+      </button>
     </div>
   );
 }
