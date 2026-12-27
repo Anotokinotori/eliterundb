@@ -56,8 +56,10 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
   /**
    * タブを開く。look：画面の仕掛け（sample/frame/screens.tsx）。waitUntil：どこまで待って返すか。束を止めたままにする確かめでは、`commit` にする
    * （止めた束を待つあいだは、WebKit が、読み終わりを知らせないことがある。そのまま待つと、束を放す所まで、進まない）。
+   * 次の住所へ移る・読み込み直す（`goto`・`reload`）のは、読んでいる途中の束が届き終わってから：途中で離れると、WebKit は、届かなかったと知らせ、
+   * Firefox は、移るほうを取りやめることがある。途中で離れることを見るなら、hurry を付ける。
    */
-  async function open(browser, path = '/', { width = 1280, height = 800, look, api: set, before, waitUntil = 'load', ...options } = {}) {
+  async function open(browser, path = '/', { width = 1280, height = 800, look, api: set, before, waitUntil = 'load', hurry = false, ...options } = {}) {
     const context = await browser.newContext({ viewport: { width, height }, locale: 'ja-JP', ...options });
     const api = Object.assign(await fakeApi(context), set);
     if (look) await context.addInitScript((given) => { globalThis.look = given; }, look);
@@ -66,11 +68,14 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
     page.api = api;
     // 答えを待っている、サイトの今（止めている物・ログイン）の問い合わせ。
     page.asking = new Set();
+    // 読んでいる途中の束。
+    const reading = new Set();
     page.on('request', (one) => {
-      if (one.isNavigationRequest()) page.asking.clear();
+      if (one.isNavigationRequest()) for (const all of [page.asking, reading]) all.clear();
       else if (/\/api\/(?:health|session)$/.test(one.url())) page.asking.add(one);
+      else if (/\/assets\/[^/]+\.js$/.test(one.url())) reading.add(one);
     });
-    for (const over of ['requestfinished', 'requestfailed']) page.on(over, (one) => page.asking.delete(one));
+    for (const over of ['requestfinished', 'requestfailed']) page.on(over, (one) => { for (const all of [page.asking, reading]) all.delete(one); });
     page.troubles = [];
     // 届かないこと・断られたことは、ブラウザが、いつもコンソールに出す（WebKit は、別の画面へ移って止まった通信も）。
     const trouble = (text) => { if (!/Failed to load resource|download failed|due to access control checks/.test(text)) page.troubles.push(text); };
@@ -78,6 +83,10 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
     page.on('console', (m) => { if (m.type() === 'error') trouble(m.text()); });
     if (before) await before(page, context);
     await firstGoto(page, `${FRAME}${path}`, waitUntil);
+    for (const name of hurry ? [] : ['goto', 'reload']) {
+      const go = page[name].bind(page);
+      page[name] = async (...all) => { await until(() => reading.size, 0); return go(...all); };
+    }
     return page;
   }
   /** いまの、道・題・見えている見出し。3つが食い違わないかを、1度に見る。 */
@@ -731,9 +740,10 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       await menu(page).click();
       const box = page.getByRole('dialog', { name: 'ログインはメンテナンス中です' });
       await sheet(page).getByRole('button', { name: 'ログイン' }).click();
-      await box.waitFor();
+      const inBox = () => box.evaluate((el) => el.contains(document.activeElement));
+      await until(inBox, true);
       await page.waitForTimeout(400);
-      same('ログインを止めているときは、メニューの上の、中央に知らせる。焦点は、その中のまま', [await box.count(), await box.evaluate((el) => el.contains(document.activeElement))], [1, true]);
+      same('ログインを止めているときは、メニューの上の、中央に知らせる。焦点は、その中のまま', [await box.count(), await inBox()], [1, true]);
       await page.keyboard.press('Escape');
       await box.waitFor({ state: 'detached' });
       same('閉じると、メニューの、押したボタンへ', [await until(() => focusedName(page), 'ログイン'), await sheet(page).count()], ['ログイン', 1]);
@@ -781,7 +791,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       await page.goto(`${FRAME}/future/page`);
       same('知らない道は、新しい版があれば、1度だけ、読み込み直す', await until(() => at(page), missing('/future/page')), missing('/future/page'));
       await page.waitForTimeout(500);
-      same('知らない道の読み込み直しは、1度だけ', tried(), 2);
+      same('知らない道の読み込み直しは、1度だけ', await until(tried, 2), 2);
       await page.getByText('サイトが新しくなりました').waitFor();
       same('新しい版があると分かったら、帯で勧める', true);
       quiet(page, '無い道');
@@ -845,15 +855,16 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       await link(off, 'バッグ').click();
       same('電波が無いとき', await until(() => at(off), failed), failed);
       await off.getByRole('button', { name: 'もう一度' }).click();
-      await off.waitForTimeout(300);
-      same('電波が無いあいだは、読み込み直さない', [again(), await at(off)], [0, failed]);
+      await off.waitForTimeout(500); // 読み込み直すなら、もう読み込み直している
+      same('電波が無いあいだは、読み込み直さない', [await until(() => at(off), failed), again()], [failed, 0]);
       await link(off, 'キャラ').click();
       const chars = ['/characters', 'キャラ - EliteRunDB', 'キャラ'];
       same('届いている画面へは、移れる', await until(() => at(off), chars), chars);
       await off.context().setOffline(false);
       await link(off, 'バッグ').click();
-      await off.locator('[data-late], main h1').first().waitFor();
-      if (await off.getByRole('button', { name: 'もう一度' }).count()) await off.getByRole('button', { name: 'もう一度' }).click();
+      const retry = off.getByRole('button', { name: 'もう一度' });
+      await off.locator('[data-late]').or(retry).waitFor();
+      if (await retry.count()) await retry.click();
       await off.locator('[data-late]').waitFor();
       same('つながったあとは、描ける', true);
 

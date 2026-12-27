@@ -263,7 +263,7 @@ export function moveChecks({ FRAME, open, same, until, still, flushed, link, men
     async '枠・着く：開き直しと戻るを、くり返す'(browser) {
       if (engine() !== 'webkit') return; // 注意が出るのは、WebKit だけ
       // 大きさの見張りの中で、測りに行ったり、ほかの物の大きさを替えたりすると、まれに注意が出る（steady.ts・size.ts）。間をずらして、くり返す。
-      const page = await open(browser, '/', { width: 719, height: 700 });
+      const page = await open(browser, '/', { width: 719, height: 700, hurry: true });
       let turn = 0;
       const pause = () => page.waitForTimeout((turn++ * 67) % 211);
       const press = (path) => page.evaluate((to) => [...document.querySelectorAll('a[href]')].find((a) => a.getAttribute('href') === to && a.checkVisibility())?.click(), path).catch(() => {}); // 読み込みの途中

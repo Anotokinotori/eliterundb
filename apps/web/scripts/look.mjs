@@ -5,7 +5,7 @@
 //   npm run look -w @eliterundb/web -- chromium --only タブ
 //                                                        名前に「タブ」が入る確かめだけ（撮らない）。撮るだけなら「撮る」
 //   npm run look -w @eliterundb/web -- firefox --slow frame
-//                                                        遅い機械のまねをして走らせる（draw・frame・reply。look-slow.mjs）
+//                                                        遅い機械のまねをして走らせる（draw・frame・reply・store。look-slow.mjs）
 //   npm run look -w @eliterundb/web -- --beside <見本の道> <並べる画面の URL>
 //                                                        2つを同じ幅で撮り、左右に並べた1枚にする（左が、いま作っているもの）
 //   LOOK_AT_ONCE=1 npm run look …                       起こすプロセスの数を、ここまでにする。ほかの写しの確かめと、同時に走らせるとき
@@ -1599,24 +1599,25 @@ const CHECKS = {
     await guide(page).waitFor();
     await alone();
     await plays(page);
+    // 合わせるのは、周が替わって、描き直したあと。重い機械では、その周のうちに見られないことがあるので、4周のうち、2周で見る（合わせなければ、4周とも、
+    // 1周分ずつ先を映す。もっと待つと、9.2 秒の映像が頭に戻って、合わせなくても近くなる）。
     const laps = await guide(page).evaluate(async (el) => {
-      const seen = [];
-      const end = performance.now() + 9000;
+      const met = new Set();
       let first; // 映像が見え始めた周
-      let last; // いまの周の、終わりに近いほうの見え方（映像を合わせるのは、描いたあと）
-      while (seen.length < 2 && performance.now() < end) {
+      let lap;
+      const end = performance.now() + 30_000;
+      do {
         await new Promise((r) => { requestAnimationFrame(r); });
         const video = el.querySelector('video');
         if (!video || getComputedStyle(video).opacity !== '1') continue;
-        const all = Number(el.querySelector('ol button > *').getAnimations()[0].currentTime) / 1000;
-        const lap = Math.floor(all / 1.5);
+        const at = Number(el.querySelector('ol button > *').getAnimations()[0].currentTime) / 1000;
+        lap = Math.floor(at / 1.5);
         first ??= lap;
-        if (last?.lap > first && lap > last.lap) seen.push(last.sees);
-        last = { lap, sees: [Math.abs(video.currentTime - (all % 1.5)) < 0.3, video.paused] };
-      }
-      return seen;
+        if (lap > first && !video.paused && Math.abs(video.currentTime - (at % 1.5)) < 0.3) met.add(lap);
+      } while (met.size < 2 && !(lap > first + 4) && performance.now() < end);
+      return met.size;
     });
-    same('場面が1つでも、2周めから、映像が、絵と同じ時刻に進む', laps, [[true, false], [true, false]]);
+    same('場面が1つでも、2周めから、映像が、絵と同じ時刻に進む', laps, 2);
   },
 
   async '一覧から選ぶ：キーで動く'(browser) {

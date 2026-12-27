@@ -1,6 +1,6 @@
 // ホームの代わり。本物の画面と同じに、分けた束で届ける：固定のボタンは Dexie を読むので、入口の束に入れると、端末の側の束の届き方が、サイトと変わる。
 import { addressOf } from '@eliterundb/domain';
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { useDevice } from '../../src/app/device.tsx';
 import { HuntButton } from '../../src/frame/hunt-button.tsx';
 import { Link } from '../../src/navigation/link.tsx';
@@ -10,8 +10,9 @@ import { idOf, TALL } from './screens.tsx';
 export function Rows() {
   const [ready, setReady] = useState(!globalThis.look?.slow);
   const { records } = useDevice();
-  useEffect(() => void (globalThis.records = records), [records]);
-  useEffect(() => void (globalThis.arrive = () => setReady(true)), []);
+  // 見えたら、もう呼べるように（useEffect だと、見えてから、少しあとになる）。
+  useLayoutEffect(() => void (globalThis.records = records), [records]);
+  useLayoutEffect(() => void (globalThis.arrive = () => setReady(true)), []);
   return (
     <>
       <h1 className="sr-only">ホーム</h1>

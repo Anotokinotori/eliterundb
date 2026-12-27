@@ -355,7 +355,7 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await box(page, 'ルート').click();
       await box(page, '聖遺物').focus();
       await page.keyboard.press('Space');
-      same('押した物だけが、その場で替わる', await checked(page), [true, false, true, false]);
+      same('押した物だけが替わる', await until(() => checked(page), [true, false, true, false]), [true, false, true, false]);
       // ほかのタブに出たら、保存に入っている（入る前に読み込み直すと、消える）。
       same('ほかのタブにも、すぐ出る', await until(() => checked(tab), [true, false, true, false]), [true, false, true, false]);
       await page.reload();

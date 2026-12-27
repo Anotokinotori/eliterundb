@@ -41,6 +41,13 @@ function lateFrame() {
   };
 }
 
+/** ページの中で、読み込む前に走る。端末の保存（IndexedDB）が、済んだと知らせるのが遅い。 */
+function lateStore() {
+  const later = globalThis.setTimeout.bind(globalThis);
+  const done = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
+  Object.defineProperty(IDBTransaction.prototype, 'oncomplete', { ...done, set(tell) { done.set.call(this, tell && ((event) => void later(() => tell.call(this, event), 400))); } });
+}
+
 const answers = new WeakSet();
 /** 答えを送るのを、遅らせる（ほかへ回された頼みを、2度は遅らせない）。 */
 function lateAnswer(one) {
@@ -61,7 +68,11 @@ function lateRoutes(on) {
       before = Promise.all([before, some()]);
       await before;
       lateAnswer(one);
-      await act(one);
+      try {
+        await act(one);
+      } catch (error) {
+        if (!error.message.includes('already handled')) throw error; // 待つあいだに、この答え方が外されて（unroute）、次へ回った
+      }
     });
     return route(what, swapped.get(act), ...rest);
   };
@@ -73,6 +84,8 @@ export const SLOW = {
   draw: (context) => context.addInitScript(lateDraw),
   /** 次のこまが、いつも遅れる。 */
   frame: (context) => context.addInitScript(lateFrame),
+  /** 端末の保存へ書く・読むのが、いつも遅れる。 */
+  store: (context) => context.addInitScript(lateStore),
   /** API の答えと、分けた束が、ばらばらに遅れて届く。 */
   reply: async (context) => {
     await context.route('**/assets/**', async (one) => { await some(); await one.continue().catch(() => {}); });
