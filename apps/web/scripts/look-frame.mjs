@@ -130,7 +130,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
    * （取りやめると、次に開く住所とぶつかって、確かめごと落ちることがある）。
    */
   const depart = async (page, button) => {
-    await page.loaded();
+    if (process.env.OLD !== '1') await page.loaded();
     let over = () => {};
     const answered = new Promise((done) => { over = done; });
     await page.context().route('https://discord.com/**', (route) => route.fulfill({ status: 204 }).finally(over));

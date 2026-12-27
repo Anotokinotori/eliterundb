@@ -496,17 +496,17 @@ test('届かなかった入れ物の中身は、開き直すか、別の物を�
   };
   try {
     to(A);
-    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 1]);
+    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 2]); // 1回に、2度まで頼む
     to({ ...A, step: 'more' });
     to({ ...A, step: 'more' }, C);
-    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 1]);
+    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 2]);
     to(B);
-    expect([await result(), load.mock.calls.length, reloads()]).toEqual([expect.any(Unreached), 2, 1]); // 読み込み直すのは、選び替えても、1度だけ
+    expect([await result(), load.mock.calls.length, reloads()]).toEqual([expect.any(Unreached), 4, 1]); // 読み込み直すのは、選び替えても、1度だけ
     online = true;
     site.close(1);
     show();
     to(B);
-    expect([await result(), load.mock.calls.length]).toEqual([part, 3]);
+    expect([await result(), load.mock.calls.length]).toEqual([part, 5]);
   } finally {
     vi.useRealTimers();
     noRows();
@@ -517,7 +517,10 @@ test('届かなかった入れ物の中身は、開き直すか、別の物を�
 function fakeWindow(at: string) {
   const entries: { href: string; state: unknown }[] = [{ href: at, state: null }];
   let now = 0;
-  const heard = new Map<string, (event: object) => void>();
+  const heard = new Map<string, ((event: object) => void)[]>();
+  const tell = (type: string, event: object) => {
+    for (const run of heard.get(type) ?? []) run(event);
+  };
   const go = (n: number) => {
     if (win.lose > 0) {
       win.lose--;
@@ -526,7 +529,7 @@ function fakeWindow(at: string) {
     setTimeout(() => {
       if (!entries[now + n]) return void (win.left = true);
       now += n;
-      heard.get('popstate')?.({});
+      tell('popstate', {});
     }, win.slow);
   };
   const win = {
@@ -535,7 +538,7 @@ function fakeWindow(at: string) {
     lose: 0,
     /** 進む・戻る動きが届くまでの時間（ms）。 */
     slow: 1,
-    addEventListener: (type: string, run: (event: object) => void) => void heard.set(type, run),
+    addEventListener: (type: string, run: (event: object) => void) => void heard.set(type, [...(heard.get(type) ?? []), run]),
     removeEventListener: () => {},
     scrollTo,
     scrollY: 0,
@@ -560,12 +563,15 @@ function fakeWindow(at: string) {
     all: () => [entries.map((one) => one.href), now],
     unload: () => {
       const event = { preventDefault: vi.fn() };
-      heard.get('beforeunload')?.(event);
+      tell('beforeunload', event);
       return event.preventDefault.mock.calls.length > 0;
     },
   };
   return win;
 }
+
+/** 「読み込めませんでした」の「もう一度」を押す。 */
+const pressAgain = (site: Site) => (site.router.options.defaultErrorComponent as unknown as (given: { error: Error }) => { props: { again: () => Promise<void> } })({ error: new Error() }).props.again();
 
 describe('書きかけの守り', () => {
   beforeEach(() => {
@@ -968,6 +974,48 @@ describe('書きかけの守り', () => {
     later.drop();
     expect([await it.site.reloadOnce('/bag?x=1', true), it.reloads()]).toEqual([true, 1]); // しなかった分は、1度に数えない
   });
+
+  describe.each([
+    ['画面が読んだとき', false],
+    ['「もう一度」を押したとき', true],
+  ])('ページごと、よそへ出かけるとき（%s）', (_, asked) => {
+    /** 束を読み始める。lose・give：n 度めの頼みが、取りやめになる・届く。 */
+    const reading = async () => {
+      const it = await open();
+      const asks: { done: (part: string) => void; fail: (error: Error) => void }[] = [];
+      const told = vi.fn();
+      const read = () => void it.site.part('a', () => new Promise<string>((done, fail) => asks.push({ done, fail }))).then(told, told);
+      if (asked) {
+        vi.spyOn(it.site.router, 'invalidate').mockImplementation(async () => read());
+        await pressAgain(it.site);
+      } else read();
+      return { ...it, told, asks: () => asks.length, lose: (n: number) => asks[n - 1]?.fail(new TypeError('取りやめ')), give: (n: number) => asks[n - 1]?.done('束') };
+    };
+
+    test.each(['取りやめより前', '取りやめのすぐあと'])('出かける合図が、%sに来る：読み込み直さず、訳も出さずに、待つ。出かけられずに残ったら、もう1度頼む', async (when) => {
+      const it = await reading();
+      if (when === '取りやめより前') it.win.unload();
+      it.lose(1);
+      await vi.advanceTimersByTimeAsync(10);
+      if (when === '取りやめのすぐあと') it.win.unload();
+      await vi.advanceTimersByTimeAsync(7000);
+      expect([it.asks(), it.told.mock.calls, await it.site.reloadOnce('/bag?x=1', true)]).toEqual([1, [], false]);
+      await vi.advanceTimersByTimeAsync(2000);
+      it.give(2);
+      await vi.advanceTimersByTimeAsync(0);
+      expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([2, [['束']], 0]);
+    });
+
+    test('合図が来ない：読み込み直す前に、もう1度頼む。それが取りやめになったときに、合図が来ていたら、読み込み直さない', async () => {
+      const it = await reading();
+      it.lose(1);
+      await vi.advanceTimersByTimeAsync(200);
+      it.win.unload();
+      it.lose(2);
+      await vi.advanceTimersByTimeAsync(200);
+      expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([2, [[expect.any(Unreached)]], 0]);
+    });
+  });
 });
 
 describe('リンクの押し方', () => {
@@ -990,6 +1038,33 @@ describe('リンクの押し方', () => {
     follow(event, on, { to: '/bag' });
     expect([event.preventDefault.mock.calls.length, site.go.mock.calls.length, site.press.mock.calls.length]).toEqual([0, 0, 0]);
   });
+});
+
+test.each([
+  ['新しい版が載っている', 'newer', false],
+  ['新しい版が載っている（「もう一度」を押した）', 'newer', true],
+  ['サイトにつながらない', 'unknown', false],
+  ['サイトにつながらない（「もう一度」を押した）', 'unknown', true],
+] as const)('束が届かないとき、%s：同じ束を、もう1度は頼まない。読み込み直すのは、つながるときだけで、そのあいだは、訳を出さない', async (_, found, asked) => {
+  vi.useFakeTimers();
+  const { site, reloads } = setUp('/bag');
+  vi.spyOn(site.fresh, 'look').mockResolvedValue(found);
+  const load = vi.fn(() => Promise.reject(new TypeError('届かない')));
+  const told = vi.fn();
+  const read = () => void site.part('a', load).catch(told);
+  try {
+    if (asked) {
+      vi.spyOn(site.router, 'invalidate').mockImplementation(async () => read());
+      await pressAgain(site);
+    } else read();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([load.mock.calls.length, reloads(), told.mock.calls]).toEqual([1, found === 'newer' ? 1 : 0, found === 'newer' ? [] : [[expect.any(Unreached)]]]);
+    await vi.runAllTimersAsync();
+    expect(told.mock.calls).toEqual([[expect.any(Unreached)]]);
+  } finally {
+    vi.useRealTimers();
+    noRows();
+  }
 });
 
 test('束が届かないとき：1つの束で1度だけ読み込み直し、それでも届かなければ、訳を渡す。住所が替わっても、くり返さない。覚えに、鍵を残さない', async () => {
