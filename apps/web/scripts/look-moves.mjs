@@ -1,5 +1,6 @@
 // 自分の狩りの4つの切り替え・画面を移る動き・右下の2つ（DK-0156〜DK-0158）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本の画面は sample/frame/screens.tsx。AI 相談の入口は、look.ai を渡したときだけ出る。
+import { firstGoto } from './look-goto.ts';
 
 const ROUTE = '7b1c2d3e-4f50-4abc-8abc-0123456789ab';
 const RUN = {
@@ -330,7 +331,7 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
       const words = async (tab) => (await tab.evaluate(() => globalThis.words)).filter(Boolean);
       same('実走を残したことが無い人には、始めることを言う', [await until(() => words(page), [START]), await fixed(page).getAttribute('href')], [[START], '/hunt']);
       const other = await page.context().newPage();
-      await other.goto(FRAME);
+      await firstGoto(other, FRAME);
       await until(() => words(other), [START]);
       await page.waitForFunction(() => globalThis.records);
       await page.evaluate((run) => globalThis.records.put('run', run), RUN);
@@ -365,7 +366,7 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
       } });
       await until(() => words(later), [START]);
       const far = await later.context().newPage();
-      await far.goto(FRAME);
+      await firstGoto(far, FRAME);
       await far.waitForFunction(() => globalThis.records);
       await later.evaluate(() => Object.assign(globalThis, { reads: 0, broken: true }) && null);
       const reads = () => later.evaluate(() => globalThis.reads);

@@ -12,8 +12,8 @@
 //   本番でだけ止まる物（差し込んだスタイル・外への通信など）に、手元で気づくため。
 // - 撮ったものは .look/（Git に入らない）。並べる相手には、公開してはいけない絵が写ることがあるので、外に出さない。
 // - ブラウザは npx playwright install で入れる。
-import { execSync, fork } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { fork } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, freemem } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +25,7 @@ import { build, preview } from 'vite';
 import { fonts } from './fonts.ts';
 import { frameChecks, serveFrame } from './look-frame.mjs';
 import { gameChecks } from './look-game.mjs';
+import { askedAgain, firstGoto } from './look-goto.ts';
 import { mapChecks } from './look-map.mjs';
 import { PORTS } from './look-port.mjs';
 
@@ -72,35 +73,7 @@ async function serve() {
       rolldownOptions: { input: join(WEB, 'sample/index.html'), treeshake: { moduleSideEffects: [{ test: /[\\/]packages[\\/]domain[\\/]/, sideEffects: false }] } },
     },
   });
-  const server = await preview({ root: WEB, configFile: false, appType: 'mpa', logLevel: 'warn', build: { outDir: SITE }, preview: { port: PORTS.sample, strictPort: true, headers: headers() } });
-  if (only.includes('試し')) watch(server.httpServer);
-  return server;
-}
-/** 試し（main に入れない）：サーバーから見た、つながり・頼み・返しを、1行ずつ書く。 */
-function watch(http) {
-  let nth = 0;
-  const quietOnes = new Map();
-  const put = (...line) => appendFileSync(join(OUT, 'server.log'), `${Date.now()} ${line.join(' ')}\n`);
-  http.on('connection', (c) => {
-    c.nth = ++nth;
-    put('つながる', c.nth, c.remotePort);
-    quietOnes.set(c, Date.now());
-    c.on('close', () => { quietOnes.delete(c); put('切れる', c.nth, `読んだ=${c.bytesRead}`, `書いた=${c.bytesWritten}`); });
-  });
-  http.on('clientError', (e, c) => put('読めない', c.nth, e.code));
-  http.prependListener('request', (req, res) => {
-    quietOnes.delete(req.socket);
-    put('頼み', req.socket.nth, req.url);
-    res.on('finish', () => put('返し終わる', req.socket.nth, req.url, res.statusCode, `書いた=${req.socket.bytesWritten}`));
-    res.on('close', () => { if (!res.writableFinished) put('返し終わらない', req.socket.nth, req.url, `頭=${res.headersSent}`, `終わり=${res.writableEnded}`); });
-  });
-  let last = Date.now();
-  setInterval(() => {
-    const now = Date.now();
-    if (now - last > 1500) put('サーバーが止まっていた', now - last - 500);
-    last = now;
-    for (const [c, at] of quietOnes) if (now - at > 5000 && now - at < 5600) put('頼みが来ない', c.nth, `読んだ=${c.bytesRead}`, c.remotePort);
-  }, 500).unref();
+  return preview({ root: WEB, configFile: false, appType: 'mpa', logLevel: 'warn', build: { outDir: SITE }, preview: { port: PORTS.sample, strictPort: true, headers: headers() } });
 }
 
 /** 待つ長さの限り（ミリ秒）。合えば、すぐ進む。メモリの足りない PC では、一覧の描き直しや、入れ物が開くのに、10 秒を超えることがある。 */
@@ -155,7 +128,7 @@ async function open(browser, { width = 1440, height = 900, url = HOME, ...option
   page.on('request', (r) => {
     if (!r.url().startsWith('http://localhost:') && !r.url().startsWith('blob:')) page.troubles.push(`外への通信：${r.url()}`);
   });
-  await page.goto(url);
+  await firstGoto(page, url);
   if (url.startsWith(HOME)) {
     await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
     await page.waitForFunction(listed);
@@ -326,71 +299,6 @@ const dropTwo = async (page, group) => {
 
 const frame = frameChecks({ same, until, still, overflow, shownOf, focusedName, engine: () => engine, PATIENCE });
 const CHECKS = {
-  // 試し（main に入れない）：見本の画面が、読み終わらないことがあるか。止まったら、中の様子を書き出す。
-  ...Object.fromEntries((only.includes('試し') ? Array.from({ length: 16 }, (_, i) => i + 1) : []).map((lane) => [`試し：開く ${lane}`, async (browser) => {
-    let bad = 0;
-    let n = 0;
-    const slow = [];
-    const end = Date.now() + Number(process.env.TRY_FOR ?? 150) * 1000;
-    while (Date.now() < end && bad < 3) {
-      n++;
-      const heard = [];
-      const from = Date.now();
-      const pending = new Set();
-      const note = (text) => heard.push(`${Date.now() - from} ${text}`);
-      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ja-JP' });
-      const page = await context.newPage();
-      page.on('request', (r) => { pending.add(r); note(`→ ${r.resourceType()} ${r.url().slice(-50)}`); });
-      page.on('requestfinished', (r) => { pending.delete(r); note(`済 ${r.url().slice(-50)}`); });
-      page.on('response', (r) => { if (r.request().isNavigationRequest()) note(`答えの頭 ${r.status()} ${r.url().slice(-50)}`); });
-      page.on('requestfailed', (r) => { pending.delete(r); note(`× ${r.url().slice(-50)} ${r.failure()?.errorText}`); });
-      page.on('console', (m) => note(`言 ${m.type()} ${m.text().slice(0, 160)}`));
-      page.on('pageerror', (e) => note(`誤 ${e.message.slice(0, 160)}`));
-      page.on('framenavigated', (f) => note(`移 ${f.url().slice(-50)}`));
-      page.on('load', () => note('load'));
-      page.on('domcontentloaded', () => note('dom'));
-      const mark = `n=${lane}-${n}`;
-      const ok = await page.goto(`${HOME}?${mark}`, { timeout: Number(process.env.TRY_LIMIT ?? 15_000) }).then(() => true, () => false);
-      if (ok) slow.push(Date.now() - from);
-      else {
-        bad++;
-        const inside = await Promise.race([
-          page.evaluate(async () => ({
-            state: document.readyState, title: document.title, shown: document.visibilityState, root: document.querySelector('#root')?.childElementCount ?? null, html: document.documentElement.outerHTML.length,
-            fonts: [document.fonts.status, [...document.fonts].filter((f) => f.status === 'loading').map((f) => `${f.family} ${f.weight} ${f.unicodeRange.slice(0, 20)}`).slice(0, 10), [...document.fonts].filter((f) => f.status === 'loaded').length], ready: document.documentElement.dataset.fonts ?? null,
-            images: [...document.images].filter((i) => !i.complete).map((i) => [i.src.slice(-50), i.loading, i.isConnected]),
-            sheets: [...document.styleSheets].map((c) => c.href?.slice(-30) ?? '中'), links: [...document.querySelectorAll('link')].map((l) => [l.rel, l.href.slice(-30), l.sheet !== null]), scripts: [...document.scripts].map((c) => [c.type, c.src.slice(-30)]), frames: document.querySelectorAll('iframe, object, embed, video, audio').length,
-            files: performance.getEntriesByType('resource').map((r) => [r.name.slice(-40), Math.round(r.startTime), Math.round(r.duration), r.responseStatus]).slice(-30),
-            raf: await Promise.race([new Promise((f) => requestAnimationFrame(() => f('来る'))), new Promise((f) => setTimeout(f, 1000, '来ない'))]),
-          })),
-          new Promise((f) => setTimeout(f, 8000, '中を読めない')),
-        ]).catch((e) => e.message.slice(0, 200));
-        console.log(`試し：止まった（${lane} の ${n} 回め）：${JSON.stringify(inside)}`);
-        console.log(`試し：まだ届かない物：${JSON.stringify([...pending].map((r) => r.url().slice(-60)))}`);
-        console.log(`試し：音：${JSON.stringify([...heard.slice(0, 25), '……', ...heard.slice(-25)])}`);
-        const run = (cmd) => { try { return execSync(cmd, { encoding: 'utf8' }); } catch (e) { return String(e.message).slice(0, 200); } };
-        const server = () => readFileSync(join(OUT, 'server.log'), 'utf8').split('\n').map((line) => [Number(line.split(' ')[0]) - from, line.split(' ').slice(1).join(' ')]);
-        const said = server();
-        const mine = said.filter(([, line]) => line.includes(mark) && !line.includes(`${mark}0`)).map(([, line]) => line.split(' ')[1]);
-        console.log(`試し：サーバーの側（この頼み）：${JSON.stringify(said.filter(([, line]) => mine.includes(line.split(' ')[1])))}`);
-        console.log(`試し：サーバーの側（そのころの全部）：${JSON.stringify(said.filter(([at]) => at > -300 && at < 1500).slice(0, 80))}`);
-        console.log(`試し：サーバーの側（変わったこと）：${JSON.stringify(said.filter(([at, line]) => at > -2000 && /来ない|止まって|読めない|終わらない/.test(line)))}`);
-        console.log(`試し：つながり：${run(`ss -tanpo '( sport = :${PORTS.sample} or dport = :${PORTS.sample} )' | grep -v TIME-WAIT | head -60`)}`);
-        console.log(`試し：プロセス：${run('ps -eo pid,ppid,etimes,stat,wchan:24,args | grep -i "wpe\\|minibrowser" | grep -v grep | cut -c1-150')}`);
-        console.log(`試し：答えの頭は：${JSON.stringify(heard.filter((h) => h.includes('答えの頭')))}`);
-        const went = Date.now();
-        const twice = await page.goto(`${HOME}?${mark}&twice`, { timeout: 15_000 }).then(() => '読めた', (e) => `読めない：${e.message.split('\n')[0]}`);
-        console.log(`試し：同じ窓で、もう1度開くと：${twice}（${Date.now() - went}ms）`);
-        const beside = await context.newPage();
-        const sat = Date.now();
-        console.log(`試し：同じ窓の、別のタブで開くと：${await beside.goto(`${HOME}?${mark}&beside`, { timeout: 15_000 }).then(() => '読めた', (e) => `読めない：${e.message.split('\n')[0]}`)}（${Date.now() - sat}ms）`);
-      }
-      await context.close();
-    }
-    slow.sort((a, b) => a - b);
-    console.log(`試し：${lane}：${n} 回のうち、止まった ${bad}。読み終わるまで：まんなか ${slow[slow.length >> 1]}・長いほう ${slow.slice(-3)}`);
-    same('試し：止まらない', bad, 0);
-  }])),
   async 'はみ出さない'(browser) {
     const page = await open(browser);
     // 切替は、幅が替わったあとに名前を測り直し、次のコマで並べ直す。前の並びのまま「はみ出さない」と見ないように、少し待ってから見る。
@@ -2401,7 +2309,7 @@ const CHECKS = {
     let release = () => {};
     const held = new Promise((r) => (release = r));
     await page.route('**/*.svg?slow', async (route) => { await held; await route.continue(); });
-    await page.goto(HOME, { waitUntil: 'commit' });
+    await firstGoto(page, HOME, 'commit');
     const slow = part(page, '画像').getByRole('img', { name: '遅い画像' });
     const height = () => part(page, '画像').evaluate((el) => el.getBoundingClientRect().height);
     await part(page, '画像').getByRole('img', { name: '届かない画像' }).waitFor();
@@ -2439,7 +2347,7 @@ const CHECKS = {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     await page.route('**/*.woff2', (route) => route.abort());
-    await page.goto(HOME);
+    await firstGoto(page, HOME);
     await page.locator('main').waitFor();
     await page.screenshot({ path: join(OUT, `no-fonts-${engine}.png`), fullPage: true });
     const moved = (await parts(page)).map(({ high }, i) => Math.abs(high - loaded[i].high));
@@ -2525,7 +2433,7 @@ if (served) {
     await JOBS[title](browser).catch((e) => failures.push(`${engine}：${title}：${brief(e)}（${/look[-\w]*\.mjs:\d+/.exec(e.stack)?.[0] ?? '行は分からない'}）`));
     // 開いた画面を残すと、見本の動きが裏で回り続け、メモリも、たまっていく（WebKit で 6GB を越えた）。
     await Promise.all(browser.contexts().map((context) => context.close()));
-    process.send({ done, failures });
+    process.send({ done, failures, again: askedAgain.splice(0) });
   });
   process.send('ready');
   await new Promise(() => {}); // 親が、終わりを言うまで
@@ -2533,6 +2441,8 @@ if (served) {
 
 /** 1つの仕事に許す長さ（ミリ秒）。いちばん長いものでも、2分に届かない。越えたら、終わらないものとして、止める（番を持ち続けないように）。 */
 const LIMIT = 5 * 60_000;
+/** ブラウザが、答えを受け取りそこねて、頼み直した所（look-goto.ts）。 */
+const again = [];
 /** 仕事ごとの、かかった秒。終わりに `.look/times.txt` に、長い順に書く。 */
 const times = [];
 
@@ -2551,6 +2461,7 @@ const feed = (name, jobs) =>
       if (now !== null) {
         done += sent.done;
         failures.push(...sent.failures);
+        for (const url of sent.again) again.push(`${name}：${now}：${url}`);
         for (const one of sent.failures) console.error(`合わない：${one}`);
         times.push([Math.round((Date.now() - from) / 1000), `${name}：${now}`]);
       }
@@ -2625,6 +2536,7 @@ try {
   for (const server of servers) await server.close();
 }
 console.log(`撮ったものと、かかった時間（times.txt）：${OUT}`);
+if (again.length) console.log(`ブラウザが、はじめの答えを受け取りそこねて、頼み直した ${again.length}：\n- ${again.join('\n- ')}`);
 if (failures.length) {
   console.error(`確かめ ${done} のうち、合わないもの ${failures.length}：\n- ${failures.join('\n- ')}`);
   process.exit(1);

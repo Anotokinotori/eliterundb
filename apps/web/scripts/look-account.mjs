@@ -1,5 +1,6 @@
 // アカウントの画面（DK-0178・DK-0179）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 画面は本物（見本の旗 look.own）。サーバーの答えだけが、作り物。
+import { firstGoto } from './look-goto.ts';
 
 export function accountChecks({ FRAME, open, same, until, still, link, menu, sheet, quiet: noTrouble, overflow, shownOf, json, NOBODY, engine }) {
   /** 見本の応答のヘッダーは、どの環境でも同じ行だけなので、環境ごとに決める、ゲームの画像の置き場所を、読めない。編成が、頭文字で出る。 */
@@ -346,7 +347,7 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       await group.waitFor();
       same('はじめは、4つとも、公開する', [await until(() => checked(page), [true, true, true, true]), await group.getByRole('checkbox').count()], [[true, true, true, true], 4]);
       const tab = await page.context().newPage();
-      await tab.goto(`${FRAME}/account`);
+      await firstGoto(tab, `${FRAME}/account`);
       await until(() => checked(tab), [true, true, true, true]);
       await box(page, 'ルート').click();
       await box(page, '聖遺物').focus();

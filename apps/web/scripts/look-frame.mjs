@@ -9,6 +9,7 @@ import { fonts } from './fonts.ts';
 import { accountChecks } from './look-account.mjs';
 import { enterChecks } from './look-enter.mjs';
 import { firstChecks } from './look-firsts.mjs';
+import { firstGoto } from './look-goto.ts';
 import { moveChecks } from './look-moves.mjs';
 import { PORTS } from './look-port.mjs';
 import { sheetChecks } from './look-sheets.mjs';
@@ -69,7 +70,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
     page.on('pageerror', (e) => trouble(e.message));
     page.on('console', (m) => { if (m.type() === 'error') trouble(m.text()); });
     if (before) await before(page, context);
-    await page.goto(`${FRAME}${path}`, { waitUntil });
+    await firstGoto(page, `${FRAME}${path}`, waitUntil);
     return page;
   }
   /** いまの、道・題・見えている見出し。3つが食い違わないかを、1度に見る。 */
@@ -653,7 +654,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       // ほかのタブで、ログインした。
       const other = await page.context().newPage();
       page.api.session = SOMEONE;
-      await other.goto(`${FRAME}/?login=signed-in`);
+      await firstGoto(other, `${FRAME}/?login=signed-in`);
       await other.getByText('ログインしました').waitFor();
       same('ログインの結果は、住所から消える', await other.evaluate(() => location.href), `${FRAME}/`);
       await sheet(page).getByRole('link', { name: 'アカウント・設定' }).waitFor();

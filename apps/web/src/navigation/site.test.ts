@@ -819,6 +819,24 @@ describe('書きかけの守り', () => {
     }
   });
 
+  test('直すのを待つあいだに、別の ✕ や「← 戻る」を続けて押しても、動くのは、はじめの1つ', async () => {
+    for (const press of [(site: Site) => site.close(2), (site: Site) => site.back('/')]) {
+      const it = await held('back', { lose: 1 }, A, C);
+      it.site.close(1); // 重ねた2つとも
+      await vi.advanceTimersByTimeAsync(100);
+      press(it.site);
+      expect((await rest(it)).slice(1)).toEqual([1, '/bag']);
+    }
+  });
+
+  test('いつまでも直らなければ、5 秒で待つのをやめて、動く', async () => {
+    const it = await held('back', { lose: 99 });
+    it.site.go('/wishes');
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(it.win.all()).toEqual([['/hunt', '/bag'], 0]); // まだ、待っている
+    expect(await rest(it)).toEqual([['/hunt', '/wishes'], 1, '/wishes']);
+  });
+
   test('直すのを待つあいだに、続けてリンクを押したら、さいごに押した所へ。残して、あとで動かすことは無い', async () => {
     const it = await held('back', { lose: 1 });
     it.site.go('/wishes');
