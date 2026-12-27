@@ -540,10 +540,13 @@ const CHECKS = {
     same('Enter で外せる', await raiden.getAttribute('aria-pressed'), 'false');
     const remove = chips.getByRole('button', { name: 'v2 を外す' });
     await remove.focus();
-    await page.keyboard.press('Enter');
+    await page.keyboard.down('Enter');
     await remove.waitFor({ state: 'detached' });
     await page.waitForFunction(() => document.activeElement !== document.body);
     same('外した札にあった焦点は、隣の札に移る', await focused(page), 'タグ: ミドル帯');
+    await page.keyboard.down('Enter'); // 押したまま
+    await page.keyboard.up('Enter');
+    same('Enter を押したままでも、移った先の札は、押さない', await chips.getByRole('button', { name: 'タグ: ミドル帯' }).getAttribute('aria-expanded'), 'false');
     await page.keyboard.press('Enter');
     await page.getByRole('dialog', { name: 'タグを選び直す' }).waitFor();
     same('開く札は、開いていることを伝える', await chips.getByRole('button', { name: 'タグ: ミドル帯' }).getAttribute('aria-expanded'), 'true');
@@ -1821,8 +1824,11 @@ const CHECKS = {
     // 席から外す。焦点は、隣の席へ。
     const all = await seatNames();
     await seats.getByRole('button').last().focus();
-    await page.keyboard.press('Enter');
+    await page.keyboard.down('Enter');
     same('席を押すと外れ、焦点が隣の席に移る', [await until(seatNames, all.slice(0, 3)), await until(() => focusedName(page), all[2])], [all.slice(0, 3), all[2]]);
+    await page.keyboard.down('Enter'); // 押したまま
+    await page.keyboard.up('Enter');
+    same('Enter を押したままでも、外れるのは、1つだけ', await seatNames(), all.slice(0, 3));
     for (let i = 3; i > 0; i--) {
       await page.keyboard.press('Enter');
       await until(async () => (await seatNames()).length, i - 1);

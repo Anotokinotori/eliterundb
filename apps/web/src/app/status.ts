@@ -292,7 +292,7 @@ export class SiteStatus {
     };
   };
 
-  /** ログアウトする。返すもの：できたか。 */
+  /** ログアウトする。返すもの：ログアウトしてあるか（答えが来なくても、ほかのタブで済んでいれば、そう）。 */
   async signOut(): Promise<boolean> {
     const reply = await ask((init) => this.#options.client.api.session['sign-out'].$post({}, { init }), REPLY_WAIT);
     const out = reply.type === 'ok' || (reply.type === 'refused' && reply.code === 'signed-out');
@@ -301,7 +301,7 @@ export class SiteStatus {
       this.#set({ session: { state: 'out', left: true } });
       this.#options.bell?.postMessage('changed');
     }
-    return out;
+    return this.#now.session.state === 'out';
   }
 
   /** ログインの答えが、このタブで替わったこと（ログインして戻ってきた）を、ほかのタブに伝える。 */

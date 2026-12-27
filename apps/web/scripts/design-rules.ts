@@ -324,6 +324,9 @@ export async function designProblems(files: SourceFile[], theme: string, base: s
         if (borrowed.test(m[2] ?? '') && !home.test(path)) say(lineAt(blanked, m.index), `${m[2]} を、じかに読んでいます。${where}を使います`);
       }
     }
+    if (path.startsWith('src/') && path !== 'src/ui/press.tsx') {
+      for (const m of blanked.matchAll(/<button(?=[\s/>])/g)) say(lineAt(blanked, m.index), 'ボタンを、じかに書いています。形が要るなら src/ui/ の Button・IconButton・Chip、無いなら Press を使います（押したままの Enter で、次々に押される）');
+    }
     if (!path.startsWith('src/navigation/')) {
       for (const m of blanked.matchAll(/<a(?=\s)/g)) {
         const href = attribute(blanked, m.index, 'href');

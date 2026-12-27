@@ -200,6 +200,18 @@ describe('だれがログインしているか', () => {
     expect([said, status.shown().session, cut]).toEqual([[false], expect.objectContaining({ state: 'in' }), ['session/sign-out']]);
   });
 
+  test('ログアウトの答えが来なくても、ほかのタブで済んでいれば、できたと言う', async () => {
+    const { status, answers, held } = setUp({ session: SOMEONE() });
+    await status.askSession();
+    held.set('session/sign-out', new Promise(() => {}));
+    const said: boolean[] = [];
+    void status.signOut().then((out) => said.push(out));
+    answers.session = NOBODY;
+    await status.askSession();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([said, status.shown().session.state]).toEqual([[true], 'out']);
+  });
+
   test('名前を決めた：聞き直さずに映し、ほかのタブに伝える', async () => {
     const { status, answers, held, rung, count } = setUp({ session: WITH({ name: null }) });
     await status.askSession();

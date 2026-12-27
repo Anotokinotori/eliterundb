@@ -4,6 +4,7 @@ import styles from './icon-button.module.css';
 import { FirstMark } from './first-mark.tsx';
 import type { Icon } from './icons.tsx';
 import { NewsMark } from './news-mark.tsx';
+import { Press } from './press.tsx';
 import { Tip } from './tip.tsx';
 import { WORDS } from './words.ts';
 
@@ -25,10 +26,10 @@ export type IconButtonProps = Omit<ComponentPropsWithRef<'button'>, 'style' | 'c
 export function IconButton({ label, icon: Of, tone = 'plain', closes, first = '', news = false, className, ...rest }: IconButtonProps) {
   return (
     <Tip label={label} closes={closes}>
-      <button {...rest} type="button" aria-label={`${label}${news ? WORDS.news : first}`} className={cx(styles.button, tone === 'ring' && styles.ring, className)}>
+      <Press {...rest} aria-label={`${label}${news ? WORDS.news : first}`} className={cx(styles.button, tone === 'ring' && styles.ring, className)}>
         <Of />
         {news ? <NewsMark /> : first ? <FirstMark /> : null}
-      </button>
+      </Press>
     </Tip>
   );
 }
