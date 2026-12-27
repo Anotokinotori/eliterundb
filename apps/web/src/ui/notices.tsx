@@ -82,8 +82,10 @@ export function Notices() {
     return watchSize([el, ...plates], () => {
       const last = plates.at(-1);
       const full = last !== undefined && last.offsetTop + last.offsetHeight > el.clientHeight;
+      const was = el.hasAttribute('data-full');
       el.toggleAttribute('data-full', full);
       if (!full) el.scrollTop = 0; // 流したまま入り切ると、下の余白の分だけ、上の枠に重なって残る
+      else if (!was && el.contains(document.activeElement)) show(document.activeElement); // 測る前に、キーで移っていた
     });
   }, [here, list]);
 
@@ -117,8 +119,11 @@ export function Notices() {
 /** 知らせのボタンに移る。画面は動かさず、知らせの並びだけを、見える所まで流す（低い画面）。 */
 function moveTo(button: HTMLElement | null) {
   button?.focus({ preventScroll: true });
-  button?.scrollIntoView({ block: 'nearest' });
+  show(button);
 }
+
+/** 知らせの並びを、ボタンが、焦点の輪まで見える所へ流す。輪の分の余白は、欠けるあいだだけ付く（notice.module.css）。 */
+const show = (button: Element | null) => button?.scrollIntoView({ block: 'nearest' });
 
 /** 知らせに移る前の所へ、焦点を戻す。そこがもう無ければ、いちばん上の入れ物へ。戻せたかを返す（移る前に、どこにも焦点が無かったときは、戻せない）。 */
 function giveBack(from: RefObject<Element | null>): boolean {
