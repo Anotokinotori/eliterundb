@@ -496,17 +496,17 @@ test('届かなかった入れ物の中身は、開き直すか、別の物を�
   };
   try {
     to(A);
-    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 2]); // 1回に、2度まで頼む
+    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 3]); // 1回に、3度まで頼む
     to({ ...A, step: 'more' });
     to({ ...A, step: 'more' }, C);
-    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 2]);
+    expect([await result(), load.mock.calls.length]).toEqual([expect.any(Unreached), 3]);
     to(B);
-    expect([await result(), load.mock.calls.length, reloads()]).toEqual([expect.any(Unreached), 4, 1]); // 読み込み直すのは、選び替えても、1度だけ
+    expect([await result(), load.mock.calls.length, reloads()]).toEqual([expect.any(Unreached), 6, 1]); // 読み込み直すのは、選び替えても、1度だけ
     online = true;
     site.close(1);
     show();
     to(B);
-    expect([await result(), load.mock.calls.length]).toEqual([part, 5]);
+    expect([await result(), load.mock.calls.length]).toEqual([part, 7]);
   } finally {
     vi.useRealTimers();
     noRows();
@@ -566,6 +566,8 @@ function fakeWindow(at: string) {
       tell('beforeunload', event);
       return event.preventDefault.mock.calls.length > 0;
     },
+    /** 出かけた先から戻って、ページがそのまま出る。 */
+    show: () => tell('pageshow', { persisted: true }),
   };
   return win;
 }
@@ -1006,14 +1008,111 @@ describe('書きかけの守り', () => {
       expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([2, [['束']], 0]);
     });
 
-    test('合図が来ない：読み込み直す前に、もう1度頼む。それが取りやめになったときに、合図が来ていたら、読み込み直さない', async () => {
+    test('合図が来ない：読み込み直す前に、もう1度頼む。それも、出かけて取りやめになったら、同じに待って、頼み直す', async () => {
       const it = await reading();
       it.lose(1);
       await vi.advanceTimersByTimeAsync(200);
       it.win.unload();
       it.lose(2);
+      await vi.advanceTimersByTimeAsync(7000);
+      expect([it.asks(), it.told.mock.calls]).toEqual([2, []]);
+      await vi.advanceTimersByTimeAsync(2000);
+      it.give(3);
+      await vi.advanceTimersByTimeAsync(0);
+      expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([3, [['束']], 0]);
+    });
+
+    /** 頼んだ物が、答えを待つうちに（すぐにではなく）、続けて断られる。 */
+    const loseSlowly = async (it: Awaited<ReturnType<typeof reading>>, ...asks: number[]) => {
+      for (const n of asks) {
+        expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([n, [], 0]);
+        it.lose(n);
+        await vi.advanceTimersByTimeAsync(800);
+      }
+    };
+
+    test('合図が来ないまま、出かけ直すたびに、頼み直しも取りやめになる：3度まで頼み、かってには、読み込み直さない', async () => {
+      const it = await reading();
+      await loseSlowly(it, 1, 2, 3); // はじめの1つは、すぐに断られても、ブラウザの覚えではない
+      expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([3, asked ? [] : [[expect.any(Unreached)]], asked ? 1 : 0]);
+    });
+
+    test('出かけられずに残ったら、はじめから数え直す', async () => {
+      const it = await reading();
+      it.lose(1);
+      await vi.advanceTimersByTimeAsync(100);
+      it.lose(2);
+      await vi.advanceTimersByTimeAsync(800);
+      it.win.unload();
+      it.lose(3);
+      await vi.advanceTimersByTimeAsync(9000);
+      await loseSlowly(it, 4, 5, 6);
+      expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([6, asked ? [] : [[expect.any(Unreached)]], asked ? 1 : 0]);
+    });
+
+    test('頼み直しが、通信に出ずに、すぐ断られる（Chromium は、届かなかった束を、覚えたままにする）：読み込み直す', async () => {
+      const it = await reading();
+      for (const n of [1, 2, 3]) {
+        expect([it.asks(), it.reloads()]).toEqual([n, 0]);
+        it.lose(n);
+        await vi.advanceTimersByTimeAsync(n === 2 ? 180 : 100); // 1つが遅くても、同じ
+      }
+      expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([3, [], 1]);
+    });
+
+    test('合図が来ないまま、続けて2度押す（ダブルクリック）：頼み直しが、すぐ取りやめになっても、読み込み直さない', async () => {
+      const it = await reading();
+      it.lose(1);
+      await vi.advanceTimersByTimeAsync(100);
+      it.lose(2);
+      await vi.advanceTimersByTimeAsync(9000);
+      expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([3, [], 0]);
+    });
+
+    test('サイトを見に行くのは、0.1 秒おいてから（Safari は、出かけ始めた直後だけ、新しい通信も断る）。分かったら、すぐに頼み直す', async () => {
+      const it = await reading();
+      const look = vi.spyOn(it.site.fresh, 'look');
+      it.lose(1);
+      await vi.advanceTimersByTimeAsync(90);
+      expect([look.mock.calls.length, it.asks()]).toEqual([0, 1]);
+      await vi.advanceTimersByTimeAsync(20);
+      expect([look.mock.calls.length, it.asks()]).toEqual([1, 2]);
+    });
+
+    test.each(['先に', '少しおくれて'])('サイトを見に行った答えを待つうちに、出かける。答えも取りやめになり、合図は、%s来る：つながらないとは、見ない', async (when) => {
+      const it = await reading();
+      let cut = () => {};
+      vi.spyOn(it.site.fresh, 'look').mockImplementationOnce(() => new Promise((done) => (cut = () => done('unknown'))));
+      it.lose(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      if (when === '先に') it.win.unload();
+      cut();
+      await vi.advanceTimersByTimeAsync(10);
+      if (when !== '先に') it.win.unload();
+      await vi.advanceTimersByTimeAsync(7000);
+      expect([it.asks(), it.told.mock.calls]).toEqual([1, []]);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([2, [], 0]);
+    });
+
+    test('出かけた先から戻って、ページがそのまま出たら、すぐに頼み直す', async () => {
+      const it = await reading();
+      it.win.unload();
+      it.lose(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(it.asks()).toBe(1);
+      it.win.show();
       await vi.advanceTimersByTimeAsync(200);
-      expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([2, [[expect.any(Unreached)]], 0]);
+      expect([it.asks(), it.told.mock.calls, it.reloads()]).toEqual([2, [], 0]);
+    });
+
+    test('待つあいだに、時計が戻っても、待つ長さは、変わらない', async () => {
+      const it = await reading();
+      it.win.unload();
+      it.lose(1);
+      vi.setSystemTime(Date.now() - 3_600_000);
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(it.asks()).toBe(2);
     });
   });
 });
@@ -1048,7 +1147,7 @@ test.each([
 ] as const)('束が届かないとき、%s：同じ束を、もう1度は頼まない。読み込み直すのは、つながるときだけで、そのあいだは、訳を出さない', async (_, found, asked) => {
   vi.useFakeTimers();
   const { site, reloads } = setUp('/bag');
-  vi.spyOn(site.fresh, 'look').mockResolvedValue(found);
+  const look = vi.spyOn(site.fresh, 'look').mockResolvedValue(found);
   const load = vi.fn(() => Promise.reject(new TypeError('届かない')));
   const told = vi.fn();
   const read = () => void site.part('a', load).catch(told);
@@ -1059,6 +1158,7 @@ test.each([
     } else read();
     await vi.advanceTimersByTimeAsync(1000);
     expect([load.mock.calls.length, reloads(), told.mock.calls]).toEqual([1, found === 'newer' ? 1 : 0, found === 'newer' ? [] : [[expect.any(Unreached)]]]);
+    if (found === 'unknown') expect(look).toHaveBeenCalledTimes(1); // 答えない回線では、1度見るだけで、5秒待つ
     await vi.runAllTimersAsync();
     expect(told.mock.calls).toEqual([[expect.any(Unreached)]]);
   } finally {
@@ -1082,6 +1182,21 @@ test('束が届かないとき：1つの束で1度だけ読み込み直し、そ
     show();
     expect([await lost('a'), await lost('b'), await lost('b')]).toEqual([1, 2, 2]);
     expect([...kept.values()].join()).not.toContain('secret');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('「もう一度」を押したときは、同じ束でも、そのたびに読み込み直す', async () => {
+  vi.useFakeTimers();
+  const { site, reloads } = setUp('/bag');
+  vi.spyOn(site.router, 'invalidate').mockImplementation(async () => void site.part('a', () => Promise.reject(new TypeError('届かない'))).catch(() => {}));
+  try {
+    for (let i = 0; i < 2; i++) {
+      await pressAgain(site);
+      await vi.runAllTimersAsync();
+    }
+    expect(reloads()).toBe(2);
   } finally {
     vi.useRealTimers();
   }

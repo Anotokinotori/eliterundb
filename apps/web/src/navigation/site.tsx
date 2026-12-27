@@ -69,6 +69,10 @@ const RELOADING = 8000;
 const SLOW = 1000;
 /** よそへ出かけるときの、束の取りやめと、出かける合図が、出そろうまで（ms）。Safari の「戻る」では、合図が、取りやめより、数ミリ秒おくれる。 */
 const SIGNAL = 100;
+/** 版が替わっていないのに届かない束を、頼む回数。 */
+const TRIES = 3;
+/** 頼み直しが、これより早く断られたら、通信に出ていない（ms）。 */
+const AT_ONCE = 50;
 const after = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 表の道を、ルーターの書き方に（`$public?` → `{-$public}`）。 */
@@ -176,7 +180,7 @@ export class Site {
   /** 足した1件が、まだ画面に出ていないとき、その1つ下の鍵。 */
   #unseen: string | null = null;
   #asked = false;
-  /** ページごと、よそへ出かけ始めた時刻。 */
+  /** ページごと、よそへ出かけ始めた時（ページを開いてからの ms。戻らない時計）。 */
   #left = Number.NEGATIVE_INFINITY;
   /** 出ている画面に、どう着いたか。 */
   #came: Came = 'open';
@@ -249,13 +253,25 @@ export class Site {
     });
     history.block({ blockerFn: this.#popped, enableBeforeUnload: () => this.#unsaved(0) });
     window.addEventListener('beforeunload', () => {
-      this.#left = Date.now();
+      this.#left = performance.now();
+    });
+    // 出かけた先から戻って、ページがそのまま出た。
+    window.addEventListener('pageshow', ({ persisted }) => {
+      if (persisted) this.#left = Number.NEGATIVE_INFINITY;
     });
   }
 
   /** ページごと、よそへ出かけるところか。出かけられずに残っても、知らされないので、しばらくしたら、残ったと見る。 */
   #going() {
-    return Date.now() - this.#left < RELOADING;
+    return performance.now() - this.#left < RELOADING;
+  }
+
+  /** よそへ出かけるところなら、残ったと分かるまで待つ。返すもの：出かけるところだったか。 */
+  async #stayed() {
+    await after(SIGNAL);
+    const leaving = this.#going();
+    while (this.#going()) await after(SIGNAL);
+    return leaving;
   }
 
   /** 画面の束を、読む。届いていれば、すぐ終わる。 */
@@ -267,33 +283,38 @@ export class Site {
 
   /**
    * あとから読む束を、読む。届かなければ：
-   * 1. ページごと、よそへ出かけるところなら、待つ。Firefox と Safari は、出かけ始めると、読みかけの束を取りやめる。そこで読み込み直すと、
-   *    出かけるのを、止めてしまう。
-   * 2. サイトの版が、開いたときのままなら、束はあるので、もう1度だけ頼む。Safari は、よそのサイトへ出かけるとき、合図を出さないことがある。
-   *    そのときの束も、これで届く。
-   * 3. それでも届かなければ、サイトにつながるかぎり、1つの束（name）で1度だけ、ページを読み込み直す：新しい版が載って、前の版の束が
-   *    消えたのなら、今の版が届く（ブラウザは、1度届かなかった束を、覚えたままにすることがあるので、同じ版でも、読み込み直す）。
-   *    本人が「もう一度」を押したときは、何度でも。
+   * 1. ページごと、よそへ出かけるところなら、待つ。Firefox と Safari は、出かけ始めると、読みかけの物を取りやめる。そこで読み込み直すと、
+   *    出かけるのを、止めてしまう。出かけられずに残ったら、はじめから頼み直す。
+   * 2. サイトの版が、開いたときのままなら、束はあるので、頼み直す（TRIES まで）。Safari は、よそのサイトへ出かけるとき、合図を出さないことが
+   *    ある。続けて押されて、頼み直しも取りやめになっても、読み込み直しには進まない。
+   * 3. 新しい版が載っていたら（前の版の束は、消えている）、ページを読み込み直す。版が同じでも、頼み直しが、通信に出ずに断られていたら、
+   *    読み込み直す：Chromium は、1度届かなかった束を、覚えたままにする。1つの束（name）で1度だけ。本人が「もう一度」を押したときは、
+   *    何度でも。
    */
   readonly part = async <T,>(name: string, load: () => Promise<T>): Promise<T> => {
     const asked = this.#asked;
-    try {
-      return await load();
-    } catch (cause) {
-      do await after(SIGNAL);
-      while (this.#going());
-      if ((await this.fresh.look(true)) === 'same') {
-        try {
-          return await load();
-        } catch {
-          // 覚えたままか、本当に無いか。どちらでも、次は、読み込み直す
-        }
+    let kept = false;
+    for (let tries = 1; ; tries++) {
+      const from = performance.now();
+      let cause: unknown;
+      try {
+        return await load();
+      } catch (error) {
+        cause = error;
       }
-      let reloading: boolean;
-      if (asked) {
-        reloading = (await this.fresh.look(true)) !== 'unknown' && !this.#going();
-        if (reloading) this.fresh.reload();
-      } else reloading = await this.reloadOnce(name, true);
+      if (tries > 1 && performance.now() - from < AT_ONCE) kept = true;
+      let left = await this.#stayed();
+      const found = left ? 'same' : await this.fresh.look(true);
+      left ||= found === 'unknown' && (await this.#stayed()); // 見に行った答えも、取りやめになる
+      if (left) {
+        kept = false;
+        tries = 0;
+        continue;
+      }
+      if (found === 'same' && tries < TRIES) continue;
+      let reloading = found === 'newer' || (found === 'same' && (kept || asked));
+      if (reloading && asked) this.fresh.reload();
+      else if (reloading) reloading = await this.reloadOnce(name, true);
       if (reloading) await after(RELOADING);
       throw new Unreached('束が、届きませんでした', { cause });
     }
