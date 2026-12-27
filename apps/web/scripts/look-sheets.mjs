@@ -31,8 +31,15 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, reloaded, same
     await page.waitForFunction(() => !document.querySelector('[role="dialog"][data-closed]'));
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   };
-  /** 開いて、入れ物に焦点が来るまで待つ。 */
-  const opened = (page, name) => until(() => box(page, name).evaluate((el) => el.contains(document.activeElement)).catch(() => false), true);
+  /**
+   * 開いて、入れ物に焦点が来て、出る動きが終わるまで待つ。返すもの：焦点が来たか。
+   * 動き出す前（人には、まだ見えない）に中のリンクを押すと、押しているあいだに動き出して、押した物が外れることがある（下から出る物は、24px 上がる）。
+   */
+  const opened = async (page, name) => {
+    const has = await until(() => box(page, name).evaluate((el) => el.contains(document.activeElement)).catch(() => false), true);
+    await until(() => box(page, name).evaluate((el) => !el.hasAttribute('data-starting-style') && el.getAnimations().every(({ playState }) => playState !== 'running')).catch(() => false), true);
+    return has;
+  };
   /**
    * 読み込み直したあとの、送った位置。Firefox は、位置を戻したあとに書体が届くと、読んでいる字が動かないように、1px だけ送ることがある
    * （字が、行の中で 1px 動くため。面の位置は、替わらない）。その 1px だけは、同じとみる。
@@ -108,43 +115,33 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, reloaded, same
       }
     },
 
-    ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((turn) => [`試し：重ねる押し方 ${turn}`, async (browser) => {
-      let lost = 0;
-      let moved = 0;
-      const N = 30;
-      for (let i = 0; i < N; i++) {
-        const page = await open(browser, '/ai', { width: i % 2 ? 390 : 1280, height: 800 });
-        await people(page);
-        await page.evaluate(() => {
-          globalThis.wrote = [];
-          const find = () => [...document.querySelectorAll('[role=dialog] a')].find((el) => el.textContent === 'はじめの狩り');
-          let first = null;
-          const note = (type, e, more) => {
-            const one = find();
-            first ??= one ?? null;
-            const r = one?.getBoundingClientRect();
-            globalThis.wrote.push([type, Math.round(performance.now()), Math.round(e.clientY), r ? [Math.round(r.top), Math.round(r.bottom)] : null, e.target.tagName, one === e.target, one === first, document.querySelector('[data-starting-style]') !== null, ...more]);
-          };
-          for (const type of ['pointermove', 'pointerdown', 'mousedown', 'mouseup', 'click']) window.addEventListener(type, (e) => note(type, e, []), true);
-          window.addEventListener('click', (e) => note('click-end', e, [e.defaultPrevented]));
-          new MutationObserver(() => { const has = find() !== undefined; if (has !== globalThis.has) { globalThis.has = has; globalThis.wrote.push(['link', Math.round(performance.now()), has]); } }).observe(document.documentElement, { subtree: true, childList: true, attributes: true });
-        });
-        await link(page, 'はじめに').click();
-        await opened(page, 'はじめに');
-        await y(page);
-        await steps(page);
-        await link(page, 'はじめの狩り').click();
-        const done = await Promise.race([page.waitForFunction(() => location.search.includes('hunted'), null, { timeout: 6000 }).then(() => true, () => false)]);
-        const wrote = await page.evaluate(() => globalThis.wrote);
-        const tops = new Set(wrote.filter(([type]) => ['pointerdown', 'mousedown', 'mouseup', 'click'].includes(type)).slice(-4).map((one) => JSON.stringify(one[3])));
-        if (tops.size > 1) moved++;
-        if (!done) lost++;
-        if (!done ) console.log('PROBE', turn, i, done, JSON.stringify(wrote.slice(-14)));
+    async '試し：札の下を押す'(browser) {
+      for (const width of [1280, 390]) {
+        const page = await open(browser, '/hunt/history', { width, height: 800 });
+        await until(() => over(page), ['/hunt/history', '狩り履歴', []]);
+        await link(page, '祈願').click();
+        await until(() => over(page), ['/wishes', '祈願', []]);
+        const r = await menu(page).boundingBox();
+        await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+        await page.waitForTimeout(1200);
+        const tipOf = () => page.evaluate(() => { const el = document.querySelector('[class*=_tip_]'); if (!el) return null; const q = el.getBoundingClientRect(); return [el.textContent, Math.round(q.left), Math.round(q.top), Math.round(q.right), Math.round(q.bottom)]; });
+        const b = await back(page).boundingBox();
+        console.log('PROBE', width, 'ボタン', JSON.stringify(r), '札', JSON.stringify(await tipOf()), '戻る', JSON.stringify(b));
+        const to = [b.x + b.width / 2, b.y + b.height / 2];
+        await page.mouse.move(...to, { steps: 10 });
+        await page.waitForTimeout(150);
+        const at = await page.evaluate(([x, y]) => { const el = document.elementFromPoint(x, y); return [el?.tagName, el?.className?.toString().slice(0, 30), el?.textContent?.slice(0, 12)]; }, to);
+        console.log('PROBE', width, '「← 戻る」の真ん中にある物', JSON.stringify(at), '札', JSON.stringify(await tipOf()));
+        for (const n of [1, 2]) {
+          await page.mouse.down();
+          await page.mouse.up();
+          await page.waitForTimeout(700);
+          console.log('PROBE', width, `${n}度めに押したあと`, JSON.stringify(await over(page)), '札', JSON.stringify(await tipOf()));
+        }
         await page.context().close();
       }
-      console.log(`PROBE 押したことが消えた ${lost}/${N}・押しているあいだに動いた ${moved}/${N}`);
       same('試し', 1, 1);
-    }])),
+    },
 
     async '枠・入れ物：2つ重ねる'(browser) {
       for (const width of [1280, 390]) {
