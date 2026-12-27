@@ -64,6 +64,13 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
     const page = await context.newPage();
     page.setDefaultTimeout(PATIENCE);
     page.api = api;
+    // 答えを待っている、サイトの今（止めている物・ログイン）の問い合わせ。
+    page.asking = new Set();
+    page.on('request', (one) => {
+      if (one.isNavigationRequest()) page.asking.clear();
+      else if (/\/api\/(?:health|session)$/.test(one.url())) page.asking.add(one);
+    });
+    for (const over of ['requestfinished', 'requestfailed']) page.on(over, (one) => page.asking.delete(one));
     page.troubles = [];
     // 届かないこと・断られたことは、ブラウザが、いつもコンソールに出す（WebKit は、別の画面へ移って止まった通信も）。
     const trouble = (text) => { if (!/Failed to load resource|download failed|due to access control checks/.test(text)) page.troubles.push(text); };
@@ -128,6 +135,19 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
     const held = new Promise((r) => { let_go = r; });
     await page.route(what, async (route) => { await held; await route.fallback().catch(() => {}); });
     return let_go;
+  };
+  /** サイトの今の問い合わせに、全部、答え終わるまで。聞いている途中には、もう1つは送らないので、替える前に待つ。 */
+  const answered = async (page) => { await until(() => page.asking.size, 0); await flushed(page); };
+  /** サイトの今（next）が替わったことにして、聞き直させる（少したって、画面に戻ったときと同じ道）。 */
+  const askAgain = async (page, next = {}) => {
+    await answered(page);
+    Object.assign(page.api, next);
+    await page.evaluate(() => {
+      globalThis.realNow ??= Date.now.bind(Date);
+      globalThis.shift = (globalThis.shift ?? 0) + 120_000;
+      Date.now = () => globalThis.realNow() + globalThis.shift;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
   };
   const quiet = (page, what) => same(`${what}：止められた物も、エラーも無い`, page.troubles, []);
   /**
@@ -995,11 +1015,11 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       }
     }
   }
-  Object.assign(checks, sheetChecks({ FRAME, open, hold, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
+  Object.assign(checks, sheetChecks({ FRAME, open, hold, askAgain, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
   Object.assign(checks, moveChecks({ FRAME, open, same, until, still, flushed, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }));
   Object.assign(checks, firstChecks({ FRAME, open, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
-  Object.assign(checks, stopChecks({ FRAME, open, hold, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
-  Object.assign(checks, enterChecks({ FRAME, open, hold, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine }));
+  Object.assign(checks, stopChecks({ FRAME, open, hold, askAgain, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
+  Object.assign(checks, enterChecks({ FRAME, open, hold, answered, askAgain, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine }));
   Object.assign(checks, accountChecks({ FRAME, open, hold, same, until, still, link, menu, sheet, quiet, overflow, shownOf, json, NOBODY, engine }));
   return { open, checks, shoot };
 }

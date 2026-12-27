@@ -1599,19 +1599,21 @@ const CHECKS = {
     await alone();
     await plays(page);
     const laps = await guide(page).evaluate(async (el) => {
-      const seen = new Map();
+      const seen = [];
       const end = performance.now() + 9000;
       let first; // 映像が見え始めた周
-      while (seen.size < 2 && performance.now() < end) {
+      let last; // いまの周の、終わりに近いほうの見え方（映像を合わせるのは、描いたあと）
+      while (seen.length < 2 && performance.now() < end) {
         await new Promise((r) => { requestAnimationFrame(r); });
         const video = el.querySelector('video');
         if (!video || getComputedStyle(video).opacity !== '1') continue;
         const all = Number(el.querySelector('ol button > *').getAnimations()[0].currentTime) / 1000;
         const lap = Math.floor(all / 1.5);
         first ??= lap;
-        if (lap > first && !seen.has(lap) && all % 1.5 > 1.1) seen.set(lap, [Math.abs(video.currentTime - (all % 1.5)) < 0.3, video.paused]);
+        if (last?.lap > first && lap > last.lap) seen.push(last.sees);
+        last = { lap, sees: [Math.abs(video.currentTime - (all % 1.5)) < 0.3, video.paused] };
       }
-      return [...seen.values()];
+      return seen;
     });
     same('場面が1つでも、2周めから、映像が、絵と同じ時刻に進む', laps, [[true, false], [true, false]]);
   },

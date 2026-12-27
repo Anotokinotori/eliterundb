@@ -1,7 +1,7 @@
 // 重ねて開く入れ物・書きかけの守り・戻る操作（DK-0150〜DK-0152）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本の中身は sample/frame/sheets.tsx。
 
-export function sheetChecks({ FRAME, open, hold, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }) {
+export function sheetChecks({ FRAME, open, hold, askAgain, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }) {
   const RUN = '7b1c2d3e4f50';
   const person = (n) => `person.hito-${10000001 + n}`;
   const on = (path, ...sheets) => (sheets.length ? `${path}?sheet=${sheets.join(',')}` : path);
@@ -457,9 +457,7 @@ export function sheetChecks({ FRAME, open, hold, same, until, still, link, menu,
       await people(page);
       await link(page, '人 1').click();
       await opened(page, '人 1 の詳細');
-      page.api.health = healthy({ site: true });
-      page.api.session = { status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'site-halted' }) };
-      await page.evaluate(() => { const at = Date.now(); Date.now = () => at + 120_000; document.dispatchEvent(new Event('visibilitychange')); });
+      await askAgain(page, { health: healthy({ site: true }), session: { status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'site-halted' }) } });
       const under = [on('/ai', person(1)), 'メンテナンス中です', ['人 1 の詳細', undefined]];
       await is(page, '開いたまま、サイトを止める：入れ物の上を覆い、題は、止めていることだけ。住所は替えない', under);
       same('そのとき、焦点は、覆っている面', await until(() => page.evaluate(() => document.activeElement.matches('[data-cover]')), true), true);
@@ -500,10 +498,9 @@ export function sheetChecks({ FRAME, open, hold, same, until, still, link, menu,
       // 開いたまま、ほかのタブでログアウトした・サーバーに断られた。
       const signed = await open(browser, on('/ai', person(1), `hunted.${RUN}`), { api: { session: { status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'a1', admitted: true, suspended: false, withdrawing: null }) } } });
       await opened(signed, '狩りの詳細');
-      signed.api.session = { status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'signed-out' }) };
-      const heard = signed.api.asked.length;
-      await signed.evaluate(() => { const at = Date.now(); Date.now = () => at + 120_000; document.dispatchEvent(new Event('visibilitychange')); });
-      await until(() => signed.api.asked.slice(heard).includes('session'), true);
+      const heard = signed.waitForResponse((reply) => reply.url().endsWith('/api/session') && reply.status() === 401);
+      await askAgain(signed, { session: { status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'signed-out' }) } });
+      await heard;
       await signed.waitForTimeout(300);
       await is(signed, 'ログインが切れても、開いたまま（この端末の物は、読める）', shown([person(1), `hunted.${RUN}`], ['人 1 の詳細', '狩りの詳細']));
       await signed.keyboard.press('Escape');

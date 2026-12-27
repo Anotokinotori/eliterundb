@@ -1,7 +1,7 @@
 // 入口・名前決め・入室していない人に入口だけを見せる関所（DK-0172・DK-0173）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // ほかの確かめは、関所の無い形（look.mode の既定が `open`）で動く。ここだけが、形を替える。
 
-export function enterChecks({ FRAME, open, hold, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet: noTrouble, overflow, healthy, record, json, NOBODY, engine }) {
+export function enterChecks({ FRAME, open, hold, answered, askAgain, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet: noTrouble, overflow, healthy, record, json, NOBODY, engine }) {
   const KEY = 'sample-token-0000000000001'; // 作り物
   /** 見本の応答のヘッダーは、どの環境でも同じ行だけなので、環境ごとに決める、ゲームの画像の置き場所を、読めない。名前決めの見え方が、頭文字で出る。 */
   const quiet = (page, what) => noTrouble({ troubles: page.troubles.filter((text) => !text.includes('localhost:8281')) }, what);
@@ -37,16 +37,7 @@ export function enterChecks({ FRAME, open, hold, depart, same, until, still, at,
   const deep = (page) => page.got.filter((name) => ['home', 'late', 'device-side'].includes(name));
   /** 要求の本文を、集める。 */
   const bodies = (page, name) => { const all = []; page.on('request', (r) => { if (new URL(r.url()).pathname === `/api/${name}`) all.push({ body: r.postDataJSON(), account: r.headers()['x-account'] ?? null }); }); return all; };
-  /** 画面に戻ったことにして、聞き直させる。 */
-  const wake = async (page, session) => {
-    if (session !== undefined) page.api.session = session;
-    await page.evaluate(() => {
-      globalThis.realNow ??= Date.now.bind(Date);
-      globalThis.shift = (globalThis.shift ?? 0) + 120_000;
-      Date.now = () => globalThis.realNow() + globalThis.shift;
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-  };
+  const wake = (page, session) => askAgain(page, session && { session });
   /** ほかのタブで、ログインが替わったことにする。 */
   const ring = async (page, session) => { page.api.session = session; await page.evaluate(() => { const bell = new BroadcastChannel('erd:session'); bell.postMessage('changed'); bell.close(); }); };
   /** 焦点が、札の題にあるか（WebKit は、押したボタンでなく、中身の面に焦点を置く。面に残っていれば、そのまま）。 */
@@ -549,6 +540,7 @@ export function enterChecks({ FRAME, open, hold, depart, same, until, still, at,
       await page.waitForTimeout(300);
       same('隠れているあいだは、聞かない', (await asks()).length, first + 2);
       await see('visible');
+      await answered(page);
       page.api.session = NEW;
       await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
       same('戻ってきたら、すぐ聞く。許可が出ていれば、その場で次へ', await titled(page, '入れるようになりました'), '入れるようになりました');

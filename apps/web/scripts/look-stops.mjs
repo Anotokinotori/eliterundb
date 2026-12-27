@@ -1,23 +1,14 @@
 // 止めているとき・枠のいちばん上の帯（DK-0168）・本人への知らせの印（DK-0169）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本：画面1つが、まるごと止まる表は sample/frame/told.ts（look.whole）、一部だけが休む画面と、知らせを見せる画面は sample/frame/screens.tsx。
 
-export function stopChecks({ FRAME, open, hold, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }) {
+export function stopChecks({ FRAME, open, hold, askAgain, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }) {
   const HALTED = ['メンテナンス中です - EliteRunDB', 'メンテナンス中です'];
   const WHO = (more = {}) => json(200, { id: 'a1', admitted: true, suspended: false, withdrawing: null, name: { ja: '走者', romaji: 'Runner' }, admin: false, ...more });
   const FULL = json(429, {}, { 'retry-after': '20000' });
   const accident = (text = '記録の一覧が、正しく出ないことがあります。直しています。', at = Date.UTC(2026, 11, 25, 5, 5)) => ({ kind: 'accident', text, at });
   const closing = (at = 1000) => ({ kind: 'closing', text: 'EliteRunDB は、来年の3月31日に終わります。', at });
   const cover = (page) => page.locator('[data-cover]');
-  /** サイトの今が替わったことにして、聞き直させる（少したって、画面に戻ったときと同じ道）。 */
-  const turn = async (page, health) => {
-    if (health !== undefined) page.api.health = health;
-    await page.evaluate(() => {
-      globalThis.realNow ??= Date.now.bind(Date);
-      globalThis.shift = (globalThis.shift ?? 0) + 120_000;
-      Date.now = () => globalThis.realNow() + globalThis.shift;
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-  };
+  const turn = (page, health) => askAgain(page, { health });
   const stop = async (page, halt = { site: true }) => { await turn(page, healthy(halt)); await cover(page).waitFor(); };
   const resume = async (page) => { await turn(page, healthy()); await cover(page).waitFor({ state: 'detached' }); };
   const halted = (page) => until(async () => (await at(page))?.slice(1), HALTED);
@@ -280,8 +271,9 @@ export function stopChecks({ FRAME, open, hold, same, until, still, at, link, me
       await until(() => wait.evaluate(() => location.pathname), '/bag');
       await turn(wait, healthy({ site: true }));
       same('移っている途中で止めても、止めている画面', await halted(wait), HALTED);
+      const came = wait.waitForResponse('**/assets/late-*.js');
       let_go();
-      await wait.locator('[data-late]').waitFor({ state: 'attached' }); // 覆いの下で、描ける
+      await came;
       await wait.waitForTimeout(300);
       same('そのあと束が届いても、同じ', await at(wait), ['/bag', ...HALTED]);
       await resume(wait);
