@@ -2,7 +2,7 @@
 // 見本の表は sample/frame/told.ts（look.firsts を渡したときだけ、効く）。案内を出す画面は sample/frame/gates.tsx（/account）。
 import { firstGoto } from './look-goto.ts';
 
-export function firstChecks({ FRAME, open, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }) {
+export function firstChecks({ FRAME, open, serve, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }) {
   const NEW = '（まだ開いていません）';
   const HAS = '（まだ開いていない入口があります）';
   const IN = { session: SOMEONE };
@@ -22,7 +22,7 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
   const box = (at) => at.evaluate((el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map((v) => Math.round(v * 10) / 10); });
   const hits = ([al, at, aw, ah], [bl, bt, bw, bh]) => al < bl + bw && bl < al + aw && at < bt + bh && bt < at + ah;
   /** ログインの今を、聞き直させる（ほかのタブで替わったときと同じ道）。 */
-  const session = async (page, answer) => { page.api.session = answer; await page.evaluate(() => { const bell = new BroadcastChannel('erd:session'); bell.postMessage('changed'); bell.close(); }); };
+  const session = async (page, answer) => { await serve(page, { session: answer }); await page.evaluate(() => { const bell = new BroadcastChannel('erd:session'); bell.postMessage('changed'); bell.close(); }); };
   const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   /** ページを開く前に頼む：delayed の答えを遅らせ、ヘッダーの印と文の数の移り変わりを、`counts` に書き留める。 */
   const late = (delayed) => async (p) => {
@@ -71,7 +71,7 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
       await page.getByText('ログインをやめました。').waitFor();
       same('出かけて、やめて戻っても、残っている', await until(() => marked(page), ['総合メニュー']), ['総合メニュー']);
 
-      page.api.session = SOMEONE;
+      await serve(page, { session: SOMEONE });
       await page.goto(`${FRAME}/?login=signed-in`);
       const all = [...HEAD, 'AI相談（未接続）', 'MY HUNT狩りを始める'];
       same('入ったら、使える入口に付く（まだ使えない祈願には、付かない）', await until(() => marked(page), all), all);
@@ -165,7 +165,7 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
         await slow.waitForTimeout(1700);
         const settled = await until(async () => (await marked(slow)).includes('総合メニュー'), path === '/submit'); // PC が重いと、付くのが、もっと遅れる
         same(`${what}を止めていることが遅れて分かっても、出てすぐ消える物が無い`, [(await counts(slow)).every((n, i, all) => i === 0 || n > all[i - 1]), await note(slow).count(), settled], [true, 0, path === '/submit']);
-        slow.api.health = healthy();
+        await serve(slow, { health: healthy() });
         await slow.reload();
         same(`${what}：使えるようになってから、はじめて出る`, says_ === null ? await until(() => marked(slow), ['総合メニュー']) : await until(() => says(slow), says_), says_ ?? ['総合メニュー']);
         await slow.context().close();
@@ -445,7 +445,7 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
       await inside(dialog(page, LOGIN));
       await depart(page, dialog(page, LOGIN).getByRole('button', { name: 'ログイン' }));
       for (const [result, answer] of [['signed-in', SOMEONE]]) {
-        page.api.session = answer;
+        await serve(page, { session: answer });
         await page.goto(`${FRAME}/?login=${result}`);
         await button(page, '同期する').waitFor();
         same('戻ると、押した画面の、押した所', [await until(() => y(page), 650), await page.evaluate(() => location.pathname + location.search), await page.getByRole('dialog').count()], [650, '/account', 0]);
@@ -465,7 +465,7 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
       same('押す前から止まっていると分かっていれば、先に言う', [await dialog(halted, LOGIN).getByText('ログインは、いまメンテナンス中です。').count(), await dialog(halted, LOGIN).getByRole('button', { name: 'ログイン' }).count()], [1, 0]);
       await dialog(halted, LOGIN).getByRole('button', { name: '閉じる' }).last().click();
       await none(halted);
-      halted.api.health = healthy();
+      await serve(halted, { health: healthy() });
       await halted.reload();
       await known(halted);
       halted.api['login/discord'] = json(503, { error: 'feature-stopped' });
@@ -564,7 +564,7 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
       same('つながらず、入っているかが分からないあいだは、通す', [await until(() => saved(far), '1'), await far.getByRole('dialog').count()], ['1', 0]);
       await button(far, '断られた').click();
       await dialog(far, LOGIN).getByText('いまは、つながりません。').waitFor();
-      far.api.session = NOBODY;
+      await serve(far, { session: NOBODY });
       await dialog(far, LOGIN).getByRole('button', { name: 'もう一度' }).click();
       await dialog(far, LOGIN).getByRole('button', { name: 'ログイン' }).waitFor();
       same('つながったら、ログインできる', await inside(dialog(far, LOGIN)));

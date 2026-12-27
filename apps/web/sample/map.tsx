@@ -112,12 +112,13 @@ class SampleMaps implements MapSource, MarkSource {
   readonly floors = (map: MapEntry): Promise<MapGot<MapFloors>> => Promise.resolve(this.loses(map.floors, 1) ? { type: 'offline' } : { type: 'ok', value: map.id === '1' ? floorsOf(this.#version) : { groups: [] } });
   readonly warps = (map: MapEntry) => this.#data(map.warps, () => warpsOf(map.id));
   readonly enemies = (map: MapEntry) => this.#data(map.enemies ?? '', () => enemiesOf(this.#version));
-  /** 1つ頼む。返すもの：取れなかったか。 */
-  async #ask(path: string): Promise<boolean> {
+  /** 1つ頼む。やめたら、すぐ終わる（本物の要求と、同じ）。返すもの：取れなかったか。 */
+  async #ask(path: string, signal?: AbortSignal): Promise<boolean> {
     this.asked.push(path);
     const nth = this.asked.filter((one) => one === path).length;
-    if (this.slow > 0) await new Promise((done) => setTimeout(done, this.slow));
-    await this.waits(path, nth);
+    const over = new Promise((done) => signal?.addEventListener('abort', done));
+    if (this.slow > 0) await Promise.race([new Promise((done) => setTimeout(done, this.slow)), over]);
+    await Promise.race([this.waits(path, nth), over]);
     return this.loses(path, nth);
   }
   async #data<T>(path: string, make: () => T): Promise<MapGot<T>> {
@@ -134,7 +135,7 @@ class SampleMaps implements MapSource, MarkSource {
     }
   };
   async #drawn(path: string, signal?: AbortSignal): Promise<MapGot<Blob>> {
-    const isLost = await this.#ask(path);
+    const isLost = await this.#ask(path, signal);
     if (signal?.aborted === true) this.cancelled++;
     if (signal?.aborted === true) return { type: 'cancelled' };
     if (this.state !== 'ready') return { type: 'stopped' };

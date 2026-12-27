@@ -5,10 +5,11 @@
 //   npm run look -w @eliterundb/web -- chromium --only タブ
 //                                                        名前に「タブ」が入る確かめだけ（撮らない）。撮るだけなら「撮る」
 //   npm run look -w @eliterundb/web -- firefox --slow frame
-//                                                        遅い機械のまねをして走らせる（draw・frame・reply。look-slow.mjs）
+//                                                        遅い機械のまねをして走らせる（draw・frame・reply・store。look-slow.mjs）
 //   npm run look -w @eliterundb/web -- --beside <見本の道> <並べる画面の URL>
 //                                                        2つを同じ幅で撮り、左右に並べた1枚にする（左が、いま作っているもの）
 //   LOOK_AT_ONCE=1 npm run look …                       起こすプロセスの数を、ここまでにする。ほかの写しの確かめと、同時に走らせるとき
+//   LOOK_PICTURES=off npm run look …                    撮らない（確かめだけ）。撮ったものを、だれも見ない所で
 //
 // - 見本の画面を、配る束と同じ組み立て方で別の場所に組み立て、応答のヘッダー（public/_headers）を付けて配る。
 //   本番でだけ止まる物（差し込んだスタイル・外への通信など）に、手元で気づくため。
@@ -156,11 +157,17 @@ async function open(browser, { width = 1440, height = 900, url = HOME, ...option
   page.on('request', (r) => {
     if (!r.url().startsWith('http://localhost:') && !r.url().startsWith('blob:')) page.troubles.push(`外への通信：${r.url()}`);
   });
-  await firstGoto(page, url);
-  if (url.startsWith(HOME)) {
+  /** 書体と、あとから足す一覧が届くまでは、下の物が動く。動いている間に押すと、押した物が外れることがある。開くときは、いつも待つ（時計を止めてあるときだけ、待たない：`hurry`）。 */
+  const settled = async () => {
+    if (!page.url().startsWith(HOME)) return;
     await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
     await page.waitForFunction(listed);
-  }
+  };
+  await firstGoto(page, url);
+  await settled();
+  const [go, again] = [page.goto.bind(page), page.reload.bind(page)];
+  page.goto = async (to, { hurry = false, ...options } = {}) => { const reply = await go(to, options); if (!hurry) await settled(); return reply; };
+  page.reload = async (options) => { const reply = await again(options); await settled(); return reply; };
   return page;
 }
 
@@ -499,11 +506,12 @@ const CHECKS = {
       return [Math.abs(Math.max(m.left + slant, rail.left) - on.left) < 1, Math.abs(Math.min(m.right - slant, rail.right) - on.right) < 1];
     });
     for (const name of ['NPuI', 'PuA', 'PuI', '淵下宮']) {
-      const slid = await pick('競技', name).evaluate(async (el) => {
+      const slid = await pick('競技', name).evaluate((el) => new Promise((done) => {
+        // いま動いているかでは、見ない：遅い機械では、見る前に、滑り終わっている。
+        el.closest('fieldset').querySelector('label').previousElementSibling.firstElementChild.addEventListener('transitionrun', () => done(true), { once: true });
+        setTimeout(() => done(false), 3000);
         el.click();
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        return el.closest('fieldset').querySelector('label').previousElementSibling.firstElementChild.getAnimations().length > 0;
-      });
+      }));
       await still(page);
       same(`${name} を選ぶと、黒い面が滑って、札に重なる`, [slid, ...(await under())], [true, true, true]);
     }
@@ -617,8 +625,9 @@ const CHECKS = {
     await drop('Budget');
     same('残った札が、同時に押せなくなったら、並びに移る', await after('Budget'), '遅れて外れる条件');
     await page.reload();
+    // 外れるのは、押してから 0.3 秒後。ページの中で、押したすぐあとに外す（こちらから頼むと、重い機械では、外れたあとに届く）。
+    await late.evaluate((el) => el.addEventListener('click', () => setTimeout(() => document.activeElement.blur()), { once: true }));
     await drop('低凸');
-    await page.evaluate(() => document.activeElement.blur());
     same('待つあいだに焦点が外れていたら、移さない', await after('低凸'), 'どこにも無い');
     await late.evaluate((el) => new MutationObserver((_, seen) => { seen.disconnect(); document.querySelector('[data-part="札"] button').focus(); }).observe(el, { childList: true }));
     await drop('Budget');
@@ -1133,7 +1142,7 @@ const CHECKS = {
 
     // 低い画面（400% に拡大したとき）で、入り切らない。ここからの知らせは、時間では消えない。
     await page.setViewportSize({ width: 320, height: 225 });
-    await page.goto(HOME);
+    await page.goto(HOME, { hurry: true }); // 時計を止めてあるので、書体の印（こまを数えて付く）は、出ない
     const tell = (key) => page.evaluate((k) => window.notify({ tone: 'fail', key: k, text: '記録を送れませんでした。入力したものは、この端末に残っています', action: { label: 'もう一度送る', onClick() {} } }), key);
     for (const key of ['a', 'b']) await tell(key);
     await until(() => at.count(), 2);
@@ -1575,7 +1584,6 @@ const CHECKS = {
       return route.fulfill({ response, headers });
     });
     await page.goto(url);
-    await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
     same('画面の外では、映像を頼まない', asked, 0);
     /** ほかの部品を、しまう：上にある一覧は、中身をあとから足すので、説明が画面の外へ出て、止まる。 */
     const alone = () => page.evaluate(() => { for (const el of document.querySelectorAll('[data-part]')) if (el.dataset.part !== '使い方の説明') el.style.setProperty('display', 'none'); });
@@ -1599,24 +1607,25 @@ const CHECKS = {
     await guide(page).waitFor();
     await alone();
     await plays(page);
+    // 合わせるのは、周が替わって、描き直したあと。重い機械では、その周のうちに見られないことがあるので、4周のうち、2周で見る（合わせなければ、4周とも、
+    // 1周分ずつ先を映す。もっと待つと、9.2 秒の映像が頭に戻って、合わせなくても近くなる）。
     const laps = await guide(page).evaluate(async (el) => {
-      const seen = [];
-      const end = performance.now() + 9000;
+      const met = new Set();
       let first; // 映像が見え始めた周
-      let last; // いまの周の、終わりに近いほうの見え方（映像を合わせるのは、描いたあと）
-      while (seen.length < 2 && performance.now() < end) {
+      let lap;
+      const end = performance.now() + 30_000;
+      do {
         await new Promise((r) => { requestAnimationFrame(r); });
         const video = el.querySelector('video');
         if (!video || getComputedStyle(video).opacity !== '1') continue;
-        const all = Number(el.querySelector('ol button > *').getAnimations()[0].currentTime) / 1000;
-        const lap = Math.floor(all / 1.5);
+        const at = Number(el.querySelector('ol button > *').getAnimations()[0].currentTime) / 1000;
+        lap = Math.floor(at / 1.5);
         first ??= lap;
-        if (last?.lap > first && lap > last.lap) seen.push(last.sees);
-        last = { lap, sees: [Math.abs(video.currentTime - (all % 1.5)) < 0.3, video.paused] };
-      }
-      return seen;
+        if (lap > first && !video.paused && Math.abs(video.currentTime - (at % 1.5)) < 0.3) met.add(lap);
+      } while (met.size < 2 && !(lap > first + 4) && performance.now() < end);
+      return met.size;
     });
-    same('場面が1つでも、2周めから、映像が、絵と同じ時刻に進む', laps, [[true, false], [true, false]]);
+    same('場面が1つでも、2周めから、映像が、絵と同じ時刻に進む', laps, 2);
   },
 
   async '一覧から選ぶ：キーで動く'(browser) {
@@ -2062,6 +2071,8 @@ const CHECKS = {
     await place.getByRole('button', { name: '記録を送る' }).click();
     same('終わると、また受ける', await pressed('pressed'), 1);
 
+    // 見本の送信は 1.5 秒で終わる。押し終わる前に終わらないように、終わりを、こちらで決める。
+    await page.evaluate(() => { const real = window.setTimeout.bind(window); window.setTimeout = (act, ms, ...rest) => (ms === 1500 ? ((window.end = act), 0) : real(act, ms, ...rest)); });
     const field = place.getByRole('textbox', { name: '送る名前' });
     await field.fill('かな');
     await field.press('Enter');
@@ -2070,6 +2081,7 @@ const CHECKS = {
     await send.focus();
     await page.keyboard.press('Enter');
     same('送っているあいだは、欄の Enter でも、ボタンでも、もう1度送らず、焦点が残る', [await pressed('sent'), await focused(page), await page.locator('section[aria-live] > .sr-only').last().textContent()], [1, '送る', '送っています']);
+    await page.evaluate(() => window.end());
     await until(() => send.getAttribute('aria-disabled'), null);
     await page.keyboard.press('Enter');
     same('終わると、また送れる', await pressed('sent'), 2);
@@ -2467,7 +2479,7 @@ async function beside(browser, ours, theirs) {
 }
 
 /** 仕事：確かめの1つずつと、撮ること（時間がかかるので、先に）。`--only` では、「撮る」のほかは、撮らない。 */
-const JOBS = { ...(only && only !== '撮る' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only))) };
+const JOBS = { ...((only && only !== '撮る') || process.env.LOOK_PICTURES === 'off' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only))) };
 
 /** 子：1つのブラウザを持ち続けて、渡された仕事を、1つずつする。 */
 if (served) {

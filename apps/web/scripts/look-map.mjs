@@ -553,6 +553,14 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       const [count, before] = await counts();
       await inside(page, ({ stage }) => stage.go({ spot: { x: -5000, y: 6000 }, zoom: 0 }));
       same('届いたら、次を頼む', await until(async () => (await counts())[0] > count + 8, true));
+      /** これから頼む絵を、やめるまで届かなくして、1枚は頼むまで待つ（届く絵のままだと、ちょうど1枚も取りかけていない間がある）。 */
+      const stuck = async (go) => {
+        await pace(60_000);
+        const [so] = await counts();
+        await go?.();
+        await until(async () => (await counts())[0] > so, true);
+      };
+      await stuck();
       // 一覧に無い地図へ。
       const last = await inside(page, ({ stage, maps }) => (stage.show('99'), maps.asked.length));
       same('地図を替えると、取りかけの絵を、やめる', await until(async () => (await counts())[1] > before, true));
@@ -563,10 +571,8 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       await calm(page);
       same('出ているあいだは、解いた絵を持つ', (await held()) > 0);
       // 取りかけがあるうちに外す。残りを、やめる。
-      await pace(400);
-      const [so, stopped] = await counts();
-      await inside(page, ({ stage }) => stage.show('3')); // まだ見ていない地図
-      await until(async () => (await counts())[0] > so, true);
+      const [, stopped] = await counts();
+      await stuck(() => inside(page, ({ stage }) => stage.show('3'))); // まだ見ていない地図
       await away();
       await until(async () => (await counts())[1] > stopped, true);
       const left = await until(held, 0);
