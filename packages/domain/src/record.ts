@@ -147,6 +147,21 @@ export type PublishChoices = z.infer<typeof publishChoicesSchema>;
 export const DEFAULT_PUBLISH_CHOICES: PublishChoices = { splits: true, route: true, tsurumi: true, artifacts: true };
 
 /**
+ * 「申請で最初から出すもの」のうち、本人が選んだことのある項目だけ（1人に1つ。同期の1件。DK-0178）。
+ * 項目は、省ける：書いていない項目は「まだ選んでいない」で、読むときに、初めの値で埋める（`publishChoicesOf`）。
+ * 1つも選んでいないなら、この1件は無い（空の形は、通さない）。
+ */
+export const chosenToPublishSchema = publishChoicesSchema.partial().refine((chosen) => Object.keys(chosen).length > 0, { message: 'nothing chosen' });
+export type ChosenToPublish = z.infer<typeof chosenToPublishSchema>;
+
+/** 選んだ項目と、初めの値を合わせた、4項目の全部。`null` は、まだ何も選んでいない。 */
+export function publishChoicesOf(chosen: ChosenToPublish | null): PublishChoices {
+  const all = { ...DEFAULT_PUBLISH_CHOICES };
+  for (const item of PUBLISH_ITEMS) all[item] = chosen?.[item] ?? all[item];
+  return all;
+}
+
+/**
  * 記録に出す編成。
  * 「聖遺物」を出さないとき（`withBuild` が偽）は、キャラ・凸・武器と精錬だけを残す（レベル・天賦・能力値・武器のレベル・
  * 聖遺物は、出さない）。返すのは、いつも、もとと別の入れ物。

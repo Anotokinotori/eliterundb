@@ -7,6 +7,7 @@ export const place = () => import('./place.tsx').then((m) => m.Place);
 
 const MADE: Partial<Screens> = {
   enter: () => import('./enter/enter.tsx').then((m) => m.Enter),
+  account: () => import('./account/account.tsx').then((m) => m.Account),
 };
 
 /** 重ねて開く入れ物の、中身の束（DK-0150）。名前は、住所の表（packages/domain の pages.ts の SHEETS）と同じ。 */

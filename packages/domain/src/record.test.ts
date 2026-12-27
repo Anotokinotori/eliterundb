@@ -4,6 +4,8 @@ import {
   DEFAULT_PUBLISH_CHOICES,
   PUBLISH_ITEMS,
   RECORD_LIMITS,
+  chosenToPublishSchema,
+  publishChoicesOf,
   publishChoicesSchema,
   publishableItems,
   recordChange,
@@ -211,6 +213,19 @@ describe('記録の中身の形', () => {
     expect(publishChoicesSchema.safeParse(DEFAULT_PUBLISH_CHOICES).success).toBe(true);
     expect(publishChoicesSchema.safeParse({ ...DEFAULT_PUBLISH_CHOICES, description: true }).success).toBe(false);
     expect(publishChoicesSchema.safeParse({ splits: true, route: true, tsurumi: true }).success).toBe(false);
+  });
+
+  it('残す形は、選んだことのある項目だけ。書いていない項目は、初めの値として読む', () => {
+    for (const chosen of [{ splits: false }, { route: true }, { splits: false, artifacts: false }, { ...DEFAULT_PUBLISH_CHOICES, tsurumi: false }]) {
+      expect(chosenToPublishSchema.parse(chosen)).toStrictEqual(chosen);
+      expect(publishChoicesOf(chosen)).toStrictEqual({ ...DEFAULT_PUBLISH_CHOICES, ...chosen });
+    }
+    expect(publishChoicesOf(null)).toStrictEqual(DEFAULT_PUBLISH_CHOICES);
+    expect(publishChoicesOf(null)).not.toBe(DEFAULT_PUBLISH_CHOICES);
+    // 1つも選んでいない・知らない項目・真偽でない値は、通さない。
+    for (const wrong of [{}, { description: true }, { splits: false, description: true }, { splits: null }, { splits: 1 }, null, []]) {
+      expect(chosenToPublishSchema.safeParse(wrong).success, JSON.stringify(wrong)).toBe(false);
+    }
   });
 
   it('動画は、YouTube の番号か、https のリンク', () => {

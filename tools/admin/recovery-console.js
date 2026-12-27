@@ -299,7 +299,7 @@
     discarded: 'その時刻は、前の復元のあと、同期の止めを外した時より前です。そこへ戻すと、消したものが、端末から戻ることがあります。「見る」に出る、戻せる範囲から選びます。',
     gone: 'その復元の、戻す前へ戻る印は、残っていません。時刻で選びます。',
   };
-  const KINDS = { firstTimes: 'はじめての印', routeVersion: 'ルートの版', route: 'ルート', routeDraft: 'ルートの下書き', run: '実走の記録', referenceSegment: '参考の区間', enteredArtifact: '手で入れた聖遺物', ownedCharacter: '持っているキャラ', characterEquipment: 'キャラの装備', artifactScan: '聖遺物の読み取り', wishPool: '祈願の履歴' };
+  const KINDS = { firstTimes: 'はじめての印', publishChoices: '公開する項目の選び', routeVersion: 'ルートの版', route: 'ルート', routeDraft: 'ルートの下書き', run: '実走の記録', referenceSegment: '参考の区間', enteredArtifact: '手で入れた聖遺物', ownedCharacter: '持っているキャラ', characterEquipment: 'キャラの装備', artifactScan: '聖遺物の読み取り', wishPool: '祈願の履歴' };
   const OUTCOMES = { landed: '戻った', broken: '戻った先が、壊れていた' };
 
   /** 相手を聞く（Discord の番号なら、入室を許可された人の一覧から、アカウントの番号を引く）。前に入れた人が、はじめから入る。 */

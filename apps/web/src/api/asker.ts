@@ -37,10 +37,13 @@ export class Asker<T> {
     this.#asking ??= this.#send();
     return this.#asking;
   }
-  /** 聞くことが替わった。前に送った分の答えは、もう使わない。 */
-  drop() {
+  /** 聞くことが替わった。前に送った分の答えは、もう使わない。返すもの：待っていた答えを、捨てたか。 */
+  drop(): boolean {
+    const wasWaiting = this.#sent > 0 && !this.#told;
     this.#asking = null;
     this.#used = this.#sent + 1;
+    this.#told = true;
+    return wasWaiting;
   }
 
   #send(): Promise<void> {

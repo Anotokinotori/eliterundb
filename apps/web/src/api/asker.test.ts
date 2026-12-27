@@ -103,14 +103,16 @@ test('届かなかったことは、ほかの答えを待っていないとき�
 
 test('聞くことが替わったら、前に送った分は、答えも、待つ限りも、使わない', async () => {
   const { asker, sent, log, ask, answer } = setUp();
+  expect(asker.drop(), '待っている答えは、無い').toBe(false);
   ask('1');
-  asker.drop();
+  expect([asker.drop(), asker.drop()], '捨てたのは、1度だけ').toEqual([true, false]);
   ask('2');
   expect(sent).toHaveLength(2);
   await answer(0, ok('前の答え'));
   expect(log).toEqual(['1 済み']);
   await answer(1, ok('新しい答え'));
   expect(log).toEqual(['1 済み', '新しい答え', '2 済み']);
+  expect(asker.drop(), 'もう使った').toBe(false);
   ask('3');
   asker.drop();
   log.length = 0;

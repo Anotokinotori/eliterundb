@@ -200,24 +200,91 @@ describe('だれがログインしているか', () => {
     expect([said, status.shown().session, cut]).toEqual([[false], expect.objectContaining({ state: 'in' }), ['session/sign-out']]);
   });
 
-  test('名前を決めた：聞き直さずに映し、ほかのタブに伝え、前に聞き始めた答えで、戻さない', async () => {
+  test('名前を決めた：聞き直さずに映し、ほかのタブに伝える', async () => {
     const { status, answers, held, rung, count } = setUp({ session: WITH({ name: null }) });
     await status.askSession();
     expect(status.shown().session).toMatchObject({ name: null, named: false });
-    let go = () => {};
-    held.set('session', new Promise((done) => (go = done)));
-    const late = status.askSession();
     const name = { ja: '走者', romaji: 'Runner' };
-    status.named(name);
-    go();
-    await late;
+    const steps: unknown[] = [];
+    expect(status.naming()(name, (put) => (steps.push(status.shown().session), put()))).toBe(true);
+    expect(steps, '映す前に、することを済ませる').toEqual([expect.objectContaining({ name: null })]);
     expect(status.shown().session).toMatchObject({ state: 'in', name, named: true });
-    expect([rung.length, count('session')]).toEqual([1, 2]);
+    expect([rung.length, count('session')]).toEqual([1, 1]);
     // 変えたあとの名前を、まだ聞けていない：名前は出さないが、決めてあることは、忘れない。
     answers.session = null;
     held.clear();
     await status.changed();
     expect(status.shown().session).toMatchObject({ name: null, named: true });
+  });
+
+  test('名前の答えが、前に聞き始めたログインの答えより、先に着いた：前の名前に戻さず、聞き直す', async () => {
+    const [name, old] = [{ ja: '走者', romaji: 'Runner' }, { ja: 'まえ', romaji: 'Mae' }];
+    const { status, answers, held, count } = setUp({ session: WITH({ name: old }) });
+    await status.askSession();
+    let go = () => {};
+    held.set('session', new Promise((done) => (go = done)));
+    const late = status.askSession();
+    const told = status.naming();
+    held.clear();
+    answers.session = WITH({ name, admin: true });
+    expect(told(name)).toBe(true);
+    await vi.waitFor(() => expect(status.shown().session).toMatchObject({ name, admin: true }));
+    go();
+    await late;
+    expect(status.shown().session, '遅れて着いた前の答えは、使わない').toMatchObject({ name, admin: true });
+    expect(count('session')).toBe(3);
+  });
+
+  describe('名前の答えを待つあいだに、ほかのタブで替わった：映さずに、聞き直す', () => {
+    const [name, other] = [{ ja: '走者', romaji: 'Runner' }, { ja: 'べつ', romaji: 'Betsu' }];
+    test.each([
+      ['別の人', WITH({ id: 'b2', name: other }), { state: 'in', id: 'b2', name: other }],
+      ['別の人で、名前は、まだ', WITH({ id: 'b2', name: null }), { state: 'in', id: 'b2', name: null, named: false }],
+      ['同じ人が、もう1度変えた', WITH({ name: other }), { state: 'in', id: 'a1', name: other }],
+      ['ログアウト', NOBODY, { state: 'out' }],
+    ])('%s', async (_, session, want) => {
+      for (const isTold of [true, false]) {
+        const { status, answers, held, ring, rung } = setUp({ session: WITH({ name: { ja: 'まえ', romaji: 'Mae' } }) });
+        await status.askSession();
+        const told = status.naming();
+        answers.session = session;
+        // 替わったことを、先に聞けているか、聞いている途中か。
+        let go = () => {};
+        if (!isTold) held.set('session', new Promise((done) => (go = done)));
+        ring();
+        if (isTold) await vi.waitFor(() => expect(status.shown().session).toMatchObject(want));
+        const show = vi.fn();
+        expect(told(name, show)).toBe(false);
+        go();
+        await status.askSession();
+        expect(show).not.toHaveBeenCalled();
+        expect(status.shown().session).toMatchObject(want);
+        expect(rung, 'ほかのタブにも、伝える').toHaveLength(1);
+      }
+    });
+    test('ほかのタブの知らせが無くても、聞いた答えで分かる', async () => {
+      for (const session of [WITH({ id: 'b2', name: other }), NOBODY]) {
+        const { status, answers } = setUp({ session: WITH({ name: other }) });
+        await status.askSession();
+        const told = status.naming();
+        answers.session = session;
+        await status.askSession();
+        const now = status.shown().session;
+        expect(told(name)).toBe(false);
+        await status.askSession();
+        expect(status.shown().session).toEqual(now);
+      }
+    });
+    test('届かないあいだは、前の名前を出さない', async () => {
+      const { status, answers, ring } = setUp({ session: WITH({ name: other }) });
+      await status.askSession();
+      const told = status.naming();
+      answers.session = null;
+      ring();
+      told(name);
+      await status.askSession();
+      expect(status.shown().session).toMatchObject({ state: 'in', name: null, named: true });
+    });
   });
 
   test('ログアウトが届かなければ、ログインのまま', async () => {

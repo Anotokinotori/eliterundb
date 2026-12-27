@@ -300,6 +300,53 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
       const RECORD = [record(1), '記録 1 - 記録の詳細 - EliteRunDB', '記録 1 の詳細'];
       same('名前のある人は、開いていた住所の画面へ', await until(() => at(back), RECORD), RECORD);
       quiet(back, 'また許可された');
+      // 書きかけや鍵を消して、中を開けるときも、中身が出る（画面が、束より先に描かれても、空のままにならない）。
+      for (const [what, session, write] of [
+        ['名前を書きかけて', NEW, async (page) => { await button(page, 'はじめる').click(); await titled(page, '名前を決める'); await name(page); }],
+        ['トークンを打ちかけて', NOBODY, (page) => field(page, 'アクセストークン').fill('abc')],
+      ]) {
+        const page = await enter(browser, record(1), { session });
+        await until(async () => (await title(page)) !== undefined, true);
+        await write(page);
+        await ring(page, WHO({ id: 'a2' }));
+        same(`${what}いるあいだに、ほかのタブで、名前のある人に替わったら、開いていた住所の画面へ`, await until(() => at(page), RECORD), RECORD);
+        quiet(page, `${what}いるあいだに替わった`);
+      }
+      const lent = await enter(browser, record(1), { session: WHO(), before: (p) => p.addInitScript((key) => sessionStorage.setItem('erd:key', key), KEY) });
+      same('トークンを預けて Discord へ出かけ、名前のある人として戻ったときも、中身が出る', [await until(() => at(lent), RECORD), await traces(lent)], [RECORD, CLEAN]);
+      quiet(lent, 'トークンを預けて戻った');
+      // 束がなかなか届かないときも、枠は先に出し、中身の所に、待っている印を出す（枠ごと隠れたり、空のままになったりしない）。
+      const start = async (page) => { await button(page, 'はじめる').click(); await titled(page, '名前を決める'); await name(page); };
+      for (const [what, session, act] of [
+        ['名前を決めて', NEW, async (page) => { await start(page); page.api['records/name'] = json(200, { runner: { id: 'w1', name: { ja: 'かなで', romaji: 'Kanade' } } }); page.api.session = WHO(); await field(page, 'ローマ字').press('Enter'); }],
+        ['許可が出て', WHO({ admitted: false }), async (page) => { await titled(page, '確認中'); await wake(page, WHO()); }],
+        ['名前を書きかけて、ほかのタブで替わって', NEW, async (page) => { await start(page); await ring(page, WHO({ id: 'a2' })); }],
+      ]) {
+        const page = await enter(browser, '/bag', { session });
+        let arrive;
+        const held = new Promise((r) => { arrive = r; });
+        await page.route('**/assets/{home,late}-*.js', async (route) => { await held; await route.continue().catch(() => {}); });
+        await act(page);
+        const shows = async () => [await page.getByRole('banner').count(), await page.getByRole('main').getByRole('status').count(), await page.locator('main :is([data-rows], [data-late])').count()];
+        same(`${what}入ったら、束が届くまで、枠と、待っている印を出す`, await until(shows, [1, 1, 0]), [1, 1, 0]);
+        arrive();
+        same(`${what}入って、束が届いたら、中身になる`, await until(shows, [1, 0, 1]), [1, 0, 1]);
+        quiet(page, `${what}入った（束が遅い）`);
+      }
+      // 名前の答えを待つあいだに、ほかのタブで、名前がまだの、別の人に替わる。
+      const late = await enter(browser, '/bag', { session: NEW });
+      await button(late, 'はじめる').click();
+      await titled(late, '名前を決める');
+      await name(late, 'かなで', 'Kanade');
+      await slow(late, 'records/name', 1_500);
+      late.api['records/name'] = json(200, { runner: { id: 'w1', name: { ja: 'かなで', romaji: 'Kanade' } } });
+      const reply = late.waitForResponse('**/api/records/name');
+      await button(late, 'はじめる').click();
+      await ring(late, WHO({ id: 'a2', name: null }));
+      await reply;
+      await still(late);
+      same('前の人の名前では、中に入れない。その人の名前決めから', [await title(late), await path(late), await field(late, '日本語名').inputValue()], ['名前を決める', '/bag', '']);
+      quiet(late, '別の人に替わった');
     },
 
     async '入口：名前を決められないとき'(browser) {
@@ -367,6 +414,21 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
         quiet(page, what);
         await page.context().close();
       }
+      // 選んだ物だけが替わる画面で、覆っているあいだに、戻る。
+      const guide = await enter(browser, '/guide', { session: WHO() });
+      await link(guide, 'item-1').click();
+      await until(() => path(guide), '/guide/item-1');
+      const count = guide.locator('button', { hasText: /^数える/ }); // 覆いの下でも読む
+      for (let i = 0; i < 3; i++) await count.click();
+      await ring(guide, NOBODY);
+      await cover(guide).waitFor();
+      await guide.goBack();
+      same('覆っているあいだに、選ぶ前に戻っても、下の画面は外れない', [await until(() => path(guide), '/guide'), await cover(guide).count(), await count.textContent()], ['/guide', 1, '数える 3']);
+      await ring(guide, WHO());
+      await cover(guide).waitFor({ state: 'detached' });
+      same('入り直すと、使っていた画面のまま。焦点も、もとの所', [await count.textContent(), await until(() => count.evaluate((el) => el === document.activeElement), true)], ['数える 3', true]);
+      quiet(guide, '覆っているあいだに戻った');
+      await guide.context().close();
       // 書いている途中：消さずに、別のタブで入り直せる。
       const page = await enter(browser, '/account', { session: WHO() });
       const memo = page.getByLabel('メモ');

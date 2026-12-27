@@ -20,7 +20,7 @@ const root = document.getElementById('root');
 if (!root) throw new Error('画面を置く場所（#root）が、index.html にありません。');
 
 // AI 相談の入口は、行き先の画面があるときだけ出る：off で準備の画面を足し、on でつながっていることにする。
-const { ai, app, firsts, whole, news, admin, about, mode = 'open' } = globalThis.look ?? {};
+const { ai, app, firsts, whole, news, admin, about, own, mode = 'open' } = globalThis.look ?? {};
 aiLink.tell(ai === 'on');
 
 createRoot(root).render(
@@ -41,7 +41,7 @@ createRoot(root).render(
         huntHistory: async () => Hunt,
         wishPlan: async () => Bottom,
         tsurumiGoal: () => import('./swap.tsx').then((m) => m.Swap),
-        account: async () => Use,
+        account: own ? SCREENS.account : async () => Use, // own：本物のアカウントの画面
         ...(news && { huntCalendar: async () => Told }),
         ...(admin && { adminQueue: async () => Broken, adminOps: async () => Broken }),
         ...(whole && { tsurumiPlan: async () => Rests }),
@@ -52,7 +52,7 @@ createRoot(root).render(
       {
         mode, // ほかの確かめは、関所の無い形で動かす（入口の確かめだけが、替える）
         sheets: PARTS,
-        firsts: firsts ? { ...FIRSTS, ...TOLD } : {},
+        firsts: !firsts ? {} : own ? FIRSTS : { ...FIRSTS, ...TOLD },
         features: whole ? WHOLE : {},
         news: news ? { to: '/hunt/calendar', label: '申請の状況' } : null,
       },

@@ -1,0 +1,180 @@
+/* アカウントの画面（UI-DEC-0111・0112）。手続きの画面なので、ごく普通の形：真ん中の1列に、主役（名前と、載っている1行）と、線で分けた節だけ。 */
+@layer components {
+  .page {
+    width: min(var(--container-read), 100%);
+    margin-inline: auto;
+    padding-block: 20px 72px;
+  }
+  .hero {
+    padding-bottom: 44px;
+  }
+  .me {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 16px;
+  }
+  .me > button {
+    align-self: center;
+  }
+  /* ランキングと同じ書体と、大文字で見せる。 */
+  .romaji {
+    min-width: 0;
+    font-size: var(--text-fig-2xl);
+    letter-spacing: var(--tracking-wide);
+    line-height: var(--text-fig-2xl--line-height);
+    overflow-wrap: anywhere;
+    text-transform: uppercase;
+  }
+  .long {
+    font-size: var(--text-fig-xl);
+  }
+  .ja {
+    color: var(--color-mute);
+    font-size: var(--text-lead);
+    font-weight: var(--font-weight-bold);
+  }
+
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 16px;
+  }
+  .pair {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-inline-start: auto;
+  }
+  .note {
+    flex: 1 1 14rem;
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+    line-height: var(--leading-ui);
+    word-break: auto-phrase;
+  }
+  .save {
+    min-width: 132px;
+  }
+  .trouble {
+    margin-top: 14px;
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-ui);
+    word-break: auto-phrase;
+  }
+  .rest {
+    margin-top: 14px;
+    padding: 14px;
+  }
+
+  .listed {
+    margin-top: 32px;
+  }
+  .where {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 12px;
+    font-size: var(--text-sub);
+    line-height: var(--leading-ui);
+  }
+  .where > h2 {
+    font-weight: var(--font-weight-bold);
+    word-break: auto-phrase;
+  }
+  .where > p {
+    color: var(--color-mute);
+    font-family: var(--font-data);
+  }
+  /* 名前の見本の、上の余白は、見出しの下では要らない。 */
+  .where + div {
+    margin-top: 10px;
+  }
+  .bone {
+    display: block;
+    height: 180px;
+    border-radius: var(--radius-part);
+  }
+  .again {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    margin-top: 12px;
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+  }
+
+  .part {
+    display: grid;
+    gap: 2px 24px;
+    padding-block: 16px;
+    border-top: 1px solid var(--color-rule);
+  }
+  .title {
+    padding-top: 10px;
+    font-size: var(--text-body);
+    font-weight: var(--font-weight-black);
+    line-height: var(--leading-ui);
+  }
+  .items {
+    min-width: 0;
+  }
+  .line {
+    padding-block: 10px;
+    line-height: var(--leading-ui);
+  }
+  .line > span {
+    margin-inline-start: 12px;
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+  }
+  /* 狭い画面では、2つずつ（字が大きくて入らなければ、1つずつ）。1つだけが、次の行に残らないように。 */
+  .checks {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(max(8.5rem, 40%), 100%), 1fr));
+    gap: 0 16px;
+    max-width: 26rem;
+  }
+  .foot {
+    padding-top: 24px;
+    border-top: 1px solid var(--color-rule);
+  }
+  .foot > button {
+    min-width: 140px;
+  }
+  .empty {
+    display: grid;
+    place-items: center;
+    align-content: center;
+    min-height: 240px;
+  }
+
+  @media (width >= 45rem) {
+    .page {
+      padding-top: 32px;
+    }
+    .romaji {
+      font-size: var(--text-fig-3xl);
+    }
+    .long {
+      font-size: var(--text-fig-2xl);
+    }
+    .checks {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 28px;
+      max-width: none;
+    }
+    .bone {
+      height: 144px;
+    }
+    .part {
+      grid-template-columns: 204px minmax(0, 1fr); /* 規格外：いちばん長い節の名前が、1行に入る幅 */
+    }
+  }
+}

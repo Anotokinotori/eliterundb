@@ -6,6 +6,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { build, preview } from 'vite';
 import { fonts } from './fonts.ts';
+import { accountChecks } from './look-account.mjs';
 import { enterChecks } from './look-enter.mjs';
 import { firstChecks } from './look-firsts.mjs';
 import { moveChecks } from './look-moves.mjs';
@@ -112,9 +113,8 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
    */
   const depart = async (page, button) => {
     await page.context().route('https://discord.com/**', (route) => route.fulfill({ status: 204 }));
-    const away = page.waitForRequest('https://discord.com/**');
-    await button.click();
-    const request = await away;
+    // 押せないまま待ったときは、出かける要求より先に、押すほうが時間切れになる：何を待っていたかが、誤りの文に残る。
+    const [request] = await Promise.all([page.waitForRequest('https://discord.com/**'), button.click({ timeout: 20_000 })]);
     await page.waitForTimeout(300); // 答えが届いたことの知らせ方は、ブラウザごとに違う
     return request;
   };
@@ -879,5 +879,6 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
   Object.assign(checks, firstChecks({ FRAME, open, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
   Object.assign(checks, stopChecks({ FRAME, open, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
   Object.assign(checks, enterChecks({ FRAME, open, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine }));
+  Object.assign(checks, accountChecks({ FRAME, open, same, until, still, link, menu, sheet, quiet, overflow, shownOf, json, NOBODY, engine }));
   return { open, checks, shoot };
 }
