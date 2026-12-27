@@ -112,9 +112,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, firefox, webkit]
-        round: [1, 2, 3, 4, 5]
-        only: ['']
+        browser: [webkit]
+        round: [1, 2, 3, 4, 5, 6]
+        only: ['試し：開く']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

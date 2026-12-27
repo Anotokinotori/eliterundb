@@ -298,6 +298,55 @@ const dropTwo = async (page, group) => {
 
 const frame = frameChecks({ same, until, still, overflow, shownOf, focusedName, engine: () => engine, PATIENCE });
 const CHECKS = {
+  // 試し（main に入れない）：見本の画面が、読み終わらないことがあるか。止まったら、中の様子を書き出す。
+  ...Object.fromEntries((only.includes('試し') ? Array.from({ length: 16 }, (_, i) => i + 1) : []).map((lane) => [`試し：開く ${lane}`, async (browser) => {
+    let bad = 0;
+    let n = 0;
+    const slow = [];
+    const end = Date.now() + Number(process.env.TRY_FOR ?? 150) * 1000;
+    while (Date.now() < end && bad < 3) {
+      n++;
+      const heard = [];
+      const from = Date.now();
+      const pending = new Set();
+      const note = (text) => heard.push(`${Date.now() - from} ${text}`);
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ja-JP' });
+      const page = await context.newPage();
+      page.on('request', (r) => { pending.add(r); note(`→ ${r.resourceType()} ${r.url().slice(-50)}`); });
+      page.on('requestfinished', (r) => { pending.delete(r); note(`済 ${r.url().slice(-50)}`); });
+      page.on('requestfailed', (r) => { pending.delete(r); note(`× ${r.url().slice(-50)} ${r.failure()?.errorText}`); });
+      page.on('console', (m) => note(`言 ${m.type()} ${m.text().slice(0, 160)}`));
+      page.on('pageerror', (e) => note(`誤 ${e.message.slice(0, 160)}`));
+      page.on('framenavigated', (f) => note(`移 ${f.url().slice(-50)}`));
+      page.on('load', () => note('load'));
+      page.on('domcontentloaded', () => note('dom'));
+      const ok = await page.goto(HOME, { timeout: 15_000 }).then(() => true, () => false);
+      if (ok) slow.push(Date.now() - from);
+      else {
+        bad++;
+        const inside = await Promise.race([
+          page.evaluate(async () => ({
+            state: document.readyState, title: document.title, shown: document.visibilityState, root: document.querySelector('#root')?.childElementCount ?? null, html: document.documentElement.outerHTML.length,
+            fonts: [document.fonts.status, [...document.fonts].filter((f) => f.status === 'loading').map((f) => `${f.family} ${f.weight} ${f.unicodeRange.slice(0, 20)}`).slice(0, 10), [...document.fonts].filter((f) => f.status === 'loaded').length], ready: document.documentElement.dataset.fonts ?? null,
+            images: [...document.images].filter((i) => !i.complete).map((i) => [i.src.slice(-50), i.loading, i.isConnected]),
+            sheets: [...document.styleSheets].map((c) => c.href?.slice(-30) ?? '中'), links: [...document.querySelectorAll('link')].map((l) => [l.rel, l.href.slice(-30), l.sheet !== null]), scripts: [...document.scripts].map((c) => [c.type, c.src.slice(-30)]), frames: document.querySelectorAll('iframe, object, embed, video, audio').length,
+            files: performance.getEntriesByType('resource').map((r) => [r.name.slice(-40), Math.round(r.startTime), Math.round(r.duration), r.responseStatus]).slice(-30),
+            raf: await Promise.race([new Promise((f) => requestAnimationFrame(() => f('来る'))), new Promise((f) => setTimeout(f, 1000, '来ない'))]),
+          })),
+          new Promise((f) => setTimeout(f, 8000, '中を読めない')),
+        ]).catch((e) => e.message.slice(0, 200));
+        console.log(`試し：止まった（${lane} の ${n} 回め）：${JSON.stringify(inside)}`);
+        console.log(`試し：まだ届かない物：${JSON.stringify([...pending].map((r) => r.url().slice(-60)))}`);
+        console.log(`試し：音：${JSON.stringify([...heard.slice(0, 25), '……', ...heard.slice(-25)])}`);
+        const later = await page.waitForLoadState('load', { timeout: 40_000 }).then(() => `来た（${Date.now() - from}）`, () => 'まだ来ない');
+        console.log(`試し：さらに待つと、load は：${later}。終わりの音：${JSON.stringify(heard.slice(-6))}`);
+      }
+      await context.close();
+    }
+    slow.sort((a, b) => a - b);
+    console.log(`試し：${lane}：${n} 回のうち、止まった ${bad}。読み終わるまで：まんなか ${slow[slow.length >> 1]}・長いほう ${slow.slice(-3)}`);
+    same('試し：止まらない', bad, 0);
+  }])),
   async 'はみ出さない'(browser) {
     const page = await open(browser);
     // 切替は、幅が替わったあとに名前を測り直し、次のコマで並べ直す。前の並びのまま「はみ出さない」と見ないように、少し待ってから見る。
