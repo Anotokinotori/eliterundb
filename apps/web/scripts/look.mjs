@@ -26,6 +26,7 @@ import { fonts } from './fonts.ts';
 import { frameChecks, serveFrame } from './look-frame.mjs';
 import { gameChecks } from './look-game.mjs';
 import { askedAgain, firstGoto } from './look-goto.ts';
+import { crowd, slowDown } from './look-slow.mjs';
 import { mapChecks } from './look-map.mjs';
 import { PORTS } from './look-port.mjs';
 
@@ -2432,47 +2433,6 @@ async function beside(browser, ours, theirs) {
   }
 }
 
-/** 試し：遅い機械のまね。描き直し（draw）か、次のこま（frame）を、いつも 0.15 秒おくらせる。 */
-function slowly(kind) {
-  const wait = window.setTimeout.bind(window);
-  if (kind !== 'frame') {
-    const Channel = window.MessageChannel;
-    window.MessageChannel = class extends Channel {
-      constructor() {
-        super();
-        for (const port of [this.port1, this.port2]) {
-          const send = port.postMessage.bind(port);
-          port.postMessage = (...all) => void wait(() => send(...all), 150);
-        }
-      }
-    };
-    const Sizes = window.ResizeObserver;
-    window.ResizeObserver = class extends Sizes {
-      constructor(tell) {
-        super((...all) => void wait(() => tell(...all), 150));
-      }
-    };
-  }
-  if (kind !== 'draw') {
-    const next = window.requestAnimationFrame.bind(window);
-    const stop = window.cancelAnimationFrame.bind(window);
-    const clear = window.clearTimeout.bind(window);
-    const asked = new Map();
-    let last = 0;
-    window.requestAnimationFrame = (tell) => {
-      const id = ++last;
-      asked.set(id, { timer: wait(() => asked.set(id, { frame: next((t) => { asked.delete(id); tell(t); }) }), 150) });
-      return id;
-    };
-    window.cancelAnimationFrame = (id) => {
-      const it = asked.get(id);
-      asked.delete(id);
-      if (it?.timer !== undefined) clear(it.timer);
-      if (it?.frame !== undefined) stop(it.frame);
-    };
-  }
-}
-
 /** 仕事：確かめの1つずつと、撮ること（時間がかかるので、先に）。`--only` では、「撮る」のほかは、撮らない。 */
 const JOBS = { ...(only && only !== '撮る' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only))) };
 
@@ -2481,14 +2441,7 @@ if (served) {
   process.on('disconnect', () => process.exit(1)); // 親が止められたら、残らない。
   engine = args[0];
   const browser = await playwright[engine].launch();
-  if (/^(draw|frame|both)$/.test(process.env.LOOK_SLOW ?? '')) {
-    const make = browser.newContext.bind(browser);
-    browser.newContext = async (...all) => {
-      const context = await make(...all);
-      await context.addInitScript(slowly, process.env.LOOK_SLOW);
-      return context;
-    };
-  }
+  if (process.env.LOOK_SLOW) slowDown(browser, process.env.LOOK_SLOW);
   let isOver = false;
   browser.on('disconnected', () => {
     if (!isOver) process.exit(1); // ブラウザだけが落ちた。残りは、次のプロセスがする。
@@ -2602,7 +2555,9 @@ try {
   } else {
     if (Object.keys(JOBS).length === 0) throw new Error(`「${only}」が題に入った確かめが、ありません。`);
     const engines = args.length ? args : ['chromium', 'firefox', 'webkit'];
+    const rest = crowd(process.env.LOOK_SLOW === 'cpu' ? 2 * availableParallelism() : 0);
     await share(engines);
+    await rest();
     writeFileSync(join(OUT, 'times.txt'), times.toSorted(([a], [b]) => b - a).map((one) => `${one.join(' 秒　')}\n`).join(''));
   }
 } finally {
