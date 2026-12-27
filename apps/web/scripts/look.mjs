@@ -155,10 +155,17 @@ async function open(browser, { width = 1440, height = 900, url = HOME, ...option
   page.on('request', (r) => {
     if (!r.url().startsWith('http://localhost:') && !r.url().startsWith('blob:')) page.troubles.push(`外への通信：${r.url()}`);
   });
-  await firstGoto(page, url);
-  if (url.startsWith(HOME)) {
+  /** 書体と、あとから足す一覧が届くまでは、下の物が動く。動いている間に押すと、押した物が外れることがある。開くときは、いつも待つ。 */
+  const settled = async () => {
+    if (!page.url().startsWith(HOME)) return;
     await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
     await page.waitForFunction(listed);
+  };
+  await firstGoto(page, url);
+  await settled();
+  for (const name of ['goto', 'reload']) {
+    const go = page[name].bind(page);
+    page[name] = async (...all) => { const reply = await go(...all); await settled(); return reply; };
   }
   return page;
 }
@@ -1575,7 +1582,6 @@ const CHECKS = {
       return route.fulfill({ response, headers });
     });
     await page.goto(url);
-    await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
     same('画面の外では、映像を頼まない', asked, 0);
     /** ほかの部品を、しまう：上にある一覧は、中身をあとから足すので、説明が画面の外へ出て、止まる。 */
     const alone = () => page.evaluate(() => { for (const el of document.querySelectorAll('[data-part]')) if (el.dataset.part !== '使い方の説明') el.style.setProperty('display', 'none'); });

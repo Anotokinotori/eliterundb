@@ -1,7 +1,7 @@
 // 止めているとき・枠のいちばん上の帯（DK-0168）・本人への知らせの印（DK-0169）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本：画面1つが、まるごと止まる表は sample/frame/told.ts（look.whole）、一部だけが休む画面と、知らせを見せる画面は sample/frame/screens.tsx。
 
-export function stopChecks({ FRAME, open, hold, serve, askAgain, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }) {
+export function stopChecks({ FRAME, open, hold, serve, askAgain, answered, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }) {
   const HALTED = ['メンテナンス中です - EliteRunDB', 'メンテナンス中です'];
   const WHO = (more = {}) => json(200, { id: 'a1', admitted: true, suspended: false, withdrawing: null, name: { ja: '走者', romaji: 'Runner' }, admin: false, ...more });
   const FULL = json(429, {}, { 'retry-after': '20000' });
@@ -330,7 +330,7 @@ export function stopChecks({ FRAME, open, hold, serve, askAgain, same, until, st
       const loads = asks() + 1;
       await turn(page, off);
       await until(asks, loads);
-      await page.waitForTimeout(300);
+      await answered(page); // 画面が、止まったことを知ってから、離れる
       same('使っている途中で止まったら、画面は、そのまま', [await page.getByRole('dialog').count(), await field.inputValue()], [0, 'あ']);
       await field.fill('');
       await menu(page).click();

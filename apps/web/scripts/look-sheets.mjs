@@ -1,7 +1,7 @@
 // 重ねて開く入れ物・書きかけの守り・戻る操作（DK-0150〜DK-0152）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本の中身は sample/frame/sheets.tsx。
 
-export function sheetChecks({ FRAME, open, hold, serve, askAgain, reloaded, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }) {
+export function sheetChecks({ FRAME, open, hold, serve, askAgain, answered, reloaded, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }) {
   const RUN = '7b1c2d3e4f50';
   const person = (n) => `person.hito-${10000001 + n}`;
   const on = (path, ...sheets) => (sheets.length ? `${path}?sheet=${sheets.join(',')}` : path);
@@ -505,10 +505,8 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, reloaded, same
       // 開いたまま、ほかのタブでログアウトした・サーバーに断られた。
       const signed = await open(browser, on('/ai', person(1), `hunted.${RUN}`), { api: { session: { status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'a1', admitted: true, suspended: false, withdrawing: null }) } } });
       await opened(signed, '狩りの詳細');
-      const heard = signed.waitForResponse((reply) => reply.url().endsWith('/api/session') && reply.status() === 401);
       await askAgain(signed, { session: { status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'signed-out' }) } });
-      await heard;
-      await signed.waitForTimeout(300);
+      await answered(signed);
       await is(signed, 'ログインが切れても、開いたまま（この端末の物は、読める）', shown([person(1), `hunted.${RUN}`], ['人 1 の詳細', '狩りの詳細']));
       await signed.keyboard.press('Escape');
       await is(signed, 'そのあとも、閉じられる', shown([person(1)], ['人 1 の詳細']));
