@@ -131,7 +131,30 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
   const depart = async (page, button) => {
     await page.context().route('https://discord.com/**', (route) => route.fulfill({ status: 204 }));
     // 押せないまま待ったときは、出かける要求より先に、押すほうが時間切れになる：何を待っていたかが、誤りの文に残る。
-    const [request] = await Promise.all([page.waitForRequest('https://discord.com/**'), button.click({ timeout: 20_000 })]);
+    const began = Date.now();
+    await page.evaluate(() => {
+      const start = performance.now();
+      const say = (what) => (globalThis.probe ??= []).push(`${Math.round(performance.now() - start)} ${what}`);
+      if (!globalThis.probed) {
+        globalThis.probed = true;
+        document.addEventListener('click', (event) => say(`click ${event.target.closest?.('button')?.textContent} trusted=${event.isTrusted}`), true);
+        const real = globalThis.fetch;
+        globalThis.fetch = async (...args) => { const url = String(args[0]?.url ?? args[0]); say(`fetch ${url}`); try { const got = await real(...args); say(`answer ${url} ${got.status}`); return got; } catch (error) { say(`fail ${url} ${error}`); throw error; } };
+        addEventListener('beforeunload', () => say('beforeunload'));
+        addEventListener('pagehide', () => say('pagehide'));
+        addEventListener('pageshow', () => say('pageshow'));
+        new MutationObserver((all) => { for (const one of all) for (const [kind, list] of [['+', one.addedNodes], ['-', one.removedNodes]]) for (const node of list) if (node.nodeType === 1) say(`${kind}${node.tagName} ${node.textContent.slice(0, 40)}`); }).observe(document, { childList: true, subtree: true });
+        new MutationObserver((all) => { for (const one of all) say(`attr ${one.target.tagName} ${one.attributeName}=${one.target.getAttribute(one.attributeName)}`); }).observe(document, { attributes: true, attributeFilter: ['aria-disabled', 'data-stage'], subtree: true });
+      }
+    });
+    const [request] = await Promise.all([
+      page.waitForRequest('https://discord.com/**', { timeout: 12_000 }).catch(async (error) => {
+        const now = await page.evaluate(() => ({ at: location.href, stage: document.querySelector('[data-stage]')?.dataset.stage, buttons: [...document.querySelectorAll('button')].map((b) => [b.textContent, b.getAttribute('aria-disabled')]), notices: [...document.querySelectorAll('[data-notice]')].map((n) => n.textContent), log: globalThis.probe })).catch(String);
+        console.log(`PROBE ${Date.now() - began} ${JSON.stringify(now)} asked=${page.api.asked.join()}`);
+        throw error;
+      }),
+      button.click({ timeout: 20_000 }),
+    ]);
     await page.waitForTimeout(300); // 答えが届いたことの知らせ方は、ブラウザごとに違う
     return request;
   };
