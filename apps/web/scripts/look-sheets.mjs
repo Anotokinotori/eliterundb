@@ -1,7 +1,7 @@
 // 重ねて開く入れ物・書きかけの守り・戻る操作（DK-0150〜DK-0152）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本の中身は sample/frame/sheets.tsx。
 
-export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }) {
+export function sheetChecks({ FRAME, open, hold, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }) {
   const RUN = '7b1c2d3e4f50';
   const person = (n) => `person.hito-${10000001 + n}`;
   const on = (path, ...sheets) => (sheets.length ? `${path}?sheet=${sheets.join(',')}` : path);
@@ -304,9 +304,8 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
       same('そのときも、押したリンクに、焦点が戻る', await until(() => focusedName(page), '履歴へ'), '履歴へ');
       quiet(page, '重ねた上から');
       // 下の入れ物の中身が、まだ届かないうちに、上から移る。あとから届いた中身に、同じ所へのリンクがあっても、見失わない。
-      let come;
-      const coming = new Promise((r) => { come = r; });
-      const early = await open(browser, on('/ai', 'late', `hunted.${RUN}`), { waitUntil: 'commit', before: (p) => p.route('**/assets/late-sheet-*.js', async (route) => { await coming; await route.continue().catch(() => {}); }) });
+      let come = () => {};
+      const early = await open(browser, on('/ai', 'late', `hunted.${RUN}`), { waitUntil: 'commit', before: async (p) => { come = await hold(p, '**/assets/late-sheet-*.js'); } });
       await opened(early, '狩りの詳細');
       await link(early, '履歴へ').click();
       await is(early, '下の中身が届く前に、上から移る', hunts);
@@ -350,9 +349,7 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
       await is(page, '進むと、一覧', shut());
 
       // 別の画面の束を待つあいだに、開いて、閉じる。
-      let let_go;
-      const held = new Promise((r) => { let_go = r; });
-      await page.route('**/assets/late-*.js', async (route) => { await held; await route.continue().catch(() => {}); });
+      const let_go = await hold(page, '**/assets/late-*.js');
       await page.evaluate(() => { document.querySelector('header a[aria-label="バッグ"]').click(); [...document.querySelectorAll('[data-people] a')][2].click(); });
       await is(page, '画面の束を待つあいだに開く', shown([person(2)], ['人 2 の詳細']));
       await opened(page, '人 2 の詳細');
@@ -378,9 +375,7 @@ export function sheetChecks({ FRAME, open, same, until, still, link, menu, sheet
       await page.goForward();
 
       // 入れ物の束を待つ。
-      let open_up;
-      const late = new Promise((r) => { open_up = r; });
-      await page.route('**/assets/late-sheet-*.js', async (route) => { await late; await route.continue().catch(() => {}); });
+      const open_up = await hold(page, '**/assets/late-sheet-*.js');
       await link(page, '遅い物').click();
       await is(page, '束を待つあいだも、入れ物と見出しは出る', shown(['late'], ['遅い物']));
       await box(page, '遅い物').getByText('読み込み中').waitFor();

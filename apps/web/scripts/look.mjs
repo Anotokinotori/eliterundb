@@ -1084,15 +1084,17 @@ const CHECKS = {
     await page.locator('[data-notice] p', { hasText: 'もう' }).waitFor();
     same('焦点のある知らせが、入れ替わって消えても、元の所に戻る', await focused(page), '済んだこと');
 
-    // 低い画面（400% に拡大したとき）で、入り切らない。ここからの知らせは、時間では消えない。入り切るかは、次の描画の前に測るので、時計を進める。
-    await page.clock.resume();
+    // 低い画面（400% に拡大したとき）で、入り切らない。ここからの知らせは、時間では消えない。
     await page.setViewportSize({ width: 320, height: 225 });
     await page.goto(HOME);
     const tell = (key) => page.evaluate((k) => window.notify({ tone: 'fail', key: k, text: '記録を送れませんでした。入力したものは、この端末に残っています', action: { label: 'もう一度送る', onClick() {} } }), key);
     for (const key of ['a', 'b']) await tell(key);
     await until(() => at.count(), 2);
     await still(page);
+    // 入り切るかは、次のこまで測る。時計を止めてあるので、この F6 は、測る前に押したことになる：測ったときに、見える所まで、流し直す。
     await page.keyboard.press('F6');
+    await page.clock.resume();
+    await page.locator('body > section[aria-live=polite][data-full]').waitFor();
     /** 焦点のある物が、輪まで、知らせの並びの枠の中に見えているか。 */
     const ringSeen = () => page.evaluate(() => {
       const el = document.activeElement;
@@ -1126,6 +1128,7 @@ const CHECKS = {
     const ends = () => at.evaluateAll((all) => all.map((el) => { const r = el.getBoundingClientRect(); return [r.top, r.bottom]; }));
     /** 1つめの札の、左・上・右。欠けても、欠けなくても、同じ所に出る。 */
     const place = () => at.first().evaluate((el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right].map(Math.round); });
+    await page.evaluate(() => document.activeElement.blur()); // 焦点が中にあると、欠けたときに、そのボタンまで流れる
     await high(600);
     await settled();
     const foot = Math.ceil((await ends())[0][1]);

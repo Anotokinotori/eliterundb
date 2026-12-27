@@ -119,6 +119,16 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
     await page.waitForTimeout(300); // 答えが届いたことの知らせ方は、ブラウザごとに違う
     return request;
   };
+  /**
+   * 答えや束を、止めておく。返すもの：放す関数。届く前の画面を見る所は、いつも、これで止めて、見終わってから放す
+   * （決めた時間だけおくらせると、遅い機械では、見る前に届いて、待っている印が、もう無い）。
+   */
+  const hold = async (page, what) => {
+    let let_go = () => {};
+    const held = new Promise((r) => { let_go = r; });
+    await page.route(what, async (route) => { await held; await route.fallback().catch(() => {}); });
+    return let_go;
+  };
   const quiet = (page, what) => same(`${what}：止められた物も、エラーも無い`, page.troubles, []);
   /**
    * 画面が描けるまで待つ。題は、束より先に付き、`/` の題は、配る HTML の題と同じなので、題だけでは分からない。描く前の中身の所は、空か「読み込み中」
@@ -255,9 +265,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await quick.context().close();
 
       // 分けた束が遅いあいだに、別へ移る。
-      let let_go;
-      const held = new Promise((r) => { let_go = r; });
-      await page.route('**/assets/late-*.js', async (route) => { await held; await route.continue().catch(() => {}); });
+      const let_go = await hold(page, '**/assets/late-*.js');
       await link(page, 'バッグ').click();
       await until(() => page.evaluate(() => location.pathname), '/bag');
       same('束を待つあいだ、はじめは、題も中身も、前の画面のまま', (await at(page)).slice(1), HOME.slice(1));
@@ -299,9 +307,8 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       quiet(page, '遅い中身');
 
       // 見た目（CSS）が、束より遅れて届く。WebKit は、CSS を待たずに、束を走らせる（ほかの2つは、待つ）。
-      let send;
-      const late = new Promise((f) => { send = f; });
-      const bare = await open(browser, '/', { waitUntil: 'commit', before: (p) => p.route('**/assets/*.css', async (route) => { await late; await route.continue(); }) });
+      let send = () => {};
+      const bare = await open(browser, '/', { waitUntil: 'commit', before: async (p) => { send = await hold(p, '**/assets/*.css'); } });
       await bare.waitForTimeout(1000);
       same('見た目が届くまで、何も描かない', await bare.evaluate(() => document.getElementById('root')?.childElementCount), 0);
       send();
@@ -716,7 +723,8 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       same('規約は、いつでも読める', await until(() => at(page), terms), terms);
       await page.goto(`${FRAME}/admin/queue`);
       await page.waitForTimeout(500);
-      same('管理者の画面は、開ける', (await at(page))[1], '管理者の確認待ち - EliteRunDB');
+      const queue = '管理者の確認待ち - EliteRunDB';
+      same('管理者の画面は、開ける', await until(async () => (await at(page))[1], queue), queue);
       page.api.health = healthy({ all: true });
       await page.reload();
       same('全部を止めると、管理者の画面も、差し替わる', await until(async () => (await at(page)).slice(1), halted), halted);
@@ -844,9 +852,8 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
 
     async '枠：端末の側の束が届かない・枠が描けない'(browser) {
       // 開いたとき：枠は、端末の側を待たない。
-      let let_go;
-      const held = new Promise((r) => { let_go = r; });
-      const page = await open(browser, '/', { waitUntil: 'commit', before: (p) => p.route('**/assets/device-side-*.js', async (route) => { await held; await route.continue().catch(() => {}); }) });
+      let let_go = () => {};
+      const page = await open(browser, '/', { waitUntil: 'commit', before: async (p) => { let_go = await hold(p, '**/assets/device-side-*.js'); } });
       await page.getByRole('main').getByText('読み込み中').waitFor();
       same('端末の側を待つあいだも、枠は出ている', [await headShown(page), await page.title()], [56, 'EliteRunDB']);
       let_go();
@@ -963,11 +970,11 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       }
     }
   }
-  Object.assign(checks, sheetChecks({ FRAME, open, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
+  Object.assign(checks, sheetChecks({ FRAME, open, hold, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
   Object.assign(checks, moveChecks({ FRAME, open, same, until, still, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }));
   Object.assign(checks, firstChecks({ FRAME, open, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
-  Object.assign(checks, stopChecks({ FRAME, open, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
-  Object.assign(checks, enterChecks({ FRAME, open, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine }));
-  Object.assign(checks, accountChecks({ FRAME, open, same, until, still, link, menu, sheet, quiet, overflow, shownOf, json, NOBODY, engine }));
+  Object.assign(checks, stopChecks({ FRAME, open, hold, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
+  Object.assign(checks, enterChecks({ FRAME, open, hold, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine }));
+  Object.assign(checks, accountChecks({ FRAME, open, hold, same, until, still, link, menu, sheet, quiet, overflow, shownOf, json, NOBODY, engine }));
   return { open, checks, shoot };
 }
