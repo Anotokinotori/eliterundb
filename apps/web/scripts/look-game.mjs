@@ -243,13 +243,16 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
         const asked = [];
         page.on('request', (r) => { if (/\.(?:svg|webp)/.test(r.url())) asked.push(r.url()); });
         await page.goto(GAME + state);
-        await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
         await showAll(page);
         const main = page.locator('main');
         // 薄くした人の、絵の代わりの字も、読める。絵が無いときは、代わりの字（880 ほど）が出そろってから見る。
         const least = state ? 1700 : 800;
         let read;
-        await until(async () => (read = await faintTexts(main)).seen > least, true);
+        await until(async () => {
+          read = await faintTexts(main);
+          if (read.seen <= least) await showAll(page); // 見える所へ来たときに取る絵が、流したときに、まだ無かった
+          return read.seen > least;
+        }, true);
         same(`${called}：画面の字は、どれも、後ろの面に対して 4.5:1 以上（${read.seen}）`, [read.faint, read.seen > least], [[], true]);
         if (!state) {
           whole = await places(page);
@@ -327,7 +330,6 @@ export function gameChecks({ same, until, open, part, still, overflow, tooNarrow
       const asked = new Set();
       page.on('request', (r) => { const m = /\/weapon[^/]*\.svg\?(.+)/.exec(r.url()); if (m) asked.add(m[1]); });
       await page.goto(GAME);
-      await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
       // 長い一覧の残りは、あとから足される。WebKit は、送った位置を保たないので、足し終わる前に開くと、欄も浮く板も、画面の外へ押される。
       await until(() => page.getByTestId('pick-people').locator('[role=option]').count(), 128);
       await until(() => page.getByTestId('pick-weapons').locator('[role=option]').count(), 255);
