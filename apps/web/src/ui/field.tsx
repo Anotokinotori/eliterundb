@@ -55,7 +55,7 @@ export type TextFieldProps = FrameProps &
   Omit<ComponentPropsWithRef<'input'>, Handled> & {
     value: string;
     onChange: (value: string) => void;
-    /** 1行の欄で Enter を押したとき。日本語の変換を決める Enter では、呼ばない。 */
+    /** 1行の欄で Enter を押したとき。日本語の変換を決める Enter と、押したままの Enter の2度めからは、呼ばない。 */
     onEnter?: () => void;
     /** 数行の欄にするときの、はじめの行の数。 */
     rows?: number;
@@ -68,7 +68,7 @@ export function TextField({ label, hideLabel, hint, error, size, className, valu
     onKeyDown?.(event);
     if (onEnter && event.key === 'Enter' && !isComposing(event) && !event.defaultPrevented) {
       event.preventDefault();
-      onEnter();
+      if (!event.repeat) onEnter();
     }
   };
   return (
@@ -132,7 +132,7 @@ export function SearchField({ label, value, onChange, onEnter, onKeyDown, ref, c
           onKeyDown?.(e);
           if (onEnter && e.key === 'Enter' && !isComposing(e) && !e.defaultPrevented) {
             e.preventDefault();
-            onEnter();
+            if (!e.repeat) onEnter();
           }
         }}
       />

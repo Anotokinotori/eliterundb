@@ -75,7 +75,7 @@ function List({ account, freed, fail }: Omit<DevicesProps, 'open' | 'setOpen'>) 
         <>
           <ul>
             {read.map((row) => (
-              <Row key={row.device} row={row} remove={() => once(() => remove(row))} />
+              <Row key={row.device} row={row} once={once} remove={() => remove(row)} />
             ))}
           </ul>
           <p className={styles.more}>外した端末は、同期が止まります。その端末のデータは、消えません。</p>
@@ -85,12 +85,21 @@ function List({ account, freed, fail }: Omit<DevicesProps, 'open' | 'setOpen'>) 
   );
 }
 
-function Row({ row, remove }: { row: ListedDevice; remove: () => Promise<void> }) {
+function Row({ row, once, remove }: { row: ListedDevice; once: ReturnType<typeof useOneByOne>; remove: () => Promise<boolean> }) {
   const self = useRef<HTMLLIElement>(null);
   useHandOff(self, '[data-devices]');
   const [leaving, setLeaving] = useState(false);
   const name = traitWords(row.traits);
   const linked = `${whenWord(row.linkedAt)} につないだ`;
+  /** 受けたときだけ、送っていると言う。 */
+  const press = async () => {
+    setLeaving(true);
+    try {
+      return await remove();
+    } finally {
+      setLeaving(false);
+    }
+  };
   return (
     <li ref={self} className={styles.row}>
       <p className={styles.text}>
@@ -101,10 +110,7 @@ function Row({ row, remove }: { row: ListedDevice; remove: () => Promise<void> }
         size="s"
         aria-label={`${name}（${linked}）を外す`}
         pending={leaving}
-        onClick={() => {
-          setLeaving(true);
-          void remove().finally(() => setLeaving(false));
-        }}
+        onClick={() => void once(press)}
       >
         外す
       </Button>

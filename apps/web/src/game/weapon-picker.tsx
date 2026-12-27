@@ -6,6 +6,7 @@ import { OpenBelowIcon } from '../ui/icons.tsx';
 import type { Choice } from '../ui/picker-choice.ts';
 import { Picker } from '../ui/picker.tsx';
 import { Popover } from '../ui/popover.tsx';
+import { Press } from '../ui/press.tsx';
 import { useGame } from './context.tsx';
 import { SAYS, WEAPON_TYPE_NAMES, WEAPON_TYPES } from './labels.ts';
 import { weaponName } from './names.ts';
@@ -99,12 +100,12 @@ export function WeaponSelect({ label, value, onChange, none = SAYS.chooseWeapon,
       open={open}
       onOpenChange={setOpen}
       trigger={
-        <button type="button" className={cx(styles.select, className)}>
+        <Press className={cx(styles.select, className)}>
           <span className="sr-only">{label}：</span>
           {value ? <WeaponPicture of={value} size={32} className={styles.held} /> : null}
           <span className={styles.name}>{value ? weaponName(catalog, value) : none}</span>
           <OpenBelowIcon size="s" />
-        </button>
+        </Press>
       }
     >
       <WeaponPicker

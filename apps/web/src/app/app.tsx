@@ -122,6 +122,15 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
     site.go(addressOf('enter'), { replace: true });
     if (status.shown().session.state !== 'in') void entrance.check(linked.key, true);
   });
+  // ほかのタブで済んだら、「できませんでした。もう一度」は、もう当たらない。
+  let was = status.shown().session.state;
+  status.subscribe(() => {
+    const { state } = status.shown().session;
+    if (state === was) return;
+    was = state;
+    if (state === 'out') clearFail('sign-out');
+    if (state === 'in') clearFail('login');
+  });
   // 出かけたページが、ブラウザの「戻る」で、そのまま生き返った。
   window.addEventListener('pageshow', ({ persisted }) => persisted && entrance.settle());
 

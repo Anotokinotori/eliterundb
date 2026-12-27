@@ -6,6 +6,7 @@ import { IconButton } from './icon-button.tsx';
 import { PauseIcon, PlayIcon } from './icons.tsx';
 import { useLessMotion } from './media.ts';
 import { motionOf } from './motion.ts';
+import { Press } from './press.tsx';
 import { WORDS } from './words.ts';
 
 export type Scene = {
@@ -260,9 +261,9 @@ function Playing({ label, scenes, children, film, ratio = '16 / 9', className }:
             <ol className={styles.bars}>
               {scenes.map((s, i) => (
                 <li key={i} style={{ '--lasts': s.lasts } as CSSProperties}>
-                  <button type="button" aria-label={s.say} aria-current={i === at.scene ? 'step' : undefined} className={styles.bar} onClick={() => jump(i)}>
+                  <Press aria-label={s.say} aria-current={i === at.scene ? 'step' : undefined} className={styles.bar} onClick={() => jump(i)}>
                     <Act from={{ stretch: 0 }} moves={[{ scene: i, at: 0, takes: s.lasts, stretch: 1, even: true }]} className={styles.fill} />
-                  </button>
+                  </Press>
                 </li>
               ))}
             </ol>

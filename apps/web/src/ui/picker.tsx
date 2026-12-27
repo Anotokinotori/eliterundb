@@ -14,6 +14,7 @@ import { announce } from './notice-list.ts';
 import { type Choice, chosenOf, isFull, type Mark, type Marked, press, remove } from './picker-choice.ts';
 import { nextAt } from './picker-move.ts';
 import styles from './picker.module.css';
+import { Press } from './press.tsx';
 import { finds, searchable } from './search-text.ts';
 import { Segmented } from './segmented.tsx';
 import { WORDS } from './words.ts';
@@ -412,13 +413,13 @@ function Seat({ name, mark, onRemove, children, ...rest }: { name: string; mark:
   const self = useRef<HTMLButtonElement>(null);
   useHandOff(self, '[role=group]');
   return (
-    <button {...rest} ref={self} type="button" aria-label={name + WORDS.remove} className={cx(styles.seat, styles[mark])} onClick={onRemove}>
+    <Press {...rest} ref={self} aria-label={name + WORDS.remove} className={cx(styles.seat, styles[mark])} onClick={onRemove}>
       <span className={styles.face} aria-hidden="true">
         {children}
         <span className={styles.mark}>
           <CloseIcon size="s" />
         </span>
       </span>
-    </button>
+    </Press>
   );
 }

@@ -138,10 +138,15 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
   const rows = (page) => part(page).getByRole('listitem').evaluateAll((all) => all.map((el) => el.textContent.replace(/\d+月\d+日 \d+:\d\d/, '時刻')));
   // ---- 戻す ----
   const RESTORE = 'section:has([data-left])';
+  /** 端末の保存の名前（できるまで待つ）。Firefox は、1度見えた物を、すぐあとに「無い」と言うことがあるので、見えるまで聞く。 */
+  const storeOf = async (page) => {
+    let name;
+    await until(async () => { name = await page.evaluate(async () => (await indexedDB.databases())[0]?.name); return name !== undefined; }, true);
+    return name;
+  };
   /** 端末の保存へ、じかに書く・消す（画面には知らせない。見せるには、読み込み直す）。rows：表の名前 → 足す行。gone：消す行の番号。 */
-  const stored = (page, rows, gone = {}) => page.evaluate(async ([adding, removing]) => {
+  const stored = async (page, rows, gone = {}) => page.evaluate(async ([name, adding, removing]) => {
     const asked = (one) => new Promise((yes, no) => { one.onsuccess = () => yes(one.result); one.onerror = () => no(one.error); });
-    const [{ name }] = await indexedDB.databases();
     const saves = await asked(indexedDB.open(name));
     try {
       const tables = saves.transaction([...new Set([...Object.keys(adding), ...Object.keys(removing)])], 'readwrite');
@@ -149,11 +154,10 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       for (const [table, all] of Object.entries(removing)) for (const n of all) tables.objectStore(table).delete(n);
       await new Promise((yes, no) => { tables.oncomplete = yes; tables.onerror = () => no(tables.error); });
     } finally { saves.close(); }
-  }, [rows, gone]);
+  }, [await storeOf(page), rows, gone]);
   /** 残っている物のある端末で、開く。 */
   const leftOn = async (browser, rows, options) => {
     const page = await account(browser, { ...UA.pc, ...options });
-    await until(() => bins(page), EMPTY); // 端末の保存が、できている
     await stored(page, rows);
     await page.reload();
     await until(() => page.locator(RESTORE).count(), 1);
@@ -191,12 +195,11 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
     row()?.querySelector('button').click();
   }, [list, at]);
   /** 保存にある、その種類の中身。 */
-  const values = (page, kind) => page.evaluate(async (want) => {
+  const values = async (page, kind) => page.evaluate(async ([name, want]) => {
     const asked = (one) => new Promise((yes, no) => { one.onsuccess = () => yes(one.result); one.onerror = () => no(one.error); });
-    const [{ name }] = await indexedDB.databases();
     const saves = await asked(indexedDB.open(name));
     try { return Object.fromEntries((await asked(saves.transaction('items').objectStore('items').getAll())).filter(({ kind: one }) => one === want).map(({ id, value }) => [id, value])); } finally { saves.close(); }
-  }, kind);
+  }, [await storeOf(page), kind]);
 
   /** 幅と、見え方の設定。large：字が2倍。 */
   const WIDTHS = [
@@ -207,7 +210,8 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
     { what: '動きを減らす', reducedMotion: 'reduce' },
     { what: '色をまとめて替える', forcedColors: 'active' },
   ];
-  const failure = (page, text) => until(async () => (await page.getByText(text).count()) > 0, true);
+  /** 知らせが出たか（消えていく途中の物は、数えない）。 */
+  const failure = (page, text) => until(async () => (await page.locator('[data-notice]:not([data-leaving])').getByText(text).count()) > 0, true);
   /** 出ている、失敗の知らせ。 */
   const fails = (page) => page.locator('[data-notice=fail]:not([data-leaving])').allTextContents();
 
@@ -430,9 +434,10 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       await part(page).getByRole('button', { name: /^種類の分からない端末/ }).click();
       same('1台を外せば、つなげる形に戻る。前の失敗の知らせは、下がる', [await until(() => syncing(page), alone('このPC')), (await until(() => rows(page), [THREE[0], THREE[2]])).length, await until(() => fails(page), [])], [alone('このPC'), 2, []]);
       await settled(page);
+      const sending = await hearing(page, '送っています');
       await twice(page, '[data-devices]', 0);
       await settled(page);
-      same('続けて2度押しても、上がってきた次の端末は、外れない', [await rows(page), devices.size], [[THREE[2]], 1]);
+      same('続けて2度押しても、上がってきた次の端末は、外れない。送っているとも、言わない', [await rows(page), devices.size, (await sending()).length], [[THREE[2]], 1, 1]);
 
       // 届かない・混んでいる。
       cloud.down = true;
@@ -489,6 +494,15 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       await button(page, '取り消して、つなぐ').click();
       await still(page);
       same('替わったばかりの操作は、受けない', cloud.count(KEEP), 1);
+      await settled(page);
+      cloud.answer(LINK, () => Response.json({ linked: false }));
+      await button(page, '取り消して、つなぐ').click();
+      const FULL = [MANY[0], MANY[1], CUT[2]];
+      same('予約を取り消したあと、つなぐほうがいっぱいなら、そう言う', [await until(() => syncing(page), FULL), cloud.person('a1').erasing], [FULL, null]);
+      cloud.person('a1').erasing = { requestedAt: Date.now(), dueAt: due };
+      await settled(page);
+      await button(page, 'つなぎ直す').click();
+      await until(() => syncing(page), ERASING);
       cloud.person('a1').erasing = null;
       quiet(page, 'つなげないとき');
 
@@ -498,7 +512,10 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       await settled(page);
       await button(page, '取り消して、つなぐ').click();
       const OTHERS_DATA = ['このPCのデータは、前につないだ別のアカウントのものです', 'ここでは、このまま使えます。続きを同期するには、そのアカウントで入り直してください。'];
-      same('何も変えず、替わったことを言い、いまの人の画面へ', [await failure(page, 'ほかのタブでログインが替わったので、何も変えていません。'), await until(() => syncing(page), OTHERS_DATA), cloud.linked('a2')], [true, OTHERS_DATA, []]);
+      const SWITCHED = 'ほかのタブでログインが替わったので、何も変えていません。';
+      same('何も変えず、替わったことを言い、いまの人の画面へ', [await failure(page, SWITCHED), await until(() => syncing(page), OTHERS_DATA), cloud.linked('a2')], [true, OTHERS_DATA, []]);
+      await settled(page);
+      same('替わったことの知らせは、いまの人の画面になっても、読むまで残る', (await fails(page)).map((one) => one.startsWith(SWITCHED)), [true]);
       same('別のアカウントの物には、つなぐ操作も、外す操作も出さない', [await button(page, 'この端末を外す').count(), await button(page, 'スマホをつなぐ').count()], [0, 0]);
       const asks = askedFor(page, 'session');
       for (let i = 0; i < 4; i++) await button(page, 'つないだ端末を見る').click();
@@ -656,6 +673,7 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       await page.waitForTimeout(600);
       await act(page, 'stash', 0).click();
       same('先にごみ箱から戻せば、重ねられる', await until(async () => (await values(page, 'route'))[uuid(2)]?.name, '前の名前'), '前の名前');
+      await until(async () => (await lines(page, 'stash'))[0]?.endsWith('戻して書き換わる前の中身'), true); // 画面が、読み直した
       // ほかの所で、先に無くなった行。
       const left3 = await lines(page, 'trash');
       await stored(page, {}, { trash: [2, 3] });
@@ -1145,9 +1163,10 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       // キーだけで、終わりまで。焦点のある物は、隠れない。
       const keys = await account(browser, { ...UA.pc, width: 390, height: 600 });
       await until(() => read(keys), line('4位'));
+      const SYNCED = ['バックアップする', 'スマホをつなぐ', 'つないだ端末を見る'];
+      await until(() => button(keys, SYNCED[0]).count(), 1); // 1行とは、別に届く
       await button(keys, '名前を変える').focus();
       const walked = [];
-      const SYNCED = ['バックアップする', 'スマホをつなぐ', 'つないだ端末を見る'];
       for (let i = 0; i < 6 + SYNCED.length; i++) {
         walked.push([await focused(keys), (await shownOf(keys)) > 0.9]);
         await keys.keyboard.press(engine() === 'webkit' ? 'Alt+Tab' : 'Tab');
