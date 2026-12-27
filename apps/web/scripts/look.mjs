@@ -2476,7 +2476,75 @@ async function beside(browser, ours, theirs) {
 }
 
 /** 仕事：確かめの1つずつと、撮ること（時間がかかるので、先に）。`--only` では、「撮る」のほかは、撮らない。 */
-const JOBS = { ...(only && only !== '撮る' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only))) };
+/** 撮るのが終わらなかったときに、ページとブラウザの様子を書き出す。 */
+async function diagnose(browser, page, told, error) {
+  told('止まった', error.message.split('\n').slice(0, 12).join(' / '));
+  const within = (work, ms) => Promise.race([Promise.resolve().then(work).catch((e) => `誤り ${e.message.slice(0, 80)}`), new Promise((r) => setTimeout(() => r(`${ms}ms で答えない`), ms))]);
+  const ticks = (one) => within(() => one.evaluate(() => new Promise((r) => { let k = 0; const t0 = performance.now(); const go = () => { k += 1; if (performance.now() - t0 > 2000) r([k, Math.round(performance.now() - t0)]); else requestAnimationFrame(go); }; requestAnimationFrame(go); setTimeout(() => r([k, 'timer']), 6000); })), 9000);
+  const pages = browser.contexts().flatMap((c) => c.pages());
+  told('窓', pages.length, 'この窓', pages.indexOf(page), page.url());
+  const cdp = await within(() => browser.newBrowserCDPSession(), 3000);
+  const processes = async () => typeof cdp === 'string' ? cdp : within(async () => (await cdp.send('SystemInfo.getProcessInfo')).processInfo.map((one) => `${one.type}:${one.id}:${Math.round(one.cpuTime * 10) / 10}`).join(' '), 3000);
+  told('仕事', await processes());
+  for (const round of [1, 2]) {
+    told(round, 'ページ', JSON.stringify(await within(() => page.evaluate(() => [document.visibilityState, document.hasFocus(), Math.round(performance.now()), document.getAnimations().length, scrollY, innerWidth, innerHeight, document.documentElement.scrollHeight]), 5000)));
+    told(round, 'こま', JSON.stringify(await ticks(page)));
+    for (const other of pages) if (other !== page) told(round, 'ほかの窓のこま', pages.indexOf(other), JSON.stringify(await ticks(other)));
+    told(round, 'もう1度撮る', JSON.stringify(await within(() => page.screenshot({ timeout: 8000 }).then((b) => b.length), 9000)));
+  }
+  told('仕事', await processes());
+}
+async function probeShoot(browser, n) {
+  const from = Date.now();
+  let taken = 0;
+  let slowest = 0;
+  let busy = false;
+  const told = (...all) => console.log('PROBE', n, Math.round((Date.now() - from) / 100) / 10, ...all);
+  const make = browser.newContext;
+  browser.newContext = async (...all) => {
+    const context = await make.apply(browser, all);
+    const born = context.newPage.bind(context);
+    context.newPage = async () => {
+      const page = await born();
+      const guard = (on) => {
+        const shot = on.screenshot.bind(on);
+        on.screenshot = async (options) => {
+          if (busy) return shot(options);
+          const at = Date.now();
+          try {
+            const file = await shot(options);
+            if (process.env.PROBE_FAKE && taken === 3) throw new Error('わざと');
+            taken += 1;
+            slowest = Math.max(slowest, Date.now() - at);
+            if (Date.now() - at > 6000) told('おそい', Date.now() - at, page.url(), options?.path?.split('/').at(-1));
+            return file;
+          } catch (error) {
+            told('どれ', options?.path?.split('/').at(-1), Date.now() - at);
+            busy = true;
+            await diagnose(browser, page, told, error);
+            busy = false;
+            throw error;
+          }
+        };
+        return on;
+      };
+      const find = page.locator.bind(page);
+      page.locator = (...all) => { const one = find(...all); const nth = one.nth.bind(one); one.nth = (i) => guard(nth(i)); return one; };
+      return guard(page);
+    };
+    return context;
+  };
+  try {
+    await shoot(browser);
+  } finally {
+    browser.newContext = make;
+  }
+  told('済んだ', taken, slowest);
+}
+process.env.PROBE_END ??= String(Date.now() + 22 * 60_000);
+const PROBE = {};
+for (let n = 1; n <= 400; n++) PROBE[`試し：撮る ${n}`] = async (browser) => { if (Date.now() < Number(process.env.PROBE_END)) await probeShoot(browser, n); };
+const JOBS = only === '試し' ? PROBE : { ...(only && only !== '撮る' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only))) };
 
 /** 子：1つのブラウザを持ち続けて、渡された仕事を、1つずつする。 */
 if (served) {
@@ -2508,7 +2576,7 @@ if (served) {
 }
 
 /** 1つの仕事に許す長さ（分）。いちばん長いものでも、2分に届かない。越えたら、終わらないものとして、止める（番を持ち続けないように）。 */
-const LIMIT = slow ? 15 : 5;
+const LIMIT = 15;
 /** ブラウザが、答えを受け取りそこねて、頼み直した所（look-goto.ts）。 */
 const again = [];
 /** 仕事ごとの、かかった秒。終わりに `.look/times.txt` に、長い順に書く。 */
