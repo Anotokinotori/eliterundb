@@ -43,10 +43,13 @@ export const healthy = (halt = {}, notices = []) => {
 /** 作り物の API。返すもの：答えの入れ物（途中でも替えられる：サイトの今〔`health`・`session`〕は `serve` で。ほかは、`api['records/name'] = …`。`null` なら、届かない）。 */
 async function fakeApi(context) {
   const api = { asked: [], health: healthy(), session: NOBODY, 'session/sign-out': json(200, {}), 'login/discord': json(200, { url: 'https://discord.com/oauth2/authorize?x=1', keyed: false }) };
+  let starts = 0;
   await context.route('**/api/**', async (route) => {
     const name = new URL(route.request().url()).pathname.slice('/api/'.length);
     api.asked.push(name);
-    const answer = name in api ? api[name] : json(404, { error: 'not-found' });
+    let answer = name in api ? api[name] : json(404, { error: 'not-found' });
+    // 出かける先は、本物と同じに、始めるたびに違う。同じ住所へ続けて出かけると、Playwright の WebKit は、前の出かけの続きとみて、知らせないことがある。
+    if (name === 'login/discord' && answer !== null) answer = { ...answer, body: answer.body.replace('authorize?x=1', `authorize?x=${(starts += 1)}`) };
     await (answer === null ? route.abort() : route.fulfill(answer)).catch(() => {});
   });
   return api;
@@ -129,33 +132,13 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
    * （取りやめると、次に開く住所とぶつかって、確かめごと落ちることがある）。
    */
   const depart = async (page, button) => {
-    await page.context().route('https://discord.com/**', (route) => route.fulfill({ status: 204 }));
+    let over = () => {};
+    const answered = new Promise((done) => { over = done; });
+    await page.context().route('https://discord.com/**', (route) => route.fulfill({ status: 204 }).finally(over));
     // 押せないまま待ったときは、出かける要求より先に、押すほうが時間切れになる：何を待っていたかが、誤りの文に残る。
-    const began = Date.now();
-    await page.evaluate(() => {
-      const start = performance.now();
-      const say = (what) => (globalThis.probe ??= []).push(`${Math.round(performance.now() - start)} ${what}`);
-      if (!globalThis.probed) {
-        globalThis.probed = true;
-        document.addEventListener('click', (event) => say(`click ${event.target.closest?.('button')?.textContent} trusted=${event.isTrusted}`), true);
-        const real = globalThis.fetch;
-        globalThis.fetch = async (...args) => { const url = String(args[0]?.url ?? args[0]); say(`fetch ${url}`); try { const got = await real(...args); say(`answer ${url} ${got.status}`); return got; } catch (error) { say(`fail ${url} ${error}`); throw error; } };
-        addEventListener('beforeunload', () => say('beforeunload'));
-        addEventListener('pagehide', () => say('pagehide'));
-        addEventListener('pageshow', () => say('pageshow'));
-        new MutationObserver((all) => { for (const one of all) for (const [kind, list] of [['+', one.addedNodes], ['-', one.removedNodes]]) for (const node of list) if (node.nodeType === 1) say(`${kind}${node.tagName} ${node.textContent.slice(0, 40)}`); }).observe(document, { childList: true, subtree: true });
-        new MutationObserver((all) => { for (const one of all) say(`attr ${one.target.tagName} ${one.attributeName}=${one.target.getAttribute(one.attributeName)}`); }).observe(document, { attributes: true, attributeFilter: ['aria-disabled', 'data-stage'], subtree: true });
-      }
-    });
-    const [request] = await Promise.all([
-      page.waitForRequest('https://discord.com/**', { timeout: 12_000 }).catch(async (error) => {
-        const now = await page.evaluate(() => ({ at: location.href, stage: document.querySelector('[data-stage]')?.dataset.stage, buttons: [...document.querySelectorAll('button')].map((b) => [b.textContent, b.getAttribute('aria-disabled')]), notices: [...document.querySelectorAll('[data-notice]')].map((n) => n.textContent), log: globalThis.probe })).catch(String);
-        console.log(`PROBE ${Date.now() - began} ${JSON.stringify(now)} asked=${page.api.asked.join()}`);
-        throw error;
-      }),
-      button.click({ timeout: 20_000 }),
-    ]);
-    await page.waitForTimeout(300); // 答えが届いたことの知らせ方は、ブラウザごとに違う
+    const [request] = await Promise.all([page.waitForRequest('https://discord.com/**'), button.click({ timeout: 20_000 })]);
+    await answered; // それまでは、出かけかけたまま：次に開く住所と、ぶつかる
+    await page.waitForTimeout(300); // 出かけるのをやめたことの知らせ方は、ブラウザごとに違う
     return request;
   };
   /**
@@ -185,6 +168,8 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
     });
   };
   const quiet = (page, what) => same(`${what}：止められた物も、エラーも無い`, page.troubles, []);
+  /** 束が届かず、1度だけ読み込み直した、そのあとのページになるまで待つ（読み込み直し始めたページに、「読み込めませんでした」が、一瞬出ることがある）。 */
+  const reloaded = (page) => page.waitForFunction(() => performance.getEntriesByType('navigation')[0]?.type === 'reload');
   /**
    * 画面が描けるまで待つ。題は、束より先に付き、`/` の題は、配る HTML の題と同じなので、題だけでは分からない。描く前の中身の所は、空か「読み込み中」
    * （まだ作っていない画面にも、置き場所の1枚は、ある）。
@@ -281,6 +266,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       same('押したリンクの覚えに、鍵を残さない', await kept(keyed, 'erd:spots'), [true, false]);
       // 束が届かずに、読み込み直したとき。
       const lost = await open(browser, `${record(7)}#k=secret`, { before: (p) => p.route('**/assets/device-side-*.js', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' })) });
+      await reloaded(lost);
       await lost.getByText('読み込めませんでした').first().waitFor();
       same('読み込み直した印に、鍵を残さない。住所には、残る', [await lost.evaluate(() => location.hash), ...(await kept(lost, 'erd:reloaded'))], ['#k=secret', true, false]);
     },
@@ -855,6 +841,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
 
       // 「もう一度」は、消える前に、隠れる。隠れた物が、まだ焦点を持っているうちに、次のこまが来ることがある（Chromium で、20 回に1回ほど）。
       const quick = await open(browser, '/bag', { before: (p) => p.route('**/assets/late-*.js', (route) => route.abort()) });
+      await reloaded(quick);
       await until(() => at(quick), failed);
       await quick.route('**/assets/late-*.js', async (route) => { await new Promise((f) => setTimeout(f, 500)); await route.continue(); });
       await quick.evaluate(() => {
@@ -923,6 +910,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
 
       const bad = await open(browser, '/', { before: (p) => p.route('**/assets/device-side-*.js', (route) => route.abort()) });
       const failed = ['/', 'EliteRunDB', '読み込めませんでした'];
+      await reloaded(bad);
       same('端末の側が届かなければ、そう出す（待ち続けない）', await until(() => at(bad), failed), failed);
       same('そのときも、枠は出ている', await headShown(bad), 56);
       await bad.unroute('**/assets/device-side-*.js');
