@@ -50,6 +50,8 @@ test('ページが読む CSS の、層の順を見る（はじめに出た順）
   expect(reads('all', 'part')).toEqual([]);
   expect(reads('said', 'part', 'all')).toEqual([]);
   expect(reads('part', 'all')).toEqual(['index.html：CSS の層の順が変わっています（components、theme、base、utilities。はずは theme、base、components、utilities）。入口より先に、部品の CSS が読まれています。']);
+  // 置き場所が替わって見つからないときは、だまって通さない。
+  expect(reads('all', 'gone')).toEqual(['index.html：ページが読む CSS が、組み立てたものの中に見つかりません（/assets/gone.css）。層の順を、確かめられません。']);
 });
 
 /** 差し込む部品の、書き出す前の所を、そのまま呼ぶ。止めたら、その文を投げる。 */
