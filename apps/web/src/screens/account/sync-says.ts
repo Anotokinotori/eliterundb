@@ -1,7 +1,7 @@
 // 同期の節の言葉（DK-0181）：いまの様子から、答えの1行・補足・そのとき要る操作1つを決める。
 //
 // 答えるのは「この端末のデータは、ほかの端末でも使えるか。なくしても戻るか」。
-// - 届いていない物があるのに・失敗しているのに、「同期しています」と言わない（DATA-DEC-0013）。
+// - 届かないと分かった・失敗しているのに、「同期しています」と言わない（DATA-DEC-0013）。送っている途中は、あと何件かを添える。
 // - 端末の保存が無事なときは、残っていると言う。
 import type { DeviceTraits } from '@eliterundb/api-contract';
 import type { Session } from '../../app/status.ts';
@@ -43,7 +43,7 @@ const NOT_NOW = 'いま、同期できていません';
 const ONLY_HERE = 'この端末には保存済み。ほかの端末には、まだです';
 
 export const dayWord = (at: number) => whenWord(at).split(' ')[0];
-const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
+export const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
 /** きょうなら「8:12」、ほかの日なら「12月25日 14:05」。 */
 const timeWord = (at: number, now: number) => (sameDay(at, now) ? whenWord(at).split(' ')[1] : whenWord(at));
 /** 「ルート 2件・実走の記録 1件」。多い種類は、3つまで。 */
@@ -115,7 +115,10 @@ function running({ status: { sync }, trying, stopped, now }: SyncSeen, { unsent,
       act: null,
     };
   }
-  if (rejected.length > 0) return { says: '送れなかったものがあります', more: `${countWords(rejected)}。この端末には残っています。ほかは、同期しています。`, act: null };
+  if (rejected.length > 0) {
+    const rest = unsent - rejected.reduce((sum, { count }) => sum + count, 0);
+    return { says: '送れなかったものがあります', more: `${countWords(rejected)}。この端末には残っています。${rest > 0 ? `ほかに、あと${rest}件。` : 'ほかは、同期しています。'}`, act: null };
+  }
   if (sync.state === 'standby' && unsent > 0) return { says: ONLY_HERE, more: left, act: null };
   return { says: '同期しています', more: left ?? (syncedAt === null ? null : `最後に同期：${timeWord(syncedAt, now)}`), act: null };
 }

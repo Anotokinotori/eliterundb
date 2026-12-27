@@ -7,9 +7,9 @@ import type { Leftovers } from '../../store/records.ts';
 import { Button } from '../../ui/button.tsx';
 import { cx } from '../../ui/cx.ts';
 import { useHandOff } from '../../ui/hand-off.ts';
-import { announce, notify } from '../../ui/notice-list.ts';
+import { announce, clearFail, notify } from '../../ui/notice-list.ts';
 import { Fold } from './fold.tsx';
-import { FRESH } from './fresh.ts';
+import { useOneByOne } from './fresh.ts';
 import { isMissed, KEPT_DAYS, type Leftover, leftWords, STUCK } from './left-words.ts';
 import styles from './sync.module.css';
 
@@ -41,13 +41,7 @@ function Bin({ from, title, none, rows }: BinProps) {
   const [open, setOpen] = useState(false);
   const [most, setMost] = useState(FIRST);
   const list = useRef<HTMLUListElement>(null);
-  /** この時刻までは、押しても受けない：1行が消えると、次の行の操作が、同じ所に上がってくる。 */
-  const calm = useRef(0);
-  const once = async (act: () => Promise<void>) => {
-    if (performance.now() < calm.current) return;
-    await act();
-    calm.current = performance.now() + FRESH;
-  };
+  const once = useOneByOne();
   const missed = rows.filter(isMissed).length;
   const more = () => {
     setMost(most + MORE);
@@ -78,7 +72,7 @@ function Bin({ from, title, none, rows }: BinProps) {
   );
 }
 
-function Row({ from, row, once }: { from: BinProps['from']; row: Leftover; once: (act: () => Promise<void>) => Promise<void> }) {
+function Row({ from, row, once }: { from: BinProps['from']; row: Leftover; once: ReturnType<typeof useOneByOne> }) {
   const { records } = useDevice();
   const { catalog } = useGame();
   const self = useRef<HTMLLIElement>(null);
@@ -100,9 +94,17 @@ function Row({ from, row, once }: { from: BinProps['from']; row: Leftover; once:
     announce(STUCK[got].says);
   };
   const press = async () => {
+    clearFail('restore');
     setDoing(true);
-    await act().catch(() => notify({ tone: 'fail', key: 'restore', text: `${drop ? '捨てられ' : '戻せ'}ませんでした。もう一度、押してください。` }));
+    const isDone = await act().then(
+      () => true,
+      () => {
+        notify({ tone: 'fail', key: 'restore', text: `${drop ? '捨てられ' : '戻せ'}ませんでした。もう一度、押してください。` });
+        return false;
+      },
+    );
     setDoing(false);
+    return isDone;
   };
   const label = drop ? '捨てる' : '戻す';
   return (

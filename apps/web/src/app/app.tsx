@@ -10,7 +10,7 @@ import { leaving } from '../navigation/leaving.ts';
 import { resumed, type Screens, type SheetParts, Site, SiteView } from '../navigation/site.tsx';
 import { place } from '../screens/screens.ts';
 import { pressed } from '../ui/false-press.ts';
-import { notify } from '../ui/notice-list.ts';
+import { clearFail, notify } from '../ui/notice-list.ts';
 import { UiProvider } from '../ui/provider.tsx';
 import { AppContext, type AppParts } from './context.tsx';
 import { DeviceDoor, DeviceProvider, Inside } from './device.tsx';
@@ -83,6 +83,7 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
     entrance,
     client: heard,
     signIn: async (wanted, applying) => {
+      clearFail('login');
       starting.abort();
       const { signal } = (starting = new AbortController());
       /** 書きかけを尋ねる窓と、案内を、重ねない。 */

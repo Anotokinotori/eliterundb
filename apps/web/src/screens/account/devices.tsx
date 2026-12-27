@@ -7,10 +7,11 @@ import { whenWord } from '../../frame/band-words.ts';
 import type { ListedDevice, Trouble } from '../../sync/device-sync.ts';
 import { Button } from '../../ui/button.tsx';
 import { useHandOff } from '../../ui/hand-off.ts';
-import { announce } from '../../ui/notice-list.ts';
+import { announce, clearFail } from '../../ui/notice-list.ts';
 import { WORDS } from '../../ui/words.ts';
 import { Again } from './again.tsx';
 import { Fold } from './fold.tsx';
+import { useOneByOne } from './fresh.ts';
 import styles from './sync.module.css';
 import { traitWords } from './traits.ts';
 
@@ -20,6 +21,7 @@ type DevicesProps = {
   setOpen: (open: boolean) => void;
   /** 1台、外した。 */
   freed: () => void;
+  /** できなかったことを言う（知らせの印は、同期の節と同じ sync）。 */
   fail: (what: string, trouble: Trouble) => void;
 };
 
@@ -36,6 +38,7 @@ function List({ account, freed, fail }: Omit<DevicesProps, 'open' | 'setOpen'>) 
   const { sync } = useDevice();
   const { halted, features } = useStatus();
   const [read, setRead] = useState<readonly ListedDevice[] | Trouble | null>(null);
+  const once = useOneByOne();
   const here = useRef(true);
   const load = useCallback(async () => {
     const got = await sync.devices(account);
@@ -53,11 +56,16 @@ function List({ account, freed, fail }: Omit<DevicesProps, 'open' | 'setOpen'>) 
     return why === null ? <Again says="つないだ端末を、いま読めません" act={load} /> : <Resting what="つないだ端末の一覧" why={why} />;
   }
   const remove = async (row: ListedDevice) => {
+    clearFail('sync');
     const got = await sync.remove(account, row.device);
-    if (got.type !== 'removed') return fail('外せませんでした', got);
+    if (got.type !== 'removed') {
+      fail('外せませんでした', got);
+      return false;
+    }
     setRead((now) => (now !== null && !('type' in now) ? now.filter(({ device }) => device !== row.device) : now));
     announce(`${traitWords(row.traits)}を外しました`);
     freed();
+    return true;
   };
   return (
     <div data-devices="" tabIndex={-1} className={styles.devices}>
@@ -67,7 +75,7 @@ function List({ account, freed, fail }: Omit<DevicesProps, 'open' | 'setOpen'>) 
         <>
           <ul>
             {read.map((row) => (
-              <Row key={row.device} row={row} remove={remove} />
+              <Row key={row.device} row={row} remove={() => once(() => remove(row))} />
             ))}
           </ul>
           <p className={styles.more}>外した端末は、同期が止まります。その端末のデータは、消えません。</p>
@@ -77,7 +85,7 @@ function List({ account, freed, fail }: Omit<DevicesProps, 'open' | 'setOpen'>) 
   );
 }
 
-function Row({ row, remove }: { row: ListedDevice; remove: (row: ListedDevice) => Promise<void> }) {
+function Row({ row, remove }: { row: ListedDevice; remove: () => Promise<void> }) {
   const self = useRef<HTMLLIElement>(null);
   useHandOff(self, '[data-devices]');
   const [leaving, setLeaving] = useState(false);
@@ -95,7 +103,7 @@ function Row({ row, remove }: { row: ListedDevice; remove: (row: ListedDevice) =
         pending={leaving}
         onClick={() => {
           setLeaving(true);
-          void remove(row).finally(() => setLeaving(false));
+          void remove().finally(() => setLeaving(false));
         }}
       >
         外す

@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { add, announce, drop, EMPTY, hold, lasts, leave, type List, type Notice, notices, notify, visible } from './notice-list.ts';
+import { add, announce, clearFail, drop, EMPTY, hold, lasts, leave, type List, type Notice, notices, notify, visible } from './notice-list.ts';
 
 const texts = (list: List) => visible(list).map((n) => n.text);
 /** 続けて出す。id は、出した順。 */
@@ -75,6 +75,22 @@ test('知らせを出して返る関数を呼ぶと、消える。同じ失敗�
     other();
     expect(texts(notices.list())).toEqual([]);
   }
+});
+
+test('やり直すときに、前の失敗を下げる。見せている物は、消え始め、まだ見せていない物は、すぐ外れる。ほかの知らせは、そのまま', () => {
+  const close = ['A', 'B', 'C'].map((text) => notify(fail(text, text)));
+  close.push(notify({ text: 'D', key: 'A' }));
+  const now = () => notices.list().fails.map(({ text, leaving }) => (leaving ? `${text}（消える途中）` : text));
+  clearFail('A');
+  clearFail('C');
+  clearFail('無い物');
+  expect(now()).toEqual(['A（消える途中）', 'B']);
+  expect(notices.list().now?.text).toBe('D');
+  // すぐに、また失敗したら、新しい知らせになる。
+  const again = notify(fail('A', 'A'));
+  expect(now()).toEqual(['A', 'B']);
+  for (const one of [...close, again]) one();
+  expect(texts(notices.list())).toEqual([]);
 });
 
 test('読み上げだけに伝える文は、同じときに2つ来ても、どちらも残り、しばらくすると外れる', () => {

@@ -93,9 +93,9 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
 function SignIn() {
   const { start, leaving } = useSignIn(null);
   const { records } = useDevice();
-  const linked = useLive(
-    useCallback(async () => (await records.link()) !== null, [records]),
-    false,
+  const phase = useLive(
+    useCallback(async () => (await records.link())?.phase, [records]),
+    undefined,
   );
   return (
     <Empty
@@ -106,7 +106,7 @@ function SignIn() {
         </Button>
       }
     >
-      {linked ? 'この端末のデータは、残っています。ログインすると、続きから同期します' : 'ログインすると、公開の記録に出る名前を決められます'}
+      {phase === undefined ? 'ログインすると、公開の記録に出る名前を決められます' : `この端末のデータは、残っています。ログインすると、${phase === 'on' ? '続きから同期します' : 'もう一度つなげます'}`}
     </Empty>
   );
 }
