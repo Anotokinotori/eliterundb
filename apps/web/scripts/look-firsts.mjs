@@ -1,5 +1,6 @@
 // 初回発見の印と吹き出し（DK-0164）・使おうとした瞬間の案内（DK-0165）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本の表は sample/frame/told.ts（look.firsts を渡したときだけ、効く）。案内を出す画面は sample/frame/gates.tsx（/account）。
+import { firstGoto } from './look-goto.ts';
 
 export function firstChecks({ FRAME, open, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }) {
   const NEW = '（まだ開いていません）';
@@ -173,7 +174,7 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
       const page = await open(browser, '/', { look, api: IN });
       await until(() => marked(page, 'header'), HEAD);
       const other = await page.context().newPage();
-      await other.goto(`${FRAME}/bag`);
+      await firstGoto(other, `${FRAME}/bag`);
       await other.locator('[data-late]').waitFor();
       const rest = HEAD.filter((name) => name !== 'バッグ');
       same('ほかのタブで開いた分は、すぐ消える', await until(() => marked(page, 'header'), rest), rest);
@@ -649,7 +650,7 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
       await wiped.waitForFunction(async () => (await indexedDB.databases()).length > 0);
       await told(wiped);
       const other = await wiped.context().newPage();
-      await other.goto(`${FRAME}/bag`);
+      await firstGoto(other, `${FRAME}/bag`);
       await other.evaluate(async () => { for (const { name } of await indexedDB.databases()) await new Promise((r) => { const it = indexedDB.deleteDatabase(name); it.onsuccess = it.onerror = it.onblocked = r; }); });
       await until(() => wiped.locator('main h1').textContent(), 'この端末のデータを消しました');
       await none(wiped);

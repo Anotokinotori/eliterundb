@@ -519,23 +519,27 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
     },
 
     async '入口：時計を進めて見る（許可を待つあいだの聞き直し・答えの返らない要求）'(browser) {
-      const page = await enter(browser, '/', { session: WAITING, before: (p) => p.clock.install() });
+      const page = await enter(browser, '/', { session: WAITING, before: async (p) => {
+        await p.clock.install();
+        // 聞いた時刻は、ページの中の（作り物の）時計で控える。外から数えると、機械が遅いとき、となりの分に入る。
+        await p.addInitScript(() => { const send = globalThis.fetch; globalThis.asks = []; globalThis.fetch = (...all) => { if (String(all[0]?.url ?? all[0]).endsWith('/api/session')) globalThis.asks.push(Date.now()); return send(...all); }; });
+      } });
       await titled(page, '確認中');
-      const asked = () => page.api.asked.filter((one) => one === 'session').length;
+      const asks = () => page.evaluate(() => globalThis.asks);
       const see = (state) => page.evaluate((now) => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => now }), state);
-      const first = asked();
-      // 数え始めるのは、画面を描いた、少しあと。その前に進めた分は、数に入らないので、1分ずつ進めて、聞くまでの長さを見る。
-      let minutes = 0;
-      for (; asked() === first && minutes < 20; minutes++) {
+      // 数え始めるのは、画面を描いた、少しあと（いつかは、外から見えない）。1分ずつ進めて、1度聞いてから、次に聞くまでの長さを見る。
+      const first = (await asks()).length;
+      for (let minute = 0; minute < 30 && (await asks()).length < first + 2; minute++) {
         await page.clock.fastForward('01:00');
         await page.waitForTimeout(50);
       }
-      same('見えているあいだは、10分ごとに聞く', [asked(), minutes >= 10], [first + 1, true]);
+      const [once, again] = (await asks()).slice(first);
+      same('見えているあいだは、10分ごとに聞く', Math.round((again - once) / 60_000), 10);
       await see('hidden');
       await page.clock.fastForward('10:00');
       await page.clock.fastForward('10:00');
       await page.waitForTimeout(300);
-      same('隠れているあいだは、聞かない', asked(), first + 1);
+      same('隠れているあいだは、聞かない', (await asks()).length, first + 2);
       await see('visible');
       page.api.session = NEW;
       await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));

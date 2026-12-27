@@ -25,6 +25,7 @@ import { build, preview } from 'vite';
 import { fonts } from './fonts.ts';
 import { frameChecks, serveFrame } from './look-frame.mjs';
 import { gameChecks } from './look-game.mjs';
+import { askedAgain, firstGoto } from './look-goto.ts';
 import { mapChecks } from './look-map.mjs';
 import { PORTS } from './look-port.mjs';
 
@@ -127,7 +128,7 @@ async function open(browser, { width = 1440, height = 900, url = HOME, ...option
   page.on('request', (r) => {
     if (!r.url().startsWith('http://localhost:') && !r.url().startsWith('blob:')) page.troubles.push(`外への通信：${r.url()}`);
   });
-  await page.goto(url);
+  await firstGoto(page, url);
   if (url.startsWith(HOME)) {
     await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
     await page.waitForFunction(listed);
@@ -2308,7 +2309,7 @@ const CHECKS = {
     let release = () => {};
     const held = new Promise((r) => (release = r));
     await page.route('**/*.svg?slow', async (route) => { await held; await route.continue(); });
-    await page.goto(HOME, { waitUntil: 'commit' });
+    await firstGoto(page, HOME, 'commit');
     const slow = part(page, '画像').getByRole('img', { name: '遅い画像' });
     const height = () => part(page, '画像').evaluate((el) => el.getBoundingClientRect().height);
     await part(page, '画像').getByRole('img', { name: '届かない画像' }).waitFor();
@@ -2346,7 +2347,7 @@ const CHECKS = {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     await page.route('**/*.woff2', (route) => route.abort());
-    await page.goto(HOME);
+    await firstGoto(page, HOME);
     await page.locator('main').waitFor();
     await page.screenshot({ path: join(OUT, `no-fonts-${engine}.png`), fullPage: true });
     const moved = (await parts(page)).map(({ high }, i) => Math.abs(high - loaded[i].high));
@@ -2432,7 +2433,7 @@ if (served) {
     await JOBS[title](browser).catch((e) => failures.push(`${engine}：${title}：${brief(e)}（${/look[-\w]*\.mjs:\d+/.exec(e.stack)?.[0] ?? '行は分からない'}）`));
     // 開いた画面を残すと、見本の動きが裏で回り続け、メモリも、たまっていく（WebKit で 6GB を越えた）。
     await Promise.all(browser.contexts().map((context) => context.close()));
-    process.send({ done, failures });
+    process.send({ done, failures, again: askedAgain.splice(0) });
   });
   process.send('ready');
   await new Promise(() => {}); // 親が、終わりを言うまで
@@ -2440,6 +2441,8 @@ if (served) {
 
 /** 1つの仕事に許す長さ（ミリ秒）。いちばん長いものでも、2分に届かない。越えたら、終わらないものとして、止める（番を持ち続けないように）。 */
 const LIMIT = 5 * 60_000;
+/** ブラウザが、答えを受け取りそこねて、頼み直した所（look-goto.ts）。 */
+const again = [];
 /** 仕事ごとの、かかった秒。終わりに `.look/times.txt` に、長い順に書く。 */
 const times = [];
 
@@ -2458,6 +2461,7 @@ const feed = (name, jobs) =>
       if (now !== null) {
         done += sent.done;
         failures.push(...sent.failures);
+        for (const url of sent.again) again.push(`${name}：${now}：${url}`);
         for (const one of sent.failures) console.error(`合わない：${one}`);
         times.push([Math.round((Date.now() - from) / 1000), `${name}：${now}`]);
       }
@@ -2532,6 +2536,7 @@ try {
   for (const server of servers) await server.close();
 }
 console.log(`撮ったものと、かかった時間（times.txt）：${OUT}`);
+if (again.length) console.log(`ブラウザが、はじめの答えを受け取りそこねて、頼み直した ${again.length}：\n- ${again.join('\n- ')}`);
 if (failures.length) {
   console.error(`確かめ ${done} のうち、合わないもの ${failures.length}：\n- ${failures.join('\n- ')}`);
   process.exit(1);
