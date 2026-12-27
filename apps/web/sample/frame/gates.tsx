@@ -1,6 +1,6 @@
 import { addressOf } from '@eliterundb/domain';
 import { useState } from 'react';
-import { useNeedLogin } from '../../src/app/context.tsx';
+import { useNeedLogin, useStatus } from '../../src/app/context.tsx';
 import { tellApp, tellLogin, tellStopped } from '../../src/app/gate.ts';
 import { Link } from '../../src/navigation/link.tsx';
 import { useUnsaved } from '../../src/navigation/unsaved.tsx';
@@ -8,6 +8,16 @@ import { Button } from '../../src/ui/button.tsx';
 import { TextField } from '../../src/ui/field.tsx';
 import { notify } from '../../src/ui/notice-list.ts';
 import { Popover } from '../../src/ui/popover.tsx';
+
+/** いま知っていること（ログイン・止めている物）。答えが届いて、画面に入ったかを、確かめが見る。 */
+function Known() {
+  const { session, stops } = useStatus();
+  return (
+    <p data-known hidden>
+      {session.state} {stops}
+    </p>
+  );
+}
 
 /** ログインや、PCのアプリの要ることを、押す画面。 */
 export function Use() {
@@ -45,6 +55,7 @@ export function Use() {
         <Button type="submit">送る</Button>
       </form>
       <p data-saved>{saved}</p>
+      <Known />
       <TextField label="メモ" value={memo} onChange={setMemo} />
       <Popover trigger={<Button>小窓</Button>} title="小窓の題">
         <TextField label="小窓の欄" value={small} onChange={setSmall} />
