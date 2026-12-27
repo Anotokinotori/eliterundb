@@ -143,7 +143,12 @@ export function enterChecks({ FRAME, open, hold, depart, same, until, still, at,
       for (const session of [WAITING, WHO({ admitted: false }), WHO({ admitted: false, id: 'a9', name: { ja: 'ほか', romaji: 'Other' } })]) {
         const page = await enter(browser, '/', { session });
         await titled(page, '確認中');
-        looks.push(await page.evaluate(() => document.body.innerHTML));
+        looks.push(await page.evaluate(() => {
+          const body = document.body.cloneNode(true);
+          // 画面の名前の読み上げは、答えが届く早さで、有ったり無かったりする。
+          for (const said of body.querySelectorAll('[aria-live] > .sr-only')) if (said.textContent === '確認中') said.remove();
+          return body.innerHTML;
+        }));
         await page.context().close();
       }
       same('画面の中身が、1字も違わない', [looks[1] === looks[0], looks[2] === looks[0], looks[0].includes('申請を受け付けました')], [true, true, true]);

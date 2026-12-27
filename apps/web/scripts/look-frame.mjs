@@ -52,7 +52,7 @@ async function fakeApi(context) {
   return api;
 }
 
-export function frameChecks({ same, until, still, overflow, shownOf, focusedName, engine, PATIENCE }) {
+export function frameChecks({ same, until, still, flushed, overflow, shownOf, focusedName, engine, PATIENCE }) {
   /**
    * タブを開く。look：画面の仕掛け（sample/frame/screens.tsx）。waitUntil：どこまで待って返すか。束を止めたままにする確かめでは、`commit` にする
    * （止めた束を待つあいだは、WebKit が、読み終わりを知らせないことがある。そのまま待つと、束を放す所まで、進まない）。
@@ -465,7 +465,8 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await work.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       await work.locator('[data-pane] a').nth(20).click();
       await until(() => at(work), ['/wishes', '祈願 - EliteRunDB', null]);
-      same('ほかへ移ると、留めるのをやめる', await stuck(work), '0px');
+      await arrived(work); // 待っているあいだに戻ると、前の画面が、そのまま出る（位置を戻す所を、通らない）
+      same('ほかへ移ると、留めるのをやめる', await until(() => stuck(work), '0px'), '0px');
       await work.goBack();
       same('中だけが流れる所も、見ていた所に戻る', await until(() => work.locator('[data-pane]').evaluate((el) => el.scrollTop).catch(() => -1), 800), 800);
       const low = await open(browser, '/tsurumi', { width: 568, height: 320 });
@@ -841,8 +842,8 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       await bad.locator('[data-fine]').waitFor();
       same('「もう一度」で、描ける', await at(bad), chars);
       await bad.evaluate(() => { globalThis.look.broken = true; });
-      await link(bad, '祈願').click();
-      await until(() => at(bad), ['/wishes', '祈願 - EliteRunDB', null]);
+      await link(bad, 'バッグ').click();
+      await bad.locator('[data-late]').waitFor(); // 待っているあいだに戻ると、前の画面は、描き直されずに、そのまま出る
       await bad.goBack();
       await until(() => at(bad), wrong);
       await link(bad, 'ホームへ').click();
@@ -995,7 +996,7 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
     }
   }
   Object.assign(checks, sheetChecks({ FRAME, open, hold, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
-  Object.assign(checks, moveChecks({ FRAME, open, same, until, still, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }));
+  Object.assign(checks, moveChecks({ FRAME, open, same, until, still, flushed, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }));
   Object.assign(checks, firstChecks({ FRAME, open, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
   Object.assign(checks, stopChecks({ FRAME, open, hold, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
   Object.assign(checks, enterChecks({ FRAME, open, hold, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine }));

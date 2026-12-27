@@ -476,9 +476,16 @@ export function stopChecks({ FRAME, open, hold, same, until, still, at, link, me
       await ready(low);
       await until(async () => (await bands(low))[0].length, 1);
       await until(() => low.evaluate(() => document.documentElement.style.getPropertyValue('--lead') !== ''), true); // 帯の高さの分が、下にも空いてから
+      /** いちばん下へ送る。字の形があとから届くと、下の帯の行が増えて、ページが伸びるので、伸びなくなるまで。 */
+      const bottom = async () => {
+        const sent = () => low.evaluate(() => { window.scrollTo(0, 1e6); return [document.fonts.status, window.scrollY]; });
+        let last = await sent();
+        await until(async () => { const before = last; await frames(low); last = await sent(); return last[0] === 'loaded' && last[1] === before[1]; }, true);
+        return last[1];
+      };
       const room = (more) => low.getByRole('main').evaluate((el, px) => { el.style.paddingBottom = px ? `calc(${getComputedStyle(el).paddingBottom} + ${px}px)` : ''; }, more);
       await room(30);
-      const end = await low.evaluate(() => { window.scrollTo(0, 1e6); return window.scrollY; });
+      const end = await bottom();
       await frames(low);
       await room(0);
       await frames(low);

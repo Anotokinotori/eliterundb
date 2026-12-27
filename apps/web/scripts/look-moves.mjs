@@ -16,7 +16,7 @@ const RUN = {
   team: null,
 };
 
-export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }) {
+export function moveChecks({ FRAME, open, same, until, still, flushed, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }) {
   const ways = (page) => page.getByRole('navigation', { name: '自分の狩り' });
   const WAYS = ['ホーム', '狩り履歴', 'ルート', '動画比較'];
   const pill = (page) => page.getByRole('link', { name: /^AI相談（/ });
@@ -434,7 +434,7 @@ export function moveChecks({ FRAME, open, same, until, still, link, menu, sheet,
         same(`${name}に替えると、前の関数の値を出さず、読めてから替わる`, await until(drawn, seen), seen);
       }
       const count = () => page.evaluate(() => globalThis.drawn.length);
-      const other = async (n) => { await page.evaluate((i) => globalThis.records.markOnce(`look.other-${i}`), n); await page.waitForTimeout(300); };
+      const other = async (n) => { await page.evaluate((i) => globalThis.records.markOnce(`look.other-${i}`), n); await page.waitForTimeout(300); await flushed(page); };
       await other(1); // React は、値が替わったあとの1度だけは、同じ値でも、描いてから捨てる
       const before = await count();
       await other(2);

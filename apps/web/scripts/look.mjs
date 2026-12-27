@@ -265,13 +265,26 @@ async function showNotice(page, notice = { tone: 'fail', text: '記録を送れ�
   const box = await text.boundingBox();
   return [box.x + 10, box.y + box.height / 2];
 }
+/**
+ * もう頼んである描き直しが、済むまで待つ。React と同じ順番待ち（MessageChannel）に並ぶので、機械が遅くても、先に並んだ分のあとになる。描いたあとに
+ * また頼む分があるので、何度か並ぶ。
+ */
+const flushed = (page) =>
+  page.evaluate(async () => {
+    for (let i = 0; i < 4; i++) {
+      const { port1, port2 } = new MessageChannel();
+      await new Promise((done) => { port1.onmessage = done; port2.postMessage(null); });
+      port1.close();
+    }
+  });
 /** 時計を止める（先に、clock.install が要る）。返すのは、時計だけを進める操作：その前に、指したことなどが、部品に届くまで待つ。 */
 async function holdClock(page) {
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000));
+  const settle = async () => { await page.waitForTimeout(100); await flushed(page); };
   return async (ms) => {
-    await page.waitForTimeout(100);
+    await settle();
     await page.clock.fastForward(ms);
-    await page.waitForTimeout(100);
+    await settle();
   };
 }
 /** 入れ物の見出しの字を選び取って、外の点で放す。 */
@@ -329,7 +342,7 @@ const dropTwo = async (page, group) => {
   return [first, await after('Budget')];
 };
 
-const frame = frameChecks({ same, until, still, overflow, shownOf, focusedName, engine: () => engine, PATIENCE });
+const frame = frameChecks({ same, until, still, flushed, overflow, shownOf, focusedName, engine: () => engine, PATIENCE });
 const CHECKS = {
   async 'はみ出さない'(browser) {
     const page = await open(browser);
@@ -1023,6 +1036,7 @@ const CHECKS = {
     same('指しているあいだは、消えない', await staying(), 1);
     await showNotice(page, { tone: 'fail', text: '送れませんでした' });
     await page.evaluate(() => window.notify({ text: 'ルートを複製しました' }));
+    await flushed(page);
     same('指しているあいだに来た知らせは、待つ。失敗は、下に並ぶ', await plates(), ['狩りを消しました', '送れませんでした']);
     await page.mouse.move(5, 5);
     same('離れると、待っていた知らせに替わる', await until(plates, ['送れませんでした', 'ルートを複製しました']), ['送れませんでした', 'ルートを複製しました']);
@@ -1501,9 +1515,9 @@ const CHECKS = {
     const without = await open(browser, { url });
     const guide = (page) => part(page, '使い方の説明').getByRole('group');
     same('見える所に来るまで、映像を読みに行かない', await guide(without).locator('video').count(), 0);
-    // WebKit は、読み終わるときに、送った所を頭に戻すことがあるので、動くまで送り直す。
-    const plays = () => guide(without).evaluate((el) => { el.scrollIntoView({ block: 'center' }); return el.querySelector('ol button > *').getAnimations()[0].playState; });
-    same('映像が届かなくても、絵は動き、映像の場所には、止めた絵がある', [await until(plays, 'running'), await until(() => guide(without).locator('video').count(), 0), await guide(without).locator('img').evaluate((el) => el.complete && el.naturalWidth > 0)], ['running', 0, true]);
+    /** 見える所へ送って、動くまで。WebKit は、読み終わるときに、送った所を頭に戻すことがある。描き終わる前に送ると、上の物が伸びて、外れることもある。 */
+    const plays = (page) => until(() => guide(page).evaluate((el) => { el.scrollIntoView({ block: 'center' }); return el.querySelector('ol button > *').getAnimations()[0].playState; }), 'running');
+    same('映像が届かなくても、絵は動き、映像の場所には、止めた絵がある', [await plays(without), await until(() => guide(without).locator('video').count(), 0), await guide(without).locator('img').evaluate((el) => el.complete && el.naturalWidth > 0)], ['running', 0, true]);
 
     // 開いたまま、場面の並びや字が差し替わっても、止めた絵と印が、古いまま残らない。
     const swap = await open(browser, { width: 320, height: 800, url: `${url}=one` });
@@ -1562,7 +1576,7 @@ const CHECKS = {
     await page.goto(url);
     await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
     same('画面の外では、映像を頼まない', asked, 0);
-    await guide(page).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await plays(page);
     const both = () => guide(page).evaluate((el) => {
       const video = el.querySelector('video');
       const at = (Number(el.querySelector('ol button > *').getAnimations()[0].currentTime) / 1000) % 9.2;
@@ -1570,17 +1584,15 @@ const CHECKS = {
     });
     same('届くと、映像が見えて、音は無い', await until(async () => { const { shown, paused, muted } = await both(); return [shown, paused, muted]; }, [true, false, true]), [true, false, true]);
     await guide(page).getByRole('listitem').nth(2).getByRole('button').click();
-    await page.waitForTimeout(600);
-    same('場面を移すと、映像も同じ時刻に移る', (await both()).apart < 0.3);
+    same('場面を移すと、映像も同じ時刻に移る', await until(async () => (await both()).apart < 0.3, true));
     await guide(page).getByRole('button').first().click();
     same('止めると、映像も止まる', await until(async () => (await both()).paused, true), true);
     await guide(page).getByRole('listitem').nth(1).getByRole('button').click();
-    await page.waitForTimeout(400);
-    same('止めたまま場面を移しても、同じ時刻', [(await both()).apart < 0.16, (await both()).paused], [true, true]);
+    same('止めたまま場面を移しても、同じ時刻', await until(async () => { const { apart, paused } = await both(); return [apart < 0.16, paused]; }, [true, true]), [true, true]);
 
     // 場面が1つなら、替わりめは、はじめに戻るときだけ。そこでも、映像を合わせる。
     await page.goto(`${url}=one`);
-    await guide(page).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await plays(page);
     const laps = await guide(page).evaluate(async (el) => {
       const seen = new Map();
       const end = performance.now() + 9000;

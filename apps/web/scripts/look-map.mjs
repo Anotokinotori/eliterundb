@@ -489,11 +489,14 @@ export function mapChecks({ same, until, open, engine, HOME }) {
     async '地図：絵の取り方と、片付け'(browser) {
       const page = await open(browser, { url: `${HOME}?map&slow=60`, width: 3840, height: 2160 });
       await page.evaluate(() => {
-        // 解いた絵の数と、閉じた数。
-        window.bitmaps = { made: 0, closed: 0 };
+        // 解いた絵の数と、閉じた数。`gate` を閉めると、解いた絵を、渡さずに待たせる。
+        window.bitmaps = { made: 0, closed: 0, held: 0 };
         const make = Reflect.get(window, 'createImageBitmap');
         window.createImageBitmap = async (...all) => {
           const bitmap = await make.apply(window, all);
+          window.bitmaps.held++;
+          await window.gate;
+          window.bitmaps.held--;
           window.bitmaps.made++;
           return bitmap;
         };
@@ -505,11 +508,15 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       });
       await until(() => stateOf(page), 'ready');
       await calm(page);
+      /** 外す。消えきるまで待つ。 */
+      const away = async () => {
+        await inside(page, ({ show }) => show(false));
+        await page.locator('[data-map]').waitFor({ state: 'detached' });
+      };
       // 数え始める前の絵を、全部閉じさせる。
-      await inside(page, async ({ maps, show }) => {
-        show(false);
-        await new Promise((done) => setTimeout(done, 300));
-        window.bitmaps = { made: 0, closed: 0 };
+      await away();
+      await inside(page, ({ maps, show }) => {
+        window.bitmaps = { made: 0, closed: 0, held: 0 };
         maps.asked.length = 0;
         show(true);
       });
@@ -555,15 +562,26 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       await inside(page, ({ stage }) => stage.show('2'));
       await calm(page);
       same('出ているあいだは、解いた絵を持つ', (await held()) > 0);
-      // 取りかけがあるうちに外す。あとから解けた絵も、残らない。
+      // 取りかけがあるうちに外す。残りを、やめる。
       await pace(400);
       const [so, stopped] = await counts();
       await inside(page, ({ stage }) => stage.show('3')); // まだ見ていない地図
       await until(async () => (await counts())[0] > so, true);
-      await inside(page, ({ show }) => show(false));
+      await away();
       await until(async () => (await counts())[1] > stopped, true);
-      await page.waitForTimeout(800);
-      same('外すと、解いた絵が、1枚も残らない', await until(held, 0), 0);
+      const left = await until(held, 0);
+      // 解いている途中で外す。あとから解けた絵も、残らない。
+      await pace(0);
+      await inside(page, ({ show }) => {
+        window.gate = new Promise((done) => { window.open_gate = done; });
+        show(true);
+      });
+      const solving = () => page.evaluate(() => window.bitmaps.held);
+      await until(async () => (await solving()) > 0, true);
+      await away();
+      await page.evaluate(() => window.open_gate());
+      await until(solving, 0);
+      same('外すと、解いた絵が、1枚も残らない', [left, await until(held, 0)], [0, 0]);
       // しまってある所に出しても、見えるまでは、頼まない（大きさだけが 0 の所は、ブラウザが、見えていると言う）。
       const hidden = (css) =>
         inside(page, async ({ maps, show }, rule) => {
@@ -577,11 +595,8 @@ export function mapChecks({ same, until, open, engine, HOME }) {
           const asked = maps.asked.length - from;
           document.adoptedStyleSheets.pop();
           for (const end = Date.now() + 30_000; maps.asked.length === from && Date.now() < end; ) await nap(50);
-          const later = maps.asked.length - from;
-          show(false);
-          await nap(100);
-          return [asked, later > 0];
-        }, css);
+          return [asked, maps.asked.length > from];
+        }, css).finally(away);
       same('しまってある所に出したときは、出てくるまで、絵を頼まない', await hidden('display: none !important'), [0, true]);
       same('大きさが 0 の所に出したときも', await hidden('width: 0 !important; height: 0 !important'), [0, true]);
       await inside(page, ({ show }) => show(true));

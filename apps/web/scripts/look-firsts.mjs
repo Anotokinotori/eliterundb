@@ -54,6 +54,8 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
   /** 案内の［ログイン］が、押せるか（出かけている途中は、押せない）。 */
   const ready = async (page) => (await dialog(page, LOGIN).getByRole('button', { name: 'ログイン' }).getAttribute('aria-disabled')) !== 'true';
   const saved = (page) => page.locator('[data-saved]').textContent();
+  /** 「使う」の画面が、ログインの今と、止めている物を、知るまで。押すとどうなるかは、知っているかで変わるので、押す前に待つ。 */
+  const known = (page, state = 'out') => until(() => page.locator('[data-known]').textContent(), `${state} known`);
 
   return {
     async '枠・印：入っていない・入った・開いた'(browser) {
@@ -372,6 +374,7 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
         await sheet(page).getByRole('link', { name: 'アカウント・設定' }).click();
         await button(page, '同期する').waitFor();
         await session(page, NOBODY);
+        await known(page);
         await sheet(page).waitFor({ state: 'detached' });
         await page.waitForTimeout(300);
         await scrollTo(page, 700);
@@ -413,6 +416,7 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
         await button(page, '同期する').click();
         await inside(dialog(page, LOGIN));
         await session(page, SOMEONE);
+        await known(page, 'in');
         await none(page);
         same(`${width}：別のタブでログインが済むと、閉じて、押した所へ`, await until(() => focusedName(page), '同期する'), '同期する');
         await button(page, '同期する').click();
@@ -421,6 +425,7 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
         await button(page, '断られた').click();
         await inside(dialog(page, LOGIN));
         await session(page, NOBODY);
+        await known(page);
         await page.waitForTimeout(300);
         same(`${width}：サーバーに断られて開いた案内は、ログアウトしても、開いたまま`, await dialog(page, LOGIN).count(), 1);
         await page.keyboard.press('Escape');
@@ -434,7 +439,7 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
       const page = await open(browser, '/', { height: 700 });
       await page.locator('[data-rows]').waitFor();
       await page.goto(`${FRAME}/account`);
-      await button(page, '同期する').waitFor();
+      await known(page);
       await scrollTo(page, 650);
       await button(page, '同期する').click();
       await inside(dialog(page, LOGIN));
@@ -454,8 +459,7 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
 
       // 止めている・つながらない・始められない。
       const halted = await open(browser, '/account', { api: { health: healthy({ features: ['login'] }) } });
-      await button(halted, '同期する').waitFor();
-      await halted.waitForTimeout(300);
+      await known(halted);
       await button(halted, '同期する').click();
       await inside(dialog(halted, LOGIN));
       same('押す前から止まっていると分かっていれば、先に言う', [await dialog(halted, LOGIN).getByText('ログインは、いまメンテナンス中です。').count(), await dialog(halted, LOGIN).getByRole('button', { name: 'ログイン' }).count()], [1, 0]);
@@ -463,8 +467,7 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
       await none(halted);
       halted.api.health = healthy();
       await halted.reload();
-      await button(halted, '同期する').waitFor();
-      await halted.waitForTimeout(300);
+      await known(halted);
       halted.api['login/discord'] = json(503, { error: 'feature-stopped' });
       await button(halted, '同期する').click();
       await inside(dialog(halted, LOGIN));
@@ -488,7 +491,8 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
       await sheet(quits).getByRole('link', { name: 'アカウント・設定' }).click();
       await button(quits, '同期する').waitFor();
       await session(quits, NOBODY);
-      await quits.waitForTimeout(300);
+      await known(quits);
+      await sheet(quits).waitFor({ state: 'detached' });
       await quits.context().route('https://discord.com/**', (route) => route.abort());
       let gone = 0;
       quits.on('request', (request) => { if (request.url().startsWith('https://discord.com/')) gone++; });
@@ -555,8 +559,7 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
       await quits.context().close();
 
       const far = await open(browser, '/account', { api: { session: null } });
-      await button(far, '断られた').waitFor();
-      await far.waitForTimeout(300);
+      await known(far, 'unknown');
       await button(far, '同期する').click();
       same('つながらず、入っているかが分からないあいだは、通す', [await until(() => saved(far), '1'), await far.getByRole('dialog').count()], ['1', 0]);
       await button(far, '断られた').click();
@@ -569,6 +572,7 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
 
       // 書きかけのある画面では、案内を閉じて、消してよいかを尋ねる。ブラウザの窓は、出さない。
       const draft = await open(browser, '/account');
+      await known(draft);
       await draft.context().route('https://discord.com/**', (route) => route.abort());
       const asks = [];
       draft.on('dialog', (one) => { asks.push(one.type()); void one.dismiss(); });
@@ -607,12 +611,15 @@ export function firstChecks({ FRAME, open, depart, same, until, still, link, men
 
       // 出かけている途中で、ブラウザの「中止」を押した。Chromium は、移っている途中のページを、外から読めないので、中で書き留める。
       const stays = await open(browser, '/account');
+      await known(stays);
       await stays.context().route('https://discord.com/**', () => {});
       await button(stays, '同期する').click();
       await inside(dialog(stays, LOGIN));
       await stays.evaluate(() => {
         globalThis.seen = [];
-        setInterval(() => { const now = [...document.querySelectorAll('[role=dialog] button')].at(-1)?.getAttribute('aria-disabled') === 'true'; if (globalThis.seen.at(-1) !== now) globalThis.seen.push(now); }, 50);
+        const see = () => { const now = [...document.querySelectorAll('[role=dialog] button')].at(-1)?.getAttribute('aria-disabled') === 'true'; if (globalThis.seen.at(-1) !== now) globalThis.seen.push(now); };
+        see();
+        setInterval(see, 50);
         addEventListener('beforeunload', () => setTimeout(() => window.stop(), 1500)); // 移り始めてから。押すより先に止めると、そのあとの移動は、終わらない
       });
       // 移動の終わりを、待たない：押し終わる前に移り始めると（遅い機械）、WebKit では、止めても、終わったと知らされない。
