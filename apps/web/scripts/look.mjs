@@ -1,4 +1,4 @@
-// 見本の画面を、本物のブラウザで動かして確かめ、いくつかの幅で撮る（DK-0089）。手元だけで使う。
+// 見本の画面を、本物のブラウザで動かして確かめ、いくつかの幅で撮る（DK-0089）。手元と、手で起こすワークフロー（look.yml）で使う。
 //
 //   npm run look -w @eliterundb/web                      3つのブラウザで動きを確かめ、画面を撮る（メモリの空きがあれば、同時に走らせる）
 //   npm run look -w @eliterundb/web -- chromium          1つのブラウザだけ
@@ -13,7 +13,7 @@
 // - 撮ったものは .look/（Git に入らない）。並べる相手には、公開してはいけない絵が写ることがあるので、外に出さない。
 // - ブラウザは npx playwright install で入れる。
 import { fork } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, freemem } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -2490,17 +2490,24 @@ async function share(engines) {
 
 // 同じ写しで2つ走ると、出力のフォルダを消し合い、関わりのない確かめが落ちる。あとのほうを、断る。
 const RUNNING = join(OUT, 'pid');
-try {
-  const other = Number(readFileSync(RUNNING, 'utf8')) || NaN; // 空のファイルの 0 は、自分のことになる
-  process.kill(other, 0); // 居なければ、投げる
-  console.error(`この写しでは、もう1つ走っています（${other}）。終わってから、もう1度。`);
+/** 前に走らせた回が、いまも走っているか。外から止められた回の番号は、残っていて、ほかのプロセスが使っていることがある。 */
+function isLooking(pid) {
+  try {
+    process.kill(pid, 0); // 居なければ、投げる
+    return !existsSync('/proc/self') || readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('look.mjs');
+  } catch {
+    return false;
+  }
+}
+const other = existsSync(RUNNING) ? Number(readFileSync(RUNNING, 'utf8')) : 0;
+if (other > 0 && isLooking(other)) {
+  console.error(`この写しでは、もう1つ走っています（${other}）。終わってから、もう1度。走っていないはずなら、${RUNNING} を消す。`);
   process.exit(1);
-} catch {
-  // 走っていない。
 }
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 writeFileSync(RUNNING, String(process.pid));
+process.on('exit', () => rmSync(RUNNING, { force: true }));
 const servers = [await serve(), await serveFrame({ web: WEB, out: OUT, headers: headers() })];
 try {
   const besideAt = args.indexOf('--beside');

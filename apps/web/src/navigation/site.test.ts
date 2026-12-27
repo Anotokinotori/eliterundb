@@ -775,6 +775,83 @@ describe('書きかけの守り', () => {
     }
   });
 
+  /** 総合メニューなどを開いたまま、戻る（進む）を1度止めて、もとの所へ戻す分が、まだ届いていない形。 */
+  async function held(way: 'back' | 'forward', { lose = 0, slow = 1 }, ...sheets: SheetTo[]) {
+    const it = await open(...sheets);
+    if (way === 'forward') {
+      it.site.go('/wishes');
+      await it.settle();
+      it.win.history.back();
+      await it.settle();
+    }
+    const closeTop = vi.spyOn(layers, 'closeTop').mockReturnValueOnce(true);
+    const before = it.win.all();
+    it.win.slow = slow;
+    it.win.history[way]();
+    it.win.lose = lose;
+    await vi.advanceTimersByTimeAsync(slow + 20);
+    closeTop.mockRestore();
+    expect(it.win.all()[1]).not.toBe(before[1]); // 住所だけが、先へ行っている
+    return it;
+  }
+  const rest = async (it: Awaited<ReturnType<typeof open>>) => {
+    await vi.advanceTimersByTimeAsync(6000);
+    it.show();
+    return [...it.win.all(), it.history.location.href];
+  };
+
+  test('直すのを待つあいだにリンクを押しても、見ていた画面が履歴から消えない。閉じる・戻るのあとに押しても、押した順に移る', async () => {
+    const links = [on('/bag', A), '/wishes'];
+    for (const [form, press, after] of [
+      ['打ち消された', () => {}, ['/bag', ...links]],
+      ['遅い', () => {}, ['/bag', ...links]],
+      ['打ち消された', (site: Site) => site.close(1), ['/bag', '/wishes']],
+      ['打ち消された', (site: Site) => site.back('/'), ['/bag', '/wishes']],
+    ] as const) {
+      const it = await held('back', form === '遅い' ? { slow: 300 } : { lose: 1 }, A);
+      press(it.site);
+      await vi.advanceTimersByTimeAsync(form === '遅い' ? 100 : 400);
+      it.site.go('/wishes');
+      const all = ['/hunt', ...after];
+      expect([form, ...(await rest(it))]).toEqual([form, all, all.length - 1, '/wishes']);
+      it.win.history.back();
+      expect((await rest(it)).slice(1)).toEqual([all.length - 2, all.at(-2)]); // 住所だけが替わる、ということが無い
+    }
+  });
+
+  test('直すのを待つあいだに、続けてリンクを押したら、さいごに押した所へ。残して、あとで動かすことは無い', async () => {
+    const it = await held('back', { lose: 1 });
+    it.site.go('/wishes');
+    await vi.advanceTimersByTimeAsync(200);
+    it.site.go('/');
+    expect(await rest(it)).toEqual([['/hunt', '/bag', '/'], 2, '/']);
+    it.win.history.back();
+    expect(await rest(it)).toEqual([['/hunt', '/bag', '/'], 1, '/bag']);
+  });
+
+  test('直すのを待つあいだの置き換えも、出ている所を置き換える', async () => {
+    const it = await held('forward', { lose: 1 }, A);
+    it.site.go(on('/bag', B), { replace: true });
+    const [all, at] = await rest(it);
+    expect([at, (all as string[])[2], (all as string[])[3]]).toEqual([2, on('/bag', B), '/wishes']);
+  });
+
+  test('直すのを待つあいだに、外へ出かけると答えたら、するのは、さいごの1つ。出かけるときに、ブラウザが、また尋ねない', async () => {
+    for (const more of [0, 1]) {
+      const it = await held('back', { lose: 1 }, A);
+      for (let i = 0; i < more; i++) it.win.history.back(); // さらにずれる。直ったことが、移り終わったのと同じに、聞こえる
+      await vi.advanceTimersByTimeAsync(20);
+      expect(it.win.all()[1]).toBe(1 - more);
+      it.site.draft(0);
+      it.site.close(1);
+      const guarded: boolean[] = [];
+      it.site.away(() => guarded.push(it.win.unload()), () => null);
+      expect(it.asked()).toBe(0);
+      leaving.answer(true);
+      expect([more, (await rest(it))[1], guarded]).toEqual([more, 2, [false]]);
+    }
+  });
+
   test('止めた戻るは、まだ見ていない行き先の扱いを、変えない', async () => {
     const it = await open(A);
     it.site.draft(1);

@@ -163,9 +163,9 @@ export class Site {
   #tired: ReturnType<typeof setTimeout> | undefined;
   /** 止めた戻るのずれを、見に行く（#steady）。 */
   #calm: ReturnType<typeof setTimeout> | undefined;
-  /** 自分で戻る前に、そのずれが直るのを待っている（#pop）。 */
+  /** 自分で動く前に、そのずれが直るのを待っている（#straight）。 */
   #turn: ReturnType<typeof setTimeout> | undefined;
-  /** 着いてから、すること。 */
+  /** 着いてから・待ち終わってから、すること。 */
   #later: (() => void)[] = [];
   /** 戻る操作を止めた。住所は、もとのまま。 */
   #held = false;
@@ -342,7 +342,7 @@ export class Site {
   readonly go = (to: string, options: GoOptions = {}) => this.#go(readAddress(to), options, this.#pressed ?? focused());
 
   #go(next: PageAddress, { replace = false, went }: GoOptions, pressed: HTMLElement | null) {
-    if (this.#leaving) {
+    if (this.#leaving || this.#turn !== undefined) {
       this.#later.push(() => this.#go(next, { replace, ...(went && { went }) }, pressed));
       return;
     }
@@ -398,12 +398,7 @@ export class Site {
     this.router.history.replace(href, stateOf(from, over), { ignoreBlocker: true });
   }
   /** 自分で戻る（確かめ済み）。着くまで、ほかの移動は待たせる。 */
-  #pop(steps: number, tries = 50) {
-    if (this.#drift() !== 0 && tries > 0) {
-      this.#turn = setTimeout(() => this.#pop(steps, tries - 1), 100); // 止めた戻るが、まだ直っていない（#steady）。直ってから、数える
-      return;
-    }
-    this.#turn = undefined;
+  #pop(steps: number) {
     this.#leaving = true;
     clearTimeout(this.#tired);
     this.#tired = setTimeout(() => this.#landed(), SLOW);
@@ -430,6 +425,23 @@ export class Site {
       if (tries > 1) this.#steady(tries - 1);
     }, SLOW);
   }
+  /**
+   * 履歴に触るのは、止めた戻るのずれが、直ってから（#steady）。ずれたまま戻ると、行きすぎる。ずれたまま足すと、見ていた画面が履歴から消えて、
+   * 次の「戻る」で、住所だけが替わる。待つあいだに頼まれた移動は、そのあとに。
+   */
+  #straight(act: () => void, tries = 50) {
+    clearTimeout(this.#turn);
+    if (this.#drift() !== 0 && tries > 0) {
+      this.#turn = setTimeout(() => this.#straight(act, tries - 1), 100);
+      return;
+    }
+    this.#turn = undefined;
+    act();
+    if (!this.#leaving) this.#next();
+  }
+  #next() {
+    for (const next of this.#later.splice(0)) next();
+  }
   /** 戻る操作を、止める。 */
   #hold(): true {
     this.#held = true;
@@ -439,8 +451,9 @@ export class Site {
   #landed() {
     this.#leaving = false;
     clearTimeout(this.#tired);
+    if (this.#turn !== undefined) return; // 待っていたずれが、直っただけ。動くのは、これから
     if (this.#settled()) for (const draft of this.#drafts) draft.given = false; // 移らなかった（やめた・戻る動きが起きなかった）
-    for (const next of this.#later.splice(0)) next();
+    this.#next();
   }
 
   /** 入れ物を閉じて、next の形にする：開く前の所まで戻り、そこが違う形なら（直接開いた・下も入れ替えた）、置き換えて直す。 */
@@ -496,13 +509,13 @@ export class Site {
   }
   /** level 枚目から上の中身を消す前に：書きかけがあれば、尋ねてから。 */
   #leave(level: number, from: HTMLElement | null, act: () => void) {
-    if (!this.#unsaved(level)) return act();
+    if (!this.#unsaved(level)) return this.#straight(act);
     leaving.ask({
       level,
       from,
       go: () => {
         for (const draft of this.#drafts) if (draft.level >= level) draft.given = true;
-        act();
+        this.#straight(act);
       },
     });
   }

@@ -52,10 +52,14 @@ function htmlProblems(source: string) {
 }
 
 function layerProblems(html: string, bundle: Record<string, BundleItem>) {
-  const read = [...html.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*>/gi)].map(([link]) => {
-    const item = bundle[/\bhref="\/([^"]*)"/i.exec(link)?.[1] ?? ''];
-    return item?.type === 'asset' ? text(item.source) : '';
-  });
+  const read: string[] = [];
+  for (const [link] of html.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*>/gi)) {
+    const href = /\bhref="([^"]*)"/i.exec(link)?.[1] ?? '';
+    if (!inside(href)) continue; // htmlProblems が言う
+    const item = bundle[href.replace(/^\//, '')];
+    if (item?.type !== 'asset') return [`ページが読む CSS が、組み立てたものの中に見つかりません（${href}）。層の順を、確かめられません。`];
+    read.push(text(item.source));
+  }
   const names = [...read.join('\n').matchAll(/@layer\s+([^{;]+)/g)].flatMap((m) => (m[1] ?? '').split(',').map((name) => name.trim()));
   const met = [...new Set(names)].filter((name) => LAYERS.includes(name));
   const right = LAYERS.filter((name) => met.includes(name));

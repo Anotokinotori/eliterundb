@@ -595,6 +595,52 @@ export function frameChecks({ same, until, still, overflow, shownOf, focusedName
       }
     },
 
+    async '枠：止めた戻るのあとに押す'(browser) {
+      // メニューを閉じるだけにした戻るの、もとの所へ戻す分が、まだ届いていないうちに押す。履歴が、出ている画面とずれたまま足すと、
+      // 見ていた画面が履歴から消え、次の戻るで、住所だけが替わる。
+      const chars = ['/characters', 'キャラ - EliteRunDB', 'キャラ'];
+      const matched = (page) => until(async () => { const now = await at(page); const n = /^\/records\/r0*(\d+)$/.exec(now?.[0] ?? '')?.[1]; return JSON.stringify(now) === JSON.stringify(n ? recordAt(Number(n)) : HOME); }, true);
+      for (const { form, late, steps } of [
+        { form: '戻す分が遅い端末で、すぐにリンク', late: 300, steps: [[0, 'back'], [100, 'キャラ']] },
+        { form: '戻す分が遅い端末で、「← 戻る」、リンク', late: 300, steps: [[0, 'back'], [100, '戻る'], [100, 'キャラ']] },
+        { form: '同じ瞬間に2度戻って、リンク', late: 0, steps: [[0, 'back'], [0, 'back'], [200, 'キャラ']] },
+        { form: '同じ瞬間に2度戻って、「← 戻る」、リンク', late: 0, steps: [[0, 'back'], [0, 'back'], [200, '戻る'], [300, 'キャラ']] },
+        { form: '同じ瞬間に2度進んで、リンク', late: 0, steps: [[0, 'forward'], [0, 'forward'], [200, 'キャラ']] },
+      ]) {
+        const page = await open(browser, '/', { api: { session: SOMEONE } });
+        await ready(page);
+        await link(page, '記録 5').click();
+        for (const n of [5, 6]) {
+          await until(() => at(page), recordAt(n));
+          await link(page, '次の記録').click();
+        }
+        await until(() => at(page), recordAt(7));
+        await page.goBack();
+        await until(() => at(page), recordAt(6)); // 前にも、後ろにも、1つより多くある
+        await menu(page).click();
+        await still(page);
+        await page.evaluate(async ([late, steps]) => {
+          const go = history.go.bind(history);
+          if (late) history.go = (n) => void setTimeout(() => go(n), late);
+          for (const [wait, what] of steps) {
+            if (wait) await new Promise((done) => setTimeout(done, wait));
+            if (what === 'back' || what === 'forward') history[what]();
+            else if (what === '戻る') [...document.querySelectorAll('a')].find((a) => a.textContent.endsWith('戻る'))?.click(); // 2度めが通って、ホームまで戻るブラウザでは、無い
+            else document.querySelector('header a[href="/characters"]').click();
+          }
+        }, [late, steps]);
+        await until(() => at(page), chars);
+        await page.waitForTimeout(2500); // あとから動く物があるなら、もう動いている
+        same(`${form}：さいごに押した所に、居る`, await at(page), chars);
+        for (const n of [1, 2]) {
+          await page.goBack();
+          same(`${form}：そのあと${n}つ戻っても、住所と中身が合う`, await matched(page), true);
+        }
+        quiet(page, form);
+        await page.context().close();
+      }
+    },
+
     async '枠：ログインの今'(browser) {
       const page = await open(browser, '/', { api: { session: null } });
       await menu(page).click();
