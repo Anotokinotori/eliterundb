@@ -113,8 +113,8 @@ jobs:
       fail-fast: false
       matrix:
         browser: [webkit]
-        round: [1, 2, 3, 4]
-        only: [v4 localhost, both localhost, v4 127.0.0.1]
+        round: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        only: ['試し：開く']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -134,7 +134,7 @@ jobs:
       - name: 見本の画面を動かして確かめる
         env:
           ONLY: ${{ matrix.only }}
-        run: node apps/web/scripts/stuck.mjs ${{ matrix.browser }} $ONLY 540 8
+        run: npm run look -w @eliterundb/web -- ${{ matrix.browser }} ${ONLY:+--only "$ONLY"}
 
   # ほかの全部のジョブの結果を、1つにまとめる。main の保護は、このジョブの名前を必須にしている（DK-0028）。
   # if: always() が要る：外すと、ほかのジョブが落ちたときに、このジョブは飛ばされ、GitHub は飛ばされた必須の確かめを「通った」と数える。

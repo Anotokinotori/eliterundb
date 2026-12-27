@@ -12,8 +12,8 @@
 //   本番でだけ止まる物（差し込んだスタイル・外への通信など）に、手元で気づくため。
 // - 撮ったものは .look/（Git に入らない）。並べる相手には、公開してはいけない絵が写ることがあるので、外に出さない。
 // - ブラウザは npx playwright install で入れる。
-import { fork } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execSync, fork } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, freemem } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -72,7 +72,35 @@ async function serve() {
       rolldownOptions: { input: join(WEB, 'sample/index.html'), treeshake: { moduleSideEffects: [{ test: /[\\/]packages[\\/]domain[\\/]/, sideEffects: false }] } },
     },
   });
-  return preview({ root: WEB, configFile: false, appType: 'mpa', logLevel: 'warn', build: { outDir: SITE }, preview: { port: PORTS.sample, strictPort: true, headers: headers() } });
+  const server = await preview({ root: WEB, configFile: false, appType: 'mpa', logLevel: 'warn', build: { outDir: SITE }, preview: { port: PORTS.sample, strictPort: true, headers: headers() } });
+  if (only.includes('試し')) watch(server.httpServer);
+  return server;
+}
+/** 試し（main に入れない）：サーバーから見た、つながり・頼み・返しを、1行ずつ書く。 */
+function watch(http) {
+  let nth = 0;
+  const quietOnes = new Map();
+  const put = (...line) => appendFileSync(join(OUT, 'server.log'), `${Date.now()} ${line.join(' ')}\n`);
+  http.on('connection', (c) => {
+    c.nth = ++nth;
+    put('つながる', c.nth, c.remotePort);
+    quietOnes.set(c, Date.now());
+    c.on('close', () => { quietOnes.delete(c); put('切れる', c.nth, `読んだ=${c.bytesRead}`, `書いた=${c.bytesWritten}`); });
+  });
+  http.on('clientError', (e, c) => put('読めない', c.nth, e.code));
+  http.prependListener('request', (req, res) => {
+    quietOnes.delete(req.socket);
+    put('頼み', req.socket.nth, req.url);
+    res.on('finish', () => put('返し終わる', req.socket.nth, req.url, res.statusCode, `書いた=${req.socket.bytesWritten}`));
+    res.on('close', () => { if (!res.writableFinished) put('返し終わらない', req.socket.nth, req.url, `頭=${res.headersSent}`, `終わり=${res.writableEnded}`); });
+  });
+  let last = Date.now();
+  setInterval(() => {
+    const now = Date.now();
+    if (now - last > 1500) put('サーバーが止まっていた', now - last - 500);
+    last = now;
+    for (const [c, at] of quietOnes) if (now - at > 5000 && now - at < 5600) put('頼みが来ない', c.nth, `読んだ=${c.bytesRead}`, c.remotePort);
+  }, 500).unref();
 }
 
 /** 待つ長さの限り（ミリ秒）。合えば、すぐ進む。メモリの足りない PC では、一覧の描き直しや、入れ物が開くのに、10 秒を超えることがある。 */
@@ -320,7 +348,8 @@ const CHECKS = {
       page.on('framenavigated', (f) => note(`移 ${f.url().slice(-50)}`));
       page.on('load', () => note('load'));
       page.on('domcontentloaded', () => note('dom'));
-      const ok = await page.goto(HOME, { timeout: 15_000 }).then(() => true, () => false);
+      const mark = `n=${lane}-${n}`;
+      const ok = await page.goto(`${HOME}?${mark}`, { timeout: Number(process.env.TRY_LIMIT ?? 15_000) }).then(() => true, () => false);
       if (ok) slow.push(Date.now() - from);
       else {
         bad++;
@@ -338,8 +367,17 @@ const CHECKS = {
         console.log(`試し：止まった（${lane} の ${n} 回め）：${JSON.stringify(inside)}`);
         console.log(`試し：まだ届かない物：${JSON.stringify([...pending].map((r) => r.url().slice(-60)))}`);
         console.log(`試し：音：${JSON.stringify([...heard.slice(0, 25), '……', ...heard.slice(-25)])}`);
-        const later = await page.waitForLoadState('load', { timeout: 40_000 }).then(() => `来た（${Date.now() - from}）`, () => 'まだ来ない');
-        console.log(`試し：さらに待つと、load は：${later}。終わりの音：${JSON.stringify(heard.slice(-6))}`);
+        const run = (cmd) => { try { return execSync(cmd, { encoding: 'utf8' }); } catch (e) { return String(e.message).slice(0, 200); } };
+        const server = () => readFileSync(join(OUT, 'server.log'), 'utf8').split('\n').map((line) => [Number(line.split(' ')[0]) - from, line.split(' ').slice(1).join(' ')]);
+        const said = server();
+        const mine = said.filter(([, line]) => line.includes(mark) && !line.includes(`${mark}0`)).map(([, line]) => line.split(' ')[1]);
+        console.log(`試し：サーバーの側（この頼み）：${JSON.stringify(said.filter(([, line]) => mine.includes(line.split(' ')[1])))}`);
+        console.log(`試し：サーバーの側（そのころの全部）：${JSON.stringify(said.filter(([at]) => at > -300 && at < 1500).slice(0, 80))}`);
+        console.log(`試し：サーバーの側（変わったこと）：${JSON.stringify(said.filter(([at, line]) => at > -2000 && /来ない|止まって|読めない|終わらない/.test(line)))}`);
+        console.log(`試し：つながり：${run(`ss -tanpo '( sport = :${PORTS.sample} or dport = :${PORTS.sample} )' | grep -v TIME-WAIT | head -60`)}`);
+        console.log(`試し：プロセス：${run('ps -eo pid,ppid,etimes,stat,wchan:24,args | grep -i "wpe\\|minibrowser" | grep -v grep | cut -c1-150')}`);
+        for (let i = 0; i < 60 && pending.size > 0; i++) await page.waitForTimeout(1000);
+        console.log(`試し：さらに待つと：${pending.size > 0 ? 'まだ来ない' : '来た'}（${Date.now() - from}）。終わりの音：${JSON.stringify(heard.slice(-6))}`);
       }
       await context.close();
     }
