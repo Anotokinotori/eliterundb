@@ -20,7 +20,7 @@ import { gate, tellStopped } from './gate.ts';
 import { arriveFromLogin, LOGIN_TROUBLE, signIn } from './login.ts';
 import { deviceMemory } from './memory.ts';
 import { News, type NewsEntry } from './news.ts';
-import { type PageFeatures, SiteStatus } from './status.ts';
+import { type PageFeatures, SiteStatus, type Status } from './status.ts';
 
 /** 画面のほうが決める表。 */
 export type Tables = {
@@ -122,14 +122,15 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
     site.go(addressOf('enter'), { replace: true });
     if (status.shown().session.state !== 'in') void entrance.check(linked.key, true);
   });
-  // ほかのタブで済んだら、「できませんでした。もう一度」は、もう当たらない。
-  let was = status.shown().session.state;
+  // ほかの所で済んだか、いる人が替わったら、「できませんでした。もう一度」は、もう当たらない。替わったことを言う知らせ（印 switched）は、読むまで残す。
+  const standing = ({ session }: Status) => (session.state === 'in' ? `${session.id} ${session.withdrawing === null}` : session.state);
+  let was = standing(status.shown());
   status.subscribe(() => {
-    const { state } = status.shown().session;
-    if (state === was) return;
-    was = state;
-    if (state === 'out') clearFail('sign-out');
-    if (state === 'in') clearFail('login');
+    const now = standing(status.shown());
+    if (now === was) return;
+    was = now;
+    clearFail('sign-out', 'withdrawal', 'sync', 'publish');
+    if (status.shown().session.state === 'in') clearFail('login');
   });
   // 出かけたページが、ブラウザの「戻る」で、そのまま生き返った。
   window.addEventListener('pageshow', ({ persisted }) => persisted && entrance.settle());

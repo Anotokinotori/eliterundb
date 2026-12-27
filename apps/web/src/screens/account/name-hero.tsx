@@ -64,7 +64,7 @@ export function NameHero({ session }: { session: Extract<Session, { state: 'in' 
 
   const send = async () => {
     if (next === null || !fresh || sending) return;
-    clearFail('name');
+    clearFail('switched');
     setSending(true);
     const told = naming();
     // だれのつもりで変えるかを書く：ほかのタブでログインが替わっていれば、サーバーが断る。
@@ -79,7 +79,7 @@ export function NameHero({ session }: { session: Extract<Session, { state: 'in' 
       if (isShown) notify({ text: session.named ? '名前を変えました' : '名前を決めました' });
     } else if (reply.type === 'ok') setTrouble('名前を変えられるのは、1日5回までです。');
     else if (reply.type === 'offline') setTrouble('つながりませんでした。もう一度、押してください。');
-    else if (reply.type === 'refused' && reply.code === 'other-account') notify({ tone: 'fail', key: 'name', text: 'ほかのタブでログインが替わったので、名前は変えていません。' });
+    else if (reply.type === 'refused' && reply.code === 'other-account') notify({ tone: 'fail', key: 'switched', text: 'ほかのタブでログインが替わったので、名前は変えていません。' });
     else if (reply.type === 'refused' && reply.code === 'bad-request') setTrouble('この名前は、使えません。');
     else if (restOf(reply) === null) setTrouble('いまは、変えられませんでした。少し待って、もう一度、押してください。');
   };

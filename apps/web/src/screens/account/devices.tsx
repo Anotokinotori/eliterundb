@@ -56,7 +56,7 @@ function List({ account, freed, fail }: Omit<DevicesProps, 'open' | 'setOpen'>) 
     return why === null ? <Again says="つないだ端末を、いま読めません" act={load} /> : <Resting what="つないだ端末の一覧" why={why} />;
   }
   const remove = async (row: ListedDevice) => {
-    clearFail('sync');
+    clearFail('sync', 'switched');
     const got = await sync.remove(account, row.device);
     if (got.type !== 'removed') {
       fail('外せませんでした', got);

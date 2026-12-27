@@ -92,13 +92,6 @@ export function SyncPart({ session }: { session: Extract<Session, { state: 'in' 
     tried.current = null;
   }, [trying, running, says]);
 
-  /** いま出ている知らせは、やり直せば消える「できなかった」か。別の人に替わったことは、読むまで残す。 */
-  const failed = useRef(false);
-  // できなかったと言ったあとで、つなぎが替わった（答えだけが、届いていなかった）。
-  useEffect(() => {
-    if (failed.current) clearFail('sync');
-    failed.current = false;
-  }, [status.link]);
   /** done：断られる前に、済んだこと。 */
   const fail = (what: string, { type }: Trouble, done = '') => {
     const why = {
@@ -108,8 +101,7 @@ export function SyncPart({ session }: { session: Extract<Session, { state: 'in' 
       failed: 'ページを読み込み直して、もう一度、押してください。',
     };
     const said = type === 'switched' ? why.switched : `${what}。${type in why ? why[type as keyof typeof why] : 'もう一度、押してください。'}`;
-    failed.current = type !== 'switched';
-    notify({ tone: 'fail', key: 'sync', text: done + said });
+    notify({ tone: 'fail', key: type === 'switched' ? 'switched' : 'sync', text: done + said });
   };
   const connect = async (done?: string) => {
     const got = await sync.connect(session.id, traits);
@@ -147,7 +139,7 @@ export function SyncPart({ session }: { session: Extract<Session, { state: 'in' 
   };
   const press = (what: SyncAct | 'leave', at: number) => {
     if (fresh(at)) return;
-    clearFail('sync');
+    clearFail('sync', 'switched');
     setDoing(what);
     void DO[what]().finally(() => setDoing(null));
   };

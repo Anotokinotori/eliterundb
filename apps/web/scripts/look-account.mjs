@@ -186,13 +186,17 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
   const show = async (page, from) => { await page.getByRole('button', { name: `${from === 'trash' ? 'この端末のごみ箱' : '書き換わる前のもの'}を見る`, exact: true }).click(); return until(async () => (await lines(page, from)).length > 0, true); };
   /** その行の、操作。 */
   const act = (page, from, at = 0) => page.locator(`[data-left=${from}] li`).nth(at).getByRole('button');
-  /** 並び（list）の at 番めの行の操作を、続けて2度押す。2度めは、画面が替わった、その瞬間に、同じ所へ。 */
+  /** 並び（list）の at 番めの行の操作を、続けて2度押す。2度めは、画面が替わった、その瞬間に、同じ所へ。前に押したことが済むまでは、押しても受けないので、押せるようになってから。 */
   const twice = (page, list, at) => page.evaluate(async ([which, n]) => {
     const row = () => document.querySelectorAll(`${which} li`)[n];
+    const button = () => row()?.querySelector('button');
+    const end = performance.now() + 30_000;
+    const passes = async (what, wait) => { while (wait()) { if (performance.now() > end) throw new Error(`待ちきれなかった：${what}`); await new Promise(requestAnimationFrame); } };
+    await passes('押せるようになる', () => button().ariaDisabled === 'true');
     const seen = row().textContent;
-    row().querySelector('button').click();
-    while (row()?.textContent === seen) await new Promise(requestAnimationFrame);
-    row()?.querySelector('button').click();
+    button().click();
+    await passes('行が替わる', () => row()?.textContent === seen);
+    button()?.click();
   }, [list, at]);
   /** 保存にある、その種類の中身。 */
   const values = async (page, kind) => page.evaluate(async ([name, want]) => {
@@ -524,6 +528,9 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       cloud.who = { id: 'a1', admitted: true, suspended: false };
       await ring(page, WHO());
       same('もとの人で入り直せば、もとの形', await until(() => syncing(page), EMPTY), EMPTY);
+      await settled(page);
+      await button(page, 'つなぎ直す').click();
+      same('次に押したら、替わったことの知らせは、下がる', [await until(() => syncing(page), FINE), await until(() => fails(page), [])], [FINE, []]);
       await page.context().close();
 
       // ほかのタブで、別の人に替わって、その人がつないだ。このタブは、まだ前の人を見せている。
@@ -538,6 +545,44 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       await button(second, 'バックアップする').click();
       same('だれの物かを言う前に、ログインの今を聞き直す', [await until(() => syncing(first), FINE), (await first.evaluate(() => globalThis.said)).includes(OTHERS_DATA[0])], [FINE, false]);
       await first.context().close();
+    },
+
+    async 'アカウント：ほかの所で済んだら、できなかった知らせを下げる'(browser) {
+      /** 押して、届かなかった。その知らせは、残っている。 */
+      const failed = async (page, cloud, name, what) => {
+        await settled(page);
+        cloud.down = true;
+        await button(page, name).click();
+        await failure(page, `${what}。つながりません。もう一度、押してください。`);
+        await settled(page);
+        same(`${what}：済むまでは、残る`, (await fails(page)).length, 1);
+        cloud.down = false;
+      };
+      const cloud = cloudOf();
+      const page = await device(browser, cloud, { session: WHO({ withdrawing: { dueAt: Date.now() + 3 * 86_400_000 } }), look: { mode: 'open' } });
+      await failed(page, cloud, '退会を取り消す', '取り消せませんでした');
+      await ring(page, WHO());
+      same('ほかの所で、退会を取り消した', [await until(() => syncing(page), alone('このPC')), await until(() => fails(page), [])], [alone('このPC'), []]);
+      await failed(page, cloud, 'バックアップする', 'つなげませんでした');
+      await ring(page, NOBODY);
+      same('ほかのタブで、ログアウトした', [await until(() => syncing(page), null), await until(() => fails(page), [])], [null, []]);
+      quiet(page, 'ほかの所で済んだ');
+      await page.context().close();
+
+      // 外れていたことが、ほかの画面にいるあいだに分かる。
+      const shop = cloudOf();
+      const away = await linked(browser, shop);
+      await failed(away, shop, 'この端末を外す', '外せませんでした');
+      await link(away, 'ホーム').first().click();
+      await until(() => syncing(away), null);
+      same('ほかの画面へ移っても、残る', (await fails(away)).length, 1);
+      shop.person('a1').devices.clear();
+      await away.evaluate(() => { globalThis.skew += 6 * 60_000; window.dispatchEvent(new Event('online')); });
+      same('この端末が、もう外れていた', await until(() => fails(away), []), []);
+      await away.goBack();
+      same('戻っても、外れていることだけを言う', [await until(async () => (await syncing(away))?.[0], CUT[0]), await fails(away)], [CUT[0], []]);
+      quiet(away, 'ほかの画面で外れた');
+      await away.context().close();
     },
 
     async 'アカウント：スマホをつなぐ手順・同期の節の幅'(browser) {
@@ -678,8 +723,10 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       const left3 = await lines(page, 'trash');
       await stored(page, {}, { trash: [2, 3] });
       await page.waitForTimeout(600);
+      const thrown = page.getByText('捨てました', { exact: true });
+      await until(() => thrown.count(), 0); // 前に捨てたときに言ったものが、消えた
       await page.getByRole('button', { name: /を捨てる$/ }).first().click();
-      await failure(page, '捨てました');
+      same('ほかの所で先に無くなった行は、捨てたのと同じに言う', [await until(() => thrown.count(), 1), await fails(page)], [1, []]);
       quiet(page, '戻せない物');
       await page.context().close();
       same('残っていたのは、2件', left3.length, 2);

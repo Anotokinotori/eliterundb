@@ -3,7 +3,6 @@ import styles from './chip.module.css';
 import { cx } from './cx.ts';
 import { useHandOff } from './hand-off.ts';
 import { CheckIcon, CloseIcon, OpenBelowIcon } from './icons.tsx';
-import { Press } from './press.tsx';
 import { WORDS } from './words.ts';
 
 /** 押せる札の並び。何の札かを、読み上げに伝える。 */
@@ -22,10 +21,10 @@ export type ChipProps = Omit<Rest, 'onClick'> & { children: ReactNode; checked: 
 /** 押すと、絞り込みなどが入り切りする札。いくつでも選べる。必ず1つを選ぶなら Segmented、まとめて送る項目なら Checkbox。 */
 export function Chip({ children, checked, onChange, className, ...rest }: ChipProps) {
   return (
-    <Press {...rest} aria-pressed={checked} className={cx(styles.chip, className)} onClick={() => onChange(!checked)}>
+    <button {...rest} type="button" aria-pressed={checked} className={cx(styles.chip, className)} onClick={() => onChange(!checked)}>
       {checked ? <CheckIcon size="s" /> : null}
       <span>{children}</span>
-    </Press>
+    </button>
   );
 }
 
@@ -37,23 +36,23 @@ export function RemoveChip({ children, onRemove, className, ...rest }: Omit<Rest
   const self = useRef<HTMLButtonElement>(null);
   useHandOff(self, '[role=group]');
   return (
-    <Press {...rest} ref={self} className={cx(styles.chip, styles.more, className)} onClick={() => onRemove()}>
+    <button {...rest} ref={self} type="button" className={cx(styles.chip, styles.more, className)} onClick={() => onRemove()}>
       <span>
         {children}
         <span className="sr-only">{WORDS.remove}</span>
       </span>
       <CloseIcon size="s" />
-    </Press>
+    </button>
   );
 }
 
 /** 効いている絞り込みの札。押すと、選び直す入れ物が開く。Popover の trigger にも渡せる。 */
 export function OpenChip({ children, className, ...rest }: Rest & { children: ReactNode }) {
   return (
-    <Press aria-haspopup="dialog" {...rest} className={cx(styles.chip, styles.more, className)}>
+    <button aria-haspopup="dialog" {...rest} type="button" className={cx(styles.chip, styles.more, className)}>
       <span>{children}</span>
       <OpenBelowIcon size="s" />
-    </Press>
+    </button>
   );
 }
 

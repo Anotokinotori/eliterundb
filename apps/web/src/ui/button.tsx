@@ -2,7 +2,6 @@ import { type ComponentPropsWithRef, useEffect } from 'react';
 import styles from './button.module.css';
 import { cx } from './cx.ts';
 import { announce } from './notice-list.ts';
-import { Press } from './press.tsx';
 import { WORDS } from './words.ts';
 
 /**
@@ -24,12 +23,13 @@ export type ButtonProps = ButtonLook &
   };
 
 /** その場で何かをするボタン。画面を移るときは、リンクに buttonClass を付ける。 */
-export function Button({ tone, size, className, pending = false, onClick, ...rest }: ButtonProps) {
+export function Button({ tone, size, className, type = 'button', pending = false, onClick, ...rest }: ButtonProps) {
   useEffect(() => {
     if (pending) announce(WORDS.sending);
   }, [pending]);
   return (
-    <Press
+    <button
+      type={type}
       className={buttonClass({ tone, size, className: cx(pending && styles.pending, className) })}
       {...rest}
       aria-disabled={pending || rest['aria-disabled']}

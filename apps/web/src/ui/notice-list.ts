@@ -100,12 +100,14 @@ export function notify(notice: Notice) {
 }
 
 /** やり直すときに、前の失敗の知らせ（同じ印の fail）を下げる。閉じるまで残る知らせなので、下げないと、できたあとも残る。 */
-export function clearFail(key: string) {
-  const at = list.fails.findIndex((f) => f.key === key);
-  const old = list.fails[at];
-  if (!old) return;
-  if (at < FAILS) notices.leave(old.id);
-  else notices.drop(old.id); // まだ、見せていない
+export function clearFail(...keys: string[]) {
+  for (const key of keys) {
+    const at = list.fails.findIndex((f) => f.key === key);
+    const old = list.fails[at];
+    if (!old) continue;
+    if (at < FAILS) notices.leave(old.id);
+    else notices.drop(old.id); // まだ、見せていない
+  }
 }
 
 function say(next: typeof said) {

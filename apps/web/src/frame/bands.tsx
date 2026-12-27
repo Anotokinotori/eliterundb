@@ -15,7 +15,6 @@ import { cx } from '../ui/cx.ts';
 import { OpenBelowIcon } from '../ui/icons.tsx';
 import { useWiderThan } from '../ui/media.ts';
 import { announce, notify } from '../ui/notice-list.ts';
-import { Press } from '../ui/press.tsx';
 import { backWord, stoppedWords, whenWord } from './band-words.ts';
 import styles from './bands.module.css';
 
@@ -209,10 +208,10 @@ export function BandList({ fold: [put, setPut] }: Fold) {
       ))}
       {rest.length ? (
         <>
-          <Press ref={row} className={styles.rest} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+          <button ref={row} type="button" className={styles.rest} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
             <span>{rest.map(({ short }) => short).join('・')}</span>
             <OpenBelowIcon size="s" className={cx(styles.arrow, open && styles.up)} />
-          </Press>
+          </button>
           <div id={id} hidden={!open} className={styles.inner}>
             {rest.map(({ key, node }) => (
               <div key={key} data-band={key}>

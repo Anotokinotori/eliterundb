@@ -2261,6 +2261,36 @@ const CHECKS = {
     same('止められた物・エラー', page.troubles, []);
   },
 
+  async '押したままのキー'(browser) {
+    const page = await open(browser);
+    /** 押したまま：はじめの1度のあとも、くり返し伝わる。done：はじめの1度で、起きること。 */
+    const held = async (key, done) => {
+      await page.keyboard.down(key);
+      await done?.();
+      for (let i = 0; i < 3; i++) await page.keyboard.down(key);
+      await page.keyboard.up(key);
+    };
+    const link = page.getByRole('link', { name: 'メインルート' }).first();
+    await link.focus();
+    await showNotice(page);
+    await page.keyboard.press('F6');
+    const from = await focusedName(page);
+    await held('Enter', () => until(() => focused(page), 'メインルート'));
+    same('知らせを閉じて、元のリンクへ戻っても、そのリンクは押さない', [from, await focused(page), new URL(page.url()).hash], ['閉じる', 'メインルート', '']);
+    const memo = page.getByRole('textbox', { name: '伝えること' });
+    await memo.fill('あ');
+    await held('Enter');
+    same('数行の欄では、行を足し続ける', await memo.inputValue(), 'あ\n\n\n\n');
+    await page.goto(openAt('detail&layer'));
+    const boxes = () => page.getByRole('dialog', { includeHidden: true }).count();
+    await until(boxes, 2);
+    await still(page);
+    await held('Escape', () => until(boxes, 1));
+    await page.waitForTimeout(300);
+    same('重ねた入れ物は、上の1つだけが閉じる', [await boxes(), await closes(page), await closes(page, 'layerCloses')], [1, 0, 1]);
+    same('止められた物・エラー', page.troubles, []);
+  },
+
   async '指で押せる広さ'(browser) {
     if (engine === 'firefox') return; // Firefox は、指の画面をまねられない
     const page = await open(browser, { width: 390, height: 844, hasTouch: true, isMobile: true });
