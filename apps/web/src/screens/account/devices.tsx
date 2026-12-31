@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useStatus } from '../../app/context.tsx';
+import { useSession, useStatus } from '../../app/context.tsx';
 import { useDevice } from '../../app/device.tsx';
 import { dayOver } from '../../app/status.ts';
 import { type Rest, Resting } from '../../frame/resting.tsx';
@@ -21,8 +21,8 @@ type DevicesProps = {
   setOpen: (open: boolean) => void;
   /** 1台、外した。 */
   freed: () => void;
-  /** できなかったことを言う（知らせの印は、同期の節と同じ sync）。 */
-  fail: (what: string, trouble: Trouble) => void;
+  /** できなかったことを言う（知らせの印は、同期の節と同じ sync）。still：まだ当たるか。 */
+  fail: (what: string, trouble: Trouble, still: () => boolean) => void;
 };
 
 /** 同じアカウントにつないだ、ほかの端末（DK-0077）。一覧を読むのは、開いたときだけ。なくした端末を外すため、つないでいない端末からも開ける。 */
@@ -36,6 +36,7 @@ export function Devices({ open, setOpen, ...rest }: DevicesProps) {
 
 function List({ account, freed, fail }: Omit<DevicesProps, 'open' | 'setOpen'>) {
   const { sync } = useDevice();
+  const { stays } = useSession();
   const { halted, features } = useStatus();
   const [read, setRead] = useState<readonly ListedDevice[] | Trouble | null>(null);
   const once = useOneByOne();
@@ -57,9 +58,10 @@ function List({ account, freed, fail }: Omit<DevicesProps, 'open' | 'setOpen'>) 
   }
   const remove = async (row: ListedDevice) => {
     clearFail('sync', 'switched');
+    const still = stays(() => sync.seen(account).devices?.has(row.device) !== false);
     const got = await sync.remove(account, row.device);
     if (got.type !== 'removed') {
-      fail('外せませんでした', got);
+      fail('外せませんでした', got, still);
       return false;
     }
     setRead((now) => (now !== null && !('type' in now) ? now.filter(({ device }) => device !== row.device) : now));

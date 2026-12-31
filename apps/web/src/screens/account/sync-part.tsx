@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useSession, useStatus } from '../../app/context.tsx';
 import { useDevice } from '../../app/device.tsx';
 import { useLive } from '../../app/live.ts';
-import type { Session } from '../../app/status.ts';
+import { lostLogin } from '../../app/login.ts';
+import type { Entered } from '../../app/status.ts';
 import { backWord } from '../../frame/band-words.ts';
 import type { Device } from '../../sync/assemble.ts';
 import type { Connected, Trouble } from '../../sync/device-sync.ts';
@@ -21,10 +22,13 @@ import { traitsOf, traitWords } from './traits.ts';
 
 const HOLD: SyncSays = { says: '同期しています', more: ' ', act: null };
 
-export function SyncPart({ session }: { session: Extract<Session, { state: 'in' }> }) {
+/** このアカウントで、同期の道が通るか。 */
+const isAble = ({ withdrawing, suspended }: Entered) => withdrawing === null && !suspended;
+
+export function SyncPart({ session }: { session: Entered }) {
   const { sync, records } = useDevice();
   const { storage, halted, features, busy } = useStatus();
-  const { askSession, changed } = useSession();
+  const { askSession, changed, stays } = useSession();
   const { status, now } = useSyncExternalStore(
     useCallback(
       (tell) => {
@@ -39,8 +43,7 @@ export function SyncPart({ session }: { session: Extract<Session, { state: 'in' 
   useEffect(() => sync.wake(), [sync]);
   const [traits] = useState(() => traitsOf(navigator));
 
-  /** このアカウントで、同期の道が通るか。 */
-  const able = session.withdrawing === null && !session.suspended && storage === null;
+  const able = isAble(session) && storage === null;
   const mine = status.account === null || status.account === session.id;
   const on = mine && status.link === 'on';
   const running = status.sync.state;
@@ -92,18 +95,24 @@ export function SyncPart({ session }: { session: Extract<Session, { state: 'in' 
     tried.current = null;
   }, [trying, running, says]);
 
-  /** done：断られる前に、済んだこと。 */
-  const fail = (what: string, { type }: Trouble, done = '') => {
+  /** 押したときのまま（人と、道が通るか）で、is のままか。 */
+  const staying = (is: () => boolean) => stays((now) => isAble(now) === isAble(session) && is());
+  /** still：まだ当たるか。done：断られる前に、済んだこと。 */
+  const fail = (what: string, { type }: Trouble, still: () => boolean, done = ''): void => {
+    const lost = lostLogin(type === 'switched' ? 'other-account' : type); // いまの人は、断りを聞いた所（app/status.ts）が聞き直す
+    if (lost !== null) {
+      notify({ tone: 'fail', key: 'switched', text: `${done}${lost}${done === '' ? '何も変えて' : 'つないで'}いません。` });
+      return;
+    }
     const why = {
-      switched: `ほかのタブでログインが替わったので、${done === '' ? '何も変えて' : 'つないで'}いません。`, // いまの人は、断りを聞いた所（app/status.ts）が聞き直す
       offline: 'つながりません。もう一度、押してください。',
       busy: stopped ? 'メンテナンス中です。' : busy?.parts.includes('sync') ? `${backWord(busy, busy.at)}に戻ります。` : 'いま混んでいます。少し待って、もう一度、押してください。',
       failed: 'ページを読み込み直して、もう一度、押してください。',
     };
-    const said = type === 'switched' ? why.switched : `${what}。${type in why ? why[type as keyof typeof why] : 'もう一度、押してください。'}`;
-    notify({ tone: 'fail', key: type === 'switched' ? 'switched' : 'sync', text: done + said });
+    notify({ tone: 'fail', key: 'sync', still, text: `${done}${what}。${type in why ? why[type as keyof typeof why] : 'もう一度、押してください。'}` });
   };
   const connect = async (done?: string) => {
+    const still = staying(() => sync.status().link !== 'on');
     const got = await sync.connect(session.id, traits);
     if (got.type === 'full') {
       setFound('full');
@@ -111,13 +120,14 @@ export function SyncPart({ session }: { session: Extract<Session, { state: 'in' 
     } else if (got.type === 'erasing') {
       const list = await sync.devices(session.id);
       setFound(list.type === 'listed' ? list.erasing : { dueAt: null });
-    } else if (isTrouble(got)) fail('つなげませんでした', got, done); // 別のアカウントの物なら、つなぎの様子が、そう言う
+    } else if (isTrouble(got)) fail('つなげませんでした', got, still, done); // 別のアカウントの物なら、つなぎの様子が、そう言う
   };
   const DO: Readonly<Record<SyncAct | 'leave', () => Promise<void>>> = {
     connect: () => connect(),
     keep: async () => {
+      const still = staying(() => sync.status().link !== 'on' && sync.seen(session.id).erasing !== false);
       const got = await sync.keepCopy(session.id);
-      if (got.type !== 'kept') return fail('取り消せませんでした', got);
+      if (got.type !== 'kept') return fail('取り消せませんでした', got, still);
       await connect('予約は、取り消しました。');
       setFound((then) => (then === found ? null : then)); // つなげなくても、予約は、もう無い
     },
@@ -128,13 +138,15 @@ export function SyncPart({ session }: { session: Extract<Session, { state: 'in' 
     },
     reload: async () => location.reload(),
     cancel: async () => {
+      const still = stays(({ withdrawing }) => withdrawing !== null);
       const got = await sync.cancelWithdrawal(session.id);
       if (got.type === 'cancelled') await changed();
-      else fail('取り消せませんでした', got);
+      else fail('取り消せませんでした', got, still);
     },
     leave: async () => {
+      const still = staying(() => sync.status().link === 'on');
       const got = await sync.disconnect();
-      if (got.type !== 'unlinked') fail('外せませんでした', got);
+      if (got.type !== 'unlinked') fail('外せませんでした', got, still);
     },
   };
   const press = (what: SyncAct | 'leave', at: number) => {

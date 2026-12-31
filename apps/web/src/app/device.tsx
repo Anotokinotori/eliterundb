@@ -7,7 +7,7 @@ import { createApiClient } from '../api/client.ts';
 import { GameProvider } from '../game/context.tsx';
 import type { Site } from '../navigation/site.tsx';
 import type { Device } from '../sync/assemble.ts';
-import { clearFail } from '../ui/notice-list.ts';
+import { recheck } from '../ui/notice-list.ts';
 import { useFirstArrival } from './context.tsx';
 import { freeToRead } from './entrance.ts';
 import type { Firsts } from './firsts.ts';
@@ -47,11 +47,9 @@ export class DeviceDoor {
     const { assembleDevice, connectFirsts } = await this.#part('device', () => import('./device-side.ts'));
     const status = this.#status;
     const device = assembleDevice({ client: createApiClient({ fetch: status.listening((input, init) => fetch(input, init)) }) });
-    let was = device.sync.status().link;
-    device.sync.subscribe(({ displaced, link }) => {
+    device.sync.subscribe(({ displaced }) => {
       if (displaced) status.storage(displaced);
-      if (link !== was) clearFail('sync'); // できなかったと言ったあとで、つなぎが替わった（答えだけが、届いていなかった）
-      was = link;
+      recheck();
     });
     device.sync.open().then(
       () => {

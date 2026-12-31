@@ -1,5 +1,6 @@
 import { PUBLISH_ITEMS, type PublishChoices, type PublishItem } from '@eliterundb/domain';
 import { useCallback, useState } from 'react';
+import { useSession } from '../../app/context.tsx';
 import { useDevice } from '../../app/device.tsx';
 import { useLive } from '../../app/live.ts';
 import { cx } from '../../ui/cx.ts';
@@ -11,6 +12,7 @@ import { PUBLISH_NAMES } from './publish-names.ts';
 /** 申請で、最初から公開するもの（REC-DEC-0004。DK-0178）。押したら、すぐ端末に残す。前に出した申請と記録は、変わらない。 */
 export function Publish() {
   const { records } = useDevice();
+  const { stays } = useSession();
   const kept = useLive(
     useCallback(() => records.publishChoices(), [records]),
     null,
@@ -21,12 +23,13 @@ export function Publish() {
   if (kept === null) return <p className={styles.line}>この端末の保存を、いま使えません</p>;
   const choose = async (item: PublishItem, on: boolean) => {
     clearFail('publish');
+    const still = stays();
     setMine((now) => ({ chosen: { ...now.chosen, [item]: on }, writing: now.writing + 1, at: now.writing === 0 ? kept : now.at }));
     const failed = await records.choosePublish(item, on).then(
       () => false,
       () => true,
     );
-    if (failed) notify({ tone: 'fail', key: 'publish', text: '変えられませんでした。もう一度、押してください。' });
+    if (failed) notify({ tone: 'fail', key: 'publish', still, text: '変えられませんでした。もう一度、押してください。' });
     setMine((now) => ({ ...now, chosen: failed ? {} : now.chosen, writing: now.writing - 1 }));
   };
   return (

@@ -75,6 +75,10 @@ export async function signIn({ client, memory, here, at = '', leave, wanted, key
 /** 出かけ始めてから、これだけたってもまだ居るなら、出かけなかったとみる（ミリ秒）。ブラウザの「中止」や、スマホで Discord のアプリに替わったことは、知らされない。 */
 export const STILL_HERE = 6_000;
 
+/** 押したことが断られた訳が、ログインにあるときの、文の頭（code は、API の断りの名前）。画面は、いまの人の物に替わるので、続けて、変えていないことを言う。 */
+export const lostLogin = (code: string): string | null =>
+  code === 'signed-out' ? 'ログインが切れていたので、' : code === 'other-account' ? 'ほかのタブでログインが替わったので、' : null;
+
 /** 戻ってきたときの、うまくいかなかった訳。 */
 export const LOGIN_TROUBLE: Record<Exclude<LoginResult, 'signed-in'>, string> = {
   'key-needed': 'はじめての方は、先にトークンを入れてください。',

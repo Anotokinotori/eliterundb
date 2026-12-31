@@ -106,6 +106,12 @@ interface Listing<Device> {
 /** つないだ端末の一覧。 */
 export type Listed = ({ readonly type: 'listed' } & Listing<ListedDevice>) | Trouble;
 
+/** さいごに分かった、サーバーの一覧のこと。まだ分からない分は、null。`devices`：つないだ端末の名前。`erasing`：写しを消す予約があるか。 */
+export interface Seen {
+  readonly devices: ReadonlySet<string> | null;
+  readonly erasing: boolean | null;
+}
+
 /** サーバーの写しを消す、と選んだ結果。`erasing`：予約が、置いてある（もう、置いてあったときも。そのときは、前の時刻のまま）。 */
 export type CopyErased = ({ readonly type: 'erasing' } & CopyErasing) | Trouble;
 
@@ -254,6 +260,7 @@ export class DeviceSync {
   #lateRefusal = false;
   #hearing = false;
   #closed = false;
+  #seen: Seen & { readonly account: string } = { account: '', devices: null, erasing: null };
   /** 覚えを読み書きする仕事を、1つずつ、順に行う。 */
   #queue: Promise<unknown> = Promise.resolve();
   #status: DeviceSyncStatus;
@@ -278,7 +285,12 @@ export class DeviceSync {
     return this.#status;
   }
 
-  /** 様子が変わるたびに、呼ぶ。返す関数で、やめる。 */
+  /** さいごに分かった、`shown` の人の一覧のこと（読みには行かない）。画面が、「できませんでした」が、まだ当たるかを見る。 */
+  seen(shown: string): Seen {
+    return this.#seen.account === shown ? this.#seen : { devices: null, erasing: null };
+  }
+
+  /** 様子が変わるたびに、呼ぶ（一覧のことが分かったときも）。返す関数で、やめる。 */
   subscribe(listener: (status: DeviceSyncStatus) => void): () => void {
     this.#listeners.add(listener);
     return () => {
@@ -322,7 +334,11 @@ export class DeviceSync {
         const linked = flagOf(reply.body, 'linked');
         if (linked === null) return FAILED;
         // 足されなかった：写しを消す予約があるか（DK-0079）、一覧が、いっぱい。
-        if (!linked) return { type: flagOf(reply.body, 'erasing') === true ? 'erasing' : 'full' };
+        if (!linked) {
+          if (flagOf(reply.body, 'erasing') !== true) return { type: 'full' };
+          this.#see(shown, { erasing: true });
+          return { type: 'erasing' };
+        }
         // つなぐ道を待っているあいだに、このタブが閉じた・保存が、使えなくなった。覚えず、回し始めない。
         // 一覧に足した行は、残る。読み込み直して、選び直すと、保存の名前が、同じなら、その行に、つながる
         // （ほかのタブが、端末の中身を消したあとなら、名前が、新しくなり、前の行は、本人が外すまで、一覧に残る）。
@@ -370,6 +386,7 @@ export class DeviceSync {
       const listing = listingOf(reply.body);
       if (listing === null) return FAILED;
       const here = await this.#here(shown);
+      this.#see(shown, { devices: new Set(listing.devices.map(({ device }) => device)), erasing: listing.erasing !== null });
       return { type: 'listed', devices: listing.devices.map((row) => ({ ...row, here: row.device === here })), limit: listing.limit, erasing: listing.erasing, heldSince: listing.heldSince };
     } catch (error) {
       console.error(error);
@@ -727,6 +744,14 @@ export class DeviceSync {
     };
     if (JSON.stringify(next) === JSON.stringify(this.#status)) return;
     this.#status = next;
+    this.#tell();
+  }
+  #see(shown: string, part: Partial<Seen>): void {
+    this.#seen = { ...this.seen(shown), account: shown, ...part };
+    this.#tell();
+  }
+  #tell(): void {
+    const next = this.#status;
     for (const listener of this.#listeners) {
       // 聞き手の誤りで、つなぎを止めない。
       try {

@@ -299,6 +299,22 @@ describe('だれがログインしているか', () => {
     });
   });
 
+  test('いま入っている人の控え（stays）：その人が入ったままで、見たいことも、そのままか', async () => {
+    const { status, answers } = setUp({ session: WITH({ withdrawing: { dueAt: 5 } }) });
+    const none = status.stays();
+    await status.askSession();
+    expect(none(), 'だれも入っていないときの控えは、いつも偽').toBe(false);
+    const [same, going] = [status.stays(), status.stays(({ withdrawing }) => withdrawing !== null)];
+    expect([same(), going()]).toEqual([true, true]);
+    const seen = [];
+    for (const session of [WITH({ withdrawing: null }), WITH({ id: 'b2', withdrawing: { dueAt: 5 } }), NOBODY, WITH({ withdrawing: { dueAt: 6 } })]) {
+      answers.session = session;
+      await status.askSession();
+      seen.push([same(), going()]);
+    }
+    expect(seen).toEqual([[true, false], [false, false], [false, false], [true, true]]);
+  });
+
   test('ログアウトが届かなければ、ログインのまま', async () => {
     const { status, rung } = setUp({ session: SOMEONE(), 'session/sign-out': null });
     await status.askSession();

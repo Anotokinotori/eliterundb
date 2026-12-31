@@ -4,7 +4,7 @@
 // - 届かないと分かった・失敗しているのに、「同期しています」と言わない（DATA-DEC-0013）。送っている途中は、あと何件かを添える。
 // - 端末の保存が無事なときは、残っていると言う。
 import type { DeviceTraits } from '@eliterundb/api-contract';
-import type { Session } from '../../app/status.ts';
+import type { Entered } from '../../app/status.ts';
 import { whenWord } from '../../frame/band-words.ts';
 import type { KindCounts, SyncGlance } from '../../store/records.ts';
 import type { DeviceSyncStatus } from '../../sync/device-sync.ts';
@@ -23,7 +23,7 @@ export type Kept = Pick<SyncGlance, 'unsent' | 'syncedAt'> & NonNullable<SyncGla
 export type Found = 'full' | 'empty' | { readonly dueAt: number | null };
 
 export type SyncSeen = {
-  readonly session: Pick<Extract<Session, { state: 'in' }>, 'id' | 'name' | 'withdrawing' | 'suspended'>;
+  readonly session: Pick<Entered, 'id' | 'name' | 'withdrawing' | 'suspended'>;
   /** やりとりの途中（syncing）なら、sync には、その前の様子を入れ、trying を真にする。 */
   readonly status: Pick<DeviceSyncStatus, 'link' | 'account' | 'sync'>;
   readonly trying: boolean;

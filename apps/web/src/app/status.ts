@@ -32,6 +32,8 @@ export type Session =
       /** 管理者か。見せ方にだけ使う（通すかは、サーバーが決める。DK-0161）。 */
       readonly admin: boolean;
     };
+/** 入っている人。 */
+export type Entered = Extract<Session, { state: 'in' }>;
 
 /** 1日の枠が尽きて止まる、使い道の1つ。`shown`：公開記録を見る。`submit`：記録の申請。 */
 export type BusyPart = 'shown' | 'login' | 'sync' | 'submit' | 'ai';
@@ -265,6 +267,15 @@ export class SiteStatus {
   readonly changed = (): Promise<void> => {
     this.tellOthers();
     return this.#afresh();
+  };
+
+  /** いま入っている人を控える。返す関数は、その人が入ったままで、is のままかを答える（できなかった知らせの still。ui/notice-list.ts）。 */
+  readonly stays = (is: (session: Entered) => boolean = () => true) => {
+    const { session: then } = this.#now;
+    return (): boolean => {
+      const { session } = this.#now;
+      return session.state === 'in' && then.state === 'in' && session.id === then.id && is(session);
+    };
   };
 
   /**

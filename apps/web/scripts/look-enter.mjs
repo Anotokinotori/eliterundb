@@ -387,6 +387,8 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
       page.api.session = WHO();
       await go.click();
       same('もう名前があって、きょうは変えられない：訳を言って、中へ', [await until(() => at(page), HOME), await page.getByText('名前を変えられるのは、1日5回までです。').count() > 0], [HOME, true]);
+      await ring(page, NOBODY);
+      same('ログアウトしたら、その訳は、下がる', [await titled(page, 'ログインが切れました'), await until(() => failing(page), 0)], ['ログインが切れました', 0]);
       quiet(page, '名前を決められない');
 
       const other = await enter(browser, record(1), { session: NEW });
@@ -556,6 +558,16 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
       await ring(page, WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }));
       await titled(page, '退会の手続き中です');
       await giveUp(page, '退会を取り消す', 'withdrawal/cancel', '退会を取り消す', '取り消せませんでした。もう一度、押してください。');
+      await hang(page, 'withdrawal/cancel');
+      const dropped = page.waitForEvent('requestfailed', { predicate: (one) => one.url().endsWith('/api/withdrawal/cancel') });
+      await button(page, '退会を取り消す').click();
+      await until(() => button(page, '退会を取り消す').getAttribute('aria-disabled'), 'true');
+      await ring(page, WHO());
+      await until(() => at(page), HOME);
+      await page.clock.fastForward('00:10');
+      await dropped;
+      await page.waitForTimeout(300);
+      same('待つあいだに、ほかのタブで取り消しが済んだら、できなかったとは言わない', [await failing(page), await at(page)], [0, HOME]);
       quiet(page, '時計を進める');
 
       const starts = await enter(browser, `/enter#${KEY}`, { before: (p) => p.clock.install() });
@@ -600,6 +612,14 @@ export function enterChecks({ FRAME, open, depart, same, until, still, at, link,
       await wake(beside, WHO());
       same('ほかの所で取り消しが済んだら、中へ。できなかった知らせは、下がる', [await until(() => at(beside), HOME), await until(() => failing(beside), 0)], [HOME, 0]);
       quiet(beside, 'ほかの所での取り消し');
+      for (const [what, status, error] of [['ログインが切れていた', 401, 'signed-out'], ['ほかのタブでログインが替わった', 403, 'other-account']]) {
+        const lost = await enter(browser, '/', going);
+        const sent = bodies(lost, 'withdrawal/cancel');
+        Object.assign(lost.api, { 'withdrawal/cancel': json(status, { error }), session: error === 'signed-out' ? NOBODY : WHO({ id: 'b2' }) });
+        await button(lost, '退会を取り消す').click();
+        same(`${what}：だれのつもりかを送り、取り消していないことを言う`, [await until(async () => (await lost.getByText(`${what}ので、取り消していません。`).count()) > 0, true), sent.map(({ account }) => account)], [true, ['a1']]);
+        quiet(lost, what);
+      }
 
       const out = await enter(browser, '/', { session: WAITING, api: { 'session/sign-out': null } });
       await titled(out, '確認中');

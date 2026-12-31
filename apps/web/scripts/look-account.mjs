@@ -120,6 +120,7 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
   const alone = (here) => [`${here}のデータは、${here}だけにあります`, 'つなぐと、「かなで」（Kanade）のアカウントに写しが残り、ほかの端末でも使えます。なくしても、同じDiscordで入り直せば戻ります。', here === 'このPC' ? 'バックアップする' : `${here}をつなぐ`];
   const FINE = ['同期しています', '最後に同期：時刻'];
   const CUT = ['このPCは、同期から外れています', SAFE, 'つなぎ直す'];
+  const SWITCHED = 'ほかのタブでログインが替わったので、何も変えていません。';
   const PUT_AWAY = ['このPCは、外してあります', `${SAFE}いまからの変更は、ほかの端末に届きません。`, 'もう一度つなぐ'];
   /** つないで、落ち着いた所から始める。 */
   const linked = async (browser, cloud, options) => {
@@ -516,7 +517,6 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       await settled(page);
       await button(page, '取り消して、つなぐ').click();
       const OTHERS_DATA = ['このPCのデータは、前につないだ別のアカウントのものです', 'ここでは、このまま使えます。続きを同期するには、そのアカウントで入り直してください。'];
-      const SWITCHED = 'ほかのタブでログインが替わったので、何も変えていません。';
       same('何も変えず、替わったことを言い、いまの人の画面へ', [await failure(page, SWITCHED), await until(() => syncing(page), OTHERS_DATA), cloud.linked('a2')], [true, OTHERS_DATA, []]);
       await settled(page);
       same('替わったことの知らせは、いまの人の画面になっても、読むまで残る', (await fails(page)).map((one) => one.startsWith(SWITCHED)), [true]);
@@ -583,6 +583,59 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       same('戻っても、外れていることだけを言う', [await until(async () => (await syncing(away))?.[0], CUT[0]), await fails(away)], [CUT[0], []]);
       quiet(away, 'ほかの画面で外れた');
       await away.context().close();
+
+      // サーバーの一覧を読んだときに、もう済んでいたと分かる。
+      const desk = cloudOf();
+      const { devices } = desk.person('a1');
+      devices.set('d0', Date.now());
+      const late = await linked(browser, desk);
+      const fold = () => button(late, 'つないだ端末を見る').click();
+      const one = late.locator('[data-devices] li button');
+      await fold();
+      await until(() => one.count(), 1);
+      desk.answer(UNLINK, () => { devices.delete('d0'); throw new Error('答えだけが、来ない'); });
+      await one.click();
+      same('ほかの端末を外せたのに、答えだけが来ない：できなかったと言い、残る', [await failure(late, '外せませんでした。つながりません。もう一度、押してください。'), await one.count()], [true, 1]);
+      await fold();
+      await fold();
+      same('読み直して、もう無ければ、下がる', [await until(() => fails(late), []), await one.count()], [[], 0]);
+      devices.set('d1', Date.now());
+      await fold();
+      await fold();
+      await until(() => one.count(), 1);
+      desk.who = { id: 'a2', admitted: true, suspended: false };
+      late.api.session = WHO({ id: 'a2' });
+      await settled(late);
+      await one.click();
+      same('一覧の「外す」を押したら、別の人に替わっていた：何も変えず、そう言う', [await failure(late, SWITCHED), devices.has('d1')], [true, true]);
+      desk.who = { id: 'a1', admitted: true, suspended: false };
+      await ring(late, WHO());
+      await until(() => syncing(late), FINE);
+      await fold();
+      await until(() => one.count(), 1);
+      await settled(late);
+      const told = (await fails(late)).length;
+      await one.click();
+      same('もとの人で入り直して、外せたら、その知らせは、下がる', [told, await until(() => fails(late), []), await until(() => devices.has('d1'), false)], [1, [], false]);
+      desk.person('a1').erasing = { requestedAt: Date.now(), dueAt: Date.now() + 3 * 86_400_000 };
+      await box(late, 'ルート').click();
+      await until(async () => (await syncing(late))?.[2], '取り消して、つなぐ');
+      await failed(late, desk, '取り消して、つなぐ', '取り消せませんでした');
+      desk.person('a1').erasing = null;
+      await fold();
+      await fold();
+      same('写しを消す予約を、ほかの端末で取り消した', await until(() => fails(late), []), []);
+
+      // 押したら、ログインが切れていた。
+      desk.who = null;
+      late.api.session = NOBODY;
+      await button(late, '取り消して、つなぐ').click();
+      const LOST = 'ログインが切れていたので、何も変えていません。';
+      same('何も変えていないことを言い、入口で覆う', [await failure(late, LOST), await until(() => late.getByRole('heading', { name: 'ログインが切れました' }).count(), 1)], [true, 1]);
+      await settled(late);
+      same('その知らせは、読むまで残る', (await fails(late)).map((text) => text.startsWith(LOST)), [true]);
+      quiet(late, '一覧で分かる・ログインが切れていた');
+      await late.context().close();
     },
 
     async 'アカウント：スマホをつなぐ手順・同期の節の幅'(browser) {
@@ -1115,6 +1168,15 @@ export function accountChecks({ FRAME, open, same, until, still, link, menu, she
       await kept(full, 'publishChoices');
       await full.reload();
       same('読み込み直しても、残る', await until(() => checked(full).catch(() => null), ONE), ONE);
+      await full.evaluate(() => { globalThis.isFull = true; });
+      await box(full, 'ルート').click();
+      await until(() => fails(full).then((all) => all.length), 1);
+      await ring(full, WHO({ name: { ja: 'つき', romaji: 'Tsuki' } }));
+      await until(() => full.locator('main p.voice-figure').first().textContent(), 'Tsuki');
+      await settled(full);
+      same('同じ人の、名前だけが替わったら、できなかった知らせは、残る', (await fails(full)).length, 1);
+      await ring(full, WHO({ id: 'a2' }));
+      same('別の人に替わったら、前の人の、できなかった知らせは、下がる', await until(() => fails(full), []), []);
       await full.context().close();
 
       const none = await account(browser, { before: (p) => p.addInitScript(() => { IDBFactory.prototype.open = () => { throw new DOMException('開けない', 'SecurityError'); }; }) });

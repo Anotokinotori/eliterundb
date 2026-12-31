@@ -1629,6 +1629,36 @@ describe('サーバーの写しを消す（eraseCopy・keepCopy）', () => {
       });
     }));
 
+  it('さいごに分かった一覧（seen）：読むまでは、分からない。読んだ・予約があると断られたときに替わり、聞き手に伝える。ほかの人のことは、答えない', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig, rig.storage('phone'));
+      const tablet = await linked(rig, rig.storage('tablet'));
+      const seen = () => {
+        const { devices, erasing } = tab.sync.seen(ONE.id);
+        return [devices && sorted([...devices]), erasing];
+      };
+      let told = 0;
+      tab.sync.subscribe(() => (told += 1));
+      expect(seen()).toEqual([null, null]);
+      expect([(await tab.sync.devices(ONE.id)).type, told]).toEqual(['listed', 1]);
+      const both = sorted(rig.cloud.linked('account-1'));
+      expect(seen()).toEqual([both, false]);
+      expect(tab.sync.seen('account-2')).toEqual({ devices: null, erasing: null });
+      await tablet.sync.disconnect();
+      expect(seen(), 'ほかの端末のことは、読むまで、分からない').toEqual([both, false]);
+      await tab.sync.devices(ONE.id);
+      expect(seen()).toEqual([['phone-0'], false]);
+      await tablet.sync.eraseCopy(ONE.id);
+      expect(await tab.sync.connect(ONE.id)).toEqual({ type: 'erasing' });
+      expect(seen()).toEqual([['phone-0'], true]);
+      expect(await tab.sync.keepCopy(ONE.id)).toEqual({ type: 'kept', was: true });
+      rig.cloud.next[LIST] = [() => refusedWith('busy')];
+      expect((await tab.sync.devices(ONE.id)).type).toBe('busy');
+      expect(seen(), '読めなければ、前のまま').toEqual([['phone-0'], true]);
+      await tab.sync.devices(ONE.id);
+      expect(seen()).toEqual([['phone-0'], false]);
+    }));
+
   it('予約があるあいだに、選び直しても（connect）、つながらない（erasing）。覚えず、回し始めない。まだ、同期を選んでいない端末も、同じ', () =>
     scene(async (rig) => {
       const tab = await linked(rig);

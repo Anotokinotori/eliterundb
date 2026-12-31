@@ -4,7 +4,7 @@ import { type ReactNode, useCallback, useId, useRef, useState } from 'react';
 import { useEntrance, useSession, useSignIn } from '../../app/context.tsx';
 import { useDevice } from '../../app/device.tsx';
 import { useLive } from '../../app/live.ts';
-import type { Session } from '../../app/status.ts';
+import type { Entered } from '../../app/status.ts';
 import { Waiting } from '../../frame/says.tsx';
 import { useSignOut } from '../../frame/sign-out.ts';
 import { useSite } from '../../navigation/here.ts';
@@ -35,7 +35,7 @@ export function Account() {
   );
 }
 
-function Mine({ session }: { session: Extract<Session, { state: 'in' }> }) {
+function Mine({ session }: { session: Entered }) {
   const site = useSite();
   const { leaving, out } = useSignOut();
   const self = useRef<HTMLDivElement>(null);

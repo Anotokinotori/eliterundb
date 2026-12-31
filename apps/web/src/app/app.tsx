@@ -10,7 +10,7 @@ import { leaving } from '../navigation/leaving.ts';
 import { resumed, type Screens, type SheetParts, Site, SiteView } from '../navigation/site.tsx';
 import { place } from '../screens/screens.ts';
 import { pressed } from '../ui/false-press.ts';
-import { clearFail, notify } from '../ui/notice-list.ts';
+import { clearFail, notify, recheck } from '../ui/notice-list.ts';
 import { UiProvider } from '../ui/provider.tsx';
 import { AppContext, type AppParts } from './context.tsx';
 import { DeviceDoor, DeviceProvider, Inside } from './device.tsx';
@@ -20,7 +20,7 @@ import { gate, tellStopped } from './gate.ts';
 import { arriveFromLogin, LOGIN_TROUBLE, signIn } from './login.ts';
 import { deviceMemory } from './memory.ts';
 import { News, type NewsEntry } from './news.ts';
-import { type PageFeatures, SiteStatus, type Status } from './status.ts';
+import { type PageFeatures, SiteStatus } from './status.ts';
 
 /** 画面のほうが決める表。 */
 export type Tables = {
@@ -72,6 +72,7 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
   const firsts = new Firsts(table, status, features);
   const news = new News({ entry, status, client: heard, memory: deviceMemory, now: () => Date.now() });
   const door = new DeviceDoor(status, site.part, firsts);
+  const notIn = () => status.shown().session.state !== 'in';
   /** ログインを始める要求は、1つだけ。次を始めたら、前の分は、やめる：あとから届いた答えのクッキーが、いま始めた分を、上書きしない。 */
   let starting = new AbortController();
   const parts: AppParts = {
@@ -102,7 +103,7 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
       const began = await signIn({ client: heard, memory, here: `${location.pathname}${location.search}`, at: site.key(), leave, wanted: still, stop: signal, ...(applying !== undefined && { key: applying }) });
       if (began === 'wrong-key') entrance.refuse();
       else if (began === 'stopped') tellStopped('ログイン');
-      else if (began === 'busy' || began === 'failed') notify({ tone: 'fail', key: 'login', text: LOGIN_TROUBLE[began] });
+      else if (began === 'busy' || began === 'failed') notify({ tone: 'fail', key: 'login', still: notIn, text: LOGIN_TROUBLE[began] });
       return began === 'leaving';
     },
   };
@@ -122,16 +123,7 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
     site.go(addressOf('enter'), { replace: true });
     if (status.shown().session.state !== 'in') void entrance.check(linked.key, true);
   });
-  // ほかの所で済んだか、いる人が替わったら、「できませんでした。もう一度」は、もう当たらない。替わったことを言う知らせ（印 switched）は、読むまで残す。
-  const standing = ({ session }: Status) => (session.state === 'in' ? `${session.id} ${session.withdrawing === null}` : session.state);
-  let was = standing(status.shown());
-  status.subscribe(() => {
-    const now = standing(status.shown());
-    if (now === was) return;
-    was = now;
-    clearFail('sign-out', 'withdrawal', 'sync', 'publish');
-    if (status.shown().session.state === 'in') clearFail('login');
-  });
+  status.subscribe(recheck);
   // 出かけたページが、ブラウザの「戻る」で、そのまま生き返った。
   window.addEventListener('pageshow', ({ persisted }) => persisted && entrance.settle());
 
@@ -146,7 +138,7 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
       if (state === 'in' && result === 'signed-in') {
         if (entrance.shown().door === 'inside') notify({ text: 'ログインしました' }); // 入口では、段が替わる
       } else if (state === 'out' && result === 'key-needed' && mode !== 'open') entrance.needKey();
-      else if (state === 'out' && result !== 'signed-in') notify({ tone: 'fail', key: 'login', text: LOGIN_TROUBLE[result] });
+      else if (state === 'out' && result !== 'signed-in') notify({ tone: 'fail', key: 'login', still: notIn, text: LOGIN_TROUBLE[result] });
     });
   }
   void status.askHealth();

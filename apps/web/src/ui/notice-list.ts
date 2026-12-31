@@ -10,6 +10,8 @@ export type Notice = {
   action?: { label: string; onClick: () => void };
   /** 同じことの知らせの印。同じ印の fail が出ていれば（消えていく途中でも）、並べずに入れ替える。やり直せることなら、付けて、やり直すときに clearFail で下げる。 */
   key?: string;
+  /** まだ当たるか（fail だけ）。出すときと、分かっていることが替わったとき（recheck）に見て、もう当たらなければ、出さない・下げる：ほかのタブや端末で済んだ、できたのに答えだけが届かなかった。 */
+  still?: () => boolean;
 };
 export type Shown = Notice & {
   id: number;
@@ -91,7 +93,8 @@ export const notices = {
 
 /** 知らせを出す。返す関数を呼ぶと、消える（もう要らなくなったとき）。 */
 export function notify(notice: Notice) {
-  const { tone, key } = notice;
+  const { tone, key, still } = notice;
+  if (still?.() === false) return () => {};
   const id = ++count;
   change(add(list, { ...notice, id }));
   // 同じ文の失敗がもう出ていれば、出ているほう（前の id）が、この知らせになる。
@@ -100,13 +103,16 @@ export function notify(notice: Notice) {
 }
 
 /** やり直すときに、前の失敗の知らせ（同じ印の fail）を下げる。閉じるまで残る知らせなので、下げないと、できたあとも残る。 */
-export function clearFail(...keys: string[]) {
-  for (const key of keys) {
-    const at = list.fails.findIndex((f) => f.key === key);
-    const old = list.fails[at];
-    if (!old) continue;
-    if (at < FAILS) notices.leave(old.id);
-    else notices.drop(old.id); // まだ、見せていない
+export const clearFail = (...keys: string[]) => takeDown(({ key }) => key !== undefined && keys.includes(key));
+
+/** 分かっていることが替わるたびに呼ぶ（ログインの今・同期のつなぎ・サーバーの一覧）。もう当たらない失敗の知らせ（still）を下げる。 */
+export const recheck = () => takeDown(({ still }) => still?.() === false);
+
+function takeDown(isOver: (one: Shown) => boolean) {
+  for (const [at, one] of list.fails.entries()) {
+    if (!isOver(one)) continue;
+    if (at < FAILS) notices.leave(one.id);
+    else notices.drop(one.id); // まだ、見せていない
   }
 }
 
