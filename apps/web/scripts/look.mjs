@@ -31,6 +31,7 @@ import { gameChecks } from './look-game.mjs';
 import { askedAgain, firstGoto } from './look-goto.ts';
 import { mapChecks } from './look-map.mjs';
 import { markChecks } from './look-marks.mjs';
+import { routeChecks } from './look-route.mjs';
 import { PORTS } from './look-port.mjs';
 import { SLOW, slowDown } from './look-slow.mjs';
 
@@ -2512,6 +2513,7 @@ const CHECKS = {
   ...gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, lights, engine: () => engine, HOME, WIDTHS }),
   ...mapChecks({ same, until, open, engine: () => engine, HOME }),
   ...markChecks({ same, until, open, engine: () => engine, HOME, overflow }),
+  ...routeChecks({ same, until, open, engine: () => engine, HOME, overflow }),
   ...frame.checks,
 };
 

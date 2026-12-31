@@ -21,7 +21,7 @@ const nameOf = (color) => {
   return far(ink) < 60 ? name : Math.max(...color) < 62 ? '丸' : '地面';
 };
 /** 地図の面の、その点の色。層が、上の別の canvas にあれば、重ねた色。 */
-const colorAt = (page, point) =>
+export const colorAt = (page, point) =>
   page.evaluate(([x, y]) => {
     let color = [0, 0, 0];
     for (const canvas of document.querySelectorAll('[role=application] canvas')) {
@@ -34,7 +34,7 @@ const colorAt = (page, point) =>
   }, point);
 const farOf = (a, b) => Math.hypot(...a.map((v, at) => v - b[at]));
 /** ゲームの場所の、地図の面での点。 */
-const pointOf = (page, { x, y }) =>
+export const pointOf = (page, { x, y }) =>
   inside(page, ({ stage }, [toX, toY]) => {
     const { style } = document.querySelector('[data-map]');
     const hidden = (side) => parseFloat(style.getPropertyValue(`--map-${side}`)) || 0;
@@ -47,7 +47,7 @@ const colorOf = async (page, spot, [dx, dy] = [0, 0]) => {
 };
 const seen = async (page, spot, by) => nameOf(await colorOf(page, spot, by));
 /** 印を並べ終わり、出入りも終わって、描くのが止まるまで待つ。 */
-const settled = async (page) => {
+export const settled = async (page) => {
   await calm(page);
   await inside(page, async ({ stage }) => {
     if (window.paints === undefined) {
@@ -65,13 +65,13 @@ const settled = async (page) => {
     }
   });
 };
-/** 毎こま、描いたあとに、これらの点の色を見て、控える（点は、場所か、場所とずれ。画面の外なら null）。返す関数で、控えたものを受け取って、空にする。 */
-const record = async (page, spots) => {
+/** 毎こま、描いたあとに、これらの点の色を見て、こまの時刻と一緒に控える（点は、場所とずれ。画面の外なら null）。返す関数で、控えたものを受け取って、空にする。 */
+export const record = async (page, spots) => {
   await inside(page, ({ stage }, all) => {
     window.stopInks?.();
     window.inks = [];
-    window.stopInks = stage.add({ order: 97, draw: (pen, { map, place, ratio, size }) => {
-      window.inks.push({ map: map.id, inks: all.map(([spot, [dx, dy]]) => {
+    window.stopInks = stage.add({ order: 97, draw: (pen, { map, place, ratio, size, now }) => {
+      window.inks.push({ map: map.id, now, inks: all.map(([spot, [dx, dy]]) => {
         const [x, y] = [place(spot).x + dx, place(spot).y + dy];
         return x < 1 || y < 1 || x > size.width - 2 || y > size.height - 2 ? null : [...pen.getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data].slice(0, 3);
       }) });
@@ -94,7 +94,7 @@ const crawl = (page) =>
     next();
   });
 /** 絵の時計を、`by` 分の1の速さにする。遅い機械でも、出入りの途中を、何こまも描く（出入りは 160 ミリ秒。遅い機械では、1こまで過ぎる）。 */
-const stretch = (page, by) =>
+export const stretch = (page, by) =>
   page.evaluate((n) => {
     const from = performance.now();
     const slow = (at) => from + (at - from) / n;
@@ -589,17 +589,26 @@ export function markChecks({ same, until, open, engine, HOME, overflow }) {
       for (const [reducedMotion, name, isFaded] of [['reduce', '動きを減らす設定では、すぐ', false], ['no-preference', 'ふだんは、短く重ねて', true]]) {
         const page = await start(browser, '&only=statue', { reducedMotion });
         await go(page, HERE, -1);
-        await inside(page, ({ marks }) => marks.show({ domain: true }));
-        await settled(page);
         await stretch(page, 10);
-        const inks = await record(page, [[C, [0, 0]]]);
-        await inside(page, ({ marks }) => marks.show({ domain: false }));
-        await settled(page);
-        await inside(page, ({ marks }) => marks.show({ domain: true }));
-        await settled(page);
-        const frames = await inks();
-        const kinds = new Set(frames.map(({ inks: [ink] }) => ink.join()));
-        same(`${name}、消えて、また出る`, [kinds.size > 2, namesIn(frames, 0).includes('地面'), nameOf(frames.at(-1).inks[0])], [isFaded, true, '秘境']);
+        const inks = await record(page, [[C, [0, 0]], [ENEMY, CORNER]]);
+        const turn = async (isOn) => {
+          await inside(page, ({ marks }, on) => marks.show({ domain: on, enemies: on }), isOn);
+          await settled(page);
+          return inks();
+        };
+        const colorsIn = (frames, at) => new Set(frames.map(({ inks: all }) => all[at].join())).size;
+        // 秘境は、地面 → 自作の形の、白い戸口 → 絵。敵は、この点では、地面 → 絵。
+        const first = await turn(true);
+        same(`${name}、届いた絵に替わる`, [colorsIn(first, 0) > 3, colorsIn(first, 1) > 2, ...first.at(-1).inks.map(nameOf)], [isFaded, isFaded, '秘境', '敵']);
+        const [gone, back] = [await turn(false), await turn(true)];
+        for (const [at, what] of ['秘境', '敵'].entries()) {
+          same(`${name}、消えて、また出る（${what}）`, [colorsIn(gone, at) > 2, nameOf(gone.at(-1).inks[at]), colorsIn(back, at) > 2, nameOf(back.at(-1).inks[at])], [isFaded, '地面', isFaded, what]);
+          if (!isFaded) continue;
+          // 消え始めたこま（まだ、濃いまま）から、消え終わったこままで。
+          const over = gone.findIndex(({ inks: all }) => all[at].join() === gone.at(-1).inks[at].join());
+          const ms = Math.round(gone[over].now - gone[0].now);
+          same(`${what}が消える長さは、0.16 秒ほど（${ms} ミリ秒）`, ms >= 155 && ms <= 240);
+        }
         await page.context().close();
       }
     },

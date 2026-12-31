@@ -112,7 +112,9 @@ describe('絵の棚', () => {
     shelf.want(want('a', 'b'));
     expect(names().join('')).toBe('ab');
     expect([shelf.stateOf(['a', 'b']), shelf.stateOf(['a', 'c'])]).toEqual(['lost', 'waiting']);
+    expect([shelf.isSettled(['a', 'b']), shelf.isSettled(['a', 'c'])], 'c は、頼んでもいない').toEqual([true, false]);
     shelf.retry();
+    expect(shelf.isSettled(['a', 'b'])).toBe(false);
     expect(names().join('')).toBe('abab');
     await answer('a');
     expect(shelf.stateOf(['a', 'b'])).toBe('ready');

@@ -10,6 +10,8 @@ import { type Box, type Point, scaleOf, type View } from './view.ts';
 
 /** 届いた絵が、下の粗い絵から、入れ替わる長さ（ミリ秒）。 */
 export const FADE_MS = 160;
+/** 地図の絵の外の色。公式の絵の、陸の無い所の色に、近いもの。 */
+export const OUTSIDE = '#10171f'; /* 規格外：地図の外 */
 
 export interface Ground2D {
   readonly tiles: MapTiles;

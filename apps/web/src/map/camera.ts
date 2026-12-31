@@ -166,6 +166,12 @@ export class Camera {
     this.#view = stretched(this.#raw, this.#ground, this.#size, this.#sides);
   }
 
+  /** 持っているあいだに、画面の px だけ、ずらす。端で止まる。 */
+  nudge(x: number, y: number): void {
+    [this.#aim, this.#raw] = [null, null];
+    this.#view = this.#kept({ ...spotOf(this.#view, { x: 0, y: 0 }, { x, y }), zoom: this.#view.zoom });
+  }
+
   /** 離した。`speed`：そのときの速さ（px／ミリ秒）。 */
   release(speed: Point | null): void {
     this.#isHeld = false;

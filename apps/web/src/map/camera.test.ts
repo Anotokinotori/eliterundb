@@ -322,6 +322,54 @@ describe('指', () => {
     hands.move(1, { x: 502, y: 401 }, now);
     expect(pointOf(camera.view, camera.middle, spot)).toEqual({ x: expect.closeTo(502, 6), y: expect.closeTo(401, 6) });
   });
+  it('動かせる物の上から引っ張ると、地図の代わりに、その物が動く。押しただけなら、押したもの', () => {
+    const [moves, ends] = [vi.fn(), vi.fn()];
+    const take = vi.fn((point: { x: number }) => (point.x < 600 ? { move: moves, end: ends } : null));
+    const mine = new Hands(camera, pressed, take);
+    const drag = () => {
+      mine.down(1, { x: 500, y: 400 }, 8, true);
+      mine.move(1, { x: 504, y: 400 }, now);
+      mine.move(1, { x: 540, y: 410 }, now);
+      mine.move(1, { x: 700, y: 500 }, now);
+    };
+    mine.down(1, { x: 500, y: 400 }, 8);
+    mine.up(1, now);
+    expect([pressed.mock.calls.length, take.mock.calls.length]).toEqual([1, 0]);
+    drag();
+    // 聞くのは、触った点。勢いも、つかない。
+    expect([take.mock.calls, moves.mock.calls, camera.view, mine.isDragging]).toEqual([[[{ x: 500, y: 400 }, true]], [[{ x: 540, y: 410 }], [{ x: 700, y: 500 }]], AT, true]);
+    mine.up(1, now);
+    expect([ends.mock.calls, camera.isMoving, pressed.mock.calls.length]).toEqual([[[true]], false, 1]);
+    // 取り上げられた・2本めの指・Esc・地図が替わった。どれも、途中でやめる。
+    for (const stop of [() => mine.cancel(1), () => mine.down(2, { x: 800, y: 400 }, 8), () => mine.letGo(), () => mine.clear()]) {
+      ends.mockClear();
+      drag();
+      stop();
+      expect(ends.mock.calls).toEqual([[false]]);
+      // やめたあとの指は、その物も、（1本のままなら）地図も、動かさない。
+      moves.mockClear();
+      const before = camera.view;
+      if (mine.count === 1) mine.move(1, { x: 400, y: 400 }, now);
+      for (const id of [1, 2]) mine.up(id, now + 500);
+      expect([moves.mock.calls.length, ends.mock.calls.length, camera.view, pressed.mock.calls.length]).toEqual([0, 1, before, 1]);
+    }
+    expect(mine.letGo()).toBe(false);
+    // 動かせる物が無い点からは、地図が動く。
+    mine.down(1, { x: 800, y: 400 }, 8);
+    mine.move(1, { x: 700, y: 400 }, now);
+    expect([mine.letGo(), camera.view.x > AT.x]).toEqual([false, true]);
+  });
+  it('持っているあいだに、少しずつ送れる。端で止まる', () => {
+    camera.grab();
+    const before = camera.view;
+    camera.nudge(30, 0);
+    expect((camera.view.x - before.x) * scaleOf(before.zoom)).toBeCloseTo(30, 6);
+    for (let i = 0; i < 500; i++) camera.nudge(60, -60);
+    expect([camera.view.x, camera.view.y]).toEqual([GROUND.whole[2], GROUND.whole[1]]);
+    const edge = camera.view;
+    camera.release(null);
+    expect([camera.isMoving, camera.view]).toEqual([false, edge]);
+  });
   it('2本の指で送ってから、1本ずつ離しても、離した拍子に、滑らない', () => {
     hands.down(1, { x: 500, y: 400 }, 8);
     hands.down(2, { x: 700, y: 400 }, 8);

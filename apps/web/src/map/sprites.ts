@@ -5,16 +5,16 @@
 import type { MapWarpKind } from '@eliterundb/domain';
 import type { UseLevel } from './marks.ts';
 
-type Pen = CanvasRenderingContext2D;
-type Paint = (pen: Pen) => void;
+export type Pen = CanvasRenderingContext2D;
+export type Paint = (pen: Pen) => void;
 export interface Sprite {
   readonly image: HTMLCanvasElement;
   /** 縦横の半分（px）。 */
   readonly half: number;
 }
 
-const token = (name: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-const figure = (px: number): string => `${px}px ${token('--font-figure')}`;
+export const token = (name: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+export const figure = (px: number): string => `${px}px ${token('--font-figure')}`;
 /** 小さな絵を、覚えておく数の限り。 */
 const MOST = 1200;
 
@@ -31,13 +31,23 @@ export function paintInto(image: HTMLCanvasElement, side: number, fine: number, 
 
 export class Sprites {
   readonly #made = new Map<string, Sprite>();
+  readonly #changed: () => void;
+  readonly #fonts = new Set<string>();
   #fine = 0;
 
-  /** `changed`：数字の書体が届いた（描き直す）。 */
+  /** `changed`：書体が届いた（描き直す）。 */
   constructor(changed: () => void) {
-    void document.fonts.load(figure(16)).then(() => {
+    this.#changed = changed;
+    this.need(figure(16));
+  }
+  /** 書体を、1度だけ頼む。日本語の書体は、字ごとに分かれているので、`text` も渡す。 */
+  need(font: string, text = ' '): void {
+    const key = font + text;
+    if (this.#fonts.has(key)) return;
+    this.#fonts.add(key);
+    void document.fonts.load(font, text).then(() => {
       this.clear();
-      changed();
+      this.#changed();
     }, () => undefined);
   }
   /** `side`：縦横（px）。`fine`：1px に入る画素の数。 */
@@ -59,14 +69,14 @@ export class Sprites {
 }
 
 /** 影。ずれとぼかしは、筆の拡大が効かないので、細かさを掛ける。 */
-function shade(pen: Pen, down: number, blur: number, alpha: number): void {
+export function shade(pen: Pen, down: number, blur: number, alpha: number): void {
   const fine = pen.getTransform().a;
   pen.shadowColor = `rgb(0 0 0 / ${alpha})`; /* 規格外：公式の絵の上の影。地図の面の影より、濃く、狭い */
   pen.shadowOffsetY = down * fine;
   pen.shadowBlur = blur * fine;
 }
 /** 縁：外に黒、内に白の、2重。どんな地面の上でも、どちらかが見える。 */
-function edged(pen: Pen, shape: Paint, fill: string, white = 2, black = 1): void {
+export function edged(pen: Pen, shape: Paint, fill: string, white = 2, black = 1): void {
   pen.lineJoin = 'round';
   shape(pen);
   pen.lineWidth = (white + black) * 2;
@@ -78,11 +88,11 @@ function edged(pen: Pen, shape: Paint, fill: string, white = 2, black = 1): void
   pen.fillStyle = fill;
   pen.fill();
 }
-const disc = (radius: number, x = 0, y = 0): Paint => (pen) => {
+export const disc = (radius: number, x = 0, y = 0): Paint => (pen) => {
   pen.beginPath();
   pen.arc(x, y, radius, 0, Math.PI * 2);
 };
-const path = (...points: readonly (readonly [number, number])[]): Paint => (pen) => {
+export const path = (...points: readonly (readonly [number, number])[]): Paint => (pen) => {
   pen.beginPath();
   for (const [x, y] of points) pen.lineTo(x, y);
   pen.closePath();

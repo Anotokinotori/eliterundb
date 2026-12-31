@@ -1,0 +1,62 @@
+/* 地図の上の、選んだ地点の部品（DK-0189）。印の絵は、下の canvas にある。 */
+@layer components {
+  /* 場所が、真ん中に来る。印の所は、空けておく：押す・引っ張るのは、下の地図が受ける。 */
+  .tool {
+    --mark: max(46px, 2.875rem); /* 印を囲む輪の、外の大きさ（route-paint.ts）。字を大きくすると、印も大きくなる */
+    display: flex;
+    align-items: center;
+    translate: -50% -50%;
+    pointer-events: none;
+  }
+  .mark {
+    flex: none;
+    width: var(--mark);
+    height: var(--mark);
+    border-radius: var(--radius-full);
+  }
+  .tool .less,
+  .tool .more {
+    width: 32px;
+    height: 32px;
+    border-color: var(--color-edge);
+    background-color: var(--color-sheet);
+    box-shadow: var(--shadow-float);
+    pointer-events: auto;
+    touch-action: manipulation;
+  }
+  .tool .less {
+    border-radius: var(--radius-full) var(--radius-in) var(--radius-in) var(--radius-full);
+  }
+  .tool .more {
+    border-radius: var(--radius-in) var(--radius-full) var(--radius-full) var(--radius-in);
+  }
+  .less[aria-disabled='true'] > svg,
+  .more[aria-disabled='true'] > svg {
+    opacity: 0.35;
+  }
+  @media (pointer: coarse) {
+    .tool .less,
+    .tool .more {
+      width: var(--spacing-control);
+      height: var(--spacing-control);
+    }
+    .tool .less::after,
+    .tool .more::after {
+      content: none;
+    }
+  }
+  /* 引っ張っているあいだは、線と印だけを見せる。焦点は、残す。 */
+  .tool[data-moving] {
+    opacity: 0;
+  }
+  .tool[data-moving] > * {
+    pointer-events: none;
+  }
+
+  /* ルートの絵1枚。描くまでは、画像が届く前の枠と、同じ色。 */
+  .picture {
+    display: block;
+    object-fit: cover; /* 描いたあとで大きさが変わっても、縦横の比は、保つ */
+    background-color: var(--color-wash);
+  }
+}
