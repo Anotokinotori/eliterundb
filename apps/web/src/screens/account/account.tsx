@@ -112,8 +112,10 @@ function Restores({ always = false }: { always?: boolean }) {
 /** 設定の節。広い所では、左に名前・右に項目。 */
 function Part({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
+  const self = useRef<HTMLElement>(null);
+  useHandOff(self, 'main'); // ほかのタブで入った・サイトを終える知らせが下がった、などで消える節がある
   return (
-    <section aria-labelledby={id} className={styles.part}>
+    <section ref={self} aria-labelledby={id} className={styles.part}>
       <h2 id={id} className={styles.title}>
         {title}
       </h2>
@@ -126,21 +128,25 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
 function SignIn({ gone }: { gone: Gone | undefined }) {
   const { start, leaving } = useSignIn(null);
   const { records } = useDevice();
+  const self = useRef<HTMLDivElement>(null);
+  useHandOff(self, 'main'); // ほかのタブで入ると、消える
   const phase = useLive(
     useCallback(async () => (await records.link())?.phase, [records]),
     undefined,
   );
   return (
-    <Empty
-      className={styles.empty}
-      action={
-        <Button tone="main" pending={leaving} onClick={() => void start()}>
-          Discordでログイン
-        </Button>
-      }
-    >
-      {gone !== undefined ? `退会の手続きをしました。${goneWords(gone.dueAt)}` : phase === undefined ? 'ログインすると、公開の記録に出る名前を決められます' : `この端末のデータは、残っています。ログインすると、${phase === 'on' ? '続きから同期します' : 'もう一度つなげます'}`}
-    </Empty>
+    <div ref={self}>
+      <Empty
+        className={styles.empty}
+        action={
+          <Button tone="main" pending={leaving} onClick={() => void start()}>
+            Discordでログイン
+          </Button>
+        }
+      >
+        {gone !== undefined ? `退会の手続きをしました。${goneWords(gone.dueAt)}` : phase === undefined ? 'ログインすると、公開の記録に出る名前を決められます' : `この端末のデータは、残っています。ログインすると、${phase === 'on' ? '続きから同期します' : 'もう一度つなげます'}`}
+      </Empty>
+    </div>
   );
 }
 

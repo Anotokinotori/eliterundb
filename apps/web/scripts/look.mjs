@@ -2386,7 +2386,11 @@ const CHECKS = {
     const covering = async (options) => {
       const page = await open(browser, { url: `${HOME}?game`, height: 800, ...options });
       const field = page.getByRole('textbox', { name: '名前で探す' }).first();
+      // 打った字は、欄に出たあとで、一覧に効く。品が入れ替わる前に、場所を測らない。
+      const people = () => page.getByRole('listbox').first().getByRole('option').count();
+      await until(people, 128);
       await field.fill('a');
+      await until(async () => (await people()) < 128, true);
       await still(page);
       await field.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 4));
       await still(page);

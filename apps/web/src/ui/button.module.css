@@ -40,6 +40,7 @@
   }
   /* 終わるのを待っている（DK-0108）。下の端を、細い帯が流れる。動きを減らす設定では、端の全部に、帯を引いたままにする。 */
   .pending {
+    position: relative; /* 字だけの操作（pendingClass）でも、待っている印の線を、その操作の下の端に引く */
     --band: var(--color-ink);
     --band-at: 100%;
     cursor: progress;

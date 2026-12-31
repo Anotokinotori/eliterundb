@@ -129,6 +129,15 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanish
       }
       quiet(slow, '保存を開けない入口');
       await slow.context().close();
+      // 色をまとめて替える設定では、流れる帯が消えるので、線で示す。
+      const forced = await enter(browser, '/', { forcedColors: 'active', before: both(held, (_, context) => shutStore(context)) });
+      if (await forced.evaluate(() => matchMedia('(forced-colors: active)').matches)) {
+        const erase = button(forced, 'この端末のデータを消す');
+        await erase.click();
+        await until(() => erase.getAttribute('aria-disabled'), 'true');
+        same('色をまとめて替える設定でも、待っている印は、押した字の下だけに出る', await erase.evaluate((el) => { const { borderBottomWidth, width } = getComputedStyle(el, '::after'); return [borderBottomWidth, Math.round(parseFloat(width) - el.getBoundingClientRect().width)]; }), ['3px', 0]);
+      }
+      await forced.context().close();
     },
 
     async '入口：どの住所を開いても、入口だけ'(browser) {

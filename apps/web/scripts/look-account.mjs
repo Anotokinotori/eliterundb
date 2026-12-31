@@ -84,7 +84,7 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
     phone: { userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36', width: 390, height: 780 },
     tablet: { userAgent: 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/604.1', width: 820 },
   };
-  /** 同期のサーバー（src/sync/fakes.ts）。いくつもの入れ物（端末）から、同じ人の写しにつなげる。down：つながらない。 */
+  /** 同期のサーバー（src/sync/fakes.ts）。いくつもの入れ物（端末）から、同じ人の写しにつなげる。down：つながらない（道なら、その道だけ）。 */
   const cloudOf = () => Object.assign(new Cloud({ now: () => Date.now() }, SYNC_KINDS), { who: { id: 'a1', admitted: true, suspended: false }, down: false });
   const device = (browser, cloud, options = {}) =>
     account(browser, {
@@ -93,7 +93,8 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
       before: async (page, context) => {
         await context.route(/\/api\/(sync|withdrawal)/, async (route) => {
           const asked = route.request();
-          const answer = cloud.down ? null : await cloud.fetch(new URL(asked.url()).pathname, { method: asked.method(), headers: asked.headers(), body: asked.postData() ?? undefined }).catch(() => null);
+          const path = new URL(asked.url()).pathname;
+          const answer = [true, `${asked.method()} ${path}`].includes(cloud.down) ? null : await cloud.fetch(path, { method: asked.method(), headers: asked.headers(), body: asked.postData() ?? undefined }).catch(() => null);
           await (answer === null ? route.abort() : route.fulfill({ status: answer.status, headers: Object.fromEntries(answer.headers), body: await answer.text() })).catch(() => {});
         });
         await context.addInitScript(() => {
@@ -882,13 +883,14 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
       await button(pc, DROP).click();
       const PARTLY = ['消えるもの：公開する項目の選び 1件・ルート 1件', '残るもの：サーバーの写し・ほかの端末のデータ・公開の記録', '戻すには：まだ届いていない 1件は、戻せません。ほかは、同じアカウントでもう一度つなぐと、戻ります。'];
       same('届いていない数と、戻し方。直している途中の名前のこと', [await asks(pc), await dialog(pc).getByText('入力の途中の名前は、消えます。').count()], [PARTLY, 1]);
-      cloud.down = false;
+      cloud.down = SYNC; // 自分で試し直して、消す前に届くことがある
       cloud.answer(UNLINK, () => refusedWith('busy'));
       await Promise.all([pc.waitForEvent('load'), go(pc, DROP)]);
       const STAYS = `${GONE}。つないだ端末の一覧には、まだ残っています。「ほかの端末」から外せます。`;
       same('一覧から外せなくても、消す。残っていることを言う', [await toast(pc, STAYS), cloud.linked('a1').length, await until(() => syncing(pc), alone('このPC'))], [true, 1, alone('このPC')]);
       same('ほかのタブは、消えたことを出し、読み込み直せる', await until(() => tab.getByRole('heading', { name: GONE }).count(), 1), 1);
       await tab.close();
+      cloud.down = false;
       await button(pc, 'バックアップする').click();
       same('もう一度つなぐと、届いていた分が、戻る', [await until(() => syncing(pc), FINE), await until(() => box(pc, 'ルート').isChecked(), false), await kinds(pc)], [FINE, false, 0]);
       quiet(pc, 'つないである');
@@ -1285,6 +1287,16 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
         await ring(page, session);
         same(`窓を開いているあいだに、ほかのタブで、${what}：焦点は、画面の中に残る`, [opened, await until(() => dialog(page).count(), 0), await until(() => page.evaluate(() => document.activeElement?.tagName), 'MAIN')], [name, 0, 'MAIN']);
       }
+      // 窓を開いていなくても、ログインしていない画面の操作は、ほかのタブで入ると、消える。
+      for (const name of ['Discordでログイン', DROP]) {
+        await ring(page, NOBODY);
+        await button(page, 'Discordでログイン').waitFor();
+        await button(page, name).focus();
+        const at = await page.evaluate(() => document.activeElement?.tagName);
+        await ring(page, WHO());
+        await button(page, '退会する').waitFor();
+        same(`［${name}］にいるあいだに、ほかのタブで入った：焦点は、画面の中に残る`, [at, await until(() => page.evaluate(() => document.activeElement?.tagName), 'MAIN')], ['BUTTON', 'MAIN']);
+      }
 
       // 保存を、まだ開けない（ほかのタブが閉じない、など）：消す物の数が分かるまで、消す窓は出せない。ほかの操作は、できる。
       await shutStore(page.context());
@@ -1487,7 +1499,7 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
       await far(ENDS);
       same('つながらない札でも、受け取れる', await taken(page, 'この端末のデータを受け取る'), [true, 'eliterundb', ['ルート1']]);
       await far([]);
-      same('終える知らせが無ければ、つながらない札に、データへの操作を出さない', await kept(), [0, 0]);
+      same('終える知らせが無ければ、つながらない札に、データへの操作を出さない', await until(kept, [0, 0]), [0, 0]); // 答えが届くまでは、前に聞いた知らせのまま
       // 使っている途中で、ログインが切れた。
       await serve(page, { health: healthy({ features: ['login'] }, ENDS), session: WHO() });
       await page.reload();
@@ -1500,7 +1512,7 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
       await ring(page, WHO());
       await page.reload();
       await until(async () => (await leaves(page))?.length, 4);
-      same('終える知らせが無ければ、出さない', await row(page).count(), 0);
+      same('終える知らせが無ければ、出さない', await until(() => row(page).count(), 0), 0);
       await page.context().close();
     },
 
@@ -1755,7 +1767,7 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
       same('一覧に、まだ無ければ、1度だけ読み直して、順位なしで見せる', [await until(() => read(late), HALF), askedFor(late, 'records/own'), askedFor(late, 'records/shown')], [HALF, 2, 2]);
 
       // 届くまでの面と、届いた物の、高さの差（字の大きさで割る）。
-      for (const [what, options, size] of /** @type {[string, object, number][]} */ ([['PC', { width: 1280 }, 16], ['スマホ', { width: 390, height: 780 }, 16], ['PCで、字が2倍', { width: 1280 }, 32], ['スマホで、字が2倍', { width: 390, height: 780 }, 32]])) {
+      for (const [what, options, size] of /** @type {[string, object, number][]} */ ([['PC', { width: 1280 }, 16], ['スマホ', { width: 390, height: 780 }, 16], ['PCで、字が2倍', { width: 1280 }, 32], ['スマホで、字が2倍', { width: 390, height: 780 }, 32], ['細くした窓で、字が1.5倍', { width: 600 }, 24], ['細くした窓で、字が2倍', { width: 600 }, 32]])) {
         const moved = [];
         for (const records of [own(mine(MINE)), own()]) {
           let go = () => {};
