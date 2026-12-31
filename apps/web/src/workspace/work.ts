@@ -28,8 +28,8 @@ export interface Thing<P> {
   readonly version: string;
   /** はじめの選び。 */
   readonly start: P;
-  /** 覚えにあった値を、読む。形が違う・いまの中身に合わないなら、null。合うなら、もらった物を、そのまま返す（作り直すと、描くたびに、選びが替わったことになる）。 */
-  readonly read: (kept: unknown) => P | null;
+  /** 覚えにあった値を、読む。形が違う・いまの中身に合わないなら、undefined（null は、選びの1つ。選びの無い物は、いつも null を返す）。合うなら、もらった物を、そのまま返す（作り直すと、描くたびに、選びが替わったことになる）。 */
+  readonly read: (kept: unknown) => P | undefined;
   /** その選びを、地図のどこに見せるか。null なら、地図は、いまのまま。 */
   readonly placeOf: (pick: P) => Place | null;
 }
@@ -42,7 +42,7 @@ export interface Picked {
 }
 /** 台の、使う口。 */
 export type WorkStage = Pick<MapStage, 'show' | 'go' | 'whole' | 'pick' | 'look' | 'shown' | 'onRest'>;
-export type Memory = Pick<Spots, 'keep' | 'kept'>;
+export type Memory = Pick<Spots, 'keep' | 'kept' | 'onLeave'>;
 
 /** はじめて見せるとき・別の地図へ行くときに、これより寄らない（0 で、ゲームの1が 1px）。 */
 const NEAR = -1;
@@ -88,11 +88,12 @@ export class Work {
   readonly name: string;
   readonly #memory: Memory;
   readonly #watchers = new Set<() => void>();
+  /** いまの1件。空なら、どこにも書かない。 */
   #key = '';
   #thing: Thing<unknown> | null = null;
   #picked: Picked = NOTHING;
   #stage: WorkStage | null = null;
-  /** 地図が来たら、見せる所。 */
+  /** まだ見せていない、見せる所。地図が来て、そのデータも届いたら、見せる。 */
   #owed: Owed | null = null;
 
   constructor(name: string, memory: Memory) {
@@ -122,6 +123,12 @@ export class Work {
     const place = thing.placeOf(kept === null ? thing.start : kept.pick);
     this.#put(place === null ? 'whole' : { place, isNew: true });
   }
+  /** 履歴の1件は替わったが、中身が、まだ届いていない。出ていく1件は、いまの形で、書き終える（待つあいだに動かした地図を、そこへ書かない）。 */
+  wait(key: string): void {
+    if (key === this.#key) return;
+    this.save();
+    this.#key = '';
+  }
   /** いまの中身を、渡し直す（描くたび）。選びと地図は、そのまま。直した中身を先に受けたあと、前の中身で描いた分は、受けない。 */
   renew<P>(thing: Thing<P>): void {
     if (this.#picked.id === thing.id && this.#picked.version === thing.version) this.#thing = thing as Thing<unknown>;
@@ -144,16 +151,18 @@ export class Work {
     const { id, version, pick } = this.#picked;
     if (this.#key === '' || id === null) return;
     const owed = this.#owed !== null && this.#owed !== 'whole' && 'look' in this.#owed ? this.#owed.look : null;
-    this.#memory.keep(this.#key, this.name, { id, version, pick, look: this.#stage === null ? owed : lookOf(this.#stage) });
+    this.#memory.keep(this.#key, this.name, { id, version, pick, look: (this.#stage && lookOf(this.#stage)) ?? owed });
   }
-  /** 地図が来た。返す関数で、外す。 */
+  /** 地図が来た。返す関数で、外す。動いている途中で離れても、着く先を覚える。 */
   join(stage: WorkStage): () => void {
     this.#stage = stage;
     const owed = this.#owed;
     if (owed !== null) this.#put(owed);
-    const stop = stage.onRest(() => this.save());
+    const save = () => this.save();
+    const stops = [stage.onRest(save), this.#memory.onLeave(save)];
     return () => {
-      stop();
+      for (const stop of stops) stop();
+      save();
       // 載せ直したときは、見ていた所から。
       const look = lookOf(stage);
       if (look !== null) this.#owed = { look };
@@ -167,16 +176,17 @@ export class Work {
     const { id, version, pick, look } = kept as Record<string, unknown>;
     if (id !== thing.id || version !== thing.version) return null;
     const read = thing.read(pick);
-    return read === null ? null : { pick: read, look: readLook(look) };
+    return read === undefined ? null : { pick: read, look: readLook(look) };
   }
   #put(owed: Owed): void {
     const stage = this.#stage;
-    this.#owed = stage === null ? owed : null;
+    this.#owed = owed;
     if (stage === null) return;
     if (owed === 'whole') {
       if (stage.shown().map === null) stage.whole(); // 見せる所の無い物（一覧など）では、いま見ている所のまま
     } else if ('look' in owed) putLook(stage, owed.look);
     else putPlace(stage, owed.place, owed.isNew);
+    if (stage.look() !== null) this.#owed = null;
   }
   #set(next: Picked): void {
     this.#picked = next;

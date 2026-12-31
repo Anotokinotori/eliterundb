@@ -6,6 +6,7 @@ import type { RouteLook } from '../map/map-route.ts';
 import { liftDock } from '../frame/dock.tsx';
 import { useHere } from '../navigation/here.ts';
 import { Link } from '../navigation/link.tsx';
+import { restSoon } from '../ui/hand-off.ts';
 import { BackIcon } from '../ui/icons.tsx';
 import { outer, pressLeg, pressOnMap, rangeOf, type RoutePick, routeThing } from './route-pick.ts';
 import type { Thing } from './work.ts';
@@ -45,6 +46,9 @@ function Body({ name, of = '', title, back, tools, fixed, foot, children }: Work
     lastRef.current = pane;
     if (isSwapped && !document.activeElement?.closest('[data-map]')) self.current?.focus({ preventScroll: true });
   }, [lastRef, pane]);
+  // 次の本文が、まだ無い（束を待っている・届かなかった）あいだは、焦点を、中身の面に預ける。
+  // 待つあいだ、前の本文は、隠れるだけで残っている（そのとき、こちらの後片づけだけが動く）。隠れた物から焦点が外れるのは、次のこまのあと。
+  useLayoutEffect(() => () => void requestAnimationFrame(() => requestAnimationFrame(() => restSoon())), []);
   return (
     <>
       <div className={styles.top}>
@@ -98,14 +102,15 @@ export function useThing<P>(thing: Thing<P> | null): { readonly pick: P | null; 
   const [id, version] = [thing?.id, thing?.version];
   useLayoutEffect(() => {
     if (now.current) work.open(key, now.current);
+    else work.wait(key);
   }, [work, key, id, version]);
   // 着いたあと（枠が、覚えを写したあと）に、いまの形で書き直す。
   useEffect(() => work.save(), [work, key, id, version]);
   const shown = useSyncExternalStore(work.subscribe, work.shown);
   const choose = useCallback((pick: P, by: 'panel' | 'map' = 'panel', next?: Thing<P>) => work.choose(pick, by, next), [work]);
   if (thing === null) return { pick: null, choose };
-  const isMine = shown.id === id && shown.version === version;
-  return { pick: isMine ? (thing.read(shown.pick) ?? thing.start) : thing.start, choose };
+  const pick = shown.id === id && shown.version === version ? thing.read(shown.pick) : undefined;
+  return { pick: pick === undefined ? thing.start : pick, choose };
 }
 
 export type RouteOnMap = { readonly id: string; readonly version: string; readonly stops: readonly RouteStop[]; readonly start?: RoutePick } & Partial<Pick<RouteLook, 'mode' | 'next' | 'others'>>;
@@ -117,7 +122,9 @@ export type RouteOnMap = { readonly id: string; readonly version: string; readon
 export function useRoute(route: RouteOnMap | null) {
   const { work, side } = useHalf();
   const { pick, choose } = useThing(route && routeThing(route.id, route.version, route.stops, route.start));
-  const [isTo, setTo] = useState(false);
+  /** 「次に押した区間まで」を立てたルート。別のルートへ移ったら、下りている。 */
+  const [toOf, setToOf] = useState<string | null>(null);
+  const isTo = route !== null && toOf === route.id;
   const { stops = NO_STOPS, mode = 'look', next = null, others = NO_OTHERS } = route ?? {};
   const range = useMemo(() => pick && rangeOf(pick, stops), [pick, stops]);
   const latest = useRef({ pick, stops, isTo });
@@ -134,7 +141,7 @@ export function useRoute(route: RouteOnMap | null) {
     const press = (to: (pick: RoutePick, stops: readonly RouteStop[], isTo: boolean) => RoutePick) => {
       const { pick: now, stops: all, isTo: isOn } = latest.current;
       if (now === null) return;
-      setTo(false);
+      setToOf(null);
       work.choose(to(now, all, isOn), 'map');
     };
     const ends = [
@@ -150,14 +157,14 @@ export function useRoute(route: RouteOnMap | null) {
   }, [side, work]);
   const leg = (segment: number, isShift = false) => {
     if (pick === null) return;
-    setTo(false);
+    setToOf(null);
     choose(pressLeg(pick, segment, stops, isTo || isShift));
   };
   /** `by`：地図の上で直したなら `map`。離した所のまま、地図は動かない。 */
   const change = ({ version, stops: all }: Pick<RouteOnMap, 'version' | 'stops'>, to: RoutePick, by: 'panel' | 'map') => {
     if (route) choose(to, by, routeThing(route.id, version, all));
   };
-  return { pick, choose, change, leg, isTo, setTo };
+  return { pick, choose, change, leg, isTo, setTo: (is: boolean) => setToOf(is && route ? route.id : null) };
 }
 const NO_STOPS: readonly RouteStop[] = [];
 const NO_OTHERS: readonly (readonly RouteStop[])[] = [];
@@ -187,10 +194,11 @@ export function useChosenRow<E extends HTMLElement>(isChosen: boolean): RefObjec
 
 /**
  * 地図の上で、範囲を囲む（DK-0201）。範囲は、選びとは別の値で、使う画面が持つ。
- * 返すもの：`draw`：囲み始める（地図が届くまで null）。囲み終わると `onArea` を呼ぶ。やめたら、呼ばない。
+ * 返すもの：`draw`：囲み始める（囲む地図が無いあいだ〔まだ届かない・止めている〕は、null）。囲み終わると `onArea` を呼ぶ。やめたら、呼ばない。
  */
 export function useArea(area: MapAreaBox | null, onArea: (area: MapAreaBox) => void): { readonly draw: (() => void) | null } {
   const { side, open, setOpen, isWide } = useHalf();
+  const hasMap = useSyncExternalStore(side?.stage.subscribe ?? NEVER, () => (side?.stage.shown().map ?? null) !== null);
   const told = useRef(onArea);
   const before = useRef(open);
   useLayoutEffect(() => {
@@ -210,7 +218,11 @@ export function useArea(area: MapAreaBox | null, onArea: (area: MapAreaBox) => v
     };
   }, [side, setOpen]);
   useLayoutEffect(() => side?.area.show({ area }), [side, area]);
-  if (!side) return { draw: null };
+  // 囲んでいるあいだに、地図が無くなったら、やめる。
+  useEffect(() => {
+    if (!hasMap && side?.area.shown().isDrawing) side.area.stop();
+  }, [side, hasMap]);
+  if (!side || !hasMap) return { draw: null };
   return {
     draw: () => {
       before.current = open;
@@ -219,3 +231,4 @@ export function useArea(area: MapAreaBox | null, onArea: (area: MapAreaBox) => v
     },
   };
 }
+const NEVER = () => () => {};

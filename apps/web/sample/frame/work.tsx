@@ -28,6 +28,11 @@ const ROUTES = new Map<string, { name: string; stops: readonly RouteStop[] }>([
 const [FIRST, MANY, STUDY] = ['aaaaaaaaaaaa', 'cccccccccccc', 'eeeeeeeeeeee'];
 const LIST = { to: addressOf('huntRoutes'), name: 'ルートの一覧' };
 
+declare global {
+  interface Window {
+    held?: Promise<void>;
+  }
+}
 export function Place({ children }: { children: ReactNode }) {
   return (
     <Workspace maps={maps} marks={{ what: ['waypoint', 'statue', 'domain', 'enemies'] }}>
@@ -105,6 +110,16 @@ function List() {
   );
 }
 
+/** 確かめが `held` を置いているあいだ、次に開く物の中身が、届かない。 */
+function useHeld(id: string): boolean {
+  const [got, setGot] = useState<string | null>(null);
+  useEffect(() => {
+    let isHere = true;
+    void Promise.resolve(window.held).then(() => isHere && setGot(id));
+    return () => void (isHere = false);
+  }, [id]);
+  return window.held !== undefined && got !== id;
+}
 const useOne = (id: string) => {
   const one = ROUTES.get(id) ?? { name: `${id} のルート`, stops: STOPS };
   useName(one.name);
@@ -145,7 +160,8 @@ function Row({ isFirst, isOn, onPress, children }: { isFirst: boolean; isOn: boo
 function Route({ id }: { id: string }) {
   useHand();
   const { name, stops } = useOne(id);
-  const { pick, choose, leg, isTo, setTo } = useRoute({ id, version: '3', stops });
+  const isHeld = useHeld(id);
+  const { pick, choose, leg, isTo, setTo } = useRoute(isHeld ? null : { id, version: '3', stops });
   return (
     <WorkBody
       name="route"

@@ -1,5 +1,5 @@
 // 板の無い画面の地図（ホーム・記録の詳細など）で、見ていた所を、履歴の1件ごとに覚える（DK-0200）。作業の場所では、work.ts が、選びと一緒に覚える。
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useHere, useSite } from '../navigation/here.ts';
 import { type Look, lookOf, putLook, readLook, type WorkStage } from './work.ts';
 
@@ -17,6 +17,12 @@ export function useKeptLook(stage: WorkStage, name: string, start: ((kept: Look 
   useLayoutEffect(() => {
     first.current = start;
   });
+  const save = useCallback(() => {
+    const look = lookOf(stage);
+    if (look !== null) spots.keep(key, name, look);
+  }, [spots, stage, key, name]);
+  // 離れるとき、動いている途中なら、着く先を。次の1件の覚えを戻すより、先に。
+  useLayoutEffect(() => save, [save]);
   const isReady = start !== null;
   useLayoutEffect(() => {
     if (!isReady || done.current === key) return;
@@ -26,11 +32,10 @@ export function useKeptLook(stage: WorkStage, name: string, start: ((kept: Look 
     done.current = key;
   }, [spots, key, name, isReady]);
   useEffect(() => {
-    const save = () => {
-      const look = lookOf(stage);
-      if (look !== null) spots.keep(key, name, look);
-    };
     save();
-    return stage.onRest(save);
-  }, [spots, stage, key, name]);
+    const stops = [stage.onRest(save), spots.onLeave(save)];
+    return () => {
+      for (const stop of stops) stop();
+    };
+  }, [spots, stage, save]);
 }

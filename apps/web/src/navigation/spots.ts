@@ -49,13 +49,14 @@ export class Spots {
   #now: string | null = null;
   #stop: (() => void) | null = null;
   #resting: ReturnType<typeof setTimeout> | undefined;
+  readonly #late = new Set<() => void>();
 
   constructor() {
     this.#spots = new Map(kept());
     history.scrollRestoration = 'manual'; // ブラウザの復元は、中身が届く前に、短いページで詰まる
     window.addEventListener('scroll', this.#scrolled, { capture: true, passive: true });
-    window.addEventListener('pagehide', this.#keep);
-    document.addEventListener('visibilitychange', this.#keep);
+    window.addEventListener('pagehide', this.#leaving);
+    document.addEventListener('visibilitychange', this.#leaving);
   }
 
   readonly #scrolled = (event: Event) => {
@@ -72,6 +73,10 @@ export class Spots {
     this.#resting = setTimeout(this.#keep, RESTS);
   }
 
+  readonly #leaving = () => {
+    for (const write of this.#late) write();
+    this.#keep();
+  };
   readonly #keep = () => {
     try {
       tabMemory()?.setItem(KEY, JSON.stringify([...this.#spots]));
@@ -94,6 +99,11 @@ export class Spots {
     if (!spot) return;
     spot.kept = { ...spot.kept, [name]: value };
     this.#later();
+  }
+  /** ページを離れる直前にも、`keep` で書く物（動いている途中の地図の、着く先）。返す関数で、外す。 */
+  onLeave(write: () => void): () => void {
+    this.#late.add(write);
+    return () => void this.#late.delete(write);
   }
   /** その1件に覚えた物。無ければ undefined。形は、使う側が確かめる（前の版が書いた物かもしれない）。 */
   kept(key: string, name: string): unknown {

@@ -60,9 +60,11 @@ export function openApp(screens: Screens, { mode = ENTRANCE, shells = {}, sheets
   /** 断られたら、サイトの今を聞き直す窓口（ログインを始める・本人への知らせを聞く）。 */
   const heard = createApiClient({ fetch: status.listening((input, init) => fetch(input, init)) });
   const entrance = new Entrance({ mode, status, client: heard, memory: deviceMemory, tab: memory, result: arrived.result });
+  const made: AppParts['made'] = (page) => screens[page] !== place;
   const site: Site = new Site({
     screens,
     shells,
+    made,
     sheets: { ...sheets, [ENTRY]: screens.enter },
     Frame,
     Inside,
@@ -81,7 +83,7 @@ export function openApp(screens: Screens, { mode = ENTRANCE, shells = {}, sheets
   let starting = new AbortController();
   const parts: AppParts = {
     status,
-    made: (page) => screens[page] !== place,
+    made,
     firsts,
     features,
     news,

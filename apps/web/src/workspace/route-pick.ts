@@ -36,15 +36,15 @@ export function pressOnMap(pick: RoutePick, { kind, at, segment }: Pick<RouteHit
   return stops[at]?.kind === 'warp' && !isAlone && !(pick.kind === 'stop' && rangeOf(pick, stops)?.first === segment) ? legs(segment) : { kind: 'stop', at };
 }
 
-/** 覚えにあった選び。いまの点の列に合わなければ、null。合えば、もらった物のまま。 */
-export function readPick(kept: unknown, stops: readonly RouteStop[]): RoutePick | null {
-  if (typeof kept !== 'object' || kept === null) return null;
+/** 覚えにあった選び。いまの点の列に合わなければ、undefined。合えば、もらった物のまま。 */
+export function readPick(kept: unknown, stops: readonly RouteStop[]): RoutePick | undefined {
+  if (typeof kept !== 'object' || kept === null) return undefined;
   const { kind, first, last, at } = kept as Record<string, unknown>;
   const isIn = (value: unknown, count: number): value is number => Number.isInteger(value) && (value as number) >= 0 && (value as number) < count;
   if (kind === 'whole') return WHOLE;
-  if (kind === 'stop') return isIn(at, stops.length) ? (kept as RoutePick) : null;
+  if (kind === 'stop') return isIn(at, stops.length) ? (kept as RoutePick) : undefined;
   const count = routeSegments(stops).length;
-  return kind === 'legs' && isIn(first, count) && isIn(last, count) && first <= last ? (kept as RoutePick) : null;
+  return kind === 'legs' && isIn(first, count) && isIn(last, count) && first <= last ? (kept as RoutePick) : undefined;
 }
 
 /** 選んだ所を見せる、地図の広さと階。点が1つも無ければ、null。 */

@@ -36,15 +36,22 @@ class FakeMemory {
   all = new Map<string, unknown>();
   keep = (key: string, name: string, value: unknown) => void this.all.set(`${key} ${name}`, JSON.parse(JSON.stringify(value)));
   kept = (key: string, name: string) => this.all.get(`${key} ${name}`) ?? null;
+  leaves = new Set<() => void>();
+  onLeave = (write: () => void) => {
+    this.leaves.add(write);
+    return () => void this.leaves.delete(write);
+  };
 }
 /** 選びは、数1つ。見せる所は、その数の 1000 倍。0 は、全体（見せる所も、広い）。 */
 const thing = (id: string, version = '1', most = 9): Thing<number> => ({
   id,
   version,
   start: 0,
-  read: (kept) => (typeof kept === 'number' && kept <= most ? kept : null),
+  read: (kept) => (typeof kept === 'number' && kept <= most ? kept : undefined),
   placeOf: (pick): Place => ({ map: 'm', box: pick === 0 ? [0, 0, 5000, 5000] : [pick * 1000, 0, pick * 1000, 0] }),
 });
+/** 選びの無い物（一覧など）。 */
+const LIST: Thing<null> = { id: 'list', version: '', start: null, read: () => null, placeOf: () => null };
 const setUp = (stage = new FakeStage()) => {
   const memory = new FakeMemory();
   const work = new Work('w', memory);
@@ -114,6 +121,13 @@ describe('作業の場所の中心', () => {
     }
   });
 
+  it('覚えが、別の物のものなら、使わない（新しい1件には、前の1件の覚えが、写っていることがある）', () => {
+    const { work, stage, memory } = setUp();
+    memory.keep('k2', 'work.w', { id: 'a', version: '1', pick: 3, look: { map: 'm', x: 3010, y: 20, zoom: -1, floor: null } });
+    work.open('k2', thing('b'));
+    expect([pickOf(work), stage.said]).toEqual([['b', 0, 'start'], [['show', 'm', [0, 0, 5000, 5000], -1]]]);
+  });
+
   it('見ているあいだに、版だけが替わったら、選びは、はじめから。地図は、動かさない', () => {
     const { work, stage } = setUp();
     work.open('k1', thing('a'));
@@ -164,15 +178,106 @@ describe('作業の場所の中心', () => {
     expect([pickOf(work), memory.kept('k1', 'work.w')]).toEqual([['a', 2, 'back'], { id: 'a', version: '1', pick: 2, look }]);
   });
 
+  it('動いている途中で、離れても（外す・ページを離れる）、着く先を覚える', () => {
+    const { work, stage, memory } = setUp();
+    work.open('k1', thing('a'));
+    const goes = (x: number) => void (stage.now = { map: 'm', x, y: 5, zoom: -1, floor: null }); // 止まる知らせは、まだ
+    goes(3010);
+    for (const write of memory.leaves) write();
+    expect(memory.kept('k1', 'work.w')).toMatchObject({ look: { x: 3010, y: 5 } });
+    goes(3020);
+    work.join(stage.as())(); // 載せ直して、外す
+    expect(memory.kept('k1', 'work.w')).toMatchObject({ look: { x: 3020, y: 5 } });
+  });
+
+  it('地図のデータが、まだ届いていないあいだに離れても、見ていた所を、忘れない', () => {
+    const memory = new FakeMemory();
+    const look = { map: 'm', x: 1, y: 2, zoom: 0, floor: null };
+    memory.keep('k1', 'work.w', { id: 'a', version: '1', pick: 2, look });
+    const work = new Work('w', memory);
+    const stage = new FakeStage();
+    stage.show = () => {}; // 一覧が、まだ無い
+    const leave = work.join(stage.as());
+    work.open('k1', thing('a'));
+    work.save();
+    leave();
+    expect(memory.kept('k1', 'work.w')).toEqual({ id: 'a', version: '1', pick: 2, look });
+    const later = new FakeStage();
+    work.join(later.as());
+    expect(later.said[0]).toEqual(['show', 'm', [1, 2], 0]);
+  });
+
   it('見せる所の無い物では、地図は、いまのまま。まだ何も見せていなければ、全体', () => {
-    const list: Thing<null> = { id: 'list', version: '', start: null, read: () => null, placeOf: () => null };
     const { work, stage } = setUp();
-    work.open('k1', list);
+    work.open('k1', LIST);
     expect(stage.said).toEqual([['whole']]);
     work.open('k2', thing('a'));
     stage.said = [];
-    work.open('k3', list);
+    work.open('k3', LIST);
     expect(stage.said).toEqual([]);
+  });
+
+  it('選びの無い物（一覧など）でも、戻ると・開き直すと、見ていた所へ', () => {
+    const { work, stage, memory } = setUp(new FakeStage({ map: 'm', x: 0, y: 0, zoom: -2, floor: null }));
+    work.open('k1', LIST);
+    stage.move(400, 30);
+    work.open('k2', thing('a'));
+    stage.said = [];
+    work.open('k1', LIST);
+    const back = [['show', 'm', [400, 30], -2], ['pick', null]];
+    expect([pickOf(work), stage.said]).toEqual([['list', null, 'back'], back]);
+    const again = new Work('w', memory);
+    again.open('k1', LIST);
+    const fresh = new FakeStage();
+    again.join(fresh.as());
+    expect(fresh.said).toEqual(back);
+  });
+
+  it('選びが null のこともある物：覚えの null は、選びの1つ。形が合わないのとは、別', () => {
+    const one = (id: string): Thing<string | null> => ({ id, version: '1', start: 'はじめ', read: (kept) => (kept === null || typeof kept === 'string' ? kept : undefined), placeOf: () => null });
+    const { work, memory } = setUp();
+    work.open('k1', one('a'));
+    work.choose(null, 'panel');
+    work.open('k2', one('b'));
+    work.open('k1', one('a'));
+    expect(pickOf(work)).toEqual(['a', null, 'back']);
+    memory.keep('k3', 'work.w', { id: 'b', version: '1', pick: 3, look: null });
+    work.open('k3', one('b'));
+    expect(pickOf(work)).toEqual(['b', 'はじめ', 'start']);
+  });
+
+  it('次の中身が届くのを待つあいだに動かした地図は、前の1件に書かない。届いたら、その物の所から', () => {
+    const { work, stage, memory } = setUp();
+    work.open('k1', thing('a'));
+    work.choose(3, 'panel');
+    stage.move(3010, 20);
+    work.wait('k2');
+    stage.move(9000, 9000);
+    work.save();
+    expect([memory.kept('k1', 'work.w'), memory.kept('k2', 'work.w')]).toMatchObject([{ id: 'a', pick: 3, look: { x: 3010, y: 20 } }, null]);
+    stage.said = [];
+    work.open('k2', thing('b'));
+    work.save();
+    expect([pickOf(work), stage.said]).toEqual([['b', 0, 'start'], [['show', 'm', [0, 0, 5000, 5000], -1]]]);
+    expect(memory.kept('k2', 'work.w')).toMatchObject({ id: 'b' });
+    stage.said = [];
+    work.open('k1', thing('a'));
+    expect([pickOf(work), stage.said[0]]).toEqual([['a', 3, 'back'], ['show', 'm', [3010, 20], -1]]);
+  });
+
+  it('待っているあいだに、同じ物が届いたか、同じ1件のまま、中身だけが無くなったら、いまのまま', () => {
+    const { work, stage, memory } = setUp();
+    work.open('k1', thing('a'));
+    work.choose(3, 'panel');
+    work.wait('k1');
+    stage.move(3010, 20);
+    expect(memory.kept('k1', 'work.w')).toMatchObject({ look: { x: 3010 } });
+    work.wait('k2');
+    stage.said = [];
+    work.open('k2', thing('a'));
+    work.save();
+    expect([pickOf(work).slice(0, 2), stage.said]).toEqual([['a', 3], []]);
+    expect(memory.kept('k2', 'work.w')).toMatchObject({ pick: 3, look: { x: 3010 } });
   });
 
   it('名前が違えば、覚えも別。形の違う覚えは、使わない', () => {

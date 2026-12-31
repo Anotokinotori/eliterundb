@@ -8,7 +8,7 @@ import { gate, tellShut } from '../app/gate.ts';
 import { stopped } from '../app/status.ts';
 import { type Came, Screen, useArrival, useCame, useHere, useLooking, useSite, useTopTitle } from '../navigation/here.ts';
 import { leaving } from '../navigation/leaving.ts';
-import { backOf, placeOf } from '../navigation/site.tsx';
+import { backOf } from '../navigation/site.tsx';
 import { Leaving } from '../navigation/unsaved.tsx';
 import { Cover } from '../ui/cover.tsx';
 import { cx } from '../ui/cx.ts';
@@ -84,7 +84,7 @@ export function Frame() {
   const wait = guess || (stops === 'asking' && mine !== undefined);
   /** いま中身を出している場所。無ければ、null。 */
   const [lit, setLit] = useState<string | null>(null);
-  const place = placeOf(here);
+  const place = site.placeOf(here);
   /** 中を見せない。入口の住所では、いつも。 */
   const barred = here.page === ENTRY || (!freeToRead(here.page) && door !== 'inside' && !halt);
   const left = session.state === 'out' && session.left === true;

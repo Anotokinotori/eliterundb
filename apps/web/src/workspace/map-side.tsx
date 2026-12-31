@@ -78,9 +78,9 @@ export function MapSide({ work, maps, marks: { what, first = {} }, panel, edge, 
       <div ref={slot} className={styles.over} />
       <div className={styles.tools}>
         <MapSelect stage={stage} />
-        <MapZoom stage={stage} />
+        <MapZoom stage={stage} className={styles.zoom ?? ''} />
         {what?.length === 0 ? null : <MapMarkMenu marks={marks} what={what} />}
-        <MapFloors stage={stage} />
+        <MapFloors stage={stage} className={styles.floors ?? ''} />
       </div>
       <MapAreaTool area={area} className={styles.area ?? ''} />
     </MapView>

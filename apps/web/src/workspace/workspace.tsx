@@ -92,14 +92,19 @@ export function WorkHalf({ name, maps, marks = {}, beside = null, children }: Wo
   );
 }
 
-/** 板を左に置ける幅（rem。字を大きくしている人には、そのぶん広い幅から）。 */
+/** 板を左に置ける幅（rem。字を大きくしている人には、そのぶん広い幅から。workspace.module.css にも、同じ値がある）。低い所（横に倒した電話）では、下に置くと、地図が、ほとんど出ないので、もう少し狭くても、左に置く。 */
 const WIDE = 47.5;
+const LOW = { width: 40, height: 25 };
 function useWide(root: RefObject<HTMLElement | null>, panel: HTMLElement | null): boolean {
   const [isWide, setWide] = useState(true);
   useLayoutEffect(() => {
     const el = root.current;
     if (!el) return undefined;
-    const fit = () => setWide(el.clientWidth >= WIDE * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16));
+    const fit = () => {
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      const [width, height] = [el.clientWidth / rem, el.clientHeight / rem];
+      setWide(width >= WIDE || (width >= LOW.width && height < LOW.height));
+    };
     fit();
     return watchSize(panel ? [el, panel] : [el], fit); // 字の大きさだけが替わったときは、板の大きさで、気づく
   }, [root, panel]);

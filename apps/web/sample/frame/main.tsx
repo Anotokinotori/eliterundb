@@ -42,7 +42,7 @@ const frame = openApp(
     wishPlan: async () => Bottom,
     tsurumiGoal: () => import('./swap.tsx').then((m) => m.Swap),
     account: own ? SCREENS.account : async () => Use, // own：本物のアカウントの画面
-    ...(work && { huntRoutes: () => places().then((m) => m.Routes), huntRouteEdit: () => places().then((m) => m.Edit), huntHistory: () => places().then((m) => m.Small) }),
+    ...(work && { huntRoutes: () => places().then((m) => m.Routes), huntRouteEdit: () => (window.held ?? Promise.resolve()).then(places).then((m) => m.Edit), huntHistory: () => places().then((m) => m.Small) }),
     ...(news && { huntCalendar: async () => Told }),
     ...(admin && { adminQueue: async () => Broken, adminOps: async () => Broken }),
     ...(whole && { tsurumiPlan: async () => Rests }),

@@ -23,6 +23,7 @@ function Tool({ area, className }: { area: MapArea; className?: string | undefin
     const [from, root] = [document.activeElement, self.current?.closest<HTMLElement>('[data-map]')];
     const field = root?.querySelector<HTMLElement>('[role=application]');
     field?.focus({ preventScroll: true });
+    root?.scrollIntoView({ block: 'nearest' }); // ページが流れる低い画面では、地図も、案内も、窓に入れてから
     return () => {
       const at = document.activeElement;
       if (at !== document.body && !root?.contains(at)) return; // ほかの物が、取っている

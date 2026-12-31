@@ -693,6 +693,12 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
           same(`${when}そのとき（${how}）の焦点は、中身の面`, await until(() => mainFocused(page), true));
         }
       }
+      // 外側が同じ画面どうしでも、外側の束が、まだ無いあいだは、ほかの画面と同じ。
+      await page.goto(`${FRAME}/tsurumi/goal`);
+      await page.getByRole('button', { name: '甲', exact: true }).waitFor();
+      await crumbs(page).getByRole('link', { name: '鶴観調整プランナー' }).click();
+      await until(() => page.evaluate(() => location.pathname), '/tsurumi');
+      same('外側の束の無い、外側が同じ画面へ移っても、焦点は、中身の面', await until(() => mainFocused(page), true));
       await page.goto(`${FRAME}/`);
       await ready(page);
       await link(page, '記録 5').click();

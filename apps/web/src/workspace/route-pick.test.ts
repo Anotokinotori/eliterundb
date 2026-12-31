@@ -46,7 +46,7 @@ describe('ルートの中の選び', () => {
 
   it('覚えにあった選びは、いまの点の列に合うときだけ', () => {
     for (const right of [WHOLE, legs(0, 2), stop(6)]) expect(readPick(JSON.parse(JSON.stringify(right)), STOPS)).toEqual(right);
-    for (const wrong of [null, 3, {}, { kind: 'legs' }, legs(0, 3), legs(2, 1), legs(-1, 0), legs(0.5), stop(7), stop(-1), { kind: 'stop', at: '1' }]) expect(readPick(wrong, STOPS)).toBeNull();
+    for (const wrong of [null, 3, {}, { kind: 'legs' }, legs(0, 3), legs(2, 1), legs(-1, 0), legs(0.5), stop(7), stop(-1), { kind: 'stop', at: '1' }]) expect(readPick(wrong, STOPS)).toBeUndefined();
     for (const same of [legs(0, 2), stop(6)]) expect(readPick(same, STOPS), '描くたびに、作り直さない').toBe(same);
     expect(routeThing('r', '1', STOPS, legs(1)).start).toEqual(legs(1));
     expect(routeThing('r', '1', STOPS, legs(9)).start).toEqual(WHOLE);

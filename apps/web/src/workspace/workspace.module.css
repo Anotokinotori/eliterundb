@@ -58,6 +58,7 @@
   }
   .narrow > .panel {
     --pad: 16px;
+    --half: max(50%, min(20rem, 100% - 7rem));
     inset: auto 0 0;
     max-height: 100%;
     border-width: 1px 0 0;
@@ -66,8 +67,10 @@
     backdrop-filter: none;
   }
   .narrow .inside {
-    gap: 10px;
-    padding-block: 0 calc(12px + env(safe-area-inset-bottom, 0px));
+    --gap: 10px;
+    --end: 12px;
+    gap: var(--gap);
+    padding-block: 0 calc(var(--end) + env(safe-area-inset-bottom, 0px));
   }
   .narrow[data-open='low'] .inside {
     flex-basis: auto;
@@ -80,8 +83,12 @@
     height: 100dvh;
     background-color: inherit;
   }
+  /* 字を大きくした人でも、たたんだ板は、半分より高くならない。 */
+  .narrow[data-open='low'] > .panel {
+    max-height: var(--half);
+  }
   .narrow[data-open='half'] > .panel {
-    height: max(50%, min(20rem, 100% - 7rem));
+    height: var(--half);
   }
   .narrow[data-open='full'] > .panel {
     height: 100%;
@@ -109,16 +116,18 @@
     background-color: var(--color-edge);
   }
 
+  /* 上の「戻る」と題・下の操作は、入るあいだ、1行に並べる（流れる所を、広く残す）。左の板で、高さがあれば、2段に。 */
   .top {
     display: flex;
     flex: none;
-    flex-direction: column;
-    gap: 2px;
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 2px 8px;
   }
   .up {
     display: inline-flex;
+    flex: none;
     align-items: center;
-    align-self: flex-start;
     gap: 2px;
     min-height: 32px;
     margin-inline-start: -4px;
@@ -145,9 +154,14 @@
   }
   .line {
     display: flex;
+    flex: 1 1 auto;
     align-items: center;
     gap: 4px;
+    min-width: 0;
     min-height: 34px;
+  }
+  .line > * {
+    flex: none; /* 題が長くても、右の操作は、つぶれない */
   }
   .title {
     flex: 1 1 auto;
@@ -176,20 +190,42 @@
   .foot {
     display: flex;
     flex: none;
-    flex-direction: column;
-    gap: 8px;
-    padding-top: 12px;
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 4px 8px;
+    padding-top: 10px;
     border-top: 1px solid var(--color-rule);
   }
   .foot > :first-child:not(.subs) {
-    width: 100%;
+    flex: 99 1 6rem;
   }
   .subs {
     display: flex;
+    flex: 1 1 auto;
     flex-wrap: wrap;
     justify-content: space-between;
     gap: 2px 8px;
-    margin-inline: -8px;
+    margin-inline-end: -8px;
+  }
+  @container (height >= 30rem) {
+    .wide .top,
+    .wide .foot {
+      flex-flow: column nowrap;
+      align-items: stretch;
+    }
+    .wide .up {
+      align-self: flex-start;
+    }
+    .wide .foot {
+      gap: 8px;
+      padding-top: 12px;
+    }
+    .wide .foot > :first-child:not(.subs) {
+      flex: none;
+    }
+    .wide .subs {
+      margin-inline-start: -8px;
+    }
   }
   /* 右下の物（AI 相談）に、さいごの行が、隠れたままにならない。 */
   .narrow .pane:last-child {
@@ -202,12 +238,12 @@
     height: 0;
     min-height: 0;
     padding-block: 0;
-    margin-top: -10px;
+    margin-top: calc(-1 * var(--gap));
     overflow: hidden;
     visibility: hidden;
   }
 
-  /* 横に倒した電話など、とても低い所：上と下を、1行ずつにする。 */
+  /* 横に倒した電話など、とても低い所。 */
   @container (height < 20rem) {
     /* 枠が、ページごと流れる高さ：板の端まで流したら、続けて、ページが流れる。 */
     .inside,
@@ -221,30 +257,19 @@
       gap: 6px;
       padding-block: 8px;
     }
-    .wide .top {
-      flex-direction: row;
-      align-items: center;
-      gap: 8px;
-    }
-    .wide .up {
-      flex: none;
-      align-self: center;
-    }
-    .wide .line {
-      flex: 1 1 auto;
-      min-width: 0;
-    }
     .wide .foot {
-      flex-flow: row wrap;
-      align-items: center;
       padding-top: 6px;
     }
-    .wide .foot > :first-child:not(.subs) {
-      flex: 1 1 8rem;
-      width: auto;
+  }
+  /* 小さな電話の、下の板。 */
+  @container (height < 25rem) {
+    .narrow .inside {
+      --gap: 6px;
+      --end: 8px;
     }
-    .wide .subs {
-      margin-inline: 0;
+    /* たたんだら、題だけ。操作まで残すと、半分と、ほとんど同じ高さになる。 */
+    .narrow[data-open='low'] .foot {
+      display: none;
     }
   }
 
@@ -271,5 +296,43 @@
     position: absolute;
     inset: auto 0 calc(var(--map-bottom, 0px) + 12px) var(--map-left, 0px);
     padding-inline: 12px;
+  }
+
+  /* 下に板があるときと、低い所：上の端に、横に並べる（縦に並べると、下のほうが、板や、右下の物に隠れて、押せない）。 */
+  @container (width < 47.5rem) or (height < 30rem) {
+    .tools {
+      flex-flow: row wrap;
+      align-items: flex-start;
+      justify-content: flex-end;
+      gap: 6px 8px;
+      padding-block: 8px;
+    }
+    .tools .zoom {
+      flex-direction: row;
+    }
+    .tools .floors {
+      flex-flow: row wrap;
+      align-items: center;
+      gap: 4px 10px;
+      padding: 4px 6px 4px 12px;
+    }
+    .tools .floors > :last-child {
+      flex: 1 1 auto;
+      width: auto; /* 場所の名前と、階の切り替えを、入るなら1行に */
+    }
+    /* 囲んでいるあいだは、寄る・引くだけを残す（案内と重なるので）。 */
+    .map:has(.area) .tools > :not(.zoom) {
+      display: none;
+    }
+  }
+  /* 囲む案内は、右下の物の上に（板の無い所の真ん中に置くので、幅が足りないと、横には並ばない）。 */
+  @container (width < 64rem) or (height < 30rem) {
+    .area {
+      bottom: calc(var(--map-bottom, 0px) + max(12px, min(var(--dock-h, 0px) * 9, var(--dock-h, 0px) + 32px))); /* 規格外：右下の物の下の余白（24px）と、あいだ（8px）。右下の物が無ければ、12px */
+    }
+  }
+  /* 囲んでいるあいだの、たたんだ板も、つまみだけを残す。 */
+  .narrow[data-open='low']:has(.area) :is(.top, .foot) {
+    display: none;
   }
 }

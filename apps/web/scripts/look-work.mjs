@@ -176,6 +176,89 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       await page.goBack();
       await arrived(page);
       same('ほかの画面から戻っても、残る', [await pickOf(page), await look(page)], ['区間1', far]);
+
+      const list = await start(browser);
+      const whole = await look(list);
+      await list.mouse.move(1000, 500);
+      await list.mouse.wheel(0, -300);
+      await calm(list);
+      const where = await look(list);
+      same('一覧で、地図を動かした', where.zoom > whole.zoom);
+      await link(list, '試験のルート').click();
+      await shows(list, '試験のルート');
+      same('ルートへ行くと、その所へ', (await look(list)).x !== where.x);
+      await link(list, 'ルートの一覧').click();
+      await shows(list, 'ルートの一覧');
+      same('選びの無い一覧でも、見ていた所へ戻る', await look(list), where);
+      await saved(list, 'work.ownRoutes');
+      await list.reload();
+      await arrived(list);
+      same('読み込み直しても、一覧の、見ていた所', await look(list), where);
+    },
+
+    async '作業の場所：地図が動いている途中で、出かける'(browser) {
+      /** 寄る（引く）のと、すぐあとに、`to` へのリンクを押す。返すもの：着くはずの所。 */
+      const goes = (page, by, to) =>
+        inside(page, ({ stage }, [zoomBy, href]) => {
+          stage.zoom(zoomBy);
+          const { map, floor, x, y, zoom } = stage.look(true);
+          if (href) [...document.querySelectorAll(`a[href="${href}"]`)].at(-1).click(); // 上のほうは「← 戻る」のことがある（履歴を置き換える）
+          return { map, floor, x: Math.round(x), y: Math.round(y), zoom: Math.round(zoom * 100) / 100 };
+        }, [by, to]);
+      for (const [name, path] of [['作業の場所', ONE], ['板の無い画面の地図', '/hunt/history']]) {
+        const page = await start(browser, path);
+        if (path !== ONE) await until(async () => (await look(page))?.x, 100);
+        await calm(page);
+        const before = await look(page);
+        const first = await goes(page, 1, '/hunt');
+        await until(() => pathOf(page), '/hunt');
+        await page.goBack();
+        await arrived(page);
+        same(`${name}：戻ると、着くはずだった所`, [first.zoom > before.zoom, await look(page)], [true, first]);
+        const second = await goes(page, 0.5, null);
+        await page.reload();
+        await arrived(page);
+        same(`${name}：途中で読み込み直しても`, [second.zoom > first.zoom, await look(page)], [true, second]);
+        same(`${name}：エラーが無い`, page.troubles, []);
+      }
+    },
+
+    async '作業の場所：次の本文と、その中身を、待つあいだ'(browser) {
+      const page = await start(browser, ONE);
+      const hold = () => page.evaluate(() => void (window.held = new Promise((go) => { window.letGo = go; })));
+      const letGo = () => page.evaluate(() => window.letGo());
+      await row(page, /^区間2（/).click();
+      await calm(page);
+      const at = await look(page);
+      await hold();
+      await link(page, '編集').click();
+      await until(() => pane(page).isVisible(), false);
+      same('束を待つあいだ：焦点は、中身の面に預ける。地図は、そのまま', [await until(() => page.evaluate(() => document.activeElement.tagName), 'MAIN'), await look(page)], ['MAIN', at]);
+      await letGo();
+      await shows(page, '編集');
+      same('届いたら、題へ。選びも、見ている所も、そのまま', [await focused(page), await pickOf(page), await look(page)], ['編集', '区間2・3', at]);
+      await link(page, 'ルート').click();
+      await shows(page, '試験のルート');
+      await calm(page);
+
+      await hold();
+      await link(page, '別のルート').click();
+      await shows(page, '区間の多いルート');
+      same('中身を待つあいだ：題は出て、選びは、まだ無い。地図は、そのまま', [await focused(page), await pickOf(page), await look(page)], ['区間の多いルート', '', at]);
+      await page.mouse.move(1000, 500);
+      await page.mouse.down();
+      await page.mouse.move(800, 380, { steps: 5 });
+      await page.mouse.up();
+      await calm(page);
+      same('待つあいだに、地図を動かせる', (await look(page)).x !== at.x);
+      await letGo();
+      await until(() => pickOf(page), 'ルートの全体');
+      await calm(page);
+      same('届いたら、その全体', [await isSeen(page, 0), await isSeen(page, 95)], [true, true]);
+      await page.goBack();
+      await shows(page, '試験のルート');
+      same('戻ると、待つ前に見ていた所（待つあいだに動かした分は、混ざらない）', [await pickOf(page), await look(page)], ['区間2', at]);
+      same('エラーが無い', page.troubles, []);
     },
 
     async '作業の場所：地図と一覧の選びは、1つ'(browser) {
@@ -208,7 +291,15 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       same('ここまで：区間が続く', [await pickOf(page), await inside(page, ({ route }) => route.shown().range), await button(page, 'ここまでを選ぶ').getAttribute('aria-pressed')], ['区間3〜5', { first: 2, last: 4 }, 'false']);
       await row(page, /^区間2（/).click({ modifiers: ['Shift'] });
       same('Shift でも、同じ', await pickOf(page), '区間2〜5');
-      same('エラーが無い', page.troubles, []);
+      const other = await start(browser, ONE);
+      await row(other, /^区間3（/).click();
+      await button(other, 'ここまでを選ぶ').click();
+      const isTo = () => button(other, 'ここまでを選ぶ').getAttribute('aria-pressed');
+      const was = await isTo();
+      await link(other, '別のルート').click();
+      await shows(other, '区間の多いルート');
+      same('ここまで：別のルートへ移ると、下りている', [was, await isTo()], ['true', 'false']);
+      same('エラーが無い', [page.troubles, other.troubles], [[], []]);
     },
 
     async '作業の場所：直しているあいだ'(browser) {
@@ -272,6 +363,7 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
         await button(page, '板を広げる').click();
         await settled(page);
         same(`${width}：広げ直すと、流していた所`, await flowOf(page), 700);
+        same(`${width}：板の広さが、読み上げでも分かる`, await page.getByRole('group', { name: '板の広さ：半分', exact: true }).count(), 1);
         same(`${width}：隠れる分を、滑る前の所で数えない`, await page.locator('[data-map]').evaluate((el, px) => Math.abs(parseFloat(el.style.getPropertyValue('--map-bottom')) - px) <= 1, map.bottom - board.top));
         same(`${width}：エラーが無い`, page.troubles, []);
         await page.context().close();
@@ -311,6 +403,99 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       await button(calmed, '板を広げる').click();
       const quick = await calmed.evaluate(() => Math.max(0, ...document.getAnimations().filter((one) => one.effect.getKeyframes().some((frame) => 'translate' in frame)).map((one) => one.effect.getTiming().duration)));
       same('動きを減らす設定では、滑らない', quick <= 1, true);
+
+      // 引っ張っている途中で、つまみごと消える・2本めの指が来る。
+      const slid = (at) => panel(at).evaluate((el) => getComputedStyle(el).translate);
+      const gripOf = async (at) => { const { left, right, top, bottom } = await box(at.locator('[data-open] section > div').first()); return [(left + right) / 2, (top + bottom) / 2]; };
+      const turned = await start(browser, ONE, NARROW);
+      const [x, y] = await gripOf(turned);
+      await button(turned, '板を広げる').focus();
+      await turned.mouse.move(x, y);
+      await turned.mouse.down();
+      await turned.mouse.move(x, y + 90, { steps: 2 });
+      same('引っ張っているあいだは、ずれている', await slid(turned), '0px 90px');
+      await turned.setViewportSize({ width: 844, height: 390 });
+      same('途中で、左の板に替わった', await until(() => turned.locator('[data-open]').count(), 0), 0);
+      same('ずれたままに、ならない', await slid(turned), 'none');
+      same('つまみのボタンにあった焦点は、中身の面へ', await until(() => turned.evaluate(() => document.activeElement.tagName), 'MAIN'), 'MAIN');
+      await turned.mouse.up();
+      await turned.setViewportSize(NARROW);
+      await until(() => turned.locator('[data-open]').count(), 1);
+      same('下の板に戻っても、ずれていない', [await openOf(turned), await slid(turned)], ['half', 'none']);
+      if (engine() !== 'chromium') return;
+      const phone = await start(browser, ONE, PHONE);
+      const touch = await touching(phone);
+      const [px, py] = await gripOf(phone);
+      await touch('touchStart', [[px - 30, py]]);
+      await touch('touchMove', [[px - 30, py + 40]]);
+      await touch('touchMove', [[px - 30, py + 90]]);
+      await touch('touchStart', [[px - 30, py + 90], [px + 30, py + 90]]);
+      await touch('touchEnd', []);
+      await settled(phone);
+      same('2本めの指を置いても、はじめの指で、たたむ', [await openOf(phone), await slid(phone)], ['low', 'none']);
+    },
+
+    async '作業の場所：狭い所でも、道具と操作が、板に隠れない'(browser) {
+      /** 地図の道具の数と、板・地図の外・右下の AI 相談に、かかっているもの。ページが送られる低い画面では、いちばん上と、いちばん下で見る。 */
+      const tools = (page, hasPill = true) =>
+        page.locator('[data-map]').evaluate((map, hasPill) => {
+          const isBelow = document.querySelector('[data-open]') !== null;
+          const found = [...map.querySelectorAll('button, select')];
+          const isOut = (el) => {
+            const [all, board, pill] = [map, document.querySelector('section[aria-labelledby]'), document.querySelector('a[aria-label^=AI相談]')].map((one) => one.getBoundingClientRect());
+            const { left, top, right, bottom } = el.getBoundingClientRect();
+            const isOver = hasPill && left < pill.right && right > pill.left && top < pill.bottom && bottom > pill.top;
+            return isOver || left < (isBelow ? all.left : board.right) - 1 || right > all.right + 1 || top < all.top - 1 || bottom > (isBelow ? board.top : all.bottom) + 1;
+          };
+          const out = [0, 1e6].flatMap((to) => { scrollTo({ top: to, behavior: 'instant' }); return found.filter(isOut).map((el) => el.getAttribute('aria-label') ?? el.textContent); });
+          return [found.length, [...new Set(out)]];
+        }, hasPill);
+      // 3つめ：字の大きさ（px）。4つめ：板の置き方。5つめ：たたむと、少なくとも、どれだけ低くなるか。0 は、字2倍の小さな電話：題だけで、半分の高さになり、たたむと上がってくる AI 相談と、道具は、並びきらない（半分の形では、押せる）。
+      for (const [width, height, size, where, drop] of [[390, 664, 16, 'half', 100], [375, 553, 16, 'half', 100], [320, 568, 16, 'half', 100], [390, 844, 32, 'half', 100], [360, 640, 32, 'half', 0], [844, 390, 16, null], [667, 375, 16, null], [1280, 800, 32, null]]) {
+        const page = await start(browser, ONE, { width, height, look: { work: true, ai: 'on' } });
+        await page.evaluate((px) => { document.documentElement.style.fontSize = `${px}px`; }, size);
+        const [name, open] = [`${width}×${height}・字${size}px`, () => page.evaluate(() => document.querySelector('[data-open]')?.getAttribute('data-open') ?? null)];
+        same(`${name}：板は、${where === null ? '左' : '下'}`, await until(open, where), where);
+        await settled(page);
+        same(`${name}：地図の道具は、どれも、板にも、AI 相談の入口にも、隠れない。横に、はみ出さない`, [await tools(page), await overflow(page)], [[5, []], 0]);
+        const [half, inner] = [await box(panel(page)), await box(pane(page))];
+        same(`${name}：流れる所が残る（${Math.round(inner.height)}px）`, inner.height >= (size === 16 && height > 600 ? 120 : 40));
+        if (where !== null) {
+          await button(page, '板をたたむ').click();
+          await settled(page);
+          const low = await box(panel(page));
+          same(`${name}：たたむと、半分より低い（${Math.round(half.height)}→${Math.round(low.height)}px）。題は残り、道具も、隠れない`, [low.height <= half.height - drop, await title(page).isVisible(), await tools(page, drop > 0)], [true, true, [5, []]]);
+        }
+        same(`${name}：エラーが無い`, page.troubles, []);
+        await page.context().close();
+      }
+    },
+
+    async '作業の場所：狭い所で、範囲を囲む'(browser) {
+      for (const [width, height, size] of [[390, 664, 16], [320, 568, 16], [390, 844, 32], [667, 375, 16], [768, 1000, 16]]) {
+        const page = await start(browser, LIST, { width, height, look: { work: true, ai: 'on' } });
+        await page.evaluate((px) => { document.documentElement.style.fontSize = `${px}px`; }, size);
+        await settled(page);
+        await button(page, '範囲を囲む').click();
+        const tool = page.getByRole('region', { name: '範囲を囲む' });
+        await tool.waitFor();
+        await settled(page);
+        const [at, map, board, pill] = await Promise.all([tool, page.locator('[data-map]'), panel(page), page.getByRole('link', { name: /^AI相談/ })].map(box));
+        const [name, isBelow] = [`${width}×${height}・字${size}px`, (await page.locator('[data-open]').count()) > 0];
+        same(`${name}：案内は、板の無い所に、全部入る（ページが流れるなら、流れてくる）。AI 相談の入口とも、重ならない`, [at.top >= map.top, at.bottom <= Math.min(height, isBelow ? board.top : map.bottom), at.left >= (isBelow ? map.left : board.right), at.left < pill.right && at.right > pill.left && at.top < pill.bottom && at.bottom > pill.top], [true, true, true, false]);
+        const under = await tool.evaluate((guide) => {
+          const [at, map] = [guide.getBoundingClientRect(), guide.closest('[data-map]')];
+          const seen = [...map.querySelectorAll('button, select')].filter((el) => !guide.contains(el) && el.checkVisibility());
+          return [seen.length, seen.filter((el) => { const { left, top, right, bottom } = el.getBoundingClientRect(); return left < at.right && right > at.left && top < at.bottom && bottom > at.top; }).length];
+        });
+        same(`${name}：寄る・引くの道具（3つか、全部の5つ）は、案内に隠れない`, under, [width >= 760 ? 5 : 3, 0]);
+        same(`${name}：${isBelow ? '板は、つまみだけ残る' : '左の板は、そのまま'}（${Math.round(board.height)}px）`, isBelow ? board.height > 30 && board.height <= 64 : board.height > 200);
+        await button(page, 'やめる').click();
+        await tool.waitFor({ state: 'detached' });
+        await settled(page);
+        same(`${name}：やめると、題も、もとのとおり`, [await title(page).isVisible(), await until(() => focused(page), '範囲を囲む')], [true, '範囲を囲む']);
+        await page.context().close();
+      }
     },
 
     async '作業の場所：下の操作と、右下の物が、重ならない'(browser) {
@@ -353,6 +538,14 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       const seen = await inside(page, ({ stage }) => stage.look().box);
       const all = (await areaOf()).split(',').map(Number);
       same('キーだけ：Enter で、見えている所が範囲になる', all.every((one, i) => (i < 2 ? one >= seen[i] - 2 : one <= seen[i] + 2)) && all[2] > all[0]);
+      await button(page, '範囲を囲む').click();
+      await tool.waitFor();
+      await inside(page, ({ maps }) => maps.tell('stopped'));
+      await tool.waitFor({ state: 'detached' });
+      same('地図が止まったら、囲むのをやめる。止まっているあいだは、始められない', [await button(page, '範囲を囲む').isDisabled(), await inside(page, ({ area }) => area.shown().isDrawing)], [true, false]);
+      await inside(page, ({ maps }) => maps.tell('ready'));
+      await arrived(page);
+      same('地図が戻れば、また囲める', await until(() => button(page, '範囲を囲む').isEnabled(), true), true);
       await link(page, '試験のルート').click();
       await shows(page, '試験のルート');
       same('ほかの本文へ移ると、範囲は消える', await inside(page, ({ area }) => area.shown().area), null);
@@ -364,7 +557,7 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       await button(phone, '範囲を囲む').click();
       await phone.getByRole('region', { name: '範囲を囲む' }).waitFor();
       await settled(phone);
-      same('狭い画面では、囲むあいだ、板をたたむ', await openOf(phone), 'low');
+      same('狭い画面では、囲むあいだ、板をたたむ。題と操作も、しまう', [await openOf(phone), await title(phone).isVisible()], ['low', false]);
       if (engine() === 'chromium') {
         const finger = await touching(phone);
         const [a, b] = [await pointOf(phone, -3000, 1000), await pointOf(phone, -1000, 2500)];

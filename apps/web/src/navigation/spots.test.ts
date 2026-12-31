@@ -46,11 +46,18 @@ test('動いているあいだは書かず、止まったら書く', () => {
   expect([writes, spots().get('a')?.y]).toEqual([1, 900]);
 });
 
-test.each(['visibilitychange', 'pagehide'])('止まる前に見えなくなっても（%s）、書く', (type) => {
-  new Spots().start('a', false);
+test.each(['visibilitychange', 'pagehide'])('止まる前に見えなくなっても（%s）、書く。動いている途中の地図の、着く先も', (type) => {
+  const all = new Spots();
+  all.start('a', false);
+  let goal = 1;
+  const end = all.onLeave(() => all.keep('a', 'map', goal));
   scroll(500);
   heard.get(type)?.({ target: doc });
-  expect(spots().get('a')?.y).toBe(500);
+  expect(spots().get('a')).toMatchObject({ y: 500, kept: { map: 1 } });
+  end();
+  goal = 2;
+  heard.get(type)?.({ target: doc });
+  expect(spots().get('a')?.kept).toEqual({ map: 1 });
 });
 
 test('移ったとき・戻ったときにも、書く。押したリンクの住所からは、`#`（限定公開の鍵）を落とす', () => {
