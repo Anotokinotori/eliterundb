@@ -195,6 +195,17 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
       await settled(page);
       const frames = await inks();
       same('点の列が替わっても、ほかの地点の数は、点滅しない', [frames.length > 0, frames.filter(({ inks: all }) => !all.every(isBlue)).length], [true, 0]);
+      // 途中に1つ足すと、あとの番号が、1つずつずれる。
+      await inside(page, ({ route }) => route.show({ stops: route.shown().stops.toSpliced(2, 0, route.shown().stops[2]) }));
+      await settled(page);
+      const shifted = await inks();
+      same('番号がずれても、点滅しない', [shifted.length > 0, shifted.filter(({ inks: all }) => !all.every(isBlue)).length], [true, 0]);
+      const there = await record(page, [[{ x: -2800, y: 2100 }, [9, 0]]]);
+      await inside(page, ({ stage }) => stage.show('3', { spot: { x: -2900, y: 2050 }, zoom: 0 }));
+      await settled(page);
+      const other = (await there()).filter(({ map }) => map === '3');
+      same('ほかの地図へ移ったときの数は、はじめから濃い', [other.length > 0, other.filter(({ inks: [color] }) => color === null || !isBlue(color)).length], [true, 0]);
+      same('エラーが無い', page.troubles, []);
     },
 
     async 'ルート：押す'(browser) {
@@ -206,6 +217,11 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
         return said(page);
       };
       same('地点 → 線 → 地面の順に、当たる', [await press(1), await press(1, [10, 6]), await press(between(0, 1, 0.4), [4, -4]), await press(between(3, 4)), await press({ x: -2900, y: 2700 })], ['地点 1 区間1', '地点 1 区間1', '線 0 区間1', '線 3 区間2', '地面']);
+      for (const [stop, dx, dy] of [[4, -10, 10], [5, -15, 0]]) {
+        const [x, y] = await at(page, stop);
+        const by = [Math.round(x) - x + dx, Math.round(y) - y + dy]; // 印は、画素にそろえて貼ってある
+        same(`地点 ${stop}：印の、白い縁の上でも、当たる`, [await ink(page, stop, by), await press(stop, by)], ['白', `地点 ${stop} 区間2`]);
+      }
       same('重なる所では、番号の小さい区間。横に並べた2つめも、押せる', [await press(0), await press(0, [30, 0])], ['地点 0 区間1', '地点 15 区間7']);
       const cursor = () => page.locator('canvas').first().evaluate((el) => el.style.cursor);
       await page.mouse.move(...(await at(page, 3)));
@@ -729,15 +745,40 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
       const shut = await seen(one, 0, 1);
       await one.evaluate(() => (document.body.style.width = ''));
       same('大きさの無い所に載せたものは、大きさが出来たら、描く', [shut, await until(() => isPainted(one, 0, 1), true)], [[null], true]);
-      const noFont = await inside(one, async ({ pictures, maps }, stops) => {
-        document.fonts.load = () => new Promise(() => {});
+      const font = await inside(one, async ({ pictures, maps }, stops) => {
         const order = { stops, range: null, width: 240, height: 160, ratio: 1 };
-        const how = await Promise.race([new pictures.constructor(maps).paint(document.createElement('canvas'), order, new AbortController().signal), new Promise((done) => setTimeout(done, 20_000, '描き終わらない'))]);
+        const drawn = async (own) => [await Promise.race([own.paint(document.createElement('canvas'), order, new AbortController().signal), new Promise((done) => setTimeout(done, 20_000, '描き終わらない'))]), own.turn()];
+        const inTime = await drawn(new pictures.constructor(maps));
+        const arrive = [];
+        document.fonts.load = () => new Promise((done) => arrive.push(done));
+        const own = new pictures.constructor(maps);
+        const without = await drawn(own);
         delete document.fonts.load;
-        return how;
+        for (const done of arrive) done([]);
+        await new Promise((done) => setTimeout(done));
+        return [inTime, without, own.turn()];
       }, same3);
-      same('数字の書体が届かなくても、描く', noFont, 'ground');
+      same('数字の書体が届かなくても、描く。遅れて届いたときだけ、描き直す', font, [['ground', 0], ['ground', 0], 1]);
       same('エラーが無い', one.troubles, []);
+
+      // 画面の束の CSS を待つあいだに、一覧が出る：大きさの見張りの中で測ると、WebKit が注意を出す。
+      const styled = await list();
+      await styled.route('**/late.css', async (route) => {
+        await new Promise((done) => setTimeout(done, 400));
+        await route.fulfill({ contentType: 'text/css', body: '' }).catch(() => undefined);
+      });
+      await inside(styled, ({ show: put }) => put(false));
+      await until(() => styled.locator('canvas').count(), 0);
+      await inside(styled, ({ show: put }) => {
+        window.loops = [];
+        addEventListener('error', ({ message }) => window.loops.push(message));
+        const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/late.css', onload: () => (window.hasCss = true) });
+        document.head.append(link);
+        put(true);
+      });
+      await until(() => styled.evaluate(() => window.hasCss === true), true);
+      await until(() => isPainted(styled), true);
+      same('CSS を待つあいだに出しても、ブラウザが、注意を出さない', [await styled.evaluate(() => window.loops), styled.troubles], [[], []]);
 
       // 絵が、1枚も届かない。届くようになったら、描き直す。
       const lost = await list();

@@ -61,6 +61,7 @@ export function Table<Row>({ label, columns, rows, rowKey, narrow = 'scroll', ma
     look();
     box.addEventListener('scroll', look, { passive: true });
     box.addEventListener('focusin', show);
+    // 規格外：端に続きがあるかの印だけを替える
     const size = new ResizeObserver(look);
     size.observe(box);
     if (box.firstElementChild) size.observe(box.firstElementChild);

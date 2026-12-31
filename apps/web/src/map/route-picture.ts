@@ -30,7 +30,7 @@ export type PictureDone = 'ground' | 'bare' | 'cancelled';
 
 /** 1度に取りかかる、絵の数と、マスの数・解いたマスの全部で使ってよい場所（バイト）・続けて描いてよい長さ（ミリ秒）。 */
 const [JOBS, TILES, BYTES, WORK_MS] = [8, 40, 48_000_000, 6];
-/** 数字の書体を待つ長さ（ミリ秒）。過ぎたら、代わりの書体で描く。 */
+/** 数字の書体を待つ長さ（ミリ秒）。過ぎたら、代わりの書体で描き、届いたときに、描き直す。 */
 const FONT_MS = 3000;
 /** 棚に入る、マスの数。 */
 const MOST = Math.floor(BYTES / (4 * MAP_TILE_SIDE ** 2));
@@ -66,7 +66,7 @@ interface Plan {
 export class RoutePictures {
   readonly #maps: PictureSource;
   readonly #shelf: Shelf<ImageBitmap>;
-  readonly #sprites = new Sprites(() => undefined);
+  readonly #sprites = new Sprites(() => this.#ready === 'yes' && this.#again());
   readonly #watchers = new Set<() => void>();
   #jobs: Job[] = [];
   /** 一覧と、数字の書体が、そろったか。 */
@@ -86,7 +86,7 @@ export class RoutePictures {
     this.#shelf = new Shelf({ picture: maps.picture, decode, changed: () => this.#later(), most: BYTES });
   }
 
-  /** 描き直すときが来るたびに、増える数（止まった・戻った・届くようになった）。`useSyncExternalStore` に渡せる。 */
+  /** 描き直すときが来るたびに、増える数（止まった・戻った・届くようになった・書体が遅れて届いた）。`useSyncExternalStore` に渡せる。 */
   readonly turn = (): number => this.#turn;
   readonly subscribe = (heard: () => void): (() => void) => {
     if (this.#watchers.size === 0) this.#forget = this.#maps.subscribe(() => this.#heard());
@@ -129,6 +129,10 @@ export class RoutePictures {
     else this.#shelf.retry();
     if (shown === this.#shown && !this.#hasHole) return;
     [this.#shown, this.#hasHole] = [shown, false];
+    this.#again();
+  }
+  /** 描いた絵を、描き直してもらう。 */
+  #again(): void {
     this.#turn++;
     for (const heard of this.#watchers) heard();
     this.#later();

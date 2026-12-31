@@ -155,15 +155,17 @@ const number = (pen: Pen, text: string, size: number, wide: number, color: strin
   pen.textAlign = 'center';
   pen.fillText(text, 0, size * 0.36, wide);
 };
+/** 印の、白と黒の縁の幅（px）。 */
+const EDGE = 2.75;
 /** 印の形と、影。 */
 const plate = (pen: Pen, shape: Paint, fill: string): void => {
   pen.save();
   shade(pen, 1, 4, 0.6);
   shape(pen);
-  [pen.lineWidth, pen.strokeStyle] = [5.5, token('--color-ink')];
+  [pen.lineWidth, pen.strokeStyle] = [EDGE * 2, token('--color-ink')];
   pen.stroke();
   pen.restore();
-  edged(pen, shape, fill, 2, 0.75);
+  edged(pen, shape, fill, 2, EDGE - 2);
 };
 /** 区間の番号。`isGone`：いまの地図に無いワープは、白い面に、青い字と、切れた縁。 */
 export const paintStep = (text: string, isGone: boolean): Paint => (pen) => {
@@ -220,7 +222,9 @@ const paintDoor = (name: string, isOut: boolean): Paint => (pen) => {
 };
 
 /** 地点の、真ん中からの長さ（px）。`isCounted`：数を出すか。 */
-export const halfOf = ({ kind, count }: Stop, isCounted: boolean): number => (kind === 'warp' ? STEP_HALF : kind === 'enemyGroup' && isCounted ? countSide(count) / 2 : 5);
+const halfOf = ({ kind, count }: Stop, isCounted: boolean): number => (kind === 'warp' ? STEP_HALF : kind === 'enemyGroup' && isCounted ? countSide(count) / 2 : 5);
+/** 縁まで入れた、見えている形の、真ん中からの長さ（px）。菱形は、角まで。 */
+export const reachOf = (stop: Stop, isCounted: boolean): number => halfOf(stop, isCounted) + (stop.kind === 'warp' ? EDGE * Math.SQRT2 : EDGE);
 /** 小さな絵を貼る。画素にそろえる（ずれると、にじむ）。 */
 export function stamp(pen: Pen, { image, half }: Sprite, { x, y }: Point, { ratio, unit }: Pick<Scene, 'ratio' | 'unit'>, alpha: number): void {
   const [left, top] = [x, y].map((at) => Math.round((at - half * unit) * ratio) / ratio) as [number, number];

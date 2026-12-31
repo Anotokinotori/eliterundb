@@ -192,6 +192,15 @@ describe('画面', () => {
     for (const code of ["if (location.href === '/bag') run();", 'const location = useHere();', 'location.reload();', 'const { href } = location;', 'site.history.back();', 'const at = history.state;']) expect(await check('src/screens/home.tsx', code), code).toEqual([]);
   });
 
+  test('大きさは、watchSize で見張る', async () => {
+    for (const code of ['const size = new ResizeObserver(fit);', 'new window.ResizeObserver(fit).observe(el);']) {
+      expect(await check('src/screens/home.tsx', code), code).toHaveLength(1);
+      expect(await check('src/ui/size.ts', code), code).toEqual([]);
+      expect(await check('src/screens/home.tsx', `// 規格外：訳\n${code}`), code).toEqual([]);
+    }
+    expect(await check('src/screens/home.tsx', 'const stop = watchSize([el], fit); // ResizeObserver')).toEqual([]);
+  });
+
   test('部品は、決まった向きにだけ読む。型だけなら、読んでよい', async () => {
     const game = "import { Plate } from '../game/plate.tsx';";
     const store = "import { openStore } from '../store/open.ts';";

@@ -157,6 +157,7 @@ export class Spots {
     const again = () => {
       if (step()) stop();
     };
+    // 規格外：送る位置だけを書く（大きさは、変わらない）
     const size = new ResizeObserver(again);
     size.observe(document.body);
     const parts = new MutationObserver(again);

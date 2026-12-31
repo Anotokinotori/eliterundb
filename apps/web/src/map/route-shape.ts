@@ -209,11 +209,11 @@ const farFrom = ({ x, y }: Point, a: Point, b: Point): number => {
 /** 指で押すときに受ける、真ん中からの長さ（px）と、マウスで線を押すときの長さ。 */
 const REACH = { touch: 22, leg: 8 } as const;
 
-/** 押した点の、地点。形の上なら、いちばん上のもの。指なら、形の外でも、近いもの。`halfOf`：形の、真ん中からの長さ（px）。描いていなければ 0。 */
-export function stopAt({ stops }: RouteShape, point: Point, place: (spot: Spot) => Point, unit: number, isTouch: boolean, halfOf: (stop: Stop) => number): Stop | null {
+/** 押した点の、地点。形の上なら、いちばん上のもの。指なら、形の外でも、近いもの。`reachOf`：見えている形の、真ん中からの長さ（px）。描いていなければ 0。 */
+export function stopAt({ stops }: RouteShape, point: Point, place: (spot: Spot) => Point, unit: number, isTouch: boolean, reachOf: (stop: Stop) => number): Stop | null {
   let best: { readonly stop: Stop; readonly far: number } | null = null;
   for (const stop of stops.toReversed()) {
-    const half = halfOf(stop) * unit;
+    const half = reachOf(stop) * unit;
     if (half === 0) continue;
     const { x, y } = place(stop);
     const [wide, high] = [Math.abs(x + stop.dx * unit - point.x), Math.abs(y - point.y)];

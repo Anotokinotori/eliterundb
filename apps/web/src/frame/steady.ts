@@ -22,7 +22,7 @@ export function useSteady() {
     let inside = BOX;
     let gone = 0;
     // 次の描画まで待たずに、ここで書く：待つと、バーが出入りしたときに、枠が一瞬ずれて見える。
-    // 大きさは、渡された物だけを使う：ここで測りに行くと、ページをその場で組み直すことになり、WebKit が、注意を出すことがある。
+    // 規格外：大きさは、渡された物だけを使う。ここで測りに行くと、ページをその場で組み直すことになり、WebKit が、注意を出すことがある。
     const watch = new ResizeObserver((sizes) => {
       for (const { target, contentRect } of sizes) {
         if (target === strip) page = contentRect.width;

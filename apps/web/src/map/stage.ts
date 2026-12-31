@@ -265,7 +265,7 @@ export class MapStage {
     const { signal } = stop;
     const redraw = (): void => this.redraw();
     listen(field, { camera: this.#camera, hands: this.#hands, inPage, signal, moved: () => this.#ask(), whole: () => this.whole(), over: (point) => this.#over(point) });
-    // 大きさは、見張りの中で、すぐに合わせて描く（1こま待つと、伸びた絵が見える）。渡された大きさだけを使い、ほかを測るのは、次のこまの前。
+    // 規格外：大きさは、見張りの中で、すぐに合わせて描く（1こま待つと、伸びた絵が見える）。渡された大きさだけを使い、ほかを測るのは、次のこまの前。
     const size = new ResizeObserver(([entry]) => {
       if (entry !== undefined) this.#fit(entry.contentRect);
     });

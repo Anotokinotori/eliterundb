@@ -10,7 +10,7 @@ import { MARK_ORDER } from './map-marks.ts';
 import { stepOf } from './marks.ts';
 import { FADE_MS } from './paint.ts';
 import { Pulled } from './pulled.ts';
-import { halfOf, paintLegs, paintOther, paintStops, type Scene } from './route-paint.ts';
+import { paintLegs, paintOther, paintStops, reachOf, type Scene } from './route-paint.ts';
 import { countedIn, isMovable, legAt, movedTo, type RouteHit, type RouteRange, type RouteShape, shapeOf, stopAt, stopName, type Stop } from './route-shape.ts';
 import { Sprites } from './sprites.ts';
 import type { MapDrag, MapFrame, MapLayer, MapStage } from './stage.ts';
@@ -232,7 +232,7 @@ export class MapRoute {
     const { shape } = this.#shapeOn(frame);
     const counted = this.#countedOn(shape, frame.view.zoom, frame.unit);
     const isEditing = this.#shown.mode !== 'look';
-    return stopAt(shape, point, frame.place, frame.unit, isTouch, (stop) => (stop.kind === 'via' && !isEditing ? 0 : halfOf(stop, counted.has(stop.at)) + 1));
+    return stopAt(shape, point, frame.place, frame.unit, isTouch, (stop) => (stop.kind === 'via' && !isEditing ? 0 : reachOf(stop, counted.has(stop.at))));
   }
   #hit(point: Point, frame: MapFrame, isTouch: boolean): RouteHit | null {
     if (this.#pressed.size === 0 || this.#shown.stops.length === 0) return null;

@@ -5,6 +5,7 @@ import { useHandOff } from '../ui/hand-off.ts';
 import { IconButton, type IconButtonProps } from '../ui/icon-button.tsx';
 import { AddIcon, LessIcon } from '../ui/icons.tsx';
 import { isComposing } from '../ui/keys.ts';
+import { watchSize } from '../ui/size.ts';
 import type { MapRoute, RouteShown } from './map-route.ts';
 import { MapPin, useMapShown } from './map-view.tsx';
 import type { RoutePictures } from './route-picture.ts';
@@ -101,16 +102,15 @@ export function RoutePicture({ pictures, stops, range = null, label, className }
     const el = self.current;
     if (el === null) return undefined;
     const near = new IntersectionObserver((all) => setNear(all.at(-1)?.isIntersecting ?? false), { rootMargin: '200px' });
-    const room = new ResizeObserver(() => setRoom(el.clientWidth > 0 && el.clientHeight > 0));
     near.observe(el);
-    room.observe(el);
+    const stop = watchSize([el], () => setRoom(el.clientWidth > 0 && el.clientHeight > 0));
     return () => {
       near.disconnect();
-      room.disconnect();
+      stop();
     };
   }, []);
   useEffect(() => {
-    if (self.current === null || !isNear || !hasRoom) return undefined;
+    if (self.current === null || !isNear) return undefined;
     const stop = new AbortController();
     const { clientWidth: width, clientHeight: height } = self.current;
     void pictures.paint(self.current, { stops, range: first === null || last === null ? null : { first, last }, width, height, ratio: Math.min(2, devicePixelRatio) }, stop.signal);
