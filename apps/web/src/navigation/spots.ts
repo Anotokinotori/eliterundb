@@ -10,9 +10,11 @@ type Spot = {
   y: number;
   /** 中を流せる所（`data-pane` に名前を書いた物）の、位置。 */
   panes: Record<string, [left: number, top: number]>;
-  /** ここから移るときに押したリンクの、道（`#` は除く）と、同じ道のリンクのうちの何番目か。 */
-  pressed?: [href: string, nth: number];
+  /** ここから移るときに押したリンク。 */
+  pressed?: Pressed;
 };
+/** 道（`#` は除く）・置いてある所（`whereIs`）の、同じ道のリンクのうちの何番目か・その所。 */
+type Pressed = [href: string, nth: number, where: string];
 
 /** 重ねて開いた入れ物の中の位置は、この頭の名前で覚える。閉じたら、忘れる（開き直したら、頭から）。 */
 export const SHEET_PANE = 'sheet:';
@@ -25,8 +27,19 @@ const CHASE = 20_000;
 /** 本人が、自分で動かし始めた印。 */
 const TAKEN_OVER = ['wheel', 'touchstart', 'pointerdown', 'mousedown', 'keydown'] as const;
 
-/** その道へのリンク。束を待つあいだ、前の画面が、見えない形で残るので、見えている物だけ。 */
-const linksTo = (href: string) => [...document.querySelectorAll('a')].filter((a) => withoutHash(a.getAttribute('href') ?? '') === href && a.checkVisibility());
+/** リンクの置いてある所：住所で開いた入れ物の中なら、その名前。画面の中なら、空。ほかの入れ物（総合メニューなど。戻ったときには閉じている）の中なら null。 */
+const whereIs = (link: Element): string | null => {
+  const box = link.closest<HTMLElement>('[role="dialog"]');
+  if (!box) return '';
+  const pane = box.dataset['pane'];
+  return pane?.startsWith(SHEET_PANE) ? pane : null;
+};
+/**
+ * その所にある、その道へのリンク。束を待つあいだ、前の画面が、見えない形で残るので、見えている物だけ。
+ * 全部を通しては数えない：重ねた下の入れ物の中身が、上のリンクを押したあとに届くと、何番目かが、ずれる。
+ */
+const linksTo = (href: string, where: string) => [...document.querySelectorAll('a')].filter((a) => withoutHash(a.getAttribute('href') ?? '') === href && whereIs(a) === where && a.checkVisibility());
+const linkOf = ([href, nth, where]: Pressed) => linksTo(href, where)[nth] ?? null;
 
 export class Spots {
   readonly #spots: Map<string, Spot>;
@@ -72,15 +85,15 @@ export class Spots {
     const spot = this.#spot();
     const href = withoutHash(link.getAttribute('href') ?? '');
     if (!spot) return;
-    const box = link.closest<HTMLElement>('[role="dialog"]');
-    if (box && !box.dataset['pane']?.startsWith(SHEET_PANE)) delete spot.pressed;
-    else spot.pressed = [href, linksTo(href).indexOf(link)];
+    const where = whereIs(link);
+    if (where === null) delete spot.pressed;
+    else spot.pressed = [href, linksTo(href, where).indexOf(link), where];
   }
 
   /** ここで押したリンク。いま、見えていれば。 */
   pressed(): HTMLAnchorElement | null {
-    const [href, nth] = this.#spot()?.pressed ?? [];
-    return href === undefined || nth === undefined ? null : (linksTo(href)[nth] ?? null);
+    const pressed = this.#spot()?.pressed;
+    return pressed ? linkOf(pressed) : null;
   }
 
   /** 初めての所に来た。carry なら、同じ画面のまま（`?` だけが替わった）なので、位置を引き継ぐ。open：開いている入れ物の、位置の名前。 */
@@ -105,6 +118,8 @@ export class Spots {
   restore(key: string, focus: boolean) {
     this.#stop?.();
     this.#now = key;
+    const spot = this.#spot();
+    if (spot && this.#spots.delete(key)) this.#spots.set(key, spot); // いま使った物は、いちばん新しい所へ（start が捨てるのは、古いほうから）
     this.#keep();
     this.#chase(focus);
   }
@@ -127,7 +142,7 @@ export class Spots {
         there &&= pane !== null && Math.abs(pane.scrollTop - top) < 1 && Math.abs(pane.scrollLeft - left) < 1;
       }
       if (looking && spot.pressed) {
-        const link = linksTo(spot.pressed[0])[spot.pressed[1]];
+        const link = linkOf(spot.pressed);
         const box = link?.closest('[role="dialog"]') ?? null;
         const now = document.activeElement;
         // 入れ物の中のリンクは、入れ物に焦点が来てから（開くとき、部品が、入れ物に焦点を置く）。
