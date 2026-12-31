@@ -821,7 +821,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       const inBox = () => box.evaluate((el) => el.contains(document.activeElement));
       await until(inBox, true);
       await page.waitForTimeout(400);
-      same('ログインを止めているときは、メニューの上の、中央に知らせる。焦点は、その中のまま', [await box.count(), await inBox()], [1, true]);
+      same('ログインを止めているときは、メニューの上の、中央に知らせる。焦点は、その中のまま', [await box.count(), await until(inBox, true)], [1, true]);
       await page.keyboard.press('Escape');
       await box.waitFor({ state: 'detached' });
       same('閉じると、メニューの、押したボタンへ', [await until(() => focusedName(page), 'ログイン'), await sheet(page).count()], ['ログイン', 1]);

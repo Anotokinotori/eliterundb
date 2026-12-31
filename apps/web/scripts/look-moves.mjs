@@ -23,6 +23,10 @@ export function moveChecks({ FRAME, open, same, until, still, flushed, link, men
   const fixed = (page) => page.getByRole('link', { name: /^(自分の狩り|狩りを始める)$/ });
   /** 物の、画面の中の場所（端数は切る）。 */
   const boxOf = (at) => at.evaluate((el) => { const r = el.getBoundingClientRect(); return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom), width: Math.round(r.width), height: Math.round(r.height) }; });
+  /** いくつかの物の場所を、1度に読む。別々に読むと、替わる前と後の場所を、くらべてしまう。 */
+  const boxesOf = async (...all) => all[0].page().evaluate((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom), height: Math.round(r.height) }; }), await Promise.all(all.map((at) => at.elementHandle())));
+  /** 固定のボタンの文が決まるまで待つ。端末の記録を読むまでは空で、決まると幅が伸び、隣の AI 相談が動く。 */
+  const worded = (page) => page.waitForFunction(() => document.querySelector('a[data-calls] > span:nth-child(2)')?.textContent);
   const hits = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   /** その物の真ん中に、いま指が届くか。 */
   const reached = (at) => at.evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); });
@@ -278,7 +282,8 @@ export function moveChecks({ FRAME, open, same, until, still, flushed, link, men
         await pause();
         await page.reload({ waitUntil: 'commit' }).catch(() => {});
         await pause();
-        for (let i = 0; i < 2; i++) { await page.evaluate(() => history.back()).catch(() => {}); await pause(); }
+        // サイトの外（はじめの白紙）へは、戻らない。出かける移動が重なると、Playwright の WebKit は、道具ごと止まる。
+        for (let i = 0; i < 2; i++) { await page.evaluate(() => navigation.canGoBack && history.back()).catch(() => {}); await pause(); }
         await page.reload({ waitUntil: 'commit' }).catch(() => {});
         await pause();
       }
@@ -456,8 +461,8 @@ export function moveChecks({ FRAME, open, same, until, still, flushed, link, men
         await ready(page);
         if (size) await page.evaluate((s) => { document.documentElement.style.fontSize = s; }, size);
         await page.setViewportSize({ width, height });
-        await until(() => fixed(page).count(), 1);
-        const pair = async () => [await boxOf(pill(page)), await boxOf(fixed(page))];
+        await worded(page);
+        const pair = () => boxesOf(pill(page), fixed(page));
         const apart = async () => { const [one, two] = await pair(); return [hits(one, two), [one, two].map((r) => r.left >= 0 && r.right <= width && r.bottom <= height)]; };
         same(`${at}：2つは、重ならず、画面の中にある`, await until(apart, [false, [true, true]]), [false, [true, true]]);
         const [a, b] = await pair();
@@ -504,6 +509,10 @@ export function moveChecks({ FRAME, open, same, until, still, flushed, link, men
       }
 
       // 下の端に、いつも出ている操作のある画面。
+      const underBar = async (page) => {
+        await page.evaluate(() => window.scrollTo(0, 1e6)); // 操作の大きさが決まると、ページが伸びる。そのつど、下まで送る
+        return hits(...(await boxesOf(link(page, 'コード署名の方針'), page.locator('[data-bar]'))));
+      };
       for (const width of [1280, 390]) {
         const page = await open(browser, '/wishes/plan', { width, height: 700, look: { ai: 'on' } });
         const bar = page.locator('[data-bar]');
@@ -511,12 +520,13 @@ export function moveChecks({ FRAME, open, same, until, still, flushed, link, men
         same(`${width}：下の端の操作の、上に上がる`, await until(async () => (await boxOf(pill(page))).bottom < (await boxOf(bar)).top, true));
         await page.evaluate(() => window.scrollTo(0, 1e6));
         const field = page.getByLabel('欄 11');
-        const clear = async () => [hits(await boxOf(field), await boxOf(pill(page))), hits(await boxOf(field), await boxOf(bar)), await reached(field)];
+        const clear = async () => { const [at, one, two] = await boxesOf(field, pill(page), bar); return [hits(at, one), hits(at, two), await reached(field)]; };
         same(`${width}：いちばん下の欄が、どちらにも隠れない`, await until(clear, [false, false, true]), [false, false, true]);
-        same(`${width}：下の表示も、隠れない`, hits(await boxOf(link(page, 'コード署名の方針')), await boxOf(bar)), false);
+        same(`${width}：下の表示も、隠れない`, await until(() => underBar(page), false), false);
         const middle = page.getByLabel('欄 6');
         await middle.evaluate((el) => { window.scrollTo(0, 0); el.scrollIntoView({ block: 'end' }); });
-        same(`${width}：送って見せた欄は、右下の物の上に出る`, [(await boxOf(middle)).bottom <= (await boxOf(pill(page))).top, await reached(middle)], [true, true]);
+        const above = async () => { const [at, low] = await boxesOf(middle, pill(page)); return [at.bottom <= low.top, await reached(middle)]; };
+        same(`${width}：送って見せた欄は、右下の物の上に出る`, await until(above, [true, true]), [true, true]);
         const low = await boxOf(pill(page));
         await page.getByRole('button', { name: '下の操作をしまう' }).click();
         same(`${width}：下の端の操作が無くなれば、下りる`, [await until(async () => (await boxOf(pill(page))).bottom > low.bottom, true), await bar.count()], [true, 0]);
@@ -532,11 +542,7 @@ export function moveChecks({ FRAME, open, same, until, still, flushed, link, men
       for (const width of [1280, 390]) {
         const page = await open(browser, '/wishes/plan', { width, height: 700 });
         await page.locator('[data-bar]').waitFor();
-        const hidden = async () => {
-          await page.evaluate(() => window.scrollTo(0, 1e6)); // 操作の大きさが決まると、ページが伸びる。そのつど、下まで送る
-          return hits(await boxOf(link(page, 'コード署名の方針')), await boxOf(page.locator('[data-bar]')));
-        };
-        same(`${width}：右下に何も無いとき、下の表示が、隠れない`, [await pill(page).count(), await until(hidden, false)], [0, false]);
+        same(`${width}：右下に何も無いとき、下の表示が、隠れない`, [await pill(page).count(), await until(() => underBar(page), false)], [0, false]);
         await page.context().close();
       }
 
@@ -555,8 +561,9 @@ export function moveChecks({ FRAME, open, same, until, still, flushed, link, men
       const told = await open(browser, '/?login=cancelled', { width: 390, height: 640, look: { ai: 'on' } });
       const notice = told.getByText('ログインをやめました。');
       await notice.waitFor();
+      await worded(told);
       await still(told);
-      same('知らせと、重ならない', hits(await boxOf(notice), await boxOf(pill(told))), false);
+      same('知らせと、重ならない', hits(...(await boxesOf(notice, pill(told)))), false);
       await told.context().close();
     },
   };

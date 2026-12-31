@@ -74,7 +74,10 @@ describe('形', () => {
     const floors = { groups: [{ id: '248', floors: [{ id: '372', name: '試験の駅_B1', short: 'B1', picture, box: [-10, -20, 30.5, 40] }, { id: '373', name: '', short: '', picture: null, box: null }] }] };
     expect(mapFloorsSchema.parse(floors)).toStrictEqual(floors);
     const warps = { warps: [{ id: '3', kind: 'waypoint', x: 373.5, y: 145.5, depth: 'surface', floor: null, place: '試験の谷' }, { id: '12', kind: 'statue', x: 1, y: 2, depth: 'underwater', floor: '372', place: null }] };
-    expect(mapWarpsSchema.parse(warps)).toStrictEqual(warps);
+    expect(mapWarpsSchema.parse(warps)).toStrictEqual(warps); // 絵の欄が無かったころのもの
+    const drawn = { ...warps, pictures: { waypoint: picture, statue: null, domain: null } };
+    expect(mapWarpsSchema.parse(drawn)).toStrictEqual(drawn);
+    expect(mapWarpsSchema.safeParse({ ...warps, pictures: { ...drawn.pictures, waypoint: 'https://evil.example/x.webp' } }).success).toBe(false);
     const enemies = { kinds: [{ id: '149', name: '試験の敵', elite: true, picture: null, marks: [[1, 2], [3.5, 4, 1, '372'], [5, 6, 2, null]] }] };
     expect(mapEnemiesSchema.parse(enemies)).toStrictEqual(enemies);
     expect(mapEnemiesSchema.safeParse({ kinds: [{ ...enemies.kinds[0], marks: [[1, 2, 9, null]] }] }).success).toBe(false);

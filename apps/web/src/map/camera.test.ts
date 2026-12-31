@@ -215,7 +215,7 @@ describe('視点を動かす', () => {
 });
 
 describe('指', () => {
-  const pressed = vi.fn<(point: { x: number; y: number }, isAgain: boolean) => void>();
+  const pressed = vi.fn<(point: { x: number; y: number }, isAgain: boolean, isTouch: boolean) => void>();
   let hands: Hands;
   beforeEach(() => {
     pressed.mockReset();
@@ -228,7 +228,11 @@ describe('指', () => {
     hands.move(1, { x: 505, y: 400 }, now);
     expect(camera.view).toEqual(AT);
     hands.up(1, now);
-    expect(pressed.mock.calls).toEqual([[{ x: 505, y: 400 }, false]]);
+    expect(pressed.mock.calls).toEqual([[{ x: 505, y: 400 }, false, false]]);
+    // 指で触ったことも、届く（押した所の、当て方が替わる）。
+    hands.down(1, { x: 100, y: 400 }, 8, true);
+    hands.up(1, now);
+    expect(pressed.mock.lastCall).toEqual([{ x: 100, y: 400 }, false, true]);
 
     hands.down(1, { x: 500, y: 400 }, 8);
     const start = under(508, 400);
@@ -241,7 +245,7 @@ describe('指', () => {
     // 元の所へ戻って離しても、押したことにしない。
     hands.move(1, { x: 500, y: 400 }, now);
     hands.up(1, now + 200);
-    expect(pressed).toHaveBeenCalledTimes(1);
+    expect(pressed).toHaveBeenCalledTimes(2);
   });
   it('続けて2度押すと、2度めと分かる。3度めは、また1度めから', () => {
     const press = (x: number, time: number) => {

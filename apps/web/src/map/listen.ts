@@ -49,7 +49,7 @@ export function listen(field: HTMLElement, { camera, hands, inPage, signal, move
     if (event.button !== 0 || event.ctrlKey) return;
     field.setPointerCapture(event.pointerId);
     const isTouch = event.pointerType !== 'mouse';
-    hands.down(event.pointerId, pointOf(event), inPage && event.pointerType === 'touch' ? Infinity : isTouch ? SLOP.touch : SLOP.mouse);
+    hands.down(event.pointerId, pointOf(event), inPage && event.pointerType === 'touch' ? Infinity : isTouch ? SLOP.touch : SLOP.mouse, isTouch);
     moved();
   });
   on<PointerEvent>('pointermove', (event) => {

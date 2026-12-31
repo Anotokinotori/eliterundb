@@ -9,6 +9,7 @@ import type { Maps } from '../sync/maps.ts';
 import { watchSize } from '../ui/size.ts';
 import { Camera } from './camera.ts';
 import { cellsIn, levelFor, picturesIn, type Wanted, wantedFor } from './cells.ts';
+import { decode } from './decode.ts';
 import { FADE_MS, paintFloor, paintGround } from './paint.ts';
 import { type FloorPlace, type MapFloor, placeNear, placesOf } from './floors.ts';
 import { Hands } from './hands.ts';
@@ -33,6 +34,12 @@ export interface MapFrame {
   readonly box: Box;
   readonly size: Size;
   readonly now: number;
+  /** 1px に入る画素の数（小さな絵を、前もって描く細かさ）。 */
+  readonly ratio: number;
+  /** 印と字の大きさの倍率。ブラウザで字を大きくしている人には、字と同じだけ大きくする（2倍まで）。 */
+  readonly unit: number;
+  /** 動きを減らす設定か。 */
+  readonly isStill: boolean;
   readonly place: (spot: Spot) => Point;
   /** 次のこまも描く（層の中で、何かが動いている途中）。 */
   readonly again: () => void;
@@ -42,8 +49,8 @@ export interface MapLayer {
   /** 重なりの順。大きいほど、上。 */
   readonly order: number;
   readonly draw: (pen: CanvasRenderingContext2D, frame: MapFrame) => void;
-  /** 押した点にある物。無ければ null。 */
-  readonly at?: (point: Point, frame: MapFrame) => unknown;
+  /** 押した点にある物。無ければ null。マウスを動かすたびにも聞く。`isTouch`：指（とペン）で触った（44px まで受ける）。 */
+  readonly at?: (point: Point, frame: MapFrame, isTouch: boolean) => unknown;
 }
 export interface MapPress {
   readonly spot: Spot;
@@ -81,17 +88,6 @@ const RATIO = { ground: 2, layers: 3 } as const;
 /** 階の絵の、長いほうの限り（画素）。 */
 const FLOOR_SIDE = 2048;
 
-async function decode(blob: Blob, side: number | undefined): Promise<ImageBitmap> {
-  const bitmap = await createImageBitmap(blob);
-  const part = side === undefined ? 1 : side / Math.max(bitmap.width, bitmap.height);
-  if (part >= 1) return bitmap;
-  try {
-    return await createImageBitmap(bitmap, { resizeWidth: Math.max(1, Math.round(bitmap.width * part)), resizeHeight: Math.max(1, Math.round(bitmap.height * part)), resizeQuality: 'medium' });
-  } finally {
-    bitmap.close();
-  }
-}
-
 /** 階の絵。無い階（と、地上）なら null。 */
 const pictureOf = (floor: MapFloor | null): (Wanted & { readonly box: Box }) | null => (floor === null || floor.picture === null || floor.box === null ? null : { key: floor.picture, path: floor.picture, side: FLOOR_SIDE, box: floor.box });
 
@@ -101,7 +97,7 @@ export class MapStage {
   readonly #maps: MapSource;
   readonly #still = typeof matchMedia === 'undefined' ? null : matchMedia('(prefers-reduced-motion: reduce)');
   readonly #camera = new Camera(() => this.#still?.matches ?? false);
-  readonly #hands = new Hands(this.#camera, (point, isAgain) => this.#press(point, isAgain));
+  readonly #hands = new Hands(this.#camera, (point, isAgain, isTouch) => this.#press(point, isAgain, isTouch));
   readonly #shelf: Shelf<ImageBitmap>;
   readonly #layers: MapLayer[] = [];
   readonly #pins = new Map<HTMLElement, Spot>();
@@ -126,8 +122,11 @@ export class MapStage {
   /** `pen` は地面、`top` は層の筆。`outside` は、地図の外の色。 */
   #el: { readonly field: HTMLElement; readonly pen: CanvasRenderingContext2D; readonly top: CanvasRenderingContext2D; readonly outside: string } | null = null;
   #ratio = { ground: 1, layers: 1 };
+  #unit = 1;
   /** 層の canvas に、何か描いてあるか（層が無いのに、毎こま消さない）。 */
   #isTopUsed = false;
+  /** 乗っているマウスの点。 */
+  #mouse: Point | null = null;
   #turn: number | null = null;
   #isDirty = false;
   /** さいごに描いたときの視点。動きを減らしている人では、途中の1こまも無く、これだけが替わる。 */
@@ -290,7 +289,7 @@ export class MapStage {
       this.#turn = null;
       this.#hands.clear();
       this.#empty();
-      this.#el = null;
+      [this.#el, this.#mouse] = [null, null];
     };
   }
 
@@ -437,6 +436,8 @@ export class MapStage {
     if (wasMoving || this.#isDirty || this.#drawn?.view !== this.#camera.view || this.#drawn.middle !== this.#camera.middle) {
       this.#draw(now);
       this.#tell();
+      // 乗せたままのマウスの下で、物が替わったかもしれない。
+      if (this.#mouse !== null) this.#over(this.#mouse);
     }
     if (goesOn) this.#ask();
     else if (!this.#camera.isMoving) {
@@ -456,7 +457,7 @@ export class MapStage {
 
   #frame(map: MapEntry, now: number): MapFrame {
     const { view, middle, size } = this.#camera;
-    return { map, floor: this.#floor(), view, box: boxOf(view, middle, size), size, now, place: (spot) => pointOf(view, middle, spot), again: () => this.redraw() };
+    return { map, floor: this.#floor(), view, box: boxOf(view, middle, size), size, now, ratio: this.#ratio.layers, unit: this.#unit, isStill: this.#still?.matches ?? false, place: (spot) => pointOf(view, middle, spot), again: () => this.redraw() };
   }
 
   #draw(now: number): void {
@@ -474,8 +475,9 @@ export class MapStage {
     if (map === null) return;
     const { ground: ratio, layers: fine } = this.#ratio;
     this.#want(map);
+    this.#unit = Math.min(2, Math.max(1, parseFloat(getComputedStyle(document.documentElement).fontSize) / 16)) || 1;
     const frame = this.#frame(map, now);
-    const ground = { tiles: map.tiles, shelf: this.#shelf, view, middle, ratio, level: levelFor(map.tiles, view.zoom, ratio), box: frame.box, now, fade: this.#still?.matches === true ? 0 : FADE_MS };
+    const ground = { tiles: map.tiles, shelf: this.#shelf, view, middle, ratio, level: levelFor(map.tiles, view.zoom, ratio), box: frame.box, now, fade: frame.isStill ? 0 : FADE_MS };
     let isFading = paintGround(pen, ground);
     const floor = pictureOf(frame.floor);
     if (floor !== null) isFading = paintFloor(pen, ground, floor.key, floor.box) || isFading;
@@ -508,9 +510,9 @@ export class MapStage {
     this.#shelf.want(wantedFor(map.tiles, box, level, floor));
   }
 
-  #press(point: Point, isAgain: boolean): void {
+  #press(point: Point, isAgain: boolean, isTouch: boolean): void {
     if (this.#map === null) return;
-    const hit = this.#hit(point);
+    const hit = this.#hit(point, isTouch);
     // 何も無い所を、続けて2度押すと、そこへ寄る。1度めは、待たずに知らせてある。
     if (isAgain) {
       if (hit === null) this.zoom(1, point);
@@ -519,17 +521,18 @@ export class MapStage {
     const spot = spotOf(this.#camera.view, this.#camera.middle, point);
     for (const heard of this.#pressed) heard({ spot, point, hit });
   }
-  #hit(point: Point): MapPress['hit'] {
+  #hit(point: Point, isTouch = false): MapPress['hit'] {
     if (this.#map === null) return null;
     const frame = this.#frame(this.#map, performance.now());
     for (const layer of this.#layers.toReversed()) {
-      const what = layer.at?.(point, frame) ?? null;
+      const what = layer.at?.(point, frame, isTouch) ?? null;
       if (what !== null) return { layer, what };
     }
     return null;
   }
   /** マウスを乗せている点（外なら null）。押せる物の上では、指の形にする。 */
   #over(point: Point | null): void {
+    this.#mouse = point;
     if (this.#el === null) return;
     const { style } = this.#el.pen.canvas;
     const cursor = this.#hands.isDragging ? 'grabbing' : point !== null && this.#hit(point) !== null ? 'pointer' : '';
