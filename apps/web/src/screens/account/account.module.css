@@ -94,9 +94,10 @@
   .where + div {
     margin-top: 10px;
   }
+  /* 届くまでの面。高さは、記録があるときと無いときの、まん中（どちらが届くかは、まだ分からない）。字を大きくすると増える分（rem）と、増えない分（px）を足す。 */
   .bone {
     display: block;
-    height: 180px;
+    height: calc(6.25rem + 80px);
     border-radius: var(--radius-part);
   }
   .again {
@@ -171,7 +172,7 @@
       max-width: none;
     }
     .bone {
-      height: 144px;
+      height: calc(6rem + 48px);
     }
     .part {
       grid-template-columns: 204px minmax(0, 1fr); /* 規格外：いちばん長い節の名前が、1行に入る幅 */

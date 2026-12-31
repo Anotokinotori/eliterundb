@@ -13,11 +13,13 @@ import type { ApiClient } from '../api/client.ts';
 import type { Displaced } from '../store/db.ts';
 import type { DeviceMemory } from './memory.ts';
 
+/** 退会を選んだ人と、その人のサーバーのデータが、消える予定の時刻。 */
+export type Gone = { readonly id: string; readonly dueAt: number };
 export type Session =
   /** 聞いている途中（長くて5秒）・届かなかった（前の答えが無いときだけ）。 */
   | { readonly state: 'asking' | 'unknown' }
-  /** left：このタブで、本人がログアウトした。 */
-  | { readonly state: 'out'; readonly left?: true }
+  /** left：このタブで、本人がログアウトした。elsewhere：ほかのタブで、そうした。gone：退会を選んで、ログアウトした。 */
+  | { readonly state: 'out'; readonly left?: true; readonly elsewhere?: true; readonly gone?: Gone }
   | {
       readonly state: 'in';
       readonly id: string;
@@ -66,11 +68,14 @@ export type Status = {
   readonly storage: Displaced | 'closed' | null;
 };
 
+/** サイトを終える知らせが出ているか。自分のデータを、ファイルで受け取る口は、このときだけ出す（OPS-DEC-0023。DK-0199）。 */
+export const isClosing = ({ notices }: Pick<Status, 'notices'>) => notices.some(({ kind }) => kind === 'closing');
+
 /** まるごと、1つの機能のものである画面：止めているあいだは、開いたときに知らせて、前の画面へ戻す。what：利用者に見せる、機能の名前。 */
 export type PageFeatures = { readonly [Page in PageKey]?: { readonly feature: ApiFeature; readonly what: string } };
 
-/** ほかのタブに、ログインが替わったことを伝える口（BroadcastChannel）。 */
-type Bell = { postMessage(message: string): void; addEventListener(type: 'message', heard: () => void): void };
+/** ほかのタブに、ログインが替わったことを伝える口（BroadcastChannel）。`left`：本人が離れた。端末の覚えからも分かるが、Firefox では、ほかのタブが書いたばかりの物が、まだ見えない。 */
+type Bell = { postMessage(message: 'changed' | 'left'): void; addEventListener(type: 'message', heard: (event: { readonly data: unknown }) => void): void };
 export type StatusOptions = {
   /** 聞くための窓口。`listening` で包んでいないもの（自分の答えで、聞き直しを重ねない）。 */
   client: ApiClient;
@@ -122,6 +127,10 @@ export class SiteStatus {
   #turns = 0;
   /** 止まっているかを、サーバーが読めなかった。次に答えるまで、そのまま（あいだの聞き直しが、届かなくても）。 */
   #unsure = false;
+  /** 退会の予約が、置けたか分からないまま（unsure）。 */
+  #doubt = false;
+  /** ほかのタブで、本人が離れた。 */
+  #elsewhere = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(options: StatusOptions) {
@@ -131,7 +140,10 @@ export class SiteStatus {
       this.#now = { ...this.#now, before: kept.halted, notices: kept.notices };
       this.#told = kept.told;
     }
-    options.bell?.addEventListener('message', () => void this.#afresh());
+    options.bell?.addEventListener('message', ({ data }) => {
+      this.#elsewhere ||= data === 'left'; // 入っていると分かるまで、忘れない
+      void this.#afresh();
+    });
   }
 
   readonly shown = () => this.#now;
@@ -143,6 +155,9 @@ export class SiteStatus {
     const changed = Object.entries(next).some(([name, value]) => JSON.stringify(this.#now[name as keyof Status]) !== JSON.stringify(value));
     if (!changed) return;
     this.#now = { ...this.#now, ...next };
+    this.#tell();
+  }
+  #tell() {
     for (const heard of this.#heard) heard();
   }
 
@@ -232,6 +247,8 @@ export class SiteStatus {
   askSession(): Promise<void> {
     return this.#session.ask();
   }
+  /** いまのログインが、答えで分かった回数。 */
+  #known = 0;
   readonly #session = new Asker({
     send: () => ask(() => this.#options.client.api.session.$get()),
     // 過ぎたら、前に入れた人は、中を使える（DK-0172）。
@@ -241,13 +258,18 @@ export class SiteStatus {
     },
     heard: (reply) => {
       const { session } = this.#now;
+      if (reply.type === 'ok' || (reply.type === 'refused' && reply.code === 'signed-out')) this.#known += 1;
       if (reply.type === 'ok') {
         const { id, admitted, suspended, withdrawing } = reply.body;
         const { name, admin = false } = reply.body as Partial<typeof reply.body>; // 前の版のサーバーの答えには、無い
         this.#changed = false;
+        this.#elsewhere = false;
+        const [was, doubted] = [this.#now, this.#doubt];
+        this.#doubt = false;
         this.#set({ session: { state: 'in', id, admitted, suspended, withdrawing: withdrawing && { dueAt: withdrawing.dueAt }, name: name ?? null, named: name !== null, admin } });
+        if (doubted && this.#now === was) this.#tell(); // 前と同じ答えでも、分からなかったことが、いま分かった
       } else if (reply.type === 'refused' && reply.code === 'signed-out') {
-        if (session.state !== 'out') this.#set({ session: { state: 'out' } });
+        if (session.state !== 'out') this.#set({ session: { state: 'out', ...(this.#elsewhere && { elsewhere: true }) } });
       }
       // 届かなかったときは、前の答えのまま（つながっていないだけで、ログアウトしたことにしない）。変えたと分かっている名前だけは、出さない。
       else if (session.state === 'asking') this.#set({ session: { state: 'unknown' } });
@@ -311,12 +333,31 @@ export class SiteStatus {
   async signOut(): Promise<boolean> {
     const reply = await ask((init) => this.#options.client.api.session['sign-out'].$post({}, { init }), REPLY_WAIT);
     const out = reply.type === 'ok' || (reply.type === 'refused' && reply.code === 'signed-out');
-    if (out) {
-      this.#session.drop();
-      this.#set({ session: { state: 'out', left: true } });
-      this.#options.bell?.postMessage('changed');
-    }
+    if (out) this.#left();
     return this.#now.session.state === 'out';
+  }
+  /** 退会の予約が、置けた（DK-0082）。どの端末のログインも、もう切れている。 */
+  readonly withdrew = (gone: Gone) => this.#left({ gone });
+  /** 退会を頼んだ答えが、来なかった。ログインの今を、聞き直す（頼む前に聞き始めた答えは、使わない）。返すもの：まだ入っていると、いま分かったか。予約が置けていれば、ログインは、もう切れている。 */
+  readonly stillIn = async (): Promise<boolean> => {
+    this.#session.drop();
+    const before = this.#known;
+    await this.askSession();
+    return this.#known > before && this.#now.session.state === 'in';
+  };
+  /**
+   * 退会の予約が、置けたか分からない。返す関数は、まだ分からないかを答える。入っていると、新しい答えで分かれば、予約の有り無しも分かる。
+   * ログインが切れていたと分かっても、まだ分からない：退会で切れたのか、ほかの訳か。
+   */
+  readonly unsure = (): (() => boolean) => {
+    this.#doubt = true;
+    return () => this.#doubt;
+  };
+  /** 本人が、このタブで離れた。「ログインが切れました」とは言わず、使っていた画面を残さない（frame/frame.tsx）。 */
+  #left(more: { gone?: Gone } = {}) {
+    this.#session.drop();
+    this.#set({ session: { state: 'out', left: true, ...more } });
+    this.#options.bell?.postMessage('left');
   }
 
   /** ログインの答えが、このタブで替わったこと（ログインして戻ってきた）を、ほかのタブに伝える。 */

@@ -27,10 +27,11 @@ export function privateDocs() {
   return walk(dkRoot).filter(p => p.endsWith('.md') && basename(p)!=='register.md');
 }
 const HEADING = /^\*\*([A-Z][A-Z0-9]*-DEC-\d{4}(?:@r\d+)?)（([^・）]+)/;
-const LOOKS_LIKE_ONE = /^[\s>*#-]*([A-Z][A-Z0-9]*-DEC-\d+(?:@r\d+)?)\s*[（(]\s*決定(?=[・（()）\s])/;
+const LOOKS_LIKE_ONE = /^[\s>*_#+-]*(?:\d+[.)][\s*_]*)?([A-Z][A-Z0-9]*-DEC-\d+)\s*(@r\d+)?[\s*_]*[（(]\s*決定(?=[・（()）、,\s])/;
 /**
  * 話題の文書の見出しから、決定の番号を読む。具体例・台帳・変更履歴の中のものは、決定の見出しではない。
  * files：[knowledge/ の中の場所, 中身] の並び。返すもの：{ headings, odd: 決定の見出しのように見えるのに、決まった形でない行の番号 }
+ * 正しい見出しがほかにある番号の行は、その決定のことを書いた、ふつうの文とみて、odd に入れない。
  */
 export function headingsIn(files) {
   const headings = [], odd = [];
@@ -39,10 +40,14 @@ export function headingsIn(files) {
     for (const line of text.split(/\r?\n/)) {
       const own = line.match(HEADING);
       if (own?.[2].trim() === '決定') headings.push(own[1]);
-      else if (LOOKS_LIKE_ONE.test(line)) odd.push(line.match(LOOKS_LIKE_ONE)[1]);
+      else {
+        const [, id, revision = ''] = line.match(LOOKS_LIKE_ONE) ?? [];
+        if (id) odd.push(id + revision);
+      }
     }
   }
-  return { headings, odd };
+  const known = new Set([...headings, ...headings.map(id => id.split('@')[0])]);
+  return { headings, odd: odd.filter(id => !known.has(id)) };
 }
 /**
  * 決定の番号の一覧を、台帳（見出しから、道具が作る一覧）と、文書の見出し（正本）から作る。

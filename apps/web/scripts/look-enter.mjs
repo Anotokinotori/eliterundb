@@ -1,7 +1,7 @@
 // 入口・名前決め・入室していない人に入口だけを見せる関所（DK-0172・DK-0173）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // ほかの確かめは、関所の無い形（look.mode の既定が `open`）で動く。ここだけが、形を替える。
 
-export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanished, renew, reloaded, loadsOf, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet: noTrouble, overflow, healthy, record, json, NOBODY, engine }) {
+export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanished, renew, reloaded, loadsOf, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet: noTrouble, overflow, healthy, record, json, NOBODY, engine, shutStore }) {
   const KEY = 'sample-token-0000000000001'; // 作り物
   /** 見本の応答のヘッダーは、どの環境でも同じ行だけなので、環境ごとに決める、ゲームの画像の置き場所を、読めない。名前決めの見え方が、頭文字で出る。 */
   const quiet = (page, what) => noTrouble({ troubles: page.troubles.filter((text) => !text.includes('localhost:8281')) }, what);
@@ -51,7 +51,7 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanish
   const slow = (page, name, ms) => page.route(`**/api/${name}`, async (route) => { await new Promise((r) => setTimeout(r, ms)); await route.fallback(); });
   /** はじめの1回だけ、答えも、誤りも返さない（電波の切れた所で出した要求）。 */
   const hang = (page, name) => { let first = true; return page.route(`**/api/${name}`, (route) => { if (!first) return route.fallback(); first = false; }); };
-  const kept = (value) => (_, context) => context.addInitScript((v) => { if (!sessionStorage.getItem('set')) { localStorage.setItem('erd:inside', v); sessionStorage.setItem('set', '1'); } }, value);
+  const kept = (value) => (_, context) => context.addInitScript((v) => { if (!sessionStorage.getItem('set')) { localStorage.setItem('erd:inside', v); localStorage.setItem('erd:held', '1'); sessionStorage.setItem('set', '1'); } }, value);
   const both = (...all) => async (...given) => { for (const one of all) await one(...given); };
   /** 鍵が、残っていてよい所（入力の欄・要求の本文）のほかに、無いか。 */
   const traces = (page) => page.evaluate((key) => ({ url: location.href.includes(key), state: JSON.stringify(history.state)?.includes(key) ?? false, local: JSON.stringify(Object.entries(localStorage)).includes(key), tab: JSON.stringify(Object.entries(sessionStorage)).includes(key), title: document.title.includes(key), cookie: document.cookie.includes(key) }), KEY);
@@ -81,6 +81,65 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanish
   const HOME = ['/', 'EliteRunDB', 'ホーム'];
 
   return {
+    async '入口：この端末のデータを消す操作のある札'(browser) {
+      const held = (_, context) => context.addInitScript(() => localStorage.setItem('erd:held', '1'));
+      const shown = async (page, want) => [await titled(page, want), await button(page, 'この端末のデータを消す').count(), deep(page)];
+      for (const [what, session, want, count] of [
+        ['ログインしていない', NOBODY, 'アクセストークン', 1],
+        ['止められている', WHO({ suspended: true }), '利用できません', 1],
+        ['退会の予約', WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }), '退会の手続き中です', 1],
+        ['確認中：待っている人と、取り消された人で、中身を変えない', WAITING, '確認中', 0],
+        ['許可が出た', NEW, '入れるようになりました', 0],
+        ['つながらない', json(503, { error: 'maintenance' }), 'つながりません', 0],
+      ]) {
+        const page = await enter(browser, '/', { session, before: held });
+        same(`${what}：札と、消す操作。端末の側の束は、押すまで読まない`, await shown(page, want), [want, count, []]);
+        if (session === NEW) {
+          await button(page, 'はじめる').click();
+          same('名前決め：ログアウトした先の札にある（端末の側の束は、このあと中に入るので、先に読む）', (await shown(page, '名前を決める')).slice(0, 2), ['名前を決める', 0]);
+        }
+        await page.context().close();
+      }
+      const page = await enter(browser, `/enter#${KEY}`, { before: held });
+      same('申請：1つ前の札に戻れば、ある', await shown(page, '入室を申請する'), ['入室を申請する', 0, []]);
+      await page.context().close();
+      const fresh = await enter(browser, '/');
+      same('だれも入っていない端末には、出さない', await shown(fresh, 'アクセストークン'), ['アクセストークン', 0, []]);
+      await fresh.context().close();
+      // 窓は、消す物の数が分かるまで出ない。
+      const slow = await enter(browser, '/', { before: both(held, (_, context) => shutStore(context)) });
+      const waits = () => button(slow, 'この端末のデータを消す').evaluate((el) => [el.getAttribute('aria-disabled'), getComputedStyle(el).backgroundImage !== 'none']);
+      const before = await waits();
+      await button(slow, 'この端末のデータを消す').click();
+      await until(() => slow.got.includes('erase-window'), true);
+      await slow.waitForTimeout(300);
+      same('保存を開けるまで、待っていると見せる', [before, await waits(), await slow.getByRole('dialog').count()], [[null, false], ['true', true], 0]);
+      await slow.evaluate(() => globalThis.letOpen());
+      await slow.getByRole('dialog').waitFor();
+      same('開けたら、窓が出る', await slow.locator('[data-stage] button[aria-disabled=true]').count(), 0);
+      for (const [what, session, gone] of [['止められた', WHO({ suspended: true }), '[role=dialog]'], ['入った', WHO(), '[data-stage]']]) {
+        if (what === '入った') {
+          await button(slow, 'この端末のデータを消す').click();
+          await slow.getByRole('dialog').waitFor();
+        }
+        await ring(slow, session);
+        await until(() => slow.locator(gone).count(), 0);
+        const at = what === '入った' ? 'MAIN' : 'H1';
+        same(`窓を開いているあいだに、ほかのタブで、${what}：焦点は、画面の中に残る`, await until(() => slow.evaluate(() => document.activeElement?.tagName), at), at);
+      }
+      quiet(slow, '保存を開けない入口');
+      await slow.context().close();
+      // 色をまとめて替える設定では、流れる帯が消えるので、線で示す。
+      const forced = await enter(browser, '/', { forcedColors: 'active', before: both(held, (_, context) => shutStore(context)) });
+      if (await forced.evaluate(() => matchMedia('(forced-colors: active)').matches)) {
+        const erase = button(forced, 'この端末のデータを消す');
+        await erase.click();
+        await until(() => erase.getAttribute('aria-disabled'), 'true');
+        same('色をまとめて替える設定でも、待っている印は、押した字の下だけに出る', await erase.evaluate((el) => { const { borderBottomWidth, width } = getComputedStyle(el, '::after'); return [borderBottomWidth, Math.round(parseFloat(width) - el.getBoundingClientRect().width)]; }), ['3px', 0]);
+      }
+      await forced.context().close();
+    },
+
     async '入口：どの住所を開いても、入口だけ'(browser) {
       const states = [
         ['ログインしていない', NOBODY, 'アクセストークン'],
@@ -623,7 +682,7 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanish
     async '入口：退会の取り消し・ログアウト'(browser) {
       const going = { session: WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }), api: { 'withdrawal/cancel': null } };
       const page = await enter(browser, '/', going);
-      await page.getByText('1月2日に、サーバーのデータを消します。それまでは、取り消せます。').waitFor();
+      await page.getByText('1月2日（土）に、サーバーのデータを消す予定です。それまでは、取り消せます。').waitFor();
       await button(page, '退会を取り消す').click();
       same('届かなければ、そのまま', [await until(async () => (await page.getByText('取り消せませんでした。もう一度、押してください。').count()) > 0, true), await title(page)], [true, '退会の手続き中です']);
       await serve(page, { 'withdrawal/cancel': json(200, { cancelled: true }), session: WHO() });

@@ -1,15 +1,18 @@
 import { addressOf, type Crumb, crumbsOf, nameOf, PAGES, type Sheet } from '@eliterundb/domain';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useEntrance, useFirstMove, usePageFeatures, useStatus } from '../app/context.tsx';
+import { Advice } from '../app/device.tsx';
 import { ENTRY, freeToRead, isOutside } from '../app/entrance.ts';
+import { ERASED } from '../app/erase.ts';
 import { gate, tellShut } from '../app/gate.ts';
 import { stopped } from '../app/status.ts';
 import { type Came, Screen, useArrival, useCame, useHere, useLooking, useSite, useTopTitle } from '../navigation/here.ts';
-import { leaving, restSoon, topBox } from '../navigation/leaving.ts';
+import { leaving } from '../navigation/leaving.ts';
 import { backOf, placeOf } from '../navigation/site.tsx';
 import { Leaving } from '../navigation/unsaved.tsx';
 import { Cover } from '../ui/cover.tsx';
 import { cx } from '../ui/cx.ts';
+import { restSoon, topBox } from '../ui/hand-off.ts';
 import { OnTop } from '../ui/layers.tsx';
 import { motionOf } from '../ui/motion.ts';
 import { WORDS } from '../ui/words.ts';
@@ -23,7 +26,7 @@ import { GateWindow } from './gate.tsx';
 import { Halted } from './halted.tsx';
 import { useHeadMove } from './head-move.ts';
 import { Header } from './header.tsx';
-import { ERASED, Erased, HALTED, Missing, MISSING, Waiting } from './says.tsx';
+import { Erased, HALTED, Missing, MISSING, Waiting } from './says.tsx';
 import { Sheets } from './sheets.tsx';
 import { SiteMenu, useMenuFirst } from './site-menu.tsx';
 import { useSteady } from './steady.ts';
@@ -105,7 +108,7 @@ export function Frame() {
   useFirstMove(here.page);
   useBandVoice();
   const fold = useFold();
-  // ほかのタブで、この端末のデータを消した。前の中身（個人のデータ）は、画面にも残さない。
+  // この端末のデータを消した（ほかのタブか、このタブで）。前の中身（個人のデータ）は、画面にも残さない。
   const erased = storage === 'deleted';
   const [closed, setClosed] = useState(false);
   if (erased && !closed) {
@@ -223,6 +226,7 @@ export function Frame() {
         {kind === 'admin' || layout === 'work' ? null : <Foot outside={outside} />}
         {headed && !outside ? <SiteMenu open={menu} onClose={() => setMenu(false)} trail={trail} focusAfter={() => !came.current && menuButton.current} /> : null}
         <Sheets sheets={sheets} />
+        <Advice clear={!menu && !away && !outside && !erased && layout !== 'work' && sheets.length === 0} />
       </div>
     </OnTop>
   );

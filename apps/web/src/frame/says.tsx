@@ -1,6 +1,7 @@
 // 画面の中身のかわりに、枠が出す物（DK-0140）：待っている・見つからない・届かない・描けない・端末のデータを消した。
 import { addressOf, PAGES } from '@eliterundb/domain';
-import { Component, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { Component, type ReactNode, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ERASED, erasing } from '../app/erase.ts';
 import { SheetLevel, useHere } from '../navigation/here.ts';
 import { Link } from '../navigation/link.tsx';
 import { useSheet } from '../navigation/sheet.tsx';
@@ -97,16 +98,16 @@ export function SheetGone() {
 /** サイトの全部を止めているあいだの、題（中身は halted.tsx）。 */
 export const HALTED = 'メンテナンス中です';
 
-/** この端末のデータを、消したあと（DK-0061）。読み込み直すまで、このタブでは、何も保存できない。 */
+/** この端末のデータを、消したあと（DK-0061）。読み込み直すまで、このタブでは、何も保存できない。このタブが消したなら、開き直すのを待つ（app/erase.ts）。 */
 export function Erased() {
-  return (
+  return useSyncExternalStore(erasing.subscribe, erasing.shown) ? (
+    <Waiting />
+  ) : (
     <Says title={ERASED} acts={<Button onClick={() => location.reload()}>読み込み直す</Button>}>
       <p>続けて使うには、読み込み直してください。</p>
     </Says>
   );
 }
-export const ERASED = 'この端末のデータを消しました';
-
 /** 枠ごと描けなかったとき。ほかの部品を使わない（それが壊れているのかもしれない）。 */
 export class LastResort extends Component<{ children: ReactNode }, { fell: boolean }> {
   override state = { fell: false };

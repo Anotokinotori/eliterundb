@@ -13,14 +13,14 @@
 //   回し始めない。つなぎ直すのは、本人が、もう一度 `connect` を選んだときだけ（勝手には、つなぐ道を呼ばない）。
 // - 通されなくなって止まったあと（ログインが切れた・入室の欄が無い・利用を止められている・退会の予約がある・同期を止められている）の、始め直し：
 //   画面を開いたとき（`open`）。開いたままのタブでは、画面に戻った・つながったとき（`wake`）に、止まってから `HALT_RETRY_MS` が
-//   過ぎていれば。本人が「もう一度試す」を選んだとき（`retry`）と、退会の予約を取り消したとき（`cancelWithdrawal`）は、待たない。
+//   過ぎていれば。本人が「もう一度試す」を選んだとき（`retry`）と、退会の予約を取り消したとき（`cancelWithdrawal`）、また通ると画面が知ったとき（`cleared`）は、待たない。
 //   時計では、始め直さない。
 // - 退会（`withdraw`。DK-0082）は、サーバーに、予約を置く道を呼ぶだけ。端末の覚えも、中身も、変えない（取り消せば、続きから）。
 // - 端末の中身を消す（`erase`）のは、本人が、そう選んだときだけ。外す・外された・ログアウトした、では、消さない。
 //   サーバーの写しを消す（`eraseCopy`。DK-0079）ときも、消さない（消すのは、サーバーの側だけ。予約を置く道を呼ぶ）。
-// - つなぐ・外す・一覧・取り消しの答えを待つのは、`REPLY_WAIT` まで（過ぎたら `offline`）。どれも、もう一度送っても、同じ結果になる。
-//   届いていて、答えだけが無かったとき：つなぐは、押し直せば `linked`。外すは、仕掛けを回し直すので、次の要求が断られて `cut` になる。
-//   写しを消す予約と退会には、付けていない（退会は、届いていれば、ログインが切れていて、2度めの答えが違う）。
+// - 答えを待つのは、どれも、`REPLY_WAIT` まで（過ぎたら `offline`）。どれも、もう一度送っても、同じ結果になる。
+//   届いていて、答えだけが無かったとき：つなぐは、押し直せば `linked`。外す・写しを消す予約は、仕掛けが回るので、次の要求が断られて `cut` になる。
+//   退会だけは、届いていれば、ログインが切れていて、2度めは `signed-out` で断られる。答えの無かったあとなら、`unsure` と言う。
 // - ほかのタブとは、知らせ合う（`LinkBell`）。つないだ・外した・外された：覚えを読み直して、回す仕掛けを、合わせる。
 //   消す：保存を閉じて、開き直さない（DK-0061）。
 import { ACCOUNT_HEADER, type ApiReply, type DeviceTraits, deviceTraitsOf, type RefusedCode } from '@eliterundb/api-contract';
@@ -106,11 +106,17 @@ interface Listing<Device> {
 /** つないだ端末の一覧。 */
 export type Listed = ({ readonly type: 'listed' } & Listing<ListedDevice>) | Trouble;
 
-/** さいごに分かった、サーバーの一覧のこと。まだ分からない分は、null。`devices`：つないだ端末の名前。`erasing`：写しを消す予約があるか。 */
+/**
+ * さいごに分かった、サーバーの一覧のこと。読んだときと、ここから替えたときに、新しくなる（開いているあいだだけ、覚える）。
+ * - `devices`：つないだ端末。まだ読んでいなければ、null。`full`：もう、つなげる数が、いっぱい。
+ * - `erasing`：写しを消す予約。無ければ、false。まだ分からなければ、null。`dueAt` は、消す時刻（あることだけが分かっていれば、null）。
+ */
 export interface Seen {
-  readonly devices: ReadonlySet<string> | null;
-  readonly erasing: boolean | null;
+  readonly devices: readonly ListedDevice[] | null;
+  readonly full: boolean;
+  readonly erasing: { readonly dueAt: number | null } | false | null;
 }
+const UNSEEN: Seen = { devices: null, full: false, erasing: null };
 
 /** サーバーの写しを消す、と選んだ結果。`erasing`：予約が、置いてある（もう、置いてあったときも。そのときは、前の時刻のまま）。 */
 export type CopyErased = ({ readonly type: 'erasing' } & CopyErasing) | Trouble;
@@ -118,8 +124,11 @@ export type CopyErased = ({ readonly type: 'erasing' } & CopyErasing) | Trouble;
 /** 写しを消す予約を、取り消した結果。`kept`：取り消す道が、答えた。`was` は、予約があって、取り消したか（無ければ・もう消えていれば、偽）。 */
 export type CopyKept = { readonly type: 'kept'; readonly was: boolean } | Trouble;
 
-/** 退会を選んだ結果（DK-0082）。`withdrawing`：予約が、置いてある（もう、置いてあったときも。そのときは、前の時刻のまま）。`dueAt` は、サーバーが消す時刻。 */
-export type Withdrawn = { readonly type: 'withdrawing'; readonly requestedAt: number; readonly dueAt: number } | Trouble;
+/**
+ * 退会を選んだ結果（DK-0082）。`withdrawing`：予約が、置いてある（もう、置いてあったときも。そのときは、前の時刻のまま）。`dueAt` は、サーバーが消す時刻。
+ * `unsure`：前に送った答えが来ないまま、もう一度送ったら、ログインが切れていた。予約は、置かれているかもしれない（入り直すと、分かる）。
+ */
+export type Withdrawn = { readonly type: 'withdrawing'; readonly requestedAt: number; readonly dueAt: number } | { readonly type: 'unsure' } | Trouble;
 
 /** 退会の予約を、取り消した結果。`cancelled`：取り消す道が、答えた。`was` は、予約があって、取り消したか（無ければ・もう消し始めていれば、偽）。 */
 export type WithdrawalCancelled = { readonly type: 'cancelled'; readonly was: boolean } | Trouble;
@@ -260,7 +269,13 @@ export class DeviceSync {
   #lateRefusal = false;
   #hearing = false;
   #closed = false;
-  #seen: Seen & { readonly account: string } = { account: '', devices: null, erasing: null };
+  #seen: { readonly account: string; readonly seen: Seen } = { account: '', seen: UNSEEN };
+  /** `#seen` が、替わった回数。 */
+  #turn = 0;
+  /** `#seen` が替わったことを、まだ伝えていない。 */
+  #news = false;
+  /** 退会を送って、答えが来なかった人。 */
+  #unanswered: string | null = null;
   /** 覚えを読み書きする仕事を、1つずつ、順に行う。 */
   #queue: Promise<unknown> = Promise.resolve();
   #status: DeviceSyncStatus;
@@ -285,9 +300,9 @@ export class DeviceSync {
     return this.#status;
   }
 
-  /** さいごに分かった、`shown` の人の一覧のこと（読みには行かない）。画面が、「できませんでした」が、まだ当たるかを見る。 */
+  /** さいごに分かった、`shown` の人の一覧のこと（読みには行かない）。替わるまでは、同じ物を返す。 */
   seen(shown: string): Seen {
-    return this.#seen.account === shown ? this.#seen : { devices: null, erasing: null };
+    return this.#seen.account === shown ? this.#seen.seen : UNSEEN;
   }
 
   /** 様子が変わるたびに、呼ぶ（一覧のことが分かったときも）。返す関数で、やめる。 */
@@ -335,9 +350,9 @@ export class DeviceSync {
         if (linked === null) return FAILED;
         // 足されなかった：写しを消す予約があるか（DK-0079）、一覧が、いっぱい。
         if (!linked) {
-          if (flagOf(reply.body, 'erasing') !== true) return { type: 'full' };
-          this.#see(shown, { erasing: true });
-          return { type: 'erasing' };
+          const erasing = flagOf(reply.body, 'erasing') === true;
+          this.#see(shown, erasing ? { erasing: this.seen(shown).erasing || { dueAt: null } } : { full: true, erasing: false });
+          return { type: erasing ? 'erasing' : 'full' };
         }
         // つなぐ道を待っているあいだに、このタブが閉じた・保存が、使えなくなった。覚えず、回し始めない。
         // 一覧に足した行は、残る。読み込み直して、選び直すと、保存の名前が、同じなら、その行に、つながる
@@ -352,6 +367,8 @@ export class DeviceSync {
         // 覚えを書いているあいだに、このタブが閉じた・保存が、使えなくなった。回す仕掛けは、もう止めてある。回し始めない
         // （覚えは、書いてある。読み込み直すと、つないである端末として、回し始める）。
         if (this.#unusable()) return FAILED;
+        const { devices } = this.seen(shown);
+        this.#note(shown, { full: false, erasing: false, devices: devices && [...devices.filter((row) => row.device !== device), { device, linkedAt: this.#clock.now(), traits, here: true }] });
         this.#link = { account: shown, phase: 'on' };
         this.#runner.start();
         this.#publish();
@@ -378,16 +395,20 @@ export class DeviceSync {
    * つないだ端末の一覧（DK-0077）。この端末の行には、`here` が付く。投げない。
    * 入れ物を、まだ持たない人が呼ぶと、サーバーに、中身の無い入れ物が出来る（DK-0077 の副作用）。いつ呼ぶかは、画面が決める。
    */
-  async devices(shown: string): Promise<Listed> {
+  async devices(shown: string, again = false): Promise<Listed> {
     if (this.#unusable()) return FAILED;
+    const turn = this.#turn;
     try {
       const reply = await ask((init) => this.#client.api.sync.devices.$get(undefined, { init, ...meantFor(shown) }), REPLY_WAIT);
       if (reply.type !== 'ok') return troubleOf(reply);
       const listing = listingOf(reply.body);
       if (listing === null) return FAILED;
       const here = await this.#here(shown);
-      this.#see(shown, { devices: new Set(listing.devices.map(({ device }) => device)), erasing: listing.erasing !== null });
-      return { type: 'listed', devices: listing.devices.map((row) => ({ ...row, here: row.device === here })), limit: listing.limit, erasing: listing.erasing, heldSince: listing.heldSince };
+      // 読んでいるあいだに、替わった（ここから外した・つないだなど）。答えは、替える前の一覧かもしれないので、1度だけ、読み直す。
+      if (turn !== this.#turn && !again) return await this.devices(shown, true);
+      const devices = listing.devices.map((row) => ({ ...row, here: row.device === here }));
+      this.#see(shown, { devices, full: devices.length >= listing.limit, erasing: listing.erasing === null ? false : { dueAt: listing.erasing.dueAt } });
+      return { type: 'listed', ...listing, devices };
     } catch (error) {
       console.error(error);
       return FAILED;
@@ -411,7 +432,9 @@ export class DeviceSync {
         const reply = await this.#unlink(device, shown);
         if (reply.type !== 'ok') return troubleOf(reply);
         const was = flagOf(reply.body, 'unlinked');
-        return was === null ? FAILED : { type: 'removed', was };
+        if (was === null) return FAILED;
+        this.#see(shown, this.#without(shown, device));
+        return { type: 'removed', was };
       } catch (error) {
         console.error(error);
         return FAILED;
@@ -431,7 +454,7 @@ export class DeviceSync {
     return this.#serial(async (): Promise<CopyErased> => {
       if (this.#unusable()) return FAILED;
       this.#listen();
-      const reply = await ask(() => this.#client.api.sync.copy.erase.$post(undefined, meantFor(shown)));
+      const reply = await ask((init) => this.#client.api.sync.copy.erase.$post(undefined, { init, ...meantFor(shown) }), REPLY_WAIT);
       if (reply.type !== 'ok') return troubleOf(reply);
       const erasing = erasingOf(fieldOf(reply.body, 'erasing'));
       if (erasing === null || erasing === undefined) return FAILED;
@@ -445,6 +468,7 @@ export class DeviceSync {
       } catch (error) {
         console.error(error);
       }
+      this.#see(shown, { erasing: { dueAt: erasing.dueAt } });
       return { type: 'erasing', ...erasing };
     });
   }
@@ -459,7 +483,9 @@ export class DeviceSync {
       const reply = await ask((init) => this.#client.api.sync.copy.keep.$post(undefined, { init, ...meantFor(shown) }), REPLY_WAIT);
       if (reply.type !== 'ok') return troubleOf(reply);
       const kept = flagOf(reply.body, 'kept');
-      return kept === null ? FAILED : { type: 'kept', was: kept };
+      if (kept === null) return FAILED;
+      this.#see(shown, { erasing: false });
+      return { type: 'kept', was: kept };
     });
   }
 
@@ -474,8 +500,14 @@ export class DeviceSync {
   async withdraw(shown: string): Promise<Withdrawn> {
     return this.#serial(async (): Promise<Withdrawn> => {
       if (this.#unusable()) return FAILED;
-      const reply = await ask(() => this.#client.api.withdrawal.request.$post(undefined, meantFor(shown)));
-      if (reply.type !== 'ok') return troubleOf(reply);
+      const reply = await ask((init) => this.#client.api.withdrawal.request.$post(undefined, { init, ...meantFor(shown) }), REPLY_WAIT);
+      if (reply.type !== 'ok') {
+        const trouble = troubleOf(reply);
+        if (trouble.type === 'signed-out' && this.#unanswered === shown) return { type: 'unsure' };
+        if (trouble.type === 'offline') this.#unanswered = shown;
+        return trouble;
+      }
+      this.#unanswered = null;
       const withdrawing = erasingOf(fieldOf(reply.body, 'withdrawing'));
       return withdrawing === null || withdrawing === undefined ? FAILED : { type: 'withdrawing', ...withdrawing };
     });
@@ -494,6 +526,7 @@ export class DeviceSync {
       if (reply.type !== 'ok') return troubleOf(reply);
       const was = flagOf(reply.body, 'cancelled');
       if (was === null) return FAILED;
+      this.#unanswered = null;
       if (this.#running()) {
         const sync = this.#runner.status();
         if (restartable(sync)) this.#runner.start();
@@ -525,6 +558,11 @@ export class DeviceSync {
     if (!this.#running()) return;
     if (restartable(this.#runner.status())) this.#runner.start();
     else this.#runner.retry();
+  }
+
+  /** `shown` の人が、また通ると分かった（ほかのタブで、入り直した・退会の予約を取り消した、など）。通されなくなって止まっていれば、待たずに、始め直す。 */
+  cleared(shown: string): void {
+    if (this.#running() && this.#link?.account === shown && restartable(this.#runner.status())) this.#runner.start();
   }
 
   /** 計測を始めるとき（MEAS-DEC-0015）。回す仕掛けを止める。同期を選んでいなくても、効く。 */
@@ -636,6 +674,8 @@ export class DeviceSync {
     const link = await this.#store.link();
     // 読んでいるあいだに、このタブが閉じた・保存が、使えなくなった。回す仕掛けは、もう止めてある。始め直さない。
     if (this.#unusable()) return;
+    // ほかのタブが、つないだ・外した。前に読んだ「いっぱい」は、もう当たらない。つながったなら、写しを消す予約も、もう無い。
+    if (link !== null && link.phase !== this.#link?.phase) this.#note(link.account, { full: false, ...(link.phase === 'on' && { erasing: false }) });
     this.#link = link;
     // 止まっていたら、始め直す（ほかのタブが、つなぎ直した）。もう回っていれば、何も起きない。
     if (link?.phase === 'on') this.#runner.start();
@@ -672,6 +712,7 @@ export class DeviceSync {
       await this.#store.unlinkHere();
       stopped = null;
       this.#link = { account: before.account, phase: 'off' };
+      this.#note(before.account, this.#without(before.account, device));
       this.#publish();
       this.#bell.tell('changed');
       return { type: 'unlinked' };
@@ -742,13 +783,29 @@ export class DeviceSync {
       sync: this.#runner.status(),
       displaced: this.#displaced,
     };
-    if (JSON.stringify(next) === JSON.stringify(this.#status)) return;
-    this.#status = next;
+    const same = JSON.stringify(next) === JSON.stringify(this.#status);
+    if (same && !this.#news) return;
+    this.#news = false;
+    if (!same) this.#status = next;
     this.#tell();
   }
+  /** 一覧のことが、替わった。伝えるのは、次の `#publish`（つなぎの様子と、一緒に替わる所で、2度伝えない）。返すもの：替わったか。 */
+  #note(shown: string, part: Partial<Seen>): boolean {
+    const before = this.seen(shown);
+    const seen = { ...before, ...part };
+    if (JSON.stringify(seen) === JSON.stringify(before)) return false;
+    this.#seen = { account: shown, seen };
+    this.#turn += 1;
+    this.#news = true;
+    return true;
+  }
   #see(shown: string, part: Partial<Seen>): void {
-    this.#seen = { ...this.seen(shown), account: shown, ...part };
-    this.#tell();
+    if (this.#note(shown, part)) this.#publish();
+  }
+  /** 1台、一覧から外れた。 */
+  #without(shown: string, device: string): Partial<Seen> {
+    const { devices } = this.seen(shown);
+    return { full: false, devices: devices && devices.filter((row) => row.device !== device) };
   }
   #tell(): void {
     const next = this.#status;

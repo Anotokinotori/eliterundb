@@ -1,29 +1,5 @@
-// 書きかけを消す前の問い（DK-0151）と、閉じたあとの焦点の置き場所。問いを出すのは site.tsx、窓は unsaved.tsx。
-
-/** 焦点が、どこにも無いか。 */
-export function nowhere(): boolean {
-  const at = document.activeElement;
-  return at === null || at === document.body;
-}
-const OPEN = '[role="dialog"]:not([data-closed])';
-const last = (boxes: string) => [...document.querySelectorAll<HTMLElement>(boxes)].at(-1);
-/** 画面の全部を覆う1枚を除いて、いちばん上の、開いている入れ物。 */
-export const topBox = () => last(`${OPEN}:not([data-cover])`);
-/** 焦点を、いちばん上の開いている入れ物か、無ければ、中身の面に置く。 */
-export function rest() {
-  (last(OPEN) ?? document.querySelector('main'))?.focus({ preventScroll: true });
-}
-
-/** 閉じていく入れ物が消え終わってから、焦点がどこにも無ければ、at（無ければ、rest と同じ所）に置く。消えるまでは、後ろの物が、焦点を受けないことがある。 */
-export function restSoon(at: () => HTMLElement | null = () => null, tries = 120) {
-  requestAnimationFrame(() => {
-    if (tries > 0 && document.querySelector('[role="dialog"][data-closed]')) restSoon(at, tries - 1);
-    else if (nowhere()) {
-      at()?.focus({ preventScroll: true });
-      if (nowhere()) rest();
-    }
-  });
-}
+// 書きかけを消す前の問い（DK-0151）と、答えたあとの焦点。問いを出すのは site.tsx、窓は unsaved.tsx。
+import { nowhere, rest } from '../ui/hand-off.ts';
 
 type Question = {
   /** 下から何枚目から上の中身が、消えるか（0 は、画面から）。 */

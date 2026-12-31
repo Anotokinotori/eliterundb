@@ -1,0 +1,38 @@
+/* アカウントの画面の、終わりの節と、確かめる窓（DK-0195〜DK-0197）。 */
+@layer components {
+  .lines {
+    display: grid;
+    gap: 14px;
+  }
+  .lines dt {
+    color: var(--color-mute);
+    font-size: var(--text-note);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-ui);
+  }
+  .lines dd {
+    line-height: var(--leading-ui);
+    word-break: auto-phrase;
+  }
+  .blocked:not(:empty) {
+    margin-top: 16px;
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-ui);
+  }
+
+  /* 退会の手続き中（関所の無い形）：画面の頭に、先に言う。 */
+  .due {
+    display: grid;
+    justify-items: start;
+    gap: 12px;
+    margin-bottom: 32px;
+    padding: 18px 20px 20px;
+    border: 1px solid var(--color-rule);
+    border-radius: var(--radius-plate);
+    background-color: var(--color-sheet);
+  }
+  .due > h2 {
+    font-size: var(--text-lead);
+    font-weight: var(--font-weight-black);
+  }
+}

@@ -4,6 +4,7 @@ import { memo, type ReactNode, type RefObject, type SyntheticEvent, useContext, 
 import { Button } from './button.tsx';
 import { cx } from './cx.ts';
 import { falsePress } from './false-press.ts';
+import { useRest } from './hand-off.ts';
 import { IconButton } from './icon-button.tsx';
 import { CloseIcon } from './icons.tsx';
 import { isPress } from './keys.ts';
@@ -55,6 +56,7 @@ export function OverlayPopup({ className, focusAfter, pane, ...props }: PopupPro
   const leaving = useContext(InClosing) || !open;
   const popup = useRef<HTMLDivElement>(null);
   const inside = useRef(false);
+  useRest(open);
   /** 消えていく途中に、続けて押されても、中の物に渡さない（2度押しで、することが2回走ったり、履歴を戻しすぎたりしないように）。 */
   const gone = (event: SyntheticEvent) => {
     if (open) return;

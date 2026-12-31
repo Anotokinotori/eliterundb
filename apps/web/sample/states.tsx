@@ -151,6 +151,9 @@ export function PendingSamples() {
         <Button tone="ghost" pending={wait} onClick={() => count('pressed')}>
           控えめ
         </Button>
+        <Button tone="text" pending={wait} onClick={() => count('pressed')}>
+          字だけ
+        </Button>
         <span className="rounded-part on-ink p-2">
           <Button tone="quiet" pending={wait} onClick={() => count('pressed')}>
             黒い面で待つ

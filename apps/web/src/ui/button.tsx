@@ -5,15 +5,15 @@ import { announce } from './notice-list.ts';
 import { WORDS } from './words.ts';
 
 /**
- * main：主の操作（1つの画面に1つ）・line：ふつうの操作・quiet：控えめな操作・ghost：枠の無い、脇の操作。
+ * main：主の操作（1つの画面に1つ）・line：ふつうの操作・quiet：控えめな操作・ghost：枠の無い、脇の操作・text：文の下に並べる、字だけの操作。
  * 強い強調を増やさない（UI-DEC-0112）ため、迷ったら quiet から選ぶ。
  */
-export type ButtonTone = 'main' | 'line' | 'quiet' | 'ghost';
+export type ButtonTone = 'main' | 'line' | 'quiet' | 'ghost' | 'text';
 type ButtonLook = { tone?: ButtonTone; size?: 'm' | 's'; className?: string };
 
 /** ボタンの見た目のクラス。画面を移るリンク（a）を、ボタンの形で出すときに使う。 */
 export function buttonClass({ tone = 'line', size = 'm', className }: ButtonLook = {}) {
-  return cx(styles.button, styles[tone], size === 's' && styles.small, className);
+  return cx(tone !== 'text' && styles.button, styles[tone], size === 's' && styles.small, className);
 }
 
 export type ButtonProps = ButtonLook &
@@ -25,7 +25,7 @@ export type ButtonProps = ButtonLook &
 /** その場で何かをするボタン。画面を移るときは、リンクに buttonClass を付ける。 */
 export function Button({ tone, size, className, type = 'button', pending = false, onClick, ...rest }: ButtonProps) {
   useEffect(() => {
-    if (pending) announce(WORDS.sending);
+    if (pending) announce(WORDS.waiting);
   }, [pending]);
   return (
     <button

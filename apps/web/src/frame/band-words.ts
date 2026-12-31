@@ -26,6 +26,12 @@ export function backWord({ back }: Pick<Busy, 'back'>, now: number): string {
   return `${today ? '' : 'あすの'}${hour >= 4 && hour < 12 ? '朝' : ''}${hour}時ごろ`;
 }
 
+/** 消える日：「1月3日（日）」。後ろへずれることがあるので、文では「予定」と言う（DK-0079・DK-0082）。 */
+export function dueWord(at: number): string {
+  const day = new Date(at);
+  return `${day.getMonth() + 1}月${day.getDate()}日（${'日月火水木金土'[day.getDay()]}）`;
+}
+
 /** いつの知らせか：「12月25日 14:05」。 */
 export function whenWord(at: number): string {
   const time = new Date(at);

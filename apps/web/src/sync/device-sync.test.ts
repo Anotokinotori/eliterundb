@@ -942,7 +942,7 @@ describe('通されなくなって、止まったあとの、始め直し', () =
       expect(await last.store.unsent()).toBe(0);
     }));
 
-  it('画面が古い（reload）で止まったら、画面に戻っても・試し直しても、始め直さない（読み込み直す）', () =>
+  it('画面が古い（reload）で止まったら、画面に戻っても・試し直しても・ログインが通ると分かっても、始め直さない（読み込み直す）', () =>
     scene(async (rig) => {
       const tab = await linked(rig);
       rig.cloud.answer(SYNC, () => Response.json({ status: 'reload' }));
@@ -953,6 +953,7 @@ describe('通されなくなって、止まったあとの、始め直し', () =
           await rig.advance(HALT_RETRY_MS);
           tab.sync.wake();
           tab.sync.retry();
+          tab.sync.cleared(ONE.id);
           await rig.advance(DAY);
         }),
       ).toEqual([]);
@@ -1002,6 +1003,21 @@ describe('通されなくなって、止まったあとの、始め直し', () =
       tab.sync.resume();
       await rig.advance(T.pokeDelayMs);
       expect(rig.cloud.stored('account-1')).toEqual({ 'note/a': N('a') });
+    }));
+
+  it('また通ると分かったら（cleared）、間を待たずに、始め直す。ほかの人のこと・止まっていないときは、何もしない', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      const cleared = (shown: string) => during(rig, async () => (tab.sync.cleared(shown), rig.advance()));
+      expect(await cleared(ONE.id), '止まっていない').toEqual([]);
+      const { who } = rig.cloud;
+      rig.cloud.who = null;
+      await writeAndWait(rig, tab, 'a');
+      expect(tab.status().sync).toEqual({ state: 'blocked', why: 'signed-out' });
+      rig.cloud.who = who;
+      expect(await cleared(TWO.id), 'ほかの人').toEqual([]);
+      expect((await cleared(ONE.id)).length).toBeGreaterThan(0);
+      expect(tab.status().sync.state).toBe('ready');
     }));
 
   it('止まったあとで、計測で止めて、戻しても（pause・resume）、始め直しの間は、止まったときから数える。止めているあいだに、始め直したら、要求は、戻してから出て、そこから数え直す', () =>
@@ -1629,34 +1645,76 @@ describe('サーバーの写しを消す（eraseCopy・keepCopy）', () => {
       });
     }));
 
-  it('さいごに分かった一覧（seen）：読むまでは、分からない。読んだ・予約があると断られたときに替わり、聞き手に伝える。ほかの人のことは、答えない', () =>
+  it('さいごに分かった一覧（seen）：読むまでは、分からない。読んだ・ここから替えたときに替わり、聞き手に伝える。ほかの人のことは、答えない', () =>
     scene(async (rig) => {
       const tab = await linked(rig, rig.storage('phone'));
       const tablet = await linked(rig, rig.storage('tablet'));
-      const seen = () => {
-        const { devices, erasing } = tab.sync.seen(ONE.id);
-        return [devices && sorted([...devices]), erasing];
-      };
+      const names = () => tab.sync.seen(ONE.id).devices?.map(({ device, here }) => `${device}${here ? '（ここ）' : ''}`) ?? null;
       let told = 0;
       tab.sync.subscribe(() => (told += 1));
-      expect(seen()).toEqual([null, null]);
+      expect(tab.sync.seen(ONE.id), 'つなげたので、写しを消す予約は無い').toEqual({ devices: null, full: false, erasing: false });
       expect([(await tab.sync.devices(ONE.id)).type, told]).toEqual(['listed', 1]);
-      const both = sorted(rig.cloud.linked('account-1'));
-      expect(seen()).toEqual([both, false]);
-      expect(tab.sync.seen('account-2')).toEqual({ devices: null, erasing: null });
-      await tablet.sync.disconnect();
-      expect(seen(), 'ほかの端末のことは、読むまで、分からない').toEqual([both, false]);
+      expect([names(), tab.sync.seen(ONE.id).full]).toEqual([['phone-0（ここ）', 'tablet-0'], false]);
+      const same = tab.sync.seen(ONE.id);
       await tab.sync.devices(ONE.id);
-      expect(seen()).toEqual([['phone-0'], false]);
-      await tablet.sync.eraseCopy(ONE.id);
-      expect(await tab.sync.connect(ONE.id)).toEqual({ type: 'erasing' });
-      expect(seen()).toEqual([['phone-0'], true]);
-      expect(await tab.sync.keepCopy(ONE.id)).toEqual({ type: 'kept', was: true });
+      expect([tab.sync.seen(ONE.id) === same, told], '同じなら、伝えない').toEqual([true, 1]);
+      expect(tab.sync.seen('account-2')).toEqual({ devices: null, full: false, erasing: null });
+      await tablet.sync.disconnect();
+      expect(names(), 'ほかの端末のことは、読むまで、分からない').toEqual(['phone-0（ここ）', 'tablet-0']);
+      await tab.sync.devices(ONE.id);
+      expect(names()).toEqual(['phone-0（ここ）']);
+      await tab.sync.disconnect();
+      expect(names()).toEqual([]);
+      await tab.sync.connect(ONE.id);
+      expect(names()).toEqual(['phone-0（ここ）']);
       rig.cloud.next[LIST] = [() => refusedWith('busy')];
       expect((await tab.sync.devices(ONE.id)).type).toBe('busy');
-      expect(seen(), '読めなければ、前のまま').toEqual([['phone-0'], true]);
+      expect(names(), '読めなければ、前のまま').toEqual(['phone-0（ここ）']);
+    }));
+
+  it('一覧を読んでいるあいだに、ここから外したら、替える前の答えを使わず、1度だけ読み直す', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig, rig.storage('phone'));
+      await linked(rig, rig.storage('tablet'));
+      const old = { devices: ['phone-0', 'tablet-0'].map((device) => ({ device, linkedAt: START })), limit: 3, erasing: null, heldSince: null };
+      const late = async () => (expect((await tab.sync.remove(ONE.id, 'tablet-0')).type).toBe('removed'), Response.json(old));
       await tab.sync.devices(ONE.id);
-      expect(seen()).toEqual([['phone-0'], false]);
+      const before = rig.cloud.count(LIST);
+      rig.cloud.answer(LIST, late);
+      const got = await tab.sync.devices(ONE.id);
+      expect([got.type === 'listed' && got.devices.map(({ device }) => device), tab.sync.seen(ONE.id).devices?.length, rig.cloud.count(LIST) - before]).toEqual([['phone-0'], 1, 2]);
+    }));
+
+  it('写しを消す予約と、いっぱいも、seen で分かる：断られた・置いた・取り消した・外して空いた・ほかのタブでつながった', () =>
+    scene(async (rig) => {
+      const storage = rig.storage('phone');
+      const tab = await linked(rig, storage);
+      const beside = rig.tab(storage);
+      await beside.sync.open();
+      const tablet = await linked(rig, rig.storage('tablet'));
+      const seen = (of = tab) => { const { full, erasing } = of.sync.seen(ONE.id); return [full, erasing]; };
+      const { dueAt } = (await tablet.sync.eraseCopy(ONE.id)) as { dueAt: number };
+      expect(seen(tablet)).toEqual([false, { dueAt }]);
+      for (const one of [tab, beside]) expect(await one.sync.connect(ONE.id)).toEqual({ type: 'erasing' });
+      expect(seen(), '断られただけでは、いつかは、分からない').toEqual([false, { dueAt: null }]);
+      await tab.sync.devices(ONE.id);
+      await tab.sync.connect(ONE.id);
+      expect(seen(), '分かっている時刻を、消さない').toEqual([false, { dueAt }]);
+      expect(await tab.sync.keepCopy(ONE.id)).toEqual({ type: 'kept', was: true });
+      expect([seen(), seen(beside)]).toEqual([[false, false], [false, { dueAt: null }]]);
+      await tab.sync.disconnect();
+      rig.cloud.limit = 1;
+      expect(await tab.sync.connect(ONE.id)).toEqual({ type: 'full' });
+      expect(seen()).toEqual([true, false]);
+      expect(await tab.sync.remove(ONE.id, 'tablet-0')).toEqual({ type: 'removed', was: true });
+      expect(seen()).toEqual([false, false]);
+      expect(await tab.sync.connect(ONE.id)).toEqual({ type: 'linked' });
+      await rig.settle();
+      expect([beside.status().link, seen(beside)], 'ほかのタブでつながった').toEqual(['on', [false, false]]);
+      await tab.sync.devices(ONE.id);
+      expect(seen(), '一覧の数で、いっぱいと分かる').toEqual([true, false]);
+      await tab.sync.disconnect();
+      expect(seen()).toEqual([false, false]);
     }));
 
   it('予約があるあいだに、選び直しても（connect）、つながらない（erasing）。覚えず、回し始めない。まだ、同期を選んでいない端末も、同じ', () =>
@@ -2021,7 +2079,9 @@ describe('答えが来ないとき（待つのは、REPLY_WAIT まで）', () =>
   it.each<[string, Route, (tab: Tab) => Promise<unknown>]>([
     ['一覧', LIST, (tab) => tab.sync.devices(ONE.id)],
     ['ほかの端末を外す', UNLINK, (tab) => tab.sync.remove(ONE.id, 'tablet-9')],
+    ['写しを消す予約を置く', ERASE, (tab) => tab.sync.eraseCopy(ONE.id)],
     ['写しを消す予約を取り消す', KEEP, (tab) => tab.sync.keepCopy(ONE.id)],
+    ['退会の予約を置く', WITHDRAW, (tab) => tab.sync.withdraw(ONE.id)],
     ['退会の予約を取り消す', CANCEL, (tab) => tab.sync.cancelWithdrawal(ONE.id)],
   ])('%s：届かなかったとして、終わる。つないだままで、次の操作は通る', (_what, route, act) =>
     scene(async (rig) => {
@@ -2051,6 +2111,28 @@ describe('答えが来ないとき（待つのは、REPLY_WAIT まで）', () =>
       await givesUp(rig, tab.sync.disconnect());
       await rig.advance();
       expect(tab.status()).toMatchObject({ link: 'cut', sync: STOPPED });
+    }));
+
+  it('退会：届いていて、答えだけが無ければ、2度めは、ログインが切れている。何も起きていない、とは言わない（unsure）', () =>
+    scene(async (rig) => {
+      const tab = await linked(rig);
+      const withdraw = () => tab.sync.withdraw(ONE.id);
+      rig.cloud.who = null;
+      expect(await withdraw(), 'はじめから切れていたなら、何も起きていない').toEqual({ type: 'signed-out' });
+      rig.cloud.who = ONE;
+      rig.cloud.next[WITHDRAW] = [() => refusedWith('busy')];
+      expect((await withdraw()).type).toBe('busy');
+      rig.cloud.who = null;
+      expect(await withdraw(), '断られただけなら、届いていない').toEqual({ type: 'signed-out' });
+      rig.cloud.who = ONE;
+      silent(rig, WITHDRAW, () => (rig.cloud.who = null));
+      await givesUp(rig, withdraw());
+      expect([await withdraw(), await withdraw()]).toEqual([{ type: 'unsure' }, { type: 'unsure' }]);
+      expect(await tab.sync.withdraw('account-2'), 'ほかの人の分は、別').toEqual({ type: 'signed-out' });
+      rig.cloud.who = ONE; // 入り直した
+      expect(await withdraw()).toMatchObject({ type: 'withdrawing' });
+      rig.cloud.who = null;
+      expect(await withdraw(), '答えが来たら、忘れる').toEqual({ type: 'signed-out' });
     }));
 });
 

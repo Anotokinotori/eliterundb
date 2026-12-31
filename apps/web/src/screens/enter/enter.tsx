@@ -2,26 +2,31 @@
 // 枠が、入室していない人に、どの住所でも、これを出す（frame/entry.tsx）。段は、サーバーの答えだけで決まる（app/entrance.ts）。
 import { ACCOUNT_HEADER } from '@eliterundb/api-contract';
 import { addressOf, type PageKey } from '@eliterundb/domain';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ComponentType, type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
 import { ask, REPLY_WAIT } from '../../api/ask.ts';
 import { useClient, useEntrance, useMade, useSession, useSignIn, useStatus } from '../../app/context.tsx';
-import { LOGIN_TROUBLE, lostLogin } from '../../app/login.ts';
+import { useOpening } from '../../app/device.tsx';
+import { isHeld } from '../../app/erase.ts';
+import { LOGIN_TROUBLE } from '../../app/login.ts';
+import { type Gone, isClosing } from '../../app/status.ts';
 import type { EntryProps } from '../../frame/entry.tsx';
 import { type Rest, Resting, restOf } from '../../frame/resting.tsx';
 import { Waiting } from '../../frame/says.tsx';
 import { useSignOut } from '../../frame/sign-out.ts';
 import { useSite } from '../../navigation/here.ts';
-import { nowhere } from '../../navigation/leaving.ts';
 import { Link } from '../../navigation/link.tsx';
 import { Button, buttonClass } from '../../ui/button.tsx';
 import { cx } from '../../ui/cx.ts';
 import { TextField } from '../../ui/field.tsx';
-import { useHandOff } from '../../ui/hand-off.ts';
+import { nowhere, useHandOff } from '../../ui/hand-off.ts';
 import { announce, clearFail, notify } from '../../ui/notice-list.ts';
 import { Steps } from '../../ui/steps.tsx';
+import type { Device } from '../../sync/assemble.ts';
+import type { EraseWindowProps } from '../account/erase-window.tsx';
 import { NameFields, NamePreview } from '../name/name-fields.tsx';
 import { nameIn } from '../name/name-trouble.ts';
 import styles from './enter.module.css';
+import { CANCEL, dueWords, goneWords, useCancelWithdrawal, WITHDRAWING } from './withdrawing.ts';
 
 /** はじめて名前を決めたあとの、行き先（GTM-DEC-0009）。入る前に開いていた住所より、先。まだ作られていなければ、ホーム。 */
 const FIRST_STOP: PageKey = 'about';
@@ -37,7 +42,8 @@ const STEP_OF: Partial<Record<Stage, 0 | 1 | 2>> = { key: 0, apply: 1, waiting: 
 
 export function Enter({ over = false }: EntryProps) {
   const { door, key, known, keyNeeded, entrance } = useEntrance();
-  const { halted, features } = useStatus();
+  const status = useStatus();
+  const { halted, features, session } = status;
   const site = useSite();
   const made = useMade();
   /** 許可の知らせを読んで、進んだ。 */
@@ -45,6 +51,8 @@ export function Enter({ over = false }: EntryProps) {
   /** 前に入れた人の端末で、トークンの欄を出した。 */
   const [toKey, setToKey] = useState(false);
   const approval = entrance.mode === 'approval';
+  /** 退会を選んで、いま離れた人。 */
+  const gone = session.state === 'out' ? session.gone : undefined;
 
   const stage = ((): Stage => {
     if (door === 'inside' || door === 'soon' || door === 'asking') return 'wait';
@@ -69,8 +77,8 @@ export function Enter({ over = false }: EntryProps) {
 
   const closed = door === 'out' && (halted === 'all' || features.includes('login'));
   const cards: Record<Exclude<Stage, 'wait'>, () => ReactNode> = {
-    again: () => <Again over={over} toKey={() => setToKey(true)} />,
-    key: () => <KeyCard approval={approval} />,
+    again: () => <Again over={over} gone={gone} toKey={() => setToKey(true)} />,
+    key: () => <KeyCard approval={approval} over={over} />,
     apply: () => <Apply approval={approval} />,
     waiting: () => <InReview />,
     admitted: () => (
@@ -85,21 +93,21 @@ export function Enter({ over = false }: EntryProps) {
     suspended: () => (
       <>
         <p className={styles.text}>このアカウントでは、利用できません。</p>
-        <Out />
+        <Out more={over ? null : <Kept />} />
       </>
     ),
-    withdrawing: () => <Withdrawing />,
+    withdrawing: () => <Withdrawing over={over} />,
     unreached: () => <Unreached />,
   };
   const titles: Record<Exclude<Stage, 'wait'>, string> = {
-    again: over ? 'ログインが切れました' : 'ログイン',
+    again: over ? 'ログインが切れました' : gone === undefined ? 'ログイン' : '退会の手続きをしました',
     key: 'アクセストークン',
     apply: approval ? '入室を申請する' : 'ログイン',
     waiting: '確認中',
     admitted: '入れるようになりました',
     naming: '名前を決める',
     suspended: '利用できません',
-    withdrawing: '退会の手続き中です',
+    withdrawing: WITHDRAWING,
     unreached: 'つながりません',
   };
   const names = approval ? STEPS : TOKEN_STEPS;
@@ -116,6 +124,7 @@ export function Enter({ over = false }: EntryProps) {
               {titles[stage]}
             </h1>
             {closed ? <Resting what="ログイン" why="stopped" /> : cards[stage]()}
+            {isClosing(status) && !over && (closed || stage === 'unreached') ? <Kept gone={gone} alone /> : null}
           </section>
         </>
       )}
@@ -158,6 +167,9 @@ const DiscordButton = ({ pending, onClick, children }: { pending: boolean; onCli
   </Button>
 );
 
+/** 札の下に並べる、字だけの操作。pending：押したあと、終わるのを待っている。 */
+const Other = (props: { pending?: boolean; onClick: () => void; children: ReactNode }) => <Button tone="text" {...props} />;
+
 /** サイトを止めているあいだの、入口の住所。管理者は、止めたまま、ここから入る（DK-0093）。 */
 function HaltedNote() {
   return useStatus().halted === null ? null : <p className={styles.note}>いまはメンテナンス中です。はじめての方は、終わってから、もう一度、開いてください。</p>;
@@ -170,7 +182,7 @@ const KEY_TROUBLE = {
   stopped: 'いまはメンテナンス中です。時間をおいて、もう一度、押してください。',
 } as const;
 
-function KeyCard({ approval }: { approval: boolean }) {
+function KeyCard({ approval, over }: { approval: boolean; over: boolean }) {
   const { key, keyNeeded, entrance } = useEntrance();
   const { start, leaving } = useSignIn('key');
   const trouble = key.at === 'none' || key.at === 'asking' || key.at === 'open' ? null : KEY_TROUBLE[key.at];
@@ -183,14 +195,15 @@ function KeyCard({ approval }: { approval: boolean }) {
         次へ
       </Button>
       <div className={styles.other}>
-        <button type="button" className={styles.link} aria-disabled={leaving} onClick={() => leaving || void start()}>
+        <Other pending={leaving} onClick={() => void start()}>
           {approval ? '許可された' : '前に入った'}人は、Discordでログイン
-        </button>
+        </Other>
         {keyNeeded ? (
           <p role="status" className={styles.note}>
             {LOGIN_TROUBLE['key-needed']}
           </p>
         ) : null}
+        {over ? null : <Kept />}
       </div>
     </>
   );
@@ -212,12 +225,13 @@ function Apply({ approval }: { approval: boolean }) {
   );
 }
 
-/** 前に入れた人：ログインが切れたか、自分でログアウトした。over なら、使っていた画面が、下に残っている。 */
-function Again({ over, toKey }: { over: boolean; toKey: () => void }) {
+/** 前に入れた人：ログインが切れたか、自分でログアウトしたか、退会を選んだ（gone）。over なら、使っていた画面が、下に残っている。 */
+function Again({ over, gone, toKey }: { over: boolean; gone: Gone | undefined; toKey: () => void }) {
   const { start, leaving } = useSignIn('again');
   const writing = useSite().writing() && over;
   return (
     <>
+      {gone === undefined ? null : <p className={styles.text}>{goneWords(gone.dueAt)}</p>}
       {over ? <p className={styles.text}>{writing ? '入力の途中のものは、このタブに残っています。新しいタブでログインすると、続けられます。' : 'もう一度ログインすると、この画面に戻ります。'}</p> : null}
       {writing ? (
         // 規格外：このタブの書きかけを残すため、別のタブで開く
@@ -232,12 +246,78 @@ function Again({ over, toKey }: { over: boolean; toKey: () => void }) {
       )}
       {over ? null : (
         <div className={styles.other}>
-          <button type="button" className={styles.link} onClick={toKey}>
-            はじめての方は、トークンで申請
-          </button>
+          <Other onClick={toKey}>はじめての方は、トークンで申請</Other>
+          <Kept gone={gone} />
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * 中に入っていなくても、この端末のデータにできること：受け取る（サイトを終えるときだけ。DK-0199）・消す（人に貸す・手放す端末。DK-0195）。
+ * だれかが中に入ったことのある端末で、トークン・ログイン・止められた人・退会の手続き中の札に置く。ほかの札には置かない：
+ * - 申請・確認中・名前決め：戻るか、ログアウトすれば、トークンかログインの札にある。確認中は、待っている人と取り消された人で、中身が替わらないように。
+ * - つながらない・ログインを止めている：消すことが、直し方に見える。サイトを終えるあいだだけは置く（alone）：ほかに、受け取る所が無い。
+ * - 使っていた画面を覆っている札（over）：下に、その画面と、書きかけが残っている。
+ *
+ * gone：退会を選んだ人。alone：札の中の、ほかの操作に並べず、これだけを置く。
+ */
+function Kept({ gone, alone = false }: { gone?: Gone | undefined; alone?: boolean }) {
+  const status = useStatus();
+  const site = useSite();
+  const [open, setOpen] = useState(false);
+  const [Window, setWindow] = useState<ComponentType<EraseWindowProps> | null>(null);
+  const [held] = useState(isHeld);
+  if (!held) return null;
+  const all = (
+    <>
+      {isClosing(status) ? (
+        <Later
+          act={async (device) => {
+            const { saveFile, UNMADE } = await site.part('save', () => import('../account/save-file.ts'));
+            await saveFile(device.records).catch(() => notify(UNMADE));
+          }}
+        >
+          この端末のデータを受け取る
+        </Later>
+      ) : null}
+      <Later
+        act={async (device) => {
+          const { EraseWindow } = await site.part('erase', () => import('../account/erase-window.tsx'));
+          // 窓は、消す物の数が分かるまで出ない。それまで、待っていると見せる。
+          await device.records.holdings().catch(() => undefined);
+          setWindow(() => EraseWindow);
+          setOpen(true);
+        }}
+      >
+        この端末のデータを消す
+      </Later>
+      {Window === null ? null : (
+        <Suspense>
+          <Window open={open} onClose={() => setOpen(false)} account={null} gone={gone} />
+        </Suspense>
+      )}
+    </>
+  );
+  return alone ? <div className={styles.other}>{all}</div> : all;
+}
+/** 押してから、端末の側の束を読んで、する。 */
+function Later({ act, children }: { act: (device: Device) => Promise<void>; children: ReactNode }) {
+  const opening = useOpening();
+  const [doing, setDoing] = useState(false);
+  const press = async () => {
+    clearFail('later');
+    setDoing(true);
+    await opening()
+      .then(act)
+      .catch(() => notify({ tone: 'fail', key: 'later', text: '読み込めませんでした。電波の届く所で、もう一度、押してください。' }));
+    setDoing(false);
+  };
+  return (
+    <Other pending={doing} onClick={() => void press()}>
+      {children}
+    </Other>
   );
 }
 
@@ -257,45 +337,36 @@ function InReview() {
   );
 }
 
-/** ログアウトして、はじめの段へ戻る。 */
-function Out({ children }: { children?: ReactNode }) {
+/** ログアウトして、はじめの段へ戻る。more：その下に並べる操作。 */
+function Out({ children, more }: { children?: ReactNode; more?: ReactNode }) {
   const { leaving, out } = useSignOut();
   return (
     <div className={styles.other}>
       {children ? <p className={styles.note}>{children}</p> : null}
-      <button type="button" className={styles.link} aria-disabled={leaving} onClick={() => leaving || out()}>
+      <Other pending={leaving} onClick={out}>
         ログアウト
-      </button>
+      </Other>
+      {more}
     </div>
   );
 }
 
-const dayOf = (at: number) => `${new Date(at).getMonth() + 1}月${new Date(at).getDate()}日`;
-
-function Withdrawing() {
-  const { session, changed, stays } = useSession();
+function Withdrawing({ over }: { over: boolean }) {
+  const { session } = useSession();
   const client = useClient();
-  const [asking, setAsking] = useState(false);
   const dueAt = session.state === 'in' ? session.withdrawing?.dueAt : undefined;
-  const cancel = async () => {
-    if (session.state !== 'in') return;
-    clearFail('withdrawal', 'switched');
-    setAsking(true);
-    const still = stays(({ withdrawing }) => withdrawing !== null);
+  const { asking, press } = useCancelWithdrawal(async () => {
+    if (session.state !== 'in') return 'signed-out';
     const reply = await ask((init) => client.api.withdrawal.cancel.$post({}, { init, headers: { [ACCOUNT_HEADER]: session.id } }), REPLY_WAIT);
-    // もう無かった（ほかの端末で、先に取り消した）ときも、いまを聞き直せば、合う。
-    if (reply.type === 'ok') await changed();
-    else if (reply.type === 'refused' && lostLogin(reply.code) !== null) notify({ tone: 'fail', key: 'switched', text: `${lostLogin(reply.code)}取り消していません。` });
-    else notify({ tone: 'fail', key: 'withdrawal', still, text: '取り消せませんでした。もう一度、押してください。' });
-    setAsking(false);
-  };
+    return reply.type === 'ok' ? null : reply.type === 'refused' ? reply.code : reply.type;
+  });
   return (
     <>
-      <p className={styles.text}>{dueAt === undefined ? '' : `${dayOf(dueAt)}に、`}サーバーのデータを消します。それまでは、取り消せます。</p>
-      <Button tone="main" className={styles.go} pending={asking} onClick={() => void cancel()}>
-        退会を取り消す
+      <p className={styles.text}>{dueWords(dueAt)}</p>
+      <Button tone="main" className={styles.go} pending={asking} onClick={press}>
+        {CANCEL}
       </Button>
-      <Out />
+      <Out more={over || session.state !== 'in' || dueAt === undefined ? null : <Kept gone={{ id: session.id, dueAt }} />} />
     </>
   );
 }

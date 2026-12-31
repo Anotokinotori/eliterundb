@@ -6,9 +6,10 @@
 import { changeSheets, crumbsOf, cut, nameOf, PAGE_KEYS, type PageAddress, type PageKey, PAGES, readAddress, type Sheet, SHEETS } from '@eliterundb/domain';
 import { type AnyRoute, type BlockerFn, createBrowserHistory, createRootRoute, createRoute, createRouter, type HistoryLocation, Outlet, rootRouteId, type RouterHistory, RouterProvider, useLoaderData } from '@tanstack/react-router';
 import { createContext, type ReactNode, useMemo } from 'react';
+import { nowhere, rest } from '../ui/hand-off.ts';
 import { closeTop } from '../ui/layers.tsx';
 import { type Fresh, withoutHash } from './fresh.ts';
-import { leaving, nowhere, rest } from './leaving.ts';
+import { leaving } from './leaving.ts';
 import { SHEET_PANE, Spots } from './spots.ts';
 
 declare module '@tanstack/react-router' {

@@ -58,6 +58,14 @@ test('decisions are read only from the headings of topic documents, and an odd h
     ['decision-register.md',heading('REC-DEC-0008')],
     ['governance/decisions.md',heading('KM-DEC-0001')],
   ]),{headings:['REC-DEC-0001','REC-DEC-0002@r12','KM-DEC-0001'],odd:[]});
-  for (const line of ['**REC-DEC-0009 （決定・a）b**','- **REC-DEC-0009（決定・a）b**','**REC-DEC-0009(決定・a)b**','### REC-DEC-0009（決定・a）b','**REC-DEC-0009（決定（@r1）・a）b**','  **REC-DEC-0009（決定）b**'])
+  for (const line of ['**REC-DEC-0009 （決定・a）b**','- **REC-DEC-0009（決定・a）b**','**REC-DEC-0009(決定・a)b**','### REC-DEC-0009（決定・a）b','**REC-DEC-0009（決定（@r1）・a）b**','  **REC-DEC-0009（決定）b**','**REC-DEC-0009**（決定・a）b','1. **REC-DEC-0009（決定・a）b**','**REC-DEC-0009（決定、a）b**','+ __REC-DEC-0009__ (決定, a) b'])
     assert.deepEqual(headingsIn([['product/a.md',line]]),{headings:[],odd:['REC-DEC-0009']},line);
+  assert.deepEqual(headingsIn([['product/a.md','**REC-DEC-0009 @r2（決定・a）b**']]).odd,['REC-DEC-0009@r2']);
+  // A sentence about a decision that has its own heading is not a broken heading, whichever comes first.
+  const prose='- REC-DEC-0001（決定）b', old='- REC-DEC-0001@r2（決定）b';
+  for (const id of ['REC-DEC-0001','REC-DEC-0001@r3'])
+    assert.deepEqual(headingsIn([['a.md',prose],['b.md',heading(id)],['c.md',prose]]),{headings:[id],odd:[]},id);
+  // The heading of another version does not vouch for a version that has none.
+  assert.deepEqual(headingsIn([['a.md',old],['b.md',heading('REC-DEC-0001@r3')]]).odd,['REC-DEC-0001@r2']);
+  assert.deepEqual(headingsIn([['a.md',old],['b.md',heading('REC-DEC-0001@r2')]]).odd,[]);
 });

@@ -1,4 +1,30 @@
-import { type RefObject, useLayoutEffect } from 'react';
+// 物が消えたあとの、焦点の置き場所。
+import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
+
+/** 焦点が、どこにも無いか。 */
+export function nowhere(): boolean {
+  const at = document.activeElement;
+  return at === null || at === document.body;
+}
+const OPEN = '[role="dialog"]:not([data-closed])';
+const last = (boxes: string) => [...document.querySelectorAll<HTMLElement>(boxes)].at(-1);
+/** 画面の全部を覆う1枚を除いて、いちばん上の、開いている入れ物。 */
+export const topBox = () => last(`${OPEN}:not([data-cover])`);
+/** 焦点を、いちばん上の開いている入れ物か、無ければ、中身の面に置く。 */
+export function rest() {
+  (last(OPEN) ?? document.querySelector('main'))?.focus({ preventScroll: true });
+}
+
+/** 閉じていく入れ物が消え終わってから、焦点がどこにも無ければ、at（無ければ、rest と同じ所）に置く。消えるまでは、後ろの物が、焦点を受けないことがある。 */
+export function restSoon(at: () => HTMLElement | null = () => null, tries = 120) {
+  requestAnimationFrame(() => {
+    if (tries > 0 && document.querySelector('[role="dialog"][data-closed]')) restSoon(at, tries - 1);
+    else if (nowhere()) {
+      at()?.focus({ preventScroll: true });
+      if (nowhere()) rest();
+    }
+  });
+}
 
 const PRESSABLE = ':is(a[href], button, input, select, textarea):not(:disabled)';
 
@@ -32,4 +58,22 @@ export function useHandOff(self: RefObject<HTMLElement | null>, within: string) 
       requestAnimationFrame(() => requestAnimationFrame(move));
     };
   }, [self, within]);
+}
+
+/**
+ * 重ねて開いた物が、開いたまま、持ち主ごと消えたとき（ほかのタブで、別の人が入ったなど）：焦点を、残っている入れ物か、中身の面に置く。
+ * ほかの物（上の useHandOff など）が置くのは、2こま後。そのあとも、どこにも無ければ。
+ * @param open 開いているか。閉じてから消えるときは、開いた所へ、焦点が戻っている。
+ */
+export function useRest(open: boolean) {
+  const shown = useRef(open);
+  useEffect(() => {
+    shown.current = open;
+  });
+  useEffect(
+    () => () => {
+      if (shown.current) requestAnimationFrame(() => requestAnimationFrame(() => restSoon()));
+    },
+    [],
+  );
 }

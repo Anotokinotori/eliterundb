@@ -41,7 +41,7 @@ function setUp(first: Record<string, Answer> = {}, memory = memoryOf()) {
     return new Response(JSON.stringify(answer.body ?? {}), { status: answer.status, headers: { 'content-type': 'application/json', ...(answer.retryAfter === undefined ? {} : { 'retry-after': String(answer.retryAfter) }) } });
   };
   const rung: unknown[] = [];
-  let ring = () => {};
+  let ring: (event: { data: unknown }) => void = () => {};
   let visible = true;
   const status = new SiteStatus({
     client: createApiClient({ baseUrl: 'https://site.test', fetch: send }),
@@ -50,7 +50,7 @@ function setUp(first: Record<string, Answer> = {}, memory = memoryOf()) {
     visible: () => visible,
     memory,
   });
-  return { status, answers, asked, cut, held, rung, ring: () => ring(), see: (seen: boolean) => (visible = seen), count: (name: string) => asked.filter((one) => one === name).length };
+  return { status, answers, asked, cut, held, rung, ring: (data = 'changed') => ring({ data }), see: (seen: boolean) => (visible = seen), count: (name: string) => asked.filter((one) => one === name).length };
 }
 
 describe('だれがログインしているか', () => {
@@ -139,11 +139,93 @@ describe('だれがログインしているか', () => {
     go();
     await late;
     expect(status.shown().session).toEqual({ state: 'out', left: true });
-    expect(rung).toHaveLength(1);
+    expect(rung).toEqual(['left']);
     held.clear();
     answers.session = NOBODY;
     await status.askSession();
     expect(status.shown().session, '聞き直しても、自分でログアウトしたまま').toEqual({ state: 'out', left: true });
+  });
+
+  test('ほかのタブで、本人が離れた：聞き直して、切れたのと分ける。入り直したら、忘れる', async () => {
+    const { status, answers, ring } = setUp({ session: SOMEONE() });
+    await status.askSession();
+    answers.session = null;
+    ring('left');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status.shown().session, '届かなければ、そのまま').toMatchObject({ state: 'in', id: 'a1' });
+    ring('changed'); // 続けて、ほかの合図が来ても、忘れない
+    await vi.advanceTimersByTimeAsync(0);
+    for (const [message, session, seen] of [['', NOBODY, { state: 'out', elsewhere: true }], ['changed', SOMEONE(), { state: 'in', id: 'a1' }], ['changed', NOBODY, { state: 'out' }]] as const) {
+      answers.session = session;
+      if (message) ring(message);
+      else void status.askSession();
+      await vi.advanceTimersByTimeAsync(0);
+      if (seen.state === 'in') expect(status.shown().session).toMatchObject(seen);
+      else expect(status.shown().session).toEqual(seen);
+    }
+  });
+
+  test('退会：自分で離れたのと同じに扱い、消える時刻を残す。ほかのタブに伝える', async () => {
+    const { status, answers, rung } = setUp({ session: SOMEONE() });
+    await status.askSession();
+    const here = status.stays();
+    status.withdrew({ id: 'a1', dueAt: 7 });
+    const GONE = { state: 'out', left: true, gone: { id: 'a1', dueAt: 7 } };
+    expect([status.shown().session, here(), rung]).toEqual([GONE, false, ['left']]);
+    answers.session = NOBODY;
+    await status.askSession();
+    expect(status.shown().session, '聞き直しても、そのまま').toEqual(GONE);
+    answers.session = SOMEONE();
+    await status.askSession();
+    expect(status.shown().session, '入り直したら、忘れる').toMatchObject({ state: 'in', id: 'a1' });
+  });
+
+  test('退会が置けたか分からない：入っていると、新しい答えで分かるまで。前と同じ答えでも、分かったことを伝える', async () => {
+    const { status, answers } = setUp({ session: SOMEONE() });
+    await status.askSession();
+    for (const session of [SOMEONE(), WITH({ withdrawing: { dueAt: 7 } }), SOMEONE('b2')]) {
+      const unsure = status.unsure();
+      const told: boolean[] = [];
+      const stop = status.subscribe(() => told.push(unsure()));
+      const seen = [unsure()];
+      for (const answer of [null, NOBODY, session]) {
+        answers.session = answer;
+        await status.askSession();
+        seen.push(unsure());
+      }
+      stop();
+      expect([seen, told.at(-1)]).toEqual([[true, true, true, false], false]);
+    }
+    // ログインが切れないまま、同じ人が入っていると分かった。
+    const unsure = status.unsure();
+    const told: boolean[] = [];
+    status.subscribe(() => told.push(unsure()));
+    await status.askSession();
+    await status.askSession();
+    expect(told, '伝えるのは、1度だけ').toEqual([false]);
+  });
+
+  test('退会を頼んだ答えが、来なかった：聞き直して、まだ入っていると、いま分かったときだけ true。頼む前に聞き始めた答えは、使わない', async () => {
+    const { status, answers, held } = setUp({ session: SOMEONE() });
+    await status.askSession();
+    const seen: boolean[] = [];
+    for (const session of [SOMEONE(), { status: 429, retryAfter: 30 }, null]) {
+      answers.session = session;
+      seen.push(await status.stillIn());
+      expect(status.shown().session, '分からなければ、前のまま').toMatchObject({ state: 'in', id: 'a1' });
+    }
+    expect(seen).toEqual([true, false, false]);
+    answers.session = SOMEONE();
+    let go = () => {};
+    held.set('session', new Promise((done) => (go = done)));
+    void status.askSession();
+    await vi.advanceTimersByTimeAsync(0);
+    held.delete('session');
+    answers.session = NOBODY;
+    expect(await status.stillIn(), '予約が置けていて、ログインは切れていた').toBe(false);
+    go();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status.shown().session).toEqual({ state: 'out' });
   });
 
   test('答えが遅ければ、5秒で、分からないことにする。遅れて届いた答えは、使う', async () => {

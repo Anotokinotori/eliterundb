@@ -1,21 +1,22 @@
 import type { RunnerName } from '@eliterundb/domain';
 import { describe, expect, it } from 'vitest';
 import type { SyncStatus } from '../../sync/runner.ts';
+import type { Seen } from '../../sync/device-sync.ts';
 import { type Kept, type SyncSays, syncSays, type SyncSeen } from './sync-says.ts';
 
 const at = (hour: number, minute = 0, day = 27) => new Date(2026, 11, day, hour, minute).getTime();
 const NOW = at(8, 12);
 const KEPT: Kept = { unsent: 0, syncedAt: at(8, 5), over: [], rejected: [], heavy: [] };
 const SESSION = { id: 'a1', name: { ja: 'かなで', romaji: 'Kanade' } as RunnerName, withdrawing: null, suspended: false };
-type Change = { sync?: SyncStatus; link?: 'none' | 'on' | 'off' | 'cut'; account?: string; kept?: Partial<Kept> | null } & Partial<Omit<SyncSeen, 'kept' | 'status'>>;
+type Change = { sync?: SyncStatus; link?: 'none' | 'on' | 'off' | 'cut'; account?: string; kept?: Partial<Kept> | null; listed?: Partial<Seen> } & Partial<Omit<SyncSeen, 'kept' | 'status' | 'listed'>>;
 /** 画面に出る字：1行め／補足／操作。 */
-function said({ sync = { state: 'stopped' }, link = 'on', account = 'a1', kept = {}, ...more }: Change): string[] {
+function said({ sync = { state: 'stopped' }, link = 'on', account = 'a1', kept = {}, listed, ...more }: Change): string[] {
   const got: SyncSays = syncSays({
     session: SESSION,
     status: { link, account: link === 'none' ? null : account, sync },
     trying: false,
     kept: kept && { ...KEPT, ...kept },
-    found: null,
+    listed: { devices: null, full: false, erasing: null, ...listed },
     stopped: false,
     device: 'pc',
     now: NOW,
@@ -39,16 +40,16 @@ describe('つないでいない端末', () => {
       { link: 'none', device: null, session: { ...SESSION, name: null } },
       ['この端末のデータは、この端末だけにあります', WHERE.replace('「かなで」（Kanade）のアカウント', 'いまログインしているアカウント'), '[この端末をつなぐ] connect'],
     ],
-    ['台数がいっぱい', { link: 'none', found: 'full' }, ['つないでいる端末が、いっぱいです', '「ほかの端末」で、使っていないものを外すと、つなげます。', '[バックアップする] connect']],
+    ['台数がいっぱい', { link: 'none', listed: { full: true } }, ['つないでいる端末が、いっぱいです', '「ほかの端末」で、使っていないものを外すと、つなげます。', '[バックアップする] connect']],
     ['自分で外した', { link: 'off' }, ['このPCは、外してあります', `${SAFE}いまからの変更は、ほかの端末に届きません。`, '[もう一度つなぐ] connect']],
     ['外された', { link: 'cut' }, ['このPCは、同期から外れています', SAFE, '[つなぎ直す] connect']],
     [
       '外された（つないだ端末が、1台も無い）',
-      { link: 'cut', found: 'empty' },
+      { link: 'cut', listed: { devices: [], erasing: false } },
       ['このPCは、同期から外れています', `${SAFE}いくつもの端末で使っていたときは、最後に使った端末から先に、つないでください。`, '[つなぎ直す] connect'],
     ],
-    ['写しを消す予約', { link: 'cut', found: { dueAt: at(9, 0, 30) } }, ['サーバーの写しを消す予約があります', `12月30日に消えます。${SAFE}`, '[取り消して、つなぐ] keep']],
-    ['写しを消す予約（日を読めない）', { link: 'none', found: { dueAt: null } }, ['サーバーの写しを消す予約があります', SAFE, '[取り消して、つなぐ] keep']],
+    ['写しを消す予約', { link: 'cut', listed: { erasing: { dueAt: at(9, 0, 30) } } }, ['サーバーの写しを消す予約があります', `12月30日（水）に消える予定です。${SAFE}`, '[取り消して、つなぐ] keep']],
+    ['写しを消す予約（日を読めない）', { link: 'none', listed: { full: true, erasing: { dueAt: null } } }, ['サーバーの写しを消す予約があります', SAFE, '[取り消して、つなぐ] keep']],
   ])('%s', (_what, change, words) => expect(said(change)).toEqual(words));
 });
 
@@ -94,9 +95,9 @@ describe('つないだ端末', () => {
 
 describe('アカウントと、保存のこと（つなぎの様子より先に言う）', () => {
   it.each<[string, Change, string[]]>([
-    ['別のアカウントの物', { account: 'b2' }, ['このPCのデータは、前につないだ別のアカウントのものです', 'ここでは、このまま使えます。続きを同期するには、そのアカウントで入り直してください。', '']],
-    ['別のアカウントの物（外してある）', { link: 'off', account: 'b2', device: 'phone' }, ['このスマホのデータは、前につないだ別のアカウントのものです', 'ここでは、このまま使えます。続きを同期するには、そのアカウントで入り直してください。', '']],
-    ['退会の予約', { session: { ...SESSION, withdrawing: { dueAt: at(9, 0, 30) } } }, ['12月30日に、サーバーのデータを消します', `退会の予約があります。${SAFE}`, '[退会を取り消す] cancel']],
+    ['別のアカウントの物', { account: 'b2' }, ['このPCのデータは、前につないだ別のアカウントのものです', 'そのアカウントで入り直すと、続きから同期します。いまのアカウントで同期するには、先に、このPCのデータを消します。', '[このPCのデータを消す] erase']],
+    ['別のアカウントの物（外してある）', { link: 'off', account: 'b2', device: 'phone' }, ['このスマホのデータは、前につないだ別のアカウントのものです', 'そのアカウントで入り直すと、続きから同期します。いまのアカウントで同期するには、先に、このスマホのデータを消します。', '[このスマホのデータを消す] erase']],
+    ['退会の予約', { session: { ...SESSION, withdrawing: { dueAt: at(9, 0, 30) } } }, ['退会の手続き中なので、同期していません', SAFE, '']],
     ['利用を止められている', { link: 'none', session: { ...SESSION, suspended: true } }, ['このアカウントでは、同期を使えません', SAFE, '']],
     ['端末の保存が使えない', { kept: null }, ['端末の保存を使えないので、同期できません', '', '']],
   ])('%s', (_what, change, words) => expect(said(change)).toEqual(words));

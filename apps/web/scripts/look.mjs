@@ -2070,7 +2070,7 @@ const CHECKS = {
     const box = (name) => place.getByRole('button', { name, exact: true }).first().evaluate((el) => { const r = el.getBoundingClientRect(); return [r.width, r.height]; });
     const before = await box('記録を送る');
     await place.getByRole('switch', { name: /終わるのを/ }).click();
-    for (const name of ['記録を送る', 'もう一度', '黒い面で待つ']) {
+    for (const name of ['記録を送る', 'もう一度', '字だけ', '黒い面で待つ']) {
       const button = place.getByRole('button', { name, exact: true });
       await button.focus();
       await page.keyboard.press('Enter');
@@ -2096,7 +2096,7 @@ const CHECKS = {
     const send = place.getByRole('button', { name: '送る', exact: true });
     await send.focus();
     await page.keyboard.press('Enter');
-    same('送っているあいだは、欄の Enter でも、ボタンでも、もう1度送らず、焦点が残る', [await pressed('sent'), await focused(page), await page.locator('section[aria-live] > .sr-only').last().textContent()], [1, '送る', '送っています']);
+    same('送っているあいだは、欄の Enter でも、ボタンでも、もう1度送らず、焦点が残る', [await pressed('sent'), await focused(page), await page.locator('section[aria-live] > .sr-only').last().textContent()], [1, '送る', 'お待ちください']);
     await page.evaluate(() => window.end());
     await until(() => send.getAttribute('aria-disabled'), null);
     await page.keyboard.press('Enter');
@@ -2324,7 +2324,7 @@ const CHECKS = {
     const off = await pictures();
     const marks = [];
     for (const [i, picture] of on.entries()) marks.push((await changed(page, off[i], picture)) > 100);
-    same('待っているボタンに、印が残る', marks, Array(5).fill(true));
+    same('待っているボタンに、印が残る', marks, Array(6).fill(true));
     // 手順：済み・いま・まだ を、丸の面でも見分けられる。
     const dots = await part(page, '手順').getByRole('list', { name: '戻るの無い手順' }).evaluate((el) => [...el.querySelectorAll('li > :nth-child(2)')].map((n) => getComputedStyle(n).backgroundColor));
     same('いまの段階の丸は、塗ったまま残る', dots[0] !== dots[1]);
@@ -2386,7 +2386,11 @@ const CHECKS = {
     const covering = async (options) => {
       const page = await open(browser, { url: `${HOME}?game`, height: 800, ...options });
       const field = page.getByRole('textbox', { name: '名前で探す' }).first();
+      // 打った字は、欄に出たあとで、一覧に効く。品が入れ替わる前に、場所を測らない。
+      const people = () => page.getByRole('listbox').first().getByRole('option').count();
+      await until(people, 128);
       await field.fill('a');
+      await until(async () => (await people()) < 128, true);
       await still(page);
       await field.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 4));
       await still(page);
@@ -2697,6 +2701,23 @@ async function share(engines) {
   await Promise.all(Array.from({ length: lanes }, (_, i) => lane(engines[i % engines.length])));
 }
 
+const besideAt = args.indexOf('--beside');
+const [ours, theirs] = besideAt < 0 ? [] : args.slice(besideAt + 1);
+const engines = args.length ? args : ['chromium', 'firefox', 'webkit'];
+/** 走らせられない頼みは、前の出力を消して組み立てる前に、断る。 */
+const wrong =
+  besideAt >= 0
+    ? (!ours || !theirs) && '--beside のあとに、見本の道と、並べる画面の URL を書きます。'
+    : Object.keys(JOBS).length === 0
+      ? `「${only}」が題に入った確かめが、ありません。`
+      : slow && !(slow in SLOW)
+        ? `--slow のあとに書けるのは、${Object.keys(SLOW).join('・')}。`
+        : engines.some((name) => typeof playwright[name]?.launch !== 'function') && `ブラウザは、chromium・firefox・webkit で書きます（${engines.join(' ')}）。`;
+if (wrong) {
+  console.error(wrong);
+  process.exit(1);
+}
+
 // 同じ写しで2つ走ると、出力のフォルダを消し合い、関わりのない確かめが落ちる。あとのほうを、断る。
 const RUNNING = join(OUT, 'pid');
 /** 前に走らせた回が、いまも走っているか。外から止められた回の番号は、残っていて、ほかのプロセスが使っていることがある。 */
@@ -2719,17 +2740,11 @@ writeFileSync(RUNNING, String(process.pid));
 process.on('exit', () => rmSync(RUNNING, { force: true }));
 const servers = [await serve(), await serveFrame({ web: WEB, out: OUT, headers: headers() })];
 try {
-  const besideAt = args.indexOf('--beside');
   if (besideAt >= 0) {
-    const [ours, theirs] = args.slice(besideAt + 1);
-    if (!ours || !theirs) throw new Error('--beside のあとに、見本の道と、並べる画面の URL を書きます。');
     const browser = await playwright.chromium.launch();
     await beside(browser, ours, theirs);
     await browser.close();
   } else {
-    if (Object.keys(JOBS).length === 0) throw new Error(`「${only}」が題に入った確かめが、ありません。`);
-    if (slow && !(slow in SLOW)) throw new Error(`--slow のあとに書けるのは、${Object.keys(SLOW).join('・')}。`);
-    const engines = args.length ? args : ['chromium', 'firefox', 'webkit'];
     await share(engines);
     writeFileSync(join(OUT, 'times.txt'), times.toSorted(([a], [b]) => b - a).map((one) => `${one.join(' 秒　')}\n`).join(''));
   }

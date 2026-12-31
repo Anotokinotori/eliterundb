@@ -166,6 +166,9 @@ describe('前に入れたことの覚え', () => {
     memory.kept['erd:inside'] = 'left';
     become(OUT);
     expect(memory.kept).toEqual({ 'erd:inside': 'left' });
+    become(IN());
+    become({ state: 'out', elsewhere: true });
+    expect(memory.kept, 'そのタブの書いた覚えが、まだ見えない').toEqual({ 'erd:inside': 'left' });
   });
   test('許可を取り消された・止められた・退会を予約した・名前がまだ：覚えを消す', () => {
     for (const session of [IN({ admitted: false }), IN({ suspended: true }), IN({ withdrawing: { dueAt: 1 } }), IN({ named: false })]) {

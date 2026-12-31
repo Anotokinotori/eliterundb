@@ -38,6 +38,7 @@ import {
 } from '@eliterundb/sync';
 import { Dexie } from 'dexie';
 import type { ItemRow, LocalDb, NoticeRow, StashRow, TrashRow } from './db.ts';
+import { type ExportFile, exportRecords } from './export.ts';
 import type { DeviceStore, Link, LocalWrite, Restored } from './sync-store.ts';
 
 // 初めて済ませたことの印の、種類の名前（丸ごと書く口・消す口が、断る種類）。
@@ -124,6 +125,18 @@ export interface SyncGlance {
   readonly lists: { readonly over: KindCounts; readonly rejected: KindCounts; readonly heavy: KindCounts } | null;
 }
 
+/**
+ * この端末にある物の数（消す前に見せる）。`made`：作ったもの（多い順。はじめての印は、作ったものに数えない）。`unsent`：そのうち、まだ届いていない数。
+ * `link`：同期を選んだことの覚え（選んでいなければ、null）。
+ */
+export interface Holdings {
+  readonly made: KindCounts;
+  readonly unsent: number;
+  readonly trash: number;
+  readonly stash: number;
+  readonly link: Link | null;
+}
+
 /** 種類ごとに数えて、`weight` の合計が大きい順に並べる（渡さなければ、件数の多い順）。 */
 function tally(rows: readonly ItemRow[], weight: (row: ItemRow) => number = () => 1): KindCounts {
   const sums = new Map<string, { count: number; weight: number }>();
@@ -168,12 +181,14 @@ export class Records {
   readonly #db: LocalDb;
   readonly #store: Store;
   readonly #now: () => number;
+  readonly #wrote: (kind: SyncKindName) => void;
 
-  /** `now` は、ごみ箱・退避に入れた時刻を決める時計。 */
-  constructor(db: LocalDb, store: Store, now: () => number = () => Date.now()) {
+  /** `now` は、ごみ箱・退避に入れた時刻を決める時計。`wrote` は、本人が書いたあと（`put`・`choosePublish`）に、呼ぶ（DK-0198）。 */
+  constructor(db: LocalDb, store: Store, now: () => number = () => Date.now(), wrote: (kind: SyncKindName) => void = () => {}) {
     this.#db = db;
     this.#store = store;
     this.#now = now;
+    this.#wrote = wrote;
   }
 
   /** 1件を読む。無い・消してあるなら、undefined。 */
@@ -210,6 +225,7 @@ export class Records {
     // どの実走を「残した」と数えるかは、画面が決められるように、完走は、別の印でも覚える。
     const ran = json.outcome === 'finished' ? marking(RUN_SAVED_MARK, RUN_FINISHED_MARK) : marking(RUN_SAVED_MARK);
     await this.#store.write(kind === 'run' ? [write, ran] : [write]);
+    this.#wrote(kind);
     return id;
   }
 
@@ -240,6 +256,7 @@ export class Records {
   async choosePublish(item: PublishItem, on: boolean): Promise<void> {
     const next = (current: JsonObject | null) => ({ ...current, [item]: on }) satisfies ChosenToPublish;
     await this.#store.write([{ kind: 'publishChoices' satisfies SyncKindName, id: PUBLISH_CHOICES_ID, next }]);
+    this.#wrote('publishChoices');
   }
 
   /** 1件を消す（中身は、ごみ箱へ）。無ければ、何もしない。初めて済ませたことの印は、消せない（型を外して呼べば、`AddOnlyKindError`）。 */
@@ -287,6 +304,20 @@ export class Records {
       const heavy = over.length > 0 ? tally((await db.items.toArray()).filter((row) => row.value !== null && known(row)), (row) => JSON.stringify(row.value).length) : [];
       return { unsent, syncedAt, lists: { over, rejected, heavy } };
     });
+  }
+
+  /** この端末にある物を、数える。1つの取引で読む訳は、`syncing` と同じ。 */
+  async holdings(): Promise<Holdings> {
+    const db = this.#db;
+    return db.transaction('r', [db.items, db.trash, db.stash, db.link], async () => {
+      const rows = (await db.items.toArray()).filter((row) => known(row) && row.kind !== FIRST_TIMES && row.value !== null);
+      return { made: tally(rows), unsent: rows.filter((row) => row.unsent === 1).length, trash: (await this.trash()).length, stash: (await this.stash()).length, link: await this.#store.link() };
+    });
+  }
+
+  /** 1つのファイルで受け取る中身（DK-0062）。 */
+  async file(): Promise<ExportFile> {
+    return exportRecords(this.#db, this.#now());
   }
 
   /** 同期を選んだことの覚え（選んでいなければ、null）。つなぎの様子（sync/device-sync.ts）は、覚えを読む前も「選んでいない」と言う。 */

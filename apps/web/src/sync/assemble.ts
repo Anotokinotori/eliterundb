@@ -9,8 +9,9 @@
 // - 保存が、このタブでは、もう使えなくなった知らせ（`displaced`。DK-0061）を、つなぎにつなぐ（回す仕掛けを止めて、様子に出す）。
 // - タブを1つにする仕掛け・タブのあいだの知らせの名前は、保存の名前から作る（保存を分けたら、名前も、分かれる）。
 // - 保存を残してもらう依頼（`navigator.storage.persist()`。DK-0005）は、ここでは、出さない。本人に尋ねる窓を出すブラウザが
-//   あるので、いつ出すかは、画面の殻が決める（DK-0078 の申し送り）。
+//   あるので、開いただけでは、出さない。本人が書いた、すぐあとに出す（`wrote`。DK-0198）。
 import { neighborOriginOf } from '@eliterundb/domain';
+import type { SyncKindName } from '@eliterundb/sync';
 import { createApiClient, type ApiClient } from '../api/client.ts';
 import { LOCAL_DB_NAME, LocalDb, type LocalDbOptions } from '../store/db.ts';
 import { Records } from '../store/records.ts';
@@ -44,6 +45,8 @@ export interface AssembleOptions extends Pick<LocalDbOptions, 'indexedDB' | 'IDB
   readonly hostname?: string;
   /** 画像と地図の配信を止めていることの、覚える所（localStorage）。null なら、覚えない。 */
   readonly memory?: Memory;
+  /** 本人が、作業データを書いたあとに、呼ぶ。only：この端末だけにあるか（同期していない）。 */
+  readonly wrote?: (kind: SyncKindName, only: boolean) => void;
   /** 地図の置き場所との通信。 */
   readonly mapFetch?: MapsOptions['fetch'];
 }
@@ -128,7 +131,7 @@ export function assembleDevice(options: AssembleOptions = {}): Device {
   page.addEventListener('visibilitychange', shown);
   frame.addEventListener('online', online);
   return {
-    records: new Records(db, store, () => clock.now()),
+    records: new Records(db, store, () => clock.now(), (kind) => options.wrote?.(kind, sync.status().link !== 'on')),
     store,
     sync,
     catalog,

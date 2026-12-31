@@ -1289,7 +1289,45 @@ describe('初めて済ませたことの印を、読む・足す口（Records �
   });
 });
 
+it('書いたあとの知らせ（DK-0198）：本人が書いたときだけ。印・戻す・書けなかったときは、知らせない', async () => {
+  const { db, store, close } = bench();
+  const wrote: string[] = [];
+  const records = new Records(db, store, () => 7, (kind) => wrote.push(kind));
+  try {
+    await records.markOnce(RUN_SAVED_MARK);
+    await records.put('route', routeOf(ID.route1));
+    await records.choosePublish('route', false);
+    await records.remove('route', ID.route1);
+    await records.restoreTrash((await records.trash())[0]!.n);
+    await expect(records.put('route', { ...routeOf(ID.route1), name: 3 } as never)).rejects.toThrow();
+    expect(wrote).toEqual(['route', 'publishChoices']);
+    expect(await records.file()).toMatchObject({ app: 'eliterundb', exportedAt: 7, records: { route: [{ id: ID.route1 }], run: [] } });
+  } finally {
+    close();
+  }
+});
+
 describe('同期の節が読む口（Records の syncing・link。DK-0186）', () => {
+  it('holdings：消す前に見せる数。消した物は、ごみ箱に数え、はじめての印・知らない種類は、数えない', async () => {
+    const { records, db, store, close } = bench();
+    try {
+      expect(await records.holdings()).toEqual({ made: [], unsent: 0, trash: 0, stash: 0, link: null });
+      await records.put('run', RUN); // はじめての印も、付く
+      for (const id of [ID.route1, ID.route2, ID.route3]) await records.put('route', routeOf(id));
+      await records.remove('route', ID.route3);
+      await db.items.put({ ...(await db.items.get(['route', ID.route1]))!, kind: 'oldKind', id: 'x' });
+      const made = [{ kind: 'route', count: 2 }, { kind: 'run', count: 1 }];
+      expect(await records.holdings()).toEqual({ made, unsent: 3, trash: 1, stash: 0, link: null });
+      await store.linkAs('account-1');
+      await db.items.toCollection().modify((row) => {
+        delete (row as { unsent?: 1 }).unsent;
+      });
+      expect(await records.holdings()).toEqual({ made, unsent: 0, trash: 1, stash: 0, link: { account: 'account-1', phase: 'on' } });
+    } finally {
+      close();
+    }
+  });
+
   it('syncing：数と時刻。deep なら、入らなかった物・断られた物を種類ごとに、場所を取っている物を大きい順に', async () => {
     const { records, db, store, close } = bench();
     try {

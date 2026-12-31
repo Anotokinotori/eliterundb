@@ -4,32 +4,29 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useSession, useStatus } from '../../app/context.tsx';
 import { useDevice } from '../../app/device.tsx';
 import { useLive } from '../../app/live.ts';
-import { lostLogin } from '../../app/login.ts';
 import type { Entered } from '../../app/status.ts';
-import { backWord } from '../../frame/band-words.ts';
 import type { Device } from '../../sync/assemble.ts';
-import type { Connected, Trouble } from '../../sync/device-sync.ts';
-import { Button, type ButtonProps } from '../../ui/button.tsx';
+import type { Trouble } from '../../sync/device-sync.ts';
 import { cx } from '../../ui/cx.ts';
-import { useHandOff } from '../../ui/hand-off.ts';
-import { announce, clearFail, notify } from '../../ui/notice-list.ts';
+import { announce, clearFail } from '../../ui/notice-list.ts';
+import { Act } from './act.tsx';
 import { Devices } from './devices.tsx';
 import { useFresh } from './fresh.ts';
 import { PhoneGuide } from './phone-guide.tsx';
 import styles from './sync.module.css';
-import { type Found, type Kept, sameDay, type SyncAct, type SyncSays, syncSays } from './sync-says.ts';
+import { type Kept, sameDay, type SyncAct, type SyncSays, syncSays } from './sync-says.ts';
 import { traitsOf, traitWords } from './traits.ts';
+import { isAble, isTrouble, useTrouble } from './trouble.ts';
 
 const HOLD: SyncSays = { says: '同期しています', more: ' ', act: null };
 
-/** このアカウントで、同期の道が通るか。 */
-const isAble = ({ withdrawing, suspended }: Entered) => withdrawing === null && !suspended;
-
-export function SyncPart({ session }: { session: Entered }) {
+/** erase：この端末のデータを消す窓を開く。 */
+export function SyncPart({ session, erase }: { session: Entered; erase: () => void }) {
   const { sync, records } = useDevice();
-  const { storage, halted, features, busy } = useStatus();
-  const { askSession, changed, stays } = useSession();
-  const { status, now } = useSyncExternalStore(
+  const { storage } = useStatus();
+  const { askSession } = useSession();
+  const { stopped, staying, fail } = useTrouble(session);
+  const { status, listed, now } = useSyncExternalStore(
     useCallback(
       (tell) => {
         const stop = sync.subscribe(tell);
@@ -38,7 +35,7 @@ export function SyncPart({ session }: { session: Entered }) {
       },
       [sync],
     ),
-    useMemo(() => statusOf(sync), [sync]),
+    useMemo(() => statusOf(sync, session.id), [sync, session.id]),
   );
   useEffect(() => sync.wake(), [sync]);
   const [traits] = useState(() => traitsOf(navigator));
@@ -53,9 +50,9 @@ export function SyncPart({ session }: { session: Entered }) {
   if (before !== status && (before.link !== status.link || (running !== 'syncing' && !(running === 'stopped' && doing === 'leave')))) setBefore(status);
   const trying = running === 'syncing' && (before.sync.state === 'retrying' || before.sync.state === 'blocked');
 
-  const read = useKept(records, on && running !== 'syncing' && running !== 'retrying');
+  const saved = useKept(records, on && running !== 'syncing' && running !== 'retrying');
   // 読めるまで（undefined）は、何も言わない。つなぎの覚え（sync の様子）は、これより先に読み終わっている。
-  const kept = storage === null ? read?.kept : null;
+  const kept = storage === null ? saved?.kept : null;
 
   // 別のアカウントの物だと言う前に、ログインの今を、聞き直す。
   const [asked, setAsked] = useState<string | null>(null);
@@ -63,29 +60,29 @@ export function SyncPart({ session }: { session: Entered }) {
     if (!mine) void askSession().finally(() => setAsked(status.account));
   }, [mine, status.account, askSession]);
 
-  /** つないでいないときに分かったこと。つながったら、もう使わない。 */
-  const [found, setFound] = useState<Found | null>(null);
-  if (status.link === 'on' && found !== null) setFound(null);
-  const cut = mine && status.link === 'cut';
+  // サーバーの一覧を読むのは、外れたとき・本人が開いたときと、画面へ戻ったときに、見せている物が、一覧で決まるときだけ（DK-0194）。
+  const [listing, setListing] = useState(false);
+  /** 本人が開いて、読めなかった訳。 */
+  const [unread, setUnread] = useState<Trouble | null>(null);
+  const read = useCallback(async () => {
+    const got = await sync.devices(session.id);
+    if (got.type === 'listed') setUnread(null);
+    return got.type === 'listed' ? null : got;
+  }, [sync, session.id]);
+  const cut = able && mine && status.link === 'cut';
   useEffect(() => {
-    if (!cut) return;
-    let here = true;
-    void sync.devices(session.id).then((got) => {
-      if (here && got.type === 'listed') setFound(got.erasing ?? (got.devices.length === 0 ? 'empty' : null));
-    });
-    return () => void (here = false);
+    if (cut) void sync.devices(session.id).then((got) => got.type === 'listed' && setUnread(null));
   }, [cut, sync, session.id]);
+  useBack(able && (cut || listing || Boolean(listed.erasing)) ? read : null);
 
-  const stopped = halted !== null || features.includes('sync');
   const next =
     kept !== undefined && (mine || asked === status.account)
-      ? syncSays({ session, status: { ...status, sync: before.sync }, trying, kept, found, stopped, device: traits.kind, now })
+      ? syncSays({ session, status: { ...status, sync: before.sync }, trying, kept, listed, stopped, device: traits.kind, now })
       : null;
   const [shown, setShown] = useState<SyncSays | null>(null);
   if (next !== null && JSON.stringify(next) !== JSON.stringify(shown)) setShown(next);
   const { says, more, act } = shown ?? HOLD;
 
-  const [listing, setListing] = useState(false);
   const fresh = useFresh(shown && `${status.link} ${act?.does}`);
   /** 押したときの文。試し直しても、同じ文のままなら、読み上げにだけ伝える。 */
   const tried = useRef<string | null>(null);
@@ -95,32 +92,12 @@ export function SyncPart({ session }: { session: Entered }) {
     tried.current = null;
   }, [trying, running, says]);
 
-  /** 押したときのまま（人と、道が通るか）で、is のままか。 */
-  const staying = (...is: (() => boolean)[]) => stays((now) => isAble(now) === isAble(session), ...is);
-  /** still：まだ当たるか。done：断られる前に、済んだこと。 */
-  const fail = (what: string, { type }: Trouble, still: () => boolean, done = ''): void => {
-    const lost = lostLogin(type === 'switched' ? 'other-account' : type); // いまの人は、断りを聞いた所（app/status.ts）が聞き直す
-    if (lost !== null) {
-      notify({ tone: 'fail', key: 'switched', text: `${done}${lost}${done === '' ? '何も変えて' : 'つないで'}いません。` });
-      return;
-    }
-    const why = {
-      offline: 'つながりません。もう一度、押してください。',
-      busy: stopped ? 'メンテナンス中です。' : busy?.parts.includes('sync') ? `${backWord(busy, busy.at)}に戻ります。` : 'いま混んでいます。少し待って、もう一度、押してください。',
-      failed: 'ページを読み込み直して、もう一度、押してください。',
-    };
-    notify({ tone: 'fail', key: 'sync', still, text: `${done}${what}。${type in why ? why[type as keyof typeof why] : 'もう一度、押してください。'}` });
-  };
   const connect = async (done?: string) => {
     const still = staying(() => sync.status().link !== 'on');
     const got = await sync.connect(session.id, traits);
-    if (got.type === 'full') {
-      setFound('full');
-      setListing(true);
-    } else if (got.type === 'erasing') {
-      const list = await sync.devices(session.id);
-      setFound(list.type === 'listed' ? list.erasing : { dueAt: null });
-    } else if (isTrouble(got)) fail('つなげませんでした', got, still, done); // 別のアカウントの物なら、つなぎの様子が、そう言う
+    if (got.type === 'full') setListing(true);
+    else if (got.type === 'erasing') await read(); // いつ消えるか
+    else if (isTrouble(got)) fail('つなげませんでした', got, still, done); // 別のアカウントの物なら、つなぎの様子が、そう言う
   };
   const DO: Readonly<Record<SyncAct | 'leave', () => Promise<void>>> = {
     connect: () => connect(),
@@ -128,8 +105,7 @@ export function SyncPart({ session }: { session: Entered }) {
       const still = staying(() => sync.status().link !== 'on', () => sync.seen(session.id).erasing !== false);
       const got = await sync.keepCopy(session.id);
       if (got.type !== 'kept') return fail('取り消せませんでした', got, still);
-      await connect('予約は、取り消しました。');
-      setFound((then) => (then === found ? null : then)); // つなげなくても、予約は、もう無い
+      await connect(got.was ? '予約は、取り消しました。' : '予約は、もうありませんでした。');
     },
     retry: async () => {
       tried.current = says;
@@ -137,12 +113,7 @@ export function SyncPart({ session }: { session: Entered }) {
       sync.retry();
     },
     reload: async () => location.reload(),
-    cancel: async () => {
-      const still = stays(({ withdrawing }) => withdrawing !== null);
-      const got = await sync.cancelWithdrawal(session.id);
-      if (got.type === 'cancelled') await changed();
-      else fail('取り消せませんでした', got, still);
-    },
+    erase: async () => erase(),
     leave: async () => {
       const still = staying(() => sync.status().link === 'on');
       const got = await sync.disconnect();
@@ -192,25 +163,36 @@ export function SyncPart({ session }: { session: Entered }) {
         ) : null}
       </div>
       {able && mine && traits.kind === 'pc' ? <PhoneGuide linked={on} /> : null}
-      {able ? <Devices account={session.id} open={listing} setOpen={setListing} freed={() => found === 'full' && setFound(null)} fail={fail} /> : null}
+      {able ? <Devices account={session.id} open={listing} setOpen={setListing} rows={listed.devices} read={read} unread={unread} setUnread={setUnread} fail={fail} /> : null}
     </div>
   );
 }
 
-/** 同期の様子と、それに替わった時刻（日が替わったら、いまの時刻：「15:40」が、きのうの時刻にならないように）。 */
-function statusOf(sync: Device['sync']) {
-  const look = () => ({ status: sync.status(), now: Date.now() });
+/** 同期の様子と、サーバーの一覧の分かっていることと、それに替わった時刻（日が替わったら、いまの時刻：「15:40」が、きのうの時刻にならないように）。 */
+function statusOf(sync: Device['sync'], account: string) {
+  const look = () => ({ status: sync.status(), listed: sync.seen(account), now: Date.now() });
   let last = look();
-  return () => (last.status === sync.status() && sameDay(last.now, Date.now()) ? last : (last = look()));
+  return () => (last.status === sync.status() && last.listed === sync.seen(account) && sameDay(last.now, Date.now()) ? last : (last = look()));
 }
 
-const isTrouble = (got: Connected): got is Trouble => !['linked', 'full', 'erasing', 'other-account'].includes(got.type);
-
-/** 押したら消えることのある操作。消えたら、焦点は、続けて押しても何も起きない所（within）へ。 */
-function Act({ within, ...button }: ButtonProps & { within: string }) {
-  const self = useRef<HTMLButtonElement>(null);
-  useHandOff(self, within);
-  return <Button ref={self} {...button} />;
+/** 画面へ戻った・つながったときに、act をする（null なら、しない）。続けて出入りしても、REST のあいだは、1度。 */
+const REST = 60_000;
+function useBack(act: (() => unknown) | null) {
+  const last = useRef(-Infinity);
+  useEffect(() => {
+    if (act === null) return;
+    const back = () => {
+      if (document.visibilityState === 'hidden' || Date.now() - last.current < REST) return;
+      last.current = Date.now();
+      act();
+    };
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('online', back);
+    return () => {
+      document.removeEventListener('visibilitychange', back);
+      window.removeEventListener('online', back);
+    };
+  }, [act]);
 }
 
 /** 端末の保存にある、同期の今。deep：届いていない物の中身も読む（回っているあいだは、前に読んだ分のまま）。 */
