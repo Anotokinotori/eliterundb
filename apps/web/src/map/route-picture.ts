@@ -166,8 +166,9 @@ export class RoutePictures {
     const from = performance.now();
     for (const [job, plan] of front) {
       if (!this.#shelf.isSettled(plan.tiles)) continue;
-      if (performance.now() - from > WORK_MS) break;
       job.done(this.#paint(job, plan));
+      // 長さは、描いたあとで見る：1枚も描かずにやめると、次を頼む所が、どこにも無くなる。
+      if (performance.now() - from > WORK_MS) break;
     }
     // 描いた分だけ、次を頼む。
     if (front.some(([job]) => !this.#jobs.includes(job))) this.#later();

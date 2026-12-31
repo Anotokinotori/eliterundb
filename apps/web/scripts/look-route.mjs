@@ -579,6 +579,19 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
       same('ワープのデータが届くまでは、無いと言わない', await until(named, '区間4の始まり：別の地図の広場'), '区間4の始まり：別の地図の広場');
       await page.evaluate(() => window.free());
       same('届いたら、言い直す', await until(named, '区間4の始まり：別の地図の広場（いまの地図に、ありません）'), '区間4の始まり：別の地図の広場（いまの地図に、ありません）');
+      // 届かなかったワープのデータは、地図が届き直したときに、頼み直す。
+      await inside(page, ({ maps }) => {
+        maps.loses = (path) => path.startsWith('/warps/');
+        maps.tell('stopped');
+        maps.tell('ready');
+      });
+      await settled(page);
+      const missed = await named();
+      await inside(page, ({ maps }) => {
+        maps.loses = () => false;
+        maps.tell('ready');
+      });
+      same('ワープのデータが届かなければ、無いとは言わない。地図が届き直したら、頼み直して、言い直す', [missed, await until(named, '区間4の始まり：別の地図の広場（いまの地図に、ありません）')], ['区間4の始まり：別の地図の広場', '区間4の始まり：別の地図の広場（いまの地図に、ありません）']);
       await inside(page, ({ stage }) => stage.show('1'));
       await swap(11, 'gone');
       await settled(page);
@@ -688,6 +701,20 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
       same(`縦に長いルートの、上と下の端の印が、切れない（${tall}）`, tall.every((far) => far >= 1 && far <= 12), true);
       const pair = [warp(-1000, 2000), group(3000, 2000)];
       same('小さな絵には、区間の番号を書かない。大きな絵には、書く', [(await paint(240, 160, pair)).digits, (await paint(480, 320, pair)).digits > 0], [0, true]);
+      // 1枚に時間のかかる機械のまね：時計を、聞くたびに 10 ミリ秒進める。描いた回（setTimeout の番）が、1枚ごとに違う。
+      await paint(240, 160, same3);
+      const turns = await inside(one, async ({ pictures }, stops) => {
+        const [real, later] = [performance.now.bind(performance), window.setTimeout.bind(window)];
+        let [late, turn] = [0, 0];
+        performance.now = () => real() + (late += 10);
+        window.setTimeout = (act, ...more) => later(() => { turn++; act(); }, ...more);
+        const drawn = [1, 2, 3].map(() => pictures.paint(document.createElement('canvas'), { width: 240, height: 160, ratio: 1, stops, range: null }, new AbortController().signal).then(() => turn));
+        const got = await Promise.race([Promise.all(drawn), new Promise((done) => later(done, 10_000, null))]);
+        delete performance.now;
+        window.setTimeout = later;
+        return got === null ? '描き終わらない' : new Set(got).size;
+      }, same3);
+      same('1枚に時間がかかれば、1度に1枚ずつ描く。止まったままにならない', turns, 3);
       same('とても大きな絵も、描き終わる（後ろの絵を、待たせたままにしない）', [(await paint(3840, 2160, [warp(-3000, 2000), group(2000, 4500)])).how, (await paint(240, 160, same3)).how], ['ground', 'ground']);
 
       // 閉じた箱の中で載せて、あとから開く。
