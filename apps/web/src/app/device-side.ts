@@ -24,7 +24,7 @@ export function connectFirsts({ records, store, sync }: Pick<Device, 'records' |
   firsts.connect((mark) => records.markOnce(mark));
 }
 
-/** ログインの今が、通る形に替わったら、断られて止まっていた同期を始め直す（DK-0191）。画面を開き直さずに、ほかのタブで入り直す・退会を取り消すことがある。 */
+/** ログインの今が、通る形に替わったら、断られて止まっていた同期を始め直す（DK-0197）。画面を開き直さずに、ほかのタブで入り直す・退会を取り消すことがある。 */
 export function connectSession({ sync }: { sync: Pick<Device['sync'], 'cleared'> }, status: Pick<SiteStatus, 'shown' | 'subscribe'>): void {
   const look = () => {
     const { session } = status.shown();

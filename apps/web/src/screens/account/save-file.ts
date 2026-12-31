@@ -3,7 +3,7 @@ import type { Notice } from '../../ui/notice-list.ts';
 
 export const UNMADE: Notice = { tone: 'fail', key: 'receive', text: 'ファイルを作れませんでした。もう一度、押してください。' };
 
-/** この端末のデータを、1つのファイルで渡す（OPS-DEC-0023。DK-0193）。 */
+/** この端末のデータを、1つのファイルで渡す（OPS-DEC-0023。DK-0199）。 */
 export async function saveFile(records: Pick<Records, 'file'>): Promise<void> {
   const file = await records.file();
   const at = new Date(file.exportedAt);

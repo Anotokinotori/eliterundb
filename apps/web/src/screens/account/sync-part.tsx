@@ -60,7 +60,7 @@ export function SyncPart({ session, erase }: { session: Entered; erase: () => vo
     if (!mine) void askSession().finally(() => setAsked(status.account));
   }, [mine, status.account, askSession]);
 
-  // サーバーの一覧を読むのは、外れたとき・本人が開いたときと、画面へ戻ったときに、見せている物が、一覧で決まるときだけ（DK-0188）。
+  // サーバーの一覧を読むのは、外れたとき・本人が開いたときと、画面へ戻ったときに、見せている物が、一覧で決まるときだけ（DK-0194）。
   const [listing, setListing] = useState(false);
   /** 本人が開いて、読めなかった訳。 */
   const [unread, setUnread] = useState<Trouble | null>(null);

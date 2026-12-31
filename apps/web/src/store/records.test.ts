@@ -1289,7 +1289,7 @@ describe('初めて済ませたことの印を、読む・足す口（Records �
   });
 });
 
-it('書いたあとの知らせ（DK-0192）：本人が書いたときだけ。印・戻す・書けなかったときは、知らせない', async () => {
+it('書いたあとの知らせ（DK-0198）：本人が書いたときだけ。印・戻す・書けなかったときは、知らせない', async () => {
   const { db, store, close } = bench();
   const wrote: string[] = [];
   const records = new Records(db, store, () => 7, (kind) => wrote.push(kind));

@@ -1,4 +1,4 @@
-// アカウントの画面の終わり：離れる・消す（AUTH-DEC-0008・DATA-DEC-0012・0018。DK-0189〜DK-0191）。
+// アカウントの画面の終わり：離れる・消す（AUTH-DEC-0008・DATA-DEC-0012・0018。DK-0195〜DK-0197）。
 // どれも別の操作で、消える物と、戻せる間が違う：読みくらべて選べるように、同じ形の行に並べる。押すと、確かめる窓が開く。
 import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useSession } from '../../app/context.tsx';
@@ -129,7 +129,7 @@ function Sure({ open, title, lines, writing = false, act, going, onGo, close, fo
   );
 }
 
-/** サーバーの写し（DK-0079・DK-0190）。 */
+/** サーバーの写し（DK-0079・DK-0196）。 */
 function Copy({ session, here, asking }: PartProps) {
   const { sync } = useDevice();
   const { id, name } = session;
@@ -204,7 +204,7 @@ function Copy({ session, here, asking }: PartProps) {
 
 const UNSURE = 'ログインが切れました。退会の手続きは、済んでいるかもしれません。入り直すと、分かります。';
 
-/** 退会（DK-0082・DK-0191）。 */
+/** 退会（DK-0082・DK-0197）。 */
 function Withdraw({ session, here, unsent, asking }: PartProps & { unsent: number }) {
   const { sync } = useDevice();
   const { stays, stillIn, unsure, withdrew } = useSession();

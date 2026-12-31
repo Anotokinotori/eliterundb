@@ -1,4 +1,4 @@
-// 消す3つ（この端末のデータ・サーバーの写し・アカウント）の、押す前の言葉（DK-0189〜DK-0191）。何が消えて、何が残り、いつまで戻せるか。
+// 消す3つ（この端末のデータ・サーバーの写し・アカウント）の、押す前の言葉（DK-0195〜DK-0197）。何が消えて、何が残り、いつまで戻せるか。
 import type { Entered, Gone } from '../../app/status.ts';
 import { dueWord } from '../../frame/band-words.ts';
 import type { Holdings } from '../../store/records.ts';

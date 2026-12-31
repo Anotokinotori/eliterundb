@@ -183,7 +183,7 @@ export class Records {
   readonly #now: () => number;
   readonly #wrote: (kind: SyncKindName) => void;
 
-  /** `now` は、ごみ箱・退避に入れた時刻を決める時計。`wrote` は、本人が書いたあと（`put`・`choosePublish`）に、呼ぶ（DK-0192）。 */
+  /** `now` は、ごみ箱・退避に入れた時刻を決める時計。`wrote` は、本人が書いたあと（`put`・`choosePublish`）に、呼ぶ（DK-0198）。 */
   constructor(db: LocalDb, store: Store, now: () => number = () => Date.now(), wrote: (kind: SyncKindName) => void = () => {}) {
     this.#db = db;
     this.#store = store;

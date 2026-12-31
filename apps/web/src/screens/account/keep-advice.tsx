@@ -13,7 +13,7 @@ import { accountWord } from './sync-says.ts';
 import { hereWord, traitsOf } from './traits.ts';
 import { isAble, isTrouble, useTrouble } from './trouble.ts';
 
-/** iPhone・iPad で、はじめに何かを作ったときに出す、残し方の勧め。出るのは、端末ごとに1回（AUTH-DEC-0004。DK-0192）。 */
+/** iPhone・iPad で、はじめに何かを作ったときに出す、残し方の勧め。出るのは、端末ごとに1回（AUTH-DEC-0004。DK-0198）。 */
 export function KeepAdvice({ clear, due, told }: AdviceProps) {
   const { sync } = useDevice();
   const { session } = useSession();

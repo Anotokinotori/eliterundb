@@ -9,7 +9,7 @@
 // - 保存が、このタブでは、もう使えなくなった知らせ（`displaced`。DK-0061）を、つなぎにつなぐ（回す仕掛けを止めて、様子に出す）。
 // - タブを1つにする仕掛け・タブのあいだの知らせの名前は、保存の名前から作る（保存を分けたら、名前も、分かれる）。
 // - 保存を残してもらう依頼（`navigator.storage.persist()`。DK-0005）は、ここでは、出さない。本人に尋ねる窓を出すブラウザが
-//   あるので、開いただけでは、出さない。本人が書いた、すぐあとに出す（`wrote`。DK-0192）。
+//   あるので、開いただけでは、出さない。本人が書いた、すぐあとに出す（`wrote`。DK-0198）。
 import { neighborOriginOf } from '@eliterundb/domain';
 import type { SyncKindName } from '@eliterundb/sync';
 import { createApiClient, type ApiClient } from '../api/client.ts';

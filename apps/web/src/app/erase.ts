@@ -1,4 +1,4 @@
-// この端末のデータを消して、開き直す（DK-0061・DK-0189）。消すと、枠が画面の中身を外すので、終わりまでの順を、画面ではなく、ここが持つ。
+// この端末のデータを消して、開き直す（DK-0061・DK-0195）。消すと、枠が画面の中身を外すので、終わりまでの順を、画面ではなく、ここが持つ。
 import type { Fresh, TabMemory } from '../navigation/fresh.ts';
 import type { DeviceSync } from '../sync/device-sync.ts';
 import { deviceMemory } from './memory.ts';

@@ -68,7 +68,7 @@ export type Status = {
   readonly storage: Displaced | 'closed' | null;
 };
 
-/** サイトを終える知らせが出ているか。自分のデータを、ファイルで受け取る口は、このときだけ出す（OPS-DEC-0023。DK-0193）。 */
+/** サイトを終える知らせが出ているか。自分のデータを、ファイルで受け取る口は、このときだけ出す（OPS-DEC-0023。DK-0199）。 */
 export const isClosing = ({ notices }: Pick<Status, 'notices'>) => notices.some(({ kind }) => kind === 'closing');
 
 /** まるごと、1つの機能のものである画面：止めているあいだは、開いたときに知らせて、前の画面へ戻す。what：利用者に見せる、機能の名前。 */

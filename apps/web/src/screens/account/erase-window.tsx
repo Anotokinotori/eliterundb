@@ -35,7 +35,7 @@ export function useHoldings() {
   );
 }
 
-/** この端末のデータを消す前に、確かめる窓（DK-0189）。アカウントの画面と、入口（ログインしていない人）から開く。 */
+/** この端末のデータを消す前に、確かめる窓（DK-0195）。アカウントの画面と、入口（ログインしていない人）から開く。 */
 export function EraseWindow({ open, onClose, account, gone, writing = false, focusAfter }: EraseWindowProps) {
   const { sync } = useDevice();
   const { fresh: page } = useSite();
