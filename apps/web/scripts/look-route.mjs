@@ -624,11 +624,12 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
         await until(() => page.evaluate(() => window.sampleMap !== undefined), true);
         return page;
       };
-      /** 絵ごとの、大きさ・まん中の横1列にある青い画素の数・左上の角の色。canvas が汚れていれば、ここで落ちる。 */
+      /** 絵ごとの、大きさ・青い画素の数・左上の角の色。描いていないものと、まだ載っていないもの（抜かすと、every が、1枚も無くても true になる）は、null。canvas が汚れていれば、ここで落ちる。 */
       const seen = (page, from = 0, to = 6) =>
         page.locator('canvas').evaluateAll((all, [a, b]) =>
-          all.slice(a, b).map((canvas) => {
-            if (canvas.width === 300 && canvas.height === 150) return null;
+          Array.from({ length: b - a }, (_, i) => {
+            const canvas = all[a + i];
+            if (canvas === undefined || (canvas.width === 300 && canvas.height === 150)) return null;
             const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
             let blue = 0;
             for (let i = 0; i < data.length; i += 4) if (Math.hypot(data[i] - 36, data[i + 1] - 86, data[i + 2] - 230) < 30) blue++;
