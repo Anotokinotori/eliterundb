@@ -7,7 +7,6 @@ import type { Entered, Gone } from '../../app/status.ts';
 import { dueWord } from '../../frame/band-words.ts';
 import { useSignOut } from '../../frame/sign-out.ts';
 import { useSite } from '../../navigation/here.ts';
-import { restSoon } from '../../navigation/leaving.ts';
 import { Button } from '../../ui/button.tsx';
 import { pressed } from '../../ui/false-press.ts';
 import { Modal } from '../../ui/modal.tsx';
@@ -75,9 +74,7 @@ export function Leave({ session, gone, asking }: { session: Entered | null; gone
   const lost = asked !== null && !rows[asked];
   // 窓のある行が、窓ごと外れた（ほかのタブで、退会の手続きをしたなど）：行が戻ったときに、窓だけが、ひとりでに開き直さないように。
   useEffect(() => {
-    if (!lost) return;
-    close(asked);
-    restSoon();
+    if (lost) close(asked);
   });
   return (
     <>
@@ -219,8 +216,7 @@ function Withdraw({ session, here, unsent, asking }: PartProps & { unsent: numbe
     const [here, still] = [stays(), staying()];
     const got = await sync.withdraw(session.id);
     if ('dueAt' in got) {
-      withdrew({ id: session.id, dueAt: got.dueAt }); // この画面は、開いている窓ごと、外れる
-      return restSoon();
+      return withdrew({ id: session.id, dueAt: got.dueAt }); // この画面は、開いている窓ごと、外れる
     }
     // 届いていて、答えだけが無かったなら、ログインは、もう切れている。
     const lost = got.type === 'offline' || got.type === 'failed';

@@ -14,12 +14,11 @@ import { type Rest, Resting, restOf } from '../../frame/resting.tsx';
 import { Waiting } from '../../frame/says.tsx';
 import { useSignOut } from '../../frame/sign-out.ts';
 import { useSite } from '../../navigation/here.ts';
-import { nowhere } from '../../navigation/leaving.ts';
 import { Link } from '../../navigation/link.tsx';
-import { Button, buttonClass } from '../../ui/button.tsx';
+import { Button, buttonClass, pendingClass } from '../../ui/button.tsx';
 import { cx } from '../../ui/cx.ts';
 import { TextField } from '../../ui/field.tsx';
-import { useHandOff } from '../../ui/hand-off.ts';
+import { nowhere, useHandOff } from '../../ui/hand-off.ts';
 import { announce, clearFail, notify } from '../../ui/notice-list.ts';
 import { Steps } from '../../ui/steps.tsx';
 import type { Device } from '../../sync/assemble.ts';
@@ -168,6 +167,13 @@ const DiscordButton = ({ pending, onClick, children }: { pending: boolean; onCli
   </Button>
 );
 
+/** 札の下に並べる、字だけの操作。pending：押したあと、終わるのを待っている。 */
+const Other = ({ pending = false, onClick, children }: { pending?: boolean; onClick: () => void; children: ReactNode }) => (
+  <button type="button" className={cx(styles.link, pending && pendingClass)} aria-disabled={pending} onClick={() => pending || onClick()}>
+    {children}
+  </button>
+);
+
 /** サイトを止めているあいだの、入口の住所。管理者は、止めたまま、ここから入る（DK-0093）。 */
 function HaltedNote() {
   return useStatus().halted === null ? null : <p className={styles.note}>いまはメンテナンス中です。はじめての方は、終わってから、もう一度、開いてください。</p>;
@@ -193,9 +199,9 @@ function KeyCard({ approval, over }: { approval: boolean; over: boolean }) {
         次へ
       </Button>
       <div className={styles.other}>
-        <button type="button" className={styles.link} aria-disabled={leaving} onClick={() => leaving || void start()}>
+        <Other pending={leaving} onClick={() => void start()}>
           {approval ? '許可された' : '前に入った'}人は、Discordでログイン
-        </button>
+        </Other>
         {keyNeeded ? (
           <p role="status" className={styles.note}>
             {LOGIN_TROUBLE['key-needed']}
@@ -244,9 +250,7 @@ function Again({ over, gone, toKey }: { over: boolean; gone: Gone | undefined; t
       )}
       {over ? null : (
         <div className={styles.other}>
-          <button type="button" className={styles.link} onClick={toKey}>
-            はじめての方は、トークンで申請
-          </button>
+          <Other onClick={toKey}>はじめての方は、トークンで申請</Other>
           <Kept gone={gone} />
         </div>
       )}
@@ -283,8 +287,10 @@ function Kept({ gone, alone = false }: { gone?: Gone | undefined; alone?: boolea
         </Later>
       ) : null}
       <Later
-        act={async () => {
+        act={async (device) => {
           const { EraseWindow } = await site.part('erase', () => import('../account/erase-window.tsx'));
+          // 窓は、消す物の数が分かるまで出ない。それまで、待っていると見せる。
+          await device.records.holdings().catch(() => undefined);
           setWindow(() => EraseWindow);
           setOpen(true);
         }}
@@ -313,9 +319,9 @@ function Later({ act, children }: { act: (device: Device) => Promise<void>; chil
     setDoing(false);
   };
   return (
-    <button type="button" className={styles.link} aria-disabled={doing} onClick={() => doing || void press()}>
+    <Other pending={doing} onClick={() => void press()}>
       {children}
-    </button>
+    </Other>
   );
 }
 
@@ -341,9 +347,9 @@ function Out({ children, more }: { children?: ReactNode; more?: ReactNode }) {
   return (
     <div className={styles.other}>
       {children ? <p className={styles.note}>{children}</p> : null}
-      <button type="button" className={styles.link} aria-disabled={leaving} onClick={() => leaving || out()}>
+      <Other pending={leaving} onClick={out}>
         ログアウト
-      </button>
+      </Other>
       {more}
     </div>
   );

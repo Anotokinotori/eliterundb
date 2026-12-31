@@ -37,7 +37,11 @@ export type Known = { readonly account: string | null; readonly erasing: Seen['e
 export function eraseLines(held: Holdings | null, here: string, { account, erasing, gone }: Known): Lines {
   if (held === null) return [['消えるもの', `${here}に保存したものの全部。いまは読めないので、数は分かりません。`]];
   const goes = ['消えるもの', heldWords(held)] as const;
-  if (held.link === null) return [goes, ['残るもの', `${account === null ? '' : '公開の記録だけ。'}ほかに写しが無いので、戻せません。`]];
+  if (held.link === null) {
+    // ログインしていなければ、公開の記録があるかは、分からない。
+    const stays = gone ? `公開の記録だけ。それも、${dueWord(gone.dueAt)}に消える予定です。` : account !== null && '公開の記録だけ';
+    return [goes, ...(stays ? [['残るもの', stays] as const] : []), ['戻すには', 'ほかに写しが無いので、戻せません。']];
+  }
   const { made, unsent, link } = held;
   const due = gone?.id === link.account ? gone : account === link.account ? erasing : null;
   if (due) return [goes, ['残るもの', `ほかの端末のデータ${due === gone ? '。サーバーの写しと、公開の記録は' : 'と、公開の記録。サーバーの写しは'}、${due.dueAt === null ? '' : `${dueWord(due.dueAt)}に`}消える予定です。`]];

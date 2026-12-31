@@ -16,6 +16,9 @@ export function buttonClass({ tone = 'line', size = 'm', className }: ButtonLook
   return cx(styles.button, styles[tone], size === 's' && styles.small, className);
 }
 
+/** 終わるのを待っている印（下の端を、細い帯が流れる。DK-0108）。ボタンの形でない、押せる字に付ける。 */
+export const pendingClass = styles.pending;
+
 export type ButtonProps = ButtonLook &
   Omit<ComponentPropsWithRef<'button'>, 'style'> & {
     /** 押したあと、終わるのを待っている。名前・幅・焦点はそのままで、続けて押されても受けない（DK-0108）。待つあいだに、disabled を付けない（焦点が無くなる）。 */

@@ -4,7 +4,7 @@ import { SYNC_KINDS } from '@eliterundb/sync';
 import { CANCEL, Cloud, ERASE, KEEP, LINK, LIST, refusedWith, SYNC, UNLINK, WITHDRAW } from '../src/sync/fakes.ts';
 import { firstGoto } from './look-goto.ts';
 
-export function accountChecks({ FRAME, open, hold, serve, same, until, still, link, menu, sheet, quiet: noTrouble, overflow, shownOf, healthy, json, NOBODY, engine }) {
+export function accountChecks({ FRAME, open, hold, serve, same, until, still, link, menu, sheet, quiet: noTrouble, overflow, shownOf, healthy, json, NOBODY, engine, shutStore }) {
   /** 見本の応答のヘッダーは、どの環境でも同じ行だけなので、環境ごとに決める、ゲームの画像の置き場所を、読めない。編成が、頭文字で出る。 */
   const quiet = (page, what) => noTrouble({ troubles: page.troubles.filter((text) => !text.includes('localhost:8281')) }, what);
   const NAME = { ja: 'かなで', romaji: 'Kanade' };
@@ -799,7 +799,7 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await page.reload();
       same('ほかに写しが無いので、戻せないこと', await until(() => mineRow(page), [NEVER, '消す']), [NEVER, '消す']);
       await button(page, DROP).dblclick();
-      const FIRST = ['消えるもの：ルート 2件・ごみ箱 1件', '残るもの：公開の記録だけ。ほかに写しが無いので、戻せません。'];
+      const FIRST = ['消えるもの：ルート 2件・ごみ箱 1件', '残るもの：公開の記録だけ', '戻すには：ほかに写しが無いので、戻せません。'];
       same('押す前に、数と、残るもの', await asks(page), FIRST);
       await settled(page);
       same('続けて2度押しても、消えない', [await dialog(page).count(), await kinds(page)], [1, 2]);
@@ -1269,22 +1269,17 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await until(() => dialog(page).count(), 0);
       await ring(page, WHO());
       await button(page, '退会する').waitFor();
+      // 窓を開いたまま、画面の持ち主が替わると、窓ごと、画面が入れ替わる。
+      for (const [what, session, name] of [['別の人が入った', WHO({ id: 'b2' }), '退会する'], ['ログアウトした', NOBODY, '退会する'], ['ログインしていない所から、入った', WHO(), DROP]]) {
+        await settled(page);
+        await button(page, name).click();
+        const opened = await title();
+        await ring(page, session);
+        same(`窓を開いているあいだに、ほかのタブで、${what}：焦点は、画面の中に残る`, [opened, await until(() => dialog(page).count(), 0), await until(() => page.evaluate(() => document.activeElement?.tagName), 'MAIN')], [name, 0, 'MAIN']);
+      }
 
       // 保存を、まだ開けない（ほかのタブが閉じない、など）：消す物の数が分かるまで、消す窓は出せない。ほかの操作は、できる。
-      // `letOpen` を呼ぶと、そこから開き始める。
-      await page.context().addInitScript(() => {
-        const open = Reflect.get(IDBFactory.prototype, 'open');
-        const may = new Promise((yes) => { globalThis.letOpen = yes; });
-        IDBFactory.prototype.open = function (...args) {
-          const late = new EventTarget();
-          void may.then(() => {
-            const real = open.apply(this, args);
-            for (const name of ['result', 'error', 'transaction']) Object.defineProperty(late, name, { get: () => real[name] });
-            for (const kind of ['success', 'error', 'blocked', 'upgradeneeded']) real.addEventListener(kind, (event) => late[`on${kind}`]?.(event));
-          });
-          return late;
-        };
-      });
+      await shutStore(page.context());
       await page.reload();
       const waits = () => page.locator(`[data-leave] [aria-label="${DROP}"]`).getAttribute('aria-disabled'); // 窓の下にあるときも、見る
       await button(page, DROP).click();

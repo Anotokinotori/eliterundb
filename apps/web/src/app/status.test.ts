@@ -153,7 +153,9 @@ describe('だれがログインしているか', () => {
     ring('left');
     await vi.advanceTimersByTimeAsync(0);
     expect(status.shown().session, '届かなければ、そのまま').toMatchObject({ state: 'in', id: 'a1' });
-    for (const [message, session, seen] of [['', NOBODY, { state: 'out', elsewhere: true }], ['changed', SOMEONE(), { state: 'in', id: 'a1' }], ['', NOBODY, { state: 'out' }]] as const) {
+    ring('changed'); // 続けて、ほかの合図が来ても、忘れない
+    await vi.advanceTimersByTimeAsync(0);
+    for (const [message, session, seen] of [['', NOBODY, { state: 'out', elsewhere: true }], ['changed', SOMEONE(), { state: 'in', id: 'a1' }], ['changed', NOBODY, { state: 'out' }]] as const) {
       answers.session = session;
       if (message) ring(message);
       else void status.askSession();

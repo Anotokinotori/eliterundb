@@ -30,10 +30,14 @@ describe('この端末のデータを消す', () => {
   /** 退会では、公開の記録も消える。 */
   const LEFT = '残るもの：ほかの端末のデータ。サーバーの写しと、公開の記録は、1月3日（土）に消える予定です。';
   const BACK = '戻すには：作ったものは、サーバーの写しが残っていれば、同じアカウントでもう一度つなぐと、戻ります。';
+  const NEVER = '戻すには：ほかに写しが無いので、戻せません。';
+  const LATER = 'それも、1月3日（土）に消える予定です。';
   const [WHEN, IN] = [at(3, 0), { account: 'a1', erasing: null }];
   it.each<[string, Holdings | null, Known, string[]]>([
-    ['つないだことが無い：戻せない', { ...MADE, trash: 1, stash: 2 }, IN, [`${GOES}・ごみ箱 1件・書き換わる前のもの 2件`, '残るもの：公開の記録だけ。ほかに写しが無いので、戻せません。']],
-    ['つないだことが無く、ログインもしていない：公開の記録があるかは、分からない', MADE, { account: null, erasing: null }, [GOES, '残るもの：ほかに写しが無いので、戻せません。']],
+    ['つないだことが無い：戻せない', { ...MADE, trash: 1, stash: 2 }, IN, [`${GOES}・ごみ箱 1件・書き換わる前のもの 2件`, '残るもの：公開の記録だけ', NEVER]],
+    ['つないだことが無く、ログインもしていない：公開の記録があるかは、分からない', MADE, { account: null, erasing: null }, [GOES, NEVER]],
+    ['つないだことが無い、退会の手続き中の人：公開の記録も、消える', MADE, { ...IN, gone: { id: 'a1', dueAt: WHEN } }, [GOES, `残るもの：公開の記録だけ。${LATER}`, NEVER]],
+    ['つないだことが無く、退会を選んで、いま離れた', MADE, { account: null, erasing: null, gone: { id: 'a1', dueAt: WHEN } }, [GOES, `残るもの：公開の記録だけ。${LATER}`, NEVER]],
     ['全部、届いている', LINKED, { ...IN, erasing: false }, [GOES, HERE, '戻すには：作ったものは、同じアカウントでもう一度つなぐと、戻ります。']],
     ['届いていない物がある', { ...LINKED, unsent: 2 }, IN, [GOES, HERE, '戻すには：まだ届いていない 2件は、戻せません。ほかは、同じアカウントでもう一度つなぐと、戻ります。']],
     ['どれも届いていない：戻る物は無い', { ...LINKED, unsent: 15 }, IN, [GOES, HERE, '戻すには：まだ届いていない 15件は、戻せません。']],

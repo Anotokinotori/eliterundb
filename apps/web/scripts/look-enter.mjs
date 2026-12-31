@@ -1,7 +1,7 @@
 // 入口・名前決め・入室していない人に入口だけを見せる関所（DK-0172・DK-0173）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // ほかの確かめは、関所の無い形（look.mode の既定が `open`）で動く。ここだけが、形を替える。
 
-export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanished, renew, reloaded, loadsOf, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet: noTrouble, overflow, healthy, record, json, NOBODY, engine }) {
+export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanished, renew, reloaded, loadsOf, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet: noTrouble, overflow, healthy, record, json, NOBODY, engine, shutStore }) {
   const KEY = 'sample-token-0000000000001'; // 作り物
   /** 見本の応答のヘッダーは、どの環境でも同じ行だけなので、環境ごとに決める、ゲームの画像の置き場所を、読めない。名前決めの見え方が、頭文字で出る。 */
   const quiet = (page, what) => noTrouble({ troubles: page.troubles.filter((text) => !text.includes('localhost:8281')) }, what);
@@ -106,6 +106,29 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanish
       const fresh = await enter(browser, '/');
       same('だれも入っていない端末には、出さない', await shown(fresh, 'アクセストークン'), ['アクセストークン', 0, []]);
       await fresh.context().close();
+      // 窓は、消す物の数が分かるまで出ない。
+      const slow = await enter(browser, '/', { before: both(held, (_, context) => shutStore(context)) });
+      const waits = () => button(slow, 'この端末のデータを消す').evaluate((el) => [el.getAttribute('aria-disabled'), getComputedStyle(el).backgroundImage !== 'none']);
+      const before = await waits();
+      await button(slow, 'この端末のデータを消す').click();
+      await until(() => slow.got.includes('erase-window'), true);
+      await slow.waitForTimeout(300);
+      same('保存を開けるまで、待っていると見せる', [before, await waits(), await slow.getByRole('dialog').count()], [['false', false], ['true', true], 0]);
+      await slow.evaluate(() => globalThis.letOpen());
+      await slow.getByRole('dialog').waitFor();
+      same('開けたら、窓が出る', await slow.locator('[data-stage] button[aria-disabled=true]').count(), 0);
+      for (const [what, session, gone] of [['止められた', WHO({ suspended: true }), '[role=dialog]'], ['入った', WHO(), '[data-stage]']]) {
+        if (what === '入った') {
+          await button(slow, 'この端末のデータを消す').click();
+          await slow.getByRole('dialog').waitFor();
+        }
+        await ring(slow, session);
+        await until(() => slow.locator(gone).count(), 0);
+        const at = what === '入った' ? 'MAIN' : 'H1';
+        same(`窓を開いているあいだに、ほかのタブで、${what}：焦点は、画面の中に残る`, await until(() => slow.evaluate(() => document.activeElement?.tagName), at), at);
+      }
+      quiet(slow, '保存を開けない入口');
+      await slow.context().close();
     },
 
     async '入口：どの住所を開いても、入口だけ'(browser) {

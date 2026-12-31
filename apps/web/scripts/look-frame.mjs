@@ -162,6 +162,21 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
     await page.route(what, async (route) => { await held; await route.fallback().catch(() => {}); });
     return let_go;
   };
+  /** 端末の保存を、ページの中の `letOpen()` を呼ぶまで、開けなくする（ほかのタブが閉じない、など）。 */
+  const shutStore = (context) =>
+    context.addInitScript(() => {
+      const open = Reflect.get(IDBFactory.prototype, 'open');
+      const may = new Promise((yes) => { globalThis.letOpen = yes; });
+      IDBFactory.prototype.open = function (...args) {
+        const late = new EventTarget();
+        void may.then(() => {
+          const real = open.apply(this, args);
+          for (const name of ['result', 'error', 'transaction']) Object.defineProperty(late, name, { get: () => real[name] });
+          for (const kind of ['success', 'error', 'blocked', 'upgradeneeded']) real.addEventListener(kind, (event) => late[`on${kind}`]?.(event));
+        });
+        return late;
+      };
+    });
   /** サイトの今の問い合わせに答え切って、描き終わるまで待つ。答えが届いても、画面が替わらないはずの所で使う（替わるなら、替わった姿を待つ）。 */
   const answered = async (page) => {
     await until(() => page.asking.size, 0);
@@ -1198,7 +1213,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
   Object.assign(checks, moveChecks({ FRAME, open, same, until, still, flushed, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }));
   Object.assign(checks, firstChecks({ FRAME, open, serve, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
   Object.assign(checks, stopChecks({ FRAME, open, hold, serve, askAgain, answered, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
-  Object.assign(checks, enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanished, renew, reloaded, loadsOf, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine }));
-  Object.assign(checks, accountChecks({ FRAME, open, hold, serve, same, until, still, link, menu, sheet, quiet, overflow, shownOf, healthy, json, NOBODY, engine }));
+  Object.assign(checks, enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanished, renew, reloaded, loadsOf, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine, shutStore }));
+  Object.assign(checks, accountChecks({ FRAME, open, hold, serve, same, until, still, link, menu, sheet, quiet, overflow, shownOf, healthy, json, NOBODY, engine, shutStore }));
   return { open, checks, shoot };
 }

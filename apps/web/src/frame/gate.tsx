@@ -3,9 +3,10 @@ import { addressOf } from '@eliterundb/domain';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useEntrance, useMade, useSession, useSignIn, useStatus } from '../app/context.tsx';
 import { gate } from '../app/gate.ts';
-import { leaving as question, restSoon } from '../navigation/leaving.ts';
+import { leaving as question } from '../navigation/leaving.ts';
 import { Link } from '../navigation/link.tsx';
 import { Button, buttonClass } from '../ui/button.tsx';
+import { restSoon } from '../ui/hand-off.ts';
 import { useTouchOnly } from '../ui/media.ts';
 import { Modal } from '../ui/modal.tsx';
 
