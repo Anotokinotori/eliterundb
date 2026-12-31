@@ -1214,6 +1214,6 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
   Object.assign(checks, firstChecks({ FRAME, open, serve, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
   Object.assign(checks, stopChecks({ FRAME, open, hold, serve, askAgain, answered, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
   Object.assign(checks, enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanished, renew, reloaded, loadsOf, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine, shutStore }));
-  Object.assign(checks, accountChecks({ FRAME, open, hold, serve, same, until, still, link, menu, sheet, quiet, overflow, shownOf, healthy, json, NOBODY, engine, shutStore }));
+  Object.assign(checks, accountChecks({ FRAME, open, hold, serve, askAgain, same, until, still, link, menu, sheet, quiet, overflow, shownOf, healthy, json, NOBODY, engine, shutStore }));
   return { open, checks, shoot };
 }

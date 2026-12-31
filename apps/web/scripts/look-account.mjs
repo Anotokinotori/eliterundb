@@ -4,7 +4,7 @@ import { SYNC_KINDS } from '@eliterundb/sync';
 import { CANCEL, Cloud, ERASE, KEEP, LINK, LIST, refusedWith, SYNC, UNLINK, WITHDRAW } from '../src/sync/fakes.ts';
 import { firstGoto } from './look-goto.ts';
 
-export function accountChecks({ FRAME, open, hold, serve, same, until, still, link, menu, sheet, quiet: noTrouble, overflow, shownOf, healthy, json, NOBODY, engine, shutStore }) {
+export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until, still, link, menu, sheet, quiet: noTrouble, overflow, shownOf, healthy, json, NOBODY, engine, shutStore }) {
   /** 見本の応答のヘッダーは、どの環境でも同じ行だけなので、環境ごとに決める、ゲームの画像の置き場所を、読めない。編成が、頭文字で出る。 */
   const quiet = (page, what) => noTrouble({ troubles: page.troubles.filter((text) => !text.includes('localhost:8281')) }, what);
   const NAME = { ja: 'かなで', romaji: 'Kanade' };
@@ -33,6 +33,8 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
   const account = (browser, { session = WHO(), href = '/account', look, api, ...options } = {}) =>
     open(browser, href, { ...options, look: { own: true, mode: 'approval', ...look }, api: { session, 'records/own': own(mine(MINE)), 'records/shown': whole(...OTHERS, MINE), pictures: json(200, { pictures: true, map: true }), ...api } });
   const button = (page, name) => page.getByRole('button', { name, exact: true });
+  /** 自分の記録が届くまでの、仮の面。 */
+  const waiting = (page) => page.locator('main [aria-busy=true]');
   const field = (page, name) => page.getByRole('textbox', { name, exact: true });
   const heading = (page) => page.getByRole('main').getByRole('heading', { level: 2 }).first();
   /** 主役の、見出しから下を、読み上げと同じに読む（見せるだけの字は、除く）。 */
@@ -742,10 +744,11 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
         const page = await device(browser, cloud, options);
         if (large) await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
         await until(() => syncing(page), alone('このPC'));
+        await until(() => waiting(page).count(), 0); // 上の1行が届くと、下のボタンが動く
         const guide = button(page, 'スマホをつなぐ');
         await guide.press('Enter');
         await button(page, 'つないだ端末を見る').click();
-        await until(async () => (await rows(page)).some((text) => text.includes('そのほかのブラウザ')), true);
+        await until(async () => (await rows(page)).some((text) => text.includes('そのほかのブラウザ')) || (await part(page).innerText()), true);
         same(`${what}：開いたことが、読み上げで分かる`, await guide.getAttribute('aria-expanded'), 'true');
         const steps = await part(page).locator('ol > li').allTextContents();
         same(`${what}：つないでいないPCには、先にPCをつなぐことを言う。住所は、鍵も番号も無い`, steps, ['先に、このPCをつなぐ', `スマホで、QRコードを読んで開く${new URL(FRAME).host}/account`, 'このPCと同じDiscordでログインする', '「このスマホをつなぐ」を押す']);
@@ -1142,6 +1145,12 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await button(page, 'この端末のデータを消す').click();
       same('そこから開いた、この端末のデータを消す窓も、写しが消える日を言う。つなぐと戻る、とは言わない', await asks(page), ['消えるもの：公開する項目の選び 1件', allGoes(day)]);
       await go(page, 'やめる');
+      await askAgain(page, { health: healthy({ features: ['login'] }, [{ kind: 'closing', text: 'サイトを終えます', at: 1 }]) });
+      await page.getByText('ログインは、メンテナンス中です').waitFor();
+      await button(page, 'この端末のデータを消す').click();
+      same('そのあと、サイトを終えるあいだのログインを止めても、写しが消える日を言う', await asks(page), ['消えるもの：公開する項目の選び 1件', allGoes(day)]);
+      await go(page, 'やめる');
+      await askAgain(page, { health: healthy() });
       quiet(page, '退会');
       // 入り直して、取り消す。
       const { withdrawing } = cloud.person('a1');
@@ -1479,6 +1488,13 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       same('つながらない札でも、受け取れる', await taken(page, 'この端末のデータを受け取る'), [true, 'eliterundb', ['ルート1']]);
       await far([]);
       same('終える知らせが無ければ、つながらない札に、データへの操作を出さない', await kept(), [0, 0]);
+      // 使っている途中で、ログインが切れた。
+      await serve(page, { health: healthy({ features: ['login'] }, ENDS), session: WHO() });
+      await page.reload();
+      await until(async () => (await leaves(page))?.length, 4);
+      await ring(page, NOBODY);
+      await cover(page).getByText('ログインは、メンテナンス中です').waitFor();
+      same('使っていた画面を覆う札には、データへの操作を出さない', await kept(), [0, 0]);
       quiet(page, '受け取る');
       await serve(page, { health: healthy() });
       await ring(page, WHO());
@@ -1737,6 +1753,25 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       // 載ったばかりで、一覧に、まだ無い。
       const late = await account(browser, { api: { 'records/shown': whole(...OTHERS) } });
       same('一覧に、まだ無ければ、1度だけ読み直して、順位なしで見せる', [await until(() => read(late), HALF), askedFor(late, 'records/own'), askedFor(late, 'records/shown')], [HALF, 2, 2]);
+
+      // 届くまでの面と、届いた物の、高さの差（字の大きさで割る）。
+      for (const [what, options, size] of /** @type {[string, object, number][]} */ ([['PC', { width: 1280 }, 16], ['スマホ', { width: 390, height: 780 }, 16], ['PCで、字が2倍', { width: 1280 }, 32], ['スマホで、字が2倍', { width: 390, height: 780 }, 32]])) {
+        const moved = [];
+        for (const records of [own(mine(MINE)), own()]) {
+          let go = () => {};
+          const held = new Promise((done) => (go = () => done(undefined)));
+          const one = await account(browser, { ...options, api: { 'records/own': records }, before: (page) => page.route('**/api/records/own', async (route) => { await held; await route.fallback(); }) });
+          await one.evaluate((px) => { document.documentElement.style.fontSize = `${px}px`; }, size);
+          const tall = () => one.evaluate(() => document.querySelector('main [aria-busy]').getBoundingClientRect().height);
+          await until(() => waiting(one).count(), 1);
+          const bone = await tall();
+          go();
+          await until(() => waiting(one).count(), 0);
+          moved.push(Math.abs((await tall()) - bone) / size);
+          await one.context().close();
+        }
+        same(`${what}：自分の記録が届いても（あるとき・無いとき）、下の節は、字の高さの4倍より動かない`, moved.map((times) => times <= 4 || times), [true, true]);
+      }
 
       // ログインの答えが、届かない（前に入れた人）。
       const gone = await account(browser);
