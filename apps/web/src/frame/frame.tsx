@@ -134,6 +134,10 @@ export function Frame() {
     coming.current?.cancel();
     coming.current = body.current && comeIn(body.current, how);
   }, away);
+  // 外側（DK-0194）が残り、中の本文だけが替わったときも、焦点は、本文が、もう置いている。
+  useLayoutEffect(() => {
+    came.current = true;
+  }, [here.page, here.id]);
   useSteady();
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const headed = kind === 'public' || kind === 'hunt';

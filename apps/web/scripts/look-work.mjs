@@ -7,7 +7,7 @@ const LIST = '/hunt/routes';
 const [ONE, MANY, STUDY] = ['aaaaaaaaaaaa', 'cccccccccccc', 'eeeeeeeeeeee'].map((id) => `${LIST}/${id}`);
 const NARROW = { width: 390, height: 844 };
 
-export function workChecks({ open, same, until, overflow, engine }) {
+export function workChecks({ open, same, until, menu, sheet, closed, overflow, engine }) {
   const arrived = async (page) => {
     await page.waitForFunction(() => window.sampleMap?.stage.shown().state === 'ready');
     await calm(page);
@@ -127,6 +127,11 @@ export function workChecks({ open, same, until, overflow, engine }) {
       await link(page, '別のルート').click();
       await shows(page, '区間の多いルート');
       same('ルートから、別のルートへ、じかに移っても、頭から。焦点は、題', [await flowOf(page), await focused(page)], [0, '区間の多いルート']);
+      await menu(page).click();
+      await sheet(page).getByRole('link', { name: '自分のルート', exact: true }).click();
+      await closed(page);
+      await shows(page, 'ルートの一覧');
+      same('総合メニューから、同じ外側の中へ移っても、焦点は、題（メニューのボタンへ、戻さない）', await focused(page), 'ルートの一覧');
       same('エラーが無い', page.troubles, []);
 
       const direct = await start(browser, ONE);
