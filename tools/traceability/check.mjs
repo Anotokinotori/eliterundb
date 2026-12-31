@@ -17,23 +17,13 @@ import { fileURLToPath } from 'node:url';
 import { knowledgeRefs, sections } from '../dev-knowledge/refs.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-import { dkRoot, privateHead, loadPublicRecords, verifyPrivateRecords } from './public-records.mjs';
+import { dkRoot, privateHead, loadPublicRecords, readDecisionIds, readDecisions, verifyPrivateRecords } from './public-records.mjs';
 const dir = join(dkRoot, 'traceability');
 const registerPath = join(root, 'Knowledge', 'knowledge', 'decision-register.md');
 const idsPath = join(dir, 'knowledge-ids.json');
 
 const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'));
 const baseOf = (id) => id.replace(/@r\d+$/, '');
-
-/** サブモジュールの決定台帳から、状態が「決定」の番号を読む。 */
-function readRegister() {
-  const ids = [];
-  for (const line of readFileSync(registerPath, 'utf8').split(/\r?\n/)) {
-    const m = line.match(/^\| ([A-Z0-9]+-DEC-\d+(?:@r\d+)?) \| ([^|]+) \|/);
-    if (m && m[2].trim() === '決定') ids.push(m[1]);
-  }
-  return ids;
-}
 
 function knowledgeCommit() {
   try {
@@ -54,7 +44,7 @@ if (args.includes('--sync-ids')) {
     console.error('Knowledge のサブモジュールがありません（git submodule update --init）。');
     process.exit(2);
   }
-  const ids = readRegister();
+  const ids = readDecisionIds();
   writeFileSync(idsPath, JSON.stringify({ ids }, null, 1) + '\n');
   console.log(`決定の番号を取り直しました：${ids.length} 件（Knowledge ${knowledgeCommit()}）`);
   process.exit(0);
@@ -241,11 +231,11 @@ if (args.includes('--issue')) {
     '',
     '## 書く役',
     '',
-    '（親〔進行管理〕のAIが決めて書く。分け方と、添える理由の書き方は DEV-DEC-0051@r9 の4・DEV-DEC-0083@r5・DK-0023。任せたものは、戻った結果を親が確かめてから入れる）',
+    '（親〔進行管理〕のAIが決めて書く。分け方と、添える理由の書き方は DEV-DEC-0051@r10 の4・DEV-DEC-0083@r6・DK-0023。任せたものは、戻った結果を親が確かめてから入れる）',
     '',
     '## 終わりの目安',
     '',
-    '- Knowledge の決定どおりに、実際に操作して動く。確かめは、書いたAIとは別のAIが行う（DEV-DEC-0051@r9・0055）。',
+    '- Knowledge の決定どおりに、実際に操作して動く。確かめは、書いたAIとは別のAIが行う（DEV-DEC-0051@r10・0055）。',
     '- 決めたことのうち、ほかの作業にも効くものと、Knowledge に根拠が無いまま決めたものを、対応する非公開コミットの Dev_knowledge に書き足した（DEV-DEC-0054）。',
     '- 利用者に見える変更は、PR に「見せる」のラベルを付け、画像は載せずに、オーナーに別に送った（DEV-DEC-0054・DK-0023）。',
     '',
@@ -260,7 +250,10 @@ const warnings = [];
 // 1. Knowledge の今の決定と、控えてある番号の一覧が合っているか（サブモジュールがあるときだけ）。
 let current = pinned.ids;
 if (hasSubmodule) {
-  current = readRegister();
+  const { ids, missing, extra } = readDecisions();
+  current = ids;
+  if (missing.length || extra.length)
+    warnings.push(`Knowledge の台帳が、文書の見出しと違います（台帳に無い：${missing.join(' ') || 'なし'}／台帳にだけある：${extra.join(' ') || 'なし'}）。番号は、見出しのほうで確かめました。`);
   const a = new Set(current);
   const b = new Set(pinned.ids);
   const added = current.filter((x) => !b.has(x));

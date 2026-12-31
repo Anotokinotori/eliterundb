@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { projectRecords } from './public-records.mjs';
+import { joinDecisionIds, projectRecords } from './public-records.mjs';
 
 function data() {
   return {
@@ -32,4 +32,18 @@ test('blocks arbitrary contents in permitted fields',()=>{
   ]) {
     const d=data();mutate(d);assert.throws(()=>projectRecords(d));
   }
+});
+test('the headings decide which decisions exist, and the register only orders them',()=>{
+  const register=['GTM-DEC-0001','DEV-DEC-0050@r2','DEV-DEC-0052','KM-DEC-0001'];
+  const same=joinDecisionIds(register,['KM-DEC-0001','DEV-DEC-0052','DEV-DEC-0050@r2','GTM-DEC-0001']);
+  assert.deepEqual(same,{ids:register,missing:[],extra:[]});
+  // The register is generated, so a decision that its generator failed to read must still be tracked.
+  const dropped=joinDecisionIds(register,[...register,'DEV-DEC-0051@r10']);
+  assert.deepEqual(dropped.ids,['GTM-DEC-0001','DEV-DEC-0050@r2','DEV-DEC-0051@r10','DEV-DEC-0052','KM-DEC-0001']);
+  assert.deepEqual(dropped.missing,['DEV-DEC-0051@r10']);
+  // The last of its area, and the first of an area that the register does not know.
+  assert.deepEqual(joinDecisionIds(register,[...register,'DEV-DEC-0099','UI-DEC-0001']).ids,['GTM-DEC-0001','DEV-DEC-0050@r2','DEV-DEC-0052','DEV-DEC-0099','KM-DEC-0001','UI-DEC-0001']);
+  // A row whose heading is gone or has a newer version is not a current decision.
+  const stale=joinDecisionIds(['DEV-DEC-0051@r9','DEV-DEC-0052'],['DEV-DEC-0051@r10','DEV-DEC-0052']);
+  assert.deepEqual(stale,{ids:['DEV-DEC-0051@r10','DEV-DEC-0052'],missing:['DEV-DEC-0051@r10'],extra:['DEV-DEC-0051@r9']});
 });

@@ -26,12 +26,35 @@ export function privateDocs() {
   });
   return walk(dkRoot).filter(p => p.endsWith('.md') && basename(p)!=='register.md');
 }
-export function readDecisionIds() {
-  return readFileSync(join(privateRoot, 'knowledge', 'decision-register.md'), 'utf8').split(/\r?\n/).flatMap(line => {
-    const match = line.match(/^\| ([A-Z0-9]+-DEC-\d+(?:@r\d+)?) \| ([^|]+) \|/);
-    return match?.[2].trim() === '決定' ? [match[1]] : [];
-  });
+const decided = (text, shape) => text.split(/\r?\n/).flatMap(line => {
+  const match = line.match(shape);
+  return match?.[2].trim() === '決定' ? [match[1]] : [];
+});
+/**
+ * 決定の番号の一覧を、台帳（見出しから、道具が作る一覧）と、文書の見出し（正本）から作る。
+ * 台帳だけを読むと、台帳を作る道具が落とした決定を、だれも振り分けないまま進んでしまう。だから、番号は見出しで決め、台帳は並びにだけ使う。
+ * 返すもの：{ ids, missing: 台帳に無い決定, extra: 台帳にだけある決定 }
+ */
+export function joinDecisionIds(register, headings) {
+  const place = id => { const [, area, number] = id.match(/^([A-Z0-9]+)-DEC-(\d+)/); return { area, number: Number(number) }; };
+  const ids = register.filter(id => headings.includes(id));
+  const missing = headings.filter(id => !register.includes(id));
+  for (const id of missing) {
+    const own = place(id);
+    const same = ids.map((x, at) => ({ ...place(x), at })).filter(x => x.area === own.area);
+    ids.splice(same.find(x => x.number > own.number)?.at ?? (same.at(-1)?.at ?? ids.length - 1) + 1, 0, id);
+  }
+  return { ids, missing, extra: register.filter(id => !headings.includes(id)) };
 }
+export function readDecisions() {
+  const top = join(privateRoot, 'knowledge');
+  const register = decided(readFileSync(join(top, 'decision-register.md'), 'utf8'), /^\| ([A-Z0-9]+-DEC-\d+(?:@r\d+)?) \| ([^|]+) \|/);
+  const docs = readdirSync(top, { recursive: true }).map(f => f.replaceAll('\\', '/'))
+    .filter(f => f.endsWith('.md') && f !== 'decision-register.md' && f !== 'governance/log.md' && !f.includes('examples/')).sort();
+  const headings = docs.flatMap(f => decided(readFileSync(join(top, f), 'utf8'), /^\*\*([A-Z][A-Z0-9]*-DEC-\d{4}(?:@r\d+)?)（([^・）]+)/));
+  return joinDecisionIds(register, headings);
+}
+export const readDecisionIds = () => readDecisions().ids;
 
 // Public output is constructed from an explicit allowlist. Never include titles,
 // scopes, prose, paths into private docs, or arbitrary strings from those docs.
