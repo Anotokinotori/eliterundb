@@ -93,6 +93,15 @@ const crawl = (page) =>
     };
     next();
   });
+/** 絵の時計を、`by` 分の1の速さにする。遅い機械でも、出入りの途中を、何こまも描く（出入りは 160 ミリ秒。遅い機械では、1こまで過ぎる）。 */
+const stretch = (page, by) =>
+  page.evaluate((n) => {
+    const from = performance.now();
+    const slow = (at) => from + (at - from) / n;
+    const [real, ask] = [performance.now.bind(performance), requestAnimationFrame.bind(globalThis)];
+    performance.now = () => slow(real());
+    globalThis.requestAnimationFrame = (run) => ask((at) => run(slow(at)));
+  }, by);
 /** 見本の頼みを、`free` を呼ぶまで、握っておく（道が `test` に当たり、`nth` 度めまでのもの）。 */
 const hold = (page, test, nth = Infinity) =>
   inside(page, ({ maps }, [pattern, most]) => {
@@ -582,6 +591,7 @@ export function markChecks({ same, until, open, engine, HOME, overflow }) {
         await go(page, HERE, -1);
         await inside(page, ({ marks }) => marks.show({ domain: true }));
         await settled(page);
+        await stretch(page, 10);
         const inks = await record(page, [[C, [0, 0]]]);
         await inside(page, ({ marks }) => marks.show({ domain: false }));
         await settled(page);
