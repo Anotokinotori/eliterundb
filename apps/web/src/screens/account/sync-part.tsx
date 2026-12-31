@@ -96,7 +96,7 @@ export function SyncPart({ session }: { session: Entered }) {
   }, [trying, running, says]);
 
   /** 押したときのまま（人と、道が通るか）で、is のままか。 */
-  const staying = (is: () => boolean) => stays((now) => isAble(now) === isAble(session) && is());
+  const staying = (...is: (() => boolean)[]) => stays((now) => isAble(now) === isAble(session), ...is);
   /** still：まだ当たるか。done：断られる前に、済んだこと。 */
   const fail = (what: string, { type }: Trouble, still: () => boolean, done = ''): void => {
     const lost = lostLogin(type === 'switched' ? 'other-account' : type); // いまの人は、断りを聞いた所（app/status.ts）が聞き直す
@@ -125,7 +125,7 @@ export function SyncPart({ session }: { session: Entered }) {
   const DO: Readonly<Record<SyncAct | 'leave', () => Promise<void>>> = {
     connect: () => connect(),
     keep: async () => {
-      const still = staying(() => sync.status().link !== 'on' && sync.seen(session.id).erasing !== false);
+      const still = staying(() => sync.status().link !== 'on', () => sync.seen(session.id).erasing !== false);
       const got = await sync.keepCopy(session.id);
       if (got.type !== 'kept') return fail('取り消せませんでした', got, still);
       await connect('予約は、取り消しました。');

@@ -269,12 +269,16 @@ export class SiteStatus {
     return this.#afresh();
   };
 
-  /** いま入っている人を控える。返す関数は、その人が入ったままで、is のままかを答える（できなかった知らせの still。ui/notice-list.ts）。 */
-  readonly stays = (is: (session: Entered) => boolean = () => true) => {
+  /**
+   * いま入っている人を控える。返す関数は、その人が入ったままで、is がどれも、そのままかを答える（できなかった知らせの still。ui/notice-list.ts）。
+   * 控えるときに、もう当たらない is は、見ない：画面がまだ古いまま押されて、できなかったときも、そう言う。
+   */
+  readonly stays = (...is: ((session: Entered) => boolean)[]) => {
     const { session: then } = this.#now;
+    const held = then.state === 'in' ? is.filter((one) => one(then)) : [];
     return (): boolean => {
       const { session } = this.#now;
-      return session.state === 'in' && then.state === 'in' && session.id === then.id && is(session);
+      return session.state === 'in' && then.state === 'in' && session.id === then.id && held.every((one) => one(session));
     };
   };
 

@@ -315,6 +315,19 @@ describe('だれがログインしているか', () => {
     expect(seen).toEqual([[true, false], [false, false], [false, false], [true, true]]);
   });
 
+  test('控えるときに、もう当たらないことは、見ない。当たっていたほうだけを、見続ける', async () => {
+    const { status, answers } = setUp({ session: WITH({ withdrawing: null }) });
+    await status.askSession();
+    let on = true;
+    const [stale, both] = [status.stays(({ withdrawing }) => withdrawing !== null), status.stays(({ withdrawing }) => withdrawing !== null, () => on)];
+    expect([stale(), both()]).toEqual([true, true]);
+    on = false;
+    expect([stale(), both()]).toEqual([true, false]);
+    answers.session = WITH({ id: 'b2', withdrawing: null });
+    await status.askSession();
+    expect(stale(), '人が替わったかは、いつも見る').toBe(false);
+  });
+
   test('ログアウトが届かなければ、ログインのまま', async () => {
     const { status, rung } = setUp({ session: SOMEONE(), 'session/sign-out': null });
     await status.askSession();

@@ -554,10 +554,10 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
 
     async 'アカウント：ほかの所で済んだら、できなかった知らせを下げる'(browser) {
       /** 押して、届かなかった。その知らせは、残っている。 */
-      const failed = async (page, cloud, name, what) => {
+      const failed = async (page, cloud, pressed, what) => {
         await settled(page);
         cloud.down = true;
-        await button(page, name).click();
+        await (typeof pressed === 'string' ? button(page, pressed) : pressed).click();
         await failure(page, `${what}。つながりません。もう一度、押してください。`);
         await settled(page);
         same(`${what}：済むまでは、残る`, (await fails(page)).length, 1);
@@ -628,14 +628,21 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       const told = (await fails(late)).length;
       await one.click();
       same('もとの人で入り直して、外せたら、その知らせは、下がる', [told, await until(() => fails(late), []), await until(() => devices.has('d1'), false)], [1, [], false]);
+      devices.set('d2', Date.now());
+      await fold();
+      await fold();
+      await until(() => one.count(), 1);
+      devices.clear();
       desk.person('a1').erasing = { requestedAt: Date.now(), dueAt: Date.now() + 3 * 86_400_000 };
       await box(late, 'ルート').click();
       await until(async () => (await syncing(late))?.[2], '取り消して、つなぐ');
+      await failed(late, desk, one, '外せませんでした'); // 一覧は、前に読んだまま。もう外れていることは、この端末には、分かっている
       await failed(late, desk, '取り消して、つなぐ', '取り消せませんでした');
       desk.person('a1').erasing = null;
       await fold();
       await fold();
       same('写しを消す予約を、ほかの端末で取り消した', await until(() => fails(late), []), []);
+      await failed(late, desk, '取り消して、つなぐ', '取り消せませんでした'); // 文とボタンは、前のまま
 
       // 押したら、ログインが切れていた。
       desk.who = null;
