@@ -4,7 +4,8 @@ import { ACCOUNT_HEADER } from '@eliterundb/api-contract';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ask, REPLY_WAIT } from '../../api/ask.ts';
 import { useClient, useSession } from '../../app/context.tsx';
-import type { Session } from '../../app/status.ts';
+import { lostLogin } from '../../app/login.ts';
+import type { Entered } from '../../app/status.ts';
 import { type Rest, Resting, restOf } from '../../frame/resting.tsx';
 import { useUnsaved } from '../../navigation/unsaved.tsx';
 import { Button } from '../../ui/button.tsx';
@@ -12,7 +13,7 @@ import { cx } from '../../ui/cx.ts';
 import { IconButton } from '../../ui/icon-button.tsx';
 import { EditIcon } from '../../ui/icons.tsx';
 import { Pending, Skeleton } from '../../ui/image.tsx';
-import { notify } from '../../ui/notice-list.ts';
+import { clearFail, notify } from '../../ui/notice-list.ts';
 import { NameFields, NamePreview } from '../name/name-fields.tsx';
 import { type NameDraft, nameIn, romajiTrouble } from '../name/name-trouble.ts';
 import styles from './account.module.css';
@@ -30,7 +31,7 @@ const NONE: Readonly<Record<NoneWhy, string>> = {
   hidden: '管理者が隠しているので、載っている記録はありません',
 };
 
-export function NameHero({ session }: { session: Extract<Session, { state: 'in' }> }) {
+export function NameHero({ session }: { session: Entered }) {
   const { naming, askSession } = useSession();
   const client = useClient();
   const { name } = session;
@@ -64,6 +65,7 @@ export function NameHero({ session }: { session: Extract<Session, { state: 'in' 
 
   const send = async () => {
     if (next === null || !fresh || sending) return;
+    clearFail('switched', 'name');
     setSending(true);
     const told = naming();
     // だれのつもりで変えるかを書く：ほかのタブでログインが替わっていれば、サーバーが断る。
@@ -78,7 +80,7 @@ export function NameHero({ session }: { session: Extract<Session, { state: 'in' 
       if (isShown) notify({ text: session.named ? '名前を変えました' : '名前を決めました' });
     } else if (reply.type === 'ok') setTrouble('名前を変えられるのは、1日5回までです。');
     else if (reply.type === 'offline') setTrouble('つながりませんでした。もう一度、押してください。');
-    else if (reply.type === 'refused' && reply.code === 'other-account') notify({ tone: 'fail', key: 'name', text: 'ほかのタブでログインが替わったので、名前は変えていません。' });
+    else if (reply.type === 'refused' && lostLogin(reply.code) !== null) notify({ tone: 'fail', key: 'switched', text: `${lostLogin(reply.code)}名前は変えていません。` });
     else if (reply.type === 'refused' && reply.code === 'bad-request') setTrouble('この名前は、使えません。');
     else if (restOf(reply) === null) setTrouble('いまは、変えられませんでした。少し待って、もう一度、押してください。');
   };

@@ -34,10 +34,10 @@ export function ringAt(erasing: Erasing, now: number): number {
 }
 
 /**
- * 期限が来たときに、行を全部消す表（同期の台帳・まとまり・つないだ端末の一覧・予約）。
+ * 期限が来たときに、行を全部消す表（同期の台帳・まとまり・つないだ端末の一覧と手がかり・予約）。
  * 入れ物に、表を足す版は、その表を、ここに足すか、残すかを、決める（試験が、表の形の版の表と、ここを、比べる。erasure.test.ts）。
  */
-export const ERASED_TABLES = ['sync_groups', 'sync_ledger', 'sync_devices', 'copy_erasure'] as const;
+export const ERASED_TABLES = ['sync_groups', 'sync_ledger', 'sync_devices', 'sync_device_traits', 'copy_erasure'] as const;
 
 /** 利用者1人分の、写しを消す予約。Durable Object の中で、1つ作って使う。 */
 export class Erasure {

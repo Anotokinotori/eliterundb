@@ -372,11 +372,12 @@ export class SyncRunner {
       },
       cancel.signal,
       take,
-    ).catch(() => {
+    ).catch((error: unknown) => {
       // もう、この順番ではない（やめた・並び直した）。
       if (session.turn !== turn) return;
-      // 持ち主だったなら、ほかのタブに、取り上げられた。持つ前なら、タブを1つにする仕掛けが、使えない（回さない）。
-      if (session.leading) this.#lost(session);
+      // 持ち主だったなら、ほかのタブに、取り上げられた。Safari の仕組みでは、取り上げられた断り（AbortError）が、持った知らせより先に届くことがある。
+      // ほかの断りが、持つ前に来たなら、タブを1つにする仕掛けが、使えない（回さない）。
+      if (session.leading || (error instanceof DOMException && error.name === 'AbortError')) this.#lost(session);
       else this.#end(session);
     });
   }

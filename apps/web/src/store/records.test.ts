@@ -16,14 +16,16 @@ import {
   type SyncQuota,
   type SyncValues,
 } from '@eliterundb/sync';
-import type { DBCore, DBCoreQuery } from 'dexie';
+import { Dexie, type DBCore, type DBCoreQuery } from 'dexie';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { watchLive } from '../app/watch.ts';
 import { LocalDb, toRow } from './db.ts';
 import {
   AddOnlyKindError,
   InvalidRecordError,
   Records,
+  type Leftovers,
   type NoticeEntry,
   type PendingEntry,
   type PutKindName,
@@ -700,6 +702,36 @@ describe('ごみ箱・退避・知らせを、読む・戻す・捨てる口（R
     }
   });
 
+  it('leftovers：ごみ箱と退避の行に、同じ1件の、いまの値を添える（無い・消してあれば null）。1件が変わっても、見張りが読み直す', async () => {
+    const { records, db, close } = bench();
+    const before = { ...Dexie.dependencies };
+    Dexie.dependencies.indexedDB = new IDBFactory();
+    Dexie.dependencies.IDBKeyRange = IDBKeyRange;
+    const got: unknown[] = [];
+    const now = ({ trash, stash }: Leftovers) => [trash, stash].map((rows) => rows.map((row) => row.now));
+    const stop = watchLive(async () => now(await records.leftovers()), (one) => got.push(one?.now));
+    try {
+      await vi.waitFor(() => expect(got).toEqual([[[], []]]));
+      for (const id of [ID.route1, ID.route2]) await records.put('route', routeOf(id));
+      await records.remove('route', ID.route1);
+      await db.stash.bulkAdd([
+        { kind: 'route', id: ID.route2, value: { name: '前の名前' }, whole: false, why: 'lost', at: 5 },
+        { kind: 'route', id: ID.route1, value: { name: '前の名前' }, whole: false, why: 'lost', at: 6 },
+        { kind: 'route', id: ID.route3, value: { name: '前の名前' }, whole: false, why: 'lost', at: 7 },
+      ]);
+      const { trash, stash } = await records.leftovers();
+      expect(trash).toEqual([{ ...(await records.trash())[0], now: null }]);
+      expect(stash.map(({ id, now: value }) => [id, value])).toEqual([[ID.route3, null], [ID.route1, null], [ID.route2, routeOf(ID.route2)]]);
+      // 1件の表だけが変わったとき。
+      await records.put('route', routeOf(ID.route3, 'あとから作った'));
+      await vi.waitFor(() => expect(got.at(-1)).toEqual([[null], [routeOf(ID.route3, 'あとから作った'), null, routeOf(ID.route2)]]));
+    } finally {
+      stop();
+      Object.assign(Dexie.dependencies, before);
+      close();
+    }
+  });
+
   it('restoreTrash・restoreStash・discard：入れ物に、そのまま渡す（戻すときの時刻は、渡した時計）。答えも、そのまま返す', async () => {
     const db = new LocalDb('test', { indexedDB: new IDBFactory(), IDBKeyRange });
     try {
@@ -709,6 +741,9 @@ describe('ごみ箱・退避・知らせを、読む・戻す・捨てる口（R
         restoreTrash: vi.fn(async (): Promise<Restored> => 'unreadable'),
         restoreStash: vi.fn(async (): Promise<Restored> => 'absent'),
         discard: vi.fn(async () => {}),
+        link: vi.fn(async () => null),
+        unsent: vi.fn(async () => 0),
+        state: vi.fn(async () => ({ syncedAt: null, held: null })),
       };
       let clock = 41;
       const records = new Records(db, store, () => ++clock);
@@ -1250,6 +1285,73 @@ describe('初めて済ませたことの印を、読む・足す口（Records �
     } finally {
       one.close();
       two.close();
+    }
+  });
+});
+
+describe('同期の節が読む口（Records の syncing・link。DK-0186）', () => {
+  it('syncing：数と時刻。deep なら、入らなかった物・断られた物を種類ごとに、場所を取っている物を大きい順に', async () => {
+    const { records, db, store, close } = bench();
+    try {
+      const NONE = { over: [], rejected: [], heavy: [] };
+      expect(await records.syncing(false)).toEqual({ unsent: 0, syncedAt: null, lists: null });
+      expect(await records.syncing(true)).toEqual({ unsent: 0, syncedAt: null, lists: NONE });
+      await store.linkAs('account-1');
+      await store.settle({ syncedAt: 5 });
+      await records.put('run', RUN);
+      for (const id of [ID.route1, ID.route2, ID.route3]) await records.put('route', routeOf(id));
+      await records.remove('route', ID.route3);
+      const unsent = await store.unsent();
+      expect(await records.syncing(false)).toEqual({ unsent, syncedAt: 5, lists: null });
+      expect(await records.syncing(true)).toMatchObject({ lists: NONE });
+      // 無くなった種類の行は、数えない。
+      const mark = async (id: string, change: object) => db.items.update(['route', id], change);
+      await db.items.put({ ...(await db.items.get(['route', ID.route1]))!, kind: 'oldKind', id: 'x', over: true });
+      await mark(ID.route1, { rejected: 'frozen' });
+      expect((await records.syncing(true)).lists).toEqual({ ...NONE, rejected: [{ kind: 'route', count: 1 }] });
+      await mark(ID.route2, { over: true });
+      // 件数ではなく、大きさの順：1件の実走が、2件のルートより大きい（書いたときの「はじめて」の印も、1件）。消したものは、数えない。
+      expect((await records.syncing(true)).lists).toEqual({
+        over: [{ kind: 'route', count: 1 }],
+        rejected: [{ kind: 'route', count: 1 }],
+        heavy: [{ kind: 'run', count: 1 }, { kind: 'route', count: 2 }, { kind: 'firstTimes', count: 1 }],
+      });
+    } finally {
+      close();
+    }
+  });
+
+  it('syncing：どの表が変わっても、見張りが読み直す', async () => {
+    const { records, db, store, close } = bench();
+    // 見張り（liveQuery）は、入口の保存の仕組みがあるときだけ、読む。
+    const before = { ...Dexie.dependencies };
+    Dexie.dependencies.indexedDB = new IDBFactory();
+    Dexie.dependencies.IDBKeyRange = IDBKeyRange;
+    const got: unknown[] = [];
+    const stop = watchLive(async () => records.syncing(true), (one) => got.push(one?.now));
+    try {
+      await vi.waitFor(() => expect(got).toHaveLength(1));
+      await store.settle({ syncedAt: 5 });
+      await vi.waitFor(() => expect(got.at(-1)).toMatchObject({ syncedAt: 5 }));
+      await records.put('route', ROUTE);
+      await vi.waitFor(() => expect(got.at(-1)).toMatchObject({ unsent: 1 }));
+      await db.items.update(['route', ID.route1], { over: true });
+      await vi.waitFor(() => expect(got.at(-1)).toMatchObject({ lists: { over: [{ kind: 'route', count: 1 }] } }));
+    } finally {
+      stop();
+      Object.assign(Dexie.dependencies, before);
+      close();
+    }
+  });
+
+  it('link：同期を選んでいなければ null。選んでいれば、だれに・どうつないでいるか', async () => {
+    const { records, store, close } = bench();
+    try {
+      expect(await records.link()).toBeNull();
+      await store.linkAs('account-1');
+      expect(await records.link()).toEqual({ account: 'account-1', phase: 'on' });
+    } finally {
+      close();
     }
   });
 });

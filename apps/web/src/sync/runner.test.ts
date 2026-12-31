@@ -1478,6 +1478,28 @@ describe('同期を回す仕掛け：同じ保存を開いた2つのタブ', () 
       expect(tab.status()).toEqual({ state: 'stopped' });
     }));
 
+  it.each([true, false])('14h2. 持った知らせの前に、ほかのタブに取り上げられても（AbortError）、並び直して、続ける（画面に出ている：%s）', (shown) =>
+    scene(async (rig) => {
+      const storage = rig.storage();
+      const asked: boolean[] = [];
+      const tab = rig.tab(storage, {
+        shown,
+        hold: async (work, signal, take) => {
+          asked.push(take);
+          if (asked.length > 1) return storage.locks.hold(work, signal, take);
+          await tick();
+          void tick().then(work); // 持った知らせは、断りのあとに来る（Safari の仕組み）
+          throw new DOMException('取り上げられた', 'AbortError');
+        },
+      });
+      tab.runner.start();
+      await rig.advance(0);
+      // 並び直すときは、取り上げ返さない（取り上げ合いが、続かないように）。
+      expect(asked).toEqual([shown, false]);
+      expect(rig.net.calls).toHaveLength(1);
+      expect(tab.status()).toEqual(ready(rig.clock.now()));
+    }));
+
   it('14i. 待つ形で並んだ順番を、やめた（並び直した）あとで、その仕事が呼ばれても、持ち主にならず・様子を変えず・要求を出さず、すぐ次のタブに渡す', () =>
     scene(async (rig) => {
       const storage = rig.storage();

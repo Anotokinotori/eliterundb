@@ -1,7 +1,7 @@
 // 同期の試験が使う、にせもの（時計・Web Locks・BroadcastChannel・サーバー）。本物の待ちは、使わない。
 // 回す仕掛け（runner.test.ts）と、同期のつなぎ（device-sync.test.ts・assemble.test.ts）の試験が、同じものを使う。
 import { ACCOUNT_HEADER, REFUSALS, refusalBody, type RefusalCode } from '@eliterundb/api-contract';
-import { newMemoryServer, readRequest, serve, type JsonObject, type MemoryServer, type SyncKinds } from '@eliterundb/sync';
+import { newMemoryServer, readRequest, serve, type JsonObject, type MemoryServer, type SyncKinds, type SyncQuota } from '@eliterundb/sync';
 import { ROOMY, TEST_KINDS, stored } from '@eliterundb/sync/testing';
 import type { Bell, Clock, Hold } from './runner.ts';
 
@@ -221,11 +221,12 @@ export const ONE: Who = { id: 'account-1', admitted: true, suspended: false };
 export const TWO: Who = { id: 'account-2', admitted: true, suspended: false };
 
 /**
- * 1人分：つないだ端末（名前 → つないだ時刻）と、写しと、写しを消す予約（無ければ、null）と、消した回数と、管理者が、同期を止めた時刻
+ * 1人分：つないだ端末（名前 → つないだ時刻）と、その手がかり（言った端末だけ。受けた値のまま）と、写しと、写しを消す予約（無ければ、null）と、消した回数と、管理者が、同期を止めた時刻
  * （止めていなければ、null）と、退会の予約（無ければ、null。期限が来ても、消さない。試験が、`people` から消す）。
  */
 interface Person {
   readonly devices: Map<string, number>;
+  readonly traits: Map<string, unknown>;
   server: MemoryServer;
   erasing: { readonly requestedAt: number; readonly dueAt: number } | null;
   erased: number;
@@ -271,6 +272,8 @@ export class Cloud {
   who: Who | null = ONE;
   /** つないでおける数。 */
   limit = 3;
+  /** 写しの、保存量の上限。 */
+  quota: SyncQuota = ROOMY;
   /** 予約（写しを消す・退会）を置いてから、消すまでの間（本物は、サーバーが決める。apps/server の user/erasure.ts・account/withdrawal.ts）。 */
   eraseWaitMs = 7 * 24 * 60 * 60_000;
   readonly people = new Map<string, Person>();
@@ -293,7 +296,7 @@ export class Cloud {
   person(id: string): Person {
     let person = this.people.get(id);
     if (person === undefined) {
-      person = { devices: new Map(), server: newMemoryServer(`epoch-${id}`), erasing: null, erased: 0, heldSince: null, withdrawing: null };
+      person = { devices: new Map(), traits: new Map(), server: newMemoryServer(`epoch-${id}`), erasing: null, erased: 0, heldSince: null, withdrawing: null };
       this.people.set(id, person);
     }
     return person;
@@ -387,7 +390,7 @@ export class Cloud {
       person.withdrawing = null;
       return Response.json({ cancelled });
     }
-    const device = (body as { readonly device?: unknown } | undefined)?.device;
+    const { device, traits } = (body ?? {}) as { readonly device?: unknown; readonly traits?: unknown };
     const now = this.#clock.now();
     /**
      * 期限の来た予約があれば、写しも、つないだ端末の一覧も、予約も、消す（写しは、新しい世代の、空の写しになる）。
@@ -406,7 +409,7 @@ export class Cloud {
       case LIST: {
         const pending = erasing();
         // 並びは、本物と同じ（つないだ順。同じ時刻なら、名前の順。apps/server の user/devices.ts）。
-        const devices = [...person.devices].map(([name, linkedAt]) => ({ device: name, linkedAt })).sort((a, b) => a.linkedAt - b.linkedAt || (a.device < b.device ? -1 : 1));
+        const devices = [...person.devices].map(([name, linkedAt]) => ({ device: name, linkedAt, ...(person.traits.has(name) && { traits: person.traits.get(name) }) })).sort((a, b) => a.linkedAt - b.linkedAt || (a.device < b.device ? -1 : 1));
         return Response.json({ devices, limit: this.limit, erasing: pending, heldSince: person.heldSince });
       }
       case LINK:
@@ -417,6 +420,7 @@ export class Cloud {
           if (person.devices.size >= this.limit) return Response.json({ linked: false, erasing: false });
           person.devices.set(device, now);
         }
+        if (traits !== undefined) person.traits.set(device, traits);
         return Response.json({ linked: true, erasing: false });
       case UNLINK:
         if (typeof device !== 'string') return refusedWith('bad-request');
@@ -439,7 +443,7 @@ export class Cloud {
         if (!person.devices.has(request.device)) return refusedWith('unlinked');
         // 管理者が、同期を止めているあいだは、つないだ端末の要求も、受けない。
         if (person.heldSince !== null) return refusedWith('sync-held');
-        const served = serve(this.#kinds, person.server, request, now, ROOMY);
+        const served = serve(this.#kinds, person.server, request, now, this.quota);
         person.server = served.server;
         return Response.json(served.response);
       }

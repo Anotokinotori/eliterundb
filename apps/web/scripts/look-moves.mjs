@@ -417,6 +417,7 @@ export function moveChecks({ FRAME, open, same, until, still, flushed, link, men
         await page.getByRole('button', { name: `下の操作を ${bars} に`, exact: true }).click();
         await page.waitForTimeout(120);
         same(`${bars}：いちばん高い面に合わせる`, await until(lift, want), want);
+        await until(() => page.evaluate(() => globalThis.lifts.at(-1)), want); // 書き留めるのは、次のこま
       }
       same('入れ替えのあいだも、1コマも抜けない', await page.evaluate(() => globalThis.lifts), ['72px', '120px', '72px', '120px', '72px', '120px']);
       await page.getByRole('button', { name: '下の操作をしまう' }).click();
@@ -524,8 +525,11 @@ export function moveChecks({ FRAME, open, same, until, still, flushed, link, men
         same(`${width}：いちばん下の欄が、どちらにも隠れない`, await until(clear, [false, false, true]), [false, false, true]);
         same(`${width}：下の表示も、隠れない`, await until(() => underBar(page), false), false);
         const middle = page.getByLabel('欄 6');
-        await middle.evaluate((el) => { window.scrollTo(0, 0); el.scrollIntoView({ block: 'end' }); });
-        const above = async () => { const [at, low] = await boxesOf(middle, pill(page)); return [at.bottom <= low.top, await reached(middle)]; };
+        const above = async () => {
+          await middle.evaluate((el) => { window.scrollTo(0, 0); el.scrollIntoView({ block: 'end' }); }); // 右下の物の大きさが決まると、空ける高さが替わる。そのつど、送る
+          const [at, low] = await boxesOf(middle, pill(page));
+          return [at.bottom <= low.top, await reached(middle)];
+        };
         same(`${width}：送って見せた欄は、右下の物の上に出る`, await until(above, [true, true]), [true, true]);
         const low = await boxOf(pill(page));
         await page.getByRole('button', { name: '下の操作をしまう' }).click();

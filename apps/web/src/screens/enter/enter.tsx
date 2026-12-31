@@ -5,7 +5,7 @@ import { addressOf, type PageKey } from '@eliterundb/domain';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { ask, REPLY_WAIT } from '../../api/ask.ts';
 import { useClient, useEntrance, useMade, useSession, useSignIn, useStatus } from '../../app/context.tsx';
-import { LOGIN_TROUBLE } from '../../app/login.ts';
+import { LOGIN_TROUBLE, lostLogin } from '../../app/login.ts';
 import type { EntryProps } from '../../frame/entry.tsx';
 import { type Rest, Resting, restOf } from '../../frame/resting.tsx';
 import { Waiting } from '../../frame/says.tsx';
@@ -17,7 +17,7 @@ import { Button, buttonClass } from '../../ui/button.tsx';
 import { cx } from '../../ui/cx.ts';
 import { TextField } from '../../ui/field.tsx';
 import { useHandOff } from '../../ui/hand-off.ts';
-import { announce, notify } from '../../ui/notice-list.ts';
+import { announce, clearFail, notify } from '../../ui/notice-list.ts';
 import { Steps } from '../../ui/steps.tsx';
 import { NameFields, NamePreview } from '../name/name-fields.tsx';
 import { nameIn } from '../name/name-trouble.ts';
@@ -273,16 +273,20 @@ function Out({ children }: { children?: ReactNode }) {
 const dayOf = (at: number) => `${new Date(at).getMonth() + 1}月${new Date(at).getDate()}日`;
 
 function Withdrawing() {
-  const { session, changed } = useSession();
+  const { session, changed, stays } = useSession();
   const client = useClient();
   const [asking, setAsking] = useState(false);
   const dueAt = session.state === 'in' ? session.withdrawing?.dueAt : undefined;
   const cancel = async () => {
+    if (session.state !== 'in') return;
+    clearFail('withdrawal', 'switched');
     setAsking(true);
-    const reply = await ask((init) => client.api.withdrawal.cancel.$post({}, { init }), REPLY_WAIT);
+    const still = stays(({ withdrawing }) => withdrawing !== null);
+    const reply = await ask((init) => client.api.withdrawal.cancel.$post({}, { init, headers: { [ACCOUNT_HEADER]: session.id } }), REPLY_WAIT);
     // もう無かった（ほかの端末で、先に取り消した）ときも、いまを聞き直せば、合う。
     if (reply.type === 'ok') await changed();
-    else notify({ tone: 'fail', key: 'withdrawal', text: '取り消せませんでした。もう一度、押してください。' });
+    else if (reply.type === 'refused' && lostLogin(reply.code) !== null) notify({ tone: 'fail', key: 'switched', text: `${lostLogin(reply.code)}取り消していません。` });
+    else notify({ tone: 'fail', key: 'withdrawal', still, text: '取り消せませんでした。もう一度、押してください。' });
     setAsking(false);
   };
   return (
@@ -319,7 +323,7 @@ function Unreached() {
 /** はじめての名前決め（UI-DEC-0050）。書きかけは、札の外（app/entrance.ts）に持つので、止めているあいだも、ログインし直しても、残る。 */
 function Naming({ enter }: { enter: (open: () => void) => void }) {
   const { draft, entrance } = useEntrance();
-  const { session, naming, changed } = useSession();
+  const { session, naming, changed, stays } = useSession();
   const client = useClient();
   const [sending, setSending] = useState(false);
   const [trouble, setTrouble] = useState<string | null>(null);
@@ -338,7 +342,7 @@ function Naming({ enter }: { enter: (open: () => void) => void }) {
       told(reply.body.runner.name, enter);
     } else if (reply.type === 'ok') {
       // 名前は、もうある（ほかの端末で決めて、きょう、何度も変えた）。
-      notify({ tone: 'fail', key: 'name', text: '名前を変えられるのは、1日5回までです。' });
+      notify({ tone: 'fail', key: 'name', still: stays(), text: '名前を変えられるのは、1日5回までです。' });
       await changed();
     } else if (reply.type === 'offline') setTrouble('つながりませんでした。もう一度、押してください。');
     else if (restOf(reply) === null) setTrouble('いまは、決められませんでした。少し待って、もう一度、押してください。');

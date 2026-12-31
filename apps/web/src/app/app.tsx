@@ -10,7 +10,7 @@ import { leaving } from '../navigation/leaving.ts';
 import { resumed, type Screens, type SheetParts, Site, SiteView } from '../navigation/site.tsx';
 import { place } from '../screens/screens.ts';
 import { pressed } from '../ui/false-press.ts';
-import { notify } from '../ui/notice-list.ts';
+import { clearFail, notify, recheck } from '../ui/notice-list.ts';
 import { UiProvider } from '../ui/provider.tsx';
 import { AppContext, type AppParts } from './context.tsx';
 import { DeviceDoor, DeviceProvider, Inside } from './device.tsx';
@@ -72,6 +72,7 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
   const firsts = new Firsts(table, status, features);
   const news = new News({ entry, status, client: heard, memory: deviceMemory, now: () => Date.now() });
   const door = new DeviceDoor(status, site.part, firsts);
+  const notIn = () => status.shown().session.state !== 'in';
   /** ログインを始める要求は、1つだけ。次を始めたら、前の分は、やめる：あとから届いた答えのクッキーが、いま始めた分を、上書きしない。 */
   let starting = new AbortController();
   const parts: AppParts = {
@@ -83,6 +84,7 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
     entrance,
     client: heard,
     signIn: async (wanted, applying) => {
+      clearFail('login');
       starting.abort();
       const { signal } = (starting = new AbortController());
       /** 書きかけを尋ねる窓と、案内を、重ねない。 */
@@ -101,7 +103,7 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
       const began = await signIn({ client: heard, memory, here: `${location.pathname}${location.search}`, at: site.key(), leave, wanted: still, stop: signal, ...(applying !== undefined && { key: applying }) });
       if (began === 'wrong-key') entrance.refuse();
       else if (began === 'stopped') tellStopped('ログイン');
-      else if (began === 'busy' || began === 'failed') notify({ tone: 'fail', key: 'login', text: LOGIN_TROUBLE[began] });
+      else if (began === 'busy' || began === 'failed') notify({ tone: 'fail', key: 'login', still: notIn, text: LOGIN_TROUBLE[began] });
       return began === 'leaving';
     },
   };
@@ -121,6 +123,7 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
     site.go(addressOf('enter'), { replace: true });
     if (status.shown().session.state !== 'in') void entrance.check(linked.key, true);
   });
+  status.subscribe(recheck);
   // 出かけたページが、ブラウザの「戻る」で、そのまま生き返った。
   window.addEventListener('pageshow', ({ persisted }) => persisted && entrance.settle());
 
@@ -135,7 +138,7 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
       if (state === 'in' && result === 'signed-in') {
         if (entrance.shown().door === 'inside') notify({ text: 'ログインしました' }); // 入口では、段が替わる
       } else if (state === 'out' && result === 'key-needed' && mode !== 'open') entrance.needKey();
-      else if (state === 'out' && result !== 'signed-in') notify({ tone: 'fail', key: 'login', text: LOGIN_TROUBLE[result] });
+      else if (state === 'out' && result !== 'signed-in') notify({ tone: 'fail', key: 'login', still: notIn, text: LOGIN_TROUBLE[result] });
     });
   }
   void status.askHealth();

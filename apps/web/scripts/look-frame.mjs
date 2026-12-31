@@ -188,6 +188,13 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
     await sent;
   };
   const quiet = (page, what) => same(`${what}：止められた物も、エラーも無い`, page.troubles, []);
+  /** 載せ直しで、前の版の束が消えた：載せた先は、無い道に、最初の HTML を返す（控えの決まりは、束と同じ）。 */
+  const vanished = (route) => route.fulfill({ status: 200, contentType: 'text/html', headers: { 'cache-control': 'public, max-age=0, must-revalidate' }, body: '<!doctype html>' });
+  /** 載せ直しで、新しい版が載ったことにする：最初の HTML の、束の名前が違う。開く HTML は、そのまま。 */
+  const renew = async (page) => {
+    const html = await (await page.request.get(`${FRAME}/`)).text();
+    await page.context().route(`${FRAME}/`, (route) => (route.request().isNavigationRequest() ? route.fallback() : route.fulfill({ contentType: 'text/html', body: html.replace(/index-[\w-]+\.js/, 'index-newer.js') })));
+  };
   /**
    * 束が届かず、読み込み直した、そのあとのページになるまで待つ（読み込み直し始めたページに、「読み込めませんでした」が、一瞬出ることがある）。
    * act：読み込み直しになる操作。開いただけで読み込み直すなら、要らない。
@@ -203,7 +210,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
    * 画面が描けるまで待つ。題は、束より先に付き、`/` の題は、配る HTML の題と同じなので、題だけでは分からない。描く前の中身の所は、空か「読み込み中」
    * （まだ作っていない画面にも、置き場所の1枚は、ある）。
    */
-  const arrived = (page) => until(() => page.evaluate(() => { const box = document.querySelector('main')?.lastElementChild; return box?.childElementCount > 0 && !box.textContent.includes('読み込み中'); }), true);
+  const arrived = (page) => until(() => page.evaluate(() => { const box = document.querySelector('main')?.lastElementChild; return box?.childElementCount > 0 && !box.textContent.includes('読み込み中'); }).catch(() => null), true); // 読み込み直しているあいだは、聞けない
 
   const checks = {
     async '枠：移る・戻る・進む・読み込み直す'(browser) {
@@ -294,7 +301,12 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       const kept = (page, name) => page.evaluate((key) => [key in sessionStorage, JSON.stringify(sessionStorage).includes('secret')], name);
       same('押したリンクの覚えに、鍵を残さない', await kept(keyed, 'erd:spots'), [true, false]);
       // 束が届かずに、読み込み直したとき。
-      const lost = await open(browser, `${record(7)}#k=secret`, { before: (p) => p.route('**/assets/device-side-*.js', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' })) });
+      const lost = await open(browser, `${record(7)}#k=secret`, {
+        before: async (p) => {
+          await renew(p);
+          await p.route('**/assets/device-side-*.js', vanished);
+        },
+      });
       await reloaded(lost);
       await lost.getByText('読み込めませんでした').first().waitFor();
       same('読み込み直した印に、鍵を残さない。住所には、残る', [await lost.evaluate(() => location.hash), ...(await kept(lost, 'erd:reloaded'))], ['#k=secret', true, false]);
@@ -882,9 +894,8 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       const page = await open(browser);
       await ready(page);
       const loads = loadsOf(page);
-      // 載せ直しで、前の版の束が消えた：載せた先は、最初の HTML を返す。
-      const gone = (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' });
-      await page.route('**/assets/late-*.js', gone);
+      await renew(page);
+      await page.route('**/assets/late-*.js', vanished);
       await reloaded(page, () => link(page, 'バッグ').click());
       const failed = ['/bag', 'バッグ - EliteRunDB', '読み込めませんでした'];
       same('束が消えていたら、読み込み直して、だめなら、そう出す', await until(() => at(page), failed), failed);
@@ -893,13 +904,13 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       await reloaded(page, () => page.getByRole('button', { name: 'もう一度' }).click());
       same('「もう一度」を押したら、もう1度、ページごと読み込み直す', loads(), 2);
       same('まだ届かなければ、また、そう出す', await until(() => at(page), failed), failed);
-      await page.unroute('**/assets/late-*.js', gone);
+      await page.unroute('**/assets/late-*.js', vanished);
       await page.getByRole('button', { name: 'もう一度' }).click();
       await page.locator('[data-late]').waitFor();
       same('「もう一度」で、描ける', (await at(page)).slice(0, 2), failed.slice(0, 2));
 
       // 「もう一度」は、消える前に、隠れる。隠れた物が、まだ焦点を持っているうちに、次のこまが来ることがある（Chromium で、20 回に1回ほど）。
-      const quick = await open(browser, '/bag', { before: (p) => p.route('**/assets/late-*.js', (route) => route.abort()) });
+      const quick = await open(browser, '/bag', { before: async (p) => { await renew(p); await p.route('**/assets/late-*.js', (route) => route.abort()); } });
       await reloaded(quick);
       await until(() => at(quick), failed);
       await quick.route('**/assets/late-*.js', async (route) => { await new Promise((f) => setTimeout(f, 500)); await route.continue(); });
@@ -957,6 +968,111 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       same('束が届かない：ほかのエラーは無い', page.troubles.filter((t) => !/module script|Unreached|MIME|^Error$/.test(t)), []);
     },
 
+    // 版は同じで、1度だけ届かない（電波が、一瞬とぎれた）。
+    async '枠：束が、1度だけ届かない'(browser) {
+      // 住所を、じかに開く（リンクを指すと、先に1度読むので、そこで届かなかった分は、画面に出ない）。
+      let loads = () => 0;
+      const page = await open(browser, '/bag', { before: async (p) => { loads = loadsOf(p); await p.route('**/assets/late-*.js', (route) => route.abort(), { times: 1 }); } });
+      await page.locator('[data-late]').waitFor();
+      same('何も押さなくても、読み込み直さずに、描ける', [(await at(page)).slice(0, 2), loads()], [['/bag', 'バッグ - EliteRunDB'], 1]);
+      // 見た目の束だけが、1度届かない：見た目の無い画面を出さない。
+      let asks = 0;
+      const bare = await open(browser, '/account', { look: { own: true }, before: (p) => p.route('**/assets/account-*.css', (route) => (++asks === 1 ? route.abort() : route.fallback())) });
+      await arrived(bare);
+      same('見た目だけが届かなくても、見た目のある画面が出る', [await bare.evaluate(() => [...document.styleSheets].some((one) => one.href?.includes('/assets/account-'))), await bare.title(), asks], [true, 'アカウント - EliteRunDB', 2]);
+      // 頼み直しでは直らない形：しばらくして、1度だけ、読み込み直す。`by` は、その束を読む側。そちらが届くまでの頼みは、先読みで、落ちても、読むときに頼み直す。
+      for (const { what, path, look, file, by, lose, turns } of [
+        { what: '画面の束が読む、その先の束', path: '/account', look: { own: true }, file: 'name-fields', by: 'account', lose: (route) => route.abort(), turns: engine() === 'webkit' ? 1 : 0 }, // WebKit は、もう取りに行かない
+        { what: '載せ替えの途中に、HTML が返った束', path: '/account', look: { own: true }, file: 'account', lose: vanished, turns: engine() === 'webkit' ? 1 : 0 }, // WebKit は、覚えた HTML を使い続ける
+        { what: '途中で切れて、読めない束', path: '/bag', file: 'late', lose: (route) => route.fulfill({ contentType: 'text/javascript', body: 'export const A = {' }), turns: 1 },
+      ]) {
+        let opens = () => 0;
+        let read = by === undefined;
+        let over = 0;
+        const lost = new Set();
+        const named = (one, name) => new URL(one.url()).pathname.startsWith(`/assets/${name}-`) && one.url().endsWith('.js');
+        const broken = await open(browser, path, { look, before: async (p) => {
+          opens = loadsOf(p);
+          p.on('requestfinished', (one) => { read ||= named(one, by); });
+          // 読み始めてから 0.3 秒と、その前の先読みを、落とす。どれを落とすかは、頼んだときに決める（答えるのは、ずっとあとになることがある）。
+          p.on('request', (one) => {
+            if (!named(one, file)) return;
+            const first = opens() === 1;
+            if (read && first) over ||= Date.now() + 300;
+            if (over === 0 ? first : Date.now() < over) lost.add(one);
+          });
+          await p.route(`**/assets/${file}-*.js`, (route) => (lost.has(route.request()) ? lose(route) : route.fallback()));
+        } });
+        await arrived(broken);
+        same(`${what}が、読み始めの 0.3 秒だけ届かない：何も押さなくても、描ける。読み込み直した数`, [await broken.getByRole('button', { name: 'もう一度' }).count(), opens() - 1], [0, turns]);
+      }
+    },
+
+    // 出かけ始めると、Firefox と Safari は、読みかけの束を取りやめる。届かなかったと見て読み込み直すと、出かけるのを、止めてしまう。
+    async '枠：束を読む途中で、よそへ出かける'(browser) {
+      /**
+       * times：続けて押す数。押すたびに、頼み直した束も、取りやめになる。
+       * deaf：届かない合図。Safari は、よそのサイトへのリンクと、iPhone・iPad では `beforeunload` を出さず、よそのサイトへの「戻る」では、`navigate` も出さない。
+       * Playwright の WebKit は、よそのサイトとの行き来で、確かめごと落ちるので、合図だけを止めて、まねる。
+       */
+      for (const { how, times = 1, back = false, deaf = [] } of [
+        { how: 'リンク' },
+        { how: 'ブラウザの戻る', back: true },
+        { how: '移る知らせだけが来る、リンク', deaf: ['beforeunload'] },
+        { how: '合図の来ないまま、リンクを続けて3度', times: 3, deaf: ['beforeunload', 'navigate'] },
+      ]) {
+        const page = await open(browser, '/', {
+          before: async (p) => {
+            await p.addInitScript((types) => { for (const type of types) (type === 'navigate' ? window.navigation : window)?.addEventListener(type, (event) => event.stopImmediatePropagation(), true); }, deaf);
+            await p.route('**/away', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<title>よそ</title>' }));
+            await p.route('**/assets/late-*.js', () => {}); // 束は、届かないまま
+            await firstGoto(p, `${FRAME}/away`);
+          },
+        });
+        await ready(page);
+        const let_go = await hold(page, '**/away');
+        await link(page, 'バッグ').click();
+        await until(() => at(page), ['/bag', 'バッグ - EliteRunDB', null]);
+        // 出かける要求の数は、数えない（Chromium は、続けて押した同じリンクを、まとめることがある）。
+        let reloads = 0;
+        page.on('request', (request) => { if (request.isNavigationRequest() && !request.url().endsWith('/away')) reloads++; });
+        // 押すのは、先に全部、頼んでおく（Chromium では、出かけている途中のページに、台本から頼むと、着くまで返らない）。
+        await page.evaluate(([b, n]) => {
+          const leave = () => (b ? history.go(-2) : Object.assign(document.body.appendChild(document.createElement('a')), { href: '/away' }).click());
+          for (let i = 0; i < n; i++) setTimeout(leave, i * 400);
+        }, [back, times]);
+        await page.waitForTimeout(1300 + times * 400); // 読み込み直すなら、もう始めている
+        let_go();
+        same(`${how}：行き先に着く`, await until(() => page.title().catch(() => null), 'よそ'), 'よそ');
+        same(`${how}：読み込み直さない`, reloads, 0);
+        if (deaf.length < 2 || engine() !== 'webkit') quiet(page, `${how}で出かける`); // 行き先を待つあいだ、「読み込めませんでした」も出さない。同じサイトの中へ出かける WebKit は、新しい要求も断るので、合図が無ければ、つながらないと見る
+      }
+
+      // 「もう一度」を押したあと、サイトを見に行くあいだに出かける。Chromium は、見に行った答えを、取りやめない：届いても、読み込み直さない。
+      const page = await open(browser, '/', { before: async (p) => {
+        await p.route('**/away', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<title>よそ</title>' }));
+        await p.route('**/assets/late-*.js', (route) => route.abort());
+      } });
+      await ready(page);
+      const site = (route) => (route.request().isNavigationRequest() ? route.fallback() : route.abort());
+      await page.route(`${FRAME}/`, site);
+      await link(page, 'バッグ').click();
+      const again = page.getByRole('button', { name: 'もう一度' });
+      await again.waitFor();
+      await page.unroute(`${FRAME}/`, site);
+      const [answer, arrive] = [await hold(page, `${FRAME}/`), await hold(page, '**/away')];
+      const looks = page.waitForRequest(`${FRAME}/`);
+      const loads = loadsOf(page);
+      await again.click();
+      await looks;
+      await page.evaluate(() => void setTimeout(() => Object.assign(document.body.appendChild(document.createElement('a')), { href: '/away' }).click()));
+      await page.waitForTimeout(300);
+      answer();
+      await page.waitForTimeout(700); // 読み込み直すなら、もう始めている
+      arrive();
+      same('「もう一度」のあと、サイトを見に行くあいだに出かける：行き先に着く。読み込み直さない', [await until(() => page.title().catch(() => null), 'よそ'), loads()], ['よそ', 1]);
+    },
+
     async '枠：端末の側の束が届かない・枠が描けない'(browser) {
       // 開いたとき：枠は、端末の側を待たない。
       let let_go = () => {};
@@ -967,7 +1083,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       await ready(page);
       quiet(page, '端末の側');
 
-      const bad = await open(browser, '/', { before: (p) => p.route('**/assets/device-side-*.js', (route) => route.abort()) });
+      const bad = await open(browser, '/', { before: async (p) => { await renew(p); await p.route('**/assets/device-side-*.js', (route) => route.abort()); } });
       const failed = ['/', 'EliteRunDB', '読み込めませんでした'];
       await reloaded(bad);
       same('端末の側が届かなければ、そう出す（待ち続けない）', await until(() => at(bad), failed), failed);
@@ -1078,11 +1194,11 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       }
     }
   }
-  Object.assign(checks, sheetChecks({ FRAME, open, hold, serve, askAgain, answered, reloaded, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
+  Object.assign(checks, sheetChecks({ FRAME, open, hold, serve, askAgain, answered, vanished, renew, reloaded, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
   Object.assign(checks, moveChecks({ FRAME, open, same, until, still, flushed, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }));
   Object.assign(checks, firstChecks({ FRAME, open, serve, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
   Object.assign(checks, stopChecks({ FRAME, open, hold, serve, askAgain, answered, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
-  Object.assign(checks, enterChecks({ FRAME, open, hold, serve, askAgain, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine }));
-  Object.assign(checks, accountChecks({ FRAME, open, hold, serve, same, until, still, link, menu, sheet, quiet, overflow, shownOf, json, NOBODY, engine }));
+  Object.assign(checks, enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanished, renew, reloaded, loadsOf, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine }));
+  Object.assign(checks, accountChecks({ FRAME, open, hold, serve, same, until, still, link, menu, sheet, quiet, overflow, shownOf, healthy, json, NOBODY, engine }));
   return { open, checks, shoot };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { add, announce, drop, EMPTY, hold, lasts, leave, type List, type Notice, notices, notify, visible } from './notice-list.ts';
+import { add, announce, clearFail, drop, EMPTY, hold, lasts, leave, type List, type Notice, notices, notify, recheck, visible } from './notice-list.ts';
 
 const texts = (list: List) => visible(list).map((n) => n.text);
 /** 続けて出す。id は、出した順。 */
@@ -75,6 +75,49 @@ test('知らせを出して返る関数を呼ぶと、消える。同じ失敗�
     other();
     expect(texts(notices.list())).toEqual([]);
   }
+});
+
+test('やり直すときに、前の失敗を下げる。見せている物は、消え始め、まだ見せていない物は、すぐ外れる。ほかの知らせは、そのまま', () => {
+  const close = ['A', 'B', 'C'].map((text) => notify(fail(text, text)));
+  close.push(notify({ text: 'D', key: 'A' }));
+  const now = () => notices.list().fails.map(({ text, leaving }) => (leaving ? `${text}（消える途中）` : text));
+  clearFail('A');
+  clearFail('C');
+  clearFail('無い物');
+  expect(now()).toEqual(['A（消える途中）', 'B']);
+  expect(notices.list().now?.text).toBe('D');
+  // すぐに、また失敗したら、新しい知らせになる。
+  const again = notify(fail('A', 'A'));
+  expect(now()).toEqual(['A', 'B']);
+  for (const one of [...close, again]) one();
+  expect(texts(notices.list())).toEqual([]);
+});
+
+describe('まだ当たるか（still）', () => {
+  test('出すときに、もう当たらなければ、出さない。返す関数を呼んでも、ほかの知らせは、そのまま', () => {
+    const other = notify(fail('A', 'send'));
+    const close = notify({ ...fail('B', 'send'), still: () => false });
+    expect(texts(notices.list())).toEqual(['A']);
+    close();
+    expect(texts(notices.list())).toEqual(['A']);
+    other();
+    expect(texts(notices.list())).toEqual([]);
+  });
+  test('分かっていることが替わったら、もう当たらない物だけを下げる。見せている物は、消え始め、まだ見せていない物は、すぐ外れる', () => {
+    const over = new Set<string>();
+    const close = ['A', 'B', 'C', 'D'].map((text) => notify({ ...fail(text, text), still: () => !over.has(text) }));
+    close.push(notify(fail('E', 'E')), notify({ text: 'F' }));
+    const now = () => notices.list().fails.map(({ text, leaving }) => (leaving ? `${text}（消える途中）` : text));
+    recheck();
+    expect(now()).toEqual(['A', 'B', 'C', 'D', 'E']);
+    for (const text of ['A', 'C', 'D', 'E']) over.add(text);
+    recheck();
+    recheck();
+    expect(now(), '決めていない物（E）は、下げない').toEqual(['A（消える途中）', 'B', 'E']);
+    expect(notices.list().now?.text).toBe('F');
+    for (const one of close) one();
+    expect(texts(notices.list())).toEqual([]);
+  });
 });
 
 test('読み上げだけに伝える文は、同じときに2つ来ても、どちらも残り、しばらくすると外れる', () => {

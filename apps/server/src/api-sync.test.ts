@@ -51,7 +51,7 @@ function watching(rest: Bindings = {}) {
           handed.push(body.byteLength);
           return stub.sync(body, seen);
         },
-        linkDevice: (device, seen) => stub.linkDevice(device, seen),
+        linkDevice: (device, seen, traits) => stub.linkDevice(device, seen, traits),
         unlinkDevice: (device, seen) => stub.unlinkDevice(device, seen),
         listDevices: (seen) => stub.listDevices(seen),
         eraseCopy: (seen) => stub.eraseCopy(seen),

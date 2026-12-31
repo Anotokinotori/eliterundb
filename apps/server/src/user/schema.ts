@@ -1,4 +1,4 @@
-// 利用者ごとの入れ物（Durable Object。SQLite。DK-0009）の、表の形の版（DK-0056・DK-0077・DK-0079・DK-0081・DK-0094）。
+// 利用者ごとの入れ物（Durable Object。SQLite。DK-0009）の、表の形の版（DK-0056・DK-0077・DK-0079・DK-0081・DK-0094・DK-0185）。
 //
 // - 版は、入れ物に1つ（`schema_version` の1行）。入れ物が動き始めるたびに、まだ当てていない分だけを、順に当てる。
 // - 表を足すときは、`USER_SCHEMA` の後ろに、1つ足す（前の版は、書き換えない。もう当てた入れ物には、当たらない）。
@@ -22,7 +22,7 @@
 //   時刻で動く処理（起きるのは、退会の期限が来た人の入れ物。消すために起こす。DK-0082）（stores.ts・user-store.ts）。
 // - 当て方（`migrate`）は、切ったもの・消したものの記録の入れ物（recovery/cut-log.ts。DK-0083）と、週ごとの写しの入れ物
 //   （recovery/backup-store.ts。DK-0084）も、自分の一覧を渡して、使う。
-import { DEVICE_TABLES } from './devices.ts';
+import { DEVICE_TABLES, DEVICE_TRAIT_TABLES } from './devices.ts';
 import { ERASURE_TABLES } from './erasure.ts';
 import { HOLD_TABLES } from './hold.ts';
 import { REWIND_TABLES } from './rewind-mark.ts';
@@ -40,6 +40,8 @@ export const USER_SCHEMA: readonly (readonly string[])[] = [
   HOLD_TABLES,
   // 5：1人分だけ、前の時点に戻したことの印と、写しを消した時刻（DK-0094）。
   REWIND_TABLES,
+  // 6：つないだ端末の、手がかり（DK-0185）。
+  DEVICE_TRAIT_TABLES,
 ];
 
 /**

@@ -52,7 +52,10 @@ if (served) args.pop();
 /** 名前のあとに書いた値を、引数から取り出す。 */
 const taken = (name) => {
   const at = args.indexOf(name);
-  return at < 0 ? '' : (args.splice(at, 2)[1] ?? '');
+  if (at < 0) return '';
+  const [, value] = args.splice(at, 2);
+  if (!value || value.startsWith('--')) throw new Error(`${name} のあとに、値を書きます。`); // だまって、ふつうの形で走らない
+  return value;
 };
 const only = taken('--only');
 const slow = taken('--slow');
@@ -611,10 +614,13 @@ const CHECKS = {
     same('Enter で外せる', await raiden.getAttribute('aria-pressed'), 'false');
     const remove = chips.getByRole('button', { name: 'v2 を外す' });
     await remove.focus();
-    await page.keyboard.press('Enter');
+    await page.keyboard.down('Enter');
     await remove.waitFor({ state: 'detached' });
     await page.waitForFunction(() => document.activeElement !== document.body);
     same('外した札にあった焦点は、隣の札に移る', await focused(page), 'タグ: ミドル帯');
+    await page.keyboard.down('Enter'); // 押したまま
+    await page.keyboard.up('Enter');
+    same('Enter を押したままでも、移った先の札は、押さない', await chips.getByRole('button', { name: 'タグ: ミドル帯' }).getAttribute('aria-expanded'), 'false');
     await page.keyboard.press('Enter');
     await page.getByRole('dialog', { name: 'タグを選び直す' }).waitFor();
     same('開く札は、開いていることを伝える', await chips.getByRole('button', { name: 'タグ: ミドル帯' }).getAttribute('aria-expanded'), 'true');
@@ -1902,8 +1908,11 @@ const CHECKS = {
     // 席から外す。焦点は、隣の席へ。
     const all = await seatNames();
     await seats.getByRole('button').last().focus();
-    await page.keyboard.press('Enter');
+    await page.keyboard.down('Enter');
     same('席を押すと外れ、焦点が隣の席に移る', [await until(seatNames, all.slice(0, 3)), await until(() => focusedName(page), all[2])], [all.slice(0, 3), all[2]]);
+    await page.keyboard.down('Enter'); // 押したまま
+    await page.keyboard.up('Enter');
+    same('Enter を押したままでも、外れるのは、1つだけ', await seatNames(), all.slice(0, 3));
     for (let i = 3; i > 0; i--) {
       await page.keyboard.press('Enter');
       await until(async () => (await seatNames()).length, i - 1);
@@ -2073,6 +2082,10 @@ const CHECKS = {
     await place.getByRole('switch', { name: /終わるのを/ }).click();
     await place.getByRole('button', { name: '記録を送る' }).click();
     same('終わると、また受ける', await pressed('pressed'), 1);
+    await place.getByRole('button', { name: '記録を送る' }).focus();
+    for (let i = 0; i < 4; i++) await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    same('Enter を押したままでも、1度', [await pressed('pressed'), await focused(page)], [2, '記録を送る']);
 
     // 見本の送信は 1.5 秒で終わる。押し終わる前に終わらないように、終わりを、こちらで決める。
     await page.evaluate(() => { const real = window.setTimeout.bind(window); window.setTimeout = (act, ms, ...rest) => (ms === 1500 ? ((window.end = act), 0) : real(act, ms, ...rest)); });
@@ -2338,6 +2351,36 @@ const CHECKS = {
     same('止められた物・エラー', page.troubles, []);
   },
 
+  async '押したままのキー'(browser) {
+    const page = await open(browser);
+    /** 押したまま：はじめの1度のあとも、くり返し伝わる。done：はじめの1度で、起きること。 */
+    const held = async (key, done) => {
+      await page.keyboard.down(key);
+      await done?.();
+      for (let i = 0; i < 3; i++) await page.keyboard.down(key);
+      await page.keyboard.up(key);
+    };
+    const link = page.getByRole('link', { name: 'メインルート' }).first();
+    await link.focus();
+    await showNotice(page);
+    await page.keyboard.press('F6');
+    const from = await focusedName(page);
+    await held('Enter', () => until(() => focused(page), 'メインルート'));
+    same('知らせを閉じて、元のリンクへ戻っても、そのリンクは押さない', [from, await focused(page), new URL(page.url()).hash], ['閉じる', 'メインルート', '']);
+    const memo = page.getByRole('textbox', { name: '伝えること' });
+    await memo.fill('あ');
+    await held('Enter');
+    same('数行の欄では、行を足し続ける', await memo.inputValue(), 'あ\n\n\n\n');
+    await page.goto(openAt('detail&layer'));
+    const boxes = () => page.getByRole('dialog', { includeHidden: true }).count();
+    await until(boxes, 2);
+    await still(page);
+    await held('Escape', () => until(boxes, 1));
+    await page.waitForTimeout(300);
+    same('重ねた入れ物は、上の1つだけが閉じる', [await boxes(), await closes(page), await closes(page, 'layerCloses')], [1, 0, 1]);
+    same('止められた物・エラー', page.troubles, []);
+  },
+
   async '名前の札と、その下の物'(browser) {
     /** 「消す」の札が、一覧の品に重なる所まで流して、返す：札と重なる品と、重なりのまん中。 */
     const covering = async (options) => {
@@ -2396,7 +2439,7 @@ const CHECKS = {
       same('止められた物・エラー', page.troubles, []);
       await page.context().close();
     }
-    for (const isTouch of engine === 'firefox' ? [false] : [false, true]) { // Firefox は、指の画面をまねられない
+    for (const isTouch of [false, true]) {
       const { page, field, clear } = await covering({ hasTouch: isTouch });
       await page.mouse.move(...clear);
       const { at } = await under(page);

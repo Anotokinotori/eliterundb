@@ -31,6 +31,7 @@
 //   （scheduled.ts）だけ。止める切り替えは、呼ぶ側が、始める前に見る。
 // - 写しを消す予約を置く・取り消す口は、本人の道のものも、管理者の道のものも、切ったもの・消したものの記録（recovery/cuts.ts。DK-0083）を
 //   添えて、入れ物を呼ぶ（下の `copyCalls`）。入れ物そのものは、記録を知らない。
+import type { DeviceTraits } from '@eliterundb/api-contract';
 import { CANCELLING_AS, isLeaving, type Leaving } from '../account/withdrawal.ts';
 import { type DeclaredList, type Halting, haltsAny, type Reading, type Stops } from '../halt.ts';
 import { type Admin, isChecked } from '../login/admin.ts';
@@ -48,8 +49,8 @@ import type { RewindRefusal, RewindTarget } from './rewind.ts';
  */
 export type SyncReply = { readonly ok: true; readonly text: string } | { readonly ok: false; readonly code: 'bad-request' | 'unlinked' | 'sync-held' };
 
-/** つないだ端末の1つ（DK-0077）。`device` は、端末の保存の名前。`linkedAt` は、つないだ時刻（1970 年からのミリ秒）。 */
-export type LinkedDevice = { readonly device: string; readonly linkedAt: number };
+/** つないだ端末の1つ（DK-0077）。`device` は、端末の保存の名前。`linkedAt` は、つないだ時刻（1970 年からのミリ秒）。`traits` は、端末が言った手がかり（分からなければ、無い。DK-0185）。 */
+export type LinkedDevice = { readonly device: string; readonly linkedAt: number; readonly traits?: DeviceTraits };
 
 /** サーバーの写しを消す予約（DK-0079）。`requestedAt` は、予約を置いた時刻（本人か、管理者が選んだ時。DK-0080）。`dueAt` は、消す時刻（どちらも、1970 年からのミリ秒）。 */
 export type Erasing = { readonly requestedAt: number; readonly dueAt: number };
@@ -125,7 +126,7 @@ export type UserStoreStub = {
    */
   sync(body: Uint8Array, seen: HaltSeen): Promise<SyncReply>;
   /** 端末を、つないだ端末の一覧に足す。 */
-  linkDevice(device: string, seen: HaltSeen): Promise<LinkOutcome>;
+  linkDevice(device: string, seen: HaltSeen, traits: DeviceTraits | null): Promise<LinkOutcome>;
   /** 端末を、つないだ端末の一覧から外す。一覧にあって、外したら、true。 */
   unlinkDevice(device: string, seen: HaltSeen): Promise<boolean>;
   /** つないだ端末の一覧と、写しを消す予約と、同期を止めた時刻。 */
@@ -158,7 +159,7 @@ export type OwnStore = {
   /** 同期の要求を、1つ渡す（`UserStoreStub` の `sync`）。 */
   sync(body: Uint8Array): Promise<SyncReply>;
   /** 端末を、つないだ端末の一覧に足す。 */
-  linkDevice(device: string): Promise<LinkOutcome>;
+  linkDevice(device: string, traits: DeviceTraits | null): Promise<LinkOutcome>;
   /** 端末を、つないだ端末の一覧から外す。一覧にあって、外したら、true。 */
   unlinkDevice(device: string): Promise<boolean>;
   /** つないだ端末の一覧と、写しを消す予約と、同期を止めた時刻。 */
@@ -248,7 +249,7 @@ export function userStore(env: (UserBindings & CutBindings) | undefined, account
   const seen = haltSeenIn(stops);
   return {
     sync: (body) => stub.sync(body, seen),
-    linkDevice: (device) => stub.linkDevice(device, seen),
+    linkDevice: (device, traits) => stub.linkDevice(device, seen, traits),
     unlinkDevice: (device) => stub.unlinkDevice(device, seen),
     listDevices: () => stub.listDevices(seen),
     ...copyCalls(env, account.id, stub, seen),

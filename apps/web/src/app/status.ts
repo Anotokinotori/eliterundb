@@ -32,6 +32,8 @@ export type Session =
       /** 管理者か。見せ方にだけ使う（通すかは、サーバーが決める。DK-0161）。 */
       readonly admin: boolean;
     };
+/** 入っている人。 */
+export type Entered = Extract<Session, { state: 'in' }>;
 
 /** 1日の枠が尽きて止まる、使い道の1つ。`shown`：公開記録を見る。`submit`：記録の申請。 */
 export type BusyPart = 'shown' | 'login' | 'sync' | 'submit' | 'ai';
@@ -268,6 +270,19 @@ export class SiteStatus {
   };
 
   /**
+   * いま入っている人を控える。返す関数は、その人が入ったままで、is がどれも、そのままかを答える（できなかった知らせの still。ui/notice-list.ts）。
+   * 控えるときに、もう当たらない is は、見ない：画面がまだ古いまま押されて、できなかったときも、そう言う。
+   */
+  readonly stays = (...is: ((session: Entered) => boolean)[]) => {
+    const { session: then } = this.#now;
+    const held = then.state === 'in' ? is.filter((one) => one(then)) : [];
+    return (): boolean => {
+      const { session } = this.#now;
+      return session.state === 'in' && then.state === 'in' && session.id === then.id && held.every((one) => one(session));
+    };
+  };
+
+  /**
    * 自分の名前を、決める・変える。送る前に呼び、サーバーが返した名前を、返った関数に渡す：すぐ映し、ほかのタブにも伝える。
    * 待つあいだに、ログインの答えが替わっていたら（別の人・ログアウト・ほかのタブで変えた名前）、映さずに聞き直して、false を返す。
    * show：映す前にすることがあれば、済ませてから put を呼ぶ。
@@ -292,7 +307,7 @@ export class SiteStatus {
     };
   };
 
-  /** ログアウトする。返すもの：できたか。 */
+  /** ログアウトする。返すもの：ログアウトしてあるか（答えが来なくても、ほかのタブで済んでいれば、そう）。 */
   async signOut(): Promise<boolean> {
     const reply = await ask((init) => this.#options.client.api.session['sign-out'].$post({}, { init }), REPLY_WAIT);
     const out = reply.type === 'ok' || (reply.type === 'refused' && reply.code === 'signed-out');
@@ -301,7 +316,7 @@ export class SiteStatus {
       this.#set({ session: { state: 'out', left: true } });
       this.#options.bell?.postMessage('changed');
     }
-    return out;
+    return this.#now.session.state === 'out';
   }
 
   /** ログインの答えが、このタブで替わったこと（ログインして戻ってきた）を、ほかのタブに伝える。 */

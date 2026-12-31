@@ -200,6 +200,18 @@ describe('だれがログインしているか', () => {
     expect([said, status.shown().session, cut]).toEqual([[false], expect.objectContaining({ state: 'in' }), ['session/sign-out']]);
   });
 
+  test('ログアウトの答えが来なくても、ほかのタブで済んでいれば、できたと言う', async () => {
+    const { status, answers, held } = setUp({ session: SOMEONE() });
+    await status.askSession();
+    held.set('session/sign-out', new Promise(() => {}));
+    const said: boolean[] = [];
+    void status.signOut().then((out) => said.push(out));
+    answers.session = NOBODY;
+    await status.askSession();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([said, status.shown().session.state]).toEqual([[true], 'out']);
+  });
+
   test('名前を決めた：聞き直さずに映し、ほかのタブに伝える', async () => {
     const { status, answers, held, rung, count } = setUp({ session: WITH({ name: null }) });
     await status.askSession();
@@ -285,6 +297,35 @@ describe('だれがログインしているか', () => {
       await status.askSession();
       expect(status.shown().session).toMatchObject({ state: 'in', name: null, named: true });
     });
+  });
+
+  test('いま入っている人の控え（stays）：その人が入ったままで、見たいことも、そのままか', async () => {
+    const { status, answers } = setUp({ session: WITH({ withdrawing: { dueAt: 5 } }) });
+    const none = status.stays();
+    await status.askSession();
+    expect(none(), 'だれも入っていないときの控えは、いつも偽').toBe(false);
+    const [same, going] = [status.stays(), status.stays(({ withdrawing }) => withdrawing !== null)];
+    expect([same(), going()]).toEqual([true, true]);
+    const seen = [];
+    for (const session of [WITH({ withdrawing: null }), WITH({ id: 'b2', withdrawing: { dueAt: 5 } }), NOBODY, WITH({ withdrawing: { dueAt: 6 } })]) {
+      answers.session = session;
+      await status.askSession();
+      seen.push([same(), going()]);
+    }
+    expect(seen).toEqual([[true, false], [false, false], [false, false], [true, true]]);
+  });
+
+  test('控えるときに、もう当たらないことは、見ない。当たっていたほうだけを、見続ける', async () => {
+    const { status, answers } = setUp({ session: WITH({ withdrawing: null }) });
+    await status.askSession();
+    let on = true;
+    const [stale, both] = [status.stays(({ withdrawing }) => withdrawing !== null), status.stays(({ withdrawing }) => withdrawing !== null, () => on)];
+    expect([stale(), both()]).toEqual([true, true]);
+    on = false;
+    expect([stale(), both()]).toEqual([true, false]);
+    answers.session = WITH({ id: 'b2', withdrawing: null });
+    await status.askSession();
+    expect(stale(), '人が替わったかは、いつも見る').toBe(false);
   });
 
   test('ログアウトが届かなければ、ログインのまま', async () => {

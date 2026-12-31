@@ -87,7 +87,7 @@ export const SLOW = {
   draw: early(lateDraw),
   /** 次のこまが、いつも遅れる。 */
   frame: early(lateFrame),
-  /** 端末の保存へ書く・読むのが、いつも遅れる。 */
+  /** 端末の保存へ書き終わるのが、いつも遅れる。 */
   store: early(lateStore),
   /** API の答えと、分けた束が、ばらばらに遅れて届く。 */
   reply: async (context) => {

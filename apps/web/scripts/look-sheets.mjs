@@ -1,7 +1,7 @@
 // 重ねて開く入れ物・書きかけの守り・戻る操作（DK-0150〜DK-0152）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本の中身は sample/frame/sheets.tsx。
 
-export function sheetChecks({ FRAME, open, hold, serve, askAgain, answered, reloaded, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }) {
+export function sheetChecks({ FRAME, open, hold, serve, askAgain, answered, vanished, renew, reloaded, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }) {
   const RUN = '7b1c2d3e4f50';
   const person = (n) => `person.hito-${10000001 + n}`;
   const on = (path, ...sheets) => (sheets.length ? `${path}?sheet=${sheets.join(',')}` : path);
@@ -402,15 +402,15 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, answered, relo
       const page = await open(browser, '/ai');
       await people(page);
       const loads = loadsOf(page);
-      const lost = (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' });
-      await page.route('**/assets/late-sheet-*.js', lost);
+      await renew(page);
+      await page.route('**/assets/late-sheet-*.js', vanished);
       await reloaded(page, () => link(page, '遅い物').click());
       const late = shown(['late'], ['遅い物']);
       await box(page, '遅い物').getByText('読み込めませんでした').waitFor();
       await is(page, '束が届かないと、入れ物の中だけで伝える', late);
       same('読み込み直しは、1度だけ。後ろの画面は、出ている', [loads(), await page.locator('[data-people]').count()], [1, 1]);
       same('入れ物の中からは、「ホームへ」を出さない', await box(page, '遅い物').getByRole('link').count(), 0);
-      await page.unroute('**/assets/late-sheet-*.js', lost);
+      await page.unroute('**/assets/late-sheet-*.js', vanished);
       await box(page, '遅い物').getByRole('button', { name: 'もう一度' }).click();
       await page.locator('[data-late-sheet]').waitFor();
       await is(page, '「もう一度」で、描ける', late);

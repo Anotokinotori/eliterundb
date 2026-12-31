@@ -7,6 +7,7 @@ import { createApiClient } from '../api/client.ts';
 import { GameProvider } from '../game/context.tsx';
 import type { Site } from '../navigation/site.tsx';
 import type { Device } from '../sync/assemble.ts';
+import { recheck } from '../ui/notice-list.ts';
 import { useFirstArrival } from './context.tsx';
 import { freeToRead } from './entrance.ts';
 import type { Firsts } from './firsts.ts';
@@ -48,6 +49,7 @@ export class DeviceDoor {
     const device = assembleDevice({ client: createApiClient({ fetch: status.listening((input, init) => fetch(input, init)) }) });
     device.sync.subscribe(({ displaced }) => {
       if (displaced) status.storage(displaced);
+      recheck();
     });
     device.sync.open().then(
       () => {

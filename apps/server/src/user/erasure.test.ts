@@ -149,15 +149,16 @@ describe('写しを消す予約（Erasure）', () => {
     });
   });
 
-  test('消すのは、決めた表（同期の台帳・まとまり・つないだ端末・予約）の行の全部。表と、表の形の版は、残る', async () => {
+  test('消すのは、決めた表（同期の台帳・まとまり・つないだ端末と手がかり・予約）の行の全部。表と、表の形の版は、残る', async () => {
     await inStore((erasure, sql) => {
       sql.exec(`INSERT INTO sync_ledger (id, body) VALUES (1, '{}')`);
       for (const n of [1, 2, 3]) sql.exec(`INSERT INTO sync_groups (n, toc, body) VALUES (?, '[]', '')`, n);
       for (const name of ['a', 'b']) sql.exec(`INSERT INTO sync_devices (name, linked_at) VALUES (?, 1)`, name);
+      sql.exec(`INSERT INTO sync_device_traits (name, kind) VALUES ('a', 'pc')`);
       erasure.request(1_000);
       erasure.erase();
       for (const table of ERASED_TABLES) expect(sql.exec(`SELECT count(*) AS n FROM ${table}`).one(), table).toStrictEqual({ n: 0 });
-      expect(sql.exec('SELECT version FROM schema_version').toArray()).toStrictEqual([{ version: 5 }]);
+      expect(sql.exec('SELECT version FROM schema_version').toArray()).toStrictEqual([{ version: 6 }]);
       // 何も無い入れ物で呼んでも、同じ（投げない）。
       erasure.erase();
       expect(erasure.pending()).toBeNull();
@@ -181,6 +182,7 @@ describe('写しを消す予約（Erasure）', () => {
       sql.exec(`INSERT INTO sync_ledger (id, body) VALUES (1, '{}')`);
       sql.exec(`INSERT INTO sync_groups (n, toc, body) VALUES (1, '[]', '')`);
       sql.exec(`INSERT INTO sync_devices (name, linked_at) VALUES ('a', 1)`);
+      sql.exec(`INSERT INTO sync_device_traits (name, kind) VALUES ('a', 'pc')`);
       sql.exec(`INSERT INTO copy_erasure (id, requested_at, due_at) VALUES (1, 1, 2)`);
       for (let failAt = 1; failAt <= ERASED_TABLES.length; failAt++) {
         let deletes = 0;

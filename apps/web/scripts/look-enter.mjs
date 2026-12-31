@@ -1,7 +1,7 @@
 // 入口・名前決め・入室していない人に入口だけを見せる関所（DK-0172・DK-0173）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // ほかの確かめは、関所の無い形（look.mode の既定が `open`）で動く。ここだけが、形を替える。
 
-export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet: noTrouble, overflow, healthy, record, json, NOBODY, engine }) {
+export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanished, renew, reloaded, loadsOf, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet: noTrouble, overflow, healthy, record, json, NOBODY, engine }) {
   const KEY = 'sample-token-0000000000001'; // 作り物
   /** 見本の応答のヘッダーは、どの環境でも同じ行だけなので、環境ごとに決める、ゲームの画像の置き場所を、読めない。名前決めの見え方が、頭文字で出る。 */
   const quiet = (page, what) => noTrouble({ troubles: page.troubles.filter((text) => !text.includes('localhost:8281')) }, what);
@@ -37,6 +37,9 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, same, 
   const deep = (page) => page.got.filter((name) => ['home', 'late', 'device-side'].includes(name));
   /** 要求の本文を、集める。 */
   const bodies = (page, name) => { const all = []; page.on('request', (r) => { if (new URL(r.url()).pathname === `/api/${name}`) all.push({ body: r.postDataJSON(), account: r.headers()['x-account'] ?? null }); }); return all; };
+  /** 出ている、失敗の知らせの数。 */
+  const failing = (page) => page.locator('[data-notice=fail]:not([data-leaving])').count();
+  /** 画面に戻ったことにして、聞き直させる。 */
   const wake = (page, session) => askAgain(page, session && { session });
   /** ほかのタブで、ログインが替わったことにする。 */
   const ring = async (page, session) => { await serve(page, { session }); await page.evaluate(() => { const bell = new BroadcastChannel('erd:session'); bell.postMessage('changed'); bell.close(); }); };
@@ -383,6 +386,8 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, same, 
       await serve(page, { session: WHO() });
       await go.click();
       same('もう名前があって、きょうは変えられない：訳を言って、中へ', [await until(() => at(page), HOME), await page.getByText('名前を変えられるのは、1日5回までです。').count() > 0], [HOME, true]);
+      await ring(page, NOBODY);
+      same('ログアウトしたら、その訳は、下がる', [await titled(page, 'ログインが切れました'), await until(() => failing(page), 0)], ['ログインが切れました', 0]);
       quiet(page, '名前を決められない');
 
       const other = await enter(browser, record(1), { session: NEW });
@@ -461,6 +466,20 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, same, 
       await button(page, 'はじめての方は、トークンで申請').click();
       same('別の人は、トークンの段へ。押したボタンが消えるので、焦点は、札の題に', [await titled(page, 'アクセストークン'), await until(() => rested(page), true)], ['アクセストークン', true]);
       quiet(page, '書きかけ');
+    },
+
+    async '入口：束が届かない'(browser) {
+      let loads;
+      const page = await enter(browser, '/bag', { session: NOBODY, before: async (p) => { loads = loadsOf(p); await renew(p); await p.route('**/assets/enter-*.js', vanished); } });
+      await reloaded(page);
+      const failed = ['読み込めませんでした', '/bag'];
+      const says = async () => [await page.locator('h1').first().textContent({ timeout: 1000 }).catch(() => null), await path(page)];
+      same('入口の束が消えていたら、読み込み直して、だめなら、そう出す', await until(says, failed), failed);
+      same('読み込み直しは、1度だけ', loads(), 2);
+      await page.unroute('**/assets/enter-*.js', vanished);
+      await button(page, 'もう一度').click();
+      same('「もう一度」で、入口が出る', [await titled(page, 'アクセストークン'), await path(page)], ['アクセストークン', '/bag']);
+      same('中の束は、読んでいない', deep(page), []);
     },
 
     async '入口：前に入れた人・つながらないとき・答えが遅いとき'(browser) {
@@ -563,6 +582,16 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, same, 
       await ring(page, WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }));
       await titled(page, '退会の手続き中です');
       await giveUp(page, '退会を取り消す', 'withdrawal/cancel', '退会を取り消す', '取り消せませんでした。もう一度、押してください。');
+      await hang(page, 'withdrawal/cancel');
+      const dropped = page.waitForEvent('requestfailed', { predicate: (one) => one.url().endsWith('/api/withdrawal/cancel') });
+      await button(page, '退会を取り消す').click();
+      await until(() => button(page, '退会を取り消す').getAttribute('aria-disabled'), 'true');
+      await ring(page, WHO());
+      await until(() => at(page), HOME);
+      await page.clock.fastForward('00:10');
+      await dropped;
+      await page.waitForTimeout(300);
+      same('待つあいだに、ほかのタブで取り消しが済んだら、できなかったとは言わない', [await failing(page), await at(page)], [0, HOME]);
       quiet(page, '時計を進める');
 
       const starts = await enter(browser, `/enter#${KEY}`, { before: (p) => p.clock.install() });
@@ -575,29 +604,61 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, same, 
       starts.on('requestfailed', (one) => { if (one.url().endsWith('/api/login/discord')) stopped = true; });
       await button(starts, '許可された人は、Discordでログイン').click();
       await until(() => button(starts, '許可された人は、Discordでログイン').getAttribute('aria-disabled'), 'true');
+      same('始め直すと、前の失敗の知らせは、下がる', await until(() => failing(starts), 0), 0);
       await button(starts, '次へ').click();
       await titled(starts, '入室を申請する');
       same('ほかの所で始め直すまでは、前の要求を待つ', stopped, false);
       await depart(starts, button(starts, 'Discordでログインして申請'));
       same('始め直したら、前の要求は、やめる', stopped, true);
       quiet(starts, 'ログインを始める');
+      const beside = await enter(browser, '/', { api: { 'login/discord': null } });
+      await titled(beside, 'アクセストークン');
+      await button(beside, '許可された人は、Discordでログイン').click();
+      await until(() => failing(beside), 1);
+      await wake(beside, WHO());
+      same('ほかのタブでログインが済んだら、中へ。できなかった知らせは、下がる', [await until(() => at(beside), HOME), await until(() => failing(beside), 0)], [HOME, 0]);
+      quiet(beside, 'ほかのタブでのログイン');
     },
 
     async '入口：退会の取り消し・ログアウト'(browser) {
-      const page = await enter(browser, '/', { session: WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }), api: { 'withdrawal/cancel': null } });
+      const going = { session: WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }), api: { 'withdrawal/cancel': null } };
+      const page = await enter(browser, '/', going);
       await page.getByText('1月2日に、サーバーのデータを消します。それまでは、取り消せます。').waitFor();
       await button(page, '退会を取り消す').click();
       same('届かなければ、そのまま', [await until(async () => (await page.getByText('取り消せませんでした。もう一度、押してください。').count()) > 0, true), await title(page)], [true, '退会の手続き中です']);
       await serve(page, { 'withdrawal/cancel': json(200, { cancelled: true }), session: WHO() });
       await button(page, '退会を取り消す').click();
-      same('取り消すと、中へ', await until(() => at(page), HOME), HOME);
+      same('取り消すと、中へ。前の失敗の知らせは、下がる', [await until(() => at(page), HOME), await until(() => failing(page), 0)], [HOME, 0]);
       quiet(page, '退会の取り消し');
+      const beside = await enter(browser, '/', going);
+      await button(beside, '退会を取り消す').click();
+      await until(() => failing(beside), 1);
+      await wake(beside, WHO());
+      same('ほかの所で取り消しが済んだら、中へ。できなかった知らせは、下がる', [await until(() => at(beside), HOME), await until(() => failing(beside), 0)], [HOME, 0]);
+      quiet(beside, 'ほかの所での取り消し');
+      for (const [what, status, error] of [['ログインが切れていた', 401, 'signed-out'], ['ほかのタブでログインが替わった', 403, 'other-account']]) {
+        const lost = await enter(browser, '/', going);
+        const sent = bodies(lost, 'withdrawal/cancel');
+        await serve(lost, { 'withdrawal/cancel': json(status, { error }), session: error === 'signed-out' ? NOBODY : WHO({ id: 'b2' }) });
+        await button(lost, '退会を取り消す').click();
+        same(`${what}：だれのつもりかを送り、取り消していないことを言う`, [await until(async () => (await lost.getByText(`${what}ので、取り消していません。`).count()) > 0, true), sent.map(({ account }) => account)], [true, ['a1']]);
+        quiet(lost, what);
+      }
 
-      const out = await enter(browser, '/', { session: WAITING });
+      const out = await enter(browser, '/', { session: WAITING, api: { 'session/sign-out': null } });
       await titled(out, '確認中');
-      await serve(out, { session: NOBODY });
       await button(out, 'ログアウト').click();
-      same('別のアカウントでやり直せる（トークンの段から）', [await titled(out, 'アクセストークン'), out.api.asked.includes('session/sign-out')], ['アクセストークン', true]);
+      same('ログアウトが届かなければ、そのまま', [await until(async () => (await out.getByText('ログアウトできませんでした。もう一度、押してください。').count()) > 0, true), await title(out)], [true, '確認中']);
+      const elsewhere = await enter(browser, '/', { session: WAITING, api: { 'session/sign-out': null } });
+      await titled(elsewhere, '確認中');
+      await button(elsewhere, 'ログアウト').click();
+      await until(() => failing(elsewhere), 1);
+      await wake(elsewhere, NOBODY);
+      same('ほかのタブでログアウトが済んだら、できなかった知らせは、下がる', [await titled(elsewhere, 'アクセストークン'), await until(() => failing(elsewhere), 0)], ['アクセストークン', 0]);
+      quiet(elsewhere, 'ほかのタブでのログアウト');
+      await serve(out, { 'session/sign-out': json(200, {}), session: NOBODY });
+      await button(out, 'ログアウト').click();
+      same('別のアカウントでやり直せる（トークンの段から）。前の失敗の知らせは、下がる', [await titled(out, 'アクセストークン'), await until(() => failing(out), 0)], ['アクセストークン', 0]);
       quiet(out, 'ログアウト');
     },
 
