@@ -53,7 +53,7 @@ const taken = (name) => {
   const at = args.indexOf(name);
   if (at < 0) return '';
   const [, value] = args.splice(at, 2);
-  if (!value) throw new Error(`${name} のあとに、値を書きます。`); // だまって、ふつうの形で走らない
+  if (!value || value.startsWith('--')) throw new Error(`${name} のあとに、値を書きます。`); // だまって、ふつうの形で走らない
   return value;
 };
 const only = taken('--only');
