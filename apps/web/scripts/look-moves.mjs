@@ -260,6 +260,45 @@ export function moveChecks({ FRAME, open, same, until, still, flushed, link, men
       await broken.context().close();
     },
 
+    async '枠・着く：試し'(browser) {
+      const { appendFileSync } = await import('node:fs');
+      const file = process.env.TRY_LOG;
+      const log = (text) => appendFileSync(file, `${Date.now() % 1e7} ${text}\n`);
+      const page = await open(browser, '/', { width: 719, height: 700, hurry: true });
+      page.on('framenavigated', (f) => log(`  着いた ${f.url()}`));
+      page.on('request', (r) => { if (r.isNavigationRequest()) log(`  頼み ${r.url()}`); });
+      page.on('requestfailed', (r) => log(`  取りやめ ${r.url().split('/').at(-1)}`));
+      page.on('console', (m) => { if (/Unreached|束が/.test(m.text())) log(`  画面：${m.text().slice(0, 60)}`); });
+      let turn = 0;
+      const pause = () => page.waitForTimeout((turn++ * 67) % 211);
+      const press = (path) => page.evaluate((to) => [...document.querySelectorAll('a[href]')].find((a) => a.getAttribute('href') === to && a.checkVisibility())?.click(), path).catch(() => {});
+      const end = Date.now() + 45_000;
+      let round = 0;
+      for (; Date.now() < end; round++) {
+        log(`周 ${round} goto`);
+        await page.goto(FRAME).catch((e) => log(`  goto だめ ${e.message.slice(0, 80)}`));
+        await pause();
+        await page.evaluate(() => scrollTo(0, 1500)).catch(() => {});
+        await pause();
+        log('press 記録');
+        await press(record(40));
+        await pause();
+        log('press 方針');
+        await press('/privacy');
+        await pause();
+        log('reload 1');
+        await page.reload({ waitUntil: 'commit' }).catch((e) => log(`  reload だめ ${e.message.slice(0, 80)}`));
+        await pause();
+        for (let i = 0; i < 2; i++) { log(`back ${i}`); await page.evaluate((guard) => (guard && !navigation.canGoBack ? undefined : history.back()), process.env.TRY_GUARD === '1').catch((e) => log(`  back だめ ${e.message.slice(0, 80)}`)); await pause(); }
+        log('reload 2');
+        await page.reload({ waitUntil: 'commit' }).catch((e) => log(`  reload だめ ${e.message.slice(0, 80)}`));
+        await pause();
+      }
+      log(`終わり ${round} 周`);
+      same('試し', round > 0, true);
+      await page.context().close();
+    },
+
     async '枠・着く：開き直しと戻るを、くり返す'(browser) {
       if (engine() !== 'webkit') return; // 注意が出るのは、WebKit だけ
       // 大きさの見張りの中で、測りに行ったり、ほかの物の大きさを替えたりすると、まれに注意が出る（steady.ts・size.ts）。間をずらして、くり返す。

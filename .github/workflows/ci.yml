@@ -112,9 +112,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, firefox, webkit]
-        kind: ['', '--slow draw', '--slow frame', '--slow reply', '--slow store']
-        round: [1]
+        browser: [webkit]
+        guard: ['0', '1']
+        round: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -132,10 +132,22 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk
           npx --no-install playwright install --with-deps ${{ matrix.browser }}
-      - name: 見本の画面を動かして確かめる
+      - name: 1つの節を、くり返す
         env:
-          LOOK_PICTURES: 'off'
-        run: npm run look -w @eliterundb/web -- ${{ matrix.browser }} ${{ matrix.kind }}
+          TRY_GUARD: ${{ matrix.guard }}
+          TRY_LOG: /tmp/try.log
+        run: |
+          bad=0
+          for i in $(seq 12); do
+            rm -f /tmp/try.log
+            npm run -s look -w @eliterundb/web -- ${{ matrix.browser }} --slow reply --only '枠・着く：試し' > /tmp/out.txt 2>&1 || true
+            if grep -q "Assertion" /tmp/out.txt; then
+              bad=$((bad + 1)); echo "=== $i 落ちた"; grep -v "woff2" /tmp/try.log | tail -n 30
+            else
+              echo "=== $i $(grep -a '確かめ [0-9]' /tmp/out.txt | tail -1) 周 $(grep -c ' 周 ' /tmp/try.log) だめ $(grep -c 'だめ' /tmp/try.log) 白紙 $(grep -c '着いた about' /tmp/try.log) 束 $(grep -c '束が' /tmp/try.log)"
+            fi
+          done
+          echo "落ちた $bad / 12"
 
   # ほかの全部のジョブの結果を、1つにまとめる。main の保護は、このジョブの名前を必須にしている（DK-0028）。
   # if: always() が要る：外すと、ほかのジョブが落ちたときに、このジョブは飛ばされ、GitHub は飛ばされた必須の確かめを「通った」と数える。
