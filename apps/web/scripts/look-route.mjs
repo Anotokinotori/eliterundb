@@ -353,7 +353,8 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
       await settled(page);
       const { at: put } = await stopNow(page, 1);
       const now = await inside(page, ({ stage }) => stage.look());
-      same('板の下で離しても、見えている端に置く', [put.x > now.box[0], (put.x - now.box[0]) * 2 ** now.zoom < 40, box[0] < before.x], [true, true, true]);
+      const inner = (put.x - now.box[0]) * 2 ** now.zoom;
+      same(`板の下で離しても、見えている端の、印が切れない所に置く（${Math.round(inner)}px）`, [inner >= 13, inner < 40, box[0] < before.x], [true, true, true]);
       same('地図の外までは、送れない', await (async () => {
         const grab = await at(page, 1);
         await go(page, put, -0.6);
@@ -654,7 +655,7 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
       same('外したら、頼んだものも、やめる', await until(() => slow.evaluate(() => window.sampleMap.maps.flying), 0), 0);
       same('エラーが無い', slow.troubles, []);
 
-      // 1枚ずつ、じかに頼む。`right`：いちばん右の青い画素の、右の端からの長さ。`digits`：まん中の横1列の、いちばん左の菱形の中にある、白い画素の数。`sum`：絵が同じかを見る数。
+      // 1枚ずつ、じかに頼む。`right`・`tall`：いちばん右と、上下の青い画素の、端からの長さ。`digits`：まん中の横1列の、いちばん左の菱形の中にある、白い画素の数。`sum`：絵が同じかを見る数。
       const one = await list();
       const paint = (width, height, stops, range = null) =>
         inside(one, async ({ pictures }, [size, all, some]) => {
@@ -664,10 +665,15 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
           const { data } = canvas.getContext('2d').getImageData(0, 0, size.width, size.height);
           const isBlue = (i) => Math.hypot(data[i] - 36, data[i + 1] - 86, data[i + 2] - 230) < 30;
           let most = 0;
-          for (let i = 0; i < data.length; i += 4) if (isBlue(i)) most = Math.max(most, (i / 4) % size.width);
+          const rows = [];
+          for (let i = 0; i < data.length; i += 4) {
+            if (!isBlue(i)) continue;
+            most = Math.max(most, (i / 4) % size.width);
+            rows.push(Math.floor(i / 4 / size.width));
+          }
           const row = Array.from({ length: size.width }, (_, x) => (Math.floor(size.height / 2) * size.width + x) * 4);
           const step = row.slice(row.findIndex(isBlue)).slice(0, 26);
-          return { how, right: size.width - 1 - most, digits: step.filter((i) => Math.min(data[i], data[i + 1], data[i + 2]) > 200).length, sum: data.reduce((sum, v) => (sum * 31 + v) | 0, 0) };
+          return { how, right: size.width - 1 - most, tall: [rows[0], size.height - 1 - rows.at(-1)], digits: step.filter((i) => Math.min(data[i], data[i + 1], data[i + 2]) > 200).length, sum: data.reduce((sum, v) => (sum * 31 + v) | 0, 0) };
         }, [{ width, height }, stops, range]);
       const at_ = (x, y) => ({ map: '1', floor: null, x, y });
       const warp = (x, y) => ({ kind: 'warp', warp: 'a', at: at_(x, y), name: null });
@@ -677,6 +683,9 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
       const isClear = ({ right }) => right >= 2 && right <= 24;
       same(`右の端に並べた3つのワープが、切れない。1つの区間だけの絵では、ずらさない（${stacked.right}・${single.right}）`, [isClear(stacked), isClear(single)], [true, true]);
       same('1つの区間の絵は、その区間だけのルートの絵と、同じ', single.sum, (await paint(240, 160, same3.slice(4))).sum);
+      // 縦に長いルートを、低い絵に入れる：上と下の端のワープの印が、切れない（枠に触れていない）。
+      const { tall } = await paint(200, 60, [warp(1000, -1000), warp(1000, 5000)]);
+      same(`縦に長いルートの、上と下の端の印が、切れない（${tall}）`, tall.every((far) => far >= 1 && far <= 12), true);
       const pair = [warp(-1000, 2000), group(3000, 2000)];
       same('小さな絵には、区間の番号を書かない。大きな絵には、書く', [(await paint(240, 160, pair)).digits, (await paint(480, 320, pair)).digits > 0], [0, true]);
       same('とても大きな絵も、描き終わる（後ろの絵を、待たせたままにしない）', [(await paint(3840, 2160, [warp(-3000, 2000), group(2000, 4500)])).how, (await paint(240, 160, same3)).how], ['ground', 'ground']);
