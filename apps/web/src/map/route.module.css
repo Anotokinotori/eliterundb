@@ -63,7 +63,7 @@
   /* ルートの絵1枚。描くまでは、画像が届く前の枠と、同じ色。 */
   .picture {
     display: block;
-    object-fit: cover; /* 描いたあとで大きさが変わっても、縦横の比は、保つ */
+    object-fit: cover; /* 大きさが替わって、描き直すまでのあいだも、縦横の比は、保つ */
     background-color: var(--color-wash);
   }
 }

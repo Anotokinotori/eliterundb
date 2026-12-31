@@ -90,12 +90,12 @@ type RoutePictureProps = {
   /** 大きさは、ここで決める。 */
   className?: string;
 };
-/** ルートの絵1枚（DK-0193）。見える所に近づいたら描く。描く前に離れたら、やめる。 */
+/** ルートの絵1枚（DK-0193）。見える所に近づいたら描く。描く前に離れたら、やめる。大きさが替わったら、描き直す。 */
 export function RoutePicture({ pictures, stops, range = null, label, className }: RoutePictureProps) {
   const self = useRef<HTMLCanvasElement>(null);
   const [isNear, setNear] = useState(false);
-  /** 大きさがあるか。閉じた箱の中で載ったら、開いたときに描く。 */
-  const [hasRoom, setRoom] = useState(true);
+  /** 測った大きさ。測る前と、閉じた箱の中では 0（0 では、描かない）。 */
+  const [[width, height], setSize] = useState<readonly [number, number]>([0, 0]);
   const turn = useSyncExternalStore(pictures.subscribe, pictures.turn);
   const [first, last] = [range?.first ?? null, range?.last ?? null];
   useEffect(() => {
@@ -103,7 +103,7 @@ export function RoutePicture({ pictures, stops, range = null, label, className }
     if (el === null) return undefined;
     const near = new IntersectionObserver((all) => setNear(all.at(-1)?.isIntersecting ?? false), { rootMargin: '200px' });
     near.observe(el);
-    const stop = watchSize([el], () => setRoom(el.clientWidth > 0 && el.clientHeight > 0));
+    const stop = watchSize([el], () => setSize([el.clientWidth, el.clientHeight]));
     return () => {
       near.disconnect();
       stop();
@@ -112,9 +112,8 @@ export function RoutePicture({ pictures, stops, range = null, label, className }
   useEffect(() => {
     if (self.current === null || !isNear) return undefined;
     const stop = new AbortController();
-    const { clientWidth: width, clientHeight: height } = self.current;
     void pictures.paint(self.current, { stops, range: first === null || last === null ? null : { first, last }, width, height, ratio: Math.min(2, devicePixelRatio) }, stop.signal);
     return () => stop.abort();
-  }, [pictures, stops, first, last, isNear, hasRoom, turn]);
+  }, [pictures, stops, first, last, isNear, width, height, turn]);
   return <canvas ref={self} role={label ? 'img' : undefined} aria-label={label || undefined} aria-hidden={label ? undefined : true} className={cx(styles.picture, className)} />;
 }

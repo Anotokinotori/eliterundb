@@ -464,6 +464,7 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
         await more.click();
         await less.click();
         same(`${name}：押すと、1つずつ変わる`, [(await stopNow(page, 1)).plannedCount, await said(page), await tool.getByRole('status').textContent()], [5, '数 1 5', '予定5体']);
+        await until(() => tool.evaluate((el) => el.getAnimations({ subtree: true }).length), 0); // 押して縮んだ形が、戻り終わるまで
         const boxes = [await less.boundingBox(), await more.boundingBox()];
         const side = options.hasTouch ? 44 : 32;
         same(`${name}：印の両どなりに出て、${side}px より小さくない。印は、隠さない`, [boxes.every(({ width, height }) => width >= side && height >= side), boxes[0].x + boxes[0].width <= x - 13, boxes[1].x >= x + 13, await overflow(page)], [true, true, true, 0]);
@@ -745,6 +746,26 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
       const shut = await seen(one, 0, 1);
       await one.evaluate(() => (document.body.style.width = ''));
       same('大きさの無い所に載せたものは、大きさが出来たら、描く', [shut, await until(() => isPainted(one, 0, 1), true)], [[null], true]);
+      // 大きさを測る前に、開く：測ったときには、もう大きさがある。
+      await inside(one, ({ show: put }) => put(false));
+      await until(() => one.locator('canvas').count(), 0);
+      await inside(one, async ({ show: put }) => {
+        const [frame, held] = [window.requestAnimationFrame, []];
+        window.requestAnimationFrame = (act) => -held.push(act);
+        document.body.style.width = '0';
+        put(true);
+        await new Promise((done) => setTimeout(done, 600)); // 載って、見える所に近いと分かるまで（早すぎても、落ちはしない）
+        document.body.style.width = '';
+        window.requestAnimationFrame = frame;
+        for (const act of held) frame(act);
+      });
+      same('大きさを測る前に開いても、描く', await until(() => isPainted(one, 0, 6), true), true);
+      const fits = () => one.locator('canvas').evaluateAll((all) => all.slice(0, 6).map((canvas) => [canvas.clientWidth, canvas.width, canvas.height === canvas.clientHeight]));
+      const wide = await fits();
+      await one.evaluate(() => (document.body.style.width = '60%'));
+      const isRedrawn = async () => (await fits()).every(([own, drawn, isAsTall]) => own === drawn && isAsTall) && (await isPainted(one, 0, 6));
+      same('幅が替わったら、その大きさで描き直す', [await until(isRedrawn, true), (await fits()).map(([own], i) => own < wide[i][0])], [true, [true, false, true, true, true, true]]);
+      await one.evaluate(() => (document.body.style.width = ''));
       const font = await inside(one, async ({ pictures, maps }, stops) => {
         const order = { stops, range: null, width: 240, height: 160, ratio: 1 };
         const drawn = async (own) => [await Promise.race([own.paint(document.createElement('canvas'), order, new AbortController().signal), new Promise((done) => setTimeout(done, 20_000, '描き終わらない'))]), own.turn()];
