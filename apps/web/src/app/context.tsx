@@ -34,11 +34,11 @@ export function useStatus(): Status {
   const { status } = useParts();
   return useSyncExternalStore(status.subscribe, status.shown);
 }
-/** ログインのことで、枠と画面が、することの口。signOut が返すもの：できたか。naming：名前を決める・変える前に呼ぶ（status.ts）。changed：退会を取り消したなど、ログインの答えが替わることのあとに、呼ぶ。withdrew：退会の予約が置けたあとに、呼ぶ。unsure：置けたか分からないときの、知らせの still。 */
+/** ログインとサイトの今のことで、枠と画面が、することの口。signOut が返すもの：できたか。naming：名前を決める・変える前に呼ぶ（status.ts）。changed：退会を取り消したなど、ログインの答えが替わることのあとに、呼ぶ。withdrew：退会の予約が置けたあとに、呼ぶ。unsure：置けたか分からないときの、知らせの still。 */
 export function useSession() {
   const { status } = useParts();
   // 描き直しても、同じ関数のまま：useEffect の依存に入れた所が、描くたびに聞き直さないように。
-  const does = useMemo(() => ({ askSession: () => status.askSession(), signOut: () => status.signOut(), changed: status.changed, naming: status.naming, stays: status.stays, withdrew: status.withdrew, stillIn: status.stillIn, unsure: status.unsure }), [status]);
+  const does = useMemo(() => ({ askSession: () => status.askSession(), askHealth: () => status.askHealth(), signOut: () => status.signOut(), changed: status.changed, naming: status.naming, stays: status.stays, withdrew: status.withdrew, stillIn: status.stillIn, unsure: status.unsure }), [status]);
   return { session: useStatus().session, ...does };
 }
 /** 入口の今（枠と、入口の画面が使う。DK-0172）。 */

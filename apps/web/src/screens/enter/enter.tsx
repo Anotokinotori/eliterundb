@@ -6,6 +6,7 @@ import { type ComponentType, type ReactNode, Suspense, useEffect, useRef, useSta
 import { ask, REPLY_WAIT } from '../../api/ask.ts';
 import { useClient, useEntrance, useMade, useSession, useSignIn, useStatus } from '../../app/context.tsx';
 import { useOpening } from '../../app/device.tsx';
+import { isChief } from '../../app/entrance.ts';
 import { isHeld } from '../../app/erase.ts';
 import { LOGIN_TROUBLE } from '../../app/login.ts';
 import { type Gone, isClosing } from '../../app/status.ts';
@@ -321,9 +322,10 @@ function Later({ act, children }: { act: (device: Device) => Promise<void>; chil
   );
 }
 
-/** 確認中。見送られた人・許可を取り消された人にも、同じ物を出す（GTM-DEC-0008・0010）：ほかの人と違うことを、ここに足さない。 */
+/** 確認中。見送られた人・許可を取り消された人にも、同じ物を出す（GTM-DEC-0008・0010）：ほかの人と違うことを、ここに足さない。管理者だけは、入室の前でも、管理者の画面へ行ける（DK-0200）。 */
 function InReview() {
-  const { askSession } = useSession();
+  const { session, askSession } = useSession();
+  const made = useMade();
   useEffect(() => {
     const timer = setInterval(() => document.visibilityState !== 'hidden' && void askSession(), LOOK);
     return () => clearInterval(timer);
@@ -332,10 +334,16 @@ function InReview() {
     <>
       <p className={styles.text}>申請を受け付けました。</p>
       <p className={styles.note}>このページは、閉じてもかまいません。許可されると、次に開いたときから入れます。</p>
-      <Out>別のDiscordアカウントを使うときは、先にDiscordで切り替えてから、ログアウトして、やり直してください。</Out>
+      <Out more={isChief(session) && made('adminQueue') ? <Desk /> : null}>別のDiscordアカウントを使うときは、先にDiscordで切り替えてから、ログアウトして、やり直してください。</Out>
     </>
   );
 }
+
+const Desk = () => (
+  <Link to={addressOf('adminQueue')} className={buttonClass({ tone: 'text' })}>
+    管理者の画面へ
+  </Link>
+);
 
 /** ログアウトして、はじめの段へ戻る。more：その下に並べる操作。 */
 function Out({ children, more }: { children?: ReactNode; more?: ReactNode }) {

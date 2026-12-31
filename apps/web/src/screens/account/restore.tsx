@@ -9,7 +9,7 @@ import { cx } from '../../ui/cx.ts';
 import { useHandOff } from '../../ui/hand-off.ts';
 import { announce, clearFail, notify } from '../../ui/notice-list.ts';
 import { Fold } from './fold.tsx';
-import { useOneByOne } from './fresh.ts';
+import { useOneByOne } from '../../ui/fresh.ts';
 import { isMissed, KEPT_DAYS, type Leftover, leftWords, STUCK } from './left-words.ts';
 import styles from './sync.module.css';
 

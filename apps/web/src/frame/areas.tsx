@@ -1,6 +1,6 @@
-// 領域の頭：自分の狩り（MY HUNT）と、管理者。
+// 領域の頭：自分の狩り（MY HUNT）。管理者の画面の頭は、desk-head.tsx。
 import { addressOf, type PageKey, PAGES } from '@eliterundb/domain';
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties } from 'react';
 import { Link } from '../navigation/link.tsx';
 import { BigWord } from '../ui/big-word.tsx';
 import { cx } from '../ui/cx.ts';
@@ -49,25 +49,5 @@ export function HuntHead({ title, trail, covered, answers }: HuntHeadProps) {
         ))}
       </nav>
     </BigWord>
-  );
-}
-
-const ADMIN: readonly PageKey[] = ['adminQueue', 'adminReports', 'adminRecords', 'adminOps'];
-
-/** 管理者の画面の頭。一般の枠は使わない。中身と、入れるかの確かめは、管理者の画面の作業。 */
-export function AdminHead({ trail }: { trail: readonly PageKey[] }): ReactNode {
-  return (
-    <header className={`on-ink ${styles.admin}`}>
-      <Link to={addressOf('home')} className={styles.name} aria-label="EliteRunDB ホーム">
-        ELITERUNDB
-      </Link>
-      <nav aria-label="管理者の画面" className={styles.tabs}>
-        {ADMIN.map((page) => (
-          <Link key={page} to={addressOf(page as 'adminQueue')} className={styles.tab} aria-current={currentOf(page, trail)}>
-            {PAGES[page].title}
-          </Link>
-        ))}
-      </nav>
-    </header>
   );
 }

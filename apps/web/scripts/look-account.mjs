@@ -1300,6 +1300,25 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
         same(`［${name}］にいるあいだに、ほかのタブで入った：焦点は、画面の中に残る`, [at, await until(() => page.evaluate(() => document.activeElement?.tagName), 'MAIN')], ['BUTTON', 'MAIN']);
       }
 
+      // 入っている人の画面で、行だけが外れる：ほかのタブで、退会の手続きをした・利用を止められた。
+      for (const [what, session] of [['退会の手続きをした', WHO({ withdrawing: { dueAt: Date.now() + 7 * DAY } })], ['利用を止められた', WHO({ suspended: true })]]) {
+        for (const name of ['スマホをつなぐ', 'つないだ端末を見る', COPY, '退会する', null]) {
+          if (name === '退会する' && what === '利用を止められた') continue; // 止められても、退会はできる：行が残る
+          await settled(page);
+          if (name === null) await page.evaluate(() => document.activeElement?.blur());
+          else await button(page, name).focus();
+          const at = await page.evaluate(() => document.activeElement?.tagName);
+          await ring(page, session);
+          await button(page, COPY).waitFor({ state: 'detached' });
+          const want = name === null ? 'BODY' : 'MAIN';
+          await until(() => page.evaluate(() => document.activeElement?.tagName), want);
+          await page.waitForTimeout(150);
+          same(`${name === null ? '焦点の無い人は、動かさない' : `［${name}］にいる`}：ほかのタブで、${what}`, [at, await page.evaluate(() => document.activeElement?.tagName)], [name === null ? 'BODY' : 'BUTTON', want]);
+          await ring(page, WHO());
+          await button(page, '退会する').waitFor();
+        }
+      }
+
       // 保存を、まだ開けない（ほかのタブが閉じない、など）：消す物の数が分かるまで、消す窓は出せない。ほかの操作は、できる。
       await shutStore(page.context());
       await page.early();

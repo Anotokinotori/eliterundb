@@ -2,6 +2,7 @@
 import { addressOf } from '@eliterundb/domain';
 import { useRef } from 'react';
 import { useMade, useStatus } from '../app/context.tsx';
+import { isChief } from '../app/entrance.ts';
 import { useSite } from '../navigation/here.ts';
 import { Link } from '../navigation/link.tsx';
 import { useHandOff } from '../ui/hand-off.ts';
@@ -16,7 +17,7 @@ export function Halted({ over = false }: { over?: boolean }) {
   const { halted, session } = useStatus();
   const writing = useSite().writing() && over;
   // 全部を止めているあいだは、管理者の画面も止まる。
-  const admin = halted === 'site' && session.state === 'in' && session.admin && made('adminOps');
+  const admin = halted === 'site' && isChief(session) && made('adminQueue');
   return (
     <div ref={self} className={styles.halted}>
       <p className={styles.brand}>ELITERUNDB</p>
@@ -40,7 +41,7 @@ export function Halted({ over = false }: { over?: boolean }) {
         </dl>
       ) : null}
       {admin ? (
-        <Link to={addressOf('adminOps')} className={styles.admin}>
+        <Link to={addressOf('adminQueue')} className={styles.admin}>
           管理者の画面へ
         </Link>
       ) : null}

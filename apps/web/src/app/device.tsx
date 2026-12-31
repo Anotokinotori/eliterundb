@@ -9,7 +9,7 @@ import type { Site } from '../navigation/site.tsx';
 import type { Device } from '../sync/assemble.ts';
 import { recheck } from '../ui/notice-list.ts';
 import { useFirstArrival } from './context.tsx';
-import { freeToRead } from './entrance.ts';
+import { freeToRead, isDesk } from './entrance.ts';
 import { hold } from './erase.ts';
 import type { Firsts } from './firsts.ts';
 import { Keeping } from './keep.ts';
@@ -105,11 +105,11 @@ export const useDevice = (): Device => use(useDoor().open());
 
 /**
  * 画面の1つずつを包む：ゲームの物の部品に、いまの表と、絵の引き方を渡す。page：画面なら、その名前（重ねた入れ物の中身では、無い）。
- * 入室の前でも読める画面は、端末の側を待たない（読みに行かない）。
+ * 入室の前でも読める画面と、管理者の画面は、端末の側を待たない（読みに行かない）。
  */
 export function Inside({ page, children }: { page?: PageKey; children: ReactNode }) {
   useFirstArrival(page);
-  return freeToRead(page ?? null) ? children : <WithDevice>{children}</WithDevice>;
+  return freeToRead(page ?? null) || isDesk(page ?? null) ? children : <WithDevice>{children}</WithDevice>;
 }
 function WithDevice({ children }: { children: ReactNode }) {
   const { catalog, pictures } = useDevice();

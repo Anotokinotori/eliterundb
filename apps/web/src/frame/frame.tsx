@@ -1,14 +1,14 @@
 import { addressOf, type Crumb, crumbsOf, nameOf, PAGES, type Sheet } from '@eliterundb/domain';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { useEntrance, useFirstMove, usePageFeatures, useStatus } from '../app/context.tsx';
+import { useEntrance, useFirstMove, useMade, usePageFeatures, useSession, useStatus } from '../app/context.tsx';
 import { Advice } from '../app/device.tsx';
-import { ENTRY, freeToRead, isOutside } from '../app/entrance.ts';
+import { ENTRY, freeToRead, isChief, isDesk, isOutside } from '../app/entrance.ts';
 import { ERASED } from '../app/erase.ts';
 import { gate, tellShut } from '../app/gate.ts';
 import { stopped } from '../app/status.ts';
 import { type Came, Screen, useArrival, useCame, useHere, useLooking, useSite, useTopTitle } from '../navigation/here.ts';
 import { leaving } from '../navigation/leaving.ts';
-import { backOf, placeOf } from '../navigation/site.tsx';
+import { backOf, placeOf, Unreached } from '../navigation/site.tsx';
 import { Leaving } from '../navigation/unsaved.tsx';
 import { Cover } from '../ui/cover.tsx';
 import { cx } from '../ui/cx.ts';
@@ -16,8 +16,9 @@ import { restSoon, topBox } from '../ui/hand-off.ts';
 import { OnTop } from '../ui/layers.tsx';
 import { motionOf } from '../ui/motion.ts';
 import { WORDS } from '../ui/words.ts';
-import { AdminHead, HuntHead } from './areas.tsx';
+import { HuntHead } from './areas.tsx';
 import { BandList, Bands, useBandVoice, useFold } from './bands.tsx';
+import { DeskHead } from './desk-head.tsx';
 import { Dock, DockSlot } from './dock.tsx';
 import { Entry } from './entry.tsx';
 import { Foot } from './foot.tsx';
@@ -26,7 +27,7 @@ import { GateWindow } from './gate.tsx';
 import { Halted } from './halted.tsx';
 import { useHeadMove } from './head-move.ts';
 import { Header } from './header.tsx';
-import { Erased, HALTED, Missing, MISSING, Waiting } from './says.tsx';
+import { Erased, Failed, HALTED, Missing, MISSING, UNREAD, Waiting } from './says.tsx';
 import { Sheets } from './sheets.tsx';
 import { SiteMenu, useMenuFirst } from './site-menu.tsx';
 import { useSteady } from './steady.ts';
@@ -35,6 +36,8 @@ import { Subheader } from './subheader.tsx';
 const NONE: readonly Crumb[] = [];
 const NO_SHEETS: readonly Sheet[] = [];
 const NO_NAMES: ReadonlyMap<string, string> = new Map();
+/** だれかが、届かなくて、分からない。 */
+const UNKNOWN = new Unreached();
 
 /**
  * 着いた画面を、短く出す（UI-DEC-0098。DK-0156）。枠と領域の頭は動かさない。濃さだけを替えるので、押せる所も、戻す位置も、はじめから終わりの形。
@@ -55,6 +58,9 @@ function comeIn(body: HTMLElement, came: Came): Animation | null {
  *
  * 入室していないあいだ（DK-0172）：どの住所でも、入口だけを、枠なしで出す（住所は、替えない）。使っている途中で外れたら（ログインが切れた・
  * 許可が取り消された）、止めたときと同じに、上から覆う。
+ *
+ * 管理者の画面（DK-0200）：管理者には、入室の前でも・サイトを止めていても、出す。ほかの人には、住所の表に無い道と、同じに見せる。
+ * 使っている途中で、管理者でなくなったら（ログインが切れた・別の人に替わった）、覆わずに、外す：人の名前と番号が、出ている。
  */
 export function Frame() {
   const site = useSite();
@@ -62,6 +68,8 @@ export function Frame() {
   const { halted, storage, stops, features, before, session } = useStatus();
   const { door } = useEntrance();
   const pageFeatures = usePageFeatures();
+  const made = useMade();
+  const { askSession } = useSession();
   const looking = useLooking();
   const main = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -75,20 +83,31 @@ export function Frame() {
   /** メニューを開いてから、別の場所に来たか（焦点は、来たときに置いてある。閉じたときに、動かさない）。 */
   const came = useRef(false);
 
-  const row = here.page === null ? null : PAGES[here.page];
-  const halt = stopped(halted, here.page);
-  const mine = here.page === null ? undefined : pageFeatures[here.page];
+  /** 管理者の住所。 */
+  const desk = isDesk(here.page);
+  /** ログインの答えを待っていて、見せてよい人かが、まだ分からない。far：届かなくて、分からない。 */
+  const knock = desk && session.state === 'asking';
+  const far = desk && session.state === 'unknown';
+  /** 出す画面。管理者の画面を見せてよい人でなければ、無い道として扱う。まだ作っていない画面も。 */
+  const page = desk && !(isChief(session) && here.page !== null && made(here.page)) ? null : here.page;
+  /** 枠の中の物に渡す所：出す画面と、そろえる（「戻る」とパンくずも、無い道と同じに）。 */
+  const seen = page === here.page ? here : { ...here, page, id: null };
+  /** 管理者が、管理者の画面にいる。 */
+  const chief = desk && page !== null;
+  const row = page === null ? null : PAGES[page];
+  const halt = !knock && stopped(halted, page);
+  const mine = page === null ? undefined : pageFeatures[page];
   const off = mine !== undefined && features.includes(mine.feature);
   /** 止めているかを、まだ聞けていない。前に開いたとき止まっていた画面と、機能1つの画面は、答えを待つ（見せてから、替えない）。 */
-  const guess = stops === 'asking' && stopped(before, here.page);
-  const wait = guess || (stops === 'asking' && mine !== undefined);
+  const guess = stops === 'asking' && stopped(before, page);
+  const wait = guess || knock || (stops === 'asking' && mine !== undefined);
   /** いま中身を出している場所。無ければ、null。 */
   const [lit, setLit] = useState<string | null>(null);
   const place = placeOf(here);
   /** 中を見せない。入口の住所では、いつも。 */
-  const barred = here.page === ENTRY || (!freeToRead(here.page) && door !== 'inside' && !halt);
+  const barred = page === ENTRY || (!freeToRead(page) && !chief && door !== 'inside' && !halt);
   const left = session.state === 'out' && session.left === true;
-  const used = lit === place && !(barred && left); // 自分でログアウトしたなら、使っていた画面を、残さない
+  const used = lit === place && !(barred && left) && (chief || !desk); // 自分でログアウトしたなら、使っていた画面を、残さない
   const next = used || !(halt || off || wait || barred) ? place : null;
   if (lit !== next) setLit(next);
   const covered = (halt || barred) && used;
@@ -101,7 +120,7 @@ export function Frame() {
   /** 入室していない人に見せる枠。覆っているあいだは、下の枠を、そのまま残す。 */
   const outside = !covered && isOutside(door);
   // 入れる人が、入口の住所を開いた。
-  const past = here.page === ENTRY && door === 'inside';
+  const past = page === ENTRY && door === 'inside';
   useEffect(() => {
     if (past) site.go(addressOf('home'), { replace: true });
   }, [past, site]);
@@ -122,12 +141,12 @@ export function Frame() {
     setGone(away);
     if (away) setMenu(false);
   }
-  const bare = blank || atDoor || (held && guess);
+  const bare = blank || atDoor || (held && guess) || (knock && (held || soon));
   const kind = bare ? 'none' : (row?.frame ?? 'public');
   const layout = bare || erased ? 'page' : (row?.layout ?? 'page');
-  const crumbs = here.page === null ? NONE : crumbsOf(here.page, here.id);
+  const crumbs = page === null ? NONE : crumbsOf(page, here.id);
   const trail = crumbs.map((crumb) => crumb.page);
-  const plain = halt ? HALTED : atDoor || covered ? PAGES[ENTRY].title : erased ? ERASED : here.page !== null ? nameOf(here.page, here.id) : looking ? WORDS.loading : MISSING;
+  const plain = halt ? HALTED : atDoor || covered ? PAGES[ENTRY].title : erased ? ERASED : page !== null ? nameOf(page, here.id) : looking || knock ? WORDS.loading : far ? UNREAD : MISSING;
   // 中身を外しているあいだは、重ねた入れ物も出さない（住所は、替えない。また出せるようになったら、また出る）。
   // 覆っているあいだは、覆いの下で、住所のとおりに開け閉めする。
   const sheets = blank || atDoor || soon || shut || held || erased || outside ? NO_SHEETS : here.sheets;
@@ -167,7 +186,7 @@ export function Frame() {
     gate.forget();
     leaving.answer(false);
   }, [away]);
-  const parent = backOf(here, site.names)?.href ?? '/';
+  const parent = backOf(seen, site.names)?.href ?? '/';
   const what = mine?.what ?? '';
   useEffect(() => (shut ? tellShut(what, () => site.back(parent)) : undefined), [shut, what, parent, site]);
 
@@ -208,13 +227,13 @@ export function Frame() {
             }}
           />
         ) : null}
-        {kind === 'admin' ? <AdminHead trail={trail} /> : null}
-        {headed && !row?.bare ? <Subheader here={here} crumbs={crumbs} lost={plain} names={erased ? NO_NAMES : site.names} outside={outside} /> : null}
+        {kind === 'admin' ? <DeskHead /> : null}
+        {headed && !row?.bare ? <Subheader here={seen} crumbs={crumbs} lost={plain} names={erased ? NO_NAMES : site.names} outside={outside} /> : null}
         <main ref={main} id="main" tabIndex={-1} aria-label={title} className={styles.main}>
           {kind === 'hunt' && !erased ? <HuntHead title={title} trail={trail} covered={layout !== 'page'} answers={how === 'called'} /> : null}
           <div ref={body} className={cx(styles.body, layout === 'page' && styles.lane)}>
             <DockSlot value={slot}>
-              {blank ? <Halted /> : erased ? <Erased /> : atDoor ? <Entry /> : held || soon ? <Waiting /> : shut ? null : here.page !== null ? <Screen /> : looking ? <Waiting /> : <Missing />}
+              {blank ? <Halted /> : erased ? <Erased /> : atDoor ? <Entry /> : held || soon ? <Waiting /> : shut ? null : page !== null ? <Screen /> : looking ? <Waiting /> : far ? <Failed error={UNKNOWN} again={askSession} /> : <Missing />}
             </DockSlot>
           </div>
         </main>

@@ -8,7 +8,7 @@ import { useSite } from '../../navigation/here.ts';
 import { Button } from '../../ui/button.tsx';
 import { Modal } from '../../ui/modal.tsx';
 import { clearFail, notify } from '../../ui/notice-list.ts';
-import { useFresh } from './fresh.ts';
+import { useFresh } from '../../ui/fresh.ts';
 import styles from './leave.module.css';
 import { eraseLines, isEmpty } from './leave-says.ts';
 import { LineList } from './lines.tsx';

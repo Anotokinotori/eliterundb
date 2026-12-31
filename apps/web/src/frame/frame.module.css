@@ -392,40 +392,17 @@
     }
   }
 
-  /* 管理者の頭。 */
-  .tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .tab {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--spacing-control);
-    padding-inline: 12px;
-    border-radius: var(--radius-part);
-    font-size: var(--text-ui);
-    font-weight: var(--font-weight-bold);
-  }
-  .tab[aria-current]::after {
-    content: '';
-    position: absolute;
-    inset-inline: 12px;
-    bottom: 4px;
-    border-bottom: 2px solid currentcolor;
-  }
-  @media (hover: hover) {
-    .tab:hover {
-      background-color: color-mix(in srgb, currentcolor 8%, transparent);
-    }
-  }
-  .admin {
-    display: flex;
+  /* 管理者の画面の頭（中身は screens/admin/head.tsx）。上に留める。届くまでも、同じ高さを取っておく。狭い画面では、2段。 */
+  .desk {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-index-head);
     flex: none;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 20px;
-    padding: 6px calc(var(--spacing-gutter) - 6px);
+    min-height: 60px;
+  }
+  @media (width < 45rem) {
+    .desk {
+      min-height: 108px;
+    }
   }
 }

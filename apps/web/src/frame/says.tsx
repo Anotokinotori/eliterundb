@@ -48,13 +48,15 @@ export function Missing() {
   return <Says title={MISSING} acts={<Home />} />;
 }
 export const MISSING = 'ページが見つかりません';
+/** 束か、答えが、届かなかった。 */
+export const UNREAD = '読み込めませんでした';
 
 /** 画面か、重ねた入れ物の中身の束が届かなかった・描けなかった。枠と、ほかの画面は、そのまま使える。 */
 export function Failed({ error, again }: { error: unknown; again: () => Promise<void> }) {
   const [trying, setTrying] = useState(false);
   const inSheet = useContext(SheetLevel) > 0;
   const far = error instanceof Unreached;
-  const title = far ? '読み込めませんでした' : '表示できませんでした';
+  const title = far ? UNREAD : '表示できませんでした';
   useEffect(() => {
     announce(title);
   }, [title]);

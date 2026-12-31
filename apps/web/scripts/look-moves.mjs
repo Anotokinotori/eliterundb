@@ -16,7 +16,7 @@ const RUN = {
   team: null,
 };
 
-export function moveChecks({ FRAME, open, same, until, still, flushed, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }) {
+export function moveChecks({ FRAME, open, same, until, still, flushed, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine, CHIEF }) {
   const ways = (page) => page.getByRole('navigation', { name: '自分の狩り' });
   const WAYS = ['ホーム', '狩り履歴', 'ルート', '動画比較'];
   const pill = (page) => page.getByRole('link', { name: /^AI相談（/ });
@@ -298,7 +298,7 @@ export function moveChecks({ FRAME, open, same, until, still, flushed, link, men
       await none.context().close();
 
       for (const [ai, name, to] of [['off', 'AI相談（未接続）', '/ai/setup'], ['on', 'AI相談（接続中）', '/ai']]) {
-        const page = await open(browser, '/hunt', { look: { ai } });
+        const page = await open(browser, '/hunt', { look: { ai }, api: { session: CHIEF } });
         await pill(page).waitFor();
         same(`${ai}：名前と行き先`, [await pill(page).getAttribute('aria-label'), await pill(page).getAttribute('href')], [name, to]);
         same(`${ai}：接続は、丸の形で分かる`, await pill(page).locator('span').evaluate((el) => { const css = getComputedStyle(el); return Number.parseFloat(css.borderTopWidth) * 2 >= el.offsetWidth; }), ai === 'on');

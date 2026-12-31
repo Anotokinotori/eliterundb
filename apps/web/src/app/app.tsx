@@ -10,11 +10,12 @@ import { leaving } from '../navigation/leaving.ts';
 import { resumed, type Screens, type SheetParts, Site, SiteView } from '../navigation/site.tsx';
 import { place } from '../screens/screens.ts';
 import { pressed } from '../ui/false-press.ts';
+import { restIfLost } from '../ui/hand-off.ts';
 import { clearFail, notify, recheck } from '../ui/notice-list.ts';
 import { UiProvider } from '../ui/provider.tsx';
 import { AppContext, type AppParts } from './context.tsx';
 import { DeviceDoor, DeviceProvider, Inside } from './device.tsx';
-import { Entrance, ENTRY, freeToRead, takeKey } from './entrance.ts';
+import { DESK, Entrance, ENTRY, freeToRead, isChief, isDesk, takeKey } from './entrance.ts';
 import { takeSaid } from './erase.ts';
 import { type FirstTable, Firsts } from './firsts.ts';
 import { gate, tellStopped } from './gate.ts';
@@ -58,17 +59,23 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
   /** 断られたら、サイトの今を聞き直す窓口（ログインを始める・本人への知らせを聞く）。 */
   const heard = createApiClient({ fetch: status.listening((input, init) => fetch(input, init)) });
   const entrance = new Entrance({ mode, status, client: heard, memory: deviceMemory, tab: memory, result: arrived.result });
+  /** 読んではいけないので、読まずに置いた束がある。移るたびに替わるので、読む所（may）で覚える。 */
+  let refused = false;
   const site: Site = new Site({
     screens,
-    sheets: { ...sheets, [ENTRY]: screens.enter },
+    sheets: { ...sheets, [ENTRY]: screens.enter, [DESK]: () => import('../screens/admin/head.tsx').then((m) => m.DeskHead) },
     Frame,
     Inside,
     Waiting,
     Failed,
     fresh: pageFresh(),
     entering: () => entrance.ready() && door.begin(),
-    // 入室の前は、中の画面の束を、読みに行かない。入口の束は、枠が読む。
-    may: (page) => page !== ENTRY && (entrance.ready() || freeToRead(page)),
+    // 入室の前は、中の画面の束を、読みに行かない。入口の束は、枠が読む。管理者の画面の束は、管理者だけが読む（入室の前でも）。
+    may: (page) => {
+      const can = isDesk(page) ? isChief(status.shown().session) : page !== ENTRY && (entrance.ready() || freeToRead(page));
+      if (!can && page !== null && page !== ENTRY) refused = true;
+      return can;
+    },
   });
   const firsts = new Firsts(table, status, features);
   const news = new News({ entry, status, client: heard, memory: deviceMemory, now: () => Date.now() });
@@ -109,12 +116,18 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
     },
   };
 
+  /** 中に入れるようになったか、読まずに置いた束が、いまの住所で読めるようになったら、入り直す。 */
   let ready = entrance.ready();
-  entrance.subscribe(() => {
-    if (ready === entrance.ready()) return;
-    ready = !ready;
-    if (ready) site.admit();
-  });
+  const look = () => {
+    const came = entrance.ready() && !ready;
+    ready = entrance.ready();
+    const could = isDesk(readAddress(location.pathname).page) ? isChief(status.shown().session) : ready;
+    if (!came && !(refused && could)) return;
+    refused = false;
+    site.admit();
+  };
+  entrance.subscribe(look);
+  status.subscribe(look);
   if (key !== null && tried) entrance.retake(key, arrived.result === 'key-needed');
   else if (key !== null) void entrance.check(key, true);
   // 開いたままの入口に、リンクを貼った。
@@ -125,6 +138,7 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
     if (status.shown().session.state !== 'in') void entrance.check(linked.key, true);
   });
   status.subscribe(recheck);
+  status.subscribe(restIfLost); // ログインの今が替わって、焦点のあった物が、消えることがある
   // 出かけたページが、ブラウザの「戻る」で、そのまま生き返った。
   window.addEventListener('pageshow', ({ persisted }) => persisted && entrance.settle());
 

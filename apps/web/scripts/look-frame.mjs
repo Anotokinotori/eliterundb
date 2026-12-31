@@ -7,6 +7,7 @@ import react from '@vitejs/plugin-react';
 import { build, preview } from 'vite';
 import { fonts } from './fonts.ts';
 import { accountChecks } from './look-account.mjs';
+import { adminChecks } from './look-admin.mjs';
 import { enterChecks } from './look-enter.mjs';
 import { firstChecks } from './look-firsts.mjs';
 import { firstGoto } from './look-goto.ts';
@@ -36,6 +37,8 @@ const ASKS = /\/api\/(?:health|session)$/;
 const json = (status, body, headers = {}) => ({ status, contentType: 'application/json', headers, body: JSON.stringify(body) });
 export const NOBODY = json(401, { error: 'signed-out' });
 export const SOMEONE = json(200, { id: 'a1', admitted: true, suspended: false, withdrawing: null });
+/** 管理者（管理の画面は、ほかの人には、無い道と同じに見える。look-admin.mjs）。 */
+export const CHIEF = json(200, { id: 'a1', admitted: true, suspended: false, withdrawing: null, admin: true });
 /** 止めている物の答え。`stopped`（ボタンの分も合わせたもの）は、`halt` と同じ。notices：全体への知らせ。 */
 export const healthy = (halt = {}, notices = []) => {
   const stopped = { all: false, site: false, features: [], ...halt };
@@ -459,7 +462,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
     },
 
     async '枠：枠の全部のリンク'(browser) {
-      const page = await open(browser, '/', { api: { session: SOMEONE } });
+      const page = await open(browser, '/', { api: { session: CHIEF } });
       await ready(page);
       const hrefs = (where) => page.locator(where).evaluateAll((all) => all.map((a) => a.getAttribute('href')));
       await menu(page).click();
@@ -488,7 +491,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
         });
         same(`${at}：別のタブで開く押し方を、横取りしない`, taken, []);
       }
-      same('枠のリンクの数', links.size >= 24, true);
+      same('枠のリンクの数', links.size >= 21, true); // 管理の頭は、作った画面だけを出す（いまは1つ）
       for (const href of links) {
         await page.goto(FRAME + href);
         same(`${href}：直接開いても、同じ住所`, await until(() => page.evaluate(() => location.pathname), href), href);
@@ -859,8 +862,8 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       await page.goto(`${FRAME}/terms`);
       const terms = ['/terms', '利用規約 - EliteRunDB', null];
       same('規約は、いつでも読める', await until(() => at(page), terms), terms);
+      await serve(page, { session: CHIEF });
       await page.goto(`${FRAME}/admin/queue`);
-      await page.waitForTimeout(500);
       const queue = '管理者の確認待ち - EliteRunDB';
       same('管理者の画面は、開ける', await until(async () => (await at(page))[1], queue), queue);
       await serve(page, { health: healthy({ all: true }) });
@@ -1179,7 +1182,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       same('本文への近道：中身へ移り、住所も履歴も替えない', [await mainFocused(page), await page.evaluate(() => location.href), await steps(page)], [true, `${FRAME}/`, before]);
 
       for (const path of ['/', record(1), '/hunt/history', '/hunt', '/hunt/routes/7b1c2d3e4f50/edit', '/nothing', '/admin/queue', '/tsurumi/current']) {
-        const all = await open(browser, path);
+        const all = await open(browser, path, path.startsWith('/admin') ? { api: { session: CHIEF } } : {});
         await arrived(all);
         for (const width of [320, 360, 390, 720, 768, 1024, 1440, 1920]) {
           await all.setViewportSize({ width, height: 800 });
@@ -1201,7 +1204,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
   async function shoot(browser, out) {
     for (const width of [390, 768, 1440]) {
       for (const [name, path] of [['home', '/'], ['record', record(1)], ['hunt', '/hunt/history'], ['work', '/tsurumi'], ['missing', '/nothing'], ['admin', '/admin/queue']]) {
-        const page = await open(browser, path, { width, height: width < 720 ? 844 : 900 });
+        const page = await open(browser, path, { width, height: width < 720 ? 844 : 900, ...(name === 'admin' && { api: { session: CHIEF } }) });
         await page.waitForLoadState('networkidle');
         await still(page);
         await page.screenshot({ path: join(out, `frame-${name}-${width}-${engine()}.png`) });
@@ -1215,11 +1218,12 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       }
     }
   }
-  Object.assign(checks, sheetChecks({ FRAME, open, hold, serve, askAgain, answered, vanished, renew, reloaded, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
-  Object.assign(checks, moveChecks({ FRAME, open, same, until, still, flushed, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }));
+  Object.assign(checks, sheetChecks({ FRAME, open, hold, serve, askAgain, answered, vanished, renew, reloaded, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine, CHIEF }));
+  Object.assign(checks, moveChecks({ FRAME, open, same, until, still, flushed, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine, CHIEF }));
   Object.assign(checks, firstChecks({ FRAME, open, serve, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
   Object.assign(checks, stopChecks({ FRAME, open, hold, serve, askAgain, answered, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
   Object.assign(checks, enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanished, renew, reloaded, loadsOf, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine, shutStore }));
   Object.assign(checks, accountChecks({ FRAME, open, hold, serve, askAgain, same, until, still, link, menu, sheet, quiet, overflow, shownOf, healthy, json, NOBODY, engine, shutStore }));
+  Object.assign(checks, adminChecks({ FRAME, open, hold, serve, askAgain, answered, same, until, still, at, link, quiet, overflow, healthy, json, NOBODY, engine, renew }).checks);
   return { open, checks, shoot };
 }

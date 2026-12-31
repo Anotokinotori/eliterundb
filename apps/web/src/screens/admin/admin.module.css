@@ -1,0 +1,370 @@
+/* 管理者の画面（UI-DEC-0057・0096。DK-0202）：サイトのほかの画面の造形には従わない。1件ずつ、速く、まちがえずに済ませる形だけ。色は、許可と、緊急停止だけ。 */
+@layer components {
+  button.approve,
+  button.stop,
+  button.emergency {
+    --band: var(--color-on-ink);
+    border-color: transparent;
+    background-color: var(--paint);
+    color: var(--color-on-ink);
+  }
+  @media (hover: hover) {
+    button.approve:hover:not(:disabled),
+    button.stop:hover:not(:disabled),
+    button.emergency:hover:not(:disabled) {
+      background-color: color-mix(in srgb, var(--paint) 82%, var(--color-ink));
+      color: var(--color-on-ink);
+    }
+  }
+  button.approve {
+    --paint: #147549; /* 規格外：許可の色。管理者の画面だけ */
+  }
+  button.stop,
+  button.emergency,
+  .stopped,
+  .full {
+    --paint: #bd202a; /* 規格外：緊急停止の色。管理者の画面だけ */
+  }
+
+  /* ---- 頭 ---- */
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 16px;
+    min-height: inherit; /* 取っておく高さは、枠が決める（frame/desk-head.tsx） */
+    padding: 6px var(--spacing-gutter);
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--spacing-control);
+    font-family: var(--font-figure);
+    font-size: var(--text-title);
+    line-height: var(--leading-solid);
+  }
+  .tabs {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: var(--spacing-control);
+    padding-inline: 12px;
+    border-bottom: 2px solid transparent;
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+  }
+  .tab[aria-current] {
+    border-color: currentcolor;
+  }
+  .badge {
+    min-width: 24px;
+    padding-inline: 6px;
+    border-radius: var(--radius-in);
+    background-color: var(--color-on-ink);
+    color: var(--color-ink);
+    font-family: var(--font-data);
+    font-size: var(--text-sub);
+    text-align: center;
+  }
+  /* 押せる物に見えないように、塗らず、囲まない。 */
+  .stopped {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+  }
+  .stopped::before {
+    content: '';
+    width: 10px;
+    height: 10px;
+    background-color: var(--paint);
+  }
+  /* 狭い画面では、上の段の右の端に緊急停止、下の段に領域。 */
+  @media (width < 45rem) {
+    .brand {
+      flex: 1;
+    }
+    .tabs {
+      order: 1;
+      flex-basis: 100%;
+    }
+  }
+
+  /* ---- 確認待ち ---- */
+  .page {
+    padding-block: 20px 64px;
+  }
+  .title {
+    margin-bottom: 12px;
+    font-size: var(--text-title);
+    font-weight: var(--font-weight-black);
+    line-height: var(--text-title--line-height);
+  }
+  .count {
+    margin-inline-start: 10px;
+    font-size: var(--text-ui);
+  }
+  .open {
+    min-height: 300px;
+    padding: 16px;
+    border: 1px solid var(--color-rule-strong);
+    border-radius: var(--radius-in);
+    background-color: var(--color-sheet);
+  }
+  .none {
+    padding-block: 96px;
+    text-align: center;
+  }
+  .kind {
+    margin-bottom: 10px;
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+  }
+  .split {
+    display: grid;
+    gap: 20px;
+  }
+  @media (width >= 45rem) {
+    .split {
+      grid-template-columns: minmax(0, 1fr) 320px;
+      gap: 32px;
+    }
+  }
+  .facts {
+    display: grid;
+    grid-template-columns: minmax(84px, auto) minmax(0, 1fr);
+    align-content: start;
+    align-items: baseline;
+    gap: 12px 16px;
+  }
+  .facts dt {
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+  }
+  .facts dd {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  /* 狭い画面の窓では、見出しを、文の上に置く。 */
+  @media (width < 45rem) {
+    .sure {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+    }
+    .sure dd:not(:last-child) {
+      margin-bottom: 12px;
+    }
+  }
+  .who {
+    font-size: var(--text-title);
+    font-weight: var(--font-weight-black);
+    line-height: var(--text-title--line-height);
+  }
+  .number {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+  }
+  .digits {
+    font-family: var(--font-data);
+    font-size: var(--text-lead);
+    font-weight: var(--font-weight-data);
+    user-select: all;
+  }
+  /* 4桁のまとまりの、切れ目でだけ、折り返す。 */
+  .digits > span {
+    display: inline-block;
+  }
+  .digits > span:not(:last-child) {
+    margin-inline-end: 6px;
+  }
+  .mark {
+    font-weight: var(--font-weight-bold);
+  }
+  .acts {
+    display: grid;
+    align-content: start;
+    gap: 12px;
+  }
+  button.approve {
+    min-height: 104px;
+    font-size: var(--text-title);
+    font-weight: var(--font-weight-black);
+  }
+  .cannot,
+  .why {
+    font-weight: var(--font-weight-bold);
+  }
+  .why:not(:empty) {
+    margin-top: 12px;
+  }
+  .note {
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+    line-height: var(--text-sub--line-height);
+  }
+  /* 済ませた直前の1件。まだ無いときも、1行分を取っておく（下の並びが動かない）。 */
+  .did {
+    min-height: 52px;
+    padding-block: 14px;
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    overflow-wrap: anywhere;
+  }
+  .miss {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    margin-bottom: 14px;
+    padding: 8px 14px;
+    border-inline-start: 3px solid var(--color-ink);
+    background-color: var(--color-wash);
+  }
+  .rows {
+    border-top: 1px solid var(--color-rule);
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .line {
+    flex: 1 1 160px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .name {
+    font-weight: var(--font-weight-bold);
+  }
+  .about {
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+  }
+  .fold {
+    margin-top: 20px;
+  }
+  .fold > summary {
+    padding-block: 10px;
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    cursor: pointer;
+  }
+  .invited {
+    display: grid;
+    gap: 16px;
+    max-width: var(--container-read);
+  }
+  /* 番号と日にちが左、消すのは右（どの幅でも）。 */
+  .invited .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 16px;
+  }
+  .invited .row > button {
+    grid-area: 1 / 2 / span 2;
+  }
+  .add {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+  }
+  .add > :first-child {
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* ---- 緊急停止 ---- */
+  .full {
+    inset: 0;
+    border-top: 10px solid var(--paint);
+  }
+  .board {
+    display: grid;
+    gap: 24px;
+    max-width: var(--container-read);
+    margin-inline: auto;
+  }
+  /* サイト全体だけは、いちばん上に、大きく。 */
+  .whole .row {
+    display: grid;
+    padding: 16px;
+    border: 3px solid var(--color-ink);
+    border-radius: var(--radius-in);
+  }
+  .whole .name {
+    font-size: var(--text-title);
+    font-weight: var(--font-weight-black);
+  }
+  .whole button {
+    min-height: 104px;
+    font-size: var(--text-title);
+    font-weight: var(--font-weight-black);
+  }
+  .board .about {
+    display: block;
+  }
+  .board .mark {
+    margin-inline-start: 8px;
+    padding: 2px 8px;
+    border-radius: var(--radius-in);
+    background-color: var(--color-ink);
+    color: var(--color-on-ink);
+    font-size: var(--text-sub);
+  }
+  .held {
+    display: grid;
+    gap: 6px;
+    padding: 14px 16px;
+    border: 1px solid var(--color-edge);
+    border-radius: var(--radius-in);
+  }
+  .held h3 {
+    font-weight: var(--font-weight-black);
+  }
+  .checks {
+    display: grid;
+    gap: 6px;
+    padding-inline-start: 18px;
+    list-style: disc;
+  }
+  .guide {
+    display: grid;
+    gap: 12px;
+    padding-top: 8px;
+    font-size: var(--text-ui);
+  }
+  .guide ol {
+    display: grid;
+    gap: 8px;
+    padding-inline-start: 22px;
+    list-style: decimal;
+  }
+  .guide code {
+    padding: 2px 6px;
+    border-radius: var(--radius-in);
+    background-color: var(--color-wash);
+    font-family: var(--font-data);
+    font-weight: var(--font-weight-data);
+    user-select: all;
+  }
+  .values > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding-block: 6px;
+    border-bottom: 1px solid var(--color-rule);
+  }
+}

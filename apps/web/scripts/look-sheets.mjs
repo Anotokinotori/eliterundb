@@ -1,7 +1,7 @@
 // 重ねて開く入れ物・書きかけの守り・戻る操作（DK-0150〜DK-0152）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 見本の中身は sample/frame/sheets.tsx。
 
-export function sheetChecks({ FRAME, open, hold, serve, askAgain, answered, vanished, renew, reloaded, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }) {
+export function sheetChecks({ FRAME, open, hold, serve, askAgain, answered, vanished, renew, reloaded, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine, CHIEF }) {
   const RUN = '7b1c2d3e4f50';
   const person = (n) => `person.hito-${10000001 + n}`;
   const on = (path, ...sheets) => (sheets.length ? `${path}?sheet=${sheets.join(',')}` : path);
@@ -531,8 +531,11 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, answered, vani
       await close(none, '公開の物').click();
       await is(none, '公開の物が無いときは、そう言って、閉じられる', shut());
       // 出せない所・知らない名前・形の違う値。
+      const { session } = none.api;
+      await serve(none, { session: CHIEF });
       await go('/admin/queue?sheet=intro');
       await is(none, '管理者の画面では、外して置き換える', ['/admin/queue', '管理者の確認待ち', []]);
+      await serve(none, { session });
       await go('/about?sheet=intro');
       await is(none, '枠の無い画面でも', ['/about', 'EliteRunDB の紹介', []]);
       const loads = loadsOf(none);

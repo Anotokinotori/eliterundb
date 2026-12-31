@@ -2,7 +2,7 @@ import { ENTRANCE_MODES, type EntranceMode } from '@eliterundb/api-contract';
 import { PAGE_KEYS } from '@eliterundb/domain';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createApiClient } from '../api/client.ts';
-import { type Door, doorOf, Entrance, freeToRead, takeKey } from './entrance.ts';
+import { type Door, doorOf, Entrance, freeToRead, isChief, isDesk, takeKey } from './entrance.ts';
 import { STILL_HERE } from './login.ts';
 import type { Session } from './status.ts';
 
@@ -24,6 +24,13 @@ const memoryOf = (kept: Record<string, string> = {}) => ({
 afterEach(() => void vi.useRealTimers());
 
 const tabOf = (kept: Record<string, string> = {}) => ({ kept, getItem: (name: string) => kept[name] ?? null, setItem: (name: string, value: string) => void (kept[name] = value), removeItem: (name: string) => { delete kept[name]; } });
+
+test('管理者の画面は、管理者だけに。入室・名前・停止は、見ない', () => {
+  expect(PAGE_KEYS.filter(isDesk)).toEqual(['adminQueue', 'adminReports', 'adminRecords', 'adminOps']);
+  expect([isDesk(null), PAGE_KEYS.some((page) => isDesk(page) && freeToRead(page))]).toEqual([false, false]);
+  const yes: Session[] = [IN({ admin: true }), IN({ admin: true, admitted: false, named: false }), IN({ admin: true, suspended: true })];
+  expect([...yes, IN(), OUT, ASKING, UNKNOWN].map(isChief)).toEqual([true, true, true, false, false, false, false]);
+});
 
 describe('どこにいるか', () => {
   const door = (session: Session, more: { mode?: EntranceMode; before?: 'in' | 'was' | 'left' | null; back?: boolean; later?: boolean } = {}) => doorOf({ mode: 'approval', before: null, ...more, session });

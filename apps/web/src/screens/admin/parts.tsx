@@ -1,0 +1,49 @@
+// 管理の画面の中で、くり返し使う小さな物。
+import { useState } from 'react';
+import { Button } from '../../ui/button.tsx';
+import { notify } from '../../ui/notice-list.ts';
+import styles from './admin.module.css';
+import { Unchecked } from './check.tsx';
+import { DESK, missWord } from './desk.ts';
+import type { Miss } from './pass.ts';
+
+/** 読めなかった所の1行。確かめがまだなら、確かめる口。 */
+export function Unread({ what, miss, again }: { what: string; miss: Miss; again: () => Promise<unknown> }) {
+  const [trying, setTrying] = useState(false);
+  if (miss.type === 'refused' && miss.code === 'passkey-needed') return <Unchecked />;
+  const press = async () => {
+    setTrying(true);
+    await again();
+    setTrying(false);
+  };
+  return (
+    <p className={styles.miss}>
+      <span>{`${what}を、読めませんでした。${missWord(miss) ?? ''}`}</span>
+      <Button size="s" pending={trying} onClick={() => void press()}>
+        もう一度
+      </Button>
+    </p>
+  );
+}
+
+/** Discord の番号。目で追えるように区切る（写すと、区切りは入らない）。 */
+export function DiscordId({ id }: { id: string }) {
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(id);
+      notify({ text: '番号を写しました' });
+    } catch {
+      notify({ tone: 'fail', key: DESK, text: '写せませんでした。番号を選んで、写してください。' });
+    }
+  };
+  return (
+    <span className={styles.number}>
+      <span className={styles.digits}>
+        {id.match(/.{1,4}/g)?.map((four, i) => <span key={i}>{four}</span>)}
+      </span>
+      <Button size="s" tone="quiet" aria-label={`番号 ${id} を写す`} onClick={() => void copy()}>
+        写す
+      </Button>
+    </span>
+  );
+}

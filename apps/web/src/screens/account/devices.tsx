@@ -11,7 +11,7 @@ import { announce, clearFail } from '../../ui/notice-list.ts';
 import { WORDS } from '../../ui/words.ts';
 import { Again } from './again.tsx';
 import { Fold } from './fold.tsx';
-import { useOneByOne } from './fresh.ts';
+import { useOneByOne } from '../../ui/fresh.ts';
 import styles from './sync.module.css';
 import { traitWords } from './traits.ts';
 

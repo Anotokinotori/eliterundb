@@ -78,7 +78,7 @@ export function stopChecks({ FRAME, open, hold, serve, askAgain, answered, same,
       await halted(admin);
       same('アプリがあれば、使える物と、止まっている物を分けて見せる', await until(() => admin.locator('dl').last().textContent(), 'いまも使える計測（PCのアプリ）止まっているこのサイトの全部'), 'いまも使える計測（PCのアプリ）止まっているこのサイトの全部');
       await link(admin, to).click();
-      same('管理者には、管理者の画面への道がある', await until(async () => (await at(admin))?.[0], '/admin/ops'), '/admin/ops');
+      same('管理者には、管理者の画面への道がある', await until(async () => (await at(admin))?.[0], '/admin/queue'), '/admin/queue');
       same('そこは、使える', await until(() => admin.locator('[data-fine]').count(), 1), 1);
       await admin.goBack();
       same('戻れば、止めている画面', await halted(admin), HALTED);

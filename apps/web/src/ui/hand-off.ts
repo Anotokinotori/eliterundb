@@ -15,15 +15,30 @@ export function rest() {
   (last(OPEN) ?? document.querySelector('main'))?.focus({ preventScroll: true });
 }
 
-/** 閉じていく入れ物が消え終わってから、焦点がどこにも無ければ、at（無ければ、rest と同じ所）に置く。消えるまでは、後ろの物が、焦点を受けないことがある。 */
-export function restSoon(at: () => HTMLElement | null = () => null, tries = 120) {
+/** 閉じていく入れ物が、消え終わってから。 */
+function gone(then: () => void, tries = 120) {
   requestAnimationFrame(() => {
-    if (tries > 0 && document.querySelector('[role="dialog"][data-closed]')) restSoon(at, tries - 1);
-    else if (nowhere()) {
-      at()?.focus({ preventScroll: true });
-      if (nowhere()) rest();
-    }
+    if (tries > 0 && document.querySelector('[role="dialog"][data-closed]')) gone(then, tries - 1);
+    else then();
   });
+}
+/** 閉じていく入れ物が消え終わってから、焦点がどこにも無ければ、at（無ければ、rest と同じ所）に置く。消えるまでは、後ろの物が、焦点を受けないことがある。 */
+export function restSoon(at: () => HTMLElement | null = () => null) {
+  gone(() => {
+    if (!nowhere()) return;
+    at()?.focus({ preventScroll: true });
+    if (nowhere()) rest();
+  });
+}
+
+/**
+ * いま焦点のある物が、このあと消えて、ほかの物も受け取らなければ、入れ物か、中身の面に置く。はじめから焦点が無ければ、何もしない。
+ * 覆われただけの物は、残っている：何もしない（すぐ外れたときに、もとの所へ戻す枠より、先に置いてしまう）。
+ * いつも、いちばん後：下の useHandOff（2こま後）にも、覆いが外れたあとの枠（消え終わった、そのこま）にも、先を譲る。
+ */
+export function restIfLost() {
+  const at = document.activeElement;
+  if (!nowhere()) gone(() => requestAnimationFrame(() => at?.isConnected || restSoon()));
 }
 
 const PRESSABLE = ':is(a[href], button, input, select, textarea):not(:disabled)';
