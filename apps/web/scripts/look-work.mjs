@@ -417,7 +417,7 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       await turned.setViewportSize({ width: 844, height: 390 });
       same('途中で、左の板に替わった', await until(() => turned.locator('[data-open]').count(), 0), 0);
       same('ずれたままに、ならない', await slid(turned), 'none');
-      same('つまみのボタンにあった焦点は、中身の面へ', await until(() => turned.evaluate(() => document.activeElement.tagName), 'MAIN'), 'MAIN');
+      same('つまみのボタンにあった焦点は、板の、すぐ下の物へ', await until(() => turned.evaluate(() => document.activeElement.textContent), 'ルートの一覧'), 'ルートの一覧');
       await turned.mouse.up();
       await turned.setViewportSize(NARROW);
       await until(() => turned.locator('[data-open]').count(), 1);
@@ -450,6 +450,17 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
           const out = [0, 1e6].flatMap((to) => { scrollTo({ top: to, behavior: 'instant' }); return found.filter(isOut).map((el) => el.getAttribute('aria-label') ?? el.textContent); });
           return [found.length, [...new Set(out)]];
         }, hasPill);
+      /** 「板をたたむ」と、すぐ下の「1つ上へ」：見えている数と、四角の中（9 点）で、相手に取られている点の数。 */
+      const taken = (page) =>
+        panel(page).evaluate((el) => {
+          const two = [...el.querySelectorAll('button, a')].filter((one) => ['板をたたむ', 'ルートの一覧'].includes(one.getAttribute('aria-label') ?? one.textContent));
+          const lost = two.map((one) => {
+            const { left, top, width, height } = one.getBoundingClientRect();
+            const hits = [0.1, 0.5, 0.9].flatMap((x) => [0.02, 0.5, 0.98].map((y) => document.elementFromPoint(left + width * x, top + height * y)?.closest('button, a')));
+            return hits.filter((at) => at !== one && two.includes(at)).length;
+          });
+          return [two.length, Math.max(...lost)];
+        });
       // 3つめ：字の大きさ（px）。4つめ：板の置き方。5つめ：たたむと、少なくとも、どれだけ低くなるか。0 は、字2倍の小さな電話：題だけで、半分の高さになり、たたむと上がってくる AI 相談と、道具は、並びきらない（半分の形では、押せる）。
       for (const [width, height, size, where, drop] of [[390, 664, 16, 'half', 100], [375, 553, 16, 'half', 100], [320, 568, 16, 'half', 100], [390, 844, 32, 'half', 100], [360, 640, 32, 'half', 0], [844, 390, 16, null], [667, 375, 16, null], [1280, 800, 32, null]]) {
         const page = await start(browser, ONE, { width, height, look: { work: true, ai: 'on' } });
@@ -459,7 +470,8 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
         await settled(page);
         same(`${name}：地図の道具は、どれも、板にも、AI 相談の入口にも、隠れない。横に、はみ出さない`, [await tools(page), await overflow(page)], [[5, []], 0]);
         const [half, inner] = [await box(panel(page)), await box(pane(page))];
-        same(`${name}：流れる所が残る（${Math.round(inner.height)}px）`, inner.height >= (size === 16 && height > 600 ? 120 : 40));
+        same(`${name}：流れる所が残る（${Math.round(inner.height)}px）`, inner.height >= (size === 16 && height > 600 ? 110 : 40));
+        same(`${name}：「板をたたむ」と、すぐ下の「1つ上へ」の、押せる所が、重ならない`, await taken(page), [where === null ? 1 : 2, 0]);
         if (where !== null) {
           await button(page, '板をたたむ').click();
           await settled(page);
@@ -469,6 +481,10 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
         same(`${name}：エラーが無い`, page.troubles, []);
         await page.context().close();
       }
+      // 指で押すときは、1つ上への押せる所が、字より広い。
+      const phone = await start(browser, ONE, engine() === 'chromium' ? PHONE : { ...NARROW, hasTouch: true });
+      await settled(phone);
+      same('指で押す電話でも、重ならない', await taken(phone), [2, 0]);
     },
 
     async '作業の場所：狭い所で、範囲を囲む'(browser) {

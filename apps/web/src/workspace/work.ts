@@ -149,9 +149,11 @@ export class Work {
   /** 選びと、見ている所を、いまの1件に書く。着いたあと・選んだとき・地図が止まったとき・離れるとき。 */
   save(): void {
     const { id, version, pick } = this.#picked;
+    const look = this.#stage && lookOf(this.#stage);
+    if (look !== null) this.#owed = null; // もう、見せ終えている
     if (this.#key === '' || id === null) return;
     const owed = this.#owed !== null && this.#owed !== 'whole' && 'look' in this.#owed ? this.#owed.look : null;
-    this.#memory.keep(this.#key, this.name, { id, version, pick, look: (this.#stage && lookOf(this.#stage)) ?? owed });
+    this.#memory.keep(this.#key, this.name, { id, version, pick, look: look ?? owed });
   }
   /** 地図が来た。返す関数で、外す。動いている途中で離れても、着く先を覚える。 */
   join(stage: WorkStage): () => void {
