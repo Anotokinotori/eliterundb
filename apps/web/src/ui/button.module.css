@@ -87,6 +87,7 @@
   /* 字だけ：ボタンの箱（.button の枠・余白・中央ぞろえ）は、持たない。 */
   .text {
     position: relative; /* 待っている線（::after）の、置き場所のもと */
+    min-width: var(--spacing-control); /* 短い字でも、指で押せる広さ */
     min-height: var(--spacing-control);
     font-size: var(--text-ui);
     font-weight: var(--font-weight-bold);
