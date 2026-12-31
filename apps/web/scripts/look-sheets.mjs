@@ -47,6 +47,11 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, answered, vani
   const about = async (page, top) => { const at = await y(page); return engine() === 'firefox' && Math.abs(at - top) === 1 ? top : at; };
   /** 入れ物の中身が届くまで待つ。届くと、下から出る入れ物は背が伸び、✕ が上へ動く。ちょうどその時に押すと、押したことが消える。 */
   const filled = (page) => page.waitForFunction(() => document.querySelector('[role="dialog"]') && !document.querySelector('[role="dialog"] [role="status"]'));
+  /**
+   * すぐあとに Esc を押す所では、キーで打つ。`fill` は、Firefox では、変換を決めたのと同じに届き、そのすぐあと（ブラウザが次の仕事に移るまで）の
+   * Esc は、変換の途中とみて、入れ物が受け取らない。
+   */
+  const jot = (page) => page.getByLabel('メモ').press('a');
   const nowhere = (page) => page.evaluate(() => document.activeElement === document.body || document.activeElement === null);
   const close = (page, name) => box(page, name).getByRole('button', { name: '閉じる', exact: true });
   const people = (page) => page.locator('[data-people]').waitFor();
@@ -487,7 +492,7 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, answered, vani
       for (const [what, begin] of Object.entries({
         総合メニュー: async (at) => { await menu(at).click(); await sheet(at).waitFor(); },
         止めている知らせ: async (at) => { await link(at, '人 1').click(); await opened(at, '人 1 の詳細'); await at.getByRole('button', { name: '止めている機能' }).click(); await box(at, '比べるはメンテナンス中です').waitFor(); },
-        尋ねる窓: async (at) => { await link(at, '書く').click(); await opened(at, '書く'); await at.getByLabel('メモ').fill('あ'); await at.keyboard.press('Escape'); await ask(at).waitFor(); },
+        尋ねる窓: async (at) => { await link(at, '書く').click(); await opened(at, '書く'); await jot(at); await at.keyboard.press('Escape'); await ask(at).waitFor(); },
       })) {
         const at = await open(browser, '/ai');
         await people(at);
@@ -944,7 +949,7 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, answered, vani
         const small = await open(browser, on('/ai', person(1), 'write'), { width, height });
         await opened(small, '書く');
         await small.evaluate((s) => { document.documentElement.style.fontSize = s; }, size);
-        await small.getByLabel('メモ').fill('あ');
+        await jot(small);
         await small.keyboard.press('Escape');
         const at = `${width}×${height}（字 ${size}）`;
         await opened(small, ASK);

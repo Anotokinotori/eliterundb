@@ -875,6 +875,7 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
       cloud.down = true;
       await stored(pc, { items: [item('route', uuid(1), route(1))] });
       await pc.reload();
+      await until(async () => (await syncing(pc))?.length, 3); // 同期を回すのは、あとから始めたほう。先に始めさせる
       const tab = await pc.context().newPage();
       await firstGoto(tab, `${FRAME}/account`);
       await until(async () => (await syncing(tab))?.length, 3);
