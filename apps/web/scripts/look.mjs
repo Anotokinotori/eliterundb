@@ -2435,7 +2435,7 @@ const CHECKS = {
       same('止められた物・エラー', page.troubles, []);
       await page.context().close();
     }
-    for (const isTouch of engine === 'firefox' ? [false] : [false, true]) { // Firefox は、指の画面をまねられない
+    for (const isTouch of [false, true]) {
       const { page, field, clear } = await covering({ hasTouch: isTouch });
       await page.mouse.move(...clear);
       const { at } = await under(page);

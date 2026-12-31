@@ -62,7 +62,7 @@ describe('「← 戻る」の先', () => {
 });
 
 /** ブラウザの無い所で、移る仕組みを動かす（描かない）。 */
-function setUp(at = '/', given: RouterHistory = createMemoryHistory({ initialEntries: [at] }), sheets: SheetParts = {}) {
+function setUp(at = '/', given: RouterHistory = createMemoryHistory({ initialEntries: [at] }), sheets: SheetParts = {}, may = (_page: PageKey | null) => true) {
   const nothing = () => null;
   const screens = Object.fromEntries(PAGE_KEYS.map((page) => [page, async () => nothing])) as unknown as Screens;
   const kept = new Map<string, string>();
@@ -70,8 +70,8 @@ function setUp(at = '/', given: RouterHistory = createMemoryHistory({ initialEnt
   const HTML = '/assets/index-a.js';
   let served = HTML;
   const memory = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) };
-  const fresh = new Fresh({ mine: bundleNames(HTML), fetch: async () => new Response(served), memory, reload: () => reloads++, now: () => 0 });
-  const site = new Site({ screens, sheets, Frame: nothing, Waiting: nothing, Failed: nothing, fresh, history: given });
+  const fresh = new Fresh({ mine: bundleNames(HTML), fetch: async () => new Response(served), memory, bundles: () => [], reload: () => reloads++, now: () => 0 });
+  const site = new Site({ screens, sheets, Frame: nothing, Waiting: nothing, Failed: nothing, fresh, may, history: given });
   const { history } = site.router;
   const face = { focus: vi.fn() };
   /** 住所の画面が、出た。 */
@@ -1057,7 +1057,7 @@ describe('書きかけの守り', () => {
     });
 
     /**
-     * 頼んだ物が、続けて、すぐ断られる。from：いま、何度めか。すぐに1度頼み直し、あとは 1 秒おきに、4 秒を過ぎるまで。
+     * 頼んだ物が、続けて、すぐ断られる。from：いま、何度めか。すぐに1度頼み直し、あとは 1 秒おきに 4 度。
      * 「もう一度」を押したときは、すぐの1度だけ。返すもの：何度めまで頼んだか。
      */
     const loseAll = async (it: Awaited<ReturnType<typeof reading>>, from: number) => {
@@ -1182,7 +1182,7 @@ describe('合図の無いまま、出かけるのを待つ', () => {
     return { told, asks: () => asks };
   };
 
-  test('頼み直すのは、すぐに1度と、1 秒おき。4 秒までは、読み込み直さず、訳も出さない', async () => {
+  test('頼み直すのは、すぐに1度と、1 秒おきに 4 度。そのあいだは、読み込み直さず、訳も出さない', async () => {
     const { site, reloads } = setUp('/bag');
     const it = read(site);
     const seen: number[] = [];
@@ -1193,6 +1193,18 @@ describe('合図の無いまま、出かけるのを待つ', () => {
     expect([seen, it.told.mock.calls, reloads()]).toEqual([[2, 2, 3, 3, 4, 4, 5, 5], [], 0]);
     await vi.advanceTimersByTimeAsync(1500);
     expect([it.asks(), reloads()]).toEqual([6, 1]);
+  });
+
+  test.each([[4.5, 5], [12, 3], [30, 2]])('読みかけの頼み直しが、%f 秒ごとに切れる（間をおいて、また出かけた・切れる回線）：すぐには、読み込み直さない。はじめて届かなかったときから 20 秒を過ぎたら、もう頼み直さない', async (every, times) => {
+    const { site, reloads } = setUp('/bag');
+    const cuts: number[] = [];
+    void site.part('a', async () => {
+      await new Promise((done) => setTimeout(done, every * 1000));
+      cuts.push(reloads());
+      throw new TypeError('取りやめ');
+    }).catch(() => {});
+    await vi.advanceTimersByTimeAsync(every * times * 1000 + 6000);
+    expect([cuts, reloads()]).toEqual([Array(times).fill(0), 1]);
   });
 
   test('訳には、もとの誤りを付ける。新しい版かは、控えで済まさず、そのたびに見に行く', async () => {
@@ -1230,6 +1242,24 @@ describe('合図の無いまま、出かけるのを待つ', () => {
       read(it.site, name);
       await vi.runAllTimersAsync();
       expect([name, it.reloads()]).toEqual([name, 1]);
+    }
+  });
+
+  test('入口の束（住所に出ない入れ物）は、入口が出ているあいだだけ、読み込み直す', async () => {
+    for (const [what, to, enters, times] of [
+      ['入口のまま', '/bag', false, 1],
+      ['ログインなしで読める画面へ移った', '/terms', false, 0],
+      ['ほかのタブのログインで、入れた', '/bag', true, 0],
+    ] as const) {
+      let inside = false;
+      const it = setUp('/bag', undefined, {}, (page) => inside || page === 'terms');
+      const { told } = read(it.site, 'sheet.enter');
+      await vi.advanceTimersByTimeAsync(1000);
+      it.site.go(to);
+      it.show();
+      inside = enters;
+      await vi.runAllTimersAsync();
+      expect([what, it.reloads(), told.mock.calls]).toEqual([what, times, [[expect.any(Unreached)]]]);
     }
   });
 });
@@ -1328,7 +1358,7 @@ test('入室の前は、中の画面の束を、開いても・触れても、�
   const entering = vi.fn();
   const nothing = () => null;
   const screens = Object.fromEntries(PAGE_KEYS.map((page) => [page, async () => (got.push(page), nothing)])) as unknown as Screens;
-  const fresh = new Fresh({ mine: '', fetch: async () => new Response(''), memory: null, reload: () => {}, now: () => 0 });
+  const fresh = new Fresh({ mine: '', fetch: async () => new Response(''), memory: null, bundles: () => [], reload: () => {}, now: () => 0 });
   const site = new Site({ screens, sheets: { try: async () => (got.push('+try'), nothing) }, Frame: nothing, Waiting: nothing, Failed: nothing, fresh, entering, may: (page) => inside || page === 'terms', history: createMemoryHistory({ initialEntries: ['/bag'] }) });
   await site.router.load();
   for (const to of ['/hunt', '/wishes?sheet=try']) site.preload(to);

@@ -69,10 +69,14 @@ const RELOADING = 8000;
 const SLOW = 1000;
 /** よそへ出かけるときの、束の取りやめと、出かける合図が、出そろうまで（ms）。Safari の「戻る」では、合図が、取りやめより、数ミリ秒おくれる。 */
 const SIGNAL = 100;
-/** 版が替わっていないのに届かない束を、頼み直し続ける長さ（ms。はじめて届かなかったときから）。よそのサイトへの「戻る」が、合図の無いまま始まっていても、ふつうは、これまでに着く。 */
-const TRYING = 4000;
-/** 頼み直しの間（ms）。はじめの1度は、すぐ。 */
+/**
+ * 版が替わっていないのに、束が続けて届かないとき、頼み直す数。はじめの1度は、すぐ。あとは、PAUSE（ms）おき。
+ * よそのサイトへの「戻る」が、合図の無いまま始まっていても、ふつうは、そのあいだ（4 秒あまり）に着く。
+ */
+const TRIES = 5;
 const PAUSE = 1000;
+/** はじめて届かなかったときから、これを過ぎたら、もう頼み直さない（ms）。長くかかって切れる回線で、待たせ続けない。 */
+const TRYING = 20_000;
 const after = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 表の道を、ルーターの書き方に（`$public?` → `{-$public}`）。 */
@@ -297,8 +301,9 @@ export class Site {
    */
   readonly part = async <T,>(name: string, load: () => Promise<T>): Promise<T> => {
     const asked = this.#asked;
-    /** はじめて届かなかった時刻。 */
-    let failed: number | null = null;
+    /** 続けて、届かなかった数。時間では見ない：合図の無いまま、間をおいて出かけ直すと、読みかけの頼み直しが、そのたびに取りやめになる。 */
+    let lost = 0;
+    let since = 0;
     for (;;) {
       let cause: unknown;
       try {
@@ -306,17 +311,17 @@ export class Site {
       } catch (error) {
         cause = error;
       }
-      const isFirst = failed === null;
-      failed ??= performance.now();
+      lost++;
+      if (lost === 1) since = performance.now();
       let left = await this.#stayed();
       const found = left ? 'same' : await this.fresh.look(true);
       left ||= (found === 'unknown' || this.#going()) && (await this.#stayed()); // 見に行った答えも、取りやめになる。答えを待つあいだに、出かけ始めることもある
       if (left) {
-        failed = null;
+        lost = 0;
         continue;
       }
-      if (found === 'same' && (isFirst || (!asked && performance.now() - failed < TRYING))) {
-        if (!isFirst) await after(PAUSE);
+      if (found === 'same' && (lost === 1 || (!asked && lost <= TRIES && performance.now() - since < TRYING))) {
+        if (lost > 1) await after(PAUSE);
         continue;
       }
       let reloading = asked && found !== 'unknown';
@@ -330,7 +335,10 @@ export class Site {
   /** 束を頼んだ所に、まだ居るか（待つあいだに、別の画面へ移ったり、入れ物を閉じたりしていないか）。 */
   #wants(name: string) {
     const { page, sheets } = readAddress(this.router.history.location.href);
-    return !/^(page|sheet)\./.test(name) || name === `page.${page}` || sheets.some((one) => name === `sheet.${one.name}`);
+    const [kind, one = ''] = name.split('.');
+    if (kind === 'page') return one === page;
+    if (kind !== 'sheet') return true;
+    return SHEETS[one] ? sheets.some((open) => open.name === one) : !this.#may(page); // 住所に出ない入れ物は、入口（中の画面を読めないあいだだけ、出ている）
   }
   /** かってに読み込み直してよいか。書きかけがあるとき・よそへ出かけるところなら、しない。 */
   readonly #free = () => !this.#unsaved(0) && !this.#going();

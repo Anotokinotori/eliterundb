@@ -5,24 +5,34 @@ const page = (...names: string[]) => `<!doctype html><script type="module" src="
 const OLD = page('index-a1', 'index-b1');
 const NEW = page('index-a2', 'index-b1');
 
-function setUp({ mine = OLD, answers = [OLD], memory = new Map<string, string>() }: { mine?: string; answers?: (string | number | Error)[]; memory?: Map<string, string> | null } = {}) {
+function setUp({ mine = OLD, answers = [OLD], memory = new Map<string, string>(), bundles = [] }: { mine?: string; answers?: (string | number | Error)[]; memory?: Map<string, string> | null; bundles?: string[] } = {}) {
   const asked: RequestInit[] = [];
+  /** 束を頼み直したことと、読み込み直したことの、順。 */
+  const steps: string[] = [];
   let now = 0;
   let reloads = 0;
   const kept: TabMemory = memory && { getItem: (key) => memory.get(key) ?? null, setItem: (key, value) => void memory.set(key, value), removeItem: (key) => void memory.delete(key) };
   const fresh = new Fresh({
     mine: bundleNames(mine),
-    fetch: async (_, init) => {
+    fetch: async (input, init) => {
+      if (input !== '/') {
+        steps.push(`${input} ${init.cache}`);
+        throw new Error('届かない');
+      }
       asked.push(init);
       const answer = answers[Math.min(asked.length, answers.length) - 1];
       if (answer instanceof Error) throw answer;
       return typeof answer === 'number' ? new Response('', { status: answer }) : new Response(answer);
     },
     memory: kept,
-    reload: () => reloads++,
+    bundles: () => bundles,
+    reload: () => {
+      reloads++;
+      steps.push('読み込み直す');
+    },
     now: () => now,
   });
-  return { fresh, asked, reloads: () => reloads, pass: (ms: number) => (now += ms) };
+  return { fresh, asked, steps, reloads: () => reloads, pass: (ms: number) => (now += ms) };
 }
 
 describe('新しい版が載ったか', () => {
@@ -87,6 +97,17 @@ describe('読み込み直すのは、1つの版の、1つの住所で、1度だ�
     const next = setUp({ answers: [NEW], memory }).fresh;
     expect(await next.look()).toBe('newer');
     expect(next.once('page.bag'), '新しい版が載れば、もう一度').toBe(true);
+  });
+
+  test('読み込み直す前に、読んだ束を頼み直しておく。届くのは、待たない', async () => {
+    const { fresh, steps } = setUp({ answers: [NEW], bundles: ['/assets/enter-a1.js', '/assets/text-b1.js'] });
+    await fresh.look();
+    expect(steps).toEqual([]);
+    const all = ['/assets/enter-a1.js no-cache', '/assets/text-b1.js no-cache', '読み込み直す'];
+    expect(fresh.once('page.bag')).toBe(true);
+    expect(steps).toEqual(all);
+    fresh.reload(); // 本人が押した「もう一度」
+    expect(steps).toEqual([...all, ...all]);
   });
 
   test('覚えに、`#`（限定公開の鍵）を残さない。鍵だけが違う住所は、同じ住所', async () => {
