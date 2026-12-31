@@ -50,6 +50,15 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
     await page.mouse.click(...(await pointOf(page, x, y)));
     await drawn(page);
   };
+  /** 窓の中の点の色。線・印・囲む枠を描く面で見る（地面と同じ細かさの画面では、地面の面に描く）。 */
+  const inkAt = (page, at) =>
+    page.evaluate(([x, y]) => {
+      const [ground, over] = document.querySelectorAll('[data-map] canvas');
+      const canvas = over.hidden ? ground : over;
+      const { left, top, width } = canvas.getBoundingClientRect();
+      const [px, py] = [x - left, y - top].map((one) => Math.floor((one * canvas.width) / width));
+      return canvas.getContext('2d').getImageData(px, py, 1, 1).data.join();
+    }, at);
   /** 選んだ所（点の列の何番め）が、板の外で、見えているか。 */
   const isSeen = (page, at) => inside(page, ({ stage, route }, i) => { const { x, y } = route.shown().stops[i].at; const [l, t, r, b] = stage.look().box; return x > l && x < r && y > t && y < b; }, at);
   /** 板の、流れる所の中で、その行が見えているか。 */
@@ -194,6 +203,17 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       await list.reload();
       await arrived(list);
       same('読み込み直しても、一覧の、見ていた所', await look(list), where);
+      await list.mouse.move(1000, 500);
+      await list.mouse.down();
+      await list.mouse.move(820, 400, { steps: 4 });
+      await list.waitForTimeout(150); // 止めてから離す（はじかない）
+      await list.mouse.up();
+      await calm(list);
+      const dragged = await look(list);
+      same('手で引っ張って止めた所も、そのとき覚える', [dragged.x > where.x, await saved(list, 'work.ownRoutes')], [true, true]);
+      await list.reload();
+      await arrived(list);
+      same('読み込み直しても、引っ張った所', await look(list), dragged);
     },
 
     async '作業の場所：地図が動いている途中で、出かける'(browser) {
@@ -291,6 +311,11 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       same('ここまで：区間が続く', [await pickOf(page), await inside(page, ({ route }) => route.shown().range), await button(page, 'ここまでを選ぶ').getAttribute('aria-pressed')], ['区間3〜5', { first: 2, last: 4 }, 'false']);
       await row(page, /^区間2（/).click({ modifiers: ['Shift'] });
       same('Shift でも、同じ', await pickOf(page), '区間2〜5');
+      await button(page, 'ここまでを選ぶ').click();
+      await inside(page, ({ stage }, spot) => stage.show('1', { spot, zoom: 0 }), group);
+      await calm(page);
+      await pressAt(page, group.x, group.y);
+      same('ここまで：地図で押しても、そこまで続いて、下りる', [await until(() => pickOf(page), '区間2〜24'), await until(() => button(page, 'ここまでを選ぶ').getAttribute('aria-pressed'), 'false')], ['区間2〜24', 'false']);
       const other = await start(browser, ONE);
       await row(other, /^区間3（/).click();
       await button(other, 'ここまでを選ぶ').click();
@@ -386,6 +411,8 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       same('下へ引っ張ると、たたむ（文が、選ばれていても）', await openOf(page), 'low');
       await drag(-450);
       same('上へ大きく引っ張ると、いっぱい', await openOf(page), 'full');
+      const high = (await box(panel(page))).top;
+      same('いっぱいより上へは、ついてこない', [Math.round((await drag(-60)) - high), await openOf(page)], [0, 'full']);
       await button(page, '板をたたむ').click();
       await settled(page);
       await row(page, /^区間1（/).click();
@@ -546,7 +573,34 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       await tool.waitFor();
       await page.keyboard.press('Escape');
       await tool.waitFor({ state: 'detached' });
-      same('Esc でやめると、前の範囲のまま', (await areaOf()).split(',').map(Number), got);
+      const kept = async () => (await areaOf()).split(',').map(Number);
+      same('Esc でやめると、前の範囲のまま', await kept(), got);
+      // 引っ張っている途中で、やめる。枠が出ているかは、左の辺で見る。
+      const [left, top] = [to[0] + 30, from[1]];
+      const edge = [left, top + 40];
+      const plain = await inkAt(page, edge);
+      const isFramed = async () => (await inkAt(page, edge)) !== plain;
+      const drag = async () => {
+        await page.mouse.move(left, top);
+        await page.mouse.down();
+        await page.mouse.move(left + 100, top + 80, { steps: 3 });
+        await drawn(page);
+        return isFramed();
+      };
+      await button(page, '範囲を囲む').click();
+      await tool.waitFor();
+      const first = await drag();
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await drawn(page);
+      same('引っ張っている途中の Esc は、その1回だけを、やめる。枠も消える', [first, await isFramed(), await kept(), await tool.count()], [true, false, got, 1]);
+      const again = await drag();
+      await inside(page, ({ area }) => area.show({ isDrawing: false }));
+      await page.mouse.move(left + 130, top + 100, { steps: 2 });
+      await page.mouse.up();
+      await tool.waitFor({ state: 'detached' });
+      await drawn(page);
+      same('引っ張っている途中で、画面がやめても、範囲にしない', [again, await isFramed(), await kept()], [true, false, got]);
       await button(page, '範囲を囲む').click();
       await until(() => focused(page), '地図');
       await page.keyboard.press('Enter');
@@ -565,6 +619,17 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       await link(page, '試験のルート').click();
       await shows(page, '試験のルート');
       same('ほかの本文へ移ると、範囲は消える', await inside(page, ({ area }) => area.shown().area), null);
+      const whole = await pickOf(page);
+      const mark = await inside(page, ({ route }) => route.shown().stops[0].at);
+      await inside(page, ({ area }) => area.show({ isDrawing: true }));
+      await tool.waitFor();
+      await calm(page);
+      await pressAt(page, mark.x, mark.y);
+      same('囲んでいるあいだに押しても、下の線や地点を、選ばない', [await pickOf(page), await tool.count()], [whole, 1]);
+      await inside(page, ({ area }) => area.show({ isDrawing: false }));
+      await tool.waitFor({ state: 'detached' });
+      await pressAt(page, mark.x, mark.y);
+      same('やめたあとなら、同じ所で選べる', (await until(async () => (await pickOf(page)) !== whole, true)), true);
       same('エラーが無い', page.troubles, []);
 
       const phone = await start(browser, ONE, engine() === 'chromium' ? PHONE : { ...NARROW, hasTouch: true });
