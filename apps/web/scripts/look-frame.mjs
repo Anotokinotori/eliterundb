@@ -188,6 +188,8 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
     await sent;
   };
   const quiet = (page, what) => same(`${what}：止められた物も、エラーも無い`, page.troubles, []);
+  /** 載せ直しで、前の版の束が消えた：載せた先は、無い道に、最初の HTML を返す（控えの決まりは、束と同じ）。 */
+  const vanished = (route) => route.fulfill({ status: 200, contentType: 'text/html', headers: { 'cache-control': 'public, max-age=0, must-revalidate' }, body: '<!doctype html>' });
   /** 載せ直しで、新しい版が載ったことにする：最初の HTML の、束の名前が違う。開く HTML は、そのまま。 */
   const renew = async (page) => {
     const html = await (await page.request.get(`${FRAME}/`)).text();
@@ -208,7 +210,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
    * 画面が描けるまで待つ。題は、束より先に付き、`/` の題は、配る HTML の題と同じなので、題だけでは分からない。描く前の中身の所は、空か「読み込み中」
    * （まだ作っていない画面にも、置き場所の1枚は、ある）。
    */
-  const arrived = (page) => until(() => page.evaluate(() => { const box = document.querySelector('main')?.lastElementChild; return box?.childElementCount > 0 && !box.textContent.includes('読み込み中'); }), true);
+  const arrived = (page) => until(() => page.evaluate(() => { const box = document.querySelector('main')?.lastElementChild; return box?.childElementCount > 0 && !box.textContent.includes('読み込み中'); }).catch(() => null), true); // 読み込み直しているあいだは、聞けない
 
   const checks = {
     async '枠：移る・戻る・進む・読み込み直す'(browser) {
@@ -302,7 +304,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       const lost = await open(browser, `${record(7)}#k=secret`, {
         before: async (p) => {
           await renew(p);
-          await p.route('**/assets/device-side-*.js', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' }));
+          await p.route('**/assets/device-side-*.js', vanished);
         },
       });
       await reloaded(lost);
@@ -892,10 +894,8 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       const page = await open(browser);
       await ready(page);
       const loads = loadsOf(page);
-      // 載せ直しで、前の版の束が消えた：載せた先は、最初の HTML を返す。
-      const gone = (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' });
       await renew(page);
-      await page.route('**/assets/late-*.js', gone);
+      await page.route('**/assets/late-*.js', vanished);
       await reloaded(page, () => link(page, 'バッグ').click());
       const failed = ['/bag', 'バッグ - EliteRunDB', '読み込めませんでした'];
       same('束が消えていたら、読み込み直して、だめなら、そう出す', await until(() => at(page), failed), failed);
@@ -904,7 +904,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       await reloaded(page, () => page.getByRole('button', { name: 'もう一度' }).click());
       same('「もう一度」を押したら、もう1度、ページごと読み込み直す', loads(), 2);
       same('まだ届かなければ、また、そう出す', await until(() => at(page), failed), failed);
-      await page.unroute('**/assets/late-*.js', gone);
+      await page.unroute('**/assets/late-*.js', vanished);
       await page.getByRole('button', { name: 'もう一度' }).click();
       await page.locator('[data-late]').waitFor();
       same('「もう一度」で、描ける', (await at(page)).slice(0, 2), failed.slice(0, 2));
@@ -983,6 +983,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       // 頼み直しでは直らない形：しばらくして、1度だけ、読み込み直す。
       for (const { what, path, look, file, lose, turns } of [
         { what: '画面の束が読む、その先の束', path: '/account', look: { own: true }, file: 'name-fields', lose: (route) => route.abort(), turns: engine() === 'webkit' ? 1 : 0 }, // WebKit は、もう取りに行かない
+        { what: '載せ替えの途中に、HTML が返った束', path: '/account', look: { own: true }, file: 'account', lose: vanished, turns: engine() === 'webkit' ? 1 : 0 }, // WebKit は、覚えた HTML を使い続ける
         { what: '途中で切れて、読めない束', path: '/bag', file: 'late', lose: (route) => route.fulfill({ contentType: 'text/javascript', body: 'export const A = {' }), turns: 1 },
       ]) {
         let opens = () => 0;
@@ -1029,7 +1030,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
           const leave = () => (b ? history.go(-2) : Object.assign(document.body.appendChild(document.createElement('a')), { href: '/away' }).click());
           for (let i = 0; i < n; i++) setTimeout(leave, i * 400);
         }, [back, times]);
-        await page.waitForTimeout(1300 + times * 400); // 読み込み直すなら、もう始めている（合図の無いまま待つのは、4 秒まで）
+        await page.waitForTimeout(1300 + times * 400); // 読み込み直すなら、もう始めている
         let_go();
         same(`${how}：行き先に着く`, await until(() => page.title().catch(() => null), 'よそ'), 'よそ');
         same(`${how}：読み込み直さない`, reloads, 0);
@@ -1182,11 +1183,11 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       }
     }
   }
-  Object.assign(checks, sheetChecks({ FRAME, open, hold, serve, askAgain, answered, renew, reloaded, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
+  Object.assign(checks, sheetChecks({ FRAME, open, hold, serve, askAgain, answered, vanished, renew, reloaded, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine }));
   Object.assign(checks, moveChecks({ FRAME, open, same, until, still, flushed, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine }));
   Object.assign(checks, firstChecks({ FRAME, open, serve, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
   Object.assign(checks, stopChecks({ FRAME, open, hold, serve, askAgain, answered, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
-  Object.assign(checks, enterChecks({ FRAME, open, hold, serve, askAgain, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine }));
+  Object.assign(checks, enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanished, renew, reloaded, loadsOf, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine }));
   Object.assign(checks, accountChecks({ FRAME, open, hold, serve, same, until, still, link, menu, sheet, quiet, overflow, shownOf, json, NOBODY, engine }));
   return { open, checks, shoot };
 }

@@ -19,6 +19,8 @@ export type FreshOptions = {
   mine: string;
   fetch: (input: string, init: RequestInit) => Promise<Response>;
   memory: TabMemory;
+  /** このページが読んだ束の、住所。 */
+  bundles: () => readonly string[];
   reload: () => void;
   now: () => number;
 };
@@ -46,7 +48,14 @@ export class Fresh {
     return () => void this.#heard.delete(heard);
   };
 
-  readonly reload = () => this.#options.reload();
+  /**
+   * ページを読み込み直す。先に、読んだ束を、頼み直しておく（届くのは、待たない）。
+   * Safari は、束の答えに1度 HTML が来ると（載せ替えの途中など）、読み込み直しても、その答えを使い続ける。頼み直すと、覚えた答えを捨てる。
+   */
+  readonly reload = () => {
+    for (const bundle of this.#options.bundles()) this.#options.fetch(bundle, { cache: 'no-cache' }).catch(() => {});
+    this.#options.reload();
+  };
 
   /** anew：分かったばかりでも、もう一度見る（いま、つながるかを知りたいとき）。 */
   look(anew = false): Promise<Freshness> {
@@ -115,6 +124,7 @@ export const pageFresh = () =>
     mine: bundleNames(document.head.innerHTML),
     fetch: (input, init) => fetch(input, init),
     memory: tabMemory(),
+    bundles: () => [...document.querySelectorAll<HTMLLinkElement>('link[rel=modulepreload]')].map(({ href }) => href),
     reload: () => location.reload(),
     now: () => Date.now(),
   });

@@ -1,7 +1,7 @@
 // 入口・名前決め・入室していない人に入口だけを見せる関所（DK-0172・DK-0173）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // ほかの確かめは、関所の無い形（look.mode の既定が `open`）で動く。ここだけが、形を替える。
 
-export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet: noTrouble, overflow, healthy, record, json, NOBODY, engine }) {
+export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanished, renew, reloaded, loadsOf, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet: noTrouble, overflow, healthy, record, json, NOBODY, engine }) {
   const KEY = 'sample-token-0000000000001'; // 作り物
   /** 見本の応答のヘッダーは、どの環境でも同じ行だけなので、環境ごとに決める、ゲームの画像の置き場所を、読めない。名前決めの見え方が、頭文字で出る。 */
   const quiet = (page, what) => noTrouble({ troubles: page.troubles.filter((text) => !text.includes('localhost:8281')) }, what);
@@ -461,6 +461,20 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, same, 
       await button(page, 'はじめての方は、トークンで申請').click();
       same('別の人は、トークンの段へ。押したボタンが消えるので、焦点は、札の題に', [await titled(page, 'アクセストークン'), await until(() => rested(page), true)], ['アクセストークン', true]);
       quiet(page, '書きかけ');
+    },
+
+    async '入口：束が届かない'(browser) {
+      let loads;
+      const page = await enter(browser, '/bag', { session: NOBODY, before: async (p) => { loads = loadsOf(p); await renew(p); await p.route('**/assets/enter-*.js', vanished); } });
+      await reloaded(page);
+      const failed = ['読み込めませんでした', '/bag'];
+      const says = async () => [await page.locator('h1').first().textContent({ timeout: 1000 }).catch(() => null), await path(page)];
+      same('入口の束が消えていたら、読み込み直して、だめなら、そう出す', await until(says, failed), failed);
+      same('読み込み直しは、1度だけ', loads(), 2);
+      await page.unroute('**/assets/enter-*.js', vanished);
+      await button(page, 'もう一度').click();
+      same('「もう一度」で、入口が出る', [await titled(page, 'アクセストークン'), await path(page)], ['アクセストークン', '/bag']);
+      same('中の束は、読んでいない', deep(page), []);
     },
 
     async '入口：前に入れた人・つながらないとき・答えが遅いとき'(browser) {
