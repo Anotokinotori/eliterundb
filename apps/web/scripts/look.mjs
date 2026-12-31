@@ -2695,6 +2695,23 @@ async function share(engines) {
   await Promise.all(Array.from({ length: lanes }, (_, i) => lane(engines[i % engines.length])));
 }
 
+const besideAt = args.indexOf('--beside');
+const [ours, theirs] = besideAt < 0 ? [] : args.slice(besideAt + 1);
+const engines = args.length ? args : ['chromium', 'firefox', 'webkit'];
+/** 走らせられない頼みは、前の出力を消して組み立てる前に、断る。 */
+const wrong =
+  besideAt >= 0
+    ? (!ours || !theirs) && '--beside のあとに、見本の道と、並べる画面の URL を書きます。'
+    : Object.keys(JOBS).length === 0
+      ? `「${only}」が題に入った確かめが、ありません。`
+      : slow && !(slow in SLOW)
+        ? `--slow のあとに書けるのは、${Object.keys(SLOW).join('・')}。`
+        : engines.some((name) => typeof playwright[name]?.launch !== 'function') && `ブラウザは、chromium・firefox・webkit で書きます（${engines.join(' ')}）。`;
+if (wrong) {
+  console.error(wrong);
+  process.exit(1);
+}
+
 // 同じ写しで2つ走ると、出力のフォルダを消し合い、関わりのない確かめが落ちる。あとのほうを、断る。
 const RUNNING = join(OUT, 'pid');
 /** 前に走らせた回が、いまも走っているか。外から止められた回の番号は、残っていて、ほかのプロセスが使っていることがある。 */
@@ -2717,17 +2734,11 @@ writeFileSync(RUNNING, String(process.pid));
 process.on('exit', () => rmSync(RUNNING, { force: true }));
 const servers = [await serve(), await serveFrame({ web: WEB, out: OUT, headers: headers() })];
 try {
-  const besideAt = args.indexOf('--beside');
   if (besideAt >= 0) {
-    const [ours, theirs] = args.slice(besideAt + 1);
-    if (!ours || !theirs) throw new Error('--beside のあとに、見本の道と、並べる画面の URL を書きます。');
     const browser = await playwright.chromium.launch();
     await beside(browser, ours, theirs);
     await browser.close();
   } else {
-    if (Object.keys(JOBS).length === 0) throw new Error(`「${only}」が題に入った確かめが、ありません。`);
-    if (slow && !(slow in SLOW)) throw new Error(`--slow のあとに書けるのは、${Object.keys(SLOW).join('・')}。`);
-    const engines = args.length ? args : ['chromium', 'firefox', 'webkit'];
     await share(engines);
     writeFileSync(join(OUT, 'times.txt'), times.toSorted(([a], [b]) => b - a).map((one) => `${one.join(' 秒　')}\n`).join(''));
   }
