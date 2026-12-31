@@ -10,10 +10,9 @@ export const NEIGHBOR_PORTS = { pictures: 8281, mapdata: 8282 } as const;
 export type Neighbor = keyof typeof NEIGHBOR_PORTS;
 
 /**
- * 置き場所のアカウントの、`workers.dev` の下の名前。アカウントを作るまでは、null（手元のほかでは、画像も地図も、取りに行かない）。
- * 決めたあとは、変えない（DK-0121）。
+ * 置き場所のアカウントの、`workers.dev` の下の名前。変えない（DK-0121）。null なら、手元のほかでは、画像も地図も、取りに行かない。
  */
-export const HOSTING_ACCOUNT: string | null = null;
+export const HOSTING_ACCOUNT: string | null = 'eliterundb-assets';
 
 /** サイトのホストの名前から、置き場所の出どころ。決めた形の住所でないか、置き場所のアカウントが、まだ無ければ、null（何も取りに行かない）。 */
 export function neighborOriginOf(hostname: string, neighbor: Neighbor, account: string | null = HOSTING_ACCOUNT): string | null {

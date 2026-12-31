@@ -66,7 +66,7 @@
   }
 
   /** 置き場所のアカウントの名前（packages/domain/src/neighbor.ts の `HOSTING_ACCOUNT` と同じ。試験が見る）。まだ無ければ、null。 */
-  const HOSTING = null;
+  const HOSTING = 'eliterundb-assets';
   /** 地図のデータの置き場所の住所（同じファイルの `neighborOriginOf` と、同じ決め方）。無ければ、null。 */
   function storeOf(hostname) {
     if (hostname === 'localhost') return 'http://localhost:8282';
