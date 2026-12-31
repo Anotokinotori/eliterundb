@@ -1,4 +1,4 @@
-// 管理者の画面の頭を、管理者にだけ読む（DK-0200）。中身は、画面と同じく、管理者の束の中（screens/admin/head.tsx）。
+// 管理者の画面の頭を、管理者にだけ読む（DK-0203）。中身は、画面と同じく、管理者の束の中（screens/admin/head.tsx）。
 import { createElement, Suspense, use } from 'react';
 import { DESK } from '../app/entrance.ts';
 import { useSite } from '../navigation/here.ts';

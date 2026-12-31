@@ -322,7 +322,7 @@ function Later({ act, children }: { act: (device: Device) => Promise<void>; chil
   );
 }
 
-/** 確認中。見送られた人・許可を取り消された人にも、同じ物を出す（GTM-DEC-0008・0010）：ほかの人と違うことを、ここに足さない。管理者だけは、入室の前でも、管理者の画面へ行ける（DK-0200）。 */
+/** 確認中。見送られた人・許可を取り消された人にも、同じ物を出す（GTM-DEC-0008・0010）：ほかの人と違うことを、ここに足さない。管理者だけは、入室の前でも、管理者の画面へ行ける（DK-0203）。 */
 function InReview() {
   const { session, askSession } = useSession();
   const made = useMade();

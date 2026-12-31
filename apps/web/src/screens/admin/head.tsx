@@ -1,4 +1,4 @@
-// 管理の画面の頭（DK-0201・DK-0203）。枠が、管理者にだけ読む（frame/desk-head.tsx）。どの管理の画面でも、この1つが残る。
+// 管理の画面の頭（DK-0204・DK-0206）。枠が、管理者にだけ読む（frame/desk-head.tsx）。どの管理の画面でも、この1つが残る。
 import { addressOf, crumbsOf, type PageKey, PAGES } from '@eliterundb/domain';
 import { useEffect, useState } from 'react';
 import { useMade, useSession, useStatus } from '../../app/context.tsx';

@@ -1,4 +1,4 @@
-// 緊急停止の言葉（MOD-DEC-0004・MOD-DEC-0014。DK-0203）。使っている人から見て、何が止まるかで言う。
+// 緊急停止の言葉（MOD-DEC-0004・MOD-DEC-0014。DK-0206）。使っている人から見て、何が止まるかで言う。
 import type { StopName } from '@eliterundb/api-contract';
 
 export type Words = { readonly name: string; /** 止めると、どうなるか。 */ readonly does: string };

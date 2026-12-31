@@ -1,4 +1,4 @@
-// 確認待ちの1種類め：入室の申請（GTM-DEC-0006・0008。DK-0202）。
+// 確認待ちの1種類め：入室の申請（GTM-DEC-0006・0008。DK-0205）。
 import { type MouseEvent, useEffect, useState } from 'react';
 import type { OkBody } from '../../api/ask.ts';
 import type { ApiClient } from '../../api/client.ts';

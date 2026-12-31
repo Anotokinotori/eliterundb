@@ -1,4 +1,4 @@
-// 先に声をかけた人の控え（GTM-DEC-0008。DK-0202）。開いたときに読む。
+// 先に声をかけた人の控え（GTM-DEC-0008。DK-0205）。開いたときに読む。
 import { useRef, useState } from 'react';
 import type { ApiClient } from '../../api/client.ts';
 import { whenWord } from '../../frame/band-words.ts';

@@ -1,4 +1,4 @@
-// 確認待ち（MOD-DEC-0001・MOD-DEC-0002。DK-0202）。いちばん古い1件を、いつも同じ所に開いておき、済ませると、次に替わる。
+// 確認待ち（MOD-DEC-0001・MOD-DEC-0002。DK-0205）。いちばん古い1件を、いつも同じ所に開いておき、済ませると、次に替わる。
 //
 // 種類を足すとき：`Source` を返す関数を1つ作って、`sources` に足す。並びは、どの種類も混ぜて、古い順。
 import { type ReactNode, useEffect, useRef, useState } from 'react';

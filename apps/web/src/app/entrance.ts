@@ -49,7 +49,7 @@ export const freeToRead = (page: PageKey | null) => page !== null && page !== EN
 
 /** 管理者の画面か。 */
 export const isDesk = (page: PageKey | null) => page !== null && PAGES[page].frame === 'admin';
-/** 管理者の画面を、見せてよい人か（DK-0200）。入室・名前・サイトの停止は、見ない。通すかは、サーバーが、道ごとに決める。 */
+/** 管理者の画面を、見せてよい人か（DK-0203）。入室・名前・サイトの停止は、見ない。通すかは、サーバーが、道ごとに決める。 */
 export const isChief = (session: Session) => session.state === 'in' && session.admin;
 /** 管理者の画面の頭を、枠が出すときの、束の名前（frame/desk-head.tsx）。 */
 export const DESK = 'desk';

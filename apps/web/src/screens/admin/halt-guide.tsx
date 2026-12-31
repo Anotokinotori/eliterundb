@@ -1,4 +1,4 @@
-// ボタンで止められないときの、止め方（DK-0065・DK-0203）：確かめが通らない端末・ボタンが断られた・答えが来ない。
+// ボタンで止められないときの、止め方（DK-0065・DK-0206）：確かめが通らない端末・ボタンが断られた・答えが来ない。
 import styles from './admin.module.css';
 import { GROUPS, haltWith, nameOf } from './stop-words.ts';
 
