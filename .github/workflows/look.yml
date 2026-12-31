@@ -40,7 +40,12 @@ jobs:
       # 代わりの書体（theme.css の --font-body）が1つも無いと、「書体が届かないとき」の確かめが合わない。
       - name: ブラウザと、代わりの書体を入れる
         timeout-minutes: 10 # ふだんは1分。取り寄せが止まったまま、ジョブの限りまで待たない
+        # この機械の近くにある Ubuntu の写しが、ときどき、とても遅い（毎秒 0.1MB。123 回のうち 9 回）。1.8MB を 5 秒で取れなければ、もとの置き場所から取る。
         run: |
+          curl -sf -m 5 -o /dev/null http://azure.archive.ubuntu.com/ubuntu/dists/noble/main/binary-amd64/Packages.gz || {
+            echo '近くの写しが遅いので、もとの置き場所から取ります'
+            sudo sed -i '/azure/d' /etc/apt/apt-mirrors.txt
+          }
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk
           npx --no -- playwright install --with-deps ${{ matrix.browser }}
