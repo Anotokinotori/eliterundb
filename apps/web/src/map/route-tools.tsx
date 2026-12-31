@@ -22,7 +22,7 @@ const WAYS: Readonly<Record<string, readonly [right: number, down: number]>> = {
 const COUNTS: Readonly<Record<string, number>> = { '+': 1, '=': 1, ';': 1, '-': -1, _: -1 };
 
 /**
- * 選んだ地点（DK-0189）。`MapView` の中に置く。印の絵は、地図の面にあり、これは、その場所に重なる、名前を持った部品。
+ * 選んだ地点（DK-0192）。`MapView` の中に置く。印の絵は、地図の面にあり、これは、その場所に重なる、名前を持った部品。
  * 直しているあいだは、敵地点の両どなりに、数を増減するボタンが出る（UI-DEC-0143）。地図を押す・引っ張るのをじゃまするのは、その2つだけ。
  */
 export function RouteStopTool({ route }: { route: MapRoute }) {
@@ -82,7 +82,7 @@ type RoutePictureProps = {
   /** 大きさは、ここで決める。 */
   className?: string;
 };
-/** ルートの絵1枚（DK-0190）。見える所に近づいたら描く。描く前に離れたら、やめる。 */
+/** ルートの絵1枚（DK-0193）。見える所に近づいたら描く。描く前に離れたら、やめる。 */
 export function RoutePicture({ pictures, stops, range = null, label, className }: RoutePictureProps) {
   const self = useRef<HTMLCanvasElement>(null);
   const [isNear, setNear] = useState(false);

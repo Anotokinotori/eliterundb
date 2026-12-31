@@ -1,4 +1,4 @@
-// ルートの見本（DK-0185）：/sample/?map&route。画面の代わりに、点の列を持ち、直した値を受け取って、渡し直す。
+// ルートの見本（DK-0188）：/sample/?map&route。画面の代わりに、点の列を持ち、直した値を受け取って、渡し直す。
 //
 // 場所の空いた所（map-marks.tsx の `CLEAR`）に、1つずつの形を、決まった所に置く。`&route=many`：敵地点 150・区間 40（重さと、混み合い）。`/sample/?map&pictures`：絵1枚ずつの一覧。
 import type { RouteStop } from '@eliterundb/domain';

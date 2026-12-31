@@ -4,7 +4,7 @@ import { randomOf } from './fakes.ts';
 import { arrowsOn, clipped, countedIn, countSide, isMovable, legAt, mainMap, movedTo, routeBox, type RouteShape, segmentsOf, shapeOf, type ShapeInput, STEP_SIDE, stopAt, stopName, type Stop } from './route-shape.ts';
 import { scaleOf } from './view.ts';
 
-// ルートの線と地点の計算（DK-0185〜DK-0188）。
+// ルートの線と地点の計算（DK-0188〜DK-0191）。
 
 const at = (x: number, y: number, map = '1', floor: string | null = null) => ({ map, floor, x, y });
 const warp = (id: string, where = at(0, 0), name: string | null = null) => ({ kind: 'warp', warp: id, at: where, name }) as unknown as RouteStop;

@@ -1,4 +1,4 @@
-// 地図の上のルート（src/map/map-route.ts）の、見本の画面（sample/map-route.tsx）での確かめ（DK-0185〜DK-0190）。look.mjs が、ほかの確かめと一緒に走らせる。
+// 地図の上のルート（src/map/map-route.ts）の、見本の画面（sample/map-route.tsx）での確かめ（DK-0188〜DK-0193）。look.mjs が、ほかの確かめと一緒に走らせる。
 //
 // 「描いてある所」は、地図の面の色で見て、「言う所」は、台の `look()` から計算する。
 import { inside, look, PHONE, touching } from './look-map.mjs';
