@@ -665,6 +665,21 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
       same('地図を止めているあいだは、線と地点だけ', [await isPainted(page, 46, 50), await corners(), await asked(page)], [true, [false, false, false, false], count]);
       await page.evaluate(() => window.sampleMap.maps.tell('ready'));
       same('戻ったら、地面も戻る', await until(async () => JSON.stringify(await corners()), JSON.stringify([true, true, true, true])), JSON.stringify([true, true, true, true]));
+      // 描いた絵の枠だけを写して、行に置く：広い行・狭めた行・大きさを決め忘れたとき。
+      const fit = await page.locator('canvas').first().evaluate((el) => {
+        const [row, copy] = [document.createElement('div'), el.cloneNode()];
+        row.append(copy);
+        el.parentElement.append(row);
+        const widthIn = (room, own) => {
+          [row.style.cssText, copy.style.cssText] = [`display: flex; width: ${room}px`, own];
+          return copy.clientWidth;
+        };
+        copy.classList.remove('h-80', 'w-full');
+        const widths = [widthIn(600, 'flex: 1; height: 50px'), widthIn(100, 'flex: 1; height: 50px'), widthIn(600, '')];
+        row.remove();
+        return widths;
+      });
+      same('描いた画素の数は、枠の大きさに効かない（効くと、描くたびに広がる）。狭い行では、縮む', fit, [600, 100, 0]);
       same('エラーが無い', page.troubles, []);
 
       // 遅い通信：同時に頼むのは8つまで。描く前に離れたものは、やめる。
@@ -767,6 +782,28 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
       const isRedrawn = async () => (await fits()).every(([own, drawn, isAsTall]) => own === drawn && isAsTall) && (await isPainted(one, 0, 6));
       same('幅が替わったら、その大きさで描き直す', [await until(isRedrawn, true), (await fits()).map(([own], i) => own < wide[i][0])], [true, [true, false, true, true, true, true]]);
       await one.evaluate(() => (document.body.style.width = ''));
+      await until(isRedrawn, true);
+      await one.locator('canvas').first().evaluate((el) => (el.style.height = '160px'));
+      same('高さだけが替わっても、描き直す', await until(isRedrawn, true), true);
+      await one.locator('canvas').first().evaluate((el) => (el.style.height = ''));
+      // 電波が無くなってから、大きさが替わる（スマホの向き）：ちょうどよい細かさのマスは、届かない。前に描いた細かさのマスで、描く。
+      const kept = await inside(one, async ({ pictures, maps }, stops) => {
+        const own = new pictures.constructor(maps);
+        const drawn = async (width, height) => {
+          const [canvas, asked] = [document.createElement('canvas'), maps.asked.length];
+          const how = await Promise.race([own.paint(canvas, { stops, range: null, width, height, ratio: 1 }, new AbortController().signal), new Promise((done) => setTimeout(done, 20_000, '描き終わらない'))]);
+          const { data } = canvas.getContext('2d').getImageData(0, 0, width, height);
+          let green = 0;
+          for (let i = 0; i < data.length; i += 4) if (data[i + 1] > data[i] + 15 && data[i + 1] > data[i + 2]) green++;
+          return [how, green / (width * height) > 0.7, maps.asked.length > asked];
+        };
+        const first = await drawn(480, 320);
+        maps.loses = () => true;
+        const all = [first, await drawn(960, 640), await drawn(240, 160)];
+        maps.loses = () => false;
+        return all;
+      }, same3);
+      same('マスが届かなくても、前に描いた細かさのマスで、地面を描く', kept, [['ground', true, true], ['ground', true, true], ['ground', true, true]]);
       const font = await inside(one, async ({ pictures, maps }, stops) => {
         const order = { stops, range: null, width: 240, height: 160, ratio: 1 };
         const drawn = async (own) => [await Promise.race([own.paint(document.createElement('canvas'), order, new AbortController().signal), new Promise((done) => setTimeout(done, 20_000, '描き終わらない'))]), own.turn()];

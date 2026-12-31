@@ -46,6 +46,9 @@ const unitOf = ({ width, height }: Size): number => {
   return short < SMALL ? clamp(short / SMALL, 0.6, 0.8) : 1;
 };
 
+/** その段の、絵に掛かるマス。 */
+const tilesOn = ({ tiles }: MapEntry, level: number, box: Box): string[] => picturesIn(tiles, cellsIn(tiles, level, box));
+
 interface Job {
   readonly canvas: HTMLCanvasElement;
   readonly order: PictureOrder;
@@ -195,17 +198,23 @@ export class RoutePictures {
     if (map === null) return { map, shape, view, middle, box, level: 0, tiles: [] };
     // 小さな絵の地面は、細かい画面でも、1倍の絵で足りる。棚に入り切らないほど大きな絵は、粗い段にする（入り切らないと、いつまでも、そろわない）。
     let level = levelFor(map.tiles, view.zoom, 1);
-    const tilesOn = (one: number): string[] => picturesIn(map.tiles, cellsIn(map.tiles, one, box));
-    let tiles = tilesOn(level);
-    while (tiles.length > MOST && level > map.tiles.zooms[0]) tiles = tilesOn(--level);
+    let tiles = tilesOn(map, level, box);
+    while (tiles.length > MOST && level > map.tiles.zooms[0]) tiles = tilesOn(map, --level, box);
     return { map, shape, view, middle, box, level, tiles };
+  }
+
+  /** 地面を描けるか。その段が届かなくても、前に別の大きさで描いたときの、粗い段か、1つ細かい段があれば、描ける（電波の無い所で、スマホの向きを替えたとき）。 */
+  #hasGround(map: MapEntry, level: number, box: Box): boolean {
+    const [least, finest] = map.tiles.zooms;
+    for (let one = Math.min(level + 1, finest); one >= least; one--) if (this.#shelf.stateOf(tilesOn(map, one, box)) === 'ready') return true;
+    return false;
   }
 
   #paint({ canvas, order: { width, height, ratio } }: Job, { map, shape, view, middle, box, level, tiles }: Plan): PictureDone {
     [canvas.width, canvas.height] = [Math.round(width * ratio), Math.round(height * ratio)];
     const pen = canvas.getContext('2d');
     if (pen === null) return 'cancelled';
-    const hasGround = map !== null && tiles.length > 0 && this.#shelf.stateOf(tiles) === 'ready';
+    const hasGround = map !== null && this.#hasGround(map, level, box);
     pen.fillStyle = hasGround ? OUTSIDE : token('--color-wash');
     pen.fillRect(0, 0, canvas.width, canvas.height);
     if (hasGround) paintGround(pen, { tiles: map.tiles, shelf: this.#shelf, view, middle, ratio, level, box, now: performance.now(), fade: 0 });
