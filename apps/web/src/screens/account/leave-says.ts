@@ -30,20 +30,24 @@ export const eraseRow = (held: Holdings | null) =>
 /** サーバーの写しについて、分かっていること。account：いま入っている人（いなければ、null）。erasing：その人の、写しを消す予約。gone：退会を選んだ人。 */
 export type Known = { readonly account: string | null; readonly erasing: Seen['erasing']; readonly gone?: Gone | undefined };
 
-/** 確かめる窓の中身。サーバーの写しは、つないだ人が入っていて、つながっているときにだけ、残っていると言い切る：外したあと・ログアウトしたあとに、消えたかもしれない。 */
+/**
+ * 確かめる窓の中身。サーバーの写しは、つないだ人が入っていて、つながっているときにだけ、残っていると言い切る：外したあと・ログアウトしたあとに、消えたかもしれない。
+ * 公開の記録は、端末のデータや写しを消しても残り（DATA-DEC-0035）、退会では消える。
+ */
 export function eraseLines(held: Holdings | null, here: string, { account, erasing, gone }: Known): Lines {
   if (held === null) return [['消えるもの', `${here}に保存したものの全部。いまは読めないので、数は分かりません。`]];
   const goes = ['消えるもの', heldWords(held)] as const;
-  if (held.link === null) return [goes, ['残るもの', `ありません。${here}だけにあるので、戻せません。`]];
+  if (held.link === null) return [goes, ['残るもの', `${account === null ? '' : '公開の記録だけ。'}ほかに写しが無いので、戻せません。`]];
   const { made, unsent, link } = held;
   const due = gone?.id === link.account ? gone : account === link.account ? erasing : null;
-  if (due) return [goes, ['残るもの', `ほかの端末のデータ。サーバーの写しは、${due.dueAt === null ? '' : `${dueWord(due.dueAt)}に`}消える予定です。`]];
+  if (due) return [goes, ['残るもの', `ほかの端末のデータ${due === gone ? '。サーバーの写しと、公開の記録は' : 'と、公開の記録。サーバーの写しは'}、${due.dueAt === null ? '' : `${dueWord(due.dueAt)}に`}消える予定です。`]];
   const sure = account === link.account && link.phase === 'on';
   const lost = unsent > 0 ? `まだ届いていない ${unsent}件は、戻せません。` : '';
-  const same = account === null || account === link.account ? '同じアカウント' : '前につないだアカウント';
+  // 退会を選んだ人（gone）がいて、つないだ人でないと分かっているときも、「同じ」とは言わない。
+  const same = (account === null && !gone) || account === link.account ? '同じアカウント' : '前につないだアカウント';
   const isAll = unsent >= made.reduce((sum, { count }) => sum + count, 0); // 何も無いか、どれも届いていない
   const back = isAll ? '' : `${lost ? 'ほかは' : '作ったものは'}、${sure ? '' : 'サーバーの写しが残っていれば、'}${same}でもう一度つなぐと、戻ります。`;
-  return [goes, ['残るもの', sure ? 'サーバーの写しと、ほかの端末のデータ' : 'ほかの端末のデータ。サーバーの写しも、まだあれば、残ります。'], ...(lost + back ? [['戻すには', lost + back] as const] : [])];
+  return [goes, ['残るもの', sure ? 'サーバーの写し・ほかの端末のデータ・公開の記録' : 'ほかの端末のデータ。サーバーの写しと、公開の記録も、まだあれば、残ります。'], ...(lost + back ? [['戻すには', lost + back] as const] : [])];
 }
 
 /** サーバーの写しを消す：押す前の行と、押せるか。keep：予約を取り消す。null：この端末からは、消す物が無い。 */
@@ -57,7 +61,7 @@ export function copyRow(link: DeviceSyncStatus['link'], { devices, erasing }: Se
 export function copyLines(name: Entered['name'], count: number, now: number): Lines {
   return [
     ['消えるもの', `${accountWord(name)}の、サーバーの写し`],
-    ['残るもの', 'それぞれの端末のデータ'],
+    ['残るもの', 'それぞれの端末のデータと、公開の記録'],
     ...(count > 0 ? [['すぐに', `つないだ${count}台の、同期が止まります。`] as const] : []),
     ['いつ', due(now, 'それまでは、取り消せます。')],
   ];

@@ -81,21 +81,31 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanish
   const HOME = ['/', 'EliteRunDB', 'ホーム'];
 
   return {
-    async '入口：この端末のデータを消す操作は、だれかが中に入ったことのある端末の、どの札にも'(browser) {
+    async '入口：この端末のデータを消す操作のある札'(browser) {
       const held = (_, context) => context.addInitScript(() => localStorage.setItem('erd:held', '1'));
+      const shown = async (page, want) => [await titled(page, want), await button(page, 'この端末のデータを消す').count(), deep(page)];
       for (const [what, session, want, count] of [
         ['ログインしていない', NOBODY, 'アクセストークン', 1],
         ['止められている', WHO({ suspended: true }), '利用できません', 1],
         ['退会の予約', WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }), '退会の手続き中です', 1],
         ['確認中：待っている人と、取り消された人で、中身を変えない', WAITING, '確認中', 0],
+        ['許可が出た', NEW, '入れるようになりました', 0],
+        ['つながらない', json(503, { error: 'maintenance' }), 'つながりません', 0],
       ]) {
         const page = await enter(browser, '/', { session, before: held });
-        same(`${what}：札と、消す操作。端末の側の束は、押すまで読まない`, [await titled(page, want), await button(page, 'この端末のデータを消す').count(), deep(page)], [want, count, []]);
+        same(`${what}：札と、消す操作。端末の側の束は、押すまで読まない`, await shown(page, want), [want, count, []]);
+        if (session === NEW) {
+          await button(page, 'はじめる').click();
+          same('名前決め：ログアウトした先の札にある（端末の側の束は、このあと中に入るので、先に読む）', (await shown(page, '名前を決める')).slice(0, 2), ['名前を決める', 0]);
+        }
         await page.context().close();
       }
-      const page = await enter(browser, '/');
-      same('だれも入っていない端末には、出さない', [await titled(page, 'アクセストークン'), await button(page, 'この端末のデータを消す').count()], ['アクセストークン', 0]);
+      const page = await enter(browser, `/enter#${KEY}`, { before: held });
+      same('申請：1つ前の札に戻れば、ある', await shown(page, '入室を申請する'), ['入室を申請する', 0, []]);
       await page.context().close();
+      const fresh = await enter(browser, '/');
+      same('だれも入っていない端末には、出さない', await shown(fresh, 'アクセストークン'), ['アクセストークン', 0, []]);
+      await fresh.context().close();
     },
 
     async '入口：どの住所を開いても、入口だけ'(browser) {

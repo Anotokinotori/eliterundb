@@ -127,6 +127,8 @@ export class SiteStatus {
   #turns = 0;
   /** 止まっているかを、サーバーが読めなかった。次に答えるまで、そのまま（あいだの聞き直しが、届かなくても）。 */
   #unsure = false;
+  /** 退会の予約が、置けたか分からないまま（unsure）。 */
+  #doubt = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(options: StatusOptions) {
@@ -148,6 +150,9 @@ export class SiteStatus {
     const changed = Object.entries(next).some(([name, value]) => JSON.stringify(this.#now[name as keyof Status]) !== JSON.stringify(value));
     if (!changed) return;
     this.#now = { ...this.#now, ...next };
+    this.#tell();
+  }
+  #tell() {
     for (const heard of this.#heard) heard();
   }
 
@@ -237,6 +242,8 @@ export class SiteStatus {
   askSession(): Promise<void> {
     return this.#session.ask();
   }
+  /** いまのログインが、答えで分かった回数。 */
+  #known = 0;
   readonly #session = new Asker({
     send: () => ask(() => this.#options.client.api.session.$get()),
     // 過ぎたら、前に入れた人は、中を使える（DK-0172）。
@@ -246,11 +253,15 @@ export class SiteStatus {
     },
     heard: (reply) => {
       const { session } = this.#now;
+      if (reply.type === 'ok' || (reply.type === 'refused' && reply.code === 'signed-out')) this.#known += 1;
       if (reply.type === 'ok') {
         const { id, admitted, suspended, withdrawing } = reply.body;
         const { name, admin = false } = reply.body as Partial<typeof reply.body>; // 前の版のサーバーの答えには、無い
         this.#changed = false;
+        const [was, doubted] = [this.#now, this.#doubt];
+        this.#doubt = false;
         this.#set({ session: { state: 'in', id, admitted, suspended, withdrawing: withdrawing && { dueAt: withdrawing.dueAt }, name: name ?? null, named: name !== null, admin } });
+        if (doubted && this.#now === was) this.#tell(); // 前と同じ答えでも、分からなかったことが、いま分かった
       } else if (reply.type === 'refused' && reply.code === 'signed-out') {
         if (session.state !== 'out') this.#set({ session: { state: 'out' } });
       }
@@ -321,10 +332,20 @@ export class SiteStatus {
   }
   /** 退会の予約が、置けた（DK-0082）。どの端末のログインも、もう切れている。 */
   readonly withdrew = (gone: Gone) => this.#left({ gone });
-  /** 退会の予約が、置けたか分からない。返す関数は、まだ分からないかを答える：その人が入り直して、予約があると分かるか、ほかの人が入るまで。 */
-  readonly unsure = (id: string) => (): boolean => {
-    const { session } = this.#now;
-    return session.state !== 'in' || (session.id === id && session.withdrawing === null);
+  /** 退会を頼んだ答えが、来なかった。ログインの今を、聞き直す（頼む前に聞き始めた答えは、使わない）。返すもの：まだ入っていると、いま分かったか。予約が置けていれば、ログインは、もう切れている。 */
+  readonly stillIn = async (): Promise<boolean> => {
+    this.#session.drop();
+    const before = this.#known;
+    await this.askSession();
+    return this.#known > before && this.#now.session.state === 'in';
+  };
+  /**
+   * 退会の予約が、置けたか分からない。返す関数は、まだ分からないかを答える。入っていると、新しい答えで分かれば、予約の有り無しも分かる。
+   * ログインが切れていたと分かっても、まだ分からない：退会で切れたのか、ほかの訳か。
+   */
+  readonly unsure = (): (() => boolean) => {
+    this.#doubt = true;
+    return () => this.#doubt;
   };
   /** 本人が、このタブで離れた。「ログインが切れました」とは言わず、使っていた画面を残さない（frame/frame.tsx）。 */
   #left(more: { gone?: Gone } = {}) {

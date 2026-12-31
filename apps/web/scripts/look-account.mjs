@@ -234,9 +234,9 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
   const KEPT = 'サーバーの写しを消すのを取り消す';
   const GONE = 'この端末のデータを消しました';
   /** 消す窓の「残るもの」：写しが、いまあるか分からない・もう消える予定。 */
-  const MAYBE = '残るもの：ほかの端末のデータ。サーバーの写しも、まだあれば、残ります。';
+  const MAYBE = '残るもの：ほかの端末のデータ。サーバーの写しと、公開の記録も、まだあれば、残ります。';
   const WITHDRAWS = '消えるもの：名前・公開の記録とルート・サーバーの写し';
-  const copyGoes = (day) => `残るもの：ほかの端末のデータ。サーバーの写しは、${day}に消える予定です。`;
+  const allGoes = (day) => `残るもの：ほかの端末のデータ。サーバーの写しと、公開の記録は、${day}に消える予定です。`;
   const toast = (page, text) => until(async () => (await page.locator('[data-notice]').getByText(text, { exact: true }).count()) > 0, true);
 
   /** 幅と、見え方の設定。large：字が2倍。 */
@@ -799,7 +799,7 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await page.reload();
       same('ほかに写しが無いので、戻せないこと', await until(() => mineRow(page), [NEVER, '消す']), [NEVER, '消す']);
       await button(page, DROP).dblclick();
-      const FIRST = ['消えるもの：ルート 2件・ごみ箱 1件', '残るもの：ありません。このPCだけにあるので、戻せません。'];
+      const FIRST = ['消えるもの：ルート 2件・ごみ箱 1件', '残るもの：公開の記録だけ。ほかに写しが無いので、戻せません。'];
       same('押す前に、数と、残るもの', await asks(page), FIRST);
       await settled(page);
       same('続けて2度押しても、消えない', [await dialog(page).count(), await kinds(page)], [1, 2]);
@@ -878,7 +878,7 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await edit(pc, 'つき', 'Tsuki');
       same('つないであれば、写しは消さないこと', await until(() => mineRow(pc), [SAVED, '消す']), [SAVED, '消す']);
       await button(pc, DROP).click();
-      const PARTLY = ['消えるもの：公開する項目の選び 1件・ルート 1件', '残るもの：サーバーの写しと、ほかの端末のデータ', '戻すには：まだ届いていない 1件は、戻せません。ほかは、同じアカウントでもう一度つなぐと、戻ります。'];
+      const PARTLY = ['消えるもの：公開する項目の選び 1件・ルート 1件', '残るもの：サーバーの写し・ほかの端末のデータ・公開の記録', '戻すには：まだ届いていない 1件は、戻せません。ほかは、同じアカウントでもう一度つなぐと、戻ります。'];
       same('届いていない数と、戻し方。直している途中の名前のこと', [await asks(pc), await dialog(pc).getByText('入力の途中の名前は、消えます。').count()], [PARTLY, 1]);
       cloud.down = false;
       cloud.answer(UNLINK, () => refusedWith('busy'));
@@ -986,7 +986,7 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       cloud.down = false;
       await pounce(page, 'dialog, [role=dialog]', COPY);
       await button(page, COPY).dblclick();
-      const SAYS = ['消えるもの：「かなで」（Kanade）のアカウントの、サーバーの写し', '残るもの：それぞれの端末のデータ', 'すぐに：つないだ2台の、同期が止まります。', `いつ：${day}に消える予定です。それまでは、取り消せます。`];
+      const SAYS = ['消えるもの：「かなで」（Kanade）のアカウントの、サーバーの写し', '残るもの：それぞれの端末のデータと、公開の記録', 'すぐに：つないだ2台の、同期が止まります。', `いつ：${day}に消える予定です。それまでは、取り消せます。`];
       same('だれの写しか・何台が止まるか・いつ消えるか。前の失敗の知らせは、下がる', [await asks(page), await until(() => fails(page), [])], [SAYS, []]);
       await go(page, 'やめる');
       same('窓が出たすぐあとの押しは、受けない。やめたら、何も起きない。焦点は、押した所へ', [await pounced(page), await until(() => dialog(page).count(), 0), await until(() => where(page), COPY), cloud.count(ERASE)], [true, 0, COPY, 0]);
@@ -1123,16 +1123,24 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await until(async () => (await syncing(page))?.length, 3);
       same('届いていない数は、この端末にだけ残ると言う', (await press())[1], '残るもの：このPCのデータ（まだ届いていない 1件は、このPCだけに残ります）。ふたりの記録は、名前だけを外して、相方のために残します。');
       await go(page, '退会する');
+      const NOT = '退会の手続きを、できませんでした。つながりません。もう一度、押してください。';
+      same('届かず、ログインは切れていないと分かれば、できなかったと言う', [await failure(page, NOT), await until(() => dialog(page).count(), 0), await cover(page).count()], [true, 0, 0]);
+      await press();
+      const { session } = page.api;
+      await serve(page, { session: null });
+      await go(page, '退会する');
       const PERHAPS = 'つながりません。退会の手続きは、済んでいるかもしれません。つながったら、もう一度押すか、入り直すと、分かります。';
-      same('つながらなければ、できなかったとは言い切らない。まだ中にいる', [await failure(page, PERHAPS), await until(() => dialog(page).count(), 0), await cover(page).count()], [true, 0, 0]);
+      same('ログインの今も聞けなければ、できなかったとは言い切らない。まだ中にいる', [await failure(page, PERHAPS), await until(() => dialog(page).count(), 0), await cover(page).count()], [true, 0, 0]);
       cloud.down = false;
+      await ring(page, session);
+      same('つながって、まだ入っていると分かれば、済んだかもしれないとは、もう言わない', await until(() => fails(page), []), []);
       await press();
       await serve(page, { session: NOBODY });
       await go(page, '退会する');
       same('手続きをした：入口で、いつ消えるかと、取り消し方を言う。切れた、とは言わない', [await titled(page, '退会の手続きをしました'), await page.getByText(LEFT).count(), await page.getByRole('heading', { name: 'ログインが切れました' }).count(), await until(() => fails(page), [])], [1, 1, 0, []]);
       same('ほかのタブも、ログインの入口へ', await until(() => tab.locator('[data-stage]').count(), 1), 1);
       await button(page, 'この端末のデータを消す').click();
-      same('そこから開いた、この端末のデータを消す窓も、写しが消える日を言う。つなぐと戻る、とは言わない', await asks(page), ['消えるもの：公開する項目の選び 1件', copyGoes(day)]);
+      same('そこから開いた、この端末のデータを消す窓も、写しが消える日を言う。つなぐと戻る、とは言わない', await asks(page), ['消えるもの：公開する項目の選び 1件', allGoes(day)]);
       await go(page, 'やめる');
       quiet(page, '退会');
       // 入り直して、取り消す。
@@ -1141,7 +1149,7 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await ring(page, WHO({ withdrawing: { dueAt: withdrawing.dueAt } }));
       await titled(page, '退会の手続き中です');
       await button(page, 'この端末のデータを消す').click();
-      same('入り直した札からも、消せる。写しが消える日を言う', await asks(page), ['消えるもの：公開する項目の選び 1件', copyGoes(day)]);
+      same('入り直した札からも、消せる。写しが消える日を言う', await asks(page), ['消えるもの：公開する項目の選び 1件', allGoes(day)]);
       await go(page, 'やめる');
       await until(() => dialog(page).count(), 0);
       await button(page, 'ログアウト').click();
@@ -1231,8 +1239,70 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await go(open, '退会する');
       await open.getByText(`退会の手続きをしました。${LEFT}`).waitFor();
       await button(open, DROP).click();
-      same('だれでも見られる形でも、消す窓は、写しが消える日を言う', await asks(open), ['消えるもの：ルート 1件', copyGoes(day)]);
+      same('だれでも見られる形でも、消す窓は、写しが消える日を言う', await asks(open), ['消えるもの：ルート 1件', allGoes(day)]);
       await open.context().close();
+    },
+
+    async 'アカウント：確かめる窓を出せない・窓のある行が外れる'(browser) {
+      const cloud = cloudOf();
+      const page = await linked(browser, cloud, { look: { mode: 'open' } });
+      const title = async () => (await asks(page)) && dialog(page).getByRole('heading').textContent();
+      // だれでも見られる形：ほかのタブで退会の手続きをすると、行が、窓ごと外れる。
+      for (const name of ['退会する', COPY]) {
+        await settled(page);
+        await button(page, name).click();
+        const opened = await title();
+        await ring(page, WHO({ withdrawing: { dueAt: Date.now() + 7 * DAY } }));
+        same(`［${name}］の行が外れたら、窓も消える。焦点は、画面の中に残る`, [opened, await until(() => dialog(page).count(), 0), await until(() => page.evaluate(() => document.activeElement !== document.body), true)], [name, 0, true]);
+        await button(page, DROP).click();
+        same('そのあとも、端末のデータを消す窓は、開ける', await title(), DROP);
+        await go(page, 'やめる');
+        await until(() => dialog(page).count(), 0);
+        await ring(page, WHO());
+        await button(page, name).waitFor();
+        await still(page);
+        same('行が戻っても、窓は、ひとりでに開かない', await dialog(page).count(), 0);
+      }
+
+      // ほかのタブが保存を閉じないので、まだ読めない：消す物の数が分かるまで、消す窓は出せない。ほかの操作は、できる。
+      await stored(page, { items: [item('route', uuid(1), route(1))] });
+      const old = await page.context().newPage();
+      await firstGoto(old, `${FRAME}/`);
+      await old.evaluate(async (name) => { await new Promise((yes) => { const one = indexedDB.open(name); one.onsuccess = () => yes((globalThis.kept = one.result)); }); }, await storeOf(old));
+      await settled(page);
+      await button(page, DROP).click();
+      await asks(page);
+      await go(page, DROP);
+      await dialog(page).getByText('ほかのタブが、このデータを使っています。').waitFor();
+      await page.reload();
+      const waits = () => page.locator(`[data-leave] [aria-label="${DROP}"]`).getAttribute('aria-disabled'); // 窓の下にあるときも、見る
+      await button(page, DROP).click();
+      same('消す窓を、まだ出せなければ、待っていると見せる', [await until(waits, 'true'), await dialog(page).count()], ['true', 0]);
+      await button(page, '退会する').click();
+      same('そのあとに押した、ほかの操作の窓は、出る', [await title(), await until(waits, null)], ['退会する', null]);
+      await go(page, 'やめる');
+      quiet(page, 'まだ読めない');
+      await page.context().close();
+
+      // 答えを待つあいだに、行が窓ごと外れて、ほかの窓を開いた。
+      const far = cloudOf();
+      const one = await linked(browser, far, { look: { mode: 'open' } });
+      const late = far.hold(ERASE);
+      await settled(one);
+      await button(one, COPY).click();
+      await asks(one);
+      await go(one, COPY);
+      await until(() => late.reached, true);
+      await ring(one, WHO({ withdrawing: { dueAt: Date.now() + 7 * DAY } }));
+      await until(() => dialog(one).count(), 0);
+      await button(one, DROP).click();
+      await asks(one);
+      late.open();
+      await toast(one, `サーバーの写しは、${dayOf(Date.now() + 7 * DAY)}に消える予定です`);
+      await still(one);
+      same('答えが届いても、あとから開いた、ほかの窓は、閉じない', await dialog(one).getByRole('heading', { name: DROP }).count(), 1);
+      quiet(one, '答えを待つあいだに');
+      await one.context().close();
     },
 
     async 'アカウント：iPhone・iPad での残し方の勧め・残してもらう依頼'(browser) {
@@ -1375,6 +1445,27 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       same('この端末のデータの全部が、1つのファイルになる', await taken(page, '受け取る'), [true, 'eliterundb', ['ルート1']]);
       await button(page, 'ログアウト').click();
       same('ログインしていなくても、入口から', await taken(page, 'この端末のデータを受け取る'), [true, 'eliterundb', ['ルート1']]);
+      const resting = async (notices) => {
+        await serve(page, { health: healthy({ features: ['login'] }, notices), session: NOBODY });
+        await page.reload();
+        await page.getByText('ログインは、メンテナンス中です').waitFor();
+      };
+      const ENDS = [{ kind: 'closing', text: 'サイトを終えます', at: 1 }];
+      await resting(ENDS);
+      same('ログインを止めていても、受け取れる', await taken(page, 'この端末のデータを受け取る'), [true, 'eliterundb', ['ルート1']]);
+      const kept = async () => [await button(page, 'この端末のデータを受け取る').count(), await button(page, 'この端末のデータを消す').count()];
+      await resting([]);
+      same('終える知らせが無ければ、ログインを止めている札に、データへの操作を出さない', await kept(), [0, 0]);
+      // ログインの今を、聞けない。自分でログアウトした端末なので、中は使えない。
+      const far = async (notices) => {
+        await serve(page, { health: healthy({}, notices), session: null });
+        await page.reload();
+        await page.getByText('電波の届く所で、もう一度、押してください。').waitFor();
+      };
+      await far(ENDS);
+      same('つながらない札でも、受け取れる', await taken(page, 'この端末のデータを受け取る'), [true, 'eliterundb', ['ルート1']]);
+      await far([]);
+      same('終える知らせが無ければ、つながらない札に、データへの操作を出さない', await kept(), [0, 0]);
       quiet(page, '受け取る');
       await serve(page, { health: healthy() });
       await ring(page, WHO());

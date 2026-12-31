@@ -38,7 +38,7 @@ export function useStatus(): Status {
 export function useSession() {
   const { status } = useParts();
   // 描き直しても、同じ関数のまま：useEffect の依存に入れた所が、描くたびに聞き直さないように。
-  const does = useMemo(() => ({ askSession: () => status.askSession(), signOut: () => status.signOut(), changed: status.changed, naming: status.naming, stays: status.stays, withdrew: status.withdrew, unsure: status.unsure }), [status]);
+  const does = useMemo(() => ({ askSession: () => status.askSession(), signOut: () => status.signOut(), changed: status.changed, naming: status.naming, stays: status.stays, withdrew: status.withdrew, stillIn: status.stillIn, unsure: status.unsure }), [status]);
   return { session: useStatus().session, ...does };
 }
 /** 入口の今（枠と、入口の画面が使う。DK-0172）。 */

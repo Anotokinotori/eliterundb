@@ -24,27 +24,30 @@ describe('この端末のデータを消す', () => {
   });
 
   const GOES = '消えるもの：ルート 12件・実走の記録 3件';
-  const HERE = '残るもの：サーバーの写しと、ほかの端末のデータ';
-  const MAYBE = '残るもの：ほかの端末のデータ。サーバーの写しも、まだあれば、残ります。';
-  const DUE = '残るもの：ほかの端末のデータ。サーバーの写しは、1月3日（土）に消える予定です。';
+  const HERE = '残るもの：サーバーの写し・ほかの端末のデータ・公開の記録';
+  const MAYBE = '残るもの：ほかの端末のデータ。サーバーの写しと、公開の記録も、まだあれば、残ります。';
+  const DUE = '残るもの：ほかの端末のデータと、公開の記録。サーバーの写しは、1月3日（土）に消える予定です。';
+  /** 退会では、公開の記録も消える。 */
+  const LEFT = '残るもの：ほかの端末のデータ。サーバーの写しと、公開の記録は、1月3日（土）に消える予定です。';
   const BACK = '戻すには：作ったものは、サーバーの写しが残っていれば、同じアカウントでもう一度つなぐと、戻ります。';
   const [WHEN, IN] = [at(3, 0), { account: 'a1', erasing: null }];
   it.each<[string, Holdings | null, Known, string[]]>([
-    ['つないだことが無い：戻せない', { ...MADE, trash: 1, stash: 2 }, IN, [`${GOES}・ごみ箱 1件・書き換わる前のもの 2件`, '残るもの：ありません。このPCだけにあるので、戻せません。']],
+    ['つないだことが無い：戻せない', { ...MADE, trash: 1, stash: 2 }, IN, [`${GOES}・ごみ箱 1件・書き換わる前のもの 2件`, '残るもの：公開の記録だけ。ほかに写しが無いので、戻せません。']],
+    ['つないだことが無く、ログインもしていない：公開の記録があるかは、分からない', MADE, { account: null, erasing: null }, [GOES, '残るもの：ほかに写しが無いので、戻せません。']],
     ['全部、届いている', LINKED, { ...IN, erasing: false }, [GOES, HERE, '戻すには：作ったものは、同じアカウントでもう一度つなぐと、戻ります。']],
     ['届いていない物がある', { ...LINKED, unsent: 2 }, IN, [GOES, HERE, '戻すには：まだ届いていない 2件は、戻せません。ほかは、同じアカウントでもう一度つなぐと、戻ります。']],
     ['どれも届いていない：戻る物は無い', { ...LINKED, unsent: 15 }, IN, [GOES, HERE, '戻すには：まだ届いていない 15件は、戻せません。']],
     ['写しも消える予定：戻るとは言わない', { ...LINKED, unsent: 2 }, { ...IN, erasing: { dueAt: WHEN } }, [GOES, DUE]],
-    ['写しも消える予定（いつかは、まだ分からない）', LINKED, { ...IN, erasing: { dueAt: null } }, [GOES, '残るもの：ほかの端末のデータ。サーバーの写しは、消える予定です。']],
-    ['退会の手続き中の人', LINKED, { ...IN, gone: { id: 'a1', dueAt: WHEN } }, [GOES, DUE]],
-    ['退会を選んで、いま離れた', LINKED, { account: null, erasing: null, gone: { id: 'a1', dueAt: WHEN } }, [GOES, DUE]],
+    ['写しも消える予定（いつかは、まだ分からない）', LINKED, { ...IN, erasing: { dueAt: null } }, [GOES, '残るもの：ほかの端末のデータと、公開の記録。サーバーの写しは、消える予定です。']],
+    ['退会の手続き中の人', LINKED, { ...IN, gone: { id: 'a1', dueAt: WHEN } }, [GOES, LEFT]],
+    ['退会を選んで、いま離れた', LINKED, { account: null, erasing: null, gone: { id: 'a1', dueAt: WHEN } }, [GOES, LEFT]],
     // 写しが、いまあるかは、分からない。
     ['外された', { ...LINKED, link: link('cut') }, IN, [GOES, MAYBE, BACK]],
     ['外してある（写しを消す予約は、ほかの端末からも置ける）', { ...LINKED, link: link('off') }, { ...IN, erasing: false }, [GOES, MAYBE, BACK]],
     ['ログインしていない', { ...LINKED, unsent: 2 }, { account: null, erasing: null }, [GOES, MAYBE, '戻すには：まだ届いていない 2件は、戻せません。ほかは、サーバーの写しが残っていれば、同じアカウントでもう一度つなぐと、戻ります。']],
     // いま入っている人と、つないだ人が違う：いまの人の予約は、この端末の写しのことではない。
     ['ほかの人の物', LINKED, { account: 'b2', erasing: { dueAt: WHEN }, gone: { id: 'b2', dueAt: WHEN } }, [GOES, MAYBE, BACK.replace('同じ', '前につないだ')]],
-    ['ほかの人が、退会を選んで離れた', LINKED, { account: null, erasing: null, gone: { id: 'b2', dueAt: WHEN } }, [GOES, MAYBE, BACK]],
+    ['ほかの人が、退会を選んで離れた', LINKED, { account: null, erasing: null, gone: { id: 'b2', dueAt: WHEN } }, [GOES, MAYBE, BACK.replace('同じ', '前につないだ')]],
     ['作ったものは無い', { ...NOTHING, trash: 1, link: link('on') }, IN, ['消えるもの：ごみ箱 1件', HERE]],
     ['つないだだけ', { ...NOTHING, link: link('on') }, IN, ['消えるもの：作ったものは、まだありません', HERE]],
     ['保存を読めない', null, IN, ['消えるもの：このPCに保存したものの全部。いまは読めないので、数は分かりません。']],
@@ -72,11 +75,11 @@ describe('サーバーの写しを消す', () => {
   it('窓：だれの写しか・何台が止まるか・いつ消えるか', () => {
     expect(words(copyLines({ ja: 'かなで', romaji: 'Kanade' } as RunnerName, 3, at(27)))).toEqual([
       '消えるもの：「かなで」（Kanade）のアカウントの、サーバーの写し',
-      '残るもの：それぞれの端末のデータ',
+      '残るもの：それぞれの端末のデータと、公開の記録',
       'すぐに：つないだ3台の、同期が止まります。',
       'いつ：1月3日（日）に消える予定です。それまでは、取り消せます。',
     ]);
-    expect(words(copyLines(null, 0, at(27)))).toEqual(['消えるもの：いまログインしているアカウントの、サーバーの写し', '残るもの：それぞれの端末のデータ', 'いつ：1月3日（日）に消える予定です。それまでは、取り消せます。']);
+    expect(words(copyLines(null, 0, at(27)))).toEqual(['消えるもの：いまログインしているアカウントの、サーバーの写し', '残るもの：それぞれの端末のデータと、公開の記録', 'いつ：1月3日（日）に消える予定です。それまでは、取り消せます。']);
   });
 });
 

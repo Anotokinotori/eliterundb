@@ -66,7 +66,7 @@ function Mine({ session }: { session: Entered }) {
         </p>
       </Part>
       <Part title="同期">
-        <SyncPart session={session} erase={() => asking.ask('erase')} />
+        <SyncPart session={session} erase={() => void asking.ask('erase')} />
       </Part>
       <Restores always />
       <Part title="申請で最初から公開するもの">

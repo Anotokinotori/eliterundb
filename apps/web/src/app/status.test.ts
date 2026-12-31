@@ -161,16 +161,52 @@ describe('だれがログインしているか', () => {
     expect(status.shown().session, '入り直したら、忘れる').toMatchObject({ state: 'in', id: 'a1' });
   });
 
-  test('退会が置けたか分からない：入り直して分かるか、ほかの人が入るまで', async () => {
+  test('退会が置けたか分からない：入っていると、新しい答えで分かるまで。前と同じ答えでも、分かったことを伝える', async () => {
     const { status, answers } = setUp({ session: SOMEONE() });
-    const unsure = status.unsure('a1');
-    const seen: boolean[] = [];
-    for (const session of [SOMEONE(), NOBODY, WITH({ withdrawing: { dueAt: 7 } }), SOMEONE('b2')]) {
-      answers.session = session;
-      await status.askSession();
-      seen.push(unsure());
+    await status.askSession();
+    for (const session of [SOMEONE(), WITH({ withdrawing: { dueAt: 7 } }), SOMEONE('b2')]) {
+      const unsure = status.unsure();
+      const told: boolean[] = [];
+      const stop = status.subscribe(() => told.push(unsure()));
+      const seen = [unsure()];
+      for (const answer of [null, NOBODY, session]) {
+        answers.session = answer;
+        await status.askSession();
+        seen.push(unsure());
+      }
+      stop();
+      expect([seen, told.at(-1)]).toEqual([[true, true, true, false], false]);
     }
-    expect(seen).toEqual([true, true, false, false]);
+    // ログインが切れないまま、同じ人が入っていると分かった。
+    const unsure = status.unsure();
+    const told: boolean[] = [];
+    status.subscribe(() => told.push(unsure()));
+    await status.askSession();
+    await status.askSession();
+    expect(told, '伝えるのは、1度だけ').toEqual([false]);
+  });
+
+  test('退会を頼んだ答えが、来なかった：聞き直して、まだ入っていると、いま分かったときだけ true。頼む前に聞き始めた答えは、使わない', async () => {
+    const { status, answers, held } = setUp({ session: SOMEONE() });
+    await status.askSession();
+    const seen: boolean[] = [];
+    for (const session of [SOMEONE(), { status: 429, retryAfter: 30 }, null]) {
+      answers.session = session;
+      seen.push(await status.stillIn());
+      expect(status.shown().session, '分からなければ、前のまま').toMatchObject({ state: 'in', id: 'a1' });
+    }
+    expect(seen).toEqual([true, false, false]);
+    answers.session = SOMEONE();
+    let go = () => {};
+    held.set('session', new Promise((done) => (go = done)));
+    void status.askSession();
+    await vi.advanceTimersByTimeAsync(0);
+    held.delete('session');
+    answers.session = NOBODY;
+    expect(await status.stillIn(), '予約が置けていて、ログインは切れていた').toBe(false);
+    go();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status.shown().session).toEqual({ state: 'out' });
   });
 
   test('答えが遅ければ、5秒で、分からないことにする。遅れて届いた答えは、使う', async () => {

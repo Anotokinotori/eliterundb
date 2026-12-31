@@ -43,7 +43,8 @@ const STEP_OF: Partial<Record<Stage, 0 | 1 | 2>> = { key: 0, apply: 1, waiting: 
 
 export function Enter({ over = false }: EntryProps) {
   const { door, key, known, keyNeeded, entrance } = useEntrance();
-  const { halted, features, session } = useStatus();
+  const status = useStatus();
+  const { halted, features, session } = status;
   const site = useSite();
   const made = useMade();
   /** 許可の知らせを読んで、進んだ。 */
@@ -124,6 +125,7 @@ export function Enter({ over = false }: EntryProps) {
               {titles[stage]}
             </h1>
             {closed ? <Resting what="ログイン" why="stopped" /> : cards[stage]()}
+            {isClosing(status) && !over && (closed || stage === 'unreached') ? <Kept gone={gone} alone /> : null}
           </section>
         </>
       )}
@@ -254,17 +256,21 @@ function Again({ over, gone, toKey }: { over: boolean; gone: Gone | undefined; t
 
 /**
  * 中に入っていなくても、この端末のデータにできること：受け取る（サイトを終えるときだけ。DK-0193）・消す（人に貸す・手放す端末。DK-0189）。
- * だれかが中に入ったことのある端末なら、どの札にも置く。確認中の札には、置かない（待っている人と、取り消された人で、中身が替わる）：ログアウトすれば、次の札にある。
- * gone：退会を選んだ人。覆っている札（over）には、置かない：下に、使っていた画面と、書きかけが残っている。
+ * だれかが中に入ったことのある端末で、トークン・ログイン・止められた人・退会の手続き中の札に置く。ほかの札には置かない：
+ * - 申請・確認中・名前決め：戻るか、ログアウトすれば、トークンかログインの札にある。確認中は、待っている人と取り消された人で、中身が替わらないように。
+ * - つながらない・ログインを止めている：消すことが、直し方に見える。サイトを終えるあいだだけは置く（alone）：ほかに、受け取る所が無い。
+ * - 使っていた画面を覆っている札（over）：下に、その画面と、書きかけが残っている。
+ *
+ * gone：退会を選んだ人。alone：札の中の、ほかの操作に並べず、これだけを置く。
  */
-function Kept({ gone }: { gone?: Gone | undefined }) {
+function Kept({ gone, alone = false }: { gone?: Gone | undefined; alone?: boolean }) {
   const status = useStatus();
   const site = useSite();
   const [open, setOpen] = useState(false);
   const [Window, setWindow] = useState<ComponentType<EraseWindowProps> | null>(null);
   const [held] = useState(isHeld);
   if (!held) return null;
-  return (
+  const all = (
     <>
       {isClosing(status) ? (
         <Later
@@ -292,6 +298,7 @@ function Kept({ gone }: { gone?: Gone | undefined }) {
       )}
     </>
   );
+  return alone ? <div className={styles.other}>{all}</div> : all;
 }
 /** 押してから、端末の側の束を読んで、する。 */
 function Later({ act, children }: { act: (device: Device) => Promise<void>; children: ReactNode }) {
