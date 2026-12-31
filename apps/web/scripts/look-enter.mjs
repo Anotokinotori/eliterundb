@@ -623,7 +623,7 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanish
     async '入口：退会の取り消し・ログアウト'(browser) {
       const going = { session: WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }), api: { 'withdrawal/cancel': null } };
       const page = await enter(browser, '/', going);
-      await page.getByText('1月2日に、サーバーのデータを消します。それまでは、取り消せます。').waitFor();
+      await page.getByText('1月2日（土）に、サーバーのデータを消す予定です。それまでは、取り消せます。').waitFor();
       await button(page, '退会を取り消す').click();
       same('届かなければ、そのまま', [await until(async () => (await page.getByText('取り消せませんでした。もう一度、押してください。').count()) > 0, true), await title(page)], [true, '退会の手続き中です']);
       await serve(page, { 'withdrawal/cancel': json(200, { cancelled: true }), session: WHO() });

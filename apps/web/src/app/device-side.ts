@@ -1,6 +1,7 @@
 // あとから読む、端末の側の束の入口（DK-0140）。Dexie が入るので、枠からは、device.tsx が、この束ごと、あとから読む。
 import type { Device } from '../sync/assemble.ts';
 import type { Firsts } from './firsts.ts';
+import type { SiteStatus } from './status.ts';
 import { watchLive } from './watch.ts';
 
 export { assembleDevice } from '../sync/assemble.ts';
@@ -21,4 +22,18 @@ export function connectFirsts({ records, store, sync }: Pick<Device, 'records' |
     },
   );
   firsts.connect((mark) => records.markOnce(mark));
+}
+
+/** ログインの今が、通る形に替わったら、断られて止まっていた同期を始め直す（DK-0191）。画面を開き直さずに、ほかのタブで入り直す・退会を取り消すことがある。 */
+export function connectSession({ sync }: { sync: Pick<Device['sync'], 'cleared'> }, status: Pick<SiteStatus, 'shown' | 'subscribe'>): void {
+  const look = () => {
+    const { session } = status.shown();
+    return session.state === 'in' && session.withdrawing === null && !session.suspended ? { id: session.id, admitted: session.admitted } : null;
+  };
+  let last = look();
+  status.subscribe(() => {
+    const now = look();
+    if (now !== null && (now.id !== last?.id || now.admitted !== last.admitted)) sync.cleared(now.id);
+    last = now;
+  });
 }

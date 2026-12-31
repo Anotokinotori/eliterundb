@@ -16,8 +16,8 @@ import type { DeviceMemory } from './memory.ts';
 export type Session =
   /** 聞いている途中（長くて5秒）・届かなかった（前の答えが無いときだけ）。 */
   | { readonly state: 'asking' | 'unknown' }
-  /** left：このタブで、本人がログアウトした。 */
-  | { readonly state: 'out'; readonly left?: true }
+  /** left：このタブで、本人がログアウトした。gone：退会を選んで、ログアウトした（消える予定の時刻）。 */
+  | { readonly state: 'out'; readonly left?: true; readonly gone?: number }
   | {
       readonly state: 'in';
       readonly id: string;
@@ -65,6 +65,9 @@ export type Status = {
   /** 端末の保存：このタブでは、もう使えない（DK-0061）・はじめから開けない。 */
   readonly storage: Displaced | 'closed' | null;
 };
+
+/** サイトを終える知らせが出ているか。自分のデータを、ファイルで受け取る口は、このときだけ出す（OPS-DEC-0023。DK-0193）。 */
+export const isClosing = ({ notices }: Pick<Status, 'notices'>) => notices.some(({ kind }) => kind === 'closing');
 
 /** まるごと、1つの機能のものである画面：止めているあいだは、開いたときに知らせて、前の画面へ戻す。what：利用者に見せる、機能の名前。 */
 export type PageFeatures = { readonly [Page in PageKey]?: { readonly feature: ApiFeature; readonly what: string } };
@@ -311,12 +314,16 @@ export class SiteStatus {
   async signOut(): Promise<boolean> {
     const reply = await ask((init) => this.#options.client.api.session['sign-out'].$post({}, { init }), REPLY_WAIT);
     const out = reply.type === 'ok' || (reply.type === 'refused' && reply.code === 'signed-out');
-    if (out) {
-      this.#session.drop();
-      this.#set({ session: { state: 'out', left: true } });
-      this.#options.bell?.postMessage('changed');
-    }
+    if (out) this.#left();
     return this.#now.session.state === 'out';
+  }
+  /** 退会の予約が、置けた（DK-0082）。どの端末のログインも、もう切れている。dueAt：消える予定の時刻。 */
+  readonly withdrew = (dueAt: number) => this.#left({ gone: dueAt });
+  /** 本人が、このタブで離れた。「ログインが切れました」とは言わず、使っていた画面を残さない（frame/frame.tsx）。 */
+  #left(more: { gone?: number } = {}) {
+    this.#session.drop();
+    this.#set({ session: { state: 'out', left: true, ...more } });
+    this.tellOthers();
   }
 
   /** ログインの答えが、このタブで替わったこと（ログインして戻ってきた）を、ほかのタブに伝える。 */

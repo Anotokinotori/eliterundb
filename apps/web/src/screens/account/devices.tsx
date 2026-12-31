@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useSession, useStatus } from '../../app/context.tsx';
 import { useDevice } from '../../app/device.tsx';
 import { dayOver } from '../../app/status.ts';
@@ -19,8 +19,13 @@ type DevicesProps = {
   account: string;
   open: boolean;
   setOpen: (open: boolean) => void;
-  /** 1台、外した。 */
-  freed: () => void;
+  /** 分かっている一覧（まだ読んでいなければ、null）。 */
+  rows: readonly ListedDevice[] | null;
+  /** 読み直す。返すもの：読めなかった訳。 */
+  read: () => Promise<Trouble | null>;
+  /** 開いて、読めなかった訳。ほかの所で読めたら、消える。 */
+  unread: Trouble | null;
+  setUnread: (trouble: Trouble | null) => void;
   /** できなかったことを言う（知らせの印は、同期の節と同じ sync）。still：まだ当たるか。 */
   fail: (what: string, trouble: Trouble, still: () => boolean) => void;
 };
@@ -34,49 +39,46 @@ export function Devices({ open, setOpen, ...rest }: DevicesProps) {
   );
 }
 
-function List({ account, freed, fail }: Omit<DevicesProps, 'open' | 'setOpen'>) {
+function List({ account, rows, read, unread, setUnread, fail }: Omit<DevicesProps, 'open' | 'setOpen'>) {
   const { sync } = useDevice();
   const { stays } = useSession();
   const { halted, features } = useStatus();
-  const [read, setRead] = useState<readonly ListedDevice[] | Trouble | null>(null);
   const once = useOneByOne();
-  const here = useRef(true);
-  const load = useCallback(async () => {
-    const got = await sync.devices(account);
-    if (here.current) setRead(got.type === 'listed' ? got.devices.filter((one) => !one.here) : got);
-  }, [sync, account]);
-  useEffect(() => {
-    here.current = true;
-    void load();
-    return () => void (here.current = false);
-  }, [load]);
+  /** 開いてから、読み終わったか。前に読んだ一覧は、見せない。 */
+  const [ready, setReady] = useState(false);
+  const load = () =>
+    read().then((why) => {
+      setUnread(why);
+      setReady(true);
+    });
+  const first = useEffectEvent(load);
+  useEffect(() => void first(), []);
 
-  if (read === null) return <p className={styles.more}>{WORDS.loading}</p>;
-  if ('type' in read) {
-    const why: Rest | null = read.type !== 'busy' || !dayOver(read.retryAfterMs) ? null : halted !== null || features.includes('sync') ? 'stopped' : 'busy';
+  if (!ready) return <p className={styles.more}>{WORDS.loading}</p>;
+  if (unread !== null || rows === null) {
+    const why: Rest | null = unread?.type !== 'busy' || !dayOver(unread.retryAfterMs) ? null : halted !== null || features.includes('sync') ? 'stopped' : 'busy';
     return why === null ? <Again says="つないだ端末を、いま読めません" act={load} /> : <Resting what="つないだ端末の一覧" why={why} />;
   }
   const remove = async (row: ListedDevice) => {
     clearFail('sync', 'switched');
-    const still = stays(() => sync.seen(account).devices?.has(row.device) !== false);
+    const still = stays(() => sync.seen(account).devices?.some(({ device }) => device === row.device) !== false);
     const got = await sync.remove(account, row.device);
     if (got.type !== 'removed') {
       fail('外せませんでした', got, still);
       return false;
     }
-    setRead((now) => (now !== null && !('type' in now) ? now.filter(({ device }) => device !== row.device) : now));
     announce(`${traitWords(row.traits)}を外しました`);
-    freed();
     return true;
   };
+  const others = rows.filter(({ here }) => !here);
   return (
     <div data-devices="" tabIndex={-1} className={styles.devices}>
-      {read.length === 0 ? (
+      {others.length === 0 ? (
         <p className={styles.more}>ほかにつないだ端末は、ありません</p>
       ) : (
         <>
           <ul>
-            {read.map((row) => (
+            {others.map((row) => (
               <Row key={row.device} row={row} once={once} remove={() => remove(row)} />
             ))}
           </ul>

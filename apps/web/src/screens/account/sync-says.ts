@@ -5,22 +5,19 @@
 // - 端末の保存が無事なときは、残っていると言う。
 import type { DeviceTraits } from '@eliterundb/api-contract';
 import type { Entered } from '../../app/status.ts';
-import { whenWord } from '../../frame/band-words.ts';
+import { dueWord, whenWord } from '../../frame/band-words.ts';
 import type { KindCounts, SyncGlance } from '../../store/records.ts';
-import type { DeviceSyncStatus } from '../../sync/device-sync.ts';
+import type { DeviceSyncStatus, Seen } from '../../sync/device-sync.ts';
 import type { SyncStatus } from '../../sync/runner.ts';
 import { KIND_NAMES } from './kind-names.ts';
 import { hereWord } from './traits.ts';
 
-/** connect：つなぐ。keep：写しを消す予約を取り消して、つなぐ。retry：もう一度試す。reload：読み込み直す。cancel：退会を取り消す。 */
-export type SyncAct = 'connect' | 'keep' | 'retry' | 'reload' | 'cancel';
+/** connect：つなぐ。keep：写しを消す予約を取り消して、つなぐ。retry：もう一度試す。reload：読み込み直す。erase：この端末のデータを消す窓を開く。 */
+export type SyncAct = 'connect' | 'keep' | 'retry' | 'reload' | 'erase';
 export type SyncSays = { readonly says: string; readonly more: string | null; readonly act: { readonly does: SyncAct; readonly label: string } | null };
 
 /** 端末の保存から読んだ、同期の今。 */
 export type Kept = Pick<SyncGlance, 'unsent' | 'syncedAt'> & NonNullable<SyncGlance['lists']>;
-
-/** つないでいないとき、つなごうとしたか、一覧を読んで、分かったこと。full：台数がいっぱい。empty：つないだ端末が、1台も無い。dueAt：サーバーの写しを消す予約の時刻（読めなければ、null）。 */
-export type Found = 'full' | 'empty' | { readonly dueAt: number | null };
 
 export type SyncSeen = {
   readonly session: Pick<Entered, 'id' | 'name' | 'withdrawing' | 'suspended'>;
@@ -29,55 +26,55 @@ export type SyncSeen = {
   readonly trying: boolean;
   /** 端末の保存。使えなければ、null。 */
   readonly kept: Kept | null;
-  readonly found: Found | null;
+  /** サーバーの一覧の、分かっていること。つないでいないときに使う。 */
+  readonly listed: Seen;
   /** 運営が、同期の機能を止めている。 */
   readonly stopped: boolean;
   readonly device: DeviceTraits['kind'];
   readonly now: number;
 };
 
-const SAFE = 'データは、この端末に残っています。';
+export const SAFE = 'データは、この端末に残っています。';
 const RETRY = { does: 'retry', label: 'もう一度試す' } as const;
 const RELOAD = { does: 'reload', label: '読み込み直す' } as const;
 const NOT_NOW = 'いま、同期できていません';
 const ONLY_HERE = 'この端末には保存済み。ほかの端末には、まだです';
 
-export const dayWord = (at: number) => whenWord(at).split(' ')[0];
 export const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
 /** きょうなら「8:12」、ほかの日なら「12月25日 14:05」。 */
 const timeWord = (at: number, now: number) => (sameDay(at, now) ? whenWord(at).split(' ')[1] : whenWord(at));
 /** 「ルート 2件・実走の記録 1件」。多い種類は、3つまで。 */
-const countWords = (counts: KindCounts) => counts.slice(0, 3).map(({ kind, count }) => `${KIND_NAMES[kind]} ${count}件`).join('・') + (counts.length > 3 ? ' ほか' : '');
+export const countWords = (counts: KindCounts) => counts.slice(0, 3).map(({ kind, count }) => `${KIND_NAMES[kind]} ${count}件`).join('・') + (counts.length > 3 ? ' ほか' : '');
+export const accountWord = (name: Entered['name']) => (name === null ? 'いまログインしているアカウント' : `「${name.ja}」（${name.romaji}）のアカウント`);
 const line = (...parts: readonly (string | null | false)[]) => parts.filter(Boolean).join('') || null;
 
 export function syncSays(seen: SyncSeen): SyncSays {
-  const { session, status, kept, found, device } = seen;
+  const { session, status, kept, listed, device } = seen;
   const here = hereWord(device);
   if (kept === null) return { says: '端末の保存を使えないので、同期できません', more: null, act: null };
-  if (session.withdrawing) return { says: `${dayWord(session.withdrawing.dueAt)}に、サーバーのデータを消します`, more: `退会の予約があります。${SAFE}`, act: { does: 'cancel', label: '退会を取り消す' } };
+  if (session.withdrawing) return { says: '退会の手続き中なので、同期していません', more: SAFE, act: null };
   if (session.suspended) return { says: 'このアカウントでは、同期を使えません', more: SAFE, act: null };
   if (status.account !== null && status.account !== session.id) {
-    return { says: `${here}のデータは、前につないだ別のアカウントのものです`, more: 'ここでは、このまま使えます。続きを同期するには、そのアカウントで入り直してください。', act: null };
+    return { says: `${here}のデータは、前につないだ別のアカウントのものです`, more: `そのアカウントで入り直すと、続きから同期します。いまのアカウントで同期するには、先に、${here}のデータを消します。`, act: { does: 'erase', label: `${here}のデータを消す` } };
   }
   if (status.link === 'on') return running(seen, kept);
 
-  if (found !== null && typeof found === 'object') {
+  if (listed.erasing) {
     return {
       says: 'サーバーの写しを消す予約があります',
-      more: line(found.dueAt !== null && `${dayWord(found.dueAt)}に消えます。`, SAFE),
+      more: line(listed.erasing.dueAt !== null && `${dueWord(listed.erasing.dueAt)}に消える予定です。`, SAFE),
       act: { does: 'keep', label: '取り消して、つなぐ' },
     };
   }
   const again = status.link === 'cut' ? 'つなぎ直す' : 'もう一度つなぐ';
   const label = status.link !== 'none' ? again : device === 'pc' ? 'バックアップする' : `${here}をつなぐ`;
   const act = { does: 'connect', label } as const;
-  if (found === 'full') return { says: 'つないでいる端末が、いっぱいです', more: '「ほかの端末」で、使っていないものを外すと、つなげます。', act };
+  if (listed.full) return { says: 'つないでいる端末が、いっぱいです', more: '「ほかの端末」で、使っていないものを外すと、つなげます。', act };
   if (status.link === 'off') return { says: `${here}は、外してあります`, more: `${SAFE}いまからの変更は、ほかの端末に届きません。`, act };
   if (status.link === 'cut') {
-    return { says: `${here}は、同期から外れています`, more: line(SAFE, found === 'empty' && 'いくつもの端末で使っていたときは、最後に使った端末から先に、つないでください。'), act };
+    return { says: `${here}は、同期から外れています`, more: line(SAFE, listed.devices?.length === 0 && 'いくつもの端末で使っていたときは、最後に使った端末から先に、つないでください。'), act };
   }
-  const whose = session.name === null ? 'いまログインしているアカウント' : `「${session.name.ja}」（${session.name.romaji}）のアカウント`;
-  return { says: `${here}のデータは、${here}だけにあります`, more: `つなぐと、${whose}に写しが残り、ほかの端末でも使えます。なくしても、同じDiscordで入り直せば戻ります。`, act };
+  return { says: `${here}のデータは、${here}だけにあります`, more: `つなぐと、${accountWord(session.name)}に写しが残り、ほかの端末でも使えます。なくしても、同じDiscordで入り直せば戻ります。`, act };
 }
 
 const WHY: Readonly<Record<Extract<SyncStatus, { state: 'retrying' }>['why'], string>> = {

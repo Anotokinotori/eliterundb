@@ -146,6 +146,21 @@ describe('だれがログインしているか', () => {
     expect(status.shown().session, '聞き直しても、自分でログアウトしたまま').toEqual({ state: 'out', left: true });
   });
 
+  test('退会：自分で離れたのと同じに扱い、消える時刻を残す。ほかのタブに伝える', async () => {
+    const { status, answers, rung } = setUp({ session: SOMEONE() });
+    await status.askSession();
+    const here = status.stays();
+    status.withdrew(7);
+    const GONE = { state: 'out', left: true, gone: 7 };
+    expect([status.shown().session, here(), rung.length]).toEqual([GONE, false, 1]);
+    answers.session = NOBODY;
+    await status.askSession();
+    expect(status.shown().session, '聞き直しても、そのまま').toEqual(GONE);
+    answers.session = SOMEONE();
+    await status.askSession();
+    expect(status.shown().session, '入り直したら、忘れる').toMatchObject({ state: 'in', id: 'a1' });
+  });
+
   test('答えが遅ければ、5秒で、分からないことにする。遅れて届いた答えは、使う', async () => {
     const { status, held } = setUp({ session: SOMEONE() });
     let go = () => {};

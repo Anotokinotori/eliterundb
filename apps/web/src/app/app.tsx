@@ -15,6 +15,7 @@ import { UiProvider } from '../ui/provider.tsx';
 import { AppContext, type AppParts } from './context.tsx';
 import { DeviceDoor, DeviceProvider, Inside } from './device.tsx';
 import { Entrance, ENTRY, freeToRead, takeKey } from './entrance.ts';
+import { takeSaid } from './erase.ts';
 import { type FirstTable, Firsts } from './firsts.ts';
 import { gate, tellStopped } from './gate.ts';
 import { arriveFromLogin, LOGIN_TROUBLE, signIn } from './login.ts';
@@ -141,6 +142,8 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
       else if (state === 'out' && result !== 'signed-in') notify({ tone: 'fail', key: 'login', still: notIn, text: LOGIN_TROUBLE[result] });
     });
   }
+  const said = takeSaid(memory);
+  if (said !== null) notify({ text: said });
   void status.askHealth();
   void status.askSession();
   for (const wake of [status.wake, news.look]) {
