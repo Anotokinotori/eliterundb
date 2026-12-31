@@ -1,0 +1,44 @@
+/* 地図の印の、切り替えと凡例（DK-0183・DK-0184）。 */
+@layer components {
+  .switch,
+  .legend {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .note {
+    color: var(--color-ink-soft);
+    font-size: var(--text-note);
+    line-height: var(--leading-tight);
+  }
+  /* 言葉が無いあいだも、読み上げの場所は残す。間だけ、詰める。 */
+  .note:empty {
+    margin-top: -8px;
+  }
+  .title {
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+  }
+  /* 段ごとに、輪の下に、ひし形。狭ければ、折り返す。 */
+  .levels {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    font-size: var(--text-note);
+    line-height: var(--leading-tight);
+  }
+  .levels > li {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+  .swatches {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+  }
+}

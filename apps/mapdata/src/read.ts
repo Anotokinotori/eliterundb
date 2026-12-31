@@ -2,7 +2,7 @@
 //
 // - 使う欄だけを読む。ほかの欄（印を登録した人の名前・時刻など）は、ここで捨てて、どこにも残さない。
 // - 形が違えば、`PartError`。前の版との比べも、ここ。比べるのは、数でなく、中身（番号・場所と、配る欄の全部）。
-import { type ApprovedKinds, type EnemyClass, labelSchema, MAP_DEPTHS, MAP_LIMITS, MAP_TILE_SIDE, type MapEnemies, type MapFloors, type MapTiles, type MapWarps } from '@eliterundb/domain';
+import { type ApprovedKinds, type EnemyClass, labelSchema, MAP_DEPTHS, MAP_LIMITS, MAP_TILE_SIDE, type MapEnemies, type MapFloors, type MapTiles, type MapWarpKind, type MapWarps } from '@eliterundb/domain';
 import { z } from 'zod';
 import { isPictureUrl, PartError } from './official.ts';
 
@@ -109,7 +109,7 @@ const depthOf = ({ icon_sign }: Point): number => (icon_sign in MAP_DEPTHS ? ico
 const floorOf = ({ point_group }: Point, floors: ReadonlySet<string>): string | null => (point_group !== null && floors.has(String(point_group.floor_id)) ? String(point_group.floor_id) : null);
 
 /** ワープの分類の番号と、公式の名前（番号が、ほかの分類に付け替わったら、気づけるように、名前も見る）。 */
-const WARP_LABELS: ReadonlyMap<number, { readonly kind: MapWarps['warps'][number]['kind']; readonly name: string }> = new Map([
+const WARP_LABELS: ReadonlyMap<number, { readonly kind: MapWarpKind; readonly name: string }> = new Map([
   [3, { kind: 'waypoint', name: 'ワープポイント' }],
   [2, { kind: 'statue', name: '七天神像' }],
   [154, { kind: 'domain', name: '秘境' }],
@@ -127,7 +127,10 @@ interface Anchor {
 }
 const anchorSchema: z.ZodType<Anchor> = z.lazy(() => z.object({ name: named(MAP_LIMITS.name), l_x: place, l_y: place, r_x: place, r_y: place, children: z.array(anchorSchema) }));
 
-export function readWarps(data: unknown, anchors: unknown, floors: ReadonlySet<string>): MapWarps {
+/** 地図1枚のワープと、種類ごとの絵の、公式の場所（無いか、知らない形の場所なら、入らない）。 */
+export type SourceWarps = Pick<MapWarps, 'warps'> & { readonly urls: ReadonlyMap<MapWarpKind, string> };
+
+export function readWarps(data: unknown, anchors: unknown, floors: ReadonlySet<string>): SourceWarps {
   const { point_list, label_list } = parse(pointsSchema, data, 'ワープの一覧');
   const boxes: Anchor[] = [];
   const walk = (some: readonly Anchor[]): void => some.forEach((anchor) => (boxes.push(anchor), walk(anchor.children)));
@@ -147,7 +150,8 @@ export function readWarps(data: unknown, anchors: unknown, floors: ReadonlySet<s
   });
   if (warps.length === 0) throw new PartError('ワープが、1つも無い');
   if (new Set(warps.map((warp) => warp.id)).size !== warps.length) throw new PartError('ワープの番号が、重なっている');
-  return { warps } as MapWarps;
+  const urls = new Map(label_list.flatMap(({ id: label, icon }) => { const kind = WARP_LABELS.get(label)?.kind; return kind !== undefined && isPictureUrl(icon) ? [[kind, icon] as const] : []; }));
+  return { warps: warps as MapWarps['warps'], urls };
 }
 
 // ---- 敵の印
@@ -302,7 +306,7 @@ export const compareDrawn = (what: string, before: Drawn, after: Drawn): void =>
 const still = (floor: string | null | undefined, floors: ReadonlySet<string> | undefined): string | null => (floor != null && floors?.has(floor) === true ? floor : null);
 
 /** ワープの、消えたもの・動いたもの（番号）。多すぎれば、`PartError`。`floors` は、今ある階。 */
-export function compareWarps(before: MapWarps, after: MapWarps, floors: ReadonlySet<string>): { readonly lost: readonly string[]; readonly moved: readonly string[] } {
+export function compareWarps(before: Pick<MapWarps, 'warps'>, after: Pick<MapWarps, 'warps'>, floors: ReadonlySet<string>): { readonly lost: readonly string[]; readonly moved: readonly string[] } {
   const now = new Map(after.warps.map((warp) => [warp.id, warp]));
   const lost = before.warps.filter((warp) => !now.has(warp.id)).map((warp) => warp.id);
   const moved = before.warps.filter((warp) => { const to = now.get(warp.id); return to !== undefined && Math.hypot(to.x - warp.x, to.y - warp.y) > MOVED; }).map((warp) => warp.id);
@@ -312,7 +316,7 @@ export function compareWarps(before: MapWarps, after: MapWarps, floors: Readonly
   if (after.warps.length > all * 2 + 20) throw new PartError(`ワープが、増えすぎている（${all} → ${after.warps.length}）`);
   // 像と秘境は、ワープポイントより、ずっと少ないので、種類ごとに見る。
   const labels = [...WARP_LABELS.values()];
-  const rows = ({ warps }: MapWarps): Rows => new Map(warps.map(({ id: warp, kind, x, y, depth, floor, place: name }) => [warp, [`${x} ${y}`, depth === 'surface' ? null : depth, still(floor, floors), name, ...labels.map((label) => (label.kind === kind ? 'ある' : null))]]));
+  const rows = ({ warps }: Pick<MapWarps, 'warps'>): Rows => new Map(warps.map(({ id: warp, kind, x, y, depth, floor, place: name }) => [warp, [`${x} ${y}`, depth === 'surface' ? null : depth, still(floor, floors), name, ...labels.map((label) => (label.kind === kind ? 'ある' : null))]]));
   // 場所は、少し動いただけでも、数える（座標の決め方が少し変わると、`MOVED` より近くへ、全部が動く）。
   compareFields('ワープ', ['場所', '深さ', '階', '地名', ...labels.map((label) => label.name)], rows(before), rows(after));
   return { lost, moved };

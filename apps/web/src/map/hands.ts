@@ -23,16 +23,18 @@ interface Grip {
 
 export class Hands {
   readonly #camera: Camera;
-  readonly #pressed: (point: Point, isAgain: boolean) => void;
+  readonly #pressed: (point: Point, isAgain: boolean, isTouch: boolean) => void;
   readonly #fingers = new Map<number, Point>();
   #grip: Grip | null = null;
   /** はじめに触った点と、そこから動いたとみる長さ。押したことに、もうならないなら null。 */
   #start: { readonly point: Point; readonly slop: number } | null = null;
   #isDragging = false;
+  /** さいごに触ったのが、マウスでないか（押した所の、当て方が替わる）。 */
+  #isTouch = false;
   #trail: { readonly point: Point; readonly time: number }[] = [];
   #last: { readonly point: Point; readonly time: number } | null = null;
 
-  constructor(camera: Camera, pressed: (point: Point, isAgain: boolean) => void) {
+  constructor(camera: Camera, pressed: (point: Point, isAgain: boolean, isTouch: boolean) => void) {
     this.#camera = camera;
     this.#pressed = pressed;
   }
@@ -48,7 +50,8 @@ export class Hands {
     return this.#fingers.size;
   }
 
-  down(id: number, point: Point, slop: number): void {
+  down(id: number, point: Point, slop: number, isTouch = false): void {
+    this.#isTouch = isTouch;
     const isFirst = this.#fingers.size === 0;
     const wasMoving = isFirst && this.#camera.grab();
     this.#fingers.set(id, point);
@@ -96,7 +99,7 @@ export class Hands {
     const isAgain = last !== null && time - last.time < AGAIN.ms && Math.hypot(point.x - last.point.x, point.y - last.point.y) < AGAIN.px;
     // 3度めは、また1度めから数える。
     this.#last = isAgain ? null : { point, time };
-    this.#pressed(point, isAgain);
+    this.#pressed(point, isAgain, this.#isTouch);
   }
 
   /** 途中で取り上げられた（ページの送りになった・窓が替わった）。押したことにも、勢いにも、しない。 */

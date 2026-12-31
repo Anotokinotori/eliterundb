@@ -7,6 +7,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { aiLink } from '../../src/app/ai.ts';
 import { openApp } from '../../src/app/app.tsx';
+import { styled } from '../../src/design/styled.ts';
 import { FIRSTS } from '../../src/screens/firsts.ts';
 import { SCREENS } from '../../src/screens/screens.ts';
 import { notify } from '../../src/ui/notice-list.ts';
@@ -23,39 +24,36 @@ if (!root) throw new Error('画面を置く場所（#root）が、index.html に
 const { ai, app, firsts, whole, news, admin, about, own, mode = 'open' } = globalThis.look ?? {};
 aiLink.tell(ai === 'on');
 
-createRoot(root).render(
-  <StrictMode>
-    {openApp(
-      {
-        ...SCREENS,
-        home: () => import('./home.tsx').then((m) => m.Rows),
-        record: async () => Far,
-        bag: () => import('./late.tsx').then((m) => m.Late), // 分けた束
-        characters: async () => Broken,
-        guide: async () => Pick,
-        tsurumi: async () => Work,
-        ai: async () => People,
-        submit: async () => Writing,
-        huntRoutes: async () => Writing,
-        hunt: async () => Hunt,
-        huntHistory: async () => Hunt,
-        wishPlan: async () => Bottom,
-        tsurumiGoal: () => import('./swap.tsx').then((m) => m.Swap),
-        account: own ? SCREENS.account : async () => Use, // own：本物のアカウントの画面
-        ...(news && { huntCalendar: async () => Told }),
-        ...(admin && { adminQueue: async () => Broken, adminOps: async () => Broken }),
-        ...(whole && { tsurumiPlan: async () => Rests }),
-        ...(ai === 'off' && { aiSetup: async () => Broken }),
-        ...(about && { about: async () => Broken }),
-        ...(app && { app: async () => Broken }),
-      },
-      {
-        mode, // ほかの確かめは、関所の無い形で動かす（入口の確かめだけが、替える）
-        sheets: PARTS,
-        firsts: !firsts ? {} : own ? FIRSTS : { ...FIRSTS, ...TOLD },
-        features: whole ? WHOLE : {},
-        news: news ? { to: '/hunt/calendar', label: '申請の状況' } : null,
-      },
-    )}
-  </StrictMode>,
+const frame = openApp(
+  {
+    ...SCREENS,
+    home: () => import('./home.tsx').then((m) => m.Rows),
+    record: async () => Far,
+    bag: () => import('./late.tsx').then((m) => m.Late), // 分けた束
+    characters: async () => Broken,
+    guide: async () => Pick,
+    tsurumi: async () => Work,
+    ai: async () => People,
+    submit: async () => Writing,
+    huntRoutes: async () => Writing,
+    hunt: async () => Hunt,
+    huntHistory: async () => Hunt,
+    wishPlan: async () => Bottom,
+    tsurumiGoal: () => import('./swap.tsx').then((m) => m.Swap),
+    account: own ? SCREENS.account : async () => Use, // own：本物のアカウントの画面
+    ...(news && { huntCalendar: async () => Told }),
+    ...(admin && { adminQueue: async () => Broken, adminOps: async () => Broken }),
+    ...(whole && { tsurumiPlan: async () => Rests }),
+    ...(ai === 'off' && { aiSetup: async () => Broken }),
+    ...(about && { about: async () => Broken }),
+    ...(app && { app: async () => Broken }),
+  },
+  {
+    mode, // ほかの確かめは、関所の無い形で動かす（入口の確かめだけが、替える）
+    sheets: PARTS,
+    firsts: !firsts ? {} : own ? FIRSTS : { ...FIRSTS, ...TOLD },
+    features: whole ? WHOLE : {},
+    news: news ? { to: '/hunt/calendar', label: '申請の状況' } : null,
+  },
 );
+void styled().then(() => createRoot(root).render(<StrictMode>{frame}</StrictMode>));

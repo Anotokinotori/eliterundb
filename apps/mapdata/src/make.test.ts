@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { answerOf, drawPicture, drawTile, type FakeMap, fakeMap, kindName, NOISE, officialAnswer, pictureUrl, untagged, versionOf } from './fake-official.ts';
 import { make, type MakeOptions } from './make.ts';
+import { hashOf } from './tiles.ts';
 
 // 置き場所に載せるものを作る流れ（DK-0113・DK-0114）。サイト・置き場所・公式の地図は、作り物。画像は、本物の部品で直す。書く先は、一時の場所。
 
@@ -112,21 +113,22 @@ describe('はじめて載せる', () => {
     const { files, out, work, ...result } = await run({ first: true });
     expect(said.join()).not.toContain('道具の記録');
     expect(result).toStrictEqual({ state: 'changed', made: ['tiles-2', 'floors-2', 'warps-2', 'enemies-2'], added: [], gone: [], failed: [], dropped: [], told: [] });
-    // タイル5枚・階の絵1枚・敵の絵2枚を、間をあけて。
-    expect([images(), slept.filter((ms) => ms === 100).length]).toStrictEqual([8, 8]);
+    // タイル5枚・階の絵1枚・ワープの絵3枚・敵の絵2枚を、間をあけて。
+    expect([images(), slept.filter((ms) => ms === 100).length]).toStrictEqual([11, 11]);
     publish(out);
     const map = entry();
     if (map?.enemies == null) throw new Error('empty');
     const floors = mapFloorsSchema.parse(JSON.parse(textOf(map.floors)));
     const enemies = mapEnemiesSchema.parse(JSON.parse(textOf(map.enemies)));
-    const pictures = [...floors.groups.flatMap((group) => group.floors), ...enemies.kinds].flatMap((one) => one.picture ?? []);
-    expect(pictures).toHaveLength(3);
+    const icons = Object.values(mapWarpsSchema.parse(JSON.parse(textOf(map.warps))).pictures ?? {});
+    const pictures = [...[...floors.groups.flatMap((group) => group.floors), ...enemies.kinds].flatMap((one) => one.picture ?? []), ...icons.flatMap((icon) => icon ?? [])];
+    expect(pictures).toHaveLength(6);
     expect(files).toStrictEqual(['/_headers', MAP_INDEX_PATH, '/make.json', map.floors, map.warps, map.enemies, ...pictures, ...[`-1/0_0`, `0/0_0`, `0/0_1`].map((key) => `/tiles/${map.tiles.set}/${key}.webp`)].toSorted());
     expect([map.name, map.tiles.origin, mapWarpsSchema.parse(JSON.parse(textOf(map.warps))).warps.length, enemies.kinds.map(({ name, elite }) => [name, elite])]).toStrictEqual(['試験の地図', [56, 112], 33, [['ヒルチャール試験', true], ['', false]]]);
     // 登録した人の名前などは、どのファイルにも残らない。
     for (const path of files.filter((name) => name.endsWith('.json'))) expect(textOf(path), path).not.toContain(NOISE);
     // 載せたあと：タイルも絵も、取りに行かない。取っておいた画像は、消す。
-    expect(filesIn(work)).toHaveLength(8);
+    expect(filesIn(work)).toHaveLength(11);
     writeFileSync(join(work, 'mine.txt'), 'keep');
     const again = await run({ work });
     expect([again.state, again.files, images(), filesIn(work)]).toStrictEqual(['same', [], 0, ['/mine.txt']]);
@@ -190,7 +192,7 @@ describe('はじめて載せる', () => {
     writeFileSync(join(out, 'warps', '2-0123456789abcdef.json.part'), 'half');
     writeFileSync(join(out, 'warps', '2-0123456789abcdef.json'), '{}');
     const result = await run({ out, work, first: true });
-    expect([result.state, result.failed, images()]).toStrictEqual(['changed', [], 8 - held.length + 2]);
+    expect([result.state, result.failed, images()]).toStrictEqual(['changed', [], 11 - held.length + 2]);
     expect(result.files.filter((path) => path.includes('0123456789abcdef') || path.endsWith('.part'))).toStrictEqual([]);
   });
 });
@@ -576,6 +578,62 @@ describe('公式が、おかしいとき：その部品だけ、前のまま', (
     }
   });
 
+  test('ワープの絵：取れない・無い・全部が入れ替わったときも、一覧は、進む（絵は、前のまま。前にも無ければ、無いまま）', async () => {
+    const { state, change, run, publish, entry, textOf, images } = world();
+    const pictures = () => mapWarpsSchema.parse(JSON.parse(textOf(entry()?.warps ?? ''))).pictures;
+    state.official = (url) => (url.pathname.endsWith('kind-3.png') ? new Response(null, { status: 404 }) : null);
+    const first = await run({ first: true });
+    expect(first.failed).toStrictEqual(['ワープの絵（waypoint）：取得元に、無い（20240726/kind-3.png）']);
+    publish(first.out);
+    const icon = expect.stringMatching(/^\/pictures\//) as string;
+    expect(pictures()).toStrictEqual({ waypoint: null, statue: icon, domain: icon });
+    // 次の回に、また取る。
+    state.official = () => null;
+    const next = await run();
+    expect([next.made, next.failed, images()]).toStrictEqual([['warps-2'], [], 1]);
+    publish(next.out);
+    const good = pictures();
+    expect(good).toStrictEqual({ waypoint: icon, statue: icon, domain: icon });
+    // 場所の全部が替わって、どれも、ほかの絵。ワープは、1つ増えた。
+    const other = new Uint8Array(await drawPicture(200, 200, 7));
+    const iconsFrom = (iconOf: (icon: string) => string) => (url: URL): Response | null => {
+      if (url.pathname.includes('20270101')) return new Response(other);
+      if (!url.pathname.endsWith('point/list') || url.searchParams.get('label_ids') !== '1') return null;
+      const data = answerOf(state.maps, 'v3/map/point/list', url.searchParams) as { label_list: { icon: string }[] };
+      return Response.json({ retcode: 0, data: { ...data, label_list: data.label_list.map((row) => ({ ...row, icon: iconOf(row.icon) })) } });
+    };
+    state.official = iconsFrom((from) => from.replace('20240726', '20270101'));
+    change({ warps: [...fakeMap().warps, { id: 9000, label: 3, x: 5, y: 5 }] });
+    const work = folder();
+    const swapped = await run({ work });
+    expect([swapped.made, swapped.failed]).toStrictEqual([['warps-2'], ['ワープの絵：ワープの種類の絵が、変わりすぎている（3 のうち 3）']]);
+    publish(swapped.out);
+    expect([pictures(), mapWarpsSchema.parse(JSON.parse(textOf(entry()?.warps ?? ''))).warps.length]).toStrictEqual([good, 34]);
+    // 人が見て、合っていると分かったら、名指しで。
+    const taken = await run({ again: ['warps-2'], work });
+    expect([taken.made, taken.failed, images()]).toStrictEqual([['warps-2'], [], 3]);
+    // 絵の場所が無い・よその場所：頼まずに、前のまま。
+    for (const to of ['', 'https://evil.example/map_manage/x.png']) {
+      state.official = iconsFrom(() => to);
+      const none = await run();
+      expect([none.state, none.failed, images()], to).toStrictEqual(['same', [], 0]);
+    }
+  });
+
+  test('ワープの絵の欄が無かったころのものにも、足す', async () => {
+    const { state, run, publish, entry, textOf } = await settled();
+    const old = entry()?.warps ?? '';
+    const { pictures, ...bare } = JSON.parse(textOf(old)) as { pictures: object };
+    const data = new TextEncoder().encode(JSON.stringify(bare));
+    const path = `/warps/2-${hashOf(data)}.json`;
+    state.live.set(path, data);
+    state.live.set(MAP_INDEX_PATH, new TextEncoder().encode(textOf(MAP_INDEX_PATH).replace(old, path)));
+    const { made, failed, out } = await run();
+    expect([made, failed]).toStrictEqual([['warps-2'], []]);
+    publish(out);
+    expect([entry()?.warps, mapWarpsSchema.parse(JSON.parse(textOf(old))).pictures]).toStrictEqual([old, pictures]);
+  });
+
   test('公式が、全部落ちていれば、すぐにやめて、何も変えない。一覧だけ読めて、あとが落ちたときも', async () => {
     const { state, asked, run } = await settled('7');
     state.official = () => 'down';
@@ -598,7 +656,7 @@ describe('名指しで取り直す（--again）', () => {
     change({ warps: fakeMap().warps.slice(0, 5) });
     expect((await run()).failed).toHaveLength(1);
     const { failed, made, out } = await run({ again: ['warps-2'] });
-    expect([failed, made, images()]).toStrictEqual([[], ['warps-2'], 0]);
+    expect([failed, made, images()]).toStrictEqual([[], ['warps-2'], 3]);
     publish(out);
     expect(entry()?.warps).toBeDefined();
     // 階は、絵も取り直す。1つ消えただけなら、通す。1つも残らなければ、止める。
@@ -615,6 +673,36 @@ describe('名指しで取り直す（--again）', () => {
     expect((await run()).failed[0]).toMatch(/^floors-2：前にあった階が、消えすぎ/);
     expect((await run({ again: ['floors-2'] })).failed).toStrictEqual([]);
     for (const name of ['tiles-99', 'warps', 'tiles-2 ']) await expect(run({ again: [name] }), name).rejects.toThrow('取り直す部品が、ありません');
+  });
+
+  // 前の版と比べないのと、前の絵を捨てるのは、別。
+  test.each(['warps-2', 'enemies'])('絵を取り直せなければ、前の絵のまま（%s）。前の版が読めなければ、絵の無いまま', async (name) => {
+    const { state, run, publish, entry, textOf } = await settled();
+    const pathOf = (): string => (name === 'enemies' ? entry()?.enemies : entry()?.warps) ?? '';
+    const drawn = (): (string | null)[] => (name === 'enemies' ? mapEnemiesSchema.parse(JSON.parse(textOf(pathOf()))).kinds.map(({ picture }) => picture) : Object.values(mapWarpsSchema.parse(JSON.parse(textOf(pathOf()))).pictures ?? {}));
+    const had = drawn();
+    const count = name === 'enemies' ? 2 : 3;
+    expect([had.length, had.includes(null)]).toStrictEqual([count, false]);
+    const gone = (url: URL): Response | null => (/\/kind-\d+\.png$/.test(url.pathname) ? new Response(null, { status: 404 }) : null);
+    /** 公式が、1つの種類の、絵の場所を、言わない。 */
+    const nowhere = (url: URL): Response | null => {
+      if (!url.pathname.endsWith('point/list')) return null;
+      const data = answerOf(state.maps, 'v3/map/point/list', url.searchParams) as { label_list: { id: number }[] };
+      return Response.json({ retcode: 0, data: { ...data, label_list: data.label_list.map((row) => ([3, 878].includes(row.id) ? { ...row, icon: '' } : row)) } });
+    };
+    for (const [official, why, lost] of [[gone, '取得元に、無い', count], [nowhere, '絵の場所が無い', 1]] as const) {
+      state.official = official;
+      const { out, failed } = await run({ again: [name] });
+      expect(failed).toStrictEqual(Array.from({ length: lost }, () => expect.stringContaining(why) as string));
+      publish(out);
+      expect(drawn()).toStrictEqual(had);
+    }
+    state.official = gone;
+    state.live.set(pathOf(), new TextEncoder().encode('{}'));
+    const { out, failed } = await run({ again: [name] });
+    expect(failed).toHaveLength(count);
+    publish(out);
+    expect(drawn()).toStrictEqual(had.map(() => null));
   });
 
   test('一覧にあるのに、置き場所に無い・中身が違うときは、済まない。名指しすれば、直る', async () => {
@@ -715,7 +803,7 @@ test('作り方の番号が変わったら（道具の記録が、前の番号�
   const record = JSON.parse(new TextDecoder().decode(state.live.get('/make.json'))) as { form: number };
   state.live.set('/make.json', new TextEncoder().encode(JSON.stringify({ ...record, form: record.form - 1 })));
   const { state: answer, made, out } = await run();
-  expect([answer, made, images()]).toStrictEqual(['changed', [], 8]);
+  expect([answer, made, images()]).toStrictEqual(['changed', [], 11]);
   // 隠している種類の区分は、番号が変わっても、覚えている。
   change({ enemies: [...untagged(fakeMap().enemies, 55), { id: 1, label: 56, x: 0, y: 0, type: 47 }] });
   expect(await run()).toMatchObject({ failed: [], dropped: ['55'] });
@@ -730,7 +818,7 @@ test('作り方の番号が変わった回は、直した絵が、どれも変�
   state.live.set('/make.json', new TextEncoder().encode(JSON.stringify({ ...record, form: record.form - 1 })));
   const other = { floor: new Uint8Array(await drawPicture(100, 100, 7)), kind: new Uint8Array(await drawPicture(200, 200, 7)) };
   state.official = (url) => (url.pathname.endsWith('.png') ? new Response(url.pathname.includes('floor') ? other.floor : other.kind) : null);
-  expect(await run()).toMatchObject({ state: 'changed', made: ['floors-2', 'enemies-2'], failed: [] });
+  expect(await run()).toMatchObject({ state: 'changed', made: ['floors-2', 'warps-2', 'enemies-2'], failed: [] });
 });
 
 test('公式の版だけが上がって、絵が同じなら、1度だけ載せ直す（毎週、取り直さない）', async () => {
@@ -908,7 +996,7 @@ test('道具の記録が読めなければ、全部を取り直して、直る�
     if (lost === null) state.live.delete('/make.json');
     else state.live.set('/make.json', new TextEncoder().encode(lost));
     const { state: answer, made, out } = await run();
-    expect([answer, made, images()]).toStrictEqual(['changed', [], 8]);
+    expect([answer, made, images()]).toStrictEqual(['changed', [], 11]);
     expect(said.join()).toContain(unknown);
     publish(out);
     expect([(await run()).state, images()]).toStrictEqual(['same', 0]);

@@ -9,18 +9,18 @@
 //    載せ直すなら、一覧が指すものの全部と、前の一覧が指すもの（前の一覧を開いたままの画面のため）を、そろえる。
 //    前からあるものは、今の置き場所から運ぶ。名前に入っている中身の印で、1つずつ確かめる。
 // 5. 終わりに、もう1度、サイトと置き場所に聞く（長くかかるので、そのあいだに、止められた・分類が変わった・ほかで載せた、なら、載せない）。
-import { type ApprovedKinds, approvedKindsSchema, ENEMY_CLASSES, type EnemyClass, MAP_INDEX_PATH, type MapEnemies, mapEnemiesSchema, type MapEntry, type MapFloors, mapFloorsSchema, type MapIndex, mapIndexSchema, type MapTiles, mapWarpsSchema } from '@eliterundb/domain';
+import { type ApprovedKinds, approvedKindsSchema, ENEMY_CLASSES, type EnemyClass, MAP_INDEX_PATH, type MapEnemies, mapEnemiesSchema, type MapEntry, type MapFloors, mapFloorsSchema, type MapIndex, mapIndexSchema, MAP_WARP_KINDS, type MapTiles, type MapWarpKind, mapWarpsSchema } from '@eliterundb/domain';
 import { readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { kindNotices } from './kinds.ts';
 import { bytesWithin, clearWork, eachOf, type Get, MixedError, openOfficial, PartError, putFile, type Sleep, tileUrl } from './official.ts';
-import { compareDrawn, compareEnemies, compareFloors, compareWarps, type Drawn, POINT_LABELS, readEnemies, readEnemyClasses, readFloors, readMaps, readSheet, readWarps, type Sheet } from './read.ts';
+import { compareDrawn, compareEnemies, compareFloors, compareWarps, type Drawn, POINT_LABELS, readEnemies, readEnemyClasses, readFloors, readMaps, readSheet, readWarps, type Sheet, type SourceWarps } from './read.ts';
 import { shrinkFloor, shrinkKind } from './shrink.ts';
 import { buildTiles, compareTiles, hashOf, readTile, setNameOf, tilesOf } from './tiles.ts';
 
-/** 作り方の番号。画像の直し方（形・圧縮・大きさ）か、欄を変えたら、上げる（全部を、取り直して、作り直す）。 */
+/** 作り方の番号。画像の直し方（形・圧縮・大きさ）か、欄を変えたら、上げる（全部を、取り直して、作り直す）。階・ワープ・敵の印のデータは、毎回、作り直すので、そこに欄を足すだけなら、上げない。 */
 const FORM = 1;
 /** 無料の Workers の、1つの版に入るファイルの数（2万）より、少し手前。 */
 const FILES_MAX = 19_000;
@@ -199,6 +199,8 @@ export async function make(options: MakeOptions): Promise<Made> {
     if (!read.success) throw new PartError(`前のものの形が、今の形と違う（${path}）`);
     return read.data;
   };
+  /** 前の版。読めなければ null（そのことは、部品か、おわりにそろえる所が、知らせる）。 */
+  const storedOrNull = <T>(path: string, schema: z.ZodType<T>): Promise<T | null> => stored(path, schema).catch((error: unknown) => (error instanceof PartError ? null : Promise.reject(error)));
   const putNew = (folder: string, map: string | null, extension: string, data: Uint8Array): string => {
     const path = `/${folder}/${map === null ? '' : `${map}-`}${hashOf(data)}.${extension}`;
     fresh.set(path, data);
@@ -244,8 +246,23 @@ export async function make(options: MakeOptions): Promise<Made> {
     }
   };
 
+  /** 種類ごとの絵。取れないものは、前の絵のまま（前にも無ければ、絵の無いまま）。`isAgain`：公式から取り直し、前と比べない。 */
+  const kindPictures = async (what: string, nameOf: (kind: string) => string, urls: ReadonlyMap<string, string | null>, was: Drawn, isAgain: boolean): Promise<Drawn> => {
+    const drawn = new Map(was);
+    for (const [kind, url] of urls) {
+      // 名指しで取り直すのに、絵の場所が無ければ、前の絵のままにしたことを、知らせる。
+      if (url === null && !(isAgain && (was.get(kind) ?? null) !== null)) continue;
+      const path = await part(nameOf(kind), () => (url === null ? Promise.reject(new PartError('公式に、絵の場所が無い（前の絵のまま）')) : picture(url, shrinkKind, isAgain)));
+      if (path !== null) drawn.set(kind, path);
+    }
+    if (!isAgain) await notSwapped(what, was, drawn, [...urls.values()].flatMap((url) => url ?? []));
+    return drawn;
+  };
+
   const sheets: Record<string, string> = {};
-  const found = new Map<string, { readonly tiles: MapTiles | null; readonly name: string | null; readonly floors: string | null; readonly warps: string | null }>();
+  const found = new Map<string, { readonly tiles: MapTiles | null; readonly name: string | null; readonly floors: string | null }>();
+  /** 地図 → 今のワープ。絵は、全部の地図を読んでから、種類ごとに1度だけ、取る。 */
+  const warpLists = new Map<string, SourceWarps>();
   const floorIds = new Map<string, ReadonlySet<string>>();
   for (const id of ids) {
     const had = before.get(id) ?? null;
@@ -276,8 +293,10 @@ export async function make(options: MakeOptions): Promise<Made> {
         if (lost.length + moved.length > 0) say(`${name}：公式から消えたワープ ${lost.join('・') || 'なし'}。動いたワープ ${moved.join('・') || 'なし'}。`);
       }
       say(`${name}：${data.warps.length}（地名 ${data.warps.filter((warp) => warp.place !== null).length}・階 ${data.warps.filter((warp) => warp.floor !== null).length}）。`);
-      return putNew('warps', id, 'json', bytesOf(text(shaped(mapWarpsSchema, data))));
+      shaped(mapWarpsSchema, { warps: data.warps });
+      return data;
     });
+    if (warps !== null) warpLists.set(id, warps);
     const drawn = await part(`tiles-${id}`, async () => {
       const name = `tiles-${id}`;
       const sheet = readSheet(await official.data('v3/map/info', id), id);
@@ -303,8 +322,19 @@ export async function make(options: MakeOptions): Promise<Made> {
     // 前のままにした組には、その組のもとの印を、残す（公式の版が違うままなら、次の回に、もう1度作る）。
     const mark = drawn?.mark ?? usable?.tiles[id];
     if (mark !== undefined) sheets[id] = mark;
-    found.set(id, { tiles: drawn?.tiles ?? null, name: drawn?.name ?? null, floors: floors?.path ?? null, warps });
+    found.set(id, { tiles: drawn?.tiles ?? null, name: drawn?.name ?? null, floors: floors?.path ?? null });
   }
+  // ワープの絵が取れない・まとめて入れ替わっているときも、一覧は、出す（絵は、前のまま。前にも無ければ、絵の無いまま）。
+  const isIconAgain = [...warpLists.keys()].some((id) => again.has(`warps-${id}`));
+  const hadIcons = new Map<string, string>();
+  for (const { warps } of before.values()) {
+    const had = await storedOrNull(warps, mapWarpsSchema);
+    for (const [kind, path] of Object.entries(had?.pictures ?? {})) if (path !== null) hadIcons.set(kind, path);
+  }
+  const iconUrls = new Map([...warpLists.values()].flatMap((list) => [...list.urls]));
+  const drawnIcons = await part('ワープの絵', () => kindPictures('ワープの種類', (kind) => `ワープの絵（${kind}）`, new Map(MAP_WARP_KINDS.map((kind) => [kind, iconUrls.get(kind) ?? null])), hadIcons, isIconAgain));
+  const iconOf = (kind: MapWarpKind): string | null => (drawnIcons ?? hadIcons).get(kind) ?? null;
+  const warpPaths = new Map([...warpLists].map(([id, { warps }]) => [id, putNew('warps', id, 'json', bytesOf(text(shaped(mapWarpsSchema, { warps, pictures: { waypoint: iconOf('waypoint'), statue: iconOf('statue'), domain: iconOf('domain') } }))))]));
   /** 敵の種類の、さいごに見た、公式の区分。消えた種類も、残す。取り直したときは、今の公式のとおりにする。 */
   let known: Readonly<Record<string, EnemyClass>> = classes ?? {};
   let lapsed = hadLapsed;
@@ -327,26 +357,25 @@ export async function make(options: MakeOptions): Promise<Made> {
     // 前の版と比べて止まっても、わけが分かるように、先に出す。
     for (const line of notices.values()) say(`enemies：${line}。`);
     const was = new Map<string, MapEnemies>();
-    if (!again.has('enemies')) {
-      for (const id of ids) {
-        const path = before.get(id)?.enemies;
-        if (path) was.set(id, await stored(path, mapEnemiesSchema));
-      }
+    /** 絵が取れないときに、戻る先。 */
+    const had = new Map<string, string | null>();
+    for (const id of ids) {
+      const path = before.get(id)?.enemies;
+      if (!path) continue;
+      const data = forget ? await storedOrNull(path, mapEnemiesSchema) : await stored(path, mapEnemiesSchema);
+      for (const kind of data?.kinds ?? []) had.set(kind.id, kind.picture);
+      // 名指しで取り直すときは、前の版と、比べない。
+      if (data !== null && !forget) was.set(id, data);
+    }
+    if (was.size > 0) {
       const decided = new Set([...Object.keys(hadExtra.kinds), ...Object.keys(extra.kinds)].filter((kind) => hadExtra.kinds[kind]?.class !== extra.kinds[kind]?.class));
-      if (was.size > 0) for (const { map, all, lost } of compareEnemies({ maps: was, official: new Map(Object.entries(past)), decided }, read, floorIds)) if (lost > 0) say(`enemies（地図 ${map}）：前にあった ${all} の印のうち、消えたもの ${lost}。`);
+      for (const { map, all, lost } of compareEnemies({ maps: was, official: new Map(Object.entries(past)), decided }, read, floorIds)) if (lost > 0) say(`enemies（地図 ${map}）：前にあった ${all} の印のうち、消えたもの ${lost}。`);
     }
     const shapesWith = (pictures: Drawn) => new Map([...read.maps].map(([id, kinds]) => [id, shaped(mapEnemiesSchema, { kinds: kinds.map(({ id: kind, name, elite, marks }) => ({ id: kind, name, elite, picture: pictures.get(kind) ?? null, marks })) })] as const));
     // 階と同じに、絵を取りに行く前に、1度見る。
     shapesWith(new Map());
     // 絵が取れない種類は、前の絵のまま（前にも無ければ、絵の無いまま）出す（印は、場所と名前だけでも、使える）。次の回に、また取る。
-    const had: Drawn = new Map([...was.values()].flatMap(({ kinds }) => kinds.map((kind) => [kind.id, kind.picture] as const)));
-    const drawn = new Map(had);
-    const urls = new Map([...read.maps.values()].flatMap((kinds) => kinds.map(({ id, url }) => [id, url] as const)));
-    for (const [kind, url] of urls) {
-      const path = url === null ? null : await part(`敵の絵（種類 ${kind}）`, () => picture(url, shrinkKind, again.has('enemies')));
-      if (path !== null) drawn.set(kind, path);
-    }
-    await notSwapped('敵の種類', had, drawn, [...urls.values()].flatMap((url) => url ?? []));
+    const drawn = await kindPictures('敵の種類', (kind) => `敵の絵（種類 ${kind}）`, new Map([...read.maps.values()].flatMap((kinds) => kinds.map(({ id, url }) => [id, url] as const))), had, forget);
     // ここより下は、投げない（敵の印を出せなかった回に、知らせたことと、使った分類だけを、進めない）。
     const shapes = shapesWith(drawn);
     known = { ...past, ...Object.fromEntries(read.official) };
@@ -369,7 +398,7 @@ export async function make(options: MakeOptions): Promise<Made> {
   for (const id of ids) {
     const had = before.get(id);
     const now = found.get(id);
-    const [tiles, floors, warps] = [now?.tiles ?? had?.tiles, now?.floors ?? had?.floors, now?.warps ?? had?.warps];
+    const [tiles, floors, warps] = [now?.tiles ?? had?.tiles, now?.floors ?? had?.floors, warpPaths.get(id) ?? had?.warps];
     if (tiles === undefined || floors === undefined || warps === undefined) continue;
     maps.push({ id: id as MapEntry['id'], name: now?.name ?? had?.name ?? '', tiles, floors, warps, enemies: enemies?.get(id) ?? had?.enemies ?? null });
     if (had === undefined && live !== null) added.push(id);
@@ -415,7 +444,7 @@ export async function make(options: MakeOptions): Promise<Made> {
       if (!right(got)) got = await read(async (path) => fresh.get(path) ?? fetched(path));
       if (!right(got)) throw new PartError(`置き場所のタイルが、一覧と違う（tiles-${id}）`);
       for (const [path, data] of got) files.set(path, data);
-      const linked = [...(await stored(floors, mapFloorsSchema)).groups.flatMap((group) => group.floors), ...(marks === null ? [] : (await stored(marks, mapEnemiesSchema)).kinds)].flatMap((one) => one.picture ?? []);
+      const linked = [...(await stored(floors, mapFloorsSchema)).groups.flatMap((group) => group.floors), ...(marks === null ? [] : (await stored(marks, mapEnemiesSchema)).kinds), ...Object.values((await stored(warps, mapWarpsSchema)).pictures ?? {}).map((picture) => ({ picture }))].flatMap((one) => one.picture ?? []);
       await eachOf(new Set([floors, warps, ...(marks === null ? [] : [marks]), ...linked]), CARRY_AT_ONCE, async (path) => void files.set(path, have.get(path) ?? (await named(path))));
     }
     return files;

@@ -41,6 +41,19 @@ test.each([
   expect(bundleProblems(bundle)).toHaveLength(1);
 });
 
+test('ページが読む CSS の、層の順を見る（はじめに出た順）。ページが読まない CSS は、見ない', () => {
+  const sheet = (source: string) => ({ type: 'asset' as const, source });
+  const all = sheet('@layer properties{a{}}@layer theme{a{}}@layer base{a{}}@layer components{a{}}@layer utilities{a{}}');
+  const part = sheet('@layer components{b{}}');
+  const reads = (...names: string[]) => bundleProblems({ ...html(names.map((name) => `<link rel="stylesheet" crossorigin href="/assets/${name}.css">`).join('')), 'assets/all.css': all, 'assets/part.css': part, 'assets/said.css': sheet('@layer theme, base, components, utilities;') });
+  expect(reads('all')).toEqual([]);
+  expect(reads('all', 'part')).toEqual([]);
+  expect(reads('said', 'part', 'all')).toEqual([]);
+  expect(reads('part', 'all')).toEqual(['index.html：CSS の層の順が変わっています（components、theme、base、utilities。はずは theme、base、components、utilities）。入口より先に、部品の CSS が読まれています。']);
+  // 置き場所が替わって見つからないときは、だまって通さない。
+  expect(reads('all', 'gone')).toEqual(['index.html：ページが読む CSS が、組み立てたものの中に見つかりません（/assets/gone.css）。層の順を、確かめられません。']);
+});
+
 /** 差し込む部品の、書き出す前の所を、そのまま呼ぶ。止めたら、その文を投げる。 */
 function write(plugin: unknown, bundle: Record<string, BundleItem>) {
   const { generateBundle } = plugin as { generateBundle?: unknown };

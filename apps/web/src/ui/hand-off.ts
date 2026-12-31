@@ -19,7 +19,9 @@ export function useHandOff(self: RefObject<HTMLElement | null>, within: string) 
       const before = all.filter((el) => leaving.compareDocumentPosition(el) === Node.DOCUMENT_POSITION_PRECEDING).reverse();
       const move = () => {
         // どこにも焦点が無いか、範囲を含む入れ物そのものにあるときだけ（ほかの物が取っていれば、奪わない）。
-        if (!document.activeElement?.contains(place)) return;
+        // 隠れた物は、まだ焦点を持っていることがある（Chromium は、少しあとで外す）。無いのと同じにみる。
+        const at = document.activeElement;
+        if (at && at.getClientRects().length > 0 && !at.contains(place)) return;
         // 近くの物も、一緒に消えたか、押せなくなっているかもしれない。見えていない物は、焦点を受けない。
         for (const el of [...after, ...before, place]) {
           el?.focus({ preventScroll: true });

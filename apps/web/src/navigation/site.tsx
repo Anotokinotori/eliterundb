@@ -63,7 +63,17 @@ export class Unreached extends Error {
 
 /** この長さより早く届けば、前の画面のまま待つ（待っている印を、一瞬だけ出さない）。 */
 const PATIENCE = 400;
+/** 読み込み直し始めた・よそへ出かけ始めたページが、まだ残っていたら、終わらなかったと見るまで（ms）。 */
 const RELOADING = 8000;
+/** 頼んだ「戻る・進む」が、遅い端末でも、もう届いているはずの時間（ms）。 */
+const SLOW = 1000;
+/** よそへ出かけるときの、束の取りやめと、出かける合図が、出そろうまで（ms）。Safari の「戻る」では、合図が、取りやめより、数ミリ秒おくれる。 */
+const SIGNAL = 100;
+/** 版が替わっていないのに届かない束を、頼み直し続ける長さ（ms。はじめて届かなかったときから）。よそのサイトへの「戻る」が、合図の無いまま始まっていても、ふつうは、これまでに着く。 */
+const TRYING = 4000;
+/** 頼み直しの間（ms）。はじめの1度は、すぐ。 */
+const PAUSE = 1000;
+const after = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 表の道を、ルーターの書き方に（`$public?` → `{-$public}`）。 */
 const routerPath = (path: string) => path.replace(/\$(\w+)\?$/, '{-$$$1}');
@@ -159,13 +169,19 @@ export class Site {
   /** 自分で戻し始めて、まだ着いていない。 */
   #leaving = false;
   #tired: ReturnType<typeof setTimeout> | undefined;
-  /** 着いてから、すること。 */
+  /** 止めた戻るのずれを、見に行く（#steady）。 */
+  #calm: ReturnType<typeof setTimeout> | undefined;
+  /** 自分で動く前に、そのずれが直るのを待っている（#straight）。 */
+  #turn: ReturnType<typeof setTimeout> | undefined;
+  /** 着いてから・待ち終わってから、すること。 */
   #later: (() => void)[] = [];
   /** 戻る操作を止めた。住所は、もとのまま。 */
   #held = false;
   /** 足した1件が、まだ画面に出ていないとき、その1つ下の鍵。 */
   #unseen: string | null = null;
   #asked = false;
+  /** ページごと、よそへ出かけ始めた時（ページを開いてからの ms。戻らない時計）。 */
+  #left = Number.NEGATIVE_INFINITY;
   /** 出ている画面に、どう着いたか。 */
   #came: Came = 'open';
   /** いまの移動は、固定のボタンを押したものか。 */
@@ -236,6 +252,31 @@ export class Site {
       this.#landed();
     });
     history.block({ blockerFn: this.#popped, enableBeforeUnload: () => this.#unsaved(0) });
+    const leaves = () => void (this.#left = performance.now());
+    window.addEventListener('beforeunload', leaves);
+    // Safari は、よそのサイトへのリンクでは、上を出さない（iPhone・iPad では、いつも）。よそのサイトへの「戻る」では、どちらも無い。
+    if ('navigation' in window) {
+      window.navigation.addEventListener('navigate', ({ destination, downloadRequest }) => {
+        if (!destination.sameDocument && downloadRequest === null) leaves();
+      });
+    }
+    // 出かけた先から戻って、ページがそのまま出た。
+    window.addEventListener('pageshow', ({ persisted }) => {
+      if (persisted) this.#left = Number.NEGATIVE_INFINITY;
+    });
+  }
+
+  /** ページごと、よそへ出かけるところか。出かけられずに残っても、知らされないので、しばらくしたら、残ったと見る。 */
+  #going() {
+    return performance.now() - this.#left < RELOADING;
+  }
+
+  /** よそへ出かけるところなら、残ったと分かるまで待つ。返すもの：出かけるところだったか。 */
+  async #stayed() {
+    await after(SIGNAL);
+    const leaving = this.#going();
+    while (this.#going()) await after(SIGNAL);
+    return leaving;
   }
 
   /** 画面の束を、読む。届いていれば、すぐ終わる。 */
@@ -246,27 +287,55 @@ export class Site {
   }
 
   /**
-   * あとから読む束を、読む。届かなければ、サイトにつながるかぎり、1つの束（name）で1度だけ、ページを読み込み直す：新しい版が載って、
-   * 前の版の束が消えたのなら、今の版が届く（ブラウザは、1度届かなかった束を、覚えたままにすることがあるので、同じ版でも、読み込み直す）。
-   * 本人が「もう一度」を押したときは、何度でも。
+   * あとから読む束を、読む。届かなければ：
+   * 1. ページごと、よそへ出かけるところなら、待つ。Firefox と Safari は、出かけ始めると、読みかけの物を取りやめる。そこで読み込み直すと、
+   *    出かけるのを、止めてしまう。出かけられずに残ったら、はじめから頼み直す。
+   * 2. サイトの版が、開いたときのままなら、束はあるので、しばらく頼み直す。Safari は、よそのサイトへの「戻る」では、合図を出さないので、すぐには、読み込み直さない。
+   * 3. それでも届かないか、新しい版が載っていたら（前の版の束は、消えている）、ページを読み込み直す。1つの版の、1つの束（name）で、1度だけ。
+   *    Safari は、束が読む、その先の束が1度届かないと、頼み直しても、もう取りに行かない。
+   * 本人が「もう一度」を押したときは、待たせない：1度だけ頼み直して、だめなら、読み込み直す（何度でも）。
    */
   readonly part = async <T,>(name: string, load: () => Promise<T>): Promise<T> => {
     const asked = this.#asked;
-    try {
-      return await load();
-    } catch (cause) {
-      let reloading: boolean;
-      if (asked) {
-        reloading = (await this.fresh.look(true)) !== 'unknown';
-        if (reloading) this.fresh.reload();
-      } else reloading = await this.reloadOnce(name, true);
-      if (reloading) await new Promise((resolve) => setTimeout(resolve, RELOADING));
+    /** はじめて届かなかった時刻。 */
+    let failed: number | null = null;
+    for (;;) {
+      let cause: unknown;
+      try {
+        return await load();
+      } catch (error) {
+        cause = error;
+      }
+      const isFirst = failed === null;
+      failed ??= performance.now();
+      let left = await this.#stayed();
+      const found = left ? 'same' : await this.fresh.look(true);
+      left ||= (found === 'unknown' || this.#going()) && (await this.#stayed()); // 見に行った答えも、取りやめになる。答えを待つあいだに、出かけ始めることもある
+      if (left) {
+        failed = null;
+        continue;
+      }
+      if (found === 'same' && (isFirst || (!asked && performance.now() - failed < TRYING))) {
+        if (!isFirst) await after(PAUSE);
+        continue;
+      }
+      let reloading = asked && found !== 'unknown';
+      if (reloading) this.fresh.reload();
+      else if (found !== 'unknown') reloading = this.fresh.once(name, () => this.#free() && this.#wants(name));
+      if (reloading) await after(RELOADING);
       throw new Unreached('束が、届きませんでした', { cause });
     }
   };
 
-  /** ページを、1度だけ、読み込み直す（fresh.ts）。書きかけがあれば、しない。返すもの：読み込み直し始めたか。 */
-  readonly reloadOnce = (what: string, evenSame = false) => this.fresh.reloadOnce(what, evenSame, () => !this.#unsaved(0));
+  /** 束を頼んだ所に、まだ居るか（待つあいだに、別の画面へ移ったり、入れ物を閉じたりしていないか）。 */
+  #wants(name: string) {
+    const { page, sheets } = readAddress(this.router.history.location.href);
+    return !/^(page|sheet)\./.test(name) || name === `page.${page}` || sheets.some((one) => name === `sheet.${one.name}`);
+  }
+  /** かってに読み込み直してよいか。書きかけがあるとき・よそへ出かけるところなら、しない。 */
+  readonly #free = () => !this.#unsaved(0) && !this.#going();
+  /** 新しい版があれば、ページを、1度だけ、読み込み直す（fresh.ts）。返すもの：読み込み直し始めたか。 */
+  readonly reloadOnce = (what: string) => this.fresh.reloadOnce(what, this.#free);
 
   /** 「もう一度」：いまの画面を、束から読み直して、描き直す。 */
   readonly #again = async () => {
@@ -336,7 +405,7 @@ export class Site {
   readonly go = (to: string, options: GoOptions = {}) => this.#go(readAddress(to), options, this.#pressed ?? focused());
 
   #go(next: PageAddress, { replace = false, went }: GoOptions, pressed: HTMLElement | null) {
-    if (this.#leaving) {
+    if (this.#leaving || this.#turn !== undefined) {
       this.#later.push(() => this.#go(next, { replace, ...(went && { went }) }, pressed));
       return;
     }
@@ -392,14 +461,10 @@ export class Site {
     this.router.history.replace(href, stateOf(from, over), { ignoreBlocker: true });
   }
   /** 自分で戻る（確かめ済み）。着くまで、ほかの移動は待たせる。 */
-  #pop(steps: number, tries = 5) {
-    if (this.#drift() !== 0 && tries > 0) {
-      setTimeout(() => this.#pop(steps, tries - 1), 100); // 止めた戻るが、まだ直っていない（#steady）。直ってから、数える
-      return;
-    }
+  #pop(steps: number) {
     this.#leaving = true;
     clearTimeout(this.#tired);
-    this.#tired = setTimeout(() => this.#landed(), 1000);
+    this.#tired = setTimeout(() => this.#landed(), SLOW);
     if (steps === -1) this.router.history.back();
     else this.router.history.go(steps);
   }
@@ -410,14 +475,35 @@ export class Site {
     const real: unknown = window.history?.state?.__TSR_index;
     return typeof real === 'number' ? here - real : 0;
   }
-  /** 止めた戻るのあと：続けて押されると、もとの所へ戻す分が、打ち消されることがある。ずれていたら、直す。 */
+  /**
+   * 止めた戻るのあと：続けて押されると、もとの所へ戻す分が、打ち消されることがある。ずれていたら、直す。
+   * 戻す分は、遅い端末では、届くまでにかかる。届く前にもう1つ出すと、行きすぎて、別の画面へ移るので、間を置いてから見る。
+   */
   #steady(tries = 5) {
-    setTimeout(() => {
+    clearTimeout(this.#calm);
+    this.#calm = setTimeout(() => {
       const drift = this.#leaving ? 0 : this.#drift();
       if (drift === 0) return;
       window.history.go(drift);
       if (tries > 1) this.#steady(tries - 1);
-    }, 100);
+    }, SLOW);
+  }
+  /**
+   * 履歴に触るのは、止めた戻るのずれが、直ってから（#steady）。ずれたまま戻ると、行きすぎる。ずれたまま足すと、見ていた画面が履歴から消えて、
+   * 次の「戻る」で、住所だけが替わる。待つあいだに頼まれた移動は、そのあとに。
+   */
+  #straight(act: () => void, tries = 50) {
+    clearTimeout(this.#turn);
+    if (this.#drift() !== 0 && tries > 0) {
+      this.#turn = setTimeout(() => this.#straight(act, tries - 1), 100);
+      return;
+    }
+    this.#turn = undefined;
+    act();
+    if (!this.#leaving) this.#next();
+  }
+  #next() {
+    for (const next of this.#later.splice(0)) next();
   }
   /** 戻る操作を、止める。 */
   #hold(): true {
@@ -428,8 +514,9 @@ export class Site {
   #landed() {
     this.#leaving = false;
     clearTimeout(this.#tired);
+    if (this.#turn !== undefined) return; // 待っていたずれが、直っただけ。動くのは、これから
     if (this.#settled()) for (const draft of this.#drafts) draft.given = false; // 移らなかった（やめた・戻る動きが起きなかった）
-    for (const next of this.#later.splice(0)) next();
+    this.#next();
   }
 
   /** 入れ物を閉じて、next の形にする：開く前の所まで戻り、そこが違う形なら（直接開いた・下も入れ替えた）、置き換えて直す。 */
@@ -450,7 +537,7 @@ export class Site {
   /** 入れ物を閉じる。level：下から何枚目から上を閉じるか（1・2）。 */
   readonly close = (level: number) => {
     const now = this.#shown;
-    if (this.#leaving || !now || !this.#settled()) return; // 続けて押して、戻りすぎない
+    if (this.#leaving || this.#turn !== undefined || !now || !this.#settled()) return; // 続けて押して、戻りすぎない
     const next = readAddress(changeSheets(withoutHash(now.href), now.sheets.slice(0, level - 1)));
     this.#leave(level, focused(), () => this.#closeTo(next));
   };
@@ -458,7 +545,7 @@ export class Site {
   /** 「← 戻る」。サイトの中で移ってきていれば、ブラウザの戻ると同じ、1つ前へ。無ければ、意味の上の親に、置き換える。 */
   readonly back = (parent: string) => {
     const now = this.#shown;
-    if (this.#leaving || !now || !this.#settled()) return; // 続けて押して、2つ戻らない（サイトの外へ出てしまう）
+    if (this.#leaving || this.#turn !== undefined || !now || !this.#settled()) return; // 続けて押して、2つ戻らない（サイトの外へ出てしまう）
     const pressed = this.#pressed;
     this.#leave(0, pressed, () => {
       if (now.depth > 0) this.#pop(-1);
@@ -485,13 +572,13 @@ export class Site {
   }
   /** level 枚目から上の中身を消す前に：書きかけがあれば、尋ねてから。 */
   #leave(level: number, from: HTMLElement | null, act: () => void) {
-    if (!this.#unsaved(level)) return act();
+    if (!this.#unsaved(level)) return this.#straight(act);
     leaving.ask({
       level,
       from,
       go: () => {
         for (const draft of this.#drafts) if (draft.level >= level) draft.given = true;
-        act();
+        this.#straight(act);
       },
     });
   }

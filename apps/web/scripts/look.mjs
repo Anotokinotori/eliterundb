@@ -1,22 +1,26 @@
-// 見本の画面を、本物のブラウザで動かして確かめ、いくつかの幅で撮る（DK-0089）。手元だけで使う。
+// 見本の画面を、本物のブラウザで動かして確かめ、いくつかの幅で撮る（DK-0089）。手元と、手で起こすワークフロー（look.yml）で使う。
 //
 //   npm run look -w @eliterundb/web                      3つのブラウザで動きを確かめ、画面を撮る（メモリの空きがあれば、同時に走らせる）
 //   npm run look -w @eliterundb/web -- chromium          1つのブラウザだけ
 //   npm run look -w @eliterundb/web -- chromium --only タブ
 //                                                        名前に「タブ」が入る確かめだけ（撮らない）。撮るだけなら「撮る」
+//   npm run look -w @eliterundb/web -- firefox --slow frame
+//                                                        遅い機械のまねをして走らせる（draw・frame・reply・store。look-slow.mjs）
 //   npm run look -w @eliterundb/web -- --beside <見本の道> <並べる画面の URL>
 //                                                        2つを同じ幅で撮り、左右に並べた1枚にする（左が、いま作っているもの）
 //   LOOK_AT_ONCE=1 npm run look …                       起こすプロセスの数を、ここまでにする。ほかの写しの確かめと、同時に走らせるとき
+//   LOOK_PICTURES=off npm run look …                    撮らない（確かめだけ）。撮ったものを、だれも見ない所で
 //
 // - 見本の画面を、配る束と同じ組み立て方で別の場所に組み立て、応答のヘッダー（public/_headers）を付けて配る。
 //   本番でだけ止まる物（差し込んだスタイル・外への通信など）に、手元で気づくため。
 // - 撮ったものは .look/（Git に入らない）。並べる相手には、公開してはいけない絵が写ることがあるので、外に出さない。
 // - ブラウザは npx playwright install で入れる。
 import { fork } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, freemem } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import * as playwright from 'playwright';
@@ -24,8 +28,11 @@ import { build, preview } from 'vite';
 import { fonts } from './fonts.ts';
 import { frameChecks, serveFrame } from './look-frame.mjs';
 import { gameChecks } from './look-game.mjs';
+import { askedAgain, firstGoto } from './look-goto.ts';
 import { mapChecks } from './look-map.mjs';
+import { markChecks } from './look-marks.mjs';
 import { PORTS } from './look-port.mjs';
+import { SLOW, slowDown } from './look-slow.mjs';
 
 const WEB = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(WEB, '.look');
@@ -41,8 +48,13 @@ const args = process.argv.slice(2);
 /** 自分が、`feed` で起こした子か（サーバーは、親が立てている）。 */
 const served = args.at(-1) === '--served';
 if (served) args.pop();
-const onlyAt = args.indexOf('--only');
-const only = onlyAt < 0 ? '' : (args.splice(onlyAt, 2)[1] ?? '');
+/** 名前のあとに書いた値を、引数から取り出す。 */
+const taken = (name) => {
+  const at = args.indexOf(name);
+  return at < 0 ? '' : (args.splice(at, 2)[1] ?? '');
+};
+const only = taken('--only');
+const slow = taken('--slow');
 
 function headers() {
   const all = {};
@@ -78,25 +90,52 @@ async function serve() {
 const PATIENCE = 30_000;
 const failures = [];
 let engine = '';
+/** いま走らせている節の題。 */
+let scene = '';
 let done = 0;
+/** 待ちきれなかったのに、まだ、合わないものに数えていない `until`（got：そのときの値。line：出す行）。 */
+let missed = null;
 function same(what, got, want = true) {
   done++;
   if (JSON.stringify(got) === JSON.stringify(want)) return;
+  if (JSON.stringify(got) === missed?.got) missed = null; // 待ちきれなかった値を、いま数える。別の値なら、その行も残す
+  overdue();
   failures.push(`${engine}：${what}（${JSON.stringify(got)}。はずは ${JSON.stringify(want)}）`);
 }
+/** 待ちきれないまま、答えを見ずに先へ進んだ `until` も、合わないものに数える（つぎに待つときと、節の終わりに見る）。 */
+function overdue() {
+  if (missed !== null) failures.push(missed.line);
+  missed = null;
+}
+/** 確かめの、どの行か。 */
+const lineOf = ({ stack }) => /look[-\w]*\.mjs:\d+/.exec(stack)?.[0] ?? '行は分からない';
 
 /**
  * want になるまで（長くて PATIENCE）待って、そのときの値を返す。幅や字が替わったあとの並べ直しは、測ったあとのコマで起き、WebKit では、1秒を超えることがある。
  * 替わる前から want と同じなら、替わるのを待たずに通る。前と違う want になる順に並べて使う。
  */
 async function until(get, want) {
+  overdue();
+  const from = {};
+  Error.captureStackTrace(from, until);
   const end = Date.now() + PATIENCE;
   let got = await get();
-  while (JSON.stringify(got) !== JSON.stringify(want) && Date.now() < end) {
+  while (JSON.stringify(got) !== JSON.stringify(want)) {
+    if (Date.now() > end) {
+      missed = { got: JSON.stringify(got), line: `${engine}：${scene}：待ちきれなかった（${JSON.stringify(got)}。はずは ${JSON.stringify(want)}。${lineOf(from)}）` };
+      break;
+    }
     await new Promise((r) => setTimeout(r, 50));
     got = await get();
   }
   return got;
+}
+
+/** 誤りの1行め。待ちきれずに止まったのなら、そのとき何をしていたか（Playwright の記録の、終わりの3つ。やり直しの行を除く）も。 */
+function brief(error) {
+  const [first, ...log] = stripVTControlCharacters(String(error.message)).split('\n');
+  const steps = new Set(log.map((line) => line.replace(/^[\s-]+(\d+ × )?/, '')).filter((line) => line !== '' && !/^(Call log:|=|waiting \d+ms|retrying )/.test(line)));
+  return [first, ...[...steps].slice(-3)].join(' → ');
 }
 
 /**
@@ -119,11 +158,17 @@ async function open(browser, { width = 1440, height = 900, url = HOME, ...option
   page.on('request', (r) => {
     if (!r.url().startsWith('http://localhost:') && !r.url().startsWith('blob:')) page.troubles.push(`外への通信：${r.url()}`);
   });
-  await page.goto(url);
-  if (url.startsWith(HOME)) {
+  /** 書体と、あとから足す一覧が届くまでは、下の物が動く。動いている間に押すと、押した物が外れることがある。開くときは、いつも待つ（時計を止めてあるときだけ、待たない：`hurry`）。 */
+  const settled = async () => {
+    if (!page.url().startsWith(HOME)) return;
     await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
     await page.waitForFunction(listed);
-  }
+  };
+  await firstGoto(page, url);
+  await settled();
+  const [go, again] = [page.goto.bind(page), page.reload.bind(page)];
+  page.goto = async (to, { hurry = false, ...options } = {}) => { const reply = await go(to, options); if (!hurry) await settled(); return reply; };
+  page.reload = async (options) => { const reply = await again(options); await settled(); return reply; };
   return page;
 }
 
@@ -134,6 +179,11 @@ const shownOf = (page) => page.evaluate(() => { const at = document.activeElemen
 const focusIn = (page, selector) => page.evaluate((s) => document.activeElement?.closest(s) !== null && document.activeElement !== document.body, selector);
 const overflow = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const part = (page, name) => page.locator(`[data-part="${name}"]`);
+/**
+ * ページの上での、置き場所と大きさ（送った位置に、よらない）。動いていないかを、前と後でくらべるのに使う。
+ * WebKit は、焦点を置いたときの送りを、少しあとから行う。画面の上での場所（boundingBox）を、置いてすぐ測ると、送る前のことがある。
+ */
+const onPage = (at) => at.evaluate((el) => { const r = el.getBoundingClientRect(); return [r.x + scrollX, r.y + scrollY, r.width, r.height]; });
 const focused = (page) => page.evaluate(() => document.activeElement?.textContent);
 /** その中のボタンの、読み上げの名前。つないだ選び方（getByRole を重ねた形）で evaluateAll を使うと、そのあと、Playwright の Firefox が、ページごと落ちることがある（DK-0089）。 */
 const labelsIn = (at) => at.evaluate((el) => [...el.querySelectorAll('button')].map((n) => n.getAttribute('aria-label')));
@@ -159,16 +209,17 @@ const lines = (at) =>
     }
     return rows;
   });
-/** Tab を続けて送り、焦点が、ずっと入れ物（selector）の中にあるかを見る。 */
+/** Tab を続けて送り、焦点が、ずっと入れ物（selector）の中にあるかを見る。外れたら、何度めに、どこに居たかを返す。 */
 async function tabStays(page, selector, times = 8) {
-  const order = [];
-  for (let i = 0; i < times; i++) {
+  const out = [];
+  for (let i = 1; i <= times; i++) {
     await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
     // 端では、見えない番人の上を通ってから、反対の端へ折り返す。番人の上に留まったら、中に戻れていない。
-    const moved = await page.waitForFunction(() => !document.activeElement?.hasAttribute('data-base-ui-focus-guard'), null, { timeout: 1000 }).then(() => true, () => false);
-    order.push(moved && (await focusIn(page, selector)));
+    const moved = await page.waitForFunction(() => !document.activeElement?.hasAttribute('data-base-ui-focus-guard')).then(() => true, () => false);
+    if (moved && (await focusIn(page, selector))) continue;
+    out.push(`${i}度め：${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 100))}`);
   }
-  return order.every(Boolean);
+  return out.length === 0 || out;
 }
 /** 2枚の画像で、色が違う点の数。 */
 async function changed(page, before, after) {
@@ -224,13 +275,26 @@ async function showNotice(page, notice = { tone: 'fail', text: '記録を送れ�
   const box = await text.boundingBox();
   return [box.x + 10, box.y + box.height / 2];
 }
+/**
+ * もう頼んである描き直しが、済むまで待つ。React と同じ順番待ち（MessageChannel）に並ぶので、機械が遅くても、先に並んだ分のあとになる。描いたあとに
+ * また頼む分があるので、何度か並ぶ。
+ */
+const flushed = (page) =>
+  page.evaluate(async () => {
+    for (let i = 0; i < 4; i++) {
+      const { port1, port2 } = new MessageChannel();
+      await new Promise((done) => { port1.onmessage = done; port2.postMessage(null); });
+      port1.close();
+    }
+  });
 /** 時計を止める（先に、clock.install が要る）。返すのは、時計だけを進める操作：その前に、指したことなどが、部品に届くまで待つ。 */
 async function holdClock(page) {
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000));
+  const settle = async () => { await page.waitForTimeout(100); await flushed(page); };
   return async (ms) => {
-    await page.waitForTimeout(100);
+    await settle();
     await page.clock.fastForward(ms);
-    await page.waitForTimeout(100);
+    await settle();
   };
 }
 /** 入れ物の見出しの字を選び取って、外の点で放す。 */
@@ -267,10 +331,15 @@ const lateChips = (page, group) => {
       await chip(name).focus();
       await page.keyboard.press('Enter');
     },
-    /** 外れたあとの、焦点のある所（部品が移すのは、2コマあと。借りた部品が、あとから移し直さないかも見るので、長めに待つ）。 */
+    /** 外れたあとの、焦点のある所（部品が移すのは、2コマあと。遅い機械でも足りるように、こまで数える。借りた部品が、あとから移し直さないかも見るので、長めに待つ）。 */
     after: async (name) => {
       await chip(name).waitFor({ state: 'detached' });
-      return page.evaluate(() => new Promise((r) => setTimeout(() => requestAnimationFrame(() => { const at = document.activeElement; r(at === document.body ? 'どこにも無い' : (at.getAttribute('aria-label') ?? at.textContent)); }), 150)));
+      return page.evaluate(async () => {
+        for (let i = 0; i < 4; i++) await new Promise((r) => { requestAnimationFrame(r); });
+        await new Promise((r) => { setTimeout(r, 150); });
+        const at = document.activeElement;
+        return at === document.body ? 'どこにも無い' : (at.getAttribute('aria-label') ?? at.textContent);
+      });
     },
   };
 };
@@ -283,7 +352,7 @@ const dropTwo = async (page, group) => {
   return [first, await after('Budget')];
 };
 
-const frame = frameChecks({ same, until, still, overflow, shownOf, focusedName, engine: () => engine, PATIENCE });
+const frame = frameChecks({ same, until, still, flushed, overflow, shownOf, focusedName, engine: () => engine, PATIENCE });
 const CHECKS = {
   async 'はみ出さない'(browser) {
     const page = await open(browser);
@@ -439,11 +508,12 @@ const CHECKS = {
       return [Math.abs(Math.max(m.left + slant, rail.left) - on.left) < 1, Math.abs(Math.min(m.right - slant, rail.right) - on.right) < 1];
     });
     for (const name of ['NPuI', 'PuA', 'PuI', '淵下宮']) {
-      const slid = await pick('競技', name).evaluate(async (el) => {
+      const slid = await pick('競技', name).evaluate((el) => new Promise((done) => {
+        // いま動いているかでは、見ない：遅い機械では、見る前に、滑り終わっている。
+        el.closest('fieldset').querySelector('label').previousElementSibling.firstElementChild.addEventListener('transitionrun', () => done(true), { once: true });
+        setTimeout(() => done(false), 3000);
         el.click();
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        return el.closest('fieldset').querySelector('label').previousElementSibling.firstElementChild.getAnimations().length > 0;
-      });
+      }));
       await still(page);
       same(`${name} を選ぶと、黒い面が滑って、札に重なる`, [slid, ...(await under())], [true, true, true]);
     }
@@ -532,10 +602,10 @@ const CHECKS = {
     const chips = part(page, '札');
     const raiden = chips.getByRole('button', { name: 'Raiden' });
     await raiden.focus();
-    const before = await chips.getByRole('button', { name: 'Ayaka' }).boundingBox();
+    const before = await onPage(chips.getByRole('button', { name: 'Ayaka' }));
     await page.keyboard.press('Space');
     same('スペースで選べて、読み上げに伝わる', await raiden.getAttribute('aria-pressed'), 'true');
-    same('選んでも、ほかの札が動かない', await chips.getByRole('button', { name: 'Ayaka' }).boundingBox(), before);
+    same('選んでも、ほかの札が動かない', await onPage(chips.getByRole('button', { name: 'Ayaka' })), before);
     await page.keyboard.press('Enter');
     same('Enter で外せる', await raiden.getAttribute('aria-pressed'), 'false');
     const remove = chips.getByRole('button', { name: 'v2 を外す' });
@@ -560,8 +630,9 @@ const CHECKS = {
     await drop('Budget');
     same('残った札が、同時に押せなくなったら、並びに移る', await after('Budget'), '遅れて外れる条件');
     await page.reload();
+    // 外れるのは、押してから 0.3 秒後。ページの中で、押したすぐあとに外す（こちらから頼むと、重い機械では、外れたあとに届く）。
+    await late.evaluate((el) => el.addEventListener('click', () => setTimeout(() => document.activeElement.blur()), { once: true }));
     await drop('低凸');
-    await page.evaluate(() => document.activeElement.blur());
     same('待つあいだに焦点が外れていたら、移さない', await after('低凸'), 'どこにも無い');
     await late.evaluate((el) => new MutationObserver((_, seen) => { seen.disconnect(); document.querySelector('[data-part="札"] button').focus(); }).observe(el, { childList: true }));
     await drop('Budget');
@@ -771,7 +842,7 @@ const CHECKS = {
       await at.getByRole('button', { name: '閉じる' }).first().evaluate((el) => el.focus({ focusVisible: true }));
       await page.locator('[data-base-ui-portal] [aria-hidden=true]', { hasText: /^閉じる$/ }).last().waitFor();
       await page.keyboard.press('Escape');
-      same(`${name}：名前の札が出ていても、Esc は1回で閉じる`, await at.waitFor({ state: 'detached', timeout: 2000 }).then(() => true, () => false));
+      same(`${name}：名前の札が出ていても、Esc は1回で閉じる`, await at.waitFor({ state: 'detached' }).then(() => true, () => false));
     }
     await page.goto(HOME);
 
@@ -801,7 +872,7 @@ const CHECKS = {
     await still(page);
     await page.waitForFunction(() => document.querySelector('[role=dialog]').offsetWidth === 600);
     const said = async () => (await page.locator('main').ariaSnapshot()).split('\n').filter((l) => l.trim() && !/^\s*- (?:main|region)\b[^:]*:?$/.test(l));
-    same('狭くなると、後ろの画面の中身が、読み上げから外れる', await said(), []);
+    same('狭くなると、後ろの画面の中身が、読み上げから外れる', await until(said, []), []);
     same('狭くなっても、Tab で、焦点が後ろに出ない', await tabStays(page, '[role=dialog]', 12));
     await page.setViewportSize({ width: 1100, height: 900 });
     await list.getByRole('button', { name: 'Bravo' }).click();
@@ -980,6 +1051,7 @@ const CHECKS = {
     same('指しているあいだは、消えない', await staying(), 1);
     await showNotice(page, { tone: 'fail', text: '送れませんでした' });
     await page.evaluate(() => window.notify({ text: 'ルートを複製しました' }));
+    await flushed(page);
     same('指しているあいだに来た知らせは、待つ。失敗は、下に並ぶ', await plates(), ['狩りを消しました', '送れませんでした']);
     await page.mouse.move(5, 5);
     same('離れると、待っていた知らせに替わる', await until(plates, ['送れませんでした', 'ルートを複製しました']), ['送れませんでした', 'ルートを複製しました']);
@@ -1073,15 +1145,17 @@ const CHECKS = {
     await page.locator('[data-notice] p', { hasText: 'もう' }).waitFor();
     same('焦点のある知らせが、入れ替わって消えても、元の所に戻る', await focused(page), '済んだこと');
 
-    // 低い画面（400% に拡大したとき）で、入り切らない。ここからの知らせは、時間では消えない。入り切るかは、次の描画の前に測るので、時計を進める。
-    await page.clock.resume();
+    // 低い画面（400% に拡大したとき）で、入り切らない。ここからの知らせは、時間では消えない。
     await page.setViewportSize({ width: 320, height: 225 });
-    await page.goto(HOME);
+    await page.goto(HOME, { hurry: true }); // 時計を止めてあるので、書体の印（こまを数えて付く）は、出ない
     const tell = (key) => page.evaluate((k) => window.notify({ tone: 'fail', key: k, text: '記録を送れませんでした。入力したものは、この端末に残っています', action: { label: 'もう一度送る', onClick() {} } }), key);
     for (const key of ['a', 'b']) await tell(key);
     await until(() => at.count(), 2);
     await still(page);
+    // 入り切るかは、次のこまで測る。時計を止めてあるので、この F6 は、測る前に押したことになる：測ったときに、見える所まで、流し直す。
     await page.keyboard.press('F6');
+    await page.clock.resume();
+    await page.locator('body > section[aria-live=polite][data-full]').waitFor();
     /** 焦点のある物が、輪まで、知らせの並びの枠の中に見えているか。 */
     const ringSeen = () => page.evaluate(() => {
       const el = document.activeElement;
@@ -1115,6 +1189,7 @@ const CHECKS = {
     const ends = () => at.evaluateAll((all) => all.map((el) => { const r = el.getBoundingClientRect(); return [r.top, r.bottom]; }));
     /** 1つめの札の、左・上・右。欠けても、欠けなくても、同じ所に出る。 */
     const place = () => at.first().evaluate((el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right].map(Math.round); });
+    await page.evaluate(() => document.activeElement.blur()); // 焦点が中にあると、欠けたときに、そのボタンまで流れる
     await high(600);
     await settled();
     const foot = Math.ceil((await ends())[0][1]);
@@ -1456,8 +1531,8 @@ const CHECKS = {
     const guide = (page) => part(page, '使い方の説明').getByRole('group');
     same('見える所に来るまで、映像を読みに行かない', await guide(without).locator('video').count(), 0);
     // WebKit は、読み終わるときに、送った所を頭に戻すことがあるので、動くまで送り直す。
-    const plays = () => guide(without).evaluate((el) => { el.scrollIntoView({ block: 'center' }); return el.querySelector('ol button > *').getAnimations()[0].playState; });
-    same('映像が届かなくても、絵は動き、映像の場所には、止めた絵がある', [await until(plays, 'running'), await until(() => guide(without).locator('video').count(), 0), await guide(without).locator('img').evaluate((el) => el.complete && el.naturalWidth > 0)], ['running', 0, true]);
+    const plays = (page) => until(() => guide(page).evaluate((el) => { el.scrollIntoView({ block: 'center' }); return el.querySelector('ol button > *').getAnimations()[0].playState; }), 'running');
+    same('映像が届かなくても、絵は動き、映像の場所には、止めた絵がある', [await plays(without), await until(() => guide(without).locator('video').count(), 0), await guide(without).locator('img').evaluate((el) => el.complete && el.naturalWidth > 0)], ['running', 0, true]);
 
     // 開いたまま、場面の並びや字が差し替わっても、止めた絵と印が、古いまま残らない。
     const swap = await open(browser, { width: 320, height: 800, url: `${url}=one` });
@@ -1514,9 +1589,11 @@ const CHECKS = {
       return route.fulfill({ response, headers });
     });
     await page.goto(url);
-    await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' });
     same('画面の外では、映像を頼まない', asked, 0);
-    await guide(page).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    /** ほかの部品を、しまう：上にある一覧は、中身をあとから足すので、説明が画面の外へ出て、止まる。 */
+    const alone = () => page.evaluate(() => { for (const el of document.querySelectorAll('[data-part]')) if (el.dataset.part !== '使い方の説明') el.style.setProperty('display', 'none'); });
+    await alone();
+    await plays(page);
     const both = () => guide(page).evaluate((el) => {
       const video = el.querySelector('video');
       const at = (Number(el.querySelector('ol button > *').getAnimations()[0].currentTime) / 1000) % 9.2;
@@ -1524,33 +1601,36 @@ const CHECKS = {
     });
     same('届くと、映像が見えて、音は無い', await until(async () => { const { shown, paused, muted } = await both(); return [shown, paused, muted]; }, [true, false, true]), [true, false, true]);
     await guide(page).getByRole('listitem').nth(2).getByRole('button').click();
-    await page.waitForTimeout(600);
-    same('場面を移すと、映像も同じ時刻に移る', (await both()).apart < 0.3);
+    same('場面を移すと、映像も同じ時刻に移る', await until(async () => (await both()).apart < 0.3, true));
     await guide(page).getByRole('button').first().click();
     same('止めると、映像も止まる', await until(async () => (await both()).paused, true), true);
     await guide(page).getByRole('listitem').nth(1).getByRole('button').click();
-    await page.waitForTimeout(400);
-    same('止めたまま場面を移しても、同じ時刻', [(await both()).apart < 0.16, (await both()).paused], [true, true]);
+    same('止めたまま場面を移しても、同じ時刻', await until(async () => { const { apart, paused } = await both(); return [apart < 0.16, paused]; }, [true, true]), [true, true]);
 
     // 場面が1つなら、替わりめは、はじめに戻るときだけ。そこでも、映像を合わせる。
     await page.goto(`${url}=one`);
-    await guide(page).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await guide(page).waitFor();
+    await alone();
+    await plays(page);
+    // 合わせるのは、周が替わって、描き直したあと。重い機械では、その周のうちに見られないことがあるので、4周のうち、2周で見る（合わせなければ、4周とも、
+    // 1周分ずつ先を映す。もっと待つと、9.2 秒の映像が頭に戻って、合わせなくても近くなる）。
     const laps = await guide(page).evaluate(async (el) => {
-      const seen = new Map();
-      const end = performance.now() + 9000;
+      const met = new Set();
       let first; // 映像が見え始めた周
-      while (seen.size < 2 && performance.now() < end) {
+      let lap;
+      const end = performance.now() + 30_000;
+      do {
         await new Promise((r) => { requestAnimationFrame(r); });
         const video = el.querySelector('video');
         if (!video || getComputedStyle(video).opacity !== '1') continue;
-        const all = Number(el.querySelector('ol button > *').getAnimations()[0].currentTime) / 1000;
-        const lap = Math.floor(all / 1.5);
+        const at = Number(el.querySelector('ol button > *').getAnimations()[0].currentTime) / 1000;
+        lap = Math.floor(at / 1.5);
         first ??= lap;
-        if (lap > first && !seen.has(lap) && all % 1.5 > 0.7) seen.set(lap, [Math.abs(video.currentTime - (all % 1.5)) < 0.3, video.paused]);
-      }
-      return [...seen.values()];
+        if (lap > first && !video.paused && Math.abs(video.currentTime - (at % 1.5)) < 0.3) met.add(lap);
+      } while (met.size < 2 && !(lap > first + 4) && performance.now() < end);
+      return met.size;
     });
-    same('場面が1つでも、2周めから、映像が、絵と同じ時刻に進む', laps, [[true, false], [true, false]]);
+    same('場面が1つでも、2周めから、映像が、絵と同じ時刻に進む', laps, 2);
   },
 
   async '一覧から選ぶ：キーで動く'(browser) {
@@ -1832,7 +1912,7 @@ const CHECKS = {
     for (let i = 3; i > 0; i--) {
       await page.keyboard.press('Enter');
       await until(async () => (await seatNames()).length, i - 1);
-      await page.waitForTimeout(80);
+      if (i > 1) await until(() => focusedName(page), all[i - 2]); // 焦点が隣へ移ってから、次を押す
     }
     same('全部外れても、焦点は、席の並びに残る', await until(() => focusedName(page), '選んでいるもの'), '選んでいるもの');
 
@@ -2003,6 +2083,8 @@ const CHECKS = {
     await page.keyboard.up('Enter');
     same('Enter を押したままでも、1度', [await pressed('pressed'), await focused(page)], [2, '記録を送る']);
 
+    // 見本の送信は 1.5 秒で終わる。押し終わる前に終わらないように、終わりを、こちらで決める。
+    await page.evaluate(() => { const real = window.setTimeout.bind(window); window.setTimeout = (act, ms, ...rest) => (ms === 1500 ? ((window.end = act), 0) : real(act, ms, ...rest)); });
     const field = place.getByRole('textbox', { name: '送る名前' });
     await field.fill('かな');
     await field.press('Enter');
@@ -2011,6 +2093,7 @@ const CHECKS = {
     await send.focus();
     await page.keyboard.press('Enter');
     same('送っているあいだは、欄の Enter でも、ボタンでも、もう1度送らず、焦点が残る', [await pressed('sent'), await focused(page), await page.locator('section[aria-live] > .sr-only').last().textContent()], [1, '送る', '送っています']);
+    await page.evaluate(() => window.end());
     await until(() => send.getAttribute('aria-disabled'), null);
     await page.keyboard.press('Enter');
     same('終わると、また送れる', await pressed('sent'), 2);
@@ -2138,7 +2221,10 @@ const CHECKS = {
       return [ink.filter(Boolean).length / tall, ink[Math.round(box.height) - 3]];
     };
     for (const [word, share] of [['WISHES', 0.8], ['MY HUNT', 0.87], ['ROUTE', 0.87], ['LEADERBOARD', 1]]) {
-      const [got, cut] = await shown(word);
+      let got;
+      let cut;
+      // 幅を替えたあとの描き直しが続いていると、場所を読んでから撮るまでに動いて、ずれた所を撮る。落ち着くまで、撮り直す。
+      await until(async () => { [got, cut] = await shown(word); return Math.abs(got - share) < 0.05; }, true);
       // 丸い字は、上と下に少しはみ出すので、数 % 多めに出る。
       same(`${word}：${share < 1 ? `下の端だけが切れて、${share * 100}% が見える` : '切れずに、全部が見える'}（${got.toFixed(2)}）`, [Math.abs(got - share) < 0.05, cut], [true, share < 1]);
     }
@@ -2291,6 +2377,85 @@ const CHECKS = {
     same('止められた物・エラー', page.troubles, []);
   },
 
+  async '名前の札と、その下の物'(browser) {
+    /** 「消す」の札が、一覧の品に重なる所まで流して、返す：札と重なる品と、重なりのまん中。 */
+    const covering = async (options) => {
+      const page = await open(browser, { url: `${HOME}?game`, height: 800, ...options });
+      const field = page.getByRole('textbox', { name: '名前で探す' }).first();
+      await field.fill('a');
+      await still(page);
+      await field.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 4));
+      await still(page);
+      const clear = await page.getByRole('button', { name: '消す', exact: true }).first().boundingBox();
+      return { page, field, clear: [clear.x + clear.width / 2, clear.y + clear.height / 2] };
+    };
+    const under = async (page) => {
+      const name = page.getByText('消す', { exact: true });
+      await name.waitFor();
+      await still(page);
+      const tip = await name.boundingBox();
+      for (const one of await page.getByRole('listbox').first().getByRole('option').all()) {
+        const r = await one.boundingBox();
+        const [left, right, top, bottom] = [Math.max(r.x, tip.x), Math.min(r.x + r.width, tip.x + tip.width), Math.max(r.y, tip.y), Math.min(r.y + r.height, tip.y + tip.height)];
+        if (right - left > 4 && bottom - top > 4) return { one, at: [(left + right) / 2, (top + bottom) / 2] };
+      }
+      throw new Error(`札が、一覧の品に重なっていない（${JSON.stringify(tip)}）`);
+    };
+    const picked = ({ one }) => until(() => one.getAttribute('aria-selected'), 'true');
+    {
+      const { page, clear } = await covering();
+      await page.mouse.move(...clear);
+      const hidden = await under(page);
+      await page.mouse.move(...hidden.at, { steps: 8 });
+      await page.mouse.down();
+      await page.mouse.up();
+      same('札に隠れた一覧の品を押すと、選べる', await picked(hidden), 'true');
+      same('止められた物・エラー', page.troubles, []);
+      await page.context().close();
+    }
+    {
+      // 横に流せる表は、Tab で移れるが、押せる物ではない。
+      const page = await open(browser, { width: 390 });
+      await page.getByRole('button', { name: '11/12 を直す' }).hover();
+      const name = page.getByText('11/12 を直す', { exact: true });
+      await name.waitFor();
+      await still(page);
+      const bare = await name.evaluate((tip) => {
+        const { left, right, top, bottom } = tip.getBoundingClientRect();
+        for (let x = left + 3; x < right - 3; x += 3) {
+          const y = (top + bottom) / 2;
+          const below = document.elementsFromPoint(x, y).find((el) => !tip.contains(el) && !el.contains(tip));
+          if (below?.closest('[role=group][tabindex="0"]') && !below.closest('a, button')) return [x, y];
+        }
+        return null;
+      });
+      await page.mouse.move(...bare, { steps: 8 });
+      await page.waitForTimeout(600);
+      same('横に流せる表の、押せる物の無い所では、札の上へ動かしても、札は残る', await name.count(), 1);
+      same('止められた物・エラー', page.troubles, []);
+      await page.context().close();
+    }
+    for (const isTouch of engine === 'firefox' ? [false] : [false, true]) { // Firefox は、指の画面をまねられない
+      const { page, field, clear } = await covering({ hasTouch: isTouch });
+      await page.mouse.move(...clear);
+      const { at } = await under(page);
+      await page.mouse.move(700, 790);
+      await page.getByText('消す', { exact: true }).waitFor({ state: 'detached' });
+      if (!isTouch) await page.mouse.move(...at);
+      await field.focus();
+      await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+      const hidden = await under(page);
+      await page.waitForTimeout(600);
+      same('キーで出た札は、マウスを置いたままの所に重なっても、出たまま', await page.getByText('消す', { exact: true }).count(), 1);
+      if (isTouch) {
+        await page.touchscreen.tap(...hidden.at);
+        same('キーで出た札に隠れた品を、指で押すと、選べる', await picked(hidden), 'true');
+      }
+      same('止められた物・エラー', page.troubles, []);
+      await page.context().close();
+    }
+  },
+
   async '指で押せる広さ'(browser) {
     if (engine === 'firefox') return; // Firefox は、指の画面をまねられない
     const page = await open(browser, { width: 390, height: 844, hasTouch: true, isMobile: true });
@@ -2335,7 +2500,7 @@ const CHECKS = {
     let release = () => {};
     const held = new Promise((r) => (release = r));
     await page.route('**/*.svg?slow', async (route) => { await held; await route.continue(); });
-    await page.goto(HOME, { waitUntil: 'commit' });
+    await firstGoto(page, HOME, 'commit');
     const slow = part(page, '画像').getByRole('img', { name: '遅い画像' });
     const height = () => part(page, '画像').evaluate((el) => el.getBoundingClientRect().height);
     await part(page, '画像').getByRole('img', { name: '届かない画像' }).waitFor();
@@ -2373,7 +2538,7 @@ const CHECKS = {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     await page.route('**/*.woff2', (route) => route.abort());
-    await page.goto(HOME);
+    await firstGoto(page, HOME);
     await page.locator('main').waitFor();
     await page.screenshot({ path: join(OUT, `no-fonts-${engine}.png`), fullPage: true });
     const moved = (await parts(page)).map(({ high }, i) => Math.abs(high - loaded[i].high));
@@ -2386,6 +2551,7 @@ const CHECKS = {
 
   ...gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, lights, engine: () => engine, HOME, WIDTHS }),
   ...mapChecks({ same, until, open, engine: () => engine, HOME }),
+  ...markChecks({ same, until, open, engine: () => engine, HOME, overflow }),
   ...frame.checks,
 };
 
@@ -2437,13 +2603,14 @@ async function beside(browser, ours, theirs) {
 }
 
 /** 仕事：確かめの1つずつと、撮ること（時間がかかるので、先に）。`--only` では、「撮る」のほかは、撮らない。 */
-const JOBS = { ...(only && only !== '撮る' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only))) };
+const JOBS = { ...((only && only !== '撮る') || process.env.LOOK_PICTURES === 'off' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only))) };
 
 /** 子：1つのブラウザを持ち続けて、渡された仕事を、1つずつする。 */
 if (served) {
   process.on('disconnect', () => process.exit(1)); // 親が止められたら、残らない。
   engine = args[0];
   const browser = await playwright[engine].launch();
+  if (slow) slowDown(browser, slow);
   let isOver = false;
   browser.on('disconnected', () => {
     if (!isOver) process.exit(1); // ブラウザだけが落ちた。残りは、次のプロセスがする。
@@ -2456,17 +2623,21 @@ if (served) {
     }
     done = 0;
     failures.length = 0;
-    await JOBS[title](browser).catch((e) => failures.push(`${engine}：${title}：${String(e.message).split('\n')[0]}（${/look[-\w]*\.mjs:\d+/.exec(e.stack)?.[0] ?? '行は分からない'}）`));
+    scene = title;
+    await JOBS[title](browser).catch((e) => failures.push(`${engine}：${title}：${brief(e)}（${lineOf(e)}）`));
+    overdue();
     // 開いた画面を残すと、見本の動きが裏で回り続け、メモリも、たまっていく（WebKit で 6GB を越えた）。
     await Promise.all(browser.contexts().map((context) => context.close()));
-    process.send({ done, failures });
+    process.send({ done, failures, again: askedAgain.splice(0) });
   });
   process.send('ready');
   await new Promise(() => {}); // 親が、終わりを言うまで
 }
 
-/** 1つの仕事に許す長さ（ミリ秒）。いちばん長いものでも、2分に届かない。越えたら、終わらないものとして、止める（番を持ち続けないように）。 */
-const LIMIT = 5 * 60_000;
+/** 1つの仕事に許す長さ（分）。いちばん長いものでも、2分に届かない。越えたら、終わらないものとして、止める（番を持ち続けないように）。 */
+const LIMIT = slow ? 15 : 5;
+/** ブラウザが、答えを受け取りそこねて、頼み直した所（look-goto.ts）。 */
+const again = [];
 /** 仕事ごとの、かかった秒。終わりに `.look/times.txt` に、長い順に書く。 */
 const times = [];
 
@@ -2478,13 +2649,14 @@ const feed = (name, jobs) =>
     let bell;
     let isLate = false;
     let isReady = false;
-    const child = fork(fileURLToPath(import.meta.url), [name, ...(only ? ['--only', only] : []), '--served']);
+    const child = fork(fileURLToPath(import.meta.url), [name, ...(only ? ['--only', only] : []), ...(slow ? ['--slow', slow] : []), '--served']);
     child.on('message', (sent) => {
       clearTimeout(bell);
       isReady = true;
       if (now !== null) {
         done += sent.done;
         failures.push(...sent.failures);
+        for (const url of sent.again) again.push(`${name}：${now}：${url}`);
         for (const one of sent.failures) console.error(`合わない：${one}`);
         times.push([Math.round((Date.now() - from) / 1000), `${name}：${now}`]);
       }
@@ -2495,12 +2667,12 @@ const feed = (name, jobs) =>
         isLate = true;
         child.kill();
         setTimeout(() => child.kill('SIGKILL'), 10_000).unref(); // 台本そのものが回り続けていると、上では終わらない
-      }, LIMIT);
+      }, LIMIT * 60_000);
       child.send(title ?? null, () => {}); // 落ちた直後なら、届かない（終わったことは、exit で分かる）
     });
     child.on('exit', () => {
       clearTimeout(bell);
-      if (now !== null) failures.push(`${name}：${now}：${isLate ? '5分で終わりませんでした' : '途中で止まりました'}`);
+      if (now !== null) failures.push(`${name}：${now}：${isLate ? `${LIMIT}分で終わりませんでした` : '途中で止まりました'}`);
       if (!isReady) failures.push(`${name}：ブラウザを起こせませんでした（残り ${jobs.splice(0).length}）`);
       resolve();
     });
@@ -2520,8 +2692,26 @@ async function share(engines) {
   await Promise.all(Array.from({ length: lanes }, (_, i) => lane(engines[i % engines.length])));
 }
 
+// 同じ写しで2つ走ると、出力のフォルダを消し合い、関わりのない確かめが落ちる。あとのほうを、断る。
+const RUNNING = join(OUT, 'pid');
+/** 前に走らせた回が、いまも走っているか。外から止められた回の番号は、残っていて、ほかのプロセスが使っていることがある。 */
+function isLooking(pid) {
+  try {
+    process.kill(pid, 0); // 居なければ、投げる
+    return !existsSync('/proc/self') || readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('look.mjs');
+  } catch {
+    return false;
+  }
+}
+const other = existsSync(RUNNING) ? Number(readFileSync(RUNNING, 'utf8')) : 0;
+if (other > 0 && isLooking(other)) {
+  console.error(`この写しでは、もう1つ走っています（${other}）。終わってから、もう1度。走っていないはずなら、${RUNNING} を消す。`);
+  process.exit(1);
+}
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
+writeFileSync(RUNNING, String(process.pid));
+process.on('exit', () => rmSync(RUNNING, { force: true }));
 const servers = [await serve(), await serveFrame({ web: WEB, out: OUT, headers: headers() })];
 try {
   const besideAt = args.indexOf('--beside');
@@ -2533,6 +2723,7 @@ try {
     await browser.close();
   } else {
     if (Object.keys(JOBS).length === 0) throw new Error(`「${only}」が題に入った確かめが、ありません。`);
+    if (slow && !(slow in SLOW)) throw new Error(`--slow のあとに書けるのは、${Object.keys(SLOW).join('・')}。`);
     const engines = args.length ? args : ['chromium', 'firefox', 'webkit'];
     await share(engines);
     writeFileSync(join(OUT, 'times.txt'), times.toSorted(([a], [b]) => b - a).map((one) => `${one.join(' 秒　')}\n`).join(''));
@@ -2541,6 +2732,7 @@ try {
   for (const server of servers) await server.close();
 }
 console.log(`撮ったものと、かかった時間（times.txt）：${OUT}`);
+if (again.length) console.log(`頼み直した ${again.length}（ブラウザが、はじめの答えを受け取りそこねた。look-goto.ts）：${again.join('、')}`);
 if (failures.length) {
   console.error(`確かめ ${done} のうち、合わないもの ${failures.length}：\n- ${failures.join('\n- ')}`);
   process.exit(1);
