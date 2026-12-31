@@ -980,19 +980,38 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       const bare = await open(browser, '/account', { look: { own: true }, before: (p) => p.route('**/assets/account-*.css', (route) => (++asks === 1 ? route.abort() : route.fallback())) });
       await arrived(bare);
       same('見た目だけが届かなくても、見た目のある画面が出る', [await bare.evaluate(() => [...document.styleSheets].some((one) => one.href?.includes('/assets/account-'))), await bare.title(), asks], [true, 'アカウント - EliteRunDB', 2]);
+      // 頼み直しでは直らない形：しばらくして、1度だけ、読み込み直す。
+      for (const { what, path, look, file, lose, turns } of [
+        { what: '画面の束が読む、その先の束', path: '/account', look: { own: true }, file: 'name-fields', lose: (route) => route.abort(), turns: engine() === 'webkit' ? 1 : 0 }, // WebKit は、もう取りに行かない
+        { what: '途中で切れて、読めない束', path: '/bag', file: 'late', lose: (route) => route.fulfill({ contentType: 'text/javascript', body: 'export const A = {' }), turns: 1 },
+      ]) {
+        let opens = () => 0;
+        let over = 0;
+        const broken = await open(browser, path, { look, before: async (p) => {
+          opens = loadsOf(p);
+          await p.route(`**/assets/${file}-*.js`, (route) => { over ||= Date.now() + 300; return Date.now() < over ? lose(route) : route.fallback(); });
+        } });
+        await arrived(broken);
+        same(`${what}が、はじめの 0.3 秒だけ届かない：何も押さなくても、描ける。読み込み直した数`, [await broken.getByRole('button', { name: 'もう一度' }).count(), opens() - 1], [0, turns]);
+      }
     },
 
     // 出かけ始めると、Firefox と Safari は、読みかけの束を取りやめる。届かなかったと見て読み込み直すと、出かけるのを、止めてしまう。
     async '枠：束を読む途中で、よそへ出かける'(browser) {
       /**
        * times：続けて押す数。押すたびに、頼み直した束も、取りやめになる。
-       * deaf：出かける合図が、来ない形。Safari は、よそのサイトへ出かけるときと、iPhone・iPad では、合図を出さない。Playwright の WebKit は、
-       * よそのサイトとの行き来で、確かめごと落ちるので、合図だけを止めて、まねる。
+       * deaf：届かない合図。Safari は、よそのサイトへのリンクと、iPhone・iPad では `beforeunload` を出さず、よそのサイトへの「戻る」では、`navigate` も出さない。
+       * Playwright の WebKit は、よそのサイトとの行き来で、確かめごと落ちるので、合図だけを止めて、まねる。
        */
-      for (const { how, times = 1, back = false, deaf = false } of [{ how: 'リンク' }, { how: '合図の来ないまま、リンクを続けて3度', times: 3, deaf: true }, { how: 'ブラウザの戻る', back: true }]) {
+      for (const { how, times = 1, back = false, deaf = [] } of [
+        { how: 'リンク' },
+        { how: 'ブラウザの戻る', back: true },
+        { how: '移る知らせだけが来る、リンク', deaf: ['beforeunload'] },
+        { how: '合図の来ないまま、リンクを続けて3度', times: 3, deaf: ['beforeunload', 'navigate'] },
+      ]) {
         const page = await open(browser, '/', {
           before: async (p) => {
-            if (deaf) await p.addInitScript(() => window.addEventListener('beforeunload', (event) => event.stopImmediatePropagation(), true));
+            await p.addInitScript((types) => { for (const type of types) (type === 'navigate' ? window.navigation : window)?.addEventListener(type, (event) => event.stopImmediatePropagation(), true); }, deaf);
             await p.route('**/away', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<title>よそ</title>' }));
             await p.route('**/assets/late-*.js', () => {}); // 束は、届かないまま
             await firstGoto(p, `${FRAME}/away`);
@@ -1008,14 +1027,38 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
         // 押すのは、先に全部、頼んでおく（Chromium では、出かけている途中のページに、台本から頼むと、着くまで返らない）。
         await page.evaluate(([b, n]) => {
           const leave = () => (b ? history.go(-2) : Object.assign(document.body.appendChild(document.createElement('a')), { href: '/away' }).click());
-          for (let i = 0; i < n; i++) setTimeout(leave, i * 700);
+          for (let i = 0; i < n; i++) setTimeout(leave, i * 400);
         }, [back, times]);
-        await page.waitForTimeout(1300 + times * 700); // 読み込み直すなら、もう始めている
+        await page.waitForTimeout(1300 + times * 400); // 読み込み直すなら、もう始めている（合図の無いまま待つのは、4 秒まで）
         let_go();
         same(`${how}：行き先に着く`, await until(() => page.title().catch(() => null), 'よそ'), 'よそ');
         same(`${how}：読み込み直さない`, reloads, 0);
-        if (!deaf || engine() !== 'webkit') quiet(page, `${how}で出かける`); // 行き先を待つあいだ、「読み込めませんでした」も出さない。同じサイトの中へ出かける WebKit は、新しい要求も断るので、合図が無ければ、つながらないと見る
+        if (deaf.length < 2 || engine() !== 'webkit') quiet(page, `${how}で出かける`); // 行き先を待つあいだ、「読み込めませんでした」も出さない。同じサイトの中へ出かける WebKit は、新しい要求も断るので、合図が無ければ、つながらないと見る
       }
+
+      // 「もう一度」を押したあと、サイトを見に行くあいだに出かける。Chromium は、見に行った答えを、取りやめない：届いても、読み込み直さない。
+      const page = await open(browser, '/', { before: async (p) => {
+        await p.route('**/away', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<title>よそ</title>' }));
+        await p.route('**/assets/late-*.js', (route) => route.abort());
+      } });
+      await ready(page);
+      const site = (route) => (route.request().isNavigationRequest() ? route.fallback() : route.abort());
+      await page.route(`${FRAME}/`, site);
+      await link(page, 'バッグ').click();
+      const again = page.getByRole('button', { name: 'もう一度' });
+      await again.waitFor();
+      await page.unroute(`${FRAME}/`, site);
+      const [answer, arrive] = [await hold(page, `${FRAME}/`), await hold(page, '**/away')];
+      const looks = page.waitForRequest(`${FRAME}/`);
+      const loads = loadsOf(page);
+      await again.click();
+      await looks;
+      await page.evaluate(() => void setTimeout(() => Object.assign(document.body.appendChild(document.createElement('a')), { href: '/away' }).click()));
+      await page.waitForTimeout(300);
+      answer();
+      await page.waitForTimeout(700); // 読み込み直すなら、もう始めている
+      arrive();
+      same('「もう一度」のあと、サイトを見に行くあいだに出かける：行き先に着く。読み込み直さない', [await until(() => page.title().catch(() => null), 'よそ'), loads()], ['よそ', 1]);
     },
 
     async '枠：端末の側の束が届かない・枠が描けない'(browser) {

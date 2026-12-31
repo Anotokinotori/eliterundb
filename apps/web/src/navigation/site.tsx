@@ -69,8 +69,10 @@ const RELOADING = 8000;
 const SLOW = 1000;
 /** よそへ出かけるときの、束の取りやめと、出かける合図が、出そろうまで（ms）。Safari の「戻る」では、合図が、取りやめより、数ミリ秒おくれる。 */
 const SIGNAL = 100;
-/** 版が替わっていないのに届かない束を、頼む回数。待ちきれずに、同じリンクを3度押しても、足りるように。 */
-const TRIES = 4;
+/** 版が替わっていないのに届かない束を、頼み直し続ける長さ（ms。はじめて届かなかったときから）。よそのサイトへの「戻る」が、合図の無いまま始まっていても、ふつうは、これまでに着く。 */
+const TRYING = 4000;
+/** 頼み直しの間（ms）。はじめの1度は、すぐ。 */
+const PAUSE = 1000;
 const after = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 表の道を、ルーターの書き方に（`$public?` → `{-$public}`）。 */
@@ -250,9 +252,14 @@ export class Site {
       this.#landed();
     });
     history.block({ blockerFn: this.#popped, enableBeforeUnload: () => this.#unsaved(0) });
-    window.addEventListener('beforeunload', () => {
-      this.#left = performance.now();
-    });
+    const leaves = () => void (this.#left = performance.now());
+    window.addEventListener('beforeunload', leaves);
+    // Safari は、よそのサイトへのリンクでは、上を出さない（iPhone・iPad では、いつも）。よそのサイトへの「戻る」では、どちらも無い。
+    if ('navigation' in window) {
+      window.navigation.addEventListener('navigate', ({ destination, downloadRequest }) => {
+        if (!destination.sameDocument && downloadRequest === null) leaves();
+      });
+    }
     // 出かけた先から戻って、ページがそのまま出た。
     window.addEventListener('pageshow', ({ persisted }) => {
       if (persisted) this.#left = Number.NEGATIVE_INFINITY;
@@ -283,38 +290,52 @@ export class Site {
    * あとから読む束を、読む。届かなければ：
    * 1. ページごと、よそへ出かけるところなら、待つ。Firefox と Safari は、出かけ始めると、読みかけの物を取りやめる。そこで読み込み直すと、
    *    出かけるのを、止めてしまう。出かけられずに残ったら、はじめから頼み直す。
-   * 2. サイトの版が、開いたときのままなら、束はあるので、頼み直す（TRIES まで）。かってには、読み込み直さない：Safari は、よそのサイトへ
-   *    出かけるとき、合図を出さないことがある。続けて押されると、頼み直しも、取りやめになる。
-   * 3. 新しい版が載っていたら（前の版の束は、消えている）、ページを読み込み直す。1つの束（name）で1度だけ。
-   * 本人が「もう一度」を押したときは、版が同じでも、何度でも、読み込み直す（少し前の Chromium は、届かなかった束を、覚えたままにする）。
+   * 2. サイトの版が、開いたときのままなら、束はあるので、しばらく頼み直す。Safari は、よそのサイトへの「戻る」では、合図を出さないので、すぐには、読み込み直さない。
+   * 3. それでも届かないか、新しい版が載っていたら（前の版の束は、消えている）、ページを読み込み直す。1つの版の、1つの束（name）で、1度だけ。
+   *    Safari は、束が読む、その先の束が1度届かないと、頼み直しても、もう取りに行かない。
+   * 本人が「もう一度」を押したときは、待たせない：1度だけ頼み直して、だめなら、読み込み直す（何度でも）。
    */
   readonly part = async <T,>(name: string, load: () => Promise<T>): Promise<T> => {
     const asked = this.#asked;
-    for (let tries = 1; ; tries++) {
+    /** はじめて届かなかった時刻。 */
+    let failed: number | null = null;
+    for (;;) {
       let cause: unknown;
       try {
         return await load();
       } catch (error) {
         cause = error;
       }
+      const isFirst = failed === null;
+      failed ??= performance.now();
       let left = await this.#stayed();
       const found = left ? 'same' : await this.fresh.look(true);
-      left ||= found === 'unknown' && (await this.#stayed()); // 見に行った答えも、取りやめになる
+      left ||= (found === 'unknown' || this.#going()) && (await this.#stayed()); // 見に行った答えも、取りやめになる。答えを待つあいだに、出かけ始めることもある
       if (left) {
-        tries = 0;
+        failed = null;
         continue;
       }
-      if (found === 'same' && tries < TRIES) continue;
+      if (found === 'same' && (isFirst || (!asked && performance.now() - failed < TRYING))) {
+        if (!isFirst) await after(PAUSE);
+        continue;
+      }
       let reloading = asked && found !== 'unknown';
       if (reloading) this.fresh.reload();
-      else if (found === 'newer') reloading = await this.reloadOnce(name);
+      else if (found !== 'unknown') reloading = this.fresh.once(name, () => this.#free() && this.#wants(name));
       if (reloading) await after(RELOADING);
       throw new Unreached('束が、届きませんでした', { cause });
     }
   };
 
-  /** 新しい版があれば、ページを、1度だけ、読み込み直す（fresh.ts）。書きかけがあるとき・よそへ出かけるところなら、しない。返すもの：読み込み直し始めたか。 */
-  readonly reloadOnce = (what: string) => this.fresh.reloadOnce(what, () => !this.#unsaved(0) && !this.#going());
+  /** 束を頼んだ所に、まだ居るか（待つあいだに、別の画面へ移ったり、入れ物を閉じたりしていないか）。 */
+  #wants(name: string) {
+    const { page, sheets } = readAddress(this.router.history.location.href);
+    return !/^(page|sheet)\./.test(name) || name === `page.${page}` || sheets.some((one) => name === `sheet.${one.name}`);
+  }
+  /** かってに読み込み直してよいか。書きかけがあるとき・よそへ出かけるところなら、しない。 */
+  readonly #free = () => !this.#unsaved(0) && !this.#going();
+  /** 新しい版があれば、ページを、1度だけ、読み込み直す（fresh.ts）。返すもの：読み込み直し始めたか。 */
+  readonly reloadOnce = (what: string) => this.fresh.reloadOnce(what, this.#free);
 
   /** 「もう一度」：いまの画面を、束から読み直して、描き直す。 */
   readonly #again = async () => {

@@ -79,6 +79,16 @@ describe('読み込み直すのは、1つの版の、1つの住所で、1度だ�
     expect(await setUp({ answers: [page('index-a3', 'index-b1')], memory }).fresh.reloadOnce('/future')).toBe(true);
   });
 
+  test('届かない束のためなら、いまの版でも（once）。しなかった分は、1度に数えない', async () => {
+    const memory = new Map<string, string>();
+    const { fresh, reloads } = setUp({ memory });
+    await fresh.look();
+    expect([fresh.once('page.bag', () => false), fresh.once('page.bag'), fresh.once('page.bag'), fresh.once('page.ai'), reloads()]).toEqual([false, true, false, true, 2]);
+    const next = setUp({ answers: [NEW], memory }).fresh;
+    expect(await next.look()).toBe('newer');
+    expect(next.once('page.bag'), '新しい版が載れば、もう一度').toBe(true);
+  });
+
   test('覚えに、`#`（限定公開の鍵）を残さない。鍵だけが違う住所は、同じ住所', async () => {
     const memory = new Map<string, string>();
     expect(await setUp({ answers: [NEW], memory }).fresh.reloadOnce('/bag?x=1#k=secret')).toBe(true);

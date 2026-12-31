@@ -71,14 +71,19 @@ export class Fresh {
     return 'newer';
   }
 
+  /** 新しい版があれば、ページを、1度だけ、読み込み直す（once）。may は、見に行った、そのあとに聞く（待つあいだに、書き始めることがある）。 */
+  async reloadOnce(what: string, may = () => true): Promise<boolean> {
+    return (await this.look()) === 'newer' && this.once(what, may);
+  }
+
   /**
-   * 新しい版があれば、ページを読み込み直す。1つの版の、1つの物で、1度だけ（直らないのに、くり返さない）。
+   * ページを読み込み直す。1つの版の、1つの物で、1度だけ（直らないのに、くり返さない）。サイトを見に行ったあとに呼ぶ。
    * what：何のためか。知らない物のある住所か、届かなかった束の名前。
-   * may：読み込み直してよいか。見に行った、そのあとに聞く（待つあいだに、書き始めることがある）。
+   * may：読み込み直してよいか。
    * 返すもの：読み込み直し始めたか。
    */
-  async reloadOnce(what: string, may = () => true): Promise<boolean> {
-    if ((await this.look()) !== 'newer' || !may()) return false;
+  once(what: string, may = () => true): boolean {
+    if (!may()) return false;
     const { memory } = this.#options;
     const mark = `${this.#found?.names} ${withoutHash(what)}`;
     try {
