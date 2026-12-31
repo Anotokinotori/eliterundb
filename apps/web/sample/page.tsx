@@ -113,6 +113,9 @@ function Buttons() {
         <Button tone="ghost" onClick={press}>
           録画から取り込む
         </Button>
+        <Button tone="text" onClick={press}>
+          はじめての方は、トークンで申請
+        </Button>
         <a href="#moved" className={buttonClass({ tone: 'quiet' })}>
           画面を移るリンク
         </a>

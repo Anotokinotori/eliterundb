@@ -15,7 +15,7 @@ import { Waiting } from '../../frame/says.tsx';
 import { useSignOut } from '../../frame/sign-out.ts';
 import { useSite } from '../../navigation/here.ts';
 import { Link } from '../../navigation/link.tsx';
-import { Button, buttonClass, pendingClass } from '../../ui/button.tsx';
+import { Button, buttonClass } from '../../ui/button.tsx';
 import { cx } from '../../ui/cx.ts';
 import { TextField } from '../../ui/field.tsx';
 import { nowhere, useHandOff } from '../../ui/hand-off.ts';
@@ -168,11 +168,7 @@ const DiscordButton = ({ pending, onClick, children }: { pending: boolean; onCli
 );
 
 /** 札の下に並べる、字だけの操作。pending：押したあと、終わるのを待っている。 */
-const Other = ({ pending = false, onClick, children }: { pending?: boolean; onClick: () => void; children: ReactNode }) => (
-  <button type="button" className={cx(styles.link, pending && pendingClass)} aria-disabled={pending} onClick={() => pending || onClick()}>
-    {children}
-  </button>
-);
+const Other = (props: { pending?: boolean; onClick: () => void; children: ReactNode }) => <Button tone="text" {...props} />;
 
 /** サイトを止めているあいだの、入口の住所。管理者は、止めたまま、ここから入る（DK-0093）。 */
 function HaltedNote() {

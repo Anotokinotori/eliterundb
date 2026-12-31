@@ -40,7 +40,6 @@
   }
   /* 終わるのを待っている（DK-0108）。下の端を、細い帯が流れる。動きを減らす設定では、端の全部に、帯を引いたままにする。 */
   .pending {
-    position: relative; /* 字だけの操作（pendingClass）でも、待っている印の線を、その操作の下の端に引く */
     --band: var(--color-ink);
     --band-at: 100%;
     cursor: progress;
@@ -84,6 +83,16 @@
   .ghost {
     border-color: transparent;
     padding-inline: 10px;
+  }
+  /* 字だけ：ボタンの箱（.button の枠・余白・中央ぞろえ）は、持たない。 */
+  .text {
+    position: relative; /* 待っている線（::after）の、置き場所のもと */
+    min-height: var(--spacing-control);
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    text-align: start;
+    text-decoration: underline;
+    text-underline-offset: 4px;
   }
 
   @media (hover: hover) {

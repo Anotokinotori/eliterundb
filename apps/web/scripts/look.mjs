@@ -2070,7 +2070,7 @@ const CHECKS = {
     const box = (name) => place.getByRole('button', { name, exact: true }).first().evaluate((el) => { const r = el.getBoundingClientRect(); return [r.width, r.height]; });
     const before = await box('記録を送る');
     await place.getByRole('switch', { name: /終わるのを/ }).click();
-    for (const name of ['記録を送る', 'もう一度', '黒い面で待つ']) {
+    for (const name of ['記録を送る', 'もう一度', '字だけ', '黒い面で待つ']) {
       const button = place.getByRole('button', { name, exact: true });
       await button.focus();
       await page.keyboard.press('Enter');
@@ -2096,7 +2096,7 @@ const CHECKS = {
     const send = place.getByRole('button', { name: '送る', exact: true });
     await send.focus();
     await page.keyboard.press('Enter');
-    same('送っているあいだは、欄の Enter でも、ボタンでも、もう1度送らず、焦点が残る', [await pressed('sent'), await focused(page), await page.locator('section[aria-live] > .sr-only').last().textContent()], [1, '送る', '送っています']);
+    same('送っているあいだは、欄の Enter でも、ボタンでも、もう1度送らず、焦点が残る', [await pressed('sent'), await focused(page), await page.locator('section[aria-live] > .sr-only').last().textContent()], [1, '送る', 'お待ちください']);
     await page.evaluate(() => window.end());
     await until(() => send.getAttribute('aria-disabled'), null);
     await page.keyboard.press('Enter');
@@ -2324,7 +2324,7 @@ const CHECKS = {
     const off = await pictures();
     const marks = [];
     for (const [i, picture] of on.entries()) marks.push((await changed(page, off[i], picture)) > 100);
-    same('待っているボタンに、印が残る', marks, Array(5).fill(true));
+    same('待っているボタンに、印が残る', marks, Array(6).fill(true));
     // 手順：済み・いま・まだ を、丸の面でも見分けられる。
     const dots = await part(page, '手順').getByRole('list', { name: '戻るの無い手順' }).evaluate((el) => [...el.querySelectorAll('li > :nth-child(2)')].map((n) => getComputedStyle(n).backgroundColor));
     same('いまの段階の丸は、塗ったまま残る', dots[0] !== dots[1]);

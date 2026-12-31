@@ -481,10 +481,10 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
       await part(page).getByRole('button', { name: /^種類の分からない端末/ }).click();
       same('1台を外せば、つなげる形に戻る。前の失敗の知らせは、下がる', [await until(() => syncing(page), alone('このPC')), (await until(() => rows(page), [THREE[0], THREE[2]])).length, await until(() => fails(page), [])], [alone('このPC'), 2, []]);
       await settled(page);
-      const sending = await hearing(page, '送っています');
+      const waited = await hearing(page, 'お待ちください');
       await twice(page, '[data-devices]', 0);
       await settled(page);
-      same('続けて2度押しても、上がってきた次の端末は、外れない。送っているとも、言わない', [await rows(page), devices.size, (await sending()).length], [[THREE[2]], 1, 1]);
+      same('続けて2度押しても、上がってきた次の端末は、外れない。待っているとも、言わない', [await rows(page), devices.size, (await waited()).length], [[THREE[2]], 1, 1]);
 
       // 届かない・混んでいる。
       cloud.down = true;
@@ -701,6 +701,7 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
       await settled(beside);
       await button(beside, '取り消して、つなぐ').click();
       same('ほかのタブで、取り消して、つないだ', [await until(() => syncing(late), FINE), await until(() => fails(late), [])], [FINE, []]);
+      await beside.close(); // 開いたままだと、外されたときに、このタブも一覧を読む。数え始めたあとに届くと、1つ多くなる
 
       // 画面へ戻ったら、見せている物が一覧で決まるときだけ、読み直す。続けて出入りしても、1分に1度。
       const back = () => late.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -1513,6 +1514,22 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
       await page.reload();
       await until(async () => (await leaves(page))?.length, 4);
       same('終える知らせが無ければ、出さない', await until(() => row(page).count(), 0), 0);
+      // 保存を、まだ開けないあいだに、続けて押した。
+      await button(page, 'ログアウト').click();
+      await shutStore(page.context());
+      await resting(ENDS);
+      const files = [];
+      page.on('download', (file) => files.push(file));
+      const waited = await hearing(page, 'お待ちください');
+      const take = button(page, 'この端末のデータを受け取る');
+      await take.click();
+      const early = await until(() => take.getAttribute('aria-disabled'), 'true');
+      await take.click({ force: true });
+      await page.evaluate(() => globalThis.letOpen());
+      await until(() => take.getAttribute('aria-disabled'), null);
+      await still(page);
+      same('入口の字だけの操作も、待っているあいだは、続けて押しても受けない。待っていることは、1度だけ言う', [early, files.length, (await waited()).length], ['true', 1, 1]);
+      quiet(page, '続けて押した');
       await page.context().close();
     },
 

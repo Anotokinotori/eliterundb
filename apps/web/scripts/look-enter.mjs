@@ -113,7 +113,7 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanish
       await button(slow, 'この端末のデータを消す').click();
       await until(() => slow.got.includes('erase-window'), true);
       await slow.waitForTimeout(300);
-      same('保存を開けるまで、待っていると見せる', [before, await waits(), await slow.getByRole('dialog').count()], [['false', false], ['true', true], 0]);
+      same('保存を開けるまで、待っていると見せる', [before, await waits(), await slow.getByRole('dialog').count()], [[null, false], ['true', true], 0]);
       await slow.evaluate(() => globalThis.letOpen());
       await slow.getByRole('dialog').waitFor();
       same('開けたら、窓が出る', await slow.locator('[data-stage] button[aria-disabled=true]').count(), 0);

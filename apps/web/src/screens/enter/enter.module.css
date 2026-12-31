@@ -121,12 +121,4 @@
   .other > .note:first-child {
     margin-top: 6px;
   }
-  .link {
-    min-height: var(--spacing-control);
-    font-size: var(--text-ui);
-    font-weight: var(--font-weight-bold);
-    text-align: start;
-    text-decoration: underline;
-    text-underline-offset: 4px;
-  }
 }
