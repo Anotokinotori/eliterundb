@@ -1,6 +1,6 @@
 // 自分のデータを、1つのファイルで受け取るときの、中身を作る（OPS-DEC-0023@r2 の3。DK-0062）。
 //
-// ふだんは、使わない（画面の入口は、作っていない）。ファイルにする・渡すのは、呼ぶ側。
+// ふだんは、使わない。サイトを終える知らせが出ているときにだけ、画面に出る。ファイルにする・渡すのは、呼ぶ側。
 // 入れるのは、今の値だけ（消したもの・ごみ箱・退避・知らせ・同期の台帳は、入れない）。種類ごとに、ID の順。
 import { DATA_FORMAT_VERSION } from '@eliterundb/domain';
 import { SYNC_KINDS, type JsonObject, type SyncKindName, type SyncValues } from '@eliterundb/sync';

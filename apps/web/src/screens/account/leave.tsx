@@ -147,11 +147,12 @@ function Copy({ session, here, asking }: PartProps) {
   const erase = async () => {
     const still = staying(() => !sync.seen(id).erasing);
     const got = await sync.eraseCopy(id);
-    if (got.type === 'offline') await sync.devices(id); // 予約は置けていて、答えだけが無かったのかもしれない
+    // 予約は置けていて、答えだけが無かった・読めなかったのかもしれない。聞き直しても分からなければ、そう言う。
+    const unsure = (got.type === 'offline' || got.type === 'failed') && (await sync.devices(id)).type !== 'listed';
     const { erasing } = sync.seen(id);
     asking.close();
     if (erasing) notify({ text: `サーバーの写しは、${erasing.dueAt === null ? '' : `${dueWord(erasing.dueAt)}に`}消える予定です` });
-    else if (got.type !== 'erasing') fail('消せたか、確かめられませんでした', got, still);
+    else if (got.type !== 'erasing') fail(unsure ? '消せたか、確かめられませんでした' : 'サーバーの写しを、消せませんでした', got, still);
   };
   const connect = async () => {
     clearFail('sync', 'switched');

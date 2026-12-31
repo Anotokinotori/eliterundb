@@ -1034,7 +1034,20 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await asks(page);
       cloud.answer(ERASE, () => refusedWith('busy', { 'retry-after': '5' }));
       await go(page, COPY);
-      same('置けなければ、そう言う', [await failure(page, '消せたか、確かめられませんでした。いま混んでいます。少し待って、もう一度、押してください。'), await until(() => dialog(page).count(), 0), await copyRow(page)], [true, 0, CAN]);
+      const NOT_SET = 'サーバーの写しを、消せませんでした';
+      same('置けなければ、そう言う', [await failure(page, `${NOT_SET}。いま混んでいます。少し待って、もう一度、押してください。`), await until(() => dialog(page).count(), 0), await copyRow(page)], [true, 0, CAN]);
+      // 届いたかが分からない：聞き直しても、つながらない・聞き直したら、予約は無かった。
+      for (const [text, isDown] of [['消せたか、確かめられませんでした', true], [NOT_SET, false]]) {
+        await settled(page);
+        await button(page, COPY).click();
+        await asks(page);
+        cloud.down = isDown;
+        if (!isDown) cloud.answer(ERASE, () => Promise.reject(new Error('切れた')));
+        await go(page, COPY);
+        same(`${text}：${isDown ? 'つながらない' : '聞き直して、予約が無いと分かった'}`, [await failure(page, `${text}。つながりません。もう一度、押してください。`), await until(() => dialog(page).count(), 0), await copyRow(page)], [true, 0, CAN]);
+        cloud.down = false;
+      }
+      await settled(page);
       const late = cloud.hold(LIST);
       await button(page, COPY).click();
       await until(() => late.reached, true);
