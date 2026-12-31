@@ -1138,7 +1138,7 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await serve(page, { session: NOBODY });
       await go(page, '退会する');
       same('手続きをした：入口で、いつ消えるかと、取り消し方を言う。切れた、とは言わない', [await titled(page, '退会の手続きをしました'), await page.getByText(LEFT).count(), await page.getByRole('heading', { name: 'ログインが切れました' }).count(), await until(() => fails(page), [])], [1, 1, 0, []]);
-      same('ほかのタブも、ログインの入口へ', await until(() => tab.locator('[data-stage]').count(), 1), 1);
+      same('ほかのタブも、ログインの入口へ。離れたのを、切れたのと取り違えない', [await until(() => tab.locator('[data-stage]').count(), 1), await tab.evaluate(() => localStorage.getItem('erd:inside'))], [1, 'left']);
       await button(page, 'この端末のデータを消す').click();
       same('そこから開いた、この端末のデータを消す窓も、写しが消える日を言う。つなぐと戻る、とは言わない', await asks(page), ['消えるもの：公開する項目の選び 1件', allGoes(day)]);
       await go(page, 'やめる');

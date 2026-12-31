@@ -155,7 +155,7 @@ export class Entrance {
     const door = this.#door();
     if (session.state === 'in') this.#keep(door === 'inside' && session.named ? 'in' : null);
     else if (session.state === 'out' && this.#before !== null) {
-      const left = session.left === true || this.#options.memory.get(INSIDE) === 'left'; // ほかのタブで、ログアウトした
+      const left = session.left === true || session.elsewhere === true || this.#options.memory.get(INSIDE) === 'left'; // ほかのタブで、ログアウトした
       this.#keep(left ? 'left' : 'was');
     }
     const known = this.#before !== null;

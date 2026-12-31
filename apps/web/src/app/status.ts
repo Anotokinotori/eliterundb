@@ -18,8 +18,8 @@ export type Gone = { readonly id: string; readonly dueAt: number };
 export type Session =
   /** 聞いている途中（長くて5秒）・届かなかった（前の答えが無いときだけ）。 */
   | { readonly state: 'asking' | 'unknown' }
-  /** left：このタブで、本人がログアウトした。gone：退会を選んで、ログアウトした。 */
-  | { readonly state: 'out'; readonly left?: true; readonly gone?: Gone }
+  /** left：このタブで、本人がログアウトした。elsewhere：ほかのタブで、そうした。gone：退会を選んで、ログアウトした。 */
+  | { readonly state: 'out'; readonly left?: true; readonly elsewhere?: true; readonly gone?: Gone }
   | {
       readonly state: 'in';
       readonly id: string;
@@ -74,8 +74,8 @@ export const isClosing = ({ notices }: Pick<Status, 'notices'>) => notices.some(
 /** まるごと、1つの機能のものである画面：止めているあいだは、開いたときに知らせて、前の画面へ戻す。what：利用者に見せる、機能の名前。 */
 export type PageFeatures = { readonly [Page in PageKey]?: { readonly feature: ApiFeature; readonly what: string } };
 
-/** ほかのタブに、ログインが替わったことを伝える口（BroadcastChannel）。 */
-type Bell = { postMessage(message: string): void; addEventListener(type: 'message', heard: () => void): void };
+/** ほかのタブに、ログインが替わったことを伝える口（BroadcastChannel）。`left`：本人が離れた。端末の覚えからも分かるが、Firefox では、ほかのタブが書いたばかりの物が、まだ見えない。 */
+type Bell = { postMessage(message: 'changed' | 'left'): void; addEventListener(type: 'message', heard: (event: { readonly data: unknown }) => void): void };
 export type StatusOptions = {
   /** 聞くための窓口。`listening` で包んでいないもの（自分の答えで、聞き直しを重ねない）。 */
   client: ApiClient;
@@ -129,6 +129,8 @@ export class SiteStatus {
   #unsure = false;
   /** 退会の予約が、置けたか分からないまま（unsure）。 */
   #doubt = false;
+  /** ほかのタブで、本人が離れた。 */
+  #elsewhere = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(options: StatusOptions) {
@@ -138,7 +140,10 @@ export class SiteStatus {
       this.#now = { ...this.#now, before: kept.halted, notices: kept.notices };
       this.#told = kept.told;
     }
-    options.bell?.addEventListener('message', () => void this.#afresh());
+    options.bell?.addEventListener('message', ({ data }) => {
+      this.#elsewhere ||= data === 'left'; // 入っていると分かるまで、忘れない
+      void this.#afresh();
+    });
   }
 
   readonly shown = () => this.#now;
@@ -258,12 +263,13 @@ export class SiteStatus {
         const { id, admitted, suspended, withdrawing } = reply.body;
         const { name, admin = false } = reply.body as Partial<typeof reply.body>; // 前の版のサーバーの答えには、無い
         this.#changed = false;
+        this.#elsewhere = false;
         const [was, doubted] = [this.#now, this.#doubt];
         this.#doubt = false;
         this.#set({ session: { state: 'in', id, admitted, suspended, withdrawing: withdrawing && { dueAt: withdrawing.dueAt }, name: name ?? null, named: name !== null, admin } });
         if (doubted && this.#now === was) this.#tell(); // 前と同じ答えでも、分からなかったことが、いま分かった
       } else if (reply.type === 'refused' && reply.code === 'signed-out') {
-        if (session.state !== 'out') this.#set({ session: { state: 'out' } });
+        if (session.state !== 'out') this.#set({ session: { state: 'out', ...(this.#elsewhere && { elsewhere: true }) } });
       }
       // 届かなかったときは、前の答えのまま（つながっていないだけで、ログアウトしたことにしない）。変えたと分かっている名前だけは、出さない。
       else if (session.state === 'asking') this.#set({ session: { state: 'unknown' } });
@@ -351,7 +357,7 @@ export class SiteStatus {
   #left(more: { gone?: Gone } = {}) {
     this.#session.drop();
     this.#set({ session: { state: 'out', left: true, ...more } });
-    this.tellOthers();
+    this.#options.bell?.postMessage('left');
   }
 
   /** ログインの答えが、このタブで替わったこと（ログインして戻ってきた）を、ほかのタブに伝える。 */
