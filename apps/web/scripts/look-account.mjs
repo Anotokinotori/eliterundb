@@ -744,7 +744,6 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
         const page = await device(browser, cloud, options);
         if (large) await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
         await until(() => syncing(page), alone('このPC'));
-        await until(() => waiting(page).count(), 0); // 上の1行が届くと、下のボタンが動く
         const guide = button(page, 'スマホをつなぐ');
         await guide.press('Enter');
         await button(page, 'つないだ端末を見る').click();
@@ -1289,6 +1288,7 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
 
       // 保存を、まだ開けない（ほかのタブが閉じない、など）：消す物の数が分かるまで、消す窓は出せない。ほかの操作は、できる。
       await shutStore(page.context());
+      await page.early();
       await page.reload();
       const waits = () => page.locator(`[data-leave] [aria-label="${DROP}"]`).getAttribute('aria-disabled'); // 窓の下にあるときも、見る
       await button(page, DROP).click();

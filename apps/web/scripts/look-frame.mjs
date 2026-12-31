@@ -60,6 +60,8 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
    * （止めた束を待つあいだは、WebKit が、読み終わりを知らせないことがある。そのまま待つと、束を放す所まで、進まない）。
    * 次の住所へ移る・読み込み直す（`goto`・`reload`）のは、読んでいる途中の束が届き終わってから（`loaded`）：途中で離れると、WebKit は、届かなかったと知らせ、
    * Firefox は、移るほうを取りやめることがある。途中で離れることを見るなら、hurry を付ける。押して、よそへ出かける所も、先に `loaded` を待つ。
+   * 押すのは、画面の中身が読み終わってから（見えない字・仮の面で、場所を取っているあいだは、待つ）：読み終わると、下がずれる。押しているあいだにずれると、
+   * 下ろした所と離した所の物が違うので、押したことにならない（まれに、合わなくなる）。読み終わらないあいだのことを見るなら、その前に `early` を呼ぶ。
    */
   async function open(browser, path = '/', { width = 1280, height = 800, look, api: set, before, waitUntil = 'load', hurry = false, ...options } = {}) {
     const context = await browser.newContext({ viewport: { width, height }, locale: 'ja-JP', ...options });
@@ -86,6 +88,10 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
     const trouble = (text) => { if (!(leaving && text.startsWith('Unreached')) && !/Failed to load resource|download failed|due to access control checks/.test(text)) page.troubles.push(text); };
     page.on('pageerror', (e) => trouble(e.message));
     page.on('console', (m) => { if (m.type() === 'error') trouble(m.text()); });
+    const landing = page.locator('main:has(.invisible, [aria-busy=true])').first();
+    await page.addLocatorHandler(landing, () => {}); // 押す前に見つかると、無くなるまで待つ
+    /** ここからは、待たずに押す。 */
+    page.early = () => page.removeLocatorHandler(landing);
     if (before) await before(page, context);
     await firstGoto(page, `${FRAME}${path}`, waitUntil);
     /** 束を読み終わるまで待つ。描いたあとに、次の束を読み始めることがある（開いたばかりの画面も、描いてから読む）ので、描き終わるのも待って、見直す。 */
