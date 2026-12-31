@@ -1254,26 +1254,37 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
         const opened = await title();
         await ring(page, WHO({ withdrawing: { dueAt: Date.now() + 7 * DAY } }));
         same(`［${name}］の行が外れたら、窓も消える。焦点は、画面の中に残る`, [opened, await until(() => dialog(page).count(), 0), await until(() => page.evaluate(() => document.activeElement !== document.body), true)], [name, 0, true]);
-        await button(page, DROP).click();
-        same('そのあとも、端末のデータを消す窓は、開ける', await title(), DROP);
-        await go(page, 'やめる');
-        await until(() => dialog(page).count(), 0);
         await ring(page, WHO());
         await button(page, name).waitFor();
         await still(page);
         same('行が戻っても、窓は、ひとりでに開かない', await dialog(page).count(), 0);
       }
-
-      // ほかのタブが保存を閉じないので、まだ読めない：消す物の数が分かるまで、消す窓は出せない。ほかの操作は、できる。
-      await stored(page, { items: [item('route', uuid(1), route(1))] });
-      const old = await page.context().newPage();
-      await firstGoto(old, `${FRAME}/`);
-      await old.evaluate(async (name) => { await new Promise((yes) => { const one = indexedDB.open(name); one.onsuccess = () => yes((globalThis.kept = one.result)); }); }, await storeOf(old));
-      await settled(page);
-      await button(page, DROP).click();
+      await button(page, '退会する').click();
       await asks(page);
-      await go(page, DROP);
-      await dialog(page).getByText('ほかのタブが、このデータを使っています。').waitFor();
+      await ring(page, WHO({ withdrawing: { dueAt: Date.now() + 7 * DAY } }));
+      await until(() => dialog(page).count(), 0);
+      await button(page, DROP).click();
+      same('行が外れたあとも、端末のデータを消す窓は、開ける。写しが消える日を言う', [await title(), (await asks(page)).at(-1)], [DROP, allGoes(dayOf(Date.now() + 7 * DAY))]);
+      await go(page, 'やめる');
+      await until(() => dialog(page).count(), 0);
+      await ring(page, WHO());
+      await button(page, '退会する').waitFor();
+
+      // 保存を、まだ開けない（ほかのタブが閉じない、など）：消す物の数が分かるまで、消す窓は出せない。ほかの操作は、できる。
+      // `letOpen` を呼ぶと、そこから開き始める。
+      await page.context().addInitScript(() => {
+        const open = Reflect.get(IDBFactory.prototype, 'open');
+        const may = new Promise((yes) => { globalThis.letOpen = yes; });
+        IDBFactory.prototype.open = function (...args) {
+          const late = new EventTarget();
+          void may.then(() => {
+            const real = open.apply(this, args);
+            for (const name of ['result', 'error', 'transaction']) Object.defineProperty(late, name, { get: () => real[name] });
+            for (const kind of ['success', 'error', 'blocked', 'upgradeneeded']) real.addEventListener(kind, (event) => late[`on${kind}`]?.(event));
+          });
+          return late;
+        };
+      });
       await page.reload();
       const waits = () => page.locator(`[data-leave] [aria-label="${DROP}"]`).getAttribute('aria-disabled'); // 窓の下にあるときも、見る
       await button(page, DROP).click();
@@ -1281,6 +1292,13 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await button(page, '退会する').click();
       same('そのあとに押した、ほかの操作の窓は、出る', [await title(), await until(waits, null)], ['退会する', null]);
       await go(page, 'やめる');
+      await until(() => dialog(page).count(), 0);
+      await button(page, DROP).click();
+      await until(waits, 'true');
+      await button(page, COPY).click();
+      await until(waits, null);
+      await page.evaluate(() => globalThis.letOpen());
+      same('保存を開けたら、いちばんあとに押した物の窓だけが、出る', await title(), COPY);
       quiet(page, 'まだ読めない');
       await page.context().close();
 
