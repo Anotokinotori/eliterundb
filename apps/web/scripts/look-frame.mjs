@@ -980,20 +980,31 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       const bare = await open(browser, '/account', { look: { own: true }, before: (p) => p.route('**/assets/account-*.css', (route) => (++asks === 1 ? route.abort() : route.fallback())) });
       await arrived(bare);
       same('見た目だけが届かなくても、見た目のある画面が出る', [await bare.evaluate(() => [...document.styleSheets].some((one) => one.href?.includes('/assets/account-'))), await bare.title(), asks], [true, 'アカウント - EliteRunDB', 2]);
-      // 頼み直しでは直らない形：しばらくして、1度だけ、読み込み直す。
-      for (const { what, path, look, file, lose, turns } of [
-        { what: '画面の束が読む、その先の束', path: '/account', look: { own: true }, file: 'name-fields', lose: (route) => route.abort(), turns: engine() === 'webkit' ? 1 : 0 }, // WebKit は、もう取りに行かない
+      // 頼み直しでは直らない形：しばらくして、1度だけ、読み込み直す。`by` は、その束を読む側。そちらが届くまでの頼みは、先読みで、落ちても、読むときに頼み直す。
+      for (const { what, path, look, file, by, lose, turns } of [
+        { what: '画面の束が読む、その先の束', path: '/account', look: { own: true }, file: 'name-fields', by: 'account', lose: (route) => route.abort(), turns: engine() === 'webkit' ? 1 : 0 }, // WebKit は、もう取りに行かない
         { what: '載せ替えの途中に、HTML が返った束', path: '/account', look: { own: true }, file: 'account', lose: vanished, turns: engine() === 'webkit' ? 1 : 0 }, // WebKit は、覚えた HTML を使い続ける
         { what: '途中で切れて、読めない束', path: '/bag', file: 'late', lose: (route) => route.fulfill({ contentType: 'text/javascript', body: 'export const A = {' }), turns: 1 },
       ]) {
         let opens = () => 0;
+        let read = by === undefined;
         let over = 0;
+        const lost = new Set();
+        const named = (one, name) => new URL(one.url()).pathname.startsWith(`/assets/${name}-`) && one.url().endsWith('.js');
         const broken = await open(browser, path, { look, before: async (p) => {
           opens = loadsOf(p);
-          await p.route(`**/assets/${file}-*.js`, (route) => { over ||= Date.now() + 300; return Date.now() < over ? lose(route) : route.fallback(); });
+          p.on('requestfinished', (one) => { read ||= named(one, by); });
+          // 読み始めてから 0.3 秒と、その前の先読みを、落とす。どれを落とすかは、頼んだときに決める（答えるのは、ずっとあとになることがある）。
+          p.on('request', (one) => {
+            if (!named(one, file)) return;
+            const first = opens() === 1;
+            if (read && first) over ||= Date.now() + 300;
+            if (over === 0 ? first : Date.now() < over) lost.add(one);
+          });
+          await p.route(`**/assets/${file}-*.js`, (route) => (lost.has(route.request()) ? lose(route) : route.fallback()));
         } });
         await arrived(broken);
-        same(`${what}が、はじめの 0.3 秒だけ届かない：何も押さなくても、描ける。読み込み直した数`, [await broken.getByRole('button', { name: 'もう一度' }).count(), opens() - 1], [0, turns]);
+        same(`${what}が、読み始めの 0.3 秒だけ届かない：何も押さなくても、描ける。読み込み直した数`, [await broken.getByRole('button', { name: 'もう一度' }).count(), opens() - 1], [0, turns]);
       }
     },
 

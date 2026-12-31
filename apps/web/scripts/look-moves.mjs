@@ -417,6 +417,7 @@ export function moveChecks({ FRAME, open, same, until, still, flushed, link, men
         await page.getByRole('button', { name: `下の操作を ${bars} に`, exact: true }).click();
         await page.waitForTimeout(120);
         same(`${bars}：いちばん高い面に合わせる`, await until(lift, want), want);
+        await until(() => page.evaluate(() => globalThis.lifts.at(-1)), want); // 書き留めるのは、次のこま
       }
       same('入れ替えのあいだも、1コマも抜けない', await page.evaluate(() => globalThis.lifts), ['72px', '120px', '72px', '120px', '72px', '120px']);
       await page.getByRole('button', { name: '下の操作をしまう' }).click();

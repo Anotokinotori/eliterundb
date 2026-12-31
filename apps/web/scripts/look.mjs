@@ -51,7 +51,10 @@ if (served) args.pop();
 /** 名前のあとに書いた値を、引数から取り出す。 */
 const taken = (name) => {
   const at = args.indexOf(name);
-  return at < 0 ? '' : (args.splice(at, 2)[1] ?? '');
+  if (at < 0) return '';
+  const [, value] = args.splice(at, 2);
+  if (!value) throw new Error(`${name} のあとに、値を書きます。`); // だまって、ふつうの形で走らない
+  return value;
 };
 const only = taken('--only');
 const slow = taken('--slow');
