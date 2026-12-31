@@ -1,0 +1,275 @@
+/* 作業の場所（DK-0194）：床に地図、その上に板1枚。広ければ左、狭ければ下。 */
+@layer components {
+  .root {
+    display: flex;
+    flex: 1 1 0;
+    min-height: 0;
+  }
+  .half {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: clip;
+    isolation: isolate;
+    container-type: size;
+  }
+  .beside {
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+    border-inline-start: 1px solid var(--color-rule-strong);
+  }
+  .beside:empty {
+    display: none;
+  }
+  .map {
+    position: absolute;
+    inset: 0;
+  }
+  .later {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    background-color: var(--color-paper);
+  }
+
+  .panel {
+    --pad: 20px;
+    position: absolute;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+  }
+  .inside {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+    padding: 18px var(--pad);
+    overflow: hidden auto; /* とても低い所・字を大きくした人：題と操作を足して入らなければ、板ごと流れる */
+    overscroll-behavior: contain;
+  }
+  /* 左の端は、領域の頭と、そろえる。 */
+  .wide > .panel {
+    inset-block: 16px;
+    left: max(12px, (100% - min(var(--lane, var(--container-wide)), 100% - 2 * var(--spacing-gutter))) / 2);
+    width: min(clamp(21.25rem, 26vw, 25.625rem), 100% - 24px);
+  }
+  .narrow > .panel {
+    --pad: 16px;
+    inset: auto 0 0;
+    max-height: 100%;
+    border-width: 1px 0 0;
+    border-radius: 18px 18px 0 0; /* 規格外：下から出る板の、上の2つの角 */
+    background-color: var(--color-sheet);
+    backdrop-filter: none;
+  }
+  .narrow .inside {
+    gap: 10px;
+    padding-block: 0 calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+  .narrow[data-open='low'] .inside {
+    flex-basis: auto;
+  }
+  /* 広げる動きの途中で、下に、すき間を見せない。 */
+  .narrow > .panel::after {
+    content: '';
+    position: absolute;
+    inset: 100% 0 auto;
+    height: 100dvh;
+    background-color: inherit;
+  }
+  .narrow[data-open='half'] > .panel {
+    height: max(50%, min(20rem, 100% - 7rem));
+  }
+  .narrow[data-open='full'] > .panel {
+    height: 100%;
+    border-radius: 0;
+  }
+
+  .grip {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 8px -8px;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .grip button[aria-disabled='true'] > svg {
+    opacity: 0.35;
+  }
+  .bar {
+    width: 40px;
+    height: 4px;
+    border-radius: var(--radius-full);
+    background-color: var(--color-edge);
+  }
+
+  .top {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .up {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: 2px;
+    min-height: 32px;
+    margin-inline-start: -4px;
+    padding-inline-end: 8px;
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+  }
+  /* 指で押すときは、44px まで受ける。 */
+  @media (pointer: coarse) {
+    .up {
+      position: relative;
+    }
+    .up::after {
+      content: '';
+      position: absolute;
+      inset: calc((100% - var(--spacing-control)) / 2) 0;
+    }
+  }
+  @media (hover: hover) {
+    .up:hover {
+      color: var(--color-ink);
+    }
+  }
+  .line {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 34px;
+  }
+  .title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: var(--text-title);
+    font-weight: var(--font-weight-black);
+    line-height: var(--text-title--line-height);
+    overflow-wrap: anywhere;
+  }
+  /* 本文が替わったときに、焦点を受ける。替わったことは、中身で分かるので、輪は出さない。 */
+  .title:focus-visible {
+    outline: none;
+  }
+  .fixed {
+    flex: none;
+  }
+  .pane {
+    flex: 1 0 0;
+    min-height: 3rem;
+    margin-inline: calc(-1 * var(--pad));
+    padding: 0 var(--pad) 8px;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  .foot {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 12px;
+    border-top: 1px solid var(--color-rule);
+  }
+  .foot > :first-child:not(.subs) {
+    width: 100%;
+  }
+  .subs {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 2px 8px;
+    margin-inline: -8px;
+  }
+  /* 右下の物（AI 相談）に、さいごの行が、隠れたままにならない。 */
+  .narrow .pane:last-child {
+    padding-bottom: calc(var(--dock-h, 0px) + 24px);
+  }
+  /* たたんだ板：中身は、流していた所のまま、しまう。 */
+  .narrow[data-open='low'] .fixed,
+  .narrow[data-open='low'] .pane {
+    flex: 0 0 0;
+    height: 0;
+    min-height: 0;
+    padding-block: 0;
+    margin-top: -10px;
+    overflow: hidden;
+    visibility: hidden;
+  }
+
+  /* 横に倒した電話など、とても低い所：上と下を、1行ずつにする。 */
+  @container (height < 20rem) {
+    /* 枠が、ページごと流れる高さ：板の端まで流したら、続けて、ページが流れる。 */
+    .inside,
+    .pane {
+      overscroll-behavior: auto;
+    }
+    .wide > .panel {
+      inset-block: 8px;
+    }
+    .wide .inside {
+      gap: 6px;
+      padding-block: 8px;
+    }
+    .wide .top {
+      flex-direction: row;
+      align-items: center;
+      gap: 8px;
+    }
+    .wide .up {
+      flex: none;
+      align-self: center;
+    }
+    .wide .line {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .wide .foot {
+      flex-flow: row wrap;
+      align-items: center;
+      padding-top: 6px;
+    }
+    .wide .foot > :first-child:not(.subs) {
+      flex: 1 1 8rem;
+      width: auto;
+    }
+    .wide .subs {
+      margin-inline: 0;
+    }
+  }
+
+  /* 地図の上。 */
+  .over {
+    display: contents;
+  }
+  .tools {
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 10px;
+    max-width: calc(100% - var(--map-left, 0px));
+    padding: 12px;
+    pointer-events: none;
+  }
+  .tools > * {
+    pointer-events: auto;
+  }
+  .area {
+    position: absolute;
+    inset: auto 0 calc(var(--map-bottom, 0px) + 12px) var(--map-left, 0px);
+    padding-inline: 12px;
+  }
+}

@@ -1,7 +1,7 @@
 import { MAP_CELL } from '@eliterundb/domain';
 import { describe, expect, it } from 'vitest';
 import { tilesOf } from './fakes.ts';
-import { aimed, boxOf, fitZoom, groundOf, kept, limitsOf, middleOf, NO_SIDES, openOf, pointOf, scaleOf, type Sides, spotOf, stretched, type View, zoomedAt } from './view.ts';
+import { aimed, boxOf, fitZoom, groundOf, kept, limitsOf, middleOf, NO_SIDES, openOf, pointOf, scaleOf, type Sides, sidesOf, spotOf, stretched, type View, zoomedAt } from './view.ts';
 
 // 地図の視点の計算（DK-0174）。場所はゲームの座標、点は画面の px。
 
@@ -38,6 +38,24 @@ describe('場所と、画面の点', () => {
     expect(middleOf(SIZE, sides)).toEqual({ x: 720, y: 450 });
     // ほとんど隠れても、点になるまでは引かない。
     expect(openOf(SIZE, sides)).toEqual({ width: 160, height: 160 });
+  });
+});
+
+describe('板に隠れる分', () => {
+  const phone = { width: 390, height: 700 };
+  const half = { ...NO_SIDES, bottom: 350 };
+  it('いっぱいに開いて、地図が見えなくなったら、前の分のまま', () => {
+    expect(sidesOf(half, NO_SIDES, phone)).toBe(half);
+    expect(sidesOf({ ...NO_SIDES, bottom: 700 }, half, phone)).toBe(half);
+    expect(sidesOf({ ...NO_SIDES, bottom: 637 }, half, phone)).toBe(half);
+    // 64px 見えていれば、見えている分だけを数える。
+    expect(sidesOf({ ...NO_SIDES, bottom: 636 }, half, phone)).toEqual({ ...NO_SIDES, bottom: 636 });
+    // 横も、同じ。
+    expect(sidesOf({ ...NO_SIDES, left: 327 }, half, phone)).toBe(half);
+  });
+  it('開いたまま、前の分でも見えない大きさになったら、板は無いものとして数える', () => {
+    expect(sidesOf({ ...NO_SIDES, bottom: 340 }, half, { width: 700, height: 390 })).toEqual(NO_SIDES);
+    expect(sidesOf({ ...NO_SIDES, bottom: 700 }, NO_SIDES, phone)).toEqual(NO_SIDES);
   });
 });
 

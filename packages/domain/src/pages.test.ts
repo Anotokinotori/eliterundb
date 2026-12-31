@@ -16,6 +16,18 @@ const opened = (href: string) => {
 };
 const asIssued = (href: string, page: string) => ({ page, strange: false, ...(href.includes('sheet=') && { read: href }) });
 
+test('外側が同じ画面は、枠・組み方・読める条件が同じ。外側があるのは、作業の場所だけ', () => {
+  const [shells, rows] = [new Map<string, object>(), PAGE_KEYS.map((page) => PAGES[page])];
+  for (const { shell, frame, layout, bare, open, guest } of rows) {
+    if (shell === undefined) continue;
+    const same = { frame, layout, bare, open, guest };
+    expect(same, shell).toEqual(shells.get(shell) ?? same);
+    shells.set(shell, same);
+    expect(layout, shell).toBe('work');
+  }
+  expect([...shells.keys()]).toEqual(['routes', 'ownRoutes', 'tsurumi']);
+});
+
 test('配った住所は、どれも、今も、書いてある画面を開く', () => {
   for (const [href, page] of Object.entries(ISSUED)) {
     if (page === 'server') expect(servedFirst(href), href).toBe(true);

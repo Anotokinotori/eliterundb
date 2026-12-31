@@ -1,0 +1,35 @@
+/* 範囲を囲んでいるあいだの、案内（DK-0195）。 */
+@layer components {
+  .place {
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
+  }
+  .tool {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: 100%;
+    padding: 10px 12px 12px;
+    border-radius: var(--radius-part);
+    pointer-events: auto;
+  }
+  .says {
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+  }
+  .touch {
+    display: none;
+  }
+  @media (any-pointer: coarse) {
+    .touch {
+      display: inline;
+    }
+  }
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}

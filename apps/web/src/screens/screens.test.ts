@@ -1,10 +1,21 @@
-import { onceMarkSchema, type PageKey, PAGES, SHEETS } from '@eliterundb/domain';
+import { onceMarkSchema, PAGE_KEYS, type PageKey, PAGES, SHEETS } from '@eliterundb/domain';
 import { expect, test } from 'vitest';
 import { FIRSTS } from './firsts.ts';
-import { place, SCREENS, SHEET_PARTS } from './screens.ts';
+import { PAGE_FEATURES } from './features.ts';
+import { place, SCREENS, SHEET_PARTS, SHELLS } from './screens.ts';
 
 test('住所の表にある入れ物には、どれも中身があり、表に無い中身は、無い', () => {
   expect(Object.keys(SHEET_PARTS).sort()).toEqual(Object.keys(SHEETS).sort());
+});
+
+test('外側の束：表に無い名前は、無い。外側のある画面を1つでも作ったら、外側もある。同じ外側の画面は、機能も同じ', () => {
+  const inside = (shell: string) => PAGE_KEYS.filter((page) => PAGES[page].shell === shell);
+  const all = new Set(PAGE_KEYS.flatMap((page) => PAGES[page].shell ?? []));
+  for (const name of Object.keys(SHELLS)) expect(all).toContain(name);
+  for (const name of all) {
+    expect(Object.hasOwn(SHELLS, name), name).toBe(inside(name).some((page) => SCREENS[page] !== place));
+    expect(new Set(inside(name).map((page) => PAGE_FEATURES[page]?.feature)).size, name).toBe(1);
+  }
 });
 
 /** パンくずの出る画面か（frame.tsx の Subheader）。 */

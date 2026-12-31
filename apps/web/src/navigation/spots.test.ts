@@ -8,7 +8,9 @@ const kept = new Map<string, string>();
 let writes = 0;
 const page = { scrollY: 0 };
 const listen = { addEventListener: (type: string, run: () => void) => void heard.set(type, run), removeEventListener: () => {} };
-const doc = { ...listen, querySelectorAll: () => links, activeElement: null };
+/** いま出ている、流せる所の名前。 */
+let shown: string[] = [];
+const doc = { ...listen, querySelectorAll: () => links, querySelector: (at: string) => shown.find((name) => at === `[data-pane="${name}"]`) ?? null, activeElement: null };
 let links: object[] = [];
 
 beforeEach(() => {
@@ -17,6 +19,8 @@ beforeEach(() => {
   writes = 0;
   vi.stubGlobal('window', Object.assign(page, listen, { scrollTo: (_: number, y: number) => (page.scrollY = y) }));
   vi.stubGlobal('document', doc);
+  vi.stubGlobal('CSS', { escape: (name: string) => name });
+  shown = [];
   vi.stubGlobal('history', {});
   vi.stubGlobal('sessionStorage', { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void (writes++, kept.set(key, value)) });
 });
@@ -28,7 +32,7 @@ const scroll = (y: number) => {
   page.scrollY = y;
   heard.get('scroll')?.({ target: doc });
 };
-const spots = () => new Map(JSON.parse(kept.get('erd:spots') ?? '[]') as [string, { y: number; pressed?: [string, number, string] }][]);
+const spots = () => new Map(JSON.parse(kept.get('erd:spots') ?? '[]') as [string, { y: number; pressed?: [string, number, string]; panes: object; kept?: object }][]);
 
 test('動いているあいだは書かず、止まったら書く', () => {
   new Spots().start('a', false);
@@ -85,6 +89,7 @@ test('住所で開いた入れ物の中のリンクは、覚える。中の位�
     }
   }
   vi.stubGlobal('HTMLElement', Box);
+  shown = ['list'];
   for (const pane of ['sheet:run.1', 'list']) heard.get('scroll')?.({ target: new Box(pane) });
   all.start('c', true, ['sheet:run.1', 'sheet:setup.']);
   expect(spots().get('c')).toMatchObject({ panes: { 'sheet:run.1': [0, 40], list: [0, 40] } });
@@ -132,4 +137,46 @@ test('読み込み直しても、続きから。60 件まで', () => {
   for (let i = 0; i < 70; i++) all.start(String(i), false);
   const next = new Spots();
   expect([spots().size, next.has('9'), next.has('10'), next.has('69')]).toEqual([60, false, true, true]);
+});
+
+test('同じ画面のまま、流せる所が無くなっていたら、その位置は、引き継がない', () => {
+  class Box {
+    readonly dataset;
+    scrollLeft = 0;
+    scrollTop = 40;
+    constructor(pane: string) {
+      this.dataset = { pane };
+    }
+  }
+  vi.stubGlobal('HTMLElement', Box);
+  const all = new Spots();
+  all.start('list', false);
+  for (const pane of ['list', 'side']) heard.get('scroll')?.({ target: new Box(pane) });
+  shown = ['side'];
+  all.start('one', true);
+  expect([spots().get('list')?.panes, spots().get('one')?.panes]).toEqual([{ list: [0, 40], side: [0, 40] }, { side: [0, 40] }]);
+});
+
+test('置き換えた1件は、忘れる：何度置き換えても、前の画面の位置が、押し出されない', () => {
+  const all = new Spots();
+  all.start('list', false);
+  scroll(500);
+  all.start('0', false);
+  for (let i = 1; i <= 100; i++) all.start(String(i), true, [], true);
+  expect([[...spots().keys()], spots().get('list')?.y]).toEqual([['list', '100'], 500]);
+});
+
+test('画面が渡した物を、1件ごとに覚える。同じ画面のままなら、引き継ぐ。書くのは、止まってから', () => {
+  const all = new Spots();
+  all.start('a', false);
+  writes = 0;
+  for (let x = 0; x < 50; x++) all.keep('a', 'map', { x });
+  all.keep('gone', 'map', { x: 1 });
+  expect([writes, all.kept('a', 'map'), all.kept('a', 'other'), all.kept('gone', 'map')]).toEqual([0, { x: 49 }, undefined, undefined]);
+  vi.advanceTimersByTime(1000);
+  expect([writes, spots().get('a')?.kept]).toEqual([1, { map: { x: 49 } }]);
+  all.start('b', true);
+  all.keep('b', 'map', { x: 7 });
+  all.start('c', false);
+  expect([all.kept('a', 'map'), all.kept('b', 'map'), all.kept('c', 'map'), new Spots().kept('a', 'map')]).toEqual([{ x: 49 }, { x: 7 }, undefined, { x: 49 }]);
 });

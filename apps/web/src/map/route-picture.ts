@@ -215,9 +215,11 @@ export class RoutePictures {
     const pen = canvas.getContext('2d');
     if (pen === null) return 'cancelled';
     const hasGround = map !== null && this.#hasGround(map, level, box);
-    pen.fillStyle = hasGround ? OUTSIDE : token('--color-wash');
+    // 絵の無い所は、薄い面。マスが一部だけのとき、濃い色は、地図の外だけ。
+    const blank = token('--color-wash');
+    pen.fillStyle = hasGround ? OUTSIDE : blank;
     pen.fillRect(0, 0, canvas.width, canvas.height);
-    if (hasGround) paintGround(pen, { tiles: map.tiles, shelf: this.#shelf, view, middle, ratio, level, box, now: performance.now(), fade: 0 });
+    if (hasGround) paintGround(pen, { tiles: map.tiles, shelf: this.#shelf, view, middle, ratio, level, box, now: performance.now(), fade: 0, blank });
     this.#hasHole ||= !hasGround || tiles.some((path) => this.#shelf.stateOf([path]) === 'lost');
     const unit = unitOf({ width, height });
     const isSmall = unit < 1;

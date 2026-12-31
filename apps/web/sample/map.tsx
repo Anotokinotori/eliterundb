@@ -4,7 +4,7 @@
 // - `?map=real`：手元の、本物の置き場所（apps/mapdata。http://localhost:8282）から引く。
 // - `&marks`：本物の印の層（map-marks.tsx。敵の印 5,000・ワープ 822・採用率。`&only=waypoint,uses` で、はじめに出すものを選ぶ）。`&glass`：大きなすりガラスの板を重ねる。`&page`：ページの一部として置く。
 // - `&route`：ルートの線と地点（map-route.tsx。`&range=0-1`：選んだ区間・`&mode=edit`：直す・`&other`：くらべる線）。`&pictures`：ルートの絵を、1枚ずつ、並べる。
-// - `&slow=ミリ秒`：絵を遅らせる。`&at=地図の番号`：はじめの地図。
+// - `&slow=ミリ秒`：絵を遅らせる。`&at=地図の番号`：はじめの地図。`&waits`：言われるまで、何も出さない。
 // 動きと重さを見る道具（scripts/look-map.mjs）は、`window.sampleMap` から触る。
 import { mapGridOf, type MapEntry, type MapFloors, MAP_CELL, MAP_COLOR_CELLS, MAP_TILE_SIDE } from '@eliterundb/domain';
 import { Suspense, use, useEffect, useState } from 'react';
@@ -73,12 +73,12 @@ async function drawing(path: string): Promise<Blob> {
 }
 
 /** にせの、地図のデータ。止まる・届かない・遅い・欠けるを、外から替える。 */
-class SampleMaps implements MapSource, MarkSource {
+export class SampleMaps implements MapSource, MarkSource {
   state: MapsShown['state'] = 'ready';
   slow: number;
   /** 取れないものか。`nth`：その道を頼んだのが、何度めか（1から）。 */
   loses: (path: string, nth: number) => boolean = () => false;
-  /** 答えを、いつまで握っておくか（省けば、`slow` のとおり）。階のほか。 */
+  /** 答えを、いつまで握っておくか（省けば、`slow` のとおり）。 */
   waits: (path: string, nth: number) => Promise<unknown> | null = () => null;
   readonly asked: string[] = [];
   /** まだ答えていない絵の数。 */
@@ -111,7 +111,10 @@ class SampleMaps implements MapSource, MarkSource {
     this.#shown = { state: 'ready', maps: this.#maps };
     this.tell();
   }
-  readonly floors = (map: MapEntry): Promise<MapGot<MapFloors>> => Promise.resolve(this.loses(map.floors, 1) ? { type: 'offline' } : { type: 'ok', value: map.id === '1' ? floorsOf(this.#version) : { groups: [] } });
+  readonly floors = async (map: MapEntry): Promise<MapGot<MapFloors>> => {
+    await this.waits(map.floors, 1);
+    return this.loses(map.floors, 1) ? { type: 'offline' } : { type: 'ok', value: map.id === '1' ? floorsOf(this.#version) : { groups: [] } };
+  };
   readonly warps = (map: MapEntry) => this.#data(map.warps, () => warpsOf(map.id));
   readonly enemies = (map: MapEntry) => this.#data(map.enemies ?? '', () => enemiesOf(this.#version));
   /** 1つ頼む。やめたら、すぐ終わる（本物の要求と、同じ）。返すもの：取れなかったか。 */
@@ -213,7 +216,7 @@ function Pictures() {
 function Page() {
   useSettledFonts();
   const maps = use(sourceOf());
-  const [stage] = useState(() => new MapStage(maps, QUERY.has('at') ? { map: QUERY.get('at') ?? '' } : {}));
+  const [stage] = useState(() => new MapStage(maps, { ...(QUERY.has('at') && { map: QUERY.get('at') ?? '' }), waits: QUERY.has('waits') }));
   const [marks] = useState(() => (QUERY.has('marks') ? marksOn(stage, maps) : null));
   const [route] = useState(() => (QUERY.has('route') ? new MapRoute(stage, maps) : null));
   const [isOpen, setOpen] = useState(QUERY.has('glass'));

@@ -9,10 +9,10 @@ import { openApp } from './app/app.tsx';
 import { styled } from './design/styled.ts';
 import { NEWS, PAGE_FEATURES } from './screens/features.ts';
 import { FIRSTS } from './screens/firsts.ts';
-import { SCREENS, SHEET_PARTS } from './screens/screens.ts';
+import { SCREENS, SHEET_PARTS, SHELLS } from './screens/screens.ts';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('画面を置く場所（#root）が、index.html にありません。');
 
-const app = openApp(SCREENS, { sheets: SHEET_PARTS, firsts: FIRSTS, features: PAGE_FEATURES, news: NEWS }); // サイトの今は、見た目を待たずに、聞き始める
+const app = openApp(SCREENS, { shells: SHELLS, sheets: SHEET_PARTS, firsts: FIRSTS, features: PAGE_FEATURES, news: NEWS }); // サイトの今は、見た目を待たずに、聞き始める
 void styled().then(() => createRoot(root).render(<StrictMode>{app}</StrictMode>));

@@ -13,7 +13,7 @@ import { TextField } from '../../src/ui/field.tsx';
 
 /** 確かめが、ページを開く前に置く、仕掛け。 */
 declare global {
-  var look: { slow?: boolean; broken?: boolean; ai?: 'on' | 'off'; firsts?: boolean; app?: boolean; whole?: boolean; news?: boolean; admin?: boolean; about?: boolean; own?: boolean; mode?: EntranceMode } | undefined;
+  var look: { slow?: boolean; broken?: boolean; ai?: 'on' | 'off'; firsts?: boolean; app?: boolean; whole?: boolean; news?: boolean; admin?: boolean; about?: boolean; own?: boolean; work?: boolean; mode?: EntranceMode } | undefined;
   /** 確かめが、端末の保存に書く口。 */
   var records: Records | undefined;
   /** 確かめが、遅れていた中身を届ける口（look.slow。home.tsx）。 */

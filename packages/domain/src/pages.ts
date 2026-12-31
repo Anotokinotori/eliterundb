@@ -19,6 +19,11 @@ type PageRow = Row & {
   readonly up?: string;
   readonly frame: Frame;
   readonly layout?: Layout;
+  /**
+   * 画面が替わっても残る、外側（地図と板）の名前（DK-0194）。同じ名前の画面のあいだは、1つの場所：地図・板・焦点を、そのままにして、本文だけを替える。
+   * 枠・組み方・機能・読める条件は、同じ名前の画面どうしで、同じにする（試験が見る）。
+   */
+  readonly shell?: string;
   /** サブヘッダーを出さない（UI-DEC-0038@r5）。 */
   readonly bare?: true;
   /** ログインの前にも、サイトを止めているあいだも、読める。端末のデータ（`useDevice`）は、使えない。 */
@@ -31,13 +36,13 @@ const TABLE = {
   home: { path: '/', title: 'ホーム', frame: 'public', bare: true },
   records: { path: '/records', title: '条件から探した記録', frame: 'public', bare: true },
   record: { path: '/records/$public', title: '記録の詳細', up: 'home', frame: 'public' },
-  routes: { path: '/routes/$route?', title: 'ルート', one: 'ルートの詳細', up: 'home', frame: 'public', layout: 'work' },
+  routes: { path: '/routes/$route?', title: 'ルート', one: 'ルートの詳細', up: 'home', frame: 'public', layout: 'work', shell: 'routes' },
   submit: { path: '/submit', title: '記録の申請', up: 'home', frame: 'public' },
 
   hunt: { path: '/hunt', title: '自分の狩り', up: 'home', frame: 'hunt', layout: 'full' },
   huntHistory: { path: '/hunt/history', title: '狩り履歴', up: 'hunt', frame: 'hunt' },
-  huntRoutes: { path: '/hunt/routes/$own?', title: 'ルート', alone: '自分のルート', one: 'ルートの詳細', up: 'hunt', frame: 'hunt', layout: 'work' },
-  huntRouteEdit: { path: '/hunt/routes/$own/edit', title: '編集', alone: 'ルートの編集', up: 'huntRoutes', frame: 'hunt', layout: 'work' },
+  huntRoutes: { path: '/hunt/routes/$own?', title: 'ルート', alone: '自分のルート', one: 'ルートの詳細', up: 'hunt', frame: 'hunt', layout: 'work', shell: 'ownRoutes' },
+  huntRouteEdit: { path: '/hunt/routes/$own/edit', title: '編集', alone: 'ルートの編集', up: 'huntRoutes', frame: 'hunt', layout: 'work', shell: 'ownRoutes' },
   huntCompare: { path: '/hunt/compare', title: '動画比較', up: 'hunt', frame: 'hunt', layout: 'full' },
   huntCalendar: { path: '/hunt/calendar', title: 'カレンダー', up: 'hunt', frame: 'hunt' },
 
@@ -45,10 +50,10 @@ const TABLE = {
   bag: { path: '/bag', title: 'バッグ', up: 'home', frame: 'public' },
   wishes: { path: '/wishes', title: '祈願', up: 'home', frame: 'public' },
   wishPlan: { path: '/wishes/plan', title: '計画', alone: '祈願の計画', up: 'wishes', frame: 'public' },
-  tsurumi: { path: '/tsurumi', title: '鶴観調整プランナー', up: 'routes', frame: 'public', layout: 'work' },
-  tsurumiCurrent: { path: '/tsurumi/current', title: 'いまの配置', alone: '鶴観のいまの配置', up: 'tsurumi', frame: 'public', layout: 'work' },
-  tsurumiGoal: { path: '/tsurumi/goal', title: '目標の配置', alone: '鶴観の目標の配置', up: 'tsurumi', frame: 'public', layout: 'work' },
-  tsurumiPlan: { path: '/tsurumi/plan', title: '調整の計画', alone: '鶴観の調整の計画', up: 'tsurumi', frame: 'public', layout: 'work' },
+  tsurumi: { path: '/tsurumi', title: '鶴観調整プランナー', up: 'routes', frame: 'public', layout: 'work', shell: 'tsurumi' },
+  tsurumiCurrent: { path: '/tsurumi/current', title: 'いまの配置', alone: '鶴観のいまの配置', up: 'tsurumi', frame: 'public', layout: 'work', shell: 'tsurumi' },
+  tsurumiGoal: { path: '/tsurumi/goal', title: '目標の配置', alone: '鶴観の目標の配置', up: 'tsurumi', frame: 'public', layout: 'work', shell: 'tsurumi' },
+  tsurumiPlan: { path: '/tsurumi/plan', title: '調整の計画', alone: '鶴観の調整の計画', up: 'tsurumi', frame: 'public', layout: 'work', shell: 'tsurumi' },
 
   ai: { path: '/ai', title: 'AI相談', up: 'home', frame: 'public' },
   aiSetup: { path: '/ai/setup', title: '準備', alone: 'AI相談の準備', up: 'ai', frame: 'public' },

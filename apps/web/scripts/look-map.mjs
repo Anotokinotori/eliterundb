@@ -516,6 +516,86 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       same('エラーが無い', page.troubles, []);
     },
 
+    async '地図：言われるまで待つ・届く前に選んだ階・いっぱいに開いた板'(browser) {
+      const page = await open(browser, { url: `${HOME}?map&glass&waits` });
+      await until(() => stateOf(page), 'waiting');
+      await inside(page, ({ stage }) => {
+        window.views = [];
+        stage.add({ order: 9, draw: (_pen, { map, view }) => window.views.push([map.id, view.x, view.y, view.zoom].join(' ')) });
+      });
+      await page.waitForTimeout(500);
+      same('言われるまでは、待っているまま。絵も、頼まない', [await stateOf(page), await look(page), await inside(page, ({ maps }) => maps.asked.length), await page.evaluate(() => window.views)], ['waiting', null, 0, []]);
+      // 階のある場所は見えていて、真ん中には無い。
+      const PLACE = { spot: { x: 400, y: 250 }, zoom: 0 };
+      const late = () =>
+        inside(page, ({ stage, maps }, aim) => {
+          const wait = new Promise((done) => (window.free = done));
+          maps.waits = (path) => (path.startsWith('/floors/') ? wait : null);
+          stage.show('1', aim);
+          stage.pick('10');
+        }, PLACE);
+      await late();
+      await until(() => stateOf(page), 'ready');
+      await calm(page);
+      same('言われた所だけを見せる（ほかの所を、1こまも見せない）', await page.evaluate(() => [...new Set(window.views)]), ['1 400 250 0']);
+      const here = await look(page);
+      const chosen = () => page.evaluate(() => document.querySelector('[data-map] input:checked')?.parentElement.textContent ?? null);
+      same('階のデータが届く前は、選んだことだけを覚えている', [here.floor, await chosen()], ['10', null]);
+      await page.evaluate(() => window.free());
+      same('届いたら、選んである', [await until(chosen, 'B1'), await look(page)], ['B1', here]);
+      // 板を、地図の端から端まで開いて、もとに戻す。
+      const board = page.getByTestId('board');
+      const widen = async (width) => {
+        await board.evaluate((el, to) => (el.style.width = to), width);
+        await page.waitForTimeout(100);
+        await calm(page);
+      };
+      await widen('calc(100% - 24px)');
+      same('板をいっぱいに開いても、見ていた所と、選んだ階は、そのまま', [await look(page), await chosen()], [here, 'B1']);
+      await widen('');
+      same('もとに戻しても、そのまま', [await look(page), await chosen()], [here, 'B1']);
+      // 別の地図へ行って戻ったとき・地図が止まって戻ったときも、前の階。
+      const swap = async (to, aim) => {
+        await inside(page, ({ stage }, [id, where]) => stage.show(id, where), [to, aim]);
+        await calm(page);
+      };
+      await swap('2');
+      const away = [(await look(page)).floor, await chosen()];
+      await swap('1');
+      same('別の地図へ行って戻ると、前に見ていた所と、前の階', [away, await until(chosen, 'B1'), await look(page)], [[null, null], 'B1', here]);
+      await inside(page, ({ maps }) => maps.tell('stopped'));
+      await until(() => stateOf(page), 'stopped');
+      await inside(page, ({ maps }) => maps.tell('ready'));
+      same('地図が止まって戻っても、前の階', [await until(chosen, 'B1'), await look(page)], ['B1', here]);
+      await swap('2');
+      await swap('1', PLACE);
+      same('見せる所を言って戻ると、地上', [await until(chosen, '地上'), (await look(page)).floor], ['地上', null]);
+      await swap('1', { spot: { x: -3000, y: 250 }, zoom: 0 });
+      await inside(page, ({ stage }, aim) => (stage.go(aim), stage.pick('10'), stage.show('2')), PLACE);
+      await swap('1');
+      same('着く前に、別の地図へ行って戻っても、着く先と、そこで選んだ階', [await until(chosen, 'B1'), await look(page)], ['B1', here]);
+      // 階のデータが届く前に、地上へ戻した・別の地図へ行って、戻った。
+      const again = async (then) => {
+        await swap('2');
+        await late();
+        await inside(page, then);
+        await page.evaluate(() => window.free());
+        await calm(page);
+      };
+      await again(({ stage }) => stage.pick(null));
+      same('届く前に、地上へ戻したら、地上のまま', [await until(chosen, '地上'), (await look(page)).floor], ['地上', null]);
+      await again(({ stage }) => (stage.show('2'), stage.show('1')));
+      same('届く前に、別の地図へ行って戻っても、選んだ階', [await until(chosen, 'B1'), (await look(page)).floor], ['B1', '10']);
+      await again(({ stage }) => (stage.show('2'), stage.show('1', { spot: { x: 0, y: 250 }, zoom: 0 })));
+      same('届く前に、別の所を言われたら、忘れる', [await until(chosen, '地上'), (await look(page)).floor], ['地上', null]);
+      same('エラーが無い', page.troubles, []);
+      // 全体を見せるように言う・一覧が、あとから来る。
+      const other = await open(browser, { url: `${HOME}?map&waits` });
+      await until(() => stateOf(other), 'waiting');
+      await inside(other, ({ stage }) => stage.whole());
+      same('全体を見せるように言っても、始まる', [await until(() => stateOf(other), 'ready'), (await look(other)).map], ['ready', '1']);
+    },
+
     async '地図：絵の取り方と、片付け'(browser) {
       const page = await open(browser, { url: `${HOME}?map&slow=60`, width: 3840, height: 2160 });
       await page.evaluate(() => {

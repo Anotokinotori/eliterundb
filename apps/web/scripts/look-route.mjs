@@ -804,6 +804,34 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
         return all;
       }, same3);
       same('マスが届かなくても、前に描いた細かさのマスで、地面を描く', kept, [['ground', true, true], ['ground', true, true], ['ground', true, true]]);
+      // もっと広い絵では、届いているマスが、一部だけ。まだ無い所は薄い面、地図の外だけが濃い色。
+      const partly = await inside(one, async ({ pictures, maps }, [near, wide]) => {
+        const own = new pictures.constructor(maps);
+        const drawn = async (stops) => {
+          const canvas = document.createElement('canvas');
+          const how = await Promise.race([own.paint(canvas, { stops, range: null, width: 480, height: 320, ratio: 1 }, new AbortController().signal), new Promise((done) => setTimeout(done, 20_000, '描き終わらない'))]);
+          const { data } = canvas.getContext('2d').getImageData(0, 0, 480, 320);
+          const probe = Object.assign(document.createElement('i'), { style: 'color: var(--color-wash)' });
+          document.body.append(probe);
+          const wash = getComputedStyle(probe).color.match(/\d+/g).map(Number);
+          probe.remove();
+          const share = (is) => {
+            let count = 0;
+            for (let i = 0; i < data.length; i += 4) if (is(data[i], data[i + 1], data[i + 2])) count++;
+            return count / (480 * 320);
+          };
+          const isLike = (to) => (r, g, b) => Math.hypot(r - to[0], g - to[1], b - to[2]) < 8;
+          // 左の端の列は、地図の外。
+          return { how, left: isLike([16, 23, 31])(...data.slice(160 * 480 * 4, 160 * 480 * 4 + 3)), dark: share(isLike([16, 23, 31])), wash: share(isLike(wash)), green: share((r, g, b) => g > r + 15 && g > b) };
+        };
+        await drawn(near);
+        maps.loses = () => true;
+        const got = await drawn(wide);
+        maps.loses = () => false;
+        return got;
+      }, [same3, [warp(-8000, 3000), group(8000, 3000)]]);
+      // 地図の外は、左右の端の、合わせて 14%。
+      same(`マスが一部だけのときは、無い所を薄い面に、地図の外だけを濃い色にする（${partly.dark.toFixed(3)}）`, [partly.how, partly.left, Math.abs(partly.dark - 0.138) < 0.02, partly.wash > 0.6, partly.green > 0.05], ['ground', true, true, true, true]);
       const font = await inside(one, async ({ pictures, maps }, stops) => {
         const order = { stops, range: null, width: 240, height: 160, ratio: 1 };
         const drawn = async (own) => [await Promise.race([own.paint(document.createElement('canvas'), order, new AbortController().signal), new Promise((done) => setTimeout(done, 20_000, '描き終わらない'))]), own.turn()];
