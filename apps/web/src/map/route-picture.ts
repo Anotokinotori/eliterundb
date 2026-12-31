@@ -4,7 +4,7 @@
 // - 頼まれた順に、少しずつ描く。1度に取りかかるのは、`JOBS` 枚まで。やめたもの（`signal`）の分は、取りかけでも、やめる。
 // - 地図の絵が届かない・止めているときは、線と地点だけを描く。描き終わるまで、canvas には触らない（前の絵のまま）。
 // - 絵のマスは、`Maps` が中身（Blob）で返すものだけを使う。ほかの住所の画像を貼らないので、canvas の中身は、いつも読み出せる。
-import type { MapEntry, RouteStop } from '@eliterundb/domain';
+import { MAP_TILE_SIDE, type MapEntry, type RouteStop } from '@eliterundb/domain';
 import type { Maps, MapsShown } from '../sync/maps.ts';
 import { cellsIn, levelFor, picturesIn } from './cells.ts';
 import { decode } from './decode.ts';
@@ -30,6 +30,10 @@ export type PictureDone = 'ground' | 'bare' | 'cancelled';
 
 /** 1度に取りかかる、絵の数と、マスの数・解いたマスの全部で使ってよい場所（バイト）・続けて描いてよい長さ（ミリ秒）。 */
 const [JOBS, TILES, BYTES, WORK_MS] = [8, 40, 48_000_000, 6];
+/** 数字の書体を待つ長さ（ミリ秒）。過ぎたら、代わりの書体で描く。 */
+const FONT_MS = 3000;
+/** 棚に入る、マスの数。 */
+const MOST = Math.floor(BYTES / (4 * MAP_TILE_SIDE ** 2));
 /** 縦横の短いほうが、この px より小さければ、印を小さくし、数字を出さない。 */
 const SMALL = 200;
 /** 近くだけの区間でも、これより狭くは寄らない（ゲームの座標での幅）。まわりの地形で、どこか分かるように。 */
@@ -125,7 +129,6 @@ export class RoutePictures {
     else this.#shelf.retry();
     if (shown === this.#shown && !this.#hasHole) return;
     [this.#shown, this.#hasHole] = [shown, false];
-    for (const job of this.#jobs) job.plan = null;
     this.#turn++;
     for (const heard of this.#watchers) heard();
     this.#later();
@@ -144,7 +147,8 @@ export class RoutePictures {
     if (this.#ready !== 'yes') {
       if (this.#ready === 'asked') return;
       this.#ready = 'asked';
-      void Promise.allSettled([this.#maps.open(), document.fonts.load(figure(16))]).then(() => {
+      const late = new Promise((done) => setTimeout(done, FONT_MS));
+      void Promise.allSettled([this.#maps.open(), Promise.race([document.fonts.load(figure(16)), late])]).then(() => {
         this.#ready = 'yes';
         this.#later();
       });
@@ -173,21 +177,23 @@ export class RoutePictures {
     const id = mainMap(stops, range) ?? '';
     const shown = this.#maps.shown();
     const map = (shown.state === 'ready' ? shown.maps : []).find((one) => one.id === id) ?? null;
-    const all = shapeOf({ stops, map: id, floor: null, range, next: null, chosen: null, warps: null });
-    const isIn = ({ tone }: { readonly tone: string }): boolean => range === null || tone === 'strong';
-    // 選んだ区間だけを、ふつうの太さで。
-    const shape: RouteShape = { stops: all.stops.filter(isIn).map((one) => ({ ...one, tone: 'plain' })), legs: all.legs.filter(isIn).map((one) => ({ ...one, tone: 'plain' })), doors: [] };
+    const shape = shapeOf({ stops, map: id, floor: null, range: null, next: null, chosen: null, warps: null, only: range });
     const around = routeBox(stops, id, range) ?? [0, 0, 0, 0];
     const size = { width, height };
-    // 端の点の印が、切れないだけの、余白を取る。
+    // 端の点の印と、右へ並べたワープの印が、切れないだけの、余白を取る。
     const unit = unitOf(size);
-    const room = { width: Math.max(1, width - 2 * EDGE * unit), height: Math.max(1, height - 2 * EDGE * unit) };
+    const beside = Math.min(width / 3, Math.max(0, ...shape.stops.map(({ dx }) => dx)) * unit);
+    const room = { width: Math.max(1, width - 2 * EDGE * unit - beside), height: Math.max(1, height - 2 * EDGE * unit) };
     const view = { ...middleSpot(around), zoom: Math.min(fitZoom(around, room), Math.log2(width / LEAST)) };
-    const middle = { x: width / 2, y: height / 2 };
+    const middle = { x: (width - beside) / 2, y: height / 2 };
     const box = boxOf(view, middle, size);
-    // 小さな絵の地面は、細かい画面でも、1倍の絵で足りる。
-    const level = map === null ? 0 : levelFor(map.tiles, view.zoom, 1);
-    return { map, shape, view, middle, box, level, tiles: map === null ? [] : picturesIn(map.tiles, cellsIn(map.tiles, level, box)) };
+    if (map === null) return { map, shape, view, middle, box, level: 0, tiles: [] };
+    // 小さな絵の地面は、細かい画面でも、1倍の絵で足りる。棚に入り切らないほど大きな絵は、粗い段にする（入り切らないと、いつまでも、そろわない）。
+    let level = levelFor(map.tiles, view.zoom, 1);
+    const tilesOn = (one: number): string[] => picturesIn(map.tiles, cellsIn(map.tiles, one, box));
+    let tiles = tilesOn(level);
+    while (tiles.length > MOST && level > map.tiles.zooms[0]) tiles = tilesOn(--level);
+    return { map, shape, view, middle, box, level, tiles };
   }
 
   #paint({ canvas, order: { width, height, ratio } }: Job, { map, shape, view, middle, box, level, tiles }: Plan): PictureDone {

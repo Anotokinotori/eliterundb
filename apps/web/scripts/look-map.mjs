@@ -687,11 +687,9 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       await calm(page);
       const seen = await look(page);
       // 台を持ったまま、外して、出し直す（そのあとも、言うことが、板に隠れない）。
-      await inside(page, async ({ show }) => {
-        show(false);
-        await new Promise((done) => setTimeout(done, 100));
-        show(true);
-      });
+      await inside(page, ({ show }) => show(false));
+      await until(() => page.locator('[data-map]').count(), 0);
+      await inside(page, ({ show }) => show(true));
       await calm(page);
       await page.getByRole('combobox', { name: '地図' }).focus();
       const says = page.locator('[data-map] [role=status]');

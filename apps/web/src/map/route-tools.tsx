@@ -1,8 +1,8 @@
 import type { RouteStop } from '@eliterundb/domain';
-import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type CSSProperties, type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { cx } from '../ui/cx.ts';
 import { useHandOff } from '../ui/hand-off.ts';
-import { IconButton } from '../ui/icon-button.tsx';
+import { IconButton, type IconButtonProps } from '../ui/icon-button.tsx';
 import { AddIcon, LessIcon } from '../ui/icons.tsx';
 import { isComposing } from '../ui/keys.ts';
 import type { MapRoute, RouteShown } from './map-route.ts';
@@ -53,10 +53,10 @@ function Tool({ route, stop, count, isEditing, isMovable, isMoving }: ToolProps)
     if (by !== undefined) route.count(stop, by);
   };
   return (
-    <div ref={self} role="group" aria-label="選んだ地点" data-moving={isMoving || undefined} className={styles.tool}>
-      {canCount ? <IconButton label="1体減らす" icon={LessIcon} aria-disabled={count <= 0} className={styles.less} onClick={() => route.count(stop, -1)} /> : null}
+    <div ref={self} role="group" aria-label="選んだ地点" data-moving={isMoving || undefined} className={styles.tool} style={{ '--beside': route.besideOf(stop) } as CSSProperties}>
+      {canCount ? <CountButton label="1体減らす" icon={LessIcon} aria-disabled={count <= 0} className={styles.less} onClick={() => route.count(stop, -1)} /> : null}
       <button type="button" aria-label={route.nameOf(stop)} aria-describedby={isMovable ? help : undefined} className={styles.mark} onKeyDown={onKeyDown} onClick={() => route.press(stop)} />
-      {canCount ? <IconButton label="1体増やす" icon={AddIcon} aria-disabled={count >= 999} className={styles.more} onClick={() => route.count(stop, 1)} /> : null}
+      {canCount ? <CountButton label="1体増やす" icon={AddIcon} aria-disabled={count >= 999} className={styles.more} onClick={() => route.count(stop, 1)} /> : null}
       {isMovable ? (
         <span id={help} hidden>
           矢印のキーで動かします。{canCount ? '＋と−で、予定の数を変えます。' : null}
@@ -69,6 +69,13 @@ function Tool({ route, stop, count, isEditing, isMovable, isMoving }: ToolProps)
       ) : null}
     </div>
   );
+}
+
+/** 数を増減するボタン。見るだけになった・数の無い地点に替わったときは、消えるので、焦点を、地点へ渡す。 */
+function CountButton(props: IconButtonProps) {
+  const self = useRef<HTMLButtonElement>(null);
+  useHandOff(self, '[role=group]');
+  return <IconButton ref={self} {...props} />;
 }
 
 type RoutePictureProps = {
@@ -86,20 +93,28 @@ type RoutePictureProps = {
 export function RoutePicture({ pictures, stops, range = null, label, className }: RoutePictureProps) {
   const self = useRef<HTMLCanvasElement>(null);
   const [isNear, setNear] = useState(false);
+  /** 大きさがあるか。閉じた箱の中で載ったら、開いたときに描く。 */
+  const [hasRoom, setRoom] = useState(true);
   const turn = useSyncExternalStore(pictures.subscribe, pictures.turn);
   const [first, last] = [range?.first ?? null, range?.last ?? null];
   useEffect(() => {
-    if (self.current === null) return undefined;
+    const el = self.current;
+    if (el === null) return undefined;
     const near = new IntersectionObserver((all) => setNear(all.at(-1)?.isIntersecting ?? false), { rootMargin: '200px' });
-    near.observe(self.current);
-    return () => near.disconnect();
+    const room = new ResizeObserver(() => setRoom(el.clientWidth > 0 && el.clientHeight > 0));
+    near.observe(el);
+    room.observe(el);
+    return () => {
+      near.disconnect();
+      room.disconnect();
+    };
   }, []);
   useEffect(() => {
-    if (self.current === null || !isNear) return undefined;
+    if (self.current === null || !isNear || !hasRoom) return undefined;
     const stop = new AbortController();
     const { clientWidth: width, clientHeight: height } = self.current;
     void pictures.paint(self.current, { stops, range: first === null || last === null ? null : { first, last }, width, height, ratio: Math.min(2, devicePixelRatio) }, stop.signal);
     return () => stop.abort();
-  }, [pictures, stops, first, last, isNear, turn]);
+  }, [pictures, stops, first, last, isNear, hasRoom, turn]);
   return <canvas ref={self} role={label ? 'img' : undefined} aria-label={label || undefined} aria-hidden={label ? undefined : true} className={cx(styles.picture, className)} />;
 }

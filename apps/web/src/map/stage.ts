@@ -122,8 +122,8 @@ export class MapStage {
   /** これから出す地図。一覧が届くまで、覚えておく。 */
   #next: { readonly map: string | undefined; readonly aim: Aim | null } | null;
   #map: MapEntry | null = null;
-  /** 引っ張って動かしている物。`bands`：地図を送り始める、端からの長さ（左・上・右・下）。`spot`：さいごに伝えた場所。 */
-  #held: { readonly drag: MapDrag; readonly bands: Box; point: Point; spot: Spot | null; time: number | null } | null = null;
+  /** 引っ張って動かしている物。`bands`：地図を送り始める、端からの長さ（左・上・右・下）。`insets`：それより端へは、出ない長さ。`spot`：さいごに伝えた場所。 */
+  #held: { readonly drag: MapDrag; readonly bands: Box; readonly insets: Box; point: Point; spot: Spot | null; time: number | null } | null = null;
   /** いまの地図の、いちばん粗い段の絵の全部。 */
   #coarse: readonly string[] = [];
   #isMissing = false;
@@ -216,6 +216,10 @@ export class MapStage {
     this.#shelf.retry();
   }
 
+  /** 引っ張っている物を、途中でやめる（元へ戻る）。指が離れるまで、地図も動かない。引っ張れなくなったときに、層が呼ぶ。 */
+  letGo(): void {
+    this.#hands.letGo();
+  }
   /** 層を載せる。返す関数で、外す。 */
   add(layer: MapLayer): () => void {
     this.#layers.push(layer);
@@ -553,9 +557,9 @@ export class MapStage {
     for (const layer of this.#layers.toReversed()) {
       const drag = layer.grab?.(from, frame, isTouch) ?? null;
       if (drag === null) continue;
-      // 端の近くにあった物は、そこより端へ寄せたときに、送り始める。
-      const bands = this.#edges(from).map((far) => clamp(far, 1, EDGE.band)) as unknown as Box;
-      const held = (this.#held = { drag, bands, point: from, spot: null, time: null });
+      // 端の近くにあった物は、そこより端へ寄せたときに、送り始める。置ける所も、もとの所まで（動かし始めに、中へ跳ねない）。
+      const [bands, insets] = [this.#edges(from).map((far) => clamp(far, 1, EDGE.band)), this.#edges(from).map((far) => clamp(far, 0, EDGE.inset))] as unknown as [Box, Box];
+      const held = (this.#held = { drag, bands, insets, point: from, spot: null, time: null });
       return {
         move: (point) => void (held.point = point),
         end: (isDropped) => {
@@ -582,7 +586,8 @@ export class MapStage {
     const [left, top, right, bottom] = this.#edges(held.point).map((far, at) => clamp(1 - far / (held.bands[at] as number), 0, 1)) as unknown as Box;
     if (past > 0 && left + top + right + bottom > 0) this.#camera.nudge((right - left) * EDGE.speed * past, (bottom - top) * EDGE.speed * past);
     const { view, middle, size: { width, height }, sides } = this.#camera;
-    const spot = spotOf(view, middle, { x: clamp(held.point.x, sides.left + EDGE.inset, width - sides.right - EDGE.inset), y: clamp(held.point.y, sides.top + EDGE.inset, height - sides.bottom - EDGE.inset) });
+    const [l, t, r, b] = held.insets;
+    const spot = spotOf(view, middle, { x: clamp(held.point.x, sides.left + l, width - sides.right - r), y: clamp(held.point.y, sides.top + t, height - sides.bottom - b) });
     if (spot.x !== held.spot?.x || spot.y !== held.spot.y) held.drag.move((held.spot = spot));
   }
   /** マウスを乗せている点（外なら null）。押せる物の上では、指の形にする。 */

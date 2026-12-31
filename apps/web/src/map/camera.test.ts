@@ -370,6 +370,21 @@ describe('指', () => {
     camera.release(null);
     expect([camera.isMoving, camera.view]).toEqual([false, edge]);
   });
+  it('送ったあとは、前に見せていた所へ戻らない。指の下の場所も、送ったあとの物', () => {
+    camera.go({ fit: [0, 0, 900, 500] }, true);
+    camera.grab();
+    camera.nudge(50, 0);
+    camera.release(null);
+    const sent = camera.view;
+    camera.resize({ width: 1200, height: 800 });
+    expect(camera.view).toEqual(sent);
+    // 端の外まで引っ張ったあとで送っても。
+    const from = { x: 600, y: 400 };
+    camera.grab();
+    camera.hold({ x: GROUND.whole[2] + 3000, y: 800 }, from, camera.view.zoom);
+    camera.nudge(-10, 0);
+    expect(camera.spotUnder(from)).toEqual(spotOf(camera.view, camera.middle, from));
+  });
   it('2本の指で送ってから、1本ずつ離しても、離した拍子に、滑らない', () => {
     hands.down(1, { x: 500, y: 400 }, 8);
     hands.down(2, { x: 700, y: 400 }, 8);

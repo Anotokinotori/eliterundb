@@ -77,8 +77,26 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
       }
       const page = await start(browser);
       same('見ているだけのときは、曲がり目を出さない', await ink(page, 2), '青');
+      /** 札を横に見た、線の色（線）と字の色（字）の、出てくる順。真ん中から、白い面が途切れるまでが、札。 */
+      const label = async (spot, down) => {
+        const half = async (way) => {
+          const row = [];
+          const isSheet = (color) => Math.min(...color) > 225;
+          for (let x = 0, gap = 0; x < 160 && gap < 14; x++) {
+            row.push(await colorAt(page, await at(page, spot, [x * way, down])));
+            gap = isSheet(row.at(-1)) ? 0 : gap + 1;
+          }
+          return row.slice(0, row.findLastIndex(isSheet));
+        };
+        const row = [...(await half(-1)).reverse(), ...(await half(1))];
+        const kinds = row.flatMap((color) => (Math.max(...color) < 90 ? ['字'] : isNear(color, BLUE, 60) ? ['線'] : []));
+        return kinds.filter((kind, n) => kind !== kinds[n - 1]).join('');
+      };
+      await go(page, spotOf(8), -0.6);
+      same('ほかの地図へ出る札は、線が、名前へ向かう', await label(8, 32), '線字');
       await inside(page, ({ stage }) => stage.show('3', { spot: { x: -2900, y: 2050 }, zoom: 0 }));
       await settled(page);
+      same('ほかの地図から来る札は、線が、名前から来る', await label({ x: -3000, y: 2000 }, -32), '字線');
       same('ほかの地図では、その地図の分', [await ink(page, { x: -2900, y: 2050 }), await ink(page, { x: -3000, y: 2000 }, [0, -13]), await ink(page, { x: -2800, y: 2100 }, [9, 0])], ['青', '青', '青']);
       // 動かしているあいだも、場所に付いてくる。
       await inside(page, ({ stage }) => stage.show('1'));
@@ -108,7 +126,28 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
       same('ほかの区間は、地点も薄い', [await paleAt(0, [0, -13]), await paleAt(4, [0, -13]), await paleAt(5, [9, 0])], [false, true, true]);
       await show(page, { range: { first: 0, last: 0 }, next: 1 });
       same('走っているときの、次の区間は、薄くしない', [await across(page, 4, 5, 0.3), await paleAt(4, [0, -13]), await paleAt(7, [0, -13])], [plain, false, true]);
-      await show(page, { range: null, next: null });
+      // 選んだ区間の線を、弱い線と、くらべる線が、直角に横切る。
+      const [start_, end] = [spotOf(0), spotOf(1)];
+      const crossed = (part, by) => {
+        const { x, y } = between(0, 1, part);
+        return { x: x + (end.y - start_.y) * by, y: y - (end.x - start_.x) * by };
+      };
+      const { stops: had } = await inside(page, ({ route }) => route.shown());
+      await inside(page, ({ route }, [weak, under]) => {
+        const { stops } = route.shown();
+        const put = (one, to) => ({ ...one, at: { ...one.at, ...to } });
+        route.show({ stops: stops.map((one, n) => (n === 11 || n === 12 ? put(one, weak[n - 11]) : one)), others: [under.map((to) => put(stops[12], to))], range: { first: 0, last: 0 }, next: null });
+      }, [0.32, 0.38].map((part) => [crossed(part, 1), crossed(part, -1)]));
+      await settled(page);
+      const top = [];
+      for (let i = 0; i <= 20; i++) top.push(await ink(page, between(0, 1, 0.29 + i * 0.006)));
+      const pale = await colorAt(page, await at(page, crossed(0.32, 0.1)));
+      const thin = [];
+      for (let i = -4; i <= 4; i++) thin.push(Math.max(...(await colorAt(page, await at(page, crossed(0.38 + i * 0.003, 0.1))))));
+      same('重なった所では、選んだ区間の線が、いちばん上', [[...new Set(top)], pale[2] - pale[0] > 60, Math.min(...thin) < 90], [['青'], true, true]);
+      await show(page, { stops: had, others: [], range: null, chosen: 7 });
+      same('選んだワープも、輪で囲む', Math.max(...(await colorAt(page, await at(page, 7, [16, -16])))) < 60, true);
+      await show(page, { chosen: null });
       for (const [zoom, count, step] of [[-3.3, '地面', '青'], [-1, '青', '青']]) {
         await go(page, HERE, zoom);
         same(`段 ${zoom}：区間の番号は、いつも出る。敵地点の数は、寄ってから`, [await ink(page, 12, [10, 0]), await ink(page, 4, [0, -13])], [count, step]);
@@ -148,6 +187,14 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
         same(`${reducedMotion}：数の丸が、${isFaded ? '短く重ねて' : 'すぐ'}出る`, [colors > 2, isBlue(frames.at(-1).inks[0])], [isFaded, true]);
         await page.context().close();
       }
+      // 数を1つ替えるだけでも、点の列は、まるごと替わる。
+      const page = await start(browser, '&mode=edit');
+      await stretch(page, 10);
+      const inks = await record(page, [[spotOf(3), [9, 0]], [spotOf(5), [9, 0]]]);
+      await inside(page, ({ route }) => route.show({ stops: route.shown().stops.map((one, n) => (n === 1 ? { ...one, plannedCount: 5 } : one)), chosen: 1 }));
+      await settled(page);
+      const frames = await inks();
+      same('点の列が替わっても、ほかの地点の数は、点滅しない', [frames.length > 0, frames.filter(({ inks: all }) => !all.every(isBlue)).length], [true, 0]);
     },
 
     async 'ルート：押す'(browser) {
@@ -258,7 +305,7 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
       await settled(page);
       same('途中で点の列が替わったら、もう動かさない', [(await stopNow(page, 3)).at.x, await said(page)], [-2480, words]);
       // 1こまのあいだに起きたこと：動かして、すぐ離す・動かしてすぐ、点の列が替わる。
-      const flick = async (stop, isSwapped) =>
+      const flick = async (stop, change) =>
         inside(page, async ({ route }, [[x, y], swap]) => {
           const field = document.querySelector('[role=application]');
           field.setPointerCapture = () => undefined;
@@ -266,17 +313,19 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
           send('pointerdown', 0);
           send('pointermove', 10);
           send('pointermove', 50);
-          if (swap) route.show({ stops: route.shown().stops.slice(0, 8) });
-          else return send('pointerup', 50);
+          if (swap === null) return send('pointerup', 50);
+          route.show(swap === 'look' ? { mode: 'look' } : { stops: route.shown().stops.slice(0, 8) });
           await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
           const { moving } = route.shown();
           send('pointerup', 50);
           return moving;
-        }, [await at(page, stop), isSwapped]);
-      await flick(3, false);
+        }, [await at(page, stop), change]);
+      await flick(3, null);
       await settled(page);
       same('動かして、すぐ離しても、離した所へ', Math.abs((await stopNow(page, 3)).at.x - (-2480 + 50 / 2 ** -0.6)) < 1, true);
-      same('動かしてすぐ替わった点の列は、動かさない', [await flick(5, true), (await stopNow(page, 5)).at.x], [null, -2400]);
+      same('動かしてすぐ、見るだけになったら、動かさない', [await flick(5, 'look'), (await stopNow(page, 5)).at.x], [null, -2400]);
+      await show(page, { mode: 'edit' });
+      same('動かしてすぐ替わった点の列は、動かさない', [await flick(5, 'stops'), (await stopNow(page, 5)).at.x], [null, -2400]);
       same('エラーが無い', page.troubles, []);
     },
 
@@ -318,6 +367,39 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
         const { at: last } = await stopNow(page, 1);
         return [grab.length, last.x >= -8192, last.y >= -3584];
       })(), [2, true, true]);
+      // 端のすぐ近く（6px）にあった地点は、まっすぐ下へ動かしても、横へ跳ねない。
+      await show(page, { mode: 'edit' });
+      await go(page, spotOf(5), -0.6);
+      const [near] = await at(page, 5);
+      await go(page, { x: spotOf(5).x + (near - edge - 6) / 2 ** -0.6, y: spotOf(5).y }, -0.6);
+      const by = await at(page, 5);
+      await mouse.move(...by);
+      await mouse.down();
+      await mouse.move(by[0], by[1] + 60, { steps: 6 });
+      await mouse.up();
+      await settled(page);
+      const { at: straight } = await stopNow(page, 5);
+      same('端のすぐ近くの地点は、動かし始めに、跳ねない', [Math.round(by[0] - edge), Math.abs(straight.x - spotOf(5).x) * 2 ** -0.6 <= 1, straight.y > spotOf(5).y], [6, true, true]);
+      await show(page, { stops: await inside(page, ({ route }) => route.shown().stops.map((one, n) => (n === 5 ? { ...one, at: { ...one.at, x: -2400, y: 1820 } } : one))) });
+      // 途中で、引っ張れなくなった。指を離す前に端へ寄せても、地図は動かない。
+      for (const [what, to] of Object.entries({ '点の列が替わった': 'stops', '見るだけになった': 'look', 'ルートを外した': 'off' })) {
+        await show(page, { mode: 'edit' });
+        await go(page, spotOf(5), -0.6);
+        const [x, y] = await at(page, 5);
+        await mouse.move(x, y);
+        await mouse.down();
+        await mouse.move(x + 40, y, { steps: 4 });
+        await settled(page);
+        const held = await inside(page, ({ route }) => route.shown().moving);
+        await inside(page, ({ route, showRoute }, way) => (way === 'off' ? showRoute(false) : route.show(way === 'look' ? { mode: way } : { stops: [...route.shown().stops] })), to);
+        await settled(page);
+        const still = await eyes(page);
+        await mouse.move(edge - 60, y, { steps: 8 });
+        await page.waitForTimeout(300);
+        same(`${what}あとは、端へ寄せても、地図を送らない`, [held, await inside(page, ({ route }) => route.shown().moving), await eyes(page)], [5, null, still]);
+        await mouse.up();
+        await settled(page);
+      }
       same('エラーが無い', page.troubles, []);
       if (engine() !== 'chromium') return;
       const phone = await start(browser, '&mode=edit', PHONE);
@@ -368,6 +450,10 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
         const boxes = [await less.boundingBox(), await more.boundingBox()];
         const side = options.hasTouch ? 44 : 32;
         same(`${name}：印の両どなりに出て、${side}px より小さくない。印は、隠さない`, [boxes.every(({ width, height }) => width >= side && height >= side), boxes[0].x + boxes[0].width <= x - 13, boxes[1].x >= x + 13, await overflow(page)], [true, true, true, 0]);
+        // 横に並べた2つめのワープは、並べた所に。
+        await show(page, { chosen: 15 });
+        const second = await tool.getByRole('button').boundingBox();
+        same(`${name}：同じ場所の2つめのワープは、横に並べた印に重なる`, Math.round(second.x + second.width / 2 - (await at(page, 0))[0]), text ? 52 : 26);
         same(`${name}：エラーが無い`, page.troubles, []);
         await page.context().close();
       }
@@ -375,6 +461,22 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
       const tool = page.getByRole('group', { name: '選んだ地点' });
       await show(page, { chosen: 1 });
       const mark = tool.getByRole('button').nth(1);
+      // マウスを乗せたあとの、地の色と、その濃さ（0〜255）。
+      const plus = tool.getByRole('button', { name: '1体増やす' });
+      const face = () => plus.evaluate(async (el) => {
+        const color = () => getComputedStyle(el).backgroundColor;
+        color();
+        await Promise.all(el.getAnimations().map((one) => one.finished.catch(() => {})));
+        const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
+        pen.fillStyle = color();
+        pen.fillRect(0, 0, 1, 1);
+        return { color: color(), alpha: pen.getImageData(0, 0, 1, 1).data[3] };
+      });
+      const off = await face();
+      await plus.hover();
+      const on = await face();
+      same('＋にマウスを乗せると、色が替わる。下の地図は、透けない', [on.color !== off.color, off.alpha, on.alpha], [true, 255, 255]);
+      await page.mouse.move(2, 2);
       await mark.focus();
       const eye = await eyes(page);
       const px = 1 / 2 ** -0.6;
@@ -402,6 +504,29 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
         await page.keyboard.press('Enter');
         same(`${count} で止まる`, [await button.getAttribute('aria-disabled'), (await stopNow(page, stop)).plannedCount], ['true', count]);
       }
+      // 数のボタンが消えるとき、焦点は、その地点に残る。
+      for (const { name, change } of [{ name: '見るだけになった', change: { mode: 'look' } }, { name: '数の無い地点に替わった', change: { chosen: 2 } }]) {
+        await show(page, { chosen: 1, mode: 'edit' });
+        await tool.getByRole('button', { name: '1体増やす' }).focus();
+        await show(page, change);
+        const held = () => page.evaluate(() => [document.activeElement.closest('[role=group]')?.getAttribute('aria-label'), document.activeElement.getAttribute('aria-label')?.slice(0, 3)].join());
+        same(`${name}とき、「1体増やす」にあった焦点は、地点へ`, await until(held, '選んだ地点,区間1'), '選んだ地点,区間1');
+      }
+      // 地図の絵の端では、もう動かない。同じ場所を、値として返さない。はじめの1度は、外に置いた点が、端へ来る。
+      await inside(page, ({ route }) => {
+        window.edits = 0;
+        route.onEdit(() => window.edits++);
+        route.show({ stops: route.shown().stops.map((one, n) => (n === 12 ? { ...one, at: { ...one.at, x: -9000 } } : one)), chosen: 12, mode: 'edit' });
+      });
+      await settled(page);
+      await tool.getByRole('button').nth(1).focus();
+      const edits = [];
+      for (const key of ['ArrowLeft', 'ArrowLeft', 'Shift+ArrowLeft', 'ArrowRight']) {
+        await page.keyboard.press(key);
+        edits.push(await page.evaluate(() => window.edits));
+      }
+      same('地図の端で、外へ動かしても、値を返さない', edits, [1, 1, 1, 2]);
+      await go(page, HERE, -0.6);
       // 見えている所の外へ、キーで動かすと、地図が付いてくる。
       await show(page, { chosen: 3 });
       await tool.getByRole('button').nth(1).focus();
@@ -429,8 +554,33 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
       same('離すと、動かした先に出る', [await tool.evaluate((el) => getComputedStyle(el).opacity), Math.abs((await mark.boundingBox()).x + 23 - x - 50) <= 1], ['1', true]);
       await show(page, { chosen: 0 });
       same('ワープは、名前だけ', [await tool.getByRole('button').count(), await tool.getByRole('button').getAttribute('aria-label')], [1, '区間1の始まり：試験の広場']);
+      const named = () => tool.getByRole('button').getAttribute('aria-label');
       await show(page, { chosen: 11 });
-      same('いまの地図に無いワープは、そう言う', await tool.getByRole('button').getAttribute('aria-label'), '区間5の始まり（いまの地図に、ありません）');
+      same('いまの地図に無いワープは、そう言う', await named(), '区間5の始まり（いまの地図に、ありません）');
+      // 地図を止めたら、前に届いたワープのデータも、使わない。戻ったら、取り直す。
+      const called = () => inside(page, ({ route }) => route.nameOf(11));
+      await inside(page, ({ maps }) => maps.tell('stopped'));
+      const paused = await called();
+      await inside(page, ({ maps }) => maps.tell('ready'));
+      same('地図を止めているあいだは、無いと言わない。戻ったら、言い直す', [paused, await until(called, '区間5の始まり（いまの地図に、ありません）')], ['区間5の始まり', '区間5の始まり（いまの地図に、ありません）']);
+      const swap = (stop, warp) => inside(page, ({ route }, [to, id]) => route.show({ stops: route.shown().stops.map((one, n) => (n === to ? { ...one, warp: id } : one)), chosen: to }), [stop, warp]);
+      await swap(11, 'b');
+      await settled(page);
+      same('いまあるワープに替えたら、もう言わない', await named(), '区間5の始まり');
+      // ワープのデータが、まだ届いていない地図。
+      await swap(9, 'gone');
+      await inside(page, ({ stage, maps }) => {
+        const wait = new Promise((done) => (window.free = done));
+        maps.waits = (path) => (path.startsWith('/warps/') ? wait : null);
+        stage.show('3');
+      });
+      await settled(page);
+      same('ワープのデータが届くまでは、無いと言わない', await until(named, '区間4の始まり：別の地図の広場'), '区間4の始まり：別の地図の広場');
+      await page.evaluate(() => window.free());
+      same('届いたら、言い直す', await until(named, '区間4の始まり：別の地図の広場（いまの地図に、ありません）'), '区間4の始まり：別の地図の広場（いまの地図に、ありません）');
+      await inside(page, ({ stage }) => stage.show('1'));
+      await swap(11, 'gone');
+      await settled(page);
       await tool.getByRole('button').focus();
       await show(page, { chosen: 9 });
       same('ほかの地図の地点は、出ない。焦点は、地図の中に残る', [await tool.count(), await until(() => page.evaluate(() => document.activeElement.closest('[data-map]') !== null), true)], [0, true]);
@@ -504,11 +654,62 @@ export function routeChecks({ same, until, open, engine, HOME, overflow }) {
       same('外したら、頼んだものも、やめる', await until(() => slow.evaluate(() => window.sampleMap.maps.flying), 0), 0);
       same('エラーが無い', slow.troubles, []);
 
+      // 1枚ずつ、じかに頼む。`right`：いちばん右の青い画素の、右の端からの長さ。`digits`：まん中の横1列の、いちばん左の菱形の中にある、白い画素の数。`sum`：絵が同じかを見る数。
+      const one = await list();
+      const paint = (width, height, stops, range = null) =>
+        inside(one, async ({ pictures }, [size, all, some]) => {
+          const canvas = document.createElement('canvas');
+          const how = await Promise.race([pictures.paint(canvas, { ...size, stops: all, range: some, ratio: 1 }, new AbortController().signal), new Promise((done) => setTimeout(done, 20_000, '描き終わらない'))]);
+          if (how !== 'ground') return { how };
+          const { data } = canvas.getContext('2d').getImageData(0, 0, size.width, size.height);
+          const isBlue = (i) => Math.hypot(data[i] - 36, data[i + 1] - 86, data[i + 2] - 230) < 30;
+          let most = 0;
+          for (let i = 0; i < data.length; i += 4) if (isBlue(i)) most = Math.max(most, (i / 4) % size.width);
+          const row = Array.from({ length: size.width }, (_, x) => (Math.floor(size.height / 2) * size.width + x) * 4);
+          const step = row.slice(row.findIndex(isBlue)).slice(0, 26);
+          return { how, right: size.width - 1 - most, digits: step.filter((i) => Math.min(data[i], data[i + 1], data[i + 2]) > 200).length, sum: data.reduce((sum, v) => (sum * 31 + v) | 0, 0) };
+        }, [{ width, height }, stops, range]);
+      const at_ = (x, y) => ({ map: '1', floor: null, x, y });
+      const warp = (x, y) => ({ kind: 'warp', warp: 'a', at: at_(x, y), name: null });
+      const group = (x, y) => ({ kind: 'enemyGroup', at: at_(x, y), name: null, plannedCount: 1 });
+      const same3 = [-700, 0, 700].flatMap((y) => [warp(3000, 2000), group(-1000, 2000 + y)]);
+      const [stacked, single] = [await paint(240, 160, same3), await paint(240, 160, same3, { first: 2, last: 2 })];
+      const isClear = ({ right }) => right >= 2 && right <= 24;
+      same(`右の端に並べた3つのワープが、切れない。1つの区間だけの絵では、ずらさない（${stacked.right}・${single.right}）`, [isClear(stacked), isClear(single)], [true, true]);
+      same('1つの区間の絵は、その区間だけのルートの絵と、同じ', single.sum, (await paint(240, 160, same3.slice(4))).sum);
+      const pair = [warp(-1000, 2000), group(3000, 2000)];
+      same('小さな絵には、区間の番号を書かない。大きな絵には、書く', [(await paint(240, 160, pair)).digits, (await paint(480, 320, pair)).digits > 0], [0, true]);
+      same('とても大きな絵も、描き終わる（後ろの絵を、待たせたままにしない）', [(await paint(3840, 2160, [warp(-3000, 2000), group(2000, 4500)])).how, (await paint(240, 160, same3)).how], ['ground', 'ground']);
+
+      // 閉じた箱の中で載せて、あとから開く。
+      await inside(one, ({ show: put }) => put(false));
+      await until(() => one.locator('canvas').count(), 0);
+      await inside(one, ({ show: put }) => {
+        document.body.style.width = '0';
+        put(true);
+      });
+      await until(() => one.locator('canvas').count(), 50);
+      await quiet(one);
+      const shut = await seen(one, 0, 1);
+      await one.evaluate(() => (document.body.style.width = ''));
+      same('大きさの無い所に載せたものは、大きさが出来たら、描く', [shut, await until(() => isPainted(one, 0, 1), true)], [[null], true]);
+      const noFont = await inside(one, async ({ pictures, maps }, stops) => {
+        document.fonts.load = () => new Promise(() => {});
+        const order = { stops, range: null, width: 240, height: 160, ratio: 1 };
+        const how = await Promise.race([new pictures.constructor(maps).paint(document.createElement('canvas'), order, new AbortController().signal), new Promise((done) => setTimeout(done, 20_000, '描き終わらない'))]);
+        delete document.fonts.load;
+        return how;
+      }, same3);
+      same('数字の書体が届かなくても、描く', noFont, 'ground');
+      same('エラーが無い', one.troubles, []);
+
       // 絵が、1枚も届かない。届くようになったら、描き直す。
       const lost = await list();
-      await inside(lost, async ({ maps, show: put }) => {
-        put(false);
-        await new Promise((done) => setTimeout(done, 200));
+      await until(() => isPainted(lost, 0, 4), true);
+      // 外し終わってから、出し直す（外す前に出すと、何も替わらなかったことになり、描いた絵が残る）。
+      await inside(lost, ({ show: put }) => put(false));
+      await until(() => lost.locator('canvas').count(), 0);
+      await inside(lost, ({ maps, show: put }) => {
         maps.loses = () => true;
         put(true);
       });

@@ -218,12 +218,13 @@ function Page() {
   const [route] = useState(() => (QUERY.has('route') ? new MapRoute(stage, maps) : null));
   const [isOpen, setOpen] = useState(QUERY.has('glass'));
   const [isShown, setShown] = useState(true);
+  const [hasRoute, setRoute] = useState(true);
   const [press, setPress] = useState<MapPress | null>(null);
   const [turns, setTurns] = useState(0);
   const cover = useCover(stage, 'left');
   useEffect(() => stage.onPress(setPress), [stage]);
   useEffect(() => (QUERY.has('marks') || QUERY.has('route') ? undefined : stage.add(dots(12, [-400, -200, 800, 700]))), [stage]);
-  useEffect(() => void Object.assign(window, { sampleMap: { stage, maps, marks, route, again: () => setTurns((n) => n + 1), show: setShown } }), [stage, maps, marks, route]);
+  useEffect(() => void Object.assign(window, { sampleMap: { stage, maps, marks, route, again: () => setTurns((n) => n + 1), show: setShown, showRoute: setRoute } }), [stage, maps, marks, route]);
   const map = (
     <MapView stage={stage} inPage={QUERY.has('page')}>
       {route === null ? (
@@ -242,7 +243,7 @@ function Page() {
         </div>
       ) : null}
       {marks === null ? null : <MarkPanel stage={stage} maps={maps} marks={marks} />}
-      {route === null ? null : <RoutePanel stage={stage} route={route} />}
+      {route === null || !hasRoute ? null : <RoutePanel stage={stage} route={route} />}
       <div className="absolute right-0 top-0 flex max-w-full flex-col items-end gap-3 p-3">
         <MapSelect stage={stage} />
         <MapZoom stage={stage} />

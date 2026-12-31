@@ -64,6 +64,8 @@ export interface ShapeInput {
   readonly warps: ReadonlyMap<string, Spot> | null;
   /** 引っ張っている途中の点。 */
   readonly moved?: { readonly stop: number; readonly spot: Spot } | null;
+  /** この区間だけの形にする（ほかの区間は、無いものとする）。 */
+  readonly only?: RouteRange | null;
 }
 
 /** 点ごとの、区間の番号（0 から）。 */
@@ -77,8 +79,9 @@ const order = (a: Stop, b: Stop): number => Number(a.isChosen) - Number(b.isChos
 /** 同じ場所のワープを、横に並べる間（px）。 */
 const BESIDE = 26;
 
-export function shapeOf({ stops, map, floor, range, next, chosen, warps, moved = null }: ShapeInput): RouteShape {
+export function shapeOf({ stops, map, floor, range, next, chosen, warps, moved = null, only = null }: ShapeInput): RouteShape {
   const segments = segmentsOf(stops);
+  const isIn = (segment: number): boolean => only === null || (segment >= only.first && segment <= only.last);
   const toneOf = (segment: number): Tone => (range === null ? 'plain' : segment >= range.first && segment <= range.last ? 'strong' : segment === next ? 'plain' : 'dim');
   const isOff = (stop: RouteStop): boolean => floor !== null && stop.at.floor !== floor;
   const spotOf = (stop: RouteStop, at: number): Spot => (moved?.stop === at ? moved.spot : ((stop.kind === 'warp' ? warps?.get(stop.warp) : null) ?? stop.at));
@@ -88,6 +91,7 @@ export function shapeOf({ stops, map, floor, range, next, chosen, warps, moved =
   const piles = new Map<string, number>();
   stops.forEach((stop, at) => {
     const segment = segments[at] ?? 0;
+    if (!isIn(segment)) return;
     const here = stop.at.map === map;
     const { x, y } = spotOf(stop, at);
     if (here) {
@@ -97,8 +101,8 @@ export function shapeOf({ stops, map, floor, range, next, chosen, warps, moved =
       shown.push({ x, y, at, kind: stop.kind, count: stop.kind === 'enemyGroup' ? stop.plannedCount : 0, segment, tone: toneOf(segment), isOff: isOff(stop), isChosen: at === chosen, isGone: stop.kind === 'warp' && warps !== null && !warps.has(stop.warp), dx: under * BESIDE });
     }
     const to = stops[at + 1];
-    if (to === undefined) return;
     const ahead = segments[at + 1] ?? 0;
+    if (to === undefined || !isIn(ahead)) return;
     // 飛ぶ線は、両側の区間の、弱いほうに合わせる（1つの区間を選んだとき、強いのは、その区間の歩く線だけ）。
     const [a, b] = [toneOf(segment), toneOf(ahead)];
     const part: Part = { segment: ahead, tone: RANK[a] < RANK[b] ? a : b, isOff: isOff(stop) || isOff(to) };
@@ -212,8 +216,9 @@ export function stopAt({ stops }: RouteShape, point: Point, place: (spot: Spot) 
     const half = halfOf(stop) * unit;
     if (half === 0) continue;
     const { x, y } = place(stop);
-    const far = Math.hypot(x + stop.dx * unit - point.x, y - point.y);
-    if (far <= half) return stop;
+    const [wide, high] = [Math.abs(x + stop.dx * unit - point.x), Math.abs(y - point.y)];
+    const far = Math.hypot(wide, high);
+    if ((stop.kind === 'warp' ? wide + high : far) <= half) return stop; // 区間の番号は、菱形
     if (isTouch && far <= Math.max(half, REACH.touch) && far < (best?.far ?? Infinity)) best = { stop, far };
   }
   return best?.stop ?? null;

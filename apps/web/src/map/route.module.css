@@ -3,9 +3,10 @@
   /* 場所が、真ん中に来る。印の所は、空けておく：押す・引っ張るのは、下の地図が受ける。 */
   .tool {
     --mark: max(46px, 2.875rem); /* 印を囲む輪の、外の大きさ（route-paint.ts）。字を大きくすると、印も大きくなる */
+    --beside: 0; /* 同じ場所のワープに並べた印の、横のずれ（px）。route-tools.tsx が、地点ごとに書く */
     display: flex;
     align-items: center;
-    translate: -50% -50%;
+    translate: calc(-50% + var(--beside) * clamp(1px, 0.0625rem, 2px)) -50%; /* 字の大きさに合わせて、ずれも広げる（stage.ts の `unit`） */
     pointer-events: none;
   }
   .mark {
@@ -33,6 +34,12 @@
   .less[aria-disabled='true'] > svg,
   .more[aria-disabled='true'] > svg {
     opacity: 0.35;
+  }
+  @media (hover: hover) {
+    .tool .less:hover:not(:disabled),
+    .tool .more:hover:not(:disabled) {
+      background-color: color-mix(in srgb, currentcolor 8%, var(--color-sheet)); /* 下の地図を、透かさない */
+    }
   }
   @media (pointer: coarse) {
     .tool .less,

@@ -74,6 +74,8 @@ export class MapRoute {
     grab: (point, frame, isTouch) => this.#grab(point, frame, isTouch),
   };
   #shown: RouteShown = { stops: [], range: null, next: null, chosen: null, others: [], mode: 'look', moving: null };
+  /** 台が、この層の点を引っ張っているか。はじめて動くまでは、`#moved` が無い。 */
+  #isHeld = false;
   #moved: { readonly stop: number; readonly spot: Spot } | null = null;
   /** さいごに計算した形。 */
   #made: Made | null = null;
@@ -88,9 +90,9 @@ export class MapRoute {
 
   readonly shown = (): RouteShown => this.#shown;
   readonly subscribe = (heard: () => void): (() => void) => this.#listen(this.#watchers, heard);
-  /** 出すものを渡す。点の列が替わったら、引っ張っている途中の物は、元へ戻る。 */
+  /** 出すものを渡す。点の列が替わった・見るだけになったら、引っ張っている途中の物は、元へ戻る。 */
   show(look: Partial<RouteLook>): void {
-    if ((look.stops !== undefined && look.stops !== this.#shown.stops) || (look.mode === 'look' && this.#moved !== null)) this.#moved = null;
+    if (this.#isHeld && ((look.stops !== undefined && look.stops !== this.#shown.stops) || look.mode === 'look')) this.stage.letGo();
     this.#set(look);
   }
   /** 地点か線を押したときに呼ぶ。聞いている者がいるあいだだけ、押せる。返す関数で、やめる。 */
@@ -106,8 +108,8 @@ export class MapRoute {
   readonly onEdit = (heard: (edit: RouteEdit) => void): (() => void) => this.#listen(this.#edited, heard);
   /** 地点を押したことにする（キーで決めたとき）。 */
   press(stop: number): void {
-    const hit = this.#shapeStop(stop);
-    if (hit !== null) this.#say({ kind: 'stop', at: stop, segment: hit.segment });
+    const one = this.#stopOf(stop);
+    if (one !== null) this.#say({ kind: 'stop', at: stop, segment: one.segment });
   }
   /** 予定敵数を、足す・引く。 */
   count(stop: number, by: number): void {
@@ -122,20 +124,22 @@ export class MapRoute {
     if (one === undefined || !isMovable(one) || look === null || map === null || one.at.map !== map.id) return;
     const px = (isLarge ? STEP.large : STEP.small) / scaleOf(look.zoom);
     const spot = within(groundOf(map.tiles).whole, { x: one.at.x + right * px, y: one.at.y + down * px });
-    this.#edit({ kind: 'move', stop, at: movedTo(one, spot) });
+    this.#move(stop, spot);
     if (!isInside(look.box, spot)) this.stage.go({ spot });
   }
   /** 読み上げで呼ぶ、地点の名前。 */
   nameOf(stop: number): string {
     const name = stopName(this.#shown.stops, stop);
-    return this.#shapeStop(stop)?.isGone === true ? `${name}（いまの地図に、ありません）` : name;
+    return this.#stopOf(stop)?.isGone === true ? `${name}（いまの地図に、ありません）` : name;
   }
   /** 地点の、いまの場所。 */
   spotOf(stop: number): MapPosition | null {
-    const one = this.#shown.stops[stop];
-    if (one === undefined) return null;
-    const spot = this.#moved?.stop === stop ? this.#moved.spot : one.kind === 'warp' ? this.#warps.of(one.at.map)?.get(one.warp) : undefined;
-    return spot === undefined ? one.at : { ...one.at, x: spot.x, y: spot.y };
+    const [one, now] = [this.#shown.stops[stop], this.#stopOf(stop)];
+    return one === undefined || now === null ? null : { ...one.at, x: now.x, y: now.y };
+  }
+  /** 同じ場所のワープに並べるため、印を、場所より右へずらして描いている長さ（px。字が、ふつうの大きさのとき）。 */
+  besideOf(stop: number): number {
+    return this.#stopOf(stop)?.dx ?? 0;
   }
   /** 台に載せる。返す関数で、外す。 */
   attach(): () => void {
@@ -151,6 +155,7 @@ export class MapRoute {
       }),
     ];
     return () => {
+      if (this.#isHeld) this.stage.letGo();
       for (const stop of stops) stop();
       this.#warps.clear();
       this.#sprites.clear();
@@ -171,13 +176,25 @@ export class MapRoute {
   #edit(edit: RouteEdit): void {
     for (const heard of this.#edited) heard(edit);
   }
+  /** 動かした先を返す。同じ場所なら、返さない。 */
+  #move(stop: number, to: Spot): void {
+    const one = this.#shown.stops[stop];
+    if (one === undefined) return;
+    const at = movedTo(one, to);
+    if (at.x !== one.at.x || at.y !== one.at.y) this.#edit({ kind: 'move', stop, at });
+  }
   #set(change: Partial<RouteLook>): void {
     this.#shown = { ...this.#shown, ...change, moving: this.#moved?.stop ?? null };
     this.stage.redraw();
     for (const heard of this.#watchers) heard();
   }
-  #shapeStop(stop: number): Stop | null {
-    return this.#made?.shape.stops.find(({ at }) => at === stop) ?? null;
+  /** いま渡されているものと、届いているワープでの、その点。描いてある形（`#made`）は、次のこままで、前のもののことがある。 */
+  #stopOf(stop: number): Stop | null {
+    const { stops } = this.#shown;
+    const map = stops[stop]?.at.map;
+    if (map === undefined) return null;
+    const { stops: all } = shapeOf({ stops, map, floor: null, range: null, next: null, chosen: null, warps: this.#warps.of(map), moved: this.#moved });
+    return all.find(({ at }) => at === stop) ?? null;
   }
 
   /** いまの地図・階での形。もとが替わったときだけ、計算し直す。 */
@@ -188,8 +205,8 @@ export class MapRoute {
     const from = [stops, range, next, chosen, others, warps, this.#moved, map.id, floor?.id ?? null];
     if (this.#made !== null && from.every((one, at) => one === this.#made?.from[at])) return this.#made;
     const at = { map: map.id, floor: floor?.id ?? null, warps };
-    // 点の列か地図が替わったら、数の出入りは、重ねない。
-    if (this.#made?.from[0] !== stops || this.#made.from[7] !== map.id) this.#fader.clear();
+    // 点の列か地図が替わったら、数の出入りは、重ねない（はじめから、濃く出す）。
+    if (this.#made?.from[0] !== stops || this.#made.from[7] !== map.id) this.#counted = null;
     return (this.#made = { from, shape: shapeOf({ ...at, stops, range, next, chosen, moved: this.#moved }), others: others.map((one) => shapeOf({ ...at, stops: one, range: null, next: null, chosen: null })) });
   }
   #countedOn(shape: RouteShape, zoom: number, unit: number): ReadonlySet<number> {
@@ -236,23 +253,19 @@ export class MapRoute {
     const scale = scaleOf(frame.view.zoom);
     const [dx, dy] = [(x - point.x) / scale, (y - point.y) / scale];
     const { whole } = groundOf(frame.map.tiles);
-    let mine: { readonly stop: number; readonly spot: Spot } | null = null;
-    /** 点の列が替わった（`show`）・別の物を引っ張り始めたなら、もう、この引っ張りのものではない。 */
-    const isMine = (): boolean => mine === this.#moved && this.#shown.stops === stops;
+    this.#isHeld = true;
     return {
       move: (spot) => {
-        if (!isMine()) return;
-        const isFirst = mine === null;
-        this.#moved = mine = { stop: stop.at, spot: within(whole, { x: spot.x + dx, y: spot.y + dy }) };
+        const isFirst = this.#moved === null;
+        this.#moved = { stop: stop.at, spot: within(whole, { x: spot.x + dx, y: spot.y + dy }) };
         if (isFirst) this.#set({});
         else this.stage.redraw();
       },
       end: (isDropped) => {
-        const last = mine;
-        if (last === null || !isMine()) return;
-        this.#moved = null;
-        const at = movedTo(one, last.spot);
-        if (isDropped && (at.x !== one.at.x || at.y !== one.at.y)) this.#edit({ kind: 'move', stop: stop.at, at });
+        const last = this.#moved;
+        [this.#isHeld, this.#moved] = [false, null];
+        if (last === null) return;
+        if (isDropped) this.#move(last.stop, last.spot);
         this.#set({});
       },
     };

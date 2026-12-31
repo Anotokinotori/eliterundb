@@ -70,13 +70,22 @@ describe('線と地点', () => {
   });
   it('同じワープから始まる区間は、横に並ぶ。引っ張っている点は、線も一緒に動く', () => {
     expect([0, 4, 6].map((stop) => of(shape(THREE), stop).dx)).toEqual([0, 0, 26]);
+    // 数えるのは、同じ場所の、ワープだけ。
+    const apart = shape([group(at(0, 0)), group(at(0, 0)), warp('a'), warp('b', at(0, 50))]);
+    expect([2, 3].map((stop) => of(apart, stop).dx)).toEqual([0, 0]);
     const moved = shape(THREE, { moved: { stop: 1, spot: { x: 7, y: 8 } } });
     expect([of(moved, 1).x, moved.legs[0]?.to, moved.legs[1]?.from]).toEqual([7, { x: 7, y: 8 }, { x: 7, y: 8 }]);
+  });
+  it('1つの区間だけの形：ほかの区間は、線も、並べる場所も、取らない', () => {
+    const third = shape(THREE, { only: { first: 2, last: 2 } });
+    expect([third.stops.map((one) => [one.at, one.dx, one.tone, one.segment]), third.legs.map(({ after }) => after)]).toEqual([[[7, 0, 'plain', 2], [6, 0, 'plain', 2]], [6]]);
+    expect(shape(THREE, { only: { first: 0, last: 1 } }).legs.map(({ after }) => after)).toEqual([0, 1, 2, 3, 4]);
   });
   it('見せる広さは、その地図の、その区間の分。点の多い地図が、主の地図', () => {
     const stops = [...THREE, warp('x', at(9, 9, '3'))];
     expect([routeBox(stops, '1'), routeBox(stops, '1', { first: 1, last: 1 }), routeBox(stops, '2')]).toEqual([[0, -300, 600, 100], [500, 0, 600, 0], null]);
     expect([mainMap(stops), mainMap(stops, { first: 3, last: 3 }), mainMap([])]).toEqual(['1', '3', null]);
+    expect(mainMap([group(at(0, 0, '2')), group(at(0, 0, '1'))]), '同じ数なら、先に出てくる地図').toBe('2');
   });
 });
 
@@ -132,13 +141,19 @@ describe('押した所', () => {
   const stop = (x: number, y: number, isTouch = false) => stopAt(all, { x: 500 + x, y: 500 + y }, place, 1, isTouch, ({ kind }) => (kind === 'via' ? 0 : 13))?.at ?? null;
   const leg = (x: number, y: number, isTouch = false) => legAt(all, { x: 500 + x, y: 500 + y }, place, 1, isTouch)?.after ?? null;
   it('形の上なら、いちばん上のもの。指なら、44px まで受けて、近いもの', () => {
-    expect([stop(100, 0), stop(112, 0), stop(115, 0), stop(115, 0, true), stop(123, 0, true)]).toEqual([1, 1, null, 1, null]);
+    expect([stop(100, 0), stop(112, 0), stop(115, 0), stop(121, 0, true), stop(123, 0, true)]).toEqual([1, 1, null, 1, null]);
     // 同じワープの2つめは、ずらして描いた所。描いていないものは、押せない。
     expect([stop(0, 0), stop(26, 0), stop(100, 100), stop(100, 100, true)]).toEqual([0, 6, null, null]);
     // 重なる所。形の外を指で押したときは、上かどうかより、近さ。
     const pair = shape([group(at(0, 0)), group(at(10, 0))]);
     const both = (x: number, y: number, isTouch = false) => stopAt(pair, { x: 500 + x, y: 500 + y }, place, 1, isTouch, () => 13)?.at;
     expect([both(5, 0), both(2, 15, true), both(8, 15, true)]).toEqual([0, 0, 1]);
+    // 区間の番号は、菱形。横に並べた2つめの、見えている左の角は、2つめ。斜め外は、どれでもない。
+    const beside = (x: number, y: number) => stopAt(shape([warp('a'), warp('a')]), { x: 500 + x, y: 500 + y }, place, 1, false, () => 19)?.at ?? null;
+    expect([beside(13, 0), beside(15, 5), beside(12, 12), beside(26, 18)]).toEqual([0, 1, null, 1]);
+    // 印を2倍にしたとき：並べた間も、当たる所も、2倍。指なら、22px より外でも、菱形の角までの長さの中。
+    const large = (x: number, y: number, isTouch = false) => stopAt(shape([warp('a'), warp('a')]), { x: 500 + x, y: 500 + y }, place, 2, isTouch, () => 19)?.at ?? null;
+    expect([large(82, 0), large(-20, 25), large(-20, 25, true), large(-30, 30, true)]).toEqual([1, null, 0, null]);
   });
   it('線は、いちばん近いもの。重なる所では、強いほう', () => {
     expect([leg(50, 6), leg(50, 12), leg(50, 12, true), leg(50, 30, true), leg(300, 70), leg(0, -200)]).toEqual([0, null, 0, null, 3, 6]);
@@ -146,6 +161,11 @@ describe('押した所', () => {
     expect([0, 5].map((y) => legAt(beside, { x: 600, y: 500 + y }, place, 1, false)?.after)).toEqual([0, 2]);
     const twice = shape([warp('a'), group(at(200, 0)), warp('a'), group(at(200, 0))], { range: { first: 0, last: 0 } });
     expect(legAt(twice, { x: 600, y: 500 }, place, 1, false)?.after).toBe(0);
+    // 強いほうが、あとにあっても。弱いほうが、少しだけ（1px まで）近くても。
+    const near = (first: number, y: number) => legAt(shape([warp('a'), group(at(200, 0)), warp('b', at(0, 1)), group(at(200, 1))], { range: { first, last: first } }), { x: 600, y: 500 + y }, place, 1, false)?.after;
+    expect([near(1, 0.2), near(0, 0.8)]).toEqual([2, 0]);
+    // 印を2倍にしたとき、線は、2倍の太さで受ける。
+    expect([1, 2].map((unit) => legAt(all, { x: 550, y: 512 }, place, unit, false)?.after)).toEqual([undefined, 0]);
   });
 });
 
