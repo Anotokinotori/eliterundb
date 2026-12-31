@@ -49,11 +49,14 @@ export class Fresh {
   };
 
   /**
-   * ページを読み込み直す。先に、読んだ束を、頼み直しておく（届くのは、待たない）。
+   * ページを読み込み直す。先に、読んだ束を頼み直し、すぐに取りやめる。
    * Safari は、束の答えに1度 HTML が来ると（載せ替えの途中など）、読み込み直しても、その答えを使い続ける。頼み直すと、覚えた答えを捨てる。
+   * 答えは、待たない。頼みも、残さない：答えが来ないと、つなぐ先がふさがり、読み込み直しの要求が出られない（Chromium の、HTTP/1.1）。
    */
   readonly reload = () => {
-    for (const bundle of this.#options.bundles()) this.#options.fetch(bundle, { cache: 'no-cache' }).catch(() => {});
+    const stop = new AbortController();
+    for (const bundle of this.#options.bundles()) this.#options.fetch(bundle, { cache: 'no-cache', signal: stop.signal }).catch(() => {});
+    stop.abort();
     this.#options.reload();
   };
 

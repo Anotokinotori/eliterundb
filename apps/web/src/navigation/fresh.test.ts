@@ -17,6 +17,7 @@ function setUp({ mine = OLD, answers = [OLD], memory = new Map<string, string>()
     fetch: async (input, init) => {
       if (input !== '/') {
         steps.push(`${input} ${init.cache}`);
+        init.signal?.addEventListener('abort', () => steps.push(`${input} をやめる`));
         throw new Error('届かない');
       }
       asked.push(init);
@@ -99,11 +100,11 @@ describe('読み込み直すのは、1つの版の、1つの住所で、1度だ�
     expect(next.once('page.bag'), '新しい版が載れば、もう一度').toBe(true);
   });
 
-  test('読み込み直す前に、読んだ束を頼み直しておく。届くのは、待たない', async () => {
+  test('読み込み直す前に、読んだ束を頼み直して、すぐに取りやめる（頼みを残すと、読み込み直しの要求が出られないことがある）', async () => {
     const { fresh, steps } = setUp({ answers: [NEW], bundles: ['/assets/enter-a1.js', '/assets/text-b1.js'] });
     await fresh.look();
     expect(steps).toEqual([]);
-    const all = ['/assets/enter-a1.js no-cache', '/assets/text-b1.js no-cache', '読み込み直す'];
+    const all = ['/assets/enter-a1.js no-cache', '/assets/text-b1.js no-cache', '/assets/enter-a1.js をやめる', '/assets/text-b1.js をやめる', '読み込み直す'];
     expect(fresh.once('page.bag')).toBe(true);
     expect(steps).toEqual(all);
     fresh.reload(); // 本人が押した「もう一度」
