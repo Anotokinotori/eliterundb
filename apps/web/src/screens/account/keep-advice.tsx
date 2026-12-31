@@ -14,13 +14,13 @@ import { hereWord, traitsOf } from './traits.ts';
 import { isAble, isTrouble, useTrouble } from './trouble.ts';
 
 /** iPhone・iPad で、はじめに何かを作ったときに出す、残し方の勧め。出るのは、端末ごとに1回（AUTH-DEC-0004。DK-0192）。 */
-export function KeepAdvice({ clear, told }: AdviceProps) {
+export function KeepAdvice({ clear, due, told }: AdviceProps) {
   const { sync } = useDevice();
   const { session } = useSession();
   /** null：まだ出していない。 */
   const [open, setOpen] = useState<boolean | null>(null);
   const [how, setHow] = useState(false);
-  if (open === null && clear) setOpen(sync.status().link !== 'on'); // 待つあいだに、つないだ
+  if (open === null && clear) setOpen(due() && sync.status().link !== 'on'); // 待つあいだに、ほかのタブで出した・つないだ
   useEffect(() => {
     if (open === true) told();
   }, [open, told]);

@@ -51,7 +51,7 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanish
   const slow = (page, name, ms) => page.route(`**/api/${name}`, async (route) => { await new Promise((r) => setTimeout(r, ms)); await route.fallback(); });
   /** はじめの1回だけ、答えも、誤りも返さない（電波の切れた所で出した要求）。 */
   const hang = (page, name) => { let first = true; return page.route(`**/api/${name}`, (route) => { if (!first) return route.fallback(); first = false; }); };
-  const kept = (value) => (_, context) => context.addInitScript((v) => { if (!sessionStorage.getItem('set')) { localStorage.setItem('erd:inside', v); sessionStorage.setItem('set', '1'); } }, value);
+  const kept = (value) => (_, context) => context.addInitScript((v) => { if (!sessionStorage.getItem('set')) { localStorage.setItem('erd:inside', v); localStorage.setItem('erd:held', '1'); sessionStorage.setItem('set', '1'); } }, value);
   const both = (...all) => async (...given) => { for (const one of all) await one(...given); };
   /** 鍵が、残っていてよい所（入力の欄・要求の本文）のほかに、無いか。 */
   const traces = (page) => page.evaluate((key) => ({ url: location.href.includes(key), state: JSON.stringify(history.state)?.includes(key) ?? false, local: JSON.stringify(Object.entries(localStorage)).includes(key), tab: JSON.stringify(Object.entries(sessionStorage)).includes(key), title: document.title.includes(key), cookie: document.cookie.includes(key) }), KEY);
@@ -81,6 +81,23 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanish
   const HOME = ['/', 'EliteRunDB', 'ホーム'];
 
   return {
+    async '入口：この端末のデータを消す操作は、だれかが中に入ったことのある端末の、どの札にも'(browser) {
+      const held = (_, context) => context.addInitScript(() => localStorage.setItem('erd:held', '1'));
+      for (const [what, session, want, count] of [
+        ['ログインしていない', NOBODY, 'アクセストークン', 1],
+        ['止められている', WHO({ suspended: true }), '利用できません', 1],
+        ['退会の予約', WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }), '退会の手続き中です', 1],
+        ['確認中：待っている人と、取り消された人で、中身を変えない', WAITING, '確認中', 0],
+      ]) {
+        const page = await enter(browser, '/', { session, before: held });
+        same(`${what}：札と、消す操作。端末の側の束は、押すまで読まない`, [await titled(page, want), await button(page, 'この端末のデータを消す').count(), deep(page)], [want, count, []]);
+        await page.context().close();
+      }
+      const page = await enter(browser, '/');
+      same('だれも入っていない端末には、出さない', [await titled(page, 'アクセストークン'), await button(page, 'この端末のデータを消す').count()], ['アクセストークン', 0]);
+      await page.context().close();
+    },
+
     async '入口：どの住所を開いても、入口だけ'(browser) {
       const states = [
         ['ログインしていない', NOBODY, 'アクセストークン'],

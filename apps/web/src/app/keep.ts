@@ -6,8 +6,8 @@ import type { ComponentType } from 'react';
 import { traitsOf } from '../screens/account/traits.ts';
 import type { DeviceMemory } from './memory.ts';
 
-/** clear：上に出してよい所か（入れ物を開いている・作業の途中などでは、待つ）。told：出したら、呼ぶ。 */
-export type AdviceProps = { clear: boolean; told: () => void };
+/** clear：上に出してよい所か（入れ物を開いている・作業の途中などでは、待つ）。due：まだ、どのタブでも出していないか。told：出したら、呼ぶ。 */
+export type AdviceProps = { clear: boolean; due: () => boolean; told: () => void };
 
 const ASKED = 'erd:persist';
 const TOLD = 'erd:keep-advised';
@@ -41,17 +41,18 @@ export class Keeping {
       memory.set(ASKED, '1');
       browser.storage?.persist?.().catch(() => {});
     }
-    if (!only || NOT_MADE.includes(kind) || memory.get(TOLD) !== null || !inIosTab(browser)) return;
+    if (!only || NOT_MADE.includes(kind) || !this.due() || !inIosTab(browser)) return;
     // 届かなければ、次に書いたときに、また読む。
     load().then(
       (advice) => {
-        if (this.#advice !== null || memory.get(TOLD) !== null) return;
+        if (this.#advice !== null || !this.due()) return;
         this.#advice = advice;
         for (const heard of this.#heard) heard();
       },
       () => {},
     );
   }
+  readonly due = () => this.#options.memory.get(TOLD) === null;
   readonly told = () => this.#options.memory.set(TOLD, '1');
 
   /** 出す勧め。無ければ、null。 */

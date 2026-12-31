@@ -9,9 +9,9 @@ import { idOf, TALL } from './screens.tsx';
 /** 長い一覧。`slow` なら、中身は、globalThis.arrive() を呼ぶまで届かない（それまでは、少しだけ流れる、短いページ）。 */
 export function Rows() {
   const [ready, setReady] = useState(!globalThis.look?.slow);
-  const { records } = useDevice();
+  const { records, sync } = useDevice();
   // 見えたら、もう呼べるように（useEffect だと、見えてから、少しあとになる）。
-  useLayoutEffect(() => void (globalThis.records = records), [records]);
+  useLayoutEffect(() => void Object.assign(globalThis, { records, sync }), [records, sync]);
   useLayoutEffect(() => void (globalThis.arrive = () => setReady(true)), []);
   return (
     <>

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Freshness } from '../navigation/fresh.ts';
 import type { Disconnected } from '../sync/device-sync.ts';
-import { ERASED, eraseDevice, type Erasing, erasing, takeSaid } from './erase.ts';
+import { ERASED, eraseDevice, type Erasing, erasing, hold, isHeld, takeSaid } from './erase.ts';
 
 type Scene = { link?: 'none' | 'on' | 'off'; account?: string | null; unlinked?: Disconnected['type']; far?: boolean; full?: boolean; erase?: () => Promise<boolean> };
 /** したことの順と、開き直したあとに言うこと。 */
@@ -15,7 +15,8 @@ async function run({ link = 'on', account = 'a1', unlinked = 'unlinked', far = f
       disconnect: async () => (did.push('外す'), { type: unlinked } as Disconnected),
       erase: async () => (did.push(`消す${erasing.shown() ? '（枠は待つ）' : ''}`), erase()),
     },
-    fresh: { look: async (): Promise<Freshness> => (far ? 'unknown' : 'same'), reload: () => void did.push('開き直す') },
+    // 前に見た答えでなく、いま見た答えで決める。
+    fresh: { look: async (anew): Promise<Freshness> => (far === (anew === true) ? 'unknown' : 'same'), reload: () => void did.push('開き直す') },
     memory,
     account,
     blocked: () => {},
@@ -48,6 +49,22 @@ describe('この端末のデータを消して、開き直す', () => {
     const told = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await run({ link: 'none', ...scene })).toEqual({ did: [...(tried ? ['外す'] : []), '消す（枠は待つ）'], done, waits: false, said: [null, null] });
     told.mockRestore();
+  });
+
+  it('つながらなくても、一覧に残っていることは、本人が読み込み直したあとに言う', async () => {
+    expect(await run({ far: true, unlinked: 'offline' })).toEqual({ did: ['外す', '消す（枠は待つ）'], done: 'erased', waits: false, said: [LEFT, null] });
+  });
+
+  it('保存を開いた覚えは、消せたときだけ、無くなる', async () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) });
+    const before = isHeld();
+    hold();
+    await run({ erase: async () => false });
+    const after = isHeld();
+    await run({ far: true });
+    expect([before, after, isHeld()]).toEqual([false, true, false]);
+    vi.unstubAllGlobals();
   });
 
   it('タブの覚えを使えなくても、落ちない', () => expect(takeSaid(null)).toBeNull());

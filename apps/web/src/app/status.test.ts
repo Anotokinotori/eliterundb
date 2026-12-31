@@ -150,8 +150,8 @@ describe('だれがログインしているか', () => {
     const { status, answers, rung } = setUp({ session: SOMEONE() });
     await status.askSession();
     const here = status.stays();
-    status.withdrew(7);
-    const GONE = { state: 'out', left: true, gone: 7 };
+    status.withdrew({ id: 'a1', dueAt: 7 });
+    const GONE = { state: 'out', left: true, gone: { id: 'a1', dueAt: 7 } };
     expect([status.shown().session, here(), rung.length]).toEqual([GONE, false, 1]);
     answers.session = NOBODY;
     await status.askSession();
@@ -159,6 +159,18 @@ describe('だれがログインしているか', () => {
     answers.session = SOMEONE();
     await status.askSession();
     expect(status.shown().session, '入り直したら、忘れる').toMatchObject({ state: 'in', id: 'a1' });
+  });
+
+  test('退会が置けたか分からない：入り直して分かるか、ほかの人が入るまで', async () => {
+    const { status, answers } = setUp({ session: SOMEONE() });
+    const unsure = status.unsure('a1');
+    const seen: boolean[] = [];
+    for (const session of [SOMEONE(), NOBODY, WITH({ withdrawing: { dueAt: 7 } }), SOMEONE('b2')]) {
+      answers.session = session;
+      await status.askSession();
+      seen.push(unsure());
+    }
+    expect(seen).toEqual([true, true, false, false]);
   });
 
   test('答えが遅ければ、5秒で、分からないことにする。遅れて届いた答えは、使う', async () => {

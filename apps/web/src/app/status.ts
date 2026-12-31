@@ -13,11 +13,13 @@ import type { ApiClient } from '../api/client.ts';
 import type { Displaced } from '../store/db.ts';
 import type { DeviceMemory } from './memory.ts';
 
+/** 退会を選んだ人と、その人のサーバーのデータが、消える予定の時刻。 */
+export type Gone = { readonly id: string; readonly dueAt: number };
 export type Session =
   /** 聞いている途中（長くて5秒）・届かなかった（前の答えが無いときだけ）。 */
   | { readonly state: 'asking' | 'unknown' }
-  /** left：このタブで、本人がログアウトした。gone：退会を選んで、ログアウトした（消える予定の時刻）。 */
-  | { readonly state: 'out'; readonly left?: true; readonly gone?: number }
+  /** left：このタブで、本人がログアウトした。gone：退会を選んで、ログアウトした。 */
+  | { readonly state: 'out'; readonly left?: true; readonly gone?: Gone }
   | {
       readonly state: 'in';
       readonly id: string;
@@ -317,10 +319,15 @@ export class SiteStatus {
     if (out) this.#left();
     return this.#now.session.state === 'out';
   }
-  /** 退会の予約が、置けた（DK-0082）。どの端末のログインも、もう切れている。dueAt：消える予定の時刻。 */
-  readonly withdrew = (dueAt: number) => this.#left({ gone: dueAt });
+  /** 退会の予約が、置けた（DK-0082）。どの端末のログインも、もう切れている。 */
+  readonly withdrew = (gone: Gone) => this.#left({ gone });
+  /** 退会の予約が、置けたか分からない。返す関数は、まだ分からないかを答える：その人が入り直して、予約があると分かるか、ほかの人が入るまで。 */
+  readonly unsure = (id: string) => (): boolean => {
+    const { session } = this.#now;
+    return session.state !== 'in' || (session.id === id && session.withdrawing === null);
+  };
   /** 本人が、このタブで離れた。「ログインが切れました」とは言わず、使っていた画面を残さない（frame/frame.tsx）。 */
-  #left(more: { gone?: number } = {}) {
+  #left(more: { gone?: Gone } = {}) {
     this.#session.drop();
     this.#set({ session: { state: 'out', left: true, ...more } });
     this.tellOthers();

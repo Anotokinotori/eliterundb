@@ -2,7 +2,7 @@ import type { RunnerName } from '@eliterundb/domain';
 import { describe, expect, it } from 'vitest';
 import type { Holdings } from '../../store/records.ts';
 import type { Seen } from '../../sync/device-sync.ts';
-import { copyLines, copyRow, eraseLines, eraseRow, isEmpty, withdrawLines } from './leave-says.ts';
+import { copyLines, copyRow, eraseLines, eraseRow, isEmpty, type Known, withdrawLines } from './leave-says.ts';
 
 const NOTHING: Holdings = { made: [], unsent: 0, trash: 0, stash: 0, link: null };
 const MADE: Holdings = { ...NOTHING, made: [{ kind: 'route', count: 12 }, { kind: 'run', count: 3 }], unsent: 15 };
@@ -23,21 +23,36 @@ describe('この端末のデータを消す', () => {
     expect([NOTHING, { ...NOTHING, trash: 1 }, { ...NOTHING, stash: 1 }, { ...NOTHING, link: link('off') }].map(isEmpty)).toEqual([true, false, false, false]);
   });
 
-  it.each<[string, Holdings | null, Seen['erasing'], string[]]>([
-    ['つないだことが無い：戻せない', { ...MADE, trash: 1, stash: 2 }, null, ['消えるもの：ルート 12件・実走の記録 3件・ごみ箱 1件・書き換わる前のもの 2件', '残るもの：ありません。このPCだけにあるので、戻せません。']],
-    ['全部、届いている', LINKED, false, ['消えるもの：ルート 12件・実走の記録 3件', '残るもの：サーバーの写しと、ほかの端末のデータ', '戻すには：作ったものは、同じアカウントでもう一度つなぐと、戻ります。']],
-    ['届いていない物がある', { ...LINKED, unsent: 2 }, null, ['消えるもの：ルート 12件・実走の記録 3件', '残るもの：サーバーの写しと、ほかの端末のデータ', '戻すには：まだ届いていない 2件は、戻せません。ほかは、同じアカウントでもう一度つなぐと、戻ります。']],
-    ['外された：写しが残っているかは、分からない', { ...LINKED, link: link('cut') }, null, ['消えるもの：ルート 12件・実走の記録 3件', '残るもの：サーバーの写しと、ほかの端末のデータ', '戻すには：作ったものは、サーバーの写しが残っていれば、同じアカウントでもう一度つなぐと、戻ります。']],
-    ['写しも消える予定：戻るとは言わない', { ...LINKED, unsent: 2 }, { dueAt: at(3, 0) }, ['消えるもの：ルート 12件・実走の記録 3件', '残るもの：ほかの端末のデータ。サーバーの写しは、1月3日（土）に消える予定です。']],
-    ['写しも消える予定（いつかは、まだ分からない）', LINKED, { dueAt: null }, ['消えるもの：ルート 12件・実走の記録 3件', '残るもの：ほかの端末のデータ。サーバーの写しは、消える予定です。']],
-    ['作ったものは無い', { ...NOTHING, trash: 1, link: link('on') }, null, ['消えるもの：ごみ箱 1件', '残るもの：サーバーの写しと、ほかの端末のデータ']],
-    ['つないだだけ', { ...NOTHING, link: link('on') }, null, ['消えるもの：作ったものは、まだありません', '残るもの：サーバーの写しと、ほかの端末のデータ']],
-    ['保存を読めない', null, null, ['消えるもの：このPCに保存したものの全部。いまは読めないので、数は分かりません。']],
-  ])('窓：%s', (_what, held, erasing, says) => expect(words(eraseLines(held, 'このPC', erasing))).toEqual(says));
+  const GOES = '消えるもの：ルート 12件・実走の記録 3件';
+  const HERE = '残るもの：サーバーの写しと、ほかの端末のデータ';
+  const MAYBE = '残るもの：ほかの端末のデータ。サーバーの写しも、まだあれば、残ります。';
+  const DUE = '残るもの：ほかの端末のデータ。サーバーの写しは、1月3日（土）に消える予定です。';
+  const BACK = '戻すには：作ったものは、サーバーの写しが残っていれば、同じアカウントでもう一度つなぐと、戻ります。';
+  const [WHEN, IN] = [at(3, 0), { account: 'a1', erasing: null }];
+  it.each<[string, Holdings | null, Known, string[]]>([
+    ['つないだことが無い：戻せない', { ...MADE, trash: 1, stash: 2 }, IN, [`${GOES}・ごみ箱 1件・書き換わる前のもの 2件`, '残るもの：ありません。このPCだけにあるので、戻せません。']],
+    ['全部、届いている', LINKED, { ...IN, erasing: false }, [GOES, HERE, '戻すには：作ったものは、同じアカウントでもう一度つなぐと、戻ります。']],
+    ['届いていない物がある', { ...LINKED, unsent: 2 }, IN, [GOES, HERE, '戻すには：まだ届いていない 2件は、戻せません。ほかは、同じアカウントでもう一度つなぐと、戻ります。']],
+    ['どれも届いていない：戻る物は無い', { ...LINKED, unsent: 15 }, IN, [GOES, HERE, '戻すには：まだ届いていない 15件は、戻せません。']],
+    ['写しも消える予定：戻るとは言わない', { ...LINKED, unsent: 2 }, { ...IN, erasing: { dueAt: WHEN } }, [GOES, DUE]],
+    ['写しも消える予定（いつかは、まだ分からない）', LINKED, { ...IN, erasing: { dueAt: null } }, [GOES, '残るもの：ほかの端末のデータ。サーバーの写しは、消える予定です。']],
+    ['退会の手続き中の人', LINKED, { ...IN, gone: { id: 'a1', dueAt: WHEN } }, [GOES, DUE]],
+    ['退会を選んで、いま離れた', LINKED, { account: null, erasing: null, gone: { id: 'a1', dueAt: WHEN } }, [GOES, DUE]],
+    // 写しが、いまあるかは、分からない。
+    ['外された', { ...LINKED, link: link('cut') }, IN, [GOES, MAYBE, BACK]],
+    ['外してある（写しを消す予約は、ほかの端末からも置ける）', { ...LINKED, link: link('off') }, { ...IN, erasing: false }, [GOES, MAYBE, BACK]],
+    ['ログインしていない', { ...LINKED, unsent: 2 }, { account: null, erasing: null }, [GOES, MAYBE, '戻すには：まだ届いていない 2件は、戻せません。ほかは、サーバーの写しが残っていれば、同じアカウントでもう一度つなぐと、戻ります。']],
+    // いま入っている人と、つないだ人が違う：いまの人の予約は、この端末の写しのことではない。
+    ['ほかの人の物', LINKED, { account: 'b2', erasing: { dueAt: WHEN }, gone: { id: 'b2', dueAt: WHEN } }, [GOES, MAYBE, BACK.replace('同じ', '前につないだ')]],
+    ['ほかの人が、退会を選んで離れた', LINKED, { account: null, erasing: null, gone: { id: 'b2', dueAt: WHEN } }, [GOES, MAYBE, BACK]],
+    ['作ったものは無い', { ...NOTHING, trash: 1, link: link('on') }, IN, ['消えるもの：ごみ箱 1件', HERE]],
+    ['つないだだけ', { ...NOTHING, link: link('on') }, IN, ['消えるもの：作ったものは、まだありません', HERE]],
+    ['保存を読めない', null, IN, ['消えるもの：このPCに保存したものの全部。いまは読めないので、数は分かりません。']],
+  ])('窓：%s', (_what, held, known, says) => expect(words(eraseLines(held, 'このPC', known))).toEqual(says));
 
   it('種類が多ければ、多い順に4つと、残りの数', () => {
     const made = (['run', 'route', 'artifactScan', 'wishPool', 'routeDraft', 'ownedCharacter'] as const).map((kind, index) => ({ kind, count: 9 - index }));
-    expect(words(eraseLines({ ...NOTHING, made }, 'このPC', null))[0]).toBe('消えるもの：実走の記録 9件・ルート 8件・聖遺物の読み取り 7件・祈願の履歴 6件・ほか 9件');
+    expect(words(eraseLines({ ...NOTHING, made }, 'このPC', IN))[0]).toBe('消えるもの：実走の記録 9件・ルート 8件・聖遺物の読み取り 7件・祈願の履歴 6件・ほか 9件');
   });
 });
 

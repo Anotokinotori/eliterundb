@@ -4,7 +4,7 @@ import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 
 import { useEntrance, useSession, useSignIn } from '../../app/context.tsx';
 import { useDevice } from '../../app/device.tsx';
 import { useLive } from '../../app/live.ts';
-import type { Entered } from '../../app/status.ts';
+import type { Entered, Gone } from '../../app/status.ts';
 import { Waiting } from '../../frame/says.tsx';
 import { useSite } from '../../navigation/here.ts';
 import { Button } from '../../ui/button.tsx';
@@ -47,7 +47,7 @@ export function Account() {
       {now.state === 'in' ? <Mine key={now.id} session={now} /> : now.state === 'out' ? <SignIn gone={now.gone} /> : now.state === 'unknown' ? <Far /> : <Waiting />}
       {away ? <Restores /> : null}
       {now.state === 'asking' ? null : <Receiving />}
-      {away ? <Away /> : null}
+      {away ? <Away gone={now.state === 'out' ? now.gone : undefined} /> : null}
     </div>
   );
 }
@@ -89,10 +89,10 @@ function Receiving() {
 }
 
 /** ログインしていない・だれかが分からないとき：この端末のデータだけは、消せる。 */
-function Away() {
+function Away({ gone }: { gone: Gone | undefined }) {
   return (
     <Part title="削除">
-      <Leave session={null} asking={useAsked()} />
+      <Leave session={null} gone={gone} asking={useAsked()} />
     </Part>
   );
 }
@@ -122,8 +122,8 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** だれでも見られる形のサイトで、ログインしていない。gone：退会を選んで、いま離れた人の、消える予定の時刻。 */
-function SignIn({ gone }: { gone: number | undefined }) {
+/** だれでも見られる形のサイトで、ログインしていない。gone：退会を選んで、いま離れた人。 */
+function SignIn({ gone }: { gone: Gone | undefined }) {
   const { start, leaving } = useSignIn(null);
   const { records } = useDevice();
   const phase = useLive(
@@ -139,7 +139,7 @@ function SignIn({ gone }: { gone: number | undefined }) {
         </Button>
       }
     >
-      {gone !== undefined ? `退会の手続きをしました。${goneWords(gone)}` : phase === undefined ? 'ログインすると、公開の記録に出る名前を決められます' : `この端末のデータは、残っています。ログインすると、${phase === 'on' ? '続きから同期します' : 'もう一度つなげます'}`}
+      {gone !== undefined ? `退会の手続きをしました。${goneWords(gone.dueAt)}` : phase === undefined ? 'ログインすると、公開の記録に出る名前を決められます' : `この端末のデータは、残っています。ログインすると、${phase === 'on' ? '続きから同期します' : 'もう一度つなげます'}`}
     </Empty>
   );
 }

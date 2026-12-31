@@ -233,6 +233,10 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
   const COPY = 'サーバーの写しを消す';
   const KEPT = 'サーバーの写しを消すのを取り消す';
   const GONE = 'この端末のデータを消しました';
+  /** 消す窓の「残るもの」：写しが、いまあるか分からない・もう消える予定。 */
+  const MAYBE = '残るもの：ほかの端末のデータ。サーバーの写しも、まだあれば、残ります。';
+  const WITHDRAWS = '消えるもの：名前・公開の記録とルート・サーバーの写し';
+  const copyGoes = (day) => `残るもの：ほかの端末のデータ。サーバーの写しは、${day}に消える予定です。`;
   const toast = (page, text) => until(async () => (await page.locator('[data-notice]').getByText(text, { exact: true }).count()) > 0, true);
 
   /** 幅と、見え方の設定。large：字が2倍。 */
@@ -527,17 +531,27 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       same('1台もつながっていない。前の失敗の知らせは、下がる', [await until(() => syncing(page), EMPTY), await until(() => fails(page), [])], [EMPTY, []]);
       cloud.person('a1').erasing = { requestedAt: Date.now(), dueAt: due };
       await settled(page);
+      await pounce(page, 'section:has([data-says])', '取り消して、つなぐ');
       await button(page, 'つなぎ直す').click();
       same('つなごうとして、予約が分かる', await until(() => syncing(page), ERASING), ERASING);
       // 続けて押した2度めが、替わったばかりの操作に当たらない。
-      await button(page, '取り消して、つなぐ').click();
+      const early = await pounced(page);
       await still(page);
-      same('替わったばかりの操作は、受けない', cloud.count(KEEP), 1);
+      same('替わったばかりの操作は、受けない', [early, cloud.count(KEEP)], [true, 1]);
       await settled(page);
       cloud.answer(LINK, () => Response.json({ linked: false }));
       await button(page, '取り消して、つなぐ').click();
       const FULL = [MANY[0], MANY[1], CUT[2]];
       same('予約を取り消したあと、つなぐほうがいっぱいなら、そう言う', [await until(() => syncing(page), FULL), cloud.person('a1').erasing], [FULL, null]);
+      cloud.person('a1').erasing = { requestedAt: Date.now(), dueAt: due };
+      await settled(page);
+      await button(page, 'つなぎ直す').click();
+      await until(() => syncing(page), ERASING);
+      cloud.person('a1').erasing = null;
+      await settled(page);
+      cloud.answer(LINK, () => refusedWith('busy', { 'retry-after': '5' }));
+      await button(page, '取り消して、つなぐ').click();
+      same('予約が、もう無かったら、取り消したとは言わない', await failure(page, '予約は、もうありませんでした。つなげませんでした。いま混んでいます。少し待って、もう一度、押してください。'), true);
       cloud.person('a1').erasing = { requestedAt: Date.now(), dueAt: due };
       await settled(page);
       await button(page, 'つなぎ直す').click();
@@ -555,7 +569,8 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await settled(page);
       same('替わったことの知らせは、いまの人の画面になっても、読むまで残る', (await fails(page)).map((one) => one.startsWith(SWITCHED)), [true]);
       await button(page, DROP).first().click();
-      same('いまのアカウントで使うには、この端末のデータを消す窓を開ける', (await asks(page))[0], '消えるもの：公開する項目の選び 1件');
+      const OTHERS = ['消えるもの：公開する項目の選び 1件', MAYBE, '戻すには：まだ届いていない 1件は、戻せません。'];
+      same('いまのアカウントで使うには、この端末のデータを消す窓を開ける。前のアカウントの写しがあるかは、分からない', await asks(page), OTHERS);
       await go(page, 'やめる');
       same('別のアカウントの物には、つなぐ操作も、外す操作も出さない', [await button(page, 'この端末を外す').count(), await button(page, 'スマホをつなぐ').count()], [0, 0]);
       const heard = askedFor(page, 'session');
@@ -822,7 +837,7 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await page.context().close();
 
       // 関所のある形で、自分でログアウトした端末。入口から。窓の束が届かないとき（アカウントの画面を開くと、もう読んであるので、入口だけを開いて見る）。
-      const off = await device(browser, cloudOf(), { session: NOBODY, before: (_, context) => context.addInitScript(() => localStorage.setItem('erd:inside', 'left')) });
+      const off = await device(browser, cloudOf(), { session: NOBODY, before: (_, context) => context.addInitScript(() => { localStorage.setItem('erd:inside', 'left'); localStorage.setItem('erd:held', '1'); }) });
       const bundle = '**/assets/erase-window-*.js';
       await button(off, 'この端末のデータを消す').waitFor();
       for (const at of [bundle, `${FRAME}/`]) await off.route(at, (one) => one.abort());
@@ -844,7 +859,7 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await small.click();
       same('入口からも、中身を見て、消せる', (await asks(shut))[0], '消えるもの：ルート 1件');
       await Promise.all([shut.waitForEvent('load'), go(shut, DROP)]);
-      same('入口から消した', [await toast(shut, GONE), await until(() => small.count(), 1)], [true, 1]);
+      same('入口から消した。もう無いので、消す操作は出さない', [await toast(shut, GONE), await until(() => button(shut, 'Discordでログイン').count(), 1), await small.count()], [true, 1, 0]);
       await shut.context().close();
 
       // つないである。届いていない物があり、ほかのタブが、直している途中。
@@ -894,12 +909,19 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await stored(pc, { items: [item('route', uuid(1), route(1))] });
       await pc.reload();
       await until(() => mineRow(pc), [NEVER, '消す']);
+      await button(pc, 'バックアップする').click();
+      await until(() => syncing(pc), FINE);
+      cloud.down = true;
       await button(pc, DROP).click();
       await asks(pc);
       const saves = await storeOf(pc);
       await pc.route(`${FRAME}/`, (one) => one.abort());
       await go(pc, DROP);
       same('つながらなければ、開き直さない。消えたことと、読み込み直す操作を出す', [await until(() => pc.getByRole('heading', { name: GONE }).count(), 1), await button(pc, '読み込み直す').count(), await pc.evaluate(async (name) => (await indexedDB.databases()).some((one) => one.name === name), saves)], [1, 1, false]);
+      cloud.down = false;
+      await pc.unroute(`${FRAME}/`);
+      await Promise.all([pc.waitForEvent('load'), button(pc, '読み込み直す').click()]);
+      same('一覧に残っていることは、読み込み直したあとに言う', [await toast(pc, STAYS), await until(() => mineRow(pc), [NONE, null])], [true, [NONE, null]]);
       await pc.context().close();
 
       // 保存を開けない。
@@ -921,12 +943,15 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await none.context().close();
 
       // 一覧から外したあとで、消すほうができない。
-      const half = await linked(browser, cloudOf(), { before: (p) => p.addInitScript(() => {
+      const halfway = cloudOf();
+      const half = await linked(browser, halfway, { before: (p) => p.addInitScript(() => {
         const drop = Reflect.get(IDBFactory.prototype, 'deleteDatabase');
         IDBFactory.prototype.deleteDatabase = function (name) { if (!sessionStorage.getItem('drops')) throw new DOMException('消せない', 'UnknownError'); return drop.call(this, name); };
       }) });
       await stored(half, { items: [item('route', uuid(1), route(1))] });
       await half.reload();
+      await until(() => Object.keys(halfway.stored('a1')).includes(`route/${uuid(1)}`), true);
+      await until(() => syncing(half), FINE);
       await until(() => mineRow(half), [SAVED, '消す']);
       await button(half, DROP).click();
       await asks(half);
@@ -937,7 +962,7 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await half.reload();
       same('読み込み直すと、データは残っていて、外したまま', [await until(async () => (await syncing(half))?.[0], OFF), await kinds(half)], [OFF, 1]);
       await button(half, DROP).click();
-      await asks(half);
+      same('外したあとは、写しがあるか分からない。残っているとは、言い切らない', await asks(half), ['消えるもの：ルート 1件', MAYBE, '戻すには：作ったものは、サーバーの写しが残っていれば、同じアカウントでもう一度つなぐと、戻ります。']);
       await Promise.all([half.waitForEvent('load'), go(half, DROP)]);
       same('もう一度押すと、消える', [await toast(half, GONE), await kinds(half)], [true, 0]);
       await half.context().close();
@@ -959,11 +984,12 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await button(page, COPY).click();
       same('一覧を読めなければ、尋ねない', [await failure(page, 'サーバーの写しの今を、読めませんでした。つながりません。もう一度、押してください。'), await dialog(page).count()], [true, 0]);
       cloud.down = false;
+      await pounce(page, 'dialog, [role=dialog]', COPY);
       await button(page, COPY).dblclick();
       const SAYS = ['消えるもの：「かなで」（Kanade）のアカウントの、サーバーの写し', '残るもの：それぞれの端末のデータ', 'すぐに：つないだ2台の、同期が止まります。', `いつ：${day}に消える予定です。それまでは、取り消せます。`];
       same('だれの写しか・何台が止まるか・いつ消えるか。前の失敗の知らせは、下がる', [await asks(page), await until(() => fails(page), [])], [SAYS, []]);
       await go(page, 'やめる');
-      same('やめたら、何も起きない。焦点は、押した所へ', [await until(() => dialog(page).count(), 0), await until(() => where(page), COPY), cloud.count(ERASE)], [0, COPY, 0]);
+      same('窓が出たすぐあとの押しは、受けない。やめたら、何も起きない。焦点は、押した所へ', [await pounced(page), await until(() => dialog(page).count(), 0), await until(() => where(page), COPY), cloud.count(ERASE)], [true, 0, COPY, 0]);
 
       // 答えだけが、来ない。
       cloud.answer(ERASE, () => { cloud.person('a1').erasing = { requestedAt: Date.now(), dueAt: Date.now() + 7 * DAY }; return new Promise(() => {}); });
@@ -1002,13 +1028,22 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       cloud.person('a1').erasing = null;
       await settled(page);
       await button(page, KEPT).click();
-      same('ほかの所で先に取り消してあっても、同じ', [await until(() => copyRow(page), CAN), await until(() => syncing(page), FINE)], [CAN, FINE]);
+      same('ほかの所で先に取り消してあれば、消さないと言い切らずに、予約が無かったことを言う', [await toast(page, 'サーバーの写しを消す予約は、もうありませんでした'), await until(() => copyRow(page), CAN), await until(() => syncing(page), FINE)], [true, CAN, FINE]);
       await settled(page);
       await button(page, COPY).click();
       await asks(page);
       cloud.answer(ERASE, () => refusedWith('busy', { 'retry-after': '5' }));
       await go(page, COPY);
       same('置けなければ、そう言う', [await failure(page, '消せたか、確かめられませんでした。いま混んでいます。少し待って、もう一度、押してください。'), await until(() => dialog(page).count(), 0), await copyRow(page)], [true, 0, CAN]);
+      const late = cloud.hold(LIST);
+      await button(page, COPY).click();
+      await until(() => late.reached, true);
+      await button(page, '退会する').click();
+      const [opened] = await asks(page);
+      late.open();
+      await still(page);
+      same('読んでいるあいだに開いた、ほかの窓は、替わらない', [opened, (await asks(page))[0], await dialog(page).count()], [WITHDRAWS, WITHDRAWS, 1]);
+      await go(page, 'やめる');
       const gate = cloud.hold(LIST);
       await button(page, COPY).click();
       await until(() => gate.reached, true);
@@ -1025,6 +1060,25 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await button(tab, COPY).click();
       same('別の人に替わっていた：何も変えず、そう言う', [await failure(tab, SWITCHED), cloud.person('a1').erasing, cloud.person('a2').erasing], [true, null, null]);
       await page.context().close();
+
+      // ほかの人の写しから外れた端末で、いまの人の予約を取り消す：この端末は、その人の物ではないので、つなぎ直すかは尋ねない。
+      const mixed = cloudOf();
+      const lent = await linked(browser, mixed);
+      const { devices } = mixed.person('a1');
+      devices.clear();
+      devices.set('d0', Date.now());
+      await box(lent, 'ルート').click();
+      await until(() => syncing(lent), CUT);
+      mixed.who = { id: 'a2', admitted: true, suspended: false };
+      mixed.person('a2').erasing = { requestedAt: Date.now(), dueAt: Date.now() + 2 * DAY };
+      await ring(lent, WHO({ id: 'a2' }));
+      await until(async () => (await syncing(lent))?.[2], DROP);
+      await button(lent, COPY).click();
+      await until(() => copyRow(lent), EARLIER);
+      await settled(lent);
+      await button(lent, KEPT).click();
+      same('ほかの人の端末：取り消したことだけを言う', [await toast(lent, 'サーバーの写しは、消しません'), await lent.locator('[data-notice]').getByRole('button', { name: 'つなぎ直す' }).count(), mixed.person('a2').erasing], [true, 0, null]);
+      await lent.context().close();
 
       // つないだことが無い端末。
       const empty = cloudOf();
@@ -1047,7 +1101,7 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       const LEFT = `${day}に、サーバーのデータを消す予定です。それまでにログインし直すと、取り消せます。この端末のデータは、残っています。`;
       const titled = (one, name) => until(() => one.getByRole('heading', { name, exact: true }).count(), 1);
       const press = async () => { await settled(page); await button(page, '退会する').click(); return asks(page); };
-      const SAYS = ['消えるもの：名前・公開の記録とルート・サーバーの写し', '残るもの：このPCのデータ。ふたりの記録は、名前だけを外して、相方のために残します。', 'すぐに：公開の記録が見えなくなり、どの端末でもログアウトします。', `いつ：${day}に消える予定です。それまでにログインし直すと、取り消せます。`];
+      const SAYS = [WITHDRAWS, '残るもの：このPCのデータ。ふたりの記録は、名前だけを外して、相方のために残します。', 'すぐに：公開の記録が見えなくなり、どの端末でもログアウトします。', `いつ：${day}に消える予定です。それまでにログインし直すと、取り消せます。`];
       same('消えるもの・残るもの・いつ・取り消し方', await press(), SAYS);
       await go(page, 'やめる');
       same('やめたら、何も起きない', [await until(() => dialog(page).count(), 0), await until(() => where(page), '退会する'), cloud.count(WITHDRAW)], [0, '退会する', 0]);
@@ -1056,17 +1110,29 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await until(async () => (await syncing(page))?.length, 3);
       same('届いていない数は、この端末にだけ残ると言う', (await press())[1], '残るもの：このPCのデータ（まだ届いていない 1件は、このPCだけに残ります）。ふたりの記録は、名前だけを外して、相方のために残します。');
       await go(page, '退会する');
-      same('届かなければ、そう言う。まだ中にいる', [await failure(page, '退会の手続きを、できませんでした。つながりません。もう一度、押してください。'), await until(() => dialog(page).count(), 0), await cover(page).count()], [true, 0, 0]);
+      const PERHAPS = 'つながりません。退会の手続きは、済んでいるかもしれません。つながったら、もう一度押すか、入り直すと、分かります。';
+      same('つながらなければ、できなかったとは言い切らない。まだ中にいる', [await failure(page, PERHAPS), await until(() => dialog(page).count(), 0), await cover(page).count()], [true, 0, 0]);
       cloud.down = false;
       await press();
       await serve(page, { session: NOBODY });
       await go(page, '退会する');
       same('手続きをした：入口で、いつ消えるかと、取り消し方を言う。切れた、とは言わない', [await titled(page, '退会の手続きをしました'), await page.getByText(LEFT).count(), await page.getByRole('heading', { name: 'ログインが切れました' }).count(), await until(() => fails(page), [])], [1, 1, 0, []]);
       same('ほかのタブも、ログインの入口へ', await until(() => tab.locator('[data-stage]').count(), 1), 1);
+      await button(page, 'この端末のデータを消す').click();
+      same('そこから開いた、この端末のデータを消す窓も、写しが消える日を言う。つなぐと戻る、とは言わない', await asks(page), ['消えるもの：公開する項目の選び 1件', copyGoes(day)]);
+      await go(page, 'やめる');
       quiet(page, '退会');
       // 入り直して、取り消す。
       const { withdrawing } = cloud.person('a1');
       cloud.who = { id: 'a1', admitted: true, suspended: false };
+      await ring(page, WHO({ withdrawing: { dueAt: withdrawing.dueAt } }));
+      await titled(page, '退会の手続き中です');
+      await button(page, 'この端末のデータを消す').click();
+      same('入り直した札からも、消せる。写しが消える日を言う', await asks(page), ['消えるもの：公開する項目の選び 1件', copyGoes(day)]);
+      await go(page, 'やめる');
+      await until(() => dialog(page).count(), 0);
+      await button(page, 'ログアウト').click();
+      same('そこでログアウトすると、はじめての人の札になる。端末のデータを消す操作は、残る', [await titled(page, 'アクセストークン'), await button(page, 'この端末のデータを消す').count()], [1, 1]);
       await ring(page, WHO({ withdrawing: { dueAt: withdrawing.dueAt } }));
       await titled(page, '退会の手続き中です');
       await page.route('**/api/withdrawal/cancel', async (route) => { page.api.session = WHO(); await route.fallback(); });
@@ -1081,6 +1147,24 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       const UNSURE = 'ログインが切れました。退会の手続きは、済んでいるかもしれません。入り直すと、分かります。';
       same('何もしていない、とは言わない', [await failure(page, UNSURE), await titled(page, 'ログインが切れました')], [true, 1]);
       await page.context().close();
+
+      // 答えだけが来ず、ログインの今も、聞けない。
+      const dark = cloudOf();
+      const lost = await linked(browser, dark);
+      await settled(lost);
+      await button(lost, '退会する').click();
+      await asks(lost);
+      dark.answer(WITHDRAW, () => { dark.down = true; return new Promise(() => {}); });
+      await serve(lost, { session: null });
+      await go(lost, '退会する');
+      const told = await failure(lost, PERHAPS);
+      dark.down = false;
+      dark.who = null;
+      await ring(lost, NOBODY);
+      same('つながって、ログインが切れていたと分かっても、残っている', [told, await titled(lost, 'ログインが切れました'), await failure(lost, PERHAPS), (await fails(lost)).length], [true, 1, true, 1]);
+      await ring(lost, WHO({ withdrawing: { dueAt: Date.now() + 7 * DAY } }));
+      same('入り直して、退会の手続き中だと分かれば、下がる', [await titled(lost, '退会の手続き中です'), await until(() => fails(lost), [])], [1, []]);
+      await lost.context().close();
 
       // 開いたままのタブで、ログインが切れて、同期が断られて止まったあと、ほかのタブで入り直す。
       const kept = cloudOf();
@@ -1123,6 +1207,19 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       same('直していた名前が消えたことを、言う', await failure(out, 'ログインが切れたので、入力の途中の名前は、消えました。'), true);
       quiet(out, 'だれでも見られる形');
       await out.context().close();
+
+      const open = await linked(browser, cloudOf(), { look: { mode: 'open' } });
+      await stored(open, { items: [item('route', uuid(1), route(1))] });
+      await open.reload();
+      await until(() => syncing(open), FINE);
+      await button(open, '退会する').click();
+      await asks(open);
+      await serve(open, { session: NOBODY });
+      await go(open, '退会する');
+      await open.getByText(`退会の手続きをしました。${LEFT}`).waitFor();
+      await button(open, DROP).click();
+      same('だれでも見られる形でも、消す窓は、写しが消える日を言う', await asks(open), ['消えるもの：ルート 1件', copyGoes(day)]);
+      await open.context().close();
     },
 
     async 'アカウント：iPhone・iPad での残し方の勧め・残してもらう依頼'(browser) {
@@ -1171,9 +1268,21 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await page.context().close();
 
       const later = await start(cloudOf(), IPHONE);
+      const beside = await later.context().newPage();
+      await firstGoto(beside, later.url());
+      await beside.waitForFunction(() => globalThis.records !== undefined);
+      await menu(beside).click();
+      await sheet(beside).waitFor();
+      await make(beside, 4);
+      await still(beside);
       await make(later, 1);
       await button(later, 'あとで').click();
       await until(() => dialog(later).count(), 0);
+      await beside.keyboard.press('Escape');
+      await until(() => sheet(beside).count(), 0);
+      await still(beside);
+      same('ほかのタブで出したあとは、待っていたほうでは、出さない', await dialog(beside).count(), 0);
+      await beside.close();
       await make(later, 2);
       await still(later);
       const next = await dialog(later).count();
@@ -1183,6 +1292,22 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       await still(later);
       same('あとでを選んだら、つないでいなくても、もう勧めない', [next, await dialog(later).count()], [0, 0]);
       await later.context().close();
+
+      // 待つあいだに、ほかのタブで、つないだ。
+      const joined = await start(cloudOf(), IPHONE);
+      await menu(joined).click();
+      await sheet(joined).waitFor();
+      await make(joined, 1);
+      const at = await joined.context().newPage();
+      await firstGoto(at, `${FRAME}/account`);
+      await part(at).getByRole('button', { name: /^(バックアップする|この.*をつなぐ)$/ }).click();
+      await until(() => joined.evaluate(() => globalThis.sync.status().link), 'on');
+      await at.close();
+      await joined.keyboard.press('Escape');
+      await until(() => sheet(joined).count(), 0);
+      await still(joined);
+      same('待つあいだに、つないだら、勧めない', await dialog(joined).count(), 0);
+      await joined.context().close();
 
       const full = cloudOf();
       full.limit = 0;

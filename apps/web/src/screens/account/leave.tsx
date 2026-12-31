@@ -1,9 +1,9 @@
 // アカウントの画面の終わり：離れる・消す（AUTH-DEC-0008・DATA-DEC-0012・0018。DK-0189〜DK-0191）。
 // どれも別の操作で、消える物と、戻せる間が違う：読みくらべて選べるように、同じ形の行に並べる。押すと、確かめる窓が開く。
-import { type ReactNode, useCallback, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useCallback, useState, useSyncExternalStore } from 'react';
 import { useSession } from '../../app/context.tsx';
 import { useDevice } from '../../app/device.tsx';
-import type { Entered } from '../../app/status.ts';
+import type { Entered, Gone } from '../../app/status.ts';
 import { dueWord } from '../../frame/band-words.ts';
 import { useSignOut } from '../../frame/sign-out.ts';
 import { useSite } from '../../navigation/here.ts';
@@ -25,22 +25,24 @@ import { isAble, isTrouble, useTrouble } from './trouble.ts';
 
 type Asked = 'erase' | 'copy' | 'withdraw';
 
-/** 確かめる窓を、1つだけ開く。writing：開いたとき、直している途中の名前があったか（消す・退会は、済むと、この画面が外れる）。閉じたら、押した所へ焦点を戻す。 */
+/**
+ * 確かめる窓を、1つだけ開く。writing：開いたとき、直している途中の名前があったか（消す・退会は、済むと、この画面が外れる）。閉じたら、押した所へ焦点を戻す。
+ * ほかの窓が開いていれば、開かない：押して待つあいだに開いた窓の、中身が替わらないように。
+ */
 export function useAsked() {
   const site = useSite();
-  const from = useRef<HTMLElement | null>(null);
-  const [{ asked, writing, now }, setAsked] = useState<{ asked: Asked | null; writing: boolean; now: number }>({ asked: null, writing: false, now: 0 });
+  const [{ asked, writing, now, from }, setAsked] = useState<{ asked: Asked | null; writing: boolean; now: number; from: HTMLElement | null }>({ asked: null, writing: false, now: 0, from: null });
   return {
     asked,
     writing,
     /** 開いた時刻。 */
     now,
     ask: (what: Asked) => {
-      from.current = pressed();
-      setAsked({ asked: what, writing: site.writing(), now: Date.now() });
+      const next = { asked: what, writing: site.writing(), now: Date.now(), from: pressed() };
+      setAsked((last) => (last.asked === null ? next : last));
     },
     close: () => setAsked((last) => ({ ...last, asked: null })),
-    focusAfter: () => from.current,
+    focusAfter: () => from,
   };
 }
 
@@ -56,8 +58,8 @@ function Row({ name, says, children }: { name: string; says: string; children: R
   );
 }
 
-/** session：入っている人。入っていなければ、null（この端末のデータだけを、消せる）。 */
-export function Leave({ session, asking }: { session: Entered | null; asking: ReturnType<typeof useAsked> }) {
+/** session：入っている人。入っていなければ、null（この端末のデータだけを、消せる）。gone：退会を選んで、いま離れた人。 */
+export function Leave({ session, gone, asking }: { session: Entered | null; gone?: Gone | undefined; asking: ReturnType<typeof useAsked> }) {
   const site = useSite();
   const { leaving, out } = useSignOut();
   const { asked, writing, ask, close, focusAfter } = asking;
@@ -83,7 +85,7 @@ export function Leave({ session, asking }: { session: Entered | null; asking: Re
         {session !== null && isAble(session) ? <Copy session={session} here={here} asking={asking} /> : null}
         {session !== null && session.withdrawing === null ? <Withdraw session={session} here={here} unsent={held?.link?.phase === 'on' ? held.unsent : 0} asking={asking} /> : null}
       </ul>
-      <EraseWindow open={asked === 'erase'} onClose={close} account={session?.id ?? null} dueAt={session?.withdrawing?.dueAt} writing={writing} focusAfter={focusAfter} />
+      <EraseWindow open={asked === 'erase'} onClose={close} account={session?.id ?? null} gone={session?.withdrawing ? { id: session.id, dueAt: session.withdrawing.dueAt } : gone} writing={writing} focusAfter={focusAfter} />
     </>
   );
 }
@@ -162,8 +164,11 @@ function Copy({ session, here, asking }: PartProps) {
     const got = await sync.keepCopy(id);
     if (got.type !== 'kept') return fail('取り消せませんでした', got, still);
     // 取り消しても、この端末は、つなぎ直すまで、同期しない（DK-0079）。
-    const cut = sync.status().link === 'cut';
-    notify({ text: `サーバーの写しは、消しません${cut ? `。${here}の同期は、止まったままです` : ''}`, ...(cut && { action: { label: 'つなぎ直す', onClick: () => void connect() } }) });
+    const { link, account } = sync.status();
+    const cut = link === 'cut' && account === id;
+    // もう無かった：ほかの所で取り消したのか、期限が来て写しが消えたのかは、分からない。
+    const done = got.was ? 'サーバーの写しは、消しません' : 'サーバーの写しを消す予約は、もうありませんでした';
+    notify({ text: `${done}${cut ? `。${here}の同期は、止まったままです` : ''}`, ...(cut && { action: { label: 'つなぎ直す', onClick: () => void connect() } }) });
   };
   return (
     <Row name="サーバーの写し" says={says}>
@@ -189,7 +194,7 @@ const UNSURE = 'ログインが切れました。退会の手続きは、済ん�
 /** 退会（DK-0082・DK-0191）。 */
 function Withdraw({ session, here, unsent, asking }: PartProps & { unsent: number }) {
   const { sync } = useDevice();
-  const { askSession, stays, withdrew } = useSession();
+  const { askSession, stays, unsure, withdrew } = useSession();
   const { staying, fail } = useTrouble(session, 'withdrawal');
   const [going, setGoing] = useState(false);
   const withdraw = async () => {
@@ -198,13 +203,15 @@ function Withdraw({ session, here, unsent, asking }: PartProps & { unsent: numbe
     const [here, still] = [stays(), staying()];
     const got = await sync.withdraw(session.id);
     if ('dueAt' in got) {
-      withdrew(got.dueAt); // この画面は、開いている窓ごと、外れる
+      withdrew({ id: session.id, dueAt: got.dueAt }); // この画面は、開いている窓ごと、外れる
       return restSoon();
     }
     if (got.type === 'offline') await askSession(); // 届いていて、答えだけが無かったなら、ログインは、もう切れている
     setGoing(false);
     asking.close();
     if (got.type === 'unsure' || (got.type === 'offline' && !here())) notify({ tone: 'fail', key: 'switched', text: UNSURE });
+    // 聞き直しても、つながらない：届いたかは、分からない。
+    else if (got.type === 'offline') notify({ tone: 'fail', key: 'withdrawal', still: unsure(session.id), text: 'つながりません。退会の手続きは、済んでいるかもしれません。つながったら、もう一度押すか、入り直すと、分かります。' });
     else fail('退会の手続きを、できませんでした', got, still);
   };
   return (

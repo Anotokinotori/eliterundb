@@ -8,6 +8,7 @@ import { Resting } from '../../src/frame/resting.tsx';
 import { useCame, useHere, useName } from '../../src/navigation/here.ts';
 import { Link, useGo } from '../../src/navigation/link.tsx';
 import type { Records } from '../../src/store/records.ts';
+import type { DeviceSync } from '../../src/sync/device-sync.ts';
 import { Button } from '../../src/ui/button.tsx';
 import { TextField } from '../../src/ui/field.tsx';
 
@@ -16,6 +17,8 @@ declare global {
   var look: { slow?: boolean; broken?: boolean; ai?: 'on' | 'off'; firsts?: boolean; app?: boolean; whole?: boolean; news?: boolean; admin?: boolean; about?: boolean; own?: boolean; mode?: EntranceMode } | undefined;
   /** 確かめが、端末の保存に書く口。 */
   var records: Records | undefined;
+  /** 確かめが、同期の今を見る口。 */
+  var sync: DeviceSync | undefined;
   /** 確かめが、遅れていた中身を届ける口（look.slow。home.tsx）。 */
   var arrive: (() => void) | undefined;
 }

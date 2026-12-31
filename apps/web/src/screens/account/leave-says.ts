@@ -1,5 +1,5 @@
 // 消す3つ（この端末のデータ・サーバーの写し・アカウント）の、押す前の言葉（DK-0189〜DK-0191）。何が消えて、何が残り、いつまで戻せるか。
-import type { Entered } from '../../app/status.ts';
+import type { Entered, Gone } from '../../app/status.ts';
 import { dueWord } from '../../frame/band-words.ts';
 import type { Holdings } from '../../store/records.ts';
 import type { DeviceSyncStatus, Seen } from '../../sync/device-sync.ts';
@@ -27,16 +27,23 @@ function heldWords({ made, trash, stash }: Holdings): string {
 export const eraseRow = (held: Holdings | null) =>
   held && isEmpty(held) ? 'まだ、何もありません' : `作ったものも、ごみ箱も、全部消えます。${held && held.link === null ? 'ほかに写しが無いので、戻せません。' : 'サーバーの写しは、消しません。'}`;
 
-/** 確かめる窓の中身。erasing：サーバーの写しも、消える予定か（写しを消す予約か、退会）。 */
-export function eraseLines(held: Holdings | null, here: string, erasing: Seen['erasing']): Lines {
+/** サーバーの写しについて、分かっていること。account：いま入っている人（いなければ、null）。erasing：その人の、写しを消す予約。gone：退会を選んだ人。 */
+export type Known = { readonly account: string | null; readonly erasing: Seen['erasing']; readonly gone?: Gone | undefined };
+
+/** 確かめる窓の中身。サーバーの写しは、つないだ人が入っていて、つながっているときにだけ、残っていると言い切る：外したあと・ログアウトしたあとに、消えたかもしれない。 */
+export function eraseLines(held: Holdings | null, here: string, { account, erasing, gone }: Known): Lines {
   if (held === null) return [['消えるもの', `${here}に保存したものの全部。いまは読めないので、数は分かりません。`]];
   const goes = ['消えるもの', heldWords(held)] as const;
   if (held.link === null) return [goes, ['残るもの', `ありません。${here}だけにあるので、戻せません。`]];
-  if (erasing) return [goes, ['残るもの', `ほかの端末のデータ。サーバーの写しは、${erasing.dueAt === null ? '' : `${dueWord(erasing.dueAt)}に`}消える予定です。`]];
   const { made, unsent, link } = held;
+  const due = gone?.id === link.account ? gone : account === link.account ? erasing : null;
+  if (due) return [goes, ['残るもの', `ほかの端末のデータ。サーバーの写しは、${due.dueAt === null ? '' : `${dueWord(due.dueAt)}に`}消える予定です。`]];
+  const sure = account === link.account && link.phase === 'on';
   const lost = unsent > 0 ? `まだ届いていない ${unsent}件は、戻せません。` : '';
-  const back = made.length === 0 ? '' : `${lost ? 'ほかは' : '作ったものは'}、${link.phase === 'cut' ? 'サーバーの写しが残っていれば、' : ''}同じアカウントでもう一度つなぐと、戻ります。`;
-  return [goes, ['残るもの', 'サーバーの写しと、ほかの端末のデータ'], ...(lost + back ? [['戻すには', lost + back] as const] : [])];
+  const same = account === null || account === link.account ? '同じアカウント' : '前につないだアカウント';
+  const isAll = unsent >= made.reduce((sum, { count }) => sum + count, 0); // 何も無いか、どれも届いていない
+  const back = isAll ? '' : `${lost ? 'ほかは' : '作ったものは'}、${sure ? '' : 'サーバーの写しが残っていれば、'}${same}でもう一度つなぐと、戻ります。`;
+  return [goes, ['残るもの', sure ? 'サーバーの写しと、ほかの端末のデータ' : 'ほかの端末のデータ。サーバーの写しも、まだあれば、残ります。'], ...(lost + back ? [['戻すには', lost + back] as const] : [])];
 }
 
 /** サーバーの写しを消す：押す前の行と、押せるか。keep：予約を取り消す。null：この端末からは、消す物が無い。 */

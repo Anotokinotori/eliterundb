@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { useDevice } from '../../app/device.tsx';
 import { eraseDevice } from '../../app/erase.ts';
 import { useLive } from '../../app/live.ts';
+import type { Gone } from '../../app/status.ts';
 import { tabMemory } from '../../navigation/fresh.ts';
 import { useSite } from '../../navigation/here.ts';
 import { Button } from '../../ui/button.tsx';
@@ -18,8 +19,8 @@ export type EraseWindowProps = {
   onClose: () => void;
   /** いま入っている人。入っていなければ、null。 */
   account: string | null;
-  /** 退会の手続き中なら、サーバーのデータが消える時刻。 */
-  dueAt?: number | undefined;
+  /** 退会を選んだ人（手続き中で入っているか、いま離れた）。 */
+  gone?: Gone | undefined;
   /** 直している途中の名前があるか（一緒に消える）。 */
   writing?: boolean;
   focusAfter?: () => HTMLElement | null;
@@ -35,7 +36,7 @@ export function useHoldings() {
 }
 
 /** この端末のデータを消す前に、確かめる窓（DK-0189）。アカウントの画面と、入口（ログインしていない人）から開く。 */
-export function EraseWindow({ open, onClose, account, dueAt, writing = false, focusAfter }: EraseWindowProps) {
+export function EraseWindow({ open, onClose, account, gone, writing = false, focusAfter }: EraseWindowProps) {
   const { sync } = useDevice();
   const { fresh: page } = useSite();
   const held = useHoldings();
@@ -76,7 +77,7 @@ export function EraseWindow({ open, onClose, account, dueAt, writing = false, fo
         )
       }
     >
-      {empty ? <p>{here}には、まだ何もありません。</p> : held === undefined ? null : <LineList lines={eraseLines(held, here, dueAt === undefined ? sync.seen(account ?? '').erasing : { dueAt })} writing={writing} />}
+      {empty ? <p>{here}には、まだ何もありません。</p> : held === undefined ? null : <LineList lines={eraseLines(held, here, { account, gone, erasing: sync.seen(account ?? '').erasing })} writing={writing} />}
       <p role="status" className={styles.blocked}>
         {at === 'blocked' ? 'ほかのタブが、このデータを使っています。そのタブを閉じると、消し終わります。' : null}
       </p>

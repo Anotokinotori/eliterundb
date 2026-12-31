@@ -942,7 +942,7 @@ describe('通されなくなって、止まったあとの、始め直し', () =
       expect(await last.store.unsent()).toBe(0);
     }));
 
-  it('画面が古い（reload）で止まったら、画面に戻っても・試し直しても、始め直さない（読み込み直す）', () =>
+  it('画面が古い（reload）で止まったら、画面に戻っても・試し直しても・ログインが通ると分かっても、始め直さない（読み込み直す）', () =>
     scene(async (rig) => {
       const tab = await linked(rig);
       rig.cloud.answer(SYNC, () => Response.json({ status: 'reload' }));
@@ -953,6 +953,7 @@ describe('通されなくなって、止まったあとの、始め直し', () =
           await rig.advance(HALT_RETRY_MS);
           tab.sync.wake();
           tab.sync.retry();
+          tab.sync.cleared(ONE.id);
           await rig.advance(DAY);
         }),
       ).toEqual([]);
@@ -2118,6 +2119,11 @@ describe('答えが来ないとき（待つのは、REPLY_WAIT まで）', () =>
       const withdraw = () => tab.sync.withdraw(ONE.id);
       rig.cloud.who = null;
       expect(await withdraw(), 'はじめから切れていたなら、何も起きていない').toEqual({ type: 'signed-out' });
+      rig.cloud.who = ONE;
+      rig.cloud.next[WITHDRAW] = [() => refusedWith('busy')];
+      expect((await withdraw()).type).toBe('busy');
+      rig.cloud.who = null;
+      expect(await withdraw(), '断られただけなら、届いていない').toEqual({ type: 'signed-out' });
       rig.cloud.who = ONE;
       silent(rig, WITHDRAW, () => (rig.cloud.who = null));
       await givesUp(rig, withdraw());

@@ -105,7 +105,7 @@ export function SyncPart({ session, erase }: { session: Entered; erase: () => vo
       const still = staying(() => sync.status().link !== 'on', () => sync.seen(session.id).erasing !== false);
       const got = await sync.keepCopy(session.id);
       if (got.type !== 'kept') return fail('取り消せませんでした', got, still);
-      await connect('予約は、取り消しました。');
+      await connect(got.was ? '予約は、取り消しました。' : '予約は、もうありませんでした。');
     },
     retry: async () => {
       tried.current = says;

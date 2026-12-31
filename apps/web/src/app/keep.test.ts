@@ -18,12 +18,13 @@ it.each<[string, Parameters<typeof inIosTab>[0], boolean]>([
 describe('書いた、すぐあと', () => {
   const setUp = (browser = IPHONE, kept: Record<string, string> = {}) => {
     const did: string[] = [];
-    const load = { fails: false };
+    const load = { fails: false, wait: Promise.resolve() };
     const keeping = new Keeping({
       memory: { get: (name) => kept[name] ?? null, set: (name, value) => void (kept[name] = value ?? '') },
       browser: { ...browser, storage: { persist: async () => (did.push('頼む'), Promise.reject(new Error('答えない'))) } },
       load: async () => {
         did.push('勧めを読む');
+        await load.wait;
         if (load.fails) throw new Error('届かない');
         return () => null;
       },
@@ -48,10 +49,24 @@ describe('書いた、すぐあと', () => {
     expect([await wrote('publishChoices'), await wrote('routeDraft'), await wrote('route', false)], '選び・書きかけ・もう同期している').toEqual([false, false, false]);
     expect(did).toEqual(['頼む']);
     expect(await wrote('route')).toBe(true);
-    keeping.told();
+    expect(keeping.due(), '出すまでは').toBe(true);
+    setUp(IPHONE, kept).keeping.told();
+    expect(keeping.due(), 'ほかのタブで出したあとは').toBe(false);
     await wrote('run');
     expect(did).toEqual(['頼む', '勧めを読む']);
     expect(await setUp(IPHONE, kept).wrote('route'), '開き直しても、出さない').toBe(false);
+  });
+
+  it('束を読んでいるあいだに、ほかのタブで出したら、出さない', async () => {
+    const { kept, load, keeping, wrote } = setUp();
+    let arrive = () => {};
+    load.wait = new Promise((done) => (arrive = done));
+    expect(await wrote('route'), '読んでいる途中').toBe(false);
+    setUp(IPHONE, kept).keeping.told();
+    arrive();
+    await load.wait;
+    expect(await wrote('run', false)).toBe(false);
+    expect(keeping.shown()).toBeNull();
   });
 
   it('届かなければ、次に書いたときに、また読む', async () => {

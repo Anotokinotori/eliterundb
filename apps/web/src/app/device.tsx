@@ -10,6 +10,7 @@ import type { Device } from '../sync/assemble.ts';
 import { recheck } from '../ui/notice-list.ts';
 import { useFirstArrival } from './context.tsx';
 import { freeToRead } from './entrance.ts';
+import { hold } from './erase.ts';
 import type { Firsts } from './firsts.ts';
 import { Keeping } from './keep.ts';
 import { deviceMemory } from './memory.ts';
@@ -52,6 +53,7 @@ export class DeviceDoor {
     const { assembleDevice, connectFirsts, connectSession } = await this.#part('device', () => import('./device-side.ts'));
     const status = this.#status;
     const device = assembleDevice({ client: createApiClient({ fetch: status.listening((input, init) => fetch(input, init)) }), wrote: (kind, only) => this.keeping.wrote(kind, only) });
+    hold(); // 開けない保存でも、消すことはできる
     device.sync.subscribe(({ displaced }) => {
       if (displaced) status.storage(displaced);
       recheck();
@@ -86,7 +88,7 @@ function useDoor() {
 export function Advice({ clear }: { clear: boolean }) {
   const { keeping } = useDoor();
   const advice = useSyncExternalStore(keeping.subscribe, keeping.shown);
-  return advice === null ? null : <Suspense>{createElement(advice, { clear, told: keeping.told })}</Suspense>;
+  return advice === null ? null : <Suspense>{createElement(advice, { clear, due: keeping.due, told: keeping.told })}</Suspense>;
 }
 
 /** 端末の側を、開く口（入口の画面が、本人が押したときに使う。前に届かなかったなら、やり直す）。 */
