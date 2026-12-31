@@ -104,13 +104,58 @@ jobs:
       - name: 型・lint・試験・組み立て
         run: npm run check:js
 
+  # 試し（main に入れない）：見本の画面を、GitHub の機械で、3つのブラウザで動かして確かめる。
+  look:
+    name: 画面の確かめ
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [webkit]
+        guard: ['0', '1']
+        round: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: 部品の確かめ（入れる前に）
+        run: node tools/deps/check.mjs
+      - name: 部品を入れる（ロックファイルのとおり）
+        run: npm ci --ignore-scripts
+      - name: ブラウザと、代わりの書体を入れる
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk
+          npx --no-install playwright install --with-deps ${{ matrix.browser }}
+      - name: 1つの節を、くり返す
+        env:
+          TRY_GUARD: ${{ matrix.guard }}
+          TRY_LOG: /tmp/try.log
+        run: |
+          bad=0
+          for i in $(seq 12); do
+            rm -f /tmp/try.log
+            npm run -s look -w @eliterundb/web -- ${{ matrix.browser }} --slow reply --only '枠・着く：試し' > /tmp/out.txt 2>&1 || true
+            if grep -q "Assertion" /tmp/out.txt; then
+              bad=$((bad + 1)); echo "=== $i 落ちた"; grep -v "woff2" /tmp/try.log | tail -n 30
+            else
+              echo "=== $i $(grep -a '確かめ [0-9]' /tmp/out.txt | tail -1) 周 $(grep -c ' 周 ' /tmp/try.log) だめ $(grep -c 'だめ' /tmp/try.log) 白紙 $(grep -c '着いた about' /tmp/try.log) 束 $(grep -c '束が' /tmp/try.log)"
+            fi
+          done
+          echo "落ちた $bad / 12"
+
   # ほかの全部のジョブの結果を、1つにまとめる。main の保護は、このジョブの名前を必須にしている（DK-0028）。
   # if: always() が要る：外すと、ほかのジョブが落ちたときに、このジョブは飛ばされ、GitHub は飛ばされた必須の確かめを「通った」と数える。
   # この塊は、tools/ci/workflow.mjs の決まった形と、1字も違わないように書く（違うと、道具が止める）。
   gate:
     name: CI の全部が通ったか
     if: always()
-    needs: [records, guard, rust, js]
+    needs: [records, guard, rust, js, look]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -127,5 +172,5 @@ jobs:
             [[ "$r" == "success" ]] || { echo "成功でないジョブがあります（${RESULTS}）"; exit 1; }
             n=$((n + 1))
           done
-          [[ "$n" -eq 4 ]] || { echo "ジョブの結果が 4 個ではありません（${n} 個）"; exit 1; }
+          [[ "$n" -eq 5 ]] || { echo "ジョブの結果が 5 個ではありません（${n} 個）"; exit 1; }
           echo "全部のジョブが成功しました（${RESULTS}）"
