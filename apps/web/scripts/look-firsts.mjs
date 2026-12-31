@@ -588,7 +588,8 @@ export function firstChecks({ FRAME, open, serve, depart, same, until, still, li
         await inside(dialog(draft, ASK));
         await dialog(draft, LOGIN).waitFor({ state: 'detached' });
         await draft.waitForTimeout(300); // Firefox は、案内が消え終わったあとに、焦点を戻すことがある
-        same(`書きかけがあって、${answer}：尋ねる窓だけになる`, [await draft.getByRole('dialog').count(), await dialog(draft, ASK).evaluate((el) => el.contains(document.activeElement)), left], [1, true, 0]);
+        const only = async () => [await draft.getByRole('dialog').count(), await dialog(draft, ASK).evaluate((el) => el.contains(document.activeElement)), left];
+        same(`書きかけがあって、${answer}：尋ねる窓だけになる`, await until(only, [1, true, 0]), [1, true, 0]);
         await dialog(draft, ASK).getByRole('button', { name: answer }).click();
         await none(draft);
         same(`書きかけがあって、${answer}`, [await until(() => left, gone), asks], [gone, []]);
@@ -603,7 +604,7 @@ export function firstChecks({ FRAME, open, serve, depart, same, until, still, li
       await sheet(above).getByRole('button', { name: 'ログイン' }).click();
       await inside(dialog(above, ASK));
       await above.waitForTimeout(400);
-      same('書きかけがあって、総合メニューから：尋ねる窓が、焦点を持ったまま', await dialog(above, ASK).evaluate((el) => el.contains(document.activeElement)), true);
+      same('書きかけがあって、総合メニューから：尋ねる窓が、焦点を持ったまま', await until(() => dialog(above, ASK).evaluate((el) => el.contains(document.activeElement)), true), true);
       await dialog(above, ASK).getByRole('button', { name: '入力を続ける' }).click();
       await dialog(above, ASK).waitFor({ state: 'detached' });
       same('続けるなら、メニューの、押したボタンへ。書いた物も、残る', [await until(() => focusedName(above), 'ログイン'), await sheet(above).count(), await above.getByLabel('メモ').inputValue()], ['ログイン', 1, 'あ']);
@@ -662,7 +663,7 @@ export function firstChecks({ FRAME, open, serve, depart, same, until, still, li
       await until(() => wiped.locator('main h1').textContent(), 'この端末のデータを消しました');
       await none(wiped);
       await wiped.waitForTimeout(400); // 消え終わったあとに、焦点を戻すことがある
-      same('知らせを出したまま、ほかのタブで端末のデータを消す：どちらも閉じて、焦点は、中身の面', [await wiped.getByRole('dialog').count(), await mainFocused(wiped)], [0, true]);
+      same('知らせを出したまま、ほかのタブで端末のデータを消す：どちらも閉じて、焦点は、中身の面', [await wiped.getByRole('dialog').count(), await until(() => mainFocused(wiped), true)], [0, true]);
       await wiped.context().close();
 
       const came = await open(browser, '/account', stop);
@@ -671,8 +672,7 @@ export function firstChecks({ FRAME, open, serve, depart, same, until, still, li
       await came.getByText('アカウント・設定').waitFor(); // 知らせの下なので、役割では探せない
       await came.keyboard.press('Escape');
       await dialog(came, STOPPED).waitFor({ state: 'detached' });
-      await came.waitForTimeout(400);
-      same('知らせを出したまま、ほかのタブで入る：閉じると、焦点は、メニューの中', await sheet(came).evaluate((el) => el.contains(document.activeElement)), true);
+      same('知らせを出したまま、ほかのタブで入る：閉じると、焦点は、メニューの中', await until(() => sheet(came).evaluate((el) => el.contains(document.activeElement)), true), true);
       await came.keyboard.press('Escape');
       await none(came);
       same('もう1度 Esc で、メニューが閉じる', await until(() => focusedName(came), '総合メニュー'), '総合メニュー');

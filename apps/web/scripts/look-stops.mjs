@@ -516,8 +516,8 @@ export function stopChecks({ FRAME, open, hold, serve, askAgain, answered, same,
         same(`${width}：見せたら、消える`, [await until(async () => (await label(page)).includes(HAS), false), await menu(page).locator('[data-news]').count()], [false, 0]);
         await page.goto(`${FRAME}/`);
         await ready(page);
-        await until(() => asked(page), 1);
-        await page.waitForTimeout(300);
+        await answered(page); // だれが入っているかが分かるまでは、印も、行も、まだ無い
+        await page.waitForTimeout(300); // 続けて聞くなら、もう聞いている
         same(`${width}：開き直しても、消えたまま。続けては、聞かない`, [(await label(page)).includes(HAS), asked(page)], [false, 1]);
         await menu(page).click();
         await sheet(page).waitFor();
@@ -532,6 +532,7 @@ export function stopChecks({ FRAME, open, hold, serve, askAgain, answered, same,
       })) {
         const page = await open(browser, '/', { look, api: { ...api, ...more } });
         await ready(page);
+        await answered(page);
         await page.waitForTimeout(400);
         same(`${what}：聞かない。印も出ない`, [asked(page), await page.locator('[data-news]').count()], [0, 0]);
         quiet(page, what);
