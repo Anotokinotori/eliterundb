@@ -26,14 +26,28 @@ export function privateDocs() {
   });
   return walk(dkRoot).filter(p => p.endsWith('.md') && basename(p)!=='register.md');
 }
-const decided = (text, shape) => text.split(/\r?\n/).flatMap(line => {
-  const match = line.match(shape);
-  return match?.[2].trim() === '決定' ? [match[1]] : [];
-});
+const HEADING = /^\*\*([A-Z][A-Z0-9]*-DEC-\d{4}(?:@r\d+)?)（([^・）]+)/;
+const LOOKS_LIKE_ONE = /^[\s>*#-]*([A-Z][A-Z0-9]*-DEC-\d+(?:@r\d+)?)\s*[（(]\s*決定(?=[・（()）\s])/;
+/**
+ * 話題の文書の見出しから、決定の番号を読む。具体例・台帳・変更履歴の中のものは、決定の見出しではない。
+ * files：[knowledge/ の中の場所, 中身] の並び。返すもの：{ headings, odd: 決定の見出しのように見えるのに、決まった形でない行の番号 }
+ */
+export function headingsIn(files) {
+  const headings = [], odd = [];
+  for (const [name, text] of files) {
+    if (name === 'decision-register.md' || name === 'governance/log.md' || name.includes('examples/')) continue;
+    for (const line of text.split(/\r?\n/)) {
+      const own = line.match(HEADING);
+      if (own?.[2].trim() === '決定') headings.push(own[1]);
+      else if (LOOKS_LIKE_ONE.test(line)) odd.push(line.match(LOOKS_LIKE_ONE)[1]);
+    }
+  }
+  return { headings, odd };
+}
 /**
  * 決定の番号の一覧を、台帳（見出しから、道具が作る一覧）と、文書の見出し（正本）から作る。
  * 台帳だけを読むと、台帳を作る道具が落とした決定を、だれも振り分けないまま進んでしまう。だから、番号は見出しで決め、台帳は並びにだけ使う。
- * 返すもの：{ ids, missing: 台帳に無い決定, extra: 台帳にだけある決定 }
+ * 返すもの：{ ids, missing: 台帳に無い決定, extra: 台帳にだけある決定, lost: そのうち、どの版の見出しも無いもの（見出しを読めていないおそれがある） }
  */
 export function joinDecisionIds(register, headings) {
   const place = id => { const [, area, number] = id.match(/^([A-Z0-9]+)-DEC-(\d+)/); return { area, number: Number(number) }; };
@@ -44,15 +58,19 @@ export function joinDecisionIds(register, headings) {
     const same = ids.map((x, at) => ({ ...place(x), at })).filter(x => x.area === own.area);
     ids.splice(same.find(x => x.number > own.number)?.at ?? (same.at(-1)?.at ?? ids.length - 1) + 1, 0, id);
   }
-  return { ids, missing, extra: register.filter(id => !headings.includes(id)) };
+  const base = id => id.replace(/@r\d+$/, '');
+  const extra = register.filter(id => !headings.includes(id));
+  return { ids, missing, extra, lost: extra.filter(id => !headings.some(x => base(x) === base(id))) };
 }
 export function readDecisions() {
   const top = join(privateRoot, 'knowledge');
-  const register = decided(readFileSync(join(top, 'decision-register.md'), 'utf8'), /^\| ([A-Z0-9]+-DEC-\d+(?:@r\d+)?) \| ([^|]+) \|/);
-  const docs = readdirSync(top, { recursive: true }).map(f => f.replaceAll('\\', '/'))
-    .filter(f => f.endsWith('.md') && f !== 'decision-register.md' && f !== 'governance/log.md' && !f.includes('examples/')).sort();
-  const headings = docs.flatMap(f => decided(readFileSync(join(top, f), 'utf8'), /^\*\*([A-Z][A-Z0-9]*-DEC-\d{4}(?:@r\d+)?)（([^・）]+)/));
-  return joinDecisionIds(register, headings);
+  const read = f => readFileSync(join(top, f), 'utf8');
+  const register = read('decision-register.md').split(/\r?\n/).flatMap(line => {
+    const row = line.match(/^\| ([A-Z0-9]+-DEC-\d+(?:@r\d+)?) \| ([^|]+) \|/);
+    return row?.[2].trim() === '決定' ? [row[1]] : [];
+  });
+  const { headings, odd } = headingsIn(readdirSync(top, { recursive: true }).map(f => f.replaceAll('\\', '/')).filter(f => f.endsWith('.md')).sort().map(f => [f, read(f)]));
+  return { ...joinDecisionIds(register, headings), odd };
 }
 export const readDecisionIds = () => readDecisions().ids;
 

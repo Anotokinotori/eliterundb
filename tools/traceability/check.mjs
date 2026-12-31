@@ -250,10 +250,13 @@ const warnings = [];
 // 1. Knowledge の今の決定と、控えてある番号の一覧が合っているか（サブモジュールがあるときだけ）。
 let current = pinned.ids;
 if (hasSubmodule) {
-  const { ids, missing, extra } = readDecisions();
+  const { ids, missing, extra, lost, odd } = readDecisions();
   current = ids;
   if (missing.length || extra.length)
     warnings.push(`Knowledge の台帳が、文書の見出しと違います（台帳に無い：${missing.join(' ') || 'なし'}／台帳にだけある：${extra.join(' ') || 'なし'}）。番号は、見出しのほうで確かめました。`);
+  // 台帳は見出しから作る。台帳にある決定の見出しが、1つも見つからないなら、読み落としているおそれがある（注意だけで通すと、だれも振り分けない）。
+  if (lost.length) errors.push(`${lost.join(' ')}：Knowledge の台帳にありますが、文書の見出しに見つかりません（見出しの形が替わったか、台帳が古いか、どちらかです）。`);
+  if (odd.length) errors.push(`${odd.join(' ')}：決定の見出しのように見えますが、決まった形でないので、読めません（見出しの形を直すか、ここの読み方を直す）。`);
   const a = new Set(current);
   const b = new Set(pinned.ids);
   const added = current.filter((x) => !b.has(x));
