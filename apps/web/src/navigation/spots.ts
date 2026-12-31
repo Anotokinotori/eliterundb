@@ -12,6 +12,8 @@ type Spot = {
   panes: Record<string, [left: number, top: number]>;
   /** ここから移るときに押したリンク。 */
   pressed?: Pressed;
+  /** 画面が覚えておく物（地図の見ている所など。`keep`）。 */
+  kept?: Record<string, unknown>;
 };
 /** 道（`#` は除く）・置いてある所（`whereIs`）の、同じ道のリンクのうちの何番目か・その所。 */
 type Pressed = [href: string, nth: number, where: string];
@@ -40,19 +42,21 @@ const whereIs = (link: Element): string | null => {
  */
 const linksTo = (href: string, where: string) => [...document.querySelectorAll('a')].filter((a) => withoutHash(a.getAttribute('href') ?? '') === href && whereIs(a) === where && a.checkVisibility());
 const linkOf = ([href, nth, where]: Pressed) => linksTo(href, where)[nth] ?? null;
+const paneAt = (name: string) => document.querySelector(`[data-pane="${CSS.escape(name)}"]`);
 
 export class Spots {
   readonly #spots: Map<string, Spot>;
   #now: string | null = null;
   #stop: (() => void) | null = null;
   #resting: ReturnType<typeof setTimeout> | undefined;
+  readonly #late = new Set<() => void>();
 
   constructor() {
     this.#spots = new Map(kept());
     history.scrollRestoration = 'manual'; // ブラウザの復元は、中身が届く前に、短いページで詰まる
     window.addEventListener('scroll', this.#scrolled, { capture: true, passive: true });
-    window.addEventListener('pagehide', this.#keep);
-    document.addEventListener('visibilitychange', this.#keep);
+    window.addEventListener('pagehide', this.#leaving);
+    document.addEventListener('visibilitychange', this.#leaving);
   }
 
   readonly #scrolled = (event: Event) => {
@@ -60,10 +64,19 @@ export class Spots {
     if (!spot || this.#stop) return; // 追っている途中の、詰まった位置は、覚えない
     if (event.target === document) spot.y = contentY();
     else if (event.target instanceof HTMLElement && event.target.dataset['pane']) spot.panes[event.target.dataset['pane']] = [event.target.scrollLeft, event.target.scrollTop];
-    clearTimeout(this.#resting);
-    this.#resting = setTimeout(this.#keep, RESTS);
+    this.#later();
   };
 
+  /** 止まったら、書く。 */
+  #later() {
+    clearTimeout(this.#resting);
+    this.#resting = setTimeout(this.#keep, RESTS);
+  }
+
+  readonly #leaving = () => {
+    for (const write of this.#late) write();
+    this.#keep();
+  };
   readonly #keep = () => {
     try {
       tabMemory()?.setItem(KEY, JSON.stringify([...this.#spots]));
@@ -78,6 +91,23 @@ export class Spots {
 
   has(key: string) {
     return this.#spots.has(key);
+  }
+
+  /** 画面が、その1件に覚えておく物を、名前を付けて渡す（文字にできる物だけ）。もう無い1件なら、何もしない。 */
+  keep(key: string, name: string, value: unknown) {
+    const spot = this.#spots.get(key);
+    if (!spot) return;
+    spot.kept = { ...spot.kept, [name]: value };
+    this.#later();
+  }
+  /** ページを離れる直前にも、`keep` で書く物（動いている途中の地図の、着く先）。返す関数で、外す。 */
+  onLeave(write: () => void): () => void {
+    this.#late.add(write);
+    return () => void this.#late.delete(write);
+  }
+  /** その1件に覚えた物。無ければ undefined。形は、使う側が確かめる（前の版が書いた物かもしれない）。 */
+  kept(key: string, name: string): unknown {
+    return this.#spots.get(key)?.kept?.[name];
   }
 
   /** 押したリンクを、いまの所に覚える。住所を持たない入れ物（総合メニューなど）の中の物は、戻ったときには閉じているので、覚えない。 */
@@ -96,16 +126,21 @@ export class Spots {
     return pressed ? linkOf(pressed) : null;
   }
 
-  /** 初めての所に来た。carry なら、同じ画面のまま（`?` だけが替わった）なので、位置を引き継ぐ。open：開いている入れ物の、位置の名前。 */
-  start(key: string, carry: boolean, open: readonly string[] = []) {
+  /**
+   * 初めての所に来た。carry なら、同じ画面のまま（`?` だけが替わった）なので、位置を引き継ぐ。open：開いている入れ物の、位置の名前。
+   * instead：前の1件を置き換えた。前の1件は、もう履歴に無いので、忘れる（置き換えるたびに、ほかの所の覚えを、押し出さない）。
+   */
+  start(key: string, carry: boolean, open: readonly string[] = [], instead = false) {
     const chasing = this.#stop !== null;
     this.#stop?.();
     const before = this.#spot();
     const pressed = carry ? this.#spots.get(key)?.pressed : undefined;
+    if (instead && this.#now !== null) this.#spots.delete(this.#now);
     this.#now = key;
     this.#spots.delete(key);
-    const panes = Object.entries(before?.panes ?? {}).filter(([name]) => !name.startsWith(SHEET_PANE) || open.includes(name));
-    this.#spots.set(key, { ...(carry && before ? { y: before.y, panes: Object.fromEntries(panes) } : { y: 0, panes: {} }), ...(pressed && { pressed }) });
+    // もう無い所の位置は、引き継がない（戻ったときに、出てこない物を、待ち続ける）。
+    const panes = Object.entries(before?.panes ?? {}).filter(([name]) => (name.startsWith(SHEET_PANE) ? open.includes(name) : paneAt(name) !== null));
+    this.#spots.set(key, { ...(carry && before ? { y: before.y, panes: Object.fromEntries(panes), ...(before.kept && { kept: before.kept }) } : { y: 0, panes: {} }), ...(pressed && { pressed }) });
     for (const old of [...this.#spots.keys()].slice(0, -KEPT)) this.#spots.delete(old);
     this.#keep();
     if (carry && chasing) this.#chase(false); // 追っている途中で、入れ物だけが閉じた。後ろは、まだ着いていない
@@ -137,7 +172,7 @@ export class Spots {
       let there = Math.abs(window.scrollY - to) < 1;
       for (const [name, [left, top]] of Object.entries(spot.panes)) {
         if (touched.has(name)) continue;
-        const pane = document.querySelector(`[data-pane="${CSS.escape(name)}"]`);
+        const pane = paneAt(name);
         pane?.scrollTo(left, top);
         there &&= pane !== null && Math.abs(pane.scrollTop - top) < 1 && Math.abs(pane.scrollLeft - left) < 1;
       }

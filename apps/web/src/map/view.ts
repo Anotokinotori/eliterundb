@@ -47,6 +47,8 @@ const BEYOND = 1;
 /** 範囲を収めるときの、まわりの空き（px。狭い所では、幅の 8% まで）。 */
 const MARGIN = 24;
 const LEAST = 160;
+/** 隠れていない所が、縦か横で、これより狭ければ、地図は、もう見えていないとみる（px）。 */
+const SEEN = 64;
 /** 端の外へ引っ張ったときに、付いてくる限り（px）。 */
 const STRETCH = 120;
 
@@ -58,6 +60,11 @@ export const overlaps = (a: Box, b: Box): boolean => a[0] < b[2] && b[0] < a[2] 
 
 /** 隠れていない所の大きさ。ほとんど隠れているときも、`LEAST` は見えるものとして数える（地図が、点になるまで引かない）。 */
 export const openOf = ({ width, height }: Size, { top, right, bottom, left }: Sides): Size => ({ width: Math.max(1, Math.min(width, LEAST), width - left - right), height: Math.max(1, Math.min(height, LEAST), height - top - bottom) });
+/** 数える、隠れる分。板をいっぱいに開いて、地図が見えなくなったら、前に数えた分のまま（見ていた所と、選んだ階が、残る）。前の分でも見えない大きさに替わっていたら、無いものとする。 */
+export function sidesOf(now: Sides, was: Sides, { width, height }: Size): Sides {
+  const isSeen = ({ top, right, bottom, left }: Sides): boolean => width - left - right >= SEEN && height - top - bottom >= SEEN;
+  return isSeen(now) ? now : isSeen(was) ? was : NO_SIDES;
+}
 /** 隠れていない所の、真ん中。 */
 export const middleOf = ({ width, height }: Size, { top, right, bottom, left }: Sides): Point => ({ x: clamp((left + width - right) / 2, 0, width), y: clamp((top + height - bottom) / 2, 0, height) });
 

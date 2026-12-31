@@ -7,7 +7,7 @@ import { Failed, LastResort, Waiting } from '../frame/says.tsx';
 import { Frame } from '../frame/frame.tsx';
 import { pageFresh, tabMemory } from '../navigation/fresh.ts';
 import { leaving } from '../navigation/leaving.ts';
-import { resumed, type Screens, type SheetParts, Site, SiteView } from '../navigation/site.tsx';
+import { resumed, type Screens, type SheetParts, type Shells, Site, SiteView } from '../navigation/site.tsx';
 import { place } from '../screens/screens.ts';
 import { pressed } from '../ui/false-press.ts';
 import { restIfLost } from '../ui/hand-off.ts';
@@ -28,6 +28,8 @@ import { type PageFeatures, SiteStatus } from './status.ts';
 export type Tables = {
   /** 関所の形。書かなければ、サーバーと同じ、今の形（見本だけが、替える）。 */
   mode?: EntranceMode;
+  /** 画面が替わっても残る、外側。 */
+  shells?: Shells;
   /** 重ねて開く入れ物の中身。 */
   sheets: SheetParts;
   /** 初回発見の印。 */
@@ -39,7 +41,7 @@ export type Tables = {
 };
 
 /** 1回だけ呼ぶ（main.tsx）。返すもの：描く物。 */
-export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: table, features, news: entry }: Tables): ReactNode {
+export function openApp(screens: Screens, { mode = ENTRANCE, shells = {}, sheets, firsts: table, features, news: entry }: Tables): ReactNode {
   const memory = tabMemory();
   // 入口の鍵を、いちばん先に、住所から消す（DK-0173）。
   const { key, tried, href: opened } = takeKey(`${location.pathname}${location.search}${location.hash}`, memory);
@@ -61,8 +63,11 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
   const entrance = new Entrance({ mode, status, client: heard, memory: deviceMemory, tab: memory, result: arrived.result });
   /** 読んではいけないので、読まずに置いた束がある。移るたびに替わるので、読む所（may）で覚える。 */
   let refused = false;
+  const made: AppParts['made'] = (page) => screens[page] !== place;
   const site: Site = new Site({
     screens,
+    shells,
+    made,
     sheets: { ...sheets, [ENTRY]: screens.enter, [DESK]: () => import('../screens/admin/head.tsx').then((m) => m.DeskHead) },
     Frame,
     Inside,
@@ -85,7 +90,7 @@ export function openApp(screens: Screens, { mode = ENTRANCE, sheets, firsts: tab
   let starting = new AbortController();
   const parts: AppParts = {
     status,
-    made: (page) => screens[page] !== place,
+    made,
     firsts,
     features,
     news,

@@ -4,7 +4,7 @@
 // - どの画面かを決めるのは、住所の表（packages/domain の pages.ts）だけ。ルーターの木は、同じ表から作る（合っているかは、試験が見る）。
 // - `?` は、ルーターには、1本の文字のまま持たせる（ルーターの書き方では、並びの `,` が崩れ、知らない名前の順も変わる）。
 import { changeSheets, crumbsOf, cut, nameOf, PAGE_KEYS, type PageAddress, type PageKey, PAGES, readAddress, type Sheet, SHEETS } from '@eliterundb/domain';
-import { type BlockerFn, createBrowserHistory, createRootRoute, createRoute, createRouter, type HistoryLocation, rootRouteId, type RouterHistory, RouterProvider, useLoaderData } from '@tanstack/react-router';
+import { type AnyRoute, type BlockerFn, createBrowserHistory, createRootRoute, createRoute, createRouter, type HistoryLocation, Outlet, rootRouteId, type RouterHistory, RouterProvider, useLoaderData } from '@tanstack/react-router';
 import { createContext, type ReactNode, useMemo } from 'react';
 import { nowhere, rest } from '../ui/hand-off.ts';
 import { closeTop } from '../ui/layers.tsx';
@@ -35,15 +35,20 @@ export type Here = PageAddress & {
 type Part<Props = object> = (props: Props) => ReactNode;
 /** 画面ごとの束。 */
 export type Screens = { readonly [Page in PageKey]: () => Promise<Part> };
+/** 画面が替わっても残る、外側の束（DK-0200）。名前は、住所の表の `shell` と同じ。無い名前なら、画面は、じかに枠の中に入る。`children`：いまの画面。 */
+export type Shells = Readonly<Record<string, () => Promise<Part<{ children: ReactNode }>>>>;
 /** 重ねて開く入れ物の、中身の束。名前は、住所の表（SHEETS）と同じ。 */
 export type SheetParts = Readonly<Record<string, () => Promise<Part>>>;
 
 export type SiteOptions = {
   screens: Screens;
+  shells?: Shells;
+  /** その画面が、もう作られているか。まだなら、外側（`shells`）の中には入れず、じかに枠の中に出す。 */
+  made?: (page: PageKey) => boolean;
   sheets?: SheetParts;
   /** 枠。中に、<Screen /> を1つ置く。 */
   Frame: Part;
-  /** 画面の1つずつを包む物（端末のデータの口など）。ここで落ちても、待っても、枠は残る。 */
+  /** 画面と、外側の1つずつを包む物（端末のデータの口など）。`page` は、画面にだけ渡す。ここで落ちても、待っても、枠は残る。 */
   Inside?: Part<{ page?: PageKey; children: ReactNode }>;
   /** 画面の束が届くのを、待っているあいだ。 */
   Waiting: Part;
@@ -82,12 +87,6 @@ const after = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 表の道を、ルーターの書き方に（`$public?` → `{-$public}`）。 */
 const routerPath = (path: string) => path.replace(/\$(\w+)\?$/, '{-$$$1}');
-
-/** 場所の印。同じなら、スクロール・焦点・ヘッダーの出入りを、そのままにする。番号が、無くてもよい画面は、別の物を選んでも、1つの場所。 */
-export function placeOf({ page, id, href }: Pick<Here, 'page' | 'id' | 'href'>): string {
-  if (page === null) return withoutHash(href);
-  return id === null || PAGES[page].path.endsWith('?') ? page : `${page} ${id}`;
-}
 
 /** 履歴の1件から、いまの所を読む。 */
 export function hereOf({ href, state }: Pick<HistoryLocation, 'href' | 'state'>): Here {
@@ -163,7 +162,11 @@ export class Site {
   /** 出したことのある入れ物の名前（住所 → 名前）。「← 戻る」に使う。本人の付けた名前も入るので、履歴には書かない（DK-0139）。 */
   readonly names = new Map<string, string>();
   readonly #screens: Screens;
-  readonly #ready = new Map<PageKey, Part>();
+  /** その画面が入る、外側の名前。外側の束が無いか、画面が、まだ作られていなければ、undefined（じかに枠の中）。 */
+  readonly #shellOf: (page: PageKey) => string | undefined;
+  readonly #shells: Shells;
+  /** 届いている束（画面と、外側）。 */
+  readonly #ready = new Map<string, Part<never>>();
   readonly #sheets: SheetParts;
   readonly #sheetReady = new Map<string, Part>();
   readonly #sheetComing = new Map<string, Promise<Part>>();
@@ -197,10 +200,15 @@ export class Site {
   /** 入れ物（下から1・2）を開いた物。閉じたら、焦点を戻す。 */
   readonly #openers: (HTMLElement | null)[] = [];
 
-  constructor({ screens, sheets = {}, Frame, Inside = ({ children }) => children, Waiting, Failed, fresh, entering = () => {}, may = () => true, history = createBrowserHistory() }: SiteOptions) {
+  constructor({ screens, shells = {}, made = () => true, sheets = {}, Frame, Inside = ({ children }) => children, Waiting, Failed, fresh, entering = () => {}, may = () => true, history = createBrowserHistory() }: SiteOptions) {
     this.fresh = fresh;
     this.Inside = Inside;
     this.#screens = screens;
+    this.#shells = shells;
+    this.#shellOf = (page) => {
+      const { shell } = PAGES[page];
+      return shell !== undefined && Object.hasOwn(shells, shell) && made(page) ? shell : undefined;
+    };
     this.#sheets = sheets;
     this.#entering = entering;
     this.#may = may;
@@ -213,14 +221,15 @@ export class Site {
         throw error;
       },
     });
-    const pages = PAGE_KEYS.map((page) =>
+    // 読んではいけないあいだも、もう届いている束は渡す：覆っているあいだに、番号だけが違う所へ戻っても、下の画面は外れない。
+    const partOf = (page: PageKey, name: string) => (may(page) ? this.part(name, () => this.#load(name)) : this.#ready.get(name));
+    const pageOf = <T extends AnyRoute>(page: PageKey, parent: T) =>
       createRoute({
-        getParentRoute: () => root,
+        getParentRoute: () => parent,
         path: routerPath(PAGES[page].path),
         loader: () => {
           entering();
-          // 読んではいけないあいだも、もう届いている束は渡す：覆っているあいだに、番号だけが違う所へ戻っても、下の画面は外れない。
-          return may(page) ? this.part(`page.${page}`, () => this.#load(page)) : this.#ready.get(page);
+          return partOf(page, `page.${page}`);
         },
         component: function Page() {
           // 束は、ルーターから受け取る。じかに `#ready` を見ると、届く前に1度描かれたとき（入れるようになった、その時）、届いても、描き直されない。
@@ -233,10 +242,30 @@ export class Site {
         },
         // 番号が別の物になったら、作り直す。番号が、無くてもよい画面は、1つの画面のまま（一覧と、選んだ物）。
         ...(PAGES[page].path.endsWith('?') ? {} : { remountDeps: ({ params }: { params: unknown }) => params }),
-      }),
-    );
+      });
+    /** 外側は、道の無い親。中の画面が替わっても、この1つが残る。 */
+    const around = (shell: string) => {
+      const pages = PAGE_KEYS.filter((page) => this.#shellOf(page) === shell);
+      const parent = createRoute({
+        getParentRoute: () => root,
+        id: `shell.${shell}`,
+        loader: () => partOf(pages[0] as PageKey, `shell.${shell}`),
+        component: function Shell() {
+          const Around: Part<{ children: ReactNode }> | undefined = useLoaderData({ strict: false });
+          return Around ? (
+            <Inside>
+              <Around>
+                <Outlet />
+              </Around>
+            </Inside>
+          ) : null;
+        },
+      });
+      return parent.addChildren(pages.map((page) => pageOf(page, parent)));
+    };
+    const alone = PAGE_KEYS.filter((page) => this.#shellOf(page) === undefined);
     this.router = createRouter({
-      routeTree: root.addChildren(pages),
+      routeTree: root.addChildren([...alone.map((page) => pageOf(page, root)), ...Object.keys(shells).map(around)]),
       history,
       parseSearch: (raw) => ({ raw }),
       stringifySearch: ({ raw }) => (typeof raw === 'string' ? raw : ''),
@@ -284,10 +313,12 @@ export class Site {
     return leaving;
   }
 
-  /** 画面の束を、読む。届いていれば、すぐ終わる。 */
-  async #load(page: PageKey): Promise<Part> {
-    const part = this.#ready.get(page) ?? (await this.#screens[page]());
-    this.#ready.set(page, part);
+  /** 画面（`page.`）か、外側（`shell.`）の束を、読む。届いていれば、すぐ終わる。 */
+  async #load(name: string): Promise<Part<never>> {
+    const [kind, one = ''] = name.split('.');
+    const part = this.#ready.get(name) ?? (await (kind === 'shell' ? this.#shells[one] : this.#screens[one as PageKey])?.());
+    if (!part) throw new Error(`束が、ありません（${name}）`);
+    this.#ready.set(name, part);
     return part;
   }
 
@@ -338,6 +369,7 @@ export class Site {
     const { page, sheets } = readAddress(this.router.history.location.href);
     const [kind, one = ''] = name.split('.');
     if (kind === 'page') return one === page;
+    if (kind === 'shell') return page !== null && this.#shellOf(page) === one;
     if (kind !== 'sheet') return true;
     return SHEETS[one] ? sheets.some((open) => open.name === one) : !this.#may(page); // 住所に出ない入れ物は、入口（中の画面を読めないあいだだけ、出ている）
   }
@@ -374,6 +406,15 @@ export class Site {
     this.#sheetComing.set(name, coming);
     return coming;
   };
+  /** 画面の中の「もう一度」：`part` と同じ。本人が押したので、待たせない（1度だけ頼み直して、だめなら、ページを読み込み直す）。 */
+  readonly partAgain: Site['part'] = async (name, load) => {
+    this.#asked = true;
+    try {
+      return await this.part(name, load);
+    } finally {
+      this.#asked = false;
+    }
+  };
   /** 入れ物の中の「もう一度」。 */
   readonly sheetAgain = async (name: string) => {
     this.#entering();
@@ -391,7 +432,8 @@ export class Site {
   /** 移りそうな所の束を、先に読んでおく。届かなくても、押すまでは、何もしない。 */
   readonly preload = (to: string) => {
     const { page, sheets } = readAddress(to);
-    if (page && this.#may(page)) this.#load(page).catch(() => {});
+    const shell = page && this.#shellOf(page);
+    if (page && this.#may(page)) for (const name of [`page.${page}`, ...(shell ? [`shell.${shell}`] : [])]) this.#load(name).catch(() => {});
     if (this.#may(null)) for (const { name } of sheets) if (!this.#sheetReady.has(name)) this.#loadSheet(name).catch(() => {});
   };
 
@@ -636,10 +678,18 @@ export class Site {
   /** 出ている所の、履歴の1件の鍵。 */
   readonly key = () => this.#shown?.key ?? '';
 
+  /** 場所の印。同じなら、スクロール・焦点・ヘッダーの出入りを、そのままにする。番号が、無くてもよい画面は、別の物を選んでも、1つの場所。同じ外側に入る画面も。 */
+  readonly placeOf = ({ page, id, href }: Pick<Here, 'page' | 'id' | 'href'>): string => {
+    if (page === null) return withoutHash(href);
+    const shell = this.#shellOf(page);
+    if (shell !== undefined) return `+${shell}`;
+    return id === null || PAGES[page].path.endsWith('?') ? page : `${page} ${id}`;
+  };
+
   /** here に、どう着いたか。描いている途中（着く前）に聞いても、着いたあとに聞いても、同じ。 */
   readonly came = (here: Here): Came => {
     const before = this.#shown;
-    if (before !== null && placeOf(before) === placeOf(here)) return this.#came;
+    if (before !== null && this.placeOf(before) === this.placeOf(here)) return this.#came;
     return cameOf(before, here, { again: this.spots.has(here.key), called: this.#called });
   };
 
@@ -653,17 +703,20 @@ export class Site {
     for (const draft of this.#drafts) draft.given = false;
     if (this.#settled()) this.#unseen = null;
     this.router.options.defaultPendingMs = PATIENCE;
-    const moved = before === null || placeOf(before) !== placeOf(here);
+    const moved = before === null || this.placeOf(before) !== this.placeOf(here);
     if (moved) this.#openers.length = 0;
+    // 深さが同じで、鍵が違えば、前の1件は、置き換えたか、そこから別の道へ進んだか。どちらでも、もう戻れない。
+    const instead = before !== null && before.depth === here.depth;
     // 入れ物の開け閉めだけなら、後ろの画面は、いまの位置のまま（開いているあいだに、後ろを動かせる入れ物もある）。
     if (before !== null && underSheets(before.href) === underSheets(here.href)) {
-      this.spots.start(here.key, true, here.sheets.map(paneOf));
+      this.spots.start(here.key, true, here.sheets.map(paneOf), instead);
       return false;
     }
     const known = this.spots.has(here.key);
-    if (!known) this.spots.start(here.key, !moved);
+    if (!known) this.spots.start(here.key, !moved, [], instead);
     if (moved && before !== null) main?.focus({ preventScroll: true });
-    if (known) this.spots.restore(here.key, moved);
+    // 外側が残り、中の本文だけが替わって戻ったときも、焦点は、押したリンクへ（見つかるまでは、本文が、題に置く）。
+    if (known) this.spots.restore(here.key, moved || (here.page !== null && this.#shellOf(here.page) !== undefined));
     else if (moved && before !== null) window.scrollTo(0, 0);
     return moved;
   }

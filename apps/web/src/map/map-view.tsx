@@ -1,4 +1,4 @@
-import { type ReactNode, type RefCallback, useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, type RefCallback, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '../ui/button.tsx';
 import { cx } from '../ui/cx.ts';
 import { Empty } from '../ui/empty.tsx';
@@ -44,8 +44,36 @@ export function MapView({ stage, inPage = false, children, className }: MapViewP
         {/* key：「もう一度」が消えるときに、焦点を、近くの道具へ渡す。 */}
         {state === 'ready' ? null : <Says key={state} stage={stage} state={state} />}
       </div>
+      {inPage ? <Hint field={field} /> : null}
       {children}
     </div>
+  );
+}
+
+/** ページの一部の地図を、1本の指で動かそうとしたら、動かし方を、短く出す（ページのほうが送られて、地図は、動かないため）。 */
+const HINT_MS = 1600;
+function Hint({ field }: { field: RefObject<HTMLElement | null> }) {
+  const [isShown, setShown] = useState(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    // ブラウザが、指を、ページの送りに使い始めた。
+    const taken = ({ pointerType }: PointerEvent) => {
+      if (pointerType !== 'touch') return;
+      setShown(true);
+      clearTimeout(timer);
+      timer = setTimeout(() => setShown(false), HINT_MS);
+    };
+    const el = field.current;
+    el?.addEventListener('pointercancel', taken);
+    return () => {
+      el?.removeEventListener('pointercancel', taken);
+      clearTimeout(timer);
+    };
+  }, [field]);
+  return (
+    <p aria-hidden="true" data-shown={isShown || undefined} className={styles.hint}>
+      地図は、2本の指で動かせます
+    </p>
   );
 }
 

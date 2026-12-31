@@ -8,7 +8,7 @@ import { gate, tellShut } from '../app/gate.ts';
 import { stopped } from '../app/status.ts';
 import { type Came, Screen, useArrival, useCame, useHere, useLooking, useSite, useTopTitle } from '../navigation/here.ts';
 import { leaving } from '../navigation/leaving.ts';
-import { backOf, placeOf, Unreached } from '../navigation/site.tsx';
+import { backOf, Unreached } from '../navigation/site.tsx';
 import { Leaving } from '../navigation/unsaved.tsx';
 import { Cover } from '../ui/cover.tsx';
 import { cx } from '../ui/cx.ts';
@@ -103,7 +103,7 @@ export function Frame() {
   const wait = guess || knock || (stops === 'asking' && mine !== undefined);
   /** いま中身を出している場所。無ければ、null。 */
   const [lit, setLit] = useState<string | null>(null);
-  const place = placeOf(here);
+  const place = site.placeOf(here);
   /** 中を見せない。入口の住所では、いつも。 */
   const barred = page === ENTRY || (!freeToRead(page) && !chief && door !== 'inside' && !halt);
   const left = session.state === 'out' && session.left === true;
@@ -156,6 +156,10 @@ export function Frame() {
     coming.current?.cancel();
     coming.current = body.current && comeIn(body.current, how);
   }, away);
+  // 外側（DK-0200）が残り、中の本文だけが替わったときも、焦点は、本文が、もう置いている。
+  useLayoutEffect(() => {
+    came.current = true;
+  }, [here.page, here.id]);
   useSteady();
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const headed = kind === 'public' || kind === 'hunt';

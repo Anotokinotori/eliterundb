@@ -1,7 +1,12 @@
 import { ENOUGH_PEOPLE } from '@eliterundb/domain';
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { Board } from '../ui/board.tsx';
 import { Chip, ChipGroup } from '../ui/chip.tsx';
 import { cx } from '../ui/cx.ts';
+import { IconButton } from '../ui/icon-button.tsx';
+import { LayersIcon } from '../ui/icons.tsx';
+import { Popover } from '../ui/popover.tsx';
+import tools from './map.module.css';
 import type { MapMarks, MarkShow, MarksShown } from './map-marks.ts';
 import { useMapShown } from './map-view.tsx';
 import { levelText, type UseLevel } from './marks.ts';
@@ -38,6 +43,20 @@ export function MapMarkSwitch({ marks, what = Object.keys(NAMES) as What[], clas
         {isLost ? '印を読み込めませんでした。つながると、出ます。' : null}
       </p>
     </div>
+  );
+}
+
+/** 印の切り替えと凡例を、押すと開く吹き出しに入れたもの。地図の道具の並びに置く。 */
+export function MapMarkMenu({ marks, what, className }: { marks: MapMarks; what?: readonly What[] | undefined; className?: string }) {
+  return (
+    <Board label="地図に出す印" className={cx(tools.tools, className)}>
+      <Popover title="地図に出す印" side="left" trigger={<IconButton label="地図に出す印" icon={LayersIcon} className={tools.tool} />}>
+        <div className={styles.menu}>
+          <MapMarkSwitch marks={marks} {...(what && { what })} />
+          <MapUseLegend marks={marks} />
+        </div>
+      </Popover>
+    </Board>
   );
 }
 

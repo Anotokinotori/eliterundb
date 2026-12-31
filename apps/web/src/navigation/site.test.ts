@@ -6,7 +6,7 @@ import * as layers from '../ui/layers.tsx';
 import { bundleNames, Fresh } from './fresh.ts';
 import { leaving } from './leaving.ts';
 import { follow } from './link.tsx';
-import { backOf, type Here, hereOf, lossOf, placeOf, type Screens, type SheetParts, Site, Unreached } from './site.tsx';
+import { backOf, type Here, hereOf, lossOf, type Screens, type SheetParts, type Shells, Site, Unreached } from './site.tsx';
 
 const RECORD = '/records/0123456789ab';
 const OTHER = '/records/ab0123456789';
@@ -19,6 +19,8 @@ const pathOf = (page: PageKey) => PAGES[page].path;
 
 const here = (href: string, from: string | null = null, depth = from === null ? 0 : 1): Here => ({ ...readAddress(href), key: href, depth, from, over: [] });
 const NO_NAMES = new Map<string, string>();
+/** 外側の束が、全部ある。 */
+const SHELLS: Shells = Object.fromEntries(PAGE_KEYS.flatMap((page) => (PAGES[page].shell === undefined ? [] : [[PAGES[page].shell, async () => () => null]])));
 
 test.each([
   ['/bag', '/characters', false],
@@ -28,11 +30,35 @@ test.each([
   // 番号が、無くてもよい画面は、別の物を選んでも、1つの画面。
   ['/guide', '/guide/first-run', true],
   [`/routes/${ROUTE}`, `/routes/${ROUTE.replace('7b', '8c')}`, true],
-  ['/hunt/routes/7b1c2d3e4f50', '/hunt/routes/7b1c2d3e4f50/edit', false],
+  // 外側（地図と板）が同じ画面どうしも。
+  ['/hunt/routes/7b1c2d3e4f50', '/hunt/routes/7b1c2d3e4f50/edit', true],
+  ['/tsurumi/current', '/tsurumi/plan', true],
+  ['/hunt/routes', '/routes', false],
   ['/nothing', '/nothing#a', true],
   ['/nothing', '/other', false],
 ])('同じ場所か：%s と %s', (a, b, is) => {
-  expect(placeOf(here(a)) === placeOf(here(b))).toBe(is);
+  const { site } = setUp('/', undefined, {}, undefined, SHELLS);
+  expect(site.placeOf(here(a)) === site.placeOf(here(b))).toBe(is);
+});
+
+test.each<[string, Shells, (page: PageKey) => boolean, boolean]>([
+  ['どちらも、外側の中に出る', SHELLS, () => true, false],
+  ['外側の束が、まだ無い', {}, () => true, true],
+  ['移る先が、まだ作られていない', SHELLS, (page) => page !== 'huntRouteEdit', true],
+  ['もとの画面が、まだ作られていない', SHELLS, (page) => page !== 'huntRoutes', true],
+])('外側が同じ画面のあいだ（%s）：別の場所なら、焦点は、中身の面へ。戻れば、どちらでも、押したリンクへ', (_, shells, made, isMoved) => {
+  const [list, edit] = ['/hunt/routes/7b1c2d3e4f50', '/hunt/routes/7b1c2d3e4f50/edit'];
+  const { site, history, face, show } = setUp(list, undefined, {}, undefined, shells, made);
+  const restore = vi.spyOn(site.spots, 'restore');
+  site.go(edit);
+  expect([show(), face.focus.mock.calls.length]).toEqual([isMoved, isMoved ? 1 : 0]);
+  history.back();
+  expect([show(), face.focus.mock.calls.length, restore.mock.calls.at(-1)?.[1]]).toEqual([isMoved, isMoved ? 2 : 0, true]);
+  // まだ作られていない画面は、外側の中に入れない。
+  for (const href of [list, edit]) {
+    const matches = site.router.matchRoutes(site.router.parseLocation({ ...createMemoryHistory({ initialEntries: [href] }).location }));
+    expect(matches.some(({ routeId }) => String(routeId).startsWith('/shell.'))).toBe(Object.keys(shells).length > 0 && made(readAddress(href).page as PageKey));
+  }
 });
 
 describe('「← 戻る」の先', () => {
@@ -62,7 +88,7 @@ describe('「← 戻る」の先', () => {
 });
 
 /** ブラウザの無い所で、移る仕組みを動かす（描かない）。 */
-function setUp(at = '/', given: RouterHistory = createMemoryHistory({ initialEntries: [at] }), sheets: SheetParts = {}, may = (_page: PageKey | null) => true) {
+function setUp(at = '/', given: RouterHistory = createMemoryHistory({ initialEntries: [at] }), sheets: SheetParts = {}, may = (_page: PageKey | null) => true, shells: Shells = {}, made = (_page: PageKey) => true) {
   const nothing = () => null;
   const screens = Object.fromEntries(PAGE_KEYS.map((page) => [page, async () => nothing])) as unknown as Screens;
   const kept = new Map<string, string>();
@@ -71,7 +97,7 @@ function setUp(at = '/', given: RouterHistory = createMemoryHistory({ initialEnt
   let served = HTML;
   const memory = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) };
   const fresh = new Fresh({ mine: bundleNames(HTML), fetch: async () => new Response(served), memory, bundles: () => [], reload: () => reloads++, now: () => 0 });
-  const site = new Site({ screens, sheets, Frame: nothing, Waiting: nothing, Failed: nothing, fresh, may, history: given });
+  const site = new Site({ screens, shells, made, sheets, Frame: nothing, Waiting: nothing, Failed: nothing, fresh, may, history: given });
   const { history } = site.router;
   const face = { focus: vi.fn() };
   /** 住所の画面が、出た。 */
@@ -101,6 +127,22 @@ describe('移る', () => {
     show();
     site.go('/wishes', { replace: true });
     expect(where()).toEqual(['/wishes', 1, RECORD]);
+  });
+
+  test('置き換えた所の覚えは、忘れる。前の画面の覚えは、残る', () => {
+    const { site, show } = setUp('/bag');
+    const list = site.key();
+    site.go('/guide');
+    show();
+    const first = site.key();
+    for (const item of ['first-run', 'measure', 'routes']) {
+      site.go(`/guide/${item}`, { replace: true });
+      show();
+    }
+    const last = site.key();
+    site.go('/wishes');
+    show();
+    expect([list, first, last].map((key) => site.spots.has(key))).toEqual([true, false, true]);
   });
 
   test('いまの所を、もう一度押したら、足さずに、頭へ', () => {
@@ -1394,20 +1436,58 @@ test('入室の前は、中の画面の束を、開いても・触れても、�
   expect([got.length, shown()]).toEqual([5, undefined]);
 });
 
+test('外側の束：中の画面と一緒に、1度だけ読む。リンクに触れたときも', async () => {
+  const got: string[] = [];
+  const nothing = () => null;
+  const screens = Object.fromEntries(PAGE_KEYS.map((page) => [page, async () => (got.push(page), nothing)])) as unknown as Screens;
+  const fresh = new Fresh({ mine: '', fetch: async () => new Response(''), memory: null, bundles: () => [], reload: () => {}, now: () => 0 });
+  const site = new Site({ screens, shells: { ownRoutes: async () => (got.push('+own'), nothing), routes: async () => (got.push('+routes'), nothing) }, made: (page) => page !== 'routes', Frame: nothing, Waiting: nothing, Failed: nothing, fresh, history: createMemoryHistory({ initialEntries: ['/bag'] }) });
+  await site.router.load();
+  site.preload('/hunt/routes');
+  site.preload('/tsurumi'); // 外側の束が、まだ無い所
+  site.preload('/routes'); // まだ作られていない画面
+  await vi.waitFor(() => expect(got).toEqual(['bag', 'huntRoutes', '+own', 'tsurumi', 'routes']));
+  for (const to of ['/hunt/routes', '/hunt/routes/7b1c2d3e4f50/edit', '/hunt/routes/7b1c2d3e4f50']) {
+    site.go(to);
+    await site.router.load();
+  }
+  expect(got).toEqual(['bag', 'huntRoutes', '+own', 'tsurumi', 'routes', 'huntRouteEdit']);
+});
+
+test('外側の中で読む束は、その外側の画面にいるあいだだけ、読み込み直してよい', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const { site, deploy, reloads } = setUp('/bag', undefined, {}, undefined, SHELLS);
+  deploy();
+  const lose = async () => {
+    void site.part('shell.ownRoutes.map', () => Promise.reject(new TypeError('届かない'))).catch(() => {});
+    await vi.advanceTimersByTimeAsync(1000);
+    return reloads();
+  };
+  expect(await lose()).toBe(0);
+  site.go('/hunt/routes/7b1c2d3e4f50/edit');
+  expect(await lose()).toBe(1);
+});
+
 describe('ルーターの木', () => {
   test('画面の全部が、並んでいる', () => {
     expect(all.length).toBeGreaterThanOrEqual(PAGE_KEYS.length);
   });
 
   test.each(all)('$href は、住所の表と同じ画面', ({ page, href }) => {
-    const { site } = setUp();
+    const { shell } = PAGES[page];
     const at = readAddress(href);
     expect(at.page).toBe(page);
-    const matches = site.router.matchRoutes(site.router.parseLocation({ ...createMemoryHistory({ initialEntries: [href] }).location }));
-    expect(matches).toHaveLength(2); // 根と、画面。見つからなければ、根だけ
-    expect(Object.values(matches[1]?.params ?? {}).filter(Boolean)).toEqual(at.id === null ? [] : [at.id]);
-    // どの画面の道かは、番号の所を戻した形で比べる。
-    const path = String(matches[1]?.routeId).replace(/\{-(\$\w+)\}/, '$1?');
-    expect(PAGE_KEYS.filter((key) => pathOf(key) === path)).toEqual([page]);
+    // 外側の束が、無いときと、あるとき。
+    for (const shells of [{}, ...(shell === undefined ? [] : [{ [shell]: async () => () => null }])]) {
+      const { site } = setUp('/', undefined, {}, undefined, shells);
+      const matches = site.router.matchRoutes(site.router.parseLocation({ ...createMemoryHistory({ initialEntries: [href] }).location }));
+      expect(matches.slice(1, -1).map(({ routeId }) => String(routeId))).toEqual(Object.keys(shells).map((one) => `/shell.${one}`)); // 根・（外側・）画面。見つからなければ、根だけ
+      const last = matches.at(-1);
+      expect(Object.values(last?.params ?? {}).filter(Boolean)).toEqual(at.id === null ? [] : [at.id]);
+      // どの画面の道かは、番号の所を戻した形で比べる。
+      const path = String(last?.fullPath).replace(/\{-(\$\w+)\}/, '$1?');
+      expect(PAGE_KEYS.filter((key) => pathOf(key) === path)).toEqual([page]);
+    }
   });
 });

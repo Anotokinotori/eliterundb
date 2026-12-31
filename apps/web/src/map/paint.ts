@@ -25,6 +25,8 @@ export interface Ground2D {
   readonly now: number;
   /** 0 なら、すぐ入れ替える。 */
   readonly fade: number;
+  /** 絵がまだ無く、下に敷くものも無いマスの色。省けば、塗らない（地図の外の色のまま）。 */
+  readonly blank?: string;
 }
 
 /** 場所の軸1つを、canvas の画素にする式。 */
@@ -32,7 +34,7 @@ const axis = (middle: number, view: number, { ratio, view: { zoom } }: Ground2D)
 
 /** 地面を描く。canvas は、はじめに、地図の外の色で塗ってあるものとする。返すもの：まだ入れ替わっている途中か。 */
 export function paintGround(pen: CanvasRenderingContext2D, ground: Ground2D): boolean {
-  const { tiles, shelf, view, middle, level, box, now, fade } = ground;
+  const { tiles, shelf, view, middle, level, box, now, fade, blank } = ground;
   const [across, down] = [axis(middle.x, view.x, ground), axis(middle.y, view.y, ground)];
   const from = tiles.zooms[0];
   let isFading = false;
@@ -67,11 +69,16 @@ export function paintGround(pen: CanvasRenderingContext2D, ground: Ground2D): bo
       const isWhole = what.kind === 'color' || (got !== null && got.age >= fade);
       if (!isWhole) {
         // 粗い段へ、絵があるまでさかのぼる。
-        for (let up = 1; level - up >= from; up++) {
+        let hasUnder = false;
+        for (let up = 1; !hasUnder && level - up >= from; up++) {
           const part = 2 ** up;
-          if (cell(level - up, Math.floor(x / part), Math.floor(y / part), part, x % part, y % part, x0, y0, w, h)) break;
+          hasUnder = cell(level - up, Math.floor(x / part), Math.floor(y / part), part, x % part, y % part, x0, y0, w, h);
         }
         if (got === null) {
+          if (!hasUnder && blank !== undefined) {
+            pen.fillStyle = blank;
+            pen.fillRect(x0, y0, w, h);
+          }
           // 引いた直後は、さっきまで見えていた、細かい段の絵がある。
           if (level < tiles.zooms[1]) {
             const [halfW, halfH] = [Math.round(w / 2), Math.round(h / 2)];

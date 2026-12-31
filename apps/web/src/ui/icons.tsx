@@ -14,10 +14,12 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   CircleAlert,
   History,
   House,
   ImageOff,
+  Layers,
   LogOut,
   type LucideIcon,
   Map as MapFold,
@@ -89,4 +91,6 @@ export const WholeIcon = /* @__PURE__ */ icon(Maximize); // 地図の全体を�
 export const WishIcon = /* @__PURE__ */ icon(Sparkle);
 export const ZoomInIcon = /* @__PURE__ */ icon(Plus); // 地図で寄る
 export const ZoomOutIcon = /* @__PURE__ */ icon(Minus);
+export const LayersIcon = /* @__PURE__ */ icon(Layers); // 地図に出す印を選ぶ
+export const RaiseIcon = /* @__PURE__ */ icon(ChevronUp); // 下の板を、上へ広げる（たたむのは OpenBelowIcon）
 export const LessIcon = /* @__PURE__ */ icon(Minus); // 数を減らす（増やすのは AddIcon）

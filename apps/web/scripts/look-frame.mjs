@@ -15,6 +15,7 @@ import { moveChecks } from './look-moves.mjs';
 import { PORTS } from './look-port.mjs';
 import { sheetChecks } from './look-sheets.mjs';
 import { stopChecks } from './look-stops.mjs';
+import { workChecks } from './look-work.mjs';
 
 export const FRAME = `http://localhost:${PORTS.frame}`;
 
@@ -695,6 +696,12 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
           same(`${when}そのとき（${how}）の焦点は、中身の面`, await until(() => mainFocused(page), true));
         }
       }
+      // 外側が同じ画面どうしでも、外側の束が、まだ無いあいだは、ほかの画面と同じ。
+      await page.goto(`${FRAME}/tsurumi/goal`);
+      await page.getByRole('button', { name: '甲', exact: true }).waitFor();
+      await crumbs(page).getByRole('link', { name: '鶴観調整プランナー' }).click();
+      await until(() => page.evaluate(() => location.pathname), '/tsurumi');
+      same('外側の束の無い、外側が同じ画面へ移っても、焦点は、中身の面', await until(() => mainFocused(page), true));
       await page.goto(`${FRAME}/`);
       await ready(page);
       await link(page, '記録 5').click();
@@ -1219,6 +1226,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
     }
   }
   Object.assign(checks, sheetChecks({ FRAME, open, hold, serve, askAgain, answered, vanished, renew, reloaded, same, until, still, link, menu, sheet, back, steps, y, scrollTo, loadsOf, quiet, mainFocused, focusedName, healthy, engine, CHIEF }));
+  Object.assign(checks, workChecks({ open, same, until, menu, sheet, closed, overflow, engine }));
   Object.assign(checks, moveChecks({ FRAME, open, same, until, still, flushed, link, menu, sheet, back, y, scrollTo, ready, quiet, mainFocused, focusedName, shownOf, overflow, healthy, record, engine, CHIEF }));
   Object.assign(checks, firstChecks({ FRAME, open, serve, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
   Object.assign(checks, stopChecks({ FRAME, open, hold, serve, askAgain, answered, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
