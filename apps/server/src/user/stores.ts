@@ -49,7 +49,7 @@ import type { RewindRefusal, RewindTarget } from './rewind.ts';
  */
 export type SyncReply = { readonly ok: true; readonly text: string } | { readonly ok: false; readonly code: 'bad-request' | 'unlinked' | 'sync-held' };
 
-/** つないだ端末の1つ（DK-0077）。`device` は、端末の保存の名前。`linkedAt` は、つないだ時刻（1970 年からのミリ秒）。`traits` は、端末が言った手がかり（分からなければ、無い。DK-0180）。 */
+/** つないだ端末の1つ（DK-0077）。`device` は、端末の保存の名前。`linkedAt` は、つないだ時刻（1970 年からのミリ秒）。`traits` は、端末が言った手がかり（分からなければ、無い。DK-0185）。 */
 export type LinkedDevice = { readonly device: string; readonly linkedAt: number; readonly traits?: DeviceTraits };
 
 /** サーバーの写しを消す予約（DK-0079）。`requestedAt` は、予約を置いた時刻（本人か、管理者が選んだ時。DK-0080）。`dueAt` は、消す時刻（どちらも、1970 年からのミリ秒）。 */

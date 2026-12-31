@@ -1,4 +1,4 @@
-// 戻す（DATA-DEC-0012@r2・DATA-DEC-0036。DK-0182）：この端末に残っている、消した物と、書き換わる前の物。ログインによらず使える。
+// 戻す（DATA-DEC-0012@r2・DATA-DEC-0036。DK-0187）：この端末に残っている、消した物と、書き換わる前の物。ログインによらず使える。
 import { useCallback, useRef, useState } from 'react';
 import { useDevice } from '../../app/device.tsx';
 import { useLive } from '../../app/live.ts';

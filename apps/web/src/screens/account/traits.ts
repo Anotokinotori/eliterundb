@@ -22,7 +22,7 @@ function systemOf({ userAgent, maxTouchPoints }: Browser): DeviceTraits['system'
   return /\b(?:Linux|X11)\b/.test(userAgent) ? 'linux' : null;
 }
 
-/** この端末の手がかり（DK-0180）。ブラウザが名乗る字から読む。読み取れない欄は、null。 */
+/** この端末の手がかり（DK-0185）。ブラウザが名乗る字から読む。読み取れない欄は、null。 */
 export function traitsOf(browser: Browser): DeviceTraits {
   const system = systemOf(browser);
   // Android のタブレットは、Mobile と名乗らない。

@@ -190,7 +190,7 @@ export class UserStore extends DurableObject<StoreEnv> {
    * 端末を、つないだ端末の一覧に足す（DK-0077）。`device` は、端末の保存の名前（形は、道が、先に確かめる）。
    * 一覧にあれば（もう、あったときも）、`linked`。一覧が、いっぱいで、足せなければ、`full`。同期の中身には、触らない。
    * 写しを消す予約があれば、一覧を見ずに、`erasing`（足さない。もう一覧にある端末でも。DK-0079）。`seen` は、`sync` と同じ。
-   * `traits` は、端末が言った手がかり（DK-0180）。終わりに置き、無くてもよくする：載せ替えの途中は、前の版の受け口が、これを渡さずに呼ぶ。
+   * `traits` は、端末が言った手がかり（DK-0185）。終わりに置き、無くてもよくする：載せ替えの途中は、前の版の受け口が、これを渡さずに呼ぶ。
    */
   linkDevice(device: string, seen: HaltSeen, traits: DeviceTraits | null = null): LinkOutcome {
     return this.#guarded(() => {

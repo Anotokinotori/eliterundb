@@ -77,7 +77,7 @@ export type Disconnected = { readonly type: 'unlinked' } | Trouble;
 /** 端末を外した結果（一覧の画面から）。`removed`：外す道が、答えた。`was` は、一覧にあって、外したか（もう無ければ、偽）。 */
 export type Removed = { readonly type: 'removed'; readonly was: boolean } | Trouble;
 
-/** つないだ端末の1台。`here` は、この端末か（この保存を、つないだ人の一覧でだけ、付く）。`traits` は、その端末が言った手がかり（分からなければ、null。DK-0180）。 */
+/** つないだ端末の1台。`here` は、この端末か（この保存を、つないだ人の一覧でだけ、付く）。`traits` は、その端末が言った手がかり（分からなければ、null。DK-0185）。 */
 export interface ListedDevice {
   readonly device: string;
   readonly linkedAt: number;
@@ -313,7 +313,7 @@ export class DeviceSync {
   /**
    * 本人が、同期を選んだ（「このスマホをつなぐ」「バックアップする」。DATA-DEC-0004）。本人の操作にだけ、つなぐ。
    * この保存が、別のアカウントのものでなければ、この端末の保存の名前で、つなぐ道を呼ぶ。つながったら、覚えて、回し始める。投げない。
-   * `traits` は、一覧で見分けるための、この端末の手がかり（画面が読む。DK-0180）。
+   * `traits` は、一覧で見分けるための、この端末の手がかり（画面が読む。DK-0185）。
    */
   async connect(shown: string, traits: DeviceTraits | null = null): Promise<Connected> {
     return this.#serial(async (): Promise<Connected> => {

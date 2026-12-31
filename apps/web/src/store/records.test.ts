@@ -1289,7 +1289,7 @@ describe('初めて済ませたことの印を、読む・足す口（Records �
   });
 });
 
-describe('同期の節が読む口（Records の syncing・link。DK-0181）', () => {
+describe('同期の節が読む口（Records の syncing・link。DK-0186）', () => {
   it('syncing：数と時刻。deep なら、入らなかった物・断られた物を種類ごとに、場所を取っている物を大きい順に', async () => {
     const { records, db, store, close } = bench();
     try {

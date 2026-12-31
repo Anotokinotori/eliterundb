@@ -1,4 +1,4 @@
-// 戻せる物の言葉（DK-0182）：何が・いつ・なぜ残っているか。
+// 戻せる物の言葉（DK-0187）：何が・いつ・なぜ残っているか。
 import { PUBLISH_ITEMS, type Catalog, type WishPoolKey } from '@eliterundb/domain';
 import type { SyncKindName, SyncValues } from '@eliterundb/sync';
 import { whenWord } from '../../frame/band-words.ts';

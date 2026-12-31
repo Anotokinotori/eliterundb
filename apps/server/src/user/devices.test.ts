@@ -201,7 +201,7 @@ describe('つないだ端末の一覧（DeviceList）', () => {
   });
 });
 
-describe('つないだ端末の、手がかり（DK-0180）', () => {
+describe('つないだ端末の、手がかり（DK-0185）', () => {
   const PHONE = { kind: 'phone', system: 'android', browser: 'chrome' } as const;
   const PC = { kind: 'pc', system: null, browser: 'other' } as const;
   const traitsIn = (sql: SqlStorage) => sql.exec<{ name: string }>('SELECT name, kind, system, browser FROM sync_device_traits ORDER BY name').toArray();

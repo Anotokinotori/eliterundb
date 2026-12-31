@@ -1,4 +1,4 @@
-// アカウントの画面の、同期の節（DATA-DEC-0004・0012・0013・AUTH-DEC-0008。DK-0181）。
+// アカウントの画面の、同期の節（DATA-DEC-0004・0012・0013・AUTH-DEC-0008。DK-0186）。
 // 言葉は sync-says.ts が決め、ここは、読む・押したことを送る・焦点を渡す。
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useSession, useStatus } from '../../app/context.tsx';

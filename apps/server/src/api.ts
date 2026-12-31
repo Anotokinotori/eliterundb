@@ -158,7 +158,7 @@ export const SYNC_BODY_BYTES = 2_000_000;
 const DEVICE_BODY_BYTES = 1024;
 /** 端末の保存の名前を、1つ（形は、同期の要求の `device` と同じ）。 */
 const DEVICE_BODY = z.object({ device: deviceNameSchema });
-/** つなぐ道は、端末の手がかりも受ける（無くてもよい。DK-0180）。どんな値が来ても、断らない：読めない欄だけが、分からない。 */
+/** つなぐ道は、端末の手がかりも受ける（無くてもよい。DK-0185）。どんな値が来ても、断らない：読めない欄だけが、分からない。 */
 const CONNECT_BODY = DEVICE_BODY.extend({ traits: z.custom<DeviceTraits>(() => true).transform(deviceTraitsOf).optional() });
 /** アカウントの番号と、その人の、端末の保存の名前を、1つずつ（管理者が、相手の端末を外す道。DK-0080）。 */
 const ACCOUNT_DEVICE_BODY = z.object({ accountId: z.string().min(1).max(64), device: deviceNameSchema });
