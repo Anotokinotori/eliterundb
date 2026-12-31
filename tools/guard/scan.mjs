@@ -55,7 +55,7 @@ const GENERIC_TERM = /^(runner|runneradmin|user|users|admin|administrator|root|o
  * workers.dev の下のアカウントの名前（www.some-name.workers.dev の some-name）のうち、書いてよいもの。どれも、見本。
  * 載せた先の本物の場所は、限定公開のあいだ、公開の所に書かない。わざと書く場所ができたら、その名前だけを、ここに足す。
  */
-const WORKERS_NAME_OK = new Set(['some-name', 'account', 'example', 'b', 'www']);
+const WORKERS_NAME_OK = new Set(['some-name', 'account', 'example', 'b', 'www', 'eliterundb-assets']);
 
 // ---- 確かめの決まり -------------------------------------------------------
 
