@@ -267,10 +267,16 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       same('外したあとの変更は、送らない', [cloud.count(SYNC), choices(cloud)], [sent, { route: false, artifacts: false }]);
       await pc.reload();
       same('読み込み直しても、外したまま。覚えを読む前に、ほかのことを言わない', [await until(() => syncing(pc), PUT_AWAY), cloud.count(SYNC), await pc.evaluate(() => globalThis.said)], [PUT_AWAY, sent, [PUT_AWAY[0]]]);
+      // もう1つのタブでは、つなげなかった。
+      cloud.down = true;
+      await button(tab, 'もう一度つなぐ').click();
+      const lost = await failure(tab, 'つなげませんでした。つながりません。もう一度、押してください。');
+      cloud.down = false;
       await button(pc, 'もう一度つなぐ').click();
       const ALL = { route: false, artifacts: false, splits: false };
       same('つなげば、外していたあいだの分も届く', [await until(() => syncing(pc), FINE), await until(() => choices(cloud), ALL)], [FINE, ALL]);
       same('ほかのタブも、つながる', await until(async () => (await syncing(tab))?.[0], FINE[0]), FINE[0]);
+      same('そのタブの、つなげなかった知らせは、下がる', [lost, await until(() => fails(tab), [])], [true, []]);
       await tab.close();
 
       // 開いたままのタブ：画面を開いたら、受け取りに行く。
@@ -558,10 +564,16 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
         cloud.down = false;
       };
       const cloud = cloudOf();
-      const page = await device(browser, cloud, { session: WHO({ withdrawing: { dueAt: Date.now() + 3 * 86_400_000 } }), look: { mode: 'open' } });
+      const LEAVING = WHO({ withdrawing: { dueAt: Date.now() + 3 * 86_400_000 } });
+      const page = await device(browser, cloud, { session: LEAVING, look: { mode: 'open' } });
       await failed(page, cloud, '退会を取り消す', '取り消せませんでした');
       await ring(page, WHO());
       same('ほかの所で、退会を取り消した', [await until(() => syncing(page), alone('このPC')), await until(() => fails(page), [])], [alone('このPC'), []]);
+      await failed(page, cloud, 'バックアップする', 'つなげませんでした');
+      await ring(page, LEAVING);
+      same('ほかの所で、退会を申し込んだ：つなぐ操作は、もう無い', [await until(async () => (await syncing(page))?.[2], '退会を取り消す'), await until(() => fails(page), [])], ['退会を取り消す', []]);
+      await ring(page, WHO());
+      await until(() => syncing(page), alone('このPC'));
       await failed(page, cloud, 'バックアップする', 'つなげませんでした');
       await ring(page, NOBODY);
       same('ほかのタブで、ログアウトした', [await until(() => syncing(page), null), await until(() => fails(page), [])], [null, []]);
@@ -1027,6 +1039,22 @@ export function accountChecks({ FRAME, open, hold, serve, same, until, still, li
       same('待つあいだに、ほかへ移っていたら、焦点は動かさない', [await until(() => button(busy, '名前を変える').count(), 1), await isAt(box(busy, 'ルート'))], [1, true]);
       quiet(busy, '待つあいだ');
       await busy.context().close();
+
+      // 名前決めで断られて、中へ入った（ほかの端末で決めて、きょうは、もう変えられない）。
+      const refused = await account(browser, { session: WHO({ name: null }), api: { 'records/name': json(200, { refused: 'today' }) } });
+      await button(refused, 'はじめる').click();
+      await field(refused, '日本語名').fill('つき');
+      await field(refused, 'ローマ字').fill('Tsuki');
+      await serve(refused, { session: WHO() });
+      await button(refused, 'はじめる').click();
+      await until(() => read(refused), line('4位'));
+      const before = (await fails(refused)).length;
+      await serve(refused, { 'records/name': named('つき', 'Tsuki') });
+      await edit(refused, 'つき', 'Tsuki');
+      await button(refused, '保存する').click();
+      same('その訳は、あとで名前を変えられたら、下がる', [before, await until(() => read(refused), line('4位', 'Tsuki')), await until(() => fails(refused), [])], [1, line('4位', 'Tsuki'), []]);
+      quiet(refused, '名前決めで断られた');
+      await refused.context().close();
 
       // 答えが来ないときは、10秒で、やめる。
       const hung = await account(browser);
