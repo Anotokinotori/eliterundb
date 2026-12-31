@@ -347,6 +347,9 @@ export async function designProblems(files: SourceFile[], theme: string, base: s
       const around = functionAround(blanked, m.index);
       if (around && READS_KEY.test(around) && !/\bisComposing\(/.test(around)) say(lineAt(blanked, m.index), `${m[2]} を、日本語の変換の途中かを見ずに受けています。src/ui/keys.ts の isComposing を通します`);
     }
+    for (const m of path === 'src/ui/size.ts' ? [] : blanked.matchAll(/\bnew (?:\w+\.)?ResizeObserver\b/g)) {
+      say(lineAt(blanked, m.index), '大きさの見張り（ResizeObserver）を、じかに使っています。src/ui/size.ts の watchSize を使います');
+    }
     for (const m of path === 'src/ui/keys.ts' ? [] : blanked.matchAll(/\.(?:keyCode|charCode|which)\b/g)) {
       say(lineAt(blanked, m.index), 'キーを、古い番号（keyCode・which）で見ています。event.key と、src/ui/keys.ts の isComposing を使います');
     }

@@ -3,17 +3,19 @@
 // 絵は、その場で作った模様（段と、マスの番号が読める）。ゲームの絵は使わない。大きさの違う7つの地図と、階がある。
 // - `?map=real`：手元の、本物の置き場所（apps/mapdata。http://localhost:8282）から引く。
 // - `&marks`：本物の印の層（map-marks.tsx。敵の印 5,000・ワープ 822・採用率。`&only=waypoint,uses` で、はじめに出すものを選ぶ）。`&glass`：大きなすりガラスの板を重ねる。`&page`：ページの一部として置く。
+// - `&route`：ルートの線と地点（map-route.tsx。`&range=0-1`：選んだ区間・`&mode=edit`：直す・`&other`：くらべる線）。`&pictures`：ルートの絵を、1枚ずつ、並べる。
 // - `&slow=ミリ秒`：絵を遅らせる。`&at=地図の番号`：はじめの地図。
 // 動きと重さを見る道具（scripts/look-map.mjs）は、`window.sampleMap` から触る。
 import { mapGridOf, type MapEntry, type MapFloors, MAP_CELL, MAP_COLOR_CELLS, MAP_TILE_SIDE } from '@eliterundb/domain';
 import { Suspense, use, useEffect, useState } from 'react';
-import { MapFloors as FloorSwitch, type MapLayer, MapMarks, MapPin, type MapPress, MapSelect, MapStage, MapView, MapZoom, useCover } from '../src/map/index.ts';
+import { MapFloors as FloorSwitch, type MapLayer, MapMarks, MapPin, type MapPress, MapRoute, MapSelect, MapStage, MapView, MapZoom, RoutePictures, useCover } from '../src/map/index.ts';
 import type { MarkSource } from '../src/map/map-marks.ts';
 import type { MapSource } from '../src/map/stage.ts';
 import type { MapGot, MapsShown } from '../src/sync/maps.ts';
 import { Board } from '../src/ui/board.tsx';
 import { Button } from '../src/ui/button.tsx';
 import { enemiesOf, iconOf, MarkPanel, warpsOf } from './map-marks.tsx';
+import { RoutePanel, RoutePicturesPage } from './map-route.tsx';
 import { useSettledFonts } from './part.tsx';
 
 const HASH = '0123456789abcdef';
@@ -196,31 +198,42 @@ function marksOn(stage: MapStage, maps: MarkSource): MapMarks {
 }
 
 export const MapPage = () => (
-  <Suspense>
-    <Page />
-  </Suspense>
+  <Suspense>{QUERY.has('pictures') ? <Pictures /> : <Page />}</Suspense>
 );
+
+function Pictures() {
+  useSettledFonts();
+  const maps = use(sourceOf());
+  const [pictures] = useState(() => new RoutePictures(maps));
+  const [isShown, setShown] = useState(true);
+  useEffect(() => void Object.assign(window, { sampleMap: { maps, pictures, show: setShown } }), [maps, pictures]);
+  return isShown ? <RoutePicturesPage pictures={pictures} /> : <p>絵を外した</p>;
+}
 
 function Page() {
   useSettledFonts();
   const maps = use(sourceOf());
   const [stage] = useState(() => new MapStage(maps, QUERY.has('at') ? { map: QUERY.get('at') ?? '' } : {}));
   const [marks] = useState(() => (QUERY.has('marks') ? marksOn(stage, maps) : null));
+  const [route] = useState(() => (QUERY.has('route') ? new MapRoute(stage, maps) : null));
   const [isOpen, setOpen] = useState(QUERY.has('glass'));
   const [isShown, setShown] = useState(true);
+  const [hasRoute, setRoute] = useState(true);
   const [press, setPress] = useState<MapPress | null>(null);
   const [turns, setTurns] = useState(0);
   const cover = useCover(stage, 'left');
   useEffect(() => stage.onPress(setPress), [stage]);
-  useEffect(() => (QUERY.has('marks') ? undefined : stage.add(dots(12, [-400, -200, 800, 700]))), [stage]);
-  useEffect(() => void Object.assign(window, { sampleMap: { stage, maps, marks, again: () => setTurns((n) => n + 1), show: setShown } }), [stage, maps, marks]);
+  useEffect(() => (QUERY.has('marks') || QUERY.has('route') ? undefined : stage.add(dots(12, [-400, -200, 800, 700]))), [stage]);
+  useEffect(() => void Object.assign(window, { sampleMap: { stage, maps, marks, route, again: () => setTurns((n) => n + 1), show: setShown, showRoute: setRoute } }), [stage, maps, marks, route]);
   const map = (
     <MapView stage={stage} inPage={QUERY.has('page')}>
-      <MapPin stage={stage} x={0} y={0}>
-        <Button size="s" data-testid="pin" className="bg-sheet">
-          原点 {turns || null}
-        </Button>
-      </MapPin>
+      {route === null ? (
+        <MapPin stage={stage} x={0} y={0}>
+          <Button size="s" data-testid="pin" className="bg-sheet">
+            原点 {turns || null}
+          </Button>
+        </MapPin>
+      ) : null}
       {isOpen ? (
         <div ref={cover} data-testid="board" className="absolute inset-y-3 left-3 w-3/5 md:w-85">
           <Board label="見本の板" className="flex h-full flex-col gap-3 overflow-y-auto p-5">
@@ -230,6 +243,7 @@ function Page() {
         </div>
       ) : null}
       {marks === null ? null : <MarkPanel stage={stage} maps={maps} marks={marks} />}
+      {route === null || !hasRoute ? null : <RoutePanel stage={stage} route={route} />}
       <div className="absolute right-0 top-0 flex max-w-full flex-col items-end gap-3 p-3">
         <MapSelect stage={stage} />
         <MapZoom stage={stage} />

@@ -77,6 +77,11 @@ export class Shelf<T extends Bitmap> {
     return states.includes('ready') ? 'ready' : states.every((state) => state === 'failed') ? 'lost' : 'waiting';
   }
 
+  /** この絵たちの全部が、届いたか、取れないと分かったか。 */
+  isSettled(keys: readonly string[]): boolean {
+    return keys.every((key) => (this.#items.get(key)?.state ?? 'flying') !== 'flying');
+  }
+
   /** 全部を捨てる。 */
   clear(): void {
     this.#wanted = [];

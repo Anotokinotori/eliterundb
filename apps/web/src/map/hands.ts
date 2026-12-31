@@ -4,6 +4,8 @@
 //   （`slop`）だけは、絵が遅れる（動き始めに、跳ねない）。
 // - 指が増える・減るたびに、そのとき指の下にある場所を持ち直す（増えた瞬間・減った瞬間に、絵が跳ねない）。
 // - 動いている地図に触ったときは、止めるだけで、押したことにしない。
+// - 引っ張り始めた点に、動かせる物があれば（`take`）、地図の代わりに、それを動かす。指が増えた・取り上げられた・Esc（`letGo`）なら、離したことに
+//   しないで、やめる。
 import type { Camera } from './camera.ts';
 import type { Point, Spot } from './view.ts';
 
@@ -12,6 +14,12 @@ const RECENT_MS = 100;
 const RESTED_MS = 50;
 /** 続けて2度押したとみる、間（ミリ秒）と、ずれ（px）。 */
 const AGAIN = { ms: 320, px: 28 } as const;
+
+/** 引っ張って動かしている物。`end`：離した。`isDropped` が false なら、途中でやめた（元へ戻す）。 */
+export interface Carry {
+  move(point: Point): void;
+  end(isDropped: boolean): void;
+}
 
 interface Grip {
   /** 指の下（2本なら、その真ん中）にある場所。 */
@@ -24,19 +32,21 @@ interface Grip {
 export class Hands {
   readonly #camera: Camera;
   readonly #pressed: (point: Point, isAgain: boolean, isTouch: boolean) => void;
+  readonly #take: (point: Point, isTouch: boolean) => Carry | null;
   readonly #fingers = new Map<number, Point>();
   #grip: Grip | null = null;
   /** はじめに触った点と、そこから動いたとみる長さ。押したことに、もうならないなら null。 */
   #start: { readonly point: Point; readonly slop: number } | null = null;
   #isDragging = false;
+  /** 動かしている物。`over`：途中でやめて、指が離れるのを待っている（地図も、動かさない）。 */
+  #carry: Carry | 'over' | null = null;
   /** さいごに触ったのが、マウスでないか（押した所の、当て方が替わる）。 */
   #isTouch = false;
   #trail: { readonly point: Point; readonly time: number }[] = [];
   #last: { readonly point: Point; readonly time: number } | null = null;
 
-  constructor(camera: Camera, pressed: (point: Point, isAgain: boolean, isTouch: boolean) => void) {
-    this.#camera = camera;
-    this.#pressed = pressed;
+  constructor(camera: Camera, pressed: (point: Point, isAgain: boolean, isTouch: boolean) => void, take: (point: Point, isTouch: boolean) => Carry | null = () => null) {
+    [this.#camera, this.#pressed, this.#take] = [camera, pressed, take];
   }
 
   /** 引っ張っている（か、2本の指で寄せている）途中か。 */
@@ -59,6 +69,7 @@ export class Hands {
     else {
       this.#start = null;
       this.#isDragging = true;
+      this.#endCarry(false);
     }
     // 止めるために触ったときは、ほんの少し動いただけで、引っ張り始める。
     if (wasMoving) this.#isDragging = true;
@@ -76,9 +87,14 @@ export class Hands {
       if (!(part <= 1)) return;
       this.#start = null;
       this.#isDragging = true;
+      this.#carry = this.#take(start.point, this.#isTouch);
       this.#fingers.set(id, { x: start.point.x + x * part, y: start.point.y + y * part });
       this.#regrip();
       this.#fingers.set(id, point);
+    }
+    if (this.#carry !== null) {
+      if (this.#carry !== 'over') this.#carry.move(point);
+      return;
     }
     const { middle, spread } = this.#held();
     if (this.#grip === null) return;
@@ -92,6 +108,7 @@ export class Hands {
     if (point === undefined) return;
     this.#fingers.delete(id);
     if (this.#fingers.size > 0) return this.#regrip();
+    this.#endCarry(true);
     const isPress = this.#start !== null;
     this.#end(isPress ? null : this.#speed(time));
     if (!isPress) return;
@@ -109,6 +126,14 @@ export class Hands {
     else this.#end(null);
   }
 
+  /** 動かしている物があれば、元へ戻す。返すもの：戻したか。 */
+  letGo(): boolean {
+    if (this.#carry === null || this.#carry === 'over') return false;
+    this.#endCarry(false);
+    this.#carry = 'over';
+    return true;
+  }
+
   /** 触っている指を、全部忘れる（地図を替えた・外した）。 */
   clear(): void {
     if (this.#fingers.size === 0) return;
@@ -116,7 +141,14 @@ export class Hands {
     this.#end(null);
   }
 
+  #endCarry(isDropped: boolean): void {
+    const carry = this.#carry;
+    this.#carry = null;
+    if (carry !== null && carry !== 'over') carry.end(isDropped);
+  }
+
   #end(speed: Point | null): void {
+    this.#endCarry(false);
     this.#start = null;
     this.#isDragging = false;
     this.#grip = null;

@@ -84,6 +84,15 @@ export function listen(field: HTMLElement, { camera, hands, inPage, signal, move
     if (hands.count > 0) event.preventDefault();
   });
 
+  // 物を引っ張っている途中の Esc は、それを元へ戻すだけ（まわりの入れ物は、閉じない）。焦点が、どこにあっても。
+  const stopCarry = (event: KeyboardEvent): void => {
+    if (isComposing(event) || event.key !== 'Escape' || !hands.letGo()) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    moved();
+  };
+  addEventListener('keydown', stopCarry, { signal, capture: true });
+
   on<WheelEvent>('wheel', (event) => {
     const isPinch = event.ctrlKey || event.metaKey;
     if (inPage && !isPinch) return;

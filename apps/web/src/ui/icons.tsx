@@ -89,3 +89,4 @@ export const WholeIcon = /* @__PURE__ */ icon(Maximize); // 地図の全体を�
 export const WishIcon = /* @__PURE__ */ icon(Sparkle);
 export const ZoomInIcon = /* @__PURE__ */ icon(Plus); // 地図で寄る
 export const ZoomOutIcon = /* @__PURE__ */ icon(Minus);
+export const LessIcon = /* @__PURE__ */ icon(Minus); // 数を減らす（増やすのは AddIcon）

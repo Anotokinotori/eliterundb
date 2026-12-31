@@ -71,6 +71,7 @@ export function Segmented<T extends string>({ label, hideLabel, value, onChange,
       setFit((now) => (now.columns === next.columns && now.side === next.side ? now : next));
     };
     fit();
+    // 規格外：前の並びのまま、字があふれて見えないように、次の描画まで待たない
     const watch = new ResizeObserver(fit);
     for (const el of [box, ...names]) watch.observe(el);
     return () => watch.disconnect();

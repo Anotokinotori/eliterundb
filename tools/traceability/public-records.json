@@ -1,5 +1,5 @@
 {
- "knowledgeCommit": "dfd8ccda2d9f971affc2b29346a5ed6deb82aad0",
+ "knowledgeCommit": "d106ea53846af41c06f59b21ec3fe2e847405a05",
  "ids": [
   "GOAL-DEC-0001",
   "GOAL-DEC-0002@r2",
@@ -443,7 +443,7 @@
   "DEV-DEC-0048",
   "DEV-DEC-0049",
   "DEV-DEC-0050@r2",
-  "DEV-DEC-0051@r9",
+  "DEV-DEC-0051@r10",
   "DEV-DEC-0052",
   "DEV-DEC-0053@r3",
   "DEV-DEC-0054",
@@ -475,7 +475,7 @@
   "DEV-DEC-0080",
   "DEV-DEC-0081",
   "DEV-DEC-0082",
-  "DEV-DEC-0083@r5",
+  "DEV-DEC-0083@r6",
   "DEV-DEC-0084@r2",
   "DEV-DEC-0085",
   "P0-DEC-0001",
@@ -696,7 +696,13 @@
   "DK-0190",
   "DK-0191",
   "DK-0192",
-  "DK-0193"
+  "DK-0193",
+  "DK-0194",
+  "DK-0195",
+  "DK-0196",
+  "DK-0197",
+  "DK-0198",
+  "DK-0199"
  ],
  "units": {
   "units": [
@@ -5467,7 +5473,7 @@
     ],
     "role": "工程"
    },
-   "DEV-DEC-0051@r9": {
+   "DEV-DEC-0051@r10": {
     "units": [
      "BS01",
      "BS04",
@@ -5777,7 +5783,7 @@
     ],
     "role": "工程"
    },
-   "DEV-DEC-0083@r5": {
+   "DEV-DEC-0083@r6": {
     "units": [
      "BS09",
      "PC01",

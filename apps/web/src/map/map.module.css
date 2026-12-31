@@ -11,8 +11,6 @@
     position: absolute;
     inset: 0;
     overflow: clip;
-    /* 規格外：地図の絵の外の色。公式の絵の、陸の無い所の色に、近いもの */
-    background-color: #10171f;
     cursor: grab;
     outline: none;
     touch-action: none;
@@ -50,6 +48,11 @@
     left: 0;
     width: max-content;
     will-change: transform;
+    pointer-events: none;
+  }
+  /* 中の部品が、地図に譲る所（pointer-events: none）は、下の地図が受ける。 */
+  :where(.pin > *) {
+    pointer-events: auto;
   }
   .root:not([data-map='ready']) > .pin {
     visibility: hidden;

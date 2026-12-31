@@ -79,7 +79,7 @@ function useLead(self: RefObject<HTMLDivElement | null>) {
       known = next;
       y = window.scrollY;
     };
-    // 大きさは、渡された物を使う（steady.ts と同じ。ここで測りに行くと、束の CSS を待っている WebKit が、注意を出す）。
+    // 規格外：大きさは、渡された物を使う（steady.ts と同じ。ここで測りに行くと、束の CSS を待っている WebKit が、注意を出す）。
     const watch = new ResizeObserver(([size]) => fit(Math.round(size?.borderBoxSize[0]?.blockSize ?? 0)));
     watch.observe(el);
     window.addEventListener('scroll', scrolled, { passive: true });

@@ -414,6 +414,36 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       }
     },
 
+    async '地図：名前の札の上から、動かす'(browser) {
+      const page = await start(browser);
+      await inside(page, ({ stage }) => stage.go({ spot: { x: -3000, y: 2200 }, zoom: -1 }));
+      await calm(page);
+      // 道具の並びを、ボタンの幅にする（広いと、札が、並びの空いた所の上に収まる）。階の近くでない所で。
+      await page.getByRole('combobox', { name: '地図' }).evaluate((el) => (el.style.display = 'none'));
+      await page.getByRole('button', { name: '全体を見る', exact: true }).hover();
+      const tip = page.getByText('全体を見る', { exact: true });
+      await tip.waitFor();
+      await page.waitForTimeout(300);
+      // 札の中の、下が、地図の面の所。
+      const over = await tip.evaluate((el) => {
+        const { left, right, top, bottom } = el.getBoundingClientRect();
+        for (let x = left + 2; x < right - 2; x += 2) {
+          const y = (top + bottom) / 2;
+          if (document.elementsFromPoint(x, y).find((one) => !el.contains(one) && !one.contains(el))?.matches('canvas')) return [x, y];
+        }
+        return null;
+      });
+      same('札が、地図の面に重なる', over !== null);
+      const before = await under(page, over);
+      await page.mouse.move(...over, { steps: 6 });
+      await page.mouse.down();
+      await page.mouse.move(over[0] - 160, over[1] + 60, { steps: 6 });
+      await drawn(page);
+      same('札の上から引っ張っても、地図が付いてくる', (await slip(page, before, [over[0] - 160, over[1] + 60])) <= 5);
+      await page.mouse.up();
+      same('エラーが無い', page.troubles, []);
+    },
+
     async '地図：階を選んで、離れる'(browser) {
       const page = await start(browser);
       const { mouse, keyboard } = page;
@@ -657,11 +687,9 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       await calm(page);
       const seen = await look(page);
       // 台を持ったまま、外して、出し直す（そのあとも、言うことが、板に隠れない）。
-      await inside(page, async ({ show }) => {
-        show(false);
-        await new Promise((done) => setTimeout(done, 100));
-        show(true);
-      });
+      await inside(page, ({ show }) => show(false));
+      await until(() => page.locator('[data-map]').count(), 0);
+      await inside(page, ({ show }) => show(true));
       await calm(page);
       await page.getByRole('combobox', { name: '地図' }).focus();
       const says = page.locator('[data-map] [role=status]');

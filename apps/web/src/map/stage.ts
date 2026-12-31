@@ -10,12 +10,12 @@ import { watchSize } from '../ui/size.ts';
 import { Camera } from './camera.ts';
 import { cellsIn, levelFor, picturesIn, type Wanted, wantedFor } from './cells.ts';
 import { decode } from './decode.ts';
-import { FADE_MS, paintFloor, paintGround } from './paint.ts';
+import { FADE_MS, OUTSIDE, paintFloor, paintGround } from './paint.ts';
 import { type FloorPlace, type MapFloor, placeNear, placesOf } from './floors.ts';
-import { Hands } from './hands.ts';
+import { type Carry, Hands } from './hands.ts';
 import { listen } from './listen.ts';
 import { Shelf } from './shelf.ts';
-import { type Aim, type Box, boxOf, type Ground, groundOf, middleOf, overlaps, type Point, pointOf, type Size, type Spot, spotOf, type View } from './view.ts';
+import { type Aim, type Box, boxOf, clamp, type Ground, groundOf, middleOf, overlaps, type Point, pointOf, type Size, type Spot, spotOf, type View } from './view.ts';
 
 /** 台が使う、地図のデータの口。 */
 export type MapSource = Pick<Maps, 'open' | 'shown' | 'subscribe' | 'floors' | 'picture'>;
@@ -51,6 +51,15 @@ export interface MapLayer {
   readonly draw: (pen: CanvasRenderingContext2D, frame: MapFrame) => void;
   /** 押した点にある物。無ければ null。マウスを動かすたびにも聞く。`isTouch`：指（とペン）で触った（44px まで受ける）。 */
   readonly at?: (point: Point, frame: MapFrame, isTouch: boolean) => unknown;
+  /** 引っ張り始めた点に、動かせる物があれば、それを動かす口。null なら、下の層に聞き、だれも無ければ、地図を動かす。 */
+  readonly grab?: (point: Point, frame: MapFrame, isTouch: boolean) => MapDrag | null;
+}
+/** 引っ張って動かしている物。値は、離すまで決まらない。 */
+export interface MapDrag {
+  /** 指の下の場所。板の下と、画面の外には、ならない（地図の絵の外には、なる）。動かしたら、`redraw` する。 */
+  readonly move: (spot: Spot) => void;
+  /** 離した。`isDropped` が false なら、途中でやめた（Esc・取り上げられた・2本めの指・地図が替わった）。 */
+  readonly end: (isDropped: boolean) => void;
 }
 export interface MapPress {
   readonly spot: Spot;
@@ -91,13 +100,16 @@ const FLOOR_SIDE = 2048;
 /** 階の絵。無い階（と、地上）なら null。 */
 const pictureOf = (floor: MapFloor | null): (Wanted & { readonly box: Box }) | null => (floor === null || floor.picture === null || floor.box === null ? null : { key: floor.picture, path: floor.picture, side: FLOOR_SIDE, box: floor.box });
 
+/** 物を引っ張って、見えている所の端（`band` px より内）まで来たら、地図を送る。いちばん端で、`speed`（px／ミリ秒）。物は、端から `inset` より外へ出ない。 */
+const EDGE = { band: 48, speed: 0.9, inset: 14 } as const;
+
 const EMPTY: MapShown = { state: 'waiting', maps: [], map: null, place: null, floor: null, canZoomIn: false, canZoomOut: false };
 
 export class MapStage {
   readonly #maps: MapSource;
   readonly #still = typeof matchMedia === 'undefined' ? null : matchMedia('(prefers-reduced-motion: reduce)');
   readonly #camera = new Camera(() => this.#still?.matches ?? false);
-  readonly #hands = new Hands(this.#camera, (point, isAgain, isTouch) => this.#press(point, isAgain, isTouch));
+  readonly #hands = new Hands(this.#camera, (point, isAgain, isTouch) => this.#press(point, isAgain, isTouch), (point, isTouch) => this.#take(point, isTouch));
   readonly #shelf: Shelf<ImageBitmap>;
   readonly #layers: MapLayer[] = [];
   readonly #pins = new Map<HTMLElement, Spot>();
@@ -110,6 +122,8 @@ export class MapStage {
   /** これから出す地図。一覧が届くまで、覚えておく。 */
   #next: { readonly map: string | undefined; readonly aim: Aim | null } | null;
   #map: MapEntry | null = null;
+  /** 引っ張って動かしている物。`bands`：地図を送り始める、端からの長さ（左・上・右・下）。`insets`：それより端へは、出ない長さ。`spot`：さいごに伝えた場所。 */
+  #held: { readonly drag: MapDrag; readonly bands: Box; readonly insets: Box; point: Point; spot: Spot | null; time: number | null } | null = null;
   /** いまの地図の、いちばん粗い段の絵の全部。 */
   #coarse: readonly string[] = [];
   #isMissing = false;
@@ -119,8 +133,8 @@ export class MapStage {
   /** 選んだ階。場所が見えていないあいだは、出さない（`#floor`）。 */
   #picked: { readonly place: FloorPlace; readonly floor: MapFloor } | null = null;
   #shown: MapShown = EMPTY;
-  /** `pen` は地面、`top` は層の筆。`outside` は、地図の外の色。 */
-  #el: { readonly field: HTMLElement; readonly pen: CanvasRenderingContext2D; readonly top: CanvasRenderingContext2D; readonly outside: string } | null = null;
+  /** `pen` は地面、`top` は層の筆。 */
+  #el: { readonly field: HTMLElement; readonly pen: CanvasRenderingContext2D; readonly top: CanvasRenderingContext2D } | null = null;
   #ratio = { ground: 1, layers: 1 };
   #unit = 1;
   /** 層の canvas に、何か描いてあるか（層が無いのに、毎こま消さない）。 */
@@ -202,6 +216,10 @@ export class MapStage {
     this.#shelf.retry();
   }
 
+  /** 引っ張っている物を、途中でやめる（元へ戻る）。指が離れるまで、地図も動かない。引っ張れなくなったときに、層が呼ぶ。 */
+  letGo(): void {
+    this.#hands.letGo();
+  }
   /** 層を載せる。返す関数で、外す。 */
   add(layer: MapLayer): () => void {
     this.#layers.push(layer);
@@ -241,12 +259,13 @@ export class MapStage {
     const [canvas, over] = field.querySelectorAll('canvas');
     const [pen, top] = [canvas?.getContext('2d', { alpha: false }), over?.getContext('2d')];
     if (!canvas || !pen || !top) throw new Error('canvas に描けません。');
-    this.#el = { field, pen, top, outside: getComputedStyle(field).backgroundColor };
+    this.#el = { field, pen, top };
+    field.style.backgroundColor = OUTSIDE; // 描く前と、描き終わっていない所
     const stop = new AbortController();
     const { signal } = stop;
     const redraw = (): void => this.redraw();
     listen(field, { camera: this.#camera, hands: this.#hands, inPage, signal, moved: () => this.#ask(), whole: () => this.whole(), over: (point) => this.#over(point) });
-    // 大きさは、見張りの中で、すぐに合わせて描く（1こま待つと、伸びた絵が見える）。渡された大きさだけを使い、ほかを測るのは、次のこまの前。
+    // 規格外：大きさは、見張りの中で、すぐに合わせて描く（1こま待つと、伸びた絵が見える）。渡された大きさだけを使い、ほかを測るのは、次のこまの前。
     const size = new ResizeObserver(([entry]) => {
       if (entry !== undefined) this.#fit(entry.contentRect);
     });
@@ -431,6 +450,7 @@ export class MapStage {
     this.#turn = null;
     const wasMoving = this.#camera.isMoving;
     const goesOn = this.#camera.step(now);
+    this.#pull(now);
     // 場所の見えない所で止まったら、選んだ階を忘れる（戻っても、地上から）。
     if (!this.#camera.isMoving && this.#floor() === null) this.#picked = null;
     if (wasMoving || this.#isDirty || this.#drawn?.view !== this.#camera.view || this.#drawn.middle !== this.#camera.middle) {
@@ -465,8 +485,8 @@ export class MapStage {
     const { view, middle } = this.#camera;
     this.#isDirty = false;
     this.#drawn = { view, middle };
-    const { pen, top, outside } = this.#el;
-    pen.fillStyle = outside;
+    const { pen, top } = this.#el;
+    pen.fillStyle = OUTSIDE;
     pen.fillRect(0, 0, pen.canvas.width, pen.canvas.height);
     const isApart = !top.canvas.hidden;
     if (isApart && this.#isTopUsed) top.clearRect(0, 0, top.canvas.width, top.canvas.height);
@@ -529,6 +549,46 @@ export class MapStage {
       if (what !== null) return { layer, what };
     }
     return null;
+  }
+  /** 引っ張り始めた点の、動かせる物。 */
+  #take(from: Point, isTouch: boolean): Carry | null {
+    if (this.#map === null) return null;
+    const frame = this.#frame(this.#map, performance.now());
+    for (const layer of this.#layers.toReversed()) {
+      const drag = layer.grab?.(from, frame, isTouch) ?? null;
+      if (drag === null) continue;
+      // 端の近くにあった物は、そこより端へ寄せたときに、送り始める。置ける所も、もとの所まで（動かし始めに、中へ跳ねない）。
+      const [bands, insets] = [this.#edges(from).map((far) => clamp(far, 1, EDGE.band)), this.#edges(from).map((far) => clamp(far, 0, EDGE.inset))] as unknown as [Box, Box];
+      const held = (this.#held = { drag, bands, insets, point: from, spot: null, time: null });
+      return {
+        move: (point) => void (held.point = point),
+        end: (isDropped) => {
+          if (isDropped) this.#pull(null);
+          this.#held = null;
+          drag.end(isDropped);
+          this.redraw();
+        },
+      };
+    }
+    return null;
+  }
+  /** 点から、見えている所の端までの長さ（左・上・右・下。px）。 */
+  #edges({ x, y }: Point): Box {
+    const { size: { width, height }, sides } = this.#camera;
+    return [x - sides.left, y - sides.top, width - sides.right - x, height - sides.bottom - y];
+  }
+  /** 引っ張っている物に、いまの場所を伝える。端では、地図を送る（`now` が null なら、送らない）。送れば場所が替わり、物が描き直しを頼むので、次のこまも続く。 */
+  #pull(now: number | null): void {
+    const held = this.#held;
+    if (held === null) return;
+    const past = now === null ? 0 : Math.min(50, now - (held.time ?? now));
+    held.time = now;
+    const [left, top, right, bottom] = this.#edges(held.point).map((far, at) => clamp(1 - far / (held.bands[at] as number), 0, 1)) as unknown as Box;
+    if (past > 0 && left + top + right + bottom > 0) this.#camera.nudge((right - left) * EDGE.speed * past, (bottom - top) * EDGE.speed * past);
+    const { view, middle, size: { width, height }, sides } = this.#camera;
+    const [l, t, r, b] = held.insets;
+    const spot = spotOf(view, middle, { x: clamp(held.point.x, sides.left + l, width - sides.right - r), y: clamp(held.point.y, sides.top + t, height - sides.bottom - b) });
+    if (spot.x !== held.spot?.x || spot.y !== held.spot.y) held.drag.move((held.spot = spot));
   }
   /** マウスを乗せている点（外なら null）。押せる物の上では、指の形にする。 */
   #over(point: Point | null): void {
