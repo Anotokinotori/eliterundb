@@ -11,7 +11,7 @@ const MADE: Partial<Screens> = {
 };
 
 /**
- * 画面が替わっても残る、外側（地図と板。DK-0194）の束。名前は、住所の表の `shell` と同じ。外側が同じ画面を、はじめて作るときに、
+ * 画面が替わっても残る、外側（地図と板。DK-0200）の束。名前は、住所の表の `shell` と同じ。外側が同じ画面を、はじめて作るときに、
  * `workspace/workspace.tsx` の `Workspace` を使う1つを書いて、ここに1行足す。
  */
 export const SHELLS: Shells = {};

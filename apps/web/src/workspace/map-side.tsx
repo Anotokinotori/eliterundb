@@ -1,4 +1,4 @@
-// 作業の場所の、地図の側（DK-0194）。地図の束と一緒に、あとから届く（workspace.tsx が読む）。
+// 作業の場所の、地図の側（DK-0200）。地図の束と一緒に、あとから届く（workspace.tsx が読む）。
 import { useLayoutEffect, useState } from 'react';
 import { MapArea, MapAreaTool, MapFloors, MapMarkMenu, MapMarks, MapRoute, MapSelect, MapStage, MapView, MapZoom, type MarkShow, RouteStopTool, useMapMarks, useMapRoute } from '../map/index.ts';
 import type { MarkSource } from '../map/map-marks.ts';

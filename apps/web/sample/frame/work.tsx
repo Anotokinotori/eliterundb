@@ -1,4 +1,4 @@
-// 作業の場所（src/workspace/。DK-0194）の、確かめ用の本文：一覧・ルート・研究・編集。外側と地図は本物で、データと中身だけが作り物。
+// 作業の場所（src/workspace/。DK-0200）の、確かめ用の本文：一覧・ルート・研究・編集。外側と地図は本物で、データと中身だけが作り物。
 import { addressOf, type RouteStop } from '@eliterundb/domain';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { MapAreaBox } from '../../src/map/area.ts';

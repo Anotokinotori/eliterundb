@@ -7,7 +7,7 @@ import styles from './area.module.css';
 import type { MapArea } from './map-area.ts';
 
 /**
- * 範囲を囲んでいるあいだだけ出る、案内と操作（DK-0195）。`MapView` の中に置く。出ていないあいだも、囲んだ範囲の枠は、地図に出る。
+ * 範囲を囲んでいるあいだだけ出る、案内と操作（DK-0201）。`MapView` の中に置く。出ていないあいだも、囲んだ範囲の枠は、地図に出る。
  * 焦点は、囲んでいるあいだ、地図に移る（矢印と＋−で見る所を決めて、Enter で範囲にできる）。終わったら、もとの物へ戻る。
  */
 export function MapAreaTool({ area, className }: { area: MapArea; className?: string }) {

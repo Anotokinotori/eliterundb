@@ -1,4 +1,4 @@
-// 地図の上で囲む範囲の計算（DK-0195）。DOM を使わない、ただの関数。
+// 地図の上で囲む範囲の計算（DK-0201）。DOM を使わない、ただの関数。
 import { type Box, clamp, scaleOf, type Spot } from './view.ts';
 
 /** 囲んだ範囲。ゲームの座標の、整数。 */

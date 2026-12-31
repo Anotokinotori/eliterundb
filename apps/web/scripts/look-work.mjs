@@ -1,4 +1,4 @@
-// 作業の場所（src/workspace/。DK-0194〜DK-0196）の確かめ：横いっぱいの地図と、板1枚。look-frame.mjs が、ほかの確かめと一緒に走らせる。
+// 作業の場所（src/workspace/。DK-0200〜DK-0202）の確かめ：横いっぱいの地図と、板1枚。look-frame.mjs が、ほかの確かめと一緒に走らせる。
 //
 // 枠・移動・外側・地図は本物。本文4つ（一覧・ルート・研究・編集）と、地図の絵は、作り物（sample/frame/work.tsx）。
 import { calm, drawn, inside, look, PHONE, touching } from './look-map.mjs';

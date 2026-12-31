@@ -1,4 +1,4 @@
-// 狭い画面の、下の板（DK-0194）：たたむ・半分・いっぱい。ボタンでも、つまみを引っ張っても、同じ。
+// 狭い画面の、下の板（DK-0200）：たたむ・半分・いっぱい。ボタンでも、つまみを引っ張っても、同じ。
 import { type PointerEvent, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { IconButton } from '../ui/icon-button.tsx';
 import { OpenBelowIcon, RaiseIcon } from '../ui/icons.tsx';

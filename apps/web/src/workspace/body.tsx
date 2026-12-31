@@ -1,4 +1,4 @@
-// 板の中の本文（DK-0194）と、本文が使う口。
+// 板の中の本文（DK-0200）と、本文が使う口。
 import { cut, type RouteStop } from '@eliterundb/domain';
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { MapAreaBox } from '../map/area.ts';
@@ -186,7 +186,7 @@ export function useChosenRow<E extends HTMLElement>(isChosen: boolean): RefObjec
 }
 
 /**
- * 地図の上で、範囲を囲む（DK-0195）。範囲は、選びとは別の値で、使う画面が持つ。
+ * 地図の上で、範囲を囲む（DK-0201）。範囲は、選びとは別の値で、使う画面が持つ。
  * 返すもの：`draw`：囲み始める（地図が届くまで null）。囲み終わると `onArea` を呼ぶ。やめたら、呼ばない。
  */
 export function useArea(area: MapAreaBox | null, onArea: (area: MapAreaBox) => void): { readonly draw: (() => void) | null } {

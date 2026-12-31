@@ -34,7 +34,7 @@ export type Here = PageAddress & {
 type Part<Props = object> = (props: Props) => ReactNode;
 /** 画面ごとの束。 */
 export type Screens = { readonly [Page in PageKey]: () => Promise<Part> };
-/** 画面が替わっても残る、外側の束（DK-0194）。名前は、住所の表の `shell` と同じ。無い名前なら、画面は、じかに枠の中に入る。`children`：いまの画面。 */
+/** 画面が替わっても残る、外側の束（DK-0200）。名前は、住所の表の `shell` と同じ。無い名前なら、画面は、じかに枠の中に入る。`children`：いまの画面。 */
 export type Shells = Readonly<Record<string, () => Promise<Part<{ children: ReactNode }>>>>;
 /** 重ねて開く入れ物の、中身の束。名前は、住所の表（SHEETS）と同じ。 */
 export type SheetParts = Readonly<Record<string, () => Promise<Part>>>;

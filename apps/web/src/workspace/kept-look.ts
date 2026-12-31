@@ -1,4 +1,4 @@
-// 板の無い画面の地図（ホーム・記録の詳細など）で、見ていた所を、履歴の1件ごとに覚える（DK-0194）。作業の場所では、work.ts が、選びと一緒に覚える。
+// 板の無い画面の地図（ホーム・記録の詳細など）で、見ていた所を、履歴の1件ごとに覚える（DK-0200）。作業の場所では、work.ts が、選びと一緒に覚える。
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useHere, useSite } from '../navigation/here.ts';
 import { type Look, lookOf, putLook, readLook, type WorkStage } from './work.ts';
