@@ -2,6 +2,7 @@
 //
 // ここにあるのは、通信にも、保存にも触れない、決まった値と、純粋な関数だけ。
 export * from './account.ts';
+export * from './admin-actions.ts';
 export * from './device.ts';
 export * from './entrance.ts';
 export * from './features.ts';

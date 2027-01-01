@@ -1,7 +1,10 @@
 // 管理の画面の中で、くり返し使う小さな物。
-import { Fragment, type ReactNode, useState } from 'react';
+import { type ComponentProps, Fragment, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { Waiting } from '../../frame/says.tsx';
 import { Button } from '../../ui/button.tsx';
+import { useFresh } from '../../ui/fresh.ts';
+import { restSoon } from '../../ui/hand-off.ts';
+import { Modal } from '../../ui/modal.tsx';
 import { notify } from '../../ui/notice-list.ts';
 import styles from './admin.module.css';
 import { Unchecked } from './check.tsx';
@@ -14,9 +17,39 @@ export function Desk({ children }: { children: ReactNode }) {
   return useAway() ? <Waiting /> : <Fragment key={who}>{children}</Fragment>;
 }
 
+/** 押す前に、もう1度確かめる窓。what：確かめている操作（窓の中で替わったら、替わる前の物への、続けた押しを受けない）。act：することの名前。going：答えを待っている。 */
+export function Sure({ what, act, going, close, go, className, ...modal }: { what: string; act: string; going: boolean; close: () => void; go: () => void; className?: string | undefined } & Pick<ComponentProps<typeof Modal>, 'open' | 'title' | 'children' | 'focusAfter'>) {
+  const fresh = useFresh(modal.open ? what : '閉じた');
+  return (
+    <Modal
+      {...modal}
+      onClose={() => going || close()}
+      behind="stay"
+      foot={
+        <>
+          <Button tone="ghost" aria-disabled={going} onClick={() => going || close()}>
+            やめる
+          </Button>
+          <Button className={className} pending={going} onClick={({ timeStamp }) => fresh(timeStamp) || go()}>
+            {act}
+          </Button>
+        </>
+      }
+    />
+  );
+}
+
 /** 読めなかった所の1行。確かめがまだなら、確かめる口。 */
 export function Unread({ what, miss, again }: { what: string; miss: Miss; again: () => Promise<unknown> }) {
   const [trying, setTrying] = useState(false);
+  // 読めると、押したボタンごと消える。近くの物には渡さない（続けて押すと、それが動く）。
+  const self = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const line = self.current;
+    return () => {
+      if (line?.contains(document.activeElement)) requestAnimationFrame(() => requestAnimationFrame(() => restSoon()));
+    };
+  }, []);
   if (miss.type === 'refused' && miss.code === 'passkey-needed') return <Unchecked />;
   const press = async () => {
     setTrying(true);
@@ -24,7 +57,7 @@ export function Unread({ what, miss, again }: { what: string; miss: Miss; again:
     setTrying(false);
   };
   return (
-    <p className={styles.miss}>
+    <p ref={self} className={styles.miss}>
       <span>{`${what}を、読めませんでした。${missWord(miss) ?? ''}`}</span>
       <Button size="s" pending={trying} onClick={() => void press()}>
         もう一度

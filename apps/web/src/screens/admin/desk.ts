@@ -1,5 +1,5 @@
 // 管理の画面から、管理の道を呼ぶ口。答えは、画面のメモリだけに持つ（端末の保存・履歴・題に入れない）。
-import { ACCOUNT_HEADER, type ReplySource } from '@eliterundb/api-contract';
+import { ACCOUNT_HEADER, type ApiReply, type ReplySource } from '@eliterundb/api-contract';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ask, type OkBody, REPLY_WAIT } from '../../api/ask.ts';
 import type { ApiClient } from '../../api/client.ts';
@@ -67,8 +67,8 @@ const REST = 60_000;
 /** もう、この人には開かない、という断り（言うのは、枠）。 */
 const isOut = (miss: Miss) => miss.type === 'refused' && ['signed-out', 'not-admin', 'other-account'].includes(miss.code);
 
-/** 管理の道を読む。開いたとき・確かめが通ったとき・画面に戻ったときに読む。send は、描くたびに替わらない物。読めなくても、前に読めた分は残す（もう開かない人なら、枠が外すのを待たずに、捨てる）。 */
-export function useRead<R extends ReplySource>(send: Send<R>) {
+/** 管理の道を読む。開いたとき・確かめが通ったとき・画面に戻ったときに読む。send は、描くたびに替わらない物。読めなくても、前に読めた分は残す（もう開かない人なら、枠が外すのを待たずに、捨てる）。join：読み直した答えを、前の分につなぐ（渡さなければ、替える）。これも、描くたびに替わらない物。 */
+export function useRead<R extends ReplySource>(send: Send<R>, join?: (was: OkBody<R>, next: OkBody<R>) => OkBody<R>) {
   type Body = OkBody<R>;
   const call = useCall();
   const { turn } = usePass();
@@ -82,11 +82,11 @@ export function useRead<R extends ReplySource>(send: Send<R>) {
     const reply = await call(send);
     last.current.flying -= 1;
     if (mine !== last.current.sent) return reply; // あとから送ったほうを使う
-    if (reply.type === 'ok') last.current.body = reply.body;
+    if (reply.type === 'ok') last.current.body = join && last.current.body !== null ? join(last.current.body, reply.body) : reply.body;
     else if (isOut(reply)) last.current.body = null;
     setNow({ body: last.current.body, miss: reply.type === 'ok' ? null : reply });
     return reply;
-  }, [call, send]);
+  }, [call, send, join]);
   /** 操作で変わった分を、映す。まだ読めていないか、読んでいる途中なら（変わる前の答えかもしれない）、読み直す。 */
   const change = useCallback(
     (to: (body: Body) => Body) => {
@@ -138,15 +138,24 @@ export function tellMiss(what: string, miss: Miss, still: () => boolean, key = D
   if (why !== null) notify({ tone: 'fail', key, still, text: miss.type === 'offline' ? `${what}できたか、分かりません。${why}` : `${what}できませんでした。${why}` });
 }
 
-// ---- 確認待ちの数。一覧を読んだ画面が言い、頭が見せる ----
-let waiting: number | null = null;
-const heard = new Set<() => void>();
-export function tellWaiting(count: number | null) {
-  waiting = count;
-  for (const one of heard) one();
+// ---- 画面と頭が、同じ今を見るための、小さな置き場所。人の名前や番号の入る答えは、置かない ----
+function shelf<T>(first: T) {
+  let now = first;
+  const heard = new Set<() => void>();
+  const watch = (one: () => void) => {
+    heard.add(one);
+    return () => void heard.delete(one);
+  };
+  const tell = (next: T) => {
+    now = next;
+    for (const one of heard) one();
+  };
+  return [tell, () => useSyncExternalStore(watch, () => now)] as const;
 }
-const watch = (one: () => void) => {
-  heard.add(one);
-  return () => void heard.delete(one);
-};
-export const useWaiting = () => useSyncExternalStore(watch, () => waiting);
+/** 確認待ちの数。一覧を読んだ画面が言い、頭が見せる。 */
+export const [tellWaiting, useWaiting] = shelf<number | null>(null);
+/** 緊急停止の面を、開いているか。開くのは、頭。 */
+export const [tellStopOpen, useStopOpen] = shelf(false);
+/** 1日1投稿の今。頭が読み、運用の画面も、同じ物を見て、替える。null：まだ読んでいない。 */
+export type Daily = { readonly body: { readonly since: number | null } | null; readonly miss: Miss | null; readonly again: () => Promise<ApiReply<{ since: number | null }>>; readonly change: (to: () => { since: number | null }) => void };
+export const [tellDaily, useDaily] = shelf<Daily | null>(null);

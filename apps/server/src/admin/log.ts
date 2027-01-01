@@ -16,17 +16,14 @@
 //   写しの中身に入れ替わる：写したあとの行は、無くなる（無くなった数は、復元の「見る」が、答える。DK-0092）。
 // - 置くのは、いつ・だれが（管理者の、アカウントの番号）・何を（操作の名前）・だれに（アカウントの番号か、Discord の番号）か、
 //   何に（ゲームの表の、もの・公開する記録と走者の番号・ボタンで止めた物の名前・知らせの種類）と、止めたときの期限だけ。人の名前・訳・覚え書き・知らせの文は、置かない。行は、アカウントを指さない（アカウントを消しても、残る）。
-// - 読めるのは、パスキーの確かめが効いている管理者（`Admin`）だけ。新しい順に、`LIST_MAX` 件まで（それより古い行を読む道は、まだ無い）。別なのは、
+// - 読めるのは、パスキーの確かめが効いている管理者（`Admin`）だけ。新しい順に、1回に `LIST_MAX` 件まで（続きは、行の番号で指す）。別なのは、
 //   記録への操作：その記録を出した人が、自分が相手の行を、読む（records/own.ts。だれが操作したかは、返さない）。
+import type { AdminAction } from '@eliterundb/api-contract';
 import type { Admin } from '../login/admin.ts';
 import type { SharedDb } from '../shared/db.ts';
 
 /** 一覧で、1回に返す数の上限。 */
 export const LIST_MAX = 200;
-
-/** 履歴に残す、操作の名前。足すときは、ここに足す（前からある名前は、変えない。前の行が、読めなくなる）。 */
-export const ADMIN_ACTIONS = ['grant', 'refuse', 'revoke', 'invite', 'uninvite', 'suspend', 'lift', 'sign-out', 'device-unlink', 'copy-erase', 'copy-keep', 'sync-hold', 'sync-release', 'withdrawal-cancel', 'recovery-apply', 'recovery-restore', 'copy-restore', 'catalog-approve', 'catalog-decline', 'catalog-withdraw', 'catalog-cost', 'map-kinds', 'record-approve', 'record-decline', 'record-amend', 'record-fix', 'record-hide', 'record-show', 'record-erase', 'runner-hide', 'runner-rename', 'post-limit-on', 'post-limit-off', 'record-place', 'seat-erase', 'number-detach', 'number-attach', 'site-stop', 'site-resume', 'notice-set', 'notice-clear', 'src-place', 'src-seen', 'runner-link', 'runner-part'] as const;
-export type AdminAction = (typeof ADMIN_ACTIONS)[number];
 
 /** 履歴の1行。 */
 export type LogEntry = {
@@ -36,7 +33,7 @@ export type LogEntry = {
   readonly at: number;
   /** 操作した管理者の、アカウントの番号。 */
   readonly actor: string;
-  /** 操作の名前（`ADMIN_ACTIONS`。新しい版のコードが入れた行では、この版の知らない名前のことがある）。 */
+  /** 操作の名前（@eliterundb/api-contract の `ADMIN_ACTIONS`。新しい版のコードが入れた行では、この版の知らない名前のことがある）。 */
   readonly action: string;
   /** 相手の、アカウントの番号（アカウントを相手にした操作・公開する記録と申請への操作では、出した人）。ほかは、null。 */
   readonly accountId: string | null;
@@ -76,8 +73,8 @@ export const runnerSubject = (id: string): string => `runner:${id}`;
 /** 走者への操作を、履歴に、1行入れる文。使い方は、`logRecordSql` と同じ（`?3` は、走者の番号）。 */
 export const logRunnerSql = (action: AdminAction, owner: string, rest: string): string => `INSERT INTO admin_log (at, actor, action, account_id, subject) SELECT ?1, ?2, '${action}', ${owner}, '${runnerSubject('')}' || ?3 ${rest}`;
 
-const LOG = `SELECT id, at, actor, action, account_id, discord_id, ends_at, subject FROM admin_log ORDER BY id DESC LIMIT ${LIST_MAX}`;
-const LOG_TOTAL = `SELECT COUNT(*) AS total FROM admin_log`;
+// 1行だけ多く読んで、続きがあるかを見る。
+const LOG = `SELECT id, at, actor, action, account_id, discord_id, ends_at, subject FROM admin_log WHERE id < ?1 ORDER BY id DESC LIMIT ${LIST_MAX + 1}`;
 
 /**
  * 履歴に入った Discord の番号を、残す長さ（ミリ秒。行の時刻 `at` から数える。DATA-DEC-0039・DK-0075）。null のあいだは、
@@ -112,8 +109,9 @@ export async function listOf<R>(db: SharedDb, list: string, count: string, ...va
   return { rows: rowsOf<R>(rows), total };
 }
 
-/** 操作の履歴（新しい順）。 */
-export async function listLog(db: SharedDb, _by: Admin): Promise<{ readonly entries: readonly LogEntry[]; readonly total: number }> {
-  const { rows, total } = await listOf<{ id: number; at: number; actor: string; action: string; account_id: string | null; discord_id: string | null; ends_at: number | null; subject: string | null }>(db, LOG, LOG_TOTAL);
-  return { entries: rows.map((row) => ({ id: row.id, at: row.at, actor: row.actor, action: row.action, accountId: row.account_id, discordId: row.discord_id, endsAt: row.ends_at, subject: row.subject })), total };
+/** 操作の履歴（新しい順）。`before`：この番号の行より、古い分。`more`：この答えより古い行が、まだあるか。 */
+export async function listLog(db: SharedDb, _by: Admin, before = Number.MAX_SAFE_INTEGER): Promise<{ readonly entries: readonly LogEntry[]; readonly more: boolean }> {
+  const { results } = await db.prepare(LOG).bind(before).all<{ id: number; at: number; actor: string; action: string; account_id: string | null; discord_id: string | null; ends_at: number | null; subject: string | null }>();
+  const entries = results.slice(0, LIST_MAX).map((row) => ({ id: row.id, at: row.at, actor: row.actor, action: row.action, accountId: row.account_id, discordId: row.discord_id, endsAt: row.ends_at, subject: row.subject }));
+  return { entries, more: results.length > LIST_MAX };
 }

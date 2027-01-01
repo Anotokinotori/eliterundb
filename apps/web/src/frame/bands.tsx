@@ -116,6 +116,24 @@ export function Bands({ fold }: Fold) {
   );
 }
 
+/** 事故の知らせと、終了の予告の帯。管理の画面が、出す前の見本にも使う。 */
+export const AccidentBand = ({ text, at }: { text: string; at: number }) => <Callout tone="fix" title={text}>{`${whenWord(at)} の知らせ`}</Callout>;
+const CLOSING_TITLE = '終了のお知らせ';
+export const ClosingBand = ({ text, onFold }: { text: string; onFold: (() => void) | null }) => (
+  <Callout
+    title={CLOSING_TITLE}
+    action={
+      onFold === null ? null : (
+        <Button tone="ghost" size="s" onClick={onFold}>
+          たたむ
+        </Button>
+      )
+    }
+  >
+    {text}
+  </Callout>
+);
+
 export function BandList({ fold: [put, setPut] }: Fold) {
   const status = useStatus();
   const { busy, halted } = status;
@@ -135,7 +153,7 @@ export function BandList({ fold: [put, setPut] }: Fold) {
 
   const bands: Band[] = [];
   const accident = noticeOf(status, 'accident');
-  if (accident) bands.push({ key: 'accident', short: '', node: <Callout tone="fix" title={accident.text}>{`${whenWord(accident.at)} の知らせ`}</Callout> });
+  if (accident) bands.push({ key: 'accident', short: '', node: <AccidentBand {...accident} /> });
   // サイトの全部を止めているあいだは、画面がそう言っている。使える物・読み込み直すことは、言わない。
   const storage = halted ? null : storageOf(status);
   const parts = busy && !halted ? stoppedWords(busy.parts, made) : '';
@@ -173,25 +191,7 @@ export function BandList({ fold: [put, setPut] }: Fold) {
       deviceMemory.set(CLOSING, String(closing.at));
       setPut(String(closing.at));
     };
-    const title = '終了のお知らせ';
-    bands.push({
-      key: 'closing',
-      short: title,
-      node: (
-        <Callout
-          title={title}
-          action={
-            away ? null : (
-              <Button tone="ghost" size="s" onClick={fold}>
-                たたむ
-              </Button>
-            )
-          }
-        >
-          {closing.text}
-        </Callout>
-      ),
-    });
+    bands.push({ key: 'closing', short: CLOSING_TITLE, node: <ClosingBand text={closing.text} onFold={away ? null : fold} /> });
   }
   if (newer && !status.storage && !halted) bands.push({ key: 'newer', short: 'サイトが新しくなりました', node: <Callout title="サイトが新しくなりました" action={<Reload />} /> });
   if (bands.length === 0) return null;

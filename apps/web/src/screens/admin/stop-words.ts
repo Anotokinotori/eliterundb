@@ -26,8 +26,14 @@ export const isWhole = (name: string) => name === 'site' || !Object.hasOwn(WORDS
 /** 止めると・止めたままだと、どうなるか。 */
 export const doesOf = (name: string) => (Object.hasOwn(WORDS, name) ? WORDS[name as StopName].does : 'この名前が残っているあいだは、サイト全体が止まったままです。');
 
+const heldWord = (name: string) => (name === 'later' ? 'あとでよい機能' : nameOf(name));
+
 export type Halt = { readonly site: boolean; readonly later: boolean; readonly features: readonly string[] };
 /** 設定（HALT）で止めている物の名前。ボタンでは、戻せない。 */
 export const heldIn = ({ site, later, features }: Halt): readonly string[] => [...(site ? ['site'] : []), ...(later ? ['later'] : []), ...features];
+/** 名前を並べる。同じ物は、1度だけ。 */
+export const listed = (names: readonly string[]) => [...new Set(names)].map(heldWord).join('・');
+/** いま止めている物の名前を並べる（ボタンと、設定の HALT の分）。無ければ、空。 */
+export const offIn = ({ stops, halt }: { readonly stops: readonly { readonly name: string }[]; readonly halt: Halt }) => listed([...stops.map(({ name }) => name), ...heldIn(halt)]);
 /** HALT に入れる値：いま入っている物を消さずに、並べる。 */
 export const haltWith = (held: readonly string[], name: string) => [...new Set([...held, name])].join(' ');

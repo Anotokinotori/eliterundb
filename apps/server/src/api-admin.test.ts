@@ -629,13 +629,27 @@ describe('措置の道と、履歴の道（/api/admin/suspensions・accounts/sig
         { id: expect.any(Number), at: expect.any(Number), actor: 'acc-admin', action: 'suspend', accountId: null, discordId: '300000000000000008', endsAt: null, subject: null },
         { id: expect.any(Number), at: expect.any(Number), actor: 'acc-admin', action: 'suspend', accountId: null, discordId: MEMBER_ID, endsAt: until, subject: null },
       ],
-      total: 3,
+      more: false,
     });
     // 履歴の3行と、残っている止めの1行の時刻は、どれも、今（期限の過ぎた行は、止める操作のついでに、消えた）。
     const times = await stamps();
     expect(times).toHaveLength(4);
     expect(recent(times)).toBe(true);
     expect(points.filter((p) => p.indexes[0] === 'admin').every((p) => p.blobs[0] === 'ok' && p.blobs[1] === '200')).toBe(true);
+  }, D1_HEAVY_MS);
+
+  test('履歴の続き：before の番号より古い分を返す。番号でない値・知らない値は、断る', async () => {
+    const { env } = watching();
+    await check(env, tokens.admin);
+    for (const on of [true, false, true]) await post('/api/admin/records/daily', env, tokens.admin, { on });
+    const first = (await json(await get('/api/admin/log', env, tokens.admin))) as { entries: { id: number; action: string }[] };
+    expect(first.entries.map(({ action }) => action)).toStrictEqual(['post-limit-on', 'post-limit-off', 'post-limit-on']);
+    const older = await get(`/api/admin/log?before=${first.entries[0]?.id}`, env, tokens.admin);
+    expect(await json(older)).toStrictEqual({ entries: first.entries.slice(1), more: false });
+    for (const query of ['before=', 'before=-1', 'before=1.5', 'before=x', `before=${'9'.repeat(16)}`, 'before=1&before=2&page=1', 'page=1']) {
+      const refused = await get(`/api/admin/log?${query}`, env, tokens.admin);
+      expect([refused.status, await refused.json()], query).toStrictEqual([400, { error: 'bad-request' }]);
+    }
   }, D1_HEAVY_MS);
 
   test('入室の操作も、履歴に残る（通す・断る・取り消す・控えを入れる・消す。変わらなかった操作は、残らない）', async () => {
@@ -895,6 +909,6 @@ test('画面の窓口に見える型：管理の道の答え（断りは、型�
   expectTypeOf<Json<(typeof client.api.admin.accounts)['sign-out']['$post']>>().toEqualTypeOf<{ signedOut: boolean }>();
   expectTypeOf<Json<typeof client.api.admin.log.$get>>().toEqualTypeOf<{
     readonly entries: readonly { readonly id: number; readonly at: number; readonly actor: string; readonly action: string; readonly accountId: string | null; readonly discordId: string | null; readonly endsAt: number | null; readonly subject: string | null }[];
-    readonly total: number;
+    readonly more: boolean;
   }>();
 });
