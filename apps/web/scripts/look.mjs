@@ -59,6 +59,9 @@ const taken = (name) => {
 };
 const only = taken('--only');
 const slow = taken('--slow');
+// いまが昼になる時刻帯で走らせる（ブラウザも、これを継ぐ）。日の替わり目に走ると、「きょう」や「7日後」の日付が、確かめの途中で替わる。
+const toNoon = 12 - new Date().getUTCHours();
+if (!served) process.env.TZ = `Etc/GMT${toNoon < 0 ? '+' : '-'}${Math.abs(toNoon)}`; // この名前は、符号が逆
 
 function headers() {
   const all = {};

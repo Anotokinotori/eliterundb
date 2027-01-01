@@ -182,7 +182,9 @@ export class Spots {
         const now = document.activeElement;
         // 入れ物の中のリンクは、入れ物に焦点が来てから（開くとき、部品が、入れ物に焦点を置く）。
         if (link && (box === null || box.contains(now))) {
-          if (now === waitingAt || now === box) link.focus({ preventScroll: true }); // 待っているあいだに、別の所へ移っていたら、動かさない
+          // 待っているあいだに、本人が別の所へ移っていたら、動かさない。Tab では行けない所（入れ物・中身の面・本文の題）なら、着いた物が、とりあえず置いただけ。
+          const isPut = now === waitingAt || (now instanceof HTMLElement && now.tabIndex < 0 && now.closest('[role="dialog"]') === box);
+          if (isPut) link.focus({ preventScroll: true });
           looking = false;
         }
       }

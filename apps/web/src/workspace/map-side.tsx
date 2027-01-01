@@ -1,5 +1,5 @@
 // 作業の場所の、地図の側（DK-0200）。地図の束と一緒に、あとから届く（workspace.tsx が読む）。
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { MapArea, MapAreaTool, MapFloors, MapMarkMenu, MapMarks, MapRoute, MapSelect, MapStage, MapView, MapZoom, type MarkShow, RouteStopTool, useMapMarks, useMapRoute } from '../map/index.ts';
 import type { MarkSource } from '../map/map-marks.ts';
 import type { MapSource } from '../map/stage.ts';
@@ -62,14 +62,17 @@ export function MapSide({ work, maps, marks: { what, first = {} }, panel, edge, 
       // 覚えられなければ、次も、はじめの形から
     }
   }, [work, show]);
+  // 離れるときは、板に隠れる分を外すより先に、覚える（後片づけは、書いた順に動く）：外したあとに数えると、動いている途中の、着く先の真ん中が、板の半分だけずれる。
+  const leave = useRef<() => void>(undefined);
+  useLayoutEffect(() => () => leave.current?.(), []);
   // 板に隠れる分を、先に測る：はじめの1枚から、見えている所の真ん中に出す。
   useLayoutEffect(() => (panel ? stage.cover(panel, edge) : undefined), [stage, panel, edge]);
   useLayoutEffect(() => {
-    const leave = work.join(stage);
+    leave.current = work.join(stage);
     onReady(side);
     return () => {
       onReady(null);
-      leave();
+      leave.current?.(); // 2度めは、同じ物を、書き直すだけ
     };
   }, [work, stage, side, onReady]);
   return (

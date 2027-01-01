@@ -78,7 +78,8 @@ export function Grip({ open, onOpen, onSlide }: GripProps) {
         if (!(event.target as Element).closest('button')) event.preventDefault();
       }}
       onPointerDown={(event) => {
-        if (start.current !== null || event.button !== 0 || (event.target as Element).closest('button')) return; // 2本めの指は、受けない
+        const other = start.current !== null && start.current.id !== event.pointerId; // 2本めの指は、受けない
+        if (other || event.button !== 0 || (event.target as Element).closest('button')) return;
         event.currentTarget.setPointerCapture(event.pointerId);
         start.current = { id: event.pointerId, y: event.clientY };
       }}
@@ -89,6 +90,8 @@ export function Grip({ open, onOpen, onSlide }: GripProps) {
       }}
       onPointerUp={(event) => drop(event, true)}
       onPointerCancel={(event) => drop(event, false)}
+      // 離した知らせが来ないまま、つかみだけが外れることもある。
+      onLostPointerCapture={(event) => drop(event, false)}
     >
       <IconButton label="板をたたむ" icon={OpenBelowIcon} aria-disabled={open === 'low'} onClick={() => onOpen(stepped(open, -1))} />
       <span aria-hidden="true" className={styles.bar} />

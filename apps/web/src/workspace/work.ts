@@ -95,6 +95,8 @@ export class Work {
   #stage: WorkStage | null = null;
   /** まだ見せていない、見せる所。地図が来て、そのデータも届いたら、見せる。 */
   #owed: Owed | null = null;
+  /** さいごに見ていた所。地図が止まって、台が答えられなくなっても、覚えから消さない。 */
+  #seen: Look | null = null;
 
   constructor(name: string, memory: Memory) {
     [this.name, this.#memory] = [`work.${name}`, memory];
@@ -149,11 +151,11 @@ export class Work {
   /** 選びと、見ている所を、いまの1件に書く。着いたあと・選んだとき・地図が止まったとき・離れるとき。 */
   save(): void {
     const { id, version, pick } = this.#picked;
-    const look = this.#stage && lookOf(this.#stage);
-    if (look !== null) this.#owed = null; // もう、見せ終えている
+    if (this.#stage) this.#read(this.#stage);
     if (this.#key === '' || id === null) return;
-    const owed = this.#owed !== null && this.#owed !== 'whole' && 'look' in this.#owed ? this.#owed.look : null;
-    this.#memory.keep(this.#key, this.name, { id, version, pick, look: look ?? owed });
+    const owed = this.#owed;
+    const look = owed === null ? this.#seen : owed !== 'whole' && 'look' in owed ? owed.look : null;
+    this.#memory.keep(this.#key, this.name, { id, version, pick, look });
   }
   /** 地図が来た。返す関数で、外す。動いている途中で離れても、着く先を覚える。 */
   join(stage: WorkStage): () => void {
@@ -166,8 +168,7 @@ export class Work {
       for (const stop of stops) stop();
       save();
       // 載せ直したときは、見ていた所から。
-      const look = lookOf(stage);
-      if (look !== null) this.#owed = { look };
+      if (this.#owed === null && this.#seen !== null) this.#owed = { look: this.#seen };
       this.#stage = null;
     };
   }
@@ -188,7 +189,12 @@ export class Work {
       if (stage.shown().map === null) stage.whole(); // 見せる所の無い物（一覧など）では、いま見ている所のまま
     } else if ('look' in owed) putLook(stage, owed.look);
     else putPlace(stage, owed.place, owed.isNew);
-    if (stage.look() !== null) this.#owed = null;
+    this.#read(stage);
+  }
+  /** 台が、いま見ている所を答えられるなら、もう、見せ終えている。 */
+  #read(stage: WorkStage): void {
+    const look = lookOf(stage);
+    if (look !== null) [this.#owed, this.#seen] = [null, look];
   }
   #set(next: Picked): void {
     this.#picked = next;

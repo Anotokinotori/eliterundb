@@ -678,6 +678,9 @@ export class Site {
   /** 出ている所の、履歴の1件の鍵。 */
   readonly key = () => this.#shown?.key ?? '';
 
+  /** 外側（DK-0200）の中に出す画面か。 */
+  readonly isShelled = (page: PageKey | null): boolean => page !== null && this.#shellOf(page) !== undefined;
+
   /** 場所の印。同じなら、スクロール・焦点・ヘッダーの出入りを、そのままにする。番号が、無くてもよい画面は、別の物を選んでも、1つの場所。同じ外側に入る画面も。 */
   readonly placeOf = ({ page, id, href }: Pick<Here, 'page' | 'id' | 'href'>): string => {
     if (page === null) return withoutHash(href);
@@ -716,7 +719,7 @@ export class Site {
     if (!known) this.spots.start(here.key, !moved, [], instead);
     if (moved && before !== null) main?.focus({ preventScroll: true });
     // 外側が残り、中の本文だけが替わって戻ったときも、焦点は、押したリンクへ（見つかるまでは、本文が、題に置く）。
-    if (known) this.spots.restore(here.key, moved || (here.page !== null && this.#shellOf(here.page) !== undefined));
+    if (known) this.spots.restore(here.key, moved || this.isShelled(here.page));
     else if (moved && before !== null) window.scrollTo(0, 0);
     return moved;
   }

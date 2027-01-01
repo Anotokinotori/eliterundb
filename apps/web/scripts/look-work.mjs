@@ -241,12 +241,28 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
         same(`${name}：途中で読み込み直しても`, [second.zoom > first.zoom, await look(page)], [true, second]);
         same(`${name}：エラーが無い`, page.troubles, []);
       }
+      // 車輪は、指した所を止めて寄る：着く先の真ん中は、板に隠れる分で替わる。板は、地図より先に、片づけられうる。
+      for (const size of [{}, NARROW]) {
+        const page = await start(browser, ONE, size);
+        const goal = await inside(page, ({ stage }) => {
+          const field = document.querySelector('[data-map] [role=application]');
+          const { left, top, width } = field.getBoundingClientRect();
+          field.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, clientX: left + width * 0.7, clientY: top + 120, ctrlKey: true, bubbles: true, cancelable: true }));
+          const [now, { map, floor, x, y, zoom }] = [stage.look(), stage.look(true)];
+          document.querySelector('a[href="/hunt"]').click();
+          return [zoom > now.zoom, { map, floor, x: Math.round(x), y: Math.round(y), zoom: Math.round(zoom * 100) / 100 }];
+        });
+        await until(() => pathOf(page), '/hunt');
+        await page.goBack();
+        await arrived(page);
+        same(`車輪で寄っている途中で出かけて、戻っても、着くはずだった所（${size.width ?? 1280}）`, [goal[0], await look(page)], [true, goal[1]]);
+      }
     },
 
     async '作業の場所：次の本文と、その中身を、待つあいだ'(browser) {
       const page = await start(browser, ONE);
-      const hold = () => page.evaluate(() => void (window.held = new Promise((go) => { window.letGo = go; })));
-      const letGo = () => page.evaluate(() => window.letGo());
+      const hold = (at = page) => at.evaluate(() => void (window.held = new Promise((go) => { window.letGo = go; })));
+      const letGo = (at = page) => at.evaluate(() => window.letGo());
       await row(page, /^区間2（/).click();
       await calm(page);
       const at = await look(page);
@@ -278,6 +294,20 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       await page.goBack();
       await shows(page, '試験のルート');
       same('戻ると、待つ前に見ていた所（待つあいだに動かした分は、混ざらない）', [await pickOf(page), await look(page)], ['区間2', at]);
+
+      // 読み込み直してから戻ると、その本文の束は、まだ無い。
+      const late = await start(browser, `${ONE}/edit`);
+      await link(late, 'ルート').click();
+      await shows(late, '試験のルート');
+      await late.reload();
+      await arrived(late);
+      await hold(late);
+      await late.goBack();
+      await until(() => pane(late).isVisible(), false);
+      await letGo(late);
+      await shows(late, '編集');
+      same('束を待って戻っても、焦点は、押したリンクへ', await until(() => focused(late), 'ルート'), 'ルート');
+      same('そのページでも、エラーが無い', late.troubles, []);
       same('エラーが無い', page.troubles, []);
     },
 
@@ -394,14 +424,14 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
         await page.context().close();
       }
       const page = await start(browser, ONE, NARROW);
-      const drag = async (by) => {
-        const top = await page.locator('[data-open] section > div').first().evaluate((el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; });
-        await page.mouse.move(NARROW.width / 2, top);
-        await page.mouse.down();
-        await page.mouse.move(NARROW.width / 2, top + by, { steps: 2 });
-        const moved = await box(panel(page));
-        await page.mouse.up();
-        await settled(page);
+      const drag = async (by, on = page) => {
+        const top = await on.locator('[data-open] section > div').first().evaluate((el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; });
+        await on.mouse.move(NARROW.width / 2, top);
+        await on.mouse.down();
+        await on.mouse.move(NARROW.width / 2, top + by, { steps: 2 });
+        const moved = await box(panel(on));
+        await on.mouse.up();
+        await settled(on);
         return moved.top;
       };
       const top = (await box(panel(page))).top;
@@ -449,6 +479,32 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       await turned.setViewportSize(NARROW);
       await until(() => turned.locator('[data-open]').count(), 1);
       same('下の板に戻っても、ずれていない', [await openOf(turned), await slid(turned)], ['half', 'none']);
+
+      // 離した知らせが来ないまま、つかみが外れる・同じマウスで、押し直す。
+      await turned.evaluate(() => addEventListener('gotpointercapture', ({ target, pointerId }) => { globalThis.letGo = () => target.releasePointerCapture(pointerId); }, true));
+      const [gx, gy] = await gripOf(turned);
+      await turned.mouse.move(gx, gy);
+      await turned.mouse.down();
+      await turned.mouse.move(gx, gy + 90, { steps: 2 });
+      const held = await slid(turned);
+      await turned.evaluate(() => globalThis.letGo());
+      await turned.mouse.move(gx + 1, gy + 90);
+      await settled(turned);
+      same('つかみが外れたら、もとの所へ戻る', [held, await openOf(turned), await until(() => slid(turned), 'none')], ['0px 90px', 'half', 'none']);
+      await turned.mouse.up();
+      await turned.locator('[data-open] section > div').first().evaluate((el) => {
+        el.setPointerCapture = () => {};
+        const { left, top } = el.getBoundingClientRect();
+        for (const [type, y] of [['down', 0], ['move', 50], ['down', 50], ['move', 70]]) el.dispatchEvent(new PointerEvent(`pointer${type}`, { pointerId: 77, button: type === 'down' ? 0 : -1, clientX: left + 5, clientY: top + 5 + y, bubbles: true }));
+      });
+      same('押し直したら、そこから数える', await slid(turned), '0px 20px');
+      await turned.locator('[data-open] section > div').first().evaluate((el) => {
+        el.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 77, bubbles: true }));
+        delete el.setPointerCapture;
+      });
+      await settled(turned);
+      await drag(120, turned);
+      same('そのあとも、引っ張れる', [await openOf(turned), await slid(turned)], ['low', 'none']);
       if (engine() !== 'chromium') return;
       const phone = await start(browser, ONE, PHONE);
       const touch = await touching(phone);
