@@ -10,15 +10,17 @@
 //                                                        2つを同じ幅で撮り、左右に並べた1枚にする（左が、いま作っているもの）
 //   LOOK_AT_ONCE=1 npm run look …                       起こすプロセスの数を、ここまでにする。ほかの写しの確かめと、同時に走らせるとき
 //   LOOK_PICTURES=off npm run look …                    撮らない（確かめだけ）。撮ったものを、だれも見ない所で
+//   LOOK_LIMIT=2 npm run look …                         1つの仕事に許す長さ（分）を、替える。いつもは 5分（遅いまねでは 15分）
 //
 // - 見本の画面を、配る束と同じ組み立て方で別の場所に組み立て、応答のヘッダー（public/_headers）を付けて配る。
 //   本番でだけ止まる物（差し込んだスタイル・外への通信など）に、手元で気づくため。
 // - 撮ったものは .look/（Git に入らない）。並べる相手には、公開してはいけない絵が写ることがあるので、外に出さない。
 // - ブラウザは npx playwright install で入れる。
-import { fork } from 'node:child_process';
+import { execFileSync, fork } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, freemem } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import tailwindcss from '@tailwindcss/vite';
@@ -2656,11 +2658,34 @@ if (served) {
 }
 
 /** 1つの仕事に許す長さ（分）。いちばん長いものでも、2分に届かない。越えたら、終わらないものとして、止める（番を持ち続けないように）。 */
-const LIMIT = slow ? 15 : 5;
+const LIMIT = Number(process.env.LOOK_LIMIT) || (slow ? 15 : 5);
 /** ブラウザが、答えを受け取りそこねて、頼み直した所（look-goto.ts）。 */
 const again = [];
 /** 仕事ごとの、かかった秒。終わりに `.look/times.txt` に、長い順に書く。 */
 const times = [];
+
+/**
+ * 終わらない仕事の、頁の本体のプロセスが、3秒のあいだに、どれだけ動いたか（秒）。動きづめなら、台本が終わらない（製品かもしれない）。動いて
+ * いなければ、ブラウザの中で、返事を待ったまま眠っている（DK-0089）。`ps` の無い機械では、言わない。
+ */
+async function pulse(root) {
+  const read = () => {
+    const all = execFileSync('ps', ['-eo', 'pid=,ppid=,cputimes=,args='], { encoding: 'utf8' }).split('\n').map((line) => line.trim().split(/\s+/));
+    const mine = new Set([String(root)]);
+    for (let size = 0; size !== mine.size; ) {
+      size = mine.size;
+      for (const [id, above] of all) if (mine.has(above)) mine.add(id);
+    }
+    return new Map(all.filter(([id, , , ...args]) => mine.has(id) && /--type=renderer|-contentproc|WebProcess/.test(args.join(' '))).map(([id, , used]) => [id, Number(used)]));
+  };
+  try {
+    const before = read();
+    await sleep(3000);
+    return `頁の本体が動いたのは、3秒のうち ${Math.max(0, ...[...read()].map(([id, used]) => used - (before.get(id) ?? used)))}秒`;
+  } catch {
+    return '頁の本体の様子は、分からない';
+  }
+}
 
 /** プロセスを1つ起こし、jobs が尽きるまで、1つずつ渡す。途中で止まったら、その仕事を、合わないものに数える（残りは、次のプロセスがする）。 */
 const feed = (name, jobs) =>
@@ -2671,6 +2696,7 @@ const feed = (name, jobs) =>
     let isLate = false;
     let isReady = false;
     let place = '答えが無い：台本が、回り続けている';
+    let beat = '';
     const child = fork(fileURLToPath(import.meta.url), [name, ...(only ? ['--only', only] : []), ...(slow ? ['--slow', slow] : []), '--served']);
     child.on('message', (sent) => {
       if (sent.where) {
@@ -2693,14 +2719,17 @@ const feed = (name, jobs) =>
       from = Date.now();
       bell = setTimeout(() => {
         isLate = true;
-        child.send(WHERE, () => {});
-        setTimeout(() => child.kill('SIGKILL'), 10_000).unref(); // 台本そのものが回り続けていると、答えが無い
+        void pulse(child.pid).then((said) => {
+          beat = said;
+          child.send(WHERE, () => {});
+          setTimeout(() => child.kill('SIGKILL'), 10_000).unref(); // 台本そのものが回り続けていると、答えが無い
+        });
       }, LIMIT * 60_000);
       child.send(title ?? null, () => {}); // 落ちた直後なら、届かない（終わったことは、exit で分かる）
     });
     child.on('exit', () => {
       clearTimeout(bell);
-      if (now !== null) failures.push(`${name}：${now}：${isLate ? `${LIMIT}分で終わりませんでした（${place}）` : '途中で止まりました'}`);
+      if (now !== null) failures.push(`${name}：${now}：${isLate ? `${LIMIT}分で終わりませんでした（${place}。${beat}）` : '途中で止まりました'}`);
       if (!isReady) failures.push(`${name}：ブラウザを起こせませんでした（残り ${jobs.splice(0).length}）`);
       resolve();
     });
