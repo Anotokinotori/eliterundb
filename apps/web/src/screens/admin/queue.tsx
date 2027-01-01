@@ -8,7 +8,7 @@ import { useFresh } from '../../ui/fresh.ts';
 import { announce, clearFail } from '../../ui/notice-list.ts';
 import styles from './admin.module.css';
 import { useApplications } from './applications.tsx';
-import { CARD, tellWaiting } from './desk.ts';
+import { CARD, tellOpened, tellWaiting } from './desk.ts';
 import { Invited } from './invited.tsx';
 import { Desk, Unread } from './parts.tsx';
 import type { Miss } from './pass.ts';
@@ -57,7 +57,11 @@ function List() {
   // できなかった知らせの「もう一度」は、開いている1件のこと。替わったら、下げる（画面を出たあとに出た分は、戻ったときに）。
   useEffect(() => {
     clearFail(CARD);
-    return () => clearFail(CARD);
+    tellOpened(key);
+    return () => {
+      clearFail(CARD);
+      tellOpened(null);
+    };
   }, [key]);
   const rest = items.filter((item) => item !== now);
   const read = sources.some(({ items }) => items !== null);

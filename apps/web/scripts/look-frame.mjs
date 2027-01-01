@@ -668,7 +668,7 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       await sheet(page).waitFor();
       await page.goBack();
       await closed(page);
-      same('開いたまま、ブラウザで戻ると、閉じるだけ。焦点は、開いたボタンへ', [await at(page), await until(() => focusedName(page), '総合メニュー')], [chars, '総合メニュー']);
+      same('開いたまま、ブラウザで戻ると、閉じるだけ。焦点は、開いたボタンへ', [await until(() => at(page), chars), await until(() => focusedName(page), '総合メニュー')], [chars, '総合メニュー']);
       await page.goBack();
       same('もう1度戻ると、前の画面。住所と中身が合う', await until(() => at(page), recordAt(1)), recordAt(1));
       same('そのときの焦点は、中身の面', await until(() => mainFocused(page), true));

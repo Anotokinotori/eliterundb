@@ -146,9 +146,9 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
   }
   const CHECK = '管理者の確かめ';
   const PRESS = 'パスキーで確かめる';
-  /** 確かめの窓が出るのを待って、確かめる。 */
+  /** 確かめの窓が出るのを待って、確かめる。人が替わったときなどの、消えていく途中の窓は、押しても効かない：次の窓を待つ。 */
   const pass = async (page) => {
-    await button(page, PRESS).click();
+    await button(page.locator('[role=dialog]:not([data-closed])'), PRESS).click();
     await dialog(page, CHECK).waitFor({ state: 'detached' });
   };
   /** いま開いている1件の、名前。 */
@@ -756,20 +756,20 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
 
       // 画面を出る。出ている知らせは、そのときに下げる。出たあとに分かった分は、出た先で言い、戻ったときに下げる。
       const away = await start();
-      const leave = async () => {
-        await brand(away).click();
-        await away.getByRole('heading', { level: 1 }).filter({ hasNotText: '確認待ち' }).first().waitFor();
+      const leave = async (page) => {
+        await brand(page).click();
+        await page.getByRole('heading', { level: 1 }).filter({ hasNotText: '確認待ち' }).first().waitFor();
       };
       (await press(away))();
       await told(away, '走者1を許可できたか、分かりません。');
-      await leave();
+      await leave(away);
       same('画面を出たら、「もう一度」の知らせを下げる', await until(() => fails(away), []), []);
       await away.goBack();
       await pass(away); // 出たので、確かめは、消えている
       await carded(away, '走者1');
       await calm(away);
       const back = await press(away);
-      await leave();
+      await leave(away);
       back();
       await told(away, '走者1を許可できたか、分かりません。');
       away.desk.applications = []; // そのあいだに、ほかの端末で、みんな済んだ
@@ -777,7 +777,22 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       await pass(away);
       await away.getByText('確認待ちは、ありません', { exact: true }).waitFor();
       same('戻ったら、だれも並んでいなくても、「もう一度」の知らせを下げる', await until(() => fails(away), []), []);
-      for (const one of [page, moved, lost, turned, away]) quiet(one, '待つあいだ');
+      const returned = await start();
+      const slow = await press(returned);
+      await leave(returned);
+      await returned.goBack();
+      await pass(returned);
+      await carded(returned, '走者1');
+      await calm(returned);
+      await button(returned, '走者2を開く').click();
+      await carded(returned, '走者2');
+      const unsaid = await ever(returned);
+      const asked = returned.desk.count('applications');
+      slow();
+      await until(() => returned.desk.count('applications') > asked, true);
+      await calm(returned);
+      same('戻って、ほかの人を開いたあとに、前の人の答えが来なくても、「もう一度」と言わない', [await card(returned), await unsaid()], ['走者2', []]);
+      for (const one of [page, moved, lost, turned, away, returned]) quiet(one, '待つあいだ');
     },
 
     async '管理：先に声をかけた人の控え'(browser) {
@@ -1033,7 +1048,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
         same(`${how}：止めるかを尋ねる窓の上でも、キーの操作は、確かめの窓へ`, await until(holder, CHECK), CHECK);
         await (how === 'Esc' ? page.keyboard.press('Escape') : page.goBack());
         await closed(check);
-        same(`${how}：閉じるのは、確かめの窓だけ`, [await boxes(), await until(() => focused(page), '止める'), new URL(page.url()).pathname], [2, '止める', '/admin/queue']);
+        same(`${how}：閉じるのは、確かめの窓だけ`, [await boxes(), await until(() => focused(page), '止める'), await until(() => new URL(page.url()).pathname, '/admin/queue')], [2, '止める', '/admin/queue']);
       }
       await calm(page);
       await stop.press('Enter');

@@ -8,7 +8,7 @@ import { Act } from '../../ui/act.tsx';
 import { useFresh } from '../../ui/fresh.ts';
 import { clearFail, notify } from '../../ui/notice-list.ts';
 import styles from './admin.module.css';
-import { CARD, DESK, missWord, type Send, tellMiss, useCall, useRead, useStill, useWho } from './desk.ts';
+import { CARD, DESK, isTold, missWord, type Send, tellMiss, useCall, useRead, useStill, useWho } from './desk.ts';
 import { DiscordId } from './parts.tsx';
 import type { Miss } from './pass.ts';
 import type { Settle, Source } from './queue.tsx';
@@ -18,6 +18,7 @@ type Application = OkBody<Awaited<ReturnType<typeof read>>>['applications'][numb
 
 const NONE = 'の申請は、もうありませんでした';
 const nameOf = ({ discordName }: Application) => (discordName === '' ? '名前なし' : discordName);
+const keyOf = ({ accountId }: Application) => `application.${accountId}`;
 
 /** 答えを待っている操作：だれを、どうする。 */
 type Doing = { readonly id: string; readonly what: 'grant' | 'refuse' } | null;
@@ -74,7 +75,7 @@ export function useApplications(settled: Settle): Source {
     busy: doing !== null,
     items:
       body?.applications.map((one) => ({
-        key: `application.${one.accountId}`,
+        key: keyOf(one),
         at: one.appliedAt,
         title: nameOf(one),
         about: `${whenWord(one.appliedAt)} に申請${one.invited ? '・招待済み' : ''}`,
@@ -98,7 +99,8 @@ function Applicant({ one, doing, setDoing, settle, left }: { one: Application } 
       if (doing !== null || fresh(timeStamp)) return;
       clearFail(DESK, CARD);
       setDoing({ id: one.accountId, what });
-      void act(staying()).finally(() => setDoing(null));
+      const still = staying();
+      void act(() => still() && isTold(keyOf(one))).finally(() => setDoing(null));
     },
   });
   /** できなかったか、できたか分からない。一覧を読んでから言う：もう並んでいなければ、同じ所に次の人が来ている。「もう一度」と言うと、次の人に当たる。 */

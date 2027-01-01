@@ -125,6 +125,13 @@ export function missWord(miss: Miss): string | null {
 export const DESK = 'desk';
 /** 開いている1件の、できなかった知らせの印（次の1件に替わったら、下げる）。 */
 export const CARD = 'desk.card';
+/** 確認待ちの画面が、いま開いている1件。画面が出ていないか、何も開いていなければ、null。 */
+let opened: string | null = null;
+export const tellOpened = (key: string | null) => {
+  opened = key;
+};
+/** この1件の「もう一度」を、いま言ってよいか：画面を出て、戻って、ほかの1件を開いたあとに、前の答えが来ることがある。 */
+export const isTold = (key: string) => opened === null || opened === key;
 /** 操作ができなかったことを言う。what：「許可」。答えだけが来なかったなら、できたかは分からない。still：`useStill` の答え。 */
 export function tellMiss(what: string, miss: Miss, still: () => boolean, key = DESK) {
   const why = missWord(miss);
