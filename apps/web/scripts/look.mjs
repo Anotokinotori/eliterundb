@@ -2630,13 +2630,17 @@ const threads = () => execFileSync('sudo', ['bash', '-c', `
       echo "$p $kind|$(cat $t/comm 2>/dev/null)|$(sed 's/.*) //' $t/stat 2>/dev/null | awk '{print $1 "|" $12+$13}')|$(cat $t/wchan 2>/dev/null)|$(cut -d' ' -f1-4 $t/syscall 2>/dev/null)|$(basename $t)"
     done
   done`], { encoding: 'utf8', maxBuffer: 1e8 }).split('\n').filter(Boolean).map((line) => line.split('|'));
-/** どの形を外すと、起きなくなるか。CSS は、ヘッダーの決まりに触れない形（adoptedStyleSheets）で足す。 */
-const FORMS = {
-  そのまま: '',
-  字を出さない: '[class*=letters]{display:none!important}',
-  入れ物の問い合わせ無し: '[class*=letters]{container-type:normal!important}',
-  切り抜きとぼかし無し: '*,*::before,*::after{clip-path:none!important;filter:none!important;backdrop-filter:none!important;mask:none!important}',
-  動き無し: '*,*::before,*::after{animation:none!important;transition:none!important}',
+/** 書体のファイルが、流している途中に届くのが引き金か。まね（draw）のときは、字の書体と大きさを替える。ふつうの速さのときは、書体のファイルを遅らせる。 */
+const SYSTEM = '"Noto Sans CJK JP",sans-serif!important';
+const FORMS = slow ? {
+  そのまま: { css: '' },
+  代わりの字だけ機械の書体: { css: `[class*=letters],[class*=letters] *{font-family:${SYSTEM}}` },
+  どの字も機械の書体: { css: `*,*::before,*::after{font-family:${SYSTEM}}` },
+  代わりの字の大きさを1つに: { css: '[class*=letters]>*{font-size:12px!important}' },
+  書体がそろってから流す: { css: '', waits: true },
+} : {
+  書体が遅れて届く: { css: '', late: 2000 },
+  書体が少し遅れて届く: { css: '', late: 600 },
 };
 if (args[0] === 'chromium') for (let n = 1; n <= Number(process.env.TRIES || 40); n++) JOBS[`試し ${n}`] = async (browser) => {
   const form = Object.keys(FORMS)[n % Object.keys(FORMS).length];
@@ -2645,12 +2649,18 @@ if (args[0] === 'chromium') for (let n = 1; n <= Number(process.env.TRIES || 40)
     const page = await open(browser, { width: 390, height: 844, url: 'about:blank' });
     const cdp = await page.context().newCDPSession(page);
     if (i % 4 !== 3) await cdp.send('Debugger.enable');
-    await page.goto(`${HOME}?game${['&pictures=halt', '&pictures=lost'][i % 2]}`);
-    const hit = await page.evaluate((css) => { const sheet = new CSSStyleSheet(); sheet.replaceSync(css); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; return document.querySelectorAll('[class*=letters]').length; }, FORMS[form]);
+    const { css, late: behind, waits } = FORMS[form];
+    let fonts = 0;
+    page.on('requestfinished', (r) => { if (r.url().endsWith('.woff2')) fonts++; });
+    if (behind) await page.route('**/*.woff2', async (route) => { await late(Math.random() * behind); await route.continue().catch(() => {}); });
+    await page.goto(`${HOME}?game${['&pictures=halt', '&pictures=lost'][i % 2]}`, { waitUntil: behind ? 'domcontentloaded' : 'load' });
+    if (behind) await page.locator('[class*=letters]').first().waitFor({ state: 'attached' });
+    const hit = await page.evaluate((css) => { const sheet = new CSSStyleSheet(); sheet.replaceSync(css); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; return document.querySelectorAll('[class*=letters]').length; }, css);
+    if (waits) { await page.locator('html[data-fonts=ready]').waitFor({ state: 'attached' }); await late(1500); }
     if (hit === 0) throw new Error('字の所が、見つからない');
     times++;
     const look = () => page.evaluate(() => ({ h: innerHeight, all: document.documentElement.scrollHeight, y: scrollY, t: Math.round(performance.now()), step: globalThis.step }));
-    const first = await look();
+    const first = { ...await look(), 書体: fonts };
     page.on('console', (one) => { if (one.text().startsWith('歩 ')) page.walked = one.text(); });
     const went = await Promise.race([page.evaluate(async (fake) => {
       let n = 0;
@@ -2665,7 +2675,7 @@ if (args[0] === 'chromium') for (let n = 1; n <= Number(process.env.TRIES || 40)
       return 'よい';
     }, Boolean(process.env.FAKE)), late(20_000, '返らない')]);
     if (went !== 'よい') {
-      const more = { どこまで: page.walked, 調べる物: i % 4 !== 3, いま: await Promise.race([look(), late(3000, '答えない')]) };
+      const more = { どこまで: page.walked, 書体: fonts, 調べる物: i % 4 !== 3, いま: await Promise.race([look(), late(3000, '答えない')]) };
       const before = new Map(threads().map((one) => [one[6], one]));
       await late(3000);
       const after = threads();
