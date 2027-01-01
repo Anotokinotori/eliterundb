@@ -85,6 +85,7 @@ function isStray(): boolean {
  * 重ねて開いた物が、消えたあとの焦点。
  * - 開いたまま、持ち主ごと消えたとき（ほかのタブで、別の人が入ったなど）：残っている入れ物か、中身の面に置く。ほかの物（上の useHandOff など）が置くのは、2こま後。そのあとも、どこにも無ければ。
  * - 閉じてから消えたとき：借りた部品が、開いた所へ戻す。下の1枚が焦点を受け取る前に、上が開いていると、開いた所は、下の1枚の後ろになる：残っている入れ物に置く。
+ *   どこにも無いときは、一緒に閉じた物（尋ねる窓と、その下の書きかけの入れ物など）が、これから、開いた所へ戻すかもしれない：消え終わるのを待つ。
  * @param open 開いているか。
  */
 export function useRest(open: boolean) {
@@ -95,7 +96,7 @@ export function useRest(open: boolean) {
   useEffect(
     () => () => {
       if (shown.current) requestAnimationFrame(() => requestAnimationFrame(() => restSoon()));
-      else queueMicrotask(() => isStray() && rest()); // 借りた部品が戻した、すぐあと
+      else queueMicrotask(() => isStray() && (nowhere() ? restSoon() : rest())); // 借りた部品が戻した、すぐあと
     },
     [],
   );

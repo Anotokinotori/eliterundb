@@ -676,6 +676,20 @@ export function sheetChecks({ FRAME, open, hold, serve, askAgain, answered, vani
       await until(() => focusedName(page), '人 2'); // 一覧から続けて選ぶ入れ物なので、焦点は、押した候補に残る
       await page.keyboard.press('Escape');
       await is(page, '上の書きかけが無くなったら、下は、尋ねずに閉じる', shut());
+      // 尋ねる窓と、上の1枚は、一緒に消える。下の1枚そのものに、焦点が止まらない。
+      await link(page, '人 3').click();
+      await opened(page, '人 3 の詳細');
+      for (const [how, act] of Object.entries({ Esc: () => page.keyboard.press('Escape'), '✕': () => close(page, '書く').click(), 戻る: () => page.goBack() })) {
+        await link(page, 'この上で書く').click();
+        await opened(page, '書く');
+        await jot(page);
+        await act();
+        await opened(page, ASK);
+        await drop(page).click();
+        await is(page, `重ねた上の書きかけ：${how}のあと、「消して閉じる」と、上だけ閉じる`, shown([person(3)], ['人 3 の詳細']));
+        await gone(page);
+        same(`重ねた上の書きかけ：${how}のあと、「消して閉じる」と、押した所に焦点が戻る`, await focusedName(page), 'この上で書く');
+      }
       quiet(page, '重ねた上の書きかけ');
 
       // 右の書きかけを消して、下から出る物に替える。右の物は、消えていくあいだも、まだ画面にある。

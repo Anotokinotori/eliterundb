@@ -92,6 +92,9 @@ function Person() {
       <p>
         <Link to={over({ name: 'intro' })}>この上に、はじめに</Link>
       </p>
+      <p>
+        <Link to={over({ name: 'write' })}>この上で書く</Link>
+      </p>
       <Button onClick={() => tellStopped('比べる')}>止めている機能</Button>
       <Button onClick={() => tellLogin('ほかの端末との同期')}>入れ物の中の同期</Button>
       <Button
