@@ -1,7 +1,11 @@
 // 管理の画面の中で、くり返し使う小さな物。
-import { Fragment, type ReactNode, useState } from 'react';
+import { type ComponentProps, Fragment, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { Waiting } from '../../frame/says.tsx';
 import { Button } from '../../ui/button.tsx';
+import { useFresh } from '../../ui/fresh.ts';
+import { restSoon } from '../../ui/hand-off.ts';
+import { Modal } from '../../ui/modal.tsx';
+import { Told } from '../../ui/told.tsx';
 import { notify } from '../../ui/notice-list.ts';
 import styles from './admin.module.css';
 import { Unchecked } from './check.tsx';
@@ -14,9 +18,41 @@ export function Desk({ children }: { children: ReactNode }) {
   return useAway() ? <Waiting /> : <Fragment key={who}>{children}</Fragment>;
 }
 
+/** 押す前に、もう1度確かめる窓。what：確かめている操作（窓の中で替わったら、頭から見せ、替わる前の物への、続けた押しを受けない）。act：することの名前。told：押して、できなかった訳など。going：答えを待っている。 */
+export function Sure({ what, act, told, going, close, go, className, ...modal }: { what: string; act: string; told: string | null; going: boolean; close: () => void; go: () => void; className?: string | undefined } & Pick<ComponentProps<typeof Modal>, 'open' | 'title' | 'children' | 'focusAfter'>) {
+  const fresh = useFresh(modal.open ? what : '閉じた');
+  return (
+    <Modal
+      {...modal}
+      onClose={() => going || close()}
+      behind="stay"
+      contentKey={what}
+      foot={
+        <>
+          <Told>{told}</Told>
+          <Button tone="ghost" aria-disabled={going} onClick={() => going || close()}>
+            やめる
+          </Button>
+          <Button className={className} pending={going} onClick={({ timeStamp }) => fresh(timeStamp) || go()}>
+            {act}
+          </Button>
+        </>
+      }
+    />
+  );
+}
+
 /** 読めなかった所の1行。確かめがまだなら、確かめる口。 */
 export function Unread({ what, miss, again }: { what: string; miss: Miss; again: () => Promise<unknown> }) {
   const [trying, setTrying] = useState(false);
+  // 読めると、押したボタンごと消える。近くの物には渡さない（続けて押すと、それが動く）。
+  const self = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const line = self.current;
+    return () => {
+      if (line?.contains(document.activeElement)) requestAnimationFrame(() => requestAnimationFrame(() => restSoon()));
+    };
+  }, []);
   if (miss.type === 'refused' && miss.code === 'passkey-needed') return <Unchecked />;
   const press = async () => {
     setTrying(true);
@@ -24,7 +60,7 @@ export function Unread({ what, miss, again }: { what: string; miss: Miss; again:
     setTrying(false);
   };
   return (
-    <p className={styles.miss}>
+    <p ref={self} className={styles.miss}>
       <span>{`${what}を、読めませんでした。${missWord(miss) ?? ''}`}</span>
       <Button size="s" pending={trying} onClick={() => void press()}>
         もう一度
@@ -47,7 +83,12 @@ export function DiscordId({ id }: { id: string }) {
   return (
     <span className={styles.number}>
       <span className={styles.digits}>
-        {id.match(/.{1,4}/g)?.map((four, i) => <span key={i}>{four}</span>)}
+        {id.match(/.{1,4}/g)?.map((four, i) => (
+          // 幅を先に取っておく：書体があとから届いても、折り返しと、隣の「写す」の場所が変わらない。
+          <span key={i} style={{ width: `${four.length * 0.63}em` }}>
+            {four}
+          </span>
+        ))}
       </span>
       <Button size="s" tone="quiet" aria-label={`番号 ${id} を写す`} onClick={() => void copy()}>
         写す

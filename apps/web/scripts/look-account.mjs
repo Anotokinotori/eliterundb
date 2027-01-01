@@ -908,6 +908,12 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
       await asks(pc);
       await go(pc, DROP);
       const WAITS = 'ほかのタブが、このデータを使っています。そのタブを閉じると、消し終わります。';
+      await until(() => dialog(pc).getByRole('status').textContent(), WAITS);
+      const size = pc.viewportSize();
+      await pc.setViewportSize({ width: 667, height: 375 });
+      await settled(pc);
+      same('低い画面でも、訳が見える', await dialog(pc).getByRole('status').evaluate((el) => { const r = el.getBoundingClientRect(); return [r.top + 3, r.bottom - 3].every((y) => el.contains(document.elementFromPoint(r.left + 6, y))); }));
+      await pc.setViewportSize(size);
       same('待っているあいだ、訳を言い、閉じられない', [await until(() => dialog(pc).getByRole('status').textContent(), WAITS), await pc.keyboard.press('Escape'), await settled(pc), await dialog(pc).count()], [WAITS, undefined, undefined, 1]);
       await Promise.all([pc.waitForEvent('load'), old.close()]);
       same('閉じたら、終わる。一覧からも、外れている', [await toast(pc, GONE), cloud.linked('a1').length], [true, 1]); // 残る1台は、はじめの、外せなかったほう
@@ -2177,7 +2183,6 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
             const at = `${what} ${which}${editing ? '（直している）' : ''}`;
             if (editing) await edit(page);
             await still(page);
-            await page.waitForFunction(() => document.fonts.status === 'loaded'); // 代わりの書体では、幅が違う
             same(`${at}：横に、はみ出さない`, await until(() => overflow(page), 0), 0);
             const odd = await page.evaluate(() => {
               const shown = [...document.querySelectorAll('main button, main input, main p, main h2, main label')].filter((el) => el.checkVisibility() && !el.closest('.sr-only'));

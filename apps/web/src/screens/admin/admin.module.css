@@ -42,6 +42,10 @@
     font-family: var(--font-figure);
     font-size: var(--text-title);
     line-height: var(--leading-solid);
+    /* 代わりの書体の英字は、2割ほど広い。届いたあとの幅で並べる（隣も、段の数も、変わらない）。 */
+    flex: none;
+    width: 3.67em;
+    white-space: nowrap;
   }
   .tabs {
     display: flex;
@@ -86,14 +90,47 @@
     height: 10px;
     background-color: var(--paint);
   }
-  /* 狭い画面では、上の段の右の端に緊急停止、下の段に領域。 */
+  /* こちらは、押すと運用の画面へ行く。 */
+  .sign {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--spacing-control);
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+    white-space: nowrap;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  .long {
+    display: none;
+  }
+  @media (width >= 64rem) {
+    .long {
+      display: inline;
+    }
+    .short {
+      display: none;
+    }
+  }
+  /* 狭い画面では、上の段の右の端に緊急停止、下の段に領域と、1日1投稿の印。停止中と1日1投稿の印は、あとから届く：段を増やすと、下の操作がずれて、押しまちがえる。 */
   @media (width < 45rem) {
+    .head {
+      column-gap: 8px;
+    }
     .brand {
       flex: 1;
+      min-width: 3.67em;
+    }
+    .head::after {
+      content: '';
+      order: 1;
+      flex-basis: 100%; /* ここで、段を替える */
     }
     .tabs {
-      order: 1;
-      flex-basis: 100%;
+      order: 2;
+    }
+    .sign {
+      order: 3;
     }
   }
 
@@ -191,11 +228,13 @@
     font-family: var(--font-data);
     font-size: var(--text-lead);
     font-weight: var(--font-weight-data);
+    font-variant-numeric: tabular-nums;
     user-select: all;
   }
   /* 4桁のまとまりの、切れ目でだけ、折り返す。 */
   .digits > span {
     display: inline-block;
+    white-space: nowrap;
   }
   .digits > span:not(:last-child) {
     margin-inline-end: 6px;
@@ -299,6 +338,99 @@
     min-width: 0;
   }
 
+  /* ---- 運用 ---- */
+  .part {
+    padding-block: 16px 24px;
+    border-top: 1px solid var(--color-rule-strong);
+  }
+  .part > h2 {
+    margin-bottom: 12px;
+    font-size: var(--text-lead);
+    font-weight: var(--font-weight-black);
+  }
+  .stops {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 14px;
+  }
+  .notices {
+    display: grid;
+    gap: 28px 32px;
+  }
+  @media (width >= 45rem) {
+    .notices {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  .notice {
+    display: grid;
+    align-content: start;
+    gap: 12px;
+  }
+  .said {
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    overflow-wrap: anywhere;
+  }
+  .does {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .part .line > .about {
+    display: block;
+  }
+  [data-history] > .note {
+    padding-block: 10px;
+  }
+  .why + .facts {
+    margin-top: 14px;
+  }
+  .day {
+    padding-block: 14px 6px;
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+  }
+  /* 時刻・何を・相手。狭いときは、相手が、下の段に。 */
+  .entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 14px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--color-rule);
+    font-size: var(--text-ui);
+  }
+  .clock {
+    flex: 0 0 3.2em;
+    font-family: var(--font-data);
+  }
+  .entry > .name {
+    flex: 1 1 14em;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .targets {
+    display: flex;
+    flex: 2 1 18em;
+    flex-wrap: wrap;
+    gap: 2px 14px;
+    min-width: 0;
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+  }
+  .targets > span {
+    min-width: 0;
+  }
+  .code {
+    color: var(--color-ink);
+    font-family: var(--font-data);
+    font-weight: var(--font-weight-data);
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+
   /* ---- 緊急停止 ---- */
   .full {
     inset: 0;
@@ -356,6 +488,9 @@
     gap: 6px;
     padding-inline-start: 18px;
     list-style: disc;
+  }
+  .instead {
+    margin-top: 14px;
   }
   .guide {
     display: grid;

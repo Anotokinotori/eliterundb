@@ -9,7 +9,7 @@ import { Button } from '../../ui/button.tsx';
 import { Modal } from '../../ui/modal.tsx';
 import { clearFail, notify } from '../../ui/notice-list.ts';
 import { useFresh } from '../../ui/fresh.ts';
-import styles from './leave.module.css';
+import { Told } from '../../ui/told.tsx';
 import { eraseLines, isEmpty } from './leave-says.ts';
 import { LineList } from './lines.tsx';
 import { hereWord, traitsOf } from './traits.ts';
@@ -67,6 +67,7 @@ export function EraseWindow({ open, onClose, account, gone, writing = false, foc
           <Button onClick={onClose}>閉じる</Button>
         ) : (
           <>
+            <Told role="status">{at === 'blocked' ? 'ほかのタブが、このデータを使っています。そのタブを閉じると、消し終わります。' : null}</Told>
             <Button tone="ghost" aria-disabled={at !== 'ask'} onClick={() => at === 'ask' && onClose()}>
               やめる
             </Button>
@@ -78,9 +79,6 @@ export function EraseWindow({ open, onClose, account, gone, writing = false, foc
       }
     >
       {empty ? <p>{here}には、まだ何もありません。</p> : held === undefined ? null : <LineList lines={eraseLines(held, here, { account, gone, erasing: sync.seen(account ?? '').erasing })} writing={writing} />}
-      <p role="status" className={styles.blocked}>
-        {at === 'blocked' ? 'ほかのタブが、このデータを使っています。そのタブを閉じると、消し終わります。' : null}
-      </p>
     </Modal>
   );
 }

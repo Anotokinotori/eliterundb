@@ -1,6 +1,6 @@
 // 管理の画面の頭（DK-0204・DK-0206）。枠が、管理者にだけ読む（frame/desk-head.tsx）。どの管理の画面でも、この1つが残る。
 import { addressOf, crumbsOf, type PageKey, PAGES } from '@eliterundb/domain';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useMade, useSession, useStatus } from '../../app/context.tsx';
 import { currentOf } from '../../frame/header.tsx';
 import { useHere } from '../../navigation/here.ts';
@@ -9,7 +9,8 @@ import { Button } from '../../ui/button.tsx';
 import { useWindow } from '../../ui/layers.tsx';
 import styles from './admin.module.css';
 import { Check } from './check.tsx';
-import { useAway, useCaller, useWaiting, useWho } from './desk.ts';
+import { DailySign } from './daily.tsx';
+import { tellStopOpen, useAway, useCaller, useStopOpen, useWaiting, useWho } from './desk.ts';
 import { pass } from './pass.ts';
 import { StopWindow } from './stop.tsx';
 
@@ -24,7 +25,7 @@ export function DeskHead() {
   const away = useAway();
   const waiting = useWaiting();
   const who = useWho();
-  const [open, setOpen] = useState(false);
+  const open = useStopOpen();
   useDeskStay();
   useWindow(CHECK);
   const trail = page === null ? [] : crumbsOf(page, id).map((crumb) => crumb.page);
@@ -44,16 +45,17 @@ export function DeskHead() {
           ))}
         </nav>
         {stopped === null ? null : <span className={styles.stopped}>{stopped}</span>}
-        <Button className={styles.emergency} onClick={() => setOpen(true)}>
+        {away ? null : <DailySign key={who} />}
+        <Button className={styles.emergency} onClick={() => tellStopOpen(true)}>
           緊急停止
         </Button>
       </header>
-      {away ? null : <StopWindow key={who} open={open} onClose={() => setOpen(false)} />}
+      {away ? null : <StopWindow key={who} open={open} onClose={() => tellStopOpen(false)} />}
     </>
   );
 }
 
-/** 管理の画面を出たら、確かめを消してもらう。 */
+/** 管理の画面を出たら、確かめを消してもらう。緊急停止の面も、閉じておく。 */
 function useDeskStay() {
   const caller = useCaller();
   const { stays } = useSession();
@@ -62,4 +64,5 @@ function useDeskStay() {
     const still = stays(({ admin }) => admin);
     return () => pass.left(still() ? caller : null);
   }, [caller, stays]);
+  useEffect(() => () => tellStopOpen(false), []);
 }

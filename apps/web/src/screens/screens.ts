@@ -10,6 +10,7 @@ const MADE: Partial<Screens> = {
   account: () => import('./account/account.tsx').then((m) => m.Account),
   huntRoutes: () => import('./routes/own.tsx').then((m) => m.OwnRoutes),
   adminQueue: () => import('./admin/queue.tsx').then((m) => m.Queue),
+  adminOps: () => import('./admin/ops.tsx').then((m) => m.Ops),
 };
 
 /**

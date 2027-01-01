@@ -125,6 +125,8 @@ const STOP_BODY = z.strictObject({ name: z.enum(STOP_NAMES) });
 const RESUME_BODY = z.strictObject({ name: z.string().min(1).max(64) });
 /** 知らせの本文（DK-0160）。`text`：1行の文。消すときは、null と書く（欄を省いた本文は、受けない）。 */
 const NOTICE_BODY = z.strictObject({ kind: z.enum(NOTICE_KINDS), text: labelSchema(NOTICE_LENGTH).nullable() });
+/** 操作の履歴の続き（DK-0075）。`before`：この番号の行より、古い分。 */
+const LOG_QUERY = z.strictObject({ before: z.string().regex(/^\d{1,15}$/).transform(Number).optional() });
 /** 相手の写しを、前の時点に戻す道（DK-0094）の本文。`to`：戻す先の時刻。`undo`：前の復元の番号（その、戻す前へ、戻る）。どちらか1つ。 */
 const COPY_RESTORE_BODY = z.union([z.strictObject({ accountId: ACCOUNT_BODY.shape.accountId, to: TIME }), z.strictObject({ accountId: ACCOUNT_BODY.shape.accountId, undo: TIME })]);
 
@@ -511,8 +513,12 @@ export const api = new Hono<{ Bindings: Bindings }>()
     const { kind, text } = c.req.valid('json');
     return c.json(await setNotice(await shared.open(c.env), c.var.admin, kind, text, Date.now()));
   })
-  // 管理者の操作の履歴（DK-0075）。新しい順。読むだけ。
-  .get('/admin/log', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => c.json(await listLog(await shared.open(c.env), c.var.admin)))
+  // 管理者の操作の履歴（DK-0075）。新しい順。読むだけ。続きは、手元のいちばん古い行の番号を、`before` に。
+  .get('/admin/log', entry({ feature: 'admin', who: 'admin', open: 'maintenance' }), async (c) => {
+    const query = LOG_QUERY.safeParse(c.req.query());
+    if (!query.success) return refusal('bad-request') as never;
+    return c.json(await listLog(await shared.open(c.env), c.var.admin, query.data.before));
+  })
   // 共有のデータを、前の時点に戻す（DK-0083・DK-0084・DK-0090〜DK-0092。順は、決め事の手順。口の中身は、recovery/restore.ts と recovery/reapply.ts）。
   // どれも、管理者だけ。支度・当て直す・写しから戻すのは、サイトを止めているあいだ（`HALT` に `site`）だけで、止めていなければ、何も
   // 変えずに、答えが null。断ったときは、答えの `refused` が、その訳。落ちたら、共有のデータは、変わらない（もう1度呼ぶ）。

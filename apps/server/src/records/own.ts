@@ -4,8 +4,9 @@
 // - 自分の記録は、自分が出した人（席 0）のもの。
 // - 知らせ（`notices`）は、自分の記録と申請と名前への、管理者の操作（操作の履歴の、自分が相手の行。DK-0136）。消した記録の分も、出る。だれが操作したかは、
 //   返さない。訳は、断った申請の `declined` にだけある。
+import type { AdminAction } from '@eliterundb/api-contract';
 import { DAY_MS, type RecordContent, type RecordSource, type RecordSummary } from '@eliterundb/domain';
-import { type AdminAction, rowsOf } from '../admin/log.ts';
+import { rowsOf } from '../admin/log.ts';
 import type { Account } from '../login/session.ts';
 import type { SharedDb } from '../shared/db.ts';
 import { contentOf, type ContentRow, sourceJson, sourceOf, summaryColumns, summaryOf, type SummaryRow } from './content.ts';

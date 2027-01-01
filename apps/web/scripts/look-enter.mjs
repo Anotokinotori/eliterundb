@@ -8,6 +8,8 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanish
   const WHO = (more = {}) => json(200, { id: 'a1', admitted: true, suspended: false, withdrawing: null, name: { ja: '走者', romaji: 'Runner' }, admin: false, ...more });
   const NEW = WHO({ name: null });
   const WAITING = WHO({ admitted: false, name: null });
+  /** 退会の予約がある人。消える時刻は、走らせている所の昼（ブラウザの時刻帯は、走らせる時刻で替わる。look.mjs の `TZ`）。 */
+  const LEAVING = WHO({ withdrawing: { requestedAt: 0, dueAt: new Date(2027, 0, 2, 12).getTime() } });
   const card = (page) => page.locator('[data-stage]');
   const title = (page) => page.evaluate(() => [...document.querySelectorAll('[data-stage] h1')].find((el) => el.checkVisibility())?.textContent ?? null).catch(() => null);
   const titled = (page, want) => until(() => title(page), want);
@@ -87,7 +89,7 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanish
       for (const [what, session, want, count] of [
         ['ログインしていない', NOBODY, 'アクセストークン', 1],
         ['止められている', WHO({ suspended: true }), '利用できません', 1],
-        ['退会の予約', WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }), '退会の手続き中です', 1],
+        ['退会の予約', LEAVING, '退会の手続き中です', 1],
         ['確認中：待っている人と、取り消された人で、中身を変えない', WAITING, '確認中', 0],
         ['許可が出た', NEW, '入れるようになりました', 0],
         ['つながらない', json(503, { error: 'maintenance' }), 'つながりません', 0],
@@ -147,7 +149,7 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanish
         ['許可を取り消された', WHO({ admitted: false }), '確認中'],
         ['許可が出て、名前がまだ', NEW, '入れるようになりました'],
         ['止められている', WHO({ suspended: true }), '利用できません'],
-        ['退会の予約', WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }), '退会の手続き中です'],
+        ['退会の予約', LEAVING, '退会の手続き中です'],
         ['つながらない', null, 'つながりません'],
       ];
       for (const [what, session, want] of states) {
@@ -638,7 +640,7 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanish
       await name(page);
       await giveUp(page, '名前を決める', 'records/name', 'はじめる', 'つながりませんでした。もう一度、押してください。');
       same('書いた字は、残る', [await field(page, '日本語名').inputValue(), await field(page, 'ローマ字').inputValue()], ['かなで', 'Kanade']);
-      await ring(page, WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }));
+      await ring(page, LEAVING);
       await titled(page, '退会の手続き中です');
       await giveUp(page, '退会を取り消す', 'withdrawal/cancel', '退会を取り消す', '取り消せませんでした。もう一度、押してください。');
       await hang(page, 'withdrawal/cancel');
@@ -680,7 +682,7 @@ export function enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanish
     },
 
     async '入口：退会の取り消し・ログアウト'(browser) {
-      const going = { session: WHO({ withdrawing: { requestedAt: 0, dueAt: Date.UTC(2027, 0, 2, 3) } }), api: { 'withdrawal/cancel': null } };
+      const going = { session: LEAVING, api: { 'withdrawal/cancel': null } };
       const page = await enter(browser, '/', going);
       await page.getByText('1月2日（土）に、サーバーのデータを消す予定です。それまでは、取り消せます。').waitFor();
       await button(page, '退会を取り消す').click();

@@ -10,15 +10,17 @@
 //                                                        2つを同じ幅で撮り、左右に並べた1枚にする（左が、いま作っているもの）
 //   LOOK_AT_ONCE=1 npm run look …                       起こすプロセスの数を、ここまでにする。ほかの写しの確かめと、同時に走らせるとき
 //   LOOK_PICTURES=off npm run look …                    撮らない（確かめだけ）。撮ったものを、だれも見ない所で
+//   LOOK_LIMIT=2 npm run look …                         1つの仕事に許す長さ（分）を、替える。いつもは 5分（遅いまねでは 15分）
 //
 // - 見本の画面を、配る束と同じ組み立て方で別の場所に組み立て、応答のヘッダー（public/_headers）を付けて配る。
 //   本番でだけ止まる物（差し込んだスタイル・外への通信など）に、手元で気づくため。
 // - 撮ったものは .look/（Git に入らない）。並べる相手には、公開してはいけない絵が写ることがあるので、外に出さない。
 // - ブラウザは npx playwright install で入れる。
-import { fork } from 'node:child_process';
+import { execFileSync, fork } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, freemem } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import tailwindcss from '@tailwindcss/vite';
@@ -182,8 +184,8 @@ async function open(browser, { width = 1440, height = 900, url = HOME, ...option
   return page;
 }
 
-/** 動きが終わるまで待つ（出はじめて、まだ動いていない物も）。出きる前に閉じると、消える動きは、出た分だけになる。終わりの無い動き（使い方の説明）は、待たない。 */
-const still = (page) => page.waitForFunction(() => document.querySelector('[data-starting-style]') === null && document.getAnimations().every((a) => a.playState !== 'running' || a.effect.getTiming().iterations === Infinity));
+/** 動きが終わるまで待つ（出はじめて、まだ動いていない物も）。出きる前に閉じると、消える動きは、出た分だけになる。終わりの無い動き（使い方の説明）は、待たない。書体も待つ：あとから出た字の書体は、開いたときには、まだ頼まれていない。代わりの書体のままだと、幅が違う。 */
+const still = (page) => page.waitForFunction(() => document.fonts.status === 'loaded' && document.querySelector('[data-starting-style]') === null && document.getAnimations().every((a) => a.playState !== 'running' || a.effect.getTiming().iterations === Infinity));
 /** 焦点のある物の、上から下までのうち、ほかの物に隠れずに見えている割合。 */
 const shownOf = (page) => page.evaluate(() => { const at = document.activeElement; const r = at.getBoundingClientRect(); let seen = 0; for (let y = Math.ceil(r.top) + 1; y < r.bottom - 1; y++) if (at.contains(document.elementFromPoint(r.left + r.width / 2, y))) seen++; return seen / (r.height - 2); });
 const focusIn = (page, selector) => page.evaluate((s) => document.activeElement?.closest(s) !== null && document.activeElement !== document.body, selector);
@@ -2545,8 +2547,22 @@ const CHECKS = {
       el.remove();
       return width;
     });
+    // 画面で使う、数字の書体と太さ。
+    const tens = (page) => page.evaluate(async () => {
+      const all = [];
+      for (const [face, weight] of [['data', 600], ['data', 700], ['figure', 400]]) {
+        const el = document.querySelector('main').appendChild(document.createElement('b'));
+        el.style.cssText = `position: absolute; white-space: nowrap; font: ${weight} 100px var(--font-${face}); font-variant-numeric: tabular-nums`;
+        el.textContent = '0123456789';
+        await document.fonts.load(getComputedStyle(el).font, el.textContent).catch(() => {});
+        all.push(el.getBoundingClientRect().width);
+        el.remove();
+      }
+      return all;
+    });
     const ready = await open(browser);
     const loaded = await parts(ready);
+    const tenFull = await tens(ready);
     const wide = await widths(ready);
     const full = await kana(ready);
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -2561,6 +2577,8 @@ const CHECKS = {
     same(`書体が無くても、かなと漢字の幅が、同じ（${Math.round(full)}・${Math.round(slim)}）`, Math.abs(slim / full - 1) < 0.02);
     const off = (await widths(page)).map((w, i) => Math.round((w / wide[i] - 1) * 100));
     same(`代わりの書体の、数字の幅が、1割より多くは違わない（${off.join('・')}%）`, Math.max(...off.map(Math.abs)) <= 10);
+    const ten = await tens(page);
+    same(`数字だけなら、同じ幅（${ten.map((w, i) => `${Math.round(w)}/${Math.round(tenFull[i])}`).join('・')}）`, ten.every((w, i) => Math.abs(w / tenFull[i] - 1) < 0.01));
   },
 
   ...gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, lights, engine: () => engine, HOME, WIDTHS }),
@@ -2617,6 +2635,17 @@ async function beside(browser, ours, theirs) {
   }
 }
 
+/** 途中で投げた節の、さいごに開いた3つの頁に、いま出ているもの。まれにしか起きない止まり方は、記録のほかに、手がかりが無い。 */
+async function shown(browser) {
+  const pages = browser.contexts().flatMap((context) => context.pages()).slice(-3);
+  const say = (page) =>
+    Promise.race([
+      page.evaluate(() => `${location.pathname}「${document.title}」${document.readyState} ${(document.body?.innerText ?? '').replace(/\s+/g, ' ').slice(0, 160) || '（字が無い）'}`),
+      sleep(3000).then(() => '答えない'),
+    ]).catch(() => '読めない');
+  return `出ていたもの：${(await Promise.all(pages.map(say))).join(' ／ ') || '頁が無い'}`;
+}
+
 /** 親が子に「どこまで進んだか」を聞く合図（節の題とは、重ならない）。 */
 const WHERE = '?';
 /** 仕事：確かめの1つずつと、撮ること（時間がかかるので、先に）。`--only` では、「撮る」のほかは、撮らない。 */
@@ -2644,7 +2673,7 @@ if (served) {
     failures.length = 0;
     isShutting = false;
     scene = title;
-    await JOBS[title](browser).catch((e) => failures.push(`${engine}：${title}：${brief(e)}（${lineOf(e)}）`));
+    await JOBS[title](browser).catch(async (e) => failures.push(`${engine}：${title}：${brief(e)}（${lineOf(e)}）。${await shown(browser)}`));
     overdue();
     isShutting = true;
     // 開いた画面を残すと、見本の動きが裏で回り続け、メモリも、たまっていく（WebKit で 6GB を越えた）。
@@ -2656,11 +2685,34 @@ if (served) {
 }
 
 /** 1つの仕事に許す長さ（分）。いちばん長いものでも、2分に届かない。越えたら、終わらないものとして、止める（番を持ち続けないように）。 */
-const LIMIT = slow ? 15 : 5;
+const LIMIT = Number(process.env.LOOK_LIMIT) || (slow ? 15 : 5);
 /** ブラウザが、答えを受け取りそこねて、頼み直した所（look-goto.ts）。 */
 const again = [];
 /** 仕事ごとの、かかった秒。終わりに `.look/times.txt` に、長い順に書く。 */
 const times = [];
+
+/**
+ * 終わらない仕事の、頁の本体のプロセスが、3秒のあいだに、どれだけ動いたか（秒）。動きづめなら、台本が終わらない（製品かもしれない）。動いて
+ * いなければ、ブラウザの中で、返事を待ったまま眠っている（DK-0089）。`ps` の無い機械では、言わない。
+ */
+async function pulse(root) {
+  const read = () => {
+    const all = execFileSync('ps', ['-eo', 'pid=,ppid=,cputimes=,args='], { encoding: 'utf8' }).split('\n').map((line) => line.trim().split(/\s+/));
+    const mine = new Set([String(root)]);
+    for (let size = 0; size !== mine.size; ) {
+      size = mine.size;
+      for (const [id, above] of all) if (mine.has(above)) mine.add(id);
+    }
+    return new Map(all.filter(([id, , , ...args]) => mine.has(id) && /--type=renderer|-contentproc|WebProcess/.test(args.join(' '))).map(([id, , used]) => [id, Number(used)]));
+  };
+  try {
+    const before = read();
+    await sleep(3000);
+    return `頁の本体が動いたのは、3秒のうち ${Math.max(0, ...[...read()].map(([id, used]) => used - (before.get(id) ?? used)))}秒`;
+  } catch {
+    return '頁の本体の様子は、分からない';
+  }
+}
 
 /** プロセスを1つ起こし、jobs が尽きるまで、1つずつ渡す。途中で止まったら、その仕事を、合わないものに数える（残りは、次のプロセスがする）。 */
 const feed = (name, jobs) =>
@@ -2671,6 +2723,7 @@ const feed = (name, jobs) =>
     let isLate = false;
     let isReady = false;
     let place = '答えが無い：台本が、回り続けている';
+    let beat = '';
     const child = fork(fileURLToPath(import.meta.url), [name, ...(only ? ['--only', only] : []), ...(slow ? ['--slow', slow] : []), '--served']);
     child.on('message', (sent) => {
       if (sent.where) {
@@ -2693,14 +2746,17 @@ const feed = (name, jobs) =>
       from = Date.now();
       bell = setTimeout(() => {
         isLate = true;
-        child.send(WHERE, () => {});
-        setTimeout(() => child.kill('SIGKILL'), 10_000).unref(); // 台本そのものが回り続けていると、答えが無い
+        void pulse(child.pid).then((said) => {
+          beat = said;
+          child.send(WHERE, () => {});
+          setTimeout(() => child.kill('SIGKILL'), 10_000).unref(); // 台本そのものが回り続けていると、答えが無い
+        });
       }, LIMIT * 60_000);
       child.send(title ?? null, () => {}); // 落ちた直後なら、届かない（終わったことは、exit で分かる）
     });
     child.on('exit', () => {
       clearTimeout(bell);
-      if (now !== null) failures.push(`${name}：${now}：${isLate ? `${LIMIT}分で終わりませんでした（${place}）` : '途中で止まりました'}`);
+      if (now !== null) failures.push(`${name}：${now}：${isLate ? `${LIMIT}分で終わりませんでした（${place}。${beat}）` : '途中で止まりました'}`);
       if (!isReady) failures.push(`${name}：ブラウザを起こせませんでした（残り ${jobs.splice(0).length}）`);
       resolve();
     });

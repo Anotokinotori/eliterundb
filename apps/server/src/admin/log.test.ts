@@ -1,3 +1,4 @@
+import { ADMIN_ACTIONS } from '@eliterundb/api-contract';
 import { env } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { NEW_CHARACTER } from '../catalog/fake-source.ts';
@@ -22,7 +23,7 @@ import { grant, invite, refuse, revoke, uninvite } from './admission.ts';
 import { approveFound, declineFound, setCost, withdrawEntry } from './catalog.ts';
 import { decideKinds, reviewKinds } from './enemyKinds.ts';
 import { eraseCopyOf, holdSyncOf, keepCopyOf, releaseSyncOf, rewindCopyOf, unlinkDeviceOf } from './copies.ts';
-import { ADMIN_ACTIONS, forgetNumbers, LIST_MAX, listLog, LOG_NUMBER_KEEP_MS } from './log.ts';
+import { forgetNumbers, LIST_MAX, listLog, LOG_NUMBER_KEEP_MS } from './log.ts';
 import { lift, signOut, suspend } from './measures.ts';
 import { attachNumber, detachNumber } from './numbers.ts';
 import { resumeSite, setNotice, stopSite } from './site.ts';
@@ -125,8 +126,8 @@ describe('入室の操作（DK-0073）が、履歴に入れる行', () => {
 });
 
 describe('履歴を読む（listLog）', () => {
-  test('新しい順に、行の番号・時刻・だれが・何を・相手・期限。全部の数。変える操作の、どれもが、決めた名前で入る', async () => {
-    expect(await listLog(db, BY)).toStrictEqual({ entries: [], total: 0 });
+  test('新しい順に、行の番号・時刻・だれが・何を・相手・期限。変える操作の、どれもが、決めた名前で入る', async () => {
+    expect(await listLog(db, BY)).toStrictEqual({ entries: [], more: false });
     const one = await createAccount(db, 'approval', ONE, true, NOW);
     const two = await createAccount(db, 'approval', TWO, true, NOW);
     await startSession(db, one, EPOCH, NOW);
@@ -209,7 +210,7 @@ describe('履歴を読む（listLog）', () => {
     expect(await linkRunner(CUTS, db, BY, { id: outside, to: { accountId: 'acc-runner' }, name: null }, NOW + 45)).toHaveProperty('linked');
     expect(await partRunner(CUTS, db, BY, { id: outside, accountId: 'acc-runner' }, NOW + 46)).toHaveProperty('parted');
     const listed = await listLog(db, BY);
-    expect(listed.total).toBe(45);
+    expect([listed.entries.length, listed.more]).toStrictEqual([45, false]);
     expect(listed.entries.map((entry) => entry.id)).toStrictEqual(listed.entries.map((entry) => entry.id).sort((a, b) => b - a));
     expect(listed.entries.map(({ id: _id, ...rest }) => rest)).toStrictEqual([
       { at: NOW + 46, actor: 'acc-admin', action: 'runner-part', accountId: 'acc-runner', discordId: null, endsAt: null, subject: `runner:${outside}` },
@@ -275,18 +276,55 @@ describe('履歴を読む（listLog）', () => {
     expect(await logged()).toStrictEqual(before);
   });
 
-  test(
-    `返すのは、${LIST_MAX} 件まで（新しいほうから）。全部の数は、そのまま`,
-    async () => {
-      const count = LIST_MAX + 3;
-      await db.batch(Array.from({ length: count }, (_, i) => db.prepare(`INSERT INTO admin_log (at, actor, action, account_id, discord_id, ends_at) VALUES (?, 'acc-admin', 'invite', NULL, ?, NULL)`).bind(NOW + i, `8100000000000${String(i).padStart(5, '0')}`)));
-      const listed = await listLog(db, BY);
-      expect(listed.total).toBe(count);
-      expect(listed.entries).toHaveLength(LIST_MAX);
-      expect([listed.entries[0]?.at, listed.entries.at(-1)?.at]).toStrictEqual([NOW + count - 1, NOW + 3]);
+  /** 行を、まとめて足す。 */
+  const fill = (count: number, at = NOW) => db.batch(Array.from({ length: count }, (_, i) => db.prepare(`INSERT INTO admin_log (at, actor, action, subject) VALUES (?, 'acc-admin', 'notice-set', 'accident')`).bind(at + i)));
+  const ids = async () => (await db.prepare(`SELECT id FROM admin_log ORDER BY id DESC`).all<{ id: number }>()).results.map(({ id }) => id);
+
+  test.each([
+    [LIST_MAX, [LIST_MAX]],
+    [LIST_MAX + 1, [LIST_MAX, 1]],
+    [LIST_MAX * 2 + 1, [LIST_MAX, LIST_MAX, 1]],
+  ])(
+    `%i 件を、新しいほうから ${LIST_MAX} 件ずつ読むと、%j 件。抜けも、重なりも無い`,
+    async (count, pages) => {
+      await fill(count);
+      const read: number[] = [];
+      for (const [page, size] of pages.entries()) {
+        const { entries, more } = await listLog(db, BY, read.at(-1));
+        expect([entries.length, more]).toStrictEqual([size, page < pages.length - 1]);
+        read.push(...entries.map(({ id }) => id));
+      }
+      expect(read).toStrictEqual(await ids());
     },
     D1_HEAVY_MS,
   );
+
+  test('続きを読むあいだに、新しい行が入っても、続きは、替わらない。いちばん古い行より前は、空', async () => {
+    await fill(LIST_MAX + 2);
+    const before = await ids();
+    const first = await listLog(db, BY);
+    await fill(5, NOW + 9000);
+    const then = await listLog(db, BY, first.entries.at(-1)?.id);
+    expect([...first.entries, ...then.entries].map(({ id }) => id)).toStrictEqual(before);
+    expect(await listLog(db, BY, before.at(-1))).toStrictEqual({ entries: [], more: false });
+  });
+
+  test('読む行は、履歴の長さによらず、1枚の分だけ', async () => {
+    await fill(LIST_MAX * 3);
+    const all = await ids();
+    const reads: number[] = [];
+    const counting: SharedDb = {
+      batch: () => {
+        throw new Error('must not be used');
+      },
+      prepare: (sql) => {
+        const statement = db.prepare(sql);
+        return { ...statement, bind: (...values: unknown[]) => ({ all: async () => { const got = await (statement.bind(...values) as D1PreparedStatement).all(); reads.push(got.meta.rows_read); return got; } }) } as unknown as ReturnType<SharedDb['prepare']>;
+      },
+    };
+    for (const before of [undefined, all[LIST_MAX - 1], all[LIST_MAX * 2 - 1]]) await listLog(counting, BY, before);
+    expect(reads).toStrictEqual([LIST_MAX + 1, LIST_MAX + 1, LIST_MAX]);
+  });
 });
 
 describe('保存期間の過ぎた行の、Discord の番号の欄を、空にする（forgetNumbers。DK-0082）', () => {
