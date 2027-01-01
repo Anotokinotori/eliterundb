@@ -70,6 +70,18 @@ describe('下書きを、自動で残す', () => {
     done(await again.save());
     expect([await draftsOn(a), await currentOn(a, route)]).toEqual([[], 3]);
   });
+  it('続きから開いて、何もせずに離れても、直しかけは、そのまま。もとの版も、その下書きのもの', async () => {
+    const { a, b, route, first } = await start();
+    await (await a.edit(route)).keep(mark(2));
+    await saveOn(b, route, 3);
+    await b.sync();
+    await a.sync();
+    const [draft] = await draftsOn(a);
+    await a.resume(draft as RouteDraft).leave();
+    expect([await draftsOn(a), draft?.base?.version]).toEqual([[draft], first.id]);
+    // そのあいだの、ほかの端末の保存に、気づく。
+    expect((await a.resume(draft as RouteDraft).save()).type).toBe('moved');
+  });
   it('中身のほかが1つでも違えば、ほかの人の下書きとみて、書かない', async () => {
     const { a, route, first } = await start();
     const other = '6fa459ea-ee8a-4ca4-894e-db77e160355e';
@@ -140,6 +152,12 @@ describe('下書きを、自動で残す', () => {
     await fresh.keep([]);
     await fresh.leave();
     expect([await draftsOn(a), (await a.records.leftovers()).trash]).toEqual([[], []]);
+    // 離れたあとで、また直しても、ほかの分と分かれたことには、ならない。
+    expect([await fresh.keep([]), await fresh.keep(mark(6)), (await draftsOn(a)).map(markOf)]).toEqual(['none', 'kept', [6]]);
+    const again = a.resume((await draftsOn(a))[0] as RouteDraft);
+    await again.keep([]);
+    await again.leave();
+    expect([await again.keep([]), await draftsOn(a)]).toEqual(['none', []]);
   });
 });
 
@@ -163,6 +181,50 @@ describe('変更を保存する', () => {
     expect([await versionsOn(a), await keeper.keep(mark(2))]).toEqual([[1, 2], 'none']);
     expect(await keeper.keep(mark(3))).toBe('kept');
     expect(done(await keeper.save()).version.parent).toBe(done(one).version.id);
+  });
+  it('保存の途中で、別の操作を押しても、中身が変わってから押しても、どちらも、そのとおりに行う', async () => {
+    const { a, route } = await start();
+    const keeper = await a.edit(route);
+    await keeper.keep(mark(2));
+    const [saved, aside, again, more] = await Promise.all([keeper.save(), keeper.setAside('案'), keeper.setAside('案'), keeper.setAside('別の案')]);
+    expect([saved.type, aside.type, again === aside, more.type]).toEqual(['saved', 'aside', true, 'aside']);
+    // 前の操作が済んだあとでも、まだ済んでいない操作の二度押しは、1度だけ。
+    const before = keeper.save();
+    const pressed = keeper.setAside('3つめの案');
+    await before;
+    expect(keeper.setAside('3つめの案')).toBe(pressed);
+    await pressed;
+    expect([await currentOn(a, route), new Set((await draftsOn(a)).map(({ name }) => name))]).toEqual([2, new Set(['案', '別の案', '3つめの案'])]);
+    const other = await a.edit(route);
+    await other.keep(mark(3));
+    const first = other.save();
+    // 1つめの保存が、始まってから。
+    await Promise.resolve();
+    await Promise.resolve();
+    const [, one, two, made] = await Promise.all([other.keep(mark(4)), first, other.save(), other.saveAsNew()]);
+    expect([markOf(done(one).version), markOf(done(two).version), done(two).version.parent]).toEqual([3, 4, done(one).version.id]);
+    expect([await currentOn(a, route), await currentOn(a, done(made).route), (await seenOn(a, route)).ongoing]).toEqual([4, 4, []]);
+  });
+  it('保存・別案の取引の途中で、直した姿が来ても、下書きに残る', async () => {
+    const { a, route } = await start();
+    const presses: ((keeper: RouteKeeper) => Promise<Saved>)[] = [async (keeper) => keeper.save(), async (keeper) => keeper.saveAsNew(), async (keeper) => keeper.setAside('案')];
+    for (const [n, press] of presses.entries()) {
+      const keeper = await a.edit(route);
+      await keeper.keep(mark(10 + n));
+      let late: Promise<unknown> | undefined;
+      const whole = a.records.together.bind(a.records);
+      const spy = vi.spyOn(a.records, 'together').mockImplementationOnce(async (work) =>
+        whole(async (hand) => {
+          const answer = await work(hand);
+          late = keeper.keep(mark(20 + n));
+          return answer;
+        }),
+      );
+      await press(keeper);
+      spy.mockRestore();
+      expect([n, await late]).toEqual([n, 'kept']);
+      expect((await draftsOn(a)).filter(({ name }) => name === null).map(markOf)).toContain(20 + n);
+    }
   });
   it('取引の途中で落ちたら、何も変わらない。もう1度押せる', async () => {
     const { a, route } = await start();
@@ -206,6 +268,24 @@ describe('変更を保存する', () => {
     expect([await draftsOn(a), await versionsOn(a)]).toEqual([[], [1, 2]]);
     await back.keep(mark(1));
     expect(done(await back.save()).version.parent).toBe(moved.route.currentVersion);
+  });
+  it('版が替わっていても、中身が、見ていた版と同じなら、聞かずに保存する', async () => {
+    const { a, b, route, first } = await start();
+    const keeper = await a.edit(route);
+    await saveOn(b, route, 9);
+    const back = await b.edit(route);
+    await back.keep(mark(1));
+    const { version } = done(await back.save());
+    await b.sync();
+    await a.sync();
+    await keeper.keep(mark(2));
+    expect(done(await keeper.save()).version.parent).toBe(version.id);
+    // 前の版から始めて、その版が、今の版と同じ中身のときも。
+    await keeper.keep(mark(1));
+    done(await keeper.save());
+    const old = a.keeper({ base: { route: route.id, version: first.id }, stops: first.stops });
+    await old.keep(mark(3));
+    expect([(await old.save()).type, await currentOn(a, route)]).toEqual(['saved', 3]);
   });
   it('新しいルートは、ルートと最初の版を作る。名前が無ければ、空いている番号', async () => {
     const { a } = await start();
@@ -403,6 +483,13 @@ describe('出来事が重なったとき', () => {
     expect(await b.keeper({ base: lost?.draft.base ?? null, stops: [] }).keep(lost?.draft.stops ?? [])).toBe('kept');
     expect([await seenOn(b, route), (await draftsOn(b))[0]?.base]).toEqual([{ ongoing: [4], plans: [], lost: [] }, lost?.draft.base]);
   });
+  it('前の形の行（点の列が読めない）は、負けた分に出さず、ほかの負けた分は出す', async () => {
+    const { a, route, first } = await start();
+    const row = { kind: 'routeDraft', id: '16fd2706-8baf-433b-82eb-8c7fada847da', at: 1, why: 'gone' as const };
+    const draft = { id: row.id, origin: 'own', base: { route: route.id, version: first.id }, name: null, createdAt: first.createdAt, stops: mark(5) };
+    await a.db.trash.bulkAdd([{ ...row, value: { ...draft, stops: [null] } }, { ...row, value: { id: row.id } }, { ...row, value: draft }]);
+    expect((await readLost(a.records, route.id)).map((lost) => markOf(lost.draft))).toEqual([5]);
+  });
   it('負けたあとで、勝ったほうが保存されて片付いても、負けた分は返る。離れるのが2回でも、下書きは1つ', async () => {
     const { a, b, route } = await start();
     await (await a.edit(route)).keep(mark(2));
@@ -499,7 +586,7 @@ describe('出来事が重なったとき', () => {
       },
     });
     const [draft] = await draftsOn(a);
-    done(await a.keeper({ base: draft?.base ?? null, stops: mark(2), draft: draft as RouteDraft }, records).save());
+    done(await a.keeper({ draft: draft as RouteDraft }, records).save());
     await a.sync();
     await b.sync();
     for (const phone of [a, b]) expect([await currentOn(phone, route), (await seenOn(phone, route)).ongoing]).toEqual([2, [3]]);

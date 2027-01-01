@@ -5,7 +5,7 @@
 // - 別案：本人の、名前のある下書き。 - AI の案：`origin` が `ai`。本人が採用するまで、どちらにも数えない。
 // `name`（あるか）と `origin` は、作ったあとで、替えない（別の端末の直しと、欄ごとに混ざり、中身の違う別案になる）。
 import { sameStops, type Route, type RouteDraft, type RouteId, type RouteVersion } from '@eliterundb/domain';
-import { sameAsAny, type Records } from '../store/records.ts';
+import { isReadable, sameAsAny, type Records } from '../store/records.ts';
 
 type Reading = Pick<Records, 'get' | 'list' | 'putAside'>;
 
@@ -75,7 +75,8 @@ export async function readLost(records: Reading, route: RouteId | null): Promise
     const rest = drafts.find((draft) => draft.id === id) ?? trash.find((row) => row.id === id)?.value;
     return rest === undefined || value.stops === undefined ? [] : [{ from: 'stash', n, at, draft: { ...rest, ...value } }];
   });
-  const all = [...gone, ...beaten].filter(({ draft }) => isOf(route)(draft));
+  // 前の形の行は、続きから直せない（戻す一覧には、そう書いて残る）。
+  const all = [...gone, ...beaten].filter(({ draft }) => isReadable('routeDraft', draft) && isOf(route)(draft));
   if (all.length === 0) return [];
   const isKept = sameAsAny([...drafts, ...(await records.list('routeVersion'))].map(({ stops }) => stops));
   return all.filter(({ draft }) => !isKept(draft.stops)).toSorted((a, b) => b.at - a.at);

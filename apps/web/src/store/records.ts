@@ -167,11 +167,26 @@ function known(row: { readonly kind: string }): boolean {
   return kindOf(SYNC_KINDS, row.kind) !== undefined;
 }
 
-/** 渡した点の列の、どれかと、中身が同じかを見る関数を作る（長さで分けておく。1つずつ、全部とは、くらべない）。 */
-export function sameAsAny(lists: readonly (readonly RouteStop[])[]): (stops: readonly RouteStop[]) => boolean {
-  const byLength = new Map<number, (readonly RouteStop[])[]>();
-  for (const list of lists) byLength.set(list.length, [...(byLength.get(list.length) ?? []), list]);
-  return (stops) => byLength.get(stops.length)?.some((other) => sameStops(stops, other)) ?? false;
+/** 残っている行の値が、今の形で読めるか（前の形の行が、残っていることがある）。 */
+export function isReadable(kind: SyncKindName, value: unknown): boolean {
+  return (kindOf(SYNC_KINDS, kind)?.idOf(value as JsonObject) ?? null) !== null;
+}
+
+/** くらべられない列（前の形の行）は、同じとしない。1つの行のために、一覧の全部を、読めなくしない。 */
+function isSame(a: readonly RouteStop[], b: readonly RouteStop[]): boolean {
+  try {
+    return sameStops(a, b);
+  } catch {
+    return false;
+  }
+}
+
+/** 渡した点の列の、どれかと、中身が同じかを見る関数を作る（長さで分けておく。1つずつ、全部とは、くらべない）。列でないもの（前の形の行）も、渡してよい。 */
+export function sameAsAny(lists: readonly unknown[]): (stops: unknown) => boolean {
+  const byLength = new Map<number, RouteStop[][]>();
+  const isList = (some: unknown): some is RouteStop[] => Array.isArray(some);
+  for (const list of lists.filter(isList)) byLength.set(list.length, [...(byLength.get(list.length) ?? []), list]);
+  return (stops) => isList(stops) && (byLength.get(stops.length)?.some((other) => isSame(stops, other)) ?? false);
 }
 
 /** 1つの種類の、ごみ箱と退避（`Records.putAside`）。 */

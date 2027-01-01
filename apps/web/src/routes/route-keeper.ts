@@ -1,8 +1,7 @@
 // ルートを直している画面1つ分の、下書きと保存（DK-0211）。画面ごとに、1つ作る。画面も、地図も、知らない。
 //
 // - 直した姿は、変わるたびに `keep` に渡す（引っ張っている途中は、離したとき）。下書きは、はじめて変わったときに、1件できる。
-// - 自分の下書きに書くのは、そこに、自分が最後に書いた（読んだ）ものが、そのままあるときだけ。ほかのタブ・ほかの端末の分が
-//   入っていれば、触らずに、自分の分を、新しい下書きにする。
+// - 下書きの行が、自分の最後に書いた（読んだ）ものから変わっていたら、上書きせずに、別の行を作る（`apart`）。
 // - 保存は、版・ルート・下書きの片付けを、1つの取引で行う。今の版が、画面の見ていた版でなければ、何も書かずに、そう返す。
 // - 書く・保存するは、1つずつ、頼まれた順に行う。
 import {
@@ -22,12 +21,14 @@ import {
 } from '@eliterundb/domain';
 import type { Records, RecordsHand } from '../store/records.ts';
 
-/** 直しはじめる姿。`base`：画面が読み込んだ版（新しいルートなら null）。`draft`：続きから直す下書き（直しかけ・別案・AI の案）。 */
-export interface RouteStart {
-  readonly base: RouteVersionRef | null;
-  readonly stops: readonly RouteStop[];
-  readonly draft?: RouteDraft;
-}
+/**
+ * 直しはじめる姿。どちらか1つ：
+ * - 版から（`base`：画面が読み込んだ版。新しいルートなら null。`stops`：はじめの中身）。
+ * - 下書きの続きから（直しかけ・別案・AI の案）。もとの版も中身も、その下書きのもの（ほかの版や中身を、一緒には渡せない）。
+ */
+export type RouteStart =
+  | { readonly base: RouteVersionRef | null; readonly stops: readonly RouteStop[]; readonly draft?: never }
+  | { readonly draft: RouteDraft; readonly base?: never; readonly stops?: never };
 
 export interface KeeperSetup {
   readonly records: Pick<Records, 'together' | 'list' | 'putAside'>;
@@ -87,7 +88,7 @@ export async function copyRoute(records: Pick<Records, 'together'>, { name }: Ro
   return records.together(async (hand) => (await create(hand, stops, copyName(name), now)).route);
 }
 
-/** 名前を変える。ルートが無い・消してあるなら、偽。画面が読んだルートを、そのまま `put` しない（今の版まで、読んだときのものに戻る）。 */
+/** 名前を変える。ルートが無い・消してあるなら、偽。替えるのは名前だけ（今の版は、いまの行のもの）。 */
 export async function renameRoute(records: Pick<Records, 'together'>, id: RouteId, name: string): Promise<boolean> {
   return records.together(async (hand) => {
     const now = await hand.get('route', id);
@@ -102,6 +103,13 @@ const isMine = (row: RouteDraft | null | undefined, mine: RouteDraft): boolean =
   row !== null && row !== undefined && row.origin === mine.origin && row.name === mine.name && row.createdAt === mine.createdAt && isSameBase(row.base, mine.base) && sameStops(row.stops, mine.stops);
 const isSameBase = (a: RouteVersionRef | null, b: RouteVersionRef | null): boolean => a?.route === b?.route && a?.version === b?.version;
 
+/** 押された操作の1つ。`stops`：順番が来て、使った姿（来るまでは null）。 */
+interface Press {
+  readonly what: string;
+  stops: readonly RouteStop[] | null;
+  readonly answer: Promise<Saved>;
+}
+
 export class RouteKeeper {
   readonly #setup: KeeperSetup;
   readonly #now: () => EpochMs;
@@ -114,15 +122,16 @@ export class RouteKeeper {
   #settled: readonly RouteStop[] | null;
   #tail: Promise<unknown> = Promise.resolve();
   #writing: Promise<Kept> | null = null;
-  #pressed: Promise<Saved> | null = null;
+  #pressed: Press | null = null;
 
-  constructor(setup: KeeperSetup, { base, stops, draft }: RouteStart) {
+  constructor(setup: KeeperSetup, start: RouteStart) {
+    const { base, stops } = start.draft ?? start;
     this.#setup = setup;
     this.#now = setup.now ?? clockNow;
     this.#base = base;
     this.#stops = stops;
-    this.#draft = draft ?? null;
-    this.#settled = draft === undefined ? stops : null;
+    this.#draft = start.draft ?? null;
+    this.#settled = start.draft === undefined ? stops : null;
   }
 
   /** いま書いている下書き（まだ無ければ null）。 */
@@ -168,12 +177,22 @@ export class RouteKeeper {
     if (mine !== null && isMine(await hand.get('routeDraft', mine.id), mine)) await hand.remove('routeDraft', mine.id);
   }
 
-  /** 続けて押されたら、同じ答えを返す。 */
-  #press(work: () => Promise<Saved>): Promise<Saved> {
-    this.#pressed ??= this.#inTurn(work).finally(() => {
-      this.#pressed = null;
+  /**
+   * 押された操作を、順に並べる。すぐ前に押されたものが、まだ済んでいなくて、操作（`what`）も中身も同じなら、並べずに、その答えを返す（二度押し）。
+   * `work` に渡すのは、順番が来たときの、画面の姿。
+   */
+  #press(what: string, work: (stops: readonly RouteStop[]) => Promise<Saved>): Promise<Saved> {
+    const last = this.#pressed;
+    if (last?.what === what && (last.stops === null || sameStops(last.stops, this.#stops))) return last.answer;
+    const answer = this.#inTurn(async () => {
+      press.stops = this.#stops;
+      return work(press.stops);
+    }).finally(() => {
+      if (this.#pressed === press) this.#pressed = null;
     });
-    return this.#pressed;
+    const press: Press = { what, stops: null, answer };
+    this.#pressed = press;
+    return answer;
   }
 
   /** 保存が済んだ：次からは、この版から直す。 */
@@ -188,10 +207,9 @@ export class RouteKeeper {
    * `over`：本人が見て、替えてよいと答えた、今の版。そのあいだに、また替わっていれば、また `moved`。
    */
   save({ name, over }: { readonly name?: string; readonly over?: RouteVersionId } = {}): Promise<Saved> {
-    return this.#press(async () => {
+    return this.#press(`save:${over ?? ''}:${name ?? ''}`, async (stops) => {
       const base = this.#base;
-      if (base === null) return this.#make(name);
-      const stops = this.#stops;
+      if (base === null) return this.#make(stops, name);
       const saved = await this.#setup.records.together(async (hand): Promise<Saved> => {
         const route = await hand.get('route', base.route);
         if (route === undefined || route === null) return { type: 'gone' };
@@ -200,7 +218,12 @@ export class RouteKeeper {
           await this.#clear(hand);
           return { type: 'same', route, version: current };
         }
-        if (route.currentVersion !== (over ?? base.version)) return { type: 'moved', route, current };
+        const known = over ?? base.version;
+        if (route.currentVersion !== known) {
+          // 版が替わっていても、中身が、見ていた版と同じなら、本人に聞くことは無い。
+          const seen = await hand.get('routeVersion', known);
+          if (!current || !seen || !sameStops(seen.stops, current.stops)) return { type: 'moved', route, current };
+        }
         const version: RouteVersion = { id: newId<RouteVersionId>(), route: route.id, parent: route.currentVersion, createdAt: this.#now(), stops: [...stops] };
         const next: Route = { ...route, currentVersion: version.id };
         await hand.put('routeVersion', version);
@@ -215,11 +238,10 @@ export class RouteKeeper {
 
   /** いまの姿を、別のルートとして残す。もとのルートは、そのまま。 */
   saveAsNew(name?: string): Promise<Saved> {
-    return this.#press(async () => this.#make(name));
+    return this.#press(`new:${name ?? ''}`, async (stops) => this.#make(stops, name));
   }
 
-  async #make(name?: string): Promise<Saved> {
-    const stops = this.#stops;
+  async #make(stops: readonly RouteStop[], name?: string): Promise<Saved> {
     const called = name ?? freeName((await this.#setup.records.list('route')).map((route) => route.name));
     const made = await this.#setup.records.together(async (hand) => {
       const both = await create(hand, stops, called, this.#now());
@@ -235,8 +257,8 @@ export class RouteKeeper {
    * そのあと、画面は、今のルートか、できた別案で、直しはじめる（この画面の分は、作り直す）。
    */
   setAside(name: string): Promise<Saved> {
-    return this.#press(async () => {
-      const draft: RouteDraft = { id: newId<RouteDraftId>(), origin: 'own', base: this.#base, name, createdAt: this.#now(), stops: [...this.#stops] };
+    return this.#press(`aside:${name}`, async (stops) => {
+      const draft: RouteDraft = { id: newId<RouteDraftId>(), origin: 'own', base: this.#base, name, createdAt: this.#now(), stops: [...stops] };
       await this.#setup.records.together(async (hand) => {
         await hand.put('routeDraft', draft);
         if (this.#draft?.origin === 'own' && this.#draft.name === null) await this.#clear(hand);
@@ -250,7 +272,7 @@ export class RouteKeeper {
   /**
    * 画面を離れる。待たせている下書きも、送る。
    * - 直して、もとと同じ中身に戻した直しかけは、片付ける。
-   * - 開いているあいだに、ほかの端末の変更に負けた分は、新しい下書きにする。相手が、自分の直しを見たうえで直した・消した分は、作り直さない。
+   * - 書いた行が、同期で別の中身になっていて、自分の中身が退避かごみ箱にあれば、それを新しい下書きにする。どちらにも無ければ（相手が見たうえで直した・消した）、作り直さない。
    */
   async leave(): Promise<void> {
     await this.#inTurn(async () => {
@@ -261,18 +283,25 @@ export class RouteKeeper {
       const { trash, stash } = await this.#setup.records.putAside('routeDraft', mine.id);
       const isBeaten = [...trash, ...stash].some(({ why, value }) => (why === 'gone' || why === 'lost') && value.stops !== undefined && sameStops(value.stops, mine.stops));
       const draft: RouteDraft = { ...mine, id: newId<RouteDraftId>(), createdAt: this.#now() };
-      const isCopied = await this.#setup.records.together(async (hand): Promise<boolean> => {
+      const left = await this.#setup.records.together(async (hand): Promise<'copied' | 'cleared' | 'as-is'> => {
         const base = mine.base === null ? { stops: [] } : await hand.get('routeVersion', mine.base.version);
         if (isMine(await hand.get('routeDraft', mine.id), mine)) {
-          if (mine.origin === 'own' && mine.name === null && base && sameStops(base.stops, mine.stops)) await hand.remove('routeDraft', mine.id);
-          return false;
+          if (mine.origin !== 'own' || mine.name !== null || !base || !sameStops(base.stops, mine.stops)) return 'as-is';
+          await hand.remove('routeDraft', mine.id);
+          return 'cleared';
         }
-        if (!isBeaten) return false;
+        if (!isBeaten) return 'as-is';
         const route = mine.base === null ? null : await hand.get('route', mine.base.route);
         const current = route ? await hand.get('routeVersion', route.currentVersion) : null;
-        return current && sameStops(current.stops, mine.stops) ? false : hand.put('routeDraft', draft);
+        if (current && sameStops(current.stops, mine.stops)) return 'as-is';
+        await hand.put('routeDraft', draft);
+        return 'copied';
       });
-      if (isCopied) this.#draft = draft;
+      if (left === 'copied') this.#draft = draft;
+      if (left === 'cleared') {
+        this.#draft = null;
+        this.#settled = mine.stops;
+      }
     }).finally(this.#setup.send);
   }
 }

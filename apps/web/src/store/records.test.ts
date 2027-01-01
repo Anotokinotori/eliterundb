@@ -867,7 +867,7 @@ describe('見ながら、作る・書き換える・消す口（Records の toge
   });
 
   it('ごみ箱の一覧と件数は、中身が、どれかの版と同じ下書きと、空の下書きを、除く。下書きが無ければ、版を読まない', async () => {
-    const { records, probe, close } = bench();
+    const { db, records, probe, close } = bench();
     try {
       await records.put('route', ROUTE);
       await records.put('routeVersion', versionOf(1, 2));
@@ -887,6 +887,12 @@ describe('見ながら、作る・書き換える・消す口（Records の toge
       const { trash, stash } = await records.putAside('routeDraft');
       expect([trash.map(({ id }) => id), stash]).toEqual([[ID.route4, ID.route3, ID.route2, ID.route1], []]);
       expect((await records.putAside('routeDraft', ID.route3)).trash.map(({ id }) => id)).toEqual([ID.route3]);
+      // 前の形の行（点の列が、今の形で読めない）があっても、ほかの行は、読める。その行も、一覧に残る（戻せない、と出る）。
+      const old: JsonObject[] = [{ name: null }, { stops: 'x' }, { stops: [null, null] }, { stops: [{ kind: 'warp' }] }];
+      const oldVersions: JsonObject[] = [{}, { stops: 'x' }, { stops: [null] }];
+      await db.trash.bulkAdd(old.map((value) => ({ kind: 'routeDraft', id: ID.draft, value, at: AT, why: 'gone' as const })));
+      await db.items.bulkPut(oldVersions.map((value, n) => toRow({ kind: 'routeVersion', id: `old-${n}`, value, seq: 0, own: {}, dirty: ['*'], known: false, rejected: null, over: false, pass: 0 })));
+      expect([(await records.leftovers()).trash.length, (await records.holdings()).trash]).toEqual([3 + old.length, 3 + old.length]);
     } finally {
       close();
     }

@@ -7,7 +7,7 @@ import type { RouteKeeper, Saved } from './route-keeper.ts';
 // 2台と、それぞれ2つのタブで、直す・保存する・別案にする・離れる・落ちる・消す・戻す・つなぐ、を、でたらめに混ぜる（種は固定）。
 // 1手ごとに見ること：
 // - 本人が直した中身（そのあと、本人がさらに直したものは、除く）が、画面・下書き・版・負けた分のどこかに、見える形である。
-// - 今の版が替わるのは、本人が見ていた版からだけ。版は、減らない。別案の中身は、その別案を直した人の分だけ。
+// - 今の版が替わるのは、本人が見ていた版（か、それと同じ中身の版）からだけ。版は、減らない。別案の中身は、その別案を直した人の分だけ。
 
 interface Tab {
   readonly phone: Phone;
@@ -58,13 +58,18 @@ async function live(seed: number, steps: number, count: Record<string, number>):
     if (way === 0) return began(tab, tab.phone.keeper({ base: null, stops: [] }), 0, null);
     if (view?.version) began(tab, tab.phone.keeper({ base: { route: id, version: view.version.id }, stops: view.version.stops }), markOf(view.version), view.version.id);
   };
+  const contentOf = async ({ phone }: Tab, id: RouteVersionId | null): Promise<unknown> => {
+    const version = id === null ? null : await phone.records.get('routeVersion', id);
+    return version ? markOf(version) : id;
+  };
   const answered = async (tab: Tab, keeper: RouteKeeper, press: Promise<Saved>, seen: RouteVersionId | null): Promise<void> => {
     const saved = await press;
     count[saved.type] = (count[saved.type] ?? 0) + 1;
     if (saved.type === 'saved') {
       versions += 1;
       routes.add(saved.route.id);
-      expect([saved.version.parent, markOf(saved.version)]).toEqual([seen, tab.content]);
+      // 替えたのは、見ていた版か、それと同じ中身の版だけ。
+      expect([await contentOf(tab, saved.version.parent), markOf(saved.version)]).toEqual([await contentOf(tab, seen), tab.content]);
       tab.seen = saved.version.id;
     } else if (saved.type === 'same') tab.seen = saved.version.id;
     else if (saved.type === 'aside') {
@@ -144,8 +149,8 @@ async function live(seed: number, steps: number, count: Record<string, number>):
 }
 
 const count: Record<string, number> = {};
-it.each([1, 2, 3, 4])('でたらめな出来事の続きで、失う・黙って替わる、が起きない（%i）', async (seed) => {
-  for (let round = 0; round < 8; round += 1) await live(seed * 1000 + round, 50, count);
+it.each([1, 2, 3, 4, 5, 6, 7, 8])('でたらめな出来事の続きで、失う・黙って替わる、が起きない（%i）', async (seed) => {
+  for (let round = 0; round < 4; round += 1) await live(seed * 1000 + round, 50, count);
 });
 it('上の続きに、どの答えも、落ちるのも、出ている', () => {
   expect(Object.keys(count).toSorted()).toEqual(['apart', 'aside', 'crash', 'gone', 'kept', 'moved', 'same', 'saved']);

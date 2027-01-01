@@ -58,7 +58,7 @@ export class Phone {
 
   /** 続きから、直す。 */
   resume(draft: RouteDraft): RouteKeeper {
-    return this.keeper({ base: draft.base, stops: draft.stops, draft });
+    return this.keeper({ draft });
   }
 
   /** つないで、送るものと、受け取るものが、無くなるまで回す。 */
