@@ -113,9 +113,6 @@
     .head {
       column-gap: 8px;
     }
-    .roomy {
-      display: none;
-    }
     .brand {
       flex: 1;
     }

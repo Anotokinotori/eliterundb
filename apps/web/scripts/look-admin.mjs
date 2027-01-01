@@ -1406,10 +1406,27 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       const BUSY = '効かせられませんでした。混んでいます。少し待って、もう一度、押してください。';
       same('できなかったら、窓の中で言う', await until(() => sure.getByRole('alert').textContent(), BUSY), BUSY);
       await until(() => button(sure, '効かせる').getAttribute('aria-disabled'), null);
+      desk.since = desk.now(); // 待ちきれなかった操作が、あとから効いた
       await button(sure, 'やめる').click();
       await sure.waitFor({ state: 'detached' });
+      same('できなかったあと、窓を閉じたら、読み直す', await until(async () => (await works(page))[2].startsWith('効いています（'), true));
+      desk.since = null;
+      await askAgain(page);
+      await until(async () => (await works(page))[2], '外してあります');
       await begin();
       same('開き直すと、前の訳は、残っていない', await sure.getByRole('alert').textContent(), '');
+      desk.early['records/daily'] = [null, null];
+      await button(sure, '効かせる').click();
+      await sure.getByRole('alert').getByText('効いたと、確かめられませんでした。', { exact: false }).waitFor();
+      same('答えも読み直しも来なければ、窓の後ろの頭でも、分からないと言う', await until(async () => (await page.locator('header').first().innerText()).includes('1日1投稿：分かりません'), true));
+      await until(() => button(sure, '効かせる').getAttribute('aria-disabled'), null);
+      await button(sure, '効かせる').click();
+      await told(page, '1日1投稿を、効かせました。次の申請から、数えます');
+      same('次の操作が通ったら、「分からない」を下げる', await until(async () => ON.test(await sign.innerText()), true));
+      await calm(page);
+      await button(part, '外す').click();
+      await told(page, '1日1投稿を、外しました');
+      await begin();
       desk.early['records/daily'] = null;
       desk.since = desk.now(); // サーバーでは、効いていた
       await button(sure, '効かせる').click();
@@ -1614,6 +1631,8 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
         const limit = sureOf(page, '1日1投稿を効かせますか');
         await limit.waitFor();
         await calm(page);
+        const spare = (el) => Math.round(el.getBoundingClientRect().top - el.parentElement.getBoundingClientRect().top - parseFloat(getComputedStyle(el.parentElement).paddingTop) - parseFloat(getComputedStyle(el.parentElement).borderTopWidth));
+        same(`${what}：言うことが無いあいだは、足に余りが無い`, await button(limit, '効かせる').evaluate(spare), 0);
         desk.early['records/daily'] = json(429, {}, { 'retry-after': '20' });
         same(`${what}：1日1投稿を、効かせられなかった訳`, await press(limit, '効かせる', '効かせられませんでした。'));
         await button(limit, 'やめる').click();
@@ -1649,7 +1668,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
           desk.stops = [{ name: 'site', stoppedAt: NOW }];
           desk.changed();
           await askAgain(page);
-          await page.locator('header').first().getByText('停止中').waitFor();
+          await page.locator('header').first().getByText('サイト停止中').waitFor();
           await still(page);
           same(`${width}・${what}・ほかの端末で、サイトを止めた`, await places(), was);
           quiet(page, `${width}・${what}`);

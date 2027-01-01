@@ -189,6 +189,6 @@
     font-weight: var(--font-weight-bold);
   }
   .told:empty {
-    margin-bottom: -10px; /* 規格外：空のときは、あいだも取らない（足の gap の分） */
+    position: absolute; /* 空のときは、あいだ（足の gap）も取らない。あとから入る言葉を読み上げるために、消さずに置く */
   }
 }

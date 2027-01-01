@@ -910,7 +910,7 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
       const WAITS = 'ほかのタブが、このデータを使っています。そのタブを閉じると、消し終わります。';
       await until(() => dialog(pc).getByRole('status').textContent(), WAITS);
       const size = pc.viewportSize();
-      await pc.setViewportSize({ width: 320, height: 568 });
+      await pc.setViewportSize({ width: 667, height: 375 });
       await settled(pc);
       same('低い画面でも、訳が見える', await dialog(pc).getByRole('status').evaluate((el) => { const r = el.getBoundingClientRect(); return [r.top + 3, r.bottom - 3].every((y) => el.contains(document.elementFromPoint(r.left + 6, y))); }));
       await pc.setViewportSize(size);
