@@ -150,8 +150,10 @@ test('道具：環境が無いとき。--required が無ければ、0 で終わ�
   assert.deepEqual(hard.written, [['OUT', 'ready=false\n']]);
   assert.deepEqual(hard.err, ['環境（production）が、無い。']);
   assert.deepEqual(hard.out, ['::error::環境（production）が、無い。']);
-  // 毎週の絵と地図（hosting）も、同じ。
-  assert.equal((await runMain(['--environment', 'hosting', '--required'], fake(404, 404))).code, 1);
+  // 毎週の絵と地図（hosting）も、同じ。無いときも、決まりが足りないときも、1 で止まる。
+  for (const f of [fake(404, 404), fake(200, 200, good({ deployment_branch_policy: null }))]) {
+    assert.equal((await runMain(['--environment', 'hosting', '--required'], f)).code, 1);
+  }
 });
 
 test('道具：決まりが足りなければ、1 で止まり、ready=false を書く（--reviewers を付けたときだけ、承認の決まりも見る）', async () => {
