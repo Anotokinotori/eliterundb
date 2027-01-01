@@ -1,5 +1,5 @@
 // 確認待ちの1種類め：入室の申請（GTM-DEC-0006・0008。DK-0205）。
-import { type MouseEvent, useEffect, useState } from 'react';
+import { type MouseEvent, useEffect, useRef, useState } from 'react';
 import type { OkBody } from '../../api/ask.ts';
 import type { ApiClient } from '../../api/client.ts';
 import { useSession } from '../../app/context.tsx';
@@ -8,32 +8,51 @@ import { Act } from '../../ui/act.tsx';
 import { useFresh } from '../../ui/fresh.ts';
 import { clearFail, notify } from '../../ui/notice-list.ts';
 import styles from './admin.module.css';
-import { DESK, type Send, tellMiss, useCall, useRead, useWho } from './desk.ts';
+import { CARD, DESK, type Send, tellMiss, useCall, useRead, useStill, useWho } from './desk.ts';
 import { DiscordId } from './parts.tsx';
+import type { Miss } from './pass.ts';
 import type { Settle, Source } from './queue.tsx';
 
 const read = (client: ApiClient, options: Parameters<Send<never>>[1]) => client.api.admin.applications.$get({}, options);
 type Application = OkBody<Awaited<ReturnType<typeof read>>>['applications'][number];
 
-/** 画面に戻ったとき、前に読んでから、これだけたっていれば、読み直す（ミリ秒）。 */
-const REST = 60_000;
+const NONE = 'の申請は、もうありませんでした';
 const nameOf = ({ discordName }: Application) => (discordName === '' ? '名前なし' : discordName);
+
+/** 1件を済ませる口。 */
+type Hand = {
+  /** 済んだ1件を外す。did：「を、許可しました」。 */
+  readonly settle: (one: Application, did: string) => void;
+  /** 一覧を読み直す。返すもの：まだ並んでいるか（読めなければ、並んでいるとみる）。gone：もう並んでいなければ（あとから読めたときも）、言うこと。 */
+  readonly left: (one: Application, gone: string) => Promise<boolean>;
+};
 
 export function useApplications(settled: Settle): Source {
   const { body, miss, again, change } = useRead(read);
+  const words = (one: Application, did: string) => `${nameOf(one)}（${one.discordId ?? '番号なし'}）${did}`;
+  /** 済んだか分からない分：アカウントの番号 → もう並んでいなければ、言うこと。 */
+  const unsure = useRef(new Map<string, string>());
   useEffect(() => {
-    let last = Date.now();
-    const back = () => {
-      if (document.visibilityState === 'hidden' || Date.now() - last < REST) return;
-      last = Date.now();
-      void again();
-    };
-    document.addEventListener('visibilitychange', back);
-    return () => document.removeEventListener('visibilitychange', back);
-  }, [again]);
-  /** 済んだ1件を外す。手元の分（200件まで）が尽きて、まだ残っていれば、続きを読む。 */
-  const settle = (one: Application, did: string) => {
-    settled(`${nameOf(one)}（${one.discordId ?? '番号なし'}）${did}`);
+    if (body === null) return;
+    for (const [id, gone] of unsure.current) {
+      if (body.applications.some(({ accountId }) => accountId === id)) continue;
+      unsure.current.delete(id);
+      settled(gone);
+    }
+  }, [body, settled]);
+  const left: Hand['left'] = async (one, gone) => {
+    const { current: asked } = unsure;
+    if (gone !== NONE || !asked.has(one.accountId)) asked.set(one.accountId, words(one, gone)); // 前の答えが来なかった分が残っていれば、そちらを言う
+    const reply = await again();
+    if (reply.type !== 'ok') return true;
+    const here = reply.body.applications.some(({ accountId }) => accountId === one.accountId);
+    if (here) asked.delete(one.accountId);
+    return here;
+  };
+  /** 手元の分（200件まで）が尽きて、まだ残っていれば、続きを読む。 */
+  const settle: Hand['settle'] = (one, did) => {
+    unsure.current.delete(one.accountId);
+    settled(words(one, did));
     change(({ applications, total }) => ({ applications: applications.filter(({ accountId }) => accountId !== one.accountId), total: Math.max(0, total - 1) }));
     if (body !== null && body.applications.length <= 1 && body.total > 1) void again();
   };
@@ -48,60 +67,67 @@ export function useApplications(settled: Settle): Source {
         at: one.appliedAt,
         title: nameOf(one),
         about: `${whenWord(one.appliedAt)} に申請${one.invited ? '・先に声をかけた人' : ''}`,
-        open: <Applicant one={one} settle={settle} again={again} />,
+        open: <Applicant one={one} settle={settle} left={left} />,
       })) ?? null,
   };
 }
 
 /** 開いている1件。次の人に替わっても、同じ部品のまま、中身だけが替わる（ボタンの場所と焦点が動かない）。 */
-function Applicant({ one, settle, again }: { one: Application; settle: (one: Application, did: string) => void; again: () => Promise<unknown> }) {
+function Applicant({ one, settle, left }: { one: Application } & Hand) {
   const call = useCall();
   const who = useWho();
   const { askSession } = useSession();
+  const staying = useStill();
   const [doing, setDoing] = useState<'grant' | 'refuse' | null>(null);
   const fresh = useFresh(one.accountId);
   const json = { accountId: one.accountId };
-  const during = (what: 'grant' | 'refuse', act: () => Promise<void>) => ({
+  // できなかった知らせの「もう一度」は、この1件のこと。次の人に替わったら、下げる。
+  useEffect(() => () => clearFail(CARD), [one.accountId]);
+  const during = (what: 'grant' | 'refuse', act: (still: () => boolean) => Promise<void>) => ({
     pending: doing === what,
     'aria-disabled': doing !== null,
     onClick: ({ timeStamp }: MouseEvent) => {
       if (doing !== null || fresh(timeStamp)) return;
-      clearFail(DESK);
+      clearFail(DESK, CARD);
       setDoing(what);
-      void act().finally(() => setDoing(null));
+      void act(staying()).finally(() => setDoing(null));
     },
   });
-  const grant = async () => {
+  /** できなかったか、できたか分からない。一覧を読んでから言う：もう並んでいなければ、同じ所に次の人が来ている。「もう一度」と言うと、次の人に当たる。 */
+  const missed = async (what: string, can: string, miss: Miss, still: () => boolean) => {
+    const gone = miss.type === 'offline' ? `の申請は、もうありません。${what}は、届いていたようです` : NONE;
+    if (miss.type === 'refused' || (await left(one, gone))) tellMiss(`${nameOf(one)}を${can}`, miss, still, CARD);
+  };
+  const grant = async (still: () => boolean) => {
     const reply = await call((client, options) => client.api.admin.applications.grant.$post({ json }, options), true);
     if (one.accountId === who) void askSession(); // 自分の申請を通した：すぐ、ほかの画面にも入れるように
-    if (reply.type === 'ok' && reply.body.granted) return settle(one, 'を、許可しました');
-    if (reply.type === 'ok') notify({ tone: 'fail', key: DESK, text: `${nameOf(one)}を、許可できませんでした。申請がもう無いか、Discord の番号が外れています。` });
-    else tellMiss('許可', reply);
-    // どちらかは・できていて答えだけが来なかったのかは、一覧で分かる。
-    if (reply.type !== 'refused') await again();
+    if (reply.type !== 'ok') return missed('許可', '許可', reply, still);
+    if (reply.body.granted) return settle(one, 'を、許可しました');
+    if (await left(one, NONE)) notify({ tone: 'fail', key: CARD, still, text: `${nameOf(one)}を、許可できませんでした。申請がもう無いか、Discord の番号が外れています。` });
   };
-  const refuse = async () => {
+  const refuse = async (still: () => boolean) => {
     const reply = await call((client, options) => client.api.admin.applications.refuse.$post({ json }, options), true);
-    if (reply.type === 'ok') return settle(one, reply.body.refused ? 'を、見送りました' : 'の申請は、もうありませんでした');
-    tellMiss('見送ることが', reply);
-    if (reply.type !== 'refused') await again();
+    if (reply.type !== 'ok') return missed('見送り', '見送ることが', reply, still);
+    settle(one, reply.body.refused ? 'を、見送りました' : NONE);
   };
   return (
     <div className={styles.split}>
-      <dl className={styles.facts}>
-        <dt>名前</dt>
-        <dd className={styles.who}>{nameOf(one)}</dd>
-        <dt>Discord の番号</dt>
-        <dd>{one.discordId === null ? '外れています' : <DiscordId id={one.discordId} />}</dd>
-        <dt>申請</dt>
-        <dd>{whenWord(one.appliedAt)}</dd>
-        {one.invited ? (
-          <>
-            <dt>控え</dt>
-            <dd className={styles.mark}>先に声をかけた人</dd>
-          </>
-        ) : null}
-      </dl>
+      <div className={styles.seen}>
+        <dl className={styles.facts}>
+          <dt>名前</dt>
+          <dd className={styles.who}>{nameOf(one)}</dd>
+          <dt>Discord の番号</dt>
+          <dd>{one.discordId === null ? '外れています' : <DiscordId id={one.discordId} />}</dd>
+          <dt>申請</dt>
+          <dd>{whenWord(one.appliedAt)}</dd>
+          {one.invited ? (
+            <>
+              <dt>控え</dt>
+              <dd className={styles.mark}>先に声をかけた人</dd>
+            </>
+          ) : null}
+        </dl>
+      </div>
       <div className={styles.acts}>
         {one.detached ? (
           <p className={styles.cannot}>Discord の番号が外れたアカウントなので、許可できません。</p>
@@ -113,7 +139,7 @@ function Applicant({ one, settle, again }: { one: Application; settle: (one: App
         <Act within="[data-open]" tone="quiet" {...during('refuse', refuse)}>
           見送る
         </Act>
-        <p className={styles.note}>見送っても、相手の画面は「確認中」のままです。入口から入り直すと、また、ここに並びます。</p>
+        <p className={styles.note}>見送っても、相手の画面は「確認中」のままです。相手が、もう一度トークンを入れて申請すると、また、ここに並びます。</p>
       </div>
     </div>
   );

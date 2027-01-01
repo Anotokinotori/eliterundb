@@ -185,6 +185,29 @@ test('同じ人が、すぐ入り直したら、出なかったことにする�
   expect(to()).toHaveLength(3);
 });
 
+test('頭より先に出た画面が読んだ分は、頭が入っても、捨てない。前にいた人の確かめは、数えない', async () => {
+  const { pass, caller, to } = rig();
+  pass.heard(NEEDED, 0);
+  pass.entered(caller());
+  expect(pass.shown()).toMatchObject({ at: 'needed', turn: 0 });
+  await pass.check(caller());
+  pass.left(null);
+  await vi.runAllTimersAsync();
+  const { turn } = pass.shown();
+  pass.heard(NEEDED, turn);
+  pass.entered(caller('b1'));
+  expect(pass.shown()).toMatchObject({ at: 'needed', turn });
+  pass.left(caller('b1'));
+  await vi.runAllTimersAsync();
+  expect(to()).toEqual(['challenge', 'verify']);
+  // 読んで通っていたなら、出るときに、消してもらう。
+  pass.heard(OK, pass.shown().turn);
+  pass.entered(caller('b1'));
+  pass.left(caller('b1'));
+  await vi.runAllTimersAsync();
+  expect(to()).toEqual(['challenge', 'verify', 'leave']);
+});
+
 test('人が替わったあとに、前の人の確かめの答えが届いても、次の人の今にしない', async () => {
   let answer: (response: Response) => void = () => {};
   const { pass, caller, to } = rig({ verify: () => new Promise((done) => (answer = done)) });
@@ -196,6 +219,19 @@ test('人が替わったあとに、前の人の確かめの答えが届いて�
   answer(json(200, { until: 1 }));
   expect(await checking).toBeNull();
   expect(pass.shown().at).toBe('unknown');
+});
+
+test('出たことを伝えるのを待つあいだに、やめたら、挑戦も、もらいに行かない', async () => {
+  const { pass, caller, to } = rig({ leave: () => new Promise(() => {}) });
+  pass.entered(caller());
+  pass.heard(OK, pass.shown().turn);
+  pass.left(caller());
+  await vi.advanceTimersByTimeAsync(0);
+  const checking = pass.check(caller());
+  pass.put(true);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(await checking).toBeNull();
+  expect(to()).toEqual(['leave']);
 });
 
 test('ページから出たら、今と挑戦を捨てる。生き返っても、聞き直すまで、見せない', async () => {

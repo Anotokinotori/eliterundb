@@ -450,7 +450,7 @@ describe('管理の確かめ（beginCheck・finishCheck・endCheck）', () => {
 
   test('やめると、このログインの確かめだけが、消える。ログアウト・アカウントを消したときも、消える', async () => {
     const { token: first } = await pass(tokens.admin, NOW);
-    const { token: second } = await pass(await startSession(db, 'acc-admin', EPOCH, NOW), NOW);
+    const { token: second } = await pass(await startSession(db, 'acc-admin', EPOCH, NOW + 1), NOW + 1);
     expect(await checks()).toHaveLength(2);
     await endCheck(db, await adminNow(NOW + 2000, first));
     expect((await checks()).map((row) => row.session)).toStrictEqual([(await adminNow(NOW + 2000, second)).session]);
@@ -465,6 +465,18 @@ describe('管理の確かめ（beginCheck・finishCheck・endCheck）', () => {
     await db.prepare(`DELETE FROM accounts WHERE id = 'acc-admin'`).run();
     expect(await checks()).toStrictEqual([]);
   }, D1_HEAVY_MS);
+
+  test('確かめが通った答えの届く前に、前の合言葉でログアウトしても、新しい合言葉のログインは残らない。ほかの端末のログインは、残る', async () => {
+    const other = await startSession(db, 'acc-admin', EPOCH, NOW + 1);
+    const { token } = await pass(tokens.admin, NOW + 2);
+    expect(await standingAt(token, NOW + 5000)).toBe('checked');
+    await endSession(db, tokens.admin);
+    expect(await standingAt(token, NOW + 5000)).toBe('signed-out');
+    expect(await standingAt(tokens.admin, NOW + 5000)).toBe('signed-out');
+    expect(await checks()).toStrictEqual([]);
+    expect(await standingAt(other, NOW + 5000)).toBe('login');
+    expect(await standingAt(tokens.other, NOW + 5000)).toBe('none');
+  });
 
   test('無いログインの行には、確かめを、始められない（投げる）', async () => {
     const admin = await adminNow(NOW);

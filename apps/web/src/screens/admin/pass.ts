@@ -111,6 +111,7 @@ export class Pass {
   async #check({ client, headers }: Caller, stop: AbortSignal): Promise<CheckWhy | null> {
     if (!this.#device.able()) return 'browser';
     await this.#leaving;
+    if (stop.aborted) return null;
     if (this.#held === null || this.#device.now() - this.#held.at > KEEP) {
       const begun = await ask((init) => client.api.admin.passkey.challenge.$post({}, { init, headers }), REPLY_WAIT);
       if (stop.aborted) return null;
@@ -141,11 +142,11 @@ export class Pass {
     return done.type === 'refused' && done.code === 'passkey-needed' ? 'wrong' : done;
   }
 
-  /** 管理の画面に入った。いま出たばかりの人なら、出なかったことにする。別の人なら、前の人の今と挑戦を、すぐ捨てる。 */
+  /** 管理の画面に入った。いま出たばかりの人なら、出なかったことにする。別の人なら、前の人の今と挑戦を、すぐ捨てる。だれもいなかったなら、いまの今は、頭より先に出た画面が、この人として読んだ分：そのまま使う。 */
   readonly entered = (caller: Caller) => {
     const who = caller.headers[ACCOUNT_HEADER] ?? '';
     clearTimeout(this.#going);
-    if (this.#who !== who) {
+    if (this.#who !== '' && this.#who !== who) {
       this.#live = false;
       this.#forget();
     }
@@ -156,7 +157,8 @@ export class Pass {
     this.#going = setTimeout(() => {
       this.#who = '';
       this.#forget();
-      if (caller !== null) this.#leaving = this.#leave(caller);
+      if (caller === null) this.#live = false;
+      else this.#leaving = this.#leave(caller);
     });
   };
   async #leave({ client, headers }: Caller) {

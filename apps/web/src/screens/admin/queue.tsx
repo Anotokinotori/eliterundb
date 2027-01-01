@@ -8,9 +8,9 @@ import { useFresh } from '../../ui/fresh.ts';
 import { announce } from '../../ui/notice-list.ts';
 import styles from './admin.module.css';
 import { useApplications } from './applications.tsx';
-import { tellWaiting, usePass, useWho } from './desk.ts';
+import { tellWaiting } from './desk.ts';
 import { Invited } from './invited.tsx';
-import { Unread } from './parts.tsx';
+import { Desk, Unread } from './parts.tsx';
 import type { Miss } from './pass.ts';
 
 type Item = {
@@ -36,11 +36,11 @@ export type Source = {
 /** 1件を済ませたことを、言う（次の1件のそばに残す）。 */
 export type Settle = (did: string) => void;
 
-/** ページから出ているあいだは、前の答えごと外す（pass.ts の hide）。人が替わったら、前の人の分を出したままにせず、はじめから読む。 */
-export function Queue() {
-  const who = useWho();
-  return usePass().away ? <Waiting /> : <List key={who} />;
-}
+export const Queue = () => (
+  <Desk>
+    <List />
+  </Desk>
+);
 
 function List() {
   const [did, setDid] = useState('');

@@ -3,6 +3,8 @@ import styles from './admin.module.css';
 import { GROUPS, haltWith, nameOf } from './stop-words.ts';
 
 const ALL = ['site', ...GROUPS.flatMap(({ names }) => names)];
+/** サイト全体が止まったときの、`/api/health` の答え（`site` の字そのものは、止まっていなくても、出る）。 */
+const SITE = <><code>site</code> が <code>true</code> </>;
 
 /** name：止めたい物。無ければ、どれにも使える書き方。held：いま、設定で止めている物。 */
 export function HaltGuide({ name, held }: { name?: string; held: readonly string[] }) {
@@ -15,7 +17,9 @@ export function HaltGuide({ name, held }: { name?: string; held: readonly string
           {held.length === 0 ? 'HALT がもうあれば、入っていた名前も、空白で区切って並べる。' : null}
         </li>
         <li>
-          このサイトの <code>/api/health</code> を開き、halt に、その名前が出ていれば、止まっている。
+          このサイトの <code>/api/health</code> を開いて、<code>halt</code> の中を見る。
+          {name === undefined ? <>サイト全体は {SITE}なら、ほかは <code>features</code> にその名前があれば</> : name === 'site' ? <>{SITE}なら</> : <><code>features</code> に <code>{name}</code> があれば</>}
+          、止まっている。<code>readable</code> が <code>false</code> なら、値の書きまちがいで、全部が止まっている。
         </li>
       </ol>
       {name === undefined ? (
@@ -24,7 +28,7 @@ export function HaltGuide({ name, held }: { name?: string; held: readonly string
             <div key={one}>
               <dt>{nameOf(one)}</dt>
               <dd>
-                <code>{one}</code>
+                <code>{haltWith(held, one)}</code>
               </dd>
             </div>
           ))}

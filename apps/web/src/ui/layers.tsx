@@ -1,5 +1,5 @@
 // いま開いている入れ物の並びと、その上に出す窓の置き場所（DK-0152）。
-// 使うのは、入れ物の部品（overlay.tsx・side-panel.tsx）と、戻る操作を受ける所（navigation/）と、枠だけ。画面からは使わない。
+// 使うのは、入れ物の部品（overlay.tsx・side-panel.tsx）と、戻る操作を受ける所（navigation/）と、枠と、管理の画面の頭だけ。ほかの画面からは使わない。
 import { createContext, type ReactNode, useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 type Layer = {
@@ -15,9 +15,12 @@ type Layer = {
 /** 下から上。 */
 let open: readonly Layer[] = [];
 const watchers = new Set<() => void>();
+const tell = () => {
+  for (const heard of watchers) heard();
+};
 function change(next: readonly Layer[]) {
   open = next.toSorted((a, b) => a.deep - b.deep); // 重ねた2つを、いちどに開くと、上のほうが先に来る
-  for (const heard of watchers) heard();
+  tell();
 }
 const watch = (heard: () => void) => {
   watchers.add(heard);
@@ -42,6 +45,19 @@ export const InClosing = createContext(false);
 
 const Windows = createContext<ReactNode>(null);
 const InWindow = createContext(false);
+/** 束の中から足した窓。枠の窓の、次に置く。 */
+let added: ReactNode = null;
+/** 枠が書けない窓（管理の束にある、確かめの窓）を1つ、枠の窓と同じ所に出す。node：描くたびに替わらない物。 */
+export function useWindow(node: ReactNode) {
+  useLayoutEffect(() => {
+    added = node;
+    tell();
+    return () => {
+      added = null;
+      tell();
+    };
+  }, [node]);
+}
 
 /** 入れ物の部品が呼ぶ：開いているあいだ、並びに入れる。返すもの：この入れ物の印。 */
 export function useLayer(shown: boolean, onClose: () => void, addressed: boolean): string {
@@ -80,6 +96,7 @@ const placeOf = (layer: string | null) => {
 /** 窓の置き場所。入れ物の部品と、枠の外側に、1つずつ。 */
 export function TopSlot({ layer }: { layer: string | null }) {
   const windows = useContext(Windows);
+  const more = useSyncExternalStore(watch, () => added);
   const place = useSyncExternalStore(watch, () => placeOf(layer));
   const [here, setHere] = useState(false);
   // 一緒に閉じた入れ物と窓は、そのまま一緒に消える。窓だけが開いたままなら、残った所へ移す（2つ出さない）。
@@ -87,7 +104,10 @@ export function TopSlot({ layer }: { layer: string | null }) {
   if (!here || windows === null) return null;
   return (
     <Windows value={null}>
-      <InWindow value={true}>{windows}</InWindow>
+      <InWindow value={true}>
+        {windows}
+        {more}
+      </InWindow>
     </Windows>
   );
 }

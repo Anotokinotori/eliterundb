@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { add, announce, clearFail, drop, EMPTY, hold, lasts, leave, type List, type Notice, notices, notify, recheck, visible } from './notice-list.ts';
+import { add, announce, clearFail, drop, dropFail, EMPTY, hold, lasts, leave, type List, type Notice, notices, notify, recheck, visible } from './notice-list.ts';
 
 const texts = (list: List) => visible(list).map((n) => n.text);
 /** 続けて出す。id は、出した順。 */
@@ -89,6 +89,8 @@ test('やり直すときに、前の失敗を下げる。見せている物は�
   // すぐに、また失敗したら、新しい知らせになる。
   const again = notify(fail('A', 'A'));
   expect(now()).toEqual(['A', 'B']);
+  dropFail('A', '無い物'); // 見せている物も、すぐ外す
+  expect(now()).toEqual(['B']);
   for (const one of [...close, again]) one();
   expect(texts(notices.list())).toEqual([]);
 });

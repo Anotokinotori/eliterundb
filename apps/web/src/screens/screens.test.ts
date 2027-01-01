@@ -1,4 +1,5 @@
 import { onceMarkSchema, PAGE_KEYS, type PageKey, PAGES, SHEETS } from '@eliterundb/domain';
+import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { FIRSTS } from './firsts.ts';
 import { PAGE_FEATURES } from './features.ts';
@@ -6,6 +7,13 @@ import { place, SCREENS, SHEET_PARTS, SHELLS } from './screens.ts';
 
 test('住所の表にある入れ物には、どれも中身があり、表に無い中身は、無い', () => {
   expect(Object.keys(SHEET_PARTS).sort()).toEqual(Object.keys(SHEETS).sort());
+});
+
+test('管理の画面は、どれも、中身を <Desk> で包む（人が替わったとき・ページから出たときに、前の答えを残さない）', () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const files = [...read('screens.ts').matchAll(/^ {2}(\w+): .*'\.\/(admin\/[\w-]+\.tsx)'/gm)];
+  expect(files.map(([, page]) => page)).toEqual(PAGE_KEYS.filter((page) => PAGES[page].frame === 'admin' && SCREENS[page] !== place));
+  for (const [, page, file = ''] of files) expect(read(file), page).toMatch(/=> \(\n {2}<Desk>/);
 });
 
 test('外側の束：表に無い名前は、無い。外側のある画面を1つでも作ったら、外側もある。同じ外側の画面は、機能も同じ', () => {

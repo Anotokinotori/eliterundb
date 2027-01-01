@@ -105,14 +105,17 @@ export function notify(notice: Notice) {
 /** やり直すときに、前の失敗の知らせ（同じ印の fail）を下げる。閉じるまで残る知らせなので、下げないと、できたあとも残る。 */
 export const clearFail = (...keys: string[]) => takeDown(({ key }) => key !== undefined && keys.includes(key));
 
+/** clearFail と同じ。消えていく動きを見せずに、すぐ外す（ページから出るとき：止まったページには、動きの途中が残る）。 */
+export const dropFail = (...keys: string[]) => takeDown(({ key }) => key !== undefined && keys.includes(key), true);
+
 /** 分かっていることが替わるたびに呼ぶ（ログインの今・同期のつなぎ・サーバーの一覧）。もう当たらない失敗の知らせ（still）を下げる。 */
 export const recheck = () => takeDown(({ still }) => still?.() === false);
 
-function takeDown(isOver: (one: Shown) => boolean) {
+function takeDown(isOver: (one: Shown) => boolean, isNow = false) {
   for (const [at, one] of list.fails.entries()) {
     if (!isOver(one)) continue;
-    if (at < FAILS) notices.leave(one.id);
-    else notices.drop(one.id); // まだ、見せていない
+    if (at < FAILS && !isNow) notices.leave(one.id);
+    else notices.drop(one.id); // すぐ外すか、まだ、見せていない
   }
 }
 

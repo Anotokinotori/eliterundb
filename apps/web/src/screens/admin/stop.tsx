@@ -2,10 +2,11 @@
 //
 // - 答えが返るまで、止まったとは書かない。答えが来なければ、今を読み直して、それで決める。
 // - 設定（HALT）で止めている物は、分けて見せる：ボタンでは戻せない。
-import { type MouseEvent, useState } from 'react';
+import { useState } from 'react';
 import type { StopName } from '@eliterundb/api-contract';
 import type { ApiClient } from '../../api/client.ts';
 import { useSession } from '../../app/context.tsx';
+import { LOOK, POLL } from '../../app/status.ts';
 import { whenWord } from '../../frame/band-words.ts';
 import { Button } from '../../ui/button.tsx';
 import { cx } from '../../ui/cx.ts';
@@ -18,7 +19,7 @@ import { missWord, type Send, useCall, usePass, useRead } from './desk.ts';
 import { HaltGuide } from './halt-guide.tsx';
 import { Unread } from './parts.tsx';
 import type { Miss } from './pass.ts';
-import { GROUPS, heldIn, nameOf, WORDS } from './stop-words.ts';
+import { doesOf, GROUPS, heldIn, isWhole, nameOf, WORDS } from './stop-words.ts';
 
 const read = (client: ApiClient, options: Parameters<Send<never>>[1]) => client.api.admin.site.$get({}, options);
 
@@ -55,35 +56,58 @@ function Board() {
         ? await call((client, options) => client.api.admin.site.stop.$post({ json: { name: name as StopName } }, options), true)
         : await call((client, options) => client.api.admin.site.resume.$post({ json: { name } }, options), true);
     let done = reply.type === 'ok';
+    const others = (now: typeof stops) => now.filter((stop) => stop.name !== name);
+    let rest = others(stops);
     if (reply.type === 'ok') {
-      const others = (now: typeof stops) => now.filter((stop) => stop.name !== name);
       const { body: said } = reply;
       change((now) => ({ ...now, stops: 'stoppedAt' in said ? [...others(now.stops), { name, stoppedAt: said.stoppedAt }] : others(now.stops) }));
     } else if (reply.type !== 'refused') {
+      setAsked((last) => ({ ...last, miss: reply })); // 読み直すあいだも、ほかの止め方を出しておく
       const now = await again();
-      done = now.type === 'ok' && now.body.stops.some((stop) => stop.name === name) === (act === 'stop');
+      if (now.type === 'ok') {
+        rest = others(now.body.stops);
+        done = (rest.length < now.body.stops.length) === (act === 'stop');
+      }
     }
     setGoing(false);
     if (!done) return setAsked((last) => ({ ...last, miss: reply.type === 'ok' ? null : reply }));
     void askHealth(); // 頭の「停止中」と、枠も、同じ今を見る
     setAsked((last) => ({ ...last, open: false }));
-    const what = `「${nameOf(name)}」を`;
     const already = reply.type === 'ok' && 'resumed' in reply.body && !reply.body.resumed;
-    const kept = act === 'resume' && held.includes(name) ? '。設定の HALT でも止めているので、まだ止まったままです' : '';
-    notify({ text: act === 'stop' ? `${what}止めました。次の操作から、効きます` : already ? `「${nameOf(name)}」は、もう戻してありました${kept}` : `${what}戻しました${kept}` });
+    const what = `「${nameOf(name)}」${act === 'stop' ? 'を止めました' : already ? 'は、もう戻してありました' : 'を戻しました'}`;
+    const then =
+      act === 'stop'
+        ? '次の操作から、効きます'
+        : held.includes(name)
+          ? '設定の HALT でも止めているので、まだ止まったままです'
+          : held.includes('site') || rest.some((stop) => isWhole(stop.name))
+            ? 'サイト全体は、まだ止まったままです'
+            : `開いたままの画面は、${(isWhole(name) ? POLL : LOOK) / 60_000}分以内に戻ります`;
+    notify({ text: `${what}。${then}` });
   };
-  const row = (name: string) => <Row key={name} name={name} at={stoppedAt(name)} held={held.includes(name)} ask={ask} />;
+  const saysOf = (name: string) => {
+    const at = stoppedAt(name);
+    if (at !== null) return `${whenWord(at)} から停止中`;
+    return held.includes(name) ? '設定（HALT）で停止中' : name === 'site' && lost.length > 0 ? 'すぐ下の名前で停止中' : null;
+  };
+  const row = (name: string) => <Row key={name} name={name} on={stoppedAt(name) !== null} says={saysOf(name)} ask={ask} />;
   // 確かめがまだか、読めないときは、ほかの止め方を、はじめから開いておく。
   const stuck = at === 'needed' || miss !== null;
+  const off = [...new Set([...stops.map(({ name }) => name), ...held])].map(heldWord);
   return (
     <div className={styles.board}>
-      <p>止めると、次の操作から効きます。もう開いている画面は、そのまま残ります。</p>
-      <ul className={styles.whole}>{row('site')}</ul>
+      <div>
+        <p role="status" className={styles.name}>
+          {body !== null ? `いま止めている物${off.length > 0 ? `：${off.join('・')}` : 'は、ありません。'}` : miss === null ? 'いま止めている物を、読んでいます。' : 'いま止めている物は、分かりません。'}
+        </p>
+        <p>止めると、次の操作から効きます。もう開いている画面は、そのまま残ります。</p>
+      </div>
+      <ul className={styles.whole}>{['site', ...lost.map(({ name }) => name)].map(row)}</ul>
       {miss === null ? null : <Unread what="いま止めている物" miss={miss} again={again} />}
       {held.length === 0 ? null : (
         <div className={styles.held}>
           <h3>設定（HALT）で止めている物</h3>
-          <p>{held.map((name) => (name === 'later' ? 'あとでよい機能' : nameOf(name))).join('・')}</p>
+          <p>{held.map(heldWord).join('・')}</p>
           <p className={styles.note}>ここのボタンでは、戻せません。Cloudflare の画面で、Worker www の秘密 HALT から、名前を消すと、戻ります。</p>
         </div>
       )}
@@ -93,7 +117,6 @@ function Board() {
           <ul className={styles.rows}>{names.map(row)}</ul>
         </section>
       ))}
-      {lost.length === 0 ? null : <ul className={styles.rows}>{lost.map(({ name }) => row(name))}</ul>}
       <details key={String(stuck)} open={stuck} className={styles.fold}>
         <summary>ボタンで止められないとき</summary>
         <HaltGuide held={held} />
@@ -103,19 +126,21 @@ function Board() {
   );
 }
 
-/** 止める物1つ。サイト全体だけは、大きく、赤く出す。 */
-function Row({ name, at, held, ask }: { name: string; at: number | null; held: boolean; ask: (act: Asked['act'], name: string) => void }) {
-  const fresh = useFresh(at === null ? 'stop' : 'resume');
-  const press = (act: Asked['act']) => (event: MouseEvent) => fresh(event.timeStamp) || ask(act, name);
-  const says = at !== null ? `${whenWord(at)} から停止中` : held ? '設定（HALT）で停止中' : null;
+const heldWord = (name: string) => (name === 'later' ? 'あとでよい機能' : nameOf(name));
+
+/** 止める物1つ。サイト全体だけは、大きく、赤く出す。on：ボタンで止めてある。says：いま止まっている訳。 */
+function Row({ name, on, says, ask }: { name: string; on: boolean; says: string | null; ask: (act: Asked['act'], name: string) => void }) {
+  const act = on ? 'resume' : 'stop';
+  const fresh = useFresh(act);
+  const word = on ? '戻す' : '止める';
   return (
     <li className={cx(styles.row, says !== null && styles.off)}>
       <p className={styles.line}>
         <span className={styles.name}>{nameOf(name)}</span> {says === null ? null : <span className={styles.mark}>{says}</span>}
-        {Object.hasOwn(WORDS, name) ? <span className={styles.about}>{WORDS[name as StopName].does}</span> : null}
+        <span className={styles.about}>{doesOf(name)}</span>
       </p>
-      <Button className={at === null && name === 'site' ? styles.stop : undefined} aria-label={`${nameOf(name)}を${at === null ? '止める' : '戻す'}`} onClick={press(at === null ? 'stop' : 'resume')}>
-        {at === null ? '止める' : '戻す'}
+      <Button className={!on && name === 'site' ? styles.stop : undefined} aria-label={`${nameOf(name)}を${word}`} onClick={({ timeStamp }) => fresh(timeStamp) || ask(act, name)}>
+        {word}
       </Button>
     </li>
   );
@@ -124,7 +149,7 @@ function Row({ name, at, held, ask }: { name: string; at: number | null; held: b
 function Sure({ asked: { open, act, name, miss }, going, at, held, close, go }: { asked: Asked; going: boolean; at: number | null; held: readonly string[]; close: () => void; go: () => void }) {
   const fresh = useFresh(open ? `${act} ${name}` : '閉じた');
   const stopping = act === 'stop';
-  const why = miss === null ? null : missWord(miss);
+  const why = miss === null ? null : going ? 'いまの様子を、見に行っています。' : missWord(miss);
   return (
     <Modal
       open={open}
@@ -150,7 +175,7 @@ function Sure({ asked: { open, act, name, miss }, going, at, held, close, go }: 
             <dt>だれに</dt>
             <dd>{name === 'site' ? '管理者のほかの、全員' : '使っている人の、全員'}</dd>
             <dt>どうなる</dt>
-            <dd>{Object.hasOwn(WORDS, name) ? WORDS[name as StopName].does : ''}</dd>
+            <dd>{doesOf(name)}</dd>
           </>
         ) : (
           <>
@@ -171,7 +196,7 @@ function Sure({ asked: { open, act, name, miss }, going, at, held, close, go }: 
       <div role="alert">
         {why === null ? null : (
           <>
-            <p className={styles.why}>{stopping ? `止まったと、確かめられませんでした。${why}` : `戻ったと、確かめられませんでした。${why}`}</p>
+            <p className={styles.why}>{`${stopping ? '止まった' : '戻った'}${going ? 'か、まだ分かりません' : 'と、確かめられませんでした'}。${why}`}</p>
             {stopping ? (
               <>
                 <p>急ぐときは、Cloudflare の画面で止めます。</p>

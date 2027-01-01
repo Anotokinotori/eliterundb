@@ -1,6 +1,6 @@
 // 画面の入口の組み立て（DK-0140）。順：住所を整える → 移る仕組み・サイトの今・端末の側を作る → 描く。
 import { ENTRANCE, type EntranceMode } from '@eliterundb/api-contract';
-import { addressOf, readAddress } from '@eliterundb/domain';
+import { addressOf, type PageKey, readAddress } from '@eliterundb/domain';
 import type { ReactNode } from 'react';
 import { createApiClient } from '../api/client.ts';
 import { Failed, LastResort, Waiting } from '../frame/says.tsx';
@@ -61,8 +61,8 @@ export function openApp(screens: Screens, { mode = ENTRANCE, shells = {}, sheets
   /** 断られたら、サイトの今を聞き直す窓口（ログインを始める・本人への知らせを聞く）。 */
   const heard = createApiClient({ fetch: status.listening((input, init) => fetch(input, init)) });
   const entrance = new Entrance({ mode, status, client: heard, memory: deviceMemory, tab: memory, result: arrived.result });
-  /** 読んではいけないので、読まずに置いた束がある。移るたびに替わるので、読む所（may）で覚える。 */
-  let refused = false;
+  /** 読んではいけないので、束を読まずに置いた画面。読む所（may）で覚える。 */
+  const refused = new Set<PageKey | null>();
   const made: AppParts['made'] = (page) => screens[page] !== place;
   const site: Site = new Site({
     screens,
@@ -78,7 +78,7 @@ export function openApp(screens: Screens, { mode = ENTRANCE, shells = {}, sheets
     // 入室の前は、中の画面の束を、読みに行かない。入口の束は、枠が読む。管理者の画面の束は、管理者だけが読む（入室の前でも）。
     may: (page) => {
       const can = isDesk(page) ? isChief(status.shown().session) : page !== ENTRY && (entrance.ready() || freeToRead(page));
-      if (!can && page !== null && page !== ENTRY) refused = true;
+      if (!can && page !== null && page !== ENTRY) refused.add(page);
       return can;
     },
   });
@@ -126,9 +126,10 @@ export function openApp(screens: Screens, { mode = ENTRANCE, shells = {}, sheets
   const look = () => {
     const came = entrance.ready() && !ready;
     ready = entrance.ready();
-    const could = isDesk(readAddress(location.pathname).page) ? isChief(status.shown().session) : ready;
-    if (!came && !(refused && could)) return;
-    refused = false;
+    const { page } = readAddress(location.pathname);
+    const could = isDesk(page) ? isChief(status.shown().session) : ready;
+    if (!came && !(refused.has(page) && could)) return;
+    refused.clear();
     site.admit();
   };
   entrance.subscribe(look);

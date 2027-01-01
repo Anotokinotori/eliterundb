@@ -5,7 +5,7 @@ import { ask, type OkBody, REPLY_WAIT } from '../../api/ask.ts';
 import type { ApiClient } from '../../api/client.ts';
 import { useClient, useSession } from '../../app/context.tsx';
 import { dayOver } from '../../app/status.ts';
-import { notify } from '../../ui/notice-list.ts';
+import { dropFail, notify } from '../../ui/notice-list.ts';
 import { type Caller, type Miss, pass } from './pass.ts';
 
 /** 窓口の呼び出し1つ。 */
@@ -16,6 +16,31 @@ export const usePass = () => useSyncExternalStore(pass.subscribe, pass.shown);
 export function useWho(): string {
   const { session } = useSession();
   return session.state === 'in' ? session.id : '';
+}
+/** 押したときに呼ぶ：そのときの管理者が、まだ入っているかを答える関数（知らせには、人の名前や番号が入る）。 */
+export function useStill(): () => () => boolean {
+  const { stays } = useSession();
+  return () => stays(({ admin }) => admin);
+}
+/** ページから出ているか。true のあいだは、前の答えを出さない。出るときに、前の答えと、できなかった知らせを捨てる。「戻る」でページごと生き返ったら、ログインの今を聞いてから、戻す。 */
+export function useAway(): boolean {
+  const { askSession } = useSession();
+  useEffect(() => {
+    const hide = () => {
+      pass.hide();
+      dropFail(DESK, CARD);
+    };
+    const back = ({ persisted }: PageTransitionEvent) => {
+      if (persisted) void askSession().then(pass.back);
+    };
+    window.addEventListener('pagehide', hide);
+    window.addEventListener('pageshow', back);
+    return () => {
+      window.removeEventListener('pagehide', hide);
+      window.removeEventListener('pageshow', back);
+    };
+  }, [askSession]);
+  return usePass().away;
 }
 /** いまの管理者として、窓口を呼ぶ形。 */
 export function useCaller(): Caller {
@@ -37,21 +62,28 @@ export function useCall() {
   );
 }
 
-/** 管理の道を読む。開いたときと、確かめが通ったときに読む。send は、描くたびに替わらない物。読めなくても、前に読めた分は残す。 */
+/** 画面に戻ったとき、前に読んでから、これだけたっていれば、読み直す（ミリ秒）。ほかの端末で、済ませたり、止めたりしていることがある。 */
+const REST = 60_000;
+/** もう、この人には開かない、という断り（言うのは、枠）。 */
+const isOut = (miss: Miss) => miss.type === 'refused' && ['signed-out', 'not-admin', 'other-account'].includes(miss.code);
+
+/** 管理の道を読む。開いたとき・確かめが通ったとき・画面に戻ったときに読む。send は、描くたびに替わらない物。読めなくても、前に読めた分は残す（もう開かない人なら、枠が外すのを待たずに、捨てる）。 */
 export function useRead<R extends ReplySource>(send: Send<R>) {
   type Body = OkBody<R>;
   const call = useCall();
   const { turn } = usePass();
   const [now, setNow] = useState<{ body: Body | null; miss: Miss | null }>({ body: null, miss: null });
   /** いちばん後に送った番号と、まだ答えの来ていない数。body：いま映している物。 */
-  const last = useRef({ sent: 0, flying: 0, body: null as Body | null });
+  const last = useRef({ sent: 0, flying: 0, at: 0, body: null as Body | null });
   const again = useCallback(async () => {
     const mine = ++last.current.sent;
     last.current.flying += 1;
+    last.current.at = Date.now();
     const reply = await call(send);
     last.current.flying -= 1;
     if (mine !== last.current.sent) return reply; // あとから送ったほうを使う
     if (reply.type === 'ok') last.current.body = reply.body;
+    else if (isOut(reply)) last.current.body = null;
     setNow({ body: last.current.body, miss: reply.type === 'ok' ? null : reply });
     return reply;
   }, [call, send]);
@@ -72,6 +104,13 @@ export function useRead<R extends ReplySource>(send: Send<R>) {
     void again();
     return () => void (own.sent += 1);
   }, [again, turn]);
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState === 'visible' && Date.now() - last.current.at >= REST) void again();
+    };
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, [again]);
   return { ...now, again, change };
 }
 
@@ -79,15 +118,17 @@ export function useRead<R extends ReplySource>(send: Send<R>) {
 export function missWord(miss: Miss): string | null {
   if (miss.type === 'busy') return dayOver(miss.retryAfterMs) ? '1日の枠が尽きています。戻るのは、朝9時ごろです。' : '混んでいます。少し待って、もう一度、押してください。';
   if (miss.type === 'offline') return '答えが来ませんでした。もう一度、押してください。';
-  const told = miss.code === 'passkey-needed' ? pass.shown().at === 'needed' : ['signed-out', 'not-admin', 'other-account'].includes(miss.code);
+  const told = miss.code === 'passkey-needed' ? pass.shown().at === 'needed' : isOut(miss);
   return told ? null : 'もう一度、押してください。';
 }
 /** 操作の、できなかった知らせの印（やり直すときに、clearFail で下げる）。 */
 export const DESK = 'desk';
-/** 操作ができなかったことを言う。what：「許可」。答えだけが来なかったなら、できたかは分からない。 */
-export function tellMiss(what: string, miss: Miss) {
+/** 開いている1件の、できなかった知らせの印（次の1件に替わったら、下げる）。 */
+export const CARD = 'desk.card';
+/** 操作ができなかったことを言う。what：「許可」。答えだけが来なかったなら、できたかは分からない。still：`useStill` の答え。 */
+export function tellMiss(what: string, miss: Miss, still: () => boolean, key = DESK) {
   const why = missWord(miss);
-  if (why !== null) notify({ tone: 'fail', key: DESK, text: miss.type === 'offline' ? `${what}できたか、分かりません。${why}` : `${what}できませんでした。${why}` });
+  if (why !== null) notify({ tone: 'fail', key, still, text: miss.type === 'offline' ? `${what}できたか、分かりません。${why}` : `${what}できませんでした。${why}` });
 }
 
 // ---- 確認待ちの数。一覧を読んだ画面が言い、頭が見せる ----

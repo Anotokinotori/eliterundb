@@ -21,6 +21,10 @@ export const GROUPS: readonly { readonly title: string; readonly names: readonly
 ];
 /** 止めてある物の名前。いまの版に無い名前（前の版で止めた）は、そのまま出す。 */
 export const nameOf = (name: string) => (Object.hasOwn(WORDS, name) ? WORDS[name as StopName].name : `いまの版に無いもの（${name}）`);
+/** サイト全体を止める名前か。いまの版に無い名前は、サーバーが「サイト全体」として読む。 */
+export const isWhole = (name: string) => name === 'site' || !Object.hasOwn(WORDS, name);
+/** 止めると・止めたままだと、どうなるか。 */
+export const doesOf = (name: string) => (Object.hasOwn(WORDS, name) ? WORDS[name as StopName].does : 'この名前が残っているあいだは、サイト全体が止まったままです。');
 
 export type Halt = { readonly site: boolean; readonly later: boolean; readonly features: readonly string[] };
 /** 設定（HALT）で止めている物の名前。ボタンでは、戻せない。 */

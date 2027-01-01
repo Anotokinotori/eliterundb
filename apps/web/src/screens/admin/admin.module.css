@@ -163,6 +163,19 @@
       margin-bottom: 12px;
     }
   }
+  /* 字のわりに、列が狭いとき（スマホで、字を大きくした）も。番号が、4桁の途中で折れないように。 */
+  .seen {
+    container-type: inline-size;
+  }
+  @container (width < 15em) {
+    .seen > .facts {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+    }
+    .seen dd:not(:last-child) {
+      margin-bottom: 12px;
+    }
+  }
   .who {
     font-size: var(--text-title);
     font-weight: var(--font-weight-black);
@@ -297,7 +310,11 @@
     max-width: var(--container-read);
     margin-inline: auto;
   }
-  /* サイト全体だけは、いちばん上に、大きく。 */
+  /* サイト全体と、それを止めている名前だけは、いちばん上に、大きく。 */
+  .whole {
+    display: grid;
+    gap: 8px;
+  }
   .whole .row {
     display: grid;
     padding: 16px;

@@ -6,7 +6,7 @@
 // - ログインは、作ってから `SESSION_MS` で切れる。使っても、延びない。
 // - 確かめるたびに、共有のデータを読む（実行環境の中に、覚えない。ログアウトと、取り消しが、すぐ効く）。
 //   クッキーが無い・形が違う要求では、読まない。確かめでは、書かない（SEC-DEC-0018 の1）。ここが書くのは、ログインしたとき
-//   （行を足す。その人の、期限の切れた行は、消す）と、ログアウトしたとき（その行を消す）だけ。
+//   （行を足す。その人の、期限の切れた行は、消す）と、ログアウトしたとき（そのログインの行を消す）だけ。
 // - ほかに、ログインの行を足すのは、管理者が、パスキーの確かめを通したとき（login/admin.ts の `finishCheck`。DK-0072）だけ：
 //   同じログインを、新しい合言葉の行に移す（切れる時刻は、変えない）。前の合言葉の行は、少しだけ残って、切れる。
 // - ほかに、ログインの行が消えるのは、管理者がその人のログインを切ったとき（admin/measures.ts）・その人の Discord の番号を外したとき
@@ -182,7 +182,9 @@ const SUSPENDED = `LEFT JOIN suspensions AS u ON u.discord_id = a.discord_id AND
 const WITHDRAWING = `LEFT JOIN withdrawals AS w ON w.account_id = a.id`;
 const STANDING = `a.id AS id, a.admitted_at AS admitted_at, u.discord_id IS NOT NULL AS suspended, w.requested_at AS withdrawal_requested_at, w.due_at AS withdrawal_due_at`;
 const READ = `SELECT ${STANDING} FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id ${SUSPENDED} ${WITHDRAWING} WHERE s.token_hash = ?1 AND s.epoch = ?2 AND s.expires_at > ?3`;
-const END = `DELETE FROM sessions WHERE token_hash = ?`;
+// ログアウト。同じログインから出来た行（アカウントと、作った時刻が同じ）を、一緒に消す：管理の確かめが通ると、新しい合言葉の行が出来る
+// （login/admin.ts の `RENEW`）。その答えが届く前にログアウトしたブラウザは、前の合言葉を送る。
+const END = `DELETE FROM sessions WHERE (account_id, created_at) = (SELECT account_id, created_at FROM sessions WHERE token_hash = ?)`;
 // 管理の道の確かめ（DK-0072）。同じ1回の読みで、Discord の番号と、このログインの、管理の確かめ（表 `admin_checks`）も読む。
 const READ_ADMIN = `SELECT ${STANDING}, a.discord_id AS discord_id, s.token_hash AS session, k.challenge AS challenge, k.challenge_expires_at AS challenge_expires_at, k.checked_until AS checked_until FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id ${SUSPENDED} ${WITHDRAWING} LEFT JOIN admin_checks AS k ON k.session = s.token_hash WHERE s.token_hash = ?1 AND s.epoch = ?2 AND s.expires_at > ?3`;
 
@@ -251,7 +253,7 @@ export async function readAdminSession(db: SharedDb, token: string, epoch: strin
   return { account: verified(row), discordId: row.discord_id, session: row.session, challenge: row.challenge, challengeExpiresAt: row.challenge_expires_at, checkedUntil: row.checked_until };
 }
 
-/** ログインを、1つ消す（ログアウト）。無ければ、何もしない。 */
+/** ログインを、1つ消す（ログアウト）。前の合言葉・新しい合言葉の、どちらで呼んでも、そのログインの全部。無ければ、何もしない。 */
 export async function endSession(db: SharedDb, token: string): Promise<void> {
   await db.prepare(END).bind(await hashOf(token)).run();
 }

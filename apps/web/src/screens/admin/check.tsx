@@ -1,4 +1,4 @@
-// 管理の確かめの窓（MOD-DEC-0007。DK-0204）。頭が1つだけ置く：どの管理の画面でも、緊急停止を開いていても、いまの物の上に出る。
+// 管理の確かめの窓（MOD-DEC-0007。DK-0204）。頭が、枠の窓の置き場所に渡す：どの管理の画面でも、緊急停止や、その確かめを開いていても、いちばん上の物の中に出る。
 import { useState } from 'react';
 import { Button } from '../../ui/button.tsx';
 import { Modal } from '../../ui/modal.tsx';

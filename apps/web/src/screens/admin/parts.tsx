@@ -1,11 +1,18 @@
 // 管理の画面の中で、くり返し使う小さな物。
-import { useState } from 'react';
+import { Fragment, type ReactNode, useState } from 'react';
+import { Waiting } from '../../frame/says.tsx';
 import { Button } from '../../ui/button.tsx';
 import { notify } from '../../ui/notice-list.ts';
 import styles from './admin.module.css';
 import { Unchecked } from './check.tsx';
-import { DESK, missWord } from './desk.ts';
+import { DESK, missWord, useAway, useStill, useWho } from './desk.ts';
 import type { Miss } from './pass.ts';
+
+/** 管理の画面の中身は、必ず、これで包む（screens.test.ts が見る）：人が替わったら、前の人の分を残さず、はじめから。ページから出ているあいだは、外す。 */
+export function Desk({ children }: { children: ReactNode }) {
+  const who = useWho();
+  return useAway() ? <Waiting /> : <Fragment key={who}>{children}</Fragment>;
+}
 
 /** 読めなかった所の1行。確かめがまだなら、確かめる口。 */
 export function Unread({ what, miss, again }: { what: string; miss: Miss; again: () => Promise<unknown> }) {
@@ -28,12 +35,13 @@ export function Unread({ what, miss, again }: { what: string; miss: Miss; again:
 
 /** Discord の番号。目で追えるように区切る（写すと、区切りは入らない）。 */
 export function DiscordId({ id }: { id: string }) {
+  const staying = useStill();
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(id);
       notify({ text: '番号を写しました' });
     } catch {
-      notify({ tone: 'fail', key: DESK, text: '写せませんでした。番号を選んで、写してください。' });
+      notify({ tone: 'fail', key: DESK, still: staying(), text: '写せませんでした。番号を選んで、写してください。' });
     }
   };
   return (

@@ -6,24 +6,27 @@ import { currentOf } from '../../frame/header.tsx';
 import { useHere } from '../../navigation/here.ts';
 import { Link } from '../../navigation/link.tsx';
 import { Button } from '../../ui/button.tsx';
+import { useWindow } from '../../ui/layers.tsx';
 import styles from './admin.module.css';
 import { Check } from './check.tsx';
-import { useCaller, usePass, useWaiting, useWho } from './desk.ts';
+import { useAway, useCaller, useWaiting, useWho } from './desk.ts';
 import { pass } from './pass.ts';
 import { StopWindow } from './stop.tsx';
 
 /** 管理の4つの領域（MOD-DEC-0001）。もう作った画面だけを出す。 */
 const AREAS: readonly PageKey[] = ['adminQueue', 'adminReports', 'adminRecords', 'adminOps'];
+const CHECK = <Check />;
 
 export function DeskHead() {
   const { page, id } = useHere();
   const made = useMade();
   const { halted, features } = useStatus();
-  const { away } = usePass();
+  const away = useAway();
   const waiting = useWaiting();
   const who = useWho();
   const [open, setOpen] = useState(false);
   useDeskStay();
+  useWindow(CHECK);
   const trail = page === null ? [] : crumbsOf(page, id).map((crumb) => crumb.page);
   const stopped = halted !== null ? 'サイト停止中' : features.length > 0 ? `${features.length}つ停止中` : null;
   return (
@@ -46,29 +49,17 @@ export function DeskHead() {
         </Button>
       </header>
       {away ? null : <StopWindow key={who} open={open} onClose={() => setOpen(false)} />}
-      <Check />
     </>
   );
 }
 
-/** 管理の画面にいるあいだ：出たら、確かめを消してもらう。ページから出たら、前の答えを捨て、生き返ったら、ログインの今を聞いてから、読み直す。 */
+/** 管理の画面を出たら、確かめを消してもらう。 */
 function useDeskStay() {
   const caller = useCaller();
-  const { stays, askSession } = useSession();
+  const { stays } = useSession();
   useEffect(() => {
     pass.entered(caller);
     const still = stays(({ admin }) => admin);
     return () => pass.left(still() ? caller : null);
   }, [caller, stays]);
-  useEffect(() => {
-    const back = ({ persisted }: PageTransitionEvent) => {
-      if (persisted) void askSession().then(pass.back);
-    };
-    window.addEventListener('pagehide', pass.hide);
-    window.addEventListener('pageshow', back);
-    return () => {
-      window.removeEventListener('pagehide', pass.hide);
-      window.removeEventListener('pageshow', back);
-    };
-  }, [askSession]);
 }

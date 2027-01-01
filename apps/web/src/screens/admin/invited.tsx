@@ -9,7 +9,7 @@ import { useOneByOne } from '../../ui/fresh.ts';
 import { useHandOff } from '../../ui/hand-off.ts';
 import { clearFail, notify } from '../../ui/notice-list.ts';
 import styles from './admin.module.css';
-import { DESK, type Send, tellMiss, useCall, useRead } from './desk.ts';
+import { DESK, type Send, tellMiss, useCall, useRead, useStill } from './desk.ts';
 import { idIn } from './id-in.ts';
 import { DiscordId, Unread } from './parts.tsx';
 
@@ -28,6 +28,7 @@ export function Invited() {
 function List() {
   const { body, miss, again, change } = useRead(read);
   const call = useCall();
+  const staying = useStill();
   const once = useOneByOne();
   const [typed, setTyped] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -38,10 +39,11 @@ function List() {
     if (discordId === null) return setError('Discord の番号は、15〜20桁の数字です。');
     clearFail(DESK);
     setAdding(true);
+    const still = staying();
     const reply = await call((client, options) => client.api.admin.invitations.add.$post({ json: { discordId } }, options), true);
     setAdding(false);
     if (reply.type !== 'ok') {
-      tellMiss('控えに足すことが', reply);
+      tellMiss('控えに足すことが', reply, still);
       if (reply.type !== 'refused') await again();
       return;
     }
@@ -51,9 +53,10 @@ function List() {
   };
   const remove = async (discordId: string) => {
     clearFail(DESK);
+    const still = staying();
     const reply = await call((client, options) => client.api.admin.invitations.remove.$post({ json: { discordId } }, options), true);
     if (reply.type !== 'ok') {
-      tellMiss('控えから消すことが', reply);
+      tellMiss('控えから消すことが', reply, still);
       if (reply.type !== 'refused') await again();
       return false;
     }
