@@ -197,6 +197,11 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
   const text = (page) => page.getByRole('main').textContent();
   /** 運用の画面：いま効いているもの・知らせ1種類・確かめの窓・窓の中の、見出しと字・履歴の行（時刻・何を・相手…）。 */
   const works = (page) => words(page.getByRole('region', { name: 'いま効いているもの' }), 'dd');
+  /** 運用の、読む物が、全部そろうまで（止めている物と知らせ・1日1投稿・履歴は、別々に届く）。あとから届いた物は、上の中身と、頭の印を足して、下を押し下げる：そのあいだに押すと、放すときに、外れる。 */
+  const allRead = async (page) => {
+    await page.locator('[data-history] li, [data-history] p').first().waitFor();
+    await until(async () => (await works(page)).some((said) => said.startsWith('読んでいます')), false);
+  };
   const about = (page, name) => page.getByRole('region', { name, exact: true });
   const sureOf = (page, name) => page.locator('[role=dialog]:not([data-closed])').and(dialog(page, name));
   const facts = (box) => box.evaluate((el) => [...el.querySelectorAll('dt')].map((dt) => [dt.textContent, dt.nextElementSibling.textContent]));
@@ -1196,10 +1201,23 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       await button(swap, '替える').click();
       await swap.getByText('書いているあいだに、ほかの端末で替わりました。', { exact: false }).waitFor();
       same('送らずに、いまの文を見せて、もう1度聞く', [(await facts(swap)).slice(0, 2), desk.count('site/notice')], [[['いまの文', 'ほかの端末の文'], ['出す文', '2つめの文']], 1]);
+      // 同じ文でも、出した時刻が違えば、見せた物とは、別の知らせ。
+      desk.notices = [{ kind: 'accident', text: 'ほかの端末の文', at: NOW + 1 }];
+      const asks = desk.count('site');
+      await calm(page);
+      await button(swap, '替える').click();
+      await until(() => desk.count('site'), asks + 1);
+      same('ほかの端末で、同じ文のまま出し直していても、送らずに、もう1度聞く', [await until(() => button(swap, '替える').getAttribute('aria-disabled'), null), desk.count('site/notice')], [null, 1]);
       await calm(page);
       await button(swap, '替える').click();
       await told(page, '事故の知らせを、出しました');
       same('もう1度押すと、替わる', [desk.notices.map(({ text: now }) => now), desk.count('site/notice')], [['2つめの文'], 2]);
+      await begin('どちらの端末でも書いた文');
+      desk.notices = [{ kind: 'accident', text: 'どちらの端末でも書いた文', at: NOW }];
+      await button(swap, '替える').click();
+      await told(page, '事故の知らせは、もうその文で出ていました');
+      await swap.waitFor({ state: 'detached' });
+      same('もう、その文で出ていれば、送らない', [await rewrite.count(), desk.count('site/notice')], [0, 2]);
 
       // できなかった・答えが来ない。
       const fail = async (what, name, reply, want) => {
@@ -1236,7 +1254,10 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       await until(() => desk.notices[0].text, '4つめの文');
       await swap.waitFor({ state: 'detached' });
 
-      // 終わる予定。
+      // 終わる予定。事故のほうは、書きかけのままにしておく。
+      await calm(page);
+      await button(accident, '文を替える').click();
+      await rewrite.waitFor();
       const closing = about(page, '終わる予定の知らせ');
       await field(closing, '出す文').fill('2027年3月に、サイトを終えます。'.repeat(3));
       const end = sureOf(page, '終わる予定の知らせを、出しますか');
@@ -1247,6 +1268,10 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       same('ほかに出る物も言う', (await facts(end)).at(-1), ['ほかに', 'アカウントの画面と入口に、自分のデータを1つのファイルで受け取る所も、出ます。']);
       await button(end, '出す').click();
       await end.waitFor({ state: 'detached' });
+      await told(page, '終わる予定の知らせを、出しました');
+      same('片方を出しても、もう片方の書きかけは、残る', [await rewrite.count(), await field(closing, '出す文').count()], [1, 0]);
+      await calm(page);
+      await button(accident, 'やめる').click();
       // 2つめの帯は、狭い画面では、まとめた行の中。広い画面では、並ぶ。
       same('終わる予定の帯も、見本のとおり', await until(() => shape(page, '[data-band=closing]'), shown), shown);
       await calm(page);
@@ -1323,6 +1348,10 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       const BUSY = '効かせられませんでした。混んでいます。少し待って、もう一度、押してください。';
       same('できなかったら、窓の中で言う', await until(() => sure.getByRole('alert').textContent(), BUSY), BUSY);
       await until(() => button(sure, '効かせる').getAttribute('aria-disabled'), null);
+      await button(sure, 'やめる').click();
+      await sure.waitFor({ state: 'detached' });
+      await begin();
+      same('開き直すと、前の訳は、残っていない', await sure.getByRole('alert').textContent(), '');
       desk.early['records/daily'] = null;
       desk.since = desk.now(); // サーバーでは、効いていた
       await button(sure, '効かせる').click();
@@ -1354,7 +1383,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
 
     async '管理：操作の履歴'(browser) {
       const filled = (count, more = {}) => { const desk = new Desk({ until: Date.now() + 30 * MINUTE, ...more }); for (let i = 0; i < count; i++) desk.write('catalog-decline', { subject: `weapon:${i + 1}`, at: NOW - (count - i) * 10 * MINUTE }); return desk; };
-      const open = async (desk) => { const page = await enter(browser, '/admin/ops', { desk }); await page.locator('[data-history] li, [data-history] p').first().waitFor(); return page; };
+      const open = async (desk) => { const page = await enter(browser, '/admin/ops', { desk }); await allRead(page); return page; };
       const told_ = (page) => page.locator('[data-history] [role=status]').textContent();
       const ids = (page) => rows(page).then((all) => all.map((row) => Number(row.at(-1).split(' ').at(-1))));
       const older = (page) => button(page, 'もっと古い分を読む');
@@ -1376,6 +1405,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       for (let i = 0; i < 3; i++) desk.write('catalog-decline', { subject: `weapon:${202 + i}` });
       await older(page).click();
       same('続きを読むあいだに増えても、抜けも、重なりも無い', [await until(async () => (await ids(page)).length, 201), await ids(page), await told_(page), await older(page).count()], [201, down(201, 201), 'これで全部です（201件）', 0]);
+      same('読めたら、前の訳は、残っていない', await page.locator('[data-history] [role=alert]').textContent(), '');
       same('口が消えても、焦点は、どこかにある', await until(() => page.evaluate(() => document.activeElement !== document.body), true));
       await askAgain(page);
       same('読み直すと、新しい分が足され、読み足した分も残る', [await until(async () => (await ids(page))[0], 204), await ids(page)], [204, down(204, 204)]);
@@ -1388,6 +1418,9 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       const come = keep(fast, 'log');
       await older(far).click();
       await until(() => fast.count('log'), 2);
+      await older(far).evaluate((el) => el.click());
+      await far.waitForTimeout(200);
+      same('待っているあいだの2度めは、送らない', [await until(() => older(far).getAttribute('aria-disabled'), 'true'), fast.count('log')], ['true', 2]);
       delete fast.held.log;
       for (let i = 0; i < 300; i++) fast.write('catalog-decline', { subject: `weapon:${251 + i}` });
       await askAgain(far);
@@ -1482,8 +1515,8 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
         const page = await enter(browser, '/admin/ops', { width, height, desk });
         await page.evaluate((to) => { document.documentElement.style.fontSize = `${to}%`; }, size);
         const fit = async (where, box) => { await still(page); same(`${what}：${where}`, [await until(() => overflow(page), 0), await lost(box)], [0, []]); };
-        await page.locator('[data-history] li').first().waitFor();
-        await still(page); // 読めた物と字の大きさで、中身が動いているあいだに押すと、放すときに外れる
+        await allRead(page);
+        await still(page);
         await button(page, '文を替える').click();
         await field(page, '替える文').fill(`${LONG.slice(0, -1)}替`);
         await field(page, '出す文').fill(LONG);

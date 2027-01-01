@@ -2619,6 +2619,17 @@ async function beside(browser, ours, theirs) {
   }
 }
 
+/** 途中で投げた節の、さいごに開いた3つの頁に、いま出ているもの。まれにしか起きない止まり方は、記録のほかに、手がかりが無い。 */
+async function shown(browser) {
+  const pages = browser.contexts().flatMap((context) => context.pages()).slice(-3);
+  const say = (page) =>
+    Promise.race([
+      page.evaluate(() => `${location.pathname}「${document.title}」${document.readyState} ${(document.body?.innerText ?? '').replace(/\s+/g, ' ').slice(0, 160) || '（字が無い）'}`),
+      sleep(3000).then(() => '答えない'),
+    ]).catch(() => '読めない');
+  return `出ていたもの：${(await Promise.all(pages.map(say))).join(' ／ ') || '頁が無い'}`;
+}
+
 /** 親が子に「どこまで進んだか」を聞く合図（節の題とは、重ならない）。 */
 const WHERE = '?';
 /** 仕事：確かめの1つずつと、撮ること（時間がかかるので、先に）。`--only` では、「撮る」のほかは、撮らない。 */
@@ -2646,7 +2657,7 @@ if (served) {
     failures.length = 0;
     isShutting = false;
     scene = title;
-    await JOBS[title](browser).catch((e) => failures.push(`${engine}：${title}：${brief(e)}（${lineOf(e)}）`));
+    await JOBS[title](browser).catch(async (e) => failures.push(`${engine}：${title}：${brief(e)}（${lineOf(e)}）。${await shown(browser)}`));
     overdue();
     isShutting = true;
     // 開いた画面を残すと、見本の動きが裏で回り続け、メモリも、たまっていく（WebKit で 6GB を越えた）。
