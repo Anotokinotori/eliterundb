@@ -180,7 +180,7 @@ function Sure({ asked: { open, act, name, miss }, going, at, held, close, go }: 
         ) : (
           <>
             <dt>止めた時刻</dt>
-            <dd>{at === null ? '' : whenWord(at)}</dd>
+            <dd>{at === null ? 'いまは、止まっていません' : whenWord(at)}</dd>
             <dt>戻す前に</dt>
             <dd>
               <ul className={styles.checks}>

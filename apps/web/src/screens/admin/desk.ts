@@ -55,8 +55,8 @@ export function useCall() {
   return useCallback(
     async <R extends ReplySource>(send: Send<R>, acts = false) => {
       await pass.quiet();
-      const { turn } = pass.shown();
-      return pass.heard(await ask((init) => send(caller.client, { init, headers: caller.headers }), REPLY_WAIT), turn, acts);
+      const sent = pass.shown();
+      return pass.heard(await ask((init) => send(caller.client, { init, headers: caller.headers }), REPLY_WAIT), sent, acts);
     },
     [caller],
   );

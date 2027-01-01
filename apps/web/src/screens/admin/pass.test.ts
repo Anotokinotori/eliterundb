@@ -37,27 +37,40 @@ const NEEDED = { type: 'refused', code: 'passkey-needed' } as const;
 
 test('答えから、確かめが要るかを読む：押した操作だけが、閉じた窓を、また開く', () => {
   const { pass } = rig();
-  pass.heard(OK, 0);
+  pass.heard(OK, pass.shown());
   expect(pass.shown()).toMatchObject({ at: 'open', turn: 0 });
-  pass.heard(NEEDED, 0);
+  const before = pass.shown();
+  pass.heard(NEEDED, pass.shown());
   expect(pass.shown()).toMatchObject({ at: 'needed', acted: false, put: false });
   pass.put(true);
-  pass.heard(NEEDED, 0); // 読みに行っただけ
+  pass.heard(NEEDED, pass.shown()); // 読みに行っただけ
   expect(pass.shown()).toMatchObject({ acted: false, put: true });
-  pass.heard(NEEDED, 0, true);
-  pass.heard(NEEDED, 0);
+  pass.heard(NEEDED, pass.shown(), true);
+  pass.heard(NEEDED, pass.shown());
   expect(pass.shown()).toMatchObject({ acted: true, put: false });
-  pass.heard({ type: 'offline' }, 0);
+  pass.heard({ type: 'offline' }, pass.shown());
   expect(pass.shown().at).toBe('needed');
-  pass.heard(OK, 0); // ほかのタブで確かめた
+  pass.heard(OK, pass.shown()); // ほかのタブで確かめた
   expect(pass.shown()).toMatchObject({ at: 'open', acted: false, turn: 1 });
-  pass.heard(NEEDED, 0); // 確かめる前に送った分
+  pass.heard(NEEDED, before); // 確かめる前に送った分
   expect(pass.shown().at).toBe('open');
+});
+
+test('断られる前に送った分の、よい答えが、あとから届いても、窓は閉じない。そのあとに送った分なら、閉じる', () => {
+  const { pass } = rig();
+  pass.heard(OK, pass.shown());
+  const before = pass.shown();
+  pass.heard(NEEDED, before); // 切れた
+  pass.put(true);
+  pass.heard(OK, before); // 切れる前に、サーバーが受けた分
+  expect(pass.shown()).toMatchObject({ at: 'needed', put: true, turn: 0 });
+  pass.heard(OK, pass.shown()); // ほかのタブで確かめた
+  expect(pass.shown()).toMatchObject({ at: 'open', put: false, turn: 1 });
 });
 
 test('確かめる：もらった挑戦を端末に渡し、答えを4つの字にして送る', async () => {
   const { pass, device, sent, caller } = rig();
-  pass.heard(NEEDED, 0);
+  pass.heard(NEEDED, pass.shown());
   expect(await pass.check(caller())).toBeNull();
   expect(pass.shown()).toMatchObject({ at: 'open', turn: 1 });
   const { publicKey } = device.get.mock.calls[0]?.[0] ?? {};
@@ -83,7 +96,7 @@ test('済まなかった訳', async () => {
   ];
   for (const [why, before, answers] of table) {
     const all = rig(answers);
-    all.pass.heard(NEEDED, 0);
+    all.pass.heard(NEEDED, all.pass.shown());
     before(all);
     expect(await all.pass.check(all.caller())).toEqual(why);
     expect(all.pass.shown()).toMatchObject({ at: 'needed', turn: 0 });
@@ -107,7 +120,7 @@ test('窓を閉じたら、端末への頼みをやめ、あとから来た答�
   const { pass, device, caller, to } = rig();
   let give: (made: Credential) => void = () => {};
   device.get.mockImplementation(() => new Promise((done) => (give = done)));
-  pass.heard(NEEDED, 0);
+  pass.heard(NEEDED, pass.shown());
   const going = pass.check(caller());
   await vi.waitFor(() => expect(device.get).toHaveBeenCalled());
   pass.put(true);
@@ -123,7 +136,7 @@ test('出たら、確かめを消してもらう。飛んでいるあいだに�
   let answer: (response: Response) => void = () => {};
   const { pass, caller, to } = rig({ leave: () => new Promise((done) => (answer = done)) });
   pass.entered(caller());
-  pass.heard(OK, pass.shown().turn);
+  pass.heard(OK, pass.shown());
   pass.left(caller());
   await vi.advanceTimersByTimeAsync(1);
   expect(to()).toEqual(['leave']);
@@ -142,10 +155,10 @@ test('出たら、確かめを消してもらう。飛んでいるあいだに�
 
 test('出たときに消してもらうのは、効いている確かめだけ。送っている途中の分は、答えを待って消す', async () => {
   const none = rig();
-  none.pass.heard(NEEDED, 0);
+  none.pass.heard(NEEDED, none.pass.shown());
   none.pass.left(none.caller());
   const out = rig();
-  out.pass.heard(OK, 0);
+  out.pass.heard(OK, out.pass.shown());
   out.pass.left(null); // もう、ログインしていない
   let answer: (response: Response) => void = () => {};
   const late = rig({ verify: () => new Promise((done) => (answer = done)) });
@@ -165,7 +178,7 @@ test('同じ人が、すぐ入り直したら、出なかったことにする�
   pass.entered(caller());
   device.get.mockResolvedValueOnce(null);
   await pass.check(caller());
-  pass.heard(OK, pass.shown().turn);
+  pass.heard(OK, pass.shown());
   const { turn } = pass.shown();
   pass.left(caller());
   pass.entered(caller());
@@ -187,21 +200,21 @@ test('同じ人が、すぐ入り直したら、出なかったことにする�
 
 test('頭より先に出た画面が読んだ分は、頭が入っても、捨てない。前にいた人の確かめは、数えない', async () => {
   const { pass, caller, to } = rig();
-  pass.heard(NEEDED, 0);
+  pass.heard(NEEDED, pass.shown());
   pass.entered(caller());
   expect(pass.shown()).toMatchObject({ at: 'needed', turn: 0 });
   await pass.check(caller());
   pass.left(null);
   await vi.runAllTimersAsync();
   const { turn } = pass.shown();
-  pass.heard(NEEDED, turn);
+  pass.heard(NEEDED, pass.shown());
   pass.entered(caller('b1'));
   expect(pass.shown()).toMatchObject({ at: 'needed', turn });
   pass.left(caller('b1'));
   await vi.runAllTimersAsync();
   expect(to()).toEqual(['challenge', 'verify']);
   // 読んで通っていたなら、出るときに、消してもらう。
-  pass.heard(OK, pass.shown().turn);
+  pass.heard(OK, pass.shown());
   pass.entered(caller('b1'));
   pass.left(caller('b1'));
   await vi.runAllTimersAsync();
@@ -224,7 +237,7 @@ test('人が替わったあとに、前の人の確かめの答えが届いて�
 test('出たことを伝えるのを待つあいだに、やめたら、挑戦も、もらいに行かない', async () => {
   const { pass, caller, to } = rig({ leave: () => new Promise(() => {}) });
   pass.entered(caller());
-  pass.heard(OK, pass.shown().turn);
+  pass.heard(OK, pass.shown());
   pass.left(caller());
   await vi.advanceTimersByTimeAsync(0);
   const checking = pass.check(caller());
@@ -238,7 +251,7 @@ test('ページから出たら、今と挑戦を捨てる。生き返っても�
   const { pass, device, caller, to } = rig();
   device.get.mockResolvedValueOnce(null);
   await pass.check(caller());
-  pass.heard(OK, 0);
+  pass.heard(OK, pass.shown());
   pass.hide();
   expect(pass.shown()).toMatchObject({ at: 'unknown', away: true, turn: 1 });
   pass.back();

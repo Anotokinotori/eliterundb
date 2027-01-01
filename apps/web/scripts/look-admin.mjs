@@ -597,6 +597,10 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       const page = await enter(browser, '/admin/queue', { desk, before: (_, context) => context.addInitScript(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { globalThis.copied = text; } } }); }) });
       await pass(page);
       await carded(page, '走者1');
+      const reads = desk.count('applications');
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await calm(page);
+      same('読んだばかりなら、画面に戻っても、読み直さない', desk.count('applications'), reads);
       const nav = page.getByRole('navigation', { name: '管理者の画面' });
       same('古い順に、1件を開いておく。数は、頭にも', [await rest(page), await page.getByRole('heading', { level: 1 }).textContent(), await nav.textContent(), await page.locator('[data-open] dd').evaluateAll((all) => [all[0].textContent, all.at(-1).textContent])], [['走者2', '走者3'], '確認待ち3件', '確認待ち3', ['@走者1', '招待済み（先に声をかけた人）']]);
       await button(page, `番号 ${desk.applications[0].discordId} を写す`).click();
@@ -614,9 +618,10 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       same('見送る', [await carded(page, '走者2'), desk.said.at(-1), await did(page)], ['走者2', ['applications/refuse', { accountId: 'p3' }], `済ませた1件：走者3（${trio()[2].discordId}）を、見送りました`]);
       await calm(page);
       desk.applications = [someone(4)]; // ほかの所で、走者2 が済んで、走者4 が来た
+      const failed = await ever(page);
       await button(page, '許可する').click();
       const none = (n) => `済ませた1件：走者${n}（${someone(n).discordId}）の申請は、もうありませんでした`;
-      same('もう無かったら、許可したことにせず、次の人を開く', [await carded(page, '走者4'), await until(() => did(page), none(2)), await fails(page)], ['走者4', none(2), []]);
+      same('もう無かったら、許可したことにせず、次の人を開く', [await carded(page, '走者4'), await until(() => did(page), none(2)), await failed()], ['走者4', none(2), []]);
       await calm(page);
       desk.applications = [];
       await button(page, '見送る').click();
@@ -632,7 +637,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       more.desk.applications.shift(); // サーバーでは、できていた
       const never = await ever(more);
       await button(more, '許可する').click();
-      const through = (n) => `済ませた1件：走者${n}（${someone(n).discordId}）の申請は、もうありません。許可は、届いていたようです`;
+      const through = (n) => `済ませた1件：走者${n}（${someone(n).discordId}）の申請は、もうありません。許可が届いたか、ほかの端末で済んでいます`;
       same('答えだけが来なければ、一覧で決める。「もう一度」とは、1度も言わない', [await carded(more, '走者2'), await until(() => did(more), through(1)), await never()], ['走者2', through(1), []]);
       await calm(more);
       more.desk.early['applications/refuse'] = json(429, {}, { 'retry-after': '20' });
@@ -681,7 +686,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
     },
 
     async '管理：答えを待つあいだに、替わる'(browser) {
-      const through = `済ませた1件：走者1（${someone(1).discordId}）の申請は、もうありません。許可は、届いていたようです`;
+      const through = `済ませた1件：走者1（${someone(1).discordId}）の申請は、もうありません。許可が届いたか、ほかの端末で済んでいます`;
       const sent = (page) => page.desk.said.filter(([name]) => name === 'applications/grant').map(([, body]) => body.accountId);
       /** 許可の答えを止めて、押す。answer：放したときの答え（既定は、失敗）。返すもの：放す関数。 */
       const press = async (page, answer = json(500, { error: 'failed' })) => {
@@ -749,19 +754,29 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       await askAgain(turned);
       same('開いている1件は、並びの順が替わっても、替わらない', [await until(() => rest(turned), ['走者2', '走者3', '走者4']), await card(turned)], [['走者2', '走者3', '走者4'], '走者1']);
 
-      // 画面を出たあとに、できなかったと分かった。
+      // 画面を出る。出ている知らせは、そのときに下げる。出たあとに分かった分は、出た先で言い、戻ったときに下げる。
       const away = await start();
-      await button(away, '走者2を開く').click();
-      await carded(away, '走者2');
-      await calm(away);
-      const back = await press(away);
-      await brand(away).click();
-      await away.getByRole('heading', { level: 1 }).filter({ hasNotText: '確認待ち' }).first().waitFor();
-      back();
-      await told(away, '走者2を許可できたか、分かりません。');
+      const leave = async () => {
+        await brand(away).click();
+        await away.getByRole('heading', { level: 1 }).filter({ hasNotText: '確認待ち' }).first().waitFor();
+      };
+      (await press(away))();
+      await told(away, '走者1を許可できたか、分かりません。');
+      await leave();
+      same('画面を出たら、「もう一度」の知らせを下げる', await until(() => fails(away), []), []);
       await away.goBack();
       await pass(away); // 出たので、確かめは、消えている
-      same('戻ると、ほかの人が開いているので、「もう一度」の知らせを下げる', [await carded(away, '走者1'), await until(() => fails(away), [])], ['走者1', []]);
+      await carded(away, '走者1');
+      await calm(away);
+      const back = await press(away);
+      await leave();
+      back();
+      await told(away, '走者1を許可できたか、分かりません。');
+      away.desk.applications = []; // そのあいだに、ほかの端末で、みんな済んだ
+      await away.goBack();
+      await pass(away);
+      await away.getByText('確認待ちは、ありません', { exact: true }).waitFor();
+      same('戻ったら、だれも並んでいなくても、「もう一度」の知らせを下げる', await until(() => fails(away), []), []);
       for (const one of [page, moved, lost, turned, away]) quiet(one, '待つあいだ');
     },
 
@@ -923,6 +938,22 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       await map.waitFor({ state: 'detached' });
       same('答えだけが来なければ、今を読んで決める', await mark('地図'), '時刻 から停止中');
       await resume('地図', '開いたままの画面は、10分以内に戻ります');
+      // 戻す窓を出したまま、ほかの端末で戻して、画面に戻った。
+      desk.stops.push({ name: 'map', stoppedAt: desk.now() });
+      desk.changed();
+      await askAgain(page);
+      await button(full, '地図を戻す').waitFor();
+      await calm(page);
+      await button(full, '地図を戻す').click();
+      const gone = dialog(page, '地図を戻しますか');
+      await gone.waitFor();
+      desk.stops = desk.stops.filter(({ name }) => name !== 'map');
+      desk.changed();
+      await askAgain(page);
+      const since = async () => (await words(gone, 'dd'))[1];
+      same('戻す窓を出したまま戻ると、もう止まっていないと分かる', await until(since, 'いまは、止まっていません'), 'いまは、止まっていません');
+      await button(gone, 'やめる').click();
+      await gone.waitFor({ state: 'detached' });
 
       // 答えも、読み直しも、なかなか来ない：待つあいだに、ほかの止め方を出す。
       await calm(page);

@@ -77,12 +77,14 @@ export class Pass {
 
   /** 前に出たときの頼みが、済むのを待つ。 */
   readonly quiet = () => this.#leaving;
-  /** 管理の道の答えを、聞く。sent：送ったときの turn。acts：押した操作か。 */
-  readonly heard = <T extends ApiReply<unknown>>(reply: T, sent: number, acts = false): T => {
+  /** 管理の道の答えを、聞く。sent：送ったときの今。acts：押した操作か。 */
+  readonly heard = <T extends ApiReply<unknown>>(reply: T, sent: Pick<PassNow, 'at' | 'turn'>, acts = false): T => {
     const { at, acted, put, turn } = this.#now;
-    if (sent !== turn) return reply; // 確かめる前の合言葉で、飛んでいた分
-    if (reply.type === 'ok') this.#passed();
-    else if (reply.type === 'refused' && reply.code === 'passkey-needed') {
+    if (sent.turn !== turn) return reply; // 確かめる前の合言葉で、飛んでいた分
+    if (reply.type === 'ok') {
+      // 断られる前に送った分の、よい答えが、あとから届いても、いま効いている証しにはならない。
+      if (at !== 'needed' || sent.at === 'needed') this.#passed();
+    } else if (reply.type === 'refused' && reply.code === 'passkey-needed') {
       const already = at === 'needed';
       this.#live = false;
       this.#set({ at: 'needed', acted: acts || (already && acted), put: already && put && !acts });

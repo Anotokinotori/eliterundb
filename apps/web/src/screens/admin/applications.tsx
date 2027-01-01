@@ -1,5 +1,5 @@
 // 確認待ちの1種類め：入室の申請（GTM-DEC-0006・0008。DK-0205）。
-import { type MouseEvent, useEffect, useRef, useState } from 'react';
+import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { OkBody } from '../../api/ask.ts';
 import type { ApiClient } from '../../api/client.ts';
 import { useSession } from '../../app/context.tsx';
@@ -37,10 +37,12 @@ export function useApplications(settled: Settle): Source {
   const words = (one: Application, did: string) => `${nameOf(one)}（${one.discordId ?? '番号なし'}）${did}`;
   /** 済んだか分からない分：アカウントの番号 → もう並んでいなければ、言うこと。 */
   const unsure = useRef(new Map<string, string>());
-  /** いま映している一覧（操作の答えを待つあいだに、読み直していることがある）。 */
+  /** いま映している一覧（操作の答えを待つあいだに、読み直していることがある）。映すのと同時に替える：すぐあとに、答えが来ることがある。 */
   const shown = useRef(body);
-  useEffect(() => {
+  useLayoutEffect(() => {
     shown.current = body;
+  }, [body]);
+  useEffect(() => {
     if (body === null) return;
     for (const [id, gone] of unsure.current) {
       if (body.applications.some(({ accountId }) => accountId === id)) continue;
@@ -102,7 +104,7 @@ function Applicant({ one, doing, setDoing, settle, left }: { one: Application } 
   /** できなかったか、できたか分からない。一覧を読んでから言う：もう並んでいなければ、同じ所に次の人が来ている。「もう一度」と言うと、次の人に当たる。 */
   const missed = async (what: string, can: string, miss: Miss, still: () => boolean) => {
     if (missWord(miss) === null) return;
-    const gone = miss.type === 'offline' ? `の申請は、もうありません。${what}は、届いていたようです` : NONE;
+    const gone = miss.type === 'offline' ? `の申請は、もうありません。${what}が届いたか、ほかの端末で済んでいます` : NONE;
     if (await left(one, gone)) tellMiss(`${nameOf(one)}を${can}`, miss, still, CARD);
   };
   const grant = async (still: () => boolean) => {
