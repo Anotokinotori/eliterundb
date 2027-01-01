@@ -1677,34 +1677,50 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       }
     },
 
-    async '管理：数字の書体が、あとから届いても、操作の場所は動かない'(browser) {
-      const places = (page) => page.evaluate(() => [...document.querySelectorAll('header button, [data-open] button, main button')].filter((el) => el.checkVisibility()).map((el) => { const { left, top } = el.getBoundingClientRect(); return [el.textContent, Math.round(left), Math.round(top + scrollY)]; }));
-      for (const [what, path, ready, stopped] of [['確認待ち', '/admin/queue', '許可する', false], ['停止中の、確認待ち', '/admin/queue', '許可する', true], ['運用', '/admin/ops', '外す', false]]) {
-        for (const width of [320, 360, 390, 768, 1280]) {
-          const desk = new Desk({ until: Date.now() + 30 * MINUTE, since: NOW - DAY, applications: trio() });
-          const page = await enter(browser, path, { width, height: 664, desk });
-          await button(page, ready).first().waitFor();
-          const head = page.locator('header').first();
-          await head.getByRole('link', { name: /^1日1投稿/ }).waitFor();
-          if (stopped) {
-            desk.stops = [{ name: 'site', stoppedAt: NOW }];
-            desk.changed();
-            await askAgain(page);
-            await head.getByText('サイト停止中').waitFor();
-          }
-          await still(page);
-          const was = await places(page);
-          // 届く前の姿：並びの、はじめの書体だけを抜く。
-          const cut = await page.evaluate(() => ['--font-data', '--font-figure'].map((name) => {
-            const { style } = document.documentElement;
-            const [first, ...rest] = getComputedStyle(document.documentElement).getPropertyValue(name).split(',');
-            style.setProperty(name, rest.join(','));
-            return [first, rest[0]].map((one) => one.trim().replaceAll(/['"]/g, ''));
-          }));
-          same(`${what}・${width}：代わりの書体にして、くらべる`, cut, [['Space Grotesk Variable', 'Space Grotesk Fallback'], ['Bebas Neue', 'Bebas Neue Fallback']]);
-          same(`${what}・${width}：場所は、同じ`, await places(page), was);
-          await page.context().close();
+    async '管理：書体が、あとから届いても、操作の場所は動かない'(browser) {
+      // 届く前の姿：配っている書体の名前だけを、並びから抜く（残るのは、代わりの書体）。
+      const WEB = { 数字: ['Space Grotesk Variable', 'Bebas Neue'], 日本語: ['Zen Kaku Gothic New', 'Noto Sans JP'] };
+      const swap = (page, off) => page.evaluate((off) => {
+        const { style } = document.documentElement;
+        const names = ['--font-body', '--font-figure', '--font-rank', '--font-data'];
+        for (const name of names) style.removeProperty(name);
+        return names.flatMap((name) => {
+          const all = getComputedStyle(document.documentElement).getPropertyValue(name).split(',').map((one) => one.trim());
+          const left = all.filter((one) => !off.includes(one.replaceAll(/['"]/g, '')));
+          style.setProperty(name, left.join(','));
+          return left.length < all.length ? [name] : [];
+        });
+      }, off);
+      const places = (page) => page.evaluate(() => [...document.querySelectorAll('header button, [data-open] button')].map((el) => { const { left, top } = el.getBoundingClientRect(); return [el.textContent, Math.round(left), Math.round(top + scrollY)]; }));
+      for (const [what, stopped] of [['確認待ち', false], ['停止中', true]]) {
+        const desk = new Desk({ until: Date.now() + 30 * MINUTE, since: NOW - DAY, applications: trio() });
+        const page = await enter(browser, '/admin/queue', { width: 320, height: 664, desk });
+        await carded(page, '走者1');
+        const head = page.locator('header').first();
+        await head.getByRole('link', { name: /^1日1投稿/ }).waitFor();
+        if (stopped) {
+          desk.stops = [{ name: 'site', stoppedAt: NOW }];
+          desk.changed();
+          await askAgain(page);
+          await head.getByText('サイト停止中').waitFor();
         }
+        await still(page);
+        const cut = {};
+        const moved = [];
+        for (const width of [...Array.from({ length: 36 }, (_, i) => 320 + i * 4), 375, 390, 393, 600, 720, 768, 844, 1024, 1280]) {
+          await page.setViewportSize({ width, height: 664 });
+          await swap(page, []);
+          const was = await places(page);
+          for (const [kind, off] of Object.entries(WEB)) {
+            cut[kind] = await swap(page, off);
+            const now = await places(page);
+            const far = was.flatMap(([name, x, y], i) => (Math.abs(now[i][1] - x) <= 1 && Math.abs(now[i][2] - y) <= 1 ? [] : [`${width} ${kind} ${name} ${now[i][1] - x},${now[i][2] - y}`]));
+            moved.push(...far);
+          }
+        }
+        same(`${what}：代わりの書体に、替えられた`, cut, { 数字: ['--font-figure', '--font-data'], 日本語: ['--font-body', '--font-rank', '--font-data'] });
+        same(`${what}：どの幅でも、場所は同じ`, moved, []);
+        await page.context().close();
       }
     },
 

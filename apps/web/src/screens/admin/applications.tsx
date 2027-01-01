@@ -138,7 +138,7 @@ function Applicant({ one, doing, setDoing, settle, left }: { one: Application } 
           {one.invited ? (
             <>
               <dt>控え</dt>
-              <dd className={styles.mark}>招待済み（先に声をかけた人）</dd>
+              <dd className={styles.mark}>招待済み</dd>
             </>
           ) : null}
         </dl>
