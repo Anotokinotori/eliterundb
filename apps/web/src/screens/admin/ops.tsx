@@ -1,4 +1,4 @@
-// 運用（MOD-DEC-0001・DK-0207）。上から：いま効いているもの → 全体への知らせ → 1日1投稿 → 操作の履歴。
+// 運用（MOD-DEC-0001・DK-0214）。上から：いま効いているもの → 全体への知らせ → 1日1投稿 → 操作の履歴。
 import { NOTICE_KINDS } from '@eliterundb/api-contract';
 import { useEffect, useRef } from 'react';
 import { whenWord } from '../../frame/band-words.ts';

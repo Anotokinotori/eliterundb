@@ -1,4 +1,4 @@
-// 操作の履歴の言葉（DK-0075・DK-0209）。サーバーに残る名前を、ここの1か所で、言葉にする。
+// 操作の履歴の言葉（DK-0075・DK-0216）。サーバーに残る名前を、ここの1か所で、言葉にする。
 import type { AdminAction, NoticeKind } from '@eliterundb/api-contract';
 import type { CatalogKind, CostClass } from '@eliterundb/domain';
 import { dueWord, whenWord } from '../../frame/band-words.ts';

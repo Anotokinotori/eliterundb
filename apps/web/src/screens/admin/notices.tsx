@@ -1,4 +1,4 @@
-// 全体への知らせ（OPS-DEC-0026・DK-0160・DK-0207）：出す・替える・消す。どれも、確かめを1つはさむ。
+// 全体への知らせ（OPS-DEC-0026・DK-0160・DK-0214）：出す・替える・消す。どれも、確かめを1つはさむ。
 //
 // サーバーは、いまの文とくらべずに、書き換える。だから、送る前に読み直し、窓に見せた「いまの文」と違っていたら、送らずに、もう1度聞く。
 import { type Notice, NOTICE_KINDS, NOTICE_LENGTH, type NoticeKind } from '@eliterundb/api-contract';

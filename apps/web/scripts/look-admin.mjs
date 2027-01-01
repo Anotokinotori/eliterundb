@@ -1,4 +1,4 @@
-// 管理者の画面（DK-0203〜DK-0209）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
+// 管理者の画面（DK-0203〜DK-0206・DK-0214〜DK-0216）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 画面は本物。サーバーは作り物だが、パスキーの答えが合うかは、本物のサーバーの関数で決める（合ったことに、しない）。
 // 端末は、Chromium の1節だけ、開発者用の口の認証器。ほかは、同じ鍵で本当に署名する作り物（Firefox と WebKit には、その口が無い）。
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';

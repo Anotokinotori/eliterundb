@@ -1,4 +1,4 @@
-// 1日1投稿（MOD-DEC-0010・DK-0148・DK-0208）：頭の印と、切り替え。効いているあいだは、どの管理の画面でも、頭に出す（外し忘れに気づくため）。
+// 1日1投稿（MOD-DEC-0010・DK-0148・DK-0215）：頭の印と、切り替え。効いているあいだは、どの管理の画面でも、頭に出す（外し忘れに気づくため）。
 import { addressOf } from '@eliterundb/domain';
 import { useEffect, useState } from 'react';
 import type { ApiClient } from '../../api/client.ts';

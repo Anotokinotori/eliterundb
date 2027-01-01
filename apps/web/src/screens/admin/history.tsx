@@ -1,4 +1,4 @@
-// 操作の履歴（DK-0075・DK-0209）。新しい順に、1枚（200 件）ずつ。続きは、押したときだけ読む。
+// 操作の履歴（DK-0075・DK-0216）。新しい順に、1枚（200 件）ずつ。続きは、押したときだけ読む。
 import { useState } from 'react';
 import type { ApiClient } from '../../api/client.ts';
 import { Waiting } from '../../frame/says.tsx';
