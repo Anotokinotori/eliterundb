@@ -591,10 +591,18 @@ export function markChecks({ same, until, open, engine, HOME, overflow }) {
         await go(page, HERE, -1);
         await stretch(page, 10);
         const inks = await record(page, [[C, [0, 0]], [ENEMY, CORNER]]);
-        const turn = async (isOn) => {
+        const once = async (isOn) => {
           await inside(page, ({ marks }, on) => marks.show({ domain: on, enemies: on }), isOn);
           await settled(page);
           return inks();
+        };
+        // 機械が、出入りより長く止まって、途中を1こまも描けなかった回は、見たことにしない（3回まで）。
+        const turn = async (isOn, more = 2) => {
+          const frames = await once(isOn);
+          const gap = Math.max(0, ...frames.slice(1).map(({ now }, i) => now - frames[i].now));
+          if (!isFaded || gap < 155 || more === 0) return frames;
+          await once(!isOn);
+          return turn(isOn, more - 1);
         };
         const colorsIn = (frames, at) => new Set(frames.map(({ inks: all }) => all[at].join())).size;
         // 秘境は、地面 → 自作の形の、白い戸口 → 絵。敵は、この点では、地面 → 絵。

@@ -204,6 +204,13 @@
   .seen {
     container-type: inline-size;
   }
+  /* 見出しの列の幅は、字で決めない：書体があとから届くと、番号の段の数が変わって、下の操作が動く。 */
+  .seen > .facts {
+    grid-template-columns: 5.5rem minmax(0, 1fr);
+  }
+  .seen dt {
+    white-space: nowrap;
+  }
   @container (width < 15em) {
     .seen > .facts {
       grid-template-columns: minmax(0, 1fr);

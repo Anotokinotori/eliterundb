@@ -12,8 +12,19 @@
 @font-face {
   font-family: 'Space Grotesk Fallback';
   src: local('Arial'), local('Helvetica Neue'), local('Liberation Sans'), local('Roboto');
-  /* 太い字も、この1つで出す（Firefox は、太らせた字の幅を、少し広げる）。 */
-  font-weight: 300 700;
+  font-weight: 300 500;
+  size-adjust: 111.5%;
+  ascent-override: 88%;
+  descent-override: 26%;
+  line-gap-override: 0%;
+}
+/* 太い字は、手元の太い書体で出す。ブラウザに太らせると、Firefox は、字の幅を少し広げる。太い書体が無ければ、ふつうの太さのまま。 */
+@font-face {
+  font-family: 'Space Grotesk Fallback';
+  src:
+    local('Arial Bold'), local('Arial-BoldMT'), local('Helvetica Neue Bold'), local('HelveticaNeue-Bold'), local('Liberation Sans Bold'), local('Roboto Bold'), local('Roboto-Bold'), local('Arial'),
+    local('Helvetica Neue'), local('Liberation Sans'), local('Roboto');
+  font-weight: 501 700;
   size-adjust: 111.5%;
   ascent-override: 88%;
   descent-override: 26%;
