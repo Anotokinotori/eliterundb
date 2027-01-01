@@ -2676,7 +2676,8 @@ if (args[0] === 'chromium') for (let n = 1; n <= Number(process.env.TRIES || 40)
 if (served) {
   process.on('disconnect', () => process.exit(1)); // 親が止められたら、残らない。
   engine = args[0];
-  const browser = await playwright[engine].launch();
+  const browser = await playwright[engine].launch({ channel: 'chromium' }); // 試し：人の使うのと同じ、Chrome の本体で（頭の無い形の専用の物ではなく）
+  console.error(`版 ${browser.version()}`);
   if (slow) slowDown(browser, slow);
   let isOver = false;
   browser.on('disconnected', () => {
