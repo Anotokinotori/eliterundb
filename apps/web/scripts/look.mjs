@@ -2624,7 +2624,35 @@ const JOBS = { ...((only && only !== '撮る') || process.env.LOOK_PICTURES === 
 
 // 試し（main に入れない）：1つの節を、くり返す。止まったら、どの呼び出しで止まったかを出す。
 for (const title of Object.keys(JOBS)) delete JOBS[title];
-if (args[0] === 'chromium') for (let n = 1; n <= Number(process.env.TRIES || 240); n++) JOBS[`試し ${n}`] = CHECKS['ゲームの物：絵が無いとき'];
+const late = (ms, what) => new Promise((done) => { setTimeout(done, ms, what); });
+if (args[0] === 'chromium') for (let n = 1; n <= Number(process.env.TRIES || 40); n++) JOBS[`試し ${n}`] = async (browser) => {
+  for (let i = 0; i < 40; i++) {
+    const page = await open(browser, { width: 390, height: 844, url: 'about:blank' });
+    await page.goto(`${HOME}?game${['', '&pictures=halt', '&pictures=lost'][i % 3]}`);
+    const look = () => page.evaluate(() => ({ w: innerWidth, h: innerHeight, client: document.documentElement.clientHeight, all: document.documentElement.scrollHeight, y: scrollY, seen: document.visibilityState, focus: document.hasFocus(), view: visualViewport.height, t: Math.round(performance.now()), step: globalThis.step }));
+    const first = await look();
+    const went = await Promise.race([page.evaluate(async () => {
+      globalThis.step = { n: 0, y: 0 };
+      for (let y = 0; y < document.documentElement.scrollHeight; y += innerHeight / 2) {
+        scrollTo(0, y);
+        globalThis.step = { n: globalThis.step.n + 1, y, h: innerHeight };
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      scrollTo(0, 0);
+      return 'よい';
+    }), late(30_000, '返らない')]);
+    if (went !== 'よい') {
+      const more = { now: await Promise.race([look(), late(5000, '答えない')]) };
+      more.timer = await Promise.race([page.evaluate(() => new Promise((r) => setTimeout(r, 40, '鳴った'))), late(5000, '鳴らない')]);
+      more.frame = await Promise.race([page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r('来た')))), late(5000, '来ない')]);
+      more.later = await Promise.race([look(), late(5000, '答えない')]);
+      failures.push(`止まった（${i}回め）はじめ ${JSON.stringify(first)} いま ${JSON.stringify(more)}`);
+      console.error(failures.at(-1));
+    }
+    await Promise.race([page.context().close(), late(10_000)]);
+  }
+  same('終わりまで', true, true);
+};
 const calls = [];
 async function watchCalls(browser) {
   const context = await browser.newContext();
@@ -2684,7 +2712,7 @@ if (served) {
 }
 
 /** 1つの仕事に許す長さ（分）。いちばん長いものでも、2分に届かない。越えたら、終わらないものとして、止める（番を持ち続けないように）。 */
-const LIMIT = Number(process.env.LOOK_LIMIT) || 5;
+const LIMIT = 15;
 /** ブラウザが、答えを受け取りそこねて、頼み直した所（look-goto.ts）。 */
 const again = [];
 /** 仕事ごとの、かかった秒。終わりに `.look/times.txt` に、長い順に書く。 */
