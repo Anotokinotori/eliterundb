@@ -2,7 +2,7 @@
 //
 // - 直した姿は、変わるたびに `keep` に渡す（引っ張っている途中は、離したとき）。下書きは、はじめて変わったときに、1件できる。
 // - 下書きの行が、自分の最後に書いた（読んだ）ものから変わっていたら、上書きせずに、別の行を作る（`apart`）。
-// - 保存は、版・ルート・下書きの片付けを、1つの取引で行う。今の版が、画面の見ていた版でなければ、何も書かずに、そう返す。
+// - 保存は、版・ルート・下書きの片付けを、1つの取引で行う。今の版が、画面の見ていたものから替わっていて、中身も違えば、何も書かずに、そう返す。
 // - 書く・保存するは、1つずつ、頼まれた順に行う。
 import {
   epochMsSchema,
@@ -19,7 +19,7 @@ import {
   type RouteVersionId,
   type RouteVersionRef,
 } from '@eliterundb/domain';
-import type { Records, RecordsHand } from '../store/records.ts';
+import { sameAsAny, type Records, type RecordsHand } from '../store/records.ts';
 
 /**
  * 直しはじめる姿。どちらか1つ：
@@ -40,7 +40,7 @@ export interface KeeperSetup {
 /**
  * 保存の答え。
  * - `saved`：新しい版ができて、今の版になった。`same`：今の版と同じ中身なので、版は作らなかった。
- * - `moved`：今の版が、直しはじめたときの版ではない。何も書いていない。`current` は、今の版（この端末に、まだ無ければ null）。
+ * - `moved`：今の版が、直しはじめたときの版から替わっていて、中身も違う（か、くらべられない）。何も書いていない。`current` は、今の版（この端末に、まだ無ければ null）。
  *   本人が「今のルートを、これに替える」と答えたら、`save({ over: route.currentVersion })`。
  * - `gone`：ルートが、消されている。何も書いていない。残すなら `saveAsNew`。
  * - `aside`：別案にした。
@@ -281,7 +281,7 @@ export class RouteKeeper {
       const mine = this.#draft;
       if (mine === null) return;
       const { trash, stash } = await this.#setup.records.putAside('routeDraft', mine.id);
-      const isBeaten = [...trash, ...stash].some(({ why, value }) => (why === 'gone' || why === 'lost') && value.stops !== undefined && sameStops(value.stops, mine.stops));
+      const isBeaten = sameAsAny([...trash, ...stash].filter(({ why }) => why === 'gone' || why === 'lost').map(({ value }) => value.stops))(mine.stops);
       const draft: RouteDraft = { ...mine, id: newId<RouteDraftId>(), createdAt: this.#now() };
       const left = await this.#setup.records.together(async (hand): Promise<'copied' | 'cleared' | 'as-is'> => {
         const base = mine.base === null ? { stops: [] } : await hand.get('routeVersion', mine.base.version);
