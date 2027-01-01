@@ -8,7 +8,7 @@ import { Act } from '../../ui/act.tsx';
 import { useFresh } from '../../ui/fresh.ts';
 import { clearFail, notify } from '../../ui/notice-list.ts';
 import styles from './admin.module.css';
-import { CARD, DESK, type Send, tellMiss, useCall, useRead, useStill, useWho } from './desk.ts';
+import { CARD, DESK, missWord, type Send, tellMiss, useCall, useRead, useStill, useWho } from './desk.ts';
 import { DiscordId } from './parts.tsx';
 import type { Miss } from './pass.ts';
 import type { Settle, Source } from './queue.tsx';
@@ -19,20 +19,28 @@ type Application = OkBody<Awaited<ReturnType<typeof read>>>['applications'][numb
 const NONE = 'の申請は、もうありませんでした';
 const nameOf = ({ discordName }: Application) => (discordName === '' ? '名前なし' : discordName);
 
+/** 答えを待っている操作：だれを、どうする。 */
+type Doing = { readonly id: string; readonly what: 'grant' | 'refuse' } | null;
 /** 1件を済ませる口。 */
 type Hand = {
+  readonly doing: Doing;
+  readonly setDoing: (doing: Doing) => void;
   /** 済んだ1件を外す。did：「を、許可しました」。 */
   readonly settle: (one: Application, did: string) => void;
-  /** 一覧を読み直す。返すもの：まだ並んでいるか（読めなければ、並んでいるとみる）。gone：もう並んでいなければ（あとから読めたときも）、言うこと。 */
+  /** 一覧を読み直す。返すもの：まだ並んでいるか（読めなければ、いま映している一覧で）。gone：もう並んでいなければ（あとから読めたときも）、言うこと。 */
   readonly left: (one: Application, gone: string) => Promise<boolean>;
 };
 
 export function useApplications(settled: Settle): Source {
   const { body, miss, again, change } = useRead(read);
+  const [doing, setDoing] = useState<Doing>(null);
   const words = (one: Application, did: string) => `${nameOf(one)}（${one.discordId ?? '番号なし'}）${did}`;
   /** 済んだか分からない分：アカウントの番号 → もう並んでいなければ、言うこと。 */
   const unsure = useRef(new Map<string, string>());
+  /** いま映している一覧（操作の答えを待つあいだに、読み直していることがある）。 */
+  const shown = useRef(body);
   useEffect(() => {
+    shown.current = body;
     if (body === null) return;
     for (const [id, gone] of unsure.current) {
       if (body.applications.some(({ accountId }) => accountId === id)) continue;
@@ -44,9 +52,9 @@ export function useApplications(settled: Settle): Source {
     const { current: asked } = unsure;
     if (gone !== NONE || !asked.has(one.accountId)) asked.set(one.accountId, words(one, gone)); // 前の答えが来なかった分が残っていれば、そちらを言う
     const reply = await again();
-    if (reply.type !== 'ok') return true;
-    const here = reply.body.applications.some(({ accountId }) => accountId === one.accountId);
-    if (here) asked.delete(one.accountId);
+    const list = reply.type === 'ok' ? reply.body : shown.current;
+    const here = list?.applications.some(({ accountId }) => accountId === one.accountId) ?? false;
+    if (here && reply.type === 'ok') asked.delete(one.accountId);
     return here;
   };
   /** 手元の分（200件まで）が尽きて、まだ残っていれば、続きを読む。 */
@@ -61,42 +69,41 @@ export function useApplications(settled: Settle): Source {
     total: body?.total ?? 0,
     miss,
     again,
+    busy: doing !== null,
     items:
       body?.applications.map((one) => ({
         key: `application.${one.accountId}`,
         at: one.appliedAt,
         title: nameOf(one),
         about: `${whenWord(one.appliedAt)} に申請${one.invited ? '・招待済み' : ''}`,
-        open: <Applicant one={one} settle={settle} left={left} />,
+        open: <Applicant one={one} doing={doing} setDoing={setDoing} settle={settle} left={left} />,
       })) ?? null,
   };
 }
 
 /** 開いている1件。次の人に替わっても、同じ部品のまま、中身だけが替わる（ボタンの場所と焦点が動かない）。 */
-function Applicant({ one, settle, left }: { one: Application } & Hand) {
+function Applicant({ one, doing, setDoing, settle, left }: { one: Application } & Hand) {
   const call = useCall();
   const who = useWho();
   const { askSession } = useSession();
   const staying = useStill();
-  const [doing, setDoing] = useState<'grant' | 'refuse' | null>(null);
   const fresh = useFresh(one.accountId);
   const json = { accountId: one.accountId };
-  // できなかった知らせの「もう一度」は、この1件のこと。次の人に替わったら、下げる。
-  useEffect(() => () => clearFail(CARD), [one.accountId]);
   const during = (what: 'grant' | 'refuse', act: (still: () => boolean) => Promise<void>) => ({
-    pending: doing === what,
+    pending: doing?.id === one.accountId && doing.what === what,
     'aria-disabled': doing !== null,
     onClick: ({ timeStamp }: MouseEvent) => {
       if (doing !== null || fresh(timeStamp)) return;
       clearFail(DESK, CARD);
-      setDoing(what);
+      setDoing({ id: one.accountId, what });
       void act(staying()).finally(() => setDoing(null));
     },
   });
   /** できなかったか、できたか分からない。一覧を読んでから言う：もう並んでいなければ、同じ所に次の人が来ている。「もう一度」と言うと、次の人に当たる。 */
   const missed = async (what: string, can: string, miss: Miss, still: () => boolean) => {
+    if (missWord(miss) === null) return;
     const gone = miss.type === 'offline' ? `の申請は、もうありません。${what}は、届いていたようです` : NONE;
-    if (miss.type === 'refused' || (await left(one, gone))) tellMiss(`${nameOf(one)}を${can}`, miss, still, CARD);
+    if (await left(one, gone)) tellMiss(`${nameOf(one)}を${can}`, miss, still, CARD);
   };
   const grant = async (still: () => boolean) => {
     const reply = await call((client, options) => client.api.admin.applications.grant.$post({ json }, options), true);

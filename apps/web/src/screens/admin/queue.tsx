@@ -5,10 +5,10 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Waiting } from '../../frame/says.tsx';
 import { Button } from '../../ui/button.tsx';
 import { useFresh } from '../../ui/fresh.ts';
-import { announce } from '../../ui/notice-list.ts';
+import { announce, clearFail } from '../../ui/notice-list.ts';
 import styles from './admin.module.css';
 import { useApplications } from './applications.tsx';
-import { tellWaiting } from './desk.ts';
+import { CARD, tellWaiting } from './desk.ts';
 import { Invited } from './invited.tsx';
 import { Desk, Unread } from './parts.tsx';
 import type { Miss } from './pass.ts';
@@ -32,6 +32,8 @@ export type Source = {
   readonly total: number;
   readonly miss: Miss | null;
   readonly again: () => Promise<unknown>;
+  /** 押した操作の答えを、待っているか。待つあいだは、ほかの1件を開かない（できなかったときの「もう一度」が、別の1件の上に出る）。 */
+  readonly busy: boolean;
 };
 /** 1件を済ませたことを、言う（次の1件のそばに残す）。 */
 export type Settle = (did: string) => void;
@@ -48,6 +50,15 @@ function List() {
   const [picked, setPicked] = useState<string | null>(null);
   const items = sources.flatMap(({ what, items }) => items?.map((item) => ({ ...item, what })) ?? []).sort((a, b) => a.at - b.at);
   const now = items.find(({ key }) => key === picked) ?? items[0];
+  const key = now?.key ?? null;
+  // 開いている1件が替わるのは、済んだときと、自分で開いたときだけ：読み直して、並びの順が替わっても、そのまま。
+  if (key !== picked) setPicked(key);
+  const busy = sources.some((source) => source.busy);
+  // できなかった知らせの「もう一度」は、開いている1件のこと。替わったら、下げる（画面を出たあとに出た分は、戻ったときに）。
+  useEffect(() => {
+    clearFail(CARD);
+    return () => clearFail(CARD);
+  }, [key]);
   const rest = items.filter((item) => item !== now);
   const read = sources.some(({ items }) => items !== null);
   const total = sources.reduce((sum, source) => sum + source.total, 0);
@@ -58,7 +69,7 @@ function List() {
   /** 読めなかった種類。開いている1件があれば、その下に出す（押すところだったボタンを、動かさない）。 */
   const misses = sources.flatMap(({ what, miss, again }) => (miss === null ? [] : [<Unread key={what} what={what} miss={miss} again={again} />]));
   const card = useRef<HTMLElement>(null);
-  const fresh = useFresh(now?.key ?? null);
+  const fresh = useFresh(key);
   // 次の1件に替わったことは、耳にも伝える（焦点は、同じボタンに残る）。
   const next = now === undefined ? '' : `${now.title}、${now.about}`;
   const before = useRef(next);
@@ -100,8 +111,9 @@ function List() {
                 size="s"
                 tone="quiet"
                 aria-label={`${item.title}を開く`}
+                aria-disabled={busy || undefined}
                 onClick={({ timeStamp }) => {
-                  if (fresh(timeStamp)) return;
+                  if (busy || fresh(timeStamp)) return;
                   setPicked(item.key);
                   card.current?.focus();
                 }}

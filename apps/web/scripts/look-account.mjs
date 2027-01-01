@@ -219,7 +219,8 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
   const asks = async (page) => { await dialog(page).waitFor(); return dialog(page).locator('dl > div').evaluateAll((all) => all.map((el) => [...el.children].map((one) => one.textContent).join('：'))); };
   /** 窓の、終わりの操作。 */
   const go = async (page, name) => { await settled(page); await dialog(page).getByRole('button', { name, exact: true }).click(); };
-  /** 操作が出た、その瞬間に押す（続けて2度押した、2度めの代わり）。within：探す所。name：見えている字。 */
+  /** 操作が出た、その瞬間に押す（続けて2度押した、2度めの代わり）。within：探す所。name：見えている字。本物の2度押し（dblclick）とは、
+   *  いっしょに使わない：その2度のあいだに、場所の違う1度が挟まり、本物の2度めが「外を押した」になる。 */
   const pounce = (page, within, name) => page.evaluate(([where, word]) => {
     globalThis.pounced = false;
     const see = new MutationObserver(() => {
@@ -991,12 +992,19 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
       await button(page, COPY).click();
       same('一覧を読めなければ、尋ねない', [await failure(page, 'サーバーの写しの今を、読めませんでした。つながりません。もう一度、押してください。'), await dialog(page).count()], [true, 0]);
       cloud.down = false;
-      await pounce(page, 'dialog, [role=dialog]', COPY);
       await button(page, COPY).dblclick();
       const SAYS = ['消えるもの：「かなで」（Kanade）のアカウントの、サーバーの写し', '残るもの：それぞれの端末のデータと、公開の記録', 'すぐに：つないだ2台の、同期が止まります。', `いつ：${day}に消える予定です。それまでは、取り消せます。`];
       same('だれの写しか・何台が止まるか・いつ消えるか。前の失敗の知らせは、下がる', [await asks(page), await until(() => fails(page), [])], [SAYS, []]);
+      await settled(page);
+      same('続けて2度押しても、窓は出たまま', await dialog(page).count(), 1);
       await go(page, 'やめる');
-      same('窓が出たすぐあとの押しは、受けない。やめたら、何も起きない。焦点は、押した所へ', [await pounced(page), await until(() => dialog(page).count(), 0), await until(() => where(page), COPY), cloud.count(ERASE)], [true, 0, COPY, 0]);
+      same('やめたら、焦点は、押した所へ', [await until(() => dialog(page).count(), 0), await until(() => where(page), COPY)], [0, COPY]);
+      await settled(page);
+      await pounce(page, 'dialog, [role=dialog]', COPY);
+      await button(page, COPY).click();
+      await asks(page);
+      await go(page, 'やめる');
+      same('窓が出たすぐあとの押しは、受けない。やめたら、何も起きない', [await pounced(page), await until(() => dialog(page).count(), 0), cloud.count(ERASE)], [true, 0, 0]);
 
       // 答えだけが、来ない。
       cloud.answer(ERASE, () => { cloud.person('a1').erasing = { requestedAt: Date.now(), dueAt: Date.now() + 7 * DAY }; return new Promise(() => {}); });
@@ -2208,7 +2216,7 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
       await until(() => button(keys, COPY).count(), 1);
       const LAST = ['ログアウト', COPY, '退会する'];
       for (let i = 0; i < 5 + SYNCED.length + LAST.length; i++) {
-        walked.push([await focused(keys), (await shownOf(keys)) > 0.9]);
+        walked.push([await focused(keys), await until(async () => (await shownOf(keys)) > 0.9, true)]); // WebKit は、少しあとから送る
         await keys.keyboard.press(engine() === 'webkit' ? 'Alt+Tab' : 'Tab');
       }
       same('キーで、上から順に回れる', walked, [['名前を変える', true], ...SYNCED.map((name) => [name, true]), ...[...ITEMS, ...LAST].map((name) => [name, true])]);

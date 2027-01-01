@@ -680,6 +680,91 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       quiet(cut, '電波');
     },
 
+    async '管理：答えを待つあいだに、替わる'(browser) {
+      const through = `済ませた1件：走者1（${someone(1).discordId}）の申請は、もうありません。許可は、届いていたようです`;
+      const sent = (page) => page.desk.said.filter(([name]) => name === 'applications/grant').map(([, body]) => body.accountId);
+      /** 許可の答えを止めて、押す。answer：放したときの答え（既定は、失敗）。返すもの：放す関数。 */
+      const press = async (page, answer = json(500, { error: 'failed' })) => {
+        const before = sent(page).length;
+        const letGo = keep(page.desk, 'applications/grant');
+        page.desk.early['applications/grant'] = answer;
+        await button(page, '許可する').click();
+        await until(() => sent(page).length, before + 1);
+        return letGo;
+      };
+      /** 「許可する」は：[押しても受けない, 待っていると見せている]。 */
+      const look = (page) => button(page, '許可する').evaluate((el) => [el.getAttribute('aria-disabled') === 'true', getComputedStyle(el).cursor === 'progress']);
+      const FREE = [false, false];
+      const start = async () => {
+        const page = await enter(browser, '/admin/queue', { desk: new Desk({ applications: trio() }) });
+        await pass(page);
+        await carded(page, '走者1');
+        return page;
+      };
+
+      // 下の一覧から、ほかの人を開こうとする。
+      const page = await start();
+      const other = button(page, '走者2を開く');
+      const go = await press(page);
+      await other.click({ force: true });
+      await calm(page);
+      same('答えを待つあいだは、ほかの人を開かない', [await card(page), await other.getAttribute('aria-disabled'), await look(page)], ['走者1', 'true', [true, true]]);
+      go();
+      await told(page, '走者1を許可できたか、分かりません。答えが来ませんでした。もう一度、押してください。');
+      await until(() => look(page), FREE);
+      await button(page, '許可する').click();
+      same('「もう一度」は、開いている人のこと', [await carded(page, '走者2'), sent(page)], ['走者2', ['p1', 'p1']]);
+      await calm(page);
+      await button(page, '走者3を開く').click();
+      same('答えが来たら、また開ける', await carded(page, '走者3'), '走者3');
+
+      // ほかの端末で済んで、読み直して、先に次の人が開く。
+      const moved = await start();
+      const never = await ever(moved);
+      const later = await press(moved);
+      moved.desk.applications.shift();
+      await askAgain(moved);
+      same('待つあいだに、次の人に替わっても、その人のボタンは、待っていると見せない。押しても受けない', [await carded(moved, '走者2'), await until(() => look(moved), [true, false])], ['走者2', [true, false]]);
+      later();
+      same('もう並んでいなければ、済ませた所に言う', [await until(() => did(moved), through), await never(), await until(() => look(moved), FREE), sent(moved)], [through, [], FREE, ['p1']]);
+
+      // そのうえ、読み直しも届かない。
+      const lost = await start();
+      const nothing = await ever(lost);
+      const last = await press(lost, null);
+      lost.desk.applications.shift();
+      await askAgain(lost);
+      await carded(lost, '走者2');
+      lost.desk.early.applications = null;
+      last();
+      await lost.getByText('入室の申請を、読めませんでした。', { exact: false }).waitFor();
+      await until(() => look(lost), FREE);
+      same('読み直せなくても、前の人の「もう一度」を、次の人の上に出さない', [await card(lost), await nothing()], ['走者2', []]);
+      await button(lost, 'もう一度').click();
+      same('読めたら、済ませた所に言う', await until(() => did(lost), through), through);
+
+      // 読み直して、並びの順が替わった。
+      const turned = await start();
+      turned.desk.applications = [someone(2), someone(3), someone(1, { appliedAt: NOW - MINUTE }), someone(4, { appliedAt: NOW })];
+      await askAgain(turned);
+      same('開いている1件は、並びの順が替わっても、替わらない', [await until(() => rest(turned), ['走者2', '走者3', '走者4']), await card(turned)], [['走者2', '走者3', '走者4'], '走者1']);
+
+      // 画面を出たあとに、できなかったと分かった。
+      const away = await start();
+      await button(away, '走者2を開く').click();
+      await carded(away, '走者2');
+      await calm(away);
+      const back = await press(away);
+      await brand(away).click();
+      await away.getByRole('heading', { level: 1 }).filter({ hasNotText: '確認待ち' }).first().waitFor();
+      back();
+      await told(away, '走者2を許可できたか、分かりません。');
+      await away.goBack();
+      await pass(away); // 出たので、確かめは、消えている
+      same('戻ると、ほかの人が開いているので、「もう一度」の知らせを下げる', [await carded(away, '走者1'), await until(() => fails(away), [])], ['走者1', []]);
+      for (const one of [page, moved, lost, turned, away]) quiet(one, '待つあいだ');
+    },
+
     async '管理：先に声をかけた人の控え'(browser) {
       const ids = ['111111111111111111', '222222222222222222', '333333333333333333'];
       const desk = new Desk({ invitations: ids.map((discordId, i) => ({ discordId, invitedAt: NOW - i * DAY })) });
@@ -869,7 +954,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       await button(lost, '緊急停止').click();
       const board = dialog(lost, '緊急停止');
       await board.getByText('Workers & Pages', { exact: false }).waitFor();
-      same('確かめが通らなくても、設定での止め方が、はじめから開いている', [await words(board, 'dd code'), await board.getByRole('button', { name: /を止める$/ }).count(), await now(board)], [ALL, 9, 'いま止めている物は、分かりません。']);
+      same('確かめが通らなくても、設定での止め方が、はじめから開いている', [await words(board, 'dd code'), await board.getByRole('button', { name: /を止める$/ }).count(), await until(() => now(board), 'いま止めている物は、分かりません。')], [ALL, 9, 'いま止めている物は、分かりません。']);
       await calm(lost);
       await button(board, 'ゲームの画像を止める').click();
       const pictures = dialog(lost, 'ゲームの画像を止めますか');
@@ -890,6 +975,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       const page = await enter(browser, '/', { desk, session: WHO({ admin: true, admitted: false }) });
       await link(page, '管理者の画面へ').click(); // 戻る先が、サイトの中にある
       await pass(page);
+      await carded(page, '走者1'); // 切れる前に送った分の答えが、切れたあとに届くと、確かめの窓が、もう1度出る
       const [check, full, sure] = [CHECK, '緊急停止', '地図を止めますか'].map((name) => dialog(page, name));
       /** 焦点のある入れ物の題。 */
       const holder = () => page.evaluate(() => { const by = document.activeElement?.closest('[role=dialog]')?.getAttribute('aria-labelledby'); return by ? document.getElementById(by).textContent : null; });
@@ -922,10 +1008,15 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       await stop.press('Enter');
       await check.waitFor();
       await until(holder, CHECK);
-      const [tab, went] = [engine() === 'webkit' ? 'Alt+Tab' : 'Tab', []];
-      for (let i = 0; i < 4; i++) { await page.keyboard.press(tab); went.push(await holder()); }
-      same('Tab でも、後ろの窓へ出ない', [...new Set(went)].filter((name) => name !== null), [CHECK]); // null は、ブラウザの側
-      for (let i = 0; i < 4 && (await focused(page)) !== PRESS; i++) await page.keyboard.press(tab);
+      /** 1つ送る。窓の端では、見えない番人の上を通って、次のこまで、反対の端へ折り返す。こまより速く続けて送ると、折り返す前に、外へ抜ける（人の指では、起きない速さ）。 */
+      const tab = async () => {
+        await page.keyboard.press(engine() === 'webkit' ? 'Alt+Tab' : 'Tab');
+        await page.waitForFunction(() => !document.activeElement?.hasAttribute('data-base-ui-focus-guard'));
+      };
+      const went = [];
+      for (let i = 0; i < 4; i++) { await tab(); went.push(await holder()); }
+      same('Tab でも、後ろの窓へ出ない', went, Array(4).fill(CHECK));
+      for (let i = 0; i < 4 && (await focused(page)) !== PRESS; i++) await tab();
       const asked = desk.count('site/stop');
       await page.keyboard.press('Enter');
       await closed(check);

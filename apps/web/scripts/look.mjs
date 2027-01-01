@@ -102,8 +102,11 @@ let scene = '';
 let done = 0;
 /** 待ちきれなかったのに、まだ、合わないものに数えていない `until`（got：そのときの値。line：出す行）。 */
 let missed = null;
+/** いちばんあとに比べた所。終わらなかった節が、どこまで進んでいたかを言うため。 */
+let last = '';
 function same(what, got, want = true) {
   done++;
+  last = what;
   if (JSON.stringify(got) === JSON.stringify(want)) return;
   if (JSON.stringify(got) === missed?.got) missed = null; // 待ちきれなかった値を、いま数える。別の値なら、その行も残す
   overdue();
@@ -2614,6 +2617,8 @@ async function beside(browser, ours, theirs) {
   }
 }
 
+/** 親が子に「どこまで進んだか」を聞く合図（節の題とは、重ならない）。 */
+const WHERE = '?';
 /** 仕事：確かめの1つずつと、撮ること（時間がかかるので、先に）。`--only` では、「撮る」のほかは、撮らない。 */
 const JOBS = { ...((only && only !== '撮る') || process.env.LOOK_PICTURES === 'off' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only))) };
 
@@ -2624,10 +2629,12 @@ if (served) {
   const browser = await playwright[engine].launch();
   if (slow) slowDown(browser, slow);
   let isOver = false;
+  let isShutting = false;
   browser.on('disconnected', () => {
     if (!isOver) process.exit(1); // ブラウザだけが落ちた。残りは、次のプロセスがする。
   });
   process.on('message', async (/** @type {string | null} */ title) => {
+    if (title === WHERE) return process.send({ where: `${isShutting ? '節は終わり、画面を閉じるところ。' : ''}${done === 0 ? 'まだ、どこも比べていない' : `さいごに比べたのは、${done}つめの「${last}」`}`, failures });
     if (title === null) {
       isOver = true;
       await browser.close();
@@ -2635,9 +2642,11 @@ if (served) {
     }
     done = 0;
     failures.length = 0;
+    isShutting = false;
     scene = title;
     await JOBS[title](browser).catch((e) => failures.push(`${engine}：${title}：${brief(e)}（${lineOf(e)}）`));
     overdue();
+    isShutting = true;
     // 開いた画面を残すと、見本の動きが裏で回り続け、メモリも、たまっていく（WebKit で 6GB を越えた）。
     await Promise.all(browser.contexts().map((context) => context.close()));
     process.send({ done, failures, again: askedAgain.splice(0) });
@@ -2661,8 +2670,15 @@ const feed = (name, jobs) =>
     let bell;
     let isLate = false;
     let isReady = false;
+    let place = '答えが無い：台本が、回り続けている';
     const child = fork(fileURLToPath(import.meta.url), [name, ...(only ? ['--only', only] : []), ...(slow ? ['--slow', slow] : []), '--served']);
     child.on('message', (sent) => {
+      if (sent.where) {
+        place = sent.where;
+        failures.push(...sent.failures);
+        child.kill();
+        return;
+      }
       clearTimeout(bell);
       isReady = true;
       if (now !== null) {
@@ -2677,14 +2693,14 @@ const feed = (name, jobs) =>
       from = Date.now();
       bell = setTimeout(() => {
         isLate = true;
-        child.kill();
-        setTimeout(() => child.kill('SIGKILL'), 10_000).unref(); // 台本そのものが回り続けていると、上では終わらない
+        child.send(WHERE, () => {});
+        setTimeout(() => child.kill('SIGKILL'), 10_000).unref(); // 台本そのものが回り続けていると、答えが無い
       }, LIMIT * 60_000);
       child.send(title ?? null, () => {}); // 落ちた直後なら、届かない（終わったことは、exit で分かる）
     });
     child.on('exit', () => {
       clearTimeout(bell);
-      if (now !== null) failures.push(`${name}：${now}：${isLate ? `${LIMIT}分で終わりませんでした` : '途中で止まりました'}`);
+      if (now !== null) failures.push(`${name}：${now}：${isLate ? `${LIMIT}分で終わりませんでした（${place}）` : '途中で止まりました'}`);
       if (!isReady) failures.push(`${name}：ブラウザを起こせませんでした（残り ${jobs.splice(0).length}）`);
       resolve();
     });

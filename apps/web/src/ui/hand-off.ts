@@ -75,10 +75,17 @@ export function useHandOff(self: RefObject<HTMLElement | null>, within: string) 
   }, [self, within]);
 }
 
+/** 開いている入れ物が残っているのに、焦点が、その後ろか、どこにも無いか。後ろかは、借りた部品が、読み上げから隠す印で見る（続けて選べる一覧の入れ物は、後ろを隠さない）。 */
+function isStray(): boolean {
+  const [box, at] = [last(OPEN), document.activeElement];
+  return box !== undefined && !box.contains(at) && (nowhere() || at?.closest('[aria-hidden="true"]') !== null);
+}
+
 /**
- * 重ねて開いた物が、開いたまま、持ち主ごと消えたとき（ほかのタブで、別の人が入ったなど）：焦点を、残っている入れ物か、中身の面に置く。
- * ほかの物（上の useHandOff など）が置くのは、2こま後。そのあとも、どこにも無ければ。
- * @param open 開いているか。閉じてから消えるときは、開いた所へ、焦点が戻っている。
+ * 重ねて開いた物が、消えたあとの焦点。
+ * - 開いたまま、持ち主ごと消えたとき（ほかのタブで、別の人が入ったなど）：残っている入れ物か、中身の面に置く。ほかの物（上の useHandOff など）が置くのは、2こま後。そのあとも、どこにも無ければ。
+ * - 閉じてから消えたとき：借りた部品が、開いた所へ戻す。下の1枚が焦点を受け取る前に、上が開いていると、開いた所は、下の1枚の後ろになる：残っている入れ物に置く。
+ * @param open 開いているか。
  */
 export function useRest(open: boolean) {
   const shown = useRef(open);
@@ -88,6 +95,7 @@ export function useRest(open: boolean) {
   useEffect(
     () => () => {
       if (shown.current) requestAnimationFrame(() => requestAnimationFrame(() => restSoon()));
+      else queueMicrotask(() => isStray() && rest()); // 借りた部品が戻した、すぐあと
     },
     [],
   );

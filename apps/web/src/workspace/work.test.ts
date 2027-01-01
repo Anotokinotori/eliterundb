@@ -55,8 +55,8 @@ const LIST: Thing<null> = { id: 'list', version: '', start: null, read: () => nu
 const setUp = (stage = new FakeStage()) => {
   const memory = new FakeMemory();
   const work = new Work('w', memory);
-  work.join(stage.as());
-  return { memory, work, stage };
+  const leave = work.join(stage.as());
+  return { memory, work, stage, leave };
 };
 const pickOf = (work: Work) => [work.shown().id, work.shown().pick, work.shown().by];
 
@@ -241,6 +241,20 @@ describe('作業の場所の中心', () => {
     const later = new FakeStage();
     work.join(later.as());
     expect(later.said[0]).toEqual(['show', 'm', [7, 8], -1]);
+  });
+
+  it('地図が止まっているあいだに、別の物へ移ってから載せ直すと、その物の所から（前の物で見ていた所に、しない）', () => {
+    const { work, stage, leave } = setUp();
+    stage.now = { map: 'm', x: 1, y: 2, zoom: 0, floor: null };
+    work.open('k1', thing('a'));
+    stage.move(7, 8);
+    stage.now = null; // 止まった。見せることも、できない
+    stage.show = () => {};
+    work.open('k2', { ...thing('b'), start: 3 });
+    leave();
+    const later = new FakeStage();
+    work.join(later.as());
+    expect(later.said).toEqual([['show', 'm', [3000, 0, 3000, 0], -1]]);
   });
 
   it('見せる所の無い物では、地図は、いまのまま。まだ何も見せていなければ、全体', () => {
