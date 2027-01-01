@@ -1,4 +1,4 @@
-// ルートの画面の言葉と、行の中身（DK-0214）。ただの関数。
+// ルートの画面の言葉と、行の中身（DK-0217）。ただの関数。
 import { type MapEntry, ROUTE_LIMITS, type RouteId, type Route, routeSchema, type RouteStop } from '@eliterundb/domain';
 import type { MapLook } from '../../map/stage.ts';
 import type { RouteRow } from '../../workspace/route-pick.ts';

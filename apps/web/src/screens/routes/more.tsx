@@ -1,4 +1,4 @@
-// ルートの、まれな操作（DK-0217）：名前を変える・複製・消す。題の右の「…」の中。
+// ルートの、まれな操作（DK-0220）：名前を変える・複製・消す。題の右の「…」の中。
 import { addressOf, type Route, type RouteVersion } from '@eliterundb/domain';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useDevice } from '../../app/device.tsx';

@@ -1,4 +1,4 @@
-// 自分のルートの一覧と、1つを見る画面（src/screens/routes/。DK-0214〜DK-0217）の確かめ。look-frame.mjs が、ほかの確かめと一緒に走らせる。
+// 自分のルートの一覧と、1つを見る画面（src/screens/routes/。DK-0217〜DK-0220）の確かめ。look-frame.mjs が、ほかの確かめと一緒に走らせる。
 //
 // 画面・枠・移動・端末の保存は本物（見本の旗 look.routes）。地図の絵だけが、作り物。
 import { calm, drawn, inside, look, PHONE } from './look-map.mjs';
@@ -95,7 +95,7 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
         const ways = [link(page, '地図で作る'), link(page, '公開ルートから選ぶ')];
         same(`${name}：始め方が2つ。どちらも、送らずに押せる`, await Promise.all(ways.map(async (way) => [await way.getAttribute('href'), await hitOf(way), (await way.boundingBox()).height >= 44])), [['/hunt/routes/new', true, true], ['/routes', true, true]]);
         same(`${name}：地図は、そのまま`, await inside(page, ({ stage }) => stage.shown().state), 'ready');
-        // 「選ぶ」は、文字だけの操作にしない（DK-0214）。
+        // 「選ぶ」は、文字だけの操作にしない（DK-0217）。
         same(`${name}：2つめも、枠のある、同じ高さ`, await ways[1].evaluate((el) => parseFloat(getComputedStyle(el).borderTopWidth) > 0 && Math.abs(el.offsetHeight - el.previousElementSibling.offsetHeight) <= 2));
         await page.evaluate(() => window.data.make(1, 'はじめのルート', window.data.legs(1)));
         same(`${name}：1つできると、一覧に替わる`, [await until(async () => (await rows(page))?.length, 1), await link(page, '新しく作る').count(), await link(page, '地図で作る').count()], [1, 1, 0]);

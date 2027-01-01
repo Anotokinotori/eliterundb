@@ -1,4 +1,4 @@
-// ルートを消す・戻す（DK-0217）。知らせの［元に戻す］は、画面を移ったあとにも押せるので、画面の外に置く。
+// ルートを消す・戻す（DK-0220）。知らせの［元に戻す］は、画面を移ったあとにも押せるので、画面の外に置く。
 import type { Route, RouteId } from '@eliterundb/domain';
 import type { Records } from '../../store/records.ts';
 import { clearFail, notify } from '../../ui/notice-list.ts';

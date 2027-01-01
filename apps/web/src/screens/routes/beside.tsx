@@ -1,4 +1,4 @@
-// ルートのそばに出す、短い行（DK-0215）：直しかけ・入らなかった変更・届いていないこと。板や札にせず、行程の上に、1行ずつ。
+// ルートのそばに出す、短い行（DK-0218）：直しかけ・入らなかった変更・届いていないこと。板や札にせず、行程の上に、1行ずつ。
 import { type ReactNode, useRef, useState } from 'react';
 import { useDevice } from '../../app/device.tsx';
 import { whenWord } from '../../frame/band-words.ts';

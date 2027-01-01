@@ -1,4 +1,4 @@
-// 自分のルートの一覧（DK-0214）。1行＝名前と、選ぶのに使う数。行を指すと、その線だけを、地図に下見で出す。
+// 自分のルートの一覧（DK-0217）。1行＝名前と、選ぶのに使う数。行を指すと、その線だけを、地図に下見で出す。
 import { addressOf, ownId, plannedTotal, routeSegments, type RouteDraft, type RouteId, type RouteStop } from '@eliterundb/domain';
 import { type FocusEvent, type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useState } from 'react';
 import { whenWord } from '../../frame/band-words.ts';

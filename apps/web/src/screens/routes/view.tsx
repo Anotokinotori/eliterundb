@@ -1,4 +1,4 @@
-// 自分のルート1つを見る（DK-0216）。見るのは、いつも、いまのルート。直しかけは、そばの行で知らせて、続きから直せる。
+// 自分のルート1つを見る（DK-0219）。見るのは、いつも、いまのルート。直しかけは、そばの行で知らせて、続きから直せる。
 import { addressOf, cut, ownId, plannedTotal, routeSegments, type RouteDraft, type RouteStop } from '@eliterundb/domain';
 import { useState, useSyncExternalStore } from 'react';
 import { useDevice } from '../../app/device.tsx';
