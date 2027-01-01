@@ -2622,19 +2622,47 @@ const WHERE = '?';
 /** 仕事：確かめの1つずつと、撮ること（時間がかかるので、先に）。`--only` では、「撮る」のほかは、撮らない。 */
 const JOBS = { ...((only && only !== '撮る') || process.env.LOOK_PICTURES === 'off' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only))) };
 
+// 試し（main に入れない）：1つの節を、くり返す。止まったら、どの呼び出しで止まったかを出す。
+for (const title of Object.keys(JOBS)) delete JOBS[title];
+if (args[0] === 'chromium') for (let n = 1; n <= Number(process.env.TRIES || 240); n++) JOBS[`試し ${n}`] = CHECKS['ゲームの物：絵が無いとき'];
+const calls = [];
+async function watchCalls(browser) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const wrap = (on, names) => {
+    const proto = Object.getPrototypeOf(on);
+    for (const name of names) {
+      const was = proto[name];
+      if (typeof was !== 'function') throw new Error(name);
+      proto[name] = async function (...all) {
+        const one = { name: `${on.constructor.name}.${name}`, from: Date.now(), line: new Error().stack.split('\n').slice(2).map((one) => /look[-\w]*\.mjs:\d+/.exec(one)?.[0]).find(Boolean) };
+        calls.push(one);
+        if (calls.length > 12) calls.shift();
+        try { return await was.apply(this, all); } finally { one.took = Date.now() - one.from; }
+      };
+    }
+  };
+  wrap(page, ['evaluate', 'screenshot', 'goto', 'setViewportSize', 'waitForTimeout', 'waitForFunction', 'close']);
+  wrap(page.locator('x'), ['evaluate', 'click', 'count', 'evaluateAll']);
+  wrap(context, ['newPage', 'close']);
+  wrap(browser, ['newContext']);
+  await context.close();
+}
+
 /** 子：1つのブラウザを持ち続けて、渡された仕事を、1つずつする。 */
 if (served) {
   process.on('disconnect', () => process.exit(1)); // 親が止められたら、残らない。
   engine = args[0];
   const browser = await playwright[engine].launch();
   if (slow) slowDown(browser, slow);
+  await watchCalls(browser);
   let isOver = false;
   let isShutting = false;
   browser.on('disconnected', () => {
     if (!isOver) process.exit(1); // ブラウザだけが落ちた。残りは、次のプロセスがする。
   });
   process.on('message', async (/** @type {string | null} */ title) => {
-    if (title === WHERE) return process.send({ where: `${isShutting ? '節は終わり、画面を閉じるところ。' : ''}${done === 0 ? 'まだ、どこも比べていない' : `さいごに比べたのは、${done}つめの「${last}」`}`, failures });
+    if (title === WHERE) return process.send({ where: `${isShutting ? '節は終わり、画面を閉じるところ。' : ''}${done === 0 ? 'まだ、どこも比べていない' : `さいごに比べたのは、${done}つめの「${last}」`} ${calls.map((c) => `${c.name}@${c.line}${c.took === undefined ? `（${Date.now() - c.from}ms 前から、返らない）` : ` ${c.took}ms`}`).join(' → ')}`, failures });
     if (title === null) {
       isOver = true;
       await browser.close();
@@ -2656,7 +2684,7 @@ if (served) {
 }
 
 /** 1つの仕事に許す長さ（分）。いちばん長いものでも、2分に届かない。越えたら、終わらないものとして、止める（番を持ち続けないように）。 */
-const LIMIT = slow ? 15 : 5;
+const LIMIT = Number(process.env.LOOK_LIMIT) || 5;
 /** ブラウザが、答えを受け取りそこねて、頼み直した所（look-goto.ts）。 */
 const again = [];
 /** 仕事ごとの、かかった秒。終わりに `.look/times.txt` に、長い順に書く。 */
