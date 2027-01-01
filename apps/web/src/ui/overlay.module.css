@@ -181,4 +181,14 @@
     border-top: 1px solid var(--color-rule);
     background-color: var(--color-sheet);
   }
+  /* 足の中の、1行（told.tsx）。字を大きくしても、中身を隠しきらない。 */
+  .told {
+    flex-basis: 100%;
+    max-height: 30dvh;
+    overflow-y: auto;
+    font-weight: var(--font-weight-bold);
+  }
+  .told:empty {
+    margin-bottom: -10px; /* 規格外：空のときは、あいだも取らない（足の gap の分） */
+  }
 }

@@ -2,7 +2,7 @@
 //
 // - 答えが返るまで、止まったとは書かない。答えが来なければ、今を読み直して、それで決める。
 // - 設定（HALT）で止めている物は、分けて見せる：ボタンでは戻せない。
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { StopName } from '@eliterundb/api-contract';
 import type { ApiClient } from '../../api/client.ts';
 import { useSession } from '../../app/context.tsx';
@@ -35,7 +35,7 @@ export function StopWindow({ open, onClose }: { open: boolean; onClose: () => vo
 type Asked = { open: boolean; act: 'stop' | 'resume'; name: string; miss: Miss | null };
 
 function Board() {
-  const { body, miss, again, change } = useRead(readSite);
+  const { body, miss, doubt, again, change } = useRead(readSite);
   const { at } = usePass();
   const { askHealth } = useSession();
   const call = useCall();
@@ -63,7 +63,7 @@ function Board() {
       change((now) => ({ ...now, stops: 'stoppedAt' in said ? [...others(now.stops), { name, stoppedAt: said.stoppedAt }] : others(now.stops) }));
     } else if (reply.type !== 'refused') {
       setAsked((last) => ({ ...last, miss: reply })); // 読み直すあいだも、ほかの止め方を出しておく
-      const now = await again();
+      const now = await again(reply.type === 'offline');
       if (now.type === 'ok') {
         rest = others(now.body.stops);
         done = (rest.length < now.body.stops.length) === (act === 'stop');
@@ -87,10 +87,14 @@ function Board() {
   };
   const saysOf = (name: string) => {
     const at = stoppedAt(name);
-    if (at !== null) return `${whenWord(at)} から停止中`;
+    if (at !== null) return doubt ? '前に読んだときは、停止中' : `${whenWord(at)} から停止中`;
     return held.includes(name) ? '設定（HALT）で停止中' : name === 'site' && lost.length > 0 ? 'すぐ下の名前で停止中' : null;
   };
   const row = (name: string) => <Row key={name} name={name} on={stoppedAt(name) !== null} says={saysOf(name)} ask={ask} />;
+  const close = () => {
+    setAsked((last) => ({ ...last, open: false }));
+    if (asked.miss !== null) void again(true); // 待ちきれなかった操作が、あとから効いたかもしれない
+  };
   // 確かめがまだか、読めないときは、ほかの止め方を、はじめから開いておく。
   const stuck = at === 'needed' || miss !== null;
   const off = body === null ? '' : offIn(body);
@@ -98,7 +102,7 @@ function Board() {
     <div className={styles.board}>
       <div>
         <p role="status" className={styles.name}>
-          {body !== null ? `いま止めている物${off === '' ? 'は、ありません。' : `：${off}`}` : miss === null ? 'いま止めている物を、読んでいます。' : 'いま止めている物は、分かりません。'}
+          {body !== null && !doubt ? `いま止めている物${off === '' ? 'は、ありません。' : `：${off}`}` : miss === null ? 'いま止めている物を、読んでいます。' : 'いま止めている物は、分かりません。'}
         </p>
         <p>止めると、次の操作から効きます。もう開いている画面は、そのまま残ります。</p>
       </div>
@@ -121,7 +125,7 @@ function Board() {
         <summary>ボタンで止められないとき</summary>
         <HaltGuide held={held} />
       </details>
-      <Ask asked={asked} going={going} at={stoppedAt(asked.name)} held={held} close={() => setAsked((last) => ({ ...last, open: false }))} go={() => void go()} />
+      <Ask asked={asked} going={going} at={stoppedAt(asked.name)} held={held} close={close} go={() => void go()} />
     </div>
   );
 }
@@ -147,6 +151,7 @@ function Row({ name, on, says, ask }: { name: string; on: boolean; says: string 
 function Ask({ asked: { open, act, name, miss }, going, at, held, close, go }: { asked: Asked; going: boolean; at: number | null; held: readonly string[]; close: () => void; go: () => void }) {
   const stopping = act === 'stop';
   const why = miss === null ? null : going ? 'いまの様子を、見に行っています。' : missWord(miss);
+  const told = why === null ? null : `${stopping ? '止まった' : '戻った'}${going ? 'か、まだ分かりません' : 'と、確かめられませんでした'}。${why}${stopping ? '急ぐときは、Cloudflare の画面でも止められます。' : ''}`;
   return (
     <Sure
       open={open}
@@ -154,6 +159,7 @@ function Ask({ asked: { open, act, name, miss }, going, at, held, close, go }: {
       title={`${nameOf(name)}を${stopping ? '止めますか' : '戻しますか'}`}
       act={stopping ? '止める' : '戻す'}
       className={stopping ? styles.stop : undefined}
+      told={told}
       going={going}
       close={close}
       go={go}
@@ -184,19 +190,22 @@ function Ask({ asked: { open, act, name, miss }, going, at, held, close, go }: {
         )}
       </dl>
       {!stopping && held.includes(name) ? <p className={styles.note}>設定の HALT でも止めています。ボタンで戻しても、止まったままです。</p> : null}
-      <div role="alert">
-        {why === null ? null : (
-          <>
-            <p className={styles.why}>{`${stopping ? '止まった' : '戻った'}${going ? 'か、まだ分かりません' : 'と、確かめられませんでした'}。${why}`}</p>
-            {stopping ? (
-              <>
-                <p>急ぐときは、Cloudflare の画面で止めます。</p>
-                <HaltGuide name={name} held={held} />
-              </>
-            ) : null}
-          </>
-        )}
-      </div>
+      {stopping && told !== null ? <Instead name={name} held={held} /> : null}
     </Sure>
+  );
+}
+
+/** ボタンで止まらなかったときの、ほかの止め方。低い画面でも気づくように、出たら、そこまで送る。 */
+function Instead({ name, held }: { name: string; held: readonly string[] }) {
+  const box = useRef<HTMLDivElement>(null);
+  // 波かっこで囲む：いまの Chromium の scrollIntoView は、約束（Promise）を返す。返すと、後始末の関数だと読まれる。
+  useLayoutEffect(() => {
+    box.current?.scrollIntoView({ block: 'start' });
+  }, []);
+  return (
+    <div ref={box} className={styles.instead}>
+      <p className={styles.why}>Cloudflare の画面での止め方</p>
+      <HaltGuide name={name} held={held} />
+    </div>
   );
 }

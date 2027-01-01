@@ -29,7 +29,7 @@ export function DeskHead() {
   useDeskStay();
   useWindow(CHECK);
   const trail = page === null ? [] : crumbsOf(page, id).map((crumb) => crumb.page);
-  const stopped = halted !== null ? 'サイト停止中' : features.length > 0 ? `${features.length}つ停止中` : null;
+  const stopped = halted !== null ? 'サイト' : features.length > 0 ? `${features.length}つ` : null;
   return (
     <>
       <header className={styles.head}>
@@ -44,7 +44,13 @@ export function DeskHead() {
             </Link>
           ))}
         </nav>
-        {stopped === null ? null : <span className={styles.stopped}>{stopped}</span>}
+        {stopped === null ? null : (
+          <span className={styles.stopped}>
+            <span>
+              <span className={styles.roomy}>{stopped}</span>停止中
+            </span>
+          </span>
+        )}
         {away ? null : <DailySign key={who} />}
         <Button className={styles.emergency} onClick={() => tellStopOpen(true)}>
           緊急停止

@@ -30,7 +30,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
   const dialog = (page, name) => page.getByRole('dialog', { name, exact: true });
   const field = (page, name) => page.getByRole('textbox', { name, exact: true });
 
-  /** 作り物の、管理のサーバー。ログイン1つ（タブがいくつあっても、同じ）。early：次の答えを、替える（道 → 答え。null は、届かない）。held：答える前に待つ物（道 → Promise）。 */
+  /** 作り物の、管理のサーバー。ログイン1つ（タブがいくつあっても、同じ）。early：次の答えを、替える（道 → 答え。null は、届かない。続けて替えるなら、並べる）。held：答える前に待つ物（道 → Promise）。 */
   class Desk {
     constructor(more = {}) {
       Object.assign(this, { who: 'a1', until: 0, given: null, skew: 0, applications: [], invitations: [], stops: [], halt: { all: false, site: false, later: false, features: [], readable: true }, early: {}, held: {}, asked: [], said: [], limit: 200, notices: [], since: null, log: [], ...more });
@@ -47,9 +47,11 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       if (body !== null) this.said.push([name, body]);
       await this.held[name];
       if (name in this.early) {
-        const early = this.early[name];
-        delete this.early[name];
-        return early;
+        const early = [this.early[name]].flat();
+        const first = early.shift();
+        if (early.length === 0) delete this.early[name];
+        else this.early[name] = early;
+        return first;
       }
       if (account !== this.who) return refusal('other-account');
       if (name === 'passkey/challenge') {
@@ -204,6 +206,8 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
   };
   const about = (page, name) => page.getByRole('region', { name, exact: true });
   const sureOf = (page, name) => page.locator('[role=dialog]:not([data-closed])').and(dialog(page, name));
+  /** その字の全部が、見える所にあるか（重なった物・巻き取りの外に、隠れていない）。 */
+  const seen = (one) => one.evaluate((el) => { const r = el.getBoundingClientRect(); return r.height > 0 && el.scrollHeight <= el.clientHeight + 1 && [r.top + 3, (r.top + r.bottom) / 2, r.bottom - 3].every((y) => el.contains(document.elementFromPoint(r.left + 6, y))); });
   const facts = (box) => box.evaluate((el) => [...el.querySelectorAll('dt')].map((dt) => [dt.textContent, dt.nextElementSibling.textContent]));
   const rows = (page) => page.evaluate(() => [...document.querySelectorAll('[data-history] li')].map((li) => [...li.querySelectorAll(':scope > time, :scope > span:not(:has(> span)), :scope > span > span')].map((el) => el.textContent.trim())));
   const OPS = ['/admin/ops', '管理者の運用 - EliteRunDB', '運用'];
@@ -1016,12 +1020,33 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       desk.early['site/stop'] = null;
       const come = keep(desk, 'site');
       await button(map, '止める').click();
-      const says = () => map.locator('[role=alert] > p:first-child').textContent();
-      const SEEING = '止まったか、まだ分かりません。いまの様子を、見に行っています。';
+      const says = () => map.getByRole('alert').textContent();
+      const HURRY = '急ぐときは、Cloudflare の画面でも止められます。';
+      const SEEING = `止まったか、まだ分かりません。いまの様子を、見に行っています。${HURRY}`;
       same('読み直すあいだも、分からないと言い、ほかの止め方を出す', [await until(says, SEEING), await words(map, 'li:nth-child(2) code'), await button(map, '止める').getAttribute('aria-disabled')], [SEEING, ['HALT', 'sync map'], 'true']);
       come();
-      const NOT_YET = '止まったと、確かめられませんでした。答えが来ませんでした。もう一度、押してください。';
+      const NOT_YET = `止まったと、確かめられませんでした。答えが来ませんでした。もう一度、押してください。${HURRY}`;
       same('止まっていなければ、もう1度押せる', [await until(says, NOT_YET), await until(() => button(map, '止める').getAttribute('aria-disabled'), null)], [NOT_YET, null]);
+      await button(map, 'やめる').click();
+      await map.waitFor({ state: 'detached' });
+
+      // 戻したかもしれないのに、答えも、読み直しも来ない：止まったままだと、言い切らない。
+      desk.stops = [{ name: 'map', stoppedAt: desk.now() }];
+      await askAgain(page);
+      await button(full, '地図を戻す').waitFor();
+      await calm(page);
+      await button(full, '地図を戻す').click();
+      await gone.waitFor();
+      await calm(page);
+      Object.assign(desk.early, { 'site/resume': null, site: [null, null] });
+      await button(gone, '戻す').click();
+      await until(() => button(gone, '戻す').getAttribute('aria-disabled'), null);
+      await button(gone, 'やめる').click();
+      await gone.waitFor({ state: 'detached' });
+      same('分からないあいだは、そう言う', [await now(full), await mark('地図')], ['いま止めている物は、分かりません。', '前に読んだときは、停止中']);
+      desk.stops = [];
+      await button(full, 'もう一度').click();
+      same('読めたら、今に戻る', [await until(() => now(full), 'いま止めている物：端末の同期'), await row('地図').getByText('停止中').count()], ['いま止めている物：端末の同期', 0]);
       quiet(page, '緊急停止');
       const none = await enter(browser, '/admin/queue');
       await pass(none);
@@ -1242,13 +1267,46 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       await swap.waitFor({ state: 'detached' });
       same('答えだけが来なければ、読み直して決める', await accident.getByText('3つめの文').count(), 1);
 
+      // 答えが来ず、読み直した時も、まだ出ていない。窓を閉じるころには、出ていた。
+      await begin('遅れて出る文');
+      await fail('答えが来ない', 'site/notice', null, '出たと、確かめられませんでした。答えが来ませんでした。もう一度、押してください。');
+      desk.notices = [{ kind: 'accident', text: '遅れて出る文', at: desk.now() }];
+      await button(swap, 'やめる').click();
+      same('窓を閉じたときに、もう1度、読み直す', await until(() => accident.getByText('遅れて出る文', { exact: true }).first().count(), 1), 1);
+      await swap.waitFor({ state: 'detached' });
+      // 読み直しも来ない：出ている・いないを、言い切らない。
+      const lose = keep(desk, 'site/notice');
+      desk.early['site/notice'] = null;
+      await calm(page);
+      await button(accident, 'やめる').click();
+      await calm(page);
+      await button(accident, '消す').click();
+      const clear = sureOf(page, '事故の知らせを、消しますか');
+      await clear.waitFor();
+      await calm(page);
+      const sent = desk.count('site/notice');
+      await button(clear, '消す').click();
+      await until(() => desk.count('site/notice'), sent + 1);
+      desk.early.site = [null, null];
+      lose();
+      await until(() => button(clear, '消す').getAttribute('aria-disabled'), null);
+      await button(clear, 'やめる').click();
+      same('どちらか分からなければ、そう言う', [await until(() => accident.getByText('から出ていました。いまも出ているかは、分かりません', { exact: false }).count(), 1), (await works(page)).slice(0, 2)], [1, ['分かりません緊急停止を開く', '分かりません']]);
+      await clear.waitFor({ state: 'detached' });
+      await button(page, 'もう一度').click();
+      same('読めたら、今に戻る', await until(() => accident.getByText('から出ています', { exact: false }).count(), 1), 1);
+      const before = desk.count('site/notice');
+      desk.notices = [{ kind: 'accident', text: '3つめの文', at: desk.now() }];
+      await askAgain(page);
+      await until(() => accident.getByText('3つめの文').count(), 1);
+
       // 確かめが切れても、書いた文は残る。
       await begin('4つめの文');
       desk.until = 0;
       await button(swap, '替える').click();
       await dialog(page, CHECK).waitFor();
       await pass(page);
-      same('確かめ直しても、書いた文と、確かめの窓は残る。かってには、送らない', [await page.locator('[data-about=accident] textarea').inputValue(), await swap.count(), desk.count('site/notice')], ['4つめの文', 1, 5]);
+      same('確かめ直しても、書いた文と、確かめの窓は残る。かってには、送らない', [await page.locator('[data-about=accident] textarea').inputValue(), await swap.count(), desk.count('site/notice') - before], ['4つめの文', 1, 0]);
       await calm(page);
       await button(swap, '替える').click();
       await until(() => desk.notices[0].text, '4つめの文');
@@ -1323,7 +1381,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       await pass(page);
       const sign = page.locator('header').first().getByRole('link', { name: /^1日1投稿：/ });
       const ON = /^1日1投稿：\d+月\d+日 \d+:\d\d から$/;
-      same('効いていれば、どの管理の画面でも、頭に出る', await until(async () => (await sign.count()) === 1 && ON.test(await sign.textContent()), true));
+      same('効いていれば、どの管理の画面でも、頭に出る', await until(async () => (await sign.count()) === 1 && ON.test(await sign.innerText()), true));
       await sign.click();
       same('押すと、運用の画面へ', await until(() => at(page), OPS), OPS);
       const part = page.getByRole('region', { name: '1日1投稿', exact: true });
@@ -1356,12 +1414,28 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       desk.since = desk.now(); // サーバーでは、効いていた
       await button(sure, '効かせる').click();
       await told(page, '1日1投稿を、効かせました。次の申請から、数えます');
-      same('答えだけが来なければ、読み直して決める。頭にも出る', ON.test(await sign.textContent()));
+      same('答えだけが来なければ、読み直して決める。頭にも出る', ON.test(await sign.innerText()));
       await calm(page);
       desk.early['records/daily'] = null;
       await button(part, '外す').click();
       await told(page, '外すことができたか、分かりません。答えが来ませんでした。もう一度、押してください。');
       same('外せていなければ、効いたままと出す', [desk.since !== null, (await works(page))[2].startsWith('効いています（')], [true, true]);
+
+      // 外れたのに、答えも、読み直しも来ない：効いていると、言い切らない。
+      await calm(page);
+      desk.early['records/daily'] = [null, null];
+      const was = desk.since;
+      await button(part, '外す').click();
+      const DARK = '1日1投稿：分かりません';
+      same('どちらか分からなければ、頭でも、画面でも、そう言う', [await until(() => sign.innerText(), DARK), (await works(page))[2], await words(part, 'button')], [DARK, '分かりません', ['もう一度']]);
+      await twice(button(part, 'もう一度'), '[aria-labelledby=ops-daily]', '外す');
+      await calm(page);
+      same('読めたら、今に戻る。続けた2度めは、「外す」に当たらない', [desk.since, ON.test(await sign.innerText())], [was, true]);
+      // 画面に戻ったときに、読み直せない：前に読めた分を出したまま、読めなかったと言う。
+      desk.early['records/daily'] = null;
+      await askAgain(page);
+      await part.getByText('1日1投稿の今を、読めませんでした。', { exact: false }).waitFor();
+      same('前に読めた分も、残る', await button(part, '外す').count(), 1);
 
       // ほかの端末で外した。
       desk.since = null;
@@ -1377,7 +1451,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       same('緊急停止の面を閉じたら、止めている物を読み直す', await until(async () => (await works(page))[0], '地図緊急停止を開く'), '地図緊急停止を開く');
       quiet(page, '1日1投稿');
       const blind = await enter(browser, '/admin/ops', { desk: new Desk({ until: Date.now() + 30 * MINUTE, early: { 'records/daily': json(500, { error: 'failed' }) } }) });
-      same('読めなければ、頭でも、分からないと言う', await until(() => blind.locator('header').first().getByRole('link', { name: /^1日1投稿：/ }).textContent(), '1日1投稿：分かりません'), '1日1投稿：分かりません');
+      same('読めなければ、頭でも、分からないと言う', await until(() => blind.locator('header').first().getByRole('link', { name: /^1日1投稿：/ }).innerText(), '1日1投稿：分かりません'), '1日1投稿：分かりません');
       await blind.context().close();
     },
 
@@ -1502,6 +1576,85 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
         same(`${what}：止める確かめ`, [await overflow(page), await lost(sure)], [0, []]);
         quiet(page, what);
         await page.context().close();
+      }
+    },
+
+    async '管理：低い画面でも、押した結果が見える'(browser) {
+      const SHORT = [[320, 568], [360, 640], [390, 664], [844, 390]];
+      for (const [width, height] of SHORT) {
+        const what = `${width}×${height}`;
+        const desk = new Desk({ until: Date.now() + 30 * MINUTE, notices: [{ kind: 'closing', text: 'いまの文。'.repeat(30), at: NOW }] });
+        const page = await enter(browser, '/admin/ops', { width, height, desk });
+        await allRead(page);
+        const end = (box) => box.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+        const closing = about(page, '終わる予定の知らせ');
+        await button(closing, '文を替える').click();
+        await field(closing, '替える文').fill('出す文。'.repeat(37));
+        await calm(page);
+        await button(closing, 'この文に替える').click();
+        const swap = sureOf(page, '終わる予定の知らせを、替えますか');
+        await swap.waitFor();
+        await calm(page);
+        const press = async (box, name, want) => {
+          await button(box, name).click();
+          await box.getByRole('alert').getByText(want, { exact: false }).waitFor();
+          await until(() => button(box, name).getAttribute('aria-disabled'), null);
+          await still(page);
+          return seen(box.getByRole('alert'));
+        };
+        desk.early['site/notice'] = json(429, {}, { 'retry-after': '20' });
+        same(`${what}：開いたまま押して、できなかった訳`, await press(swap, '替える', '出せませんでした。'));
+        await end(swap);
+        desk.notices = [{ kind: 'closing', text: 'ほかの端末の文', at: NOW + 1 }];
+        same(`${what}：下まで読んで押して、ほかの端末で替わっていた。替わった文も、見える`, [await press(swap, '替える', 'ほかの端末で替わりました。'), await seen(swap.getByText('ほかの端末の文', { exact: true }))], [true, true]);
+        await button(swap, 'やめる').click();
+        await swap.waitFor({ state: 'detached' });
+
+        await button(page, '効かせる').click();
+        const limit = sureOf(page, '1日1投稿を効かせますか');
+        await limit.waitFor();
+        await calm(page);
+        desk.early['records/daily'] = json(429, {}, { 'retry-after': '20' });
+        same(`${what}：1日1投稿を、効かせられなかった訳`, await press(limit, '効かせる', '効かせられませんでした。'));
+        await button(limit, 'やめる').click();
+        await limit.waitFor({ state: 'detached' });
+
+        await button(page, '緊急停止').click();
+        await button(page, 'サイト全体を止める').click();
+        const stop = sureOf(page, 'サイト全体を止めますか');
+        await stop.waitFor();
+        await calm(page);
+        desk.early['site/stop'] = json(500, { error: 'failed' });
+        same(`${what}：止まったか分からない訳と、ほかの止め方の、はじめ`, [await press(stop, '止める', '止まったと、確かめられませんでした。'), await seen(stop.getByText('Cloudflare の画面での止め方'))], [true, true]);
+        quiet(page, what);
+        await page.context().close();
+      }
+    },
+
+    async '管理：頭の印が、あとから届いても、操作の場所は動かない'(browser) {
+      for (const width of [320, 360, 390, 720, 768, 1280]) {
+        for (const [what, reply] of [['効いている', undefined], ['読めない', json(500, { error: 'failed' })]]) {
+          const desk = new Desk({ until: Date.now() + 30 * MINUTE, since: NOW - DAY, applications: trio(), ...(reply && { early: { 'records/daily': reply } }) });
+          const come = keep(desk, 'records/daily');
+          const page = await enter(browser, '/admin/queue', { width, height: 664, desk });
+          await carded(page, '走者1');
+          await button(page, '緊急停止').waitFor();
+          await still(page);
+          const places = () => page.evaluate(() => [...document.querySelectorAll('header button, [data-open] button')].map((el) => { const { left, top } = el.getBoundingClientRect(); return [el.textContent, Math.round(left), Math.round(top)]; }));
+          const was = await places();
+          come();
+          await page.locator('header').first().getByRole('link', { name: /^1日1投稿/ }).waitFor();
+          await still(page);
+          same(`${width}・${what}`, await places(), was);
+          desk.stops = [{ name: 'site', stoppedAt: NOW }];
+          desk.changed();
+          await askAgain(page);
+          await page.locator('header').first().getByText('停止中').waitFor();
+          await still(page);
+          same(`${width}・${what}・ほかの端末で、サイトを止めた`, await places(), was);
+          quiet(page, `${width}・${what}`);
+          await page.context().close();
+        }
       }
     },
 

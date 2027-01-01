@@ -109,16 +109,16 @@ export function dayWord(at: number, now = Date.now()): string {
 /** 「14:05」。 */
 export const clockOf = (at: number) => whenWord(at).split(' ')[1] ?? '';
 
-/** 日ごとに分ける（見ている人の時計の、0時で）。並びは、そのまま。 */
+/** 日ごとに分ける（見ている人の時計の、0時で）。日は新しい順、日の中はサーバーの順。0時をまたいで、行の番号と時刻が逆のこともある（2つの操作が重なったとき）ので、並びの切れ目では分けない。 */
 export function byDay(entries: readonly LogEntry[], now = Date.now()): readonly { readonly day: string; readonly entries: readonly LogEntry[] }[] {
-  const days: { day: string; entries: LogEntry[] }[] = [];
+  const days = new Map<string, [LogEntry, ...LogEntry[]]>();
   for (const entry of entries) {
     const day = dayWord(entry.at, now);
-    const last = days.at(-1);
-    if (last?.day === day) last.entries.push(entry);
-    else days.push({ day, entries: [entry] });
+    const its = days.get(day);
+    if (its) its.push(entry);
+    else days.set(day, [entry]);
   }
-  return days;
+  return [...days].map(([day, its]) => ({ day, entries: its })).toSorted((a, b) => b.entries[0].at - a.entries[0].at);
 }
 
 /** はじめの1枚を、読み直した。手元のいちばん新しい行が、その中にあれば、前に読み足した分へつなぐ。無ければ（1枚より多く増えた）、あいだが抜けるので、はじめから。 */

@@ -21,8 +21,8 @@ export const Ops = () => (
   </Desk>
 );
 
-/** 読めた分を言う。まだ・読めないときに、「無い」とは言わない。 */
-const said = <B,>(read: { readonly body: B | null; readonly miss: Miss | null } | null, say: (body: B) => string) => (read?.body ? say(read.body) : read?.miss ? '分かりません' : '読んでいます');
+/** 読めた分を言う。まだ・読めない・もう違うかもしれないときに、言い切らない。 */
+const said = <B,>(read: { readonly body: B | null; readonly miss: Miss | null; readonly doubt: boolean } | null, say: (body: B) => string) => (read?.body && !read.doubt ? say(read.body) : read?.miss ? '分かりません' : '読んでいます');
 
 function All() {
   const site = useRead(readSite);

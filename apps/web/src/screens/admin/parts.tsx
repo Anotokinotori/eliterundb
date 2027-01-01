@@ -5,6 +5,7 @@ import { Button } from '../../ui/button.tsx';
 import { useFresh } from '../../ui/fresh.ts';
 import { restSoon } from '../../ui/hand-off.ts';
 import { Modal } from '../../ui/modal.tsx';
+import { Told } from '../../ui/told.tsx';
 import { notify } from '../../ui/notice-list.ts';
 import styles from './admin.module.css';
 import { Unchecked } from './check.tsx';
@@ -17,16 +18,18 @@ export function Desk({ children }: { children: ReactNode }) {
   return useAway() ? <Waiting /> : <Fragment key={who}>{children}</Fragment>;
 }
 
-/** 押す前に、もう1度確かめる窓。what：確かめている操作（窓の中で替わったら、替わる前の物への、続けた押しを受けない）。act：することの名前。going：答えを待っている。 */
-export function Sure({ what, act, going, close, go, className, ...modal }: { what: string; act: string; going: boolean; close: () => void; go: () => void; className?: string | undefined } & Pick<ComponentProps<typeof Modal>, 'open' | 'title' | 'children' | 'focusAfter'>) {
+/** 押す前に、もう1度確かめる窓。what：確かめている操作（窓の中で替わったら、頭から見せ、替わる前の物への、続けた押しを受けない）。act：することの名前。told：押して、できなかった訳など。going：答えを待っている。 */
+export function Sure({ what, act, told, going, close, go, className, ...modal }: { what: string; act: string; told: string | null; going: boolean; close: () => void; go: () => void; className?: string | undefined } & Pick<ComponentProps<typeof Modal>, 'open' | 'title' | 'children' | 'focusAfter'>) {
   const fresh = useFresh(modal.open ? what : '閉じた');
   return (
     <Modal
       {...modal}
       onClose={() => going || close()}
       behind="stay"
+      contentKey={what}
       foot={
         <>
+          <Told>{told}</Told>
           <Button tone="ghost" aria-disabled={going} onClick={() => going || close()}>
             やめる
           </Button>
