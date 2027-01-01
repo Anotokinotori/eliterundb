@@ -52,7 +52,7 @@ const PLACEHOLDER_USER = /^(public|default|default user|all users|runner|runnera
 const GENERIC_TERM = /^(runner|runneradmin|user|users|admin|administrator|root|owner|home|ubuntu|codespace|vscode|node|localhost|desktop|laptop|windows|public|default)$/i;
 
 /**
- * workers.dev の下のアカウントの名前（www.some-name.workers.dev の some-name）のうち、書いてよいもの。どれも、見本。
+ * workers.dev の下のアカウントの名前（www.some-name.workers.dev の some-name）のうち、書いてよいもの：見本と、わざと公開する、絵と地図の置き場所（DK-0121）。
  * 載せた先の本物の場所は、限定公開のあいだ、公開の所に書かない。わざと書く場所ができたら、その名前だけを、ここに足す。
  */
 const WORKERS_NAME_OK = new Set(['some-name', 'account', 'example', 'b', 'www', 'eliterundb-assets']);

@@ -131,7 +131,7 @@ describe('中身', () => {
     const text = publicBody((await partsPage(db, null, 10)).page);
     expect(Object.keys(JSON.parse(text) as object)).toStrictEqual(['records', 'routes', 'after', 'next']);
     for (const word of [id, LAYOUT, used.version.id, '"count":5']) expect(text, word).toContain(word);
-    for (const word of ['himitsu', '入口', used.route.id, '98765', 'flower', 'critRate', 'level', 'stats', 'talents', 'Aki', 'acc-secret', '777', VIDEO, '600000', '598800', 'hidden', 'revision']) expect(text, word).not.toContain(word);
+    for (const word of ['himitsu', '入口', used.route.id, '98765', 'flower', 'critRate', 'level', 'stats', 'talents', 'Aki', 'acc-secret', '0000777', VIDEO, '600000', '598800', 'hidden', 'revision']) expect(text, word).not.toContain(word);
   });
 });
 

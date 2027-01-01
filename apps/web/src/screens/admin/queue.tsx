@@ -6,6 +6,7 @@ import { Waiting } from '../../frame/says.tsx';
 import { Button } from '../../ui/button.tsx';
 import { useFresh } from '../../ui/fresh.ts';
 import { announce, clearFail } from '../../ui/notice-list.ts';
+import { useSteady } from '../../ui/steady.ts';
 import styles from './admin.module.css';
 import { useApplications } from './applications.tsx';
 import { CARD, tellOpened, tellWaiting } from './desk.ts';
@@ -74,6 +75,7 @@ function List() {
   const misses = sources.flatMap(({ what, miss, again }) => (miss === null ? [] : [<Unread key={what} what={what} miss={miss} again={again} />]));
   const card = useRef<HTMLElement>(null);
   const fresh = useFresh(key);
+  const steady = useSteady(card); // 上の帯・印・届いた書体で、許可と見送りが動いた直後は、受けない
   // 次の1件に替わったことは、耳にも伝える（焦点は、同じボタンに残る）。
   const next = now === undefined ? '' : `${now.title}、${now.about}`;
   const before = useRef(next);
@@ -86,7 +88,7 @@ function List() {
       <h1 className={styles.title}>
         確認待ち{read ? <span className={styles.count}>{total}件</span> : null}
       </h1>
-      <section ref={card} data-open="" tabIndex={-1} aria-label={now?.title ?? '確認待ち'} className={styles.open}>
+      <section ref={card} data-open="" onClickCapture={steady} tabIndex={-1} aria-label={now?.title ?? '確認待ち'} className={styles.open}>
         {now !== undefined ? (
           <>
             <p className={styles.kind}>{now.what}</p>
