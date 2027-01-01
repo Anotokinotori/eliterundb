@@ -259,6 +259,23 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       }
     },
 
+    async '作業の場所：地図に触らずに、出かける'(browser) {
+      // 見せてもらったままの全体は、見える広さが替わると、入れ直す。板が先に片づくと、板の無い広さに入れ直した所を、覚えてしまう。
+      for (const [width, height] of [[390, 664], [1280, 800]]) {
+        for (const path of [ONE, '/hunt/routes/cccccccccccc', '/hunt/routes']) {
+          const page = await start(browser, path, { width, height });
+          await calm(page);
+          const before = await look(page);
+          await page.evaluate(() => [...document.querySelectorAll('a[href="/hunt"]')].at(-1).click());
+          await until(() => pathOf(page), '/hunt');
+          await page.goBack();
+          await arrived(page);
+          same(`${width}×${height}・${path}：戻ると、見せてもらったまま`, await look(page), before);
+          await page.context().close();
+        }
+      }
+    },
+
     async '作業の場所：次の本文と、その中身を、待つあいだ'(browser) {
       const page = await start(browser, ONE);
       const hold = (at = page) => at.evaluate(() => void (window.held = new Promise((go) => { window.letGo = go; })));
