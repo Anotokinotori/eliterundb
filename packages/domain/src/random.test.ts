@@ -6,7 +6,7 @@ import { bestSegments, loadExcludedMs, matchSegments, measuredSegments, segmentP
 import { newId, type RunId } from './id.ts';
 import { plannedTotal, routeSegments, routeVersionSchema, type RouteVersion } from './route.ts';
 import { runSchema, type Run } from './run.ts';
-import { stops, version } from './testing.ts';
+import { seeded, stops, version, type Random } from './testing.ts';
 import {
   DAY_MS,
   epochMsSchema,
@@ -23,30 +23,6 @@ const SEED = 0x5eed_2026;
 /** 2026-12-15 の、日本時間の21時。 */
 const STARTED_AT = Date.parse('2026-12-15T21:00:00+09:00');
 const ROUNDS = 1000;
-
-interface Random {
-  /** min 以上 max 以下の整数（幅は 2^32 まで）。 */
-  int(min: number, max: number): number;
-  chance(probability: number): boolean;
-  pick<T>(list: readonly T[]): T;
-}
-
-function seeded(seed: number): Random {
-  let state = seed >>> 0;
-  const next = () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
-  };
-  const int = (min: number, max: number) => min + Math.floor(next() * (max - min + 1));
-  return {
-    int,
-    chance: (probability) => next() < probability,
-    pick: <T,>(list: readonly T[]) => list[int(0, list.length - 1)] as T,
-  };
-}
 
 /** 回ごとに、種と回の番号を添えて走らせる。 */
 function rounds(seed: number, body: (random: Random, round: string) => void): void {
