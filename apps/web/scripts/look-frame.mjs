@@ -702,6 +702,14 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       await crumbs(page).getByRole('link', { name: '鶴観調整プランナー' }).click();
       await until(() => page.evaluate(() => location.pathname), '/tsurumi');
       same('外側の束の無い、外側が同じ画面へ移っても、焦点は、中身の面', await until(() => mainFocused(page), true));
+      // 番号が無くてもよい画面の、1つから一覧へ：同じ場所なので、いまの所を押したのと同じ。
+      await page.goto(`${FRAME}/guide/abc`);
+      await until(() => page.evaluate(() => document.title.includes('ガイド')), true);
+      await menu(page).click();
+      await sheet(page).getByRole('link', { name: 'ガイド', exact: true }).click();
+      await until(() => page.evaluate(() => location.pathname), '/guide');
+      await closed(page);
+      same('メニューから、同じ画面の一覧へ移っても、焦点は、開いたボタンへ', await until(() => focusedName(page), '総合メニュー'), '総合メニュー');
       await page.goto(`${FRAME}/`);
       await ready(page);
       await link(page, '記録 5').click();

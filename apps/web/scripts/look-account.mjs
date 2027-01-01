@@ -326,7 +326,8 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
       same('画面を開いたら、ほかの端末の変更を受け取る', await until(() => checked(pc).catch(() => null), [false, false, false, false]), [false, false, false, false]);
       quiet(pc, '2台で使う');
 
-      // 見えたまま、日をまたぐ。
+      // 見えたまま、日をまたぐ（いつ走らせても、いまは昼：look.mjs が、時刻帯を選ぶ）。
+      same('ブラウザは、この道具と同じ時刻帯で、いまは昼', await pc.evaluate(() => [new Date().getTimezoneOffset(), Math.abs(new Date().getHours() - 12) <= 1]), [new Date().getTimezoneOffset(), true]);
       const whenSynced = () => part(pc).getByText(/^最後に同期：/).textContent();
       const TODAY = /^最後に同期：\d+:\d\d$/;
       const DATED = /^最後に同期：\d+月\d+日 \d+:\d\d$/;

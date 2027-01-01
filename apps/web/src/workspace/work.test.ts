@@ -207,6 +207,42 @@ describe('作業の場所の中心', () => {
     expect(later.said[0]).toEqual(['show', 'm', [1, 2], 0]);
   });
 
+  it('地図のデータが、あとから届いて、動かしたあとで、地図が止まったら、さいごに見ていた所を、忘れない（はじめに見せるはずだった所も、書かない）', () => {
+    const { work, stage, memory } = setUp();
+    const look = { map: 'm', x: 1, y: 2, zoom: 0, floor: null };
+    const kept = () => (memory.kept('k1', 'work.w') as { look: unknown }).look;
+    memory.keep('k1', 'work.w', { id: 'a', version: '1', pick: 2, look });
+    stage.show = () => {}; // 一覧が、まだ無い
+    work.open('k1', thing('a'));
+    stage.now = look; // 届いた
+    stage.move(7, 8);
+    expect(kept()).toEqual({ ...look, x: 7, y: 8 });
+    stage.now = null; // 止まった
+    for (const write of memory.leaves) write();
+    expect(kept()).toEqual({ ...look, x: 7, y: 8 });
+    // 止まっているあいだに、別の物へ移ったら、その物の所から。戻ると、見ていた所。
+    work.open('k2', thing('b'));
+    work.save();
+    expect(memory.kept('k2', 'work.w')).toMatchObject({ id: 'b', look: null });
+    work.open('k1', thing('a'));
+    work.save();
+    expect(kept()).toEqual({ ...look, x: 7, y: 8 });
+  });
+
+  it('地図が止まっているあいだに、載せ直しても、見ていた所から', () => {
+    const memory = new FakeMemory();
+    const work = new Work('w', memory);
+    const stage = new FakeStage();
+    const leave = work.join(stage.as());
+    work.open('k1', thing('a'));
+    stage.move(7, 8);
+    stage.now = null;
+    leave();
+    const later = new FakeStage();
+    work.join(later.as());
+    expect(later.said[0]).toEqual(['show', 'm', [7, 8], -1]);
+  });
+
   it('見せる所の無い物では、地図は、いまのまま。まだ何も見せていなければ、全体', () => {
     const { work, stage } = setUp();
     work.open('k1', LIST);

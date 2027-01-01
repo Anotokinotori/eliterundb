@@ -1,6 +1,6 @@
 // 狭い画面の、下の板（DK-0200）：たたむ・半分・いっぱい。ボタンでも、つまみを引っ張っても、同じ。
 import { type PointerEvent, useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { restSoon } from '../ui/hand-off.ts';
+import { useHandOff } from '../ui/hand-off.ts';
 import { IconButton } from '../ui/icon-button.tsx';
 import { OpenBelowIcon, RaiseIcon } from '../ui/icons.tsx';
 import { motionOf } from '../ui/motion.ts';
@@ -53,6 +53,7 @@ export function useSlide(panel: HTMLElement | null): [Open, (open: Open) => void
 
 type GripProps = { open: Open; onOpen: (open: Open) => void; onSlide: (down: number | null) => void };
 export function Grip({ open, onOpen, onSlide }: GripProps) {
+  const self = useRef<HTMLDivElement>(null);
   const start = useRef<{ readonly id: number; readonly y: number } | null>(null);
   const roomOf = (el: HTMLElement) => el.closest<HTMLElement>('[data-open]')?.clientHeight ?? 0;
   const down = ({ clientY }: PointerEvent) => clientY - (start.current?.y ?? clientY);
@@ -63,16 +64,12 @@ export function Grip({ open, onOpen, onSlide }: GripProps) {
     if (by === 0) onSlide(null);
     else onOpen(isDropped ? dropped(open, by, roomOf(event.currentTarget)) : open);
   };
-  // 引っ張っている途中で、つまみごと消えても（向きを変えて、左の板になる）、ずらしたままにしない。焦点も、どこにも無いままにしない。
-  useLayoutEffect(
-    () => () => {
-      onSlide(null);
-      restSoon();
-    },
-    [onSlide],
-  );
+  // 向きを変えて、左の板になると、つまみごと消える：引っ張っている途中でも、ずらしたままにしない。ここにあった焦点は、板の、近くの物へ。
+  useLayoutEffect(() => () => onSlide(null), [onSlide]);
+  useHandOff(self, 'main');
   return (
     <div
+      ref={self}
       role="group"
       aria-label={`板の広さ：${NAMES[open]}`}
       className={styles.grip}
@@ -81,7 +78,8 @@ export function Grip({ open, onOpen, onSlide }: GripProps) {
         if (!(event.target as Element).closest('button')) event.preventDefault();
       }}
       onPointerDown={(event) => {
-        if (start.current !== null || event.button !== 0 || (event.target as Element).closest('button')) return; // 2本めの指は、受けない
+        const other = start.current !== null && start.current.id !== event.pointerId; // 2本めの指は、受けない
+        if (other || event.button !== 0 || (event.target as Element).closest('button')) return;
         event.currentTarget.setPointerCapture(event.pointerId);
         start.current = { id: event.pointerId, y: event.clientY };
       }}
@@ -92,6 +90,8 @@ export function Grip({ open, onOpen, onSlide }: GripProps) {
       }}
       onPointerUp={(event) => drop(event, true)}
       onPointerCancel={(event) => drop(event, false)}
+      // 離した知らせが来ないまま、つかみだけが外れることもある。
+      onLostPointerCapture={(event) => drop(event, false)}
     >
       <IconButton label="板をたたむ" icon={OpenBelowIcon} aria-disabled={open === 'low'} onClick={() => onOpen(stepped(open, -1))} />
       <span aria-hidden="true" className={styles.bar} />

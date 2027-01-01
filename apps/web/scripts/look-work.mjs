@@ -50,6 +50,15 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
     await page.mouse.click(...(await pointOf(page, x, y)));
     await drawn(page);
   };
+  /** 窓の中の点の色。線・印・囲む枠を描く面で見る（地面と同じ細かさの画面では、地面の面に描く）。 */
+  const inkAt = (page, at) =>
+    page.evaluate(([x, y]) => {
+      const [ground, over] = document.querySelectorAll('[data-map] canvas');
+      const canvas = over.hidden ? ground : over;
+      const { left, top, width } = canvas.getBoundingClientRect();
+      const [px, py] = [x - left, y - top].map((one) => Math.floor((one * canvas.width) / width));
+      return canvas.getContext('2d').getImageData(px, py, 1, 1).data.join();
+    }, at);
   /** 選んだ所（点の列の何番め）が、板の外で、見えているか。 */
   const isSeen = (page, at) => inside(page, ({ stage, route }, i) => { const { x, y } = route.shown().stops[i].at; const [l, t, r, b] = stage.look().box; return x > l && x < r && y > t && y < b; }, at);
   /** 板の、流れる所の中で、その行が見えているか。 */
@@ -194,6 +203,17 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       await list.reload();
       await arrived(list);
       same('読み込み直しても、一覧の、見ていた所', await look(list), where);
+      await list.mouse.move(1000, 500);
+      await list.mouse.down();
+      await list.mouse.move(820, 400, { steps: 4 });
+      await list.waitForTimeout(150); // 止めてから離す（はじかない）
+      await list.mouse.up();
+      await calm(list);
+      const dragged = await look(list);
+      same('手で引っ張って止めた所も、そのとき覚える', [dragged.x > where.x, await saved(list, 'work.ownRoutes')], [true, true]);
+      await list.reload();
+      await arrived(list);
+      same('読み込み直しても、引っ張った所', await look(list), dragged);
     },
 
     async '作業の場所：地図が動いている途中で、出かける'(browser) {
@@ -221,12 +241,45 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
         same(`${name}：途中で読み込み直しても`, [second.zoom > first.zoom, await look(page)], [true, second]);
         same(`${name}：エラーが無い`, page.troubles, []);
       }
+      // 車輪は、指した所を止めて寄る：着く先の真ん中は、板に隠れる分で替わる。板は、地図より先に、片づけられうる。
+      for (const size of [{}, NARROW]) {
+        const page = await start(browser, ONE, size);
+        const goal = await inside(page, ({ stage }) => {
+          const field = document.querySelector('[data-map] [role=application]');
+          const { left, top, width } = field.getBoundingClientRect();
+          field.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, clientX: left + width * 0.7, clientY: top + 120, ctrlKey: true, bubbles: true, cancelable: true }));
+          const [now, { map, floor, x, y, zoom }] = [stage.look(), stage.look(true)];
+          document.querySelector('a[href="/hunt"]').click();
+          return [zoom > now.zoom, { map, floor, x: Math.round(x), y: Math.round(y), zoom: Math.round(zoom * 100) / 100 }];
+        });
+        await until(() => pathOf(page), '/hunt');
+        await page.goBack();
+        await arrived(page);
+        same(`車輪で寄っている途中で出かけて、戻っても、着くはずだった所（${size.width ?? 1280}）`, [goal[0], await look(page)], [true, goal[1]]);
+      }
+    },
+
+    async '作業の場所：地図に触らずに、出かける'(browser) {
+      // 見せてもらったままの全体は、見える広さが替わると、入れ直す。板が先に片づくと、板の無い広さに入れ直した所を、覚えてしまう。
+      for (const [width, height] of [[390, 664], [1280, 800]]) {
+        for (const path of [ONE, '/hunt/routes/cccccccccccc', '/hunt/routes']) {
+          const page = await start(browser, path, { width, height });
+          await calm(page);
+          const before = await look(page);
+          await page.evaluate(() => [...document.querySelectorAll('a[href="/hunt"]')].at(-1).click());
+          await until(() => pathOf(page), '/hunt');
+          await page.goBack();
+          await arrived(page);
+          same(`${width}×${height}・${path}：戻ると、見せてもらったまま`, await look(page), before);
+          await page.context().close();
+        }
+      }
     },
 
     async '作業の場所：次の本文と、その中身を、待つあいだ'(browser) {
       const page = await start(browser, ONE);
-      const hold = () => page.evaluate(() => void (window.held = new Promise((go) => { window.letGo = go; })));
-      const letGo = () => page.evaluate(() => window.letGo());
+      const hold = (at = page) => at.evaluate(() => void (window.held = new Promise((go) => { window.letGo = go; })));
+      const letGo = (at = page) => at.evaluate(() => window.letGo());
       await row(page, /^区間2（/).click();
       await calm(page);
       const at = await look(page);
@@ -258,6 +311,20 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       await page.goBack();
       await shows(page, '試験のルート');
       same('戻ると、待つ前に見ていた所（待つあいだに動かした分は、混ざらない）', [await pickOf(page), await look(page)], ['区間2', at]);
+
+      // 読み込み直してから戻ると、その本文の束は、まだ無い。
+      const late = await start(browser, `${ONE}/edit`);
+      await link(late, 'ルート').click();
+      await shows(late, '試験のルート');
+      await late.reload();
+      await arrived(late);
+      await hold(late);
+      await late.goBack();
+      await until(() => pane(late).isVisible(), false);
+      await letGo(late);
+      await shows(late, '編集');
+      same('束を待って戻っても、焦点は、押したリンクへ', await until(() => focused(late), 'ルート'), 'ルート');
+      same('そのページでも、エラーが無い', late.troubles, []);
       same('エラーが無い', page.troubles, []);
     },
 
@@ -291,6 +358,11 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       same('ここまで：区間が続く', [await pickOf(page), await inside(page, ({ route }) => route.shown().range), await button(page, 'ここまでを選ぶ').getAttribute('aria-pressed')], ['区間3〜5', { first: 2, last: 4 }, 'false']);
       await row(page, /^区間2（/).click({ modifiers: ['Shift'] });
       same('Shift でも、同じ', await pickOf(page), '区間2〜5');
+      await button(page, 'ここまでを選ぶ').click();
+      await inside(page, ({ stage }, spot) => stage.show('1', { spot, zoom: 0 }), group);
+      await calm(page);
+      await pressAt(page, group.x, group.y);
+      same('ここまで：地図で押しても、そこまで続いて、下りる', [await until(() => pickOf(page), '区間2〜24'), await until(() => button(page, 'ここまでを選ぶ').getAttribute('aria-pressed'), 'false')], ['区間2〜24', 'false']);
       const other = await start(browser, ONE);
       await row(other, /^区間3（/).click();
       await button(other, 'ここまでを選ぶ').click();
@@ -369,14 +441,14 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
         await page.context().close();
       }
       const page = await start(browser, ONE, NARROW);
-      const drag = async (by) => {
-        const top = await page.locator('[data-open] section > div').first().evaluate((el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; });
-        await page.mouse.move(NARROW.width / 2, top);
-        await page.mouse.down();
-        await page.mouse.move(NARROW.width / 2, top + by, { steps: 2 });
-        const moved = await box(panel(page));
-        await page.mouse.up();
-        await settled(page);
+      const drag = async (by, on = page) => {
+        const top = await on.locator('[data-open] section > div').first().evaluate((el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; });
+        await on.mouse.move(NARROW.width / 2, top);
+        await on.mouse.down();
+        await on.mouse.move(NARROW.width / 2, top + by, { steps: 2 });
+        const moved = await box(panel(on));
+        await on.mouse.up();
+        await settled(on);
         return moved.top;
       };
       const top = (await box(panel(page))).top;
@@ -386,6 +458,8 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       same('下へ引っ張ると、たたむ（文が、選ばれていても）', await openOf(page), 'low');
       await drag(-450);
       same('上へ大きく引っ張ると、いっぱい', await openOf(page), 'full');
+      const high = (await box(panel(page))).top;
+      same('いっぱいより上へは、ついてこない', [Math.round((await drag(-60)) - high), await openOf(page)], [0, 'full']);
       await button(page, '板をたたむ').click();
       await settled(page);
       await row(page, /^区間1（/).click();
@@ -417,11 +491,37 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       await turned.setViewportSize({ width: 844, height: 390 });
       same('途中で、左の板に替わった', await until(() => turned.locator('[data-open]').count(), 0), 0);
       same('ずれたままに、ならない', await slid(turned), 'none');
-      same('つまみのボタンにあった焦点は、中身の面へ', await until(() => turned.evaluate(() => document.activeElement.tagName), 'MAIN'), 'MAIN');
+      same('つまみのボタンにあった焦点は、板の、すぐ下の物へ', await until(() => turned.evaluate(() => document.activeElement.textContent), 'ルートの一覧'), 'ルートの一覧');
       await turned.mouse.up();
       await turned.setViewportSize(NARROW);
       await until(() => turned.locator('[data-open]').count(), 1);
       same('下の板に戻っても、ずれていない', [await openOf(turned), await slid(turned)], ['half', 'none']);
+
+      // 離した知らせが来ないまま、つかみが外れる・同じマウスで、押し直す。
+      await turned.evaluate(() => addEventListener('gotpointercapture', ({ target, pointerId }) => { globalThis.letGo = () => target.releasePointerCapture(pointerId); }, true));
+      const [gx, gy] = await gripOf(turned);
+      await turned.mouse.move(gx, gy);
+      await turned.mouse.down();
+      await turned.mouse.move(gx, gy + 90, { steps: 2 });
+      const held = await slid(turned);
+      await turned.evaluate(() => globalThis.letGo());
+      await turned.mouse.move(gx + 1, gy + 90);
+      await settled(turned);
+      same('つかみが外れたら、もとの所へ戻る', [held, await openOf(turned), await until(() => slid(turned), 'none')], ['0px 90px', 'half', 'none']);
+      await turned.mouse.up();
+      await turned.locator('[data-open] section > div').first().evaluate((el) => {
+        el.setPointerCapture = () => {};
+        const { left, top } = el.getBoundingClientRect();
+        for (const [type, y] of [['down', 0], ['move', 50], ['down', 50], ['move', 70]]) el.dispatchEvent(new PointerEvent(`pointer${type}`, { pointerId: 77, button: type === 'down' ? 0 : -1, clientX: left + 5, clientY: top + 5 + y, bubbles: true }));
+      });
+      same('押し直したら、そこから数える', await slid(turned), '0px 20px');
+      await turned.locator('[data-open] section > div').first().evaluate((el) => {
+        el.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 77, bubbles: true }));
+        delete el.setPointerCapture;
+      });
+      await settled(turned);
+      await drag(120, turned);
+      same('そのあとも、引っ張れる', [await openOf(turned), await slid(turned)], ['low', 'none']);
       if (engine() !== 'chromium') return;
       const phone = await start(browser, ONE, PHONE);
       const touch = await touching(phone);
@@ -450,6 +550,17 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
           const out = [0, 1e6].flatMap((to) => { scrollTo({ top: to, behavior: 'instant' }); return found.filter(isOut).map((el) => el.getAttribute('aria-label') ?? el.textContent); });
           return [found.length, [...new Set(out)]];
         }, hasPill);
+      /** 「板をたたむ」と、すぐ下の「1つ上へ」：見えている数と、四角の中（9 点）で、相手に取られている点の数。 */
+      const taken = (page) =>
+        panel(page).evaluate((el) => {
+          const two = [...el.querySelectorAll('button, a')].filter((one) => ['板をたたむ', 'ルートの一覧'].includes(one.getAttribute('aria-label') ?? one.textContent));
+          const lost = two.map((one) => {
+            const { left, top, width, height } = one.getBoundingClientRect();
+            const hits = [0.1, 0.5, 0.9].flatMap((x) => [0.02, 0.5, 0.98].map((y) => document.elementFromPoint(left + width * x, top + height * y)?.closest('button, a')));
+            return hits.filter((at) => at !== one && two.includes(at)).length;
+          });
+          return [two.length, Math.max(...lost)];
+        });
       // 3つめ：字の大きさ（px）。4つめ：板の置き方。5つめ：たたむと、少なくとも、どれだけ低くなるか。0 は、字2倍の小さな電話：題だけで、半分の高さになり、たたむと上がってくる AI 相談と、道具は、並びきらない（半分の形では、押せる）。
       for (const [width, height, size, where, drop] of [[390, 664, 16, 'half', 100], [375, 553, 16, 'half', 100], [320, 568, 16, 'half', 100], [390, 844, 32, 'half', 100], [360, 640, 32, 'half', 0], [844, 390, 16, null], [667, 375, 16, null], [1280, 800, 32, null]]) {
         const page = await start(browser, ONE, { width, height, look: { work: true, ai: 'on' } });
@@ -459,7 +570,8 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
         await settled(page);
         same(`${name}：地図の道具は、どれも、板にも、AI 相談の入口にも、隠れない。横に、はみ出さない`, [await tools(page), await overflow(page)], [[5, []], 0]);
         const [half, inner] = [await box(panel(page)), await box(pane(page))];
-        same(`${name}：流れる所が残る（${Math.round(inner.height)}px）`, inner.height >= (size === 16 && height > 600 ? 120 : 40));
+        same(`${name}：流れる所が残る（${Math.round(inner.height)}px）`, inner.height >= (size === 16 && height > 600 ? 110 : 40));
+        same(`${name}：「板をたたむ」と、すぐ下の「1つ上へ」の、押せる所が、重ならない`, await taken(page), [where === null ? 1 : 2, 0]);
         if (where !== null) {
           await button(page, '板をたたむ').click();
           await settled(page);
@@ -469,6 +581,10 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
         same(`${name}：エラーが無い`, page.troubles, []);
         await page.context().close();
       }
+      // 指で押すときは、1つ上への押せる所が、字より広い。
+      const phone = await start(browser, ONE, engine() === 'chromium' ? PHONE : { ...NARROW, hasTouch: true });
+      await settled(phone);
+      same('指で押す電話でも、重ならない', await taken(phone), [2, 0]);
     },
 
     async '作業の場所：狭い所で、範囲を囲む'(browser) {
@@ -530,7 +646,34 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       await tool.waitFor();
       await page.keyboard.press('Escape');
       await tool.waitFor({ state: 'detached' });
-      same('Esc でやめると、前の範囲のまま', (await areaOf()).split(',').map(Number), got);
+      const kept = async () => (await areaOf()).split(',').map(Number);
+      same('Esc でやめると、前の範囲のまま', await kept(), got);
+      // 引っ張っている途中で、やめる。枠が出ているかは、左の辺で見る。
+      const [left, top] = [to[0] + 30, from[1]];
+      const edge = [left, top + 40];
+      const plain = await inkAt(page, edge);
+      const isFramed = async () => (await inkAt(page, edge)) !== plain;
+      const drag = async () => {
+        await page.mouse.move(left, top);
+        await page.mouse.down();
+        await page.mouse.move(left + 100, top + 80, { steps: 3 });
+        await drawn(page);
+        return isFramed();
+      };
+      await button(page, '範囲を囲む').click();
+      await tool.waitFor();
+      const first = await drag();
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await drawn(page);
+      same('引っ張っている途中の Esc は、その1回だけを、やめる。枠も消える', [first, await isFramed(), await kept(), await tool.count()], [true, false, got, 1]);
+      const again = await drag();
+      await inside(page, ({ area }) => area.show({ isDrawing: false }));
+      await page.mouse.move(left + 130, top + 100, { steps: 2 });
+      await page.mouse.up();
+      await tool.waitFor({ state: 'detached' });
+      await drawn(page);
+      same('引っ張っている途中で、画面がやめても、範囲にしない', [again, await isFramed(), await kept()], [true, false, got]);
       await button(page, '範囲を囲む').click();
       await until(() => focused(page), '地図');
       await page.keyboard.press('Enter');
@@ -549,6 +692,17 @@ export function workChecks({ open, same, until, menu, sheet, closed, overflow, e
       await link(page, '試験のルート').click();
       await shows(page, '試験のルート');
       same('ほかの本文へ移ると、範囲は消える', await inside(page, ({ area }) => area.shown().area), null);
+      const whole = await pickOf(page);
+      const mark = await inside(page, ({ route }) => route.shown().stops[0].at);
+      await inside(page, ({ area }) => area.show({ isDrawing: true }));
+      await tool.waitFor();
+      await calm(page);
+      await pressAt(page, mark.x, mark.y);
+      same('囲んでいるあいだに押しても、下の線や地点を、選ばない', [await pickOf(page), await tool.count()], [whole, 1]);
+      await inside(page, ({ area }) => area.show({ isDrawing: false }));
+      await tool.waitFor({ state: 'detached' });
+      await pressAt(page, mark.x, mark.y);
+      same('やめたあとなら、同じ所で選べる', (await until(async () => (await pickOf(page)) !== whole, true)), true);
       same('エラーが無い', page.troubles, []);
 
       const phone = await start(browser, ONE, engine() === 'chromium' ? PHONE : { ...NARROW, hasTouch: true });

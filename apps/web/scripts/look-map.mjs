@@ -523,7 +523,7 @@ export function mapChecks({ same, until, open, engine, HOME }) {
         window.views = [];
         stage.add({ order: 9, draw: (_pen, { map, view }) => window.views.push([map.id, view.x, view.y, view.zoom].join(' ')) });
       });
-      await page.waitForTimeout(500);
+      await calm(page); // 描いたこまで数えるので、遅い機械でも、早すぎない
       same('言われるまでは、待っているまま。絵も、頼まない', [await stateOf(page), await look(page), await inside(page, ({ maps }) => maps.asked.length), await page.evaluate(() => window.views)], ['waiting', null, 0, []]);
       // 階のある場所は見えていて、真ん中には無い。
       const PLACE = { spot: { x: 400, y: 250 }, zoom: 0 };
@@ -547,8 +547,7 @@ export function mapChecks({ same, until, open, engine, HOME }) {
       const board = page.getByTestId('board');
       const widen = async (width) => {
         await board.evaluate((el, to) => (el.style.width = to), width);
-        await page.waitForTimeout(100);
-        await calm(page);
+        await calm(page); // 広さの知らせは、次に描くこまで届く
       };
       await widen('calc(100% - 24px)');
       same('板をいっぱいに開いても、見ていた所と、選んだ階は、そのまま', [await look(page), await chosen()], [here, 'B1']);
