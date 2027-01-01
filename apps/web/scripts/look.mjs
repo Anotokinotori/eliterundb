@@ -2630,12 +2630,25 @@ const threads = () => execFileSync('sudo', ['bash', '-c', `
       echo "$p $kind|$(cat $t/comm 2>/dev/null)|$(sed 's/.*) //' $t/stat 2>/dev/null | awk '{print $1 "|" $12+$13}')|$(cat $t/wchan 2>/dev/null)|$(cut -d' ' -f1-4 $t/syscall 2>/dev/null)|$(basename $t)"
     done
   done`], { encoding: 'utf8', maxBuffer: 1e8 }).split('\n').filter(Boolean).map((line) => line.split('|'));
+/** どの形を外すと、起きなくなるか。CSS は、ヘッダーの決まりに触れない形（adoptedStyleSheets）で足す。 */
+const FORMS = {
+  そのまま: '',
+  字を出さない: '[class*=letters]{display:none!important}',
+  入れ物の問い合わせ無し: '[class*=letters]{container-type:normal!important}',
+  切り抜きとぼかし無し: '*,*::before,*::after{clip-path:none!important;filter:none!important;backdrop-filter:none!important;mask:none!important}',
+  動き無し: '*,*::before,*::after{animation:none!important;transition:none!important}',
+};
 if (args[0] === 'chromium') for (let n = 1; n <= Number(process.env.TRIES || 40); n++) JOBS[`試し ${n}`] = async (browser) => {
-  for (let i = 0; i < 40; i++) {
+  const form = Object.keys(FORMS)[n % Object.keys(FORMS).length];
+  let times = 0;
+  for (let i = 0; i < Number(process.env.TIMES || 40); i++) {
     const page = await open(browser, { width: 390, height: 844, url: 'about:blank' });
     const cdp = await page.context().newCDPSession(page);
     if (i % 4 !== 3) await cdp.send('Debugger.enable');
-    await page.goto(`${HOME}?game${['', '&pictures=halt', '&pictures=lost'][i % 3]}`);
+    await page.goto(`${HOME}?game${['&pictures=halt', '&pictures=lost'][i % 2]}`);
+    const hit = await page.evaluate((css) => { const sheet = new CSSStyleSheet(); sheet.replaceSync(css); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; return document.querySelectorAll('[class*=letters]').length; }, FORMS[form]);
+    if (hit === 0) throw new Error('字の所が、見つからない');
+    times++;
     const look = () => page.evaluate(() => ({ h: innerHeight, all: document.documentElement.scrollHeight, y: scrollY, t: Math.round(performance.now()), step: globalThis.step }));
     const first = await look();
     page.on('console', (one) => { if (one.text().startsWith('歩 ')) page.walked = one.text(); });
@@ -2659,16 +2672,18 @@ if (args[0] === 'chromium') for (let n = 1; n <= Number(process.env.TRIES || 40)
       const paused = new Promise((done) => { cdp.on('Debugger.paused', (one) => done(one.callFrames.slice(0, 12).map((f) => `${f.functionName}@${f.url.split('/').at(-1)}:${f.location.lineNumber}:${f.location.columnNumber}`))); });
       cdp.send('Debugger.pause').catch(() => {});
       more.止めると = await Promise.race([paused, late(5000, '止まらない（台本は、走っていない）')]);
-      failures.push(`止まった（${i}回め）はじめ ${JSON.stringify(first)} いま ${JSON.stringify(more)}`);
+      failures.push(`止まった【${form}】（${i}回め ${['halt', 'lost'][i % 2]}）はじめ ${JSON.stringify(first)} いま ${JSON.stringify(more)}`);
       console.error(failures.at(-1));
       for (const one of after) {
         const used = Number(one[3]) - Number(before.get(one[6])?.[3] ?? 0);
         if (used > 0 || one[0].split(' ')[0] === one[6] || /Main|ompositor|Gpu|Viz|Raster|IOT|Worker/i.test(one[1])) console.error(`糸 ${one[0]}｜${one[1]}｜${one[2]}｜3秒で ${used}｜${one[4]}｜${one[5]}`);
       }
+      console.error(`数 ${form} ${times}`);
       return; // このブラウザは、もう使わない
     }
     await Promise.race([page.context().close(), late(10_000)]);
   }
+  console.error(`数 ${form} ${times}`);
   same('終わりまで', true, true);
 };
 
