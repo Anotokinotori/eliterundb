@@ -68,7 +68,7 @@ function differences(a: Segment, b: Segment, most: number): SegmentDifference[] 
   return differs;
 }
 
-/** 見る順：ぴったり同じ → 離れを許して同じ → 似ている。前の段で決まった区間は、あとの段では見ない。 */
+/** 見る順：ぴったり同じ → 離れを許して同じ → 似ている。前の段で組にした区間は、あとの段では見ない。 */
 const TIERS: readonly { readonly most: number; readonly isAlike: boolean }[] = [
   { most: 0, isAlike: false },
   { most: SAME_PLACE, isAlike: false },
@@ -99,10 +99,10 @@ export function tieSegments(from: readonly RouteStop[], to: readonly RouteStop[]
   const sharing = gather(theirs.map(({ warp }, i) => [warp, i] as const));
 
   for (const { most, isAlike } of TIERS) {
-    // 組になりうる相手を、両方から引けるようにする。
+    // 組になりうる相手を、両方から引けるようにする。前の段で、どれか分からなかった区間も、残しておく（同じ相手に当たった区間も、分からないので）。
     const fits = new Map<number, number[]>();
     ours.forEach((our, j) => {
-      if (ties.has(j)) return;
+      if (ties.has(j) && ties.get(j)?.kind !== 'unclear') return;
       const found = (sharing.get(our.warp) ?? []).filter((i) => {
         const differs = taken.has(i) ? null : differences(theirs[i] as Segment, our, most);
         return differs !== null && (isAlike || differs.length === 0);
@@ -123,15 +123,17 @@ export function tieSegments(from: readonly RouteStop[], to: readonly RouteStop[]
           for (const other of back.get(i) ?? []) js.add(other);
         }
       }
-      const isSure = isAlike ? is.size === 1 && js.size === 1 : is.size === js.size && [...js].every((j) => fits.get(j)?.length === is.size);
+      const isEven = isAlike ? is.size === 1 && js.size === 1 : is.size === js.size && [...js].every((j) => fits.get(j)?.length === is.size);
+      const isSure = isEven && ![...js].some((j) => ties.has(j));
       const order = [...is].toSorted((a, b) => a - b);
       [...js].toSorted((a, b) => a - b).forEach((j, k) => {
         const at = order[k] as number;
+        if (ties.has(j)) return;
         if (!isSure) ties.set(j, { kind: 'unclear', among: fits.get(j) ?? [] });
         else if (!isAlike) ties.set(j, { kind: 'same', at });
         else ties.set(j, { kind: 'alike', at, differs: differences(theirs[at] as Segment, ours[j] as Segment, most) ?? [] });
       });
-      for (const i of is) taken.add(i);
+      if (isSure) for (const i of is) taken.add(i);
     }
   }
   return ours.map((_, j) => ties.get(j) ?? { kind: 'none' });

@@ -20,7 +20,7 @@ export interface StopSpan {
  * - `chosen`：選んでいる範囲。無ければ null。
  * - `seams`：継ぎ目。番号 n は、n 番めと n+1 番めの点のあいだ。並べ替え・入れる・消すで、新しくとなり合い、まだ道筋を見直していない所。
  *   小さい順。次の点がワープの所には、無い。
- * - `apart`：前は続いていて（継ぎ目でなく）、いまは離れた2点。同じ場所の2点が、もう1度となり合ったときに、継ぎ目にしないため。
+ * - `apart`：前は続いていて（継ぎ目でなく）、離れたことのある2点。同じ場所の2点が、もう1度となり合ったときに、継ぎ目にしないため。
  */
 export interface RouteWork {
   readonly stops: readonly RouteStop[];
@@ -43,7 +43,7 @@ export interface EditedRoute extends RouteWork {
  * - `bad-value`：値が、点の形に合わない。
  */
 export type EditRefusal = 'out-of-range' | 'empty' | 'too-many' | 'other-kind' | 'bad-value';
-export type RouteEdit = Computed<EditedRoute, EditRefusal>;
+export type StopsEdit = Computed<EditedRoute, EditRefusal>;
 
 /** 直しはじめる。 */
 export function startWork(stops: readonly RouteStop[]): RouteWork {
@@ -97,10 +97,14 @@ function arrange(work: RouteWork, order: Order, touched: StopSpan | null, { isDr
   });
 
   const before = new Set(work.seams);
+  const isApart = (list: RouteWork['apart'], a: RouteStop, b: RouteStop): boolean => list.some(([c, d]) => samePlace(a.at, c.at) && samePlace(b.at, d.at));
+  // どちらかが残る組だけを、覚える（まとめて消した範囲の中は、覚えない）。1手で増えるのは、範囲の端の分だけになる。
   const parted = work.stops.flatMap((stop, at): (readonly [RouteStop, RouteStop])[] => {
     const next = work.stops[at + 1];
-    const here = now.get(at);
-    return next === undefined || next.kind === 'warp' || before.has(at) || (here !== undefined && now.get(at + 1) === here + 1) ? [] : [[stop, next]];
+    if (next === undefined || next.kind === 'warp' || before.has(at)) return [];
+    const [here, there] = [now.get(at), now.get(at + 1)];
+    if (here === undefined ? there === undefined : there === here + 1) return [];
+    return isApart(work.apart, stop, next) ? [] : [[stop, next]];
   });
   const apart = parted.length === 0 ? work.apart : [...work.apart, ...parted];
   const seams = run(0, order.length - 1).filter((at) => {
@@ -110,7 +114,7 @@ function arrange(work: RouteWork, order: Order, touched: StopSpan | null, { isDr
     if (isDrawn || (typeof from !== 'number' && typeof to !== 'number')) return false;
     const a = stops[at] as RouteStop;
     const b = stops[at + 1] as RouteStop;
-    return b.kind !== 'warp' && !apart.some(([c, d]) => samePlace(a.at, c.at) && samePlace(b.at, d.at));
+    return b.kind !== 'warp' && !isApart(apart, a, b);
   });
   return { stops, chosen: follow(work.chosen, now, touched, moved), seams, apart, touched };
 }
@@ -148,7 +152,7 @@ export function settleSeam(work: RouteWork, seam: number): RouteWork {
  * 手で、点を1つ足す。`before` 番めの点の、すぐ前（列の長さなら、終わり）。通る所の途中にも、そのまま入る。
  * 継ぎ目は、できない。継ぎ目に足したら、その継ぎ目は、無くなる。
  */
-export function addStop(work: RouteWork, before: number, stop: RouteStop): RouteEdit {
+export function addStop(work: RouteWork, before: number, stop: RouteStop): StopsEdit {
   const { stops } = work;
   if (!isAt(before, stops.length + 1)) return hasNot('out-of-range');
   if (stops.length >= ROUTE_LIMITS.stops) return hasNot('too-many');
@@ -158,7 +162,7 @@ export function addStop(work: RouteWork, before: number, stop: RouteStop): Route
 }
 
 /** 続いた点（ほかの列から写したもの）を、入れる。`before` 番めの点と、それに付く通る所の、前（列の長さなら、終わり）。 */
-export function bringStops(work: RouteWork, before: number, added: readonly RouteStop[]): RouteEdit {
+export function bringStops(work: RouteWork, before: number, added: readonly RouteStop[]): StopsEdit {
   const { stops } = work;
   if (!isAt(before, stops.length + 1)) return hasNot('out-of-range');
   const at = wayOf(stops, before);
@@ -166,13 +170,13 @@ export function bringStops(work: RouteWork, before: number, added: readonly Rout
 }
 
 /** 続いた点を、ほかの点（ほかの列から写したもの）に、置き換える。 */
-export function replaceStops(work: RouteWork, span: StopSpan, added: readonly RouteStop[]): RouteEdit {
+export function replaceStops(work: RouteWork, span: StopSpan, added: readonly RouteStop[]): StopsEdit {
   if (!isSpan(span, work.stops.length)) return hasNot('out-of-range');
   return put(work, wayOf(work.stops, span.first), span.last + 1, added);
 }
 
 /** `from` 番めから、`to` 番めの手前までを、`added` に替える。 */
-function put(work: RouteWork, from: number, to: number, added: readonly RouteStop[]): RouteEdit {
+function put(work: RouteWork, from: number, to: number, added: readonly RouteStop[]): StopsEdit {
   const count = work.stops.length;
   if (added.length === 0) return hasNot('empty');
   if (count - (to - from) + added.length > ROUTE_LIMITS.stops) return hasNot('too-many');
@@ -186,7 +190,7 @@ function put(work: RouteWork, from: number, to: number, added: readonly RouteSto
 }
 
 /** 続いた点を、消す。 */
-export function removeStops(work: RouteWork, span: StopSpan): RouteEdit {
+export function removeStops(work: RouteWork, span: StopSpan): StopsEdit {
   const { stops } = work;
   if (!isSpan(span, stops.length)) return hasNot('out-of-range');
   const { first, last } = withWay(stops, span);
@@ -197,13 +201,13 @@ export function removeStops(work: RouteWork, span: StopSpan): RouteEdit {
  * 続いた点を、`before` 番めの点と、それに付く通る所の、前へ動かす（列の長さなら、終わりへ）。ワープの境目も、またげる。
  * 通る所だけを動かすときは、`before` 番めの点の、すぐ前へ。行き先が、その範囲の中か、すぐとなりなら、何も動かない。
  */
-export function moveStops(work: RouteWork, span: StopSpan, before: number): RouteEdit {
+export function moveStops(work: RouteWork, span: StopSpan, before: number): StopsEdit {
   const { stops } = work;
   if (!isSpan(span, stops.length) || !isAt(before, stops.length + 1)) return hasNot('out-of-range');
   const { first, last } = withWay(stops, span);
   const isDrawn = isWay(stops, span);
   const to = isDrawn ? before : wayOf(stops, before);
-  if (to >= first && to <= last + 1) return has({ ...work, touched: span });
+  if ((before >= span.first && before <= span.last + 1) || (to >= first && to <= last + 1)) return has({ ...work, touched: span });
   const block = run(first, last + 1);
   const order = to < first ? [...run(0, to), ...block, ...run(to, first), ...run(last + 1, stops.length)] : [...run(0, first), ...run(last + 1, to), ...block, ...run(to, stops.length)];
   const by = to < first ? to - first : to - last - 1;
@@ -211,7 +215,7 @@ export function moveStops(work: RouteWork, span: StopSpan, before: number): Rout
 }
 
 /** 点1つを、書き換える。`change` が null を返せば、その種類の点には、できない。 */
-function rewrite(work: RouteWork, at: number, change: (stop: RouteStop) => RouteStop | null): RouteEdit {
+function rewrite(work: RouteWork, at: number, change: (stop: RouteStop) => RouteStop | null): StopsEdit {
   const stop = work.stops[at];
   if (stop === undefined) return hasNot('out-of-range');
   const wanted = change(stop);
@@ -222,16 +226,16 @@ function rewrite(work: RouteWork, at: number, change: (stop: RouteStop) => Route
 }
 
 /** 敵群か、通る所の、場所を動かす。前後の通る所は、そのまま。 */
-export function placeStop(work: RouteWork, at: number, place: MapPosition): RouteEdit {
+export function placeStop(work: RouteWork, at: number, place: MapPosition): StopsEdit {
   return rewrite(work, at, (stop) => (stop.kind === 'warp' ? null : { ...stop, at: place }));
 }
 
 /** 敵群の、予定敵数を直す。 */
-export function setPlannedCount(work: RouteWork, at: number, plannedCount: number): RouteEdit {
+export function setPlannedCount(work: RouteWork, at: number, plannedCount: number): StopsEdit {
   return rewrite(work, at, (stop) => (stop.kind === 'enemyGroup' ? { ...stop, plannedCount } : null));
 }
 
 /** 敵群か、ワープの、名前を直す（null なら、付けない）。 */
-export function nameStop(work: RouteWork, at: number, name: string | null): RouteEdit {
+export function nameStop(work: RouteWork, at: number, name: string | null): StopsEdit {
   return rewrite(work, at, (stop) => (stop.kind === 'via' ? null : { ...stop, name }));
 }

@@ -29,11 +29,12 @@ const plain = ({ stops, chosen, seams, apart }: RouteWork): RouteWork => ({ stop
  * 直したあとの姿を、いまの姿にする。やり直す先は、捨てる。
  * `mark`：まとめる手の印（同じ点の＋を続けて押す・引っ張っている途中、など）。すぐ前の手と同じなら、段を足さない。
  * まとめた結果が、その段の前と同じ中身になったら、段ごと無くす。あいだに、選びを変えるか、戻すか、やり直せば、まとめない。
+ * 中身の変わらない姿が、同じ印で来ても（引っ張っている途中の、同じ行き先の知らせ）、分けない。
  */
 export function recordEdit(history: EditHistory, work: RouteWork, mark: string | null = null): EditHistory {
   const { past, now } = history;
   const next = plain(work);
-  if (sameStops(now.stops, next.stops)) return { ...history, now: next, mark: null };
+  if (sameStops(now.stops, next.stops)) return { ...history, now: next, mark: mark === history.mark ? mark : null };
   if (mark === null || mark !== history.mark) return { past: [...past, now].slice(-EDIT_STEPS), now: next, future: [], mark };
   const before = past.at(-1);
   if (before !== undefined && sameStops(before.stops, next.stops)) return { past: past.slice(0, -1), now: next, future: [], mark: null };

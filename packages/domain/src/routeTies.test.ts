@@ -90,6 +90,9 @@ describe('同じ並びが、いくつもあるとき', () => {
     expect(ties('X c W a:2 V b W a:3 V b', 'X c W a:4 V b')).toBe('0 ?1,3 4');
     expect(ties('X c W a:4 V b', 'X c W a:2 V b W a:3 V b')).toBe('0 ?1 - ?1 2');
     expect(ties('X c W a:2 V b W a:3 V b', 'X c W a:4 V b W a:5 V b')).toBe('0 ?1,3 2 ?1,3 4');
+    // どちらと同じか分からない区間の相手に、似ているだけの区間も、分からない（「無い」とは、言わない）。
+    expect(ties('X c W a V b W a V b', 'X c W a:2 V b W a V b')).toBe('0 ?1,3 2 ?1,3 4');
+    expect(ties('X c W a V b', 'X c W a V b W a V b W a:2 V b')).toBe('0 ?1 - ?1 - ?1 2');
     // 片方が、同じものとして組になれば、残りは1つ。
     expect(ties('X c W a:2 V b W a:3 V b', 'X c W a:2 V b W a:4 V b')).toBe('0 1 2 3~counts 4');
   });
@@ -128,6 +131,31 @@ it('でたらめな2つの列で、同じと言った組は、どれも中身が
     const back = tieSegments(to, from);
     found.forEach((tie, j) => {
       if (tie.kind === 'same' || tie.kind === 'alike') expect(back[tie.at]).toEqual({ ...tie, at: j });
+    });
+  }
+  for (const [kind, times] of Object.entries(seen)) expect([kind, times > 200]).toEqual([kind, true]);
+});
+
+it('近い場所が混ざっても、入れ替えて同じ答え。「無い」は、似ている相手が、ほかの組になったときだけ', () => {
+  const random = seeded(0x020a_2027);
+  const seen: Record<string, number> = { same: 0, alike: 0, unclear: 0, none: 0 };
+  // 敵群1つずつの区間。場所は、許しの前後で離れる。はじめの X の区間は、いつも同じ。
+  const list = (): { stops: RouteStop[]; spots: number[] } => {
+    const spots = Array.from({ length: random.int(0, 4) }, () => random.int(0, 5) * 9);
+    return { spots, stops: [...lay('X c'), ...spots.flatMap((x) => shift(lay(random.chance(0.5) ? 'W a:2' : 'W a'), 1, x)), ...lay('W')] };
+  };
+  for (let round = 0; round < 1500; round += 1) {
+    const [from, to] = [list(), list()];
+    const [found, back] = [tieSegments(from.stops, to.stops), tieSegments(to.stops, from.stops)];
+    const isTied = (i: number): boolean => found.some((tie) => (tie.kind === 'same' || tie.kind === 'alike') && tie.at === i);
+    found.forEach((tie, j) => {
+      seen[tie.kind] = (seen[tie.kind] ?? 0) + 1;
+      if (tie.kind === 'same' || tie.kind === 'alike') expect(back[tie.at]).toEqual({ ...tie, at: j });
+      if (tie.kind === 'unclear') for (const i of tie.among) expect(back[i]?.kind).toBe('unclear');
+      const spot = to.spots[j - 1];
+      if (tie.kind !== 'none' || spot === undefined) return;
+      const near = from.spots.flatMap((x, i) => (Math.abs(x - spot) <= SAME_PLACE ? [i + 1] : []));
+      expect(near.filter((i) => !isTied(i))).toEqual([]);
     });
   }
   for (const [kind, times] of Object.entries(seen)) expect([kind, times > 200]).toEqual([kind, true]);

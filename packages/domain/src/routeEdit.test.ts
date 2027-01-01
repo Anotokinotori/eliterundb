@@ -15,7 +15,7 @@ import {
   settleSeam,
   startWork,
   type EditedRoute,
-  type RouteEdit,
+  type StopsEdit,
   type RouteWork,
   type StopSpan,
 } from './routeEdit.ts';
@@ -23,7 +23,7 @@ import { lay, names, seeded, type Random } from './testing.ts';
 
 const span = (first: number, last = first): StopSpan => ({ first, last });
 /** 直せた答え。 */
-function done(edit: RouteEdit): EditedRoute {
+function done(edit: StopsEdit): EditedRoute {
   if (!edit.has) throw new Error(edit.why);
   return edit.value;
 }
@@ -57,6 +57,12 @@ describe('手で、点を足す', () => {
   });
   it('選んでいる範囲は、前に足せばずれ、中に足せば広がり、すぐ前とすぐ後ろは、入らない', () => {
     expect([0, 1, 2, 3].map((before) => look(done(addStop(work('W [a b] c'), before, one('x')))))).toEqual(['x W [a b] c', 'W x [a b] c', 'W [a x b] c', 'W [a b] x c']);
+  });
+  it('足した点は、写し', () => {
+    const stop = one('x:3');
+    const { stops } = done(addStop(work('a'), 1, stop));
+    (stop as { plannedCount: number }).plannedCount = 9;
+    expect(stops[1]).toMatchObject({ plannedCount: 3 });
   });
   it('継ぎ目に足せば、その継ぎ目は無くなる', () => {
     const moved = done(moveStops(work('a b c d'), span(0), 3));
@@ -100,6 +106,17 @@ describe('並べ替え', () => {
       expect(done(moveStops(edit, span(2, 3), before)).stops).toBe(edit.stops);
     }
   });
+  it('通る所で始まる範囲も、その中と、すぐとなりへは、動かない', () => {
+    for (const before of [2, 3, 4]) {
+      const edit = done(moveStops(work('a .1 .2 b c'), span(2, 3), before));
+      expect([look(edit), edit.touched]).toEqual(['a .1 .2 b c', span(2, 3)]);
+    }
+    expect(look(done(moveStops(work('a .1 .2 b c'), span(2, 3), 1)))).toBe('a | .2 b | .1 | c');
+  });
+  it('触った範囲は、頼まれた点だけ（付いてきた通る所は、入らない）', () => {
+    expect(done(moveStops(work('W .1 .2 a b c'), span(3), 5)).touched).toEqual(span(4));
+    expect(done(moveStops(work('W b c .1 .2 a'), span(5), 1)).touched).toEqual(span(3));
+  });
   it('終わりの、行き先の無い通る所は、そのまま残る', () => {
     expect(look(done(moveStops(work('a b .1'), span(0), 3)))).toBe('b .1 | a');
   });
@@ -125,6 +142,10 @@ describe('並べ替え', () => {
     expect(done(addStop(work('a b'), 2, one('x'))).apart).toEqual([]);
     expect(done(addStop(work('a b'), 1, one('x'))).apart).toEqual([lay('a b')]);
     expect(done(addStop(work('a V'), 1, one('x'))).apart).toEqual([]);
+    // まとめて消した範囲の中どうしは、覚えない。同じ組は、1度だけ。
+    expect(done(removeStops(work('a b c d'), span(1, 2))).apart).toEqual([lay('a b'), lay('c d')]);
+    const there = (now: RouteWork) => done(moveStops(now, span(0), 2));
+    expect(there(there(there(there(work('a b'))))).apart).toEqual([lay('a b')]);
   });
   it('見直していない継ぎ目は、離れて、またとなり合っても、継ぎ目', () => {
     const first = done(moveStops(work('a b c d'), span(0), 2));

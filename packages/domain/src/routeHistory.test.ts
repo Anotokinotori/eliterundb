@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addStop, chooseStops, moveStops, removeStops, setPlannedCount, settleSeam, startWork, type RouteEdit, type RouteWork } from './routeEdit.ts';
+import { addStop, chooseStops, moveStops, removeStops, setPlannedCount, settleSeam, startWork, type StopsEdit, type RouteWork } from './routeEdit.ts';
 import { EDIT_STEPS, recordEdit, redoEdit, startHistory, undoEdit, type EditHistory } from './routeHistory.ts';
 import { plannedTotal, type RouteStop } from './route.ts';
 import { lay, names, seeded } from './testing.ts';
@@ -10,7 +10,7 @@ const value = <Value>(answer: { readonly has: true; readonly value: Value } | { 
 };
 const start = (text: string): EditHistory => startHistory(startWork(lay(text)));
 /** 1手、直して記す。 */
-const edit = (history: EditHistory, change: (now: RouteWork) => RouteEdit, mark?: string): EditHistory => recordEdit(history, value(change(history.now)), mark);
+const edit = (history: EditHistory, change: (now: RouteWork) => StopsEdit, mark?: string): EditHistory => recordEdit(history, value(change(history.now)), mark);
 const choose = (history: EditHistory, first: number, last = first): EditHistory => recordEdit(history, value(chooseStops(history.now, { first, last })));
 const count = (to: number) => (now: RouteWork) => setPlannedCount(now, 0, to);
 const shown = ({ now }: EditHistory): string => names(now.stops);
@@ -87,6 +87,15 @@ describe('同じ印の手は、1段にまとめる', () => {
     // 印の付いた手を戻したすぐあとに、同じ印で直しても、戻った姿は失わない。
     const again = edit(undoEdit(edit(first, count(6), 'count:1')), count(7), 'count:1');
     expect(totals(again)).toEqual([2, 3]);
+  });
+  it('同じ行き先の知らせが2回ずつ来ても、1段。やめれば、段は残らない', () => {
+    // 一覧の行を引く形：いつも、引きはじめの姿から、行き先だけを替える。
+    const first = start('a b c d e');
+    const drag = (history: EditHistory, before: number) => recordEdit(history, value(moveStops(first.now, { first: 0, last: 0 }, before)), 'drag:1');
+    const dragged = [2, 2, 3, 3, 4, 4, 5, 5].reduce(drag, first);
+    expect([shown(dragged), dragged.past.length]).toEqual(['b c d e a', 1]);
+    const given = recordEdit(dragged, first.now, 'drag:1');
+    expect([shown(given), given.past.length, given.future.length]).toEqual(['a b c d e', 0, 0]);
   });
   it('押して、押し戻したら、段ごと無くなる', () => {
     const before = edit(start('a:1 b'), (now) => addStop(now, 2, lay('c')[0] as RouteStop));
