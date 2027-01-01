@@ -644,7 +644,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       await calm(page);
       same('読んだばかりなら、画面に戻っても、読み直さない', desk.count('applications'), reads);
       const nav = page.getByRole('navigation', { name: '管理者の画面' });
-      same('古い順に、1件を開いておく。数は、頭にも', [await rest(page), await page.getByRole('heading', { level: 1 }).textContent(), await nav.textContent(), await page.locator('[data-open] dd').evaluateAll((all) => [all[0].textContent, all.at(-1).textContent])], [['走者2', '走者3'], '確認待ち3件', '確認待ち3運用', ['@走者1', '招待済み（先に声をかけた人）']]);
+      same('古い順に、1件を開いておく。数は、頭にも', [await rest(page), await page.getByRole('heading', { level: 1 }).textContent(), await nav.textContent(), await page.locator('[data-open] dd').evaluateAll((all) => [all[0].textContent, all.at(-1).textContent])], [['走者2', '走者3'], '確認待ち3件', '確認待ち3運用', ['@走者1', '招待済み']]);
       await button(page, `番号 ${desk.applications[0].discordId} を写す`).click();
       same('番号は、区切らずに写る', await until(() => page.evaluate(() => globalThis.copied), desk.applications[0].discordId), desk.applications[0].discordId);
       const place = () => button(page, '許可する').evaluate((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y].map(Math.round); });
