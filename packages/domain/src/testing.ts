@@ -22,6 +22,32 @@ export function stops(...marks: readonly ('W' | '.' | number)[]): RouteStop[] {
   }) as RouteStop[];
 }
 
+// 点の名前 → 場所の x（名前ごとに、1つずつ、離れた所）と、その逆引き。
+const spots = new Map<string, number>();
+const spotNames = new Map<number, string>();
+
+/**
+ * 点の列を、名前の並びから作る。名前ごとに、いつも同じ、離れた場所。大文字で始まればワープ（名前が、地点の番号）、`.` で始まれば通る所、
+ * 小文字で始まれば敵群（`a:5` は、予定敵数 5。書かなければ 1）。
+ */
+export function lay(text: string): RouteStop[] {
+  return text.split(' ').filter((word) => word !== '').map((word): RouteStop => {
+    const [name = '', count = '1'] = word.split(':');
+    const x = spots.get(name) ?? spots.size * 1000;
+    spots.set(name, x);
+    spotNames.set(x, name);
+    const at = { ...AT, x };
+    if (name.startsWith('.')) return { kind: 'via', at } as RouteStop;
+    if (/^[A-Z]/.test(name)) return { kind: 'warp', warp: name, at, name: null } as RouteStop;
+    return { kind: 'enemyGroup', at, name: null, plannedCount: Number(count) } as RouteStop;
+  });
+}
+
+/** 点の列を、`lay` の名前の並びに戻す（予定敵数は、書かない）。 */
+export function names(list: readonly RouteStop[]): string {
+  return list.map(({ at }) => spotNames.get(at.x) ?? '?').join(' ');
+}
+
 export function version(...marks: readonly ('W' | '.' | number)[]): RouteVersion {
   return routeVersionSchema.parse({
     id: newId<RouteVersionId>(),
@@ -90,4 +116,29 @@ export function run(
     team: null,
     ...more,
   });
+}
+
+/** 種から決まる、でたらめな選び。同じ種なら、同じ順に、同じ答え。 */
+export interface Random {
+  /** min 以上 max 以下の整数（幅は 2^32 まで）。 */
+  int(min: number, max: number): number;
+  chance(probability: number): boolean;
+  pick<T>(list: readonly T[]): T;
+}
+
+export function seeded(seed: number): Random {
+  let state = seed >>> 0;
+  const next = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+  const int = (min: number, max: number) => min + Math.floor(next() * (max - min + 1));
+  return {
+    int,
+    chance: (probability) => next() < probability,
+    pick: <T,>(list: readonly T[]) => list[int(0, list.length - 1)] as T,
+  };
 }

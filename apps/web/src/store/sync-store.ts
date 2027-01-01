@@ -111,6 +111,16 @@ export type LocalWrite =
   | { readonly kind: string; readonly id: string; readonly value: JsonObject }
   | { readonly kind: string; readonly id: string; readonly next: (current: JsonObject | null) => JsonObject | null };
 
+/** 1つの取引の中で、見ながら書く手（`together` が渡す）。取引のあいだに待ってよいのは、この3つだけ（ほかを待つと、取引が閉じて、失敗する）。 */
+export interface Hand {
+  /** いまの値。無ければ undefined、消してあれば null。 */
+  get(kind: string, id: string): Promise<JsonObject | null | undefined>;
+  /** 作る・書き換える（`value` は、種類の形の確かめを通ったもの）。中身が変わらない・知らない種類なら、書かずに、偽。 */
+  put(kind: string, id: string, value: JsonObject): Promise<boolean>;
+  /** 消す（中身は、ごみ箱へ）。無い・もう消してあるなら、偽。 */
+  remove(kind: string, id: string): Promise<boolean>;
+}
+
 /** 戻す値を、書いた結果。`wrote`・`same`（今の値と同じで、書くものが無かった）は、戻せた。ほかは、戻せなかった理由。 */
 type Brought = 'wrote' | 'same' | 'unreadable' | 'older' | 'frozen';
 
@@ -150,8 +160,9 @@ export interface DeviceStoreSetup extends DeviceStoreOptions {
    * 手元で書いた・消した、で、送るものが変わったあとに、呼ぶ（書き込みが済んでから）。
    * 回す仕掛けの `poke` をつなぐ（機能の側が、知らせ忘れない）。サーバーの答えを入れたときは、呼ばない。
    * この関数が投げても、書いた・消したは、済んだものとして返す（保存できたものを、失敗に見せない）。
+   * `kinds`：変わった種類の名前（どれだけ急いで送るかを、呼ばれた側が決める）。
    */
-  readonly changed?: () => void;
+  readonly changed?: (kinds: ReadonlySet<string>) => void;
 }
 
 /** 端末の、同期の入れ物。 */
@@ -159,16 +170,17 @@ export class DeviceStore {
   readonly #db: LocalDb;
   readonly #kinds: SyncKinds;
   readonly #newName: () => string;
-  readonly #changed: () => void;
+  readonly #changed: (kinds: ReadonlySet<string>) => void;
 
   constructor(db: LocalDb, options: DeviceStoreSetup = {}) {
     this.#db = db;
     this.#kinds = options.kinds ?? SYNC_KINDS;
     this.#newName = options.newName ?? (() => crypto.randomUUID());
     const changed = options.changed ?? (() => {});
-    this.#changed = () => {
+    this.#changed = (kinds) => {
+      if (kinds.size === 0) return;
       try {
-        changed();
+        changed(kinds);
       } catch (error) {
         console.error(error);
       }
@@ -271,40 +283,68 @@ export class DeviceStore {
    * 知らない種類の書き込みは、飛ばす。`changed` は、何かを書いたときに、1回。
    */
   async write(writes: readonly LocalWrite[]): Promise<void> {
-    const db = this.#db;
-    const wrote = await db.transaction('rw', db.items, async () => {
-      let any = false;
+    const wrote = new Set<string>();
+    await this.#db.transaction('rw', this.#db.items, async () => {
       for (const write of writes) {
-        const rule = kindOf(this.#kinds, write.kind);
-        if (rule === undefined) continue;
-        const row = await db.items.get([write.kind, write.id]);
-        const before = row === undefined ? undefined : fromRow(row);
-        const value = 'value' in write ? write.value : write.next(before?.value ?? null);
-        if (value === null) continue;
-        const after = writeLocal(rule, before, write.kind, write.id, value);
-        if (after === before) continue;
-        // 次の書き込みが、同じ1件を読めるように、1つずつ入れる。
-        await this.#save([[itemKey(write.kind, write.id), after]]);
-        any = true;
+        const next = 'value' in write ? () => write.value : write.next;
+        if (await this.#put(write.kind, write.id, next)) wrote.add(write.kind);
       }
-      return any;
     });
-    if (wrote) this.#changed();
+    this.#changed(wrote);
   }
 
   /** 手元で、1件を消す。中身は、ごみ箱へ（`now` は、入れた時刻）。 */
   async erase(kind: string, id: string, now: number): Promise<void> {
+    await this.together(now, async (hand) => hand.remove(kind, id));
+  }
+
+  /**
+   * いくつかの1件を、見ながら、作る・書き換える・消す（1つの取引。`work` が投げれば、何も入らない）。答えは、`work` の答え。
+   * 読んでから書くまでのあいだに、ほかのタブの書き込みも、届いた変更も、入らない。`now` は、ごみ箱に入れる時刻。
+   */
+  async together<Answer>(now: number, work: (hand: Hand) => Promise<Answer>): Promise<Answer> {
     const db = this.#db;
-    const wrote = await db.transaction('rw', [db.items, db.trash, db.stash, db.notices], async () => {
-      const row = await db.items.get([kind, id]);
-      if (row === undefined) return false;
-      const before = fromRow(row);
-      const step = removeLocal(before);
-      if (step.item !== before) await this.#save([[itemKey(kind, id), step.item]]);
-      await this.#keep(step.effects, now, []);
-      return step.item !== before;
-    });
-    if (wrote) this.#changed();
+    const wrote = new Set<string>();
+    const noted = (kind: string, did: boolean): boolean => {
+      if (did) wrote.add(kind);
+      return did;
+    };
+    // async と書く：Dexie は、渡した関数が async かどうかで、中の await を数える（書かないと、途中で閉じる）。
+    const answer = await db.transaction('rw', [db.items, db.trash, db.stash, db.notices], async () =>
+      work({
+        get: async (kind, id) => (await db.items.get([kind, id]))?.value,
+        put: async (kind, id, value) => noted(kind, await this.#put(kind, id, () => value)),
+        remove: async (kind, id) => noted(kind, await this.#drop(kind, id, now)),
+      }),
+    );
+    this.#changed(wrote);
+    return answer;
+  }
+
+  /** 1件を、今の値から作って、書く。1件を書ける書き込みの中から、呼ぶ。 */
+  async #put(kind: string, id: string, next: (current: JsonObject | null) => JsonObject | null): Promise<boolean> {
+    const rule = kindOf(this.#kinds, kind);
+    if (rule === undefined) return false;
+    const row = await this.#db.items.get([kind, id]);
+    const before = row === undefined ? undefined : fromRow(row);
+    const value = next(before?.value ?? null);
+    if (value === null) return false;
+    const after = writeLocal(rule, before, kind, id, value);
+    if (after === before) return false;
+    await this.#save([[itemKey(kind, id), after]]);
+    return true;
+  }
+
+  /** 1件を、消す。1件と、ごみ箱・退避・知らせを書ける書き込みの中から、呼ぶ。 */
+  async #drop(kind: string, id: string, now: number): Promise<boolean> {
+    const row = await this.#db.items.get([kind, id]);
+    if (row === undefined) return false;
+    const before = fromRow(row);
+    const step = removeLocal(before);
+    if (step.item === before) return false;
+    await this.#save([[itemKey(kind, id), step.item]]);
+    await this.#keep(step.effects, now, []);
+    return true;
   }
 
   /**
@@ -346,17 +386,17 @@ export class DeviceStore {
    */
   async restoreTrash(n: number, now: number): Promise<Restored> {
     const db = this.#db;
-    let wrote = false;
+    const wrote = new Set<string>();
     const result = await db.transaction('rw', [db.items, db.trash, db.stash], async (): Promise<Restored> => {
       const row = await db.trash.get(n);
       if (row === undefined) return 'missing';
       const brought = await this.#bring(row.kind, row.id, row.value, now);
       if (brought !== 'wrote' && brought !== 'same') return brought;
-      wrote = brought === 'wrote';
+      if (brought === 'wrote') wrote.add(row.kind);
       await db.trash.delete(n);
       return 'done';
     });
-    if (wrote) this.#changed();
+    this.#changed(wrote);
     return result;
   }
 
@@ -366,7 +406,7 @@ export class DeviceStore {
    */
   async restoreStash(n: number, now: number): Promise<Restored> {
     const db = this.#db;
-    let wrote = false;
+    const wrote = new Set<string>();
     const result = await db.transaction('rw', [db.items, db.stash], async (): Promise<Restored> => {
       const row = await db.stash.get(n);
       if (row === undefined) return 'missing';
@@ -380,11 +420,11 @@ export class DeviceStore {
       }
       const brought = await this.#bring(row.kind, row.id, value, now);
       if (brought !== 'wrote' && brought !== 'same') return brought;
-      wrote = brought === 'wrote';
+      if (brought === 'wrote') wrote.add(row.kind);
       await db.stash.delete(n);
       return 'done';
     });
-    if (wrote) this.#changed();
+    this.#changed(wrote);
     return result;
   }
 

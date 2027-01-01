@@ -64,7 +64,7 @@ export const routeSchema = z.strictObject({
 });
 export type Route = z.infer<typeof routeSchema>;
 
-/** ルートの版。作ったら変えない。`parent` は、もとにした、同じルートの前の版（最初の版は null）。 */
+/** ルートの版。作ったら変えない。`parent` は、この版に替わるまで今の版だった、同じルートの版（最初の版は null）。 */
 export const routeVersionSchema = z
   .strictObject({
     id: routeVersionIdSchema,

@@ -4,6 +4,7 @@ import {
   costOf,
   deviceNameSchema,
   edit,
+  erase,
   itemKey,
   markRestored,
   newDeviceMeta,
@@ -1253,6 +1254,80 @@ describe('同期の入れ物（端末）：いくつかの1件を、1回の書�
         { table: 'items', key: ['note', 'b'] },
         { table: 'items', key: ['note', 'a'] },
       ]);
+    } finally {
+      device.db.close();
+    }
+  });
+});
+
+describe('同期の入れ物（端末）：見ながら、作る・書き換える・消す（together）', () => {
+  function opened() {
+    const device = newDevice();
+    const calls: string[][] = [];
+    const store = new DeviceStore(device.db, { kinds: TEST_KINDS, newName: () => device.name, changed: (kinds) => calls.push([...kinds].toSorted()) });
+    return { device, store, calls };
+  }
+
+  it('消してある（null）と、無い（undefined）を見分けて、書いたものは、すぐ読める。答えと、変わった種類（1回だけ）を返す。模型と、同じになる', async () => {
+    const { device, store, calls } = opened();
+    try {
+      await store.edit('note', 'a', N('a'));
+      await store.edit('note', 'b', N('b'));
+      await store.erase('note', 'b', 5);
+      calls.length = 0;
+      const answer = await store.together(9, async (hand) => {
+        const before = [await hand.get('note', 'a'), await hand.get('note', 'b'), await hand.get('note', 'c'), await hand.get('nothing', 'a')];
+        const did = [
+          await hand.put('note', 'c', N('c')),
+          await hand.put('note', 'c', N('c')),
+          await hand.put('tally', 'p', { pool: 'p', owner: 'u', entries: [1] }),
+          await hand.remove('note', 'a'),
+          await hand.remove('note', 'a'),
+          await hand.remove('note', 'zzz'),
+          await hand.put('nothing', 'a', {}),
+        ];
+        return [before, did, await hand.get('note', 'a'), await hand.get('note', 'c')];
+      });
+      expect(answer).toEqual([[N('a'), null, undefined, undefined], [true, false, true, true, false, false, false], null, N('c')]);
+      expect(calls).toEqual([['note', 'tally']]);
+      let model = newMemoryDevice(device.name);
+      for (const id of ['a', 'b']) model = edit(TEST_KINDS, model, 'note', id, N(id));
+      model = erase(model, 'note', 'b');
+      model = edit(TEST_KINDS, model, 'note', 'c', N('c'));
+      model = edit(TEST_KINDS, model, 'tally', 'p', { pool: 'p', owner: 'u', entries: [1] });
+      model = erase(model, 'note', 'a');
+      expect(await held(device)).toEqual(expected(model));
+      expect((await device.db.trash.toArray()).map(({ id, at }) => [id, at])).toEqual([['b', 5], ['a', 9]]);
+      calls.length = 0;
+      await store.together(9, async (hand) => hand.get('note', 'c'));
+      expect(calls).toEqual([]);
+    } finally {
+      device.db.close();
+    }
+  });
+
+  it('途中で投げたら、作ったものも、消したものも、ごみ箱も、もとのまま。ほかの書き込みは、読んでから書くまでのあいだに、入らない', async () => {
+    const { device, store, calls } = opened();
+    try {
+      await store.edit('note', 'a', N('a'));
+      const before = await held(device);
+      calls.length = 0;
+      const broken = store.together(9, async (hand) => {
+        await hand.put('note', 'b', N('b'));
+        await hand.remove('note', 'a');
+        throw new Error('boom');
+      });
+      await expect(broken).rejects.toThrow('boom');
+      expect([await held(device), calls]).toEqual([before, []]);
+      const other = new DeviceStore(device.db, { kinds: TEST_KINDS });
+      const add = (from: DeviceStore): Promise<void> =>
+        from.together(9, async (hand) => {
+          const title = (await hand.get('note', 'a'))?.title;
+          await hand.get('note', 'b');
+          await hand.put('note', 'a', N('a', { title: `${typeof title === 'string' ? title : ''}+` }));
+        });
+      await Promise.all([add(store), add(other), add(store)]);
+      expect((await device.db.items.get(['note', 'a']))?.value?.title).toMatch(/[^+]\+\+\+$/);
     } finally {
       device.db.close();
     }

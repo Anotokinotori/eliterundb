@@ -1,4 +1,4 @@
-// 共通のデータの約束事（DK-0035〜DK-0051・DK-0099・DK-0100・DK-0110〜DK-0112・DK-0170）。画面・サーバー・AIとの接続（MCP）が、同じ形・同じ計算を使う。
+// 共通のデータの約束事（DK-0035〜DK-0051・DK-0099・DK-0100・DK-0110〜DK-0112・DK-0170・DK-0207〜DK-0209）。画面・サーバー・AIとの接続（MCP）が、同じ形・同じ計算を使う。
 //
 // 外から来たデータ（端末からサーバーへ・サーバーから端末へ・AIの下書き・取り込んだファイル）は、ここの `…Schema` の `parse` を
 // 通してから使う。通ったものだけが、ここの型になる。
@@ -10,6 +10,9 @@ export * from './map.ts';
 export * from './mapData.ts';
 export * from './enemyKinds.ts';
 export * from './route.ts';
+export * from './routeEdit.ts';
+export * from './routeHistory.ts';
+export * from './routeTies.ts';
 export * from './game.ts';
 export * from './build.ts';
 export * from './roster.ts';

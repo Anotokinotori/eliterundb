@@ -18,12 +18,14 @@ import {
   NO_FIRST_TIMES,
   onceMarkSchema,
   publishChoicesOf,
+  sameStops,
   withMark,
   type ChosenToPublish,
   type FirstTimes,
   type OnceMark,
   type PublishChoices,
   type PublishItem,
+  type RouteStop,
 } from '@eliterundb/domain';
 import {
   FIRST_TIMES_ID,
@@ -39,7 +41,7 @@ import {
 import { Dexie } from 'dexie';
 import type { ItemRow, LocalDb, NoticeRow, StashRow, TrashRow } from './db.ts';
 import { type ExportFile, exportRecords } from './export.ts';
-import type { DeviceStore, Link, LocalWrite, Restored } from './sync-store.ts';
+import type { DeviceStore, Hand, Link, LocalWrite, Restored } from './sync-store.ts';
 
 // 初めて済ませたことの印の、種類の名前（丸ごと書く口・消す口が、断る種類）。
 const FIRST_TIMES: string = 'firstTimes' satisfies SyncKindName;
@@ -61,10 +63,23 @@ function marking(...marks: readonly OnceMark[]): LocalWrite {
 }
 
 /** 入れ物のうち、ここが使う口。 */
-type Store = Pick<DeviceStore, 'write' | 'erase' | 'restoreTrash' | 'restoreStash' | 'discard' | 'link' | 'unsent' | 'state'>;
+type Store = Pick<DeviceStore, 'write' | 'erase' | 'together' | 'restoreTrash' | 'restoreStash' | 'discard' | 'link' | 'unsent' | 'state'>;
 
 /** 丸ごと書ける種類（初めて済ませたことの印は、`markOnce` で足す）。 */
 export type PutKindName = Exclude<SyncKindName, 'firstTimes'>;
+
+/**
+ * `together` の中で使う手（種類ごとの型つき）。書く・消すの決まりは、`put`・`remove` と同じ。待ってよいのは、この3つだけ。
+ * 実走は、書けない（初めて済ませたことの印を、一緒に書くのは、`put` だけ）。
+ */
+export interface RecordsHand {
+  /** いまの値。無ければ undefined、消してあれば null。 */
+  get<Name extends SyncKindName>(kind: Name, id: string): Promise<SyncValues[Name] | null | undefined>;
+  /** 作る・書き換える。中身が変わらなければ、偽。形に合わなければ、`InvalidRecordError` を投げて、取引ごと、やめる。 */
+  put<Name extends Exclude<PutKindName, 'run'>>(kind: Name, value: SyncValues[Name]): Promise<boolean>;
+  /** 消す（中身は、ごみ箱へ）。無い・もう消してあるなら、偽。 */
+  remove(kind: PutKindName, id: string): Promise<boolean>;
+}
 
 /**
  * ごみ箱の1行（種類ごとの型つき）。`n` は、その行の番号（戻す・捨てるときに、渡す）。`at` は、入れた時刻。
@@ -152,6 +167,45 @@ function known(row: { readonly kind: string }): boolean {
   return kindOf(SYNC_KINDS, row.kind) !== undefined;
 }
 
+/** 残っている行の値が、今の形で読めるか（前の形の行が、残っていることがある）。 */
+export function isReadable(kind: SyncKindName, value: unknown): boolean {
+  return (kindOf(SYNC_KINDS, kind)?.idOf(value as JsonObject) ?? null) !== null;
+}
+
+/** くらべられない列（前の形の行）は、同じとしない。1つの行のために、一覧の全部を、読めなくしない。 */
+function isSame(a: readonly RouteStop[], b: readonly RouteStop[]): boolean {
+  try {
+    return sameStops(a, b);
+  } catch {
+    return false;
+  }
+}
+
+/** 渡した点の列の、どれかと、中身が同じかを見る関数を作る（長さで分けておく。1つずつ、全部とは、くらべない）。列でないもの（前の形の行）も、渡してよい。 */
+export function sameAsAny(lists: readonly unknown[]): (stops: unknown) => boolean {
+  const byLength = new Map<number, RouteStop[][]>();
+  const isList = (some: unknown): some is RouteStop[] => Array.isArray(some);
+  for (const list of lists.filter(isList)) byLength.set(list.length, [...(byLength.get(list.length) ?? []), list]);
+  return (stops) => isList(stops) && (byLength.get(stops.length)?.some((other) => isSame(stops, other)) ?? false);
+}
+
+/** 1つの種類の、ごみ箱と退避（`Records.putAside`）。 */
+export interface PutAside<Name extends SyncKindName> {
+  readonly trash: readonly Extract<TrashEntry, { kind: Name }>[];
+  readonly stash: readonly Extract<StashEntry, { kind: Name }>[];
+}
+
+const isDraft = (row: TrashEntry): row is Extract<TrashEntry, { kind: 'routeDraft' }> => row.kind === 'routeDraft';
+
+/**
+ * ごみ箱のうち、本人に見せる行（DK-0213）。中身が空か、この端末にあるどれかの版と同じ、ルートの下書きは、除く
+ * （保存したとき・もとに戻したときに、片付けた分。本人は、消していない）。
+ */
+function withoutSaved(rows: TrashEntry[], versions: readonly { readonly stops: readonly RouteStop[] }[]): TrashEntry[] {
+  const isSaved = sameAsAny([[], ...versions.map(({ stops }) => stops)]);
+  return rows.filter((row) => !isDraft(row) || !isSaved(row.value.stops));
+}
+
 /** 書こうとした値が、種類の形に合わなかった。 */
 export class InvalidRecordError extends Error {
   readonly kind: SyncKindName;
@@ -174,6 +228,16 @@ export class AddOnlyKindError extends Error {
 // 保存に入っている値を、その種類の型として読む（形は、入れるときに、確かめてある）。
 function read<Name extends SyncKindName>(value: JsonObject): SyncValues[Name] {
   return value as unknown as SyncValues[Name];
+}
+
+/** 書く値を、JSON の値だけの写しにして、種類の形に合うかを見る。合わなければ、投げる（型を外して、知らない種類の名前を渡されても）。 */
+function fit(kind: SyncKindName, value: unknown): { readonly id: string; readonly json: JsonObject } {
+  if (kind === FIRST_TIMES) throw new AddOnlyKindError();
+  const rule = kindOf(SYNC_KINDS, kind);
+  const json = rule === undefined ? null : toJson(value);
+  const id = rule === undefined || json === null ? null : rule.idOf(json);
+  if (json === null || id === null) throw new InvalidRecordError(kind);
+  return { id, json };
 }
 
 /** 本人の作業データを、種類ごとの型で、読む・書く。 */
@@ -214,12 +278,7 @@ export class Records {
    * （有限でない数・並びの中の `undefined` と穴・日付や、型で包んだ数 など、ふつうでないオブジェクト・関数）があれば、合わないものとして、断る。
    */
   async put<Name extends PutKindName>(kind: Name, value: SyncValues[Name]): Promise<string> {
-    // 型を外して、知らない名前を渡されても、同じ誤りにする。
-    const rule = kindOf(SYNC_KINDS, kind);
-    const json = rule === undefined ? null : toJson(value);
-    const id = rule === undefined || json === null ? null : rule.idOf(json);
-    if (kind === FIRST_TIMES) throw new AddOnlyKindError();
-    if (json === null || id === null) throw new InvalidRecordError(kind);
+    const { id, json } = fit(kind, value);
     const write: LocalWrite = { kind, id, value: json };
     // 実走を残したことは、その実走を消しても、覚えておく（DK-0063）。実走と、同じ書き込みで足す。
     // どの実走を「残した」と数えるかは、画面が決められるように、完走は、別の印でも覚える。
@@ -227,6 +286,34 @@ export class Records {
     await this.#store.write(kind === 'run' ? [write, ran] : [write]);
     this.#wrote(kind);
     return id;
+  }
+
+  /**
+   * いくつかの1件を、見ながら、作る・書き換える・消す（DK-0210）。1つの取引なので、全部が入るか、何も入らないか。
+   * 読んでから書くまでのあいだに、ほかのタブの書き込みも、届いた変更も、入らない。答えは、`work` の答え。
+   */
+  async together<Answer>(work: (hand: RecordsHand) => Promise<Answer>): Promise<Answer> {
+    const wrote = new Set<SyncKindName>();
+    const answer = await this.#store.together(this.#now(), (hand: Hand) =>
+      work({
+        get: async <Name extends SyncKindName>(kind: Name, id: string) => {
+          const value = await hand.get(kind, id);
+          return value === undefined || value === null ? value : read<Name>(value);
+        },
+        put: async (kind, value) => {
+          const { id, json } = fit(kind, value);
+          const did = await hand.put(kind, id, json);
+          if (did) wrote.add(kind);
+          return did;
+        },
+        remove: async (kind, id) => {
+          if (kind === FIRST_TIMES) throw new AddOnlyKindError();
+          return hand.remove(kind, id);
+        },
+      }),
+    );
+    for (const kind of wrote) this.#wrote(kind);
+    return answer;
   }
 
   /**
@@ -311,7 +398,8 @@ export class Records {
     const db = this.#db;
     return db.transaction('r', [db.items, db.trash, db.stash, db.link], async () => {
       const rows = (await db.items.toArray()).filter((row) => known(row) && row.kind !== FIRST_TIMES && row.value !== null);
-      return { made: tally(rows), unsent: rows.filter((row) => row.unsent === 1).length, trash: (await this.trash()).length, stash: (await this.stash()).length, link: await this.#store.link() };
+      const versions = rows.flatMap(({ kind, value }) => (kind === 'routeVersion' && value !== null ? [read<'routeVersion'>(value)] : []));
+      return { made: tally(rows), unsent: rows.filter((row) => row.unsent === 1).length, trash: withoutSaved(await this.trash(), versions).length, stash: (await this.stash()).length, link: await this.#store.link() };
     });
   }
 
@@ -337,6 +425,15 @@ export class Records {
     return rows.filter(known) as unknown as StashEntry[];
   }
 
+  /** 1つの種類（`id` を渡せば、その1件）の、ごみ箱と退避の行（どちらも、新しい順）。わけは、`why`。退避の値は、負けた項目だけのことがある。 */
+  async putAside<Name extends SyncKindName>(kind: Name, id?: string): Promise<PutAside<Name>> {
+    const range = [[kind, id ?? Dexie.minKey], [kind, id ?? Dexie.maxKey], true, true] as const;
+    const newest = (a: { readonly n: number }, b: { readonly n: number }): number => b.n - a.n;
+    const trash = await this.#db.trash.where('[kind+id]').between(...range).toArray();
+    const stash = await this.#db.stash.where('[kind+id]').between(...range).toArray();
+    return { trash: trash.toSorted(newest), stash: stash.toSorted(newest) } as unknown as PutAside<Name>;
+  }
+
   /** ごみ箱と退避の中身に、いまの値を添える（`now`）。1つの取引で読む訳は、`syncing` と同じ。 */
   async leftovers(): Promise<Leftovers> {
     const db = this.#db;
@@ -345,7 +442,10 @@ export class Records {
         const items = await db.items.bulkGet(rows.map(({ kind, id }) => [kind, id]));
         return rows.map((row, at) => ({ ...row, now: items[at]?.value ?? null }));
       };
-      return { trash: await beside(await this.trash()), stash: await beside(await this.stash()) };
+      const trash = await this.trash();
+      // 版を読むのは、下書きの行があるときだけ。（読む所は、ここに開いて書く：見張りの中の取引は、async の入れ子が深いと、途中で閉じる。）
+      const versions = trash.some(isDraft) ? await this.list('routeVersion') : [];
+      return { trash: await beside(withoutSaved(trash, versions)), stash: await beside(await this.stash()) };
     });
   }
 
