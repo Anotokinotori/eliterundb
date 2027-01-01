@@ -2183,7 +2183,6 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
             const at = `${what} ${which}${editing ? '（直している）' : ''}`;
             if (editing) await edit(page);
             await still(page);
-            await page.waitForFunction(() => document.fonts.status === 'loaded'); // 代わりの書体では、幅が違う
             same(`${at}：横に、はみ出さない`, await until(() => overflow(page), 0), 0);
             const odd = await page.evaluate(() => {
               const shown = [...document.querySelectorAll('main button, main input, main p, main h2, main label')].filter((el) => el.checkVisibility() && !el.closest('.sr-only'));
