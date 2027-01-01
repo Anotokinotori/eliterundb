@@ -67,35 +67,39 @@ const REST = 60_000;
 /** もう、この人には開かない、という断り（言うのは、枠）。 */
 const isOut = (miss: Miss) => miss.type === 'refused' && ['signed-out', 'not-admin', 'other-account'].includes(miss.code);
 
-/** 管理の道を読む。開いたとき・確かめが通ったとき・画面に戻ったときに読む。send は、描くたびに替わらない物。読めなくても、前に読めた分は残す（もう開かない人なら、枠が外すのを待たずに、捨てる）。join：読み直した答えを、前の分につなぐ（渡さなければ、替える）。これも、描くたびに替わらない物。 */
+/** 管理の道を読む。開いたとき・確かめが通ったとき・画面に戻ったときに読む。send は、描くたびに替わらない物。読めなくても、前に読めた分は残す（もう開かない人なら、枠が外すのを待たずに、捨てる）。doubt：残した分が、もう違うかもしれない（押した操作の答えが来ず、読み直しもできていない）。画面は、それを今だと言い切らない。join：読み直した答えを、前の分につなぐ（渡さなければ、替える）。これも、描くたびに替わらない物。 */
 export function useRead<R extends ReplySource>(send: Send<R>, join?: (was: OkBody<R>, next: OkBody<R>) => OkBody<R>) {
   type Body = OkBody<R>;
   const call = useCall();
   const { turn } = usePass();
-  const [now, setNow] = useState<{ body: Body | null; miss: Miss | null }>({ body: null, miss: null });
+  const [now, setNow] = useState<{ body: Body | null; miss: Miss | null; doubt: boolean }>({ body: null, miss: null, doubt: false });
   /** いちばん後に送った番号と、まだ答えの来ていない数。body：いま映している物。 */
-  const last = useRef({ sent: 0, flying: 0, at: 0, body: null as Body | null });
-  const again = useCallback(async () => {
+  const last = useRef({ sent: 0, flying: 0, at: 0, body: null as Body | null, doubt: false });
+  /** 読み直す。doubt：押した操作が、できたか分からないので読む。 */
+  const again = useCallback(async (doubt = false) => {
+    last.current.doubt ||= doubt;
     const mine = ++last.current.sent;
     last.current.flying += 1;
     last.current.at = Date.now();
     const reply = await call(send);
     last.current.flying -= 1;
     if (mine !== last.current.sent) return reply; // あとから送ったほうを使う
-    if (reply.type === 'ok') last.current.body = join && last.current.body !== null ? join(last.current.body, reply.body) : reply.body;
-    else if (isOut(reply)) last.current.body = null;
-    setNow({ body: last.current.body, miss: reply.type === 'ok' ? null : reply });
+    if (reply.type === 'ok') {
+      last.current.doubt = false;
+      last.current.body = join && last.current.body !== null ? join(last.current.body, reply.body) : reply.body;
+    } else if (isOut(reply)) last.current.body = null;
+    setNow({ body: last.current.body, miss: reply.type === 'ok' ? null : reply, doubt: last.current.doubt });
     return reply;
   }, [call, send, join]);
-  /** 操作で変わった分を、映す。まだ読めていないか、読んでいる途中なら（変わる前の答えかもしれない）、読み直す。 */
+  /** 操作で変わった分を、映す。まだ読めていないか、読んでいる途中か（変わる前の答えかもしれない）、ほかの分が分からないままなら、読み直す。 */
   const change = useCallback(
     (to: (body: Body) => Body) => {
-      const { body, flying } = last.current;
+      const { body, flying, doubt } = last.current;
       if (body !== null) {
         last.current.body = to(body);
         setNow((was) => ({ ...was, body: last.current.body }));
       }
-      if (body === null || flying > 0) void again();
+      if (body === null || flying > 0 || doubt) void again();
     },
     [again],
   );
@@ -157,5 +161,5 @@ export const [tellWaiting, useWaiting] = shelf<number | null>(null);
 /** 緊急停止の面を、開いているか。開くのは、頭。 */
 export const [tellStopOpen, useStopOpen] = shelf(false);
 /** 1日1投稿の今。頭が読み、運用の画面も、同じ物を見て、替える。null：まだ読んでいない。 */
-export type Daily = { readonly body: { readonly since: number | null } | null; readonly miss: Miss | null; readonly again: () => Promise<ApiReply<{ since: number | null }>>; readonly change: (to: () => { since: number | null }) => void };
+export type Daily = { readonly body: { readonly since: number | null } | null; readonly miss: Miss | null; readonly doubt: boolean; readonly again: (doubt?: boolean) => Promise<ApiReply<{ since: number | null }>>; readonly change: (to: () => { since: number | null }) => void };
 export const [tellDaily, useDaily] = shelf<Daily | null>(null);

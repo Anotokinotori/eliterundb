@@ -29,7 +29,7 @@ const daysOf = ({ at }: Notice) => Math.floor((Date.now() - at) / DAY_MS);
 type Asked = { open: boolean; kind: NoticeKind; text: string | null; seen: Notice | null; moved: boolean; why: string | null };
 
 /** then：替わったあとに呼ぶ。 */
-export function Notices({ site: { body, again, change }, then }: { site: ReturnType<typeof useRead<Awaited<ReturnType<typeof readSite>>>>; then: () => void }) {
+export function Notices({ site: { body, doubt, again, change }, then }: { site: ReturnType<typeof useRead<Awaited<ReturnType<typeof readSite>>>>; then: () => void }) {
   const { askHealth } = useSession();
   const call = useCall();
   /** 書きかけ（打った字のまま）。null：書いていない。 */
@@ -65,7 +65,7 @@ export function Notices({ site: { body, again, change }, then }: { site: ReturnT
       let through = reply.type === 'ok';
       if (reply.type === 'ok') change((now) => ({ ...now, notices: reply.body.notices }));
       else if (reply.type !== 'refused') {
-        const now = await again(); // 答えだけが来なかったのかもしれない
+        const now = await again(reply.type === 'offline'); // 答えだけが来なかったのかもしれない
         through = now.type === 'ok' && isDone(now.body.notices);
       }
       if (!through) {
@@ -81,18 +81,22 @@ export function Notices({ site: { body, again, change }, then }: { site: ReturnT
     const name = `${NOTICE_NAMES[kind]}の知らせ`;
     notify({ text: text === null ? (already ? `${name}は、もう消えていました` : `${name}を、消しました`) : already ? `${name}は、もうその文で出ていました` : `${name}を、出しました` });
   };
+  const close = () => {
+    setAsked((last) => ({ ...last, open: false }));
+    if (asked.why !== null) void again(true); // 待ちきれなかった操作が、あとから効いたかもしれない
+  };
   return (
     <div className={styles.notices}>
       {NOTICE_KINDS.map((kind) => (
-        <Block key={kind} kind={kind} now={nowOf(kind)} draft={drafts[kind]} write={(text) => write(kind, text)} ask={(text) => ask(kind, text)} />
+        <Block key={kind} kind={kind} now={nowOf(kind)} doubt={doubt} draft={drafts[kind]} write={(text) => write(kind, text)} ask={(text) => ask(kind, text)} />
       ))}
-      <Ask asked={asked} going={going} close={() => setAsked((last) => ({ ...last, open: false }))} go={() => void go()} focusAfter={() => (done.current ? document.querySelector<HTMLElement>(`[data-about="${asked.kind}"] button`) : null)} />
+      <Ask asked={asked} going={going} close={close} go={() => void go()} focusAfter={() => (done.current ? document.querySelector<HTMLElement>(`[data-about="${asked.kind}"] button`) : null)} />
     </div>
   );
 }
 
-/** 知らせ1種類：いま出ている文と、書く欄。 */
-function Block({ kind, now, draft, write, ask }: { kind: NoticeKind; now: Notice | null; draft: string | null; write: (text: string | null) => void; ask: (text: string | null) => void }) {
+/** 知らせ1種類：いま出ている文と、書く欄。doubt：now が、もう違うかもしれない。 */
+function Block({ kind, now, doubt, draft, write, ask }: { kind: NoticeKind; now: Notice | null; doubt: boolean; draft: string | null; write: (text: string | null) => void; ask: (text: string | null) => void }) {
   const [wrong, setWrong] = useState<string | null>(null);
   /** 見本に書く時刻（書き始めたか、打ったとき）。 */
   const [at, setAt] = useState(0);
@@ -117,11 +121,11 @@ function Block({ kind, now, draft, write, ask }: { kind: NoticeKind; now: Notice
     <section data-about={kind} tabIndex={-1} aria-label={`${NOTICE_NAMES[kind]}の知らせ`} className={styles.notice}>
       <h3 className={styles.name}>{NOTICE_NAMES[kind]}</h3>
       {now === null ? (
-        <p className={styles.note}>いまは、出ていません</p>
+        <p className={styles.note}>{doubt ? 'いま出ているかは、分かりません' : 'いまは、出ていません'}</p>
       ) : (
         <div>
           <p className={styles.said}>{now.text}</p>
-          <p className={styles.about}>{`${whenWord(now.at)} から出ています`}</p>
+          <p className={styles.about}>{`${whenWord(now.at)} から出て${doubt ? 'いました。いまも出ているかは、分かりません' : 'います'}`}</p>
           {days > 0 ? <p className={styles.mark}>{`出してから、${days}日たちました。もう済んでいたら、消してください。`}</p> : null}
         </div>
       )}
@@ -180,12 +184,7 @@ function Ask({ asked: { open, kind, text, seen, moved, why }, ...rest }: { asked
   const asks = { 消す: '消しますか', 出す: '出しますか', 替える: '替えますか' }[act];
   const soon = `画面に戻ったときか、長くて ${LOOK / 60_000}分で`;
   return (
-    <Sure open={open} what={`${kind} ${seen?.at} ${text}`} title={`${NOTICE_NAMES[kind]}の知らせを、${asks}`} act={act} {...rest}>
-      {moved ? (
-        <p role="alert" className={styles.why}>
-          書いているあいだに、ほかの端末で替わりました。{seen === null ? 'いまは、出ていません。' : 'いまの文を見て、もう1度、決めてください。'}
-        </p>
-      ) : null}
+    <Sure open={open} what={`${kind} ${seen?.at} ${text}`} title={`${NOTICE_NAMES[kind]}の知らせを、${asks}`} act={act} told={why ?? (moved ? `書いているあいだに、ほかの端末で替わりました。${seen === null ? 'いまは、出ていません。' : 'いまの文を見て、もう1度、決めてください。'}` : null)} {...rest}>
       <dl className={cx(styles.facts, styles.sure)}>
         {seen === null ? null : (
           <>
@@ -210,7 +209,6 @@ function Ask({ asked: { open, kind, text, seen, moved, why }, ...rest }: { asked
           </>
         ) : null}
       </dl>
-      <div role="alert">{why === null ? null : <p className={styles.why}>{why}</p>}</div>
     </Sure>
   );
 }

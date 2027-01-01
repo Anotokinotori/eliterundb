@@ -42,6 +42,10 @@
     font-family: var(--font-figure);
     font-size: var(--text-title);
     line-height: var(--leading-solid);
+    /* 代わりの書体の英字は、2割ほど広い。届いたあとの幅で並べる（隣も、段の数も、変わらない）。 */
+    flex: none;
+    width: 3.67em;
+    white-space: nowrap;
   }
   .tabs {
     display: flex;
@@ -93,20 +97,40 @@
     min-height: var(--spacing-control);
     font-size: var(--text-sub);
     font-weight: var(--font-weight-bold);
+    white-space: nowrap;
     text-decoration: underline;
     text-underline-offset: 4px;
   }
-  /* 狭い画面では、上の段の右の端に緊急停止、下の段に領域。 */
+  .long {
+    display: none;
+  }
+  @media (width >= 64rem) {
+    .long {
+      display: inline;
+    }
+    .short {
+      display: none;
+    }
+  }
+  /* 狭い画面では、上の段の右の端に緊急停止、下の段に領域と、1日1投稿の印。停止中と1日1投稿の印は、あとから届く：段を増やすと、下の操作がずれて、押しまちがえる。 */
   @media (width < 45rem) {
+    .head {
+      column-gap: 8px;
+    }
     .brand {
       flex: 1;
+      min-width: 3.67em;
+    }
+    .head::after {
+      content: '';
+      order: 1;
+      flex-basis: 100%; /* ここで、段を替える */
     }
     .tabs {
-      order: 1;
-      flex-basis: 100%;
+      order: 2;
     }
     .sign {
-      order: 2;
+      order: 3;
     }
   }
 
@@ -204,11 +228,13 @@
     font-family: var(--font-data);
     font-size: var(--text-lead);
     font-weight: var(--font-weight-data);
+    font-variant-numeric: tabular-nums;
     user-select: all;
   }
   /* 4桁のまとまりの、切れ目でだけ、折り返す。 */
   .digits > span {
     display: inline-block;
+    white-space: nowrap;
   }
   .digits > span:not(:last-child) {
     margin-inline-end: 6px;
@@ -462,6 +488,9 @@
     gap: 6px;
     padding-inline-start: 18px;
     list-style: disc;
+  }
+  .instead {
+    margin-top: 14px;
   }
   .guide {
     display: grid;

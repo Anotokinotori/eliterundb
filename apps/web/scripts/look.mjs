@@ -184,8 +184,8 @@ async function open(browser, { width = 1440, height = 900, url = HOME, ...option
   return page;
 }
 
-/** 動きが終わるまで待つ（出はじめて、まだ動いていない物も）。出きる前に閉じると、消える動きは、出た分だけになる。終わりの無い動き（使い方の説明）は、待たない。 */
-const still = (page) => page.waitForFunction(() => document.querySelector('[data-starting-style]') === null && document.getAnimations().every((a) => a.playState !== 'running' || a.effect.getTiming().iterations === Infinity));
+/** 動きが終わるまで待つ（出はじめて、まだ動いていない物も）。出きる前に閉じると、消える動きは、出た分だけになる。終わりの無い動き（使い方の説明）は、待たない。書体も待つ：あとから出た字の書体は、開いたときには、まだ頼まれていない。代わりの書体のままだと、幅が違う。 */
+const still = (page) => page.waitForFunction(() => document.fonts.status === 'loaded' && document.querySelector('[data-starting-style]') === null && document.getAnimations().every((a) => a.playState !== 'running' || a.effect.getTiming().iterations === Infinity));
 /** 焦点のある物の、上から下までのうち、ほかの物に隠れずに見えている割合。 */
 const shownOf = (page) => page.evaluate(() => { const at = document.activeElement; const r = at.getBoundingClientRect(); let seen = 0; for (let y = Math.ceil(r.top) + 1; y < r.bottom - 1; y++) if (at.contains(document.elementFromPoint(r.left + r.width / 2, y))) seen++; return seen / (r.height - 2); });
 const focusIn = (page, selector) => page.evaluate((s) => document.activeElement?.closest(s) !== null && document.activeElement !== document.body, selector);
@@ -2547,8 +2547,22 @@ const CHECKS = {
       el.remove();
       return width;
     });
+    // 画面で使う、数字の書体と太さ。
+    const tens = (page) => page.evaluate(async () => {
+      const all = [];
+      for (const [face, weight] of [['data', 600], ['data', 700], ['figure', 400]]) {
+        const el = document.querySelector('main').appendChild(document.createElement('b'));
+        el.style.cssText = `position: absolute; white-space: nowrap; font: ${weight} 100px var(--font-${face}); font-variant-numeric: tabular-nums`;
+        el.textContent = '0123456789';
+        await document.fonts.load(getComputedStyle(el).font, el.textContent).catch(() => {});
+        all.push(el.getBoundingClientRect().width);
+        el.remove();
+      }
+      return all;
+    });
     const ready = await open(browser);
     const loaded = await parts(ready);
+    const tenFull = await tens(ready);
     const wide = await widths(ready);
     const full = await kana(ready);
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -2563,6 +2577,8 @@ const CHECKS = {
     same(`書体が無くても、かなと漢字の幅が、同じ（${Math.round(full)}・${Math.round(slim)}）`, Math.abs(slim / full - 1) < 0.02);
     const off = (await widths(page)).map((w, i) => Math.round((w / wide[i] - 1) * 100));
     same(`代わりの書体の、数字の幅が、1割より多くは違わない（${off.join('・')}%）`, Math.max(...off.map(Math.abs)) <= 10);
+    const ten = await tens(page);
+    same(`数字だけなら、同じ幅（${ten.map((w, i) => `${Math.round(w)}/${Math.round(tenFull[i])}`).join('・')}）`, ten.every((w, i) => Math.abs(w / tenFull[i] - 1) < 0.01));
   },
 
   ...gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, lights, engine: () => engine, HOME, WIDTHS }),

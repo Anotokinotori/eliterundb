@@ -38,6 +38,9 @@ test('日ごとに、0時で分ける。並びは、そのまま。今年でな�
   const list = [row(4, { at: at(2027, 0, 2, 0, 0) }), row(3, { at: at(2027, 0, 1, 23, 59) }), row(2, { at: at(2027, 0, 1) }), row(1, { at: at(2026, 11, 31, 23, 59) })];
   expect(byDay(list, now).map(({ day, entries }) => [day, entries.map(({ id }) => id)])).toEqual([['1月2日（土）', [4]], ['1月1日（金）', [3, 2]], ['2026年12月31日（木）', [1]]]);
   expect(dayWord(at(2027, 11, 31), now)).toBe('12月31日（金）');
+  // 0時をまたいで、行の番号と時刻が逆でも、見出しは1日に1つ。新しい日が上。
+  const crossed = [row(4, { at: at(2027, 0, 1, 23, 59) }), row(3, { at: at(2027, 0, 2, 0, 1) }), row(2, { at: at(2027, 0, 1, 23, 58) }), row(1, { at: at(2027, 0, 1, 23, 57) })];
+  expect(byDay(crossed, now).map(({ day, entries }) => [day, entries.map(({ id }) => id)])).toEqual([['1月2日（土）', [3]], ['1月1日（金）', [4, 2, 1]]]);
 });
 
 const log = (from: number, to: number, more: boolean): Log => ({ entries: Array.from({ length: from - to + 1 }, (_, i) => row(from - i)), more });
