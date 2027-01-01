@@ -2547,8 +2547,22 @@ const CHECKS = {
       el.remove();
       return width;
     });
+    // 画面で使う、数字の書体と太さ。
+    const tens = (page) => page.evaluate(async () => {
+      const all = [];
+      for (const [face, weight] of [['data', 600], ['data', 700], ['figure', 400]]) {
+        const el = document.querySelector('main').appendChild(document.createElement('b'));
+        el.style.cssText = `position: absolute; white-space: nowrap; font: ${weight} 100px var(--font-${face}); font-variant-numeric: tabular-nums`;
+        el.textContent = '0123456789';
+        await document.fonts.load(getComputedStyle(el).font, el.textContent).catch(() => {});
+        all.push(el.getBoundingClientRect().width);
+        el.remove();
+      }
+      return all;
+    });
     const ready = await open(browser);
     const loaded = await parts(ready);
+    const tenFull = await tens(ready);
     const wide = await widths(ready);
     const full = await kana(ready);
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -2563,6 +2577,8 @@ const CHECKS = {
     same(`書体が無くても、かなと漢字の幅が、同じ（${Math.round(full)}・${Math.round(slim)}）`, Math.abs(slim / full - 1) < 0.02);
     const off = (await widths(page)).map((w, i) => Math.round((w / wide[i] - 1) * 100));
     same(`代わりの書体の、数字の幅が、1割より多くは違わない（${off.join('・')}%）`, Math.max(...off.map(Math.abs)) <= 10);
+    const ten = await tens(page);
+    same(`数字だけなら、同じ幅（${ten.map((w, i) => `${Math.round(w)}/${Math.round(tenFull[i])}`).join('・')}）`, ten.every((w, i) => Math.abs(w / tenFull[i] - 1) < 0.01));
   },
 
   ...gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, lights, engine: () => engine, HOME, WIDTHS }),

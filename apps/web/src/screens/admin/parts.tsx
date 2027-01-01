@@ -83,7 +83,12 @@ export function DiscordId({ id }: { id: string }) {
   return (
     <span className={styles.number}>
       <span className={styles.digits}>
-        {id.match(/.{1,4}/g)?.map((four, i) => <span key={i}>{four}</span>)}
+        {id.match(/.{1,4}/g)?.map((four, i) => (
+          // 幅を先に取っておく：書体があとから届いても、折り返しと、隣の「写す」の場所が変わらない。
+          <span key={i} style={{ width: `${four.length * 0.63}em` }}>
+            {four}
+          </span>
+        ))}
       </span>
       <Button size="s" tone="quiet" aria-label={`番号 ${id} を写す`} onClick={() => void copy()}>
         写す
