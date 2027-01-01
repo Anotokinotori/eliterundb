@@ -21,7 +21,7 @@ const root = document.getElementById('root');
 if (!root) throw new Error('画面を置く場所（#root）が、index.html にありません。');
 
 // AI 相談の入口は、行き先の画面があるときだけ出る：off で準備の画面を足し、on でつながっていることにする。
-const { ai, app, firsts, whole, news, admin, about, own, work, mode = 'open' } = globalThis.look ?? {};
+const { ai, app, firsts, whole, news, admin, about, own, work, routes, mode = 'open' } = globalThis.look ?? {};
 const places = () => import('./work.tsx'); // 作業の場所（地図と板）
 aiLink.tell(ai === 'on');
 
@@ -43,6 +43,7 @@ const frame = openApp(
     tsurumiGoal: () => import('./swap.tsx').then((m) => m.Swap),
     account: own ? SCREENS.account : async () => Use, // own：本物のアカウントの画面
     ...(work && { huntRoutes: () => places().then((m) => m.Routes), huntRouteEdit: () => (window.held ?? Promise.resolve()).then(places).then((m) => m.Edit), huntHistory: () => places().then((m) => m.Small) }),
+    ...(routes && { huntRoutes: SCREENS.huntRoutes }), // routes：本物の、自分のルートの画面
     ...(news && { huntCalendar: async () => Told }),
     ...(admin && { adminQueue: async () => Broken, adminOps: async () => Broken }),
     ...(whole && { tsurumiPlan: async () => Rests }),
@@ -53,6 +54,7 @@ const frame = openApp(
   {
     mode, // ほかの確かめは、関所の無い形で動かす（入口の確かめだけが、替える）
     ...(work && { shells: { ownRoutes: () => places().then((m) => m.Place) } }),
+    ...(routes && { shells: { ownRoutes: () => import('./routes.tsx').then((m) => m.RoutesPlace) } }),
     sheets: PARTS,
     firsts: !firsts ? {} : own ? FIRSTS : { ...FIRSTS, ...TOLD },
     features: whole ? WHOLE : {},

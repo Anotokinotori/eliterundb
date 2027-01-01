@@ -1,0 +1,110 @@
+// ルートの画面が、端末の保存から読むもの。どれも、変わるたびに読み直す（ほかのタブ・同期で届いた分も）。
+import type { Route, RouteId, RouteVersion } from '@eliterundb/domain';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useDevice } from '../../app/device.tsx';
+import { useLive } from '../../app/live.ts';
+import { type LostDraft, type Missing, type Ran, readByNumber, readLost, readMissing, readRan, readRoutes, readState, type RouteState, type RouteView } from '../../routes/route-drafts.ts';
+import type { Records } from '../../store/records.ts';
+import { restSoon } from '../../ui/hand-off.ts';
+import { useHalf } from '../../workspace/workspace.tsx';
+
+/** 端末の保存を、読めない。 */
+export const UNREADABLE = 'unreadable';
+type Unreadable = typeof UNREADABLE;
+
+export function useRoutes() {
+  const { records } = useDevice();
+  return useLive<Awaited<ReturnType<typeof readRoutes>> | Unreadable>(
+    useCallback(() => readRoutes(records), [records]),
+    UNREADABLE,
+  );
+}
+
+/** 住所の番号の、ルート1つ。無ければ null。 */
+export function useOwnRoute(own: string) {
+  const { records } = useDevice();
+  return useLive<RouteView | null | Unreadable>(
+    useMemo(() => steady(records, own), [records, own]),
+    UNREADABLE,
+  );
+}
+/** 版が同じあいだは、同じ物を渡す（版の中身は、変わらない。別の物を渡すと、地図が、線の形を全部計算し直す）。 */
+function steady(records: Records, own: string) {
+  let last: RouteVersion | null = null;
+  return async () => {
+    const view = await readByNumber(records, own);
+    if (view?.version && view.version.id === last?.id) return { ...view, version: last };
+    last = view?.version ?? null;
+    return view;
+  };
+}
+
+const NOT_MISSING: Missing = { gone: null, waiting: false, linked: false };
+/** ルートが、無い訳。own が null なら、一覧が空の訳。 */
+export function useMissing(own: string | null): Missing | undefined {
+  const { records } = useDevice();
+  return useLive(
+    useCallback(() => readMissing(records, own), [records, own]),
+    NOT_MISSING,
+  );
+}
+
+const NO_LOST: readonly LostDraft[] = [];
+/** 負けた分。route が null なら、もとの無いもの。 */
+export function useLost(route: RouteId | null): readonly LostDraft[] {
+  const { records } = useDevice();
+  const read = useCallback(() => readLost(records, route), [records, route]);
+  return useLive<readonly LostDraft[]>(read, NO_LOST) ?? NO_LOST;
+}
+
+const NO_BESIDE: RouteState & { readonly ran: Ran | null } = { unsent: false, missed: null, ran: null };
+/** 走った記録と、届いたか。 */
+export function useBeside(route: Route | null) {
+  const { records } = useDevice();
+  const { id, name, currentVersion } = route ?? {};
+  const read = useCallback(async () => {
+    if (id === undefined || name === undefined || currentVersion === undefined) return NO_BESIDE;
+    const [state, ran] = await Promise.all([readState(records, { id, name, currentVersion }), readRan(records, { id, currentVersion })]);
+    return { ...state, ran };
+  }, [records, id, name, currentVersion]);
+  return useLive(read, NO_BESIDE) ?? NO_BESIDE;
+}
+
+/** 同期が、つながらない・止まっているか（待てば済む数秒は、数えない）。 */
+export function useStuck(): boolean {
+  const { sync } = useDevice();
+  const watch = useCallback((tell: () => void) => sync.subscribe(tell), [sync]);
+  return useSyncExternalStore(watch, () => {
+    const { link, sync: now } = sync.status();
+    return link === 'on' && (now.state === 'retrying' || now.state === 'blocked');
+  });
+}
+
+/** まだ、この画面にいるか。待つあいだに、ほかへ移っていたら、あとから動かさない。 */
+export function useStay(): () => boolean {
+  const isHere = useRef(true);
+  useEffect(() => {
+    isHere.current = true;
+    return () => void (isHere.current = false);
+  }, []);
+  return useCallback(() => isHere.current, []);
+}
+
+/** ほかのタブ・同期で替わって、焦点のあった物が消えたら、題に置く。 */
+export function useKeptFocus(): void {
+  const { titleId } = useHalf();
+  const last = useRef<Element | null>(null);
+  useEffect(() => {
+    const see = () => void (last.current = document.activeElement);
+    see();
+    document.addEventListener('focusin', see);
+    return () => document.removeEventListener('focusin', see);
+  }, []);
+  useLayoutEffect(() => {
+    if (last.current === null || last.current.isConnected) return;
+    last.current = null;
+    // 近くの物に渡す所（useHandOff。2こま後）に、先を譲る。
+    const then = (count: number, act: () => void) => void requestAnimationFrame(() => (count > 1 ? then(count - 1, act) : act()));
+    then(3, () => restSoon(() => document.getElementById(titleId)));
+  });
+}

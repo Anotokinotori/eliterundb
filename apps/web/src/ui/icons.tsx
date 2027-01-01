@@ -16,6 +16,7 @@ import {
   ChevronRight,
   ChevronUp,
   CircleAlert,
+  Ellipsis,
   History,
   House,
   ImageOff,
@@ -75,6 +76,7 @@ export const HistoryIcon = /* @__PURE__ */ icon(History); // 狩り履歴
 export const HuntHomeIcon = /* @__PURE__ */ icon(House); // 自分の狩りのホーム（サイトのホームには使わない。UI-DEC-0098）
 export const HuntIcon = /* @__PURE__ */ icon(Timer); // 自分の狩り
 export const MenuIcon = /* @__PURE__ */ icon(Menu);
+export const MoreIcon = /* @__PURE__ */ icon(Ellipsis); // まれな操作を開く
 export const NoImageIcon = /* @__PURE__ */ icon(ImageOff);
 export const OwnRouteIcon = /* @__PURE__ */ icon(Route); // 自分のルート
 export const OpenBelowIcon = /* @__PURE__ */ icon(ChevronDown);

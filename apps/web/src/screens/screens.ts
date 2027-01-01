@@ -8,6 +8,7 @@ export const place = () => import('./place.tsx').then((m) => m.Place);
 const MADE: Partial<Screens> = {
   enter: () => import('./enter/enter.tsx').then((m) => m.Enter),
   account: () => import('./account/account.tsx').then((m) => m.Account),
+  huntRoutes: () => import('./routes/own.tsx').then((m) => m.OwnRoutes),
   adminQueue: () => import('./admin/queue.tsx').then((m) => m.Queue),
 };
 
@@ -15,7 +16,9 @@ const MADE: Partial<Screens> = {
  * 画面が替わっても残る、外側（地図と板。DK-0200）の束。名前は、住所の表の `shell` と同じ。外側が同じ画面を、はじめて作るときに、
  * `workspace/workspace.tsx` の `Workspace` を使う1つを書いて、ここに1行足す。
  */
-export const SHELLS: Shells = {};
+export const SHELLS: Shells = {
+  ownRoutes: () => import('./routes/place.tsx').then((m) => m.OwnRoutesPlace),
+};
 
 /** 重ねて開く入れ物の、中身の束（DK-0150）。名前は、住所の表（packages/domain の pages.ts の SHEETS）と同じ。 */
 export const SHEET_PARTS: SheetParts = {};

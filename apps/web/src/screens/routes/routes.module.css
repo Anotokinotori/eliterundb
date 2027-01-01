@@ -1,0 +1,310 @@
+/* 自分のルートの板の中身（DK-0214〜DK-0217）。 */
+@layer components {
+  /* 押せる行は、板の余白まで、面を広げる（字の位置は、ほかとそろえたまま）。 */
+  .list,
+  .legs {
+    margin-inline: -10px;
+  }
+  .row,
+  .press {
+    display: grid;
+    align-items: center;
+    width: 100%;
+    padding-inline: 10px;
+    color: var(--color-ink);
+    text-align: start;
+    text-decoration: none;
+  }
+  @media (hover: hover) {
+    .row:hover,
+    .press:hover {
+      background-color: var(--color-tint);
+    }
+  }
+  .row:focus-visible,
+  .press:focus-visible {
+    outline-offset: -2px;
+  }
+  .name {
+    min-width: 0;
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+    overflow-wrap: anywhere;
+  }
+  .sub {
+    min-width: 0;
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+    line-height: var(--leading-tight);
+  }
+  .sub b,
+  .sums b {
+    color: var(--color-ink);
+    font-family: var(--font-data);
+    font-weight: var(--font-weight-data);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ---- 一覧 ---- */
+  .list > li + li::before,
+  .leg + .leg::before {
+    content: '';
+    display: block;
+    height: 1px;
+    margin-inline: 10px;
+    background-color: var(--color-rule);
+  }
+  .row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 4px 8px;
+    min-height: 68px;
+    padding-block: 12px;
+  }
+  .row .name {
+    font-size: var(--text-lead);
+    font-weight: var(--font-weight-black);
+  }
+  .row .sub {
+    grid-area: 2 / 1;
+  }
+  .row .sub strong,
+  .sums strong {
+    color: var(--color-ink);
+    font-weight: var(--font-weight-bold);
+  }
+  .best,
+  .go {
+    grid-row: 1 / span 2;
+  }
+  .best {
+    grid-column: 2;
+  }
+  .go {
+    grid-column: 3;
+    color: var(--color-mute);
+  }
+  .bare {
+    display: grid;
+    gap: 6px;
+    padding-block: 4px;
+    color: var(--color-mute);
+    font-size: var(--text-ui);
+    line-height: var(--leading-text);
+  }
+  .lead {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--color-ink);
+    font-size: var(--text-lead);
+    font-weight: var(--font-weight-black);
+  }
+  .way {
+    flex: 1 0 auto;
+    min-height: var(--spacing-control-l);
+    font-size: var(--text-lead);
+  }
+  /* 地図の上の、下見のひとこと。 */
+  .out {
+    position: absolute;
+    bottom: calc(var(--map-bottom, 0px) + 16px);
+    left: calc(var(--map-left, 0px) + 16px);
+    padding: 6px 12px;
+    border-radius: var(--radius-part);
+    background-color: var(--color-ink);
+    color: var(--color-on-ink);
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+    pointer-events: none;
+  }
+
+  /* ---- 見る ---- */
+  .sums {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 14px;
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+    line-height: var(--leading-ui);
+  }
+  .sums:not(:last-child) {
+    padding-bottom: 6px;
+  }
+  .fast {
+    color: var(--color-ink);
+  }
+
+  .notes {
+    margin-bottom: 6px;
+    border-block: 1px solid var(--color-rule);
+  }
+  .notes:focus-visible {
+    outline: none;
+  }
+  .note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 8px;
+    min-height: 38px;
+    padding-block: 4px;
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+    line-height: var(--leading-ui);
+  }
+  .note + .note {
+    border-top: 1px solid var(--color-rule);
+  }
+  .note > p {
+    flex: 1 1 12rem;
+    min-width: 0;
+  }
+  .note b {
+    margin-inline-end: 4px;
+    color: var(--color-ink);
+  }
+  .acts {
+    display: flex;
+    flex: none;
+    margin-inline-end: -10px;
+  }
+  .link {
+    color: var(--color-ink);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .leg {
+    --route: #2456e6; /* 規格外：地図の線と同じ色（map/route-paint.ts の ROUTE_COLOR。試験がくらべる） */
+  }
+  .press {
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+    gap: 2px 10px;
+    min-height: 50px;
+    padding-block: 8px;
+  }
+  /* 地図の、区間の番号の印と、同じ形。 */
+  .mark {
+    display: grid;
+    grid-row: 1 / span 2;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    margin-inline: 4px;
+    background-color: var(--route);
+    color: var(--color-on-ink);
+    font-family: var(--font-figure);
+    font-size: var(--text-ui);
+    line-height: var(--leading-solid);
+    rotate: 45deg;
+  }
+  .mark > span {
+    rotate: -45deg;
+  }
+  .press .sub {
+    grid-area: 2 / 2;
+  }
+  .counts {
+    font-family: var(--font-data);
+    font-size: var(--text-note);
+    font-variant-numeric: tabular-nums;
+  }
+  .count {
+    grid-row: 1 / span 2;
+    grid-column: 3;
+    font-family: var(--font-figure);
+    font-size: var(--text-fig-s);
+    font-variant-numeric: tabular-nums;
+    line-height: var(--leading-solid);
+  }
+  .chosen > .press {
+    background-color: var(--color-tint-strong);
+  }
+  .chosen > .press > .name {
+    font-weight: var(--font-weight-black);
+  }
+  .stops {
+    padding-bottom: 8px;
+  }
+  .stop {
+    min-height: 40px;
+    padding-block: 4px;
+    font-size: var(--text-ui);
+  }
+  .stop > .name {
+    font-weight: var(--font-weight-normal);
+  }
+  .stop > .count {
+    grid-row: 1;
+    font-size: var(--text-lead);
+  }
+  .nth {
+    color: var(--color-mute);
+    font-family: var(--font-data);
+    font-size: var(--text-note);
+    text-align: center;
+  }
+  .stop[aria-pressed='true'] {
+    background-color: var(--color-ink);
+    color: var(--color-on-ink);
+  }
+  .stop[aria-pressed='true'] > .name {
+    font-weight: var(--font-weight-bold);
+  }
+  .stop[aria-pressed='true'] > .nth {
+    color: inherit;
+  }
+  @media (pointer: coarse) {
+    .stop {
+      min-height: var(--spacing-control);
+    }
+  }
+  /* 色をまとめて替える設定では、面の色が出ない。 */
+  @media (forced-colors: active) {
+    .mark {
+      border: 1px solid ButtonBorder;
+    }
+    .press[aria-pressed='true'] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+
+  /* ---- 「…」の中 ---- */
+  .stack {
+    display: grid;
+  }
+  .stack > * {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+  .menu {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    margin: -8px;
+  }
+  .menu[data-away] {
+    visibility: hidden;
+  }
+  .menu > button {
+    justify-content: flex-start;
+  }
+  .menu > p {
+    padding: 0 10px 4px;
+    color: var(--color-mute);
+    font-size: var(--text-note);
+  }
+  .naming {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .naming > div:last-child {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+}

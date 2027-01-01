@@ -121,9 +121,33 @@ test('表の道は、書き方の決まりどおり。取っておいた名前�
     expect(PROCEDURES.some((head) => path.startsWith(head)), path).toBe(false);
     expect(servedFirst(path), path).toBe(false);
   }
-  // 番号のすぐ下に、言葉の道を足すと、番号と取り違える。
-  const numbered = paths.filter((p) => p.includes('$') && !p.includes('$item')).map((p) => p.split('/$')[0] ?? '');
-  for (const head of numbered) for (const path of paths) expect(path.startsWith(`${head}/`) && !path.startsWith(`${head}/$`), `${path}（${head} の下）`).toBe(false);
+  // 番号の来る所に、言葉の道を足すなら、番号としては読めない言葉だけ（読めると、どちらの画面か、表の順で決まってしまう）。
+  const wordsIn = (head: string) => paths.filter((path) => path.startsWith(`${head}/`) && !path.startsWith(`${head}/$`));
+  const numbered = PAGE_KEYS.filter((page) => PAGES[page].path.includes('$') && !PAGES[page].path.includes('$item'));
+  const words = numbered.flatMap((page) => wordsIn(PAGES[page].path.split('/$')[0] ?? '').map((path) => ({ page, path, word: path.split('/').at(-1) ?? '' })));
+  expect([...new Set(words.map(({ path }) => path))]).toEqual(['/hunt/routes/new']);
+  for (const { page, path, word } of words) {
+    expect(() => addressOf(page as 'record', { id: word }), path).toThrow();
+    expect(readAddress(path), path).toMatchObject({ id: null, strange: false });
+    expect(PAGES[readAddress(path).page as PageKey].path).toBe(path);
+  }
+});
+
+test('新しく作る住所は、番号と取り違えない。どの直しかけからかは、? に書き、親の住所には付かない', () => {
+  const read = (href: string) => {
+    const { page, id, query } = readAddress(href);
+    return [page, id, query];
+  };
+  expect(read('/hunt/routes/new')).toEqual(['huntRouteNew', null, {}]);
+  expect(read('/hunt/routes/NEW/')).toEqual(['huntRouteNew', null, {}]);
+  expect(read('/hunt/routes/new/edit')[0]).toBeNull();
+  for (const id of ['7b1c2d3e4f50', 'aaaaaaaaaaaa', '000000000000']) expect(read(`/hunt/routes/${id}`)).toEqual(['huntRoutes', id, {}]);
+  const draft = '9a8b7c6d5e4f';
+  expect(read(addressOf('huntRouteNew', { query: { draft } }))).toEqual(['huntRouteNew', null, { draft }]);
+  const edit = addressOf('huntRouteEdit', { id: IDS.own, query: { draft } });
+  expect(read(edit)).toEqual(['huntRouteEdit', IDS.own, { draft }]);
+  expect(crumbsOf('huntRouteEdit', IDS.own).at(-2)?.href).toBe(`/hunt/routes/${IDS.own}`);
+  expect(crumbsOf('huntRouteNew', null).map(({ href }) => href)).toEqual(['/', '/hunt', '/hunt/routes', '/hunt/routes/new']);
 });
 
 test('? から、自由な文は読まない', () => {
