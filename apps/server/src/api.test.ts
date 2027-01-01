@@ -1306,7 +1306,7 @@ describe('ログインの今と、ログアウト（/api/session。DK-0069）', 
       const res = await signOut(env, cookieOf('z'.repeat(43)));
       expect(res.status).toBe(200);
       expect(res.headers.getSetCookie()).toStrictEqual([CLEARED_COOKIE]);
-      expect(sent).toStrictEqual(['DELETE FROM sessions WHERE token_hash = ?']);
+      expect(sent).toStrictEqual(['DELETE FROM sessions WHERE (account_id, created_at) = (SELECT account_id, created_at FROM sessions WHERE token_hash = ?)']);
       expect(await sessions()).toHaveLength(3);
       // 代が、変わったあと・無いときでも、自分のログインは、消せる。
       for (const [token, rest] of [

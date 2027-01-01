@@ -173,7 +173,7 @@ function Sure({ asked: { open, act, name, miss }, going, at, held, close, go }: 
         {stopping ? (
           <>
             <dt>だれに</dt>
-            <dd>{name === 'site' ? '管理者のほかの、全員' : '使っている人の、全員'}</dd>
+            <dd>{name === 'site' ? '全員' : '使っている人の、全員'}</dd>
             <dt>どうなる</dt>
             <dd>{doesOf(name)}</dd>
           </>

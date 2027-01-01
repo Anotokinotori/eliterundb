@@ -66,7 +66,7 @@ function List() {
   };
   return (
     <div data-invited="" tabIndex={-1} className={styles.invited}>
-      <p className={styles.note}>番号を控えておくと、その人の申請に「先に声をかけた人」と出ます。許可すると、控えから消えます。</p>
+      <p className={styles.note}>番号を控えておくと、その人の申請に「招待済み」と出ます。許可すると、控えから消えます。</p>
       <div className={styles.add}>
         <TextField
           label="Discord の番号"

@@ -598,7 +598,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       await pass(page);
       await carded(page, '走者1');
       const nav = page.getByRole('navigation', { name: '管理者の画面' });
-      same('古い順に、1件を開いておく。数は、頭にも', [await rest(page), await page.getByRole('heading', { level: 1 }).textContent(), await nav.textContent(), await page.locator('[data-open]').getByText('先に声をかけた人').count()], [['走者2', '走者3'], '確認待ち3件', '確認待ち3', 1]);
+      same('古い順に、1件を開いておく。数は、頭にも', [await rest(page), await page.getByRole('heading', { level: 1 }).textContent(), await nav.textContent(), await page.locator('[data-open] dd').evaluateAll((all) => [all[0].textContent, all.at(-1).textContent])], [['走者2', '走者3'], '確認待ち3件', '確認待ち3', ['@走者1', '招待済み（先に声をかけた人）']]);
       await button(page, `番号 ${desk.applications[0].discordId} を写す`).click();
       same('番号は、区切らずに写る', await until(() => page.evaluate(() => globalThis.copied), desk.applications[0].discordId), desk.applications[0].discordId);
       const place = () => button(page, '許可する').evaluate((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y].map(Math.round); });
@@ -939,10 +939,11 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
 
     async '管理：幅・字の大きさ・低い画面'(browser) {
       const LONG = 'とても長い名前のひとがいるときのみえかたabcdefghijklmnop';
+      const band = { kind: 'accident', text: 'ログインできないことがあります。直しています。'.repeat(3), at: NOW };
       for (const [width, height, size] of [[320, 640, 100], [390, 780, 100], [768, 1024, 100], [1280, 800, 100], [844, 390, 100], [320, 640, 200], [390, 780, 200], [768, 1024, 200], [1280, 800, 200]]) {
         const what = `${width}×${height}・字${size}%`;
         const desk = new Desk({ applications: [someone(1, { discordName: LONG }), someone(2, { discordName: LONG }), someone(3)], invitations: [{ discordId: '1'.repeat(20), invitedAt: NOW }], halt: { all: false, site: false, later: false, features: ['sync'], readable: true } });
-        const page = await enter(browser, '/admin/queue', { width, height, desk });
+        const page = await enter(browser, '/admin/queue', { width, height, desk, api: { health: healthy({ features: ['sync'] }, [band]) } });
         await page.evaluate((to) => { document.documentElement.style.fontSize = `${to}%`; }, size);
         /** 中の操作のうち、画面の右左に出ている物・真ん中を押しても当たらない物。 */
         const lost = (box) => box.evaluate((el) => [...el.querySelectorAll('a, button, summary, input')].filter((one) => { one.scrollIntoView({ block: 'center' }); const r = one.getBoundingClientRect(); return r.width > 0 && (r.left < -0.5 || r.right > innerWidth + 0.5 || !(one.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) || one.parentElement.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)))); }).map((one) => one.textContent || one.getAttribute('aria-label')));
@@ -956,6 +957,8 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
         await still(page);
         same(`${what}：確認待ち`, [await until(() => overflow(page), 0), await lost(page.getByRole('main')), await lost(page.locator('header').first())], [0, [], []]);
         same(`${what}：番号は、4桁の切れ目でだけ折り返す`, await page.locator('[data-open] dd > span > span > span').evaluateAll((all) => [all.length, all.filter((el) => el.offsetHeight > 2 * parseFloat(getComputedStyle(el).fontSize)).length]), [5, 0]);
+        const over = () => page.evaluate(() => { window.scrollTo(0, 0); const [last, head] = [document.querySelector('[data-band=accident]'), document.querySelector('header')].map((el) => el?.getBoundingClientRect()); return last !== undefined && last.height > 0 && last.top >= 0 && last.bottom <= head.top + 0.5; });
+        same(`${what}：全体への知らせの帯は、頭の上に出る`, await until(over, true));
         await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
         const urgent = button(page, '緊急停止');
         same(`${what}：下まで送っても、緊急停止は、押せる所にある`, await urgent.evaluate((el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }));

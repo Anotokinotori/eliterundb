@@ -66,7 +66,7 @@ export function useApplications(settled: Settle): Source {
         key: `application.${one.accountId}`,
         at: one.appliedAt,
         title: nameOf(one),
-        about: `${whenWord(one.appliedAt)} に申請${one.invited ? '・先に声をかけた人' : ''}`,
+        about: `${whenWord(one.appliedAt)} に申請${one.invited ? '・招待済み' : ''}`,
         open: <Applicant one={one} settle={settle} left={left} />,
       })) ?? null,
   };
@@ -114,8 +114,12 @@ function Applicant({ one, settle, left }: { one: Application } & Hand) {
     <div className={styles.split}>
       <div className={styles.seen}>
         <dl className={styles.facts}>
-          <dt>名前</dt>
-          <dd className={styles.who}>{nameOf(one)}</dd>
+          {/* 表示名は、まねできるので、出さない（SEC-DEC-0018）。 */}
+          <dt>ユーザー名</dt>
+          <dd className={styles.who}>
+            {one.discordName === '' ? null : '@'}
+            {nameOf(one)}
+          </dd>
           <dt>Discord の番号</dt>
           <dd>{one.discordId === null ? '外れています' : <DiscordId id={one.discordId} />}</dd>
           <dt>申請</dt>
@@ -123,7 +127,7 @@ function Applicant({ one, settle, left }: { one: Application } & Hand) {
           {one.invited ? (
             <>
               <dt>控え</dt>
-              <dd className={styles.mark}>先に声をかけた人</dd>
+              <dd className={styles.mark}>招待済み（先に声をかけた人）</dd>
             </>
           ) : null}
         </dl>
