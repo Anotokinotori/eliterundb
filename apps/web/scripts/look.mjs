@@ -2616,6 +2616,61 @@ async function beside(browser, ours, theirs) {
 
 /** 仕事：確かめの1つずつと、撮ること（時間がかかるので、先に）。`--only` では、「撮る」のほかは、撮らない。 */
 const JOBS = { ...((only && only !== '撮る') || process.env.LOOK_PICTURES === 'off' ? {} : { 撮る: shoot }), ...Object.fromEntries(Object.entries(CHECKS).filter(([title]) => title.includes(only))) };
+// 試し（main に入れない）：1つの節を、くり返す。止まったら、どの呼び出しで止まったかを出す。
+for (const title of Object.keys(JOBS)) delete JOBS[title];
+const late = (ms, what) => new Promise((done) => { setTimeout(done, ms, what); });
+const { execFileSync } = await import('node:child_process');
+/** このプロセスが起こしたブラウザの、糸（スレッド）の全部。[どのプロセス, 糸の名前, 様子, 使った時間, 待っている所, 呼んでいる物] */
+const threads = () => execFileSync('sudo', ['bash', '-c', `
+  below() { for c in $(pgrep -P $1); do echo $c; below $c; done; }
+  for p in $(below ${process.pid}); do
+    [ -r /proc/$p/cmdline ] || continue
+    kind=$(tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null | grep -o -- '--type=[a-z-]*\\|--utility-sub-type=[a-zA-Z._]*' | tr '\\n' ' ')
+    for t in /proc/$p/task/*; do
+      echo "$p $kind|$(cat $t/comm 2>/dev/null)|$(sed 's/.*) //' $t/stat 2>/dev/null | awk '{print $1 "|" $12+$13}')|$(cat $t/wchan 2>/dev/null)|$(cut -d' ' -f1-4 $t/syscall 2>/dev/null)|$(basename $t)"
+    done
+  done`], { encoding: 'utf8', maxBuffer: 1e8 }).split('\n').filter(Boolean).map((line) => line.split('|'));
+if (args[0] === 'chromium') for (let n = 1; n <= Number(process.env.TRIES || 40); n++) JOBS[`試し ${n}`] = async (browser) => {
+  for (let i = 0; i < 40; i++) {
+    const page = await open(browser, { width: 390, height: 844, url: 'about:blank' });
+    const cdp = await page.context().newCDPSession(page);
+    if (i % 4 !== 3) await cdp.send('Debugger.enable');
+    await page.goto(`${HOME}?game${['', '&pictures=halt', '&pictures=lost'][i % 3]}`);
+    const look = () => page.evaluate(() => ({ h: innerHeight, all: document.documentElement.scrollHeight, y: scrollY, t: Math.round(performance.now()), step: globalThis.step }));
+    const first = await look();
+    page.on('console', (one) => { if (one.text().startsWith('歩 ')) page.walked = one.text(); });
+    const went = await Promise.race([page.evaluate(async (fake) => {
+      let n = 0;
+      for (let y = 0; y < document.documentElement.scrollHeight; y += innerHeight / 2) {
+        console.log(`歩 ${++n} ${y} 送る前`);
+        scrollTo(0, y);
+        console.log(`歩 ${n} ${y} 送ったあと`);
+        if (fake && n === 3) for (;;);
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      scrollTo(0, 0);
+      return 'よい';
+    }, Boolean(process.env.FAKE)), late(20_000, '返らない')]);
+    if (went !== 'よい') {
+      const more = { どこまで: page.walked, 調べる物: i % 4 !== 3, いま: await Promise.race([look(), late(3000, '答えない')]) };
+      const before = new Map(threads().map((one) => [one[6], one]));
+      await late(3000);
+      const after = threads();
+      const paused = new Promise((done) => { cdp.on('Debugger.paused', (one) => done(one.callFrames.slice(0, 12).map((f) => `${f.functionName}@${f.url.split('/').at(-1)}:${f.location.lineNumber}:${f.location.columnNumber}`))); });
+      cdp.send('Debugger.pause').catch(() => {});
+      more.止めると = await Promise.race([paused, late(5000, '止まらない（台本は、走っていない）')]);
+      failures.push(`止まった（${i}回め）はじめ ${JSON.stringify(first)} いま ${JSON.stringify(more)}`);
+      console.error(failures.at(-1));
+      for (const one of after) {
+        const used = Number(one[3]) - Number(before.get(one[6])?.[3] ?? 0);
+        if (used > 0 || one[0].split(' ')[0] === one[6] || /Main|ompositor|Gpu|Viz|Raster|IOT|Worker/i.test(one[1])) console.error(`糸 ${one[0]}｜${one[1]}｜${one[2]}｜3秒で ${used}｜${one[4]}｜${one[5]}`);
+      }
+      return; // このブラウザは、もう使わない
+    }
+    await Promise.race([page.context().close(), late(10_000)]);
+  }
+  same('終わりまで', true, true);
+};
 
 /** 子：1つのブラウザを持ち続けて、渡された仕事を、1つずつする。 */
 if (served) {
@@ -2647,7 +2702,7 @@ if (served) {
 }
 
 /** 1つの仕事に許す長さ（分）。いちばん長いものでも、2分に届かない。越えたら、終わらないものとして、止める（番を持ち続けないように）。 */
-const LIMIT = slow ? 15 : 5;
+const LIMIT = 15;
 /** ブラウザが、答えを受け取りそこねて、頼み直した所（look-goto.ts）。 */
 const again = [];
 /** 仕事ごとの、かかった秒。終わりに `.look/times.txt` に、長い順に書く。 */
