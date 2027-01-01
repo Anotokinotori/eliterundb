@@ -15,10 +15,6 @@ on:
     - cron: '23 21 * * 4'
   workflow_dispatch:
     inputs:
-      first:
-        description: はじめて載せるとき（置き場所に、まだ何も無い）だけ、付ける
-        type: boolean
-        default: false
       republish:
         description: 中身が同じでも、載せ直して、見直す（載せたあとの確かめが、赤かったときに、付ける）
         type: boolean
@@ -53,12 +49,11 @@ jobs:
         with:
           node-version-file: .nvmrc
       # 環境が無いまま、環境を付けたジョブが動くと、GitHub が、決まりの無い環境を作ってしまう。
-      # はじめの1度が済んだら、--soft を --required に替え、上の first を消す（試験が、2つを組で見る。DK-0123）。
       - name: 環境 hosting が、GitHub に作ってあり、出せる枝が main だけか
         id: environment
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node tools/deploy/environment.mjs --environment hosting --soft
+        run: node tools/deploy/environment.mjs --environment hosting --required
       - name: 置き場所のアカウントの名前が、決まっているか
         id: named
         run: node tools/deploy/weekly.mjs named
@@ -108,13 +103,11 @@ jobs:
         shell: bash
         env:
           SITE_URL: ${{ secrets.SITE_URL }}
-          FIRST: ${{ inputs.first }}
           REPUBLISH: ${{ inputs.republish }}
           AGAIN: ${{ inputs.again_pictures }}
         run: |
           set -f
           args=(--site "$SITE_URL")
-          if [[ "$FIRST" == true ]]; then args+=(--first); fi
           if [[ "$REPUBLISH" == true ]]; then args+=(--republish); fi
           for one in $AGAIN; do args+=(--again "$one"); done
           node apps/pictures/src/main.ts "${args[@]}"
@@ -174,13 +167,11 @@ jobs:
         shell: bash
         env:
           SITE_URL: ${{ secrets.SITE_URL }}
-          FIRST: ${{ inputs.first }}
           REPUBLISH: ${{ inputs.republish }}
           AGAIN: ${{ inputs.again_mapdata }}
         run: |
           set -f
           args=(--site "$SITE_URL" --work "$RUNNER_TEMP/mapdata")
-          if [[ "$FIRST" == true ]]; then args+=(--first); fi
           if [[ "$REPUBLISH" == true ]]; then args+=(--republish); fi
           for one in $AGAIN; do args+=(--again "$one"); done
           node apps/mapdata/src/main.ts "${args[@]}"
