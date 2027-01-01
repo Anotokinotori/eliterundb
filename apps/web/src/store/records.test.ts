@@ -30,6 +30,7 @@ import {
   type PendingEntry,
   type PutKindName,
   type RecordMark,
+  type RecordsHand,
   type StashEntry,
   type TrashEntry,
 } from './records.ts';
@@ -738,6 +739,7 @@ describe('ごみ箱・退避・知らせを、読む・戻す・捨てる口（R
       const store = {
         write: vi.fn(),
         erase: vi.fn(),
+        together: vi.fn(),
         restoreTrash: vi.fn(async (): Promise<Restored> => 'unreadable'),
         restoreStash: vi.fn(async (): Promise<Restored> => 'absent'),
         discard: vi.fn(async () => {}),
@@ -817,6 +819,74 @@ describe('ごみ箱・退避・知らせを、読む・戻す・捨てる口（R
         void records.discard('items', 1);
       };
       expectTypeOf(typeOnly).toBeFunction();
+    } finally {
+      close();
+    }
+  });
+});
+
+describe('見ながら、作る・書き換える・消す口（Records の together。DK-0210）と、ルートの下書きの、見せる行（DK-0213）', () => {
+  const stop = (x: number): object => ({ kind: 'enemyGroup', at: { map: '2', floor: null, x, y: 0 }, name: null, plannedCount: 1 });
+  const draftOf = (id: string, ...at: number[]): SyncValues['routeDraft'] => valid('routeDraft', { id, origin: 'own', base: null, name: null, createdAt: AT, stops: at.map(stop) });
+  const versionOf = (...at: number[]): SyncValues['routeVersion'] => valid('routeVersion', { id: ID.version, route: ID.route1, parent: null, createdAt: AT, stops: at.map(stop) });
+
+  it('形に合わない値・初めて済ませたことの印は、断って、前に書いた分も、取り消す。書いた種類を、済んだあとで、1回ずつ知らせる', async () => {
+    const { db, store, close } = bench();
+    try {
+      const wrote: SyncKindName[] = [];
+      const records = new Records(db, store, () => AT, (kind) => wrote.push(kind));
+      const attempts: [object, (hand: RecordsHand) => Promise<unknown>][] = [
+        [InvalidRecordError, (hand) => hand.put('route', { ...ROUTE, name: '' })],
+        [InvalidRecordError, (hand) => hand.put('nothing' as 'route', ROUTE)],
+        [AddOnlyKindError, (hand) => hand.put('firstTimes' as 'route', ROUTE)],
+        [AddOnlyKindError, (hand) => hand.remove('firstTimes' as 'route', FIRST_TIMES_ID)],
+      ];
+      for (const [error, attempt] of attempts) {
+        const work = records.together(async (hand) => {
+          await hand.put('route', ROUTE);
+          await attempt(hand);
+        });
+        await expect(work).rejects.toThrow(error as new () => Error);
+      }
+      expect([await records.list('route'), wrote]).toEqual([[], []]);
+      const answer = await records.together(async (hand) => {
+        await hand.put('route', ROUTE);
+        await hand.put('route', { ...ROUTE, name: '2つめ' });
+        await hand.put('routeVersion', versionOf(1));
+        await hand.remove('routeVersion', ID.version);
+        return [await hand.get('route', ID.route1), await hand.get('routeVersion', ID.version), await hand.get('routeDraft', ID.draft)];
+      });
+      expect([answer, wrote]).toEqual([[{ ...ROUTE, name: '2つめ' }, null, undefined], ['route', 'routeVersion']]);
+      expect((await records.trash()).map(({ kind, at }) => [kind, at])).toEqual([['routeVersion', AT]]);
+      wrote.length = 0;
+      await records.together(async (hand) => hand.put('route', { ...ROUTE, name: '2つめ' }));
+      expect(wrote).toEqual([]);
+    } finally {
+      close();
+    }
+  });
+
+  it('ごみ箱の一覧と件数は、中身が、どれかの版と同じ下書きと、空の下書きを、除く。下書きが無ければ、版を読まない', async () => {
+    const { records, probe, close } = bench();
+    try {
+      await records.put('route', ROUTE);
+      await records.put('routeVersion', versionOf(1, 2));
+      await records.remove('route', ID.route1);
+      probe.watching = true;
+      expect((await records.leftovers()).trash).toHaveLength(1);
+      // いまの値を引くだけ。
+      expect(new Set(probe.reads)).toEqual(new Set(['key']));
+      probe.watching = false;
+      expect((await records.holdings()).trash).toBe(1);
+      for (const [id, ...at] of [[ID.route1, 1, 2], [ID.route2, 2, 1], [ID.route3, 1], [ID.route4]] as const) {
+        await records.put('routeDraft', draftOf(id, ...at));
+        await records.remove('routeDraft', id);
+      }
+      expect((await records.leftovers()).trash.map(({ kind, id }) => [kind, id])).toEqual([['routeDraft', ID.route3], ['routeDraft', ID.route2], ['route', ID.route1]]);
+      expect([(await records.holdings()).trash, (await records.trash()).length]).toEqual([3, 5]);
+      const { trash, stash } = await records.putAside('routeDraft');
+      expect([trash.map(({ id }) => id), stash]).toEqual([[ID.route4, ID.route3, ID.route2, ID.route1], []]);
+      expect((await records.putAside('routeDraft', ID.route3)).trash.map(({ id }) => id)).toEqual([ID.route3]);
     } finally {
       close();
     }

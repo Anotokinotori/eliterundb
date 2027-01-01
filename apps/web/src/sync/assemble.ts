@@ -5,6 +5,7 @@
 // （保存を開くのは、初めて読み書きしたとき。要求を出すのは、`sync.open()` が、同期を選んだことの覚えを見つけたときと、
 // 本人が、つなぐ・外す・一覧を選んだときと、`catalog.open()`・`materials.open()`・`maps.open()` を呼んだあと）。
 // - 入れ物の `changed` に、回す仕掛けの `poke` をつなぐ（機能の側が、知らせ忘れない。DK-0057）。
+//   ルートの下書きだけを書いたときは、`DRAFT_SEND_MS` に1回にまとめる（DK-0212）。
 // - 画面に出た（`visibilitychange`）・つながった（`online`）を、つなぎの `wake`（DK-0058）と、表・出してよいか・画像・地図の `wake` につなぐ。
 // - 保存が、このタブでは、もう使えなくなった知らせ（`displaced`。DK-0061）を、つなぎにつなぐ（回す仕掛けを止めて、様子に出す）。
 // - タブを1つにする仕掛け・タブのあいだの知らせの名前は、保存の名前から作る（保存を分けたら、名前も、分かれる）。
@@ -23,6 +24,9 @@ import { Materials, type Memory } from './materials.ts';
 import { Pictures } from './pictures.ts';
 import { SyncRunner, channelBell, systemClock, webLocksHold, type Clock } from './runner.ts';
 import { httpTransport } from './transport.ts';
+
+/** ルートの下書きだけを書いたとき、送るまで待つ長さ（1つめの書き込みから。根拠の無い決め）。端末には、すぐ残る。 */
+export const DRAFT_SEND_MS = 60_000;
 
 /** 出来事を聞く相手のうち、ここが使う口。 */
 type Listening = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>;
@@ -66,6 +70,8 @@ export interface Device {
   readonly records: Records;
   /** 入れ物のうち、画面が読む口（最後に同期した時刻・まだ届いていない数）と、古い行の片付け。 */
   readonly store: Pick<DeviceStore, 'state' | 'unsent' | 'tidy'>;
+  /** 待たせているルートの下書きを、いま送る（編集の画面を離れたとき。待たせていなければ、何もしない）。 */
+  sendDrafts(): void;
   /** 同期のつなぎ。読み込んだら、`open()` を呼ぶ。 */
   readonly sync: DeviceSync;
   /** ゲームの中のもの（キャラ・武器・聖遺物のセット）の表。読み込んだら、`open()` を呼ぶ（同期を選んでいなくても）。 */
@@ -96,9 +102,20 @@ export function assembleDevice(options: AssembleOptions = {}): Device {
       wired.sync?.displaced(why);
     },
   });
+  // 待たせている下書きを、やめる関数（待たせていなければ、null）。送れば、下書きも、ほかの種類も、一緒に届く。
+  let waiting: (() => void) | null = null;
+  const send = (): void => {
+    waiting?.();
+    waiting = null;
+    runner.poke();
+  };
+  const sendDrafts = (): void => {
+    if (waiting !== null) send();
+  };
   const store = new DeviceStore(db, {
-    changed: () => {
-      runner.poke();
+    changed: (kinds) => {
+      if (Array.from(kinds).every((kind) => kind === ('routeDraft' satisfies SyncKindName))) waiting ??= clock.after(DRAFT_SEND_MS, send);
+      else send();
     },
   });
   const runner = new SyncRunner({
@@ -127,12 +144,15 @@ export function assembleDevice(options: AssembleOptions = {}): Device {
   };
   const shown = (): void => {
     if (visible()) online();
+    // 裏に回った：このあと、止められるかもしれない。
+    else sendDrafts();
   };
   page.addEventListener('visibilitychange', shown);
   frame.addEventListener('online', online);
   return {
     records: new Records(db, store, () => clock.now(), (kind) => options.wrote?.(kind, sync.status().link !== 'on')),
     store,
+    sendDrafts,
     sync,
     catalog,
     materials,

@@ -1,10 +1,10 @@
-import { FIRST_TIMES_ID, SYNC_KINDS } from '@eliterundb/sync';
+import { FIRST_TIMES_ID, SYNC_KINDS, type SyncValues } from '@eliterundb/sync';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApiClient } from '../api/client.ts';
 import { LOCAL_DB_NAME, LocalDb } from '../store/db.ts';
 import { DeviceStore } from '../store/sync-store.ts';
-import { assembleDevice, type AssembleOptions, type Device } from './assemble.ts';
+import { assembleDevice, DRAFT_SEND_MS, type AssembleOptions, type Device } from './assemble.ts';
 import { HALT_RETRY_MS } from './device-sync.ts';
 import { Cloud, ERASE, FakeClock, LINK, ONE, SYNC, UNLINK, tick } from './fakes.ts';
 import { RUNNER_TIMING } from './runner.ts';
@@ -137,6 +137,75 @@ describe('本物の部品で、組み立てる（assembleDevice）', () => {
     const erase = vi.spyOn(DeviceStore.prototype, 'erase');
     await device.records.remove('route', 'none');
     expect(erase.mock.calls).toEqual([['route', 'none', clock.now()]]);
+  });
+
+  describe('ルートの下書きは、まとめて送る（DK-0212）', () => {
+    const draft = (x: number): SyncValues['routeDraft'] =>
+      ({ id: '16fd2706-8baf-433b-82eb-8c7fada847da', origin: 'own', base: null, name: null, createdAt: START, stops: [{ kind: 'enemyGroup', at: { map: '2', floor: null, x, y: 0 }, name: null, plannedCount: 1 }] }) as unknown as SyncValues['routeDraft'];
+    const linked = async () => {
+      const made = bench();
+      const { device, page } = made.tab();
+      await device.sync.open();
+      await device.sync.connect(ONE.id);
+      await made.advance();
+      const before = made.cloud.count(SYNC);
+      return { ...made, device, page, sent: () => made.cloud.count(SYNC) - before };
+    };
+
+    it('下書きだけなら、1つめから DRAFT_SEND_MS のあとに、1回。ほかの種類を書けば、一緒に、すぐ', async () => {
+      const { device, advance, sent, cloud } = await linked();
+      for (let n = 1; n <= 4; n += 1) {
+        await device.records.put('routeDraft', draft(n));
+        await advance(10_000);
+      }
+      await advance(DRAFT_SEND_MS + RUNNER_TIMING.pokeDelayMs - 40_000 - 1);
+      expect(sent()).toBe(0);
+      await advance(1);
+      expect([sent(), cloud.stored('account-1')]).toEqual([1, { [`routeDraft/${draft(4).id}`]: draft(4) }]);
+      await device.records.put('routeDraft', draft(5));
+      await device.records.together(async (hand) => {
+        await hand.put('routeDraft', draft(6));
+        await hand.put('route', { id: '0f8fad5b-d9cb-469f-a165-70867728950e', name: 'a', currentVersion: draft(1).id, createdAt: START } as unknown as SyncValues['route']);
+      });
+      await advance(RUNNER_TIMING.pokeDelayMs);
+      expect([sent(), await device.store.unsent()]).toEqual([2, 0]);
+      // 待っていた分は、もう無い。
+      await advance(DRAFT_SEND_MS * 2);
+      expect(sent()).toBe(2);
+    });
+
+    it('画面が裏に回ったとき・sendDrafts は、待たせている分を送る。待たせていなければ、送らない。閉じたら、送らない', async () => {
+      const { device, page, advance, sent } = await linked();
+      const hide = (): void => {
+        page.visibilityState = 'hidden';
+        page.dispatchEvent(new Event('visibilitychange'));
+      };
+      hide();
+      device.sendDrafts();
+      await advance(RUNNER_TIMING.pokeDelayMs);
+      expect(sent()).toBe(0);
+      for (const [n, send] of [hide, () => device.sendDrafts()].entries()) {
+        await device.records.put('routeDraft', draft(n + 1));
+        send();
+        await advance(RUNNER_TIMING.pokeDelayMs);
+        expect([n, sent(), await device.store.unsent()]).toEqual([n, n + 1, 0]);
+      }
+      await device.records.put('routeDraft', draft(9));
+      device.close();
+      await advance(DRAFT_SEND_MS * 2);
+      expect(sent()).toBe(2);
+    });
+
+    it('30 分、15 秒ごとに直し続けても、送るのは、30 回まで', async () => {
+      const { device, advance, sent } = await linked();
+      const wrote = vi.spyOn(DeviceStore.prototype, 'write');
+      for (let n = 1; n <= 120; n += 1) {
+        await device.records.put('routeDraft', draft(n));
+        await advance(15_000);
+      }
+      await advance(DRAFT_SEND_MS);
+      expect([wrote.mock.calls.length, sent(), await device.store.unsent()]).toEqual([120, 30, 0]);
+    });
   });
 
   it('つながった（online）・画面に出た（visibilitychange で、visible）を、つなぎ・ゲームの中のものの表・出してよいか・画像・地図の wake に、つないである。裏に回った知らせでは、呼ばない', async () => {

@@ -97,6 +97,12 @@ describe('同じ印の手は、1段にまとめる', () => {
     const given = recordEdit(dragged, first.now, 'drag:1');
     expect([shown(given), given.past.length, given.future.length]).toEqual(['a b c d e', 0, 0]);
   });
+  it('ほかの手のすぐあとの、まだ動いていない知らせは、その手とは、まとまらない', () => {
+    const pressed = edit(start('a:1 b c'), count(2), 'count:0');
+    const drag = (history: EditHistory, before: number) => recordEdit(history, value(moveStops(pressed.now, { first: 0, last: 0 }, before)), 'drag:1');
+    const dragged = [0, 2, 3].reduce(drag, pressed);
+    expect([shown(dragged), dragged.past.length]).toEqual(['b c a', 2]);
+  });
   it('押して、押し戻したら、段ごと無くなる', () => {
     const before = edit(start('a:1 b'), (now) => addStop(now, 2, lay('c')[0] as RouteStop));
     const back = edit(edit(before, count(2), 'count:0'), count(1), 'count:0');
