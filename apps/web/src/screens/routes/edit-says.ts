@@ -1,5 +1,5 @@
 // ルートを直す画面の言葉と、小さな計算（DK-0226・DK-0227）。ただの関数。
-import { type MapWarp, type RouteStop, plannedTotal, routeSegments, type StopSpan } from '@eliterundb/domain';
+import { type MapWarp, type RouteStop, plannedTotal, ROUTE_LIMITS, routeSegments, type StopSpan } from '@eliterundb/domain';
 import { segmentsOf } from '../../map/route-shape.ts';
 import type { Spot } from '../../map/view.ts';
 import { type RoutePick, readPick, WHOLE } from '../../workspace/route-pick.ts';
@@ -93,11 +93,24 @@ export function warpWord({ kind, place, x, y }: MapWarp, middle: Spot): string {
   return `${place ?? ''}${place === null ? '' : 'の'}${KINDS[kind]}（${way}）`;
 }
 
+/** 点の列の印：中身が同じなら、同じ字（欄の並び順には、よらない）。 */
+export function printOf(stops: readonly RouteStop[]): string {
+  const all = stops.map((stop) => [stop.kind, stop.at.map, stop.at.floor, stop.at.x, stop.at.y, stop.kind === 'warp' ? stop.warp : null, stop.kind === 'via' ? null : stop.name, stop.kind === 'enemyGroup' ? stop.plannedCount : null]);
+  const text = JSON.stringify(all);
+  let [a, b] = [0x811c9dc5, 0x1000193];
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    a = Math.imul(a ^ code, 0x1000193);
+    b = Math.imul(b ^ code, 0x5bd1e995) ^ (b >>> 15);
+  }
+  return `${stops.length}~${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}`;
+}
+
 /** 中身の大きさ（「5区間・予定40体」）。 */
 export const sizeWord = (stops: readonly RouteStop[]): string => `${routeSegments(stops).length}区間・予定${plannedTotal(stops)}体`;
 
-/** 打った字から、数。数字が無ければ null。全角も読む。 */
+/** 打った字から、数：はじめの数字の並び。無ければ null。全角も読み、多すぎれば上限にする。 */
 export function countOf(typed: string): number | null {
-  const digits = typed.normalize('NFKC').replace(/\D/g, '').slice(0, 3);
-  return digits === '' ? null : Number(digits);
+  const digits = /\d+/.exec(typed.normalize('NFKC').replaceAll(',', ''))?.[0];
+  return digits === undefined ? null : Math.min(Number(digits), ROUTE_LIMITS.plannedCount);
 }

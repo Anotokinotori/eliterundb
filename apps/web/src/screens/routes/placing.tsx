@@ -130,8 +130,10 @@ function Adder({ side, onAdd }: { side: Side; onAdd: (kind: 'enemyGroup' | 'via'
 
 type PlacingProps = {
   side: Side;
-  /** 次に入る所。 */
+  /** 次に入る所：この地点の、つぎ。 */
   slot: string;
+  /** 次は、いちばん前に入る。 */
+  isFront: boolean;
   isBare: boolean;
   /** 途中に入るか。 */
   isInside: boolean;
@@ -140,6 +142,7 @@ type PlacingProps = {
   /** 本人が押して始めたなら、焦点を地図へ。 */
   takesFocus: boolean;
   onPut: (stop: RouteStop) => void;
+  onFront: () => void;
   onLast: () => void;
   onEnd: () => void;
   /** 板に「元に戻す」が見えていないときだけ。 */
@@ -153,7 +156,7 @@ export function Placing(props: PlacingProps) {
     </OnMap>
   );
 }
-function PlacingBoard({ side, slot, isBare, isInside, told, takesFocus, onPut, onLast, onEnd, undo }: PlacingProps) {
+function PlacingBoard({ side, slot, isFront, isBare, isInside, told, takesFocus, onPut, onFront, onLast, onEnd, undo }: PlacingProps) {
   const self = useRef<HTMLDivElement>(null);
   const isFar = useFar(side);
   const isLost = useSyncExternalStore(side.marks.subscribe, () => side.marks.shown().isLost);
@@ -178,11 +181,11 @@ function PlacingBoard({ side, slot, isBare, isInside, told, takesFocus, onPut, o
     root?.addEventListener('keydown', heard);
     return () => root?.removeEventListener('keydown', heard);
   }, [side, put]);
-  const guide = isLost ? 'ワープの印が、まだ届いていません。敵地点は置けます' : isFar ? '地図を押すと、そこへ寄ります。寄ると、置けます' : isBare ? 'ワープの印か、敵のいる所を押します' : isInside ? `途中：${slot}のつぎに入ります` : `${slot}のつぎに置きます`;
+  const guide = isLost ? 'ワープの印が、まだ届いていません。敵地点は置けます' : isFar ? '地図を押すと、そこへ寄ります。寄ると、置けます' : isBare ? 'ワープの印か、敵のいる所を押します' : isFront ? 'いちばん前に入ります' : isInside ? `途中：${slot}のつぎに入ります` : `${slot}のつぎに置きます`;
   return (
     <>
       <span aria-hidden="true" className={styles.cross} />
-      <div ref={self} className={styles.placing}>
+      <div ref={self} data-guide="" className={styles.placing}>
         <Board label="地点を追加" className={styles.board}>
           <div className={styles.says}>
             <p role="status" className={told ? 'sr-only' : undefined}>
@@ -192,7 +195,7 @@ function PlacingBoard({ side, slot, isBare, isInside, told, takesFocus, onPut, o
           </div>
           <div className={styles.does}>
             {undo ? <IconButton label="元に戻す" icon={UndoIcon} aria-disabled={!undo.can} className={styles.step} onClick={undo.act} /> : null}
-            <Ways side={side} onPut={onPut} onMiddle={put} />
+            <Ways side={side} onPut={onPut} onMiddle={put} onFront={isBare || isFront ? null : onFront} />
             {isInside ? (
               <Button size="s" tone="ghost" onClick={onLast}>
                 終わりへ
@@ -239,8 +242,8 @@ function useMapFocus(self: RefObject<HTMLElement | null>, isOn: boolean) {
 
 /** 一覧に並べるワープの数。 */
 const WARPS = 8;
-/** 地図を押さない置き方：真ん中に置く・見えているワープから選ぶ。 */
-function Ways({ side, onPut, onMiddle }: { side: Side; onPut: (stop: RouteStop) => void; onMiddle: (kind: 'enemyGroup' | 'via') => void }) {
+/** 地図を押さない置き方：真ん中に置く・見えているワープから選ぶ。`onFront`：次を、いちばん前にする（もうそうなら、null）。 */
+function Ways({ side, onPut, onMiddle, onFront }: { side: Side; onPut: (stop: RouteStop) => void; onMiddle: (kind: 'enemyGroup' | 'via') => void; onFront: (() => void) | null }) {
   const [open, setOpen] = useState(false);
   const [near, setNear] = useState<readonly { readonly warp: MapWarp; readonly word: string }[]>([]);
   const change = (next: boolean) => {
@@ -276,6 +279,11 @@ function Ways({ side, onPut, onMiddle }: { side: Side; onPut: (stop: RouteStop) 
         <Button tone="ghost" onClick={pick(() => onMiddle('via'))}>
           地図の真ん中に、曲がり目
         </Button>
+        {onFront ? (
+          <Button tone="ghost" onClick={pick(onFront)}>
+            次は、いちばん前に入れる
+          </Button>
+        ) : null}
         {near.length === 0 || map === undefined ? (
           <p>ワープの印が見えるまで寄ると、ここから選べます</p>
         ) : (

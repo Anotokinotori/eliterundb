@@ -3,6 +3,7 @@ import { ownId, type RouteDraft, type RouteId, type RouteStop } from '@eliterund
 import { readByNumber } from '../../routes/route-drafts.ts';
 import type { RouteStart } from '../../routes/route-keeper.ts';
 import type { Records } from '../../store/records.ts';
+import { printOf } from './edit-says.ts';
 
 export interface Ready {
   readonly type: 'ready';
@@ -12,7 +13,7 @@ export interface Ready {
   readonly stops: readonly RouteStop[];
   /** もとの形（新しいルートなら空。手元に無ければ null）。 */
   readonly base: readonly RouteStop[] | null;
-  /** 中身の印。見る画面が出していた形なら、同じ印：地図も選びも、そのまま続く。 */
+  /** 中身の印。見る画面が出していた形なら、その版の番号：地図も選びも、そのまま続く。直しかけなら、中身の印（`printOf`）：読み込み直しても、見ていた所から続く。 */
   readonly version: string;
 }
 /** `absent`：ルートが無い。`late`：中身が、まだ届いていない。`lost`：指した直しかけが無い。 */
@@ -28,7 +29,7 @@ export async function readStart(records: Pick<Records, 'get' | 'list' | 'putAsid
     const draft = (await records.list('routeDraft')).find(isAsked);
     if (draft === undefined) return { type: 'lost' };
     const base = draft.base === null ? [] : ((await records.get('routeVersion', draft.base.version))?.stops ?? null);
-    return { type: 'ready', route, start: { draft }, stops: draft.stops, base, version: draft.id };
+    return { type: 'ready', route, start: { draft }, stops: draft.stops, base, version: printOf(draft.stops) };
   }
   if (view === null) return { type: 'ready', route: null, start: { base: null, stops: [] }, stops: [], base: [], version: '' };
   const { version } = view;

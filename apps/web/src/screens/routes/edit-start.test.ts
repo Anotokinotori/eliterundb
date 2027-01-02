@@ -1,6 +1,7 @@
 import { ownId, type Route, type RouteStop } from '@eliterundb/domain';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { mark, type Phone, World } from '../../routes/fakes.ts';
+import { printOf } from './edit-says.ts';
 import { readStart } from './edit-start.ts';
 
 let world: World;
@@ -33,7 +34,8 @@ it('新しいルートは、空から。いまの形からは、いまの版か�
 it('続きからは、その直しかけから。もとの形は、直しはじめた版', async () => {
   const base = { route: route.id, version: route.currentVersion };
   const asked = await draft({ base, stops: mark(1) }, mark(2));
-  expect(shapeOf(await readStart(on.records, own, asked))).toEqual([route.id, mark(2), mark(1)]);
+  const start = await readStart(on.records, own, asked);
+  expect([shapeOf(start), start.type === 'ready' && start.version]).toEqual([[route.id, mark(2), mark(1)], printOf(mark(2))]);
   await on.db.items.delete(['routeVersion', route.currentVersion]);
   expect(shapeOf(await readStart(on.records, own, asked))).toEqual([route.id, mark(2), null]); // もとの版が、手元に無い
   const fresh = await draft({ base: null, stops: [] }, mark(3));

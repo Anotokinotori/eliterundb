@@ -476,6 +476,7 @@
     justify-content: center;
     padding-inline: 12px;
     pointer-events: none;
+    z-index: 1; /* 字が大きくて、どうしても重なるときは、終える操作のあるこちらを上に */
   }
   .board {
     display: flex;

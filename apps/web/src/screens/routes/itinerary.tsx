@@ -23,8 +23,10 @@ type ItineraryProps = {
   edit?: RowEdit;
 };
 export interface RowEdit {
-  /** 予定の数。`isTyped`：欄に打った（選びは、いまのまま）。 */
-  readonly onCount: (at: number, count: number, isTyped: boolean) => void;
+  /** 予定の数を、−＋で替えた。 */
+  readonly onCount: (at: number, count: number) => void;
+  /** 欄に打っている。`run`：打ち始めから終わりまで、同じ印。 */
+  readonly onType: (at: number, count: number, run: number) => void;
   readonly onErase: (at: number, event: MouseEvent) => void;
 }
 export function Itinerary({ stops, pick, onLeg, onStop, mapName, edit }: ItineraryProps) {
@@ -117,22 +119,24 @@ function EditRow({ stop: { at, kind, nth, name, count }, said, isChosen, row, on
       </button>
       {count === null ? null : (
         <div role="group" aria-label={`${name}の予定の数`} className={styles.counter}>
-          {isChosen ? <IconButton label="1体減らす" icon={LessIcon} aria-disabled={count <= 0} onClick={() => count > 0 && edit.onCount(at, count - 1, false)} /> : null}
-          <Count count={count} onDone={(next) => edit.onCount(at, next, true)} onFocus={() => isChosen || onPress(at)} />
-          {isChosen ? <IconButton label="1体増やす" icon={AddIcon} aria-disabled={count >= ROUTE_LIMITS.plannedCount} onClick={() => count < ROUTE_LIMITS.plannedCount && edit.onCount(at, count + 1, false)} /> : null}
+          {isChosen ? <IconButton label="1体減らす" icon={LessIcon} aria-disabled={count <= 0} onClick={() => count > 0 && edit.onCount(at, count - 1)} /> : null}
+          <Count count={count} onType={(next, run) => edit.onType(at, next, run)} onFocus={() => isChosen || onPress(at)} />
+          {isChosen ? <IconButton label="1体増やす" icon={AddIcon} aria-disabled={count >= ROUTE_LIMITS.plannedCount} onClick={() => count < ROUTE_LIMITS.plannedCount && edit.onCount(at, count + 1)} /> : null}
         </div>
       )}
       {isChosen ? <IconButton label={erase} icon={EraseIcon} className={styles.erase} onClick={(event) => edit.onErase(at, event)} /> : null}
     </li>
   );
 }
-/** 数の欄。Enter か、離れたときに、決まる。Esc で、打つ前へ。 */
-function Count({ count, onDone, onFocus }: { count: number; onDone: (count: number) => void; onFocus: () => void }) {
-  const [typed, setTyped] = useState<string | null>(null);
-  const done = () => {
-    const next = typed === null ? null : countOf(typed);
-    setTyped(null);
-    if (next !== null && next !== count) onDone(next);
+/** 数の欄。打つたびに、入る（打ちかけのまま、画面を離れても、読み込み直しても、残る）。数字が無いあいだと、Esc では、打つ前の数。 */
+function Count({ count, onType, onFocus }: { count: number; onType: (count: number, run: number) => void; onFocus: () => void }) {
+  /** 打っている字と、打つ前の数。 */
+  const [typing, setTyping] = useState<{ readonly text: string; readonly from: number; readonly run: number } | null>(null);
+  const put = (next: number, run: number) => next !== count && onType(next, run);
+  const type = (text: string, time: number) => {
+    const { from, run } = typing ?? { from: count, run: time };
+    setTyping({ text, from, run });
+    put(countOf(text) ?? from, run);
   };
   return (
     <input
@@ -140,19 +144,20 @@ function Count({ count, onDone, onFocus }: { count: number; onDone: (count: numb
       inputMode="numeric"
       autoComplete="off"
       aria-label="予定の数"
-      value={typed ?? count}
+      value={typing?.text ?? count}
       className={styles.number}
       onFocus={(event: FocusEvent<HTMLInputElement>) => {
         event.currentTarget.select();
         onFocus();
       }}
-      onChange={(event) => setTyped(event.target.value)}
-      onBlur={done}
+      onChange={(event) => type(event.target.value, event.timeStamp)}
+      onBlur={() => setTyping(null)}
       onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
         if (isComposing(event)) return;
-        if (event.key === 'Escape' && typed !== null) setTyped(null);
-        else if (event.key === 'Enter') done();
-        else return;
+        if (event.key === 'Escape' && typing !== null) put(typing.from, typing.run);
+        else if (event.key !== 'Enter') return;
+        else event.currentTarget.select(); // 続けて打てば、次の数に替わる
+        setTyping(null);
         event.preventDefault();
         event.stopPropagation();
       }}

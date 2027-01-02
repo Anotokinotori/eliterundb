@@ -1,5 +1,5 @@
 // ルートを、地図の上で直して、保存する（DK-0226〜DK-0230）。新しく作るのも、同じ画面。
-import { addressOf, cut, ownId, plannedTotal, type Route, type RouteDraft, routeSegments, type RouteStop } from '@eliterundb/domain';
+import { addressOf, cut, ownId, plannedTotal, type Route, type RouteDraft, routeSegments, type RouteStop, sameStops } from '@eliterundb/domain';
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useDevice } from '../../app/device.tsx';
 import { useLive } from '../../app/live.ts';
@@ -17,9 +17,9 @@ import { IconButton } from '../../ui/icon-button.tsx';
 import { PlaceIcon, RedoIcon, UndoIcon } from '../../ui/icons.tsx';
 import { isComposing } from '../../ui/keys.ts';
 import { announce, clearFail, notify } from '../../ui/notice-list.ts';
-import { useRoute, WorkBody, WorkSubs } from '../../workspace/body.tsx';
+import { type RouteOnMap, useRoute, WorkBody, WorkSubs } from '../../workspace/body.tsx';
 import type { Side } from '../../workspace/map-side.tsx';
-import { outer, placeOf, readPick, type RoutePick, WHOLE } from '../../workspace/route-pick.ts';
+import { outer, placeOf, readPick, type RoutePick, routeThing, WHOLE } from '../../workspace/route-pick.ts';
 import { putPlace } from '../../workspace/work.ts';
 import { useHalf } from '../../workspace/workspace.tsx';
 import { Absent, Unreadable } from './beside.tsx';
@@ -81,7 +81,7 @@ function NotReady({ own, read }: { own: string | null; read: Start | typeof UNRE
             </Link>
           }
         >
-          この直しかけは、保存したか、捨ててあります
+          この直しかけは、もうありません。保存したか、捨てたか、元の形に戻したものです
         </Empty>
       ) : null}
     </WorkBody>
@@ -187,7 +187,7 @@ function useMapHands(side: Side | null, hands: MapHands) {
   const { isPlacing } = hands;
   useEffect(() => {
     if (!side) return undefined;
-    /** 欄に打ちかけの数を、先に決める。 */
+    /** 欄に打っていたなら、終える。 */
     const settle = () => {
       const at = document.activeElement;
       if (at instanceof HTMLInputElement) at.blur();
@@ -198,8 +198,9 @@ function useMapHands(side: Side | null, hands: MapHands) {
       if (kind === 'leg') return choose({ kind: 'legs', first: segment, last: segment });
       if (!isOn) return undefined;
       const stop = stops[at];
-      const last = stops[slotOf(pick, stops) - 1];
-      if (stop?.kind !== 'warp' || (last?.kind === 'warp' && last.warp === stop.warp)) return choose({ kind: 'stop', at: stop?.kind === 'warp' ? slotOf(pick, stops) - 1 : at });
+      const ringed = pick.kind === 'stop' ? pick.at : slotOf(pick, stops) - 1;
+      const ring = stops[ringed];
+      if (stop?.kind !== 'warp' || (ring?.kind === 'warp' && ring.warp === stop.warp)) return choose({ kind: 'stop', at: stop?.kind === 'warp' ? ringed : at });
       choose(pick);
       return put({ ...stop });
     };
@@ -282,12 +283,14 @@ function Editing({ own, ready, onDraft }: { own: string | null; ready: Ready; on
   const { placing, start, end } = usePlacing(ready.stops.length === 0);
   const isPlacing = placing !== null;
   const { told, say, hush } = useTold(isPlacing, () => editor.undo());
-  const id = own ?? `new ${ready.version}`;
+  /** 保存した姿。見る画面が出すのと、同じ番号・同じ印で出しておく：移っても、地図も選びも、そのまま続く。 */
+  const [done, setDone] = useState<Pick<RouteOnMap, 'id' | 'version' | 'stops'> | null>(null);
+  const on = done?.stops === stops ? done : { id: own ?? 'new', version, stops };
   const route = useLive<Route | null>(
     useCallback(async () => (ready.route === null ? null : ((await records.get('route', ready.route)) ?? null)), [records, ready.route]),
     null,
   );
-  const { pick, choose, change, leg } = useRoute({ id, version, stops, mode: isPlacing ? 'place' : 'edit', others });
+  const { pick, choose, change, leg } = useRoute({ ...on, mode: isPlacing ? 'place' : 'edit', others });
   const [line, setLine] = useState<OnLine | null>(null);
   const maps = useMaps();
   const named = useRef<HTMLSpanElement>(null);
@@ -301,7 +304,7 @@ function Editing({ own, ready, onDraft }: { own: string | null; ready: Ready; on
   // ---- 直す ----
   const { isCalm, mark } = useErased();
   const isHere = useStay();
-  const pickNow = () => readPick(work.shown().id === id ? work.shown().pick : null, editor.shown().stops) ?? WHOLE;
+  const pickNow = () => readPick(work.shown().id === on.id ? work.shown().pick : null, editor.shown().stops) ?? WHOLE;
   const isTold = useRef(false);
   useLayoutEffect(() => {
     editor.attend({
@@ -331,6 +334,8 @@ function Editing({ own, ready, onDraft }: { own: string | null; ready: Ready; on
   const erase = (at: number, event?: MouseEvent) => {
     if (event && !isKeyed(event) && isCalm()) return;
     const isInRow = box.current?.contains(document.activeElement) ?? false;
+    // 地図の「消す」は、押すと無くなるので、焦点は、先に地図の面へ（矢印・Delete・元に戻すが、続けて効く）。
+    event?.currentTarget.closest('[data-map]')?.querySelector<HTMLElement>('[role=application]')?.focus({ preventScroll: true });
     editor.erase(at);
     mark();
     if (isInRow) setRefocus((n) => n + 1);
@@ -405,6 +410,12 @@ function Editing({ own, ready, onDraft }: { own: string | null; ready: Ready; on
       setAsk(null);
       saved();
       notify({ text: `「${answer.route.name}」を保存しました` });
+      const now = { id: ownId(answer.route.id) ?? '', version: answer.version.id, stops: editor.shown().stops };
+      if (isHere() && sameStops(now.stops, answer.version.stops)) {
+        const to = pickNow();
+        setDone(now);
+        choose(to, 'map', routeThing(now.id, now.version, now.stops));
+      }
       leave(addressOf('huntRoutes', { id: answer.route.id }));
     } else if (answer.type === 'aside') return;
     else if (!isHere()) notify({ tone: 'fail', key: SAVE, text: 'ほかの所で変わっていたので、保存していません。直しかけは、残してあります。' });
@@ -430,7 +441,7 @@ function Editing({ own, ready, onDraft }: { own: string | null; ready: Ready; on
   };
 
   const isDrop = !isClean && canDrop(ready.start.draft);
-  const slot = pick ? slotOf(pick, stops) : stops.length;
+  const slot = pick ? editor.slot(pick) : stops.length;
   const title = own === null ? '新しいルート' : (called ?? 'ルートの編集');
   const calm = useCalm(title); // 名前が届くと、題の高さが変わることがある
   const tools = (
@@ -499,19 +510,21 @@ function Editing({ own, ready, onDraft }: { own: string | null; ready: Ready; on
             onLeg={leg}
             onStop={(at) => choose(pick.kind === 'stop' && pick.at === at ? outer(pick, stops) : { kind: 'stop', at })}
             mapName={(map) => maps.find((one) => one.id === map)?.name}
-            edit={{ onCount: (at, count, isTyped) => editor.count(at, count, isTyped ? pickNow() : undefined), onErase: erase }}
+            edit={{ onCount: (at, count) => editor.count(at, count), onType: (at, count, run) => editor.type(at, count, run), onErase: erase }}
           />
         ) : null}
       </div>
       {side && isPlacing ? (
         <Placing
           side={side}
-          slot={stops.length === 0 ? '' : shortName(stops, slot - 1)}
+          slot={shortName(stops, slot - 1)}
+          isFront={slot === 0}
           isBare={stops.length === 0}
           isInside={slot < stops.length}
           told={told}
           takesFocus={placing.isPressed}
           onPut={(stop) => editor.put(stop)}
+          onFront={() => choose(editor.toFront())}
           onLast={() => choose({ kind: 'stop', at: stops.length - 1 })}
           onEnd={end}
           undo={isWide ? null : { can: shown.canUndo, act: () => editor.undo() }}

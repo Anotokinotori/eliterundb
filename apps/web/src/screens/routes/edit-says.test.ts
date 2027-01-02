@@ -1,13 +1,14 @@
 import { type MapWarp, type RouteStop, startWork, removeStops, setPlannedCount } from '@eliterundb/domain';
 import { expect, it } from 'vitest';
 import { WHOLE } from '../../workspace/route-pick.ts';
-import { changedPlace, changeWord, countOf, eraseWord, pickOf, shortName, sizeWord, slotOf, spanOf, viasOf, warpWord } from './edit-says.ts';
+import { changedPlace, changeWord, countOf, eraseWord, pickOf, printOf, shortName, sizeWord, slotOf, spanOf, viasOf, warpWord } from './edit-says.ts';
 
 const at = (x: number, map = '1', floor: string | null = null) => ({ map, floor, x, y: 0 }) as RouteStop['at'];
 const warp = (x = 0, name: string | null = null): RouteStop => ({ kind: 'warp', warp: 'w', at: at(x), name }) as RouteStop;
 const enemy = (x = 0, plannedCount = 1, name: string | null = null): RouteStop => ({ kind: 'enemyGroup', at: at(x), name, plannedCount }) as RouteStop;
 const via = (x = 0): RouteStop => ({ kind: 'via', at: at(x) }) as RouteStop;
 /** 区間1：ワープ・敵・曲がり目・曲がり目・敵。区間2：ワープ・敵。 */
+const setCount = (stops: readonly RouteStop[], at: number, count: number) => stops.map((stop, i) => (i === at ? { ...stop, plannedCount: count } : stop)) as RouteStop[];
 const STOPS = [warp(0, '北の入口'), enemy(1, 4), via(2), via(3), enemy(4, 5, '橋'), warp(5), enemy(6)];
 
 it('短い呼び名：名前があれば、名前。敵地点の番号は、曲がり目を数えない', () => {
@@ -59,4 +60,11 @@ it('ワープの名前：地名と種類と、真ん中からの向き', () => {
 
 it('中身の大きさ', () => expect(sizeWord(STOPS)).toBe('2区間・予定10体'));
 
-it('打った数：全角も読み、3桁まで。数字が無ければ、替えない', () => expect(['12', '１２', '1234', ' 7体', '0', '', '体'].map(countOf)).toEqual([12, 12, 123, 7, 0, null, null]));
+it('打った数：全角も読み、上限まで。数字が無ければ、替えない', () => expect(['12', '１２', '1234', '1,000', '999', '1.5', '-3', ' 7体', '0', '', '体'].map(countOf)).toEqual([12, 12, 999, 999, 999, 1, 3, 7, 0, null, null]));
+
+it('点の列の印：同じ中身なら、欄の並び順が違っても、同じ。どの欄が違っても、別', () => {
+  const turned = STOPS.map((stop) => Object.fromEntries(Object.entries(stop).reverse()) as unknown as RouteStop);
+  expect(printOf(turned)).toBe(printOf(STOPS));
+  const others = [[], STOPS.slice(1), [...STOPS].reverse(), ...[warp(1, '北の入口'), warp(0, '南の入口'), { ...warp(0, '北の入口'), warp: 'x' } as RouteStop, { ...warp(0, '北の入口'), at: at(0, '2') }, { ...warp(0, '北の入口'), at: at(0, '1', '7') }, enemy(0, 1, '北の入口')].map((first) => [first, ...STOPS.slice(1)]), setCount(STOPS, 1, 5)];
+  expect(new Set([STOPS, ...others].map(printOf)).size).toBe(others.length + 1);
+});

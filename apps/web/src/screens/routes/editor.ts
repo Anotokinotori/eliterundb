@@ -2,15 +2,15 @@
 //
 // - 1手ごとに、履歴（元に戻す）・下書き（`RouteKeeper`）・画面（`Stand.change`）を、同じ出来事の中で進める。続けて速く押しても、いつも、いちばん新しい姿から直す。
 // - 選びを持っているのは、作業の場所（`Work`）。1手の前に写して、元に戻すときに、その選びへ戻す。
-import { addStop, type EditedRoute, type EditHistory, type MapPosition, placeStop, recordEdit, redoEdit, removeStops, ROUTE_LIMITS, type RouteStop, sameStops, setPlannedCount, startHistory, startWork, type StopsEdit, undoEdit } from '@eliterundb/domain';
+import { addStop, type EditedRoute, type EditHistory, type MapPosition, placeStop, recordEdit, redoEdit, removeStops, ROUTE_LIMITS, type RouteStop, type RouteWork, sameStops, setPlannedCount, startHistory, startWork, type StopsEdit, undoEdit } from '@eliterundb/domain';
 import type { Kept, RouteKeeper } from '../../routes/route-keeper.ts';
 import { type RoutePick, WHOLE } from '../../workspace/route-pick.ts';
 import type { Place } from '../../workspace/work.ts';
-import { changedPlace, changeWord, pickOf, shortName, slotOf, spanOf, viasOf } from './edit-says.ts';
+import { changedPlace, changeWord, pickOf, printOf, shortName, slotOf, spanOf, viasOf } from './edit-says.ts';
 
 export interface EditorShown {
   readonly stops: readonly RouteStop[];
-  /** 点の列が替わるたびに、別の印（`useRoute` に渡す）。 */
+  /** 点の列の印（`useRoute` に渡す）。中身が同じなら、読み込み直しても、同じ印：見ていた所と選びが、残る。 */
   readonly version: string;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
@@ -54,8 +54,11 @@ export class RouteEditor {
   #stand = NOBODY;
   #history: EditHistory;
   #shown: EditorShown;
-  #count = 0;
   #run = { at: -Infinity, n: 0 };
+  /** 「次は、いちばん前」のときの、選び。ほかを選び直せば、下りている（同じ物かどうかで見る）。 */
+  #front: RoutePick | null = null;
+  /** そのときの姿。元に戻しても、次は、いちばん前。 */
+  readonly #fronts = new WeakSet<RouteWork>();
 
   constructor(setup: EditorSetup) {
     this.#setup = setup;
@@ -73,15 +76,24 @@ export class RouteEditor {
     return () => void this.#watchers.delete(heard);
   };
 
-  /** 点を1つ、いま選んでいる所のつぎに置く。 */
+  /** 次に置く点が入る所（`addStop` の `before`）：選んでいる所のつぎ。0 なら、いちばん前。 */
+  slot(pick: RoutePick): number {
+    return pick === this.#front ? 0 : slotOf(pick, this.#shown.stops);
+  }
+  /** 次に置く点を、いちばん前に入れる。返すのは、そのための選び：輪は、いまの1番めの点に付く。 */
+  toFront(): RoutePick {
+    this.#front = { kind: 'stop', at: 0 };
+    return this.#front;
+  }
+  /** 点を1つ、次に入る所に置く。 */
   put(stop: RouteStop): void {
-    this.insert(slotOf(this.#stand.pick(), this.#shown.stops), stop);
+    this.insert(this.slot(this.#stand.pick()), stop);
   }
   /** `before` 番めの点の、すぐ前に入れる。 */
   insert(before: number, stop: RouteStop): void {
     this.#did(addStop(this.#before(), before, stop), { kind: 'stop', at: before });
   }
-  /** 消す。付いている通る所も、一緒に。そのあとは、前の点を選ぶ（続けて置けば、同じ所に入る）。 */
+  /** 消す。付いている通る所も、一緒に。そのあとは、前の点を選ぶ（いちばん前を消したなら、次は、いちばん前へ。続けて置けば、同じ所に入る）。 */
   erase(at: number): void {
     const { stops } = this.#shown;
     if (stops[at] === undefined) return;
@@ -89,7 +101,7 @@ export class RouteEditor {
     const edited = removeStops(this.#before(), { first: at, last: at });
     const before = at - vias - 1;
     const left = stops.length - vias - 1;
-    if (!this.#did(edited, left === 0 ? WHOLE : { kind: 'stop', at: Math.max(before, 0) })) return;
+    if (!this.#did(edited, left === 0 ? WHOLE : before < 0 ? this.toFront() : { kind: 'stop', at: before })) return;
     const isJoined = edited.has && edited.value.seams.includes(before);
     this.#stand.say(`${name}${vias === 0 ? '' : `と、曲がり目${vias}つ`}を消しました${isJoined ? '。前後は、まっすぐつながります' : ''}`, true);
   }
@@ -97,9 +109,13 @@ export class RouteEditor {
   move(at: number, place: MapPosition, pick: RoutePick = { kind: 'stop', at }): void {
     this.#did(placeStop(this.#before(), at, place), pick, this.#mark(`move:${at}`));
   }
-  /** 予定の数を替えた。`pick`：そのあとの選び（省けば、その地点）。 */
-  count(at: number, count: number, pick: RoutePick = { kind: 'stop', at }): void {
-    this.#did(setPlannedCount(this.#before(), at, count), pick, this.#mark(`count:${at}`));
+  /** 予定の数を替えた。 */
+  count(at: number, count: number): void {
+    this.#did(setPlannedCount(this.#before(), at, count), { kind: 'stop', at }, this.#mark(`count:${at}`));
+  }
+  /** 欄に打っているあいだの、予定の数。`run`：打ち始めから終わりまで、同じ印（あいだが空いても、元に戻す1段）。選びは、いまのまま。 */
+  type(at: number, count: number, run: number): void {
+    this.#did(setPlannedCount(this.#before(), at, count), this.#stand.pick(), `type:${at}:${run}`);
   }
   undo(): void {
     this.#turn(undoEdit, 'を、元に戻しました');
@@ -124,9 +140,11 @@ export class RouteEditor {
   /** 1手の前の姿。いまの選びを、写しておく。 */
   #before() {
     const { now } = this.#history;
-    const chosen = spanOf(this.#stand.pick(), now.stops);
-    this.#history = { ...this.#history, now: { ...now, chosen } };
-    return this.#history.now;
+    const pick = this.#stand.pick();
+    const before = { ...now, chosen: spanOf(pick, now.stops) };
+    if (pick === this.#front) this.#fronts.add(before);
+    this.#history = { ...this.#history, now: before };
+    return before;
   }
   #mark(what: string): string {
     const now = this.#clock();
@@ -151,7 +169,7 @@ export class RouteEditor {
     if (next === was) return;
     this.#history = next;
     const [from, to] = [was.now.stops, next.now.stops];
-    this.#show(pickOf(next.now.chosen, to));
+    this.#show(this.#fronts.has(next.now) ? this.toFront() : pickOf(next.now.chosen, to));
     const isUndo = step === undoEdit;
     this.#stand.say(`「${isUndo ? changeWord(to, from) : changeWord(from, to)}」${word}`);
     const place = changedPlace(from, to);
@@ -159,7 +177,7 @@ export class RouteEditor {
   }
   #show(pick: RoutePick): void {
     const { past, now, future } = this.#history;
-    this.#set({ stops: now.stops, version: `${this.#setup.version}~${(this.#count += 1)}`, canUndo: past.length > 0, canRedo: future.length > 0, isClean: this.#isClean(now.stops) });
+    this.#set({ stops: now.stops, version: sameStops(now.stops, this.#setup.stops) ? this.#setup.version : printOf(now.stops), canUndo: past.length > 0, canRedo: future.length > 0, isClean: this.#isClean(now.stops) });
     this.#stand.change(this.#shown, pick);
     void this.keep();
   }

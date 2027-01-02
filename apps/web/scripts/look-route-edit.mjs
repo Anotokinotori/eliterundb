@@ -42,6 +42,8 @@ export function routeEditChecks({ open, same, until, overflow }) {
   /** 端末にある、直しかけ・版・ルートの数。 */
   const held = (page) => page.evaluate(async () => Promise.all(['routeDraft', 'routeVersion', 'route'].map(async (kind) => (await window.records.list(kind)).length)));
   const draftStops = (page) => page.evaluate(async () => (await window.records.list('routeDraft')).map((one) => one.stops.length));
+  /** 1つだけある直しかけの、その地点の数。 */
+  const draftCount = (page, at) => page.evaluate(async (at) => (await window.records.list('routeDraft'))[0]?.stops[at].plannedCount ?? null, at);
   const at = (n) => ({ kind: 'stop', at: n });
   const begin = async (page) => { await press(page, '地点を追加').click(); await until(() => modeOf(page), 'place'); await calm(page); };
   const finish = async (page) => { await press(page, '追加を終える').click(); await until(() => modeOf(page), 'edit'); await calm(page); };
@@ -160,8 +162,8 @@ export function routeEditChecks({ open, same, until, overflow }) {
       await ways.waitFor();
       const near = await warps(page);
       const labels = await textsIn(ways, 'button');
-      same('見えているワープが、近い順に、8つまで並ぶ', [labels.slice(0, 2), labels.length, new Set(labels).size], [['地図の真ん中に、敵地点', '地図の真ん中に、曲がり目'], 2 + Math.min(8, near.length), labels.length]);
-      await ways.getByRole('button').nth(2).focus();
+      same('見えているワープが、近い順に、8つまで並ぶ', [labels.slice(0, 3), labels.length, new Set(labels).size], [['地図の真ん中に、敵地点', '地図の真ん中に、曲がり目', '次は、いちばん前に入れる'], 3 + Math.min(8, near.length), labels.length]);
+      await ways.getByRole('button').nth(3).focus();
       same('選びかけたワープの印が、地図で目立つ', await until(() => inside(page, ({ marks }) => marks.shown().chosen), near[0].id), near[0].id);
       await page.keyboard.press('Enter');
       same('名前で選んで、ワープを置ける', [await until(() => count(page), n + 1), (await stops(page)).at(-1)], [n + 1, `w@${Math.round(near[0].x)},${Math.round(near[0].y)}`]);
@@ -181,6 +183,18 @@ export function routeEditChecks({ open, same, until, overflow }) {
       await page.keyboard.press('Enter');
       const eye = await look(page);
       same('矢印で動かし、Enter で、真ん中に置ける', [await until(() => count(page), n + 2), (await stops(page)).at(-1)], [n + 2, `e1@${eye.x},${eye.y}`]);
+      // いちばん前。
+      await press(page, 'ほかの置き方').click();
+      await ways.getByRole('button', { name: '次は、いちばん前に入れる' }).click();
+      same('いちばん前に入れると選べる', [await until(() => guideSays(page), 'いちばん前に入ります'), await pickOf(page)], ['いちばん前に入ります', at(0)]);
+      await until(() => ways.count(), 0);
+      await settled(page);
+      await page.locator('[data-map] [role=application]').focus();
+      await page.keyboard.press('ArrowLeft');
+      await calm(page);
+      await page.keyboard.press('Enter');
+      const head = await look(page);
+      same('いちばん前に入り、次からは、そのつぎ', [await until(() => count(page), n + 3), (await stops(page))[0], await pickOf(page), await until(() => guideSays(page), '途中：区間1の敵地点1のつぎに入ります')], [n + 3, `e1@${head.x},${head.y}`, at(0), '途中：区間1の敵地点1のつぎに入ります']);
       await page.keyboard.press('Escape');
       same('Esc で終わる。焦点は、地図の面のまま', [await until(() => modeOf(page), 'edit'), await page.evaluate(() => document.activeElement.getAttribute('role')), await guide(page).count()], ['edit', 'application', 0]);
       await begin(page);
@@ -254,6 +268,14 @@ export function routeEditChecks({ open, same, until, overflow }) {
       await pane(page).getByRole('button', { name: /^区間1の敵地点2を消す$/ }).focus();
       await page.keyboard.press('Enter');
       same('行の「消す」。焦点は、選んだ行へ', [await until(() => count(page), 9), await until(async () => (await focused(page)).startsWith('区間1の敵地点1'), true)], [9, true]);
+      // 地図の「消す」を、キーで。
+      await settled(page);
+      const erasing = page.locator('[data-map]').getByRole('button', { name: /を消す$/ });
+      await erasing.focus();
+      await page.keyboard.press('Enter');
+      same('地図の「消す」をキーで押すと、焦点は、地図の面へ', [await until(() => count(page), 8), await page.evaluate(() => document.activeElement.getAttribute('role'))], [8, 'application']);
+      await page.keyboard.press('Control+z');
+      await until(() => count(page), 9);
       // 欄の中の Ctrl+Z・Delete は、字のもの。
       const field = pane(page).getByRole('textbox', { name: '予定の数' }).first();
       await field.click();
@@ -307,6 +329,20 @@ export function routeEditChecks({ open, same, until, overflow }) {
       await pane(page).getByRole('button', { name: /を消す$/ }).dblclick();
       await drawn(page);
       same('行の「消す」でも。2度めは、次の行にも当たらない', [await count(page), await pickOf(page)], [n - 3, at(was2.at - 1)]);
+      // いちばん前を消して、置き直す。
+      await settled(page);
+      await pane(page).getByRole('button', { name: '区間1の敵地点1を消す' }).or(pane(page).getByRole('button', { name: /^区間1.*を消す$/ })).first().waitFor({ state: 'attached' });
+      await hit(page, 0, 0);
+      await until(() => pickOf(page), at(0));
+      await settled(page);
+      const [, second] = await stops(page);
+      await page.keyboard.press('Delete');
+      same('いちばん前を消すと、輪は、新しい1番めに', [await until(async () => (await stops(page))[0], second), await pickOf(page)], [second, at(0)]);
+      await settled(page);
+      await begin(page);
+      same('次は、いちばん前に入ると言う', await guideSays(page), 'いちばん前に入ります');
+      await hit(page, 30, 120);
+      same('いちばん前に、置き直せる', [await until(async () => (await stops(page))[0], 'e1@30,120'), (await stops(page))[1], await pickOf(page)], ['e1@30,120', second, at(0)]);
       same('消す・元に戻す：エラーが無い', page.troubles, []);
     },
 
@@ -326,7 +362,27 @@ export function routeEditChecks({ open, same, until, overflow }) {
         same(name('続けた分は、1度で戻る'), await until(async () => ['e5@240,40', 'e6@240,40'].includes((await stops(page))[4]), true));
         const field = pane(page).getByRole('textbox', { name: '予定の数' }).first();
         const box = async (typed) => { await field.fill(typed); await field.blur(); return [(await stops(page))[4].split('@')[0], await field.inputValue()]; };
-        same(name('打った数：全角・空・4桁・字'), [await box('１８'), await box(''), await box('1234'), await box('abc'), await box('0')], [['e18', '18'], ['e18', '18'], ['e123', '123'], ['e123', '123'], ['e0', '0']]);
+        same(name('打った数：全角・空・4桁・字'), [await box('１８'), await box(''), await box('1234'), await box('abc'), await box('0')], [['e18', '18'], ['e18', '18'], ['e999', '999'], ['e999', '999'], ['e0', '0']]);
+        // 打つたびに、入る。
+        await field.fill('7');
+        same(name('打っているあいだも、地図と下書きに入る'), [await until(async () => (await stops(page))[4], 'e7@240,40'), await until(() => draftCount(page, 4), 7)], ['e7@240,40', 7]);
+        await page.waitForTimeout(1600);
+        await field.fill('78');
+        await until(async () => (await stops(page))[4], 'e78@240,40');
+        await page.keyboard.press('Escape');
+        same(name('Esc で、打つ前の数へ'), [await until(async () => (await stops(page))[4], 'e0@240,40'), await field.inputValue()], ['e0@240,40', '0']);
+        // 決めたあとも、欄に居る。続けて打つ・Ctrl+Z（字を戻すのは、ブラウザ）。
+        await field.blur();
+        await field.click();
+        for (const typed of ['12', '15']) {
+          await page.keyboard.type(typed);
+          await page.keyboard.press('Enter');
+        }
+        same(name('Enter のあとに、続けて打つと、次の数に替わる'), await until(async () => (await stops(page))[4], 'e15@240,40'), 'e15@240,40');
+        await page.keyboard.press('Control+z');
+        await drawn(page);
+        same(name('決めたあとに、欄の中で Ctrl+Z を押しても、欄と地図の数は、同じ'), (await stops(page))[4], `e${await field.inputValue()}@240,40`);
+        await field.blur();
         // 打ちかけのまま、地図を押す。
         await field.fill('44');
         await hit(page, 270, 40);
@@ -337,9 +393,39 @@ export function routeEditChecks({ open, same, until, overflow }) {
         await pane(page).getByRole('textbox', { name: '予定の数' }).nth(1).fill('33');
         await hit(page, 440, 40);
         same(name('ほかの区間の地点を押しても、打った分は、入る'), [await until(() => pickOf(page), at(7)), (await stops(page))[5]], [at(7), 'e33@270,40']);
+        // 打ちかけのまま、読み込み直す・ブラウザの「戻る」。
+        await settled(page);
+        const last = pane(page).getByRole('textbox', { name: '予定の数' }).last();
+        await last.fill('21');
+        await until(() => draftCount(page, 8), 21);
+        await again(page);
+        same(name('打ちかけのまま読み込み直しても、残っている'), await until(async () => (await stops(page))[8].split('@')[0], 'e21'), 'e21');
+        await pane(page).getByRole('textbox', { name: '予定の数' }).last().fill('22');
+        await until(() => draftCount(page, 8), 22); // 書き終わる前に離れると、どの1手でも、失うことがある
+        await page.goBack();
+        await until(async () => (await pathOf(page)).includes('/edit'), false);
+        await ready(page);
+        same(name('打ちかけのまま、ブラウザで戻っても、残っている'), await until(() => draftCount(page, 8), 22), 22);
         same(name('数：エラーが無い'), page.troubles, []);
         await page.context().close();
       }
+      // 指で、ワープのすぐ横に置く：その押しが、前の場所に出た −＋ にも当たらない。
+      const thumb = await edit(browser, MAIN, PHONE);
+      await see(thumb, 200, 20, 1);
+      await begin(thumb);
+      const placed = [];
+      for (const right of [-60, -44, -30, 30, 44, 60]) {
+        await hit(thumb, 200, 0);
+        await until(() => pickOf(thumb), at(12));
+        await settled(thumb);
+        await hit(thumb, 200, 0, [right, 0]);
+        await until(() => pickOf(thumb), at(13));
+        await settled(thumb);
+        placed.push((await stops(thumb))[13].split('@')[0]);
+        for (let n = 0; n < 4 && (await count(thumb)) > 12; n++) { await undo(thumb).click(); await settled(thumb); } // 数も替わっていたら、3手
+      }
+      same('指で、ワープの横に置いた地点は、どれも1体', placed, Array(6).fill('e1'));
+      same('指で、ワープの横に置く：エラーが無い', thumb.troubles, []);
     },
 
     async 'ルートを直す：直しかけが、失われない'(browser) {
@@ -349,8 +435,11 @@ export function routeEditChecks({ open, same, until, overflow }) {
       await hit(page, 240, 150);
       await until(() => count(page), 13);
       const mine = await until(() => pathOf(page).then((path) => path.startsWith(`${ONE}/edit?draft=`)), true) && (await pathOf(page));
+      const eye = async () => { const { map, x, y, zoom } = await look(page); return [map, Math.round(x), Math.round(y), zoom]; };
+      const seen = [await pickOf(page), await eye()];
       await again(page);
       same('読み込み直しても、続きから。置く形は、終わっている', [await count(page), await modeOf(page), await pathOf(page), await held(page)], [13, 'edit', mine, [1, 1, 1]]);
+      same('選んでいた地点も、見ていた所も、前のまま', [await pickOf(page), await eye()], seen);
       same('続きからは、元に戻す物が無い。保存は、できる', [await undo(page).getAttribute('aria-disabled'), await press(page, '変更を保存').getAttribute('aria-disabled')], ['true', 'false']);
       await page.goBack();
       await until(async () => (await pathOf(page)).includes('/edit'), false);
@@ -397,7 +486,7 @@ export function routeEditChecks({ open, same, until, overflow }) {
       // 無くなった直しかけの住所。
       await page.goto(new URL(mine.replace(/draft=.*/, 'draft=0123456789ab'), page.url()).href);
       await ready(page);
-      same('無い直しかけなら、そう言い、いまの形から始められる', [await until(async () => (await pane(page).textContent()).startsWith('この直しかけは、保存したか、捨ててあります'), true), await link(page, 'いまの形から編集').getAttribute('href')], [true, `${ONE}/edit`]);
+      same('無い直しかけなら、そう言い、いまの形から始められる', [await until(async () => (await pane(page).textContent()).startsWith('この直しかけは、もうありません'), true), await link(page, 'いまの形から編集').getAttribute('href')], [true, `${ONE}/edit`]);
       await link(page, 'いまの形から編集').click();
       await until(() => modeOf(page), 'edit');
       same('始められる', await until(() => count(page), 12), 12);
@@ -406,7 +495,8 @@ export function routeEditChecks({ open, same, until, overflow }) {
 
     async 'ルートを直す：保存の前に聞くこと'(browser) {
       const page = await edit(browser);
-      const change = async () => { await see(page, 255, 40, 1); await hit(page, 240, 40); await until(() => pickOf(page), at(4)); await settled(page); const was = (await stops(page))[4]; await hit(page, 240, 40, [45, 0]); await until(async () => (await stops(page))[4] !== was, true); };
+      /** 保存しても選びは残るので、選んであれば、押さない（もう1度押すと、区間になる）。 */
+      const change = async () => { await see(page, 255, 40, 1); if ((await pickOf(page)).at !== 4) await hit(page, 240, 40); await until(() => pickOf(page), at(4)); await settled(page); const was = (await stops(page))[4]; await hit(page, 240, 40, [45, 0]); await until(async () => (await stops(page))[4] !== was, true); };
       const dialog = (name) => page.getByRole('dialog', { name });
       /** ほかの端末の保存が、届いた。 */
       const other = (n, count) => page.evaluate(async ([n, count]) => { const { uuid, legs, START } = window.data; const row = await window.records.get('route', uuid(1, 1)); await window.records.put('routeVersion', { id: uuid(1, n), route: uuid(1, 1), parent: uuid(1, 2), createdAt: START + n * 60_000, stops: legs(count, 2) }); await window.records.put('route', { ...row, currentVersion: uuid(1, n) }); }, [n, count]);
@@ -481,8 +571,11 @@ export function routeEditChecks({ open, same, until, overflow }) {
       same('保存できなければ、そう言って、とどまる', [await told(page, '保存できませんでした。もう一度、押してください。'), await modeOf(page), await held(page)], [true, 'edit', before]);
       await page.evaluate(() => window.mend());
       await settled(page);
+      const seen = [await pickOf(page), await look(page)];
       await press(page, '変更を保存').dblclick();
       await until(() => modeOf(page), 'look');
+      await drawn(page);
+      same('保存しても、選んでいた地点と、見ていた所は、そのまま', [await pickOf(page), await look(page), seen[0]], [...seen, at(4)]);
       await settled(page);
       same('2度続けて押しても、1度だけ保存し、見る画面へ。失敗の知らせは、下がる', [(await held(page))[1], await pathOf(page), await until(() => page.locator('[data-notice]:not([data-leaving])').getByText('保存できませんでした').count(), 0)], [before[1] + 1, view, 0]);
       same('保存の前に聞く：エラーが無い', page.troubles, []);
@@ -607,6 +700,14 @@ export function routeEditChecks({ open, same, until, overflow }) {
         await settled(page);
         const board = await guide(page).evaluate((el) => { const r = el.getBoundingClientRect(); return [r.left >= 0, r.right <= innerWidth, r.bottom <= innerHeight, r.top >= 0]; });
         same(name('置く形の案内が、窓の中に、全部見える'), [board, await Promise.all(['追加を終える', 'ほかの置き方'].map((one) => hitOf(press(page, one)))), await overflow(page)], [[true, true, true, true], [true, true], 0]);
+        // 階の切り替えが出る所。途中に置くので、案内の操作も、いちばん多い。
+        await see(page, 240, 40, -0.5);
+        const floors = page.locator('[data-map]').getByRole('region', { name: '階' });
+        await until(() => floors.count(), 1);
+        const top = floors.getByRole('radio', { name: 'B3' });
+        same(name('階の切り替えが出ても、案内の操作を、どれも押せる'), await Promise.all([press(page, '追加を終える'), press(page, 'ほかの置き方'), press(page, '終わりへ')].map(hitOf)), [true, true, true]);
+        const [over, under] = [await floors.boundingBox(), await guide(page).boundingBox()];
+        if (size < 32) same(name('案内と、階の切り替えが、重ならない'), [over.y + over.height <= under.y || over.x >= under.x + under.width || over.x + over.width <= under.x, await hitOf(top.locator('..'))], [true, true]);
         same(name('エラーが無い'), page.troubles, []);
         await page.context().close();
       }

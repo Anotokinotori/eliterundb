@@ -45,14 +45,65 @@ it('置くたびに、置いた点を選ぶので、続けて置ける。途中�
   expect([xs(editor.shown()), now.pick]).toEqual([[0, 1, 2, 9, 10, 11], { kind: 'stop', at: 2 }]);
 });
 
-it('中身が替わるたびに、別の印。はじめは、渡した印のまま', () => {
+it('中身が替わると、別の印。同じ中身なら、開き直しても、同じ印。はじめの中身は、渡した印', () => {
   const { editor } = open([warp(0)]);
   const seen = [editor.shown().version];
-  editor.put(enemy(1));
-  seen.push(editor.shown().version);
+  for (const act of [() => editor.put(enemy(1)), () => editor.put(enemy(2)), () => editor.undo(), () => editor.undo()]) {
+    act();
+    seen.push(editor.shown().version);
+  }
+  expect([seen[0], seen[4], seen[1] === seen[3], new Set(seen).size]).toEqual(['v1', 'v1', true, 3]);
+  const other = open([warp(0), enemy(3)]).editor;
+  other.move(1, at(1));
+  expect(other.shown().version).toBe(seen[1]);
+});
+
+it('いちばん前を消すと、次は、いちばん前へ。そのあとは、置いた点のつぎ。元に戻しても、いちばん前のまま', () => {
+  const { editor, now } = open([warp(0), enemy(1), enemy(2)]);
+  const slot = () => editor.slot(now.pick);
+  editor.erase(0);
+  expect([now.pick, slot()]).toEqual([{ kind: 'stop', at: 0 }, 0]);
+  editor.put(warp(8));
   editor.undo();
-  seen.push(editor.shown().version);
-  expect([seen[0], new Set(seen).size]).toEqual(['v1', 3]);
+  expect([xs(editor.shown()), slot()]).toEqual([[1, 2], 0]);
+  editor.put(warp(9));
+  editor.put(enemy(10));
+  expect([xs(editor.shown()), slot()]).toEqual([[9, 10, 1, 2], 2]);
+  now.pick = editor.toFront();
+  editor.put(enemy(7));
+  expect(xs(editor.shown())).toEqual([7, 9, 10, 1, 2]);
+});
+
+it('いちばん前へ入れるのは、選び直すまで。同じ点を選び直しても、そのつぎになる', () => {
+  const { editor, now } = open([warp(0), enemy(1)]);
+  now.pick = editor.toFront();
+  editor.move(1, at(5), now.pick);
+  expect(editor.slot(now.pick)).toBe(0);
+  now.pick = { kind: 'stop', at: 0 };
+  expect(editor.slot(now.pick)).toBe(1);
+  editor.erase(0);
+  editor.undo();
+  expect([now.pick, editor.slot(now.pick)]).toEqual([{ kind: 'stop', at: 0 }, 1]);
+});
+
+it('欄に打つあいだは、間が空いても、元に戻す1段。打つ前の数に戻したら、段も無い', () => {
+  const { editor, now } = open([warp(0), enemy(1, 5)]);
+  const counts = () => editor.shown().stops.flatMap((stop) => (stop.kind === 'enemyGroup' ? [stop.plannedCount] : []));
+  now.pick = { kind: 'legs', first: 0, last: 0 };
+  for (const count of [1, 12, 120]) {
+    now.time += 5000;
+    editor.type(1, count, 77);
+  }
+  expect([counts(), now.pick]).toEqual([[120], { kind: 'legs', first: 0, last: 0 }]);
+  editor.undo();
+  expect([counts(), editor.shown().canUndo]).toEqual([[5], false]);
+  editor.type(1, 3, 78);
+  editor.type(1, 5, 78);
+  expect([counts(), editor.shown().canUndo]).toEqual([[5], false]);
+  editor.type(1, 3, 78);
+  editor.type(1, 4, 79);
+  editor.undo();
+  expect(counts()).toEqual([3]);
 });
 
 it('元に戻すと、そのときの選びにも戻る。いちばん前まで戻しても、やり直せる', () => {
@@ -99,7 +150,7 @@ it('消すと、前の点を選ぶ。付いている曲がり目も消え、そ�
   editor.erase(3);
   expect([xs(editor.shown()), now.pick, now.told, now.backs]).toEqual([[0, 1, 4], { kind: 'stop', at: 1 }, ['区間1の敵地点2と、曲がり目1つを消しました。前後は、まっすぐつながります'], [true]]);
   editor.erase(0);
-  expect([xs(editor.shown()), now.pick]).toEqual([[1, 4], { kind: 'stop', at: 0 }]);
+  expect([xs(editor.shown()), now.pick, now.told.at(-1)]).toEqual([[1, 4], { kind: 'stop', at: 0 }, '区間1のワープを消しました']); // 端なら、つながる所は無い
   editor.erase(0);
   editor.erase(0);
   editor.erase(0);
