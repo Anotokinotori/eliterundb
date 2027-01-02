@@ -1,4 +1,4 @@
-// 直しはじめる姿を、端末の保存から読む（DK-0221）。
+// 直しはじめる姿を、端末の保存から読む（DK-0226）。
 import { ownId, type RouteDraft, type RouteId, type RouteStop } from '@eliterundb/domain';
 import { readByNumber } from '../../routes/route-drafts.ts';
 import type { RouteStart } from '../../routes/route-keeper.ts';

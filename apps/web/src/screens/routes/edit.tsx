@@ -1,4 +1,4 @@
-// ルートを、地図の上で直して、保存する（DK-0221〜DK-0225）。新しく作るのも、同じ画面。
+// ルートを、地図の上で直して、保存する（DK-0226〜DK-0230）。新しく作るのも、同じ画面。
 import { addressOf, cut, ownId, plannedTotal, type Route, type RouteDraft, routeSegments, type RouteStop } from '@eliterundb/domain';
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useDevice } from '../../app/device.tsx';

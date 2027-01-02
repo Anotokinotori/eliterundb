@@ -1,4 +1,4 @@
-// 保存する前に、本人に聞くこと（DK-0224）：名前・ほかで替わっていた・消されていた。
+// 保存する前に、本人に聞くこと（DK-0229）：名前・ほかで替わっていた・消されていた。
 import { type Route, ROUTE_LIMITS, type RouteId, type RouteStop, type RouteVersion } from '@eliterundb/domain';
 import { useCallback, useRef, useState } from 'react';
 import { useDevice } from '../../app/device.tsx';

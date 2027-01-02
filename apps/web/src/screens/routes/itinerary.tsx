@@ -1,4 +1,4 @@
-// 行程（DK-0219・DK-0223）：区間1つが1行。選んだ区間だけ、中の地点が1点1行で開く。地図の線と、同じ順・同じ選び。
+// 行程（DK-0219・DK-0228）：区間1つが1行。選んだ区間だけ、中の地点が1点1行で開く。地図の線と、同じ順・同じ選び。
 import { ROUTE_LIMITS, type RouteStop } from '@eliterundb/domain';
 import { type FocusEvent, type KeyboardEvent, memo, type MouseEvent, type Ref, useMemo, useState } from 'react';
 import { stopName } from '../../map/route-shape.ts';

@@ -1,4 +1,4 @@
-// ルートを直す画面の言葉と、小さな計算（DK-0221・DK-0222）。ただの関数。
+// ルートを直す画面の言葉と、小さな計算（DK-0226・DK-0227）。ただの関数。
 import { type MapWarp, type RouteStop, plannedTotal, routeSegments, type StopSpan } from '@eliterundb/domain';
 import { segmentsOf } from '../../map/route-shape.ts';
 import type { Spot } from '../../map/view.ts';

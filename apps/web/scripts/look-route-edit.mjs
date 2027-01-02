@@ -1,4 +1,4 @@
-// ルートを、地図の上で直して保存する画面（src/screens/routes/edit.tsx。DK-0221〜DK-0225）の確かめ。look-frame.mjs が、ほかの確かめと一緒に走らせる。
+// ルートを、地図の上で直して保存する画面（src/screens/routes/edit.tsx。DK-0226〜DK-0230）の確かめ。look-frame.mjs が、ほかの確かめと一緒に走らせる。
 //
 // 画面・枠・移動・端末の保存は本物（見本の旗 look.routes）。地図の絵と印だけが、作り物。
 import { calm, drawn, inside, look } from './look-map.mjs';

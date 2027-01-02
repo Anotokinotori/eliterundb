@@ -1,4 +1,4 @@
-// 直す画面が、地図の上に置く物（DK-0222）：続けて置くあいだの案内・線の上に足す・選んだ地点を消す。
+// 直す画面が、地図の上に置く物（DK-0227）：続けて置くあいだの案内・線の上に足す・選んだ地点を消す。
 import type { MapPosition, MapWarp, RouteStop } from '@eliterundb/domain';
 import { type MouseEvent, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { FROM, isFrom } from '../../map/marks.ts';
