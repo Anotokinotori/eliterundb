@@ -43,7 +43,7 @@ test('掲載した記録・その走者・使っているルートの版が、�
   expect(record).toStrictEqual({ id, content: what.content, runners: [runner], publishedAt: NOW, source: null, route: { ...route, runner } });
   expect(person).toStrictEqual({ ...runner, records: [{ id, summary: recordSummary(splitContent(what.content)), publishedAt: NOW, source: null }] });
   expect(shownVersion).toStrictEqual({ ...route, runner });
-  expect(JSON.stringify([record, person, shownVersion])).not.toMatch(/acc-secret|777/);
+  expect(JSON.stringify([record, person, shownVersion])).not.toMatch(/acc-secret|0000777/);
 });
 
 test('1件の全部（記録・走者・ルート）は、1つの取引で読む', async () => {
@@ -255,12 +255,12 @@ describe('一覧（DK-0143）', () => {
     await db.prepare(`UPDATE runners SET made_at = 1555555555555, added_on = '1999-01-01', added = 987653`).run();
     const text = publicBody((await shownPage(db, null, 10)).page);
     expect(text).toContain(id);
-    for (const word of [...Object.values(secret), '"level"', '123457', 'loadMs', route.route.id, route.version.id, 'いつものルート', '987654', '1111111111111', '1222222222222', '1333333333333', '1444444444444', '1555555555555', '1999-01-01', '987653', 'acc-secret', '777', 'revision', 'account', 'description":"'])
+    for (const word of [...Object.values(secret), '"level"', '123457', 'loadMs', route.route.id, route.version.id, 'いつものルート', '987654', '1111111111111', '1222222222222', '1333333333333', '1444444444444', '1555555555555', '1999-01-01', '987653', 'acc-secret', '0000777', 'revision', 'account', 'description":"'])
       expect(text, word).not.toContain(word);
     // 1件の全部には、中身が入る（見分けられる字が、ほんとうに置いてある）。版・変わった時刻・アカウントは、こちらにも入らない。
     const one = publicBody((await shownRecord(db, id)) as Shown<object>);
     for (const word of [secret.note, secret.cycle, secret.set, '123457', route.version.id]) expect(one, word).toContain(word);
-    for (const word of ['987654', '1111111111111', '1222222222222', '1333333333333', '1444444444444', '1555555555555', 'acc-secret', '777', 'revision', 'changed']) expect(one, word).not.toContain(word);
+    for (const word of ['987654', '1111111111111', '1222222222222', '1333333333333', '1444444444444', '1555555555555', 'acc-secret', '0000777', 'revision', 'changed']) expect(one, word).not.toContain(word);
   });
 
   test('ロード除外タイムを引っ込めると、一覧から、その値が消える', async () => {

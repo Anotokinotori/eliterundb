@@ -5,7 +5,6 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { HOSTING_ACCOUNT } from '../../packages/domain/src/neighbor.ts';
 import { checkKey, checkServed, HOSTING_WORKERS, main, SAMPLES, samplesOf, servedFiles, SOON_DAYS } from './hosting.mjs';
 
 const ACCOUNT = '0123456789abcdef0123456789abcdef';
@@ -286,10 +285,4 @@ test('命令 check：いつまでも、中身が違う・無い・答えない�
   assert.equal(unnamed.code, 1);
   assert.match(unnamed.err.join(), /名前が、まだ決まっていない/);
   assert.equal((await command(['check', '--worker', 'pictures'], { distOf: () => join(dist, 'none'), fetchFn: fetchWith() })).code, 1);
-});
-
-test('置き場所のアカウントの名前が、まだ決まっていなければ（neighbor.ts）、何も載せない', async () => {
-  if (HOSTING_ACCOUNT !== null) return;
-  const code = await main(['deploy', '--worker', 'pictures'], { env: { CLOUDFLARE_API_TOKEN: 'the-token', WRANGLER_OUTPUT_FILE_PATH: 'x' }, fetchFn: () => assert.fail('要求を出した'), spawn: () => assert.fail('走らせた'), log: () => {}, error: () => {} });
-  assert.equal(code, 1);
 });

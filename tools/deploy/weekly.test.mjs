@@ -284,14 +284,10 @@ test('ワークフロー：使う Action は、載せるワークフロー（dep
   assert.equal(plain.match(/actions\/checkout@/g).length, plain.match(/persist-credentials: false/g).length);
 });
 
-test('ワークフロー：はじめの1度が済む前の形か、済んだあとの形の、どちらか1つ（混ざらない）', () => {
-  const first = /^ {6}first:$/m.test(plain);
-  const passes = plain.includes('--first');
-  const soft = /environment\.mjs --environment hosting --soft$/m.test(plain);
-  const required = /environment\.mjs --environment hosting --required$/m.test(plain);
-  assert.deepEqual([first, passes, soft, required], first ? [true, true, true, false] : [false, false, false, true]);
-  // 済んだあとは、名前が決まっている。
-  if (!first) assert.notEqual(HOSTING_ACCOUNT, null);
+test('ワークフロー：環境が無ければ、赤くする。はじめて載せる（--first）口は、もう無い', () => {
+  assert.match(plain, /environment\.mjs --environment hosting --required$/m);
+  assert.doesNotMatch(plain, /--first|FIRST|^ {6}first:/m);
+  assert.notEqual(HOSTING_ACCOUNT, null); // 無ければ、何もせずに、緑で終わる（weekly.mjs の named）
 });
 
 test('ワークフロー：手で走らせるときの入力は、名前・形・はじめの値の、どれも決めたとおり（触らなければ、ふつうの週と同じ）', () => {
@@ -299,27 +295,25 @@ test('ワークフロー：手で走らせるときの入力は、名前・形�
   const inputs = block.split(/^(?= {6}\S)/m).map((one) => one.trimEnd().split('\n').map((line) => line.trim()).filter((line) => !line.startsWith('description: ')));
   const flag = ['type: boolean', 'default: false'];
   const names = ['type: string', "default: ''"];
-  const first = /^ {6}first:$/m.test(plain) ? [['first:', ...flag]] : [];
-  assert.deepEqual(inputs, [...first, ['republish:', ...flag], ['again_pictures:', ...names], ['again_mapdata:', ...names]]);
+  assert.deepEqual(inputs, [['republish:', ...flag], ['again_pictures:', ...names], ['again_mapdata:', ...names]]);
 });
 
-test('ワークフロー：毎週1度、自動で動く。自動の実行では、はじめて・載せ直す・取り直す、を付けない', () => {
+test('ワークフロー：毎週1度、自動で動く。自動の実行では、載せ直す・取り直す、を付けない', () => {
   assert.deepEqual(plain.match(/cron: .*/g), ["cron: '23 21 * * 4'"]);
   assert.match(plain, /^on:\n {2}schedule:\n {4}- cron: .*\n {2}workflow_dispatch:$/m);
   // 入力は、「作る」に、環境変数で渡す（文の中に、じかに入れない）。2つのジョブの、どちらにも。
-  const first = /^ {6}first:$/m.test(plain) ? ['FIRST: ${{ inputs.first }}'] : [];
   for (const id of Object.keys(JOBS)) {
     const step = stepsOf(id).find((one) => one.includes(`apps/${id}/src/main.ts`));
-    assert.deepEqual(step.match(/^ {10}[A-Z_]+: .*$/gm).map((line) => line.trim()), ['SITE_URL: ${{ secrets.SITE_URL }}', ...first, 'REPUBLISH: ${{ inputs.republish }}', `AGAIN: \${{ inputs.again_${id} }}`]);
+    assert.deepEqual(step.match(/^ {10}[A-Z_]+: .*$/gm).map((line) => line.trim()), ['SITE_URL: ${{ secrets.SITE_URL }}', 'REPUBLISH: ${{ inputs.republish }}', `AGAIN: \${{ inputs.again_${id} }}`]);
   }
-  assert.doesNotMatch(plain.replace(/^ {10}(?:FIRST|REPUBLISH|AGAIN): .*$/gm, ''), /\binputs\./);
+  assert.doesNotMatch(plain.replace(/^ {10}(?:REPUBLISH|AGAIN): .*$/gm, ''), /\binputs\./);
 });
 
 // 「作る」の文を、実際に bash で動かす。bash が無い・環境の値が渡らない所（Windows の一部）では飛ばす。CI では飛ばさない。
 const probe = spawnSync('bash', ['-c', 'echo "$PROBE"'], { env: { ...process.env, PROBE: 'ok' }, encoding: 'utf8' });
 const hasBash = process.env.CI ? true : probe.status === 0 && probe.stdout.trim() === 'ok';
 
-test('「作る」の文：渡す引数（自動・手で・はじめて・載せ直す・取り直す）。* を、ファイルの名前に広げない', { skip: hasBash ? false : 'bash が使えない' }, () => {
+test('「作る」の文：渡す引数（自動・手で・載せ直す・取り直す）。* を、ファイルの名前に広げない', { skip: hasBash ? false : 'bash が使えない' }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'erd-weekly-'));
   try {
     writeFileSync(join(dir, 'node'), '#!/usr/bin/env bash\nprintf "%s\\n" "$@" > "$SEEN"\nexit "${CODE:-0}"\n');
@@ -329,14 +323,13 @@ test('「作る」の文：渡す引数（自動・手で・はじめて・載�
       const script = step.slice(step.indexOf('run: |\n') + 7).split('\n').map((line) => line.slice(10)).join('\n');
       const seen = join(dir, 'seen');
       const run = (env, code = '0') => {
-        const { status, stderr } = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', `PATH="$(cd "$FAKE" && pwd):$PATH"\n${script}`], { cwd: dir, encoding: 'utf8', env: { ...process.env, FAKE: dir, SEEN: seen, CODE: code, RUNNER_TEMP: '/work', SITE_URL: 'https://site.example', FIRST: '', REPUBLISH: '', AGAIN: '', ...env } });
+        const { status, stderr } = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', `PATH="$(cd "$FAKE" && pwd):$PATH"\n${script}`], { cwd: dir, encoding: 'utf8', env: { ...process.env, FAKE: dir, SEEN: seen, CODE: code, RUNNER_TEMP: '/work', SITE_URL: 'https://site.example', REPUBLISH: '', AGAIN: '', ...env } });
         assert.equal(status, Number(code), stderr);
         return readFileSync(seen, 'utf8').trimEnd().split('\n');
       };
       const base = [`apps/${id}/src/main.ts`, '--site', 'https://site.example', ...(id === 'mapdata' ? ['--work', '/work/mapdata'] : [])];
       assert.deepEqual(run({}), base);
-      assert.deepEqual(run({ FIRST: 'false', REPUBLISH: 'false' }), base);
-      if (script.includes('--first')) assert.deepEqual(run({ FIRST: 'true' }), [...base, '--first']);
+      assert.deepEqual(run({ REPUBLISH: 'false' }), base);
       assert.deepEqual(run({ REPUBLISH: 'true' }), [...base, '--republish']);
       assert.deepEqual(run({ AGAIN: 'tiles-2  enemies' }), [...base, '--again', 'tiles-2', '--again', 'enemies']);
       assert.deepEqual(run({ AGAIN: '* --first' }), [...base, '--again', '*', '--again', '--first']);

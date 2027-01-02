@@ -1,35 +1,51 @@
 // 押すまぎわに、上の何かが増えたり縮んだりして、指の下に来た操作を、受けない。
 import { type MouseEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
-import { FRESH } from './fresh.ts';
+import { FRESH, isKeyed } from './fresh.ts';
 import { watchSize } from './size.ts';
 
 /** ページの中の場所（まん中。押したときに少し縮む動きでは、変わらない）。 */
 export type Place = { readonly x: number; readonly y: number };
-/** 測った1回分。y・most：送った位置と、送れる限り。places：操作ごとの場所。 */
-export type Look<K> = { readonly y: number; readonly most: number; readonly places: ReadonlyMap<K, Place> };
+/** 測った1回分。scrolls：送れる物（枠・ページ）ごとの、送った位置と、送れる限り。places：操作ごとの場所。 */
+export type Look<K> = { readonly scrolls: readonly { readonly y: number; readonly most: number }[]; readonly places: ReadonlyMap<K, Place> };
 
-/** 前に測ってから、ひとりでに動いた操作。送っただけなら、動いていない。ページが縮んで、送った位置が戻されたら、どれも動いた。はじめて見る操作は、数えない。 */
+/** 前に測ってから、ひとりでに動いた操作。送っただけなら、動いていない。中身が縮んで、送った位置が戻されたら、どれも動いた。あとから出た操作も、数える（はじめに出た分は、数えない）。 */
 export function shifted<K>(before: Look<K>, now: Look<K>): K[] {
-  const pulled = before.y > now.most + 1;
+  const pulled = before.scrolls.some(({ y }, i) => y > (now.scrolls[i]?.most ?? 0) + 1);
   return [...now.places].flatMap(([key, { x, y }]) => {
     const was = before.places.get(key);
-    return was !== undefined && (pulled || Math.abs(was.x - x) > 1 || Math.abs(was.y - y) > 1) ? [key] : [];
+    const isMoved = was === undefined ? before.places.size > 0 : pulled || Math.abs(was.x - x) > 1 || Math.abs(was.y - y) > 1;
+    return isMoved ? [key] : [];
   });
+}
+
+/** 押せる物。 */
+const PRESS = 'button, a[href]';
+
+/** 入れ物を送る物の全部：外側の、送れる枠と、ページ。 */
+function scrollersOf(box: Element): Element[] {
+  const all: Element[] = [document.documentElement];
+  for (let up = box.parentElement; up !== null && up !== document.body; up = up.parentElement) if (/auto|scroll/.test(getComputedStyle(up).overflowY)) all.push(up);
+  return all;
 }
 
 function lookAt(box: HTMLElement): Look<Element> {
-  const most = Math.max(0, document.documentElement.scrollHeight - innerHeight);
-  const places = [...box.querySelectorAll('button')].map((one) => {
-    const { left, top, width, height } = one.getBoundingClientRect();
-    return [one, { x: left + width / 2 + scrollX, y: top + height / 2 + scrollY }] as const;
+  const scrollers = scrollersOf(box);
+  const scrolls = scrollers.map(({ scrollTop, scrollHeight, clientHeight }) => {
+    const most = Math.max(0, scrollHeight - clientHeight);
+    return { y: Math.min(scrollTop, most), most };
   });
-  return { y: Math.min(scrollY, most), most, places: new Map(places) };
+  const [x, y] = [scrollers.reduce((sum, { scrollLeft }) => sum + scrollLeft, 0), scrollers.reduce((sum, { scrollTop }) => sum + scrollTop, 0)];
+  const places = [...box.querySelectorAll(PRESS)].map((one) => {
+    const { left, top, width, height } = one.getBoundingClientRect();
+    return [one, { x: left + width / 2 + x, y: top + height / 2 + y }] as const;
+  });
+  return { scrolls, places: new Map(places) };
 }
 
-/** 画面の上の点から、いちばん近いボタン。 */
+/** 画面の上の点から、いちばん近い操作。 */
 function nearest(box: Element | null, x: number, y: number): Element | null {
   let [best, least]: [Element | null, number] = [null, Infinity];
-  for (const one of box?.querySelectorAll('button') ?? []) {
+  for (const one of box?.querySelectorAll(PRESS) ?? []) {
     const { left, right, top, bottom } = one.getBoundingClientRect();
     const far = Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom));
     if (far < least) [best, least] = [one, far];
@@ -45,17 +61,17 @@ function around(box: Element): Set<Element> {
 }
 
 /**
- * box の中のボタンが、ひとりでに動いてから FRESH のあいだ、そのボタンへの、指とマウスの押しを止める。返すもの：box の onClickCapture に渡す関数。
+ * box の中のボタン・リンクが、ひとりでに動いてから（あとから出てから）FRESH のあいだ、そこへの、指とマウスの押しを止める。返すもの：box の onClickCapture に渡す関数。
  * 指を置いたまま、場所が動いて、離したときに別のボタンが下にあると、そのボタンが押されたことになる。これは、どれだけ長く置いていても止める。
- * ボタンの少し外を触れたときは、ブラウザが近くのボタンに寄せることがある（iPhone など）：触れた所からいちばん近いボタンなら、受ける。
+ * ボタンの少し外を触れたときは、ブラウザが近くのボタンに寄せることがある（iPhone など）：触れた所からいちばん近いボタンで、触れてから動いていなければ、受ける。
  * what：いま出している1件（同じボタンのまま、中身だけ替わる面で渡す）。置いているあいだに替わったら、同じボタンでも止める。
  * キーで押した分は、場所によらないので、通す。見張りが知らせる前に押されることもあるので、押されたときにも測る。
  */
 export function useSteady(box: RefObject<HTMLElement | null>, what: string | null = null) {
   const last = useRef<Look<Element> | null>(null);
   const moved = useRef(new WeakMap<Element, number>());
-  /** いま置いている指（マウス）が、はじめに触れたボタン（ボタンでなければ、いちばん近いもの）と、そのときに出していた1件。置いていなければ null。 */
-  const held = useRef<{ readonly one: Element | null; readonly what: string | null } | null>(null);
+  /** いま置いている指（マウス）が、はじめに触れたボタン（ボタンでなければ、いちばん近いもの）と、そのときに出していた1件。still：これよりあとに動いていたら、受けない時刻。置いていなければ null。 */
+  const held = useRef<{ readonly one: Element | null; readonly what: string | null; readonly still: number } | null>(null);
   const look = useCallback(() => {
     if (box.current === null) return;
     const now = lookAt(box.current);
@@ -66,15 +82,16 @@ export function useSteady(box: RefObject<HTMLElement | null>, what: string | nul
   useEffect(() => {
     if (box.current === null) return;
     const stop = watchSize(around(box.current), look);
-    window.addEventListener('scroll', look, { passive: true });
+    window.addEventListener('scroll', look, { passive: true, capture: true }); // 枠の中を送った分も
     return () => {
       stop();
-      window.removeEventListener('scroll', look);
+      window.removeEventListener('scroll', look, true);
     };
   }, [box, look]);
   useLayoutEffect(() => {
-    const down = ({ target, clientX, clientY }: PointerEvent) => {
-      held.current = { one: (target as Element).closest('button') ?? nearest(box.current, clientX, clientY), what };
+    const down = ({ target, clientX, clientY, timeStamp }: PointerEvent) => {
+      const one = (target as Element).closest(PRESS);
+      held.current = one ? { one, what, still: Infinity } : { one: nearest(box.current, clientX, clientY), what, still: timeStamp };
     };
     const cancel = () => {
       held.current = null;
@@ -87,14 +104,15 @@ export function useSteady(box: RefObject<HTMLElement | null>, what: string | nul
     };
   }, [box, what]);
   return (event: MouseEvent) => {
-    const one = (event.target as Element).closest('button');
-    if (event.detail === 0) return;
+    const one = (event.target as Element).closest(PRESS);
+    if (isKeyed(event)) return;
     const from = held.current;
     held.current = null;
     if (one === null) return;
     look();
-    const isSame = from === null || (from.one === one && from.what === what);
-    if (isSame && event.timeStamp - (moved.current.get(one) ?? -Infinity) >= FRESH) return;
+    const at = moved.current.get(one) ?? -Infinity;
+    const isSame = from === null || (from.one === one && from.what === what && at <= from.still);
+    if (isSame && event.timeStamp - at >= FRESH) return;
     event.preventDefault();
     event.stopPropagation();
   };

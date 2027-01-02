@@ -1,7 +1,10 @@
-import { useCallback, useLayoutEffect, useRef } from 'react';
+import { type MouseEvent, useCallback, useLayoutEffect, useRef } from 'react';
 
 /** 出たばかりの操作は、これだけ受けない（ミリ秒）：続けて2度押した、2度めが、替わったあとの操作に当たる。 */
 export const FRESH = 500;
+
+/** キー（か、読み上げの道具）で押した分か。Firefox は、リンクの Enter だけ、回数を 1 にするので、指す物の番号（無ければ -1）も見る。 */
+export const isKeyed = ({ nativeEvent: event }: MouseEvent): boolean => event.detail === 0 || ('pointerId' in event && event.pointerId === -1);
 
 /** 返すもの：操作が what に替わったばかりのときに、押されたか。はじめて出したとき（前が null）は、数えない。 */
 export function useFresh(what: string | null) {

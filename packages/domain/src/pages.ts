@@ -2,7 +2,7 @@
 //
 // 画面を足すときは、ここに1行足し、配った住所の一覧（pagesIssued.ts）にも書く。人が貼った住所・AI の答え・知らせは残るので、
 // 道や `?` の名前を替えるときは、前の道を ALIASES に足して、開けるままにする。やめた名前を、別の意味で使い直さない。
-import { type Address, addresses, type Row, type SheetForm } from './address.ts';
+import { type Address, addresses, ownId, type Row, type SheetForm } from './address.ts';
 
 /** 枠の種類。none：枠なし。public：公開側。hunt：自分の狩り（公開側の枠の中に、4つの領域の切り替え）。admin：管理者。 */
 export type Frame = 'none' | 'public' | 'hunt' | 'admin';
@@ -42,7 +42,8 @@ const TABLE = {
   hunt: { path: '/hunt', title: '自分の狩り', up: 'home', frame: 'hunt', layout: 'full' },
   huntHistory: { path: '/hunt/history', title: '狩り履歴', up: 'hunt', frame: 'hunt' },
   huntRoutes: { path: '/hunt/routes/$own?', title: 'ルート', alone: '自分のルート', one: 'ルートの詳細', up: 'hunt', frame: 'hunt', layout: 'work', shell: 'ownRoutes' },
-  huntRouteEdit: { path: '/hunt/routes/$own/edit', title: '編集', alone: 'ルートの編集', up: 'huntRoutes', frame: 'hunt', layout: 'work', shell: 'ownRoutes' },
+  huntRouteNew: { path: '/hunt/routes/new', query: { draft: ownId }, title: '新しく作る', alone: 'ルートを新しく作る', up: 'huntRoutes', frame: 'hunt', layout: 'work', shell: 'ownRoutes' },
+  huntRouteEdit: { path: '/hunt/routes/$own/edit', query: { draft: ownId }, title: '編集', alone: 'ルートの編集', up: 'huntRoutes', frame: 'hunt', layout: 'work', shell: 'ownRoutes' },
   huntCompare: { path: '/hunt/compare', title: '動画比較', up: 'hunt', frame: 'hunt', layout: 'full' },
   huntCalendar: { path: '/hunt/calendar', title: 'カレンダー', up: 'hunt', frame: 'hunt' },
 

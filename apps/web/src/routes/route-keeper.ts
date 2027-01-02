@@ -20,6 +20,7 @@ import {
   type RouteVersionRef,
 } from '@eliterundb/domain';
 import { sameAsAny, type Records, type RecordsHand } from '../store/records.ts';
+import type { LostDraft } from './route-drafts.ts';
 
 /**
  * 直しはじめる姿。どちらか1つ：
@@ -96,6 +97,17 @@ export async function renameRoute(records: Pick<Records, 'together'>, id: RouteI
     await hand.put('route', { ...now, name });
     return true;
   });
+}
+
+/**
+ * 負けた分を、新しい直しかけにする。もとの行（勝った中身）は、書き換えない。別案・AI の案だったものも、直しかけになる。
+ * 書いてから、負けた分を片付ける：あいだで途切れても、失わない（中身が同じものは、`readLost` が、除く）。
+ */
+export async function takeLost(records: Pick<Records, 'together' | 'discard'>, { from, n, draft: { base, stops } }: LostDraft, now: EpochMs = clockNow()): Promise<RouteDraft> {
+  const draft: RouteDraft = { id: newId<RouteDraftId>(), origin: 'own', base, name: null, createdAt: now, stops };
+  await records.together((hand) => hand.put('routeDraft', draft));
+  await records.discard(from, n);
+  return draft;
 }
 
 /** その行は、自分が最後に書いた下書きのままか（全部の欄を見る）。 */
