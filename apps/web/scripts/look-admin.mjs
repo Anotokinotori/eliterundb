@@ -1699,6 +1699,8 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
         /** 上に足す・減らす。 */
         const above = (px) => page.evaluate((px) => { document.querySelector('header').style.paddingBottom = `${px}px`; }, px);
         await carded(page, '走者1');
+        // 頭は、別の束で、あとから届く。
+        await page.locator('header').first().waitFor();
         await still(page);
         await button(page, '許可する').scrollIntoViewIfNeeded();
         await calm(page);
@@ -1715,6 +1717,17 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
         await press(...await spot(page, '許可する'));
         await carded(page, '走者3');
         same(`${what}：落ち着けば、受ける`, [page.desk.count('applications/grant'), page.desk.count('applications/refuse')], [2, 0]);
+        // 指を置いたまま、場所が動いて、長くたってから離した：はじめに触れたボタンと違えば、受けない。
+        const slide = (from, to) => page.evaluate(async ([from, to]) => {
+          const find = (name) => [...document.querySelectorAll('[data-open] button')].find((el) => el.textContent === name);
+          find(from).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+          await new Promise((yes) => setTimeout(yes, 700));
+          find(to).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+        }, [from, to]);
+        await calm(page);
+        await slide('見送る', '許可する');
+        await calm(page);
+        same(`${what}：置いた指の下に、別の操作が来ても、受けない`, [page.desk.count('applications/grant'), await card(page)], [2, '走者3']);
         // 送っただけでは、動いたと見ない。
         await button(page, '見送る').evaluate((el) => { el.scrollIntoView({ block: 'center' }); });
         await calm(page);
@@ -1733,6 +1746,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       // 長い名前は、書体が届くと、段の数が替わる。
       const page = await enter(browser, '/admin/queue', { width: 390, height: 664, hasTouch: true, desk: new Desk({ until: Date.now() + 30 * MINUTE, applications: [...Array(20)].map((_, i) => someone(i + 1, { discordName: 'runner_of_the_abyss_floor_twelve'.slice(0, 10 + i) })) }) });
       await button(page, '許可する').waitFor();
+      await page.locator('header').first().waitFor();
       await still(page);
       let moved = 0;
       for (let i = 0; i < 20; i++) {

@@ -35,11 +35,14 @@ function around(box: Element): Set<Element> {
 
 /**
  * box の中のボタンが、ひとりでに動いてから FRESH のあいだ、そのボタンへの、指とマウスの押しを止める。返すもの：box の onClickCapture に渡す関数。
+ * 指を置いたまま、場所が動いて、離したときに別のボタンが下にあると、そのボタンが押されたことになる。これは、どれだけ長く置いていても止める。
  * キーで押した分は、場所によらないので、通す。見張りが知らせる前に押されることもあるので、押されたときにも測る。
  */
 export function useSteady(box: RefObject<HTMLElement | null>) {
   const last = useRef<Look<Element> | null>(null);
   const moved = useRef(new WeakMap<Element, number>());
+  /** いま置いている指（マウス）が、はじめに触れたボタン（ボタンでなければ null）。置いていなければ undefined。 */
+  const held = useRef<Element | null | undefined>(undefined);
   const look = useCallback(() => {
     if (box.current === null) return;
     const now = lookAt(box.current);
@@ -50,17 +53,30 @@ export function useSteady(box: RefObject<HTMLElement | null>) {
   useEffect(() => {
     if (box.current === null) return;
     const stop = watchSize(around(box.current), look);
+    const down = ({ target }: Event) => {
+      held.current = (target as Element).closest('button');
+    };
+    const cancel = () => {
+      held.current = undefined;
+    };
     window.addEventListener('scroll', look, { passive: true });
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointercancel', cancel, true);
     return () => {
       stop();
       window.removeEventListener('scroll', look);
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointercancel', cancel, true);
     };
   }, [box, look]);
   return (event: MouseEvent) => {
     const one = (event.target as Element).closest('button');
+    const from = held.current;
+    held.current = undefined;
     if (event.detail === 0 || one === null) return;
     look();
-    if (event.timeStamp - (moved.current.get(one) ?? -Infinity) >= FRESH) return;
+    const isSame = from === undefined || from === one;
+    if (isSame && event.timeStamp - (moved.current.get(one) ?? -Infinity) >= FRESH) return;
     event.preventDefault();
     event.stopPropagation();
   };
