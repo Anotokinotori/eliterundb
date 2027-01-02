@@ -551,12 +551,34 @@ export function catalogChecks({ admin, same, until, still, quiet, overflow, json
       await open(page).getByText('いまの地図を読んでいます').waitFor();
       book.propose('8', 'boss');
       await comeBack(page);
-      await told(page, WORD);
+      await until(() => page.getByText('新しく決めるもの 2種類').count(), 1);
+      same('地図を読んでいて、まだ見せていないあいだは、言わない', await fails(page), []);
       on();
+      await told(page, WORD);
       await go.waitFor();
-      same('地図を読み直すあいだに替わっても、言う', (await fails(page)).length, 1);
+      same('地図を読み直すあいだに替わっても、見せたときに言う', (await fails(page)).length, 1);
       quiet(page, '見ていないあいだ');
       await page.context().close();
+
+      // 決め直して、答えだけが来ない。自分の送った分で、中身が進んだだけ：「変わりました」とは、一瞬も言わない。
+      const mine = await look(browser, { kinds: new Kinds(items, { absent: out, at: NOW - DAY, record: kinds.record }), things: [thing(1, { kind: 'weapon' })] });
+      await carded(mine, '試験の物1');
+      await calm(mine);
+      await button(mine, '敵の種類を決め直す').click();
+      await button(mine, 'この分けに決める').waitFor();
+      await calm(mine);
+      const real = mine.desk.does['map/kinds'];
+      mine.desk.does['map/kinds'] = (body) => { const answer = real(body); return body === null ? answer : null; };
+      const heard = await mine.evaluateHandle((word) => {
+        const all = [];
+        new MutationObserver(() => all.push(document.body.textContent.includes(word))).observe(document.body, { subtree: true, childList: true, characterData: true });
+        return all;
+      }, WORD);
+      await button(mine, 'この分けに決める').click();
+      await until(() => did(mine), '済ませた1件：敵の種類の分けを、決めました。地図には、次の更新（毎週）で出ます');
+      same('決め直して、答えだけが来なかったら、決まったとだけ言う', await heard.evaluate((all) => [all.length > 0, all.includes(true)]), [true, false]);
+      quiet(mine, '決め直して、答えだけが来ない');
+      await mine.context().close();
     },
 
     async '敵の種類：地図が読めない'(browser) {
@@ -607,10 +629,18 @@ export function catalogChecks({ admin, same, until, still, quiet, overflow, json
       await carded(far, '試験の物1');
       await button(far, '地図に出す敵の種類を開く').click();
       await open(far).getByText('見くらべる所を、読み込めませんでした。').waitFor();
+      // 何も見せないうちに、案が替わる。
+      const reads = far.desk.count('map/kinds');
+      far.book.propose('7', 'normal');
+      await comeBack(far);
+      await until(() => far.desk.count('map/kinds') > reads, true);
+      await still(far);
       isCut = false;
       await calm(far);
       await button(far, 'もう一度').click();
       await button(far, 'この分けに決める').waitFor();
+      await still(far);
+      same('まだ何も見せていないあいだに替わっても、「変わりました」とは言わない', await fails(far), []);
       await far.context().close();
     },
 

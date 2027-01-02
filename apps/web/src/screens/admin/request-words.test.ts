@@ -23,10 +23,10 @@ test('1枚めを読み直しても、手元の続きは残る。1枚めの範囲
   expect(ids(rejoined(was, page([1, 3], null)))).toBe('r1 r3'); // 全部が、1枚に入った
 });
 
-test('前の答えから残した続きは、いまの全部の数に、入っているとは限らない。読み直せば、分かる', () => {
+test('いまの全部の数を答えた一覧に並んでいた行だけが、確かに、数に入っている', () => {
   const counted = (all: Waiting) => all.waiting.filter((one) => isCounted(all, one)).map(({ id }) => id).join(' ');
   const next = rejoined(page([1, 2, 3, 4], 'c'), page([1, 2], 'a'));
-  expect([counted(next), counted(longer(next, page([3, 4], 'b')))]).toEqual(['r1 r2', 'r1 r2 r3 r4']);
+  expect([counted(next), counted(longer(next, page([3, 4], 'b'))), counted(rejoined(longer(next, page([3, 4], 'b')), page([1, 2, 3, 4], null)))]).toEqual(['r1 r2', 'r3 r4', 'r1 r2 r3 r4']);
 });
 
 const category = categoryOf('solo', 'pui', { enkanomiya: false, leyline: false, wl8: false, food: false, anything: false });

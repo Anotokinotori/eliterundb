@@ -591,10 +591,10 @@ const CHECKS = {
       });
     };
     await tab('キャラ').click();
-    same('はじめのタブの下に、下線がある', await under());
+    same('はじめのタブの下に、下線がある', await until(under, true));
     await page.keyboard.press('ArrowRight');
     same('矢印のキーで移ると、その場で替わる', [await picked(), await focused(page), await part(page, 'タブ').getByRole('tabpanel', { name: '武器' }).textContent()], [['武器'], '武器', '「weapon」の中身。']);
-    same('下線が、選んだタブの下へ動く', await under());
+    same('下線が、選んだタブの下へ動く', await until(under, true));
     await page.keyboard.press('End');
     same('End で、終わりのタブ', await picked(), ['タグ']);
     await page.keyboard.press('ArrowRight');
