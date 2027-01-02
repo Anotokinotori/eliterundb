@@ -1,6 +1,6 @@
 // 確認待ちの2種類め：記録の申請（MOD-DEC-0001・0002。DK-0135・DK-0222）。動画と見くらべて、承認するか、訳を選んで断る。
 import { DECLINE_REASONS, DECLINE_WORDS, type DeclineReason } from '@eliterundb/api-contract';
-import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { whenWord } from '../../frame/band-words.ts';
 import { useGame } from '../../game/context.tsx';
 import { refinementMark, SAYS } from '../../game/labels.ts';
@@ -9,20 +9,21 @@ import { CharacterFace, WeaponPicture } from '../../game/pictures.tsx';
 import { Act } from '../../ui/act.tsx';
 import { Button } from '../../ui/button.tsx';
 import { useFresh } from '../../ui/fresh.ts';
-import { clearFail, notify } from '../../ui/notice-list.ts';
+import { announce, clearFail, notify } from '../../ui/notice-list.ts';
 import { Key } from '../../ui/shortcut.tsx';
 import { Time } from '../../ui/time.tsx';
 import { Player } from '../../video/player.tsx';
 import styles from './admin.module.css';
-import { CARD, DESK, isTold, missWord, type Send, tellMiss, useCall, usePass, useRead, useStill } from './desk.ts';
+import { CARD, DESK, isOpen, isTold, missWord, type Send, tellMiss, useCall, usePass, useRead, useStill } from './desk.ts';
 import { Unread } from './parts.tsx';
 import type { Miss } from './pass.ts';
 import type { Settle, Source } from './queue.tsx';
-import { type Asked, changesOf, dateWord, exact, extrasOf, longer, type Outline, outlineOf, reaches, rejoined, rulesWord, sameFilm, type Waiting, type Whole } from './request-words.ts';
+import { type Asked, changesOf, dateWord, exact, extrasOf, isDone, isIn, longer, type Outline, outlineOf, rejoined, renewed, rulesWord, sameFilm, type Waiting, type Whole } from './request-words.ts';
 
 const read = (client: Parameters<Send<never>>[0], options: Parameters<Send<never>>[1]) => client.api.admin.records.waiting.$get({ query: {} }, options);
 
 const NONE = 'の申請は、もうありませんでした';
+const BARRED = '添えたルートの番号が、もう使われているので、承認できません。断ると、本人が出し直せます。';
 const nameOf = ({ owner }: { owner: Asked['owner'] | null }) => owner?.runner?.name.ja ?? '名前なし';
 const keyOf = ({ id }: Asked) => `request.${id}`;
 /** 動画を始める位置（秒。MOD-DEC-0002）。 */
@@ -34,8 +35,10 @@ const MOST = 20;
 
 /** 読んだ1件。whole：全部（読めていなければ、null）。gone：もう無い。since：読んだときの、一覧の中身の番号。 */
 type Read = { readonly whole: Whole | null; readonly gone: boolean; readonly miss: Miss | null; readonly since: number };
-/** もう待っていない（取り下げた・承認した・断った）。読んだあとに、同じ番号で出し直されていれば、待っている。 */
-const isOver = ({ whole, gone, since }: Read, { revision }: Asked) => since >= revision && (gone || (whole !== null && (whole.request === null || whole.request.declined !== null)));
+/** どの番号の中身まで、分かっているか。 */
+const knownOf = ({ whole, since }: Read) => Math.max(since, whole?.request?.revision ?? 0);
+/** もう待っていない。読んだあとに、同じ番号で出し直されていれば、待っている。 */
+const isOver = (read: Read, { revision }: Asked) => knownOf(read) >= revision && (read.gone || (read.whole !== null && isDone(read.whole)));
 
 /** 1件ずつの全部を、読んで持っておく。 */
 function useWholes() {
@@ -65,52 +68,100 @@ function useWholes() {
   const ensure = useCallback(
     (id: string, revision = 0) => {
       const was = now.current.get(id);
-      if ((asked.current.get(id)?.since ?? -1) >= revision || (was?.miss === null && Math.max(was.since, was.whole?.request?.revision ?? 0) >= revision)) return;
+      if ((asked.current.get(id)?.since ?? -1) >= revision || (was?.miss === null && knownOf(was) >= revision)) return;
       void load(id, revision);
     },
     [load],
   );
-  return { held, load, ensure };
+  /** いまの様子を、読み直す（読んでいる途中なら、それを待つ）。 */
+  const reread = useCallback(
+    (id: string) => {
+      const was = now.current.get(id);
+      if (!asked.current.has(id)) void load(id, was === undefined ? 0 : knownOf(was));
+    },
+    [load],
+  );
+  /** この1件と同じ動画の、ほかの人の分も。この1件を読んでいる途中なら、読めてから。 */
+  const rereadTwins = useCallback(
+    (id: string) => {
+      if (!asked.current.has(id)) for (const twin of now.current.get(id)?.whole?.sameVideo.slice(0, TWINS) ?? []) reread(twin.id);
+    },
+    [reread],
+  );
+  /** 済ませたので、読んである分を捨てる。 */
+  const forget = (id: string) => {
+    asked.current.delete(id);
+    now.current = new Map([...now.current].filter(([key]) => key !== id));
+    setHeld(now.current);
+  };
+  return { held, load, ensure, reread, rereadTwins, forget };
 }
 
 /** 答えを待っている操作：どの1件を、どうする（断るなら、訳）。 */
 type Doing = { readonly id: string; readonly what: 'approve' | DeclineReason } | null;
-type Hand = Pick<ReturnType<typeof useWholes>, 'held' | 'load' | 'ensure'> & {
+type Hand = Pick<ReturnType<typeof useWholes>, 'held' | 'load' | 'ensure' | 'reread' | 'rereadTwins'> & {
   readonly doing: Doing;
   readonly setDoing: (doing: Doing) => void;
   /** 済んだ1件を外す。did：「を、承認しました」。 */
   readonly settle: (one: Asked, did: string) => void;
   /** もう無かった1件を外す。前の答えが来なかった分が残っていれば、そちらを言う。 */
   readonly vanish: (one: Asked) => void;
-  /** 一覧と1件を、読み直す。seen：見ていた中身の番号。gone：もう待っていなければ（あとから読めたときも）、言うこと。 */
-  readonly left: (one: Asked, seen: number, gone: string) => Promise<'gone' | 'changed' | 'here'>;
+  /** 一覧と1件を、読み直す。seen：見ていた中身の番号。gone：もう待っていなければ（あとから読めたときも）、言うこと。barred：待っているが、もう承認できない。 */
+  readonly left: (one: Asked, seen: number, gone: string) => Promise<'gone' | 'changed' | 'barred' | 'here'>;
 };
 
 export function useRequests(settled: Settle): Source {
-  const { body, miss, again, change } = useRead(read, rejoined);
+  /** 開いているのに、読み直した一覧に無い1件。済んだか、出し直されて、まだ読んでいない続きへ移ったか：1件の全部を読んで決めるまで、並びに残す（黙って、次の1件に替えない）。 */
+  const [stray, setStray] = useState<Asked | null>(null);
+  const join = useCallback((was: Waiting, next: Waiting) => {
+    const all = rejoined(was, next);
+    const lost = was.waiting.find((one) => isOpen(keyOf(one)) && !isIn(all, one));
+    setStray((old) => lost ?? (old !== null && isOpen(keyOf(old)) && !isIn(all, old) ? old : null));
+    return all;
+  }, []);
+  const { body, miss, again, change } = useRead(read, join);
   const call = useCall();
   const { turn } = usePass();
   const wholes = useWholes();
   const [doing, setDoing] = useState<Doing>(null);
-  const words = (one: Asked, did: string) => `${nameOf(one)}（${exact(one.summary.totalMs)}）${did}`;
+  const { load } = wholes;
+  useEffect(() => {
+    if (stray !== null && body !== null && !isIn(body, stray) && isOpen(keyOf(stray))) void load(stray.id, stray.revision);
+  }, [body, stray, load]);
+  const found = (stray !== null && wholes.held.get(stray.id)?.whole) || null;
+  const isOut = stray !== null && body !== null && !isIn(body, stray);
+  /** 並びに残す1件。移った先が分かれば、そこへ（その手前に、まだ読んでいない続きがあるので、ほかの1件を開くと、いったん出なくなる）。 */
+  const kept = useMemo(() => (stray !== null && isOut ? renewed(stray, found) : null), [stray, isOut, found]);
+  const words = (one: Asked, did: string) => (
+    <>
+      <bdi>{nameOf(one)}</bdi>
+      {`（${exact(one.summary.totalMs)}）${did}`}
+    </>
+  );
   /** 済んだか分からない分：番号 → もう並んでいなければ、言うこと。 */
-  const unsure = useRef(new Map<string, string>());
-  const shown = useRef(body);
+  const unsure = useRef(new Map<string, ReactNode>());
+  const shown = useRef(stray);
   useLayoutEffect(() => {
-    shown.current = body;
-  }, [body]);
+    shown.current = stray;
+  }, [stray]);
   useEffect(() => {
     if (body === null) return;
     for (const [id, gone] of unsure.current) {
-      if (body.waiting.some((one) => one.id === id)) continue;
-      unsure.current.delete(id);
-      settled(gone);
+      if (kept?.id === id && kept !== stray) unsure.current.delete(id); // 出し直されていた：まだ待っている
+      if (kept?.id === id || isIn(body, { id })) continue;
+      if (unsure.current.delete(id)) settled(gone);
     }
-  }, [body, settled]);
-  const drop = ({ id }: Asked) => change((was) => ({ ...was, waiting: was.waiting.filter((one) => one.id !== id), total: Math.max(0, was.total - 1) }));
+  }, [body, kept, stray, settled]);
+  /** 外す。全部の数に入っているのは、一覧に並んでいる分と、続きへ移ったと分かった分。 */
+  const drop = (one: Asked) => {
+    const isMoved = shown.current?.id === one.id && one.revision > shown.current.revision;
+    change((was) => ({ ...was, waiting: was.waiting.filter(({ id }) => id !== one.id), total: Math.max(0, was.total - (isMoved || isIn(was, one) ? 1 : 0)) }));
+    setStray(null);
+  };
   const settle: Hand['settle'] = (one, did) => {
     unsure.current.delete(one.id);
     settled(words(one, did));
+    wholes.forget(one.id); // 次の1件の「同じ動画」に、済ませる前の様子を出さない
     drop(one);
   };
   const note = (one: Asked, gone: string) => {
@@ -122,16 +173,17 @@ export function useRequests(settled: Settle): Source {
   };
   const left: Hand['left'] = async (one, seen, gone) => {
     note(one, gone);
-    const [list, now] = await Promise.all([again(), wholes.load(one.id, one.revision)]);
-    const isHere = (all: Waiting | null) => all?.waiting.some(({ id }) => id === one.id) ?? false;
-    const listed = list.type === 'ok' && reaches(list.body, one) ? isHere(list.body) : null;
-    if (isOver(now, one) || listed === false) {
+    const [list, now] = await Promise.all([again(), load(one.id, one.revision)]);
+    const all = list.type === 'ok' ? list.body : null;
+    const row = all?.waiting.find(({ id }) => id === one.id);
+    // 1件が読めないときだけ、一覧で決める：一覧に続きがあるあいだは、そこに無くても、出し直されて、続きへ移っただけかもしれない。
+    if (isOver(now, one) || (now.miss !== null && all?.next === null && row === undefined)) {
       drop(one);
       return 'gone';
     }
-    if (listed ?? now.miss === null) unsure.current.delete(one.id);
-    if (!isHere(shown.current)) return 'gone';
-    return now.miss === null && now.whole?.request?.revision !== seen ? 'changed' : 'here';
+    if (now.miss === null || row !== undefined) unsure.current.delete(one.id);
+    if (now.miss === null && now.whole?.request?.revision !== seen) return 'changed';
+    return row?.approvable === false ? 'barred' : 'here';
   };
 
   /** 続き。読んでいるあいだと、読めなかったあとは、ひとりでには読まない。 */
@@ -161,7 +213,7 @@ export function useRequests(settled: Settle): Source {
     upTo: after === null ? null : Math.max(end, last),
     more: after === null || reading || lost !== null ? null : more,
     items:
-      body?.waiting.map((one) => ({
+      (kept === null ? body?.waiting : body && [...body.waiting, kept])?.map((one) => ({
         key: keyOf(one),
         at: one.askedAt,
         title: nameOf(one),
@@ -174,7 +226,7 @@ export function useRequests(settled: Settle): Source {
 }
 
 /** 開いている1件。次の1件に替わっても、同じ部品のまま（ボタンの場所と焦点が動かない）。 */
-function Request({ one, held, load, ensure, doing, setDoing, settle, vanish, left }: { one: Asked } & Hand) {
+function Request({ one, held, load, ensure, reread, rereadTwins, doing, setDoing, settle, vanish, left }: { one: Asked } & Hand) {
   const call = useCall();
   const { turn } = usePass();
   const staying = useStill();
@@ -186,6 +238,8 @@ function Request({ one, held, load, ensure, doing, setDoing, settle, vanish, lef
   const name = nameOf(one);
   const over = reading !== undefined && isOver(reading, one);
   useEffect(() => ensure(one.id, one.revision), [ensure, one, turn]);
+  useEffect(() => reread(one.id), [reread, one.id]); // 先に読んでおいた分は、開いたときに、読み直す：前の1件を見ているあいだに、替わっている
+  useEffect(() => rereadTwins(one.id), [rereadTwins, one.id, reading]);
   const gone = useRef(() => {});
   useLayoutEffect(() => {
     gone.current = () => doing === null && vanish(one);
@@ -219,7 +273,8 @@ function Request({ one, held, load, ensure, doing, setDoing, settle, vanish, lef
   const missed = async (what: string, can: string, seen: number, miss: Miss | null, still: () => boolean) => {
     if (miss !== null && missWord(miss) === null) return;
     const now = await left(one, seen, miss?.type === 'offline' ? `の申請は、もうありません。${what}が届いたか、ほかの端末で済んでいます` : NONE);
-    if (now !== 'here') return; // 替わったことは、上の知らせが言う
+    if (now === 'gone' || now === 'changed') return; // 替わったことは、上の知らせが言う
+    if (now === 'barred' && what === '承認') return announce(BARRED); // 押すボタンは、もう無い
     if (miss !== null) return tellMiss(`${name}の申請を${can}`, miss, still, CARD);
     notify({ tone: 'fail', key: CARD, still, text: `${name}の申請を${can}できませんでした。もう一度、押してください。` });
   };
@@ -236,6 +291,7 @@ function Request({ one, held, load, ensure, doing, setDoing, settle, vanish, lef
 
   /** 断る訳を選んでいる1件。 */
   const [choosing, setChoosing] = useState<string | null>(null);
+  if (choosing !== null && choosing !== one.id) setChoosing(null); // 断った申請は、同じ番号で戻ることがある
   const isChoosing = choosing === one.id;
   const justTurned = useFresh(String(isChoosing));
   const now: Outline = asked === null ? one : outlineOf(asked.content);
@@ -252,7 +308,7 @@ function Request({ one, held, load, ensure, doing, setDoing, settle, vanish, lef
             <Key of="A" />
           </Act>
         ) : (
-          <p className={styles.barred}>添えたルートの番号が、もう使われているので、承認できません。断ると、本人が出し直せます。</p>
+          <p className={styles.barred}>{BARRED}</p>
         )}
         <Button tone="quiet" aria-expanded={isChoosing} aria-keyshortcuts="R" onClick={({ timeStamp }) => justTurned(timeStamp) || fresh(timeStamp) || setChoosing(isChoosing ? null : one.id)}>
           断る
@@ -273,7 +329,7 @@ function Request({ one, held, load, ensure, doing, setDoing, settle, vanish, lef
       </div>
       <div className={styles.seen}>
         <Time ms={now.summary.totalMs} digits={2} className={styles.total} />
-        <Twins one={one} whole={whole} held={held} ensure={ensure} />
+        <Twins one={one} whole={whole} held={held} />
         <Facts one={one} now={now} whole={whole} />
       </div>
     </div>
@@ -307,22 +363,24 @@ function Film({ name, now, was }: { name: string; now: Outline; was: Outline | n
 }
 
 /** 同じ動画の、ほかの人の記録と申請。 */
-function Twins({ one, whole, held, ensure }: { one: Asked; whole: Whole | null } & Pick<Hand, 'held' | 'ensure'>) {
+function Twins({ one, whole, held }: { one: Asked; whole: Whole | null } & Pick<Hand, 'held'>) {
   const all = whole?.sameVideo ?? [];
   const some = all.slice(0, TWINS);
-  const ids = some.map(({ id }) => id).join(' ');
-  useEffect(() => {
-    for (const id of ids.split(' ')) if (id !== '') ensure(id);
-  }, [ids, ensure]);
   if (whole === null ? !one.sameVideo : all.length === 0) return null;
   const said = ({ kind, id }: (typeof all)[number]) => {
     const read = held.get(id);
     const [record, request] = [read?.whole?.record ?? null, read?.whole?.request ?? null];
-    const it = kind === 'record' ? record : request;
+    // 承認した申請は、同じ番号の、載っている記録になる：番号を聞いたあとで替わっていたら、いまあるほう。
+    const it = kind === 'record' ? (record ?? request) : (request ?? record);
     if (read === undefined) return '読んでいます';
     if (it === null) return read.miss === null ? 'もうありません' : '読めませんでした';
-    const where = kind === 'record' ? (record?.hidden ? '隠してある記録' : '載っている記録') : request?.declined ? '断った申請' : '確認待ちの申請';
-    return `${nameOf({ owner: read.whole?.owner ?? null })}　${exact(it.content.timing.totalMs)}　${where}`;
+    const where = it === record ? (record.hidden ? '隠してある記録' : '載っている記録') : request?.declined ? '断った申請' : '確認待ちの申請';
+    return (
+      <>
+        <bdi>{nameOf({ owner: read.whole?.owner ?? null })}</bdi>
+        {`　${exact(it.content.timing.totalMs)}　${where}`}
+      </>
+    );
   };
   return (
     <section aria-label="同じ動画の、ほかの人の分" className={styles.twins}>
@@ -354,7 +412,18 @@ function Facts({ one, now, whole }: { one: Asked; now: Outline; whole: Whole | n
       <dt>走った日</dt>
       <dd>{summary.date === null ? '分からない' : dateWord(summary.date)}</dd>
       <dt>名前</dt>
-      <dd>{runner === undefined ? '名前なし' : `${runner.ja}（${runner.romaji}）`}</dd>
+      <dd>
+        {runner === undefined ? (
+          '名前なし'
+        ) : (
+          <>
+            <bdi>{runner.ja}</bdi>
+            {`（${runner.romaji}）`}
+          </>
+        )}
+        {/* 承認すると、この名前で載る（DK-0147）。 */}
+        {whole === null || whole.nameOutdated === false ? null : <p className={styles.mark}>{whole.nameOutdated ? '管理者が直す前の名前に、戻っています' : '管理者が直す前の名前に戻っているかは、分かりません'}</p>}
+      </dd>
     </>
   );
   if (one.fixes) {
@@ -376,12 +445,12 @@ function Facts({ one, now, whole }: { one: Asked; now: Outline; whole: Whole | n
                   <dd>
                     <span className={styles.was}>
                       <span className="sr-only">前：</span>
-                      {was}
+                      <bdi>{was}</bdi>
                     </span>
                     <span aria-hidden="true"> → </span>
                     <span>
                       <span className="sr-only">後：</span>
-                      {now}
+                      <bdi>{now}</bdi>
                     </span>
                   </dd>
                 </div>

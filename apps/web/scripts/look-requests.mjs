@@ -25,7 +25,7 @@ const contentOf = (n, { category = ['solo', 'pui', {}], ...more } = {}) => {
 const ownerOf = (n, name = { ja: `走る人${n}`, romaji: `Runner ${n}` }) => ({ accountId: `w${n}`, runner: name && { id: uuid('b', n), name } });
 /** 申請1件。at：何分めに来たか。content：中身の、替える所。record：直す申請の、載っている記録の中身。 */
 const asked = (n, { at = n, content = {}, record = null, owner = ownerOf(n), ...more } = {}) => ({
-  id: uuid('a', n), revision: 1, askedAt: NOW - DAY + at * MINUTE, declined: null, route: null, approvable: true, owner, content: contentOf(n, content), record: record && contentOf(n, record), ...more,
+  id: uuid('a', n), revision: 1, askedAt: NOW - DAY + at * MINUTE, declined: null, route: null, approvable: true, nameOutdated: false, owner, content: contentOf(n, content), record: record && contentOf(n, record), ...more,
 });
 const filmOf = ({ content: { video } }) => video.id ?? video.url;
 /** 載っている記録1件（同じ動画の、ほかの人の分）。 */
@@ -34,7 +34,7 @@ const published = (n, { content = {}, hidden = false } = {}) => ({ id: uuid('c',
 /** 作り物の、記録の申請の入れ物。答えの形は、サーバーの records/review.ts。size：一覧の1枚の数。slow：番号 → 1件の全部を、答える前に待つ物。 */
 class Book {
   constructor(all = [], { records = [], size = 50 } = {}) {
-    Object.assign(this, { all, records, size, slow: {}, asked: [] });
+    Object.assign(this, { all, records, size, slow: {}, asked: [], sent: 0 });
   }
   get open() {
     return this.all.filter(({ declined }) => declined === null).sort((a, b) => a.askedAt - b.askedAt);
@@ -45,10 +45,16 @@ class Book {
   drop(id) {
     this.all = this.all.filter((one) => one.id !== id);
   }
-  /** 本人が直して、出し直した。 */
+  /** 承認した（ここでも、ほかの端末でも）：同じ番号の、載っている記録になる。 */
+  publish(id) {
+    const { owner, content } = this.find(id);
+    this.records = [...this.records.filter((one) => one.id !== id), { id, owner, content, hidden: false }];
+    this.drop(id);
+  }
+  /** 本人が直して、出し直した（断ったあとでも）：並びの、いちばん後ろへ移る。 */
   amend(id, n, content) {
     const one = this.find(id);
-    Object.assign(one, { revision: one.revision + 1, content: contentOf(n, content) });
+    Object.assign(one, { revision: one.revision + 1, askedAt: NOW + (this.sent += 1), declined: null, content: contentOf(n, content) });
   }
   twins({ id, content, owner }) {
     const other = (one) => one.id !== id && one.owner.accountId !== owner.accountId && filmOf(one) === filmOf({ content });
@@ -74,7 +80,7 @@ class Book {
         if (one === undefined && record === undefined) return json(200, { refused: 'gone' });
         const shown = record ?? (one.record && { content: one.record, hidden: false });
         return json(200, {
-          source: null, owner: (one ?? record).owner, sameVideo: this.twins(one ?? record), outdated: false, nameOutdated: false,
+          source: null, owner: (one ?? record).owner, sameVideo: this.twins(one ?? record), outdated: false, nameOutdated: one === undefined ? false : one.nameOutdated,
           record: shown && { id, revision: 1, publishedAt: NOW - 9 * DAY, changedAt: NOW - 9 * DAY, hidden: shown.hidden, dropped: [], content: shown.content },
           request: one ? { ...pick(one), fixes: one.record !== null, content: one.content, route: one.route } : null,
         });
@@ -82,7 +88,7 @@ class Book {
       'records/approve': (body) => {
         const one = fits(body);
         const approved = one !== null && one.approvable;
-        if (approved) this.drop(one.id);
+        if (approved) this.publish(one.id);
         return json(200, { approved });
       },
       'records/decline': (body) => {
@@ -195,7 +201,7 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
     },
 
     async '申請：直す申請'(browser) {
-      const page = await look(browser, [asked(1, { record: {}, content: { timing: { kind: 'total', totalMs: 1_190_000 }, description: '直した' } }), asked(2, { record: { video: { kind: 'youtube', id: film(99), startMs: 3000 } } }), asked(3, { record: {} })]);
+      const page = await look(browser, [asked(1, { record: {}, content: { timing: { kind: 'total', totalMs: 1_190_000 }, description: '直した' } }), asked(2, { record: { video: { kind: 'youtube', id: film(99), startMs: 3000 } } }), asked(3, { record: {} }), asked(4, { record: { timing: { kind: 'total', totalMs: 1_204_345 } } })]);
       await carded(page, '走る人1');
       await ready(page);
       const changes = region(page, '直す所');
@@ -208,6 +214,11 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       await button(page, '承認する').click();
       await carded(page, '走る人3');
       same('違う所が無ければ、そう言う', await changes.getByText('載っている記録と、同じ中身です').waitFor().then(() => true), true);
+      await ready(page);
+      await button(page, '承認する').click();
+      await carded(page, '走る人4');
+      await ready(page);
+      same('ふつうの桁では同じに見える違いは、細かい桁まで出す', await changes.locator('dl > div').allTextContents(), ['タイム前：20:04.345 → 後：20:04.340']);
       quiet(page, '直す申請');
     },
 
@@ -215,6 +226,7 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       const COUNT = 20;
       const all = Array.from({ length: COUNT }, (_, i) => asked(i + 1, { at: (i + 1) * 2 }));
       const people = [3, 11, 31].map((at, i) => someone(i + 1, { appliedAt: NOW - DAY + at * MINUTE }));
+      const order = [...all.map((one) => [one.askedAt, one.owner.runner.name.ja]), ...people.map((one) => [one.appliedAt, one.discordName])].sort(([a], [b]) => a - b).map(([, name]) => name);
       const page = await look(browser, all, { desk: { applications: [...people] } });
       const done = [];
       for (let i = 0; i < COUNT + people.length; i++) {
@@ -251,7 +263,7 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       const [approved, declined] = [last('approve'), last('decline')];
       same('見えていた1件の番号と、中身の番号が、送られている', records.map(([name]) => { const id = uuid('a', Number(name.slice(3))); return [name, approved.has(id) ? 'approve' : declined.get(id)?.why, (approved.get(id) ?? declined.get(id))?.revision]; }), records.map(([name, how, , , revision]) => [name, how, revision]));
       same('見えていたタイムと動画も、その1件のもの', records.map(([, , time, id]) => [time, id]), records.map(([name]) => { const n = Number(name.slice(3)); return [timeOf(contentOf(n)), film(n)]; }));
-      same('古い順（入室の申請も、混ざる）', done.map(([name]) => name), [...all.map((one) => [one.askedAt, one.owner.runner.name.ja]), ...people.map((one) => [one.appliedAt, one.discordName])].sort(([a], [b]) => a - b).map(([, name]) => name));
+      same('古い順（入室の申請も、混ざる）', done.map(([name]) => name), order);
       same('許可したのは、ボタンを押した人だけ', page.desk.said.filter(([name]) => name === 'applications/grant').length, people.length);
       quiet(page, '続けて');
     },
@@ -376,6 +388,348 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       quiet(other, '進む');
     },
 
+    async '申請：同じ動画の、ほかの人の分は、いまの様子'(browser) {
+      const twin = { content: { video: { kind: 'youtube', id: film(1), startMs: null } } };
+      const lines = (page) => region(page, '同じ動画の、ほかの人の分').getByRole('listitem').allTextContents();
+      const line = (n, where) => `走る人${n}　${timeOf(contentOf(n))}　${where}`;
+      const settled = async (page, want) => until(async () => lines(page), want);
+      const reader = async (all) => {
+        const page = await look(browser, all);
+        await shown(page, 1);
+        await ready(page);
+        await until(() => page.book.asked.includes(uuid('a', 2)), true); // 次の1件は、もう読んである
+        return page;
+      };
+      for (const [what, where] of [['承認', '載っている記録'], ['断る', '断った申請']]) {
+        const page = await reader([asked(1, twin), asked(2, twin), asked(3, twin)]);
+        same(`${what}：はじめは、2人とも確認待ち`, await settled(page, [line(2, '確認待ちの申請'), line(3, '確認待ちの申請')]), [line(2, '確認待ちの申請'), line(3, '確認待ちの申請')]);
+        if (what === '断る') {
+          await button(page, '断る').click();
+          await calm(page);
+        }
+        await button(page, what === '断る' ? DECLINE_WORDS.other : '承認する').click();
+        await carded(page, '走る人2');
+        same(`${what}：いま済ませた1件は、次の面では「${where}」`, await settled(page, [line(1, where), line(3, '確認待ちの申請')]), [line(1, where), line(3, '確認待ちの申請')]);
+        quiet(page, `同じ動画・${what}`);
+        await page.context().close();
+      }
+      const other = await reader([asked(1, twin), asked(2, twin)]);
+      other.book.publish(uuid('a', 1)); // ほかの端末で、承認した
+      await button(other, '承認する').click();
+      await carded(other, '走る人2');
+      same('ほかの端末が承認した相手は、載っている記録', await settled(other, [line(1, '載っている記録')]), [line(1, '載っている記録')]);
+      quiet(other, '同じ動画・ほかの端末');
+
+      const late = await reader([asked(1), asked(2)]);
+      late.book.all.push(asked(5, { content: { video: { kind: 'youtube', id: film(2), startMs: null } } })); // 先に読んだあとで、同じ動画の申請が来た
+      await askAgain(late);
+      await until(() => rest(late), ['走る人2', '走る人5']);
+      const row = await late.locator('ul[aria-label="このあと"] li').first().innerText();
+      await button(late, '承認する').click();
+      await carded(late, '走る人2');
+      same('並びが「同じ動画あり」と言う1件は、開くと、相手が出る', [row.includes('同じ動画あり'), await settled(late, [line(5, '確認待ちの申請')])], [true, [line(5, '確認待ちの申請')]]);
+      quiet(late, '同じ動画・あとから');
+    },
+
+    async '申請：出し直されて、まだ読んでいない続きへ移る'(browser) {
+      const long = async () => {
+        const page = await look(browser, Array.from({ length: 14 }, (_, i) => asked(i + 1)), { size: 6 });
+        await shown(page, 1);
+        await ready(page);
+        await until(async () => (await rest(page)).length, 11);
+        return page;
+      };
+      const now = async (page) => [await card(page), await did(page), await page.getByRole('heading', { level: 1 }).textContent()];
+      const CHANGED = '走る人1の申請は、中身が変わりました。もう1度見てから、押してください。';
+      for (const how of ['押して', '読み直して']) {
+        const page = await long();
+        page.book.amend(uuid('a', 1), 1, { description: '直した' });
+        await (how === '押して' ? button(page, '承認する').click() : askAgain(page));
+        await told(page, CHANGED);
+        await until(async () => (await words(page, 'dd')).includes('直した'), true);
+        await still(page);
+        same(`${how}気づいた：まだ待っているので、その1件のまま。直した中身を出す`, await now(page), ['走る人1', '', '確認待ち14件']);
+        await ready(page);
+        await button(page, '承認する').click();
+        await carded(page, '走る人2');
+        same(`${how}気づいた：見てから押せば、承認できる`, [await until(() => did(page), `済ませた1件：${nameOf(1)}を、承認しました`), said(page, 'approve').at(-1), await until(async () => (await now(page))[2], '確認待ち13件')], [`済ませた1件：${nameOf(1)}を、承認しました`, { id: uuid('a', 1), revision: 2 }, '確認待ち13件']);
+        quiet(page, `続きへ移る・${how}`);
+        await page.context().close();
+      }
+      // ほかの1件を開いたら、もとの並び：移った先は、まだ読んでいない続き。
+      const away = await long();
+      away.book.amend(uuid('a', 1), 1, { description: '直した' });
+      await askAgain(away);
+      await told(away, CHANGED);
+      await button(away, '走る人2を開く').click();
+      await carded(away, '走る人2');
+      same('ほかの1件を開くと、移った1件は、続きを読むまで出ない', [(await rest(away)).includes('走る人1'), (await now(away))[2]], [false, '確認待ち14件']);
+      for (const n of [2, 3, 4, 5]) {
+        await ready(away);
+        await button(away, '承認する').click();
+        await carded(away, `走る人${n + 1}`);
+      }
+      same('続きを読むと、いちばん後ろに出る', [await until(async () => (await rest(away)).at(-1), '走る人1'), (await rest(away)).filter((name) => name === '走る人1').length, (await now(away))[2]], ['走る人1', 1, '確認待ち10件']);
+      quiet(away, '続きへ移る・ほかへ');
+
+      // 1件の全部が読めなければ、移ったのか、済んだのか、まだ分からない。
+      const lost = await long();
+      lost.book.amend(uuid('a', 1), 1, { description: '直した' });
+      const answers = lost.desk.does['records/one'];
+      lost.desk.does['records/one'] = () => json(500, { error: 'failed' });
+      await button(lost, '承認する').click();
+      await lost.locator('[data-open]').getByText('この申請の全部を、読めませんでした。', { exact: false }).waitFor();
+      await still(lost);
+      same('分からないうちは、もう無いと言わない', (await now(lost)).slice(0, 2), ['走る人1', '']);
+      await calm(lost);
+      lost.desk.does['records/one'] = answers;
+      await button(lost.locator('[data-open]'), 'もう一度').click();
+      await told(lost, CHANGED);
+      quiet(lost, '続きへ移る・読めない');
+
+      // 読み直しだけで、もう無いと分かった。
+      const gone = await long();
+      gone.book.drop(uuid('a', 1));
+      await askAgain(gone);
+      await carded(gone, '走る人2');
+      same('読み直したら、もう無い：黙って替えずに、そう言う', [await until(() => did(gone), `済ませた1件：${nameOf(1)}の申請は、もうありませんでした`), await until(async () => (await now(gone))[2], '確認待ち13件')], [`済ませた1件：${nameOf(1)}の申請は、もうありませんでした`, '確認待ち13件']);
+      quiet(gone, '続きへ移る・もう無い');
+    },
+
+    async '申請：承認できない申請に、替わっていた'(browser) {
+      const page = await look(browser, [asked(1), asked(2)]);
+      const never = await ever(page);
+      await shown(page, 1);
+      await ready(page);
+      page.book.find(uuid('a', 1)).approvable = false; // 添えたルートの番号が、ほかで使われた
+      await button(page, '承認する').click();
+      await page.locator('[data-open]').getByText('添えたルートの番号が、もう使われている', { exact: false }).waitFor();
+      await still(page);
+      same('承認のボタンはもう無いので、「もう一度、押してください」と言わない', [await card(page), await button(page, '承認する').count(), await never(), await page.evaluate(() => document.activeElement === document.body)], ['走る人1', 0, [], false]);
+      page.desk.early['records/decline'] = json(429, {}, { 'retry-after': '20' });
+      await button(page, '断る').click();
+      await calm(page);
+      await button(page, DECLINE_WORDS.other).click();
+      await told(page, '走る人1の申請を断ることができませんでした。混んでいます。');
+      quiet(page, '承認できない');
+    },
+
+    async '申請：確かめを通したあとも、どの種類も答えが来てから'(browser) {
+      const page = await look(browser, [asked(1), asked(2)], { desk: { until: 0, applications: [someone(1, { appliedAt: NOW - DAY + 50 * MINUTE })] } });
+      await page.locator('[role=dialog]:not([data-closed])').waitFor();
+      const go = keep(page.desk, 'records/waiting');
+      await pass(page);
+      await until(() => page.desk.count('applications') > 1, true);
+      await still(page);
+      same('先に答えた種類の、新しいほうの1件を開かない。「確かめが、まだ」とも言わない', [await card(page), await page.getByText('パスキーの確かめが、まだです。').count()], ['確認待ち', 0]);
+      go();
+      same('そろってから、いちばん古い1件を開く', [await carded(page, '走る人1'), await rest(page)], ['走る人1', ['走る人2', '走者1']]);
+      // 確かめずに、窓を閉じたとき。
+      const shut = await look(browser, [asked(1)], { desk: { until: 0 } });
+      const box = shut.locator('[role=dialog]:not([data-closed])');
+      await box.waitFor();
+      await shut.keyboard.press('Escape');
+      await box.waitFor({ state: 'detached' });
+      same('窓を閉じたら、確かめる口を、1つだけ出す', await shut.locator('[data-open]').getByText('パスキーの確かめが、まだです。').count(), 1);
+    },
+
+    async '申請：断った申請が、同じ番号で戻る'(browser) {
+      const page = await look(browser, [asked(1), asked(2)]);
+      const reasons = page.getByRole('group', { name: '断る訳' });
+      await shown(page, 1);
+      await ready(page);
+      await button(page, '断る').click();
+      await calm(page);
+      await button(page, DECLINE_WORDS.other).click();
+      await carded(page, '走る人2');
+      page.book.amend(uuid('a', 1), 1, { description: '出し直し' });
+      await askAgain(page);
+      await until(() => rest(page), ['走る人1']);
+      await ready(page);
+      await button(page, '承認する').click();
+      await carded(page, '走る人1');
+      await ready(page);
+      same('断る訳は、閉じたところから', [await reasons.count(), (await words(page, 'dd')).includes('出し直し'), await fails(page)], [0, true, []]);
+      await page.keyboard.press('1');
+      await still(page);
+      same('1 を押しても、断らない', said(page, 'decline').length, 1);
+      quiet(page, '戻った申請');
+    },
+
+    async '申請：焦点を、なくさない'(browser) {
+      const link = { video: { kind: 'link', url: 'https://www.twitch.tv/videos/1' } };
+      const fixed = { record: {}, content: { description: '直した' } };
+      /** 焦点のある所。card：開いている1件そのもの（続けて押しても、何も起きない）。 */
+      const where = (page) => page.evaluate(() => { const at = document.activeElement; return at === document.body ? 'どこにも無い' : at.hasAttribute('data-open') ? 'card' : (at.getAttribute('aria-label') ?? at.textContent); });
+      const open = async (all, options) => { const page = await look(browser, all, options); await carded(page, '走る人1'); await ready(page); return page; };
+      /** at に居て、then で、その物が消えたあと、焦点がどこにあるか。 */
+      const lose = async (what, page, at, then) => {
+        await at.focus();
+        await at.evaluate((el) => { globalThis.at = el; });
+        await calm(page);
+        await then();
+        await until(() => page.evaluate(() => globalThis.at.isConnected), false);
+        same(`${what}：焦点は、開いている1件へ`, await until(() => where(page), 'card'), 'card');
+      };
+      const page = await open([asked(1), asked(2), asked(3, fixed), asked(4, { content: link }), asked(5), asked(6), asked(7), asked(8)]);
+      await lose('動画の操作を押して、A で次へ', page, button(page, '2倍'), () => page.keyboard.press('a'));
+      await carded(page, '走る人2');
+      await ready(page);
+      await lose('並びの「開く」に居て、J で、その1件を開く', page, button(page, '走る人3を開く'), () => page.keyboard.press('j'));
+      await carded(page, '走る人3');
+      await ready(page);
+      await lose('「動画を見る」を押す', page, button(page, '動画を見る'), () => page.keyboard.press('Enter'));
+      await ready(page);
+      await page.keyboard.press('a'); // いちばん古い、2へ
+      await carded(page, '走る人2');
+      await ready(page);
+      await page.keyboard.press('a');
+      await carded(page, '走る人4');
+      await ready(page);
+      await lose('YouTube でない動画の、住所に居て、A で次へ', page, page.getByRole('link', { name: link.video.url }), () => page.keyboard.press('a'));
+      await carded(page, '走る人5');
+      await ready(page);
+      await lose('動画の操作に居て、動画が替わる', page, button(page, '5秒進める'), async () => { page.book.amend(uuid('a', 5), 5, { video: { kind: 'youtube', id: film(55), startMs: null } }); await askAgain(page); });
+      await ready(page);
+      await lose('並びの「開く」に居て、その行が消える', page, button(page, '走る人7を開く'), async () => { page.book.drop(uuid('a', 7)); await askAgain(page); });
+      await lose('動画の枠の中に居て、その1件が、もう無い', page, page.locator('iframe'), async () => { page.book.drop(uuid('a', 5)); await askAgain(page); });
+      await carded(page, '走る人6');
+      await ready(page);
+      await page.keyboard.press('a');
+      await carded(page, '走る人8');
+      await ready(page);
+      await lose('「後回し」に居て、さいごの1件を済ませる', page, button(page, '後回し'), () => page.keyboard.press('a'));
+      await page.getByText('確認待ちは、ありません').waitFor();
+      quiet(page, '焦点');
+
+      const mixed = await open([asked(1)], { desk: { applications: [someone(1, { appliedAt: NOW })] } });
+      await mixed.keyboard.press('r');
+      await lose('「断る」に居て、1 で断り、入室の申請に替わる', mixed, button(mixed, '断る'), () => mixed.keyboard.press('1'));
+      await carded(mixed, '走者1');
+      quiet(mixed, '焦点・入室');
+    },
+
+    async '申請：替わってすぐの押しと、置いたままのキー'(browser) {
+      const many = () => Array.from({ length: 12 }, (_, i) => asked(i + 1));
+      const page = await look(browser, many());
+      await shown(page, 1);
+      await ready(page);
+      await until(() => page.book.asked.includes(uuid('a', 2)), true); // 次の1件は、もう読んである：替わった、すぐあとから、押せる
+      /** 次の1件に替わってから、wait ミリ秒あとに、承認を押す（時計は、画面の中の物で測る）。 */
+      const soon = (wait) => page.evaluate((ms) => new Promise((done) => {
+        const card = document.querySelector('[data-open]');
+        const was = card.getAttribute('aria-label');
+        const press = () => card.querySelector('[aria-keyshortcuts=A]').click();
+        const look = new MutationObserver(() => {
+          if (card.getAttribute('aria-label') === was) return;
+          look.disconnect();
+          const at = performance.now();
+          const wait = () => (performance.now() - at < ms ? requestAnimationFrame(wait) : (press(), done(performance.now() - at)));
+          wait();
+        });
+        look.observe(card, { attributes: true });
+        press();
+      }), wait);
+      const late = await soon(150);
+      await still(page);
+      same('替わって 0.5 秒は、押せる形でも、承認しない', late >= 480 ? '機械が重くて、見られない' : said(page, 'approve').map(({ id }) => id), [uuid('a', 1)]);
+      await ready(page);
+      for (let i = 0; i < 10; i++) { await page.keyboard.press('a'); await page.waitForTimeout(40); }
+      await still(page);
+      same('A を続けて 10 回押しても、いちどに、1件', said(page, 'approve').length <= 3 && new Set(said(page, 'approve').map(({ id }) => id)).size === said(page, 'approve').length, true);
+      await ready(page);
+      await page.keyboard.press('r');
+      await until(() => button(page, DECLINE_WORDS.other).count(), 1);
+      await calm(page);
+      const now = await card(page);
+      await page.keyboard.press('1');
+      await until(async () => (await card(page)) !== now, true);
+      await page.keyboard.press('1');
+      await still(page);
+      same('断るのも、1件', said(page, 'decline').length, 1);
+      quiet(page, '替わってすぐ');
+
+      // 置いたキーの下で、1件が替わる。
+      const held = await look(browser, many());
+      await shown(held, 1);
+      await ready(held);
+      await button(held, '承認する').focus();
+      await held.keyboard.down(' ');
+      held.book.drop(uuid('a', 1));
+      await askAgain(held);
+      await carded(held, '走る人2');
+      await ready(held);
+      await held.keyboard.up(' ');
+      await still(held);
+      same('Space を置いているあいだに、次の1件に替わったら、離しても、承認しない', [await focused(held), said(held, 'approve')], ['承認するA', []]);
+      await held.keyboard.press(' ');
+      await carded(held, '走る人3');
+      await ready(held);
+      await held.keyboard.press('Enter');
+      await carded(held, '走る人4');
+      await ready(held);
+      await button(held, '承認する').evaluate((el) => el.click()); // 読み上げの道具の押し
+      await carded(held, '走る人5');
+      same('そのあとの、ふつうの Space・Enter・読み上げの押しは、1度で効く', said(held, 'approve').map(({ id }) => id), [2, 3, 4].map((n) => uuid('a', n)));
+      quiet(held, '置いたままのキー');
+    },
+
+    async '申請：同じ動画の、次の1件でも、枠は作り直す'(browser) {
+      const twin = { content: { video: { kind: 'youtube', id: film(1), startMs: null } } };
+      const page = await look(browser, [asked(1, twin), asked(2, twin)]);
+      await shown(page, 1);
+      await ready(page);
+      await until(async () => (await tube(page).textContent()).includes('x2'), true);
+      await page.keyboard.press('m');
+      await until(async () => (await tube(page).textContent()).includes('音あり'), true);
+      await page.locator('iframe').evaluate((el) => { el.dataset.old = ''; });
+      await page.keyboard.press('j');
+      await carded(page, '走る人2');
+      await until(async () => (await tube(page).textContent()).includes('x2'), true);
+      same('前の枠は残らず、音を消して、はじめから', [await page.locator('iframe').count(), await page.locator('iframe[data-old]').count(), (await tube(page).textContent()).includes('音なし'), await button(page, '音を出す').count()], [1, 0, true, 1]);
+      quiet(page, '同じ動画の枠');
+    },
+
+    async '申請：名前'(browser) {
+      const [RIGHT, LEFT] = [{ ja: 'שלום', romaji: 'Shalom' }, { ja: 'مرحبا', romaji: 'Marhaba' }];
+      const twin = { content: { video: { kind: 'youtube', id: film(1), startMs: null } } };
+      const page = await look(browser, [asked(1, { owner: ownerOf(1, RIGHT), ...twin }), asked(2, { owner: ownerOf(2, LEFT), ...twin, nameOutdated: true }), asked(3, { owner: ownerOf(3, RIGHT), record: { description: RIGHT.ja }, content: { description: '12' }, nameOutdated: null }), asked(4)]);
+      /** その所の字の、左の端の順。 */
+      const along = (place, all) => place.evaluate((el, words) => {
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        while (walk.nextNode()) nodes.push(walk.currentNode);
+        const left = (word) => {
+          const node = nodes.find((one) => one.data.includes(word));
+          const range = document.createRange();
+          range.setStart(node, node.data.indexOf(word));
+          range.setEnd(node, node.data.indexOf(word) + word.length);
+          return range.getBoundingClientRect().left;
+        };
+        return words.toSorted((a, b) => left(a) - left(b));
+      }, all);
+      const named = page.locator('[data-open] dt', { hasText: '名前' }).locator('+ dd');
+      await carded(page, RIGHT.ja);
+      await ready(page);
+      const [one, two] = [timeOf(contentOf(1)), timeOf(contentOf(2))];
+      const line = region(page, '同じ動画の、ほかの人の分').getByRole('listitem').first();
+      await until(async () => (await line.textContent()).includes(two), true);
+      same('右から左へ書く名前でも、同じ動画の行は、名前・タイム・どこに、の順', await along(line, [LEFT.ja, two, '確認待ち']), [LEFT.ja, two, '確認待ち']);
+      same('並びの行も、名前・タイムの順', await along(page.locator('ul[aria-label="このあと"] li p').first(), [LEFT.ja, two]), [LEFT.ja, two]);
+      same('直す前の名前でなければ、何も言わない', await named.textContent(), `${RIGHT.ja}（${RIGHT.romaji}）`);
+      await button(page, '承認する').click();
+      await carded(page, LEFT.ja);
+      same('済ませた1件の行も', await along(page.locator('[data-open] + [role=status]'), ['済ませた', RIGHT.ja, one, '承認']), ['済ませた', RIGHT.ja, one, '承認']);
+      await ready(page);
+      same('名前が、管理者の直す前のものに戻っていたら、名前のそばで言う', await named.innerText().then((text) => text.replaceAll(/\s*\n\s*/g, '｜')), `${LEFT.ja}（${LEFT.romaji}）｜管理者が直す前の名前に、戻っています`);
+      await button(page, '承認する').click();
+      await carded(page, RIGHT.ja);
+      await ready(page);
+      same('分からないときは、そう言う', (await named.innerText()).split('\n').at(-1), '管理者が直す前の名前に戻っているかは、分かりません');
+      same('前と後も、その順', await along(region(page, '直す所').locator('dd').first(), [RIGHT.ja, '→', '12']), [RIGHT.ja, '→', '12']);
+      quiet(page, '名前');
+    },
+
     async '申請：全部を読むまで、押せない'(browser) {
       const all = [asked(1, { content: { description: '説明' } }), asked(2), asked(3)];
       let go = () => {};
@@ -455,6 +809,20 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       await button(late, '承認する').click();
       await carded(late, '走る人1');
       same('済ませると、いちばん古い1件へ', said(late, 'approve'), [{ id: uuid('a', 12), revision: 1 }]);
+      // 読んである分の、終わりの1件を、先に済ませる。
+      const end = await look(browser, Array.from({ length: 24 }, (_, i) => asked(i + 1)), { size: 12, desk: { applications: [11.5, 11.7].map((at, i) => someone(i + 1, { appliedAt: NOW - DAY + at * MINUTE })) } });
+      await shown(end, 1);
+      await ready(end);
+      const rows = names(2, 3, 4, 5, 6, 7, 8, 9, 10, 11, '走者1', '走者2');
+      same('読んである分の終わりまで', await rest(end), [...rows, '走る人12']);
+      await button(end, '走る人12を開く').click();
+      await carded(end, '走る人12');
+      await ready(end);
+      await button(end, '承認する').click();
+      await carded(end, '走る人1');
+      await still(end);
+      same('済ませても、出ていた行は、消えない', await rest(end), rows);
+      quiet(end, '終わりの1件');
       quiet(page, '続き');
       quiet(late, '遅い続き');
     },
@@ -479,7 +847,7 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       same('また U', [await press('u', '走る人1'), await rest(page), await button(page, '後回しを戻す').getAttribute('aria-disabled')], ['走る人1', ['走る人2', '走者1', '走る人3'], 'true']);
       // 効かない所。
       await ready(page);
-      for (const key of ['Control+a', 'Alt+a', 'Meta+a', 'Shift+Tab']) await page.keyboard.press(key);
+      for (const key of ['Control+a', 'Alt+a', 'Meta+a', 'Shift+a', 'Shift+A', 'Shift+Tab']) await page.keyboard.press(key);
       await page.getByText('先に声をかけた人の控え').click();
       await page.getByRole('main').getByRole('textbox').first().click();
       await page.keyboard.type('arh1');
@@ -631,7 +999,8 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       await page.locator('header').first().waitFor();
       await ready(page);
       await still(page);
-      const above = (px) => page.evaluate((px) => { document.querySelector('header').style.paddingBottom = `${px}px`; }, px);
+      // 送ってあると、ブラウザが送りを合わせて、画面の上では動かないことがある（動いていなければ、受ける）：合わせない形にして、動かす。
+      const above = (px) => page.evaluate((px) => { document.documentElement.style.overflowAnchor = 'none'; document.querySelector('header').style.paddingBottom = `${px}px`; }, px);
       const tap = async (name) => { const { x, y, width, height } = await button(page, name).boundingBox(); await page.touchscreen.tap(x + width / 2, y + height / 2); };
       const sent = () => [said(page, 'approve').length, said(page, 'decline').length];
       const why = DECLINE_WORDS[DECLINE_REASONS[1]];

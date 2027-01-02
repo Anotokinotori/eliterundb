@@ -1,6 +1,7 @@
 // 押すまぎわに、上の何かが増えたり縮んだりして、指の下に来た操作を、受けない。
 import { type MouseEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { FRESH, isKeyed } from './fresh.ts';
+import { isPress } from './keys.ts';
 import { watchSize } from './size.ts';
 
 type Spot = { readonly x: number; readonly y: number };
@@ -76,13 +77,16 @@ function around(box: Element): Set<Element> {
  * 指を置いたまま、場所が動いて、離したときに別のボタンが下にあると、そのボタンが押されたことになる。これは、どれだけ長く置いていても止める。
  * ボタンの少し外を触れたときは、ブラウザが近くのボタンに寄せることがある（iPhone など）：触れた所からいちばん近いボタンで、触れてから動いていなければ、受ける。
  * what：いま出している1件（同じボタンのまま、中身だけ替わる面で渡す）。置いているあいだに替わったら、同じボタンでも止める。
- * キーで押した分は、場所によらないので、通す。見張りが知らせる前に押されることもあるので、押されたときにも測る。
+ * キーで押した分は、場所によらないので、通す。ただし、キー（Space は、離したときに押したことになる）を置いているあいだに、出している1件が替わったら、止める。
+ * 見張りが知らせる前に押されることもあるので、押されたときにも測る。
  */
 export function useSteady(box: RefObject<HTMLElement | null>, what: string | null = null) {
   const last = useRef<Look<Element> | null>(null);
   const moved = useRef(new WeakMap<Element, number>());
   /** いま置いている指（マウス）が、はじめに触れたボタン（ボタンでなければ、いちばん近いもの）と、そのときに出していた1件。still：これよりあとに動いていたら、受けない時刻。置いていなければ null。 */
   const held = useRef<{ readonly one: Element | null; readonly what: string | null; readonly still: number } | null>(null);
+  /** いま置いているキー（Space・Enter）と、置いたときに出していた1件。置いていなければ（読み上げの道具の押しも） null。 */
+  const keyed = useRef<{ readonly key: string; readonly what: string | null } | null>(null);
   const look = useCallback(() => {
     if (box.current === null) return;
     const now = lookAt(box.current);
@@ -111,16 +115,36 @@ export function useSteady(box: RefObject<HTMLElement | null>, what: string | nul
     const cancel = () => {
       held.current = null;
     };
+    const press = (event: KeyboardEvent) => {
+      if (isPress(event)) keyed.current ??= { key: event.key, what };
+    };
+    const drop = () => {
+      keyed.current = null;
+    };
+    const release = ({ key }: KeyboardEvent) => {
+      if (key === keyed.current?.key) setTimeout(drop); // 押したことになるのは、離した知らせの、すぐあと
+    };
     window.addEventListener('pointerdown', down, true);
     window.addEventListener('pointercancel', cancel, true);
+    window.addEventListener('keydown', press, true);
+    window.addEventListener('keyup', release, true);
+    window.addEventListener('blur', drop);
     return () => {
       window.removeEventListener('pointerdown', down, true);
       window.removeEventListener('pointercancel', cancel, true);
+      window.removeEventListener('keydown', press, true);
+      window.removeEventListener('keyup', release, true);
+      window.removeEventListener('blur', drop);
     };
   }, [box, what]);
   return (event: MouseEvent) => {
     const one = (event.target as Element).closest(PRESS);
-    if (isKeyed(event)) return;
+    if (isKeyed(event)) {
+      if (keyed.current === null || keyed.current.what === what) return;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     const from = held.current;
     held.current = null;
     if (one === null) return;

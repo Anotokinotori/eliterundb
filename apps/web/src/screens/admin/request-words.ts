@@ -29,8 +29,7 @@ export function longer(was: Waiting, more: Waiting): Waiting {
   const got = new Set(more.waiting.map(({ id }) => id));
   return { ...more, waiting: [...was.waiting.filter(({ id }) => !got.has(id)), ...more.waiting].sort((a, b) => (after(a, b) ? 1 : -1)) };
 }
-/** 読み直した1枚めが、この1件の所まで届いているか（届いていて、無ければ、もう待っていない）。 */
-export const reaches = ({ waiting, next }: Waiting, one: Asked) => next === null || waiting.some((other) => !after(one, other));
+export const isIn = ({ waiting }: Waiting, { id }: Pick<Asked, 'id'>) => waiting.some((one) => one.id === id);
 
 type Content = NonNullable<Whole['request']>['content'];
 /** 全部の中身から、一覧と同じ形を作る。 */
@@ -38,11 +37,20 @@ export function outlineOf(content: Content): Outline {
   const parts = splitContent(content as RecordContent);
   return { summary: recordSummary(parts) as Outline['summary'], description: parts.description, link: parts.link };
 }
+/** もう待っていないか（取り下げた・承認した・断った）。 */
+export const isDone = ({ request }: Whole) => request === null || request.declined !== null;
+/** 1件の全部のほうが新しければ（出し直された）、一覧の1行も、それに合わせる。 */
+export function renewed(one: Asked, whole: Whole | null): Asked {
+  const request = whole?.request ?? null;
+  return whole === null || request === null || request.revision <= one.revision ? one : { ...one, ...outlineOf(request.content), revision: request.revision, askedAt: request.askedAt, owner: whole.owner ?? one.owner, sameVideo: whole.sameVideo.length > 0 };
+}
 
 export const exact = (ms: number) => {
   const { main, rest } = timeText(ms, 2);
   return main + rest;
 };
+/** 1/1000 秒まで。 */
+const finest = (ms: number) => `${timeText(ms).main}.${String(ms % 1000).padStart(3, '0')}`;
 export const dateWord = (date: string) => {
   const [year, month, day] = date.split('-').map(Number);
   return `${year}年${month}月${day}日`;
@@ -67,37 +75,38 @@ export const sameFilm = (a: Outline, b: Outline) => videoWord(a) === videoWord(b
 export type Change = { readonly what: string; readonly was: string; readonly now: string };
 const NONE = 'なし';
 const REWRITTEN = ['前の中身', '直した中身'] as const;
-/** 編成の違い。人数が同じなら、替わった人だけを、1人ずつ。 */
-function team(was: readonly string[] | null, now: readonly string[] | null): Change[] {
-  if (was === null || now === null || was.length !== now.length) return [{ what: '編成', was: was?.join('\n') ?? UNKNOWN, now: now?.join('\n') ?? UNKNOWN }];
-  return was.map((one, i) => ({ what: `編成の${i + 1}人め`, was: one, now: now[i] ?? UNKNOWN }));
-}
-/** 違う所だけを、前と後で。中身を出さないものは、直したことだけを言う。 */
+/** 違う所だけを、前と後で。中身を出さないものは、直したことだけを言う。違うのに、同じ字になるものは、細かい桁まで出すか、直したことだけを言う。 */
 export function changesOf(catalog: Catalog, was: Content, now: Content): Change[] {
   const [a, b] = [splitContent(was as RecordContent), splitContent(now as RecordContent)];
-  const member = ({ character, constellation, weapon }: NonNullable<typeof a.core.team>[number]) =>
+  type Parts = typeof a;
+  const member = ({ character, constellation, weapon }: NonNullable<Parts['core']['team']>[number]) =>
     `${fullName(catalog, character)} ${constellation ?? '?'}${SAYS.constellation}・${weapon === null ? UNKNOWN : `${weaponName(catalog, weapon.weapon)} ${refinementMark(weapon.refinement ?? '?')}`}`;
-  const startOf = ({ video }: typeof a.core) => (video.kind === 'youtube' && video.startMs !== null ? exact(video.startMs) : UNKNOWN);
-  const said = (what: string, get: (parts: typeof a) => string): Change => ({ what, was: get(a), now: get(b) });
-  const hidden = (what: string, get: (parts: typeof a) => unknown): Change => {
+  /** get：くらべる物。ways：その字の書き方。前と後が違う字になる、はじめの1つを使う。 */
+  const said = <T>(what: string, get: (parts: Parts) => T, ...ways: readonly ((it: T) => string)[]): Change[] => {
     const [x, y] = [get(a), get(b)];
-    if (JSON.stringify(x) === JSON.stringify(y)) return { what, was: '', now: '' };
-    return x === null ? { what, was: NONE, now: 'あり' } : y === null ? { what, was: 'あり', now: NONE } : { what, was: REWRITTEN[0], now: REWRITTEN[1] };
+    if (JSON.stringify(x) === JSON.stringify(y)) return [];
+    const way = ways.find((write) => write(x) !== write(y));
+    return [{ what, was: way?.(x) ?? REWRITTEN[0], now: way?.(y) ?? REWRITTEN[1] }];
   };
-  const video = (parts: typeof a) => videoWord({ summary: recordSummary(parts) as Outline['summary'], description: null, link: parts.link });
+  const or = <T>(none: string, write: (it: T) => string) => (it: T | null) => (it === null ? none : write(it));
+  const same = (word: string) => word;
+  const hidden = (what: string, get: (parts: Parts) => unknown) => said(what, get, (it) => (it === null ? NONE : 'あり'));
+  const teams = ({ core }: Parts) => core.team;
+  const [x, y] = [teams(a), teams(b)];
   return [
-    said('タイム', ({ core }) => exact(core.totalMs)),
-    said('動画', video),
-    said('動画の中の、始まり', ({ core }) => startOf(core)),
-    said('部門', ({ core }) => rulesWord(core.rules)),
-    said('走った日', ({ core }) => (core.date === null ? UNKNOWN : dateWord(core.date))),
-    said('ゲームの版', ({ core }) => core.gameVersion ?? UNKNOWN),
-    ...team(a.core.team?.map(member) ?? null, b.core.team?.map(member) ?? null),
-    said('説明', ({ description }) => description ?? NONE),
-    said('ロード除外', ({ extras }) => (extras.loadExcludedMs === null ? NONE : exact(extras.loadExcludedMs))),
-    hidden('区切り', ({ extras }) => extras.splits),
-    hidden('ルート', ({ extras }) => extras.route),
-    hidden('鶴観の配置', ({ extras }) => extras.tsurumi),
-    hidden('聖遺物など', ({ extras }) => extras.build),
-  ].filter((one) => one.was !== one.now);
+    ...said('タイム', ({ core }) => core.totalMs, exact, finest),
+    ...said('動画', ({ core, link }) => (core.video.kind === 'youtube' ? `https://youtu.be/${core.video.id}` : link), or(UNKNOWN, same)),
+    ...said('動画の中の、始まり', ({ core }) => (core.video.kind === 'youtube' ? core.video.startMs : null), or(UNKNOWN, exact), or(UNKNOWN, finest)),
+    ...said('部門', ({ core }) => core.rules, rulesWord),
+    ...said('走った日', ({ core }) => core.date, or(UNKNOWN, dateWord)),
+    ...said('ゲームの版', ({ core }) => core.gameVersion, or(UNKNOWN, same)),
+    // 編成は、人数が同じなら、替わった人だけを、1人ずつ。
+    ...(x === null || y === null || x.length !== y.length ? said('編成', teams, or(UNKNOWN, (all) => all.map(member).join('\n'))) : x.flatMap((_, i) => said(`編成の${i + 1}人め`, (parts) => teams(parts)?.[i] ?? null, or(UNKNOWN, member)))),
+    ...said('説明', ({ description }) => description, or(NONE, same)),
+    ...said('ロード除外', ({ extras }) => extras.loadExcludedMs, or(NONE, exact), or(NONE, finest)),
+    ...hidden('区切り', ({ extras }) => extras.splits),
+    ...hidden('ルート', ({ extras }) => extras.route),
+    ...hidden('鶴観の配置', ({ extras }) => extras.tsurumi),
+    ...hidden('聖遺物など', ({ extras }) => extras.build),
+  ];
 }

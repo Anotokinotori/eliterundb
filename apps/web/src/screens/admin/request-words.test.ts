@@ -2,7 +2,7 @@ import { catalogOf, categoryOf, type CharacterKey, recordContentSchema, type Wea
 import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';
 import { expect, test } from 'vitest';
 import { fullName, weaponName } from '../../game/names.ts';
-import { type Asked, changesOf, extrasOf, longer, outlineOf, reaches, rejoined, rulesWord, sameFilm, type Waiting } from './request-words.ts';
+import { type Asked, changesOf, extrasOf, longer, outlineOf, rejoined, renewed, rulesWord, sameFilm, type Waiting, type Whole } from './request-words.ts';
 
 const catalog = catalogOf(CATALOG_BASE);
 const row = (at: number, revision = 1) => ({ id: `r${at}`, askedAt: at, revision }) as Asked;
@@ -21,10 +21,6 @@ test('1枚めを読み直しても、手元の続きは残る。1枚めの範囲
   expect(rejoined(was, page([1, 3, 6], 'a')).next).toBe('a'); // 手元の続きを、越えた
   expect(rejoined(page([1, 2, 3], null), page([1, 2], 'a')).next).toBe('a'); // 終わりまで読んでいたが、そのあとに増えたかもしれない
   expect(ids(rejoined(was, page([1, 3], null)))).toBe('r1 r3'); // 全部が、1枚に入った
-});
-
-test('読み直した1枚が、その1件の所まで届いたか', () => {
-  expect([reaches(page([1, 2], 'a'), row(2)), reaches(page([1, 3], 'a'), row(2)), reaches(page([1, 2], 'a'), row(3)), reaches(page([], null), row(3))]).toEqual([true, true, false, true]);
 });
 
 const category = categoryOf('solo', 'pui', { enkanomiya: false, leyline: false, wl8: false, food: false, anything: false });
@@ -66,6 +62,25 @@ test('中身を出さないものは、直したことだけを言う。動画�
   ]);
   expect(sameFilm(outlineOf(at(1000)), outlineOf(at(2000)))).toBe(true);
   expect(sameFilm(outlineOf(content()), outlineOf(content({ video: { ...base.video, id: 'aaaaaaaaaaa' } })))).toBe(false);
+});
+
+test('ふつうの字では同じに見える違いも、違いとして出す', () => {
+  const [time, start, load] = [(ms: number) => ({ timing: { kind: 'total', totalMs: ms } }), (ms: number) => ({ video: { ...base.video, startMs: ms } }), (ms: number) => ({ loadExcludedMs: ms })];
+  expect([time, start, load].map((of) => changesOf(catalog, content(of(1_204_340)), content(of(1_204_345))))).toEqual(['タイム', '動画の中の、始まり', 'ロード除外'].map((what) => [{ what, was: '20:04.340', now: '20:04.345' }]));
+  // 手元の表に無い物どうし（名前は、どちらも同じ字になる）・打った字が「無い」の字と同じ。
+  const armed = (weapon: string) => ({ team: [{ ...member, weapon: { ...member.weapon, weapon } }] });
+  const [was, now] = ['前の中身', '直した中身'];
+  expect(changesOf(catalog, content(armed('19998')), content(armed('19999')))).toEqual([{ what: '編成の1人め', was, now }]);
+  expect(changesOf(catalog, content({ team: [{ ...member, character: '10000998' }] }), content({ team: [{ ...member, character: '10000999' }] }))).toEqual([{ what: '編成の1人め', was, now }]);
+  expect(changesOf(catalog, content({ description: 'なし' }), content())).toEqual([{ what: '説明', was, now }]);
+  expect(changesOf(catalog, content({ gameVersion: '分からない' }), content({ gameVersion: null }))).toEqual([{ what: 'ゲームの版', was, now }]);
+});
+
+test('1件の全部のほうが新しければ、一覧の1行も、それに合わせる。古いか、もう無ければ、そのまま', () => {
+  const one = { ...row(1), approvable: false, sameVideo: false } as Asked;
+  const whole = (revision: number) => ({ owner: null, sameVideo: [{ kind: 'record', id: 'r9' }], request: { revision, askedAt: 99, content: content({ description: '直した' }) } }) as unknown as Whole;
+  expect(renewed(one, whole(2))).toMatchObject({ id: 'r1', revision: 2, askedAt: 99, description: '直した', sameVideo: true, approvable: false });
+  expect([renewed(one, whole(1)), renewed(one, { ...whole(2), request: null }), renewed(one, null)]).toEqual([one, one, one]);
 });
 
 test('ほかに出すものは、あるものだけ。添えたばかりのルートも、数える', () => {

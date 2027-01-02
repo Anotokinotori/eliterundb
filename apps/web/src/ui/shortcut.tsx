@@ -15,10 +15,12 @@ export const Key = ({ of }: { of: string }) => (
   </kbd>
 );
 
-type Pressed = Pick<globalThis.KeyboardEvent, 'key' | 'repeat' | 'ctrlKey' | 'metaKey' | 'altKey' | 'isComposing' | 'keyCode' | 'defaultPrevented' | 'target'>;
+type Pressed = Pick<globalThis.KeyboardEvent, 'key' | 'repeat' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'isComposing' | 'keyCode' | 'defaultPrevented' | 'target'>;
+/** Shift と一緒か。字を出すのに Shift が要る物（数字・記号。配列で違う）では、数えない。 */
+const isShifted = ({ key, shiftKey }: Pressed) => shiftKey && (key.length > 1 || key.toUpperCase() !== key.toLowerCase());
 /** 近道として受けるキー（aria-keyshortcuts の字）。受けないなら、null：打つ所に居る・押しっぱなし・ほかのキーと一緒。 */
 export function shortcutOf(event: Pressed): string | null {
-  if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented || isComposing(event as globalThis.KeyboardEvent)) return null;
+  if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || isShifted(event) || event.defaultPrevented || isComposing(event as globalThis.KeyboardEvent)) return null;
   if ((event.target as Partial<Element> | null)?.closest?.(TYPES)) return null;
   return event.key.length === 1 ? event.key.toUpperCase() : event.key;
 }

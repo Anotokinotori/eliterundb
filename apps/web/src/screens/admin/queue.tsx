@@ -6,12 +6,13 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 're
 import { Waiting } from '../../frame/says.tsx';
 import { Button } from '../../ui/button.tsx';
 import { useFresh } from '../../ui/fresh.ts';
+import { useCatch } from '../../ui/hand-off.ts';
 import { announce, clearFail } from '../../ui/notice-list.ts';
 import { Key, useShortcuts } from '../../ui/shortcut.tsx';
 import { useSteady } from '../../ui/steady.ts';
 import styles from './admin.module.css';
 import { useApplications } from './applications.tsx';
-import { CARD, tellOpened, tellWaiting } from './desk.ts';
+import { CARD, tellOpened, tellWaiting, usePass } from './desk.ts';
 import { WithGame } from './game.tsx';
 import { Invited } from './invited.tsx';
 import { lineUp } from './order.ts';
@@ -49,8 +50,8 @@ export type Source = {
   /** 続きを読む。続きが無いか、読んでいる途中か、読めなかったあとなら、null。 */
   readonly more: (() => unknown) | null;
 };
-/** 1件を済ませたことを、言う（次の1件のそばに残す）。 */
-export type Settle = (did: string) => void;
+/** 1件を済ませたことを、言う（次の1件のそばに残す）。本人の書いた名前は、`<bdi>` で包む（右から左へ書く字だと、後ろの数字が、前へ回る）。 */
+export type Settle = (did: ReactNode) => void;
 
 export const Queue = () => (
   <Desk>
@@ -65,13 +66,15 @@ const FEW = 10;
 const HIDDEN = 120;
 
 function List() {
-  const [did, setDid] = useState('');
+  const [did, setDid] = useState<ReactNode>(null);
   const sources = [useApplications(setDid), useRequests(setDid)];
   const [picked, setPicked] = useState<string | null>(null);
   /** 後回しにした分。この画面を開いているあいだだけ。 */
   const [later, setLater] = useState<readonly string[]>([]);
-  // どの種類も、1度は答えが来てから並べる：あとから来た種類の古いものが、開いたばかりの1件の前に入らないように。
-  const ready = sources.every(({ items, miss }) => items !== null || miss !== null);
+  const { at } = usePass();
+  const isUnchecked = ({ miss }: Source) => miss?.type === 'refused' && miss.code === 'passkey-needed';
+  // どの種類も、1度は答えが来てから並べる：あとから来た種類の古いものが、開いたばかりの1件の前に入らないように。確かめがまだなのは、答えに数えない（通すと、どの種類も読み直す）。
+  const ready = sources.every((source) => source.items !== null || (source.miss !== null && !isUnchecked(source)));
   const order = ready ? lineUp(sources, later, picked) : [];
   const now = order.find(({ key }) => key === picked) ?? order[0];
   const key = now?.key ?? null;
@@ -96,10 +99,11 @@ function List() {
     return () => tellWaiting(null);
   }, [read, total]);
   /** 読めなかった種類。開いている1件があれば、その下に出す（押すところだったボタンを、動かさない）。確かめがまだなのは、どの種類も同じなので、1度だけ言う。 */
-  const isUnchecked = ({ miss }: Source) => miss?.type === 'refused' && miss.code === 'passkey-needed';
   const first = sources.find(isUnchecked);
   const misses = sources.flatMap((source) => (source.miss === null || (isUnchecked(source) && source !== first) ? [] : [<Unread key={source.what} what={source.what} miss={source.miss} again={source.again} />]));
   const card = useRef<HTMLElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  useCatch(page, card); // 替わった1件の動画の操作・並びの行など、焦点のあった操作が消えたとき
   const fresh = useFresh(key);
   const last = useRef(key);
   useLayoutEffect(() => {
@@ -138,7 +142,7 @@ function List() {
   const held = later.filter((one) => order.some((item) => item.key === one));
   const back = held.at(-1);
   return (
-    <div className={`${styles.page} ${styles.queue}`}>
+    <div ref={page} className={`${styles.page} ${styles.queue}`}>
       <h1 className={styles.title}>
         確認待ち{read ? <span className={styles.count}>{total}件</span> : null}
       </h1>
@@ -181,7 +185,7 @@ function List() {
             </div>
             {now.open}
           </>
-        ) : !ready ? (
+        ) : !ready && (first === undefined || at !== 'needed') ? (
           <Waiting />
         ) : misses.length > 0 ? (
           misses
@@ -192,7 +196,7 @@ function List() {
         )}
       </section>
       <p role="status" className={styles.did}>
-        {did === '' ? '' : `済ませた1件：${did}`}
+        {did === null ? null : <>済ませた1件：{did}</>}
       </p>
       {now === undefined ? null : misses}
       {rest.length === 0 ? null : (
@@ -200,7 +204,9 @@ function List() {
           {rest.map((item) => (
             <li key={item.key} className={styles.row}>
               <p className={styles.line}>
-                <span className={styles.name}>{item.title}</span> <span className={styles.about}>{held.includes(item.key) ? `後回し・${item.about}` : item.about}</span>
+                <span className={styles.name}>
+                  <bdi>{item.title}</bdi>
+                </span> <span className={styles.about}>{held.includes(item.key) ? `後回し・${item.about}` : item.about}</span>
               </p>
               <Button
                 size="s"
