@@ -68,7 +68,7 @@ export function useShown(active: boolean, all: boolean, dids: Dids) {
   }, [active, all, load]);
   useEffect(() => {
     const own_ = own.current;
-    return () => void (own_.turn += 1);
+    return () => void Object.assign(own_, { turn: own_.turn + 1, flying: null });
   }, []);
   const heard = useCallback(
     (did: Did) => {

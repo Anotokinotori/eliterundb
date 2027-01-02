@@ -209,6 +209,84 @@ export function catalogChecks({ admin, same, until, still, quiet, overflow, json
       await page.context().close();
     },
 
+    async 'ゲームの表：操作が替わる所で、キーを続けても、ほかの操作に当たらない'(browser) {
+      for (const { what, kinds: [first, next], name, key } of [
+        { what: '★5 のあとに、そうでない物', kinds: ['character', 'weapon'], name: '承認する（限定）', key: 'Enter' },
+        { what: 'そうでない物のあとに、★5', kinds: ['weapon', 'character'], name: '承認する', key: 'Space' },
+      ]) {
+        const page = await look(browser, { things: [thing(1, { kind: first }), thing(2, { kind: first }), ...[3, 4, 5].map((n) => thing(n, { kind: next }))] });
+        await carded(page, '試験の物1');
+        await calm(page);
+        await button(page, name).focus();
+        for (const n of [2, 3]) {
+          await page.keyboard.press(key);
+          await carded(page, `試験の物${n}`);
+          await calm(page);
+        }
+        same(`${what}：同じ操作のあいだは、続けて押せる。替わったら、焦点は、1件の面へ`, [said(page, 'catalog/approve').length, await until(() => focused(page), '試験の物3')], [2, '試験の物3']);
+        for (const _ of [1, 2, 3]) { await page.keyboard.press(key); await calm(page); }
+        same(`${what}：続けて押しても、何も送らない`, [said(page, 'catalog/approve').length, said(page, 'catalog/decline').length, await card(page)], [2, 0, '試験の物3']);
+        quiet(page, what);
+        await page.context().close();
+      }
+      // 「載せないままにする」と「もう一度」のあと。
+      const page = await look(browser, { things: [thing(1), thing(2), thing(3)] });
+      await carded(page, '試験の物1');
+      await calm(page);
+      await page.keyboard.press('r');
+      await carded(page, '試験の物2');
+      await calm(page);
+      await button(page, '試験の物1を決め直す').click();
+      await carded(page, '試験の物1');
+      await calm(page);
+      await button(page, '載せないままにする').focus();
+      await page.keyboard.press('Enter');
+      await carded(page, '試験の物2');
+      await calm(page);
+      page.shelf.lost.add(page.shelf.all[2].found.key);
+      await page.keyboard.press('Enter');
+      await calm(page);
+      same('決め直すのをやめたあとも、次の1件の「載せない」には、当たらない', [await card(page), said(page, 'catalog/decline').length, await focused(page)], ['試験の物2', 1, '試験の物2']);
+      await button(page, '試験の物3を開く').click();
+      await button(page, 'もう一度').waitFor();
+      await calm(page);
+      await button(page, 'もう一度').focus();
+      page.shelf.lost.clear();
+      await page.keyboard.press('Enter');
+      await until(() => focused(page), '試験の物3');
+      await page.keyboard.press('Enter');
+      await calm(page);
+      same('絵を頼み直したあとも、承認には当たらない', [await card(page), said(page, 'catalog/approve').length], ['試験の物3', 0]);
+      quiet(page, 'やめる・もう一度');
+      await page.context().close();
+    },
+
+    async 'ゲームの表：戻す操作が、ほかの端末や、届かない答えとぶつかる'(browser) {
+      const page = await look(browser, { things: [thing(1), thing(2), thing(3)] });
+      const { shelf, desk } = page;
+      await carded(page, '試験の物1');
+      await calm(page);
+      await button(page, '承認する（限定）').click();
+      await carded(page, '試験の物2');
+      await calm(page);
+      const real = desk.does.catalog;
+      desk.does.catalog = () => null; // 取り消しは届いて、一覧の答えだけが来ない
+      await button(page, '試験の物1の承認を取り消す').click();
+      same('一覧が読めなくても、取り消したことを言う', [await until(() => did(page), '済ませた1件：試験の物1の承認を、取り消しました'), await card(page), said(page, 'catalog/withdraw').length], ['済ませた1件：試験の物1の承認を、取り消しました', '試験の物2', 1]);
+      desk.does.catalog = real;
+      await calm(page);
+      await button(page, '載せない').click();
+      await carded(page, '試験の物3');
+      Object.assign(shelf.all[1], { foundAt: null, declined: false }); // ほかの端末で、承認した
+      await comeBack(page);
+      await until(() => title(page), '確認待ち2件');
+      await calm(page);
+      const word = '済ませた1件：試験の物2は、いま決め直せる分に、もうありません。ほかの端末で済んだのかもしれません';
+      await button(page, '試験の物2を決め直す').click();
+      same('ほかの端末で済んでいれば、そう言って、開いている1件は、そのまま', [await until(() => did(page), word), await card(page), await page.getByRole('button', { name: /決め直す$/ }).count()], [word, '試験の物3', 0]);
+      await page.context().close();
+    },
+
     async 'ゲームの表：見ているあいだに、替わる'(browser) {
       const things = [1, 2, 3, 4, 5, 6].map((n) => thing(n));
       const page = await look(browser, { things });
@@ -328,6 +406,7 @@ export function catalogChecks({ admin, same, until, still, quiet, overflow, json
       same('地図に出るのは、次の更新だと言う', [await did(page), await title(page)], ['済ませた1件：敵の種類の分けを、決めました。地図には、次の更新（毎週）で出ます', '確認待ち0件']);
 
       await until(() => page.getByText(/地図に出す敵の種類は、.*に決めました。/).count(), 1);
+      await calm(page);
       await button(page, '敵の種類を決め直す').click();
       await carded(page, '地図に出す敵の種類');
       await button(page, 'この分けに決める').waitFor();
@@ -339,6 +418,7 @@ export function catalogChecks({ admin, same, until, still, quiet, overflow, json
       await page.getByText('確認待ちは、ありません').waitFor();
       same('1つ前の決め方に戻す', [Object.values(said(page, 'map/kinds').at(-1).classes).every((one) => one === null), said(page, 'map/kinds').at(-1).stamp], [true, '2'.padStart(16, '0')]);
       await until(() => page.getByText(/地図に出す敵の種類は、.*に決めました。/).count(), 1);
+      await calm(page);
       await button(page, '敵の種類を決め直す').click();
       await button(page, '決め直すのをやめる').click({ delay: 20, timeout: 5000 });
       quiet(page, '左右');
@@ -365,6 +445,8 @@ export function catalogChecks({ admin, same, until, still, quiet, overflow, json
       same('絵が1枚ずつ届いても、取れなくても、行も操作も動かない', [was.length > 400, (await spots()).filter((one, i) => one !== was[i])], [true, []]);
       const box = (n) => page.getByRole('combobox', { name: `${kindName(n)}の分け`, exact: true });
       const word = (n) => box(n).evaluate((el) => el.selectedOptions[0].textContent);
+      await box(3).selectOption('分けない（出す）');
+      await button(page, '案のとおりに、選び直す').click(); // 案のままの分は、選び直したことにならない
       await box(1).selectOption('精鋭（出す）');
       await box(2).selectOption('ボス（外す）');
       book.propose('3', 'normal');
@@ -415,6 +497,90 @@ export function catalogChecks({ admin, same, until, still, quiet, overflow, json
       await other.context().close();
     },
 
+    async '敵の種類：見ていないあいだに、替わる。また出る分'(browser) {
+      // 1〜6 は、前に「普通」と決めて、もう地図から外してある。1つ前は、どれも分けない。
+      const out = ['1', '2', '3', '4', '5', '6'];
+      const items = Array.from({ length: 10 }, (_, i) => kindItem(i + 1, out.includes(String(i + 1)) ? { now: { name: kindName(i + 1), class: 'normal' }, proposed: 'normal', waiting: false } : { now: { name: kindName(i + 1), class: null }, proposed: null, waiting: false }));
+      const kinds = new Kinds(items, { absent: out, at: NOW - DAY, before: Object.fromEntries(items.map(({ id }) => [id, null])), record: { classes: {}, lapsed: [], extra: { at: NOW - DAY, kinds: Object.fromEntries(out.map((id) => [id, { name: kindName(Number(id)), class: 'normal' }])) } } });
+      const page = await look(browser, { kinds, things: [thing(1, { kind: 'weapon' })] });
+      const { book } = page;
+      await carded(page, '試験の物1');
+      await calm(page);
+      await button(page, '敵の種類を決め直す').click();
+      const go = button(page, 'この分けに決める');
+      await go.waitFor();
+      await calm(page);
+      const marks = book.onMap.reduce((sum, one) => sum + one.marks.length, 0) + book.onMap[0].marks.length;
+      const shown = book.onMap.length;
+      same('前に決めたとおりなら、数は替わらない', await sums(page), [`${shown}種類・印 ${marks}`, `${shown}種類・印 ${marks}／外れる 0・また出る 0`]);
+      await button(page, '1つ前の決め方に、選び直す').click();
+      const more = `${shown + out.length}種類・印 ${marks} 以上／外れる 0・また出る ${out.length}`;
+      same('また出る種類も、数に入る。印の数は、いまの地図のデータに無いので、少なくとも、と言う', [(await until(async () => (await sums(page))[1], more))], [more]);
+
+      const box = (n) => page.getByRole('combobox', { name: `${kindName(n)}の分け`, exact: true });
+      const WORD = '敵の種類の案か、決めてあるものが、変わりました。';
+      // ほかの1件を開いているあいだに、案が替わる。
+      await button(page, '試験の物1を開く').click();
+      await carded(page, '試験の物1');
+      book.propose('7', 'normal');
+      await comeBack(page);
+      await until(() => page.getByText('新しく決めるもの 1種類').count(), 1);
+      same('見ていないあいだは、言わない', await fails(page), []);
+      await calm(page);
+      await button(page, '地図に出す敵の種類を開く').click();
+      await told(page, WORD);
+      await go.waitFor();
+      await calm(page);
+      same('ほかの1件を開いているあいだに替わったら、開いたときに言う（出たままにする）。選び直した分は、残る', [(await fails(page)).length, await box(1).evaluate((el) => el.selectedOptions[0].textContent), said(page, 'map/kinds').length], [1, '分けない（出す）', 0]);
+      // 地図を読み直すあいだに、案が替わる。
+      book.lost.add('/maps.json');
+      await calm(page);
+      await button(page, '試験の物1を開く').click();
+      await carded(page, '試験の物1');
+      await until(() => fails(page), []);
+      await calm(page);
+      await button(page, '地図に出す敵の種類を開く').click();
+      await button(page, '地図を読み直す').waitFor();
+      same('替わっていなければ、開き直しても、言わない', await fails(page), []);
+      await calm(page);
+      let on = () => {};
+      const coming = new Promise((done) => { on = done; });
+      book.held = (path) => (path === '/maps.json' ? coming : null);
+      book.lost.clear();
+      await button(page, '地図を読み直す').click();
+      await open(page).getByText('いまの地図を読んでいます').waitFor();
+      book.propose('8', 'boss');
+      await comeBack(page);
+      await until(() => page.getByText('新しく決めるもの 2種類').count(), 1);
+      same('地図を読んでいて、まだ見せていないあいだは、言わない', await fails(page), []);
+      on();
+      await told(page, WORD);
+      await go.waitFor();
+      same('地図を読み直すあいだに替わっても、見せたときに言う', (await fails(page)).length, 1);
+      quiet(page, '見ていないあいだ');
+      await page.context().close();
+
+      // 決め直して、答えだけが来ない。自分の送った分で、中身が進んだだけ：「変わりました」とは、一瞬も言わない。
+      const mine = await look(browser, { kinds: new Kinds(items, { absent: out, at: NOW - DAY, record: kinds.record }), things: [thing(1, { kind: 'weapon' })] });
+      await carded(mine, '試験の物1');
+      await calm(mine);
+      await button(mine, '敵の種類を決め直す').click();
+      await button(mine, 'この分けに決める').waitFor();
+      await calm(mine);
+      const real = mine.desk.does['map/kinds'];
+      mine.desk.does['map/kinds'] = (body) => { const answer = real(body); return body === null ? answer : null; };
+      const heard = await mine.evaluateHandle((word) => {
+        const all = [];
+        new MutationObserver(() => all.push(document.body.textContent.includes(word))).observe(document.body, { subtree: true, childList: true, characterData: true });
+        return all;
+      }, WORD);
+      await button(mine, 'この分けに決める').click();
+      await until(() => did(mine), '済ませた1件：敵の種類の分けを、決めました。地図には、次の更新（毎週）で出ます');
+      same('決め直して、答えだけが来なかったら、決まったとだけ言う', await heard.evaluate((all) => [all.length > 0, all.includes(true)]), [true, false]);
+      quiet(mine, '決め直して、答えだけが来ない');
+      await mine.context().close();
+    },
+
     async '敵の種類：地図が読めない'(browser) {
       const items = Array.from({ length: 12 }, (_, i) => kindItem(i + 1));
       const gone = items.filter(({ proposed }) => ['normal', 'boss'].includes(proposed)).length;
@@ -463,10 +629,18 @@ export function catalogChecks({ admin, same, until, still, quiet, overflow, json
       await carded(far, '試験の物1');
       await button(far, '地図に出す敵の種類を開く').click();
       await open(far).getByText('見くらべる所を、読み込めませんでした。').waitFor();
+      // 何も見せないうちに、案が替わる。
+      const reads = far.desk.count('map/kinds');
+      far.book.propose('7', 'normal');
+      await comeBack(far);
+      await until(() => far.desk.count('map/kinds') > reads, true);
+      await still(far);
       isCut = false;
       await calm(far);
       await button(far, 'もう一度').click();
       await button(far, 'この分けに決める').waitFor();
+      await still(far);
+      same('まだ何も見せていないあいだに替わっても、「変わりました」とは言わない', await fails(far), []);
       await far.context().close();
     },
 

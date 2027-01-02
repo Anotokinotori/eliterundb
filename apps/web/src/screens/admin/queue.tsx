@@ -2,6 +2,7 @@
 //
 // 種類を足すとき：`Source` を返す関数を1つ作って、`sources` に足す。並びは、どの種類も混ぜて、古い順（order.ts）。
 // キーの近道：ボタンに aria-keyshortcuts を付けると、効く（ui/shortcut.tsx）。H・U・J・K は、どの種類にも効く。
+// 1件の中の操作には、ui/act.tsx を使わない：次の1件に無い操作だと、焦点が、となりの操作（「載せない」「見送る」など）へ移り、Enter を続けた手が、それを押す。Button なら、1件の面へ移る（下の useCatch）。
 import { addressOf } from '@eliterundb/domain';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Waiting } from '../../frame/says.tsx';
@@ -105,9 +106,9 @@ function List() {
   const top = useRef<HTMLDivElement>(null);
   const freshUndo = useFresh(undo?.name ?? '');
   const steadyUndo = useSteady(top, undo?.name ?? null);
-  // できなかった知らせの「もう一度」は、開いている1件のこと。替わったら、下げる（画面を出たあとに出た分は、戻ったときに）。
+  // できなかった知らせの「もう一度」は、開いている1件のこと。替わったら、下げる（画面を出たあとに出た分は、戻ったときに）。開いた1件が出す知らせは、残す。
+  useEffect(() => clearFail(CARD), []);
   useEffect(() => {
-    clearFail(CARD);
     tellOpened(key);
     return () => {
       clearFail(CARD);
@@ -289,7 +290,7 @@ function List() {
         foot ? (
           <p key={what} className={styles.row}>
             <span className={`${styles.line} ${styles.about}`}>{foot.said}</span>
-            <Button size="s" tone="quiet" aria-label={`${what}を${foot.word}`} aria-disabled={busy || undefined} onClick={() => busy || openOne(foot.go())}>
+            <Button size="s" tone="quiet" aria-label={`${what}を${foot.word}`} aria-disabled={busy || undefined} onClick={({ timeStamp }) => busy || fresh(timeStamp) || openOne(foot.go())}>
               {foot.word}
             </Button>
           </p>

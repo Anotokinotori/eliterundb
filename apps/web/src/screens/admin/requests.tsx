@@ -7,7 +7,6 @@ import { refinementMark, SAYS } from '../../game/labels.ts';
 import { fullName, weaponName } from '../../game/names.ts';
 import { CharacterFace, WeaponPicture } from '../../game/pictures.tsx';
 import { Link } from '../../navigation/link.tsx';
-import { Act } from '../../ui/act.tsx';
 import { Button } from '../../ui/button.tsx';
 import { useFresh } from '../../ui/fresh.ts';
 import { announce, clearFail, notify } from '../../ui/notice-list.ts';
@@ -19,7 +18,7 @@ import { CARD, DESK, isOpen, isTold, missWord, type Send, tellMiss, useCall, use
 import { Changes, Unread } from './parts.tsx';
 import type { Miss } from './pass.ts';
 import type { Settle, Source } from './queue.tsx';
-import { type Asked, changesOf, dateWord, exact, extrasOf, isDone, isIn, longer, type Outline, outlineOf, rejoined, renewed, rulesWord, sameFilm, type Waiting, type Whole } from './request-words.ts';
+import { type Asked, changesOf, dateWord, exact, extrasOf, isDone, isCounted, isIn, longer, type Outline, outlineOf, rejoined, renewed, rulesWord, sameFilm, type Waiting, type Whole } from './request-words.ts';
 import { recordsAt, requestAt } from './spot.ts';
 
 const read = (client: Parameters<Send<never>>[0], options: Parameters<Send<never>>[1]) => client.api.admin.records.waiting.$get({ query: {} }, options);
@@ -154,12 +153,20 @@ export function useRequests(settled: Settle): Source {
       if (unsure.current.delete(id)) settled(gone);
     }
   }, [body, kept, settled]);
-  /** 外す。isMine：いま、ここで済ませた。続きへ移った1件が、ほかで済んでいたときは、全部の数にまだ入っているかが分からないので、読み直す。 */
+  /** 外した申請の番号。続きを読んでいるあいだに増えていたら、その答えは、もう古い。 */
+  const dropped = useRef<string[]>([]);
+  /** 外す。isMine：いま、ここで済ませた（数から、いつも引く）。ほかで済んでいたときは、確かに数に入っている分だけを引く。数に入っていたか分からないものと、ほかで済んでいたものは、読み直して合わせる。 */
   const drop = (one: Asked, isMine: boolean) => {
+    dropped.current.push(one.id);
     const isMoved = shown.current?.id === one.id && one.revision > shown.current.revision;
-    change((was) => ({ ...was, waiting: was.waiting.filter(({ id }) => id !== one.id), total: Math.max(0, was.total - ((isMoved && isMine) || isIn(was, one) ? 1 : 0)) }));
+    let isSure = false;
+    change((was: Waiting) => {
+      isSure = isCounted(was, one);
+      const isLess = isMine ? isMoved || isIn(was, one) : isSure;
+      return { ...was, waiting: was.waiting.filter(({ id }) => id !== one.id), total: Math.max(0, was.total - (isLess ? 1 : 0)) };
+    });
     setStray(null);
-    if (isMoved && !isMine) void again();
+    if (!isMine || !isSure) void again();
   };
   const settle: Hand['settle'] = (one, did) => {
     unsure.current.delete(one.id);
@@ -199,10 +206,14 @@ export function useRequests(settled: Settle): Source {
     if (after === null) return;
     setReading(true);
     setFailed(null);
+    const before = dropped.current.length;
     const reply = await call((client, options) => client.api.admin.records.waiting.$get({ query: { after } }, options));
     setReading(false);
-    if (reply.type === 'ok') change((was: Waiting) => (was.next === after ? longer(was, reply.body) : was));
-    else setFailed({ miss: reply, turn });
+    if (reply.type !== 'ok') return setFailed({ miss: reply, turn });
+    const late = dropped.current.slice(before);
+    change((was: Waiting) => (was.next === after ? longer(was, late.length === 0 ? reply.body : { ...reply.body, waiting: reply.body.waiting.filter(({ id }) => !late.includes(id)), total: was.total }) : was));
+    if (late.length > 0) void again();
+    return undefined;
   };
   // 読んである分の、終わり。済ませて外しても、戻らない。
   const [end, setEnd] = useState(0);
@@ -307,10 +318,10 @@ function Request({ one, held, load, ensure, reread, rereadTwins, doing, setDoing
       </div>
       <div className={styles.acts}>
         {one.approvable ? (
-          <Act within="[data-open]" className={styles.approve} aria-keyshortcuts="A" {...during('approve', approve)}>
+          <Button className={styles.approve} aria-keyshortcuts="A" {...during('approve', approve)}>
             承認する
             <Key of="A" />
-          </Act>
+          </Button>
         ) : (
           <p className={styles.barred}>{BARRED}</p>
         )}
@@ -322,10 +333,10 @@ function Request({ one, held, load, ensure, reread, rereadTwins, doing, setDoing
           <div role="group" aria-label="断る訳" className={styles.reasons}>
             <p className={styles.note}>訳を押すと、断ります。本人には、この訳だけが見えます。</p>
             {DECLINE_REASONS.map((why, i) => (
-              <Act key={why} within="[data-open]" tone="quiet" aria-keyshortcuts={String(i + 1)} {...during(why, decline(why))}>
+              <Button key={why} tone="quiet" aria-keyshortcuts={String(i + 1)} {...during(why, decline(why))}>
                 {DECLINE_WORDS[why]}
                 <Key of={String(i + 1)} />
-              </Act>
+              </Button>
             ))}
           </div>
         ) : null}

@@ -2,7 +2,7 @@
 import { catalogId, COST_CLASSES, type CostClass } from '@eliterundb/domain';
 import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { whenWord } from '../../frame/band-words.ts';
-import { Act } from '../../ui/act.tsx';
+import { Button } from '../../ui/button.tsx';
 import { useFresh } from '../../ui/fresh.ts';
 import { clearFail, notify } from '../../ui/notice-list.ts';
 import { Key } from '../../ui/shortcut.tsx';
@@ -65,7 +65,11 @@ export function useCatalog(settled: Settle): Source {
     const reply = await call((client, options) => client.api.admin.catalog.withdraw.$post({ json: itemOf(one) }, options), true);
     const list = await again();
     setDoing(null);
-    if ((reply.type === 'ok' && reply.body.withdrawn) || (list.type === 'ok' && findIn(list.body, id, false) !== undefined)) return keyOf(one);
+    if (findIn(list.type === 'ok' ? list.body : null, id, false) !== undefined) return keyOf(one);
+    if (reply.type === 'ok' && reply.body.withdrawn) {
+      settled(words(one, 'の承認を、取り消しました')); // 一覧が読めないか、出しきれない分の中にある
+      return null;
+    }
     if (reply.type === 'ok') notify({ tone: 'fail', key: DESK, still, text: `${words(one, 'の承認')}を、取り消せませんでした。もう外れているか、中身が変わっています。` });
     else tellMiss(words(one, 'の承認を取り消すことが'), reply, still);
     return null;
@@ -73,8 +77,13 @@ export function useCatalog(settled: Settle): Source {
   const undoOf = (one: Found, isDeclined: boolean) => {
     if (isDeclined) {
       const go = () => {
-        setRedo(idOf(one));
-        return keyOf(one);
+        const id = idOf(one);
+        if (findIn(shown.current, id, true) !== undefined) {
+          setRedo(id);
+          return keyOf(one);
+        }
+        settled(words(one, 'は、いま決め直せる分に、もうありません。ほかの端末で済んだのかもしれません'));
+        return null;
       };
       return { word: '決め直す', name: words(one, 'を決め直す'), go };
     }
@@ -119,7 +128,7 @@ export function useCatalog(settled: Settle): Source {
   };
 }
 
-/** 開いている1件。次の1件に替わっても、同じ部品のまま（ボタンの場所と焦点が動かない）。 */
+/** 開いている1件。次の1件に替わっても、同じ部品のまま（ボタンの場所と焦点が動かない）。操作が替わる所では、焦点は、1件の面へ（queue.tsx）。 */
 function Thing({ one, source, isAgain, doing, setDoing, settle, left, close }: { one: Found; source: Review['source']; isAgain: boolean } & Hand) {
   const call = useCall();
   const staying = useStill();
@@ -197,28 +206,28 @@ function Thing({ one, source, isAgain, doing, setDoing, settle, left, close }: {
         {isCounted(found) ? (
           <div role="group" aria-label="金数の分けを選んで、承認する" className={styles.costs}>
             {COST_CLASSES.map((cost, i) => (
-              <Act key={cost} within="[data-open]" className={styles.approve} aria-label={`承認する（${COST_NAMES[cost]}）`} aria-keyshortcuts={String(i + 1)} {...approve(cost)}>
+              <Button key={cost} className={styles.approve} aria-label={`承認する（${COST_NAMES[cost]}）`} aria-keyshortcuts={String(i + 1)} {...approve(cost)}>
                 <small>承認する</small>
                 <span>{COST_NAMES[cost]}</span>
                 <Key of={String(i + 1)} />
-              </Act>
+              </Button>
             ))}
           </div>
         ) : (
-          <Act within="[data-open]" className={styles.approve} aria-keyshortcuts="A" {...approve(null)}>
+          <Button className={styles.approve} aria-keyshortcuts="A" {...approve(null)}>
             承認する
             <Key of="A" />
-          </Act>
+          </Button>
         )}
         {isAgain ? (
-          <Act within="[data-open]" tone="quiet" aria-disabled={doing !== null} onClick={({ timeStamp }) => doing !== null || fresh(timeStamp) || close()}>
+          <Button key="close" tone="quiet" aria-disabled={doing !== null} onClick={({ timeStamp }) => doing !== null || fresh(timeStamp) || close()}>
             載せないままにする
-          </Act>
+          </Button>
         ) : (
-          <Act within="[data-open]" tone="quiet" aria-keyshortcuts="R" {...decline}>
+          <Button key="decline" tone="quiet" aria-keyshortcuts="R" {...decline}>
             載せない
             <Key of="R" />
-          </Act>
+          </Button>
         )}
         <p className={styles.note}>{isCounted(found) ? '金数の分けを押すと、その分けで承認します。承認すると、みんなの画面に、名前と絵が出ます。' : '承認すると、みんなの画面に、名前と絵が出ます。'}</p>
       </div>
@@ -235,8 +244,7 @@ function Shot({ src, name }: { src: string; name: string }) {
       {state === 'lost' ? (
         <>
           <p>絵を取れません</p>
-          <Act
-            within="[data-open]"
+          <Button
             size="s"
             onClick={() => {
               setTries(tries + 1);
@@ -244,7 +252,7 @@ function Shot({ src, name }: { src: string; name: string }) {
             }}
           >
             もう一度
-          </Act>
+          </Button>
         </>
       ) : (
         <>

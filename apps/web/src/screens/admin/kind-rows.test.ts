@@ -19,6 +19,13 @@ test('何枚もの地図の、同じ種類は、印を合わせる。絵は、�
   expect([...all.values()].map(({ id, marks, picture }) => [id, marks, picture])).toEqual([['1', 7, '/pictures/1.webp'], ['2', 1, '/pictures/2.webp']]);
 });
 
+test('名前が、どれかの地図で欠けていても、ある名前で見る（道具と同じ）', () => {
+  for (const names of [['種類1', ''], ['', '種類1']] as const) {
+    const live = { kinds: onMaps(names.map((name) => ({ kinds: [kind('1', 2, { name })] }))), record: recordOf({ extra: { at: null, kinds: {} } }) };
+    expect([live.kinds.get('1')?.name, rowsOf([item('1')], live)[0]?.notes, seen([item('1')], live)]).toEqual(['種類1', [], { 1: ['出ている（区分なし）', 'leaves'] }]);
+  }
+});
+
 test('並びは、案の、普通・ボス・精鋭・なし、前に決めたもの、調べていないもの、公式の精鋭。案が、はじめから選んである', () => {
   const items = [item('4', { proposed: null }), item('3', { proposed: 'elite' }), item('12'), item('2'), item('5', { proposed: 'boss' }), item('7', { now: now('boss'), proposed: 'elite', waiting: false })];
   const live = liveOf([kind('12', 1), kind('2', 10), kind('3', 5), kind('4', 7), kind('9', 2), kind('8', 6, { elite: true })]);
@@ -51,6 +58,7 @@ test('公式の区分が外れた種類：決めれば、そのとおり。「�
   expect(seen(items, live, null)).toMatchObject({ 1: ['出ている（精鋭）', 'stays'], 2: ['外してある（ボス）', 'stays'] });
   expect(seen(items, live, 'normal')[1]).toEqual(['出ている（精鋭）', 'leaves']);
   expect([seen(items, live, 'elite')[2]?.[1], seen(items, live, 'elite')[3]?.[1]]).toEqual(['returns', 'stays']); // いまも付いているものは、公式のとおり
+  expect(totalsOf(rowsOf(items, live), () => 'elite')).toEqual({ leaves: 0, returns: 1, kinds: [1, 2], marks: [39, 39] }); // また出る種類も、数に入る。印の数は、分からない
 });
 
 test('いまの地図のデータに無い種類は、何を選んでも「また出る」にしない。外してあるかは、いまの地図に使った分けで見る', () => {

@@ -492,7 +492,11 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       await lost.locator('[data-open]').getByText('この申請の全部を、読めませんでした。', { exact: false }).waitFor();
       await still(lost);
       same('分からないうちは、もう無いと言わない', (await now(lost)).slice(0, 2), ['走る人1', '']);
-      await calm(lost);
+      // 一覧が届くと、ひとりでに、もう1度読む。それが飛んでいるあいだに答えを戻すと、押す前に直って、「もう一度」が消える。
+      for (let was = -1; was !== lost.desk.count('records/one');) {
+        was = lost.desk.count('records/one');
+        await lost.waitForTimeout(1200);
+      }
       lost.desk.does['records/one'] = answers;
       await button(lost.locator('[data-open]'), 'もう一度').click();
       await told(lost, CHANGED);
@@ -525,6 +529,133 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
         quiet(both, `移ったあとに、もう無い・${how}`);
         await both.context().close();
       }
+
+      // 続きの中の1件を開いているあいだに、ほかで済んだ（か、承認が届いて、答えだけが来なかった）。読み直した数には、もう入っていない。
+      for (const how of ['ほかで済んだ', '答えだけが来ない']) {
+        const deep = await long();
+        await button(deep, '走る人12を開く').click();
+        await carded(deep, '走る人12');
+        await ready(deep);
+        deep.book.drop(uuid('a', 12));
+        if (how === '答えだけが来ない') deep.desk.early['records/approve'] = null;
+        await button(deep, '承認する').click();
+        await carded(deep, '走る人1');
+        await until(async () => (await now(deep))[2], '確認待ち13件');
+        await still(deep);
+        same(`続きの中の1件が、もう無い（${how}）：数から、2度は引かない`, (await now(deep))[2], '確認待ち13件');
+        quiet(deep, `続きの中で、もう無い・${how}`);
+        await deep.context().close();
+      }
+
+      // 1枚めだけを読み直したあとの、手元に残してある続き。開いてみたら、もう無い：数に入っているかが分からないので、読み直して合わせる。
+      const kept = await long();
+      const before = kept.desk.count('records/waiting');
+      await askAgain(kept);
+      await until(() => kept.desk.count('records/waiting') > before, true);
+      await still(kept);
+      kept.book.drop(uuid('a', 12));
+      await button(kept, '走る人12を開く').click();
+      await until(() => did(kept), `済ませた1件：${nameOf(12)}の申請は、もうありませんでした`);
+      same('残してある続きが、開いてみたら、もう無い：読み直して、数を合わせる', await until(async () => (await now(kept))[2], '確認待ち13件'), '確認待ち13件');
+      quiet(kept, '残してある続きが、もう無い');
+
+      // ほかで済んだと分かったのに、一覧は、読み直せない（か、まだ答えが来ない）。分かっている分は、数から引く。「続きが出ます」とも言わない。
+      const more = async (page) => [(await now(page))[2], await page.getByText('済ませると、続きが出ます', { exact: false }).count()];
+      const stuck = await look(browser, [asked(1), asked(2), asked(3)]);
+      await ready(stuck);
+      stuck.book.drop(uuid('a', 1));
+      const list = stuck.desk.does['records/waiting'];
+      stuck.desk.does['records/waiting'] = () => json(500, { error: 'failed' });
+      await button(stuck, '承認する').click();
+      await carded(stuck, '走る人2');
+      await still(stuck);
+      same('一覧が読めなくても、済んでいた分は、数から引く', await more(stuck), ['確認待ち2件', 0]);
+      stuck.desk.does['records/waiting'] = list;
+      await ready(stuck);
+      await until(() => stuck.book.asked.includes(uuid('a', 3)), true);
+      stuck.book.drop(uuid('a', 3));
+      let go = () => {};
+      stuck.desk.held['records/waiting'] = new Promise((done) => (go = done));
+      await button(stuck, '承認する').click();
+      await until(() => did(stuck), `済ませた1件：${nameOf(3)}の申請は、もうありませんでした`);
+      same('開いてみたら、もう無かった分も、一覧の答えを待たずに引く', await more(stuck), ['確認待ち0件', 0]);
+      go();
+      await still(stuck);
+      same('一覧が届いても、同じ', await more(stuck), ['確認待ち0件', 0]);
+      quiet(stuck, '一覧だけ、読み直せない');
+
+      // 続きを読んでいるあいだに、1件済ませた。あとから来た続きの、前の数には、戻さない。
+      const late = await long();
+      const real = late.desk.does['records/waiting'];
+      let send = () => {};
+      const sent = new Promise((done) => (send = done));
+      late.desk.does['records/waiting'] = async (...all) => {
+        const answer = await real(...all); // 済ませる前の答え
+        await sent;
+        return answer;
+      };
+      const reads = late.desk.count('records/waiting');
+      for (const n of [1, 2]) {
+        await button(late, '承認する').click();
+        await shown(late, n + 1);
+        await ready(late);
+      }
+      await until(() => late.desk.count('records/waiting') > reads, true);
+      await button(late, '承認する').click();
+      await shown(late, 4);
+      late.desk.does['records/waiting'] = real;
+      const seen = await late.evaluateHandle(() => {
+        const [title, all] = [document.querySelector('h1'), []];
+        new MutationObserver(() => all.push(title.textContent)).observe(title, { subtree: true, childList: true, characterData: true });
+        return all;
+      });
+      send();
+      await until(async () => (await rest(late)).length, 10);
+      await still(late);
+      same('済ませたあとに、前の続きが来ても、数は戻らない', [(await now(late))[2], await seen.evaluate((all) => all.filter((text) => text !== '確認待ち11件'))], ['確認待ち11件', []]);
+      quiet(late, '済ませているあいだの、続き');
+
+      // 1枚めの行が、続きを読む前に、ほかで済んでいた。続きと一緒に来た数には、もう入っていない：その行を開いて気づいても、もう1度は引かない。
+      const first = await look(browser, Array.from({ length: 14 }, (_, i) => asked(i + 1)), { size: 11 });
+      await shown(first, 1);
+      await ready(first);
+      first.book.drop(uuid('a', 3));
+      await button(first, '承認する').click();
+      await shown(first, 2);
+      await until(async () => (await rest(first)).at(-1), '走る人14');
+      await until(async () => (await now(first))[2], '確認待ち12件');
+      await still(first);
+      await calm(first); // 並びが替わってすぐの押しは、受けない
+      first.desk.does['records/waiting'] = () => json(500, { error: 'failed' });
+      await button(first, '走る人3を開く').click();
+      await until(() => did(first), `済ませた1件：${nameOf(3)}の申請は、もうありませんでした`);
+      await still(first);
+      same('続きを読む前に済んでいた1枚めの行に、あとから気づいても、2度は引かない', (await now(first))[2], '確認待ち12件');
+      quiet(first, '続きの前に、済んでいた');
+
+      // 残してある続きを承認している途中に、一覧を読み直し、承認の答えより先に、その答えが来た。数には、もう入っていない。
+      const mid = await long();
+      await button(mid, '走る人9を開く').click();
+      await carded(mid, '走る人9');
+      await ready(mid);
+      const approve = mid.desk.does['records/approve'];
+      let answerNow = () => {};
+      const passed = new Promise((done) => (answerNow = done));
+      mid.desk.does['records/approve'] = async (...all) => {
+        const answer = await approve(...all);
+        await passed;
+        return answer;
+      };
+      await button(mid, '承認する').click();
+      await until(() => mid.book.open.some(({ id }) => id === uuid('a', 9)), false);
+      await askAgain(mid);
+      await until(async () => (await now(mid))[2], '確認待ち13件');
+      await still(mid);
+      answerNow();
+      await until(() => did(mid), `済ませた1件：${nameOf(9)}を、承認しました`);
+      await still(mid);
+      same('承認の答えより先に、読み直した数が来ても、2度は引かない', await until(async () => (await now(mid))[2], '確認待ち13件'), '確認待ち13件');
+      quiet(mid, '承認の途中の、読み直し');
     },
 
     async '申請：承認できない申請に、替わっていた'(browser) {
@@ -641,6 +772,22 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       await lose('「断る」に居て、1 で断り、入室の申請に替わる', mixed, button(mixed, '断る'), () => mixed.keyboard.press('1'));
       await carded(mixed, '走者1');
       quiet(mixed, '焦点・入室');
+      await mixed.context().close();
+
+      // 承認・許可のボタンが、次の1件では無い：となりの「断る」「見送る」に、焦点が移らない。
+      const gone = await open([asked(1), asked(2, { approvable: false })]);
+      await lose('「承認する」に居て、次は、承認できない申請', gone, button(gone, '承認する'), () => gone.keyboard.press('Enter'));
+      await carded(gone, '走る人2');
+      await gone.context().close();
+      const barred = await look(browser, [], { desk: { applications: [someone(1), someone(2, { detached: true, discordId: null })] } });
+      await carded(barred, '走者1');
+      await lose('「許可する」に居て、次は、許可できない申請', barred, button(barred, '許可する'), () => barred.keyboard.press('Enter'));
+      await carded(barred, '走者2');
+      await calm(barred);
+      await barred.keyboard.press('Enter');
+      await calm(barred);
+      same('Enter を続けても、見送らない', [await card(barred), barred.desk.said.filter(([what]) => what === 'applications/refuse').length], ['走者2', 0]);
+      await barred.context().close();
     },
 
     async '申請：替わってすぐの押しと、置いたままのキー'(browser) {

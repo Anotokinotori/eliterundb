@@ -1,6 +1,6 @@
 // 確認待ちの4種類め：地図に出す敵の種類の分け（MOD-DEC-0015・TIME-DEC-0025。DK-0116・DK-0225）。並んでいるものの全部を、1度に決めるので、1件だけ。
 // 見くらべる面は、別の束（kinds-card.tsx）：その1件が来たときだけ、読む。
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { whenWord } from '../../frame/band-words.ts';
 import { Waiting } from '../../frame/says.tsx';
 import { useSite } from '../../navigation/here.ts';
@@ -30,7 +30,12 @@ export type KindsProps = {
   readonly decide: (stamp: string, classes: Classes) => void;
   /** 決め直すのを、やめる。決め直しでなければ、null。 */
   readonly close: (() => void) | null;
+  /** 見くらべる面に出した中身を、覚える。前に出したときから替わっていれば、true（自分の送った分で替わっただけなら、false）。 */
+  readonly isChanged: (now: Review) => boolean;
 };
+
+/** 送った分が、そのまま入っているか。 */
+const isAsSent = (now: Review, { classes }: { readonly classes: Classes }) => now.items.every((one) => one.now !== null && one.now.class === classes[one.id]);
 
 export function useKinds(settled: Settle): Source {
   const { body, miss, again, change } = useRead(read);
@@ -57,7 +62,7 @@ export function useKinds(settled: Settle): Source {
     const asked = sent.current;
     if (asked === null || now.stamp === asked.stamp) return;
     sent.current = null;
-    if (now.items.every((one) => one.now !== null && one.now.class === asked.classes[one.id])) settle(DONE); // 答えだけが、来なかった
+    if (isAsSent(now, asked)) settle(DONE); // 答えだけが、来なかった
     else if (now.waitingTotal === 0 && !redo) settle(`${WHAT}は、ほかの端末で、もう決まっていました`);
   };
   const judging = useRef(judge);
@@ -92,6 +97,16 @@ export function useKinds(settled: Settle): Source {
     setDoing(false);
   };
   const isOpen = body !== null && (body.waitingTotal > 0 || redo);
+  /** 見くらべる面に、さいごに出した stamp。地図を読み直すあいだも、ほかの1件を開いているあいだも、選び直した分と一緒に、残す。 */
+  const looked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isOpen) looked.current = null;
+  }, [isOpen]);
+  const isChanged = useCallback((now: Review) => {
+    const was = looked.current;
+    looked.current = now.stamp;
+    return was !== null && was !== now.stamp && !(sent.current !== null && isAsSent(now, sent.current));
+  }, []);
   // ほかの端末で決まって、閉じたあとに、新しい案で開いたとき、前に選び直した分も、決め直しも、残さない。
   if (body !== null && !isOpen && picks.size > 0) setPicks(new Map());
   if (redo && (body?.waitingTotal ?? 0) > 0) setRedo(false);
@@ -114,7 +129,7 @@ export function useKinds(settled: Settle): Source {
               about: body.waitingTotal > 0 ? `新しく決めるもの ${body.waitingTotal}種類` : '決め直し',
               seen: body.stamp,
               ahead: () => void load().catch(() => {}),
-              open: <Card body={body} picks={picks} setPicks={setPicks} doing={doing} decide={decide} close={body.waitingTotal > 0 ? null : () => setRedo(false)} />,
+              open: <Card isChanged={isChanged} body={body} picks={picks} setPicks={setPicks} doing={doing} decide={decide} close={body.waitingTotal > 0 ? null : () => setRedo(false)} />,
             },
           ]
         : body && [],
