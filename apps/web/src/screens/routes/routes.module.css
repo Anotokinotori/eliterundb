@@ -1,4 +1,4 @@
-/* 自分のルートの板の中身（DK-0217〜DK-0220）。 */
+/* 自分のルートの板の中身（DK-0217〜DK-0230）と、直す画面が地図の上に置く物。 */
 @layer components {
   /* 押せる行は、板の余白まで、面を広げる（字の位置は、ほかとそろえたまま）。 */
   .list,
@@ -292,6 +292,7 @@
   /* ---- 「…」の中 ---- */
   .stack {
     display: grid;
+    min-height: 9.5rem; /* 名前の欄が入る高さ。操作が少なくても、入れ替えで、高さを変えない */
   }
   .stack > * {
     grid-area: 1 / 1;
@@ -308,6 +309,7 @@
   }
   .menu > button {
     justify-content: flex-start;
+    text-align: start;
   }
   .menu > p {
     padding: 0 10px 4px;
@@ -330,5 +332,223 @@
     display: flex;
     justify-content: flex-end;
     gap: 8px;
+  }
+
+  /* ---- 直す ---- */
+  /* 見る画面の「直しかけ」の右。行の高さは、変えない。 */
+  .drop {
+    margin-block: calc((1.125rem - var(--spacing-control-s)) / 2);
+  }
+  /* 板が左にあって低い所では、出さない（直す画面の「…」にはある）。 */
+  @container (width >= 47.5rem) and (height < 30rem) {
+    .sums .drop {
+      display: none;
+    }
+  }
+  /* 「…」が出るまで、その高さを空けておく。 */
+  .gap {
+    height: 2.75rem;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .toolbar + .sums {
+    padding-top: 10px;
+  }
+  .steps {
+    display: flex;
+  }
+  .toggle[aria-pressed='true'] {
+    border-color: var(--color-ink);
+    background-color: var(--color-ink);
+    color: var(--color-on-ink);
+  }
+  .step[aria-disabled='true'] > svg,
+  .save[aria-disabled='true'] {
+    opacity: 0.35;
+  }
+  .rows:focus-visible {
+    outline: none;
+  }
+  /* 名前｜− 数 ＋｜消す。選んでいない行も、場所は同じ：選んでも、数と名前が動かない。 */
+  .edited {
+    --key: 34px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) calc(var(--key) * 2 + 3rem) var(--key);
+    align-items: center;
+    padding-inline-end: 4px;
+  }
+  .edited > .stop {
+    grid-template-columns: 30px minmax(0, 1fr);
+  }
+  .counter {
+    display: grid;
+    grid-template-columns: var(--key) 3rem var(--key);
+    align-items: center;
+    justify-items: center;
+  }
+  .number {
+    grid-row: 1;
+    grid-column: 2;
+    width: 100%;
+    height: 32px;
+    border: 1px solid var(--color-rule-strong);
+    border-radius: var(--radius-in);
+    background-color: transparent;
+    color: inherit;
+    font-family: var(--font-figure);
+    font-size: max(16px, var(--text-lead)); /* 規格外：これより小さいと、iOS の Safari が、欄に触れたときに画面を寄せる */
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+  .edited:hover .number,
+  .picked .number {
+    border-color: currentcolor;
+  }
+  .number:focus {
+    border-color: var(--color-ink);
+    background-color: var(--color-sheet);
+    color: var(--color-ink);
+  }
+  .counter > button {
+    grid-row: 1;
+  }
+  .counter > button:last-child {
+    grid-column: 3;
+  }
+  .counter > button[aria-disabled='true'] > svg {
+    opacity: 0.35;
+  }
+  .erase {
+    grid-column: 3;
+  }
+  .picked {
+    background-color: var(--color-ink);
+    color: var(--color-on-ink);
+  }
+  .picked > .stop[aria-pressed='true'] {
+    background-color: transparent;
+  }
+  @media (pointer: coarse) {
+    .edited {
+      --key: var(--spacing-control);
+    }
+    .number {
+      height: var(--spacing-control);
+    }
+  }
+
+  /* ---- 直す画面が、地図の上に置く物 ---- */
+  .pin {
+    position: absolute;
+    z-index: 1; /* 狭い地図では、上の道具に重なる */
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+  }
+  /* この2つの、場所からのずれは、placing.tsx の useFit が書く。 */
+  .eraser {
+    position: absolute;
+    border: 1px solid var(--color-edge);
+    border-radius: var(--radius-full);
+    background-color: var(--color-sheet);
+    color: var(--color-ink);
+    box-shadow: var(--shadow-float);
+  }
+  .adder {
+    position: absolute;
+    display: flex;
+    gap: 4px;
+    width: max-content;
+    padding: 6px;
+    border: 1px solid var(--color-edge);
+    border-radius: var(--radius-part);
+    background-color: var(--color-sheet);
+    box-shadow: var(--shadow-float);
+  }
+  .placing {
+    position: absolute;
+    inset: auto 0 calc(var(--map-bottom, 0px) + 12px) var(--map-left, 0px);
+    display: flex;
+    justify-content: center;
+    padding-inline: 12px;
+    pointer-events: none;
+    z-index: 1; /* 字が大きくて、どうしても重なるときは、終える操作のあるこちらを上に */
+  }
+  .board {
+    display: flex;
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 2px 14px;
+    max-width: 100%;
+    padding: 6px 6px 6px 14px;
+    border-radius: var(--radius-part);
+    pointer-events: auto;
+  }
+  .says {
+    flex: 1 1 auto;
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--leading-tight);
+  }
+  .does {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-inline-start: auto;
+  }
+  /* 右下の物（AI 相談）の上に。 */
+  @container (width < 64rem) or (height < 30rem) {
+    .placing {
+      bottom: calc(var(--map-bottom, 0px) + max(12px, min(var(--dock-h, 0px) * 9, var(--dock-h, 0px) + 32px))); /* 規格外：右下の物の下の余白（24px）と、あいだ（8px）。右下の物が無ければ、12px */
+    }
+  }
+  /* キーで動かしているときの、見えている所の真ん中（ここに置かれる）。 */
+  .cross {
+    position: absolute;
+    top: calc((100% + var(--map-top, 0px) - var(--map-bottom, 0px)) / 2);
+    left: calc((100% + var(--map-left, 0px) - var(--map-right, 0px)) / 2);
+    display: none;
+    width: 26px;
+    height: 26px;
+    border: 2px solid var(--color-ink);
+    border-radius: var(--radius-full);
+    translate: -50% -50%;
+    pointer-events: none;
+  }
+  .cross::before {
+    content: '';
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: 4px;
+    height: 4px;
+    background-color: var(--color-ink);
+    translate: -50% -50%;
+  }
+  [data-map]:has([role='application']:focus-visible) .cross {
+    display: block;
+  }
+
+  /* ---- 保存の前に聞く ---- */
+  .both {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 16px;
+  }
+  .both dt {
+    color: var(--color-mute);
+  }
+  .both dd {
+    font-weight: var(--font-weight-bold);
+  }
+  .both small {
+    display: block;
+    color: var(--color-mute);
+    font-size: var(--text-note);
+    font-weight: var(--font-weight-normal);
   }
 }

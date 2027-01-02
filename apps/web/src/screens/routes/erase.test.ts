@@ -1,7 +1,7 @@
 import type { Route } from '@eliterundb/domain';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mark, type Phone, World } from '../../routes/fakes.ts';
-import { bringBack, eraseRoute } from './erase.ts';
+import { bringBack, dropDraft, eraseRoute } from './erase.ts';
 
 const cleared = vi.hoisted(() => [] as string[]);
 const told = vi.hoisted(() => [] as { text: string; key?: string; action?: { label: string; onClick: () => void } }[]);
@@ -74,5 +74,22 @@ it('生きているルートの上に、ごみ箱の古い行を、戻さない�
   await on.records.remove('route', other.route.id);
   await bringBack(on.records, route.id, 'あ');
   expect([(await on.records.list('route')).map(({ name }) => name), last()]).toEqual([['新しい名前'], '「新しい名前」を戻しました']);
+});
+
+it('直しかけを捨てると、［元に戻す］が付く。押すと、同じ中身が戻る。戻せなければ、もう一度、押せる', async () => {
+  const keeper = on.keeper({ base: { route: route.id, version: route.currentVersion }, stops: mark(1) });
+  await keeper.keep(mark(2));
+  const draft = keeper.draft;
+  if (draft === null) throw new Error('直しかけが無い');
+  let isStuck = true;
+  const together: typeof on.records.together = (...all) => (isStuck ? Promise.reject(new Error('書けない')) : on.records.together(...all));
+  await dropDraft({ remove: on.records.remove.bind(on.records), together }, draft);
+  expect([await on.records.list('routeDraft'), last(), told[0]?.action?.label]).toEqual([[], '直しかけを捨てました', '元に戻す']);
+  told[0]?.action?.onClick();
+  await vi.waitFor(() => expect([last(), told.at(-1)?.action?.label]).toEqual(['直しかけを戻せませんでした', 'もう一度']));
+  isStuck = false;
+  told.at(-1)?.action?.onClick();
+  await vi.waitFor(() => expect(last()).toBe('直しかけを戻しました'));
+  expect((await on.records.list('routeDraft')).map(({ base, stops }) => ({ base, stops }))).toEqual([{ base: draft.base, stops: mark(2) }]);
 });
 const bound = () => ({ get: on.records.get.bind(on.records), restoreTrash: on.records.restoreTrash.bind(on.records), remove: on.records.remove.bind(on.records) });

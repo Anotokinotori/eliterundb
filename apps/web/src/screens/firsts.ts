@@ -5,4 +5,5 @@ import { type FirstTable, loggedIn } from '../app/firsts.ts';
 export const FIRSTS: FirstTable = {
   login: { mark: 'open.login', usable: ({ features }) => !features.includes('login') },
   account: { mark: 'open.account', says: '名前と、申請で公開するものを、ここで変えられます', usable: loggedIn },
+  huntRoutes: { mark: 'open.hunt-routes', says: 'ルートを、地図の上で作って、ここに残せます' },
 };

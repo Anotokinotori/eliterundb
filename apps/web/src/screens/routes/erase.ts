@@ -1,5 +1,6 @@
-// ルートを消す・戻す（DK-0220）。知らせの［元に戻す］は、画面を移ったあとにも押せるので、画面の外に置く。
-import type { Route, RouteId } from '@eliterundb/domain';
+// ルートを消す・戻す（DK-0220）。直しかけを捨てる・戻す（DK-0230）。知らせの［元に戻す］は、画面を移ったあとにも押せるので、画面の外に置く。
+import type { Route, RouteDraft, RouteId } from '@eliterundb/domain';
+import { bringDraftBack } from '../../routes/route-keeper.ts';
 import type { Records } from '../../store/records.ts';
 import { clearFail, notify } from '../../ui/notice-list.ts';
 
@@ -27,4 +28,23 @@ export async function bringBack(records: Bin, id: RouteId, name: string): Promis
   } catch {
     notify({ tone: 'fail', key: FAIL, text: `「${name}」を戻せませんでした`, action: again });
   }
+}
+
+/** 直しかけを、見る画面から捨てる。捨てられなければ、投げる。 */
+export async function dropDraft(records: Pick<Records, 'remove' | 'together'>, draft: RouteDraft): Promise<void> {
+  await records.remove('routeDraft', draft.id);
+  tellDropped(records, draft);
+}
+/** 捨てたと言い、［元に戻す］を付ける。 */
+export function tellDropped(records: Pick<Records, 'together'>, draft: RouteDraft): void {
+  const back = async (): Promise<void> => {
+    clearFail(FAIL);
+    try {
+      await bringDraftBack(records, draft);
+      notify({ text: '直しかけを戻しました' });
+    } catch {
+      notify({ tone: 'fail', key: FAIL, text: '直しかけを戻せませんでした', action: { label: 'もう一度', onClick: () => void back() } });
+    }
+  };
+  notify({ text: '直しかけを捨てました', action: { label: '元に戻す', onClick: () => void back() } });
 }

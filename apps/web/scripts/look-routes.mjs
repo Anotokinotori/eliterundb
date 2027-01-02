@@ -58,7 +58,8 @@ function tools() {
   };
 }
 
-export function routesChecks({ open, same, until, still, menu, sheet, overflow, engine, SOMEONE }) {
+/** ルートの画面の確かめで使う、道具のまとまり（直す画面の look-route-edit.mjs も使う）。 */
+export function routeTools({ open, until }) {
   /** 開いて、データを書き、地図が止まるまで待つ。 */
   const start = async (browser, fill, { path = LIST, look: flags, before, ...options } = {}) => {
     const page = await open(browser, path, { width: 1280, height: 800, look: { routes: true, ...flags }, before: async (page, context) => { await context.addInitScript(tools); await before?.(page, context); }, ...options });
@@ -96,7 +97,11 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
   const told = (page, text) => until(async () => (await page.locator('[data-notice]').getByText(text).count()) > 0, true);
   const go = async (page, name) => { await row(page, name).first().waitFor(); await settled(page); await row(page, name).click(); await shows(page, name); };
   const hitOf = (at) => at.evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); });
+  return { start, ready, again, panel, pane, title, settled, shows, link, press, plain, rows, row, legRow, lineOf, pickOf, pressed, pathOf, focused, told, go, hitOf };
+}
 
+export function routesChecks({ open, same, until, still, menu, sheet, overflow, engine, SOMEONE }) {
+  const { start, ready, again, panel, pane, title, settled, shows, link, press, plain, rows, row, legRow, lineOf, pickOf, pressed, pathOf, focused, told, go, hitOf } = routeTools({ open, until });
   const FEW = async () => {
     const { make, run, legs, draftOf } = window.data;
     await make(1, 'メインルート', legs(14, 3));
@@ -594,8 +599,8 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       const notes = () => pane(page).locator('[data-notes] > li > p').allTextContents().then((all) => all.map(plain));
       const WANT = ['別の直しかけ 時刻', '入らなかった変更 時刻', 'ほかに 1つ', 'この端末で変えた名前は、ほかの端末の変更と重なって、入りませんでした。アカウントの「戻す」で、入れ替えられます。'];
       same('そばの行', await until(notes, WANT), WANT);
-      same('新しい直しかけは、題の下に。主な操作は、その続き', [await panel(page).getByText(/^直しかけ \d+月\d+日 14:20$/).count(), await link(page, '続きから編集').getAttribute('href'), await link(page, 'いまの形から編集').getAttribute('href')], [1, '/hunt/routes/000000010001/edit?draft=000000012001', '/hunt/routes/000000010001/edit']);
-      same('入らなかった変更を、取り消せない形で消す操作は、無い', await pane(page).locator('[data-notes]').getByRole('button').evaluateAll((all) => all.map((one) => one.textContent)), ['戻す', '見る', '閉じる']);
+      same('新しい直しかけは、題の下に。主な操作は、その続き', [await panel(page).getByText(/^直しかけ \d+月\d+日 14:20捨てる$/).count(), await link(page, '続きから編集').getAttribute('href'), await link(page, 'いまの形から編集').getAttribute('href')], [1, '/hunt/routes/000000010001/edit?draft=000000012001', '/hunt/routes/000000010001/edit']);
+      same('捨てられるのは、直しかけだけ。入らなかった変更を、取り消せない形で消す操作は、無い', await pane(page).locator('[data-notes]').getByRole('button').evaluateAll((all) => all.map((one) => one.textContent)), ['捨てる', '戻す', '見る', '閉じる']);
       const drafts = () => page.evaluate(async () => (await window.records.list('routeDraft')).length);
       await settled(page);
       // 「見る」を続けて押した、2度め：出たばかりの「戻す」が、同じ所に来る。
@@ -788,6 +793,19 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       await grip.waitFor();
       await link(page, 'ルートの一覧').click();
       await shows(page, '自分のルート');
+      // 板の外（全体への知らせの帯など）が増えて、板ごと下がった瞬間。
+      const pushed = await row(page, '別の回り方').evaluate((el) => {
+        const was = el.getBoundingClientRect().top;
+        const bar = Object.assign(document.createElement('div'), { id: 'bar' });
+        bar.style.height = '60px';
+        document.body.prepend(bar);
+        window.data.tap(el);
+        return Math.round(el.getBoundingClientRect().top - was);
+      });
+      await settled(page);
+      same('板の外が増えて、板ごと下がった直後は、受けない', [pushed, await title(page).textContent()], [60, '自分のルート']);
+      await page.evaluate(() => document.querySelector('#bar').remove());
+      await settled(page);
       // 板の広さを替えたあと、滑り終わって落ち着いたら、1度めから受ける。
       for (const [how, from] of [['引っ張って縮める', 'いっぱい'], ['引っ張って広げる', '半分'], ['ボタンで広げる', '半分']]) {
         if ((await page.getByRole('group', { name: `板の広さ：${from}`, exact: true }).count()) === 0) {
@@ -887,6 +905,52 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       await page.context().close();
     },
 
+    async '自分のルート：地図の名前が、あとから届く'(browser) {
+      for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 664, ...TOUCH }]) {
+        // 7つの地図を通る。名前の束が届くまでは「7つの地図」で、届くと、名前の並びになって、1行増える。
+        let free;
+        const gate = new Promise((yes) => { free = yes; });
+        // はじめて開くときから、止めておく（1度でも読ませると、WebKit は、覚えている束を、止める道を通さずに使う）。
+        const page = await open(browser, LIST, { ...size, look: { routes: true }, before: async (one, context) => {
+          await context.addInitScript(tools);
+          await one.route('**/assets/map-side-*.js', async (route) => { await gate; await route.continue().catch(() => {}); });
+        } });
+        await page.waitForFunction(() => window.records && window.data);
+        await page.evaluate(async () => {
+          const { make, warp, enemy } = window.data;
+          await make(1, '回る', Array.from({ length: 14 }, (_, i) => [warp(`所${i}`, i * 50, 100, String((i % 7) + 1)), enemy(5, null, i * 50 + 20, 120, String((i % 7) + 1))]).flat());
+        });
+        await row(page, '回る').waitFor();
+        await settled(page);
+        await row(page, '回る').click();
+        const first = 'ol[aria-label=行程] > li > button';
+        await page.locator(first).first().waitFor();
+        await settled(page);
+        same(`${size.width}：地図の名前が届くまでは、数だけ`, (await panel(page).textContent()).includes('7つの地図'));
+        const pressed = page.evaluate((css) => new Promise((yes, no) => {
+          const top = () => document.querySelector(css).getBoundingClientRect().top;
+          const was = top();
+          const late = setTimeout(() => { watch.disconnect(); no(new Error('行程が、下がらなかった')); }, 30_000);
+          const watch = new MutationObserver(() => {
+            if (Math.abs(top() - was) < 5) return;
+            watch.disconnect();
+            clearTimeout(late);
+            window.data.tap(document.querySelector(css));
+            yes(Math.round(top() - was));
+          });
+          watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+        }), first);
+        free();
+        const by = await pressed;
+        await ready(page);
+        same(`${size.width}：地図の名前が届いて、行程が下がった（${by}px）直後は、区間の押しを受けない`, [by > 5, await pickOf(page)], [true, { kind: 'whole' }]);
+        await legRow(page, 1).click();
+        same(`${size.width}：0.5 秒たてば、1度で選べる`, (await pickOf(page)).kind !== 'whole');
+        same(`${size.width}：エラーが無い`, page.troubles, []);
+        await page.context().close();
+      }
+    },
+
     async '自分のルート：長い名前'(browser) {
       const WORDS = '雪の山を先にして砂漠の北を最後に回し、さらに海の底まで行って帰ってくる、週末の夜に走るための、いちばん長い道のりのルートの、二番めの形と、三番めの形を合わせた、もの';
       for (const [width, height, most] of [[1280, 800, 3], [844, 390, 1], [390, 664, 2], [375, 553, 1], [360, 640, 2], [320, 640, 2]]) {
@@ -952,7 +1016,7 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
           await legRow(page, 1).click();
           await until(async () => (await pickOf(page)).first ?? null, 0);
         }
-        if (width < 1000) same(`${name}：押せる物は、指で押せる広さ`, await pane(page).evaluate((el) => [...el.querySelectorAll('button, a')].filter((one) => one.checkVisibility() && one.getBoundingClientRect().height < 43.5).map((one) => one.textContent)), []);
+        if (width < 1000) same(`${name}：押せる物は、指で押せる広さ`, await pane(page).evaluate((el) => [...el.querySelectorAll('button, a')].filter((one) => one.checkVisibility() && Math.max(one.getBoundingClientRect().height, parseFloat(getComputedStyle(one, '::after').height) || 0) < 43.5).map((one) => one.textContent)), []);
         same(`${name}：エラーが無い`, page.troubles, []);
         await page.context().close();
       }

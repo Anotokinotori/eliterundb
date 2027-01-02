@@ -1,4 +1,4 @@
-// ルートの、まれな操作（DK-0220）：名前を変える・複製・消す。題の右の「…」の中。
+// ルートの、まれな操作（DK-0220）：名前を変える・複製・消す・直しかけを捨てる。題の右の「…」の中。
 import { addressOf, type Route, type RouteVersion } from '@eliterundb/domain';
 import { type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -19,18 +19,30 @@ import { useCalm, useStay } from './use-routes.ts';
 const FAIL = 'route.more';
 const fail = (text: string) => notify({ tone: 'fail', key: FAIL, text: `${text}ませんでした。もう一度、押してください。` });
 
-/** version：写す中身（届いていなければ null）。named：題の名前（切れていたら、ここで、全部読める）。onErase：消して、一覧へ戻る。 */
-export function More({ route, version, named, onErase }: { route: Route; version: RouteVersion | null; named: RefObject<HTMLElement | null>; onErase: () => Promise<void> }) {
+type MoreProps = {
+  /** まだルートになっていなければ null。 */
+  route: Route | null;
+  /** 写す中身（届いていない・写させないなら null）。 */
+  version?: RouteVersion | null;
+  /** 題の名前（切れていたら、ここで、全部読める）。 */
+  named: RefObject<HTMLElement | null>;
+  /** 消して、一覧へ戻る。 */
+  onErase?: () => Promise<void>;
+  /** 直しかけを捨てて、直す前の画面へ戻る。 */
+  onDrop?: () => Promise<void>;
+};
+type Doing = 'copy' | 'erase' | 'drop';
+export function More({ route, version = null, named, onErase, onDrop }: MoreProps) {
   const { records } = useDevice();
   const go = useGo();
   const isHere = useStay();
   const [open, setOpen] = useState(false);
   const [isCut, setCut] = useState(false);
   const [isNaming, setNaming] = useState(false);
-  const [doing, setDoing] = useState<'copy' | 'erase' | null>(null);
+  const [doing, setDoing] = useState<Doing | null>(null);
   const more = useId();
   const first = useRef<HTMLButtonElement>(null);
-  const calm = useCalm(`${isNaming} ${version !== null}`); // 名前の欄と入れ替わる。中身が届くと、「複製する」が出て、「消す」が下がる
+  const calm = useCalm(`${isNaming} ${version !== null} ${onDrop !== undefined}`); // 名前の欄と入れ替わる。中身が届くと、「複製する」が出て、「消す」が下がる
   const show = () => {
     const el = named.current;
     setCut(el !== null && el.scrollHeight > el.clientHeight + 8); // 切れると、1行分（24px から）違う。切れていなくても、少し違うことがある（Firefox で 2px）
@@ -40,13 +52,14 @@ export function More({ route, version, named, onErase }: { route: Route; version
     setOpen(false);
     setNaming(false);
   };
-  const act = async (what: 'copy' | 'erase', work: () => Promise<void>, text: string) => {
+  const act = async (what: Doing, work: () => Promise<void>, text: string) => {
     clearFail(FAIL);
     setDoing(what);
     await work().catch(() => fail(text));
     setDoing(null);
   };
   const copy = async (from: RouteVersion) => {
+    if (!route) return;
     const made = await copyRoute(records, route, from);
     close();
     notify({ text: `「${made.name}」を作りました` });
@@ -56,7 +69,7 @@ export function More({ route, version, named, onErase }: { route: Route; version
   const rename = async (name: string | null) => {
     clearFail(FAIL);
     try {
-      if (name !== null && (await renameRoute(records, route.id, name))) announce('名前を変えました');
+      if (route && name !== null && (await renameRoute(records, route.id, name))) announce('名前を変えました');
       close();
     } catch {
       fail('変えられ');
@@ -78,21 +91,35 @@ export function More({ route, version, named, onErase }: { route: Route; version
     >
       {/* 同じ所に重ねて、入れ替える。高さが変わらないので、「やめる」を続けて2度押しても、「消す」に当たらない（変わると、場所を合わせる部品も、WebKit で注意を出す）。 */}
       <div className={styles.stack} onClickCapture={calm}>
-        {isNaming ? <Naming route={route} onDone={rename} onQuit={quit} /> : null}
+        {isNaming && route ? <Naming route={route} onDone={rename} onQuit={quit} /> : null}
         <div className={styles.menu} data-away={isNaming || undefined}>
-          {isCut ? <p className={styles.whole}>{route.name}</p> : null}
-          <Button ref={first} tone="ghost" onClick={() => setNaming(true)}>
-            名前を変える
-          </Button>
+          {isCut && route ? <p className={styles.whole}>{route.name}</p> : null}
+          {route ? (
+            <Button ref={first} tone="ghost" onClick={() => setNaming(true)}>
+              名前を変える
+            </Button>
+          ) : null}
           {version ? (
             <Button tone="ghost" pending={doing === 'copy'} aria-disabled={doing !== null} onClick={() => doing === null && void act('copy', () => copy(version), '複製でき')}>
               複製する
             </Button>
           ) : null}
-          <Button tone="ghost" aria-describedby={more} pending={doing === 'erase'} aria-disabled={doing !== null} onClick={() => doing === null && void act('erase', onErase, '消せ')}>
-            消す
-          </Button>
-          <p id={more}>直しかけも、一緒に見えなくなります。走った記録は残ります。30日のあいだは、アカウントの「戻す」からも戻せます。</p>
+          {onErase ? (
+            <>
+              <Button tone="ghost" aria-describedby={more} pending={doing === 'erase'} aria-disabled={doing !== null} onClick={() => doing === null && void act('erase', onErase, '消せ')}>
+                消す
+              </Button>
+              <p id={more}>直しかけも、一緒に見えなくなります。走った記録は残ります。30日のあいだは、アカウントの「戻す」からも戻せます。</p>
+            </>
+          ) : null}
+          {onDrop ? (
+            <>
+              <Button tone="ghost" aria-describedby={more} pending={doing === 'drop'} aria-disabled={doing !== null} onClick={() => doing === null && void act('drop', onDrop, '捨てられ')}>
+                直しかけを捨てる
+              </Button>
+              <p id={more}>{route ? 'いまのルートは、そのまま残ります。' : 'ここまで置いた地点が、無くなります。'}すぐあとなら、知らせから戻せます。</p>
+            </>
+          ) : null}
         </div>
       </div>
     </Popover>

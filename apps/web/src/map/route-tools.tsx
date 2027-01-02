@@ -1,6 +1,7 @@
 import type { RouteStop } from '@eliterundb/domain';
 import { type CSSProperties, type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { cx } from '../ui/cx.ts';
+import { isKeyed } from '../ui/fresh.ts';
 import { useHandOff } from '../ui/hand-off.ts';
 import { IconButton, type IconButtonProps } from '../ui/icon-button.tsx';
 import { AddIcon, LessIcon } from '../ui/icons.tsx';
@@ -72,11 +73,28 @@ function Tool({ route, stop, count, isEditing, isMovable, isMoving }: ToolProps)
   );
 }
 
-/** 数を増減するボタン。見るだけになった・数の無い地点に替わったときは、消えるので、焦点を、地点へ渡す。 */
-function CountButton(props: IconButtonProps) {
+/**
+ * 数を増減するボタン。見るだけになった・数の無い地点に替わったときは、消えるので、焦点を、地点へ渡す。
+ * 受けるのは、このボタンを押し始めた分だけ：指で地図に置くと、ボタンは、前に選んでいた場所に出てから動く。その押しの終わり（click）が、そこに当たる。
+ */
+function CountButton({ onClick, ...props }: IconButtonProps & { onClick: () => void }) {
   const self = useRef<HTMLButtonElement>(null);
+  const isOwn = useRef(false);
   useHandOff(self, '[role=group]');
-  return <IconButton ref={self} {...props} />;
+  useEffect(() => {
+    const heard = ({ target }: PointerEvent) => void (isOwn.current = target instanceof Node && self.current?.contains(target) === true);
+    window.addEventListener('pointerdown', heard, true);
+    return () => window.removeEventListener('pointerdown', heard, true);
+  }, []);
+  return (
+    <IconButton
+      ref={self}
+      {...props}
+      onClick={(event) => {
+        if (isOwn.current || isKeyed(event)) onClick();
+      }}
+    />
+  );
 }
 
 type RoutePictureProps = {
