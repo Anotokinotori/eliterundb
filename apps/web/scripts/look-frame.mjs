@@ -8,6 +8,7 @@ import { build, preview } from 'vite';
 import { fonts } from './fonts.ts';
 import { accountChecks } from './look-account.mjs';
 import { adminChecks } from './look-admin.mjs';
+import { catalogChecks } from './look-catalog.mjs';
 import { enterChecks } from './look-enter.mjs';
 import { firstChecks } from './look-firsts.mjs';
 import { firstGoto } from './look-goto.ts';
@@ -1264,6 +1265,6 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
   Object.assign(checks, enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanished, renew, reloaded, loadsOf, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine, shutStore }));
   Object.assign(checks, accountChecks({ FRAME, open, hold, serve, askAgain, slip, same, until, still, link, menu, sheet, quiet, overflow, shownOf, healthy, json, NOBODY, engine, shutStore }));
   const admin = adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered, same, until, still, at, link, quiet, overflow, healthy, json, NOBODY, engine, renew });
-  Object.assign(checks, admin.checks, requestChecks({ FRAME, admin, askAgain, same, until, still, quiet, overflow, json }));
+  Object.assign(checks, admin.checks, requestChecks({ FRAME, admin, askAgain, same, until, still, quiet, overflow, json }), catalogChecks({ admin, same, until, still, quiet, overflow, json }));
   return { open, checks, shoot };
 }

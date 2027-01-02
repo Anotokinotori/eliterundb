@@ -138,11 +138,24 @@
   .page {
     padding-block: 20px 64px;
   }
+  /* 題と、済ませた1件を戻す操作。操作が出ても、下は動かない。 */
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+    min-height: 36px;
+    margin-bottom: 6px;
+  }
   .title {
     margin-bottom: 12px;
     font-size: var(--text-title);
     font-weight: var(--font-weight-black);
     line-height: var(--text-title--line-height);
+  }
+  .top > .title {
+    margin-bottom: 0;
   }
   .count {
     margin-inline-start: 10px;
@@ -403,6 +416,64 @@
     }
   }
 
+  /* ---- ゲームの表 ---- */
+  .thing {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 16px;
+    overflow-wrap: anywhere;
+  }
+  @container (width < 15em) {
+    .thing {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .shot {
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 6px;
+    overflow: hidden;
+    width: clamp(6rem, 38cqi, 14rem);
+    aspect-ratio: 1;
+    border-radius: var(--radius-in);
+    background-color: #6f6f76; /* 規格外：白い絵も、黒い絵も見える灰色。管理者の画面だけ */
+    color: var(--color-on-ink);
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+    text-align: center;
+  }
+  .shot > * {
+    grid-column: 1;
+  }
+  .shot > img {
+    grid-row: 1;
+    width: clamp(6rem, 38cqi, 14rem);
+    aspect-ratio: 1;
+    object-fit: contain;
+  }
+  .shot > p {
+    z-index: 1;
+    grid-row: 1;
+    align-self: center;
+  }
+  /* 承認のボタンの場所を、分けの数に割る：下の「載せない」の場所が、変わらない。 */
+  .costs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.75rem), 1fr));
+    gap: 6px;
+  }
+  .costs > button {
+    flex-direction: column;
+    gap: 2px;
+    padding-inline: 2px;
+    font-size: var(--text-lead);
+    line-height: var(--leading-tight);
+  }
+  .costs small {
+    font-size: var(--text-sub);
+  }
+
   /* 済ませた直前の1件。まだ無いときも、1行分を取っておく（下の並びが動かない）。 */
   .did {
     min-height: 52px;
@@ -428,7 +499,7 @@
   @media (width >= 45rem) and (height >= 32rem) {
     .queue {
       display: grid;
-      grid-template: calc(2 * var(--text-sub) * var(--text-sub--line-height) + 12px) auto / auto minmax(0, 1fr);
+      grid-template: calc(2 * var(--text-sub) * var(--text-sub--line-height) + 12px) auto / auto minmax(0, 1fr) auto;
       align-items: start;
       column-gap: 24px;
     }
@@ -436,8 +507,14 @@
       grid-column: 1 / -1;
       min-width: 0;
     }
-    .queue > .title {
+    .top {
+      display: contents;
+    }
+    .top > .title {
       grid-area: 1 / 1;
+    }
+    .top > button {
+      grid-area: 1 / 3;
     }
     .queue > .open {
       grid-row: 2;

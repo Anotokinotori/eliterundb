@@ -33,7 +33,8 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered
   /** 作り物の、管理のサーバー。ログイン1つ（タブがいくつあっても、同じ）。early：次の答えを、替える（道 → 答え。null は、届かない。続けて替えるなら、並べる）。held：答える前に待つ物（道 → Promise）。does：ほかの道の、ふだんの答え（道 → 関数）。 */
   class Desk {
     constructor(more = {}) {
-      Object.assign(this, { who: 'a1', until: 0, given: null, skew: 0, applications: [], invitations: [], stops: [], halt: { all: false, site: false, later: false, features: [], readable: true }, early: {}, held: {}, asked: [], said: [], limit: 200, notices: [], since: null, log: [], does: { 'records/waiting': () => json(200, { waiting: [], total: 0, next: null }) }, ...more });
+      Object.assign(this, { who: 'a1', until: 0, given: null, skew: 0, applications: [], invitations: [], stops: [], halt: { all: false, site: false, later: false, features: [], readable: true }, early: {}, held: {}, asked: [], said: [], limit: 200, notices: [], since: null, log: [], ...more });
+      this.does = { 'records/waiting': () => json(200, { waiting: [], total: 0, next: null }), catalog: () => json(200, { waiting: [], waitingTotal: 0, declined: [], source: { missing: [] } }), 'map/kinds': () => json(200, { stamp: '0'.repeat(16), at: null, items: [], waitingTotal: 0, before: null }), ...more.does };
     }
     now() {
       return Date.now() + this.skew;
@@ -53,7 +54,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered
         else this.early[name] = early;
         return first;
       }
-      if (account !== this.who) return refusal('other-account');
+      if (account !== this.who && name !== 'catalog/picture') return refusal('other-account'); // 絵は、<img> が頼む：見出しを付けられない
       if (name === 'passkey/challenge') {
         this.given = { value: b64(randomBytes(32)), at: this.now() };
         return json(200, { challenge: this.given.value, rpId: 'localhost', credentialIds: [PASSKEY.id], userVerification: 'required', timeoutMs: 5 * MINUTE });
@@ -125,7 +126,8 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered
         const older = this.log.filter(({ id }) => id < Number(query.get('before') ?? Infinity));
         return json(200, { entries: older.slice(0, 200), more: older.length > 200 });
       }
-      return this.does[name]?.(body, query) ?? refusal('not-found');
+      const answer = this.does[name]?.(body, query);
+      return answer === undefined ? refusal('not-found') : answer;
     }
   }
 
@@ -139,7 +141,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered
       look: { mode, ...look },
       api: { session, health: health(), ...api },
       before: async (p, context) => {
-        p.on('request', (r) => { if (/\/assets\/(queue|ops|head|stop|parts)-[\w-]{8}\.js/.test(r.url())) got.push(r.url()); });
+        p.on('request', (r) => { if (/\/assets\/(queue|ops|head|stop|parts|kinds-card)-[\w-]{8}\.js/.test(r.url())) got.push(r.url()); });
         await context.route('**/api/admin/**', async (route) => {
           const request = route.request();
           const { pathname, searchParams } = new URL(request.url());
@@ -262,7 +264,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered
   const SIZES = [[320, 640, 100], [390, 780, 100], [768, 1024, 100], [1280, 800, 100], [844, 390, 100], [320, 640, 200], [390, 780, 200], [768, 1024, 200], [1280, 800, 200]];
   const trio = () => [someone(1, { invited: true }), someone(2), someone(3)];
 
-  return { WHO, CHIEF, Desk, someone, enter, pass, button, card, carded, did, rest, focused, told, fails, ever, keep, calm, seen, lost, SIZES, checks: {
+  return { WHO, CHIEF, Desk, someone, enter, pass, button, card, carded, did, rest, focused, told, fails, ever, keep, calm, twice, seen, lost, SIZES, checks: {
     async '管理：入口を通す'(browser) {
       const waiting = { admin: true, admitted: false, name: null };
       for (const mode of ['approval', 'token', 'open']) {
@@ -583,7 +585,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered
       await askAgain(page, { session: CHIEF });
       await button(page, PRESS).click();
       await until(() => desk.count('passkey/challenge'), 2);
-      const frees = ['applications', 'records/waiting', 'records/daily'].map((name) => keep(desk, name)); // 答えが来ると、確かめの窓が重なる
+      const frees = ['applications', 'records/waiting', 'catalog', 'map/kinds', 'records/daily'].map((name) => keep(desk, name)); // 答えが来ると、確かめの窓が重なる
       desk.who = 'b1';
       await ring(page, WHO({ id: 'b1', admin: true }));
       same('別の人に替わったら、前の人の一覧も、数も、すぐ外す', [await until(() => card(page), '確認待ち'), (await text(page)).includes('走者1'), await page.getByRole('navigation', { name: '管理者の画面' }).textContent()], ['確認待ち', false, '確認待ち運用']);

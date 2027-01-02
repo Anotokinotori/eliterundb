@@ -6,7 +6,7 @@ import { categoryOf, recordContentSchema, recordSummary, splitContent } from '@e
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const NOW = Date.now();
-const TUBE = 'https://www.youtube-nocookie.com';
+export const TUBE = 'https://www.youtube-nocookie.com';
 const uuid = (kind, n) => `${kind}0000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 /** 動画の番号（11字）。 */
 const film = (n) => `film${String(n).padStart(7, '0')}`;
@@ -24,7 +24,7 @@ const contentOf = (n, { category = ['solo', 'pui', {}], ...more } = {}) => {
 /** 出した人。name：走者の名前（まだ無ければ、null）。 */
 const ownerOf = (n, name = { ja: `走る人${n}`, romaji: `Runner ${n}` }) => ({ accountId: `w${n}`, runner: name && { id: uuid('b', n), name } });
 /** 申請1件。at：何分めに来たか。content：中身の、替える所。record：直す申請の、載っている記録の中身。 */
-const asked = (n, { at = n, content = {}, record = null, owner = ownerOf(n), ...more } = {}) => ({
+export const asked = (n, { at = n, content = {}, record = null, owner = ownerOf(n), ...more } = {}) => ({
   id: uuid('a', n), revision: 1, askedAt: NOW - DAY + at * MINUTE, declined: null, route: null, approvable: true, owner, content: contentOf(n, content), record: record && contentOf(n, record), ...more,
 });
 const filmOf = ({ content: { video } }) => video.id ?? video.url;
@@ -32,7 +32,7 @@ const filmOf = ({ content: { video } }) => video.id ?? video.url;
 const published = (n, { content = {}, hidden = false } = {}) => ({ id: uuid('c', n), owner: ownerOf(n), content: contentOf(n, content), hidden });
 
 /** 作り物の、記録の申請の入れ物。答えの形は、サーバーの records/review.ts。size：一覧の1枚の数。slow：番号 → 1件の全部を、答える前に待つ物。 */
-class Book {
+export class Book {
   constructor(all = [], { records = [], size = 50 } = {}) {
     Object.assign(this, { all, records, size, slow: {}, asked: [] });
   }
@@ -95,7 +95,7 @@ class Book {
 }
 
 /** 作り物の、埋め込みの頁。合図の形は、本物と同じつもりの物（見ていない）。番号の頭で、様子を替える：mute＝合図をしない、gone＝消された、short＝30秒しかない。 */
-const PAGE = `<!doctype html><title>作り物の動画</title><style>body{margin:0;height:100vh;display:grid;place-content:center;background:#223;color:#9ab;font:700 20px sans-serif}</style><p></p><script>
+export const PAGE = `<!doctype html><title>作り物の動画</title><style>body{margin:0;height:100vh;display:grid;place-content:center;background:#223;color:#9ab;font:700 20px sans-serif}</style><p></p><script>
 const id = location.pathname.split('/').at(-1), query = new URLSearchParams(location.search), home = query.get('origin');
 let at = Number(query.get('start')), state = id.startsWith('gone') ? -1 : 1, rate = 1, muted = query.get('mute') === '1', met = false;
 const length = id.startsWith('short') ? 30 : 1300;

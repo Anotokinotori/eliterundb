@@ -2,7 +2,7 @@
 //
 // 種類を足すとき：`Source` を返す関数を1つ作って、`sources` に足す。並びは、どの種類も混ぜて、古い順（order.ts）。
 // キーの近道：ボタンに aria-keyshortcuts を付けると、効く（ui/shortcut.tsx）。H・U・J・K は、どの種類にも効く。
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Waiting } from '../../frame/says.tsx';
 import { Button } from '../../ui/button.tsx';
 import { useFresh } from '../../ui/fresh.ts';
@@ -11,6 +11,7 @@ import { Key, useShortcuts } from '../../ui/shortcut.tsx';
 import { useSteady } from '../../ui/steady.ts';
 import styles from './admin.module.css';
 import { useApplications } from './applications.tsx';
+import { useCatalog } from './catalog.tsx';
 import { CARD, tellOpened, tellWaiting } from './desk.ts';
 import { WithGame } from './game.tsx';
 import { Invited } from './invited.tsx';
@@ -21,12 +22,12 @@ import { useRequests } from './requests.tsx';
 
 type Item = {
   readonly key: string;
-  /** 来た時刻。 */
+  /** 来た時刻。いつも、いちばん後ろに置くなら、Infinity。 */
   readonly at: number;
   readonly title: string;
   readonly about: string;
   /** 見えている中身の番号（同じ1件のまま、中身だけが替わる種類）。 */
-  readonly seen?: number | undefined;
+  readonly seen?: number | string | undefined;
   /** 開いたときの中身。 */
   readonly open: ReactNode;
   /** 次に開く1件になったとき、先に読んでおく。 */
@@ -48,9 +49,15 @@ export type Source = {
   readonly upTo: number | null;
   /** 続きを読む。続きが無いか、読んでいる途中か、読めなかったあとなら、null。 */
   readonly more: (() => unknown) | null;
+  /** いつも、いちばん後ろに並ぶ種類：ほかの種類の1件を出すのに、この答えを待たない。 */
+  readonly isLast?: boolean;
+  /** 並びの下に置く1行と、その操作。go：並べて、開く1件を返す。 */
+  readonly foot?: { readonly said: string; readonly word: string; readonly go: () => string } | null;
 };
+/** 済ませた1件を、戻す操作。name：何をか（読み上げ）。go：戻す。返すもの：開く1件（できなければ、null）。 */
+type Undo = { readonly word: string; readonly name: string; readonly go: () => string | null | Promise<string | null> };
 /** 1件を済ませたことを、言う（次の1件のそばに残す）。 */
-export type Settle = (did: string) => void;
+export type Settle = (did: string, undo?: Undo) => void;
 
 export const Queue = () => (
   <Desk>
@@ -65,19 +72,31 @@ const FEW = 10;
 const HIDDEN = 120;
 
 function List() {
-  const [did, setDid] = useState('');
-  const sources = [useApplications(setDid), useRequests(setDid)];
+  const [{ did, undo }, setDone] = useState<{ readonly did: string; readonly undo?: Undo | undefined }>({ did: '' });
+  const settled = useCallback<Settle>((did, undo) => setDone({ did, undo }), []);
+  const sources: readonly Source[] = [useApplications(settled), useRequests(settled), useCatalog(settled)];
   const [picked, setPicked] = useState<string | null>(null);
   /** 後回しにした分。この画面を開いているあいだだけ。 */
   const [later, setLater] = useState<readonly string[]>([]);
   // どの種類も、1度は答えが来てから並べる：あとから来た種類の古いものが、開いたばかりの1件の前に入らないように。
-  const ready = sources.every(({ items, miss }) => items !== null || miss !== null);
+  const isCome = ({ items, miss }: Source) => items !== null || miss !== null;
+  const ready = sources.every((source) => source.isLast || isCome(source));
   const order = ready ? lineUp(sources, later, picked) : [];
   const now = order.find(({ key }) => key === picked) ?? order[0];
   const key = now?.key ?? null;
   // 開いている1件が替わるのは、済んだときと、自分で開いたときだけ：読み直して、並びの順が替わっても、そのまま。
   if (key !== picked) setPicked(key);
   const busy = sources.some((source) => source.busy);
+  /** 戻した1件。答えを待っている操作が済んだら、開く。 */
+  const [opening, setOpening] = useState<string | null>(null);
+  if (opening !== null && !busy) {
+    setOpening(null);
+    setPicked(opening);
+  }
+  const [undoing, setUndoing] = useState(false);
+  const top = useRef<HTMLDivElement>(null);
+  const freshUndo = useFresh(undo?.name ?? '');
+  const steadyUndo = useSteady(top, undo?.name ?? null);
   // できなかった知らせの「もう一度」は、開いている1件のこと。替わったら、下げる（画面を出たあとに出た分は、戻ったときに）。
   useEffect(() => {
     clearFail(CARD);
@@ -135,13 +154,33 @@ function List() {
     setLater(next);
     setPicked(open ?? null);
   };
+  const openOne = (to: string) => {
+    setPicked(to);
+    card.current?.focus();
+  };
+  const takeBack = async ({ name, go }: Undo) => {
+    setUndoing(true);
+    const key = await go();
+    setUndoing(false);
+    if (key === null) return;
+    setDone((was) => (was.undo?.name === name ? { did: '' } : was));
+    setOpening(key);
+    card.current?.focus();
+  };
   const held = later.filter((one) => order.some((item) => item.key === one));
   const back = held.at(-1);
   return (
     <div className={`${styles.page} ${styles.queue}`}>
-      <h1 className={styles.title}>
-        確認待ち{read ? <span className={styles.count}>{total}件</span> : null}
-      </h1>
+      <div ref={top} onClickCapture={steadyUndo} className={styles.top}>
+        <h1 className={styles.title}>
+          確認待ち{read ? <span className={styles.count}>{total}件</span> : null}
+        </h1>
+        {undo === undefined ? null : (
+          <Button size="s" aria-label={undo.name} pending={undoing} aria-disabled={busy} onClick={({ timeStamp }) => busy || freshUndo(timeStamp) || void takeBack(undo)}>
+            {undo.word}
+          </Button>
+        )}
+      </div>
       <section ref={card} data-open="" onClickCapture={steady} tabIndex={-1} aria-label={now?.title ?? '確認待ち'} className={styles.open}>
         {now !== undefined ? (
           <>
@@ -181,7 +220,7 @@ function List() {
             </div>
             {now.open}
           </>
-        ) : !ready ? (
+        ) : !sources.every(isCome) ? (
           <Waiting />
         ) : misses.length > 0 ? (
           misses
@@ -209,8 +248,7 @@ function List() {
                 aria-disabled={busy || undefined}
                 onClick={({ timeStamp }) => {
                   if (busy || fresh(timeStamp)) return;
-                  setPicked(item.key);
-                  card.current?.focus();
+                  openOne(item.key);
                 }}
               >
                 開く
@@ -220,6 +258,16 @@ function List() {
         </ul>
       )}
       {total > order.length && order.length > 0 ? <p className={styles.note}>{`古い順に、${order.length}件まで出しています。済ませると、続きが出ます。`}</p> : null}
+      {sources.map(({ what, foot }) =>
+        foot ? (
+          <p key={what} className={styles.row}>
+            <span className={`${styles.line} ${styles.about}`}>{foot.said}</span>
+            <Button size="s" tone="quiet" aria-label={`${what}を${foot.word}`} aria-disabled={busy || undefined} onClick={() => busy || openOne(foot.go())}>
+              {foot.word}
+            </Button>
+          </p>
+        ) : null,
+      )}
       <Invited />
     </div>
   );

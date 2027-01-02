@@ -15,7 +15,7 @@ import { Time } from '../../ui/time.tsx';
 import { Player } from '../../video/player.tsx';
 import styles from './admin.module.css';
 import { CARD, DESK, isTold, missWord, type Send, tellMiss, useCall, usePass, useRead, useStill } from './desk.ts';
-import { Unread } from './parts.tsx';
+import { Changes, Unread } from './parts.tsx';
 import type { Miss } from './pass.ts';
 import type { Settle, Source } from './queue.tsx';
 import { type Asked, changesOf, dateWord, exact, extrasOf, longer, type Outline, outlineOf, reaches, rejoined, rulesWord, sameFilm, type Waiting, type Whole } from './request-words.ts';
@@ -362,33 +362,7 @@ function Facts({ one, now, whole }: { one: Asked; now: Outline; whole: Whole | n
     return (
       <>
         <dl className={styles.facts}>{head}</dl>
-        <section aria-label="直す所" className={styles.changes}>
-          <h2>直す所</h2>
-          {changes === null ? (
-            <p>{whole === null ? '読んでいます' : '前の中身が、読めません'}</p>
-          ) : changes.length === 0 ? (
-            <p>載っている記録と、同じ中身です</p>
-          ) : (
-            <dl>
-              {changes.map(({ what, was, now }) => (
-                <div key={what}>
-                  <dt>{what}</dt>
-                  <dd>
-                    <span className={styles.was}>
-                      <span className="sr-only">前：</span>
-                      {was}
-                    </span>
-                    <span aria-hidden="true"> → </span>
-                    <span>
-                      <span className="sr-only">後：</span>
-                      {now}
-                    </span>
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          )}
-        </section>
+        <Changes title="直す所" all={changes ?? []} instead={changes !== null ? '載っている記録と、同じ中身です' : whole === null ? '読んでいます' : '前の中身が、読めません'} />
       </>
     );
   }
