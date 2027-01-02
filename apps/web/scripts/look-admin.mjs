@@ -1752,6 +1752,15 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
         await carded(page, '走者5');
         same(`${what}：許可するの少し上に触れて、寄せられた分は、受ける`, page.desk.count('applications/grant'), 3);
         await calm(page);
+        // ボタンでない所に置いた指の下へ、ボタンのほうから来た。
+        await beside('許可する');
+        await above(30);
+        await page.waitForTimeout(700);
+        await only('click', 'MouseEvent', { detail: 1 });
+        await calm(page);
+        same(`${what}：置いた指の下へ、ボタンが動いてきた分は、受けない`, [page.desk.count('applications/grant'), await card(page)], [3, '走者5']);
+        await above(0);
+        await calm(page);
         // 送っただけでは、動いたと見ない。
         await button(page, '見送る').evaluate((el) => { el.scrollIntoView({ block: 'center' }); });
         await calm(page);

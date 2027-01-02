@@ -405,6 +405,28 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       const count = () => pane(page).getByRole('list', { name: '行程', exact: true }).evaluate((el) => el.children.length).catch(() => 0);
       same('保存し直されると、行程も線も替わる。無くなった区間の選びは、外れる', [await until(count, 1), await until(() => lineOf(page), 3), await until(async () => (await pickOf(page)).kind, 'whole')], [1, 3, 'whole']);
       same('前の形で走った記録は、そう言う', await until(() => panel(page).getByText('前の形での自己ベスト').count(), 1), 1);
+      // 走った記録が届くと、題の下に1行増えて、行程が下がる。
+      await until(() => lineOf(page), 3);
+      await settled(page);
+      const arrives = (then) => page.evaluate(async (then) => {
+        const legs = () => document.querySelectorAll('ol[aria-label=行程] > li > button');
+        const said = () => document.body.textContent.match(/この形で完走 ?(\d+)回/)?.[1];
+        const before = said();
+        if (then === 'hold') legs()[0].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        const come = new Promise((yes) => {
+          const watch = new MutationObserver(() => { if (said() !== before) { watch.disconnect(); if (then === 'now') window.data.tap(legs()[0]); yes(); } });
+          watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+        });
+        void window.data.run(1, 1e6, 3);
+        await come;
+        if (then === 'hold') { await new Promise((yes) => { setTimeout(yes, 800); }); window.data.tap(legs()[0]); }
+      }, then);
+      await arrives('now');
+      await settled(page);
+      same('走った記録が届いた直後は、区間の押しを受けない', await pickOf(page), { kind: 'whole' });
+      await arrives('hold');
+      await settled(page);
+      same('触れてから届いたら、長く置いていても、受けない', await pickOf(page), { kind: 'whole' });
       await press(page, 'このルートの操作').focus();
       await page.evaluate(() => window.data.hold('putAside'));
       await other.evaluate(() => window.records.remove('route', window.data.uuid(1, 1)));
@@ -674,17 +696,43 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
         return come;
       });
       await settled(page);
-      const GONE = ['乙のルート', '丙のルート'].map((name) => `${name}は、ほかの端末で消してありました。この端末で変えた分は、入っていません。`);
+      const GONE = ['乙のルート', '丙のルート'].map((name) => `${name}は、ほかの端末で消してありました。元に戻すと、この端末で変えた分も戻ります。`);
       same('一覧から消えたルートを、名前で言う。届いた直後は、どの操作も受けない', [await until(async () => (await notes()).toSorted(), GONE.toSorted()), (await rows(page)).length, await pathOf(page)], [GONE.toSorted(), 2, LIST]);
       await again(page);
       await press(page, '「乙のルート」を元に戻す').click();
       same('元に戻せる', [await told(page, '「乙のルート」を戻しました'), await until(async () => (await rows(page)).some((text) => text.startsWith('乙のルート')), true), await until(notes, GONE.slice(1))], [true, true, GONE.slice(1)]);
       await settled(page);
+      await page.evaluate(() => { const at = window.records; at.discard = async () => { delete at.discard; throw new Error('書けない'); }; });
+      await press(page, '「丙のルート」が消された知らせを閉じる').click();
+      same('閉じられなかったら、そう言って、残す', [await told(page, '閉じられませんでした。もう一度、押してください。'), await notes()], [true, GONE.slice(1)]);
       await press(page, '「丙のルート」が消された知らせを閉じる').click();
       await until(() => pane(page).locator('[data-notes]').count(), 0);
       await again(page);
       same('閉じると、開き直しても、出ない。ごみ箱には、残る', [(await rows(page)).length, await pane(page).locator('[data-notes]').count(), await page.evaluate(async () => (await window.records.trash()).filter(({ kind }) => kind === 'route').map(({ value }) => value.name))], [3, 0, ['丙のルート']]);
       same('一覧の頭：エラーが無い', page.troubles, []);
+
+      // 消されていたルートだけが残った端末：知らせを読むのが遅くても、「まだルートがありません」は、一度も出ない。
+      const only = await start(browser, async () => {
+        const { make, legs, raw, uuid, START } = window.data;
+        await make(2, '乙のルート', legs(1));
+        await window.records.remove('route', uuid(2, 1));
+        await raw('trash', (await window.records.trash()).filter(({ kind }) => kind === 'route').map((row) => ({ ...row, why: 'gone' })));
+        await raw('notices', [{ n: 10, kind: 'route', id: uuid(2, 1), what: 'gone', at: START }]);
+      });
+      await only.addInitScript(() => {
+        let at;
+        Object.defineProperty(window, 'records', { configurable: true, get: () => at, set: (real) => {
+          const read = real.notices.bind(real);
+          real.notices = async () => { await new Promise((yes) => { setTimeout(yes, 300); }); return read(); };
+          at = real;
+        } });
+        window.saidBare = false;
+        new MutationObserver(() => { window.saidBare ||= document.body?.textContent.includes('まだルートがありません'); }).observe(document, { subtree: true, childList: true, characterData: true });
+      });
+      await again(only);
+      await pane(only).locator('[data-notes] > li').waitFor();
+      await settled(only);
+      same('知らせだけのときも、「まだルートがありません」は、出ない', [(await pane(only).textContent()).includes('乙のルートは、ほかの端末で消してありました'), await only.evaluate(() => window.saidBare), only.troubles], [true, false, []]);
     },
 
     async '自分のルート：一覧に、続けて届く'(browser) {
@@ -732,6 +780,18 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       });
       await settled(page);
       same('上に届いた直後は、どの行も受けない', [(await rows(page))[0].startsWith('新しく届いた'), await pathOf(page)], [true, LIST]);
+      // キーは、場所によらない。
+      await row(page, '別の回り方').focus();
+      const come = page.evaluate(() => {
+        const { whenThere, make, legs, START, DAY } = window.data;
+        const there = whenThere('[data-pane] li > a[href$="000000910001"]', () => {});
+        void make(91, 'また届いた', legs(1), { when: START + 2 * DAY });
+        return there;
+      });
+      await come;
+      await page.keyboard.press('Enter');
+      await shows(page, '別の回り方');
+      same('届いた直後でも、Enter なら開く', await title(page).textContent(), '別の回り方');
       same('続けて届く：エラーが無い', page.troubles, []);
       await page.context().close();
     },

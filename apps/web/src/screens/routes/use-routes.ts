@@ -6,7 +6,7 @@ import { useLive } from '../../app/live.ts';
 import { type BeatenRoute, type LostDraft, type Missing, type Ran, readBeaten, readByNumber, readLost, readMissing, readRan, readRoutes, readState, type RouteState, type RouteView } from '../../routes/route-drafts.ts';
 import type { Records } from '../../store/records.ts';
 import type { SyncStatus } from '../../sync/runner.ts';
-import { useFresh } from '../../ui/fresh.ts';
+import { isKeyed, useFresh } from '../../ui/fresh.ts';
 import { restSoon } from '../../ui/hand-off.ts';
 import { useHalf } from '../../workspace/workspace.tsx';
 
@@ -98,13 +98,28 @@ export function useStuck(): Stuck | null {
 }
 
 /**
- * what が替わって、中の操作が、出たばかりか、動いたばかりのあいだ、指とマウスの押しを止める。返すもの：入れ物の onClickCapture。
+ * what が替わって、中の操作が、出たばかりか、動いたばかりのあいだ、指とマウスの押しを止める。触れてから離すまでに替わったら、どれだけ長く置いていても止める。返すもの：入れ物の onClickCapture。
  * キーで押した分は、場所によらないので、通す。what が null なら、まだ何も出していない（次に出したものは、数えない）。
  */
 export function useCalm(what: string | null) {
   const isFresh = useFresh(what);
+  /** 触れたときの what。触れた知らせの無い押し（読み上げの道具など）では、null。 */
+  const held = useRef<{ what: string | null } | null>(null);
+  useLayoutEffect(() => {
+    const down = () => void (held.current = { what });
+    const cancel = () => void (held.current = null);
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointercancel', cancel, true);
+    return () => {
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointercancel', cancel, true);
+    };
+  }, [what]);
   return (event: MouseEvent) => {
-    if (event.detail === 0 || !isFresh(event.timeStamp)) return;
+    if (isKeyed(event)) return;
+    const from = held.current;
+    held.current = null;
+    if (!isFresh(event.timeStamp) && (from === null || from.what === what)) return;
     event.preventDefault();
     event.stopPropagation();
   };

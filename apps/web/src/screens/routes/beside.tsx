@@ -108,7 +108,7 @@ export function Beaten({ route: { id, name, n } }: { route: BeatenRoute }) {
         </>
       }
     >
-      <b>{name}</b>は、ほかの端末で消してありました。この端末で変えた分は、入っていません。
+      <b>{name}</b>は、ほかの端末で消してありました。元に戻すと、この端末で変えた分も戻ります。
     </Note>
   );
 }

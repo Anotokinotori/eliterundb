@@ -1,6 +1,6 @@
 // 押すまぎわに、上の何かが増えたり縮んだりして、指の下に来た操作を、受けない。
 import { type MouseEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
-import { FRESH } from './fresh.ts';
+import { FRESH, isKeyed } from './fresh.ts';
 import { watchSize } from './size.ts';
 
 /** ページの中の場所（まん中。押したときに少し縮む動きでは、変わらない）。 */
@@ -63,15 +63,15 @@ function around(box: Element): Set<Element> {
 /**
  * box の中のボタン・リンクが、ひとりでに動いてから（あとから出てから）FRESH のあいだ、そこへの、指とマウスの押しを止める。返すもの：box の onClickCapture に渡す関数。
  * 指を置いたまま、場所が動いて、離したときに別のボタンが下にあると、そのボタンが押されたことになる。これは、どれだけ長く置いていても止める。
- * ボタンの少し外を触れたときは、ブラウザが近くのボタンに寄せることがある（iPhone など）：触れた所からいちばん近いボタンなら、受ける。
+ * ボタンの少し外を触れたときは、ブラウザが近くのボタンに寄せることがある（iPhone など）：触れた所からいちばん近いボタンで、触れてから動いていなければ、受ける。
  * what：いま出している1件（同じボタンのまま、中身だけ替わる面で渡す）。置いているあいだに替わったら、同じボタンでも止める。
  * キーで押した分は、場所によらないので、通す。見張りが知らせる前に押されることもあるので、押されたときにも測る。
  */
 export function useSteady(box: RefObject<HTMLElement | null>, what: string | null = null) {
   const last = useRef<Look<Element> | null>(null);
   const moved = useRef(new WeakMap<Element, number>());
-  /** いま置いている指（マウス）が、はじめに触れたボタン（ボタンでなければ、いちばん近いもの）と、そのときに出していた1件。置いていなければ null。 */
-  const held = useRef<{ readonly one: Element | null; readonly what: string | null } | null>(null);
+  /** いま置いている指（マウス）が、はじめに触れたボタン（ボタンでなければ、いちばん近いもの）と、そのときに出していた1件。still：これよりあとに動いていたら、受けない時刻。置いていなければ null。 */
+  const held = useRef<{ readonly one: Element | null; readonly what: string | null; readonly still: number } | null>(null);
   const look = useCallback(() => {
     if (box.current === null) return;
     const now = lookAt(box.current);
@@ -89,8 +89,9 @@ export function useSteady(box: RefObject<HTMLElement | null>, what: string | nul
     };
   }, [box, look]);
   useLayoutEffect(() => {
-    const down = ({ target, clientX, clientY }: PointerEvent) => {
-      held.current = { one: (target as Element).closest(PRESS) ?? nearest(box.current, clientX, clientY), what };
+    const down = ({ target, clientX, clientY, timeStamp }: PointerEvent) => {
+      const one = (target as Element).closest(PRESS);
+      held.current = one ? { one, what, still: Infinity } : { one: nearest(box.current, clientX, clientY), what, still: timeStamp };
     };
     const cancel = () => {
       held.current = null;
@@ -104,13 +105,14 @@ export function useSteady(box: RefObject<HTMLElement | null>, what: string | nul
   }, [box, what]);
   return (event: MouseEvent) => {
     const one = (event.target as Element).closest(PRESS);
-    if (event.detail === 0) return;
+    if (isKeyed(event)) return;
     const from = held.current;
     held.current = null;
     if (one === null) return;
     look();
-    const isSame = from === null || (from.one === one && from.what === what);
-    if (isSame && event.timeStamp - (moved.current.get(one) ?? -Infinity) >= FRESH) return;
+    const at = moved.current.get(one) ?? -Infinity;
+    const isSame = from === null || (from.one === one && from.what === what && at <= from.still);
+    if (isSame && event.timeStamp - at >= FRESH) return;
     event.preventDefault();
     event.stopPropagation();
   };
