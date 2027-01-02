@@ -3,17 +3,24 @@ import { type MouseEvent, type RefObject, useCallback, useEffect, useLayoutEffec
 import { FRESH, isKeyed } from './fresh.ts';
 import { watchSize } from './size.ts';
 
-/** ページの中の、組み上がりの場所（まん中）。送った分・滑らせている途中（transform・translate）・押したときに少し縮む動きでは、変わらない。 */
-export type Place = { readonly x: number; readonly y: number };
+type Spot = { readonly x: number; readonly y: number };
+/**
+ * 操作のまん中。
+ * laid：ページの中の、組み上がりの場所。送った分・滑らせている途中（transform・translate）・押したときに少し縮む動きでは、変わらない。
+ * seen：画面の上の場所。上に何かが増えても、ブラウザが送りを合わせれば、変わらない。
+ */
+export type Place = { readonly laid: Spot; readonly seen: Spot };
 /** 測った1回分。scrolls：送れる物（枠・ページ）ごとの、送った位置と、送れる限り。places：操作ごとの場所。 */
 export type Look<K> = { readonly scrolls: readonly { readonly y: number; readonly most: number }[]; readonly places: ReadonlyMap<K, Place> };
 
-/** 前に測ってから、ひとりでに動いた操作。送っただけなら、動いていない。中身が縮んで、送った位置が戻されたら、どれも動いた。あとから出た操作も、数える（はじめに出た分は、数えない）。 */
+const isApart = (one: Spot, two: Spot): boolean => Math.abs(one.x - two.x) > 1 || Math.abs(one.y - two.y) > 1;
+
+/** 前に測ってから、ひとりでに動いた操作：組み上がりの場所も、画面の上の場所も、替わったもの。送っただけなら、動いていない。中身が縮んで、送った位置が戻されたら、どれも動いた。あとから出た操作も、数える（はじめに出た分は、数えない）。 */
 export function shifted<K>(before: Look<K>, now: Look<K>): K[] {
   const pulled = before.scrolls.some(({ y }, i) => y > (now.scrolls[i]?.most ?? 0) + 1);
-  return [...now.places].flatMap(([key, { x, y }]) => {
+  return [...now.places].flatMap(([key, { laid, seen }]) => {
     const was = before.places.get(key);
-    const isMoved = was === undefined ? before.places.size > 0 : pulled || Math.abs(was.x - x) > 1 || Math.abs(was.y - y) > 1;
+    const isMoved = was === undefined ? before.places.size > 0 : isApart(was.seen, seen) && (pulled || isApart(was.laid, laid));
     return isMoved ? [key] : [];
   });
 }
@@ -34,7 +41,8 @@ function placeOf(one: HTMLElement): Place {
     x += up.offsetLeft + up.clientLeft;
     y += up.offsetTop + up.clientTop;
   }
-  return { x, y };
+  const { left, top, width, height } = one.getBoundingClientRect();
+  return { laid: { x, y }, seen: { x: left + width / 2, y: top + height / 2 } };
 }
 
 function lookAt(box: HTMLElement): Look<Element> {

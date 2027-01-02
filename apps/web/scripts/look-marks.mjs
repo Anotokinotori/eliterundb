@@ -93,14 +93,19 @@ const crawl = (page) =>
     };
     next();
   });
-/** 絵の時計を、`by` 分の1の速さにする。遅い機械でも、出入りの途中を、何こまも描く（出入りは 160 ミリ秒。遅い機械では、1こまで過ぎる）。 */
+/** 絵の時計を、`by` 分の1の速さにする。遅い機械でも、出入りの途中を、何こまも描く（出入りは 160 ミリ秒。遅い機械では、1こまで過ぎる）。機械が長く止まっても、1こまでは、`MOST` までしか進めない。 */
 export const stretch = (page, by) =>
   page.evaluate((n) => {
-    const from = performance.now();
-    const slow = (at) => from + (at - from) / n;
+    const MOST = 20;
     const [real, ask] = [performance.now.bind(performance), requestAnimationFrame.bind(globalThis)];
-    performance.now = () => slow(real());
-    globalThis.requestAnimationFrame = (run) => ask((at) => run(slow(at)));
+    let [last, clock] = [real(), real()];
+    const now = (at) => clock + Math.min(MOST, Math.max(0, at - last) / n);
+    performance.now = () => now(real());
+    globalThis.requestAnimationFrame = (run) =>
+      ask((at) => {
+        [clock, last] = [now(at), Math.max(last, at)];
+        run(clock);
+      });
   }, by);
 /** 見本の頼みを、`free` を呼ぶまで、握っておく（道が `test` に当たり、`nth` 度めまでのもの）。 */
 const hold = (page, test, nth = Infinity) =>
@@ -596,21 +601,15 @@ export function markChecks({ same, until, open, engine, HOME, overflow }) {
           await settled(page);
           return inks();
         };
-        // 機械が、出入りより長く止まって、途中を1こまも描けなかった回は、見たことにしない（3回まで）。
-        const turn = async (isOn, more = 2) => {
-          const frames = await once(isOn);
-          const gap = Math.max(0, ...frames.slice(1).map(({ now }, i) => now - frames[i].now));
-          if (!isFaded || gap < 155 || more === 0) return frames;
-          await once(!isOn);
-          return turn(isOn, more - 1);
-        };
         const colorsIn = (frames, at) => new Set(frames.map(({ inks: all }) => all[at].join())).size;
+        // 途中の色を見たか。見るはずで、見ていなければ、何こまあったか。
+        const faded = (frames, at) => colorsIn(frames, at) > 2 || (isFaded && `${frames.length}こま`);
         // 秘境は、地面 → 自作の形の、白い戸口 → 絵。敵は、この点では、地面 → 絵。
-        const first = await turn(true);
-        same(`${name}、届いた絵に替わる`, [colorsIn(first, 0) > 3, colorsIn(first, 1) > 2, ...first.at(-1).inks.map(nameOf)], [isFaded, isFaded, '秘境', '敵']);
-        const [gone, back] = [await turn(false), await turn(true)];
+        const first = await once(true);
+        same(`${name}、届いた絵に替わる`, [colorsIn(first, 0) > 3, faded(first, 1), ...first.at(-1).inks.map(nameOf)], [isFaded, isFaded, '秘境', '敵']);
+        const [gone, back] = [await once(false), await once(true)];
         for (const [at, what] of ['秘境', '敵'].entries()) {
-          same(`${name}、消えて、また出る（${what}）`, [colorsIn(gone, at) > 2, nameOf(gone.at(-1).inks[at]), colorsIn(back, at) > 2, nameOf(back.at(-1).inks[at])], [isFaded, '地面', isFaded, what]);
+          same(`${name}、消えて、また出る（${what}）`, [faded(gone, at), nameOf(gone.at(-1).inks[at]), faded(back, at), nameOf(back.at(-1).inks[at])], [isFaded, '地面', isFaded, what]);
           if (!isFaded) continue;
           // 消え始めたこま（まだ、濃いまま）から、消え終わったこままで。
           const over = gone.findIndex(({ inks: all }) => all[at].join() === gone.at(-1).inks[at].join());
