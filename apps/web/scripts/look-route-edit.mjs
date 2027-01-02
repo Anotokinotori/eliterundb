@@ -409,22 +409,35 @@ export function routeEditChecks({ open, same, until, overflow }) {
         same(name('数：エラーが無い'), page.troubles, []);
         await page.context().close();
       }
-      // 指で、ワープのすぐ横に置く：その押しが、前の場所に出た −＋ にも当たらない。
+      // 指で、ワープのすぐ横を押す：その1押しが、前の場所（ワープの横）に出た −＋ にも当たらない。
       const thumb = await edit(browser, MAIN, PHONE);
-      await see(thumb, 200, 20, 1);
-      await begin(thumb);
+      const before = await count(thumb);
+      await begin(thumb); // ワープの印は、置くあいだだけ出る
+      await see(thumb, 200, 3600, -1);
+      await until(async () => (await warps(thumb)).length > 0, true);
+      const [{ x, y }] = await warps(thumb);
+      await see(thumb, x, y + 40, -1);
+      const last = async (n) => (await stops(thumb)).slice(-n).map((one) => one.split('@')[0]);
       const placed = [];
-      for (const right of [-60, -44, -30, 30, 44, 60]) {
-        await hit(thumb, 200, 0);
-        await until(() => pickOf(thumb), at(12));
+      for (const right of [60, 44, 30, -30, -44, -60]) {
+        await hit(thumb, x, y);
+        await until(() => pickOf(thumb), at(before));
         await settled(thumb);
-        await hit(thumb, 200, 0, [right, 0]);
-        await until(() => pickOf(thumb), at(13));
+        await hit(thumb, x, y, [right, 0]);
+        await until(() => pickOf(thumb), at(before + 1));
         await settled(thumb);
-        placed.push((await stops(thumb))[13].split('@')[0]);
-        for (let n = 0; n < 4 && (await count(thumb)) > 12; n++) { await undo(thumb).click(); await settled(thumb); } // 数も替わっていたら、3手
+        placed.push(...(await last(2)));
+        if (right === -60) break;
+        for (let n = 0; n < 4 && (await count(thumb)) > before; n++) { await undo(thumb).click(); await settled(thumb); } // 数も替わっていたら、3手
       }
-      same('指で、ワープの横に置いた地点は、どれも1体', placed, Array(6).fill('e1'));
+      same('指で、ワープの横に置いた地点は、どれも1体', placed, Array(6).fill(['w', 'e1']).flat());
+      await finish(thumb);
+      await inside(thumb, ({ work }, stop) => work.choose({ kind: 'stop', at: stop }, 'panel'), before); // 印は、いま出ている −＋ の下
+      await until(() => pickOf(thumb), at(before));
+      await settled(thumb);
+      await see(thumb, x, y - 20, -1); // 上の道具と、下の板の、あいだ
+      await hit(thumb, x, y, [-60, 0]);
+      same('指で、選んだワープの横の地点を選ぶだけでは、数は替わらない', [await until(() => pickOf(thumb), at(before + 1)), await last(2)], [at(before + 1), ['w', 'e1']]);
       same('指で、ワープの横に置く：エラーが無い', thumb.troubles, []);
     },
 
