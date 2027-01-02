@@ -530,7 +530,10 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       await box.waitFor();
       await shut.keyboard.press('Escape');
       await box.waitFor({ state: 'detached' });
-      same('窓を閉じたら、確かめる口を、1つだけ出す', await shut.locator('[data-open]').getByText('パスキーの確かめが、まだです。').count(), 1);
+      const unchecked = () => shut.locator('[data-open]').getByText('パスキーの確かめが、まだです。').count();
+      await until(unchecked, 1); // 窓は、頭が先に聞いた答えで出ることがある
+      await still(shut);
+      same('窓を閉じたら、確かめる口を、1つだけ出す', await unchecked(), 1);
     },
 
     async '申請：断った申請が、同じ番号で戻る'(browser) {
