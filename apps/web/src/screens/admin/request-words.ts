@@ -8,9 +8,11 @@ import { fullName, weaponName } from '../../game/names.ts';
 import { timeText } from '../../ui/time-text.ts';
 
 type Records = ApiClient['api']['admin']['records'];
-/** 確認待ちの一覧の1枚と、その1行。 */
-export type Waiting = OkBody<Awaited<ReturnType<Records['waiting']['$get']>>>;
-export type Asked = Waiting['waiting'][number];
+type Page = OkBody<Awaited<ReturnType<Records['waiting']['$get']>>>;
+/** 確認待ちの一覧の1行。past：前の答えから残した行（いまの全部の数に、入っているとは限らない）。 */
+export type Asked = Page['waiting'][number] & { readonly past?: true };
+/** 確認待ちの一覧。 */
+export type Waiting = Omit<Page, 'waiting'> & { readonly waiting: readonly Asked[] };
 /** 1件の全部。 */
 export type Whole = Exclude<OkBody<Awaited<ReturnType<Records['one']['$get']>>>, { refused: unknown }>;
 /** 一覧でも、1件の全部でも、同じ形で出す分。 */
@@ -21,7 +23,7 @@ const after = (one: Asked, last: Asked) => one.askedAt > last.askedAt || (one.as
 export function rejoined(was: Waiting, next: Waiting): Waiting {
   const last = next.waiting.at(-1);
   if (next.next === null || last === undefined) return next;
-  const tail = was.waiting.filter((one) => after(one, last));
+  const tail = was.waiting.filter((one) => after(one, last)).map((one): Asked => ({ ...one, past: true }));
   return { ...next, waiting: [...next.waiting, ...tail], next: tail.length > 0 && was.next !== null ? was.next : next.next };
 }
 /** 続きの1枚を、足す。 */
@@ -30,6 +32,8 @@ export function longer(was: Waiting, more: Waiting): Waiting {
   return { ...more, waiting: [...was.waiting.filter(({ id }) => !got.has(id)), ...more.waiting].sort((a, b) => (after(a, b) ? 1 : -1)) };
 }
 export const isIn = ({ waiting }: Waiting, { id }: Pick<Asked, 'id'>) => waiting.some((one) => one.id === id);
+/** いまの全部の数に、確かに入っているか。 */
+export const isCounted = ({ waiting }: Waiting, { id }: Pick<Asked, 'id'>) => waiting.some((one) => one.id === id && !one.past);
 
 type Content = NonNullable<Whole['request']>['content'];
 /** 全部の中身から、一覧と同じ形を作る。 */

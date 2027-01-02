@@ -545,6 +545,62 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
         quiet(deep, `続きの中で、もう無い・${how}`);
         await deep.context().close();
       }
+
+      // ほかで済んだと分かったのに、一覧は、読み直せない（か、まだ答えが来ない）。分かっている分は、数から引く。「続きが出ます」とも言わない。
+      const more = async (page) => [(await now(page))[2], await page.getByText('済ませると、続きが出ます', { exact: false }).count()];
+      const stuck = await look(browser, [asked(1), asked(2), asked(3)]);
+      await ready(stuck);
+      stuck.book.drop(uuid('a', 1));
+      const list = stuck.desk.does['records/waiting'];
+      stuck.desk.does['records/waiting'] = () => json(500, { error: 'failed' });
+      await button(stuck, '承認する').click();
+      await carded(stuck, '走る人2');
+      await still(stuck);
+      same('一覧が読めなくても、済んでいた分は、数から引く', await more(stuck), ['確認待ち2件', 0]);
+      stuck.desk.does['records/waiting'] = list;
+      await ready(stuck);
+      await until(() => stuck.book.asked.includes(uuid('a', 3)), true);
+      stuck.book.drop(uuid('a', 3));
+      let go = () => {};
+      stuck.desk.held['records/waiting'] = new Promise((done) => (go = done));
+      await button(stuck, '承認する').click();
+      await until(() => did(stuck), `済ませた1件：${nameOf(3)}の申請は、もうありませんでした`);
+      same('開いてみたら、もう無かった分も、一覧の答えを待たずに引く', await more(stuck), ['確認待ち0件', 0]);
+      go();
+      await still(stuck);
+      same('一覧が届いても、同じ', await more(stuck), ['確認待ち0件', 0]);
+      quiet(stuck, '一覧だけ、読み直せない');
+
+      // 続きを読んでいるあいだに、1件済ませた。あとから来た続きの、前の数には、戻さない。
+      const late = await long();
+      const real = late.desk.does['records/waiting'];
+      let send = () => {};
+      const sent = new Promise((done) => (send = done));
+      late.desk.does['records/waiting'] = async (...all) => {
+        const answer = await real(...all); // 済ませる前の答え
+        await sent;
+        return answer;
+      };
+      const reads = late.desk.count('records/waiting');
+      for (const n of [1, 2]) {
+        await button(late, '承認する').click();
+        await shown(late, n + 1);
+        await ready(late);
+      }
+      await until(() => late.desk.count('records/waiting') > reads, true);
+      await button(late, '承認する').click();
+      await shown(late, 4);
+      late.desk.does['records/waiting'] = real;
+      const seen = await late.evaluateHandle(() => {
+        const [title, all] = [document.querySelector('h1'), []];
+        new MutationObserver(() => all.push(title.textContent)).observe(title, { subtree: true, childList: true, characterData: true });
+        return all;
+      });
+      send();
+      await until(async () => (await rest(late)).length, 10);
+      await still(late);
+      same('済ませたあとに、前の続きが来ても、数は戻らない', [(await now(late))[2], await seen.evaluate((all) => all.filter((text) => text !== '確認待ち11件'))], ['確認待ち11件', []]);
+      quiet(late, '済ませているあいだの、続き');
     },
 
     async '申請：承認できない申請に、替わっていた'(browser) {

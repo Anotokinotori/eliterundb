@@ -2,7 +2,7 @@ import { catalogOf, categoryOf, type CharacterKey, recordContentSchema, type Wea
 import { CATALOG_BASE } from '@eliterundb/domain/catalogBase';
 import { expect, test } from 'vitest';
 import { fullName, weaponName } from '../../game/names.ts';
-import { type Asked, changesOf, extrasOf, longer, outlineOf, rejoined, renewed, rulesWord, sameFilm, type Waiting, type Whole } from './request-words.ts';
+import { type Asked, changesOf, extrasOf, isCounted, longer, outlineOf, rejoined, renewed, rulesWord, sameFilm, type Waiting, type Whole } from './request-words.ts';
 
 const catalog = catalogOf(CATALOG_BASE);
 const row = (at: number, revision = 1) => ({ id: `r${at}`, askedAt: at, revision }) as Asked;
@@ -21,6 +21,12 @@ test('1枚めを読み直しても、手元の続きは残る。1枚めの範囲
   expect(rejoined(was, page([1, 3, 6], 'a')).next).toBe('a'); // 手元の続きを、越えた
   expect(rejoined(page([1, 2, 3], null), page([1, 2], 'a')).next).toBe('a'); // 終わりまで読んでいたが、そのあとに増えたかもしれない
   expect(ids(rejoined(was, page([1, 3], null)))).toBe('r1 r3'); // 全部が、1枚に入った
+});
+
+test('前の答えから残した続きは、いまの全部の数に、入っているとは限らない。読み直せば、分かる', () => {
+  const counted = (all: Waiting) => all.waiting.filter((one) => isCounted(all, one)).map(({ id }) => id).join(' ');
+  const next = rejoined(page([1, 2, 3, 4], 'c'), page([1, 2], 'a'));
+  expect([counted(next), counted(longer(next, page([3, 4], 'b')))]).toEqual(['r1 r2', 'r1 r2 r3 r4']);
 });
 
 const category = categoryOf('solo', 'pui', { enkanomiya: false, leyline: false, wl8: false, food: false, anything: false });
