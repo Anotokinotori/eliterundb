@@ -604,9 +604,16 @@ export function markChecks({ same, until, open, engine, HOME, overflow }) {
         const colorsIn = (frames, at) => new Set(frames.map(({ inks: all }) => all[at].join())).size;
         // 途中の色を見たか。見るはずで、見ていなければ、何こまあったか。
         const faded = (frames, at) => colorsIn(frames, at) > 2 || (isFaded && `${frames.length}こま`);
-        // 秘境は、地面 → 自作の形の、白い戸口 → 絵。敵は、この点では、地面 → 絵。
-        const first = await once(true);
-        same(`${name}、届いた絵に替わる`, [colorsIn(first, 0) > 3, faded(first, 1), ...first.at(-1).inks.map(nameOf)], [isFaded, isFaded, '秘境', '敵']);
+        // 秘境は、地面 → 自作の形の、白い戸口 → 絵。敵は、この点では、地面 → 絵。絵は、戸口が出終わってから届ける（同時だと、印が出る動きだけで、途中の色が出てしまう）。
+        await hold(page, '^/pictures/');
+        await inside(page, ({ marks }) => marks.show({ domain: true, enemies: true }));
+        const white = [255, 255, 255];
+        same(`${name}、絵が届くまでは、自作の形`, await until(async () => (await colorOf(page, C)).map(Math.round), white), white);
+        await inks();
+        await free(page);
+        await settled(page);
+        const first = await inks();
+        same(`${name}、届いた絵に替わる`, [faded(first, 0), faded(first, 1), ...first.at(-1).inks.map(nameOf)], [isFaded, isFaded, '秘境', '敵']);
         const [gone, back] = [await once(false), await once(true)];
         for (const [at, what] of ['秘境', '敵'].entries()) {
           same(`${name}、消えて、また出る（${what}）`, [faded(gone, at), nameOf(gone.at(-1).inks[at]), faded(back, at), nameOf(back.at(-1).inks[at])], [isFaded, '地面', isFaded, what]);

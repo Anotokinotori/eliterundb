@@ -788,6 +788,19 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       await grip.waitFor();
       await link(page, 'ルートの一覧').click();
       await shows(page, '自分のルート');
+      // 板の外（全体への知らせの帯など）が増えて、板ごと下がった瞬間。
+      const pushed = await row(page, '別の回り方').evaluate((el) => {
+        const was = el.getBoundingClientRect().top;
+        const bar = Object.assign(document.createElement('div'), { id: 'bar' });
+        bar.style.height = '60px';
+        document.body.prepend(bar);
+        window.data.tap(el);
+        return Math.round(el.getBoundingClientRect().top - was);
+      });
+      await settled(page);
+      same('板の外が増えて、板ごと下がった直後は、受けない', [pushed, await title(page).textContent()], [60, '自分のルート']);
+      await page.evaluate(() => document.querySelector('#bar').remove());
+      await settled(page);
       // 板の広さを替えたあと、滑り終わって落ち着いたら、1度めから受ける。
       for (const [how, from] of [['引っ張って縮める', 'いっぱい'], ['引っ張って広げる', '半分'], ['ボタンで広げる', '半分']]) {
         if ((await page.getByRole('group', { name: `板の広さ：${from}`, exact: true }).count()) === 0) {
@@ -885,6 +898,52 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       }), [700]);
       same('続けて届く：エラーが無い', page.troubles, []);
       await page.context().close();
+    },
+
+    async '自分のルート：地図の名前が、あとから届く'(browser) {
+      for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 664, ...TOUCH }]) {
+        // 7つの地図を通る。名前の束が届くまでは「7つの地図」で、届くと、名前の並びになって、1行増える。
+        let free;
+        const gate = new Promise((yes) => { free = yes; });
+        // はじめて開くときから、止めておく（1度でも読ませると、WebKit は、覚えている束を、止める道を通さずに使う）。
+        const page = await open(browser, LIST, { ...size, look: { routes: true }, before: async (one, context) => {
+          await context.addInitScript(tools);
+          await one.route('**/assets/map-side-*.js', async (route) => { await gate; await route.continue().catch(() => {}); });
+        } });
+        await page.waitForFunction(() => window.records && window.data);
+        await page.evaluate(async () => {
+          const { make, warp, enemy } = window.data;
+          await make(1, '回る', Array.from({ length: 14 }, (_, i) => [warp(`所${i}`, i * 50, 100, String((i % 7) + 1)), enemy(5, null, i * 50 + 20, 120, String((i % 7) + 1))]).flat());
+        });
+        await row(page, '回る').waitFor();
+        await settled(page);
+        await row(page, '回る').click();
+        const first = 'ol[aria-label=行程] > li > button';
+        await page.locator(first).first().waitFor();
+        await settled(page);
+        same(`${size.width}：地図の名前が届くまでは、数だけ`, (await panel(page).textContent()).includes('7つの地図'));
+        const pressed = page.evaluate((css) => new Promise((yes, no) => {
+          const top = () => document.querySelector(css).getBoundingClientRect().top;
+          const was = top();
+          const late = setTimeout(() => { watch.disconnect(); no(new Error('行程が、下がらなかった')); }, 30_000);
+          const watch = new MutationObserver(() => {
+            if (Math.abs(top() - was) < 5) return;
+            watch.disconnect();
+            clearTimeout(late);
+            window.data.tap(document.querySelector(css));
+            yes(Math.round(top() - was));
+          });
+          watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+        }), first);
+        free();
+        const by = await pressed;
+        await ready(page);
+        same(`${size.width}：地図の名前が届いて、行程が下がった（${by}px）直後は、区間の押しを受けない`, [by > 5, await pickOf(page)], [true, { kind: 'whole' }]);
+        await legRow(page, 1).click();
+        same(`${size.width}：0.5 秒たてば、1度で選べる`, (await pickOf(page)).kind !== 'whole');
+        same(`${size.width}：エラーが無い`, page.troubles, []);
+        await page.context().close();
+      }
     },
 
     async '自分のルート：長い名前'(browser) {

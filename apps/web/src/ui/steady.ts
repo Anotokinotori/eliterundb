@@ -35,14 +35,21 @@ function scrollersOf(box: Element): Element[] {
   return all;
 }
 
-function placeOf(one: HTMLElement): Place {
-  let [x, y] = [one.offsetLeft + one.offsetWidth / 2, one.offsetTop + one.offsetHeight / 2];
-  for (let up = one.offsetParent; up instanceof HTMLElement; up = up.offsetParent) {
-    x += up.offsetLeft + up.clientLeft;
-    y += up.offsetTop + up.clientTop;
-  }
+/** 外側の物（offsetParent）の、ページの中の場所。並びの行は、どれも外側が同じなので、1回の測りの中では、覚えて使い回す（行ごとにたどると、行が多いとき、送るたびに重い）。 */
+function originOf(one: Element | null, known: Map<Element, Spot>): Spot {
+  if (!(one instanceof HTMLElement)) return { x: 0, y: 0 };
+  const was = known.get(one);
+  if (was) return was;
+  const { x, y } = originOf(one.offsetParent, known);
+  const here = { x: x + one.offsetLeft + one.clientLeft, y: y + one.offsetTop + one.clientTop };
+  known.set(one, here);
+  return here;
+}
+
+function placeOf(one: HTMLElement, known: Map<Element, Spot>): Place {
+  const { x, y } = originOf(one.offsetParent, known);
   const { left, top, width, height } = one.getBoundingClientRect();
-  return { laid: { x, y }, seen: { x: left + width / 2, y: top + height / 2 } };
+  return { laid: { x: x + one.offsetLeft + one.offsetWidth / 2, y: y + one.offsetTop + one.offsetHeight / 2 }, seen: { x: left + width / 2, y: top + height / 2 } };
 }
 
 function lookAt(box: HTMLElement): Look<Element> {
@@ -50,7 +57,8 @@ function lookAt(box: HTMLElement): Look<Element> {
     const most = Math.max(0, scrollHeight - clientHeight);
     return { y: Math.min(scrollTop, most), most };
   });
-  return { scrolls, places: new Map([...box.querySelectorAll<HTMLElement>(PRESS)].map((one) => [one, placeOf(one)])) };
+  const known = new Map<Element, Spot>();
+  return { scrolls, places: new Map([...box.querySelectorAll<HTMLElement>(PRESS)].map((one) => [one, placeOf(one, known)])) };
 }
 
 /** 画面の上の点から、いちばん近い操作。 */
