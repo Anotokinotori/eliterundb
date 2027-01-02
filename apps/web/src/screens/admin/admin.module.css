@@ -444,6 +444,12 @@
   .layer .rows {
     margin-top: 10px;
   }
+  /* 狭い画面では、名前とタイムだけの段にする（細かい字が、そのうしろから始まると、行の頭がそろわない）。 */
+  @media (width < 45rem) {
+    .layer .line > .about {
+      display: block;
+    }
+  }
   .layer > .does,
   .layer .does:not(:last-child) {
     margin-bottom: 10px;

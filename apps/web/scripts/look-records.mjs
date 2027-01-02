@@ -1,4 +1,4 @@
-// 管理者の、記録・利用者の画面（DK-0226〜）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
+// 管理者の、記録・利用者の画面（DK-0231〜）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 画面は本物。サーバーは作り物：替える列は、本物の文（records/moderate.ts・records/runners.ts）と同じだけ替える。
 import { recordSummary, splitContent } from '@eliterundb/domain';
 import { asked, Book, contentOf, film, PAGE, TUBE, uuid } from './look-requests.mjs';

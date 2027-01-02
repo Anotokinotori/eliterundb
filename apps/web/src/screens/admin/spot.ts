@@ -1,4 +1,4 @@
-// 記録・走者・申請を、番号で指す住所（DK-0226）。ほかの画面（運用の履歴）も使うので、記録の言葉（record-words.ts）とは分けてある。
+// 記録・走者・申請を、番号で指す住所（DK-0231）。ほかの画面（運用の履歴）も使うので、記録の言葉（record-words.ts）とは分けてある。
 import { addressOf, recordIdSchema } from '@eliterundb/domain';
 
 /** この画面の、どこか。list：隠してある人の一覧。 */

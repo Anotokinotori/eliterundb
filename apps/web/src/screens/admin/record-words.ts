@@ -1,4 +1,4 @@
-// 記録・利用者の画面の、様子の言葉・手元の並び（DK-0226〜）。
+// 記録・利用者の画面の、様子の言葉・手元の並び（DK-0231〜）。
 import type { RecordRules } from '@eliterundb/domain';
 import type { OkBody } from '../../api/ask.ts';
 import type { ApiClient } from '../../api/client.ts';
