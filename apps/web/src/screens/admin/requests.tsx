@@ -1,4 +1,4 @@
-// 確認待ちの2種類め：記録の申請（MOD-DEC-0001・0002。DK-0135・DK-0218）。動画と見くらべて、承認するか、訳を選んで断る。
+// 確認待ちの2種類め：記録の申請（MOD-DEC-0001・0002。DK-0135・DK-0222）。動画と見くらべて、承認するか、訳を選んで断る。
 import { DECLINE_REASONS, DECLINE_WORDS, type DeclineReason } from '@eliterundb/api-contract';
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { whenWord } from '../../frame/band-words.ts';

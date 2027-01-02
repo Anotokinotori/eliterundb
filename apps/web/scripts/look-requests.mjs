@@ -1,4 +1,4 @@
-// 確認待ちの、記録の申請と、動画の枠（DK-0217〜）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
+// 確認待ちの、記録の申請と、動画の枠（DK-0221〜）の、本物のブラウザでの確かめ（DK-0089）。look-frame.mjs が、枠の確かめに足す。
 // 画面は本物。サーバーと、YouTube の埋め込みの頁は、作り物（本物の YouTube では、見ていない）。申請の中身は、本物の形の確かめを通す。
 import { DECLINE_REASONS, DECLINE_WORDS } from '@eliterundb/api-contract';
 import { categoryOf, recordContentSchema, recordSummary, splitContent } from '@eliterundb/domain';
