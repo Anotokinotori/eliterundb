@@ -420,6 +420,16 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       same('ほかの端末が承認した相手は、載っている記録', await settled(other, [line(1, '載っている記録')]), [line(1, '載っている記録')]);
       quiet(other, '同じ動画・ほかの端末');
 
+      const slow = await reader([asked(1, twin), asked(2, twin)]);
+      const arrive = [1, 2].map((n) => { let go; slow.book.slow[uuid('a', n)] = new Promise((done) => { go = done; }); return go; }); // ここからは、読み直しの答えが遅い
+      await button(slow, '承認する').click();
+      await carded(slow, '走る人2');
+      same('済ませた1件を読み直すまでは、前の様子を言わない', await settled(slow, ['読んでいます']), ['読んでいます']);
+      arrive[0]();
+      same('次の1件の読み直しを待っていても、承認した分は、載っている記録', await settled(slow, [line(1, '載っている記録')]), [line(1, '載っている記録')]);
+      arrive[1]();
+      quiet(slow, '同じ動画・遅い');
+
       const late = await reader([asked(1), asked(2)]);
       late.book.all.push(asked(5, { content: { video: { kind: 'youtube', id: film(2), startMs: null } } })); // 先に読んだあとで、同じ動画の申請が来た
       await askAgain(late);
