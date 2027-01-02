@@ -7,13 +7,14 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const NOW = Date.now();
 export const TUBE = 'https://www.youtube-nocookie.com';
-const uuid = (kind, n) => `${kind}0000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+/** 記録・申請・走者の番号（12字。リンクの住所に入る形）。 */
+export const uuid = (kind, n) => `${kind}${String(n).padStart(11, '0')}`;
 /** 動画の番号（11字）。 */
-const film = (n) => `film${String(n).padStart(7, '0')}`;
+export const film = (n) => `film${String(n).padStart(7, '0')}`;
 const NONE = { enkanomiya: false, leyline: false, wl8: false, food: false, anything: false };
 const member = (character, constellation, weapon, refinement) => ({ character, level: null, constellation, talents: { normal: null, skill: null, burst: null }, weapon: { weapon, level: null, refinement }, stats: null, artifacts: null });
 const TEAM = [member('10000089', 2, '11513', 1), member('10000047', 0, '11501', 5), member('10000052', 6, '13501', 1), member('10000054', 1, '14514', 2)];
-const contentOf = (n, { category = ['solo', 'pui', {}], ...more } = {}) => {
+export const contentOf = (n, { category = ['solo', 'pui', {}], ...more } = {}) => {
   const [mode, pickup, conditions] = category;
   return recordContentSchema.parse({
     rules: { kind: 'current', category: categoryOf(mode, pickup, { ...NONE, ...conditions }).value, tools: null, blessing: false },
@@ -22,7 +23,7 @@ const contentOf = (n, { category = ['solo', 'pui', {}], ...more } = {}) => {
   });
 };
 /** 出した人。name：走者の名前（まだ無ければ、null）。 */
-const ownerOf = (n, name = { ja: `走る人${n}`, romaji: `Runner ${n}` }) => ({ accountId: `w${n}`, runner: name && { id: uuid('b', n), name } });
+export const ownerOf = (n, name = { ja: `走る人${n}`, romaji: `Runner ${n}` }) => ({ accountId: `w${n}`, runner: name && { id: uuid('b', n), name } });
 /** 申請1件。at：何分めに来たか。content：中身の、替える所。record：直す申請の、載っている記録の中身。 */
 export const asked = (n, { at = n, content = {}, record = null, owner = ownerOf(n), ...more } = {}) => ({
   id: uuid('a', n), revision: 1, askedAt: NOW - DAY + at * MINUTE, declined: null, route: null, approvable: true, nameOutdated: false, owner, content: contentOf(n, content), record: record && contentOf(n, record), ...more,
@@ -81,7 +82,7 @@ export class Book {
         const shown = record ?? (one.record && { content: one.record, hidden: false });
         return json(200, {
           source: null, owner: (one ?? record).owner, sameVideo: this.twins(one ?? record), outdated: false, nameOutdated: one === undefined ? false : one.nameOutdated,
-          record: shown && { id, revision: 1, publishedAt: NOW - 9 * DAY, changedAt: NOW - 9 * DAY, hidden: shown.hidden, dropped: [], content: shown.content },
+          record: shown && { id, revision: 1, publishedAt: NOW - 9 * DAY, changedAt: NOW - 9 * DAY, hidden: shown.hidden, dropped: null, content: shown.content },
           request: one ? { ...pick(one), fixes: one.record !== null, content: one.content, route: one.route } : null,
         });
       },

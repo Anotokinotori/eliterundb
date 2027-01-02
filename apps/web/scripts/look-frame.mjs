@@ -14,6 +14,7 @@ import { firstChecks } from './look-firsts.mjs';
 import { firstGoto } from './look-goto.ts';
 import { moveChecks } from './look-moves.mjs';
 import { PORTS } from './look-port.mjs';
+import { recordChecks } from './look-records.mjs';
 import { requestChecks } from './look-requests.mjs';
 import { routesChecks } from './look-routes.mjs';
 import { sheetChecks } from './look-sheets.mjs';
@@ -1265,6 +1266,6 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
   Object.assign(checks, enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanished, renew, reloaded, loadsOf, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine, shutStore }));
   Object.assign(checks, accountChecks({ FRAME, open, hold, serve, askAgain, slip, same, until, still, link, menu, sheet, quiet, overflow, shownOf, healthy, json, NOBODY, engine, shutStore }));
   const admin = adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered, same, until, still, at, link, quiet, overflow, healthy, json, NOBODY, engine, renew });
-  Object.assign(checks, admin.checks, requestChecks({ FRAME, admin, askAgain, same, until, still, quiet, overflow, json }), catalogChecks({ admin, same, until, still, quiet, overflow, json }));
+  Object.assign(checks, admin.checks, requestChecks({ FRAME, admin, askAgain, same, until, still, quiet, overflow, json }), catalogChecks({ admin, same, until, still, quiet, overflow, json }), recordChecks({ admin, same, until, still, quiet, overflow, y, json }));
   return { open, checks, shoot };
 }

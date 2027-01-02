@@ -6,6 +6,7 @@ import { useGame } from '../../game/context.tsx';
 import { refinementMark, SAYS } from '../../game/labels.ts';
 import { fullName, weaponName } from '../../game/names.ts';
 import { CharacterFace, WeaponPicture } from '../../game/pictures.tsx';
+import { Link } from '../../navigation/link.tsx';
 import { Act } from '../../ui/act.tsx';
 import { Button } from '../../ui/button.tsx';
 import { useFresh } from '../../ui/fresh.ts';
@@ -19,6 +20,7 @@ import { Changes, Unread } from './parts.tsx';
 import type { Miss } from './pass.ts';
 import type { Settle, Source } from './queue.tsx';
 import { type Asked, changesOf, dateWord, exact, extrasOf, isDone, isIn, longer, type Outline, outlineOf, rejoined, renewed, rulesWord, sameFilm, type Waiting, type Whole } from './request-words.ts';
+import { recordsAt, requestAt } from './spot.ts';
 
 const read = (client: Parameters<Send<never>>[0], options: Parameters<Send<never>>[1]) => client.api.admin.records.waiting.$get({ query: {} }, options);
 
@@ -29,7 +31,7 @@ const keyOf = ({ id }: Asked) => `request.${id}`;
 /** 動画を始める位置（秒。MOD-DEC-0002）。 */
 const START = 60;
 /** 同じ動画の、ほかの人の分を、名前とタイムまで読む数。残りは、数だけ。 */
-const TWINS = 5;
+export const TWINS = 5;
 /** 同じ動画の分を、サーバーが返す数の限り（records/review.ts の OTHERS_MAX）。 */
 const MOST = 20;
 
@@ -41,7 +43,7 @@ const knownOf = ({ whole, since }: Read) => Math.max(since, whole?.request?.revi
 const isOver = (read: Read, { revision }: Asked) => knownOf(read) >= revision && (read.gone || (read.whole !== null && isDone(read.whole)));
 
 /** 1件ずつの全部を、読んで持っておく。 */
-function useWholes() {
+export function useWholes() {
   const call = useCall();
   const [held, setHeld] = useState<ReadonlyMap<string, Read>>(new Map());
   const now = useRef(held);
@@ -331,15 +333,15 @@ function Request({ one, held, load, ensure, reread, rereadTwins, doing, setDoing
       </div>
       <div className={styles.seen}>
         <Time ms={now.summary.totalMs} digits={2} className={styles.total} />
-        <Twins one={one} whole={whole} held={held} />
-        <Facts one={one} now={now} whole={whole} />
+        <Twins any={one.sameVideo} whole={whole} held={held} />
+        <Facts runner={one.owner.runner} fixes={one.fixes} now={now} whole={whole} extras={asked && extrasOf(asked.content, asked.route !== null)} />
       </div>
     </div>
   );
 }
 
 /** 動画の枠。どの申請でも、枠は同じ大きさ（広い画面では、右の操作が動かない）。 */
-function Film({ name, now, was }: { name: string; now: Outline; was: Outline | null }) {
+export function Film({ name, now, was }: { name: string; now: Outline; was: Outline | null }) {
   const [wanted, setWanted] = useState(false);
   const { video } = now.summary;
   if (was !== null && !wanted && sameFilm(was, now)) {
@@ -364,11 +366,11 @@ function Film({ name, now, was }: { name: string; now: Outline; was: Outline | n
   );
 }
 
-/** 同じ動画の、ほかの人の記録と申請。 */
-function Twins({ one, whole, held }: { one: Asked; whole: Whole | null } & Pick<Hand, 'held'>) {
+/** 同じ動画の、ほかの人の記録と申請。any：あるか（全部を読むまでの分）。 */
+export function Twins({ any, whole, held }: { any: boolean; whole: Whole | null } & Pick<Hand, 'held'>) {
   const all = whole?.sameVideo ?? [];
   const some = all.slice(0, TWINS);
-  if (whole === null ? !one.sameVideo : all.length === 0) return null;
+  if (whole === null ? !any : all.length === 0) return null;
   const said = ({ kind, id }: (typeof all)[number]) => {
     const read = held.get(id);
     const [record, request] = [read?.whole?.record ?? null, read?.whole?.request ?? null];
@@ -377,11 +379,12 @@ function Twins({ one, whole, held }: { one: Asked; whole: Whole | null } & Pick<
     if (read === undefined) return '読んでいます';
     if (it === null) return read.miss === null ? 'もうありません' : '読めませんでした';
     const where = it === record ? (record.hidden ? '隠してある記録' : '載っている記録') : request?.declined ? '断った申請' : '確認待ちの申請';
+    // 待っている申請は、確認待ちで。ほかは、1件の画面で。
     return (
-      <>
+      <Link to={it === request && request.declined === null ? requestAt(id) : recordsAt({ record: id })} className={styles.link}>
         <bdi>{nameOf({ owner: read.whole?.owner ?? null })}</bdi>
         {`　${exact(it.content.timing.totalMs)}　${where}`}
-      </>
+      </Link>
     );
   };
   return (
@@ -401,11 +404,10 @@ function Twins({ one, whole, held }: { one: Asked; whole: Whole | null } & Pick<
   );
 }
 
-/** 動画と見くらべるもの。直す申請では、違う所だけを、前と後で。 */
-function Facts({ one, now, whole }: { one: Asked; now: Outline; whole: Whole | null }) {
+/** 動画と見くらべるもの。fixes：直す申請か。違う所だけを、前と後で出す。extras：中身を出さずに、あることだけを言うもの（まだ読んでいなければ、null）。 */
+export function Facts({ runner, fixes, now, whole, extras }: { runner: Asked['owner']['runner'] | undefined; fixes: boolean; now: Outline; whole: Whole | null; extras: readonly string[] | null }) {
   const { catalog } = useGame();
   const { summary, description } = now;
-  const runner = one.owner.runner?.name;
   const [asked, record] = [whole?.request ?? null, whole?.record ?? null];
   const head = (
     <>
@@ -415,20 +417,20 @@ function Facts({ one, now, whole }: { one: Asked; now: Outline; whole: Whole | n
       <dd>{summary.date === null ? '分からない' : dateWord(summary.date)}</dd>
       <dt>名前</dt>
       <dd>
-        {runner === undefined ? (
-          '名前なし'
+        {runner ? (
+          <Link to={recordsAt({ runner: runner.id })} className={styles.link}>
+            <bdi>{runner.name.ja}</bdi>
+            {`（${runner.name.romaji}）`}
+          </Link>
         ) : (
-          <>
-            <bdi>{runner.ja}</bdi>
-            {`（${runner.romaji}）`}
-          </>
+          '名前なし'
         )}
         {/* 承認すると、この名前で載る（DK-0147）。 */}
         {whole === null || whole.nameOutdated === false ? null : <p className={styles.mark}>{whole.nameOutdated ? '管理者が直す前の名前に、戻っています' : '管理者が直す前の名前に戻っているかは、分かりません'}</p>}
       </dd>
     </>
   );
-  if (one.fixes) {
+  if (fixes) {
     const changes = asked === null || record === null ? null : changesOf(catalog, record.content, asked.content);
     return (
       <>
@@ -470,7 +472,7 @@ function Facts({ one, now, whole }: { one: Asked; now: Outline; whole: Whole | n
         )}
         {video.kind === 'youtube' && video.startMs !== null ? (
           <>
-            <dt>動画の中の、始まり</dt>
+            <dt>動画の始まり</dt>
             <dd>{exact(video.startMs)}</dd>
           </>
         ) : null}
@@ -481,7 +483,7 @@ function Facts({ one, now, whole }: { one: Asked; now: Outline; whole: Whole | n
           </>
         )}
         <dt>ほかに出すもの</dt>
-        <dd>{asked === null ? '読んでいます' : extrasOf(asked.content, asked.route !== null).join('・') || 'なし'}</dd>
+        <dd>{extras === null ? '読んでいます' : extras.join('・') || 'なし'}</dd>
       </dl>
     </>
   );

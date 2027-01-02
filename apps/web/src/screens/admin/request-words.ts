@@ -96,7 +96,7 @@ export function changesOf(catalog: Catalog, was: Content, now: Content): Change[
   return [
     ...said('タイム', ({ core }) => core.totalMs, exact, finest),
     ...said('動画', ({ core, link }) => (core.video.kind === 'youtube' ? `https://youtu.be/${core.video.id}` : link), or(UNKNOWN, same)),
-    ...said('動画の中の、始まり', ({ core }) => (core.video.kind === 'youtube' ? core.video.startMs : null), or(UNKNOWN, exact), or(UNKNOWN, finest)),
+    ...said('動画の始まり', ({ core }) => (core.video.kind === 'youtube' ? core.video.startMs : null), or(UNKNOWN, exact), or(UNKNOWN, finest)),
     ...said('部門', ({ core }) => core.rules, rulesWord),
     ...said('走った日', ({ core }) => core.date, or(UNKNOWN, dateWord)),
     ...said('ゲームの版', ({ core }) => core.gameVersion, or(UNKNOWN, same)),

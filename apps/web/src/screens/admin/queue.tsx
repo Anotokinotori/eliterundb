@@ -2,12 +2,15 @@
 //
 // 種類を足すとき：`Source` を返す関数を1つ作って、`sources` に足す。並びは、どの種類も混ぜて、古い順（order.ts）。
 // キーの近道：ボタンに aria-keyshortcuts を付けると、効く（ui/shortcut.tsx）。H・U・J・K は、どの種類にも効く。
+import { addressOf } from '@eliterundb/domain';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Waiting } from '../../frame/says.tsx';
+import { useHere } from '../../navigation/here.ts';
+import { useGo } from '../../navigation/link.tsx';
 import { Button } from '../../ui/button.tsx';
 import { useFresh } from '../../ui/fresh.ts';
 import { useCatch } from '../../ui/hand-off.ts';
-import { announce, clearFail } from '../../ui/notice-list.ts';
+import { announce, clearFail, notify } from '../../ui/notice-list.ts';
 import { Key, useShortcuts } from '../../ui/shortcut.tsx';
 import { useSteady } from '../../ui/steady.ts';
 import styles from './admin.module.css';
@@ -76,7 +79,8 @@ const HIDDEN = 120;
 function List() {
   const [{ did, undo }, setDone] = useState<{ readonly did: ReactNode; readonly undo?: Undo | undefined }>({ did: null });
   const settled = useCallback<Settle>((did, undo) => setDone({ did, undo }), []);
-  const sources: readonly Source[] = [useApplications(settled), useRequests(settled), useCatalog(settled), useKinds(settled)];
+  const requests = useRequests(settled);
+  const sources: readonly Source[] = [useApplications(settled), requests, useCatalog(settled), useKinds(settled)];
   const [picked, setPicked] = useState<string | null>(null);
   /** 後回しにした分。この画面を開いているあいだだけ。 */
   const [later, setLater] = useState<readonly string[]>([]);
@@ -163,6 +167,22 @@ function List() {
     setPicked(to);
     card.current?.focus();
   };
+  // ほかの画面から、この申請を、と来た（`?request=`）。並べられたら開いて、住所からは外す。
+  const { request } = useHere().query;
+  const go = useGo();
+  const isSettled = ready && !busy && requests.items !== null;
+  const wanted = useRef((_id: string) => {});
+  useLayoutEffect(() => {
+    wanted.current = (id) => {
+      const to = `request.${id}`;
+      if (order.some((item) => item.key === to)) openOne(to);
+      else notify({ text: 'その申請は、いまの並びに、ありません。もう済んだか、まだ読んでいない続きにあります。' });
+      go(addressOf('adminQueue'), { replace: true });
+    };
+  });
+  useEffect(() => {
+    if (request !== undefined && isSettled) wanted.current(request);
+  }, [request, isSettled]);
   const takeBack = async ({ name, go }: Undo) => {
     setUndoing(true);
     const key = await go();

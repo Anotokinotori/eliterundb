@@ -45,8 +45,11 @@ export const ISSUED: Readonly<Record<string, PageKey | 'server' | 'procedure'>> 
   '/enter': 'enter',
   '/admin': 'adminQueue',
   '/admin/queue': 'adminQueue',
+  '/admin/queue?request=0123456789ab': 'adminQueue',
   '/admin/reports': 'adminReports',
   '/admin/records': 'adminRecords',
+  '/admin/records?list=hidden': 'adminRecords',
+  '/admin/records?runner=0123456789ab&record=0123456789ab': 'adminRecords',
   '/admin/ops': 'adminOps',
   '/api/login/discord/callback': 'server',
 };

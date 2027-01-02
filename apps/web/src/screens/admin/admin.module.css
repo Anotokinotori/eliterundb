@@ -112,7 +112,10 @@
       display: none;
     }
   }
-  /* 狭い画面では、上の段の右の端に緊急停止、下の段に領域と、1日1投稿の印。停止中と1日1投稿の印は、あとから届く：段を増やすと、下の操作がずれて、押しまちがえる。 */
+  .signs {
+    display: contents;
+  }
+  /* 狭い画面では、上の段に、停止中と1日1投稿の印（縦に重ねる）と、右の端に緊急停止。下の段に、領域だけ。2つの印は、あとから届く：段を増やすと、下の操作がずれて、押しまちがえる。 */
   @media (width < 45rem) {
     .head {
       column-gap: 8px;
@@ -129,8 +132,18 @@
     .tabs {
       order: 2;
     }
-    .sign {
-      order: 3;
+    .tab {
+      padding-inline: 10px;
+    }
+    .signs {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      line-height: var(--leading-tight);
+    }
+    /* 2つとも出ても、緊急停止のボタンの高さに収まる。 */
+    .stopped + .sign {
+      min-height: 24px;
     }
   }
 
@@ -414,6 +427,84 @@
     .team > li {
       grid-template-columns: auto minmax(0, 1fr);
     }
+  }
+
+  /* ---- 記録・利用者 ---- */
+  .layer {
+    min-height: 60dvh;
+    outline: none; /* 規格外：面の頭に置いた焦点。見出しが、そのすぐ下にある */
+  }
+  .lists {
+    margin-bottom: 14px;
+  }
+  .find {
+    max-width: var(--container-read);
+    margin-bottom: 10px;
+  }
+  .layer .rows {
+    margin-top: 10px;
+  }
+  .layer > .does,
+  .layer .does:not(:last-child) {
+    margin-bottom: 10px;
+  }
+  .up > a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: var(--spacing-control);
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+  }
+  .person {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: 10px;
+    margin-bottom: 18px;
+  }
+  .person > .title {
+    margin-bottom: 0;
+    overflow-wrap: anywhere;
+  }
+  .turns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    width: 100%;
+  }
+  .rename {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    min-width: 0;
+  }
+  .rename:has(input) {
+    flex-basis: 100%;
+    max-width: var(--container-read);
+  }
+  .rename > button {
+    justify-self: start;
+  }
+  /* 「隠す」と「見せる」で、幅が変わらない。 */
+  button.turn {
+    min-width: 5.5em;
+  }
+  .state {
+    font-size: var(--text-title);
+    font-weight: var(--font-weight-black);
+    line-height: var(--text-title--line-height);
+  }
+  button.big {
+    min-height: 104px;
+    font-size: var(--text-title);
+    font-weight: var(--font-weight-black);
+  }
+  .erase {
+    grid-column: 1 / -1;
+    margin-top: 32px;
+    padding-top: 16px;
+    border-top: 1px solid var(--color-rule-strong);
   }
 
   /* ---- ゲームの表 ---- */

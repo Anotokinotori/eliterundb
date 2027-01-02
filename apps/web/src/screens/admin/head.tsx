@@ -44,8 +44,10 @@ export function DeskHead() {
             </Link>
           ))}
         </nav>
-        {stopped === null ? null : <span className={styles.stopped}>{stopped}</span>}
-        {away ? null : <DailySign key={who} />}
+        <div className={styles.signs}>
+          {stopped === null ? null : <span className={styles.stopped}>{stopped}</span>}
+          {away ? null : <DailySign key={who} />}
+        </div>
         <Button className={styles.emergency} onClick={() => tellStopOpen(true)}>
           緊急停止
         </Button>

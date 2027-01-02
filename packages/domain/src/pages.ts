@@ -2,7 +2,7 @@
 //
 // 画面を足すときは、ここに1行足し、配った住所の一覧（pagesIssued.ts）にも書く。人が貼った住所・AI の答え・知らせは残るので、
 // 道や `?` の名前を替えるときは、前の道を ALIASES に足して、開けるままにする。やめた名前を、別の意味で使い直さない。
-import { type Address, addresses, ownId, type Row, type SheetForm } from './address.ts';
+import { type Address, addresses, oneOf, ownId, publicId, type Row, type SheetForm } from './address.ts';
 
 /** 枠の種類。none：枠なし。public：公開側。hunt：自分の狩り（公開側の枠の中に、4つの領域の切り替え）。admin：管理者。 */
 export type Frame = 'none' | 'public' | 'hunt' | 'admin';
@@ -68,9 +68,9 @@ const TABLE = {
   about: { path: '/about', title: 'EliteRunDB の紹介', frame: 'none', guest: true },
   enter: { path: '/enter', title: '入口', frame: 'none', open: true },
 
-  adminQueue: { path: '/admin/queue', title: '確認待ち', alone: '管理者の確認待ち', frame: 'admin' },
+  adminQueue: { path: '/admin/queue', query: { request: publicId }, title: '確認待ち', alone: '管理者の確認待ち', frame: 'admin' },
   adminReports: { path: '/admin/reports', title: '通報', alone: '管理者の通報', frame: 'admin' },
-  adminRecords: { path: '/admin/records', title: '記録・利用者', alone: '管理者の記録・利用者', frame: 'admin' },
+  adminRecords: { path: '/admin/records', query: { list: oneOf('hidden'), runner: publicId, record: publicId }, title: '記録・利用者', alone: '管理者の記録・利用者', frame: 'admin' },
   adminOps: { path: '/admin/ops', title: '運用', alone: '管理者の運用', frame: 'admin' },
 } as const satisfies Record<string, PageRow>;
 

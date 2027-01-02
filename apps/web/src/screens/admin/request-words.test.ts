@@ -57,7 +57,7 @@ test('編成は、人数が同じなら、替わった人だけ。人数が違�
 test('中身を出さないものは、直したことだけを言う。動画は、始まりの位置だけなら、同じ動画', () => {
   const at = (ms: number) => content({ timing: { kind: 'splits', totalMs: 1_234_560, splits: [{ at: ms, by: 'manual', loadMs: null }] }, video: { ...base.video, startMs: ms } });
   expect(changesOf(catalog, at(1000), at(2000))).toEqual([
-    { what: '動画の中の、始まり', was: '0:01.00', now: '0:02.00' },
+    { what: '動画の始まり', was: '0:01.00', now: '0:02.00' },
     { what: '区切り', was: '前の中身', now: '直した中身' },
   ]);
   expect(sameFilm(outlineOf(at(1000)), outlineOf(at(2000)))).toBe(true);
@@ -66,7 +66,7 @@ test('中身を出さないものは、直したことだけを言う。動画�
 
 test('ふつうの字では同じに見える違いも、違いとして出す', () => {
   const [time, start, load] = [(ms: number) => ({ timing: { kind: 'total', totalMs: ms } }), (ms: number) => ({ video: { ...base.video, startMs: ms } }), (ms: number) => ({ loadExcludedMs: ms })];
-  expect([time, start, load].map((of) => changesOf(catalog, content(of(1_204_340)), content(of(1_204_345))))).toEqual(['タイム', '動画の中の、始まり', 'ロード除外'].map((what) => [{ what, was: '20:04.340', now: '20:04.345' }]));
+  expect([time, start, load].map((of) => changesOf(catalog, content(of(1_204_340)), content(of(1_204_345))))).toEqual(['タイム', '動画の始まり', 'ロード除外'].map((what) => [{ what, was: '20:04.340', now: '20:04.345' }]));
   // 手元の表に無い物どうし（名前は、どちらも同じ字になる）・打った字が「無い」の字と同じ。
   const armed = (weapon: string) => ({ team: [{ ...member, weapon: { ...member.weapon, weapon } }] });
   const [was, now] = ['前の中身', '直した中身'];
