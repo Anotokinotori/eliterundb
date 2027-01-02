@@ -758,6 +758,8 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       await link(page, 'ルートの一覧').click();
       await shows(page, '自分のルート');
       await page.setViewportSize({ width: 844, height: 390 }); // ここでは、ページも送れる
+      const grip = page.getByRole('group', { name: /板の広さ/ });
+      await grip.waitFor({ state: 'detached' }); // 板が、左に移った
       await row(page, '届いた53').evaluate((el) => { el.scrollIntoView({ block: 'center' }); });
       await settled(page);
       await page.evaluate(() => new Promise((yes) => { scrollTo(0, scrollY > 40 ? 0 : 900); requestAnimationFrame(() => requestAnimationFrame(yes)); }));
@@ -767,8 +769,39 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       await shows(page, '届いた53');
       same('ページを送ってすぐでも、行は開く', [isThere, await title(page).textContent()], [true, '届いた53']);
       await page.setViewportSize({ width: 390, height: 664 });
+      await grip.waitFor();
       await link(page, 'ルートの一覧').click();
       await shows(page, '自分のルート');
+      // 板の広さを替えたあと、滑り終わって落ち着いたら、1度めから受ける。
+      for (const [how, from] of [['引っ張って縮める', 'いっぱい'], ['引っ張って広げる', '半分'], ['ボタンで広げる', '半分']]) {
+        if ((await page.getByRole('group', { name: `板の広さ：${from}`, exact: true }).count()) === 0) {
+          await press(page, from === '半分' ? '板をたたむ' : '板を広げる').click();
+          await still(page);
+          await settled(page);
+        }
+        if (how === 'ボタンで広げる') await press(page, '板を広げる').click();
+        else {
+          const { x, y, width } = await grip.boundingBox();
+          await page.mouse.move(x + width / 2, y + 14);
+          await page.mouse.down();
+          await page.mouse.move(x + width / 2, y + 14 + (from === 'いっぱい' ? 180 : -180), { steps: 8 });
+          await page.mouse.up();
+        }
+        await still(page);
+        await settled(page);
+        const here = await page.evaluate(() => {
+          for (const one of document.querySelectorAll('[data-pane] li > a')) {
+            const { left, top, height } = one.getBoundingClientRect();
+            const spot = [left + 60, top + height / 2];
+            if (document.elementFromPoint(...spot)?.closest('a') === one) return spot;
+          }
+          return null;
+        });
+        await page.touchscreen.tap(...here);
+        same(`板を、${how}：落ち着いたら、行は、1度で開く`, await until(async () => (await pathOf(page)) !== LIST, true), true);
+        await link(page, 'ルートの一覧').click();
+        await shows(page, '自分のルート');
+      }
       await pane(page).evaluate((el) => { el.scrollTop = 0; });
       await settled(page);
       // 上に届くと、行が下がる。下がった行も、いま出た行も、受けない。
@@ -792,6 +825,21 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       await page.keyboard.press('Enter');
       await shows(page, '別の回り方');
       same('届いた直後でも、Enter なら開く', await title(page).textContent(), '別の回り方');
+      // 並びの部品を描き直さずに、中にだけ出た操作（大きさも変わらない）。出てすぐは受けず、落ち着けば、1度めから受ける。
+      await link(page, 'ルートの一覧').click();
+      await shows(page, '自分のルート');
+      same('中にだけ出た操作も、出てすぐだけ、受けない', await page.evaluate(async () => {
+        const got = [];
+        for (const wait of [0, 700]) {
+          const one = Object.assign(document.createElement('button'), { onclick: () => got.push(wait) });
+          one.style.cssText = 'position:absolute';
+          document.querySelector('[data-pane] li').append(one);
+          await new Promise((yes) => { setTimeout(yes, wait); });
+          window.data.tap(one);
+          one.remove();
+        }
+        return got;
+      }), [700]);
       same('続けて届く：エラーが無い', page.troubles, []);
       await page.context().close();
     },
