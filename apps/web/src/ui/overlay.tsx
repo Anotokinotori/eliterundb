@@ -107,8 +107,8 @@ const Contents = memo(
     useLayoutEffect(() => {
       const el = head.current;
       if (!el) return;
-      // 規格外：開く動きの、はじめのこまから効くように、次の描画まで待たない
-      const watch = new ResizeObserver(() => popup.current?.style.setProperty('--stuck', `${el.offsetHeight}px`));
+      // 規格外：開く動きの、はじめのこまから効くように、次の描画まで待たない。中では測らず、渡された大きさを使う
+      const watch = new ResizeObserver(([at]) => at?.borderBoxSize[0] && popup.current?.style.setProperty('--stuck', `${Math.round(at.borderBoxSize[0].blockSize)}px`));
       watch.observe(el);
       return () => watch.disconnect();
     }, [popup]);

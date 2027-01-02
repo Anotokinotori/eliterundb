@@ -6,15 +6,16 @@
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: no-referrer
-  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' https://pictures.eliterundb-assets.workers.dev; font-src 'self'; connect-src 'self' https://mapdata.eliterundb-assets.workers.dev; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' https://pictures.eliterundb-assets.workers.dev; font-src 'self'; connect-src 'self' https://mapdata.eliterundb-assets.workers.dev; worker-src 'self'; manifest-src 'self'; frame-src https://www.youtube-nocookie.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), midi=()
   Strict-Transport-Security: max-age=31536000
 # ゲームの画像の置き場所（apps/pictures）は、画像を読み込める所（img-src）に、地図のデータの置き場所（apps/mapdata）は、通信できる所
 # （connect-src）に、ホストを1つずつ、そのまま書く（DK-0121）。
+# 枠の中に出せる所（frame-src）は、動画の1つだけ（apps/web/src/video/talk.ts の `PLACE` と同じ。試験が見る）。
 # 名前は、packages/domain/src/neighbor.ts の `HOSTING_ACCOUNT` と同じ（試験が見る）。
 # 手元だけは、住所が違う。規則が重なると、値が足されるので、上のものを外してから、書き直す。
 https://localhost/*
   ! Content-Security-Policy
-  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' http://localhost:8281; font-src 'self'; connect-src 'self' http://localhost:8282; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' http://localhost:8281; font-src 'self'; connect-src 'self' http://localhost:8282; worker-src 'self'; manifest-src 'self'; frame-src https://www.youtube-nocookie.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'

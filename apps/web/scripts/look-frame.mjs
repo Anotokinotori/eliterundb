@@ -13,6 +13,7 @@ import { firstChecks } from './look-firsts.mjs';
 import { firstGoto } from './look-goto.ts';
 import { moveChecks } from './look-moves.mjs';
 import { PORTS } from './look-port.mjs';
+import { requestChecks } from './look-requests.mjs';
 import { sheetChecks } from './look-sheets.mjs';
 import { stopChecks } from './look-stops.mjs';
 import { workChecks } from './look-work.mjs';
@@ -211,6 +212,26 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
       document.dispatchEvent(new Event('visibilitychange'));
     });
     await sent;
+  };
+  /** 押すまぎわに、並びがずれる：target の所を覚えておき、target が動いた（無くなった）その瞬間に、同じ所を指で押す。返すもの：当たった操作の名前を待つ関数。 */
+  const slip = async (target) => {
+    await target.evaluate((el) => {
+      el.scrollIntoView({ block: 'center' });
+      const { left, top, width, height } = el.getBoundingClientRect();
+      globalThis.slipped = new Promise((done) => {
+        const watch = new MutationObserver(() => {
+          if (el.isConnected && Math.abs(el.getBoundingClientRect().top - top) < 2) return;
+          watch.disconnect();
+          const [clientX, clientY] = [left + width / 2, top + height / 2];
+          const hit = document.elementFromPoint(clientX, clientY)?.closest('button');
+          hit?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX, clientY }));
+          done(hit?.getAttribute('aria-label')?.replace(/（.*）/, '') ?? 'ボタンでない所');
+        });
+        watch.observe(document, { subtree: true, childList: true });
+        setTimeout(() => done('ずれなかった'), 20_000);
+      });
+    });
+    return () => target.page().evaluate(() => globalThis.slipped);
   };
   const quiet = (page, what) => same(`${what}：止められた物も、エラーも無い`, page.troubles, []);
   /** 載せ直しで、前の版の束が消えた：載せた先は、無い道に、最初の HTML を返す（控えの決まりは、束と同じ）。 */
@@ -1239,7 +1260,8 @@ export function frameChecks({ same, until, still, flushed, overflow, shownOf, fo
   Object.assign(checks, firstChecks({ FRAME, open, serve, depart, same, until, still, link, menu, sheet, back, steps, y, scrollTo, quiet, mainFocused, focusedName, overflow, healthy, engine, NOBODY, SOMEONE, json }));
   Object.assign(checks, stopChecks({ FRAME, open, hold, serve, askAgain, answered, same, until, still, at, link, menu, sheet, steps, y, scrollTo, ready, quiet, focusedName, overflow, healthy, record, HOME, json, NOBODY, SOMEONE }));
   Object.assign(checks, enterChecks({ FRAME, open, hold, serve, askAgain, depart, vanished, renew, reloaded, loadsOf, same, until, still, at, link, menu, sheet, y, scrollTo, ready, quiet, overflow, healthy, record, json, NOBODY, engine, shutStore }));
-  Object.assign(checks, accountChecks({ FRAME, open, hold, serve, askAgain, same, until, still, link, menu, sheet, quiet, overflow, shownOf, healthy, json, NOBODY, engine, shutStore }));
-  Object.assign(checks, adminChecks({ FRAME, open, hold, serve, askAgain, answered, same, until, still, at, link, quiet, overflow, healthy, json, NOBODY, engine, renew }).checks);
+  Object.assign(checks, accountChecks({ FRAME, open, hold, serve, askAgain, slip, same, until, still, link, menu, sheet, quiet, overflow, shownOf, healthy, json, NOBODY, engine, shutStore }));
+  const admin = adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered, same, until, still, at, link, quiet, overflow, healthy, json, NOBODY, engine, renew });
+  Object.assign(checks, admin.checks, requestChecks({ FRAME, admin, askAgain, same, until, still, quiet, overflow, json }));
   return { open, checks, shoot };
 }

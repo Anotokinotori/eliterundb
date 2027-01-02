@@ -1,17 +1,22 @@
 // 確認待ち（MOD-DEC-0001・MOD-DEC-0002。DK-0205）。いちばん古い1件を、いつも同じ所に開いておき、済ませると、次に替わる。
 //
-// 種類を足すとき：`Source` を返す関数を1つ作って、`sources` に足す。並びは、どの種類も混ぜて、古い順。
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+// 種類を足すとき：`Source` を返す関数を1つ作って、`sources` に足す。並びは、どの種類も混ぜて、古い順（order.ts）。
+// キーの近道：ボタンに aria-keyshortcuts を付けると、効く（ui/shortcut.tsx）。H・U・J・K は、どの種類にも効く。
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Waiting } from '../../frame/says.tsx';
 import { Button } from '../../ui/button.tsx';
 import { useFresh } from '../../ui/fresh.ts';
 import { announce, clearFail } from '../../ui/notice-list.ts';
+import { Key, useShortcuts } from '../../ui/shortcut.tsx';
 import styles from './admin.module.css';
 import { useApplications } from './applications.tsx';
 import { CARD, tellOpened, tellWaiting } from './desk.ts';
+import { WithGame } from './game.tsx';
 import { Invited } from './invited.tsx';
+import { lineUp } from './order.ts';
 import { Desk, Unread } from './parts.tsx';
 import type { Miss } from './pass.ts';
+import { useRequests } from './requests.tsx';
 
 type Item = {
   readonly key: string;
@@ -21,6 +26,8 @@ type Item = {
   readonly about: string;
   /** 開いたときの中身。 */
   readonly open: ReactNode;
+  /** 次に開く1件になったとき、先に読んでおく。 */
+  readonly ahead?: () => void;
 };
 /** 確認待ちの、1つの種類。 */
 export type Source = {
@@ -34,22 +41,36 @@ export type Source = {
   readonly again: () => Promise<unknown>;
   /** 押した操作の答えを、待っているか。待つあいだは、ほかの1件を開かない（できなかったときの「もう一度」が、別の1件の上に出る）。 */
   readonly busy: boolean;
+  /** まだ読んでいない続きがあるとき、読んである分の終わりの時刻。無ければ、null。 */
+  readonly upTo: number | null;
+  /** 続きを読む。続きが無いか、読んでいる途中か、読めなかったあとなら、null。 */
+  readonly more: (() => unknown) | null;
 };
 /** 1件を済ませたことを、言う（次の1件のそばに残す）。 */
 export type Settle = (did: string) => void;
 
 export const Queue = () => (
   <Desk>
-    <List />
+    <WithGame>
+      <List />
+    </WithGame>
   </Desk>
 );
+/** 手元に残った分が、これだけになったら、続きを読んでおく。 */
+const FEW = 10;
+/** 開いている1件の頭が、画面の上へ、これより隠れていたら（px。狭い画面では、動画が見えない）、次の1件は、頭から見せる。 */
+const HIDDEN = 120;
 
 function List() {
   const [did, setDid] = useState('');
-  const sources = [useApplications(setDid)];
+  const sources = [useApplications(setDid), useRequests(setDid)];
   const [picked, setPicked] = useState<string | null>(null);
-  const items = sources.flatMap(({ what, items }) => items?.map((item) => ({ ...item, what })) ?? []).sort((a, b) => a.at - b.at);
-  const now = items.find(({ key }) => key === picked) ?? items[0];
+  /** 後回しにした分。この画面を開いているあいだだけ。 */
+  const [later, setLater] = useState<readonly string[]>([]);
+  // どの種類も、1度は答えが来てから並べる：あとから来た種類の古いものが、開いたばかりの1件の前に入らないように。
+  const ready = sources.every(({ items, miss }) => items !== null || miss !== null);
+  const order = ready ? lineUp(sources, later, picked) : [];
+  const now = order.find(({ key }) => key === picked) ?? order[0];
   const key = now?.key ?? null;
   // 開いている1件が替わるのは、済んだときと、自分で開いたときだけ：読み直して、並びの順が替わっても、そのまま。
   if (key !== picked) setPicked(key);
@@ -63,17 +84,26 @@ function List() {
       tellOpened(null);
     };
   }, [key]);
-  const rest = items.filter((item) => item !== now);
-  const read = sources.some(({ items }) => items !== null);
+  const rest = order.filter((item) => item !== now);
+  /** 数を言えるのは、どの種類も読めているときだけ。 */
+  const read = sources.every(({ items }) => items !== null);
   const total = sources.reduce((sum, source) => sum + source.total, 0);
   useEffect(() => {
     tellWaiting(read ? total : null);
     return () => tellWaiting(null);
   }, [read, total]);
-  /** 読めなかった種類。開いている1件があれば、その下に出す（押すところだったボタンを、動かさない）。 */
-  const misses = sources.flatMap(({ what, miss, again }) => (miss === null ? [] : [<Unread key={what} what={what} miss={miss} again={again} />]));
+  /** 読めなかった種類。開いている1件があれば、その下に出す（押すところだったボタンを、動かさない）。確かめがまだなのは、どの種類も同じなので、1度だけ言う。 */
+  const isUnchecked = ({ miss }: Source) => miss?.type === 'refused' && miss.code === 'passkey-needed';
+  const first = sources.find(isUnchecked);
+  const misses = sources.flatMap((source) => (source.miss === null || (isUnchecked(source) && source !== first) ? [] : [<Unread key={source.what} what={source.what} miss={source.miss} again={source.again} />]));
   const card = useRef<HTMLElement>(null);
   const fresh = useFresh(key);
+  const last = useRef(key);
+  useLayoutEffect(() => {
+    const was = last.current;
+    last.current = key;
+    if (was !== null && key !== null && was !== key && (card.current?.getBoundingClientRect().top ?? 0) < -HIDDEN) window.scrollTo(0, 0);
+  }, [key]);
   // 次の1件に替わったことは、耳にも伝える（焦点は、同じボタンに残る）。
   const next = now === undefined ? '' : `${now.title}、${now.about}`;
   const before = useRef(next);
@@ -81,35 +111,92 @@ function List() {
     if (before.current !== '' && next !== before.current) announce(next === '' ? '確認待ちは、もうありません' : `次は、${next}`);
     before.current = next;
   }, [next]);
+  useShortcuts();
+  const [following] = rest;
+  const ahead = useRef(following?.ahead);
+  useEffect(() => {
+    ahead.current = following?.ahead;
+  });
+  useEffect(() => ahead.current?.(), [following?.key, following?.at]);
+  useEffect(() => {
+    for (const { items, more } of sources) if ((items?.filter((item) => !later.includes(item.key)).length ?? 0) <= FEW) more?.();
+  });
+  /** となりの1件へ。 */
+  const step = (by: 1 | -1) => {
+    const to = now && order[order.indexOf(now) + by];
+    return { 'aria-disabled': busy || to === undefined || undefined, onClick: () => busy || to === undefined || setPicked(to.key) };
+  };
+  /** 後回しにした分を替えて、開く1件を決める。 */
+  const shelve = (next: readonly string[], open: string | undefined) => {
+    setLater(next);
+    setPicked(open ?? null);
+  };
+  const held = later.filter((one) => order.some((item) => item.key === one));
+  const back = held.at(-1);
   return (
-    <div className={styles.page}>
+    <div className={`${styles.page} ${styles.queue}`}>
       <h1 className={styles.title}>
         確認待ち{read ? <span className={styles.count}>{total}件</span> : null}
       </h1>
       <section ref={card} data-open="" tabIndex={-1} aria-label={now?.title ?? '確認待ち'} className={styles.open}>
         {now !== undefined ? (
           <>
-            <p className={styles.kind}>{now.what}</p>
+            <div className={styles.bar}>
+              <p className={styles.kind}>{now.what}</p>
+              <Button size="s" tone="quiet" className={styles.step} aria-keyshortcuts="K" {...step(-1)}>
+                前<Key of="K" />
+              </Button>
+              <Button size="s" tone="quiet" className={styles.step} aria-keyshortcuts="J" {...step(1)}>
+                次<Key of="J" />
+              </Button>
+              <Button
+                size="s"
+                tone="quiet"
+                aria-keyshortcuts="H"
+                aria-disabled={busy || rest.length === 0 || undefined}
+                onClick={({ timeStamp }) => {
+                  if (!busy && rest.length > 0 && !fresh(timeStamp)) shelve([...held.filter((one) => one !== now.key), now.key], rest[0]?.key);
+                }}
+              >
+                後回し
+                <Key of="H" />
+              </Button>
+              <Button
+                size="s"
+                tone="quiet"
+                aria-label="後回しを戻す"
+                aria-keyshortcuts="U"
+                aria-disabled={busy || back === undefined || undefined}
+                onClick={({ timeStamp }) => {
+                  if (!busy && back !== undefined && !fresh(timeStamp)) shelve(held.slice(0, -1), back);
+                }}
+              >
+                戻す
+                <Key of="U" />
+              </Button>
+            </div>
             {now.open}
           </>
-        ) : read ? (
-          <p className={styles.none}>確認待ちは、ありません</p>
+        ) : !ready ? (
+          <Waiting />
         ) : misses.length > 0 ? (
           misses
-        ) : (
+        ) : total > 0 ? (
           <Waiting />
+        ) : (
+          <p className={styles.none}>確認待ちは、ありません</p>
         )}
       </section>
       <p role="status" className={styles.did}>
         {did === '' ? '' : `済ませた1件：${did}`}
       </p>
-      {read ? misses : null}
+      {now === undefined ? null : misses}
       {rest.length === 0 ? null : (
         <ul aria-label="このあと" className={styles.rows}>
           {rest.map((item) => (
             <li key={item.key} className={styles.row}>
               <p className={styles.line}>
-                <span className={styles.name}>{item.title}</span> <span className={styles.about}>{item.about}</span>
+                <span className={styles.name}>{item.title}</span> <span className={styles.about}>{held.includes(item.key) ? `後回し・${item.about}` : item.about}</span>
               </p>
               <Button
                 size="s"
@@ -128,7 +215,7 @@ function List() {
           ))}
         </ul>
       )}
-      {total > items.length && items.length > 0 ? <p className={styles.note}>{`古い順に、${items.length}件まで出しています。済ませると、続きが出ます。`}</p> : null}
+      {total > order.length && order.length > 0 ? <p className={styles.note}>{`古い順に、${order.length}件まで出しています。済ませると、続きが出ます。`}</p> : null}
       <Invited />
     </div>
   );

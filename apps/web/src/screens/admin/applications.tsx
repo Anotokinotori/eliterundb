@@ -73,6 +73,8 @@ export function useApplications(settled: Settle): Source {
     miss,
     again,
     busy: doing !== null,
+    upTo: body !== null && body.total > body.applications.length ? (body.applications.at(-1)?.appliedAt ?? 0) : null,
+    more: null,
     items:
       body?.applications.map((one) => ({
         key: keyOf(one),

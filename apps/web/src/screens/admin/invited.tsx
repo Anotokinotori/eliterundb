@@ -8,6 +8,7 @@ import { TextField } from '../../ui/field.tsx';
 import { useOneByOne } from '../../ui/fresh.ts';
 import { useHandOff } from '../../ui/hand-off.ts';
 import { clearFail, notify } from '../../ui/notice-list.ts';
+import { SteadyList } from '../../ui/steady-list.tsx';
 import styles from './admin.module.css';
 import { DESK, type Send, tellMiss, useCall, useRead, useStill } from './desk.ts';
 import { idIn } from './id-in.ts';
@@ -90,11 +91,11 @@ function List() {
       ) : body.invitations.length === 0 ? (
         <p className={styles.note}>控えは、ありません</p>
       ) : (
-        <ul aria-label="控え" className={styles.rows}>
+        <SteadyList aria-label="控え" className={styles.rows}>
           {body.invitations.map(({ discordId, invitedAt }) => (
             <Row key={discordId} id={discordId} at={invitedAt} remove={() => once(() => remove(discordId))} />
           ))}
-        </ul>
+        </SteadyList>
       )}
       {body !== null && body.total > body.invitations.length ? <p className={styles.note}>{`入れた順に、${body.invitations.length}件まで出しています（全部で ${body.total}件）。`}</p> : null}
     </div>

@@ -159,11 +159,24 @@
     padding-block: 96px;
     text-align: center;
   }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
   .kind {
-    margin-bottom: 10px;
+    flex: 1 1 auto;
     color: var(--color-mute);
     font-size: var(--text-sub);
     font-weight: var(--font-weight-bold);
+  }
+  /* 前と次は、キーで使う。狭い画面では、下の並びの「開く」で足りる。 */
+  @media (width < 45rem) {
+    button.step {
+      display: none;
+    }
   }
   .split {
     display: grid;
@@ -264,13 +277,173 @@
     font-size: var(--text-sub);
     line-height: var(--text-sub--line-height);
   }
+  /* ---- 記録の申請 ---- */
+  /* 狭い画面では、動画・操作・見くらべるものの順。あとから届く物は、操作の下に入る。 */
+  .request {
+    display: grid;
+    gap: 14px;
+  }
+  @media (width >= 45rem) {
+    .request {
+      grid-template: 'film acts' auto 'film seen' 1fr / minmax(0, 1fr) clamp(300px, 21rem, 42%);
+      gap: 18px 28px;
+    }
+    /* 見くらべるものを下へ送っても、動画は見えている。 */
+    .film {
+      position: sticky;
+      top: 74px; /* 頭（frame.module.css の .desk）の下 */
+      grid-area: film;
+      align-self: start;
+    }
+    .request > .acts {
+      grid-area: acts;
+    }
+    .request > .seen {
+      grid-area: seen;
+    }
+  }
+  /* 動画と、その下の操作が、画面の高さに収まる幅まで。 */
+  .film {
+    width: 100%;
+    max-width: max(300px, calc((100dvh - 320px) * 16 / 9));
+  }
+  .blank {
+    display: grid;
+    place-content: safe center;
+    justify-items: center;
+    gap: 14px;
+    overflow: auto;
+    aspect-ratio: 16 / 9;
+    padding: 16px;
+    background-color: var(--color-wash);
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    text-align: center;
+  }
+  .link {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    overflow-wrap: anywhere;
+  }
+  /* 承認できないときも、承認のボタンと同じ高さ：断るの場所が、変わらない。 */
+  .barred {
+    display: grid;
+    align-content: center;
+    min-height: 104px;
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+  }
+  .reasons {
+    display: grid;
+    gap: 6px;
+  }
+  .reasons > button {
+    justify-content: space-between;
+    text-align: start;
+  }
+  .total {
+    display: block;
+    font-size: var(--text-fig-xl);
+    line-height: var(--text-fig-xl--line-height);
+  }
+  .seen > :not(:last-child) {
+    margin-bottom: 16px;
+  }
+  .twins,
+  .changes {
+    padding: 10px 12px;
+    border: 2px solid var(--color-ink);
+    font-size: var(--text-ui);
+    overflow-wrap: anywhere;
+  }
+  .twins > h2,
+  .changes > h2 {
+    margin-bottom: 4px;
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-black);
+  }
+  .changes > dl {
+    display: grid;
+    gap: 10px;
+  }
+  .changes dt {
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+  }
+  .changes dd,
+  .text {
+    white-space: pre-wrap;
+  }
+  .was {
+    color: var(--color-mute);
+  }
+  .team {
+    display: grid;
+    gap: 6px;
+    font-size: var(--text-sub);
+  }
+  .team > li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1.2fr);
+    align-items: center;
+    gap: 8px;
+    line-height: var(--leading-tight);
+    overflow-wrap: anywhere;
+  }
+  @container (width < 15em) {
+    .team > li {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+  }
+
   /* 済ませた直前の1件。まだ無いときも、1行分を取っておく（下の並びが動かない）。 */
   .did {
     min-height: 52px;
     padding-block: 14px;
-    font-size: var(--text-ui);
+    font-size: var(--text-sub);
     font-weight: var(--font-weight-bold);
+    line-height: var(--text-sub--line-height);
     overflow-wrap: anywhere;
+  }
+  /* 開いている1件が長いと、画面の下へ出てしまうので、下の端に留める。画面をふさがないように、4行まで。 */
+  .did:not(:empty) {
+    position: sticky;
+    bottom: 0;
+    display: -webkit-box;
+    overflow: hidden;
+    padding-block: 8px;
+    background-color: var(--color-paper);
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+  }
+  /* 規格外：高さも見る。低い画面（横に持ったスマホ）では、見出しが画面の外へ出るので、下の端に留めるほうを使う。
+     広い画面では、見出しの右に出す。高さは、2行分を取っておく。 */
+  @media (width >= 45rem) and (height >= 32rem) {
+    .queue {
+      display: grid;
+      grid-template: calc(2 * var(--text-sub) * var(--text-sub--line-height) + 12px) auto / auto minmax(0, 1fr);
+      align-items: start;
+      column-gap: 24px;
+    }
+    .queue > * {
+      grid-column: 1 / -1;
+      min-width: 0;
+    }
+    .queue > .title {
+      grid-area: 1 / 1;
+    }
+    .queue > .open {
+      grid-row: 2;
+      margin-bottom: 24px;
+    }
+    .queue > .did {
+      position: static;
+      grid-area: 1 / 2;
+      min-height: 0;
+      padding: 0;
+      text-align: end;
+      -webkit-line-clamp: 2;
+    }
   }
   .miss {
     display: flex;
