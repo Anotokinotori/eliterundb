@@ -289,6 +289,7 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       await told(page, '走る人4の申請を承認できたか、分かりません。答えが来ませんでした。');
       same('何も読めなければ、その1件のまま。見ていた中身も、残る', [await open(page), await page.locator('[data-open]').getByText('この申請の全部を、読めませんでした。', { exact: false }).count()], [['走る人4', '20:04.34', film(4)], 1]);
       book.drop(uuid('a', 4));
+      await calm(page);
       await page.locator('[data-notice=fail]').getByRole('button', { name: 'もう一度' }).or(button(page.locator('[data-open]'), 'もう一度')).first().click();
       same('あとから読めて、もう無ければ、次へ。「もう一度」の知らせも、下げる', [await carded(page, '走る人5'), await until(() => did(page), through(4, '承認')), await until(() => fails(page), [])], ['走る人5', through(4, '承認'), []]);
       await ready(page);
@@ -324,9 +325,15 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       const other = await look(browser, [asked(1), asked(2)]);
       await ready(other);
       other.book.amend(uuid('a', 1), 1, { description: '直した' });
+      await button(other, '承認する').hover();
+      await other.mouse.down();
       await askAgain(other);
       await told(other, '走る人1の申請は、中身が変わりました。');
       same('押さなくても、気づく', await until(async () => (await words(other, 'dd')).includes('直した'), true), true);
+      await calm(other);
+      await other.mouse.up();
+      await still(other);
+      same('置いているあいだに中身が替わったら、離しても、承認しない', said(other, 'approve'), []);
       await button(other, '走る人2を開く').click();
       same('ほかの1件を開いたら、知らせを下げる', [await carded(other, '走る人2'), await until(() => fails(other), [])], ['走る人2', []]);
 
@@ -398,6 +405,7 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       const far = await look(browser, all.map((one) => ({ ...one })), { desk: { early: { 'records/one': json(500, { error: 'failed' }) } } });
       await far.locator('[data-open]').getByText('この申請の全部を、読めませんでした。', { exact: false }).waitFor();
       same('読めなければ、そう言う。押せないまま', await button(far, '承認する').getAttribute('aria-disabled'), 'true');
+      await calm(far); // 出たばかりの操作は、0.5 秒 受けない
       await button(far.locator('[data-open]'), 'もう一度').click();
       await ready(far);
       same('もう一度で、読める', await far.getByText('この申請の全部を、読めませんでした。', { exact: false }).count(), 0);
@@ -663,6 +671,8 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
         await page.evaluate((to) => { document.documentElement.style.fontSize = `${to}%`; }, size);
         const fit = async (where) => { await still(page); same(`${what}：${where}`, [await until(() => overflow(page), 0), await lost(page.getByRole('main'))], [0, []]); };
         await carded(page, NAME.ja);
+        await page.locator('header').first().waitFor();
+        await still(page);
         await ready(page);
         await button(page, '断る').click();
         await region(page, '同じ動画の、ほかの人の分').getByText('ほかに、3件').waitFor();

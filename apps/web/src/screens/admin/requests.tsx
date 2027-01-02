@@ -166,6 +166,7 @@ export function useRequests(settled: Settle): Source {
         at: one.askedAt,
         title: nameOf(one),
         about: [exact(one.summary.totalMs), rulesWord(one.summary.rules), `${whenWord(one.askedAt)} に${one.fixes ? '直す申請' : '申請'}`, one.sameVideo && '同じ動画あり'].filter((word) => word !== false).join('・'),
+        seen: wholes.held.get(one.id)?.whole?.request?.revision,
         ahead: () => wholes.ensure(one.id, one.revision),
         open: <Request one={one} {...wholes} doing={doing} setDoing={setDoing} settle={settle} vanish={vanish} left={left} />,
       })) ?? null,

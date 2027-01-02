@@ -25,6 +25,8 @@ type Item = {
   readonly at: number;
   readonly title: string;
   readonly about: string;
+  /** 見えている中身の番号（同じ1件のまま、中身だけが替わる種類）。 */
+  readonly seen?: number | undefined;
   /** 開いたときの中身。 */
   readonly open: ReactNode;
   /** 次に開く1件になったとき、先に読んでおく。 */
@@ -105,7 +107,7 @@ function List() {
     last.current = key;
     if (was !== null && key !== null && was !== key && (card.current?.getBoundingClientRect().top ?? 0) < -HIDDEN) window.scrollTo(0, 0);
   }, [key]);
-  const steady = useSteady(card, key); // 上の帯・印・届いた書体で、操作が動いた直後は、受けない
+  const steady = useSteady(card, key === null ? null : `${key}.${now?.seen ?? ''}`); // 上の帯・印・届いた書体で、操作が動いた直後と、置いているあいだに中身が替わった押しは、受けない
   // 次の1件に替わったことは、耳にも伝える（焦点は、同じボタンに残る）。
   const next = now === undefined ? '' : `${now.title}、${now.about}`;
   const before = useRef(next);
