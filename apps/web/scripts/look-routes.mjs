@@ -37,6 +37,22 @@ function tools() {
       await r().put('route', { id: uuid(n, 1), name, currentVersion: uuid(n, version), createdAt: when });
     },
     run: (n, totalMs, version = 2) => r().put('run', { id: uuid(n, 1000 + ++ran), date: '2026-10-01', startedAt: null, route: { route: uuid(n, 1), version: uuid(n, version) }, outcome: 'finished', source: 'entered', timing: { kind: 'total', totalMs }, kills: null, tsurumi: { cycle: null, layout: null, entered: null, fullRound: null }, team: null }),
+    /** 負けた直しかけの行（draftOf(n, k, …) のもの）。 */
+    lostOf: (n, k, nth, stops, at) => ({ kind: 'routeDraft', id: uuid(n, 2000 + k), value: { stops }, why: 'lost', at, whole: false, n: nth }),
+    /** 指で押す（すぐ）。キーで押したのと違い、何度めかの数が付く。 */
+    tap: (el) => el?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })),
+    /** css の物が出たら、その場で act（出たばかりのときの押しを、機械の速さによらずに見る）。 */
+    whenThere: (css, act) => new Promise((yes) => {
+      const see = () => { const el = document.querySelector(css); if (el) { watch.disconnect(); act(el); yes(); } return el; };
+      const watch = new MutationObserver(see);
+      if (!see()) watch.observe(document.body, { subtree: true, childList: true });
+    }),
+    /** 読む口 what を、window.free() まで、答えさせない（あとから届く行を、機械の速さによらずに作る）。 */
+    hold: (what) => {
+      const [at, gate] = [r(), new Promise((yes) => { window.free = yes; })];
+      const real = at[what].bind(at);
+      at[what] = async (...all) => { await gate; return real(...all); };
+    },
     draftOf: (n, k, stops, when = START) => ({ id: uuid(n, 2000 + k), origin: 'own', base: n ? { route: uuid(n, 1), version: uuid(n, 2) } : null, name: null, createdAt: when, stops }),
   };
 }
@@ -48,17 +64,21 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
     await ready(page);
     if (fill) await page.evaluate(fill);
     await calm(page);
+    await settled(page);
     return page;
   };
   const ready = async (page) => {
     await page.waitForFunction(() => window.records && window.data && window.sampleMap?.stage.shown().state === 'ready');
     await calm(page);
+    await settled(page);
   };
   const again = async (page) => { await page.reload(); await ready(page); };
   const panel = (page) => page.locator('section[aria-labelledby]').first();
   const pane = (page) => page.locator('[data-pane]').first();
   const title = (page) => page.locator('section[aria-labelledby] h2').first();
-  const shows = async (page, name) => { await until(() => title(page).textContent().catch(() => null), name); await calm(page); };
+  /** 中身が替わったすぐあとは、押しを受けない（ui/fresh.ts の FRESH）。続けて押す前に、置く。 */
+  const settled = (page) => page.waitForTimeout(560);
+  const shows = async (page, name) => { await until(() => title(page).textContent().catch(() => null), name); await calm(page); await settled(page); };
   const link = (page, name) => panel(page).getByRole('link', { name, exact: typeof name === 'string' });
   const press = (page, name) => page.getByRole('button', { name, exact: typeof name === 'string' });
   /** 一覧の行の、読み上げの名前。 */
@@ -73,7 +93,7 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
   const focused = (page) => page.evaluate(() => { const at = document.activeElement; return at.getAttribute('aria-label') ?? at.textContent; });
   /** 出ている知らせに、その文があるか。 */
   const told = (page, text) => until(async () => (await page.locator('[data-notice]').getByText(text).count()) > 0, true);
-  const go = async (page, name) => { await row(page, name).click(); await shows(page, name); };
+  const go = async (page, name) => { await row(page, name).first().waitFor(); await settled(page); await row(page, name).click(); await shows(page, name); };
   const hitOf = (at) => at.evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); });
 
   const FEW = async () => {
@@ -84,6 +104,8 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
     await run(1, 1_902_100); await run(1, 1_950_000); await run(2, 3_700_000);
     await window.records.put('routeDraft', draftOf(1, 1, legs(13, 3)));
   };
+  /** 同期の、ログインが切れた答え。 */
+  const OUT = { ...SOMEONE, status: 401, body: JSON.stringify({ error: 'signed-out' }) };
   const LINES = ['メインルート14区間 予定 210体 · 直しかけ自己ベスト 31:4231分42秒', '別の回り方3区間 予定 30体自己ベスト 1:01:401時間1分40秒', '雪の山を先にして、砂漠の北を最後に回す、長い名前のルート2区間 予定 20体'];
 
   return {
@@ -115,7 +137,21 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       await waiting.goto(waiting.url().replace(/routes.*/, 'routes/000000010001'));
       await ready(waiting);
       same('つながらないあいだは、ほかの端末に、まだ届いていないと言う', await until(() => pane(waiting).locator('[data-notes]').textContent().catch(() => null), 'ほかの端末には、まだ届いていません'), 'ほかの端末には、まだ届いていません');
+      // いくつか届いたが、残りがある。
+      await waiting.evaluate(async () => { for (let n = 2; n < 15; n++) await window.data.make(n, `ルート${n}`, window.data.legs(1)); });
+      await link(waiting, 'ルートの一覧').click();
+      await shows(waiting, '自分のルート');
+      const REST = '残りのルートは、まだ受け取れていません。つながると、ここに出ます。';
+      same('1つでも届いたら、残りがまだだと言う', [(await rows(waiting)).length, await until(() => waiting.getByText(REST).count(), 1)], [14, 1]);
+      await waiting.getByLabel('名前で探す').fill('無い名前');
+      const SO_FAR = 'いま届いている中に、「無い名前」に合うルートは、ありません';
+      same('その間に探して、合う物が無ければ、届いた分の中で、と言う', await until(() => waiting.getByText(SO_FAR, { exact: true }).count(), 1), 1);
       await waiting.context().close();
+      const out = await start(browser, () => window.data.raw('link', [{ name: 'link', account: 'a1', phase: 'on' }]), { api: { session: SOMEONE, sync: OUT } });
+      await again(out);
+      const LOGIN = 'ルートを、まだ受け取れていませんログインすると、ここに出ます。';
+      same('ログインが切れて止まっているなら、そう言う', await until(() => pane(out).textContent(), LOGIN), LOGIN);
+      await out.context().close();
       // 端末の保存を、開けない。
       const shut = await open(browser, LIST, { look: { routes: true }, before: (_, context) => context.addInitScript(() => { IDBFactory.prototype.open = () => { throw new DOMException('開けない', 'InvalidStateError'); }; }) });
       const SHUT = 'ルートを読めませんでした。ページを読み込み直してください';
@@ -137,6 +173,7 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       });
       const MORE = ['新しいルート（書きかけ）3区間 予定 30体 · 時刻', ...LINES, '届いていないルート中身が、まだ届いていません'];
       same('もとの無い書きかけは、頭に。中身の届いていないルートも、名前は出る', await until(() => rows(page), MORE), MORE);
+      await settled(page);
       await row(page, /書きかけ/).click();
       same('書きかけは、その下書きの番号で開く', await until(() => pathOf(page), `/hunt/routes/new?draft=${'00000000200940008000000000000000'.slice(0, 12)}`), '/hunt/routes/new?draft=000000002009');
       await page.goBack();
@@ -145,6 +182,7 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       // たくさん。
       await page.evaluate(async () => { const { make, run, legs } = window.data; const all = legs(40, 4); for (let n = 10; n < 107; n++) { await make(n, `ルート${n}`, all); await run(n, 2_000_000 + n); } });
       await until(async () => (await rows(page))?.length, 102);
+      await settled(page);
       const find = page.getByLabel('名前で探す');
       await find.fill('ルート5');
       same('名前で絞る', [await until(async () => (await rows(page))?.length, 10), await pane(page).getByRole('status').textContent()], [10, '10件']);
@@ -174,15 +212,31 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       await shows(page, '自分のルート');
       same('戻ると、流していた所と、押した行へ', [await until(async () => Math.abs((await pane(page).evaluate((el) => el.scrollTop)) - flow) < 2, true), (await until(async () => (await focused(page)).startsWith('ルート60'), true))], [true, true]);
       same('線は消え、地図は、見ていた所のまま', [await lineOf(page), seen.map], [0, (await look(page)).map]);
-      await find.fill('ルート5');
+      // 1行だけにする（ほかに行があると、消えた所に上がってきた行の、下見が出る）。
+      await find.fill('ルート57');
       await row(page, 'ルート57').hover();
       await until(() => lineOf(page), 200);
       await page.evaluate(() => window.records.remove('route', window.data.uuid(57, 1)));
-      same('指していた行が、ほかの所で消されても、線が消える', [await until(async () => (await rows(page))?.length, 9), await until(() => lineOf(page), 0)], [9, 0]);
+      same('指していた行が、ほかの所で消されても、線が消える', [await until(() => pane(page).getByRole('status').textContent(), '0件'), await until(() => lineOf(page), 0)], ['0件', 0]);
+      await find.fill('ルート5');
       await page.evaluate(async () => { for (let n = 10; n < 107; n++) await window.records.remove('route', window.data.uuid(n, 1)); });
       same('探しているあいだに、欄の要らない数まで減っても、打った字は残る', [await until(() => pane(page).getByRole('status').textContent(), '0件'), await find.inputValue()], ['0件', 'ルート5']);
+      // 読めないのに、探した結果のようには言わない。
+      await link(page, '新しく作る').click();
+      await until(() => pathOf(page), '/hunt/routes/new');
+      await page.evaluate(() => { const at = window.records; const real = at.list.bind(at); at.list = () => Promise.reject(new Error('読めない')); window.mend = () => { at.list = real; }; });
+      await page.goBack();
+      const BAD = 'ルートを読めませんでした。ページを読み込み直してください';
+      same('読めないときは、「合うルートは、ありません」とも「0件」とも言わない', await until(() => pane(page).textContent().catch(() => null), BAD), BAD);
+      await page.evaluate(() => window.mend());
+      await again(page);
+      await find.fill('ルート5');
       await find.fill('');
       same('消すと、欄が無くなり、残りが並ぶ', [await until(() => find.count(), 0), (await rows(page))?.length], [0, 5]);
+      // 焦点のある行が、ほかの所で消された。
+      await row(page, '届いていないルート').focus();
+      await page.evaluate(() => window.records.remove('route', window.data.uuid(7, 1)));
+      same('焦点のある行が消えたら、焦点は、題へ', [await until(async () => (await rows(page))?.length, 4), await until(() => focused(page), '自分のルート')], [4, '自分のルート']);
       same('一覧：エラーが無い', page.troubles, []);
     },
 
@@ -200,7 +254,7 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       same('キーの焦点でも、出る', [(await focused(page)).startsWith('雪の山'), await until(() => lineOf(page), 6)], [true, 6]);
       const out = page.locator('[data-out]');
       same('見えているあいだは、何も言わない', await out.count(), 0);
-      await inside(page, ({ stage }) => { const at = stage.look(); stage.go({ x: at.x - 9000, y: at.y - 9000, zoom: 0 }); });
+      await inside(page, ({ stage }) => stage.go({ spot: { x: 5000, y: 8000 }, zoom: -1 }));
       await calm(page);
       same('見えていなければ、そう言う', await until(() => out.count(), 1), 1);
       await row(page, /^メイン/).hover();
@@ -223,7 +277,22 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
         await make(1, 'メインルート', [warp('北の入口', 0, 0), enemy(12, null, 60, 40), via(90, 60), enemy(9, '橋の下', 120, 40), warp(null, 300, 0), enemy(8, null, 360, 40), warp('深い所', 0, 0, '2'), enemy(7, null, 40, 40, '2', 'b1')]);
         await run(1, 1_902_100); await run(1, 1_950_000);
       });
-      await go(page, 'メインルート');
+      const quiet = async () => [await pickOf(page), await pathOf(page)];
+      const WHOLE = [{ kind: 'whole' }, '/hunt/routes/000000010001'];
+      await page.evaluate(() => {
+        const { tap, whenThere } = window.data;
+        const both = Promise.all([whenThere('[data-pane] ol[aria-label=行程] button', tap), whenThere('a[href$="/edit"]', tap)]);
+        tap(document.querySelector('[data-pane] li > a'));
+        return both;
+      });
+      await shows(page, 'メインルート');
+      same('一覧の行を、続けて2度押した、2度めは、出たばかりの区間にも、編集にも、当たらない', await quiet(), WHOLE);
+      await link(page, 'ルートの一覧').click();
+      await shows(page, '自分のルート');
+      const at = await row(page, 'メインルート').boundingBox();
+      await page.mouse.dblclick(at.x + 60, at.y + at.height / 2);
+      await shows(page, 'メインルート');
+      same('マウスで2度押しても', await quiet(), WHOLE);
       const head = () => page.locator('[data-pane]').first().evaluate((el) => [...el.previousElementSibling.querySelectorAll('p')].map((p) => p.textContent));
       same('題の下の数：区間・予定・通る地図と階・走った記録', await until(async () => (await head()).length, 2) && (await head()), ['3区間 予定 36体 · 見本の地図1・見本の地図2 · 3つの階', 'この形で完走 2回 · 最速 31:4231分42秒']);
       const all = () => pane(page).evaluate((el) => [...el.querySelectorAll('ol[aria-label=行程] > li')].map((li) => li.textContent));
@@ -287,6 +356,16 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       same('今の中身が届いていない：そう言い、編集は出さない。複製も出さない', [await pane(page).textContent(), await edits(page)], ['行程が、まだこの端末に届いていません', []]);
       await press(page, 'このルートの操作').click();
       same('名前を変える・消す、はできる', await page.getByRole('dialog').getByRole('button').evaluateAll((all) => all.map((b) => b.textContent)), ['名前を変える', '消す']);
+      // 開いているあいだに、中身が届く：「消す」が下がって、「複製する」が、同じ所に出る。
+      await settled(page);
+      await page.evaluate(() => {
+        const { make, legs, tap, whenThere, START, DAY } = window.data;
+        const come = whenThere('[role=dialog] button + button + button[aria-describedby]', (drop) => { tap(drop.previousElementSibling); tap(drop); });
+        void make(3, '届いていない', legs(1), { when: START - 3 * DAY });
+        return come;
+      });
+      await settled(page);
+      same('中身が届いた直後は、複製も、消すも、受けない', [await pathOf(page), await page.evaluate(async () => (await window.records.list('route')).length), await edits(page)], ['/hunt/routes/000000030001', 5, [['編集', '000000030001/edit']]]);
       await page.keyboard.press('Escape');
       await back();
       await go(page, '直しかけだけ');
@@ -313,9 +392,15 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       same('保存し直されると、行程も線も替わる。無くなった区間の選びは、外れる', [await until(count, 1), await until(() => lineOf(page), 3), await until(async () => (await pickOf(page)).kind, 'whole')], [1, 3, 'whole']);
       same('前の形で走った記録は、そう言う', await until(() => panel(page).getByText('前の形での自己ベスト').count(), 1), 1);
       await press(page, 'このルートの操作').focus();
+      await page.evaluate(() => window.data.hold('putAside'));
       await other.evaluate(() => window.records.remove('route', window.data.uuid(1, 1)));
+      await until(() => title(page).textContent(), 'ルート');
+      await settled(page);
+      // ごみ箱を読むのが遅いと、「元に戻す」は、あとから、行程のあった所に出る。その場で押しても、受けない。
+      await page.evaluate(() => { const { tap, whenThere } = window.data; const come = whenThere('[data-pane] [role=status] button', tap); window.free(); return come; });
       same('消されたら、そう言って、とどまる', [await until(() => pane(page).textContent(), '「新しい名前」は、消してあります元に戻す'), await pathOf(page)], ['「新しい名前」は、消してあります元に戻す', '/hunt/routes/000000010001']);
       same('焦点は、無くならない', await until(() => page.evaluate(() => document.activeElement !== document.body), true), true);
+      await settled(page);
       await press(page, '元に戻す').click();
       same('その場で戻せる。焦点も残る', [await until(() => title(page).textContent(), '新しい名前'), await until(count, 1), await until(() => page.evaluate(() => document.activeElement !== document.body), true)], ['新しい名前', 1, true]);
       same('見ているあいだに替わる：エラーが無い', page.troubles, []);
@@ -328,6 +413,7 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       await go(page, '別の回り方');
       await more.click();
       await press(page, '名前を変える').click();
+      await settled(page);
       same('名前が入っていて、選んである', [await field.inputValue(), await until(() => field.evaluate((el) => document.activeElement === el && el.selectionEnd - el.selectionStart), 5)], ['別の回り方', 5]);
       await field.fill('  ');
       await field.press('Enter');
@@ -340,15 +426,45 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       await field.press('Enter');
       same('止めずに、変える。焦点は「…」へ', [await until(() => title(page).textContent(), 'メインルート'), await until(() => focused(page), 'このルートの操作')], ['メインルート', 'このルートの操作']);
 
+      await settled(page);
       await more.click();
       const tall = () => page.getByRole('dialog').evaluate((el) => el.offsetHeight);
       const before = await tall();
       await press(page, '名前を変える').click();
       same('中を入れ替えても、吹き出しの大きさは、変わらない。前の操作は、選べない', [await tall(), await press(page, '消す').count()], [before, 0]);
+      await settled(page);
       const quit = await press(page, 'やめる').boundingBox();
       await page.mouse.dblclick(quit.x + quit.width / 2, quit.y + quit.height / 2);
-      await page.waitForTimeout(600);
+      await settled(page);
       same('「やめる」を、続けて2度押しても、「消す」に当たらない', [await title(page).textContent(), await press(page, '消す').count()], ['メインルート', 1]);
+      await press(page, '名前を変える').click();
+      await settled(page);
+      await page.evaluate(() => {
+        const { tap, whenThere } = window.data;
+        tap([...document.querySelectorAll('[role=dialog] button')].find((one) => one.textContent === 'やめる'));
+        return whenThere('[role=dialog] div:not([data-away]) > button[aria-describedby]', (drop) => { for (const one of drop.parentElement.querySelectorAll('button')) tap(one); });
+      });
+      await settled(page);
+      same('出たばかりの、複製・消す・名前を変える、は、受けない', [await title(page).textContent(), await field.count(), await page.evaluate(async () => (await window.records.list('route')).length)], ['メインルート', 0, 3]);
+      await press(page, '名前を変える').click();
+      await settled(page);
+      await press(page, 'やめる').click();
+      same('やめると、焦点は、「名前を変える」へ戻る', [await until(() => focused(page), '名前を変える'), await field.count()], ['名前を変える', 0]);
+      await settled(page);
+      // 欄を開いているあいだに、ほかで名前が替わった。
+      const named = (name) => page.evaluate(async (name) => { const at = await window.records.get('route', window.data.uuid(2, 1)); await window.records.put('route', { ...at, name }); }, name);
+      await press(page, '名前を変える').click();
+      await settled(page);
+      await named('ほかで替えた名前');
+      await until(() => title(page).textContent(), 'ほかで替えた名前');
+      same('開いた欄の字は、そのまま', await field.inputValue(), 'メインルート');
+      await press(page, '変える').click();
+      await until(() => page.getByRole('dialog').count(), 0);
+      same('直さずに「変える」を押しても、ほかで替わった名前を、戻さない', await title(page).textContent(), 'ほかで替えた名前');
+      await named('メインルート');
+      await until(() => title(page).textContent(), 'メインルート');
+      await more.click();
+      await settled(page);
       await press(page, '複製する').click();
       same('複製すると、新しいほうへ移る', [await until(() => title(page).textContent(), 'メインルートのコピー'), (await pathOf(page)) !== '/hunt/routes/000000020001', await told(page, '「メインルートのコピー」を作りました')], ['メインルートのコピー', true, true]);
       await page.goBack();
@@ -433,19 +549,155 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       const WANT = ['別の直しかけ 時刻', '入らなかった変更 時刻', 'ほかに 1つ', 'この端末で変えた名前は、ほかの端末の変更と重なって、入りませんでした。アカウントの「戻す」で、入れ替えられます。'];
       same('そばの行', await until(notes, WANT), WANT);
       same('新しい直しかけは、題の下に。主な操作は、その続き', [await panel(page).getByText(/^直しかけ \d+月\d+日 14:20$/).count(), await link(page, '続きから編集').getAttribute('href'), await link(page, 'いまの形から編集').getAttribute('href')], [1, '/hunt/routes/000000010001/edit?draft=000000012001', '/hunt/routes/000000010001/edit']);
-      await press(page, '入らなかった変更を、全部見る').click();
-      same('残りも、見られる。焦点は、並びに残る', [await until(async () => (await notes()).length, 4), await until(() => page.evaluate(() => document.activeElement.closest('[data-notes]') !== null), true)], [4, true]);
-      await press(page, /^入らなかった変更（.*14:18）を捨てる/).click();
-      await until(async () => (await notes()).length, 3);
-      await until(() => page.getByText('捨てました', { exact: true }).count(), 1); // 書き終わってから、次の行の操作を受けるまで、間がある
-      await page.waitForTimeout(600);
-      await press(page, /^入らなかった変更（.*14:19）を、直しかけに戻す/).click();
+      same('入らなかった変更を、取り消せない形で消す操作は、無い', await pane(page).locator('[data-notes]').getByRole('button').evaluateAll((all) => all.map((one) => one.textContent)), ['戻す', '見る', '閉じる']);
+      const drafts = () => page.evaluate(async () => (await window.records.list('routeDraft')).length);
+      await settled(page);
+      // 「見る」を続けて押した、2度め：出たばかりの「戻す」が、同じ所に来る。
+      await page.evaluate(() => {
+        const { tap, whenThere } = window.data;
+        tap(document.querySelector('[aria-label="入らなかった変更を、全部見る"]'));
+        return whenThere('[data-notes]:not(:has([aria-label="入らなかった変更を、全部見る"]))', (list) => { for (const one of list.querySelectorAll('[aria-label$="直しかけに戻す"]')) tap(one); });
+      });
+      await settled(page);
+      same('残りも、見られる。続けて押した分は、受けない', [await until(async () => (await notes()).length, 4), await drafts()], [4, 2]);
+      await again(page);
+      await until(async () => (await notes()).length, 4);
+      await press(page, '入らなかった変更を、全部見る').focus();
+      await page.keyboard.press('Enter');
+      same('キーで見ると、焦点は、並びへ', [await until(async () => (await notes()).length, 4), await until(() => page.evaluate(() => document.activeElement.hasAttribute('data-notes')), true)], [4, true]);
+      await page.keyboard.press('Enter');
+      await settled(page);
+      same('続けて Enter を押しても、何も起きない', [(await notes()).length, await drafts()], [4, 2]);
+      // 書けない。
+      const second = press(page, /^入らなかった変更（.*14:19）を、直しかけに戻す/);
+      await page.evaluate(() => { window.records.together = async () => { delete window.records.together; throw new Error('書けない'); }; });
+      await second.click();
+      same('戻せなければ、そう言って、残す', [await told(page, '戻せませんでした。もう一度、押してください。'), (await notes()).length, await drafts()], [true, 4, 2]);
+      // 書き終わる前に、ほかの行と、もう1度。
+      await page.evaluate(() => window.data.hold('together'));
+      await second.click();
+      await press(page, /^入らなかった変更（.*14:18）を、直しかけに戻す/).click();
+      await second.click({ force: true });
+      await page.evaluate(() => { delete window.records.together; window.free(); });
       same('戻すと、新しい直しかけになる。いまの行程は、替わらない', [await until(() => link(page, '続きから編集').getAttribute('href').then((href) => !href.endsWith('000000012001')), true), await pane(page).getByRole('list', { name: '行程', exact: true }).evaluate((el) => el.children.length)], [true, 3]);
+      await settled(page);
+      same('続けて押しても、できるのは1つ。前の失敗の知らせは、下がる', [await drafts(), await until(() => page.locator('[data-notice]:not([data-leaving])').getByText('戻せませんでした').count(), 0)], [3, 0]);
       await press(page, '入らなかった変更の知らせを閉じる').click();
       same('知らせは、閉じると消える', await until(async () => (await notes()).some((text) => text.includes('ほかの端末')), false), false);
       await again(page);
-      same('開き直しても、出ない', (await until(async () => (await notes()).length, 2)) && (await notes()).every((text) => text.startsWith('別の直しかけ')), true);
+      const LEFT = ['別の直しかけ 時刻', '別の直しかけ 時刻', '入らなかった変更 時刻'];
+      same('開き直しても、出ない', await until(notes, LEFT), LEFT);
+
+      // 見ているあいだに、負けた分が届く：行程が下がり、押そうとした所に、ほかの操作が来る。
+      await link(page, 'ルートの一覧').click();
+      await shows(page, '自分のルート');
+      await page.evaluate(() => { window.data.hold('putAside'); return window.data.raw('stash', [window.data.lostOf(1, 1, 50, window.data.legs(8), window.data.START)]); });
+      await go(page, 'メインルート');
+      const count = await drafts();
+      same('まだ届いていない', (await notes()).length, 2);
+      await page.evaluate(() => {
+        const { tap, whenThere } = window.data;
+        const come = whenThere('[aria-label="入らなかった変更を、全部見る"]', () => { for (const one of document.querySelectorAll('[data-pane] :is([aria-label$="直しかけに戻す"], ol[aria-label=行程] button)')) tap(one); });
+        window.free();
+        return come;
+      });
+      await settled(page);
+      same('届いた直後は、戻す操作も、行程の区間も、受けない', [(await notes()).length, await drafts(), await pickOf(page)], [4, count, { kind: 'whole' }]);
+      await legRow(page, 2).click();
+      same('落ち着けば、押せる', await until(async () => (await pickOf(page)).first ?? null, 1), 1);
       same('直しかけと、入らなかった変更：エラーが無い', page.troubles, []);
+
+      // 両方が負けた。
+      await page.evaluate(async () => {
+        const { raw, uuid, START } = window.data;
+        await raw('stash', [{ n: 60, kind: 'route', id: uuid(1, 1), value: { name: '負けた名前', currentVersion: uuid(1, 7) }, why: 'lost', at: START, whole: false }]);
+        await raw('notices', [{ n: 60, kind: 'route', id: uuid(1, 1), what: 'conflict', at: START }]);
+      });
+      await again(page);
+      same('保存した内容と名前の、両方が入らなければ、両方を言う', await until(async () => (await notes()).some((text) => text.startsWith('この端末で保存した内容と、変えた名前は、')), true), true);
+      await page.context().close();
+    },
+
+    async '自分のルート：一覧の頭の、入らなかった変更と、消されていたルート'(browser) {
+      const page = await start(browser, () => window.data.raw('trash', [{ n: 1, kind: 'routeDraft', id: window.data.uuid(0, 2001), value: window.data.draftOf(0, 1, window.data.legs(2)), why: 'gone', at: window.data.START }]));
+      await again(page);
+      const notes = () => pane(page).locator('[data-notes] > li > p').allTextContents().then((all) => all.map(plain));
+      same('ルートが1つも無くても、入らなかった変更があれば、「まだルートがありません」と言わない', [await until(notes, ['入らなかった変更 時刻']), (await pane(page).textContent()).includes('まだルートがありません'), await link(page, '新しく作る').count()], [['入らなかった変更 時刻'], false, 1]);
+      await settled(page);
+      await press(page, /直しかけに戻す$/).focus();
+      await page.keyboard.press('Enter');
+      same('戻すと、書きかけになる。並びごと消えたら、焦点は、題へ', [await until(async () => (await rows(page))?.[0], '新しいルート（書きかけ）2区間 予定 20体 · 時刻'), await until(() => focused(page), '自分のルート')], ['新しいルート（書きかけ）2区間 予定 20体 · 時刻', '自分のルート']);
+
+      // つながらずに保存したルートが、ほかの端末で消されていた。
+      const beat = () => page.evaluate(async () => {
+        const { make, legs, raw, uuid, START } = window.data;
+        for (const [n, name] of [[2, '乙のルート'], [3, '丙のルート']]) { await make(n, name, legs(1)); await window.records.remove('route', uuid(n, 1)); }
+        const rows = (await window.records.trash()).filter(({ kind }) => kind === 'route');
+        await raw('trash', rows.map((row) => ({ ...row, why: 'gone' })));
+        await raw('notices', rows.map(({ id }, i) => ({ n: 10 + i, kind: 'route', id, what: 'gone', at: START })));
+      });
+      await page.evaluate(() => window.data.make(1, 'メインルート', window.data.legs(1)));
+      await settled(page);
+      await go(page, 'メインルート');
+      await beat();
+      await page.evaluate(() => window.data.hold('notices'));
+      await link(page, 'ルートの一覧').click();
+      await shows(page, '自分のルート');
+      same('まだ届いていない', [(await rows(page)).length, await pane(page).locator('[data-notes]').count()], [2, 0]);
+      // 届いたら、その場で、出た物と、下がった行を、全部押す。
+      await page.evaluate(() => {
+        const { tap, whenThere } = window.data;
+        const come = whenThere('[data-pane] [data-notes]', () => { for (const one of document.querySelectorAll('[data-pane] [data-notes] button, [data-pane] li > a')) tap(one); });
+        window.free();
+        return come;
+      });
+      await settled(page);
+      const GONE = ['乙のルート', '丙のルート'].map((name) => `${name}は、ほかの端末で消してありました。この端末で変えた分は、入っていません。`);
+      same('一覧から消えたルートを、名前で言う。届いた直後は、どの操作も受けない', [await until(async () => (await notes()).toSorted(), GONE.toSorted()), (await rows(page)).length, await pathOf(page)], [GONE.toSorted(), 2, LIST]);
+      await again(page);
+      await press(page, '「乙のルート」を元に戻す').click();
+      same('元に戻せる', [await told(page, '「乙のルート」を戻しました'), await until(async () => (await rows(page)).some((text) => text.startsWith('乙のルート')), true), await until(notes, GONE.slice(1))], [true, true, GONE.slice(1)]);
+      await settled(page);
+      await press(page, '「丙のルート」が消された知らせを閉じる').click();
+      await until(() => pane(page).locator('[data-notes]').count(), 0);
+      await again(page);
+      same('閉じると、開き直しても、出ない。ごみ箱には、残る', [(await rows(page)).length, await pane(page).locator('[data-notes]').count(), await page.evaluate(async () => (await window.records.trash()).filter(({ kind }) => kind === 'route').map(({ value }) => value.name))], [3, 0, ['丙のルート']]);
+      same('一覧の頭：エラーが無い', page.troubles, []);
+    },
+
+    async '自分のルート：長い名前'(browser) {
+      const WORDS = '雪の山を先にして砂漠の北を最後に回し、さらに海の底まで行って帰ってくる、週末の夜に走るための、いちばん長い道のりのルートの、二番めの形と、三番めの形を合わせた、もの';
+      for (const [width, height, most] of [[1280, 800, 3], [844, 390, 1], [390, 664, 2], [375, 553, 1], [360, 640, 2], [320, 640, 2]]) {
+        const page = await start(browser, FEW, { width, height, ...(width < 1000 && TOUCH) });
+        await go(page, 'メインルート');
+        const more = press(page, 'このルートの操作');
+        for (const count of [20, 40, 80]) {
+          const name = WORDS.slice(0, count);
+          const what = `${width}×${height}・${name.length}字`;
+          await page.evaluate((name) => window.records.put('route', { id: window.data.uuid(1, 1), name, currentVersion: window.data.uuid(1, 2), createdAt: window.data.START }), name);
+          await until(() => title(page).textContent(), name);
+          await settled(page);
+          // 横に倒した電話では、名前が短くても、ページを送った先に、主な操作がある。
+          await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+          await still(page);
+          const seen = await panel(page).evaluate((el) => {
+            const [flow, box] = [el.querySelector('[data-pane]').getBoundingClientRect(), el.getBoundingClientRect()];
+            const shown = (one) => { const r = one.getBoundingClientRect(); return r.top >= 0 && r.bottom <= Math.min(innerHeight, box.bottom) + 0.5 && one.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 4)); };
+            return [Math.min(flow.bottom, innerHeight) - Math.max(flow.top, 0) >= 46, [...el.querySelectorAll('a[href*="/edit"]')].filter((one) => one.closest('[data-pane]') === null).map((one) => [one.textContent, shown(one)])];
+          });
+          same(`${what}：行程が見えて、主な操作が、全部、押せる`, seen, [true, [['続きから編集', true], ['いまの形から編集', true]]]);
+          const isCut = await title(page).evaluate((el) => el.firstElementChild.scrollHeight > el.firstElementChild.clientHeight + 1);
+          await more.click();
+          same(`${what}：切れていれば、「…」の中で、全部読める`, await page.getByRole('dialog').getByText(name, { exact: true }).count(), isCut ? 1 : 0);
+          const tall = await title(page).evaluate((el) => Math.round(el.offsetHeight / parseFloat(getComputedStyle(el).lineHeight)));
+          same(`${what}：題の行の数`, count < 80 ? tall <= most : [tall, isCut], count < 80 ? true : [most, true]);
+          same(`${what}：「…」の中の操作が、画面に収まる`, await press(page, '消す').evaluate((el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }));
+          await page.keyboard.press('Escape');
+          await until(() => page.getByRole('dialog').count(), 0);
+        }
+        same(`${width}×${height}・長い名前：エラーが無い`, page.troubles, []);
+        await page.context().close();
+      }
     },
 
     async '自分のルート：低い板・字2倍・狭い画面'(browser) {
@@ -492,6 +744,7 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       same('速く行き来しても、さいごに押したルートの線', [await until(() => lineOf(page), 9), await pathOf(page)], [9, '/hunt/routes/000000020001']);
       await inside(page, ({ maps }) => maps.tell('stopped'));
       await drawn(page);
+      await settled(page);
       await legRow(page, 3).click();
       same('地図が止まっていても、行程は読めて、選べる', [await until(async () => (await pickOf(page)).first, 2), await pane(page).getByRole('list', { name: '区間3の中' }).count()], [2, 1]);
       await link(page, 'ルートの一覧').click();

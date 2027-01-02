@@ -13,10 +13,10 @@ import { finds, searchable } from '../../ui/search-text.ts';
 import { Time } from '../../ui/time.tsx';
 import { useThing, WorkBody, WorkSubs } from '../../workspace/body.tsx';
 import { OnMap, useSide } from '../../workspace/workspace.tsx';
-import { LostNotes, Notes, Unreadable } from './beside.tsx';
+import { Beaten, LostNotes, Notes, Unreadable } from './beside.tsx';
 import styles from './routes.module.css';
-import { isInSight } from './says.ts';
-import { UNREADABLE, useKeptFocus, useLost, useMissing, useRoutes, useStuck } from './use-routes.ts';
+import { isInSight, whenHere } from './says.ts';
+import { UNREADABLE, useBeaten, useCalm, useKeptFocus, useLost, useMissing, useRoutes, useStuck } from './use-routes.ts';
 
 /** 探す欄を出す数（1画面に、入りきらなくなる）。 */
 const MANY = 13;
@@ -30,6 +30,8 @@ export function List() {
   const got = useRoutes();
   const missing = useMissing(null);
   const lost = useLost(null);
+  const beaten = useBeaten();
+  const [isAll, setAll] = useState(false);
   const { key } = useHere();
   const { spots } = useSite();
   /** 探している字。開いて戻ったときは、そのまま（流していた所が、ずれない）。 */
@@ -44,18 +46,22 @@ export function List() {
   };
   /** 下見の行。指したまま行が消えると、離れた知らせが来ないので、線は、いま並んでいる行から引く。 */
   const [shown, setShown] = useState<RouteId | null>(null);
-  const { lines, fresh } = got === undefined || got === UNREADABLE ? NONE : got;
-  const isBare = got !== undefined && got !== UNREADABLE && lines.length + fresh.length + lost.length === 0;
+  const isRead = got !== undefined && got !== UNREADABLE;
+  const { lines, fresh } = isRead ? got : NONE;
+  const isBare = isRead && lines.length + fresh.length + lost.length + beaten.length === 0;
+  // 行は、あとから届く。届くと、並びが下がり、押すつもりの無い操作が、指の下に来る。
+  const calm = useCalm(isRead ? JSON.stringify([beaten.map(({ id }) => id), lost.map(({ from, n }) => [from, n]), isAll, fresh.map(({ id }) => id), lines.map(({ route }) => route.id)]) : null);
   // 探しているあいだに、欄の要らない数に減っても、打った字は、残して効かせる。
   const isLong = lines.length >= MANY || typed !== '';
   const found = typed === '' ? lines : lines.filter(({ route }) => finds([searchable(route.name)], searchable(typed)));
+  const isNone = isRead && !isBare && typed !== '' && found.length === 0;
   return (
     <WorkBody
       name="list"
       title="自分のルート"
       fixed={isLong ? <SearchField label="名前で探す" value={typed} onChange={find} /> : null}
       foot={
-        got === undefined || got === UNREADABLE || (isBare && !missing) ? null : isBare && !missing?.waiting ? (
+        !isRead || (isBare && !missing) ? null : isBare && !missing?.waiting ? (
           <Ways />
         ) : (
           <>
@@ -74,23 +80,29 @@ export function List() {
       }
     >
       {got === UNREADABLE ? <Unreadable /> : null}
-      {isBare && missing ? missing.waiting ? <Waiting /> : <Bare /> : null}
-      {lost.length > 0 ? (
-        <Notes>
-          <LostNotes lost={lost} />
-        </Notes>
-      ) : null}
-      {lines.length + fresh.length > 0 ? (
-        <ul className={styles.list}>
-          {typed === '' ? fresh.map((draft) => <Fresh key={draft.id} draft={draft} />) : null}
-          {found.map((line) => (
-            <Row key={line.route.id} line={line} onShow={setShown} />
-          ))}
-        </ul>
-      ) : null}
-      {typed !== '' && found.length === 0 && got !== undefined ? <Empty>「{typed}」に合うルートは、ありません</Empty> : null}
+      <div onClickCapture={calm}>
+        {isBare && missing ? missing.waiting ? <Waiting /> : <Bare /> : null}
+        {lost.length + beaten.length > 0 ? (
+          <Notes name="ルートの知らせ">
+            {beaten.map((route) => (
+              <Beaten key={route.id} route={route} />
+            ))}
+            <LostNotes lost={lost} isAll={isAll} onAll={() => setAll(true)} />
+          </Notes>
+        ) : null}
+        {lines.length + fresh.length > 0 ? (
+          <ul className={styles.list}>
+            {typed === '' ? fresh.map((draft) => <Fresh key={draft.id} draft={draft} />) : null}
+            {found.map((line) => (
+              <Row key={line.route.id} line={line} onShow={setShown} />
+            ))}
+          </ul>
+        ) : null}
+      </div>
+      {isNone && missing ? <Empty>{missing.waiting ? `いま届いている中に、「${typed}」に合うルートは、ありません` : `「${typed}」に合うルートは、ありません`}</Empty> : null}
+      {!isBare && isRead && missing?.waiting ? <Remaining /> : null}
       <p role="status" className="sr-only">
-        {typed === '' ? '' : `${found.length}件`}
+        {typed === '' || !isRead ? '' : `${found.length}件`}
       </p>
       <Preview stops={found.find(({ route }) => route.id === shown)?.version?.stops ?? null} />
     </WorkBody>
@@ -216,14 +228,23 @@ const Bare = () => (
 );
 /** ほかの端末の分を、まだ受け取り終えていない：「無い」とは、言わない。 */
 function Waiting() {
-  const isStuck = useStuck();
+  const stuck = useStuck();
   return (
     <div className={styles.bare}>
       <p role="status" className={styles.lead}>
         <OwnRouteIcon />
-        {isStuck ? 'ルートを、まだ受け取れていません' : 'ほかの端末のルートを、受け取っています'}
+        {stuck === null ? 'ほかの端末のルートを、受け取っています' : 'ルートを、まだ受け取れていません'}
       </p>
-      {isStuck ? <p>つながると、ここに出ます。</p> : null}
+      {stuck === null ? null : <p>{whenHere(stuck)}</p>}
     </div>
+  );
+}
+/** いくつか届いたが、まだ残りがある。並びの下に（上に出すと、終わったときに、行がずれる）。 */
+function Remaining() {
+  const stuck = useStuck();
+  return (
+    <p role="status" className={styles.bare}>
+      {stuck === null ? '残りのルートを、受け取っています' : `残りのルートは、まだ受け取れていません。${whenHere(stuck)}`}
+    </p>
   );
 }

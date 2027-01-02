@@ -73,8 +73,8 @@ export async function readMissing(records: Pick<Records, 'putAside' | 'link' | '
 export interface RouteState {
   /** ルートか、今の版が、サーバーに届いていない。 */
   readonly unsent: boolean;
-  /** この端末で変えたことで、ほかの端末の変更が残ったもの。`what`：いまのルートにした版か、名前か。`n`：片付ける、知らせの行。 */
-  readonly missed: { readonly what: 'version' | 'name'; readonly n: readonly number[] } | null;
+  /** この端末で変えたことで、ほかの端末の変更が残ったもの。`what`：いまのルートにした版・名前（両方のこともある）。`n`：片付ける、知らせの行。 */
+  readonly missed: { readonly what: readonly ('version' | 'name')[]; readonly n: readonly number[] } | null;
 }
 export async function readState(records: Pick<Records, 'mark' | 'notices' | 'putAside'>, { id, name, currentVersion }: Pick<Route, 'id' | 'name' | 'currentVersion'>): Promise<RouteState> {
   const marks = await Promise.all([records.mark('route', id), records.mark('routeVersion', currentVersion)]);
@@ -82,8 +82,25 @@ export async function readState(records: Pick<Records, 'mark' | 'notices' | 'put
   // 知らせには、何が入らなかったかが無いので、同じときに入った退避から読む。戻した・同じ値になったものは、言わない。
   const lost = told.length === 0 ? [] : (await records.putAside('route', id)).stash.filter(({ why, at }) => why === 'lost' && told.some((row) => row.at === at)).map(({ value }) => value);
   const isLost = (what: 'currentVersion' | 'name', now: string): boolean => lost.some((value) => value[what] !== undefined && value[what] !== now);
-  const what = isLost('currentVersion', currentVersion) ? 'version' : isLost('name', name) ? 'name' : null;
-  return { unsent: marks.some((mark) => mark?.unsent), missed: what && { what, n: told.map(({ n }) => n) } };
+  const what = [...(isLost('currentVersion', currentVersion) ? ['version' as const] : []), ...(isLost('name', name) ? ['name' as const] : [])];
+  return { unsent: marks.some((mark) => mark?.unsent), missed: what.length === 0 ? null : { what, n: told.map(({ n }) => n) } };
+}
+
+/** この端末で変えて、まだ送っていないうちに、ほかの端末で消されていたルート。`n`：片付ける、知らせの行。 */
+export interface BeatenRoute {
+  readonly id: RouteId;
+  readonly name: string;
+  readonly n: readonly number[];
+}
+export async function readBeaten(records: Pick<Records, 'get' | 'notices' | 'putAside'>): Promise<BeatenRoute[]> {
+  const told = (await records.notices()).filter((row) => row.kind === 'route' && row.what === 'gone');
+  const all = [...new Set(told.map(({ id }) => id))].map(async (id): Promise<BeatenRoute[]> => {
+    const row = (await records.putAside('route', id)).trash[0];
+    // もう戻した・そのあとで本人が消した・前の形で戻せないものは、言わない。
+    if (row?.why !== 'gone' || !isReadable('route', row.value) || (await records.get('route', row.value.id)) !== undefined) return [];
+    return [{ id: row.value.id, name: row.value.name, n: told.filter((one) => one.id === id).map(({ n }) => n) }];
+  });
+  return (await Promise.all(all)).flat();
 }
 
 /** もとの無い（まだ、ルートになっていない）下書き。 */

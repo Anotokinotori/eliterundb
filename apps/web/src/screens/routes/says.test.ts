@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { ROUTE_COLOR } from '../../map/route-paint.ts';
 import { rowsOf } from '../../workspace/route-pick.ts';
-import { isInSight, isTaken, legsOf, nameTrouble, spreadWord } from './says.ts';
+import { isInSight, isTaken, legsOf, nameTrouble, spreadWord, whenHere } from './says.ts';
 
 const at = (map: string, x = 0, floor: string | null = null) => ({ map: map as MapId, floor, x, y: 0 }) as RouteStop['at'];
 const warp = (map: string, name: string | null = null): RouteStop => ({ kind: 'warp', warp: 'w', at: at(map), name }) as RouteStop;
@@ -52,6 +52,19 @@ it('同じ名前は、ほかのルートとだけ、くらべる', () => {
 it('見えているか：同じ地図の、見えている範囲の中に、1つでもあれば', () => {
   const look = { map: '1' as MapId, box: [0, -1, 10, 1] as const };
   expect([isInSight([enemy(50), enemy(5)], look as never), isInSight([enemy(50)], look as never), isInSight([enemy(5, null, '2')], look as never), isInSight([], look as never)]).toEqual([true, false, false, false]);
+  const box = (...sides: [number, number, number, number]) => isInSight([enemy(5)], { map: '1' as MapId, box: sides });
+  expect([box(0, -1, 10, 1), box(6, -1, 10, 1), box(0, -1, 4, 1), box(0, 1, 10, 2), box(0, -2, 10, -1)]).toEqual([true, false, false, false, false]);
+});
+
+it('見えているか：点が1つも無くても、線が通っていれば', () => {
+  const look = { map: '1' as MapId, box: [4, -1, 6, 1] as const };
+  expect([isInSight([enemy(0), enemy(10)], look), isInSight([enemy(0), enemy(3)], look)]).toEqual([true, false]);
+  // ほかの地図へ飛ぶ所に、線は無い。
+  expect(isInSight([enemy(0), enemy(10, null, '2'), enemy(0)], look)).toBe(false);
+});
+
+it('受け取れない訳：つながれば出る・ログインが要る・アカウントの画面で見る', () => {
+  expect((['offline', 'busy', 'stalled', 'signed-out', 'unlinked', 'store'] as const).map(whenHere)).toEqual([...Array(3).fill('つながると、ここに出ます。'), 'ログインすると、ここに出ます。', ...Array(2).fill('訳は、アカウントの画面で分かります。')]);
 });
 
 it('行程の印の色は、地図の線の色と同じ', () => {

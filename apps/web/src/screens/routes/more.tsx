@@ -1,6 +1,7 @@
 // ルートの、まれな操作（DK-0220）：名前を変える・複製・消す。題の右の「…」の中。
 import { addressOf, type Route, type RouteVersion } from '@eliterundb/domain';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useDevice } from '../../app/device.tsx';
 import { useLive } from '../../app/live.ts';
 import { useGo } from '../../navigation/link.tsx';
@@ -13,20 +14,28 @@ import { announce, clearFail, notify } from '../../ui/notice-list.ts';
 import { Popover } from '../../ui/popover.tsx';
 import styles from './routes.module.css';
 import { isTaken, nameTrouble } from './says.ts';
-import { useStay } from './use-routes.ts';
+import { useCalm, useStay } from './use-routes.ts';
 
 const FAIL = 'route.more';
 const fail = (text: string) => notify({ tone: 'fail', key: FAIL, text: `${text}ませんでした。もう一度、押してください。` });
 
-/** version：写す中身（届いていなければ null）。onErase：消して、一覧へ戻る。 */
-export function More({ route, version, onErase }: { route: Route; version: RouteVersion | null; onErase: () => Promise<void> }) {
+/** version：写す中身（届いていなければ null）。named：題の名前（切れていたら、ここで、全部読める）。onErase：消して、一覧へ戻る。 */
+export function More({ route, version, named, onErase }: { route: Route; version: RouteVersion | null; named: RefObject<HTMLElement | null>; onErase: () => Promise<void> }) {
   const { records } = useDevice();
   const go = useGo();
   const isHere = useStay();
   const [open, setOpen] = useState(false);
+  const [isCut, setCut] = useState(false);
   const [isNaming, setNaming] = useState(false);
   const [doing, setDoing] = useState<'copy' | 'erase' | null>(null);
   const more = useId();
+  const first = useRef<HTMLButtonElement>(null);
+  const calm = useCalm(`${isNaming} ${version !== null}`); // 名前の欄と入れ替わる。中身が届くと、「複製する」が出て、「消す」が下がる
+  const show = () => {
+    const el = named.current;
+    setCut(el !== null && el.scrollHeight > el.clientHeight + 1);
+    setOpen(true);
+  };
   const close = () => {
     setOpen(false);
     setNaming(false);
@@ -43,14 +52,19 @@ export function More({ route, version, onErase }: { route: Route; version: Route
     notify({ text: `「${made.name}」を作りました` });
     if (isHere()) go(addressOf('huntRoutes', { id: made.id }));
   };
-  const rename = async (name: string) => {
+  /** name が null なら、欄を開いたときのまま：何も書かない（開いているあいだに、ほかで替わった名前を、前に戻さない）。 */
+  const rename = async (name: string | null) => {
     clearFail(FAIL);
     try {
-      if (name !== route.name && (await renameRoute(records, route.id, name))) announce('名前を変えました');
+      if (name !== null && (await renameRoute(records, route.id, name))) announce('名前を変えました');
       close();
     } catch {
       fail('変えられ');
     }
+  };
+  const quit = () => {
+    flushSync(() => setNaming(false));
+    first.current?.focus({ preventScroll: true });
   };
   return (
     <Popover
@@ -60,13 +74,14 @@ export function More({ route, version, onErase }: { route: Route; version: Route
       wide
       align="end"
       open={open}
-      onOpenChange={(next) => (next ? setOpen(true) : close())}
+      onOpenChange={(next) => (next ? show() : close())}
     >
       {/* 同じ所に重ねて、入れ替える。高さが変わらないので、「やめる」を続けて2度押しても、「消す」に当たらない（変わると、場所を合わせる部品も、WebKit で注意を出す）。 */}
-      <div className={styles.stack}>
-        {isNaming ? <Naming route={route} onDone={rename} onQuit={() => setNaming(false)} /> : null}
+      <div className={styles.stack} onClickCapture={calm}>
+        {isNaming ? <Naming route={route} onDone={rename} onQuit={quit} /> : null}
         <div className={styles.menu} data-away={isNaming || undefined}>
-          <Button tone="ghost" onClick={() => setNaming(true)}>
+          {isCut ? <p className={styles.whole}>{route.name}</p> : null}
+          <Button ref={first} tone="ghost" onClick={() => setNaming(true)}>
             名前を変える
           </Button>
           {version ? (
@@ -84,9 +99,10 @@ export function More({ route, version, onErase }: { route: Route; version: Route
   );
 }
 
-function Naming({ route, onDone, onQuit }: { route: Route; onDone: (name: string) => Promise<void>; onQuit: () => void }) {
+function Naming({ route, onDone, onQuit }: { route: Route; onDone: (name: string | null) => Promise<void>; onQuit: () => void }) {
   const { records } = useDevice();
-  const [typed, setTyped] = useState(route.name);
+  const [before] = useState(route.name);
+  const [typed, setTyped] = useState(before);
   const [trouble, setTrouble] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
@@ -104,7 +120,7 @@ function Naming({ route, onDone, onQuit }: { route: Route; onDone: (name: string
       return;
     }
     setPending(true);
-    await onDone(name);
+    await onDone(name === before ? null : name);
     setPending(false);
   };
   return (

@@ -119,6 +119,24 @@
   }
 
   /* ---- 見る ---- */
+  /* 長い名前：行程と、主な操作の場所を、残す。切れたら、「…」の中で、全部読める。幅は、名前の長さで決めない（右の操作を、次の行へ押し出さない）。 */
+  .title {
+    display: -webkit-box;
+    contain: inline-size;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+  @container (width < 47.5rem) or (height < 30rem) {
+    .title {
+      -webkit-line-clamp: 2;
+    }
+  }
+  @container (height < 22rem) {
+    .title {
+      -webkit-line-clamp: 1;
+    }
+  }
   .sums {
     display: flex;
     flex-wrap: wrap;
@@ -167,7 +185,7 @@
   .acts {
     display: flex;
     flex: none;
-    margin-inline-end: -10px;
+    margin-inline: auto -10px; /* 次の行へ落ちても、右の端に */
   }
   .link {
     color: var(--color-ink);
@@ -295,6 +313,12 @@
     padding: 0 10px 4px;
     color: var(--color-mute);
     font-size: var(--text-note);
+  }
+  .menu > .whole {
+    padding: 8px 10px 4px;
+    color: var(--color-ink);
+    font-size: var(--text-ui);
+    overflow-wrap: anywhere;
   }
   .naming {
     display: flex;

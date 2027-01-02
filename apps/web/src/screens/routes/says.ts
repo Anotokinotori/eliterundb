@@ -1,7 +1,9 @@
 // ルートの画面の言葉と、行の中身（DK-0217）。ただの関数。
 import { type MapEntry, ROUTE_LIMITS, type RouteId, type Route, routeSchema, type RouteStop } from '@eliterundb/domain';
+import { clipped } from '../../map/route-shape.ts';
 import type { MapLook } from '../../map/stage.ts';
 import type { RouteRow } from '../../workspace/route-pick.ts';
+import type { Stuck } from './use-routes.ts';
 
 /** 行程の1行に出すもの。 */
 export interface Leg {
@@ -59,6 +61,12 @@ export function spreadWord(stops: readonly RouteStop[], names: readonly Pick<Map
   return [where, deep].filter((word) => word !== null).join(' · ') || null;
 }
 
+/** 受け取れない訳から：いつ、ここに出るか。 */
+export function whenHere(stuck: Stuck): string {
+  if (stuck === 'signed-out') return 'ログインすると、ここに出ます。';
+  return stuck === 'offline' || stuck === 'busy' || stuck === 'stalled' ? 'つながると、ここに出ます。' : '訳は、アカウントの画面で分かります。';
+}
+
 /** 名前の、直す所。無ければ null。`typed` は、前後の空白を取ったもの。 */
 export function nameTrouble(typed: string): string | null {
   if (typed === '') return '名前を入れてください';
@@ -68,7 +76,10 @@ export function nameTrouble(typed: string): string | null {
 /** ほかの、同じ名前のルートがあるか。 */
 export const isTaken = (routes: readonly Route[], id: RouteId, name: string): boolean => routes.some((route) => route.id !== id && route.name === name);
 
-/** 線のどこかが、いま見えている所（板に隠れていない範囲）にあるか。 */
-export function isInSight(stops: readonly RouteStop[], { map, box: [left, top, right, bottom] }: Pick<MapLook, 'map' | 'box'>): boolean {
-  return stops.some(({ at }) => at.map === map && at.x >= left && at.x <= right && at.y >= top && at.y <= bottom);
+/** 点か線のどこかが、いま見えている所（板に隠れていない範囲）にあるか。 */
+export function isInSight(stops: readonly RouteStop[], { map, box }: Pick<MapLook, 'map' | 'box'>): boolean {
+  return stops.some(({ at }, i) => {
+    const next = stops[i + 1]?.at;
+    return at.map === map && clipped(at, next?.map === map ? next : at, box) !== null;
+  });
 }

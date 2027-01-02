@@ -5,7 +5,7 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { afterEach, expect, it, vi } from 'vitest';
 import { watchLive } from '../app/watch.ts';
 import { mark, markOf, type Phone, twoPhones, World } from './fakes.ts';
-import { readByNumber, readLost, readMissing, readNewDrafts, readRan, readRoute, readRoutes, readState } from './route-drafts.ts';
+import { readBeaten, readByNumber, readLost, readMissing, readNewDrafts, readRan, readRoute, readRoutes, readState } from './route-drafts.ts';
 import { renameRoute, takeLost } from './route-keeper.ts';
 
 const worlds: World[] = [];
@@ -76,6 +76,17 @@ it('一覧の並び：さいごに、走った・直した順。中断も、走�
   expect(await names(on)).toEqual(['い', 'あ', 'う']);
   await on.records.put('run', run(c, 2000, { at: START + 4 * DAY, startedAt: null, source: 'entered' }));
   expect(await names(on)).toEqual(['う', 'い', 'あ']);
+});
+
+it('一覧の並び：直して保存した日も数える。ルートを作った日でも、もとの版の日でもない', async () => {
+  const on = phone();
+  const a = await make(on, 'あ', 1);
+  await make(on, 'い', 2);
+  const keeper = await on.edit(a.route);
+  await keeper.keep(mark(3));
+  await keeper.save();
+  // 保存で片付いた下書きの日ではなく、版の日で並ぶ。
+  expect([(await on.records.list('routeDraft')).length, await names(on)]).toEqual([0, ['あ', 'い']]);
 });
 
 it('一覧：今の版が届いていないルートも、名前で並ぶ。前の版は、読まない', async () => {
@@ -221,15 +232,123 @@ it('2台で、つながらずに保存・改名した：入らなかった側だ
   await a.sync();
   expect(await state(a)).toEqual(none);
   const { unsent, missed } = await state(b);
-  expect([unsent, missed?.what, missed?.n.length]).toEqual([false, 'version', 1]);
+  expect([unsent, missed?.what, missed?.n.length]).toEqual([false, ['version'], 1]);
   for (const n of missed?.n ?? []) await b.records.discard('notices', n);
   expect(await state(b)).toEqual(none);
   await renameRoute(a.records, route.id, '甲');
   await renameRoute(b.records, route.id, '乙');
   await a.sync();
   await b.sync();
-  expect((await state(b)).missed?.what).toBe('name');
+  expect((await state(b)).missed?.what).toEqual(['name']);
   // 同じ値になったら、言うことは無い。
   await renameRoute(b.records, route.id, '乙');
   expect((await state(b)).missed).toBeNull();
+});
+
+it('入らなかったことを言うのは、そのルートの、重なった知らせと、同じときに負けた分だけ', async () => {
+  const on = phone();
+  const [a, b] = [await make(on, 'あ', 1), await make(on, 'い', 2)];
+  const missed = async ({ route }: Made) => (await readState(on.records, route)).missed;
+  const stash = (at: number, value: object, why = 'lost') => on.db.stash.add({ kind: 'route', id: a.route.id, value, whole: false, why, at } as never);
+  const notice = (over: object = {}) => on.db.notices.add({ kind: 'route', id: a.route.id, what: 'conflict', at: START, ...over } as never);
+  await stash(START, { name: '負けた名前' });
+  // 知らせが、ほかの種類・ほかのルート・ほかのデータのものなら、言わない。
+  for (const over of [{ what: 'rejected' }, { what: 'kept' }, { id: b.route.id }, { kind: 'routeDraft' }]) await notice(over);
+  expect([await missed(a), await missed(b)]).toEqual([null, null]);
+  const n = await notice();
+  // 片付けるのは、そのルートの、重なった知らせだけ。
+  expect(await missed(a)).toEqual({ what: ['name'], n: [n] });
+  // 同じときでも、負けた分でない退避（戻したときの前の値）と、ほかのときの退避は、数えない。
+  await on.db.stash.clear();
+  await stash(START, { name: '前の名前' }, 'restored');
+  await stash(START + 1, { name: '前の名前' });
+  expect(await missed(a)).toBeNull();
+  // 両方が負けたら、両方。
+  await stash(START, { name: '負けた名前', currentVersion: b.version.id });
+  expect(await missed(a)).toEqual({ what: ['version', 'name'], n: [n] });
+});
+
+it('届いていない印：ルートだけ・版だけが残っていても、届いていない', async () => {
+  const world = new World();
+  worlds.push(world);
+  const { a, route, first } = await twoPhones(world);
+  const unsent = async () => (await readState(a.records, route)).unsent;
+  expect(await unsent()).toBe(false);
+  for (const [kind, id] of [['route', route.id], ['routeVersion', first.id]] as const) {
+    const row = await a.db.items.get([kind, id]);
+    if (row === undefined) throw new Error(kind);
+    await a.db.items.put({ ...row, dirty: ['name'], unsent: 1 });
+    expect([kind, await unsent()]).toEqual([kind, true]);
+    await a.db.items.put(row);
+  }
+  expect(await unsent()).toBe(false);
+});
+
+it('消したルート：前の形で、戻せない行は、名前を出さない', async () => {
+  const on = phone();
+  const a = await make(on, 'あ', 1);
+  const own = ownId(a.route.id) as string;
+  await on.records.remove('route', a.route.id);
+  expect((await readMissing(on.records, own)).gone?.name).toBe('あ');
+  await on.db.trash.toCollection().modify((row) => void ((row as { value: object }).value = { id: a.route.id, name: 'あ' }));
+  expect((await readMissing(on.records, own)).gone).toBeNull();
+});
+
+it('つながらずに変えたルートが、ほかの端末で消されていた：名前と、片付ける知らせが分かる。戻すと、版も戻り、ほかの端末にも届く', async () => {
+  const world = new World();
+  worlds.push(world);
+  const { a, b, route } = await twoPhones(world);
+  const keeper = await b.edit(route);
+  await keeper.keep(mark(3));
+  await keeper.save();
+  await renameRoute(b.records, route.id, '乙');
+  await a.records.remove('route', route.id);
+  await a.sync();
+  await b.sync();
+  expect([await names(b), await readBeaten(a.records)]).toEqual([[], []]); // 消した側には、言わない
+  const [one, ...more] = await readBeaten(b.records);
+  expect([one?.id, one?.name, one?.n.length, more]).toEqual([route.id, '乙', 1, []]);
+  const row = (await b.records.putAside('route', route.id)).trash[0];
+  expect(await b.records.restoreTrash(row?.n ?? 0)).toBe('done');
+  expect(await readBeaten(b.records)).toEqual([]);
+  await b.sync();
+  await a.sync();
+  const seen = async (on: Phone) => (await readRoutes(on.records)).lines.map(({ route: { name }, version }) => [name, version && markOf(version)]);
+  expect([await seen(b), await seen(a)]).toEqual([[['乙', 3]], [['乙', 3]]]);
+  // そのあとで、本人が消したら、言わない。
+  await b.records.remove('route', route.id);
+  expect(await readBeaten(b.records)).toEqual([]);
+});
+
+it('消されていた知らせ：閉じると、言わない。ごみ箱には、残る。ほかのデータの知らせ・前の形の行も、言わない', async () => {
+  const on = phone();
+  const a = await make(on, 'あ', 1);
+  await on.records.remove('route', a.route.id);
+  const gone = (kind: string) => on.db.notices.add({ kind, id: a.route.id, what: 'gone', at: START } as never);
+  await gone('route');
+  expect(await readBeaten(on.records)).toEqual([]); // 自分で消した
+  await on.db.trash.toCollection().modify({ why: 'gone' });
+  expect((await readBeaten(on.records)).map(({ name, n }) => [name, n.length])).toEqual([['あ', 1]]);
+  for (const { n } of await on.records.notices()) await on.records.discard('notices', n);
+  await gone('routeDraft');
+  expect([await readBeaten(on.records), (await on.records.trash()).length]).toEqual([[], 1]);
+  await gone('route');
+  await on.db.trash.toCollection().modify((row) => void ((row as { value: object }).value = { id: a.route.id }));
+  expect(await readBeaten(on.records)).toEqual([]);
+});
+
+it('消されていた知らせ：片付けるのは、そのルートの、その知らせだけ。ほかの端末が戻して、いまあるルートのことは、言わない', async () => {
+  const on = phone();
+  const [a, b] = [await make(on, 'あ', 1), await make(on, 'い', 2)];
+  const told = new Map<string, number>();
+  for (const { route } of [a, b]) {
+    await on.records.remove('route', route.id);
+    await on.db.notices.add({ kind: 'route', id: route.id, what: 'conflict', at: START } as never);
+    told.set(route.name, Number(await on.db.notices.add({ kind: 'route', id: route.id, what: 'gone', at: START } as never)));
+  }
+  await on.db.trash.toCollection().modify({ why: 'gone' });
+  const seen = async () => Object.fromEntries((await readBeaten(on.records)).map(({ name, n }) => [name, n]));
+  expect(await seen()).toEqual({ あ: [told.get('あ')], い: [told.get('い')] });
+  await on.records.put('route', a.route);
+  expect(await seen()).toEqual({ い: [told.get('い')] });
 });

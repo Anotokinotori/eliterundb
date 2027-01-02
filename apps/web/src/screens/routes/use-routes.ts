@@ -1,10 +1,12 @@
 // ルートの画面が、端末の保存から読むもの。どれも、変わるたびに読み直す（ほかのタブ・同期で届いた分も）。
 import type { Route, RouteId, RouteVersion } from '@eliterundb/domain';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useDevice } from '../../app/device.tsx';
 import { useLive } from '../../app/live.ts';
-import { type LostDraft, type Missing, type Ran, readByNumber, readLost, readMissing, readRan, readRoutes, readState, type RouteState, type RouteView } from '../../routes/route-drafts.ts';
+import { type BeatenRoute, type LostDraft, type Missing, type Ran, readBeaten, readByNumber, readLost, readMissing, readRan, readRoutes, readState, type RouteState, type RouteView } from '../../routes/route-drafts.ts';
 import type { Records } from '../../store/records.ts';
+import type { SyncStatus } from '../../sync/runner.ts';
+import { useFresh } from '../../ui/fresh.ts';
 import { restSoon } from '../../ui/hand-off.ts';
 import { useHalf } from '../../workspace/workspace.tsx';
 
@@ -57,6 +59,14 @@ export function useLost(route: RouteId | null): readonly LostDraft[] {
   return useLive<readonly LostDraft[]>(read, NO_LOST) ?? NO_LOST;
 }
 
+const NO_BEATEN: readonly BeatenRoute[] = [];
+/** この端末で変えたのに、ほかの端末で消されていたルート。 */
+export function useBeaten(): readonly BeatenRoute[] {
+  const { records } = useDevice();
+  const read = useCallback(() => readBeaten(records), [records]);
+  return useLive<readonly BeatenRoute[]>(read, NO_BEATEN) ?? NO_BEATEN;
+}
+
 const NO_BESIDE: RouteState & { readonly ran: Ran | null } = { unsent: false, missed: null, ran: null };
 /** 走った記録と、届いたか。 */
 export function useBeside(route: Route | null) {
@@ -70,14 +80,28 @@ export function useBeside(route: Route | null) {
   return useLive(read, NO_BESIDE) ?? NO_BESIDE;
 }
 
-/** 同期が、つながらない・止まっているか（待てば済む数秒は、数えない）。 */
-export function useStuck(): boolean {
+export type Stuck = Extract<SyncStatus, { why: unknown }>['why'];
+/** 同期が、つながらない・止まっている訳（待てば済む数秒は、数えない）。進んでいれば null。 */
+export function useStuck(): Stuck | null {
   const { sync } = useDevice();
   const watch = useCallback((tell: () => void) => sync.subscribe(tell), [sync]);
   return useSyncExternalStore(watch, () => {
     const { link, sync: now } = sync.status();
-    return link === 'on' && (now.state === 'retrying' || now.state === 'blocked');
+    return link === 'on' && (now.state === 'retrying' || now.state === 'blocked') ? now.why : null;
   });
+}
+
+/**
+ * what が替わって、中の操作が、出たばかりか、動いたばかりのあいだ、指とマウスの押しを止める。返すもの：入れ物の onClickCapture。
+ * キーで押した分は、場所によらないので、通す。what が null なら、まだ何も出していない（次に出したものは、数えない）。
+ */
+export function useCalm(what: string | null) {
+  const isFresh = useFresh(what);
+  return (event: MouseEvent) => {
+    if (event.detail === 0 || !isFresh(event.timeStamp)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
 }
 
 /** まだ、この画面にいるか。待つあいだに、ほかへ移っていたら、あとから動かさない。 */
