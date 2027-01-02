@@ -2445,9 +2445,17 @@ const CHECKS = {
         }
         return null;
       });
+      // まっすぐ上へ、ゆっくり動かして、札の上へ：ボタンと札のあいだで、手が止まっても、消えない（斜めに出て、ボタンの外で止まると、部品は 0.04 秒で消す）。
+      const { x, y, width } = await page.getByRole('button', { name: '11/12 を直す' }).boundingBox();
+      for (let at = y + 4; at > bare[1]; at--) {
+        await page.mouse.move(x + width / 2, at);
+        await page.waitForTimeout(60);
+      }
       await page.mouse.move(...bare, { steps: 8 });
       await page.waitForTimeout(600);
       same('横に流せる表の、押せる物の無い所では、札の上へ動かしても、札は残る', await name.count(), 1);
+      await page.mouse.move(x + width / 2, y + 200);
+      await name.waitFor({ state: 'detached' });
       same('止められた物・エラー', page.troubles, []);
       await page.context().close();
     }
@@ -2547,13 +2555,13 @@ const CHECKS = {
       el.remove();
       return width;
     });
-    // 画面で使う、数字の書体と太さ。
+    // 画面で使う、数字の書体と太さ（英字の混ざる字も、1つ）。
     const tens = (page) => page.evaluate(async () => {
       const all = [];
-      for (const [face, weight] of [['data', 600], ['data', 700], ['figure', 400]]) {
+      for (const [face, weight, text] of [['data', 600, '0123456789'], ['data', 700, '0123456789'], ['figure', 400, '0123456789'], ['data', 400, '400EE NPuI · Co-op'], ['data', 600, '400EE NPuI · Co-op']]) {
         const el = document.querySelector('main').appendChild(document.createElement('b'));
         el.style.cssText = `position: absolute; white-space: nowrap; font: ${weight} 100px var(--font-${face}); font-variant-numeric: tabular-nums`;
-        el.textContent = '0123456789';
+        el.textContent = text;
         await document.fonts.load(getComputedStyle(el).font, el.textContent).catch(() => {});
         all.push(el.getBoundingClientRect().width);
         el.remove();
@@ -2577,8 +2585,8 @@ const CHECKS = {
     same(`書体が無くても、かなと漢字の幅が、同じ（${Math.round(full)}・${Math.round(slim)}）`, Math.abs(slim / full - 1) < 0.02);
     const off = (await widths(page)).map((w, i) => Math.round((w / wide[i] - 1) * 100));
     same(`代わりの書体の、数字の幅が、1割より多くは違わない（${off.join('・')}%）`, Math.max(...off.map(Math.abs)) <= 10);
-    const ten = await tens(page);
-    same(`数字だけなら、同じ幅（${ten.map((w, i) => `${Math.round(w)}/${Math.round(tenFull[i])}`).join('・')}）`, ten.every((w, i) => Math.abs(w / tenFull[i] - 1) < 0.01));
+    const ten = (await tens(page)).map((w, i) => w / tenFull[i] - 1);
+    same(`数字だけなら、同じ幅。英字が混ざっても、5%より多くは違わない（${ten.map((by) => `${(by * 100).toFixed(1)}%`).join('・')}）`, ten.every((by, i) => Math.abs(by) < (i < 3 ? 0.01 : 0.05)));
   },
 
   ...gameChecks({ same, until, open, part, still, overflow, tooNarrow, shownOf, focusedName, changed, lights, engine: () => engine, HOME, WIDTHS }),

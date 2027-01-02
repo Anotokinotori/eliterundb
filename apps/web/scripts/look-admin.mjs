@@ -219,6 +219,19 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered
   /** 答えを止めておく。返すもの：放す関数。 */
   const keep = (desk, name) => { let let_go = () => {}; desk.held[name] = new Promise((done) => { let_go = () => { delete desk.held[name]; done(); }; }); return let_go; };
   const device = (page, how) => page.evaluate((next) => { globalThis.device = next; }, how);
+  // 書体が届く前の姿：配っている書体の名前だけを、並びから抜く（残るのは、代わりの書体）。空なら、元に戻す。
+  const WEB = { 数字: ['Space Grotesk Variable', 'Bebas Neue'], 日本語: ['Zen Kaku Gothic New', 'Noto Sans JP'] };
+  const swap = (page, off) => page.evaluate((off) => {
+    const { style } = document.documentElement;
+    const names = ['--font-body', '--font-figure', '--font-rank', '--font-data'];
+    for (const name of names) style.removeProperty(name);
+    return names.flatMap((name) => {
+      const all = getComputedStyle(document.documentElement).getPropertyValue(name).split(',').map((one) => one.trim());
+      const left = all.filter((one) => !off.includes(one.replaceAll(/['"]/g, '')));
+      style.setProperty(name, left.join(','));
+      return left.length < all.length ? [name] : [];
+    });
+  }, off);
   const brand = (page) => page.getByRole('banner').getByRole('link', { name: 'EliteRunDB ホーム' });
   /** 替わったばかりの操作を受けないあいだ（ui/fresh.ts の FRESH）が、過ぎるまで。 */
   const calm = (page) => page.waitForTimeout(600);
@@ -644,7 +657,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered
       await calm(page);
       same('読んだばかりなら、画面に戻っても、読み直さない', desk.count('applications'), reads);
       const nav = page.getByRole('navigation', { name: '管理者の画面' });
-      same('古い順に、1件を開いておく。数は、頭にも', [await rest(page), await page.getByRole('heading', { level: 1 }).textContent(), await nav.textContent(), await page.locator('[data-open] dd').evaluateAll((all) => [all[0].textContent, all.at(-1).textContent])], [['走者2', '走者3'], '確認待ち3件', '確認待ち3運用', ['@走者1', '招待済み（先に声をかけた人）']]);
+      same('古い順に、1件を開いておく。数は、頭にも', [await rest(page), await page.getByRole('heading', { level: 1 }).textContent(), await nav.textContent(), await page.locator('[data-open] dd').evaluateAll((all) => [all[0].textContent, all.at(-1).textContent])], [['走者2', '走者3'], '確認待ち3件', '確認待ち3運用', ['@走者1', '招待済み']]);
       await button(page, `番号 ${desk.applications[0].discordId} を写す`).click();
       same('番号は、区切らずに写る', await until(() => page.evaluate(() => globalThis.copied), desk.applications[0].discordId), desk.applications[0].discordId);
       const place = () => button(page, '許可する').evaluate((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y].map(Math.round); });
@@ -1693,34 +1706,140 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered
       }
     },
 
-    async '管理：数字の書体が、あとから届いても、操作の場所は動かない'(browser) {
-      const places = (page) => page.evaluate(() => [...document.querySelectorAll('header button, [data-open] button, main button')].filter((el) => el.checkVisibility()).map((el) => { const { left, top } = el.getBoundingClientRect(); return [el.textContent, Math.round(left), Math.round(top + scrollY)]; }));
-      for (const [what, path, ready, stopped] of [['確認待ち', '/admin/queue', '許可する', false], ['停止中の、確認待ち', '/admin/queue', '許可する', true], ['運用', '/admin/ops', '外す', false]]) {
-        for (const width of [320, 360, 390, 768, 1280]) {
-          const desk = new Desk({ until: Date.now() + 30 * MINUTE, since: NOW - DAY, applications: trio() });
-          const page = await enter(browser, path, { width, height: 664, desk });
-          await button(page, ready).first().waitFor();
-          const head = page.locator('header').first();
-          await head.getByRole('link', { name: /^1日1投稿/ }).waitFor();
-          if (stopped) {
-            desk.stops = [{ name: 'site', stoppedAt: NOW }];
-            desk.changed();
-            await askAgain(page);
-            await head.getByText('サイト停止中').waitFor();
-          }
-          await still(page);
-          const was = await places(page);
-          // 届く前の姿：並びの、はじめの書体だけを抜く。
-          const cut = await page.evaluate(() => ['--font-data', '--font-figure'].map((name) => {
-            const { style } = document.documentElement;
-            const [first, ...rest] = getComputedStyle(document.documentElement).getPropertyValue(name).split(',');
-            style.setProperty(name, rest.join(','));
-            return [first, rest[0]].map((one) => one.trim().replaceAll(/['"]/g, ''));
-          }));
-          same(`${what}・${width}：代わりの書体にして、くらべる`, cut, [['Space Grotesk Variable', 'Space Grotesk Fallback'], ['Bebas Neue', 'Bebas Neue Fallback']]);
-          same(`${what}・${width}：場所は、同じ`, await places(page), was);
-          await page.context().close();
+    async '管理：押すまぎわに、場所が動いたら、受けない'(browser) {
+      const spot = (page, name) => page.evaluate((name) => { const all = [...document.querySelectorAll('[data-open] button')]; const { left, top, width, height } = all.find((el) => el.textContent === name).getBoundingClientRect(); return [left + width / 2, top + height / 2]; }, name);
+      const sent = ({ desk }) => desk.count('applications/grant') + desk.count('applications/refuse');
+      for (const [what, width, height, hasTouch] of [['スマホ', 390, 664, true], ['PC', 1280, 720, false], ['横向き', 667, 375, true]]) {
+        const page = await enter(browser, '/admin/queue', { width, height, hasTouch, desk: new Desk({ until: Date.now() + 30 * MINUTE, applications: [...Array(7)].map((_, i) => someone(i + 1)) }) });
+        const press = (x, y) => (hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+        /** 上に足す・減らす。 */
+        const above = (px) => page.evaluate((px) => { document.querySelector('header').style.paddingBottom = `${px}px`; }, px);
+        await carded(page, '走者1');
+        // 頭は、別の束で、あとから届く。
+        await page.locator('header').first().waitFor();
+        await still(page);
+        await button(page, '許可する').scrollIntoViewIfNeeded();
+        await calm(page);
+        for (const [how, px] of [['上が増えた', 30], ['上が減った', 0]]) {
+          await above(px);
+          for (const name of ['許可する', '見送る']) await press(...await spot(page, name));
+          same(`${what}：${how}すぐあとは、受けない`, [sent(page), await card(page)], [0, '走者1']);
+          await calm(page);
         }
+        await press(...await spot(page, '許可する'));
+        await carded(page, '走者2');
+        // 押したときに縮む動きは、場所が動いたと見ない：次の人の分は、いつもの 0.5 秒だけ。
+        await calm(page);
+        await press(...await spot(page, '許可する'));
+        await carded(page, '走者3');
+        same(`${what}：落ち着けば、受ける`, [page.desk.count('applications/grant'), page.desk.count('applications/refuse')], [2, 0]);
+        // 指を置いたまま、場所が動いて、長くたってから離した：はじめに触れたボタンと違えば、受けない。
+        const slide = (from, to) => page.evaluate(async ([from, to]) => {
+          const find = (name) => [...document.querySelectorAll('[data-open] button')].find((el) => el.textContent === name);
+          find(from).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+          await new Promise((yes) => setTimeout(yes, 700));
+          find(to).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+        }, [from, to]);
+        await calm(page);
+        await slide('見送る', '許可する');
+        await calm(page);
+        same(`${what}：置いた指の下に、別の操作が来ても、受けない`, [page.desk.count('applications/grant'), await card(page)], [2, '走者3']);
+        // 指を置いたまま、次の人に替わった（ボタンは、同じ物のまま）。
+        const only = (type, Kind, more) => button(page, '許可する').evaluate((el, [type, Kind, more]) => { el.dispatchEvent(new globalThis[Kind](type, { bubbles: true, cancelable: true, ...more })); }, [type, Kind, more]);
+        await only('pointerdown', 'PointerEvent');
+        await button(page, '見送る').focus();
+        await page.keyboard.press('Enter');
+        await carded(page, '走者4');
+        await calm(page);
+        await only('click', 'MouseEvent', { detail: 1 });
+        await calm(page);
+        same(`${what}：置いているあいだに、次の人に替わったら、受けない`, [page.desk.count('applications/grant'), await card(page)], [2, '走者4']);
+        // ボタンの少し外に触れた指を、ブラウザが、近くのボタンに寄せる：触れた所からいちばん近いボタンの分だけ、受ける。
+        const beside = (name) => button(page, name).evaluate((el) => {
+          const { left, top } = el.getBoundingClientRect();
+          el.closest('[data-open]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: left + 20, clientY: top - 3 }));
+        });
+        await beside('見送る');
+        await only('click', 'MouseEvent', { detail: 1 });
+        await calm(page);
+        same(`${what}：見送るの少し上に触れて、許可するに寄せられた分は、受けない`, [page.desk.count('applications/grant'), await card(page)], [2, '走者4']);
+        await beside('許可する');
+        await only('click', 'MouseEvent', { detail: 1 });
+        await carded(page, '走者5');
+        same(`${what}：許可するの少し上に触れて、寄せられた分は、受ける`, page.desk.count('applications/grant'), 3);
+        await calm(page);
+        // 送っただけでは、動いたと見ない。
+        await button(page, '見送る').evaluate((el) => { el.scrollIntoView({ block: 'center' }); });
+        await calm(page);
+        await page.evaluate(() => scrollBy(0, scrollY > 10 ? -10 : 10));
+        await press(...await spot(page, '見送る'));
+        await carded(page, '走者6');
+        // キーで押した分は、場所によらない。
+        await calm(page);
+        await button(page, '許可する').focus();
+        await above(30);
+        await page.keyboard.press('Enter');
+        await carded(page, '走者7');
+        same(`${what}：送っただけのときと、キーで押した分は、受ける`, [page.desk.count('applications/grant'), page.desk.count('applications/refuse')], [4, 2]);
+        await page.context().close();
+      }
+      // 長い名前は、書体が届くと、段の数が替わる。
+      const page = await enter(browser, '/admin/queue', { width: 390, height: 664, hasTouch: true, desk: new Desk({ until: Date.now() + 30 * MINUTE, applications: [...Array(20)].map((_, i) => someone(i + 1, { discordName: 'runner_of_the_abyss_floor_twelve'.slice(0, 10 + i) })) }) });
+      await button(page, '許可する').waitFor();
+      await page.locator('header').first().waitFor();
+      await still(page);
+      let moved = 0;
+      for (let i = 0; i < 20; i++) {
+        await swap(page, WEB.日本語);
+        const before = await spot(page, '許可する');
+        await calm(page);
+        await swap(page, []);
+        const after = await spot(page, '許可する');
+        if (Math.abs(after[1] - before[1]) > 1) {
+          moved++;
+          await page.touchscreen.tap(...after);
+          if (sent(page) !== i) break;
+          await calm(page);
+        }
+        const name = await card(page);
+        await page.touchscreen.tap(...await spot(page, '見送る'));
+        await until(async () => (await card(page)) !== name, true);
+      }
+      same('長い名前：書体が届いて動いた直後は、受けない（動いた人が、1人はいる）', [page.desk.count('applications/grant'), page.desk.count('applications/refuse'), moved > 0], [0, 20, true]);
+      await page.context().close();
+    },
+
+    async '管理：書体が、あとから届いても、操作の場所は動かない'(browser) {
+      const places = (page) => page.evaluate(() => [...document.querySelectorAll('header button, [data-open] button')].map((el) => { const { left, top } = el.getBoundingClientRect(); return [el.textContent, Math.round(left), Math.round(top + scrollY)]; }));
+      for (const [what, stopped] of [['確認待ち', false], ['停止中', true]]) {
+        const desk = new Desk({ until: Date.now() + 30 * MINUTE, since: NOW - DAY, applications: trio() });
+        const page = await enter(browser, '/admin/queue', { width: 320, height: 664, desk });
+        await carded(page, '走者1');
+        const head = page.locator('header').first();
+        await head.getByRole('link', { name: /^1日1投稿/ }).waitFor();
+        if (stopped) {
+          desk.stops = [{ name: 'site', stoppedAt: NOW }];
+          desk.changed();
+          await askAgain(page);
+          await head.getByText('サイト停止中').waitFor();
+        }
+        await still(page);
+        const cut = {};
+        const moved = [];
+        for (const width of [...Array.from({ length: 36 }, (_, i) => 320 + i * 4), 375, 390, 393, 600, 720, 768, 844, 1024, 1280]) {
+          await page.setViewportSize({ width, height: 664 });
+          await swap(page, []);
+          const was = await places(page);
+          for (const [kind, off] of Object.entries(WEB)) {
+            cut[kind] = await swap(page, off);
+            const now = await places(page);
+            const far = was.flatMap(([name, x, y], i) => (Math.abs(now[i][1] - x) <= 1 && Math.abs(now[i][2] - y) <= 1 ? [] : [`${width} ${kind} ${name} ${now[i][1] - x},${now[i][2] - y}`]));
+            moved.push(...far);
+          }
+        }
+        same(`${what}：代わりの書体に、替えられた`, cut, { 数字: ['--font-figure', '--font-data'], 日本語: ['--font-body', '--font-rank', '--font-data'] });
+        same(`${what}：どの幅でも、場所は同じ`, moved, []);
+        await page.context().close();
       }
     },
 

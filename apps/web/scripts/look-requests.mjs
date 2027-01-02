@@ -617,6 +617,38 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       }
     },
 
+    async '申請：押すまぎわに、場所が動いたら、受けない'(browser) {
+      const page = await look(browser, [asked(1), asked(2, { at: 40 })], { width: 390, height: 664, hasTouch: true });
+      await carded(page, '走る人1');
+      await page.locator('header').first().waitFor();
+      await ready(page);
+      await still(page);
+      const above = (px) => page.evaluate((px) => { document.querySelector('header').style.paddingBottom = `${px}px`; }, px);
+      const tap = async (name) => { const { x, y, width, height } = await button(page, name).boundingBox(); await page.touchscreen.tap(x + width / 2, y + height / 2); };
+      const sent = () => [said(page, 'approve').length, said(page, 'decline').length];
+      const why = DECLINE_WORDS[DECLINE_REASONS[1]];
+      await button(page, '断る').scrollIntoViewIfNeeded();
+      await calm(page);
+      for (const px of [30, 0]) {
+        await above(px);
+        for (const name of ['承認する', '断る']) await tap(name);
+        same(`上が ${px}px に：承認も、断るのも、受けない`, [sent(), await button(page, why).count()], [[0, 0], 0]);
+        await calm(page);
+      }
+      await tap('断る');
+      await button(page, why).scrollIntoViewIfNeeded();
+      await calm(page);
+      await above(30);
+      await tap(why);
+      same('訳も、受けない', sent(), [0, 0]);
+      await calm(page);
+      await tap(why);
+      await carded(page, '走る人2');
+      same('落ち着けば、受ける', [sent(), said(page, 'decline')[0]?.why], [[0, 1], DECLINE_REASONS[1]]);
+      quiet(page, '押すまぎわ');
+      await page.context().close();
+    },
+
     async '申請：幅・字の大きさ・低い画面'(browser) {
       const LONG = 'https://example.com/' + 'とても長い切れ目の無い文'.repeat(80);
       const NAME = { ja: 'とても長い名前のひとがいるとき', romaji: 'abcdefghijklmnopqrst' };
