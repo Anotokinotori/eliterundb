@@ -152,12 +152,12 @@ export function useRequests(settled: Settle): Source {
       if (unsure.current.delete(id)) settled(gone);
     }
   }, [body, kept, settled]);
-  /** 外す。isMine：いま、ここで済ませた。続きへ移った1件が、ほかで済んでいたときは、全部の数にまだ入っているかが分からないので、読み直す。 */
+  /** 外す。isMine：いま、ここで済ませた。ほかで済んでいたときは、手元の全部の数に、まだ入っているかが分からないので、引かずに、読み直す。 */
   const drop = (one: Asked, isMine: boolean) => {
     const isMoved = shown.current?.id === one.id && one.revision > shown.current.revision;
-    change((was) => ({ ...was, waiting: was.waiting.filter(({ id }) => id !== one.id), total: Math.max(0, was.total - ((isMoved && isMine) || isIn(was, one) ? 1 : 0)) }));
+    change((was) => ({ ...was, waiting: was.waiting.filter(({ id }) => id !== one.id), total: Math.max(0, was.total - (isMine && (isMoved || isIn(was, one)) ? 1 : 0)) }));
     setStray(null);
-    if (isMoved && !isMine) void again();
+    if (!isMine) void again();
   };
   const settle: Hand['settle'] = (one, did) => {
     unsure.current.delete(one.id);

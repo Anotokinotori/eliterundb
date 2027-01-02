@@ -491,7 +491,11 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       await lost.locator('[data-open]').getByText('この申請の全部を、読めませんでした。', { exact: false }).waitFor();
       await still(lost);
       same('分からないうちは、もう無いと言わない', (await now(lost)).slice(0, 2), ['走る人1', '']);
-      await calm(lost);
+      // 一覧が届くと、ひとりでに、もう1度読む。それが飛んでいるあいだに答えを戻すと、押す前に直って、「もう一度」が消える。
+      for (let was = -1; was !== lost.desk.count('records/one');) {
+        was = lost.desk.count('records/one');
+        await lost.waitForTimeout(1200);
+      }
       lost.desk.does['records/one'] = answers;
       await button(lost.locator('[data-open]'), 'もう一度').click();
       await told(lost, CHANGED);
@@ -523,6 +527,23 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
         same(`${how}気づいたあとも、数はそのまま`, (await now(both))[2], '確認待ち13件');
         quiet(both, `移ったあとに、もう無い・${how}`);
         await both.context().close();
+      }
+
+      // 続きの中の1件を開いているあいだに、ほかで済んだ（か、承認が届いて、答えだけが来なかった）。読み直した数には、もう入っていない。
+      for (const how of ['ほかで済んだ', '答えだけが来ない']) {
+        const deep = await long();
+        await button(deep, '走る人12を開く').click();
+        await carded(deep, '走る人12');
+        await ready(deep);
+        deep.book.drop(uuid('a', 12));
+        if (how === '答えだけが来ない') deep.desk.early['records/approve'] = null;
+        await button(deep, '承認する').click();
+        await carded(deep, '走る人1');
+        await until(async () => (await now(deep))[2], '確認待ち13件');
+        await still(deep);
+        same(`続きの中の1件が、もう無い（${how}）：数から、2度は引かない`, (await now(deep))[2], '確認待ち13件');
+        quiet(deep, `続きの中で、もう無い・${how}`);
+        await deep.context().close();
       }
     },
 
