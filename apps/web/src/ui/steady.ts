@@ -87,6 +87,8 @@ export function useSteady(box: RefObject<HTMLElement | null>, what: string | nul
   const held = useRef<{ readonly one: Element | null; readonly what: string | null; readonly still: number } | null>(null);
   /** いま置いているキー（Space・Enter）と、置いたときに出していた1件。置いていなければ（読み上げの道具の押しも） null。 */
   const keyed = useRef<{ readonly key: string; readonly what: string | null } | null>(null);
+  /** いちばん後に来た知らせの、キー。置いているキーの押しかを、これで見る：離した知らせは、来ないことがある（Mac の ⌘ と一緒など）ので、置いたままに見えていても、ほかのキー（近道など）の押しは、止めない。 */
+  const heard = useRef('');
   const look = useCallback(() => {
     if (box.current === null) return;
     const now = lookAt(box.current);
@@ -116,12 +118,14 @@ export function useSteady(box: RefObject<HTMLElement | null>, what: string | nul
       held.current = null;
     };
     const press = (event: KeyboardEvent) => {
-      if (isPress(event) && (!event.repeat || keyed.current === null)) keyed.current = { key: event.key, what }; // 置きなおしたら、替える：離した知らせは、来ないことがある（Mac の ⌘ と一緒など）
+      heard.current = event.key;
+      if (isPress(event) && (!event.repeat || keyed.current === null)) keyed.current = { key: event.key, what }; // 置きなおしたら、替える
     };
     const drop = () => {
       keyed.current = null;
     };
     const release = ({ key }: KeyboardEvent) => {
+      heard.current = key;
       if (key === keyed.current?.key) setTimeout(drop); // 押したことになるのは、離した知らせの、すぐあと
     };
     window.addEventListener('pointerdown', down, true);
@@ -140,7 +144,7 @@ export function useSteady(box: RefObject<HTMLElement | null>, what: string | nul
   return (event: MouseEvent) => {
     const one = (event.target as Element).closest(PRESS);
     if (isKeyed(event)) {
-      if (keyed.current === null || keyed.current.what === what) return;
+      if (keyed.current === null || keyed.current.key !== heard.current || keyed.current.what === what) return;
       event.preventDefault();
       event.stopPropagation();
       return;

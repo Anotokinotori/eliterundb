@@ -886,7 +886,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered
       const reread = keep(desk, 'invitations');
       await button(page, `番号 ${ids[1]} を控えから消す`).click();
       await told(page, '控えから消すことができたか、分かりません');
-      same('できなければ、残る。「もう一度」と言ったら、読み直しの答えを待たずに、押せる', [(await rows()).length, await button(page, `番号 ${ids[1]} を控えから消す`).getAttribute('aria-disabled')], [3, null]);
+      same('できなければ、残る。「もう一度」と言ったら、読み直しの答えを待たずに、押せる', [await until(() => button(page, `番号 ${ids[1]} を控えから消す`).getAttribute('aria-disabled'), null), (await rows()).length], [null, 3]);
       reread();
 
       // できなかったあとの読み直しで、上の行が消えている（サーバーでは、消せていた）。

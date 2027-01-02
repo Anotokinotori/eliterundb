@@ -138,47 +138,49 @@ export function useRequests(settled: Settle): Source {
       {`（${exact(one.summary.totalMs)}）${did}`}
     </>
   );
-  /** 済んだか分からない分：番号 → もう並んでいなければ、言うこと。 */
-  const unsure = useRef(new Map<string, ReactNode>());
+  /** 済んだか分からない分：番号 → もう並んでいなければ、言うこと（gone）と、そのとき見ていた中身の番号（seen）。 */
+  const unsure = useRef(new Map<string, { readonly gone: ReactNode; readonly seen: number }>());
   const shown = useRef(stray);
   useLayoutEffect(() => {
     shown.current = stray;
   }, [stray]);
   useEffect(() => {
     if (body === null) return;
-    for (const [id, gone] of unsure.current) {
-      if (kept?.id === id && kept !== stray) unsure.current.delete(id); // 出し直されていた：まだ待っている
+    for (const [id, { gone, seen }] of unsure.current) {
+      if (kept?.id === id && kept.revision > seen) unsure.current.delete(id); // 見ていたあとに、出し直されていた：まだ待っている
       if (kept?.id === id || isIn(body, { id })) continue;
       if (unsure.current.delete(id)) settled(gone);
     }
-  }, [body, kept, stray, settled]);
-  /** 外す。全部の数に入っているのは、一覧に並んでいる分と、続きへ移ったと分かった分。 */
-  const drop = (one: Asked) => {
+  }, [body, kept, settled]);
+  /** 外す。isMine：いま、ここで済ませた。続きへ移った1件が、ほかで済んでいたときは、全部の数にまだ入っているかが分からないので、読み直す。 */
+  const drop = (one: Asked, isMine: boolean) => {
     const isMoved = shown.current?.id === one.id && one.revision > shown.current.revision;
-    change((was) => ({ ...was, waiting: was.waiting.filter(({ id }) => id !== one.id), total: Math.max(0, was.total - (isMoved || isIn(was, one) ? 1 : 0)) }));
+    change((was) => ({ ...was, waiting: was.waiting.filter(({ id }) => id !== one.id), total: Math.max(0, was.total - ((isMoved && isMine) || isIn(was, one) ? 1 : 0)) }));
     setStray(null);
+    if (isMoved && !isMine) void again();
   };
   const settle: Hand['settle'] = (one, did) => {
     unsure.current.delete(one.id);
     settled(words(one, did));
     wholes.forget(one.id); // 次の1件の「同じ動画」に、済ませる前の様子を出さない
-    drop(one);
+    drop(one, true);
   };
-  const note = (one: Asked, gone: string) => {
-    if (gone !== NONE || !unsure.current.has(one.id)) unsure.current.set(one.id, words(one, gone));
+  const note = (one: Asked, gone: string, seen: number) => {
+    const was = unsure.current.get(one.id);
+    unsure.current.set(one.id, { gone: gone === NONE && was !== undefined ? was.gone : words(one, gone), seen });
   };
   const vanish: Hand['vanish'] = (one) => {
-    note(one, NONE);
-    drop(one); // 外れると、控えの言葉が出る
+    note(one, NONE, one.revision);
+    drop(one, false); // 外れると、控えの言葉が出る
   };
   const left: Hand['left'] = async (one, seen, gone) => {
-    note(one, gone);
+    note(one, gone, seen);
     const [list, now] = await Promise.all([again(), load(one.id, one.revision)]);
     const all = list.type === 'ok' ? list.body : null;
     const row = all?.waiting.find(({ id }) => id === one.id);
     // 1件が読めないときだけ、一覧で決める：一覧に続きがあるあいだは、そこに無くても、出し直されて、続きへ移っただけかもしれない。
     if (isOver(now, one) || (now.miss !== null && all?.next === null && row === undefined)) {
-      drop(one);
+      drop(one, false);
       return 'gone';
     }
     if (now.miss === null || row !== undefined) unsure.current.delete(one.id);
