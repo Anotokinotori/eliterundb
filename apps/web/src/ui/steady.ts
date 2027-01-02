@@ -3,7 +3,7 @@ import { type MouseEvent, type RefObject, useCallback, useEffect, useLayoutEffec
 import { FRESH, isKeyed } from './fresh.ts';
 import { watchSize } from './size.ts';
 
-/** ページの中の場所（まん中。押したときに少し縮む動きでは、変わらない）。 */
+/** ページの中の、組み上がりの場所（まん中）。送った分・滑らせている途中（transform・translate）・押したときに少し縮む動きでは、変わらない。 */
 export type Place = { readonly x: number; readonly y: number };
 /** 測った1回分。scrolls：送れる物（枠・ページ）ごとの、送った位置と、送れる限り。places：操作ごとの場所。 */
 export type Look<K> = { readonly scrolls: readonly { readonly y: number; readonly most: number }[]; readonly places: ReadonlyMap<K, Place> };
@@ -28,18 +28,21 @@ function scrollersOf(box: Element): Element[] {
   return all;
 }
 
+function placeOf(one: HTMLElement): Place {
+  let [x, y] = [one.offsetLeft + one.offsetWidth / 2, one.offsetTop + one.offsetHeight / 2];
+  for (let up = one.offsetParent; up instanceof HTMLElement; up = up.offsetParent) {
+    x += up.offsetLeft + up.clientLeft;
+    y += up.offsetTop + up.clientTop;
+  }
+  return { x, y };
+}
+
 function lookAt(box: HTMLElement): Look<Element> {
-  const scrollers = scrollersOf(box);
-  const scrolls = scrollers.map(({ scrollTop, scrollHeight, clientHeight }) => {
+  const scrolls = scrollersOf(box).map(({ scrollTop, scrollHeight, clientHeight }) => {
     const most = Math.max(0, scrollHeight - clientHeight);
     return { y: Math.min(scrollTop, most), most };
   });
-  const [x, y] = [scrollers.reduce((sum, { scrollLeft }) => sum + scrollLeft, 0), scrollers.reduce((sum, { scrollTop }) => sum + scrollTop, 0)];
-  const places = [...box.querySelectorAll(PRESS)].map((one) => {
-    const { left, top, width, height } = one.getBoundingClientRect();
-    return [one, { x: left + width / 2 + x, y: top + height / 2 + y }] as const;
-  });
-  return { scrolls, places: new Map(places) };
+  return { scrolls, places: new Map([...box.querySelectorAll<HTMLElement>(PRESS)].map((one) => [one, placeOf(one)])) };
 }
 
 /** 画面の上の点から、いちばん近い操作。 */
@@ -82,9 +85,13 @@ export function useSteady(box: RefObject<HTMLElement | null>, what: string | nul
   useEffect(() => {
     if (box.current === null) return;
     const stop = watchSize(around(box.current), look);
+    // 中の部品だけが作り直した操作は、大きさも、ここの描き直しも変えない。出たときに見ておかないと、押されたときに「いま出た」とみて断る。
+    const born = new MutationObserver(look);
+    born.observe(box.current, { childList: true, subtree: true });
     window.addEventListener('scroll', look, { passive: true, capture: true }); // 枠の中を送った分も
     return () => {
       stop();
+      born.disconnect();
       window.removeEventListener('scroll', look, true);
     };
   }, [box, look]);

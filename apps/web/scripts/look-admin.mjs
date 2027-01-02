@@ -178,7 +178,12 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered
   };
   /** いま開いている1件の、名前。 */
   const card = (page) => page.evaluate(() => document.querySelector('[data-open]')?.getAttribute('aria-label') ?? null).catch(() => null);
-  const carded = (page, want) => until(() => card(page), want);
+  /** その1件が、開くまで。出たばかりの操作は、0.5 秒 受けないので、押せるようになるまで待つ。 */
+  const carded = async (page, want) => {
+    const got = await until(() => card(page), want);
+    await calm(page);
+    return got;
+  };
   const did = (page) => page.locator('[data-open] + [role=status]').textContent();
   /** この中の、選んだ物の字の全部（重ねた選び方で、並びをまとめて読むと、Playwright の Firefox が落ちることがある。look.mjs と同じ）。 */
   const words = (box, selector) => box.evaluate((el, of) => [...el.querySelectorAll(of)].map((one) => one.textContent), selector);
