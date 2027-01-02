@@ -1,6 +1,6 @@
 // 自分のルートの一覧（DK-0217）。1行＝名前と、選ぶのに使う数。行を指すと、その線だけを、地図に下見で出す。
 import { addressOf, ownId, plannedTotal, routeSegments, type RouteDraft, type RouteId, type RouteStop } from '@eliterundb/domain';
-import { type FocusEvent, type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useState } from 'react';
+import { type FocusEvent, type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { whenWord } from '../../frame/band-words.ts';
 import { useHere, useSite } from '../../navigation/here.ts';
 import { Link } from '../../navigation/link.tsx';
@@ -10,13 +10,14 @@ import { Empty } from '../../ui/empty.tsx';
 import { SearchField } from '../../ui/field.tsx';
 import { AddIcon, ForwardIcon, OwnRouteIcon, SearchIcon } from '../../ui/icons.tsx';
 import { finds, searchable } from '../../ui/search-text.ts';
+import { useSteady } from '../../ui/steady.ts';
 import { Time } from '../../ui/time.tsx';
 import { useThing, WorkBody, WorkSubs } from '../../workspace/body.tsx';
 import { OnMap, useSide } from '../../workspace/workspace.tsx';
 import { Beaten, LostNotes, Notes, Unreadable } from './beside.tsx';
 import styles from './routes.module.css';
 import { isInSight, whenHere } from './says.ts';
-import { NO_BEATEN, NO_LOST, UNREADABLE, useBeaten, useCalm, useKeptFocus, useLost, useMissing, useRoutes, useStuck } from './use-routes.ts';
+import { NO_BEATEN, NO_LOST, UNREADABLE, useBeaten, useKeptFocus, useLost, useMissing, useRoutes, useStuck } from './use-routes.ts';
 
 /** 探す欄を出す数（1画面に、入りきらなくなる）。 */
 const MANY = 13;
@@ -50,8 +51,9 @@ export function List() {
   const isRead = got !== undefined && got !== UNREADABLE && lostNow !== undefined && beatenNow !== undefined;
   const { lines, fresh } = isRead ? got : NONE;
   const isBare = isRead && lines.length + fresh.length + lost.length + beaten.length === 0;
-  // 行は、あとから届く。届くと、並びが下がり、押すつもりの無い操作が、指の下に来る。
-  const calm = useCalm(isRead ? JSON.stringify([beaten.map(({ id }) => id), lost.map(({ from, n }) => [from, n]), isAll, fresh.map(({ id }) => id), lines.map(({ route }) => route.id)]) : null);
+  // 行は、あとから届く。届くと、並びが下がり、押すつもりの無い操作が、指の下に来る。動いていない行は、そのまま押せる。
+  const box = useRef<HTMLDivElement>(null);
+  const steady = useSteady(box);
   // 探しているあいだに、欄の要らない数に減っても、打った字は、残して効かせる。
   const isLong = lines.length >= MANY || typed !== '';
   const found = typed === '' ? lines : lines.filter(({ route }) => finds([searchable(route.name)], searchable(typed)));
@@ -81,7 +83,7 @@ export function List() {
       }
     >
       {got === UNREADABLE ? <Unreadable /> : null}
-      <div onClickCapture={calm}>
+      <div ref={box} onClickCapture={steady}>
         {isBare && missing ? missing.waiting ? <Waiting /> : <Bare /> : null}
         {lost.length + beaten.length > 0 ? (
           <Notes name="ルートの知らせ">

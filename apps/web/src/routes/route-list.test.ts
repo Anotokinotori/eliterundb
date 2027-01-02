@@ -349,6 +349,10 @@ it('消されていた知らせ：片付けるのは、そのルートの、そ�
   await on.db.trash.toCollection().modify({ why: 'gone' });
   const seen = async () => Object.fromEntries((await readBeaten(on.records)).map(({ name, n }) => [name, n]));
   expect(await seen()).toEqual({ あ: [told.get('あ')], い: [told.get('い')] });
+  // 同じルートの知らせが2つあっても、行は1つ。片付けるのは、2つとも。
+  const twice = Number(await on.db.notices.add({ kind: 'route', id: b.route.id, what: 'gone', at: START } as never));
+  expect((await readBeaten(on.records)).filter(({ name }) => name === 'い').map(({ n }) => n.toSorted((x, y) => x - y))).toEqual([[told.get('い'), twice]]);
+  await on.db.notices.delete(twice);
   await on.records.put('route', a.route);
   expect(await seen()).toEqual({ い: [told.get('い')] });
 });

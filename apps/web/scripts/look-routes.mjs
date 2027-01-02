@@ -197,6 +197,7 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       const find = page.getByLabel('名前で探す');
       await find.fill('ルート5');
       same('名前で絞る', [await until(async () => (await rows(page))?.length, 10), await pane(page).getByRole('status').textContent()], [10, '10件']);
+      await settled(page); // 行が上がってきた
       await row(page, 'ルート57').click();
       await shows(page, 'ルート57');
       await page.goBack();
@@ -647,13 +648,21 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
         for (const [n, name] of [[2, '乙のルート'], [3, '丙のルート']]) { await make(n, name, legs(1)); await window.records.remove('route', uuid(n, 1)); }
         const rows = (await window.records.trash()).filter(({ kind }) => kind === 'route');
         await raw('trash', rows.map((row) => ({ ...row, why: 'gone' })));
-        await raw('notices', rows.map(({ id }, i) => ({ n: 10 + i, kind: 'route', id, what: 'gone', at: START })));
+        await raw('notices', [...rows.map(({ id }) => id), uuid(8, 1)].map((id, i) => ({ n: 10 + i, kind: 'route', id, what: 'gone', at: START })));
       });
       await page.evaluate(() => window.data.make(1, 'メインルート', window.data.legs(1)));
       await settled(page);
       await go(page, 'メインルート');
       await beat();
-      await page.evaluate(() => window.data.hold('notices'));
+      await again(page); // じかに書いた分は、開き直さないと、読まれない
+      // 一覧を開いたあとで、同期が、消されていたと知らせる。
+      await page.evaluate(() => {
+        const at = window.records;
+        const real = at.notices.bind(at);
+        let isLate = true;
+        at.notices = async () => { const all = await real(); return isLate ? [] : all; };
+        window.free = () => { isLate = false; void at.discard('notices', 12); }; // ごみ箱に無い1件を消して、読み直させる
+      });
       await link(page, 'ルートの一覧').click();
       await shows(page, '自分のルート');
       same('まだ届いていない', [(await rows(page)).length, await pane(page).locator('[data-notes]').count()], [2, 0]);
@@ -678,6 +687,55 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       same('一覧の頭：エラーが無い', page.troubles, []);
     },
 
+    async '自分のルート：一覧に、続けて届く'(browser) {
+      const page = await start(browser, FEW, { width: 390, height: 664, ...TOUCH });
+      const point = async (name) => { const { x, y } = await row(page, name).boundingBox(); return [x + 40, y + 16]; };
+      await page.evaluate(() => {
+        let n = 50;
+        window.coming = setInterval(() => { const k = n++; void window.data.make(k, `届いた${k}`, window.data.legs(1), { when: window.data.START - k * window.data.DAY }); }, 200);
+      });
+      await until(async () => (await rows(page)).length > 8, true);
+      await page.touchscreen.tap(...await point('別の回り方'));
+      await shows(page, '別の回り方');
+      same('下に行が届き続けていても、動いていない行は、1度で開く', await title(page).textContent(), '別の回り方');
+      await page.evaluate(() => clearInterval(window.coming));
+      await link(page, 'ルートの一覧').click();
+      await shows(page, '自分のルート');
+      // 板の中を送っただけでは、動いたとみない。
+      await row(page, '届いた53').evaluate((el) => { el.scrollIntoView({ block: 'center' }); });
+      await page.evaluate(() => new Promise((yes) => requestAnimationFrame(() => requestAnimationFrame(yes))));
+      await page.touchscreen.tap(...await point('届いた53'));
+      await shows(page, '届いた53');
+      same('送ってすぐでも、行は開く', await title(page).textContent(), '届いた53');
+      await link(page, 'ルートの一覧').click();
+      await shows(page, '自分のルート');
+      await page.setViewportSize({ width: 844, height: 390 }); // ここでは、ページも送れる
+      await row(page, '届いた53').evaluate((el) => { el.scrollIntoView({ block: 'center' }); });
+      await settled(page);
+      await page.evaluate(() => new Promise((yes) => { scrollTo(0, scrollY > 40 ? 0 : 900); requestAnimationFrame(() => requestAnimationFrame(yes)); }));
+      const [x, y] = await point('届いた53');
+      const isThere = await row(page, '届いた53').evaluate((el, [x, y]) => el.contains(document.elementFromPoint(x, y)), [x, y]);
+      await page.touchscreen.tap(x, y);
+      await shows(page, '届いた53');
+      same('ページを送ってすぐでも、行は開く', [isThere, await title(page).textContent()], [true, '届いた53']);
+      await page.setViewportSize({ width: 390, height: 664 });
+      await link(page, 'ルートの一覧').click();
+      await shows(page, '自分のルート');
+      await pane(page).evaluate((el) => { el.scrollTop = 0; });
+      await settled(page);
+      // 上に届くと、行が下がる。下がった行も、いま出た行も、受けない。
+      await page.evaluate(() => {
+        const { tap, whenThere, make, legs, START, DAY } = window.data;
+        const come = whenThere('[data-pane] li > a[href$="000000900001"]', () => { for (const one of document.querySelectorAll('[data-pane] li > a')) tap(one); });
+        void make(90, '新しく届いた', legs(1), { when: START + DAY });
+        return come;
+      });
+      await settled(page);
+      same('上に届いた直後は、どの行も受けない', [(await rows(page))[0].startsWith('新しく届いた'), await pathOf(page)], [true, LIST]);
+      same('続けて届く：エラーが無い', page.troubles, []);
+      await page.context().close();
+    },
+
     async '自分のルート：長い名前'(browser) {
       const WORDS = '雪の山を先にして砂漠の北を最後に回し、さらに海の底まで行って帰ってくる、週末の夜に走るための、いちばん長い道のりのルートの、二番めの形と、三番めの形を合わせた、もの';
       for (const [width, height, most] of [[1280, 800, 3], [844, 390, 1], [390, 664, 2], [375, 553, 1], [360, 640, 2], [320, 640, 2]]) {
@@ -699,7 +757,13 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
             return [Math.min(flow.bottom, innerHeight) - Math.max(flow.top, 0) >= 46, [...el.querySelectorAll('a[href*="/edit"]')].filter((one) => one.closest('[data-pane]') === null).map((one) => [one.textContent, shown(one)])];
           });
           same(`${what}：行程が見えて、主な操作が、全部、押せる`, seen, [true, [['続きから編集', true], ['いまの形から編集', true]]]);
-          const isCut = await title(page).evaluate((el) => el.firstElementChild.scrollHeight > el.firstElementChild.clientHeight + 1);
+          // 字のさいごの行の、まん中が、枠の外にあるか（高さだけでは、切れていなくても、少し違うブラウザがある）。
+          const isCut = await title(page).evaluate(({ firstElementChild: one }) => {
+            const range = document.createRange();
+            range.selectNodeContents(one);
+            const last = [...range.getClientRects()].reduce((a, b) => (b.top > a.top ? b : a));
+            return (last.top + last.bottom) / 2 > one.getBoundingClientRect().bottom;
+          });
           await more.click();
           same(`${what}：切れていれば、「…」の中で、全部読める`, await page.getByRole('dialog').getByText(name, { exact: true }).count(), isCut ? 1 : 0);
           const tall = await title(page).evaluate((el) => Math.round(el.offsetHeight / parseFloat(getComputedStyle(el).lineHeight)));
