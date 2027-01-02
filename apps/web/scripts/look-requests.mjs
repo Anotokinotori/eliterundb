@@ -546,6 +546,18 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
         await deep.context().close();
       }
 
+      // 1枚めだけを読み直したあとの、手元に残してある続き。開いてみたら、もう無い：数に入っているかが分からないので、読み直して合わせる。
+      const kept = await long();
+      const before = kept.desk.count('records/waiting');
+      await askAgain(kept);
+      await until(() => kept.desk.count('records/waiting') > before, true);
+      await still(kept);
+      kept.book.drop(uuid('a', 12));
+      await button(kept, '走る人12を開く').click();
+      await until(() => did(kept), `済ませた1件：${nameOf(12)}の申請は、もうありませんでした`);
+      same('残してある続きが、開いてみたら、もう無い：読み直して、数を合わせる', await until(async () => (await now(kept))[2], '確認待ち13件'), '確認待ち13件');
+      quiet(kept, '残してある続きが、もう無い');
+
       // ほかで済んだと分かったのに、一覧は、読み直せない（か、まだ答えが来ない）。分かっている分は、数から引く。「続きが出ます」とも言わない。
       const more = async (page) => [(await now(page))[2], await page.getByText('済ませると、続きが出ます', { exact: false }).count()];
       const stuck = await look(browser, [asked(1), asked(2), asked(3)]);
