@@ -1180,7 +1180,8 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, slip, same, 
       await go(page, 'やめる');
       await until(() => dialog(page).count(), 0);
       await button(page, 'ログアウト').click();
-      same('そこでログアウトすると、はじめての人の札になる。端末のデータを消す操作は、残る', [await titled(page, 'アクセストークン'), await button(page, 'この端末のデータを消す').count()], [1, 1]);
+      const heads = () => page.getByRole('heading').allTextContents();
+      same('そこでログアウトすると、はじめての人の札になる。端末のデータを消す操作は、残る', [await until(heads, ['アクセストークン']), await button(page, 'この端末のデータを消す').count(), page.api.asked.filter((name) => name === 'session/sign-out').length], [['アクセストークン'], 1, 1]);
       await ring(page, WHO({ withdrawing: { dueAt: withdrawing.dueAt } }));
       await titled(page, '退会の手続き中です');
       await page.route('**/api/withdrawal/cancel', async (route) => { page.api.session = WHO(); await route.fallback(); });
@@ -1746,10 +1747,11 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, slip, same, 
       await firstGoto(beside, `${FRAME}/account`);
       await until(() => bins(beside).then((all) => all?.length), 2);
       await show(beside, 'trash');
+      await beside.waitForLoadState('networkidle'); // あとから届いた物で並びがずれると、そのすぐあとの押しは、受けない
       await settled(beside);
       const bin = await slip(act(page, 'stash', 1));
       await act(beside, 'trash').click();
-      same('「戻す」の所に、上の行の「捨てる」が来た', await bin(), '実走の記録を捨てる');
+      same('「戻す」の所に、上の行の「捨てる」が来た', [await bin(), await until(() => bins(beside).then((all) => all?.[0]), 'この端末のごみ箱 空です')], ['実走の記録を捨てる', 'この端末のごみ箱 空です']);
       await settled(page);
       same('ずれた直後は、捨てない', [(await lines(page, 'stash')).length, await act(page, 'stash', 1).textContent()], [3, '捨てる']);
       await act(page, 'stash', 1).click();

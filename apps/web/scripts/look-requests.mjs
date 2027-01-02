@@ -494,6 +494,26 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       await carded(gone, '走る人2');
       same('読み直したら、もう無い：黙って替えずに、そう言う', [await until(() => did(gone), `済ませた1件：${nameOf(1)}の申請は、もうありませんでした`), await until(async () => (await now(gone))[2], '確認待ち13件')], [`済ませた1件：${nameOf(1)}の申請は、もうありませんでした`, '確認待ち13件']);
       quiet(gone, '続きへ移る・もう無い');
+
+      // 移ったのを見たあとに、取り下げられた（か、承認が届いて、答えだけが来なかった）。押して気づいても、読み直して気づいても、そう言って、数も合う。
+      for (const how of ['押して', '押して（1件の答えが、一覧より遅い）', '押して（承認の答えだけが来ない）', '読み直して']) {
+        const GONE = `済ませた1件：${nameOf(1)}の申請は、もうありません${how.includes('来ない') ? '。承認が届いたか、ほかの端末で済んでいます' : 'でした'}`;
+        const both = await long();
+        both.book.amend(uuid('a', 1), 1, { description: '直した' });
+        await askAgain(both);
+        await told(both, CHANGED);
+        await ready(both);
+        both.book.drop(uuid('a', 1));
+        if (how.includes('来ない')) both.desk.early['records/approve'] = null;
+        if (how.includes('遅い')) both.book.slow[uuid('a', 1)] = new Promise((done) => setTimeout(done, 1500));
+        await (how.startsWith('押して') ? button(both, '承認する').click() : askAgain(both));
+        await carded(both, '走る人2');
+        same(`移ったあとに、もう無い。${how}気づく`, [await until(() => did(both), GONE), await until(async () => (await now(both))[2], '確認待ち13件')], [GONE, '確認待ち13件']);
+        await still(both);
+        same(`${how}気づいたあとも、数はそのまま`, (await now(both))[2], '確認待ち13件');
+        quiet(both, `移ったあとに、もう無い・${how}`);
+        await both.context().close();
+      }
     },
 
     async '申請：承認できない申請に、替わっていた'(browser) {
@@ -505,7 +525,7 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       await button(page, '承認する').press('Enter'); // WebKit は、マウスで押したボタンに、焦点を置かない
       await page.locator('[data-open]').getByText('添えたルートの番号が、もう使われている', { exact: false }).waitFor();
       await still(page);
-      same('承認のボタンはもう無いので、「もう一度、押してください」と言わない', [await card(page), await button(page, '承認する').count(), await never(), await page.evaluate(() => document.activeElement === document.body)], ['走る人1', 0, [], false]);
+      same('承認のボタンはもう無いので、「もう一度、押してください」と言わない', [await card(page), await button(page, '承認する').count(), await never(), await until(() => page.evaluate(() => document.activeElement === document.body), false)], ['走る人1', 0, [], false]); // 焦点が移るのは、消えた2こまあと
       page.desk.early['records/decline'] = json(429, {}, { 'retry-after': '20' });
       await button(page, '断る').click();
       await calm(page);
@@ -665,20 +685,30 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       await held.keyboard.up(' ');
       await still(held);
       same('Space を置いているあいだに、次の1件に替わったら、離しても、承認しない', [await focused(held), said(held, 'approve')], ['承認するA', []]);
-      await held.evaluate(() => { window.lost = true; }); // 離した知らせが来ない（Mac の ⌘ と一緒の押しなど）
-      await held.keyboard.press('Enter');
-      await carded(held, '走る人3');
-      await held.evaluate(() => { window.lost = false; });
-      await ready(held);
+      /** Enter で承認して、離した知らせが来ない（Mac の ⌘ と一緒の押しなど。⌘ を離した知らせは、来る）。 */
+      const slipped = async (to) => {
+        await held.evaluate(() => { window.lost = true; });
+        await held.keyboard.press('Enter');
+        await held.evaluate(() => { window.lost = false; });
+        await held.keyboard.press('Meta');
+        await carded(held, `走る人${to}`);
+        await ready(held);
+      };
+      await slipped(3);
       await held.keyboard.press(' ');
       await carded(held, '走る人4');
       await ready(held);
       await held.keyboard.press('Enter');
       await carded(held, '走る人5');
       await ready(held);
+      await slipped(6);
+      await held.keyboard.press('a');
+      await carded(held, '走る人7');
+      await ready(held);
+      await slipped(8);
       await button(held, '承認する').evaluate((el) => el.click()); // 読み上げの道具の押し
-      await carded(held, '走る人6');
-      same('そのあとの、ふつうの Space・Enter・読み上げの押しは、1度で効く。前の押しの、離した知らせが来ていなくても', said(held, 'approve').map(({ id }) => id), [2, 3, 4, 5].map((n) => uuid('a', n)));
+      await carded(held, '走る人9');
+      same('そのあとの、ふつうの Space・Enter・近道のキー・読み上げの押しは、1度で効く。前の押しの、離した知らせが来ていなくても', said(held, 'approve').map(({ id }) => id), [2, 3, 4, 5, 6, 7, 8].map((n) => uuid('a', n)));
       quiet(held, '置いたままのキー');
     },
 
