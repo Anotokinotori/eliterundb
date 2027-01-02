@@ -30,7 +30,12 @@ export type KindsProps = {
   readonly decide: (stamp: string, classes: Classes) => void;
   /** 決め直すのを、やめる。決め直しでなければ、null。 */
   readonly close: (() => void) | null;
+  /** 見くらべる面に出した中身を、覚える。前に出したときから替わっていれば、true（自分の送った分で替わっただけなら、false）。 */
+  readonly isChanged: (now: Review) => boolean;
 };
+
+/** 送った分が、そのまま入っているか。 */
+const isAsSent = (now: Review, { classes }: { readonly classes: Classes }) => now.items.every((one) => one.now !== null && one.now.class === classes[one.id]);
 
 export function useKinds(settled: Settle): Source {
   const { body, miss, again, change } = useRead(read);
@@ -57,7 +62,7 @@ export function useKinds(settled: Settle): Source {
     const asked = sent.current;
     if (asked === null || now.stamp === asked.stamp) return;
     sent.current = null;
-    if (now.items.every((one) => one.now !== null && one.now.class === asked.classes[one.id])) settle(DONE); // 答えだけが、来なかった
+    if (isAsSent(now, asked)) settle(DONE); // 答えだけが、来なかった
     else if (now.waitingTotal === 0 && !redo) settle(`${WHAT}は、ほかの端末で、もう決まっていました`);
   };
   const judging = useRef(judge);
@@ -92,15 +97,15 @@ export function useKinds(settled: Settle): Source {
     setDoing(false);
   };
   const isOpen = body !== null && (body.waitingTotal > 0 || redo);
-  /** 見くらべる面に、さいごに出した stamp。ほかの1件を開いているあいだも、選び直した分と一緒に、残す。 */
+  /** 見くらべる面に、さいごに出した stamp。地図を読み直すあいだも、ほかの1件を開いているあいだも、選び直した分と一緒に、残す。 */
   const looked = useRef<string | null>(null);
   useEffect(() => {
     if (!isOpen) looked.current = null;
   }, [isOpen]);
-  const isChanged = useCallback((stamp: string) => {
+  const isChanged = useCallback((now: Review) => {
     const was = looked.current;
-    looked.current = stamp;
-    return was !== null && was !== stamp;
+    looked.current = now.stamp;
+    return was !== null && was !== now.stamp && !(sent.current !== null && isAsSent(now, sent.current));
   }, []);
   // ほかの端末で決まって、閉じたあとに、新しい案で開いたとき、前に選び直した分も、決め直しも、残さない。
   if (body !== null && !isOpen && picks.size > 0) setPicks(new Map());
@@ -142,14 +147,9 @@ export function useKinds(settled: Settle): Source {
   };
 }
 
-/** 見くらべる面の束を読んで、描く。届かなければ、そう言って、もう一度。前に出したときから中身が替わっていれば、いつ替わっても（地図を読み直すあいだ・ほかの1件を開いているあいだも）、そう言う。 */
-function Card({ isChanged, ...props }: KindsProps & { isChanged: (stamp: string) => boolean }) {
+/** 見くらべる面の束を読んで、描く。届かなければ、そう言って、もう一度。 */
+function Card(props: KindsProps) {
   const site = useSite();
-  const staying = useStill();
-  const { stamp } = props.body;
-  useEffect(() => {
-    if (isChanged(stamp)) notify({ tone: 'fail', key: CARD, still: staying(), text: '敵の種類の案か、決めてあるものが、変わりました。もう1度見くらべてから、押してください。選び直した分は、残してあります。' });
-  }, [isChanged, stamp, staying]);
   const [got, setGot] = useState<{ readonly Card: typeof KindsCard } | 'waiting' | 'lost'>('waiting');
   const [trying, setTrying] = useState(false);
   const ask = (part: typeof site.part) => part('desk.kinds', load).then((m) => setGot({ Card: m.KindsCard }), () => setGot('lost'));

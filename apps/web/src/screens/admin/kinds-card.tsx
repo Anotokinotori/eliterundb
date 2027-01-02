@@ -6,7 +6,9 @@ import { Waiting } from '../../frame/says.tsx';
 import { Button } from '../../ui/button.tsx';
 import { useFresh } from '../../ui/fresh.ts';
 import { OpenBelowIcon } from '../../ui/icons.tsx';
+import { notify } from '../../ui/notice-list.ts';
 import styles from './admin.module.css';
+import { CARD, useStill } from './desk.ts';
 import { KindMap, type NoMap } from './kind-map.ts';
 import { fateOf, type Group, groupsOf, type Live, nameOf, type Row, SAID, type Said, totalsOf, wordOf } from './kind-rows.ts';
 import type { KindsProps } from './kinds.tsx';
@@ -49,9 +51,14 @@ export function KindsCard(props: KindsProps) {
 }
 
 type CompareProps = KindsProps & { live: Live | null; why: NoMap | null; map: KindMap; turn: number; again: () => void };
-function Compare({ body, picks, setPicks, doing, decide, close, live, why, map, turn, again }: CompareProps) {
+function Compare({ body, picks, setPicks, doing, decide, close, isChanged, live, why, map, turn, again }: CompareProps) {
   const { stamp } = body;
   const fresh = useFresh(stamp);
+  const staying = useStill();
+  // 前に出したときから替わっていれば、いつ替わっても（地図を読み直すあいだ・ほかの1件を開いているあいだも）、出したときに、そう言う。
+  useEffect(() => {
+    if (isChanged(body)) notify({ tone: 'fail', key: CARD, still: staying(), text: '敵の種類の案か、決めてあるものが、変わりました。もう1度見くらべてから、押してください。選び直した分は、残してあります。' });
+  }, [isChanged, body, staying]);
   const groups = useMemo(() => groupsOf(body, live), [body, live]);
   const rows = groups.flatMap((group) => group.rows);
   const saidOf = (row: Row): Said => {

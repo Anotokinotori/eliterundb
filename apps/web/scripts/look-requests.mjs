@@ -601,6 +601,48 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       await still(late);
       same('済ませたあとに、前の続きが来ても、数は戻らない', [(await now(late))[2], await seen.evaluate((all) => all.filter((text) => text !== '確認待ち11件'))], ['確認待ち11件', []]);
       quiet(late, '済ませているあいだの、続き');
+
+      // 1枚めの行が、続きを読む前に、ほかで済んでいた。続きと一緒に来た数には、もう入っていない：その行を開いて気づいても、もう1度は引かない。
+      const first = await look(browser, Array.from({ length: 14 }, (_, i) => asked(i + 1)), { size: 11 });
+      await shown(first, 1);
+      await ready(first);
+      first.book.drop(uuid('a', 3));
+      await button(first, '承認する').click();
+      await shown(first, 2);
+      await until(async () => (await rest(first)).at(-1), '走る人14');
+      await until(async () => (await now(first))[2], '確認待ち12件');
+      await still(first);
+      await calm(first); // 並びが替わってすぐの押しは、受けない
+      first.desk.does['records/waiting'] = () => json(500, { error: 'failed' });
+      await button(first, '走る人3を開く').click();
+      await until(() => did(first), `済ませた1件：${nameOf(3)}の申請は、もうありませんでした`);
+      await still(first);
+      same('続きを読む前に済んでいた1枚めの行に、あとから気づいても、2度は引かない', (await now(first))[2], '確認待ち12件');
+      quiet(first, '続きの前に、済んでいた');
+
+      // 残してある続きを承認している途中に、一覧を読み直し、承認の答えより先に、その答えが来た。数には、もう入っていない。
+      const mid = await long();
+      await button(mid, '走る人9を開く').click();
+      await carded(mid, '走る人9');
+      await ready(mid);
+      const approve = mid.desk.does['records/approve'];
+      let answerNow = () => {};
+      const passed = new Promise((done) => (answerNow = done));
+      mid.desk.does['records/approve'] = async (...all) => {
+        const answer = await approve(...all);
+        await passed;
+        return answer;
+      };
+      await button(mid, '承認する').click();
+      await until(() => mid.book.open.some(({ id }) => id === uuid('a', 9)), false);
+      await askAgain(mid);
+      await until(async () => (await now(mid))[2], '確認待ち13件');
+      await still(mid);
+      answerNow();
+      await until(() => did(mid), `済ませた1件：${nameOf(9)}を、承認しました`);
+      await still(mid);
+      same('承認の答えより先に、読み直した数が来ても、2度は引かない', await until(async () => (await now(mid))[2], '確認待ち13件'), '確認待ち13件');
+      quiet(mid, '承認の途中の、読み直し');
     },
 
     async '申請：承認できない申請に、替わっていた'(browser) {

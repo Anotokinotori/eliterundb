@@ -9,7 +9,7 @@ import { timeText } from '../../ui/time-text.ts';
 
 type Records = ApiClient['api']['admin']['records'];
 type Page = OkBody<Awaited<ReturnType<Records['waiting']['$get']>>>;
-/** 確認待ちの一覧の1行。past：前の答えから残した行（いまの全部の数に、入っているとは限らない）。 */
+/** 確認待ちの一覧の1行。past：いまの全部の数を答えた一覧には、無かった行（数に、入っているとは限らない）。 */
 export type Asked = Page['waiting'][number] & { readonly past?: true };
 /** 確認待ちの一覧。 */
 export type Waiting = Omit<Page, 'waiting'> & { readonly waiting: readonly Asked[] };
@@ -26,10 +26,10 @@ export function rejoined(was: Waiting, next: Waiting): Waiting {
   const tail = was.waiting.filter((one) => after(one, last)).map((one): Asked => ({ ...one, past: true }));
   return { ...next, waiting: [...next.waiting, ...tail], next: tail.length > 0 && was.next !== null ? was.next : next.next };
 }
-/** 続きの1枚を、足す。 */
+/** 続きの1枚を、足す。全部の数は、この1枚の答えになるので、もう読んであった行は past。 */
 export function longer(was: Waiting, more: Waiting): Waiting {
   const got = new Set(more.waiting.map(({ id }) => id));
-  return { ...more, waiting: [...was.waiting.filter(({ id }) => !got.has(id)), ...more.waiting].sort((a, b) => (after(a, b) ? 1 : -1)) };
+  return { ...more, waiting: [...was.waiting.filter(({ id }) => !got.has(id)).map((one): Asked => ({ ...one, past: true })), ...more.waiting].sort((a, b) => (after(a, b) ? 1 : -1)) };
 }
 export const isIn = ({ waiting }: Waiting, { id }: Pick<Asked, 'id'>) => waiting.some((one) => one.id === id);
 /** いまの全部の数に、確かに入っているか。 */

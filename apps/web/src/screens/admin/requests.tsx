@@ -153,16 +153,18 @@ export function useRequests(settled: Settle): Source {
   }, [body, kept, settled]);
   /** 外した申請の番号。続きを読んでいるあいだに増えていたら、その答えは、もう古い。 */
   const dropped = useRef<string[]>([]);
-  /** 外す。isMine：いま、ここで済ませた。ほかで済んでいたときは、手元の全部の数に、確かに入っている分だけを引いて、読み直す。 */
+  /** 外す。isMine：いま、ここで済ませた（数から、いつも引く）。ほかで済んでいたときは、確かに数に入っている分だけを引く。数に入っていたか分からないものと、ほかで済んでいたものは、読み直して合わせる。 */
   const drop = (one: Asked, isMine: boolean) => {
     dropped.current.push(one.id);
     const isMoved = shown.current?.id === one.id && one.revision > shown.current.revision;
+    let isSure = false;
     change((was: Waiting) => {
-      const isLess = isMine ? isMoved || isIn(was, one) : isCounted(was, one);
+      isSure = isCounted(was, one);
+      const isLess = isMine ? isMoved || isIn(was, one) : isSure;
       return { ...was, waiting: was.waiting.filter(({ id }) => id !== one.id), total: Math.max(0, was.total - (isLess ? 1 : 0)) };
     });
     setStray(null);
-    if (!isMine) void again();
+    if (!isMine || !isSure) void again();
   };
   const settle: Hand['settle'] = (one, did) => {
     unsure.current.delete(one.id);
