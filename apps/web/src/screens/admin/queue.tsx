@@ -15,6 +15,7 @@ import { useCatalog } from './catalog.tsx';
 import { CARD, tellOpened, tellWaiting } from './desk.ts';
 import { WithGame } from './game.tsx';
 import { Invited } from './invited.tsx';
+import { useKinds } from './kinds.tsx';
 import { lineUp } from './order.ts';
 import { Desk, Unread } from './parts.tsx';
 import type { Miss } from './pass.ts';
@@ -74,7 +75,7 @@ const HIDDEN = 120;
 function List() {
   const [{ did, undo }, setDone] = useState<{ readonly did: string; readonly undo?: Undo | undefined }>({ did: '' });
   const settled = useCallback<Settle>((did, undo) => setDone({ did, undo }), []);
-  const sources: readonly Source[] = [useApplications(settled), useRequests(settled), useCatalog(settled)];
+  const sources: readonly Source[] = [useApplications(settled), useRequests(settled), useCatalog(settled), useKinds(settled)];
   const [picked, setPicked] = useState<string | null>(null);
   /** 後回しにした分。この画面を開いているあいだだけ。 */
   const [later, setLater] = useState<readonly string[]>([]);

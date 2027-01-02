@@ -474,6 +474,228 @@
     font-size: var(--text-sub);
   }
 
+  /* ---- 敵の種類 ---- */
+  .reading {
+    display: grid;
+    gap: 16px;
+    padding-block: 96px;
+    text-align: center;
+  }
+  /* 決めるボタンは、全部を見おわった所（並びの下）。 */
+  .compare {
+    display: grid;
+    gap: 16px;
+  }
+  .compare > .acts {
+    max-width: 32rem;
+  }
+  /* 左が、いま。右が、決めたあと。何列に並べても、同じ種類は、左と右で、同じ段に来る。 */
+  .heads,
+  .group > ul {
+    --pairs: 1;
+    display: grid;
+    grid-template-columns: repeat(var(--pairs), minmax(0, 1fr)) 0 repeat(var(--pairs), minmax(0, 1fr));
+    gap: 4px;
+  }
+  /* 数の前と後は、選び直しているあいだも、見えている。 */
+  .heads {
+    position: sticky;
+    top: 108px; /* 頭（frame.module.css の .desk）の下 */
+    z-index: 1;
+    padding-block: 6px;
+    border-bottom: 2px solid var(--color-ink);
+    background-color: var(--color-sheet);
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+  }
+  @media (width >= 45rem) {
+    .heads {
+      top: 60px;
+    }
+  }
+  /* 規格外：幅でなく高さ。低い画面（横に持ったスマホ）では、留めると、並びを隠す */
+  @media (height < 30rem) {
+    .heads {
+      position: static;
+    }
+  }
+  @container (width < 12em) {
+    .heads {
+      position: static;
+    }
+  }
+  .heads > * {
+    grid-column: 1 / span var(--pairs);
+    grid-row: 1;
+  }
+  .heads > :last-child {
+    grid-column: calc(var(--pairs) + 2) / span var(--pairs);
+  }
+  .heads p:first-child {
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-black);
+  }
+  .group > h2 {
+    padding-block: 10px 6px;
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-black);
+  }
+  .group > ul {
+    grid-auto-flow: dense;
+  }
+  .group li {
+    display: contents;
+  }
+  .before {
+    grid-column: 1;
+  }
+  .after {
+    grid-column: 3;
+  }
+  @container (40em <= width < 62em) {
+    .heads,
+    .group > ul {
+      --pairs: 2;
+    }
+    li:nth-child(2n) > .before {
+      grid-column: 2;
+    }
+    li:nth-child(2n + 1) > .after {
+      grid-column: 4;
+    }
+    li:nth-child(2n) > .after {
+      grid-column: 5;
+    }
+  }
+  @container (width >= 62em) {
+    .heads,
+    .group > ul {
+      --pairs: 3;
+    }
+    li:nth-child(3n + 2) > .before {
+      grid-column: 2;
+    }
+    li:nth-child(3n) > .before {
+      grid-column: 3;
+    }
+    li:nth-child(3n + 1) > .after {
+      grid-column: 5;
+    }
+    li:nth-child(3n + 2) > .after {
+      grid-column: 6;
+    }
+    li:nth-child(3n) > .after {
+      grid-column: 7;
+    }
+  }
+  .before,
+  .after {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: start;
+    gap: 8px;
+    min-height: var(--spacing-control);
+    padding: 6px;
+    border: 2px solid transparent;
+    border-radius: var(--radius-in);
+    font-size: var(--text-sub);
+    line-height: var(--leading-tight);
+    overflow-wrap: anywhere;
+  }
+  .before {
+    background-color: var(--color-wash);
+  }
+  .after {
+    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
+  }
+  .after:hover:has(select) {
+    background-color: var(--color-tint);
+  }
+  .after:has(select:focus-visible) {
+    outline: 3px solid var(--color-ink);
+    outline-offset: 1px;
+  }
+  .after[data-fate='leaves'] {
+    border: 2px dashed var(--color-ink);
+    box-shadow: none;
+  }
+  /* 右の面の全部が、分けを選ぶ欄。見えている字は、後ろの物。 */
+  .after > select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    font-size: 1rem; /* 規格外：これより小さいと、iPhone が、選ぶときに拡大する */
+    opacity: 0;
+    cursor: pointer;
+  }
+  .choice {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    font-weight: var(--font-weight-bold);
+  }
+  .fate {
+    min-height: calc(1lh + 2px);
+    margin-top: 2px;
+    color: var(--color-mute);
+  }
+  .fate > b {
+    display: inline-block;
+    margin-inline-end: 4px;
+    padding-inline: 6px;
+    border: 1px solid var(--color-ink);
+    border-radius: var(--radius-in);
+    color: var(--color-ink);
+  }
+  [data-fate='leaves'] .fate > b {
+    background-color: var(--color-ink);
+    color: var(--color-on-ink);
+  }
+  .hint {
+    margin-top: 4px;
+  }
+  /* 字のわりに、列が狭いとき（スマホで、字を大きくした）は、絵を、字の上に。 */
+  @container (width < 17em) {
+    .before,
+    .after {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .face {
+    position: relative;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: var(--radius-in);
+    background-color: var(--color-rule);
+    text-align: center;
+  }
+  .face > * {
+    grid-area: 1 / 1;
+  }
+  .face > canvas {
+    width: 2.75rem;
+    height: 2.75rem;
+    object-fit: contain;
+  }
+  /* 外れる物：薄くして、斜めの線。字でも言う（.fate）。 */
+  .face[data-gone] > canvas {
+    filter: grayscale(1);
+    opacity: 0.35;
+  }
+  .face[data-gone]::after {
+    content: '';
+    position: absolute;
+    inset: calc(50% - 1px) -25%;
+    height: 2px;
+    background-color: var(--color-ink);
+    rotate: -45deg;
+  }
+
   /* 済ませた直前の1件。まだ無いときも、1行分を取っておく（下の並びが動かない）。 */
   .did {
     min-height: 52px;
