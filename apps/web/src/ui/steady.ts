@@ -26,6 +26,17 @@ function lookAt(box: HTMLElement): Look<Element> {
   return { y: Math.min(scrollY, most), most, places: new Map(places) };
 }
 
+/** 画面の上の点から、いちばん近いボタン。 */
+function nearest(box: Element | null, x: number, y: number): Element | null {
+  let [best, least]: [Element | null, number] = [null, Infinity];
+  for (const one of box?.querySelectorAll('button') ?? []) {
+    const { left, right, top, bottom } = one.getBoundingClientRect();
+    const far = Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom));
+    if (far < least) [best, least] = [one, far];
+  }
+  return best;
+}
+
 /** 入れ物から上の、高さが変わると、中の操作がずれる物。 */
 function around(box: Element): Set<Element> {
   const all = new Set([box]);
@@ -35,11 +46,16 @@ function around(box: Element): Set<Element> {
 
 /**
  * box の中のボタンが、ひとりでに動いてから FRESH のあいだ、そのボタンへの、指とマウスの押しを止める。返すもの：box の onClickCapture に渡す関数。
+ * 指を置いたまま、場所が動いて、離したときに別のボタンが下にあると、そのボタンが押されたことになる。これは、どれだけ長く置いていても止める。
+ * ボタンの少し外を触れたときは、ブラウザが近くのボタンに寄せることがある（iPhone など）：触れた所からいちばん近いボタンなら、受ける。
+ * what：いま出している1件（同じボタンのまま、中身だけ替わる面で渡す）。置いているあいだに替わったら、同じボタンでも止める。
  * キーで押した分は、場所によらないので、通す。見張りが知らせる前に押されることもあるので、押されたときにも測る。
  */
-export function useSteady(box: RefObject<HTMLElement | null>) {
+export function useSteady(box: RefObject<HTMLElement | null>, what: string | null = null) {
   const last = useRef<Look<Element> | null>(null);
   const moved = useRef(new WeakMap<Element, number>());
+  /** いま置いている指（マウス）が、はじめに触れたボタン（ボタンでなければ、いちばん近いもの）と、そのときに出していた1件。置いていなければ null。 */
+  const held = useRef<{ readonly one: Element | null; readonly what: string | null } | null>(null);
   const look = useCallback(() => {
     if (box.current === null) return;
     const now = lookAt(box.current);
@@ -56,11 +72,29 @@ export function useSteady(box: RefObject<HTMLElement | null>) {
       window.removeEventListener('scroll', look);
     };
   }, [box, look]);
+  useLayoutEffect(() => {
+    const down = ({ target, clientX, clientY }: PointerEvent) => {
+      held.current = { one: (target as Element).closest('button') ?? nearest(box.current, clientX, clientY), what };
+    };
+    const cancel = () => {
+      held.current = null;
+    };
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointercancel', cancel, true);
+    return () => {
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointercancel', cancel, true);
+    };
+  }, [box, what]);
   return (event: MouseEvent) => {
     const one = (event.target as Element).closest('button');
-    if (event.detail === 0 || one === null) return;
+    if (event.detail === 0) return;
+    const from = held.current;
+    held.current = null;
+    if (one === null) return;
     look();
-    if (event.timeStamp - (moved.current.get(one) ?? -Infinity) >= FRESH) return;
+    const isSame = from === null || (from.one === one && from.what === what);
+    if (isSame && event.timeStamp - (moved.current.get(one) ?? -Infinity) >= FRESH) return;
     event.preventDefault();
     event.stopPropagation();
   };

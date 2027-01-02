@@ -75,7 +75,7 @@ function List() {
   const misses = sources.flatMap(({ what, miss, again }) => (miss === null ? [] : [<Unread key={what} what={what} miss={miss} again={again} />]));
   const card = useRef<HTMLElement>(null);
   const fresh = useFresh(key);
-  const steady = useSteady(card); // 上の帯・印・届いた書体で、許可と見送りが動いた直後は、受けない
+  const steady = useSteady(card, key); // 上の帯・印・届いた書体で、許可と見送りが動いた直後は、受けない
   // 次の1件に替わったことは、耳にも伝える（焦点は、同じボタンに残る）。
   const next = now === undefined ? '' : `${now.title}、${now.about}`;
   const before = useRef(next);

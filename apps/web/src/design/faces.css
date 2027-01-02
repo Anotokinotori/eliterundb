@@ -9,24 +9,49 @@
   descent-override: 49%;
   line-gap-override: 0%;
 }
+/* 数字と、ほかの字を分ける：数字は幅がそろっていて広く、英字まで同じに広げると、英字の混ざる行が、届く前だけ長くなる。
+ * 太い字は、手元の太い書体で出す（ブラウザに太らせると、Firefox は、字の幅を少し広げる）。太い書体が無ければ、ふつうの太さのまま。 */
 @font-face {
   font-family: 'Space Grotesk Fallback';
   src: local('Arial'), local('Helvetica Neue'), local('Liberation Sans'), local('Roboto');
   font-weight: 300 500;
+  unicode-range: U+30-39;
   size-adjust: 111.5%;
   ascent-override: 88%;
   descent-override: 26%;
   line-gap-override: 0%;
 }
-/* 太い字は、手元の太い書体で出す。ブラウザに太らせると、Firefox は、字の幅を少し広げる。太い書体が無ければ、ふつうの太さのまま。 */
+@font-face {
+  font-family: 'Space Grotesk Fallback';
+  src: local('Arial'), local('Helvetica Neue'), local('Liberation Sans'), local('Roboto');
+  font-weight: 300 500;
+  unicode-range: U+0-2F, U+3A-10FFFF;
+  size-adjust: 102%;
+  ascent-override: 96%;
+  descent-override: 28.4%;
+  line-gap-override: 0%;
+}
 @font-face {
   font-family: 'Space Grotesk Fallback';
   src:
     local('Arial Bold'), local('Arial-BoldMT'), local('Helvetica Neue Bold'), local('HelveticaNeue-Bold'), local('Liberation Sans Bold'), local('Roboto Bold'), local('Roboto-Bold'), local('Arial'),
     local('Helvetica Neue'), local('Liberation Sans'), local('Roboto');
   font-weight: 501 700;
+  unicode-range: U+30-39;
   size-adjust: 111.5%;
   ascent-override: 88%;
   descent-override: 26%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Space Grotesk Fallback';
+  src:
+    local('Arial Bold'), local('Arial-BoldMT'), local('Helvetica Neue Bold'), local('HelveticaNeue-Bold'), local('Liberation Sans Bold'), local('Roboto Bold'), local('Roboto-Bold'), local('Arial'),
+    local('Helvetica Neue'), local('Liberation Sans'), local('Roboto');
+  font-weight: 501 700;
+  unicode-range: U+0-2F, U+3A-10FFFF;
+  size-adjust: 98%;
+  ascent-override: 100%;
+  descent-override: 29.6%;
   line-gap-override: 0%;
 }
