@@ -258,6 +258,7 @@
     align-items: center;
     min-width: 0;
     color: var(--color-mute);
+    overflow-wrap: anywhere;
   }
   .crumbs > li:last-child {
     color: var(--color-ink);

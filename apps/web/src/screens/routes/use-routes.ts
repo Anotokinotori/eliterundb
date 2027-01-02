@@ -1,6 +1,6 @@
 // ルートの画面が、端末の保存から読むもの。どれも、変わるたびに読み直す（ほかのタブ・同期で届いた分も）。
 import type { Route, RouteId, RouteVersion } from '@eliterundb/domain';
-import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useDevice } from '../../app/device.tsx';
 import { useLive } from '../../app/live.ts';
 import { type BeatenRoute, type LostDraft, type Missing, type Ran, readBeaten, readByNumber, readLost, readMissing, readRan, readRoutes, readState, type RouteState, type RouteView } from '../../routes/route-drafts.ts';
@@ -51,20 +51,20 @@ export function useMissing(own: string | null): Missing | undefined {
   );
 }
 
-const NO_LOST: readonly LostDraft[] = [];
-/** 負けた分。route が null なら、もとの無いもの。 */
-export function useLost(route: RouteId | null): readonly LostDraft[] {
+export const NO_LOST: readonly LostDraft[] = [];
+/** 負けた分。route が null なら、もとの無いもの。読めるまでは、undefined。 */
+export function useLost(route: RouteId | null): readonly LostDraft[] | undefined {
   const { records } = useDevice();
   const read = useCallback(() => readLost(records, route), [records, route]);
-  return useLive<readonly LostDraft[]>(read, NO_LOST) ?? NO_LOST;
+  return useLive<readonly LostDraft[]>(read, NO_LOST);
 }
 
-const NO_BEATEN: readonly BeatenRoute[] = [];
-/** この端末で変えたのに、ほかの端末で消されていたルート。 */
-export function useBeaten(): readonly BeatenRoute[] {
+export const NO_BEATEN: readonly BeatenRoute[] = [];
+/** この端末で変えたのに、ほかの端末で消されていたルート。読めるまでは、undefined。 */
+export function useBeaten(): readonly BeatenRoute[] | undefined {
   const { records } = useDevice();
   const read = useCallback(() => readBeaten(records), [records]);
-  return useLive<readonly BeatenRoute[]>(read, NO_BEATEN) ?? NO_BEATEN;
+  return useLive<readonly BeatenRoute[]>(read, NO_BEATEN);
 }
 
 const NO_BESIDE: RouteState & { readonly ran: Ran | null } = { unsent: false, missed: null, ran: null };
@@ -85,10 +85,16 @@ export type Stuck = Extract<SyncStatus, { why: unknown }>['why'];
 export function useStuck(): Stuck | null {
   const { sync } = useDevice();
   const watch = useCallback((tell: () => void) => sync.subscribe(tell), [sync]);
-  return useSyncExternalStore(watch, () => {
+  const now = useSyncExternalStore(watch, () => {
     const { link, sync: now } = sync.status();
-    return link === 'on' && (now.state === 'retrying' || now.state === 'blocked') ? now.why : null;
+    if (link !== 'on') return null;
+    return now.state === 'retrying' || now.state === 'blocked' ? now.why : now.state === 'syncing' ? now.state : null;
   });
+  // やり直しているあいだは、前のまま：やり直しのたびに、知らせが消えて出ると、下の操作が動く。
+  const [kept, setKept] = useState<Stuck | null>(null);
+  const stuck = now === 'syncing' ? kept : now;
+  if (stuck !== kept) setKept(stuck);
+  return stuck;
 }
 
 /**

@@ -16,7 +16,7 @@ import { OnMap, useSide } from '../../workspace/workspace.tsx';
 import { Beaten, LostNotes, Notes, Unreadable } from './beside.tsx';
 import styles from './routes.module.css';
 import { isInSight, whenHere } from './says.ts';
-import { UNREADABLE, useBeaten, useCalm, useKeptFocus, useLost, useMissing, useRoutes, useStuck } from './use-routes.ts';
+import { NO_BEATEN, NO_LOST, UNREADABLE, useBeaten, useCalm, useKeptFocus, useLost, useMissing, useRoutes, useStuck } from './use-routes.ts';
 
 /** 探す欄を出す数（1画面に、入りきらなくなる）。 */
 const MANY = 13;
@@ -29,8 +29,8 @@ export function List() {
   useKeptFocus();
   const got = useRoutes();
   const missing = useMissing(null);
-  const lost = useLost(null);
-  const beaten = useBeaten();
+  const [lostNow, beatenNow] = [useLost(null), useBeaten()];
+  const [lost, beaten] = [lostNow ?? NO_LOST, beatenNow ?? NO_BEATEN];
   const [isAll, setAll] = useState(false);
   const { key } = useHere();
   const { spots } = useSite();
@@ -46,7 +46,8 @@ export function List() {
   };
   /** 下見の行。指したまま行が消えると、離れた知らせが来ないので、線は、いま並んでいる行から引く。 */
   const [shown, setShown] = useState<RouteId | null>(null);
-  const isRead = got !== undefined && got !== UNREADABLE;
+  // 知らせも読めてから、出す：先に出すと、知らせだけが残った端末で、「まだルートがありません」が、一度見える。
+  const isRead = got !== undefined && got !== UNREADABLE && lostNow !== undefined && beatenNow !== undefined;
   const { lines, fresh } = isRead ? got : NONE;
   const isBare = isRead && lines.length + fresh.length + lost.length + beaten.length === 0;
   // 行は、あとから届く。届くと、並びが下がり、押すつもりの無い操作が、指の下に来る。

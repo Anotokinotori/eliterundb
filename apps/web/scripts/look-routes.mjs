@@ -40,10 +40,11 @@ function tools() {
     /** 負けた直しかけの行（draftOf(n, k, …) のもの）。 */
     lostOf: (n, k, nth, stops, at) => ({ kind: 'routeDraft', id: uuid(n, 2000 + k), value: { stops }, why: 'lost', at, whole: false, n: nth }),
     /** 指で押す（すぐ）。キーで押したのと違い、何度めかの数が付く。 */
-    tap: (el) => el?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })),
-    /** css の物が出たら、その場で act（出たばかりのときの押しを、機械の速さによらずに見る）。 */
-    whenThere: (css, act) => new Promise((yes) => {
-      const see = () => { const el = document.querySelector(css); if (el) { watch.disconnect(); act(el); yes(); } return el; };
+    tap: (el) => { if (!el) throw new Error('押す物が、まだ無い'); el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); },
+    /** css の物が出たら、その場で act（出たばかりのときの押しを、機械の速さによらずに見る）。出なければ、30 秒で、そう言って落ちる（待ち続けると、節が終わらない）。 */
+    whenThere: (css, act) => new Promise((yes, no) => {
+      const late = setTimeout(() => { watch.disconnect(); no(new Error(`出なかった：${css}`)); }, 30_000);
+      const see = () => { const el = document.querySelector(css); if (el) { watch.disconnect(); clearTimeout(late); act(el); yes(); } return el; };
       const watch = new MutationObserver(see);
       if (!see()) watch.observe(document.body, { subtree: true, childList: true });
     }),
@@ -125,7 +126,8 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
         await page.context().close();
       }
       // 同期を選んであって、まだ受け取り終えていない。
-      const waiting = await start(browser, () => window.data.raw('link', [{ name: 'link', account: 'a1', phase: 'on' }]), { api: { session: SOMEONE } });
+      const late = async (route) => { await new Promise((yes) => setTimeout(yes, 700)); await route.abort().catch(() => {}); };
+      const waiting = await start(browser, () => window.data.raw('link', [{ name: 'link', account: 'a1', phase: 'on' }]), { api: { session: SOMEONE }, before: (page) => page.route('**/api/sync**', late) });
       await again(waiting);
       same('まだ届いていないだけなら、「無い」と言わない', await until(() => pane(waiting).textContent(), 'ルートを、まだ受け取れていませんつながると、ここに出ます。'), 'ルートを、まだ受け取れていませんつながると、ここに出ます。');
       same('その間も、新しく作れる', [await link(waiting, '新しく作る').count(), await link(waiting, '地図で作る').count()], [1, 0]);
@@ -137,6 +139,15 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       await waiting.goto(waiting.url().replace(/routes.*/, 'routes/000000010001'));
       await ready(waiting);
       same('つながらないあいだは、ほかの端末に、まだ届いていないと言う', await until(() => pane(waiting).locator('[data-notes]').textContent().catch(() => null), 'ほかの端末には、まだ届いていません'), 'ほかの端末には、まだ届いていません');
+      // やり直すたびに、消えて出ると、下の操作が動く。やり直しを、1度またぐ。
+      await waiting.evaluate(() => {
+        window.gone = 0;
+        new MutationObserver(() => { if (document.querySelector('[data-notes]') === null) window.gone++; }).observe(document.body, { childList: true, subtree: true });
+      });
+      await waiting.waitForRequest('**/api/sync**', { timeout: 60_000 });
+      await waiting.waitForTimeout(1500);
+      same('やり直すあいだも、その知らせは、消えない', await waiting.evaluate(() => window.gone), 0);
+      await waiting.unroute('**/api/sync**', late);
       // いくつか届いたが、残りがある。
       await waiting.evaluate(async () => { for (let n = 2; n < 15; n++) await window.data.make(n, `ルート${n}`, window.data.legs(1)); });
       await link(waiting, 'ルートの一覧').click();
@@ -279,6 +290,8 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       });
       const quiet = async () => [await pickOf(page), await pathOf(page)];
       const WHOLE = [{ kind: 'whole' }, '/hunt/routes/000000010001'];
+      await row(page, 'メインルート').first().waitFor();
+      await settled(page);
       await page.evaluate(() => {
         const { tap, whenThere } = window.data;
         const both = Promise.all([whenThere('[data-pane] ol[aria-label=行程] button', tap), whenThere('a[href$="/edit"]', tap)]);

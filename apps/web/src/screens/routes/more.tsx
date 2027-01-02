@@ -33,7 +33,7 @@ export function More({ route, version, named, onErase }: { route: Route; version
   const calm = useCalm(`${isNaming} ${version !== null}`); // 名前の欄と入れ替わる。中身が届くと、「複製する」が出て、「消す」が下がる
   const show = () => {
     const el = named.current;
-    setCut(el !== null && el.scrollHeight > el.clientHeight + 1);
+    setCut(el !== null && el.scrollHeight > el.clientHeight + 8); // 切れると、1行分（24px から）違う。切れていなくても、少し違うことがある（Firefox で 2px）
     setOpen(true);
   };
   const close = () => {

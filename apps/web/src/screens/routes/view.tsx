@@ -20,7 +20,7 @@ import { Itinerary } from './itinerary.tsx';
 import { More } from './more.tsx';
 import styles from './routes.module.css';
 import { spreadWord } from './says.ts';
-import { UNREADABLE, useBeside, useCalm, useKeptFocus, useLost, useMissing, useOwnRoute, useStay, useStuck } from './use-routes.ts';
+import { NO_LOST, UNREADABLE, useBeside, useCalm, useKeptFocus, useLost, useMissing, useOwnRoute, useStay, useStuck } from './use-routes.ts';
 
 const LIST = { to: addressOf('huntRoutes'), name: 'ルートの一覧' };
 const NO_STOPS: readonly RouteStop[] = [];
@@ -35,7 +35,7 @@ export function View({ own }: { own: string }) {
   const version = view?.version ?? null;
   const stops = version?.stops ?? NO_STOPS;
   const { pick, choose, leg } = useRoute(view === undefined ? null : { id: own, version: version?.id ?? '', stops });
-  const lost = useLost(route?.id ?? null);
+  const lost = useLost(route?.id ?? null) ?? NO_LOST;
   const { ran, missed, unsent } = useBeside(route);
   const isLate = useStuck() !== null && unsent;
   const [isAll, setAll] = useState(false);
