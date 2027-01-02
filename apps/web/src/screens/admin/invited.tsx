@@ -58,7 +58,7 @@ function List() {
     const reply = await call((client, options) => client.api.admin.invitations.remove.$post({ json: { discordId } }, options), true);
     if (reply.type !== 'ok') {
       tellMiss('控えから消すことが', reply, still);
-      if (reply.type !== 'refused') await again();
+      if (reply.type !== 'refused') void again(); // 答えを待たない：「もう一度」と言ったあとに、押しても効かない時を作らない
       return false;
     }
     change(({ invitations, total }) => ({ invitations: invitations.filter((one) => one.discordId !== discordId), total: Math.max(0, total - 1) }));

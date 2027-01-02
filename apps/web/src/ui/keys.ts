@@ -11,6 +11,6 @@ export function isComposing(event: KeyboardEvent | globalThis.KeyboardEvent) {
 }
 
 /** 押すキー（Enter・Space）か。ボタンでない物（欄・Picker の品）は、click を待たずに、下げたときに効く。 */
-export function isPress(event: KeyboardEvent) {
+export function isPress(event: KeyboardEvent | globalThis.KeyboardEvent) {
   return (event.key === 'Enter' || event.key === ' ') && !isComposing(event);
 }

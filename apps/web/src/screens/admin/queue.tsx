@@ -6,13 +6,14 @@ import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { Waiting } from '../../frame/says.tsx';
 import { Button } from '../../ui/button.tsx';
 import { useFresh } from '../../ui/fresh.ts';
+import { useCatch } from '../../ui/hand-off.ts';
 import { announce, clearFail } from '../../ui/notice-list.ts';
 import { Key, useShortcuts } from '../../ui/shortcut.tsx';
 import { useSteady } from '../../ui/steady.ts';
 import styles from './admin.module.css';
 import { useApplications } from './applications.tsx';
 import { useCatalog } from './catalog.tsx';
-import { CARD, tellOpened, tellWaiting } from './desk.ts';
+import { CARD, tellOpened, tellWaiting, usePass } from './desk.ts';
 import { WithGame } from './game.tsx';
 import { Invited } from './invited.tsx';
 import { useKinds } from './kinds.tsx';
@@ -57,8 +58,8 @@ export type Source = {
 };
 /** 済ませた1件を、戻す操作。name：何をか（読み上げ）。go：戻す。返すもの：開く1件（できなければ、null）。 */
 type Undo = { readonly word: string; readonly name: string; readonly go: () => string | null | Promise<string | null> };
-/** 1件を済ませたことを、言う（次の1件のそばに残す）。 */
-export type Settle = (did: string, undo?: Undo) => void;
+/** 1件を済ませたことを、言う（次の1件のそばに残す）。本人の書いた名前は、`<bdi>` で包む（右から左へ書く字だと、後ろの数字が、前へ回る）。 */
+export type Settle = (did: ReactNode, undo?: Undo) => void;
 
 export const Queue = () => (
   <Desk>
@@ -73,14 +74,16 @@ const FEW = 10;
 const HIDDEN = 120;
 
 function List() {
-  const [{ did, undo }, setDone] = useState<{ readonly did: string; readonly undo?: Undo | undefined }>({ did: '' });
+  const [{ did, undo }, setDone] = useState<{ readonly did: ReactNode; readonly undo?: Undo | undefined }>({ did: null });
   const settled = useCallback<Settle>((did, undo) => setDone({ did, undo }), []);
   const sources: readonly Source[] = [useApplications(settled), useRequests(settled), useCatalog(settled), useKinds(settled)];
   const [picked, setPicked] = useState<string | null>(null);
   /** 後回しにした分。この画面を開いているあいだだけ。 */
   const [later, setLater] = useState<readonly string[]>([]);
-  // どの種類も、1度は答えが来てから並べる：あとから来た種類の古いものが、開いたばかりの1件の前に入らないように。
-  const isCome = ({ items, miss }: Source) => items !== null || miss !== null;
+  const { at } = usePass();
+  const isUnchecked = ({ miss }: Source) => miss?.type === 'refused' && miss.code === 'passkey-needed';
+  // どの種類も、1度は答えが来てから並べる：あとから来た種類の古いものが、開いたばかりの1件の前に入らないように。確かめがまだなのは、答えに数えない（通すと、どの種類も読み直す）。
+  const isCome = (source: Source) => source.items !== null || (source.miss !== null && !isUnchecked(source));
   const ready = sources.every((source) => source.isLast || isCome(source));
   const order = ready ? lineUp(sources, later, picked) : [];
   const now = order.find(({ key }) => key === picked) ?? order[0];
@@ -116,10 +119,11 @@ function List() {
     return () => tellWaiting(null);
   }, [read, total]);
   /** 読めなかった種類。開いている1件があれば、その下に出す（押すところだったボタンを、動かさない）。確かめがまだなのは、どの種類も同じなので、1度だけ言う。 */
-  const isUnchecked = ({ miss }: Source) => miss?.type === 'refused' && miss.code === 'passkey-needed';
   const first = sources.find(isUnchecked);
   const misses = sources.flatMap((source) => (source.miss === null || (isUnchecked(source) && source !== first) ? [] : [<Unread key={source.what} what={source.what} miss={source.miss} again={source.again} />]));
   const card = useRef<HTMLElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  useCatch(page, card); // 替わった1件の動画の操作・並びの行など、焦点のあった操作が消えたとき
   const fresh = useFresh(key);
   const last = useRef(key);
   useLayoutEffect(() => {
@@ -164,14 +168,14 @@ function List() {
     const key = await go();
     setUndoing(false);
     if (key === null) return;
-    setDone((was) => (was.undo?.name === name ? { did: '' } : was));
+    setDone((was) => (was.undo?.name === name ? { did: null } : was));
     setOpening(key);
     card.current?.focus();
   };
   const held = later.filter((one) => order.some((item) => item.key === one));
   const back = held.at(-1);
   return (
-    <div className={`${styles.page} ${styles.queue}`}>
+    <div ref={page} className={`${styles.page} ${styles.queue}`}>
       <div ref={top} onClickCapture={steadyUndo} className={styles.top}>
         <h1 className={styles.title}>
           確認待ち{read ? <span className={styles.count}>{total}件</span> : null}
@@ -221,7 +225,7 @@ function List() {
             </div>
             {now.open}
           </>
-        ) : !sources.every(isCome) ? (
+        ) : !sources.every(isCome) && (first === undefined || at !== 'needed') ? (
           <Waiting />
         ) : misses.length > 0 ? (
           misses
@@ -232,7 +236,7 @@ function List() {
         )}
       </section>
       <p role="status" className={styles.did}>
-        {did === '' ? '' : `済ませた1件：${did}`}
+        {did === null ? null : <>済ませた1件：{did}</>}
       </p>
       {now === undefined ? null : misses}
       {rest.length === 0 ? null : (
@@ -240,7 +244,9 @@ function List() {
           {rest.map((item) => (
             <li key={item.key} className={styles.row}>
               <p className={styles.line}>
-                <span className={styles.name}>{item.title}</span> <span className={styles.about}>{held.includes(item.key) ? `後回し・${item.about}` : item.about}</span>
+                <span className={styles.name}>
+                  <bdi>{item.title}</bdi>
+                </span> <span className={styles.about}>{held.includes(item.key) ? `後回し・${item.about}` : item.about}</span>
               </p>
               <Button
                 size="s"

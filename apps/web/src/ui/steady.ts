@@ -1,19 +1,27 @@
 // 押すまぎわに、上の何かが増えたり縮んだりして、指の下に来た操作を、受けない。
 import { type MouseEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { FRESH, isKeyed } from './fresh.ts';
+import { isPress } from './keys.ts';
 import { watchSize } from './size.ts';
 
-/** ページの中の、組み上がりの場所（まん中）。送った分・滑らせている途中（transform・translate）・押したときに少し縮む動きでは、変わらない。 */
-export type Place = { readonly x: number; readonly y: number };
+type Spot = { readonly x: number; readonly y: number };
+/**
+ * 操作のまん中。
+ * laid：ページの中の、組み上がりの場所。送った分・滑らせている途中（transform・translate）・押したときに少し縮む動きでは、変わらない。
+ * seen：画面の上の場所。上に何かが増えても、ブラウザが送りを合わせれば、変わらない。
+ */
+export type Place = { readonly laid: Spot; readonly seen: Spot };
 /** 測った1回分。scrolls：送れる物（枠・ページ）ごとの、送った位置と、送れる限り。places：操作ごとの場所。 */
 export type Look<K> = { readonly scrolls: readonly { readonly y: number; readonly most: number }[]; readonly places: ReadonlyMap<K, Place> };
 
-/** 前に測ってから、ひとりでに動いた操作。送っただけなら、動いていない。中身が縮んで、送った位置が戻されたら、どれも動いた。あとから出た操作も、数える（はじめに出た分は、数えない）。 */
+const isApart = (one: Spot, two: Spot): boolean => Math.abs(one.x - two.x) > 1 || Math.abs(one.y - two.y) > 1;
+
+/** 前に測ってから、ひとりでに動いた操作：組み上がりの場所も、画面の上の場所も、替わったもの。送っただけなら、動いていない。中身が縮んで、送った位置が戻されたら、どれも動いた。あとから出た操作も、数える（はじめに出た分は、数えない）。 */
 export function shifted<K>(before: Look<K>, now: Look<K>): K[] {
   const pulled = before.scrolls.some(({ y }, i) => y > (now.scrolls[i]?.most ?? 0) + 1);
-  return [...now.places].flatMap(([key, { x, y }]) => {
+  return [...now.places].flatMap(([key, { laid, seen }]) => {
     const was = before.places.get(key);
-    const isMoved = was === undefined ? before.places.size > 0 : pulled || Math.abs(was.x - x) > 1 || Math.abs(was.y - y) > 1;
+    const isMoved = was === undefined ? before.places.size > 0 : isApart(was.seen, seen) && (pulled || isApart(was.laid, laid));
     return isMoved ? [key] : [];
   });
 }
@@ -34,7 +42,8 @@ function placeOf(one: HTMLElement): Place {
     x += up.offsetLeft + up.clientLeft;
     y += up.offsetTop + up.clientTop;
   }
-  return { x, y };
+  const { left, top, width, height } = one.getBoundingClientRect();
+  return { laid: { x, y }, seen: { x: left + width / 2, y: top + height / 2 } };
 }
 
 function lookAt(box: HTMLElement): Look<Element> {
@@ -68,13 +77,16 @@ function around(box: Element): Set<Element> {
  * 指を置いたまま、場所が動いて、離したときに別のボタンが下にあると、そのボタンが押されたことになる。これは、どれだけ長く置いていても止める。
  * ボタンの少し外を触れたときは、ブラウザが近くのボタンに寄せることがある（iPhone など）：触れた所からいちばん近いボタンで、触れてから動いていなければ、受ける。
  * what：いま出している1件（同じボタンのまま、中身だけ替わる面で渡す）。置いているあいだに替わったら、同じボタンでも止める。
- * キーで押した分は、場所によらないので、通す。見張りが知らせる前に押されることもあるので、押されたときにも測る。
+ * キーで押した分は、場所によらないので、通す。ただし、キー（Space は、離したときに押したことになる）を置いているあいだに、出している1件が替わったら、止める。
+ * 見張りが知らせる前に押されることもあるので、押されたときにも測る。
  */
 export function useSteady(box: RefObject<HTMLElement | null>, what: string | null = null) {
   const last = useRef<Look<Element> | null>(null);
   const moved = useRef(new WeakMap<Element, number>());
   /** いま置いている指（マウス）が、はじめに触れたボタン（ボタンでなければ、いちばん近いもの）と、そのときに出していた1件。still：これよりあとに動いていたら、受けない時刻。置いていなければ null。 */
   const held = useRef<{ readonly one: Element | null; readonly what: string | null; readonly still: number } | null>(null);
+  /** いま置いているキー（Space・Enter）と、置いたときに出していた1件。置いていなければ（読み上げの道具の押しも） null。 */
+  const keyed = useRef<{ readonly key: string; readonly what: string | null } | null>(null);
   const look = useCallback(() => {
     if (box.current === null) return;
     const now = lookAt(box.current);
@@ -103,16 +115,36 @@ export function useSteady(box: RefObject<HTMLElement | null>, what: string | nul
     const cancel = () => {
       held.current = null;
     };
+    const press = (event: KeyboardEvent) => {
+      if (isPress(event) && (!event.repeat || keyed.current === null)) keyed.current = { key: event.key, what }; // 置きなおしたら、替える：離した知らせは、来ないことがある（Mac の ⌘ と一緒など）
+    };
+    const drop = () => {
+      keyed.current = null;
+    };
+    const release = ({ key }: KeyboardEvent) => {
+      if (key === keyed.current?.key) setTimeout(drop); // 押したことになるのは、離した知らせの、すぐあと
+    };
     window.addEventListener('pointerdown', down, true);
     window.addEventListener('pointercancel', cancel, true);
+    window.addEventListener('keydown', press, true);
+    window.addEventListener('keyup', release, true);
+    window.addEventListener('blur', drop);
     return () => {
       window.removeEventListener('pointerdown', down, true);
       window.removeEventListener('pointercancel', cancel, true);
+      window.removeEventListener('keydown', press, true);
+      window.removeEventListener('keyup', release, true);
+      window.removeEventListener('blur', drop);
     };
   }, [box, what]);
   return (event: MouseEvent) => {
     const one = (event.target as Element).closest(PRESS);
-    if (isKeyed(event)) return;
+    if (isKeyed(event)) {
+      if (keyed.current === null || keyed.current.what === what) return;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     const from = held.current;
     held.current = null;
     if (one === null) return;

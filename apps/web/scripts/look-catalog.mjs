@@ -367,7 +367,7 @@ export function catalogChecks({ admin, same, until, still, quiet, overflow, json
       await box(1).selectOption('精鋭（出す）');
       await box(2).selectOption('ボス（外す）');
       book.propose('3', 'normal');
-      await twice(go, 'body:has([data-notice=fail]) [data-open]', 'この分けに決める'); // 替わったすぐあとの押しも
+      await twice(go, `[data-open]:has(section[aria-label^="案は、普通"] select[aria-label="${kindName(3)}の分け"])`, 'この分けに決める'); // 替わったすぐあとの押しも（知らせを待つと、重い機械で、受けない間を過ぎる）
       await calm(page);
       await told(page, '敵の種類の案か、決めてあるものが、変わりました。');
       same('案が変わっていれば、決めない。選び直した分は残り、変わった案が入る', [book.at, await word(1), await word(2), await word(3)], [null, '精鋭（出す）', 'ボス（外す）', '普通（外す）']);
@@ -380,7 +380,8 @@ export function catalogChecks({ admin, same, until, still, quiet, overflow, json
       desk.does['map/kinds'] = (body) => { const answer = real(body); return body === null ? answer : null; }; // 届いたが、答えが来ない
       await go.click();
       await page.getByText('確認待ちは、ありません').waitFor();
-      same('答えだけが来なかったら、読み直して、決まったと言う', [await did(page), said(page, 'map/kinds').at(-1).stamp, [1, 2, 3].map((n) => said(page, 'map/kinds').at(-1).classes[n])], ['済ませた1件：敵の種類の分けを、決めました。地図には、次の更新（毎週）で出ます', '2'.padStart(16, '0'), ['elite', 'boss', 'normal']]);
+      await until(() => did(page), '済ませた1件：敵の種類の分けを、決めました。地図には、次の更新（毎週）で出ます'); // 並びが空になる、すぐあと
+      same('答えだけが来なかったら、読み直して、決まったと言う', [said(page, 'map/kinds').at(-1).stamp, [1, 2, 3].map((n) => said(page, 'map/kinds').at(-1).classes[n])], ['2'.padStart(16, '0'), ['elite', 'boss', 'normal']]);
       desk.does['map/kinds'] = real;
       quiet(page, '替わる');
       await page.context().close();
@@ -544,7 +545,7 @@ export function catalogChecks({ admin, same, until, still, quiet, overflow, json
       await carded(page, '試験の物1');
       await page.locator('header').first().waitFor(); // 頭は、あとから読む
       await still(page);
-      const above = (px) => page.evaluate((px) => { document.querySelector('header').style.paddingBottom = `${px}px`; }, px);
+      const above = (px) => page.evaluate((px) => { document.documentElement.style.overflowAnchor = 'none'; document.querySelector('header').style.paddingBottom = `${px}px`; }, px);
       const middle = async (name) => { const { x, y, width, height } = await button(page, name).boundingBox(); return [x + width / 2, y + height / 2]; };
       const tap = async (name) => page.touchscreen.tap(...(await middle(name)));
       const sent = () => page.desk.said.filter(([name]) => /^catalog|^map/.test(name)).length;

@@ -84,12 +84,12 @@ export function Changes({ title, all, instead }: { title: string; all: readonly 
               <dd>
                 <span className={styles.was}>
                   <span className="sr-only">前：</span>
-                  {was}
+                  <bdi>{was}</bdi>
                 </span>
                 <span aria-hidden="true"> → </span>
                 <span>
                   <span className="sr-only">後：</span>
-                  {now}
+                  <bdi>{now}</bdi>
                 </span>
               </dd>
             </div>

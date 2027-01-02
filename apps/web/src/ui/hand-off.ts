@@ -75,6 +75,32 @@ export function useHandOff(self: RefObject<HTMLElement | null>, within: string) 
   }, [self, within]);
 }
 
+/**
+ * box の中で、焦点のあった物が消えて、ほかの物も受け取らなければ、at に置く。近くの操作には、渡さない：続けて押すと、それが動く。
+ * 中の部品だけが作り直した分も、まとめて見つけるので、消える物ごとに付けなくてよい（動画の枠の中に居たときも）。
+ */
+export function useCatch(box: RefObject<HTMLElement | null>, at: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const root = box.current;
+    if (root === null) return;
+    let last: Element | null = null;
+    const look = () => {
+      const now = document.activeElement;
+      if (root.contains(now)) last = now;
+      if (last === null || last.isConnected) return;
+      last = null;
+      requestAnimationFrame(() => requestAnimationFrame(() => restSoon(() => at.current))); // 上の useHandOff（2こま後）に、先を譲る
+    };
+    root.addEventListener('focusin', look);
+    const watch = new MutationObserver(look);
+    watch.observe(root, { childList: true, subtree: true });
+    return () => {
+      root.removeEventListener('focusin', look);
+      watch.disconnect();
+    };
+  }, [box, at]);
+}
+
 /** 開いている入れ物が残っているのに、焦点が、その後ろか、どこにも無いか。後ろかは、借りた部品が、読み上げから隠す印で見る（続けて選べる一覧の入れ物は、後ろを隠さない）。 */
 function isStray(): boolean {
   const [box, at] = [last(OPEN), document.activeElement];

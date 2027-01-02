@@ -883,9 +883,11 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered
       await calm(page);
       same('続けて2度押しても、消えるのは1つ。焦点は、近くの操作へ', [await rows(), await page.evaluate(() => document.activeElement?.closest('[data-invited]') !== null)], [[ids[1], ids[2], '4'.repeat(18)], true]);
       desk.early['invitations/remove'] = null;
+      const reread = keep(desk, 'invitations');
       await button(page, `番号 ${ids[1]} を控えから消す`).click();
       await told(page, '控えから消すことができたか、分かりません');
-      same('できなければ、残る', (await rows()).length, 3);
+      same('できなければ、残る。「もう一度」と言ったら、読み直しの答えを待たずに、押せる', [(await rows()).length, await button(page, `番号 ${ids[1]} を控えから消す`).getAttribute('aria-disabled')], [3, null]);
+      reread();
 
       // できなかったあとの読み直しで、上の行が消えている（サーバーでは、消せていた）。
       await calm(page);
@@ -1719,8 +1721,8 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered
       for (const [what, width, height, hasTouch] of [['スマホ', 390, 664, true], ['PC', 1280, 720, false], ['横向き', 667, 375, true]]) {
         const page = await enter(browser, '/admin/queue', { width, height, hasTouch, desk: new Desk({ until: Date.now() + 30 * MINUTE, applications: [...Array(7)].map((_, i) => someone(i + 1)) }) });
         const press = (x, y) => (hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
-        /** 上に足す・減らす。 */
-        const above = (px) => page.evaluate((px) => { document.querySelector('header').style.paddingBottom = `${px}px`; }, px);
+        /** 上に足す・減らす。ページを送ってあると、ブラウザが送りを合わせて、画面の上では動かないことがある（動いていなければ、受ける）ので、合わせさせない。 */
+        const above = (px) => page.evaluate((px) => { document.documentElement.style.overflowAnchor = 'none'; document.querySelector('header').style.paddingBottom = `${px}px`; }, px);
         await carded(page, '走者1');
         // 頭は、別の束で、あとから届く。
         await page.locator('header').first().waitFor();
