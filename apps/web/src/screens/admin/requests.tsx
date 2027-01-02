@@ -17,7 +17,7 @@ import { CARD, DESK, isOpen, isTold, missWord, type Send, tellMiss, useCall, use
 import { Changes, Unread } from './parts.tsx';
 import type { Miss } from './pass.ts';
 import type { Settle, Source } from './queue.tsx';
-import { type Asked, changesOf, dateWord, exact, extrasOf, isDone, isIn, longer, type Outline, outlineOf, rejoined, renewed, rulesWord, sameFilm, type Waiting, type Whole } from './request-words.ts';
+import { type Asked, changesOf, dateWord, exact, extrasOf, isDone, isCounted, isIn, longer, type Outline, outlineOf, rejoined, renewed, rulesWord, sameFilm, type Waiting, type Whole } from './request-words.ts';
 
 const read = (client: Parameters<Send<never>>[0], options: Parameters<Send<never>>[1]) => client.api.admin.records.waiting.$get({ query: {} }, options);
 
@@ -151,10 +151,16 @@ export function useRequests(settled: Settle): Source {
       if (unsure.current.delete(id)) settled(gone);
     }
   }, [body, kept, settled]);
-  /** 外す。isMine：いま、ここで済ませた。ほかで済んでいたときは、手元の全部の数に、まだ入っているかが分からないので、引かずに、読み直す。 */
+  /** 外した申請の番号。続きを読んでいるあいだに増えていたら、その答えは、もう古い。 */
+  const dropped = useRef<string[]>([]);
+  /** 外す。isMine：いま、ここで済ませた。ほかで済んでいたときは、手元の全部の数に、確かに入っている分だけを引いて、読み直す。 */
   const drop = (one: Asked, isMine: boolean) => {
+    dropped.current.push(one.id);
     const isMoved = shown.current?.id === one.id && one.revision > shown.current.revision;
-    change((was) => ({ ...was, waiting: was.waiting.filter(({ id }) => id !== one.id), total: Math.max(0, was.total - (isMine && (isMoved || isIn(was, one)) ? 1 : 0)) }));
+    change((was: Waiting) => {
+      const isLess = isMine ? isMoved || isIn(was, one) : isCounted(was, one);
+      return { ...was, waiting: was.waiting.filter(({ id }) => id !== one.id), total: Math.max(0, was.total - (isLess ? 1 : 0)) };
+    });
     setStray(null);
     if (!isMine) void again();
   };
@@ -196,10 +202,14 @@ export function useRequests(settled: Settle): Source {
     if (after === null) return;
     setReading(true);
     setFailed(null);
+    const before = dropped.current.length;
     const reply = await call((client, options) => client.api.admin.records.waiting.$get({ query: { after } }, options));
     setReading(false);
-    if (reply.type === 'ok') change((was: Waiting) => (was.next === after ? longer(was, reply.body) : was));
-    else setFailed({ miss: reply, turn });
+    if (reply.type !== 'ok') return setFailed({ miss: reply, turn });
+    const late = dropped.current.slice(before);
+    change((was: Waiting) => (was.next === after ? longer(was, late.length === 0 ? reply.body : { ...reply.body, waiting: reply.body.waiting.filter(({ id }) => !late.includes(id)), total: was.total }) : was));
+    if (late.length > 0) void again();
+    return undefined;
   };
   // 読んである分の、終わり。済ませて外しても、戻らない。
   const [end, setEnd] = useState(0);
