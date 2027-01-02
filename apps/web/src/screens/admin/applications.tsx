@@ -4,7 +4,7 @@ import type { OkBody } from '../../api/ask.ts';
 import type { ApiClient } from '../../api/client.ts';
 import { useSession } from '../../app/context.tsx';
 import { whenWord } from '../../frame/band-words.ts';
-import { Act } from '../../ui/act.tsx';
+import { Button } from '../../ui/button.tsx';
 import { useFresh } from '../../ui/fresh.ts';
 import { clearFail, notify } from '../../ui/notice-list.ts';
 import styles from './admin.module.css';
@@ -154,13 +154,13 @@ function Applicant({ one, doing, setDoing, settle, left }: { one: Application } 
         {one.detached ? (
           <p className={styles.cannot}>Discord の番号が外れたアカウントなので、許可できません。</p>
         ) : (
-          <Act within="[data-open]" className={styles.approve} {...during('grant', grant)}>
+          <Button className={styles.approve} {...during('grant', grant)}>
             許可する
-          </Act>
+          </Button>
         )}
-        <Act within="[data-open]" tone="quiet" {...during('refuse', refuse)}>
+        <Button tone="quiet" {...during('refuse', refuse)}>
           見送る
-        </Act>
+        </Button>
         <p className={styles.note}>見送っても、相手の画面は「確認中」のままです。相手が、もう一度トークンを入れて申請すると、また、ここに並びます。</p>
       </div>
     </div>

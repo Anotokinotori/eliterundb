@@ -31,7 +31,8 @@ export function onMaps(lists: readonly MapEnemies[]): ReadonlyMap<string, OnMap>
   const all = new Map<string, OnMap>();
   for (const { id, name, elite, picture, marks } of lists.flatMap(({ kinds }) => kinds)) {
     const was = all.get(id);
-    all.set(id, { id, name, elite, picture: was?.picture ?? picture, marks: (was?.marks ?? 0) + marks.length });
+    // 名前は、地図ごとに欠けることがある。道具（readEnemies）と同じに、はじめの、空でないもの。
+    all.set(id, { id, name: was?.name || name, elite, picture: was?.picture ?? picture, marks: (was?.marks ?? 0) + marks.length });
   }
   return all;
 }
@@ -113,10 +114,10 @@ export const fateOf = ({ isShown, choice }: Row, said: Said): Fate => {
   const will = choice === null ? isShown : choice.shownAs(said);
   return isShown === will ? 'stays' : will ? 'returns' : 'leaves';
 };
-/** 合わせた数。kinds・marks：いま → 決めたあと。 */
+/** 合わせた数。kinds・marks：いま → 決めたあと。また出る種類の印の数は、いまの地図のデータに無いので、marks に入らない（少なくとも、の数になる）。 */
 export function totalsOf(rows: readonly Row[], saidOf: (row: Row) => Said) {
   const fates = rows.map((row) => ({ row, fate: fateOf(row, saidOf(row)) }));
   const marks = (all: readonly { readonly row: Row }[]) => all.reduce((sum, { row }) => sum + (row.on?.marks ?? 0), 0);
-  const [now, gone] = [fates.filter(({ row }) => row.on !== null), fates.filter(({ fate }) => fate === 'leaves')];
-  return { leaves: gone.length, returns: fates.filter(({ fate }) => fate === 'returns').length, kinds: [now.length, now.length - gone.length], marks: [marks(now), marks(now) - marks(gone)] } as const;
+  const [now, gone, back] = [fates.filter(({ row }) => row.on !== null), fates.filter(({ fate }) => fate === 'leaves'), fates.filter(({ fate }) => fate === 'returns')];
+  return { leaves: gone.length, returns: back.length, kinds: [now.length, now.length - gone.length + back.length], marks: [marks(now), marks(now) - marks(gone)] } as const;
 }

@@ -6,7 +6,6 @@ import { useGame } from '../../game/context.tsx';
 import { refinementMark, SAYS } from '../../game/labels.ts';
 import { fullName, weaponName } from '../../game/names.ts';
 import { CharacterFace, WeaponPicture } from '../../game/pictures.tsx';
-import { Act } from '../../ui/act.tsx';
 import { Button } from '../../ui/button.tsx';
 import { useFresh } from '../../ui/fresh.ts';
 import { announce, clearFail, notify } from '../../ui/notice-list.ts';
@@ -152,12 +151,12 @@ export function useRequests(settled: Settle): Source {
       if (unsure.current.delete(id)) settled(gone);
     }
   }, [body, kept, settled]);
-  /** 外す。isMine：いま、ここで済ませた。続きへ移った1件が、ほかで済んでいたときは、全部の数にまだ入っているかが分からないので、読み直す。 */
+  /** 外す。isMine：いま、ここで済ませた。ほかで済んでいたときは、手元の全部の数に、まだ入っているかが分からないので、引かずに、読み直す。 */
   const drop = (one: Asked, isMine: boolean) => {
     const isMoved = shown.current?.id === one.id && one.revision > shown.current.revision;
-    change((was) => ({ ...was, waiting: was.waiting.filter(({ id }) => id !== one.id), total: Math.max(0, was.total - ((isMoved && isMine) || isIn(was, one) ? 1 : 0)) }));
+    change((was) => ({ ...was, waiting: was.waiting.filter(({ id }) => id !== one.id), total: Math.max(0, was.total - (isMine && (isMoved || isIn(was, one)) ? 1 : 0)) }));
     setStray(null);
-    if (isMoved && !isMine) void again();
+    if (!isMine) void again();
   };
   const settle: Hand['settle'] = (one, did) => {
     unsure.current.delete(one.id);
@@ -305,10 +304,10 @@ function Request({ one, held, load, ensure, reread, rereadTwins, doing, setDoing
       </div>
       <div className={styles.acts}>
         {one.approvable ? (
-          <Act within="[data-open]" className={styles.approve} aria-keyshortcuts="A" {...during('approve', approve)}>
+          <Button className={styles.approve} aria-keyshortcuts="A" {...during('approve', approve)}>
             承認する
             <Key of="A" />
-          </Act>
+          </Button>
         ) : (
           <p className={styles.barred}>{BARRED}</p>
         )}
@@ -320,10 +319,10 @@ function Request({ one, held, load, ensure, reread, rereadTwins, doing, setDoing
           <div role="group" aria-label="断る訳" className={styles.reasons}>
             <p className={styles.note}>訳を押すと、断ります。本人には、この訳だけが見えます。</p>
             {DECLINE_REASONS.map((why, i) => (
-              <Act key={why} within="[data-open]" tone="quiet" aria-keyshortcuts={String(i + 1)} {...during(why, decline(why))}>
+              <Button key={why} tone="quiet" aria-keyshortcuts={String(i + 1)} {...during(why, decline(why))}>
                 {DECLINE_WORDS[why]}
                 <Key of={String(i + 1)} />
-              </Act>
+              </Button>
             ))}
           </div>
         ) : null}

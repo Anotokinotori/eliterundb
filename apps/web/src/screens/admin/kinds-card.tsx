@@ -3,13 +3,10 @@ import { memo, type MouseEvent, useCallback, useEffect, useMemo, useRef, useStat
 import { useClient } from '../../app/context.tsx';
 import { whenWord } from '../../frame/band-words.ts';
 import { Waiting } from '../../frame/says.tsx';
-import { Act } from '../../ui/act.tsx';
 import { Button } from '../../ui/button.tsx';
 import { useFresh } from '../../ui/fresh.ts';
-import { notify } from '../../ui/notice-list.ts';
 import { OpenBelowIcon } from '../../ui/icons.tsx';
 import styles from './admin.module.css';
-import { CARD, useStill } from './desk.ts';
 import { KindMap, type NoMap } from './kind-map.ts';
 import { fateOf, type Group, groupsOf, type Live, nameOf, type Row, SAID, type Said, totalsOf, wordOf } from './kind-rows.ts';
 import type { KindsProps } from './kinds.tsx';
@@ -53,14 +50,7 @@ export function KindsCard(props: KindsProps) {
 
 type CompareProps = KindsProps & { live: Live | null; why: NoMap | null; map: KindMap; turn: number; again: () => void };
 function Compare({ body, picks, setPicks, doing, decide, close, live, why, map, turn, again }: CompareProps) {
-  const staying = useStill();
   const { stamp } = body;
-  const before = useRef(stamp);
-  useEffect(() => {
-    if (before.current === stamp) return;
-    before.current = stamp;
-    notify({ tone: 'fail', key: CARD, still: staying(), text: '敵の種類の案か、決めてあるものが、変わりました。もう1度見くらべてから、押してください。選び直した分は、残してあります。' });
-  }, [stamp, staying]);
   const fresh = useFresh(stamp);
   const groups = useMemo(() => groupsOf(body, live), [body, live]);
   const rows = groups.flatMap((group) => group.rows);
@@ -69,15 +59,19 @@ function Compare({ body, picks, setPicks, doing, decide, close, live, why, map, 
     return pick?.name === row.name ? pick.said : (row.choice?.first ?? null); // 名前が替わっていれば、別の物かもしれないので、選び直した分は使わない
   };
   const totals = totalsOf(rows, saidOf);
-  /** 全部を、選び直す。 */
-  const fill = (saidOf: (id: string, proposed: Said) => Said) => setPicks(() => new Map(rows.flatMap(({ id, name, choice }) => (choice === null ? [] : [[id, { name, said: saidOf(id, choice.proposed) }] as const]))));
+  /** 全部を、選び直す。undefined：選び直した分にしない（あとで案が変わったら、変わった案になる）。 */
+  const fill = (to: (id: string, choice: NonNullable<Row['choice']>) => Said | undefined) =>
+    setPicks(() => new Map(rows.flatMap(({ id, name, choice }) => {
+      const said = choice === null ? undefined : to(id, choice);
+      return said === undefined ? [] : [[id, { name, said }] as const];
+    })));
   const choose = useCallback((row: Row, said: Said) => setPicks((was) => new Map(was).set(row.id, { name: row.name, said })), [setPicks]);
   const press = ({ timeStamp }: MouseEvent) => {
     if (doing || fresh(timeStamp)) return;
     decide(stamp, Object.fromEntries(rows.flatMap((row) => (row.choice === null ? [] : [[row.id, saidOf(row)]]))));
   };
   const { before: earlier } = body;
-  const shown = (i: 0 | 1) => live !== null && <p>{`${totals.kinds[i]}種類・印 ${totals.marks[i].toLocaleString('ja-JP')}`}</p>;
+  const shown = (i: 0 | 1) => live !== null && <p>{`${totals.kinds[i]}種類・印 ${totals.marks[i].toLocaleString('ja-JP')}${i === 1 && totals.returns > 0 ? ' 以上' : ''}`}</p>;
   const facts = [
     body.at === null ? 'まだ、1度も決めていません。' : `さいごに決めたのは、${whenWord(body.at)}。`,
     live !== null && live.record.used === null && '地図のデータを作る道具の記録が、読めませんでした。公式の区分と、さいごに決めたものが、もう地図に出ているかは、分かりません。',
@@ -90,9 +84,9 @@ function Compare({ body, picks, setPicks, doing, decide, close, live, why, map, 
         <p className={styles.miss}>
           <span>{NO_MAP[why]}絵と印の数は、出ません。名前で見くらべて、決められます。</span>
           {why === 'nowhere' ? null : (
-            <Act within="[data-open]" size="s" aria-disabled={doing} onClick={() => doing || again()}>
+            <Button size="s" aria-disabled={doing} onClick={() => doing || again()}>
               地図を読み直す
-            </Act>
+            </Button>
           )}
         </p>
       )}
@@ -123,11 +117,11 @@ function Compare({ body, picks, setPicks, doing, decide, close, live, why, map, 
         ))}
       </div>
       <div className={styles.acts}>
-        <Act within="[data-open]" className={styles.approve} pending={doing} onClick={press}>
+        <Button className={styles.approve} pending={doing} onClick={press}>
           この分けに決める
-        </Act>
+        </Button>
         <p className={styles.note}>並んでいるものの全部が、右のとおりに決まります。地図に出るのは、次の更新（毎週）です。あとから、決め直せます。</p>
-        <Button size="s" tone="quiet" aria-disabled={doing} onClick={() => doing || fill((_, proposed) => proposed)}>
+        <Button size="s" tone="quiet" aria-disabled={doing} onClick={() => doing || fill((_, { first, proposed }) => (first === proposed ? undefined : proposed))}>
           案のとおりに、選び直す
         </Button>
         {earlier === null ? null : (
@@ -136,9 +130,9 @@ function Compare({ body, picks, setPicks, doing, decide, close, live, why, map, 
           </Button>
         )}
         {close === null ? null : (
-          <Act within="[data-open]" size="s" tone="quiet" aria-disabled={doing} onClick={() => doing || close()}>
+          <Button size="s" tone="quiet" aria-disabled={doing} onClick={() => doing || close()}>
             決め直すのをやめる
-          </Act>
+          </Button>
         )}
       </div>
     </div>

@@ -491,7 +491,11 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       await lost.locator('[data-open]').getByText('この申請の全部を、読めませんでした。', { exact: false }).waitFor();
       await still(lost);
       same('分からないうちは、もう無いと言わない', (await now(lost)).slice(0, 2), ['走る人1', '']);
-      await calm(lost);
+      // 一覧が届くと、ひとりでに、もう1度読む。それが飛んでいるあいだに答えを戻すと、押す前に直って、「もう一度」が消える。
+      for (let was = -1; was !== lost.desk.count('records/one');) {
+        was = lost.desk.count('records/one');
+        await lost.waitForTimeout(1200);
+      }
       lost.desk.does['records/one'] = answers;
       await button(lost.locator('[data-open]'), 'もう一度').click();
       await told(lost, CHANGED);
@@ -523,6 +527,23 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
         same(`${how}気づいたあとも、数はそのまま`, (await now(both))[2], '確認待ち13件');
         quiet(both, `移ったあとに、もう無い・${how}`);
         await both.context().close();
+      }
+
+      // 続きの中の1件を開いているあいだに、ほかで済んだ（か、承認が届いて、答えだけが来なかった）。読み直した数には、もう入っていない。
+      for (const how of ['ほかで済んだ', '答えだけが来ない']) {
+        const deep = await long();
+        await button(deep, '走る人12を開く').click();
+        await carded(deep, '走る人12');
+        await ready(deep);
+        deep.book.drop(uuid('a', 12));
+        if (how === '答えだけが来ない') deep.desk.early['records/approve'] = null;
+        await button(deep, '承認する').click();
+        await carded(deep, '走る人1');
+        await until(async () => (await now(deep))[2], '確認待ち13件');
+        await still(deep);
+        same(`続きの中の1件が、もう無い（${how}）：数から、2度は引かない`, (await now(deep))[2], '確認待ち13件');
+        quiet(deep, `続きの中で、もう無い・${how}`);
+        await deep.context().close();
       }
     },
 
@@ -640,6 +661,22 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       await lose('「断る」に居て、1 で断り、入室の申請に替わる', mixed, button(mixed, '断る'), () => mixed.keyboard.press('1'));
       await carded(mixed, '走者1');
       quiet(mixed, '焦点・入室');
+      await mixed.context().close();
+
+      // 承認・許可のボタンが、次の1件では無い：となりの「断る」「見送る」に、焦点が移らない。
+      const gone = await open([asked(1), asked(2, { approvable: false })]);
+      await lose('「承認する」に居て、次は、承認できない申請', gone, button(gone, '承認する'), () => gone.keyboard.press('Enter'));
+      await carded(gone, '走る人2');
+      await gone.context().close();
+      const barred = await look(browser, [], { desk: { applications: [someone(1), someone(2, { detached: true, discordId: null })] } });
+      await carded(barred, '走者1');
+      await lose('「許可する」に居て、次は、許可できない申請', barred, button(barred, '許可する'), () => barred.keyboard.press('Enter'));
+      await carded(barred, '走者2');
+      await calm(barred);
+      await barred.keyboard.press('Enter');
+      await calm(barred);
+      same('Enter を続けても、見送らない', [await card(barred), barred.desk.said.filter(([what]) => what === 'applications/refuse').length], ['走者2', 0]);
+      await barred.context().close();
     },
 
     async '申請：替わってすぐの押しと、置いたままのキー'(browser) {
