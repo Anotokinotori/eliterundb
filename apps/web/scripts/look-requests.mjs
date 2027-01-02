@@ -502,7 +502,7 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       await shown(page, 1);
       await ready(page);
       page.book.find(uuid('a', 1)).approvable = false; // 添えたルートの番号が、ほかで使われた
-      await button(page, '承認する').click();
+      await button(page, '承認する').press('Enter'); // WebKit は、マウスで押したボタンに、焦点を置かない
       await page.locator('[data-open]').getByText('添えたルートの番号が、もう使われている', { exact: false }).waitFor();
       await still(page);
       same('承認のボタンはもう無いので、「もう一度、押してください」と言わない', [await card(page), await button(page, '承認する').count(), await never(), await page.evaluate(() => document.activeElement === document.body)], ['走る人1', 0, [], false]);
