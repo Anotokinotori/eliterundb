@@ -261,6 +261,7 @@ export function catalogChecks({ admin, same, until, still, quiet, overflow, json
       await open(page).getByText('絵を取れません').waitFor();
       same('絵が届かなくても、枠は同じ。決めることはできる', [await shot(), await button(page, '承認する（限定）').getAttribute('aria-disabled')], [was, 'false']);
       shelf.lost.clear();
+      await calm(page); // 「もう一度」が、出たばかり
       await button(page, 'もう一度').click();
       await until(() => open(page).getByRole('img', { name: '試験の物6の絵' }).evaluate((el) => el.naturalWidth).catch(() => 0), 256);
       quiet(page, '替わる');
