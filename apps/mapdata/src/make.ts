@@ -36,7 +36,7 @@ const OURS = /^\/(?:_headers|maps\.json|make\.json|tiles\/\d+-[0-9a-f]{16}\/-?\d
 /**
  * 道具だけが読む、記録。`tiles`：地図 → 今の組のもと（公式の版と、大きさ・原点）。`pictures`：公式の場所 → 直した絵の道。
  * `classes`：敵の種類 → さいごに見た、公式の区分（隠している種類は、配るデータに無い）。`lapsed`：そのうち、今の公式に、
- * 種類はあって、区分が無いもの（前の区分のまま扱う。管理者が見比べる道具が、読む）。
+ * 種類はあって、区分が無いもの（前の区分のまま扱う。管理者が見くらべる画面が、読む）。
  * `extra`：今の印に使った、追加の分類。`noticed`：もう知らせたことの、鍵（kinds.ts）。`before`：1つ前の一覧。
  * `lapsed`・`extra`・`noticed` は、無くても・読めなくても、ほかの欄を使う（それだけのために、全部を取り直さない）。
  */
@@ -420,7 +420,7 @@ export async function make(options: MakeOptions): Promise<Made> {
   const marks = Object.fromEntries(maps.flatMap(({ id }) => (sheets[id] === undefined ? [] : [[id, sheets[id]]])));
   // 一覧が同じでも、載せ直すとき：そう頼まれた・名指しで取り直した（一覧にあるのに、置き場所に無いとき、一覧は同じになる）・ヘッダーか設定が変わった・
   // 作り方の番号か、公式の版か、隠している敵の種類か、区分が外れている種類か、知らせたことだけが変わった（記録を進めないと、毎週、同じ
-  // タイルを取り直す・次に区分が外れても、分からない・見比べる道具が、外れたことを知らない・同じ知らせを、くり返す）。
+  // タイルを取り直す・次に区分が外れても、分からない・見くらべる画面が、外れたことを知らない・同じ知らせを、くり返す）。
   if (sameIndex && again.size === 0 && !options.republish && usable?.config === config && isDeepStrictEqual([usable.tiles, usable.classes, usable.lapsed, usable.extra, usable.noticed], [marks, known, lapsed, used, noticed])) {
     // 作れなかった部品があれば、取れた分を、残しておく（次に走らせたとき、公式から、取り直さない）。
     if (failed.length === 0) await clearWork(work);

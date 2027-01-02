@@ -1,7 +1,7 @@
 // 記録の道（本人の道は DK-0126、管理者の道は DK-0135）の、本文の形と、大きさの上限。
+import { DECLINE_REASONS } from '@eliterundb/api-contract';
 import { publicRouteSchema, publicRouteVersionSchema, RECORD_PARTS, recordContentSchema, recordIdSchema, runnerIdSchema, runnerNameSchema, srcRunIdSchema, submittedRecordSchema } from '@eliterundb/domain';
 import { z } from 'zod';
-import { DECLINE_REASONS } from './moderate.ts';
 import { RECORD_STATES } from './runners.ts';
 import { SRC_PAGE } from './src-read.ts';
 

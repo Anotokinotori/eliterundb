@@ -22,7 +22,7 @@ const DAY = 24 * 60 * MINUTE;
 const NOW = Date.now();
 const someone = (n, more = {}) => ({ accountId: `p${n}`, discordId: `10000000000000000${n}`.slice(-18), detached: false, discordName: `走者${n}`, appliedAt: NOW - DAY + n * MINUTE, invited: false, ...more });
 
-export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same, until, still, at, link, quiet, overflow, healthy, json, NOBODY, engine, renew }) {
+export function adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered, same, until, still, at, link, quiet, overflow, healthy, json, NOBODY, engine, renew }) {
   const WHO = (more = {}) => json(200, { id: 'a1', admitted: true, suspended: false, withdrawing: null, name: { ja: '走者', romaji: 'Runner' }, admin: false, ...more });
   const CHIEF = WHO({ admin: true });
   const refusal = (code) => json(REFUSALS[code], { error: code });
@@ -30,10 +30,11 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
   const dialog = (page, name) => page.getByRole('dialog', { name, exact: true });
   const field = (page, name) => page.getByRole('textbox', { name, exact: true });
 
-  /** 作り物の、管理のサーバー。ログイン1つ（タブがいくつあっても、同じ）。early：次の答えを、替える（道 → 答え。null は、届かない。続けて替えるなら、並べる）。held：答える前に待つ物（道 → Promise）。 */
+  /** 作り物の、管理のサーバー。ログイン1つ（タブがいくつあっても、同じ）。early：次の答えを、替える（道 → 答え。null は、届かない。続けて替えるなら、並べる）。held：答える前に待つ物（道 → Promise）。does：ほかの道の、ふだんの答え（道 → 関数）。 */
   class Desk {
     constructor(more = {}) {
       Object.assign(this, { who: 'a1', until: 0, given: null, skew: 0, applications: [], invitations: [], stops: [], halt: { all: false, site: false, later: false, features: [], readable: true }, early: {}, held: {}, asked: [], said: [], limit: 200, notices: [], since: null, log: [], ...more });
+      this.does = { 'records/waiting': () => json(200, { waiting: [], total: 0, next: null }), catalog: () => json(200, { waiting: [], waitingTotal: 0, declined: [], source: { missing: [] } }), 'map/kinds': () => json(200, { stamp: '0'.repeat(16), at: null, items: [], waitingTotal: 0, before: null }), ...more.does };
     }
     now() {
       return Date.now() + this.skew;
@@ -53,7 +54,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
         else this.early[name] = early;
         return first;
       }
-      if (account !== this.who) return refusal('other-account');
+      if (account !== this.who && name !== 'catalog/picture') return refusal('other-account'); // 絵は、<img> が頼む：見出しを付けられない
       if (name === 'passkey/challenge') {
         this.given = { value: b64(randomBytes(32)), at: this.now() };
         return json(200, { challenge: this.given.value, rpId: 'localhost', credentialIds: [PASSKEY.id], userVerification: 'required', timeoutMs: 5 * MINUTE });
@@ -125,7 +126,8 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
         const older = this.log.filter(({ id }) => id < Number(query.get('before') ?? Infinity));
         return json(200, { entries: older.slice(0, 200), more: older.length > 200 });
       }
-      return refusal('not-found');
+      const answer = this.does[name]?.(body, query);
+      return answer === undefined ? refusal('not-found') : answer;
     }
   }
 
@@ -139,7 +141,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       look: { mode, ...look },
       api: { session, health: health(), ...api },
       before: async (p, context) => {
-        p.on('request', (r) => { if (/\/assets\/(queue|ops|head|stop|parts)-[\w-]{8}\.js/.test(r.url())) got.push(r.url()); });
+        p.on('request', (r) => { if (/\/assets\/(queue|ops|head|stop|parts|kinds-card)-[\w-]{8}\.js/.test(r.url())) got.push(r.url()); });
         await context.route('**/api/admin/**', async (route) => {
           const request = route.request();
           const { pathname, searchParams } = new URL(request.url());
@@ -262,7 +264,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
   const SIZES = [[320, 640, 100], [390, 780, 100], [768, 1024, 100], [1280, 800, 100], [844, 390, 100], [320, 640, 200], [390, 780, 200], [768, 1024, 200], [1280, 800, 200]];
   const trio = () => [someone(1, { invited: true }), someone(2), someone(3)];
 
-  return { WHO, CHIEF, Desk, someone, enter, pass, checks: {
+  return { WHO, CHIEF, Desk, someone, enter, pass, button, card, carded, did, rest, focused, told, fails, ever, keep, calm, twice, seen, lost, SIZES, checks: {
     async '管理：入口を通す'(browser) {
       const waiting = { admin: true, admitted: false, name: null };
       for (const mode of ['approval', 'token', 'open']) {
@@ -583,7 +585,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       await askAgain(page, { session: CHIEF });
       await button(page, PRESS).click();
       await until(() => desk.count('passkey/challenge'), 2);
-      const frees = ['applications', 'records/daily'].map((name) => keep(desk, name)); // 答えが来ると、確かめの窓が重なる
+      const frees = ['applications', 'records/waiting', 'catalog', 'map/kinds', 'records/daily'].map((name) => keep(desk, name)); // 答えが来ると、確かめの窓が重なる
       desk.who = 'b1';
       await ring(page, WHO({ id: 'b1', admin: true }));
       same('別の人に替わったら、前の人の一覧も、数も、すぐ外す', [await until(() => card(page), '確認待ち'), (await text(page)).includes('走者1'), await page.getByRole('navigation', { name: '管理者の画面' }).textContent()], ['確認待ち', false, '確認待ち運用']);
@@ -875,14 +877,32 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       await button(page, '足す').click();
       await told(page, 'もう、控えにあります');
       same('もうある番号は、増やさない', (await rows()).length, 4);
+      await calm(page); // 誤りの文が消えて、並びが上がったばかり
       await button(page, `番号 ${ids[0]} を控えから消す`).dblclick();
       await until(async () => (await rows()).length, 3);
       await calm(page);
       same('続けて2度押しても、消えるのは1つ。焦点は、近くの操作へ', [await rows(), await page.evaluate(() => document.activeElement?.closest('[data-invited]') !== null)], [[ids[1], ids[2], '4'.repeat(18)], true]);
       desk.early['invitations/remove'] = null;
+      const reread = keep(desk, 'invitations');
       await button(page, `番号 ${ids[1]} を控えから消す`).click();
       await told(page, '控えから消すことができたか、分かりません');
-      same('できなければ、残る', (await rows()).length, 3);
+      same('できなければ、残る。「もう一度」と言ったら、読み直しの答えを待たずに、押せる', [await until(() => button(page, `番号 ${ids[1]} を控えから消す`).getAttribute('aria-disabled'), null), (await rows()).length], [null, 3]);
+      reread();
+
+      // できなかったあとの読み直しで、上の行が消えている（サーバーでは、消せていた）。
+      await calm(page);
+      const count = desk.count('invitations/remove');
+      const last = `番号 ${'4'.repeat(18)} を控えから消す`;
+      await page.setViewportSize({ width: 1280, height: 1600 });
+      const hit = await slip(button(page, `番号 ${ids[2]} を控えから消す`));
+      desk.early['invitations/remove'] = json(429, {}, { 'retry-after': '20' });
+      desk.invitations.shift();
+      await button(page, `番号 ${ids[1]} を控えから消す`).press('Enter');
+      same('消そうとした所に、次の番号の「消す」が来た', await hit(), last);
+      await calm(page);
+      same('ずれた直後は、消さない', [desk.count('invitations/remove') - count, await rows()], [1, [ids[2], '4'.repeat(18)]]);
+      await button(page, last).click();
+      same('間を置けば、消せる', await until(rows, [ids[2]]), [ids[2]]);
       quiet(page, '控え');
     },
 

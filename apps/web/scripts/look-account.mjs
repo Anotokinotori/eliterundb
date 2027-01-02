@@ -4,7 +4,7 @@ import { SYNC_KINDS } from '@eliterundb/sync';
 import { CANCEL, Cloud, ERASE, KEEP, LINK, LIST, refusedWith, SYNC, UNLINK, WITHDRAW } from '../src/sync/fakes.ts';
 import { firstGoto } from './look-goto.ts';
 
-export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until, still, link, menu, sheet, quiet: noTrouble, overflow, shownOf, healthy, json, NOBODY, engine, shutStore }) {
+export function accountChecks({ FRAME, open, hold, serve, askAgain, slip, same, until, still, link, menu, sheet, quiet: noTrouble, overflow, shownOf, healthy, json, NOBODY, engine, shutStore }) {
   /** 見本の応答のヘッダーは、どの環境でも同じ行だけなので、環境ごとに決める、ゲームの画像の置き場所を、読めない。編成が、頭文字で出る。 */
   const quiet = (page, what) => noTrouble({ troubles: page.troubles.filter((text) => !text.includes('localhost:8281')) }, what);
   const NAME = { ja: 'かなで', romaji: 'Kanade' };
@@ -1180,7 +1180,8 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
       await go(page, 'やめる');
       await until(() => dialog(page).count(), 0);
       await button(page, 'ログアウト').click();
-      same('そこでログアウトすると、はじめての人の札になる。端末のデータを消す操作は、残る', [await titled(page, 'アクセストークン'), await button(page, 'この端末のデータを消す').count()], [1, 1]);
+      const heads = () => page.getByRole('heading').allTextContents();
+      same('そこでログアウトすると、はじめての人の札になる。端末のデータを消す操作は、残る', [await until(heads, ['アクセストークン']), await button(page, 'この端末のデータを消す').count(), page.api.asked.filter((name) => name === 'session/sign-out').length], [['アクセストークン'], 1, 1]);
       await ring(page, WHO({ withdrawing: { dueAt: withdrawing.dueAt } }));
       await titled(page, '退会の手続き中です');
       await page.route('**/api/withdrawal/cancel', async (route) => { page.api.session = WHO(); await route.fallback(); });
@@ -1671,6 +1672,7 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
       await page.waitForTimeout(600);
       await act(page, 'trash', 2).click();
       await failure(page, 'ルート2を戻しました');
+      await until(async () => (await lines(page, 'trash')).length, 2); // 行が減って、下の並びが上がるのは、知らせより、あとのことがある
       await page.waitForTimeout(600);
       await act(page, 'stash', 0).click();
       same('先にごみ箱から戻せば、重ねられる', await until(async () => (await values(page, 'route'))[uuid(2)]?.name, '前の名前'), '前の名前');
@@ -1727,6 +1729,55 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, same, until,
       await act(pc, 'stash').click();
       same('戻せば、もう1台にも届く', [await until(() => box(pc, 'ルート').isChecked(), true), await until(() => choices(cloud)?.route, true)], [true, true]);
       quiet(pc, 'ぶつかった');
+    },
+
+    async 'アカウント：押すまぎわに、並びがずれる'(browser) {
+      // ほかのタブで戻した分が、いちばん上に足される。
+      const page = await leftOn(browser, {
+        items: [item('route', uuid(1), route(1, 'いまの名前')), item('route', uuid(3), route(3, '書き換わる名前'))],
+        trash: [left('route', uuid(3), route(3))],
+        stash: [left('route', uuid(1), { name: '前の名前' }, { why: 'lost', whole: false }), left('run', uuid(4), { date: 5 }, { why: 'restored', whole: true })],
+      });
+      await until(() => bins(page).then((all) => all?.length), 2);
+      await show(page, 'stash');
+      await act(page, 'stash').click();
+      await until(() => act(page, 'stash').textContent(), '捨てる');
+      await settled(page);
+      const beside = await page.context().newPage();
+      await firstGoto(beside, `${FRAME}/account`);
+      await until(() => bins(beside).then((all) => all?.length), 2);
+      await show(beside, 'trash');
+      await beside.waitForLoadState('networkidle'); // あとから届いた物で並びがずれると、そのすぐあとの押しは、受けない
+      await settled(beside);
+      const bin = await slip(act(page, 'stash', 1));
+      await act(beside, 'trash').click();
+      same('「戻す」の所に、上の行の「捨てる」が来た', [await bin(), await until(() => bins(beside).then((all) => all?.[0]), 'この端末のごみ箱 空です')], ['実走の記録を捨てる', 'この端末のごみ箱 空です']);
+      await settled(page);
+      same('ずれた直後は、捨てない', [(await lines(page, 'stash')).length, await act(page, 'stash', 1).textContent()], [3, '捨てる']);
+      await act(page, 'stash', 1).click();
+      same('間を置けば、捨てられる', await until(async () => (await lines(page, 'stash')).length, 2), 2);
+      quiet(page, '戻すの並び');
+      await page.context().close();
+
+      // 画面へ戻って読み直したら、ほかの所で外した端末が、消えている。
+      const cloud = cloudOf();
+      const { devices } = cloud.person('a1');
+      for (const i of [0, 1]) devices.set(`d${i}`, Date.now() + i);
+      const pc = await linked(browser, cloud);
+      await button(pc, 'つないだ端末を見る').click();
+      const off = part(pc).locator('[data-devices] li button');
+      await until(() => off.count(), 2);
+      await settled(pc);
+      await pc.setViewportSize({ width: 1280, height: 1600 }); // 送っていると、縮んだ分だけ戻り、指の下が同じ行のままのことがある
+      const list = await slip(off.first());
+      devices.delete('d0');
+      await pc.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      same('外そうとした所に、次の端末の「外す」が来た', await list(), '種類の分からない端末を外す');
+      await settled(pc);
+      same('ずれた直後は、外さない', [cloud.count(UNLINK), devices.has('d1'), await off.count()], [0, true, 1]);
+      await off.click();
+      same('間を置けば、外せる', await until(() => devices.has('d1'), false), false);
+      quiet(pc, '端末の並び');
     },
 
     async 'アカウント：戻す物が多い・長い・幅'(browser) {
