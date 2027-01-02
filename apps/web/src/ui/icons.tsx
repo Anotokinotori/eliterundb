@@ -24,6 +24,7 @@ import {
   LogOut,
   type LucideIcon,
   Map as MapFold,
+  MapPinPlus,
   Maximize,
   Menu,
   Minus,
@@ -33,6 +34,7 @@ import {
   Play,
   Plus,
   Podium,
+  Redo2,
   RefreshCcwDot,
   Route,
   Search,
@@ -40,6 +42,8 @@ import {
   ShieldUser,
   Sparkle,
   Timer,
+  Trash2,
+  Undo2,
   UserRound,
   Video,
   X,
@@ -96,3 +100,7 @@ export const ZoomOutIcon = /* @__PURE__ */ icon(Minus);
 export const LayersIcon = /* @__PURE__ */ icon(Layers); // 地図に出す印を選ぶ
 export const RaiseIcon = /* @__PURE__ */ icon(ChevronUp); // 下の板を、上へ広げる（たたむのは OpenBelowIcon）
 export const LessIcon = /* @__PURE__ */ icon(Minus); // 数を減らす（増やすのは AddIcon）
+export const PlaceIcon = /* @__PURE__ */ icon(MapPinPlus); // 地図に、地点を置く
+export const UndoIcon = /* @__PURE__ */ icon(Undo2); // 直したことを、元に戻す
+export const RedoIcon = /* @__PURE__ */ icon(Redo2);
+export const EraseIcon = /* @__PURE__ */ icon(Trash2);

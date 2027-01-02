@@ -1,14 +1,16 @@
 // ルートの画面が、端末の保存から読むもの。どれも、変わるたびに読み直す（ほかのタブ・同期で届いた分も）。
-import type { Route, RouteId, RouteVersion } from '@eliterundb/domain';
+import { addressOf, cut, type Route, type RouteId, type RouteVersion } from '@eliterundb/domain';
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useDevice } from '../../app/device.tsx';
 import { useLive } from '../../app/live.ts';
 import { type BeatenRoute, type LostDraft, type Missing, type Ran, readBeaten, readByNumber, readLost, readMissing, readRan, readRoutes, readState, type RouteState, type RouteView } from '../../routes/route-drafts.ts';
+import type { MapShown } from '../../map/stage.ts';
+import { useHere, useSite } from '../../navigation/here.ts';
 import type { Records } from '../../store/records.ts';
 import type { SyncStatus } from '../../sync/runner.ts';
 import { isKeyed, useFresh } from '../../ui/fresh.ts';
 import { restSoon } from '../../ui/hand-off.ts';
-import { useHalf } from '../../workspace/workspace.tsx';
+import { useHalf, useSide } from '../../workspace/workspace.tsx';
 
 /** 端末の保存を、読めない。 */
 export const UNREADABLE = 'unreadable';
@@ -152,4 +154,25 @@ export function useKeptFocus(): void {
     const then = (count: number, act: () => void) => void requestAnimationFrame(() => (count > 1 ? then(count - 1, act) : act()));
     then(3, () => restSoon(() => document.getElementById(titleId)));
   });
+}
+
+/** 地図の一覧（名前を引く）。届くまで、空。 */
+export function useMaps(): MapShown['maps'] {
+  const side = useSide();
+  return useSyncExternalStore(side?.stage.subscribe ?? NEVER, () => side?.stage.shown().maps ?? NO_MAPS);
+}
+const NO_MAPS: MapShown['maps'] = [];
+const NEVER = () => () => {};
+
+export const LIST = { to: addressOf('huntRoutes'), name: 'ルートの一覧' };
+/** 一覧（か、`to`）へ戻る。履歴の1つ前がそこなら、そこへ（流していた所も、前のまま）。違えば、無くなった物の住所を、履歴に残さない。 */
+export function useLeave() {
+  const site = useSite();
+  const { depth, from } = useHere();
+  const isHere = useStay();
+  return (to: string = LIST.to) => {
+    if (!isHere()) return;
+    if (depth > 0 && from !== null && cut(from).path === cut(to).path) site.back(to);
+    else site.go(to, { replace: true });
+  };
 }

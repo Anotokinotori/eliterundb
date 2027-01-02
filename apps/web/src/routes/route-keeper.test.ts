@@ -5,7 +5,7 @@ import type { Route, RouteDraft, RouteVersion } from '@eliterundb/domain';
 import { watchLive } from '../app/watch.ts';
 import { mark, markOf, Phone, twoPhones, World } from './fakes.ts';
 import { readLost, readNewDrafts, readRoute } from './route-drafts.ts';
-import { copyRoute, renameRoute, type RouteKeeper, type Saved } from './route-keeper.ts';
+import { bringDraftBack, copyRoute, renameRoute, type RouteKeeper, type Saved } from './route-keeper.ts';
 
 let world: World;
 const worlds: World[] = [];
@@ -697,5 +697,58 @@ describe('出来事が重なったとき', () => {
     const row = (await a.records.trash()).find(({ kind }) => kind === 'route');
     expect(await a.records.restoreTrash(row?.n as number)).toBe('done');
     expect([await currentOn(a, route), await seenOn(a, route)]).toEqual([1, { ongoing: [], plans: [1], lost: [] }]);
+  });
+});
+
+describe('直しかけを捨てる', () => {
+  it('捨てると、消える。順番を待っている keep も、離れるときも、同じ中身を、また作らない。戻すと、同じ中身の1件になる', async () => {
+    const { a, route } = await start();
+    const keeper = await a.edit(route);
+    await keeper.keep(mark(2));
+    const waiting = keeper.keep(mark(3));
+    const dropped = await keeper.discard();
+    await waiting;
+    await keeper.keep(mark(3));
+    await keeper.leave();
+    expect([await draftsOn(a), dropped && markOf(dropped), dropped?.base?.route]).toEqual([[], 3, route.id]);
+    const back = await bringDraftBack(a.records, dropped as RouteDraft);
+    expect([(await draftsOn(a)).map(markOf), back.createdAt, back.id === dropped?.id, await currentOn(a, route)]).toEqual([[3], dropped?.createdAt, false, 1]);
+  });
+  it('捨てたあとで直したら、もとの版から、新しい直しかけになる', async () => {
+    const { a, route, first } = await start();
+    const keeper = await a.edit(route);
+    await keeper.keep(mark(2));
+    await keeper.discard();
+    expect([await keeper.keep(mark(4)), (await draftsOn(a)).map(({ base, stops }) => [base?.version, markOf({ stops })])]).toEqual(['kept', [[first.id, 4]]]);
+  });
+  it('直していなければ、捨てる物は無い。まだ書けていない姿も、捨てたものとして返す', async () => {
+    const { a, route } = await start();
+    expect(await (await a.edit(route)).discard()).toBeNull();
+    const keeper = await a.edit(route);
+    vi.spyOn(a.records, 'together').mockRejectedValueOnce(new Error('書けない'));
+    await expect(keeper.keep(mark(5))).rejects.toThrow('書けない');
+    const dropped = await keeper.discard();
+    await keeper.leave();
+    expect([dropped && markOf(dropped), await draftsOn(a)]).toEqual([5, []]);
+  });
+  it('ほかのタブが、同じ行に書いていたら、その行には、触らない', async () => {
+    const { a, route } = await start();
+    const first = await a.edit(route);
+    await first.keep(mark(2));
+    const other = a.resume((await draftsOn(a))[0] as RouteDraft);
+    await other.keep(mark(6));
+    await first.discard();
+    await first.leave();
+    expect((await draftsOn(a)).map(markOf)).toEqual([6]);
+  });
+  it('消せなければ、投げる。直しかけは残り、もう1度、捨てられる', async () => {
+    const { a, route } = await start();
+    const keeper = await a.edit(route);
+    await keeper.keep(mark(2));
+    vi.spyOn(a.records, 'together').mockRejectedValueOnce(new Error('書けない'));
+    await expect(keeper.discard()).rejects.toThrow('書けない');
+    expect((await draftsOn(a)).map(markOf)).toEqual([2]);
+    await keeper.discard();
+    expect(await draftsOn(a)).toEqual([]);
   });
 });

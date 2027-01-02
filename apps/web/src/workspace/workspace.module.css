@@ -276,6 +276,14 @@
       display: none;
     }
   }
+  /* 地図の上に、続けて押す操作の案内（data-guide）が出ているあいだは、ほかを減らす：上の階の切り替えと、下の案内のあいだに、地図を残す。 */
+  @container (height < 30rem) {
+    .narrow[data-open='low']:has([data-guide]) :is(.top, .foot),
+    .narrow:has([data-guide]) .marks,
+    .narrow:has([data-guide]) .tools .floors > :not(:last-child) {
+      display: none;
+    }
+  }
 
   /* 地図の上。 */
   .over {
