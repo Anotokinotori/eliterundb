@@ -58,7 +58,8 @@ function tools() {
   };
 }
 
-export function routesChecks({ open, same, until, still, menu, sheet, overflow, engine, SOMEONE }) {
+/** ルートの画面の確かめで使う、道具のまとまり（直す画面の look-route-edit.mjs も使う）。 */
+export function routeTools({ open, until }) {
   /** 開いて、データを書き、地図が止まるまで待つ。 */
   const start = async (browser, fill, { path = LIST, look: flags, before, ...options } = {}) => {
     const page = await open(browser, path, { width: 1280, height: 800, look: { routes: true, ...flags }, before: async (page, context) => { await context.addInitScript(tools); await before?.(page, context); }, ...options });
@@ -96,7 +97,11 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
   const told = (page, text) => until(async () => (await page.locator('[data-notice]').getByText(text).count()) > 0, true);
   const go = async (page, name) => { await row(page, name).first().waitFor(); await settled(page); await row(page, name).click(); await shows(page, name); };
   const hitOf = (at) => at.evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); });
+  return { start, ready, again, panel, pane, title, settled, shows, link, press, plain, rows, row, legRow, lineOf, pickOf, pressed, pathOf, focused, told, go, hitOf };
+}
 
+export function routesChecks({ open, same, until, still, menu, sheet, overflow, engine, SOMEONE }) {
+  const { start, ready, again, panel, pane, title, settled, shows, link, press, plain, rows, row, legRow, lineOf, pickOf, pressed, pathOf, focused, told, go, hitOf } = routeTools({ open, until });
   const FEW = async () => {
     const { make, run, legs, draftOf } = window.data;
     await make(1, 'メインルート', legs(14, 3));
@@ -594,8 +599,8 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       const notes = () => pane(page).locator('[data-notes] > li > p').allTextContents().then((all) => all.map(plain));
       const WANT = ['別の直しかけ 時刻', '入らなかった変更 時刻', 'ほかに 1つ', 'この端末で変えた名前は、ほかの端末の変更と重なって、入りませんでした。アカウントの「戻す」で、入れ替えられます。'];
       same('そばの行', await until(notes, WANT), WANT);
-      same('新しい直しかけは、題の下に。主な操作は、その続き', [await panel(page).getByText(/^直しかけ \d+月\d+日 14:20$/).count(), await link(page, '続きから編集').getAttribute('href'), await link(page, 'いまの形から編集').getAttribute('href')], [1, '/hunt/routes/000000010001/edit?draft=000000012001', '/hunt/routes/000000010001/edit']);
-      same('入らなかった変更を、取り消せない形で消す操作は、無い', await pane(page).locator('[data-notes]').getByRole('button').evaluateAll((all) => all.map((one) => one.textContent)), ['戻す', '見る', '閉じる']);
+      same('新しい直しかけは、題の下に。主な操作は、その続き', [await panel(page).getByText(/^直しかけ \d+月\d+日 14:20捨てる$/).count(), await link(page, '続きから編集').getAttribute('href'), await link(page, 'いまの形から編集').getAttribute('href')], [1, '/hunt/routes/000000010001/edit?draft=000000012001', '/hunt/routes/000000010001/edit']);
+      same('捨てられるのは、直しかけだけ。入らなかった変更を、取り消せない形で消す操作は、無い', await pane(page).locator('[data-notes]').getByRole('button').evaluateAll((all) => all.map((one) => one.textContent)), ['捨てる', '戻す', '見る', '閉じる']);
       const drafts = () => page.evaluate(async () => (await window.records.list('routeDraft')).length);
       await settled(page);
       // 「見る」を続けて押した、2度め：出たばかりの「戻す」が、同じ所に来る。
@@ -1011,7 +1016,7 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
           await legRow(page, 1).click();
           await until(async () => (await pickOf(page)).first ?? null, 0);
         }
-        if (width < 1000) same(`${name}：押せる物は、指で押せる広さ`, await pane(page).evaluate((el) => [...el.querySelectorAll('button, a')].filter((one) => one.checkVisibility() && one.getBoundingClientRect().height < 43.5).map((one) => one.textContent)), []);
+        if (width < 1000) same(`${name}：押せる物は、指で押せる広さ`, await pane(page).evaluate((el) => [...el.querySelectorAll('button, a')].filter((one) => one.checkVisibility() && Math.max(one.getBoundingClientRect().height, parseFloat(getComputedStyle(one, '::after').height) || 0) < 43.5).map((one) => one.textContent)), []);
         same(`${name}：エラーが無い`, page.troubles, []);
         await page.context().close();
       }

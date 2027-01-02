@@ -1,28 +1,27 @@
 // 自分のルート1つを見る（DK-0219）。見るのは、いつも、いまのルート。直しかけは、そばの行で知らせて、続きから直せる。
-import { addressOf, cut, ownId, plannedTotal, routeSegments, type RouteDraft, type RouteStop } from '@eliterundb/domain';
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { addressOf, ownId, plannedTotal, routeSegments, type RouteDraft, type RouteStop } from '@eliterundb/domain';
+import { useRef, useState } from 'react';
 import { useDevice } from '../../app/device.tsx';
 import { whenWord } from '../../frame/band-words.ts';
 import type { MapShown } from '../../map/stage.ts';
-import { useHere, useName, useSite } from '../../navigation/here.ts';
+import { useName } from '../../navigation/here.ts';
 import { Link } from '../../navigation/link.tsx';
 import type { Ran, RouteState, RouteView } from '../../routes/route-drafts.ts';
-import { Button, buttonClass } from '../../ui/button.tsx';
+import { buttonClass } from '../../ui/button.tsx';
 import { Empty } from '../../ui/empty.tsx';
 import { EditIcon } from '../../ui/icons.tsx';
 import { Time } from '../../ui/time.tsx';
 import { useRoute, WorkBody, WorkSubs } from '../../workspace/body.tsx';
 import { outer } from '../../workspace/route-pick.ts';
-import { useHalf, useSide } from '../../workspace/workspace.tsx';
-import { Close, LostNotes, Note, Notes, Unreadable } from './beside.tsx';
-import { bringBack, eraseRoute } from './erase.ts';
+import { useHalf } from '../../workspace/workspace.tsx';
+import { Absent, Close, Drop, LostNotes, Note, Notes, Unreadable } from './beside.tsx';
+import { eraseRoute } from './erase.ts';
 import { Itinerary } from './itinerary.tsx';
 import { More } from './more.tsx';
 import styles from './routes.module.css';
 import { spreadWord } from './says.ts';
-import { NO_LOST, UNREADABLE, useBeside, useCalm, useKeptFocus, useLost, useMissing, useOwnRoute, useStay, useStuck } from './use-routes.ts';
+import { LIST, NO_LOST, UNREADABLE, useBeside, useCalm, useKeptFocus, useLeave, useLost, useMaps, useOwnRoute, useStuck } from './use-routes.ts';
 
-const LIST = { to: addressOf('huntRoutes'), name: 'ルートの一覧' };
 const NO_STOPS: readonly RouteStop[] = [];
 
 export function View({ own }: { own: string }) {
@@ -73,7 +72,7 @@ export function View({ own }: { own: string }) {
       }
       back={LIST}
       tools={view ? <More route={view.route} version={version} named={named} onErase={erase} /> : null}
-      fixed={isWide ? sums : null}
+      fixed={isWide && sums ? <div onClickCapture={calm}>{sums}</div> : null}
       foot={
         newest || version ? (
           <>
@@ -98,16 +97,19 @@ export function View({ own }: { own: string }) {
         {live === UNREADABLE ? <Unreadable /> : view === null ? <Absent own={own} /> : null}
         {view && (older.length > 0 || lost.length > 0 || missed || isLate) ? (
           <Notes name="このルートのこと">
-            {older.map(({ id, createdAt }) => (
+            {older.map((draft) => (
               <Note
-                key={id}
+                key={draft.id}
                 acts={
-                  <Link to={edit(id)} aria-label={`直しかけ（${whenWord(createdAt)}）の続きから編集`} className={buttonClass({ tone: 'ghost', size: 's' })}>
-                    続きから
-                  </Link>
+                  <>
+                    <Drop draft={draft} />
+                    <Link to={edit(draft.id)} aria-label={`直しかけ（${whenWord(draft.createdAt)}）の続きから編集`} className={buttonClass({ tone: 'ghost', size: 's' })}>
+                      続きから
+                    </Link>
+                  </>
                 }
               >
-                <b>別の直しかけ</b> {whenWord(createdAt)}
+                <b>別の直しかけ</b> {whenWord(draft.createdAt)}
               </Note>
             ))}
             <LostNotes lost={lost} isAll={isAll} onAll={() => setAll(true)} />
@@ -135,6 +137,7 @@ function Sums({ stops, ran, draft, maps }: { stops: readonly RouteStop[] | null;
       {draft ? (
         <p>
           <strong>直しかけ</strong> {whenWord(draft.createdAt)}
+          <Drop draft={draft} />
         </p>
       ) : null}
       {ran ? (
@@ -164,50 +167,4 @@ function Missed({ missed: { what, n } }: { missed: NonNullable<RouteState['misse
       で、入れ替えられます。
     </Note>
   );
-}
-
-/** ルートが無い：消した・まだ届いていない・この端末に無い、を、分かるだけ分けて言う。 */
-function Absent({ own }: { own: string }) {
-  const { records } = useDevice();
-  const missing = useMissing(own);
-  const calm = useCalm(missing ? 'ある' : ''); // 行程のあった所に、「元に戻す」が出る
-  if (!missing) return null;
-  const { gone, linked, waiting } = missing;
-  return (
-    <div role="status" onClickCapture={calm}>
-      {gone ? (
-        <Empty
-          action={
-            <Button size="s" onClick={() => void bringBack(records, gone.id, gone.name)}>
-              元に戻す
-            </Button>
-          }
-        >
-          「{gone.name}」は、消してあります
-        </Empty>
-      ) : (
-        <Empty>{waiting ? 'このルートは、まだこの端末に届いていません' : linked ? 'このルートは、まだこの端末に届いていないか、消されています' : 'このルートは、この端末にありません'}</Empty>
-      )}
-    </div>
-  );
-}
-
-/** 地図の一覧（名前を引く）。届くまで、空。 */
-function useMaps(): MapShown['maps'] {
-  const side = useSide();
-  return useSyncExternalStore(side?.stage.subscribe ?? NEVER, () => side?.stage.shown().maps ?? NO_MAPS);
-}
-const NO_MAPS: MapShown['maps'] = [];
-const NEVER = () => () => {};
-
-/** 一覧へ戻る。履歴の1つ前が一覧なら、そこへ（流していた所も、前のまま）。違えば、消した物の住所を、履歴に残さない。 */
-function useLeave() {
-  const site = useSite();
-  const { depth, from } = useHere();
-  const isHere = useStay();
-  return () => {
-    if (!isHere()) return;
-    if (depth > 0 && from !== null && cut(from).path === LIST.to) site.back(LIST.to);
-    else site.go(LIST.to, { replace: true });
-  };
 }

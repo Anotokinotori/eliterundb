@@ -1,4 +1,5 @@
 // ルートのそばに出す、短い行（DK-0218）：直しかけ・入らなかった変更・消されていたこと・届いていないこと。板や札にせず、行程の上に、1行ずつ。
+import type { RouteDraft } from '@eliterundb/domain';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { useDevice } from '../../app/device.tsx';
 import { whenWord } from '../../frame/band-words.ts';
@@ -8,8 +9,9 @@ import { Button } from '../../ui/button.tsx';
 import { Empty } from '../../ui/empty.tsx';
 import { nowhere } from '../../ui/hand-off.ts';
 import { announce, clearFail, notify } from '../../ui/notice-list.ts';
-import { bringBack } from './erase.ts';
+import { bringBack, dropDraft } from './erase.ts';
 import styles from './routes.module.css';
+import { useCalm, useMissing } from './use-routes.ts';
 
 const FAIL = 'route.beside';
 
@@ -113,6 +115,23 @@ export function Beaten({ route: { id, name, n } }: { route: BeatenRoute }) {
   );
 }
 
+/** 直しかけを捨てる。知らせから、戻せる。 */
+export function Drop({ draft }: { draft: RouteDraft }) {
+  const { records } = useDevice();
+  const [pending, setPending] = useState(false);
+  const drop = async () => {
+    clearFail(FAIL);
+    setPending(true);
+    await dropDraft(records, draft).catch(() => notify({ tone: 'fail', key: FAIL, text: '捨てられませんでした。もう一度、押してください。' }));
+    setPending(false);
+  };
+  return (
+    <Button tone="ghost" size="s" aria-label={`直しかけ（${whenWord(draft.createdAt)}）を捨てる`} pending={pending} className={styles.drop} onClick={() => void drop()}>
+      捨てる
+    </Button>
+  );
+}
+
 /** 知らせを閉じる。消えるのは、知らせだけ：中身は、アカウントの「戻す」に残る。 */
 export function Close({ label, n }: { label: string; n: readonly number[] }) {
   const { records } = useDevice();
@@ -124,5 +143,31 @@ export function Close({ label, n }: { label: string; n: readonly number[] }) {
     <Button tone="ghost" size="s" aria-label={label} onClick={close}>
       閉じる
     </Button>
+  );
+}
+
+/** ルートが無い：消した・まだ届いていない・この端末に無い、を、分かるだけ分けて言う。 */
+export function Absent({ own }: { own: string }) {
+  const { records } = useDevice();
+  const missing = useMissing(own);
+  const calm = useCalm(missing ? 'ある' : ''); // 行程のあった所に、「元に戻す」が出る
+  if (!missing) return null;
+  const { gone, linked, waiting } = missing;
+  return (
+    <div role="status" onClickCapture={calm}>
+      {gone ? (
+        <Empty
+          action={
+            <Button size="s" onClick={() => void bringBack(records, gone.id, gone.name)}>
+              元に戻す
+            </Button>
+          }
+        >
+          「{gone.name}」は、消してあります
+        </Empty>
+      ) : (
+        <Empty>{waiting ? 'このルートは、まだこの端末に届いていません' : linked ? 'このルートは、まだこの端末に届いていないか、消されています' : 'このルートは、この端末にありません'}</Empty>
+      )}
+    </div>
   );
 }
