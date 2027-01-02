@@ -881,9 +881,11 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, slip, answered
       await calm(page);
       same('続けて2度押しても、消えるのは1つ。焦点は、近くの操作へ', [await rows(), await page.evaluate(() => document.activeElement?.closest('[data-invited]') !== null)], [[ids[1], ids[2], '4'.repeat(18)], true]);
       desk.early['invitations/remove'] = null;
+      const reread = keep(desk, 'invitations');
       await button(page, `番号 ${ids[1]} を控えから消す`).click();
       await told(page, '控えから消すことができたか、分かりません');
-      same('できなければ、残る', (await rows()).length, 3);
+      same('できなければ、残る。「もう一度」と言ったら、読み直しの答えを待たずに、押せる', [(await rows()).length, await button(page, `番号 ${ids[1]} を控えから消す`).getAttribute('aria-disabled')], [3, null]);
+      reread();
 
       // できなかったあとの読み直しで、上の行が消えている（サーバーでは、消せていた）。
       await calm(page);

@@ -1671,6 +1671,7 @@ export function accountChecks({ FRAME, open, hold, serve, askAgain, slip, same, 
       await page.waitForTimeout(600);
       await act(page, 'trash', 2).click();
       await failure(page, 'ルート2を戻しました');
+      await until(async () => (await lines(page, 'trash')).length, 2); // 行が減って、下の並びが上がるのは、知らせより、あとのことがある
       await page.waitForTimeout(600);
       await act(page, 'stash', 0).click();
       same('先にごみ箱から戻せば、重ねられる', await until(async () => (await values(page, 'route'))[uuid(2)]?.name, '前の名前'), '前の名前');
