@@ -136,8 +136,18 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       same('番号のルートも、「無い」と言い切らない', await until(() => pane(waiting).textContent(), 'このルートは、まだこの端末に届いていません'), 'このルートは、まだこの端末に届いていません');
       // 保存したが、つながらないまま。
       await waiting.evaluate(() => window.data.make(1, 'はじめのルート', window.data.legs(1)));
+      let free;
+      const gate = new Promise((yes) => { free = yes; });
+      const held = async (route) => { await gate; await route.abort().catch(() => {}); };
+      await waiting.route('**/api/sync**', held);
       await waiting.goto(waiting.url().replace(/routes.*/, 'routes/000000010001'));
       await ready(waiting);
+      const told = waiting.evaluate(() => window.data.whenThere('[data-notes]', () => window.data.tap(document.querySelector('ol[aria-label=行程] > li > button'))));
+      free();
+      await told;
+      await waiting.unroute('**/api/sync**', held);
+      await settled(waiting);
+      same('「まだ届いていません」が出て、行程が下がった直後は、区間の押しを受けない', await pickOf(waiting), { kind: 'whole' });
       same('つながらないあいだは、ほかの端末に、まだ届いていないと言う', await until(() => pane(waiting).locator('[data-notes]').textContent().catch(() => null), 'ほかの端末には、まだ届いていません'), 'ほかの端末には、まだ届いていません');
       // やり直すたびに、消えて出ると、下の操作が動く。やり直しを、1度またぐ。
       await waiting.evaluate(() => {
@@ -711,28 +721,34 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
       same('閉じると、開き直しても、出ない。ごみ箱には、残る', [(await rows(page)).length, await pane(page).locator('[data-notes]').count(), await page.evaluate(async () => (await window.records.trash()).filter(({ kind }) => kind === 'route').map(({ value }) => value.name))], [3, 0, ['丙のルート']]);
       same('一覧の頭：エラーが無い', page.troubles, []);
 
-      // 消されていたルートだけが残った端末：知らせを読むのが遅くても、「まだルートがありません」は、一度も出ない。
-      const only = await start(browser, async () => {
-        const { make, legs, raw, uuid, START } = window.data;
-        await make(2, '乙のルート', legs(1));
-        await window.records.remove('route', uuid(2, 1));
-        await raw('trash', (await window.records.trash()).filter(({ kind }) => kind === 'route').map((row) => ({ ...row, why: 'gone' })));
-        await raw('notices', [{ n: 10, kind: 'route', id: uuid(2, 1), what: 'gone', at: START }]);
-      });
-      await only.addInitScript(() => {
-        let at;
-        Object.defineProperty(window, 'records', { configurable: true, get: () => at, set: (real) => {
-          const read = real.notices.bind(real);
-          real.notices = async () => { await new Promise((yes) => { setTimeout(yes, 300); }); return read(); };
-          at = real;
-        } });
-        window.saidBare = false;
-        new MutationObserver(() => { window.saidBare ||= document.body?.textContent.includes('まだルートがありません'); }).observe(document, { subtree: true, childList: true, characterData: true });
-      });
-      await again(only);
-      await pane(only).locator('[data-notes] > li').waitFor();
-      await settled(only);
-      same('知らせだけのときも、「まだルートがありません」は、出ない', [(await pane(only).textContent()).includes('乙のルートは、ほかの端末で消してありました'), await only.evaluate(() => window.saidBare), only.troubles], [true, false, []]);
+      // 消されていたルートか、入らなかった変更だけが残った端末：読むのが遅くても、「まだルートがありません」は、一度も出ない。
+      for (const { what, read, says, fill } of [
+        { what: '消されていたルート', read: 'notices', says: '乙のルートは、ほかの端末で消してありました', fill: async () => {
+          const { make, legs, raw, uuid, START } = window.data;
+          await make(2, '乙のルート', legs(1));
+          await window.records.remove('route', uuid(2, 1));
+          await raw('trash', (await window.records.trash()).filter(({ kind }) => kind === 'route').map((row) => ({ ...row, why: 'gone' })));
+          await raw('notices', [{ n: 10, kind: 'route', id: uuid(2, 1), what: 'gone', at: START }]);
+        } },
+        { what: '入らなかった変更', read: 'putAside', says: '入らなかった変更', fill: () => window.data.raw('trash', [{ n: 1, kind: 'routeDraft', id: window.data.uuid(0, 2001), value: window.data.draftOf(0, 1, window.data.legs(2)), why: 'gone', at: window.data.START }]) },
+      ]) {
+        const only = await start(browser, fill);
+        await only.addInitScript((read) => {
+          let at;
+          Object.defineProperty(window, 'records', { configurable: true, get: () => at, set: (real) => {
+            const now = real[read].bind(real);
+            real[read] = async (...all) => { await new Promise((yes) => { setTimeout(yes, 300); }); return now(...all); };
+            at = real;
+          } });
+          window.saidBare = false;
+          new MutationObserver(() => { window.saidBare ||= document.body?.textContent.includes('まだルートがありません'); }).observe(document, { subtree: true, childList: true, characterData: true });
+        }, read);
+        await again(only);
+        await pane(only).locator('[data-notes] > li').waitFor();
+        await settled(only);
+        same(`${what}だけのときも、「まだルートがありません」は、出ない`, [(await pane(only).textContent()).includes(says), await only.evaluate(() => window.saidBare), only.troubles], [true, false, []]);
+        await only.context().close();
+      }
     },
 
     async '自分のルート：一覧に、続けて届く'(browser) {
@@ -802,8 +818,35 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
         await link(page, 'ルートの一覧').click();
         await shows(page, '自分のルート');
       }
+      // 送ってあるときに、上に届いた：ブラウザが送りを合わせるので、画面の上の行は、動かない。
+      await row(page, '届いた53').evaluate((el) => { el.scrollIntoView({ block: 'center' }); });
+      await settled(page);
+      same('上に届いても、画面の上で動いていない行は、1度で開く', await page.evaluate(async () => {
+        const { tap, whenThere, make, legs, START, DAY } = window.data;
+        const one = [...document.querySelectorAll('[data-pane] li > a')].find((el) => el.textContent.includes('届いた53'));
+        const placeOf = () => Math.round(one.getBoundingClientRect().top);
+        const before = placeOf();
+        let moved = null;
+        const come = whenThere('[data-pane] li > a[href$="000000890001"]', () => requestAnimationFrame(() => { moved = placeOf() - before; if (moved === 0) tap(one); }));
+        void make(89, '先に届いた', legs(1), { when: START + DAY / 2 });
+        await come;
+        await new Promise((yes) => { requestAnimationFrame(() => requestAnimationFrame(yes)); });
+        return moved;
+      }), 0);
+      await shows(page, '届いた53');
+      await link(page, 'ルートの一覧').click();
+      await shows(page, '自分のルート');
       await pane(page).evaluate((el) => { el.scrollTop = 0; });
       await settled(page);
+      // 指を置いたまま、行が動いて、長くたってから、別の行で離した。
+      await page.evaluate(async () => {
+        const [one, two] = document.querySelectorAll('[data-pane] li > a');
+        one.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        await new Promise((yes) => { setTimeout(yes, 700); });
+        window.data.tap(two);
+      });
+      await settled(page);
+      same('置いた指の下に、別の行が来ても、開かない', await pathOf(page), LIST);
       // 上に届くと、行が下がる。下がった行も、いま出た行も、受けない。
       await page.evaluate(() => {
         const { tap, whenThere, make, legs, START, DAY } = window.data;
@@ -880,6 +923,10 @@ export function routesChecks({ open, same, until, still, menu, sheet, overflow, 
           await page.keyboard.press('Escape');
           await until(() => page.getByRole('dialog').count(), 0);
         }
+        await page.evaluate(() => window.records.put('route', { id: window.data.uuid(1, 1), name: 'W'.repeat(80), currentVersion: window.data.uuid(1, 2), createdAt: window.data.START }));
+        await until(() => title(page).textContent(), 'W'.repeat(80));
+        await settled(page);
+        same(`${width}×${height}・切れ目の無い名前：横にはみ出さない`, [await overflow(page), await page.evaluate(() => [...document.querySelectorAll('nav li')].filter((el) => el.getBoundingClientRect().right > innerWidth + 1).length)], [0, 0]);
         same(`${width}×${height}・長い名前：エラーが無い`, page.troubles, []);
         await page.context().close();
       }
