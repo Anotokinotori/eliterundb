@@ -1694,7 +1694,7 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
       const spot = (page, name) => page.evaluate((name) => { const all = [...document.querySelectorAll('[data-open] button')]; const { left, top, width, height } = all.find((el) => el.textContent === name).getBoundingClientRect(); return [left + width / 2, top + height / 2]; }, name);
       const sent = ({ desk }) => desk.count('applications/grant') + desk.count('applications/refuse');
       for (const [what, width, height, hasTouch] of [['スマホ', 390, 664, true], ['PC', 1280, 720, false], ['横向き', 667, 375, true]]) {
-        const page = await enter(browser, '/admin/queue', { width, height, hasTouch, desk: new Desk({ until: Date.now() + 30 * MINUTE, applications: [...Array(6)].map((_, i) => someone(i + 1)) }) });
+        const page = await enter(browser, '/admin/queue', { width, height, hasTouch, desk: new Desk({ until: Date.now() + 30 * MINUTE, applications: [...Array(7)].map((_, i) => someone(i + 1)) }) });
         const press = (x, y) => (hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
         /** 上に足す・減らす。 */
         const above = (px) => page.evaluate((px) => { document.querySelector('header').style.paddingBottom = `${px}px`; }, px);
@@ -1728,19 +1728,43 @@ export function adminChecks({ FRAME, open, hold, serve, askAgain, answered, same
         await slide('見送る', '許可する');
         await calm(page);
         same(`${what}：置いた指の下に、別の操作が来ても、受けない`, [page.desk.count('applications/grant'), await card(page)], [2, '走者3']);
+        // 指を置いたまま、次の人に替わった（ボタンは、同じ物のまま）。
+        const only = (type, Kind, more) => button(page, '許可する').evaluate((el, [type, Kind, more]) => { el.dispatchEvent(new globalThis[Kind](type, { bubbles: true, cancelable: true, ...more })); }, [type, Kind, more]);
+        await only('pointerdown', 'PointerEvent');
+        await button(page, '見送る').focus();
+        await page.keyboard.press('Enter');
+        await carded(page, '走者4');
+        await calm(page);
+        await only('click', 'MouseEvent', { detail: 1 });
+        await calm(page);
+        same(`${what}：置いているあいだに、次の人に替わったら、受けない`, [page.desk.count('applications/grant'), await card(page)], [2, '走者4']);
+        // ボタンの少し外に触れた指を、ブラウザが、近くのボタンに寄せる：触れた所からいちばん近いボタンの分だけ、受ける。
+        const beside = (name) => button(page, name).evaluate((el) => {
+          const { left, top } = el.getBoundingClientRect();
+          el.closest('[data-open]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: left + 20, clientY: top - 3 }));
+        });
+        await beside('見送る');
+        await only('click', 'MouseEvent', { detail: 1 });
+        await calm(page);
+        same(`${what}：見送るの少し上に触れて、許可するに寄せられた分は、受けない`, [page.desk.count('applications/grant'), await card(page)], [2, '走者4']);
+        await beside('許可する');
+        await only('click', 'MouseEvent', { detail: 1 });
+        await carded(page, '走者5');
+        same(`${what}：許可するの少し上に触れて、寄せられた分は、受ける`, page.desk.count('applications/grant'), 3);
+        await calm(page);
         // 送っただけでは、動いたと見ない。
         await button(page, '見送る').evaluate((el) => { el.scrollIntoView({ block: 'center' }); });
         await calm(page);
         await page.evaluate(() => scrollBy(0, scrollY > 10 ? -10 : 10));
         await press(...await spot(page, '見送る'));
-        await carded(page, '走者4');
+        await carded(page, '走者6');
         // キーで押した分は、場所によらない。
         await calm(page);
         await button(page, '許可する').focus();
         await above(30);
         await page.keyboard.press('Enter');
-        await carded(page, '走者5');
-        same(`${what}：送っただけのときと、キーで押した分は、受ける`, [page.desk.count('applications/grant'), page.desk.count('applications/refuse')], [3, 1]);
+        await carded(page, '走者7');
+        same(`${what}：送っただけのときと、キーで押した分は、受ける`, [page.desk.count('applications/grant'), page.desk.count('applications/refuse')], [4, 2]);
         await page.context().close();
       }
       // 長い名前は、書体が届くと、段の数が替わる。

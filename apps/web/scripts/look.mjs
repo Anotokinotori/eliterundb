@@ -2445,9 +2445,17 @@ const CHECKS = {
         }
         return null;
       });
+      // まっすぐ上へ、ゆっくり動かして、札の上へ：ボタンと札のあいだで、手が止まっても、消えない（斜めに出て、ボタンの外で止まると、部品は 0.04 秒で消す）。
+      const { x, y, width } = await page.getByRole('button', { name: '11/12 を直す' }).boundingBox();
+      for (let at = y + 4; at > bare[1]; at--) {
+        await page.mouse.move(x + width / 2, at);
+        await page.waitForTimeout(60);
+      }
       await page.mouse.move(...bare, { steps: 8 });
       await page.waitForTimeout(600);
       same('横に流せる表の、押せる物の無い所では、札の上へ動かしても、札は残る', await name.count(), 1);
+      await page.mouse.move(x + width / 2, y + 200);
+      await name.waitFor({ state: 'detached' });
       same('止められた物・エラー', page.troubles, []);
       await page.context().close();
     }
