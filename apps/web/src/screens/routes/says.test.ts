@@ -2,29 +2,31 @@ import type { MapId, Route, RouteId, RouteStop } from '@eliterundb/domain';
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { ROUTE_COLOR } from '../../map/route-paint.ts';
-import { rowsOf } from '../../workspace/route-pick.ts';
 import { isInSight, isTaken, legsOf, nameTrouble, spreadWord, whenHere } from './says.ts';
 
 const at = (map: string, x = 0, floor: string | null = null) => ({ map: map as MapId, floor, x, y: 0 }) as RouteStop['at'];
 const warp = (map: string, name: string | null = null): RouteStop => ({ kind: 'warp', warp: 'w', at: at(map), name }) as RouteStop;
 const enemy = (plannedCount: number, name: string | null = null, map = '1', floor: string | null = null): RouteStop => ({ kind: 'enemyGroup', at: at(map, plannedCount, floor), name, plannedCount }) as RouteStop;
 const via = (): RouteStop => ({ kind: 'via', at: at('1') }) as RouteStop;
-const legs = (stops: readonly RouteStop[]) => legsOf(rowsOf(stops), stops);
 
 it('行程の行：ワープの名前（無ければ、区間の番号）・合計・敵地点ごとの数。曲がり目は、敵地点の番号に数えない', () => {
-  const [first, second] = legs([warp('1', '北の入口'), enemy(12, '橋'), via(), enemy(9), warp('1'), enemy(5)]);
+  const [first, second] = legsOf([warp('1', '北の入口'), enemy(12, '橋'), via(), enemy(9), warp('1'), enemy(5)]);
   expect([first?.name, first?.plannedCount, first?.counts]).toEqual(['北の入口', 21, [12, 9]]);
   expect(first?.stops.map(({ nth, name, count }) => [nth, name, count])).toEqual([[null, '北の入口', null], [1, '橋', 12], [null, '曲がり目', null], [2, '敵地点2', 9]]);
   expect([second?.name, second?.stops[0]?.name]).toEqual(['区間2', 'ワープ']);
 });
 
+it('行程の行：点の番号は、列の番号', () => {
+  expect(legsOf([enemy(1), warp('1'), enemy(5), via(), warp('1')]).map(({ stops }) => stops.map(({ at }) => at))).toEqual([[0], [1, 2, 3], [4]]);
+});
+
 it('行程の行：はじめのワープが無くても、区間1。点が無ければ、行も無い', () => {
-  expect(legs([enemy(3), enemy(4)]).map(({ segment, name, counts }) => [segment, name, counts])).toEqual([[0, '区間1', [3, 4]]]);
-  expect(legs([])).toEqual([]);
+  expect(legsOf([enemy(3), enemy(4)]).map(({ segment, name, counts }) => [segment, name, counts])).toEqual([[0, '区間1', [3, 4]]]);
+  expect(legsOf([])).toEqual([]);
 });
 
 it('行程の行：地図が替わった区間だけ、地図を言う', () => {
-  expect(legs([warp('1'), warp('2'), warp('2'), warp('1')]).map(({ map }) => map)).toEqual([null, '2', null, '1']);
+  expect(legsOf([warp('1'), warp('2'), warp('2'), warp('1')]).map(({ map }) => map)).toEqual([null, '2', null, '1']);
 });
 
 it('通る地図と階は、2つ以上のときだけ。名前が1つでも分からなければ、数で言う', () => {

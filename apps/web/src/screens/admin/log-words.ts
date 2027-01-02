@@ -70,7 +70,7 @@ export const ACTIONS: Record<AdminAction, string> = {
 export const actionOf = (action: string) => (Object.hasOwn(ACTIONS, action) ? ACTIONS[action as AdminAction] : action);
 
 export const NOTICE_NAMES: Record<NoticeKind, string> = { accident: '事故', closing: '終わる予定' };
-const KINDS: Record<CatalogKind, string> = { character: 'キャラ', weapon: '武器', artifactSet: '聖遺物のセット' };
+export const KIND_NAMES: Record<CatalogKind, string> = { character: 'キャラ', weapon: '武器', artifactSet: '聖遺物のセット' };
 const COSTS: Record<CostClass, string> = { limited5: '限定の★5', standard5: '恒常の★5', other: 'そのほか' };
 const wordIn = (words: Readonly<Record<string, string>>, name: string) => (Object.hasOwn(words, name) ? words[name] : undefined) ?? name;
 
@@ -98,7 +98,7 @@ function subjectOf(action: string, subject: string): Target {
   if (head === 'record') return { word: '記録', code: body };
   if (head === 'runner') return { word: '走者', code: body };
   if (head === 'src') return { word: `${whenWord(Number(body))} の分まで` };
-  return { word: `${wordIn(KINDS, head)}${cost === undefined ? '' : `（${wordIn(COSTS, cost)}）`}`, code: body };
+  return { word: `${wordIn(KIND_NAMES, head)}${cost === undefined ? '' : `（${wordIn(COSTS, cost)}）`}`, code: body };
 }
 
 /** 見出しの日：「1月3日（日）」。今年でなければ、年も。 */

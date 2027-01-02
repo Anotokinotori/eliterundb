@@ -12,6 +12,7 @@ import { WORDS } from '../../ui/words.ts';
 import { Again } from './again.tsx';
 import { Fold } from './fold.tsx';
 import { useOneByOne } from '../../ui/fresh.ts';
+import { SteadyList } from '../../ui/steady-list.tsx';
 import styles from './sync.module.css';
 import { traitWords } from './traits.ts';
 
@@ -77,11 +78,11 @@ function List({ account, rows, read, unread, setUnread, fail }: Omit<DevicesProp
         <p className={styles.more}>ほかにつないだ端末は、ありません</p>
       ) : (
         <>
-          <ul>
+          <SteadyList>
             {others.map((row) => (
               <Row key={row.device} row={row} once={once} remove={() => remove(row)} />
             ))}
-          </ul>
+          </SteadyList>
           <p className={styles.more}>外した端末は、同期が止まります。その端末のデータは、消えません。</p>
         </>
       )}

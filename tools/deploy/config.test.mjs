@@ -201,7 +201,7 @@ export function parseHeadersFile(text) {
 
 /** 画面に付ける、読み込む先を絞るヘッダー。`pictures`：画像を読み込める、もう1つの所。`mapdata`：通信できる、もう1つの所。 */
 const policy = (pictures = '', mapdata = '') =>
-  `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'${pictures}; font-src 'self'; connect-src 'self'${mapdata}; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+  `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'${pictures}; font-src 'self'; connect-src 'self'${mapdata}; worker-src 'self'; manifest-src 'self'; frame-src https://www.youtube-nocookie.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 
 test('画面の静的なファイルに付ける、応答のヘッダー（DK-0034。変えるときは、決め事と一緒に）', () => {
   const text = readFileSync(join(root, 'apps/web/public/_headers'), 'utf8');
@@ -232,6 +232,10 @@ test('ヘッダーが開ける置き場所は、画面が作る住所・置き�
     const worker = parseJsonc(readFileSync(join(root, `apps/${name}/wrangler.jsonc`), 'utf8'));
     assert.deepEqual([worker.name, worker.dev], [name, { ip: 'localhost', port }]);
   }
+});
+
+test('枠の中に出せる所は、動画の部品が開く所と、同じ', () => {
+  assert.match(readFileSync(join(root, 'apps/web/src/video/talk.ts'), 'utf8'), /PLACE = 'https:\/\/www\.youtube-nocookie\.com'/);
 });
 
 test('_headers の読み方（注釈・空の行・同じ名前の重なり）', () => {

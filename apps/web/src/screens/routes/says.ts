@@ -1,8 +1,7 @@
 // ルートの画面の言葉と、行の中身（DK-0217）。ただの関数。
-import { type MapEntry, ROUTE_LIMITS, type RouteId, type Route, routeSchema, type RouteStop } from '@eliterundb/domain';
+import { type MapEntry, ROUTE_LIMITS, type RouteId, type Route, routeSchema, routeSegments, type RouteStop } from '@eliterundb/domain';
 import { clipped } from '../../map/route-shape.ts';
 import type { MapLook } from '../../map/stage.ts';
-import type { RouteRow } from '../../workspace/route-pick.ts';
 import type { Stuck } from './use-routes.ts';
 
 /** 行程の1行に出すもの。 */
@@ -24,28 +23,28 @@ export interface LegStop {
   readonly nth: number | null;
   readonly name: string;
   readonly count: number | null;
-  /** 読み上げの名前（地図の地点と同じ）。 */
-  readonly said: string;
 }
-export function legsOf(rows: readonly RouteRow[], stops: readonly RouteStop[]): Leg[] {
-  const mapOf = (row: RouteRow | undefined): string | null => stops[row?.stops[0]?.at ?? -1]?.at.map ?? null;
-  return rows.map((row, i) => {
+/** 点 2,000 でも、1手ごとに作り直せる重さにする（点ごとに、列の全部を読まない）。 */
+export function legsOf(stops: readonly RouteStop[]): Leg[] {
+  let before: string | null = null;
+  return routeSegments(stops).map(({ first, last, plannedCount }, segment) => {
     let nth = 0;
-    const own = row.stops.map(({ at, kind, name: said }): LegStop => {
-      const stop = stops[at];
-      const count = stop?.kind === 'enemyGroup' ? stop.plannedCount : null;
+    const own = stops.slice(first, last + 1).map((stop, i): LegStop => {
+      const count = stop.kind === 'enemyGroup' ? stop.plannedCount : null;
       const number = count === null ? null : (nth += 1);
-      const plain = number !== null ? `敵地点${number}` : kind === 'warp' ? 'ワープ' : '曲がり目';
-      return { at, kind, nth: number, name: (stop && stop.kind !== 'via' ? stop.name : null) ?? plain, count, said };
+      const plain = number !== null ? `敵地点${number}` : stop.kind === 'warp' ? 'ワープ' : '曲がり目';
+      return { at: first + i, kind: stop.kind, nth: number, name: (stop.kind === 'via' ? null : stop.name) ?? plain, count };
     });
-    const warp = own[0]?.kind === 'warp' ? stops[own[0].at] : undefined;
-    const map = mapOf(row);
+    const head = stops[first];
+    const map = head?.at.map ?? null;
+    const isMoved = segment > 0 && map !== before;
+    before = map;
     return {
-      segment: row.segment,
-      name: (warp?.kind === 'warp' ? warp.name : null) ?? row.name,
-      plannedCount: row.plannedCount,
+      segment,
+      name: (head?.kind === 'warp' ? head.name : null) ?? `区間${segment + 1}`,
+      plannedCount,
       counts: own.flatMap(({ count }) => (count === null ? [] : [count])),
-      map: i > 0 && map !== mapOf(rows[i - 1]) ? map : null,
+      map: isMoved ? map : null,
       stops: own,
     };
   });

@@ -1,0 +1,50 @@
+/* 動画の枠と、外からの操作。枠の高さは、届く前に決める。操作の幅は、字が替わっても、変えない。 */
+@layer components {
+  .screen {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    background-color: var(--color-ink);
+  }
+  .screen > iframe {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .controls > * {
+    flex: 1 1 auto;
+  }
+  .controls > [aria-pressed='true'] {
+    border-color: var(--color-ink);
+    background-color: var(--color-ink);
+    color: var(--color-on-ink);
+  }
+  /* 「再生」と「止める」で、幅を変えない。 */
+  .play {
+    flex-basis: 8.5em;
+  }
+  .where {
+    flex: 1 0 9em;
+    font-family: var(--font-data);
+    font-size: var(--text-sub);
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+    white-space: nowrap;
+  }
+  /* 言うことが無いときも、2行分を取っておく（下の物が、動かない）。 */
+  .said {
+    min-height: 3.2em;
+    padding-top: 4px;
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--text-sub--line-height);
+  }
+}

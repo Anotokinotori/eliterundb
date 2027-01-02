@@ -1,10 +1,10 @@
 // 確認待ちの1種類め：入室の申請（GTM-DEC-0006・0008。DK-0205）。
-import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { OkBody } from '../../api/ask.ts';
 import type { ApiClient } from '../../api/client.ts';
 import { useSession } from '../../app/context.tsx';
 import { whenWord } from '../../frame/band-words.ts';
-import { Act } from '../../ui/act.tsx';
+import { Button } from '../../ui/button.tsx';
 import { useFresh } from '../../ui/fresh.ts';
 import { clearFail, notify } from '../../ui/notice-list.ts';
 import styles from './admin.module.css';
@@ -35,9 +35,14 @@ type Hand = {
 export function useApplications(settled: Settle): Source {
   const { body, miss, again, change } = useRead(read);
   const [doing, setDoing] = useState<Doing>(null);
-  const words = (one: Application, did: string) => `${nameOf(one)}（${one.discordId ?? '番号なし'}）${did}`;
+  const words = (one: Application, did: string) => (
+    <>
+      <bdi>{nameOf(one)}</bdi>
+      {`（${one.discordId ?? '番号なし'}）${did}`}
+    </>
+  );
   /** 済んだか分からない分：アカウントの番号 → もう並んでいなければ、言うこと。 */
-  const unsure = useRef(new Map<string, string>());
+  const unsure = useRef(new Map<string, ReactNode>());
   /** いま映している一覧（操作の答えを待つあいだに、読み直していることがある）。映すのと同時に替える：すぐあとに、答えが来ることがある。 */
   const shown = useRef(body);
   useLayoutEffect(() => {
@@ -73,6 +78,8 @@ export function useApplications(settled: Settle): Source {
     miss,
     again,
     busy: doing !== null,
+    upTo: body !== null && body.total > body.applications.length ? (body.applications.at(-1)?.appliedAt ?? 0) : null,
+    more: null,
     items:
       body?.applications.map((one) => ({
         key: keyOf(one),
@@ -147,13 +154,13 @@ function Applicant({ one, doing, setDoing, settle, left }: { one: Application } 
         {one.detached ? (
           <p className={styles.cannot}>Discord の番号が外れたアカウントなので、許可できません。</p>
         ) : (
-          <Act within="[data-open]" className={styles.approve} {...during('grant', grant)}>
+          <Button className={styles.approve} {...during('grant', grant)}>
             許可する
-          </Act>
+          </Button>
         )}
-        <Act within="[data-open]" tone="quiet" {...during('refuse', refuse)}>
+        <Button tone="quiet" {...during('refuse', refuse)}>
           見送る
-        </Act>
+        </Button>
         <p className={styles.note}>見送っても、相手の画面は「確認中」のままです。相手が、もう一度トークンを入れて申請すると、また、ここに並びます。</p>
       </div>
     </div>

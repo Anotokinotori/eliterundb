@@ -110,6 +110,13 @@ export async function takeLost(records: Pick<Records, 'together' | 'discard'>, {
   return draft;
 }
 
+/** 捨てた直しかけを、戻す。新しい1件にする（もとの行は、ごみ箱にある）。 */
+export async function bringDraftBack(records: Pick<Records, 'together'>, { origin, base, name, createdAt, stops }: RouteDraft): Promise<RouteDraft> {
+  const draft: RouteDraft = { id: newId<RouteDraftId>(), origin, base, name, createdAt, stops };
+  await records.together((hand) => hand.put('routeDraft', draft));
+  return draft;
+}
+
 /** その行は、自分が最後に書いた下書きのままか（全部の欄を見る）。 */
 const isMine = (row: RouteDraft | null | undefined, mine: RouteDraft): boolean =>
   row !== null && row !== undefined && row.origin === mine.origin && row.name === mine.name && row.createdAt === mine.createdAt && isSameBase(row.base, mine.base) && sameStops(row.stops, mine.stops);
@@ -278,6 +285,21 @@ export class RouteKeeper {
       this.#draft = null;
       this.#settled = draft.stops;
       return { type: 'aside', draft };
+    });
+  }
+
+  /**
+   * 直しかけを捨てる。順番を待っている `keep` も、離れるときの `leave` も、同じ中身を、また作らない。
+   * 返すもの：捨てたもの（戻すときは `bringDraftBack`。まだ書けていなかった姿も、入っている）。捨てる物が無ければ null。
+   */
+  discard(): Promise<RouteDraft | null> {
+    return this.#inTurn(async () => {
+      const [mine, stops, before] = [this.#draft, this.#stops, this.#draft?.stops ?? this.#settled];
+      if (mine !== null) await this.#setup.records.together((hand) => this.#clear(hand));
+      this.#draft = null;
+      this.#settled = stops;
+      if (mine === null && before !== null && sameStops(stops, before)) return null;
+      return { ...(mine ?? { id: newId<RouteDraftId>(), origin: 'own', base: this.#base, name: null, createdAt: this.#now() }), stops: [...stops] };
     });
   }
 

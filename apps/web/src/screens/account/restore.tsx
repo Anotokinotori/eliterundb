@@ -10,6 +10,7 @@ import { useHandOff } from '../../ui/hand-off.ts';
 import { announce, clearFail, notify } from '../../ui/notice-list.ts';
 import { Fold } from './fold.tsx';
 import { useOneByOne } from '../../ui/fresh.ts';
+import { SteadyList } from '../../ui/steady-list.tsx';
 import { isMissed, KEPT_DAYS, type Leftover, leftWords, STUCK } from './left-words.ts';
 import styles from './sync.module.css';
 
@@ -56,11 +57,11 @@ function Bin({ from, title, none, rows }: BinProps) {
         open={open}
         setOpen={setOpen}
       >
-        <ul ref={list}>
+        <SteadyList box={list}>
           {rows.slice(0, most).map((row) => (
             <Row key={row.n} from={from} row={row} once={once} />
           ))}
-        </ul>
+        </SteadyList>
         {rows.length > most ? (
           <Button size="s" onClick={more}>
             残りの{rows.length - most}件を見る

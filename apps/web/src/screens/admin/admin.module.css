@@ -112,7 +112,10 @@
       display: none;
     }
   }
-  /* 狭い画面では、上の段の右の端に緊急停止、下の段に領域と、1日1投稿の印。停止中と1日1投稿の印は、あとから届く：段を増やすと、下の操作がずれて、押しまちがえる。 */
+  .signs {
+    display: contents;
+  }
+  /* 狭い画面では、上の段に、停止中と1日1投稿の印（縦に重ねる）と、右の端に緊急停止。下の段に、領域だけ。2つの印は、あとから届く：段を増やすと、下の操作がずれて、押しまちがえる。 */
   @media (width < 45rem) {
     .head {
       column-gap: 8px;
@@ -129,8 +132,18 @@
     .tabs {
       order: 2;
     }
-    .sign {
-      order: 3;
+    .tab {
+      padding-inline: 10px;
+    }
+    .signs {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      line-height: var(--leading-tight);
+    }
+    /* 2つとも出ても、緊急停止のボタンの高さに収まる。 */
+    .stopped + .sign {
+      min-height: 24px;
     }
   }
 
@@ -138,11 +151,24 @@
   .page {
     padding-block: 20px 64px;
   }
+  /* 題と、済ませた1件を戻す操作。操作が出ても、下は動かない。 */
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+    min-height: 36px;
+    margin-bottom: 6px;
+  }
   .title {
     margin-bottom: 12px;
     font-size: var(--text-title);
     font-weight: var(--font-weight-black);
     line-height: var(--text-title--line-height);
+  }
+  .top > .title {
+    margin-bottom: 0;
   }
   .count {
     margin-inline-start: 10px;
@@ -159,11 +185,24 @@
     padding-block: 96px;
     text-align: center;
   }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
   .kind {
-    margin-bottom: 10px;
+    flex: 1 1 auto;
     color: var(--color-mute);
     font-size: var(--text-sub);
     font-weight: var(--font-weight-bold);
+  }
+  /* 前と次は、キーで使う。狭い画面では、下の並びの「開く」で足りる。 */
+  @media (width < 45rem) {
+    button.step {
+      display: none;
+    }
   }
   .split {
     display: grid;
@@ -271,13 +310,543 @@
     font-size: var(--text-sub);
     line-height: var(--text-sub--line-height);
   }
+  /* ---- 記録の申請 ---- */
+  /* 狭い画面では、動画・操作・見くらべるものの順。あとから届く物は、操作の下に入る。 */
+  .request {
+    display: grid;
+    gap: 14px;
+  }
+  @media (width >= 45rem) {
+    .request {
+      grid-template: 'film acts' auto 'film seen' 1fr / minmax(0, 1fr) clamp(300px, 21rem, 42%);
+      gap: 18px 28px;
+    }
+    /* 見くらべるものを下へ送っても、動画は見えている。 */
+    .film {
+      position: sticky;
+      top: 74px; /* 頭（frame.module.css の .desk）の下 */
+      grid-area: film;
+      align-self: start;
+    }
+    .request > .acts {
+      grid-area: acts;
+    }
+    .request > .seen {
+      grid-area: seen;
+    }
+  }
+  /* 動画と、その下の操作が、画面の高さに収まる幅まで。 */
+  .film {
+    width: 100%;
+    max-width: max(300px, calc((100dvh - 320px) * 16 / 9));
+  }
+  .blank {
+    display: grid;
+    place-content: safe center;
+    justify-items: center;
+    gap: 14px;
+    overflow: auto;
+    aspect-ratio: 16 / 9;
+    padding: 16px;
+    background-color: var(--color-wash);
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+    text-align: center;
+  }
+  .link {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    overflow-wrap: anywhere;
+  }
+  /* 承認できないときも、承認のボタンと同じ高さ：断るの場所が、変わらない。 */
+  .barred {
+    display: grid;
+    align-content: center;
+    min-height: 104px;
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+  }
+  .reasons {
+    display: grid;
+    gap: 6px;
+  }
+  .reasons > button {
+    justify-content: space-between;
+    text-align: start;
+  }
+  .total {
+    display: block;
+    font-size: var(--text-fig-xl);
+    line-height: var(--text-fig-xl--line-height);
+  }
+  .seen > :not(:last-child) {
+    margin-bottom: 16px;
+  }
+  .twins,
+  .changes {
+    padding: 10px 12px;
+    border: 2px solid var(--color-ink);
+    font-size: var(--text-ui);
+    overflow-wrap: anywhere;
+  }
+  .twins > h2,
+  .changes > h2 {
+    margin-bottom: 4px;
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-black);
+  }
+  .changes > dl {
+    display: grid;
+    gap: 10px;
+  }
+  .changes dt {
+    color: var(--color-mute);
+    font-size: var(--text-sub);
+  }
+  .changes dd,
+  .text {
+    white-space: pre-wrap;
+  }
+  .was {
+    color: var(--color-mute);
+  }
+  .team {
+    display: grid;
+    gap: 6px;
+    font-size: var(--text-sub);
+  }
+  .team > li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1.2fr);
+    align-items: center;
+    gap: 8px;
+    line-height: var(--leading-tight);
+    overflow-wrap: anywhere;
+  }
+  @container (width < 15em) {
+    .team > li {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+  }
+
+  /* ---- 記録・利用者 ---- */
+  .layer {
+    min-height: 60dvh;
+    outline: none; /* 規格外：面の頭に置いた焦点。見出しが、そのすぐ下にある */
+  }
+  .lists {
+    margin-bottom: 14px;
+  }
+  .find {
+    max-width: var(--container-read);
+    margin-bottom: 10px;
+  }
+  .layer .rows {
+    margin-top: 10px;
+  }
+  /* 狭い画面では、名前とタイムだけの段にする（細かい字が、そのうしろから始まると、行の頭がそろわない）。 */
+  @media (width < 45rem) {
+    .layer .line > .about {
+      display: block;
+    }
+  }
+  .layer > .does,
+  .layer .does:not(:last-child) {
+    margin-bottom: 10px;
+  }
+  .up > a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: var(--spacing-control);
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-bold);
+  }
+  .person {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: 10px;
+    margin-bottom: 18px;
+  }
+  .person > .title {
+    margin-bottom: 0;
+    overflow-wrap: anywhere;
+  }
+  .turns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    width: 100%;
+  }
+  .rename {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    min-width: 0;
+  }
+  .rename:has(input) {
+    flex-basis: 100%;
+    max-width: var(--container-read);
+  }
+  .rename > button {
+    justify-self: start;
+  }
+  /* 「隠す」と「見せる」で、幅が変わらない。 */
+  button.turn {
+    min-width: 5.5em;
+  }
+  .state {
+    font-size: var(--text-title);
+    font-weight: var(--font-weight-black);
+    line-height: var(--text-title--line-height);
+  }
+  button.big {
+    min-height: 104px;
+    font-size: var(--text-title);
+    font-weight: var(--font-weight-black);
+  }
+  .erase {
+    grid-column: 1 / -1;
+    margin-top: 32px;
+    padding-top: 16px;
+    border-top: 1px solid var(--color-rule-strong);
+  }
+
+  /* ---- ゲームの表 ---- */
+  .thing {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 16px;
+    overflow-wrap: anywhere;
+  }
+  @container (width < 15em) {
+    .thing {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .shot {
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 6px;
+    overflow: hidden;
+    width: clamp(6rem, 38cqi, 14rem);
+    aspect-ratio: 1;
+    border-radius: var(--radius-in);
+    background-color: #6f6f76; /* 規格外：白い絵も、黒い絵も見える灰色。管理者の画面だけ */
+    color: var(--color-on-ink);
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+    text-align: center;
+  }
+  .shot > * {
+    grid-column: 1;
+  }
+  .shot > img {
+    grid-row: 1;
+    width: clamp(6rem, 38cqi, 14rem);
+    aspect-ratio: 1;
+    object-fit: contain;
+  }
+  .shot > p {
+    z-index: 1;
+    grid-row: 1;
+    align-self: center;
+  }
+  /* 承認のボタンの場所を、分けの数に割る：下の「載せない」の場所が、変わらない。 */
+  .costs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.75rem), 1fr));
+    gap: 6px;
+  }
+  .costs > button {
+    flex-direction: column;
+    gap: 2px;
+    padding-inline: 2px;
+    font-size: var(--text-lead);
+    line-height: var(--leading-tight);
+  }
+  .costs small {
+    font-size: var(--text-sub);
+  }
+
+  /* ---- 敵の種類 ---- */
+  .reading {
+    display: grid;
+    gap: 16px;
+    padding-block: 96px;
+    text-align: center;
+  }
+  /* 決めるボタンは、全部を見おわった所（並びの下）。 */
+  .compare {
+    display: grid;
+    gap: 16px;
+  }
+  .compare > .acts {
+    max-width: 32rem;
+  }
+  /* 左が、いま。右が、決めたあと。何列に並べても、同じ種類は、左と右で、同じ段に来る。 */
+  .heads,
+  .group > ul {
+    --pairs: 1;
+    display: grid;
+    grid-template-columns: repeat(var(--pairs), minmax(0, 1fr)) 0 repeat(var(--pairs), minmax(0, 1fr));
+    gap: 4px;
+  }
+  /* 数の前と後は、選び直しているあいだも、見えている。 */
+  .heads {
+    position: sticky;
+    top: 108px; /* 頭（frame.module.css の .desk）の下 */
+    z-index: 1;
+    padding-block: 6px;
+    border-bottom: 2px solid var(--color-ink);
+    background-color: var(--color-sheet);
+    font-size: var(--text-sub);
+    font-weight: var(--font-weight-bold);
+  }
+  @media (width >= 45rem) {
+    .heads {
+      top: 60px;
+    }
+  }
+  /* 規格外：幅でなく高さ。低い画面（横に持ったスマホ）では、留めると、並びを隠す */
+  @media (height < 30rem) {
+    .heads {
+      position: static;
+    }
+  }
+  @container (width < 12em) {
+    .heads {
+      position: static;
+    }
+  }
+  .heads > * {
+    grid-column: 1 / span var(--pairs);
+    grid-row: 1;
+  }
+  .heads > :last-child {
+    grid-column: calc(var(--pairs) + 2) / span var(--pairs);
+  }
+  .heads p:first-child {
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-black);
+  }
+  .group > h2 {
+    padding-block: 10px 6px;
+    font-size: var(--text-ui);
+    font-weight: var(--font-weight-black);
+  }
+  .group > ul {
+    grid-auto-flow: dense;
+  }
+  .group li {
+    display: contents;
+  }
+  .before {
+    grid-column: 1;
+  }
+  .after {
+    grid-column: 3;
+  }
+  @container (40em <= width < 62em) {
+    .heads,
+    .group > ul {
+      --pairs: 2;
+    }
+    li:nth-child(2n) > .before {
+      grid-column: 2;
+    }
+    li:nth-child(2n + 1) > .after {
+      grid-column: 4;
+    }
+    li:nth-child(2n) > .after {
+      grid-column: 5;
+    }
+  }
+  @container (width >= 62em) {
+    .heads,
+    .group > ul {
+      --pairs: 3;
+    }
+    li:nth-child(3n + 2) > .before {
+      grid-column: 2;
+    }
+    li:nth-child(3n) > .before {
+      grid-column: 3;
+    }
+    li:nth-child(3n + 1) > .after {
+      grid-column: 5;
+    }
+    li:nth-child(3n + 2) > .after {
+      grid-column: 6;
+    }
+    li:nth-child(3n) > .after {
+      grid-column: 7;
+    }
+  }
+  .before,
+  .after {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: start;
+    gap: 8px;
+    min-height: var(--spacing-control);
+    padding: 6px;
+    border: 2px solid transparent;
+    border-radius: var(--radius-in);
+    font-size: var(--text-sub);
+    line-height: var(--leading-tight);
+    overflow-wrap: anywhere;
+  }
+  .before {
+    background-color: var(--color-wash);
+  }
+  .after {
+    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
+  }
+  .after:hover:has(select) {
+    background-color: var(--color-tint);
+  }
+  .after:has(select:focus-visible) {
+    outline: 3px solid var(--color-ink);
+    outline-offset: 1px;
+  }
+  .after[data-fate='leaves'] {
+    border: 2px dashed var(--color-ink);
+    box-shadow: none;
+  }
+  /* 右の面の全部が、分けを選ぶ欄。見えている字は、後ろの物。 */
+  .after > select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    font-size: 1rem; /* 規格外：これより小さいと、iPhone が、選ぶときに拡大する */
+    opacity: 0;
+    cursor: pointer;
+  }
+  .choice {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    font-weight: var(--font-weight-bold);
+  }
+  .fate {
+    min-height: calc(1lh + 2px);
+    margin-top: 2px;
+    color: var(--color-mute);
+  }
+  .fate > b {
+    display: inline-block;
+    margin-inline-end: 4px;
+    padding-inline: 6px;
+    border: 1px solid var(--color-ink);
+    border-radius: var(--radius-in);
+    color: var(--color-ink);
+  }
+  [data-fate='leaves'] .fate > b {
+    background-color: var(--color-ink);
+    color: var(--color-on-ink);
+  }
+  .hint {
+    margin-top: 4px;
+  }
+  /* 字のわりに、列が狭いとき（スマホで、字を大きくした）は、絵を、字の上に。 */
+  @container (width < 17em) {
+    .before,
+    .after {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .face {
+    position: relative;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: var(--radius-in);
+    background-color: var(--color-rule);
+    text-align: center;
+  }
+  .face > * {
+    grid-area: 1 / 1;
+  }
+  .face > canvas {
+    width: 2.75rem;
+    height: 2.75rem;
+    object-fit: contain;
+  }
+  /* 外れる物：薄くして、斜めの線。字でも言う（.fate）。 */
+  .face[data-gone] > canvas {
+    filter: grayscale(1);
+    opacity: 0.35;
+  }
+  .face[data-gone]::after {
+    content: '';
+    position: absolute;
+    inset: calc(50% - 1px) -25%;
+    height: 2px;
+    background-color: var(--color-ink);
+    rotate: -45deg;
+  }
+
   /* 済ませた直前の1件。まだ無いときも、1行分を取っておく（下の並びが動かない）。 */
   .did {
     min-height: 52px;
     padding-block: 14px;
-    font-size: var(--text-ui);
+    font-size: var(--text-sub);
     font-weight: var(--font-weight-bold);
+    line-height: var(--text-sub--line-height);
     overflow-wrap: anywhere;
+  }
+  /* 開いている1件が長いと、画面の下へ出てしまうので、下の端に留める。画面をふさがないように、4行まで。 */
+  .did:not(:empty) {
+    position: sticky;
+    bottom: 0;
+    display: -webkit-box;
+    overflow: hidden;
+    padding-block: 8px;
+    background-color: var(--color-paper);
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+  }
+  /* 規格外：高さも見る。低い画面（横に持ったスマホ）では、見出しが画面の外へ出るので、下の端に留めるほうを使う。
+     広い画面では、見出しの右に出す。高さは、2行分を取っておく。 */
+  @media (width >= 45rem) and (height >= 32rem) {
+    .queue {
+      display: grid;
+      grid-template: calc(2 * var(--text-sub) * var(--text-sub--line-height) + 12px) auto / auto minmax(0, 1fr) auto;
+      align-items: start;
+      column-gap: 24px;
+    }
+    .queue > * {
+      grid-column: 1 / -1;
+      min-width: 0;
+    }
+    .top {
+      display: contents;
+    }
+    .top > .title {
+      grid-area: 1 / 1;
+    }
+    .top > button {
+      grid-area: 1 / 3;
+    }
+    .queue > .open {
+      grid-row: 2;
+      margin-bottom: 24px;
+    }
+    .queue > .did {
+      position: static;
+      grid-area: 1 / 2;
+      min-height: 0;
+      padding: 0;
+      text-align: end;
+      -webkit-line-clamp: 2;
+    }
   }
   .miss {
     display: flex;

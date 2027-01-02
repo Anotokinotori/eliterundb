@@ -1,0 +1,22 @@
+/* ボタンの字のそばに出す、キーの印。キーボードの無い端末と、狭い画面では、出さない。 */
+@layer components {
+  .key {
+    display: none;
+    box-sizing: border-box;
+    min-width: 20px;
+    padding-inline: 4px;
+    border: 1px solid currentcolor;
+    border-radius: var(--radius-in);
+    font-family: var(--font-data);
+    font-size: var(--text-note);
+    font-weight: var(--font-weight-data);
+    line-height: var(--leading-ui);
+    text-align: center;
+    opacity: 0.75;
+  }
+  @media (hover: hover) and (width >= 45rem) {
+    .key {
+      display: inline-block;
+    }
+  }
+}

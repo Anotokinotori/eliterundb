@@ -69,6 +69,37 @@ export function Unread({ what, miss, again }: { what: string; miss: Miss; again:
   );
 }
 
+/** 前と後の、違う所の並び。無ければ、instead を言う。 */
+export function Changes({ title, all, instead }: { title: string; all: readonly { readonly what: string; readonly was: string; readonly now: string }[]; instead?: string }) {
+  return (
+    <section aria-label={title} className={styles.changes}>
+      <h2>{title}</h2>
+      {all.length === 0 ? (
+        <p>{instead}</p>
+      ) : (
+        <dl>
+          {all.map(({ what, was, now }) => (
+            <div key={what}>
+              <dt>{what}</dt>
+              <dd>
+                <span className={styles.was}>
+                  <span className="sr-only">前：</span>
+                  <bdi>{was}</bdi>
+                </span>
+                <span aria-hidden="true"> → </span>
+                <span>
+                  <span className="sr-only">後：</span>
+                  <bdi>{now}</bdi>
+                </span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
+  );
+}
+
 /** Discord の番号。目で追えるように区切る（写すと、区切りは入らない）。 */
 export function DiscordId({ id }: { id: string }) {
   const staying = useStill();

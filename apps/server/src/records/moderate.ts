@@ -10,6 +10,7 @@
 //   本人の、取り下げる・戻す（published.ts）と、同じ形。
 // - 見せると、中身の変わった時刻も、見せた時刻まで進む：管理者が、その中身でよいと見た時刻なので、直した記録（`record-fix`）より、新しくなる。
 //   隠れているあいだに狭めた記録も、見せたあとは、前と違う時刻になる。
+import { type DeclineReason, FIXED_INSTEAD } from '@eliterundb/api-contract';
 import { recordChange, type RecordContent, submittedRecordSchema } from '@eliterundb/domain';
 import { logRecordSql, rowsOf } from '../admin/log.ts';
 import type { Admin } from '../login/admin.ts';
@@ -19,16 +20,6 @@ import { CAUGHT_UP, type Seen } from './approve.ts';
 import { CONTENT_COLUMNS, CONTENT_VALUES, contentOf, type ContentRow, contentValues, partsIn, sizeOf } from './content.ts';
 import { unfitFor } from './requests.ts';
 import { ownerOf, type Refused, type Twin, twins } from './rules.ts';
-
-/**
- * 断る訳。
- * - `video`：動画が見られない・走りの全部が映っていない。`time`：タイムが、動画と合わない。`rules`：区分か決まりに、合わない。
- * - `team`：編成が、動画と合わない。`text`：説明か、ルートの言葉に、出せないものがある。`other`：そのほか。
- */
-export const DECLINE_REASONS = ['video', 'time', 'rules', 'team', 'text', 'other'] as const;
-export type DeclineReason = (typeof DECLINE_REASONS)[number];
-/** 待っている直す申請を、管理者が、載っている記録のほうを直したので、断った訳。 */
-export const FIXED_INSTEAD = 'fixed';
 
 /** 受けなかった訳。`waiting`：直す申請が待っているので、先に、承認するか、断る。ほかは、本人の道と同じ。 */
 export type Unmoderated = Refused | { readonly refused: 'waiting' };

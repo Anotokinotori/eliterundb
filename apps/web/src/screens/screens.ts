@@ -9,7 +9,10 @@ const MADE: Partial<Screens> = {
   enter: () => import('./enter/enter.tsx').then((m) => m.Enter),
   account: () => import('./account/account.tsx').then((m) => m.Account),
   huntRoutes: () => import('./routes/own.tsx').then((m) => m.OwnRoutes),
+  huntRouteNew: () => import('./routes/edit.tsx').then((m) => m.EditRoute),
+  huntRouteEdit: () => import('./routes/edit.tsx').then((m) => m.EditRoute),
   adminQueue: () => import('./admin/queue.tsx').then((m) => m.Queue),
+  adminRecords: () => import('./admin/record-desk.tsx').then((m) => m.Records),
   adminOps: () => import('./admin/ops.tsx').then((m) => m.Ops),
 };
 
