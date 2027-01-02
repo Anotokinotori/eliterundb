@@ -653,7 +653,7 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       quiet(page, '替わってすぐ');
 
       // 置いたキーの下で、1件が替わる。
-      const held = await look(browser, many());
+      const held = await look(browser, many(), { before: (p) => p.addInitScript(() => window.addEventListener('keyup', (event) => window.lost && event.stopImmediatePropagation(), true)) });
       await shown(held, 1);
       await ready(held);
       await button(held, '承認する').focus();
@@ -665,15 +665,20 @@ export function requestChecks({ FRAME, admin, askAgain, same, until, still, quie
       await held.keyboard.up(' ');
       await still(held);
       same('Space を置いているあいだに、次の1件に替わったら、離しても、承認しない', [await focused(held), said(held, 'approve')], ['承認するA', []]);
-      await held.keyboard.press(' ');
-      await carded(held, '走る人3');
-      await ready(held);
+      await held.evaluate(() => { window.lost = true; }); // 離した知らせが来ない（Mac の ⌘ と一緒の押しなど）
       await held.keyboard.press('Enter');
+      await carded(held, '走る人3');
+      await held.evaluate(() => { window.lost = false; });
+      await ready(held);
+      await held.keyboard.press(' ');
       await carded(held, '走る人4');
       await ready(held);
-      await button(held, '承認する').evaluate((el) => el.click()); // 読み上げの道具の押し
+      await held.keyboard.press('Enter');
       await carded(held, '走る人5');
-      same('そのあとの、ふつうの Space・Enter・読み上げの押しは、1度で効く', said(held, 'approve').map(({ id }) => id), [2, 3, 4].map((n) => uuid('a', n)));
+      await ready(held);
+      await button(held, '承認する').evaluate((el) => el.click()); // 読み上げの道具の押し
+      await carded(held, '走る人6');
+      same('そのあとの、ふつうの Space・Enter・読み上げの押しは、1度で効く。前の押しの、離した知らせが来ていなくても', said(held, 'approve').map(({ id }) => id), [2, 3, 4, 5].map((n) => uuid('a', n)));
       quiet(held, '置いたままのキー');
     },
 

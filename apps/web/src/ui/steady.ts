@@ -116,7 +116,7 @@ export function useSteady(box: RefObject<HTMLElement | null>, what: string | nul
       held.current = null;
     };
     const press = (event: KeyboardEvent) => {
-      if (isPress(event)) keyed.current ??= { key: event.key, what };
+      if (isPress(event) && (!event.repeat || keyed.current === null)) keyed.current = { key: event.key, what }; // 置きなおしたら、替える：離した知らせは、来ないことがある（Mac の ⌘ と一緒など）
     };
     const drop = () => {
       keyed.current = null;
